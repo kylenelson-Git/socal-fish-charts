@@ -7056,13 +7056,19 @@ function sunPhase(lat, lon, when) {
 
 // ---------- catch log (IndexedDB: entries and photos stay on this phone) ----------
 const DB = (() => {
-  let dbp = null;
-  const open = () => dbp || (dbp = new Promise((res, rej) => { const r = indexedDB.open('sfc', 1);
-    r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('log')) db.createObjectStore('log', { keyPath: 'id' }); if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos'); };
-    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
-  const run = async (name, mode, fn) => { const db = await open(); return new Promise((res, rej) => { const tx = db.transaction(name, mode), rq = fn(tx.objectStore(name)); tx.oncomplete = () => res(rq ? rq.result : undefined); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); }); };
-  return { all: () => run('log', 'readonly', s => s.getAll()), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
+  let dbp = null, kept = [];   // kept: the log as last read. If the phone empties the database while the app is open, a new one starts with these, so neither the log nor the iPhone app's copy of it is lost
+  const open = () => { if (dbp) return dbp; const mine = dbp = new Promise((res, rej) => { const r = indexedDB.open('sfc', 1);
+    r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('log')) { const l = db.createObjectStore('log', { keyPath: 'id' }); for (const e of kept) l.put(e); } if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos'); };
+    r.onsuccess = () => { const db = r.result, off = () => { if (dbp === mine) dbp = null; }; db.onclose = off; db.onversionchange = () => { db.close(); off(); }; res(db); }; r.onerror = r.onblocked = () => rej(r.error || new Error('blocked')); });
+    return mine; };
+  const once = (name, mode, fn) => { let mine = null; return new Promise((res, rej) => { let tx = null, over = false;   // over: given up on, so it must not write later on
+    const h = setTimeout(() => { over = true; try { if (tx) tx.abort(); } catch (e) { /* it had finished */ } rej(new Error('no answer')); }, 20000), end = (f, v) => { if (over) return; over = true; clearTimeout(h); f(v); };
+    (mine = open()).then(db => { if (over) return; tx = db.transaction(name, mode); const rq = fn(tx.objectStore(name)); tx.oncomplete = () => end(res, rq ? rq.result : undefined); tx.onerror = tx.onabort = () => end(rej, tx.error || new Error('not saved')); })
+      .catch(e => { try { if (tx) tx.abort(); } catch (e2) { /* it had finished */ } end(rej, e); }); }).catch(e => { if (dbp === mine) dbp = null; throw e; }); };
+  const run = (name, mode, fn) => once(name, mode, fn).catch(e => { if (e.message === 'no answer') throw e; return once(name, mode, fn); });   // one more try on a fresh connection, as the tracks have: iPhones drop it now and then
+  return { all: () => run('log', 'readonly', s => s.getAll()).then(l => (kept = l)), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
     mend: (id, fn) => run('log', 'readwrite', s => { const q = s.get(id); q.onsuccess = () => { const e = q.result && fn(q.result); if (e) s.put(e); }; }),   // read and written in one step, so an edit made meanwhile is never undone; fn returns the changed entry, or nothing
+    cut: () => dbp ? dbp.then(db => db.close()) : null,   // (tests only: a connection that dropped)
     photo: id => run('photos', 'readonly', s => s.get(id)), putPhoto: (id, b) => run('photos', 'readwrite', s => s.put(b, id)), delPhoto: id => run('photos', 'readwrite', s => s.delete(id)) };
 })();
 // ---------- iPhone app: a saved copy of everything personal, in the app's own files ----------
@@ -7161,14 +7167,14 @@ let catches = [], lastFix = null, logFilter = 'All', openEntry = null, openAsk =
 const catchesL = L.layerGroup();
 const curSimple = w => !w ? null : /uphill/i.test(w) ? 'uphill' : /downhill/i.test(w) ? 'downhill' : 'slack or cross';
 const soon = (p, ms = 5000) => Promise.race([p, new Promise(r => setTimeout(() => r(undefined), ms))]);   // v0.18.4: on a weak signal a catch is saved without the slow extras, not held up by them
-async function captureConditions(ll, when) {
-  const live = Math.abs(Date.now() - when) < 6 * 3600e3, c = { live };
+async function captureConditions(ll, when, read = {}) {   // read.raw: the readings as they come in; read.rest: the slow ones, which may still arrive after they've been given up on here
+  const live = Math.abs(Date.now() - when) < 6 * 3600e3, c = read.raw = { live }, rest = read.rest = [];
   if (!ll) { const mo = moon(new Date(when)); c.moon = { name: mo.name, lit: Math.round(mo.lit * 100) }; return c; }   // no position: the moon is the same everywhere, nothing else is
   const port = SP.ports[S.port];
   if (port) { const pp = L.latLng(port.lat, port.lon); c.port = { n: port.n, nm: +nmBetween(pp, ll).toFixed(1), brg: Math.round(bearing(pp, ll)) }; }
   const sp = visibleSpots().map(s => ({ s, d: nmBetween(L.latLng(s.lat, s.lon), ll) })).sort((a, b) => a.d - b.d)[0];
   if (sp && sp.d < 3) c.spot = { n: sp.s.n, nm: +sp.d.toFixed(1) };
-  await soon(loadBlocks().catch(() => {})); const bk = blockAt(ll); if (bk) c.block = bk.id;
+  const blocks = loadBlocks().catch(() => {}).then(() => { const bk = blockAt(ll); return bk ? { block: bk.id } : {}; });
   c.sun = sunPhase(ll.lat, ll.lng, when); const mo = moon(new Date(when)); c.moon = { name: mo.name, lit: Math.round(mo.lit * 100) };
   if (live) {   // satellite, radar and buoy readings only describe "now", so they're saved for catches logged within 6 hours
     const tt = todayTemp(), t = tt ? tt(ll.lat, ll.lng) : null; if (t != null) c.sst = { f: +t.toFixed(1), day: tempsDay(), ...(tempsBlend() ? { src: 'blend' } : {}) };   // src: a chart without the sharp map (review, Dec 13)
@@ -7178,9 +7184,9 @@ async function captureConditions(ll, when) {
     const wd = nearestObs(ll, 'windKn'); if (wd) c.wind = { kn: Math.round(wd.windKn), dir: wd.windDir, gust: wd.gustKn != null ? Math.round(wd.gustKn) : null, at: wd.name, nm: +wd.nm.toFixed(0) };
     const bw = nearestObs(ll, 'waterF'); if (bw) c.buoy = { f: bw.waterF, at: bw.name, nm: +bw.nm.toFixed(0) };
   }
-  let ft = depthAt(ll); if (ft === undefined) { try { ft = await soon(fetchDepth(ll, true)); } catch (e) { ft = undefined; } }
-  if (ft != null) c.depthFt = Math.round(ft);
-  try { const td = await soon(tideAt(ll.lat, ll.lng, when)); if (td !== undefined) c.tide = td; } catch (e) { /* offline: no tide */ }
+  const ft = depthAt(ll), deep = v => v != null ? { depthFt: Math.round(v) } : {};   // everything above is on the phone already; from here on each may wait for the signal
+  if (ft !== undefined) Object.assign(c, deep(ft)); const jobs = [blocks, ...(ft === undefined ? [fetchDepth(ll, true).then(deep)] : []), tideAt(ll.lat, ll.lng, when).then(td => td !== undefined ? { tide: td } : {})].map(p => p.catch(() => ({})));   // (offline: no tide)
+  read.open = jobs.length; for (const p of jobs) p.then(() => { read.open--; }); rest.push(...jobs); await Promise.all(jobs.map(p => soon(p).then(x => Object.assign(c, x || {}))));
   return c;
 }
 // what you saw yourself (current, gauge temperature, water color): saved with an entry, beside the app's readings
@@ -7637,11 +7643,14 @@ const READ_KEYS = ['sst', 'chl', 'cur', 'waves', 'wind', 'buoy'], NEAR_NM = .25,
 const readsOf = c => Object.fromEntries(READ_KEYS.filter(k => c && c[k] && !(pastOn() && pastFilled(c, k))).map(k => [k, c[k]]));   // (not what was filled in from past records: that is worked out again for the new place and time)
 const HERE_KEYS = ['depthFt', 'block', 'spot', 'port'];   // what belongs to the place alone, whatever the time
 const readAt = (x, r) => x && okNum(x.lat, -90, 90) && okNum(x.lon, -180, 180) && Number.isFinite(Date.parse(x.t)) ? { lat: +(+x.lat).toFixed(6), lon: +(+x.lon).toFixed(6), t: x.t, r: readsOf(r), filled: Object.fromEntries(Object.entries((r && r.filled) || {}).filter(([k]) => r[k] && !(pastOn() && pastFilled(r, k)))) } : null;   // where and when some readings were taken
-async function condFor(e, ll, when) {
-  if (!e) return captureConditions(ll, when);
+async function condFor(e, ll, when, read = {}) {
+  if (e) { const p0 = posOf(e); if (e.cond && (p0 && ll ? nmBetween(p0, ll) < .001 : !p0 && !ll) && when === Date.parse(e.t)) return e.cond; }
+  const c = await captureConditions(ll, when, read).catch(err => { if (!e) throw err; console.error(err); return captureConditions(null, when); });   // (a mistake while reading never costs a catch the readings it has)
+  return e ? condOf(e, ll, when, copyOf(c)) : c;
+}
+function condOf(e, ll, when, c) {   // the readings c, just taken for this place and time, with what a saved catch had before
+  if (!e) return c;
   const old = e.cond && typeof e.cond === 'object' ? e.cond : {}, p0 = posOf(e), stay = p0 && ll ? nmBetween(p0, ll) < .001 : !p0 && !ll, same = when === Date.parse(e.t);
-  if (e.cond && stay && same) return e.cond;
-  const c = await captureConditions(ll, when).catch(err => { console.error(err); return captureConditions(null, when); });   // (a mistake while reading never costs a catch the readings it has)
   if (!ll || !p0) return c;
   // own: the readings it has now, measured from where they were taken (cond.from), so small steps never add up. was: the ones it came with, set aside earlier.
   const own = readAt(old.from, old) || readAt(e, old), was = readAt(old.was, old.was), has = x => !!x && Object.keys(x.r).length > 0, marks0 = o => Object.keys(o).length ? { filled: o } : {};
@@ -7675,6 +7684,7 @@ function formUI() {
   for (const el of [$('#lfStep').closest('.lf-row'), $('#lfSize').closest('.lf-row')]) el.hidden = !!form.obs;   // no fish: no count, kept or size
   $('#lfTitle').textContent = form.entry ? (form.obs ? 'Edit conditions' : 'Edit catch') : (form.obs ? 'Log conditions' : 'Log a catch');
   $('#lfSave').textContent = form.entry ? 'Save changes' : form.obs ? 'Save conditions' : 'Save catch';
+  $('#lfAskOld').textContent = form.ask === 'date' ? 'Save it anyway' : 'Change the old one'; $('#lfAskNew').textContent = form.ask === 'date' ? 'Change the date' : 'Log it as a new catch';
   $('#lfAsk').hidden = !form.ask; $('#lfSave').hidden = !!form.ask; $('#lfDelete').hidden = !form.entry || !!form.ask;
   for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']]) $$(id + ' button').forEach(b => b.classList.toggle('on', form.seen[k] === b.dataset.v));
   $$('#lfKept button').forEach(b => b.classList.toggle('on', b.dataset.k === form.kept));
@@ -7687,7 +7697,7 @@ async function refreshCond() {
   const f = form; if (!f) return; const when = formWhen(f), dl = $('#lfCond');
   if (!Number.isFinite(when)) { f.job = null; f.cond = null; dl.innerHTML = '<dt>—</dt><dd>Enter the date and time first.</dd>'; return; }
   dl.innerHTML = '<dt>…</dt><dd>reading the conditions</dd>';
-  const job = f.job = condFor(f.entry, f.ll, when).catch(err => { console.error(err); return { live: false }; }), c = await job;
+  const read = f.read = { e: f.entry, ll: f.ll, when }, job = f.job = read.job = condFor(f.entry, f.ll, when, read).catch(err => { console.error(err); return { live: false }; }), c = await job;
   if (f.job !== job) return; f.job = null; f.cond = c; if (form === f) renderCond(c, f.ll || !pastOn() ? when : NaN);   // (a newer place or time is being read: this one is dropped)
 }
 const renderCond = (c, when) => { $('#lfCond').innerHTML = condRows(c, when).map(([a, b, src]) => `<dt>${esc(a)}</dt><dd>${emo(esc(b))}${src ? `<br><small>${esc(src)}</small>` : ''}</dd>`).join('') || '<dt>—</dt><dd>no readings</dd>'; };
@@ -7717,6 +7727,12 @@ const replaces = f => !!f.entry && fishOf(f) !== fishOf(f.entry) && f.sure !== f
 function askFirst(f) {
   const at = document.activeElement; if (at && at.blur) at.blur();   // (an iPhone leaves a text box in use while Save is tapped: its change is counted before the question, not after)
   stopSave(); f.ask = true; hush(f); $('#lfAskT').textContent = `This would replace ${oldName(f.entry)} with ${f.obs ? 'a conditions report' : spLow(f.species)}.`; formUI(); $('#lfAskNew').focus({ preventScroll: true });
+}
+// A date still to come (last year's trip with this year's date in January): asked about once, never refused. A saved catch that already has it isn't asked about again.
+const ahead = (f, when) => when > Date.now() + 36e5 && f.sureT !== when && !(f.entry && when === Date.parse(f.entry.t));
+function askDate(f, when) {
+  const at = document.activeElement; if (at && at.blur) at.blur(); stopSave(); f.ask = 'date'; f.askT = when; hush(f);
+  $('#lfAskT').textContent = `That date hasn’t come yet: ${fmtStampY.format(new Date(when))}.`; formUI(); $('#lfAskNew').focus({ preventScroll: true });
 }
 const askOff = () => { if (form && form.ask) { form.ask = false; formUI(); } };   // any other change in the form: the question is asked again at the next Save
 // The question, its answers and the new form each put other buttons under the finger: the second half of a double tap does nothing
@@ -7749,8 +7765,8 @@ function newInstead() {   // from the Edit form to a new catch, now and here. Wh
   $('#lfTitle').focus({ preventScroll: true });
 }
 $('#lfNew').onclick = newInstead;
-$('#lfAskNew').onclick = newInstead;
-$('#lfAskOld').onclick = () => { if (!form || !form.ask) return; form.ask = false; form.sure = fishOf(form); hush(form); formUI(); saveForm(false); };
+$('#lfAskNew').onclick = () => { if (!form || form.ask !== 'date') { newInstead(); return; } form.ask = false; hush(form); formUI(); $('#lfTime').scrollIntoView({ block: 'center' }); $('#lfTime').focus({ preventScroll: true }); };
+$('#lfAskOld').onclick = () => { if (!form || !form.ask) return; if (form.ask === 'date') { form.ask = false; form.sureT = form.askT; hush(form); formUI(); saveForm(false); return; } form.ask = false; form.sure = fishOf(form); hush(form); formUI(); saveForm(false); };
 $('#lfPhoto').addEventListener('change', async e => {
   const file = e.target.files && e.target.files[0]; if (!file || !form) return;
   if (file.size > 40e6) { toast('That photo is too big.'); return; }
@@ -7768,6 +7784,24 @@ async function shrinkPhoto(file) {
 }
 const remember = (key, v) => { if (!v) return; const a = store.get(key, []).filter(x => x !== v); a.unshift(v); store.set(key, a.slice(0, 20)); };
 $('#lfSave').onclick = () => saveForm(false);
+// On a weak signal a catch is saved with what the phone has, and the depth and tide are added when they arrive. Only the conditions are touched, in the entry as it is stored then:
+// nothing is written if the catch was deleted, or its place or time changed. An edit saved meanwhile keeps its own changes and gets the readings too (again).
+const SAVE_WAIT = 1500, lates = new Map(), nap = ms => new Promise(res => setTimeout(res, ms)), copyOf = c => JSON.parse(JSON.stringify(c || {}));
+const condSoFar = d => { try { return condOf(d.e, d.ll, d.when, copyOf(d.raw)); } catch (err) { console.error(err); return { live: false }; } };
+const sameWhere = (a, b) => a.t === b.t && a.lat === b.lat && a.lon === b.lon;
+function addLater(e, d, reading) {   // reading: the form was still waiting for some; false: it had given up on the slowest, which may arrive yet
+  const first = Object.keys(e.cond || {}), mine = { t: e.t, lat: e.lat, lon: e.lon, cond: null }; lates.set(e.id, mine);
+  mine.write = async () => { if (!mine.cond || lates.get(e.id) !== mine) return;
+    for (let i = 0; i < 4; i++) { let did = false;
+      try { await DB.mend(e.id, x => { if (!sameWhere(x, mine)) return null; did = true;
+        const had = x.cond && typeof x.cond === 'object' ? x.cond : {}, c = copyOf(mine.cond), filled = { ...Object.fromEntries(Object.entries(had.filled || {}).filter(([k]) => !c[k])), ...c.filled };   // (what was filled in meanwhile stays, unless the reading itself is here now)
+        x.cond = { ...Object.fromEntries(Object.entries(had).filter(([k]) => !first.includes(k))), ...c }; if (Object.keys(filled).length) x.cond.filled = filled; else delete x.cond.filled; return x; });
+        if (did) await loadCatches(); return; }
+      catch (err) { console.warn('late readings', err); await nap(4000 * (i + 1)); } } };
+  d.job.then(async c => { mine.cond = c; if (reading) await mine.write();
+    const n = Object.keys(d.raw).length; for (const x of await Promise.all(d.rest || [])) for (const [k, v] of Object.entries(x)) if (d.raw[k] === undefined) d.raw[k] = v;   // (slower still than the form waits for)
+    if (Object.keys(d.raw).length > n) { mine.cond = condSoFar(d); await mine.write(); } });
+}
 async function saveForm(quick) {
   const f = form; if (!f || f.saving) return;   // (saving: a second tap)
   if (!f.obs && !f.species) { toast('Type the fish under “Other…”, or tap one of the buttons.'); $('#lfOther').hidden = false; $('#lfOther').focus(); return; }
@@ -7775,32 +7809,35 @@ async function saveForm(quick) {
   if ($('#lfLL').value.trim()) {   // typed but not used: never dropped without a word
     f.ways = true; f.way = 'type'; drawWhere(); readTyped();
     toast($('#lfLLUse').disabled ? 'Those coordinates can’t be read. Fix them or clear the box, then save.' : `The coordinates you typed aren’t used yet. Tap ${$('#lfLLUse').textContent}, or clear the box.`, 5000); $('#lfLL').scrollIntoView({ block: 'center' }); return; }
-  if (replaces(f)) { askFirst(f); return; }
-  $('#lfSave').disabled = true; const turn = f.saving = {}, asked = !!f.finding;
+  if (replaces(f)) { askFirst(f); return; } if (ahead(f, formWhen(f))) { askDate(f, formWhen(f)); return; }
+  $('#lfSave').disabled = true; const turn = f.saving = {}, asked = !!f.finding; let t0 = performance.now(); const left = () => t0 + SAVE_WAIT - performance.now();
   try {
     // GPS still looking, or the place or time just changed: wait for it, so a catch is never saved with another place's water. Closing the form meanwhile saves nothing.
-    while (f.finding || f.job || f.photoBusy) { $('#lfSave').textContent = f.finding ? 'Finding your position…' : f.job ? 'Reading the conditions…' : 'Getting the photo ready…'; await (f.finding || f.job || f.photoBusy); await null; if (form !== f || f.saving !== turn) return; }
+    // The readings are only waited for a moment: the rest of them are added to the saved catch (addLater).
+    while (f.finding || (f.job && left() > 0) || f.photoBusy) { const gps = f.finding, job = !gps && left() > 0 && f.job; $('#lfSave').textContent = gps ? 'Finding your position…' : job ? 'Reading the conditions…' : 'Getting the photo ready…'; await (gps || (job ? Promise.race([job, nap(left())]) : f.photoBusy)); await null; if (gps) t0 = performance.now(); if (form !== f || f.saving !== turn) return; }
     if (asked && f.gpsMiss && (f.entry || f.ll)) { stopSave(); toast('GPS isn’t available, so the place hasn’t changed. Save again to keep it.', 5000); return; }   // they asked for a new place: the old one is never saved without a word
     const when = formWhen(f); if (!Number.isFinite(when)) { stopSave(); toast('Enter the date and time first.'); return; }   // (cleared while it waited)
-    if (!f.cond) f.cond = await condFor(f.entry, f.ll, when); if (form !== f || f.saving !== turn) return;
-    if (replaces(f)) { askFirst(f); return; }   // (the fish was changed while it waited)
+    const late = f.read && f.read.when === when && (f.job || (f.cond && f.read.open)) ? f.read : null, reading = !!f.job;   // some are still being read
+    if (!late && (f.job || !f.cond)) f.cond = await condFor(f.entry, f.ll, when); if (form !== f || f.saving !== turn) return;
+    if (replaces(f)) { askFirst(f); return; } if (ahead(f, when)) { askDate(f, when); return; }   // (the fish or the date was changed while it waited)
     const size = parseFloat($('#lfSize').value), id = f.entry ? f.entry.id : 'c' + Date.now().toString(36), gauge = parseFloat($('#lfSeenF').value);
     const seen = sanitizeSeen({ ...f.seen, f: Number.isFinite(gauge) && gauge >= 40 && gauge <= 90 ? gauge : null });
     const e = { id, v: 1, t: new Date(when).toISOString(), lat: f.ll ? +f.ll.lat.toFixed(6) : null, lon: f.ll ? +f.ll.lng.toFixed(6) : null, src: f.src === 'edit' ? (f.entry && f.entry.src) || 'map' : f.ll ? f.src : 'none',
       species: f.obs ? 'Conditions only' : f.species, count: f.obs ? 0 : f.count, kept: f.obs ? null : f.kept,
       size: !f.obs && Number.isFinite(size) && size > 0 ? { v: +size.toFixed(1), u: f.unit } : null,
-      bait: $('#lfBait').value.trim().slice(0, 60), method: $('#lfMethod').value.trim().slice(0, 60), notes: $('#lfNotes').value.trim().slice(0, 2000), photo: f.photo, cond: f.cond };
+      bait: $('#lfBait').value.trim().slice(0, 60), method: $('#lfMethod').value.trim().slice(0, 60), notes: $('#lfNotes').value.trim().slice(0, 2000), photo: f.photo, cond: late && reading ? condSoFar(late) : f.cond };
     if (f.obs) e.obs = true; if (seen) e.seen = seen;
     f.writing = true;   // from here it's being saved: nothing starts it a second time
     if (f.newPhoto) { const pid = 'p' + Date.now().toString(36); await DB.putPhoto(pid, f.newPhoto); e.photo = pid; }
-    await DB.put(e); if (f.photo && e.photo !== f.photo) DB.delPhoto(f.photo).catch(() => {});   // (the old photo goes only once the catch is saved with the new one)
+    await DB.put(e); const was = lates.get(id); if (late) addLater(e, late, reading); else if (was) { if (sameWhere(was, e)) was.write(); else lates.delete(id); }
+    if (f.photo && e.photo !== f.photo) DB.delPhoto(f.photo).catch(() => {});   // (the old photo goes only once the catch is saved with the new one)
     remember('logBaits', e.bait); remember('logMethods', e.method);
     if (!f.obs) { if (!SPECIES.includes(e.species)) remember('logSpecies', e.species); store.set('logLast', { species: e.species, kept: e.kept, bait: e.bait, method: e.method, unit: f.unit }); }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     $('#logForm').hidden = true; form = null; await loadCatches();
     const c = e.cond || {};
     const msg = e.obs ? `${f.entry ? `Changed ${oldName(e)}` : 'Saved your conditions report'}${seen ? ' · ' + seenText(seen) : ''}`
-      : `${f.entry ? `Changed ${oldName(e)}` : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}`}${c.sst ? ` · ${sstTxt(c)}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}${hasPos(e) ? '' : ' · no position yet'}`;
+      : `${f.entry ? `Changed ${oldName(e)}` : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}`}${c.sst ? ` · ${sstTxt(c)}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}${hasPos(e) ? '' : ' · no position yet'}${late ? ' · still reading the conditions' : ''}`;
     if (f.entry) toast(msg, 4000);
     else toastUndo(msg, async () => { try { await DB.del(e.id); if (e.photo) DB.delPhoto(e.photo).catch(() => {}); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } });   // v0.36: a new entry can be taken back
   } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#lfSave').disabled = false; f.writing = false; if (form === f) { f.saving = null; formUI(); } }
@@ -7808,7 +7845,8 @@ async function saveForm(quick) {
 $('#lfDelete').onclick = async () => {
   const f = form; if (!f || !f.entry) return;
   if ($('#lfDelete').dataset.armed !== '1') { $('#lfDelete').dataset.armed = '1'; $('#lfDelete').textContent = 'Tap again to delete'; setTimeout(() => { $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; }, 3000); return; }
-  await DB.del(f.entry.id); if (f.entry.photo) DB.delPhoto(f.entry.photo).catch(() => {});
+  try { await DB.del(f.entry.id); } catch (err) { console.error(err); toast(`Couldn’t delete that ${f.entry.obs ? 'report' : 'catch'} on this phone. It’s still in your log. Try again.`, 5000); return; }
+  if (f.entry.photo) DB.delPhoto(f.entry.photo).catch(() => {});
   $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; $('#logForm').hidden = true; form = null; await loadCatches(); toast('Deleted');
 };
 function gpsFix(timeout = 9000) { return new Promise((res, rej) => { if (!('geolocation' in navigator)) { rej(new Error('no gps')); return; } navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, maximumAge: 20000, timeout }); }); }
@@ -11116,7 +11154,7 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
 } catch (e) { console.error(e); FR = null; const f = $('#friendSec'); if (f) f.hidden = true; }   // a mistake in Friends: the groups as they were
 if (window.sfcT) window.sfcT.lr = { baitWhen, baitAsof: b => baitAsof(b).txt, issued: issuedMs, capture: captureConditions, setCur: setCurrents, noCur: () => { C = null; BC = null; } };   // the Dec 15 live review's checks (tools/test_live_review.py)
 if (window.sfcT) window.sfcT.as = { read: (k, c, pic) => { asRead.set(k, c); asPics.set(k, pic); }, done: () => { asEnd = null; }, put: asPut, mark: m => { marks.push(m); keep('marks', marks); drawMarks(); } };   // tools/test_spot_names.py
-if (window.sfcT) window.sfcT.v036 = { presetFish: () => ({ ...PRESET_SP }), edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(posOf(e), 'edit', e); }, failLog: v => { logFailed = !!v; },
+if (window.sfcT) window.sfcT.v036 = { cutLog: () => DB.cut(), presetFish: () => ({ ...PRESET_SP }), edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(posOf(e), 'edit', e); }, failLog: v => { logFailed = !!v; },
   windRange, windAlert: () => harborWindAlert(), upcoast };
 if (window.sfcT) window.sfcT.trk = { ready: () => tracksOpen, cut: () => TDB.cut(), db: TDB, drawn: () => tracks.map(t => trackLine(t, 17).length), time: () => { for (const t of tracks) thinned.delete(t); const t0 = performance.now(); drawTracks(); return Math.round(performance.now() - t0); } };   // tools/test_track_lines.py
 if (window.sfcT) window.sfcT.labels = { fit: fitLabels, time: () => { fitLabels(); return Math.round(labMs); }, areas: () => (S.mpa && MPAS && S.mode !== 'wind' ? MPAS.areas.map(a => a.rings) : []), ports: () => LAND.ports.filter(p => landDays(p.id).length), towns: () => PLACES.towns, temps: () => D.buoys.filter(b => b.f24 != null).map(b => [b.lat, b.lon]),
