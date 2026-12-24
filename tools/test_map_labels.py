@@ -273,11 +273,11 @@ async def main():
             await pg.route("**/data/bait.json*", late); await pg.evaluate("document.querySelector('[data-refresh]').click()"); await pg.wait_for_timeout(5000); await pg.evaluate("document.querySelector('#landCard [data-lbait]').click()"); await pg.wait_for_timeout(300); t = await pg.evaluate("document.querySelector('#baitCard').innerText"); check("the_landings_bait_button_opens_the_newest_report", "Testfish" in t, t[:120])
             await pg.evaluate("document.documentElement.style.setProperty('-webkit-text-size-adjust', '150%')"); await pg.evaluate(SHUT); s = await go(pg, SEEN["san_diego"], 9, 500); f = await pg.evaluate("[...document.querySelectorAll('.landicon .lmt b')].slice(0, 1).map(e => e.getBoundingClientRect().height)"); check("larger_text_in_the_browser_never_makes_labels_overlap", not s["over"], s["over"][:5]); await close(ctx, "second_b", errs)
 
-        async def lines():   # the smallest break loops wait for zoom 10, and the depth lines step back under the temperature colors
+        async def lines():   # weak and short breaks wait for zoom 10 (strength by zoom: test_better_maps.py), and the depth lines step back under the temperature colors
             ctx, pg, errs = await page(state={"breaks": True, "fm": True}); got = {}
             for z in (7, 8, 9, 10, 11): await go(pg, SEEN["san_diego"], z); got[z] = await pg.evaluate("sfcT.labels.lines()")
             check("the_smallest_breaks_wait_for_10", 0 < got[8]["shown"] < got[8]["all"] and got[7]["shown"] <= got[8]["shown"] <= got[9]["shown"] < got[10]["shown"] == got[10]["all"], got)
-            check("every_hidden_break_is_a_closed_loop_smaller_than_a_spots_dot", all(g["biggestHidden"] < 10 and not g["openHidden"] for g in got.values()), got); check("depth_lines_are_fainter_under_the_temperatures", got[8]["depth"] < got[9]["depth"] < got[10]["depth"] <= .4, got)
+            check("a_break_strong_enough_for_the_zoom_hides_only_when_it_is_short", all(g["biggestHidden"] < 30 for g in got.values()) and not got[10]["biggestHidden"], got); check("depth_lines_are_fainter_under_the_temperatures", got[8]["depth"] < got[9]["depth"] < got[10]["depth"] <= .4, got)
             await pg.click("#btnTemps"); await pg.wait_for_timeout(500); g = await pg.evaluate("sfcT.labels.lines()"); check("and_full_strength_without_them", g["depth"] >= .55, g); await pg.click("#btnTemps"); await pg.wait_for_timeout(500); g = await pg.evaluate("sfcT.labels.lines()"); check("and_faint_again_with_them", g["depth"] <= .4, g); await close(ctx, "lines", errs)
 
         async def hidden(k):   # Go To, open and hidden for a full map: nothing written sits under its panel, its small button or the course's end
