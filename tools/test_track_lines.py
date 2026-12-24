@@ -74,6 +74,12 @@ async def main():
                 else: await r.abort()
             await pg.route('**/*', net); await pg.goto(BASE); await ready(pg); return ctx, pg
         async def st(pg, ms=300): await pg.wait_for_timeout(ms); return await pg.evaluate(STATE)
+        async def said(pg, word):   # what the app says, once it says it: a busy computer can take a while (9 seconds at most)
+            for _ in range(90):
+                t = await pg.evaluate("document.querySelector('#toast').textContent")
+                if word in t: break
+                await pg.wait_for_timeout(100)
+            return t
         async def reopen(pg): await pg.goto("about:blank"); await pg.goto(BASE); await ready(pg); return await st(pg)   # the page is gone at once, as when the phone kills the app
         async def js(pg, sel, ms=300): await pg.evaluate("s => document.querySelector(s).click()", sel); return await st(pg, ms)
         async def drive(pg, n, lat=33.40, lon=-117.70):
@@ -279,8 +285,8 @@ async def main():
 
         async def second():   # the second fresh review's faults
             ctx, pg = await page(init=CTL); await pg.evaluate("window.__f.putFail = 1; localStorage.setItem('hold', 'x'.repeat(1500))"); await pg.evaluate(FILL); await pg.evaluate("localStorage.removeItem('hold')"); T = [track(1), track(2, day=3)]
-            await pg.evaluate(BACK, bak(T)); await pg.wait_for_timeout(500); s = await pg.evaluate("document.querySelector('#toast').textContent"); await pg.evaluate(BACK, bak(T)); r = await st(pg, 500); check("a_second_restore_of_unsaved_tracks_doesnt_claim_success", "Not saved" in s and "Not saved" in r["toast"], [s, r["toast"]])
-            g = "<?xml version='1.0'?><gpx version='1.1'><trk><name>L</name><trkseg><trkpt lat='33.1' lon='-117.7'/><trkpt lat='33.2' lon='-117.7'/></trkseg></trk></gpx>"; await pg.evaluate(FILL); await pg.evaluate(GPX, g); await pg.wait_for_timeout(400); await pg.evaluate("document.querySelector('#toast').textContent = ''"); await pg.evaluate(GPX, g); r = await st(pg, 400); check("nor_does_a_second_import_say_it_is_already_here", "Not saved" in r["toast"], r["toast"]); await close(ctx, pg, "second_restore")
+            await pg.evaluate(BACK, bak(T)); s = await said(pg, "Not saved"); await pg.wait_for_timeout(500); await pg.evaluate("document.querySelector('#toast').textContent = ''"); await pg.evaluate(BACK, bak(T)); r = await said(pg, "Not saved"); check("a_second_restore_of_unsaved_tracks_doesnt_claim_success", "Not saved" in s and "Not saved" in r, [s, r])
+            g = "<?xml version='1.0'?><gpx version='1.1'><trk><name>L</name><trkseg><trkpt lat='33.1' lon='-117.7'/><trkpt lat='33.2' lon='-117.7'/></trkseg></trk></gpx>"; await pg.evaluate(FILL); await pg.evaluate(GPX, g); await pg.wait_for_timeout(400); await pg.evaluate("document.querySelector('#toast').textContent = ''"); await pg.evaluate(GPX, g); r = await said(pg, "Not saved"); check("nor_does_a_second_import_say_it_is_already_here", "Not saved" in r, r); await close(ctx, pg, "second_restore")
             ctx, pg = await page(init=CTL); await pg.evaluate(BACK, bak([track(1, n=300), track(2, day=3)])); await pg.wait_for_timeout(300); await pg.evaluate("t => localStorage.setItem('sfc.tracks', JSON.stringify([t]))", track(1, n=300)); await pg.evaluate(FILL); await again(pg, {"lateOpen": 1, "putFail": 1}, False); await rowbtn(pg, "Delete", 0, 100); await pg.evaluate(FILL); await js(pg, "#toast .undo", 100); await pg.evaluate("__late()"); await pg.wait_for_timeout(800)
             await pg.evaluate(UNFILL); await pg.evaluate("window.__f.putFail = 0"); await rowbtn(pg, "Delete", 1, 600); await look(pg); s = await reopen(pg); check("deleted_undone_and_deleted_again_stays_deleted", s["n"] == 1 and s["pts"] == [60], s["pts"]); await close(ctx, pg, "second_undo")
             ctx, pg = await page(); await pg.evaluate(GPX, "<?xml version='1.0'?><gpx version='1.1'>" + "".join(f"<trk><name>L{i}</name><trkseg><trkpt lat='{33 + i * .001:.3f}' lon='-117.7'/><trkpt lat='33.9' lon='-117.7'/></trkseg></trk>" for i in range(230)) + "</gpx>"); s = await st(pg, 700); check("a_file_of_230_tracks_brings_them_all", s["n"] == 230, [s["n"], s["toast"]]); await close(ctx, pg, "second_gpx")
