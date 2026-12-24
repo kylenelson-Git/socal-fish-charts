@@ -3,7 +3,7 @@ img.fishart { display: inline-block; vertical-align: middle; object-fit: contain
 img.fishart.plain { opacity: .85; }
 /* Log a catch: the species chips */
 #lfSpecies img.lfart { width: 30px; height: 18px; margin: -2px 6px 0 -2px; }
-#logForm.fast #lfSpecies .lfgrp img.lfart { width: 46px; height: 28px; margin: 0; } img.svart { width: 58px; height: 34px; }
+@media (min-width: 360px) { #logForm.fast #lfSpecies .lfgrp img.lfart { width: 46px; } } #logForm.fast #lfSpecies .lfgrp img.lfart { height: 28px; margin: 0; } img.svart { width: 58px; height: 34px; }
 /* fish counts: the landing card, the Layers list, the Plan page's card and the label on the map */
 .cntfish { white-space: nowrap; }
 img.fishart.cnt { width: 34px; height: 18px; margin: -2px 4px 0 0; }

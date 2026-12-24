@@ -1187,7 +1187,7 @@ button.beta::after { inset: -13px -8px; }
 body.placing #placeBar { display: flex; align-items: center; justify-content: center; position: fixed; z-index: 1160; top: 0; left: 0; right: 0; height: calc(52px + var(--safe-t)); padding-top: var(--safe-t); box-sizing: border-box; background: var(--sd-top, var(--navy)); color: var(--sd-top-ink, #fff); font-size: 17px; font-weight: 700; }
 body.placing #toast { top: calc(60px + var(--safe-t)) !important; bottom: auto !important; }
 /* Delete: an outline and red words, never filled like Save (Kyle, Dec 23) */
-html body #logForm #lfDelete.btn.ghost { background: transparent; color: var(--sd-danger-text, #a8101c); border: 1.5px solid var(--sd-danger-text, #a8101c); }
+html[data-sd] body #logForm #lfDelete.btn.ghost, html body #logForm #lfDelete.btn.ghost { box-shadow: none; background: transparent; color: var(--sd-danger-text, #a8101c); border: 1.5px solid var(--sd-danger-text, #a8101c); }
 html body :is(#logForm #lfMove, #logForm #lfNew, #logForm #lfAskOld, #placeCard #plCancel).btn.ghost { background: var(--sd-chip, var(--chip)); color: var(--sd-ink, var(--ink)); border: 1px solid var(--sd-rule, var(--line)); }
 body.placing > :not(#map, #placeBar, #placeCard, #toast, script, style) { visibility: hidden !important; }
 body.placing #map .leaflet-control-container { visibility: hidden; }
@@ -1279,11 +1279,12 @@ body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 
 #logForm.fast .lfquick { margin: 12px 0 0; } #logForm.fast .lfquick[hidden] { display: none; }
 #logForm.fast #lfSpecies { max-height: none; overflow: visible; }
 #logForm.fast #lfSpecies .chips { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
-#logForm.fast #lfSpecies .lfgrp button { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 62px; padding: 4px 8px; font-size: 16.5px; font-weight: 700; line-height: 1.15; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+#logForm.fast #lfSpecies .lfgrp button { overflow-wrap: break-word; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 62px; padding: 4px 8px; font-size: 16.5px; font-weight: 700; line-height: 1.15; text-align: left; white-space: normal; }
+@media (max-width: 359px) { #logForm.fast #lfSpecies .lfgrp button { padding: 4px 4px; gap: 4px; font-size: 15px; } #logForm.fast #lfSpecies .lfgrp img.lfart { width: 30px; } }
 #logForm.fast #lfSpecies > button { flex: 1 0 100%; min-height: 52px; font-size: 16px; }
 #logForm.fast #lfSpecies .lfgh { margin: 10px 0 6px; }
 #logForm.fast .lf-foot .btn { flex: 1; min-height: 48px; }
 #savedCard strong { font-size: 20px; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; } #svT:focus { outline: none; } #svArt { display: grid; } #svArt[hidden] { display: none; }
 #savedCard p { margin: 4px 0 0; font-size: 15.5px; line-height: 1.4; } #savedCard p[hidden] { display: none; }
-#savedCard .lf-head .x { flex: none; width: 44px; height: 44px; border-radius: 22px; }
+#savedCard .lf-head { padding: 0 0 8px; } #savedCard .lf-head .x { flex: none; width: 44px; height: 44px; border-radius: 22px; }
 .svbtns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 12px; } .svbtns .btn { min-width: 0; min-height: 56px; padding: 0 4px; font-size: 16px; font-weight: 700; }

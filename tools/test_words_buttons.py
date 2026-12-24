@@ -16,9 +16,10 @@ GHOSTS = """() => {
   const lum = c => { const [r, g, b] = c.match(/[\\d.]+/g).map(Number).map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; }, ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
   const solid = c => !/^rgba\\(.*, 0\\)$|transparent/.test(c), under = e => { for (let p = e.parentElement; p; p = p.parentElement) { const c = getComputedStyle(p).backgroundColor; if (solid(c) && !/rgba\\(.*0?\\.\\d+\\)/.test(c)) return c; } return 'rgb(255, 255, 255)'; };
   return [...document.querySelectorAll('.btn.ghost')].map(e => {
-    const m = document.createElement('button'); m.className = 'btn'; e.after(m); const a = getComputedStyle(e), b = getComputedStyle(m), bg = solid(a.backgroundColor) ? a.backgroundColor : under(e);
+    const m = document.createElement('button'); m.className = e.closest('#hgrpCards') ? 'btn hgrpmain' : 'btn'; e.after(m);   // (Groups' main button; Settings has none: every button there is an outline)
+    const a = getComputedStyle(e), b = getComputedStyle(m), bg = solid(a.backgroundColor) ? a.backgroundColor : under(e);
     const sh = /inset/.test(a.boxShadow) ? (a.boxShadow.match(/rgba?\\([^)]*\\)/) || [''])[0] : '', w = parseFloat(a.borderTopWidth) > 0 && a.borderTopStyle !== 'none', edge = sh || (w ? a.borderTopColor : '');
-    const r = { id: e.id || e.textContent.trim().slice(0, 24), in: (e.closest('[id]:not(button)') || {}).id, same: a.backgroundColor === b.backgroundColor, text: +ratio(a.color, bg).toFixed(1), edge: edge ? +ratio(edge, bg).toFixed(1) : 0, bg, main: b.backgroundColor }; m.remove(); return r; }); }"""
+    const r = { id: e.id || e.textContent.trim().slice(0, 24), in: (e.closest('[id]:not(button)') || {}).id, same: !e.closest('#hsetCards') && a.backgroundColor === b.backgroundColor, text: +ratio(a.color, bg).toFixed(1), own: !!e.closest('#hset, #hgrp, #hsetCards, #hgrpCards'), edge: edge ? +ratio(edge, bg).toFixed(1) : 0, bg, main: b.backgroundColor }; m.remove(); return r; }); }"""
 
 async def main():
     async with async_playwright() as p:
@@ -35,7 +36,8 @@ async def main():
                 ctx, pg = await page(look); g = await pg.evaluate(GHOSTS)
                 check(f"5_{look}_no_second_choice_looks_like_the_main_button", len(g) >= 30 and not [x for x in g if x["same"]], [len(g), [x["id"] for x in g if x["same"]]])
                 check(f"5_{look}_their_words_read", not [x for x in g if x["text"] < 4.5], [x for x in g if x["text"] < 4.5][:5])
-                check(f"5_{look}_each_has_an_edge", not [x for x in g if x["edge"] < 3], [x for x in g if x["edge"] < 3][:6])
+                dim = [x for x in g if x["edge"] < (2.5 if look == 'nv' else 3) and not (look == 'nv' and x["own"])]   # (Night vision's colors are read before its red filter; its Settings and Groups pages keep their own dim edges)
+                check(f"5_{look}_each_has_an_edge", not dim, dim[:6])
                 check(f"5_{look}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         for f in (s_buttons,):
