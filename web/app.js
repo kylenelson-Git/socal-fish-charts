@@ -7295,10 +7295,14 @@ function sunPhase(lat, lon, when) {
 }
 
 // ---------- catch log (IndexedDB: entries and photos stay on this phone) ----------
+// iPhone app: iOS cleared the log's database and left the rest, and the log isn't back from the app's own copy yet (logBack). logDb: 1 it's been here, 2 lost, 3 lost and a copy that couldn't be used put aside.
+// logGone: catches deleted since that copy was written, so they never come back from it
+let logLost = NATIVE && store.get('logDb', 0) > 1; const logGone = new Set(listOf(store.get('logGone', [])));
+const logEmptied = () => { if (!NATIVE || !(store.get('logDb', 0) || store.get('mirrorT', 0))) return; logLost = true; logGave = false; if (store.get('logDb', 0) !== 3) store.set('logDb', 2); };   // (a first install has neither: nothing was lost)
 const DB = (() => {
   let dbp = null, kept = [];   // kept: the log as last read. If the phone empties the database while the app is open, a new one starts with these, so neither the log nor the iPhone app's copy of it is lost
   const open = () => { if (dbp) return dbp; const mine = dbp = new Promise((res, rej) => { const r = indexedDB.open('sfc', 1);
-    r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('log')) { const l = db.createObjectStore('log', { keyPath: 'id' }); for (const e of kept) l.put(e); } if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos'); };
+    r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('log')) { logEmptied(); const l = db.createObjectStore('log', { keyPath: 'id' }); for (const e of kept) l.put(e); } if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos'); };
     r.onsuccess = () => { const db = r.result, off = () => { if (dbp === mine) dbp = null; }; db.onclose = off; db.onversionchange = () => { db.close(); off(); }; res(db); }; r.onerror = r.onblocked = () => rej(r.error || new Error('blocked')); });
     return mine; };
   const once = (name, mode, fn) => { let mine = null; return new Promise((res, rej) => { let tx = null, over = false;   // over: given up on, so it must not write later on
@@ -7308,6 +7312,7 @@ const DB = (() => {
   const run = (name, mode, fn) => once(name, mode, fn).catch(e => { if (e.message === 'no answer') throw e; return once(name, mode, fn); });   // one more try on a fresh connection, as the tracks have: iPhones drop it now and then
   return { all: () => run('log', 'readonly', s => s.getAll()).then(l => (kept = l)), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
     mend: (id, fn) => run('log', 'readwrite', s => { const q = s.get(id); q.onsuccess = () => { const e = q.result && fn(q.result); if (e) s.put(e); }; }),   // read and written in one step, so an edit made meanwhile is never undone; fn returns the changed entry, or nothing
+    add: list => run('log', 'readwrite', s => { for (const e of list) { const q = s.get(e.id); q.onsuccess = () => { if (!q.result && !logGone.has(e.id)) s.put(e); }; } }),   // only the ones that aren't there
     cut: () => dbp ? dbp.then(db => db.close()) : null,   // (tests only: a connection that dropped)
     photo: id => run('photos', 'readonly', s => s.get(id)), putPhoto: (id, b) => run('photos', 'readwrite', s => s.put(b, id)), delPhoto: id => run('photos', 'readwrite', s => s.delete(id)) };
 })();
@@ -7335,8 +7340,29 @@ async function fillNow() {
   if (n) { drawSaved(); renderMine(); }
   if (!ok) return true;   // they're here but not saved: the copy is read again at the next start
   fillGave = aside && !old && Date.now() - store.get('tracksFill', 0) < 2592e6 && await there(LOST);
-  if (!fillGave) { dbLost = false; store.set('tracksDb', 1); store.set('tracksFill', null); if (old) SFCN.remove(LOST).catch(() => {}); }
-  if (n) toast('Your tracks came back from the copy saved inside the app.', 6000); return true;
+  if (!fillGave) { dbLost = false; store.set('tracksDb', 1); store.set('tracksFill', null); if (old && !logLost) SFCN.remove(LOST).catch(() => {}); }
+  if (n) { fillSaid = Date.now(); toast('Your tracks came back from the copy saved inside the app.', 6000); } return true;
+}
+// The same for the catch log (logLost), with its photos: only what isn't here goes in, just as it was. False: not all of it yet, so the copy must stay as it is
+let logGave = false, logBackT = 0, fillSaid = 0;
+async function logBack() {
+  if (!logLost || logGave) return true;
+  const LOST = MIRROR + '.lost', names = await SFCN.list('mine').catch(() => null), there = f => !names || names.includes(f.slice(5)); let n = 0;
+  const pics = await SFCN.list(MIRROR_PH).catch(() => null);
+  const from = async f => {   // true when all that this copy holds is on the phone
+    const d = there(f) ? await SFCN.read(f).then(JSON.parse).catch(() => null) : {}; if (!d) return false;
+    const had = new Map((await DB.all()).map(e => [e.id, e])), log = (Array.isArray(d.log) ? d.log : []).filter(e => e && typeof e.id === 'string' && typeof e.t === 'string' && !logGone.has(e.id)), miss = log.filter(e => !had.has(e.id)); let ok = true;
+    if (miss.length) { try { await DB.add(miss); n += miss.length; } catch (e) { console.warn('saved copy, log', e); return false; } }
+    for (const e of log) { const p = e.photo, h = had.get(e.id); if (typeof p !== 'string' || (h && h.photo !== p) || logGone.has(e.id) || (pics && !pics.includes(p + '.txt'))) continue;
+      try { if (!(await DB.photo(p))) await DB.putPhoto(p, dataToBlob(await SFCN.read(`${MIRROR_PH}/${p}.txt`))); } catch (err) { console.warn('saved copy, photo', err); ok = false; } }
+    return ok; };
+  const now = await from(MIRROR), old = names && there(LOST) ? await from(LOST) : null;   // (old: null when there's none)
+  if (n) { await loadCatches(); toast(`Your ${Date.now() - fillSaid < 9000 ? 'tracks and ' : ''}catch log came back from the copy saved inside the app.`, 6000); }
+  if (!now) {   // tried again for ten minutes, then put aside, never dropped
+    logBackT = logBackT || store.get('logBack', 0) || Date.now(); if (!store.get('logBack', 0)) store.set('logBack', logBackT);
+    if (Date.now() - logBackT < 6e5 || (names && (there(LOST) || !(await SFCN.rename(MIRROR, LOST).then(() => true, () => false))))) return false; }
+  if (!now || (old === false && Date.now() - (store.get('logBack', 0) || Date.now()) < 2592e6)) { if (!store.get('logBack', 0)) store.set('logBack', Date.now()); store.set('logDb', 3); logGave = true; return true; }   // tried once at each start for a month
+  logLost = false; store.set('logDb', 1); store.set('logBack', null); if (old && !dbLost) SFCN.remove(LOST).catch(() => {}); return true;
 }
 async function mirrorNow() {
   clearTimeout(mirrorT); mirrorT = null;
@@ -7346,18 +7372,18 @@ async function mirrorNow() {
     await tracksReady; if (!(await mirrorFill())) { mirrorSoon(30000); return; }
     let mineT = tracks;   // tracks that couldn't be read just now are carried over from the copy that's there
     if (tracksFail) { const d = await SFCN.read(MIRROR).then(JSON.parse).catch(() => null); if (!d && store.get('mirrorT', 0)) { mirrorSoon(30000); return; } mineT = [...tracks, ...listOf(d && d.tracks).filter(t => goodTrack(t) && !gone.has(t.id) && !tracks.some(x => x.id === t.id))]; }
-    const log = await DB.all().catch(() => null); if (!log) return;   // never replace the copy with nothing because the database didn't open
+    const off = [...logGone]; let log = await DB.all().catch(() => null); if (log && logLost) { if (!(await logBack())) { mirrorSoon(30000); return; } log = await DB.all().catch(() => null); } if (!log) return;   // never replace the copy with nothing because the database didn't open
     const any = log.some(e => e.photo);   // the photos folder is only looked at when there are (or just were) photos: a missing folder logs an error
     const have = new Set(any || mirrorPhotos ? await SFCN.list(MIRROR_PH).catch(() => []) : []), need = new Set(); mirrorPhotos = any || have.size > 0;
     for (const e of log) {
       if (!e.photo) continue; const f = e.photo + '.txt'; need.add(f); if (have.has(f)) continue;
       const b = await DB.photo(e.photo).catch(() => null); if (b) await SFCN.write(`${MIRROR_PH}/${f}`, await blobToData(b));
     }
-    for (const f of have) if (!need.has(f)) SFCN.remove(`${MIRROR_PH}/${f}`).catch(() => {});
+    if (!logLost) for (const f of have) if (!need.has(f)) SFCN.remove(`${MIRROR_PH}/${f}`).catch(() => {});
     const n = marks.length + routes.length + mineT.length + log.length;
     if (mirrorLast >= 3 && n < mirrorLast / 2) await SFCN.remove(MIRROR + '.prev').catch(() => {}).then(() => SFCN.rename(MIRROR, MIRROR + '.prev')).catch(() => {});   // big drop: keep the previous copy too
     await SFCN.write(MIRROR, JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks: tracksOut(mineT), log, ...groupsOut() }));
-    mirrorLast = n; store.set('mirrorT', Date.now());
+    mirrorLast = n; store.set('mirrorT', Date.now()); if (!logLost) { if (store.get('logDb', 0) !== 1) store.set('logDb', 1); if (off.length) { for (const id of off) logGone.delete(id); idsSet('logGone', l => { for (const id of off) l.delete(id); }); } }
   } catch (e) { console.warn('saved copy', e); mirrorSoon(30000); }
   finally { mirrorBusy = false; }
 }
@@ -7380,6 +7406,7 @@ async function mirrorCheck() {   // at start-up, before anything is written over
 }
 if (NATIVE) {   // anything that changes marks, routes, tracks or the log schedules a fresh copy
   const set0 = store.set; store.set = (k, v) => { const ok = set0.call(store, k, v); if (k === 'marks' || k === 'routes' || k === 'crews') mirrorSoon(); return ok; };
+  const del0 = DB.del; DB.del = id => { logGone.add(id); idsSet('logGone', l => l.add(id)); return del0(id); };
   for (const k of ['put', 'mend', 'del', 'putPhoto', 'delPhoto']) { const f = DB[k]; DB[k] = (...a) => f(...a).then(r => { mirrorSoon(); return r; }); }
   document.addEventListener('visibilitychange', () => { if (document.hidden && mirrorT) mirrorNow(); });   // leaving the app: write now
 }
@@ -8429,8 +8456,8 @@ async function restoreFile(file) {
   let bad = 0, noPhoto = 0; const photoIn = async src => { const pid = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); await DB.putPhoto(pid, await dataToBlob(src)); return pid; };
   for (const e of Array.isArray(d.log) ? d.log : []) {
     const psrc = e && d.photos && typeof e.photo === 'string' && typeof d.photos[e.photo] === 'string' && d.photos[e.photo].startsWith('data:image/') ? d.photos[e.photo] : null;
-    if (e && typeof e.id === 'string' && have.has(e.id)) {   // already here: only a missing photo is filled in
-      const old = stored.get(e.id); if (psrc && old && !old.photo) { try { old.photo = await photoIn(psrc); await DB.put(old); } catch (err) { noPhoto++; } }
+    if (e && typeof e.id === 'string' && have.has(e.id)) {   // already here: only a missing photo is filled in (also one that went when the phone emptied the database)
+      const old = stored.get(e.id); if (psrc && old && (!old.photo || !(await DB.photo(old.photo).catch(() => true)))) { try { old.photo = await photoIn(psrc); await DB.put(old); } catch (err) { noPhoto++; } }
       continue; }
     const noPos = !!e && e.lat === null && e.lon === null;   // saved without a position: it comes back that way
     if (!e || typeof e.id !== 'string' || (!noPos && !hasPos(e)) || isNaN(Date.parse(e.t))) continue;
@@ -9537,6 +9564,10 @@ const nameLike = t => { const x = t.replace(/[^\p{L}\p{N} '&#./()-]/gu, ' ').rep
 const ACROSS = (g => new RegExp(`(?:^|[^\\d.])1[0-2]\\d${g}(?:[0-5]?\\d${g})?[0-5]?\\d(?:\\.\\d+)?(?:[^\\d.\\p{L}]|\\.(?!\\d)|(?:W(?:est)?|N(?:orth)?|lat(?:itude?)?)(?!\\p{L}))+(?:2[1-9]|3[0-5])${g}[0-5]?\\d(?:\\.\\d+)?(?![\\d./]|\\s*(?:ft|feet|fm|fathoms?|m|met(?:er|re)s?)(?!\\p{L}))`, 'iu'))('(?:[ \\u00a0°º˚′’\'″”"-]|(?:deg(?:rees?)?|min(?:utes?)?)\\.?)+'), across = t => ACROSS.test(t);
 // a position that couldn't be used ("Far reef 36 48.0N 121 54.0W", "Cave 33 18.4N" with no longitude) is counted as left out, never taken for the next spot's name
 const POSLIKE = /(?:^|[^\d.])(?:(?:2[1-9]|[34]\d)(?:[\s°-]{1,6}\d{1,2}\.\d+|\.\d{2,}|\.\d{2}\.\d+)[\s°'"]{0,6}(?:N(?![A-Za-z])|[,;\s/N]{1,6}[-W]?\s{0,3}1[0-2]\d[.\s°-]+\d)|1[0-2]\d(?:[\s°-]{1,6}\d{1,2}\.\d+|\.\d{2,})[\s°'"]{0,6}W(?![A-Za-z]))/i;
+// the same for ways of writing that can't be read for sure: run together ("3308.870N 12010.184W") or parted by dots ("lat 34.02.542 lon 118.33.912"), and a latitude or longitude that says so ("Lat 33.123")
+const ODDPOS = (() => { const LA = '(?:2[1-9]|[34]\\d)', LO = '1[0-2]\\d', num = d => `(?:${d}(?:[0-5]\\d){1,2}\\.\\d+|${d}\\.\\d{1,2}\\.(?!(?:19|20)\\d\\d(?!\\d))\\d+)`, any = d => `(?:${num(d)}|${d}[\\s°-]{1,4}\\d{1,2}(?:[\\s\'-]{1,3}\\d{1,2})?\\.\\d+)`, run = d => `${d}(?:[0-5]\\d){1,2}`, mk = '[\\s°\'"]{0,4}',
+  gap = '(?:[\\s,;:=/|°\'"()NW-]|\\.(?!\\d)|north|west|lat(?:itude)?|lon(?:g(?:itude)?)?|lng){1,16}', side = (n, w) => `${mk}(?:${n}|${w})(?![a-z])`, N = side('N', 'North'), W = side('W', 'West'), lab = (w, d) => `(?:^|[^a-z])(?:${w})[\\s:=.-]{0,4}${d}(?:\\d{0,4}|[\\s°-]{1,4}\\d{1,2})\\.\\d`;
+  return new RegExp(`(?:^|[^\\d.])(?:${any(LA)}${gap}${any(LO)}|${any(LO)}${gap}${any(LA)}|${num(LA)}${N}|${num(LO)}${W}|${run(LA)}${N}${gap}${run(LO)}${W}|${run(LO)}${W}${gap}${run(LA)}${N})|(?:^|[^a-z])(?:N\\s?${num(LA)}|W\\s?${num(LO)})|${lab('lat(?:itude)?', LA)}|${lab('lon(?:g(?:itude)?)?|lng', LO)}`, 'i'); })(), posLike = t => [t, t.replace(/(\d),(?=\d)/g, '$1.')].some(x => POSLIKE.test(x) || ODDPOS.test(x));   // (the second: commas for decimal points)
 function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, lon, c, raw, at: its line }], bad }
   const spots = [], bad = [], link = t => { t = String(t); return /%[2C]/i.test(t) ? t.replace(/%C2%B0/gi, '°').replace(/%2C/gi, ',').replace(/%20/g, ' ').replace(/%22/g, '"').replace(/%27/g, '\'') : t; }, fix = t => ocrFix(link(t)).trim(), sq = t => t.replace(/\s+/g, ' '), solo = t => { const m = t.match(/\d+(?:\.\d+)?/g) || []; return m.length === 1 ? (m[0].split('.')[1] || '').length : 9; };   // link: the marks in a map link as they are; solo: how many decimals the only number on a line has
   const decs = t => { const m = t.match(/\d+(?:\.\d+)?/g) || ['']; return (m[m.length - 1].split('.')[1] || '').length; }, bare = t => !!t && /\d/.test(t) && !/\p{L}{2}/u.test(t.replace(/lat(?:itude)?|lon(?:g(?:itude)?)?|lng|north|west|deg(?:rees)?|depth|feet|ft/gi, ''));   // decs: the decimals of its last number; bare: numbers with no name
@@ -9568,7 +9599,7 @@ function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, l
     if (r && inBox(r.lat, r.lon)) {
       let name = nameLike(r.name); if (!name && pend) { name = pend; const same = t => { const q = parseLine(ocrFix(t)); return !!q && q.lat === r.lat && q.lon === r.lon && (!q.two || r.two); }, [a, b] = [`${pend}, ${raw}`, `${raw} ${pend}`]; raw = same(a) || !same(b) ? a : b; }   // (the comma keeps a name ending in N or W from being read as a hemisphere; a name ending in numbers can change how the position reads, so then it goes after)
       spots.push({ name: name.slice(0, 60), lat: r.lat, lon: r.lon, c: c ?? null, raw, at, f: r.f, two: two || joined }); pend = '';
-    } else { const nm = r || POSLIKE.test(sq(L)) ? '' : nameLike(tidyName(L)); if (nm) pend = nm; else { pend = ''; if (/\d{2}/.test(L)) bad.push(L); } }
+    } else { const nm = r || posLike(sq(L)) ? '' : nameLike(tidyName(L)); if (nm) pend = nm; else { pend = ''; if (/\d{2}/.test(L)) bad.push(L); } }
   }
   // an icon beside every name reads as the same stray letters ("PY Box Canyon", "PY Kelp edge"): drop them
   const firsts = spots.map(x => (x.name.match(/^(\S{1,3})\s+\S/) || [])[1]);
@@ -9577,7 +9608,7 @@ function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, l
 }
 // a semicolon ends a spot, or sits between the numbers of one ("-117.3743;32.7621;28.5"): then the line is read whole
 const spotLines = text => String(text).split(/\r?\n/).flatMap(l => {
-  if (!l.includes(';')) return [l]; const parts = l.split(';'), all = parts.join(', '), read = (t, from) => parseLine(ocrFix(t), false, from), r = read(all); if (!r || read(all, r.k + r.f) || parts.filter(t => read(t)).length > 1 || parts.filter(across).length > 1) return parts;
+  if (!l.includes(';')) return [l]; const parts = l.split(';'), all = parts.join(', '), read = (t, from) => parseLine(ocrFix(t), false, from), r = read(all); if (!r && posLike(all.replace(/\s+/g, ' ')) && !parts.some(t => read(t))) return [all]; if (!r || read(all, r.k + r.f) || parts.filter(t => read(t)).length > 1 || parts.filter(across).length > 1) return parts;
   return r.two || !parts.some(t => { const o = read(t); return o && !elseWhere(r, o); }) ? [all] : parts; });
 const parseSpots = text => parseBlock(spotLines(text).map(t => ({ t, c: null })));
 // A position in a file is read whole or not at all: "33-17.400" is never cut short to 33, and one that isn't certain is left out and counted, never guessed.
@@ -9617,10 +9648,10 @@ function parseTable(text) {   // CSV (or tab-separated) with a header row naming
   if (head.some((h, i) => i !== iLa && i !== iLo && (/^(lat|lon|lng).*(min|sec)/.test(h) || (i === iLa + 1 && /^min/.test(h))))) return null;   // minutes in a column of their own: read as a pasted list is
   const iN0 = col(/^(name|title|waypoint|label|spot|mark)$/), iN = iN0 < 0 ? col(/name/) : iN0, iD = col(/^(desc|description|notes?|comments?)$/), out = [];
   const flip = (i, re) => new RegExp(`\\((?:[^)]*[^a-z)])?(?:${re})\\)`).test(head[i]), east = flip(iLo, 'e|east'), south = flip(iLa, 's|south'), side = (c, i) => i !== iN && i !== iD && /^(?:n|s|e|w|north|south|east|west)$/i.test(c[i] || '') ? ` ${c[i][0]}` : '';   // (N or S, E or W in a column of their own, after the numbers or in the heading)
-  const list = rows.slice(1, 5001).map(l => { const cont = torn, c = cut(l); if (cont) torn = !torn; return { c, cont, la: cellDeg((c[iLa] || '') + side(c, iLa + 1), false), lo: cellDeg((c[iLo] || '') + side(c, iLo + 1), true) }; }), signed = list.some(x => x.lo && /^\s*[-\u2212\u2013]/.test(x.c[iLo]));
+  const list = rows.slice(1, 5001).map(l => { const cont = torn, c = cut(l); if (cont) torn = !torn; return { c, cont, la: cellDeg((c[iLa] || '') + side(c, iLa + 1), false), lo: cellDeg((c[iLo] || '') + side(c, iLo + 1), true) }; });
   out.left = 0; if (rows.length > 5001) out.of = rows.length - 1;
   for (const { c, cont, la: a, lo: o } of list) { const la = a ? a.v : NaN, lo = o ? o.v : NaN;
-    if (!a || !o || !inBox(la, lo) || (a.whole && o.whole) || (o.bare && (signed || east)) || (a.bare && south)) { if (c.some(x => x) && !(cont && !a && !o)) out.left++; continue; }   // (o.bare && signed: the only one in its column without a minus)
+    if (!a || !o || !inBox(la, lo) || (a.whole && o.whole) || (o.bare && east) || (a.bare && south)) { if (c.some(x => x) && !(cont && !a && !o)) out.left++; continue; }   // (a longitude with no minus and no letter is west, as every one here is; only one that says east isn't)
     const note = iD >= 0 ? (c[iD] || '').slice(0, 300) : ''; out.push({ name: iN >= 0 ? (c[iN] || '').slice(0, 60) : '', lat: +la.toFixed(6), lon: +lo.toFixed(6), ...(note ? { note } : {}) }); }
   return out;
 }

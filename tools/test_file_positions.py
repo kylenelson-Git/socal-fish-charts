@@ -103,9 +103,11 @@ async def main():
         check("D2_the_good_row_beside_them_is_added", near(by.get("good", ("", 0, 0)), (33.29, -118.27)), got)
         check("D6_csv_counts_what_it_left_out", f"{len(BAD)} places were left out" in said, said); await ctx.close()
 
-        ctx, pg = await page()   # longitudes with no sign: west here, unless others in the same column do have their minus
+        ctx, pg = await page()   # longitudes with no sign: west here, also when others in the same column do have their minus
         got, said = await bring(pg, 'west.csv', table([("a", "33.29", "118.27"), ("b", "33.30", "118.28")])); check("D2_a_column_with_no_minus_signs_is_west", [g[2] for g in got] == [-118.27, -118.28], got)
-        got, said = await bring(pg, 'mixed.csv', table([("c", "33.31", "-118.29"), ("d", "33.32", "118.30")])); check("D2_one_without_its_minus_among_others_with_it_is_left_out", [g[0] for g in got] == ["c"] and "1 place was left out" in said, [got, said])
+        got, said = await bring(pg, 'mixed.csv', table([("c", "33.31", "-118.29"), ("d", "33.32", "118.30")])); check("D2_one_without_its_minus_among_others_with_it_is_west_too", [(g[0], g[2]) for g in got] == [("c", -118.29), ("d", -118.30)] and "left out" not in said, [got, said])
+        got, said = await bring(pg, 'mixed2.csv', table([("m1", "33.41", "118.41"), ("m2", "33.42", "-118.42"), ("m3", "33.43", "118.43"), ("m4", "32.44", "114.6"), ("m5", "33.45", "122.9"), ("m6", "33-46.0", "118-16.2"), ("m7", "33.47", "118.47 E"), ("m8", "33.48", "118.48 East"), ("m9", "33.49", "118.49W")]))
+        check("D2_only_an_east_that_is_written_is_left_out", [(g[0], g[2]) for g in got] == [("m1", -118.41), ("m2", -118.42), ("m3", -118.43), ("m4", -114.6), ("m5", -122.9), ("m6", -118.27), ("m9", -118.49)] and "2 places were left out" in said, [got, said])
         got, said = await bring(pg, 'cols.csv', table([("e", "33-17.4", "S", "118-16.2", "W"), ("f", "33-18.4", "N", "118-16.2", "E"), ("g", "33-19.4", "N", "118-16.2", "W")], head=("Name", "Latitude", "N/S", "Longitude", "E/W")))
         check("D2_south_and_east_in_a_column_of_their_own", [g[0] for g in got] == ["g"], [got, said])
         got, said = await bring(pg, 'east.csv', table([("h", "33.33", "118.31")], head=("Name", "Latitude (degrees_north)", "Longitude (degrees_east)"))); check("D2_a_column_called_east_is_east", not got, [got, said])
@@ -157,6 +159,18 @@ async def main():
         got, said = await bring(pg, 'again.csv', table([("x", "33-17.4", "118-16.2"), ("y", "oops", "118-16.2")])); check("D6_with_what_was_already_saved_too", not got and "already have" in said and "1 place was left out" in said, [got, said])
         got, said = await bring(pg, 'none.csv', table([("x", "36.8", "-121.9"), ("y", "36.9", "-121.9")])); check("D6_with_nothing_to_add_it_says_why", not got and "2 places were left out" in said and "No spots found" not in said, [got, said])
         got, said = await bring(pg, 'fine.csv', table([("z", "33.50", "-118.50")])); check("D6_nothing_left_out_says_nothing", len(got) == 1 and "left out" not in said, said)
+        # one that can't be read for sure is counted, and is never the name of the spot after it
+        ODD = ["3308.870N 12010.184W Lobster", "Lobster 3308.870N 12010.184W", "3308.870 N, 12010.184 W", "N3308.870 W12010.184", "3308.870 -12010.184 Lobster", "330852N 1201011W Lobster", "3308N 12010W Lobster", "12010.184W 3308.870N Lobster", "Reef lat 34.02.542 lon 118.33.912", "Lat: 34.02.542, Long: 118.33.912 Reef",
+               "Latitude 34.02.5 Longitude 118.33.9", "Reef 34.02.542N 118.33.912W", "N34.02.542 W118.33.912 Reef", "lon 118.33.912 lat 34.02.542 Reef", "Reef lat 3402.542 lon 11833.912", "34.02.542 / 118.33.912 Reef", "Reef 34.02.542 North 118.33.912 West", "3308.870N;12010.184W;Lobster", "Kelp 33.5, 32,4033 / -118,5680", "Big O Lat: 32\u00b024'60.0\"N Long: 117\u00b01'32.5\"W"]
+        after = {}
+        for i, t in enumerate(ODD): after[t] = await pg.evaluate("t => { const r = sfcT.parseSpots(t); return [r.spots.map(x => [x.name, x.lat, x.lon]), r.bad.length]; }", f"Cave 33 17.4N 118 16.2W\n{t}\n33 20.0N 118 20.0W")
+        wrong = {t: r for t, r in after.items() if r != [[["Cave", 33.29, -118.27], ["", 33.333333, -118.333333]], 1]}; check("D6_a_position_that_isnt_sure_is_counted_and_names_nothing", not wrong, wrong)
+        two = await pg.evaluate("t => { const r = sfcT.parseSpots(t); return [r.spots.map(x => [x.name, x.lat, x.lon]), r.bad.length]; }", "Cave 33 17.4N 118 16.2W\nReef\nLat 34.02.542\nLon 118.33.912\n33 20.0N 118 20.0W"); check("D6_on_two_lines_too", [x[0] for x in two[0]] == ["Cave", ""] and two[1] == 2, two)
+        got, said = await bring(pg, 'odd.txt', "Cave 32 17.4N 117 16.2W\n3308.870N 12010.184W Lobster\nReef lat 34.02.542 lon 118.33.912\n32 20.0N 117 20.0W\n".encode()); check("D6_the_message_counts_them", len(got) == 2 and "2 lines were left out" in said and not any('Lobster' in g[0] or 'Reef' in g[0] for g in got), [got, said])
+        # and names with numbers in them stay names
+        NAMES = ["Dec 11 2026 lobster", "Spot 3308", "Reef 12010", "43.50 fathoms", "Hole at 3308.8 ft", "Lat 33 line", "Trip 12.11.2026", "Buoy 46222 west", "Rock no. 2433", "Ledge 27.55 nm out", "Hoop net 34.5 lb bug", "N edge 120", "Kelp 2300-2345", "Reef 25.12.2026 north side", "Sand 33, 34 and 120", "Depth 27,30 fathoms"]
+        kept = {t: await pg.evaluate("t => { const r = sfcT.parseSpots(t); return [r.spots.map(x => x.name), r.bad.length]; }", f"{t}\n33 20.0N 118 20.0W") for t in NAMES}; was = {t: r for t, r in kept.items() if r[1] or len(r[0]) != 1 or not r[0][0]}
+        check("D6_a_name_with_numbers_is_still_a_name", not was, was)
         for head in ("Waypoint Name", "WPT_NAME", "Spot name", "name (short)"):
             n = len(await marks(pg)); got, said = await bring(pg, 'h.csv', table([(f"by {head}", f"{33.6 + n / 100:.2f}", "-118.50")], head=(head, "Latitude", "Longitude"))); check(f"D6_names_come_from_a_column_called_{head.replace(' ', '_')}", [g[0] for g in got] == [f"by {head}"], got)
         got, said = await bring(pg, 'h2.csv', table([("harbor x", "Right one", "33.80", "-118.60")], head=("Harbor name", "Name", "Latitude", "Longitude"))); check("D6_a_column_called_just_name_comes_first", [g[0] for g in got] == ["Right one"], got)
