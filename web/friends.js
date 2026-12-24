@@ -43,7 +43,7 @@ window.sfcFriendsStart = A => {
   const find = id => A.crews.find(c => c.i === id && c.pr);
   const waiting = c => c.own && !c.fm;   // my link, nobody's accepted it yet
   const nameOf = c => c.n || 'your friend';
-  const site = () => (NATIVE ? window.SFCN.site : location.origin + location.pathname);
+  const site = () => A.siteAddr();
 
   // ---------- the link ----------
   const linkOf = c => `${site()}#friend=${b64u(JSON.stringify({ v: 2, i: c.i, k: c.k, j: c.j, f: A.crewMe() || 'A friend' }))}`;
@@ -285,5 +285,5 @@ window.sfcFriendsStart = A => {
   render();
   const endedNote = c => `No longer friends. This saved chat stays on this phone until ${ended(c)}.`;
   return { render, link, open, gone, synced, pickHtml, pickWire, picked, pickSend, endedNote,
-    test: { list: () => pals().map(c => ({ i: c.i, n: c.n, own: !!c.own, fm: c.fm || null, gone: c.gone || null, wait: waiting(c) })), open: id => open(id), posts: id => A.crewPosts(id), fromLink } };
+    test: { link: linkOf, list: () => pals().map(c => ({ i: c.i, n: c.n, own: !!c.own, fm: c.fm || null, gone: c.gone || null, wait: waiting(c) })), open: id => open(id), posts: id => A.crewPosts(id), fromLink } };
 };

@@ -594,6 +594,8 @@ body.hbarup #hset { padding-bottom: calc(92px + var(--safe-b, 0px)); }
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
 #hset svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 #hset .hsetcards { display: grid; gap: 14px; }
+#hset :is(#setTop, #hsetPage) { display: grid; gap: 14px; min-width: 0; }   /* another site's card and pages (app.js, setTop and PAGES): laid out as the cards here */
+#hset #setTop:empty, #hset.hsetsub .hsetcards > :not(#hsetPage) { display: none; }
 #hset .hsetcard { min-width: 0; padding: 1px; background: var(--pg-line); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); }
 #hset .hsetcard > div { min-width: 0; padding: 14px 16px 16px; background: var(--pg-panel); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); }
 #hset .hsetcard:has(#setGroup[hidden]) { display: none; }   /* Groups only when Groups is on (app.js's setOpen shows #setGroup then) */

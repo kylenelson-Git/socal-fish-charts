@@ -73,7 +73,9 @@ window.sfcHomeStart = A => {
   const lastTab = { plan: 'today', log: 'marks', groups: 'groups' };
   const isLink = h => /=/.test(h || '');                 // #spots=, #crew=, #chat=, #bite=
   const tileOn = s => !(s in TILES_ON) || (TILES_ON[s] && (s !== 'groups' || !!crewApi()));
-  const secOf = h => { const k = String(h || '').replace(/^#/, ''); if (!k) return 'home'; return SECS.includes(k) ? (tileOn(k) ? k : 'home') : 'map'; };
+  // another site's own pages (app.js, PAGES: none here) are steps inside Settings, each with an address; without them #account and #subscribe are Settings
+  const PAGES = A.PAGES || new Map(), named = h => (/^#[a-z]{1,20}$/.test(h || '') && !SECS.includes(h.slice(1)) ? h.slice(1) : null);
+  const secOf = h => { const k = String(h || '').replace(/^#/, ''); if (!k) return 'home'; if (named(h) && (PAGES.has(k) || k === 'account' || k === 'subscribe' || (A.SITE && A.SITE.edition))) return 'settings'; return SECS.includes(k) ? (tileOn(k) ? k : 'home') : 'map'; };
   const addr = s => (s === 'home' ? location.pathname + location.search : '#' + s);
   let cur = null, depth = 0, routing = false;
   let PG = null;   // the section pages (pages.js, v0.31.0): null when they're off or a mistake took them out, and then every section is as in v0.29.1
@@ -149,9 +151,9 @@ window.sfcHomeStart = A => {
   const replace = guard(function replace(s) { history.replaceState({ sfc: s, d: depth }, '', addr(s)); trail[depth] = s; show(s); });
   /** Kyle, Dec 14, 7:42 AM ("back swipe returns to the list"): a screen inside a section's page (a catch's details, Bring in, save out) is a step of its own,
       so the back gesture closes it and lands on the page's list; the page's own Back button steps back through it the same way (pages.js, logpage.js) */
-  const step = guard(function step(sub, id) {
+  const step = guard(function step(sub, id, at) {   // at: an address of its own
     if (!cur || cur === 'home') return false;
-    history.pushState({ sfc: cur, d: depth + 1, sub, id: id == null ? null : String(id) }, '', addr(cur)); depth++; trail.length = depth; trail[depth] = cur; return true;
+    history.pushState({ sfc: cur, d: depth + 1, sub, id: id == null ? null : String(id) }, '', at || addr(cur)); depth++; trail.length = depth; trail[depth] = cur; return true;
   });
   /** a section's panel or Settings closed on its own: back to the map if that's where it was opened from, else the map in its place */
   let afterPop = null;   // what to do once that step back has landed (the browser steps back a moment later)
@@ -164,11 +166,20 @@ window.sfcHomeStart = A => {
   });
   /** a close button: back where the person came from, or Home when there's nothing to go back to */
   const back = guard(function back() { const st = history.state; if (st && st.sfc && st.d > 0) history.back(); else go('home'); });
+  // opens one of those pages: over Settings, or over the page it was opened from; one with another place for Back gets that step first
+  let want = null;   // the page an address asked for at the start, before the other site's script named its pages
+  const onPage = () => { const s = history.state; return cur === 'settings' && s && s.sub === 'page' ? s.id : null; };
+  const openPage = guard(function openPage(name) {
+    want = null; if (onPage() === name) return; if (cur !== 'settings') go('settings');
+    if (!PAGES.has(name) || !(PG && PG.step && PG.owns('settings'))) return;
+    if (!onPage()) { const up = []; for (let p = PAGES.get(name); PAGES.has(p) && p !== name && !up.includes(p); p = PAGES.get(p)) up.unshift(p); for (const p of up) step('page', p, '#' + p); }
+    step('page', name, '#' + name); PG.step('settings', 'page', name);
+  });
   const popped = guard(function popped(hash = location.hash) {
-    toMapAt = 0;
+    toMapAt = 0; want = null;
     let st = history.state;
     if (!st || !SECS.includes(st.sfc) || typeof st.d !== 'number') {   // a new step, from a typed or tapped #address or a link: name it, so the back gesture knows it
-      st = { sfc: secOf(hash), d: depth + 1 }; history.replaceState(st, '', location.href); trail.length = st.d;
+      st = { sfc: secOf(hash), d: depth + 1, ...(PAGES.has(named(hash)) ? { sub: 'page', id: named(hash) } : {}) }; history.replaceState(st, '', location.href); trail.length = st.d;
     }
     const dir = st.d < depth ? -1 : st.d > depth ? 1 : 0;   // which way this step went
     depth = st.d; trail[depth] = st.sfc;
@@ -199,6 +210,15 @@ window.sfcHomeStart = A => {
       if (cur === 'home') { draw(); askIfNoPort(); } if (PG) PG.drawSoon(); return;
     }
     if (k === 'draw' || k === 'port') { drawSoon(); if (PG) PG.drawSoon(); return; }
+    if (k === 'pages') {   // the other site's script named its pages: the one the address asked for
+      const s = history.state, n = want || onPage(); if (cur !== 'settings' || !PAGES.has(n)) return;
+      if (want) openPage(n); else if (PG && PG.step) PG.step('settings', 'page', s.id); return;
+    }
+    if (k === 'open') {
+      if (v === 'settings') { if (cur !== 'settings') go('settings'); else if (onPage()) { step(null); if (PG && PG.step) PG.step('settings', null, null); } }
+      else if (v === 'map') go('map'); else if (PAGES.has(v)) openPage(v); return;
+    }
+    if (k === 'title') { if (PG && PG.title) PG.title(v); return; }
     if (k === 'reveal') { if (PG) PG.reveal(v); return; }   // app.js is about to scroll to a part of Plan (All bait reports): a page opens that part's card first
     if (k === 'screen') { paintStyle(); drawSoon(); return; }   // the Screen setting or the hour changed the style (v0.34.0): the switch, and the picture's colors
     if (k === 'tab' && v === 'trip') A.planInit();   // the Trip plan tab: its day buttons, trip length and fish drawn fresh each time it opens (app.js's tab() does this only for Today)
@@ -790,6 +810,7 @@ window.sfcHomeStart = A => {
       }
       return;
     }
+    if (s === 'settings') want = named(h);
     if (s !== 'home') { history.replaceState({ sfc: 'home', d: 0 }, '', addr('home')); history.pushState({ sfc: s, d: 1 }, '', addr(s)); depth = 1; trail.push('home', s); }
     else { history.replaceState({ sfc: 'home', d: 0 }, '', addr('home')); depth = 0; trail.push('home'); }
     show(s);

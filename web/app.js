@@ -57,8 +57,18 @@ const CFG = {
   tides: { 'Dana Point Harbor': ['TWC0419', 'San Clemente'], 'Oceanside Harbor': ['TWC0419', 'San Clemente'],
     'Mission Bay': ['TWC0413', 'Quivira Basin, Mission Bay'], 'Point Loma': ['TWC0405', 'Point Loma'] },
 };
+// What differs on another site made from this app's code, all on one line of index.html (sfc-site; empty here). Only these names count, each checked
+const SITE = (() => {
+  let j = null; try { j = JSON.parse(document.querySelector('meta[name="sfc-site"]').content); } catch (e) { /* none */ }
+  const url = v => /^https:\/\/[\w.-]+(:\d+)?(\/[\w.\/-]*)?$/.test(v), page = v => /^[\w-][\w.\/-]{0,99}$/.test(v);
+  const ok = { edition: v => /^[a-z]{1,20}$/.test(v), share: url, friends: url, feedbackKey: v => /^[\w-]{8,64}$/.test(v), backupNote: v => v.length > 0 && v.length < 1000, privacy: page, terms: page };
+  return Object.freeze(Object.fromEntries(Object.keys(ok).filter(k => j && typeof j[k] === 'string' && ok[k](j[k])).map(k => [k, j[k]])));
+})();
+if (SITE.friends) CFG.crewApi = SITE.friends;
+if (SITE.feedbackKey) CFG.feedbackKey = SITE.feedbackKey;
 const NATIVE = !!(window.SFCN && window.SFCN.on);   // inside the iPhone app (see native.js): live data, offline tiles and the share sheet come from there
 const ONBOARD = navigator.webdriver !== true;
+const siteAddr = () => NATIVE ? SFCN.site : SITE.share || location.origin + location.pathname;   // where a shared link opens
 const TELL = CFG.friends ? 'Tell friends or groups' : 'Tell my group';   // v0.30: the button that sends a spot or a hot bite
 // iOS home-screen web apps with a see-through status bar end the page one status bar short of the bottom (a long-standing WebKit bug).
 // app.css (html.iosicon) asks for the whole screen; while the page is still short, the strip below it already clears the home bar:
@@ -132,10 +142,27 @@ function giveIds(k, list) {   // an id for each one without a good one of its ow
 // Connection points (paid parts plug in here; the free app has none): whoever listens is told what was saved, after the save worked. A mistake in a
 // listener never reaches the app.
 const door = (() => { const subs = {}, oops = e => console.error('connection point', e);
-  return { on: (name, f) => { const l = subs[name] = subs[name] || new Set(); l.add(f); return () => { l.delete(f); }; },
-    tell: (name, x) => { for (const f of [...subs[name] || []]) try { const p = f({ ...x }); if (p && typeof p.catch === 'function') p.catch(oops); } catch (e) { oops(e); } } }; })();
+  const call = (f, x, bad) => { try { const p = f({ ...x }); if (p && typeof p.catch === 'function') p.catch(e => { oops(e); bad(); }); return true; } catch (e) { oops(e); return false; } };
+  const late = {};   // what a listener that comes late is still told: that the app is ready, and Settings when it's open
+  return { late, call, on: (name, f) => { const l = subs[name] = subs[name] || new Set(); l.add(f); if (late[name]) late[name](f); return () => { l.delete(f); }; },
+    tell: (name, x, bad = () => {}) => [...subs[name] || []].map(f => call(f, x, bad)) }; })();   // which listeners managed; bad: one failed a moment later
 const said = (kind, id, act, by = 'person') => door.tell('saved', { kind, id, act, by });   // act: add, change, delete or restore; by: person, app or sync
-window.sfcDoor = { v: 1, on: door.on };
+window.sfcDoor = { v: 1, on: door.on, site: SITE, gate: null };
+// "Is this included?" This app always says yes. Another site's gate can say why not: sign in, not in the plan, or no signal for too long. No answer, an
+// odd one or a mistake is a yes. Warnings, protected areas and the person's own things never ask
+const ALWAYS = new Set(['alerts', 'storms', 'mpa', 'zones', 'backup', 'marks', 'routes', 'tracks', 'catches', 'log']);
+const can = f => { const g = window.sfcDoor.gate; if (typeof g !== 'function' || ALWAYS.has(f)) return true;
+  try { const a = g(f); return ['signin', 'plan', 'signal'].includes(a) ? a : true; } catch (e) { console.error('connection point', e); return true; } };
+// The place for another site's card, above the first one in Settings, and that site's own pages (home.js and pages.js show them). When nobody draws there
+// (its script is missing, stopped or never came) a plain card says so; nothing else in the app waits for it
+const PAGES = new Map(), setTop = SITE.edition ? Object.assign(document.createElement('div'), { id: 'setTop' }) : null;   // PAGES: name -> where Back goes
+if (setTop) $('#setCard > .lf-head').after(setTop);
+let siteLate = false;   // every script has had its chance to listen
+const plainCard = el => { el.innerHTML = '<div class="hsetcard"><div><h2>Account</h2><p>Account isn’t working right now.</p></div></div>'; };
+const drawnBy = (name, el, x) => { el.replaceChildren(); const ok = door.tell(name, x, () => plainCard(el)); if (ok.length ? ok.includes(false) : siteLate) plainCard(el); };
+const drawTop = () => { if (setTop) drawnBy('settings', setTop, { top: setTop }); };
+door.late.settings = () => { if (!$('#setCard').hidden) drawTop(); };
+if (setTop) { const l = () => { if (!siteLate) { siteLate = true; if (!setTop.childElementCount) door.late.settings(); } }; document.addEventListener('DOMContentLoaded', l); setTimeout(l, 10000); }
 // Marks, routes and tracks are lists in the phone's storage, and two tabs can have the app open. Each tab remembers what it last saw there (was), so a
 // save writes only what this tab changed on top of what is stored now. Nothing is dropped from a list unless Delete was tapped on it here (gone) or
 // it is no longer there because another tab deleted it.
@@ -7693,12 +7720,13 @@ const blobToData = b => new Promise((res, rej) => { const r = new FileReader(); 
 const dataToBlob = s => { const c = s.indexOf(','), type = (/^data:([^;,]+)/.exec(s) || [])[1] || 'application/octet-stream', bin = atob(s.slice(c + 1)), u = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type }); };
 const nOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;   // "1 route", "2 routes"
+const backupText = (log, photos) => JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks, log, photos, ...groupsOut() });
 async function backupAll() {
   toast('Building your backup…', 0);
   let log; const photos = {};
   try { log = await DB.all(); } catch (e) { toast('⚠️ Couldn’t read your catch log, so no backup was made. Close the app, open it again and try once more.', 9000); return; }   // v0.18.4: never a "saved" backup that's missing the log
   for (const e of log) if (e.photo) { const b = await DB.photo(e.photo).catch(() => null); if (b) photos[e.photo] = await blobToData(b); }
-  const name = `saltwater-dashboard-backup-${laDay(new Date())}.json`, text = JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks, log, photos, ...groupsOut() });
+  const name = `saltwater-dashboard-backup-${laDay(new Date())}.json`, text = backupText(log, photos);
   const counts = `${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(tracks.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}`;
   $('#toast').hidden = true;
   if (!NATIVE) {   // phones: the share menu (Save to Files for iCloud Drive or Google Drive, the Drive app, AirDrop) needs a fresh tap
@@ -7771,6 +7799,7 @@ async function restoreFile(file, { groups = true, quiet = false } = {}) {
   if (file.size > 300e6) return no('That file is too big to be a backup.');
   let d; try { d = JSON.parse(await file.text()); } catch (e) { return no('That isn’t a Saltwater Dashboard backup file.'); }
   if (!d || d.app !== 'socal-fish-charts') return no('That isn’t a Saltwater Dashboard backup file.');   // the id inside stays the old one, so old backups still restore
+  if (SITE.edition && d.from !== SITE.edition) groups = false;   // another edition's file: its fishing groups stay out
   const had = new Set(marks.map(x => x.id)), of = k => Array.isArray(d[k]) ? d[k] : [];
   for (const x of of('marks')) { const m = cleanOf.mark(x); if (!m) { failed.mark++; continue; } if (had.has(m.id) || marks.some(o => o.lat === m.lat && o.lon === m.lon)) { same.mark++; continue; }
     m.name = m.name || `Mark ${marks.length + 1}`; marks.push(m); added.mark++; }
@@ -7797,7 +7826,7 @@ async function restoreFile(file, { groups = true, quiet = false } = {}) {
   const ng = sum.groups = groups ? groupsIn(d) : of('groups').filter(g => g && CREW_ID.test(g.i || '') && CREW_KEY.test(g.k || '')).length;   // (left out: how many the file had)
   drawMarks(); drawSaved(); renderMine(); await loadCatches();
   const short = bad || noPhoto ? ` ⚠️ ${[bad ? nOf(bad, 'catch', 'catches') : '', noPhoto ? nOf(noPhoto, 'photo') : ''].filter(Boolean).join(' and ')} couldn’t be saved. This phone’s storage may be full: free some space and restore the same file again. What’s already here is skipped.` : '';
-  if (!keepFailed && !quiet) toast(`Restored ${nOf(added.mark, 'mark')}, ${nOf(added.route, 'route')}, ${nOf(added.track, 'track')} and ${nOf(added.catch, 'catch', 'catches')} (duplicates skipped).${ng ? ` ${nOf(ng, 'code group')} came back too.` : ''}${short}`, short ? 12000 : 5000);
+  if (!keepFailed && !quiet) toast(`Restored ${nOf(added.mark, 'mark')}, ${nOf(added.route, 'route')}, ${nOf(added.track, 'track')} and ${nOf(added.catch, 'catch', 'catches')} (duplicates skipped).${!ng ? '' : groups ? ` ${nOf(ng, 'code group')} came back too.` : ' Groups were left out: rejoin them with the invite link.'}${short}`, short ? 12000 : 5000);
   return sum;
 }
 // ---------- connection points: a person's saved things, for the paid parts (the shapes are a backup file's) ----------
@@ -7843,7 +7872,10 @@ async function emptyPhone() {   // Remove from this phone: the person's own thin
   try { await DB.empty(); } catch (e) { console.error(e); ok = false; }
   drawMarks(); drawSaved(); await loadCatches(); return ok;
 }
-Object.assign(window.sfcDoor, { list: savedList, get: async (kind, id) => (await savedList(kind)).find(x => x.id === id) || null, photo: async id => (await DB.photo(id)) || null, put: wayIn,
+Object.assign(window.sfcDoor, { can, toast: text => toast(String(text), 5000), icon: name => /^[a-z]{1,20}$/.test(name) ? `<i class="ic ic-${name}" aria-hidden="true"></i>` : '',
+  pages: names => { for (const [n, back] of Array.isArray(names) ? names.map(n => [n]) : Object.entries(names || {})) if (typeof n === 'string' && /^[a-z]{1,20}$/.test(n)) PAGES.set(n, typeof back === 'string' ? back : 'settings'); homeHook('pages'); },
+  open: name => { if (window.sfcHomeUp) homeHook('open', name); else if (name === 'map') setClose(); else if (name === 'settings' || PAGES.has(name)) setOpen(); }, title: text => homeHook('title', String(text)),
+  list: savedList, get: async (kind, id) => (await savedList(kind)).find(x => x.id === id) || null, photo: async id => (await DB.photo(id)) || null, put: wayIn,
   putPhoto: async (id, b) => { if (!PHOTO_ID.test(id) || !(b instanceof Blob)) return false; try { await DB.putPhoto(id, b); return true; } catch (e) { return false; } },
   count: async () => { keptCheck(); return { mark: marks.length, route: routes.length, track: tracks.length, catch: (await DB.all()).length, photo: (await DB.photoIds()).length }; },
   backup: () => backupAll(), restore: (file, o = {}) => restoreFile(file, { groups: o.groups !== false, quiet: true }), clear: emptyPhone });
@@ -9415,7 +9447,7 @@ const b64u = str => { let bin = ''; for (const x of new TextEncoder().encode(str
 const unb64u = str => new TextDecoder().decode(Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)));
 function shareSpots(list, label) {
   if (!list.length) { toast('No spots to share yet.'); return; }
-  const url = `${NATIVE ? SFCN.site : location.origin + location.pathname}#spots=${b64u(JSON.stringify({ v: 1, s: list.slice(0, 300).map(m => { const a = [String(m.name || '').slice(0, 60), +(+m.lat).toFixed(5), +(+m.lon).toFixed(5), m.type || 'pin'], t = btagList(m.bot); return t.length ? [...a, t.join(',')] : a; }) }))}`;
+  const url = `${siteAddr()}#spots=${b64u(JSON.stringify({ v: 1, s: list.slice(0, 300).map(m => { const a = [String(m.name || '').slice(0, 60), +(+m.lat).toFixed(5), +(+m.lon).toFixed(5), m.type || 'pin'], t = btagList(m.bot); return t.length ? [...a, t.join(',')] : a; }) }))}`;
   const text = `${list.length === 1 ? `Fishing spot: ${label}` : `${list.length} fishing spots`} (Saltwater Dashboard). Open the link to add ${list.length === 1 ? 'it' : 'them'} to your map:`;
   const title = list.length === 1 ? label : `${list.length} fishing spots`;
   if (NATIVE) SFCN.share({ title, text, url }).catch(() => copy(`${text} ${url}`));
@@ -9623,7 +9655,7 @@ async function crewRemove(c, mid) {   // the leader: that phone's token stops wo
 }
 async function crewHandOff(c, mid) { const rt = await crewKeys(c); const r = await crewFetch(`/v1/crews/${c.i}/members/${mid}/lead`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: '{}' }); c.lead = r.lead; saveCrews(); crewMemMemo.delete(c.i); }
 async function crewClaim(c) { await crewReady(c); const rt = await crewKeys(c); const r = await crewFetch(`/v1/crews/${c.i}/claim`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: '{}' }); c.lead = r.lead; saveCrews(); crewMemMemo.delete(c.i); }
-const crewLink = c => `${NATIVE ? SFCN.site : location.origin + location.pathname}#crew=${b64u(JSON.stringify({ v: c.j ? 2 : 1, i: c.i, k: c.k, ...(c.j ? { j: c.j } : {}), n: c.n }))}`;
+const crewLink = c => `${siteAddr()}#crew=${b64u(JSON.stringify({ v: c.j ? 2 : 1, i: c.i, k: c.k, ...(c.j ? { j: c.j } : {}), n: c.n }))}`;
 function crewInvite(c) {
   const url = crewLink(c), text = `Join my code group “${c.n}” on Saltwater Dashboard. We share spots and hot bites, private to the group. Open the link to join:`;
   if (NATIVE) SFCN.share({ title: c.n, text, url }).catch(() => copy(`${text} ${url}`));
@@ -10572,7 +10604,7 @@ function setOpen() {
   $('#setKn').value = S.speed || 20; $('#setDash').checked = S.navDash !== false;
   $('#setGroup').hidden = !crewApi(); $('#setMe').value = crewMe(); setPushUI();   // v0.23.1: even with no groups (a new Home Screen app)
   $('#setVer').textContent = `Saltwater Dashboard ${VERSION}${NATIVE ? ' · iPhone app' : HOME_APP ? ' · Home Screen app' : ''}`;
-  const c = $('#setCard'); c.hidden = false; c.scrollTop = 0; $('#btnSet').setAttribute('aria-expanded', 'true'); optShow(false);
+  const c = $('#setCard'); c.hidden = false; c.scrollTop = 0; $('#btnSet').setAttribute('aria-expanded', 'true'); optShow(false); drawTop();
 }
 function setClose() { $('#setCard').hidden = true; $('#btnSet').setAttribute('aria-expanded', 'false'); homeHook('setClosed'); }
 $('#btnSet').onclick = () => { if ($('#setCard').hidden) setOpen(); else setClose(); };
@@ -10646,6 +10678,8 @@ if (NATIVE) {   // the iPhone app keeps its own saved copy, so the website's "ad
   document.documentElement.classList.add('native');
   $('#backupNote').textContent = 'The iPhone app also keeps a copy of your spots and log in its own files, so they survive iOS clearing storage and come along in your iPhone backup. Backup files are for moving to another phone or a computer. They contain your exact spots, so keep them private.';
 }
+if (SITE.backupNote) $('#backupNote').textContent = SITE.backupNote;
+for (const k of ['privacy', 'terms']) if (SITE[k]) for (const a of $$(`a[href="${k}.html"]`)) a.setAttribute('href', SITE[k]);
 for (const el of document.querySelectorAll('#cyear, #cyear2')) el.textContent = new Date().getFullYear();   // Copernicus asks for the year of the data in its credit (water color, kelp)
 checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500); setTimeout(() => checkPushLink(), 1200);
 if (liveShare) {   // sharing when the app was last closed: carry on until the time picked, and say so; past it, it's over
@@ -10671,7 +10705,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => (
 apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
-  window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
+  window.sfcHomeStart({ $, $$, esc, store, CFG, SITE, PAGES, drawTop, drawPage: (name, root) => drawnBy('page', root, { name, root }), leftPage: name => door.tell('left', { name }), VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
     harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, tempsNote: () => !!(D && Array.isArray(D.heads) && D.heads.some(x => /temperature/i.test(String(x)))), lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return todayTemp(); },
@@ -10697,7 +10731,7 @@ else $('#home').hidden = true;   // home.js didn't load: the same
 // ---------- Friends (friends.js, v0.30): it gets exactly these pieces of the app; the app asks it things through friendsCall ----------
 // Its own piece (Bennett's rule): CFG.friends = false shows no Friends at all, and a mistake in friends.js leaves the groups working.
 if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') try {
-  FR = window.sfcFriendsStart({ $, esc, store, CFG, NATIVE, toast, copy, b64u, unb64u, cleanStr, okNum, CREW_ID, CREW_KEY, PRIV, fmtWkd,
+  FR = window.sfcFriendsStart({ $, siteAddr, esc, store, CFG, NATIVE, toast, copy, b64u, unb64u, cleanStr, okNum, CREW_ID, CREW_KEY, PRIV, fmtWkd,
     crewApi, crewCreate, crewJoin, crewSync, crewMembers, crewLeave, crewCard, cwHead, meField, takeMe, crewMe, crewPosts, crewPostHtml, crewMine, crewLeads, crewDelete,
     crewChat, crewKept, setCrewChat, setCrewKept, chatNew, chatSend, crewAgo, crewChatOpen, crewJoinGo, crewJoinCard, crewLink, liveCard, renderCrews, drawCrew, saveCrews, crewSpot,
     pals, palOk, palSure, crewFetch, liveDrop, iosTab, crewEnded, GONE_DAYS, grpTab: () => tab('groups'),
@@ -10717,6 +10751,8 @@ if (window.sfcT) window.sfcT.layers = { apply, windAt, day: async k => { await l
   reading: (a, o) => { const t = temp(a, o), c = curShown() === 'off' ? null : curMapAt(a, o); return { day: tempsDayNow(), t: t == null ? null : +t.toFixed(2), cur: c && { kind: curPastOn() ? 'past' : fcAhead() ? 'fc' : 'now', solid: !fcAhead(), t: curSel ? curSel.t : null, kn: +(Math.hypot(c.u, c.v) * 1.94384).toFixed(3) } }; } };
 if (window.sfcT) window.sfcT.short = { at: () => { const b = tapMarker && !$('#readout').hidden && tapMarker.getElement() && tapMarker.getElement().getBoundingClientRect(); return b ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }, spots: () => SP.spots, open: s => { map.setView([s.lat, s.lon], 10, { animate: false }); showReadout(L.latLng(s.lat, s.lon), s); },
   again: () => rdArgs && showReadout(...rdArgs), fix: (la, lo, ago) => { lastFix = { ll: L.latLng(la, lo), t: Date.now() - ago }; }, dist: () => rdDist(), fresh: () => rdFresh(), mark: m => markSpot(m), tap: (la, lo, spot, buoy) => showReadout(L.latLng(la, lo), spot || null, buoy || null), buoys: () => D.buoys, boat: (la, lo) => boatFix('locate', L.latLng(la, lo), 10, null, null, true), wind: () => W, scrub: i => { wxF = i; } };   // tools/test_short_panel.py
+if (window.sfcT) window.sfcT.links = { crew: () => crewLink(crews[0]), friend: () => FR.test.link(crews[0]), server: () => crewApi(), backup: async () => backupText(await DB.all(), {}) };   // tools/test_connection_points.py
 if (window.sfcT) window.sfcT.catchPlace = { reload: loadCatches, fill: () => logFill() };   // tools/test_catch_place.py
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
+door.late.ready = f => door.call(f, {}, () => {}); door.tell('ready', {});   // saved lists are loaded and the screen works; the day's data may still be on its way
 })();
