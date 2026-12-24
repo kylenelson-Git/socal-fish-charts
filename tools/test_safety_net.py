@@ -201,10 +201,9 @@ print('tentative' in was, 'FAIL not settled' if 'tentative' in was else 'ALL PAS
 """
 rc, out = run(mini({'gate': ['test_still.py']}, {'test_still.py': STILL}))
 check('no network address appears or changes while a test runs', rc == 0, out)
-d = mini({'gate': ['test_still.py']}, {'test_still.py': STILL})   # and that check sees one that does
-p = os.path.join(d, 'tools', 'run_gate.py'); t = open(p).read(); a = "    os.environ['SCB_GATE_NETNS'] = '1'\n"; assert t.count(a) == 1
-open(p, 'w').write(t.replace(a, a + "    subprocess.Popen(['sh', '-c', 'sleep 3; ip addr add 10.255.255.9/24 dev scbgate0'], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"))
-rc, out = run(d)
+LOOK = "def look(): return subprocess.run(['ip', '-o', 'addr', 'show'], capture_output=True, text=True).stdout\n"; assert LOOK in STILL
+CHANGES = STILL.replace(LOOK, "looks = []\ndef look(): looks.append(1); return 'scbgate0' + (' inet6 fe80::1/64' if len(looks) > 5 else '')\n")   # made up: inside a gate run no new network can be made
+rc, out = run(mini({'gate': ['test_still.py']}, {'test_still.py': CHANGES}))
 check('an address that appears while a test runs is seen', rc == 1 and 'an address changed' in out, out)
 sys.path.insert(0, os.path.dirname(RUNNER)); import run_gate   # noqa: E402
 UP = '2: scbgate0@scbgate1: <UP> state UP\n3: scbgate1@scbgate0: <UP> state UP\n'
