@@ -2941,7 +2941,7 @@ const locBtn = what => `<button type="button" class="lochelp" data-lochelp="${wh
 const LOC_WHY = { nav: 'navigate to your spot', locate: 'show where you are', track: 'record a track', anchor: 'watch your anchor', anwatch: 'watch your anchor', live: 'share where you are with your group' };
 const LOC_RETRY = { nav: () => navRetry(), locate: () => { if (watch == null) $('#btnLocate').click(); }, track: () => { if (!rec) startTrack(); }, anchor: () => anStart(),
   anwatch: () => { if (anWatch != null) { navigator.geolocation.clearWatch(anWatch); anWatch = null; } anWatchOn(); },
-  live: () => { liveDenied = false; liveWatchOff(); liveWatchOn(); liveTimerOn(); if (!$('#crewCard').hidden) liveCard(false); } };
+  live: () => { liveDenied = false; liveWatchOff(); liveWatchOn(); liveTimerOn(); liveCardFresh(); } };
 let locWhat = '', locBusy = false;
 function locSteps() {   // the steps for this phone and the way the app was opened: { dev, lead, steps, warn, still, more: [title, text, offer a backup] }
   const ua = navigator.userAgent, dev = IOS ? (/iPhone/.test(ua) ? 'iPhone' : 'iPad') : /Android/i.test(ua) ? 'phone' : 'browser';
@@ -10384,7 +10384,7 @@ async function livePoll(all = false) {   // the boats of everyone sharing, for e
     }
   } finally { livePolling = false; }
   drawLive(); liveUI(); if (liveAll().length) liveTimerOn();
-  const cc = $('#crewCard'); if (!cc.hidden && cc.dataset.kind === 'live') liveCard(false);   // the 📡 card on screen: its list too
+  liveCardFresh();   // the 📡 card on screen: its list too
 }
 function drawLive() {
   liveL.clearLayers(); const all = liveAll();
@@ -10414,11 +10414,17 @@ function liveUI() {   // the 📡 button (out while you share, or while a buddy 
   $('#liveRow').hidden = !can; const ps = on ? livePaused() : []; setIc($('#liveOpen'), on ? `📡 Sharing until ${fmtClock.format(liveShare.until)}${ps.length ? ` · Paused for ${ps.map(c => c.n).join(', ')}: can’t reach them right now` : ''} · Stop or change` : '📡 Share my location');
   $('#grpLiveBox').hidden = !n && !on; $('#grpLive').innerHTML = liveListHtml(true);
 }
-function liveCard(ask = true, only = null) {   // ask: also check every group for anyone sharing (you're looking), and redraw when that's back. only: a friend's card's button picks just them (v0.30)
+const liveNowHtml = () => (liveAll().length ? `<ul class="livelist" id="lvList">${liveListHtml(false)}</ul>` : `<p class="fine">Nobody else in your ${CFG.friends ? 'friends and groups' : 'groups'} is sharing right now.</p>`);
+function liveCardFresh() {   // the 📡 card on screen after a check. Dec 23: the form you're filling in (who, how long, your name) is never drawn again, only who's live now
+  const el = $('#crewCard'); if (el.hidden || el.dataset.kind !== 'live') return;
+  const now = el.querySelector('#lvNow'); if (now && el.querySelector('#lvGo')) now.innerHTML = liveNowHtml(); else liveCard(false);
+}
+function liveCard(ask = true, only = null) {   // ask: also check every group for anyone sharing (you're looking), and refresh the list when that's back. only: a friend's card's button picks just them (v0.30)
   const to0 = targets();   // v0.30: friends first, then groups
   if (!to0.length) { crewNewCard(); return; }
+  crewView = null;   // (opened from a friend's card: a check of the groups doesn't put that card back over this one)
   if (ask) setTimeout(() => livePoll(true), 0);
-  const on = liveOn(), n = liveAll().length, list = `<h3>Live now</h3>${n ? `<ul class="livelist" id="lvList">${liveListHtml(false)}</ul>` : `<p class="fine">Nobody else in your ${CFG.friends ? 'friends and groups' : 'groups'} is sharing right now.</p>`}`;
+  const on = liveOn(), list = `<h3>Live now</h3><div id="lvNow">${liveNowHtml()}</div>`;
   let pick = (only ? [only] : (liveShare && liveShare.to) || store.get('crewLast', [])).filter(i => to0.some(c => c.i === i)); if (!pick.length) pick = [to0[0].i];
   const html = on
     ? `${cwHead('<i class="ic ic-live" aria-hidden="true"></i> Sharing your location')}<p>With <b>${esc(liveGroups().map(c => c.n).join(', '))}</b> until <b>${esc(fmtClock.format(liveShare.until))}</b> (${esc(fmtHM((liveShare.until - Date.now()) / 36e5))} left).${liveSent ? ` Last sent ${esc(crewAgo(liveSent))}.` : ' Waiting for GPS…'}</p>
@@ -10442,7 +10448,7 @@ function liveCard(ask = true, only = null) {   // ask: also check every group fo
       liveStart(to, +(fr.querySelector('button.on') || { dataset: { h: 4 } }).dataset.h || 4); liveCard(false);
     };
     const st = el.querySelector('#lvStop'); if (st) st.onclick = () => { liveStop(); toast('📡 Stopped sharing your location.'); liveCard(false); };
-    const ls = el.querySelector('#lvList'); if (ls) ls.onclick = e => { const li = e.target.closest('li[data-li]'); if (li && e.target.closest('[data-show]')) liveShow(+li.dataset.li); };
+    el.querySelector('#lvNow').onclick = e => { const li = e.target.closest('li[data-li]'); if (li && e.target.closest('[data-show]')) liveShow(+li.dataset.li); };
   }, 'live');
 }
 function liveStart(to, hours) {
@@ -11040,7 +11046,7 @@ if (navTo) setTimeout(() => { homeHook('show', 'map'); startNav(L.latLng(navTo.l
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
 try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => ({ ...NET }), say: (...a) => toast(...a), sayUndo: (...a) => toastUndo(...a), get PIPES() { return PIPES; }, get pipeDrawn() { return pipeDrawn; }, get STRUCT() { return STRUCT; }, structShown: () => map.hasLayer(structL), pipesShown: () => map.hasLayer(pipeL) && pipeDrawn.length > 0, parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
-  liveSend, livePoll, liveTick, liveStart: (h = 1) => liveStart(crews, h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
+  liveSend, livePoll, liveTick, liveStart: (h = 1, n = crews.length) => liveStart(crews.slice(0, n), h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
   tellAt: (la, lo) => crewTellCard(L.latLng(la, lo)),
   chat: { open: i => crewChatOpen(i || crews[0].i), list: i => crewChat(i || crews[0].i), kept: i => crewKept(i || crews[0].i), sync: () => crewPoll(), tick: () => chatTick(), pushCheck, pushBook, out: () => groupsOut(), into: d => groupsIn(d), get crews() { return crews; } },
   temp: (la, lo) => (temp ? temp(la, lo) : null), get C() { return C; }, get D() { return D; }, get NOW() { return NOW; }, ver: VERSION, accOpen: () => accOpen(), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
