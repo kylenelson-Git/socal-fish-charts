@@ -200,8 +200,101 @@ async def part_stop(b):
     check("stop_a_group_taken_out_of_the_share_is_stopped", up == [1, 1] and len(lead[0].sees()) == 1 and not lead[1].sees(), [up, [len(x.sees()) for x in lead]])
     await ctx.close()
 
+# ---------- 3. names come from the group's member list ----------
+PUSH = "(() => { const P = window.PushManager && PushManager.prototype; if (!P) return; P.getSubscription = async () => window.__sub || null; P.subscribe = async o => { const k = new Uint8Array(o.applicationServerKey); window.__sub = { endpoint: " + json.dumps(DEV.base + "/__push/mo") + ", options: { applicationServerKey: k.buffer }, toJSON() { return { endpoint: this.endpoint, keys: { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' } }; }, async unsubscribe() { return true; } }; return window.__sub; }; Object.defineProperty(Notification, 'permission', { get: () => 'granted' }); })();"
+BOOK = "caches.open('sfc-push').then(c => c.match('push.json')).then(r => r ? r.json() : null)"
+WHO = "[...document.querySelectorAll('#chList li[data-c]')].map(l => l.querySelector('.chm b').textContent + ': ' + l.querySelector('p').textContent)"
+def push_note():   # sw.js's own words for a push, run in a page of the same site (it reads the same book)
+    src = urllib.request.urlopen(BASE + "sw.js").read().decode()
+    return "async d => { const PUSH = 'sfc-push', self = { registration: { getNotifications: async () => [] } }; " + src[src.index("const ub = s"):src.index("self.addEventListener('push'")] + " return pushNote(d); }"
+async def part_names(b):
+    g = grp("Dana boat"); g2 = grp("Other boat"); pal = grp("Rick")
+    pat, sam, lee, me = Mem(g, "Pat").make(), Mem(g, "Sam").join(), Mem(g, "Lee").join(), Mem(g, "Mo").join()
+    al, me2 = Mem(g2, "Al").make(), Mem(g2, "Mo").join(); rick, me3 = Mem(pal, "Rick").make(2), Mem(pal, "Mo").join()
+    first = sam.post({"t": "spot", "n": "First spot", "by": "Pat", "la": 33.2, "lo": -117.6})   # already on the phone, kept without who sent it
+    old = {"id": "oldpost1", "ts": now_ms() - 3600e3, "t": "spot", "by": "Uncle Joe", "n": "Old kelp", "sp": "", "c": 0, "note": "", "la": 33.4, "lo": -117.7}   # as versions before this one kept it: no m
+    ctx, pg = await phone(b, "Mo", [saved(g, me), saved(g2, me2), saved(pal, me3, pr=1, fm=rick.mid)], {"crewPosts": {g["i"]: [old, {**old, "id": first["id"], "ts": first["ts"], "by": "Pat", "n": "First spot"}]}}, extra=PUSH, sw=True, perms=("geolocation", "notifications"))
+    await ready(pg); await pg.wait_for_timeout(3500); feed = await pg.evaluate(txt("#grpFeed"))
+    check("names_posts_kept_by_an_older_version", "Old kelp" in feed and "Uncle Joe ·" in feed and "Sam ·" in feed and "Pat" not in feed, feed)
+    # Sam writes under Pat's name everywhere he can
+    bite = sam.post({"t": "bite", "sp": "Bluefin", "c": 9, "by": "Pat", "note": "come here", "la": 32.9, "lo": -117.6}); sam.live(32.8, -117.5, "Pat")
+    await pg.evaluate("window.__toasts = []"); await poll(pg, 2500); t = " | ".join(await pg.evaluate(TOASTS))
+    check("names_a_hot_bites_toast", "Sam · Dana boat: Bluefin" in t and "Pat" not in t, t)
+    sam.chat("my new number is 555-0100", "Pat"); await pg.evaluate("window.__toasts = []"); await poll(pg, 2500); t = " | ".join(await pg.evaluate(TOASTS))
+    check("names_a_messages_toast", "Sam · Dana boat: my new number" in t and "Pat" not in t, t)
+    row, feed = await pg.evaluate(txt("#crewList")), await pg.evaluate(txt("#grpFeed"))
+    check("names_the_groups_row", "Sam: my new number" in row and "Pat" not in row, row)
+    check("names_the_newest_posts", "Sam ·" in feed and "Pat" not in feed, feed)
+    await pg.evaluate("sfcT.livePoll(true)"); await pg.wait_for_timeout(1200); lv = await pg.evaluate(txt("#grpLive")); mk = await pg.evaluate("[...document.querySelectorAll('.livem span, .cwm span')].map(x => x.textContent)")
+    check("names_the_live_boats", "Sam" in lv and "Pat" not in lv, lv)
+    check("names_on_the_map", len(mk) >= 2 and not any("Pat" in x for x in mk) and any(x.startswith("Sam ·") for x in mk) and any(re.match(r"Sam (now|\d+m)", x) for x in mk), mk)
+    await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(400); tile = await pg.evaluate(txt("#tiles [data-go=groups]"))
+    check("names_homes_preview", "Sam" in tile and "Pat" not in tile, tile)
+    await pg.evaluate("sfcT.home.go('groups')"); await pg.evaluate(f"document.querySelector('[data-crew=\"{g['i']}\"]').click()"); await pg.wait_for_timeout(1500); c = await pg.evaluate("[...document.querySelectorAll('#crewCard .cwlist .cwt small')].map(x => x.textContent)")
+    check("names_the_groups_card", c and c[0].startswith("Sam ·"), c)
+    kept = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crewPosts'))"); check("names_a_kept_post_says_which_member", [p.get("m") for p in kept[g["i"]] if p["id"] == bite["id"]] == [sam.mid], kept)
+    # a friend's words are under the name on their row
+    rick.chat("hello", "Pat"); await poll(pg, 1500); row = await pg.evaluate(txt("#friendList")); check("names_a_friends_row", "Rick: hello" in row and "Pat" not in row, row)
+    await pg.evaluate(f"sfcT.chat.open('{pal['i']}')"); await pg.wait_for_timeout(600); await pg.fill("#chText", "hi Rick"); await pg.click("#chGo"); await pg.wait_for_timeout(900); await pg.evaluate(CLOSE)
+    row = await pg.evaluate(txt("#friendList")); check("names_your_own_message_on_a_friends_row", "Mo: hi Rick" in row, row)
+    # someone who left: their last name on the list, and it says so; someone never on this phone's list: what they typed, unless it's a member's name
+    lee.chat("see you", "Lee"); lee.post({"t": "spot", "n": "Reef", "by": "Lee", "la": 33.1, "lo": -117.6}); await poll(pg, 1500); lee.leave()
+    x1, x2 = Mem(g, "Jo").join(), Mem(g, "Pat").join(); x1.chat("short stay", "Jo"); x2.chat("it is Pat", "Pat"); x1.leave(); x2.leave()
+    await poll(pg, 2000); await pg.evaluate(f"sfcT.chat.open('{g['i']}')"); await pg.wait_for_timeout(1800); w = await pg.evaluate(WHO)
+    check("names_who_left_say_so", w[-3:] == ["Lee (left the group): see you", "Jo (left the group): short stay", "Someone (left the group): it is Pat"], w)
+    # the list can't be read yet: what they typed, with no "left", and the list is asked for again
+    ann = Mem(g, "Ann").join(); ann.chat("first words", "Ann"); fake = Mem(g, "Zed").join(); fake.chat("lend me your boat", "Pat")
+    ctx.hook = lambda m, u, d: 500 if m == "GET" and u.endswith("/members") else None
+    await poll(pg, 2000); await pg.evaluate(f"sfcT.chat.open('{g['i']}')"); await pg.wait_for_timeout(1500); w = await pg.evaluate(WHO)
+    check("names_with_no_list_yet_claim_nothing", w[-2:] == ["Ann: first words", "Someone: lend me your boat"], w[-3:])
+    ctx.hook = None; await poll(pg, 2000); await pg.evaluate(f"sfcT.chat.open('{g['i']}')"); await pg.wait_for_timeout(1500); w = await pg.evaluate(WHO)
+    check("names_come_right_once_the_list_does", w[-2:] == ["Ann: first words", "Zed: lend me your boat"], w[-3:])
+    # right after the app starts, with the list out of reach: still the list's names, on screen and in the notifications' book
+    await pg.evaluate("localStorage.setItem('sfc.pushOn', 'true')"); ctx.hook = lambda m, u, d: "down" if u.endswith("/members") else None
+    await again(pg); feed = await pg.evaluate(txt("#grpFeed")); await pg.evaluate("sfcT.chat.pushBook()"); await pg.wait_for_timeout(500); bk = await pg.evaluate(BOOK)
+    check("names_right_after_the_app_starts", "Sam ·" in feed and "Pat" not in feed, feed)
+    check("names_notifications_know_every_groups_members", bk and [bk["g"][x["i"]].get("ms", {}).get(m) for x, m in ((g, sam.mid), (g2, al.mid), (pal, rick.mid))] == ["Sam", "Al", "Rick"], bk)
+    ctx.hook = None; p2 = await ctx.new_page(); await p2.goto(BASE + "licenses.html"); fn = push_note()
+    note = lambda who, aad, k, d: p2.evaluate(fn, {"g": g["i"], "k": k, "m": who.mid, "id": "abc", **who.seal(aad, {"v": 1, **d})})
+    n1, n2 = await note(sam, "chat:" + g["i"], "chat", {"x": "send it here", "by": "Pat"}), await note(sam, g["i"], "bite", {"t": "bite", "sp": "Bluefin", "c": 3, "by": "Pat"})
+    check("names_a_notification", n1["body"] == "Sam: send it here" and n2["body"] == "Sam: Bluefin ×3", [n1, n2])
+    late = Mem(g, "Jo").join(); n3, n4 = await note(late, "chat:" + g["i"], "chat", {"x": "hi", "by": "Jo"}), await note(late, "chat:" + g["i"], "chat", {"x": "hi", "by": "Pat"})
+    check("names_a_notification_from_someone_new", n3["body"] == "Jo (new in the group): hi" and n4["body"] == "Someone (new in the group): hi", [n3["body"], n4["body"]])
+    await p2.close(); check("names_no_page_errors", not pg.errs, pg.errs); await ctx.close()
+
+# ---------- 4. a changed name is said once; the same name twice can be told apart ----------
+async def part_twins(b):
+    g, f1, f2 = grp("Dana boat"), grp("Bennett"), grp("Rick")
+    pat, sam, me = Mem(g, "Pat").make(), Mem(g, "Sam").join(), Mem(g, "Mo").join()
+    b1, b2 = Mem(f1, "Bennett").make(2), Mem(f2, "Rick").make(2); v1, v2 = Mem(f1, "Mo").join(), Mem(f2, "Mo").join(); day = 864e5
+    ctx, pg = await phone(b, "Mo", [saved(g, me), saved(f1, v1, pr=1, fm=b1.mid, at=now_ms() - 20 * day), saved(f2, v2, pr=1, fm=b2.mid, at=now_ms() - 8 * day)]); await ready(pg); await poll(pg, 1500)
+    await pg.evaluate("window.__toasts = []"); b2.rename("Bennett"); await poll(pg, 3500); t = await pg.evaluate(TOASTS)
+    check("twins_a_friends_new_name_is_said", sum("Rick is now called Bennett" in x for x in t) == 1, t)
+    await pg.evaluate("window.__toasts = []"); await poll(pg, 2500); await again(pg); await poll(pg, 3000); t = await pg.evaluate(TOASTS); check("twins_and_only_once", not any("now called" in x for x in t), t)
+    await pg.evaluate("sfcT.tellAt(32.9, -117.6)"); await pg.wait_for_timeout(300); tell = await pg.evaluate("[...document.querySelectorAll('#cwWhich button')].map(x => x.innerText.trim())"); await pg.evaluate(CLOSE)
+    await pg.evaluate("document.querySelector('#btnLive').click()"); await pg.wait_for_timeout(300); live = await pg.evaluate("[...document.querySelectorAll('#lvWhich button')].map(x => x.innerText.trim())"); await pg.evaluate(CLOSE)
+    await pg.evaluate("document.querySelector('#crewNew').click()"); await pg.wait_for_timeout(300); new = await pg.evaluate("[...document.querySelectorAll('#cwFriends button')].map(x => x.innerText.trim())"); await pg.evaluate(CLOSE)
+    for name, l in (("tell", tell), ("live", live), ("new_group", new)):
+        tw = [x for x in l if "Bennett" in x]; check(f"twins_told_apart_in_the_{name}_list", len(tw) == 2 and len(set(tw)) == 2 and all(re.search(r"Bennett \(friend since \w{3} \d+\)$", x) for x in tw), l)
+    rows = await pg.evaluate(txt("#friendList")); check("twins_told_apart_in_the_friends_list", len(re.findall(r"Bennett \(friend since", rows)) == 2, rows)
+    # a member takes another member's name: said with its text as text, and theirs carries a number
+    sam.chat("one"); await poll(pg, 7000); await pg.evaluate("window.__toasts = []"); sam.rename("<b>Pat</b>"); sam.chat("two"); await poll(pg, 1000); await until(pg, "window.__toasts.some(x => x.includes('now called'))", 12000); t = await pg.evaluate(TOASTS)
+    check("twins_a_members_new_name_is_said_after_the_message", sum("Sam in “Dana boat” is now called <b>Pat</b>" in x for x in t) == 1 and any("two" in x for x in t), t)
+    sam.rename("Pat"); pat.chat("I am Pat"); await poll(pg, 1500); await pg.evaluate(f"sfcT.chat.open('{g['i']}')"); await pg.wait_for_timeout(1500); w = await pg.evaluate(WHO)
+    check("twins_two_members_with_one_name_carry_a_number", w == ["Pat (2): one", "Pat (2): two", "Pat: I am Pat"], w)
+    # with the words off, only that a name changed
+    await pg.evaluate(CLOSE); await pg.evaluate("localStorage.setItem('sfc.homeWords', 'false')"); await pg.wait_for_timeout(6500); await pg.evaluate("window.__toasts = []"); sam.rename("Sammy"); await poll(pg, 1000); await until(pg, "window.__toasts.length", 12000); t = " ".join(await pg.evaluate(TOASTS))
+    check("twins_with_the_words_off_no_name_is_shown", "A member of “Dana boat” changed their name" in t and "Sammy" not in t, t)
+    # joining a group with a name you have
+    g2 = grp("dana  Boat"); Mem(g2, "Ann").make(); await ready(pg, link(g2)); c = await pg.evaluate(CARD)
+    check("twins_joining_a_name_you_already_have_says_so", "Join “dana Boat”?" in c and "You already have a group called" in c, c)
+    await pg.click("#cwJoin"); await pg.wait_for_timeout(1500); await pg.evaluate(CLOSE); row = await pg.evaluate(txt("#crewList")); check("twins_two_groups_with_one_name_told_apart", len(re.findall(r"\(joined \w{3} \d+", row)) == 2, row)
+    g3 = grp("Dana Boat"); Mem(g3, "Ann").make(); b1.chat("invite", g={k: g3[k] for k in "ikjn"}); await poll(pg, 1200); await pg.evaluate(f"sfcT.chat.open('{f1['i']}')"); await pg.wait_for_timeout(1200)
+    await pg.evaluate("document.querySelector('#chList [data-gjoin]').click()"); await pg.wait_for_timeout(800); c = await pg.evaluate(CARD); check("twins_an_invite_in_a_chat_asks_first_then", "You already have a group called" in c and g3["i"] not in [x["i"] for x in await pg.evaluate("sfcT.crew.list()")], c)
+    check("twins_no_page_errors", not pg.errs, pg.errs); await ctx.close()
+
 # ---------- run ----------
-ALL = [("live", part_live), ("stop", part_stop)]
+ALL = [("live", part_live), ("stop", part_stop), ("names", part_names), ("twins", part_twins)]
 async def run():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])

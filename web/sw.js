@@ -95,7 +95,10 @@ async function pushNote(d) {
   try {
     const key = await crypto.subtle.importKey('raw', ub(g.k), 'AES-GCM', false, ['decrypt']);
     const m = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub(d.iv), additionalData: new TextEncoder().encode(bite ? d.g : `chat:${d.g}`) }, key, ub(d.ct))));
-    const by = clip((g.ms && /^[\w-]{16}$/.test(d.m || '') && g.ms[d.m]) || (pal ? g.n : '') || m.by, 30) || 'Someone';   // the member list's name for the sender
+    // the member list's name for the sender. Not on the list the app left here: someone who joined since, by the name they typed, unless a member has it
+    const ms = g.ms && typeof g.ms === 'object' ? g.ms : null, mid = typeof d.m === 'string' && /^[\w-]{16}$/.test(d.m) ? d.m : '', same = s => String(s).normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+    let by = clip((ms && mid && ms[mid]) || (pal ? g.n : ''), 40);
+    if (!by) { by = clip(m.by, 30) || 'Someone'; if (ms && mid) by = `${Object.values(ms).some(n => same(n) === same(by)) ? 'Someone' : by} (new in the group)`; }
     if (bite) { const c = Math.round(+m.c) || 0; out.body = `${by}: ${clip(m.sp, 40) || 'Fish'}${c > 0 ? ' ×' + c : ''}${clip(m.note, 120) ? ' · ' + clip(m.note, 120) : ''}`; }
     else out.body = `${by}: ${m.g && typeof m.g === 'object' ? `📨 Invite to “${clip(m.g.n, 40) || 'a code group'}”` : clip(m.x, 240)}`;   // v0.30: a group invite from a friend reads as one, never its link (the group's key)
   } catch (err) { /* not this group's key: the plain line stays */ }
