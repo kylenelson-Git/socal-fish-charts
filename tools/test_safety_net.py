@@ -5,7 +5,7 @@ a file in no list, a missing file, a file in two lists, a hang, a crash, a print
 the pinned data, the blocked network and a damaged fixture must all come out right. Then it checks the real
 repository's lists and pinned data.        python3 tools/test_safety_net.py
 """
-import hashlib, json, os, shutil, socket, subprocess, sys, tempfile
+import hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 RUNNER = os.path.join(ROOT, 'tools', 'run_gate.py')
@@ -148,6 +148,26 @@ check('300 requests at once: none is turned away', rc == 0 and 'answered 300 tur
 LATE = "import socket, sys, re\nport = int(re.search(r':(\\d+)/', sys.argv[1]).group(1))\ns = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(1)\nc = []\nfor _ in range(9):\n    x = socket.socket(); x.setblocking(False); x.connect_ex(s.getsockname()); c.append(x)\nimport time; time.sleep(1.5)\nprint('FAIL on purpose'); sys.exit(1)\n"
 rc, out = run(mini({'gate': ['test_late.py']}, {'test_late.py': LATE}))
 check('a failed file says when connections were turned away while it ran', rc == 1 and 'connections turned away while it ran' in out, out)
+# A page that lost one of the app's files fails with an error that names something else: the gate says which file and why. One the test held back itself isn't lost
+LOST = f"""import asyncio, socket, sys, threading
+sys.path.insert(0, {os.path.join(os.path.realpath(ROOT), 'tools')!r})
+from playwright.async_api import async_playwright
+import patient
+drop = socket.socket(); drop.bind(('127.0.0.1', 0)); drop.listen(9)
+def hang_up():
+    while True: c = drop.accept()[0]; c.recv(999); c.close()
+threading.Thread(target=hang_up, daemon=True).start()
+async def main():
+    async with async_playwright() as p:
+        pg = await (await p.chromium.launch()).new_page(); await pg.route('**/held.js', lambda r: r.abort()); await pg.goto(sys.argv[1])
+        await pg.evaluate("p => Promise.all(['held.js', `http://127.0.0.1:${{p}}/home.js?v=1`].map(u => new Promise(r => {{ const s = document.createElement('script'); s.onerror = s.onload = r; s.src = u; document.head.append(s); }})))", drop.getsockname()[1])
+        await pg.wait_for_timeout(300)
+asyncio.run(main())
+"""
+rc, out = run(mini({'gate': ['test_lost.py']}, {'test_lost.py': LOST + "print('FAIL a button is missing'); sys.exit(1)"}))
+check('a failed file names the app files its pages lost, and why', rc == 1 and re.search(r"test_lost\.py \(exit code 1; app files did not load: home\.js \(net::ERR_\w+, \dx, first at [\d.]+ s\)", summary(out) + out) and 'held.js' not in out.split('app files did not load', 1)[1], out)
+rc, out = run(mini({'gate': ['test_lost.py']}, {'test_lost.py': LOST + "print('ALL PASS')"}))
+check('one that passes all the same still says so', rc == 0 and '1 passed' in summary(out) and 'APP FILES THAT DID NOT LOAD: home.js' in out, out)
 EARLY = "print('FAIL the early one: 3')\nfor i in range(40): print('PASS', i)\nprint('40 passed, 1 failed')\n"
 for more in ([], ['--jobs', '2']):
     rc, out = run(mini({'gate': ['test_early.py', 'test_ok.py']}, {'test_early.py': EARLY, 'test_ok.py': OK}), *more)

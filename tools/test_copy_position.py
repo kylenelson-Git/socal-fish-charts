@@ -17,7 +17,7 @@ MOCK = """(() => { const on = new Map(); let n = 0, last = null; window.__asked 
   const g = { watchPosition(a, b) { const k = ++n; on.set(k, [a, b]); if (last) setTimeout(() => on.has(k) && a(last), 0); return k; }, clearWatch(k) { on.delete(k); },
     getCurrentPosition(a, b, o) { window.__asked++; window.__opts = o; window.__late = [a, b]; setTimeout(() => { if (window.__once === 'wait') return; if (window.__once) a(window.__once); else b({ code: window.__code || 3 }); }, 20); } };
   Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => g });
-  const pos = window.__pos = (lat, lon, accuracy = 6, old = 0, speed = 0.2, heading = 170) => ({ coords: { latitude: lat, longitude: lon, accuracy, speed, heading }, timestamp: Date.now() - old });
+  const pos = window.__pos = (lat, lon, accuracy = 6, old = 0, speed = 0.2, heading = 170) => ({ coords: { latitude: lat, longitude: lon, accuracy, speed, heading }, timestamp: window.__stamp = Date.now() - old });
   window.__fix = (...a) => { last = pos(...a); for (const [f] of [...on.values()]) f(last); last = null; }; window.__keep = (...a) => { last = pos(...a); for (const [f] of [...on.values()]) f(last); };
   window.__err = code => { const was = [...on]; if (code === 1) for (const [k] of was) on.delete(k); for (const [, [, f]] of was) f({ code }); };   // (a refused watch is over)
   window.__clip = 'before'; window.__mode = 'ok'; const c = { writeText: t => window.__mode === 'refuse' ? Promise.reject(new Error('no')) : window.__mode === 'hang' ? new Promise(ok => { window.__paste = () => { window.__clip = t; ok(); }; }) : (window.__clip = t, Promise.resolve()), readText: () => Promise.resolve(window.__clip) };
@@ -40,6 +40,12 @@ def check(name, ok, info=None):
     if ok: passes += 1; print(f"PASS {name}", flush=True)
     else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
 def hit(a, b): return bool(a and b and a[0] < b[2] - 1 and b[0] < a[2] - 1 and a[1] < b[3] - 1 and b[1] < a[3] - 1)
+
+# how old the position is by the page's own clock, and what the card says, in the same moment: on a slow computer the taps alone can take 13 seconds
+AGE = "t => [(Date.now() - t) / 1000, document.querySelector('#meAge').textContent.trim()]"
+def right_age(said, r):   # right to the second; the words are put right once a second
+    said_as = lambda s: 'just now' if s < 5 else f'{s} seconds ago' if s < 60 else '1 minute ago' if s < 120 else f'{s // 60} minutes ago'
+    return any(said == said_as(s) for s in range(max(0, int(r[0]) - 1), int(r[0]) + 2))
 
 async def main():
     only = os.environ.get('ONLY', '')
@@ -70,11 +76,11 @@ async def main():
 
         async def basics():   # 1, 2, 3 and 5
             ctx, pg, errs = await page(); s0 = await st(pg); await js(pg, "document.querySelector('#btnLocate').click()", 100); s = await fix(pg, A); check("locating_says_the_boat_can_be_tapped", "You’re here (±6 m)" in s["toast"] and "Tap the boat to copy your position" in s["toast"], s["toast"])
-            s = await see(pg, A); check("no_new_button_on_the_map", s["tools"] == s0["tools"] and not s["me"], [s0["tools"], s["tools"]]); s = await tap(pg); await shot(pg, "390-copied")
+            await fix(pg, A, ms=0); stamp = await pg.evaluate("window.__stamp"); s = await see(pg, A); check("no_new_button_on_the_map", s["tools"] == s0["tools"] and not s["me"], [s0["tools"], s["tools"]]); s = await tap(pg); await shot(pg, "390-copied")
             check("one_tap_copies_the_gps_position", s["clip"] == TXT, s["clip"]); check("and_says_so", s["me"] and s["head"] == "Copied", [s["me"], s["head"]]); check("the_position_is_shown", s["at"] == "33° 24.690′ N 117° 41.520′ W", s["at"])
-            check("with_its_accuracy_and_age", "GPS ±6 m" in s["sub"] and s["age"] == "just now", s["sub"]); check("no_warning_on_a_good_one", not s["why"], s["why"])
+            r = await pg.evaluate(AGE, stamp); check("with_its_accuracy_and_age", "GPS ±6 m" in s["sub"] and right_age(r[1], r) and (r[0] > 3 or r[1] == "just now"), [s["sub"], r]); check("no_warning_on_a_good_one", not s["why"], s["why"])
             s = await js(pg, "document.querySelector('#readout .x').click()"); await pg.evaluate("window.__clip = 'before'"); s = await tap(pg, 9, -9); check("a_tap_off_the_middle_copies_the_boat_not_the_finger", s["clip"] == TXT, s["clip"])
-            s = await fix(pg, B); check("the_card_keeps_what_was_copied", s["at"].startswith("33° 24.690′") and s["head"] == "Copied" and s["clip"] == TXT, [s["at"], s["clip"]]); await pg.clock.run_for(32000); s = await st(pg); check("and_its_age_counts_on", "3" in s["age"] and "seconds ago" in s["age"], s["age"])
+            s = await fix(pg, B); check("the_card_keeps_what_was_copied", s["at"].startswith("33° 24.690′") and s["head"] == "Copied" and s["clip"] == TXT, [s["at"], s["clip"]]); await pg.clock.run_for(32000); s = await pg.evaluate(AGE, stamp); check("and_its_age_counts_on", s[0] >= 32 and right_age(s[1], s), s)
             await fix(pg, B); s = await press(pg, "#meGo"); check("copy_again_takes_the_newest", s["clip"] == TXTB and s["at"].startswith("33° 25.290′") and s["head"] == "Copied", [s["clip"], s["at"]])
             hit_ = await pg.evaluate("t => sfcT.imp.parseLine(t)", TXT); check("it_pastes_back_as_the_same_place_with_no_name", hit_ and abs(hit_["lat"] - A[0]) < 1e-5 and abs(hit_["lon"] - A[1]) < 1e-5 and hit_["name"] == "", hit_)
             s = await press(pg, "#readout .x"); check("the_card_closes", not s["me"] and not s["spot"] and s["boats"] == 1, s["me"]); await close(ctx, "basics", errs)
