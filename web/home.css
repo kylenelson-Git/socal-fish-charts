@@ -111,6 +111,7 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 
 .htiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(126px, auto); gap: 12px; }
 .htiles .htile.wide { grid-column: 1 / -1; }
+.htile > * { pointer-events: none; }   /* a press belongs to the tile itself, so new words in it never lose a click (home.js drawTiles and drawLine) */
 .htiles .hinner { flex-direction: column; padding: 12px 14px 14px; }
 .htiles .htop { display: flex; align-items: flex-start; justify-content: space-between; }
 .htiles .hnum { font-family: var(--hhead); font-size: 30px; font-weight: 700; line-height: 1; color: var(--hnumc); }

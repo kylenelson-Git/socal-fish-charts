@@ -202,12 +202,36 @@ NETNS_SETUP = [
 NETNS_SETUP_V6 = [['ip6tables', '-A', 'OUTPUT', '-o', 'lo', '-j', 'ACCEPT'], ['ip6tables', '-A', 'OUTPUT', '-j', 'REJECT']]
 
 
+
+def addresses():
+    """The links and their addresses, as Linux says them now."""
+    return ''.join(subprocess.run(['ip', '-o', what, 'show'], capture_output=True, text=True).stdout for what in ('link', 'addr'))
+
+
+def settled(look=addresses, limit=10, pause=0.2):
+    """Wait until the blocked network has stopped changing: both links up, no address still being checked ("tentative"), and the same twice.
+    When an address appears or changes, Chrome drops every file it's loading: a page opened in the first seconds lost its code (Dec 24)."""
+    end, was = time.monotonic() + limit, None
+    while time.monotonic() < end:
+        now = look()
+        if now == was and now.count('state UP') == 2 and 'tentative' not in now:
+            return True
+        was = now
+        time.sleep(pause)
+    return False
+
+
 def netns_child():
     """Inside the new network namespace, as root: set up the blocked network, then go back to the user who started the gate."""
     user = os.environ.pop('SCB_GATE_LO_UP', None)
     if user is None:
         return
     path = os.environ.pop('SCB_GATE_PATH', os.environ.get('PATH', ''))
+    try:   # the two new links get no IPv6 address of their own accord (Linux would add one and check it for a second or two)
+        with open('/proc/sys/net/ipv6/conf/default/disable_ipv6', 'w') as f:
+            f.write('1')
+    except OSError:
+        pass   # no IPv6 here, or not ours to set: settled() below waits
     for cmd in NETNS_SETUP:
         p = subprocess.run(cmd, capture_output=True, text=True)
         if p.returncode != 0:
@@ -216,6 +240,9 @@ def netns_child():
     if shutil.which('ip6tables'):
         for cmd in NETNS_SETUP_V6:
             subprocess.run(cmd, capture_output=True)
+    if not settled():
+        print(f'SETUP FAILED: the blocked network didn\'t settle:\n{addresses()}', flush=True)
+        sys.exit(2)
     os.environ['SCB_GATE_NETNS'] = '1'
     if os.geteuid() == 0 and user != 'root':
         os.execvp('sudo', ['sudo', '-n', '-E', '-u', user, 'env', f'PATH={path}', 'SCB_GATE_NETNS=1',
