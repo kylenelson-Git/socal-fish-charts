@@ -108,6 +108,7 @@
     "test_track_lines.py",
     "test_two_tabs.py",
     "test_position_words.py",
+    "test_position_small.py",
     "test_catch_two_tabs.py",
     "test_plan_newer_forecast.py",
     "test_plan_newer_judged.py",

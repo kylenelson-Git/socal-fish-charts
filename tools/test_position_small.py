@@ -1,0 +1,73 @@
+"""Small faults found beside test_position_words.py's (Dec 24, 2026): a fish that's closed today says so as it's picked (RULES-1), a route's name and its keyboard (NAV-4), an unsaved route
+closed by mistake (NAV-5), a screen the phone won't keep on (NAV-7), renaming a spot (SP3) and a rough or old GPS position in Save a spot (SP5). Every position here is made up.
+    python3 tools/run_gate.py --only test_position_small.py      (ONLY=route,... runs some of its parts)"""
+import asyncio, datetime, json, math, os, sys
+from playwright.async_api import async_playwright
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+OUT = os.environ.get('WORDS_SHOTS', '/tmp/words-shots'); os.makedirs(OUT, exist_ok=True)
+FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Fri Dec 11, 12:15 PM Pacific
+JAN = datetime.datetime(2027, 1, 5, 18, 0, tzinfo=datetime.timezone.utc)
+SIZES = {"320": (320, 568), "390": (390, 844), "side_small": (568, 320)}
+A, T = (33.4000, -117.8000), (33.3000, -117.8000)   # open water, and a spot 6 nm due south of it
+def by(p, brg, nm): r = math.radians(brg); return (p[0] + nm / 60 * math.cos(r), p[1] + nm / 60 * math.sin(r) / math.cos(math.radians(p[0])))
+KN = 1 / 1.94384
+# a GPS the test drives, which feeds every part of the app that is listening, as a phone does; and a phone that may refuse to stay lit
+MOCK = """(() => { const on = new Map(), w = []; let n = 0;
+  const g = { watchPosition(a, b) { const k = ++n; on.set(k, [a, b]); return k; }, clearWatch(k) { on.delete(k); }, getCurrentPosition(a, b, o) { window.__asked = (window.__asked || 0) + 1; window.__opts = o; w.push([a, b]); } };
+  Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => g });
+  const pos = (lat, lon, accuracy = 6, speed = null, heading = null, old = 0) => ({ coords: { latitude: lat, longitude: lon, accuracy, speed, heading }, timestamp: Date.now() - old });
+  window.__fix = (...a) => { const p = pos(...a); for (const [f] of [...on.values()]) f(p); }; window.__one = (...a) => { const p = pos(...a); for (const [f] of w.splice(0)) f(p); return p; }; window.__none = () => { for (const [, f] of w.splice(0)) f({ code: 3 }); };
+  window.__err = code => { const was = [...on]; if (code === 1) for (const [k] of was) on.delete(k); for (const [, [, f]] of was) f({ code }); };
+  window.__buzz = 0; Object.defineProperty(Navigator.prototype, 'vibrate', { value: () => { window.__buzz++; return true; } });
+  Object.defineProperty(Navigator.prototype, 'wakeLock', { get: () => window.__dim === 'none' ? undefined : { request: () => window.__dim ? Promise.reject(new DOMException('battery low', 'NotAllowedError')) : Promise.resolve({ release() {} }) } }); })();"""
+STATE = """(() => { const $ = s => document.querySelector(s), vis = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden', txt = s => vis($(s)) ? $(s).innerText.replace(/\\s+/g, ' ').trim() : '';
+  const pill = $('#recPill'), room = () => { const r = document.createRange(); r.selectNodeContents(pill.firstChild); const a = r.getBoundingClientRect(), b = pill.querySelector('b').getBoundingClientRect(), p = pill.getBoundingClientRect(); return a.left >= p.left && b.left - a.right >= 2 && p.right <= innerWidth && p.left >= 0; };
+  return { toast: txt('#toast'), pill: txt('#recPill'), pillFits: !vis(pill) || !pill.querySelector('b') || room(), loc: vis($('#locCard')), big: txt('#navDash .nd-big'), sub: txt('#navDash .nd-t small'), msg: txt('#navDash .nd-msg'), arrow: ($('#navDash .nd-steer') || {}).className || '',
+    tiles: Object.fromEntries([...document.querySelectorAll('#navDash .nd')].map(d => [d.querySelector('small').textContent, [d.querySelector('b').textContent, d.querySelector('i').textContent.trim()]])), nums: [...document.querySelectorAll('#navNums .nb')].map(e => e.innerText.replace(/\\s+/g, ' ').trim()), thinSub: txt('#navSub'), back: txt('#navBack'),
+    buzz: window.__buzz, key: $('#legend') && !$('#legend').hidden ? txt('#legend') : '', keyName: $('#legend').getAttribute('aria-label') || '', over: document.documentElement.scrollWidth > innerWidth, sec: document.body.dataset.sec || '' }; })()"""
+fails, passes = [], 0
+def check(name, ok, info=None):
+    global passes
+    if ok: passes += 1; print(f"PASS {name}", flush=True)
+    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:700] if info is not None else ''}", flush=True)
+
+async def main():
+    only = [x for x in os.environ.get('ONLY', '').split(',') if x]
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        async def page(vp=(390, 844), state=None, when=FIX, seed='', mpa=None, go=True):
+            ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True, reduced_motion='reduce', timezone_id='America/Los_Angeles', service_workers='block')
+            await ctx.add_init_script(MOCK + seed + "if (!localStorage.getItem('sfc.test')) { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); "
+                + f"localStorage.setItem('sfc.state', {json.dumps(json.dumps({'port': 2, 'mode': 'temps', 'speed': 20, 'navDash': True, **(state or {})}))}); }}")
+            pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200])); await pg.clock.install(time=when)
+            await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            if mpa: await pg.route('**/data/mpa.json*', mpa)
+            await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(600)
+            if go: await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(400)
+            return ctx, pg, errs
+        async def st(pg, ms=150): await pg.wait_for_timeout(ms); return await pg.evaluate(STATE)
+        async def js(pg, code, ms=250): await pg.evaluate(f"void ({code})"); return await st(pg, ms)
+        async def quiet(pg): await pg.evaluate("document.querySelector('#toast').hidden = true")
+        async def fix(pg, at, acc=6, kn=None, brg=None, ms=120): await pg.evaluate("a => window.__fix(...a)", [*at, acc, None if kn is None else kn * KN, brg]); return await st(pg, ms)
+        async def shot(pg, name): await pg.screenshot(path=f"{OUT}/{name}.png")
+        async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); await ctx.close()
+        async def record(pg): return await js(pg, "document.querySelector('#btnTrack').click()", 200)
+        async def stop(pg): await js(pg, "document.querySelector('#recPill').click()", 100); return await js(pg, "document.querySelector('#recPill').click()", 300)
+
+        async def closed():   # RULES-1: what's closed on the day is called closed as it's picked
+            pick = lambda pg, k: js(pg, f"document.querySelector('#presets [data-preset={k}]').click()", 250)
+            ctx, pg, errs = await page(when=JAN)
+            for k, name, word in (("rockfish", "Rockfish", "closed Jan 1 through Mar 31"), ("sheephead", "Sheephead", "closed Jan 1 through the last day of February"), ("lingcod", "Lingcod", "closed Jan 1 through Mar 31")):
+                s = await pick(pg, k); check(f"january_{k}", s["toast"].replace("⚠️", "").strip().startswith(f"{name}: closed today.") and word in s["toast"] and not s["over"], s["toast"])
+                if k == "rockfish": await pg.evaluate("document.querySelector('#sheet').dataset.state !== 'closed' && document.querySelector('#sheetClose, #sheet .x')?.click()"); await shot(pg, "390-january-rockfish")
+            s = await pick(pg, "blackseabass"); check("a_fish_thats_never_kept", "catch and release only" in s["toast"] and "closed today" not in s["toast"], s["toast"]); await quiet(pg); s = await pick(pg, "halibut"); check("an_open_one_has_no_such_word", "closed" not in s["toast"], s["toast"]); await close(ctx, "january", errs)
+            ctx, pg, errs = await page(); [await pick(pg, k) for k in ("sheephead",)]; s = await st(pg); check("in_december_its_open", "closed" not in s["toast"], s["toast"]); await close(ctx, "december", errs)
+            ctx, pg, errs = await page(when=datetime.datetime(2027, 1, 1, 7, 30, tzinfo=datetime.timezone.utc)); s = await pick(pg, "sheephead"); a = s["toast"]; await quiet(pg); await pg.clock.fast_forward(3600000); s = await pick(pg, "sheephead"); check("the_day_turns_at_midnight_here", "closed" not in a and "closed today" in s["toast"], [a, s["toast"]]); await close(ctx, "midnight", errs)
+            ctx, pg, errs = await page(when=datetime.datetime(2027, 8, 5, 18, 0, tzinfo=datetime.timezone.utc)); s = await pick(pg, "rockfish"); check("unsettled_rules_arent_called_closed_or_open", "2027 rules unconfirmed" in s["toast"] and "closed today" not in s["toast"], s["toast"]); await close(ctx, "august", errs)
+
+        for f in PARTS(locals()):
+            if not only or f.__name__ in only: await f()
+        await b.close()
+def PARTS(here): return [here[n] for n in ("closed", "route", "lit", "rename", "spot") if n in here]
+asyncio.run(main())
+print(f"{passes} passed, {len(fails)} failed" + (": " + ", ".join(fails) if fails else "")); sys.exit(1 if fails else 0)
