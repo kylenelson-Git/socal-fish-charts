@@ -697,7 +697,7 @@ const DW = (() => {
 })();
 function drawDepth(t, g, z, c) {   // all here, at once
   const ctx = t.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, t.width, t.height);
-  fillDepth(t, g, z, S.mode === 'temps', c); depthLines(t, g, z);
+  fillDepth(t, g, z, S.mode === 'temps', c); depthLines(t, g, z, c);
 }
 function drawDepthSoon(t, g, z, c) {   // the picture and the contour lines worked out by a worker, drawn here (a worker problem: all of it here)
   const o = depthJob(t.width, g, z, S.mode === 'temps', c);
@@ -707,14 +707,14 @@ function drawDepthSoon(t, g, z, c) {   // the picture and the contour lines work
     if (r === undefined || !t.width) return;   // the map dropped this tile while it waited
     const ctx = t.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, t.width, t.height);
     if (r.px) ctx.putImageData(new ImageData(r.px, t.width, t.width), 0, 0);
-    depthLines(t, g, z, r.cs);
+    depthLines(t, g, z, c, r.cs);
   }, e => { if (t.width) drawDepth(t, g, z, c); });
 }
 function contourWant(z) {   // the contour depths this tile gets (the lines, plus the depth band's edges)
   const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax), step = contourStep(z), lv = levels(step), edges = S.dBand ? [lo, hi].filter(v => v > 0) : [];
   return { step, lv, edges, want: [...new Set(lv.concat(edges))].sort((a, b) => a - b) };
 }
-function depthLines(t, g, z, cs0) {   // contour lines and their depth labels, over the picture (cs0: the lines, worked out by a worker)
+function depthLines(t, g, z, c0, cs0) {   // contour lines and their depth labels, over the picture (c0: which tile; cs0: the lines, worked out by a worker)
   const ctx = t.getContext('2d'), temps = S.mode === 'temps', dark = S.tone === 'dark' && S.mode !== 'chart';
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const { step, lv, edges, want } = contourWant(z);
@@ -736,7 +736,7 @@ function depthLines(t, g, z, cs0) {   // contour lines and their depth labels, o
   if (!step || z < 11) return;
   ctx.font = '600 10.5px system-ui, -apple-system, "Segoe UI", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   const halo = temps || dark ? 'rgba(10,22,36,.85)' : 'rgba(255,255,255,.92)', txt = temps || dark ? '#fff' : '#0b2239';
-  const placed = [], labelAll = step >= 20 || z >= 15;
+  const placed = [], labelAll = step >= 20 || z >= 15, n2 = 2 ** z, unsure = (x, y) => DL.doubt(Math.atan(Math.sinh(Math.PI * (1 - 2 * (c0.y + y / 256) / n2))) * 180 / Math.PI, (c0.x + x / 256) / n2 * 360 - 180);
   const order = cs.filter(c => lv.includes(c.ft) && ((labelAll && c.ft <= FINE) || isIdx(c.ft) || (c.ft > FINE && c.ft % (10 * step) === 0))).sort((a, b) => isIdx(b.ft) - isIdx(a.ft));
   for (const c of order) for (const l of c.lines) {
     let total = 0; const cum = [0];
@@ -749,6 +749,7 @@ function depthLines(t, g, z, cs0) {   // contour lines and their depth labels, o
       const x = a[0] + (b[0] - a[0]) * u, y = a[1] + (b[1] - a[1]) * u;
       if (x < r + 2 || x > 254 - r || y < 9 || y > 247) continue;
       if (placed.some(p => Math.hypot(p[0] - x, p[1] - y) < p[2] + r)) continue;
+      if (unsure(x, y) || unsure(x - r, y) || unsure(x + r, y) || unsure(x, y - r) || unsure(x, y + r)) continue;   // the lines there keep their shape under the stripes, with no number
       const p0 = l[Math.max(0, i - 4)], p1 = l[Math.min(l.length - 1, i + 3)];
       let ang = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]); if (ang > Math.PI / 2) ang -= Math.PI; if (ang < -Math.PI / 2) ang += Math.PI;
       ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
@@ -1053,6 +1054,7 @@ function fetchDepth(ll, coarse) {   // coarse (v0.18.4): for a catch or the boat
 }
 // The places where NOAA's depth sources disagree (DOUBT in depth.js): no screen gives a depth there. Land that the survey does show, an islet, is still land.
 const depthDoubt = (ll, ft) => DL.doubt(ll.lat, ll.lng) && !(ft != null && ft <= 0);
+const spotDep = s => /depth survey/i.test(s.src || '') && DL.doubt(s.lat, s.lon) ? '' : s.dep || '';   // a listed spot's depth, unless it was read from NOAA's survey in one of those places
 const DOUBT_SAY = '<strong>Uncertain</strong> <span class="fine">NOAA’s depth sources disagree here. Use the chart and your sounder.</span>';
 { // stripes over each, above the depth colors and below every line, mark and name; fitLabels writes the words
   const at = L.svg({ pane: 'doubt', padding: .3 });
@@ -1886,7 +1888,7 @@ function buildMarkers() {
     const m = L.circleMarker([s.lat, s.lon], off ? { pane: 'marks', radius: spotR(map.getZoom()), color: '#4a525c', weight: 2, dashArray: '3 2', fillColor: '#b4bac1', fillOpacity: .9 }
       : { pane: 'marks', radius: spotR(map.getZoom()), color: '#0b2239', weight: 2, fillColor: '#ffb020', fillOpacity: 1 });
     if (off) pinsOff.set(s.id, off);
-    m.sfcOff = !!off; m.sfcName = s.s + (off ? ` · ${off.word}` : map.getZoom() >= 13 && s.dep ? ` · ${s.dep}` : '');   // close in, the label adds the depth
+    m.sfcOff = !!off; m.sfcName = s.s + (off ? ` · ${off.word}` : map.getZoom() >= 13 && spotDep(s) ? ` · ${spotDep(s)}` : '');   // close in, the label adds the depth
     if (map.getZoom() < 11) m.bindTooltip(esc(m.sfcName), { className: 'lbl', direction: 'right', offset: [8, 0] });   // (a mouse over it, from farther out)
     m.sfcTap = () => { if (measuring) { pinRoute(s); return; } showReadout(L.latLng(s.lat, s.lon), s); }; m.on('click', e => { L.DomEvent.stopPropagation(e); const b = landingAt(e.originalEvent); if (b) b.tap(); else m.sfcTap(); });
     spotsL.addLayer(m);
@@ -2394,7 +2396,7 @@ function showReadout(ll, spot = null, buoy = null) {
       return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '<i class="ic ic-ban" aria-hidden="true"></i>' : '<i class="ic ic-alert" aria-hidden="true"></i>'} ${all.map(x => `Inside <strong>${esc(x.name)}</strong>: ${esc(x.rule)}${x.rule.endsWith('.') ? '' : '.'}`).join('<br>')} These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</div>` : ''; })()}
     <div id="rdOld">${rdOldHtml = rdOldNote(ll, t)}</div>
     <div class="sh" id="rdNums">${rdHtml = rdNums(ll, t)}</div>
-    ${spot ? `<div class="lg"><strong>${emo(esc(spot.n))}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note && !rdWarns(spot) ? `<span class="snote">${esc(spot.note)}</span>` : ''}${spot.approx ? '<span class="fine snote">≈ This mark gets you to the area. Use your sounder for the exact spot.</span>' : ''}</div>` : ''}
+    ${spot ? `<div class="lg"><strong>${emo(esc(spot.n))}</strong>${spotDep(spot) ? ` · ${esc(spotDep(spot))}` : ''}${spot.note && !rdWarns(spot) ? `<span class="snote">${esc(spot.note)}</span>` : ''}${spot.approx ? '<span class="fine snote">≈ This mark gets you to the area. Use your sounder for the exact spot.</span>' : ''}</div>` : ''}
     ${buoy ? `<div class="lg"><strong>Buoy ${esc(buoy.id)}</strong> · ${esc(buoy.name)} · latest ${buoy.f != null ? buoy.f.toFixed(1) + '°F' : '—'}<span class="fine">, 24-hour average ${buoy.f24 != null ? buoy.f24.toFixed(1) + '°F' : '—'}</span></div>` : ''}
     ${S.mode === 'wind' ? wxReadout(ll) : ''}
     <dl>
@@ -3944,7 +3946,7 @@ function renderSpots() {
   const tt = todayTemp(), rows = visibleSpots().map(s => ({ s, d: pp ? nmBetween(pp, L.latLng(s.lat, s.lon)) : 0, t: tt ? tt(s.lat, s.lon) : null })).sort((a, b) => a.d - b.d);
   const cur = s => { if (bayAt(s.lat, s.lon)) return ' · Bay: tide sets the flow'; if (!C) return ''; const cd = curDesc(curAt(s.lat, s.lon, 'now')); return cd ? ` · current ${esc(curShort(cd))}` : ''; };   // Dec 15 review: the radar reads the ocean, not a bay
   const off = s => areaIssue(L.latLng(s.lat, s.lon), areaFish());
-  $('#spotList').innerHTML = rows.map(({ s, d, t }) => ({ s, d, t, o: off(s) })).map(({ s, d, t, o }) => `<li${o ? ' class="spot-off"' : ''}><span class="t">${esc(s.n)}<small>${o ? `<b>${o.word}</b> · ` : ''}${s.dep ? esc(s.dep) + ' · ' : ''}${d.toFixed(1)} nm at ${pp ? brg3(bearing(pp, L.latLng(s.lat, s.lon))) : '—'}°T${cur(s)}</small></span>
+  $('#spotList').innerHTML = rows.map(({ s, d, t }) => ({ s, d, t, o: off(s) })).map(({ s, d, t, o }) => `<li${o ? ' class="spot-off"' : ''}><span class="t">${esc(s.n)}<small>${o ? `<b>${o.word}</b> · ` : ''}${spotDep(s) ? esc(spotDep(s)) + ' · ' : ''}${d.toFixed(1)} nm at ${pp ? brg3(bearing(pp, L.latLng(s.lat, s.lon))) : '—'}°T${cur(s)}</small></span>
     <span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span><button type="button" data-spot="${esc(s.id)}">Show</button>${o ? '' : `<button type="button" data-nav="${esc(s.id)}" aria-label="Go to"><i class="ic ic-go" aria-hidden="true"></i></button>`}</li>`).join('');
   spotsNote(rows.length);
 }
@@ -4393,7 +4395,8 @@ function fishHere(F, ll, txt, mineHere) {   // does this place fit the fish's of
   if (!F.off && !F.near) return true; const d = landDist(ll); if (!d) return true;
   return !(F.off && d.main < F.off) && !(F.near && d.any > F.near);
 }
-const planDepthFt = c => { const m = /(\d[\d,]*)(?:\s*[–-]\s*[\d,]+)?\s*(fm|fathom|ft|feet)?/i.exec(c.dep || '');   // "114–116 ft", "≈279 fm", "209 fm top": fathoms are 6 ft
+// A charted reef with no charted depth: the plan's rules use the rough chart's number as it is (roughFt), and the words get it corrected, or none (dep).
+const planDepthFt = c => { if (c.roughFt != null) return c.roughFt; const m = /(\d[\d,]*)(?:\s*[–-]\s*[\d,]+)?\s*(fm|fathom|ft|feet)?/i.exec(c.dep || '');   // "114–116 ft", "≈279 fm", "209 fm top": fathoms are 6 ft
   if (m) return +m[1].replace(/,/g, '') * (/^f(m|athom)/i.test(m[2] || '') ? 6 : 1); const d = depth ? depth(c.lat, c.lon) : null; return d == null ? null : d * 3.28084; };
 // Wrecks and artificial reefs on NOAA's chart (data/structure.json) are places to fish too: public knowledge, and near some harbors
 // the only named structure a short run reaches. One per half mile, none in a harbor or under 15 ft, none already a spot or a mark.
@@ -4408,7 +4411,7 @@ function planCharted(known) {
     if (r[0] === 'wreck' && (ft == null || ft < 30)) continue;   // nor a wreck in under 30 ft, or one whose depth nobody knows
     if (known.some(k => nmBetween(ll, L.latLng(k.lat, k.lon)) < .25) || out.some(k => { const d = nmBetween(ll, L.latLng(k.lat, k.lon)); return d < .5 || (r[3] && k.raw === r[3] && d < 3); })) continue;   // one entry for a reef charted in several pieces
     const kind = r[0] === 'reef' ? 'artificial reef' : 'wreck', n = r[3] ? `${r[3]}${new RegExp(kind.split(' ').pop(), 'i').test(r[3]) ? '' : ` (${kind})`}` : `Charted ${kind}`;
-    out.push({ n, lat: r[1], lon: r[2], dep: ft != null ? `${ft} ft` : null, txt: `${r[3] || ''} ${kind} ${r[0] === 'reef' ? 'reef rock' : ''}`, chart: true, art: r[0] === 'reef', raw: r[3] || '', spot: { n, s: n } });
+    out.push({ n, lat: r[1], lon: r[2], dep: r[4] != null ? `${ft} ft` : ft == null || DL.doubt(r[1], r[2]) ? null : `${Math.round(DL.lowWaterFt(dm * 3.28084, r[1], r[2]))} ft`, roughFt: r[4] == null ? ft : null, txt: `${r[3] || ''} ${kind} ${r[0] === 'reef' ? 'reef rock' : ''}`, chart: true, art: r[0] === 'reef', raw: r[3] || '', spot: { n, s: n } });
   }
   return out;
 }
@@ -5525,7 +5528,7 @@ function planBaitLine(port, harbor, first, fish, ahead, day) {
     const px = c.lon * k - ax, py = c.lat - ay, f = l2 ? (px * bx + py * by) / l2 : 0; if (f < 0 || f > 1) continue;   // along the run, not behind the harbor or past the first place
     const off = Math.hypot(px - f * bx, py - f * by) * 60, ll = L.latLng(c.lat, c.lon), nm = nmBetween(harbor, ll);
     if (off > 1 || nm < .5 || inGroundfishArea(ll) || inHarbor(c.lat, c.lon) || areaIssue(ll, fish) || !MPAS || mpaAt(ll)) continue;
-    const dft = /^\d+ ft$/.test(c.dep || '') ? parseInt(c.dep, 10) : depth && depth(c.lat, c.lon) != null ? depth(c.lat, c.lon) * 3.28084 : null; if (dft == null || dft > MACK_FT) continue;
+    const dft = c.roughFt != null ? c.roughFt : /^\d+ ft$/.test(c.dep || '') ? parseInt(c.dep, 10) : depth && depth(c.lat, c.lon) != null ? depth(c.lat, c.lon) * 3.28084 : null; if (dft == null || dft > MACK_FT) continue;
     if (!best || off < best.off - .05 || (Math.abs(off - best.off) < .05 && nm < best.nm)) best = { c, off, nm };
   }
   if (!best) return null;
@@ -11066,7 +11069,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => (
   get STORMS() { return STORMS; }, loadStorms, stormHits, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
   imp: { parseLine, parseTable, gpx: text => importGpx(new File([text], 'x.gpx', { type: 'application/gpx+xml' })), restore: text => restoreFile(new File([text], 'b.json', { type: 'application/json' })) },
-  plan: { pinOff: id => pinsOff.get(id)?.k || '', routeTap: id => { startMeasure(); pinRoute(SP.spots.find(s => s.id === id)); const n = rpts.length; stopMeasure(); return n; }, geaAt: (lat, lon) => inGroundfishArea(L.latLng(lat, lon)), waterAt: (lat, lon) => fishingWater({ll:L.latLng(lat, lon)}), chartWater: id => { const spot = visibleSpots().find(s => s.id === id); return spot && fishingWater({spot, ll:L.latLng(spot.lat, spot.lon)}); }, stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), look: () => tempsLook(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { departure: lastPlan.port.n, offshore: lastPlan.searchOffshore, baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
+  plan: { pinOff: id => pinsOff.get(id)?.k || '', routeTap: id => { startMeasure(); pinRoute(SP.spots.find(s => s.id === id)); const n = rpts.length; stopMeasure(); return n; }, geaAt: (lat, lon) => inGroundfishArea(L.latLng(lat, lon)), waterAt: (lat, lon) => fishingWater({ll:L.latLng(lat, lon)}), chartWater: id => { const spot = visibleSpots().find(s => s.id === id); return spot && fishingWater({spot, ll:L.latLng(spot.lat, spot.lon)}); }, stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), look: () => tempsLook(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { departure: lastPlan.port.n, offshore: lastPlan.searchOffshore, baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep, rough: c.roughFt })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
   crew: { poll: () => crewPoll(true), list: () => crews.map(c => ({ i: c.i, n: c.n, gone: c.gone || null })), toast: (fresh, chat) => crewToast(fresh || [], chat || []) },
   num: { formTime: ms => toLocalInput(ms), formMs: v => laInputMs(v), curDesc, ftText, sunTimes, inRing, inSeason2026, fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), cond: (la, lo) => captureConditions(L.latLng(la, lo), Date.now()), tip: k => tipText(k), accHtml: A => accHtml(A, false), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside

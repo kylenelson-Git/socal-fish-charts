@@ -266,7 +266,7 @@ function readLerc(buf) {
   return { w: W, h: H, data: out };
 }
 
-const cache = new Map(), pending = new Map(), MAXC = 90;
+const cache = new Map(), pending = new Map(), MAXC = 90, OLD = new Map();   // OLD: close-ups drawn from their old address, and when
 let lercErrs = 0;
 function noaa(z, x, y) {
   const grid = (url, read) => fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
@@ -278,17 +278,18 @@ function noaa(z, x, y) {
 const own = url => fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then(readSfd);
 function get(z, x, y) {
   const k = z + '/' + x + '/' + y;
-  if (cache.has(k)) { const v = cache.get(k); cache.delete(k); cache.set(k, v); return Promise.resolve(v); }
+  if (cache.has(k) && !(Date.now() - OLD.get(k) > 30000)) { const v = cache.get(k); cache.delete(k); cache.set(k, v); return Promise.resolve(v); }
   if (pending.has(k)) return pending.get(k);
   const u = usgsOf(z, x, y), g0 = gen;
-  let from = !!u;
-  const mine = !u ? null : z === 16 ? get(15, x >> 1, y >> 1).then(g => { if (!SRC.has(15 + '/' + (x >> 1) + '/' + (y >> 1))) throw new Error('parent from NOAA'); return upsample(g, x & 1, y & 1); })
-    : own(usgsUrl(u[0], u[1], u[2])).catch(e => { const was = usgsUrl(u[0], u[1], u[2], true); if (was === usgsUrl(u[0], u[1], u[2])) throw e; return own(was); });   // no signal: the copy saved before it was built again
+  let from = !!u, old = false;
+  const mine = !u ? null : z === 16 ? get(15, x >> 1, y >> 1).then(g => { if (!SRC.has(15 + '/' + (x >> 1) + '/' + (y >> 1))) throw new Error('parent from NOAA'); old = OLD.has(15 + '/' + (x >> 1) + '/' + (y >> 1)); return upsample(g, x & 1, y & 1); })
+    : own(usgsUrl(u[0], u[1], u[2])).catch(e => { const was = usgsUrl(u[0], u[1], u[2], true); if (was === usgsUrl(u[0], u[1], u[2])) throw e; return own(was).then(g => { old = true; return g; }); });   // no signal: the copy saved before it was built again, until the new one can be had (asked for again after 30 seconds)
   const p = (mine ? mine.catch(e => { from = false; if (usgsErrs++ < 3) console.warn('depth tile ' + k + ': ' + e.message + ', using NOAA'); return noaa(z, x, y); }) : noaa(z, x, y))
     .then(g => { if (!from && gen !== g0 && usgsOf(z, x, y)) return g;   // a NOAA copy that the list has since replaced: draw it once, don't keep it
       // An empty raster is a valid encoding, but cannot fill the map. Let later views try again.
       if (!g.some(v => v !== NODATA)) throw new Error('empty depth tile');
-      cache.set(k, g); if (from) SRC.add(k); else SRC.delete(k); while (cache.size > MAXC) { const old = cache.keys().next().value; cache.delete(old); SRC.delete(old); } return g; })
+      cache.set(k, g); if (from) SRC.add(k); else SRC.delete(k); if (from && old) OLD.set(k, Date.now()); else OLD.delete(k); while (cache.size > MAXC) { const o = cache.keys().next().value; cache.delete(o); SRC.delete(o); OLD.delete(o); } return g; })
+    .catch(e => { if (!OLD.has(k) || !cache.has(k)) throw e; OLD.set(k, Date.now()); return cache.get(k); })   // still no signal: the old copy stays
     .finally(() => { if (pending.get(k) === p) pending.delete(k); });
   pending.set(k, p); return p;
 }

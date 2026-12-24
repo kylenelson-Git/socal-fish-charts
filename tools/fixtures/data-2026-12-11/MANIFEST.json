@@ -87,7 +87,7 @@
   },
   "spots.json": {
    "bytes": 16859,
-   "sha256": "15d8fb54c48db63ea05a194155f9f57305e2f740f7646a262a5ff280261b0b9e"
+   "sha256": "cc36a2d798dd917f8a9380bc2431b2744e6044da3706c60c7838d1c364676e7c"
   },
   "status.json": {
    "bytes": 2367,
@@ -102,8 +102,8 @@
    "sha256": "6635e0facadc0c1c160d727d565c63dfcc8c74168496089ae0a20add04ebfd19"
   },
   "usgs.json": {
-   "bytes": 34507,
-   "sha256": "cf3679bdb20adabd4fcfd71d8cfa536074b5f4dabe11a896ca24241edef4f5c6"
+   "bytes": 36142,
+   "sha256": "bb3f26fd690bf3a4ec85b789376b3f82713b359952cd8c3649bdbed17e0e6f75"
   },
   "wind.json": {
    "bytes": 791947,

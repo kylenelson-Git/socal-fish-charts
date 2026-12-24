@@ -36,6 +36,14 @@ if callable(fix):
     for n, (la, lo) in OUT.items(): g = fix(np.array([[-20.0]]), np.array([[la]]), np.array([[lo]])); check(f"unchanged {n}", float(g[0, 0]) == -20.0, g)
     la, lo = IN["Ventura flats"]; e = np.array([[-20.0, -2.0, -1.6, -1.5, -.6, -.01, 0.0, .3, 9.0, np.nan]]); g = fix(e.copy(), np.full(e.shape, la), np.full(e.shape, lo))[0]
     check("wet_stays_wet_and_land_stays_put", np.allclose(g[:9], [-18.5, -.5, -.25, -.25, -.25, -.25, 0, .3, 9]) and np.isnan(g[9]), g)
+wet = getattr(U, "wet", None); check("builder_keeps_water_water", callable(wet))
+if callable(wet): g = wet(np.array([0, 3, -1, -40, 2, -32768, 8]), np.array([-4., -1, -7, -46, 0, np.nan, 5])); check("where_the_blend_crosses_zero_too", list(g) == [-1, -1, -1, -40, 2, -32768, 8], g)   # quarter-meters: USGS's dry sand mixed with NOAA's corrected shallows
+import tempfile
+with tempfile.TemporaryDirectory() as d:   # a work folder that holds an earlier build's records
+    was, U.WORK = U.WORK, d; open(os.path.join(d, "done.1.jsonl"), "w").write('{"x": 1, "y": 1, "kids": 15, "z14": true}\n{"x": 2, "y": 2, "kids": 15, "z14": true, "rev": 1}\n')
+    try: got = sorted(U.load_done(1))
+    except TypeError as e: got = e
+    check("an_earlier_builds_records_do_not_count", got == [(2, 2)], got); U.WORK = was
 own = getattr(U, "noaa_only", None); check("builder_knows_where_to_use_noaa", callable(own))
 if callable(own):
     for p in P["noaaInstead"]["places"]:
@@ -51,6 +59,7 @@ def feet(la, lo, z):
     n = 2 ** z; X = (lo + 180) / 360 * n; Y = (1 - math.asinh(math.tan(math.radians(la))) / math.pi) / 2 * n; g = tile(z, int(X), int(Y))
     gx, gy = (X % 1) * 256 + .5, (Y % 1) * 256 + .5; i, j = int(gx), int(gy); fx, fy = gx - i, gy - j
     return -((g[j, i] * (1 - fx) + g[j, i + 1] * fx) * (1 - fy) + (g[j + 1, i] * (1 - fx) + g[j + 1, i + 1] * fx) * fy) / 4 * 3.28084
+for la, lo in ((33.9572, -119.9786),): check(f"shallow_water_is_not_land {la}", all(.5 < feet(la, lo, z) < 5 for z in (14, 15)), [feet(la, lo, z) for z in (14, 15)])
 for p in P["noaaInstead"]["places"]:
     for la, lo, sonar in p["sonar"]:
         for z in (14, 15): f = feet(la, lo, z); check(f"matches_sonar {p['name']} {la} z{z}", abs(f - sonar) <= 50, f"app {f:.0f} ft, sonar {sonar}")

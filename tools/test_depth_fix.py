@@ -39,6 +39,8 @@ GPS = """(() => { const on = new Map(); let n = 0; const g = { watchPosition(a) 
   Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => g }); window.__fix = (la, lo) => { for (const f of [...on.values()]) f({ coords: { latitude: la, longitude: lo, accuracy: 6, speed: 5, heading: 170 }, timestamp: Date.now() }); }; })();"""
 PUT = """es => new Promise(r => { const o = indexedDB.open('sfc', 1); o.onupgradeneeded = () => { const d = o.result; if (!d.objectStoreNames.contains('log')) d.createObjectStore('log', { keyPath: 'id' }); if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos'); };
   o.onsuccess = () => { const tx = o.result.transaction('log', 'readwrite'); for (const e of es) tx.objectStore('log').put(e); tx.oncomplete = () => { o.result.close(); r(1); }; }; })"""
+PENS = """(() => { const f = CanvasRenderingContext2D.prototype.fillText; window.__pens = new Map(); CanvasRenderingContext2D.prototype.fillText = function (s, x, y) { const c = this.canvas; if (/leaflet-tile/.test(c.className) && /^\\d+$/.test(s)) { const m = this.getTransform(); if (!__pens.has(c)) __pens.set(c, []); __pens.get(c).push([+s, m.e / c.width, m.f / c.height]); } return f.apply(this, arguments); }; })();"""   # the depth numbers drawn along the contour lines
+PENNED = """() => { const out = [], o = sfcT.mapNow.getContainer().getBoundingClientRect(); for (const [c, l] of __pens) { if (!c.isConnected) continue; const b = c.getBoundingClientRect(); for (const [s, u, v] of l) { const p = sfcT.mapNow.containerPointToLatLng([b.left - o.left + u * b.width, b.top - o.top + v * b.height]); out.push([s, p.lat, p.lng]); } } return out; }"""
 LOGS = "new Promise(r => { const o = indexedDB.open('sfc'); o.onsuccess = () => { const q = o.result.transaction('log').objectStore('log').getAll(); q.onsuccess = () => r(q.result); q.onerror = () => r([]); }; })"
 AT = "async ([la, lo, z]) => { const D = SFCDepth, n = 2 ** z, X = (lo + 180) / 360 * n, Y = (1 - Math.asinh(Math.tan(la * Math.PI / 180)) / Math.PI) / 2 * n, x = Math.floor(X), y = Math.floor(Y), g = await D.get(z, x, y); return { ft: D.sample(g, (X - x) * 256, (Y - y) * 256), own: D.isUsgs(z, x, y) }; }"
 TEXT = "s => { const e = document.querySelector(s); return e && e.checkVisibility() ? e.innerText.replace(/\\s+/g, ' ').trim() : ''; }"
@@ -51,11 +53,11 @@ MARKS = """() => { const pane = document.querySelector('.leaflet-doubt-pane'), v
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(vp=(390, 844), state=None, log=None, mode="lerc"):
+        async def page(vp=(390, 844), state=None, log=None, mode="lerc", hold=False):
             ctx = await b.new_context(viewport={"width": vp[0], "height": vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles", service_workers="block")
-            st = {"port": 0, "mode": "depth", "cur": "off", "places": False, "spots": False, "buoys": False, "mpa": False, **(state or {})}
-            await ctx.add_init_script(GPS + f"try {{ if (!localStorage.getItem('sfc.test')) {{ localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.lastBackup', '{int(FIX.timestamp() * 1000)}'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(st))}); }} }} catch (e) {{}}")
-            pg = await ctx.new_page(); pg.set_default_timeout(6000); pg.errs, pg.asked, pg.mode, pg.hold = [], [], mode, asyncio.Event(); pg.hold.set(); pg.on("pageerror", lambda e: pg.errs.append(str(e)[:300])); await pg.clock.set_system_time(FIX)
+            st = {"port": 0, "mode": "gray", "cur": "off", "places": False, "spots": False, "buoys": False, "mpa": False, **(state or {})}
+            await ctx.add_init_script(GPS + PENS + f"try {{ if (!localStorage.getItem('sfc.test')) {{ localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.lastBackup', '{int(FIX.timestamp() * 1000)}'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(st))}); }} }} catch (e) {{}}")
+            pg = await ctx.new_page(); pg.set_default_timeout(6000); pg.errs, pg.asked, pg.mode, pg.hold = [], [], mode, asyncio.Event(); pg.hold.clear() if hold else pg.hold.set(); pg.on("pageerror", lambda e: pg.errs.append(str(e)[:300])); await pg.clock.set_system_time(FIX)
             async def net(r):
                 u = r.request.url
                 if u.startswith(BASE):
@@ -95,16 +97,19 @@ async def main():
         ctx, pg = await page(); r = [await pg.evaluate(GET, [14, *(new or old)]), await pg.evaluate(GET, [15, 2 * (new or old)[0], 2 * (new or old)[1]]), await pg.evaluate(GET, [14, *old])]; q = [u for u in pg.asked if any(f"/{z}/{x}/{y}.bin" in u for z, x, y in ((14, *(new or old)), (15, 2 * (new or old)[0], 2 * (new or old)[1])))]
         check("4_a_rebuilt_square_has_a_new_address", all(r) and len(q) >= 2 and all("?" in u for u in q), [r, q]); check("4_the_others_keep_theirs", [u for u in pg.asked if u.endswith(f"/14/{old[0]}/{old[1]}.bin")], pg.asked[-4:])
         r = await pg.evaluate("([a, b]) => [SFCDepth.tileUrl(14, ...a), SFCDepth.tileUrl(15, b[0] * 2, b[1] * 2), SFCDepth.tileUrl(14, ...b)]", [new or old, new or old]); check("9_saving_for_the_boat_takes_the_new_ones", "?" in r[0] and "?" in r[1], r); await ctx.close()
-        ctx, pg = await page(mode="no-new"); r = await pg.evaluate(GET, [14, *(new or old)]); q = [u for u in pg.asked if f"/14/{(new or old)[0]}/{(new or old)[1]}.bin" in u]; check("9_with_no_signal_the_saved_close_up_still_opens", r and len(q) >= 2 and "?" in q[0] and "?" not in q[1], [r, q]); await ctx.close()
+        ctx, pg = await page(mode="no-new"); r = await pg.evaluate(GET, [14, *(new or old)]); q = [u for u in pg.asked if f"/14/{(new or old)[0]}/{(new or old)[1]}.bin" in u]; check("9_with_no_signal_the_saved_close_up_still_opens", r and len(q) >= 2 and "?" in q[0] and "?" not in q[1], [r, q])
+        pg.mode, pg.asked[:] = "lerc", []; await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=2)); r = await pg.evaluate(GET, [14, *(new or old)]); check("9_and_the_new_one_comes_when_the_signal_is_back", r and any("?" in u for u in pg.asked), [r, pg.asked]); pg.asked[:] = []; await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=5)); await pg.evaluate(GET, [14, *(new or old)]); check("9_once_not_every_time", not pg.asked, pg.asked)
+        await ctx.close(); ctx, pg = await page(mode="no-new"); await pg.evaluate(GET, [14, *(new or old)]); pg.mode = "off"; await ctx.set_offline(True); await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=2)); r = await pg.evaluate(GET, [14, *(new or old)]); check("9_still_no_signal_it_stays", r, r); await ctx.close()
 
         # ---------- 8: the rough depth while NOAA's loads ----------
-        ctx, pg = await page(); pg.hold.clear(); rough = lambda la, lo: pg.evaluate("([a, o]) => sfcT.num.depthM(a, o) * 3.28084", [la, lo]); D = lambda s: float("".join(c for c in s.split("ft")[0] if c.isdigit() or c == ".") or "nan")
+        ctx, pg = await page(hold=True); rough = lambda la, lo: pg.evaluate("([a, o]) => sfcT.num.depthM(a, o) * 3.28084", [la, lo]); D = lambda s: float("".join(c for c in s.split("ft")[0] if c.isdigit() or c == ".") or "nan")
         await see(pg, 33.90, -118.75, 12, 300); a = await rough(33.90, -118.75); d = await tap(pg, 33.90, -118.75, 200); check("8_rough_depth_is_corrected", a > 50 and "≈" in d[0] and abs(D(d[0].replace(",", "")) - (a - 4.92)) <= 1 and "≈" in d[1], [a, d])
         await see(pg, 32.90, -117.60, 12, 300); a = await rough(32.90, -117.60); d = await tap(pg, 32.90, -117.60, 200); check("8_rough_depth_elsewhere_as_before", "≈" in d[0] and abs(D(d[0].replace(",", "")) - a) <= 1, [a, d])
         await see(pg, 32.40, -117.29, 12, 300); d = await tap(pg, 32.40, -117.29, 200); check("8_no_rough_number_in_an_uncertain_place", d[0] == "Depth uncertain" and not any(c.isdigit() for c in d[1]), d)
         pg.hold.set(); await pg.wait_for_timeout(1500); d = [await T(pg, "#rdDeep"), await pg.evaluate("document.querySelector('#rdDepth').innerText")]; check("8_nor_when_noaas_arrives", d[0] == "Depth uncertain" and "66" not in d[1], d); check("no_page_errors_rough", not pg.errs, pg.errs); await ctx.close()
 
         # ---------- 6: the ten places on the map, a tap and the crosshair ----------
+        inn = lambda x: any(q["box"][0] <= x["lat"] <= q["box"][2] and q["box"][1] <= x["lon"] <= q["box"][3] for q in PLACES)
         ctx, pg = await page(state={"cross": True}); m = await pg.evaluate(MARKS); await pg.evaluate("sfcT.mapNow.fitBounds([[32.3, -120.5], [34.2, -117.2]], { animate: false }), 0"); await pg.wait_for_timeout(900); m = await pg.evaluate(MARKS)
         check("6_ten_striped_places", m["paths"] == 10 and m["striped"] and m["taps"] == "none", m); check("6_no_words_when_zoomed_out", not m["labs"], m["labs"])
         for q in PLACES:
@@ -113,11 +118,21 @@ async def main():
             check(f"6_a_tap {q['name']}", d[0] == "Depth uncertain" and "Uncertain" in d[1] and "NOAA’s depth sources disagree here. Use the chart and your sounder." in d[1] and not any(c.isdigit() for c in d[1]), d)
             check(f"6_the_crosshair {q['name']}", "depth uncertain" in hud and "66 ft" not in hud, hud); await pg.evaluate("document.querySelector('#readout .x').click()")
             near = await tap(pg, n + .004, lo); check(f"6_just_outside {q['name']}", near[0].startswith("Depth 6"), near); await pg.evaluate("document.querySelector('#readout .x').click()")
+        for z in (13, 14, 15):   # the numbers along the contour lines
+            await see(pg, 32.445, -117.32, z, 1800) if z < 15 else await see(pg, *HUMP_IN, z, 1800); a = await pg.evaluate(PENNED); await see(pg, *HUMP_OUT, z, 1800); a += await pg.evaluate(PENNED); i = [x for x in a if inn({"lat": x[1], "lon": x[2]})]
+            check(f"6_no_contour_numbers_inside_one z{z}", len(a) > 0 and not i, [len(a), i[:6]])
         await see(pg, *ISLET, 13); d = await tap(pg, *ISLET); check("6_an_island_inside_is_still_land", d[0] == "On land", d); await pg.evaluate("document.querySelector('#readout .x').click()"); check("no_page_errors_places", not pg.errs, pg.errs)
+
+        # ---------- 6: a named spot whose depth was read from NOAA's survey ----------
+        await pg.evaluate("sfcT.layers.S.spots = true, sfcT.layers.apply()"); await see(pg, 32.0772, -118.2555, 13); d = await pg.evaluate("[...document.querySelectorAll('.leaflet-container .lbl')].map(e => e.innerText).filter(t => /Sixtymile/.test(t))"); p_ = await pg.evaluate("(() => { const p = sfcT.mapNow.latLngToContainerPoint([32.07703, -118.25552]), b = sfcT.mapNow.getContainer().getBoundingClientRect(); return [b.left + p.x, b.top + p.y]; })()"); await pg.touchscreen.tap(*p_); await pg.wait_for_timeout(700); c = await T(pg, "#readout"); check("6_a_named_spot_there_has_no_depth", d and not any("fm" in t for t in d) and "Sixtymile Bank" in c and "fm" not in c, [d, c]); await pg.evaluate("document.querySelector('#readout .x').click()")
+        await see(pg, 32.0772, -118.2555, 13); l = await pg.evaluate("[...document.querySelectorAll('#spotList li')].map(e => e.textContent).filter(t => /Sixtymile|Osborn/.test(t))"); check("6_nor_in_the_list", len(l) == 2 and not any("Sixtymile" in t and "fm" in t for t in l) and any("Osborn" in t and "fm" in t for t in l), l)
+        # ---------- 1 and 6: a charted reef's depth in the Trip Plan comes from the rough chart ----------
+        r = await pg.evaluate("sfcT.plan.charted().then(l => l.map(c => ({ lat: c.lat, lon: c.lon, dep: c.dep, own: c.rough, raw: sfcT.num.depthM(c.lat, c.lon) * 3.28084, now: SFCDepth.lowWaterFt(sfcT.num.depthM(c.lat, c.lon) * 3.28084, c.lat, c.lon) })))")
+        rough_ = [x for x in r if x["own"] is not None]; high = [x for x in rough_ if x["now"] < x["raw"] - 1 and not inn(x)]; dbt = [x for x in rough_ if inn(x)]
+        check("1_the_plan_prints_the_corrected_depth", len(high) >= 3 and all(x["dep"] == f"{round(x['now'])} ft" and abs(x["own"] - x["raw"]) < 1 for x in high), high[:4]); check("6_the_plan_prints_none_in_an_uncertain_place", dbt and all(x["dep"] is None and x["own"] for x in dbt), dbt)
 
         # ---------- 6: the high-spot finder ----------
         await pg.evaluate("window.__hs = []; addEventListener('sfc-highspots', e => __hs.push(e.detail)); 0"); await pg.evaluate("sfcT.layers.S.high = true, sfcT.layers.apply()"); await see(pg, 32.445, -117.32, 13, 3500); h = await pg.evaluate("__hs.length ? __hs[__hs.length - 1].list : null"); far = lambda x, y: math.hypot((x["lat"] - y[0]) * 60, (x["lon"] - y[1]) * 50.6)
-        inn = lambda x: any(q["box"][0] <= x["lat"] <= q["box"][2] and q["box"][1] <= x["lon"] <= q["box"][3] for q in PLACES)
         check("6_high_spots_skip_it", h is not None and any(far(x, HUMP_OUT) < .15 for x in h) and not any(inn(x) for x in h), h); await shot(pg, "coronado"); await ctx.close()
 
         # ---------- 6: at the helm ----------
@@ -149,7 +164,7 @@ async def main():
 
         # ---------- 10: on every look, the temperature map and a small phone ----------
         for vp, look in (((390, 844), "day"), ((390, 844), "night"), ((390, 844), "sun"), ((320, 568), "day"), ((320, 568), "sun"), ((844, 390), "day")):
-            for mode in ("temps", "depth", "chart"):
+            for mode in ("temps", "gray", "chart"):
                 ctx, pg = await page(vp, {"screen": look, "mode": mode, "ov": "temp", "spots": True, "places": True, "buoys": True, "mpa": True}); k = f"{vp[0]}_{look}_{mode}"; await see(pg, 32.417, -117.29, 11.5 if vp[1] < 500 else 12, 1600); m = await pg.evaluate(MARKS); lab = [x for x in m["labs"] if x["t"] == "Depth uncertain"]
                 check(f"10_reads {k}", len(lab) == 1 and lab[0]["ink"] >= 4.5 and lab[0]["px"] >= 11 and not lab[0]["cut"] and not lab[0]["over"] and m["onscreen"] >= 1, m); check(f"10_stripes_never_over_noaas_chart {k}", m["filled"] == (mode != "chart"), m["filled"]); await shot(pg, k); check(f"no_page_errors {k}", not pg.errs, pg.errs); await ctx.close()
         await b.close()
