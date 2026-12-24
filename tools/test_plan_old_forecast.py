@@ -22,7 +22,7 @@ AGE = r"\b\d+ (hours|days) old\b"
 
 
 class Phone:
-    """One phone, one made-up Weather Service. kn, ft: its wind and seas. wind: how data/wind.json is served ('ok', 'fail', 'old'). west: stops west of this longitude are off the wind map. zones: the zone shapes load. stuck: there is a signal, but neither the harbor's forecast nor the wind map answers (one that answers and is no rougher keeps the plan from growing old: test_plan_newer_judged.py)."""
+    """One phone, one made-up Weather Service. kn, ft: its wind and seas. wind: how data/wind.json is served ('ok', 'fail', 'old'). west: stops west of this longitude are off the wind map. zones: the zone shapes load. stuck: there is a signal, but neither the harbor's forecast nor the wind map answers (one that answers with the same numbers keeps the plan from growing old: test_plan_newer_judged.py, test_plan_newer_age.py)."""
     stuck = False
     def __init__(s, now=FIX): s.now, s.kn, s.ft, s.signal, s.wind, s.west, s.zones, s.gale = now, 6, 2, True, 'ok', None, True, False
 
@@ -118,7 +118,7 @@ async def main():
             f = await Phone().open(b); r = await f.plan('2026-12-13')
             check(f"1_{tag}_fresh_it_has_its_best_bet_and_no_age", '(best bet)' in r['title'] and 'wind 6 kn' in r['top'] and not re.search(AGE, r['top']) and not r['again'], r)
             t = await f.home(); check(f"1_{tag}_fresh_home_says_best_bet", 'Best bet Sun' in t, t)
-            f.kn, f.ft, f.signal = *((9, 3) if signal else (28, 9)), signal; f.stuck = signal   # with a signal and no forecast answering, the plan stays as it was made and only ages (a newer one: test_plan_newer_forecast.py, test_plan_newer_judged.py)
+            f.kn, f.ft, f.signal = *((9, 3) if signal else (28, 9)), signal   # with a signal the newer forecast is no rougher to speak of, so the plan stays as it was made and only ages (a rougher one: test_plan_newer_forecast.py)
             await f.wake(FIX + 5 * H); r = await f.look(); check(f"1_{tag}_5_hours_on_it_is_as_it_was", '(best bet)' in r['title'] and 'hours old' not in r['top'], r)
             await f.pg.evaluate("document.querySelector('#hbar [data-bar=home]').click()"); await f.pg.wait_for_timeout(400)
             await f.wake(FIX + 14 * H); t = await f.text('#tiles [data-go="plan"]')   # woken on Home
@@ -131,7 +131,7 @@ async def main():
             x = await f.share(); check(f"1_{tag}_share_says_the_age_and_no_current_wind", '14 hours old' in x and 'Available forecast' not in x and 'best bet' not in x.lower(), x)
             check(f"1_{tag}_it_never_says_the_update_failed", 'couldn’t be updated' not in r['all'] + x, r['top'])
             await f.wake(FIX + 14.2 * H); r2 = await f.look(); t = await f.home(); check(f"1_{tag}_and_at_the_next_redraw", 'forecast is 14 hours old' in r2['top'] and 'best bet' not in (r2['all'] + t).lower(), [r2['top'], t])
-            f.stuck = False; n0 = await f.pg.evaluate("sfcT.plan.stamp()")
+            n0 = await f.pg.evaluate("sfcT.plan.stamp()")
             if r2['again']: await f.pg.wait_for_timeout(700); await f.pg.locator('#planOut button', has_text='Rebuild this plan').click(); await f.made(n0)
             r = await f.look()
             if signal: check("1_signal_made_again_it_has_todays_wind", 'wind 9 kn' in r['top'] and not re.search(AGE, r['top']) and not r['again'] and 'Sun Dec 13' in r['title'], r)
@@ -139,7 +139,7 @@ async def main():
             check(f"1_{tag}_no_errors", not f.errs, f.errs); await f.ctx.close()
 
         async def s_rough():   # 1: an old rough forecast stays flagged, and says its age
-            f = Phone(); f.kn, f.ft = 25, 9; await f.open(b); r = await f.plan('2026-12-12'); f.stuck = True; await f.wake(FIX + 9 * H); r = await f.look()
+            f = Phone(); f.kn, f.ft = 25, 9; await f.open(b); r = await f.plan('2026-12-12'); await f.wake(FIX + 9 * H); r = await f.look()
             check("1_an_old_rough_forecast_stays_flagged_with_its_age", 'Flags:' in r['top'] and 'wind to 25 kn' in r['top'] and '9 hours old' in r['all'] and r['again'] == 1, r); await f.ctx.close()
 
         async def s_passed():   # 2

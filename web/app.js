@@ -5344,7 +5344,7 @@ function fcHours(list) {   // planWeather's readings of a trip's stretches as on
   return m;
 }
 function fcCompare(was, is, kept, at) {   // was, is: fcHours of the plan's forecast (null: it had none) and of the newer one. what: what is worse, each with its number and its words; none: no worse
-  const up = (n, o) => n == null || o == null ? 0 : n - o, r = Math.round, a = was || {}, k0 = [...is.kn].reduce((o, [k, v]) => { const d = up(v, a.kn?.get(k)); return d > o[1] ? [k, d] : o; }, [0, 0]);
+  const up = (n, o) => n == null || o == null ? 0 : n - o, r = Math.round, a = was || {}, k0 = [...is.kn].reduce((o, [k, v]) => { const d = v < 12 ? 0 : up(v, a.kn?.get(k)); return d > o[1] ? [k, d] : o; }, [0, 0]);
   const num = { wind: is.hi, rise: k0[1], sooner: a.t12 && is.t12 ? Math.max(0, (a.t12 - is.t12) / 36e5) : 0, gusts: is.g, seas: is.ft, steep: is.steep ? -is.steep.per : null };
   const more = { wind: up(is.hi, a.hi), rise: k0[1], sooner: num.sooner, gusts: up(is.g, a.g ?? a.hi), seas: up(is.ft, a.ft), steep: is.steep ? (a.steep ? a.steep.per - is.steep.per : 1) : 0 };
   const flag = k => [...is.flags].some(f => f.startsWith(k) && !a.flags?.has(f)), from = (o, n) => o != null && o !== n ? ` (was ${o})` : '';
@@ -5354,7 +5354,7 @@ function fcCompare(was, is, kept, at) {   // was, is: fcHours of the plan's fore
     sooner: () => `wind at 12 kn from about ${at(is.t12)} (was ${at(a.t12)})`, gusts: () => `gusts to ${is.g} kn${from(a.g, is.g)}`, seas: () => `seas to ${is.ft} ft${from(a.ft, is.ft)}`, steep: () => `short, steep seas, ${r(is.steep.ft)} ft at ${r(is.steep.per)} s` };
   const kinds = Object.keys(FC_BACK), held = k => kept && kept[k] && num[k] != null && num[k] >= kept[k].n - FC_BACK[k];
   const what = kinds.filter(k => isNews[k] || (held(k) && more[k] > 0)).map(k => [k, { n: isNews[k] ? num[k] : kept[k].n, v: num[k], hi: is.hi, txt: say[k]() }]);
-  return { what: what.length ? Object.fromEntries(what) : kinds.some(held) ? kept : null, all: !!was && was.kn.size > 0 && [...was.kn.keys()].every(k => is.kn.has(k)) && [...was.sea].every(k => is.sea.has(k)) };   // all: it covers every hour the plan's had
+  return { what: what.length ? Object.fromEntries(what) : kinds.some(held) ? kept : null, all: !!was && more.rise <= FC_BACK.rise && more.gusts <= FC_BACK.gusts && more.seas < 1 && was.kn.size > 0 && [...was.kn.keys()].every(k => is.kn.has(k)) && [...was.sea].every(k => is.sea.has(k)) };   // all: it covers every hour the plan's had
 }
 function planNews(P) {   // what's newer and rougher than the plan, or null. Reads only what's on the phone. Each stop's own is kept with it (sp.news), the harbor's in P.fresh.news
   const F = P.fresh, now = Date.now(), r = Math.round, mapAt = W ? Date.parse(W.built) || 0 : 0, at = t => laDay(new Date(t)) === P.dayStr ? fmtClock.format(t) : fmtStamp.format(t);
@@ -5365,13 +5365,13 @@ function planNews(P) {   // what's newer and rougher than the plan, or null. Rea
     if (mapAt > F.mapAt && mapAt > (F.at || 0) && !(n && (n.what || n.all))) {   // no newer whole forecast for the harbor: the wind map's, against what the map itself said there
       const q = wxAsForecast(p), m = look(F.map0 || F.src, q, kept); if (m && (m.what || !n)) { n = m; nAt = mapAt; if (!m.what && m.all && F.map0) m.all = !(look(F.src, q)?.what); }
     }
-    if (n) { F.news = n.what ? { wx: n.wx, at: nAt, what: n.what } : null; if (!n.what && n.all) F.okAt = nAt; }   // okAt: a newer one that says no worse, so the plan is as old as that one (refreshPlanWarnings)
+    if (n) { F.news = n.what ? { wx: n.wx, at: nAt, what: n.what } : null; if (!n.what && n.all && F.wx?.cls !== 'rough') F.okAt = nAt; }   // okAt: a newer one that says no worse, so the plan is as old as that one (refreshPlanWarnings)
     for (const sp of P.spots) {
       if (!(mapAt > F.mapAt) || (planFix && planFix.wx)) continue;
       const m = look(sp.src0, wxAsForecast(sp.ll), sp.news && sp.news.what, sp.inBay); if (!m) continue;
       let w = m.what && P.travel.ranges.filter(([, b]) => b > now).map(([a, b]) => spotWx(sp.ll, Math.max(a, now), b)).filter(Boolean).sort((a, b) => b.rough - a.rough || b.hi - a.hi)[0];
       if (w && sp.inBay) w = { ...w, seas: null, per: null, bay: true, rough: r(w.hi) >= 20 };
-      sp.news = w ? { wx: w, at: mapAt, what: m.what } : null; if (!m.what && m.all) sp.okAt = mapAt;
+      sp.news = w ? { wx: w, at: mapAt, what: m.what } : null; if (!m.what && m.all && !sp.wx0?.rough) sp.okAt = mapAt;
     }
   }
   const stops = P.spots.filter(s => s.news); if (!F.news && !stops.length) return null;

@@ -109,6 +109,7 @@
     "test_catch_two_tabs.py",
     "test_plan_newer_forecast.py",
     "test_plan_newer_judged.py",
+    "test_plan_newer_age.py",
     "test_plan_newer_home.py",
     "test_wake_month.py",
     "test_app_copy.py",
