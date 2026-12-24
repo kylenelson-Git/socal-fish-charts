@@ -6,10 +6,10 @@ const FILES = ['icons/ui/alerts-48.webp', 'icons/ui/alerts-96.webp', 'icons/ui/b
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/maskable-512.png', 'icons/tab-32.png', 'fonts/oswald-latin-600-normal.woff2', 'fonts/oswald-latin-700-normal.woff2', 'fonts/barlow-latin-500-normal.woff2', 'fonts/barlow-latin-600-normal.woff2', 'boot.js', 'home.js', 'pages.js', 'logpage.js', 'home.css', 'logpage.css', 'friends.js', 'friends.css', 'data/spots.json', 'data/app.json', 'data/mpa.json', 'data/structure.json', 'data/pipes.json', 'data/blocks.json', 'data/places.json', 'data/rock.json', 'data/usgs.json', 'data/bottom.json', 'data/zones.json', 'data/grounds.json', 'privacy.html', 'terms.html', 'fish.js', 'fish.css'].concat(FISH);
 const PUSH = 'sfc-push';
 const APP = '0.36.74';   // the VERSION in app.js that belongs to SHELL: change the two together (tools/test_offline_update.py compares them)
-// The app's files are one set (requirements O1 and O7). All of them are fetched, then stored in a spare cache, and a mark put in last makes that cache the
-// set in use: a set without a mark was cut short and is never served. A file of a set in use is never replaced by itself, and a page gets all its files from one set.
-const SPARE = SHELL + '-2', MARK = new URL('sfc-set.json', location).href, at = f => new URL(f, location), isData = f => f.startsWith('data/');
-const SET = FILES.filter(f => !isData(f)), LISTED = new Set(SET.map(f => at(f).pathname)), CODE = SET.filter(f => f === './' || /\.(js|css|html|webmanifest)$/.test(f));
+// The app's files are one set (requirements O1 and O7). They are gathered in a spare cache, and once all are there and belong together, a mark put in last makes that
+// cache the set in use. A set without the mark is never served: one cut short waits aside, and the next opening fetches only what it still lacks. A file of a set in use is never replaced by itself, and a page gets all its files from one set.
+const SPARE = SHELL + '-2', MARK = new URL('sfc-set.json', location).href, PART = new URL('sfc-part.json', location).href, at = f => new URL(f, location), isData = f => f.startsWith('data/');
+const SET = FILES.filter(f => !isData(f)), LISTED = new Set(SET.map(f => at(f).pathname)), CODE = SET.filter(f => f === './' || /\.(js|css|html|webmanifest)$/.test(f)), PIC = /\.(webp|png|woff2)$/;
 const RECHECK = 15 * 60000, CALM = 8000, STALL = 30000;   // RECHECK: longer than the 10 minutes the content network may hand out an older file. CALM: the opening's own requests go first
 let usingP = null;
 const using = () => usingP || (usingP = (async () => {   // the set in use: { k: its cache, n: the higher of two is newer, at: when it was stored, ok: compared with the site since }
@@ -17,7 +17,7 @@ const using = () => usingP || (usingP = (async () => {   // the set in use: { k:
   for (const k of [SHELL, SPARE]) if (await caches.has(k)) { const m = await (await caches.open(k)).match(MARK), j = m && await m.json(); if (j && (!best || j.n > best.n)) best = { ...j, k }; }
   return best;
 })().catch(() => null));
-const setMark = (c, j) => c.put(MARK, new Response(JSON.stringify(j), { headers: { 'Content-Type': 'application/json' } }));
+const setMark = (c, j, k = MARK) => c.put(k, new Response(JSON.stringify(j), { headers: { 'Content-Type': 'application/json' } }));
 async function readAll(r, alive) {   // the whole answer; alive() at every piece that arrives
   if (!r.body || !r.body.getReader) return new Uint8Array(await r.arrayBuffer());
   const rd = r.body.getReader(), got = []; let n = 0;
@@ -33,45 +33,60 @@ function good(path, r, b) {   // what came is what was asked for: not a login pa
 function getter(cache) {   // whole files, or an error; nothing at all arriving for 30 seconds ends every request of this getter
   const a = new AbortController(); let t = 0; const alive = () => { clearTimeout(t); t = setTimeout(() => a.abort(), STALL); }; alive();
   const get = async f => { const r = await fetch(new Request(f, { cache }), { signal: a.signal }); alive(); if (!r.ok) throw new Error(`${f}: ${r.status}`); const b = await readAll(r, alive); if (!good(at(f).pathname, r, b)) throw new Error(`${f}: not the file`); return { f, r, b }; };
-  return { get, stop: () => { clearTimeout(t); a.abort(); } };
+  const size = async f => { const r = await fetch(new Request(f, { method: 'HEAD', cache: 'no-store' }), { signal: a.signal }); alive(); return r.ok && !r.headers.get('Content-Encoding') ? +r.headers.get('Content-Length') || 0 : 0; };   // a picture's size, without the picture
+  return { get, size, stop: () => { clearTimeout(t); a.abort(); } };
 }
 const text = b => new TextDecoder().decode(b), siteIsOurs = async get => new RegExp(SHELL + '(?![\\w-])').test(text((await get('sw.js')).b));
-function ownVersion(got) {   // an app.js from another release, as the content network may still hand out just after a deploy
-  const js = text(got.find(x => x.f === 'app.js').b), m = /\bVERSION\s*=\s*["']([\d.]+)["']/.exec(js); if (m ? m[1] !== APP : !js.includes(APP)) throw new Error(`app.js is ${m ? m[1] : 'another version'}, not ${APP}`);
+function ownVersion(b) {   // an app.js from another release, as the content network may still hand out just after a deploy
+  const js = text(b), m = /\bVERSION\s*=\s*["']([\d.]+)["']/.exec(js); if (m ? m[1] !== APP : !js.includes(APP)) throw new Error(`app.js is ${m ? m[1] : 'another version'}, not ${APP}`);
 }
-async function storeSet(got, from) {   // got: the files just fetched; from: a set whose other files are copied. All of it, then the mark; a full phone keeps what it had
-  const k = from ? (from.k === SHELL ? SPARE : SHELL) : await caches.has(SHELL) ? SPARE : SHELL;   // never one that may be in use
-  try {
-    await caches.delete(k); const c = await caches.open(k), fresh = new Set(got.map(x => at(x.f).href));
-    await Promise.all(got.map(x => c.put(at(x.f).href, plain(x.r, x.b))));
-    if (from) { const o = await caches.open(from.k); for (const q of await o.keys()) if (!fresh.has(q.url) && q.url !== MARK) { const r = await o.match(q); if (r) await c.put(q, r); } }
-    await setMark(c, { n: from ? from.n + 1 : 1, at: Date.now(), ok: 0 });
-  } catch (e) { await caches.delete(k).catch(() => {}); throw e; }
-}
+const bytes = async r => new Uint8Array(await r.arrayBuffer());
+async function copyRest(c, from) { const o = await caches.open(from.k); for (const q of await o.keys()) if (q.url !== MARK && !await c.match(q)) { const r = await o.match(q); if (r) await c.put(q, r); } }   // what the set in use has beside
 async function newSet(cur) {   // every file fresh from the server (cache: 'reload'), so a new version never picks up old copies from the browser's HTTP cache
-  const { get, stop } = getter('reload');
+  const isPart = async k => await caches.has(k) && !!await (await caches.open(k)).match(PART);
+  const k = cur ? (cur.k === SHELL ? SPARE : SHELL) : !await caches.has(SHELL) || await isPart(SHELL) ? SHELL : SPARE;   // never one that may be in use
+  let c = await caches.open(k), drop = false; const part = await c.match(PART).then(r => r && r.json()).catch(() => null), age = part ? Date.now() - part.at : -1;
+  if (age < 0 || age > 864e5) { await caches.delete(k); c = await caches.open(k); await setMark(c, { at: Date.now() }, PART); }
+  const { get, size, stop } = getter('reload'), before = (await caches.keys()).filter(n => n !== k && /^sfc-shell-v/.test(n)), big = ['app.js', ...FILES.filter(f => !PIC.test(f) && f !== 'app.js')], pics = FILES.filter(f => PIC.test(f));
+  const put = (f, r, b) => c.put(at(f).href, plain(r, b)).catch(e => { drop = true; throw e; });   // a full phone: what was gathered goes, what is in use stays
+  const old = async f => { for (const n of before) { const r = await (await caches.open(n)).match(at(f).href); if (r) return { r, b: await bytes(r) }; } return null; };
+  const work = async todo => {
+    for (let f; (f = todo.shift());) {
+      if (await c.match(at(f).href)) continue;
+      if (f === 'data/app.json') { const r = await (await caches.open(DATA)).match(at(f).href, { ignoreSearch: true }); if (r) { await put(f, r, await bytes(r)); continue; } }   // (each opening asks for the day's chart anyway)
+      if (PIC.test(f)) { const o = await old(f); if (o && o.b.length === await size(f)) { await put(f, o.r, o.b); continue; } }   // a picture or font of the same size is the same one: not fetched again
+      const x = await get(f); await put(f, x.r, x.b);
+    }
+  };
   try {
-    const got = await Promise.all(FILES.map(get)); ownVersion(got);
-    if (!await siteIsOurs(get)) throw new Error('the site changed meanwhile');   // files of two releases, or an old copy on the way: the next check starts over
-    await storeSet(got, cur);
-  } finally { stop(); }
+    for (const [list, n] of [[big, 3], [pics, 16]]) await Promise.all(Array.from({ length: n }, () => work(list)));   // the big ones a few at a time: what has arrived whole counts if the app is closed meanwhile
+    drop = true;
+    ownVersion(await bytes(await c.match(at('app.js').href)));
+    if (!await siteIsOurs(get).catch(e => { drop = false; throw e; })) throw new Error('the site changed meanwhile');   // files of two releases, or an old copy on the way: the next check starts over
+    if (cur) await copyRest(c, cur);
+    await setMark(c, { n: cur ? cur.n + 1 : 1, at: Date.now(), ok: 0 }); await c.delete(PART);
+  } catch (e) { if (drop) await caches.delete(k).catch(() => {}); throw e; } finally { stop(); }
 }
 // Once, 15 minutes or more after a set was stored, its code is compared with the site's: a file that was still the old one at the install is found then, whichever it was,
 // and the whole set is replaced. The page that is open keeps the set it has; the next opening gets the new one.
 let checking = null;
 const recheck = () => checking || (checking = (async () => {
-  await new Promise(ok => setTimeout(ok, CALM));
-  const cur = await using();
-  if (cur) { const other = cur.k === SHELL ? SPARE : SHELL; if (await caches.has(other)) await caches.delete(other); const age = Date.now() - cur.at; if (cur.ok || (age >= 0 && age < RECHECK)) return; }
-  const { get, stop } = getter('no-cache');
+  const cur = await using(), age = cur ? Date.now() - cur.at : 0, coming = () => self.registration.installing || self.registration.waiting;   // coming: a new release, which takes over once this worker has nothing left to do
+  if (cur && (cur.ok || (age >= 0 && age < RECHECK))) return;
+  await new Promise(ok => setTimeout(ok, CALM)); if (coming()) return;
+  const other = cur && (cur.k === SHELL ? SPARE : SHELL); if (other && await caches.has(other)) await caches.delete(other);
+  const { get, size, stop } = getter('no-cache');
   try {
     if (!await siteIsOurs(get)) return;   // another release is out: its own install brings a whole set
     if (!cur) return await newSet(null);   // the phone cleared the files
-    const c = await caches.open(cur.k), got = []; let same = true;
-    for (const f of CODE) { const x = await get(f), hit = await c.match(at(f).href), h = hit && new Uint8Array(await hit.arrayBuffer()); got.push(x); if (!h || h.length !== x.b.length || h.some((v, i) => v !== x.b[i])) same = false; }
-    for (const f of FILES) if (!CODE.includes(f) && !await c.match(at(f).href)) { got.push(await get(f)); same = false; }
+    const c = await caches.open(cur.k), got = []; let same = true;   // (a picture is compared by its size)
+    for (const f of CODE) { if (coming()) return; const x = await get(f), hit = await c.match(at(f).href), h = hit && await bytes(hit); got.push(x); if (!h || h.length !== x.b.length || h.some((v, i) => v !== x.b[i])) same = false; }
+    const rest = FILES.filter(f => !CODE.includes(f)), look = async () => { for (let f; (f = rest.shift());) { const hit = await c.match(at(f).href), n = hit && PIC.test(f) ? await size(f) : 0; if (!hit || (n && n !== (await bytes(hit)).length)) { got.push(await get(f)); same = false; } } };
+    await Promise.all(Array.from({ length: 6 }, look));
     if (same) return await setMark(c, { n: cur.n, at: cur.at, ok: 1 });
-    ownVersion(got); if (await siteIsOurs(get)) await storeSet(got, cur);
+    ownVersion(got.find(x => x.f === 'app.js').b); if (!await siteIsOurs(get)) return;
+    const k = cur.k === SHELL ? SPARE : SHELL; await caches.delete(k);
+    try { const n = await caches.open(k); for (const x of got) await n.put(at(x.f).href, plain(x.r, x.b)); await copyRest(n, cur); await setMark(n, { n: cur.n + 1, at: Date.now(), ok: 0 }); } catch (e) { await caches.delete(k); }
   } finally { stop(); }
 })().catch(() => {}).finally(() => { checking = null; }));
 // v0.23.1: a page's request is answered from every cache but the notifications' one, so the group keys in it are never served

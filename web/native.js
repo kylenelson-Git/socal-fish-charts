@@ -51,10 +51,16 @@
   const net = window.fetch.bind(window);
   const saved = (b, t) => new Response(b, { status: 200, headers: { 'Content-Type': b.type || 'application/octet-stream', 'X-SFC-Saved': String(t || '') } });
   async function dataFile(rel, init) {   // newest from the live site, else the last good copy, else the one that shipped with the app
-    const u = SITE + rel, ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), DATA_WAIT);
+    const u = SITE + rel, ctl = new AbortController(); let timer = 0;
+    const alive = () => { clearTimeout(timer); timer = setTimeout(() => ctl.abort(), DATA_WAIT); }; alive();   // the 9 seconds start over with every piece that arrives (as in sw.js): a slow download gets through, one that stops gives way to the saved copy
     try {
       const r = await net(u, { ...(init || {}), signal: ctl.signal });
-      if (r.ok) { r.clone().blob().then(b => put('data', u, b)).catch(() => {}); return r; }
+      if (r.ok) {   // it counts once all of it is here and can be read: an answer cut short, or a login page, is never kept
+        const type = r.headers.get('Content-Type') || 'application/json', got = []; alive();
+        if (r.body && r.body.getReader) { const rd = r.body.getReader(); for (;;) { const { done, value } = await rd.read(); if (done) break; alive(); got.push(value); } } else got.push(await r.arrayBuffer());
+        const b = new Blob(got, { type }); if (/\.json$/.test(rel)) JSON.parse(await b.text());
+        put('data', u, b); return new Response(b, { status: 200, headers: { 'Content-Type': type } });
+      }
     } catch (e) { /* no signal, or too slow to wait for */ } finally { clearTimeout(timer); }
     const hit = await get('data', u); if (hit) return saved(hit.b, hit.t);
     const r = await net(rel, init); return r.ok ? saved(await r.blob(), 0) : r;   // the copy that shipped with the app is as old as the app: marked saved, never taken for the site's answer

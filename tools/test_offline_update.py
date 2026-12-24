@@ -30,6 +30,7 @@ class Site:
         class H(http.server.BaseHTTPRequestHandler):
             protocol_version = 'HTTP/1.1'
             def log_message(h, *a): pass
+            def do_HEAD(h): h.do_GET()
             def do_GET(h):
                 try: s.answer(h)
                 except OSError: h.close_connection = True
@@ -43,7 +44,7 @@ class Site:
             return s.files[p, n]
         f = os.path.join(WEB, p); return open(f, 'rb').read() if os.path.isfile(f) else None
     def answer(s, h):
-        p = urllib.parse.unquote(urllib.parse.urlsplit(h.path).path).lstrip('/') or 'index.html'; m = s.rule(p); s.log.append(p)
+        p = urllib.parse.unquote(urllib.parse.urlsplit(h.path).path).lstrip('/') or 'index.html'; m = s.rule(p); s.log.append(p if h.command == 'GET' else 'HEAD ' + p)
         if m == 'down': h.close_connection = True; h.connection.close(); return
         b, ct = s.body(p, m if isinstance(m, int) else s.n), 'text/javascript' if p.endswith('.js') else mimetypes.guess_type(p)[0] or 'application/octet-stream'
         code = 200 if b is not None else 404
@@ -55,6 +56,7 @@ class Site:
         h.send_response(code); h.send_header('Content-Type', ct); h.send_header('Cache-Control', f'max-age={s.age}'); h.send_header('ETag', tag)
         if code != 304: h.send_header('Content-Length', str(len(b)))
         h.end_headers()
+        if h.command == 'HEAD': return
         if m in ('half', 'stall'):   # half: the connection breaks in the middle. stall: it stays open and nothing more comes
             h.wfile.write(b[:len(b) // 2]); h.wfile.flush()
             while m == 'stall' and not s.stop and s.rule(p) == 'stall': time.sleep(.1)
@@ -66,6 +68,7 @@ class Site:
         h.wfile.write(b)
 
 
+PIC = 'icons/ui/alerts-48.webp'
 CTRL = "!!(navigator.serviceWorker && navigator.serviceWorker.controller)"
 READY = "document.body && document.body.dataset.ready === '1'"
 MARKS = """async fs => { const o = {}; await Promise.all(fs.map(async f => { try { const m = /REL:(\\d+)/.exec(await (await fetch(f)).text()); o[f] = m ? +m[1] : 0; } catch (e) { o[f] = 'none'; } })); return o; }"""
@@ -108,19 +111,20 @@ async def main():
         parts = {}
 
         async def update():   # O1, O7: an update on a signal that drops, then one that gets through
-            s, ctx = await used(); s.n = 901; s.rule = lambda p: 'stall' if p == 'app.js' else None
+            s, ctx = await used(); s.n = 901; was = s.body; s.body = lambda p, n: was(p, n) + (b'\0' if p == PIC and n == 901 else b''); s.rule = lambda p: 'stall' if p == 'app.js' else None   # (release 901 changes a picture too)
             pg = await open_(s, ctx, 12); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx)
             check("o1_weak_signal_after_an_update_leaves_one_release_that_opens_with_no_signal", one(r, 900), r)
             s.rule = lambda p: 'login'; pg = await open_(s, ctx, 12); await pg.wait_for_timeout(2500); await pg.close(); r = await offline(s, ctx)
             check("o1_a_login_page_never_replaces_an_app_file", one(r, 900), r)
-            s.rule = lambda p: 'half' if p == 'icons/ui/rod-400.webp' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(5000); c = await pg.evaluate(CACHES); await pg.close(); r = await offline(s, ctx)
-            check("o7_an_install_cut_short_leaves_nothing_behind_and_the_release_before_whole", one(r, 900) and list(c) == ['sfc-shell-v900'], [r, c])
             s.rule = lambda p: 900 if p == 'app.js' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx)
             check("o7_an_old_app_js_handed_out_with_a_new_release_is_not_installed", one(r, 900), r)
+            s.rule = lambda p: 'half' if p == 'home.css' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(5000); c = await pg.evaluate(CACHES); await pg.close(); r = await offline(s, ctx)
+            check("o7_an_install_cut_short_is_never_in_use_and_the_release_before_stays_whole", one(r, 900) and [k for k in c if c[k]] == ['sfc-shell-v900'], [r, c])
             s.rule = lambda p: 'login' if p == 'home.css' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(4000); await pg.close(); r = await offline(s, ctx)
             check("o7_an_install_with_a_wrong_answer_is_dropped", one(r, 900), r)
-            s.rule = lambda p: None; pg = await open_(s, ctx); t = await until(pg, "fetch('app.js').then(r => r.text()).then(t => t.includes('REL:901'))", 25); up = await until(pg, READY); await pg.wait_for_timeout(800); n = len(pg.navs); await pg.close(); r = await offline(s, ctx)
+            s.rule = lambda p: None; s.log.clear(); pg = await open_(s, ctx); t = await until(pg, "fetch('app.js').then(r => r.text()).then(t => t.includes('REL:901'))", 25); size = len(was(PIC, 901)); pic = await pg.evaluate("p => fetch(p).then(r => r.arrayBuffer()).then(b => b.byteLength)", PIC); asked = s.log.count('app.js'); up = await until(pg, READY); await pg.wait_for_timeout(800); n = len(pg.navs); await pg.close(); r = await offline(s, ctx)
             check("o1_one_opening_with_signal_brings_the_new_release_whole_with_one_reload", t and up and n == 2 and one(r, 901), [t, up, n, r])
+            check("o1_what_had_arrived_before_is_not_downloaded_again", asked == 0, asked); check("o1_a_changed_picture_comes_with_its_release", pic == size + 1, [pic, size])
             s.n = 900; s.rule = lambda p: None; pg = await open_(s, ctx); t = await until(pg, "fetch('app.js').then(r => r.text()).then(t => t.includes('REL:900'))", 25); await pg.wait_for_timeout(1500); await pg.close(); r = await offline(s, ctx)
             check("o1_going_back_to_the_release_before_works_the_same_way", t and one(r, 900), [t, r]); await end(s, ctx)
         parts['update'] = update
@@ -132,7 +136,7 @@ async def main():
             s.rule = lambda p: 'half' if p == 'logpage.js' else None; pg = await open_(s, ctx); await pg.evaluate(AGE); await pg.close(); pg = await open_(s, ctx); await pg.wait_for_timeout(4500); await pg.close()
             s.rule = down; pg = await open_(s, ctx, 12); m2 = await pg.evaluate(MARKS, CODE); await pg.close(); check("o7_a_repair_cut_short_changes_nothing", pg.up and m2 == m, m2)
             s.rule = lambda p: None; pg = await open_(s, ctx); await pg.wait_for_timeout(4500); m3 = await pg.evaluate(MARKS, CODE); c = await pg.evaluate(CACHES); await pg.close(); r = await offline(s, ctx)
-            check("o7_the_whole_set_is_replaced_at_the_next_good_signal", one(r, 900), [r, c]); check("o7_the_page_that_is_open_keeps_the_set_it_has", m3 == m, m3)
+            check("o7_the_whole_set_is_replaced_at_the_next_good_signal", one(r, 900) and c.get('sfc-shell-v900-2'), [r, c]); check("o7_the_page_that_is_open_keeps_the_set_it_has", m3 == m, m3)
             s.rule = lambda p: None; pg = await open_(s, ctx); await pg.evaluate(AGE); await pg.close(); s.log.clear(); pg = await open_(s, ctx); await pg.wait_for_timeout(4500); await pg.close(); n1 = len([x for x in s.log if x in CODE])
             s.log.clear(); pg = await open_(s, ctx); await pg.wait_for_timeout(3500); c = await pg.evaluate(CACHES); await pg.close(); again = [x for x in s.log if x in CODE]
             check("o7_a_set_that_matches_is_compared_once_and_then_never_asked_for_again", n1 >= len(CODE) and not again and len(c) == 1, [n1, again, c])
@@ -162,8 +166,22 @@ async def main():
             check("o4_the_page_is_not_reloaded_for_it", n == 1, n); check("o4_and_no_file_is_downloaded_twice", all(v <= 1 for v in twice.values()), twice); await end(s, ctx)
             s, ctx = await phone(); s.rule = lambda p: 'half' if p == 'fish/squid-96.webp' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(4000); up, c = pg.up, await pg.evaluate(CACHES); await pg.close()
             s.rule = lambda p: None; pg = await open_(s, ctx); t = await until(pg, CTRL, 40); await pg.close(); r = await offline(s, ctx)
-            check("o7_a_first_visit_cut_short_keeps_nothing_and_the_next_one_keeps_all", up and c == {} and t and one(r, 900), [up, c, t, r]); await end(s, ctx)
+            check("o7_a_first_visit_cut_short_uses_nothing_and_the_next_one_keeps_all", up and not any(c.values()) and t and one(r, 900), [up, c, t, r]); await end(s, ctx)
         parts['first'] = first
+
+        async def iphone():   # O2 in the iPhone app, which has no worker (native.js reads the data; Capacitor is played here)
+            s, ctx = await phone(); real = await asyncio.to_thread(lambda: s.body('data/wind.json', 900).decode())
+            await ctx.add_init_script("window.Capacitor = { isNativePlatform: () => true, nativePromise: () => new Promise(() => {}), Plugins: {} }; window.__m = 'ok'; window.__gap = 0;" + '''
+              const real = window.fetch.bind(window); window.fetch = (i, o) => { const u = String(i && i.url || i); if (!u.includes('/data/wind.json') || !u.startsWith('https://')) return u.startsWith('https://') ? Promise.reject(new TypeError('no signal')) : real(i, o);
+                if (window.__m === 'login') return Promise.resolve(new Response('<!DOCTYPE html><p>Log in</p>', { headers: { 'Content-Type': 'text/html' } }));
+                const t = new TextEncoder().encode(window.__w), n = 6; let k = 0;
+                return Promise.resolve(new Response(new ReadableStream({ start(c) { if (o && o.signal) o.signal.addEventListener('abort', () => { try { c.error(new Error('aborted')); } catch (e) {} }); },
+                  async pull(c) { if (window.__m === 'stall' && k === 3) return new Promise(() => {}); if (k === n) return c.close(); if (window.__m === 'crawl') await new Promise(r => setTimeout(r, 2200)); const s = Math.ceil(t.length / n); c.enqueue(t.slice(k * s, ++k * s)); } }), { headers: { 'Content-Type': 'application/json' } })); };''')
+            pg = await open_(s, ctx); ASK = "async ([m, w]) => { window.__m = m; window.__w = w; const t = Date.now(), r = await fetch('data/wind.json'); let j = null; try { j = await Promise.race([r.json(), new Promise((ok, no) => setTimeout(() => no(new Error('nothing for 15 seconds')), 15000))]); } catch (e) { j = String(e); } return [Math.round((Date.now() - t) / 1000), r.headers.get('X-SFC-Saved') !== null, j && j.tag, j && !!j.t0]; }"
+            w = lambda tag: json.dumps({**json.loads(real), "t0": 1, "tag": tag}); a = await pg.evaluate(ASK, ['ok', w('one')]); b2 = await pg.evaluate(ASK, ['stall', w('two')]); c = await pg.evaluate(ASK, ['login', w('three')]); d = await pg.evaluate(ASK, ['crawl', w('four')])
+            check("o2_iphone_app_a_download_that_stalls_gives_way_to_the_saved_copy_within_10_seconds", a[1:3] == [False, 'one'] and b2[1:3] == [True, 'one'] and b2[0] <= 11, [a, b2])
+            check("o2_iphone_app_a_login_page_is_not_kept", c[1:3] == [True, 'one'], c); check("o2_iphone_app_a_slow_download_gets_through", d[0] >= 11 and d[1:3] == [False, 'four'], d); await end(s, ctx)
+        parts['iphone'] = iphone
 
         a, v = re.search(r"const APP = '([\d.]+)'", read('sw.js')), re.search(r"""\bVERSION ?= ?["']([\d.]+)""", read('app.js'))
         check("o7_the_version_in_sw_js_is_the_version_in_app_js", a and a.group(1) == v.group(1), [a and a.group(1), v.group(1)])
@@ -172,7 +190,7 @@ async def main():
             try: await parts[k]()
             except Exception as e: check(f"{k}_ran_to_the_end", False, f"{type(e).__name__}: {str(e)[:300]}")
             print(f"  ({k}: {time.time() - t:.0f} s)", flush=True)
-        for ks in (('update', 'repair'), ('data',), ('first',)): await asyncio.gather(*[part(k) for k in ks if not ONLY or k in ONLY])   # (each phone has its own server; the two with nothing timed run side by side)
+        for ks in (('update', 'repair'), ('data',), ('first', 'iphone')): await asyncio.gather(*[part(k) for k in ks if not ONLY or k in ONLY])   # (each phone has its own server; the two with nothing timed run side by side)
         await b.close()
     print(f"\n{passes} passed, {len(fails)} failed"); print("ALL PASS" if not fails else f"FAILED: {fails}"); return 1 if fails else 0
 
