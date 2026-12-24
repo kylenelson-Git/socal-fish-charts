@@ -80,6 +80,9 @@ self.addEventListener('fetch', e => {
 // something new came in. Every push shows a notification: browsers require it. Tapping one opens that chat, or the bite on the map.
 const ub = s => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 const clip = (s, n) => (typeof s === 'string' ? s : '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, n);
+// the same name to a reader's eye (app.js has the same two lines)
+const LOOKS = Object.fromEntries('аa еe оo рp сc уy хx іi јj ѕs һh ԁd ԛq ԝw кk мm тt АA ВB ЕE КK МM НH ОO РP СC ТT УY ХX ІI ЈJ ЅS αa οo ρp νv ιi κk υu χx ΑA ΒB ΕE ΖZ ΗH ΙI ΚK ΜM ΝN ΟO ΡP ΤT ΥY ΧX'.split(' ').map(x => [x[0], x[1]]));
+const nameKey = s => String(s || '').normalize('NFKC').replace(/[\s\u2800\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu, '').replace(/[\u0370-\u052f]/g, x => LOOKS[x] || x).toLowerCase();
 async function pushNote(d) {
   if (!d || typeof d.g !== 'string' || !/^[\w-]{22}$/.test(d.g)) return { title: 'Saltwater Dashboard', body: 'Something new in your code group', tag: 'sfc', url: './' };
   const bite = d.k === 'bite', url = bite ? `./#bite=${d.g}${/^[\w-]{1,40}$/.test(d.id || '') ? ':' + d.id : ''}` : `./#chat=${d.g}`;
@@ -96,9 +99,9 @@ async function pushNote(d) {
     const key = await crypto.subtle.importKey('raw', ub(g.k), 'AES-GCM', false, ['decrypt']);
     const m = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub(d.iv), additionalData: new TextEncoder().encode(bite ? d.g : `chat:${d.g}`) }, key, ub(d.ct))));
     // the member list's name for the sender. Not on the list the app left here: someone who joined since, by the name they typed, unless a member has it
-    const ms = g.ms && typeof g.ms === 'object' ? g.ms : null, mid = typeof d.m === 'string' && /^[\w-]{16}$/.test(d.m) ? d.m : '', same = s => String(s).normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+    const ms = g.ms && typeof g.ms === 'object' ? g.ms : null, mid = typeof d.m === 'string' && /^[\w-]{16}$/.test(d.m) ? d.m : '';
     let by = clip((ms && mid && ms[mid]) || (pal ? g.n : ''), 40);
-    if (!by) { by = clip(m.by, 30) || 'Someone'; if (ms && mid) by = `${Object.values(ms).some(n => same(n) === same(by)) ? 'Someone' : by} (new in the group)`; }
+    if (!by) { by = clip(m.by, 30) || 'Someone'; if (ms && mid) by = `${Object.values(ms).some(n => nameKey(n) === nameKey(by)) ? 'Someone' : by} (new in the group)`; }
     if (bite) { const c = Math.round(+m.c) || 0; out.body = `${by}: ${clip(m.sp, 40) || 'Fish'}${c > 0 ? ' ×' + c : ''}${clip(m.note, 120) ? ' · ' + clip(m.note, 120) : ''}`; }
     else out.body = `${by}: ${m.g && typeof m.g === 'object' ? `📨 Invite to “${clip(m.g.n, 40) || 'a code group'}”` : clip(m.x, 240)}`;   // v0.30: a group invite from a friend reads as one, never its link (the group's key)
   } catch (err) { /* not this group's key: the plain line stays */ }
