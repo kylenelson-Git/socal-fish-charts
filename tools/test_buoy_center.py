@@ -107,6 +107,8 @@ some = sorted(STN)
 part_down = lambda k: (lambda h, p: 503 if p.startswith("/data/") and p.split("/")[-1][:5] in some[:k] else None)
 nolive(); n = Net(part_down(5), live={"now.json": good}); c, out, _ = script("now", n); check("1h five stations' files fail: the others are published, and the log names the five", len(data("now.json")["stations"]) == len(STN) - 5 and all(x in out for x in some[:5]), out)
 nolive(); n = Net(part_down(len(STN) - 6), live={"now.json": good}); c, out, _ = script("now", n); check("1i most fail: an outage. The live readings stay, not a table of the six that answered", data("now.json") == good and "stations failed" in out, (len(data("now.json")["stations"]), out))
+nolive(); n = Net(lambda h, p: None if not p.startswith("/data/") else 404 if p.split("/")[-1][:5] in some[:15] else 503 if p.split("/")[-1][:5] in some[15:24] else None, live={"now.json": good}); script("now", n)
+check("1i2 ... judged by the stations that have a file: 9 of 14 failing is an outage", data("now.json") == good, len(data("now.json")["stations"]))
 import now as N0
 check("1j reading the buoys ends in time to read the live copy (60 s at most) before the step's 420 s", N0.LIMIT_S - N0.NDBC_MARGIN_S + 60 < 420, N0.NDBC_MARGIN_S)
 
@@ -173,6 +175,8 @@ class Clock:
 slow = lambda u: .95 if "github" in u else 1 if "6km.ascii?u" in u else .95   # everything answers just in time, then the last one hangs
 nolive(); t = Clock(Net(live={"currents.json": good}), slow).run("currents"); check("3i everything slow, then a hang: done inside 420 s, and the grid already read is published", t < 420 and not data("currents.json")["grids"][0].get("reused") and len(data("currents.json")["grids"]) == 2, t)
 
+n = Net(lambda h, p: 404 if p.endswith("2km.ascii") else None, live={"currents.json": good}); script("currents", n); check("3j a 404 isn't asked twice", n.n("2km.ascii") == 1, n.n("2km.ascii"))
+
 # ---------- the forecast's radar record and buoy wind (forecast_currents.py) ----------
 os.environ["SFC_NDBC_ONLY"] = "1"
 def part(fn, net, only="1"):
@@ -202,10 +206,19 @@ t = main_(Clock(Net(live={"curfc.json": LIVE}), lambda u: .95 if "github" in u e
 for f in (work / "pipeline/in").glob("hfr_*"): f.unlink()
 t = main_(Clock(Net(live={"curfc.json": LIVE}), lambda u: .95 if "github" in u else 1 if "?u" in u else .95)); check("4g no record and the data hangs: the live forecast stays, inside 890 s", t < 890 and data("curfc.json") == LIVE, t)
 
+p.unlink(missing_ok=True); part(rec, Net()); z = dict(np.load(p)); keep = len(z["u"]) - 30; np.savez_compressed(p, **{**z, "u": z["u"][:keep], "v": z["v"][:keep]})
+def two(m):   # switch 0: the buoy center lists the newest hour, then fails; the other server ends 12 hours earlier
+    lat, lon, hrs, scale, fill, secs = m.ndbc_axes("hfradar_uswc_2km"); m.newest_hour = lambda ds: HOUR - 12
+    m.fetch = lambda ds, la, lo, a, b, once=False: m.fetch_ndbc_("hfradar_uswc_2km", la, lo, a, b, (lat, lon, hrs, scale, fill, secs)); m.fetch_ndbc_ = m.fetch_ndbc
+    def no(*a, **k): raise RuntimeError("down")
+    m.fetch_ndbc = no; return rec(m)
+part(two, Net(), only="0"); r, _ = part(rec, Net()); check("4h switch 0: the fresher server fails and the other ends earlier. The hours between are asked for next run", np.isfinite(r[3]).any(1).all(), [i for i, x in enumerate(np.isfinite(r[3]).any(1)[::-1]) if not x])
+n = Net(lambda h, q: 404 if "realtime2" in q else None); part(wind, n); check("4i a buoy with no file (404) isn't asked twice", n.n("realtime2") == 4, n.n("realtime2"))
+
 # ---------- the counts (polite.py) ----------
 n = Net(); script("currents", n); a = sum(h == "dods.ndbc.noaa.gov" for h, *_ in n.log); c2 = Clock(Net(), lambda u: 0); c2.run("forecast_currents"); c2.net.log.clear(); c2.run("forecast_currents"); b = sum(h == "dods.ndbc.noaa.gov" for h, *_ in c2.net.log)
 os.environ["SFC_NDBC_ONLY"] = "1"; sys.modules.pop("polite"); P1 = importlib.import_module("polite"); sys.modules["polite"] = polite
-check("5 a healthy build is inside the buoy center's budget (no false warning)", 0 < a + b <= P1.BUDGET_BUILD[P1.NDBC_DODS], (a, b))
+check("5 a healthy build, with the record on hand, and a retry or two, is inside the buoy center's budget (no false warning)", 0 < a + b + 2 <= P1.BUDGET_BUILD[P1.NDBC_DODS], (a, b))
 os.environ["SFC_NDBC_ONLY"] = "0"; check("5' switch 0 is off, anything else on", not polite.ndbc_only()); os.environ["SFC_NDBC_ONLY"] = "true"; check("5'' ... so a mistyped 1 doesn't bring the West Coast servers back", polite.ndbc_only())
 
 # ---------- the workflow ----------

@@ -487,7 +487,7 @@ and in 63 builds of Dec 23 and 24 the buoy center had the same stations and hour
 repository variable `SFC_NDBC_ONLY` = 0 puts these first again, with the buoy center behind them: coastwatch.pfeg.noaa.gov `cwwcNDBCMet`,
 upwell.pfeg.noaa.gov `cwwcNDBCMet`, coastwatch.pfeg.noaa.gov `ucsdHfrW2`, upwell.pfeg.noaa.gov `ucsdHfrW2`, coastwatch.pfeg.noaa.gov `ucsdHfrW6`,
 upwell.pfeg.noaa.gov `ucsdHfrW6`. A script run by hand without it does the same. As the only source, the buoy center gets one more try for a dropped
-answer (never for a 404), each script stops waiting on it in time to read the live copy, and a buoy table missing more than a third of its stations
+answer (never for a 404), each script stops waiting on it in time to read the live copy, and a buoy table missing more than a third of the stations that have a file
 counts as an outage: the last good copy stays. The counts below are from before this change.
 
 Requests a day per host, at the 23.3 builds a day that really ran (163 in the 7 days to Dec 13 08:30Z, counted from the Actions

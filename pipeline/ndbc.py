@@ -21,15 +21,17 @@ def _get(url, timeout=90):
 
 
 RETRY_S, AGAIN_S = 3, 30   # the only source gets one more try after RETRY_S, of at most AGAIN_S; not for a file that isn't there
-def _get_again(url, timeout):
+def _get_again(url, timeout, end=None):   # end: the time (monotonic) both tries must be done by
     try: return _get(url, timeout)
     except Exception as e:  # noqa: BLE001
         if not polite.ndbc_only() or (isinstance(e, urllib.error.HTTPError) and e.code == 404): raise
-        time.sleep(RETRY_S); return _get(url, min(timeout, AGAIN_S))
+        left = AGAIN_S if end is None else min(AGAIN_S, end - time.monotonic() - RETRY_S)
+        if left < 1: raise
+        time.sleep(RETRY_S); return _get(url, min(timeout, left))
 
 
-def stations(lon0, lon1, lat0, lat1, timeout=90):
-    root = ET.fromstring(_get_again("https://www.ndbc.noaa.gov/activestations.xml", timeout))
+def stations(lon0, lon1, lat0, lat1, timeout=90, end=None):
+    root = ET.fromstring(_get_again("https://www.ndbc.noaa.gov/activestations.xml", timeout, end))
     out = []
     for s in root.iter("station"):
         try: la, lo = float(s.get("lat")), float(s.get("lon"))
@@ -39,19 +41,20 @@ def stations(lon0, lon1, lat0, lat1, timeout=90):
     return out
 
 
+class NoFile(list): pass   # a station with no standard met file (404)
 class Gap(list):
     """No rows because the request failed (unlike a station with no file, a 404): why."""
     def __init__(s, why): super().__init__(); s.why = why
 
 
-MISS_MAX = 1 / 3   # as the only source, a table with more of the box's stations failed than this is an outage, not a table: the caller keeps its last good copy
+MISS_MAX = 1 / 3   # as the only source, a table with more of the box's stations that have a file failed than this is an outage, not a table: the caller keeps its last good copy
 
 
 def _series(sid, days, timeout=90):
     url = f"https://www.ndbc.noaa.gov/data/{'5day2/' + sid + '_5day' if days <= 4 else 'realtime2/' + sid}.txt"
     try: lines = _get_again(url, timeout).splitlines()
     except Exception as e:  # noqa: BLE001
-        return [] if isinstance(e, urllib.error.HTTPError) and e.code == 404 else Gap(e)   # 404: no standard met file for this station
+        return NoFile() if isinstance(e, urllib.error.HTTPError) and e.code == 404 else Gap(e)
     if len(lines) < 3: return []
     hdr = lines[0].lstrip("#").split()
     cut = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
@@ -102,11 +105,11 @@ def table(cols, lon0, lon1, lat0, lat1, days, limit=None):
             series = list(ex.map(lambda s: _series(s[0], days), st))
     else:
         deadline = time.monotonic() + limit
-        st = stations(lon0, lon1, lat0, lat1, max(1.0, min(FILE_S, limit if not polite.ndbc_only() else limit - RETRY_S - AGAIN_S)))
+        st = stations(lon0, lon1, lat0, lat1, max(1.0, min(FILE_S, limit if not polite.ndbc_only() else max(limit - RETRY_S - AGAIN_S, limit / 2))), deadline)
         series = _within(st, days, deadline)
-    gaps = [(s[0], x.why) for s, x in zip(st, series) if isinstance(x, Gap)]
+    gaps = [(s[0], x.why) for s, x in zip(st, series) if isinstance(x, Gap)]; have = sum(not isinstance(x, NoFile) for x in series)
     if gaps: print(f"NDBC direct: {len(gaps)} of {len(st)} stations failed ({gaps[0][0]}: {gaps[0][1]}): {', '.join(g[0] for g in gaps)}")
-    if polite.ndbc_only() and len(gaps) > MISS_MAX * len(st): raise RuntimeError(f"{len(gaps)} of {len(st)} stations failed ({gaps[0][0]}: {gaps[0][1]})")
+    if polite.ndbc_only() and len(gaps) > MISS_MAX * have: raise RuntimeError(f"{len(gaps)} of {have} stations failed ({gaps[0][0]}: {gaps[0][1]})")
     buf = io.StringIO(); buf.write(",".join(cols) + "\n" + ",".join(UNITS[c] for c in cols) + "\n"); n = 0
     for (sid, name, la, lo), rows in zip(st, series):
         for t, r in sorted(rows, key=lambda x: x[0]):

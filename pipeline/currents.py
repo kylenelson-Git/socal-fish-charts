@@ -17,7 +17,7 @@ If a grid is missing from both places, the other grid can still go through the n
 A grid downloaded fine but older than the live one (a source behind the one used last run) isn't published either: the live
 grid stays, with its own times, marked "reused", "keptNewer" and "freshEnd" (keep_newer; plans/radar-hour-regress.md).
 """
-import base64, datetime as dt, io, json, os, re, sys, time, urllib.parse, urllib.request, warnings
+import base64, datetime as dt, io, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, warnings
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import numpy as np, pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
@@ -64,7 +64,7 @@ def again(fn):
     """fn(), and once more after RETRY_S when the buoy center is the only source and there is time: one dropped answer isn't an outage."""
     try: return fn()
     except Exception as e:  # noqa: BLE001
-        if SERVERS or time.monotonic() - T_START > RETRY_BEFORE_S: raise
+        if SERVERS or time.monotonic() - T_START > RETRY_BEFORE_S or (isinstance(e, urllib.error.HTTPError) and e.code == 404): raise
         print(f"  dods.ndbc.noaa.gov: {e}; one more try"); time.sleep(RETRY_S); return fn()
 
 
