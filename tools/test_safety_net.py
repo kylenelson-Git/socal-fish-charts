@@ -129,6 +129,10 @@ rc, out = run(mini({'gate': ['test_crash.py']}, {'test_crash.py': CRASH}))
 check('a test that crashes fails', rc != 0 and '1 failed' in summary(out), out)
 rc, out = run(mini({'gate': ['test_failline.py']}, {'test_failline.py': FAIL_LINE}))
 check('a test that prints FAIL but exits 0 fails', rc != 0 and '1 failed' in summary(out), out)
+EARLY = "print('FAIL the early one: 3')\nfor i in range(40): print('PASS', i)\nprint('40 passed, 1 failed')\n"
+for more in ([], ['--jobs', '2']):
+    rc, out = run(mini({'gate': ['test_early.py', 'test_ok.py']}, {'test_early.py': EARLY, 'test_ok.py': OK}), *more)
+    check(f'a failure far up in a long printout is still shown {more}', rc == 1 and out.count('FAIL the early one: 3') == 1, out)
 rc, out = run(mini({'gate': ['test_failslist.py']}, {'test_failslist.py': FAILS_LIST}))
 check('a test that prints a list of FAILS fails', rc != 0, out)
 rc, out = run(mini({'gate': ['test_failsnone.py']}, {'test_failsnone.py': FAILS_NONE}))
