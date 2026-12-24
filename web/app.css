@@ -1272,3 +1272,18 @@ body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 
 @media (max-height: 480px) and (max-width: 899px) { body.routing.spot-open #readout { bottom: var(--low); max-height: calc(100vh - 68px - var(--low) - var(--safe-t)); } body.routing.spot-open #routebar { left: calc(338px + var(--safe-l)); right: calc(8px + var(--safe-r)); margin: 0; } }
 /* temperature over the Chart: the colors lie on it like ink, over a gray chart, so its lines and numbers show and the key stays true */
 .leaflet-pane.under img { filter: grayscale(1); }
+
+/* Tap a fish and it's saved (Kyle, Dec 23): big buttons two across, the rest of the form behind Add details first */
+#lfHint { margin: 14px 0 8px; font-size: 17px; font-weight: 700; line-height: 1.3; } #lfHint[hidden], #lfMore[hidden], #lfSpH[hidden] { display: none; }
+#logForm.fast .lf-body > :not(#lfQuick, .lfwhere, #lfHint, #lfSpecies) { display: none; }
+#logForm.fast .lfquick { margin: 12px 0 0; } #logForm.fast .lfquick[hidden] { display: none; }
+#logForm.fast #lfSpecies { max-height: none; overflow: visible; }
+#logForm.fast #lfSpecies .chips { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+#logForm.fast #lfSpecies .lfgrp button { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 62px; padding: 4px 8px; font-size: 16.5px; font-weight: 700; line-height: 1.15; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+#logForm.fast #lfSpecies > button { flex: 1 0 100%; min-height: 52px; font-size: 16px; }
+#logForm.fast #lfSpecies .lfgh { margin: 10px 0 6px; }
+#logForm.fast .lf-foot .btn { flex: 1; min-height: 48px; }
+#savedCard strong { font-size: 20px; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; } #svT:focus { outline: none; } #svArt { display: grid; } #svArt[hidden] { display: none; }
+#savedCard p { margin: 4px 0 0; font-size: 15.5px; line-height: 1.4; } #savedCard p[hidden] { display: none; }
+#savedCard .lf-head .x { flex: none; width: 44px; height: 44px; border-radius: 22px; }
+.svbtns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 12px; } .svbtns .btn { min-width: 0; min-height: 56px; padding: 0 4px; font-size: 16px; font-weight: 700; }

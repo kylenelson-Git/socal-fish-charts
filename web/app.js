@@ -2414,7 +2414,7 @@ function showReadout(ll, spot = null, buoy = null) {
   if (!pinOff) r.querySelector('#goIt').onclick = () => startNav(ll, spot ? spot.s : (buoy ? `Buoy ${buoy.id}` : ''));
   r.querySelector('#copyIt').onclick = () => copy(`${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}  (${gps(ll)})`);
   if (!pinOff) r.querySelector('#routeIt').onclick = () => { close(); startMeasure(); if (pp) addRoutePt(pp); addRoutePt(ll); };
-  r.querySelector('#logIt').onclick = () => { close(); openForm(ll, 'tap'); };
+  r.querySelector('#logIt').onclick = () => { close(); openForm(ll, 'tap', null, false, true); };
   if (r.querySelector('#crewIt')) r.querySelector('#crewIt').onclick = () => { close(); crewTellCard(ll); };
   r.querySelector('#obsIt').onclick = () => { close(); openForm(ll, 'tap'); form.obs = true; formUI(); };
   r.querySelector('.types').onclick = e => { const b = e.target.closest('button[data-type]'); if (!b) return; if (b.dataset.type === 'bottom') openSpotForm(ll, 'where you tapped', spot ? spot.s : '', 'bottom'); else addMark(ll, spot ? spot.s : '', b.dataset.type); };
@@ -3274,7 +3274,7 @@ let swCheck = async () => false;   // ↻ Refresh asks whether a newer version o
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const hadController = !!navigator.serviceWorker.controller; let reloaded = false, swReg = null;
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; r.update().catch(() => {}); }).catch(() => {});
-  const busy = () => rec || measuring || placing || !$('#logForm').hidden || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden;
+  const busy = () => rec || measuring || placing || !$('#logForm').hidden || !$('#savedCard').hidden || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden;
   navigator.serviceWorker.addEventListener('controllerchange', () => {   // a new version took over: load it now unless you're in the middle of something
     if (!hadController || reloaded) return;
     if (!busy()) { reloaded = true; location.reload(); } else toast('App updated. The new version loads next time you open it.', 6000);
@@ -7482,12 +7482,13 @@ const pad2 = n => String(n).padStart(2, '0');
 const toLocalInput = ms => { const p = laParts(new Date(ms)); return `${p.year}-${p.month}-${p.day}T${pad2(+p.hour % 24)}:${p.minute}`; };
 const laInputMs = v => { const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(v || ''); if (!m) return NaN; const want = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]); let t = want;
   for (let k = 0; k < 2; k++) { const p = laParts(new Date(t)); t += want - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute); } return t; };
-function openForm(ll, src, entry = null, finding = false) {   // ll null: no position (yet); finding: GPS has been asked
-  if (placing) placing.end();
+function openForm(ll, src, entry = null, finding = false, fast = false) {   // ll null: no position (yet); finding: GPS has been asked (true, or its answer still to come); fast: a tap on a fish saves it
+  if (placing) placing.end(); savedOff();
   const last = store.get('logLast', {});
   form = { ll, src, entry, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
     obs: !!(entry && entry.obs), seen: entry && entry.seen ? { ...entry.seen } : {},
-    count: entry ? entry.count : 1, kept: entry ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb') };
+    count: entry ? entry.count : 1, kept: entry ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb'),
+    fast: fast && !entry, fixAt: src === 'gps' && ll && lastFix ? lastFix.t : 0 };
   // v0.36: Recent (the last five different fish logged, newest first), then Kyle's groups, then "Your fish" (typed ones), Other… and No fish
   const recent = []; for (const e of catches) if (!e.obs && e.species && !recent.includes(e.species)) { recent.push(e.species); if (recent.length >= LOG_RECENT) break; }
   const grouped = new Set(LOG_GROUPS.flatMap(g => g[2])), yours = [...new Set(store.get('logSpecies', []))].filter(x => x && !grouped.has(x));
@@ -7513,9 +7514,9 @@ function openForm(ll, src, entry = null, finding = false) {   // ll null: no pos
   const q = $('#lfQuick'), one = !entry && !logFailed && !!last.species && !!form.species;
   q.hidden = !one;
   if (one) form.quick = true;
-  $('#logForm .lf-body').scrollTop = 0;
-  if (finding) findMe(); else drawWhere();
-  if (entry) renderCond(entry.cond, ll || !pastOn() ? Date.parse(entry.t) : NaN); else refreshCond();
+  $('#logForm .lf-body').scrollTop = 0; if (form.fast) hush(form);   // (the fish come up under a finger that just tapped the map's button)
+  if (finding) findMe(finding === true ? undefined : finding); else drawWhere();
+  if (entry && !(entry.cond && entry.cond.pend)) renderCond(entry.cond, ll || !pastOn() ? Date.parse(entry.t) : NaN); else refreshCond();
 }
 // ---------- where a catch was (Kyle, Dec 22: "Either use location, input cordinates, use existing spots, or drag and drop a pin on the map") ----------
 // The same for a new catch and a saved one. Everything here stays on the phone, like the rest of the log.
@@ -7538,22 +7539,25 @@ function setPlace(ll, src, name = '', acc = null) {
   if (!form) return; stopSave(); $('#lfLL').value = ''; Object.assign(form, { ll, src, place: name, acc, finding: null, ways: false, way: '', gpsMiss: false });
   drawWhere(); refreshCond();
 }
-function findMe() {   // GPS: a fix that comes after the place was chosen another way, or after the form closed, changes nothing
+const askGps = () => soon(gpsFix().catch(() => null), 12000);   // (a phone waiting on its own permission box may never answer)
+const fixLL = p => p && p.coords && Number.isFinite(p.coords.latitude) && Number.isFinite(p.coords.longitude) ? L.latLng(p.coords.latitude, p.coords.longitude) : null;
+function findMe(asked = askGps()) {   // GPS: a fix that comes after the place was chosen another way, or after the form closed, changes nothing
   const f = form; if (!f) return;
   f.gpsMiss = false; f.way = ''; const typed0 = $('#lfLL').value;
-  const job = f.finding = soon(gpsFix().catch(() => null), 12000);   // (a phone waiting on its own permission box may never answer)
+  const job = f.finding = asked;
   drawWhere();
   job.then(p => {
     if (form !== f || f.finding !== job) return; f.finding = null;
-    const ll = p && Number.isFinite(p.coords.latitude) && Number.isFinite(p.coords.longitude) ? L.latLng(p.coords.latitude, p.coords.longitude) : null;
-    if (ll) { if ($('#lfLL').value === typed0) $('#lfLL').value = ''; lastFix = { ll, t: Date.now() }; Object.assign(f, { ll, src: 'gps', place: '', acc: p.coords.accuracy, ways: f.ways && (!!f.way || !!placing) }); drawWhere(); refreshCond(); }   // (a list, the coordinates or the pin that's open stays open)
+    const ll = fixLL(p);
+    if (ll) { if ($('#lfLL').value === typed0) $('#lfLL').value = ''; lastFix = { ll, t: Date.now() }; Object.assign(f, { ll, src: 'gps', fixAt: lastFix.t, place: '', acc: p.coords.accuracy, ways: f.ways && (!!f.way || !!placing) }); drawWhere(); refreshCond(); }   // (a list, the coordinates or the pin that's open stays open)
     else { f.gpsMiss = true; f.ways = true; drawWhere(); }
   });
 }
+const roughly = acc => acc > 100 ? `, within about ${acc < 900 ? `${Math.round(acc * 3.28084 / 50) * 50} ft` : `${(acc / 1852).toFixed(1)} nm`}` : '';
 function drawWhere() {
   const f = form; if (!f) return; const ll = f.ll, mine = ll && !f.entry && f.src !== 'mark' ? myMarkNear(ll) : null, box = $('#lfPos'), had = $('.lfwhere').contains(document.activeElement);
-  const rough = f.src === 'gps' && f.acc > 100 ? `, within about ${f.acc < 900 ? `${Math.round(f.acc * 3.28084 / 50) * 50} ft` : `${(f.acc / 1852).toFixed(1)} nm`}` : '';
-  const under = f.finding ? (ll ? 'Finding your position…' : 'You can fill in the rest while it looks.')
+  const rough = f.src === 'gps' ? roughly(f.acc) : '';
+  const under = f.finding ? (ll ? 'Finding your position…' : f.fast ? 'You can tap the fish while it looks.' : 'You can fill in the rest while it looks.')
     : f.gpsMiss ? (ll ? 'GPS isn’t available. The place hasn’t changed.' : `GPS isn’t available. Save now and add the place later. ${pastOn() ? 'Its water and wind fill in once it has one.' : 'Water and wind are only saved if you add it within 6 hours.'}`)
     : !ll ? (f.entry ? 'Set the place to add its water, wind and tide.' : 'Save now and add the place later, or set it here.')
     : f.src === 'gps' && placeOnLand(ll) ? `${PLACE_FROM.gps}${rough}. That’s on land: if you caught it somewhere else, change the place.` : (f.place ? `${f.place}, ` : '') + (PLACE_FROM[f.src] || 'saved position') + rough;
@@ -7643,7 +7647,7 @@ const readAt = (x, r) => x && okNum(x.lat, -90, 90) && okNum(x.lon, -180, 180) &
 async function condFor(e, ll, when) {
   if (!e) return captureConditions(ll, when);
   const old = e.cond && typeof e.cond === 'object' ? e.cond : {}, p0 = posOf(e), stay = p0 && ll ? nmBetween(p0, ll) < .001 : !p0 && !ll, same = when === Date.parse(e.t);
-  if (e.cond && stay && same) return e.cond;
+  if (e.cond && !e.cond.pend && stay && same) return e.cond;
   const c = await captureConditions(ll, when).catch(err => { console.error(err); return captureConditions(null, when); });   // (a mistake while reading never costs a catch the readings it has)
   if (!ll || !p0) return c;
   // own: the readings it has now, measured from where they were taken (cond.from), so small steps never add up. was: the ones it came with, set aside earlier.
@@ -7671,14 +7675,15 @@ function formWhen(f) {   // the time box, in ms; NaN = not a time. A saved catch
 const myMarkNear = ll => { let b = null; for (const m of marks) { const d = nmBetween(ll, L.latLng(m.lat, m.lon)); if (d <= .25 && (!b || d < b.d)) b = { name: m.name, d }; } return b; };   // My spots only, never friends'
 const quickOff = () => { if (form && form.quick) { form.quick = false; $('#lfQuick').hidden = true; } };
 function formUI() {
+  $('#logForm').classList.toggle('fast', !!form.fast); $('#lfHint').hidden = $('#lfMore').hidden = !form.fast; $('#lfSpH').hidden = !!form.fast;
   const chips = $$('#lfSpecies button[data-s]'), known = chips.some(b => b.dataset.s === form.species);
-  chips.forEach(b => b.classList.toggle('on', !form.obs && b.dataset.s === form.species));
+  chips.forEach(b => b.classList.toggle('on', !form.fast && !form.obs && b.dataset.s === form.species));   // (nothing looks picked while a tap saves)
   const oth = $('#lfSpecies button[data-other]'); if (oth) oth.classList.toggle('on', !form.obs && !!form.other && !known);
   const ob = $('#lfSpecies button[data-obs]'); if (ob) ob.classList.toggle('on', !!form.obs);
   for (const el of [$('#lfStep').closest('.lf-row'), $('#lfSize').closest('.lf-row')]) el.hidden = !!form.obs;   // no fish: no count, kept or size
   $('#lfTitle').textContent = form.entry ? (form.obs ? 'Edit conditions' : 'Edit catch') : (form.obs ? 'Log conditions' : 'Log a catch');
   $('#lfSave').textContent = form.entry ? 'Save changes' : form.obs ? 'Save conditions' : 'Save catch';
-  $('#lfAsk').hidden = !form.ask; $('#lfSave').hidden = !!form.ask; $('#lfDelete').hidden = !form.entry || !!form.ask;
+  $('#lfAsk').hidden = !form.ask; $('#lfSave').hidden = !!form.ask || !!form.fast; $('#lfDelete').hidden = !form.entry || !!form.ask;
   for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']]) $$(id + ' button').forEach(b => b.classList.toggle('on', form.seen[k] === b.dataset.v));
   $$('#lfKept button').forEach(b => b.classList.toggle('on', b.dataset.k === form.kept));
   const nk = !form.obs && NO_KEEP[form.species], nkEl = $('#lfNoKeep');   // the two that can't be kept say so, louder if marked kept
@@ -7687,7 +7692,7 @@ function formUI() {
   $('#lfCount').textContent = form.count;
 }
 async function refreshCond() {
-  const f = form; if (!f) return; const when = formWhen(f), dl = $('#lfCond');
+  const f = form; if (!f || f.fast) return; const when = formWhen(f), dl = $('#lfCond');
   if (!Number.isFinite(when)) { f.job = null; f.cond = null; dl.innerHTML = '<dt>—</dt><dd>Enter the date and time first.</dd>'; return; }
   dl.innerHTML = '<dt>…</dt><dd>reading the conditions</dd>';
   const job = f.job = condFor(f.entry, f.ll, when).catch(err => { console.error(err); return { live: false }; }), c = await job;
@@ -7696,6 +7701,7 @@ async function refreshCond() {
 const renderCond = (c, when) => { $('#lfCond').innerHTML = condRows(c, when).map(([a, b, src]) => `<dt>${esc(a)}</dt><dd>${emo(esc(b))}${src ? `<br><small>${esc(src)}</small>` : ''}</dd>`).join('') || '<dt>—</dt><dd>no readings</dd>'; };
 $('#lfSpecies').onclick = e => {
   if (!form) return;
+  if (form.fast) { const b = e.target.closest('button'); if (!b) return; if (b.dataset.s) { fastSave(b.dataset.s, NO_KEEP[b.dataset.s] ? 'released' : 'kept'); return; } details(); }   // Other… and No fish: the whole form
   if (e.target.closest('button[data-obs]')) { form.obs = !form.obs; if (form.obs) { form.other = false; $('#lfOther').hidden = true; } formUI(); return; }
   form.obs = false;
   if (e.target.closest('button[data-other]')) {   // "Other…": type any fish; it gets its own button next time
@@ -7704,7 +7710,8 @@ $('#lfSpecies').onclick = e => {
   form.other = false; $('#lfOther').hidden = true; form.species = b.dataset.s; if (NO_KEEP[form.species]) form.kept = 'released'; formUI(); };
 $('#logForm .lf-body').addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.id !== 'lfQuick') quickOff(); }, true);
 for (const ev of ['input', 'change']) $('#logForm .lf-body').addEventListener(ev, quickOff, true);
-$('#lfQuick').onclick = () => { const f = form; if (!f || !f.quick) return; f.count = 1; if (f.kept === 'both') f.kept = 'kept'; saveForm(true); };
+$('#lfQuick').onclick = () => { const f = form; if (!f || !f.quick) return; const kept = f.kept === 'released' ? 'released' : 'kept'; if (f.fast) { fastSave(f.species, kept); return; } f.count = 1; f.kept = kept; saveForm(true); };
+$('#lfMore').onclick = () => { details(); $('#lfTitle').focus({ preventScroll: true }); };
 $('#lfOther').addEventListener('input', e => { if (!form) return; form.other = true; form.species = canonSpecies(e.target.value); formUI(); });
 for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']])
   $(id).onclick = e => { const b = e.target.closest('button[data-v]'); if (!b || !form) return; form.seen[k] = form.seen[k] === b.dataset.v ? null : b.dataset.v; formUI(); };
@@ -7737,6 +7744,7 @@ function newInstead() {   // from the Edit form to a new catch, now and here. Wh
   const now = formNow(f), did = new Set(Object.keys(now).filter(k => now[k] !== f.start[k])), moved = f.src !== 'edit' && !!f.ll, other = $('#lfOther').value, thumb = $('#lfThumb').src, any = did.size > 0 || f.other || moved || !!f.photoJob;
   logHere(); const n = form; hush(n);
   if (any) {
+    details();   // (what comes along has to show)
     quickOff(); n.obs = f.obs; n.species = f.other ? f.species : f.species || n.species;
     for (const k of ['count', 'kept', 'unit']) if (did.has(k) && f[k] != null) n[k] = f[k];
     if (!n.obs && NO_KEEP[n.species]) n.kept = 'released';
@@ -7770,14 +7778,17 @@ async function shrinkPhoto(file) {
   return new Promise((res, rej) => cv.toBlob(b => b ? res(b) : rej(new Error('encode')), 'image/jpeg', .82));
 }
 const remember = (key, v) => { if (!v) return; const a = store.get(key, []).filter(x => x !== v); a.unshift(v); store.set(key, a.slice(0, 20)); };
+function typedLeft(f) {   // coordinates typed but not used: never dropped without a word
+  if (!$('#lfLL').value.trim()) return false;
+  f.ways = true; f.way = 'type'; drawWhere(); readTyped();
+  toast($('#lfLLUse').disabled ? 'Those coordinates can’t be read. Fix them or clear the box, then save.' : `The coordinates you typed aren’t used yet. Tap ${$('#lfLLUse').textContent}, or clear the box.`, 5000); $('#lfLL').scrollIntoView({ block: 'center' }); return true;
+}
 $('#lfSave').onclick = () => saveForm(false);
 async function saveForm(quick) {
   const f = form; if (!f || f.saving) return;   // (saving: a second tap)
   if (!f.obs && !f.species) { toast('Type the fish under “Other…”, or tap one of the buttons.'); $('#lfOther').hidden = false; $('#lfOther').focus(); return; }
   if (!Number.isFinite(formWhen(f))) { toast('Enter the date and time first.'); $('#lfTime').focus(); return; }
-  if ($('#lfLL').value.trim()) {   // typed but not used: never dropped without a word
-    f.ways = true; f.way = 'type'; drawWhere(); readTyped();
-    toast($('#lfLLUse').disabled ? 'Those coordinates can’t be read. Fix them or clear the box, then save.' : `The coordinates you typed aren’t used yet. Tap ${$('#lfLLUse').textContent}, or clear the box.`, 5000); $('#lfLL').scrollIntoView({ block: 'center' }); return; }
+  if (typedLeft(f)) return;
   if (replaces(f)) { askFirst(f); return; }
   $('#lfSave').disabled = true; const turn = f.saving = {}, asked = !!f.finding;
   try {
@@ -7787,7 +7798,7 @@ async function saveForm(quick) {
     const when = formWhen(f); if (!Number.isFinite(when)) { stopSave(); toast('Enter the date and time first.'); return; }   // (cleared while it waited)
     if (!f.cond) f.cond = await condFor(f.entry, f.ll, when); if (form !== f || f.saving !== turn) return;
     if (replaces(f)) { askFirst(f); return; }   // (the fish was changed while it waited)
-    const size = parseFloat($('#lfSize').value), id = f.entry ? f.entry.id : 'c' + Date.now().toString(36), gauge = parseFloat($('#lfSeenF').value);
+    const size = parseFloat($('#lfSize').value), id = f.entry ? f.entry.id : newId(), gauge = parseFloat($('#lfSeenF').value);
     const seen = sanitizeSeen({ ...f.seen, f: Number.isFinite(gauge) && gauge >= 40 && gauge <= 90 ? gauge : null });
     const e = { id, v: 1, t: new Date(when).toISOString(), lat: f.ll ? +f.ll.lat.toFixed(6) : null, lon: f.ll ? +f.ll.lng.toFixed(6) : null, src: f.src === 'edit' ? (f.entry && f.entry.src) || 'map' : f.ll ? f.src : 'none',
       species: f.obs ? 'Conditions only' : f.species, count: f.obs ? 0 : f.count, kept: f.obs ? null : f.kept,
@@ -7816,8 +7827,71 @@ $('#lfDelete').onclick = async () => {
 };
 function gpsFix(timeout = 9000) { return new Promise((res, rej) => { if (!('geolocation' in navigator)) { rej(new Error('no gps')); return; } navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, maximumAge: 20000, timeout }); }); }
 function logHere() {   // the form opens at once; GPS fills in the place when it answers (Kyle, Dec 22: without GPS the catch still saves, as No position)
-  if (lastFix && Date.now() - lastFix.t < 30000) openForm(lastFix.ll, 'gps'); else openForm(null, 'gps', null, true);
+  if (lastFix && Date.now() - lastFix.t < 30000) openForm(lastFix.ll, 'gps', null, false, true); else openForm(null, 'gps', null, true, true);
 }
+// ---------- tap a fish and it's saved (Kyle, Dec 23, 2026, from the pictures) ----------
+// The catch is on the phone the moment the fish is tapped, with that time and cond.pend; its place and readings are added when they arrive, in one step that
+// changes nothing if it was edited or taken back meanwhile (saving an edit drops cond.pend). The card then offers One more, Details and Undo.
+const GPS_LATE = 60e3, SAVED_MS = 20e3;   // a position from more than a minute before or after the tap isn't where that fish was caught
+let saved = null, savedT = 0;   // the catch on the card: { e, kept, place, fix, done, miss }
+const newId = () => { let n = Date.now(); while (catches.some(c => c.id === 'c' + n.toString(36))) n++; return 'c' + n.toString(36); };   // (never the id of a catch that's there, even if the phone's clock was set back)
+function details() {   // from the fast form to the whole one, with the time it is now
+  const f = form; if (!f || !f.fast) return;
+  f.fast = false; hush(f); quickOff(); $('#lfTime').value = toLocalInput(Date.now()); formUI(); f.start = formNow(f); $('#logForm .lf-body').scrollTop = 0; refreshCond();
+}
+async function fastSave(species, kept) {
+  const f = form; if (!f || !f.fast || f.saving || typedLeft(f)) return;
+  f.saving = {}; const old = f.src === 'gps' && f.ll && Math.abs(Date.now() - f.fixAt) > GPS_LATE;   // (the form was open a while: the boat may have moved)
+  if (await fastAdd(species, kept, { ll: f.ll, src: f.src, acc: f.src === 'gps' ? f.acc : null, fix: f.finding || (old ? askGps() : null), old })) { if (form === f) { $('#logForm').hidden = true; form = null; } savedShow(); }
+  else f.saving = null;
+}
+async function fastAdd(species, kept, at) {   // at: { ll, src, acc, fix: GPS still to answer, old: ll is from a while ago }
+  const when = Date.now(), last = store.get('logLast', {}), same = (last.baitOf || last.species) === species, ll = at.old ? null : at.ll;
+  const e = { id: newId(), v: 1, t: new Date(when).toISOString(), lat: ll ? +ll.lat.toFixed(6) : null, lon: ll ? +ll.lng.toFixed(6) : null, src: ll ? at.src : 'none', species, count: 1, kept, size: null,
+    bait: (same && last.bait) || '', method: (same && last.method) || '', notes: '', photo: null, cond: { live: true, pend: true } };
+  try { await DB.put(e); } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); return false; }
+  if (!SPECIES.includes(species)) remember('logSpecies', species);
+  store.set('logLast', { ...last, species, kept, baitOf: same ? species : last.baitOf || last.species });   // (the last bait stays with the fish it was for)
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  if (at.fix) at.fix = at.fix.then(p => Math.abs(Date.now() - when) <= GPS_LATE ? p : null);
+  const s = saved = { e, kept, at, fix: at.fix, done: false }; await loadCatches(); fastFill(s, when); return true;
+}
+async function fastFill(s, when) {   // the place, then its readings
+  const { e, at } = s; let ll = at.old ? null : at.ll, src = at.src, acc = at.acc;
+  if (at.fix) { const p = await at.fix, got = fixLL(p); if (got) { ll = got; src = 'gps'; acc = p.coords.accuracy; lastFix = { ll, t: Date.now() }; } else s.miss = true; s.fix = null; }
+  let cond = null; try { cond = await captureConditions(ll, when); } catch (err) { console.error(err); cond = await captureConditions(null, when); }
+  let did = false;
+  try { await DB.mend(e.id, x => { if (!x.cond || !x.cond.pend || x.t !== e.t) return null; did = true; return Object.assign(x, { lat: ll ? +ll.lat.toFixed(6) : null, lon: ll ? +ll.lng.toFixed(6) : null, src: ll ? src : 'none', cond }); }); } catch (err) { console.error(err); }
+  if (did) { Object.assign(e, { lat: ll ? +ll.lat.toFixed(6) : null, lon: ll ? +ll.lng.toFixed(6) : null, src: ll ? src : 'none', cond }); await loadCatches(); }
+  s.acc = acc; s.done = true; if (saved === s && !$('#savedCard').hidden) { savedDraw(); savedTimer(); }
+}
+function savedDraw() {
+  const s = saved; if (!s) return; const e = s.e, c = e.cond, art = fishImg(e.species, 58, 'svart');
+  $('#savedCard').dataset.done = s.done ? '1' : ''; $('#svArt').innerHTML = art; $('#svArt').hidden = !art; $('#svT').textContent = `${e.species} saved`;
+  $('#svLine').textContent = [fmtClock.format(new Date(e.t)), s.fix ? 'Finding your position…' : !s.done ? 'reading the water…' : hasPos(e) ? '' : 'No position yet', c.sst ? sstTxt(c) : '', c.tide ? `${tideWord(c.tide)} tide` : '', e.kept, [e.bait, e.method].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+  const note = [NO_KEEP[e.species], s.done && s.miss && hasPos(e) ? 'GPS isn’t available. The place hasn’t changed.' : '', s.done && !hasPos(e) ? 'Tap Details to set the place.' : '', s.done && e.src === 'gps' && s.acc > 100 ? `Your GPS position${roughly(s.acc)}.` : '', s.done && hasPos(e) && placeOnLand(posOf(e)) ? 'That place is on land: tap Details to change it.' : ''].filter(Boolean).join(' ');
+  $('#svNote').textContent = note; $('#svNote').hidden = !note;
+}
+const savedTimer = () => { clearTimeout(savedT); savedT = setTimeout(savedOff, SAVED_MS); };
+function savedShow() {
+  $('#toast').hidden = true; savedDraw(); $('#savedCard').hidden = false; hush(saved); if (saved.done) savedTimer(); else clearTimeout(savedT);
+  $('#svT').focus({ preventScroll: true });
+}
+function savedOff() { clearTimeout(savedT); saved = null; $('#savedCard').hidden = true; }
+$('#savedCard').addEventListener('pointerdown', e => { fingerDown = e.timeStamp; }, true);
+$('#savedCard').addEventListener('click', e => { if (!saved || touchedAt(e) < saved.quiet) { e.stopPropagation(); e.preventDefault(); } }, true);
+$('#svClose').onclick = savedOff;
+$('#svMore').onclick = async () => {   // another of the same fish: a catch of its own, where the boat is now (a place chosen by hand stays)
+  const s = saved; if (!s || s.busy) return; s.busy = true; clearTimeout(savedT);
+  const gpsWay = s.e.src === 'gps' || s.e.src === 'none', fresh = gpsWay && lastFix && Date.now() - lastFix.t < 30000;
+  const at = !gpsWay ? { ll: posOf(s.e), src: s.e.src } : fresh ? { ll: lastFix.ll, src: 'gps', acc: s.acc } : { ll: null, src: 'gps', fix: s.fix || askGps() };
+  if (await fastAdd(s.e.species, s.kept, at)) savedShow(); else { s.busy = false; if (s.done) savedTimer(); }
+};
+$('#svDetails').onclick = () => { const s = saved, x = s && catches.find(c => c.id === s.e.id); if (x) openForm(posOf(x), 'edit', x, s.fix || false); };
+$('#svUndo').onclick = async () => {
+  const s = saved; if (!s || s.busy) return; s.busy = true;
+  try { await DB.del(s.e.id); if (saved === s) savedOff(); await loadCatches(); toast(`Removed that ${spLow(s.e.species)}`); } catch (err) { s.busy = false; toast('Couldn’t undo that on this phone.'); }
+};
 $('#btnCatch').onclick = logHere;
 // --- log tab ---
 const moonBucket = lit => lit < 15 ? 'new' : lit < 45 ? 'crescent' : lit < 75 ? 'half' : lit < 95 ? 'gibbous' : 'full';
