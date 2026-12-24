@@ -180,7 +180,7 @@ async def main():
         await back(pg); await pg.wait_for_timeout(400); s = await st(pg)
         check("back_from_there_is_settings_with_no_card", s["sec"] == "settings" and s["page"] and not s["news"], s)
         # Restore: the file picker, and the person stays in Settings
-        async with pg.expect_file_chooser() as fc: await tap(pg, '#setRestore', 300)
+        async with pg.expect_file_chooser(timeout=15000) as fc: await tap(pg, '#setRestore', 300)
         await (await fc.value).set_files({"name": "b.json", "mimeType": "application/json", "buffer": b"not a backup"}); await pg.wait_for_timeout(900); s = await st(pg)
         check("restore_stays_in_settings", s["sec"] == "settings" and s["page"], s)
         await tap(pg, '#hbar [data-bar=home]', 600)

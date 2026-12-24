@@ -329,8 +329,8 @@ async def main():
         slips = []
         for tries in range(3):   # the seconds are for a computer that isn't doing something else just then: one good try of three
             ctx, pg, errs = await page(ready=False, wait=0, delay=("**/data/app.json*", 15), path="index.html#plan")
-            t0 = time.time(); await asyncio.sleep(0.3); await pg.wait_for_selector('#hpage:not([hidden])', timeout=30000)
-            C = {c["k"]: c for c in await pg.evaluate(CARDS)}; took = time.time() - t0   # (up, and still answering a moment later: an app that opens and then freezes isn't open)
+            await asyncio.sleep(0.3); await pg.wait_for_selector('#hpage:not([hidden])', timeout=30000)
+            C = {c["k"]: c for c in await pg.evaluate(CARDS)}; took = await pg.evaluate("performance.now()") / 1000   # (since it was asked for; up, and still answering a moment later: an app that opens and then freezes isn't open)
             if took < 4 or tries == 2: break
             print(f"NOTE try {tries + 1} of 3 was slow: the page opened after {took:.1f} s", flush=True); slips += errs; await ctx.close()
         check("on_a_slow_network_the_page_opens_at_once_and_says_loading", took < 4 and "Loading" in C["now"]["sum"], {"took": took, "now": C.get("now")})

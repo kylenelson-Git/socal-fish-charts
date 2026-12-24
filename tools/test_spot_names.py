@@ -487,12 +487,12 @@ async def pasted(b):   # lists copied from a page or a note: the names leave out
     await pg.evaluate("document.querySelector('#asClose').click(); localStorage.removeItem('sfc.marks')"); n = len(await saved(pg))
     async def file(text):
         await pg.evaluate("document.querySelector('#mineAdd').click()")
-        async with pg.expect_file_chooser() as fc: await pg.tap("#asFile")
+        async with pg.expect_file_chooser(timeout=8000) as fc: await pg.tap("#asFile")
         await (await fc.value).set_files({"name": "spots.txt", "mimeType": "text/plain", "buffer": text.encode()}); await pg.wait_for_timeout(500)
     odd = f"Wall {P}\nLedge 28.5, -117.3743, 32.7621"
     await file(odd); r = await rows(pg); check("a_text_file_with_such_a_line_is_shown_first", len(await saved(pg)) == n and [("Hard to read" in x["text"]) for x in r] == [False, True], (r, await saved(pg)))
     await pg.evaluate("document.querySelector('#asClose').click()")
-    async with pg.expect_file_chooser() as fc: await pg.evaluate("document.querySelector('#navImport').click()")   # the same from the menu, with a second file after it
+    async with pg.expect_file_chooser(timeout=8000) as fc: await pg.evaluate("document.querySelector('#navImport').click()")   # the same from the menu, with a second file after it
     await (await fc.value).set_files([{"name": n2, "mimeType": "text/plain", "buffer": t2.encode()} for n2, t2 in (("one.txt", odd), ("two.txt", "Reef 32.8001, -117.4001"))]); await pg.wait_for_timeout(600)
     r, m = await rows(pg), await saved(pg); check("and_from_the_menu_with_another_file", await pg.is_visible("#asAdd") and len(r) == 2 and [x["name"] for x in m] == ["Reef"], (r, m)); await pg.tap("#asAdd"); await pg.wait_for_timeout(300); check("and_none_is_lost", sorted(x["name"] for x in await saved(pg)) == ["Ledge", "Reef", "Wall"] or len(await saved(pg)) == 3, await saved(pg)); await pg.evaluate("document.querySelector('#asClose').click(); localStorage.removeItem('sfc.marks')")
     await lay(pg, f"1. (32.9001, -117.4501) dive survey ({W})"); await pg.tap("#asAdd"); await pg.wait_for_timeout(200); m = await saved(pg); check("and_is_saved_that_way", m[-1]["name"] == "dive survey", m); await ctx.close()

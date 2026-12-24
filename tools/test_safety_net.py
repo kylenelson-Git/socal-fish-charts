@@ -172,7 +172,9 @@ check('a wait counts the time the page was really running', 'stood still: done' 
 check('a tap waits out a page that stands still, and a button dead longer than its limit still fails', 'tapped after a standstill: 1' in out and 'a dead button fails: TimeoutError True' in out, out)
 # A message counts as heard once it stayed up long enough to read; an app that freezes for 10 seconds fails, and a shorter standstill is named
 STILL = PATIENT.split("        await pg.evaluate(")[0] + """        await pg.evaluate("() => { const t = document.createElement('div'); t.id = 'toast'; t.textContent = 'old'; document.body.append(t); window.say = (s, ms) => { t.textContent = s; t.hidden = false; setTimeout(() => { t.hidden = true; }, ms); }; }")
-        await patient.hear(pg); await pg.evaluate("() => { say('a flash', 40); setTimeout(() => say('a message', 1800), 300); }"); await pg.wait_for_timeout(2600)
+        await patient.hear(pg); await pg.evaluate("document.querySelector('#toast').classList.toggle('x')"); await pg.wait_for_timeout(1300); print('from before:', repr(await patient.flashed(pg)))
+        await pg.evaluate("() => { say('said just before', 5000); (" + patient.HEAR + ")(); document.querySelector('#toast').classList.toggle('x'); }"); await pg.wait_for_timeout(1300); print('and again:', repr(await patient.flashed(pg)))
+        await pg.evaluate("() => { say('a flash', 40); setTimeout(() => say('a message', 1800), 300); }"); await pg.wait_for_timeout(2600)
         print('heard:', await patient.heard(pg), '/', await patient.flashed(pg))
         block = "ms => { setTimeout(() => { const e = performance.now() + ms; while (performance.now() < e); }, 20); }"
         await pg.evaluate(block, 4000); await pg.wait_for_timeout(300); print('went on')
@@ -183,7 +185,7 @@ asyncio.run(main())
 print('ALL PASS')
 """
 rc, out = run(mini({'gate': ['test_still.py']}, {'test_still.py': STILL}))
-check('a message counts as heard only when it stayed up long enough to read, and one from before does not', 'heard: a message / a flash | a message' in out, out)
+check('a message counts as heard only when it stayed up long enough to read, and one from before does not', 'heard: a message / a flash | a message' in out and "from before: ''" in out and "and again: ''" in out, out)
 check('an app that freezes for 10 seconds fails, and a shorter standstill is named', 'went on' in out and 'a frozen app fails: TimeoutError' in out and re.search(r'A PAGE STOOD STILL: \d times? for 3 seconds or more, the longest [\d.]+ s', out), out)
 # A page that lost one of the app's files fails with an error that names something else: the gate says which file and why. One the test held back itself isn't lost
 LOST = f"""import asyncio, socket, sys, threading

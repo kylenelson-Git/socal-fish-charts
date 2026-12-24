@@ -162,7 +162,7 @@ async def run():
         # 3. restore a backup: marks + a catch with a photo, then the app writes its saved copy
         bk = Path(tempfile.mkdtemp()) / "backup.json"; bk.write_text(json.dumps(BACKUP))
         await pg.evaluate("document.querySelector('#btnSet').click()"); await pg.wait_for_timeout(300)
-        async with pg.expect_file_chooser() as fc:
+        async with pg.expect_file_chooser(timeout=25000) as fc:
             await pg.click("#setRestore")
         await (await fc.value).set_files(str(bk))
         t = await toast_until("Restored"); out["restore_toast"] = t

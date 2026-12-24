@@ -12,7 +12,8 @@ really had its chance. The rest is for what needs more than a wait:
   patient.until(pg, js, 9000)      ask until it's so, or until that much of the page's own time has passed; the check after it decides
   patient.hear(pg), heard(pg)      the messages (#toast) a person could read since hear(): one hides by itself after 2.6 seconds, so looking for it
                                    after a wait can come too late. flashed(pg): also the ones too short to read, for "it never said"
-A page that stands still for 3 seconds is named in the gate's output, and one that doesn't answer for 10 fails the test."""
+A page that stands still for 3 seconds during one of these waits is named in the gate's output, and one that doesn't answer for 10 fails the test (a
+standstill during a plain evaluate or goto isn't seen here)."""
 import asyncio, functools, json, os, time
 from playwright._impl._browser_context import BrowserContext as _Context
 from playwright._impl._errors import TimeoutError as _TimeoutError
@@ -40,7 +41,7 @@ async def _own_time(frame, left):
         try:
             await asyncio.wait_for(frame.evaluate(ANSWER), LIMIT)
         except asyncio.TimeoutError:
-            raise _TimeoutError(f'the page did not answer for {LIMIT} seconds (a frozen app, or an open dialog)') from None
+            raise _TimeoutError(f'the page did not answer for {LIMIT} seconds (a frozen app, an open dialog, or an address that is slow to answer)') from None
         except Exception:      # the page went to another address, or closed: the next step, or the test, says which
             pass
         took = (time.monotonic() - t0) * 1000
@@ -104,7 +105,7 @@ async def until(pg, js, own=9000):
 
 
 # each message, with when it came and went by the page's own clock
-HEAR = """() => { const t = document.querySelector('#toast'), h = window.__heard = []; t.hidden = true; if (window.__hears) { window.__hears.takeRecords(); return; }
+HEAR = """() => { const t = document.querySelector('#toast'), h = window.__heard = []; t.hidden = true; if (window.__hears) return;
   window.__hears = new MutationObserver(() => { const h = window.__heard, s = !t.hidden && t.getClientRects().length && getComputedStyle(t).visibility !== 'hidden' ? t.textContent.trim() : '', l = h[h.length - 1], now = performance.now();
     if (l && l.to === null && l.s !== s) l.to = now; if (s && !(l && l.to === null)) h.push({ s, at: now, to: null }); });
   window.__hears.observe(t, { attributes: true, childList: true, characterData: true, subtree: true }); }"""

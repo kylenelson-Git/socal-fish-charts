@@ -258,10 +258,10 @@ async def main():
             await tap(pg, '.hlogtabs [data-lt=catches]'); await pg.wait_for_timeout(200); await tap(pg, '#hlogFilt'); await pg.wait_for_timeout(200); await pg.evaluate("[...document.querySelectorAll('#hlogPanel button')].find(b => /69°F and up/.test(b.textContent)).click()"); await pg.wait_for_timeout(250)
             check("9_filters_find_them", "3 catches" in await T(pg, '#hlogCount'), await T(pg, '#hlogCount'))
             await tap(pg, '#hlogBackup'); await pg.wait_for_timeout(300)
-            async with pg.expect_download() as dl: await tap(pg, '#hlogIO [data-io=backup]')
+            async with pg.expect_download(timeout=5000) as dl: await tap(pg, '#hlogIO [data-io=backup]')
             body = open(await (await dl.value).path()).read(); before = await logs(pg)
             await tap(pg, '#hlogIO [data-io=csv]'); await pg.wait_for_timeout(200)
-            async with pg.expect_download() as dl: await tap(pg, '#hlogIO [data-io=csv]')
+            async with pg.expect_download(timeout=5000) as dl: await tap(pg, '#hlogIO [data-io=csv]')
             rows = [x.split(',') for x in open(await (await dl.value).path()).read().strip().split('\n')]; h = rows[0]; col = lambda k: [r[h.index(k)] for r in rows[1:]]
             check("10_the_spreadsheet_has_them_and_says_which", col("water_f") == ["71", "71", "71", "50.5"] and col("filled_in_later") == ["water current"] * 3 + [""], [h[-1], rows[1:]]); check("9_no_errors", not pg.errs, pg.errs); await ctx.close()
             ctx, pg = await page(files={}); await pg.evaluate("t => sfcT.imp.restore(t)", body); await pg.wait_for_timeout(1500); got = await logs(pg)
