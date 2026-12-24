@@ -224,8 +224,8 @@ def get(name, urls, report, known_gone=False, end=None):
     can disagree: NOAA's server has listed a dataset late while serving it), not every address form; a page that is slow or
     errors means "ask every form"; a server already skipped this run is skipped as before, without asking its info page.
     end (feed_end()): seconds into the build after which nothing is started for this feed, and its last good copy stands in."""
-    t0 = time.monotonic(); room = lambda: min(BUDGET - (time.monotonic() - t0), end - elapsed_s() if end else BUDGET)
-    if room() < 20:
+    room = lambda: min(BUDGET - (dt.datetime.now().timestamp() - t0), end - elapsed_s() if end else BUDGET)
+    if end and end - elapsed_s() < 20:
         report[name] = {"ok": False, "errors": [{"curl": "no time left this build"}], "unknown": False}; print(f"FAIL {name}: no time left this build"); return False
     if known_gone:
         urls, keep, firsts = list(urls), [], set()
@@ -234,7 +234,7 @@ def get(name, urls, report, known_gone=False, end=None):
             if h in dead_hosts() or dataset_known(u) is not False: keep.append(u)
             elif h not in firsts: firsts.add(h); keep.append(u)   # the info page says gone: its first data address only
         urls = keep
-    tmp = f"in/.{name}.part"; errs = []
+    tmp = f"in/.{name}.part"; errs = []; t0 = dt.datetime.now().timestamp()
     for u in urls:
         host = urllib.parse.urlsplit(u).hostname
         if host in dead_hosts(): errs.append({"url": u, "curl": f"{host} failed earlier this run; skipped"}); continue
@@ -373,8 +373,10 @@ BUOYS_S = 300        # the buoys' own limit when they come before the water colo
 SHORT_N = 5          # of 6 days: with fewer NOAA is asked too
 nasa_spent = [0.0]
 def beats(a, b, enough):
-    """Map `a` before map `b` (check()'s info): one with enough days before one without, then the newest day, then the fuller."""
-    return (a["times"] >= enough, a["last"][:10], a["times"]) > (b["times"] >= enough, b["last"][:10], b["times"])
+    """Map `a` before map `b` (check()'s info): one with enough days, none of them stalled, before one without, then the newest day, then the fuller."""
+    import l3s_nasa
+    rank = lambda m: (m["times"] >= enough and not l3s_nasa.too_old(m["last"], NOW), m["last"][:10], m["times"])
+    return rank(a) > rank(b)
 
 def nasa_first(name, urls, status, report, env):
     """The sharp map or the blend from NASA; NOAA is asked only when that fails or NASA's newest day is late (LATE_H), and the newer of the

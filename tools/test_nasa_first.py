@@ -84,13 +84,19 @@ r = run(short(1)); check("12d NOAA down: three are better than none", r.b["times
 r = run(Both(lost=(4, 5)), age_h=73); r = run(Both(lost=(1,)), keep=True, blend=None); check("12e a short copy in hand to day 1, and day 1 now damaged: no step back", r.b["last"] == day(1), r.b)
 # the second review's cases
 r = run(short(1)); r = run(short(1), keep=True, blend=2, sharp=1); check("12f a blend of three days in hand, NOAA back with six to the day before: NOAA's, and no failure", r.b["ok"] and r.b["times"] == 6 and "stale" not in r.b and r.st["m_mur"]["fails"] == 0 and r.head == [], (r.b, r.st["m_mur"], r.head))
+old = open("src/noaa1.csv").read()   # NOAA stalled: six days, the newest a week older
+for k in range(6, 0, -1): old = old.replace(day(k)[:10], day(k + 7)[:10])
+open("src/noaa8.csv", "w").write(old)
+r = run(short(1)); r = run(short(1), keep=True, blend=8, sharp=1); check("12i ... but not NOAA's six from a week ago", r.b["ok"] and r.b["last"] == day(1), r.b)
+r = run(short(1), keep=True, blend=8, sharp=1); check("12j ... nor on the next build", r.b["ok"] and r.b["last"] == day(1), r.b)
+r = run(short(1), blend=8, sharp=1); check("12k ... nor with nothing in hand", r.b["last"] == day(1), r.b)
 a = short(1); r = run(a, scopy=1, blend=1, sharp=1); b = short(1); r = run(b, keep=True, blend=1, sharp=1); check("12g NASA's shorter set turned down once is not downloaded again every build", a.n("L3S") - b.n("L3S") >= 3 and r.s["times"] == 6, (a.n("L3S"), b.n("L3S"), r.s))
 r = run(Both(), keep=True, sharp=1); check("12h ... and NASA's next full set for that day waits, but a newer day is taken", r.s["last"] == sday(1), r.s)
 import ndbc, types
 def clock(nasa=lambda feed: 999, noaa_s=25, color_s=75, buoys_s=999, first="1", ndbc_only="1"):
     """The build by a clock of its own, with fetch.get()'s real rules: NASA takes nasa(feed) seconds a map, NOAA's maps noaa_s and a water color feed color_s
     (a download that is slow, not dead; past curl's own limit it is cut), the buoys buoys_s. -> what each got, and when the settling starts"""
-    T = [0.0]; real = time.monotonic, time.sleep, l3s.stand_in, ndbc.table, fetch.subprocess, fetch.settle, fetch.get; o = {"nasa": {}}
+    T = [0.0]; real_dt = dt.datetime; Now = type("Now", (real_dt,), {"now": classmethod(lambda c, tz=None: real_dt.now(tz) + dt.timedelta(seconds=T[0]))}); real = time.monotonic, time.sleep, l3s.stand_in, ndbc.table, fetch.subprocess, fetch.settle, fetch.get; o = {"nasa": {}}
     def stand_in(*a, budget=0, src=None, **k):
         o["nasa"][src.FEED] = budget
         if budget < l3s.MIN_S: raise l3s.NasaError("no time left this build")
@@ -101,14 +107,14 @@ def clock(nasa=lambda feed: 999, noaa_s=25, color_s=75, buoys_s=999, first="1", 
         open(cmd[cmd.index("-o") + 1], "w").write("part of a file\n"); return types.SimpleNamespace(returncode=28 if need > m else 0, stderr="curl: (28) timed out" if need > m else "", stdout="")
     def settle(*a): o.setdefault("settle", T[0]); return real[5](*a)
     try:
-        time.monotonic, time.sleep = lambda: T[0], lambda s: T.__setitem__(0, T[0] + s); l3s.stand_in, ndbc.table, fetch.settle, fetch.get = stand_in, table, settle, real_get
+        dt.datetime = Now; time.monotonic, time.sleep = lambda: T[0], lambda s: T.__setitem__(0, T[0] + s); l3s.stand_in, ndbc.table, fetch.settle, fetch.get = stand_in, table, settle, real_get
         fetch.subprocess = types.SimpleNamespace(run=curl); fetch.T_START = 0.0; fetch.nasa_spent[0] = 0; shutil.rmtree("in", ignore_errors=True); os.mkdir("in"); json.dump({}, open("in/status.json", "w"))
         open(polite.LOG, "w").close(); open(fetch.DEAD_FILE, "w").close()
         os.environ.update(SFC_NDBC_ONLY=ndbc_only, SFC_NASA_FIRST=first, SFC_MUR_NASA="1", SFC_L3S_NASA="1"); sys.argv = ["fetch.py"]
         with contextlib.redirect_stdout(io.StringIO()):
             try: fetch.main()
             except SystemExit: pass
-    finally: time.monotonic, time.sleep, l3s.stand_in, ndbc.table, fetch.subprocess, fetch.settle, fetch.get = real; os.environ["SFC_NDBC_ONLY"] = "0"; open(fetch.DEAD_FILE, "w").close()
+    finally: dt.datetime = real_dt; time.monotonic, time.sleep, l3s.stand_in, ndbc.table, fetch.subprocess, fetch.settle, fetch.get = real; os.environ["SFC_NDBC_ONLY"] = "0"; open(fetch.DEAD_FILE, "w").close()
     return o
 all_ = [clock(color_s=c, noaa_s=n, buoys_s=b, first=f) for c in (5, 60, 82, 140, 999) for n in (25, 140, 999) for b in (3, 999) for f in "10"]
 check("13a whatever is slow, the settling starts 10 seconds before the 900 or sooner", max(o["settle"] for o in all_) <= 890, sorted(round(o["settle"]) for o in all_)[-5:])
