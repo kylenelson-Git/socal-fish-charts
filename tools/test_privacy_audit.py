@@ -35,7 +35,7 @@ async def run():
         await pg.fill("#sfName", "Secret hole"); await pg.click("#sfSave"); await pg.wait_for_timeout(1500)
         # 2. log a catch there
         await pg.click("#btnCatch"); await pg.wait_for_timeout(5000)
-        await pg.click("#lfSpecies button >> nth=0"); await pg.click("#lfSave"); await pg.wait_for_timeout(1500)
+        await pg.click("#lfSpecies .lfgrp button >> nth=0"); await pg.wait_for_timeout(1500); await pg.click("#svClose")   # (a tap on the fish saves it; its card then closes)
         # 3. tap the map near the spot with NOAA's depth tiles failing (the old exact-point fallback)
         blocked["dem"] = True; await pg.evaluate("document.querySelector('#toast').hidden = true")
         await pg.mouse.click(195, 470); await pg.wait_for_timeout(4000)

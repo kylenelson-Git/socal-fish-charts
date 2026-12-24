@@ -57,8 +57,11 @@ async def main():
         async def edit(pg, i):
             await pg.evaluate("i => sfcT.v036.edit(i)", i); await pg.wait_for_selector('#logForm:not([hidden])')
         async def fish(pg, s): await pg.evaluate("s => document.querySelector(`#lfSpecies [data-s='${s}']`).click()", s)
-        async def new(pg, a=SEA):
+        async def whole(pg):   # (since Dec 23 a new catch opens on the fish, where a tap saves; these checks are about the whole form, behind Add details first: tools/test_fast_catch.py has the fast one)
+            if await pg.evaluate("document.querySelector('#logForm').classList.contains('fast')"): await pg.wait_for_timeout(800); await tap(pg, '#lfMore'); await pg.wait_for_timeout(700)
+        async def new(pg, a=SEA, fast=False):
             await pg.tap('#btnCatch'); await pg.wait_for_timeout(200); await pg.evaluate("a => __geo.go(...a)", list(a)); await pg.wait_for_timeout(250)
+            if not fast: await whole(pg)
 
         async def s_boat():   # 1: the boat sits on a catch
             ctx, pg = await page(log=[entry("old")]); before = await logs(pg); await boat(pg)
@@ -74,7 +77,7 @@ async def main():
             if await pg.evaluate("!!document.querySelector('#readout:not([hidden]) #logIt')"):
                 await pg.evaluate("document.querySelector('#logIt').click()"); await pg.wait_for_timeout(300)
                 check("1_log_catch_there_is_a_new_catch", await T(pg, '#lfTitle') == 'Log a catch' and '33° 17.400′ N' in await T(pg, '#lfPos'), [await T(pg, '#lfTitle'), await T(pg, '#lfPos')])
-                await fish(pg, 'Dorado'); await pg.tap('#lfSave'); await gone(pg); got = await logs(pg)
+                await whole(pg); await fish(pg, 'Dorado'); await pg.tap('#lfSave'); await gone(pg); got = await logs(pg)
                 check("1_both_catches_are_there_and_the_first_is_untouched", len(got) == 2 and got["old"] == before["old"] and any(e["species"] == 'Dorado' for e in got.values()), got)
             check("1_no_errors", not pg.errs, pg.errs); await ctx.close()
 
@@ -91,11 +94,11 @@ async def main():
         async def s_close():   # 2: close in time, in place, both, and far apart
             ctx, pg = await page(); plan = [('Bluefin tuna', SEA, 0), ('Bluefin tuna', SEA, 0), ('Yellowtail', SEA, 0), ('Yellowtail', (33.2904, -118.2703), 1), ('Halibut', (33.4, -118.4), 1), ('Halibut', SEA, 45)]; seen = {}
             for k, (s, at, m) in enumerate(plan):
-                await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=m)); await new(pg, at)
+                await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=m)); quick = k == 1; await new(pg, at, quick)
                 if await T(pg, '#lfTitle') != 'Log a catch': check(f"2_catch_{k + 1}_starts_new", False, await T(pg, '#lfTitle'))
-                quick = k == 1
                 if not quick: await fish(pg, s)
-                await pg.tap('#lfQuick' if quick else '#lfSave'); await gone(pg); got = await logs(pg)
+                await pg.wait_for_timeout(700); await pg.tap('#lfQuick' if quick else '#lfSave'); await gone(pg); got = await logs(pg)
+                if quick: await pg.wait_for_timeout(700); await pg.tap('#svClose')   # (its card is over the map's buttons until it's closed)
                 if len(got) != k + 1 or any(got.get(i) != e for i, e in seen.items()): check(f"2_catch_{k + 1}_changes_no_other", False, got)
                 seen = got
             check("2_six_catches_close_together_are_six_catches", len(seen) == 6 and sorted(e["species"] for e in seen.values()) == sorted(s for s, _, _ in plan), seen)
@@ -170,8 +173,8 @@ async def main():
                 if ask: await pg.tap('#lfSave'); await pg.wait_for_timeout(750); await pg.tap('#lfAskNew')
                 else: await pg.tap('#lfNew')
                 await pg.wait_for_timeout(500); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(300)
-                return await pg.evaluate("(() => { const on = s => (document.querySelector(s + ' .on') || { dataset: {} }).dataset; return { title: document.querySelector('#lfTitle').textContent, fish: on('#lfSpecies').s || '', kept: on('#lfKept').k, n: document.querySelector('#lfCount').textContent, unit: on('#lfUnit').u, at: document.activeElement.id }; })()")
-            r = await started("obs"); check("6_a_new_catch_from_a_conditions_report_is_a_catch", r["title"] == 'Log a catch' and bool(r["fish"]) and r["n"] == '1', r); check("6_the_keyboard_isnt_lost", r["at"] == 'lfTitle', r)
+                return await pg.evaluate("(() => { const on = s => (document.querySelector(s + ' .on') || { dataset: {} }).dataset; return { fast: document.querySelector('#logForm').classList.contains('fast') && !document.querySelector('#lfSpecies .obs.on'), title: document.querySelector('#lfTitle').textContent, fish: on('#lfSpecies').s || '', kept: on('#lfKept').k, n: document.querySelector('#lfCount').textContent, unit: on('#lfUnit').u, at: document.activeElement.id }; })()")
+            r = await started("obs"); check("6_a_new_catch_from_a_conditions_report_is_a_catch", r["title"] == 'Log a catch' and r["fast"] and r["n"] == '1', r); check("6_the_keyboard_isnt_lost", r["at"] == 'lfTitle', r)
             r = await started("bsb", lambda: pg.fill('#lfNotes', 'another')); check("6_a_protected_fish_starts_released", r["fish"] == 'Black sea bass' and r["kept"] == 'released', r)
             r = await started("rel", lambda: fish(pg, 'Halibut'), ask=True); check("6_the_old_ones_released_doesnt_come_along", r["fish"] == 'Halibut' and r["kept"] == 'kept', r)
             up = lambda: tap(pg, '#lfStep [data-d="1"]'); r = await started("obs", lambda: fish(pg, 'Yellowtail'), up, up, up, ask=True); check("6_a_count_that_was_set_comes_along", r["fish"] == 'Yellowtail' and r["n"] == '3', r)
@@ -239,7 +242,7 @@ async def main():
                 jobs = [send('touchStart', [c]), send('touchEnd', [])]; await asyncio.sleep(.09); jobs += [send('touchStart', [c]), send('touchEnd', [])]   # (not waiting for the page, as a finger doesn't)
                 await asyncio.gather(*jobs); await pg.wait_for_timeout(300); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(900); got = await logs(pg)
                 check(f"10_a_frozen_moment_{'after' if then else 'before'}_the_form_shows_{name}{'_late_clicks' if late else ''}_logs_nothing", got == before and await T(pg, '#lfTitle') == 'Log a catch' and len(await pg.evaluate("__taps")) == 2, [len(got), await pg.evaluate("__taps")])
-                await pg.wait_for_timeout(700); await pg.tap('#lfSave'); await gone(pg); check(f"10_and_save_still_works_{name}_{then}_{late}", len(await logs(pg)) == 2 and not pg.errs, pg.errs); await ctx.close()
+                await pg.wait_for_timeout(700); await whole(pg); await pg.tap('#lfSave'); await gone(pg); check(f"10_and_save_still_works_{name}_{then}_{late}", len(await logs(pg)) == 2 and not pg.errs, pg.errs); await ctx.close()
             for sel, name, at in (('#lfNew', 'log_a_new_catch', .5), ('#lfAskNew', 'log_it_as_a_new_catch', .8)):
                 for then, late in ((False, False), (True, False), (True, True)): await run(lambda: one(sel, name, at, 900, then, late), f"s_slow_{name}_{then}_{late}")   # (each one on its own: a fault in one doesn't hide the others)
 
@@ -259,7 +262,7 @@ async def main():
         await asyncio.gather(*(run(f) for f in (s_from, s_photo, s_photo2, s_taps)))
         async def s_notime():   # a phone that gives no time for a tap: the form still answers
             ctx, pg = await page(log=[entry("old")]); await pg.evaluate("Object.defineProperty(Event.prototype, 'timeStamp', { configurable: true, get: () => 0 })"); await pg.wait_for_timeout(5000)
-            await edit(pg, "old"); await pg.tap('#lfNew'); await pg.wait_for_timeout(200); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(1200); await fish(pg, 'Dorado'); await pg.tap('#lfSave'); await gone(pg)
+            await edit(pg, "old"); await pg.tap('#lfNew'); await pg.wait_for_timeout(200); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(1200); await pg.tap('#lfSpecies .lfgrp:not([data-g=recent]) [data-s=Dorado]'); await gone(pg)   # (a real tap on the fast form, which saves it)
             check("10_a_tap_with_no_time_still_works", len(await logs(pg)) == 2 and not pg.errs, pg.errs); await ctx.close()
 
         async def s_nodraw():   # the screen never says it has drawn: the form answers again after 2 seconds

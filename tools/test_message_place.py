@@ -1,6 +1,6 @@
 """Pop-up messages stay off page titles and buttons (spec: "Tester fixes 2", point 4). On Home, the section pages and the forms a message takes the lowest
 free place on the screen (a tall card that is all one button may lose a strip: taps go through a message; one of the longest messages may cover one small button
-when a full screen leaves no room, never a title, a close or a back button); on the map it stays at the top, where it has always been.
+when a full screen leaves no room, never a title, a close or a back button; Log a catch opens as a wall of fish: once it's scrolled a message may lie over one row of them); on the map it stays at the top, where it has always been.
     python3 tools/run_gate.py --only test_message_place.py"""
 import asyncio, json, os, sys
 from playwright.async_api import async_playwright
@@ -19,7 +19,7 @@ HIT = """(() => { const t = document.querySelector('#toast'), r = t.getBoundingC
     if (Math.min(r.right, b.right) - Math.max(r.left, b.left) > 1 && Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top) > 1) out.push([e.tagName, e.id || e.className || '', (e.textContent || '').trim().slice(0, 24), b.height > 100, /^H/.test(e.tagName) || /close|back/i.test(e.id)]); }
   return { covers: out.filter(o => !o[3]), cards: out.filter(o => o[3]).length, titles: out.filter(o => o[4]), top: Math.round(r.top), bottom: Math.round(r.bottom), inside: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && r.height > 10, h: innerHeight }; })()"""
 WHERE = (("home", "sfcT.home.go('home')", "#home"), ("plan", "sfcT.home.go('plan')", "#hpage"), ("log", "sfcT.home.go('log')", "#hlog"), ("groups", "sfcT.home.go('groups')", "#hgrp"), ("settings", "sfcT.home.go('settings')", "#hset"),
-         ("log_a_catch", "sfcT.home.go('log'); [...document.querySelectorAll('#hlog button')].find(b => /log a catch/i.test(b.textContent)).click()", "#logForm .lf-body"))
+         ("log_a_catch_fast", "sfcT.home.go('log'); [...document.querySelectorAll('#hlog button')].find(b => /log a catch/i.test(b.textContent)).click()", "#logForm .lf-body"), ("log_a_catch", "document.querySelector('#lfMore').click()", "#logForm .lf-body"))
 
 async def main():
     async with async_playwright() as p:
@@ -36,7 +36,9 @@ async def main():
                     await pg.evaluate("([s, f]) => { const e = document.querySelector(s); e.scrollTop = (e.scrollHeight - e.clientHeight) * f; }", [scroller, frac])
                     for text in (SHORT, USUAL, LONG):
                         await pg.evaluate("t => sfcT.say(t, 0)", text); await pg.wait_for_timeout(400); r = await pg.evaluate(HIT)
-                        if r["titles"] or not r["inside"] or (r["covers"] if text != LONG else len(r["covers"]) > 1): bad.append((frac, len(text), r))
+                        if name == 'log_a_catch_fast' and frac: over = len(r["covers"]) > 2 or any(c[1] == 'lfClose' for c in r["covers"])
+                        else: over = r["covers"] if text != LONG else len(r["covers"]) > 1
+                        if r["titles"] or not r["inside"] or over: bad.append((frac, len(text), r))
                         if frac == 0 and text == LONG: await pg.screenshot(path=f"{OUT}/{name}-{w}.png")
                 check(f"{w}x{h}_{name}: a_message_covers_no_title_and_no_button", not bad, bad)
             # a message with Undo grows after it is placed; a turn of the phone, another section, a form closing and the keyboard move what is free
