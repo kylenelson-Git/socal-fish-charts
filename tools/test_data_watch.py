@@ -144,6 +144,15 @@ for h, want in ((15, {'radar6'}), (25, {'radar6', 'curfc'})):
 f = good(); f['stamps']['feeds']['chart'] = ago(12); f['status']['feeds']['m_mur'] = {'fails': 9, 'good': None}
 check('C3b. the same when the blend has no copy at all', bad(f) == {'blend'}, bad(f))
 f = good(); f['stamps']['feeds']['baja'] = '2026-12-19'; f['status']['feeds']['m_mur']['good'] = ago(30); b, ok = two(NOW, f)
+f = good(); f['currents']['grids'] = [{**g, 'nowEnd': ago(14)} for g in f['currents']['grids'] if not g.get('model')]
+check('C7. both radars late but still on the map, and no model: that is its own problem', bad(f) == {'radar2', 'radar6', 'model'}, bad(f))
+f = good(); f['stamps']['feeds']['chart'] = ago(12); f['status']['feeds']['m_l3s']['last'] = ago(175)
+check('C8. nothing new in the sharp map for over 7 days, so no chart passes: one problem', bad(f) == {'sharp'}, bad(f))
+f = good(); f['stamps']['feeds']['baja'] = '2026-12-19'; f['status']['feeds']['m_mur']['good'] = ago(30); b, ok = two(NOW, f)
+for st in ({'fails': 9, 'good': None}, {'fails': 0, 'good': ago(1), 'last': ago(90)}):
+    f['status']['feeds']['m_mur'] = st; b, ok, how = watch.assess(NOW, f)
+    check(f'C6b. the blend, {"nothing new in it" if st["good"] else "no copy"}: the message still names Baja', set(b) == {'blend'} and 'Baja' in watch.words(['blend'], b, NOW, how), b)
+b, ok = two(NOW, (lambda f: (f['stamps']['feeds'].update(baja='2026-12-19'), f['status']['feeds']['m_mur'].update(good=ago(30)), f)[-1])(good()))
 check('C6. the Baja map comes from the blend: one problem, and the message names both', set(b) == {'blend'} and 'baja' not in ok and 'Baja' in watch.words(['blend'], b, NOW), (b, ok))
 f = good(); f['stamps']['feeds']['chart'] = ago(12); f['status']['feeds']['m_l3s']['good'] = ago(80)
 check('C2c. the sharp map ran out and the chart isn\'t built: the build can do without that map, so both are said', bad(f) == {'chart', 'sharp'}, bad(f))
@@ -271,9 +280,9 @@ def run(files, *looks_):   # one check, whose later looks are looks_, 75 minutes
     def again(): n, f = next(it); used.append(n); return later(1.25 * n), f
     turn(hub, NOW, files, again); return hub, len(used)
 A = ago(1)
-hub, n = run(no_model(NOW, hourly=A), *[no_model(later(1.25 * i), hourly=A) for i in (1, 2, 3)])
+hub, n = run(no_model(NOW, hourly=A, full=A), *[no_model(later(1.25 * i), hourly=A, full=A) for i in (1, 2, 3)])
 check('E22. missing, and no build has tried again since: nothing is said, it waits for the next check', hub.mail == [] and n == watch.LOOKS, (hub.mail, n))
-hub, n = run(no_model(NOW, hourly=A), no_model(later(1.25), hourly=A), no_model(later(2.5), hourly=ago(-2)))
+hub, n = run(no_model(NOW, hourly=A, full=A), no_model(later(1.25), hourly=A, full=A), no_model(later(2.5), hourly=ago(-2), full=A))
 check('E23. missing, and still missing after a newer build: said at that look', [m[0] for m in hub.mail] == ['new'] and n == 2, (hub.mail, n))
 def no_baja(now, **k): f = good(now); del f['stamps']['feeds']['baja']; f['stamps']['lanes'].update(k); return f
 hub, n = run(no_baja(NOW, full=A), *[no_baja(later(1.25 * i), full=A) for i in (1, 2, 3)])
@@ -292,6 +301,18 @@ hub = Hub()
 for k in range(0, 30, 3):
     f = good(later(k)); f['now']['stations'] = [{a_: v for a_, v in x.items() if a_ != 'waveT' or i < 2} for i, x in enumerate(f['now']['stations'])]; turn(hub, later(k), f)
 check('E29. a few buoys missing for thirty hours: one message', [m[0] for m in hub.mail] == ['new'], hub.mail)
+def wind_and_baja(now, h, **k): f = no_baja(now, **k); f['stamps']['feeds']['wind'] = ago(h, now); return f
+hub, n = run(wind_and_baja(NOW, 13, full=A), *[wind_and_baja(later(1.25 * i), 13 + 1.25 * i, full=A) for i in (1, 2, 3)])
+check('E30. one that is sure isn\'t held up by one still waiting for a build', n == 1 and [m[2] for m in hub.mail] == [watch.title(['wind'], {'wind': NOW - dt.timedelta(hours=13)})], (n, hub.mail))
+hub, n = run((lambda f: (few(f, 'waveT', 2), lanes_at(f, hourly=A))[1])(good()), (lambda f: (f.update(now={'stations': []}), lanes_at(f, hourly=A, full=A, quick=ago(-1)))[1])(good(later(1.25))))
+check('E31. the buoys are in every build, so a quick one counts for them', [m[0] for m in hub.mail] == ['new'] and n == 1, (n, hub.mail))
+hub = Hub(); old_baja = lambda t: (lambda f: (f['stamps']['feeds'].update(baja='2026-12-19'), f)[1])(good(t))
+turn(hub, NOW, old_baja(NOW)); turn(hub, later(3), good(later(3)))
+for k in range(6, 60, 3): f = old_baja(later(k)); f['status']['feeds']['m_mur']['good'] = ago(30, later(k)); turn(hub, later(k), f)
+turn(hub, later(60), good(later(60)))
+check('E32. a time it couldn\'t be judged isn\'t counted as working', hub.issues[0]['state'] == 'open' and 'Working again' not in hub.issues[0]['body'], hub.issues[0])
+hub, n = run(no_model(NOW, hourly=A, full=A), no_model(later(1.25), hourly=A, full=ago(-1)))
+check('E33. a full build makes the hourly sources too, so it counts', [m[0] for m in hub.mail] == ['new'] and n == 1, (n, hub.mail))
 check('E21. the second look is over an hour later: past the next hourly build', watch.AGAIN_S >= 70 * 60, watch.AGAIN_S)
 
 # ---- F
@@ -339,6 +360,7 @@ f = good(); f['status']['feeds']['m_mur']['last'] = ago(90); b, ok, how = watch.
 check('G12. it downloads but holds nothing new: said that way, with no date for a copy running out', 'hold nothing newer than' in b_ and 'If nothing new comes by' not in b_ and 'ran out' not in b_, b_)
 f = good(); few(f, 'waveT', 2); b, ok, how = watch.assess(NOW, f)
 check('G13. few buoys: the title and the text say few, not missing', 'few' in watch.title(['buoys'], b, how) and '2 with waves' in watch.words(['buoys'], b, NOW, how) and 'missing' not in watch.title(['buoys'], b, how), (watch.title(['buoys'], b, how)))
+check('G13b. few buoys: it says one more message can follow', 'unless' in watch.words(['buoys'], b, NOW, how) and 'unless' not in watch.words(['wind'], {'wind': NOW}, NOW))
 check('G14. the ones that stop every build after ten days say so', all('Ten days' in watch.SOURCES[k]['then'] for k in ('chart', 'blend', 'tuning')))
 check('G7. none of the words the app avoids, no @ that GitHub would turn into a notice, no raw server text', not re.search(r'\b(no-go|go fishing|safe)\b|@|http://|erddap|404', allt, re.I), re.findall(r'\b(no-go|go fishing|safe)\b|@|http://|erddap|404', allt, re.I))
 check('G8. no old product name', not re.search(r'\bscb\b', allt, re.I))
@@ -359,6 +381,18 @@ for what, f in (('missing', wind_out(NOW)), ('few', good()), ('stalled', good())
     if what == 'few': few(f, 'waveT', 2)
     if what == 'stalled': f['status']['feeds']['m_l3s']['last'] = ago(87)
     red, _ = turn(broken, NOW, f); check(f'H3d. refused at a check that isn\'t the daily one ({what}): the run still fails', red == 1, red)
+def no_wind(t): f = good(t); del f['stamps']['feeds']['wind']; return f
+reds = [turn(broken, later(k), no_wind(later(k)))[0] for k in range(0, 48, 3)]
+check('H3e. missing for two days with GitHub refusing: twice a day at most', 2 <= sum(reds) <= 4, reds)
+calls = []
+def second_fails(m, p, b=None):
+    calls.append(m)
+    if len(calls) > 1: raise OSError('down')
+    return []
+def bait_out(t): f = good(t); f['stamps']['feeds']['bait'] = ago(25, t); return f
+try: red, said = turn(second_fails, NOW, wind_out(NOW), lambda: (later(1.25), bait_out(later(1.25))))
+except Exception as e: red, said = None, repr(e)  # noqa: BLE001
+check('H3f. GitHub fails between the looks and the problem has changed: a line in the log, no crash', red in (0, 1) and 'bait report' in said, (red, said))
 t17 = NOW.replace(day=26, hour=17, minute=30)
 late, _ = turn(lambda m, p, b=None: [] if m == 'GET' else broken(m, p), t17, wind_out(t17, 40), lambda: (t17 + dt.timedelta(minutes=75), wind_out(t17 + dt.timedelta(minutes=75), 41)))
 check('H3c. the daily one goes by when the check began, not when its second look ended', late == 1, late)

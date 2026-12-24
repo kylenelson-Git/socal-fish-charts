@@ -75,7 +75,7 @@ is followed by one more if they all stop.
 
 - The issues are public, like the repository. They hold only times from the app's public data files and the words above.
 - It runs on GitHub, about every 3 hours (up to 3.7 hours apart in December). If GitHub Actions itself is down, nothing is sent.
-- If GitHub refuses the message, the run fails when the problem starts and once a day after that, and GitHub's own email about it goes out.
+- If GitHub refuses the message, the run fails when the problem starts and once or twice a day after that, and GitHub's own email about it goes out.
 - It reads its newest 100 issues. After 100 newer ones by GitHub Actions it could repeat a message. Nothing else here writes issues.
 - Not watched: a kelp file or the deeper ocean model currents going missing while the rest is fine, one of the two fish count sites stopping while the other works, live weather warnings and tides (each phone asks for those itself), the Navy's Baja currents, wave period and direction on their
   own, NOAA-20, NOAA-21 and Aqua water color (they fill in for Sentinel-3), and whether NASA's stand-in for the sharp map is ready.

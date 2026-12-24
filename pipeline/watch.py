@@ -60,7 +60,7 @@ SOURCES = {
         then="the chart switches to NASA's smoother map, without temperature breaks, and says so.",
         do="Nothing today. NOAA's outages have usually ended by themselves. If this is still open the day before that date, ask Claude to check whether NOAA moved the file and why NASA's copy didn't stand in."),
     "blend": dict(name="NASA's gap-free temperature map", limit=24, gone=72,
-        none="The last good chart. A new one can't be built without this map.",
+        none="The last good chart. A new one can't be built without this map. The Baja map uses it too.",
         now="The last good copy, with a line saying so.",
         then="the temperature chart can't be built, and stays on its last day. The Baja map uses this one too, and can go with it." + STOPS_ALL,
         do="Nothing today. If this is still open the day before that date, ask Claude for another source for it. The chart can't do without it."),
@@ -113,7 +113,7 @@ SOURCES = {
         do="Nothing today. If this is still open in two days, ask Claude to check whether the count sites changed their pages."),
     "baja": dict(name="The Baja temperature map", limit=72, gone=None, what="No new satellite day",
         now="An older map south of Ensenada, with its date.",
-        then="The Baja temperatures leave the map, because no build takes a day over 3 days old.",
+        then="The Baja temperatures leave the map within about a day.",
         do="Nothing today. The map comes from NASA, or from NOAA's stand-in. If this is still open in two days, ask Claude to check both."),
     "kelp": dict(name="This season's kelp map", limit=240, gone=None,
         now="Kelp as it was seen in the last weekly build.",
@@ -201,7 +201,7 @@ def assess(now, files):
     # the current forecast is made from the radar: both grids out, or one out and the forecast only as old as it lets a grid be
     # (forecast_currents.py starts at the older grid's hour, up to 18 hours back), is the same problem
     radar = {"radar2", "radar6"} & set(bad)
-    if len(radar) == 2 and "model" in bad and bad["model"] is None: del bad["model"]   # without the radar the whole currents file goes (check.py)
+    if not grids and len(radar) == 2 and "model" in bad and bad["model"] is None: del bad["model"]   # without the radar the whole currents file goes (check.py)
     if "curfc" in bad and (len(radar) == 2 or (radar and bad["curfc"] and (now - bad["curfc"]).total_seconds() / 3600 <= 20)): del bad["curfc"]
 
     # the satellites and the chart's buoys: the last full build's list, aged at the time of that build
@@ -224,6 +224,7 @@ def assess(now, files):
             if key in ok and last:                  # it downloads, but holds nothing new
                 ok.discard(key); judge(key, max(last), looked, OLD[key])
                 if key in bad: how[key] = "stalled", ""
+                if key == "sharp" and looked - max(last) > dt.timedelta(days=7): bad.pop("chart", None)   # check.py takes no such chart
             # without the blend or the buoys the chart can't be built: the same problem (without the sharp map it can: SFC_BLEND_FALLBACK)
             if key in ("blend", "tuning") and key in bad and key not in how and (looked - min(got)).total_seconds() / 3600 > SOURCES[key]["gone"]: bad.pop("chart", None)
 
@@ -239,7 +240,7 @@ BOTH = "Once both radar grids are gone, all currents leave the map, NOAA's ocean
 LATER = "Nothing today. If this is still open in two days, ask Claude to check whether NOAA or NASA moved the file."
 STALLED = {   # it downloads, but holds nothing new: what people see, what happens next, what to do
     "sharp": ("A chart from that day, with its date.", "It stays on that day until something newer arrives. After 7 days, no new chart passes the build's own check.", LATER),
-    "blend": ("The chart, with its cloudy areas filled from that older map.", "It stays this way until something newer arrives.", LATER),
+    "blend": ("The chart, with its cloudy areas filled from that older map.", "It stays this way until something newer arrives. The Baja map uses this one too, and can leave the map.", LATER),
     "tuning": ("A chart tuned to those older readings.", "It stays this way until newer readings arrive.", SOURCES["tuning"]["do"]),
     "color": ("The color map from that day, with its date.", "It stays on that day until something newer arrives.", LATER)}
 
@@ -285,7 +286,8 @@ def words(keys, bad, now, how={}):
                 end = t + dt.timedelta(hours=s["gone"])
                 then = f"The last copy ran out {say(end)}: {then}" if end <= now else f"If nothing new comes by {say(end)}, {then}"
         out.append(f"### {s['name']}\n\n**What stopped:** {stopped}\n\n**What people see now:** {sees}\n\n**What happens next:** {then}\n\n**What to do:** {do}")
-    return "\n\n".join(out) + (f"\n\n---\nTimes are Pacific. This is the only message about this. It closes by itself after {OVER_H} hours of working data. "
+    more = ", unless every station stops" if any(how.get(k, ("",))[0] == "few" for k in keys) else ""
+    return "\n\n".join(out) + (f"\n\n---\nTimes are Pacific. This is the only message about this{more}. It closes by itself after {OVER_H} hours of working data. "
                                "Close it yourself to hear nothing more about it, including when it's fixed.")
 
 
@@ -315,8 +317,8 @@ def plan(now, bad, ok, issues, how={}):
         for key, st in mem.items():
             if st.get("done"): continue
             if not (st.get("few") and key in bad and key not in how): held.add(key)   # (said as "few", now a full stop: that is news)
-            if key in bad: st["ok"] = None
-            elif key in ok:
+            if key not in ok: st["ok"] = None   # out, or can't be judged
+            else:
                 since = when(st.get("ok"))
                 if since is None: st["ok"] = iso(now)
                 elif now - since >= dt.timedelta(hours=OVER_H):
@@ -353,7 +355,8 @@ def loud(start, new, bad, how):
     """Whether a message GitHub won't take should fail the run (its own email then goes out): at the check that finds the problem, then once a
     day (15 UTC, as the timer check does), not every 3 hours. start: when this check began."""
     limit = lambda k: OLD[k] if how.get(k, ("",))[0] == "stalled" else SOURCES[k]["limit"]
-    just = lambda k: bad[k] is None or (start - bad[k]).total_seconds() / 3600 <= limit(k) + 7   # (3 hours between checks, 3 between full builds)
+    half = 3 <= start.hour < 6   # (a missing source has no time to count from: twice a day)
+    just = lambda k: k in bad and (half if bad[k] is None else (start - bad[k]).total_seconds() / 3600 <= limit(k) + 7)   # (3 hours between checks, 3 between full builds)
     return 15 <= start.hour < 18 or any(just(k) for k in new)
 
 
@@ -361,8 +364,8 @@ def newer(key, bad, before, files):
     """Whether a build that makes this source has run since the first look: one failed build isn't a stopped source. A source that is only
     old needs none, its age says it."""
     if bad[key] is not None or key == "site": return True
-    lane = "full" if key in FULL else "hourly"
-    a, b = (when((((f or {}).get("stamps") or {}).get("lanes") or {}).get(lane)) for f in (before, files))
+    lane = ("full",) if key in FULL else ("full", "hourly", "quick") if key == "buoys" else ("full", "hourly")
+    a, b = (max((t for n in lane for t in [when((((f or {}).get("stamps") or {}).get("lanes") or {}).get(n))] if t), default=None) for f in (before, files))
     return bool(b and (a is None or b > a))
 
 
@@ -380,6 +383,7 @@ def tell(now, files, api, repo, owner, again=None):
             now, files = again(); bad, ok, how = assess(now, files); report(now, bad, ok)
             changes, new = plan(now, bad, ok, read(), how); new = [k for k in new if k in seen]
             wait = [k for k in new if not newer(k, bad, first, files)]
+            if len(wait) < len(new): break   # what is sure is said now; the rest starts again at the next check
         if wait: print(f"No build has tried again yet: {', '.join(wait)}. Left for the next check."); new = [k for k in new if k not in wait]
         if new:
             mem = {k: {"since": iso(bad[k]), "ok": None, "done": False, **({"few": True} if how.get(k, ("",))[0] == "few" else {})} for k in new}
