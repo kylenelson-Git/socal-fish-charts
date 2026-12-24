@@ -220,20 +220,21 @@ async def main():
             check("6_a_typed_fish_shows_on_the_new_form", await pg.evaluate("[...document.querySelectorAll('#lfSpecies .on')].some(b => b.dataset.s === 'Opaleye') || (!document.querySelector('#lfOther').hidden && document.querySelector('#lfOther').value === 'Opaleye')")); check("9_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_slow():   # the same double taps on a phone that freezes for a moment after the first one: the second waits, then lands on the new form
-            async def one(sel, name, at, busy, then):
+            async def one(sel, name, at, busy, then, late=False):
                 ctx, pg = await page(log=[entry("old", kept="released")], clock=not then)   # (a set clock also hides when the finger touched: the form has to manage without it if the freeze comes first)
                 before = await logs(pg); await pg.evaluate("localStorage.setItem('sfc.logLast', JSON.stringify({ species: 'Calico bass', kept: 'kept' }))"); await edit(pg, "old")
                 if sel == '#lfAskNew': await fish(pg, 'Dorado'); await pg.tap('#lfSave'); await pg.wait_for_timeout(900)
+                if late: await pg.evaluate("(() => { const d = Object.getOwnPropertyDescriptor(Event.prototype, 'timeStamp'); Object.defineProperty(Event.prototype, 'timeStamp', { configurable: true, get() { return this.type === 'click' ? performance.now() : d.get.call(this); } }); })()")   # as an iPhone may do it: the click carries the time the page got to it
                 await pg.evaluate("""([busy, then]) => { window.__taps = []; const freeze = () => { const t = performance.now(); while (performance.now() - t < busy); };
                   document.addEventListener('click', e => { if (__taps.push(e.target.id) === 1) { if (then) requestAnimationFrame(() => setTimeout(freeze, 30)); else setTimeout(freeze, 0); } }, true); }""", [busy, then])
                 c = await pg.evaluate("([s, at]) => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.x + r.width * at, y: r.y + r.height / 2 }; }", [sel, at]); cdp = await ctx.new_cdp_session(pg)
                 def send(kind, pts, t): return asyncio.ensure_future(cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': pts, 'timestamp': t}))
                 t = time.time(); jobs = [send('touchStart', [c], t), send('touchEnd', [], t + .02)]; await asyncio.sleep(.09); t = time.time(); jobs += [send('touchStart', [c], t), send('touchEnd', [], t + .02)]   # (not waiting for the page, as a finger doesn't)
                 await asyncio.gather(*jobs); await pg.wait_for_timeout(300); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(900); got = await logs(pg)
-                check(f"10_a_frozen_moment_{'after' if then else 'before'}_the_form_shows_{name}_logs_nothing", got == before and await T(pg, '#lfTitle') == 'Log a catch' and len(await pg.evaluate("__taps")) == 2, [len(got), await pg.evaluate("__taps")])
-                await pg.wait_for_timeout(700); await pg.tap('#lfSave'); await gone(pg); check(f"10_and_save_still_works_{name}_{then}", len(await logs(pg)) == 2 and not pg.errs, pg.errs); await ctx.close()
+                check(f"10_a_frozen_moment_{'after' if then else 'before'}_the_form_shows_{name}{'_late_clicks' if late else ''}_logs_nothing", got == before and await T(pg, '#lfTitle') == 'Log a catch' and len(await pg.evaluate("__taps")) == 2, [len(got), await pg.evaluate("__taps")])
+                await pg.wait_for_timeout(700); await pg.tap('#lfSave'); await gone(pg); check(f"10_and_save_still_works_{name}_{then}_{late}", len(await logs(pg)) == 2 and not pg.errs, pg.errs); await ctx.close()
             for sel, name, at in (('#lfNew', 'log_a_new_catch', .5), ('#lfAskNew', 'log_it_as_a_new_catch', .8)):
-                for then in (False, True): await one(sel, name, at, 900, then)
+                for then, late in ((False, False), (True, False), (True, True)): await run(lambda: one(sel, name, at, 900, then, late), f"s_slow_{name}_{then}_{late}")   # (each one on its own: a fault in one doesn't hide the others)
 
         async def s_fit():   # 7: the smallest phone, every look: the question and its buttons are in sight, nothing sideways
             async def one(look):
@@ -242,9 +243,9 @@ async def main():
                 check(f"7_{look}_fits_the_smallest_phone", len(r) == 3 and all(x[0] >= 0 and x[1] <= 320 and x[2] >= 0 and x[3] <= 568 and x[4] <= 1 for x in r) and all(x[3] - x[2] >= 44 for x in r[1:]), r); await ctx.close()
             for look in ('day', 'sun', 'night'): await one(look)
 
-        async def run(f):
+        async def run(f, name=None):
             try: await f()
-            except Exception as e: check(f"{f.__name__}_ran_to_its_end", False, str(e)[:400])
+            except Exception as e: check(f"{name or f.__name__}_ran_to_its_end", False, str(e)[:400])
         await asyncio.gather(*(run(f) for f in (s_boat, s_beside, s_close)))
         await asyncio.gather(*(run(f) for f in (s_edit, s_fix, s_carry, s_fit)))
         await asyncio.gather(*(run(f) for f in (s_double, s_late, s_typing)))
@@ -254,7 +255,11 @@ async def main():
             await edit(pg, "old"); await pg.tap('#lfNew'); await pg.wait_for_timeout(200); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(1200); await fish(pg, 'Dorado'); await pg.tap('#lfSave'); await gone(pg)
             check("10_a_tap_with_no_time_still_works", len(await logs(pg)) == 2 and not pg.errs, pg.errs); await ctx.close()
 
-        await asyncio.gather(run(s_slow), run(s_notime))
+        async def s_nodraw():   # the screen never says it has drawn: the form answers again after 2 seconds
+            ctx, pg = await page(log=[entry("old")]); await edit(pg, "old"); await pg.evaluate("window.requestAnimationFrame = () => 0"); await pg.tap('#lfNew'); await pg.wait_for_timeout(200); await pg.evaluate("__geo.go(33.29, -118.27)")
+            await pg.wait_for_timeout(3000); await pg.evaluate("document.querySelector('#lfClose').click()"); await pg.wait_for_timeout(300); check("10_no_drawing_no_dead_form", await pg.evaluate("document.querySelector('#logForm').hidden"), None); await ctx.close()
+
+        await asyncio.gather(run(s_slow), run(s_notime), run(s_nodraw))
         await b.close()
     print(f"{passes} passed, {len(fails)} failed"); sys.exit(1 if fails else 0)
 
