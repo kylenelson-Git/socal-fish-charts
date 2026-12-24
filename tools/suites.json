@@ -97,7 +97,9 @@
     "test_v088.py",
     "test_short_panel.py",
     "test_layer_buttons.py",
-    "test_spot_names.py"
+    "test_spot_names.py",
+    "test_fishcount_switch.py",
+    "test_fishcount_paused.py"
   ],
   "server": [
    "test_crew_server.mjs"
@@ -175,7 +177,8 @@
   "test_wcofs_cache.py": "none",
   "test_past_days.py": "none",
   "test_accuracy_scoring.py": "none",
-  "test_exports.py": "none"
+  "test_exports.py": "none",
+  "test_fishcount_switch.py": "none"
  },
  "timeouts": {"test_blend_fallback.py": 600, "test_chl_fallback.py": 900, "test_past_days.py": 900}
 }

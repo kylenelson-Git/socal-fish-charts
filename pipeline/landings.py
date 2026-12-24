@@ -383,15 +383,52 @@ def probe():
             print("  first row's layout:"); outline(tr)
 
 
+def counts_on():
+    """The fish counts switch (Kyle, Dec 15; plans/fishcount-switch.md): the repository variable SFC_FISH_COUNTS, handed over in
+    .github/workflows/daily.yml. "0" pauses the counts: no request to the count sites at all. Not set or anything else: on."""
+    return os.environ.get("SFC_FISH_COUNTS", "1").strip() != "0"
+
+
+def is_paused(raw):
+    try: return json.loads(raw).get("paused") is True
+    except Exception: return False  # noqa: BLE001
+
+
+def paused():
+    """Switch off: the last published counts go out again unchanged (their dates and "built" time too), marked "paused": true, so the
+    app shows them with their date and says they're paused. The count sites aren't read, so a copy lost here is lost for good: our own
+    site is tried three times. With no copy to be had, an empty file marked paused goes out, so the app says "paused" and not that the
+    counts didn't load."""
+    old = None
+    for wait in (0, 5, 15):
+        if wait: time.sleep(wait)
+        raw = live_copy()
+        try: old = json.loads(raw) if raw else None
+        except ValueError: old = None
+        if isinstance(old, dict) and (old.get("trips") or old.get("paused") is True): break
+        old = None
+    if old is None:
+        old = {"v": 1, "srcs": [], "ports": [], "landings": [], "trips": []}
+        print("::warning::landings: fish counts are paused (SFC_FISH_COUNTS is 0), and there's no last copy to carry; an empty file marked paused goes out")
+    old["paused"] = True
+    with open(OUT, "w") as f: json.dump(old, f, separators=(",", ":"))
+    newest = max((t.get("d", "") for t in old["trips"]), default="none")
+    print(f"landings: fish counts are paused (SFC_FISH_COUNTS is 0): no request to the count sites; the last counts (newest {newest}) go out, marked paused")
+
+
 def main():
+    if not counts_on():
+        if "--probe" in sys.argv: print("landings: fish counts are paused (SFC_FISH_COUNTS is 0); --probe reads nothing"); return
+        paused(); return
     if "--probe" in sys.argv: probe(); return
     old_raw = live_copy(); old = {}
-    if old_raw and throttle.reuse(old_raw, "trips", OUT, "landings"): return     # at most one fetch every 2 hours (throttle.py)
+    if old_raw and not is_paused(old_raw) and throttle.reuse(old_raw, "trips", OUT, "landings"): return     # at most one fetch every 2 hours (throttle.py); a paused copy is never reused once the counts are on again
     try: old = json.loads(old_raw) if old_raw else {}
     except ValueError: old = {}
     try: res, errs = build(old)
     except Exception as e:  # noqa: BLE001
         print(f"landings: counts unavailable ({e})")
+        if old_raw and is_paused(old_raw): old.pop("paused", None); json.dump(old, open(OUT, "w"), separators=(",", ":")); print("landings: kept the last copy from the live site, no longer marked paused (the app shows each count's date)"); return
         if old_raw: open(OUT, "wb").write(old_raw); print("landings: kept the last copy from the live site (the app shows each count's date)"); return
         sys.exit(1)
     for e in errs: print(f"::warning::landings: {e}")

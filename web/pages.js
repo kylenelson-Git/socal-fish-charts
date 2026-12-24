@@ -496,9 +496,10 @@ window.sfcPagesStart = (A, H) => {
     const c = A.landHead();
     if (!c) { setCard('counts', line('', state() === 'loading' ? 'Loading…' : 'Counts didn’t load'), ''); return; }
     if (c.off) { setCard('counts', line('', 'Counts are off in Layers'), ''); return; }
+    if (c.pausedOnly) { setCard('counts', line('', 'Fish counts are paused'), ''); return; }   // the switch is off, and there were no last counts to keep
     if (c.none) { setCard('counts', line('', 'No landing near this harbor'), ''); return; }
     const recent = c.day === 'Today' || c.day === 'Yesterday';
-    setCard('counts', (c.top && c.topN && window.sfcFish ? `<span class="hcline">${window.sfcFish.img(c.topN, 40, 'hcart')}${esc(c.top)}</span>` : line('', c.top || 'No fish counted yet')) + `<span class="hcsub${recent ? '' : ' old'}">${esc(c.n)}, ${esc(c.day)}, ${c.boats} boat${c.boats === 1 ? '' : 's'}</span>`, '');
+    setCard('counts', (c.top && c.topN && window.sfcFish ? `<span class="hcline">${window.sfcFish.img(c.topN, 40, 'hcart')}${esc(c.top)}</span>` : line('', c.top || 'No fish counted yet')) + `<span class="hcsub${recent ? '' : ' old'}">${esc(c.n)}, ${esc(c.day)}, ${c.boats} boat${c.boats === 1 ? '' : 's'}</span>` + (c.paused ? `<span class="hcsub">${esc(c.paused)}</span>` : ''), '');   // the fish counts switch is off: the last counts, and one line
   }
   function drawOffline() {
     const rec = store.get('boat', null), p = H.port(), ok = !!(rec && p && rec.port === p.n);

@@ -4522,7 +4522,7 @@ function validCountRow(t) {
 function planEvidence(port, at = Date.now(), bayOnly = false) {
   const today = laDay(new Date(at));
   const log = catches.filter(e => e && !e.obs && hasPos(e) && knownBy(e.t, at));
-  const evidence = { today, log, weekStart: at - 7 * 864e5, near: [], trips: [], skipped: false };
+  const evidence = { today, log, weekStart: at - 7 * 864e5, near: [], trips: [], skipped: false, paused: landPaused() };
   if (bayOnly) return evidence;
   if (!LAND || !Array.isArray(LAND.trips)) return { ...evidence, missing: true };
   if (LAND.built != null && !knownBy(LAND.built, at, true)) return { ...evidence, invalidBuild: true };
@@ -4562,7 +4562,7 @@ function fleetWindow(evidence, classes) {
   if (!eligible.length) return { why: 'none' };
   const newest = newestReport(eligible);
   const ageD = Math.round((dayNoon(evidence.today) - dayNoon(newest)) / 864e5);
-  if (ageD > 4) return { why: 'old', ageD };
+  if (ageD > 4) return { why: 'old', ageD, newest, paused: evidence.paused };
   const since = dayAdd(newest, -2);
   return { trips: eligible.filter(t => t.d >= since) };
 }
@@ -4623,7 +4623,7 @@ function fleetStatus(e, bay) {
   if (e.missing) return 'Boat counts unavailable when this plan was made.';
   if (e.invalidBuild) return 'Boat report time could not be verified. Counts excluded.';
   const note = e.skipped ? 'Some reports conflicted or were invalid or future-dated. They were excluded.' : '';
-  const read = e.trips.length && e.readAt ? 'Counts loaded ' + fmtStamp.format(e.readAt) + ' PT.' : '';
+  const read = e.paused ? landPauseTxt() : e.trips.length && e.readAt ? 'Counts loaded ' + fmtStamp.format(e.readAt) + ' PT.' : '';
   return [note, read].filter(Boolean).join(' ');
 }
 // v0.20.0 (Kyle, Dec 9): the fish people run past 15 nm for. One of these headlines whenever the water suits it; skipjack never does.
@@ -4635,7 +4635,7 @@ function biteTxt(b, pick) {   // "Half-day boats from Mission Bay and Point Loma
   const also = b.list.filter(x => x.n !== pick && x.kept + x.rel > 0).slice(0, 3).map(x => `${x.n.toLowerCase()} ${x.kept ? `${x.kept}${x.rel ? ` (${x.rel} released)` : ''}` : `${x.rel} released`}`).join(', ');
   return `${b.fell ? 'Using shorter trips because longer trips lack enough recent reports. ' : ''}${BITE_BOATS[b.cls]} from ${b.ports.join(' and ')}, ${days}: ${lead}.${also ? ` Also ${also}.` : ''}${b.boats === 1 ? ' All from one boat, so a thin read.' : ''}`;
 }
-const BITE_NONE = { few: () => 'No eligible trip group with ten or more anglers for a rate comparison.', bay: () => 'Boat counts come from the open coast, so a bay plan leaves them out.', old: (p, b) => `No recent counts: the newest matching report near ${p.n} is ${b.ageD} days old.`, noplace: () => 'No recent counts that fit: none of the fish the boats are catching has a place within range today.' };
+const BITE_NONE = { few: () => 'No eligible trip group with ten or more anglers for a rate comparison.', bay: () => 'Boat counts come from the open coast, so a bay plan leaves them out.', old: (p, b) => b.paused ? `The newest matching report near ${p.n}, from ${lab(b.newest)}, is too old to pick by.` : `No recent counts: the newest matching report near ${p.n} is ${b.ageD} days old.`, noplace: () => 'No recent counts that fit: none of the fish the boats are catching has a place within range today.' };
 // Backups: always a different place, never the same place with a different fish. The same fish where another spot suits it; otherwise halibut or yellowtail.
 const LURE = { 'Calico bass': 'swimbaits on a leadhead and surface iron work without it.', 'Sand bass': 'swimbaits and grubs on a leadhead work without it.', 'Yellowtail': 'surface iron and yo-yo iron work without it.',
   'Yellowfin tuna': 'troll feathers and cedar plugs, and throw poppers on breaking fish.', 'Bluefin tuna': 'troll, and throw poppers or sinker jigs on breaking fish.', 'Albacore': 'troll feathers and cedar plugs.',
@@ -5373,8 +5373,8 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   });
   // Old, stale or missing data is said here as well as under About this plan. A row's label isn't enough.
   const biteNone = !P.bite && P.biteWhy && !P.bayOnly && !(P.biteWhy === 'none' && P.fleetNote) ? (BITE_NONE[P.biteWhy] || (p => `No recent counts from the landings near ${p.n} for this trip.`))(P.port, P.biteNo) + (P.lead ? '' : ' This pick is from today’s water, not from counts.') : '';
-  const noRecent = P.biteWhy === 'old' || P.biteWhy === 'none' ? biteNone : '';
-  const noCounts = P.fleetNote && !P.bayOnly && !/^Counts loaded/.test(P.fleetNote);
+  const noRecent = P.biteWhy === 'old' || P.biteWhy === 'none' ? (biteNone && P.biteNo?.paused ? 'Fish counts are paused. ' : '') + biteNone : '';
+  const noCounts = P.fleetNote && !P.bayOnly && !/^(Counts loaded|Fish counts are paused\. Showing)/.test(P.fleetNote);
   const dataNotes = [old && !look.late ? water + tempScope : '', staleGrids.length ? `Radar grids · ${staleGrids.join(' · ')}.` : '', noCounts ? P.fleetNote : '', noRecent,
     /No current used here/.test(P.currentNote) && !(P.miss || []).some(m => /^No current/.test(m)) ? P.currentNote : ''].filter(Boolean);
   const drifts = P.pick === 'Halibut';
@@ -6437,6 +6437,11 @@ async function loadLandings() {
   if (landPort && !$('#landCard').hidden) landOpen(landPort, landDay);
 }
 const landOf = t => LAND.byId[t.l];
+// The fish counts switch (Dec 15; plans/fishcount-switch.md): when it's off the pipeline republishes the last counts with "paused": true.
+// Every place counts show keeps showing them, with their date and this one line; nothing reads as an error.
+const landPaused = () => !!(LAND && LAND.paused === true);
+const landLast = () => LAND.trips.reduce((m, t) => t.d > m ? t.d : m, '');
+const landPauseTxt = () => `Fish counts are paused.${LAND.trips.length ? ` Showing the last report from ${lab(landLast())}.` : ''}`;   // (no last counts to show: only the first sentence)
 const landPortTrips = (pid, day) => LAND.trips.filter(t => landOf(t).port === pid && (!day || t.d === day));
 const landDays = pid => [...new Set(landPortTrips(pid).map(t => t.d))].sort().reverse();
 const spLow = n => n.toLowerCase();
@@ -6471,14 +6476,15 @@ function landDayName(d, short) {
   if (d === laDay(new Date())) return 'Today'; if (d === laDay(new Date(Date.now() - 864e5))) return 'Yesterday';
   return new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', short ? { weekday: 'short', timeZone: 'UTC' } : { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
+const landDayLab = d => `${MON[+d.slice(5, 7) - 1]} ${+d.slice(8, 10)}`;   // "Dec 8" (app.js's lab(), which the pin's own label shadows there)
 const tripTxt = s => (s || '').replace(/\b1\/2\b/g, '½').replace(/\b3\/4\b/g, '¾').replace(/\bDay\b/g, 'day');
 function drawLandings() {
   countsL.clearLayers(); if (!LAND) return;
   for (const p of LAND.ports || []) {
     const days = landDays(p.id); if (!days.length) continue;
-    const s = landSum(landPortTrips(p.id, days[0])), h = landHeadline(s.f), old = days[0] < laDay(new Date(Date.now() - 864e5));
-    const lab = (h ? (s.f[h][0] ? `${s.f[h][0]} ${spLow(h)}` : `${s.f[h][1]} ${spLow(h)} released`) : 'no count yet') + (old ? ` · ${landDayName(days[0], true)}` : '');
-    const m = L.marker([p.lat, p.lon], { pane: 'tags', zIndexOffset: 300, keyboard: false, title: `${p.n} landings: fish counts`,
+    const s = landSum(landPortTrips(p.id, days[0])), h = landHeadline(s.f), old = days[0] < laDay(new Date(Date.now() - 864e5)), pz = landPaused();
+    const lab = (h ? (s.f[h][0] ? `${s.f[h][0]} ${spLow(h)}` : `${s.f[h][1]} ${spLow(h)} released`) : 'no count yet') + (pz ? ` · ${landDayLab(days[0])}` : old ? ` · ${landDayName(days[0], true)}` : '');   // paused: the date itself on the pin
+    const m = L.marker([p.lat, p.lon], { pane: 'tags', zIndexOffset: 300, keyboard: false, title: `${p.n} landings: fish counts${pz ? `, paused (last report ${landDayLab(days[0])})` : ''}`,
       icon: L.divIcon({ className: 'landicon', html: `<div class="lm${old ? ' old' : ''}"><div class="lmc">${LAND_ICON}</div><span class="lml">${h ? fishImg(h, 26, 'lmart') : ''}${esc(lab)}</span></div>`, iconSize: null, iconAnchor: [17, 44] }) });
     m.on('click', e => { L.DomEvent.stopPropagation(e); landOpen(p.id); });
     countsL.addLayer(m);
@@ -6495,12 +6501,12 @@ function landOpen(pid, day) {
   const best = h && s.f[h][0] ? trips.filter(t => kept(t) > 0).sort((x, y) => kept(y) - kept(x))[0] : null;   // the boat to look at for the headline fish
   const el = $('#landCard'); baitClose();
   el.innerHTML = `<div class="lf-head"><strong><span class="landsvg" aria-hidden="true">${LAND_ICON}</span> ${esc(p.n)} landings</strong><button class="x" type="button" data-lx aria-label="Close">×</button></div>
-    <div class="chips small" id="ldDays" role="group" aria-label="Day">${days.map(d => `<button type="button" data-d="${d}"${d === day ? ' class="on"' : ''}>${esc(landDayName(d))}</button>`).join('')}</div>
+    ${landPaused() ? `<p class="fine ldpaused">${esc(landPauseTxt())}</p>` : ''}<div class="chips small" id="ldDays" role="group" aria-label="Day">${days.map(d => `<button type="button" data-d="${d}"${d === day ? ' class="on"' : ''}>${esc(landDayName(d))}</button>`).join('')}</div>
     <div class="ldsum"><b>${plural(s.boats, 'boat')} · ${plural(s.a, 'angler')}</b>${landList(s.f, 6, true) || '<br>No fish counted yet.'}${best ? `<br><span class="mut">Top boat for ${esc(spLow(h))}:</span> <b>${esc(best.b)}</b> <span class="mut">(${esc(LAND.byId[best.l].n)})</span>, ${kept(best)} ${best.a ? `for ${plural(best.a, 'angler')}` : ''}` : ''}</div>
     ${Object.entries(byLand).map(([id, ts]) => { const l = LAND.byId[id];
       return `<h3 class="ldland">${esc(l.n)}${httpsUrl(l.url) ? ` <a href="${esc(httpsUrl(l.url))}" target="_blank" rel="noopener noreferrer">counts ↗</a>` : ''}</h3><ul class="ldboats">${ts.map(t => `<li><b>${esc(t.b)}</b> <span class="mut">· ${esc(tripTxt(t.t))}${t.a ? ` · ${plural(t.a, 'angler')}` : ''}</span><br>${t.f.length ? landList(Object.fromEntries(t.f.map(x => [x[0], [x[1], x[2], x[3] || '']])), 99, true) : '<span class="mut">No count posted yet.</span>'}</li>`).join('')}</ul>`; }).join('')}
     ${ports.length > 1 ? `<label class="lf">Another harbor <select id="ldPort">${ports.map(x => `<option value="${esc(x.id)}"${x.id === pid ? ' selected' : ''}>${esc(x.n)}</option>`).join('')}</select></label>` : ''}
-    <p class="fine">Dock totals as the landings post them${srcs.length ? ` on ${srcs.map(x => httpsUrl(x.url) ? `<a href="${esc(httpsUrl(x.url))}" target="_blank" rel="noopener noreferrer">${esc(x.name)}</a>` : esc(x.name)).join(' and ')}` : ''} (Fish Reports Network): fish kept, with released fish in brackets. Checked every couple of hours${srcs.some(x => x.stale) ? '; the last check couldn’t reach the site, so these may be behind' : ''}.</p>`;
+    <p class="fine">Dock totals as the landings post them${srcs.length ? ` on ${srcs.map(x => httpsUrl(x.url) ? `<a href="${esc(httpsUrl(x.url))}" target="_blank" rel="noopener noreferrer">${esc(x.name)}</a>` : esc(x.name)).join(' and ')}` : ''} (Fish Reports Network): fish kept, with released fish in brackets.${landPaused() ? '' : ` Checked every couple of hours${srcs.some(x => x.stale) ? '; the last check couldn’t reach the site, so these may be behind' : ''}.`}</p>`;
   el.hidden = false; el.scrollTop = 0;
   el.querySelector('[data-lx]').onclick = () => { el.hidden = true; landPort = null; };
   el.querySelector('#ldDays').onclick = e => { const b = e.target.closest('[data-d]'); if (b) landOpen(pid, b.dataset.d); };
@@ -6508,11 +6514,12 @@ function landOpen(pid, day) {
 }
 // Plan's Fish counts card (pages.js): the nearest landing's latest day, its boats and its headline catch; null = no counts loaded
 function landHead() {
-  if (!LAND || !LAND.trips.length) return null; if (S.counts === false) return { off: true };
+  if (!LAND || !(LAND.trips.length || landPaused())) return null; if (S.counts === false) return { off: true };
+  if (!LAND.trips.length) return { pausedOnly: true };
   const near = landNear(SP && SP.ports[S.port]); if (!near) return { none: true };
   const days = landDays(near.id); if (!days.length) return { none: true };
   const tr = landPortTrips(near.id, days[0]), s = landSum(tr), top = landOrder(s.f)[0];
-  return { n: near.n, day: landDayName(days[0]), boats: s.boats, topN: top || null, top: top ? (s.f[top][0] ? `${s.f[top][0]} ${spLow(top)}` : `${s.f[top][1]} ${spLow(top)} released`) : null };
+  return { n: near.n, day: landDayName(days[0]), paused: landPaused() ? landPauseTxt() : '', boats: s.boats, topN: top || null, top: top ? (s.f[top][0] ? `${s.f[top][0]} ${spLow(top)}` : `${s.f[top][1]} ${spLow(top)} released`) : null };
 }
 function landNear(port) {   // the landings' harbor for the app's home port, if there's one within 15 km (Point Loma's is in the bay, 6 nm in)
   if (!LAND || !port) return null; let b = null;
@@ -6537,7 +6544,7 @@ function renderLand() {
   if (top.length) html += `<div class="ldbight"><b>Around the Bight</b> · ${esc(landDayName(D))}${top.slice(0, 3).map(n => { const at = Object.entries(tot[n].at).sort((a, b) => b[1] - a[1]).slice(0, 3);
     return `<div><span class="cntfish">${fishImg(n, 34, 'cnt')}${tot[n].k} ${esc(spLow(n))}</span>: ${at.map(([id, k]) => `<button type="button" class="linkbtn" data-lp="${esc(id)}">${esc(pn(id))}</button> ${k}`).join(', ')}</div>`; }).join('')}</div>`;
   $('#landList').innerHTML = html;
-  $('#landNote').textContent = 'Party-boat dock totals, as the landings post them on the Fish Reports Network. Tap a landing’s boat on the map for every boat’s count.';
+  $('#landNote').textContent = (landPaused() ? landPauseTxt() + ' ' : '') + 'Party-boat dock totals, as the landings post them on the Fish Reports Network. Tap a landing’s boat on the map for every boat’s count.';
   box.hidden = !html;
 }
 $('#landList').onclick = e => { const b = e.target.closest('[data-lp]'); if (b) landOpen(b.dataset.lp); };
