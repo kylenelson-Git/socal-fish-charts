@@ -105,6 +105,22 @@ async def main():
             # where the boat was last seen is no arrival either: the phone's next answer is
             ctx, pg, errs = await page(); await pg.evaluate("a => sfcT.short.fix(a[0], a[1], 60000)", list(T)); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", list(T)); await pg.wait_for_timeout(500); await pg.click('#goIt'); s = await st(pg); check("a_last_seen_place_isnt_an_arrival", s["buzz"] == 0 and "You’re at" not in s["toast"], [s["buzz"], s["toast"]]); s = await fix(pg, T, 6, 0, 0); check("the_first_answer_there_is", s["buzz"] == 1 and "You’re at" in s["toast"], [s["buzz"], s["toast"]]); await close(ctx, "seen", errs)
 
+        async def areas():   # N4 (and RULES-3)
+            async def no(r): await r.abort()
+            async def bad(r): await r.fulfill(status=404, body='{"areas": []}')
+            for name, answer in (("no_file", no), ("not_found", bad)):
+                ctx, pg, errs = await page(mpa=answer, go=False); s = await st(pg); check(f"{name}_home_isnt_about_the_map", "protected areas" not in s["toast"], s["toast"]); s = await js(pg, "document.querySelector('#mapTile').click()", 600); await shot(pg, f"390-no-areas-{name}")
+                check(f"{name}_opening_the_map_says_so", "protected areas" in s["toast"] and "none are showing" in s["toast"], s["toast"]); check(f"{name}_the_folded_key_keeps_saying_it", "Protected areas not loaded" in s["key"] and "Protected areas not loaded" in s["keyName"] and not s["over"], [s["key"], s["keyName"]]); await quiet(pg)
+                await js(pg, "document.querySelector('#lMpa').click()"); s = await st(pg); check(f"{name}_layer_off_nothing_to_say", not s["toast"] and "not loaded" not in s["key"], [s["toast"], s["key"]]); s = await js(pg, "document.querySelector('#lMpa').click()", 500); check(f"{name}_on_again_still_missing_says_so", "protected areas" in s["toast"], s["toast"]); await quiet(pg)
+                await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", list(A)); s = await st(pg, 600); check(f"{name}_a_spot_says_it_in_its_own_card", not s["toast"] and "reserve map hasn’t loaded" in await pg.evaluate("document.querySelector('#readout').textContent"), s["toast"]); await js(pg, "document.querySelector('#readout .x').click()")
+                await pg.unroute('**/data/mpa.json*'); await js(pg, "document.querySelector('#lMpa').click()"); s = await js(pg, "document.querySelector('#lMpa').click()", 900); check(f"{name}_loaded_at_last_it_goes", "not loaded" not in s["key"] and not s["toast"] and await pg.evaluate("sfcT.labels.areas().length") > 0, [s["key"], s["toast"]]); await close(ctx, name, errs)
+            held = []
+            async def slow(r): held.append(r)
+            ctx, pg, errs = await page(mpa=slow); s = await st(pg); check("a_slow_file_isnt_a_missing_one_yet", "protected areas" not in s["toast"], s["toast"]); await pg.clock.run_for(13000); s = await st(pg); check("but_after_twelve_seconds_it_says_so", "protected areas" in s["toast"] and "not loaded" in s["key"], [s["toast"], s["key"]])
+            for r in held: await r.continue_()
+            await quiet(pg); s = await st(pg, 900); check("and_when_it_comes_after_all_its_drawn", "not loaded" not in s["key"] and await pg.evaluate("sfcT.labels.areas().length") > 0, s["key"]); await close(ctx, "slow", errs)
+            ctx, pg, errs = await page(); s = await st(pg); check("with_the_file_not_a_word", "rotected areas" not in s["toast"] + s["key"], [s["toast"], s["key"]]); await close(ctx, "loaded", errs)
+
         for f in PARTS(locals()):
             if not only or f.__name__ in only: await f()
         await b.close()

@@ -2045,6 +2045,7 @@ function legend() {
   if (reliefOn() && detailStatus && parts.length) {
     parts[0] = parts[0].replace(/<\/div>$/, '<div class="bottomStatus" role="status">' + esc(detailStatus) + '</div></div>');
   }
+  const lost = mpaLost() ? 'Protected areas not loaded' : ''; if (lost) parts.push(`<div class="dnote">${lost}</div>`);
   const note = curNote(); if (note) parts.push(`<div class="dnote">${note}</div>`);   // never folds away: another time's arrows are always named
   detailCheck();
   // folded, the key is one thin row: the colors on the map with their numbers, else the current arrows' colors, else just its name
@@ -2053,7 +2054,7 @@ function legend() {
   el.innerHTML = parts.join('') + (parts.length && !S.legMini ? '<div class="legtog" aria-hidden="true">▾ tap to fold</div>' : '');
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini);
   el.setAttribute('role', S.legMini ? 'button' : 'group'); el.setAttribute('aria-expanded', !S.legMini);
-  el.setAttribute('aria-label', S.legMini ? `Map key${strip && strip.css ? `, ${strip.name} ${strip.lo} to ${strip.hi}` : strip && strip.say ? `, ${strip.say}` : ''}. ${[strip && strip.note, note].filter(Boolean).map(x => `${x.replace(/<[^>]*>/g, '').replace(/\.$/, '')}. `).join('')}Tap to open.` : 'Map key. Tap to fold.');
+  el.setAttribute('aria-label', S.legMini ? `Map key${strip && strip.css ? `, ${strip.name} ${strip.lo} to ${strip.hi}` : strip && strip.say ? `, ${strip.say}` : ''}. ${[strip && strip.note, lost, note].filter(Boolean).map(x => `${x.replace(/<[^>]*>/g, '').replace(/\.$/, '')}. `).join('')}Tap to open.` : 'Map key. Tap to fold.');
   creditsUI();
 }
 let rt = null;
@@ -2472,7 +2473,7 @@ function showReadout(ll, spot = null, buoy = null) {
     ${(() => { const x = STORMS.length ? stormConeAt(ll) : null; return x ? `<div class="mxrow storm"><i class="ic ic-storm" aria-hidden="true"></i> <strong>Inside ${esc(stormTitle(x))}’s forecast cone</strong><span class="fine">: NHC expects its center to pass within this area in the next 5 days. Plan › Today has the advisory.</span></div>` : ''; })()}
     ${inMexico(ll) ? '<div class="mxrow"><i class="ic ic-flag" aria-hidden="true"></i> <strong>Mexican waters</strong><span class="fine">: each person needs a Mexican fishing permit (CONAPESCA). ' + MX_PAPERS + ' Mexican rules apply, not California’s.</span></div>' : ''}
     ${areaRow(ll, spot)}
-    ${(() => { if (!MPAS) { loadMpa(); return '<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
+    ${(() => { if (!MPAS) { loadMpa(true); return '<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
       const a = mpaAt(ll), all = a && !a.noTake ? areasAt(ll) : [a];   // the closure around Anacapa and the conservation area under it each have a rule: both show
       return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '<i class="ic ic-ban" aria-hidden="true"></i>' : '<i class="ic ic-alert" aria-hidden="true"></i>'} ${all.map(x => `Inside <strong>${esc(x.name)}</strong>: ${esc(x.rule)}${x.rule.endsWith('.') ? '' : '.'}`).join('<br>')} These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</div>` : ''; })()}
     <div id="rdOld">${rdOldHtml = rdOldNote(ll, t)}</div>
@@ -5531,7 +5532,7 @@ async function makePlan(id) {
   lastPlan = null;
   showPlanStatus('Working it out…');
   if (!ZONES) await loadZones(); if (!ROCK) await loadRock(); if (!GROUNDS) await loadGrounds(); try { await loadKelp(); await kelpWarm(); } catch (e) { /* no kelp map: no kelp beds */ }   // v0.20.0: zone shapes for advisories; the bay boxes for the same-bay rule
-  if (!MPAS) await loadMpa();   // v0.18.4: the same loader as the map's; if it fails, the plan says its spots aren't checked
+  if (!MPAS) await loadMpa(true);   // v0.18.4: the same loader as the map's; if it fails, the plan says its spots aren't checked
   if(id!==planRevision || port!==departurePort())return;
   const today = evidence.today;
   if (!planDay) planDay = dayAdd(today, 1);
@@ -8812,7 +8813,20 @@ async function loadStruct() {   // v0.18.4: a failed load used to count as "no w
   catch (e) { STRUCT = null; if (S.struct || S.preset === 'rocks') toast('⚠️ The wreck and rock marks didn’t load, so none are showing. Switch the layer off and on to try again.', 6500); return; }
   drawStruct();
 }
-async function loadMpa() { if (MPAS) { drawMpa(); return; } try { MPAS = await fetch('data/mpa.json').then(r => r.json()); } catch (e) { return; }
+// N4 (Dec 24): with no protected areas loaded the map looked like water with none in it. Now the map's key says so for as long as it lasts, and a note once for each try the person made
+let mpaMiss = 0, mpaTold = 0;   // tries that came to nothing, and the one the note was about
+const mpaLost = () => !MPAS && mpaMiss > 0 && S.mpa && S.mode !== 'wind';
+function mpaSay() {   // on the map only: opened later, it says so then
+  if (MPAS || !S.mpa || mpaMiss === mpaTold || (document.body.dataset.sec || 'map') !== 'map') return; mpaTold = mpaMiss;
+  toast('⚠️ The protected areas (MPAs) haven’t loaded, so none are showing. Switch their layer off and on to try again.', 6500);
+}
+new MutationObserver(() => { if (mpaMiss && !MPAS && S.mpa && document.body.dataset.sec === 'map') loadMpa(true).then(mpaSay); }).observe(document.body, { attributes: true, attributeFilter: ['data-sec'] });
+window.addEventListener('online', () => { if (mpaMiss && !MPAS) loadMpa(true); });
+async function loadMpa(quiet) {   // quiet: a try nobody asked for, or whose own screen says what came of it
+  if (MPAS) { drawMpa(); return; }
+  let said = false, d = null; const miss = () => { if (MPAS || said) return; said = true; if (!quiet || !mpaMiss) mpaMiss++; legend(); mpaSay(); }, late = setTimeout(miss, 12000);
+  try { d = await fetch('data/mpa.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); if (!d || !Array.isArray(d.areas)) d = null; } catch (e) { d = null; }
+  clearTimeout(late); if (MPAS) return; if (!d) { miss(); return; } MPAS = d;
   for (const a of MPAS.areas) a.bb = L.latLngBounds(a.rings.flat()); drawMpa(); legend(); pinsForFish();
   if (lastPlan?.noMpa) planRun(); }   // a plan made before the reserves could be checked is made again
 function drawPipes(z, b, view) {   // v0.25.0
