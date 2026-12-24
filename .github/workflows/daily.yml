@@ -171,9 +171,9 @@ jobs:
         env:
           SFC_BLEND_FALLBACK: ${{ vars.SFC_BLEND_FALLBACK || '0' }}
           SFC_N21_AWS: ${{ vars.SFC_N21_AWS || '1' }}   # NOAA-21's water color from NOAA's archive on Amazon (pipeline/n21_aws.py). "0": the old copy again, and no NOAA-21-alone map
-          SFC_L3S_NASA: ${{ vars.SFC_L3S_NASA || '0' }}   # "1": NASA's copy of the sharp map when NOAA's server fails (pipeline/l3s_nasa.py). The login is handed over only then, and only to fetch.py
+          SFC_L3S_NASA: ${{ vars.SFC_L3S_NASA || '0' }}   # "1": NASA's copy of the sharp map, asked first (SFC_NASA_FIRST below) (pipeline/l3s_nasa.py). The login is handed over only then, and only to fetch.py
           SFC_NDBC_ONLY: ${{ vars.SFC_NDBC_ONLY || '1' }}   # currents and buoys from NOAA's buoy center only (pipeline/polite.py). "0": its West Coast servers first again
-          SFC_MUR_NASA: ${{ vars.SFC_MUR_NASA || '0' }}   # "1": NASA's own copy of the gap-free blend when NOAA's servers fail (pipeline/mur_nasa.py), with the same login
+          SFC_MUR_NASA: ${{ vars.SFC_MUR_NASA || '0' }}   # "1": NASA's own copy of the gap-free blend, asked first (SFC_NASA_FIRST below) (pipeline/mur_nasa.py), with the same login
           SFC_NASA_FIRST: ${{ vars.SFC_NASA_FIRST || '1' }}   # each of those two maps, with its switch on, is asked at NASA first and at NOAA only when NASA fails or is late. "0": NOAA first again
           EARTHDATA_USERNAME: ${{ (vars.SFC_L3S_NASA == '1' || vars.SFC_MUR_NASA == '1') && secrets.EARTHDATA_USERNAME || '' }}
           EARTHDATA_PASSWORD: ${{ (vars.SFC_L3S_NASA == '1' || vars.SFC_MUR_NASA == '1') && secrets.EARTHDATA_PASSWORD || '' }}

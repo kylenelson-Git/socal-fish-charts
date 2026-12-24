@@ -313,7 +313,8 @@ def nasa_copy_old(name, st, info):
     """NASA's copy in hand whose newest day is past that map's MAX_DAY_H (84 hours; the blend 132): asking the catalog renews `good`, so the 72 hours alone wouldn't end it."""
     if not nasa_in_hand(st): return False
     import importlib, l3s_nasa
-    return l3s_nasa.too_old(info["last"], NOW, importlib.import_module(NASA_COPY[name]).MAX_DAY_H)
+    old = importlib.import_module(NASA_COPY[name]).MAX_DAY_H
+    return l3s_nasa.too_old(info["last"], NOW, max(old, NASA_KEPT_H) if nasa_is_first(name) else old)
 
 def from_nasa(name, status, report, env):
     """After NOAA's sharp map (l3s_nasa.py) or the gap-free blend (mur_nasa.py): when it failed, NASA's copy of the same map if it is newer than ours or ours is too old to use. When NOAA
@@ -356,31 +357,42 @@ def nasa_is_first(name):
     import importlib
     return os.environ.get("SFC_NASA_FIRST", "0").strip() not in ("", "0") and name in NASA_COPY and os.environ.get(importlib.import_module(NASA_COPY[name]).SWITCH, "0") == "1"
 
+NASA_KEPT_H = 132    # asked first, NASA's copy is the usual one and lasts as NOAA's did: 72 hours kept, its newest day up to 60 hours old when downloaded
+NASA_SHARE_S = 120   # both maps together: a NASA that hangs costs the build no more than this
+BUOYS_S = 300        # the buoys' own limit when they come before the water color
+SHORT_N = 5          # of 6 days: with fewer NOAA is asked too
+nasa_spent = [0.0]
+
 def nasa_first(name, urls, status, report, env):
     """The sharp map or the blend from NASA; NOAA is asked only when that fails or NASA's newest day is late (LATE_H), and the newer of the
-    two is used, NASA's on the same day. Never a step back from a copy in hand that is still good."""
+    two is used, on the same day the fuller one, NASA's when they are alike. Never a step back from a copy in hand that is still good."""
     import importlib, l3s_nasa
     src = importlib.import_module(NASA_COPY[name]); st, last, part, wrong = status.setdefault(name, {}), f"in/{name}.last", f"in/.{name}.nasa.part", f"{NASA_COPY[name]}_error"
     age, hand, mine, why = hours_since(st.get("good")), None, None, None
     if os.path.exists(last) and st.get("box") == [LON0, LAT0, LON1, LAT1] and age is not None and age <= MAX_AGE_H.get(name, 72):
         ok, info = check(name, last); hand = info if ok and not nasa_copy_old(name, st, info) else None
+    t0 = time.monotonic()
     try:
         theirs = nasa_in_hand(st); ours = hand["last"] if hand else None
         if hand and not theirs: ours = iso(dt.datetime.fromisoformat(ours.replace("Z", "+00:00")) - dt.timedelta(days=1))[:10] + ours[10:]   # NOAA's copy gives way to NASA's of the same day
         try:
-            if l3s_nasa.stand_in(part, ours, bool(hand), st.setdefault("nasa_refused", {}), now=NOW, env=env, budget=nasa_budget(), src=src, ours_n=hand.get("times") if hand and theirs else None):
+            if l3s_nasa.stand_in(part, ours, bool(hand), st.setdefault("nasa_refused", {}), now=NOW, env=env, budget=min(nasa_budget(), NASA_SHARE_S - nasa_spent[0]), src=src, ours_n=hand.get("times") if hand and theirs else None):
                 ok, info = check(name, part)
                 if not ok: raise RuntimeError(f"check: {info}")
+                if hand and (info["last"][:10], info["times"] if not theirs else 9) < (hand["last"][:10], hand["times"] if not theirs else 0): raise RuntimeError(f"NASA's {info['times']} days to {info['last'][:10]} are less than the copy in hand")
                 mine = info
             elif theirs: shutil.copy(last, part); mine = hand
             else: why = "NASA's newest day is older than the copy in hand"
         except Exception as e:  # noqa: BLE001
             why = str(e)[-300:]; report[wrong] = why; print(f"FAIL {name} (NASA, asked first): {why}")
+        nasa_spent[0] += time.monotonic() - t0
         late = bool(mine) and l3s_nasa.too_old(mine["last"], NOW, src.LATE_H)
         if late: print(f"     {name}: NASA's newest day is {mine['last'][:10]}, later than usual; asking NOAA too")
-        if not mine or late: get(name, urls, report, known_gone=bool(st.get("unknownSince")))
+        short = bool(mine) and mine["times"] < SHORT_N
+        if short: print(f"     {name}: NASA gave only {mine['times']} days; asking NOAA too")
+        if not mine or late or short: get(name, urls, report, known_gone=bool(st.get("unknownSince")))
         r = report.get(name) or {}
-        if mine and not (r.get("ok") and r["last"][:10] > mine["last"][:10]):
+        if mine and not (r.get("ok") and ((r["last"][:10], r["times"]) > (mine["last"][:10], mine["times"]) or mine["times"] < src.ENOUGH <= r["times"])):
             os.replace(part, f"in/{name}.csv")
             report[name] = {"ok": True, "via": "NASA", "nasa_first": True, "url": f"NASA PO.DAAC {src.SHORT_NAME}", "unknown": False, "errors": [], **mine}; print(f"OK   {name} (NASA): {mine}")
         elif r.get("ok") and hand and hand["last"][:10] > r["last"][:10]:   # NASA failed and NOAA is behind the copy in hand
@@ -485,6 +497,19 @@ def ostia(report, name="m_mur"):
         report["ostia_error"] = str(e)[-500:]
         print(f"FAIL {name} (Copernicus OSTIA): {str(e)[-500:]}"); return False
 
+def buoys(report, limit=None):
+    """The m_buoy feed. As NDBC's own (SFC_NDBC_ONLY) it is read before the water color, whose many slow downloads the chart can do without."""
+    if polite.ndbc_only(): report["m_buoy"] = {"ok": False, "errors": [], "unknown": False}   # Dec 24, 2026: straight from NDBC, ERDDAP isn't asked
+    if polite.ndbc_only() or not get("m_buoy", buoy_urls(), report):
+        try:   # ERDDAP refused or not asked: read the same buoys straight from NDBC
+            import ndbc
+            open("in/.m_buoy.part", "w").write(ndbc.table(EXPECT["m_buoy"], LON0, LON1, LAT0, LAT1, 8, limit=min(ndbc_limit(), limit or LIMIT_S)))
+            ok, info = check("m_buoy", "in/.m_buoy.part")
+            if ok: os.replace("in/.m_buoy.part", "in/m_buoy.csv"); report["m_buoy"] = {"ok": True, "url": "NDBC direct", **info}; print(f"OK   m_buoy (NDBC direct): {info}")
+            else: report["m_buoy"]["errors"].append(f"NDBC direct: {info}"); print(f"FAIL m_buoy (NDBC direct): {info}")
+        except Exception as e:  # noqa: BLE001
+            report["m_buoy"]["errors"].append(f"NDBC direct: {str(e)[-200:]}"); print(f"FAIL m_buoy (NDBC direct): {e}")
+
 def main():
     os.makedirs("in", exist_ok=True)
     if sys.argv[1:2] == ["--ostia-only"]:   # a manual test of the Copernicus login
@@ -516,20 +541,12 @@ def main():
             if g is n21: continue                             # done above
             if report.get(g[0], {}).get("ok"): continue      # a backup entry only runs when the main one failed
             if force and g[0] != "m_l3s": continue            # test: no NOAA blend or chlorophyll, so OSTIA fills in
+            if g[0] not in NASA_COPY and polite.ndbc_only() and "m_buoy" not in report: buoys(report, BUOYS_S)   # the chart's third input, before the rest
             if not force and nasa_is_first(g[0]): nasa_first(g[0], grid_urls(*g[1:]), status, report, login); continue
             if news and hold(g[0], news, status, report): continue
             get(g[0], grid_urls(*g[1:]), report, known_gone=bool((status.get(g[0]) or {}).get("unknownSince")))
         if force: ostia(report)   # only the Copernicus test build: the daily chart never swaps one product for another
-        if polite.ndbc_only(): report["m_buoy"] = {"ok": False, "errors": [], "unknown": False}   # Dec 24, 2026: straight from NDBC, ERDDAP isn't asked
-        if polite.ndbc_only() or not get("m_buoy", buoy_urls(), report):
-            try:   # ERDDAP refused or not asked: read the same buoys straight from NDBC
-                import ndbc
-                open("in/.m_buoy.part", "w").write(ndbc.table(EXPECT["m_buoy"], LON0, LON1, LAT0, LAT1, 8, limit=ndbc_limit()))
-                ok, info = check("m_buoy", "in/.m_buoy.part")
-                if ok: os.replace("in/.m_buoy.part", "in/m_buoy.csv"); report["m_buoy"] = {"ok": True, "url": "NDBC direct", **info}; print(f"OK   m_buoy (NDBC direct): {info}")
-                else: report["m_buoy"]["errors"].append(f"NDBC direct: {info}"); print(f"FAIL m_buoy (NDBC direct): {info}")
-            except Exception as e:  # noqa: BLE001
-                report["m_buoy"]["errors"].append(f"NDBC direct: {str(e)[-200:]}"); print(f"FAIL m_buoy (NDBC direct): {e}")
+        if "m_buoy" not in report: buoys(report)
         if os.environ.get("SFC_MUR_NASA", "0") == "1" and not force and not nasa_is_first("m_mur"): from_nasa("m_mur", status, report, login)   # first: no chart without the blend
         if os.environ.get("SFC_L3S_NASA", "0") == "1" and not force and not nasa_is_first("m_l3s"): from_nasa("m_l3s", status, report, login)
         for name in EXPECT: settle(name, report, status)   # failed downloads fall back to their own last good copy

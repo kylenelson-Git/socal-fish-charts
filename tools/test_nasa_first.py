@@ -30,7 +30,7 @@ def run(nasa, blend=None, sharp=None, copy=None, scopy=None, age_h=5, via=None, 
         asked.append(name); k = {"m_mur": blend, "m_l3s": sharp}.get(name, 0)
         if k is None: report[name] = {"ok": False, "errors": [{"url": "u", "curl": "curl: (22) error: 403", "unknown": False}], "unknown": False}; return False
         shutil.copy({"m_mur": f"src/noaa{k}.csv", "m_l3s": f"{sharp_src}/noaa{k}.csv"}.get(name, f"src/{name}.csv"), f"in/{name}.csv"); ok, info = fetch.check(name, f"in/{name}.csv"); report[name] = {"ok": ok, "url": "NOAA", **info}; return ok
-    fetch.get = get; pace.default_http = lambda: nasa; open(polite.LOG, "w").close(); fetch.T_START = time.monotonic()
+    fetch.get = get; fetch.nasa_spent[0] = 0; pace.default_http = lambda: nasa; open(polite.LOG, "w").close(); fetch.T_START = time.monotonic()
     os.environ.update(SFC_NASA_FIRST=first, SFC_MUR_NASA=mur, SFC_L3S_NASA=l3, EARTHDATA_USERNAME=B["USER"], EARTHDATA_PASSWORD=B["PW"])
     if not login: [os.environ.pop(k) for k in ("EARTHDATA_USERNAME", "EARTHDATA_PASSWORD")]
     sys.argv = ["fetch.py"]; out = io.StringIO(); code = 0
@@ -45,7 +45,7 @@ n = Both(); r = run(n); check("1a both maps from NASA, and NOAA isn't asked for 
 check("1b the blend's file is what NOAA would have given", B["same"]("in/m_mur.csv", "src/noaa1.csv"))
 check("1c nothing failed: no count, no error, no heads-up line", all(r.st[k]["fails"] == 0 and "error" not in r.st[k] and r.st[k]["via"] == "NASA" for k in ("m_mur", "m_l3s")) and r.head == [], (r.st, r.head))
 n = Both(); r = run(n, keep=True); check("1d the next build: two catalog requests, no login, no NOAA, still current", n.n("cmr.") == 2 == len(n.log) and r.asked == [] and not r.b.get("stale") and not r.s.get("stale") and r.st["m_mur"]["good"] == fetch.iso() and r.head == [], (n.log, r.asked))
-n = Both(blend=range(2, 9), sharp=range(2, 9)); r = run(n, copy=2, scopy=2); check("2a NOAA's copy in hand, NASA has the same newest day: NASA's, quietly, NOAA not asked", r.b.get("via") == "NASA" and r.s.get("via") == "NASA" and (r.asked == [] or "later than usual" in r.out) and r.head == [], (r.b, r.asked, r.out[-300:]))
+n = Both(blend=range(2, 9), sharp=range(2, 9)); r = run(n, copy=2, scopy=2); check("2a NOAA's copy in hand, NASA has the same newest day: NASA's, quietly", r.b.get("via") == "NASA" and r.s.get("via") == "NASA" and len(r.asked) == r.out.count("later than usual") and r.head == [], (r.b, r.asked, r.out[-300:]))
 r = run(Both(blend=range(3, 10)), copy=1, blend=1); check("2b ... an older one: NOAA is asked, the chart doesn't step back", r.b["last"] == day(1) and r.asked == ["m_mur"] and "via" not in r.b and r.st["m_mur"]["fails"] == 0 and r.head == [], (r.b, r.asked))
 r = run(Both(blend=range(3, 10)), copy=1); check("2c ... and NOAA fails too: our newer copy stands", r.b["last"] == day(1) and r.b.get("stale") and r.st["m_mur"]["fails"] == 1, r.b)
 down = {"cmr.earthdata.nasa.gov": 503}
@@ -68,6 +68,37 @@ r = run(Both(), first="0", copy=3, scopy=3); check("6b ... and NASA's stands in 
 n = Both(); r = run(n, mur="0", blend=1); check("6c the blend's own switch off: that map is NOAA's alone", r.asked == ["m_mur"] and "via" not in r.b and r.s.get("via") == "NASA" and n.n("MUR") == 0, (r.asked, n.log[:3]))
 r = run(Both(), copy=3, scopy=3); r = run(Both(), first="0", keep=True, blend=1, sharp=1); check("6d switched back: NOAA's again", "via" not in r.b and "via" not in r.st["m_mur"] and r.head == [], (r.b, r.head))
 check("7 the login is in no output", all(x not in r.out + json.dumps(r.rep) for x in (B["PW"], "tok123")))
+# the first review's cases
+def aged(h, **kw):   # NASA's copies in hand, downloaded `h` hours ago, when their newest day was day 1
+
+    run(Both()); t = fetch.NOW; fetch.NOW = heads.NOW = t + dt.timedelta(hours=h)
+    try: return run(Both(bad=down), keep=True, **kw)
+    finally: fetch.NOW = heads.NOW = t
+r = aged(71); check("11a both down for 71 hours: the sharp map's copy from NASA lasts as long as NOAA's did", r.code == 0 and r.s.get("stale") and r.b.get("stale"), (r.code, r.s))
+r = aged(74); check("11b ... and past 72 not", r.code != 0 and not r.s["ok"], (r.code, r.s))
+short = lambda k: Both(blend=(k, k + 1, k + 2), sharp=(k, k + 1, k + 2))
+r = run(short(1), copy=1, scopy=1, blend=1, sharp=1); check("12a NASA has three days, we hold six to the same day: not swapped for less", r.b["times"] == r.s["times"] == 6 and "via" not in r.s, (r.b, r.s))
+r = run(short(1), blend=1, sharp=1); check("12b nothing in hand: NOAA's six to the same day beat NASA's three", r.b["times"] == r.s["times"] == 6, (r.b, r.s))
+r = run(short(1), blend=2); check("12c the blend: NOAA's six to a day earlier beat three", r.b["times"] == 6 and r.b["last"] == day(2), r.b)
+r = run(short(1)); check("12d NOAA down: three are better than none", r.b["times"] == r.s["times"] == 3 and r.code == 0, (r.b, r.s))
+r = run(Both(lost=(4, 5)), age_h=73); r = run(Both(lost=(1,)), keep=True, blend=None); check("12e a short copy in hand to day 1, and day 1 now damaged: no step back", r.b["last"] == day(1), r.b)
+import ndbc
+def clock(nasa_s, noaa_s, color_s):
+    """The build's time by the clock when NASA takes nasa_s a map (its budget at most), NOAA's maps noaa_s, a water color feed color_s. -> (what the buoys got, the end)"""
+    T = [0.0]; real = time.monotonic, l3s.stand_in, ndbc.table; got = []
+    def hang(*a, budget=0, **k): T[0] += min(nasa_s, max(budget, 0)); raise l3s.NasaError("timed out")
+    def table(cols, *a, limit=0, **k): got.append(limit); T[0] += 3; raise RuntimeError("x")
+    keep_get = fetch.get
+    try:
+        time.monotonic = lambda: T[0]; l3s.stand_in = hang; ndbc.table = table; fetch.T_START = 0.0; fetch.nasa_spent[0] = 0; os.environ.update(SFC_NDBC_ONLY="1", SFC_NASA_FIRST="1", SFC_MUR_NASA="1", SFC_L3S_NASA="1"); shutil.rmtree("in", ignore_errors=True); os.mkdir("in"); json.dump({}, open("in/status.json", "w"))
+        def get(name, urls, report, **kw): T[0] += noaa_s if name in ("m_l3s", "m_mur") else color_s; report[name] = {"ok": False, "errors": ["x"], "unknown": False}; return False
+        fetch.get = get; sys.argv = ["fetch.py"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            try: fetch.main()
+            except SystemExit: pass
+    finally: time.monotonic, l3s.stand_in, ndbc.table = real; fetch.get = keep_get; os.environ["SFC_NDBC_ONLY"] = "0"
+    return got[0], T[0]
+a, b, c = clock(999, 150, 0), clock(999, 25, 75), clock(999, 40, 60); check("13 NASA hangs, NOAA slow or failing, slow water color: the buoys have their 300 seconds, and the build ends inside 900", min(a[0], b[0], c[0]) == 300 and max(a[1], b[1], c[1]) < 890, (a, b, c))
 # the longest it can take with every server hanging: NASA's own limit twice, inside the same total as before (it only moved to the front)
 check("8 NASA's limit counts from the build's start and leaves the buoys their time", fetch.nasa_budget(elapsed=0) == l3s.BUDGET_S and fetch.nasa_budget(elapsed=875) < l3s.MIN_S)
 # 45 days of real posting times (NASA's catalog, read Dec 24, 2026): hours after a day began that the sharp map was there
