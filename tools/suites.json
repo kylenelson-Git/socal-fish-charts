@@ -1,5 +1,5 @@
 {
- "_about": "Every test file in tools/ is in exactly one list; tools/run_gate.py fails the run otherwise. gate: blocks a code deploy, run on the pinned data with the network blocked. server: blocks a server deploy (server.yml). audit: checks against the day's live data (daily, emails Kyle). known_bugs: fails on a real bug, named in bugs, until it is fixed. unsorted: never run before Dec 11, 2026; each is sorted into another list (or deleted with the covering test named) before step 0, part 1 is done.",
+ "_about": "Every test file in tools/ is in exactly one list; tools/run_gate.py fails the run otherwise. gate: blocks a code deploy, run on the pinned data with the network blocked. server: blocks a server deploy (server.yml). audit: checks against the day's live data (daily, emails Kyle). known_bugs: fails on a real bug, named in bugs, until it is fixed. unsorted: never run before Dec 11, 2026; each is sorted into another list (or deleted with the covering test named) before step 0, part 1 is done. jobs: how many of a list's files run at once (none: one at a time). first: the longest files, started first. alone: files that run after the rest with nothing beside them, because they time out or clash under load.",
  "fixture": "tools/fixtures/data-2026-12-11",
  "timeout_s": 300,
  "lists": {
@@ -53,6 +53,7 @@
     "test_bait_card.py",
     "test_pace.py",
     "test_pages.py",
+    "test_old_mark.py",
     "test_warning_list.py",
     "test_warning_order.py",
     "test_storm_banner.py",
@@ -97,6 +98,8 @@
     "test_v088.py",
     "test_short_panel.py",
     "test_layer_buttons.py",
+    "test_top_label.py",
+    "test_goto_hide.py",
     "test_spot_names.py"
   ],
   "server": [
@@ -177,5 +180,9 @@
   "test_accuracy_scoring.py": "none",
   "test_exports.py": "none"
  },
- "timeouts": {"test_blend_fallback.py": 600, "test_chl_fallback.py": 900, "test_past_days.py": 900}
+ "jobs": {"gate": 3},
+ "first": ["test_top_label.py", "test_styles.py", "test_layer_buttons.py", "test_goto_hide.py", "test_friends.py", "test_home.py", "test_past_days.py", "test_logbook2.py", "test_dates_warnings.py", "test_plan_followups.py", "test_plan_grounds.py", "test_plan_words.py", "test_printmaker.py", "test_pages.py", "test_icons.py", "test_trip_restrictions.py"],
+ "alone": [],
+ "timeouts": {"test_layer_buttons.py": 600, "test_blend_fallback.py": 600, "test_chl_fallback.py": 900, "test_top_label.py": 600, "test_goto_hide.py": 600, "test_styles.py": 600, "test_past_days.py": 900,
+  "test_friends.py": 600, "test_home.py": 600, "test_logbook2.py": 600, "test_dates_warnings.py": 600, "test_plan_followups.py": 600, "test_plan_grounds.py": 600, "test_plan_words.py": 600}
 }

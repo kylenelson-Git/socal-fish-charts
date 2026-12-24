@@ -68,7 +68,7 @@ async def main():
             await pg.wait_for_timeout(200); r = await pg.evaluate(HIT); check(f"{w}x{h}: and_follows_the_page_when_it_slides_up", r["top"] >= h * .45 and r["inside"], r)
             await pg.evaluate("delete window.visualViewport.height; delete window.visualViewport.offsetTop; document.querySelector('#fbClose').click()"); await pg.wait_for_timeout(500)
             await pg.evaluate("document.querySelector('#logForm').hidden = true; sfcT.home.go('map')"); await pg.wait_for_timeout(500); await pg.evaluate("t => sfcT.say(t, 0)", SHORT); await pg.wait_for_timeout(400)
-            r = await pg.evaluate(HIT); check(f"{w}x{h}_map: it_stays_at_the_top", r["top"] == 6 and r["inside"], r)
+            r = await pg.evaluate(HIT); lab = await pg.evaluate("Math.max(...['#stamp', '#views'].map(s => document.querySelector(s).getBoundingClientRect().bottom))"); check(f"{w}x{h}_map: it_is_under_the_label_and_the_views", lab < r["top"] <= lab + 12 and r["inside"], [r, lab])
             check(f"{w}x{h}: no_page_errors", not errs, errs); await ctx.close()
         await asyncio.gather(size(390, 844), size(320, 640)); await b.close()
     print(f"{passes} passed, {len(fails)} failed" + (": " + ", ".join(fails) if fails else "")); return 1 if fails else 0

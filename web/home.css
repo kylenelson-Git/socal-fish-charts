@@ -199,7 +199,7 @@ html[data-sd] #hlog .hlogtabs button.on { text-decoration: underline 3px; text-u
 
 /* ---------- the rest of the app with Home on (body.homeon) ---------- */
 /* the SD mark in the top bar is the Home button */
-button.pname { border: 0; padding: 0; margin: 0; background: none; color: inherit; font: inherit; min-height: 44px; }
+button.pname { margin: 0; color: inherit; font: inherit; }
 button.pname:disabled { cursor: default; opacity: 1; }
 body.homeon button.pname { cursor: pointer; }
 body.homeon button.pname:focus-visible { outline: 3px solid #FF6A1A; outline-offset: 2px; border-radius: 2px; }
@@ -321,21 +321,19 @@ html[data-sd="nv"] {
   font: 700 12px/20px 'Oswald', 'Arial Narrow', sans-serif; text-align: center; }
 .hbadge[hidden] { display: none; }
 /* any card or form opened over a page or Home sits above the bar (the bar steps aside while it's open) */
-body:has(> .card:not([hidden]):not(#newsCard):not(#tipsCard):not(#setCard)) #hbar, body:not(.hseton):has(> #setCard:not([hidden])) #hbar, body:has(> #logForm:not([hidden])) #hbar, body:has(> #fbForm:not([hidden])) #hbar, body:has(> #ports:not([hidden])) #hbar { display: none; }
-/* Dec 14 review, item 3: the first-visit map tips are about the map, so they show only there (they wait, unseen, on Home and the pages) */
-body[data-sec]:not([data-sec="map"]) > #tipsCard { display: none; }
+body:has(> .card:not([hidden]):not(#newsCard):not(#setCard)) #hbar, body:not(.hseton):has(> #setCard:not([hidden])) #hbar, body:has(> #logForm:not([hidden])) #hbar, body:has(> #fbForm:not([hidden])) #hbar, body:has(> #ports:not([hidden])) #hbar { display: none; }
 
 /* the map's top bar: a clear Home button where the SD mark was, and the chat bubble */
-body.pgframe button.pname .psd, body.pgframe button.pname .pfull { display: none; }
-body.pgframe button.pname .phome { display: flex; align-items: center; gap: 5px; height: 40px; padding: 0 9px 0 7px; border: 1.5px solid var(--pg-topbar-line); border-radius: 6px;
-  color: var(--pg-topbar-ink); font: 700 15px/1 'Oswald', 'Arial Narrow', sans-serif; letter-spacing: .06em; text-transform: uppercase; }
+body.pgframe button.pname :is(.pbar, .psd, .pfull) { display: none; }
+body.pgframe #top button.pname { padding: 0; border-color: var(--pg-topbar-line); }
+body.pgframe button.pname .phome { display: grid; place-items: center; width: 42px; height: 42px;
+  color: var(--pg-topbar-ink); }
 body.pgframe button.pname .phome svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .phome { display: none; }
 #hchat { position: relative; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 22px; background: none; color: var(--pg-topbar-ink); padding: 0; cursor: pointer; }
 #hchat[hidden] { display: none; }
 #hchat svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
 #hchat .hbadge { top: 2px; right: 0; }
-@media (max-width: 360px) { body.pgframe button.pname .phome b { font-size: 14px; } body.pgframe button.pname .phome { padding: 0 8px 0 7px; gap: 4px; } }
 
 /* the page: Home's look, the section's own title, its tabs, then its cards */
 #hpage { position: fixed; inset: 0; z-index: 1100; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; background: var(--pg-page); color: var(--pg-ink);
@@ -502,14 +500,14 @@ html[data-sd]:not([data-sd="nv"]) .setbtn[aria-expanded=true] { background: var(
 html[data-sd]:not([data-sd="nv"]) .stamp.adv { background: var(--sd-warn); border-color: var(--sd-warn); color: var(--sd-warn-ink); }
 html[data-sd]:not([data-sd="nv"]) .stamp.warn { background: var(--sd-danger); border-color: var(--sd-danger); color: var(--sd-danger-ink); }
 html[data-sd]:not([data-sd="nv"]) .beta, html[data-sd]:not([data-sd="nv"]) .tabdot { background: var(--sd-badge); color: var(--sd-badge-ink); }
-html[data-sd]:not([data-sd="nv"]) #modes { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); }
+html[data-sd]:not([data-sd="nv"]) #views { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); }
 html[data-sd]:not([data-sd="nv"]) #modes button { border-radius: 7px; }
 html[data-sd]:not([data-sd="nv"]) #tools button { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); }
 html[data-sd]:not([data-sd="nv"]) :is(#tools button.on, #tools button.spotbtn) { background: var(--sd-sel); color: var(--sd-sel-ink); }
 html[data-sd]:not([data-sd="nv"]) #tools button.catchbtn { background: var(--sd-accent); color: var(--sd-accent-ink); }
 html[data-sd]:not([data-sd="nv"]) #tools button.catchbtn svg { fill: var(--sd-accent-ink); }
 html[data-sd]:not([data-sd="nv"]) #tools button.buddies { color: var(--sd-good); }
-html[data-sd]:not([data-sd="nv"]) :is(#legend, #readout) { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); }
+html[data-sd]:not([data-sd="nv"]) #readout { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); }
 html[data-sd]:not([data-sd="nv"]) #readout .btn.go { background: var(--sd-accent); color: var(--sd-accent-ink); }
 html[data-sd]:not([data-sd="nv"]) :is(#optPanel, #credCard) { border-color: var(--sd-line); }
 html[data-sd]:not([data-sd="nv"]) #credits { border-top: var(--sd-edge) solid var(--sd-line); }
@@ -556,13 +554,15 @@ html[data-sd]:not([data-sd="nv"]) .nokeep.warn { background: var(--sd-danger); c
    so no blue or green light shows outside the map and its scale. The top bar and the strips are black. (With the styles off, no data-sd,
    app.css's red sheet is as before.) Every Night vision rule after this line belongs to this block. */
 html[data-sd="nv"].red body > #nightRed { display: none; }   /* (.red: outranks app.css's .night.red #nightRed) */
-html[data-sd="nv"] #top { background: var(--pg-page); }
-html[data-sd="nv"] :is(#top, #modes, #tools, #lowLeft, #low, #optPanel, #credCard, #sheet, #readout, #toast, #navbar, #anchorBar, #routebar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
+html[data-sd="nv"] :is(#top button, #top::before, #tipStrip) { background: var(--pg-page); }
+html[data-sd="nv"] :is(#top, #modes, #recPill, #tipStrip, #tools, #lowLeft, #low, #optPanel, #credCard, #sheet, #readout, #toast, #navbar, #navBack, #anchorBar, #routebar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
 /* the legend: its panel and words red by their own colors; its color scale, swatches and current words keep the map's real colors */
-html[data-sd="nv"] #legend { background: var(--sd-panel); color: var(--sd-ink); border: 1px solid var(--sd-line); box-shadow: none; }
+html[data-sd="nv"] #views { background: var(--sd-panel); border: 1px solid var(--sd-line); box-shadow: none; }
+html[data-sd="nv"] #legend { color: var(--sd-ink); }
+html[data-sd="nv"] #recPill { background: var(--pg-page); color: var(--pg-ink); border: 2px solid var(--pg-ink); } html[data-sd="nv"] #recPill b { background: var(--pg-ink); color: var(--pg-page); }
 html[data-sd="nv"] #legend :is(.lt, .ends, .ticks, .fine, .legtog, .lg) { color: var(--sd-ink2); }
 html[data-sd="nv"] #legend .lt b { color: var(--sd-ink); }
-html[data-sd="nv"] #legend.mini.hassc .lt::after { color: var(--sd-ink2); }   /* the folded legend's arrow (app.css gives it --sub, a blue gray) */
+html[data-sd="nv"] .keystrip u { color: var(--sd-ink2); }   /* the folded legend's arrow (app.css gives it --sub, a blue gray) */
 html[data-sd="nv"] #legend a { color: var(--sd-link); }
 /* the map's panels' own checkboxes and radios, drawn like the pages' (above): a dark box with a red edge, filled with a check when on
    (the phone's white box went bright red through the filter and looked on when it was off) */
@@ -746,7 +746,7 @@ html[data-sd="nv"] body:has(> #hgrp:not([hidden])) { will-change: transform; }
 .ic.icart { display: block; width: 96px; height: 96px; margin: 0 auto 8px; }
 #logForm .ic.lfart { float: right; width: 72px; height: 72px; margin: 0 0 4px 10px; }
 /* the map's view buttons and the Temps bar's two */
-#modes button { min-height: 44px; gap: 1px; }
+#modes button { gap: 1px; }
 #modes button .ic { width: 24px; height: 24px; }
 #ovPick button .ic { width: 20px; height: 20px; margin-right: 4px; vertical-align: -5px; }
 /* the round map buttons */

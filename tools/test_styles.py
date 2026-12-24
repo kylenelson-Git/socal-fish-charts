@@ -92,8 +92,8 @@ ZONES = """(() => { const vis = e => e && !e.closest('[hidden]') && getComputedS
   const box = e => { const r = e.getBoundingClientRect(), c = getComputedStyle(e), k = Math.max(parseFloat(c.borderTopLeftRadius) || 0, parseFloat(c.borderBottomRightRadius) || 0) * .3 + 2; return [r.left + k, r.top + k, r.right - k, r.bottom - k]; };
   const covered = [...document.querySelectorAll('#home, #hpage, #hlog, #ports')].some(vis); const m = document.querySelector('#map');
   const map = covered || !vis(m) ? null : (r => [r.left, r.top, r.right, r.bottom])(m.getBoundingClientRect());
-  const frames = [...document.querySelectorAll('#top, #modes, #tools button, .wb, #wbShelf, #difDays, #legend, #sheet, #readout, #optPanel, #low, #toast, #navbar, body > .card, #logForm, #fbForm, .leaflet-control-container .leaflet-control')].filter(vis).map(box);
-  const scale = [...document.querySelectorAll('#legend .bar, #legend .lg i, #legend .lg.cur b[class*=w]')].filter(vis).map(e => (r => [r.left - 1, r.top - 1, r.right + 1, r.bottom + 1])(e.getBoundingClientRect()));
+  const frames = [...document.querySelectorAll('#brandHome, #stamp, #recPill, #tipStrip, #views, #tools button, .wb, #wbShelf, #difDays, #sheet, #readout, #optPanel, #low, #toast, #navbar, body > .card, #logForm, #fbForm, .leaflet-control-container .leaflet-control')].filter(vis).map(box);
+  const scale = [...document.querySelectorAll('#legend .bar, #legend .keystrip i, #legend .keystrip .kc b, #legend .lg i, #legend .lg.cur b[class*=w]')].filter(vis).map(e => (r => [r.left - 1, r.top - 1, r.right + 1, r.bottom + 1])(e.getBoundingClientRect()));
   return { map, frames, scale, w: innerWidth }; })()"""
 NVPIXMAP = """(async ([b64, zs]) => { const Z = Array.isArray(zs) ? zs : [zs], z = Z[0]; const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
   const x = c.getContext('2d'); x.drawImage(img, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data, k = img.width / z.w; let n = 0, worst = null, maxR = 0, skipped = 0, framed = 0;
@@ -298,7 +298,7 @@ async def main():
         check("tapping_the_button_again_closes_it_it_never_cycles_styles", await pg.evaluate(f"[document.querySelector('#styleMenu').hidden, {SD}]") == [True, "day"])
         # picking Night vision from Home: the one setting changes, so the map changes too, and it is remembered
         await tap(pg, '#mapTile', 600); await pg.screenshot(path=f"{OUT}/map-before-nv.png")
-        mapBefore = await pg.evaluate("[document.documentElement.className, getComputedStyle(document.querySelector('#top')).backgroundColor]")
+        mapBefore = await pg.evaluate("[document.documentElement.className, getComputedStyle(document.querySelector('#brandHome')).backgroundColor]")
         await tap(pg, '#brandHome', 500)
         await pick(pg, 'nv')
         r = await pg.evaluate(f"[{SD}, sfcT.S.screen, sfcT.S.nightRed, JSON.parse(localStorage.getItem('sfc.state')).screen, JSON.parse(localStorage.getItem('sfc.state')).nightRed, document.querySelector('#styleMenu').hidden, document.activeElement.id, document.querySelector('#styleBtn').getAttribute('aria-label')]")
@@ -373,7 +373,7 @@ async def main():
                 empty_ok = sum(mids[0]) < 120 if sd != "sun" else min(mids[0]) > 230
                 check(f"{sd}: on_screen_the_empty_box_is_empty_and_the_ticked_one_is_not", empty_ok and abs(sum(mids[0]) - sum(mids[1])) > 120, mids)
             await tap(pg, '#hbar [data-bar=map]', 700)
-            mp = await pg.evaluate("[getComputedStyle(document.documentElement).backgroundColor, document.querySelector('meta[name=theme-color]').content, getComputedStyle(document.querySelector('#top')).backgroundColor]")
+            mp = await pg.evaluate("[getComputedStyle(document.documentElement).backgroundColor, document.querySelector('meta[name=theme-color]').content, getComputedStyle(document.querySelector('#brandHome')).backgroundColor]")
             # the theme color (the status bar) is the map's top bar's: indigo ink in the printmaker looks, black in Night vision as before; the strip under the map is no
             # longer the top bar's navy (Kyle, Dec 13: a navy band under the map): it is the style's page color (section 12 has every place)
             check(f"{sd}: on_the_map_the_theme_color_is_the_maps_own_as_before_and_the_strip_under_it_the_styles_page_color", mp[0] == TOK[sd]["page"] and mp[1] == TOK[sd]["maptheme"] and mp[2] == TOK[sd]["top"], mp)
@@ -430,7 +430,7 @@ async def main():
         # v0.35.0 (Kyle, 5:38 PM Dec 13: "Go with B"): on the map no red sheet; the map dimmed exactly as in Night; the frame red by the filter;
         # the strips black; every pixel outside the map and its color scale red and amber only
         await pg.evaluate("sfcT.S.mode = 'temps'; sfcT.S.ov = 'temp'; sfcT.S.breaks = true; sfcT.S.cur = 'now'; sfcT.home.go('map')"); await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(1500)
-        mp = await pg.evaluate("""[getComputedStyle(document.querySelector('#nightRed')).display, +getComputedStyle(document.querySelector('#nightDim')).opacity, getComputedStyle(document.querySelector('#top')).backgroundColor,
+        mp = await pg.evaluate("""[getComputedStyle(document.querySelector('#nightRed')).display, +getComputedStyle(document.querySelector('#nightDim')).opacity, getComputedStyle(document.querySelector('#brandHome')).backgroundColor,
           getComputedStyle(document.documentElement).backgroundColor, ['#top', '#modes', '#tools', '#legend', '#sheet'].map(s => getComputedStyle(document.querySelector(s)).filter)]""")
         # (B, 5:38 PM Dec 13: the map's real colors with the dimming; Kyle's 10:04 PM "1. Yes" took the dimming from Night only, so Night vision keeps .45)
         check("nv: on_the_map_no_red_sheet_the_map_dimmed_the_top_bar_and_the_strip_black", mp[0] == "none" and abs(mp[1] - .45) < .01 and mp[2] == "rgb(0, 0, 0)" and mp[3] == "rgb(0, 0, 0)"
@@ -639,7 +639,7 @@ async def main():
         head = html[:html.index("</head>")]
         check("boot_js_is_the_first_script_and_comes_before_the_style_sheets", 'src="boot.js"' in head and head.index('src="boot.js"') < head.index('href="app.css"') and html.count("<script>") == 0)
         sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
-        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v173" in sw)
+        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v174" in sw)
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []

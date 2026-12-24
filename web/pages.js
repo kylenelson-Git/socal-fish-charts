@@ -64,7 +64,7 @@ window.sfcPagesStart = (A, H) => {
     });
     // the map's Home button: the SD mark becomes a house and the word Home (the name shows on Home itself)
     const brand = $('#brandHome'), lbl = brand.getAttribute('aria-label');
-    const hb = make('span', { className: 'phome' }, brand); hb.setAttribute('aria-hidden', 'true'); hb.innerHTML = `${svg(ICONS.home, 20)}<b>Home</b>`;
+    const hb = make('span', { className: 'phome' }, brand); hb.setAttribute('aria-hidden', 'true'); hb.innerHTML = `${svg(ICONS.home, 24)}`;
     brand.setAttribute('aria-label', 'Home'); undo.push(() => brand.setAttribute('aria-label', lbl || 'Saltwater Dashboard Home'));
     // the chat bubble: Groups, with the unread count Home's Groups tile shows; hidden with no groups
     chat = make('button', { id: 'hchat', type: 'button', className: 'hchat' });
@@ -98,7 +98,7 @@ window.sfcPagesStart = (A, H) => {
   const owns = s => (s === 'plan' && ON.plan && !!page) || (s === 'log' && !!LOG) || (s === 'settings' && !!SET) || (s === 'groups' && !!GRP);
   const covers = () => (!!page && !page.hidden) || !!(LOG && LOG.covers()) || !!(SET && SET.covers()) || !!(GRP && GRP.covers());
   const open = {};   // which cards are open, for this visit
-  const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'lowLeft', 'low', 'optPanel', 'credCard', 'routebar', 'navbar', 'anchorBar', 'cross'];   // the map, out of reach while a page covers it
+  const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'lowLeft', 'low', 'optPanel', 'credCard', 'routebar', 'navbar', 'navBack', 'anchorBar', 'cross'];   // the map, out of reach while a page covers it
   if (ON.plan) buildPlan();
   function buildPlan() {
     const pt = $('#p-today'); if (!pt) return;
@@ -507,7 +507,7 @@ window.sfcPagesStart = (A, H) => {
   function drawChart() {
     if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : BAD), ''); return; }
     const t = A.tempsLook();
-    setCard('chart', line('', t ? `Temps ${A.lab(t.day)}${A.tempsBlend() ? ' · blend' : ''}` : 'Temperatures') + `<span class="hcsub${t && t.old ? ' old' : ''}">${t ? A.daysOld(t.days).replace(/^t/, 'T') : 'Buoys and satellites'}</span>`, '');
+    setCard('chart', line('', t ? `Temps ${A.lab(t.day)}${A.tempsBlend() ? ' · blend' : ''}` : 'Temperatures') + `<span class="hcsub${t && t.stale ? ' old' : ''}">${t ? A.daysOld(t.days).replace(/^t/, 'T') : 'Buoys and satellites'}</span>`, '');
   }
   const PARTS = [['warn', drawWarn], ['now', drawNow], ['wind', drawWind], ['tides', drawTides], ['cur', drawCur], ['bait', drawBait], ['counts', drawCounts], ['offline', drawOffline], ['chart', drawChart]];
   function draw() {
