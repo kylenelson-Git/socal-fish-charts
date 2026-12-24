@@ -179,6 +179,7 @@ async def main():
             check("color_past_the_last_reading_at_most_a_mile", f and max(q[2] for q in f) <= 1.35 and all(q[3] for q in f), f[:3])
             if f:
                 await pg.evaluate("q => sfcT.short.tap(q[0], q[1])", f[0]); await pg.wait_for_timeout(300); T = "document.querySelector('#rdNums').textContent"; t = await pg.evaluate(T); check("a_tap_there_says_nearest_water", "Nearest water" in t and "°F" in t, t)
+                await pg.evaluate("sfcT.maps.redraw(); sfcT.short.fresh()"); t = await pg.evaluate(T); check("and_still_while_it_is_repainted", "Nearest water" in t and "°F" in t, t)
                 await at(pg, LOMA, 9); await pg.evaluate("sfcT.short.fresh()"); t = await pg.evaluate(T); check("and_not_once_the_strip_is_gone", not ("Nearest water" in t and "°F" in t), t)
             await at(pg, HOLE, 11); r = await pg.evaluate("({ holes: sfcT.maps.seaHoles(true), filled: sfcT.maps.filled() })"); check("a_hole_in_the_water_stays_empty", r["holes"] > 5 and all(q[3] and (abs(q[0] - HOLE[0]) > .08 or abs(q[1] - HOLE[1]) > .08) for q in r["filled"]), r); await close(ctx, pg, "gappy")
         async def hidden():   # where a map has no number it stays empty: a day's clouds are never filled
@@ -202,6 +203,7 @@ async def main():
             r = await pg.evaluate("({ ...sfcT.maps.colors(), kind: sfcT.maps.reliefKind() })"); check("a_new_bottom_style_relights", r["kind"] == "sharp" and r["n"] > 5000 and r["lit"] < .02 * r["n"] and r["dark"] > .3 * r["n"], r); await close(ctx, pg, "relief_again")
             ctx, pg = await page(pic=None)   # no pictures for a while: the background worker is still used once they're back
             for z in (9, 10, 11): await at(pg, OFFSHORE, z)
+            for z in (13, 14, 15): await at(pg, (32.82, -117.29), z); await pg.wait_for_timeout(700); r = await pg.evaluate("sfcT.maps.cover()"); check(f"no_signal_still_colors_{z}", r["n"] > 500 and r["wet"] < .02, r)   # (near shore the app draws the picture itself)
             check("missing_pictures_dont_stop_the_worker", await pg.evaluate("sfcT.maps.pics()")); await close(ctx, pg, "pictures_missing")
         async def nowork():   # no background worker: the page draws the breaks itself, the same ones
             got = []

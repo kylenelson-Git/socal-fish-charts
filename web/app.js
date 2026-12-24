@@ -403,7 +403,7 @@ const ReliefLayer = ExportLayer.extend({
       const ctx = t.getContext('2d'); ctx.drawImage(bm, 0, 0, t.width, t.height); if (bm.close) bm.close();
       if (g && D.isUsgs(c.z, c.x, c.y)) try { reliefDetail(ctx, t.width, g, c, style); } catch (e) { console.error(e); }
       done(null, t);
-    }).catch(e => done(e, t));
+    }).catch(e => { t._read = null; done(e, t); });   // (_read: nothing to read in it, so the water color isn't shaded or cut by it)
     return t;
   },
 });
@@ -609,7 +609,7 @@ function waterLook(t, c, shore) {   // what to paint in a tile: its numbers (wor
   const [lo, hi] = chl ? D.chl.range : range; return { v: t[k], lo, hi, lut: chl ? CHL : SST, band: S.tBand && S.ov === 'temp' ? [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] : null, dim: S.cvd ? 20 : 35 };   // dim: how dark a slope may get, less in the color-blind safe colors, which tell warm from cool by lightness; band: highlight a temperature range, dim the rest
 }
 function putWater(t, c, px, W, shore) {
-  t.width = t.height = W; const ctx = t.getContext('2d'); ctx.putImageData(new ImageData(px, W, W), 0, 0); if (shore) return;
+  t.shore = shore; t.width = t.height = W; const ctx = t.getContext('2d'); ctx.putImageData(new ImageData(px, W, W), 0, 0); if (shore) return;
   // cut the land out with the coastline (even-odd, so bays stay open)
   const ox = c.x * W, oy = c.y * W, by = W / 256, pt = q => map.project([q[1], q[0]], c.z).multiplyBy(by), [la, lo] = waterRowCol(c, 256);
   ctx.globalCompositeOperation = 'destination-out'; ctx.beginPath();
@@ -638,7 +638,7 @@ function waterFlat(t, c) {
 function waterLit(t, c, pic) {
   const gray = reliefSig === 'sharp', shore = shoreAt(c), W = 256 * DPR, run = t.run = (t.run || 0) + 1; let o = null;
   const mine = () => t.run === run && !!D && !!water._map && (water._tiles[water._tileCoordsToKey(c)] || {}).el === t, still = () => mine() && bottomPic(c) === pic;   // the tile, and the picture, are still the ones on the map
-  const done = (px, l) => { putWater(t, c, px, W, shore); t.lit = true; t.litBy = pic; t.light = l; t.look = o; t.shore = shore; };
+  const done = (px, l) => { putWater(t, c, px, W, shore); t.lit = true; t.litBy = pic; t.light = l; t.look = o; };
   const here = () => { if (!still()) return; const r = readHere(pic); if (!r) { waterFlat(t, c); return; } done(SFCWater.paint({ ...o, W, light: r.light, sea: shore ? r.sea : null, out: new Uint8ClampedArray(W * W * 4) }), r.half || (r.half = W > 256 ? SFCWater.halved(r, W) : r)); };
   litSoon(() => {
     o = waterLook(t, c, shore); if (!o) { waterFlat(t, c); return; } if (pic._read || !DW.pics() || typeof createImageBitmap !== 'function') { here(); return; }
@@ -2413,7 +2413,7 @@ const wxEnded = () => !!W && W.T[W.T.length - 1] < Date.now() - 3 * 36e5;   // t
 // and says it is the nearest water's (rdNear)
 function tempBy(ll) {
   const t = temp ? temp(ll.lat, ll.lng) : null; rdNear = false; if (t != null || !temp || S.ov !== 'temp' || !map.hasLayer(water)) return t;
-  const z = water._tileZoom, p = map.project(ll, z).divideBy(256).floor(), w = z >= SHORE_Z && (water._tiles || {})[`${p.x}:${p.y}:${z}`]; if (!w || !w.el.lit || !w.el.shore) return t;   // (only where that strip is on the screen)
+  const z = water._tileZoom, p = map.project(ll, z).divideBy(256).floor(), w = z >= SHORE_Z && (water._tiles || {})[`${p.x}:${p.y}:${z}`]; const q = map.project(ll, z).subtract(p.multiplyBy(256)).floor(), l = w && w.el.shore && w.el.light; if (!l || !l.sea || !l.sea[q.y * 256 + q.x]) return t;   // (only where the picture shows water)
   const v = paintOf(temp, [ll.lat], [ll.lng], 1)[0]; if (v !== v) return null; rdNear = true; return v;
 }
 function rdOldNote(ll, t) {   // old data says so without a tap, and under More too
@@ -11234,7 +11234,7 @@ if (window.sfcT) { const tiles = () => Object.values(water._tiles || {}).filter(
       off.sort((a, b) => a - b); return { n, lit, dark, mixed, p99: off[Math.floor(off.length * .99)] }; },
     halves: () => { let L0 = 0, R0 = 0, n = 0, k = 0; for (const t of tiles()) { const p = px(t), Y = [], X = []; for (let i = 8; i < W; i += 16) { Y.push(la(t.c, i)); X.push(lo(t.c, i)); } const v = paintOf(temp, Y, X); if (v.some(q => q !== q) || Y.some(a => X.some(o => onLand(a, o)))) continue; n++;
         for (let y = 8; y < W; y += 16) for (let x = 8; x < W; x += 16) { if (Math.abs(x - W / 2) < 12) continue; k++; const a = p[(y * W + x) * 4 + 3] > 200; if (x < W / 2) L0 += a; else R0 += a; } } return { tiles: n, left: L0 / (k / 2), right: R0 / (k / 2) }; },
-    cover: () => { let n = 0, cut = 0, none = 0; const onLand = (a, o) => [D.land, ...D.rings].filter(r => ringLL(r, a, o)).length % 2 === 1; for (const t of tiles()) { const p = px(t), Y = [], X = []; for (let i = 8; i < W; i += 16) { Y.push(la(t.c, i)); X.push(lo(t.c, i)); } const v = paintOf(temp, Y, X); Y.forEach((a, y) => X.forEach((o, x) => { const q = v[y * X.length + x]; if (q !== q) return; n++; const on = p[((8 + y * 16) * W + 8 + x * 16) * 4 + 3] > 0, dry = onLand(a, o); if (dry && !on) cut++; if (dry && on && [a - .0015, a + .0015].every(e => [o - .0015, o + .0015].every(i => onLand(e, i)))) none++; })); } return { n, cut: cut / n, none }; },
+    cover: () => { let n = 0, cut = 0, none = 0, wet = 0; const onLand = (a, o) => [D.land, ...D.rings].filter(r => ringLL(r, a, o)).length % 2 === 1; for (const t of tiles()) { const p = px(t), Y = [], X = []; for (let i = 8; i < W; i += 16) { Y.push(la(t.c, i)); X.push(lo(t.c, i)); } const v = paintOf(temp, Y, X); Y.forEach((a, y) => X.forEach((o, x) => { const q = v[y * X.length + x]; if (q !== q) return; n++; const on = p[((8 + y * 16) * W + 8 + x * 16) * 4 + 3] > 0, dry = onLand(a, o); if (dry && !on) cut++; if (!dry && !on) wet++; if (dry && on && [a - .0015, a + .0015].every(e => [o - .0015, o + .0015].every(i => onLand(e, i)))) none++; })); } return { n, cut: cut / n, wet: wet / n, none }; },
     filled: () => { const F = temp.chart || temp, out = []; for (const t of tiles()) { const Y = [], X = []; for (let i = 8; i < W; i += 16) { Y.push(la(t.c, i)); X.push(lo(t.c, i)); } const v = paintOf(temp, Y, X, 1); Y.forEach((a, y) => X.forEach((o, x) => { if (v[y * X.length + x] !== v[y * X.length + x] || temp(a, o) != null) return; let d = 9; for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) { const r = Math.round((a - G.lat0) / G.res) + i, q = Math.round((o - G.lon0) / G.res) + j; if (r < 0 || q < 0 || r >= G.ny || q >= G.nx || !(F.raw.v[r * G.nx + q] > -9000)) continue; d = Math.min(d, Math.hypot((G.lat0 + r * G.res - a) * 60, (G.lon0 + q * G.res - o) * 60 * .84)); } out.push([a, o, +d.toFixed(2), onLand(a, o) || [0, 1, 2, 3, 4, 5, 6, 7].some(i => onLand(a + Math.sin(i * Math.PI / 4) * .012, o + Math.cos(i * Math.PI / 4) * .014))]); })); } return out; },
     pics: () => DW.pics(), reliefAgain: () => { relief.redraw(); apply(); }, reliefKind: () => reliefSig,
     bare: () => { const f = temp.chart || temp, g = SFCWater.steepness({ v: evened(f.raw).raw, nx: G.nx, ny: G.ny, lat0: G.lat0, res: G.res, per: 100 }), P = brkAll.flatMap(l => l.p), k = .84, B = new Map(); for (const p of P) { const q = `${Math.floor(p[0] * 10)}|${Math.floor(p[1] * 10)}`; if (!B.has(q)) B.set(q, []); B.get(q).push(p); }
