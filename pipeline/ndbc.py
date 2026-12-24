@@ -22,6 +22,20 @@ def _get(url, timeout=90):
 
 
 RETRY_S, AGAIN_S = 3, 30   # the only source gets one more try after RETRY_S, of at most AGAIN_S; not for a file that isn't there
+def by(end, fn):
+    """fn(), or an error at `end` (monotonic). A socket's timeout is for each wait, so a server sending a byte at a time could hold a
+    download for minutes: the thread it runs in is left behind then, as in _within."""
+    out = []
+    def work():
+        try: out.append((fn(), None))
+        except Exception as e: out.append((None, e))  # noqa: BLE001
+    t = threading.Thread(target=work, daemon=True); t.start()
+    while t.is_alive() and time.monotonic() < end: time.sleep(0.02)
+    if not out: raise TimeoutError("out of time")
+    if out[0][1]: raise out[0][1]
+    return out[0][0]
+
+
 def _get_again(url, timeout, end=None):   # end: the time (monotonic) both tries must be done by
     try: return _get(url, timeout)
     except Exception as e:  # noqa: BLE001

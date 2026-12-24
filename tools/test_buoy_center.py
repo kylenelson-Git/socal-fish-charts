@@ -52,7 +52,7 @@ MET = functools.lru_cache(None)(lambda sid: met(sid, 45).splitlines()[2:])
 def hourly(hh, move=lambda sid, p: p):
     """hour_HH.txt: every station's rows of that hour, a day at most back (`move` changes a row, or drops it: None)."""
     L = ["#STN    YY   MM DD hh mm WDIR WSPD GST  WVHT   DPD   APD MWD   PRES  ATMP  WTMP  DEWP  VIS PTDY  TIDE", "#txt    yr   mo dy hr mn degT m/s  m/s     m   sec   sec deg    hPa  degC  degC  degC  nmi  hPa    ft"]
-    L.append(f"99999 2020 01 01 {hh:02d} 00 " + "MM " * 14)
+    L.append(f"99999 2020 01 01 {hh:02d} 00 " + "MM " * 14)   # (a station somewhere else)
     for sid in STN:
         for ln in MET(sid)[:23]:
             p = move(sid, ln.split())
@@ -174,7 +174,7 @@ aged(1500); n = Net(rows=new); script("now", n, store=True); check("6d a report 
 aged(1500); n = Net(lambda h, p: "slow" if "latest_obs" in p else None); script("now", n, store=True); check("6e that file down: the hours still serve, no station file", files(n) == 0 and len(data("now.json")["stations"]) == len(STN), files(n))
 aged(1500); n = Net(every=False); c, out, _ = script("now", n, store=True); check("6f the hour files down: the station files, as before", files(n) == len(STN) and strip(data("now.json")) == strip(by_file), (files(n), out))
 old3 = lambda sid, p: None if dt.datetime(*map(int, p[:5]), tzinfo=dt.timezone.utc) > NOW - dt.timedelta(hours=3) else p
-n = Net(move=old3, rows={k: MET(k)[4].split() for k in STN}); c, out, _ = script("now", n); check("6g files that answer but have stopped: the station files", files(n) == len(STN) and "nothing newer" in out, out)
+n = Net(move=old3, rows={k: MET(k)[4].split() for k in STN}); c, out, _ = script("now", n); check("6g files that answer but have stopped: the station files", files(n) == len(STN) and "have stopped" in out, out)
 (work / "buoys").mkdir(exist_ok=True); (work / "buoys/store.json.gz").write_bytes(b"junk"); n = Net(); script("now", n, store=True); check("6h a damaged store: read again", files(n) == 0 and strip(data("now.json")) == strip(d), files(n))
 c, *_ = chart(Net(every=False)); byfile = open("in/m_buoy.csv").read(); n = Net(); c, rep, st, out, asked = chart(n); check("6i the chart's eight days, no store: every station's own file once, the same table", open("in/m_buoy.csv").read() == byfile and files(n) == len(STN), (files(n), out[-300:]))
 aged(4000); n = Net(); c, rep, st, out, asked = chart(n, store=True); check("6j the next build: no station file, the same table", open("in/m_buoy.csv").read() == byfile and files(n) == 0 and www(n) <= 9, (files(n), www(n), out[-300:]))
@@ -187,9 +187,85 @@ top = int(NOW.timestamp() // 3600); check("6k late reports: an hour is read hour
 import gzip
 s = json.load(gzip.open(work / "buoys/store.json.gz", "rt")); s["hours"] = {h: t - 13 * 3600 for h, t in s["hours"].items()}; s["latest"] = 0; json.dump(s, gzip.open(work / "buoys/store.json.gz", "wt"))
 n = Net(move=edit); chart(n, store=True); T = open("in/m_buoy.csv").read(); g_ = "{}-{}-{}T{}:{}:00Z".format(*gone[:5]); check("6l what NDBC corrected or withdrew since is corrected or withdrawn here", not [x for x in T.splitlines() if x.startswith("46010") and g_ in x] and NA.load()["rows"]["46005"][int(dt.datetime(*map(int, late[:5]), tzinfo=dt.timezone.utc).timestamp()) // 60][:2] == ["123", "8.8"] and files(n) == 0, files(n))
-s = json.load(gzip.open(work / "buoys/store.json.gz", "rt")); s["hours"] = {str(int(h) - 30): t - 30 * 3600 for h, t in s["hours"].items()}; json.dump(s, gzip.open(work / "buoys/store.json.gz", "wt"))
+s = json.load(gzip.open(work / "buoys/store.json.gz", "rt")); s["hours"] = {str(int(h) - 30): t - 30 * 3600 for h, t in s["hours"].items()}; s["from"] -= 30; s["sure"] -= 30; json.dump(s, gzip.open(work / "buoys/store.json.gz", "wt"))
 n = Net(); chart(n, store=True); check("6m no run for over a day: the hours lost are read from the station files", files(n) == len(STN) and open("in/m_buoy.csv").read() == byfile, files(n))
 n = Net(part_down(len(STN) - 1), every=False); chart(n); k = files(n); check("6n an outage isn't asked about twice over", k <= 2 * len(STN), k)
+
+# a week of builds at odd times, against the truth: reports that come late, hour files that fail or stop, gaps of up to a day and a half
+import random, calendar
+import ndbc_all as NA, ndbc as ND   # (chart() imported them afresh)
+class Sim:
+    """NDBC and our builds on their own clock. truth: {station: {minute: (value, minute it arrived)}}; the files are redone at 8, 28 and 48 past."""
+    def __init__(s, seed, start=calendar.timegm((2026, 12, 29, 10, 9, 0)), late=True, days=12):
+        s.r = random.Random(seed); s.now = start; s.stop = []; s.bad = lambda p: None; s.log = []; s.one = set()
+        s.sta = [[f"46{k:03d}", "x", 32 + k * .1, -118.0] for k in range(1, 7)] + [["46086", "x", 32.5, -118.0]]
+        t0 = start // 60 - 47 * 1440; s.truth = {x[0]: {t: (f"{s.r.uniform(1, 9):.1f}", t + (s.r.choice([150, 100]) if late and s.r.random() < .03 else s.r.randint(5, 35))) for t in range(t0 + 7 * i, start // 60 + days * 1440, 60)} for i, x in enumerate(s.sta)}
+        shutil.rmtree(work / "buoys", ignore_errors=True)
+    def asof(s):   # when the hour files were last redone
+        m = s.now // 60; g = m - (m - 8) % 20
+        for a, b in s.stop:
+            if a <= g < b: g = a
+        return g
+    def row(s, t, v): return time.strftime("%Y %m %d %H %M", time.gmtime(t * 60)).split() + ["200", v, "9.9", "1.0", "12", "8.0", "270", "1015.0", "15.0", "16.0"] + ["MM"] * 4
+    def get(s, url, timeout, end=None):
+        p = url.split("/data/")[-1]; s.log.append(p); why = s.bad(p)
+        if why: raise RuntimeError(why)
+        if "hourly2" in p:
+            hh = int(p[-6:-4]); g = s.asof(); L = ["#STN    YY   MM DD hh mm WDIR WSPD GST  WVHT   DPD   APD MWD   PRES  ATMP  WTMP  DEWP  VIS PTDY  TIDE", "#"]
+            L += [" ".join(["99999"] + s.row(t, "1.0")) for t in range((g - 1435) // 5 * 5, g - 4, 5) if t // 60 % 24 == hh for _ in range(9)]   # the rest of the world
+            for sid, r in s.truth.items():
+                L += [" ".join([sid] + s.row(t, v)) for t, (v, a) in r.items() if g - 1440 < t <= g and a <= g and t // 60 % 24 == hh]
+            return "\n".join(L) + "\n"
+        if "latest_obs" in p:
+            L = ["#STN       LAT      LON  YYYY MM DD hh mm WDIR WSPD   GST WVHT  DPD APD MWD   PRES  PTDY  ATMP  WTMP  DEWP  VIS   TIDE", "#"]; g = s.now // 60
+            for sid, r in s.truth.items():
+                t = max(t for t, (v, a) in r.items() if a <= g); q = s.row(t, r[t][0]); L.append(" ".join([sid, "1", "2"] + q[:13] + ["MM"] + q[13:16] + ["MM", "MM"]))
+            return "\n".join(L) + "\n"
+        raise AssertionError(p)
+    def own(s, st, days, deadline):
+        s.log += ["own"] * len(st); g = s.now // 60 - (s.now // 60 - 8) % 20
+        return [ND.Gap("503") if x[0] in s.one else [(dt.datetime.fromtimestamp(t * 60, dt.timezone.utc), dict(zip(("WD", "WSPD", "GST", "WVHT", "DPD", "MWD", "ATMP", "WTMP"), ["200", v, "9.9", "1.0", "12", "270", "15.0", "16.0"]))) for t, (v, a) in s.truth[x[0]].items() if g - days * 1440 < t and a <= g] for x in st]
+    def build(s, days=8):
+        """-> (readings lost that a station file would have had, station files read, whole-coast files read, error)"""
+        s.log = []; ND._get_again, ND._within, ND.stations = s.get, s.own, lambda *a: [tuple(x) for x in s.sta]
+        NA.time = type("T", (), {"time": staticmethod(lambda: s.now), "monotonic": time.monotonic, "strftime": time.strftime, "gmtime": time.gmtime})
+        try:
+            with contextlib.redirect_stdout(io.StringIO()): st, S = NA.read(days, time.monotonic() + 60, s.now)
+        except Exception as e: return None, s.log.count("own"), len(s.log) - s.log.count("own"), str(e)  # noqa: BLE001
+        g = s.now // 60 - (s.now // 60 - 8) % 20; s.S = S
+        miss = [(k, t) for k, r in s.truth.items() for t, (v, a) in r.items() if t >= s.now // 60 - days * 1440 and a <= g and t not in S["rows"][k]]
+        return miss, s.log.count("own"), len(s.log) - s.log.count("own"), None
+os.environ["SFC_NDBC_ONLY"] = "1"; kept = ND._get_again, ND._within, ND.stations, NA.time
+lost, own_reads, builds = [], [], 0
+for seed in range(4):
+    S = Sim(seed); S.build(); was = []
+    while S.now < calendar.timegm((2027, 1, 7, 0, 0, 0)):
+        S.now += S.r.choice([1200] * 5 + [2400, 3600, 3600, 5400, 9000]) if S.r.random() < .985 else S.r.randint(12, 38) * 3600
+        x = S.r.random(); S.bad = (lambda p, h=S.r.randint(0, 23): "503" if f"hour_{h:02d}" in p else None) if x < .15 else lambda p: None
+        m, o, w_, e = S.build(8 if S.r.random() < .5 else .25); builds += 1; own_reads.append(o)
+        # an hour whose file fails on the first build after a gap is there on the next: a hole is what two builds in a row lack
+        m, was = [x for x in m or [] if x in was], m or []
+        if m: lost += [(seed, S.now // 60 - t) for k, t in m if S.now // 60 - t > 240]
+check(f"6o {builds} builds at odd times over New Year, hours failing, long gaps: no hole is left", not lost and 0 < sum(map(bool, own_reads)) < builds / 5, (lost[:8], sum(map(bool, own_reads))))
+S = Sim(1); S.build(); hole = []
+S.stop = [(S.now // 60 + 120, S.now // 60 + 420)]; back = S.now + 420 * 60; said = 0
+while S.now < back + 5 * 3600: S.now += 1200; m, o, w_, e = S.build(.25); said += bool(e); hole += [(S.now - back, len(m))] if m and S.now // 60 - min(t for _, t in m) > 180 else []
+check("6p the hour files stop for 5 hours while the newest-reading file goes on: noticed (the station files take over), and no hole afterwards", said >= 10 and not hole, (said, hole[:5]))
+S = Sim(2); S.build(); S.now += 1200; S.bad = lambda p: "503" if "hour_13" in p else None; o = []
+for k in range(90): S.now += 1200; m, a, b, e = S.build(8); o.append((a, len([1 for _, t in m or [] if S.now // 60 - t > 240])))
+check("6q one hour's file failing all day: when it can no longer be read, the station files fill the hole, once", sum(bool(a) for a, _ in o) == 1 and o[-1][1] == 0, (sum(bool(a) for a, _ in o), o[-1]))
+S = Sim(3); S.one = {"46003"}; S.build(); S.now += 1200; m, a, b, e = S.build(8); S.now += 1200; S.one = set(); m2, a2, *_ = S.build(8); S.now += 1200; m3, a3, *_ = S.build(8)
+check("6r one station's own file failing: only that one is asked again, until it comes", (a, a2, a3) == (1, 1, 0) and m and not m3, (a, a2, a3))
+S = Sim(4, late=False); S.build(); S.now += 4000; S.build(); k = max(t for t in S.S["rows"]["46002"] if t // 60 == S.now // 3600 - 1); S.truth["46002"].pop(k); S.now += 1300 + 3600; S.build(); check("6s a reading NDBC withdraws goes here too", k not in S.S["rows"]["46002"])
+S = Sim(5); S.build(); S.now += 1200; S.truth["46099"] = dict(S.truth["46001"]); S.sta.append(["46099", "x", 32, -118.0]); t_ = NA.load(); t_["list"]["at"] -= 90000; NA.save(t_, S.now); m, a, *_ = S.build(8); check("6t a new station comes with its eight days", not m and a == 8, a)
+check("6u wind from a store hours old isn't used", NA.wind_rows("46086") is not None and (setattr(S, "now", S.now + 4 * 3600), NA.wind_rows("46086"))[1] is None)
+ND._get_again, ND._within, ND.stations, NA.time = kept
+t = time.monotonic(); hang = False
+try: ND.by(t + .3, lambda: real_sleep(3))
+except TimeoutError: hang = time.monotonic() - t < 1
+check("6v a server that trickles can't hold a download past its deadline", hang)
+shutil.rmtree(work / "buoys", ignore_errors=True); (work / "buoys").mkdir(); json.dump({"v": 1, "box": list(NA.BOX), "rows": {}, "hours": {}}, gzip.open(work / "buoys/store.json.gz", "wt")); n = Net(); script("now", n, store=True); check("6w a store with parts missing is read as an empty one", len(data("now.json")["stations"]) == len(STN) and files(n) == 0)
+n = Net(part_down(0), move=old3, rows={k: MET(k)[4].split() for k in STN}); chart(n); check("6x no store and the hour files stopped: each station file once, not twice", files(n) == len(STN), files(n))
 
 # ---------- the currents now (currents.py) ----------
 n = Net(); c, out, _ = script("currents", n); d = data("currents.json")
