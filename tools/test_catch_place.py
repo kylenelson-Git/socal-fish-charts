@@ -227,6 +227,8 @@ async def main():
                 r = await pg.evaluate("(() => { const b = document.querySelector('#logForm .lf-body'), w = b.getBoundingClientRect(), over = [...b.querySelectorAll('*')].filter(e => e.offsetParent && e.getBoundingClientRect().right > w.right + .5).map(e => e.id || e.className), t = getComputedStyle(document.querySelector('#lfTime')); return [b.scrollWidth <= b.clientWidth, over.slice(0, 5), t.appearance || t.webkitAppearance, t.minWidth, t.boxSizing]; })()")
                 check(f"10_the_form_fits {vp[0]} {look}", r[0] and not r[1], r)
                 check(f"10_the_when_box_drops_the_phones_own_style {vp[0]} {look}", r[2] == 'none' and r[3] == '0px' and r[4] == 'border-box', r)
+                await pg.evaluate("document.querySelector('#lfPhoto').style.letterSpacing = '5px'"); w = await pg.evaluate("(() => { const b = document.querySelector('#logForm .lf-body'), p = document.querySelector('#lfPhoto').getBoundingClientRect(); return [b.scrollWidth, b.clientWidth, p.right, b.getBoundingClientRect().right, p.height]; })()")
+                check(f"10_the_photo_picker_fits_with_wide_letters {vp[0]} {look}", w[0] <= w[1] and w[2] <= w[3] and w[4] > 20, w)   # a phone's own letters can be much wider than ours
                 await pg.click('#lfWays [data-way=map]'); await pg.wait_for_timeout(300); c = await pg.evaluate("(() => { const r = document.querySelector('#placeCard').getBoundingClientRect(); return [r.left >= 0, r.right <= innerWidth, r.bottom <= innerHeight, [...document.querySelectorAll('#placeCard button')].every(b => b.getBoundingClientRect().height >= 44)]; })()")
                 check(f"7_the_pin_card_fits {vp[0]} {look}", all(c), c); await ctx.close()
 
