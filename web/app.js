@@ -7743,7 +7743,7 @@ const askOff = () => { if (form && form.ask) { form.ask = false; formUI(); } }; 
 // The question, its answers and the new form each put other buttons under the finger: the second half of a double tap does nothing
 // (counted from when the new buttons are on the screen, and by when the finger touched: on a phone that freezes for a moment, that tap waits its turn and is handled late)
 const hush = f => { const shown = () => { if (f.quiet === Infinity) f.quiet = performance.now() + 600; }; f.quiet = Infinity; requestAnimationFrame(() => setTimeout(shown, 0)); setTimeout(shown, 2000); };   // (2 seconds at most, should the screen never say it has drawn)
-let fingerDown = Infinity; document.addEventListener('pointerdown', e => { fingerDown = e.timeStamp; }, true);   // (an iPhone may stamp the click itself when the page gets to it)
+let fingerDown = Infinity, fingerAt = [-999, -999]; document.addEventListener('pointerdown', e => { fingerDown = e.timeStamp; fingerAt = [e.clientX, e.clientY]; }, true);   // (an iPhone may stamp the click itself when the page gets to it)
 const touchedAt = e => { const now = performance.now(), at = Math.min(e.timeStamp, e.detail ? fingerDown : now, now); return now - at < 5000 ? at : now; };   // (a time that makes no sense is not used: it would leave the form dead)
 $('#logForm').addEventListener('click', e => { if (form && touchedAt(e) < form.quiet) { e.stopPropagation(); e.preventDefault(); } }, true);
 $('#logForm .lf-body').addEventListener('click', e => { if (e.target.closest('button')) askOff(); }, true);
@@ -7846,7 +7846,7 @@ function logHere() {   // the form opens at once; GPS fills in the place when it
 // The catch is on the phone the moment the fish is tapped, with that time and cond.pend; its place and readings are added when they arrive, in one step that
 // changes nothing if it was edited or taken back meanwhile (saving an edit drops cond.pend). The card then offers One more, Details and Undo.
 const GPS_LATE = 60e3, SAVED_MS = 20e3;   // a position from more than a minute before or after the tap isn't where that fish was caught
-let saved = null, savedT = 0, cardQuiet = 0, cardFrom = null;   // the catch on the card: { e, kept, at, near, look: GPS's first try is on, miss: it gave up, done, n: how many so far }; cardFrom: what had the keyboard before
+let saved = null, savedT = 0, cardQuiet = null, cardFrom = null;   // the catch on the card: { e, kept, at, near, look: GPS's first try is on, miss: it gave up, done, n: how many so far }; cardFrom: what had the keyboard before
 const longAgo = f => f.src === 'gps' && !!f.ll && Math.abs(Date.now() - f.fixAt) > GPS_LATE;   // (a form open a while: the boat may have moved)
 function gpsNear(first, when) {   // a position measured within a minute of the tap. one: the first try; all: with a second one, when the first ran out of time instead of being refused
   const t0 = performance.now(), asked = first.asked ?? t0, ok = p => (fixLL(p) && Math.abs(fixTime(p) - when) <= GPS_LATE ? p : null), one = first.then(ok); one.asked = asked;   // (by when the phone measured it, not when it was handed over)
@@ -7919,9 +7919,9 @@ function savedShow() {
   $('#svT').focus({ preventScroll: true });
 }
 function savedOff(quiet = false) {   // quiet: what comes up from under it doesn't get the second half of a double tap
-  clearTimeout(savedT); const c = $('#savedCard'), had = c.contains(document.activeElement); saved = null; c.hidden = true; if (quiet) cardQuiet = performance.now() + 600;
+  clearTimeout(savedT); const c = $('#savedCard'), had = c.contains(document.activeElement); saved = null; c.hidden = true; if (quiet) cardQuiet = { t: performance.now() + 600, x: fingerAt[0], y: fingerAt[1] };
   if (had) { const b = [$('#btnCatch'), cardFrom].find(x => x && x.isConnected && x !== document.body && x.checkVisibility()); if (b) b.focus({ preventScroll: true }); } }   // (the keyboard isn't left on a card that's gone)
-document.addEventListener('click', e => { if (touchedAt(e) < (saved ? saved.quiet : cardQuiet)) { e.stopPropagation(); e.preventDefault(); } }, true);   // (anywhere: the form is gone at once, so the second half of a double tap on a fish would land on the map under it)
+document.addEventListener('click', e => { const q = cardQuiet; if (saved ? touchedAt(e) < saved.quiet : q && e.detail && touchedAt(e) < q.t && Math.hypot(e.clientX - q.x, e.clientY - q.y) < 48) { e.stopPropagation(); e.preventDefault(); } }, true);   // (anywhere: the form is gone at once, so the second half of a double tap on a fish would land on the map under it; once the card is gone, only a second tap in the same place)
 $('#svClose').onclick = () => savedOff(true);
 $('#svMore').onclick = async () => {   // another of the same fish: a catch of its own, where the boat is now (a place chosen by hand stays)
   const s = saved; if (!s || s.busy) return; s.busy = true; clearTimeout(savedT);

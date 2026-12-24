@@ -133,7 +133,7 @@ async def main():
 
         async def s_gps():   # no GPS, late GPS, an old position, rough GPS
             ctx, pg = await page(); await new(pg); await pg.evaluate("__geo.no()"); await pg.wait_for_timeout(200); check("6_no_gps_still_shows_the_fish", await see(pg, fish("Yellowtail")) and 'No position yet' in await T(pg, '#lfPos'), await T(pg, '#lfPos'))
-            await tapped(pg); await filled(pg); e = list((await logs(pg)).values()); t = await T(pg, '#savedCard')
+            await tapped(pg); await pg.evaluate("__geo.no()"); await filled(pg); e = list((await logs(pg)).values()); t = await T(pg, '#savedCard')
             check("6_no_gps_saves_without_a_place", len(e) == 1 and e[0]["lat"] is None and e[0]["src"] == 'none' and "sst" not in e[0]["cond"] and 'No position yet' in t and '°F' not in t, [e, t])
             await pg.wait_for_timeout(QUIET); await pg.tap('#svUndo'); await pg.wait_for_timeout(300)
             await new(pg); await tapped(pg); await pg.clock.set_system_time(FIX + datetime.timedelta(seconds=75)); await pg.evaluate("__geo.go(33.29, -118.27)"); await filled(pg); e = list((await logs(pg)).values())
