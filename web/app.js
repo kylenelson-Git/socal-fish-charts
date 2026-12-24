@@ -3063,7 +3063,7 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.66', ['Temperatures say Old only when they are from before yesterday, or when the app can’t tell if there is a newer map. Baja’s map says its real age.']],
+  const NEWS = [['0.36.66', ['Temperatures say Old only when they are from before yesterday, or when the app can’t tell if there is a newer map. Baja’s map says its real age.', 'If the phone freezes for a moment, a double tap on Log a new catch no longer saves an extra one.']],
     ['0.36.65', ['Hold the phone sideways under way: the big Go To panel now fits, with the steering at the left and all nine numbers beside it.']],
     ['0.36.64', ['Go To: tap Full map to hide the panel and use the whole map. Your course line stays, and one button shows the distance left and brings the panel back. It turns yellow if your position is old, rough or missing.', 'Go To’s labels are easy to read again in Bright sun.']],
     ['0.36.63', ['More map at the top: a Home button and one slim label for warnings, storms and how old the temperatures are. The four views share one small panel with their color key.']],
@@ -7316,8 +7316,10 @@ function askFirst(f) {
 }
 const askOff = () => { if (form && form.ask) { form.ask = false; formUI(); } };   // any other change in the form: the question is asked again at the next Save
 // The question, its answers and the new form each put other buttons under the finger: the second half of a double tap does nothing
-const hush = f => { f.quiet = performance.now() + 600; };
-$('#logForm').addEventListener('click', e => { if (form && performance.now() < form.quiet) { e.stopPropagation(); e.preventDefault(); } }, true);
+// (counted from when the new buttons are on the screen, and by when the finger touched: on a phone that freezes for a moment, that tap waits its turn and is handled late)
+const hush = f => { f.quiet = Infinity; requestAnimationFrame(() => setTimeout(() => { f.quiet = performance.now() + 600; }, 0)); };
+const touchedAt = e => { const now = performance.now(); return now - e.timeStamp < 5000 ? Math.min(e.timeStamp, now) : now; };   // (a time that makes no sense is not used: it would leave the form dead)
+$('#logForm').addEventListener('click', e => { if (form && touchedAt(e) < form.quiet) { e.stopPropagation(); e.preventDefault(); } }, true);
 $('#logForm .lf-body').addEventListener('click', e => { if (e.target.closest('button')) askOff(); }, true);
 for (const ev of ['input', 'change']) $('#logForm .lf-body').addEventListener(ev, askOff, true);
 const FORM_TEXT = ['#lfSize', '#lfBait', '#lfMethod', '#lfNotes', '#lfSeenF', '#lfTime', '#lfLL'];
