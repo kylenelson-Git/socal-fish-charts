@@ -6770,9 +6770,9 @@ function wxReadoutWire(r) {
   const sel = r.querySelector('#rdWx .fc.sel'), strip = r.querySelector('#rdWx .wxstrip');
   if (sel && strip) strip.scrollLeft = Math.max(0, sel.offsetLeft - strip.offsetLeft - 60);
 }
-function wxAsForecast(ll) {   // the plan's fallback when the phone has no saved NWS point forecast (out of signal), and Mexico's forecast strip
+function wxAsForecast(ll, from = -Infinity, to = Infinity) {   // the plan's fallback when the phone has no saved NWS point forecast (out of signal), Mexico's forecast strip, and Home's 20 nm out (from, to: only the hours it shows, so the rest needn't be unpacked)
   if (!W || !ll) return null; const wind = [], wave = [], gust = [], dir = [], per = [];   // in the NWS API's units: km/h, degrees from, m, s
-  for (let i = 0; i < W.t.length; i++) { const p = wxPoint(ll, i); if (!p) continue; const dur = (W.T[i + 1] || W.T[i] + 108e5) - W.T[i], at = W.T[i];
+  for (let i = 0; i < W.t.length; i++) { const dur = (W.T[i + 1] || W.T[i] + 108e5) - W.T[i], at = W.T[i]; if (at >= to || at + dur <= from) continue; const p = wxPoint(ll, i); if (!p) continue;
     wind.push([at, dur, p.kt * 1.852]); dir.push([at, dur, p.dir]); if (p.gust != null) gust.push([at, dur, p.gust * 1.852]);
     if (p.seas != null) wave.push([at, dur, p.seas / 3.28084]); if (p.per != null) per.push([at, dur, p.per]); }
   return wind.length ? { wind, wave, gust, dir, per } : null;

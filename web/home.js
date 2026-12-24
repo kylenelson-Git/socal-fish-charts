@@ -488,7 +488,7 @@ window.sfcHomeStart = A => {
     // each row's own time: when the Weather Service made its forecast (never when the phone fetched it), when the wind map was built (its wbuilt is only the waves' time)
     rows.push({ k: 'near', name: 'Near port', f: nf, made: nf ? (nf.src === 'grid' ? nf.made : A.issuedMs(nf.updated, nf.at)) : 0, tried: failed || !!nf || (mx ? A.windTried : !!key && A.fcTried === key) });
     const at = p ? OUT20[p.n] : null, W = A.W;
-    if (at || (!p && !mx)) { const f = at && W ? A.wxAsForecast({ lat: at[0], lng: at[1] }) : null; rows.push({ k: 'out', name: '20 nm out', f: f && { ...f, src: 'grid' }, made: W ? Date.parse(W.built) : 0, tried: failed || A.windTried }); }
+    if (at || (!p && !mx)) { const f = at && W ? A.wxAsForecast({ lat: at[0], lng: at[1] }, S3[0].a, S3[2].b) : null; rows.push({ k: 'out', name: '20 nm out', f: f && { ...f, src: 'grid' }, made: W ? Date.parse(W.built) : 0, tried: failed || A.windTried }); }
     let made = Infinity;
     const body = rows.map(r => {
       const has = r.f && Array.isArray(r.f.wind) && r.made > 0, h = (now - r.made) / 36e5, wide = t => `<td colspan="3" class="hdno">${t}</td>`;
