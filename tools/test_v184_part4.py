@@ -5,6 +5,7 @@
 4. a restore saves spots before catches, survives a catch photo that won't store, and says what failed
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v184_part4.py http://127.0.0.1:8796/"""
 import asyncio, json, sys, datetime
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 fails = []
@@ -14,6 +15,7 @@ UTC = datetime.timezone.utc; T0 = datetime.datetime(2026, 12, 12, 20, 0, tzinfo=
 CREW = [{"i": "A" * 22, "k": "B" * 43, "j": "C" * 43, "n": "Buddies", "at": 1765000000000, "own": False, "m": "D" * 43, "mid": "m1"}]
 MARKS = [{"name": "Kelp corner", "lat": 32.81234, "lon": -117.29876, "type": "pin"}, {"name": "Deep rock", "lat": 32.70111, "lon": -117.35222, "type": "pin"}, {"name": "Third", "lat": 32.6, "lon": -117.4, "type": "pin"}]
 ROUTES = [{"id": "r1", "name": "Run to the 9", "pts": [[32.71, -117.23], [32.65, -117.44]], "t": "2026-12-01"}]
+TRACKS = "new Promise(r => { const q = indexedDB.open('sfc-tracks'); q.onerror = () => r([]); q.onsuccess = () => { const g = q.result.transaction('tracks').objectStore('tracks').getAll(); g.onsuccess = () => { q.result.close(); r(g.result); }; }; })"   # tracks live in the larger database since Dec 23, 2026
 BACKUP = {"app": "socal-fish-charts", "v": 1, "marks": MARKS[:2], "routes": ROUTES, "tracks": [], "photos": {"p1": "data:image/jpeg;base64,@@not-a-photo@@"},
           "log": [{"id": "c1", "v": 1, "t": "2026-11-30T15:20:00Z", "lat": 32.8, "lon": -117.3, "species": "Calico bass", "count": 3, "kept": "released", "photo": "p1", "cond": {}},
                   {"id": "c2", "v": 1, "t": "2026-12-02T16:00:00Z", "lat": 32.7, "lon": -117.35, "species": "Yellowtail", "count": 1, "kept": "kept", "photo": None, "cond": {}}]}
@@ -90,14 +92,14 @@ async def main():
                 '<wpt lat="32.668800" lon="-117.262100"><name>PL wreck</name><sym>Wreck</sym></wpt><wpt lat="32.6001" lon="-117.3502"><name>9 mile high spot</name></wpt>'
                 '<rte><name>Run home</name><rtept lat="32.60" lon="-117.35"/><rtept lat="32.70" lon="-117.25"/></rte>'
                 '<trk><name>Drift 1</name><trkseg><trkpt lat="32.60" lon="-117.35"><time>2025-07-04T13:00:00Z</time></trkpt><trkpt lat="32.61" lon="-117.36"><time>2025-07-04T13:10:00Z</time></trkpt></trkseg></trk></gpx>')
-        r0, t0 = len(await pg.evaluate(saved('routes'))), len(await pg.evaluate(saved('tracks')))
+        r0, t0 = len(await pg.evaluate(saved('routes'))), len(await pg.evaluate(TRACKS))
         await pg.evaluate("t => sfcT.imp.gpx(t)", cmap); await pg.wait_for_timeout(700); mk = {m['name']: m for m in await pg.evaluate(saved('marks'))}
         a = mk.get('LJ kelp north') or {}; check('chart-app GPX: three waypoints with name, place, note, date and kind', all(n in mk for n in ('LJ kelp north', 'PL wreck', '9 mile high spot')) and abs(a.get('lat', 0) - 32.85123) < 1e-6
               and abs(a.get('lon', 0) + 117.29045) < 1e-6 and a.get('note') == 'bass on the edge' and a.get('type') == 'fish' and str(a.get('t', '')).startswith('2025-07-04') and mk['PL wreck'].get('type') == 'wreck', a)
-        check('chart-app GPX: its route and track come too', len(await pg.evaluate(saved('routes'))) == r0 + 1 and len(await pg.evaluate(saved('tracks'))) == t0 + 1, (len(await pg.evaluate(saved('routes'))), len(await pg.evaluate(saved('tracks')))))
+        check('chart-app GPX: its route and track come too', len(await pg.evaluate(saved('routes'))) == r0 + 1 and len(await pg.evaluate(TRACKS)) == t0 + 1, (len(await pg.evaluate(saved('routes'))), len(await pg.evaluate(TRACKS))))
         await pg.evaluate("t => sfcT.imp.gpx(t)", cmap); await pg.wait_for_timeout(500)
         check('chart-app GPX: importing the same file twice adds no second copy of a spot, route or track', len([m for m in await pg.evaluate(saved('marks')) if m['name'] == 'LJ kelp north']) == 1
-              and len(await pg.evaluate(saved('routes'))) == r0 + 1 and len(await pg.evaluate(saved('tracks'))) == t0 + 1, (len(await pg.evaluate(saved('routes'))), len(await pg.evaluate(saved('tracks')))))
+              and len(await pg.evaluate(saved('routes'))) == r0 + 1 and len(await pg.evaluate(TRACKS)) == t0 + 1, (len(await pg.evaluate(saved('routes'))), len(await pg.evaluate(TRACKS))))
 
         # 5. links to CDFW wherever the app says to check CDFW: a tap inside a reserve, a species button's tip, the Plan's rule line
         await pg.evaluate("sfcT.num.tap(34.00547, -119.39481)"); await pg.wait_for_timeout(500)   # inside Anacapa Island SMR
@@ -108,7 +110,7 @@ async def main():
             await pg.evaluate("document.querySelector(\"[data-preset='rockfish']\").click()"); await pg.wait_for_timeout(500)
             hrefs = await pg.evaluate("[...document.querySelectorAll('#tip a')].map(a => a.href)"); check('rockfish tip links to the groundfish page', hrefs == ['https://wildlife.ca.gov/Fishing/Ocean/Regulations/Groundfish-Summary'], hrefs)
         else: check('rockfish button found', False)
-        await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300); await pg.select_option("#planFish", "Sheephead"); await pg.select_option("#planRange", "15"); await pg.click("#planGo")
+        await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300); await plan_form(pg); await pg.select_option("#planFish", "Sheephead"); await pg.select_option("#planRange", "15"); await pg.click("#planGo")
         await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(500)
         hrefs = await pg.evaluate("[...document.querySelectorAll('#planOut a')].map(a => a.href).filter(h => h.includes('wildlife.ca.gov'))"); check('the Plan\'s rule line links to CDFW', hrefs == ['https://wildlife.ca.gov/Fishing/Ocean/Regulations/Fishing-Map/Southern'], hrefs)
 

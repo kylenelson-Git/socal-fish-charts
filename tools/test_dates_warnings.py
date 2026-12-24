@@ -247,7 +247,7 @@ async def main():
         ctx, pg, errs, _ = await page(chart("2026-12-10"), alerts=None); g = await pg.evaluate(BANNERS); check("a_first_check_that_fails_says_so", g and "Couldn’t check warnings" in g["all"], g); await ctx.close()
         # the map's header names the day too, when a warning starts on another day
         ctx, pg, errs, _ = await page(chart("2026-12-10"), alerts=[alert(GALE, pt(12, 0), pt(13, 2), OFF)])
-        s = await pg.evaluate("document.querySelector('#stamp').textContent"); check("the_maps_header_gives_the_day_with_the_start_time", "from Sat 12:00 AM" in s, s); await ctx.close()
+        s = await pg.evaluate("document.querySelector('#stamp').textContent"); check("the_maps_header_gives_the_day_with_the_start_time", "from Sat 12 AM" in s, s); await ctx.close()
         ctx, pg, errs, _ = await page(chart("2026-12-10"), alerts=[alert(GALE, pt(11, 9), pt(11, 22), OFF), alert(STORM, pt(11, 22), pt(12, 6), OFF)])
         s = await pg.evaluate("document.querySelector('#stamp').textContent"); check("the_maps_header_has_the_gale_in_effect_before_the_storm_to_come", "Gale warning offshore" in s and "from" not in s, s); await ctx.close()
 
@@ -275,7 +275,20 @@ async def main():
               return { shown: a.width > 0 && b.width > 0, over: a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom, pick: [a.left, a.top, a.right, a.bottom], hud: [b.left, b.top, b.right, b.bottom], stamp: t.textContent, cut: t.scrollHeight > t.clientHeight + 1 }; })()""")
             check(f"map_{vp[0]}x{vp[1]}: the_day_buttons_never_cover_the_crosshairs_numbers", o["shown"] and not o["over"], o)
             check(f"map_{vp[0]}x{vp[1]}: the_headers_words_arent_cut", not o["cut"], o)
+            await pg.add_style_tag(content="body, button { font-family: 'DejaVu Sans' !important }"); await pg.wait_for_timeout(300)   # (each machine has its own system font: this is a wide one)
+            o = await pg.evaluate("(() => { const t = document.querySelector('#stamp'); return { cut: t.scrollHeight > t.clientHeight + 1, sizes: [t.scrollHeight, t.clientHeight, t.clientWidth] }; })()")
+            check(f"map_{vp[0]}x{vp[1]}: nor_in_a_wide_system_font", not o["cut"], o)
             await pg.screenshot(path=f"{OUT}/map-{vp[0]}x{vp[1]}.png"); await ctx.close()
+
+        # a fresh look's words fit too, on one line: the buoys' time is there exactly when there's room for it (each buoy's own card has it, and the label says it aloud)
+        FITS = """(() => { const t = document.querySelector('#stamp'), l = t.querySelector('.sl small'), says = l.innerText.trim(), cut = t.scrollHeight > t.clientHeight + 1 || l.scrollWidth > l.clientWidth + 1 || l.classList.contains('wrap');
+          const buoys = (/Newest (buoys .*?)\\.(?: |$)/.exec(t.getAttribute('aria-label')) || [])[1], was = l.innerHTML; l.textContent = `${says.split(' · ')[0]} · ${buoys}`; const room = l.scrollWidth <= l.clientWidth + .5; l.innerHTML = was; return { says, cut, buoys, room }; })()"""
+        for vp, faces in (((320, 640), ("", "DejaVu Sans")), ((360, 740), ("DejaVu Sans",)), ((390, 844), ("",))):
+            for face in faces:
+                ctx, pg, errs, _ = await page(chart("2026-12-10"), vp=vp, path="index.html#map", state={"mode": "temps", "ov": "temp"})
+                if face: await pg.add_style_tag(content=f"body, button {{ font-family: '{face}' !important }}"); await pg.evaluate("sfcT.layers.apply(); window.dispatchEvent(new Event('resize'))"); await pg.wait_for_timeout(600)
+                o = await pg.evaluate(FITS)
+                check(f"map_{vp[0]}{'_wide_font' if face else ''}: a_fresh_looks_words_arent_cut", not o["cut"] and o["says"].startswith("Temps Dec 10") and bool(o["buoys"]) and ("buoys" in o["says"]) == o["room"] and not o["says"].endswith("·"), o); await ctx.close()
 
         # ---- Settings and the map key
         ctx, pg, errs, _ = await page(chart("2026-12-10"), path="index.html#map")

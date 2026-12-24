@@ -98,7 +98,7 @@ NVPIX = """(async b64 => { const img = new Image(); img.src = 'data:image/png;ba
 DIFF = """(async ([a, b]) => { const load = async s => { const i = new Image(); i.src = 'data:image/png;base64,' + s; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
   const A = await load(a), B = await load(b); let off = 0, maxd = 0; const cols = new Set(); for (let i = 0; i < A.length; i += 4) { const d = Math.max(Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2])); if (d > 2) off++; if (d > maxd) maxd = d; if (i % 64 === 0) cols.add((A[i] << 16) | (A[i + 1] << 8) | A[i + 2]); }
   return { off, n: A.length / 4, maxd, colors: cols.size }; })"""
-HIDE_UI = ("#top, #modes, #tools, #legend, #sheet, #readout, #lowLeft, #low, #optPanel, #toast, #hbar, #navbar, #home, #hpage, #hlog, #ports, .card, #logForm, #fbForm, "
+HIDE_UI = ("#top, #topLeft, #modes, #tools, #legend, #sheet, #readout, #lowLeft, #low, #optPanel, #toast, #hbar, #navbar, #home, #hpage, #hlog, #ports, .card, #logForm, #fbForm, "
            ".leaflet-control-container, .landicon .lml, .buoytag, .stk, .cwm span, .wxm, .leg, #hchat, .baiticon")   # (.baiticon: the bait barge marks take the look's colors by design, Kyle Dec 14; test_bait_card.py checks them)
 
 async def main():
@@ -172,7 +172,7 @@ async def main():
             if sd != "nv":
                 off = await pg.evaluate(BTN, ["#modes [data-mode=chart]", EMOJI])
                 check(f"{sd}: an_unselected_view_icon_is_the_looks_ink", off and off["icColor"] == INK[sd] and not off["on"], off)
-            left = await pg.evaluate(EMOJI_LEFT, ["#top, #modes, #tools, #lowLeft, #low, #legend", EMOJI, ALLOW])
+            left = await pg.evaluate(EMOJI_LEFT, ["#top, #topLeft, #tools, #lowLeft, #low, #legend", EMOJI, ALLOW])
             check(f"{sd}: no_emoji_left_in_the_maps_bar_buttons_and_temps_bar", not left, left[:12])
             shot = await pg.screenshot(path=f"{OUT}/map-temps-{sd}.png")
             if sd == "nv":   # the frame's icons: no blue, green at most 0.42 x red (the middle of each button, so no map shows round its corners)

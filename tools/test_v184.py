@@ -3,6 +3,7 @@ Dec 11, 2026 this was checked in December only, and at 20 nm too), and the Plan 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v184.py http://127.0.0.1:8796/"""
 import asyncio, sys, datetime
 fails = []
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 async def main():
     async with async_playwright() as p:
@@ -17,7 +18,7 @@ async def main():
             for r in ['15', '20']:
                 if port is not None: await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(200); await pg.select_option("#port2", port)
                 await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(200)   # (the planner is in Plan's Trip plan tab with Home on, v0.29.1; in Today without it)
-                await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", r)
+                await plan_form(pg); await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", r)
                 await pg.click("#planGo"); await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(300)
                 t = await pg.text_content(".plantitle"); a = await pg.evaluate("[...document.querySelectorAll('#planOut p.fine')].map(p=>p.textContent).find(s=>s.startsWith('Also worth'))||''")
                 pick = t.split(': ')[-1]; print(port, r, '|', pick, '|', a[:90])

@@ -6,6 +6,7 @@
 - after Dec 31 the Plan treats boat-based sheephead as closed, like its own rule text says
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v184_part2.py http://127.0.0.1:8796/"""
 import asyncio, json, sys, time, datetime
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 def iso(dt): return time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime(dt))
@@ -27,7 +28,7 @@ async def main():
             await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(800); return pg, errs
         async def plan(pg, fish):
             await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(300); await pg.select_option("#port2", label="Point Loma"); await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300)   # (the planner is in Plan's Trip plan tab with Home on, v0.29.1; in Today without it)
-            await pg.select_option("#planFish", fish); await pg.select_option("#planRange", "15")
+            await plan_form(pg); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", "15")
             await pg.click("#planGo"); await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(400)
             return await pg.text_content("#planOut")
         # 1. a warning shows in the Plan

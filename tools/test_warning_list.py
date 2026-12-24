@@ -1,0 +1,82 @@
+"""The Weather Service's list of active warnings: the whole list, a part of it, or an older copy (Dec 23, 2026, seen live: both active warnings
+were updates of earlier ones, and Home and Plan said "Couldn't check warnings"). A whole list counts as checked whatever its messages are; a part or an
+older copy never clears a warning. The rules one by one: tools/check_alert_updates.cjs (run by test_warning_timing.py).
+    python3 tools/run_gate.py --only test_warning_list.py"""
+import asyncio, datetime, json, re, sys
+from playwright.async_api import async_playwright
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Friday Dec 11, 12:15 PM in San Diego
+H = datetime.timedelta(hours=1); IN, OFF = "PZZ740", "PZZ745"; SENDER = "w-nws.webmaster@noaa.gov"
+GALE, SCA, STORM = "Gale Warning", "Small Craft Advisory", "Storm Warning"
+def ago(hours): return (FIX - hours * H).isoformat()
+def warning(id, event, zone, hours, kind="Alert", of=None):
+    """As the service sends it, `hours` ago. An update or a cancellation names the earlier message (`of`), or one this phone never saw."""
+    p = {"id": id, "event": event, "headline": "test", "description": "* WHAT...West winds 25 to 35 kt.", "geocode": {"UGC": [zone]}, "sender": SENDER, "sent": ago(hours), "messageType": kind,
+         "status": "Actual", "severity": "Moderate", "certainty": "Likely", "urgency": "Expected", "onset": ago(hours), "expires": ago(-6), "ends": ago(-30), "references": []}
+    if kind != "Alert":
+        o = of["properties"] if of else {"id": id + ":earlier", "sent": ago(hours + 8)}; p["references"] = [{"identifier": o["id"], "sender": SENDER, "sent": o["sent"]}]
+    return {"properties": p}
+def reply(*alerts, updated=0.02, **more): return {"type": "FeatureCollection", "title": "Current watches, warnings, and advisories", "updated": ago(updated), "features": list(alerts), **more}
+fails, passes = [], 0
+def check(name, ok, info=None):
+    global passes
+    if ok: passes += 1; print(f"PASS {name}", flush=True)
+    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900]}", flush=True)
+TOLD = """(() => { const a = JSON.parse(localStorage.getItem('sfc.alerts') || '{}'), b = document.querySelector('#alertBox'), c = document.querySelector('#warnChip');
+  return { at: a.at, home: c.hidden ? '' : c.innerText.replace(/\\s+/g, ' ').trim(), plan: b.hidden ? '' : b.textContent.replace(/\\s+/g, ' ').trim(), names: (a.list || []).map(x => x.event).sort() }; })()"""
+UNREAD = r"couldn’t|not checked|Incomplete|No answer|Last known"
+def full(g): return g["at"] and not re.search(UNREAD, g["home"] + g["plan"], re.I)
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        async def phone(first, init=""):
+            box = {"reply": first}
+            ctx = await b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
+            await ctx.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.state', '{\"port\":2}');" + init)
+            pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200])); await pg.clock.set_fixed_time(FIX)
+            await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps(box["reply"])))
+            await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(700)
+            async def again(new):   # the refresh button, once the answer is in
+                box["reply"] = new
+                async with pg.expect_response("https://api.weather.gov/alerts/active*", timeout=20000): await pg.evaluate("document.querySelector('[data-refresh]').click()")
+                await pg.wait_for_timeout(500); return await pg.evaluate(TOLD)
+            return ctx, errs, again, await pg.evaluate(TOLD)
+        near = warning("n", SCA, IN, 4, "Update"); far = [warning("f1", SCA, "PZZ655", 5, "Update"), warning("f2", SCA, "PZZ650", 5, "Update")]; gale = warning("g", GALE, OFF, 0.5)
+
+        # ---- the first check on a phone
+        for name, r, says in (("all_updates_in_other_waters", reply(*far), ""), ("all_updates_here_too", reply(near, *far), SCA), ("updates_and_a_new_warning", reply(near, gale), GALE), ("an_empty_list", reply(), "")):
+            ctx, errs, again, g = await phone(r)
+            check(f"{name}: a_whole_list_counts_as_checked", full(g) and (says in g["home"] if says else not g["home"]) and not errs, g); await ctx.close()
+        undated = reply(*far); del undated["updated"]
+        for name, r in (("another_page_follows", reply(*far, pagination={"next": "https://api.weather.gov/alerts/active?cursor=x"})), ("marked_partial_with_a_new_warning", reply(gale, partial=True)),
+                        ("marked_incomplete_and_empty", reply(complete=False)), ("updates_with_no_time_on_the_list", undated)):
+            ctx, errs, again, g = await phone(r)
+            check(f"{name}: a_part_of_the_list_says_not_checked", not g["at"] and "couldn’t" in g["home"].lower() and "couldn’t be checked" in g["plan"], g)
+            check(f"{name}: and_never_that_the_service_didnt_answer", "Incomplete" in g["plan"] and "No answer" not in g["plan"], g["plan"]); await ctx.close()
+
+        # ---- after a good check with a gale in it
+        for name, new, left, state in (
+                ("a_cancelled_warning_goes", reply(warning("c", GALE, OFF, 0.1, "Cancel", gale)), [], "checked"),
+                ("an_updated_warning_is_replaced", reply(warning("u", STORM, OFF, 0.1, "Update", gale)), [STORM], "checked"),
+                ("a_whole_list_of_updates_without_it_ends_it", reply(near), [SCA], "checked"),
+                ("a_part_of_the_list_leaves_it", reply(near, partial=True), [GALE, SCA], "last known"),
+                ("an_older_copy_changes_nothing", reply(near, updated=0.3), [GALE], "as it was"),
+                ("nor_does_an_empty_older_copy", reply(updated=0.3), [GALE], "as it was")):
+            ctx, errs, again, first = await phone(reply(gale, updated=0.05)); g = await again(new)
+            ok = full(first) and GALE in first["home"] and g["names"] == left and (GALE in g["home"]) == (GALE in left) and not errs
+            check(f"{name}: {state}", ok and (full(g) if state != "last known" else "Last known" in g["home"] and "not checked since" in g["plan"]), [first, g])
+            g = await again(new); check(f"{name}: and_the_next_answer_agrees", g["names"] == left and bool(full(g)) == (state != "last known"), g)
+            if state != "checked":
+                g = await again(reply(near, updated=0.01)); check(f"{name}: a_newer_whole_list_settles_it", full(g) and g["names"] == [SCA], g)
+            await ctx.close()
+
+        # ---- a phone with the last version's memory: called partial, with no note of how new its list was
+        old = {"schema": 2, "at": 0, "damaged": False, "partial": True, "history": [], "list": [{"id": "g", "event": GALE, "severity": "Moderate", "limitedArea": False, "zones": [OFF], "rank": 3, "certainty": "Likely", "what": "",
+               "sender": SENDER, **{k: round((FIX - h * H).timestamp() * 1000) for k, h in (("issued", 0.5), ("onset", 0.5), ("ends", -30), ("expires", -6))}}]}
+        ctx, errs, again, g = await phone(reply(near, updated=1), init=f"if (!localStorage.getItem('sfc.alerts')) localStorage.setItem('sfc.alerts', {json.dumps(json.dumps(old))});")
+        check("a_list_older_than_its_newest_warning_is_an_older_copy", GALE in g["names"] and GALE in g["home"] and not full(g), g)
+        g = await again(reply(near)); check("and_the_first_whole_list_clears_the_old_notice", full(g) and g["names"] == [SCA] and not errs, g); await ctx.close(); await b.close()
+    print(f"{passes} passed, {len(fails)} failed" + (f": {fails}" if fails else "")); sys.exit(1 if fails else 0)
+asyncio.run(main())

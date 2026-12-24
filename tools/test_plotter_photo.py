@@ -121,6 +121,7 @@ async def refusals(b):
     L4 = [[*A, 420, 330], [*B, 420, 400], ["N 32°51.900'", "W 117°16.250'", 420, 470], ["N 33°02.76'", "W 117°58.31'", 420, 540]]
     r = await read(pg, [await photo(pg, "four", {"boxes": L4, "view": "wide", "h": 36, "tilt": .5, "line": True, "border": False, "box": "#f2f4f6", "ink": "#111"})]); want = [pos(*q[:2]) for q in L4[:3]]
     check("a_photo_of_a_list_keeps_only_what_is_sure", len(r["spots"]) == 3 and all(any(near([s], w) for w in want) for s in r["spots"]) and r["doubt"] == 3 and "some were left out" in r["miss"], r)
+    check("each_of_them_shows_its_own_piece_of_the_photo", await pg.evaluate("(() => { const c = [...document.querySelectorAll('#asList li[data-i]')].map(li => li.querySelector('.asstrip canvas')); return c.length === 3 && c.every(Boolean) && new Set(c.map(x => x.toDataURL())).size === 3; })()"))
     f4 = await photo(pg, "four2", {"boxes": L4, "view": "wide", "h": 36, "tilt": .5, "line": True, "border": False, "box": "#f2f4f6", "ink": "#111"}); r = await read(pg, [f4, await photo(pg, "chart3", {"boxes": [["Bait", "Kelp", 420, 330]], "third": False})])
     check("a_list_and_a_failed_photo_say_both", len(r["spots"]) == 3 and "1 of 2" in r["miss"] and "some were left out" in r["miss"], r)
     # a very smooth photo saved as a PNG is still a photo

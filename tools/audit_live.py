@@ -151,5 +151,12 @@ print(f"   -> {agree} points agree, {edge} differ within 60 m of a boundary, {le
 for m_ in miss[:12]: print(f"      {m_[0]}, {m_[1]}: app {m_[2]} vs CDFW {m_[3]} ({m_[4]} m from the app's nearest boundary)")
 if miss: bad.append(f"reserves: {len(miss)} points disagree with CDFW away from a boundary")
 
+# ---------- 4. the past-day files (past.yml makes one a day; the radar's server drops a day after about 91): seen from outside, in case that job itself stops ----------
+try:
+    ix = json.loads(get(BASE + "data/past/index.json")); old = (NOW - dt.timedelta(days=9)).date().isoformat(); late = [f"{p} {d or 'none'}" for p, d in ix["last"].items() if (d or "") < old]
+    print("\n4. PAST DAYS  newest date of each kind:", ", ".join(f"{p} {d}" for p, d in ix["last"].items()))
+except Exception as e: late = [f"the list can't be read ({str(e)[:80]})"]  # noqa: BLE001
+if late: bad.append("past-day files: nothing new for over 9 days: " + ", ".join(late))
+
 print("\nRESULT:", "all parts within their limits" if not bad else "; ".join(bad))
 sys.exit(1 if bad else 0)

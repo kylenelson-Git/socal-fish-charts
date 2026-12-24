@@ -6,6 +6,7 @@ where it came from; links still land where they show. Each piece has its own swi
 The deploy runs this on the minified build (true is !0 there), so nothing here depends on app.js's exact text.
     python3 tools/run_gate.py --only test_pages.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_pages.py)"""
 import asyncio, base64, datetime, json, os, re, sys, time, urllib.request
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('PAGES_SHOTS', '/tmp/pages-shots'); os.makedirs(OUT, exist_ok=True)
@@ -64,7 +65,7 @@ CONTRAST = """(sel => { const lum = c => { const [r, g, b] = c.match(/[\\d.]+/g)
 TARGETS = """(sel => [...document.querySelectorAll(sel)].filter(e => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').filter(e => !e.disabled)
   .map(e => { const r = e.getBoundingClientRect(); return [e.id || e.dataset.bar || e.dataset.pt || e.className, Math.round(r.width), Math.round(r.height)]; }).filter(([, w, h]) => w > 0 && (w < 44 || h < 44)))"""
 MAPLOOK = """(() => { const r = s => { const e = document.querySelector(s); if (!e || e.offsetParent === null && getComputedStyle(e).position !== 'fixed') return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; };
-  const top = getComputedStyle(document.querySelector('#top'));
+  const top = getComputedStyle(document.querySelector('#stamp'));
   return { map: r('#map'), modes: r('#modes'), tools: r('#tools'), legend: r('#legend'), topH: Math.round(document.querySelector('#top').getBoundingClientRect().height), topBg: top.backgroundColor,
     stamp: [getComputedStyle(document.querySelector('#stamp')).backgroundColor, getComputedStyle(document.querySelector('#stamp')).color], set: r('#btnSet') && r('#btnSet').slice(1),
     mapBg: getComputedStyle(document.querySelector('#map')).backgroundColor, sheet: document.querySelector('#sheet').dataset.state,
@@ -178,7 +179,7 @@ async def main():
         mapb = await pg.evaluate("""(() => { const b = document.querySelector('#brandHome'), c = document.querySelector('#hchat'); return { label: b.getAttribute('aria-label'), text: b.innerText.trim(), w: Math.round(b.getBoundingClientRect().width),
           chat: !c.hidden && c.offsetParent !== null, badge: c.querySelector('.hbadge').hidden ? '' : c.querySelector('.hbadge').textContent, chatLabel: c.getAttribute('aria-label'), cw: Math.round(c.getBoundingClientRect().width) }; })()""")
         check("the_map_has_no_bottom_bar", s["sec"] == "map" and not s["bar"] and not s["page"], s)
-        check("on_the_map_the_sd_mark_is_a_clear_home_button", mapb["label"] == "Home" and mapb["text"].upper() == "HOME" and mapb["w"] >= 44, mapb)
+        check("on_the_map_the_sd_mark_is_a_clear_home_button", mapb["label"] == "Home" and mapb["text"].strip() == "" and mapb["w"] >= 44, mapb)
         check("the_map_has_a_chat_bubble_with_the_unread_badge", mapb["chat"] and mapb["badge"] == "2" and mapb["chatLabel"] == "Group chats, 2 new" and mapb["cw"] >= 44, mapb)
         check("the_map_top_bar_text_has_contrast", await pg.evaluate(CONTRAST + "('#brandHome b, #hchat .hbadge')") == [], await pg.evaluate(CONTRAST + "('#brandHome b, #hchat .hbadge')"))
         await pg.screenshot(path=f"{OUT}/map-home-chat.png")
@@ -216,28 +217,29 @@ async def main():
         check("no_page_errors_plan_page", not errs, errs)
         await ctx.close()
 
-        # ---- 2. Trip plan: the planner's own controls and result on the page; Your plan on top; flags, never verdicts
+        # ---- 2. Trip plan: the planner's own controls and result on the page; the form folds behind Change; flags, never verdicts
         ctx, pg, errs = await page(extra=ONE)
         await tap(pg, '#tiles [data-go=plan]', 700); await tap(pg, '#hpage [data-pt=trip]', 700)
         s = await st(pg)
         tp = await pg.evaluate("""(() => ({ box: document.querySelector('#planBox').parentElement.id, inPage: !!document.querySelector('#p-trip').closest('#hpage'), go: document.querySelector('#planGo').offsetParent !== null,
-          your: document.querySelector('#hpgYour').innerText.replace(/\\s+/g, ' ').trim(), days: document.querySelectorAll('#planDays button').length, fish: document.querySelector('#planFish').options.length }))()""")
+          cards: document.querySelectorAll('#p-trip .hcard').length, change: !!document.querySelector('#planChange'), days: document.querySelectorAll('#planDays button').length, fish: document.querySelector('#planFish').options.length }))()""")
         check("trip_plan_is_a_page_with_the_planners_own_controls", s["page"] and s["tabs"] == ["trip"] and s["panel"] == ["p-trip"] and tp["box"] == "p-trip" and tp["inPage"] and tp["go"] and tp["days"] >= 3 and tp["fish"] > 5, {"s": s, "tp": tp})
-        check("before_a_plan_your_plan_says_how_to_make_one", "No plan yet" in tp["your"] and "Make my plan" in tp["your"], tp["your"])
+        check("before_a_plan_the_form_is_open_with_no_empty_plan_card", tp["go"] and not tp["cards"] and not tp["change"], tp)
         await pg.screenshot(path=f"{OUT}/trip-before.png")
         key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
         async def make(kn, wave, small):
             now = await pg.evaluate("Date.now()")
             await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000, kn=kn, wave=wave))])
-            if await pg.evaluate("document.querySelector('#planSmall').checked") != small: await pg.click('#planSmall')
+            if await pg.evaluate("document.querySelector('#planSmall').checked") != small: await plan_form(pg); await pg.click('#planSmall')
             await pg.evaluate("o => sfcT.plan.fix(o)", {'t': 66, 'chl': 0.5, 'cur': {'u': 0.1, 'v': 0.1}, 'wx': {}})
-            n0 = await pg.evaluate("sfcT.plan.stamp()"); await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15"); await pg.click('#planGo')
+            n0 = await pg.evaluate("sfcT.plan.stamp()"); await plan_form(pg); await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15"); await pg.click('#planGo')
             await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000); await pg.wait_for_timeout(500)
-            return await pg.evaluate("""(() => { const y = document.querySelector('#hpgYour'); return { text: y.innerText.replace(/\\s+/g, ' ').trim(), made: y.classList.contains('made'), flag: !!y.querySelector('.flag'),
+            return await pg.evaluate("""(() => { const y = document.querySelector('#planOut'), text = y.innerText.replace(/\\s+/g, ' ').trim(), top = y.firstElementChild.getBoundingClientRect().top;   // as it shows without a tap
+              document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }); return { text, top, high: innerHeight, made: !document.querySelector('#planGo').checkVisibility() && document.querySelector('#planChange').checkVisibility(), flag: !!y.querySelector('.planverdict.rough'),
               out: document.querySelector('#planOut').innerText, verdict: (document.querySelector('#planOut .planverdict') || {}).textContent || '' }; })()""")
         y = await make(6, 0.6, False)
         await pg.evaluate("document.querySelector('#hpage').scrollTop = 0"); await pg.wait_for_timeout(200)
-        check("after_a_plan_your_plan_shows_the_day_the_pick_the_first_spot_and_the_conditions", y["made"] and "Calico bass".upper() in y["text"].upper() and "First spot" in y["text"] and "nm from Mission Bay" in y["text"]
+        check("after_a_plan_its_page_shows_the_day_the_pick_the_first_spot_and_the_conditions", y["made"] and "Calico bass".upper() in y["text"].upper() and "from Mission Bay" in y["text"] and re.search(r"Where.{0,60} [\d.]+ nm", y["text"], re.I)
               and y["verdict"].strip()[:40] in y["text"] and not y["flag"], y)
         check("the_calm_plan_has_no_banned_words", not banned(y["text"] + " " + y["out"]), banned(y["text"] + " " + y["out"]))
         await pg.screenshot(path=f"{OUT}/trip-calm.png")
@@ -245,8 +247,7 @@ async def main():
         await pg.evaluate("document.querySelector('#hpage').scrollTop = 0"); await pg.wait_for_timeout(200)
         check("a_flagged_day_states_the_flag_in_plain_words", y2["made"] and y2["flag"] and re.search(r"(?i)limit|kn", y2["text"]) and not banned(y2["text"] + " " + y2["out"]), y2)
         await pg.screenshot(path=f"{OUT}/trip-flagged.png")
-        await tap(pg, '#hpgYour .hcbtn', 700)
-        check("your_plan_jumps_to_the_full_plan", await pg.evaluate("(() => { const r = document.querySelector('#planOut').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; })()"))
+        check("make_my_plan_jumps_to_the_full_plan", all(0 <= q["top"] < q["high"] / 2 for q in (y, y2)), (y["top"], y2["top"]))
         await pg.go_back(); await pg.wait_for_timeout(500); s = await st(pg)
         check("back_from_trip_plan_goes_home", s["home"], s)
         await tap(pg, '#tiles [data-go=plan]', 700); s = await st(pg)
@@ -260,7 +261,7 @@ async def main():
         ctx, pg, errs = await page()
         await tap(pg, '#mapTile', 500)
         dp = next(x for x in bait["barges"] if x["port"] == "Dana Point Harbor")
-        await pg.evaluate(f"sfcT.map.setView([{dp['lat']}, {dp['lon']}], 11, {{ animate: false }}); 0"); await pg.wait_for_timeout(600)
+        await pg.evaluate(f"sfcT.map.setView([{dp['lat']}, {dp['lon']}], 14, {{ animate: false }}); 0"); await pg.wait_for_timeout(600)
         await pg.locator(f'.baiticon[title="{dp["name"]}"]').tap(); await pg.wait_for_timeout(500)
         await pg.click('#baitCard [data-ball]'); await pg.wait_for_timeout(1000)
         v = await pg.evaluate("""(() => { const x = document.querySelector('#baitBox'), r = x.getBoundingClientRect(); return { page: !document.querySelector('#hpage').hidden, open: document.querySelector('[data-card=bait]').classList.contains('open'),
@@ -467,8 +468,8 @@ async def main():
         # ---- Dec 14 review, item 3: on a first visit the map tips never cover Plan or its bar (they wait for the Map)
         ctx, pg, errs = await page(ver=None, extra="Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });" + seed(portSet=1), wait=2000)
         await tap(pg, '#tiles [data-go=plan]', 900); s = await st(pg)
-        t3 = await pg.evaluate("""(() => { const c = document.querySelector('#tipsCard'), b = document.querySelector('#hbar'), r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-          const cr = c.getBoundingClientRect(), h = !c.hidden && cr.width ? document.elementFromPoint(cr.left + cr.width / 2, cr.top + 20) : null; return { pending: !c.hidden, tipsSeen: !!h && !!h.closest('#tipsCard'), bar: !!e && !!e.closest('#hbar') }; })()""")
+        t3 = await pg.evaluate("""(() => { const c = document.querySelector('#tipStrip'), b = document.querySelector('#hbar'), r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          const cr = c.getBoundingClientRect(), h = !c.hidden && cr.width ? document.elementFromPoint(cr.left + cr.width / 2, cr.top + 20) : null; return { pending: !c.hidden, tipsSeen: !!h && !!h.closest('#tipStrip'), bar: !!e && !!e.closest('#hbar') }; })()""")
         check("dec14_3_first_visit_plan_shows_no_map_tips_and_its_bar_is_reachable", s["sec"] == "plan" and s["page"] and t3["pending"] and not t3["tipsSeen"] and t3["bar"], {"s": s, "t3": t3})
         await ctx.close()
         # ---- Dec 14 review, item 5: a screen reader can't reach the map's temperature tags, count marks or bait marks behind Home or a page

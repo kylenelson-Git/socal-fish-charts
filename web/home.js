@@ -24,7 +24,7 @@ window.sfcHomeStart = A => {
   'use strict';
   // what Home uses of app.js: its helpers and functions as they are, and its changing data through getters (A.S, A.SP, ...)
   const { $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, screenApply, crewApi, grpNew,
-    harborAlert, harborWindAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
+    harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, screenPick, screenChoice, screenTheme, sdPlan } = A;
   const convos = () => (A.talks ? A.talks() : A.crews);   // v0.30: the groups and accepted friends (a friend link still waiting isn't one; Friends off: groups only)
   const brand = $('#brandHome');
@@ -227,7 +227,7 @@ window.sfcHomeStart = A => {
   // the safety net (v0.29.1): if a card or the readout opens while Home is the screen by any way that didn't ask Home first, Home
   // steps aside to where it shows (Groups for a group's card, Settings for its card, else the map), so nothing is ever open
   // unseen behind Home. The first-visit tips wait on purpose: they're about the map, and show when it's first opened.
-  const NET = el => el.id !== 'tipsCard' && el.id !== 'newsCard' && el.matches('section.card, #readout, #navbar, #anAlarm, #logForm, #fbForm');
+  const NET = el => el.id !== 'newsCard' && el.matches('section.card, #readout, #navbar, #anAlarm, #logForm, #fbForm');
   const ONMAP = el => el.matches('#readout, #navbar, #anAlarm');   // what only shows on the map (cards show over a section's page)
   const net = new MutationObserver(guard(recs => {
     const page = !!(PG && PG.covers());
@@ -465,9 +465,8 @@ window.sfcHomeStart = A => {
   const ageWords = h => (h < 48 ? `${Math.round(h)} h old` : `${Math.round(h / 24)} days old`);
   const windWord = kn => (kn < 1 ? 'Calm' : kn < 10 ? 'Light' : kn < 15 ? 'Moderate' : kn < 20 ? 'Fresh' : 'Strong');
   const knots = n => `${n} knot${n === 1 ? '' : 's'}`;
-  // whether the temperatures are marked old: the app's own rule (app.js tempsLook, the same on every screen), or a temperature feed on its
-  // last good copy (Dec 12 bug: the map warns of it too)
-  const tempsOld = () => { const t = A.tempsLook(); return !!(t && t.old) || !!(A.tempsNote && A.tempsNote()); };
+  // whether the temperatures are marked old: by age only, the same on every screen (app.js tempsLook; Kyle, Dec 23)
+  const tempsOld = () => { const t = A.tempsLook(); return !!t && t.stale; };
   // the nearest buoy's reading within 25 nm, unless it's over 12 hours old (Plan's Today drops those too: then { stale })
   function young(key, tkey) {
     const o = nearestObs(harborPoint(), key, 25); if (!o) return null;
@@ -575,13 +574,19 @@ window.sfcHomeStart = A => {
   }
 
   // the warnings above the picture: one banner for the offshore waters and one for inshore (app.js areaBanners), the same look for one or
-  // several, with a storm near the harbor first when no warning outranks it. With none, a chip says when they weren't checked.
+  // several, with a tropical storm near the harbor after its red warnings, or first when there are none. With none, a chip says when they weren't checked.
   function drawAlert() {
     const chip = $('#warnChip'), t = chip.querySelector('.ht'), now = Date.now();
-    let hs = null, rows = [], failed = false;
-    try { const hw = harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null; rows = A.areaBanners(now); } catch (e) { failed = !rows.length; console.error('Home: the warnings couldn’t be read', e); }
-    if (hs) rows = [{ warn: true, title: stormTitle(hs), detail: 'Storm track. Open Plan for the advisory' }, ...rows];
+    let storms = [], rows = [], failed = false;
+    try { storms = stormHits().map(x => ({ warn: true, title: stormTitle(x), detail: 'Storm track. Open Plan for the advisory' })); } catch (e) { console.error('Home: the storms couldn’t be read', e); }
+    try { rows = A.areaBanners(now); } catch (e) { failed = !rows.length; console.error('Home: the warnings couldn’t be read', e); }
     const unchecked = failed || (!rows.length && A.alertsTried && (A.alertsFailed || A.alertsPartial || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
+    if (storms.length) {
+      const first = r => r.warn && r.soon;   // the harbor's red warnings in effect or due within 12 hours, then the storm, then the rest
+      const never = !rows.length && !A.alertsTried;
+      rows = [...rows.filter(first), ...storms, ...rows.filter(r => !first(r))];
+      if (never || (unchecked && (failed || !A.alertsPartial || now - A.alertsAt > 30 * 60e3))) rows.push({ warn: false, title: A.alertsAt && !failed ? `Warnings not checked since ${when(A.alertsAt)}` : never ? 'Checking marine warnings' : 'Couldn’t check warnings', detail: 'Open Plan and check NWS' });   // a storm doesn't stand in for them
+    }
     chip.hidden = !(rows.length || unchecked) || !portSet();
     if (chip.hidden) return;
     if (!rows.length) {
@@ -791,7 +796,7 @@ window.sfcHomeStart = A => {
   // the section pages (pages.js, v0.31.0): their own piece, with their own switches (CFG.pages). They draw a section that is a page and
   // the bottom bar; everything else stays Home's. A mistake in them takes them out (PG = null) and the section is shown the old way.
   if (typeof window.sfcPagesStart === 'function') try {
-    PG = window.sfcPagesStart(A, { go, back, step, quiet, toMap, tileOn, lineCells, nextTide, nextMorning, planMade, port, portSet, fcKey, ICON,
+    PG = window.sfcPagesStart(A, { go, back, step, quiet, toMap, tileOn, lineCells, nextTide, nextMorning, port, portSet, fcKey, ICON,
       get cur() { return cur; }, get depth() { return depth; }, get trail() { return trail; }, get dataReady() { return dataReady; }, get failed() { return failed; },
       onDead: () => { PG = null; if (dead) return; const s = cur; cur = null; show(s); },
       reshow: () => { if (dead) return; const s = cur; cur = null; show(s); } }) || null;   // review, Dec 14: one page taken out while it shows: its section again, the old way

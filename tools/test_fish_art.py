@@ -10,6 +10,7 @@
      Night vision keeps its red filter over them.
     python3 tools/run_gate.py --only test_fish_art.py"""
 import asyncio, datetime, json, os, re, struct, sys
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
@@ -148,8 +149,9 @@ async def main():
         check("log_a_catch_each_species_chip_shows_its_drawing_named_in_alt_inside_the_chip", chips and not badc, badc[:4])
         await pg.evaluate("document.querySelector('#logForm').hidden = true")
         await pg.evaluate("document.querySelector('#hbar [data-bar=map]').click()"); await pg.wait_for_timeout(900)
+        await pg.evaluate("sfcT.map.setView([33.0, -117.45], 10, { animate: false }); 0"); await pg.wait_for_timeout(600)   # the fish's name joins its count from zoom 10
         mk = await pg.evaluate("[...document.querySelectorAll('.landicon .lml')].map(l => ({ t: l.textContent.trim(), alt: (l.querySelector('img.fishart') || {}).alt || null }))")
-        badm = [m for m in mk if re.match(r'\d', m["t"]) and not m["alt"]]
+        badm = [m for m in mk if re.match(r'\d', m["t"]) and not m["alt"] and not re.fullmatch(r"\d landings", m["t"])]   # (several landings under one boat: their number, never a fish)
         check("map_count_labels_show_the_headline_fishs_drawing", mk and any(m["alt"] for m in mk) and not badm and all(not m["alt"] or m["alt"].lower() in m["t"] or m["alt"] == "Whitefish" for m in mk), mk[:6])
         await pg.evaluate("sfcT.landOpen('dp')"); await pg.wait_for_timeout(700); await settle(pg)
         card = await pg.evaluate("[...document.querySelectorAll('#landCard .cntfish')].map(s => ({ t: s.textContent.trim(), alt: (s.querySelector('img.fishart') || {}).alt || null }))")
@@ -162,12 +164,12 @@ async def main():
         hc = await pg.evaluate("(() => { const i = [...document.querySelectorAll('#hpage img.hcart')]; return i.map(x => ({ alt: x.alt, line: x.closest('.hcline') && x.closest('.hcline').textContent.trim() })); })()")
         check("plan_page_fish_counts_card_shows_the_top_fishs_drawing", len(hc) == 1 and hc[0]["alt"] and re.search(r"\d+ ", hc[0]["line"] or ''), hc)
         await pg.click('#hpage button:has-text("Trip plan")'); await pg.wait_for_timeout(1200)
-        await pg.select_option('#planFish', 'Halibut'); await pg.wait_for_timeout(300)
+        await plan_form(pg); await pg.select_option('#planFish', 'Halibut'); await pg.wait_for_timeout(300)
         pf = await pg.evaluate("(document.querySelector('#planFishArt img.fishart') || {}).alt || null")
-        await pg.select_option('#planFish', 'best'); await pg.wait_for_timeout(200)
+        await plan_form(pg); await pg.select_option('#planFish', 'best'); await pg.wait_for_timeout(200)
         pf0 = await pg.evaluate("document.querySelectorAll('#planFishArt img').length")
         check("trip_plan_picker_shows_the_chosen_fishs_drawing_and_none_for_best_bet", pf == "Halibut" and pf0 == 0, [pf, pf0])
-        await pg.select_option('#planFish', 'Calico bass'); await pg.click('#planGo'); await pg.wait_for_timeout(3500); await settle(pg)
+        await plan_form(pg); await pg.select_option('#planFish', 'Calico bass'); await pg.click('#planGo'); await pg.wait_for_timeout(3500); await settle(pg)
         tt = await pg.evaluate("(() => { const t = document.querySelector('#planOut .plantitle'); return t && { alt: [...t.querySelectorAll('img.fishart')].map(i => i.alt), txt: t.innerText }; })()")
         check("trip_plan_title_shows_the_fishs_drawing_by_its_name", tt and tt["alt"][:1] == ["Calico bass"] and 'Calico bass' in tt["txt"], tt)
         broken = await pg.evaluate(f"{loaded}('img.fishart')")
