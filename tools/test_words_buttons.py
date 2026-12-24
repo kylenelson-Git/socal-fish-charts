@@ -3,6 +3,7 @@ from the pictures, Dec 23, 2026, 7:00 PM).
     python3 tools/run_gate.py --only test_words_buttons.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_words_buttons.py)"""
 import asyncio, datetime, json, sys
 from playwright.async_api import async_playwright
+import test_plan_short as PS
 BASE = next((a for a in sys.argv[1:] if a.startswith("http")), "http://127.0.0.1:8796/")
 ONLY = [a for a in sys.argv[1:] if not a.startswith("http")]
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)
@@ -20,6 +21,14 @@ GHOSTS = """() => {
     const a = getComputedStyle(e), b = getComputedStyle(m), bg = solid(a.backgroundColor) ? a.backgroundColor : under(e);
     const sh = /inset/.test(a.boxShadow) ? (a.boxShadow.match(/rgba?\\([^)]*\\)/) || [''])[0] : '', w = parseFloat(a.borderTopWidth) > 0 && a.borderTopStyle !== 'none', edge = sh || (w ? a.borderTopColor : '');
     const r = { id: e.id || e.textContent.trim().slice(0, 24), in: (e.closest('[id]:not(button)') || {}).id, same: !e.closest('#hsetCards') && a.backgroundColor === b.backgroundColor, text: +ratio(a.color, bg).toFixed(1), own: !!e.closest('#hset, #hgrp, #hsetCards, #hgrpCards'), edge: edge ? +ratio(edge, bg).toFixed(1) : 0, bg, main: b.backgroundColor }; m.remove(); return r; }); }"""
+
+# every piece of text drawn in the finished plan, with its size; and each place's button, with its color, line and arrow
+WORDS = """() => { const o = document.querySelector('#planOut'), px = (e, p) => parseFloat(getComputedStyle(e, p).fontSize), out = [], w = document.createTreeWalker(o, NodeFilter.SHOW_TEXT); let n, all = 0;
+  while (n = w.nextNode()) { const e = n.parentElement; if (!n.nodeValue.trim() || !e.checkVisibility()) continue; all++; if (px(e) < 15) out.push([px(e), n.nodeValue.trim().slice(0, 30)]); }
+  for (const e of o.querySelectorAll('*')) for (const p of ['::before', '::after']) { const c = getComputedStyle(e, p); if (e.checkVisibility() && !['none', 'normal', '""', "''"].includes(c.content) && px(e, p) < 15) out.push([px(e, p), (e.className || e.tagName) + p]); }
+  const t = document.createElement('i'); t.style.color = 'var(--ink)'; o.append(t); const ink = getComputedStyle(t).color; t.remove();
+  return { all, small: out, places: [...o.querySelectorAll('.planspot')].filter(e => e.checkVisibility()).map(e => { const c = getComputedStyle(e), b = e.getBoundingClientRect(); return { n: e.textContent, ink: c.color === ink, line: c.textDecorationLine, arrow: getComputedStyle(e, '::after').content, h: Math.round(b.height), right: Math.round(b.right) }; }),
+    wide: [...o.querySelectorAll('*')].filter(e => e.checkVisibility() && e.getBoundingClientRect().width && e.getBoundingClientRect().right > o.getBoundingClientRect().right + 1).map(e => e.className || e.tagName).slice(0, 5) }; }"""
 
 async def main():
     async with async_playwright() as p:
@@ -40,7 +49,24 @@ async def main():
                 check(f"5_{look}_each_has_an_edge", not dim, dim[:6])
                 check(f"5_{look}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
-        for f in (s_buttons,):
+        async def s_words():
+            for look in ('day', 'night', 'sun', 'nv'):
+                pg = await PS.open_plan(b, PS.DEC)
+                await pg.evaluate("([screen, red]) => { document.querySelector(`#screenMode [data-screen=${screen}]`).click(); const c = document.querySelector('#lRed'); if (c.checked !== red) c.click(); }", ['night' if look == 'nv' else look, look == 'nv'])
+                r = await PS.plan(pg, 'words ' + look, PS.choose("Yellowtail", "25")); w = await pg.evaluate(WORDS)
+                check(f"4_{look}_nothing_on_the_finished_plan_is_under_15", w["all"] > 25 and not w["small"], [w["all"], w["small"][:12]])
+                P = w["places"]; check(f"4_{look}_places_are_in_ink_with_no_line_and_a_small_arrow", len(P) >= 2 and all(x["ink"] and x["line"] == 'none' and '›' in x["arrow"] for x in P), P[:3])
+                check(f"4_{look}_the_arrow_isnt_part_of_the_name", bool(P) and all('›' not in x["n"] for x in P) and '›' not in (r["share"] or '›'), P[:3])
+                check(f"4_{look}_places_are_easy_to_tap", bool(P) and all(x["h"] >= 40 for x in P), P[:3])
+                await pg.evaluate("document.querySelectorAll('#planOut details').forEach(d => { d.open = true; })"); await pg.wait_for_timeout(120); w = await pg.evaluate(WORDS)
+                check(f"4_{look}_nor_in_its_rows", w["all"] > 45 and not w["small"], [w["all"], w["small"][:12]])
+                check(f"4_{look}_places_in_the_rows_look_the_same", len(w["places"]) > len(P) and all(x["ink"] and x["line"] == 'none' and '›' in x["arrow"] for x in w["places"]), w["places"])
+                for size in (390, 360, 320):
+                    await pg.set_viewport_size({"width": size, "height": 844}); await pg.wait_for_timeout(150); w = await pg.evaluate(WORDS); check(f"4_{look}_{size}_nothing_runs_off_the_side", not w["wide"], w["wide"])
+                    top = await pg.evaluate("[...document.querySelectorAll('#planOut .tripTimes > *')].map(e => Math.round(e.getBoundingClientRect().top))"); check(f"4_{look}_{size}_the_times_stay_in_even_rows", len(top) == 4 and (len(set(top)) == 1 or (size == 320 and top[0] == top[1] and top[2] == top[3])), top)
+                await pg.context.close()
+
+        for f in (s_buttons, s_words):
             if ONLY and f.__name__ not in ONLY: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:400])

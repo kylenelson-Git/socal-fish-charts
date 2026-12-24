@@ -1177,6 +1177,16 @@ button.beta::after { inset: -13px -8px; }
 #planOut .warning-group { margin:12px 0 4px; font-size:16px; }
 #planOut .planverdict { overflow-wrap:anywhere; }
 
+/* Words that read on a moving boat (Kyle, Dec 23): nothing on the finished plan is under 15 px, and a place is a name in the page's own ink with a small arrow, not a blue link */
+#planOut :is(.fine, .plansmallprint, .planspan, .plannote, .planverdict, .plangaps, .planlist, .planhow, .planbite, :is(h3, h4, h5), .linkbtn, .tripTimes span, .tripTimes small, .planrow > summary span) { font-size:15px; line-height:1.4; }
+#planOut .tripTimes span { line-height:1.25; } #planOut .tripTimes { gap:8px 10px; } #planOut .tripTimes b { font-size:20px; }
+@media (max-width:345px) { #planOut .tripTimes { display:grid; grid-template-columns:1fr 1fr; } }   /* two and two, never three and one */
+#planOut .planspots li::before { font-size:15px; } #planOut .planspan { text-wrap:balance; }
+#planOut #planChange { border:0; }   /* (its outline is the second-choice buttons' own) */
+#planOut .planspot { color:var(--ink); text-decoration:none; } #planOut .planplace .planspot { font-size:17px; }
+#planOut .planspot::after { content:'\00a0›'; content:'\00a0›' / ''; color:var(--pg-accent-ink,var(--ink)); }   /* (the arrow isn't read out) */
+#planOut .planspot:focus-visible { outline:3px solid var(--ink); outline-offset:-2px; }
+
 /* Editing a saved catch: which one, the way to a new one, and the question before a different fish replaces it */
 #lfTitle:focus { outline: none; }
 .lfold { display: flex; align-items: center; gap: 12px; margin-top: 12px; } .lfold[hidden], .lfask[hidden] { display: none; }
