@@ -1,0 +1,181 @@
+"""What was saved is told once and truly, and two open tabs don't undo each other (Dec 23, 2026: connection points, criteria 11, 23 to 25)
+All names and positions here are made up.
+Told: every way to add, change, delete, undo, import and restore a spot, route, track, catch or photo, and a new home port or cruising speed, gives
+one notice each, after the save worked: what kind, which one, and added, changed, deleted or restored. A failed save gives none until it is
+really saved. What the app fills in by itself says so. A listener that breaks never stops a save.
+Deletes: only a tap on Delete, or Undo right after logging, is told as a delete. Storage the phone cleared, or an old tab, never is.
+Two tabs: each keeps the other's new spots, names and deletes, also when it hasn't heard of them yet; a tap acts on the row that was tapped.
+
+    python3 -m http.server 8796 -d web &   then   python3 tools/test_saved_things.py http://127.0.0.1:8796/
+"""
+import asyncio, base64, io, json, sys, pathlib
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
+from playwright.async_api import async_playwright
+from PIL import Image
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+out, fails = {}, []
+def check(name, ok, detail=""):
+    out[name] = "PASS" if ok else f"FAIL {str(detail)[:700]}"
+    if not ok: fails.append(name)
+def jpeg(color):
+    b = io.BytesIO(); Image.new("RGB", (80, 60), color).save(b, "JPEG"); return "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()
+STATE = {"mode": "gray", "cur": "off", "legMini": True, "port": 0, "places": False, "spots": False, "counts": False, "bait": False}
+def mark(n, lat): return {"id": f"m0000000{n[0].lower()}", "name": n, "lat": lat, "lon": -117.35, "type": "pin", "t": "2026-12-01T00:00:00.000Z"}
+A, B, C = mark("Alpha", 32.61), mark("Bravo", 32.62), mark("Coral", 32.63)
+R = {"id": "r1", "name": "Run out", "pts": [[32.71, -117.23], [32.65, -117.44]], "t": "2026-12-01T00:00:00.000Z"}
+R2 = dict(R, id="r2", name="Run back", pts=[[32.65, -117.44], [32.7, -117.22]])
+K = {"id": "k1", "name": "Drift", "start": 1764950000000, "pts": [[32.66, -117.42, 0, 1.2], [32.661, -117.421, 60, 1.1]], "dist": 0.1, "dur": 60}
+def catch(cid, photo=None, **k): return {"id": cid, "v": 1, "t": "2026-11-30T15:20:00.000Z", "lat": 32.80111, "lon": -117.30222, "src": "gps", "species": "Calico bass", "count": 1, "kept": "released", "size": None, "bait": "", "method": "", "notes": "", "photo": photo, "cond": {}, **k}
+def backup(**k): return json.dumps({"app": "socal-fish-charts", "v": 1, "exported": "2026-12-05T20:00:00Z", "marks": [], "routes": [], "tracks": [], "log": [], "photos": {}, **k})
+errs = []
+# the tab hears nothing from other tabs: how a phone's sleeping tab behaves
+DEAF = "window.addEventListener('storage', e => e.stopImmediatePropagation(), true); document.addEventListener('visibilitychange', e => e.stopImmediatePropagation(), true);"
+FULL = "(() => { const s = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (window.__full && this === localStorage && (window.__full === true || window.__full === k)) throw new DOMException('full', 'QuotaExceededError'); return s.call(this, k, v); }; })();"
+async def ready(pg):
+    await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(600)
+    await pg.evaluate("window.__told = []; if (window.sfcDoor) sfcDoor.on('saved', x => __told.push(x)); document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(300)
+async def phone(b, marks=(), routes=(), tracks=(), **state):
+    ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
+    seed = {"sfc.state": json.dumps({**STATE, **state}), "sfc.ver": '"9.9.9"', "sfc.tipsSeen": "1", "sfc.test": "1", "sfc.marks": json.dumps(list(marks)), "sfc.routes": json.dumps(list(routes)), "sfc.tracks": json.dumps(list(tracks))}
+    await ctx.add_init_script(f"if (!localStorage.getItem('seeded')) {{ localStorage.setItem('seeded', '1'); for (const [k, v] of Object.entries({json.dumps(seed)})) localStorage.setItem(k, v); localStorage.setItem('sfc.bkNudge', String(Date.now())); }}" + FULL)
+    await fresh_data(ctx); return ctx
+async def tab(ctx, deaf=False):
+    pg = await ctx.new_page(); pg.set_default_timeout(8000); pg.on("pageerror", lambda e: errs.append(str(e)))
+    if deaf: await pg.add_init_script(DEAF)
+    await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await ready(pg); return pg
+async def told(pg):   # what was told since the last look: [kind, id, act, by]
+    t = await pg.evaluate("__told.splice(0)"); return [[x.get("kind"), x.get("id"), x.get("act"), x.get("by")] for x in t]
+async def saved(pg, k="marks"): return await pg.evaluate("k => JSON.parse(localStorage.getItem('sfc.' + k) || '[]')", k)
+async def shows(pg, k="mark"): return await pg.evaluate("k => [...document.querySelectorAll(`#${k}List li .t`)].map(x => x.childNodes[0].textContent)", k)
+names = lambda l: [x["name"] for x in l]
+async def row(pg, name, b, k="mark"):   # a button in the list, on the row with that name
+    await pg.evaluate("([k, n, b]) => { const li = [...document.querySelectorAll(`#${k}List li`)].find(x => x.textContent.includes(n)); li.querySelector(`button[data-${b}]`).click(); }", [k, name, b]); await pg.wait_for_timeout(120)
+async def undo(pg): await pg.evaluate("document.querySelector('#toast .undo').click()"); await pg.wait_for_timeout(250)
+async def drop(pg, name, lat):   # a new spot, the way the map does it
+    await pg.evaluate("a => { sfcT.short.open({ lat: a, lon: -117.31 }); }", lat); await pg.wait_for_timeout(250)
+    await pg.evaluate("document.querySelector('#readout .types button[data-type=fish]').click()"); await pg.wait_for_timeout(120)
+    await pg.evaluate("document.querySelector(`#markList li[data-id=\"${__told.at(-1).id}\"] [data-ed]`).click()")
+    await pg.evaluate("n => { const li = document.querySelector('#markList li input').closest('li'); li.querySelector('input').value = n; li.querySelector('[data-ok]').click(); }", name); await pg.wait_for_timeout(120)
+async def edit(pg, name, to=None, icon=None):
+    await row(pg, name, "ed"); await finish(pg, to, icon)
+async def finish(pg, to=None, icon=None):
+    await pg.evaluate("([t, i]) => { const li = document.querySelector('#markList li input').closest('li'); if (t) li.querySelector('input').value = t; if (i) li.querySelector('select').value = i; li.querySelector('[data-ok]').click(); }", [to, icon]); await pg.wait_for_timeout(150)
+
+async def spots(b):
+    ctx = await phone(b, [A, B]); pg = await tab(ctx); check("nothing_is_told_on_opening", await told(pg) == [] and await pg.evaluate("!!window.sfcDoor"), await told(pg))
+    await pg.evaluate("sfcT.short.open({ lat: 32.65, lon: -117.31 })"); await pg.wait_for_timeout(250); await pg.evaluate("document.querySelector('#readout .types button[data-type=fish]').click()"); await pg.wait_for_timeout(150)
+    t, m = await told(pg), await saved(pg); check("a_new_spot", t == [["mark", m[-1]["id"], "add", "person"]], t)
+    await pg.evaluate("document.querySelector('#mineAdd').click()"); await pg.fill("#asText", "One 32.7001, -117.4001\nTwo 32.7101, -117.4101"); await pg.wait_for_timeout(150); await pg.evaluate("document.querySelector('#asAdd').click()"); await pg.wait_for_timeout(250)
+    t, m = await told(pg), await saved(pg); check("two_pasted", t == [["mark", x["id"], "add", "person"] for x in m[-2:]], t)
+    await edit(pg, "Bravo", "Bravo 2"); t = await told(pg); check("a_new_name", t == [["mark", B["id"], "change", "person"]], t)
+    await edit(pg, "Bravo 2"); t = await told(pg); check("saved_with_nothing_changed_tells_nothing", t == [], t)
+    await row(pg, "Alpha", "del"); t = await told(pg); check("a_delete", t == [["mark", A["id"], "delete", "person"]], t)
+    await undo(pg); t, m = await told(pg), await saved(pg); check("undo_is_told_as_restored", t == [["mark", A["id"], "restore", "person"]] and m[0] == A, (t, m[:1]))
+    await row(pg, "Alpha", "del"); await told(pg); await pg.evaluate("t => sfcT.imp.restore(t)", backup(marks=[A, B, C])); await pg.wait_for_timeout(250)
+    t = await told(pg); check("a_backup_is_told_as_restored", t == [["mark", A["id"], "restore", "person"], ["mark", C["id"], "restore", "person"]], t)
+    await pg.evaluate("sfcDoor.on('saved', () => { throw new Error('a broken listener'); }); window.__off = sfcDoor.on('saved', () => { window.__n = (window.__n || 0) + 1; }); 0")
+    await edit(pg, "Coral", "Coral 2"); m = await saved(pg); check("a_broken_listener_stops_nothing", "Coral 2" in names(m) and len(await told(pg)) == 1 and await pg.evaluate("window.__n") == 1, names(m))
+    await pg.evaluate("__off()"); await edit(pg, "Coral 2", "Coral 3"); check("a_listener_can_stop_listening", await pg.evaluate("window.__n") == 1 and len(await told(pg)) == 1); await ctx.close()
+
+async def lines(b):
+    ctx = await phone(b, [], [R], [K]); pg = await tab(ctx); await told(pg)
+    await row(pg, "Run out", "rdel", "route"); a = await told(pg); await undo(pg); z = await told(pg); check("a_route_deleted_and_back", a == [["route", "r1", "delete", "person"]] and z == [["route", "r1", "restore", "person"]] and await saved(pg, "routes") == [R], (a, z))
+    await row(pg, "Drift", "tdel", "track"); a = await told(pg); await undo(pg); z = await told(pg); check("a_track_deleted_and_back", a == [["track", "k1", "delete", "person"]] and z == [["track", "k1", "restore", "person"]] and await saved(pg, "tracks") == [K], (a, z))
+    await pg.evaluate("""() => { document.querySelector('#btnRuler').click(); for (const a of [32.69, 32.7, 32.71]) sfcT.map.fire('click', { latlng: L.latLng(a, -117.33), originalEvent: {} }); document.querySelector('#rbSave').click(); document.querySelector('#rbSave').click(); }"""); await pg.wait_for_timeout(200)
+    r, t = await saved(pg, "routes"), await told(pg); check("a_new_route", len(r) == 2 and t == [["route", r[-1]["id"], "add", "person"]], (t, len(r)))
+    pts = "".join(f'<{{0}}pt lat="32.7{i}" lon="-117.4{i}"></{{0}}pt>' for i in range(3))
+    await pg.evaluate("t => sfcT.imp.gpx(t)", '<gpx version="1.1" creator="x"><wpt lat="32.72" lon="-117.42"><name>W</name></wpt><rte><name>Imported</name>' + pts.replace("{0}", "rte") + "</rte><trk><name>Imported t</name><trkseg>" + pts.replace("{0}", "trk") + "</trkseg></trk></gpx>"); await pg.wait_for_timeout(300)
+    t = await told(pg); check("a_gpx_file", [x[0] for x in t] == ["mark", "route", "track"] and all(x[1] and x[2:] == ["add", "person"] for x in t), t); await ctx.close()
+
+async def catches(b):
+    ctx = await phone(b); pg = await tab(ctx); await told(pg)
+    await pg.evaluate("t => sfcT.imp.restore(t)", backup(log=[catch("c1", "pone1"), catch("c2")], photos={"pone1": jpeg((200, 40, 40))})); await pg.wait_for_timeout(300)
+    t = await told(pg); check("a_restored_log", sorted(t) == [["catch", "c1", "restore", "person"], ["catch", "c2", "restore", "person"], ["photo", "pone1", "restore", "person"]], t)
+    check("a_photo_is_told_before_its_catch", [x[1] for x in t].index("pone1") < [x[1] for x in t].index("c1"), t)
+    async def done(old=None):
+        for _ in range(60):
+            if await pg.evaluate("document.querySelector('#logForm').hidden"): break
+            await pg.wait_for_timeout(200)
+        await pg.wait_for_timeout(200)
+    await pg.evaluate("sfcT.v036.edit('c2')"); await pg.wait_for_timeout(300); await pg.fill("#lfNotes", "by the kelp"); await pg.evaluate("document.querySelector('#lfSave').click()"); await done()
+    t = await told(pg); check("a_changed_catch", t == [["catch", "c2", "change", "person"]], t)
+    await pg.evaluate("sfcT.v036.edit('c1')"); await pg.wait_for_timeout(300)
+    await pg.set_input_files("#lfPhoto", {"name": "p.jpg", "mimeType": "image/jpeg", "buffer": base64.b64decode(jpeg((10, 200, 10)).split(",")[1])}); await pg.wait_for_timeout(800); await pg.evaluate("document.querySelector('#lfSave').click()"); await done()
+    e = [x for x in await pg.evaluate("sfcT.DB.all()") if x["id"] == "c1"][0]; t = await told(pg); check("a_new_photo_on_an_old_catch", t == [["photo", e["photo"], "add", "person"], ["catch", "c1", "change", "person"], ["photo", "pone1", "delete", "person"]] and e["photo"] != "pone1", (t, e["photo"]))
+    await pg.evaluate("sfcT.v036.edit('c1')"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#lfDelete').click(); document.querySelector('#lfDelete').click()"); await done()
+    t = await told(pg); check("a_deleted_catch", t == [["catch", "c1", "delete", "person"], ["photo", e["photo"], "delete", "person"]], t)
+    await pg.evaluate("sfcT.short.open({ lat: 32.65, lon: -117.31 })"); await pg.wait_for_timeout(250); await pg.evaluate("document.querySelector('#logIt').click()"); await pg.wait_for_timeout(300)
+    await pg.evaluate("document.querySelector('#lfSave').click()"); await done(); t = await told(pg); new = t[0][1] if t else None; check("a_new_catch", t == [["catch", new, "add", "person"]] and bool(new), t)
+    await undo(pg); await pg.wait_for_timeout(300); t = await told(pg); check("undo_right_after_logging_is_a_delete", t == [["catch", new, "delete", "person"]], t)
+    await pg.evaluate("sfcT.DB.put = () => Promise.reject(new Error('full')); 0"); await pg.evaluate("sfcT.v036.edit('c2')"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#lfSave').click()"); await pg.wait_for_timeout(600)
+    check("a_catch_that_didnt_save_tells_nothing", await told(pg) == [] and not await pg.evaluate("document.querySelector('#logForm').hidden"))
+    await ctx.close()
+    # what the app works out by itself: an older catch with no moon or light saved
+    ctx = await phone(b); pg = await tab(ctx); await pg.evaluate("e => sfcT.DB.put(e)", catch("c9")); await told(pg)
+    await pg.evaluate("sfcT.catchPlace.fill()"); await pg.wait_for_timeout(300); t = await told(pg); check("filled_in_by_the_app_says_so", len(t) >= 1 and all(x == ["catch", "c9", "change", "app"] for x in t), t); await ctx.close()
+
+async def boat(b):
+    ctx = await phone(b); pg = await tab(ctx); await told(pg)
+    await pg.evaluate("const s = document.querySelector('#port'); s.value = '2'; s.dispatchEvent(new Event('change'))"); await pg.wait_for_timeout(200); a = await told(pg)
+    await pg.evaluate("const s = document.querySelector('#setKn'); s.value = '24'; s.dispatchEvent(new Event('change'))"); await pg.wait_for_timeout(200); z = await told(pg)
+    check("a_new_home_port_and_speed", a == [["setting", "port", "change", "person"]] and z == [["setting", "speed", "change", "person"]], (a, z))
+    await pg.evaluate("document.querySelector('#lFm').click()"); await pg.wait_for_timeout(200); check("other_settings_are_not_told", await told(pg) == []); await ctx.close()
+
+async def full(b):
+    ctx = await phone(b, [A, B]); pg = await tab(ctx); await told(pg)
+    await pg.evaluate("window.__full = true"); await row(pg, "Alpha", "del"); await edit(pg, "Bravo", "Bravo 2"); check("a_save_that_failed_tells_nothing", await told(pg) == [] and await saved(pg) == [A, B])
+    await pg.evaluate("window.__full = false"); await edit(pg, "Bravo 2", icon="reef"); t, m = await told(pg), await saved(pg)
+    check("and_is_told_once_it_is_saved", sorted(t) == [["mark", A["id"], "delete", "person"], ["mark", B["id"], "change", "person"]] and names(m) == ["Bravo 2"] and m[0]["type"] == "reef", (t, m))
+    await pg.evaluate("window.__full = 'sfc.marks'"); await pg.evaluate("t => sfcT.imp.restore(t)", backup(marks=[C], routes=[R])); await pg.wait_for_timeout(400); t = await told(pg)
+    check("a_restore_that_lost_its_spots_says_so", t == [["route", "r1", "restore", "person"]] and "Not saved" in await pg.text_content("#toast"), (t, await pg.text_content("#toast"))); await ctx.close()
+
+async def cleared(b):   # the phone threw the app's storage away while it was open
+    ctx = await phone(b, [A, B], [R]); pg = await tab(ctx); await told(pg); await pg.evaluate("localStorage.removeItem('sfc.marks'); localStorage.removeItem('sfc.routes')")
+    await edit(pg, "Bravo", "Bravo 2"); t, m = await told(pg), await saved(pg); check("cleared_storage_is_never_a_delete", t == [["mark", B["id"], "change", "person"]] and names(m) == ["Alpha", "Bravo 2"], (t, m))
+    two = await tab(ctx, deaf=True); await told(two); await pg.evaluate("localStorage.setItem('sfc.marks', '{broken')"); await edit(two, "Alpha", "Alpha 2"); t, m = await told(two), await saved(two)
+    check("nor_is_a_damaged_list", t == [["mark", A["id"], "change", "person"]] and names(m) == ["Alpha 2", "Bravo 2"], (t, m)); await ctx.close()
+
+async def two_tabs(b):
+    ctx = await phone(b, [A, B, C], [R, R2], [K]); one, two = await tab(ctx), await tab(ctx); await told(one); await told(two)
+    await row(one, "Alpha", "del"); await two.wait_for_timeout(300); check("the_other_tab_shows_a_delete", await shows(two) == ["Bravo", "Coral"], await shows(two))
+    await edit(two, "Bravo", "Bravo 2"); await one.wait_for_timeout(300); check("and_a_new_name", await shows(one) == ["Bravo 2", "Coral"], await shows(one))
+    a, z = await told(one), await told(two); check("only_the_tab_that_saved_tells", a == [["mark", A["id"], "delete", "person"]] and z == [["mark", B["id"], "change", "person"]], (a, z))
+    await undo(one); await two.wait_for_timeout(300); check("undo_after_the_other_tab_saved_keeps_both", names(await saved(one)) == ["Alpha", "Bravo 2", "Coral"] == await shows(two), (names(await saved(one)), await shows(two)))
+    await row(one, "Run out", "rdel", "route"); await two.wait_for_timeout(300); check("routes_too", await shows(two, "route") == ["Run back"], await shows(two, "route"))
+    # a name being typed isn't lost when the other tab saves, and a spot deleted there meanwhile says so
+    await row(one, "Bravo 2", "ed"); await one.evaluate("document.querySelector('#markList li input').value = 'Half typed'"); await drop(two, "New one", 32.655); await one.wait_for_timeout(300)
+    check("typing_goes_on_while_the_other_tab_saves", await one.evaluate("(document.querySelector('#markList li input') || {}).value") == "Half typed"); await finish(one)
+    check("and_is_saved_beside_it", sorted(names(await saved(one))) == ["Alpha", "Coral", "Half typed", "New one"] == sorted(await shows(one)), (names(await saved(one)), await shows(one)))
+    await row(one, "Coral", "ed"); await row(two, "Coral", "del"); await one.wait_for_timeout(300); await finish(one, "Coral 9"); check("a_spot_deleted_there_stays_deleted_and_says_so", "Coral 9" not in names(await saved(one)) and len(await saved(one)) == 3 and "deleted" in (await one.text_content("#toast") or ""), (names(await saved(one)), await one.text_content("#toast")))
+    await ctx.close()
+
+async def asleep(b):   # neither tab has heard what the other did
+    ctx = await phone(b, [A, B, C], [R, R2], [K]); one, two = await tab(ctx, True), await tab(ctx, True); await told(one); await told(two)
+    await drop(one, "From one", 32.651); await drop(two, "From two", 32.652); m = await saved(two); check("both_new_spots_are_kept", sorted(names(m)) == ["Alpha", "Bravo", "Coral", "From one", "From two"], names(m))
+    t = await told(two); check("and_only_its_own_is_told", len({x[1] for x in t}) == 1 and t[0][2] == "add", t); await told(one)
+    await row(one, "Alpha", "del"); await edit(two, "Bravo", icon="reef"); m = await saved(two); check("a_deleted_spot_stays_deleted", "Alpha" not in names(m) and [x["type"] for x in m if x["name"] == "Bravo"] == ["reef"], m)
+    await edit(one, "Bravo", "Bravo 2"); m = [x for x in await saved(one) if x["id"] == B["id"]]; check("a_name_here_and_an_icon_there_are_both_kept", len(m) == 1 and m[0]["name"] == "Bravo 2" and m[0]["type"] == "reef", m)
+    await row(one, "Coral", "del"); await edit(two, "Coral", "Coral 2"); t, m = await told(two), await saved(two); check("a_spot_changed_after_a_delete_elsewhere_comes_back", "Coral 2" in names(m) and t[-1] == ["mark", C["id"], "restore", "person"], (t, names(m)))
+    await row(one, "Run out", "rdel", "route"); await row(two, "Drift", "tdel", "track"); await undo(two); await row(two, "Run back", "rdel", "route"); check("routes_and_tracks_too", await saved(two, "routes") == [] and await saved(two, "tracks") == [K], (await saved(two, "routes"), len(await saved(two, "tracks"))))
+    await ctx.close()
+
+async def rows(b):   # the lists on screen are old: a tap still acts on the row that was tapped
+    ctx = await phone(b, [A, B, C], [R, R2], [K]); pg = await tab(ctx)
+    await pg.evaluate("sfcT.map.setView([32.6, -117.35], 11, { animate: false }); 0"); await pg.evaluate("sfcT.short.open({ lat: 32.65, lon: -117.31 })"); await pg.wait_for_timeout(250); await pg.evaluate("document.querySelector('#logIt').click()"); await pg.wait_for_timeout(300)
+    await pg.evaluate("document.querySelector('#lfWays button[data-way=spots]').click()"); await pg.wait_for_timeout(200)
+    got = await pg.evaluate("""() => { const li = [...document.querySelectorAll('#markList li')], mine = [...document.querySelectorAll('#lfMineL button')].find(x => x.textContent.includes('Coral')), go = li[1].querySelector('[data-del]'), rt = document.querySelectorAll('#routeList li')[1].querySelector('[data-rdel]');
+      li[0].querySelector('[data-del]').click(); document.querySelectorAll('#routeList li')[0].querySelector('[data-rdel]').click();
+      const keep = document.querySelector('#markList'), old = document.createElement('li'); keep.append(li[1]); go.click(); document.querySelector('#routeList').append(rt.closest('li')); rt.click(); mine.click();
+      return [JSON.parse(localStorage.getItem('sfc.marks')).map(x => x.name), JSON.parse(localStorage.getItem('sfc.routes')).map(x => x.name)]; }"""); await pg.wait_for_timeout(250)
+    check("a_tap_hits_the_row_that_was_tapped", got == [["Coral"], []], got); check("and_the_right_spot_for_a_catch", "Coral" in await pg.evaluate("document.querySelector('#logForm').innerText"), await pg.evaluate("document.querySelector('#logForm').innerText.slice(0, 300)")); await ctx.close()
+
+async def run():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (spots, lines, catches, boat, full, cleared, two_tabs, asleep, rows)
+        res = []
+        for i in range(0, len(parts), 3): res += await asyncio.gather(*(f(b) for f in parts[i:i + 3]), return_exceptions=True)
+        for f, r in zip(parts, res): check(f"{f.__name__}_ran", r is None, repr(r))
+        check("no_errors", not errs, errs[:3]); await b.close()
+asyncio.run(run())
+print(json.dumps(dict(sorted(out.items(), key=lambda x: x[1] != "PASS")), indent=1, ensure_ascii=False)); print("FAILS:", ", ".join(fails) or "none")
+sys.exit(1 if fails else 0)

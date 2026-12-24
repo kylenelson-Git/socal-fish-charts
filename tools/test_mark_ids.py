@@ -122,5 +122,5 @@ async def run():
         for f, r in zip(parts, await asyncio.gather(*(f(b) for f in parts), return_exceptions=True)): check(f"{f.__name__}_ran", r is None, repr(r))
         check("no_errors", not errs, errs[:3]); await b.close()
 asyncio.run(run())
-print(json.dumps(out, indent=1, ensure_ascii=False)); print("FAILS:", ", ".join(fails) or "none")
+print(json.dumps(dict(sorted(out.items(), key=lambda x: x[1] != "PASS")), indent=1, ensure_ascii=False)); print("FAILS:", ", ".join(fails) or "none")
 sys.exit(1 if fails else 0)

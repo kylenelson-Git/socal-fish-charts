@@ -121,14 +121,68 @@ const MARK_ID = /^m[0-9a-z]{6,20}$/;
 const markHash = t => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
   a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
   return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36).padStart(11, '0'); };   // cyrb53, a public-domain 53-bit hash
-function markIds(list) {   // gives an id to each spot without a good one of its own; true if it gave any
-  if (!Array.isArray(list)) return false;
+const goodId = { marks: x => MARK_ID.test(x), routes: x => x !== '', tracks: x => x !== '' }, KEPT = { marks: 'mark', routes: 'route', tracks: 'track' };
+function giveIds(k, list) {   // an id for each one without a good one of its own; true if it gave any
   const used = new Set(), need = [];
-  for (const m of list) { if (!m || typeof m !== 'object') continue; if (typeof m.id === 'string' && MARK_ID.test(m.id) && !used.has(m.id)) used.add(m.id); else need.push(m); }
-  for (const m of need) { const id = 'm' + markHash(`${m.lat},${m.lon}|${typeof m.t === 'string' ? m.t.slice(0, 40) : ''}`); let at = id; for (let k = 2; used.has(at); k++) at = `${id}x${k}`; m.id = at; used.add(at); }
+  for (const x of list) if (typeof x.id === 'string' && goodId[k](x.id) && !used.has(x.id)) used.add(x.id); else need.push(x);
+  for (const x of need) { const id = k[0] + markHash(k === 'marks' ? `${x.lat},${x.lon}|${typeof x.t === 'string' ? x.t.slice(0, 40) : ''}` : JSON.stringify([x.pts, x.t || x.start || ''])); let at = id;
+    for (let n = 2; used.has(at); n++) at = `${id}x${n}`; x.id = at; used.add(at); }
   return need.length > 0;
 }
-const keep = (k, v) => { if (k === 'marks') markIds(v); const ok = store.set(k, v); keepFailed = !ok; if (!ok) { keepFailed = true; setTimeout(() => toast('⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything), then delete some old tracks.', 12000), 50); } return ok; };
+// Connection points (paid parts plug in here; the free app has none): whoever listens is told what was saved, after the save worked. A mistake in a
+// listener never reaches the app.
+const door = (() => { const subs = {}, oops = e => console.error('connection point', e);
+  return { on: (name, f) => { const l = subs[name] = subs[name] || new Set(); l.add(f); return () => { l.delete(f); }; },
+    tell: (name, x) => { for (const f of [...subs[name] || []]) try { const p = f({ ...x }); if (p && typeof p.catch === 'function') p.catch(oops); } catch (e) { oops(e); } } }; })();
+const said = (kind, id, act, by = 'person') => door.tell('saved', { kind, id, act, by });   // act: add, change, delete or restore; by: person, app or sync
+window.sfcDoor = { v: 1, on: door.on };
+// Marks, routes and tracks are lists in the phone's storage, and two tabs can have the app open. Each tab remembers what it last saw there (was), so a
+// save writes only what this tab changed on top of what is stored now. Nothing is dropped from a list unless Delete was tapped on it here (gone) or
+// it is no longer there because another tab deleted it.
+const keptAt = {}, rawOf = k => { try { return localStorage.getItem('sfc.' + k); } catch (e) { return null; } };
+const listIn = raw => { try { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : null; } catch (e) { return null; } };
+const textOf = list => new Map(list.map(x => [x.id, JSON.stringify(x)]));
+function keptOpen(k) {
+  const v = listIn(rawOf(k)) || []; if (giveIds(k, v)) store.set(k, v);   // (from before ids; on a full phone they are worked out again next time, the same)
+  keptAt[k] = { raw: rawOf(k), was: textOf(v), gone: new Set(), back: new Set() }; return v;
+}
+function keptMix(was, mine, theirs) {   // one spot changed in both tabs: what this tab changed, over the rest of the other's
+  const o = { ...theirs }; for (const q of new Set([...Object.keys(was), ...Object.keys(mine)])) if (JSON.stringify(was[q]) !== JSON.stringify(mine[q])) { if (q in mine) o[q] = mine[q]; else delete o[q]; }
+  return o;
+}
+function keptJoin(k, v, theirs) {   // v, this tab's list, takes in what another tab saved
+  const at = keptAt[k]; giveIds(k, theirs); const th = new Map(theirs.map(x => [x.id, x])), mix = new Map(), own = [];
+  v.forEach((m, i) => { const t = th.get(m.id), w = at.was.get(m.id), same = JSON.stringify(m) === w;
+    if (t) mix.set(m.id, w === undefined ? m : same ? t : keptMix(JSON.parse(w), m, t));
+    else if (w === undefined) own.push([m, i]);   // new here
+    else if (!same) { at.back.add(m.id); own.push([m, i]); } });   // deleted there, changed here since: it stays
+  const out = theirs.filter(x => !at.gone.has(x.id)).map(x => mix.get(x.id) || x); let end = v.length; for (let n = own.length - 1; n >= 0 && own[n][1] === end - 1; n--) end--;
+  for (const [m, i] of own) if (i < end) out.splice(Math.min(i, out.length), 0, m); else out.push(m);   // put back by Undo: where it was; added last here: still last
+  v.length = 0; for (const x of out) v.push(x); at.was = textOf(theirs);
+}
+function keep(k, v, { gone, back, restored } = {}) {   // gone: Delete was tapped on this id; back: Undo was; restored: what's new comes from a backup
+  const at = keptAt[k], tell = [];
+  if (at) {
+    giveIds(k, v); if (gone) { at.gone.add(gone); at.back.delete(gone); } if (back) { at.gone.delete(back); at.back.add(back); }
+    const here = new Set(v.map(x => x.id)); if (restored) for (const id of here) if (!at.was.has(id)) at.back.add(id);
+    for (const [id, x] of at.was) if (!here.has(id) && !at.gone.has(id)) v.push(JSON.parse(x));
+    const raw = rawOf(k), theirs = raw !== null && raw !== at.raw ? listIn(raw) : null; if (theirs) keptJoin(k, v, theirs);   // (storage the phone cleared, or a damaged list, is not a delete: this tab's list is written back)
+  }
+  const ok = store.set(k, v); keepFailed = !ok;
+  if (!ok) { setTimeout(() => toast('⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything), then delete some old tracks.', 12000), 50); return false; }
+  if (at) {
+    const now = textOf(v); for (const [id, x] of now) { const w = at.was.get(id); if (w === undefined) tell.push([id, at.back.has(id) ? 'restore' : 'add']); else if (w !== x) tell.push([id, 'change']); }
+    for (const id of at.was.keys()) if (!now.has(id)) tell.push([id, 'delete']);
+    keptAt[k] = { raw: rawOf(k), was: now, gone: new Set(), back: new Set() }; for (const [id, act] of tell) said(KEPT[k], id, act);
+  }
+  return true;
+}
+function keptCheck() {   // another tab saved: this one shows it too
+  let any = false;
+  for (const [k, v] of [['marks', marks], ['routes', routes], ['tracks', tracks]]) { const at = keptAt[k], raw = rawOf(k), theirs = raw !== null && raw !== at.raw ? listIn(raw) : null; if (theirs) { keptJoin(k, v, theirs); at.raw = raw; any = true; } }
+  if (any) keptDraw();
+}
+const byId = (list, id) => list.find(x => x.id === id);
 // Bait barges: Kyle's printmaker bait boat (Dec 14, his Gemini drawing; spec: Bait barge marks: the requirement), a one-ink icon in the look's ink
 const BAIT_ICON = '<i class="ic ic-bait" aria-hidden="true"></i>';
 for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON;
@@ -518,7 +572,8 @@ const VER_BEFORE = store.get('ver', null);   // the version this phone ran last,
 const S = Object.assign({ screen: 'auto', nightRed: false, cvd: false, mode: 'temps', under: 'gray', wxTemps: false, tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
   dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
-const save = () => store.set('state', S);
+let boatWas = null;   // home port and cruising speed as last saved: the two settings a person's devices share (set in load)
+const save = () => { const ok = store.set('state', S); if (ok && boatWas) for (const k of ['port', 'speed']) if (boatWas[k] !== S[k]) { boatWas[k] = S[k]; said('setting', k, 'change'); } return ok; };
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }
 if (S.tone === 'dark') { S.tone = 'gray'; save(); }   // v0.15.3: Dark gray is gone (Settings › Night darkens the whole app)   // v0.7: gray was only ever the default; dark was a choice, so it stays
 const verLess = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
@@ -2470,7 +2525,7 @@ const legLabel = (a, b) => L.marker(L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng
 // ---------- route and ruler ----------
 let measuring = false, rpts = [], naming = false;
 const routeLines = L.layerGroup().addTo(map), routePts = L.layerGroup().addTo(map);
-let routes = store.get('routes', []), tracks = store.get('tracks', []);
+let routes = keptOpen('routes'), tracks = keptOpen('tracks');
 function routeLinesDraw() {
   routeLines.clearLayers();
   if (rpts.length > 1) { routeLines.addLayer(L.polyline(rpts, { pane: 'trk', color: '#fff', weight: 6, opacity: .9, interactive: false }));
@@ -2578,9 +2633,10 @@ $('#recPill').onclick = () => {
 };
 
 // ---------- my marks, routes and tracks ----------
-let marks = store.get('marks', []); if (markIds(marks)) store.set('marks', marks);   // (spots from before ids; on a full phone they are worked out again next time, the same)
+let marks = keptOpen('marks');
 const marksCanvas = L.canvas({ pane: 'marks', padding: .2 });
-function drawMarks() {
+function drawMarks() { drawPins(); renderMine(); asFresh(); }
+function drawPins() {
   marksL.clearLayers();
   const many = marks.length > 250;
   marks.forEach(m => {
@@ -2593,51 +2649,55 @@ function drawMarks() {
     mk.on('click', e => { L.DomEvent.stopPropagation(e); if (measuring) { addRoutePt(L.latLng(m.lat, m.lon)); return; } showReadout(L.latLng(m.lat, m.lon), markSpot(m)); });
     marksL.addLayer(mk);
   });
-  renderMine(); asFresh();
 }
+// after another tab (or sync) changed the lists: everything that shows them, but never the row a name is being typed in
+const mineOpen = () => { const i = $('#markList li input'); return !!i && i.offsetParent !== null; };
+function keptDraw() { drawPins(); drawSaved(); asFresh(); if (!mineOpen()) renderMine(); if (form && !$('#lfMineL').hidden) drawMine(); }
+window.addEventListener('storage', keptCheck); document.addEventListener('visibilitychange', () => { if (!document.hidden) keptCheck(); });
 function renderMine() {
   if (S.hide) { for (const id of ['#markList', '#routeList', '#trackList']) $(id).innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Tap <strong>Show my stuff</strong> above.</span></li>'; return; }
-  $('#markList').innerHTML = marks.length ? marks.map((m, i) => `<li><span class="mki">${emo((TYPES[m.type] || TYPES.pin)[0])}</span><span class="t">${esc(m.name)}<small>${esc(gps(L.latLng(m.lat, m.lon)))}${btagTxt(m) ? ` · <i class="ic ic-shell" aria-hidden="true"></i> ${esc(btagTxt(m))}` : ''}${m.note ? ` · ${esc(m.note.length > 70 ? m.note.slice(0, 68) + '…' : m.note)}` : ''}</small></span>
+  $('#markList').innerHTML = marks.length ? marks.map((m, i) => `<li data-id="${esc(m.id)}"><span class="mki">${emo((TYPES[m.type] || TYPES.pin)[0])}</span><span class="t">${esc(m.name)}<small>${esc(gps(L.latLng(m.lat, m.lon)))}${btagTxt(m) ? ` · <i class="ic ic-shell" aria-hidden="true"></i> ${esc(btagTxt(m))}` : ''}${m.note ? ` · ${esc(m.note.length > 70 ? m.note.slice(0, 68) + '…' : m.note)}` : ''}</small></span>
     <button type="button" data-go="${i}">Go</button><button type="button" data-share="${i}" aria-label="Share"><i class="ic ic-share" aria-hidden="true"></i></button><button type="button" data-ed="${i}">Edit</button><button type="button" data-del="${i}" aria-label="Delete">✕</button></li>`).join('')
     : '<li><span class="t">No spots yet. Tap <strong><i class="ic ic-mark" aria-hidden="true"></i> Save a spot</strong> on the water, press and hold the chart, or paste spots with <strong>Add spots</strong>.</span></li>';
   $('#routeList').innerHTML = routes.length ? routes.map((r, i) => { const pts = r.pts.map(p => L.latLng(p[0], p[1])), d = routeNm(pts);
-    return `<li><span class="t">${esc(r.name)}<small>${d.toFixed(1)} nm · ${fmtHM(d / S.speed)} at ${S.speed} kn · ${pts.length - 1} leg${pts.length > 2 ? 's' : ''}</small></span>
+    return `<li data-id="${esc(r.id)}"><span class="t">${esc(r.name)}<small>${d.toFixed(1)} nm · ${fmtHM(d / S.speed)} at ${S.speed} kn · ${pts.length - 1} leg${pts.length > 2 ? 's' : ''}</small></span>
     <button type="button" data-rshow="${i}" class="${shown.routes.has(r.id) ? 'on' : ''}">Show</button><button type="button" data-rgpx="${i}">GPX</button><button type="button" data-rdel="${i}" aria-label="Delete">✕</button></li>`; }).join('')
     : '<li><span class="t">No routes yet. Tap the route button, then tap the chart.</span></li>';
-  $('#trackList').innerHTML = tracks.length ? tracks.map((t, i) => `<li><span class="t">${esc(t.name)}<small>${(+t.dist || 0).toFixed(2)} nm · ${fmtDur(t.dur)}${t.dur > 60 ? ` · ${(t.dist / (t.dur / 3600)).toFixed(1)} kn avg` : ''}</small></span>
+  $('#trackList').innerHTML = tracks.length ? tracks.map((t, i) => `<li data-id="${esc(t.id)}"><span class="t">${esc(t.name)}<small>${(+t.dist || 0).toFixed(2)} nm · ${fmtDur(t.dur)}${t.dur > 60 ? ` · ${(t.dist / (t.dur / 3600)).toFixed(1)} kn avg` : ''}</small></span>
     <button type="button" data-tshow="${i}" class="${shown.tracks.has(t.id) ? 'on' : ''}">Show</button><button type="button" data-tgpx="${i}">GPX</button><button type="button" data-tdel="${i}" aria-label="Delete">✕</button></li>`).join('')
     : '<li><span class="t">No tracks yet. Tap the record button to log a drift or a run.</span></li>';
 }
 function addMark(ll, name, type = 'pin', bot = []) {
-  const tags = btagList(bot);
-  marks.push({ name: name || `${type === 'pin' ? 'Mark' : TYPES[type][1]} ${marks.length + 1}`, lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), type, t: new Date().toISOString(), ...(tags.length ? { bot: tags } : {}) });
-  keep('marks', marks); drawMarks(); if (!keepFailed) toast(`Saved ${marks[marks.length - 1].name}`);
+  const tags = btagList(bot), m = { name: name || `${type === 'pin' ? 'Mark' : TYPES[type][1]} ${marks.length + 1}`, lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), type, t: new Date().toISOString(), ...(tags.length ? { bot: tags } : {}) };
+  marks.push(m); keep('marks', marks); drawMarks(); if (!keepFailed) toast(`Saved ${m.name}`);
 }
 const fitTo = pts => { if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 14 }); };
 $('#p-marks').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const ds = b.dataset;
   if (ds.bt) { b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on')); return; }   // a bottom tag in the editor
-  if (ds.go) { const m = marks[+ds.go]; startNav(L.latLng(m.lat, m.lon), m.name); }
-  if (ds.share) { const m = marks[+ds.share]; shareSpots([m], m.name); }
-  if (ds.del) { const at = +ds.del, gone = marks.splice(at, 1)[0]; keep('marks', marks); drawMarks();
-    toastUndo(`Deleted ${gone.name}`, () => { marks.splice(Math.min(at, marks.length), 0, gone); keep('marks', marks); drawMarks(); toast(`${gone.name} is back`); }); }
-  if (ds.ed) { const i = +ds.ed, li = b.closest('li');
-    li.innerHTML = `<input type="text" value="${esc(marks[i].name)}" aria-label="Name"><select aria-label="Icon">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${(marks[i].type || 'pin') === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select><button type="button" data-ok="${i}">Save</button>
-      <div class="chips btags sm" role="group" aria-label="What's on the bottom here">${Object.entries(BTAGS).map(([k, v]) => { const on = btagList(marks[i].bot).includes(k); return `<button type="button" data-bt="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}">${v}</button>`; }).join('')}</div>`;
-    li.querySelector('input').focus(); }
-  if (ds.ok) { const i = +ds.ok, li = b.closest('li'), v = li.querySelector('input').value.trim(); if (v) marks[i].name = v; marks[i].type = li.querySelector('select').value;
-    const tags = btagList([...li.querySelectorAll('button[data-bt].on')].map(x => x.dataset.bt)); if (tags.length) marks[i].bot = tags; else delete marks[i].bot;
+  // the row's own id, never its number: another tab may have changed the list since it was drawn
+  const li = b.closest('li'), id = li && li.dataset.id, is = x => x.id === id, m = marks.find(is), rt = routes.find(is), tr = tracks.find(is);
+  if (ds.go || ds.share || ds.del || ds.ed || ds.ok ? !m : ds.rshow || ds.rgpx || ds.rdel ? !rt : ds.tshow || ds.tgpx || ds.tdel ? !tr : false) { drawMarks(); toast('That one was deleted in another window.'); return; }
+  if (ds.go) startNav(L.latLng(m.lat, m.lon), m.name);
+  if (ds.share) shareSpots([m], m.name);
+  if (ds.del) { const at = marks.indexOf(m); marks.splice(at, 1); keep('marks', marks, { gone: id }); drawMarks();
+    toastUndo(`Deleted ${m.name}`, () => { marks.splice(Math.min(at, marks.length), 0, m); keep('marks', marks, { back: id }); drawMarks(); toast(`${m.name} is back`); }); }
+  if (ds.ed) { const had = btagList(m.bot);
+    li.innerHTML = `<input type="text" value="${esc(m.name)}" aria-label="Name"><select aria-label="Icon">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${(m.type || 'pin') === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select><button type="button" data-ok="${ds.ed}">Save</button>
+      <div class="chips btags sm" role="group" aria-label="What's on the bottom here">${Object.entries(BTAGS).map(([k, v]) => `<button type="button" data-bt="${k}" class="${had.includes(k) ? 'on' : ''}" aria-pressed="${had.includes(k)}">${v}</button>`).join('')}</div>`;
+    li.querySelector('input').focus(); li.dataset.had = JSON.stringify([m.type || 'pin', had]); }
+  if (ds.ok) { const inp = li.querySelector('input'), v = inp.value.trim(), type = li.querySelector('select').value, [type0, had] = JSON.parse(li.dataset.had), tags = btagList([...li.querySelectorAll('button[data-bt].on')].map(x => x.dataset.bt));
+    if (v && inp.value !== inp.defaultValue) m.name = v; if (type !== type0) m.type = type;   // only what was changed in this row
+    if (tags.join() !== had.join()) { if (tags.length) m.bot = tags; else delete m.bot; }
     keep('marks', marks); drawMarks(); if (BOT && btOn()) btSoon(); }
-  if (ds.rshow) { const r = routes[+ds.rshow]; if (shown.routes.has(r.id)) shown.routes.delete(r.id); else { shown.routes.add(r.id); fitTo(r.pts); sheet(false); } drawSaved(); renderMine(); }
-  if (ds.rgpx) { const r = routes[+ds.rgpx];
-    download(`${fileSafe(r.name)}.gpx`, gpxWrap(`  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`), 'application/gpx+xml'); }
-  if (ds.rdel) { const at = +ds.rdel, gone = routes.splice(at, 1)[0], was = shown.routes.delete(gone.id); keep('routes', routes); drawSaved(); renderMine();
-    toastUndo(`Deleted ${gone.name}`, () => { routes.splice(Math.min(at, routes.length), 0, gone); if (was) shown.routes.add(gone.id); keep('routes', routes); drawSaved(); renderMine(); toast(`${gone.name} is back`); }); }
-  if (ds.tshow) { const t = tracks[+ds.tshow]; if (shown.tracks.has(t.id)) shown.tracks.delete(t.id); else { shown.tracks.add(t.id); fitTo(t.pts.map(p => [p[0], p[1]])); sheet(false); } drawSaved(); renderMine(); }
-  if (ds.tgpx) { const t = tracks[+ds.tgpx];
-    download(`${fileSafe(t.name)}.gpx`, gpxWrap(`  <trk><name>${esc(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`), 'application/gpx+xml'); }
-  if (ds.tdel) { const at = +ds.tdel, gone = tracks.splice(at, 1)[0], was = shown.tracks.delete(gone.id); keep('tracks', tracks); drawSaved(); renderMine();
-    toastUndo(`Deleted ${gone.name}`, () => { tracks.splice(Math.min(at, tracks.length), 0, gone); if (was) shown.tracks.add(gone.id); keep('tracks', tracks); drawSaved(); renderMine(); toast(`${gone.name} is back`); }); }
+  if (ds.rshow) { if (shown.routes.has(id)) shown.routes.delete(id); else { shown.routes.add(id); fitTo(rt.pts); sheet(false); } drawSaved(); renderMine(); }
+  if (ds.rgpx) download(`${fileSafe(rt.name)}.gpx`, gpxWrap(`  <rte><name>${esc(rt.name)}</name>\n${rt.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(rt.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`), 'application/gpx+xml');
+  if (ds.rdel) { const at = routes.indexOf(rt), was = shown.routes.delete(id); routes.splice(at, 1); keep('routes', routes, { gone: id }); drawSaved(); renderMine();
+    toastUndo(`Deleted ${rt.name}`, () => { routes.splice(Math.min(at, routes.length), 0, rt); if (was) shown.routes.add(id); keep('routes', routes, { back: id }); drawSaved(); renderMine(); toast(`${rt.name} is back`); }); }
+  if (ds.tshow) { if (shown.tracks.has(id)) shown.tracks.delete(id); else { shown.tracks.add(id); fitTo(tr.pts.map(p => [p[0], p[1]])); sheet(false); } drawSaved(); renderMine(); }
+  if (ds.tgpx) download(`${fileSafe(tr.name)}.gpx`, gpxWrap(`  <trk><name>${esc(tr.name)}</name><trkseg>\n${tr.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(tr.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`), 'application/gpx+xml');
+  if (ds.tdel) { const at = tracks.indexOf(tr), was = shown.tracks.delete(id); tracks.splice(at, 1); keep('tracks', tracks, { gone: id }); drawSaved(); renderMine();
+    toastUndo(`Deleted ${tr.name}`, () => { tracks.splice(Math.min(at, tracks.length), 0, tr); if (was) shown.tracks.add(id); keep('tracks', tracks, { back: id }); drawSaved(); renderMine(); toast(`${tr.name} is back`); }); }
 });
 // ---------- send to a chartplotter: all the fisherman's spots, routes and tracks in one file ----------
 // GPX is what plotters read (Garmin, Simrad, Lowrance, B&G, Raymarine, Furuno, Humminbird); KML is for Google Earth and some
@@ -6804,7 +6864,7 @@ async function logFill() {
         await DB.mend(id, e => { const add = missing(e); if (!add) return null; did = true;
           const c = e.cond && typeof e.cond === 'object' ? e.cond : {}, filled = Object.assign({}, c.filled); for (const k of Object.keys(add)) filled[k] = true;
           e.cond = Object.assign(c, add, { filled }); return e; });
-        if (did) n++;
+        if (did) { n++; said('catch', id, 'change', 'app'); }
       } catch (err) { console.warn('fill-in', err); }
     }
     n += await tideFillOld();
@@ -6845,7 +6905,7 @@ async function tideFillOld() {
     try {
       await DB.mend(id, e => { if ((e.cond && e.cond.tide) || g.at !== `${e.t}|${e.lat}|${e.lon}`) return null; did = true;   // (moved or re-timed meanwhile: that tide was for the old place)
         const c = e.cond && typeof e.cond === 'object' ? e.cond : {}; e.cond = Object.assign(c, { tide: g.td, filled: Object.assign({}, c.filled, { tide: true }) }); return e; });
-      if (did) n++;
+      if (did) { n++; said('catch', id, 'change', 'app'); }
     } catch (err) { console.warn('fill-in', err); }
   }
   return n;
@@ -6985,10 +7045,10 @@ async function pastFill() {   // once each time the Log book opens: the catches 
     if (!(D && D.land && D.land.length)) return 0;   // (without it, it can't tell what's across land)
     const today = laDay(new Date()), by = new Map(); let ix = null;
     for (const e of await DB.all()) { const w = pastWants(e, today); if (w) by.set(w.day, [...(by.get(w.day) || []), e]); }
-    const save = async (e0, read) => { let did = false, added = [];
+    const save = async (e0, read) => { let did = false, wrote = false, added = [];
       try { await DB.mend(e0.id, e => { const w = pastWants(e, today); if (!w || e.t !== e0.t || e.lat !== e0.lat || e.lon !== e0.lon) return null;   // (edited or moved meanwhile: this was for the old place)
         const r = read(e, w), c = e.cond && typeof e.cond === 'object' ? e.cond : {}; added = PAST_KEYS.filter(k => r.add[k]); did = added.length > 0;
-        e.cond = Object.assign(c, r.add); if (Object.keys(r.filled).length) c.filled = Object.assign({}, c.filled, r.filled); if (Object.keys(r.past).length) c.past = r.past; else delete c.past; return e; }); } catch (err) { console.warn('past catches', err); }
+        e.cond = Object.assign(c, r.add); if (Object.keys(r.filled).length) c.filled = Object.assign({}, c.filled, r.filled); if (Object.keys(r.past).length) c.past = r.past; else delete c.past; wrote = true; return e; }); if (wrote) said('catch', e0.id, 'change', 'app'); } catch (err) { console.warn('past catches', err); }
       if (did) { n++; const o = store.get('pastDone', {}), was = Array.isArray(o[e0.id]) ? o[e0.id] : []; store.set('pastDone', { ...o, [e0.id]: [...new Set([...was, ...added])] }); } };
     const failed = new Set(store.get('pastBad', [])), was = [...failed].join();   // dates whose file couldn't be read: asked for after the others
     for (const [day, es] of [...by].sort((a, b) => failed.has(a[0]) - failed.has(b[0]) || b[0].localeCompare(a[0]))) {
@@ -7138,12 +7198,12 @@ $('#lfWays').onclick = e => {
 function drawMine() {   // My spots, the nearest first
   const from = (form && form.ll) || (lastFix && lastFix.ll) || (homePort() ? L.latLng(homePort().lat, homePort().lon) : null), q = $('#lfMineQ').value.trim().toLowerCase();
   $('#lfMineQ').hidden = S.hide || marks.length <= 8;
-  const rows = S.hide ? [] : marks.map((m, i) => ({ m, i, d: from ? nmBetween(from, L.latLng(m.lat, m.lon)) : null })).filter(x => !q || String(x.m.name || '').toLowerCase().includes(q)).sort((a, b) => a.d - b.d);
-  $('#lfMineL').innerHTML = rows.map(x => `<button type="button" data-mine="${x.i}"><b>${esc(x.m.name || 'Spot')}</b><small>${x.d == null ? '' : `${x.d < 10 ? x.d.toFixed(1) : Math.round(x.d)} nm`}</small></button>`).join('')
+  const rows = S.hide ? [] : marks.map(m => ({ m, d: from ? nmBetween(from, L.latLng(m.lat, m.lon)) : null })).filter(x => !q || String(x.m.name || '').toLowerCase().includes(q)).sort((a, b) => a.d - b.d);
+  $('#lfMineL').innerHTML = rows.map(x => `<button type="button" data-mine="${esc(x.m.id)}"><b>${esc(x.m.name || 'Spot')}</b><small>${x.d == null ? '' : `${x.d < 10 ? x.d.toFixed(1) : Math.round(x.d)} nm`}</small></button>`).join('')
     || `<p class="fine">${S.hide ? 'Your spots are hidden because Hide my stuff is on.' : marks.length ? 'No spot has that name.' : 'No saved spots yet.'}</p>`;
 }
 $('#lfMineQ').addEventListener('input', drawMine);
-$('#lfMineL').onclick = e => { const b = e.target.closest('button[data-mine]'), m = b && marks[+b.dataset.mine]; if (m) setPlace(L.latLng(m.lat, m.lon), 'mark', m.name || 'Spot'); };
+$('#lfMineL').onclick = e => { const b = e.target.closest('button[data-mine]'), m = b && byId(marks, b.dataset.mine); if (m) setPlace(L.latLng(m.lat, m.lon), 'mark', m.name || 'Spot'); };
 function readTyped() {   // what the app read, before it's used: a slip in one digit shows up as a wrong distance
   const v = $('#lfLL').value, ll = typedPlace(v), use = $('#lfLLUse'), out = $('#lfLLRead'); let doubt = '';
   if (!v.trim()) out.textContent = 'Like 33 22.100, 118 31.200 or 33.3683, -118.5200';
@@ -7351,7 +7411,7 @@ async function saveForm(quick) {
     if (f.obs) e.obs = true; if (seen) e.seen = seen;
     f.writing = true;   // from here it's being saved: nothing starts it a second time
     if (f.newPhoto) { const pid = 'p' + Date.now().toString(36); await DB.putPhoto(pid, f.newPhoto); e.photo = pid; }
-    await DB.put(e); if (f.photo && e.photo !== f.photo) DB.delPhoto(f.photo).catch(() => {});   // (the old photo goes only once the catch is saved with the new one)
+    await DB.put(e); if (f.newPhoto) said('photo', e.photo, 'add'); said('catch', id, f.entry ? 'change' : 'add'); if (f.photo && e.photo !== f.photo) dropPhoto(f.photo);   // (the old photo goes only once the catch is saved with the new one)
     remember('logBaits', e.bait); remember('logMethods', e.method);
     if (!f.obs) { if (!SPECIES.includes(e.species)) remember('logSpecies', e.species); store.set('logLast', { species: e.species, kept: e.kept, bait: e.bait, method: e.method, unit: f.unit }); }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -7360,13 +7420,14 @@ async function saveForm(quick) {
     const msg = e.obs ? `${f.entry ? `Changed ${oldName(e)}` : 'Saved your conditions report'}${seen ? ' · ' + seenText(seen) : ''}`
       : `${f.entry ? `Changed ${oldName(e)}` : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}`}${c.sst ? ` · ${sstTxt(c)}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}${hasPos(e) ? '' : ' · no position yet'}`;
     if (f.entry) toast(msg, 4000);
-    else toastUndo(msg, async () => { try { await DB.del(e.id); if (e.photo) DB.delPhoto(e.photo).catch(() => {}); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } });   // v0.36: a new entry can be taken back
+    else toastUndo(msg, async () => { try { await DB.del(e.id); said('catch', e.id, 'delete'); if (e.photo) dropPhoto(e.photo); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } });   // v0.36: a new entry can be taken back
   } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#lfSave').disabled = false; f.writing = false; if (form === f) { f.saving = null; formUI(); } }
 }
+const dropPhoto = id => DB.delPhoto(id).then(() => said('photo', id, 'delete'), () => {});
 $('#lfDelete').onclick = async () => {
   const f = form; if (!f || !f.entry) return;
   if ($('#lfDelete').dataset.armed !== '1') { $('#lfDelete').dataset.armed = '1'; $('#lfDelete').textContent = 'Tap again to delete'; setTimeout(() => { $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; }, 3000); return; }
-  await DB.del(f.entry.id); if (f.entry.photo) DB.delPhoto(f.entry.photo).catch(() => {});
+  await DB.del(f.entry.id); said('catch', f.entry.id, 'delete'); if (f.entry.photo) dropPhoto(f.entry.photo);
   $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; $('#logForm').hidden = true; form = null; await loadCatches(); toast('Deleted');
 };
 function gpsFix(timeout = 9000) { return new Promise((res, rej) => { if (!('geolocation' in navigator)) { rej(new Error('no gps')); return; } navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, maximumAge: 20000, timeout }); }); }
@@ -7700,14 +7761,14 @@ async function restoreFile(file) {
   // v0.18.4: spots, routes and tracks are saved before the catches go in. They used to be saved after, so one catch or photo that wouldn't store
   // stopped the restore with nothing saved and nothing said. Now each catch stands alone, the count of what failed is shown, and running the same
   // file again fills in what's missing (a catch that came back without its photo gets the photo then).
-  keepFailed = false; keep('marks', marks); keep('routes', routes); keep('tracks', tracks);
+  const all = [keep('marks', marks, { restored: true }), keep('routes', routes, { restored: true }), keep('tracks', tracks, { restored: true })]; keepFailed = all.includes(false);
   const stored = new Map((await DB.all().catch(() => catches)).map(c => [c.id, c])), have = stored;   // what's really stored, not what's on screen
   let bad = 0, noPhoto = 0; const inUse = new Set([...stored.values()].map(c => c.photo));
   const photoIn = async (src, id) => { const pid = /^p\w{1,30}$/.test(id) && !inUse.has(id) ? id : 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); await DB.putPhoto(pid, await dataToBlob(src)); inUse.add(pid); return pid; };   // a photo keeps its id, unless another catch here has one by that name
   for (const e of Array.isArray(d.log) ? d.log : []) {
     const psrc = e && d.photos && typeof e.photo === 'string' && typeof d.photos[e.photo] === 'string' && d.photos[e.photo].startsWith('data:image/') ? d.photos[e.photo] : null;
     if (e && typeof e.id === 'string' && have.has(e.id)) {   // already here: only a missing photo is filled in
-      const old = stored.get(e.id); if (psrc && old && !old.photo) { try { old.photo = await photoIn(psrc, e.photo); await DB.put(old); } catch (err) { noPhoto++; } }
+      const old = stored.get(e.id); if (psrc && old && !old.photo) { try { old.photo = await photoIn(psrc, e.photo); await DB.put(old); said('photo', old.photo, 'restore'); said('catch', old.id, 'restore'); } catch (err) { noPhoto++; } }
       continue; }
     const noPos = !!e && e.lat === null && e.lon === null;   // saved without a position: it comes back that way
     if (!e || typeof e.id !== 'string' || (!noPos && !hasPos(e)) || isNaN(Date.parse(e.t))) continue;
@@ -7717,7 +7778,7 @@ async function restoreFile(file) {
       photo: null, cond: sanitizeCond(e.cond) };
     if (e.obs === true) entry.obs = true; const seen = sanitizeSeen(e.seen); if (seen) entry.seen = seen;
     if (psrc) { try { entry.photo = await photoIn(psrc, e.photo); } catch (err) { noPhoto++; } }
-    try { await DB.put(entry); nc++; } catch (err) { bad++; } }
+    try { await DB.put(entry); nc++; if (entry.photo) said('photo', entry.photo, 'restore'); said('catch', entry.id, 'restore'); } catch (err) { bad++; } }
   const ng = groupsIn(d);
   drawMarks(); drawSaved(); renderMine(); await loadCatches();
   const short = bad || noPhoto ? ` ⚠️ ${[bad ? nOf(bad, 'catch', 'catches') : '', noPhoto ? nOf(noPhoto, 'photo') : ''].filter(Boolean).join(' and ')} couldn’t be saved. This phone’s storage may be full: free some space and restore the same file again. What’s already here is skipped.` : '';
@@ -7762,12 +7823,12 @@ async function importGpx(file) {
     if (tracks.some(x => samePath(x.pts, pts))) { dup++; continue; }
     tracks.push({ id: 't' + Date.now().toString(36) + nt, name: txt(t, 'name') || `Imported track ${tracks.length + 1}`, start, pts, dist: +dist.toFixed(3), dur: pts[pts.length - 1][2] }); nt++;
   }
-  keep('marks', marks); keep('routes', routes); keep('tracks', tracks);
+  const mine = nm ? marks.slice(-nm) : []; keep('marks', marks); keep('routes', routes); keep('tracks', tracks);
   drawMarks(); drawSaved(); renderMine();
   const got = nm + nr + nt;
   toast(got ? `Added ${nOf(nm, 'spot', 'spots')}${nr ? `, ${nOf(nr, 'route', 'routes')}` : ''}${nt ? `, ${nOf(nt, 'track', 'tracks')}` : ''} from ${from}${dup ? ` (${dup} already here)` : ''}${far ? `. ${far} ${far === 1 ? 'is' : 'are'} outside the app’s area, saved anyway` : ''}.`
     : dup ? `Everything in that file is already here (${dup}).` : 'No spots, routes or tracks in that file.', 6000);
-  if (nm) fitTo(marks.slice(-nm).filter(m => inBox(m.lat, m.lon)).map(m => [m.lat, m.lon]));
+  if (nm) fitTo(mine.filter(m => inBox(m.lat, m.lon)).map(m => [m.lat, m.lon]));
   return got;
 }
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -10266,7 +10327,7 @@ async function load() {
     D = a; SP = b; G = D.grid; creditWater();
     temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
     if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
-    if (S.port >= SP.ports.length) S.port = 0;
+    if (S.port >= SP.ports.length) S.port = 0; boatWas = { port: S.port, speed: S.speed };
     mapToPort();
     // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
     const opts = SP.ports.map((p, i) => i).sort((a, b) => SP.ports[b].lat - SP.ports[a].lat).map(i => `<option value="${i}">${esc(SP.ports[i].n)}</option>`).join('');
