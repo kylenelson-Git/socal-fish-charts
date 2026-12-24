@@ -39,11 +39,19 @@ def stations(lon0, lon1, lat0, lat1, timeout=90):
     return out
 
 
+class Gap(list):
+    """No rows because the request failed (unlike a station with no file, a 404): why."""
+    def __init__(s, why): super().__init__(); s.why = why
+
+
+MISS_MAX = 1 / 3   # as the only source, a table with more of the box's stations failed than this is an outage, not a table: the caller keeps its last good copy
+
+
 def _series(sid, days, timeout=90):
     url = f"https://www.ndbc.noaa.gov/data/{'5day2/' + sid + '_5day' if days <= 4 else 'realtime2/' + sid}.txt"
     try: lines = _get_again(url, timeout).splitlines()
-    except Exception:  # noqa: BLE001  (no standard met file for this station)
-        return []
+    except Exception as e:  # noqa: BLE001
+        return [] if isinstance(e, urllib.error.HTTPError) and e.code == 404 else Gap(e)   # 404: no standard met file for this station
     if len(lines) < 3: return []
     hdr = lines[0].lstrip("#").split()
     cut = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
@@ -81,7 +89,7 @@ def _within(st, days, deadline):
     while any(t.is_alive() for t in threads) and time.monotonic() < deadline: time.sleep(0.05)
     late = sum(1 for x in out if x is None)
     if late: print(f"NDBC direct: {late} of {len(st)} stations not read within the time limit")
-    return [x or [] for x in out]
+    return [Gap("not read in time") if x is None else x for x in out]
 
 
 def table(cols, lon0, lon1, lat0, lat1, days, limit=None):
@@ -96,6 +104,9 @@ def table(cols, lon0, lon1, lat0, lat1, days, limit=None):
         deadline = time.monotonic() + limit
         st = stations(lon0, lon1, lat0, lat1, max(1.0, min(FILE_S, limit if not polite.ndbc_only() else limit - RETRY_S - AGAIN_S)))
         series = _within(st, days, deadline)
+    gaps = [(s[0], x.why) for s, x in zip(st, series) if isinstance(x, Gap)]
+    if gaps: print(f"NDBC direct: {len(gaps)} of {len(st)} stations failed ({gaps[0][0]}: {gaps[0][1]}): {', '.join(g[0] for g in gaps)}")
+    if polite.ndbc_only() and len(gaps) > MISS_MAX * len(st): raise RuntimeError(f"{len(gaps)} of {len(st)} stations failed ({gaps[0][0]}: {gaps[0][1]})")
     buf = io.StringIO(); buf.write(",".join(cols) + "\n" + ",".join(UNITS[c] for c in cols) + "\n"); n = 0
     for (sid, name, la, lo), rows in zip(st, series):
         for t, r in sorted(rows, key=lambda x: x[0]):

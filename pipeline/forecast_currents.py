@@ -45,11 +45,16 @@ STATIONS = ["46086", "46025", "46047", "46069"]   # offshore buoys with wind
 LAM, WSCALE = 0.7, 0.95                            # trust in the wind forecast; forecast wind (10 m) to buoy height
 ALPHA = "".join(chr(c) for c in range(35, 127) if c != 92)   # wind.json's packing (wind.py)
 H = 3600
+T_START, NET_END_S = time.monotonic(), 780   # daily.yml: timeout 900 python3 forecast_currents.py. The buoy center alone is waited on until NET_END_S: the sums take about 15 s, the live copy 60 s at most
 
 
 def get(u, timeout=120, tries=2):
     err = None
     for a in range(tries):
+        if polite.ndbc_only() and "noaa.gov" in u:
+            left = NET_END_S - (time.monotonic() - T_START)
+            if left < 1: raise err or RuntimeError("no time left this run")
+            timeout = min(timeout, left)
         try:
             with urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=timeout) as r: return r.read()
         except Exception as e:  # noqa: BLE001
@@ -201,7 +206,10 @@ def record(ds, la, lo, now_h):
             print(f"  {ds}: {spare[1]} failed for the hours left out at {lo_ - h0} ({ex})")
     if U is None: raise RuntimeError(f"{ds}: nothing to work with")
     q = lambda x: np.where(np.isfinite(x), np.clip(np.rint(x), -127, 127), -128).astype("int8")
-    os.makedirs(IN, exist_ok=True); np.savez_compressed(path, h0=h0, lat=lat, lon=lon, u=q(U), v=q(V))
+    # Dec 24, 2026: hours no source gave (every one failed partway) aren't saved as the record's, or the next run, which rereads only the
+    # record's last few hours, would never ask for them again
+    n = T if a > end else max(have, a - 1) - h0 + 1
+    if n > 0: os.makedirs(IN, exist_ok=True); np.savez_compressed(path, h0=h0, lat=lat, lon=lon, u=q(U[:n]), v=q(V[:n]))
     return h0, lat, lon, U, V
 
 

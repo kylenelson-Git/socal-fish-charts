@@ -22,7 +22,7 @@ import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent 
 import numpy as np, pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
 
-T_START = time.monotonic()
+T_START, NET_END_S = time.monotonic(), 340   # daily.yml: timeout 420 python3 currents.py. The buoy center alone is waited on until NET_END_S, leaving 60 s for the live copy
 SERVERS = [] if polite.ndbc_only() else ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"]
 RETRY_S, RETRY_BEFORE_S = 10, 200   # the only source gets one more try, unless the script (420 s, daily.yml) is this far along
 NDBC = "https://dods.ndbc.noaa.gov/thredds/dodsC"
@@ -42,6 +42,10 @@ except OSError: pass
 
 
 def fetch(u, timeout):
+    if not SERVERS:
+        left = NET_END_S - (time.monotonic() - T_START)
+        if left < 1: raise RuntimeError("no time left this run")
+        timeout = min(timeout, left)
     with urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=timeout) as r:
         return r.read().decode()
 

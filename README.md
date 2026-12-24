@@ -197,7 +197,7 @@ pipeline/             NOAA download + temperature/chlorophyll model + currents (
   bait.py             the bait barges' report (Everingham Bros. Bait Co.'s published sheet) into bait.json
   landings.py         the landings' party-boat dock totals (Fish Reports Network) into landings.json; checks robots.txt, a page or two a run
   model_currents.py   NOAA WCOFS surface currents for the outer waters, regridded and scored against the radar, added to currents.json
-  ndbc.py             backup buoy source: reads NDBC directly when NOAA's ERDDAP servers refuse the runner
+  ndbc.py             the buoys, straight from NDBC's own files
   check.py            publish gate: a file that fails sanity checks is replaced by the last good copy
   static_layers.py    rebuilds structure.json (NOAA ENC Direct) and mpa.json (CDFW); run every few months
   rock.py             CDFW's hard/soft seafloor GeoTIFF (ds3091) into the rock tiles; run by hand (the map doesn't change)
@@ -427,7 +427,7 @@ by `tools/test_polite_fetch.py` with fake servers, no network):
 - D. Every request is counted, per host and per script. After the last NOAA script the build prints
   `NOAA requests this build: host n, ...` and the count by script, and a `::warning::` line for each host over its per-build
   budget (`polite.BUDGET_BUILD`). A budget only warns: nothing is ever skipped because of it.
-- E. NDBC's own buoy files (the fallback when ERDDAP won't give the buoy table, in fetch.py and now.py) keep main's pace, 6 files
+- E. NDBC's own buoy files (since Dec 24, 2026 the only source, before that the fallback when ERDDAP won't give the buoy table; fetch.py and now.py) keep main's pace, 6 files
   at a time and 90 s a file, and gain one overall limit before the script's own hard limit (daily.yml: fetch.py 900 s, now.py
   420 s). The limit is a real stop: the downloads run on daemon threads, no file starts after it, a file's timeout is cut to the
   time left, and one still hanging is left behind without keeping the script alive. The margins come from the work that follows,
@@ -484,8 +484,11 @@ Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks 
 
 (*) Since Dec 2026 these ask only NOAA's buoy center (`tools/test_buoy_center.py`): coastwatch.pfeg.noaa.gov's robots.txt bars scripted data requests,
 and in 63 builds of Dec 23 and 24 the buoy center had the same stations and hours, never older. The daily workflow sets `SFC_NDBC_ONLY` to 1; the
-repository variable `SFC_NDBC_ONLY` = 0 puts pfeg and upwell (`cwwcNDBCMet`, `ucsdHfrW2`, `ucsdHfrW6`) first again, with the buoy center behind them.
-A script run by hand without it does the same. The counts below are from before this change.
+repository variable `SFC_NDBC_ONLY` = 0 puts these first again, with the buoy center behind them: coastwatch.pfeg.noaa.gov `cwwcNDBCMet`,
+upwell.pfeg.noaa.gov `cwwcNDBCMet`, coastwatch.pfeg.noaa.gov `ucsdHfrW2`, upwell.pfeg.noaa.gov `ucsdHfrW2`, coastwatch.pfeg.noaa.gov `ucsdHfrW6`,
+upwell.pfeg.noaa.gov `ucsdHfrW6`. A script run by hand without it does the same. As the only source, the buoy center gets one more try for a dropped
+answer (never for a 404), each script stops waiting on it in time to read the live copy, and a buoy table missing more than a third of its stations
+counts as an outage: the last good copy stays. The counts below are from before this change.
 
 Requests a day per host, at the 23.3 builds a day that really ran (163 in the 7 days to Dec 13 08:30Z, counted from the Actions
 history). fetch.py's share is COUNTED: those 163 real build times replayed through each side's own code against healthy fake
@@ -546,7 +549,7 @@ Where a page is about another service than the one we call, applying it is our i
 | CoastWatch ERDDAP ([information page](https://coastwatch.pfeg.noaa.gov/erddap/information.html)) | about RSS clients: checking "every minute (don't do it!)" "would just lead to lots of unnecessary requests" | builds run about hourly; the "anything new?" listing exists as the option above |
 | NWS API ([documentation](https://www.weather.gov/documentation/services-web-api)) | about api.weather.gov, paraphrased: a User-Agent should identify the application with a way to reach you. Quoted: "The rate limit is not public information." | the user agent names the app and support@saltwaterdashboard.com. digital.weather.gov (NDFD) is a different service whose own page was not read: sending it the same user agent is our inference |
 | CO-OPS ([data API](https://tidesandcurrents.noaa.gov/api/)) | about the tides and currents API: `application` "provides an 'identifier' in automated activity / error logs" | the phones still send `application=SoCalFishCharts` (a web change). opendap.co-ops.nos.noaa.gov is a different service: Not verified |
-| NDBC ([realtime access](https://www.ndbc.noaa.gov/faq/rt_data_access.shtml)) | "We ask that you limit your retrievals to a minimal level." | NDBC's files are read only as ERDDAP's fallback, at main's pace, with the overall limit (E) |
+| NDBC ([realtime access](https://www.ndbc.noaa.gov/faq/rt_data_access.shtml)) | "We ask that you limit your retrievals to a minimal level." | NDBC's files are read once a run by now.py and fetch.py, 6 at a time, with the overall limit (E); a missing file isn't asked twice |
 
 ## When NOAA's sharp map is gone: the blend fallback (SFC_BLEND_FALLBACK)
 

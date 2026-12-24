@@ -103,6 +103,13 @@ check("1e the buoy center down: the live readings stay, with their own time, and
 n = Net(); c, out, _ = script("now", n, only="0"); check("1f switch 0: the West Coast servers first, as before", len(n.west()) == 2 and "ERDDAP failed" in out and len(data("now.json")["stations"]) == len(STN), (n.west(), out))
 n = Net(); script("now", n, only=None); check("1g switch not set (a run by hand): the same", len(n.west()) == 2, n.west())
 
+some = sorted(STN)
+part_down = lambda k: (lambda h, p: 503 if p.startswith("/data/") and p.split("/")[-1][:5] in some[:k] else None)
+nolive(); n = Net(part_down(5), live={"now.json": good}); c, out, _ = script("now", n); check("1h five stations' files fail: the others are published, and the log names the five", len(data("now.json")["stations"]) == len(STN) - 5 and all(x in out for x in some[:5]), out)
+nolive(); n = Net(part_down(len(STN) - 6), live={"now.json": good}); c, out, _ = script("now", n); check("1i most fail: an outage. The live readings stay, not a table of the six that answered", data("now.json") == good and "stations failed" in out, (len(data("now.json")["stations"]), out))
+import now as N0
+check("1j reading the buoys ends in time to read the live copy (60 s at most) before the step's 420 s", N0.LIMIT_S - N0.NDBC_MARGIN_S + 60 < 420, N0.NDBC_MARGIN_S)
+
 # ---------- the chart's buoys (fetch.py) ----------
 import fetch as F0
 def chart(net, only="1", keep=False):
@@ -125,6 +132,8 @@ check("2a fetch.py: the buoys come from the buoy center, ERDDAP's address is nev
 rows = list(csv.reader(open("in/m_buoy.csv"))); check("2b the same columns, Celsius, eight days", rows[0] == F0.EXPECT["m_buoy"] and len({r[3][:10] for r in rows[2:]}) in (8, 9) and rows[2][4].startswith("16."), rows[:3])
 c, rep, st, out, asked = chart(Net(lambda h, p: 503), keep=True); b = rep["m_buoy"]
 check("2c the buoy center down: the last good copy, and why is on record", c == 0 and b.get("stale") and "503" in st["m_buoy"]["error"] and st["m_buoy"]["fails"] == 1, (c, b, st["m_buoy"]))
+c, rep, st, out, asked = chart(Net()); c, rep, st, out, asked = chart(Net(part_down(len(STN) - 1)), keep=True); b = rep["m_buoy"]
+check("2c2 one station of them all answers: an outage on record, and the last good copy", b.get("stale") and st["m_buoy"]["fails"] == 1 and "stations failed" in st["m_buoy"]["error"] and b["stations_with_wtmp"] == len(STN), (b, st["m_buoy"]))
 s = json.load(open("in/status.json")); s["m_buoy"]["good"] = F0.iso(F0.NOW - dt.timedelta(hours=25)); json.dump(s, open("in/status.json", "w"))
 c, rep, st, out, asked = chart(Net(lambda h, p: 503), keep=True); check("2d after 24 hours the copy is too old, as before: the site keeps its last chart", c != 0 and not rep["m_buoy"]["ok"], (c, rep["m_buoy"]))
 c, rep, st, out, asked = chart(Net(), only="0"); check("2e switch 0: ERDDAP first, then the buoy center", "m_buoy" in asked and rep["m_buoy"]["url"] == "NDBC direct", asked)
@@ -141,6 +150,29 @@ n = Net(lambda h, p: "slow", live={"currents.json": good}); c, out, _ = script("
 n = Net(); c, out, m = script("currents", n, only="0"); check("3g switch 0: the West Coast servers are asked first, as before", {h for h, *_ in n.west()} == set(WEST) and len(m.SERVERS) == 2, n.west())
 n = Net(lambda h, p: "slow" if h == "dods.ndbc.noaa.gov" else None, live={"currents.json": good}); script("currents", n, only="0"); check("3h ... and one try, as before", sum(h == "dods.ndbc.noaa.gov" for h, *_ in n.log) == 1, n.log)
 
+class Clock:
+    """A clock that runs only while a request hangs (its whole timeout) or a script sleeps: the worst case, in no time."""
+    def __init__(s, net, hang): s.t, s.net, s.hang = 0.0, net, hang
+    def __call__(s, req, data=None, timeout=None, *a, **k):
+        u = req if isinstance(req, str) else req.full_url; w = s.hang(u)
+        if w: s.t += timeout * w
+        if w >= 1: raise TimeoutError("timed out")
+        return s.net(req, data, timeout)
+    def run(s, name):
+        real = time.monotonic, time.sleep; time.monotonic = lambda: s.t
+        try:
+            os.environ["SFC_NDBC_ONLY"] = "1"; (work / "dead").unlink(missing_ok=True); sys.modules.pop(name, None); urllib.request.urlopen = s; time.sleep = lambda x: setattr(s, "t", s.t + x)
+            with contextlib.redirect_stdout(io.StringIO()):
+                m = importlib.import_module(name); urllib.request.urlopen = s
+                if name == "forecast_currents": m.IN, m.OUT, m.WINDJSON = str(work / "pipeline/in"), str(work / "web/data/curfc.json"), str(work / "web/data/wind.json")
+                try: m.main()
+                except Exception:  # noqa: BLE001  (what its last lines do)
+                    if name != "forecast_currents" or not m.keep_live(): raise
+        finally: time.monotonic, time.sleep = real
+        return s.t
+slow = lambda u: .95 if "github" in u else 1 if "6km.ascii?u" in u else .95   # everything answers just in time, then the last one hangs
+nolive(); t = Clock(Net(live={"currents.json": good}), slow).run("currents"); check("3i everything slow, then a hang: done inside 420 s, and the grid already read is published", t < 420 and not data("currents.json")["grids"][0].get("reused") and len(data("currents.json")["grids"]) == 2, t)
+
 # ---------- the forecast's radar record and buoy wind (forecast_currents.py) ----------
 os.environ["SFC_NDBC_ONLY"] = "1"
 def part(fn, net, only="1"):
@@ -154,6 +186,27 @@ n = Net(); r, out = part(rec, n); check("4a the forecast's radar record: from th
 wind = lambda m: m.buoy_wind(HOUR - 45 * 24, 45 * 24 + 1)
 n = Net(); w, out = part(wind, n); check("4b the four offshore buoys' wind: from their own files, 30 days and more", set(w) == {"46086", "46025", "46047", "46069"} and all(np.isfinite(x[2]).sum() > 30 * 24 for x in w.values()) and not n.west(), (list(w), out, n.west()))
 n = Net(); part(wind, n, only="0"); check("4c switch 0: CoastWatch's copy first, as before", len(n.west()) >= 1, n.west())
+
+p = work / "pipeline/in/hfr_ucsdHfrW2.npz"; full = lambda r: np.isfinite(r[3]).any(1).mean()
+p.unlink(missing_ok=True); k = [0]
+def fifth(h, q):   # every request from the record's fifth piece on fails
+    if not q.endswith("2km.dods"): return None
+    k[0] += 1; return 503 if k[0] > 5 else None
+n = Net(fifth); r, _ = part(rec, n); a = full(r); r, _ = part(rec, Net()); check("4d a record cut short partway: the next run reads the rest", a < .5 and full(r) > .99, (a, full(r)))
+
+def main_(clock):
+    os.environ["SFC_NDBC_ONLY"] = "1"; (work / "web/data/curfc.json").unlink(missing_ok=True); return clock.run("forecast_currents")
+LIVE = {"t0h": HOUR - 3, "mark": "live"}
+t = main_(Clock(Net(live={"curfc.json": LIVE}), lambda u: 0)); check("4e the whole forecast from the buoy center alone", data("curfc.json").get("grids") and len(data("curfc.json")["grids"]) == 2, t)
+t = main_(Clock(Net(live={"curfc.json": LIVE}), lambda u: .95 if "github" in u else 1)); check("4f every request hangs, with the record on hand: a forecast from the record, inside 840 s", t < 840 and "grids" in data("curfc.json"), t)
+for f in (work / "pipeline/in").glob("hfr_*"): f.unlink()
+t = main_(Clock(Net(live={"curfc.json": LIVE}), lambda u: .95 if "github" in u else 1 if "?u" in u else .95)); check("4g no record and the data hangs: the live forecast stays, inside 890 s", t < 890 and data("curfc.json") == LIVE, t)
+
+# ---------- the counts (polite.py) ----------
+n = Net(); script("currents", n); a = sum(h == "dods.ndbc.noaa.gov" for h, *_ in n.log); c2 = Clock(Net(), lambda u: 0); c2.run("forecast_currents"); c2.net.log.clear(); c2.run("forecast_currents"); b = sum(h == "dods.ndbc.noaa.gov" for h, *_ in c2.net.log)
+os.environ["SFC_NDBC_ONLY"] = "1"; sys.modules.pop("polite"); P1 = importlib.import_module("polite"); sys.modules["polite"] = polite
+check("5 a healthy build is inside the buoy center's budget (no false warning)", 0 < a + b <= P1.BUDGET_BUILD[P1.NDBC_DODS], (a, b))
+os.environ["SFC_NDBC_ONLY"] = "0"; check("5' switch 0 is off, anything else on", not polite.ndbc_only()); os.environ["SFC_NDBC_ONLY"] = "true"; check("5'' ... so a mistyped 1 doesn't bring the West Coast servers back", polite.ndbc_only())
 
 # ---------- the workflow ----------
 Y = (ROOT / ".github/workflows/daily.yml").read_text(); line = "SFC_NDBC_ONLY: ${{ vars.SFC_NDBC_ONLY || '1' }}"

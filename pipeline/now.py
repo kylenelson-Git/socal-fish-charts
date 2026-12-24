@@ -11,8 +11,8 @@ import datetime as dt, io, json, math, os, sys, time, urllib.request
 T_START = time.monotonic()
 # daily.yml: timeout 420 python3 now.py. The NDBC fallback (E) ends NDBC_MARGIN_S before it: the work after it (reading the
 # table, the quality checks, writing now.json) took 0.2 s for the real fallback's 1,092 readings (measured Dec 13, 2026).
-LIMIT_S, NDBC_MARGIN_S = 420, 2
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
+LIMIT_S, NDBC_MARGIN_S = 420, 70 if polite.ndbc_only() else 2   # (NDBC alone: room to read the live copy too, 60 s at most)
 import pandas as pd
 
 SERVERS = ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"]
