@@ -1716,7 +1716,9 @@ function modelNote(which = 'now') {   // how well the model matched the radar to
 const curLine = d => !d ? 'no radar reading here' : (d.word === 'Slack' ? 'Slack (under 0.1 kn)' : d.way === 'none' ? `${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)` : `${d.word} · ${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)`) + (d.model ? ' · model' : '');
 const curShort = d => !d ? '' : (d.word === 'Slack' ? 'slack' : `${d.word.toLowerCase()} ${d.kn.toFixed(1)} kn`) + (d.model ? ' (model)' : '');
 const fmtWkd = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: TZ });
-const curWhen = c => { if (!c) return C ? gridSummary() : ''; const t = curEndMs(c); if (!Number.isFinite(t)) return ''; const e = new Date(t); return (Date.now() - t > 18 * 36e5 || laDay(e) !== laDay(new Date()) ? fmtWkd.format(e) + ' ' : '') + fmtClock.format(e); };   // v0.18.4: an old reading (offline, or the radar down) names its day; fixes-data: so does one from yesterday
+// a time more than 6 days old says its date as well, "Fri Dec 11, 12:15 PM": a bare "Fri" reads as this week's (requirement W7)
+const wkOld = t => Date.now() - t > 6 * 864e5, wkd = t => fmtWkd.format(t) + (wkOld(t) ? ` ${lab(laDay(new Date(t)))},` : '');
+const curWhen = c => { if (!c) return C ? gridSummary() : ''; const t = curEndMs(c); if (!Number.isFinite(t)) return ''; const e = new Date(t); return (Date.now() - t > 18 * 36e5 || laDay(e) !== laDay(new Date()) ? wkd(t) + ' ' : '') + fmtClock.format(e); };   // v0.18.4: an old reading (offline, or the radar down) names its day; fixes-data: so does one from yesterday
 const curColor = kn => kn < .25 ? '#c4e9ff' : kn < .5 ? '#4cc3ff' : kn < .8 ? '#ffd23f' : '#ff7a3d';
 function arrow(ctx, x, y, u, v, model) {   // model = hollow head and dashed shaft: an estimate, not a measurement
   const kn = Math.hypot(u, v) * 1.94384, col = curColor(kn);
@@ -3092,7 +3094,7 @@ async function keepTiles(urls) {   // website: move the boat's tiles out of reac
     await keep.put(u, r); await tiles.delete(u);
   }
 }
-const whenTxt = t => { const p = laParts(new Date(t)), h = +p.hour % 24; return `${WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()]} ${(h % 12) || 12}:${p.minute} ${h < 12 ? 'AM' : 'PM'}`; };
+const whenTxt = t => { const p = laParts(new Date(t)), h = +p.hour % 24; return `${wkd(+t)} ${(h % 12) || 12}:${p.minute} ${h < 12 ? 'AM' : 'PM'}`; };
 // ---------- the whole map, offline ----------
 // Every tile of the app's area from zoom 7 to 10, zoom 11 wherever there's water, and zoom 12 over water shallower than
 // 1,000 ft (the coast, the islands and the banks), for the blue relief, the Bottom style in use, the chart and the depth tiles.
@@ -3178,7 +3180,7 @@ function renderBoat() {
   const items = [
     [mapOk, mapOk ? `Map around ${esc(port.n)} out to ${rec.nm} nm${rec.near ? `, with close-ups of ${nOf(rec.near, 'spot', 'spots')}` : ''} (saved ${esc(whenTxt(rec.at))}${rec.failed ? `; ${rec.failed} tiles missing` : ''})` : `Map around ${esc(port ? port.n : 'your harbor')}: not saved yet`],
     [!look ? false : look.late ? 'old' : true, look ? `Water temperatures from ${esc(look.words)}${look.why ? `. ${esc(look.why)}` : ''}` : 'Water chart: not loaded'],
-    [!!W, W ? `Wind and seas forecast through ${esc(wxWhen(W.T[W.T.length - 1]).split(' ')[0])}` : 'Wind and seas forecast: not loaded'],
+    [!!W, W ? `Wind and seas forecast through ${esc(wkd(W.T[W.T.length - 1]).replace(/,$/, ''))}` : 'Wind and seas forecast: not loaded'],
     [!!C, C ? 'Currents (the latest radar and the model)' : 'Currents: not loaded'],
     [tidesOk, tidesOk ? `Tides at ${esc(st[1])}, today and the next 2 days` : 'Tides: not saved yet'],
     [true, `Your spots, routes, tracks and catch log (always on this phone)`],
@@ -3813,7 +3815,7 @@ function curHours(iso) {
   for (let h = h0; h <= h0 + 73; h++) { const t = h * 36e5; if (hourOf(t) % 3 === 2 && laDay(new Date(t)) === iso && fcOk(t)) out.push(t); }
   return out;
 }
-const curDayNow = () => curSel ? laDay(new Date(curSel.t)) : null, curHour = () => curSel ? `${dayWord(curDayNow())} ${hourTxt(curSel.t)}` : '';
+const curDayNow = () => curSel ? laDay(new Date(curSel.t)) : null, curHour = () => curSel ? `${wkOld(curSel.t) ? lab(curDayNow()) + ',' : dayWord(curDayNow())} ${hourTxt(curSel.t)}` : '';
 function curPickDay(iso) {   // iso: a day, or null for now; keeps the hour that was showing, else the one nearest 2 PM. False when that day has nothing
   if (!iso) { curSel = null; return true; }
   const hs = curHours(iso); if (!hs.length) return false;
@@ -3904,7 +3906,7 @@ function wbUI() {   // the two buttons, and the tag that says their days differ
     if (on) { const h = `<span>${esc(ov)}</span><em>${esc(two)}</em><u aria-hidden="true">▴</u>`; if (d.dataset.h !== h) { d.innerHTML = h; d.dataset.h = h; } d.setAttribute('aria-label', `${says}: ${ov}, ${two}. Pick another day.`); } };
   const td = t ? tempsDayNow() : null, back = dayIdx != null && HIST && S.ov === 'temp';
   set('#wbT', t, td, back ? dayWord(td) : 'Latest', td ? lab(td) : '', S.ov === 'chl' ? 'Water color' : 'Water temperature'); $('#btnTemps b').textContent = S.ov === 'chl' ? 'Color' : 'Temps';
-  const at = curDayNow(), nw = curNowIs(); set('#wbC', c, at, at ? dayWord(at) : nw.word, at ? hourTxt(curSel.t) : nw.two, 'Currents');
+  const at = curDayNow(), nw = curNowIs(); set('#wbC', c, at, at ? wkOld(curSel.t) ? lab(at) : dayWord(at) : nw.word, at ? hourTxt(curSel.t) : nw.two, 'Currents');
   if ((shelfOf === 'temps' && !t) || (shelfOf === 'cur' && !c)) shelf(null);
   $('#difDays').hidden = !(t && c && td && td !== (at || nw.day || laDay(new Date())));
 }
@@ -4087,7 +4089,7 @@ function renderToday() {
   ].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
   $('#buoyTable tbody').innerHTML = D.buoys.map(b => `<tr><td>${esc(b.name.split(/[-,(]/)[0].trim())}<br><span class="fine">${esc(b.id)}${b.used ? '' : ' · not used'}</span></td><td class="n">${b.f != null ? b.f.toFixed(1) + '°' : '—'}</td><td class="n">${b.f24 != null ? b.f24.toFixed(1) + '°' : '—'}</td></tr>`).join('');
   const m = h.buoyEnd.match(/^(\w+) \w+ \d+, (.+?) PST$/);
-  stampTxt = `buoys ${m ? m[1] + ' ' + m[2] : h.buoyEnd}`; paintStamp();
+  stampTxt = `buoys ${m && !wkOld(Date.parse(D.built)) ? m[1] + ' ' + m[2] : h.buoyEnd.replace(/ PST$/, '')}`; paintStamp();
 }
 // the temperatures' day as the stamp says it: the newest sharp satellite day (Home's chip says the same, through these). A build
 // without NOAA's sharp map (pipeline SFC_BLEND_FALLBACK: stats.src 'blend') has no sharp day: the blend's day, and it says "blend"
@@ -4107,7 +4109,7 @@ const fromDir = deg => deg == null ? '' : COMPASS[Math.round(deg / 22.5) % 16];
 // 90 minutes, a warning past 3 hours, and nothing shown as "now" past 12 hours.
 const obsAgeH = t => t ? (Date.now() - Date.parse(t.replace('Z', ':00Z'))) / 36e5 : Infinity;
 const obsTime = t => { if (!t) return ''; const d = new Date(t.replace('Z', ':00Z')), h = (Date.now() - d) / 36e5;
-  return `${laDay(d) !== laDay(new Date()) ? fmtWkd.format(d) + ' ' : ''}${fmtClock.format(d)}${h >= 1.5 ? ` (${Math.round(h)} h old)` : ''}${h > 3 ? ' ⚠️ old reading' : ''}`; };
+  return `${laDay(d) !== laDay(new Date()) ? wkd(+d) + ' ' : ''}${fmtClock.format(d)}${h >= 1.5 ? ` (${Math.round(h)} h old)` : ''}${h > 3 ? ' ⚠️ old reading' : ''}`; };
 async function loadNow() {
   try { NOW = await fetch('data/now.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return; }
   renderNow();
@@ -6468,7 +6470,7 @@ function loadLive(force) {
 const wcls = kn => kn == null ? '' : kn < 10 ? 'w0' : kn < 15 ? 'w1' : kn < 20 ? 'w2' : 'w3';
 const windArrow = d => d == null ? '' : `<svg viewBox="0 0 12 12" style="transform:rotate(${(d + 180) % 360}deg)" aria-hidden="true"><path d="M6 1v9M2.6 4.4 6 1l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
 const windTxt = o => o.kn < 1 ? 'Calm' : `${Math.round(o.kn)} kn${o.dir != null ? ` from ${fromDir(o.dir)}` : ''}${o.gust != null && o.gust > o.kn + 2 ? `, gusts ${Math.round(o.gust)}` : ''}`;
-const ageTxt = t => { const m = Math.round((Date.now() - t) / 6e4); return `${fmtClock.format(t)}${m > 90 ? ` (${Math.round(m / 60)} h old)` : ''}`; };
+const ageTxt = t => { const m = Math.round((Date.now() - t) / 6e4); return `${laDay(new Date(t)) !== laDay(new Date()) ? wkd(t) + ' ' : ''}${fmtClock.format(t)}${m > 90 ? ` (${Math.round(m / 60)} h old)` : ''}`; };
 
 // map layer: wind arrows (live stations and buoys) and sea heights (buoys)
 const wxL = L.layerGroup();
@@ -6592,7 +6594,7 @@ function seasTxt(p, withFt = true) {
 const wxNowIdx = () => { if (!W) return 0; const now = Date.now(); let b = 0; W.T.forEach((t, i) => { if (Math.abs(t - now) < Math.abs(W.T[b] - now)) b = i; }); return b; };
 const wxFrame = () => !W ? 0 : wxF == null ? wxNowIdx() : Math.min(wxF, W.t.length - 1);
 const wxLiveOn = () => S.wind || (S.mode === 'wind' && wxF == null);
-const wxWhen = t => { const p = laParts(new Date(t)), h = +p.hour % 24; return `${WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()]} ${(h % 12) || 12} ${h < 12 ? 'AM' : 'PM'}`; };
+const wxWhen = t => { const p = laParts(new Date(t)), h = +p.hour % 24; return `${wkd(+t)} ${(h % 12) || 12} ${h < 12 ? 'AM' : 'PM'}`; };
 const mercLat = (py, n) => Math.atan(Math.sinh(Math.PI * (1 - 2 * py / n))) * 180 / Math.PI, mercLon = (px, n) => px / n * 360 - 180;
 function wxGrid(lat, lon, f) {   // the grid with a wind forecast here at W's frame f: { g, ff (its frame), x, y }, or null
   let [x, y] = wxXY(lat, lon); if (wxVec(f, x, y)) return { g: W, ff: f, x, y };
@@ -6755,10 +6757,10 @@ function wxUI() {
   const wpx = $('#wxDays').clientWidth;
   if (W.daysFor !== `${W.built}|${wpx}` && wpx) {   // day names under the slider at each day's first frame: full where there's room, else two letters
     const st = []; let last = '';
-    W.T.forEach((t, i) => { const p = laParts(new Date(t)); if (p.day !== last) { last = p.day; st.push({ x: i / (n - 1) * wpx, d: WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()] }); } });
+    W.T.forEach((t, i) => { const p = laParts(new Date(t)); if (p.day !== last) { last = p.day; st.push({ x: i / (n - 1) * wpx, d: wkOld(t) ? fmtMonDay.format(t) : WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()] }); } });
     if (st.length > 1 && st[1].x - st[0].x < 20) st.shift();   // a sliver of today: start with tomorrow
     $('#wxDays').innerHTML = st.map((o, k) => { const room = (k + 1 < st.length ? st[k + 1].x : wpx) - o.x;
-      return room >= 30 ? `<span style="left:${o.x.toFixed(0)}px">${o.d}</span>` : room >= 19 ? `<span style="left:${o.x.toFixed(0)}px">${o.d.slice(0, 2)}</span>` : ''; }).join('');
+      return / /.test(o.d) && room < 44 ? '' : room >= 30 ? `<span style="left:${o.x.toFixed(0)}px">${o.d}</span>` : room >= 19 ? `<span style="left:${o.x.toFixed(0)}px">${o.d.slice(0, 2)}</span>` : ''; }).join('');
     W.daysFor = `${W.built}|${wpx}`;
   }
 }
@@ -6818,7 +6820,7 @@ function wxStrip(ll) {
   const from = Math.max(0, wxNowIdx() - (wxFrame() < wxNowIdx() ? wxNowIdx() - wxFrame() : 0)), cols = []; let last = '';
   for (let i = from; i < W.t.length; i++) {
     const p = wxPoint(ll, i); if (!p) continue;
-    const lp = laParts(new Date(W.T[i])), h = +lp.hour % 24, day = lp.day !== last ? WEEKDAY[new Date(Date.UTC(+lp.year, +lp.month - 1, +lp.day, 12)).getUTCDay()] : ''; last = lp.day;
+    const lp = laParts(new Date(W.T[i])), h = +lp.hour % 24, day = lp.day !== last ? wkOld(W.T[i]) ? fmtMonDay.format(W.T[i]) : WEEKDAY[new Date(Date.UTC(+lp.year, +lp.month - 1, +lp.day, 12)).getUTCDay()] : ''; last = lp.day;
     cols.push(`<button type="button" class="fc${day && cols.length ? ' day' : ''}${i === wxFrame() ? ' sel' : ''}" data-wxf="${i}" aria-label="${esc(wxWhen(W.T[i]))}: ${Math.round(p.kt)} knots${p.seas != null ? `, seas ${Math.round(p.seas)} feet` : ''}">`
       + `<div class="fd">${day || '&nbsp;'}</div><div class="ft">${(h % 12) || 12}${h < 12 ? 'a' : 'p'}</div><div class="fw ${wcls(p.kt)}">${p.kt >= 1 ? windArrow(p.dir) : ''}${Math.round(p.kt)}</div>`
       + `<div class="fg">${p.gust != null ? 'g' + Math.round(p.gust) : '&nbsp;'}</div><div class="fv">${p.seas != null ? Math.round(p.seas) + '′' : '–'}</div>`
@@ -6983,6 +6985,7 @@ function landHeadline(f) {   // what to put on the map: their target fish if it 
 }
 function landDayName(d, short) {
   if (d === laDay(new Date())) return 'Today'; if (d === laDay(new Date(Date.now() - 864e5))) return 'Yesterday';
+  if (short && daysSince(d) > 6) return lab(d);   // (more than 6 days old: its date, W7)
   return new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', short ? { weekday: 'short', timeZone: 'UTC' } : { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 const tripTxt = s => (s || '').replace(/\b1\/2\b/g, '½').replace(/\b3\/4\b/g, '¾').replace(/\bDay\b/g, 'day');
@@ -10968,7 +10971,7 @@ function refreshAll() {
     // fixes-data (Dec 14): the build names its day when it isn't today's, and only what loaded this time is "checked just now"
     // (loadAlerts, loadForecast and loadWind keep what they had when they fail, so each records when it last got through)
     const bt = D ? new Date(D.built.replace(/(T\d\d:\d\d)Z$/, '$1:00Z')) : null, cur = curWhen();
-    const built = bt && Number.isFinite(+bt) ? (laDay(bt) !== laDay(new Date()) ? fmtWkd.format(bt) + ' ' : '') + fmtClock.format(bt) : '';
+    const built = bt && Number.isFinite(+bt) ? (laDay(bt) !== laDay(new Date()) ? wkd(+bt) + ' ' : '') + fmtClock.format(bt) : '';
     const did = [], miss = [], and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
     (alertsAt >= t0 && !alertsFailed ? did : miss).push('warnings'); (fcOkAt >= t0 ? did : miss).push('forecasts'); (windOkAt >= t0 ? did : miss).push('wind');
     const chk = (did.length ? ` ${and(did).replace(/^./, x => x.toUpperCase())} checked just now.` : '') + (miss.length ? ` Couldn’t check ${and(miss)} just now.` : '');

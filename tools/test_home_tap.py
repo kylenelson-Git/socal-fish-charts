@@ -2,11 +2,12 @@
 A warning that comes in while a finger is on a Home tile changes neither which tile opens nor that it opens; the warning shows a moment after.
 Made-up warnings only; the local fixture with all outside requests blocked.
     python3 tools/run_gate.py --only test_home_tap.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_home_tap.py)"""
-import asyncio, datetime, json, sys
+import asyncio, datetime, json, os, sys
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment: Fri Dec 11, 12:15 PM
 H = lambda h: datetime.timedelta(hours=h)
+SHOTS = os.environ.get("TEST_SHOTS", "")   # a folder: pictures for a person to look at
 fails, passes = [], 0
 def check(name, ok, info=None):
     global passes
@@ -28,12 +29,12 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
 
-        async def page(when=FIX, vp=(390, 844), state=None):
+        async def page(when=FIX, vp=(390, 844), state=None, answer=0, more={}):
             ctx = await b.new_context(viewport={"width": vp[0], "height": vp[1]}, device_scale_factor=1, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
-            ls = {"sfc.test": "1", "sfc.ver": '"0.36.71"', "sfc.portSet": "1", "sfc.tipsSeen": "1", "sfc.lastBackup": str(int(FIX.timestamp() * 1000)), "sfc.state": json.dumps({"port": 3, "screen": "day", **(state or {})})}
+            ls = {"sfc.test": "1", "sfc.ver": '"0.36.71"', "sfc.portSet": "1", "sfc.tipsSeen": "1", "sfc.lastBackup": str(int(FIX.timestamp() * 1000)), "sfc.state": json.dumps({"port": 3, "screen": "day", **(state or {})}), **more}
             await ctx.add_init_script(f"try {{ if (!localStorage.getItem('sfc.test')) for (const [k, v] of Object.entries({json.dumps(ls)})) localStorage.setItem(k, v); }} catch (e) {{}}")
             pg = await ctx.new_page(); pg.set_default_timeout(8000); pg.errs = []; pg.on("pageerror", lambda e: pg.errs.append(str(e)[:300]))
-            pg.answer = {"type": "FeatureCollection", "updated": FIX.strftime("%Y-%m-%dT%H:%M:%S+00:00"), "features": []}; pg.gate = asyncio.Event(); pg.gate.set(); pg.asked = 0
+            pg.answer = {"type": "FeatureCollection", "updated": FIX.strftime("%Y-%m-%dT%H:%M:%S+00:00"), "features": []} if answer == 0 else answer; pg.gate = asyncio.Event(); pg.gate.set(); pg.asked = 0
             await pg.clock.set_system_time(when)
             async def net(r):
                 u = r.request.url
@@ -89,8 +90,27 @@ async def main():
             ctx, pg = await page(); await ask(pg); await down(pg, 3, r[1] + 40); await pg.wait_for_timeout(40); pg.gate.set(); t = await banner(pg, 4000); await up(pg)
             check("8_a_finger_that_stays_never_hides_it_past_2_seconds", t is not None and t <= 2400, t); await ctx.close()
 
+        async def s_dates():   # W7: a phone that last had a signal on Dec 11. Three days on, a weekday is enough; 25 days on, every old day says its date
+            at = int(FIX.timestamp() * 1000); saved = {"sfc.alerts": json.dumps({"schema": 2, "at": at, "list": [], "damaged": False, "history": [], "partial": False, "seen": []}), "sfc.boat": json.dumps({"at": at, "port": "Point Loma", "nm": 15, "z": 13, "near": 0, "n": 10, "failed": 0})}
+            for days in (3, 25):
+                ctx, pg = await page(FIX + H(24 * days), answer=None, more=saved); await pg.wait_for_timeout(600); old = days > 6
+                chip = await pg.evaluate("document.querySelector('#warnChip').innerText.trim()"); want = "Warnings not checked since Fri " + ("Dec 11, " if old else "") + "12:15 PM"
+                check(f"7_warnings_not_checked_since_{days}_days_ago", chip == want, chip)
+                if old: await pg.screenshot(path=SHOTS + "readings-w7-home.png") if SHOTS else None
+                await pg.evaluate("sfcT.home.go('plan')"); await pg.wait_for_timeout(500); await pg.evaluate("document.querySelector('[data-card=offline] .hcbtn').click()"); await pg.wait_for_timeout(300)
+                boat = await pg.evaluate("document.querySelector('#boatList').innerText"); card = await pg.evaluate("document.querySelector('[data-card=offline]').innerText")
+                check(f"7_the_offline_card_{days}_days_on", ("Fri Dec 11, 12:15 PM" if old else "Fri 12:15 PM") in boat and ("Fri Dec 11, 12:15 PM" if old else "Fri 12:15 PM") in card and ("forecast through Wed Dec 16\n" if old else "forecast through Wed\n") in boat + "\n", [boat, card])
+                await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(900)
+                tags = await pg.evaluate("[...document.querySelectorAll('.lml')].map(e => e.innerText.replace(/\\s+/g, ' ').trim()).filter(t => / · (Sun|Mon|Tue|Wed|Thu|Fri|Sat|Dec \\d+)$/.test(t))")
+                bare = [t for t in tags if not t[-1].isdigit()]; check(f"7_fish_counts_on_the_map_{days}_days_on", len(tags) > 0 and (len(bare) == 0 if old else len(bare) == len(tags)), tags)
+                await pg.evaluate("document.querySelector('#modes [data-mode=wind]').click()"); await pg.wait_for_timeout(1200)
+                lab = await pg.evaluate("document.querySelector('#wxLabel').innerText"); ds = await pg.evaluate("[...document.querySelectorAll('#wxDays span')].map(e => e.innerText)"); fits = await pg.evaluate("(() => { const e = document.querySelector('#wxLabel'); return e.scrollWidth <= e.clientWidth; })()")
+                check(f"7_the_wind_view_{days}_days_on", (lab == "Wed Dec 16, 11 AM · old forecast" and len(ds) > 0 and all(d.startswith("Dec ") for d in ds)) if old else (lab.startswith("Mon ") and "Tue" in ds and "Dec" not in lab), [lab, ds]); check(f"7_the_wind_bars_words_fit_{days}_days_on", fits, lab)
+                if old: await pg.screenshot(path=SHOTS + "readings-w7-wind.png") if SHOTS else None
+                check("7_no_errors", not pg.errs, pg.errs); await ctx.close()
+
         ran = set(sys.argv[2:])
-        for f in (s_held, s_after, s_shown):
+        for f in (s_held, s_after, s_shown, s_dates):
             if ran and f.__name__ not in ran: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])

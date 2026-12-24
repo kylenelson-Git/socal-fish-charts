@@ -611,7 +611,7 @@ window.sfcHomeStart = A => {
     chip.setAttribute('aria-label', words); chip.title = words;
     chip.className = 'hchip unchecked failed'; if (t) t.textContent = words; else chip.textContent = words; chip.hidden = false;
   }
-  const when = ms => `${laDay(new Date(ms)) === laDay(new Date()) ? '' : fmtWkd.format(ms) + ' '}${fmtClock.format(ms)}`;
+  const when = ms => `${laDay(new Date(ms)) === laDay(new Date()) ? '' : `${fmtWkd.format(ms)} ${Date.now() - ms > 6 * 864e5 ? `${A.lab(laDay(new Date(ms)))}, ` : ''}`}${fmtClock.format(ms)}`;   // (more than 6 days ago: its date too, W7)
 
   // the picture: today's temperatures about 20 miles across, centered a little offshore of the port. Its colors are fit to what's
   // in it by the Temps map's own rule (app.js fitRange: the 2nd to 98th percentile, to the half degree, at least 2°F) and a scale
