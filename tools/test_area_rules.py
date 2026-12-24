@@ -58,7 +58,7 @@ LINES = {
     "Tijuana River Mouth SMCA": "limited take: only anchovy, sardine, Pacific mackerel and jack mackerel, by hand-held dip net; no hook and line",
 }
 FARNSWORTH = "NOAA’s depth grid reads 18 fm on top; the pinnacles can come shallower than the grid shows. Inside Farnsworth Offshore SMCA: pelagic fish such as yellowtail and tuna by hook and line or spear, white seabass by spear only, no calico or sand bass, no bottom fish."
-CORONADO = "Canyon edges in Mexican waters: you need a Mexican fishing license and a boat permit."
+CORONADO = "Canyon edges in Mexican waters: each person needs a Mexican fishing permit. Check Mexico’s boat and entry paperwork before you cross."
 # The reserve file and the spots before this change (v0.36.47), everything but the wording
 SHAPES = "4c4c757f1e483cdce72190088584df6b02217288498844b48f99713627893c14"
 PINS = "aa2027bbae4ad89fc92b85d78201b9e283c61387ca8702b04c3bcdfa9aa5d168"

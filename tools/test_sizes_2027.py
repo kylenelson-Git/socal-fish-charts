@@ -4,6 +4,7 @@ the fish tip on the map (with the phone in another time zone, and with the app l
 Runs on the local fixture with all outside requests blocked. Made-up trips only."""
 import asyncio
 import datetime as dt
+import re
 import sys
 
 from playwright.async_api import async_playwright
@@ -204,11 +205,28 @@ async def plan_left_open(b):
         await pg.context.close()
 
 
+async def words(b):
+    """Mexico: only what CONAPESCA's page confirms, a permit for each person (Kyle, Dec 23, 2026). Rockfish and lingcod: the Groundfish Exclusion Areas are named, as sculpin's line does."""
+    pg = await open_app(b, dt.datetime(2026, 12, 20, 20, tzinfo=UTC))
+    app = await pg.evaluate("fetch('app.js').then(r => r.text())"); spots = await pg.evaluate("fetch('data/spots.json').then(r => r.json()).then(j => j.spots.map(s => [s.n, s.note || '', sfcT.plan.mex(s.lat, s.lon)]))")
+    old = re.compile(r"(licen[sc]e and (a )?boat permit|Mexican (fishing )?licen[sc]e)", re.I)
+    check("no line still asks for a Mexican license and boat permit", not old.search(app) and not any(old.search(n) for _, n, _ in spots), [m.group(0) for m in old.finditer(app)][:9])
+    say = [(n, t) for n, t, _ in spots if "permit" in t]
+    check("the four spot notes with paperwork say the same thing", len(say) == 4 and all("each person needs a Mexican fishing permit. Check Mexico’s boat and entry paperwork before you cross." in t for _, t in say), say)
+    t = await preset(pg, "wahoo"); check("wahoo tip", "South of the border, Mexican rules apply and each person needs a Mexican fishing permit." in t, t)
+    gea = "Groundfish Exclusion Areas such as The 43 are closed to rockfish and lingcod all year."
+    for p in ("rockfish", "vermilion", "bocaccio", "lingcod"):
+        t = await preset(pg, p); check(f"{p} tip names the exclusion areas once", t.count(gea) == 1, t)
+    for f in ("Rockfish", "Vermilion rockfish", "Bocaccio", "Lingcod"):
+        r = await pg.evaluate("f => sfcT.num.fishRule(f, '2027-04-20T20:00:00Z')", f); check(f"{f} in April 2027 names the exclusion areas once", r.count(gea) == 1, r)
+    await pg.context.close()
+
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(args=["--no-sandbox"])
         jobs = [by_date(b), tips(b, LAST, False, "Asia/Tokyo"), tips(b, FIRST, True, "Asia/Tokyo"), tips(b, LAST, False, "Pacific/Honolulu"), tips(b, FIRST, True, "Pacific/Honolulu"),
-                overnight(b, "America/Los_Angeles"), overnight(b, "Asia/Tokyo"), deep_reef(b), plans(b), plan_left_open(b)]
+                overnight(b, "America/Los_Angeles"), overnight(b, "Asia/Tokyo"), deep_reef(b), plans(b), plan_left_open(b), words(b)]
         limit = asyncio.Semaphore(2)
 
         async def one(job):

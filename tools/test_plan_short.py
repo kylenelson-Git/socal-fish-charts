@@ -278,7 +278,7 @@ async def places(b):
     shows("Mexican waters", r, {"that U.S. marine alerts don't reach there": r"Mexican waters are outside this marine alert feed"})
     check("KEEP Mexican waters: the sample has a place there", r["P"]["spots"], r["P"]["spots"])
     for s in r["P"]["spots"][:1]:
-        shows("Mexican waters", r, {"the license and permit note beside the place": r"Mexican waters: license and boat permit"}, beside(r, s["n"]))
+        shows("Mexican waters", r, {"the permit note beside the place": r"Mexican waters: fishing permit for each person; check boat and entry papers"}, beside(r, s["n"]))
     await pg.context.close()
     pg = await open_plan(b, APR)
     r = await plan(pg, "protected area", choose("Yellowtail", "15"))

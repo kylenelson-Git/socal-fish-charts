@@ -90,7 +90,7 @@ async def main():
             await pg.evaluate(swipe, [90, 20]); await pg.wait_for_timeout(300); s = await pg.evaluate(STATE); check("swipe_up_opens_everything", not s["short"], s["expanded"])
             await look(pg, OPEN); await pg.evaluate(swipe, [20, 60]); s = await pg.evaluate(STATE); check("swipe_down_doesnt", s["short"])
             await pg.evaluate(swipe, [40, 34]); s = await pg.evaluate(STATE); check("a_shaky_tap_doesnt", s["short"])
-            s = await look(pg, MEX); check("mexico_note_without_a_tap", s["short"] and "Mexican waters" in s["notes"] and "CONAPESCA" in s["notes"], s["notes"]); await pg.screenshot(path=f"{OUT}/mexico.png")
+            s = await look(pg, MEX); check("mexico_note_without_a_tap", s["short"] and "Mexican waters" in s["notes"] and "each person needs a Mexican fishing permit (CONAPESCA)" in s["notes"] and "boat and entry paperwork" in s["notes"], s["notes"]); await pg.screenshot(path=f"{OUT}/mexico.png")
             s = await look(pg, SHUT, 12); check("closed_area_note_without_a_tap", s["short"] and "Laguna Beach" in s["notes"] and "aren’t the legal lines" in s["notes"], s["notes"]); await pg.screenshot(path=f"{OUT}/closed.png")
             # a named spot leads with its name; a danger in its note is never folded away
             async def spot(id):
