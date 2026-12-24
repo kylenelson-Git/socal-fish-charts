@@ -173,28 +173,37 @@ const drawTop = () => { if (setTop) drawnBy('settings', setTop, { top: setTop })
 door.late.settings = () => { if (!$('#setCard').hidden) drawTop(); };
 if (setTop) { const l = () => { if (!siteLate) { siteLate = true; if (!setTop.childElementCount) door.late.settings(); } }; document.addEventListener('DOMContentLoaded', l); setTimeout(l, 10000); }
 // Marks, routes and tracks are lists in the phone's storage, and two tabs can have the app open. Each tab remembers what it last saw there (was), so a
-// save writes only what this tab changed on top of what is stored now. Nothing is dropped from a list unless Delete was tapped on it here (gone) or
-// it is no longer there because another tab deleted it.
+// save writes only what this tab changed on top of what is stored now. Nothing is dropped from a list unless Delete was tapped on it, here (gone) or in
+// another tab. A delete leaves a small note of its own (sfc.gone.<list>.<id>: when), because a list without a spot proves nothing: browsers pass
+// storage between tabs with a delay, and an older version of the app saves the list as it knew it. Such a list is put right again.
 const keptAt = {}, rawOf = k => { try { return localStorage.getItem('sfc.' + k); } catch (e) { return null; } };
 const listIn = raw => { try { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : null; } catch (e) { return null; } };
+const GONE = 'sfc.gone.', isGone = (k, id) => { try { return localStorage.getItem(`${GONE}${k}.${id}`) !== null; } catch (e) { return false; } };
+const noteGone = (k, id, on) => { try { if (on) localStorage.setItem(`${GONE}${k}.${id}`, String(Date.now())); else localStorage.removeItem(`${GONE}${k}.${id}`); } catch (e) { /* a full phone: at worst it comes back */ } };
+const goneKeys = () => { try { return Object.keys(localStorage).filter(q => q.startsWith(GONE)); } catch (e) { return []; } };
+for (const q of goneKeys()) try { if (!(Date.now() - localStorage.getItem(q) < 365 * 864e5)) localStorage.removeItem(q); } catch (e) { /* next time */ }
 const textOf = list => new Map(list.map(x => [x.id, JSON.stringify(x)]));
 function keptOpen(k) {
   const v = listIn(rawOf(k)) || []; if (giveIds(k, v)) store.set(k, v);   // (from before ids; on a full phone they are worked out again next time, the same)
-  keptAt[k] = { raw: rawOf(k), was: textOf(v), gone: new Set(), back: new Set() }; return v;
+  for (const x of v) if (isGone(k, x.id)) noteGone(k, x.id, false);
+  keptAt[k] = { raw: rawOf(k), was: textOf(v), gone: new Set(), back: new Set(), era: rawOf('emptied') }; return v;
 }
 function keptMix(was, mine, theirs) {   // one spot changed in both tabs: what this tab changed, over the rest of the other's
   const o = { ...theirs }; for (const q of new Set([...Object.keys(was), ...Object.keys(mine)])) if (JSON.stringify(was[q]) !== JSON.stringify(mine[q])) { if (q in mine) o[q] = mine[q]; else delete o[q]; }
   return o;
 }
-function keptJoin(k, v, theirs) {   // v, this tab's list, takes in what another tab saved
-  const at = keptAt[k]; giveIds(k, theirs); const th = new Map(theirs.map(x => [x.id, x])), mix = new Map(), own = [];
-  v.forEach((m, i) => { const t = th.get(m.id), w = at.was.get(m.id), same = JSON.stringify(m) === w;
+function keptJoin(k, v, theirs) {   // v, this tab's list, takes in what another tab saved; true if the stored list needs putting right
+  const at = keptAt[k], era = rawOf('emptied'), emptied = era !== null && era !== at.era, stay = new Map(), dead = new Set(); at.era = era; let heal = false;
+  giveIds(k, theirs); const th = new Map(theirs.map(x => [x.id, x])), mix = new Map(), own = [];
+  v.forEach((m, i) => { const t = th.get(m.id), w = at.was.get(m.id), same = JSON.stringify(m) === w, gone = isGone(k, m.id);
+    if (gone && !same) at.back.add(m.id);   // deleted there, new or changed here since: it stays
     if (t) mix.set(m.id, w === undefined ? m : same ? t : keptMix(JSON.parse(w), m, t));
-    else if (w === undefined) own.push([m, i]);   // new here
-    else if (!same) { at.back.add(m.id); own.push([m, i]); } });   // deleted there, changed here since: it stays
-  const out = theirs.filter(x => !at.gone.has(x.id)).map(x => mix.get(x.id) || x); let end = v.length; for (let n = own.length - 1; n >= 0 && own[n][1] === end - 1; n--) end--;
+    else if (w === undefined || (gone && !same)) own.push([m, i]);   // new here
+    else if (!emptied && !gone) { own.push([m, i]); stay.set(m.id, w); heal = true; } });   // nobody deleted it: the other list was an old one
+  for (const x of theirs) if (isGone(k, x.id) && !at.back.has(x.id) && !at.gone.has(x.id)) { dead.add(x.id); heal = true; }   // an old list again, with one that was deleted
+  const out = theirs.filter(x => !at.gone.has(x.id) && !dead.has(x.id)).map(x => mix.get(x.id) || x); let end = v.length; for (let n = own.length - 1; n >= 0 && own[n][1] === end - 1; n--) end--;
   for (const [m, i] of own) if (i < end) out.splice(Math.min(i, out.length), 0, m); else out.push(m);   // put back by Undo: where it was; added last here: still last
-  v.length = 0; for (const x of out) v.push(x); at.was = textOf(theirs);
+  v.length = 0; for (const x of out) v.push(x); at.was = textOf(theirs.filter(x => !dead.has(x.id))); for (const [id, w] of stay) at.was.set(id, w); return heal;
 }
 function keep(k, v, { gone, back, restored, quiet } = {}) {   // gone: Delete was tapped on this id; back: Undo was; restored: what's new comes from a backup; quiet: the caller says when it fails
   const at = keptAt[k], tell = [];
@@ -204,18 +213,21 @@ function keep(k, v, { gone, back, restored, quiet } = {}) {   // gone: Delete wa
     for (const [id, x] of at.was) if (!here.has(id) && !at.gone.has(id)) v.push(JSON.parse(x));
     const raw = rawOf(k), theirs = raw !== null && raw !== at.raw ? listIn(raw) : null; if (theirs) keptJoin(k, v, theirs);   // (storage the phone cleared, or a damaged list, is not a delete: this tab's list is written back)
   }
+  const down = at ? [...at.gone].filter(id => !v.some(x => x.id === id)) : [], up = at ? v.filter(x => isGone(k, x.id) && (at.back.has(x.id) || at.was.get(x.id) !== JSON.stringify(x))).map(x => x.id) : [];
+  for (const id of down) noteGone(k, id, true); for (const id of up) noteGone(k, id, false);   // the notes first: another tab reads the list the moment it's saved
   const ok = store.set(k, v); keepFailed = !ok;
+  if (ok) { for (const id of down) if (!isGone(k, id)) noteGone(k, id, true); } else { for (const id of down) noteGone(k, id, false); for (const id of up) noteGone(k, id, true); }
   if (!ok) { if (!quiet) setTimeout(() => toast('⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything), then delete some old tracks.', 12000), 50); return false; }
   if (at) {
     const now = textOf(v); for (const [id, x] of now) { const w = at.was.get(id); if (w === undefined) tell.push([id, at.back.has(id) ? 'restore' : 'add']); else if (w !== x) tell.push([id, 'change']); }
     for (const id of at.was.keys()) if (!now.has(id)) tell.push([id, 'delete']);
-    keptAt[k] = { raw: rawOf(k), was: now, gone: new Set(), back: new Set() }; for (const [id, act] of tell) said(KEPT[k], id, act);
+    keptAt[k] = { raw: rawOf(k), was: now, gone: new Set(), back: new Set(), era: rawOf('emptied') }; for (const [id, act] of tell) said(KEPT[k], id, act);
   }
   return true;
 }
 function keptCheck() {   // another tab saved: this one shows it too
   let any = false;
-  for (const [k, v] of [['marks', marks], ['routes', routes], ['tracks', tracks]]) { const at = keptAt[k], raw = rawOf(k), theirs = raw !== null && raw !== at.raw ? listIn(raw) : null; if (theirs) { keptJoin(k, v, theirs); at.raw = raw; any = true; } }
+  for (const [k, v] of [['marks', marks], ['routes', routes], ['tracks', tracks]]) { const at = keptAt[k], raw = rawOf(k), theirs = raw !== null && raw !== at.raw ? listIn(raw) : null; if (theirs) { const heal = keptJoin(k, v, theirs); at.raw = raw; any = true; if (heal) keep(k, v, { quiet: true }); } }
   if (any) keptDraw();
 }
 const byId = (list, id) => list.find(x => x.id === id);
@@ -2647,7 +2659,8 @@ function saveTrack(t) {
   const d = new Date(t.start), id = t.start.toString(36);
   const dur = t.pts.length ? t.pts[t.pts.length - 1][2] : 0;
   const tr = { id, name: `Track ${fmtStamp.format(d)}`, start: t.start, pts: t.pts, dist: +t.dist.toFixed(3), dur };
-  tracks.push(tr);
+  const i = tracks.findIndex(x => x.id === id); if (i >= 0 && tracks[i].pts.length > tr.pts.length) return tracks[i];   // another tab, opened while this one recorded, may have saved it so far
+  if (i >= 0) tracks[i] = tr; else tracks.push(tr);
   keep('tracks', tracks);
   return tr;
 }
@@ -2720,7 +2733,7 @@ $('#p-marks').addEventListener('click', e => {
   if (ds.go) startNav(L.latLng(m.lat, m.lon), m.name);
   if (ds.share) shareSpots([m], m.name);
   if (ds.del) { const at = marks.indexOf(m); marks.splice(at, 1); keep('marks', marks, { gone: id }); drawMarks();
-    toastUndo(`Deleted ${m.name}`, () => { marks.splice(Math.min(at, marks.length), 0, m); keep('marks', marks, { back: id }); drawMarks(); toast(`${m.name} is back`); }); }
+    toastUndo(`Deleted ${m.name}`, () => { if (!byId(marks, id)) marks.splice(Math.min(at, marks.length), 0, m); keep('marks', marks, { back: id }); drawMarks(); toast(`${m.name} is back`); }); }
   if (ds.ed) { const had = btagList(m.bot);
     li.innerHTML = `<input type="text" value="${esc(m.name)}" aria-label="Name"><select aria-label="Icon">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${(m.type || 'pin') === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select><button type="button" data-ok="${ds.ed}">Save</button>
       <div class="chips btags sm" role="group" aria-label="What's on the bottom here">${Object.entries(BTAGS).map(([k, v]) => `<button type="button" data-bt="${k}" class="${had.includes(k) ? 'on' : ''}" aria-pressed="${had.includes(k)}">${v}</button>`).join('')}</div>`;
@@ -2732,11 +2745,11 @@ $('#p-marks').addEventListener('click', e => {
   if (ds.rshow) { if (shown.routes.has(id)) shown.routes.delete(id); else { shown.routes.add(id); fitTo(rt.pts); sheet(false); } drawSaved(); renderMine(); }
   if (ds.rgpx) download(`${fileSafe(rt.name)}.gpx`, gpxWrap(`  <rte><name>${esc(rt.name)}</name>\n${rt.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(rt.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`), 'application/gpx+xml');
   if (ds.rdel) { const at = routes.indexOf(rt), was = shown.routes.delete(id); routes.splice(at, 1); keep('routes', routes, { gone: id }); drawSaved(); renderMine();
-    toastUndo(`Deleted ${rt.name}`, () => { routes.splice(Math.min(at, routes.length), 0, rt); if (was) shown.routes.add(id); keep('routes', routes, { back: id }); drawSaved(); renderMine(); toast(`${rt.name} is back`); }); }
+    toastUndo(`Deleted ${rt.name}`, () => { if (!byId(routes, id)) routes.splice(Math.min(at, routes.length), 0, rt); if (was) shown.routes.add(id); keep('routes', routes, { back: id }); drawSaved(); renderMine(); toast(`${rt.name} is back`); }); }
   if (ds.tshow) { if (shown.tracks.has(id)) shown.tracks.delete(id); else { shown.tracks.add(id); fitTo(tr.pts.map(p => [p[0], p[1]])); sheet(false); } drawSaved(); renderMine(); }
   if (ds.tgpx) download(`${fileSafe(tr.name)}.gpx`, gpxWrap(`  <trk><name>${esc(tr.name)}</name><trkseg>\n${tr.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(tr.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`), 'application/gpx+xml');
   if (ds.tdel) { const at = tracks.indexOf(tr), was = shown.tracks.delete(id); tracks.splice(at, 1); keep('tracks', tracks, { gone: id }); drawSaved(); renderMine();
-    toastUndo(`Deleted ${tr.name}`, () => { tracks.splice(Math.min(at, tracks.length), 0, tr); if (was) shown.tracks.add(id); keep('tracks', tracks, { back: id }); drawSaved(); renderMine(); toast(`${tr.name} is back`); }); }
+    toastUndo(`Deleted ${tr.name}`, () => { if (!byId(tracks, id)) tracks.splice(Math.min(at, tracks.length), 0, tr); if (was) shown.tracks.add(id); keep('tracks', tracks, { back: id }); drawSaved(); renderMine(); toast(`${tr.name} is back`); }); }
 });
 // ---------- send to a chartplotter: all the fisherman's spots, routes and tracks in one file ----------
 // GPX is what plotters read (Garmin, Simrad, Lowrance, B&G, Raymarine, Furuno, Humminbird); KML is for Google Earth and some
@@ -7802,7 +7815,7 @@ const cleanOf = {
     const entry = { id: cleanStr(e.id, 40), v: 1, t: new Date(Date.parse(e.t)).toISOString(), lat: e.lat, lon: e.lon, src: cleanStr(e.src, 8), species: cleanStr(e.species, 40) || 'Fish',
       count: e.obs === true ? 0 : okNum(e.count, 1, 999) ? Math.round(e.count) : 1, kept: e.obs === true ? null : ['kept', 'released', 'both'].includes(e.kept) ? e.kept : 'kept',
       size: e.size && okNum(e.size.v, 0, 5000) ? { v: e.size.v, u: e.size.u === 'in' ? 'in' : 'lb' } : null, bait: cleanStr(e.bait, 60), method: cleanStr(e.method, 60), notes: cleanStr(e.notes, 2000),
-      photo: PHOTO_ID.test(e.photo) ? e.photo : null, cond: sanitizeCond(e.cond) };
+      photo: typeof e.photo === 'string' && PHOTO_ID.test(e.photo) ? e.photo : null, cond: sanitizeCond(e.cond) };
     if (e.obs === true) entry.obs = true; const seen = sanitizeSeen(e.seen); if (seen) entry.seen = seen; return entry; },
 }, PHOTO_ID = /^p\w{1,30}$/;
 // What came in is counted: added, same (already here), failed (unreadable, or this phone couldn't save it). quiet: no notes of its own, and a file that isn't a backup is an error
@@ -7823,7 +7836,7 @@ async function restoreFile(file, { groups = true, quiet = false } = {}) {
   for (const [k, kind, list] of [['marks', 'mark', marks], ['routes', 'route', routes], ['tracks', 'track', tracks]]) if (!keep(k, list, { restored: true, quiet: true })) {
     sum.full = true; failed[kind] += added[kind]; added[kind] = 0; for (let i = list.length; i--;) if (fresh.has(list[i])) { keptAt[k].back.delete(list[i].id); list.splice(i, 1); } }   // not saved, so not shown: the same file can be opened again
   const left = ['mark', 'route', 'track'].filter(k => sum.full && failed[k]).map(k => nOf(failed[k], k));
-  keepFailed = sum.full;
+  const lost = keepFailed = sum.full;   // (its own copy: bringing groups back saves too)
   const stored = new Map((await DB.all().catch(() => catches)).map(c => [c.id, c]));   // what's really stored, not what's on screen
   let bad = 0, noPhoto = 0; const inUse = new Set([...stored.values()].map(c => c.photo)), full = e => { if (e && e.name === 'QuotaExceededError') sum.full = true; };
   const photoIn = async (src, id) => { const pid = PHOTO_ID.test(id) && !inUse.has(id) ? id : 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); await DB.putPhoto(pid, await dataToBlob(src)); inUse.add(pid); return pid; };   // a photo keeps its id, unless another catch here has one by that name
@@ -7840,7 +7853,7 @@ async function restoreFile(file, { groups = true, quiet = false } = {}) {
   const ng = sum.groups = groups ? groupsIn(d) : of('groups').filter(g => g && CREW_ID.test(g.i || '') && CREW_KEY.test(g.k || '')).length;   // (left out: how many the file had)
   drawMarks(); drawSaved(); renderMine(); await loadCatches();
   const short = bad || noPhoto ? ` ⚠️ ${[bad ? nOf(bad, 'catch', 'catches') : '', noPhoto ? nOf(noPhoto, 'photo') : ''].filter(Boolean).join(' and ')} couldn’t be saved. This phone’s storage may be full: free some space and restore the same file again. What’s already here is skipped.` : '';
-  if (keepFailed && !quiet) toast(`⚠️ ${left.join(', ') || 'Your spots'} couldn’t be brought back: this phone’s storage for the app is full. Free some space and restore the same file again. What’s already here is skipped.`, 12000);
+  if (lost && !quiet) toast(`⚠️ ${left.join(', ') || 'Your spots'} couldn’t be brought back: this phone’s storage for the app is full. Free some space and restore the same file again. What’s already here is skipped.`, 12000);
   else if (!quiet) toast(`Restored ${nOf(added.mark, 'mark')}, ${nOf(added.route, 'route')}, ${nOf(added.track, 'track')} and ${nOf(added.catch, 'catch', 'catches')} (duplicates skipped).${!ng ? '' : groups ? ` ${nOf(ng, 'code group')} came back too.` : ' Groups were left out: rejoin them with the invite link.'}${short}`, short ? 12000 : 5000);
   return sum;
 }
@@ -7865,10 +7878,11 @@ async function wayIn(kind, entries, { remove = [], was = {} } = {}) {
   const gone = new Set((Array.isArray(remove) ? remove : []).filter(id => typeof id === 'string' && !add.has(id)));
   const may = (id, cur) => { if (id === busy) { out.waiting.push(id); return false; } if (Object.hasOwn(was, id) && inOrder(was[id]) !== inOrder(cur)) { out.changed.push(id); return false; } out.done.push(id); return true; };
   if (listsOf[kind]) {
-    const [k, get] = listsOf[kind], list = get(), at = keptAt[k], raw = rawOf(k), next = (raw !== null && listIn(raw)) || structuredClone(list); giveIds(k, next); const text = JSON.stringify(next);
+    keptCheck(); const [k, get] = listsOf[kind], list = get(), at = keptAt[k], raw = rawOf(k), next = (raw !== null && listIn(raw)) || structuredClone(list); giveIds(k, next); const text = JSON.stringify(next);
     for (const [id, c] of add) { const i = next.findIndex(x => x.id === id); if (may(id, i < 0 ? null : next[i])) { if (i < 0) next.push(c); else next[i] = c; } }
     for (const id of gone) { const i = next.findIndex(x => x.id === id); if (may(id, i < 0 ? null : next[i]) && i >= 0) next.splice(i, 1); }
-    if (JSON.stringify(next) !== text) { if (store.set(k, next)) { keptJoin(k, list, next); at.raw = rawOf(k); keptDraw(); } else { out.full = true; out.done = []; } }
+    if (JSON.stringify(next) !== text) { const now = new Set(next.map(x => x.id)), did = out.done.map(id => [id, !now.has(id), isGone(k, id)]); for (const [id, off] of did) noteGone(k, id, off);
+      if (store.set(k, next)) { keptJoin(k, list, next); at.raw = rawOf(k); keptDraw(); } else { for (const [id, , b] of did) noteGone(k, id, b); out.full = true; out.done = []; } }
   } else if (kind === 'catch') {
     if (add.size + gone.size) try { await DB.step([...add.keys(), ...gone], (id, cur) => may(id, cur) ? add.get(id) || null : undefined); await loadCatches(); }
     catch (e) { if (!e || e.name !== 'QuotaExceededError') throw e; out.full = true; out.done = []; }
@@ -7882,7 +7896,9 @@ async function wayIn(kind, entries, { remove = [], was = {} } = {}) {
 }
 async function emptyPhone() {   // Remove from this phone: the person's own things, here only. Never told as deletes
   if (form) formShut(); let ok = true;
-  for (const [k, get] of Object.values(listsOf)) { if (!store.set(k, [])) { ok = false; continue; } get().length = 0; keptAt[k] = { raw: rawOf(k), was: new Map(), gone: new Set(), back: new Set() }; }
+  for (const [k] of Object.values(listsOf)) localStorage.removeItem(`sfc.${k}`);   // (room first, on a full phone)
+  store.set('emptied', `${Date.now()}.${Math.random().toString(36).slice(2, 8)}`); for (const q of goneKeys()) localStorage.removeItem(q);   // the other tabs empty their lists too, and no note of a deleted spot stays
+  for (const [k, get] of Object.values(listsOf)) { if (!store.set(k, [])) { ok = false; continue; } get().length = 0; keptAt[k] = { raw: rawOf(k), was: new Map(), gone: new Set(), back: new Set(), era: rawOf('emptied') }; }
   shown.routes.clear(); shown.tracks.clear(); for (const k of ['logLast', 'logBaits', 'logMethods', 'logSpecies', 'pastDone', 'pastBad', ...(rec ? [] : ['trackLive'])]) store.set(k, null);
   try { await DB.empty(); } catch (e) { console.error(e); ok = false; }
   drawMarks(); drawSaved(); await loadCatches(); return ok;
