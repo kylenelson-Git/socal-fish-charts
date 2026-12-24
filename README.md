@@ -172,6 +172,7 @@ web/                  the app (static files; works on any HTTPS host)
   tiles/rock/         rock (hard bottom) tiles, zoom 9–14, California's mapped waters (static; pipeline/rock.py)
   data/history.json   the last 6 days of satellite maps and breaks (every 2 hours, not committed; loaded only when a past day is opened)
   data/pastcur.json   the last days of radar currents, every third hour (every build, not committed; loaded only when a past day is opened)
+  terms.html          who runs the app, what it isn't, and the rules for using it
   privacy.html        what stays on the phone and what the app asks NOAA, NWS and GitHub for
   data/spots.json     public fishing spots and harbors
 server/               the crew server: a Cloudflare Worker (scb-api.socalbight.workers.dev) that keeps scrambled crew posts; deployed by .github/workflows/server.yml
