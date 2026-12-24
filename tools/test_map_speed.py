@@ -66,14 +66,21 @@ async def main():
             await pg.evaluate("document.body.classList.add('made-up')"); await pg.wait_for_timeout(100); n = await pg.evaluate("__n.stamp"); check("but_a_real_change_of_the_screen_does", n > 0, n); check("label_no_page_errors", not errs, errs); await ctx.close()
 
         async def water():   # the temperature colors
-            ctx, pg, cdp, errs = await page({'stretch': False}); OLD = """() => { let water = null; sfcT.map.eachLayer(l => { if (l.getPane && l.options.pane === 'water') water = l; }); const out = [];
-              for (const [x, y, z] of [[176, 410, 10], [177, 411, 10], [175, 412, 10], [179, 414, 10], [173, 407, 10], [353, 821, 11], [44, 103, 8]]) { __n.floor = 0; const t = water.createTile(L.extend(L.point(x, y), { z })), floors = __n.floor, a = t.getContext('2d').getImageData(0, 0, 256, 256).data, n = 256 * 2 ** z; let bad = 0, sea = 0;
+            ctx, pg, cdp, errs = await page({'stretch': False}); TILES = """list => { let water = null; sfcT.map.eachLayer(l => { if (l.getPane && l.options.pane === 'water') water = l; }); const out = [];
+              for (const [x, y, z] of list) { __n.floor = 0; const t = water.createTile(L.extend(L.point(x, y), { z })), floors = __n.floor, a = t.getContext('2d').getImageData(0, 0, 256, 256).data, n = 256 * 2 ** z; let bad = 0, sea = 0;
                 const lut = new Map(); let clash = 0; for (let j = 0; j < 256; j += 3) for (let i = 0; i < 256; i += 3) { const p = (j * 256 + i) * 4; if (a[p + 3] !== 255) continue; sea++;
                   const m = Math.PI * (1 - 2 * (y * 256 + j + .5) / n), v = sfcT.temp(Math.atan(Math.sinh(m)) * 180 / Math.PI, (x * 256 + i + .5) / n * 360 - 180); if (v == null) { bad++; continue; }
-                  const [lo, hi] = [Math.floor(sfcT.D.range[0]), Math.ceil(sfcT.D.range[1])], k = Math.max(0, Math.min(255, Math.round((v - lo) / (hi - lo) * 255))), c = `${a[p]},${a[p + 1]},${a[p + 2]}`; if (!lut.has(k)) lut.set(k, c); else if (lut.get(k) !== c) clash++; }
+                  const [lo, hi] = sfcT.range, k = Math.max(0, Math.min(255, Math.round((v - lo) / (hi - lo) * 255))), c = `${a[p]},${a[p + 1]},${a[p + 2]}`; if (!lut.has(k)) lut.set(k, c); else if (lut.get(k) !== c) clash++; }
                 out.push({ at: [x, y, z].join('/'), floors, sea, bad, clash, colors: lut.size }); } return out; }"""
-            o = await pg.evaluate(OLD); check("the_tiles_have_sea_on_them", sum(t["sea"] > 200 for t in o) >= 4, o); check("a_tile_works_out_each_row_and_column_once", all(t["floors"] < 3000 for t in o), [t["floors"] for t in o])
-            check("each_color_is_the_reading_under_a_tap", all(not t["bad"] and not t["clash"] for t in o), o); check("water_no_page_errors", not errs, errs); await ctx.close()
+            o = await pg.evaluate(TILES, [[176, 410, 10], [177, 411, 10], [175, 412, 10], [179, 414, 10], [173, 407, 10], [353, 821, 11], [44, 103, 8]]); check("the_tiles_have_sea_on_them", sum(t["sea"] > 200 for t in o) >= 4, o); check("a_tile_works_out_each_row_and_column_once", all(t["floors"] < 3000 for t in o), [t["floors"] for t in o])
+            check("each_color_is_the_reading_under_a_tap", all(not t["bad"] and not t["clash"] for t in o), o)
+            await pg.evaluate("void sfcT.map.setView([30.4, -117.0], 8, { animate: false })"); 
+            for _ in range(60):
+                if await pg.evaluate("sfcT.temp(29.6, -116.6) != null"): break
+                await pg.wait_for_timeout(200)
+            await pg.wait_for_timeout(900);
+            o = await pg.evaluate(TILES, [[179, 420, 10], [178, 421, 10], [179, 422, 10], [44, 105, 8], [89, 210, 9]])
+            check("also_across_the_seam_with_the_baja_map", sum(t["sea"] > 200 for t in o) >= 4 and all(not t["bad"] and not t["clash"] for t in o), o); check("water_no_page_errors", not errs, errs); await ctx.close()
 
         async def opening():   # the day's data arrives while Home is up
             ctx, pg, cdp, errs = await page(marks=MARKS[:5]); n = await pg.evaluate("__at"); check("the_labels_are_placed_once_as_the_data_arrives", n["labels"] == 1, n); check("the_map_under_home_is_colored_after_home_is_ready", n["tiles"] == 0, n)
