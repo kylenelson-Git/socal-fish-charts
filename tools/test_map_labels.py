@@ -87,7 +87,8 @@ async def main():
             s = await go(pg, SEEN["san_diego"], 9); two = [w["t"] for w in s["words"] if "landings" in w["t"]]; await shot(pg, "two-landings")
             check("two_landings_are_one_boat_with_their_number", any(x["n"] == 2 for x in s["boats"]) and two == ["2 landings"], [s["boats"], two]); check("they_go_by_their_towns_name", any(w["k"] == "port" and w["t"] == "San Diego" for w in s["words"]), [w["t"] for w in s["words"]])
             check("never_a_total_of_fish", not any(re.search(r"\b417\b", w["t"]) for w in s["words"]), [w["t"] for w in s["words"]])
-            i = await pg.evaluate("(() => { const e = [...document.querySelectorAll('.landicon')].find(e => e.querySelector('.lm').dataset.n === '2').querySelector('.lmc').getBoundingClientRect(); return [e.left + e.width / 2, e.top + e.height / 2]; })()"); await pg.touchscreen.tap(*i); await pg.wait_for_timeout(1200); s2 = await pg.evaluate(STATE)
+            i = await pg.evaluate("(() => { const e = [...document.querySelectorAll('.landicon')].find(e => e.querySelector('.lm').dataset.n === '2').querySelector('.lmc').getBoundingClientRect(); return [e.left + e.width / 2, e.top + e.height / 2]; })()"); await pg.touchscreen.tap(*i); await pg.wait_for_timeout(1200)
+            await until(pg, "sfcT.map.getZoom() > 9 && !sfcT.map._animatingZoom && !sfcT.labels.held()"); await pg.wait_for_timeout(200); s2 = await pg.evaluate(STATE)   # (the labels are drawn when the zoom ends: on a busy machine that can take longer than the wait)
             check("a_tap_on_it_zooms_in_until_they_part", s2["z"] > 9 and len([x for x in s2["boats"] if x["n"] == 1]) >= 2, [s2["z"], s2["boats"]])
             for z in (8, 9):
                 bad = []
