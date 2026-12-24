@@ -1,7 +1,7 @@
 """A new fish never replaces a saved catch (requirement: the spec's "A new fish never replaces a saved catch"; Kyle, Dec 23, 2026: "Seems like it takes u back
 to edit your original catch log when u want to log a new catch/fish"). Every catch and position here is invented.
     python3 tools/run_gate.py --only test_catch_new.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_catch_new.py)"""
-import asyncio, datetime, json, sys, time
+import asyncio, datetime, json, sys
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment
@@ -235,8 +235,8 @@ async def main():
                 await pg.evaluate("""([busy, then]) => { window.__taps = []; const freeze = () => { const t = performance.now(); while (performance.now() - t < busy); };
                   document.addEventListener('click', e => { if (__taps.push(e.target.id) === 1) { if (then) requestAnimationFrame(() => setTimeout(freeze, 30)); else setTimeout(freeze, 0); } }, true); }""", [busy, then])
                 c = await pg.evaluate("([s, at]) => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.x + r.width * at, y: r.y + r.height / 2 }; }", [sel, at]); cdp = await ctx.new_cdp_session(pg)
-                def send(kind, pts, t): return asyncio.ensure_future(cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': pts, 'timestamp': t}))
-                t = time.time(); jobs = [send('touchStart', [c], t), send('touchEnd', [], t + .02)]; await asyncio.sleep(.09); t = time.time(); jobs += [send('touchStart', [c], t), send('touchEnd', [], t + .02)]   # (not waiting for the page, as a finger doesn't)
+                def send(kind, pts): return asyncio.ensure_future(cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': pts}))   # (the browser notes the time of the touch itself: the gate's set clock would give a wrong one)
+                jobs = [send('touchStart', [c]), send('touchEnd', [])]; await asyncio.sleep(.09); jobs += [send('touchStart', [c]), send('touchEnd', [])]   # (not waiting for the page, as a finger doesn't)
                 await asyncio.gather(*jobs); await pg.wait_for_timeout(300); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(900); got = await logs(pg)
                 check(f"10_a_frozen_moment_{'after' if then else 'before'}_the_form_shows_{name}{'_late_clicks' if late else ''}_logs_nothing", got == before and await T(pg, '#lfTitle') == 'Log a catch' and len(await pg.evaluate("__taps")) == 2, [len(got), await pg.evaluate("__taps")])
                 await pg.wait_for_timeout(700); await pg.tap('#lfSave'); await gone(pg); check(f"10_and_save_still_works_{name}_{then}_{late}", len(await logs(pg)) == 2 and not pg.errs, pg.errs); await ctx.close()
