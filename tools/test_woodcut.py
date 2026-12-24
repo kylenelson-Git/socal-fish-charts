@@ -12,6 +12,7 @@ FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # 
 SIZES = {"320": (320, 568), "375": (375, 667), "390": (390, 844), "430": (430, 932), "side": (844, 390), "wide": (1280, 800)}
 LOOKS = {"day": {"screen": "day"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}
 SHUT, OPEN = (33.535, -117.79), (32.95, -117.75)   # Laguna Beach's no-take reserve; open water
+PANELS = ("goto", "cards", "edit", "boat", "anchor", "tip")   # these run from test_woodcut_panels.py, so neither file takes too long; ONLY=name and ALL=1 run from here
 GATE = [("320", "day"), ("320", "sun"), ("390", "night"), ("390", "nv"), ("side", "day"), ("wide", "nv")]   # the gate's share of the 24 (its limit is 5 minutes a file); ALL=1 runs every size in every look
 CREAM, NAVY = (250, 246, 238), (17, 29, 34)
 fails, passes = [], 0
@@ -28,7 +29,7 @@ def lum(c): return sum(w * (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) *
 def ratio(a, b): a, b = sorted((lum(a), lum(b)), reverse=True); return (a + .05) / (b + .05)
 def near(a, b, by=26): return all(abs(x - y) <= by for x, y in zip(a[:3], b[:3]))
 # the edges: on the map 2 points, on a control inside a panel 1.5 (as in the pictures Kyle approved); a panel along the bottom has a double rule on top
-FREE = ['#brandHome', '#stamp', '#views', '#tools button', '#waterBtns .wb', '#wbShelf', '#difDays', '#recPill', '#tipStrip', '#routebar', '#anchorBar', '#credCard', '#toast', 'body > .card', '#logForm', '#fbForm']
+FREE = ['#brandHome', '#stamp', '#views', '#tools button', '#waterBtns .wb', '#wbShelf', '#difDays', '#recPill', '#tipStrip', '#navBack', '#routebar', '#anchorBar', '#credCard', '#toast', 'body > .card', '#logForm', '#fbForm']
 FLUSH = ['#readout', '#optPanel']
 INNER = ['#optPanel .optrow button', '#optPanel .seg', '#optPanel #wxView', '#opTools button', '#readout .btn', '#wbShelf button', '#routebar .btn', '#anchorBar .btn', '.card .btn', '#logForm .btn', '#fbForm .btn']
 READ = """([free, flush, inner]) => { const vis = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden' && +getComputedStyle(e).opacity > 0, box = e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(v => Math.round(v * 10) / 10); };
@@ -37,11 +38,11 @@ READ = """([free, flush, inner]) => { const vis = e => e.getClientRects().length
   const back = e => { let out = null; for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor), a = c.length > 3 ? c[3] : 1; if (!a) continue; if (out) return out.map((v, i) => i < 3 ? v * out[3] + c[i] * (1 - out[3]) : 1); if (a > .97) return c; out = [...c.slice(0, 3), a]; } return out || [255, 255, 255]; };
   const edge = (e, k) => { const s = getComputedStyle(e), a = getComputedStyle(e, '::after'), of = t => t.match(/(rgba?\\([^)]*\\)) 0px 0px 0px ([\\d.]+)px inset/), ring = of(s.boxShadow) || (a.content !== 'none' && a.position === 'absolute' && of(a.boxShadow));
     const w = ring ? +ring[2] + (of(s.boxShadow) ? 0 : parseFloat(s.borderTopWidth)) : parseFloat(s.borderTopWidth), c = ring ? ring[1] : s.borderTopColor;
-    return { k, id: e.id || (e.innerText || '').trim().slice(0, 18), w, line: seen(e, rgb(c)), paper: seen(e, back(e)), r: Math.max(...['TopLeft', 'TopRight', 'BottomLeft', 'BottomRight'].map(q => parseFloat(s[`border${q}Radius`]))), rt: parseFloat(s.borderTopLeftRadius), shadow: s.boxShadow, b: box(e), style: s.borderTopStyle }; };
+    return { k, id: e.id || (e.innerText || '').trim().slice(0, 18), w, line: seen(e, rgb(c)), paper: seen(e, back(e)), under: seen(e.parentElement, back(e.parentElement)), r: Math.max(...['TopLeft', 'TopRight', 'BottomLeft', 'BottomRight'].map(q => parseFloat(s[`border${q}Radius`]))), rt: parseFloat(s.borderTopLeftRadius), shadow: s.boxShadow, b: box(e), style: s.borderTopStyle }; };
   const pick = l => l.flatMap(k => [...document.querySelectorAll(k)].filter(vis).map(e => edge(e, k)));
   const words = [], roots = [...document.querySelectorAll([...free, ...flush, '#navbar', '#low', '.buoytag', '.landicon .lml'].join(','))].filter(vis);
   for (const root of roots) { const w = document.createTreeWalker(root, 4); let n; while (n = w.nextNode()) { const e = n.parentElement; if (!n.data.trim() || !vis(e) || e.closest(':disabled, svg') || e.closest('#scaleNm')) continue; const r = document.createRange(); r.selectNodeContents(n); const b = r.getBoundingClientRect(); if (b.width < 2 || b.height < 2) continue; words.push({ t: n.data.trim().slice(0, 30), in: root.id || root.className, ink: seen(e, rgb(getComputedStyle(e).color)), on: seen(e, back(e)), size: parseFloat(getComputedStyle(e).fontSize) }); } }
-  const parts = {}; for (const s of [...free, ...flush, ...inner, '#modes button', '#legend', '.keystrip', '#credits', '#low', '#navbar', '#navbar button', '#readout .x', '#rdNums .nm > span', '.wbday', '.wbon']) [...document.querySelectorAll(s)].filter(vis).forEach((e, i) => parts[`${s}|${i}`] = box(e));
+  const parts = {}; for (const s of [...free, ...flush, ...inner, '#modes button', '#legend', '.keystrip', '#credits', '#low', '#navbar', '#navbar button', '#readout .x', '#rdNums .nm > span', '.wbday', '.wbon', '#optPanel .scrolls button', '#logForm button', '#fbForm button', 'body > .card button']) [...document.querySelectorAll(s)].filter(vis).forEach((e, i) => parts[`${s}|${i}`] = box(e));
   const cut = [...document.querySelectorAll('#top button, #modes button, .keystrip, #tools button, .wb, .wbon, .wbday, #wbShelf button, #optPanel button, #rdNums .nm > span, #rdName, #rdSub, #readout .row, #readout .btn, #credits, #routebar, #navbar, #recPill, #tipStrip, #anchorBar')].filter(vis).filter(e => e.scrollWidth > e.clientWidth + 1 || (e.scrollHeight > e.clientHeight + 3 && !/auto|scroll/.test(getComputedStyle(e).overflowY))).map(e => `${e.id || e.className}: ${(e.innerText || '').trim().slice(0, 24)}`);
   const kin = (e, on) => [...e.parentElement.children].find(x => x !== e && x.tagName === 'BUTTON' && vis(x) && x.classList.contains('on') !== on);
   const picked = [...document.querySelectorAll('#modes .on, #optPanel button.on, .card .chips .on, .card .typechips .on, #logForm .chips .on, #logForm .lfways .on, #fbForm .chips .on, #wbShelf .days .on')].filter(e => vis(e) && kin(e, true)).map(e => { const m = getComputedStyle(e).boxShadow.match(/(rgba?\\([^)]*\\)) 0px -(\\d+)px 0px 0px inset/); return { t: (e.innerText || e.id).trim().slice(0, 16), fill: seen(e, back(e)), other: seen(kin(e, true), back(kin(e, true))), bar: m && +m[2] >= 3 ? seen(e, rgb(m[1])) : null }; });
@@ -85,6 +86,8 @@ async def main():
             check(f"{n}_corners_are_small_and_square", all(e["r"] <= 9 for e in new["free"] + new["inner"]) and all(e["rt"] <= 9 for e in new["flush"]), [(e["k"], e["id"], e["r"]) for e in new["free"] + new["inner"] + new["flush"] if e["r"] > 9])
             check(f"{n}_controls_in_a_panel_have_an_edge", all(e["w"] >= 1.5 for e in new["inner"]), [(e["k"], e["id"], e["w"]) for e in new["inner"] if e["w"] < 1.5])
             check(f"{n}_edges_stand_out_3_to_1", all(ratio(e["line"], paper) >= 3 for e in new["free"] + new["inner"]), [(e["k"], e["id"], e["line"], round(ratio(e["line"], paper), 2)) for e in new["free"] + new["inner"] if ratio(e["line"], paper) < 3])
+            thin = [(e["k"], e["id"], e["line"], e["paper"], round(ratio(e["line"], e["paper"]), 2)) for e in new["free"] + new["inner"] if ratio(e["line"], e["paper"]) < 3 and not (ratio(e["paper"], paper if e in new["free"] else e["under"]) >= 2 and ratio(e["line"], paper if e in new["free"] else e["under"]) >= 3)]
+            check(f"{n}_edges_stand_out_from_their_own_button", not thin, thin)   # (or it is a filled button, and the edge stands out from what is behind it)
             low = [(w["in"], w["t"], w["ink"], [round(v) for v in w["on"]], round(ratio(w["ink"], w["on"]), 2)) for w in new["words"] if ratio(w["ink"], w["on"]) < 4.5]
             check(f"{n}_words_read_4_5_to_1", new["words"] and not low, low)
             moved = []
@@ -94,6 +97,7 @@ async def main():
                 # a panel along the bottom: taller by 14 at most, shorter only where a line of words stops wrapping
                 if k.split('|')[0] in FLUSH: ok = abs(z[3] - a[3]) <= 1 and (-1 <= (a[1] - z[1]) <= 14 or (-26 <= a[1] - z[1] < 0 and len(new['words']) == len(old['words']))) and abs(z[0] - a[0]) <= 1 and abs(z[2] - a[2]) <= 1
                 elif k.startswith(('body > .card', '#logForm', '#fbForm')): ok = all(abs(x - y) <= 4 for x, y in zip(z, a))   # (Night vision's cards had no edge at all)
+                elif k.startswith('#optPanel .scrolls'): ok = all(abs(x - y) <= 1 for x, y in zip((z[0], z[2]), (a[0], a[2])))
                 elif flush: ok = abs((z[2] - z[0]) - (a[2] - a[0])) <= taller and -1 <= (z[3] - z[1]) - (a[3] - a[1]) <= 4 and abs(z[0] - a[0]) <= 5
                 else: ok = all(abs(x - y) <= 2 for x, y in zip(z, a))
                 if not ok: moved.append((k, a, z))
@@ -125,6 +129,8 @@ async def main():
                         if k not in ("wide",): await rule(pg, '#optPanel', f"{n}_layers_panel", look)
                         on = await pg.evaluate("[...document.querySelectorAll('#tempOpts button.on, #dayBar .seg button.on')].filter(e => e.getClientRects().length).map(e => [e.innerText, getComputedStyle(e).boxShadow])"); check(f"{n}_ochre_bar_under_what_is_on", len(on) >= 3 and all("inset" in s and " -" in s for _, s in on), on)
                     await pg.evaluate("document.querySelector('#optClose').click()"); await pg.wait_for_timeout(300)
+            await pg.evaluate("(b => b.getAttribute('aria-pressed') !== 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#btnLayers').click()"); await pg.wait_for_timeout(450)
+            up(await pg.evaluate("[...document.querySelectorAll('#optPanel .scrolls button')].filter(e => e.getClientRects().length).length > 5"), f"{n}_bottom_switches"); await screen(pg, f"{n}_bottom_layers", look, taller=8); await pg.evaluate("document.querySelector('#optClose').click()")   # the bottom's rows of switches, which scroll sideways
             await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(300)
             if await pg.evaluate("(d => d && d.getClientRects().length > 0)(document.querySelector('.wbday'))"):
                 await pg.evaluate("[...document.querySelectorAll('.wbday')].find(e => e.getClientRects().length).click()"); await pg.wait_for_timeout(400); await screen(pg, f"{n}_days", look); await pg.evaluate("[...document.querySelectorAll('.wbday')].find(e => e.getClientRects().length).click()"); await pg.wait_for_timeout(200)
@@ -137,7 +143,7 @@ async def main():
             await pg.evaluate("sfcT.say('A note to read')"); await pg.wait_for_timeout(200); await screen(pg, f"{n}_note", look)
             await close(ctx, n, errs)
 
-        async def goto(k, look):   # under way: the Go To panel and the anchor watch
+        async def goto(k, look):   # under way: the Go To panel, Layers with the views in it, and Go To hidden
             ctx, pg, errs = await page(SIZES[k], LOOKS[look], place=True); n = f"{k}_{look}_goto"; await at(pg, OPEN, 10); await pg.evaluate("([a, o]) => { sfcT.map.fire('click', { latlng: L.latLng(a, o) }); }", list(OPEN)); await pg.wait_for_timeout(700)
             await pg.evaluate("document.querySelector('#readout .btn.go').click()"); await pg.wait_for_timeout(900); s = await screen(pg, n, look)
             check(f"{n}_the_go_to_panel_has_the_edge", await pg.evaluate("(e => e && e.getClientRects().length > 0 && parseFloat(getComputedStyle(e).borderBottomWidth) >= 2)(document.querySelector('#navbar'))"), await pg.evaluate("(e => e && [e.hidden, getComputedStyle(e).borderBottom])(document.querySelector('#navbar'))"));
@@ -145,7 +151,20 @@ async def main():
             check(f"{n}_the_views_are_in_layers", await pg.evaluate("(e => !!e && e.getClientRects().length > 0)(document.querySelector('#optPanel #views'))")); await screen(pg, f"{n}_layers", look, taller=10)
             e = await pg.evaluate("(e => { const s = getComputedStyle(e), q = s.filter.includes('sdnv'); return [q, s.borderTopColor.match(/\\d+/g).slice(0, 3).map(Number), s.boxShadow, s.backgroundImage.slice(0, 80), s.backgroundSize, s.backgroundRepeat, s.backgroundPosition]; })(document.querySelector('#optPanel'))")
             check(f"{n}_layers_side_lines_stay_at_the_sides", all(v == "2px 100%" for v in e[4].split(", ")) and set(e[5].split(", ")) == {"no-repeat"} and e[6].startswith("3px 0"), e[3:])
-            if look == "nv": red = [tuple(map(int, c)) for c in re.findall(r"rgb\((\d+), (\d+), (\d+)\)", " ".join(e[2:4]))]; check(f"{n}_layers_edges_are_the_red_of_the_other_panels", e[0] or all(c in ((0, 0, 0), (194, 50, 0)) for c in [tuple(e[1]), *red]), e)
+            if look == "nv": red = [tuple(map(int, c)) for c in re.findall(r"rgb\((\d+), (\d+), (\d+)\)", " ".join(e[2:4]))]; check(f"{n}_layers_edges_are_the_red_of_the_other_panels", e[0] or all(c in ((0, 0, 0), (212, 25, 0)) for c in [tuple(e[1]), *red]), e)
+            await pg.evaluate("document.querySelector('#optClose').click(); document.querySelector('#navFull').click()"); await pg.wait_for_timeout(500); up(await pg.evaluate("document.querySelector('#navBack').getClientRects().length > 0"), f"{n}_hidden"); await screen(pg, f"{n}_hidden", look)
+            same = await pg.evaluate("[getComputedStyle(document.querySelector('#navBack')).borderTopColor, getComputedStyle(document.querySelector('#navFull span')).borderTopColor, getComputedStyle(document.querySelector('#navFull span')).borderBottomColor]"); check(f"{n}_the_way_back_has_the_course_lines_color", same[0] == same[2], same)
+            await close(ctx, n, errs)
+
+        async def anchor(k, look):   # the anchor watch
+            ctx, pg, errs = await page(SIZES[k], LOOKS[look], place=True); n = f"{k}_{look}_anchor"; await at(pg, OPEN, 10); await pg.evaluate("(b => { b.hidden = false; document.body.classList.add('anchored'); document.querySelector('#anStatus').textContent = 'Holding: 112 ft from the anchor, 150 ft circle'; })(document.querySelector('#anchorBar'))"); await pg.wait_for_timeout(300)
+            up(await pg.evaluate("document.querySelector('#anchorBar').getClientRects().length > 0"), n); await screen(pg, n, look); await close(ctx, n, errs)
+
+        async def tip(k, look):   # a first-visit tip under the label, with its Next and close and then as the last one
+            ctx, pg, errs = await page(SIZES[k], LOOKS[look]); n = f"{k}_{look}_tip"
+            for last in (False, True):
+                await pg.evaluate("last => { const e = document.querySelector('#tipStrip'); e.hidden = false; document.querySelector('.tiptext').textContent = 'Tap the map to see the water there.'; for (const q of ['#tipNext', '#tipClose']) document.querySelector(q).hidden = last; }", last); await pg.wait_for_timeout(200)
+                up(await pg.evaluate("document.querySelector('#tipStrip').getClientRects().length > 0"), f"{n}{'_last' if last else ''}"); await screen(pg, f"{n}{'_last' if last else ''}", look)
             await close(ctx, n, errs)
 
         async def cards(k, look):   # the cards that open over the map: a landing's counts, its bait boat, a new spot, a catch and where it was
@@ -178,7 +197,9 @@ async def main():
 
         async def forced():   # a computer's high-contrast mode drops shadows: controls keep an outline there
             ctx, pg, errs = await page(SIZES["wide"]); await pg.emulate_media(forced_colors="active"); await pg.evaluate("document.querySelector('#btnLayers').click()"); await pg.wait_for_timeout(400)
-            bare = await pg.evaluate("[...document.querySelectorAll('#opTools button, #optPanel .optrow button')].filter(e => e.getClientRects().length && parseFloat(getComputedStyle(e).borderTopWidth) < 1 && (s => s.outlineStyle === 'none' || parseFloat(s.outlineWidth) < 1)(getComputedStyle(e))).map(e => e.innerText)"); check("forced_controls_keep_an_outline", not bare, bare); await close(ctx, "forced", errs)
+            bare = await pg.evaluate("[...document.querySelectorAll('#opTools button, #optPanel .optrow button')].filter(e => e.getClientRects().length && parseFloat(getComputedStyle(e).borderTopWidth) < 1 && (s => s.outlineStyle === 'none' || parseFloat(s.outlineWidth) < 1)(getComputedStyle(e))).map(e => e.innerText)"); check("forced_controls_keep_an_outline", not bare, bare)
+            await pg.keyboard.press("Tab"); ring = await pg.evaluate("""() => { const b = [...document.querySelectorAll('#optPanel .optrow button')].filter(e => e.getClientRects().length), w = e => { const s = getComputedStyle(e); return [s.outlineStyle, parseFloat(s.outlineWidth), parseFloat(s.outlineOffset)]; }; b[1].focus(); return [b[1].matches(':focus-visible'), w(b[1]), w(b[0])]; }""")
+            check("forced_the_focused_button_has_its_own_ring", ring[0] and (ring[1][0] == "auto" or ring[1][1] >= 2) and ring[1] != ring[2], ring); await close(ctx, "forced", errs)
 
         async def boat(k, look):   # the boat's own position: Copy stands out from What's here, as Go to does on a spot
             ctx, pg, errs = await page(SIZES[k], LOOKS[look]); await at(pg, OPEN, 10); n = f"{k}_{look}_boat"
@@ -235,9 +256,12 @@ async def main():
         jobs = [("breaks", breaks), ("closed", closed), ("words", words), ("winds", winds), ("bigger", bigger), ("forced", forced)] + [(f"chrome_{k}_{l}", (lambda k=k, l=l: chrome(k, l))) for k in SIZES for l in LOOKS if only or os.environ.get('ALL') or (k, l) in GATE] + [(f"goto_{k}_{l}", (lambda k=k, l=l: goto(k, l))) for k, l in (("320", "day"), ("390", "night"), ("390", "nv"), ("side", "sun"))]
         jobs += [(f"cards_{k}_{l}", (lambda k=k, l=l: cards(k, l))) for k, l in (("320", "day"), ("390", "night"), ("390", "nv"), ("side", "sun"), ("wide", "night")) if only or os.environ.get('ALL') or l in ("day", "nv")]
         jobs += [(f"edit_{k}_{l}", (lambda k=k, l=l: edit(k, l))) for k, l in (("320", "day"), ("390", "night"), ("390", "nv"), ("side", "sun")) if only or os.environ.get("ALL") or l in ("day", "nv")]
+        jobs += [(f"anchor_{k}_{l}", (lambda k=k, l=l: anchor(k, l))) for k, l in (("320", "day"), ("390", "night"), ("390", "nv"), ("side", "sun")) if only or os.environ.get("ALL") or l in ("day", "nv")]
+        jobs += [(f"tip_{k}_{l}", (lambda k=k, l=l: tip(k, l))) for k, l in (("320", "day"), ("390", "night"), ("390", "nv"), ("side", "sun")) if only or os.environ.get("ALL") or l in ("day", "nv")]
         jobs += [(f"boat_{k}_{l}", (lambda k=k, l=l: boat(k, l))) for k, l in (("320", "day"), ("390", "night"), ("390", "nv"), ("side", "sun")) if only or os.environ.get("ALL") or l in ("day", "nv")]
         for name, job in jobs:
             if only and name not in only.split(','): continue
+            if not only and not os.environ.get('ALL') and (name.split('_')[0] in PANELS) != (os.environ.get('WOODCUT_PART') == 'panels'): continue
             try: await job()
             except Exception as e: check(f"{name}_ran_to_the_end", False, str(e)[:500])
         await b.close()

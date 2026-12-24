@@ -161,7 +161,7 @@ web/                  the app (static files; works on any HTTPS host)
   home.js, home.css    Home, the first screen (v0.29): its own piece; app.js hands it what it uses and hears back through homeHook
   boot.js              the color style before the first paint (v0.34.0): reads what app.js stored, sets data-sd on <html>
   pages.js             the section pages and the bottom bar (v0.31.0): its own piece, started by home.js, switches in CFG.pages
-  woodcut.css          the woodcut look on the map: ink edges, corners, ochre bars; changes no size or place (tools/test_woodcut.py)
+  woodcut.css          the woodcut look on the map: ink edges, corners, ochre bars; changes no size or place (tools/test_woodcut.py, test_woodcut_panels.py)
   fish.js, fish.css, fish/   the fish drawings (v0.35.0): every fish name the app shows -> its drawing (96 and 360 px WebP), or the plain fish
   fonts/              Oswald and Barlow (SIL Open Font License), so the name and Home look the same with no signal
   native.js           iPhone app only (does nothing on the website): live data, offline tiles, share sheet, in-app browser, app files
