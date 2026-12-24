@@ -2623,7 +2623,8 @@ function routeBar() {
   $('#rbTotal').textContent = n < 2 ? (n ? 'Tap the next point' : 'Tap the chart to add points') : `${d.toFixed(1)} nm · ${fmtHM(d / S.speed)} · ${n - 1} leg${n > 2 ? 's' : ''}`;
   $('#rbSave').textContent = 'Save';
 }
-function addRoutePt(ll) { rpts.push(L.latLng(ll.lat, ll.lng)); routeDraw(); }
+let nameOut = 0;   // when the keyboard was put away from a route's name: the tap on the chart that did it isn't a point (NAV-4)
+function addRoutePt(ll) { const inp = $('#rbName'); if (inp && (document.activeElement === inp || Date.now() - nameOut < 700)) { inp.blur(); return; } rpts.push(L.latLng(ll.lat, ll.lng)); routeDraw(); }
 function startMeasure() {
   measuring = true; naming = false; rpts = []; routeDraw();
   $('#routebar').hidden = false; $('#btnRuler').classList.add('on'); $('#readout').hidden = true; $('#rbSpeed').value = S.speed;
@@ -2638,7 +2639,7 @@ $('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 
 $('#rbSave').onclick = () => {
   if (rpts.length < 2) { toast('Add at least two points first.'); return; }
   if (!naming) { naming = true; $('#rbTotal').innerHTML = `<input type="text" id="rbName" value="${esc(`Route ${routes.length + 1}`)}" aria-label="Route name" style="flex:1;min-height:36px;font-size:16px;padding:0 8px;border-radius:8px;border:1px solid var(--line)">`;
-    $('#rbSave').textContent = 'Save route'; const inp = $('#rbName'); inp.focus(); inp.select(); return; }
+    $('#rbSave').textContent = 'Save route'; const inp = $('#rbName'); inp.onblur = () => { nameOut = Date.now(); }; inp.focus(); inp.select(); return; }
   const name = ($('#rbName').value || '').trim() || `Route ${routes.length + 1}`, id = Date.now().toString(36);
   routes.push({ id, name, pts: rpts.map(p => [+p.lat.toFixed(6), +p.lng.toFixed(6)]), t: new Date().toISOString() });
   keep('routes', routes); shown.routes.add(id); stopMeasure(); renderMine(); drawSaved(); if (!keepFailed) toast(`Saved ${name}`);

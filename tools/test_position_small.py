@@ -65,6 +65,14 @@ async def main():
             ctx, pg, errs = await page(when=datetime.datetime(2027, 1, 1, 7, 30, tzinfo=datetime.timezone.utc)); s = await pick(pg, "sheephead"); a = s["toast"]; await quiet(pg); await pg.clock.fast_forward(3600000); s = await pick(pg, "sheephead"); check("the_day_turns_at_midnight_here", "closed" not in a and "closed today" in s["toast"], [a, s["toast"]]); await close(ctx, "midnight", errs)
             ctx, pg, errs = await page(when=datetime.datetime(2027, 8, 5, 18, 0, tzinfo=datetime.timezone.utc)); s = await pick(pg, "rockfish"); check("unsettled_rules_arent_called_closed_or_open", "2027 rules unconfirmed" in s["toast"] and "closed today" not in s["toast"], s["toast"]); await close(ctx, "august", errs)
 
+        PTS = "document.querySelectorAll('#map .rpt').length"
+        async def draw(pg):   # three points, by finger
+            await js(pg, f"sfcT.map.stop().setView([{A[0]}, {A[1]}], 11, {{ animate: false }})"); await js(pg, "document.querySelector('#btnRuler').click()")
+            for x, y in ((120, 420), (200, 520), (260, 400)): await pg.touchscreen.tap(x, y); await pg.wait_for_timeout(450)
+        async def route():   # NAV-4 and NAV-5
+            ctx, pg, errs = await page(); await draw(pg); n = await pg.evaluate(PTS); await pg.click('#rbSave'); await pg.wait_for_timeout(200); await pg.fill('#rbName', 'Morning run'); await pg.touchscreen.tap(90, 380); await pg.wait_for_timeout(400)
+            a = await pg.evaluate(f"[{PTS}, document.activeElement.id, (document.querySelector('#rbName') || {{}}).value]"); check("a_tap_that_puts_the_keyboard_away_adds_no_point", n == 3 and a == [3, "", "Morning run"] or a[0] == 3 and a[1] != "rbName" and a[2] == "Morning run", [n, a])
+            await pg.wait_for_timeout(800); await pg.touchscreen.tap(90, 380); await pg.wait_for_timeout(400); check("the_next_tap_does", await pg.evaluate(PTS) == 4, await pg.evaluate(PTS)); await pg.click('#rbSave'); await pg.wait_for_timeout(300); r = await pg.evaluate("JSON.parse(localStorage['sfc.routes']).map(r => [r.name, r.pts.length])"); check("saved_as_drawn", r == [["Morning run", 4]], r); s = await st(pg); check("a_saved_route_has_nothing_to_undo", "Saved Morning run" in s["toast"], s["toast"]); await close(ctx, "naming", errs)
         for f in PARTS(locals()):
             if not only or f.__name__ in only: await f()
         await b.close()
