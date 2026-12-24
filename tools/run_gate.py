@@ -329,7 +329,7 @@ def run_one(f, s, farm, url, env):
         verdict = 'passed'
     away = turned_away() - away
     if verdict == 'failed' and away:      # said, never excused: the file still failed
-        text += f'\n({away} connections turned away while it ran: a page may have missed a file)\n'
+        text = text.rstrip() + f'\n(connections turned away while it ran: {away} times, retries counted; a page may have missed a file)\n'
     return verdict, why, secs, text
 
 
