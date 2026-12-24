@@ -495,19 +495,19 @@ async def part_sent(b):
     await chat_open(); ctx.late = 2.5; ctx.hook = lambda m, u, d: "late" if m == "POST" and u.endswith(("/chat", "/posts")) else None; n = len(pat.chats()); await pg.fill("#chText", "slow one"); await pg.click("#chGo"); await pg.wait_for_timeout(900)
     await pg.evaluate("sfcT.chat.tick()"); await pg.wait_for_timeout(700); box = await pg.input_value("#chText"); await pg.wait_for_timeout(2200); ctx.hook = None; await pg.evaluate("sfcT.chat.tick()"); await pg.wait_for_timeout(900)
     r = [box, await pg.input_value("#chText"), await pg.evaluate(mine("slow one")), len(pat.chats()) - n]; check("sent_seen_while_its_answer_hangs_is_yours_and_sent_once", r == ["slow one", "", [True], 1], r)
-    await pg.evaluate(CLOSE); await pg.evaluate("window.__toasts = []"); ctx.hook = lambda m, u, d: "late" if m == "POST" and u.endswith("/posts") else None; n = len(pat.posts()); await pg.evaluate("window.__p = " + post.replace("Reef one", "Slow reef") + ", 0"); await pg.wait_for_timeout(900); await poll(pg, 3000); ctx.hook = None; await poll(pg, 900); t = await pg.evaluate(TOASTS); r2 = await pg.evaluate(post.replace("Reef one", "Slow reef"))
-    check("sent_a_spot_seen_while_its_answer_hangs_is_no_news_and_no_double", not any("Slow reef" in x for x in t) and r2 == "sent" and len(pat.posts()) == n + 1, [t, r2, len(pat.posts()) - n])
+    await pg.evaluate(CLOSE); await pg.evaluate("window.__toasts = []"); ctx.hook = lambda m, u, d: "late" if m == "POST" and u.endswith("/posts") else None; n = len(pat.posts()); await pg.evaluate("window.__p = " + post.replace("Reef one", "Slow reef") + ", 0"); await pg.wait_for_timeout(900); await poll(pg, 3000); ctx.hook = None; await poll(pg, 900); t = await pg.evaluate(TOASTS); r2 = await pg.evaluate("window.__p")
+    check("sent_a_spot_seen_while_its_answer_hangs_is_no_news_and_said_sent", not any("Slow reef" in x for x in t) and r2 == "sent" and len(pat.posts()) == n + 1, [t, r2, len(pat.posts()) - n])
     # the spot got there and the check after it failed: it's sent
     ctx.hook = lambda m, u, d: "down" if m == "GET" and "/posts" in u else None; r = await pg.evaluate(post.replace("Reef one", "Reef six")); ctx.hook = None; check("sent_a_failed_check_after_it_doesnt_unsend_a_spot", r == "sent", r)
     # the same words from hours ago (from your other copy of the app) aren't this one: the box keeps what never went
     me.chat("old words"); await poll(pg, 900); await chat_open(); await pg.evaluate(later, 180); ctx.hook = lambda m, u, d: "down" if m == "POST" and u.endswith("/chat") else None; await pg.evaluate("window.__toasts = []")
     await pg.evaluate("(() => { const k = 'sfc.srvSkew'; localStorage.removeItem(k); })()"); await pg.fill("#chText", "old words"); await pg.click("#chGo"); await pg.wait_for_timeout(900); at = await pg.evaluate(tries); ctx.hook = lambda m, u, d: (lambda j: {**j, "now": j["now"] + 3 * 3600e3}) if m == "GET" else None; await pg.evaluate("sfcT.chat.tick()"); await pg.wait_for_timeout(900)
     box = await pg.input_value("#chText"); t = await pg.evaluate(TOASTS); check("sent_older_words_like_it_dont_count_as_it", box == "old words" and not any("did go through" in x for x in t) and len(at) >= 1, [box, t, at])
-    # two tries more than 5 minutes apart, both answers lost: the group has two, and each can be deleted by you
+    # two tries more than 5 minutes apart, both answers lost: the second asks the group first, so it has one, yours to delete
     ctx.hook = None; await again(pg); await chat_open(); ctx.hook = lambda m, u, d: "lost" if m == "POST" and u.endswith("/chat") else None; await pg.fill("#chText", "fog twice"); await pg.click("#chGo"); await pg.wait_for_timeout(900)
     await pg.evaluate("(() => { const l = JSON.parse(localStorage.getItem('sfc.sendTok')); for (const k in l) for (const x of l[k]) x.at -= 6 * 60000; localStorage.setItem('sfc.sendTok', JSON.stringify(l)); })()"); ctx.off = True; await again(pg); await chat_open(); ctx.off = False; await pg.fill("#chText", "fog twice"); await pg.click("#chGo"); await pg.wait_for_timeout(900)
     two = await pg.evaluate("k => Object.entries(JSON.parse(localStorage.getItem('sfc.sendTok') || '{}')).filter(([x]) => x.endsWith(k)).map(([, l]) => l.length)", "fog twice"); await pg.fill("#chText", "something else"); ctx.hook = None; await pg.evaluate("sfcT.chat.tick()"); await pg.wait_for_timeout(1200); r = await pg.evaluate(mine("fog twice")); box = await pg.input_value("#chText")
-    check("sent_two_tries_both_yours", two == [2] and r == [True, True], [two, r]); check("sent_and_other_words_in_the_box_stay", box == "something else", box)
+    check("sent_two_tries_are_one_and_yours", two == [] and r == [True], [two, r]); check("sent_and_other_words_in_the_box_stay", box == "something else", box)
     # a spot a check has already shown as yours, sent again from the form still open: the same one for 5 minutes
     ctx.hook = lambda m, u, d: "lost" if m == "POST" and u.endswith("/posts") else None; r1 = await pg.evaluate(post.replace("Reef one", "Reef five")); ctx.hook = None; await poll(pg, 1200); n = len(pat.posts()); r2 = await pg.evaluate(post.replace("Reef one", "Reef five")); check("sent_a_spot_already_seen_isnt_doubled", [r1, r2] == ["failed", "sent"] and len(pat.posts()) == n, [r1, r2, n, len(pat.posts())])
     # and with the app open, what waited more than an hour goes with a check
@@ -615,9 +615,11 @@ async def part_looks(b):
     check("looks_every_look_alike_gets_a_number", len(w) == 8 and sum(bool(re.search(r"\(\d\): words", x)) for x in w) == 7 and "Lee: plain" in w, w)
     f = grp("Pat"); fp = Mem(f, "Pat").make(2); fm = Mem(f, "Mo").join(); await pg.evaluate(CLOSE); await pg.evaluate("l => sfcT.chat.into({ groups: l })", [saved(f, fm, pr=1, fm=fp.mid)]); await pg.wait_for_timeout(500)
     f2 = grp(""); Mem(f2, "P\u0430t\u200b").make(2); await pg.evaluate(f"location.hash = {json.dumps(link(f2, 'friend', f='P' + chr(0x430) + 't' + chr(0x200b))[10:])}"); await pg.wait_for_timeout(900); c = await pg.evaluate(CARD)
+    h = grp("Lee boat"); Mem(h, "Pat").make(); m2 = Mem(h, "Mo").join(); [Mem(h, n).join().chat("hi") for n in ("Ai", "AI", "Al")]; ctx2, p2 = await phone(b, "Mo", [saved(h, m2)]); await ready(p2); await poll(p2, 1200); await p2.evaluate(f"sfcT.chat.open('{h['i']}')"); await p2.wait_for_timeout(1500); w = await p2.evaluate(WHO)
+    check("looks_no_two_share_a_number", w == ["Ai: hi", "AI (2): hi", "Al (3): hi"], w); await ctx2.close()
     check("looks_a_friend_request_too", "wants to be friends" in c and "already have a friend called" in c, c[:400])
-    a, s = (urllib.request.urlopen(BASE + x).read().decode() for x in ("app.js", "sw.js")); same = await pg.evaluate("async src => { const f = eval(src); return ['P\u0430t', 'Pat\u2063', '\u3164 pat', 'Pam'].map(n => f('Pat', n)).concat([f('Al', 'AI'), f('Bill', 'BiII'), f('MIA', 'Mia'), f('Al', 'Ai'), f('Ian', 'Lan')]); }", "(() => { " + s[s.index("const LOOKS"):s.index("async function pushNote")] + " return nameSame; })()")
-    check("looks_notifications_use_the_same_rule", same == [True, True, True, False, True, True, True, False, False], same); check("looks_no_page_errors", not pg.errs, pg.errs); await ctx.close()
+    a, s = (urllib.request.urlopen(BASE + x).read().decode() for x in ("app.js", "sw.js")); same = await pg.evaluate("async src => { const f = eval(src); return ['P\u0430t', 'Pat\u2063', '\u3164 pat', 'Pam'].map(n => f('Pat', n)).concat([f('Al', 'AI'), f('Bill', 'BiII'), f('MIA', 'Mia'), f('Al', 'Ai'), f('Ian', 'Lan'), f('Kyle', 'kyIe'), f('Lee', 'Iee')]); }", "(() => { " + s[s.index("const LOOKS"):s.index("async function pushNote")] + " return nameSame; })()")
+    check("looks_notifications_use_the_same_rule", same == [True, True, True, False, True, True, True, False, False, True, False], same); check("looks_no_page_errors", not pg.errs, pg.errs); await ctx.close()
 
 # ---------- 13. the privacy page ----------
 async def part_page(b):
@@ -627,8 +629,38 @@ async def part_page(b):
     check("page_says_removing_keeps_the_key", re.search(r"[Rr]emoving someone doesn't change the group's key[^.]*start a new group", t), ""); check("page_says_a_link_stays_in_the_history", re.search(r"invite link you open can stay in (your|the) browser's history", t), "")
     check("page_fits_a_320_px_screen", await pg.evaluate("document.documentElement.scrollWidth <= 320")); await ctx.close()
 
+# ---------- 14. sent again later, and picked again (the last fresh check, Dec 24) ----------
+async def part_later(b):
+    later = "m => { const f = Date.now; Date.now = () => f() + m * 60000; }"; spot = "[...document.querySelectorAll('#cwKind button')].find(b => b.dataset.k === 'spot').click()"
+    lost = lambda what: (lambda m, u, d: "lost" if m == "POST" and u.endswith(what) else None)
+    g = grp("Dana boat"); pat, me = Mem(g, "Pat").make(), Mem(g, "Mo").join(); ctx, pg = await phone(b, "Mo", [saved(g, me)]); await ready(pg)
+    # a spot whose answer was lost, then seen by a check: it says so, and Send again 6 minutes later is the same spot
+    await pg.evaluate("sfcT.tellAt(33.4, -117.7)"); await pg.wait_for_timeout(400); await pg.evaluate(spot); await pg.fill("#cwSpot", "Reef nine"); ctx.hook = lost("/posts"); await pg.click("#cwSend"); await pg.wait_for_timeout(1200); ctx.hook = None
+    await pg.evaluate("window.__toasts = []"); await poll(pg, 1500); t = await pg.evaluate(TOASTS); check("later_a_spot_that_got_through_says_so", any("spot did go through" in x for x in t), t)
+    await pg.evaluate(later, 6); await pg.click("#cwSend"); await pg.wait_for_timeout(1500); check("later_sent_again_after_6_minutes_is_one_spot", len(pat.posts()) == 1, len(pat.posts()))
+    # with no check in between: the group is asked first
+    await pg.evaluate("sfcT.tellAt(33.4, -117.7)"); await pg.wait_for_timeout(400); await pg.evaluate(spot); await pg.fill("#cwSpot", "Reef ten"); ctx.hook = lost("/posts"); await pg.click("#cwSend"); await pg.wait_for_timeout(1200); ctx.hook = None
+    await pg.evaluate(later, 6); await pg.click("#cwSend"); await pg.wait_for_timeout(1500); check("later_a_spot_nobody_checked_for_is_one_too", len(pat.posts()) == 2, len(pat.posts()))
+    await pg.evaluate(CLOSE); await pg.evaluate(f"sfcT.chat.open('{g['i']}')"); await pg.wait_for_timeout(700)
+    ctx.hook = lost("/chat"); await pg.fill("#chText", "at the buoy"); await pg.click("#chGo"); await pg.wait_for_timeout(1000); ctx.hook = None; await pg.evaluate(later, 6); await pg.click("#chGo"); await pg.wait_for_timeout(1500); box = await pg.input_value("#chText")
+    check("later_a_message_nobody_checked_for_is_one", len(pat.chats()) == 1 and box == "", [len(pat.chats()), box])
+    ctx.hook = lambda m, u, d: "down" if m == "POST" and u.endswith("/chat") else None; await pg.fill("#chText", "never got out"); await pg.click("#chGo"); await pg.wait_for_timeout(1000); ctx.hook = None; await pg.evaluate(later, 6); await pg.click("#chGo"); await pg.wait_for_timeout(1500)
+    check("later_one_that_never_went_goes_then", len(pat.chats()) == 2, len(pat.chats()))
+    # a bite is a new fish 6 minutes later
+    n = len(pat.posts()); bite = f"sfcT.crew.send('{g['i']}', {{ t: 'bite', sp: 'Yellowtail', c: '', note: '', la: 33.41, lo: -117.71 }}).then(() => 'sent', () => 'failed')"
+    ctx.hook = lost("/posts"); r1 = await pg.evaluate(bite); ctx.hook = None; await poll(pg, 1200); await pg.evaluate(later, 6); r2 = await pg.evaluate(bite); check("later_a_bite_like_it_is_a_new_one", [r1, r2] == ["failed", "sent"] and len(pat.posts()) == n + 2, [r1, r2, len(pat.posts()) - n])
+    # a check shows the message while its answer hangs, then the answer fails: nothing says it couldn't be sent
+    await pg.evaluate("window.__toasts = []"); n = len(pat.chats()); ctx.late = 3; ctx.hook = lambda m, u, d: "late" if m == "POST" and u.endswith("/chat") else None
+    await pg.fill("#chText", "slow two"); await pg.click("#chGo"); await pg.wait_for_timeout(900); await pg.evaluate("sfcT.chat.tick()"); await pg.wait_for_timeout(2900); ctx.hook = None; t = await pg.evaluate(TOASTS); box = await pg.input_value("#chText")
+    check("later_a_message_on_the_list_is_never_said_unsent", not any("Couldn" in x for x in t) and box == "" and len(pat.chats()) == n + 1, [t, box, len(pat.chats()) - n]); check("later_no_page_errors", not pg.errs, pg.errs); await ctx.close()
+    # first time sharing, two groups, one picked, and that one takes you out while the card is open: the other is never picked for you
+    g = [grp("Pat boat"), grp("Sam boat")]; lead = [Mem(x, "Pat").make() for x in g]; v = [Mem(x, "Mo").join() for x in g]; ctx, pg = await phone(b, "Mo", [saved(a, c) for a, c in zip(g, v)]); await ready(pg)
+    await pg.evaluate("document.querySelector('#btnLive').click()"); await pg.wait_for_timeout(500); await pg.click(f'#lvWhich button[data-g="{g[0]["i"]}"]'); lead[0].kick(v[0].mid); await poll(pg, 1500)
+    await pg.click("#lvGo"); await pg.wait_for_timeout(700); on = await pg.evaluate("[...document.querySelectorAll('#lvWhich button')].map(b => [b.textContent.trim(), b.classList.contains('on')])"); await pg.click("#lvGo"); await pg.wait_for_timeout(2000)
+    check("later_the_group_left_over_isnt_picked_for_you", len(on) == 1 and "Sam boat" in on[0][0] and not on[0][1] and lead[1].sees() == [], [on, len(lead[1].sees())]); await ctx.close()
+
 # ---------- run ----------
-ALL = [("live", part_live), ("stop", part_stop), ("names", part_names), ("twins", part_twins), ("times", part_times), ("damaged", part_damaged), ("remove", part_remove), ("leave", part_leave), ("sent", part_sent), ("tabs", part_tabs), ("out", part_out), ("looks", part_looks), ("page", part_page)]
+ALL = [("live", part_live), ("stop", part_stop), ("names", part_names), ("twins", part_twins), ("times", part_times), ("damaged", part_damaged), ("remove", part_remove), ("leave", part_leave), ("sent", part_sent), ("tabs", part_tabs), ("out", part_out), ("looks", part_looks), ("page", part_page), ("later", part_later)]
 async def run():
     global DEV
     async with async_playwright() as p:
