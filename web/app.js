@@ -8918,7 +8918,7 @@ function startNav(ll, name, hid = false) {   // hid: this trip's panel was hidde
   const T = L.latLng(navTo.lat, navTo.lon);
   navFitted = false;
   if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50, seen: true }; navTo.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)]; store.set('navTo', navTo); }
-  else map.setView(T, Math.max(map.getZoom(), 11));
+  else map.setView(T, Math.max(map.getZoom(), 11), { animate: false });   // (never gliding: a position that lands meanwhile couldn't move the map)
   navHud();
 }
 function stopNav() {
@@ -8975,6 +8975,23 @@ function onNavFix(p) {
   if (navTo && !navTo.from && p.coords.accuracy < 100) { navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; store.set('navTo', navTo); }   // the start of the line
   navHud();
 }
+// The boat and the target together, once per trip, in the open part of the map: every gap the panel, the label, the buttons and the bottom rows leave is tried,
+// and the one that shows them closest wins. Held sideways or on a small phone the big panel leaves little, and padding by its height put both off the screen.
+function navFrame(bounds) {
+  const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), over = ['#navbar', '#navFull', '#navBack', '#stamp', '#brandHome', '#views', '#recPill', '#wxBar', '#low'].map(q => $(q)).concat($$('#tools button, #lowLeft .wb')).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(b => b.width && b.height);
+  let rooms = [{ l: m.left, t: m.top, r: m.right, b: m.bottom }];
+  for (const k of over) { rooms = rooms.flatMap(o => k.left < o.r && k.right > o.l && k.top < o.b && k.bottom > o.t ? [{ ...o, b: k.top }, { ...o, t: k.bottom }, { ...o, r: k.left }, { ...o, l: k.right }].filter(x => x.r - x.l > 48 && x.b - x.t > 48) : [o]);
+    rooms = rooms.filter((a, i) => !rooms.some((c, n) => n !== i && c.l <= a.l && c.t <= a.t && c.r >= a.r && c.b >= a.b && (n < i || c.l < a.l || c.t < a.t || c.r > a.r || c.b > a.b))); }
+  const lim = map.options.maxBounds && L.latLngBounds(map.options.maxBounds), ends = [bounds.getSouthWest(), bounds.getNorthWest(), bounds.getNorthEast(), bounds.getSouthEast()];
+  for (const edge of [26, 14, 4]) for (let z = 13; z >= map.getMinZoom(); z--) {   // clear of the edges by the boat's own size, or by less where that's all there is
+    const px = ends.map(p => map.project(p, z)), w = px[2].x - px[0].x, h = px[0].y - px[2].y, mid = L.point((px[0].x + px[2].x) / 2, (px[0].y + px[2].y) / 2), fits = [];
+    for (const o of rooms) { if (w > o.r - o.l - 2 * edge || h > o.b - o.t - 2 * edge) continue;
+      const want = map.unproject(mid.subtract(L.point((o.l + o.r) / 2 - m.left, (o.t + o.b) / 2 - m.top)).add(size.divideBy(2)), z), c = lim ? map._limitCenter(want, z, lim) : want, off = map.project(c, z).subtract(size.divideBy(2));   // (the map stops at its own edges: where the points really land is what counts)
+      if (px.every(q => q.x - off.x >= o.l - m.left + edge - 1 && q.x - off.x <= o.r - m.left - edge + 1 && q.y - off.y >= o.t - m.top + edge - 1 && q.y - off.y <= o.b - m.top - edge + 1)) fits.push({ c, area: (o.r - o.l) * (o.b - o.t) }); }
+    if (fits.length) { map.setView(fits.sort((a, b) => b.area - a.area)[0].c, z, { animate: false }); return; }
+  }
+  map.fitBounds(bounds, { padding: [30, 30], maxZoom: 13, animate: false });   // no gap holds both: at least the whole screen does
+}
 function navHud(msg) {
   if (!navTo) return; if (!msg) msg = (navDoubt() || {}).line; const T = L.latLng(navTo.lat, navTo.lon);
   $('#navName').textContent = navTo.name; navDash(msg); navBackSay();
@@ -8989,7 +9006,7 @@ function navHud(msg) {
   boatFix('nav', from, navFix.acc, navFix.sog, navFix.cog, false, navFix.t, !navFix.seen);
   if (moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
     if (navHead) navHead.setLatLngs([from, ahead]); else navHead = L.polyline([from, ahead], { pane: 'trk', color: '#e8112d', weight: 4, interactive: false }).addTo(map); }
-  if (!navFitted) { navFitted = true; if (!(navHid() && userMoved)) map.fitBounds(L.latLngBounds([from, T]), { paddingTopLeft: [40, Math.max(190, $('#navbar').offsetHeight + 70)], paddingBottomRight: [70, 100], maxZoom: 13 }); }
+  if (!navFitted && !map._animatingZoom) { navFitted = true; if (!(navHid() && userMoved)) navFrame(L.latLngBounds([from, T])); }   // (a map still zooming ignores a move: the next position tries again)
   if (nm < .1 && !navArrived) { navArrived = true; toast(`🎯 You’re at ${navTo.name}.`, 6000); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
 $('#navEnd').onclick = stopNav; $('#navFull').onclick = () => navHide(true); $('#navBack').onclick = () => navHide(false);
