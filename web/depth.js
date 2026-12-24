@@ -33,8 +33,10 @@ const toLow = q => (q < 0 ? Math.min(-1, q + HIGH_Q) : q);   // quarter-meters, 
 const lowWaterFt = (ft, la, lo) => (ft > 0 && highWater(la, lo) ? Math.max(FT / SCALE, ft - HIGH_Q * FT / SCALE) : ft);   // the same, for a depth in feet
 function lowWater(g, z, x, y) {   // a whole NOAA tile, in place
   const n = N * 2 ** z, lon = i => (x * N + i - PAD + .5) / n * 360 - 180, lat = j => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y * N + j - PAD + .5) / n))) * 180 / Math.PI;
-  const s = lat(M - 1), t = lat(0), w = lon(0), e = lon(M - 1); if (!HIGH_IN.some(b => b[0] <= t && b[2] >= s && b[1] <= e && b[3] >= w)) return g;
-  for (let j = 0; j < M; j++) { const la = lat(j); for (let i = 0; i < M; i++) { const k = j * M + i, v = g[k]; if (v !== NODATA && v < 0 && highWater(la, lon(i))) g[k] = toLow(v); } }
+  const boxes = HIGH_IN.concat(HIGH_NOT), IN = (1 << HIGH_IN.length) - 1, row = [], col = []; let any = 0, all = 0;   // one bit a box: which hold this row, and this column
+  for (let k = 0; k < M; k++) { const la = lat(k), lo = lon(k); let r = 0, c = 0; boxes.forEach((b, i) => { if (la >= b[0] && la <= b[2]) r |= 1 << i; if (lo >= b[1] && lo <= b[3]) c |= 1 << i; }); row.push(r); col.push(c); any |= r; all |= c; }
+  if (!(any & all & IN)) return g;   // nowhere near
+  for (let j = 0, k = 0; j < M; j++) for (let i = 0; i < M; i++, k++) { const v = g[k], in_ = row[j] & col[i]; if (v < 0 && v !== NODATA && in_ & IN && in_ <= IN) g[k] = toLow(v); }
   return g;
 }
 
