@@ -975,9 +975,9 @@ function loadUsgs() {
   return usgsP;
 }
 loadUsgs();
-let rdDepthAgain = null, newDepthT = 0;
-addEventListener('sfc-depth-new', () => { clearTimeout(newDepthT); newDepthT = setTimeout(() => {   // a close-up kept from before was swapped for the new one: the map, the open card and the crosshair follow
-  depthSig = null; if (map.hasLayer(depthL)) depthL.redraw(); if (map.hasLayer(relief)) relief.redraw(); hsSig = ''; apply(); if (rdDepthAgain) rdDepthAgain(); hud(); }, 300); });
+let rdDepthAgain = null, newDepthT = 0, newDepthAt = 0;
+addEventListener('sfc-depth-new', () => { if (!newDepthT) newDepthT = setTimeout(() => {   // a close-up kept from before was swapped for the new one: the map, the open card, the crosshair and the helm follow, at most every 4 seconds
+  newDepthT = 0; newDepthAt = Date.now(); depthSig = null; if (map.hasLayer(relief)) relief.redraw(); hsSig = ''; apply(); if (rdDepthAgain) rdDepthAgain(); hud(); if (navTo) navDash(); }, Math.max(300, Math.min(4000, newDepthAt + 4000 - Date.now()))); });
 async function loadRock() {
   try {
     const r = await fetch('data/rock.json').then(x => { if (!x.ok) throw new Error(x.status); return x.json(); });
@@ -1039,26 +1039,26 @@ function rockJobs(b, z) {   // the rock tiles over bounds b at zoom z, for savin
 }
 // depth in feet at a point (positive down, negative on land); null = no data; undefined = that tile isn't loaded yet
 function depthFrom(ll) {   // where depthAt's number comes from: the app's own (USGS + NOAA) tiles, an older copy of one, or NOAA's
-  const z0 = Math.max(9, Math.min(16, Math.round(map.getZoom())));
-  for (let z = z0; z >= 9; z--) { const p = map.project(ll, z), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256); if (DL.peek(z, tx, ty)) return DL.isOld(z, tx, ty) ? 'old' : DL.isUsgs(z, tx, ty) && !DL.noaaOnly(ll.lat, ll.lng) ? 'usgs' : 'noaa'; }
-  return 'noaa';
+  const t = depthTile(ll); return !t ? 'noaa' : DL.isOld(...t.k) ? 'old' : DL.isUsgs(...t.k) && !DL.noaaOnly(ll.lat, ll.lng) ? 'usgs' : 'noaa';
 }
-const DEPTH_FROM = { usgs: 'USGS 1 m survey', noaa: 'NOAA depth survey', old: 'older saved copy, can read 5 ft too deep' };
-function depthAt(ll) {
-  const z0 = Math.max(9, Math.min(16, Math.round(map.getZoom())));
+const DEPTH_FROM = { usgs: 'USGS 1 m survey', noaa: 'NOAA depth survey', old: 'older saved copy' };
+function depthAt(ll) { const t = depthTile(ll); return t ? t.ft : undefined; }
+function depthTile(ll) {   // the closest zoom's loaded tile here, and its depth; one from before its square was built again has blanks, which a wider NOAA tile fills
+  const z0 = Math.max(9, Math.min(16, Math.round(map.getZoom()))); let blank = null;
   for (let z = z0; z >= 9; z--) {
-    const p = map.project(ll, z), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256), g = DL.peek(z, tx, ty);
-    if (g) return DL.sample(g, p.x - tx * 256, p.y - ty * 256);
+    const p = map.project(ll, z), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256), g = DL.peek(z, tx, ty); if (!g) continue;
+    const t = { k: [z, tx, ty], ft: DL.sample(g, p.x - tx * 256, p.y - ty * 256) };
+    if (t.ft != null || !DL.isOld(z, tx, ty)) return t;
+    blank = blank || t;
   }
-  return undefined;
+  return blank;
 }
 function fetchDepth(ll, coarse) {   // coarse (v0.18.4): for a catch or the boat, ask only for a wide zoom-9 tile (about 40 nm across), never one that pins the spot
   const z = coarse ? 9 : Math.max(9, Math.min(16, Math.round(map.getZoom()))), p = map.project(ll, z), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256);
   return DL.get(z, tx, ty).then(g => DL.sample(g, p.x - tx * 256, p.y - ty * 256));
 }
 // The places where NOAA's depth sources disagree (DOUBT in depth.js): no screen gives a depth there. Land that the survey does show, an islet, is still land.
-// Nor from an older saved close-up where the USGS model was wrong.
-const depthDoubt = (ll, ft) => (DL.doubt(ll.lat, ll.lng) || (DL.noaaOnly(ll.lat, ll.lng) && depthFrom(ll) === 'old')) && !(ft != null && ft <= 0);
+const depthDoubt = (ll, ft) => DL.doubt(ll.lat, ll.lng) && !(ft != null && ft <= 0);
 const spotDep = s => /depth survey/i.test(s.src || '') && DL.doubt(s.lat, s.lon) ? '' : s.dep || '';   // a listed spot's depth, unless it was read from NOAA's survey in one of those places
 const DOUBT_SAY = '<strong>Uncertain</strong> <span class="fine">NOAA’s depth sources disagree here. Use the chart and your sounder.</span>';
 { // stripes over each, above the depth colors and below every line, mark and name; fitLabels writes the words
@@ -4713,7 +4713,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     const t = x.temp ? x.temp(c.lat, c.lon) : null, why = [], lifts = [], lf = {}; let sc = 0, wf = 1;   // wf: how well the water suits the fish, 0 to 1   // lifts: [how much, its words], the biggest said first (rules)
     if (c.kx && (t == null || !x.rng || t < x.rng[0])) continue;   // a rare exception only in the fish's own water (yellowfin at Box Canyon: 68°F or warmer)
     const bank = BANK_RE.test(c.txt || ''), bN = F.pel ? breakNear(ll, x) : null, cN = F.pel && rules ? cbrkNear(ll, x) : null;
-    if (legal) { const fm = planFm(c, ft); why.push(`${fm > legal / 6 ? `${fm} fm: d` : 'D'}eeper than the ${Math.round(legal / 6)} fm rule`); }
+    if (legal) { const fm = planFm(c, ft); const rule = `the ${Math.round(legal / 6)} fm rule`; why.push(fm > legal / 6 ? `${fm} fm: deeper than ${rule}` : `${fm == null ? 'Depth uncertain here' : `About ${fm} fm by the rough chart`}: check ${rule}`); }
     if (F.t) {
       if (t == null) continue;
       const r = x.rng, off = t < r[0] ? r[0] - t : t > r[1] ? t - r[1] : 0;

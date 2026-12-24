@@ -43,6 +43,14 @@ function lowWater(g, z, x, y) {   // a whole NOAA tile, in place
   return g;
 }
 
+// A close-up saved before its square was built again never reads too deep: the whole high-water shift (up to 5 ft too shallow where USGS's own
+// depths were used), and nothing at all in and just around the places its USGS model was wrong.
+function fromBefore(g, z, x, y) {
+  const n = N * 2 ** z, px = o => (o + 180) / 360 * n - x * N + PAD - .5, py = a => (1 - Math.asinh(Math.tan(a * Math.PI / 180)) / Math.PI) / 2 * n - y * N + PAD - .5, m = .0015;   // about 160 m
+  for (const [s, w, t, e] of NOAA_ONLY) for (let j = Math.max(0, Math.floor(py(t + m))); j <= Math.min(M - 1, py(s - m)); j++) for (let i = Math.max(0, Math.floor(px(w - m))); i <= Math.min(M - 1, px(e + m)); i++) g[j * M + i] = NODATA;
+  return lowWater(g, z, x, y);
+}
+
 // ---------- TIFF LZW (MSB-first codes, 9–12 bits, "early change") ----------
 function lzw(src, outLen) {
   const out = new Uint8Array(outLen), start = new Int32Array(4096), len = new Int32Array(4096);
@@ -281,12 +289,15 @@ function noaa(z, x, y) {
 const own = url => fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then(readSfd);
 // A square built again, asked for under its new address. A phone that kept the old copy shows that one when the new one fails, or after 3 seconds
 // (a weak signal can hang for minutes), and swaps the new one in when it comes: it asks again every 30 seconds and when the signal is back.
-const asked = new Map();   // new copies on the way, by address
-const ask = url => { if (!asked.has(url)) asked.set(url, own(url).finally(() => asked.delete(url))); return asked.get(url); };
+const asked = new Map();   // new copies on the way, by address: [the answer to come, when it was asked for]
+function ask(url, old = 25000) {   // one request at a time, unless the last has hung that long (ms)
+  const a = asked.get(url); if (a && Date.now() - a[1] < old) return a[0];
+  const p = own(url).finally(() => { if ((asked.get(url) || [])[0] === p) asked.delete(url); }); asked.set(url, [p, Date.now()]); return p;
+}
 const kept = url => typeof caches === 'undefined' ? Promise.reject(new Error('no saved tiles')) : caches.match(url).then(r => { if (!r) throw new Error('not saved'); return r.arrayBuffer(); }).then(readSfd);   // only what the phone has
 function ownTile(z, x, y) {
   const url = usgsUrl(z, x, y), was = usgsUrl(z, x, y, true); if (was === url) return own(url).then(g => ({ g }));
-  const fresh = ask(url), older = () => kept(was).then(g => ({ g, fresh }));
+  const fresh = ask(url), older = () => kept(was).then(g => ({ g: fromBefore(g, z, x, y), fresh }));
   return new Promise((ok, no) => {
     const t = setTimeout(() => older().then(ok, () => {}), 3000);
     fresh.then(g => { clearTimeout(t); ok({ g }); }, e => { clearTimeout(t); older().then(ok, () => no(e)); });
@@ -298,13 +309,13 @@ function swap(z, x, y, g) {   // the new copy is here: in place of the old one, 
   if (z === 15) for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const c = '16/' + (2 * x + i) + '/' + (2 * y + j); if (OLD.has(c)) { cache.set(c, upsample(g, i, j)); OLD.delete(c); n++; } }
   if (n) window.dispatchEvent(new Event('sfc-depth-new'));
 }
-function renew() {
+function renew(old) {   // the newest first, and the others only once it has come: a dead signal costs one request each time
   if (!OLD.size) { clearInterval(renewT); renewT = 0; return; }
   if (navigator.onLine === false) return;
   const want = new Map(); for (const k of OLD) { const u = usgsOf(...k.split('/').map(Number)); if (u) want.set(u.join('/'), u); else OLD.delete(k); }
-  for (const u of want.values()) ask(usgsUrl(...u)).then(g => swap(...u, g), () => {});
+  const one = u => ask(usgsUrl(...u), old).then(g => swap(...u, g)), [first, ...rest] = [...want.values()].reverse(); if (first) one(first).then(() => { for (const u of rest) one(u).catch(() => {}); }, () => {});
 }
-let renewT = 0; if (typeof window !== 'undefined') window.addEventListener('online', renew);
+let renewT = 0; if (typeof window !== 'undefined') window.addEventListener('online', () => renew(0));
 function get(z, x, y) {
   const k = z + '/' + x + '/' + y;
   if (cache.has(k)) { const v = cache.get(k); cache.delete(k); cache.set(k, v); return Promise.resolve(v); }
@@ -316,8 +327,8 @@ function get(z, x, y) {
   const p = (mine ? mine.catch(e => { from = false; if (usgsErrs++ < 3) console.warn('depth tile ' + k + ': ' + e.message + ', using NOAA'); return noaa(z, x, y); }) : noaa(z, x, y))
     .then(g => { if (!from && gen !== g0 && usgsOf(z, x, y)) return g;   // a NOAA copy that the list has since replaced: draw it once, don't keep it
       // An empty raster is a valid encoding, but cannot fill the map. Let later views try again.
-      if (!g.some(v => v !== NODATA)) throw new Error('empty depth tile');
-      cache.set(k, g); if (from) SRC.add(k); else SRC.delete(k); if (from && old) { OLD.add(k); if (!renewT) renewT = setInterval(renew, 30000); } else OLD.delete(k);
+      if (!old && !g.some(v => v !== NODATA)) throw new Error('empty depth tile');
+      cache.set(k, g); if (from) SRC.add(k); else SRC.delete(k); if (from && old) { OLD.add(k); if (!renewT) renewT = setInterval(() => renew(), 30000); } else OLD.delete(k);
       while (cache.size > MAXC) { const o = cache.keys().next().value; cache.delete(o); SRC.delete(o); OLD.delete(o); } return g; })
     .finally(() => { if (pending.get(k) === p) pending.delete(k); });
   pending.set(k, p); return p;
