@@ -3306,10 +3306,14 @@ $('#boatGo').onclick = async () => {
     toast(failed > done * .1 ? `Saved, but ${failed} of ${done} map tiles didn’t come through. Try again with a better signal.` : `Ready for the boat: ${P.nm} nm around ${P.port.n} saved (about ${mb} MB).`, 5000);
   } finally { btn.disabled = false; btn.textContent = label; renderBoat(); }
 };
+let chartIn = () => {}; const chartDone = new Promise(ok => { chartIn = ok; });   // load() has the site's newest chart, or knows it can't
 let swCheck = async () => false;   // ↻ Refresh asks whether a newer version of the app is out
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const hadController = !!navigator.serviceWorker.controller; let reloaded = false, swReg = null;
-  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; r.update().catch(() => {}); }).catch(() => {});
+  // The offline copy (about 2.7 MB) waits for the day's chart and the map's first pictures: on a weak signal they shared the line, and a first visit took twice as long.
+  // 30 seconds at the most, and ↻ Refresh doesn't wait.
+  let swOn = null; const swStart = () => swOn || (swOn = navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; return r.update().catch(() => {}); }).catch(() => { swOn = null; }));
+  chartDone.then(() => setTimeout(swStart, 4000)); setTimeout(swStart, 30000);
   const busy = () => rec || measuring || placing || !$('#logForm').hidden || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden;
   navigator.serviceWorker.addEventListener('controllerchange', () => {   // a new version took over: load it now unless you're in the middle of something
     if (!hadController || reloaded) return;
@@ -3318,7 +3322,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   // home-screen apps can sit in the background for days without a fresh start, so check for a new version whenever the app comes back
   const check = () => { if (swReg && document.visibilityState === 'visible') swReg.update().catch(() => {}); };
   document.addEventListener('visibilitychange', check); setInterval(check, 30 * 60000);
-  swCheck = async () => { if (!swReg) return false; try { await swReg.update(); return !!(swReg.installing || swReg.waiting); } catch (e) { return false; } };
+  swCheck = async () => { if (!swReg) await swStart(); if (!swReg) return false; try { await swReg.update(); return !!(swReg.installing || swReg.waiting); } catch (e) { return false; } };
 }
 // first-visit tips: one small strip at a time under the views, never a card over the map. A view's own tip uses the same strip, and waits while these run
 const MAP_TIPS = ['Tap the water for its depth, temperature and current.', 'Temps and Currents are at the lower left. Tap a day to change it.', 'Layers, lower right, has spots, reserves and map tools.',
@@ -6283,7 +6287,7 @@ function harborWindAlert() {   // { event, dir, lo, hi, gust } or null: only fro
 //   late  3 days old or more, or that same unchecked copy: said first, with why. (2 days is an ordinary wait for NOAA's sharp map.)
 // chartOkAt: when the site itself last answered with its newest chart. A copy kept on the phone (sw.js marks it) doesn't count, so the phone
 // can't tell whether a newer one is out: only then is "Update with a signal" any help.
-let chartOkAt = 0;
+let chartOkAt = 0, chartAsking = false;   // chartAsking: the saved chart shows while the site is being asked, so nothing says yet that it couldn't be
 const chartFrom = r => r.json().then(j => { if (r.ok && r.headers.get('X-SFC-Saved') == null) chartOkAt = Date.now(); return j; });   // (only a whole chart counts)
 const chartNewest = () => chartOkAt > 0 && Date.now() - chartOkAt < 3 * 36e5 && navigator.onLine !== false;
 const daysSince = day => Math.round((Date.parse(`${laDay(new Date())}T12:00:00Z`) - Date.parse(`${day}T12:00:00Z`)) / 864e5);   // day: "2026-12-19"
@@ -6294,7 +6298,7 @@ function tempsLook() {   // { day: "2026-12-19", days: 3, aged (its label says t
   const days = Math.max(0, daysSince(day)), newest = chartNewest(), unchecked = !newest && Number.isFinite(built) && Date.now() - built > 864e5;
   // NOAA is only behind when our own builds are running and got what NOAA has: a build that failed has its own line, one that never ran is said, and so is a download that failed
   const late = days >= 3 || unchecked, heads = Array.isArray(D.heads) ? D.heads.map(String) : [], failed = /couldn’t be built/.test(heads[0] || ''), missed = heads.some(x => /^The sharp satellite.*didn’t download/.test(x));
-  const why = !late ? '' : !newest ? `${navigator.onLine === false ? 'Your phone is offline, so it can’t check for a newer chart.' : 'This phone couldn’t check for a newer chart.'} Update with a signal.`
+  const why = !late || (!newest && chartAsking) ? '' : !newest ? `${navigator.onLine === false ? 'Your phone is offline, so it can’t check for a newer chart.' : 'This phone couldn’t check for a newer chart.'} Update with a signal.`
     : failed ? '' : Number.isFinite(built) && Date.now() - built > 12 * 36e5 ? `A newer chart hasn’t been made since ${fmtStamp.format(built)}.` : tempsBlend() ? 'This is the newest chart there is.'
     : missed ? 'The last satellite download from NOAA failed, so the app can’t tell if there’s a newer look.' : 'NOAA’s satellite feed is behind, and this is the newest look the app has from it.';
   return { day, days, late, aged: days >= 2 || (unchecked && days > 0), old: days >= 2 || unchecked || tempsBlend(), stale: days >= 2 || unchecked, unchecked, words: `${lab(day)}, ${daysOld(days)}`, why };
@@ -10797,13 +10801,27 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
 });
 
 // ---------- load ----------
-async function load() {
+// The chart kept on this phone (sw.js), when it's under a day old: the age up to which a chart that can't be checked is not marked old (tempsLook)
+async function chartSaved() {
+  if (NATIVE || !('caches' in window)) return null;
+  try {   // (the copy from the last visit first; after a first visit there's only the one saved with the app)
+    const u = new URL('data/app.json', document.baseURI).href, r = await caches.match(u, { cacheName: 'sfc-data', ignoreSearch: true }) || await caches.match(u, { ignoreSearch: true }), j = r && await r.json();
+    return j && j.grid && Date.now() - Date.parse(j.built) < 864e5 ? j : null;
+  } catch (e) { return null; }
+}
+const chartAsk = () => fetch('data/app.json', { cache: 'no-cache' });
+function chartFirst() { const p = window.sfcChart; window.sfcChart = null; return p ? p.catch(chartAsk) : chartAsk(); }   // boot.js asked right after the first paint; if that one got no answer, once more
+let chartN = 0, chartGot = 0;   // each asking has a number: an answer that comes after a later one's is not used
+async function load(again) {   // again: the site's answer, waited for after all because the saved chart couldn't be drawn
   const harbors = fetch('data/spots.json').then(r => r.json());
   harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); renderAlerts(); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
   if (!D) try { renderAlerts(); } catch (e) { console.error(e); }   // a warning saved on the phone leads from the start
   const slow = setTimeout(() => { if (!D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
+  const n = ++chartN, ask = again || chartFirst(); let kept = false; ask.catch(() => {});
   try {
-    const [a, b] = await Promise.all([fetch('data/app.json', { cache: 'no-cache' }).then(chartFrom), harbors]);
+    let a = again ? null : await chartSaved(); kept = !!a; chartAsking = kept;   // a saved chart shows at once, and the site's newest takes its place when it comes (below)
+    if (!a) { a = await ask.then(chartFrom); chartGot = Math.max(chartGot, n); }
+    const b = await harbors;
     D = a; SP = b; G = D.grid; creditWater();
     temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
     if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
@@ -10820,8 +10838,10 @@ async function load() {
     drawBorder();
     loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
+    if (kept) chartCheck(ask, n); else chartIn();
   } catch (e) {
-    console.error(e); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
+    console.error(e); chartAsking = false; if (kept && document.body.dataset.ready !== '1') { clearTimeout(slow); D = null; return load(ask); }
+    chartIn(); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
     loadBad = true;
     toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
     try { renderAlerts(); } catch (err) { console.error(err); $('#stamp').textContent = 'Couldn’t load today’s data'; }   // a saved warning at once, then what's new
@@ -10833,23 +10853,31 @@ async function load() {
 }
 // fresh data while the app stays open (NOAA data is rebuilt every 2 hours)
 let lastRefresh = Date.now();
+async function chartCheck(ask, n) {   // the saved chart is up: now the site's answer
+  try {
+    const r = await ask; while (dayIdx != null || playT) await new Promise(ok => setTimeout(ok, 1000));   // a past day someone picked meanwhile stays until they're back on the latest
+    await chartNew(r, n);
+  } catch (e) { /* no signal: the saved one stays */ }
+  chartAsking = false; dayUI(); spotsNote(); renderHeads(); homeHook('draw'); chartIn();
+}
 async function refreshData() {
   if (!D) { await load(); return { fresh: !!D, ok: !!D }; }   // v0.18.4: the first load failed: try it again (this used to answer "Up to date")
-  lastRefresh = Date.now(); let fresh = false, ok = true;
-  try {
-    const r = await fetch('data/app.json', { cache: 'no-cache' });
-    if (r.headers.get('X-SFC-Saved') != null) ok = false;   // the offline copy answered (no signal, or too slow): don't call it up to date
-    const a = await chartFrom(r);
-    if (a && D && a.built !== D.built) {
-      if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
-      D = a; G = D.grid; creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
-      chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
-      buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); fresh = true;
-      { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
-    }
-    loadBad = false; dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again
-  } catch (e) { ok = false; /* offline: keep what we have */ }
+  lastRefresh = Date.now(); const n = ++chartN, { fresh, ok } = await chartAsk().then(r => chartNew(r, n)).catch(() => ({ fresh: false, ok: false }));   // (offline: keep what we have)
   await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), BJ ? loadBaja(true) : null]);
+  return { fresh, ok };
+}
+async function chartNew(r, n) {   // the site's answer (or the saved copy the phone gave for it) takes the place of the chart that's up
+  let fresh = false, ok = true;
+  if (r.headers.get('X-SFC-Saved') != null) ok = false;   // the offline copy answered (no signal, or too slow): don't call it up to date
+  const a = await chartFrom(r); if (n < chartGot) return { fresh, ok }; chartGot = n;
+  if (a && D && a.built !== D.built) {
+    if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
+    D = a; G = D.grid; creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
+    chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
+    labHold = true; try { buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); } finally { labHold = false; labelsSoon(); } fresh = true;   // (the labels once, as in load)
+    { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
+  }
+  loadBad = false; dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again
   return { fresh, ok };
 }
 // ↻ Refresh: everything new, right now. Home-screen apps have no reload button, and boats come back into signal after hours away.

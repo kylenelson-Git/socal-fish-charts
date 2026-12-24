@@ -33,3 +33,19 @@
   try { rec = JSON.parse(localStorage.getItem('sfc.sd')); } catch (e) { rec = null; }
   try { apply(pick(rec, Date.now())); } catch (e) { apply('night'); }
 })();
+// Right after the first paint: the app's code, every file at once, and the day's chart (data/app.json, the biggest download) beside it. Without this the
+// browser asked for the code one file after another, each with its own wait on the signal, and for the chart only once all of it had run.
+// CODE is index.html's list of scripts (tools/test_open_fast.py compares them). app.js takes the chart's answer (chartFirst); if it got there first, it asks itself.
+// Not in the iPhone app: the code is on the phone, and native.js asks for the chart.
+(function () {
+  'use strict';
+  if (window.Capacitor || !window.requestAnimationFrame || !window.fetch) return;
+  var CODE = ['fish.js', 'home.js', 'logpage.js', 'pages.js', 'friends.js', 'native.js', 'vendor/leaflet.js', 'depth.js', 'relief.js', 'app.js'];
+  requestAnimationFrame(function () { requestAnimationFrame(function () {
+    if (window.sfcChart !== undefined) return;   // app.js is already running
+    try {
+      CODE.forEach(function (f) { var l = document.createElement('link'); l.rel = 'preload'; l.as = 'script'; l.href = f; document.head.appendChild(l); });
+      window.sfcChart = fetch('data/app.json', { cache: 'no-cache', priority: 'low' }); window.sfcChart.catch(function () {});
+    } catch (e) { window.sfcChart = undefined; }
+  }); });
+})();

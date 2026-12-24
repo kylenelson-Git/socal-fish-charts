@@ -10,8 +10,8 @@ const PUSH = 'sfc-push';
 async function shellHit(req) { for (const k of await caches.keys()) if (k !== PUSH) { const hit = await (await caches.open(k)).match(req, { ignoreSearch: true }); if (hit) return hit; } return undefined; }   // v0.23: each code group's key and name, left here by the page while notifications are on, so a push can say who wrote what
 const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov', 'basemap.nationalmap.gov'];   // not Esri's imagery: its terms allow offline use only through Esri's own packages, so its tiles are never kept
 
-// install fetches every file fresh from the server (cache: 'reload'), so a new version never picks up old copies from the browser's HTTP cache
-self.addEventListener('install', e => e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
+// install asks the server about every file (cache: 'no-cache'), so a new version never picks up old copies from the browser's HTTP cache; a file the page has just downloaded is answered "not changed" and isn't sent twice
+self.addEventListener('install', e => e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'no-cache' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys()   // drops old caches, including v0.1's opaque tile cache
   .then(ks => Promise.all(ks.filter(k => ![SHELL, DATA, TILES, KEEP, KEEP_ALL, OCR, PUSH].includes(k)).map(k => caches.delete(k))))
   // v0.6.7 loads relief as JPEG: the old PNG relief tiles (about 10x bigger) will never be asked for again
