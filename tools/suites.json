@@ -54,6 +54,7 @@
     "test_pace.py",
     "test_pages.py",
     "test_old_mark.py",
+    "test_no_data_warnings.py",
     "test_warning_list.py",
     "test_warning_order.py",
     "test_storm_banner.py",
