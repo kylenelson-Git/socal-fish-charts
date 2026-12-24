@@ -2114,7 +2114,7 @@ const TIPS = {
   sandbass: () => 'Green marks 40–120 ft. Fish where smooth sand meets reef or artificial-reef texture: the edges hold bait and bass, and summer spawning schools stack on the flats.\nCDFW: no more than 4 barred sand bass within the 5-bass combined limit, 14 in minimum. ' + CHECK,
   halibut: () => 'Green marks 20–80 ft, with fine contours from NOAA’s survey. Smooth gray reads as sand or mud and grainy or blotchy texture as rock and reef: drift the sand edges next to structure.\nCDFW: 5 fish south of Point Sur, 22 in minimum. ' + CHECK,
   sheephead: () => 'Green marks 30–150 ft. Sheephead live on rocky reef: look for blotchy, rough texture with hard shadow edges in the relief.\n' + sheepRule() + ' ' + CHECK,
-  bluefin: () => 'Bright water is 61–67°F; the rest is dimmed. Bluefin push along temperature breaks (pink lines) and current edges, and over high spots like the 43, the 182, the 302, the Butterfly Bank, Tanner and Cortes. Look where the bright water meets a break or a bank, and watch for birds, foamers and sonar marks.\nCDFW: 2 bluefin per day (6 in possession on trips of 3 days or more), on top of the 20-fish general limit. ' + CHECK,
+  bluefin: () => 'Bright water is 58–68°F; the rest is dimmed. Bluefin push along temperature breaks (pink lines) and current edges, and over high spots like the 43, the 182, the 302, the Butterfly Bank, Tanner and Cortes. Look where the bright water meets a break or a bank, and watch for birds, foamers and sonar marks.\nCDFW: 2 bluefin per day (6 in possession on trips of 3 days or more), on top of the 20-fish general limit. ' + CHECK,
   yellowfin: () => 'Bright water is 68–76°F; the rest is dimmed. Yellowfin like warm blue water, often offshore and to the south: work breaks, kelp paddies and porpoise schools in the bright water.\nCDFW: 10 yellowfin per day, counted in the 20-fish general limit. ' + CHECK,
   albacore: () => 'Bright water is 60–65°F; the rest is dimmed. Albacore run offshore in cool, clean blue water: look along temperature breaks (pink lines) and current edges, often far outside the islands and around Tanner, Cortes and the outer banks. Troll feathers and cedar plugs at 6–8 kn, then switch to live bait on a stop.\nCDFW: south of Point Conception, 10 albacore per person, on top of the 20-fish general limit. ' + CHECK,
   marlin: () => 'Bright water is 68–75°F; the rest is dimmed. Striped marlin show on warm breaks and around high spots and banks like the 9 Mile, the 43, the 182 and the back sides of Catalina and San Clemente Island, mostly late summer and fall. Watch for birds, bait balls and tailing fish; troll lures at 7–9 kn or pitch live bait to a sighted fish.\nCDFW: 1 marlin per person (striped, blue or black), no size limit; many anglers release them. ' + CHECK,
@@ -2164,7 +2164,7 @@ const PRESETS = {
   opah: tuna(60, 68),
   chinook: tuna(50, 56),
   coho: tuna(50, 56),
-  bluefin: tuna(61, 67),
+  bluefin: tuna(58, 68),   // Kyle, Dec 23, 2026: tagged fish do best at about 59–68°F and anglers catch them cooler (it was 61–67)
   yellowfin: tuna(68, 76),
   albacore: tuna(60, 65),
   marlin: tuna(68, 75),
@@ -2172,6 +2172,7 @@ const PRESETS = {
   chart: { mode: 'chart', dBand: false, dShallow: false, cur: 'off', tBand: false },
   rocks: { mode: 'gray', contrast: 1.9, chartOp: .45, dBand: false, dShallow: false, dCont: 'auto', cur: 'off', tBand: false, hard: true, struct: true, mpa: true, high: true, steep: true },
 };
+if (S.preset === 'bluefin' && S.tMin === 61 && S.tMax === 67) { S.tMin = 58; S.tMax = 68; save(); }   // a phone left on the Bluefin view keeps its saved range: move it, so the map matches the tip
 function setPreset(p) {
   Object.assign(S, PRESETS[p], { preset: p });
   if (p === 'rocks') { loadStruct(); loadMpa(); if (map.getZoom() < 13) toast('Orange is rock. Near shore it’s the state’s seafloor map; zoom in close for the bottom texture farther out.', 4500); }
@@ -3786,7 +3787,7 @@ const HOW = {
   "Yellowtail": "Fly-lined sardine or mackerel; surface iron (Salas 7X, Tady 45) on breezing fish; yo-yo iron or a dropper loop when they hold deep.",
   "Calico bass": "Fly-lined anchovy or sardine along the kelp edge; 4–5 in swimbaits on a 3/4–1 oz leadhead; surface iron over the kelp.",
   "Sand bass": "Swimbaits or grubs on a leadhead, bounced on the bottom; dropper loop or drop-shot with live squid or anchovy.",
-  "White seabass": "Live squid fly-lined or on a dropper loop near squid boats and kelp, best at dawn, dusk and night; yo-yo iron when they show on the meter.",
+  "White seabass": "Live squid fly-lined or on a dropper loop near squid beds and kelp, best at dawn, dusk and night; yo-yo iron when they show on the meter.",
   "Halibut": "Drift slowly over sand with live anchovy or sardine on a sliding-sinker rig; drag swimbaits along the bottom; keep the bait on the bottom.",
   "Sheephead": "Squid strips, crab, mussels or shrimp on a dropper loop over rocky bottom; small, strong hooks and just enough lead to hold.",
   "Rockfish": "Dropper loop or shrimp flies baited with squid or fish strips, enough lead to stay on the bottom; reel up a few cranks after a bite.",
@@ -3843,7 +3844,7 @@ const FISH = {
   'Chinook salmon': { t: [50, 57], pel: 1, rare: 1, closed: d => d < SALMON_SET, closedTxt: 'The 2026 ocean salmon season is over; the 2027 dates are set at the March and April 2027 PFMC meetings.', rule: d => salmonRule(d) },
   'Coho salmon': { t: [50, 57], pel: 1, rare: 1, closed: () => true, closedTxt: NO_KEEP['Coho salmon'] },
   'Opah': { off: 10, t: [60, 68], pel: 1, min: 600, rare: 1, rule: () => REG.opah },
-  'Bluefin tuna': { rule: () => REG.bluefin, off: 8, t: [60], warm: 1, pel: 1, min: 600 },
+  'Bluefin tuna': { rule: () => REG.bluefin, off: 8, t: [58], warm: 1, pel: 1, min: 600 },
   // Kyle, Dec 13 (trip-plan-rules.md D4 to D6): "typically at least 4 miles out", regular miles (3.48 nm); water 300 ft or deeper with no slack, a bank or high spot judged by
   // the deepest water within 1 nm of its mark. Box Canyon is a rare, low-scored exception and three weather buoys are known grounds (data/grounds.json "known", how)
   'Yellowfin tuna': { rule: () => REG.yellowfin, off: 4 * 1609.344 / 1852, t: [68], warm: 1, pel: 1, floor: 300 },
