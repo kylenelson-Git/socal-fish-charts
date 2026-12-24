@@ -977,7 +977,7 @@ function loadUsgs() {
 loadUsgs();
 let rdDepthAgain = null, newDepthT = 0, newDepthAt = 0;
 addEventListener('sfc-depth-new', () => { if (!newDepthT) newDepthT = setTimeout(() => {   // a close-up kept from before was swapped for the new one: the map, the open card, the crosshair and the helm follow, at most every 4 seconds
-  newDepthT = 0; newDepthAt = Date.now(); depthSig = null; if (map.hasLayer(relief)) relief.redraw(); hsSig = ''; apply(); if (rdDepthAgain) rdDepthAgain(); hud(); if (navTo) navDash(); }, Math.max(300, Math.min(4000, newDepthAt + 4000 - Date.now()))); });
+  newDepthT = 0; newDepthAt = Date.now(); depthSig = null; if (!reliefPlain && map.hasLayer(relief)) relief.redraw(); hsSig = ''; apply(); if (rdDepthAgain) rdDepthAgain(); hud(); if (navTo) navDash(); }, Math.max(300, Math.min(4000, newDepthAt + 4000 - Date.now()))); });
 async function loadRock() {
   try {
     const r = await fetch('data/rock.json').then(x => { if (!x.ok) throw new Error(x.status); return x.json(); });
@@ -1042,7 +1042,13 @@ function depthFrom(ll) {   // where depthAt's number comes from: the app's own (
   const t = depthTile(ll); return !t ? 'noaa' : DL.isOld(...t.k) ? 'old' : DL.isUsgs(...t.k) && !DL.noaaOnly(ll.lat, ll.lng) ? 'usgs' : 'noaa';
 }
 const DEPTH_FROM = { usgs: 'USGS 1 m survey', noaa: 'NOAA depth survey', old: 'older saved copy' };
-function depthAt(ll) { const t = depthTile(ll); return t ? t.ft : undefined; }
+function depthAt(ll) { const t = depthTile(ll); if (t && t.ft == null && DL.isOld(...t.k)) widerDepth(ll); return t ? t.ft : undefined; }
+const widerAsked = new Set();
+function widerDepth(ll) {   // an old copy's blank and no wider tile loaded: ask for the wide zoom-9 one (as for the boat), at most every 30 seconds
+  const p = map.project(ll, 9), k = Math.floor(p.x / 256) + '/' + Math.floor(p.y / 256); if (widerAsked.has(k)) return;
+  widerAsked.add(k); setTimeout(() => widerAsked.delete(k), 30000);
+  DL.get(9, ...k.split('/').map(Number)).then(() => { if (rdDepthAgain) rdDepthAgain(); hud(); if (navTo) navDash(); }, () => {});
+}
 function depthTile(ll) {   // the closest zoom's loaded tile here, and its depth; one from before its square was built again has blanks, which a wider NOAA tile fills
   const z0 = Math.max(9, Math.min(16, Math.round(map.getZoom()))); let blank = null;
   for (let z = z0; z >= 9; z--) {

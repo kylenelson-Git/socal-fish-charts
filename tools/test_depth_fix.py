@@ -65,6 +65,7 @@ async def main():
                         pg.asked.append(u)
                         if pg.mode == "no-new" and "?" in u: return await r.abort()
                         if pg.mode == "hang-new" and "?" in u: await pg.go.wait()
+                        if pg.mode == "one-bad" and u.startswith(pg.bad): return await r.fulfill(status=404, body="")
                     return await r.continue_()
                 if "/DEM_global_mosaic/ImageServer/exportImage" in u and pg.mode != "off":
                     await pg.hold.wait(); g, f = grid(u)
@@ -119,7 +120,12 @@ async def main():
             await pg.wait_for_timeout(500)
         d = [await T(pg, "#rdDeep"), await pg.evaluate(card)]; check("9_it_asks_again_by_itself", d[0].startswith("Depth 3") and "NOAA depth survey" in d[1], d); check("no_page_errors_old_copies", not pg.errs, pg.errs); await ctx.close()
         ctx, pg = await saved("hang-new"); await see(pg, *at, 15, 4500); d = await tap(pg, *at); check("9_a_signal_that_hangs_shows_the_saved_one", d[0] == f"Depth {ft_:.0f} ft" and "older" in d[1], d); n = len(pg.asked); pg.mode = "lerc"; await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.wait_for_timeout(2500); d = await T(pg, "#rdDeep"); check("9_then_the_new_one_though_the_first_request_still_hangs", d.startswith("Depth") and f"{ft_:.0f}" not in d and len(pg.asked) > n, [d, n, len(pg.asked)]); pg.go.set(); await pg.wait_for_timeout(300); await ctx.close()
-        ctx, pg = await saved("no-new"); await see(pg, *at, 15, 2500); await pg.evaluate("SFCDepth.get(14, %d, %d).then(() => 0)" % f43); pg.asked[:] = []; await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.wait_for_timeout(1200); check("9_a_dead_signal_costs_one_request_a_time", len(pg.asked) == 1, pg.asked); await ctx.close()
+        ctx, pg = await saved("no-new"); await see(pg, *at, 15, 2500); await pg.evaluate("SFCDepth.get(14, %d, %d).then(() => 0)" % f43); pg.asked[:] = []; await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.wait_for_timeout(1200); check("9_a_dead_signal_costs_one_request_a_time", len(pg.asked) == 1, pg.asked)
+        first = pg.asked[0].split("?")[0]; pg.bad = first; pg.mode = "one-bad"
+        for _ in range(2): await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.wait_for_timeout(1200)
+        r = await pg.evaluate("l => l.filter(([z, x, y]) => SFCDepth.isOld(z, x, y))", [[int(q) for q in k[11:-4].split("/")] for k in kids(*sq) + kids(*f43)]); check("9_one_bad_file_never_holds_up_the_rest", len(r) <= 1, [r, first]); await ctx.close()
+        ctx, pg = await saved("no-new"); await pg.evaluate("sessionStorage.setItem('sfc.view', '[%f, %f, 15]')" % F43); await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(2500)   # opened again right there, as an app update does: no wider tile was ever loaded
+        d = await tap(pg, *F43, 1500); check("9_a_blank_is_filled_from_a_wider_tile", d[0] == "Depth 66 ft", d); await ctx.close()
         ctx, pg = await page(); pg.mode = "hang-new"; pg.asked[:] = []; await see(pg, *at, 15, 4000); r = await pg.evaluate(PEEK, [*at, 15]); q = list(pg.asked); pg.go.set(); await pg.wait_for_timeout(1500); a = await pg.evaluate(PEEK, [*at, 15]); check("9_nothing_saved_it_waits_for_the_new_one", r is None and a and not a[0] and q and all("?" in u for u in q if any(k in u for k in kids(*sq))), [r, a, q[:4]]); await ctx.close()
 
         # ---------- 8: the rough depth while NOAA's loads ----------

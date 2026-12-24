@@ -309,11 +309,13 @@ function swap(z, x, y, g) {   // the new copy is here: in place of the old one, 
   if (z === 15) for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const c = '16/' + (2 * x + i) + '/' + (2 * y + j); if (OLD.has(c)) { cache.set(c, upsample(g, i, j)); OLD.delete(c); n++; } }
   if (n) window.dispatchEvent(new Event('sfc-depth-new'));
 }
-function renew(old) {   // the newest first, and the others only once it has come: a dead signal costs one request each time
+const oldOnes = () => { const want = new Map(); for (const k of OLD) { const u = usgsOf(...k.split('/').map(Number)); if (u) want.set(u.join('/'), u); else OLD.delete(k); } return [...want.values()].reverse(); };   // the newest first
+let turn = 0;
+function renew(old) {   // one of them first, and the others only once it has come: a dead signal costs one request each time (the next one in line, so one bad file never holds up the rest)
   if (!OLD.size) { clearInterval(renewT); renewT = 0; return; }
   if (navigator.onLine === false) return;
-  const want = new Map(); for (const k of OLD) { const u = usgsOf(...k.split('/').map(Number)); if (u) want.set(u.join('/'), u); else OLD.delete(k); }
-  const one = u => ask(usgsUrl(...u), old).then(g => swap(...u, g)), [first, ...rest] = [...want.values()].reverse(); if (first) one(first).then(() => { for (const u of rest) one(u).catch(() => {}); }, () => {});
+  const one = u => ask(usgsUrl(...u), old).then(g => swap(...u, g)), list = oldOnes(); if (!list.length) return;
+  one(list[turn % list.length]).then(() => { for (const u of oldOnes()) one(u).catch(() => {}); }, () => { turn++; });
 }
 let renewT = 0; if (typeof window !== 'undefined') window.addEventListener('online', () => renew(0));
 function get(z, x, y) {
