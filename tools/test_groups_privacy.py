@@ -61,7 +61,7 @@ def link(g, kind="crew", **x): return f"index.html#{kind}=" + b64u(json.dumps({"
 
 async def phone(b, name="Mo", crews=(), seed=None, extra="", sw=False, perms=("geolocation",), width=390):
     """ctx.hook(method, path, body text) may return a number (wait that many seconds first), "down" (no answer), an int status >= 400 to
-    answer with, or a function that changes the server's answer. ctx.log: every call to the group server, in the order it got there."""
+    answer with, a dict to answer with (the server never sees the call), or a function that changes the server's answer. ctx.log: every call to the group server, in the order it got there."""
     ctx = await b.new_context(service_workers="allow" if sw else "block", viewport={"width": width, "height": 844}, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles",
                               geolocation={"latitude": 33.45, "longitude": -117.72, "accuracy": 8}, permissions=list(perms))
     ctx.hook, ctx.log, ctx.off = None, [], False
@@ -72,6 +72,7 @@ async def phone(b, name="Mo", crews=(), seed=None, extra="", sw=False, perms=("g
             if ctx.off: await route.abort("internetdisconnected"); return
             h = ctx.hook(meth, u, body) if ctx.hook else None
             if h == "down": await route.abort("connectionfailed"); return
+            if isinstance(h, dict): ctx.log.append((meth, u, body, 200)); await route.fulfill(status=200, content_type="application/json", body=json.dumps(h)); return
             if isinstance(h, int) and not isinstance(h, bool) and h >= 400: ctx.log.append((meth, u, body, h)); await route.fulfill(status=h, content_type="application/json", body='{"error":"x"}'); return
             if isinstance(h, (int, float)) and h: await asyncio.sleep(h)
             r = await route.fetch(url=DEV.base + u); ctx.log.append((meth, u, body, r.status))
@@ -351,8 +352,88 @@ async def part_damaged(b):
     await pg.evaluate("document.querySelector('#crewList [data-crew]').click()"); await pg.wait_for_timeout(1200); c = await pg.evaluate(CARD); check("damaged_the_good_one_opens", c.startswith("Dana boat") and "Members (2)" in c, c[-300:]); await ctx.close()
     ctx, pg = await phone(b, "Mo", None, {"crews": {"a": 1}}); await ready(pg); check("damaged_a_saved_list_that_is_no_list", await pg.evaluate(ids) == [] and not pg.errs, pg.errs); await ctx.close()
 
+# ---------- 7. the leader removes several members at once ----------
+async def open_group(pg, g): await pg.evaluate(CLOSE); await pg.evaluate(f"document.querySelector('#crewList [data-crew=\"{g['i']}\"]').click()"); await until(pg, "document.querySelectorAll('#cwMemList li[data-m]').length > 0"); await pg.wait_for_timeout(700)
+LEFT = "[...document.querySelectorAll('#cwMemList li[data-m] b')].map(x => x.textContent)"
+FITS = "(() => { const c = document.querySelector('#crewCard'), w = document.documentElement.clientWidth, out = [...c.querySelectorAll('button, li, label, input[type=checkbox], span, p')].filter(e => e.getClientRects().length && (e.getBoundingClientRect().right > w + .5 || e.getBoundingClientRect().left < -.5)).map(e => e.outerHTML.slice(0, 120)); return { over: c.scrollWidth - c.clientWidth, out: out.slice(0, 5) }; })()"
+async def part_remove(b):
+    for how, status in (("in_one_go", None), ("one_by_one_on_an_older_server", 404)):
+        g = grp("Dana Point fishing buddies"); me = Mem(g, "Mo").make(); them = [Mem(g, n).join() for n in ("Pat", "Sam", "Lee with a long boat name here", "Ann")]
+        ctx, pg = await phone(b, "Mo", [saved(g, me, own=True, lead=me.mid)], width=320); posted = []
+        def bulk(m, u, d):   # the server's answer for several at once: every one of them out, the new invite in place
+            if m != "POST" or not u.endswith("/members/remove"): return None
+            posted.append(json.loads(d))
+            if status: return status
+            x = posted[-1]
+            for i, mid in enumerate(x["mids"]):
+                last = i == len(x["mids"]) - 1; r = DEV.call("POST", me.path(f"members/{mid}/remove"), {"auth": x["auth"], "inv": x["inv"]} if last else {"auth": sha(b64u(os.urandom(32))), "inv": x["inv"]}, me.m); assert r[0] == 200, r
+            return {"ok": True}
+        ctx.hook = bulk; await ready(pg); await open_group(pg, g); j0 = (await pg.evaluate("sfcT.chat.crews[0].j"))
+        many = "document.querySelector('#cwRmMany')"; hid = await pg.evaluate(f"!{many} || !{many}.getClientRects().length")
+        for who in ("Pat", "Lee with a long boat name here"): await pg.click(f"#cwMemList li[data-m]:has(b:text-is('{who}')) input[data-pick]")
+        say = await pg.evaluate(many + ".innerText.trim()"); fit = await pg.evaluate(FITS); await pg.evaluate(many + ".scrollIntoView({ block: 'center' })"); await pg.screenshot(path=f"/tmp/gp_remove_{how}.png")
+        box = await pg.evaluate("(() => { const r = document.querySelector('#cwMemList label:has([data-pick])').getBoundingClientRect(); return [r.width, r.height]; })()")
+        check(f"remove_{how}_offers_it_once_ticked", hid and say == "Remove 2 members", [hid, say]); check(f"remove_{how}_fits_a_320_px_screen", fit == {"over": 0, "out": []} and min(box) >= 40, [fit, box])
+        await poll(pg, 1200); n = await pg.evaluate("document.querySelectorAll('#cwMemList [data-pick]:checked').length"); check(f"remove_{how}_a_check_keeps_the_ticks", n == 2, n)
+        await pg.click("#cwRmMany"); arm = await pg.evaluate(many + ".innerText.trim()"); still = len(me.mids()); await pg.click("#cwRmMany"); await pg.wait_for_timeout(2200)
+        check(f"remove_{how}_asks_once_more", "Tap again to remove Pat and Lee with a long boat name here" == arm and still == 5, [arm, still])
+        left, link_ = await pg.evaluate(LEFT), await pg.evaluate("sfcT.chat.crews[0].j"); t = await pg.evaluate(TOASTS)
+        check(f"remove_{how}_only_those_two", sorted(left) == ["Ann", "Mo", "Sam"] and me.mids() == [me.mid, them[1].mid, them[3].mid], left)
+        check(f"remove_{how}_sends_what_the_server_needs", len(posted) == 1 and sorted(posted[0]) == ["auth", "inv", "mids"] and posted[0]["mids"] == [them[0].mid, them[2].mid] and re.fullmatch(r"[0-9a-f]{64}", posted[0]["auth"]), posted)
+        s1 = DEV.call("POST", me.path("join"), {"mtok": sha("a" * 43), "name": me.box()}, Mem({**g, "j": j0}, "x").inv())[0]; s2 = DEV.call("POST", me.path("join"), {"mtok": sha("c" * 43), "name": me.box()}, Mem({**g, "j": link_}, "x").inv())[0]
+        check(f"remove_{how}_the_old_link_ends_and_the_new_one_works", (s1, s2) == (401, 201) and any("Removed Pat and Lee" in x for x in t), [s1, s2, t[-2:]])
+        await open_group(pg, g); await pg.click("#cwMemList li[data-m]:has(b:text-is('Sam')) [data-rm]"); await pg.click("#cwMemList li[data-m]:has(b:text-is('Sam')) [data-rm]"); await pg.wait_for_timeout(1500)
+        check(f"remove_{how}_the_single_button_still_works", them[1].mid not in me.mids() and len(posted) == 1, me.mids()); check(f"remove_{how}_no_page_errors", not pg.errs, pg.errs); await ctx.close()
+    # the signal goes halfway: it says who is out, and the rest stay to be ticked again
+    g = grp("Dana boat"); me = Mem(g, "Mo").make(); them = [Mem(g, n).join() for n in ("Pat", "Sam", "Lee")]; ctx, pg = await phone(b, "Mo", [saved(g, me, own=True, lead=me.mid)]); await ready(pg); await open_group(pg, g)
+    ctx.hook = lambda m, u, d: 404 if u.endswith("/members/remove") else "down" if m == "POST" and them[1].mid in u else None
+    for who in ("Pat", "Sam", "Lee"): await pg.click(f"#cwMemList li[data-m]:has(b:text-is('{who}')) input[data-pick]")
+    await pg.click("#cwRmMany"); await pg.click("#cwRmMany"); await pg.wait_for_timeout(1800); t = await pg.evaluate(TOASTS); left = await pg.evaluate(LEFT)
+    check("remove_cut_short_says_how_far_it_got", "Removed 1 of 3" in t[-1] and sorted(left) == ["Lee", "Mo", "Sam"], [t[-2:], left])
+    lk = await pg.evaluate("sfcT.chat.crews[0].j"); check("remove_cut_short_keeps_a_working_link", DEV.call("POST", me.path("join"), {"mtok": sha("d" * 43), "name": me.box()}, Mem({**g, "j": lk}, "x").inv())[0] == 201); await ctx.close()
+    # a member who doesn't lead sees no boxes
+    ctx, pg = await phone(b, "Sam", [saved({**g, "j": lk}, them[1])]); await ready(pg); await open_group(pg, g); check("remove_only_for_the_leader", not await pg.evaluate("document.querySelectorAll('[data-pick], #cwRmMany').length")); await ctx.close()
+
+# ---------- 8. leave and delete what I shared ----------
+async def part_leave(b):
+    async def share_some(pg, g, n=2):
+        for i in range(n):
+            await pg.evaluate("sfcT.tellAt(33.4, -117.7)"); await pg.wait_for_timeout(250)
+            if await pg.evaluate("!!document.querySelector('#cwWhich')"):
+                for x in await pg.evaluate("[...document.querySelectorAll('#cwWhich button')].map(x => [x.dataset.g, x.classList.contains('on')])"):
+                    if (x[0] == g["i"]) != x[1]: await pg.click(f'#cwWhich button[data-g="{x[0]}"]')
+            await pg.fill("#cwN", str(i + 1)); await pg.click("#cwSend"); await pg.wait_for_timeout(900)
+            await pg.evaluate(f"sfcT.chat.open('{g['i']}')"); await pg.wait_for_timeout(500); await pg.fill("#chText", f"mine {i}"); await pg.click("#chGo"); await pg.wait_for_timeout(700)
+        await pg.evaluate(CLOSE)
+    g, g2 = grp("Dana boat"), grp("Other boat"); pat, al = Mem(g, "Pat").make(), Mem(g2, "Al").make(); me, me2 = Mem(g, "Mo").join(), Mem(g2, "Mo").join(); pat.post({"t": "spot", "n": "Reef", "by": "Pat", "la": 33.4, "lo": -117.7}); pat.chat("theirs")
+    ctx, pg = await phone(b, "Mo", [saved(g, me), saved(g2, me2)], width=320); await ready(pg); await share_some(pg, g); await share_some(pg, g2, 1)
+    check("leave_set_up", len(pat.posts()) == 3 and len(pat.chats()) == 3 and len(al.posts()) == 1 and len(al.chats()) == 1, [len(pat.posts()), len(pat.chats()), len(al.posts()), len(al.chats())])
+    await pg.evaluate("(() => { const p = JSON.parse(localStorage.getItem('sfc.crewPosts')); for (const k in p) p[k] = []; localStorage.setItem('sfc.crewPosts', JSON.stringify(p)); })()")   # (more than the phone keeps: the server's own list says what's yours)
+    await open_group(pg, g); shown = "(e => !!e && e.getClientRects().length > 0)(document.querySelector('#cwLeaveDel'))"; before = await pg.evaluate(shown); await pg.click("#cwLeave"); await pg.wait_for_timeout(200)
+    offer = await pg.evaluate("[document.querySelector('#cwLeave').innerText, (document.querySelector('#cwLeaveDel') || {}).innerText]"); fit = await pg.evaluate(FITS); await pg.evaluate("document.querySelector('#cwLeaveDel').scrollIntoView({ block: 'center' })"); await pg.screenshot(path="/tmp/gp_leave.png")
+    check("leave_the_first_tap_offers_both", not before and offer[0].startswith("Tap again to leave") and offer[1] == "Leave and delete what I shared", offer); check("leave_fits_a_320_px_screen", fit == {"over": 0, "out": []}, fit)
+    # with no signal nothing is half done: you stay, and it says so
+    ctx.hook = lambda m, u, d: "down" if m == "DELETE" and "/chat/" in u else None; await pg.click("#cwLeaveDel"); await pg.wait_for_timeout(2500); t = await pg.evaluate(TOASTS)
+    check("leave_with_some_not_deleted_stays_and_says_so", me.mid in pat.mids() and "still in “Dana boat”" in t[-1] and "2" in t[-1] and len(await pg.evaluate("sfcT.crew.list()")) == 2, t[-2:])
+    ctx.hook = None; ctx.log.clear(); await pg.click("#cwLeave"); await pg.wait_for_timeout(200); await pg.click("#cwLeaveDel"); await pg.wait_for_timeout(2500); t = await pg.evaluate(TOASTS); order = [m + " " + u.split("/")[4] for m, u, d, s in ctx.log if m == "DELETE"]
+    check("leave_and_delete_takes_yours_and_only_yours", [x["m"] for x in pat.posts()] == [pat.mid] and [x["m"] for x in pat.chats()] == [pat.mid], [pat.posts(), pat.chats()])
+    check("leave_after_the_last_of_them", me.mid not in pat.mids() and order and order[-1] == "DELETE members" and order.count("DELETE members") == 1, order)
+    check("leave_says_what_went", "You left “Dana boat”" in t[-1] and "delet" in t[-1].lower(), t[-2:])
+    # plain Leave is still two taps on the same button, and deletes nothing
+    ctx.log.clear(); await open_group(pg, g2); await pg.click("#cwLeave"); await pg.click("#cwLeave"); await pg.wait_for_timeout(1200)
+    check("leave_plain_deletes_nothing", me2.mid not in al.mids() and len(al.posts()) == 1 and len(al.chats()) == 1 and [u.split("/")[4] for m, u, d, s in ctx.log if m == "DELETE"] == ["members"], [len(al.posts()), len(al.chats())])
+    check("leave_no_page_errors", not pg.errs, pg.errs); await ctx.close()
+
+# ---------- 9. the privacy page ----------
+async def part_page(b):
+    ctx = await b.new_context(viewport={"width": 320, "height": 700}); pg = await ctx.new_page(); await pg.goto(BASE + "privacy.html"); t = await pg.evaluate("document.body.innerText.replace(/\\s+/g, ' ')")
+    check("page_names_come_from_the_member_list", "nobody can write as someone else" not in t and "comes from the group's member list" in t, "")
+    check("page_says_when_a_stop_reaches_the_group", "drops it at once" not in t and re.search(r"with a signal your last position goes at once[^.]*without one[^.]*within 20 minutes", t), "")
+    check("page_says_removing_keeps_the_key", re.search(r"[Rr]emoving someone doesn't change the group's key[^.]*start a new group", t), ""); check("page_says_a_link_stays_in_the_history", re.search(r"invite link you open can stay in (your|the) browser's history", t), "")
+    check("page_fits_a_320_px_screen", await pg.evaluate("document.documentElement.scrollWidth <= 320")); await ctx.close()
+
 # ---------- run ----------
-ALL = [("live", part_live), ("stop", part_stop), ("names", part_names), ("twins", part_twins), ("times", part_times), ("damaged", part_damaged)]
+ALL = [("live", part_live), ("stop", part_stop), ("names", part_names), ("twins", part_twins), ("times", part_times), ("damaged", part_damaged), ("remove", part_remove), ("leave", part_leave), ("page", part_page)]
 async def run():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])

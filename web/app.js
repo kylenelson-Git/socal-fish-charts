@@ -10060,6 +10060,17 @@ async function crewRemove(c, mid) {   // the leader: that phone's token stops wo
     body: JSON.stringify({ auth: toHex(await sha256(inv)), inv: await crewSeal(c, 'inv', { j }) }) });
   c.j = j; saveCrews(); crewMemMemo.delete(c.i);
 }
+async function crewRemoveMany(c, mids) {   // several at once, with one new invite (Dec 23). A server from before that (404) takes them one at a time. A failure on the way carries how many are out (done)
+  const j = randB64u(32), inv = bytesB64u(await sha256('sfc-join:' + j)), rt = await crewKeys(c); let n = 0;
+  try {
+    await crewFetch(`/v1/crews/${c.i}/members/remove`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok },
+      body: JSON.stringify({ mids, auth: toHex(await sha256(inv)), inv: await crewSeal(c, 'inv', { j }) }) });
+    c.j = j; saveCrews(); crewMemMemo.delete(c.i);
+  } catch (e) {
+    if (e.status !== 404) throw e;
+    for (const mid of mids) { try { await crewRemove(c, mid); } catch (e2) { if (e2.status !== 404) { e2.done = n; throw e2; } } n++; }   // (404 here: already out)
+  }
+}
 async function crewHandOff(c, mid) { const rt = await crewKeys(c); const r = await crewFetch(`/v1/crews/${c.i}/members/${mid}/lead`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: '{}' }); c.lead = r.lead; saveCrews(); crewMemMemo.delete(c.i); }
 async function crewClaim(c) { await crewReady(c); const rt = await crewKeys(c); const r = await crewFetch(`/v1/crews/${c.i}/claim`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: '{}' }); c.lead = r.lead; saveCrews(); crewMemMemo.delete(c.i); }
 const crewLink = c => `${NATIVE ? SFCN.site : location.origin + location.pathname}#crew=${b64u(JSON.stringify({ v: c.j ? 2 : 1, i: c.i, k: c.k, ...(c.j ? { j: c.j } : {}), n: c.n }))}`;
@@ -10166,11 +10177,13 @@ function crewPostHtml(c, p) {
     ${p.note ? `<p>${esc(p.note)}</p>` : ''}<div class="cwb">${p.la != null ? '<button type="button" class="btn ghost" data-show>Show</button>' : ''}${p.t === 'spot' && p.la != null ? '<button type="button" class="btn ghost" data-save>Save to my spots</button>' : ''}${crewMine(p.id) || (crewLeads(c) && !c.pr) ? '<button type="button" class="btn ghost" data-del>Delete</button>' : ''}</div></div></li>`;
 }
 function crewMemHtml(c, ms) {   // everyone in the group; the leader gets Make leader and Remove beside the others
-  const L = crewLeads(c), take = c.mid ? ' <button type="button" class="btn ghost" data-claim><i class="ic ic-crown" aria-hidden="true"></i> Lead it</button>' : '';
+  const L = crewLeads(c), many = L && ms.filter(m => !m.me).length > 1, nm = m => { const l = chatNames.get(c.i); return l && l.n[m.mid] ? memberName(l, m.mid) : m.n; }, take = c.mid ? ' <button type="button" class="btn ghost" data-claim><i class="ic ic-crown" aria-hidden="true"></i> Lead it</button>' : '';
   return (!ms.some(m => m.lead) ? `<li class="cwnone">Nobody leads this group yet.${take}</li>` : ms.leadAway && !L ? `<li class="cwnone">Its leader hasn’t opened the group in two weeks, so someone else can take over.${take}</li>` : '')
-    + ms.map(m => `<li data-m="${esc(m.mid)}"><span class="cwmn"><b>${esc(m.n)}</b>${m.me ? ' (you)' : ''}${m.lead ? ' · <i class="ic ic-crown" aria-hidden="true"></i> leader' : ''} <small>joined ${crewAgo(m.ts)}</small></span>
-      ${L && !m.me ? '<span class="cwmb"><button type="button" class="btn ghost" data-handoff><i class="ic ic-crown" aria-hidden="true"></i> Make leader</button><button type="button" class="btn ghost cwrm" data-rm>Remove</button></span>' : ''}</li>`).join('');
+    + ms.map(m => `<li data-m="${esc(m.mid)}">${many && !m.me ? `<label class="cwpick"><input type="checkbox" data-pick aria-label="Pick ${esc(nm(m))} to remove"></label>` : ''}<span class="cwmn"><b>${esc(nm(m))}</b>${m.me ? ' (you)' : ''}${m.lead ? ' · <i class="ic ic-crown" aria-hidden="true"></i> leader' : ''} <small>joined ${crewAgo(m.ts)}</small></span>
+      ${L && !m.me ? '<span class="cwmb"><button type="button" class="btn ghost" data-handoff><i class="ic ic-crown" aria-hidden="true"></i> Make leader</button><button type="button" class="btn ghost cwrm" data-rm>Remove</button></span>' : ''}</li>`).join('')
+    + (many ? '<li class="cwmany" hidden><button type="button" class="btn ghost cwrm" id="cwRmMany"></button></li>' : '');   // Dec 23: more than one ticked: out together
 }
+const memTicked = () => $$('#cwMemList [data-pick]:checked').map(x => x.closest('[data-m]'));   // the members the leader has ticked: while there are any, a check doesn't draw the card again
 function crewOpen(id, refresh = true) {
   const c = crews.find(x => x.i === id); if (!c) return;
   if (c.pr) { if (CFG.friends) friendsCall('open', id, refresh); return; }   // v0.30: a friend has their own card (friends.js), never the group card
@@ -10181,13 +10194,21 @@ function crewOpen(id, refresh = true) {
     <p class="fine">${ps.length} post${ps.length === 1 ? '' : 's'} in the last 30 days. ${PRIV}</p>
     <details class="cwmem" id="cwMem"><summary><i class="ic ic-groups" aria-hidden="true"></i> Members<span id="cwMemN"></span></summary><ul class="cwmlist" id="cwMemList"><li class="cwnone">${crewApi() ? 'Loading…' : 'Not available.'}</li></ul></details>
     <div class="row"><button type="button" class="btn" id="cwInv"><i class="ic ic-mail" aria-hidden="true"></i> Invite someone</button><button type="button" class="btn ghost" id="cwRe">↻ Refresh</button><button type="button" class="btn ghost" id="cwLeave">Leave</button></div>
+    <div class="row" id="cwLeaveMore" hidden><button type="button" class="btn ghost" id="cwLeaveDel">Leave and delete what I shared</button><p class="fine">That also deletes your posts and messages here for everyone. They can’t be deleted from this phone once you’ve left.</p></div>
     <details class="cwlink"><summary>Invite link</summary><input class="txt" readonly id="cwLink" value="${esc(crewLink(c))}" aria-label="Invite link"></details>`, el => {
     el.querySelector('#cwInv').onclick = () => crewInvite(c);
     if (el.querySelector('#cwChat')) el.querySelector('#cwChat').onclick = () => crewChatOpen(id);
     el.querySelector('#cwRe').onclick = async () => { try { await crewSync(c, true); crewOpen(id, false); renderCrews(); drawCrew(); } catch (e) { if (e.status === 401) crewGone(c); else toast('Can’t reach the group right now.'); } };
     el.querySelector('#cwLink').onfocus = e => e.target.select();
-    const lv = el.querySelector('#cwLeave');
-    lv.onclick = () => { if (lv.dataset.armed !== '1') { lv.dataset.armed = '1'; const kn = crewKept(c.i).length; lv.textContent = `Tap again to leave${crewLeads(c) ? ' (the longest-standing member leads)' : ''}${kn ? ` · your ${kn} kept message${kn === 1 ? '' : 's'} go too` : ''}`; setTimeout(() => { lv.dataset.armed = ''; lv.textContent = 'Leave'; }, 5000); return; }
+    const lv = el.querySelector('#cwLeave'), more = el.querySelector('#cwLeaveMore'), dl = el.querySelector('#cwLeaveDel');
+    dl.onclick = async () => {   // Dec 23: your own posts and messages first, while the server still lets this phone delete them; then you leave
+      dl.disabled = lv.disabled = true; dl.textContent = 'Deleting…'; crewView = null;   // (no check draws the card again meanwhile)
+      const up = () => dl.isConnected && !el.hidden, r = await crewWipe(c, (n, of) => { dl.textContent = `Deleting ${n} of ${of}…`; });
+      if (r.left) { if (up()) crewOpen(id, false); renderCrews(); drawCrew(); toast(`${r.left < 0 ? 'Couldn’t reach the group, so nothing was deleted.' : `Deleted ${r.done}. ${r.left} couldn’t be deleted right now.`} You’re still in “${c.n}”, so you can try again when you have signal.`, 7000); return; }
+      crewLeave(c); if (up()) el.hidden = true;
+      toast(`You left “${c.n}”. ${r.done ? `Deleted what you shared there (${r.done}). Anyone who already saw it may still have it.` : 'There was nothing of yours to delete.'}${r.cant ? ` ${r.cant} from before can’t be deleted from this phone: posts go after 30 days, messages after 14.` : ''}`, 7000);
+    };
+    lv.onclick = () => { if (lv.dataset.armed !== '1') { lv.dataset.armed = '1'; more.hidden = false; const kn = crewKept(c.i).length; lv.textContent = `Tap again to leave${crewLeads(c) ? ' (the longest-standing member leads)' : ''}${kn ? ` · your ${kn} kept message${kn === 1 ? '' : 's'} go too` : ''}`; setTimeout(() => { lv.dataset.armed = ''; lv.textContent = 'Leave'; if (!dl.disabled) more.hidden = true; }, 8000); return; }
       crewLeave(c); el.hidden = true; toast(`You left “${c.n}”.`); };
     el.querySelector('.cwlist').onclick = async e => {
       const li = e.target.closest('li[data-p]'); if (!li) return; const p = crewPosts(id).find(x => x.id === li.dataset.p); if (!p) return;
@@ -10204,8 +10225,17 @@ function crewOpen(id, refresh = true) {
       if (crewLeads(c) || !ms.some(m => m.lead) || ms.leadAway) el.querySelector('#cwMem').open = true;   // the leader sees it open; so does a group that needs one
       el.querySelector('#cwLink').value = crewLink(c);
     }).catch(err => { if (err.status === 401) crewGone(c); else if (list.isConnected) list.innerHTML = '<li class="cwnone">Can’t reach the group right now.</li>'; });
+    list.onchange = () => { const n = memTicked().length, b = list.querySelector('#cwRmMany'); if (!b) return; b.closest('li').hidden = n < 1; b.dataset.armed = ''; b.textContent = `Remove ${n} member${n === 1 ? '' : 's'}`; };
     list.onclick = async e => {
       const b = e.target.closest('button'); if (!b) return;
+      if (b.id === 'cwRmMany') {
+        const who = memTicked(), nms = who.map(li => li.querySelector('b').textContent), all = nms.length > 3 ? `${nms.length} members` : nms.length > 1 ? `${nms.slice(0, -1).join(', ')} and ${nms[nms.length - 1]}` : nms[0]; if (!who.length) return;
+        if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = `Tap again to remove ${all}`; return; }
+        b.disabled = true;
+        try { await crewRemoveMany(c, who.map(li => li.dataset.m)); toast(`Removed ${all}. The old invite link no longer works; everyone still in “${c.n}” gets the new one.`, 6500); }
+        catch (err) { toast(err.done ? `Removed ${err.done} of ${who.length}, then couldn’t reach the group. Try the rest again.` : err.status === 403 ? 'Only the group’s leader can do that.' : 'Couldn’t reach the group. Try again.', 5000); }
+        crewOpen(id, false); renderCrews(); return;
+      }
       if (b.dataset.claim != null) { try { await crewClaim(c); toast(`You lead “${c.n}” now.`); } catch (err) { toast(err.status === 409 ? 'Its leader is back, or someone else just took over.' : 'Couldn’t reach the group.'); } crewOpen(id, false); renderCrews(); return; }
       const li = b.closest('[data-m]'); if (!li) return; const mid = li.dataset.m, name = li.querySelector('b').textContent;
       if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = b.dataset.rm != null ? `Tap again to remove ${name}` : `Tap again: ${name} leads`; return; }
@@ -10217,7 +10247,23 @@ function crewOpen(id, refresh = true) {
       crewOpen(id, false); renderCrews();
     };
   });
-  if (refresh) crewSync(c, true).then(() => { if (crewView === id && !$('#crewCard').hidden) crewOpen(id, false); renderCrews(); drawCrew(); }).catch(e => { if (e.status === 401) crewGone(c); });
+  if (refresh) crewSync(c, true).then(() => { if (crewView === id && !$('#crewCard').hidden && !memTicked().length) crewOpen(id, false); renderCrews(); drawCrew(); }).catch(e => { if (e.status === 401) crewGone(c); });
+}
+async function crewWipe(c, say) {   // Dec 23: deletes this phone's own posts and messages in a group (what it has the delete tokens for; the server's lists say which) -> { done, left, cant }; left: -1 when the group couldn't be reached
+  const mine = new Map(); let done = 0, left = 0, cant = 0;
+  try {
+    await crewReady(c); const rt = await crewKeys(c), dels = store.get('crewDel', {});
+    for (const kind of ['posts', 'chat']) for (let since = 0, page = 0; page < 12; page++) {
+      const j = await crewFetch(`/v1/crews/${c.i}/${kind}?since=${since}`, { headers: { Authorization: 'Bearer ' + rt.tok } }), l = j[kind] || [], now = srvSays(j.now);
+      for (const p of l) { if (tsOk(p.ts, now)) since = Math.max(since, p.ts); if (dels[p.id] || (p.m === c.mid && crewLeads(c))) mine.set(String(p.id), kind); else if (p.m === c.mid) cant++; }
+      if (l.length < 200) break;
+    }
+  } catch (e) { return { done, left: e.status === 401 ? 0 : -1, cant }; }   // (401: not in it any more, so there's nothing it can delete)
+  for (const [id, kind] of mine) {
+    say(done + left + 1, mine.size);
+    try { await (kind === 'chat' ? chatDelete(c, id) : crewDelete(c, id)); done++; } catch (e) { left++; }
+  }
+  return { done, left, cant };
 }
 function crewLeave(c, quiet) {   // quiet: the server already doesn't know this phone in it (removed), so there's nothing to tell it
   // -> a promise of 'sent' (the server has it, or already didn't know this phone), 'queued' (it failed: tried again with each check) or 'none' (nothing to send)
@@ -10364,7 +10410,7 @@ async function crewPoll(full = false) {
   if (CFG.friends) await friendsCall('synced');   // v0.30: friends' names (and a waiting link that's been accepted), from their member lists when they changed
   renderCrews(); drawCrew();
   if ([...liveCount.entries()].some(([i, k]) => k - (liveOn() && liveShare.to.includes(i) ? 1 : 0) > 0) || liveAll().length) { livePoll(); liveTimerOn(); }
-  if (crewView && !$('#crewCard').hidden) crewOpen(crewView, false);
+  if (crewView && !$('#crewCard').hidden && !memTicked().length) crewOpen(crewView, false);
   if (chatOn()) { const c = crews.find(x => x.i === chatView); if (c) { chatSeenNow(c.i); chatPaint(c); renderCrews(); } }
   crewToast(fresh, freshChat); renameSay();
   pushCheck();
