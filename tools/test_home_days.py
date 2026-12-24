@@ -34,7 +34,7 @@ def at(g, i, lat, lon):
     full = all(val(k, n) is not None for k in "sdw" for n, _ in pts)
     if not full: return None
     e = sum(val("s", n) * math.sin(math.radians(val("d", n) * 4)) * w for n, w in pts); n_ = sum(val("s", n) * math.cos(math.radians(val("d", n) * 4)) * w for n, w in pts)
-    return sum(val("s", n) * w for n, w in pts), math.degrees(math.atan2(e, n_)) % 360, sum(val("w", n) * w for n, w in pts) * .5
+    return sum(val("s", n) * w for n, w in pts), math.degrees(math.atan2(e, n_)) % 360, sum(val("w", n) * w for n, w in pts) * .5, sum(val("g", n) * w for n, w in pts) if all(val("g", n) is not None for n, _ in pts) else 0   # (gusts: a place without them has none to say)
 def slots(now, n=3):   # the next half-days not yet started
     out, day = [], now.astimezone(LA).date()
     while len(out) < n:
@@ -43,12 +43,13 @@ def slots(now, n=3):   # the next half-days not yet started
             if a > now and len(out) < n: out.append((a, a + datetime.timedelta(hours=6), f"{a.astimezone(LA):%a} {'6 AM–noon' if h == 6 else 'Noon–6'}"))
         day += datetime.timedelta(days=1)
     return out
-def words(rows):   # rows: (kn, dir, ft) hour by hour, or None when the half-day isn't covered
+def words(rows):   # rows: (kn, dir, ft, and on the wind map the gust) hour by hour, or None when the half-day isn't covered
     if rows is None: return "No forecast"
     lo, hi = min(r[0] for r in rows), max(r[0] for r in rows); d = COMPASS[r0(next(r[1] for r in rows if r[0] == hi) / 22.5) % 16]
     ft = lambda v: "<1" if r0(v) < 1 else str(r0(v)); sl, sh = min(r[2] for r in rows), max(r[2] for r in rows)
     seas = "<1" if sh < 1 else ft(sl) if ft(sl) == ft(sh) else f"{ft(sl)}–{ft(sh)}"
-    return ("Calm " if hi < 1 else f"{d} {r0(lo) if r0(lo) == r0(hi) else f'{r0(lo)}–{r0(hi)}'} kn · ") + f"{seas} ft"
+    top = r0(max([r[3] for r in rows if len(r) > 3] or [0])); gust = f"gusts {top} " if top >= 20 and top >= r0(hi) + 5 else ""   # (strong ones only: Dec 24)
+    return ("Calm " if hi < 1 else f"{d} {r0(lo) if r0(lo) == r0(hi) else f'{r0(lo)}–{r0(hi)}'} {gust}kn · ") + f"{seas} ft"
 def out_words(place, now, g=WIND, shift=0):   # the map's hours are moments: between two of them the value is on its way from one to the other, at both ends of the half-day too (Dec 24 review)
     T = [datetime.datetime.fromisoformat(t).timestamp() + shift for t in g["t"]]; res = []; P = [at(g, i, *place) for i in range(len(T))]
     def edge(t):   # (kn, direction of the nearer hour, ft) at moment t
@@ -56,16 +57,16 @@ def out_words(place, now, g=WIND, shift=0):   # the map's hours are moments: bet
         if i is None or P[i] is None: return None
         j = next((k for k in range(i + 1, len(T)) if P[k] is not None), None)
         if T[i] == t or j is None or T[j] - T[i] > 6 * H: return P[i]
-        f = (t - T[i]) / (T[j] - T[i]); return P[i][0] + (P[j][0] - P[i][0]) * f, P[j if f > .5 else i][1], P[i][2] + (P[j][2] - P[i][2]) * f
+        f = (t - T[i]) / (T[j] - T[i]); return P[i][0] + (P[j][0] - P[i][0]) * f, P[j if f > .5 else i][1], P[i][2] + (P[j][2] - P[i][2]) * f, P[i][3] + (P[j][3] - P[i][3]) * f
     for a, b, _ in slots(now):
         a, b = a.timestamp(), b.timestamp(); rows = [P[i] for i in range(len(T)) if T[i] < b and (T[i + 1] if i + 1 < len(T) else T[i] + 3 * H) > a]
         res.append(words([edge(a), *[P[i] for i in range(len(T)) if a < T[i] < b], edge(b)] if rows and None not in rows and T[0] <= a and T[-1] + 3 * H >= b else None))
     return res
 # ---- an invented Weather Service forecast, different at every place: hour by hour from `start` ----
-def nws(updated, start, f, hours=144, drop=(), nulls=(), wave=None):
+def nws(updated, start, f, hours=144, drop=(), nulls=(), wave=None, gust=None):
     u = lambda t: t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00"); hrs = [h for h in range(hours) if h not in drop]
     ser = lambda k: {"values": [{"validTime": u(start + datetime.timedelta(hours=h)) + "/PT1H", "value": None if h in nulls else [f(h)[0] * 1.852, f(h)[1], f(h)[2] / 3.28084][k]} for h in hrs]}
-    return {"properties": {"updateTime": updated if isinstance(updated, str) or updated is None else u(updated), "windSpeed": ser(0), "windGust": ser(0), "windDirection": ser(1), "waveHeight": ser(2) if wave is None else wave}}
+    return {"properties": {"updateTime": updated if isinstance(updated, str) or updated is None else u(updated), "windSpeed": ser(0), "windGust": ser(0) if gust is None else {"values": [{"validTime": u(start + datetime.timedelta(hours=h)) + "/PT1H", "value": None if gust(h) is None else gust(h) * 1.852} for h in hrs]}, "windDirection": ser(1), "waveHeight": ser(2) if wave is None else wave}}
 def near_words(now, start, f):
     return [words([f(int((a - start).total_seconds() // H) + k) for k in range(6)]) for a, _, _ in slots(now)]
 T0 = la(2026, 12, 11, 10)   # 10 AM: when the invented forecast was made, and its first hour
@@ -270,6 +271,21 @@ async def main():
             # Plan says where the second row is
             ctx, pg = await page("Dana Point Harbor"); t = await pg.evaluate("(document.querySelector('#fcOut') || {}).textContent || ''"); check("8_plan_says_where_20_nm_out_is", "20 nm" in t and "west-southwest of Dana Point Harbor" in t and "wind map" in t, t); await harbor(pg, "Ensenada"); t = await pg.evaluate("(document.querySelector('#fcOut') || { hidden: true }).hidden"); check("8_but_not_for_a_harbor_without_one", t is True, t); check("8_no_errors", not pg.errs, pg.errs); await ctx.close()
 
+        async def s_gusts():   # strong gusts are said (Dec 24): 20 kn or more, and at least 5 over the strongest wind; the condition only
+            # the first half-day shown is 20 to 26 hours after 10 AM (Sat 6 AM to noon), then 26 to 32, then 44 to 50
+            async def one(name, g, want, f=lambda h: (14, 292, 3), said=None):
+                ctx, pg = await page(grid=lambda lat, lon: nws(T0, T0, f, gust=g)); d = await read(pg); check(f"9_{name}", cells(d, "near") == want and (said is None or d["near"]["said"][0] == said) and not pg.errs, d["near"]); await ctx.close()
+            plain = ["WNW 14 kn · 3 ft"] * 3
+            await one("strong_gusts_are_said", lambda h: 28.4 if h == 23 else 15, ["WNW 14 gusts 28 kn · 3 ft"] + plain[1:], said="Wind from the west-northwest, 14 knots, gusts to 28 knots, seas 3 feet")
+            await one("gusts_of_20_and_6_over", lambda h: 20, ["WNW 14 gusts 20 kn · 3 ft"] * 3)
+            await one("under_20_stays_quiet", lambda h: 19.4, plain)
+            await one("under_5_over_the_wind_stays_quiet", lambda h: 26, ["WNW 22 kn · 3 ft"] * 3, f=lambda h: (22, 292, 3))
+            await one("measured_against_the_strongest_wind_shown", lambda h: 24, ["WNW 10–20 kn · 3 ft"] * 3, f=lambda h: (20 if h % 6 == 0 else 10, 292, 3))
+            await one("a_gust_just_before_or_after_isnt_in_it", lambda h: 30 if h in (19, 32) else 15, plain)
+            await one("no_gust_forecast_hides_nothing", lambda h: None, plain)
+            await one("one_known_strong_gust_is_enough", lambda h: 30 if h == 21 else None, ["WNW 14 gusts 30 kn · 3 ft"] + plain[1:])
+            ctx, pg = await page(grid=lambda lat, lon: nws(T0, T0, lambda h: (14, 292, 3), gust=lambda h: 28)); t = (await read(pg))["text"]; check("9_no_words_about_going", not re.search(r"\b(go|no-go|safe|unsafe|danger)", t, re.I), t); await ctx.close()
+
         async def s_fit():   # every size and look: nothing cut, big enough to read, the five tiles on one screen
             BOX = """(() => { const e = document.querySelector('#nextDays'), r = e.getBoundingClientRect(), h = document.querySelector('#home'), txt = [], over = [];
               for (const x of e.querySelectorAll('*')) { const own = [...x.childNodes].filter(n => n.nodeType === 3 && n.data.trim()); if (!own.length) continue; const px = parseFloat(getComputedStyle(x).fontSize); txt.push([own[0].data.trim(), px, !!x.closest('td b') && !x.matches('.hddir')]);
@@ -277,11 +293,11 @@ async def main():
               const cut = [...document.querySelectorAll('#tiles .htile')].filter(t => { const i = t.querySelector('.hinner'); return i.scrollHeight > i.clientHeight + 1 || i.scrollWidth > i.clientWidth + 1 || t.querySelector('.htsub').scrollHeight > t.querySelector('.htsub').clientHeight + 1 || t.querySelector('.htname').getBoundingClientRect().top < t.querySelector('.hnum').getBoundingClientRect().bottom - 9; }).map(t => [t.innerText, t.querySelector('.hinner').scrollHeight, t.querySelector('.hinner').clientHeight]);
               const big = document.querySelector('.hbig .hinner'), lines = Math.max(...[...document.querySelectorAll('#line .hcell')].map(x => x.getBoundingClientRect().bottom)) <= document.querySelector('.hbelow').getBoundingClientRect().bottom;
               return { min: Math.min(...txt.map(t => t[1])), num: Math.min(...txt.filter(t => t[2]).map(t => t[1])), over, cut, map: lines, pic: document.querySelector('#homePic').clientHeight, last: [...document.querySelectorAll('#tiles .htile')].pop().getBoundingClientRect().bottom, H: innerHeight, side: h.scrollWidth <= h.clientWidth, box: Math.round(r.height), n: document.querySelectorAll('#home .htile').length }; })()"""
-            wide = lambda lat, lon: nws(FIX - datetime.timedelta(hours=26), T0, lambda h: (10 + h % 6 * 3, 292, 8 + h % 6))   # the widest it gets: "WNW 10–25", "8–13 ft", "26 h old"
+            wide = lambda lat, lon: nws(FIX - datetime.timedelta(hours=26), T0, lambda h: (10 + h % 6 * 3, 292, 8 + h % 6), gust=lambda h: 38)   # the widest it gets: "WNW 10–25", "gusts 38", "8–13 ft", "26 h old"
             for vp, look in [((390, 844), l) for l in ("day", "night", "sun", "nv")] + [((375, 667), "day"), ((320, 568), "day"), ((320, 568), "sun"), ((844, 390), "day"), ((568, 320), "day"), ((1280, 900), "day")]:
                 for g in (None, wide):
                     ctx, pg = await page(vp=vp, look=look, grid=g); d, m = await read(pg), await pg.evaluate(BOX); tag = f"{look}_{vp[0]}{'_widest' if g else ''}"
-                    if g: check(f"7_the_widest_is_there_{tag}", cells(d, "near")[0] == "WNW 10–25 kn · 8–13 ft" and d["near"]["label"] == "Near port 26 h old", d)
+                    if g: check(f"7_the_widest_is_there_{tag}", cells(d, "near")[0] == "WNW 10–25 gusts 38 kn · 8–13 ft" and d["near"]["label"] == "Near port 26 h old", d)
                     check(f"7_nothing_cut_{tag}", not m["over"] and not m["cut"] and m["map"] and m["side"], m); check(f"7_big_enough_{tag}", m["min"] >= 13 and m["num"] >= 15, m)
                     if vp == (390, 844): check(f"7_five_tiles_on_one_screen_{tag}", m["last"] <= m["H"] and m["pic"] < 130, m)
                     if look == "nv": check(f"7_night_vision_is_red_{tag}", await pg.evaluate("""(() => { const bad = []; for (const x of document.querySelectorAll('#nextDays, #nextDays *')) { const s = getComputedStyle(x); for (const k of ['color', 'backgroundColor', 'borderTopColor']) { const [r, g, b, a = 1] = s[k].match(/[\\d.]+/g).map(Number); if (a && (b > 0 || g > .43 * r)) bad.push([x.tagName, k, s[k]]); } } return bad; })()""") == [])
@@ -295,7 +311,7 @@ async def main():
             ctx, pg = await page(down=["**/fonts/**"], grid=wide); m = await pg.evaluate(BOX); check("7_nothing_cut_in_a_wider_font", not m["over"] and m["side"], m); await ctx.close()
             ctx, pg = await page(down=["https://api.weather.gov/alerts/**"], wait=2500); o = await pg.evaluate(DOT); check("7_warnings_not_checked_covers_nothing", not o and await pg.evaluate("!document.querySelector('#warnChip').hidden"), o); await ctx.close()
 
-        for f in (s_now, s_harbors, s_times, s_age, s_gaps, s_loading, s_review, s_fit):
+        for f in (s_now, s_harbors, s_times, s_age, s_gaps, s_loading, s_review, s_gusts, s_fit):
             if ONLY and f.__name__ not in ONLY: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])

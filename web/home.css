@@ -127,6 +127,7 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 #nextDays tbody :is(th, td) { padding: 4px 4px 5px 0; border-top: 1px solid var(--hrule); }
 #nextDays tbody th { padding-top: 7px; } #nextDays .hdno { padding-top: 7px; font-weight: 500; color: var(--hink2); }
 #nextDays small { display: block; font-size: 13px; color: var(--horange-ink); }
+#nextDays .hdgust { display: block; }
 #nextDays .hddir.long { font-size: 13px; }   /* WNW beside 10–25: three letters a little smaller, so the numbers keep their size */
 @media (max-width: 380px) { .hscale { gap: 6px; padding: 0 7px; } #nextDays > .hinner { padding-left: 10px; padding-right: 9px; } #nextDays tbody th { font-size: 13px; } }
 @media (max-width: 340px) { .htile.hbig { --hpic-h: 150px; } #nextDays > .hinner { padding-left: 9px; padding-right: 7px; } #nextDays :is(th, td), .hdmade { font-size: 13px; } #nextDays b { font-size: 16px; } }

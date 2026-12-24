@@ -482,10 +482,14 @@ window.sfcHomeStart = A => {
     if (f.src === 'grid') [w, v] = [[f.wind, w], [f.wave, v]].map(([all, x]) => [...edge(all, s.a), ...x.filter(y => y[0] > s.a), ...edge(all, s.b)]);   // (so wind still building when the half-day ends counts)
     const kn = w.map(x => x[2] / 1.852), lo = Math.min(...kn), hi = Math.max(...kn), top1 = w[kn.indexOf(hi)], t = top1[3] ?? Math.max(top1[0], s.a), d = (Array.isArray(f.dir) ? f.dir : []).find(x => t >= x[0] && t < x[0] + x[1]);
     const ft = v.map(x => x[2] * 3.28084), top = Math.max(...ft), dir = d && Number.isFinite(d[2]) ? fromDir(d[2]) : '';   // the direction at the strongest hour
+    // gusts are said when they are strong: 20 kn or more and at least 5 over the strongest wind shown (Dec 24). Any hour known counts; a missing one hides nothing
+    let g = (Array.isArray(f.gust) ? f.gust : []).filter(x => x && Number.isFinite(x[2]) && x[0] < s.b && x[0] + Math.min(x[1], longest) > s.a);
+    if (f.src === 'grid' && g.length) g = [...edge(f.gust, s.a), ...g.filter(y => y[0] > s.a), ...edge(f.gust, s.b)];
+    const top2 = Math.round(Math.max(0, ...g.map(x => x[2])) / 1.852), gust = top2 >= 20 && top2 >= Math.round(hi) + 5 ? top2 : 0;
     const span = (a, b, j) => (a === b ? `${b}` : `${a}${j}${b}`), one = x => (Math.round(x) < 1 ? '<1' : `${Math.round(x)}`);
     const seas = j => (top < 1 ? '<1' : span(one(Math.min(...ft)), one(top), j)), wind = j => span(Math.round(lo), Math.round(hi), j), calm = hi < 1;
-    return { html: calm ? `<b>Calm</b> ${esc(seas('–'))} ft` : `<b>${dir ? `<span class="hddir${dir.length > 2 ? ' long' : ''}">${dir}</span> ` : ''}<span>${wind('–')}</span></b> kn · ${esc(seas('–'))} ft`,
-      said: `${calm ? 'Calm wind' : `Wind ${dir ? `from the ${dirLong(dir)}, ` : ''}${wind(' to ')} ${wind('') === '1' ? 'knot' : 'knots'}`}, seas ${seas(' to ').replace('<1', 'under 1')} ${/^<?1$/.test(seas('')) ? 'foot' : 'feet'}` };
+    return { html: calm ? `<b>Calm${gust ? ` <span class="hdgust">gusts ${gust}</span>` : ''}</b> ${gust ? 'kn · ' : ''}${esc(seas('–'))} ft` : `<b>${dir ? `<span class="hddir${dir.length > 2 ? ' long' : ''}">${dir}</span> ` : ''}<span>${wind('–')}</span>${gust ? ` <span class="hdgust">gusts ${gust}</span>` : ''}</b> kn · ${esc(seas('–'))} ft`,
+      said: `${calm ? 'Calm wind' : `Wind ${dir ? `from the ${dirLong(dir)}, ` : ''}${wind(' to ')} ${wind('') === '1' ? 'knot' : 'knots'}`}${gust ? `, gusts to ${gust} knots` : ''}, seas ${seas(' to ').replace('<1', 'under 1')} ${/^<?1$/.test(seas('')) ? 'foot' : 'feet'}` };
   }
   function drawDays() {
     const box = $('#nextDays'), p = port(), mx = p ? !!p.mx : A.homeMx; box.hidden = !portSet(); if (box.hidden) return;
