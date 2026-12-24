@@ -1222,6 +1222,7 @@ button.beta::after { inset: -13px -8px; }
 body.placing #placeBar { display: flex; align-items: center; justify-content: center; position: fixed; z-index: 1160; top: 0; left: 0; right: 0; height: calc(52px + var(--safe-t)); padding-top: var(--safe-t); box-sizing: border-box; background: var(--sd-top, var(--navy)); color: var(--sd-top-ink, #fff); font-size: 17px; font-weight: 700; }
 body.placing #toast { top: calc(60px + var(--safe-t)) !important; bottom: auto !important; }
 /* Delete: an outline and red words, never filled like Save (Kyle, Dec 23) */
+html[data-sd="nv"][data-sd] body .btn.ghost:not(#hset *, #hgrp *, #lfDelete) { background: var(--sd-panel); box-shadow: inset 0 0 0 1.5px var(--wc-edge, #B23000); }   /* Night vision's: an outline too (raw: most of the frame goes through the red filter) */
 html[data-sd] body #logForm #lfDelete.btn.ghost, html body #logForm #lfDelete.btn.ghost { box-shadow: none; background: transparent; color: var(--sd-danger-text, #a8101c); border: 1.5px solid var(--sd-danger-text, #a8101c); }
 html body :is(#logForm #lfMove, #logForm #lfNew, #logForm #lfAskOld, #placeCard #plCancel).btn.ghost { background: var(--sd-chip, var(--chip)); color: var(--sd-ink, var(--ink)); border: 1px solid var(--sd-rule, var(--line)); }
 body.placing > :not(#map, #placeBar, #placeCard, #toast, script, style) { visibility: hidden !important; }

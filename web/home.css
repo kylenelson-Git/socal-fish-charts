@@ -529,6 +529,7 @@ html[data-sd]:not([data-sd="nv"]) #tools button { box-shadow: none; border: var(
 html[data-sd]:not([data-sd="nv"]) :is(#tools button.on, #tools button.spotbtn) { background: var(--sd-sel); color: var(--sd-sel-ink); }
 html[data-sd]:not([data-sd="nv"]) :is(#tools, #ndAct) button.catchbtn { background: var(--sd-accent); color: var(--sd-accent-ink); }
 html[data-sd] #ndAct button:not(.catchbtn) { background: var(--sd-panel); color: var(--sd-ink); }
+html[data-sd="nv"] #ndAct .catchbtn { background: var(--sd-accent); color: var(--sd-accent-ink); }
 html[data-sd]:not([data-sd="nv"]) #tools button.catchbtn svg { fill: var(--sd-accent-ink); }
 html[data-sd]:not([data-sd="nv"]) #tools button.buddies { color: var(--sd-good); }
 html[data-sd]:not([data-sd="nv"]) #readout { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); }
