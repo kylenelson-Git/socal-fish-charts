@@ -29,7 +29,7 @@ def nc(path, d, unit="kelvin", flip=False, shift=0, wrong_day=False, hot=False, 
 
 class Nasa:
     """NASA's catalog, login and OPeNDAP: `days` listed (days ago), `kw(day)` how a day's file is wrong, `bad` an HTTP error per host."""
-    def __init__(s, days=range(1, 8), kw=lambda d: {}, bad=None, lost=0): s.days, s.kw, s.bad, s.lost, s.log = days, kw, bad or {}, lost, []
+    def __init__(s, days=range(1, 8), kw=lambda d: {}, bad=None, lost=()): s.days, s.kw, s.bad, s.lost, s.log = days, kw, bad or {}, lost, []
     def __call__(s, req, timeout):
         u = req.full_url; h = urllib.parse.urlsplit(u).hostname; s.log.append((h, u, dict(req.header_items())))
         if h in s.bad: raise urllib.error.HTTPError(u, s.bad[h], f"no {PW}", {}, None)
@@ -39,7 +39,7 @@ class Nasa:
             return io.BytesIO(json.dumps({"items": [{"umm": {"GranuleUR": g, "ProviderDates": [{"Type": "Update", "Date": "2026-12-24T08:52:13Z"}],
                 "RelatedUrls": [{"URL": "https://archive.podaac.earthdata.nasa.gov/x/" + g + ".nc"}, {"URL": "https://opendap.earthdata.nasa.gov/collections/C1/granules/" + g}]}} for g in names]}).encode())
         if h == "urs.earthdata.nasa.gov": return io.BytesIO(b'{"access_token":"tok123"}')
-        if s.lost and day(s.lost)[:10].replace("-", "") + "09" in u: raise urllib.error.HTTPError(u, 500, "x", {}, None)
+        if any(day(k)[:10].replace("-", "") + "09" in u for k in s.lost): raise urllib.error.HTTPError(u, 500, "x", {}, None)
         d = re.search(r"/(\d{4})(\d\d)(\d\d)090000", u); d = f"{d[1]}-{d[2]}-{d[3]}T09:00:00Z"; nc("x.nc4", d, **s.kw(d)); return io.BytesIO(open("x.nc4", "rb").read())
     hosts = lambda s: [h.split(".")[0] for h, *_ in s.log]
 
@@ -117,17 +117,17 @@ refused("every cell, not every second", Nasa(kw=lambda d: {"whole": True}), "wro
 refused("another day's file", Nasa(kw=lambda d: {"wrong_day": True}), "another day")
 refused("impossible temperatures", Nasa(kw=lambda d: {"hot": True}), "out of range")
 refused("a warm strip on an otherwise good map", Nasa(kw=lambda d: {"tip": 25}), "out of range")
-refused("the whole map too cold", Nasa(kw=lambda d: {"cool": 8.5}), "out of range")
+refused("the whole map too cold", Nasa(kw=lambda d: {"cool": 7.5 + int(d[8:10]) / 10}), "out of range")
 refused("a map with a third of the box missing", Nasa(kw=lambda d: {"holes": .33}), "cells have a temperature")
 refused("a file far too big", Nasa(), "file over", small_max=True)
 refused("an empty map", Nasa(kw=lambda d: {"empty": True}), "cells have a temperature")
 # the fresh review's cases (Dec 24, 2026): a short set, an old set, a day refused for its content
-code, rep, st, out = run(Nasa(lost=4), copy=3); check("10a one of six days doesn't arrive: our full copy stays, not a shorter one", code == 0 and rep["m_mur"].get("stale") and rep["m_mur"]["times"] == 6 and rep["m_mur"]["last"] == day(3) and "5 of 6 days" in rep.get("mur_nasa_error", ""), rep)
+code, rep, st, out = run(Nasa(lost=(4, 5)), copy=3); check("10a two of six days don't arrive: our full copy stays, not a shorter one", code == 0 and rep["m_mur"].get("stale") and rep["m_mur"]["times"] == 6 and rep["m_mur"]["last"] == day(3) and "4 of 6 days" in rep.get("mur_nasa_error", ""), rep)
 n = Nasa(); code, rep, st, out = run(n, keep=True); check("10b the next build asks again and gets all six", rep["m_mur"].get("via") == "NASA" and rep["m_mur"]["times"] == 6 and rep["m_mur"]["last"] == day(1), rep["m_mur"])
-code, rep, st, out = run(Nasa(lost=4), copy=3, age_h=73); check("10c no usable copy: five days are better than no chart", code == 0 and rep["m_mur"].get("via") == "NASA" and rep["m_mur"]["times"] == 5, rep["m_mur"])
-n = Nasa(); code, rep, st, out = run(n, keep=True); check("10d ... and the next build fills in the sixth", n.hosts().count("opendap") == 6 and rep["m_mur"]["times"] == 6, (n.hosts(), rep["m_mur"]))
+code, rep, st, out = run(Nasa(lost=(4, 5)), copy=3, age_h=73); check("10c no usable copy: four days are better than no chart", code == 0 and rep["m_mur"].get("via") == "NASA" and rep["m_mur"]["times"] == 4, rep["m_mur"])
+n = Nasa(); code, rep, st, out = run(n, keep=True); check("10d ... and the next build fetches all six", n.hosts().count("opendap") == 6 and rep["m_mur"]["times"] == 6, (n.hosts(), rep["m_mur"]))
 hot4 = lambda d: {"hot": True} if d == day(4) else {}
-run(Nasa(kw=hot4), copy=3); n = Nasa(kw=hot4); code, rep, st, out = run(n, keep=True); check("10e a day refused for its content isn't fetched again: the other five are the map", rep["m_mur"].get("via") == "NASA" and rep["m_mur"]["times"] == 5 and sum(day(4)[:10].replace("-", "") in u for _, u, _ in n.log) == 0, (n.hosts(), rep["m_mur"]))
+code, rep, st, out = run(Nasa(kw=hot4), copy=3); check("10e one bad day of six: the other five are the map", rep["m_mur"].get("via") == "NASA" and rep["m_mur"]["times"] == 5 and rep["m_mur"]["last"] == day(1), rep["m_mur"])
 n = Nasa(kw=hot4); code, rep, st, out = run(n, keep=True); check("10f ... and then it's quiet: one catalog request", n.hosts() == ["cmr"] and not rep["m_mur"].get("stale"), n.hosts())
 run(Nasa(), copy=3); now0 = fetch.NOW; keep_st = open("in/status.json").read(); keep_csv = open("in/m_mur.csv").read()
 def later(h):   # NASA's catalog answered until now and is down in this build; NASA's copy's newest day is `h` hours old
@@ -135,6 +135,12 @@ def later(h):   # NASA's catalog answered until now and is down in this build; N
     json.dump(s, open("in/status.json", "w")); open("in/m_mur.csv", "w").write(keep_csv); x = run(Nasa(bad={"cmr.earthdata.nasa.gov": 500}), keep=True); fetch.NOW = now0; return x
 code, rep, st, out = later(130); check("10g NASA's copy, newest day 130 hours old: still the chart, as NOAA's copy would be", code == 0 and rep["m_mur"].get("via") == "NASA" and rep["m_mur"].get("stale"), rep["m_mur"])
 code, rep, st, out = later(134); check("10h past 132 hours it's dropped, however lately NASA's catalog was asked", code != 0 and not rep["m_mur"]["ok"], rep["m_mur"])
+hot3 = lambda d: {"hot": True} if d in (day(2), day(4), day(5)) else {}
+run(Nasa(kw=hot3), copy=3); n = Nasa(kw=hot3); code, rep, st, out = run(n, keep=True); check("10j three bad days of six, second build: our full copy stays, no login", n.hosts() == ["cmr"] and "via" not in rep["m_mur"] and rep["m_mur"]["times"] == 6, (n.hosts(), rep["m_mur"]))
+n = Nasa(days=(1, 2, 3)); code, rep, st, out = run(n, copy=3); check("10k NASA lists three days: our full copy stays, no login", n.hosts() == ["cmr"] and "via" not in rep["m_mur"] and rep["m_mur"]["times"] == 6, (n.hosts(), rep["m_mur"]))
+run(Nasa(days=range(2, 9), lost=(5,)), copy=3); n = Nasa(days=range(2, 9), lost=(5,)); code, rep, st, out = run(n, keep=True); check("10l a day NASA can't deliver isn't asked for every build", n.hosts() == ["cmr"] and rep["m_mur"]["times"] == 5 and not rep["m_mur"].get("stale"), (n.hosts(), rep["m_mur"]))
+n = Nasa(lost=(5,)); code, rep, st, out = run(n, keep=True); check("10m ... nor does it hold back a newer day", rep["m_mur"]["last"] == day(1) and rep["m_mur"]["times"] == 5, rep["m_mur"])
+run(Nasa(lost=(4, 5)), copy=3, age_h=73); n = Nasa(days=range(2, 9)); code, rep, st, out = run(n, keep=True); check("10n a short copy isn't swapped for a list that ends a day earlier", n.hosts() == ["cmr"] and rep["m_mur"]["last"] == day(1), (n.hosts(), rep["m_mur"]))
 check("10i late in the build NASA isn't started", fetch.nasa_budget(elapsed=880) < l3s_nasa.MIN_S and fetch.nasa_budget(elapsed=100) == l3s_nasa.BUDGET_S)
 # both of NOAA's servers out: each map from its own NASA copy, and one failing doesn't stop the other
 class Both(Nasa):

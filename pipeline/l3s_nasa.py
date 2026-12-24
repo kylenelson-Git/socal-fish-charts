@@ -29,7 +29,7 @@ DAYS, MIN_DAYS, BACK_D = 6, 3, 10    # as fetch.py asks NOAA: the newest 6 days,
 BUDGET_S, MIN_S = 120, 30            # seconds for all of it; not started with less than MIN_S left
 FEED, HOUR = "m_l3s", "12"            # fetch.py's name for it, and the hour each day's map is stamped (UTC)
 MAX_BYTES = 20_000_000               # a day's box is under 1 MB; more means the box was ignored
-WHOLE = False                        # True (mur_nasa.py): a usable copy in hand gives way only to every day asked for
+ENOUGH = 0                           # (mur_nasa.py: 5) a usable copy in hand gives way only to at least this many days
 MAX_DAY_H = 84                       # NASA's newest day may be this old, as heads.py calls NOAA's old; past it our copy, then the blend, are more honest
 STEP = 0.02
 T_MIN, T_MAX = 5.0, 35.0             # degrees C, all but the coldest and warmest 1% of top-quality cells (the box holds a few lakes)
@@ -146,8 +146,8 @@ def stand_in(dest, ours_last, ours_usable, refused, now=None, env=None, http=Non
     """-> True when `dest` holds NASA's days, False when NASA has no day newer than the usable copy in hand. Raises on failure.
     One rule: NASA's map is taken only for a newer day (or when ours can't be used). A day NASA corrects later comes with the next
     newer day, when all six are fetched again. `refused`: {day: updated} of the days refused for their content, kept up to date here
-    whatever the outcome: such a day is asked for again only when NASA posts it again. `ours_n`: how many days the copy in hand holds; a
-    WHOLE map that came short is asked for again, whole, once a usable NASA list holds more."""
+    whatever the outcome: such a day is asked for again only when NASA posts it again. `ours_n`: how many days NASA's copy in hand holds;
+    one with fewer than src.ENOUGH is asked for again, whole, once NASA lists that many."""
     src = src or sys.modules[__name__]; env = os.environ if env is None else env; now = now or dt.datetime.now(dt.timezone.utc)
     user, pw = env.get("EARTHDATA_USERNAME", ""), env.get("EARTHDATA_PASSWORD", "")
     try:
@@ -160,16 +160,16 @@ def stand_in(dest, ours_last, ours_usable, refused, now=None, env=None, http=Non
             days = [d for d in listed if refused.get(d["day"]) != d["updated"]]
             for k in set(refused) - {d["day"] for d in listed}: del refused[k]
             need = {d["day"] for d in days if not ours_usable or d["day"] > ours_last}
-            if src.WHOLE and ours_usable and ours_n is not None and MIN_DAYS <= ours_n < len(days) and days[-1]["day"] >= ours_last: need = {d["day"] for d in days}
+            if ours_usable and ours_n is not None and ours_n < src.ENOUGH <= len(days) and days[-1]["day"] >= ours_last: need = {d["day"] for d in days}
             if ours_usable and not need: return False
-            if len(days) < MIN_DAYS: raise NasaError(f"NASA lists only {len(days)} days we can use")
+            if len(days) < (max(MIN_DAYS, src.ENOUGH) if ours_usable else MIN_DAYS): raise NasaError(f"NASA lists only {len(days)} days we can use")
             if too_old(days[-1]["day"], now, src.MAX_DAY_H): raise NasaError(f"NASA's newest day ({days[-1]['day'][:10]}) is over {src.MAX_DAY_H} hours old too")
             ensure_h5py(clock)
             got, say = days_csv(days, dest, pace.get_token(user, pw, http, clock), http, clock, refused, need, src)
             if ours_usable and not need & {d["day"] for d in got}:
                 if all(refused.get(d["day"]) == d["updated"] for d in days if d["day"] in need): return False   # remembered, so not asked for again
                 raise NasaError(f"none of the new days arrived ({say})")
-            if src.WHOLE and ours_usable and len(got) < len(days): raise NasaError(f"only {len(got)} of {len(days)} days arrived ({say}), so the copy in hand stays")
+            if ours_usable and len(got) < src.ENOUGH: raise NasaError(f"only {len(got)} of {len(days)} days arrived ({say}), so the copy in hand stays")
             if len(got) < MIN_DAYS: raise NasaError(f"only {len(got)} days arrived")
             if too_old(got[-1]["day"], now, src.MAX_DAY_H): raise NasaError(f"the newest day that arrived ({got[-1]['day'][:10]}) is over {src.MAX_DAY_H} hours old")
             return True
