@@ -10056,22 +10056,24 @@ async function crewMembers(c) {   // [{ mid, ts, n, lead, me }], oldest first; n
   if ((r.lead || null) !== (c.lead || null)) { c.lead = r.lead || null; saveCrews(); }
   const ms = await Promise.all((r.members || []).map(async m => { const x = m.name ? await crewUnseal(c, 'name', m.name) : null;
     return { mid: m.mid, ts: m.ts, n: cleanStr(x && x.n, 30) || 'Someone', lead: m.mid === r.lead, me: m.mid === r.me }; }));
+  ms.rev = typeof r.rev === 'number' ? r.rev : null;   // which list this is: a removal says so (Dec 24)
   ms.leadAway = !!r.leadAway;   // the leader's phone hasn't checked the group in two weeks: a member can take over
   if (typeof r.rev === 'number') { c.rev = r.rev; crewMemMemo.set(c.i, { rev: r.rev, t: Date.now(), ms }); }
   crewNamesTake(c, ms);
   return ms;
 }
-async function crewRemove(c, mid) {   // the leader: that phone's token stops working, and a new invite replaces the old link
+// Removing (rev, Dec 24): of the list the leader was looking at. When someone joined meanwhile the server removes nobody (409), or the newcomer would be handed the new link unseen
+async function crewRemove(c, mid, rev = null) {   // the leader: that phone's token stops working, and a new invite replaces the old link
   const j = randB64u(32), inv = bytesB64u(await sha256('sfc-join:' + j)), rt = await crewKeys(c);
   await crewFetch(`/v1/crews/${c.i}/members/${mid}/remove`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok },
-    body: JSON.stringify({ auth: toHex(await sha256(inv)), inv: await crewSeal(c, 'inv', { j }) }) });
+    body: JSON.stringify({ auth: toHex(await sha256(inv)), inv: await crewSeal(c, 'inv', { j }), ...(rev != null ? { rev } : {}) }) });
   c.j = j; saveCrews(); crewMemMemo.delete(c.i);
 }
-async function crewRemoveMany(c, mids) {   // several at once, with one new invite (Dec 23). A server from before that (404) takes them one at a time. A failure on the way carries how many are out (done)
+async function crewRemoveMany(c, mids, rev = null) {   // several at once, with one new invite (Dec 23). A server from before that (404) takes them one at a time. A failure on the way carries how many are out (done)
   const j = randB64u(32), inv = bytesB64u(await sha256('sfc-join:' + j)), rt = await crewKeys(c); let n = 0;
   try {
     await crewFetch(`/v1/crews/${c.i}/members/remove`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok },
-      body: JSON.stringify({ mids, auth: toHex(await sha256(inv)), inv: await crewSeal(c, 'inv', { j }) }) });
+      body: JSON.stringify({ mids, auth: toHex(await sha256(inv)), inv: await crewSeal(c, 'inv', { j }), ...(rev != null ? { rev } : {}) }) });
     c.j = j; saveCrews(); crewMemMemo.delete(c.i);
   } catch (e) {
     if (e.status !== 404) throw e;
@@ -10196,6 +10198,7 @@ function crewMemHtml(c, ms) {   // everyone in the group; the leader gets Make l
       ${L && !m.me ? '<span class="cwmb"><button type="button" class="btn ghost" data-handoff><i class="ic ic-crown" aria-hidden="true"></i> Make leader</button><button type="button" class="btn ghost cwrm" data-rm>Remove</button></span>' : ''}</li>`).join('')
     + (many ? '<li class="cwmany" hidden><button type="button" class="btn ghost cwrm" id="cwRmMany"></button></li>' : '');   // Dec 23: more than one ticked: out together
 }
+const MEM_CHANGED = 'Someone joined, left or changed their name while you were looking, so nobody was removed. Check the list and try again.';
 const memTicked = () => $$('#cwMemList [data-pick]:checked').map(x => x.closest('[data-m]'));   // the members the leader has ticked: while there are any, a check doesn't draw the card again
 function crewOpen(id, refresh = true) {
   const c = crews.find(x => x.i === id); if (!c) return;
@@ -10232,8 +10235,8 @@ function crewOpen(id, refresh = true) {
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to delete'; return; }
         try { await crewDelete(c, p.id); crewOpen(id, false); renderCrews(); drawCrew(); toast('Deleted for the whole group.'); } catch (err) { toast('Couldn’t delete it right now.'); } }
     };
-    const list = el.querySelector('#cwMemList');
-    if (crewApi()) crewMembers(c).then(ms => {
+    const list = el.querySelector('#cwMemList'); let listRev = null;   // which member list is on screen
+    if (crewApi()) crewMembers(c).then(ms => { listRev = ms.rev;
       if (crewView !== id || !list.isConnected) return;
       el.querySelector('#cwMemN').textContent = ` (${ms.length})`; list.innerHTML = crewMemHtml(c, ms); el.querySelector('.cwlead').hidden = !crewLeads(c);
       if (crewLeads(c) || !ms.some(m => m.lead) || ms.leadAway) el.querySelector('#cwMem').open = true;   // the leader sees it open; so does a group that needs one
@@ -10246,8 +10249,8 @@ function crewOpen(id, refresh = true) {
         const who = memTicked(), nms = who.map(li => li.querySelector('b').textContent), all = nms.length > 3 ? `${nms.length} members` : nms.length > 1 ? `${nms.slice(0, -1).join(', ')} and ${nms[nms.length - 1]}` : nms[0]; if (!who.length) return;
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = `Tap again to remove ${all}`; return; }
         b.disabled = true;
-        try { await crewRemoveMany(c, who.map(li => li.dataset.m)); toast(`Removed ${all}. The old invite link no longer works; everyone still in “${c.n}” gets the new one.`, 6500); }
-        catch (err) { toast(err.done ? `Removed ${err.done} of ${who.length}, then couldn’t reach the group. Try the rest again.` : err.status === 403 ? 'Only the group’s leader can do that.' : 'Couldn’t reach the group. Try again.', 5000); }
+        try { await crewRemoveMany(c, who.map(li => li.dataset.m), listRev); toast(`Removed ${all}. The old invite link no longer works; everyone still in “${c.n}” gets the new one.`, 6500); }
+        catch (err) { crewMemMemo.delete(c.i); toast(err.done ? `Removed ${err.done} of ${who.length}, then couldn’t reach the group. Try the rest again.` : err.status === 409 ? MEM_CHANGED : err.status === 403 ? 'Only the group’s leader can do that.' : 'Couldn’t reach the group. Try again.', 5000); }
         crewOpen(id, false); renderCrews(); return;
       }
       if (b.dataset.claim != null) { try { await crewClaim(c); toast(`You lead “${c.n}” now.`); } catch (err) { toast(err.status === 409 ? 'Its leader is back, or someone else just took over.' : 'Couldn’t reach the group.'); } crewOpen(id, false); renderCrews(); return; }
@@ -10255,9 +10258,9 @@ function crewOpen(id, refresh = true) {
       if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = b.dataset.rm != null ? `Tap again to remove ${name}` : `Tap again: ${name} leads`; return; }
       b.disabled = true;
       try {
-        if (b.dataset.rm != null) { await crewRemove(c, mid); toast(`Removed ${name}. The old invite link no longer works; everyone still in “${c.n}” gets the new one.`, 6500); }
+        if (b.dataset.rm != null) { await crewRemove(c, mid, listRev); toast(`Removed ${name}. The old invite link no longer works; everyone still in “${c.n}” gets the new one.`, 6500); }
         else { await crewHandOff(c, mid); toast(`${name} leads “${c.n}” now.`); }
-      } catch (err) { toast(err.status === 403 ? 'Only the group’s leader can do that.' : 'Couldn’t reach the group. Try again.'); }
+      } catch (err) { crewMemMemo.delete(c.i); toast(err.status === 409 && b.dataset.rm != null ? MEM_CHANGED : err.status === 403 ? 'Only the group’s leader can do that.' : 'Couldn’t reach the group. Try again.', 5000); }
       crewOpen(id, false); renderCrews();
     };
   });

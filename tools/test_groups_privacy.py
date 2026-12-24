@@ -36,7 +36,7 @@ unb64u = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 sha = lambda s: hashlib.sha256(s.encode()).hexdigest()
 now_ms = lambda: int(time.time() * 1000)
 
-class Mem:   # a member of a group with no app: what any phone holding the group's link can send and read
+class Mem:   # (each send has a delete token of its own, as the app's do: the same one again is the same message) a member of a group with no app: what any phone holding the group's link can send and read
     def __init__(self, g, name): self.g, self.name, self.m, self.mid = g, name, b64u(os.urandom(32)), None
     def inv(self): return b64u(hashlib.sha256(("sfc-join:" + self.g["j"]).encode()).digest())
     def seal(self, aad, obj):
@@ -51,8 +51,8 @@ class Mem:   # a member of a group with no app: what any phone holding the group
     def rename(self, n): self.name = n; return DEV.call("POST", self.path("members/me/name"), {"name": self.box()}, self.m)[0]
     def kick(self, mid): j = b64u(os.urandom(32)); self.g["j"] = j; return DEV.call("POST", self.path(f"members/{mid}/remove"), {"auth": sha(self.inv()), "inv": self.seal("inv:" + self.g["i"], {"j": j})}, self.m)[0]
     def leave(self): return DEV.call("DELETE", self.path("members/me"), None, self.m)[0]
-    def post(self, d, tok="x"): return DEV.call("POST", self.path("posts"), {**self.seal(self.g["i"], {"v": 1, **d}), "del": sha(tok)}, self.m)[1]
-    def chat(self, x, by=None, tok="x", **k): return DEV.call("POST", self.path("chat"), {**self.seal("chat:" + self.g["i"], {"v": 1, "x": x, "by": by or self.name, **k}), "del": sha(tok)}, self.m)[1]
+    def post(self, d, tok=None): return DEV.call("POST", self.path("posts"), {**self.seal(self.g["i"], {"v": 1, **d}), "del": sha(tok or b64u(os.urandom(16)))}, self.m)[1]
+    def chat(self, x, by=None, tok=None, **k): return DEV.call("POST", self.path("chat"), {**self.seal("chat:" + self.g["i"], {"v": 1, "x": x, "by": by or self.name, **k}), "del": sha(tok or b64u(os.urandom(16)))}, self.m)[1]
     def live(self, la, lo, n=None): return DEV.call("POST", self.path("live"), self.seal("live:" + self.g["i"], {"v": 1, "la": la, "lo": lo, "s": 9, "c": 90, "n": n or self.name}), self.m)[0]
     def sees(self): return [self.open("live:" + self.g["i"], x) for x in DEV.call("GET", self.path("live"), None, self.m)[1]["live"]]   # who the server says is sharing, and where
     def posts(self): return DEV.call("GET", self.path("posts?since=0"), None, self.m)[1]["posts"]
@@ -370,14 +370,10 @@ async def part_remove(b):
     for how, status in (("in_one_go", None), ("one_by_one_on_an_older_server", 404)):
         g = grp("Dana Point fishing buddies"); me = Mem(g, "Mo").make(); them = [Mem(g, n).join() for n in ("Pat", "Sam", "Lee with a long boat name here", "Ann")]
         ctx, pg = await phone(b, "Mo", [saved(g, me, own=True, lead=me.mid)], width=320); posted = []
-        def bulk(m, u, d):   # the server's answer for several at once: every one of them out, the new invite in place
+        def bulk(m, u, d):   # (the server's own answer, or the 404 of one from before this)
             if m != "POST" or not u.endswith("/members/remove"): return None
             posted.append(json.loads(d))
-            if status: return status
-            x = posted[-1]
-            for i, mid in enumerate(x["mids"]):
-                last = i == len(x["mids"]) - 1; r = DEV.call("POST", me.path(f"members/{mid}/remove"), {"auth": x["auth"], "inv": x["inv"]} if last else {"auth": sha(b64u(os.urandom(32))), "inv": x["inv"]}, me.m); assert r[0] == 200, r
-            return {"ok": True}
+            return status
         ctx.hook = bulk; await ready(pg); await open_group(pg, g); j0 = (await pg.evaluate("sfcT.chat.crews[0].j"))
         many = "document.querySelector('#cwRmMany')"; hid = await pg.evaluate(f"!{many} || !{many}.getClientRects().length")
         for who in ("Pat", "Lee with a long boat name here"): await pg.click(f"#cwMemList li[data-m]:has(b:text-is('{who}')) input[data-pick]")
@@ -389,11 +385,20 @@ async def part_remove(b):
         check(f"remove_{how}_asks_once_more", "Tap again to remove Pat and Lee with a long boat name here" == arm and still == 5, [arm, still])
         left, link_ = await pg.evaluate(LEFT), await pg.evaluate("sfcT.chat.crews[0].j"); t = await pg.evaluate(TOASTS)
         check(f"remove_{how}_only_those_two", sorted(left) == ["Ann", "Mo", "Sam"] and me.mids() == [me.mid, them[1].mid, them[3].mid], left)
-        check(f"remove_{how}_sends_what_the_server_needs", len(posted) == 1 and sorted(posted[0]) == ["auth", "inv", "mids"] and posted[0]["mids"] == [them[0].mid, them[2].mid] and re.fullmatch(r"[0-9a-f]{64}", posted[0]["auth"]), posted)
+        check(f"remove_{how}_sends_what_the_server_needs", len(posted) == 1 and sorted(posted[0]) == ["auth", "inv", "mids", "rev"] and posted[0]["mids"] == [them[0].mid, them[2].mid] and re.fullmatch(r"[0-9a-f]{64}", posted[0]["auth"]), posted)
         s1 = DEV.call("POST", me.path("join"), {"mtok": sha("a" * 43), "name": me.box()}, Mem({**g, "j": j0}, "x").inv())[0]; s2 = DEV.call("POST", me.path("join"), {"mtok": sha("c" * 43), "name": me.box()}, Mem({**g, "j": link_}, "x").inv())[0]
         check(f"remove_{how}_the_old_link_ends_and_the_new_one_works", (s1, s2) == (401, 201) and any("Removed Pat and Lee" in x for x in t), [s1, s2, t[-2:]])
         await open_group(pg, g); await pg.click("#cwMemList li[data-m]:has(b:text-is('Sam')) [data-rm]"); await pg.click("#cwMemList li[data-m]:has(b:text-is('Sam')) [data-rm]"); await pg.wait_for_timeout(1500)
         check(f"remove_{how}_the_single_button_still_works", them[1].mid not in me.mids() and len(posted) == 1, me.mids()); check(f"remove_{how}_no_page_errors", not pg.errs, pg.errs); await ctx.close()
+    # someone joins while the leader is ticking: nobody is removed, the leader is told, and the list then has them too
+    for how in ("several", "single"):
+        g = grp("Dana boat"); me = Mem(g, "Mo").make(); them = [Mem(g, n).join() for n in ("Pat", "Sam")]; ctx, pg = await phone(b, "Mo", [saved(g, me, own=True, lead=me.mid)]); await ready(pg); await open_group(pg, g)
+        btn = "#cwRmMany" if how == "several" else "#cwMemList li[data-m]:has(b:text-is('Pat')) [data-rm]"
+        if how == "several": await pg.click("#cwMemList li[data-m]:has(b:text-is('Pat')) input[data-pick]")
+        await pg.click(btn); late = Mem(g, "Zed").join(); await pg.click(btn); await pg.wait_for_timeout(1800); t = await pg.evaluate(TOASTS); left = await pg.evaluate(LEFT)
+        check(f"remove_{how}_with_someone_new_removes_nobody_and_says_so", "nobody was removed" in t[-1] and sorted(left) == ["Mo", "Pat", "Sam", "Zed"] and len(me.mids()) == 4, [t[-2:], left])
+        if how == "several": await pg.click("#cwMemList li[data-m]:has(b:text-is('Pat')) input[data-pick]"); await pg.click("#cwMemList li[data-m]:has(b:text-is('Zed')) input[data-pick]")
+        await pg.click(btn); await pg.click(btn); await pg.wait_for_timeout(1800); check(f"remove_{how}_then_works", them[0].mid not in me.mids() and (late.mid not in me.mids()) == (how == "several"), me.mids()); await ctx.close()
     # the signal goes halfway: it says who is out, and the rest stay to be ticked again
     g = grp("Dana boat"); me = Mem(g, "Mo").make(); them = [Mem(g, n).join() for n in ("Pat", "Sam", "Lee")]; ctx, pg = await phone(b, "Mo", [saved(g, me, own=True, lead=me.mid)]); await ready(pg); await open_group(pg, g)
     ctx.hook = lambda m, u, d: 404 if u.endswith("/members/remove") else "down" if m == "POST" and them[1].mid in u else None
