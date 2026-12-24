@@ -629,7 +629,8 @@ function putWater(t, c, px, W, shore) {
 const shoreAt = c => c.z >= SHORE_Z && reliefSig !== 'sharp' && !(BT && S.ov === 'temp' && waterRowCol(c, 1)[0][0] < G.lat0 + .06);
 // Where NOAA's bottom is known to be wrong (checked against charts and sonar, Dec 24, 2026) its false cliffs aren't drawn into the color: [south, north, west, east,
 // from zoom, to zoom]. The last three are the straight seams where two of its surveys meet. Depths and the Bottom map itself are as they were.
-const FALSE_BOTTOM = [[32.4, 32.452, -117.33, -117.265], [32.045, 32.1, -118.292, -118.236], [32.008, 32.022, -118.226, -118.21], [32.65, 32.657, -117.974, -117.965, 14], [33.328, 33.344, -118.564, -118.544, 14],
+// The first, beside North Coronado, is shown wrong down to 32.383; from there to 32.33 the same hole runs on, and leaving it out is our judgment, not a check.
+const FALSE_BOTTOM = [[32.33, 32.452, -117.33, -117.25], [32.045, 32.1, -118.292, -118.236], [32.008, 32.022, -118.226, -118.21], [32.65, 32.657, -117.974, -117.965, 14], [33.328, 33.344, -118.564, -118.544, 14],
   [33.189, 33.205, -119.524, -119.476], [33.236, 33.251, -119.649, -119.625, 0, 13], [33.2, 33.221, -119.29, -119.274], [33.245, 33.259, -119.322, -119.299], [33.925, 33.945, -119.84, -119.812, 0, 13],
   [33.942, 33.969, -120.398, -120.378], [34.114, 34.127, -120.452, -120.431], [33.982, 33.996, -118.816, -118.794], [33.848, 33.852, -118.9, -118.4], [32.62, 33.85, -118.9024, -118.8976], [33.768, 33.772, -120.51, -119.14]];
 function falseBottom(c, W) {   // those in a tile, in its pixels
