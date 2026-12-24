@@ -681,7 +681,7 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
     r = await call('POST', at(g, 'members/remove'), { body: { mids: out.map(m => m.mid) }, token: g.L }); check('several: a new invite is needed', r.status === 400 && ks(g.id, 'm:').length === 7, r);
     r = await many(g, [out[0].mid, g.lid]); check('several: never the leader themselves', r.status === 400 && ks(g.id, 'm:').length === 7, r);
     for (const bad of [[], 'x', [5], ['x'], Array(201).fill(out[0].mid)]) { r = await many(g, bad); check(`several: a bad list is refused (${JSON.stringify(bad).slice(0, 12)})`, r.status === 400, r); }
-    r = await many(g, [b64u(12)]); check('several: nobody on the list is here', r.status === 404, r);
+    
     r = await many(g, [...out.map(m => m.mid), out[0].mid, b64u(12)]); check('several: removed together (one listed twice, one already gone)', r.status === 200 && r.j.removed === 4, r);
     const inv = r.inv, st = await Promise.all(out.map(m => call('GET', at(g, 'posts?since=0'), { token: m.t })));
     check('several: none of them reads any more, or is handed the new invite', st.every(x => x.status === 401 && !x.j.inv), st.map(x => x.status));
@@ -689,6 +689,7 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
     check('several: the member count is right', S(g.id).m.get('meta').mn === 3 && ks(g.id, 'm:').length === 3 && ks(g.id, 'h:').length === 3, S(g.id).m.get('meta'));
     r = await jn(g); check('several: the old invite is dead', r.status === 401, r); r = await jn(g, inv); check('several: the new one works', r.status === 201, r);
     r = await call('GET', at(g, 'posts?since=0'), { token: stay[0].t }); check('several: the others stay, with the new invite', r.status === 200 && !!r.j.inv, r);
+    const o = await jn(g, inv); await call('DELETE', at(g, 'members/me'), { token: o.t }); r = await many(g, [o.mid], b64u(32)); check('several: one who left a moment before can’t come back with the old link', r.status === 200 && r.j.removed === 0 && (await jn(g, inv)).status === 401 && (await jn(g, r.inv)).status === 201, r);
     const p = await mk(1, 2); r = await many(p, [p.m[0].mid]); check('several: a pair ends for both, as with a single remove', r.status === 200 && (await call('GET', at(p, 'posts'), { token: p.L })).status === 410, r); }
 
   // 2. the invite is only ever an invite
@@ -848,6 +849,11 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
       { const M = { ...S(o.id).m.get('meta') }; delete M.old; delete M.mk; delete M.seen; S(o.id).m.set('meta', M); } await call('DELETE', at(o, 'members/me'), { token: x.t }); r = await jn(o); check(`before this version (${was}): after the last member left, the link ${want === 201 ? 'still lets the others in' : 'opens nothing'}`, r.status === want, r); }
     { const o = await mkOld(), x = await jn(o), y = await jn(o); await call('POST', at(o, 'claim'), { token: x.t }); await call('POST', at(o, `members/${y.mid}/remove`), { body: { auth: await sha(b64u(32)), inv: box() }, token: x.t }); await call('DELETE', at(o, 'members/me'), { token: x.t });
       check('old group: once its link was replaced, the last one leaving empties it like any other', S(o.id).m.size === 1 && !!S(o.id).m.get('meta').ended, [...S(o.id).m.keys()]); }
+    // its last member checked in for 200 days, posted nothing and left: the 180 days count from then
+    { const o = await mkOld(), x = await jn(o); await call('POST', at(o, 'claim'), { token: x.t }); for (let i = 0; i < 20; i++) { clock += 10 * D; await env.CREW.get(o.id).alarm(); await call('GET', at(o, 'posts?since=0'), { token: x.t }); }
+      await call('DELETE', at(o, 'members/me'), { token: x.t }); clock += D; await env.CREW.get(o.id).alarm(); r = await jn(o); check('old group: 180 quiet days count from when the last member left', r.status === 201, r);
+      const q = await mkOld(), y = await jn(q), z = await jn(q); await call('POST', at(q, 'claim'), { token: y.t }); await call('POST', at(q, `members/${z.mid}/remove`), { body: { auth: await sha(b64u(32)), inv: box() }, token: y.t });
+      { const M = { ...S(q.id).m.get('meta') }; delete M.old; delete M.mk; S(q.id).m.set('meta', M); } await call('DELETE', at(q, 'members/me'), { token: y.t }); check('before this version (link replaced): the last one leaving empties it', !!S(q.id).m.get('meta').ended, S(q.id).m.get('meta')); }
     const n = await mkOld(); clock += 100 * D; S(n.id).alarm = null; r = await call('GET', at(n, 'posts?since=0'), { token: n.inv }); check('old group: made 100 days ago and never posted in, it isn’t idle yet', r.status === 200 && S(n.id).m.has('meta'), r); }
 
   // the first hour of this version counts what was sent just before it
