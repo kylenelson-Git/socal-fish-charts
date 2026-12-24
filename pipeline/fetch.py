@@ -390,8 +390,9 @@ def nasa_first(name, urls, status, report, env):
     try:
         theirs = nasa_in_hand(st); ours = hand["last"] if hand else None
         if hand and not theirs and st.get("nasa_less") != hand["last"][:10]: ours = iso(dt.datetime.fromisoformat(ours.replace("Z", "+00:00")) - dt.timedelta(days=1))[:10] + ours[10:]   # NOAA's copy gives way to NASA's of the same day, once: when NASA's was the shorter it waits for a newer day
+        usable = bool(hand) and (theirs or not l3s_nasa.too_old(hand["last"], NOW))   # NOAA's stalled map in hand holds back nothing newer
         try:
-            if l3s_nasa.stand_in(part, ours, bool(hand), st.setdefault("nasa_refused", {}), now=NOW, env=env, budget=min(nasa_budget(), NASA_SHARE_S - nasa_spent[0] - (BLEND_S if name == "m_l3s" and nasa_is_first("m_mur") else 0)), src=src, ours_n=hand.get("times") if hand and theirs else None):
+            if l3s_nasa.stand_in(part, ours, usable, st.setdefault("nasa_refused", {}), now=NOW, env=env, budget=min(nasa_budget(), NASA_SHARE_S - nasa_spent[0] - (BLEND_S if name == "m_l3s" and nasa_is_first("m_mur") else 0)), src=src, ours_n=hand.get("times") if hand and theirs else None):
                 ok, info = check(name, part)
                 if not ok: raise RuntimeError(f"check: {info}")
                 if hand and (info["last"][:10], info["times"] if not theirs else 9) < (hand["last"][:10], hand["times"] if not theirs else 0):

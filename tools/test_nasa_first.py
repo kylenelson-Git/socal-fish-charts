@@ -90,6 +90,8 @@ open("src/noaa8.csv", "w").write(old)
 r = run(short(1)); r = run(short(1), keep=True, blend=8, sharp=1); check("12i ... but not NOAA's six from a week ago", r.b["ok"] and r.b["last"] == day(1), r.b)
 r = run(short(1), keep=True, blend=8, sharp=1); check("12j ... nor on the next build", r.b["ok"] and r.b["last"] == day(1), r.b)
 r = run(short(1), blend=8, sharp=1); check("12k ... nor with nothing in hand", r.b["last"] == day(1), r.b)
+r = run(Both(blend=()), blend=8, sharp=1); r = run(short(1), keep=True, blend=8, sharp=1); check("12l NOAA's stalled six already in hand: NASA's three fresh days take over", r.b["last"] == day(1) and r.b.get("via") == "NASA", r.b)
+r = run(Both(blend=()), blend=8, sharp=1); r = run(Both(bad=down), keep=True, sharp=1); check("12m ... and when NASA fails too, the copy in hand still stands", r.b["ok"] and r.b.get("stale") and r.code == 0, r.b)
 a = short(1); r = run(a, scopy=1, blend=1, sharp=1); b = short(1); r = run(b, keep=True, blend=1, sharp=1); check("12g NASA's shorter set turned down once is not downloaded again every build", a.n("L3S") - b.n("L3S") >= 3 and r.s["times"] == 6, (a.n("L3S"), b.n("L3S"), r.s))
 r = run(Both(), keep=True, sharp=1); check("12h ... and NASA's next full set for that day waits, but a newer day is taken", r.s["last"] == sday(1), r.s)
 import ndbc, types
