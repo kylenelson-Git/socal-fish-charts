@@ -10198,7 +10198,7 @@ function crewMemHtml(c, ms) {   // everyone in the group; the leader gets Make l
       ${L && !m.me ? '<span class="cwmb"><button type="button" class="btn ghost" data-handoff><i class="ic ic-crown" aria-hidden="true"></i> Make leader</button><button type="button" class="btn ghost cwrm" data-rm>Remove</button></span>' : ''}</li>`).join('')
     + (many ? '<li class="cwmany" hidden><button type="button" class="btn ghost cwrm" id="cwRmMany"></button></li>' : '');   // Dec 23: more than one ticked: out together
 }
-const MEM_CHANGED = 'Someone joined, left or changed their name while you were looking, so nobody was removed. Check the list and try again.';
+const MEM_CHANGED = 'Someone joined while you were looking, so nobody was removed. Check the list and try again.';
 const memTicked = () => $$('#cwMemList [data-pick]:checked').map(x => x.closest('[data-m]'));   // the members the leader has ticked: while there are any, a check doesn't draw the card again
 function crewOpen(id, refresh = true) {
   const c = crews.find(x => x.i === id); if (!c) return;

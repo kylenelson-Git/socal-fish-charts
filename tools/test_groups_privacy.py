@@ -356,8 +356,11 @@ async def part_damaged(b):
     n = await pg.evaluate("l => sfcT.chat.into({ groups: l })", [{**g, "i": [g["i"]]}, {**g, "k": [g["k"]]}, {**g, "j": [g["j"]], "m": [pat.m], "mid": [pat.mid]}, None, 7]); back = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews'))")
     check("damaged_a_backups_groups_need_text", all(isinstance(c.get(k, ""), str) for c in back for k in ("i", "k", "j", "m", "mid", "n")) and n <= 1, [n, back])
     check("damaged_no_page_errors", not pg.errs, pg.errs); await ctx.close()
-    x = grp("Broken"); ctx, pg = await phone(b, "Mo", [None, 5, "x", {**saved(x, me), "i": [x["i"]]}, {**saved(x, me), "k": None}, {**saved(x, me), "j": 7}, {**saved(x, me), "k": "short"}, good]); await ready(pg); await poll(pg, 1200)
+    x = grp("Broken"); ctx, pg = await phone(b, "Mo", [None, 5, "x", {**saved(x, me), "i": [x["i"]]}, {**saved(x, me), "k": None}, {**saved(x, me), "k": "short"}, good]); await ready(pg); await poll(pg, 1200)
     st = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews')).map(c => c && c.i)"); check("damaged_saved_groups_are_dropped_at_the_start", await pg.evaluate(ids) == [g2["i"]] and st == [g2["i"]] and not pg.errs, [await pg.evaluate(ids), st, pg.errs])
+    # only the invite is damaged: what the phone needs to read and write is whole, so the group stays, without the invite
+    c2, p2 = await phone(b, "Mo", [{**good, "j": 7}]); await ready(p2); await poll(p2, 1200); st = await p2.evaluate("JSON.parse(localStorage.getItem('sfc.crews'))")
+    check("damaged_a_group_whose_invite_alone_is_damaged_stays", len(st) == 1 and st[0]["i"] == g2["i"] and st[0]["m"] == me.m and st[0].get("j") != 7 and not p2.errs, [st, p2.errs]); await c2.close()
     await pg.evaluate("document.querySelector('#crewList [data-crew]').click()"); await pg.wait_for_timeout(1200); c = await pg.evaluate(CARD); check("damaged_the_good_one_opens", c.startswith("Dana boat") and "Members (2)" in c, c[-300:]); await ctx.close()
     ctx, pg = await phone(b, "Mo", [{**good, "n": 7}]); await ready(pg); r = await pg.evaluate(txt("#crewList")); check("damaged_a_saved_group_with_no_name_still_has_one_to_tap", "Fishing group" in r, r); await ctx.close()
     ctx, pg = await phone(b, "Mo", None, {"crews": {"a": 1}}); await ready(pg); check("damaged_a_saved_list_that_is_no_list", await pg.evaluate(ids) == [] and not pg.errs, pg.errs); await ctx.close()
