@@ -169,9 +169,10 @@ async def main():
             f = Phone(); f.west = -117.9; await f.open(b); r = await f.plan('2026-12-12', 40, True); x = await f.share(); check("3_outside_the_map_some_stops_have_a_forecast_and_some_not", r['with'] or r['without'], r); nofc('outside_the_wind_map', r, x, await f.home()); await f.ctx.close()
 
         async def s_gale():   # 3: under a gale no place is named until Planning details is opened, and the gap is still said
-            f = Phone(); f.wind, f.gale = 'fail', True; await f.open(b); r = await f.plan('2026-12-12', 40, True); seen = await f.text('#planOut'); names = r['without']
-            check("3_under_a_gale_the_gap_is_said_with_no_place_named", 'Gale Warning' in seen and names and 'Some places have no wind or seas forecast' in seen and not any(n in seen for n in names), seen[:900])
-            await f.pg.evaluate("document.querySelector('#planOut .planning-details').open = true"); t = await f.text('#planOut'); line = t[t.find('No wind or seas forecast at '):][:300] if 'No wind or seas forecast at ' in t else ''
+            f = Phone(); f.wind, f.gale = 'fail', True; await f.open(b); r = await f.plan('2026-12-12', 40, True); seen = await f.text('#planOut')
+            await f.pg.evaluate("document.querySelector('#planOut .planning-details').open = true"); r = await f.look(); names = r['without']   # their names can be read once it is open
+            check("3_under_a_gale_the_gap_is_said_with_no_place_named", 'Gale Warning' in seen and names and all(names) and 'Some places have no wind or seas forecast' in seen and not any(n in seen for n in names), [names, seen[:700]])
+            t = await f.text('#planOut'); line = t[t.find('No wind or seas forecast at '):][:300] if 'No wind or seas forecast at ' in t else ''
             check("3_under_a_gale_planning_details_names_them", line and all(n in line for n in names), t[:1500]); await f.ctx.close()
 
         async def s_mexico():   # 3: Ensenada, whose own forecast is the wind map's too
