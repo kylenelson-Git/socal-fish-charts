@@ -316,7 +316,7 @@ def github(token, api="https://api.github.com"):
         for attempt in range(1 if method == "POST" else 3):   # (a POST that failed may still have gone through: the next check looks first)
             try:
                 r = urllib.request.Request(api + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                           headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "saltwater-dashboard"})
+                                           headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
                 with urllib.request.urlopen(r, timeout=30) as f: return json.loads(f.read())
             except Exception:  # noqa: BLE001
                 if attempt == 2 or method == "POST": raise

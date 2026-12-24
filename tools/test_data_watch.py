@@ -312,8 +312,8 @@ rc, out = turn(broken, NOW, good())
 quiet = [turn(broken, later(k), wind_out(later(k), 13 + k))[0] for k in range(0, 48, 3)]
 check('H3b. GitHub refusing for two days: a red run when the problem starts and one a day, not one every 3 hours', quiet[0] == 1 and 2 <= sum(quiet[3:]) <= 3 and sum(quiet) <= 6, quiet)
 t17 = NOW.replace(day=26, hour=17, minute=30)
-rc, _ = turn(lambda m, p, b=None: [] if m == 'GET' else broken(m, p), t17, wind_out(t17, 40), lambda: (t17 + dt.timedelta(minutes=75), wind_out(t17 + dt.timedelta(minutes=75), 41)))
-check('H3c. the daily one goes by when the check began, not when its second look ended', rc == 1, rc)
+late, _ = turn(lambda m, p, b=None: [] if m == 'GET' else broken(m, p), t17, wind_out(t17, 40), lambda: (t17 + dt.timedelta(minutes=75), wind_out(t17 + dt.timedelta(minutes=75), 41)))
+check('H3c. the daily one goes by when the check began, not when its second look ended', late == 1, late)
 check('H4. GitHub down and nothing to say: a line in the log, not a failure', rc == 0 and '::warning::' in out, (rc, out))
 hub = Hub(); real = hub.__call__
 def half(method, path, body=None):

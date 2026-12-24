@@ -382,7 +382,8 @@ hours. How to deploy, what it asks and how often, and Kyle's token steps: `data-
 
 With the repository variable `SFC_DATA_ALERTS` at `1`, the timer check above looks at every source the live site publishes instead of
 the timer alone, about every 3 hours. A source that has stopped becomes one GitHub issue assigned to the owner (GitHub emails it), and
-the issue closes itself after 24 hours of working data. It reads four files from our own site, so NOAA gets no extra request. The limits,
+the issue closes itself after 24 hours of working data. A new problem gets a second look 75 minutes later before anything is said.
+It reads five files from our own site, so NOAA gets no extra request. The limits,
 what people see and what to do for each source: `plans/data-watch.md`. `python3 pipeline/watch.py` prints what it would say now. Tests:
 `tools/test_data_watch.py`.
 
