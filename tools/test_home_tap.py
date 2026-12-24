@@ -84,6 +84,8 @@ async def main():
             check("8_with_no_finger_down_the_warning_shows_at_once", t is not None and t < 700, t)
             await pg.wait_for_timeout(700); x, y, w, h = await pg.evaluate(BOX, TILES["log"]); await pg.touchscreen.tap(x + w / 2, y + 12); await pg.wait_for_timeout(400)
             check("8_later_taps_go_where_the_tiles_are_now", await pg.evaluate(SEC) == "log", await pg.evaluate(SEC)); await ctx.close()
+            ctx, pg = await page(); await ask(pg); x, y, w, h = await pg.evaluate(BOX, "#styleBtn"); await down(pg, x + w / 2, y + h / 2); await pg.wait_for_timeout(40); pg.gate.set(); t = await banner(pg, 3000); await up(pg)
+            check("8_a_finger_on_the_top_row_holds_nothing_back", t is not None and t < 700, t); await ctx.close()
             ctx, pg = await page(); await ask(pg); r = await pg.evaluate("(() => { const r = document.querySelector('#tiles').getBoundingClientRect(); return [r.x, r.y]; })()")
             await down(pg, 3, r[1] + 40); await pg.wait_for_timeout(40); pg.gate.set(); await pg.wait_for_timeout(200); early = await pg.evaluate(CHIP); await up(pg); t = await banner(pg, 3000)
             check("8_a_moment_after_the_finger_lifts_it_shows", not early and t is not None and 250 <= t <= 900, [early, t]); await ctx.close()

@@ -753,6 +753,7 @@ window.sfcHomeStart = A => {
   }
   const onHome = (ev, f) => { const h = $('#home'), g = guard(f), o = { capture: true, passive: ev !== 'click' }; h.addEventListener(ev, g, o); undo.push(() => h.removeEventListener(ev, g, o)); };
   onHome('pointerdown', e => {
+    if (e.target.closest('.hhead, #styleMenu')) return;   // (the top row stays where it is, and a picked style shows at once)
     downAt = performance.now(); const late = downAt - movedAt < 300, s = late ? spotsWere.find(q => e.clientX >= q.l && e.clientX <= q.r && e.clientY >= q.t && e.clientY <= q.b) : null;
     aim = { k: s ? s.k : tapKey(e.target), moves: s ? -1 : moves };
   });
