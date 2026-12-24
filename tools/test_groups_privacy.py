@@ -84,7 +84,7 @@ async def phone(b, name="Mo", crews=(), seed=None, extra="", sw=False, perms=("g
     js = "".join(f"localStorage.setItem('sfc.{k}', {json.dumps(json.dumps(v))});" for k, v in kv.items())
     await ctx.add_init_script("if (location.protocol.startsWith('http') && !sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); " + js + " }"
                               + "Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { window.__copied = t; } } }); navigator.share = async o => { (window.__shared = window.__shared || []).push(o); };"
-                              + "window.__toasts = []; addEventListener('DOMContentLoaded', () => { const t = document.querySelector('#toast'); if (t) new MutationObserver(() => { if (!t.hidden && t.textContent) window.__toasts.push(t.textContent); }).observe(t, { childList: true, characterData: true, subtree: true }); });" + extra)
+                              + "window.__toasts = []; addEventListener('DOMContentLoaded', () => { const t = document.querySelector('#toast'); if (t) new MutationObserver(() => { if (!t.hidden && t.textContent) window.__toasts.push(t.textContent); }).observe(t, { childList: true, characterData: true, subtree: true }); });" + extra.replace("__DEV__", DEV.base))
     pg = await ctx.new_page(); pg.set_default_timeout(20000); pg.errs = []; pg.on("pageerror", lambda e: pg.errs.append(str(e)[:300]))
     pg.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and pg.errs.append("console: " + m.text[:300]))
     return ctx, pg
@@ -199,10 +199,15 @@ async def part_stop(b):
     ctx, pg = await phone(b, "Mo", [saved(a, c) for a, c in zip(g, v)]); await ready(pg); await share(pg); up = [len(x.sees()) for x in lead]
     await pg.evaluate("sfcT.liveStart(1, 1)"); await pg.wait_for_timeout(1500)
     check("stop_a_group_taken_out_of_the_share_is_stopped", up == [1, 1] and len(lead[0].sees()) == 1 and not lead[1].sees(), [up, [len(x.sees()) for x in lead]])
+    # stopped, started and stopped again while the first stop is still on its way: the newer stop goes right after it, with no wait for the next check
+    ctx.hook = lambda m, u, d: 2.0 if m == "POST" and u.endswith("/live") and "stop" in d else None
+    await pg.evaluate(CLOSE); await pg.evaluate("document.querySelector('#btnLive').click()"); await pg.wait_for_timeout(300); ctx.log.clear()
+    await pg.click("#lvStop"); await pg.wait_for_timeout(300); await pg.click("#lvGo"); await pg.wait_for_timeout(300); await pg.click("#lvStop"); await pg.wait_for_timeout(6500)
+    w = await pg.evaluate("localStorage.getItem('sfc.liveStops')"); check("stop_twice_in_a_row_leaves_nothing_waiting", w in (None, "null", "{}") and [x.sees() for x in lead] == [[], []] and lives(ctx, g[0])[-1] == "stop", [w, lives(ctx)])
     await ctx.close()
 
 # ---------- 3. names come from the group's member list ----------
-PUSH = "(() => { const P = window.PushManager && PushManager.prototype; if (!P) return; P.getSubscription = async () => window.__sub || null; P.subscribe = async o => { const k = new Uint8Array(o.applicationServerKey); window.__sub = { endpoint: " + json.dumps(DEV.base + "/__push/mo") + ", options: { applicationServerKey: k.buffer }, toJSON() { return { endpoint: this.endpoint, keys: { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' } }; }, async unsubscribe() { return true; } }; return window.__sub; }; Object.defineProperty(Notification, 'permission', { get: () => 'granted' }); })();"
+PUSH = "(() => { const P = window.PushManager && PushManager.prototype; if (!P) return; P.getSubscription = async () => window.__sub || null; P.subscribe = async o => { const k = new Uint8Array(o.applicationServerKey); window.__sub = { endpoint: '__DEV__/__push/mo', options: { applicationServerKey: k.buffer }, toJSON() { return { endpoint: this.endpoint, keys: { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' } }; }, async unsubscribe() { return true; } }; return window.__sub; }; Object.defineProperty(Notification, 'permission', { get: () => 'granted' }); })();"
 BOOK = "caches.open('sfc-push').then(c => c.match('push.json')).then(r => r ? r.json() : null)"
 WHO = "[...document.querySelectorAll('#chList li[data-c]')].map(l => l.querySelector('.chm b').textContent + ': ' + l.querySelector('p').textContent)"
 def push_note():   # sw.js's own words for a push, run in a page of the same site (it reads the same book)
@@ -350,6 +355,7 @@ async def part_damaged(b):
     x = grp("Broken"); ctx, pg = await phone(b, "Mo", [None, 5, "x", {**saved(x, me), "i": [x["i"]]}, {**saved(x, me), "k": None}, {**saved(x, me), "j": 7}, {**saved(x, me), "k": "short"}, good]); await ready(pg); await poll(pg, 1200)
     st = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews')).map(c => c && c.i)"); check("damaged_saved_groups_are_dropped_at_the_start", await pg.evaluate(ids) == [g2["i"]] and st == [g2["i"]] and not pg.errs, [await pg.evaluate(ids), st, pg.errs])
     await pg.evaluate("document.querySelector('#crewList [data-crew]').click()"); await pg.wait_for_timeout(1200); c = await pg.evaluate(CARD); check("damaged_the_good_one_opens", c.startswith("Dana boat") and "Members (2)" in c, c[-300:]); await ctx.close()
+    ctx, pg = await phone(b, "Mo", [{**good, "n": 7}]); await ready(pg); r = await pg.evaluate(txt("#crewList")); check("damaged_a_saved_group_with_no_name_still_has_one_to_tap", "Fishing group" in r, r); await ctx.close()
     ctx, pg = await phone(b, "Mo", None, {"crews": {"a": 1}}); await ready(pg); check("damaged_a_saved_list_that_is_no_list", await pg.evaluate(ids) == [] and not pg.errs, pg.errs); await ctx.close()
 
 # ---------- 7. the leader removes several members at once ----------
@@ -422,6 +428,10 @@ async def part_leave(b):
     # plain Leave is still two taps on the same button, and deletes nothing
     ctx.log.clear(); await open_group(pg, g2); await pg.click("#cwLeave"); await pg.click("#cwLeave"); await pg.wait_for_timeout(1200)
     check("leave_plain_deletes_nothing", me2.mid not in al.mids() and len(al.posts()) == 1 and len(al.chats()) == 1 and [u.split("/")[4] for m, u, d, s in ctx.log if m == "DELETE"] == ["members"], [len(al.posts()), len(al.chats())])
+    # taken out by the leader a moment before: it says nothing could be deleted, and the group goes off the phone
+    g3 = grp("Third boat"); Mem(g3, "Al").make(); me3 = Mem(g3, "Mo").join(); await pg.evaluate("l => sfcT.chat.into({ groups: l })", [saved(g3, me3)]); await again(pg); await open_group(pg, g3); await pg.click("#cwLeave"); await pg.wait_for_timeout(200)
+    ctx.hook = lambda m, u, d: 401 if g3["i"] in u else None; await pg.click("#cwLeaveDel"); await pg.wait_for_timeout(2000); t = await pg.evaluate(TOASTS); ctx.hook = None
+    check("leave_when_the_server_took_you_out_says_nothing_was_deleted", t and "nothing could be deleted" in t[-1] and not any(c["i"] == g3["i"] for c in await pg.evaluate("sfcT.crew.list()")), t[-2:])
     check("leave_no_page_errors", not pg.errs, pg.errs); await ctx.close()
 
 # ---------- 9. the privacy page ----------
@@ -435,11 +445,12 @@ async def part_page(b):
 # ---------- run ----------
 ALL = [("live", part_live), ("stop", part_stop), ("names", part_names), ("twins", part_twins), ("times", part_times), ("damaged", part_damaged), ("remove", part_remove), ("leave", part_leave), ("page", part_page)]
 async def run():
+    global DEV
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
         for name, f in ALL:
             if PARTS and name not in PARTS: continue
-            print(f"-- {name}", flush=True)
+            print(f"-- {name}", flush=True); DEV.close(); DEV = DevServer()   # its own server: one takes only so many new groups a day
             try: await f(b)
             except Exception as e: check(f"{name}_ran_to_its_end", False, f"{type(e).__name__}: {e}")   # noqa: BLE001 the other parts still run
         await b.close()

@@ -9839,7 +9839,7 @@ const palOk = c => !!c.pr && !c.gone && (!c.own || !!c.fm);               // a f
 const palSure = c => palOk(c) && (!c.own || !!c.kp);                       // and, on the phone that made the link, kept: "Is this who you sent it to?" (kp: Keep tapped)
 const talks = () => crewsOn().filter(c => !c.pr || palOk(c));             // everyone you can talk to: groups and accepted friends (Home's one-tap chat)
 const targets = () => [...pals().filter(palSure), ...grps()];             // where a post or your location can go: friends first, then groups
-// two friends (or groups) with one name are told apart wherever you pick one (Dec 23): "Bennett (friend since Dec 3)", with a number when the days match too
+// two friends (or groups) with one name are told apart wherever you pick one (Dec 23): "Pat (friend since Dec 3)", with a number when the days match too
 function twinMark(c) {
   if (!c.n) return ''; const day = x => `${x.pr ? 'friend since' : x.own ? 'made' : 'joined'} ${fmtMDay.format(x.at)}`, k = nameKey(c.n);
   const all = crewsOn().filter(x => nameKey(x.n) === k && !(x.pr && !palOk(x))); if (all.length < 2 || !all.includes(c)) return '';
@@ -9856,8 +9856,8 @@ let crewPending = null, crewBusy = false, crewView = null;
 const CREW_ID = /^[A-Za-z0-9_-]{22}$/, CREW_KEY = /^[A-Za-z0-9_-]{43}$/, CREW_DAYS = 30, CREW_BITE_H = 48;
 const CREW_MID = v => typeof v === 'string' && /^[\w-]{16}$/.test(v);
 const keysOk = g => !!g && typeof g === 'object' && typeof g.i === 'string' && CREW_ID.test(g.i) && typeof g.k === 'string' && CREW_KEY.test(g.k) && (g.j == null || (typeof g.j === 'string' && CREW_KEY.test(g.j)));   // Dec 23: a group's id, key and invite, from a link, a message, a backup or this phone's storage: text of the right shape, nothing else
-{ const all = Array.isArray(crews) ? crews : [], ok = all.filter(keysOk).map(c => ({ ...c, n: cleanStr(c.n, 40), at: okNum(c.at, 0, 1e14) ? c.at : Date.now(), ...('m' in c && !(typeof c.m === 'string' && CREW_KEY.test(c.m)) ? { m: undefined, mid: undefined } : {}) }));
-  if (ok.length < all.length || all !== crews) store.set('crews', ok); crews = ok; }   // a broken saved group is dropped at the start, so it can't stop the app or the others
+{ const all = Array.isArray(crews) ? crews : [], ok = all.map(c => (c && typeof c === 'object' && c.j != null && !(typeof c.j === 'string' && CREW_KEY.test(c.j)) ? { ...c, j: undefined } : c)).filter(keysOk).map(c => ({ ...c, n: cleanStr(c.n, 40) || (c.pr ? '' : 'Fishing group'), at: okNum(c.at, 0, 1e14) ? c.at : Date.now(), ...('m' in c && !(typeof c.m === 'string' && CREW_KEY.test(c.m)) ? { m: undefined, mid: undefined } : {}) }));
+  if (ok.length < all.length || all !== crews) store.set('crews', ok); crews = ok; }   // a saved group with no usable id or key is dropped at the start, so it can't stop the app or the others (one with only a broken invite code loses just that)
 // Times (Dec 23): a post, message or boat is taken only with a time that is a number and no more than 10 minutes past the server's own
 // clock; anything else is left out, as it comes in and when it's read back, so a chat always opens. chatSkew: the server's clock minus
 // this phone's (each check says), so ⏳, the 14 days and this follow the server, not a wrong phone clock; kept for the next start
@@ -9903,8 +9903,8 @@ const crewLeads = c => !!c.mid && c.lead === c.mid;
 // notifications have them; each is read again when the group's membership count (rev) moves or someone not on it turns up.
 const nameKey = s => String(s || '').normalize('NFKC').toLowerCase().replace(/[\s\u00ad\u200b-\u200f\u2060\ufeff]+/g, '');   // the same name to a reader's eye
 const chatNames = new Map(Object.entries((x => (x && typeof x === 'object' ? x : {}))(store.get('crewNames', null))).filter(([, l]) => l && l.n && typeof l.n === 'object')
-  .map(([i, l]) => [i, { r: l.r ?? null, n: l.n, num: l.num || {}, old: l.old || {} }]));   // group id -> { r: the count it was read at, n: member id -> name, num: -> 2, 3… for a name someone else there already has, old: the names of members who left, miss: 1 when it needs reading }
-const crewNamesKeep = () => store.set('crewNames', Object.fromEntries([...chatNames].map(([i, { r, n, num, old }]) => [i, { r, n, num, old }])));
+  .map(([i, l]) => [i, { r: l.r ?? null, n: l.n, num: l.num || {}, old: l.old || {}, miss: l.miss ? 1 : 0 }]));   // group id -> { r: the count it was read at, n: member id -> name, num: -> 2, 3… for a name someone else there already has, old: the names of members who left, miss: 1 when it needs reading }
+const crewNamesKeep = () => store.set('crewNames', Object.fromEntries(chatNames));
 const memberName = (l, mid) => l.n[mid] + (l.num[mid] ? ` (${l.num[mid]})` : '');
 const crewStranger = (c, mid) => !!mid && !(chatNames.get(c.i) || { n: {} }).n[mid];
 const namesDue = c => { const l = chatNames.get(c.i); return !l || !!l.miss || (c.rev != null && l.r !== c.rev); };
@@ -9917,6 +9917,7 @@ function crewWho(c, x) {   // x: a post, a message or a boat ({ m: member id, by
   return !l || namesDue(c) ? by : `${l.old[x.m] || by} (left the group)`;
 }
 function crewNamesTake(c, ms) {   // the member list as the server just gave it
+  if (!crews.some(x => x.i === c.i)) return;   // left while it was on its way
   const was = chatNames.get(c.i), n = {}, num = {}, old = { ...(was && was.old) }, used = new Map();
   for (const m of ms) { n[m.mid] = m.n; delete old[m.mid]; }
   if (was) for (const [mid, x] of Object.entries(was.n)) if (!n[mid]) old[mid] = x;
@@ -10011,10 +10012,10 @@ async function crewSync(c, full = false) {   // new posts (all of them when full
   }
   if (j) { await crewState(c, j); if (typeof j.live === 'number') liveCount.set(c.i, j.live); if (j.cl && tsOk(j.cl)) chatCl.set(c.i, j.cl); }   // (how many share their location there: v3 servers; when its newest chat message came: v4)
   crewFilled.add(c.i);
-  if (namesDue(c) || (c.rev == null && got.some(p => crewStranger(c, p.m)))) await chatNamesLoad(c);
   const cut = Date.now() - CREW_DAYS * 864e5, now = new Set(got.map(p => p.id));
   const list = (full ? got : old.filter(p => !now.has(p.id)).concat(got)).filter(p => p.ts >= cut).sort((a, b) => b.ts - a.ts).slice(0, 400);
   setCrewPosts(c.i, list);
+  if (namesDue(c) || (c.rev == null && got.some(p => crewStranger(c, p.m)))) await chatNamesLoad(c);   // the names on them, before anything says who wrote what
   return got.filter(p => !seen.has(p.id));
 }
 async function crewSend(c, body) {
@@ -10204,6 +10205,7 @@ function crewOpen(id, refresh = true) {
     dl.onclick = async () => {   // Dec 23: your own posts and messages first, while the server still lets this phone delete them; then you leave
       dl.disabled = lv.disabled = true; dl.textContent = 'Deleting…'; crewView = null;   // (no check draws the card again meanwhile)
       const up = () => dl.isConnected && !el.hidden, r = await crewWipe(c, (n, of) => { dl.textContent = `Deleting ${n} of ${of}…`; });
+      if (r.out) { crewLeave(c, true); if (up()) el.hidden = true; toast(`The server doesn’t know this phone in “${c.n}” any more, so nothing could be deleted. It’s off this phone now.`, 7000); return; }
       if (r.left) { if (up()) crewOpen(id, false); renderCrews(); drawCrew(); toast(`${r.left < 0 ? 'Couldn’t reach the group, so nothing was deleted.' : `Deleted ${r.done}. ${r.left} couldn’t be deleted right now.`} You’re still in “${c.n}”, so you can try again when you have signal.`, 7000); return; }
       crewLeave(c); if (up()) el.hidden = true;
       toast(`You left “${c.n}”. ${r.done ? `Deleted what you shared there (${r.done}). Anyone who already saw it may still have it.` : 'There was nothing of yours to delete.'}${r.cant ? ` ${r.cant} from before can’t be deleted from this phone: posts go after 30 days, messages after 14.` : ''}`, 7000);
@@ -10249,7 +10251,7 @@ function crewOpen(id, refresh = true) {
   });
   if (refresh) crewSync(c, true).then(() => { if (crewView === id && !$('#crewCard').hidden && !memTicked().length) crewOpen(id, false); renderCrews(); drawCrew(); }).catch(e => { if (e.status === 401) crewGone(c); });
 }
-async function crewWipe(c, say) {   // Dec 23: deletes this phone's own posts and messages in a group (what it has the delete tokens for; the server's lists say which) -> { done, left, cant }; left: -1 when the group couldn't be reached
+async function crewWipe(c, say) {   // Dec 23: deletes this phone's own posts and messages in a group (what it has the delete tokens for; the server's lists say which) -> { done, left, cant }; left: -1 when the group couldn't be read, out: the server doesn't know this phone in it
   const mine = new Map(); let done = 0, left = 0, cant = 0;
   try {
     await crewReady(c); const rt = await crewKeys(c), dels = store.get('crewDel', {});
@@ -10258,7 +10260,7 @@ async function crewWipe(c, say) {   // Dec 23: deletes this phone's own posts an
       for (const p of l) { if (tsOk(p.ts, now)) since = Math.max(since, p.ts); if (dels[p.id] || (p.m === c.mid && crewLeads(c))) mine.set(String(p.id), kind); else if (p.m === c.mid) cant++; }
       if (l.length < 200) break;
     }
-  } catch (e) { return { done, left: e.status === 401 ? 0 : -1, cant }; }   // (401: not in it any more, so there's nothing it can delete)
+  } catch (e) { return { done, left: -1, cant, out: e.status === 401 }; }   // (401: not in it any more, so the server won't take a delete from this phone)
   for (const [id, kind] of mine) {
     say(done + left + 1, mine.size);
     try { await (kind === 'chat' ? chatDelete(c, id) : crewDelete(c, id)); done++; } catch (e) { left++; }
@@ -10499,11 +10501,10 @@ async function liveStopsSend() {   // the stops still waiting
   for (const [i, x] of Object.entries(liveWaits)) if (!x || !(Date.now() - x.at < LIVE_GONE)) liveWaitOver(i);
   if (crewApi() && navigator.onLine !== false) await Promise.all(Object.keys(liveWaits).map(i => {
     if (!liveStopping.has(i)) liveStopping.set(i, (async () => {
-      const x = liveWaits[i];
-      try {
+      for (let x = liveWaits[i], last = null; x && x !== last; last = x, x = liveWaits[i]) try {   // (again at once only for a newer stop, made while this one was out)
         const got = await liveReq(i, x.m, { stop: true }, () => liveWaits[i] === x), q = liveLine.get(i);
-        if (got && q.cut && Date.now() - q.cut < 60e3) { q.cut = 0; return; }   // a position was cut off on its way, so it may still get there: once more with the next check
-        if (got && liveWaits[i] === x) liveWaitOver(i);
+        if (got && q.cut && Date.now() - q.cut < 60e3) q.cut = 0;   // a position was cut off on its way, so it may still get there: once more with the next check
+        else if (got && liveWaits[i] === x) liveWaitOver(i);
       } catch (e) { if ((e.status === 401 || e.status === 404 || e.status === 410) && liveWaits[i] === x) liveWaitOver(i); }   // nothing there to stop
     })().finally(() => liveStopping.delete(i)));
     return liveStopping.get(i);
@@ -10692,7 +10693,7 @@ const cleanChat = (d, p) => ({ id: String(p.id), ts: +p.ts, by: cleanStr(d.by, 3
 const chatEnd = m => m.ts + CHAT_DAYS * 864e5, chatGoing = (m, now = srvNow()) => chatEnd(m) - now < CHAT_WARN_DAYS * 864e5;
 // the sender's name as the group's member list has it (crewWho, above: the server says which member sent each message), so nobody can
 // write under someone else's name. The list read again: when it can't be, it's marked, so nobody on it is said to have left
-async function chatNamesLoad(c) { try { crewMemMemo.delete(c.i); await crewMembers(c); return true; } catch (e) { const l = chatNames.get(c.i); if (l) l.miss = 1; return false; } }
+async function chatNamesLoad(c) { try { crewMemMemo.delete(c.i); await crewMembers(c); return true; } catch (e) { const l = chatNames.get(c.i); if (l && !l.miss) { l.miss = 1; crewNamesKeep(); } return false; } }
 const fmtYMD = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }), fmtMDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: TZ });
 const dayGap = ts => Math.round((Date.parse(fmtYMD.format(ts)) - Date.parse(fmtYMD.format(Date.now()))) / 864e5);   // 0 today, 1 tomorrow, -1 yesterday
 const chatWhen = ts => { if (!(Math.abs(ts) < 8.6e15)) return ''; const d = dayGap(ts); return `${d === 0 ? '' : d === -1 ? 'Yesterday ' : d > -7 ? fmtWkd.format(ts) + ' ' : fmtMDay.format(ts) + ', '}${fmtClock.format(ts)}`; };
@@ -10708,9 +10709,9 @@ async function chatSync(c, full = false) {   // new messages, and the deleted on
     for (const p of j.chat || []) { if (!tsOk(p.ts, now)) continue; since = Math.max(since, p.ts); const d = await crewUnseal(c, 'chat', p); if (d && typeof d.x === 'string') got.push(cleanChat(d, p)); }   // not made with this group's key: skipped
     if (!j.chat || j.chat.length < 200) break;
   }
-  if (namesDue(c) || got.some(m => crewStranger(c, m.m))) await chatNamesLoad(c);   // someone new: the member list, fresh
   const cut = srvNow() - CHAT_DAYS * 864e5;
   setCrewChat(c.i, (full ? got : old.concat(got.filter(m => !seen.has(m.id)))).filter(m => m.ts >= cut && !gone.has(m.id)).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
+  if (namesDue(c) || got.some(m => crewStranger(c, m.m))) await chatNamesLoad(c);   // someone new: the member list, fresh
   return got.filter(m => !seen.has(m.id) && !gone.has(m.id));
 }
 async function chatSend(c, x, g = null) {   // g (v0.30): a group's invite, sent to a friend
