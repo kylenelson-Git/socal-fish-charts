@@ -101,7 +101,7 @@ r = P(data('a', 14, id=1), run('a', 'cancelled', at=D(12)), gate_passed=lambda x
 check('e: a successful run whose gate step did not run (the hourly skip) is no evidence', r[:2] == (HEAD, 'run'), r)
 def boom(x): raise RuntimeError('x')
 r = P(data('a', 14, id=1), run('a', 'cancelled', at=D(12)), gate_passed=boom)
-check('e: a check that crashes is no evidence', r[:2] == (HEAD, 'run'), r)
+check('e: a check that gets no answer is no evidence, and the line says so', r[:2] == (HEAD, 'run') and 'didn\'t answer' in r[2], r)
 
 # c and d: an older commit also counts when its own push run was cancelled and a later data run passed the gate on it. Dec 24: v174 went live that way,
 # the next push failed, and the hourly runs put v173 back.
@@ -213,6 +213,8 @@ for what, m in (('crashes', crash), ('says nothing', lambda s: None), ('is odd',
     check(f'c: ... and with the proof in the first list that is still used ({what})', r[:2] == (B, 'skip'), r)
 r = P(top, gate_passed=yes, more=crash)
 check('c: ... and the line says the older push deploys could not be read', 'didn\'t answer about older push deploys' in r[2], r)
+r = P(data('a', 14, 'failure'), gate_passed=yes, more=crash)
+check('e: ... the same when HEAD\'s push run could not be looked up', r[:2] == (HEAD, 'run') and 'didn\'t answer about older push deploys' in r[2], r)
 r = P(top, old_b, proof_b, gate_passed=yes, more=crash)
 check('c: ... but not once the commit it is about was proven anyway', r[:2] == (B, 'skip') and 'didn\'t answer' not in r[2], r)
 wants.clear()

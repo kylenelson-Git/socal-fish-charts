@@ -11,7 +11,8 @@ newest 100 push runs:
      cancelled and a later data run ran the gate on it and passed (that is how it went live; see PROOF below).
   d. It's not finished: the same as c (HEAD's own push run deploys it right after this run).
   e. It was cancelled, skipped, neutral or stale, or HEAD has no push run: HEAD, and this run runs the gate on it, unless an earlier
-     data run already passed the gate on HEAD (see RULE_SINCE below), then no gate is needed.
+     data run already passed the gate on HEAD (see RULE_SINCE below), then no gate is needed. Only the newest 100 runs are looked at
+     for that, about a day of them, so a HEAD that stays longer gets the gate again.
 Anything unknown or unreadable: HEAD, and this run runs the gate on it.
 
 In the workflow (job "fresh"):  python3 tools/gated_commit.py
@@ -174,9 +175,11 @@ def choose(runs_json, head_sha, gate_passed=None, more=None):
             if gate_passed is None or gate_passed(r):
                 return head, 'skip', f'Using {short} (main\'s newest commit; an earlier data run already passed the gate on it).'
         except Exception:
-            pass
+            if 'every data run' not in unsure:
+                unsure.append('every data run')
     what = f'its push deploy {_what_happened(head_push[3])}' if head_push else 'it has no push deploy on record'
-    return fallback(f'{what}, and no earlier data run has passed the gate on it')
+    note = f' (GitHub didn\'t answer about {" and ".join(unsure)})' if unsure else ''
+    return fallback(f'{what}, and no earlier data run has passed the gate on it{note}')
 
 
 def get_json(url, token, tries=2, wait=3.0, timeout=lambda: 20.0):
