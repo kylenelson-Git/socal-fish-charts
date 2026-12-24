@@ -22,7 +22,9 @@ async def grab(b, tz, fixed):
     for tab in ('today', 'spots', 'log', 'marks', 'layers'):
         await pg.evaluate(f"document.querySelector('.tabs [data-tab={tab}]').click()"); await pg.wait_for_timeout(700)
         # without the pop-up message, which comes and goes on its own timer
-        out[tab] = await pg.evaluate("(() => { const t = document.querySelector('#toast'), d = t && t.style.display; if (t) t.style.display = 'none'; const x = document.body.innerText; if (t) t.style.display = d; return x; })()")
+        # the map's labels are compared as a sorted list: which was written first depends on what loaded last, not on the time zone
+        out[tab] = await pg.evaluate("(() => { const t = document.querySelector('#toast'), m = document.querySelector('.leaflet-map-pane'), d = t && t.style.display, w = m.innerText.split('\\n').map(x => x.trim()).filter(Boolean).sort().join('\\n'); if (t) t.style.display = 'none'; m.style.display = 'none'; const x = document.body.innerText; if (t) t.style.display = d; m.style.display = ''; return x + '\\n' + w; })()")
+        if tab == 'today' and '°' not in out[tab]: raise SystemExit('FAIL no temperature labels to compare')
     await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300)   # (the planner is in Plan's Trip plan tab with Home on, v0.29.1; in Today without it)
     await plan_form(pg); await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", "25"); await pg.click("#planGo")
     await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(800)
