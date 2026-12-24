@@ -9,7 +9,9 @@ any phone with the group's link could be, so a check can send what this version 
  6. A damaged invite, backup or saved group is left out
  7. The leader removes several members at once
  8. Leave and delete what I shared
- 9. The privacy page
+ 9. What was sent: the sharing card says a position went only when the group has it, a group that no longer knows this phone is dropped from
+    the share, and sending again after a lost answer doesn't post twice
+10. The privacy page
 
     python3 tools/run_gate.py --only test_groups_privacy.py
     (one part while working on it: python3 tools/test_groups_privacy.py http://127.0.0.1:8796/ live stop)
@@ -47,6 +49,7 @@ class Mem:   # a member of a group with no app: what any phone holding the group
     def join(self):
         s, r = DEV.call("POST", self.path("join"), {"mtok": sha(self.m), "name": self.box()}, self.inv()); assert r.get("mid"), (s, r); self.mid = r["mid"]; return self
     def rename(self, n): self.name = n; return DEV.call("POST", self.path("members/me/name"), {"name": self.box()}, self.m)[0]
+    def kick(self, mid): j = b64u(os.urandom(32)); self.g["j"] = j; return DEV.call("POST", self.path(f"members/{mid}/remove"), {"auth": sha(self.inv()), "inv": self.seal("inv:" + self.g["i"], {"j": j})}, self.m)[0]
     def leave(self): return DEV.call("DELETE", self.path("members/me"), None, self.m)[0]
     def post(self, d, tok="x"): return DEV.call("POST", self.path("posts"), {**self.seal(self.g["i"], {"v": 1, **d}), "del": sha(tok)}, self.m)[1]
     def chat(self, x, by=None, tok="x", **k): return DEV.call("POST", self.path("chat"), {**self.seal("chat:" + self.g["i"], {"v": 1, "x": x, "by": by or self.name, **k}), "del": sha(tok)}, self.m)[1]
@@ -61,7 +64,7 @@ def link(g, kind="crew", **x): return f"index.html#{kind}=" + b64u(json.dumps({"
 
 async def phone(b, name="Mo", crews=(), seed=None, extra="", sw=False, perms=("geolocation",), width=390):
     """ctx.hook(method, path, body text) may return a number (wait that many seconds first), "down" (no answer), an int status >= 400 to
-    answer with, a dict to answer with (the server never sees the call), or a function that changes the server's answer. ctx.log: every call to the group server, in the order it got there."""
+    answer with, "lost" (the server gets it, the phone hears nothing back), a dict to answer with (the server never sees the call), or a function that changes the server's answer. ctx.log: every call to the group server, in the order it got there."""
     ctx = await b.new_context(service_workers="allow" if sw else "block", viewport={"width": width, "height": 844}, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles",
                               geolocation={"latitude": 33.45, "longitude": -117.72, "accuracy": 8}, permissions=list(perms))
     ctx.hook, ctx.log, ctx.off = None, [], False
@@ -74,8 +77,9 @@ async def phone(b, name="Mo", crews=(), seed=None, extra="", sw=False, perms=("g
             if h == "down": await route.abort("connectionfailed"); return
             if isinstance(h, dict): ctx.log.append((meth, u, body, 200)); await route.fulfill(status=200, content_type="application/json", body=json.dumps(h)); return
             if isinstance(h, int) and not isinstance(h, bool) and h >= 400: ctx.log.append((meth, u, body, h)); await route.fulfill(status=h, content_type="application/json", body='{"error":"x"}'); return
-            if isinstance(h, (int, float)) and h: await asyncio.sleep(h)
+            if isinstance(h, (int, float)) and h: await asyncio.sleep(h)   # ("lost" goes on to the server)
             r = await route.fetch(url=DEV.base + u); ctx.log.append((meth, u, body, r.status))
+            if h == "lost": await route.abort("connectionfailed"); return
             if callable(h): await route.fulfill(response=r, body=json.dumps(h(await r.json())))
             else: await route.fulfill(response=r)
         except Exception: pass   # noqa: BLE001 the page let go of the call, or closed
@@ -434,7 +438,35 @@ async def part_leave(b):
     check("leave_when_the_server_took_you_out_says_nothing_was_deleted", t and "nothing could be deleted" in t[-1] and not any(c["i"] == g3["i"] for c in await pg.evaluate("sfcT.crew.list()")), t[-2:])
     check("leave_no_page_errors", not pg.errs, pg.errs); await ctx.close()
 
-# ---------- 9. the privacy page ----------
+# ---------- 9. what was sent ----------
+async def part_sent(b):
+    g = [grp("Pat boat"), grp("Sam boat")]; lead = [Mem(x, "Pat").make() for x in g]; v = [Mem(x, "Mo").join() for x in g]
+    ctx, pg = await phone(b, "Mo", [saved(a, c) for a, c in zip(g, v)]); await ready(pg)
+    async def card(): await pg.evaluate(CLOSE); await pg.evaluate("document.querySelector('#btnLive').click()"); await pg.wait_for_timeout(500); return await pg.evaluate(CARD)
+    # a position nobody got isn't "Last sent just now"
+    ctx.hook = lambda m, u, d: "down" if m == "POST" and u.endswith("/live") else None; await share(pg); c = await card()
+    check("sent_nothing_through_says_not_sent_yet", "Last sent" not in c and "Not sent yet" in c and [x.sees() for x in lead] == [[], []], c)
+    ctx.hook = lambda m, u, d: "down" if m == "POST" and u.endswith("/live") and g[1]["i"] in u else None; await pg.evaluate("sfcT.liveSend(true)"); await pg.wait_for_timeout(800); c = await card()
+    check("sent_to_one_of_two_names_the_other", "Last sent just now" in c and "Not reaching Sam boat" in c and "reaching Pat boat" not in c, c)
+    ctx.hook = None; await pg.evaluate("sfcT.liveSend(true)"); await pg.wait_for_timeout(800); c = await card()
+    check("sent_to_both_says_when", "Last sent just now" in c and "Not reaching" not in c and [len(x.sees()) for x in lead] == [1, 1], c)
+    # taken out of one group: it's no longer said to be getting your position, and the other goes on
+    lead[0].kick(v[0].mid); await pg.evaluate("window.__toasts = []"); await pg.evaluate("sfcT.liveSend(true)"); await pg.wait_for_timeout(1200); t = " | ".join(await pg.evaluate(TOASTS)); c = await card()
+    check("sent_taken_out_of_a_group_drops_it_from_the_share", "With Sam boat until" in c and "sharing your location there has stopped" in t and len(lead[1].sees()) == 1, [c, t])
+    lead[1].kick(v[1].mid); await poll(pg, 1200); t = " | ".join(await pg.evaluate(TOASTS)); on = await pg.evaluate("document.querySelector('#btnLive').classList.contains('live')")
+    check("sent_taken_out_of_the_last_one_ends_it", not on and "Sam boat" in t and await pg.evaluate("JSON.parse(localStorage.getItem('sfc.liveShare'))") is None, [on, t]); check("sent_live_no_page_errors", not pg.errs, pg.errs); await ctx.close()
+    # the server took it and the answer was lost: Send again is the same message, not a second one
+    g = grp("Dana boat"); pat, me = Mem(g, "Pat").make(), Mem(g, "Mo").join(); ctx, pg = await phone(b, "Mo", [saved(g, me)]); await ready(pg); await pg.evaluate(f"sfcT.chat.open('{g['i']}')"); await pg.wait_for_timeout(800)
+    ctx.hook = lambda m, u, d: "lost" if m == "POST" and u.endswith("/chat") else None; await pg.fill("#chText", "on my way"); await pg.click("#chGo"); await pg.wait_for_timeout(1200)
+    n1 = len(pat.chats()); ctx.hook = None; await pg.evaluate("sfcT.chat.tick()"); await pg.wait_for_timeout(1000); await pg.fill("#chText", "on my way"); await pg.click("#chGo"); await pg.wait_for_timeout(1500); w = await pg.evaluate(WHO)
+    check("sent_again_after_a_lost_answer_is_one_message", n1 == 1 and len(pat.chats()) == 1 and w == ["You: on my way"], [n1, len(pat.chats()), w])
+    await pg.fill("#chText", "on my way"); await pg.click("#chGo"); await pg.wait_for_timeout(1500); check("sent_the_same_words_on_purpose_are_two", len(pat.chats()) == 2, len(pat.chats()))
+    post = "(async () => { try { await sfcT.crew.send('" + g["i"] + "', { t: 'spot', n: 'Reef one', note: '', la: 33.4, lo: -117.7 }); return 'sent'; } catch (e) { return 'failed'; } })()"
+    ctx.hook = lambda m, u, d: "lost" if m == "POST" and u.endswith("/posts") else None; r1 = await pg.evaluate(post); ctx.hook = None; r2 = await pg.evaluate(post); n = len(pat.posts()); r3 = await pg.evaluate(post)
+    check("sent_a_spot_again_after_a_lost_answer_is_one_spot", [r1, r2, r3] == ["failed", "sent", "sent"] and n == 1 and len(pat.posts()) == 2, [r1, r2, r3, n, len(pat.posts())])
+    check("sent_no_page_errors", not pg.errs, pg.errs); await ctx.close()
+
+# ---------- 10. the privacy page ----------
 async def part_page(b):
     ctx = await b.new_context(viewport={"width": 320, "height": 700}); pg = await ctx.new_page(); await pg.goto(BASE + "privacy.html"); t = await pg.evaluate("document.body.innerText.replace(/\\s+/g, ' ')")
     check("page_names_come_from_the_member_list", "nobody can write as someone else" not in t and "comes from the group's member list" in t, "")
@@ -443,7 +475,7 @@ async def part_page(b):
     check("page_fits_a_320_px_screen", await pg.evaluate("document.documentElement.scrollWidth <= 320")); await ctx.close()
 
 # ---------- run ----------
-ALL = [("live", part_live), ("stop", part_stop), ("names", part_names), ("twins", part_twins), ("times", part_times), ("damaged", part_damaged), ("remove", part_remove), ("leave", part_leave), ("page", part_page)]
+ALL = [("live", part_live), ("stop", part_stop), ("names", part_names), ("twins", part_twins), ("times", part_times), ("damaged", part_damaged), ("remove", part_remove), ("leave", part_leave), ("sent", part_sent), ("page", part_page)]
 async def run():
     global DEV
     async with async_playwright() as p:

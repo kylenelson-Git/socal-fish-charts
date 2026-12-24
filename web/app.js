@@ -10018,12 +10018,17 @@ async function crewSync(c, full = false) {   // new posts (all of them when full
   if (namesDue(c) || (c.rev == null && got.some(p => crewStranger(c, p.m)))) await chatNamesLoad(c);   // the names on them, before anything says who wrote what
   return got.filter(p => !seen.has(p.id));
 }
+// Sending again after a failure (Dec 23): the group may have it and only the answer was lost, so the same words to the same group go with the
+// same delete token as before, by which the server knows them (within the hour) and answers with the one it has, instead of posting them twice
+const sendTok = new Map();   // group id and what was sent -> { del, at }, until an answer comes
+function sendDel(k) { const x = sendTok.get(k); if (x && Date.now() - x.at < 50 * 60e3) return x.del; const del = randB64u(24); sendTok.set(k, { del, at: Date.now() }); return del; }
 async function crewSend(c, body) {
   await crewReady(c);
-  const rt = await crewKeys(c), iv = crypto.getRandomValues(new Uint8Array(12)), del = randB64u(24);
+  const again = `p|${c.i}|${JSON.stringify(body)}`, rt = await crewKeys(c), iv = crypto.getRandomValues(new Uint8Array(12)), del = sendDel(again);
   const pt = new TextEncoder().encode(JSON.stringify({ v: 1, ...body, by: crewMe() }));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(c.i) }, rt.key, pt));
   const r = await crewFetch(`/v1/crews/${c.i}/posts`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ct: bytesB64u(ct), iv: bytesB64u(iv), del: toHex(await sha256(del)), ...(body.t === 'bite' ? { notify: true } : {}) }) });   // notify: the others' phones buzz (v0.23)
+  sendTok.delete(again);
   const dels = store.get('crewDel', {}); dels[r.id] = del; store.set('crewDel', dels);
   const seen = store.get('crewSeen', {}); seen[c.i] = Math.max(seen[c.i] || 0, tsOk(r.ts) ? r.ts : 0); store.set('crewSeen', seen);
   await crewSync(c);
@@ -10117,8 +10122,8 @@ function crewGone(c) {   // the server says this phone isn't in the group: remov
   // v0.18.4: one such answer used to wipe the group and its key from the phone at once, so a server fault would have emptied every phone for good.
   // Now the group stays, marked, and is dropped only if the server still says so three days later. A good answer in between clears the mark.
   if (c.pr && friendsCall('gone', c)) return;   // v0.30: a friendship that ended (friends.js says so in its own words, and keeps the saved chat 14 days)
-  if (!c.gone) { c.gone = Date.now(); saveCrews(); renderCrews();
-    toast(`The server says this phone is no longer in “${c.n}”. It stays here for ${GONE_DAYS} days in case that’s a mistake. If you were removed, ask someone in it for the new invite link.`, 8000); return; }
+  if (!c.gone) { const shared = !!liveShare && liveShare.to.includes(c.i); c.gone = Date.now(); saveCrews(); liveDrop(c); renderCrews(); liveCardFresh();   // (Dec 23: nor does the app say it's still sending your position there)
+    toast(`The server says this phone is no longer in “${c.n}”${shared ? ', so sharing your location there has stopped' : ''}. It stays here for ${GONE_DAYS} days in case that’s a mistake. If you were removed, ask someone in it for the new invite link.`, 8000); return; }
   if (Date.now() - c.gone < GONE_DAYS * 864e5) return;
   crewLeave(c, true); if (crewView === c.i) { $('#crewCard').hidden = true; crewView = null; }
   toast(`“${c.n}” was taken off this phone: the server hasn’t known this phone in it for ${GONE_DAYS} days.`, 6500);
@@ -10442,6 +10447,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // send while the phone is locked or the app is in the background, so their buddies see the age grow until it's back on screen.
 const LIVE_EVERY = 60e3, LIVE_SOONER = 20e3, LIVE_MOVE = 200, LIVE_FADE = 10 * 60e3, LIVE_GONE = 20 * 60e3, LIVE_POLL = 45e3;
 let liveShare = store.get('liveShare', null);   // { to: [group ids], until: ms, at: ms } while sharing
+const liveGot = new Map();   // group id -> { at: when the server last had your position there, bad: the last try didn't get through }; empty at the start of each share
 let liveWatch = null, liveFix = null, liveSent = 0, liveSentLL = null, liveDenied = false, liveTimer = null, livePolling = false, livePolled = 0;
 const liveCount = new Map(), LIVEPOS = new Map();   // group id -> how many share there (from the posts check); group id -> [{ mid, ts, la, lo, s, c, by, n }]
 const liveL = L.layerGroup();
@@ -10529,14 +10535,20 @@ async function liveSend(force = false) {   // to each group you picked: every mi
   const no = liveNo, on = c => no === liveNo && !!liveShare && liveShare.to.includes(c.i);   // this same share, and this group still in it
   for (const c of liveGroups()) {
     if (!on(c)) continue;
-    try { await crewReady(c); const box = await crewSeal(c, 'live', body); await liveReq(c.i, c.m, box, () => on(c)); }
+    try { await crewReady(c); const box = await crewSeal(c, 'live', body); if (await liveReq(c.i, c.m, box, () => on(c)) && on(c)) liveGot.set(c.i, { at: Date.now() }); }
     catch (e) {
       if (!on(c)) continue;
+      { const x = liveGot.get(c.i); if (e.status !== 429 || !x) liveGot.set(c.i, { ...x, bad: 1 }); }   // (429: it has one from seconds ago)
       if (e.status === 404) { liveStop(true); toast('Live location isn’t on the group server yet. Try again later today.', 5000); return; }
       if (e.status === 401) crewGone(c);   // (429, or no signal: the next fix goes instead)
     }
   }
   liveUI();
+}
+function liveSaid() {   // the sharing card's line (Dec 23): "Last sent" only for what a group has, and which of them the last try didn't reach
+  const gs = liveGroups(), at = Math.max(0, ...gs.map(c => (liveGot.get(c.i) || {}).at || 0)), bad = gs.filter(c => (liveGot.get(c.i) || {}).bad);
+  if (!at) return bad.length ? 'Not sent yet: can’t reach the group server. It keeps trying.' : 'Waiting for GPS…';
+  return `Last sent ${crewAgo(at)}.${bad.length === gs.length ? ' Can’t reach the group server right now. It keeps trying.' : bad.length ? ` Not reaching ${bad.map(crewNm).join(', ')} right now.` : ''}`;
 }
 async function livePoll(all = false) {   // the boats of everyone sharing, for each group whose posts check says someone is (all: every group, when you look)
   if (livePolling || !crewApi() || document.visibilityState !== 'visible' || navigator.onLine === false) return;
@@ -10604,7 +10616,7 @@ function liveCard(ask = true, only = null) {   // ask: also check every group fo
   const on = liveOn(), list = `<h3>Live now</h3><div id="lvNow">${liveNowHtml()}</div>`;
   let pick = (only ? [only] : (liveShare && liveShare.to) || store.get('crewLast', [])).filter(i => to0.some(c => c.i === i)); if (!pick.length) pick = [to0[0].i];
   const html = on
-    ? `${cwHead('<i class="ic ic-live" aria-hidden="true"></i> Sharing your location')}<p>With <b>${esc(liveGroups().map(crewNm).join(', '))}</b> until <b>${esc(fmtClock.format(liveShare.until))}</b> (${esc(fmtHM((liveShare.until - Date.now()) / 36e5))} left).${liveSent ? ` Last sent ${esc(crewAgo(liveSent))}.` : ' Waiting for GPS…'}</p>
+    ? `${cwHead('<i class="ic ic-live" aria-hidden="true"></i> Sharing your location')}<p>With <b>${esc(liveGroups().map(crewNm).join(', '))}</b> until <b>${esc(fmtClock.format(liveShare.until))}</b> (${esc(fmtHM((liveShare.until - Date.now()) / 36e5))} left). ${esc(liveSaid())}</p>
       ${liveDenied ? `<p class="mxrow"><i class="ic ic-mark" aria-hidden="true"></i> Location is off for this app, so nothing is being sent. ${locBtn('live')}</p>` : ''}
       <div class="row"><button type="button" class="btn big" id="lvStop">Stop sharing</button></div>
       <p class="fine">Sent only while this app is open on your screen. It’s scrambled on your phone like a post, and the server keeps only your newest position, in memory, for 20 minutes.</p>${list}`
@@ -10634,7 +10646,7 @@ function liveStart(to, hours) {
   for (const c of to) liveWaitOver(c.i);   // sharing with them again: a stop still waiting there no longer counts
   liveHalt(crews.filter(c => was.includes(c.i) && !to.includes(c)));   // and whoever is no longer picked is stopped
   liveShare = { to: to.map(c => c.i), until: Date.now() + Math.min(12, Math.max(.25, hours)) * 36e5, at: Date.now() }; store.set('liveShare', liveShare);
-  liveSent = 0; liveSentLL = null; liveDenied = false; liveFix = null; liveWatchOn(); liveTimerOn(); liveUI();
+  liveSent = 0; liveSentLL = null; liveGot.clear(); liveDenied = false; liveFix = null; liveWatchOn(); liveTimerOn(); liveUI();
   toast(`📡 Sharing your location with ${to.length > 1 && !to.some(c => c.pr) ? `${to.length} groups` : toWords(to)} until ${fmtClock.format(liveShare.until)}.`, 5000);
 }
 function liveStop(quiet) {   // quiet: nothing to tell the server (it doesn't know this phone any more, or doesn't do live location) -> liveHalt's promise
@@ -10716,10 +10728,11 @@ async function chatSync(c, full = false) {   // new messages, and the deleted on
 }
 async function chatSend(c, x, g = null) {   // g (v0.30): a group's invite, sent to a friend
   await crewReady(c);
-  const rt = await crewKeys(c), del = randB64u(24), sealed = await crewSeal(c, 'chat', { v: 1, x, by: crewMe(), ...(g ? { g } : {}) });
+  const again = `c|${c.i}|${g ? g.i : ''}|${x}`, rt = await crewKeys(c), del = sendDel(again), sealed = await crewSeal(c, 'chat', { v: 1, x, by: crewMe(), ...(g ? { g } : {}) });
   const r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) });
+  sendTok.delete(again);
   const dels = store.get('crewDel', {}); dels[r.id] = del; store.set('crewDel', dels); const ts = tsOk(r.ts) ? r.ts : srvNow();
-  setCrewChat(c.i, crewChat(c.i).concat([{ id: r.id, ts, ...(CREW_MID(c.mid) ? { m: c.mid } : {}), by: crewMe() || 'Me', x, ...(g ? { g } : {}) }]).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
+  setCrewChat(c.i, crewChat(c.i).filter(m => m.id !== r.id).concat([{ id: r.id, ts, ...(CREW_MID(c.mid) ? { m: c.mid } : {}), by: crewMe() || 'Me', x, ...(g ? { g } : {}) }]).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
   chatCl.set(c.i, Math.max(chatCl.get(c.i) || 0, ts));
 }
 async function chatDelete(c, id) {   // their own message (its delete token), or any message when they lead the group
@@ -11240,7 +11253,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => (
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
   imp: { parseLine, parseTable, gpx: text => importGpx(new File([text], 'x.gpx', { type: 'application/gpx+xml' })), restore: text => restoreFile(new File([text], 'b.json', { type: 'application/json' })) },
   plan: { pinOff: id => pinsOff.get(id)?.k || '', routeTap: id => { startMeasure(); pinRoute(SP.spots.find(s => s.id === id)); const n = rpts.length; stopMeasure(); return n; }, geaAt: (lat, lon) => inGroundfishArea(L.latLng(lat, lon)), waterAt: (lat, lon) => fishingWater({ll:L.latLng(lat, lon)}), chartWater: id => { const spot = visibleSpots().find(s => s.id === id); return spot && fishingWater({spot, ll:L.latLng(spot.lat, spot.lon)}); }, stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), look: () => tempsLook(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { departure: lastPlan.port.n, offshore: lastPlan.searchOffshore, baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
-  crew: { poll: () => crewPoll(true), list: () => crews.map(c => ({ i: c.i, n: c.n, gone: c.gone || null })), toast: (fresh, chat) => crewToast(fresh || [], chat || []) },
+  crew: { poll: () => crewPoll(true), send: (i, body) => crewSend(crews.find(c => c.i === i), body), list: () => crews.map(c => ({ i: c.i, n: c.n, gone: c.gone || null })), toast: (fresh, chat) => crewToast(fresh || [], chat || []) },
   num: { formTime: ms => toLocalInput(ms), formMs: v => laInputMs(v), curDesc, ftText, sunTimes, inRing, inSeason2026, fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), cond: (la, lo) => captureConditions(L.latLng(la, lo), Date.now()), tip: k => tipText(k), accHtml: A => accHtml(A, false), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
