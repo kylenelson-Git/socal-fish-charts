@@ -1,17 +1,40 @@
 /* Offline support: app shell cached on install, map and depth tiles cached as you look at them (or when you tap Save offline).
    Tiles are fetched with CORS, so the cache stores real responses (opaque ones count as megabytes each against storage). */
-const SHELL = 'sfc-shell-v173', DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', KEEP_ALL = 'sfc-keep-all', OCR = 'sfc-ocr-7', MAX_TILES = 4000;   // OCR: the screenshot text reader (15 MB of big files that only change with its version, so they outlive app updates)   // KEEP_ALL: "Save the whole map"   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
+// Another site's build writes the next line: a name made from its files' contents, its own files to keep, and path starts that are never kept or answered here
+const SITE = { build: '', files: [], skip: [] };
+const SHELL = 'sfc-shell-v173' + (SITE.build && `-${SITE.build}`), DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', KEEP_ALL = 'sfc-keep-all', OCR = 'sfc-ocr-7', MAX_TILES = 4000;   // OCR: the screenshot text reader (15 MB of big files that only change with its version, so they outlive app updates)   // KEEP_ALL: "Save the whole map"   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
 const FISH = ['fish/albacore-360.webp', 'fish/albacore-96.webp', 'fish/barracuda-360.webp', 'fish/barracuda-96.webp', 'fish/black-sea-bass-360.webp', 'fish/black-sea-bass-96.webp', 'fish/bluefin-tuna-360.webp', 'fish/bluefin-tuna-96.webp', 'fish/bocaccio-360.webp', 'fish/bocaccio-96.webp', 'fish/bonefish-360.webp', 'fish/bonefish-96.webp', 'fish/bonito-360.webp', 'fish/bonito-96.webp', 'fish/calico-bass-360.webp', 'fish/calico-bass-96.webp', 'fish/chinook-salmon-360.webp', 'fish/chinook-salmon-96.webp', 'fish/coho-salmon-360.webp', 'fish/coho-salmon-96.webp', 'fish/crab-360.webp', 'fish/crab-96.webp', 'fish/dorado-360.webp', 'fish/dorado-96.webp', 'fish/fish.svg', 'fish/halibut-360.webp', 'fish/halibut-96.webp', 'fish/leopard-shark-360.webp', 'fish/leopard-shark-96.webp', 'fish/lingcod-360.webp', 'fish/lingcod-96.webp', 'fish/mackerel-360.webp', 'fish/mackerel-96.webp', 'fish/mako-shark-360.webp', 'fish/mako-shark-96.webp', 'fish/ocean-whitefish-360.webp', 'fish/ocean-whitefish-96.webp', 'fish/opah-360.webp', 'fish/opah-96.webp', 'fish/rockfish-360.webp', 'fish/rockfish-96.webp', 'fish/sand-bass-360.webp', 'fish/sand-bass-96.webp', 'fish/sardine-360.webp', 'fish/sardine-96.webp', 'fish/sculpin-360.webp', 'fish/sculpin-96.webp', 'fish/sheephead-360.webp', 'fish/sheephead-96.webp', 'fish/skipjack-360.webp', 'fish/skipjack-96.webp', 'fish/spiny-lobster-360.webp', 'fish/spiny-lobster-96.webp', 'fish/spotted-bay-bass-360.webp', 'fish/spotted-bay-bass-96.webp', 'fish/squid-360.webp', 'fish/squid-96.webp', 'fish/striped-bass-360.webp', 'fish/striped-bass-96.webp', 'fish/striped-marlin-360.webp', 'fish/striped-marlin-96.webp', 'fish/swordfish-360.webp', 'fish/swordfish-96.webp', 'fish/thresher-shark-360.webp', 'fish/thresher-shark-96.webp', 'fish/triggerfish-360.webp', 'fish/triggerfish-96.webp', 'fish/vermilion-rockfish-360.webp', 'fish/vermilion-rockfish-96.webp', 'fish/wahoo-360.webp', 'fish/wahoo-96.webp', 'fish/white-seabass-360.webp', 'fish/white-seabass-96.webp', 'fish/yellowfin-tuna-360.webp', 'fish/yellowfin-tuna-96.webp', 'fish/yellowtail-360.webp', 'fish/yellowtail-96.webp'];   // the fish drawings, kept for offline use; this line is written by tools/make_fish_art.py
 const FILES = ['icons/ui/alerts-48.webp', 'icons/ui/alerts-96.webp', 'icons/ui/bait-48.webp', 'icons/ui/bait-96.webp', 'icons/ui/boat-48.webp', 'icons/ui/boat-96.webp', 'icons/ui/bottom-48.webp', 'icons/ui/bottom-96.webp', 'icons/ui/camera-48.webp', 'icons/ui/camera-96.webp', 'icons/ui/catch-48.webp', 'icons/ui/catch-96.webp', 'icons/ui/chart-48.webp', 'icons/ui/chart-96.webp', 'icons/ui/chat-48.webp', 'icons/ui/chat-96.webp', 'icons/ui/fishing-48.webp', 'icons/ui/fishing-96.webp', 'icons/ui/groups-48.webp', 'icons/ui/groups-96.webp', 'icons/ui/hotbite-48.webp', 'icons/ui/hotbite-96.webp', 'icons/ui/layers-48.webp', 'icons/ui/layers-96.webp', 'icons/ui/locate-48.webp', 'icons/ui/locate-96.webp', 'icons/ui/mark-48.webp', 'icons/ui/mark-96.webp', 'icons/ui/more-48.webp', 'icons/ui/more-96.webp', 'icons/ui/satellite-48.webp', 'icons/ui/satellite-96.webp', 'icons/ui/settings-48.webp', 'icons/ui/settings-96.webp', 'icons/ui/spot-48.webp', 'icons/ui/spot-96.webp', 'icons/ui/sun-48.webp', 'icons/ui/sun-96.webp', 'icons/ui/temps-48.webp', 'icons/ui/temps-96.webp', 'icons/ui/tide-48.webp', 'icons/ui/tide-96.webp', 'icons/ui/tripplan-48.webp', 'icons/ui/tripplan-96.webp', 'icons/ui/water-48.webp', 'icons/ui/water-96.webp', 'icons/ui/wind-48.webp', 'icons/ui/wind-96.webp', 'icons/ui/rod-400.webp', './', 'index.html', 'app.css', 'app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/maskable-512.png', 'icons/tab-32.png', 'fonts/oswald-latin-600-normal.woff2', 'fonts/oswald-latin-700-normal.woff2', 'fonts/barlow-latin-500-normal.woff2', 'fonts/barlow-latin-600-normal.woff2', 'boot.js', 'home.js', 'pages.js', 'logpage.js', 'home.css', 'logpage.css', 'friends.js', 'friends.css', 'data/spots.json', 'data/app.json', 'data/mpa.json', 'data/structure.json', 'data/pipes.json', 'data/blocks.json', 'data/places.json', 'data/rock.json', 'data/usgs.json', 'data/bottom.json', 'data/zones.json', 'data/grounds.json', 'privacy.html', 'fish.js', 'fish.css'].concat(FISH);
 const PUSH = 'sfc-push';
-// v0.23.1: a page's request is answered from every cache but the notifications' one, so the group keys in it are never served
-// as a web address (every GitHub Pages site on this account shares the address's storage)
-async function shellHit(req) { for (const k of await caches.keys()) if (k !== PUSH) { const hit = await (await caches.open(k)).match(req, { ignoreSearch: true }); if (hit) return hit; } return undefined; }   // v0.23: each code group's key and name, left here by the page while notifications are on, so a push can say who wrote what
+// The app's files are one set, named by SHELL: all of them are fetched when a new version comes, none is changed after that, and a request is answered
+// from this version's set only, never from the notifications' cache: it holds the group keys, and every site at this address shares the storage. Data files are fetched beside the set: one that fails never holds back an update.
+const ALL = FILES.concat(SITE.files), SET = ALL.filter(f => !f.startsWith('data/')), pathOf = f => new URL(f, location).pathname;
+const NAMES = p => [p, ...(p.endsWith('/index.html') ? [p.slice(0, -10)] : p.endsWith('.html') ? [p.slice(0, -5)] : p.endsWith('/') ? [p + 'index.html'] : /\/[^/.]+$/.test(p) ? [p + '.html'] : [])];   // a page's two addresses: some servers send privacy.html on to privacy
+const LISTED = new Set(SET.flatMap(f => NAMES(pathOf(f))));
+const isHtml = r => /^text\/html\b/i.test(r.headers.get('Content-Type') || ''), isPage = p => /(\/|\.html|\/[^/.]+)$/.test(p);
+const wrong = (r, p) => isHtml(r) && !isPage(p);   // a missing file answered with a page
+const copyOf = async r => new Response(await r.blob(), { status: r.status, statusText: r.statusText, headers: r.headers });   // a plain copy: one that came by a redirect can't open a page
+const readable = async (r, p) => { if (!p.endsWith('.json')) return !wrong(r, p); try { JSON.parse(await r.clone().text()); return true; } catch (e) { return false; } };
+async function shellHit(u) {   // (the rock tiles that "Ready for the boat" and "Save the whole map" kept are in the tile caches)
+  for (const k of LISTED.has(u.pathname) ? [SHELL] : [SHELL, KEEP, KEEP_ALL, TILES]) { const c = await caches.open(k); for (const p of NAMES(u.pathname)) { const hit = await c.match(new URL(p, location), { ignoreSearch: true }); if (hit) return hit; } }
+  return undefined;
+}
+const within = (ms, f) => { const a = new AbortController(), t = setTimeout(() => a.abort(), ms); return f(a.signal).finally(() => clearTimeout(t)); };
 const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov', 'basemap.nationalmap.gov'];   // not Esri's imagery: its terms allow offline use only through Esri's own packages, so its tiles are never kept
 
 // install fetches every file fresh from the server (cache: 'reload'), so a new version never picks up old copies from the browser's HTTP cache
-self.addEventListener('install', e => e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
+async function keepSet() {
+  const got = await Promise.all(SET.map(async f => { const q = new Request(f, { cache: 'reload' }), r = await fetch(q); if (!r.ok || wrong(r, pathOf(f))) throw new Error(`${f}: ${r.status}`); return [q, await copyOf(r)]; }));
+  const now = await fetch('sw.js', { cache: 'reload' }).then(r => r.ok ? r.text() : ''), name = /^sfc-shell-v\d+/.exec(SHELL)[0];
+  if (now && !(now.includes(name) && now.includes(SITE.build))) throw new Error('the site changed meanwhile');   // files of two versions: the next check starts over
+  const c = await caches.open(SHELL); await Promise.all(got.map(([q, r]) => c.put(q, r)));
+}
+async function keepData(f) {   // one that can't be had, or read, keeps the copy from the version before
+  try { const r = await within(30000, signal => fetch(new Request(f, { cache: 'reload', signal })).then(async r => { if (!r.ok || !await readable(r, pathOf(f))) throw new Error(r.status); return copyOf(r); })); await (await caches.open(SHELL)).put(f, r); }
+  catch (e) { try { const c = await caches.open(SHELL), old = await c.match(f) || await caches.match(f); if (old) await c.put(f, old); } catch (e2) { /* asked again when the app needs it */ } }
+}
+self.addEventListener('install', e => e.waitUntil(Promise.all([keepSet(), ...ALL.filter(f => f.startsWith('data/')).map(keepData)]).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys()   // drops old caches, including v0.1's opaque tile cache
   .then(ks => Promise.all(ks.filter(k => ![SHELL, DATA, TILES, KEEP, KEEP_ALL, OCR, PUSH].includes(k)).map(k => caches.delete(k))))
   // v0.6.7 loads relief as JPEG: the old PNG relief tiles (about 10x bigger) will never be asked for again
@@ -30,6 +53,7 @@ let puts = 0;
 self.addEventListener('fetch', e => {
   const req = e.request; if (req.method !== 'GET') return;
   const u = new URL(req.url);
+  if (u.origin === location.origin && SITE.skip.some(s => u.pathname.startsWith(s))) return;   // another site's server: always asked, never kept
   if (TILE_HOSTS.includes(u.hostname) || (u.origin === location.origin && u.pathname.includes('/tiles/usgs/'))) {   // the app's own depth tiles live with the map tiles
     if (u.pathname.endsWith('/identify')) return;                     // depth lookups need the network
     e.respondWith((async () => {
@@ -57,8 +81,11 @@ self.addEventListener('fetch', e => {
     // still updates the saved copy for next time. With no saved copy there's nothing to fall back on, so it keeps waiting.
     const last = () => caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true })).then(saved);
     const net = fetch(req).then(r => {
-      if (!r.ok) return last().then(hit => hit || r);   // a server hiccup (404/500 during a deploy) never replaces the last good copy
-      const cp = r.clone(); e.waitUntil(caches.open(DATA).then(c => c.put(req, cp)).catch(() => {})); return r;
+      if (r.status === 401 || r.status === 402) return r;   // another site's server says sign in, or not in the plan: the app says so, and the last good copy is neither shown nor lost
+      if (!r.ok || wrong(r, u.pathname)) return last().then(hit => hit || (r.ok ? Response.error() : r));   // a server hiccup (404/500 during a deploy) never replaces the last good copy
+      const cp = r.clone(); e.waitUntil(readable(cp, u.pathname).then(async ok => { if (!ok) return; const c = await caches.open(DATA);
+        if (r.headers.get('X-SFC-Saved') == null || !await c.match(req, { ignoreSearch: true })) await c.put(req, cp); }).catch(() => {}));   // (one the server itself calls old doesn't replace a newer one)
+      return r;
     });
     e.waitUntil(net.then(() => {}, () => {}));
     e.respondWith(new Promise(done => {
@@ -68,9 +95,10 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (u.pathname.includes('/data/past/')) return;   // the Log book's past-day files: asked fresh each time, used once, never kept (they'd fill the phone and hide updates)
-  e.respondWith(shellHit(req).then(hit => {
-    const net = fetch(req).then(r => { if (r.ok) { const cp = r.clone(); caches.open(SHELL).then(c => c.put(req, cp)).catch(() => {}); } return r; }).catch(() => hit);
-    return hit || net;
+  e.respondWith(shellHit(u).then(hit => {
+    if (LISTED.has(u.pathname)) return hit || fetch(req);   // the set stays as it was installed
+    const net = fetch(req).then(r => { if (r.ok) { const cp = r.clone(); e.waitUntil(readable(cp, u.pathname).then(async ok => { if (ok) await (await caches.open(SHELL)).put(req, await copyOf(cp)); }).catch(() => {})); } return r; }).catch(() => hit || Response.error());
+    if (hit) e.waitUntil(net); return hit || net;
   }));
 });
 
