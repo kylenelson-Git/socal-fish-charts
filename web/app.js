@@ -2773,9 +2773,9 @@ function startTrack() {
   rec.line = L.polyline([], { pane: 'trk', color: '#ff7a1a', weight: 3.6, interactive: false }).addTo(map);
   rec.watch = navigator.geolocation.watchPosition(onFix, err => {
     if (err.code !== 1) boatTrouble('lost'); else { boatTrouble('off'); stopTrack(true); locHelp('track'); } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
-  rec.tick = setInterval(trackUI, 1000); wakeOn(); trackUI(); userMoved = 0;
+  rec.tick = setInterval(trackUI, 1000); const r = rec, lit = wakeOn(); trackUI(); userMoved = 0;
   if (lastFix && Date.now() - lastFix.t < 120000) boatFix('track', lastFix.ll, 30, null, null, true, lastFix.t, false);   // the boat shows right away where it was last seen
-  toast('Recording. The red arrow is your boat: tap it to copy your position. Keep the app open: the screen stays on.', 5500);
+  soon(lit, 1000).then(() => { if (rec === r) toast(`Recording. The red arrow is your boat: tap it to copy your position. Keep the app open${wake ? ': the screen stays on' : ' and the screen on: this phone may turn it off by itself'}.`, 5500); });   // (a phone low on power, or an older one, refuses: NAV-7)
 }
 function onFix(p) {
   if (!rec) return;
