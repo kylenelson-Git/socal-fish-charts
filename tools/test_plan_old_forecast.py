@@ -148,6 +148,16 @@ async def main():
             await f.wake(FIX + 12.5 * H); r = await f.look(); check("2_a_trip_past_midnight_keeps_its_plan", r['title'] and 'Fri Dec 11' in r['title'], r['all'][:300])
             await f.wake(FIX + 17 * H); r = await f.look(); check("2_and_loses_it_after_its_return", not r['title'], r['all'][:300]); await f.ctx.close()
 
+            f = await Phone().open(b); r = await f.plan('2026-12-11', back='03:00'); await f.wake(FIX + 13 * H); r = await f.look()   # Friday noon, back at 3 AM; it is 1:15 AM
+            check("2_a_trip_past_midnight_says_its_forecasts_age", 'Fri Dec 11' in r['title'] and '13 hours old' in r['top'] and 'best bet' not in r['all'].lower(), r['all'][:400])
+            check("2_and_isnt_offered_for_yesterday_again", r['title'] and not r['again'], r['again'])
+            await f.tap('#planGo'); await f.pg.wait_for_timeout(5000); r = await f.look(); check("2_nor_made_for_yesterday", 'Fri Dec 11' not in r['title'], r['all'][:300]); check("2_no_errors_past_midnight", not f.errs, f.errs); await f.ctx.close()
+
+        async def s_speed():   # 1: the cruising speed was changed in the route tool after the plan was made
+            f = await Phone().open(b); await f.plan('2026-12-13'); await f.pg.evaluate("() => { const e = document.querySelector('#rbSpeed'); e.value = '25'; e.dispatchEvent(new Event('change', { bubbles: true })); }")
+            f.gale = True; await f.wake(FIX + 14 * H, 2500); r = await f.look(); t = await f.home()
+            check("1_with_another_speed_set_since_it_still_says_the_age", '14 hours old' in r['all'] + t and 'best bet' not in (r['all'] + t).lower() and 'Available forecast' not in r['all'], [r['all'][:500], t]); check("1_and_a_new_gale_warning_reaches_it", 'Gale Warning' in r['all'], r['all'][:300]); await f.ctx.close()
+
         def nofc(tag, r, x, t, partial=''):   # 3: what every plan with an unforecast stop says
             line = next((g for g in r['gaps'] if g.startswith('No wind or seas forecast at ')), '')
             names = r['without'] or (r['with'] if partial else [])
@@ -197,7 +207,7 @@ async def main():
             check("5_after_dark_no_return_is_guessed_before_the_start", re.search(r"EST\. RETURN UNKNOWN", r['times'].upper()) and 'tide table for that day' not in r['all'] and 'didn’t answer' not in r['all'], [r['times'], r['tide']]); await f.ctx.close()
 
         only = sys.argv[2:]
-        for name, job in (('age', lambda: s_age(True)), ('ageoff', lambda: s_age(False)), ('rough', s_rough), ('passed', s_passed), ('missing', s_missing), ('gale', s_gale), ('mexico', s_mexico), ('saved', s_saved), ('small', s_small)):
+        for name, job in (('age', lambda: s_age(True)), ('ageoff', lambda: s_age(False)), ('rough', s_rough), ('passed', s_passed), ('speed', s_speed), ('missing', s_missing), ('gale', s_gale), ('mexico', s_mexico), ('saved', s_saved), ('small', s_small)):
             if only and name not in only: continue
             try: await job()
             except Exception as e: check(f"{name}_ran_to_the_end", False, repr(e))

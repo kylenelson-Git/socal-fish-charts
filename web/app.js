@@ -5594,7 +5594,6 @@ function refreshPlanWarnings() {
     invalidateTripPlan('Trip settings changed. Make a new plan before sharing.');
     return;
   }
-  if (P.speed!==(S.speed||20)) return;
   const advs = planAdvisories(P.sun,P.spots,P.bayOnly,P.from,Date.now(),P.travel);
   const harborWx = harborWxAged(P.fresh.wx, P.fresh.at, P.fresh.tried);
   for (const sp of P.spots) sp.wx = spotWxAged(sp.wx0, P.fresh.mapAt, P.fresh.mapTried);
@@ -5776,7 +5775,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   for (const n of P.advs?.beyond || []) gaps.push(`${n} is past the coastal forecast zones, so no advisories are checked there. Check NOAA’s offshore forecast before you run out.`);
   if (tempsBlend()) gaps.push('No temperature breaks today: NOAA’s sharp satellite map hasn’t downloaded, so spots aren’t scored on breaks. Water temperatures are NASA’s smoother blend tuned to the buoys.');
   { const t = tempsLook(); if (t && t.late) gaps.push(`Water temperatures are from ${t.words}, so the spots are ranked on old water. ${t.why}`.trim()); }
-  const again = planFcOld(P) ? '<p class="planwx"><button type="button" class="linkbtn" id="planAgain">Rebuild this plan</button></p>' : '';   // an old forecast: the plan can be made again as it is
+  const again = planFcOld(P) && P.dayStr >= laDay(new Date()) ? '<p class="planwx"><button type="button" class="linkbtn" id="planAgain">Rebuild this plan</button></p>' : '';   // an old forecast: the plan can be made again as it is
   const gapList = (gaps.length ? `<ul class="plangaps">${gaps.map(n => `<li>${alertIc} <span>${esc(n)}</span></li>`).join('')}</ul>` : '') + again;
   const wxOn = W && P.from >= Date.now() - 2 * 36e5 && P.from <= W.T[W.T.length - 1] + 3 * 36e5;   // the wind map reaches that morning
   const wxBtn = wxOn ? `<p class="planwx"><button type="button" class="linkbtn" id="planWxBtn">💨 See the wind map for ${P.isToday ? 'right now' : `${WEEKDAY[P.day.getUTCDay()]} morning`} ›</button></p>` : '';
