@@ -31,6 +31,7 @@ FEED, HOUR = "m_l3s", "12"            # fetch.py's name for it, and the hour eac
 MAX_BYTES = 20_000_000               # a day's box is under 1 MB; more means the box was ignored
 ENOUGH = 0                           # (mur_nasa.py: 5) a usable copy in hand gives way only to at least this many days
 MAX_DAY_H = 84                       # NASA's newest day may be this old, as heads.py calls NOAA's old; past it our copy, then the blend, are more honest
+LATE_H = 50                          # asked first (SFC_NASA_FIRST): past this age of NASA's newest day NOAA is asked too. A day is posted 28 to 35 hours after it begins, at 12:00 of it 12 hours less, and stays the newest for a day more (45 days checked, Dec 24, 2026: 3 came later)
 STEP = 0.02
 T_MIN, T_MAX = 5.0, 35.0             # degrees C, all but the coldest and warmest 1% of top-quality cells (the box holds a few lakes)
 MED_MIN, MED_MAX = 9.0, 28.0         # and the day's median of them

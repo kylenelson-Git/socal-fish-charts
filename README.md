@@ -495,6 +495,11 @@ As the only source, the buoy center gets one more try for a dropped
 answer (never for a 404), each script stops waiting on it in time to read the live copy, and a buoy table missing more than a third of the stations that have a file
 counts as an outage: the last good copy stays. The counts below are from before this change.
 
+The sharp map and the blend are asked at NASA first when their switches (`SFC_L3S_NASA`, `SFC_MUR_NASA`) are 1, and at the servers in the table only
+when NASA fails or its newest day is later than usual (fetch.py `nasa_first`, `tools/test_nasa_first.py`). The newer map is used. NASA allows scripted
+downloads; the NOAA servers' robots.txt files don't. The repository variable `SFC_NASA_FIRST` = 0 puts NOAA first again. NASA posts the sharp map 28 to
+35 hours after its day begins, now and then later (45 days checked on Dec 24, 2026).
+
 Requests a day per host, at the 23.3 builds a day that really ran (163 in the 7 days to Dec 13 08:30Z, counted from the Actions
 history). fetch.py's share is COUNTED: those 163 real build times replayed through each side's own code against healthy fake
 servers. The other scripts' shares are DERIVED from their feed tables (grid sizes, files, servers), matched exactly against the

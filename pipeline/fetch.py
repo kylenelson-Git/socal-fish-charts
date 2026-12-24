@@ -191,9 +191,10 @@ def settle(name, report, status):
     via = {"via": st["via"]} if nasa_in_hand(st) else {}   # the copy in hand is NASA's (l3s_nasa.py)
     box = [LON0, LAT0, LON1, LAT1]   # a copy saved for another chart box (v0.18 widened it) can't stand in: it doesn't cover this one
     if r.get("held"): return True   # SFC_POLITE_HOLDS=1: not downloaded this build; the copy and its status stand as they are
-    if r.get("ok") and not r.get("via"):
+    if r.get("ok") and (not r.get("via") or r.get("nasa_first")):
         st.update(good=iso(), fails=0, unknownSince=None, box=box); st.pop("error", None)
         for k in ("via", "via_good"): st.pop(k, None)
+        if r.get("via"): st.update(via=r["via"], via_good=st["good"])   # NASA is this map's first source: nothing failed
         if os.path.exists(last): os.remove(last)
         return True
     st["fails"] = st.get("fails", 0) + 1; st["tried"] = iso()
@@ -349,6 +350,45 @@ def from_nasa(name, status, report, env):
     finally:
         if os.path.exists(part): os.remove(part)
 
+# ---------- SFC_NASA_FIRST=1, daily.yml's default (Dec 24, 2026): NOAA's servers bar scripted downloads in robots.txt, NASA offers them ----------
+def nasa_is_first(name):
+    """The map's own switch must be on too: it hands over the login."""
+    import importlib
+    return os.environ.get("SFC_NASA_FIRST", "0").strip() not in ("", "0") and name in NASA_COPY and os.environ.get(importlib.import_module(NASA_COPY[name]).SWITCH, "0") == "1"
+
+def nasa_first(name, urls, status, report, env):
+    """The sharp map or the blend from NASA; NOAA is asked only when that fails or NASA's newest day is late (LATE_H), and the newer of the
+    two is used, NASA's on the same day. Never a step back from a copy in hand that is still good."""
+    import importlib, l3s_nasa
+    src = importlib.import_module(NASA_COPY[name]); st, last, part, wrong = status.setdefault(name, {}), f"in/{name}.last", f"in/.{name}.nasa.part", f"{NASA_COPY[name]}_error"
+    age, hand, mine, why = hours_since(st.get("good")), None, None, None
+    if os.path.exists(last) and st.get("box") == [LON0, LAT0, LON1, LAT1] and age is not None and age <= MAX_AGE_H.get(name, 72):
+        ok, info = check(name, last); hand = info if ok and not nasa_copy_old(name, st, info) else None
+    try:
+        theirs = nasa_in_hand(st); ours = hand["last"] if hand else None
+        if hand and not theirs: ours = iso(dt.datetime.fromisoformat(ours.replace("Z", "+00:00")) - dt.timedelta(days=1))[:10] + ours[10:]   # NOAA's copy gives way to NASA's of the same day
+        try:
+            if l3s_nasa.stand_in(part, ours, bool(hand), st.setdefault("nasa_refused", {}), now=NOW, env=env, budget=nasa_budget(), src=src, ours_n=hand.get("times") if hand and theirs else None):
+                ok, info = check(name, part)
+                if not ok: raise RuntimeError(f"check: {info}")
+                mine = info
+            elif theirs: shutil.copy(last, part); mine = hand
+            else: why = "NASA's newest day is older than the copy in hand"
+        except Exception as e:  # noqa: BLE001
+            why = str(e)[-300:]; report[wrong] = why; print(f"FAIL {name} (NASA, asked first): {why}")
+        late = bool(mine) and l3s_nasa.too_old(mine["last"], NOW, src.LATE_H)
+        if late: print(f"     {name}: NASA's newest day is {mine['last'][:10]}, later than usual; asking NOAA too")
+        if not mine or late: get(name, urls, report, known_gone=bool(st.get("unknownSince")))
+        r = report.get(name) or {}
+        if mine and not (r.get("ok") and r["last"][:10] > mine["last"][:10]):
+            os.replace(part, f"in/{name}.csv")
+            report[name] = {"ok": True, "via": "NASA", "nasa_first": True, "url": f"NASA PO.DAAC {src.SHORT_NAME}", "unknown": False, "errors": [], **mine}; print(f"OK   {name} (NASA): {mine}")
+        elif r.get("ok") and hand and hand["last"][:10] > r["last"][:10]:   # NASA failed and NOAA is behind the copy in hand
+            os.remove(f"in/{name}.csv"); report[name] = {"ok": False, "errors": [f"NASA: {why}; NOAA's newest day is {r['last'][:10]}, older than the copy in hand"]}
+        elif not r.get("ok") and why: r.setdefault("errors", []).append(f"NASA: {why}")
+    finally:
+        if os.path.exists(part): os.remove(part)
+
 # ---------- NOAA-21's water color from NOAA's archive on Amazon (n21_aws.py, Dec 23, 2026); on with SFC_N21_AWS=1, daily.yml's default ----------
 N21_ALONE_H = 120    # as heads.py's OLD_H for the water color
 N21_ALONE_SPOTS = 4500   # clear spots on the 0.0225-degree lattice, about 15% of the chart's water: big_chl.py keeps days 10% clear after its cloud edges
@@ -476,6 +516,7 @@ def main():
             if g is n21: continue                             # done above
             if report.get(g[0], {}).get("ok"): continue      # a backup entry only runs when the main one failed
             if force and g[0] != "m_l3s": continue            # test: no NOAA blend or chlorophyll, so OSTIA fills in
+            if not force and nasa_is_first(g[0]): nasa_first(g[0], grid_urls(*g[1:]), status, report, login); continue
             if news and hold(g[0], news, status, report): continue
             get(g[0], grid_urls(*g[1:]), report, known_gone=bool((status.get(g[0]) or {}).get("unknownSince")))
         if force: ostia(report)   # only the Copernicus test build: the daily chart never swaps one product for another
@@ -489,8 +530,8 @@ def main():
                 else: report["m_buoy"]["errors"].append(f"NDBC direct: {info}"); print(f"FAIL m_buoy (NDBC direct): {info}")
             except Exception as e:  # noqa: BLE001
                 report["m_buoy"]["errors"].append(f"NDBC direct: {str(e)[-200:]}"); print(f"FAIL m_buoy (NDBC direct): {e}")
-        if os.environ.get("SFC_MUR_NASA", "0") == "1" and not force: from_nasa("m_mur", status, report, login)   # first: no chart without the blend
-        if os.environ.get("SFC_L3S_NASA", "0") == "1" and not force: from_nasa("m_l3s", status, report, login)
+        if os.environ.get("SFC_MUR_NASA", "0") == "1" and not force and not nasa_is_first("m_mur"): from_nasa("m_mur", status, report, login)   # first: no chart without the blend
+        if os.environ.get("SFC_L3S_NASA", "0") == "1" and not force and not nasa_is_first("m_l3s"): from_nasa("m_l3s", status, report, login)
         for name in EXPECT: settle(name, report, status)   # failed downloads fall back to their own last good copy
         json.dump(status, open(STATUS, "w"), indent=1)
         try:   # GOES-West's hourly looks for big_model.py's cloud-gap fill (goes.py, Dec 11, 2026): an extra, never fails the build
