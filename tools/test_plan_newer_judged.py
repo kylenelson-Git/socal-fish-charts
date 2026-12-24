@@ -23,7 +23,7 @@ class Phone(N.Phone):
         ser = lambda k, by=1: {'values': [{'validTime': iso(t) + '/PT1H', 'value': v * by} for t in (t0 + i * H for i in range(174)) for v in [d[k](t.astimezone(PT))] if v is not None]}
         await r.fulfill(status=200, headers={'Access-Control-Allow-Origin': '*'}, json={'properties': {'updateTime': iso(s.now - H), 'windSpeed': ser('kn', 1.852), 'windGust': ser('g', 1.852), 'windDirection': {'values': [{'validTime': iso(t0) + '/P7D', 'value': 290}]}, 'waveHeight': ser('ft', 1 / 3.28084), 'wavePeriod': ser('per')}})
     async def windmap(s, r):
-        if not (s.m and s.signal): return await super().windmap(r)
+        if not (s.m and s.signal) or s.wind == 'fail': return await super().windmap(r)
         s.asked.append(r.request.url); w = await (await r.fetch()).json(); by = round((s.now - FIX) / H / 3) * 3 * H; w['built'] = iso(s.now - .5 * H)
         for g in (w, w['far']):
             ts = [datetime.datetime.fromisoformat(t) + by for t in g['t']]; g['t'] = [iso(t) for t in ts]
@@ -78,7 +78,9 @@ async def main():
             old = lambda r: re.search(r"hours old|outdated", r['top'] + ' '.join(r['gaps']) + ' '.join(re.findall(r"the wind map’s, \d+ hours old", r['all'])))
             f, _, r = await two({'kn': lambda t: 7}, {'kn': lambda t: 8}, later=7); l = await f.tile(); check("age_a_newer_calm_one_is_held", not old(r) and 'best bet' in r['title'] and not r['again'] and 'Best bet' in l[0][0], [r, l]); f.signal = False
             await f.tap('#tiles [data-go="plan"]'); await f.wake(FIX + 11 * H); r = await f.look(); check("age_and_isnt_old_until_that_one_is", not old(r), r); await f.wake(FIX + 15 * H); r = await f.look(); check("age_then_it_says_that_ones_age", 'is 8 hours old' in r['top'] and '15 hours' not in r['all'], r['top']); await f.ctx.close()
-            f, _, r = await two({'kn': lambda t: 7}, {'kn': lambda t: None if t.day == 12 else 7}, later=7); check("age_one_without_the_plans_day_doesnt_count", old(r) and '7 hours old' in r['top'] and AGAIN not in r['all'], r['top']); await f.ctx.close()
+            gone = {'kn': lambda t: None if t.day == 12 else 7}
+            f, _, r = await two({'kn': lambda t: 7}, gone, later=7); check("age_the_wind_map_can_be_the_newer_one", not old(r) and AGAIN not in r['all'], r['top']); await f.ctx.close()
+            f = Phone(); f.f, f.m = {'kn': lambda t: 7}, (lambda t: 7); await f.open(b); await f.plan('2026-12-12'); f.f, f.wind = gone, 'fail'; await f.wake(FIX + 7 * H, 1800); r = await f.look(); check("age_one_without_the_plans_day_doesnt_count", old(r) and '7 hours old' in r['top'] and AGAIN not in r['all'], r['top']); await f.ctx.close()
             f, _, r = await two({'kn': lambda t: 7}, {'kn': lambda t: None if (t.day, t.hour < 10) == (12, True) else 24}, later=7); check("age_one_with_half_the_day_still_warns", news(r) and 'wind to 24 kn (was 7)' in line(r), [r['top'], line(r)]); await f.ctx.close()
 
         only = sys.argv[2:3]
