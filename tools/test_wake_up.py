@@ -55,7 +55,7 @@ STRIP = "[...document.querySelectorAll('#fcStrip .fc:not(.keycol)')].map(e => [e
 TIDES = "[...document.querySelectorAll('#tideList li')].map(e => e.innerText.replace(/\\s+/g, ' ').trim())"
 
 
-async def main():
+async def main(more=False):   # more: the two parts test_wake_month.py runs
     async with async_playwright() as p:
         b = await p.chromium.launch()
 
@@ -152,6 +152,28 @@ async def main():
             net = Net(); net.nws = False; ctx = await phone(net, 3); pg = await opened(ctx, net, FIX); await go(pg, "plan"); await pg.wait_for_timeout(400); net.up = False; await wake(pg, net, FIX + H(24)); facts = await pg.evaluate("document.querySelector('#nowFacts').innerText")
             check("6_woken_a_day_later_with_no_signal", facts.strip() == "", facts); await ctx.close()
 
+        async def s_month():   # exactly a month asleep: the same day of the month isn't the same day (review of Dec 24, finding 9)
+            jan = lambda d, h: dt.datetime(2027, 1, d, h, 15, tzinfo=PT)
+            for how, back in (("woken", wake), ("left_open", later)):
+                net = Net(); ctx = await phone(net); pg = await opened(ctx, net, LA(11, 12, 15)); a = await pg.evaluate(CELL, "Tide"); await back(pg, net, jan(11, 12), 2500); cell = await pg.evaluate(CELL, "Tide"); await go(pg, "plan"); await pg.wait_for_timeout(500); t = await pg.evaluate(TIDES)
+                check(f"9_{how}_exactly_a_month_later_the_tides_are_there", "No data" not in a and re.search("HIGH|LOW", cell) and "No data" not in cell and len(t) > 3 and "today" in t[0], [a, cell, t]); n = net.n("time_zone=lst_ldt")
+                await back(pg, net, jan(11, 14), 1200); check(f"9_{how}_with_one_table_for_the_day", net.n("time_zone=lst_ldt") == n == 2, [n, net.n("time_zone=lst_ldt")]); check(f"9_{how}_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_catch():   # a reading over 12 hours old isn't saved as a catch's conditions: the same is saved as with no reading at all (review of Dec 24, finding 4)
+            async def saved(hours, readings=True):
+                net = Net(); net.nws = False; ctx = await phone(net); await ctx.grant_permissions(["geolocation"]); await ctx.set_geolocation({"latitude": 33.749, "longitude": -119.053, "accuracy": 8})   # at the Santa Monica Basin buoy, read at 10:50 AM
+                if not readings: await ctx.route("**/data/now.json", lambda r: r.abort())
+                pg = await opened(ctx, net, FIX); await go(pg, "map"); await pg.wait_for_timeout(400); net.up = False
+                if hours: await wake(pg, net, FIX + H(hours))
+                await pg.evaluate("document.querySelector('#btnCatch').click()"); await pg.wait_for_timeout(1500); await pg.evaluate("document.querySelector(\"#lfSpecies [data-s='Dorado']\").click()"); await pg.evaluate("document.querySelector('#lfSave').click()")
+                for _ in range(40):
+                    await pg.wait_for_timeout(300); c = await pg.evaluate("sfcT.catches.length ? sfcT.catches[0] : null")
+                    if c and c.get("cond") and "sun" in c["cond"] and "depthFt" in c["cond"]: break
+                await pg.wait_for_timeout(600); c = await pg.evaluate("sfcT.catches[0]"); errs = pg.errs; await ctx.close(); check(f"4_no_errors_{hours}_{readings}", not errs, errs); return c["cond"] if c else {}
+            READ = ("waves", "wind", "buoy"); c = await saved(0); check("4_a_fresh_reading_is_saved", all(c.get(k) for k in READ) and c["waves"]["ft"] == 4.9, c)
+            c = await saved(10); check("4_and_one_11_hours_old", all(c.get(k) for k in READ), c)
+            c, none = await saved(36), await saved(36, False); check("4_a_day_and_a_half_old_it_isnt", not any(k in c for k in READ), c); check("4_and_what_is_saved_is_the_same_as_with_no_reading", c == none and c.get("live") is True and "sun" in c, [c, none])
+
         async def s_mexico():   # Ensenada: its strip comes from the wind map, so the Wind card asks for that again, and nothing of the Weather Service's forecasts
             net = Net(); net.files = []; ports = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "data-2026-12-11", "spots.json")))["ports"]; ctx = await phone(net, next(i for i, q in enumerate(ports) if q.get("mx"))); pg = await opened(ctx, net, FIX)
             pg.on("request", lambda r: net.files.append(r.url)); await go(pg, "plan"); await pg.wait_for_timeout(500); await wake(pg, net, FIX + H(20)); say = await card(pg, "wind"); now = await pg.evaluate(STRIP); net.files.clear()
@@ -160,7 +182,7 @@ async def main():
             check("5_ensenadas_tides_are_there", len(await pg.evaluate(TIDES)) > 3, await pg.evaluate(BOAT)); check("1_no_errors_in_ensenada", not pg.errs, pg.errs); await ctx.close()
 
         ran = set(sys.argv[2:])
-        for f in (s_wind, s_view, s_tides, s_buoys, s_mexico):
+        for f in ((s_month, s_catch) if more else (s_wind, s_view, s_tides, s_buoys, s_mexico)):
             if ran and f.__name__ not in ran: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
@@ -168,4 +190,4 @@ async def main():
     print(f"{passes} passed, {len(fails)} failed" + (f": {', '.join(fails)}" if fails else ""), flush=True); sys.exit(1 if fails else 0)
 
 
-asyncio.run(main())
+if __name__ == "__main__": asyncio.run(main())
