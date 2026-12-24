@@ -15,6 +15,9 @@ SHUT, OPEN = (33.535, -117.79), (32.95, -117.75)   # Laguna Beach's no-take rese
 GATE = [("320", "day"), ("320", "sun"), ("390", "night"), ("390", "nv"), ("side", "day"), ("wide", "nv")]   # the gate's share of the 24 (its limit is 5 minutes a file); ALL=1 runs every size in every look
 CREAM, NAVY = (250, 246, 238), (17, 29, 34)
 fails, passes = [], 0
+PUT = """es => new Promise(r => { const o = indexedDB.open('sfc', 1); o.onupgradeneeded = () => { const d = o.result; if (!d.objectStoreNames.contains('log')) d.createObjectStore('log', { keyPath: 'id' }); if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos'); };
+  o.onsuccess = () => { const tx = o.result.transaction('log', 'readwrite'); for (const e of es) tx.objectStore('log').put(e); tx.oncomplete = () => { o.result.close(); r(1); }; }; })"""   # (as in test_catch_new.py)
+SAVED = {"id": "old", "v": 1, "t": "2026-12-11T19:15:00.000Z", "lat": 33.29, "lon": -118.27, "src": "gps", "species": "Yellowtail", "count": 2, "kept": "kept", "size": {"v": 18, "u": "lb"}, "bait": "Sardine", "method": "", "notes": "", "photo": None, "cond": {}}   # (made up)
 def up(ok, n):
     check(f"{n}_card_opens", ok); return ok
 def check(name, ok, info=None):
@@ -137,7 +140,13 @@ async def main():
         async def goto(k, look):   # under way: the Go To panel and the anchor watch
             ctx, pg, errs = await page(SIZES[k], LOOKS[look], place=True); n = f"{k}_{look}_goto"; await at(pg, OPEN, 10); await pg.evaluate("([a, o]) => { sfcT.map.fire('click', { latlng: L.latLng(a, o) }); }", list(OPEN)); await pg.wait_for_timeout(700)
             await pg.evaluate("document.querySelector('#readout .btn.go').click()"); await pg.wait_for_timeout(900); s = await screen(pg, n, look)
-            check(f"{n}_the_go_to_panel_has_the_edge", await pg.evaluate("(e => e && e.getClientRects().length > 0 && parseFloat(getComputedStyle(e).borderBottomWidth) >= 2)(document.querySelector('#navbar'))"), await pg.evaluate("(e => e && [e.hidden, getComputedStyle(e).borderBottom])(document.querySelector('#navbar'))")); await close(ctx, n, errs)
+            check(f"{n}_the_go_to_panel_has_the_edge", await pg.evaluate("(e => e && e.getClientRects().length > 0 && parseFloat(getComputedStyle(e).borderBottomWidth) >= 2)(document.querySelector('#navbar'))"), await pg.evaluate("(e => e && [e.hidden, getComputedStyle(e).borderBottom])(document.querySelector('#navbar'))"));
+            await pg.evaluate("document.querySelector('#btnLayers').click()"); await pg.wait_for_timeout(600)   # the views and their key are inside Layers under way
+            check(f"{n}_the_views_are_in_layers", await pg.evaluate("(e => !!e && e.getClientRects().length > 0)(document.querySelector('#optPanel #views'))")); await screen(pg, f"{n}_layers", look, taller=10)
+            e = await pg.evaluate("(e => { const s = getComputedStyle(e), q = s.filter.includes('sdnv'); return [q, s.borderTopColor.match(/\\d+/g).slice(0, 3).map(Number), s.boxShadow, s.backgroundImage.slice(0, 80), s.backgroundSize, s.backgroundRepeat, s.backgroundPosition]; })(document.querySelector('#optPanel'))")
+            check(f"{n}_layers_side_lines_stay_at_the_sides", all(v == "2px 100%" for v in e[4].split(", ")) and set(e[5].split(", ")) == {"no-repeat"} and e[6].startswith("3px 0"), e[3:])
+            if look == "nv": red = [tuple(map(int, c)) for c in re.findall(r"rgb\((\d+), (\d+), (\d+)\)", " ".join(e[2:4]))]; check(f"{n}_layers_edges_are_the_red_of_the_other_panels", e[0] or all(c in ((0, 0, 0), (194, 50, 0)) for c in [tuple(e[1]), *red]), e)
+            await close(ctx, n, errs)
 
         async def cards(k, look):   # the cards that open over the map: a landing's counts, its bait boat, a new spot, a catch and where it was
             ctx, pg, errs = await page(SIZES[k], LOOKS[look], place=True); n = f"{k}_{look}_card"; await at(pg, (32.72, -117.42), 10); tap = lambda s: pg.evaluate("s => { const e = [...document.querySelectorAll(s)].find(e => e.getClientRects().length); if (e) e.click(); return !!e; }", s)
@@ -183,6 +192,14 @@ async def main():
                 await pg.evaluate("document.querySelector('#meX').click()"); await pg.wait_for_timeout(200)
             await close(ctx, n, errs)
 
+        async def edit(k, look):   # changing a saved catch: which one it is, the way to a new one, and the question before a different fish replaces it
+            ctx, pg, errs = await page(SIZES[k], LOOKS[look]); n = f"{k}_{look}_edit"; await pg.evaluate(PUT, [SAVED]); await pg.reload(); await pg.wait_for_selector("body[data-ready='1']"); await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(700)
+            await pg.evaluate("sfcT.v036.edit('old')"); await pg.wait_for_timeout(700); up(await pg.evaluate("document.querySelector('#lfOld').getClientRects().length > 0"), f"{n}_which_one"); await screen(pg, f"{n}_open", look)
+            await pg.evaluate("document.querySelector(\"#lfSpecies [data-s='White seabass']\").click()"); await pg.wait_for_timeout(200); await pg.evaluate("document.querySelector('#lfSave').click()"); await pg.wait_for_timeout(900)
+            up(await pg.evaluate("document.querySelector('#lfAsk').getClientRects().length > 0"), f"{n}_question"); await screen(pg, f"{n}_question", look)
+            a, b_ = await pg.evaluate("['#lfAskNew', '#lfAskOld'].map(q => getComputedStyle(document.querySelector(q)).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number))"); check(f"{n}_the_first_button_stands_out", ratio(a, b_) >= 2 or look == "nv", [a, b_])
+            await close(ctx, n, errs)
+
         async def winds():   # how strong the wind is, in words on the spot panel, in every look and in the color-blind colors too
             for look in LOOKS:
                 for cvd in (False, True):
@@ -217,6 +234,7 @@ async def main():
 
         jobs = [("breaks", breaks), ("closed", closed), ("words", words), ("winds", winds), ("bigger", bigger), ("forced", forced)] + [(f"chrome_{k}_{l}", (lambda k=k, l=l: chrome(k, l))) for k in SIZES for l in LOOKS if only or os.environ.get('ALL') or (k, l) in GATE] + [(f"goto_{k}_{l}", (lambda k=k, l=l: goto(k, l))) for k, l in (("320", "day"), ("390", "night"), ("390", "nv"), ("side", "sun"))]
         jobs += [(f"cards_{k}_{l}", (lambda k=k, l=l: cards(k, l))) for k, l in (("320", "day"), ("390", "night"), ("390", "nv"), ("side", "sun"), ("wide", "night")) if only or os.environ.get('ALL') or l in ("day", "nv")]
+        jobs += [(f"edit_{k}_{l}", (lambda k=k, l=l: edit(k, l))) for k, l in (("320", "day"), ("390", "night"), ("390", "nv"), ("side", "sun")) if only or os.environ.get("ALL") or l in ("day", "nv")]
         jobs += [(f"boat_{k}_{l}", (lambda k=k, l=l: boat(k, l))) for k, l in (("320", "day"), ("390", "night"), ("390", "nv"), ("side", "sun")) if only or os.environ.get("ALL") or l in ("day", "nv")]
         for name, job in jobs:
             if only and name not in only.split(','): continue

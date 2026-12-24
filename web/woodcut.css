@@ -54,6 +54,9 @@ html[data-sd][data-sd] body #optPanel { background-image: repeating-linear-gradi
 html[data-sd][data-sd] body #navbar { border-bottom: 2px solid var(--wc-edge); border-radius: 0; box-shadow: 0 2px 0 var(--sd-top, #000), 0 3px 0 var(--wc-edge); }
 html[data-sd][data-sd] body #sheet { border-top: 2px solid var(--wc-edge); border-radius: 0; }
 html[data-sd][data-sd] body #credits { border-top-color: var(--wc-edge); box-shadow: 0 -1px 0 var(--wc-edge); } html[data-sd][data-sd] body :is(#hud, #wxBar) { border-top-color: var(--wc-edge); }
+/* under way the views sit inside Layers; in Night vision that panel then isn't filtered itself (home.css), so its own lines take the filtered red */
+html[data-sd][data-sd] body #optPanel#optPanel #views { border-radius: var(--wc-r); }
+html[data-sd="nv"][data-sd] body #optPanel#optPanel:has(> #views) { border-color: #C23200; box-shadow: 0 -2px 0 #000, 0 -4px 0 #C23200; background-image: repeating-linear-gradient(#C23200 0 7px, transparent 7px 13px), repeating-linear-gradient(#C23200 0 7px, transparent 7px 13px); background-size: 2px 100%; background-position: 3px 0, calc(100% - 3px) 0; background-repeat: no-repeat; }
 /* the short spot panel's three numbers stand between fine rules */
 html[data-sd][data-sd] body #rdNums .nm { padding: 4px 0 2px; border-top: 1px solid var(--wc-edge); border-bottom: 1px solid var(--wc-edge); } html[data-sd][data-sd] body #rdNums .nm > span { position: relative; }
 html[data-sd][data-sd] body #rdNums .nm > span + span::before { content: ''; position: absolute; left: -7px; top: 0; bottom: 0; border-left: 1px solid var(--wc-edge); } @media (max-width: 359px), (max-height: 600px) { html[data-sd][data-sd] body #rdNums .nm > span + span::before { left: -4px; } }
@@ -86,5 +89,5 @@ html[data-sd][data-sd] body #readout .x { background: none; }
 /* a picked chip's small words, dark on dark in Bright sun */
 html[data-sd="sun"][data-sd] body :is(.card, #logForm, #fbForm) :is(.chips, .typechips) button.on small { color: inherit; }
 html[data-sd][data-sd] body :is(.card, #logForm, #fbForm) :is(.chips button, .lfwhere, .lfways button) { border-radius: var(--wc-r2); }
-html[data-sd][data-sd] body #logForm#logForm #lfMove, html[data-sd][data-sd] body #placeCard#placeCard #plCancel { border: 0; }
+html[data-sd][data-sd] body #logForm#logForm :is(#lfMove, #lfNew, #lfAskOld), html[data-sd][data-sd] body #placeCard#placeCard #plCancel { border: 0; }
 @media (max-width: 899px) { html[data-sd][data-sd] body :is(#logForm#logForm, #fbForm#fbForm) { border-width: 2px 0 0; border-radius: 0; } }   /* (they fill the screen to its edges) */
