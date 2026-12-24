@@ -148,8 +148,8 @@ def stand_in(dest, ours_last, ours_usable, refused, now=None, env=None, http=Non
     One rule: NASA's map is taken only for a newer day (or when ours can't be used). A day NASA corrects later comes with the next
     newer day, when all six are fetched again. `refused`: {day: updated} of the days refused for their content, kept up to date here
     whatever the outcome: such a day is asked for again only when NASA posts it again. `ours_n`: how many days NASA's copy in hand holds;
-    one with fewer than src.ENOUGH is asked for again, whole, once NASA lists that many."""
-    src = src or sys.modules[__name__]; env = os.environ if env is None else env; now = now or dt.datetime.now(dt.timezone.utc)
+    one with fewer than src.ENOUGH is asked for again, whole, once NASA lists that many, and gives way to as many days as it has."""
+    src = src or sys.modules[__name__]; enough = min(src.ENOUGH, ours_n or src.ENOUGH); env = os.environ if env is None else env; now = now or dt.datetime.now(dt.timezone.utc)
     user, pw = env.get("EARTHDATA_USERNAME", ""), env.get("EARTHDATA_PASSWORD", "")
     try:
         with wall(min(budget, BUDGET_S)):
@@ -163,14 +163,15 @@ def stand_in(dest, ours_last, ours_usable, refused, now=None, env=None, http=Non
             need = {d["day"] for d in days if not ours_usable or d["day"] > ours_last}
             if ours_usable and ours_n is not None and ours_n < src.ENOUGH <= len(days) and days[-1]["day"] >= ours_last: need = {d["day"] for d in days}
             if ours_usable and not need: return False
-            if len(days) < (max(MIN_DAYS, src.ENOUGH) if ours_usable else MIN_DAYS): raise NasaError(f"NASA lists only {len(days)} days we can use")
+            if len(days) < (max(MIN_DAYS, enough) if ours_usable else MIN_DAYS): raise NasaError(f"NASA lists only {len(days)} days we can use")
             if too_old(days[-1]["day"], now, src.MAX_DAY_H): raise NasaError(f"NASA's newest day ({days[-1]['day'][:10]}) is over {src.MAX_DAY_H} hours old too")
             ensure_h5py(clock)
             got, say = days_csv(days, dest, pace.get_token(user, pw, http, clock), http, clock, refused, need, src)
             if ours_usable and not need & {d["day"] for d in got}:
                 if all(refused.get(d["day"]) == d["updated"] for d in days if d["day"] in need): return False   # remembered, so not asked for again
                 raise NasaError(f"none of the new days arrived ({say})")
-            if ours_usable and len(got) < src.ENOUGH: raise NasaError(f"only {len(got)} of {len(days)} days arrived ({say}), so the copy in hand stays")
+            if ours_usable and len(got) < enough: raise NasaError(f"only {len(got)} of {len(days)} days arrived ({say}), so the copy in hand stays")
+            if ours_usable and ours_n is not None and got[-1]["day"] < ours_last: raise NasaError(f"the newest day in hand ({ours_last[:10]}) didn't arrive again ({say}), so the copy in hand stays")
             if len(got) < MIN_DAYS: raise NasaError(f"only {len(got)} days arrived")
             if too_old(got[-1]["day"], now, src.MAX_DAY_H): raise NasaError(f"the newest day that arrived ({got[-1]['day'][:10]}) is over {src.MAX_DAY_H} hours old")
             return True
