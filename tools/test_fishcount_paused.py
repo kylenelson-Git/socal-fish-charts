@@ -86,21 +86,27 @@ async def main():
             got = await pg.evaluate(CARD)
             await pg.evaluate("(document.querySelector('#landCard [data-lx]') || { click() {} }).click()"); await pg.wait_for_timeout(200)
             return got
+        async def close_in(pg):   # the coast in view shares marks and drops words; close in, each landing has its own mark and count (test_map_labels.py)
+            wide, one = await pg.evaluate(PINS), []
+            for n, at in (('Point Loma', [32.7228, -117.2278]), ('Mission Bay', [32.7643, -117.2343]), ('Dana Point', [33.4611, -117.6862])):
+                await pg.evaluate("at => { sfcT.map.setView(at, 12, { animate: false }); }", at); await pg.wait_for_timeout(500)
+                one += [x for x in await pg.evaluate(PINS) if x['t'].startswith(n + ' landings')]
+            return wide, one
         bad_words = re.compile(r"didn.t load|couldn.t|error|unavailable", re.I)
 
         for name, now, paused in (('recent', RECENT, True), ('old', OLD, True), ('not_paused', OLD, False)):
             ctx, pg, errs = await page(now, landings(D0, paused))
-            pins = await pg.evaluate(PINS)
+            wide, pins = await close_in(pg)
             c = await card(pg, 'mb')
             await pg.screenshot(path=f"{OUT}/fishcount-{name}-card.png")
             P, txt, top = await plan(pg)
             await pg.screenshot(path=f"{OUT}/fishcount-{name}-plan.png")
             pc = await plan_page(pg)
             await pg.screenshot(path=f"{OUT}/fishcount-{name}-plancard.png")
-            every = ' '.join([*(x['t'] + ' ' + x['lab'] for x in pins), c['txt'], txt, (pc or {}).get('sum', ''), (pc or {}).get('box', '')])
+            every = ' '.join([*(x['t'] + ' ' + x['lab'] for x in wide + pins), c['txt'], txt, (pc or {}).get('sum', ''), (pc or {}).get('box', '')])
             if paused:
                 check(f"{name}: the map's pins show the last counts", len(pins) == 3 and all(re.search(r'\d+ [a-z]', x['lab']) for x in pins), pins)
-                check(f"{name}: each pin's name says the counts are paused", all('paused' in x['t'].lower() for x in pins), pins)
+                check(f"{name}: each pin's name says the counts are paused", wide and all('paused' in x['t'].lower() for x in wide + pins), wide + pins)
                 if name == 'old': check(f"{name}: an old pin shows the report's date", all('Dec 8' in x['lab'] for x in pins), pins)
                 check(f"{name}: the landing's card shows the counts, their date and the paused line", c['open'] and ('Tue, Dec 8' in c['txt'] or 'Yesterday' in c['txt']) and LINE in c['txt']
                       and '20 yellowtail' in c['txt'] and '47 bonito' in c['txt'], c)
