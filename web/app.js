@@ -3378,13 +3378,22 @@ $('#boatGo').onclick = async () => {
     toast(failed > done * .1 ? `Saved, but ${failed} of ${done} map tiles didn’t come through. Try again with a better signal.` : `Ready for the boat: ${P.nm} nm around ${P.port.n} saved (about ${mb} MB).`, 5000);
   } finally { btn.disabled = false; btn.textContent = label; renderBoat(); }
 };
+// O4: the data files this visit has loaded, asked for once more through the worker, which keeps them. force-cache: the browser's own copy answers, so it costs no signal
+const VISIT_DATA = /\/data\/(app|currents|curfc|pastcur|now|history|wind|bait|landings|kelp|baja|storms|accuracy)\.json$/;
+async function firstSave() {
+  const seen = new Set();
+  for (const ms of [1500, 25000]) { await new Promise(ok => setTimeout(ok, ms));   // (the second time: a file that was still arriving)
+  for (const e of performance.getEntriesByType('resource')) { const u = e.name.split('?')[0]; if (!u.startsWith(location.origin + '/') || !VISIT_DATA.test(u) || seen.has(u)) continue; seen.add(u); await fetch(u, { cache: 'force-cache' }).then(r => r.arrayBuffer()).catch(() => {}); } }
+}
 let swCheck = async () => false;   // ↻ Refresh asks whether a newer version of the app is out
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  const hadController = !!navigator.serviceWorker.controller; let reloaded = false, swReg = null;
+  const hadController = !!navigator.serviceWorker.controller; let reloaded = false, swReg = null, kept = false;
+  if (!hadController) try { performance.setResourceTimingBufferSize(1500); } catch (e) { /* the usual 250 */ }   // (firstSave reads it)
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; r.update().catch(() => {}); }).catch(() => {});
   const busy = () => rec || measuring || placing || !$('#logForm').hidden || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden;
   navigator.serviceWorker.addEventListener('controllerchange', () => {   // a new version took over: load it now unless you're in the middle of something
-    if (!hadController || reloaded) return;
+    if (!hadController) { if (!kept) { kept = true; firstSave(); } return; }   // (the first visit: nothing to reload, but its data was fetched before the worker could keep it)
+    if (reloaded) return;
     if (!busy()) { reloaded = true; location.reload(); } else toast('App updated. The new version loads next time you open it.', 6000);
   });
   // home-screen apps can sit in the background for days without a fresh start, so check for a new version whenever the app comes back
