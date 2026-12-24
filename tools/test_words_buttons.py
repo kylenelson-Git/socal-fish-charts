@@ -47,6 +47,8 @@ async def main():
                 check(f"5_{look}_their_words_read", not [x for x in g if x["text"] < 4.5], [x for x in g if x["text"] < 4.5][:5])
                 dim = [x for x in g if x["edge"] < (2.5 if look == 'nv' else 3) and not (look == 'nv' and x["own"])]   # (Night vision's colors are read before its red filter; its Settings and Groups pages keep their own dim edges)
                 check(f"5_{look}_each_has_an_edge", not dim, dim[:6])
+                two = await pg.evaluate("""[...document.querySelectorAll('.btn.ghost')].filter(e => e.closest('#hset, #hgrp, #hsetCards, #hgrpCards')).filter(e => { const c = getComputedStyle(e); return /inset/.test(c.boxShadow) && parseFloat(c.borderTopWidth) > 0 && c.borderTopStyle !== 'none' && !/, 0\\)$|transparent/.test(c.borderTopColor); }).map(e => e.id || e.textContent.trim().slice(0, 24))""")
+                check(f"5_{look}_one_outline_not_two", not two, two[:6])
                 check(f"5_{look}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_words():
@@ -63,7 +65,10 @@ async def main():
                 check(f"4_{look}_places_in_the_rows_look_the_same", len(w["places"]) > len(P) and all(x["ink"] and x["line"] == 'none' and '›' in x["arrow"] for x in w["places"]), w["places"])
                 for size in (390, 360, 320):
                     await pg.set_viewport_size({"width": size, "height": 844}); await pg.wait_for_timeout(150); w = await pg.evaluate(WORDS); check(f"4_{look}_{size}_nothing_runs_off_the_side", not w["wide"], w["wide"])
-                    top = await pg.evaluate("[...document.querySelectorAll('#planOut .tripTimes > *')].map(e => Math.round(e.getBoundingClientRect().top))"); check(f"4_{look}_{size}_the_times_stay_in_even_rows", len(top) == 4 and (len(set(top)) == 1 or (size == 320 and top[0] == top[1] and top[2] == top[3])), top)
+                    top = await pg.evaluate("[...document.querySelectorAll('#planOut .tripTimes b')].map(e => Math.round(e.getBoundingClientRect().top))"); check(f"4_{look}_{size}_the_times_stay_in_even_rows", len(top) == 4 and (len(set(top)) == 1 or (size <= 360 and top[0] == top[1] and top[2] == top[3])), top)
+                await pg.evaluate("document.documentElement.style.cssText += '; -webkit-text-size-adjust: 130%; text-size-adjust: 130%'")   # larger text
+                for size in (430, 390, 375, 360, 320):
+                    await pg.set_viewport_size({"width": size, "height": 844}); await pg.wait_for_timeout(200); top = await pg.evaluate("[...document.querySelectorAll('#planOut .tripTimes b')].map(e => Math.round(e.getBoundingClientRect().top))"); check(f"4_{look}_{size}_larger_text_never_three_and_one", len(top) == 4 and (len(set(top)) == 1 or top[0] == top[1] and top[2] == top[3]), top)
                 await pg.context.close()
 
         for f in (s_buttons, s_words):

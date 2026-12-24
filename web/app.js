@@ -281,6 +281,7 @@ let stampLast = null;   // the label's words as last said (stampSay)
   const fit = () => {   // --tb: under the Home button and the label (two lines, or three when a warning is long); --nb: under the steering bar too; --vb: under the views, for a note
     const r = low.getBoundingClientRect(), tb = foot(top); if (tb) { root.setProperty('--tb', `${Math.round(tb + 5)}px`); const a = act.getBoundingClientRect(), low0 = a.height && a.top > nav.getBoundingClientRect().bottom ? a.top : r.height ? r.top : innerHeight, tab = $('#navFull').getBoundingClientRect(), nb = foot([nav, ...(tab.width && $('#recPill').getBoundingClientRect().right > tab.left ? [$('#navFull')] : [])]) || tb, vb = Math.max(tb, nb, foot([...left.children, $('#navFull'), $('#navBack')])) + 6;
       root.setProperty('--nb', `${Math.round(Math.min(nb + 5, low0 - 54))}px`); root.setProperty('--vb', `${Math.round(vb > low0 - 60 ? tb + 6 : vb)}px`);
+      root.setProperty('--nvb', `${Math.round(nav.getBoundingClientRect().bottom)}px`);   // on a low screen a recording stands in the panel's own foot
       root.setProperty('--ndb', `${Math.round($('#navDash').getBoundingClientRect().bottom)}px`);   // held sideways, Go To's two buttons stand in the big panel's lower left corner
       // the open key stops above whatever is open below it, with room for a running recording between them
       const under = Math.min(low0, ...[...over, ab].map(e => e.getBoundingClientRect()).filter(b => b.height && b.left < innerWidth / 2).map(b => b.top)), key = $('#legend').getBoundingClientRect(), pill = $('#recPill').getBoundingClientRect();
@@ -5758,10 +5759,10 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     [P.isToday ? 'From now' : P.spots[0] && !P.spots[0].inBay ? 'Calc. start' : 'Check from', P.from],
     ['First light', P.sun.dawn], ['Sunset', P.sun.set], [P.travel.estimated ? 'Est. return' : 'Return', P.travel.back]
   ];
-  h.push('<div class="tripTimes" aria-label="Pacific time">' + timeCells.map(([label, t]) => {
+  h.push('<div class="tripTimes" aria-label="Pacific time"><div>' + timeCells.map(([label, t], i) => {
     const valid = Number.isFinite(t), different = valid && laDay(new Date(t)) !== P.dayStr;
-    return `<div><span>${label}</span> <b>${valid ? (different ? fmtWkd.format(t) + ' ' : '') + tm(t).replace(/\s*([AP]M)$/, ' <small>$1</small>') : 'Unknown'}</b></div>`;
-  }).join('') + '</div>');
+    return `${i === 2 ? '</div><div>' : ''}<div><span>${label}</span> <b>${valid ? (different ? fmtWkd.format(t) + ' ' : '') + tm(t).replace(/\s*([AP]M)$/, ' <small>$1</small>') : 'Unknown'}</b></div>`;
+  }).join('') + '</div></div>');
   h.push(`<p class="plantide">${P.tides.best ? `Moving water <b>${span(tm(P.tides.best.from), tm(P.tides.best.to))}</b> PT, ${P.tides.best.word}.` : `<span class="fine">Times are Pacific.${P.tides.day.length ? '' : ' ' + noTides}</span>`}</p>`);
   // ---- where
   const look = tempsLook(), old = !!look && look.old;   // v0.22.0 (review): an old chart is never called today's
@@ -7730,7 +7731,7 @@ $('#lfKept').onclick = e => { const b = e.target.closest('button[data-k]'); if (
 $('#lfUnit').onclick = e => { const b = e.target.closest('button[data-u]'); if (!b) return; form.unit = b.dataset.u; formUI(); };
 $('#lfStep').onclick = e => { const b = e.target.closest('button[data-d]'); if (!b) return; form.count = Math.max(1, Math.min(999, form.count + +b.dataset.d)); formUI(); };
 $('#lfTime').addEventListener('change', () => { if (form) refreshCond(); });
-$('#lfClose').onclick = () => { $('#logForm').hidden = true; form = null; };
+$('#lfClose').onclick = () => { $('#logForm').hidden = true; form = null; keyBack(cardFrom); };
 // ---------- a new fish never replaces a saved catch (Kyle, Dec 23, 2026) ----------
 const oldName = e => `your ${e.obs ? 'conditions report' : spLow(e.species || 'fish')} from ${fmtStamp.format(new Date(e.t))}`;
 const fishOf = f => f.obs ? 'obs' : `fish ${f.species || ''}`;
@@ -7838,8 +7839,8 @@ $('#lfDelete').onclick = async () => {
   $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; $('#logForm').hidden = true; form = null; await loadCatches(); toast('Deleted');
 };
 function gpsFix(timeout = 9000) { return new Promise((res, rej) => { if (!('geolocation' in navigator)) { rej(new Error('no gps')); return; } navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, maximumAge: 20000, timeout }); }); }
-function logHere() {   // the form opens at once; GPS fills in the place when it answers (Kyle, Dec 22: without GPS the catch still saves, as No position)
-  cardFrom = document.activeElement;
+function logHere(e) {   // the form opens at once; GPS fills in the place when it answers (Kyle, Dec 22: without GPS the catch still saves, as No position)
+  const from = e ? e.currentTarget : document.activeElement; if (!from.closest('#savedCard')) cardFrom = from;   // (One more: still the button that opened the first)
   if (lastFix && Math.abs(Date.now() - lastFix.t) < 30000) openForm(lastFix.ll, 'gps', null, false, true); else openForm(null, 'gps', null, true, true);
 }
 // ---------- tap a fish and it's saved (Kyle, Dec 23, 2026, from the pictures) ----------
@@ -9135,10 +9136,15 @@ function navDashBuild(box) {   // built once; every GPS fix then only changes th
     <div class="nd-grid">${ND_TILES.map((k, i) => `<div class="nd${i === 1 ? ' go' : ''}"><small>${k}</small><b></b><i></i></div>`).join('')}</div><div class="nd-more"></div>`;
   box._el = { msg: box.querySelector('.nd-msg'), steer: box.querySelector('.nd-steer'), arrow: box.querySelector('.nd-arrow'), big: box.querySelector('.nd-big'), sub: box.querySelector('.nd-t small'),
     tiles: [...box.querySelectorAll('.nd')].map(d => ({ d, b: d.querySelector('b'), i: d.querySelector('i') })), more: box.querySelector('.nd-more'), rot: 0 };
-  box.addEventListener('scroll', navDashMore, { passive: true }); if (window.ResizeObserver) { const o = new ResizeObserver(navDashMore); o.observe(box); o.observe(box.querySelector('.nd-grid')); }
+  box.addEventListener('scroll', navDashMore, { passive: true }); if (window.ResizeObserver) { const o = new ResizeObserver(navDashFit); o.observe(box); o.observe(box.querySelector('.nd-grid')); }
 }
 function navDashMore() {   // with larger text the big panel can be too tall: it scrolls, with an arrow while there's more below
-  const box = $('#navDash'); const more = box.hidden ? 0 : box.scrollHeight - box.clientHeight; $('#navbar').classList.toggle('ndmore', more - box.scrollTop > 4); $('#navbar').classList.toggle('ndlong', more > 4);
+  const box = $('#navDash'), bar = $('#navbar').classList, over = () => box.hidden ? 0 : box.scrollHeight - box.clientHeight; bar.toggle('ndmore', over() - box.scrollTop > 4);
+}
+function navDashFit() {   // held sideways the last line gives way first; only then the two buttons (app.css)
+  const box = $('#navDash'), bar = $('#navbar').classList, over = () => !box.hidden && box.scrollHeight - box.clientHeight > 4;
+  bar.remove('ndtight'); if (over()) { bar.add('ndtight'); if (over()) bar.remove('ndtight'); }
+  bar.toggle('ndlong', over()); navDashMore();
 }
 function navDash(msg) {
   if (!msg) msg = (navDoubt() || {}).line;
@@ -9252,16 +9258,19 @@ new MutationObserver(() => dayUI()).observe($('#readout'), { attributes: true, a
 // ---------- spots: one-tap save, paste or import, share by link ----------
 const inBox = (la, lo) => la >= 21.5 && la <= 35.5 && lo >= -123.5 && lo <= -108.5;   // southern California and Baja, to Cabo and the East Cape
 let spotLL = null, spotType = 'pin', pendingShare = null;
-async function saveSpotHere() {
-  let ll, how;
-  if (S.cross) { ll = map.getCenter(); how = 'at the crosshair'; }
-  else if (lastFix && Date.now() - lastFix.t < 30000) { ll = lastFix.ll; how = 'your GPS position'; }
+let spotLook = false, spotFrom = null;   // a GPS look is on; what had the keyboard before the card
+const keyBack = from => { if (from && from.isConnected && from !== document.body && from.checkVisibility()) from.focus({ preventScroll: true }); };
+async function saveSpotHere(from, cross = S.cross) {   // cross: the map's middle, when the crosshair marks it (never from Go To's own button: that one is where the boat is)
+  if (spotLook) return;
+  let ll, how; spotFrom = from;
+  if (cross) { ll = map.getCenter(); how = 'at the crosshair'; }
+  else if (lastFix && Date.now() - lastFix.t < 30000) { ll = lastFix.ll; how = `your GPS position${roughly(lastFix.acc)}`; }
   else {
-    toast('Getting your position…', 0);
-    const p = await soon(gpsFix().catch(() => null), 12000); $('#toast').hidden = true;
-    if (p) { ll = L.latLng(p.coords.latitude, p.coords.longitude); lastFix = { ll, t: Date.now(), acc: p.coords.accuracy }; how = 'your GPS position'; }
+    toast('Getting your position…', 0); spotLook = true;
+    const p = await soon(gpsFix().catch(() => null), 12000); spotLook = false; $('#toast').hidden = true;
+    if (placing || form || !$('#spotForm').hidden) return;   // (something else was opened while it looked)
+    if (p) { ll = L.latLng(p.coords.latitude, p.coords.longitude); lastFix = { ll, t: Date.now(), acc: p.coords.accuracy }; how = `your GPS position${roughly(p.coords.accuracy)}`; }
     else {   // Kyle, Dec 22: without GPS a spot is placed first; the middle of the map is never saved as a place by itself
-      if (placing || form || !$('#spotForm').hidden) return;   // (something else was opened while it looked)
       placeOnMap({ from: null, say: 'No GPS. Put the pin on your spot', snaps: false, done: at => openSpotForm(at, 'the pin you placed') }); return;
     }
   }
@@ -9283,9 +9292,9 @@ $('#sfType').onclick = e => { const b = e.target.closest('button[data-t]'); if (
 $('#sfBot').innerHTML = Object.entries(BTAGS).map(([k, v]) => `<button type="button" data-b="${k}" aria-pressed="false">${v}</button>`).join('');
 $('#sfBot').onclick = e => { const b = e.target.closest('button[data-b]'); if (!b) return; b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on'));
   if (spotType === 'pin' && $$('#sfBot button.on').length) { spotType = 'bottom'; $$('#sfType button').forEach(x => x.classList.toggle('on', x.dataset.t === 'bottom')); } };   // a plain pin with a bottom picked becomes a bottom note
-$('#sfSave').onclick = () => { if (!spotLL) return; addMark(spotLL, $('#sfName').value.trim().slice(0, 80), spotType, $$('#sfBot button.on').map(b => b.dataset.b)); $('#spotForm').hidden = true; spotLL = null; if (BOT && btOn()) btSoon(); };
-$('#sfClose').onclick = () => { $('#spotForm').hidden = true; spotLL = null; };
-$('#btnSpot').onclick = $('#ndSpot').onclick = saveSpotHere;
+$('#sfSave').onclick = () => { if (!spotLL) return; addMark(spotLL, $('#sfName').value.trim().slice(0, 80), spotType, $$('#sfBot button.on').map(b => b.dataset.b)); $('#spotForm').hidden = true; spotLL = null; keyBack(spotFrom); if (BOT && btOn()) btSoon(); };
+$('#sfClose').onclick = () => { $('#spotForm').hidden = true; spotLL = null; keyBack(spotFrom); };
+$('#btnSpot').onclick = e => saveSpotHere(e.currentTarget); $('#ndSpot').onclick = e => saveSpotHere(e.currentTarget, false);
 $('#mineSave').onclick = () => { sheet(false); saveSpotHere(); };
 
 // paste parser: one spot per line, any common format; words around the numbers become the name
