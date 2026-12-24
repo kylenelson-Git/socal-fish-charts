@@ -279,6 +279,8 @@ async def places(b):
     check("KEEP Mexican waters: the sample has a place there", r["P"]["spots"], r["P"]["spots"])
     for s in r["P"]["spots"][:1]:
         shows("Mexican waters", r, {"the permit note beside the place": r"Mexican waters: fishing permit for each person; check boat and entry papers"}, beside(r, s["n"]))
+    keeps("Mexican waters", r, {"whose rules apply and what to check": r"Mexican rules apply there, not California’s, and each person needs a Mexican fishing permit\. Check Mexico’s boat and entry paperwork before you cross\."})
+    check("KEEP Mexican waters: no unfinished text", "${" not in r["plan"] + r["share"], r["plan"][:600])
     await pg.context.close()
     pg = await open_plan(b, APR)
     r = await plan(pg, "protected area", choose("Yellowtail", "15"))

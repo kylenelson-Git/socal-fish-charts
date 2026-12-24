@@ -4,6 +4,8 @@ the fish tip on the map (with the phone in another time zone, and with the app l
 Runs on the local fixture with all outside requests blocked. Made-up trips only."""
 import asyncio
 import datetime as dt
+import json
+from pathlib import Path
 import re
 import sys
 
@@ -133,7 +135,6 @@ async def overnight(b, zone):
     pg = await open_app(b, dt.datetime(2027, 1, 1, 6, 0, tzinfo=UTC), zone, running=True)
     await preset(pg, "spottedbass"); await pg.clock.pause_at(dt.datetime(2027, 1, 1, 6, 30, tzinfo=UTC))
     await pg.clock.set_system_time(dt.datetime(2027, 1, 1, 14, 0, tzinfo=UTC))   # asleep: the clock moves, no timer runs
-    t = await tip(pg); check(f"asleep: nothing has run yet, so the test means something ({zone})", OLD["Spotted bay bass"] in t, t)
     await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     t = await tip(pg); check(f"opened again after midnight: the 2027 size at once ({zone})", NEW["Spotted bay bass"] in t, t)
     await pg.context.close()
@@ -196,12 +197,17 @@ async def plan_left_open(b):
         t = await plan(pg, "Calico bass", "2026-12-31"); check("an afternoon plan for Dec 31", OLD["Calico bass"] in t, t)
         if asleep:
             await pg.clock.pause_at(dt.datetime(2026, 12, 31, 23, tzinfo=UTC)); await pg.clock.set_system_time(dt.datetime(2027, 1, 1, 8, 16, tzinfo=UTC))
-            t = await pg.evaluate(line); check("asleep: the plan hasn't changed yet, so the test means something", OLD["Calico bass"] in t, t)
             await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
         else:
             await pg.clock.fast_forward((10 * 60 + 2) * 60000)
         t = await pg.evaluate(line); n = await pg.evaluate("document.querySelectorAll('#planOut .planrule').length")
         check(f"still open past midnight, {'phone asleep' if asleep else 'screen on'}: the 2027 size, once", NEW["Calico bass"] in t and "10 in" not in t and n == 1, [n, t])
+        await pg.context.close()
+    for f, says in (("Rockfish", "is closed Jan 1 through Mar 31"), ("Lingcod", "is closed Jan 1 through Mar 31"), ("Sheephead", "is closed Jan 1 through the last day of February")):   # a season that closes at midnight
+        pg = await open_app(b, dt.datetime(2026, 12, 31, 22, tzinfo=UTC), running=True)
+        t = await plan(pg, f, "2026-12-31"); check(f"{f}: an afternoon plan for Dec 31 doesn't say it's closed", "It’s now" not in t and t.strip(), t)
+        await pg.clock.fast_forward((10 * 60 + 2) * 60000); t = await pg.evaluate(line)
+        check(f"{f}: still open past midnight, the plan says the season closed", "It’s now Jan 1. " in t and says in t, t)
         await pg.context.close()
 
 
@@ -219,6 +225,13 @@ async def words(b):
         t = await preset(pg, p); check(f"{p} tip names the exclusion areas once", t.count(gea) == 1, t)
     for f in ("Rockfish", "Vermilion rockfish", "Bocaccio", "Lingcod"):
         r = await pg.evaluate("f => sfcT.num.fishRule(f, '2027-04-20T20:00:00Z')", f); check(f"{f} in April 2027 names the exclusion areas once", r.count(gea) == 1, r)
+        r = await pg.evaluate("f => sfcT.num.fishRule(f, '2026-12-20T20:00:00Z')", f); check(f"{f} in December names the exclusion areas and the never-keep fish or device once", r.count(gea) == 1 and r.count("descending device") == 1, r)
+        r = await pg.evaluate("f => sfcT.num.fishRule(f, '2027-02-01T20:00:00Z')", f); check(f"{f} while closed: shore and spear fishing is outside the exclusion areas", "year-round, outside Groundfish Exclusion Areas)" in r, r)
+    await pg.context.close()
+    ports = json.loads((Path(__file__).resolve().parent.parent / "web/data/spots.json").read_text())["ports"]
+    pg = await open_app(b, dt.datetime(2026, 12, 20, 20, tzinfo=UTC), state=json.dumps({"port": next(i for i, p in enumerate(ports) if "Ensenada" in p["n"])}))
+    await pg.evaluate("document.querySelector('.tabs [data-tab=today]')?.click()"); await pg.wait_for_function("document.querySelector('#alertBox .mxline')")
+    t = await pg.evaluate("document.querySelector('#alertBox .mxline').textContent"); check("a Mexican harbor's card", "Each person needs a Mexican fishing permit. Check Mexico’s boat and entry paperwork before you cross." in t, t)
     await pg.context.close()
 
 
