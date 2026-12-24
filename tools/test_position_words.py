@@ -96,6 +96,15 @@ async def main():
             sq = math.degrees(math.atan2((T[1] - at[1]) * math.cos(math.radians(at[0])), T[0] - at[0])) + 90; [await fix(pg, at, 6, 20, sq % 360, 10) for _ in range(20)]; s = await st(pg); check("square_to_the_spot_isnt_closing", s["tiles"]["CLOSING"][0] in ("0.0", "-0.0") and s["tiles"][TTG][0] == "—" and s["tiles"][ARR][0] == "—", s["tiles"])
             [await fix(pg, at, 6, 0, None, 10) for _ in range(20)]; s = await st(pg); check("stopped_it_is_a_plan_at_cruising_speed_and_says_so", "at 20 kn" in s["tiles"][TTG][1] and "at 20 kn" in s["tiles"][ARR][1], s["tiles"]); await shot(pg, "390-stopped"); await close(ctx, "closing", errs)
 
+        async def arriving():   # N3
+            ctx, pg, errs = await page(); far = by(T, 0, 6); await steer(pg); await fix(pg, far, 6, 18, 180); await quiet(pg); s = await fix(pg, by(T, 0, .03), 1800, None, None); await shot(pg, "390-rough-there")
+            check("a_rough_position_on_the_spot_announces_nothing", "You’re" not in s["toast"] and s["buzz"] == 0 and "there" not in s["big"], [s["toast"], s["buzz"], s["big"]]); check("the_panel_says_the_gps_is_rough", "±1800 m" in s["msg"] and "Here" not in str(s["tiles"]) and "Now" not in str(s["tiles"]), [s["msg"], s["tiles"]])
+            await pg.click('#navDashBtn'); s = await st(pg); check("nor_does_the_thin_bar_say_here", "Here" not in str(s["nums"]), s["nums"]); await pg.click('#navDashBtn')
+            s = await fix(pg, by(T, 0, 5.9), 6, 18, 180); check("the_next_good_one_steers_again", "there" not in s["big"] and s["tiles"]["DISTANCE"][0].startswith("5.9"), [s["big"], s["tiles"]]); s = await fix(pg, by(T, 0, .04), 101, 5, 180); check("101_m_isnt_enough", s["buzz"] == 0 and "You’re" not in s["toast"], [s["buzz"], s["toast"]])
+            s = await fix(pg, by(T, 0, .03), 100, 5, 180); await shot(pg, "390-there"); check("the_real_arrival_has_its_message_and_buzz", "You’re at" in s["toast"] and s["buzz"] == 1 and s["big"] == "You’re there" and s["tiles"]["ARRIVE"][0] == "Now", [s["toast"], s["buzz"], s["big"], s["tiles"]]); await fix(pg, by(T, 0, .02), 6, 1, 180); s = await fix(pg, by(T, 0, .02), 900, 1, 180); s = await fix(pg, by(T, 0, .02), 6, 1, 180); check("once_a_trip", s["buzz"] == 1, s["buzz"]); await close(ctx, "arriving", errs)
+            # where the boat was last seen is no arrival either: the phone's next answer is
+            ctx, pg, errs = await page(); await pg.evaluate("a => sfcT.short.fix(a[0], a[1], 60000)", list(T)); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", list(T)); await pg.wait_for_timeout(500); await pg.click('#goIt'); s = await st(pg); check("a_last_seen_place_isnt_an_arrival", s["buzz"] == 0 and "You’re at" not in s["toast"], [s["buzz"], s["toast"]]); s = await fix(pg, T, 6, 0, 0); check("the_first_answer_there_is", s["buzz"] == 1 and "You’re at" in s["toast"], [s["buzz"], s["toast"]]); await close(ctx, "seen", errs)
+
         for f in PARTS(locals()):
             if not only or f.__name__ in only: await f()
         await b.close()
