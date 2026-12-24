@@ -131,7 +131,7 @@ async def main():
             check("delete_leaves_its_own_note", g == ["sfc.gone.marks." + ID_A] and t.isdigit() and 0 <= now - int(t) < 60000, (g, t))
             await put(old, "marks", [*LA, C]); await old.wait_for_timeout(300); m = N(await saved(old)); check("an_old_list_brings_no_deleted_spot_back_and_loses_none", len(m) == 3 and "Alpha" not in m and "Coral" in m, m)
             s = [await shows(x) for x in (one, two)]; check("nor_on_screen", all(len(x) == 3 and "Alpha" not in x for x in s), s); check("no_id_is_stored_in_the_list", not any("id" in x for x in await saved(one)), await saved(one))
-            await sleep(one); await sleep(two); await put(old, "marks", LA); three = await copy(ctx); await three.wait_for_timeout(300); s = await shows(three); m = N(await saved(three)); check("a_copy_opened_on_an_old_list_leaves_it_out_too", s == ["Bravo"] and m == ["Bravo"], (s, m))
+            await sleep(one); await sleep(two); await put(old, "marks", [x for x in LA if x["name"] != "Alpha"]); three = await copy(ctx); await three.wait_for_timeout(300); s = await shows(three); m = N(await saved(three)); check("a_copy_opened_on_a_short_list_shows_what_is_there", s == ["Bravo"] and m == ["Bravo"], (s, m))
             await wake(one); await wake(two); await one.wait_for_timeout(300); m = N(await saved(one)); check("the_copies_that_slept_put_the_rest_back", len(m) == 3 and "Alpha" not in m and "Coral" in m, m)
             await row(one, "Run out", "rdel", "route"); g = await gone(one); await put(old, "routes", LR); await old.wait_for_timeout(300); r = N(await saved(old, "routes")); check("routes_too", r == ["Run back"] and "sfc.gone.routes.r1" in g, (r, g))
             await undo(one); g = await gone(one); await put(old, "routes", LR); await old.wait_for_timeout(300); r = N(await saved(old, "routes")); check("undo_takes_the_note_away", r == ["Run out", "Run back"] and "sfc.gone.routes.r1" not in g, (r, g))
@@ -175,6 +175,12 @@ async def main():
             await one.reload(wait_until="domcontentloaded"); await one.wait_for_selector("body[data-ready='1']", timeout=60000); await one.wait_for_timeout(400); two = await copy(ctx)
             await two.evaluate("i => { localStorage.setItem('sfc.gone.marks.' + i, String(Date.now())); localStorage.setItem('sfc.marks', JSON.stringify(JSON.parse(localStorage.getItem('sfc.marks')).filter(x => x.id !== i))); }", base); await one.wait_for_timeout(300)
             s = await shows(one); check("a_stored_id_names_which_one_was_deleted", s == ["Other twin", "Alpha"], s); await row(one, "Other twin", "del"); g = await one.evaluate("Object.keys(localStorage).filter(k => k.startsWith('sfc.gone.')).sort()"); check("and_is_used_in_the_note", g == ["sfc.gone.marks." + base, "sfc.gone.marks." + base + "x2"], g); await ctx.close()
+
+            async def gone(pg): return sorted(await pg.evaluate("Object.keys(localStorage).filter(k => k.startsWith('sfc.gone.'))"))
+            # --- the app opens on a list with a deleted spot in it (a version that knows no notes restored it from a backup): it stays, and its note goes
+            ctx, one, two = await phone(marks=[X, A]); await row(one, "Alpha", "del"); await one.wait_for_timeout(200); had = await gone(one); await two.close(); await put(one, "marks", [A])
+            await one.reload(wait_until="domcontentloaded"); await one.wait_for_selector("body[data-ready='1']", timeout=60000); await one.wait_for_timeout(400); s, g = await shows(one), await gone(one)
+            check("a_restored_spot_is_never_taken_away_at_the_start", "sfc.gone.marks." + ID_A in had and "Alpha" in s and "sfc.gone.marks." + ID_A not in g, (had, s, g)); await ctx.close()
 
         async def three_tabs():
             # --- three copies saving about every 400 ms, 12 spots each: every one is still there, in storage and on every screen

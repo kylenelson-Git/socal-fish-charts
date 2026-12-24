@@ -121,7 +121,7 @@ const keepSay = () => { keepFailed = true; setTimeout(() => toast(`⚠️ Not sa
 // remembers what it last saw stored, so a save puts only its own changes on top of what's stored now. An item goes only when Delete (or Leave) was tapped on
 // it, and that leaves a note of its own (sfc.gone.<list>.<id>: when), written before the list. An item that's merely missing from the stored list proves
 // nothing, as browsers pass storage between copies with a delay and an older version of the app saves the list as it knew it: it's written back, and an old
-// list brings nothing deleted back. Storage the phone cleared, or a damaged list, is never taken as a delete.
+// list saved while a copy is open brings nothing deleted back. Storage the phone cleared, or a damaged list, is never taken as a delete.
 const kept = {};   // list's name -> { get: this copy's list, form: an item as it's stored, holds: a delete beats a change, show: draws it (out: what it lost), raw: the text last read or saved here, objs: this copy's item for each one in raw, gone: deleted, here or by a note, and still in the stored list, heal: the stored list needs putting right }
 const keptRaw = k => { try { return localStorage.getItem('sfc.' + k); } catch (e) { return null; } };
 const keptIn = raw => { try { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : null; } catch (e) { return null; } };
@@ -140,7 +140,9 @@ const goneSet = (k, id, t) => { try { if (t) localStorage.setItem(`sfc.gone.${k}
 try { for (const q of Object.keys(localStorage)) if (q.startsWith('sfc.gone.') && !(Date.now() - localStorage.getItem(q) < 365 * 864e5)) localStorage.removeItem(q); } catch (e) { /* private mode */ }
 const keptBy = ids => { const by = new Map(); ids.forEach((id, i) => { const b = keptBase(id), l = by.get(b); if (l) l.push(i); else by.set(b, [i]); }); return by; };
 function keptOpen(k, o) {
-  const raw = keptRaw(k), v = keptIn(raw) || [], ids = keptIds(k, v), by = keptBy(ids), gone = new Set(v.filter((x, i) => isGone(k, ids[i], x) && by.get(keptBase(ids[i])).length === 1));   // an old list again. (Of two alike it can't tell which one was deleted: both stay)
+  const raw = keptRaw(k), v = keptIn(raw) || [], ids = keptIds(k, v);
+  if (!o.holds) ids.forEach((id, i) => { if (isGone(k, id, v[i])) goneSet(k, id); });   // the app opens on a list with a deleted spot in it: a version that knows no notes may have restored it from a backup, so it stays (coming back once is the smaller harm)
+  const gone = new Set(v.filter((x, i) => isGone(k, ids[i], x)));   // a group left stays left
   kept[k] = { form: x => x, ...o, raw, objs: v, gone, heal: gone.size > 0, era: keptRaw('emptied') }; return v.filter(x => !gone.has(x));
 }
 const keptTxt = o => JSON.stringify(Object.keys(o).filter(q => o[q] !== undefined).sort().map(q => [q, o[q]]));
