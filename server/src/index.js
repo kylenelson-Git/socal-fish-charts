@@ -479,7 +479,7 @@ export class Crew {
   async wipe() { await this.s.deleteAll(); this.live.clear(); this.chg.clear(); }
   async gone(t) { await this.wipe(); await this.s.put('meta', { ended: t, hs: [] }); await this.s.setAlarm(t + ENDED_DAYS * DAY); }   // nothing kept but when it ended: its id can't be taken again by someone with an old link
   async newInvite(b, meta) { return !!b && HEX64.test(b.auth || '') && b.auth !== meta.auth && box(b.inv) && !(await this.s.get('h:' + b.auth)); }
-  changed(b, meta) { return b.rev != null && !(b.rev >= (meta.jr || 0)); }   // someone joined after the list the leader was looking at (jr: the rev of the newest join). A new name or a leave doesn't count: renaming can't dodge a removal
+  changed(b, meta) { return b.rev != null && !(b.rev >= (meta.jr || 0)); }   // someone joined after the list the leader was looking at (jr: the rev of the newest join). A new name or a leave doesn't count
   async takeOut(them, meta, b, rev) {   // members out, their push addresses and positions with them, and the new invite in
     const ks = them.flatMap(m => ['m:' + m.mid, 'h:' + m.h]).concat('h:' + meta.auth);   // ('h:' + the old invite: stored by a join from before Dec 24, which it no longer opens anything for)
     for (let i = 0; i < ks.length; i += 128) await this.s.delete(ks.slice(i, i + 128));

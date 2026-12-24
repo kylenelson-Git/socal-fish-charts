@@ -797,19 +797,19 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
   const at = (g, p) => `/v1/crews/${g.id}/${p}`, send = (g, t, kind = 'chat', x = {}) => call('POST', at(g, kind), { body: { ...box(), ...x }, token: t });
   const seed = (g, kind, n, from, ts0, x = {}) => { const M = S(g.id).m, [pre, ix, c] = kind === 'posts' ? ['p:', 'ix:', 'n'] : ['c:', 'cx:', 'cn']; for (let i = 0; i < n; i++) { const ts = ts0 + i, id = `${from}s${i}`, k = `${pre}${String(ts).padStart(14, '0')}:${id}`; M.set(k, { id, ts, ...box(), del: null, from, ...x }); M.set(ix + id, k); } const m = M.get('meta'); M.set('meta', { ...m, [c]: (m[c] || 0) + n }); };
 
-  // removing whoever flooded the group opens it again at once: for new members, and for what the others send
-  { const g = await mk(1), f = []; for (let i = 0; i < 24; i++) f.push(await jn(g)); r = await jn(g); check('flood: past 25 new members an hour, the next one waits', r.status === 429, r);
+  // a group at its hourly limits opens again at once when members are removed: for new members, and for what the others send
+  { const g = await mk(1), f = []; for (let i = 0; i < 24; i++) f.push(await jn(g)); r = await jn(g); check('busy: past 25 new members an hour, the next one waits', r.status === 429, r);
     for (const kind of ['chat', 'posts']) for (let i = 0; i < 120; i++) { clock += 100; await send(g, f[i % 24].t, kind); }
-    clock += 1000; const inv = b64u(32); r = await call('POST', at(g, 'members/remove'), { body: { mids: f.map(m => m.mid), auth: await sha(inv), inv: box() }, token: g.L }); check('flood: the leader takes them out', r.j.removed === 24, r);
+    clock += 1000; const inv = b64u(32); r = await call('POST', at(g, 'members/remove'), { body: { mids: f.map(m => m.mid), auth: await sha(inv), inv: box() }, token: g.L }); check('busy: the leader takes them out', r.j.removed === 24, r);
     await env.CREW.get(g.id).alarm(); await env.CREW.get(g.id).alarm();   // (the sweep runs at once when a message is waiting to go out)
-    r = await jn(g, { inv }); check('flood: a friend with the new link gets in at once', r.status === 201, r);
-    let ok = 0; for (const kind of ['chat', 'posts']) for (let i = 0; i < 12; i++) { clock += 1000; if ((await send(g, g.L, kind)).status === 201) ok++; } check('flood: and what they sent no longer counts against the others', ok === 24, ok);
+    r = await jn(g, { inv }); check('busy: a friend with the new link gets in at once', r.status === 201, r);
+    let ok = 0; for (const kind of ['chat', 'posts']) for (let i = 0; i < 12; i++) { clock += 1000; if ((await send(g, g.L, kind)).status === 201) ok++; } check('busy: and what they sent no longer counts against the others', ok === 24, ok);
     const h = await mk(4); for (let i = 0; i < 120; i++) { clock += 100; await send(h, h.m[i % 4].t); } const i2 = b64u(32); await call('POST', at(h, `members/${h.m[0].mid}/remove`), { body: { auth: await sha(i2), inv: box() }, token: h.L });
-    ok = 0; for (let i = 0; i < 12; i++) { clock += 1000; if ((await send(h, h.L)).status === 201) ok++; } check('flood: the same after taking out just one', ok === 12, ok);
+    ok = 0; for (let i = 0; i < 12; i++) { clock += 1000; if ((await send(h, h.L)).status === 201) ok++; } check('busy: the same after taking out just one', ok === 12, ok);
     const w = await mk(1), ws = []; for (let i = 0; i < 20; i++) ws.push(await jn(w, { ip: '203.0.113.62' })); const i3 = b64u(32); await call('POST', at(w, 'members/remove'), { body: { mids: ws.map(m => m.mid), auth: await sha(i3), inv: box() }, token: w.L });
-    r = await jn(w, { inv: i3, ip: '203.0.113.62' }); check('flood: a friend on the same wifi gets in with the new link too', r.status === 201, r);
+    r = await jn(w, { inv: i3, ip: '203.0.113.62' }); check('busy: a friend on the same wifi gets in with the new link too', r.status === 201, r);
     const l = await mk(5); for (let i = 0; i < 120; i++) { clock += 100; await send(l, l.m[i % 4].t); } for (const m of l.m.slice(0, 4)) await call('DELETE', at(l, 'members/me'), { token: m.t }); await call('POST', at(l, `members/${l.m[4].mid}/remove`), { body: { auth: await sha(b64u(32)), inv: box() }, token: l.L });
-    ok = 0; for (let i = 0; i < 12; i++) { clock += 1000; if ((await send(l, l.L)).status === 201) ok++; } check('flood: nor does what those who left by themselves sent, once the leader takes someone out', ok === 12, ok); }
+    ok = 0; for (let i = 0; i < 12; i++) { clock += 1000; if ((await send(l, l.L)).status === 201) ok++; } check('busy: nor does what those who left by themselves sent, once the leader takes someone out', ok === 12, ok); }
 
   // a group whose 120 an hour are used up still takes the first few from everyone else
   for (const kind of ['chat', 'posts']) { const g = await mk(4); for (let i = 0; i < 120; i++) { clock += 100; await send(g, g.m[i % 4].t, kind); }
@@ -834,7 +834,7 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
     r = await call('POST', at(g, `members/${g.m[0].mid}/remove`), { body: { auth: b.auth, inv: b.inv, rev }, token: g.L }); check('the list changed: the same for a single one', r.status === 409 && ks(g.id, 'm:').length === 4, r);
     r = await call('POST', at(g, 'members/remove'), { body: { ...b, mids: [...b.mids, late.mid], rev: rev + 1 }, token: g.L }); check('the list is the current one: removed', r.status === 200 && r.j.removed === 2 && r.j.rev === rev + 2, r);
     const h = await mk(2), v = (await call('GET', at(h, 'members'), { token: h.L })).j.rev; for (let i = 0; i < 3; i++) await call('POST', at(h, 'members/me/name'), { body: { name: box() }, token: h.m[0].t }); await call('DELETE', at(h, 'members/me'), { token: h.m[1].t });
-    r = await call('POST', at(h, 'members/remove'), { body: { mids: [h.m[0].mid], auth: await sha(b64u(32)), inv: box(), rev: v }, token: h.L }); check('the list changed only by a new name or someone leaving: still removed, so nobody can dodge it by renaming', r.status === 200 && r.j.removed === 1, r); }
+    r = await call('POST', at(h, 'members/remove'), { body: { mids: [h.m[0].mid], auth: await sha(b64u(32)), inv: box(), rev: v }, token: h.L }); check('the list changed only by a new name or someone leaving: still removed', r.status === 200 && r.j.removed === 1, r); }
 
   // who sent when: for the hour the limits need it, and no longer than the next daily sweep
   { const g = await mk(1); for (let i = 0; i < 3; i++) { const p = await send(g, g.m[0].t, 'posts', { del: await sha('q' + i) }); clock += 1000; await call('DELETE', at(g, `posts/${p.j.id}`), { token: g.m[0].t, del: 'q' + i }); }
@@ -866,7 +866,7 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
   { const g = await mk(2), [a, b] = g.m; seed(g, 'posts', 1500, a.mid, clock); seed(g, 'posts', 500, b.mid, clock + 5000); await call('DELETE', at(g, 'members/me'), { token: b.t }); clock += 2 * H; r = await send(g, g.L, 'posts');
     const left = who => [...S(g.id).m.entries()].filter(([k, v]) => k.startsWith('p:') && v.from === who).length; check('full: what someone who left had sent goes first, 50 at a time', r.status === 201 && left(a.mid) === 1500 && left(b.mid) === 449, [left(a.mid), left(b.mid)]); }
 
-  // the key's object not answering, or failing: groups go on, it isn't asked again for a minute, and no counter gets a guessable name
+  // the key's object not answering, or failing: groups go on, it isn't asked again for a minute, and counters keep their private names
   { const g = await mk(); let asks = 0, mode = 'hang'; const K = { idFromName: n => n, get: () => ({ fetch: () => { asks++; return mode === 'hang' ? new Promise(() => {}) : Promise.reject(new Error('down')); } }) };
     const G = { objs: [], idFromName: n => { G.objs.push(n); return n; }, get: i => env.GATE.get(i) };
     for (mode of ['hang', 'throw']) { const e2 = { ...env, GATE: G, KEYS: { ...K } }, go = () => worker.fetch(new Request('https://api.example' + at(g, 'posts?since=0'), { headers: { Authorization: 'Bearer ' + g.L, 'CF-Connecting-IP': '203.0.113.80' } }), e2); asks = 0; const t0 = performance.now();
