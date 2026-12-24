@@ -2,7 +2,7 @@
 
 Kyle's request: one switch to pause the automated reading of sportboat fish counts (Sportfishing Report / Fish Reports
 Network) for the beta and the paid app. Off: no requests to those sites; the app keeps the last counts with their date and
-says they're paused, with no errors. Ready before the paid launch in case the data license isn't signed. **On for now.**
+says they're paused, with no errors. **On for now.**
 
 ## Every place that reads those sites
 
@@ -30,25 +30,22 @@ one line of `.github/workflows/daily.yml`, for the step that runs `landings.py` 
 needed either way: add the variable with the value 0 to pause, delete it or set it to 1 to read the sites again. (Dec 23: it was a fixed
 value in the file, which would have needed a release to change. The other data switches already work this way.)
 
-Why one place covers both apps: the beta site, the iPhone app and the paid app all show counts from the one file this
-pipeline publishes (`data/landings.json` on the live site), and only this pipeline reads the count sites. The paid app (repo
-`scb`, checked at `origin/main` v0.12.2) does not show fish counts yet and has no code
-that reads those sites; its data comes from this site (`src/config.ts`, `LIVE_BASE`). When it adds counts it should read
-`data/landings.json` from this site and honor its `paused` flag, so this switch covers it too.
+Why one place is enough: every app that shows counts reads the one file this pipeline publishes (`data/landings.json` on the live site), and
+only this pipeline reads the count sites. Any later app must read that file too and honor its `paused` flag.
 
 ## What "off" does
 
 - `landings.py` makes no request to either site (not even robots.txt), including `--probe`.
 - It takes the last published `landings.json` from our live site and publishes it again unchanged (same counts, same dates,
   same `built` time), with `"paused": true` added. Our own site is tried three
-  times, and each paused run keeps a copy in the actions cache for a run that can't reach it. With neither, an empty file marked paused goes out, so the app says the counts are paused and not that they
+  times, and every run, reading or paused, keeps a copy in the actions cache for a run that can't reach it. With neither, an empty file marked paused goes out, so the app says the counts are paused and not that they
   didn't load.
 - `check.py` doesn't reject a paused file for being old (its "newest count" and "built" age limits are for a running feed).
   Without this, a pause longer than 3 hours would drop the counts from the site.
 - Turning it back on: the next run reads the sites as before (a paused copy is never reused by the 2-hour pace). The day the pause began
-  and the day before it are read again, since they may be half counted. If the sites can't be read on that first run, a pause
-  shorter than 3 hours just ends; after a longer one the paused copy and its line stay until the first good read, because
-  check.py refuses counts that old from a running feed.
+  and the day before it are read again, since they may be half counted. If the sites can't be read then, the last
+  counts stay up without the paused line while the newest is 10 days old or less. Older than that, the paused copy and its line stay until
+  the first good read, because check.py refuses counts that old from a running feed, and each hourly run tries the sites once more.
 - A phone still holding an app from before this release shows the last counts with their date but no paused line.
 
 What the app shows when paused, everywhere counts show:

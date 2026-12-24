@@ -21,7 +21,7 @@ TZ = ZoneInfo("America/Los_Angeles")
 PAGE = "/dock_totals/boats.php"
 DAYS = 7            # the latest day with counts and the six before it, per site (v0.36: the 7-day trend; was 3)
 PAUSE = 2.0         # seconds between pages on the same site
-LAST = "in/landings_last.json"   # the last counts while they are paused, kept from run to run in the actions cache (written only then)
+LAST = "in/landings_last.json"   # the last counts published, kept from run to run in the actions cache (keep())
 SOURCES = [
     {"id": "sd", "name": "SanDiegoFishReports.com", "base": "https://www.sandiegofishreports.com"},
     {"id": "sc", "name": "SoCalFishReports.com", "base": "https://www.socalfishreports.com"},
@@ -398,7 +398,7 @@ def is_paused(raw):
 def paused():
     """Switch off: the last published counts go out again unchanged (their dates and "built" time too), marked "paused": true, so the
     app shows them with their date and says they're paused. The count sites aren't read, so a copy lost here can't be read again: our own
-    site is tried three times, and each paused run keeps a copy in the actions cache (LAST) for a run that can't reach it. With neither,
+    site is tried three times, and every run that reads the sites and every paused run keep a copy in the actions cache (LAST, keep()) for a run that can't reach it. With neither,
     an empty file marked paused goes out, so the app says "paused" and not that the counts didn't load."""
     def good(raw):
         try: d = json.loads(raw)
@@ -419,11 +419,17 @@ def paused():
         print("::warning::landings: fish counts are paused (SFC_FISH_COUNTS is 0), and there's no last copy to carry; an empty file marked paused goes out")
     old["paused"] = True
     with open(OUT, "w") as f: json.dump(old, f, separators=(",", ":"))
-    if old["trips"]:
-        os.makedirs(os.path.dirname(LAST) or ".", exist_ok=True)
-        with open(LAST, "w") as f: json.dump(old, f, separators=(",", ":"))
+    keep(old)
     newest = max((t.get("d", "") for t in old["trips"]), default="none")
     print(f"landings: fish counts are paused (SFC_FISH_COUNTS is 0): no request to the count sites; the last counts (newest {newest}) go out, marked paused")
+
+
+def keep(d):
+    """The counts just published, kept in the actions cache for a paused run that can't reach our own site. Renewed by every run that reads
+    the sites, so the first paused run already has a copy and an old pause's copy never comes back."""
+    if not d.get("trips"): return
+    os.makedirs(os.path.dirname(LAST) or ".", exist_ok=True)
+    with open(LAST, "w") as f: json.dump(d, f, separators=(",", ":"))
 
 
 def after_pause(old):
@@ -452,6 +458,7 @@ def main():
         sys.exit(1)
     for e in errs: print(f"::warning::landings: {e}")
     json.dump(res, open(OUT, "w"), separators=(",", ":"))
+    keep(res)
     by = {}
     for t in res["trips"]: by[t["d"]] = by.get(t["d"], 0) + 1
     print(f"landings.json: {len(res['landings'])} landings, {len(res['trips'])} trips; " + ", ".join(f"{d}: {n}" for d, n in sorted(by.items(), reverse=True)))

@@ -119,6 +119,13 @@ async def main():
             check(f"{name}: no page errors", errs == [], errs)
             check(f"{name}: no error words where counts show", not bad_words.search(' '.join([c['txt'], (pc or {}).get('sum', ''), (pc or {}).get('box', '')])), every[:900])
             await ctx.close()
+        late = landings(D0, True); late['trips'] = [dict(t, d='2026-12-06') if t['l'] == 'dw' else t for t in late['trips']]   # Dana Point's last report is two days older than the others'
+        ctx, pg, errs = await page(RECENT, late); c = await card(pg, 'dp'); m = await card(pg, 'mb')
+        await pg.evaluate("(() => { const s = document.querySelector('#port'), o = [...s.options].find(x => /Dana Point/.test(x.textContent)); s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); })()"); await pg.wait_for_timeout(600)
+        pc = await plan_page(pg)
+        check("each harbor's paused line gives its own last report's date, on the landing's card", 'the last report from Dec 6.' in c['txt'] and 'Dec 8' not in c['txt'] and LINE in m['txt'], (c, m))
+        check("and on Plan's Fish counts card", pc and 'the last report from Dec 6.' in pc['sum'] and 'Dec 8' not in pc['sum'], pc)
+        await ctx.close()
         far = landings(D0, True); far['ports'], far['landings'] = far['ports'][2:], far['landings'][2:]; far['trips'] = [t for t in far['trips'] if t['l'] == 'dw']   # paused, and nothing near this harbor
         ctx, pg, errs = await page(RECENT, far); P, txt, top = await plan(pg)
         check("no landing near: the plan still says without a tap that the counts are paused, and that none are near", P and P.get('biteWhy') == 'none' and 'Fish counts are paused.' in top

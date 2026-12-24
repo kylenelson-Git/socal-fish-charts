@@ -4623,7 +4623,7 @@ function fleetStatus(e, bay) {
   if (e.missing) return 'Boat counts unavailable when this plan was made.';
   if (e.invalidBuild) return 'Boat report time could not be verified. Counts excluded.';
   const note = e.skipped ? 'Some reports conflicted or were invalid or future-dated. They were excluded.' : '';
-  const read = e.paused && (e.trips.length || !LAND.trips.length) ? landPauseTxt() : e.trips.length && e.readAt ? 'Counts loaded ' + fmtStamp.format(e.readAt) + ' PT.' : '';
+  const read = e.paused && (e.trips.length || !LAND.trips.length) ? landPauseTxt(e.trips.reduce((m, t) => t.d > m ? t.d : m, '')) : e.trips.length && e.readAt ? 'Counts loaded ' + fmtStamp.format(e.readAt) + ' PT.' : '';
   return [note, read].filter(Boolean).join(' ');
 }
 // v0.20.0 (Kyle, Dec 9): the fish people run past 15 nm for. One of these headlines whenever the water suits it; skipjack never does.
@@ -6441,7 +6441,7 @@ const landOf = t => LAND.byId[t.l];
 // Every place counts show keeps showing them, with their date and this one line; nothing reads as an error.
 const landPaused = () => !!(LAND && LAND.paused === true);
 const landLast = () => LAND.trips.reduce((m, t) => t.d > m ? t.d : m, '');
-const landPauseTxt = () => `Fish counts are paused.${LAND.trips.length ? ` Showing the last report from ${lab(landLast())}.` : ''}`;   // (no last counts to show: only the first sentence)
+const landPauseTxt = (day = landLast()) => `Fish counts are paused.${day ? ` Showing the last report from ${lab(day)}.` : ''}`;   // day: the newest day of the counts beside it, when they're one harbor's (no last counts to show: only the first sentence)
 const landPortTrips = (pid, day) => LAND.trips.filter(t => landOf(t).port === pid && (!day || t.d === day));
 const landDays = pid => [...new Set(landPortTrips(pid).map(t => t.d))].sort().reverse();
 const spLow = n => n.toLowerCase();
@@ -6501,7 +6501,7 @@ function landOpen(pid, day) {
   const best = h && s.f[h][0] ? trips.filter(t => kept(t) > 0).sort((x, y) => kept(y) - kept(x))[0] : null;   // the boat to look at for the headline fish
   const el = $('#landCard'); baitClose();
   el.innerHTML = `<div class="lf-head"><strong><span class="landsvg" aria-hidden="true">${LAND_ICON}</span> ${esc(p.n)} landings</strong><button class="x" type="button" data-lx aria-label="Close">×</button></div>
-    ${landPaused() ? `<p class="fine ldpaused">${esc(landPauseTxt())}</p>` : ''}<div class="chips small" id="ldDays" role="group" aria-label="Day">${days.map(d => `<button type="button" data-d="${d}"${d === day ? ' class="on"' : ''}>${esc(landDayName(d))}</button>`).join('')}</div>
+    ${landPaused() ? `<p class="fine ldpaused">${esc(landPauseTxt(days[0]))}</p>` : ''}<div class="chips small" id="ldDays" role="group" aria-label="Day">${days.map(d => `<button type="button" data-d="${d}"${d === day ? ' class="on"' : ''}>${esc(landDayName(d))}</button>`).join('')}</div>
     <div class="ldsum"><b>${plural(s.boats, 'boat')} · ${plural(s.a, 'angler')}</b>${landList(s.f, 6, true) || '<br>No fish counted yet.'}${best ? `<br><span class="mut">Top boat for ${esc(spLow(h))}:</span> <b>${esc(best.b)}</b> <span class="mut">(${esc(LAND.byId[best.l].n)})</span>, ${kept(best)} ${best.a ? `for ${plural(best.a, 'angler')}` : ''}` : ''}</div>
     ${Object.entries(byLand).map(([id, ts]) => { const l = LAND.byId[id];
       return `<h3 class="ldland">${esc(l.n)}${httpsUrl(l.url) ? ` <a href="${esc(httpsUrl(l.url))}" target="_blank" rel="noopener noreferrer">counts ↗</a>` : ''}</h3><ul class="ldboats">${ts.map(t => `<li><b>${esc(t.b)}</b> <span class="mut">· ${esc(tripTxt(t.t))}${t.a ? ` · ${plural(t.a, 'angler')}` : ''}</span><br>${t.f.length ? landList(Object.fromEntries(t.f.map(x => [x[0], [x[1], x[2], x[3] || '']])), 99, true) : '<span class="mut">No count posted yet.</span>'}</li>`).join('')}</ul>`; }).join('')}
@@ -6519,7 +6519,7 @@ function landHead() {
   const near = landNear(SP && SP.ports[S.port]); if (!near) return { none: true };
   const days = landDays(near.id); if (!days.length) return { none: true };
   const tr = landPortTrips(near.id, days[0]), s = landSum(tr), top = landOrder(s.f)[0];
-  return { n: near.n, day: landDayName(days[0]), paused: landPaused() ? landPauseTxt() : '', boats: s.boats, topN: top || null, top: top ? (s.f[top][0] ? `${s.f[top][0]} ${spLow(top)}` : `${s.f[top][1]} ${spLow(top)} released`) : null };
+  return { n: near.n, day: landDayName(days[0]), paused: landPaused() ? landPauseTxt(days[0]) : '', boats: s.boats, topN: top || null, top: top ? (s.f[top][0] ? `${s.f[top][0]} ${spLow(top)}` : `${s.f[top][1]} ${spLow(top)} released`) : null };
 }
 function landNear(port) {   // the landings' harbor for the app's home port, if there's one within 15 km (Point Loma's is in the bay, 6 nm in)
   if (!LAND || !port) return null; let b = null;

@@ -133,6 +133,13 @@ for env in ('1', None):
           and any('socalfishreports.com/dock_totals/boats.php' in u for u in asked), asked)
     check(f'{nm}: new counts, no paused flag', body is not None and 'paused' not in body and any(t['d'] == '2026-12-14' for t in body['trips']), (body and list(body), log))
 
+# The kept copy is renewed by every good read while the counts are on, so the first paused run already has one and an old pause's copy can't come back
+asked, body, log, code = run('1', copy.deepcopy(OLD), last=dict(copy.deepcopy(OLD), trips=OLD['trips'][:1], paused=True))
+check('on: a good read replaces the kept copy with the counts it just read', body is not None and run.last == body and any(t['d'] == '2026-12-14' for t in run.last['trips']), run.last and len(run.last['trips']))
+fresh = run.last
+asked, body, log, code = run('0', None, last=fresh)
+check('off for the first time while our own site is out: the counts read before the pause go out, marked paused', site(asked) == [] and body == dict(fresh, paused=True), (asked, log))
+
 young = dict(copy.deepcopy(OLD), paused=True, built=throttle.dt.datetime.now(throttle.dt.timezone.utc).isoformat(timespec='seconds'))
 asked, body, log, code = run('1', young)
 check('on again: a paused copy built minutes ago is not reused by the 2-hour pace; the sites are read', len(site(asked)) > 0 and body is not None and 'paused' not in body, (asked, log))
