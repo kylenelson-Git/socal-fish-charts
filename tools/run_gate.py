@@ -258,8 +258,26 @@ def build_farm(fixture, minified=None, into=None):
     return farm
 
 
+# Python's own http.server, with one change: 1024 connections may wait instead of 5. A page asks for dozens of files at once, and on a busy
+# machine the sixth was turned away and came a second or more late, or never: a page without its data or its styles failed a good test.
+SERVER = '''import functools, http.server as h, sys
+class Server(h.ThreadingHTTPServer):
+    request_queue_size = 1024
+Server(('127.0.0.1', int(sys.argv[1])), functools.partial(h.SimpleHTTPRequestHandler, directory=sys.argv[2])).serve_forever()
+'''
+
+
+def turned_away():
+    """How many connections this network has turned away because too many were waiting (0 if the machine doesn't say)."""
+    try:
+        names, counts = [x.split() for x in open('/proc/net/netstat') if x.startswith('TcpExt:')]
+        return int(counts[names.index('ListenOverflows')])
+    except (OSError, ValueError):
+        return 0
+
+
 def start_server(web, port):
-    p = subprocess.Popen([sys.executable, '-m', 'http.server', str(port), '--bind', '127.0.0.1', '--directory', web],
+    p = subprocess.Popen([sys.executable, '-c', SERVER, str(port), web],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     for _ in range(100):
         if p.poll() is not None:
@@ -289,7 +307,7 @@ def run_one(f, s, farm, url, env):
     cmd = (['node', path] if f.endswith('.mjs') else [sys.executable, path]) + {'url': [url], 'web': [os.path.join(farm, 'web')], 'none': []}[style]
     limit = s.get('timeouts', {}).get(f, s.get('timeout_s', 300))
     log = os.path.join(farm, 'gate-logs', f + '.log')
-    t0 = time.monotonic()
+    t0, away = time.monotonic(), turned_away()
     with open(log, 'w') as out:
         p = subprocess.Popen(cmd, cwd=farm, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
         try:
@@ -309,11 +327,15 @@ def run_one(f, s, farm, url, env):
         verdict, why = 'skipped', SKIPPED.search(text) and text[SKIPPED.search(text).start():].splitlines()[0]
     else:
         verdict = 'passed'
+    away = turned_away() - away
+    if verdict == 'failed' and away:      # said, never excused: the file still failed
+        text = text.rstrip() + f'\n(connections turned away while it ran: {away} times, retries counted; a page may have missed a file)\n'
     return verdict, why, secs, text
 
 
 def show(f, verdict, why, secs, text):
-    print('\n'.join(text.rstrip().splitlines()[-25:]))
+    lines = text.rstrip().splitlines()
+    print('\n'.join([x for x in lines[:-25] if x.startswith('FAIL')][:60] + lines[-25:]))      # the end of it, and every failure before that
     print(f'-> {verdict.upper()} in {secs:.0f} s' + (f' ({why})' if why else ''))
     print('::endgroup::', flush=True)
     if verdict == 'failed':

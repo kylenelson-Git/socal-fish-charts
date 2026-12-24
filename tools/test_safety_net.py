@@ -129,6 +129,29 @@ rc, out = run(mini({'gate': ['test_crash.py']}, {'test_crash.py': CRASH}))
 check('a test that crashes fails', rc != 0 and '1 failed' in summary(out), out)
 rc, out = run(mini({'gate': ['test_failline.py']}, {'test_failline.py': FAIL_LINE}))
 check('a test that prints FAIL but exits 0 fails', rc != 0 and '1 failed' in summary(out), out)
+# A busy page asks for many files at once: the gate's server keeps them all waiting, and turns none away (Python's own lets 5 wait; the rest stall or are lost)
+CROWD = """import re, socket, sys
+port = int(re.search(r':(\\d+)/', sys.argv[1]).group(1))
+def turned_away():
+    a, b = [x.split() for x in open('/proc/net/netstat') if x.startswith('TcpExt:')]; return int(b[a.index('ListenOverflows')])
+was, many = turned_away(), []
+for _ in range(300):
+    s = socket.socket(); s.setblocking(False); s.connect_ex(('127.0.0.1', port)); many.append(s)
+got = 0
+for s in many:
+    s.settimeout(20); s.sendall(b'GET /index.html HTTP/1.0\\r\\n\\r\\n'); got += b'<title>mini' in b''.join(iter(lambda: s.recv(9999), b''))
+print('answered', got, 'turned away', turned_away() - was); assert got == 300
+print('ALL PASS' if turned_away() == was else 'FAIL turned away')
+"""
+rc, out = run(mini({'gate': ['test_crowd.py']}, {'test_crowd.py': CROWD}))
+check('300 requests at once: none is turned away', rc == 0 and 'answered 300 turned away 0' in out, out)
+LATE = "import socket, sys, re\nport = int(re.search(r':(\\d+)/', sys.argv[1]).group(1))\ns = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(1)\nc = []\nfor _ in range(9):\n    x = socket.socket(); x.setblocking(False); x.connect_ex(s.getsockname()); c.append(x)\nimport time; time.sleep(1.5)\nprint('FAIL on purpose'); sys.exit(1)\n"
+rc, out = run(mini({'gate': ['test_late.py']}, {'test_late.py': LATE}))
+check('a failed file says when connections were turned away while it ran', rc == 1 and 'connections turned away while it ran' in out, out)
+EARLY = "print('FAIL the early one: 3')\nfor i in range(40): print('PASS', i)\nprint('40 passed, 1 failed')\n"
+for more in ([], ['--jobs', '2']):
+    rc, out = run(mini({'gate': ['test_early.py', 'test_ok.py']}, {'test_early.py': EARLY, 'test_ok.py': OK}), *more)
+    check(f'a failure far up in a long printout is still shown {more}', rc == 1 and out.count('FAIL the early one: 3') == 1, out)
 rc, out = run(mini({'gate': ['test_failslist.py']}, {'test_failslist.py': FAILS_LIST}))
 check('a test that prints a list of FAILS fails', rc != 0, out)
 rc, out = run(mini({'gate': ['test_failsnone.py']}, {'test_failsnone.py': FAILS_NONE}))
@@ -182,7 +205,7 @@ port = sys.argv[1].rstrip('/').rsplit(':', 1)[1]
 for pid in filter(str.isdigit, os.listdir('/proc')):
     try: c = open(f'/proc/{pid}/cmdline', 'rb').read().split(b'\\0')
     except OSError: continue
-    if b'http.server' in c and port.encode() in c and os.path.dirname(os.path.dirname(os.path.abspath(__file__))).encode() in b' '.join(c): os.kill(int(pid), signal.SIGKILL)
+    if any(b'serve_forever' in x for x in c) and port.encode() in c and os.path.dirname(os.path.dirname(os.path.abspath(__file__))).encode() in b' '.join(c): os.kill(int(pid), signal.SIGKILL)
 print('ALL PASS')
 """
 STUCK = "import os, signal; os.kill(os.getppid(), signal.SIGSTOP); print('ALL PASS')\n"   # the file's own run never ends
@@ -248,7 +271,7 @@ check('suites.json never gets more at once than the machine\'s cores less one', 
 rc, out, seen = many({'test_a.py': OK, 'test_skip.py': SKIP}, '--jobs', '2')
 check('a skip among several is still counted and named', rc == 0 and '1 passed, 0 failed' in summary(out) and '1 skipped' in summary(out) and 'SKIPPED: test_skip.py' in out, out)
 rc, out, seen = many({'test_a.py': SLOW, 'test_alone.py': SLOW, 'test_c.py': SLOW, 'test_d.py': SLOW, 'test_alone2.py': SLOW}, '--jobs', '3', more={'alone': ['test_alone.py', 'test_alone2.py']})
-over = [(a, b) for a in ('test_alone.py', 'test_alone2.py') for b in seen if a != b and seen[a]['start'][0] < seen[b]['end'][0] and seen[b]['start'][0] < seen[a]['end'][0]]
+over = [f'{f} never ran' for f in ('test_alone.py', 'test_alone2.py') if f not in seen] or [(a, b) for a in ('test_alone.py', 'test_alone2.py') for b in seen if a != b and seen[a]['start'][0] < seen[b]['end'][0] and seen[b]['start'][0] < seen[a]['end'][0]]
 check('a file marked to run alone never shares its time with another', rc == 0 and '5 passed' in summary(out) and not over, [over, out])
 rc, out, seen = many({'test_a.py': SLOW, 'test_b.py': SLOW}, more={'alone': ['test_gone.py']})
 check('a name in "alone" that is no gate file fails the run (a typo would drop the protection)', rc == 2 and 'test_gone.py' in out and not seen, out)
