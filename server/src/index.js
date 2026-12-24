@@ -54,7 +54,7 @@
    POST   /v1/crews/:id/claim                 a member takes the lead of a group nobody leads (groups made before leaders), or
                                               whose leader's phone hasn't checked it in 14 days (a lost or reset phone)
    DELETE /v1/crews/:id/members/me            leave; when the leader leaves, the longest-standing member takes over; when the last
-                                              member leaves, the group is deleted
+                                              member leaves, the group is deleted (see mk there for the exception)
    POST   /v1/crews/:id/live                  { ct, iv } a member's position, scrambled (at most every 10 s), or { stop: true }
    GET    /v1/crews/:id/live                  -> { now, live: [{ mid, ts, ct, iv }] }   the members sharing, sent in the last 20 min
                                               (GET .../posts also says how many: { live })
@@ -388,8 +388,9 @@ export class Crew {
         const m = { ...meta, mn: Math.max(0, (meta.mn || 1) - 1), rev: rev + 1 };
         if (lead) { const rest = [...(await this.s.list({ prefix: 'm:' })).values()].sort((a, b) => a.ts - b.ts); m.lead = rest.length ? rest[0].mid : null; if (!m.lead) m.v = 2; }
         // mk: made with its maker as a member (or its invite replaced since), so nobody uses it with the invite alone. Groups from before Dec 24
-        // don't say; one whose maker has just left does. Any other might be from before members, and is left for whoever hasn't joined yet
-        if (!m.mk) { if (rec && rec.ts === meta.created) m.mk = 1; else if (this.deserted(m)) m.old = 1; }
+        // don't say; one whose maker has just left, or with a replaced invite, does. Any other might be from before members, and is left for whoever hasn't joined yet
+        if (!m.mk) { if (meta.inv || (rec && rec.ts === meta.created)) m.mk = 1; else if (this.deserted(m)) m.old = 1; }
+        if (m.old) m.seen = t;   // (its 180 quiet days count from here: the check-ins went with the members)
         if (this.deserted(m)) { await this.gone(t); return json({ ok: true, lead: null }); }   // the last one out: nothing stays for whoever still has the link
         await this.s.put('meta', m); return json({ ok: true, lead: m.lead || null });
       }
@@ -397,14 +398,13 @@ export class Crew {
         const b = await body(), rec = await this.s.get('m:' + me); if (!b || !box(b.name) || !rec) return json({ error: 'bad name' }, 400);
         await this.s.put({ ['m:' + me]: { ...rec, name: b.name }, meta: { ...meta, rev: rev + 1 } }); return json({ ok: true });
       }
-      if (path.length === 2 && path[1] === 'remove' && M === 'POST') {   // several at once: they're all out before the new invite is there for anyone to read
+      if (path.length === 2 && path[1] === 'remove' && M === 'POST') {   // several at once: they're all out before the new invite is there for anyone to read (with none of them left here, the invite is still replaced: they had the old one)
         if (!lead) return json({ error: 'only the leader can' }, 403);
         const b = await body(), ids = b && Array.isArray(b.mids) && b.mids.length && b.mids.length <= MAX_MEMBERS && b.mids.every(x => typeof x === 'string' && MID.test(x)) ? [...new Set(b.mids)] : null;
         if (!ids || ids.includes(me)) return json({ error: 'bad members' }, 400);
         const them = (await Promise.all(ids.map(x => this.s.get('m:' + x)))).filter(Boolean);
         if (!meta.max && !(await this.newInvite(b, meta))) return json({ error: 'a new invite is needed' }, 400);
-        if (!them.length) return json({ error: 'no such member' }, 404);
-        if (meta.max) { await this.end(t); return json({ ok: true, removed: 1 }); }
+        if (meta.max) { if (!them.length) return json({ error: 'no such member' }, 404); await this.end(t); return json({ ok: true, removed: 1 }); }
         if (this.changed(b, meta)) return json({ error: 'changed', rev }, 409);
         await this.takeOut(them, meta, b, rev); return json({ ok: true, removed: them.length, rev: rev + 1 });
       }
@@ -475,17 +475,17 @@ export class Crew {
     return false;
   }
   lapsed(t, meta) { return !!meta.max && (meta.mn || 0) < meta.max && t - meta.created >= PAIR_DAYS * DAY; }   // a pair still waiting for its second member
-  deserted(meta) { return meta.v === 2 && !meta.old && !meta.lead && !(meta.mn > 0); }   // had members from the start, and the last one left (old: made before members, so there may be phones that haven't joined yet)
+  deserted(meta) { return meta.v === 2 && !meta.old && !meta.lead && !(meta.mn > 0); }   // had members from the start, and the last one left (old: maybe from before members, so there may be phones that haven't joined yet)
   async wipe() { await this.s.deleteAll(); this.live.clear(); this.chg.clear(); }
   async gone(t) { await this.wipe(); await this.s.put('meta', { ended: t, hs: [] }); await this.s.setAlarm(t + ENDED_DAYS * DAY); }   // nothing kept but when it ended: its id can't be taken again by someone with an old link
   async newInvite(b, meta) { return !!b && HEX64.test(b.auth || '') && b.auth !== meta.auth && box(b.inv) && !(await this.s.get('h:' + b.auth)); }
-  changed(b, meta) { return b.rev != null && !(b.rev >= (meta.jr || 0)); }   // someone joined after the list the leader was looking at (jr: the rev of the newest join). A new name or a leave doesn't count: renaming can't dodge a removal
+  changed(b, meta) { return b.rev != null && !(b.rev >= (meta.jr || 0)); }   // someone joined after the list the leader was looking at (jr: the rev of the newest join). A new name or a leave doesn't count
   async takeOut(them, meta, b, rev) {   // members out, their push addresses and positions with them, and the new invite in
     const ks = them.flatMap(m => ['m:' + m.mid, 'h:' + m.h]).concat('h:' + meta.auth);   // ('h:' + the old invite: stored by a join from before Dec 24, which it no longer opens anything for)
     for (let i = 0; i < ks.length; i += 128) await this.s.delete(ks.slice(i, i + 128));
     for (const m of them) { await this.dropSubs(m.mid); this.live.delete(m.mid); }
     // what they, and anyone else who's gone, sent no longer counts against the others; the new invite starts with its own count of new
-    // members; and nobody can be left outside with the old one (old, below)
+    // members; and the old one opens nothing any more, so there's nobody to keep the group for once it empties (old: see deserted)
     const rl = await this.sentLately(now()), here = await this.here(), rest = l => l.filter(x => !x[1] || here.has(x[1])); this.from = [];
     const { old, ...kept } = meta; void old;
     await this.s.put({ rl: { p: rest(rl.p), c: rest(rl.c) }, meta: { ...kept, mk: 1, auth: b.auth, inv: b.inv, mn: Math.max(1, (meta.mn || 1) - them.length), rev: rev + 1, jt: [] } });
