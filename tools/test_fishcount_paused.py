@@ -12,6 +12,7 @@ With the same data not paused, no paused line shows anywhere.
     python3 tools/run_gate.py --only test_fishcount_paused.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_fishcount_paused.py)"""
 import asyncio, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time (tools/patient.py)
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('BAIT_SHOTS', '/tmp/fishcount-paused'); os.makedirs(OUT, exist_ok=True)
 fails, passes = [], 0
