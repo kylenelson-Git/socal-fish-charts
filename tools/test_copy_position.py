@@ -79,7 +79,8 @@ async def main():
             s = await press(pg, "#readout .x"); check("the_card_closes", not s["me"] and not s["spot"] and s["boats"] == 1, s["me"]); await close(ctx, "basics", errs)
 
         async def old():   # 4: an old position
-            ctx, pg, errs = await page(); await locate(pg); await pg.clock.fast_forward(55000); await pg.evaluate("window.__clip = 'before'"); s = await tap(pg); check("under_a_minute_is_current", s["clip"] == TXT and "seconds ago" in s["age"], [s["clip"], s["age"]]); await press(pg, "#readout .x")
+            ctx, pg, errs = await page(); t0 = await pg.evaluate("Date.now()"); await locate(pg); spent = await pg.evaluate("Date.now()") - t0   # (counted in: finding the boat takes seconds on a busy computer)
+            await pg.clock.fast_forward(max(0, 55000 - int(spent))); await pg.evaluate("window.__clip = 'before'"); s = await tap(pg); check("under_a_minute_is_current", s["clip"] == TXT and "seconds ago" in s["age"], [s["clip"], s["age"]]); await press(pg, "#readout .x")
             await pg.evaluate("window.__clip = 'before'"); await pg.clock.fast_forward(195000); n = (await st(pg))["asked"]; s = await tap(pg); await shot(pg, "390-old"); check("an_old_position_is_not_copied", s["me"] and s["clip"] == "before" and s["head"] == "Not copied", [s["clip"], s["head"]])
             check("it_says_how_old", "4 minutes old" in s["why"] and s["go"] == "Copy anyway", [s["why"], s["go"]]); check("and_asks_the_phone_once", s["asked"] == n + 1 and (await pg.evaluate("window.__opts.maximumAge")) == 0 and "no new one yet" in s["why"], [n, s["asked"], s["why"]])
             await pg.clock.run_for(70000); s = await st(pg); check("its_age_counts_on", "5 minutes old" in s["why"] or "6 minutes old" in s["why"], s["why"]); check("without_asking_again", s["asked"] == n + 1, s["asked"])
