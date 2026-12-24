@@ -1,0 +1,93 @@
+"""NASA's own copy of the gap-free temperature blend (MUR), for when NOAA's West Coast servers can't deliver it (Dec 24, 2026; the spec's
+"NASA's own copy of the gap-free temperature blend (MUR): the requirement"). fetch.py uses it only after its own m_mur download has
+failed, and only with SFC_MUR_NASA=1. l3s_nasa.py does the work (catalog, login, time limit, what may replace what); this file says
+what the map is and reads it.
+
+The data: JPL MUR L4 v4.1 (doi.org/10.5067/GHGMR-4FJ04), made by NASA JPL and kept by NASA's PO.DAAC: the very files NOAA's ERDDAP serves
+as jplMURSST41. One map a day for the whole world on a 0.01 degree grid, 89.99 S going north, analysed_sst in kelvin, land empty. NASA's
+OPeNDAP server cuts out our box and every second cell, as fetch.py asks NOAA for it. NASA open data, free for commercial use; the
+map's credit, NASA JPL MUR, is the same either way. Written as the CSV NOAA's ERDDAP gives (degree_C).
+
+    python3 mur_nasa.py --probe DIR NOAA.csv    read-only: NASA's days beside a NOAA copy of the same days -> DIR/summary.json
+"""
+import datetime as dt, json, math, os, re, sys, urllib.parse
+import numpy as np
+from big_cfg import LON0, LAT0, LON1, LAT1
+import pace
+from l3s_nasa import Damaged, NasaError, TimesUp, _one, stand_in, why
+
+SWITCH = "SFC_MUR_NASA"
+SHORT_NAME = "MUR-JPL-L4-GLOB-v4.1"
+FEED, HOUR = "m_mur", "09"
+MAX_BYTES = 20_000_000               # a day's box is under 1 MB; more means the box was ignored
+STEP, STRIDE = 0.01, 2
+T_MIN, T_MAX = 5.0, 35.0             # degrees C, all but the coldest and warmest 1% of the water
+MED_MIN, MED_MAX = 9.0, 28.0         # and the day's median
+MIN_WATER = 0.3                      # the blend has no gaps: at least this share of the box has a value (the rest is land)
+HEADER = "time,latitude,longitude,analysed_sst\nUTC,degrees_north,degrees_east,degree_C\n"
+NAME = re.compile(r"(\d{8})090000-JPL-L4_GHRSST-SSTfnd-MUR-GLOB-v02\.0-fv04\.1")
+# the box, on the grid's cell centers (89.99 S going north, 179.99 W going east)
+I0, I1 = round((LAT0 + 89.99) / STEP), round((LAT1 + 89.99) / STEP)
+J0, J1 = round((LON0 + 179.99) / STEP), round((LON1 + 179.99) / STEP)
+NY, NX = (I1 - I0) // STRIDE + 1, (J1 - J0) // STRIDE + 1
+
+def box_url(url):
+    la, lo = f"[{I0}:{STRIDE}:{I1}]", f"[{J0}:{STRIDE}:{J1}]"
+    return f"{url}.dap.nc4?dap4.ce=" + urllib.parse.quote(f"/time;/lat{la};/lon{lo};/analysed_sst[0:1:0]{la}{lo}", safe="")
+
+def read_day(path, day):
+    """A day's box -> CSV lines, as NOAA's ERDDAP writes them. Anything not as the contract says is an error, never a guess."""
+    import h5py
+    try:
+        with h5py.File(path, "r") as f:
+            la, lo, t = (np.asarray(f[k][...], float).reshape(-1) for k in ("lat", "lon", "time")); s = f["analysed_sst"]
+            unit, scale, off, fill = str(_one(s, "units", "")).lower(), _one(s, "scale_factor"), _one(s, "add_offset"), _one(s, "_FillValue")
+            tunit, raw = str(_one(f["time"], "units", "")), np.asarray(s[...])
+    except TimesUp: raise
+    except Exception as e:  # noqa: BLE001 - h5py raises OSError, KeyError, ValueError on a damaged or different file
+        raise Damaged(f"unreadable file ({type(e).__name__})") from None
+    if unit != "kelvin" or None in (scale, off, fill): raise NasaError(f"temperature isn't packed kelvin (units {unit!r})")
+    if not np.issubdtype(raw.dtype, np.integer): raise NasaError("temperature isn't packed kelvin (already unpacked)")
+    if len(la) != NY or len(lo) != NX or raw.size != NY * NX: raise NasaError(f"wrong size {len(la)} x {len(lo)}")
+    glat, glon = LAT0 + STEP * STRIDE * np.arange(NY), LON0 + STEP * STRIDE * np.arange(NX)
+    if not (np.abs(la - glat).max() <= 0.002 and np.abs(lo - glon).max() <= 0.002):
+        raise NasaError(f"the grid isn't where it should be ({la[0]:.2f} to {la[-1]:.2f}, {lo[0]:.2f} to {lo[-1]:.2f})")
+    if not tunit.startswith("seconds since 1981-01-01") or len(t) != 1: raise NasaError(f"unexpected time ({tunit!r})")
+    if pace.iso(dt.datetime(1981, 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(seconds=t[0]))[:10] != day[:10]: raise NasaError("the file is for another day")
+    raw = raw.reshape(NY, NX); c = np.where(raw == fill, np.nan, raw * float(scale) + float(off) - 273.15); w = c[np.isfinite(c)]
+    if w.size < MIN_WATER * c.size: raise NasaError(f"only {w.size} of {c.size} cells have a temperature")
+    if not (T_MIN <= np.percentile(w, 1) and np.percentile(w, 99) <= T_MAX and MED_MIN <= np.median(w) <= MED_MAX):
+        raise NasaError(f"temperatures out of range ({w.min():.1f} to {w.max():.1f} C)")
+    lat, lon = [f"{x:.2f}" for x in glat], [f"{x:.2f}" for x in glon]
+    return [f"{day},{lat[i]},{lon[j]},{'NaN' if math.isnan(c[i, j]) else format(c[i, j], '.3f')}\n" for i in range(NY) for j in range(NX)]
+
+def compare(nasa_csv, noaa_csv):
+    """The proof the requirement asks for: the two copies of the same days, cell by cell, land included."""
+    import pandas as pd
+    a, b = (pd.read_csv(p, skiprows=[1]) for p in (nasa_csv, noaa_csv))
+    for x in (a, b): x["i"] = np.rint(x.latitude * 100).astype(int); x["j"] = np.rint(x.longitude * 100).astype(int)
+    out = {"days": {}, "nasa_days": sorted(a.time.unique()), "noaa_days": sorted(b.time.unique())}
+    for t in sorted(set(a.time) & set(b.time)):
+        m = a[a.time == t].merge(b[b.time == t], on=["i", "j"]); wa, wb = m.analysed_sst_x.notna(), m.analysed_sst_y.notna()
+        diff = (m.analysed_sst_x - m.analysed_sst_y)[wa & wb].abs()
+        out["days"][t[:10]] = {"cells_nasa": int((a.time == t).sum()), "cells_noaa": int((b.time == t).sum()), "same_place": len(m), "water_nasa": int(wa.sum()), "water_noaa": int(wb.sum()),
+                               "water_both": int((wa & wb).sum()), "nasa_C": [round(float(x), 2) for x in m.analysed_sst_x.quantile([0, .01, .5, .99, 1])] if wa.any() else None,
+                               "within_0.01C": round(float((diff <= 0.01).mean()), 4) if len(diff) else None, "worst_C": round(float(diff.max()), 3) if len(diff) else None}
+    d = list(out["days"].values())
+    out["pass"] = len(d) >= 2 and all(x["same_place"] == x["cells_nasa"] == x["cells_noaa"] and x["water_both"] == x["water_nasa"] == x["water_noaa"] > 0 and x["within_0.01C"] >= 0.99 for x in d)
+    return out
+
+def probe(outdir, noaa):
+    os.makedirs(outdir, exist_ok=True); csv = os.path.join(outdir, "m_mur_nasa.csv"); s = {"checked": pace.iso(dt.datetime.now(dt.timezone.utc)), "pass": False}
+    try:
+        stand_in(csv, None, False, {}, src=sys.modules[__name__])
+        try: via = json.load(open(os.path.join(os.path.dirname(noaa), "status.json")))["m_mur"].get("via")
+        except (OSError, ValueError, KeyError): via = None
+        if via: s["note"] = "the copy in hand is NASA's own: nothing to compare with"
+        elif os.path.exists(noaa): s.update(compare(csv, noaa))
+        else: s["note"] = "no NOAA copy to compare with"
+    except Exception as e: s["error"] = why(e)  # noqa: BLE001
+    json.dump(s, open(os.path.join(outdir, "summary.json"), "w"), indent=1); print(json.dumps(s, indent=1)); return s
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--probe"]:
+    sys.exit(0 if probe(sys.argv[2], sys.argv[3]).get("pass") else 1)

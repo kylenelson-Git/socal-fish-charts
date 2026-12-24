@@ -1,0 +1,42 @@
+# One read-only comparison of NASA's copy of the blend with the NOAA copy the data build still holds (pipeline/mur_nasa.py --probe;
+# the spec). Runs only when this file is pushed to the branch below. No Pages, no deploy, no commits, no cache saved. The
+# login reaches one step, as environment variables; only day-by-day counts and temperatures are printed and kept.
+name: Blend check (NASA beside NOAA)
+on:
+  push:
+    branches: [claude/project-thread-qdmb43]
+    paths: [.github/workflows/mur-probe.yml]
+permissions:
+  contents: read
+concurrency:
+  group: mur-probe
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install --quiet numpy==2.5.3 pandas==3.0.5 h5py==3.16.0
+      - name: The NOAA copy the data build holds (read only)
+        uses: actions/cache/restore@v5
+        with:
+          path: pipeline/in
+          key: feeds-none
+          restore-keys: feeds-
+      - name: Compare
+        working-directory: pipeline
+        env:
+          EARTHDATA_USERNAME: ${{ secrets.EARTHDATA_USERNAME }}
+          EARTHDATA_PASSWORD: ${{ secrets.EARTHDATA_PASSWORD }}
+        run: timeout 240 python3 mur_nasa.py --probe "$RUNNER_TEMP/mur" in/m_mur.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mur-probe
+          path: ${{ runner.temp }}/mur/summary.json
+          retention-days: 14
