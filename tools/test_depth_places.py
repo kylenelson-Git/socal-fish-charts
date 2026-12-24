@@ -1,0 +1,66 @@
+"""Depths you can trust: the numbers behind the fix (spec: "Depths you can trust, and closed areas"). No browser, no network.
+- web/depth.js carries the same boxes as pipeline/depth_places.json, which holds the evidence
+- the list rule: at least a fifth of a place's independent readings are wrong
+- the builder of the app's own close-up tiles brings NOAA's side to low water exactly as the app does, and nowhere else
+- the shipped close-up tiles: the squares that touch the high-water area are marked rebuilt, and The 43 and Farnsworth match the sonar
+    python3 tools/run_gate.py --only test_depth_places.py"""
+import json, math, os, re, sys, zlib
+import numpy as np
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, os.path.join(ROOT, "pipeline"))
+fails = []
+def check(name, ok, info=""):
+    print(f"{'PASS' if ok else 'FAIL'} {name}{'' if ok else ': ' + str(info)[:500]}", flush=True)
+    if not ok: fails.append(name)
+P = json.load(open(os.path.join(ROOT, "pipeline", "depth_places.json"))); T = P["tide"]; JS = open(os.path.join(ROOT, "web", "depth.js")).read()
+
+# ---------- one list ----------
+def js_list(name):
+    m = re.search(rf"\b{name}\s*=\s*(\[\[.*?\]\])", JS, re.S); return json.loads(m.group(1)) if m else None
+check("app_high_water_boxes_match", js_list("HIGH_IN") == T["in"], js_list("HIGH_IN"))
+check("app_not_boxes_match", js_list("HIGH_NOT") == T["notIn"], js_list("HIGH_NOT"))
+m = re.search(r"\bHIGH_Q\s*=\s*(\d+)", JS); check("app_shift_matches", bool(m) and int(m.group(1)) == T["quarterMeters"], m and m.group(1))
+places = P["uncertain"]["places"]; check("app_uncertain_places_match", js_list("DOUBT") == [p["box"] for p in places], js_list("DOUBT"))
+check("ten_places", len(places) == 10, len(places))
+for p in places: check(f"list_rule {p['name']}", p["wrong"] >= p["readings"] / 5 and p["readings"] >= 9 and p["why"], p)
+for p in places + P["noaaInstead"]["places"]: s, w, n, e = p["box"]; check(f"box_is_a_box {p['name']}", 30 < s < n < 35 and -121 < w < e < -116, p["box"])
+
+# ---------- the builder ----------
+import usgs_depth as U
+IN = {"Ventura flats": (34.20, -119.40), "Santa Barbara": (34.38, -119.70), "Santa Rosa Island": (33.90, -120.05), "Santa Monica Bay": (33.90, -118.60), "north of Santa Barbara Island": (33.60, -119.03), "just north of 33.85": (33.851, -118.60), "just west of 118.90": (33.50, -118.901),
+      "just north of 33.77": (33.771, -119.80), "just east of 119.14": (33.50, -119.139)}
+OUT = {"La Jolla": (32.87, -117.30), "Catalina": (33.40, -118.40), "Dana Point": (33.44, -117.75), "San Nicolas": (33.23, -119.40), "Cortes Bank": (32.45, -119.10), "Long Beach": (33.70, -118.15), "just south of 33.85": (33.849, -118.60), "just east of 118.90": (33.50, -118.899),
+       "just south of 33.77": (33.769, -119.80), "just west of 119.14": (33.50, -119.141), "just north of 34.62": (34.621, -120.30), "just south of 33.20": (33.199, -119.00)}
+fix = getattr(U, "low_water", None); check("builder_has_the_correction", callable(fix))
+if callable(fix):
+    for n, (la, lo) in IN.items(): g = fix(np.array([[-20.0]]), np.array([[la]]), np.array([[lo]])); check(f"shallower {n}", abs(float(g[0, 0]) + 18.5) < 1e-6, g)
+    for n, (la, lo) in OUT.items(): g = fix(np.array([[-20.0]]), np.array([[la]]), np.array([[lo]])); check(f"unchanged {n}", float(g[0, 0]) == -20.0, g)
+    la, lo = IN["Ventura flats"]; e = np.array([[-20.0, -2.0, -1.6, -1.5, -.6, -.01, 0.0, .3, 9.0, np.nan]]); g = fix(e.copy(), np.full(e.shape, la), np.full(e.shape, lo))[0]
+    check("wet_stays_wet_and_land_stays_put", np.allclose(g[:9], [-18.5, -.5, -.25, -.25, -.25, -.25, 0, .3, 9]) and np.isnan(g[9]), g)
+own = getattr(U, "noaa_only", None); check("builder_knows_where_to_use_noaa", callable(own))
+if callable(own):
+    for p in P["noaaInstead"]["places"]:
+        s, w, n, e = p["box"]; k = own(np.array([[(s + n) / 2, s + 1e-5, s - .004]]), np.array([[(w + e) / 2] * 3]))
+        check(f"only_noaa_inside {p['name']}", k[0, 0] == 0 and k[0, 1] == 0 and k[0, 2] == 1, k)
+        g = own(np.array([[s - d / 111e3 for d in (0, 30, 64, 100, 140)]]), np.array([[(w + e) / 2] * 5]))[0]; check(f"no_step_at_its_edge {p['name']}", g[0] < .02 and g[4] == 1 and np.all(np.diff(g) >= 0) and .3 < g[2] < .7, g)
+
+# ---------- the shipped tiles ----------
+def tile(z, x, y):
+    b = open(os.path.join(ROOT, "web", "tiles", "usgs", str(z), str(x), f"{y}.bin"), "rb").read(); assert b[:4] == b"SFD1"
+    d = np.frombuffer(zlib.decompress(b[4:]), "<i2").reshape(258, 258).astype(np.int64); d = d.copy(); d[:, 0] = np.cumsum(d[:, 0]); return (np.cumsum(d, 1) + 32768) % 65536 - 32768
+def feet(la, lo, z):
+    n = 2 ** z; X = (lo + 180) / 360 * n; Y = (1 - math.asinh(math.tan(math.radians(la))) / math.pi) / 2 * n; g = tile(z, int(X), int(Y))
+    gx, gy = (X % 1) * 256 + .5, (Y % 1) * 256 + .5; i, j = int(gx), int(gy); fx, fy = gx - i, gy - j
+    return -((g[j, i] * (1 - fx) + g[j, i + 1] * fx) * (1 - fy) + (g[j + 1, i] * (1 - fx) + g[j + 1, i + 1] * fx) * fy) / 4 * 3.28084
+for p in P["noaaInstead"]["places"]:
+    for la, lo, sonar in p["sonar"]:
+        for z in (14, 15): f = feet(la, lo, z); check(f"matches_sonar {p['name']} {la} z{z}", abs(f - sonar) <= 50, f"app {f:.0f} ft, sonar {sonar}")
+ix = json.load(open(os.path.join(ROOT, "web", "data", "usgs.json")))
+def touches(x, y):   # any sample of the square in the high-water area (the corners and a grid between them)
+    s, w, n, e = U.tile_ll(14, x, y); la, lo = np.meshgrid(np.linspace(s, n, 65), np.linspace(w, e, 65), indexing="ij"); near = any(b[0] < n and b[2] > s and b[1] < e and b[3] > w for b in [p["box"] for p in P["noaaInstead"]["places"]])
+    return bool(U.high_water(la, lo).any()) or near
+if callable(getattr(U, "high_water", None)):
+    want = {(r[0], r[1]) for r in ix["tiles"] if touches(r[0], r[1])}; got = {(r[0], r[1]) for r in ix["tiles"] if len(r) > 4 and r[4]}
+    check("every_square_there_is_marked_rebuilt", len(want) > 500 and want <= got, f"{len(want)} wanted, {len(got)} marked, missing {sorted(want - got)[:5]}")
+    check("only_squares_there_are_marked", got and all(U.near_fix(x, y) for x, y in got), sorted(got - want)[:5])
+check("same_squares_as_before", len(ix["tiles"]) == 2016 and ix["stats"]["z15"] == 8064, ix["stats"])
+print("FAILS:", fails if fails else "none"); sys.exit(1 if fails else 0)

@@ -105,7 +105,9 @@
     "test_copy_position.py",
     "test_track_lines.py",
     "test_map_labels.py",
-    "test_goto_layers.py"
+    "test_goto_layers.py",
+    "test_depth_places.py",
+    "test_depth_fix.py"
    ],
   "server": [
    "test_crew_server.mjs"
@@ -167,6 +169,7 @@
   "smoke.py": "web",
   "test_v184_weak_signal.py": "web",
   "test_now_clean.py": "none",
+  "test_depth_places.py": "none",
   "test_pipeline_fixes.py": "none",
   "test_chl_seam.py": "none",
   "test_check_gate.py": "none",
@@ -190,5 +193,5 @@
  "alone": [],
  "timeouts": {"test_layer_buttons.py": 600, "test_blend_fallback.py": 600, "test_chl_fallback.py": 900, "test_top_label.py": 600, "test_goto_hide.py": 600, "test_styles.py": 600, "test_past_days.py": 900,
   "test_friends.py": 600, "test_home.py": 600, "test_logbook2.py": 600, "test_dates_warnings.py": 600, "test_plan_followups.py": 600, "test_plan_grounds.py": 600, "test_plan_words.py": 600,
-   "test_copy_position.py": 600, "test_track_lines.py": 600, "test_map_labels.py": 600, "test_goto_layers.py": 600}
+   "test_copy_position.py": 600, "test_track_lines.py": 600, "test_map_labels.py": 600, "test_goto_layers.py": 600, "test_depth_fix.py": 600}
 }
