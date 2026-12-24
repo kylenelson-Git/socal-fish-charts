@@ -4115,6 +4115,7 @@ function qcLine() {   // what the automatic checks threw out in this update
 
 // ---------- NWS wind and wave forecast for a point just off the harbor (api.weather.gov) ----------
 const isoDur = s => { const m = /P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(s || '') || []; return ((+m[1] || 0) * 24 + (+m[2] || 0)) * 3600e3 + (+m[3] || 0) * 6e4; };
+var fcTried = '', windTried = false;   // Home's next days: the harbor whose forecast was last tried, and whether the wind map was: before that it's loading, after it (with nothing to show) there is no forecast
 var fcOkAt = 0, windOkAt = 0;   // fixes-data: when the forecast and the wind map last loaded (Refresh says only what it reached; var: read before this line runs is 0, not an error)
 async function loadForecast(force, port = SP.ports[S.port]) {
   const p = harborPoint(3, port); if (!port || !p) return;
@@ -4122,7 +4123,7 @@ async function loadForecast(force, port = SP.ports[S.port]) {
   const publish = data => {
     store.set(key, data);
     if (port !== SP.ports[S.port]) return;
-    fcOkAt = Date.now(); renderForecast(data); planDaysUI();
+    fcTried = key; fcOkAt = Date.now(); renderForecast(data); planDaysUI();
   };
   const key = `fc.${p.lat},${p.lng}`, cached = store.get(key, null);
   if (port.mx) {   // (made: when the wind map itself was built, so the Plan can tell how old this copy is, v0.18.4) no NWS point forecast in Mexico: the wind map's copy for the same spot (the NHC's offshore grids), saved where the plan looks
@@ -4145,7 +4146,7 @@ async function loadForecast(force, port = SP.ports[S.port]) {
     const ser = k => ((pr[k] && pr[k].values) || []).map(v => { const [a, b] = v.validTime.split('/'); return [Date.parse(a), isoDur(b), v.value]; });
     const data = { at: Date.now(), updated: pr.updateTime, wind: ser('windSpeed'), gust: ser('windGust'), dir: ser('windDirection'), wave: ser('waveHeight'), per: ser('wavePeriod'), swell: ser('primarySwellHeight'), swellDir: ser('primarySwellDirection') };
     publish(data);
-  } catch (e) { if (port !== SP.ports[S.port]) return; if (cached) renderForecast(cached, true); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; } }
+  } catch (e) { if (port !== SP.ports[S.port]) return; fcTried = key; homeHook('draw'); if (cached) renderForecast(cached, true); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; } }
 }
 function renderForecast(f, stale) {
   const port = SP.ports[S.port]; if (!port) return;
@@ -6624,6 +6625,7 @@ async function loadWind() {   // true when there's a forecast to show
   let w;
   let saved = false;
   try { w = await fetch('data/wind.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); saved = r.headers.get('X-SFC-Saved') != null; return r.json(); }); } catch (e) { return !!W; }
+  finally { windTried = true; homeHook('draw'); }   // Home's next days: 20 nm out (it draws a moment later, once W below is in, or says there is none)
   if (w && w.t && w.t.length && w.s && !saved) windOkAt = Date.now();   // (fixes-data: reached, new or the same build; the phone's saved copy isn't a check)
   if (!w || !w.t || !w.t.length || !w.s || (W && W.built === w.built)) return !!W;
   const wetOf = s => { const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a[i] = c < 128 && WCH[c] !== 255 ? 1 : 0; } return a; };   // where the NWS forecasts waves, before any reach is added
@@ -6769,9 +6771,9 @@ function wxReadoutWire(r) {
   const sel = r.querySelector('#rdWx .fc.sel'), strip = r.querySelector('#rdWx .wxstrip');
   if (sel && strip) strip.scrollLeft = Math.max(0, sel.offsetLeft - strip.offsetLeft - 60);
 }
-function wxAsForecast(ll) {   // the plan's fallback when the phone has no saved NWS point forecast (out of signal), and Mexico's forecast strip
+function wxAsForecast(ll, from = -Infinity, to = Infinity) {   // the plan's fallback when the phone has no saved NWS point forecast (out of signal), Mexico's forecast strip, and Home's 20 nm out (from, to: only the hours it shows, so the rest needn't be unpacked)
   if (!W || !ll) return null; const wind = [], wave = [], gust = [], dir = [], per = [];   // in the NWS API's units: km/h, degrees from, m, s
-  for (let i = 0; i < W.t.length; i++) { const p = wxPoint(ll, i); if (!p) continue; const dur = (W.T[i + 1] || W.T[i] + 108e5) - W.T[i], at = W.T[i];
+  for (let i = 0; i < W.t.length; i++) { const dur = (W.T[i + 1] || W.T[i] + 108e5) - W.T[i], at = W.T[i]; if (at >= to || at + dur <= from) continue; const p = wxPoint(ll, i); if (!p) continue;
     wind.push([at, dur, p.kt * 1.852]); dir.push([at, dur, p.dir]); if (p.gust != null) gust.push([at, dur, p.gust * 1.852]);
     if (p.seas != null) wave.push([at, dur, p.seas / 3.28084]); if (p.per != null) per.push([at, dur, p.per]); }
   return wind.length ? { wind, wave, gust, dir, per } : null;
@@ -11165,7 +11167,7 @@ apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
-    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
+    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, get windTried() { return windTried; },
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },

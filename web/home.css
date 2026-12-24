@@ -57,10 +57,10 @@ html[data-sd] .hchamf:focus-visible, html[data-sd] .htile:focus-visible { outlin
 #portBtn .hanchor { stroke: var(--horange-ink); stroke-width: 2.2; } #portBtn .hchev { stroke: var(--hink3); stroke-width: 2.4; }
 
 .htile { display: block; text-decoration: none; text-align: left; --c: 14px; }
-.htile.hbig { --c: 26px; height: 370px; clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)),
+.htile.hbig { --c: 26px; --hpic-h: 118px; height: calc(var(--hpic-h) + 144px); clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)),
   calc(100% - var(--c)) 100%, var(--c) 100%, 0 calc(100% - var(--c)), 0 var(--c)); }
 .htile.hbig > .hinner { position: relative; flex-direction: column; overflow: hidden; }
-#homePic { display: block; width: 100%; height: 226px; background: var(--hpic-bg); }
+#homePic { display: block; width: 100%; height: var(--hpic-h); background: var(--hpic-bg); }
 .hchip { position: absolute; top: 16px; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; max-width: calc(100% - 44px);
   font-family: var(--hhead); font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap;
   --c: 7px; clip-path: polygon(var(--c) 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 var(--c)); }
@@ -74,14 +74,14 @@ html[data-sd] .hchamf:focus-visible, html[data-sd] .htile:focus-visible { outlin
 .hchip.age.old { background: var(--hwarn); color: var(--hwarn-ink); } .hchip.age.old i { background: var(--hwarn-ink); }
 html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old i { border-radius: 0; }   /* fresh a dot, old a square: never color alone */   /* temps from before yesterday: orange, dark text (7:1) */
 .hchip.failed { pointer-events: auto; cursor: pointer; }   /* v0.31.1: warnings not read: tap for Plan */
-.hpicmiss { position: absolute; left: 0; right: 0; top: 0; height: 226px; display: flex; align-items: center; justify-content: center; padding: 0 24px; text-align: center; color: var(--hink); font-weight: 600; font-size: 15px; }
+.hpicmiss { position: absolute; left: 0; right: 0; top: 0; height: var(--hpic-h); display: flex; align-items: center; justify-content: center; padding: 0 24px; text-align: center; color: var(--hink); font-weight: 600; font-size: 15px; }
 .hpicmiss[hidden] { display: none; }
 #warnChip:not([hidden]) ~ #ageChip { top: 52px; }   /* both: the day under the warning, so neither is cut short (home.js then moves them off the harbor's dot) */
 /* the picture's scale: what its colors span, in °F; a dark pill so it reads on any color */
 .hscale { position: absolute; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; background: var(--hpill); border-radius: 13px; box-shadow: var(--hpill-edge);
   font-family: var(--hhead); font-size: 13px; font-weight: 600; letter-spacing: .03em; color: var(--hpill-ink); white-space: nowrap; }
 .hscale[hidden] { display: none; }
-.hscale .hsbar { display: block; width: 64px; height: 8px; border-radius: 4px; box-shadow: 0 0 0 1px var(--hscale-ring); }
+.hscale .hsbar { display: block; width: 26px; height: 8px; border-radius: 4px; box-shadow: 0 0 0 1px var(--hscale-ring); }
 /* Try again, under the Map tile when today's data didn't load */
 .hretry { min-height: 44px; padding: 0 18px; justify-self: start; align-self: flex-start; border: 2px solid var(--horange-ink); border-radius: 6px; background: var(--hpanel); color: var(--hink);
   font-family: var(--hhead); font-size: 16px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
@@ -106,21 +106,43 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 /* v0.36: a warning's own wind range leads the Wind cell; the reading goes to a second small line */
 .hcells .hwarnc .hval { font-size: 15px; white-space: normal; } .hcells .hrange, .hcells .hgust { white-space: nowrap; } .hcells .hgust { font-size: 12px; font-weight: 700; }
 .hcells .hwarnc .hsub:not(.hsub2) { color: var(--horange-ink); font-weight: 600; }
-.htile.hbig:has(.hwarnc) { height: auto; min-height: 370px; }   /* the warning's lines never clipped: the tile grows by them */
+.htile.hbig:has(.hwarnc) { height: auto; min-height: calc(var(--hpic-h) + 144px); }   /* the warning's lines never clipped: the tile grows by them */
 @media (max-width: 380px) { .hcells { grid-template-columns: minmax(0, auto) 1px minmax(0, auto) 1px minmax(0, auto) 1px minmax(0, auto); } .hcells .hval { white-space: normal; overflow-wrap: break-word; } .hcells .hval { font-size: 16px; } .hcells .hlab { letter-spacing: .08em; } .htrow .htsub { font-size: 11px; letter-spacing: .06em; } }
 
-.htiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 126px; gap: 12px; }
+/* the next days (Kyle, Dec 23): a table, and one button the size of the box behind it, so a tap anywhere opens Plan and a screen reader still reads cells */
+#nextDays[hidden] { display: none; }
+#nextDays > .hinner { position: relative; flex-direction: column; gap: 4px; padding: 9px 12px 8px; }
+#nextDays .hdgo { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; outline: none; }
+#nextDays:has(.hdgo:focus-visible) { padding: 3px; background: var(--hfocus); }
+#nextDays .hdhead, #nextDays table { position: relative; pointer-events: none; }
+.hdhead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.hdhead h2 { margin: 0; font-family: var(--hhead); font-size: 19px; font-weight: 600; letter-spacing: .04em; line-height: 1.2; text-transform: uppercase; color: var(--hink); }
+.hdmade { font-size: 13.5px; color: var(--hink2); }
+#nextDays table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+#nextDays col:first-child { width: 20%; }
+#nextDays :is(th, td) { padding: 0; font-size: 14px; font-weight: 600; line-height: 1.25; text-align: left; vertical-align: top; color: var(--hink); }
+#nextDays thead th { padding-bottom: 3px; font-weight: 500; color: var(--hink2); }
+#nextDays b { display: block; font-family: var(--hhead); font-size: 19px; font-weight: 700; line-height: 1.25; color: var(--hink); } #nextDays b span { white-space: nowrap; }   /* (a wider font: the direction over its numbers, never into the next column) */
+#nextDays thead b { font-size: 16px; }
+#nextDays tbody :is(th, td) { padding: 4px 4px 5px 0; border-top: 1px solid var(--hrule); }
+#nextDays tbody th { padding-top: 7px; } #nextDays .hdno { padding-top: 7px; font-weight: 500; color: var(--hink2); }
+#nextDays small { display: block; font-size: 13px; color: var(--horange-ink); }
+#nextDays .hddir.long { font-size: 13px; }   /* WNW beside 10–25: three letters a little smaller, so the numbers keep their size */
+@media (max-width: 380px) { .hscale { gap: 6px; padding: 0 7px; } #nextDays > .hinner { padding-left: 10px; padding-right: 9px; } #nextDays tbody th { font-size: 13px; } }
+@media (max-width: 340px) { .htile.hbig { --hpic-h: 150px; } #nextDays > .hinner { padding-left: 9px; padding-right: 7px; } #nextDays :is(th, td), .hdmade { font-size: 13px; } #nextDays b { font-size: 16px; } }
+
+.htiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(112px, auto); gap: 12px; }
 .htiles .htile.wide { grid-column: 1 / -1; }
-.htiles .hinner { flex-direction: column; padding: 12px 14px 14px; }
+.htiles .hinner { flex-direction: column; padding: 9px 14px 10px; }
 .htiles .htop { display: flex; align-items: flex-start; justify-content: space-between; }
 .htiles .hnum { font-family: var(--hhead); font-size: 30px; font-weight: 700; line-height: 1; color: var(--hnumc); }
 .htiles svg { fill: none; stroke: var(--hink3); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .htiles .htname { margin-top: auto; font-family: var(--hhead); font-size: 21px; font-weight: 700; letter-spacing: .05em; line-height: 1.1; text-transform: uppercase; }
-.htiles .htsub { margin-top: 4px; font-size: 13.5px; font-weight: 500; line-height: 1.35; color: var(--hink2);
+.htiles .htsub { flex: none; margin-top: 4px; font-size: 13.5px; font-weight: 500; line-height: 1.35; color: var(--hink2);
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }   /* two lines: a long message ends in … */
 .htiles .htsub:has(.hl) { display: block; }
 .htiles .htsub .hl { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* Plan's two facts, a line each */
-@media (max-width: 380px) { .htiles .htsub .hl { white-space: normal; overflow: visible; text-overflow: clip; } .htiles { grid-auto-rows: minmax(126px, auto); } .htiles .htsub:has(.hl) { overflow: visible; -webkit-line-clamp: unset; } }   /* a narrow phone: a fact that doesn't fit its half tile wraps, never cut (Dec 14 re-check: the next tide at 320 px) */
+@media (max-width: 380px) { .htiles .htsub .hl { white-space: normal; overflow: visible; text-overflow: clip; } .htiles .htsub:has(.hl) { overflow: visible; -webkit-line-clamp: unset; } }   /* a narrow phone: a fact that doesn't fit its half tile wraps, never cut (Dec 14 re-check: the next tide at 320 px) */
 .htiles .htsub .hsep { display: none; }
 .htiles .hdot { margin-left: auto; margin-right: 8px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--hbadge); color: var(--hbadge-ink); font: 700 13px/22px var(--hhead); text-align: center; }
 .hnote { margin: 0; font-size: 14px; line-height: 1.4; color: var(--hink2); }
@@ -895,6 +917,7 @@ html[data-sd="nv"] #warnChip { --hadvisory-bg:var(--sd-raised); --hadvisory-ink:
 #home .homeChart { display:flex; flex-direction:column; }
 #home #warnChip.multiple { position:static; display:block; background:none; color:var(--hink); text-transform:none; letter-spacing:0; padding:0; order:-1; width:100%; max-width:none; align-self:stretch; margin-bottom:8px; }
 #home #warnChip.multiple .ht { white-space:pre-line; }
+#home #warnChip.unchecked { position:relative; top:auto; left:auto; right:auto; order:-1; align-self:flex-start; max-width:100%; margin-bottom:8px; }   /* above the picture, like the warnings: the shorter picture has no room for it beside the harbor's dot, the day and the scale */
 
 #home #warnChip.multiple[hidden],#home #warnChip.multiple svg{display:none}
 #home #warnChip.multiple .ht{display:grid;gap:6px}

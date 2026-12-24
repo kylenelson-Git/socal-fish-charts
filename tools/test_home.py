@@ -338,7 +338,7 @@ async def main():
         t = await pg.evaluate(TILE + "('groups')")
         await pg.click('#tiles [data-go="groups"]'); await pg.wait_for_timeout(600)
         s, c = await st(pg), await pg.evaluate(CARD)
-        check("in_no_group_the_tile_says_how_to_start_and_opens_the_groups_page", t["dot"] == "" and "Start a group" in t["sub"] and s["sec"] == "groups" and s["panel"] == ["p-groups"] and not c["open"], {"t": t, "s": s})
+        check("in_no_group_the_tile_says_what_its_for_and_opens_the_groups_page", t["dot"] == "" and t["sub"] == "Your fishing buddies" and s["sec"] == "groups" and s["panel"] == ["p-groups"] and not c["open"], {"t": t, "s": s})
         await ctx.close()
 
         # ---- 11. Plan, made smart: the tile says what to plan around; Plan reads in trip order, with jump buttons
@@ -347,11 +347,13 @@ async def main():
         check("the_plan_tile_gives_the_next_tide", "High 3.1 ft 2:05 PM" in t["sub"], t)
         key = await pg.evaluate("sfcT.home.fcKey()")   # the NWS forecast the app saved for just outside this harbor: tomorrow morning, west 8 knots, 3 feet
         am = int(datetime.datetime(2026, 12, 12, 12, 0, tzinfo=datetime.timezone.utc).timestamp() * 1000)
-        fc = {"at": MS, "wind": [[am, 8 * 3600000, 14.8]], "dir": [[am, 8 * 3600000, 270]], "wave": [[am, 8 * 3600000, 0.9]]}
+        fc = {"at": MS, "updated": iso(T0), "wind": [[am, 8 * 3600000, 14.8]], "dir": [[am, 8 * 3600000, 270]], "wave": [[am, 8 * 3600000, 0.9]]}
         await pg.evaluate(f"localStorage.setItem('sfc.' + {json.dumps(key)}, {json.dumps(json.dumps(fc))})")
         await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
         t = await pg.evaluate(TILE + "('plan')")
-        check("and_the_next_mornings_wind_and_seas", "High 3.1 ft 2:05 PM" in t["sub"] and "Sat AM: W 8 kn, 3 ft" in t["sub"], t)
+        # Kyle, Dec 23 (Home, the next days): the forecast line moved from the Plan tile to the box above it (tools/test_home_days.py); the same numbers there
+        nd = await pg.evaluate("(() => { const e = document.querySelector('#nextDays'), w = x => x.innerText.replace(/\\s+/g, ' ').trim(); return { shown: e.checkVisibility(), col: w(e.querySelector('thead th')), near: w(e.querySelector('tr[data-row=near] td')) }; })()")
+        check("and_the_next_mornings_wind_and_seas", "High 3.1 ft 2:05 PM" in t["sub"] and " kn" not in t["sub"] and nd == {"shown": True, "col": "Sat 6 AM–noon", "near": "W 8 kn · 3 ft"}, {"t": t, "nd": nd})
         # Dec 14 review (Kyle's job 2, Dec 14 evening): on a 320 px phone the Plan tile's next tide, led by its day, shows whole (never cut with "…"), in Day and in Bright sun's bigger type
         for look in ({"screen": "day"}, {"screen": "sun"}):
             c2, p2, e2 = await page(state={"port": 2, **look}, ver="0.28.0", tides=TIDES_TOMORROW, vp=(320, 568))
@@ -778,15 +780,17 @@ async def main():
               and re.search(r"(?i)couldn’t check[^.]*warnings", tt), tt)
         check("fixes_data_3_refresh_names_the_day_of_a_build_from_another_day", "Thu 11:37" in tt, tt)
         await ctx.close()
-        # 6. Ensenada's forecast is the wind map's copy: its age is the wind map's, so a map built 20 hours ago gives no next-morning line on the Plan tile
+        # 6. Ensenada's forecast is the wind map's copy: its age is the wind map's, so with a map built 20 hours ago the next days' box says 20 h old
+        # (Kyle, Dec 23: the line left the Plan tile for that box, which keeps a forecast's numbers for 48 hours and says how old it is after 12)
+        NEAR = "document.querySelector('#nextDays tr[data-row=near]').innerText.replace(/\\s+/g, ' ')"
         ctx, pg, errs = await page(state={"port": 12}, ver="0.28.0", wait=2500)
-        mx_fresh = await pg.evaluate(TILE + "('plan')")
-        check("fixes_data_6_control_a_fresh_wind_map_gives_ensenada_its_next_morning_line", "AM:" in mx_fresh["sub"], mx_fresh)
+        mx_fresh = await pg.evaluate(NEAR)
+        check("fixes_data_6_control_a_fresh_wind_map_gives_ensenada_its_next_morning_line", bool(re.match(r"Near port [A-Z]+ [\d–]+ kn", mx_fresh)) and "old" not in mx_fresh, mx_fresh)
         await ctx.close()
         ctx, pg, errs = await page(state={"port": 12}, ver="0.28.0", wait=2500, edits={"**/data/wind.json": lambda body: body.update(built=(FIX - datetime.timedelta(hours=20)).strftime('%Y-%m-%dT%H:%M:%S+00:00'))})
-        mx_old = await pg.evaluate(TILE + "('plan')")
+        mx_old = await pg.evaluate(NEAR); plan = await pg.evaluate(TILE + "('plan')")
         saved = await pg.evaluate("(() => { const k = sfcT.home.fcKey(), f = k ? JSON.parse(localStorage.getItem('sfc.' + k) || 'null') : null; return f ? [f.at, f.made] : null; })()")
-        check("fixes_data_6_a_wind_map_20_hours_old_is_not_a_fresh_forecast_for_ensenada", "AM:" not in mx_old["sub"] and saved and saved[0] <= MS - 19 * 3600000, {"tile": mx_old, "saved": saved})
+        check("fixes_data_6_a_wind_map_20_hours_old_is_not_a_fresh_forecast_for_ensenada", "20 h old" in mx_old and "AM:" not in plan["sub"] and saved and saved[0] <= MS - 19 * 3600000, {"box": mx_old, "tile": plan, "saved": saved})
         await ctx.close()
         # 11. the wind word goes with the number shown: 14.6 kn shows as 15 KN, and 15 is Fresh, not Moderate
         def wind146(body):
