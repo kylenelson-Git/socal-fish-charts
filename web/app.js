@@ -5187,15 +5187,15 @@ function spotFcGap(ll, wx, until) {   // true: no forecast at this stop; a time:
   for (let i = W ? W.T.length - 1 : -1; i >= 0; i--) if (wxPoint(ll, i)) return W.T[i] + 3 * 36e5 < until ? W.T[i] + 3 * 36e5 : 0;
   return 0;
 }
-function stopGapLines(P, at) {
-  const by = new Map(), and = l => l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : l[0];
-  for (const s of P.spots) if (s.fcGap) by.set(s.fcGap, [...(by.get(s.fcGap) || []), s.n]);
+function stopGapLines(P) {   // each stop with its reserve or Mexico note, as everywhere it's named
+  const at = t => laDay(new Date(t)) === P.dayStr ? fmtClock.format(t) : fmtStamp.format(t), by = new Map(), and = l => l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : l[0];
+  for (const s of P.spots) if (s.fcGap) by.set(s.fcGap, [...(by.get(s.fcGap) || []), s.n + reserveNote(s)]);
   return [...by].map(([end, names]) => `⚠ No wind or seas forecast at ${and(names)}${end === true ? '.' : ` after ${at(end)} PT.`}${P.harborWx ? ` The plan’s ${end === true ? '' : 'later '}forecast is for 3 nm off ${P.port.n} only.` : ''}`);
 }
 function lateReturnLine(P) {   // a return time the run out and back can't make
   if (!P.entry || !P.travel.trip) return [];
   const far = P.spots.filter(s => !s.inBay && s.nm * 2 / P.speed * 36e5 >= P.travel.back - P.from);
-  return far.length ? [`⚠ The run out and back to ${far.length === P.spots.length ? 'these places' : far.map(s => s.n).join(' and ')} takes longer than the time before your return.`] : [];
+  return far.length ? [`⚠ The run out and back${far.length === P.spots.length ? '' : ' to the farthest place'} takes longer than the time before your return.`] : [];
 }
 function planVerdict(wx, first, advs, small) {   // v0.22.0 (review): one flag line (Kyle, Dec 12: plain flags, no verdict), from the worst of the harbor's forecast, the first spot's forecast and every advisory over the plan's water
   const r = Math.round, no = [], care = [], fw = first && first.wx, fwTxt = w => `wind to ${r(w.hi)} kn${w.seas != null ? `, seas to ${r(w.seas)} ft` : ''}`;
@@ -5509,7 +5509,7 @@ async function makePlan(id) {
       .sort((a,b)=>b.rough-a.rough||b.hi-a.hi)[0]||null;   // each spot gets its own forecast
     sp.inBay = planInBay(sp); sp.overLand = sp.inBay;   // v0.22.0 (review): the run to a bay place follows the channel, not the straight line
     if (sp.wx && sp.inBay) sp.wx = { ...sp.wx, seas: null, per: null, bay: true, rough: Math.round(sp.wx.hi) >= 20 };   // v0.20.0: the wind map's seas are the open ocean's
-    sp.fcGap = fx !== undefined ? !fx : spotFcGap(sp.ll, sp.wx, travel.trip ? back : sun.set);
+    sp.fcGap = fx !== undefined ? 0 : spotFcGap(sp.ll, sp.wx, travel.trip ? back : sun.set);
     sp.wx0 = sp.wx; sp.wx = spotWxAged(sp.wx0, fresh.mapAt, fresh.mapTried); }   // fixes-data: the wind map past the harbor line's 6 hours: said, and a calm spot isn't called calm (planVerdict)
   const backups = planBackups(ctx, all, spots[0], ctxFor, evidence), advs = planAdvisories(sun, spots, bayOnly, from, now, travel);
   const miss = !CFG.planRules || !spots.length ? [] : [...(ctx.F.pel && spots.every(q => chlAt(q.lat, q.lon) == null) ? ['No water-color reading today (clouds or no satellite look); ranked on temperature only.'] : []),
@@ -5620,7 +5620,7 @@ function planNotice(P, now, hidden = false) {   // hidden: a shared plan with a 
   if(P.conflictingPeriods && !hidden)notes.push('⚠ Wave periods disagree. The steep-seas check uses the shorter period during overlaps. Verify the marine forecast.');
   if(P.harborWx?.old)notes.push('⚠ The saved weather forecast is outdated.');
   if(hidden)return notes;
-  notes.push(...stopGapLines(P, at), ...lateReturnLine(P));
+  notes.push(...stopGapLines(P), ...lateReturnLine(P));
   const names={wind:'Wind',wave:'Wave height',gust:'Wind gusts',per:'Wave period'};
   for(const gap of P.coverage.slice(0,5)){
     notes.push(`⚠ ${names[gap.key]} missing from ${at(gap.start)} to ${at(gap.end)} PT.${gap.key==='per'?' Wave steepness unchecked.':''}`);
@@ -5734,7 +5734,9 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   const row = (key, label, hint, body) => body ? `<details class="planrow" data-row="${key}"><summary><b>${label}</b> <span>${hint}</span></summary><div class="planrowin">${body}</div></details>` : '';
   const alertIc = '<i class="ic ic-alert" aria-hidden="true"></i>';
   // What couldn't be checked, one line each, in one box. Forecast gaps over the same hours are named together.
-  const gaps = notes.filter(n => n.startsWith('⚠') && !isCoverageNote(n)).map(n => n.replace(/^⚠️? ?/, ''));
+  const namedLater = priorityAlert ? stopGapLines(P) : [];   // under a gale no place is named until Planning details is opened
+  const gaps = notes.filter(n => n.startsWith('⚠') && !isCoverageNote(n) && !namedLater.includes(n)).map(n => n.replace(/^⚠️? ?/, ''));
+  if (namedLater.length) gaps.push('Some places have no wind or seas forecast for the whole trip. Planning details names them.');
   gaps.unshift(...coverageLines(P));
   for (const n of P.advs?.beyond || []) gaps.push(`${n} is past the coastal forecast zones, so no advisories are checked there. Check NOAA’s offshore forecast before you run out.`);
   if (tempsBlend()) gaps.push('No temperature breaks today: NOAA’s sharp satellite map hasn’t downloaded, so spots aren’t scored on breaks. Water temperatures are NASA’s smoother blend tuned to the buoys.');
@@ -5825,6 +5827,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
       `<div class="fine">${esc(reasons(x).slice(0, 2).join(' · ') || 'within range')}</div>` +
       (w ? `<div class="fine planthere${worse ? ' worse' : ''}">${w.rough ? alertIc + ' ' : ''}Forecast there: ${span(Math.round(w.lo), Math.round(w.hi))} kn${w.seas != null ? `, seas to ${Math.round(w.seas)} ft${w.per != null ? ` at ${Math.round(w.per)} s` : ''}` : w.bay ? ', inside the bay, out of the swell' : ''}${w.old ? ` (the wind map’s, ${hrsOld(w.ageH)})` : ''}</div>` : '') + '</li>';
   };
+  for (const n of namedLater) h.push(`<p class="fine planmiss">${esc(n.replace(/^⚠ /, ''))}</p>`);
   if (P.spots.length) h.push(`<ol class="planspots" role="list">${P.spots.map(placeHtml).join('')}</ol>`);
   else if (!P.season) { const bk = (P.all || []).filter(q => q.bk); h.push(`<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. ${bk.length ? `In range there are only backups for ${esc(P.pick.toLowerCase())} (${bk.slice(0, 3).map(q => esc(q.n)).join(', ')}): an artificial reef or open water with no structure never comes first. ` : ''}Try a longer run or another fish.</p>`); }
   const leftIn = s => { const a = /^(?:No fishing: )?inside ([^,.]+)/i.exec(s.why); return (s.ll && inMexico(s.ll) ? ' (🇲🇽 Mexican waters)' : '') + (a ? ` (inside ${a[1]})` : ''); };   // the closed row names the place, so its area goes with the name

@@ -23,13 +23,16 @@ AGE = r"\b\d+ (hours|days) old\b"
 
 class Phone:
     """One phone, one made-up Weather Service. kn, ft: its wind and seas. wind: how data/wind.json is served ('ok', 'fail', 'old'). west: stops west of this longitude are off the wind map. zones: the zone shapes load."""
-    def __init__(s, now=FIX): s.now, s.kn, s.ft, s.signal, s.wind, s.west, s.zones = now, 6, 2, True, 'ok', None, True
+    def __init__(s, now=FIX): s.now, s.kn, s.ft, s.signal, s.wind, s.west, s.zones, s.gale = now, 6, 2, True, 'ok', None, True, False
 
     async def nws(s, r):
         u = r.request.url
         J = lambda j: r.fulfill(status=200, json=j, headers={'Access-Control-Allow-Origin': '*'})
         if not s.signal: return await r.abort()
-        if '/alerts/active' in u: return await J({'type': 'FeatureCollection', 'updated': iso(s.now), 'features': []})
+        if '/alerts/active' in u:
+            gale = {'id': 'g1', 'sender': 'w-nws.webmaster@noaa.gov', 'sent': iso(s.now - H), 'messageType': 'Alert', 'status': 'Actual', 'event': 'Gale Warning', 'headline': 'Gale Warning', 'geocode': {'UGC': ['PZZ655', 'PZZ740', 'PZZ745']}, 'effective': iso(s.now - H), 'onset': iso(s.now - H),
+                    'ends': iso(s.now + 40 * H), 'expires': iso(s.now + 40 * H), 'severity': 'Severe', 'certainty': 'Likely', 'urgency': 'Expected', 'description': '* WHAT...West winds 25 to 35 kt.\n\n* WHERE...Waters.\n\n* WHEN...Now.', 'references': []}
+            return await J({'type': 'FeatureCollection', 'updated': iso(s.now), 'features': [{'id': 'g1', 'geometry': None, 'properties': gale}] if s.gale else []})
         if '/points/' in u: return await J({'properties': {'forecastGridData': 'https://api.weather.gov/gridpoints/SGX/1,1'}})
         if '/gridpoints/' in u:
             t0 = s.now.replace(minute=0, second=0, microsecond=0) - 6 * H
@@ -165,6 +168,19 @@ async def main():
             check("3_an_old_wind_map_says_its_age_and_there_is_no_best_bet", '20 hours old' in r['all'] and '20 hours old' in x and 'best bet' not in (r['all'] + t).lower() and not r['good'], [r, t]); await f.ctx.close()
             f = Phone(); f.west = -117.9; await f.open(b); r = await f.plan('2026-12-12', 40, True); x = await f.share(); check("3_outside_the_map_some_stops_have_a_forecast_and_some_not", r['with'] or r['without'], r); nofc('outside_the_wind_map', r, x, await f.home()); await f.ctx.close()
 
+        async def s_gale():   # 3: under a gale no place is named until Planning details is opened, and the gap is still said
+            f = Phone(); f.wind, f.gale = 'fail', True; await f.open(b); r = await f.plan('2026-12-12', 40, True); seen = await f.text('#planOut'); names = r['without']
+            check("3_under_a_gale_the_gap_is_said_with_no_place_named", 'Gale Warning' in seen and names and 'Some places have no wind or seas forecast' in seen and not any(n in seen for n in names), seen[:900])
+            await f.pg.evaluate("document.querySelector('#planOut .planning-details').open = true"); t = await f.text('#planOut'); line = t[t.find('No wind or seas forecast at '):][:300] if 'No wind or seas forecast at ' in t else ''
+            check("3_under_a_gale_planning_details_names_them", line and all(n in line for n in names), t[:1500]); await f.ctx.close()
+
+        async def s_mexico():   # 3: Ensenada, whose own forecast is the wind map's too
+            f = Phone(); f.wind = 'fail'; await f.open(b)
+            await f.pg.evaluate("() => { const s = document.querySelector('#planPort'), o = [...s.options].find(o => /Ensenada/.test(o.textContent)); s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); }")
+            r = await f.plan('2026-12-12', 25); line = next((g for g in r['gaps'] if g.startswith('No wind or seas forecast at ')), '')
+            check("3_ensenada_each_stop_is_named_with_its_mexico_note", r['without'] and all(n in line for n in r['without']) and line.count('Mexican waters') == len(r['without']) and '3 nm off' not in line and 'best bet' not in r['all'], [line, r['without']])
+            f.wind = 'old'; r = await f.plan('2026-12-12', 25); check("3_ensenada_an_old_map_says_its_age", '20 hours old' in r['all'] or '20 hours ago' in r['all'], r); check("3_ensenada_and_no_current_wind", 'Available forecast' not in r['all'] and 'best bet' not in r['all'] and not r['good'], r); check("3_ensenada_no_errors", not f.errs, f.errs); await f.ctx.close()
+
         async def s_saved():   # 3: a saved spot's forecast, or the lack of one, would hint at where it is
             f = Phone(); f.wind = 'fail'; await f.open(b, marks=[{'id': 'm1', 'name': 'My made up reef', 'lat': 33.452, 'lon': -117.712, 'type': 'kelp', 't': 1}]); r = await f.plan('2026-12-12', 15, fish='Calico bass'); x = await f.share()
             check("3_a_saved_spot_is_in_the_plan", 'My made up reef' in r['all'], r['all'][:600]); check("3_with_a_saved_spot_share_says_nothing_of_it", x and 'My made up reef' not in x and 'No wind or seas forecast at' not in x and 'name hidden' in x, x); await f.ctx.close()
@@ -180,7 +196,7 @@ async def main():
             check("5_after_dark_no_return_is_guessed_before_the_start", re.search(r"EST\. RETURN UNKNOWN", r['times'].upper()) and 'tide table for that day' not in r['all'] and 'didn’t answer' not in r['all'], [r['times'], r['tide']]); await f.ctx.close()
 
         only = sys.argv[2:]
-        for name, job in (('age', lambda: s_age(True)), ('ageoff', lambda: s_age(False)), ('rough', s_rough), ('passed', s_passed), ('missing', s_missing), ('saved', s_saved), ('small', s_small)):
+        for name, job in (('age', lambda: s_age(True)), ('ageoff', lambda: s_age(False)), ('rough', s_rough), ('passed', s_passed), ('missing', s_missing), ('gale', s_gale), ('mexico', s_mexico), ('saved', s_saved), ('small', s_small)):
             if only and name not in only: continue
             try: await job()
             except Exception as e: check(f"{name}_ran_to_the_end", False, repr(e))
