@@ -119,7 +119,7 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 .hdhead h2 { margin: 0; font-family: var(--hhead); font-size: 19px; font-weight: 600; letter-spacing: .04em; line-height: 1.2; text-transform: uppercase; color: var(--hink); }
 .hdmade { font-size: 13.5px; color: var(--hink2); }
 #nextDays table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-#nextDays col:first-child { width: 22%; }
+#nextDays col:first-child { width: 20%; }
 #nextDays :is(th, td) { padding: 0; font-size: 14px; font-weight: 600; line-height: 1.25; text-align: left; vertical-align: top; color: var(--hink); }
 #nextDays thead th { padding-bottom: 3px; font-weight: 500; color: var(--hink2); }
 #nextDays b { display: block; font-family: var(--hhead); font-size: 19px; font-weight: 700; line-height: 1.25; color: var(--hink); } #nextDays b span { white-space: nowrap; }   /* (a wider font: the direction over its numbers, never into the next column) */
@@ -127,8 +127,9 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 #nextDays tbody :is(th, td) { padding: 4px 4px 5px 0; border-top: 1px solid var(--hrule); }
 #nextDays tbody th { padding-top: 7px; } #nextDays .hdno { padding-top: 7px; font-weight: 500; color: var(--hink2); }
 #nextDays small { display: block; font-size: 13px; color: var(--horange-ink); }
-#nextDays .hddir.long { font-size: 15px; }   /* WNW beside 10–25: three letters a little smaller, so the numbers keep their size */
-@media (max-width: 340px) { .htile.hbig { --hpic-h: 150px; } #nextDays > .hinner { padding-left: 9px; padding-right: 7px; } #nextDays col:first-child { width: 20%; } #nextDays :is(th, td), .hdmade { font-size: 13px; } #nextDays b { font-size: 16px; } #nextDays .hddir.long { font-size: 13px; } }
+#nextDays .hddir.long { font-size: 13px; }   /* WNW beside 10–25: three letters a little smaller, so the numbers keep their size */
+@media (max-width: 380px) { .hscale { gap: 6px; padding: 0 7px; } #nextDays > .hinner { padding-left: 10px; padding-right: 9px; } #nextDays tbody th { font-size: 13px; } }
+@media (max-width: 340px) { .htile.hbig { --hpic-h: 150px; } #nextDays > .hinner { padding-left: 9px; padding-right: 7px; } #nextDays :is(th, td), .hdmade { font-size: 13px; } #nextDays b { font-size: 16px; } }
 
 .htiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(112px, auto); gap: 12px; }
 .htiles .htile.wide { grid-column: 1 / -1; }
