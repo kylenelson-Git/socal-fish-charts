@@ -132,7 +132,8 @@ async def main():
             async def copied2(): return len(held()) == 2
             await until(copied2); keys = held(); await closed(f, "(() => { const t = localStorage.getItem('sfc.test'); localStorage.clear(); localStorage.setItem('sfc.test', t); localStorage.setItem('sfc.ver', '\"9\"'); })()"); await start(f)
             async def got2(): return len(await inapp()) == 2
-            ok = await until(got2, 6); say = await says(f); await f.pg.wait_for_timeout(3500); check("groups_and_friends_alone_come_back", len(keys) == 2 and ok and await inapp() == keys and held() == keys, [keys, await inapp(), held()]); check("and_it_says_what_came_back", say == 'Your groups and friends came back from the copy saved inside the app.' and not f.errs, [say, f.errs]); await f.ctx.close()
+            async def told(): return 'came back' in await says(f)
+            ok = await until(got2, 6); await until(told, 4); say = await says(f); await f.pg.wait_for_timeout(3500); check("groups_and_friends_alone_come_back", len(keys) == 2 and ok and await inapp() == keys and held() == keys, [keys, await inapp(), held()]); check("and_it_says_what_came_back", say == 'Your groups and friends came back from the copy saved inside the app.' and not f.errs, [say, f.errs]); await f.ctx.close()
 
         # a backup or a restore in the first seconds waits for the log
         OLD = json.dumps({**json.loads(BACKUP), "log": [{**entry("c1", 1), "notes": "old words"}], "photos": {}, "marks": [{"name": "Old reef", "lat": 33.4, "lon": -118.4, "type": "pin", "t": "2026-11-01T00:00:00.000Z"}]})
