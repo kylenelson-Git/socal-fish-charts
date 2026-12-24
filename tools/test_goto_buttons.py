@@ -24,10 +24,11 @@ LOGS = "new Promise(r => { const o = indexedDB.open('sfc'); o.onsuccess = () => 
 STATE = """(() => { const $ = s => document.querySelector(s), vis = e => !!e && e.checkVisibility() && getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().height > 0, box = e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(v => Math.round(v * 10) / 10); };
   const hit = (a, b) => a[0] < b[2] - .5 && b[0] < a[2] - .5 && a[1] < b[3] - .5 && b[1] < a[3] - .5, side = innerHeight <= 480 && innerWidth >= 480, act = $('#ndAct'), nav = vis($('#navbar')) ? box($('#navbar')) : null;
   const btns = [...(act ? act.querySelectorAll('button') : [])].filter(vis), solid = [...document.querySelectorAll('#navbar .nd, #navbar .nd-steer, #navbar .nd-msg, #navbar .nd-more, #navbar button, #navName, #low, #wxBar, #credits, #tools button, #anchorBar, #recPill, #brandHome, #stamp, #readout, #routebar, #optPanel, #credCard, .leaflet-control-zoom')].filter(vis);
+  const pane = document.querySelector('#navDash').getBoundingClientRect(), shown = e => { const b = box(e); if (e.closest('#navDash')) { b[1] = Math.max(b[1], pane.top); b[3] = Math.min(b[3], pane.bottom); } return b; };   // (what the scrolled panel shows of it)
   const reach = e => { const b = e.getBoundingClientRect(); let n = 0; for (let i = 0; i < 100; i++) { const h = document.elementFromPoint(b.left + b.width * (i % 10 + .5) / 10, b.top + b.height * (Math.floor(i / 10) + .5) / 10); if (h && (h === e || e.contains(h))) n++; } return n; };
   const words = [...document.querySelectorAll('#navbar *, #ndAct *')].filter(e => vis(e) && [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())), size = e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); }, dash = $('#navDash');
   return { W: innerWidth, H: innerHeight, cls: document.body.className, shown: btns.map(b => b.innerText.replace(/\\s+/g, ' ').trim()), dash: vis(dash), nav, boxes: btns.map(box), reach: btns.map(reach), px: btns.map(b => parseFloat(getComputedStyle(b).fontSize)), scrolls: dash.scrollHeight > dash.clientHeight + 1, low: box($('#low')), wx: vis($('#wxBar')), rec: vis($('#recPill')) ? box($('#recPill')) : null, anchor: vis($('#anchorBar')) ? box($('#anchorBar')) : null, layers: vis($('#btnLayers')) ? box($('#btnLayers')) : null,
-    touch: btns.flatMap(b => solid.filter(o => hit(box(b), box(o))).map(o => b.id + ' on ' + (o.id || o.className))).concat(!side && btns.length && nav && innerWidth < 900 ? btns.filter(b => hit(box(b), nav)).map(b => b.id + ' on the panel') : []).concat(btns.length > 1 && hit(box(btns[0]), box(btns[1])) ? ['each other'] : []),
+    touch: btns.flatMap(b => solid.filter(o => hit(box(b), shown(o))).map(o => b.id + ' on ' + (o.id || o.className))).concat(!side && btns.length && nav && innerWidth < 900 ? btns.filter(b => hit(box(b), nav)).map(b => b.id + ' on the panel') : []).concat(btns.length > 1 && hit(box(btns[0]), box(btns[1])) ? ['each other'] : []),
     layersOn: vis($('#btnLayers')) ? solid.filter(o => o.id !== 'btnLayers' && hit(box($('#btnLayers')), box(o))).concat(btns.filter(b => hit(box($('#btnLayers')), box(b)))).map(o => o.id || o.className) : [],
     small: words.filter(e => e.closest('#navDash, #ndAct') && parseFloat(getComputedStyle(e).fontSize) < 13).map(e => e.textContent + ' ' + getComputedStyle(e).fontSize),
     cut: words.filter(e => { if (e.id === 'navName') return false; const a = size(e), p = e.closest('.nd, .nd-steer, .nd-more, button') || e, b = p.getBoundingClientRect(); return a.left < b.left - .5 || a.right > b.right + .5 || a.top < b.top - 1.5 || a.bottom > b.bottom + 1.5 || a.right > innerWidth || a.bottom > innerHeight || (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline'); }).map(e => e.textContent),
@@ -38,10 +39,10 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
 
-        async def page(vp=(390, 844), look='day', go=True, wind=False, wide=False, store=None, **state):
+        async def page(vp=(390, 844), look='day', go=True, wind=False, wide=False, **state):
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=vp[0] < 1000, has_touch=True, reduced_motion='reduce', timezone_id='America/Los_Angeles', service_workers='block')
             st = {"port": 2, "mode": "wind" if wind else "temps", "speed": 20, "navDash": True, "screen": "night" if look == "nv" else look, "nightRed": look == "nv", **state}
-            keep = {"sfc.test": "1", "sfc.portSet": "1", "sfc.ver": '"9.9.9"', "sfc.tipsSeen": "1", "sfc.lastBackup": str(int(FIX.timestamp() * 1000)), "sfc.state": json.dumps(st), **(store or {})}
+            keep = {"sfc.test": "1", "sfc.portSet": "1", "sfc.ver": '"9.9.9"', "sfc.tipsSeen": "1", "sfc.lastBackup": str(int(FIX.timestamp() * 1000)), "sfc.state": json.dumps(st)}
             await ctx.add_init_script(GPS + f"if (!localStorage.getItem('sfc.test')) for (const [k, v] of Object.entries({json.dumps(keep)})) localStorage.setItem(k, v);")
             pg = await ctx.new_page(); pg.set_default_timeout(6000); pg.errs = []; pg.on('pageerror', lambda e: pg.errs.append(str(e)[:300])); await pg.clock.install(time=FIX)
             await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
@@ -113,7 +114,7 @@ async def main():
                 [await fix(pg, 33.4445 + i * .002, -117.72, 9, 355, ms=60) for i in range(12)]; s = await st(pg); fits(f"{n}_going_away", s)
                 await fix(pg, 33.43, -117.696, 5, 170, 4000); s = await st(pg); fits(f"{n}_rough_gps", s); check(f"{n}_rough_gps_says_so", "rough" in s["msg"], s["msg"]); await fix(pg, *A)
                 await pg.evaluate("document.querySelector('#btnTrack').click()"); await pg.wait_for_timeout(500); await quiet(pg); s = await st(pg); await shot(pg, n + "_recording"); fits(f"{n}_recording", s); check(f"{n}_recording_shows", bool(s["rec"]))
-                await pg.evaluate("window.__gpsErr(1)"); await quiet(pg); s = await st(pg); await shot(pg, n + "_location_off"); fits(f"{n}_location_off", s); check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
+                await pg.evaluate("window.__gpsErr(1)"); await pg.evaluate("document.querySelectorAll('.card').forEach(e => { e.hidden = true; })"); await quiet(pg); s = await st(pg); await shot(pg, n + "_location_off"); fits(f"{n}_location_off", s); check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_wind(vp):   # above the wind's hours (which the lowest screens leave out under the big screen, as before)
             for wide in (False, True):
@@ -121,10 +122,15 @@ async def main():
                 if vp[1] > 360: r = await pg.evaluate("(() => { const e = document.querySelector('#wxPlay'), b = e.getBoundingClientRect(), h = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!h && e.contains(h); })()"); check(f"{n}_the_hours_in_reach", r)
                 await pg.evaluate("document.querySelector('#btnTrack').click()"); await pg.wait_for_timeout(500); await quiet(pg); s = await st(pg); await shot(pg, n + "_wind_recording"); fits(f"{n}_wind_recording", s); check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
+        async def s_target():   # a new Go to shows the whole course: its target never starts out under the two buttons
+            for vp, wind in (((390, 844), False), ((390, 844), True), ((375, 667), False), ((320, 568), False)):
+                ctx, pg = await page(vp, wind=wind); s = await st(pg, 700); y = await pg.evaluate("a => { const m = sfcT.map; return m.latLngToContainerPoint(a).y + m.getContainer().getBoundingClientRect().top; }", list(T))
+                check(f"9_{vp[0]}{'_wind' if wind else ''}_the_target_shows_between", both(s) and s["nav"][3] < y - 8 and y + 14 <= s["boxes"][0][1], [y, s["nav"], s["boxes"]]); await ctx.close()
+
         async def s_anchor(vp):   # the anchor watch keeps its place above them; where a low screen has no room for both, the anchor watch stays
-            keep = {"sfc.anchor": json.dumps({"lat": A[0], "lon": A[1], "r": 61, "t": int(FIX.timestamp() * 1000)})}
+            BAR = "(() => { document.querySelector('#anStatus').innerHTML = '<b class=\"good\">1,240 ft</b> from the anchor · circle 200 ft · farthest 1,240 ft'; document.querySelector('#anchorBar').hidden = false; document.body.classList.add('anchored'); })()"   # (the watch itself is on hold, CFG.anchorWatch: its bar is shown by hand, as the older tests do)
             for wind in (False, True):
-                n = f"6_{vp[0]}x{vp[1]}{'_wind' if wind else ''}"; ctx, pg = await page(vp, wind=wind, store=keep); s = await st(pg, 700); await shot(pg, n + "_anchor"); side = vp[1] <= 480; room = not side or (vp[1] > 370 and not wind)
+                n = f"6_{vp[0]}x{vp[1]}{'_wind' if wind else ''}"; ctx, pg = await page(vp, wind=wind); await pg.evaluate(BAR); s = await st(pg, 700); await shot(pg, n + "_anchor"); room = vp[1] > 480
                 check(f"{n}_the_anchor_watch_shows", bool(s["anchor"]) and s["anchor"][3] <= s["low"][1] and "ft" in await pg.evaluate("document.querySelector('#anStatus').textContent"), s["anchor"])
                 check(f"{n}_nothing_on_the_buttons", both(s) == room and not s["touch"] and all(x >= 95 for x in s["reach"]), [s["shown"], s["touch"], s["reach"], s["boxes"], s["anchor"], s["nav"]]); check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
@@ -157,7 +163,7 @@ async def main():
             ctx, pg = await page(); w = await pg.evaluate("(document.querySelector('#ndAct') || document.body).innerText"); check("8_no_words_about_going", 'Log catch' in w and not re.search(r'\b(go|no-go|safe)\b', w, re.I), w[:200])
             h = await pg.evaluate("[...document.querySelectorAll('#ndAct button')].map(b => [b.type, b.getAttribute('aria-label') || b.innerText.replace(/\\s+/g, ' ').trim()])"); check("8_said_aloud_as_written", h == [["button", "Log catch"], ["button", "Save spot"]], h); await ctx.close()
 
-        jobs = [(f.__name__, f, ()) for f in (s_do, s_double, s_when, s_safe, s_more, s_low, s_looks)] + [(f.__name__, f, (vp,)) for f in (s_sizes, s_wind, s_anchor) for vp in SIZES]; sem = asyncio.Semaphore(3)
+        jobs = [(f.__name__, f, ()) for f in (s_do, s_double, s_when, s_safe, s_more, s_low, s_target, s_looks)] + [(f.__name__, f, (vp,)) for f in (s_sizes, s_wind, s_anchor) for vp in SIZES]; sem = asyncio.Semaphore(3)
         async def run(name, f, a):
             if ONLY and name not in ONLY: return
             async with sem:

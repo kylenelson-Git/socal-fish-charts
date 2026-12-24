@@ -8,7 +8,7 @@ html[data-sd="night"][data-sd] body :is(.card, #toast, #sheet, #logForm, #fbForm
 html[data-sd="nv"] { --wc-edge: #B23000; --wc-ochre: #E05A00; }   /* (raw: most of the frame goes through the red filter, home.css) */
 
 /* a panel or a button that stands free on the map: a 2-point edge. Where today's edge is 1 point, the padding gives the other back */
-html[data-sd][data-sd] body :is(#top button.pname, .stamp, #views, #tools button, .wb, #wbShelf, #difDays, #recPill, #tipStrip, #toast, #routebar, #anchorBar, #credCard, .card, #logForm, #fbForm) { border: 2px solid var(--wc-edge); border-radius: var(--wc-r); box-shadow: none; }
+html[data-sd][data-sd] body :is(#top button.pname, .stamp, #views, #tools button, #ndAct button, .wb, #wbShelf, #difDays, #recPill, #tipStrip, #toast, #routebar, #anchorBar, #credCard, .card, #logForm, #fbForm) { border: 2px solid var(--wc-edge); border-radius: var(--wc-r); box-shadow: none; }
 html[data-sd][data-sd] body #navBack { border-radius: var(--wc-r); }   /* (the way back to Go To keeps the course line's color on its edge) */
 html[data-sd="nv"][data-sd] body #views#views { border-color: #D41900; }   /* (its key keeps real colors, so the panel isn't filtered) */
 html[data-sd][data-sd] body button.pname .phome { width: 40px; height: 40px; }
@@ -75,7 +75,7 @@ html[data-sd="nv"][data-sd] body :is(#modes button.on, #optPanel .optrow button.
 html[data-sd="nv"][data-sd] body :is(.card, #logForm, #fbForm) :is(.chips button.on, .typechips button.on, .lfways button.on) { box-shadow: inset 0 -4px 0 var(--wc-ochre); }
 /* Night: rust on slate is 2 to 1, so what is picked in a card has a cream bar (ochre is too close to the rust) */
 html[data-sd="night"][data-sd] body :is(.card, #logForm, #fbForm) :is(.chips button.on, .typechips button.on, .lfways button.on) { box-shadow: inset 0 -4px 0 #FAF6EE; }
-html[data-sd="nv"][data-sd] body :is(#readout .btn.go, #tools button.catchbtn) { background: #E05A00; color: #000; } html[data-sd="nv"][data-sd] body #tools button.catchbtn svg { fill: #000; }
+html[data-sd="nv"][data-sd] body :is(#readout .btn.go, #tools button.catchbtn, #ndAct .catchbtn) { background: #E05A00; color: #000; } html[data-sd="nv"][data-sd] body #tools button.catchbtn svg { fill: #000; }
 html[data-sd="nv"][data-sd] body :is(#optPanel, #readout, .card, #logForm, #fbForm) { --chip: #2A0800; --panel: #0A0200; }
 html[data-sd="nv"][data-sd] body :is(#readout, .card) :is(.mparow, .mxrow) { background: #2A0A00; } html[data-sd="nv"][data-sd] body #tbNote.warn { background: #2A0A00; }
 /* the wind's strength in words, dark enough on paper (it was 4.0 to 1 for the green); Night vision's filter leaves no hues to tell apart */

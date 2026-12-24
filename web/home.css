@@ -504,7 +504,8 @@ html[data-sd]:not([data-sd="nv"]) #views { box-shadow: none; border: var(--sd-ed
 html[data-sd]:not([data-sd="nv"]) #modes button { border-radius: 7px; }
 html[data-sd]:not([data-sd="nv"]) #tools button { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); }
 html[data-sd]:not([data-sd="nv"]) :is(#tools button.on, #tools button.spotbtn) { background: var(--sd-sel); color: var(--sd-sel-ink); }
-html[data-sd]:not([data-sd="nv"]) #tools button.catchbtn { background: var(--sd-accent); color: var(--sd-accent-ink); }
+html[data-sd]:not([data-sd="nv"]) :is(#tools, #ndAct) button.catchbtn { background: var(--sd-accent); color: var(--sd-accent-ink); }
+html[data-sd] #ndAct button:not(.catchbtn) { background: var(--sd-panel); color: var(--sd-ink); }
 html[data-sd]:not([data-sd="nv"]) #tools button.catchbtn svg { fill: var(--sd-accent-ink); }
 html[data-sd]:not([data-sd="nv"]) #tools button.buddies { color: var(--sd-good); }
 html[data-sd]:not([data-sd="nv"]) #readout { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); }
@@ -555,7 +556,7 @@ html[data-sd]:not([data-sd="nv"]) .nokeep.warn { background: var(--sd-danger); c
    app.css's red sheet is as before.) Every Night vision rule after this line belongs to this block. */
 html[data-sd="nv"].red body > #nightRed { display: none; }   /* (.red: outranks app.css's .night.red #nightRed) */
 html[data-sd="nv"] :is(#top button, #top::before, #tipStrip) { background: var(--pg-page); }
-html[data-sd="nv"] :is(#top, #modes, #recPill, #tipStrip, #tools, #lowLeft, #low, #optPanel, #credCard, #sheet, #readout, #toast, #navbar, #navBack, #anchorBar, #routebar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
+html[data-sd="nv"] :is(#top, #modes, #recPill, #tipStrip, #tools, #lowLeft, #low, #optPanel, #credCard, #sheet, #readout, #toast, #navbar, #ndAct, #navBack, #anchorBar, #routebar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
 /* the legend: its panel and words red by their own colors; its color scale, swatches and current words keep the map's real colors */
 html[data-sd="nv"] #views { background: var(--sd-panel); border: 1px solid var(--sd-line); box-shadow: none; }
 /* the views inside Layers, while Go To runs: the filter goes on the panel's other parts, so the color scale still matches the map and the views aren't dimmed twice */
