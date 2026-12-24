@@ -6281,8 +6281,9 @@ function paintStamp() {
   const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, t = tempsLook(), old = !hit && !hs && !!t && t.late;
   const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), one = dayIdx === PASS_K ? dayTag(PASS).replace(/^Today/, 'today') : '', past = !one && dayOn() ? dayOn().day : null, heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
-  const map = one ? `Temps ${one}` : past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : tempsLabel(), age = !map ? [] : past ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
-  const ageSaid = one ? `The map shows one satellite pass, ${one}.` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `Water temperatures are from ${t.words}.` : map ? `${map}.` : '';
+  // (Go To's panel takes the color key away, so on a single pass the label itself says what the stripes are)
+  const map = one ? `Temps ${one}` : past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : tempsLabel(), bare = one && document.body.classList.contains('navigating'), age = !map ? [] : past ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, `${fmtClock.format(PASS.t)} · stripes: cloud`] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
+  const ageSaid = one ? `The map shows one satellite pass, ${one}.${bare ? ' Striped gray is cloud, not seen.' : ''}` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `Water temperatures are from ${t.words}.` : map ? `${map}.` : '';
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past && !one));
   const named = hs && `${near.length > 1 ? `${near.length} storms: ` : ''}${stormTitle(hs)}`, stormsSay = near.map(x => `${stormLine(x)}. `).join('');
   if (hit) { const end = labelEnd(hit), whole = hit.label.replace(/:00(?= [AP]M)/g, ''), i = hs ? whole.indexOf(sentence(hit.event)) : 0;
@@ -8909,7 +8910,7 @@ function navShow() {   // what shows: the panel, the one button that brings it b
   const hid = navHid(); $('#navbar').hidden = !navTo || hid; $('#navBack').hidden = !hid; document.body.classList.toggle('navigating', !!navTo && !hid);
   if (!navTo || hid) { document.body.classList.remove('navdash'); $('#navDash').hidden = true; }
   clearInterval(navTick); navTick = navTo ? setInterval(navAge, 5000) : null; if (!hid) navSaid('');   // the last position grows old without any news from the GPS
-  viewsPlace(); wbUI(); wxUI();
+  viewsPlace(); wbUI(); wxUI(); if (dayIdx === PASS_K) paintStamp();
 }
 function navHide(hid) {
   if (!navTo) return; if (hid) navTo.hid = true; else delete navTo.hid; store.set('navTo', navTo);
@@ -9022,7 +9023,7 @@ function navDash(msg) {
     [vmg == null ? '—' : vmg.toFixed(1), vmg == null ? 'speed to spot' : vmg < 0 ? 'kn · going away' : 'kn toward it', vmg != null && vmg < 0],
     [xte == null ? '—' : Math.abs(xte).toFixed(2), xte == null ? 'from your start' : Math.abs(xte) < .01 ? 'nm · on it' : `nm ${xte > 0 ? 'right' : 'left'}`],
     [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']]);
-  set(E.more, [wt != null ? `Water ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`].filter(Boolean).join(' · ')); navDashMore();
+  set(E.more, [wt != null ? `${dayIdx === PASS_K ? 'Latest map' : 'Water'} ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`].filter(Boolean).join(' · ')); navDashMore();
 }
 $('#navDashBtn').onclick = () => { S.navDash = $('#navDash').hidden; save(); optShow(false); navHud(); };   // (with Layers open the big dash is away, and Dash brings it back)
 

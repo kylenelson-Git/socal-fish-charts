@@ -28,6 +28,11 @@ def made(t="2026-12-11T21:40Z", add=0., cloud=lambda la, lo: la < 32.85, **over)
             la, lo = GRID["lat0"] + j * GRID["res"], GRID["lon0"] + i * GRID["res"]
             b.append(255 if cloud(la, lo) or not water(la, lo) else round((58 + (la - 32) * 3 + add - 45) / .16))
     return {"v": 1, "built": "2026-12-11T23:05Z", "pass": {"sat": "NOAA-20", "t": t, "day": t[:10], "seen": 47, "buoys": {"n": 9, "mid": .1}, "credit": "NOAA/STAR, NASA PO.DAAC", "grid": dict(GRID), "t16": "t16:" + base64.b64encode(bytes(b)).decode(), **over}}
+gale = lambda: [{"id": "g", "properties": {"id": "g", "event": "Gale Warning", "severity": "Severe", "certainty": "Likely", "urgency": "Expected", "messageType": "Alert", "status": "Actual", "headline": "Gale Warning until Sat 4 AM", "description": "Winds 34 kt", "sent": (FIX - H).isoformat(), "effective": (FIX - H).isoformat(), "onset": (FIX - H).isoformat(), "expires": (FIX + 12 * H).isoformat(), "ends": (FIX + 15 * H).isoformat(), "geocode": {"UGC": ["PZZ740", "PZZ750", "PZZ745", "PZZ775"]}, "affectedZones": []}}]
+BOAT, TO = (33.4445, -117.6990), (33.4115, -117.692)   # off Dana Point, about 2 nm apart
+GPS = """(() => { let ok = null, last = null; const g = { watchPosition(a) { ok = a; if (last) setTimeout(() => ok && ok(last), 0); return 7; }, clearWatch() { ok = null; }, getCurrentPosition(a) { if (last) setTimeout(() => a(last), 0); } };
+  Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => g });
+  window.__fix = (lat, lon, speed = 5, heading = 170) => { last = { coords: { latitude: lat, longitude: lon, accuracy: 6, speed, heading }, timestamp: Date.now() }; if (ok) ok(last); }; })();"""
 NONE = {"v": 1, "built": "2026-12-11T23:05Z", "pass": None}
 STATE = """(() => { const vis = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden', q = s => [...document.querySelectorAll(s)].filter(vis), box = e => { const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; };
   const txt = s => q(s).map(e => e.innerText.replace(/\\s+/g, ' ').trim()).join(' | '), one = s => q(s).map(box)[0], wordsWide = e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().width; };
@@ -59,11 +64,12 @@ async def main():
     only = os.environ.get('ONLY', '')
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(vp=(390, 844), state=None, day=None, fix=FIX, app=None, alerts=(), sw=False):
+        async def page(vp=(390, 844), state=None, day=None, fix=FIX, app=None, alerts=(), sw=False, gps=False):
             """day: what data/daypass.json holds (None: no such file); app: function(app.json) -> app.json"""
             touch = vp[0] < 1000
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=touch, has_touch=touch, reduced_motion='reduce', timezone_id='America/Los_Angeles')
             await ctx.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', " + json.dumps(json.dumps({"port": 2, "mode": "temps", **(state or {})})) + ");")
+            if gps: await ctx.add_init_script(GPS)
             pg = await ctx.new_page(); errs = []; pg.file = day; pg.app = app; pg.asked = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200])); pg.on("request", lambda r: pg.asked.append(r.url)); await pg.clock.install(time=fix)
             
             if not sw: await pg.route("**/sw.js", lambda r: r.abort())
@@ -184,8 +190,7 @@ async def main():
             ctx, pg, errs = await page(day=made("2026-12-10T23:40Z"), state={"cur": "now"}); s = await day(pg, 'temps', '3:40 PM'); check("yesterdays_pass_moves_the_currents_to_its_hour", s["cur"].startswith("Thu 4 PM") and not s["dif"], [s["cur"], s["dif"]])
             s = await day(pg, 'cur', 'Thu'); check("the_same_day_keeps_the_pass", "3:40 PM" in s["day"], s["day"]); c = s["cur"]
             pg.app = lambda j: {**j, "built": "2026-12-11T23:30Z"}; s = await refresh(pg, 1800); check("a_new_build_keeps_yesterdays_pass_and_its_currents_together", "3:40 PM" in s["day"] and s["cur"] == c and not s["dif"], [s["day"], s["cur"], c, s["dif"]]); await close(ctx, "yesterday", errs)
-            gale = [{"id": "g", "properties": {"id": "g", "event": "Gale Warning", "severity": "Severe", "certainty": "Likely", "urgency": "Expected", "messageType": "Alert", "status": "Actual", "headline": "Gale Warning until Sat 4 AM", "description": "Winds 34 kt", "sent": (FIX - H).isoformat(), "effective": (FIX - H).isoformat(), "onset": (FIX - H).isoformat(), "expires": (FIX + 12 * H).isoformat(), "ends": (FIX + 15 * H).isoformat(), "geocode": {"UGC": ["PZZ740", "PZZ750", "PZZ745", "PZZ775"]}, "affectedZones": []}}]
-            ctx, pg, errs = await page(day=made(), alerts=gale); await until(pg, "/Gale/.test(document.querySelector('#stamp').textContent)"); s = await onpass(pg); said = await pg.get_attribute("#stamp", "aria-label"); check("a_warning_still_leads_and_the_time_stays_on_the_map", s["stamp"].startswith("Gale") and "Temps today 1:40 PM" in s["stamp"] and "one satellite pass, today 1:40 PM" in said and "1:40 PM" in s["day"] and "1:40 PM" in s["key"], [s["stamp"], said, s["day"], s["key"]]); await close(ctx, "gale", errs)
+            ctx, pg, errs = await page(day=made(), alerts=gale()); await until(pg, "/Gale/.test(document.querySelector('#stamp').textContent)"); s = await onpass(pg); said = await pg.get_attribute("#stamp", "aria-label"); check("a_warning_still_leads_and_the_time_stays_on_the_map", s["stamp"].startswith("Gale") and "Temps today 1:40 PM" in s["stamp"] and "one satellite pass, today 1:40 PM" in said and "1:40 PM" in s["day"] and "1:40 PM" in s["key"], [s["stamp"], said, s["day"], s["key"]]); await close(ctx, "gale", errs)
             ctx, pg, errs = await page(day=made(), app=lambda j: {**j, "stats": {**j["stats"], "fromSharp": "2026-12-07"}, "sdays": j["sdays"][:-2]}); s = await onpass(pg); check("an_old_full_map_does_not_hide_the_pass_explanation", "NOAA-20" in s["note"] and "1:40 PM" in s["stamp"], [s["note"], s["stamp"]]); await close(ctx, "late", errs)
             ctx, pg, errs = await page(day=made()); await onpass(pg); live = await pg.evaluate("([a, o]) => sfcT.layers.today(a, o)", CLEAR); log = await pg.evaluate("([a, o]) => sfcT.lr.capture({ lat: a, lng: o }, Date.now())", CLEAR); shown = (await pg.evaluate(read, CLEAR))["t"]
             check("a_catch_logged_on_a_pass_saves_todays_map_and_its_day", log and abs(log["sst"]["f"] - live) < .06 and abs(log["sst"]["f"] - shown) > 1 and log["sst"]["day"] == "2026-12-09", [log and log.get("sst"), live, shown]); await close(ctx, "log", errs)
@@ -204,11 +209,22 @@ async def main():
             ctx, pg, errs = await page(day=made(), state={**LOOKS[k], "cross": True}); await onpass(pg); await shelf(pg); await pg.screenshot(path=f"{OUT}/look-{k}.png"); low = await pg.evaluate(CONTRAST); check(f"{k}_words_readable", not low, low)
             await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", CLOUD); await pg.wait_for_timeout(500); low = await pg.evaluate(CONTRAST); check(f"{k}_spot_words_readable", not low, low); await close(ctx, f"look_{k}", errs)
 
+        async def goto(k, warned=()):   # Go To hides the key: the label then names the stripes, and the big dash says whose number its water is
+            ctx, pg, errs = await page(SIZES[k], day=made("2026-12-11T20:40Z", cloud=lambda la, lo: la < 33.43), alerts=warned, state={"navDash": False}, gps=True); n = f"goto_{k}{'_gale' if warned else ''}"
+            if warned: await until(pg, "/Gale/.test(document.querySelector('#stamp').textContent)")
+            await day(pg, 'temps', '12:40 PM'); s = await st(pg); check(f"{n}_stripes_are_named_in_the_key_before_it", "Cloud, not seen" in s["key"] and "tripes" not in s["stamp"], [s["key"], s["stamp"]])
+            await pg.evaluate("a => window.__fix(...a)", BOAT); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", TO); await pg.wait_for_timeout(700); await pg.click('#goIt'); await pg.wait_for_timeout(300); await pg.evaluate("a => { document.querySelector('#toast').hidden = true; window.__fix(...a); }", BOAT); s = await st(pg, 500); await pg.screenshot(path=f"{OUT}/{n}.png")
+            check(f"3_{n}_the_label_names_the_stripes_and_the_time", not s["key"] and "tripes: cloud" in s["stamp"] and "12:40 PM" in s["stamp"] and s["stampFits"] and s["stampBox"][2] <= s["W"] and s["stamp"].startswith("Gale") == bool(warned), [s["key"], s["stamp"], s["stampFits"], s["stampBox"]])
+            lines = await pg.evaluate("[...document.querySelectorAll('#stamp .sl > *')].map(e => [e.innerText, e.classList.contains('wrap')])"); check(f"{n}_and_each_line_fits_whole", not any(w for _, w in lines), lines)
+            await pg.click('#navDashBtn'); await pg.wait_for_timeout(400); more = await pg.evaluate("document.querySelector('#navDash .nd-more').textContent"); check(f"6_{n}_the_dash_says_its_water_is_the_latest_map", "Latest map " in more and "°F" in more and "Water" not in more, more); await pg.click('#navDashBtn')
+            await day(pg, 'temps', 'Latest'); s = await st(pg); await pg.click('#navDashBtn'); await pg.wait_for_timeout(400); more = await pg.evaluate("document.querySelector('#navDash .nd-more').textContent"); check(f"{n}_latest_reads_as_before", "tripes" not in s["stamp"] and "Water " in more and "Latest map" not in more, [s["stamp"], more]); await pg.click('#navDashBtn')
+            await day(pg, 'temps', '12:40 PM'); await pg.click('#navFull'); s = await st(pg); check(f"{n}_full_map_has_the_key_again", "Cloud, not seen" in s["key"] and "tripes" not in s["stamp"], [s["key"], s["stamp"]]); await close(ctx, n, errs)
+
         async def keys():
             ctx, pg, errs = await page((1280, 800), day=made()); await pg.focus("#tempsDay"); await pg.keyboard.press("Enter"); await shelf(pg); await pg.focus("#wbShelf [data-day=pass]"); await pg.keyboard.press("Enter"); s = await st(pg, 700)
             check("keyboard_picks_the_pass", "1:40 PM" in s["day"], s["day"]); lab = await pg.get_attribute("#tempsDay", "aria-label"); check("the_button_is_named_for_a_screen_reader", "Today" in lab and "1:40 PM" in lab, lab); lab = await pg.get_attribute("#stamp", "aria-label"); check("so_is_the_label", "1:40 PM" in lab, lab); await close(ctx, "keys", errs)
 
-        jobs = {"choice": choice, "scale": scale, "readings": readings, "leaves": leaves, "offline": offline, "bad": bad, "together": together, **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "keys": keys}
+        jobs = {"choice": choice, "scale": scale, "readings": readings, "leaves": leaves, "offline": offline, "bad": bad, "together": together, **{f"goto_{k}": (lambda k=k: goto(k)) for k in ("320", "390", "side_small")}, "goto_gale": lambda: goto("320", gale()), **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "keys": keys}
         gate = asyncio.Semaphore(3)
         async def run(n, f):
             async with gate:
