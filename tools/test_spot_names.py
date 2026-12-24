@@ -56,7 +56,7 @@ async def names(b):
     await pg.fill(box(2), "7"); await pg.tap("#asAdd"); await pg.wait_for_timeout(300); m = await saved(pg)
     check("names_saved_exactly", [x["name"] for x in m] == ["182", "B2", "7"], m)
     check("positions_to_the_last_digit", len(m) == 3 and at(m[0], PA) and at(m[1], PB) and at(m[2], PC), m)
-    check("saved_in_the_same_format", all(sorted(x) == ["lat", "lon", "name", "t", "type"] for x in m), m[:1])
+    check("saved_in_the_same_format", all(sorted(x) == ["id", "lat", "lon", "name", "t", "type"] for x in m), m[:1])
     # quotes and tags in a name are only text; clearing a name that was read gives the plain one
     await pg.evaluate("localStorage.setItem('sfc.marks', '[]')"); await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(600)
     odd = '"><b id=oops>x</b> \'q\' & é'; await lay(pg, A, "Kelp edge " + B); await pg.fill(box(0), odd); await pg.fill(box(1), "   "); r = await rows(pg)
@@ -192,7 +192,7 @@ async def numbers(b):
     check("already_saved_says_so_and_has_no_box", r[1]["box"] is None and "Already saved as “Old rock”. It won’t be added again." in r[1]["text"], r)
     check("twice_in_the_list_says_so", r[2]["box"] is None and "Same place as spot 1" in r[2]["text"], r)
     check("numbers_skip_what_isnt_added", "Spot 2)" in r[0]["hint"] and "Spot 3)" in r[3]["hint"], r)
-    await pg.fill(box(3), "New"); await pg.tap("#asAdd"); await pg.wait_for_timeout(300); m = await saved(pg); check("a_saved_spot_is_left_alone", [x["name"] for x in m] == ["Old rock", "Spot 2", "New"] and m[0] == mark("Old rock", *PB), m); await ctx.close()
+    await pg.fill(box(3), "New"); await pg.tap("#asAdd"); await pg.wait_for_timeout(300); m = await saved(pg); check("a_saved_spot_is_left_alone", [x["name"] for x in m] == ["Old rock", "Spot 2", "New"] and m[0] == {**mark("Old rock", *PB), "id": m[0]["id"]}, m); await ctx.close()
     ctx, pg = await page(b, [mark("<img src=x id=bad>", *PB), mark("", *PA)]); await lay(pg, A, B); r = await rows(pg)
     check("a_saved_name_is_only_text", "“<img src=x id=bad>”" in r[1]["text"] and not await pg.query_selector("#bad"), r); check("a_saved_spot_without_a_name", "Already saved. It" in r[0]["text"], r); await ctx.close()
     ctx, pg = await page(b, [mark("Old rock", *PB)], hide=True); await lay(pg, B); r = await rows(pg)

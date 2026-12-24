@@ -13,7 +13,7 @@ def check(name, ok, got=''):
     if not ok: fails.append(f'{name}: {got}')
 UTC = datetime.timezone.utc; T0 = datetime.datetime(2026, 12, 12, 20, 0, tzinfo=UTC)
 CREW = [{"i": "A" * 22, "k": "B" * 43, "j": "C" * 43, "n": "Buddies", "at": 1765000000000, "own": False, "m": "D" * 43, "mid": "m1"}]
-MARKS = [{"name": "Kelp corner", "lat": 32.81234, "lon": -117.29876, "type": "pin"}, {"name": "Deep rock", "lat": 32.70111, "lon": -117.35222, "type": "pin"}, {"name": "Third", "lat": 32.6, "lon": -117.4, "type": "pin"}]
+MARKS = [{"id": "mkelp001", "name": "Kelp corner", "lat": 32.81234, "lon": -117.29876, "type": "pin"}, {"id": "mdeep002", "name": "Deep rock", "lat": 32.70111, "lon": -117.35222, "type": "pin"}, {"id": "mthird03", "name": "Third", "lat": 32.6, "lon": -117.4, "type": "pin"}]
 ROUTES = [{"id": "r1", "name": "Run to the 9", "pts": [[32.71, -117.23], [32.65, -117.44]], "t": "2026-12-01"}]
 BACKUP = {"app": "socal-fish-charts", "v": 1, "marks": MARKS[:2], "routes": ROUTES, "tracks": [], "photos": {"p1": "data:image/jpeg;base64,@@not-a-photo@@"},
           "log": [{"id": "c1", "v": 1, "t": "2026-11-30T15:20:00Z", "lat": 32.8, "lon": -117.3, "species": "Calico bass", "count": 3, "kept": "released", "photo": "p1", "cond": {}},

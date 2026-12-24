@@ -115,7 +115,20 @@ const store = {
 };
 // v0.18.4: marks, routes and tracks are the user's own data: a failed save is said out loud, and nothing is ever dropped to make room
 let keepFailed = false;
-const keep = (k, v) => { const ok = store.set(k, v); keepFailed = !ok; if (!ok) { keepFailed = true; setTimeout(() => toast('⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything), then delete some old tracks.', 12000), 50); } return ok; };
+// Every saved spot has a permanent id (One paid app, criterion 20): worked out once from its position and saved time, then stored, so one old backup
+// opened on two phones gives the same ids. A position could be worked back from it, so it goes in the person's own backup and nowhere else.
+const MARK_ID = /^m[0-9a-z]{6,20}$/;
+const markHash = t => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36).padStart(11, '0'); };   // cyrb53, a public-domain 53-bit hash
+function markIds(list) {   // gives an id to each spot without a good one of its own; true if it gave any
+  if (!Array.isArray(list)) return false;
+  const used = new Set(), need = [];
+  for (const m of list) { if (!m || typeof m !== 'object') continue; if (typeof m.id === 'string' && MARK_ID.test(m.id) && !used.has(m.id)) used.add(m.id); else need.push(m); }
+  for (const m of need) { const id = 'm' + markHash(`${m.lat},${m.lon}|${typeof m.t === 'string' ? m.t.slice(0, 40) : ''}`); let at = id; for (let k = 2; used.has(at); k++) at = `${id}x${k}`; m.id = at; used.add(at); }
+  return need.length > 0;
+}
+const keep = (k, v) => { if (k === 'marks') markIds(v); const ok = store.set(k, v); keepFailed = !ok; if (!ok) { keepFailed = true; setTimeout(() => toast('⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything), then delete some old tracks.', 12000), 50); } return ok; };
 // Bait barges: Kyle's printmaker bait boat (Dec 14, his Gemini drawing; spec: Bait barge marks: the requirement), a one-ink icon in the look's ink
 const BAIT_ICON = '<i class="ic ic-bait" aria-hidden="true"></i>';
 for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON;
@@ -2565,7 +2578,7 @@ $('#recPill').onclick = () => {
 };
 
 // ---------- my marks, routes and tracks ----------
-let marks = store.get('marks', []);
+let marks = store.get('marks', []); if (markIds(marks)) store.set('marks', marks);   // (spots from before ids; on a full phone they are worked out again next time, the same)
 const marksCanvas = L.canvas({ pane: 'marks', padding: .2 });
 function drawMarks() {
   marksL.clearLayers();
@@ -7671,11 +7684,11 @@ async function restoreFile(file) {
   if (file.size > 300e6) { toast('That file is too big to be a backup.'); return; }
   let d; try { d = JSON.parse(await file.text()); } catch (e) { toast('That isn’t a Saltwater Dashboard backup file.'); return; }
   if (!d || d.app !== 'socal-fish-charts') { toast('That isn’t a Saltwater Dashboard backup file.'); return; }   // the id inside stays the old one, so old backups still restore
-  let nm = 0, nr = 0, nt = 0, nc = 0;
+  let nm = 0, nr = 0, nt = 0, nc = 0; const had = new Set(marks.map(x => x.id));
   for (const m of Array.isArray(d.marks) ? d.marks : []) {
-    if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180) || marks.some(x => x.lat === m.lat && x.lon === m.lon)) continue;
+    if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180) || had.has(m.id) || marks.some(x => x.lat === m.lat && x.lon === m.lon)) continue;
     const note = cleanStr(m.note, 300), tags = btagList(m.bot);   // notes and bottom tags come back too
-    marks.push({ name: cleanStr(m.name, 80) || `Mark ${marks.length + 1}`, lat: m.lat, lon: m.lon, type: TYPES[m.type] ? m.type : 'pin', t: cleanStr(m.t, 40), ...(note ? { note } : {}), ...(tags.length ? { bot: tags } : {}) }); nm++; }
+    marks.push({ ...(typeof m.id === 'string' && MARK_ID.test(m.id) ? { id: m.id } : {}), name: cleanStr(m.name, 80) || `Mark ${marks.length + 1}`, lat: m.lat, lon: m.lon, type: TYPES[m.type] ? m.type : 'pin', t: cleanStr(m.t, 40), ...(note ? { note } : {}), ...(tags.length ? { bot: tags } : {}) }); nm++; }
   for (const r of Array.isArray(d.routes) ? d.routes : []) {
     if (!r || typeof r.id !== 'string' || routes.some(x => x.id === r.id) || !Array.isArray(r.pts)) continue;
     const pts = r.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1]]); if (pts.length < 2) continue;
@@ -7689,11 +7702,12 @@ async function restoreFile(file) {
   // file again fills in what's missing (a catch that came back without its photo gets the photo then).
   keepFailed = false; keep('marks', marks); keep('routes', routes); keep('tracks', tracks);
   const stored = new Map((await DB.all().catch(() => catches)).map(c => [c.id, c])), have = stored;   // what's really stored, not what's on screen
-  let bad = 0, noPhoto = 0; const photoIn = async src => { const pid = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); await DB.putPhoto(pid, await dataToBlob(src)); return pid; };
+  let bad = 0, noPhoto = 0; const inUse = new Set([...stored.values()].map(c => c.photo));
+  const photoIn = async (src, id) => { const pid = /^p\w{1,30}$/.test(id) && !inUse.has(id) ? id : 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); await DB.putPhoto(pid, await dataToBlob(src)); inUse.add(pid); return pid; };   // a photo keeps its id, unless another catch here has one by that name
   for (const e of Array.isArray(d.log) ? d.log : []) {
     const psrc = e && d.photos && typeof e.photo === 'string' && typeof d.photos[e.photo] === 'string' && d.photos[e.photo].startsWith('data:image/') ? d.photos[e.photo] : null;
     if (e && typeof e.id === 'string' && have.has(e.id)) {   // already here: only a missing photo is filled in
-      const old = stored.get(e.id); if (psrc && old && !old.photo) { try { old.photo = await photoIn(psrc); await DB.put(old); } catch (err) { noPhoto++; } }
+      const old = stored.get(e.id); if (psrc && old && !old.photo) { try { old.photo = await photoIn(psrc, e.photo); await DB.put(old); } catch (err) { noPhoto++; } }
       continue; }
     const noPos = !!e && e.lat === null && e.lon === null;   // saved without a position: it comes back that way
     if (!e || typeof e.id !== 'string' || (!noPos && !hasPos(e)) || isNaN(Date.parse(e.t))) continue;
@@ -7702,7 +7716,7 @@ async function restoreFile(file) {
       size: e.size && okNum(e.size.v, 0, 5000) ? { v: e.size.v, u: e.size.u === 'in' ? 'in' : 'lb' } : null, bait: cleanStr(e.bait, 60), method: cleanStr(e.method, 60), notes: cleanStr(e.notes, 2000),
       photo: null, cond: sanitizeCond(e.cond) };
     if (e.obs === true) entry.obs = true; const seen = sanitizeSeen(e.seen); if (seen) entry.seen = seen;
-    if (psrc) { try { entry.photo = await photoIn(psrc); } catch (err) { noPhoto++; } }
+    if (psrc) { try { entry.photo = await photoIn(psrc, e.photo); } catch (err) { noPhoto++; } }
     try { await DB.put(entry); nc++; } catch (err) { bad++; } }
   const ng = groupsIn(d);
   drawMarks(); drawSaved(); renderMine(); await loadCatches();
