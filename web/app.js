@@ -2004,6 +2004,7 @@ function apply() {
   const rp = map.getPane('relief'), base = baseView(), sat = base === 'sat', wx = S.mode === 'wind', onChart = S.mode === 'temps' && base === 'chart';
   // Wind view is about the weather: the bottom goes a quiet gray so the colors read true against the key, and the fishing
   // layers step aside (the crosshair box and a tap on the water still give depth, temperature and current)
+  map.getPane('doubt').classList.toggle('plain', base === 'chart' && !wx);   // NOAA's chart is right in these places: only the outline and the words over it, so its soundings can be read
   rp.classList.toggle('gray', S.tone === 'gray' && !sat && !wx); rp.classList.toggle('dark', S.tone === 'dark' && !sat && !wx);
   rp.classList.toggle('wx', wx && S.tone !== 'dark'); rp.classList.toggle('wxd', wx && S.tone === 'dark');
   if (sat && !map.hasLayer(satL)) satL.addTo(map); if (!sat && map.hasLayer(satL)) map.removeLayer(satL);
