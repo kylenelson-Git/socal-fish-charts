@@ -27,12 +27,14 @@ const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov', 'basemap.nat
 
 const right = async (f, r) => { const want = SUMS[f === './' ? 'index.html' : f]; if (!want) return true;   // an old file under the new number (a delivery server that lags): the next check tries again
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', await r.clone().arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('') === want; };
-// install fetches every file fresh from the server (cache: 'reload'), so a new version never picks up old copies from the browser's HTTP cache
-async function keepSet() {
-  const got = await Promise.all(SET.map(async f => { const q = new Request(f, { cache: 'reload' }), r = await fetch(q); if (!r.ok || wrong(r, pathOf(f))) throw new Error(`${f}: ${r.status}`); const cp = await copyOf(r); if (!await right(f, cp)) throw new Error(`${f}: not this version's`); return [q, cp]; }));
+async function sameSite() {   // is the site still sending this version?
   const now = await fetch('sw.js', { cache: 'reload' }).then(r => r.ok ? r.text() : ''), name = /^sfc-shell-v\d+/.exec(SHELL)[0];
   if (now && !(now.includes(name) && now.includes(SITE.build))) throw new Error('the site changed meanwhile');   // files of two versions: the next check starts over
-  const c = await caches.open(SHELL); await Promise.all(got.map(([q, r]) => c.put(q, r)));
+}
+// install fetches every file fresh from the server (cache: 'reload'), so a new version never picks up old copies from the browser's HTTP cache
+async function keepSet(cache = 'reload') {
+  const got = await Promise.all(SET.map(async f => { const q = new Request(f, { cache }), r = await fetch(q); if (!r.ok || wrong(r, pathOf(f))) throw new Error(`${f}: ${r.status}`); const cp = await copyOf(r); if (!await right(f, cp)) throw new Error(`${f}: not this version's`); return [q, cp]; }));
+  await sameSite(); const c = await caches.open(SHELL); await Promise.all(got.map(([q, r]) => c.put(q, r)));
 }
 async function keepData(f) {   // one that can't be had, or read, keeps the copy from the version before; with none (a first install), the install fails and is tried again
   const c = await caches.open(SHELL); let old; for (const k of [DATA, SHELL, ...(await caches.keys()).filter(k => k.startsWith('sfc-shell-') && k !== SHELL)]) old = old || await (await caches.open(k)).match(f, { ignoreSearch: true });
@@ -41,7 +43,11 @@ async function keepData(f) {   // one that can't be had, or read, keeps the copy
   let r; try { r = await (old ? within(30000, get) : get()); } catch (e) { if (!old) throw e; r = old; }
   if (r) await c.put(f, r);
 }
-self.addEventListener('install', e => e.waitUntil(Promise.all([keepSet(), ...ALL.filter(f => f.startsWith('data/')).map(keepData)]).then(() => self.skipWaiting())));
+const keepAll = cache => Promise.all([keepSet(cache), ...ALL.filter(f => f.startsWith('data/')).map(keepData)]);
+self.addEventListener('install', e => e.waitUntil(keepAll().then(() => self.skipWaiting())));
+// this version's files can be thrown away while it runs (another app at this address clears what it doesn't know): the first one missed brings the whole set back, once at a time
+let mending = null;
+const mend = () => mending = mending || sameSite().then(() => keepAll('no-cache')).catch(() => {}).then(() => { mending = null; });
 self.addEventListener('activate', e => e.waitUntil(caches.keys()   // drops old caches, including v0.1's opaque tile cache
   .then(ks => Promise.all(ks.filter(k => ![SHELL, DATA, TILES, KEEP, KEEP_ALL, OCR, PUSH].includes(k)).map(k => caches.delete(k))))
   // v0.6.7 loads relief as JPEG: the old PNG relief tiles (about 10x bigger) will never be asked for again
@@ -103,7 +109,7 @@ self.addEventListener('fetch', e => {
   }
   if (u.pathname.includes('/data/past/')) return;   // the Log book's past-day files: asked fresh each time, used once, never kept (they'd fill the phone and hide updates)
   e.respondWith(shellHit(u).then(hit => {
-    if (LISTED.has(u.pathname)) return hit || fetch(req);   // the set stays as it was installed
+    if (LISTED.has(u.pathname)) { if (!hit) e.waitUntil(mend()); return hit || fetch(req); }   // the set stays as it was installed
     const net = fetch(req).then(r => { if (r.ok) { const cp = r.clone(); e.waitUntil(readable(cp, u.pathname).then(async ok => { if (ok) await (await caches.open(SHELL)).put(req, await copyOf(cp)); }).catch(() => {})); } return r; }).catch(() => hit || Response.error());
     if (hit) e.waitUntil(net); return hit || net;
   }));
