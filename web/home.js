@@ -580,17 +580,17 @@ window.sfcHomeStart = A => {
     let storms = [], rows = [], failed = false;
     try { storms = stormHits().map(x => ({ warn: true, title: stormTitle(x), detail: 'Storm track. Open Plan for the advisory' })); } catch (e) { console.error('Home: the storms couldn’t be read', e); }
     try { rows = A.areaBanners(now); } catch (e) { failed = !rows.length; console.error('Home: the warnings couldn’t be read', e); }
-    const unchecked = failed || (!rows.length && A.alertsTried && (A.alertsFailed || A.alertsPartial || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
+    const unchecked = failed || (!rows.length && A.alertsTried && !(A.homeMx && !A.D) && (A.alertsFailed || A.alertsPartial || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
     if (storms.length) {
       const first = r => r.warn && r.soon;   // the harbor's red warnings in effect or due within 12 hours, then the storm, then the rest
       const never = !rows.length && !A.alertsTried;
       rows = [...rows.filter(first), ...storms, ...rows.filter(r => !first(r))];
-      if (never || (unchecked && (failed || !A.alertsPartial || now - A.alertsAt > 30 * 60e3))) rows.push({ warn: false, title: A.alertsAt && !failed ? `Warnings not checked since ${when(A.alertsAt)}` : never ? 'Checking marine warnings' : 'Couldn’t check warnings', detail: 'Open Plan and check NWS' });   // a storm doesn't stand in for them
+      if (never || (unchecked && (failed || !A.alertsPartial || now - A.alertsAt > 30 * 60e3))) rows.push({ warn: false, title: A.alertsAt && !failed && !A.watersLost ? `Warnings not checked since ${when(A.alertsAt)}` : never ? 'Checking marine warnings' : 'Couldn’t check warnings', detail: 'Open Plan and check NWS' });   // a storm doesn't stand in for them
     }
     chip.hidden = !(rows.length || unchecked) || !portSet();
     if (chip.hidden) return;
     if (!rows.length) {
-      if (!A.alertsAt || failed || (A.alertsPartial && !A.alertsFailed)) { alertFailed(); return; }
+      if (!A.alertsAt || failed || A.watersLost || (A.alertsPartial && !A.alertsFailed)) { alertFailed(); return; }
       chip.className = 'hchip unchecked'; t.textContent = `Warnings not checked since ${when(A.alertsAt)}`;
       chip.title = `${t.textContent}. Open Plan for details`; chip.setAttribute('aria-label', chip.title); return;
     }
