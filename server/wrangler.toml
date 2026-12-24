@@ -32,7 +32,7 @@ new_sqlite_classes = ["Keys"]
 [[ratelimits]]
 name = "REQS"          # every request
 namespace_id = "46101"
-simple = { limit = 1200, period = 60 }
+simple = { limit = 2400, period = 60 }
 
 [[ratelimits]]
 name = "AUTH_FAILS"    # refused ones (401/403); FAILS_PER_MIN in src/index.js is the same number
