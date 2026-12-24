@@ -126,8 +126,9 @@ async def full(b):
     await pg.evaluate("window.__full = true"); await row(pg, "Alpha", "del"); await edit(pg, "Bravo", "Bravo 2"); check("a_save_that_failed_tells_nothing", await told(pg) == [] and await saved(pg) == [A, B])
     await pg.evaluate("window.__full = false"); await edit(pg, "Bravo 2", icon="reef"); t, m = await told(pg), await saved(pg)
     check("and_is_told_once_it_is_saved", sorted(t) == [["mark", A["id"], "delete", "person"], ["mark", B["id"], "change", "person"]] and names(m) == ["Bravo 2"] and m[0]["type"] == "reef", (t, m))
-    await pg.evaluate("window.__full = 'sfc.marks'"); await pg.evaluate("t => sfcT.imp.restore(t)", backup(marks=[C], routes=[R])); await pg.wait_for_timeout(400); t = await told(pg)
-    check("a_restore_that_lost_its_spots_says_so", t == [["route", "r1", "restore", "person"]] and "Not saved" in await pg.text_content("#toast"), (t, await pg.text_content("#toast"))); await ctx.close()
+    await pg.evaluate("window.__notes = []; new MutationObserver(() => __notes.push(document.querySelector('#toast').textContent)).observe(document.querySelector('#toast'), { childList: true }); window.__full = 'sfc.marks'; 0")
+    await pg.evaluate("t => sfcT.imp.restore(t)", backup(marks=[C], routes=[R])); await pg.wait_for_timeout(400); t, n = await told(pg), await pg.evaluate("__notes")
+    check("a_restore_that_lost_its_spots_says_only_so", t == [["route", "r1", "restore", "person"]] and any("Not saved" in x for x in n) and not any("Restored" in x for x in n), (t, n)); await ctx.close()
 
 async def cleared(b):   # the phone threw the app's storage away while it was open
     ctx = await phone(b, [A, B], [R]); pg = await tab(ctx); await told(pg); await pg.evaluate("localStorage.removeItem('sfc.marks'); localStorage.removeItem('sfc.routes')")

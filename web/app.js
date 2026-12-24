@@ -160,7 +160,7 @@ function keptJoin(k, v, theirs) {   // v, this tab's list, takes in what another
   for (const [m, i] of own) if (i < end) out.splice(Math.min(i, out.length), 0, m); else out.push(m);   // put back by Undo: where it was; added last here: still last
   v.length = 0; for (const x of out) v.push(x); at.was = textOf(theirs);
 }
-function keep(k, v, { gone, back, restored } = {}) {   // gone: Delete was tapped on this id; back: Undo was; restored: what's new comes from a backup
+function keep(k, v, { gone, back, restored, quiet } = {}) {   // gone: Delete was tapped on this id; back: Undo was; restored: what's new comes from a backup; quiet: the caller says when it fails
   const at = keptAt[k], tell = [];
   if (at) {
     giveIds(k, v); if (gone) { at.gone.add(gone); at.back.delete(gone); } if (back) { at.gone.delete(back); at.back.add(back); }
@@ -169,7 +169,7 @@ function keep(k, v, { gone, back, restored } = {}) {   // gone: Delete was tappe
     const raw = rawOf(k), theirs = raw !== null && raw !== at.raw ? listIn(raw) : null; if (theirs) keptJoin(k, v, theirs);   // (storage the phone cleared, or a damaged list, is not a delete: this tab's list is written back)
   }
   const ok = store.set(k, v); keepFailed = !ok;
-  if (!ok) { setTimeout(() => toast('⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything), then delete some old tracks.', 12000), 50); return false; }
+  if (!ok) { if (!quiet) setTimeout(() => toast('⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything), then delete some old tracks.', 12000), 50); return false; }
   if (at) {
     const now = textOf(v); for (const [id, x] of now) { const w = at.was.get(id); if (w === undefined) tell.push([id, at.back.has(id) ? 'restore' : 'add']); else if (w !== x) tell.push([id, 'change']); }
     for (const id of at.was.keys()) if (!now.has(id)) tell.push([id, 'delete']);
@@ -2655,6 +2655,9 @@ const mineOpen = () => { const i = $('#markList li input'); return !!i && i.offs
 function keptDraw() { drawPins(); drawSaved(); asFresh(); if (!mineOpen()) renderMine(); if (form && !$('#lfMineL').hidden) drawMine(); }
 window.addEventListener('storage', keptCheck); document.addEventListener('visibilitychange', () => { if (!document.hidden) keptCheck(); });
 function renderMine() {
+  const ed = $('#markList li button[data-ok]'), id = ed && ed.closest('li').dataset.id; listMine(); if (ed) door.tell('idle', { kind: 'mark', id });   // (a name was being edited: that row is closed now)
+}
+function listMine() {
   if (S.hide) { for (const id of ['#markList', '#routeList', '#trackList']) $(id).innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Tap <strong>Show my stuff</strong> above.</span></li>'; return; }
   $('#markList').innerHTML = marks.length ? marks.map((m, i) => `<li data-id="${esc(m.id)}"><span class="mki">${emo((TYPES[m.type] || TYPES.pin)[0])}</span><span class="t">${esc(m.name)}<small>${esc(gps(L.latLng(m.lat, m.lon)))}${btagTxt(m) ? ` · <i class="ic ic-shell" aria-hidden="true"></i> ${esc(btagTxt(m))}` : ''}${m.note ? ` · ${esc(m.note.length > 70 ? m.note.slice(0, 68) + '…' : m.note)}` : ''}</small></span>
     <button type="button" data-go="${i}">Go</button><button type="button" data-share="${i}" aria-label="Share"><i class="ic ic-share" aria-hidden="true"></i></button><button type="button" data-ed="${i}">Edit</button><button type="button" data-del="${i}" aria-label="Delete">✕</button></li>`).join('')
@@ -6708,6 +6711,9 @@ const DB = (() => {
   const run = async (name, mode, fn) => { const db = await open(); return new Promise((res, rej) => { const tx = db.transaction(name, mode), rq = fn(tx.objectStore(name)); tx.oncomplete = () => res(rq ? rq.result : undefined); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); }); };
   return { all: () => run('log', 'readonly', s => s.getAll()), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
     mend: (id, fn) => run('log', 'readwrite', s => { const q = s.get(id); q.onsuccess = () => { const e = q.result && fn(q.result); if (e) s.put(e); }; }),   // read and written in one step, so an edit made meanwhile is never undone; fn returns the changed entry, or nothing
+    step: (ids, fn) => { let bad = null; return run('log', 'readwrite', s => { for (const id of ids) { const q = s.get(id); q.onsuccess = () => {   // several in one step: all of it is saved, or none. fn gets each as it is now: what to save, null to delete, or nothing
+      if (bad) return; const x = fn(id, q.result || null); try { if (x) s.put(x); else if (x === null) s.delete(id); } catch (e) { bad = e; s.transaction.abort(); } }; } }).catch(e => { throw bad || e; }); },
+    empty: () => Promise.all(['log', 'photos'].map(n => run(n, 'readwrite', s => s.clear()))), photoIds: () => run('photos', 'readonly', s => s.getAllKeys()),
     photo: id => run('photos', 'readonly', s => s.get(id)), putPhoto: (id, b) => run('photos', 'readwrite', s => s.put(b, id)), delPhoto: id => run('photos', 'readwrite', s => s.delete(id)) };
 })();
 // ---------- iPhone app: a saved copy of everything personal, in the app's own files ----------
@@ -6755,7 +6761,7 @@ async function mirrorCheck() {   // at start-up, before anything is written over
 }
 if (NATIVE) {   // anything that changes marks, routes, tracks or the log schedules a fresh copy
   const set0 = store.set; store.set = (k, v) => { const ok = set0.call(store, k, v); if (k === 'marks' || k === 'routes' || k === 'tracks' || k === 'crews') mirrorSoon(); return ok; };
-  for (const k of ['put', 'mend', 'del', 'putPhoto', 'delPhoto']) { const f = DB[k]; DB[k] = (...a) => f(...a).then(r => { mirrorSoon(); return r; }); }
+  for (const k of ['put', 'mend', 'del', 'step', 'empty', 'putPhoto', 'delPhoto']) { const f = DB[k]; DB[k] = (...a) => f(...a).then(r => { mirrorSoon(); return r; }); }
   document.addEventListener('visibilitychange', () => { if (document.hidden && mirrorT) mirrorNow(); });   // leaving the app: write now
 }
 const SPECIES = ['Yellowtail', 'Calico bass', 'Sand bass', 'Spotted bay bass', 'White seabass', 'Halibut', 'Sheephead', 'Rockfish', 'Vermilion rockfish', 'Bocaccio', 'Lingcod',
@@ -7330,7 +7336,8 @@ $('#lfKept').onclick = e => { const b = e.target.closest('button[data-k]'); if (
 $('#lfUnit').onclick = e => { const b = e.target.closest('button[data-u]'); if (!b) return; form.unit = b.dataset.u; formUI(); };
 $('#lfStep').onclick = e => { const b = e.target.closest('button[data-d]'); if (!b) return; form.count = Math.max(1, Math.min(999, form.count + +b.dataset.d)); formUI(); };
 $('#lfTime').addEventListener('change', () => { if (form) refreshCond(); });
-$('#lfClose').onclick = () => { $('#logForm').hidden = true; form = null; };
+function formShut() { const f = form; $('#logForm').hidden = true; form = null; if (f) door.tell('idle', { kind: 'catch', id: f.entry ? f.entry.id : null }); }   // (what arrived meanwhile for the open catch can go in now)
+$('#lfClose').onclick = formShut;
 // ---------- a new fish never replaces a saved catch (Kyle, Dec 23, 2026) ----------
 const oldName = e => `your ${e.obs ? 'conditions report' : spLow(e.species || 'fish')} from ${fmtStamp.format(new Date(e.t))}`;
 const fishOf = f => f.obs ? 'obs' : `fish ${f.species || ''}`;
@@ -7415,7 +7422,7 @@ async function saveForm(quick) {
     remember('logBaits', e.bait); remember('logMethods', e.method);
     if (!f.obs) { if (!SPECIES.includes(e.species)) remember('logSpecies', e.species); store.set('logLast', { species: e.species, kept: e.kept, bait: e.bait, method: e.method, unit: f.unit }); }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-    $('#logForm').hidden = true; form = null; await loadCatches();
+    formShut(); await loadCatches();
     const c = e.cond || {};
     const msg = e.obs ? `${f.entry ? `Changed ${oldName(e)}` : 'Saved your conditions report'}${seen ? ' · ' + seenText(seen) : ''}`
       : `${f.entry ? `Changed ${oldName(e)}` : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}`}${c.sst ? ` · ${sstTxt(c)}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}${hasPos(e) ? '' : ' · no position yet'}`;
@@ -7428,7 +7435,7 @@ $('#lfDelete').onclick = async () => {
   const f = form; if (!f || !f.entry) return;
   if ($('#lfDelete').dataset.armed !== '1') { $('#lfDelete').dataset.armed = '1'; $('#lfDelete').textContent = 'Tap again to delete'; setTimeout(() => { $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; }, 3000); return; }
   await DB.del(f.entry.id); said('catch', f.entry.id, 'delete'); if (f.entry.photo) dropPhoto(f.entry.photo);
-  $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; $('#logForm').hidden = true; form = null; await loadCatches(); toast('Deleted');
+  $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; formShut(); await loadCatches(); toast('Deleted');
 };
 function gpsFix(timeout = 9000) { return new Promise((res, rej) => { if (!('geolocation' in navigator)) { rej(new Error('no gps')); return; } navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, maximumAge: 20000, timeout }); }); }
 function logHere() {   // the form opens at once; GPS fills in the place when it answers (Kyle, Dec 22: without GPS the catch still saves, as No position)
@@ -7741,49 +7748,105 @@ function bkNudge() {   // once a week while a backup is due: a short note at the
 }
 const okNum = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 const cleanStr = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
-async function restoreFile(file) {
-  if (file.size > 300e6) { toast('That file is too big to be a backup.'); return; }
-  let d; try { d = JSON.parse(await file.text()); } catch (e) { toast('That isn’t a Saltwater Dashboard backup file.'); return; }
-  if (!d || d.app !== 'socal-fish-charts') { toast('That isn’t a Saltwater Dashboard backup file.'); return; }   // the id inside stays the old one, so old backups still restore
-  let nm = 0, nr = 0, nt = 0, nc = 0; const had = new Set(marks.map(x => x.id));
-  for (const m of Array.isArray(d.marks) ? d.marks : []) {
-    if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180) || had.has(m.id) || marks.some(x => x.lat === m.lat && x.lon === m.lon)) continue;
-    const note = cleanStr(m.note, 300), tags = btagList(m.bot);   // notes and bottom tags come back too
-    marks.push({ ...(typeof m.id === 'string' && MARK_ID.test(m.id) ? { id: m.id } : {}), name: cleanStr(m.name, 80) || `Mark ${marks.length + 1}`, lat: m.lat, lon: m.lon, type: TYPES[m.type] ? m.type : 'pin', t: cleanStr(m.t, 40), ...(note ? { note } : {}), ...(tags.length ? { bot: tags } : {}) }); nm++; }
-  for (const r of Array.isArray(d.routes) ? d.routes : []) {
-    if (!r || typeof r.id !== 'string' || routes.some(x => x.id === r.id) || !Array.isArray(r.pts)) continue;
-    const pts = r.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1]]); if (pts.length < 2) continue;
-    routes.push({ id: cleanStr(r.id, 40), name: cleanStr(r.name, 80) || 'Route', pts, t: cleanStr(r.t, 40) }); nr++; }
-  for (const t of Array.isArray(d.tracks) ? d.tracks : []) {
-    if (!t || typeof t.id !== 'string' || tracks.some(x => x.id === t.id) || !Array.isArray(t.pts)) continue;
-    const pts = t.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1], okNum(p[2], 0, 1e7) ? p[2] : 0, okNum(p[3], 0, 200) ? p[3] : null]); if (pts.length < 2) continue;
-    tracks.push({ id: cleanStr(t.id, 40), name: cleanStr(t.name, 80) || 'Track', start: okNum(t.start, 0, 1e14) ? t.start : Date.now(), pts, dist: okNum(t.dist, 0, 1e5) ? t.dist : 0, dur: okNum(t.dur, 0, 1e7) ? t.dur : 0 }); nt++; }
-  // v0.18.4: spots, routes and tracks are saved before the catches go in. They used to be saved after, so one catch or photo that wouldn't store
-  // stopped the restore with nothing saved and nothing said. Now each catch stands alone, the count of what failed is shown, and running the same
-  // file again fills in what's missing (a catch that came back without its photo gets the photo then).
-  const all = [keep('marks', marks, { restored: true }), keep('routes', routes, { restored: true }), keep('tracks', tracks, { restored: true })]; keepFailed = all.includes(false);
-  const stored = new Map((await DB.all().catch(() => catches)).map(c => [c.id, c])), have = stored;   // what's really stored, not what's on screen
-  let bad = 0, noPhoto = 0; const inUse = new Set([...stored.values()].map(c => c.photo));
-  const photoIn = async (src, id) => { const pid = /^p\w{1,30}$/.test(id) && !inUse.has(id) ? id : 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); await DB.putPhoto(pid, await dataToBlob(src)); inUse.add(pid); return pid; };   // a photo keeps its id, unless another catch here has one by that name
-  for (const e of Array.isArray(d.log) ? d.log : []) {
-    const psrc = e && d.photos && typeof e.photo === 'string' && typeof d.photos[e.photo] === 'string' && d.photos[e.photo].startsWith('data:image/') ? d.photos[e.photo] : null;
-    if (e && typeof e.id === 'string' && have.has(e.id)) {   // already here: only a missing photo is filled in
-      const old = stored.get(e.id); if (psrc && old && !old.photo) { try { old.photo = await photoIn(psrc, e.photo); await DB.put(old); said('photo', old.photo, 'restore'); said('catch', old.id, 'restore'); } catch (err) { noPhoto++; } }
-      continue; }
-    const noPos = !!e && e.lat === null && e.lon === null;   // saved without a position: it comes back that way
-    if (!e || typeof e.id !== 'string' || (!noPos && !hasPos(e)) || isNaN(Date.parse(e.t))) continue;
+// One spot, route, track or catch from outside (a backup file, or the person's other phone): only what the app knows, within its limits, or null
+const cleanOf = {
+  mark: m => { if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180)) return null; const note = cleanStr(m.note, 300), tags = btagList(m.bot);   // notes and bottom tags come back too
+    return { ...(typeof m.id === 'string' && MARK_ID.test(m.id) ? { id: m.id } : {}), name: cleanStr(m.name, 80), lat: m.lat, lon: m.lon, type: TYPES[m.type] ? m.type : 'pin', t: cleanStr(m.t, 40), ...(note ? { note } : {}), ...(tags.length ? { bot: tags } : {}) }; },
+  route: r => { if (!r || typeof r.id !== 'string' || !Array.isArray(r.pts)) return null;
+    const pts = r.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1]]); return pts.length < 2 ? null : { id: cleanStr(r.id, 40), name: cleanStr(r.name, 80) || 'Route', pts, t: cleanStr(r.t, 40) }; },
+  track: t => { if (!t || typeof t.id !== 'string' || !Array.isArray(t.pts)) return null;
+    const pts = t.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1], okNum(p[2], 0, 1e7) ? p[2] : 0, okNum(p[3], 0, 200) ? p[3] : null]);
+    return pts.length < 2 ? null : { id: cleanStr(t.id, 40), name: cleanStr(t.name, 80) || 'Track', start: okNum(t.start, 0, 1e14) ? t.start : Date.now(), pts, dist: okNum(t.dist, 0, 1e5) ? t.dist : 0, dur: okNum(t.dur, 0, 1e7) ? t.dur : 0 }; },
+  catch: e => { const noPos = !!e && e.lat === null && e.lon === null;   // saved without a position: it comes back that way
+    if (!e || typeof e.id !== 'string' || (!noPos && !hasPos(e)) || isNaN(Date.parse(e.t))) return null;
     const entry = { id: cleanStr(e.id, 40), v: 1, t: new Date(Date.parse(e.t)).toISOString(), lat: e.lat, lon: e.lon, src: cleanStr(e.src, 8), species: cleanStr(e.species, 40) || 'Fish',
       count: e.obs === true ? 0 : okNum(e.count, 1, 999) ? Math.round(e.count) : 1, kept: e.obs === true ? null : ['kept', 'released', 'both'].includes(e.kept) ? e.kept : 'kept',
       size: e.size && okNum(e.size.v, 0, 5000) ? { v: e.size.v, u: e.size.u === 'in' ? 'in' : 'lb' } : null, bait: cleanStr(e.bait, 60), method: cleanStr(e.method, 60), notes: cleanStr(e.notes, 2000),
-      photo: null, cond: sanitizeCond(e.cond) };
-    if (e.obs === true) entry.obs = true; const seen = sanitizeSeen(e.seen); if (seen) entry.seen = seen;
-    if (psrc) { try { entry.photo = await photoIn(psrc, e.photo); } catch (err) { noPhoto++; } }
-    try { await DB.put(entry); nc++; if (entry.photo) said('photo', entry.photo, 'restore'); said('catch', entry.id, 'restore'); } catch (err) { bad++; } }
-  const ng = groupsIn(d);
+      photo: PHOTO_ID.test(e.photo) ? e.photo : null, cond: sanitizeCond(e.cond) };
+    if (e.obs === true) entry.obs = true; const seen = sanitizeSeen(e.seen); if (seen) entry.seen = seen; return entry; },
+}, PHOTO_ID = /^p\w{1,30}$/;
+// What came in is counted: added, same (already here), failed (unreadable, or this phone couldn't save it). quiet: no notes of its own, and a file that isn't a backup is an error
+async function restoreFile(file, { groups = true, quiet = false } = {}) {
+  const no = t => { if (quiet) throw new Error(t); toast(t); }, zero = () => ({ mark: 0, route: 0, track: 0, catch: 0, photo: 0 }), sum = { added: zero(), same: zero(), failed: zero(), groups: 0, full: false }, { added, same, failed } = sum;
+  if (file.size > 300e6) return no('That file is too big to be a backup.');
+  let d; try { d = JSON.parse(await file.text()); } catch (e) { return no('That isn’t a Saltwater Dashboard backup file.'); }
+  if (!d || d.app !== 'socal-fish-charts') return no('That isn’t a Saltwater Dashboard backup file.');   // the id inside stays the old one, so old backups still restore
+  const had = new Set(marks.map(x => x.id)), of = k => Array.isArray(d[k]) ? d[k] : [];
+  for (const x of of('marks')) { const m = cleanOf.mark(x); if (!m) { failed.mark++; continue; } if (had.has(m.id) || marks.some(o => o.lat === m.lat && o.lon === m.lon)) { same.mark++; continue; }
+    m.name = m.name || `Mark ${marks.length + 1}`; marks.push(m); added.mark++; }
+  for (const [k, kind, list] of [['routes', 'route', routes], ['tracks', 'track', tracks]]) for (const x of of(k)) {
+    if (x && typeof x.id === 'string' && byId(list, x.id)) { same[kind]++; continue; } const o = cleanOf[kind](x); if (!o) { failed[kind]++; continue; } list.push(o); added[kind]++; }
+  // v0.18.4: spots, routes and tracks are saved before the catches go in. They used to be saved after, so one catch or photo that wouldn't store
+  // stopped the restore with nothing saved and nothing said. Now each catch stands alone, the count of what failed is shown, and running the same
+  // file again fills in what's missing (a catch that came back without its photo gets the photo then).
+  for (const [k, kind, list] of [['marks', 'mark', marks], ['routes', 'route', routes], ['tracks', 'track', tracks]]) if (!keep(k, list, { restored: true, quiet })) { sum.full = true; failed[kind] += added[kind]; added[kind] = 0; }
+  keepFailed = sum.full;
+  const stored = new Map((await DB.all().catch(() => catches)).map(c => [c.id, c]));   // what's really stored, not what's on screen
+  let bad = 0, noPhoto = 0; const inUse = new Set([...stored.values()].map(c => c.photo)), full = e => { if (e && e.name === 'QuotaExceededError') sum.full = true; };
+  const photoIn = async (src, id) => { const pid = PHOTO_ID.test(id) && !inUse.has(id) ? id : 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); await DB.putPhoto(pid, await dataToBlob(src)); inUse.add(pid); return pid; };   // a photo keeps its id, unless another catch here has one by that name
+  for (const e of of('log')) {
+    const named = !!e && typeof e.photo === 'string', psrc = named && d.photos && typeof d.photos[e.photo] === 'string' && d.photos[e.photo].startsWith('data:image/') ? d.photos[e.photo] : null;
+    if (e && typeof e.id === 'string' && stored.has(e.id)) {   // already here: only a missing photo is filled in
+      const old = stored.get(e.id); same.catch++; if (psrc && old.photo) same.photo++;
+      if (psrc && !old.photo) { try { old.photo = await photoIn(psrc, e.photo); await DB.put(old); added.photo++; said('photo', old.photo, 'restore'); said('catch', old.id, 'restore'); } catch (err) { noPhoto++; full(err); } }
+      continue; }
+    const entry = cleanOf.catch(e); if (!entry) { failed.catch++; continue; }
+    entry.photo = null; if (psrc) { try { entry.photo = await photoIn(psrc, e.photo); } catch (err) { noPhoto++; full(err); } } else if (named) failed.photo++;   // (a photo the file only names)
+    try { await DB.put(entry); added.catch++; if (entry.photo) { added.photo++; said('photo', entry.photo, 'restore'); } said('catch', entry.id, 'restore'); } catch (err) { bad++; full(err); } }
+  failed.catch += bad; failed.photo += noPhoto;
+  const ng = sum.groups = groups ? groupsIn(d) : of('groups').filter(g => g && CREW_ID.test(g.i || '') && CREW_KEY.test(g.k || '')).length;   // (left out: how many the file had)
   drawMarks(); drawSaved(); renderMine(); await loadCatches();
   const short = bad || noPhoto ? ` ⚠️ ${[bad ? nOf(bad, 'catch', 'catches') : '', noPhoto ? nOf(noPhoto, 'photo') : ''].filter(Boolean).join(' and ')} couldn’t be saved. This phone’s storage may be full: free some space and restore the same file again. What’s already here is skipped.` : '';
-  if (!keepFailed) toast(`Restored ${nOf(nm, 'mark')}, ${nOf(nr, 'route')}, ${nOf(nt, 'track')} and ${nOf(nc, 'catch', 'catches')} (duplicates skipped).${ng ? ` ${nOf(ng, 'code group')} came back too.` : ''}${short}`, short ? 12000 : 5000);
+  if (!keepFailed && !quiet) toast(`Restored ${nOf(added.mark, 'mark')}, ${nOf(added.route, 'route')}, ${nOf(added.track, 'track')} and ${nOf(added.catch, 'catch', 'catches')} (duplicates skipped).${ng ? ` ${nOf(ng, 'code group')} came back too.` : ''}${short}`, short ? 12000 : 5000);
+  return sum;
 }
+// ---------- connection points: a person's saved things, for the paid parts (the shapes are a backup file's) ----------
+// put is the one way in for what comes from the person's other phones: checked like a backup, saved in one step or not at all, shown in every open tab,
+// and never told back as if it had been saved here. The free app calls none of this.
+const inOrder = x => JSON.stringify(x ?? null, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(q => [q, v[q]])) : v);
+const listsOf = { mark: ['marks', () => marks], route: ['routes', () => routes], track: ['tracks', () => tracks] };
+const boatNow = () => [{ id: 'port', v: (SP.ports[S.port] || {}).n ?? null }, { id: 'speed', v: S.speed }];
+const beingEdited = kind => kind === 'mark' ? (mineOpen() ? $('#markList li input').closest('li').dataset.id : null) : kind === 'catch' && form && form.entry ? form.entry.id : null;
+async function savedList(kind) {
+  if (listsOf[kind]) { keptCheck(); return structuredClone(listsOf[kind][1]()); }
+  return kind === 'catch' ? DB.all() : kind === 'photo' ? (await DB.photoIds()).map(id => ({ id })) : kind === 'setting' ? boatNow() : [];
+}
+async function wayIn(kind, entries, { remove = [], was = {} } = {}) {
+  const out = { done: [], refused: [], waiting: [], changed: [], full: false }, add = new Map(), busy = beingEdited(kind), refuse = (e, why) => out.refused.push({ id: e && typeof e.id === 'string' ? e.id : null, why });
+  for (const e of Array.isArray(entries) ? entries : []) {
+    if (kind === 'setting') { const v = e && e.v, i = e && e.id === 'port' ? SP.ports.findIndex(p => p.n === v) : -1; if (i >= 0 || (e && e.id === 'speed' && okNum(v, 1, 99))) add.set(e.id, { id: e.id, v, i }); else refuse(e, 'not a setting this phone knows'); continue; }
+    const c = cleanOf[kind] ? cleanOf[kind](e) : null;
+    if (!c) refuse(e, `not a ${kind} this app can read`); else if (!c.id || c.id !== e.id) refuse(e, 'no usable id'); else { if (!c.name && kind === 'mark') c.name = 'Mark'; add.set(c.id, c); }
+  }
+  const gone = new Set((Array.isArray(remove) ? remove : []).filter(id => typeof id === 'string' && !add.has(id)));
+  const may = (id, cur) => { if (id === busy) { out.waiting.push(id); return false; } if (Object.hasOwn(was, id) && inOrder(was[id]) !== inOrder(cur)) { out.changed.push(id); return false; } out.done.push(id); return true; };
+  if (listsOf[kind]) {
+    const [k, get] = listsOf[kind], list = get(), at = keptAt[k], raw = rawOf(k), next = (raw !== null && listIn(raw)) || structuredClone(list); giveIds(k, next); const text = JSON.stringify(next);
+    for (const [id, c] of add) { const i = next.findIndex(x => x.id === id); if (may(id, i < 0 ? null : next[i])) { if (i < 0) next.push(c); else next[i] = c; } }
+    for (const id of gone) { const i = next.findIndex(x => x.id === id); if (may(id, i < 0 ? null : next[i]) && i >= 0) next.splice(i, 1); }
+    if (JSON.stringify(next) !== text) { if (store.set(k, next)) { keptJoin(k, list, next); at.raw = rawOf(k); keptDraw(); } else { out.full = true; out.done = []; } }
+  } else if (kind === 'catch') {
+    if (add.size + gone.size) try { await DB.step([...add.keys(), ...gone], (id, cur) => may(id, cur) ? add.get(id) || null : undefined); await loadCatches(); }
+    catch (e) { if (!e || e.name !== 'QuotaExceededError') throw e; out.full = true; out.done = []; }
+  } else if (kind === 'photo') { for (const id of gone) { await DB.delPhoto(id); out.done.push(id); } }
+  else if (kind === 'setting') for (const [id, x] of add) {
+    if (!may(id, boatNow().find(q => q.id === id))) continue; const v = id === 'port' ? x.i : x.v;
+    if (!store.set('state', { ...S, [id]: v })) { out.full = true; out.done = out.done.filter(q => q !== id); continue; }
+    if (boatWas) boatWas[id] = v; if (id === 'port') { if (S.port !== v) setPort(v); } else if (!setSpeed(v)) { S.speed = v; save(); planTripUI(); } if (boatWas) boatWas[id] = S[id];
+  }
+  return out;
+}
+async function emptyPhone() {   // Remove from this phone: the person's own things, here only. Never told as deletes
+  if (form) formShut(); let ok = true;
+  for (const [k, get] of Object.values(listsOf)) { if (!store.set(k, [])) { ok = false; continue; } get().length = 0; keptAt[k] = { raw: rawOf(k), was: new Map(), gone: new Set(), back: new Set() }; }
+  shown.routes.clear(); shown.tracks.clear(); for (const k of ['logLast', 'logBaits', 'logMethods', 'logSpecies', 'pastDone', 'pastBad', ...(rec ? [] : ['trackLive'])]) store.set(k, null);
+  try { await DB.empty(); } catch (e) { console.error(e); ok = false; }
+  drawMarks(); drawSaved(); await loadCatches(); return ok;
+}
+Object.assign(window.sfcDoor, { list: savedList, get: async (kind, id) => (await savedList(kind)).find(x => x.id === id) || null, photo: async id => (await DB.photo(id)) || null, put: wayIn,
+  putPhoto: async (id, b) => { if (!PHOTO_ID.test(id) || !(b instanceof Blob)) return false; try { await DB.putPhoto(id, b); return true; } catch (e) { return false; } },
+  count: async () => { keptCheck(); return { mark: marks.length, route: routes.length, track: tracks.length, catch: (await DB.all()).length, photo: (await DB.photoIds()).length }; },
+  backup: () => backupAll(), restore: (file, o = {}) => restoreFile(file, { groups: o.groups !== false, quiet: true }), clear: emptyPhone });
 function sanitizeCond(c) {   // keep only plain numbers and short strings from a backup file
   const walk = (v, depth) => { if (depth > 3) return undefined; if (typeof v === 'number') return Number.isFinite(v) ? v : undefined; if (typeof v === 'boolean') return v; if (typeof v === 'string') return v.slice(0, 120);
     if (v && typeof v === 'object' && !Array.isArray(v)) { const o = {}; for (const [k, x] of Object.entries(v).slice(0, 40)) { const y = walk(x, depth + 1); if (y !== undefined) o[k.slice(0, 20)] = y; } return o; } return undefined; };
@@ -10522,7 +10585,7 @@ $('#setDash').onchange = e => { S.navDash = e.target.checked; save(); if (navTo)
 const setStay = () => { if (!(window.sfcSetUp && window.sfcSetUp())) setClose(); };
 $('#setLoc').onclick = () => { setStay(); locHelp(''); };
 $('#setBackup').onclick = () => { setStay(); backupAll(); };
-$('#setRestore').onclick = () => { setStay(); pickFile('.json,application/json', restoreFile); };
+$('#setRestore').onclick = () => { setStay(); pickFile('.json,application/json', f => restoreFile(f)); };
 $('#setNews').onclick = () => { setStay(); newsShow(); };
 // ---------- 📏 How accurate is Saltwater Dashboard? (v0.24.0) ----------
 // Every 3 hours tools/accuracy_log.py (accuracy.yml) opens the live app, saves what it shows (the temperature map at the buoys,
@@ -10619,7 +10682,7 @@ if (typeof window.sfcHomeStart === 'function') try {
       photo: id => DB.photo(id), condRows, tideWord, moonBucket, MOON_ICON, fmtStamp, logHere, gps: e => hasPos(e) ? gps(posOf(e)) : '', hasPos,
       edit: id => { const x = catches.find(c => c.id === id); if (x) openForm(posOf(x), 'edit', x); },
       chart: id => { const x = catches.find(c => c.id === id); if (hasPos(x)) { map.setView([x.lat, x.lon], Math.max(map.getZoom(), 13)); sheet(false); } },
-      restore: () => pickFile('.json,application/json', restoreFile),
+      restore: () => pickFile('.json,application/json', f => restoreFile(f)),
       backupDue: () => bkDue(), lastBackup: () => agoTxt(store.get('lastBackup', 0)), backup: () => backupAll(),
       // v0.36.0, slices 2 to 6: the details' Route, Bring in save out, My spots with Spot match, and the fill-in
       route: id => { const x = catches.find(c => c.id === id); if (!hasPos(x)) return false; sheet(false); startMeasure(); const port = SP.ports[S.port]; if (port) addRoutePt(L.latLng(port.lat, port.lon)); addRoutePt(L.latLng(x.lat, x.lon)); fitTo([[x.lat, x.lon], ...(port ? [[port.lat, port.lon]] : [])]); return true; },
