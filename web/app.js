@@ -11226,13 +11226,23 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
 });
 
 // ---------- load ----------
+// O6: with no worker yet (a first visit) nothing ends a download that has stopped. Nothing new for 30 seconds counts as failed, so the app says so instead of waiting for ever
+async function pullWhole(u, opt) {
+  if (NATIVE || typeof AbortController !== 'function' || ('serviceWorker' in navigator && navigator.serviceWorker.controller)) return fetch(u, opt);
+  const ctl = new AbortController(); let t = 0; const alive = () => { clearTimeout(t); t = setTimeout(() => ctl.abort(), 30000); }; alive();
+  try {
+    const r = await fetch(u, { ...opt, signal: ctl.signal }); if (!r.ok || !r.body || !r.body.getReader) return r;
+    const rd = r.body.getReader(), got = []; for (;;) { const { done, value } = await rd.read(); if (done) break; alive(); got.push(value); }
+    return new Response(new Blob(got), { status: r.status, headers: r.headers });
+  } finally { clearTimeout(t); }
+}
 async function load() {
-  const harbors = fetch('data/spots.json').then(r => r.json());
+  const harbors = pullWhole('data/spots.json').then(r => r.json());
   harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); renderAlerts(); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
   if (!D) try { renderAlerts(); } catch (e) { console.error(e); }   // a warning saved on the phone leads from the start
   const slow = setTimeout(() => { if (!D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
   try {
-    const [a, b] = await Promise.all([fetch('data/app.json', { cache: 'no-cache' }).then(chartFrom), harbors]);
+    const [a, b] = await Promise.all([pullWhole('data/app.json', { cache: 'no-cache' }).then(chartFrom), harbors]);
     D = a; SP = b; G = D.grid; creditWater();
     temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
     if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature

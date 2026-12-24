@@ -108,6 +108,7 @@
     "test_two_tabs.py",
     "test_offline_update.py",
     "test_offline_words.py",
+    "test_lost_script.py",
     "test_catch_two_tabs.py",
     "test_plan_newer_forecast.py",
     "test_plan_newer_judged.py",
