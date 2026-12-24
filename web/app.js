@@ -10707,7 +10707,7 @@ function liveTick() {   // every 15 s while you share or someone in your groups 
   liveSync();
   const vis = document.visibilityState === 'visible';
   if (Object.keys(liveWaits).length) liveStopsSend();
-  if (liveShare && liveOver()) liveStopSay(liveStop(), Date.now() < liveShare.until ? 'this phone’s clock was changed.' : 'the time you picked is up.');
+  if (liveShare && liveOver()) { const why = Date.now() < liveShare.until ? 'this phone’s clock was changed.' : 'the time you picked is up.'; liveStopSay(liveStop(), why); }
   else if (liveOn() && vis) {
     if (liveWatch == null && !liveDenied) liveWatchOn();
     if (!liveFix || Date.now() - liveFix.t > 50e3) navigator.geolocation.getCurrentPosition(liveOnFix, liveErr, { enableHighAccuracy: true, maximumAge: 20000, timeout: 20000 });   // standing still: some phones stop reporting

@@ -508,7 +508,7 @@ async def part_tabs(b):
     await pg.wait_for_timeout(5000); await share(pg); ctx.log.clear(); await pg.evaluate("localStorage.removeItem('sfc.liveShare')"); await pg.evaluate("sfcT.liveSend(true)"); await pg.wait_for_timeout(1200)   # (a page hears nothing of its own change)
     check("tabs_the_kept_share_is_read_before_each_send", "position" not in " ".join(lives(ctx)) and [x.sees() for x in lead] == [[], []], lives(ctx))
     # storage full: a share that couldn't be kept still goes on, and still stops
-    await pg.wait_for_timeout(5000); await pg.evaluate("window.__set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'sfc.liveShare') throw new Error('full'); return window.__set.call(this, k, v); }"); await share(pg); up = [len(x.sees()) for x in lead]
+    await pg.wait_for_timeout(5000); await pg.evaluate("void (() => { window.__set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'sfc.liveShare') throw new Error('full'); return window.__set.call(this, k, v); }; })()"); await share(pg); up = [len(x.sees()) for x in lead]
     await pg.evaluate("sfcT.liveTick()"); on = await pg.evaluate("!!sfcT.liveShare"); await pg.evaluate(CLOSE); await pg.evaluate("document.querySelector('#btnLive').click()"); await pg.wait_for_timeout(300); await pg.click("#lvStop"); await pg.wait_for_timeout(1500)
     check("tabs_with_storage_full_sharing_and_stop_still_work", up == [1, 1] and on and [x.sees() for x in lead] == [[], []], [up, on])
     check("tabs_no_page_errors", not pg.errs and not p2.errs, [pg.errs, p2.errs]); await ctx.close()
