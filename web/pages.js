@@ -396,6 +396,7 @@ window.sfcPagesStart = (A, H) => {
     const on = force != null ? force : !open[k]; open[k] = on;
     c.classList.toggle('open', on); c.querySelector('.hcbtn').setAttribute('aria-expanded', String(on)); c.querySelector('.hcbody').hidden = !on;
     if (on) drawNone(k);
+    if (on && k === 'wind') A.freshWind(true);   // "Tap to load a new one" does, when it's an hour old (W1)
   }
   function drawNone(k) {   // a card opened on a part that has nothing to show right now says so, in its words
     const body = cardsWere && cardsWere[k]; if (!body) return;
