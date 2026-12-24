@@ -1716,7 +1716,9 @@ function modelNote(which = 'now') {   // how well the model matched the radar to
 const curLine = d => !d ? 'no radar reading here' : (d.word === 'Slack' ? 'Slack (under 0.1 kn)' : d.way === 'none' ? `${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)` : `${d.word} · ${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)`) + (d.model ? ' · model' : '');
 const curShort = d => !d ? '' : (d.word === 'Slack' ? 'slack' : `${d.word.toLowerCase()} ${d.kn.toFixed(1)} kn`) + (d.model ? ' (model)' : '');
 const fmtWkd = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: TZ });
-const curWhen = c => { if (!c) return C ? gridSummary() : ''; const t = curEndMs(c); if (!Number.isFinite(t)) return ''; const e = new Date(t); return (Date.now() - t > 18 * 36e5 || laDay(e) !== laDay(new Date()) ? fmtWkd.format(e) + ' ' : '') + fmtClock.format(e); };   // v0.18.4: an old reading (offline, or the radar down) names its day; fixes-data: so does one from yesterday
+// a time more than 6 days old says its date as well, "Fri Dec 11, 12:15 PM": a bare "Fri" reads as this week's (requirement W7)
+const wkOld = t => Date.now() - t > 6 * 864e5, wkd = t => fmtWkd.format(t) + (wkOld(t) ? ` ${lab(laDay(new Date(t)))},` : '');
+const curWhen = c => { if (!c) return C ? gridSummary() : ''; const t = curEndMs(c); if (!Number.isFinite(t)) return ''; const e = new Date(t); return (Date.now() - t > 18 * 36e5 || laDay(e) !== laDay(new Date()) ? wkd(t) + ' ' : '') + fmtClock.format(e); };   // v0.18.4: an old reading (offline, or the radar down) names its day; fixes-data: so does one from yesterday
 const curColor = kn => kn < .25 ? '#c4e9ff' : kn < .5 ? '#4cc3ff' : kn < .8 ? '#ffd23f' : '#ff7a3d';
 function arrow(ctx, x, y, u, v, model) {   // model = hollow head and dashed shaft: an estimate, not a measurement
   const kn = Math.hypot(u, v) * 1.94384, col = curColor(kn);
@@ -3092,7 +3094,7 @@ async function keepTiles(urls) {   // website: move the boat's tiles out of reac
     await keep.put(u, r); await tiles.delete(u);
   }
 }
-const whenTxt = t => { const p = laParts(new Date(t)), h = +p.hour % 24; return `${WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()]} ${(h % 12) || 12}:${p.minute} ${h < 12 ? 'AM' : 'PM'}`; };
+const whenTxt = t => { const p = laParts(new Date(t)), h = +p.hour % 24; return `${wkd(+t)} ${(h % 12) || 12}:${p.minute} ${h < 12 ? 'AM' : 'PM'}`; };
 // ---------- the whole map, offline ----------
 // Every tile of the app's area from zoom 7 to 10, zoom 11 wherever there's water, and zoom 12 over water shallower than
 // 1,000 ft (the coast, the islands and the banks), for the blue relief, the Bottom style in use, the chart and the depth tiles.
@@ -3173,14 +3175,14 @@ $('#wholeDel').onclick = async () => {
 function renderBoat() {
   const box = $('#boatList'); if (!box) return;
   const rec = store.get('boat', null), port = SP.ports[S.port], st = tideStation(), look = tempsLook();
-  const tidesOk = st && Object.keys(localStorage).some(k => k.startsWith(`sfc.tide.${st[0]}.`));
+  const tidesOk = st && tideDays(st[0]);
   const mapOk = rec && port && rec.port === port.n;
   const items = [
     [mapOk, mapOk ? `Map around ${esc(port.n)} out to ${rec.nm} nm${rec.near ? `, with close-ups of ${nOf(rec.near, 'spot', 'spots')}` : ''} (saved ${esc(whenTxt(rec.at))}${rec.failed ? `; ${rec.failed} tiles missing` : ''})` : `Map around ${esc(port ? port.n : 'your harbor')}: not saved yet`],
     [!look ? false : look.late ? 'old' : true, look ? `Water temperatures from ${esc(look.words)}${look.why ? `. ${esc(look.why)}` : ''}` : 'Water chart: not loaded'],
-    [!!W, W ? `Wind and seas forecast through ${esc(wxWhen(W.T[W.T.length - 1]).split(' ')[0])}` : 'Wind and seas forecast: not loaded'],
+    [!!W, W ? `Wind and seas forecast through ${esc(wkd(W.T[W.T.length - 1]).replace(/,$/, ''))}` : 'Wind and seas forecast: not loaded'],
     [!!C, C ? 'Currents (the latest radar and the model)' : 'Currents: not loaded'],
-    [tidesOk, tidesOk ? `Tides at ${esc(st[1])}, today and the next 2 days` : 'Tides: not saved yet'],
+    [!!tidesOk, tidesOk ? `Tides at ${esc(st[1])}, ${tidesOk}` : 'Tides: not saved yet'],
     [true, `Your spots, routes, tracks and catch log (always on this phone)`],
   ];
   const wm = store.get('wholeMap', null);
@@ -3813,7 +3815,7 @@ function curHours(iso) {
   for (let h = h0; h <= h0 + 73; h++) { const t = h * 36e5; if (hourOf(t) % 3 === 2 && laDay(new Date(t)) === iso && fcOk(t)) out.push(t); }
   return out;
 }
-const curDayNow = () => curSel ? laDay(new Date(curSel.t)) : null, curHour = () => curSel ? `${dayWord(curDayNow())} ${hourTxt(curSel.t)}` : '';
+const curDayNow = () => curSel ? laDay(new Date(curSel.t)) : null, curHour = () => curSel ? `${wkOld(curSel.t) ? lab(curDayNow()) + ',' : dayWord(curDayNow())} ${hourTxt(curSel.t)}` : '';
 function curPickDay(iso) {   // iso: a day, or null for now; keeps the hour that was showing, else the one nearest 2 PM. False when that day has nothing
   if (!iso) { curSel = null; return true; }
   const hs = curHours(iso); if (!hs.length) return false;
@@ -3904,7 +3906,7 @@ function wbUI() {   // the two buttons, and the tag that says their days differ
     if (on) { const h = `<span>${esc(ov)}</span><em>${esc(two)}</em><u aria-hidden="true">▴</u>`; if (d.dataset.h !== h) { d.innerHTML = h; d.dataset.h = h; } d.setAttribute('aria-label', `${says}: ${ov}, ${two}. Pick another day.`); } };
   const td = t ? tempsDayNow() : null, back = dayIdx != null && HIST && S.ov === 'temp';
   set('#wbT', t, td, back ? dayWord(td) : 'Latest', td ? lab(td) : '', S.ov === 'chl' ? 'Water color' : 'Water temperature'); $('#btnTemps b').textContent = S.ov === 'chl' ? 'Color' : 'Temps';
-  const at = curDayNow(), nw = curNowIs(); set('#wbC', c, at, at ? dayWord(at) : nw.word, at ? hourTxt(curSel.t) : nw.two, 'Currents');
+  const at = curDayNow(), nw = curNowIs(); set('#wbC', c, at, at ? wkOld(curSel.t) ? lab(at) : dayWord(at) : nw.word, at ? hourTxt(curSel.t) : nw.two, 'Currents');
   if ((shelfOf === 'temps' && !t) || (shelfOf === 'cur' && !c)) shelf(null);
   $('#difDays').hidden = !(t && c && td && td !== (at || nw.day || laDay(new Date())));
 }
@@ -4000,6 +4002,28 @@ function moon(date) {   // mean lunar phase: good to about half a day
 }
 let tideData = null, tideErr = '', tideFor = '', tideRequest = 0, harborTideCached = false;
 const tideStation = () => { const port = SP.ports[S.port]; if (!port) return null; return 'tide' in port ? port.tide : (CFG.tides[port.n] || null); };   // spots.json "tide" (null: none near)
+// Every saved table for this station that joins up with the one covering today, as one list (the harbor's own, and the ones the plan and the log keep, which are in UTC):
+// { data (as tideData), to: the last day it covers whole }, or null when none covers today. A day's prediction doesn't change, so a table is good for every day in it (requirement W5)
+function tideRun(id) {
+  const today = laDay(new Date()), sets = []; let run = null;
+  try {
+    for (let i = 0; i < localStorage.length; i++) { const m = /^sfc\.((tide|tg)\.(.+)\.(\d{4})(\d\d)(\d\d))$/.exec(localStorage.key(i) || ''); if (!m || m[3] !== id) continue;
+      const c = store.get(m[1], null), from = `${m[4]}-${m[5]}-${m[6]}`, own = m[2] === 'tide'; if (!Array.isArray(c) || !c.length || !Number.isFinite(Date.parse(from))) continue;
+      const data = own ? c.filter(q => q && typeof q.h === 'boolean' && Number.isFinite(q.v) && typeof q.t === 'string')
+        : c.filter(q => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map(q => { const d = new Date(q[0]), p = laParts(d); return { t: `${laDay(d)} ${String(+p.hour % 24).padStart(2, '0')}:${p.minute}`, v: q[1], h: !!q[2] }; });
+      if (data.length) sets.push({ from, to: dayFrom(from, own ? 3 : 2), data }); }
+  } catch (e) { return null; }
+  for (const x of sets.sort((a, b) => a.from < b.from ? -1 : a.from > b.from ? 1 : 0)) {
+    if (!run || x.from > dayFrom(run.to, 1)) { if (run && run.to >= today) break; run = { from: x.from, to: x.to, data: x.data.slice() }; continue; }
+    const at = q => Date.parse(`${q.t.replace(' ', 'T')}Z`);
+    for (const q of x.data) if (!run.data.some(o => o.h === q.h && Math.abs(at(o) - at(q)) < 30 * 6e4)) run.data.push(q);
+    if (x.to > run.to) run.to = x.to;
+  }
+  if (!run || run.from > today || run.to < today) return null;
+  run.data.sort((a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 : 0); return run;
+}
+const tideDays = id => { const run = tideRun(id), n = run ? Math.round((Date.parse(run.to) - Date.parse(laDay(new Date()))) / 864e5) : -1; return n < 0 ? '' : n < 1 ? 'today' : n < 2 ? 'today and tomorrow' : 'today and the next 2 days'; };
+let tideGot = '', tideOut = false;   // the table asked for that is in, and whether one is on its way
 async function loadTides() {
   const request = ++tideRequest;
   const st = tideStation();
@@ -4007,14 +4031,14 @@ async function loadTides() {
   const y = laParts(new Date(Date.now() - 864e5)), begin = `${y.year}${y.month}${y.day}`, key = `tide.${st[0]}.${begin}`;
   tideErr = '';
   if (tideFor !== key) {
-    tideFor = key; tideData = null; harborTideCached = false;
+    const run = tideRun(st[0]); tideFor = key; tideData = run ? run.data : null; harborTideCached = !!run;   // what's saved shows at once, while the new table is on its way
     renderTides(); homeHook('draw');
   }
   let data = store.get(key, null);
   if (!Array.isArray(data) || !data.length || data.some(q => !q || typeof q.h !== 'boolean' || !Number.isFinite(q.v) || typeof q.t !== 'string')) data=null;
-  const fromCache = !!data;
+  let fromCache = !!data;
   if (!data) {
-    try {
+    try { tideOut = true;
       const url = `${CFG.tideApi}?product=predictions&application=SoCalFishCharts&begin_date=${begin}&range=96&datum=MLLW&station=${st[0]}&time_zone=lst_ldt&units=english&interval=hilo&format=json`;
       const response = await fetch(url);
       if (!response.ok) throw new Error('prediction service unavailable');
@@ -4028,11 +4052,13 @@ async function loadTides() {
       if (!data.length) {data=null; throw new Error('no valid predictions');}
       for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith('sfc.tide.') && k !== 'sfc.' + key) localStorage.removeItem(k); }
       store.set(key, data);
-    } catch (e) { if (request !== tideRequest) return; tideErr = navigator.onLine === false ? 'offline' : String(e.message || e); }
-  }
+      tideGot = key;
+    } catch (e) { if (request !== tideRequest) return; const run = tideRun(st[0]); if (run) { data = run.data; fromCache = true; } else tideErr = navigator.onLine === false ? 'offline' : String(e.message || e); }
+    finally { if (request === tideRequest) tideOut = false; }
+  } else { tideGot = key; tideOut = false; }
   if (request !== tideRequest || tideFor !== key) return;
   harborTideCached = fromCache;
-  tideData = data; renderTides(); homeHook('draw');
+  tideData = data; renderTides(); homeHook('draw'); if (!$('#p-today').hidden) renderBoat();   // (its list says the days the tides cover)
 }
 function renderTides() {
   const port = SP.ports[S.port], st = tideStation(); if (!port) return;
@@ -4045,7 +4071,7 @@ function renderTides() {
   if (!st) { $('#tideChart').innerHTML = ''; $('#tideList').innerHTML = ''; $('#tideNote').textContent = `NOAA has no tide prediction station near ${port.n}.`; return; }
   if (!tideData) {
     $('#tideChart').innerHTML = ''; $('#tideList').innerHTML = '';
-    $('#tideNote').textContent = tideErr ? (tideErr === 'offline' ? 'Tides need a connection the first time each day.' : `Couldn’t load NOAA tides (${tideErr}).`) : 'Loading NOAA tide predictions…';
+    $('#tideNote').textContent = tideErr ? (tideErr === 'offline' ? 'Today’s tides aren’t saved on this phone. They need a connection.' : `Couldn’t load NOAA tides (${tideErr}).`) : 'Loading NOAA tide predictions…';
     return;
   }
   const dayIdx = s => Math.round((Date.parse(s.slice(0, 10)) - Date.parse(today)) / 864e5);
@@ -4087,7 +4113,7 @@ function renderToday() {
   ].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
   $('#buoyTable tbody').innerHTML = D.buoys.map(b => `<tr><td>${esc(b.name.split(/[-,(]/)[0].trim())}<br><span class="fine">${esc(b.id)}${b.used ? '' : ' · not used'}</span></td><td class="n">${b.f != null ? b.f.toFixed(1) + '°' : '—'}</td><td class="n">${b.f24 != null ? b.f24.toFixed(1) + '°' : '—'}</td></tr>`).join('');
   const m = h.buoyEnd.match(/^(\w+) \w+ \d+, (.+?) PST$/);
-  stampTxt = `buoys ${m ? m[1] + ' ' + m[2] : h.buoyEnd}`; paintStamp();
+  stampTxt = `buoys ${m && !wkOld(Date.parse(D.built)) ? m[1] + ' ' + m[2] : h.buoyEnd.replace(/ PST$/, '')}`; paintStamp();
 }
 // the temperatures' day as the stamp says it: the newest sharp satellite day (Home's chip says the same, through these). A build
 // without NOAA's sharp map (pipeline SFC_BLEND_FALLBACK: stats.src 'blend') has no sharp day: the blend's day, and it says "blend"
@@ -4105,11 +4131,12 @@ function nearestObs(ll, key, maxNm = 35) {
 const fromDir = deg => deg == null ? '' : COMPASS[Math.round(deg / 22.5) % 16];
 // v0.18.4: a buoy reading used to show a clock time only, so last night's 7:50 PM read as tonight's. Now: the day when it isn't today, the age past
 // 90 minutes, a warning past 3 hours, and nothing shown as "now" past 12 hours.
+const OBS_OLD_MS = 12 * 36e5;   // a reading older than this isn't shown as the sea right now: Home, Plan and the Wind view (requirement W6)
 const obsAgeH = t => t ? (Date.now() - Date.parse(t.replace('Z', ':00Z'))) / 36e5 : Infinity;
 const obsTime = t => { if (!t) return ''; const d = new Date(t.replace('Z', ':00Z')), h = (Date.now() - d) / 36e5;
-  return `${laDay(d) !== laDay(new Date()) ? fmtWkd.format(d) + ' ' : ''}${fmtClock.format(d)}${h >= 1.5 ? ` (${Math.round(h)} h old)` : ''}${h > 3 ? ' ⚠️ old reading' : ''}`; };
+  return `${laDay(d) !== laDay(new Date()) ? wkd(+d) + ' ' : ''}${fmtClock.format(d)}${h >= 1.5 ? ` (${Math.round(h)} h old)` : ''}${h > 3 ? ' ⚠️ old reading' : ''}`; };
 async function loadNow() {
-  try { NOW = await fetch('data/now.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return; }
+  try { NOW = await fetch('data/now.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { /* the last ones stay, with their age as it is now */ }
   renderNow();
 }
 const harborPoint = (nm = 1.5, port = SP.ports[S.port]) => { if (!port) return null; const r = nm / 60, a = (port.out ?? 240) * Math.PI / 180;   // out: the harbor's way to open water (spots.json)
@@ -4127,7 +4154,7 @@ function renderNow() {
     if (wt) rows.push(['Water', `${wt.waterF.toFixed(1)}°F`, `${wt.name} · ${obsTime(wt.waterT)}`]);
   }
   $('#nowFacts').innerHTML = rows.map(([a, b, c]) => `<dt>${esc(a)}</dt><dd><strong>${esc(b)}</strong><br><span class="fine">${emo(esc(c))}</span></dd>`).join('');
-  const live = LIVE.map(o => ({ ...o, nm: nmBetween(hp, L.latLng(o.lat, o.lon)) })).filter(o => o.nm <= (port.mx ? 40 : 60)).sort((a, b) => a.nm - b.nm).slice(0, 6);   // (none of San Diego's for Ensenada)
+  const live = LIVE.map(o => ({ ...o, nm: nmBetween(hp, L.latLng(o.lat, o.lon)) })).filter(o => o.nm <= (port.mx ? 40 : 60) && Date.now() - o.t <= OBS_OLD_MS).sort((a, b) => a.nm - b.nm).slice(0, 6);   // (none of San Diego's for Ensenada)
   $('#liveWind').innerHTML = live.length ? `<h2>Live wind at shore and island stations</h2><table class="livewind"><tbody>${live.map(o => `<tr>
     <td>${esc(o.name)}<br><span class="fine">${o.nm.toFixed(0)} nm away · ${esc(ageTxt(o.t))}</span></td>
     <td class="n"><b class="${o.kn < 1 ? 'w0' : wcls(o.kn)}">${o.kn < 1 ? 'Calm' : `${windArrow(o.dir)}${Math.round(o.kn)}<small> kn</small>`}</b><br><span class="fine">${o.kn < 1 ? '&nbsp;' : esc(`${o.dir != null ? `from ${fromDir(o.dir)}` : 'variable'}${o.gust != null && o.gust > o.kn + 2 ? `, gusts ${Math.round(o.gust)}` : ''}`)}</span></td></tr>`).join('')}</tbody></table>
@@ -4179,8 +4206,14 @@ async function loadForecast(force, port = SP.ports[S.port]) {
     publish(data);
   } catch (e) { if (port !== SP.ports[S.port]) return; if (cached) renderForecast(cached, true); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; } }
 }
+// the harbor's wind forecast and the marine text again, unless they're under an hour old: on return, every half hour on screen, and when the Wind card is opened (requirement W1)
+let windAsk = null, fcStale = false;
+function freshWind(card) {
+  const port = SP.ports[S.port]; if (!port) return Promise.resolve();
+  return windAsk || (windAsk = Promise.all([card && port.mx ? loadWind().then(() => loadForecast()) : loadForecast(), mfAsked ? loadMarine(false, 3600e3) : null]).catch(() => { /* what's saved stays */ }).finally(() => { windAsk = null; }));
+}
 function renderForecast(f, stale) {
-  const port = SP.ports[S.port]; if (!port) return;
+  const port = SP.ports[S.port]; if (!port) return; fcStale = !!stale;
   homeHook('draw');
   const at = (s, t) => { for (const v of s || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };   // (the wind map's copy has no swell series)
   const t0 = Math.ceil(Date.now() / 10800e3) * 10800e3, cols = [];
@@ -4188,15 +4221,15 @@ function renderForecast(f, stale) {
     const kmh = at(f.wind, t), g = at(f.gust, t), d = at(f.dir, t), w = at(f.wave, t), sw = at(f.swell, t), per = at(f.per, t);
     if (kmh == null && w == null) continue;
     const kn = kmh == null ? null : kmh / 1.852, p = laParts(new Date(t)), h = +p.hour;
-    const lab = `${(h % 12) || 12}${h < 12 ? 'a' : 'p'}`, day = h < 3 ? WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()] : '';
+    const lab = `${(h % 12) || 12}${h < 12 ? 'a' : 'p'}`, day = h < 3 || !cols.length ? WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()] : '';   // (the first one too, whatever its hour)
     const cls = kn == null ? '' : kn < 10 ? 'w0' : kn < 15 ? 'w1' : kn < 20 ? 'w2' : 'w3';
-    cols.push(`<div class="fc ${day ? 'day' : ''}"><div class="fd">${day || '&nbsp;'}</div><div class="ft">${lab}</div>
+    cols.push(`<div class="fc ${day && cols.length ? 'day' : ''}"><div class="fd">${day || '&nbsp;'}</div><div class="ft">${lab}</div>
       <div class="fw ${cls}">${d != null ? `<svg viewBox="0 0 12 12" style="transform:rotate(${(d + 180) % 360}deg)"><path d="M6 1v9M2.6 4.4 6 1l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>` : ''}${kn != null ? Math.round(kn) : '–'}</div>
       <div class="fg">${g != null ? `g${Math.round(g / 1.852)}` : '&nbsp;'}</div><div class="fv">${w != null ? (w * 3.28084).toFixed(0) + '′' : '–'}</div><div class="fp">${per != null ? Math.round(per) + 's' : ''}</div></div>`);
   }
   $('#fcStrip').innerHTML = `<div class="fc keycol"><div class="fd">&nbsp;</div><div class="ft">&nbsp;</div><div class="fw">kn</div><div class="fg">gust</div><div class="fv">seas</div><div class="fp">period</div></div>${cols.join('')}`;
   const up = f.updated && Number.isFinite(issuedMs(f.updated, f.src === 'grid' ? null : f.at)) ? fmtStamp.format(new Date(issuedMs(f.updated, f.src === 'grid' ? null : f.at))) : '';
-  $('#fcNote').innerHTML = (f.src === 'grid'
+  $('#fcNote').innerHTML = (cols.length ? '' : 'The forecast saved on this phone has ended. A new one needs a connection. ') + (f.src === 'grid'
     ? `Forecast for 3 nm off ${esc(port.n)} from the wind map: the National Hurricane Center’s offshore forecast (the NWS has no point forecast for Mexican waters), wave period from NOAA’s WaveWatch III${up ? `, built ${esc(up)}` : ''}${stale ? ' (saved copy)' : ''}.`
     : `NWS forecast for 3 nm off ${esc(port.n)}${up ? `, issued ${esc(up)}` : ''}${stale ? ' (saved copy; no connection)' : ''}.`)
     + ' Arrows point where the wind blows; colors go green under 10 kn, gold 10–15, orange 15–20, red 20+.';
@@ -6405,11 +6438,11 @@ const MF = {}; let mfPick = 0, mfAsked = false;
 // after the time it was fetched (the correction follows the fetch time, so a saved copy reads the same all day; the grid's update time gets none), labeled PM (the slip only turns AM into PM), that is in the past 12 hours earlier is that slip, and is shown 12 hours earlier;
 // anything else is shown as given
 const issuedMs = (v, ref) => { const t = Date.parse(v), now = ref === undefined ? Date.now() : ref; return now != null && Number.isFinite(now) && Number.isFinite(t) && t - now >= 36e5 && t - 12 * 36e5 <= now && /T(1[2-9]|2\d):/.test(String(v)) ? t - 12 * 36e5 : t; };
-async function loadMarine(force) {
+async function loadMarine(force, keep = 30 * 60e3) {
   mfAsked = true;
   await Promise.all(portZones().map(async z => {
     const c = store.get(`mf.${z}`, null);
-    if (c && !force && Date.now() - c.at < 30 * 60e3) { MF[z] = c; return; }
+    if (c && !force && Date.now() - c.at < keep) { MF[z] = c; return; }
     try {
       const p = (await getJSON(`https://api.weather.gov/zones/coastal/${z}/forecast`, NWS_H)).properties || {};
       if (!(p.periods || []).length) throw new Error('no periods');
@@ -6466,19 +6499,19 @@ function loadLive(force) {
 const wcls = kn => kn == null ? '' : kn < 10 ? 'w0' : kn < 15 ? 'w1' : kn < 20 ? 'w2' : 'w3';
 const windArrow = d => d == null ? '' : `<svg viewBox="0 0 12 12" style="transform:rotate(${(d + 180) % 360}deg)" aria-hidden="true"><path d="M6 1v9M2.6 4.4 6 1l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
 const windTxt = o => o.kn < 1 ? 'Calm' : `${Math.round(o.kn)} kn${o.dir != null ? ` from ${fromDir(o.dir)}` : ''}${o.gust != null && o.gust > o.kn + 2 ? `, gusts ${Math.round(o.gust)}` : ''}`;
-const ageTxt = t => { const m = Math.round((Date.now() - t) / 6e4); return `${fmtClock.format(t)}${m > 90 ? ` (${Math.round(m / 60)} h old)` : ''}`; };
+const ageTxt = t => { const m = Math.round((Date.now() - t) / 6e4); return `${laDay(new Date(t)) !== laDay(new Date()) ? wkd(t) + ' ' : ''}${fmtClock.format(t)}${m > 90 ? ` (${Math.round(m / 60)} h old)` : ''}`; };
 
 // map layer: wind arrows (live stations and buoys) and sea heights (buoys)
 const wxL = L.layerGroup();
 function drawWx() {
   wxL.clearLayers(); if (!wxLiveOn()) return;
-  const pts = LIVE.map(o => ({ ...o }));
-  if (NOW) for (const s of NOW.stations) {
+  const pts = LIVE.filter(o => Date.now() - o.t <= OBS_OLD_MS).map(o => ({ ...o })), young = t => obsAgeH(t) <= 12;
+  if (NOW) for (const q of NOW.stations) { const s = { ...q, windKn: young(q.windT) ? q.windKn : null, waveFt: young(q.waveT) ? q.waveFt : null };   // (too old: the forecast there is what shows)
     const near = pts.find(p => p.live && map.distance([s.lat, s.lon], [p.lat, p.lon]) < 3 * 1852);
     if (near) { if (s.waveFt != null && near.waveFt == null) Object.assign(near, { waveFt: s.waveFt, waveS: s.waveS }); continue; }
     if (s.windKn == null && (s.waveFt == null || map.getZoom() < 10)) continue;   // wave-only buoys crowd the coast when zoomed out
-    const t = Date.parse(String(s.windT || s.waveT || '').replace('Z', ':00Z'));
-    pts.push({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, t, kn: s.windKn, dir: s.windDir, gust: s.gustKn, waveFt: s.waveFt, waveS: s.waveS, waveDir: s.waveDir });
+    const t = Date.parse(String((s.windKn != null ? s.windT : s.waveT) || '').replace('Z', ':00Z'));
+    pts.push({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, t, kn: s.windKn, dir: s.windDir, gust: s.gustKn, noWind: q.windKn != null, waveFt: s.waveFt, waveS: s.waveS, waveDir: s.waveDir });
   }
   // a buoy that also wears a water-temperature tag: the wind and seas label sits beside the tag instead of on top of it
   // (matched on screen, so a pier station a short way from a buoy pairs up with it when zoomed out and parts from it close in)
@@ -6489,7 +6522,7 @@ function drawWx() {
     const html = `<div class="wxm${p.live ? '' : ' buoy'}${tag ? (left ? ' side l' : ' side') : ''}">${p.kn != null ? `<b class="${calm ? 'w0' : wcls(p.kn)}">${calm ? 'calm' : windArrow(p.dir) + Math.round(p.kn)}</b>` : ''}${p.waveFt != null ? `<i>${p.waveFt.toFixed(0)}′</i>` : ''}</div>`;
     const m = L.marker(tag ? [tag.lat, tag.lon] : [p.lat, p.lon], { pane: 'marks', icon: L.divIcon({ className: 'wxicon', html, iconSize: [0, 0] }), keyboard: false, title: p.name });
     m.on('click', e => { L.DomEvent.stopPropagation(e);
-      toast(`${p.name}: ${p.kn != null ? windTxt(p) : 'no wind sensor'}${p.waveFt != null ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''}` : ''}${Number.isFinite(p.t) ? ` · ${ageTxt(p.t)}` : ''}${p.live ? '' : ' (buoy)'}`, 6000); });
+      toast(`${p.name}: ${p.kn != null ? windTxt(p) : p.noWind ? 'no wind reading in the last 12 hours' : 'no wind sensor'}${p.waveFt != null ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''}` : ''}${Number.isFinite(p.t) ? ` · ${ageTxt(p.t)}` : ''}${p.live ? '' : ' (buoy)'}`, 6000); });
     wxL.addLayer(m);
   }
   labelsSoon();
@@ -6588,9 +6621,15 @@ function seasTxt(p, withFt = true) {
   return `${h}${withFt ? ' ft' : ''}${p.per != null ? ` at ${Math.round(p.per)} s` : ''}${p.pdir != null ? ` from ${fromDir(p.pdir)}` : ''}${steep ? ' (short and steep)' : ''}`;
 }
 const wxNowIdx = () => { if (!W) return 0; const now = Date.now(); let b = 0; W.T.forEach((t, i) => { if (Math.abs(t - now) < Math.abs(W.T[b] - now)) b = i; }); return b; };
-const wxFrame = () => !W ? 0 : wxF == null ? wxNowIdx() : Math.min(wxF, W.t.length - 1);
+// "now" in the Wind view is one frame for the colors, the arrows, the label and a tap: it moves for all of them together (requirement W4)
+let wxAtNow = null;
+function wxTurn() {   // true when the clock has reached the next frame
+  if (!W) return false; const i = wxNowIdx(), was = wxAtNow; wxAtNow = i; if (was === i || was == null) return false;
+  if (S.mode === 'wind' && wxF == null) { windL.repaint(); wxRO(); legend(); hud(); } return true;
+}
+const wxFrame = () => !W ? 0 : wxF == null ? (S.mode === 'wind' && wxAtNow != null && wxAtNow < W.t.length ? wxAtNow : wxNowIdx()) : Math.min(wxF, W.t.length - 1);
 const wxLiveOn = () => S.wind || (S.mode === 'wind' && wxF == null);
-const wxWhen = t => { const p = laParts(new Date(t)), h = +p.hour % 24; return `${WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()]} ${(h % 12) || 12} ${h < 12 ? 'AM' : 'PM'}`; };
+const wxWhen = t => { const p = laParts(new Date(t)), h = +p.hour % 24; return `${wkd(+t)} ${(h % 12) || 12} ${h < 12 ? 'AM' : 'PM'}`; };
 const mercLat = (py, n) => Math.atan(Math.sinh(Math.PI * (1 - 2 * py / n))) * 180 / Math.PI, mercLon = (px, n) => px / n * 360 - 180;
 function wxGrid(lat, lon, f) {   // the grid with a wind forecast here at W's frame f: { g, ff (its frame), x, y }, or null
   let [x, y] = wxXY(lat, lon); if (wxVec(f, x, y)) return { g: W, ff: f, x, y };
@@ -6702,7 +6741,7 @@ async function loadWind() {   // true when there's a forecast to show
   w.cache = {}; w.T = w.t.map(s => Date.parse(s)); W = w; W.wet = wetOf(w.w[0]);
   const F = w.far; if (F && !(Array.isArray(F.t) && F.t.length && Array.isArray(F.s) && Array.isArray(F.w) && F.w[0] && F.w[0].length === F.nx * F.ny)) delete w.far;   // Baja's grid (wind.py "far"), if whole
   else if (F) { F.cache = {}; F.T = F.t.map(s => Date.parse(s)); F.wet = wetOf(F.w[0]); }
-  wxMasks.clear(); if (wxF != null && wxF >= W.t.length) wxF = null;
+  wxAtNow = null; wxMasks.clear(); if (wxF != null && wxF >= W.t.length) wxF = null;
   if (S.mode === 'wind') { windL.repaint(); wxUI(); legend(); hud(); }
   planDaysUI(); upUI(); if (tempsOn() && D) dayUI(); rdFresh();
   if (SP.ports[S.port] && SP.ports[S.port].mx) loadForecast(true);   // Mexico's forecast strip comes from this map
@@ -6743,7 +6782,7 @@ function wxUI() {
   if (wxNoRoom()) { wxStop(); if (wxF != null && W) { setWxF(wxNowIdx()); return; } }
   const bar = $('#wxBar'), show = S.mode === 'wind' && !!W && !measuring && $('#readout').hidden;
   bar.hidden = !show; if (!show) { wxStop(); return; }
-  const f = wxFrame(), n = W.t.length, now = wxNowIdx(), sl = $('#wxSlider'), hrs = Math.round((W.T[f] - Date.now()) / 36e5);
+  wxTurn(); const f = wxFrame(), n = W.t.length, now = wxNowIdx(), sl = $('#wxSlider'), hrs = Math.round((W.T[f] - Date.now()) / 36e5);
   sl.max = n - 1; sl.value = f;
   const old = W.T[n - 1] < Date.now();
   $('#wxLabel').textContent = `${wxWhen(W.T[f])}${f === now ? (old ? ' · old forecast' : ' · now') : hrs > 0 ? ` · in ${hrs < 48 ? hrs + ' h' : Math.round(hrs / 24) + ' days'}` : ` · ${-hrs} h ago`}`;
@@ -6753,10 +6792,10 @@ function wxUI() {
   const wpx = $('#wxDays').clientWidth;
   if (W.daysFor !== `${W.built}|${wpx}` && wpx) {   // day names under the slider at each day's first frame: full where there's room, else two letters
     const st = []; let last = '';
-    W.T.forEach((t, i) => { const p = laParts(new Date(t)); if (p.day !== last) { last = p.day; st.push({ x: i / (n - 1) * wpx, d: WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()] }); } });
+    W.T.forEach((t, i) => { const p = laParts(new Date(t)); if (p.day !== last) { last = p.day; st.push({ x: i / (n - 1) * wpx, d: wkOld(t) ? fmtMonDay.format(t) : WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()] }); } });
     if (st.length > 1 && st[1].x - st[0].x < 20) st.shift();   // a sliver of today: start with tomorrow
     $('#wxDays').innerHTML = st.map((o, k) => { const room = (k + 1 < st.length ? st[k + 1].x : wpx) - o.x;
-      return room >= 30 ? `<span style="left:${o.x.toFixed(0)}px">${o.d}</span>` : room >= 19 ? `<span style="left:${o.x.toFixed(0)}px">${o.d.slice(0, 2)}</span>` : ''; }).join('');
+      return / /.test(o.d) && room < 44 ? '' : room >= 30 ? `<span style="left:${o.x.toFixed(0)}px">${o.d}</span>` : room >= 19 ? `<span style="left:${o.x.toFixed(0)}px">${o.d.slice(0, 2)}</span>` : ''; }).join('');
     W.daysFor = `${W.built}|${wpx}`;
   }
 }
@@ -6816,7 +6855,7 @@ function wxStrip(ll) {
   const from = Math.max(0, wxNowIdx() - (wxFrame() < wxNowIdx() ? wxNowIdx() - wxFrame() : 0)), cols = []; let last = '';
   for (let i = from; i < W.t.length; i++) {
     const p = wxPoint(ll, i); if (!p) continue;
-    const lp = laParts(new Date(W.T[i])), h = +lp.hour % 24, day = lp.day !== last ? WEEKDAY[new Date(Date.UTC(+lp.year, +lp.month - 1, +lp.day, 12)).getUTCDay()] : ''; last = lp.day;
+    const lp = laParts(new Date(W.T[i])), h = +lp.hour % 24, day = lp.day !== last ? wkOld(W.T[i]) ? fmtMonDay.format(W.T[i]) : WEEKDAY[new Date(Date.UTC(+lp.year, +lp.month - 1, +lp.day, 12)).getUTCDay()] : ''; last = lp.day;
     cols.push(`<button type="button" class="fc${day && cols.length ? ' day' : ''}${i === wxFrame() ? ' sel' : ''}" data-wxf="${i}" aria-label="${esc(wxWhen(W.T[i]))}: ${Math.round(p.kt)} knots${p.seas != null ? `, seas ${Math.round(p.seas)} feet` : ''}">`
       + `<div class="fd">${day || '&nbsp;'}</div><div class="ft">${(h % 12) || 12}${h < 12 ? 'a' : 'p'}</div><div class="fw ${wcls(p.kt)}">${p.kt >= 1 ? windArrow(p.dir) : ''}${Math.round(p.kt)}</div>`
       + `<div class="fg">${p.gust != null ? 'g' + Math.round(p.gust) : '&nbsp;'}</div><div class="fv">${p.seas != null ? Math.round(p.seas) + '′' : '–'}</div>`
@@ -6981,6 +7020,7 @@ function landHeadline(f) {   // what to put on the map: their target fish if it 
 }
 function landDayName(d, short) {
   if (d === laDay(new Date())) return 'Today'; if (d === laDay(new Date(Date.now() - 864e5))) return 'Yesterday';
+  if (short && daysSince(d) > 6) return lab(d);   // (more than 6 days old: its date, W7)
   return new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', short ? { weekday: 'short', timeZone: 'UTC' } : { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 const tripTxt = s => (s || '').replace(/\b1\/2\b/g, '½').replace(/\b3\/4\b/g, '¾').replace(/\bDay\b/g, 'day');
@@ -10931,7 +10971,7 @@ async function load() {
 }
 // fresh data while the app stays open (NOAA data is rebuilt every 2 hours)
 let lastRefresh = Date.now();
-async function refreshData() {
+async function refreshData(all) {   // all: Refresh, which asks for the forecasts and tides itself
   if (!D) { await load(); return { fresh: !!D, ok: !!D }; }   // v0.18.4: the first load failed: try it again (this used to answer "Up to date")
   lastRefresh = Date.now(); let fresh = false, ok = true;
   try {
@@ -10947,7 +10987,7 @@ async function refreshData() {
     }
     loadBad = false; dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again
   } catch (e) { ok = false; /* offline: keep what we have */ }
-  await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), BJ ? loadBaja(true) : null]);
+  await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
   return { fresh, ok };
 }
 // ↻ Refresh: everything new, right now. Home-screen apps have no reload button, and boats come back into signal after hours away.
@@ -10959,14 +10999,14 @@ function refreshAll() {
   refreshing = (async () => {
     if (navigator.onLine === false) { toast('No signal. Showing what’s saved on your phone.', 4000); return; }
     toast('Refreshing…', 0); const t0 = Date.now();
-    const [{ fresh, ok }, newApp] = await Promise.all([refreshData(), swCheck(), loadMarine(true), loadLive(true), loadForecast(true), loadTides()]);
+    const [{ fresh, ok }, newApp] = await Promise.all([refreshData(true), swCheck(), loadMarine(true), loadLive(true), loadForecast(true), loadTides()]);
     if (!ok) { toast('Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.', 5000); return; }
     fbFlush(); tidePrefetch(); crewPoll(true);
     if (newApp) { toast('Getting the newest version of the app…', 6000); return; }   // it reloads itself when ready
     // fixes-data (Dec 14): the build names its day when it isn't today's, and only what loaded this time is "checked just now"
     // (loadAlerts, loadForecast and loadWind keep what they had when they fail, so each records when it last got through)
     const bt = D ? new Date(D.built.replace(/(T\d\d:\d\d)Z$/, '$1:00Z')) : null, cur = curWhen();
-    const built = bt && Number.isFinite(+bt) ? (laDay(bt) !== laDay(new Date()) ? fmtWkd.format(bt) + ' ' : '') + fmtClock.format(bt) : '';
+    const built = bt && Number.isFinite(+bt) ? (laDay(bt) !== laDay(new Date()) ? wkd(+bt) + ' ' : '') + fmtClock.format(bt) : '';
     const did = [], miss = [], and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
     (alertsAt >= t0 && !alertsFailed ? did : miss).push('warnings'); (fcOkAt >= t0 ? did : miss).push('forecasts'); (windOkAt >= t0 ? did : miss).push('wind');
     const chk = (did.length ? ` ${and(did).replace(/^./, x => x.toUpperCase())} checked just now.` : '') + (miss.length ? ` Couldn’t check ${and(miss)} just now.` : '');
@@ -10978,9 +11018,22 @@ function refreshAll() {
 $$('[data-refresh]').forEach(b => b.onclick = () => refreshAll());
 // warnings every 10 minutes; live wind too when it's on screen
 // Local redraw only. A cached grid can expire on an open screen without another download.
+// What the clock alone changes, with or without a signal: the Wind view's hour, the first hour of the wind strip, readings grown too old, and the day (requirements W1, W4, W5, W6)
+let hourWas = '', hourDay = '';
+function hourTurn() {
+  if (wxTurn()) wxUI();
+  const now = Date.now(), old = NOW ? NOW.stations.reduce((n, s) => n + ['windT', 'waveT', 'waterT'].filter(k => s[k] && obsAgeH(s[k]) > 12).length, 0) : 0, gone = LIVE.filter(o => now - o.t > OBS_OLD_MS).length;
+  const sig = [Math.floor(now / 36e5), old, gone].join(' '), day = laDay(new Date(now)); if (sig === hourWas) return; hourWas = sig;
+  renderNow(); if (wxLiveOn()) drawWx(); if (S.mode === 'wind') wxUI();
+  const p = harborPoint(3), f = p && store.get(`fc.${p.lat},${p.lng}`, null); if (f) renderForecast(f, fcStale);
+  if (day === hourDay) return; hourDay = day;
+  if (!$('#p-today').hidden) renderBoat();
+  if (tideFor && !tideFor.endsWith(laParts(new Date(now - 864e5)).day)) loadTides();
+}
 let displayedRadar = '';
 function refreshRadarAge() {
   if (document.hidden) return;
+  hourTurn();
   if (!D) { if (loadBad || alertsAsked) { stormsExpire(); renderAlerts(); } return; }   // the warnings still start and end
   curTick();
   const signature = radarSignature() + (curSel ? curSel.t : '');
@@ -11201,7 +11254,7 @@ apply(); load();
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
     harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
-    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
+    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
     get alertsAt() { return alertsAt; }, get alertsTried() { return alertsDue(); }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
