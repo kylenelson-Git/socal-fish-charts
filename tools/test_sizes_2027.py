@@ -17,7 +17,7 @@ SAND = "CDFW: no more than 4 barred sand bass within the 5-bass combined limit (
 CUDA = "CDFW: 10 barracuda within the 20-fish general bag; "
 WSB3 = "CDFW: 3 white seabass (only 1 from Mar 15 through Jun 15 south of Point Conception); "
 WSB1 = "CDFW: 1 white seabass a day from Mar 15 through Jun 15 south of Point Conception (3 the rest of the year); "
-ENDED = " The alternate length ended Jan 1, 2027."
+ENDED = " No alternate length from Jan 1, 2027."
 OLD = {
     "Calico bass": BASS + "14 in minimum (10 in alternate length).",
     "Spotted bay bass": BASS + "14 in minimum (10 in alternate length).",
@@ -32,9 +32,25 @@ NEW = {
     "Sand bass": SAND + "14 in minimum, total length." + ENDED,
     "Barracuda": CUDA + "28 in minimum, total length." + ENDED,
     "White seabass": WSB3 + "28 in minimum, total length. Open all year." + ENDED,
-    "Bonito": "CDFW: 10 bonito; 24 in fork length minimum, except up to 5 smaller may be kept. The 5 lb option ended Jan 1, 2027.",
+    "Bonito": "CDFW: 10 bonito; 24 in fork length minimum, except up to 5 smaller may be kept. No 5 lb option from Jan 1, 2027.",
 }
-SAME = ["Halibut", "Yellowtail", "Whitefish", "Sculpin", "Yellowfin tuna", "Bluefin tuna", "Albacore", "Dorado", "Wahoo", "Skipjack", "Swordfish", "Opah", "Striped bass", "Triggerfish", "Bonefish"]
+SAME = {   # word for word as they stood before this change, on both sides of New Year
+    "Halibut": "CDFW: 5 fish south of Point Sur, 22 in minimum (total length). Open all year.",
+    "Yellowtail": "CDFW: 10 fish; 24 in fork length minimum, except up to 5 under 24 in may be kept. Open all year.",
+    "Whitefish": "CDFW: 10 ocean whitefish within the 20-fish general bag, no size limit, open all year at all depths.",
+    "Yellowfin tuna": "CDFW: 10 yellowfin per day, counted in the 20-fish general limit. Tunas are open all year.",
+    "Bluefin tuna": "CDFW: 2 bluefin per day, on top of the 20-fish general limit. Tunas are open all year.",
+    "Albacore": "CDFW: south of Point Conception, 10 albacore per person, on top of the 20-fish general limit.",
+    "Dorado": "CDFW has no dorado rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.",
+    "Wahoo": "CDFW has no wahoo rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.",
+    "Skipjack": "CDFW: no limit on skipjack tuna, and no size limit.",
+    "Swordfish": "CDFW: 2 swordfish, no size limit, open all year.",
+    "Opah": "CDFW has no opah rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.",
+    "Striped bass": "CDFW, south of Point Conception: 2 striped bass, no minimum size (18 in minimum north of it), open all year.",
+    "Triggerfish": "CDFW has no triggerfish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.",
+    "Bonefish": "CDFW has no bonefish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.",
+    "Sculpin": "CDFW, south of Point Conception: 5 sculpin (California scorpionfish), no size limit, open all year at all depths, except inside Groundfish Exclusion Areas such as The 43. Fillets must keep all of their skin. From a boat you must carry a descending device: sculpin are federal groundfish.",
+}
 errors = []
 
 
@@ -87,7 +103,7 @@ async def by_date(b):
         check(f"White seabass in April 2027, phone in {zone}", r == WSB1 + "28 in minimum, total length. Open all year." + ENDED, r)
         for f in SAME:
             a, z = await rule(f, LAST), await rule(f, FIRST)
-            check(f"{f} keeps its line, phone in {zone}", a and z and (z == a or (f == "Sculpin" and z.startswith(a))), [a, z])
+            check(f"{f} keeps its line, phone in {zone}", a == SAME[f] and (z == a or (f == "Sculpin" and z.startswith(a))), [a, z])
         await pg.context.close()
 
 
@@ -105,10 +121,11 @@ async def tips(b, now, new, zone):
 
 async def overnight(b, zone):
     """Left open on the map past midnight, and a phone that slept through it."""
-    pg = await open_app(b, dt.datetime(2027, 1, 1, 7, 40, tzinfo=UTC), zone, running=True)
-    t = await preset(pg, "barracuda"); check(f"open at 11:40 PM: the 2026 size ({zone})", OLD["Barracuda"] in t, t)
-    await pg.clock.fast_forward(10 * 60000); t = await tip(pg); check(f"still the 2026 size before midnight ({zone})", OLD["Barracuda"] in t, t)
-    await pg.clock.fast_forward(11 * 60000); t = await tip(pg); check(f"left open past midnight: the 2027 size, nothing tapped ({zone})", NEW["Barracuda"] in t and "17 in" not in t, t)
+    pg = await open_app(b, dt.datetime(2027, 1, 1, 7, 43, tzinfo=UTC), zone, running=True)
+    t = await preset(pg, "barracuda"); check(f"open at 11:43 PM: the 2026 size ({zone})", OLD["Barracuda"] in t, t)
+    await pg.clock.fast_forward(15 * 60000); t = await tip(pg); check(f"still the 2026 size before midnight ({zone})", OLD["Barracuda"] in t, t)
+    await pg.clock.fast_forward(3 * 60000); t = await tip(pg)   # 12:01 AM
+    check(f"left open past midnight: the 2027 size, nothing tapped ({zone})", NEW["Barracuda"] in t and "17 in" not in t, t)
     on = await pg.evaluate("document.querySelector('#presets [data-preset=barracuda]').classList.contains('on')"); check(f"the fish picked is still picked ({zone})", on)
     await pg.context.close()
 
@@ -162,7 +179,7 @@ async def plans(b):
         t = await plan(pg, f, "2027-01-01"); check(f"{f} plan for Jan 1, made Dec 30", NEW[f] in t, t)
     await pg.context.close()
     pg = await open_app(b, dt.datetime(2027, 1, 1, 4, tzinfo=UTC))   # 8 PM on December 31: a night trip comes home in 2027
-    for f in ("Calico bass", "Barracuda", "White seabass", "Bonito"):
+    for f in OLD:
         t = await plan(pg, f, "2026-12-31"); check(f"{f} plan for the night of Dec 31, home on Jan 1", NEW[f] in t, t)
     await pg.context.close()
     pg = await open_app(b, dt.datetime(2027, 1, 1, 18, tzinfo=UTC), "Pacific/Honolulu")
@@ -170,11 +187,28 @@ async def plans(b):
     await pg.context.close()
 
 
+async def plan_left_open(b):
+    """A plan for the afternoon of December 31, still on the screen past midnight: a boat out later than planned reads the size that applies now."""
+    line = "document.querySelector('#planOut .planrule').textContent"
+    for asleep in (False, True):
+        pg = await open_app(b, dt.datetime(2026, 12, 31, 22, tzinfo=UTC), running=True)
+        t = await plan(pg, "Calico bass", "2026-12-31"); check("an afternoon plan for Dec 31", OLD["Calico bass"] in t, t)
+        if asleep:
+            await pg.clock.pause_at(dt.datetime(2026, 12, 31, 23, tzinfo=UTC)); await pg.clock.set_system_time(dt.datetime(2027, 1, 1, 8, 16, tzinfo=UTC))
+            t = await pg.evaluate(line); check("asleep: the plan hasn't changed yet, so the test means something", OLD["Calico bass"] in t, t)
+            await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        else:
+            await pg.clock.fast_forward((10 * 60 + 2) * 60000)
+        t = await pg.evaluate(line); n = await pg.evaluate("document.querySelectorAll('#planOut .planrule').length")
+        check(f"still open past midnight, {'phone asleep' if asleep else 'screen on'}: the 2027 size, once", NEW["Calico bass"] in t and "10 in" not in t and n == 1, [n, t])
+        await pg.context.close()
+
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(args=["--no-sandbox"])
         jobs = [by_date(b), tips(b, LAST, False, "Asia/Tokyo"), tips(b, FIRST, True, "Asia/Tokyo"), tips(b, LAST, False, "Pacific/Honolulu"), tips(b, FIRST, True, "Pacific/Honolulu"),
-                overnight(b, "America/Los_Angeles"), overnight(b, "Asia/Tokyo"), deep_reef(b), plans(b)]
+                overnight(b, "America/Los_Angeles"), overnight(b, "Asia/Tokyo"), deep_reef(b), plans(b), plan_left_open(b)]
         limit = asyncio.Semaphore(2)
 
         async def one(job):

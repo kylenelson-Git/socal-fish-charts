@@ -2027,9 +2027,9 @@ function apply() {
   if (dayIdx != null && !(tempsOn() && S.ov === 'temp')) setDay(null); else dayUI();
   wxUI(); botUI(); optsUI(); wbUI(); legend(); save(); hud(); scheduleHighSpots();
 }
-// The app left open past midnight in San Diego: the fish tip and the deep-reef depths carry dated rules, so they're drawn again on the new day
+// The app left open past midnight in San Diego: the fish tip, the deep-reef depths and an open plan's rule line go by the date, so they're drawn again on the new day
 let ruleDay = laDay(new Date());
-const newRuleDay = () => { const d = laDay(new Date()); if (d !== ruleDay) { ruleDay = d; apply(); } };
+const newRuleDay = () => { const d = laDay(new Date()); if (d !== ruleDay) { ruleDay = d; apply(); const row = $('#planOut .planrule'); if (row && lastPlan) row.outerHTML = planRuleRow(lastPlan); } };
 setInterval(newRuleDay, 60e3); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') newRuleDay(); });
 // Limits from CDFW's Southern Region summary (checked Dec 2026); the dated ones switch to a reminder when the season ends.
 // When CDFW posts the 2027 depth limits (due before Apr 1, 2027), update together: GF_OPEN, NO_GF (the federal rule lets one cowcod and one yelloweye
@@ -2078,11 +2078,11 @@ const salmonRule = (d = new Date()) => d < SALMON_SET
 // Southern Region page. d: the day fished. home: the day a trip ends, when that's later: what's aboard has to be legal then too, so the size is that day's.
 const SIZES_2027 = new Date('2027-01-01T00:00:00-08:00'), sizes2027 = (d = new Date()) => d >= SIZES_2027;
 const minSize = (d, total, alt) => sizes2027(d) ? `${total} in minimum, total length.` : `${total} in minimum (${alt} in alternate length).`;
-const altEnded = d => sizes2027(d) ? ' The alternate length ended Jan 1, 2027.' : '';
-const baysRule = (d, home = d) => `CDFW: 5 bass combined (spotted bay, calico and barred sand bass, with no more than 4 barred sand bass), ${minSize(home, 14, 10)}${altEnded(home)}`;
-const sandbassRule = (d, home = d) => `CDFW: no more than 4 barred sand bass within the 5-bass combined limit (calico, barred sand and spotted bay bass); ${minSize(home, 14, 10)}${altEnded(home)}`;
-const barracudaRule = (d, home = d) => `CDFW: 10 barracuda within the 20-fish general bag; ${minSize(home, 28, 17)}${altEnded(home)}`;
-const bonitoRule = (d, home = d) => `CDFW: 10 bonito; 24 in fork length ${sizes2027(home) ? '' : '(or 5 lb) '}minimum, except up to 5 smaller may be kept.${sizes2027(home) ? ' The 5 lb option ended Jan 1, 2027.' : ''}`;
+const noAlt = d => sizes2027(d) ? ' No alternate length from Jan 1, 2027.' : '';
+const baysRule = (d, home = d) => `CDFW: 5 bass combined (spotted bay, calico and barred sand bass, with no more than 4 barred sand bass), ${minSize(home, 14, 10)}${noAlt(home)}`;
+const sandbassRule = (d, home = d) => `CDFW: no more than 4 barred sand bass within the 5-bass combined limit (calico, barred sand and spotted bay bass); ${minSize(home, 14, 10)}${noAlt(home)}`;
+const barracudaRule = (d, home = d) => `CDFW: 10 barracuda within the 20-fish general bag; ${minSize(home, 28, 17)}${noAlt(home)}`;
+const bonitoRule = (d, home = d) => `CDFW: 10 bonito; 24 in fork length ${sizes2027(home) ? '' : '(or 5 lb) '}minimum, except up to 5 smaller may be kept.${sizes2027(home) ? ' No 5 lb option from Jan 1, 2027.' : ''}`;
 const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
   bsb: 'CDFW: take is prohibited. Black (giant) sea bass are protected: release every one right away.',
   coho: 'CDFW: coho (silver) salmon may not be taken or kept anywhere in California. Release them.',
@@ -3826,7 +3826,7 @@ const HOW = {
 };
 const wsbOne = d => { const m = d.getUTCMonth() + 1, x = d.getUTCDate(); return (m === 3 && x >= 15) || m === 4 || m === 5 || (m === 6 && x <= 15); };
 const wsbRule = (d = new Date(), home = d) => `CDFW: ${wsbOne(d) ? '1 white seabass a day from Mar 15 through Jun 15 south of Point Conception (3 the rest of the year)'
-  : '3 white seabass (only 1 from Mar 15 through Jun 15 south of Point Conception)'}; ${minSize(home, 28, '20½')} Open all year.${altEnded(home)}`;
+  : '3 white seabass (only 1 from Mar 15 through Jun 15 south of Point Conception)'}; ${minSize(home, 28, '20½')} Open all year.${noAlt(home)}`;
 const FISH = {
   'Yellowtail': { rule: () => REG.yellowtail, open: 1, t: [63], warm: 1, struct: 1, pel: 1, hab: /kelp|bank|island|point|reef|rock|fathom|ridge|high spot/i },
   'Calico bass': { rule: baysRule, near: 6, t: [63, 72], hab: /kelp|reef|rock|point|bed|jetty|wreck/i, max: 130 },
@@ -5277,6 +5277,13 @@ function coverageLines(P) {
     return `${n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}` : n[0]} missing from ${hours} PT.${keys.has('per') ? ' Wave steepness unchecked.' : ''}`; });
   return lines.length > 5 ? [...lines.slice(0, 5), 'More forecast gaps. Check the full forecast before leaving.'] : lines;
 }
+// The rule line. The size is the latest of the day planned, the day the trip ends and, for a plan still on the screen after its day, today: that's what the catch aboard has to meet.
+function planRuleRow(P) {
+  const F = P.ctx.F, now = dayNoon(laDay(new Date())), home = [P.day, P.ctx.endDay, now].reduce((a, d) => d > a ? d : a);
+  if (!F.rule || P.season?.k === 'unconfirmed' || P.season?.late) return `<p class="fine planrule">${esc(CHECK)}</p>`;
+  const rt = F.rule(P.day, home);
+  return `<p class="fine planrule"><i class="ic ic-rules" aria-hidden="true"></i> ${P.season && rt.includes(P.season.txt) ? '' : esc(rt) + ' '}${cdfwLink(rt)}. ${esc(CHECK)}</p>`;
+}
 function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer warnings, not a new plan
   const tm = ms => fmtClock.format(new Date(ms)), F = P.ctx.F, pt = P.ctx.pat, h = [];
   planStamp++;
@@ -5410,8 +5417,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
       !priorityAlert ? gea : ''].filter(Boolean);
     if (lines.length) h.push(`<p class="fine planchk">${lines.join(' ')}</p>`); }
   for (const m of [...(P.miss || []), ...dataNotes]) h.push(`<p class="fine planmiss">${esc(m)}</p>`);
-  if (F.rule && P.season?.k !== 'unconfirmed' && !P.season?.late) { const rt = F.rule(P.day, P.ctx.endDay || P.day); h.push(`<p class="fine planrule"><i class="ic ic-rules" aria-hidden="true"></i> ${P.season && rt.includes(P.season.txt) ? '' : esc(rt) + ' '}${cdfwLink(rt)}. ${esc(CHECK)}</p>`); }
-  else h.push(`<p class="fine planrule">${esc(CHECK)}</p>`);
+  h.push(planRuleRow(P));
   if (P.spots[0] && inMexico(P.spots[0].ll)) h.push('<p class="fine"><i class="ic ic-flag" aria-hidden="true"></i> Your first spot is in Mexican waters: Mexican rules and a Mexican license and boat permit apply there, not California’s.</p>');
   // ---- the rows
   h.push('<div class="planrows">');
