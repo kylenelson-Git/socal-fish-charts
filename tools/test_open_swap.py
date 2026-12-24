@@ -24,7 +24,7 @@ async def main():
         old, new = now(3), now(0.2); c, pg = await phone(http_, chart(old)); SWAP['data/app.json'] = chart(new, 2, **warmer()); HOLD['data/app.json'] = 90; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8)
         await pg.evaluate("document.querySelector('[data-tab=\"plan\"]')?.click()"); await plan_form(pg)
         await pg.evaluate("sfcT.plan.fix({ chl: 0.5, cur: { u: .12, v: .12 }, wx: {} })"); n0 = await pg.evaluate('sfcT.plan.stamp()'); await pg.evaluate("document.querySelector('#planGo').click()"); made = await until(pg, f'sfcT.plan.stamp() > {n0}', 45)
-        OUT = "(document.querySelector('#planOut') || {}).textContent || ''"; plan0 = await pg.evaluate(OUT); NEWER = 'Newer water temperatures came in'
+        OUT = "(document.querySelector('#planOut') || {}).textContent || ''"; plan0 = await pg.evaluate(OUT); NEWER = 'Newer water maps came in'
         buoy = next(b for b in CHART['buoys'] if isinstance(b.get('f'), (int, float))); await pg.evaluate("i => { const b = sfcT.D.buoys.find(y => y.id === i); sfcT.short.tap(b.lat, b.lon, null, b); }", buoy['id'])
         CARD = "({ water: document.querySelector('#rdWater .big').textContent, card: document.querySelector('#readout').textContent, up: !document.querySelector('#readout').hidden })"; one = await pg.evaluate(CARD)
         HOLD.clear(); await until(pg, built(new), 15); await asyncio.sleep(1); two = await pg.evaluate(CARD); deg = lambda x: float(re.sub(r'[^0-9.]', '', x) or 0)
