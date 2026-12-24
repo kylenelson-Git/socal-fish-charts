@@ -406,8 +406,9 @@ window.sfcHomeStart = A => {
     const parts = [], P = A.lastPlan;
     try {
       if (planMade()) {   // the tile repeats the plan's own warning or restriction: it's the plan as seen without opening it
-        const flags = [P.flagName, P.season ? P.season.short : P.gea ? 'No groundfish aboard at one stop' : ''].filter(Boolean);
+        const flags = [P.news && P.flagName === 'Rough conditions flagged' ? P.news.short : P.flagName, P.season ? P.season.short : P.gea ? 'No groundfish aboard at one stop' : ''].filter(Boolean);
         parts.push(...flags, `${P.best && !P.cautionFirst && !P.unsure ? 'Best bet' : 'Plan'} ${fmtWkd.format(P.day)}: ${P.pick}`);
+        if (P.news && !flags.includes(P.news.short)) parts.push(P.news.short);   // a newer, rougher forecast than the plan was made on
         if (P.fcOld) parts.push(`Forecast ${P.fcOld}`);
         if (flags.length) return P.port.n !== port()?.n ? [...parts, `From ${P.port.n}`] : parts;
       }

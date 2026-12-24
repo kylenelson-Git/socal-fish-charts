@@ -116,7 +116,7 @@ async def main():
             f = await Phone().open(b); r = await f.plan('2026-12-13')
             check(f"1_{tag}_fresh_it_has_its_best_bet_and_no_age", '(best bet)' in r['title'] and 'wind 6 kn' in r['top'] and not re.search(AGE, r['top']) and not r['again'], r)
             t = await f.home(); check(f"1_{tag}_fresh_home_says_best_bet", 'Best bet Sun' in t, t)
-            f.kn, f.ft, f.signal = 28, 9, signal
+            f.kn, f.ft, f.signal = *((9, 3) if signal else (28, 9)), signal   # with a signal the newer forecast is no rougher to speak of, so the plan stays as it was made and only ages (a rougher one: test_plan_newer_forecast.py)
             await f.wake(FIX + 5 * H); r = await f.look(); check(f"1_{tag}_5_hours_on_it_is_as_it_was", '(best bet)' in r['title'] and 'hours old' not in r['top'], r)
             await f.pg.evaluate("document.querySelector('#hbar [data-bar=home]').click()"); await f.pg.wait_for_timeout(400)
             await f.wake(FIX + 14 * H); t = await f.text('#tiles [data-go="plan"]')   # woken on Home
@@ -132,7 +132,7 @@ async def main():
             n0 = await f.pg.evaluate("sfcT.plan.stamp()")
             if r2['again']: await f.pg.wait_for_timeout(700); await f.pg.locator('#planOut button', has_text='Rebuild this plan').click(); await f.made(n0)
             r = await f.look()
-            if signal: check("1_signal_made_again_it_has_todays_wind", 'wind to 28 kn' in r['top'] and not re.search(AGE, r['top']) and not r['again'] and 'Sun Dec 13' in r['title'], r)
+            if signal: check("1_signal_made_again_it_has_todays_wind", 'wind 9 kn' in r['top'] and not re.search(AGE, r['top']) and not r['again'] and 'Sun Dec 13' in r['title'], r)
             else: check("1_no_signal_made_again_it_still_says_the_age", r['title'] and re.search(AGE, r['all']) and 'best bet' not in r['all'].lower() and 'Available forecast' not in r['all'], r)
             check(f"1_{tag}_no_errors", not f.errs, f.errs); await f.ctx.close()
 
@@ -213,4 +213,4 @@ async def main():
             except Exception as e: check(f"{name}_ran_to_the_end", False, repr(e))
         await b.close()
     print(f"{passes} passed, {len(fails)} failed" + (f": {fails}" if fails else "")); sys.exit(1 if fails else 0)
-asyncio.run(main())
+if __name__ == '__main__': asyncio.run(main())
