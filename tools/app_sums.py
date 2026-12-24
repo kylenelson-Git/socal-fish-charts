@@ -2,15 +2,20 @@
 old file under a new version's number (web/sw.js, keepSet). Run on the folder that is sent out, after its last change to any of those files:
 
     python3 tools/app_sums.py web
+    python3 tools/app_sums.py web --no-pages      where the delivery server adds something of its own to pages: they would never match
 
 In the repository the line stays empty, and nothing is compared. A second run on the same files changes nothing.
 """
 import hashlib, json, re, sys
 from pathlib import Path
 
-web = Path(sys.argv[1] if len(sys.argv) > 1 else sys.exit("usage: python3 tools/app_sums.py <web folder>"))
+args = [a for a in sys.argv[1:] if a != "--no-pages"]; kinds = (".js", ".css") if "--no-pages" in sys.argv else (".js", ".css", ".html")
+if len(args) != 1: sys.exit("usage: python3 tools/app_sums.py <web folder> [--no-pages]")
+web = Path(args[0])
 sw = web / "sw.js"; text = sw.read_text(encoding="utf-8")
-lists = re.findall(r"const (?:FISH|FILES) = \[(.*?)\]", text, re.S); files = sorted({f for x in lists for f in re.findall(r"'([^']+)'", x) if f.endswith((".js", ".css", ".html"))})
+lists = re.findall(r"const (?:FISH|FILES) = \[(.*?)\]", text, re.S)
+own = re.findall(r"""^const SITE = \{.*?files"?: \[(.*?)\]""", text, flags=re.M)   # another site's own files
+files = sorted({f for x in lists + own for f in re.findall(r"""['"]([^'"]+)['"]""", x) if f.endswith(kinds)})
 if len(lists) != 2 or not files: sys.exit(f"{sw}: no lists of files found")
 missing = [f for f in files if not (web / f).is_file()]
 if missing: sys.exit(f"{sw} lists files that aren't there: {', '.join(missing)}")
