@@ -29,7 +29,7 @@ async def main():
         async def first_fails(pg):
             async def h(route):
                 n['app'] += 1
-                if n['app'] == 1: await route.abort()
+                if n['app'] <= 2: await route.abort()   # (opening the app asks twice: once early, and once more when that got no answer)
                 else: await route.continue_()
             await pg.route("**/data/app.json*", h)
         pg = await page(first_fails); await pg.wait_for_timeout(4000)
