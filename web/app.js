@@ -6064,7 +6064,7 @@ const MZ = {   // NWS marine forecast zones that cover the app
   PZZ650: 'East Santa Barbara Channel', PZZ673: 'Point Sal to Santa Cruz Island, incl. San Miguel and Santa Rosa' };
 // [inshore, offshore] zones for the harbor: north of San Mateo Point is NWS Los Angeles' area
 const portZones = (port = SP.ports[S.port]) => { if (port && Array.isArray(port.z)) return port.z;   // spots.json "z": [inshore, offshore], [] in Mexico
-  if (!port && !SP.ports.length) return homeWaters && homeWaters.port === S.port ? homeWaters.z : [];
+  if (!port && !SP.ports.length) return watersLost() ? [] : homeWaters.z;
   return port && port.lat > 33.39 ? ['PZZ655', 'PZZ676'] : ['PZZ740', 'PZZ745']; };
 // the home harbor's own zones, kept on the phone for a start when the harbor list (or today's chart) doesn't load: another harbor's warnings never stand
 // in for its own. Not known: the warnings say they couldn't be checked, never that there are none
@@ -6075,11 +6075,12 @@ function keepWaters(port = SP.ports[S.port]) {
   if (homeWaters && homeWaters.port === S.port && homeWaters.z.join() === z.join()) return;
   homeWaters = { port: S.port, z: [...z] }; store.set('homeWaters', homeWaters);
 }
-const watersLost = () => !SP.ports.length && !portZones().length;
+const watersLost = () => !SP.ports.length && !(homeWaters && homeWaters.port === S.port);
+const homeMx = () => (SP.ports.length ? !!(SP.ports[S.port] && SP.ports[S.port].mx) : !watersLost() && !homeWaters.z.length);   // a Mexican harbor: the Weather Service has no zones there
 const sentence = s => s.charAt(0) + s.slice(1).toLowerCase();
 let stormsState = '', stormsBuilt = 0;   // '' fresh · 'old': the storm file is over 12 hours old · 'none': it couldn't be read (v0.18.4)
 let alertDamage=false, ALERTS=[], stampTxt='', alertsAt=0, alertsTried=false, alertsFailed=false;
-let alertNotices=[], alertRequest=0, alertSeen=0, alertHistory=[], partialAlerts=false;
+let alertNotices=[], alertRequest=0, alertsAsked=0, alertSeen=0, alertHistory=[], partialAlerts=false;
 try {
   const sv=store.get('alerts'), now=Date.now();
   if(sv&&Array.isArray(sv.list)&&Number.isFinite(sv.at)&&sv.at>=0&&sv.at<=now) {
@@ -6093,7 +6094,9 @@ try {
   }
 } catch(e) {}
 async function loadAlerts() {
-  const request=++alertRequest, started=Date.now();
+  const request=++alertRequest, started=Date.now(); alertsAsked=started;
+  // no answer in 15 seconds: it isn't given up on, but until it comes the screens say warnings weren't checked
+  const slow=setTimeout(()=>{ if(request===alertRequest&&!alertsTried) { alertsTried=true; renderAlerts(); refreshPlanWarnings(); } },15000);
   try {
     const j=await getJSON('https://api.weather.gov/alerts/active?zone='+Object.keys(MZ).join(','), {...NWS_H,cache:'no-store'});
     if(request!==alertRequest)return;
@@ -6115,7 +6118,7 @@ async function loadAlerts() {
   } catch(e) {
     if(request!==alertRequest)return;
     alertsFailed=true;
-  }
+  } finally { clearTimeout(slow); }
   alertsTried=true;
   renderAlerts();
   refreshPlanWarnings();
@@ -6280,7 +6283,7 @@ function stampSay(...a) {   // with nothing given, the same words again: the roo
   stampBox = stampSize();
 }
 if (window.ResizeObserver) { const o = new ResizeObserver(() => { if (stampSize() !== stampBox) stampSay(); }); o.observe($('#top')); o.observe($('#stamp')); o.observe($('#modes')); }   // a phone turned, a window made narrower, or text made larger (the views grow with it even where the label can't)
-const warnUnchecked = () => alertsTried && (watersLost() || alertDamage || partialAlerts || alertsFailed || Date.now() - alertsAt > 30 * 60e3);   // v0.18.4: "no warnings" and "couldn't check" must not look the same
+const warnUnchecked = () => (alertsTried || loadBad) && !(homeMx() && !SP.ports.length) && (watersLost() || alertDamage || partialAlerts || alertsFailed || Date.now() - alertsAt > 30 * 60e3);   // v0.18.4: "no warnings" and "couldn't check" must not look the same
 function paintStamp() {
   // a storm near the harbor or what's on screen outranks the harbor's advisories; a warning for the harbor itself comes first, with the storm on its own line under it
   const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, t = tempsLook(), old = !hit && !hs && !!t && t.late;
@@ -6305,25 +6308,26 @@ function renderAlerts() {
   // Dec 14 review (item 1): only the warnings for the home port's own two zones, each naming only those waters (the Trip plan still reads every zone it crosses)
   const now = Date.now(), pz = portZones(), list = ALERTS.filter(a => showBulletin(a,now) && (mineAlert(a)||!a.zones.length)).sort((a, b) => strongerFirst(a, b) || a.onset - b.onset);
   const when = a => warningTime(a)+' · '+severityText(a);
-  const unchecked = warnUnchecked();
-  const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>${(alertDamage||partialAlerts)&&!alertsFailed?'Incomplete National Weather Service bulletin.':'No answer from the National Weather Service.'} <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
+  const unchecked = warnUnchecked(), lost = watersLost();
+  const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt && !lost ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>${lost?'The list of harbors didn’t load, so the app doesn’t know which waters are yours.':(alertDamage||partialAlerts)&&!alertsFailed?'Incomplete National Weather Service bulletin.':'No answer from the National Weather Service.'} <a href="${lost ? 'https://www.weather.gov/marine/' : `https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}`}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
   const stormNote = stormsState ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${stormsState === 'part' ? 'Some storm tracks' : 'Storm tracks'} ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : 'couldn’t be checked'}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
   $('#alertBox').innerHTML = stormsHtml() + stormNote + uncheckedHtml + [false,true].map(maybe=>{const group=list.filter(a=>Boolean(endUnverified(a,now)||Safety.possible(a))===maybe);return group.length?(maybe?"<h4>Possible warnings</h4>":"<h4>Matches</h4>")+group.map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${esc((warningOld(a,now)?'Last known · ':'')+(Safety.possible(a)?'May apply · ':'')+a.event)}</strong> <span class="when">${esc(when(a))}</span>
     <br><span class="where">${esc((a.zones.filter(z => pz.includes(z)).map(z => MZ[z]).join('; ') || 'Area unknown') + (a.limitedArea?' · Exact area not checked':''))}</span>${a.what ? `<br>${esc(a.what)}` : ''}</div>`).join(''):""}).join("")
     + (list.length ? `<p class="fine">National Weather Service marine warnings, checked every 10 minutes. <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></p>` : '');
-  const mxp = SP.ports[S.port], mx = !!(mxp && mxp.mx);
+  const mx = homeMx();
   if (mx) $('#alertBox').insertAdjacentHTML('afterbegin', '<div class="al adv mxline"><strong><i class="ic ic-flag" aria-hidden="true"></i> Mexican waters</strong><br>A Mexican fishing license and boat permit are needed.</div>');
   $('#alertBox').hidden = !list.length && !STORMS.length && !mx && !unchecked && !stormsState;
   paintStamp();
 }
 
 // the NWS marine forecast text for the harbor's inshore and offshore zones (what you'd hear on the VHF weather channel)
-const MF = {}; let mfPick = 0;
+const MF = {}; let mfPick = 0, mfAsked = false;
 // an NWS issue time as shown (Dec 15 review: "issued Tue 12:10 PM" at 8:40 AM; the feed had labeled 12:10 AM as PM). A time an hour or more
 // after the time it was fetched (the correction follows the fetch time, so a saved copy reads the same all day; the grid's update time gets none), labeled PM (the slip only turns AM into PM), that is in the past 12 hours earlier is that slip, and is shown 12 hours earlier;
 // anything else is shown as given
 const issuedMs = (v, ref) => { const t = Date.parse(v), now = ref === undefined ? Date.now() : ref; return now != null && Number.isFinite(now) && Number.isFinite(t) && t - now >= 36e5 && t - 12 * 36e5 <= now && /T(1[2-9]|2\d):/.test(String(v)) ? t - 12 * 36e5 : t; };
 async function loadMarine(force) {
+  mfAsked = true;
   await Promise.all(portZones().map(async z => {
     const c = store.get(`mf.${z}`, null);
     if (c && !force && Date.now() - c.at < 30 * 60e3) { MF[z] = c; return; }
@@ -6339,6 +6343,7 @@ async function loadMarine(force) {
 function renderMarine() {
   const zones = portZones(), z = zones[mfPick] || zones[0], f = MF[z], el = $('#mfText');
   $('#mfZone').hidden = !zones.length;
+  if (watersLost()) { el.innerHTML = `<p class="fine">${loadBad ? 'The NWS marine forecast needs the list of harbors, and it didn’t load.' : 'Loading the NWS marine forecast…'}</p>`; return; }
   if (!zones.length) { el.innerHTML = '<p class="fine">The NWS writes no zone forecast for Mexican waters. The wind and seas above are the National Hurricane Center’s offshore forecast.</p>'; return; }
   $$('#mfZone button').forEach(b => b.classList.toggle('on', +b.dataset.z === mfPick));
   if (!f) { el.innerHTML = `<p class="fine">${navigator.onLine === false ? 'The NWS marine forecast needs a connection.' : 'Loading the NWS marine forecast…'}</p>`; return; }
@@ -10743,6 +10748,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
 // ---------- load ----------
 async function load() {
   const harbors = fetch('data/spots.json').then(r => r.json());
+  harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); if (loadBad) renderAlerts(); else homeHook('draw'); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
   try {
     const [a, b] = await Promise.all([fetch('data/app.json', { cache: 'no-cache' }).then(chartFrom), harbors]);
     D = a; SP = b; G = D.grid; creditWater();
@@ -10758,13 +10764,13 @@ async function load() {
     $('#port').value = $('#port2').value = S.port;
     buildLines(); buildMarkers(); buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
     loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
-    document.body.dataset.ready = '1'; homeHook('ready');
+    document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
   } catch (e) {
-    console.error(e); loadBad = true;
+    console.error(e); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
+    loadBad = true;
     toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
     try { renderAlerts(); } catch (err) { console.error(err); $('#stamp').textContent = 'Couldn’t load today’s data'; }   // a saved warning at once, then what's new
-    homeHook('ready'); loadAlerts(); loadStorms();
-    harbors.then(b => { keepWaters(b.ports[S.port]); renderAlerts(); }).catch(() => { /* the harbor list didn't load either: the waters kept on the phone, or none */ });
+    homeHook('ready'); loadAlerts(); loadStorms(); if (mfAsked) renderMarine();
   }
   if (NATIVE) mirrorCheck();
   planInit();
@@ -10846,6 +10852,8 @@ function refreshRadarAge() {
 }
 let displayedAlertState = '', displayedLook = '', shelfDay = laDay(new Date());
 for (const e of ['online', 'offline']) window.addEventListener(e, () => refreshRadarAge());
+const askAgain = () => { if (loadBad && !D && document.visibilityState === 'visible' && Date.now() - alertsAsked > 60e3) loadAlerts(); };   // still no chart: warnings at least, when the signal or the app comes back
+window.addEventListener('online', askAgain); document.addEventListener('visibilitychange', askAgain);
 setInterval(refreshRadarAge, 30000);
 document.addEventListener('visibilitychange', refreshRadarAge);
 setInterval(() => { if (document.visibilityState !== 'visible') return; loadAlerts(); if (wxLiveOn() || !$('#p-today').hidden) loadLive(true); }, 10 * 60000);
@@ -11037,7 +11045,7 @@ if (typeof window.sfcHomeStart === 'function') try {
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
-    get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried; }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
+    get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried || loadBad; }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
     // the Log book page (logpage.js, v0.33.0): the catch log read-only, and the app's own ways to log, edit, show and restore
     log: { get catches() { return catches; }, get failed() { return logFailed; }, get hidden() { return !!S.hide; }, get openEntry() { return openEntry; }, get openAsk() { return openAsk; }, on: f => logSubs.push(f),
       photo: id => DB.photo(id), condRows, tideWord, moonBucket, MOON_ICON, fmtStamp, logHere, gps: e => hasPos(e) ? gps(posOf(e)) : '', hasPos,

@@ -22,15 +22,15 @@ def check(name, ok, info=None):
     else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900]}", flush=True)
 TOLD = """(() => { const t = document.querySelector('#stamp'), c = document.querySelector('#warnChip'), b = document.querySelector('#alertBox'), w = s => (s || '').replace(/\\s+/g, ' ').trim();
   return { first: w((t.querySelector('.sl b') || {}).textContent), second: w((t.querySelector('.sl small') || {}).textContent), all: w(t.textContent), said: t.getAttribute('aria-label'), red: t.classList.contains('warn'),
-    cut: [...t.querySelectorAll('.sl b, .sl small')].some(e => e.scrollWidth > e.clientWidth + 1), home: c.hidden ? '' : w(c.textContent), plan: b.hidden ? '' : w(b.textContent) }; })()"""
+    cut: [...t.querySelectorAll('.sl b, .sl small')].some(e => e.scrollWidth > e.clientWidth + 1), home: c.hidden ? '' : w(c.textContent), plan: b.hidden ? '' : w(b.textContent), card: w((document.querySelector('[data-card="warn"]') || {}).textContent), marine: w(document.querySelector('#mfText').textContent) }; })()"""
 
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def phone(port, live, before=None, blocked=(APP,), width=390, fixed=True, slow=False):
+        async def phone(port, live, before=None, blocked=(APP,), width=390, fixed=True, slow=None, forget=False):
             """A phone with this home port. `before`: the Weather Service's answer on an ordinary start first, so the phone has a saved warning and knows its harbor; `live`: its answer once
             the data is blocked (None: no answer)."""
-            box = {"reply": before if before is not None else live, "asked": 0}
+            box = {"reply": before if before is not None else live, "asked": 0}   # "hang": the Weather Service never answers
             ctx = await b.new_context(viewport={'width': width, 'height': 844}, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles', service_workers='block')
             await ctx.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', '{\"port\":%d}');" % port)
             pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200]))
@@ -38,14 +38,17 @@ async def main():
             await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             async def nws(r):
                 box["asked"] += 1
+                if box["reply"] == "hang": return
                 if box["reply"] is None: await r.abort()
                 else: await r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps(box["reply"]))
             await pg.route("https://api.weather.gov/alerts/active*", nws)
             if before is not None:
                 await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await settle(pg, fixed); box.update(reply=live, asked=0)
-            if slow: await pg.route(f"**/data/{SPOTS}*", lambda r: None)   # never answers
+            if forget: await pg.evaluate("localStorage.removeItem('sfc.homeWaters')")
+            box["held"] = []
+            if slow: await pg.route(f"**/data/{slow}*", lambda r: box["held"].append(r))   # no answer until the test gives one
             for f in blocked: await pg.route(f"**/data/{f}*", lambda r: r.abort())
-            await pg.goto(BASE + "index.html"); await pg.wait_for_selector("#line .hfail", state="attached", timeout=60000); await settle(pg, fixed)
+            await pg.goto(BASE + "index.html"); await pg.wait_for_selector("#line .hfail" if blocked else "#home" if slow else "body[data-ready='1']", state="attached", timeout=60000); await settle(pg, fixed)
             return ctx, pg, errs, box
         async def settle(pg, fixed): await (pg.wait_for_timeout(900) if fixed else pg.clock.run_for(1500))
 
@@ -68,21 +71,40 @@ async def main():
         ctx, pg, errs, box = await phone(2, None); g = await pg.evaluate(TOLD)
         check("no_answer_and_nothing_saved_says_not_checked", g["first"] == NOT and g["second"] == FAIL and "check" in g["home"].lower() and g["plan"], g); await ctx.close()
 
+        ctx, pg, errs, box = await phone(2, "hang"); g = await pg.evaluate(TOLD)
+        check("no_answer_yet_says_not_checked_too", g["first"] == NOT and g["second"] == FAIL and g["home"].startswith("Couldn’t check") and "couldn’t be checked" in g["plan"], g); await ctx.close()
+        ctx, pg, errs, box = await phone(2, "hang", blocked=(), fixed=False); g0 = await pg.evaluate(TOLD)   # an ordinary start, and the Weather Service never answers
+        await pg.clock.run_for(16000); g = await pg.evaluate(TOLD); check("nor_does_an_ordinary_start_stay_silent", g["first"] == NOT and FAIL not in g["all"] and g["home"].startswith("Couldn’t check"), [g0, g]); await ctx.close()
+
+        # ---- two loads at once: the one that dies says nothing over the one that got through; and a slow chart doesn't hide a saved warning
+        both = reply(alert(GALE, "PZZ650"), alert(SCA, "PZZ740")); here = reply(alert(GALE, "PZZ740"))
+        ctx, pg, errs, box = await phone(2, here, before=here, blocked=(), slow=APP); g = await pg.evaluate(TOLD)
+        check("while_the_chart_is_on_its_way_home_tells_the_warning", GALE in g["home"], g)
+        await pg.unroute(f"**/data/{APP}*"); await pg.evaluate("document.querySelector('[data-refresh]').click()"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(500)
+        await box["held"][0].abort(); await pg.wait_for_timeout(700); g = await pg.evaluate(TOLD); check("a_late_failure_never_covers_a_good_load", FAIL not in g["all"] and led(g, GALE), g); await ctx.close()
+        ctx, pg, errs, box = await phone(5, both, before=both, blocked=(), slow=APP, forget=True); g = await pg.evaluate(TOLD)
+        check("the_first_start_after_the_update_too", GALE in g["home"] and unsaid(g, SCA), g); await ctx.close()
+
         # ---- the harbor's own waters, not San Diego's (Ventura: PZZ650 and PZZ676)
-        both = reply(alert(GALE, "PZZ650"), alert(SCA, "PZZ740"))
         for files in ((APP,), (SPOTS,), (APP, SPOTS)):
             n = "+".join(f[:-5] for f in files)
             ctx, pg, errs, box = await phone(5, both, before=both, blocked=files); g = await pg.evaluate(TOLD)
             check(f"{n}: ventura_gets_its_own_warning_and_only_that", led(g, GALE) and "offshore" not in g["first"] and unsaid(g, SCA) and GALE in g["home"] and GALE in g["plan"], g); await ctx.close()
         ctx, pg, errs, box = await phone(5, both, blocked=(APP,)); g = await pg.evaluate(TOLD)   # its first start ever: the harbor list alone says which waters
         check("the_harbor_list_alone_is_enough", led(g, GALE) and unsaid(g, SCA), g); await ctx.close()
-        ctx, pg, errs, box = await phone(5, both, before=both, blocked=(APP,), slow=True); g = await pg.evaluate(TOLD)
+        ctx, pg, errs, box = await phone(5, both, before=both, blocked=(APP,), slow=SPOTS); g = await pg.evaluate(TOLD)
         check("a_harbor_list_still_on_its_way_holds_nothing_up", led(g, GALE) and unsaid(g, SCA) and g["second"] == FAIL, g); await ctx.close()
         for port, name in ((5, "ventura"), (2, "mission_bay")):
             ctx, pg, errs, box = await phone(port, both, blocked=(SPOTS,)); g = await pg.evaluate(TOLD)
-            check(f"{name}: waters_not_known_says_not_checked", g["first"] == NOT and g["second"] == FAIL and "check" in g["home"].lower() and "checked" in g["plan"] and unsaid(g, GALE) and not errs, [g, errs]); await ctx.close()
+            check(f"{name}: waters_not_known_says_not_checked", g["first"] == NOT and g["second"] == FAIL and g["home"].startswith("Couldn’t check warnings") and "Marine warnings couldn’t be checked" in g["plan"] and unsaid(g, GALE) and not errs, [g, errs])
+            check(f"{name}: and_why_with_no_time", "list of harbors didn’t load" in g["plan"] and "No answer" not in g["plan"] and "since" not in g["home"] + g["plan"] and "Last complete check" not in g["card"], g)
+            await pg.evaluate("document.querySelector('#stamp').click()"); await pg.wait_for_timeout(700); g = await pg.evaluate(TOLD); href = await pg.evaluate("document.querySelector('#alertBox .adv a').href")
+            check(f"{name}: and_never_mexican_or_another_harbors_waters", "Mexican" not in str(g) and "harbor" in g["marine"] and "740" not in href, [g, href])
+            await pg.unroute(f"**/data/{SPOTS}*"); await pg.evaluate("document.querySelector('#homeRetry').click()"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200); g = await pg.evaluate(TOLD)
+            check(f"{name}: try_again_brings_the_harbors_own", led(g, GALE if port == 5 else SCA) and FAIL not in g["all"] and "Mexican" not in str(g) and "harbor" not in g["marine"], g); await ctx.close()
         ctx, pg, errs, box = await phone(12, both, before=both, blocked=(SPOTS,)); g = await pg.evaluate(TOLD)
-        check("ensenada_never_gets_san_diegos", unsaid(g, SCA) and unsaid(g, GALE), g); await ctx.close()
+        check("ensenada_never_gets_san_diegos", unsaid(g, SCA) and unsaid(g, GALE), g)
+        check("and_is_told_what_it_always_is", g["all"] == FAIL and not g["home"] and "Mexican waters" in g["plan"] and "checked" not in g["plan"], g); await ctx.close()
         ctx, pg, errs, box = await phone(5, both, before=both, blocked=(SPOTS,))
         await pg.evaluate("(() => { const s = JSON.parse(localStorage.getItem('sfc.state')); s.port = 2; localStorage.setItem('sfc.state', JSON.stringify(s)); })()"); await pg.goto("about:blank"); await pg.goto(BASE + "index.html")
         await pg.wait_for_selector("#line .hfail", state="attached", timeout=60000); await pg.wait_for_timeout(900); g = await pg.evaluate(TOLD)
@@ -93,6 +115,7 @@ async def main():
         check("one_over_12_hours_away_isnt_on_the_label", SCA.lower() not in g["first"].lower() and SCA in g["home"], g)
         await pg.clock.fast_forward("01:05:00"); await pg.clock.run_for(35000); g = await pg.evaluate(TOLD)
         check("then_it_is", SCA.lower() in g["first"].lower(), g)
+        n = box["asked"]; await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.clock.run_for(1000); check("a_signal_back_asks_for_warnings_at_once", box["asked"] == n + 1, [n, box["asked"]])
         n = box["asked"]; await pg.clock.run_for(11 * 60000); check("and_warnings_are_asked_for_every_10_minutes", box["asked"] > n, [n, box["asked"]])
         await pg.unroute(f"**/data/{APP}*"); box["reply"] = reply(alert(GALE, "PZZ740")); await pg.evaluate("document.querySelector('#homeRetry').click()")
         for _ in range(60):
