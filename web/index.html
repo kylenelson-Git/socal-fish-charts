@@ -688,9 +688,10 @@
 </section>
 
 <section id="logForm" hidden aria-label="Log a catch">
-  <div class="lf-head"><strong id="lfTitle">Log a catch</strong><button class="x" type="button" id="lfClose" aria-label="Close">×</button></div>
+  <div class="lf-head"><strong id="lfTitle" tabindex="-1">Log a catch</strong><button class="x" type="button" id="lfClose" aria-label="Close">×</button></div>
   <div class="lf-body">
     <button type="button" class="btn lfquick" id="lfQuick" hidden></button>
+    <div class="lfold" id="lfOld" hidden><p id="lfOldT"></p><button type="button" class="btn ghost" id="lfNew">Log a new catch</button></div>
     <section class="lfwhere" aria-label="Where you caught it">
       <div class="lfwtop"><div class="lbl2">Where</div><button type="button" class="btn ghost" id="lfMove">Change</button></div>
       <div class="lf-pos" id="lfPos" aria-live="polite"></div>
@@ -725,6 +726,7 @@
     <div class="seenrow"><span>Color</span><div class="chips small" id="lfSeenColor"><button type="button" data-v="blue">Blue</button><button type="button" data-v="blue-green">Blue-green</button><button type="button" data-v="green">Green</button><button type="button" data-v="off">Off-color</button></div></div>
     <p class="fine">The app's current is HF radar at the surface, averaged over 2–6 km and up to a couple of hours old, so on a reef, a kelp line or down deep it can run differently. What you saw is saved with this entry and shows in your log. Like the rest of the log, it stays on this phone.</p>
   </div>
+  <div class="lfask" id="lfAsk" hidden role="group" aria-labelledby="lfAskT"><p id="lfAskT" role="status"></p><button type="button" class="btn ghost" id="lfAskOld">Change the old one</button><button type="button" class="btn" id="lfAskNew">Log it as a new catch</button></div>
   <div class="lf-foot"><button class="btn ghost" type="button" id="lfDelete" hidden>Delete</button><button class="btn" type="button" id="lfSave">Save catch</button></div>
 </section>
 

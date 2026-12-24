@@ -102,12 +102,13 @@ async def main():
 
         async def first():   # what is never hidden, and who goes first
             for k in ("320", "390", "side"):
-                ctx, pg, errs = await page(SIZES[k]); miss = []
+                ctx, pg, errs = await page(SIZES[k]); miss, low = [], []   # (low: a name drawn lower than the place kept for it)
                 for z in range(8, 12):
                     for at in ((32.55, -117.45), (32.50, -117.30), (32.45, -117.7)):
                         s = await go(pg, at, z)
                         if not [w for w in s["words"] if w["k"] == "line"]: miss.append([z, at])
-                check(f"{k}_the_mexico_lines_name_shows_wherever_the_line_does", not miss, miss); await close(ctx, f"first_{k}", errs)
+                        low += await pg.evaluate("[...document.querySelectorAll('.borderlbl')].map(e => Math.round(e.getBoundingClientRect().top - e.parentNode.getBoundingClientRect().top)).filter(d => d)")
+                check(f"{k}_the_mexico_lines_name_shows_wherever_the_line_does", not miss, miss); check(f"{k}_and_sits_where_its_place_was_kept", not low, low[:4]); await close(ctx, f"first_{k}", errs)
             mk = [{"id": f"m{i}", "name": f"Kelp corner {i}", "lat": 32.72 + i * .05, "lon": -117.30 - i * .06, "type": "hazard" if i == 1 else "pin", "t": 1} for i in range(4)]
             ctx, pg, errs = await page(marks=mk)
             for z in (8, 9, 10, 11, 12):
@@ -299,6 +300,22 @@ async def main():
                         await pg.evaluate("a => { sfcT.short.fix(a[0], a[1], 0); document.querySelector('#btnTrack').click(); }", list(at)); await pg.wait_for_timeout(500); s = await go(pg, at, z, 600); now = await pg.evaluate(see, [*at, q, t]); check(f"headed_{name}_{z}_with_the_boat_on_it", now == 1 and not s["over"] and await pg.evaluate("document.querySelectorAll('.boat').length") == 1, [now, s["over"]]); await shot(pg, f"on-{name}-{z}")
                     await close(ctx, f"headed_{name}_{z}", errs)
 
+        async def headed_all(k):   # close in a name carries its depth and is wide: on a small phone too it finds room above or below Go To's ring, and the boat
+            ctx, pg, errs = await page(SIZES[k]); await pg.evaluate("navigator.geolocation.watchPosition = () => 1"); lost, seen, wrong = {"ring": [], "boat": []}, 0, []
+            spots = [s for s in json.loads(await pg.evaluate("fetch('data/spots.json').then(r => r.text())"))["spots"] if s["s"] in ("Carlsbad Reef", "14 Mile Bank", "Tanner Bank", "Cortes Bank", "Mackerel Bank", "Butterfly Bank", "9 Mile Bank", "Coronado Canyon")]
+            has = "n => [...document.querySelectorAll('.sname .lbl')].some(e => e.textContent.startsWith(n))"
+            for s in spots:
+                at = (s["lat"], s["lon"]); await go(pg, at, 13, 250); was = await pg.evaluate(has, s["s"]); seen += was
+                await pg.evaluate("a => { sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) }); }", list(at)); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#goIt').click()"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#navFull').click()")
+                t = await go(pg, at, 13, 350); wrong += [x for x in t["over"] + t["under"] + t["off"] if "pipe" not in str(x)]
+                if was and not await pg.evaluate(has, s["s"]): lost["ring"].append(s["s"])
+                await pg.evaluate("document.querySelector('#navEnd').click()")
+            await pg.evaluate("a => { sfcT.short.fix(a[0], a[1], 0); document.querySelector('#btnTrack').click(); }", [spots[0]["lat"], spots[0]["lon"]]); await pg.wait_for_timeout(500)
+            for s in spots:
+                at = [s["lat"], s["lon"]]; await go(pg, (at[0] + .004, at[1]), 13, 200); was = await pg.evaluate(has, s["s"]); await pg.evaluate("a => sfcT.short.fix(a[0], a[1], 0)", at); t = await go(pg, at, 13, 450); wrong += [x for x in t["over"] + t["under"] + t["off"] if "pipe" not in str(x)]
+                if not await pg.evaluate(has, s["s"]): lost["boat"].append(s["s"])
+            check(f"headed_{k}_every_spot_keeps_its_name", seen >= 6 and not lost["ring"] and not lost["boat"] and not wrong, [seen, len(spots), lost, wrong]); await shot(pg, f"headed-all-{k}"); await close(ctx, f"headed_all_{k}", errs)
+
         async def switches():   # the Layers switches still do what they say, and labels follow the controls
             ctx, pg, errs = await page(); await go(pg, SEEN["san_diego"], 9)
             await pg.evaluate("sfcT.layers.S.counts = false; sfcT.layers.apply()"); await pg.wait_for_timeout(300); s = await pg.evaluate(STATE); check("counts_off_leaves_the_towns", not s["boats"] and "town" in [w["k"] for w in s["words"]], [w["t"] for w in s["words"]])
@@ -316,7 +333,7 @@ async def main():
         async def look(k):
             ctx, pg, errs = await page(state=LOOKS[k]); s = await go(pg, SEEN["san_diego"], 9, 700); await shot(pg, f"look-{k}"); check(f"{k}_keeps_the_rules", not s["over"] and not s["under"] and len(s["words"]) > 6, [s["over"], s["under"]]); await close(ctx, f"look_{k}", errs)
 
-        jobs = [(f"sweep_{k}", lambda k=k: sweep(k)) for k in SIZES] + [("zooms", zooms), ("ports", ports), ("first", first), ("dots", dots), ("keys", keys), ("drags", drags), ("leaving", leaving), ("headed", headed), ("refresh", refresh), ("broken", broken), ("route", route), ("reach", reach), ("water", water), ("moving", moving), ("second", second), ("lines", lines), ("switches", switches), *[(f"hidden_{k}", lambda k=k: hidden(k)) for k in ("320", "390", "side")]] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS]
+        jobs = [(f"sweep_{k}", lambda k=k: sweep(k)) for k in SIZES] + [("zooms", zooms), ("ports", ports), ("first", first), ("dots", dots), ("keys", keys), ("drags", drags), ("leaving", leaving), ("headed", headed), *[(f"headed_{k}", lambda k=k: headed_all(k)) for k in ("320", "390")], ("refresh", refresh), ("broken", broken), ("route", route), ("reach", reach), ("water", water), ("moving", moving), ("second", second), ("lines", lines), ("switches", switches), *[(f"hidden_{k}", lambda k=k: hidden(k)) for k in ("320", "390", "side")]] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS]
         sem = asyncio.Semaphore(3)
         async def run(name, f):
             if only and name not in only.split(','): return
