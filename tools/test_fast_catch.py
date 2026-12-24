@@ -15,15 +15,17 @@ def check(name, ok, info=None):
 def iso(hours_ago=0): return (FIX - datetime.timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 def about(t, hours_ago=0):   # within half a minute of that moment (the test's clock runs on)
     return abs((datetime.datetime.fromisoformat(t.replace("Z", "+00:00")) - (FIX - datetime.timedelta(hours=hours_ago))).total_seconds()) < 30
+def cut(e):   # a catch as it stands when the app is killed between the tap and the readings
+    return {**e, "cond": {"live": True, "pend": True}}
 def entry(i, species="Yellowtail", ago=30, **k):
-    return {"id": i, "v": 1, "t": iso(ago), "lat": SEA[0], "lon": SEA[1], "src": "gps", "species": species, "count": 2, "kept": "kept", "size": None, "bait": "Sardine", "method": "", "notes": "old notes", "photo": None,
-            "cond": {"live": True, "sst": {"f": 50.5, "day": "2026-12-09"}, "sun": {"phase": "night", "txt": "seeded"}, "moon": {"name": "Full moon", "lit": 99}}, **k}
+    return {**{"id": i, "v": 1, "t": iso(ago), "lat": SEA[0], "lon": SEA[1], "src": "gps", "species": species, "count": 2, "kept": "kept", "size": None, "bait": "Sardine", "method": "", "notes": "old notes", "photo": None,
+            "cond": {"live": True, "sst": {"f": 50.5, "day": "2026-12-09"}, "sun": {"phase": "night", "txt": "seeded"}, "moon": {"name": "Full moon", "lit": 99}}}, **k}
 # GPS that answers when the test says so: __geo.go(lat, lon) or __geo.no()
-GEO = """(() => { const w = []; window.__geo = { n: 0, wait: () => w.length, go: (a, b, acc = 10) => { for (const [ok] of w.splice(0)) ok({ coords: { latitude: a, longitude: b, accuracy: acc, speed: null, heading: null }, timestamp: Date.now() }); },
+GEO = """(() => { const w = []; window.__geo = { n: 0, wait: () => w.length, go: (a, b, acc = 10, ago = 0) => { for (const [ok] of w.splice(0)) ok({ coords: { latitude: a, longitude: b, accuracy: acc, speed: null, heading: null }, timestamp: Date.now() - ago * 1000 }); },
   no: () => { for (const [, no] of w.splice(0)) no && no({ code: 2, message: 'no fix' }); } };
   const g = { getCurrentPosition: (ok, no) => { __geo.n++; w.push([ok, no]); }, watchPosition: () => 1, clearWatch: () => {} };
   Object.defineProperty(navigator, 'geolocation', { configurable: true, get: () => g });
-  const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (...a) { if (window.__full && this.name === 'log') throw new DOMException('full', 'QuotaExceededError'); return put.apply(this, a); }; })();"""
+  const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (...a) { if ((window.__full || (window.__fullFill && !(a[0].cond || {}).pend)) && this.name === 'log') throw new DOMException('full', 'QuotaExceededError'); return put.apply(this, a); }; })();"""
 LOGS = "new Promise(r => { const o = indexedDB.open('sfc'); o.onsuccess = () => { const q = o.result.transaction('log').objectStore('log').getAll(); q.onsuccess = () => { o.result.close(); r(q.result); }; q.onerror = () => r([]); }; })"
 PUT = """es => new Promise(r => { const o = indexedDB.open('sfc', 1); o.onupgradeneeded = () => { const d = o.result; if (!d.objectStoreNames.contains('log')) d.createObjectStore('log', { keyPath: 'id' }); if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos'); };
   o.onsuccess = () => { const tx = o.result.transaction('log', 'readwrite'); for (const e of es) tx.objectStore('log').put(e); tx.oncomplete = () => { o.result.close(); r(1); }; }; })"""
@@ -46,6 +48,8 @@ async def main():
             await pg.route(lambda u: not u.startswith(BASE), lambda r: r.abort())
             if log: await pg.goto(BASE + "licenses.html", timeout=60000); await pg.evaluate(PUT, log)
             await opened(pg); return ctx, pg
+        async def again(pg):   # the app killed and opened again
+            await pg.evaluate("window.__same = 1"); await pg.reload(wait_until="domcontentloaded", timeout=60000); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(700); assert not await pg.evaluate("window.__same")
         async def opened(pg):
             await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(700)
         T = lambda pg, sel: pg.evaluate("s => { const e = document.querySelector(s); return e && e.checkVisibility() ? e.innerText.replace(/\\s+/g, ' ').trim() : ''; }", sel)
@@ -120,6 +124,7 @@ async def main():
                 r = await pg.evaluate("s => { const e = document.querySelector(s); if (!e.closest('#lfSpecies')) e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }", sel)
                 await pg.touchscreen.tap(*r); await pg.wait_for_timeout(gap); await pg.touchscreen.tap(*r); await pg.wait_for_timeout(1000)
             await new(pg); await twice(fish("Yellowtail")); check("5_a_double_tap_on_a_fish_saves_one", len(await logs(pg)) == 1 and await see(pg, '#savedCard'), len(await logs(pg)))
+            check("5_and_opens_nothing_on_the_map_under_it", not await see(pg, '#readout'))
             await twice('#svMore'); check("5_a_double_tap_on_one_more_adds_one", len(await logs(pg)) == 2, len(await logs(pg)))
             await pg.tap('#svClose'); await pg.wait_for_timeout(300); check("5_close_keeps_the_catch", not await see(pg, '#savedCard') and len(await logs(pg)) == 2)
             await twice('#btnCatch'); check("5_a_double_tap_on_the_catch_button_saves_nothing", len(await logs(pg)) == 2 and await see(pg, '#logForm'), len(await logs(pg)))
@@ -164,10 +169,41 @@ async def main():
             ctx, pg = await page(); await new(pg); await pg.evaluate("window.__full = true"); await pg.tap(fish("Yellowtail")); await pg.wait_for_timeout(500)
             check("9_a_save_that_fails_says_so_and_stays", await see(pg, '#logForm') and not await see(pg, '#savedCard') and 'Couldn’t save' in await T(pg, '#toast') and await logs(pg) == {}, [await T(pg, '#toast'), await logs(pg)])
             await pg.evaluate("window.__full = false"); await tapped(pg); check("9_and_the_next_tap_saves", len(await logs(pg)) == 1, await logs(pg))
-            await opened(pg); l = list((await logs(pg)).values()); check("9_closed_right_after_the_tap_it_is_still_there", len(l) == 1 and l[0]["species"] == "Yellowtail" and l[0]["lat"] is None, l); check("9_no_errors", not pg.errs, pg.errs); await ctx.close()
-            ctx, pg = await page(); await new(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await tapped(pg); await opened(pg); await pg.wait_for_timeout(1500); l = list((await logs(pg)).values())
-            check("9_with_a_known_place_it_keeps_it", len(l) == 1 and near(l[0], SEA), l); await pg.evaluate("i => sfcT.v036.edit(i)", l[0]["id"]); await pg.wait_for_timeout(1500); await pg.tap('#lfSave'); await until(pg, "document.querySelector('#logForm').hidden"); l = list((await logs(pg)).values())
-            check("9_and_its_readings_are_read_when_its_opened", len(l) == 1 and "sst" in l[0]["cond"] and "pend" not in l[0]["cond"], l); await ctx.close()
+            await again(pg); l = list((await logs(pg)).values()); check("9_closed_right_after_the_tap_it_is_still_there", len(l) == 1 and l[0]["species"] == "Yellowtail" and l[0]["lat"] is None, l); check("9_no_errors", not pg.errs, pg.errs); await ctx.close()
+            ctx, pg = await page(); await new(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(200); await tapped(pg); await filled(pg); await pg.evaluate(PUT, [cut(next(iter((await logs(pg)).values())))]); await again(pg)
+            l = []
+            for _ in range(200):
+                l = list((await logs(pg)).values())
+                if "pend" not in l[0]["cond"]: break
+                await pg.wait_for_timeout(100)
+            check("9_killed_before_its_readings_they_are_read_at_the_next_start", len(l) == 1 and near(l[0], SEA) and "sst" in l[0]["cond"] and "pend" not in l[0]["cond"], l); await ctx.close()
+            seeded = {"live": True, "pend": True, "sst": {"f": 61.5, "src": "mur", "day": "2026-12-05"}, "wind": {"kn": 9, "dir": 270, "at": "Nowhere buoy", "nm": 4}}
+            ctx, pg = await page(log=[entry("six", ago=144, cond=seeded), entry("nopos", ago=1, lat=None, lon=None, src="none", cond={"live": True, "pend": True})]); await pg.wait_for_timeout(6000); l = await logs(pg)
+            check("9_an_old_one_keeps_what_was_filled_in", l["six"]["cond"].get("sst") == seeded["sst"] and l["six"]["cond"].get("wind") == seeded["wind"] and "pend" not in l["six"]["cond"], l["six"]); check("9_one_without_a_place_is_a_plain_no_position", "pend" not in l["nopos"]["cond"] and l["nopos"]["lat"] is None, l["nopos"])
+            await pg.evaluate("sfcT.v036.edit('six')"); await pg.wait_for_timeout(900); await pg.fill('#lfNotes', 'a note'); await pg.tap('#lfSave'); await until(pg, "document.querySelector('#logForm').hidden"); e = (await logs(pg))["six"]; check("9_and_a_note_loses_nothing", e["notes"] == 'a note' and e["cond"].get("sst") == seeded["sst"] and e["cond"].get("wind") == seeded["wind"], e); await ctx.close()
+
+        async def s_review():   # what a fresh reviewer broke (Dec 23)
+            SLOW = """(() => { const f = window.fetch; window.fetch = (u, ...a) => /tides?and|noaa|identify|blocks\\.json/.test(String(u && u.url || u)) ? new Promise(r => setTimeout(r, window.__slow || 0)).then(() => f(u, ...a)) : f(u, ...a); })()"""
+            ctx, pg = await page(); await pg.evaluate(SLOW); await pg.evaluate("window.__slow = 4000"); await new(pg); await tapped(pg); await pg.wait_for_timeout(QUIET); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(300); e = list((await logs(pg)).values())
+            check("13_the_place_is_kept_as_soon_as_gps_answers", len(e) == 1 and near(e[0], SEA) and e[0]["src"] == 'gps' and e[0]["cond"].get("pend") is True, e); await pg.tap('#svDetails'); await pg.wait_for_timeout(QUIET)
+            check("13_details_while_the_water_is_read_has_the_place", "33° 17.400′ N" in await T(pg, '#lfPos'), await T(pg, '#lfPos')); await pg.tap('#lfStep [data-d="1"]'); await pg.tap('#lfSave'); await until(pg, "document.querySelector('#logForm').hidden", 20000); await pg.wait_for_timeout(1500); e = list((await logs(pg)).values())
+            check("13_and_saving_keeps_place_and_water", len(e) == 1 and near(e[0], SEA) and e[0]["count"] == 2 and "sst" in e[0]["cond"] and "pend" not in e[0]["cond"], e); await ctx.close()
+            for vp in ((390, 844), (320, 568)):
+                ctx, pg = await page(vp=vp, log=[entry("old")]); await new(pg); top = "document.querySelector('#lfSpecies .lfgrp:not([data-g=recent]) button').getBoundingClientRect().top"; y = await pg.evaluate(top); await pg.evaluate("__geo.no()"); await pg.wait_for_timeout(100); y2 = await pg.evaluate(top)
+                c = await pg.evaluate("s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }", fish("Yellowtail")); await pg.touchscreen.tap(*c) if y2 != y else None; await pg.wait_for_timeout(300)
+                check(f"13_the_fish_dont_move_when_gps_gives_up_{vp[0]}", y2 == y or len(await logs(pg)) == 1, [y, y2]); await pg.wait_for_timeout(QUIET)
+                check(f"13_and_the_place_can_still_be_set_{vp[0]}", await see(pg, '#lfMove') and 'No position yet' in await T(pg, '#lfPos')); await ctx.close()
+            ctx, pg = await page(); await new(pg); await tapped(pg); await pg.evaluate("window.__fullFill = true"); await pg.evaluate("__geo.go(33.29, -118.27)"); await filled(pg); t = await T(pg, '#savedCard'); e = list((await logs(pg)).values())
+            check("13_a_failed_fill_is_said", len(e) == 1 and '°F' not in t and 'couldn’t be saved' in t, [t, e]); await ctx.close()
+            ctx, pg = await page(); await new(pg); await tapped(pg); await pg.evaluate("__geo.go(33.29, -118.27, 10, 600)"); await filled(pg); e = list((await logs(pg)).values()); check("13_a_position_measured_ten_minutes_ago_isnt_used", len(e) == 1 and e[0]["lat"] is None, e); await ctx.close()
+            ctx, pg = await page(last={"species": "Yellowtail", "kept": "kept", "bait": "Sardine", "method": "Fly-line", "unit": "lb"}); await new(pg); await tapped(pg, "Halibut"); await pg.wait_for_timeout(QUIET); await pg.tap('#svClose'); await new(pg); await pg.tap('#lfMore'); await pg.wait_for_timeout(QUIET)
+            check("13_the_full_form_brings_no_bait_from_another_fish", await pg.evaluate("[document.querySelector('#lfBait').value, document.querySelector('#lfMethod').value]") == ['', '']); await ctx.close()
+            ctx, pg = await page(log=[entry("old", "Black sea bass")], last={"species": "Black sea bass", "kept": "kept", "bait": "", "method": "", "unit": "lb"}); await new(pg); await pg.tap('#lfQuick'); await done(pg); e = next((x for i, x in (await logs(pg)).items() if i != "old"), None)
+            check("13_the_one_tap_button_never_keeps_a_protected_fish", bool(e) and e["kept"] == 'released', e)
+            await pg.evaluate("location.hash = '#home'"); await pg.wait_for_timeout(1200); r = await pg.evaluate("(() => { const b = document.querySelector('#svUndo'); if (!b.checkVisibility()) return 'gone'; const r = b.getBoundingClientRect(), h = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return [document.body.dataset.sec, b.contains(h), !!b.closest('[inert]')]; })()")
+            check("13_undo_stays_in_reach_over_home", r == ['home', True, False] or r == ['map', True, False], r); await ctx.close()
+            ctx, pg = await page(); await pg.evaluate("sfcT.fastTap(33.4, -118.6)"); await pg.wait_for_timeout(QUIET); check("13_a_tapped_place_opens_the_fast_form", await see(pg, '#lfMore') and "33° 24.000′ N" in await T(pg, '#lfPos'), await T(pg, '#lfPos')); await tapped(pg); await filled(pg); e = list((await logs(pg)).values()); check("13_and_that_place_is_saved", len(e) == 1 and near(e[0], (33.4, -118.6)) and e[0]["src"] == 'tap', e)
+            await pg.wait_for_timeout(QUIET); two = await pg.evaluate("(async () => { const b = document.querySelector('#svMore'); b.click(); for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 1)); b.click(); } })()"); await pg.wait_for_timeout(600); check("13_one_more_tapped_again_and_again_adds_one", len(await logs(pg)) == 2, len(await logs(pg))); check("13_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_place():   # a place chosen by hand, a spot tapped on the map
             ctx, pg = await page(); await new(pg); await pg.tap('#lfMove') if await see(pg, '#lfMove') else None; await pg.tap('#lfWays [data-way=type]'); await pg.fill('#lfLL', '33 10.500, 118 20.000'); await pg.tap(fish("Yellowtail")); await pg.wait_for_timeout(400)
@@ -198,7 +234,7 @@ async def main():
                     if vp[0] == 390 and look != 'nv': check(f"12_one_more_stands_out_{look}", main.get('One more') != main.get('Details'), main)
                     await ctx.close()
 
-        for f in (s_form, s_tap, s_undo, s_more, s_double, s_gps, s_details, s_keep, s_fail, s_place, s_ways, s_looks):
+        for f in (s_form, s_tap, s_undo, s_more, s_double, s_gps, s_details, s_keep, s_fail, s_place, s_ways, s_review, s_looks):
             if ONLY and f.__name__ not in ONLY: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:400])
