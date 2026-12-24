@@ -2,6 +2,7 @@
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v184_privacy.py http://127.0.0.1:8796/"""
 import asyncio, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 async def main():
     fails = []
     async with async_playwright() as p:

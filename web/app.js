@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.72';
+const VERSION = '0.36.73';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -1987,6 +1987,7 @@ map.on('moveend', () => { if (reliefOn() && (S.rfit || RFIT)) fitSoon(); });
 // ---------- apply settings ----------
 let depthSig = '', curSig = '', tbSig = '', tagSig = null, cynSig = null;
 function apply() {
+  if (S.preset && PRESETS[S.preset]?.dBand) S.dMin = PRESETS[S.preset].dMin;   // a deep-reef view saved or left open while the 50 fm rule was in force follows the rule as it is now, like its tip
   if (S.mode !== 'temps' && S.mode !== 'wind') S.under = S.mode; if (S.mode !== 'wind') S.temps = S.mode === 'temps';   // each button's memory (Wind's own: wxTemps, wxCur)
   if (S.mode !== 'wind' && wxF != null) { wxStop(); wxF = null; wxRO(); }   // an hour picked in Wind stays in Wind
   rdFresh();
@@ -2055,6 +2056,10 @@ function apply() {
   if (dayIdx != null && !(tempsOn() && S.ov === 'temp')) setDay(null); else dayUI();
   wxUI(); botUI(); optsUI(); wbUI(); legend(); save(); hud(); scheduleHighSpots();
 }
+// The app left open past midnight in San Diego: the fish tip, the deep-reef depths and an open plan's rule line go by the date, so they're drawn again on the new day
+let ruleDay = laDay(new Date());
+const newRuleDay = () => { const d = laDay(new Date()); if (d !== ruleDay) { ruleDay = d; apply(); const row = $('#planOut .planrule'); if (row && lastPlan) row.outerHTML = planRuleRow(lastPlan); } };
+setInterval(newRuleDay, 60e3); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') newRuleDay(); });
 // Limits from CDFW's Southern Region summary (checked Dec 2026); the dated ones switch to a reminder when the season ends.
 // When CDFW posts the 2027 depth limits (due before Apr 1, 2027), update together: GF_OPEN, NO_GF (the federal rule lets one cowcod and one yelloweye
 // be kept in December 2027), shelfMin and the FISH legalMin on Rockfish, Vermilion rockfish, Bocaccio and Lingcod; and salmonRule/SALMON_SET once the
@@ -2077,7 +2082,7 @@ const shelfMin = after => inSeason2026() ? 300 : after;   // where the deep-reef
 // 50 CFR 660.360(c)(3)) and CDFW's standing season agree. From Apr 1 the season is open, but CDFW had not posted 2027 depth limits for state waters
 // when this was written, so the text says to check. Bag numbers are the ones in both the federal rule and CDFW's summary.
 const gfClosed = (d = new Date()) => !inSeason2026(d) && +laParts(d).month <= 3;
-const GF_CLOSED = 'Boat-based fishing for rockfish, cabezon, greenlings and lingcod is closed Jan 1 through Mar 31 south of Point Conception. It reopens Apr 1 (shore anglers and spear divers can fish year-round). For cabezon and greenlings, federal rules changed Jan 1, 2027 and California’s may follow: check CDFW.';
+const GF_CLOSED = 'Boat-based fishing for rockfish, cabezon, greenlings and lingcod is closed Jan 1 through Mar 31 south of Point Conception. It reopens Apr 1 (shore anglers and spear divers can fish year-round, outside Groundfish Exclusion Areas). For cabezon and greenlings, federal rules changed Jan 1, 2027 and California’s may follow: check CDFW.';
 const GF_OPEN = 'The boat season for rockfish and lingcod opened Apr 1. This year’s depth limits aren’t in the app: check CDFW’s groundfish page before the trip. Bag: 10 rockfish, cabezon and greenlings in total, with no more than 2 vermilion, 2 canary and 1 copper; 2 lingcod, 22 in minimum.';
 // Checked twice Dec 22, 2026: rockfish and lingcod are closed to boats Jan 1 to Mar 31, 2027 under NOAA's final rule (FR 2026-24262) and the state rule in force
 // (14 CCR 27.45), and both open them at all depths Apr 1 to Jun 30. The federal rule opens cabezon and greenlings on Jan 1; the state's still closes them, and its
@@ -2087,20 +2092,33 @@ const GF_JUL_2027_CONFIRMED = false;
 const gfUnconfirmed = (d = new Date()) => !inSeason2026(d) && !GF_JUL_2027_CONFIRMED && +laParts(d).month >= 7;
 const GF_UNCONFIRMED = '2027 rules unconfirmed from Jul 1. California’s depth limits for the second half of the year aren’t settled, so this app can’t say where rockfish and lingcod may be kept on this date. Before fishing for them, check CDFW’s groundfish page.';
 const gfNext = (d = new Date()) => gfUnconfirmed(d) ? `${GF_UNCONFIRMED} ${NO_GF}` : gfClosed(d) ? GF_CLOSED : `${GF_OPEN} ${NO_GF}`;   // the never-keep fish and the descending device don't expire with the year
-const NO_GF = 'Bronzespotted rockfish, cowcod, quillback and yelloweye can never be kept, and CDFW requires a descending device for taking rockfish and lingcod from a boat.';
+const GEA_LINE = 'Groundfish Exclusion Areas such as The 43 are closed to rockfish and lingcod all year.';   // 14 CCR 27.50; CDFW's Groundfish Exclusion Areas page, read Dec 23, 2026
+const NO_GF = `Bronzespotted rockfish, cowcod, quillback and yelloweye can never be kept, and CDFW requires a descending device for taking rockfish and lingcod from a boat. ${GEA_LINE}`;
+// Mexico (Kyle, Dec 23, 2026: "Say what's confirmed"): CONAPESCA's permit page (gob.mx, CONAPESCA-01-016, read Dec 23, 2026) asks an individual permit of each person fishing from a boat.
+// It lists no separate boat permit, so the app says to check the boat and entry paperwork instead of naming one.
+const MX_PERMIT = 'Mexican waters: fishing permit for each person; check boat and entry papers', MX_NOTE = ` (🇲🇽 ${MX_PERMIT})`, MX_PAPERS = 'Check Mexico’s boat and entry paperwork before you cross.';
 const LINE50 = 'The yellow 50 fm line here is a depth contour, not the legal line, which is a set of waypoints.';
 const verRule = d => inSeason2026(d) ? `CDFW, through Dec 31: vermilion only seaward of the 50 fm boundary line, and no more than 2 vermilion (sunset rockfish count as vermilion) in the 10-fish rockfish bag. ${LINE50} ${NO_GF}` : gfNext(d);
 const bocRule = d => inSeason2026(d) ? `CDFW, through Dec 31: bocaccio only seaward of the 50 fm boundary line. They count in the 10-fish rockfish bag, with no separate limit. ${LINE50} ${NO_GF}` : gfNext(d);
-const lingRule = d => inSeason2026(d) ? `CDFW: 2 lingcod, 22 in minimum. Through Dec 31, boats may keep them only seaward of the 50 fm boundary line. ${LINE50} CDFW requires a descending device for taking rockfish and lingcod from a boat.` : gfNext(d);
+const lingRule = d => inSeason2026(d) ? `CDFW: 2 lingcod, 22 in minimum. Through Dec 31, boats may keep them only seaward of the 50 fm boundary line. ${LINE50} CDFW requires a descending device for taking rockfish and lingcod from a boat. ${GEA_LINE}` : gfNext(d);
 // ocean salmon: the 2026 season is over; 2027's comes out of the March–April 2027 PFMC meetings
 const SALMON_SET = new Date('2027-04-01T00:00:00-07:00');
 const salmonRule = (d = new Date()) => d < SALMON_SET
   ? 'CDFW: the 2026 ocean salmon season is over. The 2027 season is set at the March and April 2027 PFMC meetings. In 2026, south of Pigeon Point, it was 2 salmon a day, 20 in minimum, no coho.'
   : 'CDFW sets ocean salmon seasons every spring: check the open dates and limits before the trip. Coho can never be kept.';
+// Size limits from Jan 1, 2027: California drops "alternate length" (14 CCR 1.62, 28.25, 28.30, 28.32 and 28.35, approved Oct 29, 2026, effective Jan 1, 2027;
+// read Dec 23, 2026 at nrm.dfg.ca.gov/FileHandler.ashx?DocumentID=247915). Through Dec 31, 2026 white seabass is 20½ in alternate length (28.35), not the 20 on CDFW's
+// Southern Region page. d: the day fished. home: the day a trip ends, when that's later: what's aboard has to be legal then too, so the size is that day's.
+const SIZES_2027 = new Date('2027-01-01T00:00:00-08:00'), sizes2027 = (d = new Date()) => d >= SIZES_2027;
+const minSize = (d, total, alt) => sizes2027(d) ? `${total} in minimum, total length.` : `${total} in minimum (${alt} in alternate length).`;
+const noAlt = d => sizes2027(d) ? ' No alternate length from Jan 1, 2027.' : '';
+const baysRule = (d, home = d) => `CDFW: 5 bass combined (spotted bay, calico and barred sand bass, with no more than 4 barred sand bass), ${minSize(home, 14, 10)}${noAlt(home)}`;
+const sandbassRule = (d, home = d) => `CDFW: no more than 4 barred sand bass within the 5-bass combined limit (calico, barred sand and spotted bay bass); ${minSize(home, 14, 10)}${noAlt(home)}`;
+const barracudaRule = (d, home = d) => `CDFW: 10 barracuda within the 20-fish general bag; ${minSize(home, 28, 17)}${noAlt(home)}`;
+const bonitoRule = (d, home = d) => `CDFW: 10 bonito; 24 in fork length ${sizes2027(home) ? '' : '(or 5 lb) '}minimum, except up to 5 smaller may be kept.${sizes2027(home) ? ' No 5 lb option from Jan 1, 2027.' : ''}`;
 const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
   bsb: 'CDFW: take is prohibited. Black (giant) sea bass are protected: release every one right away.',
   coho: 'CDFW: coho (silver) salmon may not be taken or kept anywhere in California. Release them.',
-  bays: 'CDFW: 5 bass combined (spotted bay, calico and barred sand bass, with no more than 4 barred sand bass), 14 in minimum (10 in alternate length).',
   bonefish: 'CDFW has no bonefish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
   striper: 'CDFW, south of Point Conception: 2 striped bass, no minimum size (18 in minimum north of it), open all year.',
   whitefish: 'CDFW: 10 ocean whitefish within the 20-fish general bag, no size limit, open all year at all depths.',
@@ -2109,16 +2127,13 @@ const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
   // v0.22.0 (review): the headline fish had no rule line. CDFW Southern Region page (updated Nov 2, 2026) for halibut, yellowtail and bass; 14 CCR 28.38 for tunas; 27.60(a) for the general bag
   halibut: 'CDFW: 5 fish south of Point Sur, 22 in minimum (total length). Open all year.',
   yellowtail: 'CDFW: 10 fish; 24 in fork length minimum, except up to 5 under 24 in may be kept. Open all year.',
-  sandbass: 'CDFW: no more than 4 barred sand bass within the 5-bass combined limit (calico, barred sand and spotted bay bass); 14 in minimum (10 in alternate length).',
   yellowfin: 'CDFW: 10 yellowfin per day, counted in the 20-fish general limit. Tunas are open all year.',
   bluefin: 'CDFW: 2 bluefin per day, on top of the 20-fish general limit. Tunas are open all year.',
   albacore: 'CDFW: south of Point Conception, 10 albacore per person, on top of the 20-fish general limit.',
   dorado: 'CDFW has no dorado rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
   wahoo: 'CDFW has no wahoo rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',   // 14 CCR 27.60(a): "No more than 20 finfish in combination of all species with not more than 10 of any one species"; wahoo named nowhere in 27.60 (wildlife.ca.gov/Fishing/Ocean/Regulations/Sport-Fishing/General-Ocean-Fishing-Regs, page updated Jan 2, 2025; read Dec 13, 2026)
-  bonito: 'CDFW: 10 bonito; 24 in fork length (or 5 lb) minimum, except up to 5 smaller may be kept.',
   swordfish: 'CDFW: 2 swordfish, no size limit, open all year.',   // 14 CCR 28.38(c) and 27.60(b), checked Dec 9, 2026
   trigger: 'CDFW has no triggerfish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
-  barracuda: 'CDFW: 10 barracuda within the 20-fish general bag; 28 in minimum (17 in alternate length).',
   opah: 'CDFW has no opah rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
 };
 const NO_KEEP = { 'Black sea bass': 'Black (giant) sea bass are protected in California: catch and release only.', 'Coho salmon': 'Coho (silver) salmon can’t be kept anywhere in California: release them.' };
@@ -2143,11 +2158,11 @@ const TIPS = {
   sandbass: () => 'Green marks 40–120 ft. Fish where smooth sand meets reef or artificial-reef texture: the edges hold bait and bass, and summer spawning schools stack on the flats.\nCDFW: no more than 4 barred sand bass within the 5-bass combined limit, 14 in minimum. ' + CHECK,
   halibut: () => 'Green marks 20–80 ft, with fine contours from NOAA’s survey. Smooth gray reads as sand or mud and grainy or blotchy texture as rock and reef: drift the sand edges next to structure.\nCDFW: 5 fish south of Point Sur, 22 in minimum. ' + CHECK,
   sheephead: () => 'Green marks 30–150 ft. Sheephead live on rocky reef: look for blotchy, rough texture with hard shadow edges in the relief.\n' + sheepRule() + ' ' + CHECK,
-  bluefin: () => 'Bright water is 58–68°F; the rest is dimmed. Bluefin push along temperature breaks (pink lines) and current edges, and over high spots like the 43, the 182, the 302, the Butterfly Bank, Tanner and Cortes. Look where the bright water meets a break or a bank, and watch for birds, foamers and sonar marks.\nCDFW: 2 bluefin per day (6 in possession on trips of 3 days or more), on top of the 20-fish general limit. ' + CHECK,
+  bluefin: () => 'Bright water is 58–68°F; the rest is dimmed. Bluefin push along temperature breaks (pink lines) and current edges, and over high spots like the 43, the 182, the 302, the Butterfly Bank, Tanner and Cortes. Look where the bright water meets a break or a bank, and watch for birds, foamers and sonar marks.\nCDFW: 2 bluefin per day (6 in possession on trips of 3 days or more, only with a multi-day declaration filed with CDFW), on top of the 20-fish general limit. ' + CHECK,
   yellowfin: () => 'Bright water is 68–76°F; the rest is dimmed. Yellowfin like warm blue water, often offshore and to the south: work breaks, kelp paddies and porpoise schools in the bright water.\nCDFW: 10 yellowfin per day, counted in the 20-fish general limit. ' + CHECK,
   albacore: () => 'Bright water is 60–65°F; the rest is dimmed. Albacore run offshore in cool, clean blue water: look along temperature breaks (pink lines) and current edges, often far outside the islands and around Tanner, Cortes and the outer banks. Troll feathers and cedar plugs at 6–8 kn, then switch to live bait on a stop.\nCDFW: south of Point Conception, 10 albacore per person, on top of the 20-fish general limit. ' + CHECK,
   marlin: () => 'Bright water is 68–75°F; the rest is dimmed. Striped marlin show on warm breaks and around high spots and banks like the 9 Mile, the 43, the 182 and the back sides of Catalina and San Clemente Island, mostly late summer and fall. Watch for birds, bait balls and tailing fish; troll lures at 7–9 kn or pitch live bait to a sighted fish.\nCDFW: 1 marlin per person (striped, blue or black), no size limit; many anglers release them. ' + CHECK,
-  wahoo: () => 'Bright water is 72–80°F, the warmest water on the map. Wahoo are rare north of the border except in very warm years; most bite off Baja around islands, high spots and kelp paddies. Troll fast (12–16 kn) on wire leaders: they cut monofilament.\nCDFW has no wahoo-specific rule, so the general limit applies: 10 per person within the 20-fish general bag. South of the border, a Mexican license and Mexican rules apply. ' + CHECK,
+  wahoo: () => 'Bright water is 72–80°F, the warmest water on the map. Wahoo are rare north of the border except in very warm years; most bite off Baja around islands, high spots and kelp paddies. Troll fast (12–16 kn) on wire leaders: they cut monofilament.\nCDFW has no wahoo-specific rule, so the general limit applies: 10 per person within the 20-fish general bag. South of the border, Mexican rules apply and each person needs a Mexican fishing permit. ' + CHECK,
   swordfish: () => 'Green marks bottom 1,000–2,500 ft: the slopes of banks, ridges, seamounts and canyon walls where daytime swordfish feed. By day they hold deep, mostly 700–1,400 ft, so deep-drop a bait to about 650–1,200 ft along those edges (calm days are easiest); at night they come up toward the surface. The local bite runs July through December and peaks in September. Flip to Temps for breaks over the deep edges.\nCDFW: 2 swordfish, no size limit, open all year. ' + CHECK,
   lobster: () => 'Green marks 15–80 ft. Set hoop nets on rocky reef edges, boulder fields and kelp edges (rough, blotchy texture in the relief), and along jetties; most lobster are caught at night.\n' + lobsterRule() + ' ' + CHECK,
   rockfish: () => `${gfTip()}Green marks ${inSeason2026() ? '300–600 ft (50–100 fm)' : '100–600 ft'}. Every rockfish except vermilion and bocaccio, which have their own buttons. Reefs, ridges and high spots stand out as rough texture with hard light and shadow edges.\n` + rockRule() + (inSeason2026() ? ' ' + NO_GF : ''),
@@ -2157,9 +2172,9 @@ const TIPS = {
   blackseabass: () => 'Green marks 30–150 ft. Black (giant) sea bass hold on the edges of rocky reef next to kelp, and gather there to spawn from late spring through summer. Some move off the reef over sand to feed on spawning squid.\n' + REG.bsb + ' ' + CHECK,
   whitefish: () => 'Green marks 60–300 ft. Ocean whitefish feed over rocky reef and the sand and gravel next to it, around the islands, the Coronados and offshore reefs. Fish close to the bottom with squid or small strip baits.\n' + REG.whitefish + ' ' + CHECK,
   triggerfish: () => 'Green marks 15–120 ft. Finescale triggerfish are a warm-water reef fish, common off Baja but uncommon here except in warm years. Look on rocky reef and kelp edges next to sand. Use small, strong hooks: they pick baits apart.\n' + REG.trigger + ' ' + CHECK,
-  barracuda: () => 'Bright water is 62–72°F; the rest is dimmed. Barracuda school along the coast, the kelp beds and the islands as the water warms in spring and summer: look for that warm water near shore, and watch for birds and bait.\n' + REG.barracuda + ' ' + CHECK,
+  barracuda: () => 'Bright water is 62–72°F; the rest is dimmed. Barracuda school along the coast, the kelp beds and the islands as the water warms in spring and summer: look for that warm water near shore, and watch for birds and bait.\n' + barracudaRule() + ' ' + CHECK,
   opah: () => 'Bright water is 60–68°F; the rest is dimmed. That’s where the offshore tuna boats work, and opah are rare, prized catches on those trips: mostly at dawn and dusk, often on a heavy jig fished 200–300 ft down near breaks and banks.\n' + REG.opah + ' ' + CHECK,
-  spottedbass: () => 'Green marks 3–30 ft. Spotted bay bass live in the bays and harbors (San Diego Bay, Mission Bay, Newport, Alamitos and others): work eelgrass flats, channel edges, docks, pilings and rock piles, best on a moving tide.\n' + REG.bays + ' ' + CHECK,
+  spottedbass: () => 'Green marks 3–30 ft. Spotted bay bass live in the bays and harbors (San Diego Bay, Mission Bay, Newport, Alamitos and others): work eelgrass flats, channel edges, docks, pilings and rock piles, best on a moving tide.\n' + baysRule() + ' ' + CHECK,
   bonefish: () => 'Green marks 1–15 ft. California bonefish cruise the shallow mud and sand flats of San Diego Bay (the back of the south bay especially) and Mission Bay, all year. Fish the flats and channel edges as the tide comes in; ghost shrimp is the bait.\n' + REG.bonefish + ' ' + CHECK,
   stripedbass: () => 'Green marks 3–30 ft. Striped bass are rare in SoCal salt water: most live from San Francisco Bay to Monterey and in inland lakes. Down here a few turn up in the surf, bays and harbors most years.\n' + REG.striper + ' ' + CHECK,
   chinook: () => 'Bright water is 50–56°F, the coldest water on the map; the rest is dimmed. Chinook salmon are uncommon south of Point Conception (the main ocean fishery is from Monterey north). If they show, look in the coldest water near bait.\n' + salmonRule() + ' ' + CHECK,
@@ -2378,7 +2393,7 @@ function showReadout(ll, spot = null, buoy = null) {
     <div class="pos"><button class="rdname" type="button" id="rdName" aria-expanded="false"><b class="sh${spot || buoy ? '' : ' at'}">${rdTitle(ll, spot, buoy)}</b><span class="lg">${esc(gps(ll))}</span></button><span class="rdsub sh" id="rdSub"><span id="rdDeep">${rdDeep(ftNow !== undefined ? ftNow : dCoarse == null ? null : dCoarse * 3.28084, ftNow === undefined)}</span><span id="rdFar" aria-live="off"></span></span><button class="x" type="button" aria-label="Close">×</button></div>
     ${rdNote(spot)}
     ${(() => { const x = STORMS.length ? stormConeAt(ll) : null; return x ? `<div class="mxrow storm"><i class="ic ic-storm" aria-hidden="true"></i> <strong>Inside ${esc(stormTitle(x))}’s forecast cone</strong><span class="fine">: NHC expects its center to pass within this area in the next 5 days. Plan › Today has the advisory.</span></div>` : ''; })()}
-    ${inMexico(ll) ? '<div class="mxrow"><i class="ic ic-flag" aria-hidden="true"></i> <strong>Mexican waters</strong><span class="fine">: you need a Mexican fishing license and a boat permit (CONAPESCA); Mexican rules apply, not California’s.</span></div>' : ''}
+    ${inMexico(ll) ? '<div class="mxrow"><i class="ic ic-flag" aria-hidden="true"></i> <strong>Mexican waters</strong><span class="fine">: each person needs a Mexican fishing permit (CONAPESCA). ' + MX_PAPERS + ' Mexican rules apply, not California’s.</span></div>' : ''}
     ${areaRow(ll, spot)}
     ${(() => { if (!MPAS) { loadMpa(); return '<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
       const a = mpaAt(ll), all = a && !a.noTake ? areasAt(ll) : [a];   // the closure around Anacapa and the conservation area under it each have a rule: both show
@@ -3293,7 +3308,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.72', ['Bluefin view and Trip Plan now count 58 to 68°F as bluefin water. It was 61 to 67 on the map, and 60 and up in the plan.', 'Go To now shows your boat and the spot together when it starts.', 'How accurate is Saltwater Dashboard? now says why water temperature has no score, and shows the currents score beside a simple guess that nothing changes.', 'New Terms of use page, in Settings under About.']],
+  const NEWS = [['0.36.73', ['California’s size limits change January 1, 2027, and the app switches by itself that day. Calico, sand and spotted bay bass: 14 in total length. Barracuda and white seabass: 28 in total length. Bonito: 24 in fork length, up to 5 smaller. Alternate length and bonito’s 5 lb option end.', 'White seabass is 20½ in alternate length through December 31. The app said 20.', 'Mexican waters: each person needs a Mexican fishing permit. The app now says to check Mexico’s boat and entry paperwork, instead of naming a boat permit.', 'Bluefin: 6 in possession on long trips needs a multi-day declaration filed with CDFW. Rockfish and lingcod rules now name the Groundfish Exclusion Areas.']],
+    ['0.36.72', ['Bluefin view and Trip Plan now count 58 to 68°F as bluefin water. It was 61 to 67 on the map, and 60 and up in the plan.', 'Go To now shows your boat and the spot together when it starts.', 'How accurate is Saltwater Dashboard? now says why water temperature has no score, and shows the currents score beside a simple guess that nothing changes.', 'New Terms of use page, in Settings under About.']],
     ['0.36.71', ['If today’s data doesn’t load, the map still shows your harbor’s marine warning.', 'A harbor never shows another area’s marine warnings when the data doesn’t load.', 'Delete in Log a catch no longer looks like Save, and the photo picker fits small phones.', 'On a computer, a click on a Home tile no longer gets lost when new tides or wind arrive at that moment.']],
     ['0.36.70', ['Change the map while Go To runs: tap Layers for Chart, Bottom, Satellite and Wind, each with its own switches, like Bottom type. Your course line and steering numbers stay up.']],
     ['0.36.69', ['Names, fish counts and buoy temperatures no longer cover each other on the map, and more of them appear as you zoom in.']],
@@ -4213,30 +4229,30 @@ const HOW = {
   "Swordfish": "Deep-drop squid or mackerel baits near the bottom by day, or drift baits under lights at night."
 };
 const wsbOne = d => { const m = d.getUTCMonth() + 1, x = d.getUTCDate(); return (m === 3 && x >= 15) || m === 4 || m === 5 || (m === 6 && x <= 15); };
-const wsbRule = (d = new Date()) => wsbOne(d) ? 'CDFW: 1 white seabass a day from Mar 15 through Jun 15 south of Point Conception (3 the rest of the year); 28 in minimum (20 in alternate length). Open all year.'
-  : 'CDFW: 3 white seabass (only 1 from Mar 15 through Jun 15 south of Point Conception); 28 in minimum (20 in alternate length). Open all year.';
+const wsbRule = (d = new Date(), home = d) => `CDFW: ${wsbOne(d) ? '1 white seabass a day from Mar 15 through Jun 15 south of Point Conception (3 the rest of the year)'
+  : '3 white seabass (only 1 from Mar 15 through Jun 15 south of Point Conception)'}; ${minSize(home, 28, '20½')} Open all year.${noAlt(home)}`;
 const FISH = {
   'Yellowtail': { rule: () => REG.yellowtail, open: 1, t: [63], warm: 1, struct: 1, pel: 1, hab: /kelp|bank|island|point|reef|rock|fathom|ridge|high spot/i },
-  'Calico bass': { rule: () => REG.bays, near: 6, t: [63, 72], hab: /kelp|reef|rock|point|bed|jetty|wreck/i, max: 130 },
-  'Sand bass': { rule: () => REG.sandbass, near: 8, t: [64, 73], hab: /sand|flat|bay|pipe|jetty|wreck|bar\b/i, max: 130 },
+  'Calico bass': { rule: baysRule, near: 6, t: [63, 72], hab: /kelp|reef|rock|point|bed|jetty|wreck/i, max: 130 },
+  'Sand bass': { rule: sandbassRule, near: 8, t: [64, 73], hab: /sand|flat|bay|pipe|jetty|wreck|bar\b/i, max: 130 },
   // v0.20.0: open all year. The app had this as closed Mar 15 to Jun 15; CDFW's rule is a smaller limit in those months, not a closure (Southern Region page, updated Nov 2, 2026)
-  'White seabass': { open: 1, near: 6, t: [58], warm: 1, hab: /kelp|squid|bed|point|island/i, max: 200, rule: d => wsbRule(d) },
+  'White seabass': { open: 1, near: 6, t: [58], warm: 1, hab: /kelp|squid|bed|point|island/i, max: 200, rule: wsbRule },
   'Halibut': { rule: () => REG.halibut, near: 5, t: [58, 75], hab: /sand|flat|bay|harbor|beach|bar\b|strand/i, max: 120 },
   'Sheephead': { t: [55, 70], hab: /reef|rock|kelp|point|wreck|bank/i, max: 180, rule: d => sheepRule(d), closed: d => sheepClosed(d), closedTxt: SHEEP_CLOSED },   // v0.18.4: the Plan follows the rule text
   // legalMin: the 50 fm rule in rockRule; after 2026: closed Jan 1–Mar 31 (gfClosed), then open with a note to check CDFW's depth limits (GF_OPEN)
-  'Rockfish': { t: null, hab: /reef|rock|bank|ridge|knoll|hole|fathom|canyon|wreck|high spot/i, min: 100, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => rockRule(d), closed: d => gfClosed(d), closedTxt: GF_CLOSED, unconf: d => gfUnconfirmed(d) },
+  'Rockfish': { t: null, hab: /reef|rock|bank|ridge|knoll|hole|fathom|canyon|wreck|high spot/i, min: 100, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => rockRule(d) + (inSeason2026(d) ? ' ' + NO_GF : ''), closed: d => gfClosed(d), closedTxt: GF_CLOSED, unconf: d => gfUnconfirmed(d) },
   'Vermilion rockfish': { t: null, hab: /reef|rock|bank|ridge|knoll|pinnacle|fathom|canyon|wreck|high spot/i, min: 120, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => verRule(d), closed: d => gfClosed(d), closedTxt: GF_CLOSED, unconf: d => gfUnconfirmed(d) },
   'Bocaccio': { t: null, hab: /reef|rock|bank|ridge|knoll|pinnacle|fathom|canyon|wreck|platform|high spot/i, min: 150, max: 1000, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => bocRule(d), closed: d => gfClosed(d), closedTxt: GF_CLOSED, unconf: d => gfUnconfirmed(d) },
   'Lingcod': { t: null, hab: /reef|rock|bank|ridge|knoll|fathom|canyon|high spot/i, min: 100, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => lingRule(d), closed: d => gfClosed(d), closedTxt: GF_CLOSED, unconf: d => gfUnconfirmed(d) },
   'Whitefish': { t: null, hab: /reef|rock|bank|ridge|fathom|high spot/i, min: 60, max: 400, rule: () => REG.whitefish },
   // v0.19.0: in the boats' counts every week, so the Plan can pick it. The rule is the same in 2026 and 2027 (14 CCR 28.54 and NOAA's final rule, checked Dec 22, 2026)
   'Sculpin': { t: null, hab: /reef|rock|wreck|pipe|bank|ridge|rubble|high spot/i, min: 40, max: 600, rule: d => inSeason2026(d) ? REG.sculpin : +laParts(d).year === 2027 ? `${REG.sculpin} Same in 2027 (checked Dec 22, 2026): check CDFW before you keep any.` : `${REG.sculpin} That’s the 2027 rule: check CDFW for this year.` },
-  'Bonito': { rule: () => REG.bonito, t: [62], warm: 1, pel: 1 },
-  'Barracuda': { near: 12, t: [62], warm: 1, pel: 1, max: 250, rule: () => REG.barracuda },
+  'Bonito': { rule: bonitoRule, t: [62], warm: 1, pel: 1 },
+  'Barracuda': { near: 12, t: [62], warm: 1, pel: 1, max: 250, rule: barracudaRule },
   // rare: never the "best bet" unless it's in their own log; closed: always, for the two that can't be kept
   'Black sea bass': { t: null, hab: /kelp|reef|rock|point|island|bed|wreck/i, min: 25, max: 160, closed: () => true, closedTxt: NO_KEEP['Black sea bass'] },
   'Triggerfish': { t: [64, 74], hab: /kelp|reef|rock|jetty|breakwater|island|point|wreck/i, max: 180, rare: 1, rule: () => REG.trigger },
-  'Spotted bay bass': { need: 1, t: null, hab: /\bbay\b|harbou?r|marina|eelgrass|channel|lagoon|flats?\b|slough/i, max: 40, rule: () => REG.bays },
+  'Spotted bay bass': { need: 1, t: null, hab: /\bbay\b|harbou?r|marina|eelgrass|channel|lagoon|flats?\b|slough/i, max: 40, rule: baysRule },
   'Bonefish': { need: 1, t: null, hab: /\bbay\b|flats?\b|lagoon|channel|slough/i, max: 20, rare: 1, rule: () => REG.bonefish },
   'Striped bass': { need: 1, t: null, hab: /surf|beach|\bbay\b|harbou?r|jetty|lagoon|pier/i, max: 40, rare: 1, rule: () => REG.striper },
   'Chinook salmon': { t: [50, 57], pel: 1, rare: 1, closed: d => d < SALMON_SET, closedTxt: 'The 2026 ocean salmon season is over; the 2027 dates are set at the March and April 2027 PFMC meetings.', rule: d => salmonRule(d) },
@@ -4467,7 +4483,7 @@ const brkF = g => g >= BRK_STRONG ? 1 : g >= BRK_MOD ? .75 : .5;   // how much a
 const BANK_NM = 3;   // "near a named bank": within 3 nm of a public named bank or a known ground (artificial reefs and bay spots aren't banks)
 // a place's notes in a plan line, plain text (the line is escaped where it's shown): Mexican waters, and the reserve it's inside
 const reserveNote = s => !MPAS && s.kg?.mpa ? ` (inside ${s.kg.mpa}: ${MPA_KNOWN[s.kg.mpa] || 'limited take: check the CDFW rules for what’s allowed'})` : placeNote(s.ll);   // a known ground names its own reserve, so the note survives a missing map
-const placeNote = ll => `${inMexico(ll) ? ' (🇲🇽 Mexican waters: license and boat permit needed)' : ''}${(a => a ? ` (inside ${a.name}: ${a.rule})` : '')(MPAS ? mpaAt(ll) : null)}`;
+const placeNote = ll => `${inMexico(ll) ? MX_NOTE : ''}${(a => a ? ` (inside ${a.name}: ${a.rule})` : '')(MPAS ? mpaAt(ll) : null)}`;
 const KG_BRK_NM = 2, KG_WX_KN = 8, KG_WX_FT = 2;   // known grounds: a moderate or strong break within 2 nm moves one up; a forecast 8 kn windier (top of the range) or seas 2 ft higher than the calmest of the others moves one down (Kyle, Dec 13: was 5 kn or 1 ft)
 const BK5 = [1, 4, 6, 4, 1];
 function gradAt(temp, la, lo) {   // °F a nm at a point, on the map smoothed like the pipeline's; null where the map runs out
@@ -4734,7 +4750,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     if (rules && lifts.length) { lifts.sort((a, b) => b[0] - a[0]); why.unshift(...lifts.filter(l => l[0] >= LIFT_SAY).map(l => l[1])); why.push(...lifts.filter(l => l[0] < LIFT_SAY).map(l => l[1])); }   // the first reason names the rule that lifted the place most; a small lift (a 0.1 kn drift) is said last, so the place's own reasons stay in the three shown
     if (c.kx) { sc *= RARE_F; why.unshift(`${c.n}: closer in than ${x.name.replace(/ tuna$/, '').toLowerCase()} usually are, but a known exception`); }   // Kyle, Dec 13: "very rare", scored low
     if (c.kg) { if (mp) why.unshift(`inside ${mp.name} (${mp.rule})`); why.unshift(`a known ${kgName(x.name)} ground`); }   // first, so the three reasons shown always carry them
-    if (inMexico(ll)) why.unshift('🇲🇽 Mexican waters: license and boat permit needed');   // first: the list shows three reasons, and this one must never be cut
+    if (inMexico(ll)) why.unshift(`🇲🇽 ${MX_PERMIT}`);   // first: the list shows three reasons, and this one must never be cut
     const tier = c.kg && (!F.t || t >= x.rng[0]) ? 0 : artBk ? 2 : 1;   // a known ground in water at or above the fish's lower bound ranks first; a backup ranks last
     if (c.kg && tier === 1 && CFG.rankGrounds && F.t && t != null) why.splice(why.indexOf(`a known ${kgName(x.name)} ground`) + (mp ? 2 : 1), 0, `moved down: ${t.toFixed(1)}°F, below the ${+x.rng[0].toFixed(1)}°F low end of its range`);   // v0.32.2: says why it is below the other grounds
     out.push({ ...c, ll, nm, t, cd, current, sc: sc - nm / x.range * .4, why, tier, bk: tier === 2, lf: rules ? { ...lf, bank } : null });
@@ -5517,7 +5533,7 @@ function planBaitLine(port, harbor, first, fish, ahead, day) {
   }
   if (!best) return null;
   const n = /^Charted /.test(best.c.n) ? `a ${best.c.n.toLowerCase().replace(/^charted /, 'charted ')}${best.c.dep ? ` in ${best.c.dep}` : ''}` : best.c.n;
-  return { k: 'mackerel', n: best.c.n, lat: best.c.lat, lon: best.c.lon, txt: `🐟 Bait stop: mackerel often hold on structure like ${n}, ${best.nm.toFixed(1)} nm out and ${best.off < .1 ? 'on' : `${best.off.toFixed(1)} nm off`} your run to your first stop${inMexico(L.latLng(best.c.lat, best.c.lon)) ? ' (🇲🇽 Mexican waters: license and boat permit needed)' : ''}. Not a promise they’re there.` };
+  return { k: 'mackerel', n: best.c.n, lat: best.c.lat, lon: best.c.lon, txt: `🐟 Bait stop: mackerel often hold on structure like ${n}, ${best.nm.toFixed(1)} nm out and ${best.off < .1 ? 'on' : `${best.off.toFixed(1)} nm off`} your run to your first stop${inMexico(L.latLng(best.c.lat, best.c.lon)) ? MX_NOTE : ''}. Not a promise they’re there.` };
 }
 function refreshPlanWarnings() {
   if (planStatus) { showPlanStatus(planStatus); return; }
@@ -5623,7 +5639,7 @@ function laterSpotCautions(P, sharing) {
     const name = sharing ? planSharePlace(sp, i) : sp.n;
     const age = w.old ? ` (the wind map’s forecast, ${hrsOld(w.ageH)})` : '';
     if (w.rough) {
-      const mexico = inMexico(sp.ll) ? ' (🇲🇽 Mexican waters: license and boat permit needed)' : '';
+      const mexico = inMexico(sp.ll) ? MX_NOTE : '';
       const reserve = MPAS ? mpaAt(sp.ll) : null;
       const rule = !reserve ? '' : ` (inside ${reserve.name}: ${reserve.rule})`;
       const seas = w.seas == null ? '' : `, seas to ${Math.round(w.seas)} ft${w.per == null ? '' : ` at ${Math.round(w.per)} s`}`;
@@ -5664,6 +5680,14 @@ function coverageLines(P) {
   const lines = [...by].map(([hours, keys]) => { const n = [...keys].map((k, i) => i ? GAP_NAMES[k].toLowerCase() : GAP_NAMES[k]);
     return `${n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}` : n[0]} missing from ${hours} PT.${keys.has('per') ? ' Wave steepness unchecked.' : ''}`; });
   return lines.length > 5 ? [...lines.slice(0, 5), 'More forecast gaps. Check the full forecast before leaving.'] : lines;
+}
+// The rule line. The size is the latest of the day planned, the day the trip ends and, for a plan still on the screen after its day, today: that's what the catch aboard has to meet.
+function planRuleRow(P) {
+  const F = P.ctx.F, now = dayNoon(laDay(new Date())), home = [P.day, P.ctx.endDay, now].reduce((a, d) => d > a ? d : a);
+  if (!F.rule || P.season?.k === 'unconfirmed' || P.season?.late) return `<p class="fine planrule">${esc(CHECK)}</p>`;
+  const shut = !P.season && now > P.day && seasonIssue(P.pick, now);   // still on the screen after its day, and the season closed meanwhile
+  const rt = shut ? `It’s now ${lab(laDay(now))}. ${shut.txt}` : F.rule(P.day, home);
+  return `<p class="fine planrule"><i class="ic ic-rules" aria-hidden="true"></i> ${P.season && rt.includes(P.season.txt) ? '' : esc(rt) + ' '}${cdfwLink(rt)}. ${esc(CHECK)}</p>`;
 }
 function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer warnings, not a new plan
   const tm = ms => fmtClock.format(new Date(ms)), F = P.ctx.F, pt = P.ctx.pat, h = [];
@@ -5798,14 +5822,13 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
       !priorityAlert ? gea : ''].filter(Boolean);
     if (lines.length) h.push(`<p class="fine planchk">${lines.join(' ')}</p>`); }
   for (const m of [...(P.miss || []), ...dataNotes]) h.push(`<p class="fine planmiss">${esc(m)}</p>`);
-  if (F.rule && P.season?.k !== 'unconfirmed' && !P.season?.late) { const rt = F.rule(P.day); h.push(`<p class="fine planrule"><i class="ic ic-rules" aria-hidden="true"></i> ${P.season && rt.includes(P.season.txt) ? '' : esc(rt) + ' '}${cdfwLink(rt)}. ${esc(CHECK)}</p>`); }
-  else h.push(`<p class="fine planrule">${esc(CHECK)}</p>`);
-  if (P.spots[0] && inMexico(P.spots[0].ll)) h.push('<p class="fine"><i class="ic ic-flag" aria-hidden="true"></i> Your first spot is in Mexican waters: Mexican rules and a Mexican license and boat permit apply there, not California’s.</p>');
+  h.push(planRuleRow(P));
+  if (P.spots[0] && inMexico(P.spots[0].ll)) h.push('<p class="fine"><i class="ic ic-flag" aria-hidden="true"></i> Your first spot is in Mexican waters: Mexican rules apply there, not California’s, and each person needs a Mexican fishing permit. ' + MX_PAPERS + '</p>');
   // ---- the rows
   h.push('<div class="planrows">');
   { let body = '';
     if (P.backups && P.backups.length) {   // v0.19.0: one line each; a backup is always a different place
-      const pl = s => `${s.fish !== P.pick ? `${s.fish.toLowerCase()} at ` : ''}${s.n}, ${s.nm.toFixed(1)} nm from the harbor${s.t != null ? `, ${s.t.toFixed(1)}°F` : ''}${inMexico(s.ll) ? ' (🇲🇽 Mexican waters: license and boat permit needed)' : ''}${(a => a ? ` (inside ${a.name}: ${a.rule})` : '')(MPAS ? mpaAt(s.ll) : null)}`, B = Object.fromEntries(P.backups.map(b => [b.k, b.s])), main = P.spots[0];
+      const pl = s => `${s.fish !== P.pick ? `${s.fish.toLowerCase()} at ` : ''}${s.n}, ${s.nm.toFixed(1)} nm from the harbor${s.t != null ? `, ${s.t.toFixed(1)}°F` : ''}${inMexico(s.ll) ? MX_NOTE : ''}${(a => a ? ` (inside ${a.name}: ${a.rule})` : '')(MPAS ? mpaAt(s.ll) : null)}`, B = Object.fromEntries(P.backups.map(b => [b.k, b.s])), main = P.spots[0];
       // v0.20.0 (Kyle, Dec 9): one line plus why, from what the app knows: how much closer, whether it's the same fish, how far from the first spot
       // Dec 14 review, item 7 (Kyle: tap a place to open it on the map): the place's name is a button, like the Where list's
       const plH = (s, k) => { const t = pl(s), pre = s.fish !== P.pick ? `${s.fish.toLowerCase()} at ` : ''; return `${esc(pre)}<button type="button" class="planspot" data-plan-bk="${k}">${esc(s.n)}</button>${esc(t.slice(pre.length + s.n.length))}`; };
@@ -6320,7 +6343,7 @@ function renderAlerts() {
     <br><span class="where">${esc((a.zones.filter(z => pz.includes(z)).map(z => MZ[z]).join('; ') || 'Area unknown') + (a.limitedArea?' · Exact area not checked':''))}</span>${a.what ? `<br>${esc(a.what)}` : ''}</div>`).join(''):""}).join("")
     + (list.length ? `<p class="fine">National Weather Service marine warnings, checked every 10 minutes. <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></p>` : '');
   const mx = homeMx();
-  if (mx) $('#alertBox').insertAdjacentHTML('afterbegin', '<div class="al adv mxline"><strong><i class="ic ic-flag" aria-hidden="true"></i> Mexican waters</strong><br>A Mexican fishing license and boat permit are needed.</div>');
+  if (mx) $('#alertBox').insertAdjacentHTML('afterbegin', '<div class="al adv mxline"><strong><i class="ic ic-flag" aria-hidden="true"></i> Mexican waters</strong><br>Each person needs a Mexican fishing permit. ' + MX_PAPERS + '</div>');
   $('#alertBox').hidden = !list.length && !STORMS.length && !mx && !unchecked && !stormsState;
   paintStamp();
 }

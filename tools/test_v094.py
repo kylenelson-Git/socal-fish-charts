@@ -118,8 +118,8 @@ async def run():
         mx_names = [s["n"] for s in spots if in_mx(s["lat"], s["lon"])]; us_names = [s["n"] for s in spots if not in_mx(s["lat"], s["lon"])]
         rows = [r for r in re.split(r"\n(?=\d\.? )|\n\n", plan) if r.strip()]
         named_mx = [n for n in mx_names if n in plan]; out["plan_mexican_spots"] = named_mx
-        flags = plan.count("Mexican waters: license and boat permit needed")
-        check("plan_flags_mexican_spots", flags >= len(named_mx) and (flags == 0) == (len(named_mx) == 0 and "Mexican waters: license" not in plan), {"flags": flags, "named": named_mx, "plan": plan[plan.find("WHERE"):][:600]})
+        flags = plan.count("Mexican waters: fishing permit for each person; check boat and entry papers")
+        check("plan_flags_mexican_spots", flags >= len(named_mx) and (flags == 0) == (len(named_mx) == 0 and "Mexican waters: fishing permit" not in plan), {"flags": flags, "named": named_mx, "plan": plan[plan.find("WHERE"):][:600]})
         check("no_errors", not errs, errs[:5])
         await b.close()
     print(json.dumps(out, indent=1, ensure_ascii=False)); print("FAILS:", fails)
