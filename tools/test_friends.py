@@ -169,8 +169,8 @@ async def run():
         await DEV.offline(kctx); await add_friend(kp); await kp.wait_for_timeout(300)
         c = await kp.evaluate(CARD)
         check("add_asks_for_your_name", "cwMe" in c["ids"] and not c["hidden"], c)
-        await kp.fill("#cwMe", "Kyle"); await kp.click("#frMake"); await kp.wait_for_timeout(800)
-        t = await kp.evaluate(TOAST); n = await kp.evaluate("sfcT.friends.list().length")
+        await kp.fill("#cwMe", "Kyle"); await patient.hear(kp); await kp.click("#frMake"); await kp.wait_for_timeout(800)
+        t = await patient.heard(kp); n = await kp.evaluate("sfcT.friends.list().length")
         check("adding_with_no_signal_says_so", "signal" in t and n == 0, {"toast": t, "n": n})
         await DEV.offline(kctx, False); await kp.click("#frMake"); await kp.wait_for_timeout(1500)
         sh = await kp.evaluate(SHARED); L1 = (sh or {}).get("url", ""); d1 = link_data(L1)
@@ -214,8 +214,8 @@ async def run():
         check("names_follow_name_changes", n1 == "Ben" and n2 == "Bennett", [n1, n2])
 
         # ---- 3. one link, one friend ----
-        await ready(pp, L1); await pp.click("#frAccept"); await pp.wait_for_timeout(1800)
-        t = await pp.evaluate(TOAST)
+        await ready(pp, L1); await patient.hear(pp); await pp.click("#frAccept"); await pp.wait_for_timeout(1800)
+        t = await patient.heard(pp)
         check("used_link_says_so", "This friend link was already used. Ask for a new one." in t and not await pp.evaluate("sfcT.friends.list().length") and members(pid) == 2, t)
         await ready(bp, L1); c = await bp.evaluate(CARD)
         check("link_of_a_friendship_youre_in_opens_that_friend", c["kind"] == "friend" and "Kyle" in c["title"], c)
@@ -338,8 +338,8 @@ async def run():
         check("tell_friends_or_groups_lists_friends_first", "Tell friends or groups" in tc["title"] and tc["chips"][:2] == ["👤 Bennett", "👤 Max"] and tc["chips"][2:] == ["Dana Point boys"], tc)
         await kp.screenshot(path="/tmp/fr_tell.png")
         await kp.evaluate("document.querySelectorAll('#cwWhich button').forEach(x => { if (x.classList.contains('on') !== x.textContent.includes('Bennett')) x.click(); })")
-        await kp.evaluate("document.querySelector('#cwKind [data-k=spot]').click()"); await kp.fill("#cwSpot", "Kelp corner"); await kp.click("#cwSend"); await kp.wait_for_timeout(1800)
-        t = await kp.evaluate(TOAST)
+        await kp.evaluate("document.querySelector('#cwKind [data-k=spot]').click()"); await kp.fill("#cwSpot", "Kelp corner"); await patient.hear(kp); await kp.click("#cwSend"); await kp.wait_for_timeout(1800)
+        t = await patient.heard(kp)
         await bp.evaluate(close); await bp.evaluate("localStorage.setItem('sfc.homeWords', 'false'); sfcT.home.go('home')"); await bp.wait_for_timeout(500)
         await sync(bp); ts = await bp.evaluate(TOAST); await bp.evaluate("localStorage.setItem('sfc.homeWords', 'true')")
         check("v032_words_off_a_friends_spot_toast_over_home_has_no_spot_name", ts == "📍 New spot from Kyle", ts)
@@ -371,8 +371,8 @@ async def run():
 
         # ---- 7. a group started from two friends ----
         await groups(kp); await kp.evaluate("document.querySelector('#crewNew').click()"); await kp.wait_for_timeout(300)
-        await kp.fill("#cwName", "Squid crew"); await kp.evaluate("document.querySelectorAll('#cwFriends button').forEach(x => x.click())"); await kp.screenshot(path="/tmp/fr_newgroup.png"); await kp.click("#cwMake"); await kp.wait_for_timeout(3000)
-        t = await kp.evaluate(TOAST); sid = await kp.evaluate("sfcT.chat.crews.find(c => c.n === 'Squid crew').i"); await kp.evaluate(close)
+        await kp.fill("#cwName", "Squid crew"); await kp.evaluate("document.querySelectorAll('#cwFriends button').forEach(x => x.click())"); await kp.screenshot(path="/tmp/fr_newgroup.png"); await patient.hear(kp); await kp.click("#cwMake"); await kp.wait_for_timeout(3000)
+        t = await patient.heard(kp); sid = await kp.evaluate("sfcT.chat.crews.find(c => c.n === 'Squid crew').i"); await kp.evaluate(close)
         check("invites_go_to_the_picked_friends", "Bennett" in t and "Max" in t, t)
         await sync(bp); await sync(mp)
         await bp.evaluate("sfcT.friends.open(sfcT.friends.list()[0].i)"); await bp.wait_for_timeout(600); fc = await bp.evaluate(CARD)
@@ -454,7 +454,7 @@ async def run():
         # ---- 11. no signal; 100 friends; the switch off ----
         await DEV.offline(bctx); await ready(bp); await groups(bp); rb = await bp.evaluate(ROWS)
         await bp.evaluate(f"sfcT.chat.open('{pid}')"); await bp.wait_for_timeout(800); ch = await bp.evaluate(CHAT)
-        await bp.fill("#chText", "Anyone out?"); await bp.click("#chGo"); await bp.wait_for_timeout(800); t = await bp.evaluate(TOAST)
+        await bp.fill("#chText", "Anyone out?"); await patient.hear(bp); await bp.click("#chGo"); await bp.wait_for_timeout(800); t = await patient.heard(bp)
         check("no_signal_list_and_saved_chat_open_sending_says_signal", rb and rb[0]["name"] == "Kyle" and len(ch["msgs"]) >= 2 and "signal" in t, {"rows": rb, "msgs": len(ch["msgs"]), "toast": t})
         await bp.evaluate(close); await DEV.offline(bctx, False)
         many = [{"i": b64u(bytes([7, i]) + bytes(14)), "k": b64u(bytes([i]) * 32), "j": b64u(bytes([i + 1]) * 32), "n": f"Buddy {i}", "at": 1, "own": True, "pr": 1, "fm": "f" * 16, "m": b64u(bytes([i + 2]) * 32), "mid": "a" * 16} for i in range(100)]
@@ -497,8 +497,8 @@ async def run():
             try: await route.abort()
             except Exception: pass
         await pp.reload(wait_until="domcontentloaded"); await pp.wait_for_selector("body[data-ready='1']", timeout=60000); await pp.wait_for_timeout(1200); await groups(pp); await pp.route("**/v1/health", stall)   # (a fresh page: it hasn't checked the server yet)
-        await add_friend(pp); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(1000); mid_t = await pp.evaluate("(document.querySelector('#frMake') || {}).textContent || ''"); mid_c = await pp.evaluate(CARD)
-        await pp.wait_for_timeout(8500); t = await pp.evaluate(TOAST); bt = await pp.evaluate("document.querySelector('#frMake') && document.querySelector('#frMake').textContent")
+        await add_friend(pp); await pp.wait_for_timeout(300); await patient.hear(pp); await pp.click("#frMake"); await pp.wait_for_timeout(1000); mid_t = await pp.evaluate("(document.querySelector('#frMake') || {}).textContent || ''"); mid_c = await pp.evaluate(CARD)
+        await pp.wait_for_timeout(8500); t = await patient.heard(pp); bt = await pp.evaluate("document.querySelector('#frMake') && document.querySelector('#frMake').textContent")
         check("a_stalled_health_check_gives_up_and_says_it_couldnt_reach_the_server", mid_t == "Making it…" and "Couldn’t reach the server" in t and "Try again" in t and bt == "Make my friend link" and await pp.evaluate("sfcT.friends.list().length") == pn, {"during": mid_t, "card": mid_c, "toast": t, "button": bt})
         await pp.unroute("**/v1/health"); await pp.evaluate(close)
         # a network blip just after the link is made (the first check fails; a stand-in: routed requests aborted): the link is kept, waiting
@@ -537,7 +537,7 @@ async def run():
         await kp.evaluate("[...document.querySelectorAll('#crewCard button')].find(x => x.textContent.trim() === 'Remove friend').click()"); await kp.wait_for_timeout(200)
         armed = await kp.evaluate("document.querySelector('#frRemove').textContent")
         check("remove_says_what_it_does_and_promises_no_block", "Tap again" in armed and "ends your friendship and your chat" in armed and "keep what you already sent" in armed and "groups you share" in armed and "block" not in armed.lower() and "reach you" not in armed, armed)
-        await DEV.offline(kctx); await kp.click("#frRemove"); await kp.wait_for_timeout(800); t = await kp.evaluate(TOAST)
+        await DEV.offline(kctx); await patient.hear(kp); await kp.click("#frRemove"); await kp.wait_for_timeout(800); t = await patient.heard(kp)
         check("remove_with_no_signal_says_so", "Removed here. It ends on their phone when you next have a signal." in t and members(pidm) == 2 and not any(r["id"] == pidm for r in await kp.evaluate(ROWS)), {"toast": t, "m": members(pidm)})
         await DEV.offline(kctx, False); await sync(kp, 2500)
         check("remove_ends_it_on_the_server_when_back_in_signal", members(pidm) is None and ended(pidm), DEV.dump().get(pidm))

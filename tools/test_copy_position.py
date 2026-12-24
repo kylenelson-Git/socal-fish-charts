@@ -65,8 +65,11 @@ async def main():
         async def js(pg, code, ms=300): await pg.evaluate(f"void ({code})"); return await st(pg, ms)
         async def see(pg, at, z=14, dy=0): return await js(pg, f"sfcT.map.stop().setView([{at[0]}, {at[1]}], {z}, {{ animate: false }}).panBy([0, {-dy}], {{ animate: false }})", 500)
         async def tap(pg, dx=0, dy=0, ms=350):   # a finger on the boat, or beside it
-            c = await pg.evaluate("(() => { const e = document.querySelector('.boat'); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2, innerWidth]; })()")
+            AT = "(() => { const e = document.querySelector('.boat'); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2, innerWidth]; })()"; c = await pg.evaluate(AT)
             if not c: return await st(pg, ms)
+            for _ in range(30):   # (a finger goes to where the boat is: once the map has stopped moving under it)
+                was = c; await pg.wait_for_timeout(100); c = await pg.evaluate(AT) or was
+                if c == was: break
             await (pg.touchscreen.tap(c[0] + dx, c[1] + dy) if c[2] < 1000 else pg.mouse.click(c[0] + dx, c[1] + dy)); return await st(pg, ms)
         async def press(pg, sel, ms=300): await patient.click(pg, sel, 3000); return await st(pg, ms)
         async def locate(pg, at=A, *a): await js(pg, "document.querySelector('#btnLocate').click()", 100); await fix(pg, at, *a, ms=700); return await see(pg, at)
