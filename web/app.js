@@ -595,10 +595,10 @@ function paintOf(f, la, lo, reach = 0) {
 // already loaded (never asked for again), so with none there, or over the chart, the color lies flat and ends at the chart's coastline.
 function bottomPic(c) { if (!map.hasLayer(relief)) return null; const e = (relief._tiles || {})[relief._tileCoordsToKey(c)], t = e && e.loaded && e.el; return t && t.width && t.naturalWidth !== 0 && t._read !== null ? t : null; }   // (a picture that failed to load has no width of its own)
 let picCtx = null;
-function readHere(t) {   // read on the page, for a phone whose background worker can't
+function readHere(t, c) {   // read on the page, for a phone whose background worker can't
   if (t._read !== undefined) return t._read; t._read = null; const W = 256 * DPR;
   try { if (!picCtx) { const cv = document.createElement('canvas'); cv.width = cv.height = W; picCtx = cv.getContext('2d', { willReadFrequently: true }); }
-    picCtx.clearRect(0, 0, W, W); picCtx.drawImage(t, 0, 0, W, W); t._read = SFCWater.reading(picCtx.getImageData(0, 0, W, W).data, W, reliefSig === 'sharp');
+    picCtx.clearRect(0, 0, W, W); picCtx.drawImage(t, 0, 0, W, W); t._read = SFCWater.reading(picCtx.getImageData(0, 0, W, W).data, W, reliefSig === 'sharp', falseBottom(c, W));
   } catch (e) { console.warn('bottom under the color', e); }
   return t._read;
 }
@@ -627,6 +627,16 @@ function putWater(t, c, px, W, shore) {
 }
 // From SHORE_Z in, the shoreline comes from the picture. Not from the plain gray one (it has no land in it), and not south of the chart, on Baja's rougher map.
 const shoreAt = c => c.z >= SHORE_Z && reliefSig !== 'sharp' && !(BT && S.ov === 'temp' && waterRowCol(c, 1)[0][0] < G.lat0 + .06);
+// Where NOAA's bottom is known to be wrong (checked against charts and sonar, Dec 24, 2026) its false cliffs aren't drawn into the color: [south, north, west, east,
+// from zoom, to zoom]. The last three are the straight seams where two of its surveys meet. Depths and the Bottom map itself are as they were.
+const FALSE_BOTTOM = [[32.4, 32.452, -117.33, -117.265], [32.045, 32.1, -118.292, -118.236], [32.008, 32.022, -118.226, -118.21], [32.65, 32.657, -117.974, -117.965, 14], [33.328, 33.344, -118.564, -118.544, 14],
+  [33.189, 33.205, -119.524, -119.476], [33.236, 33.251, -119.649, -119.625, 0, 13], [33.2, 33.221, -119.29, -119.274], [33.245, 33.259, -119.322, -119.299], [33.925, 33.945, -119.84, -119.812, 0, 13],
+  [33.942, 33.969, -120.398, -120.378], [34.114, 34.127, -120.452, -120.431], [33.982, 33.996, -118.816, -118.794], [33.848, 33.852, -118.9, -118.4], [32.62, 33.85, -118.9024, -118.8976], [33.768, 33.772, -120.51, -119.14]];
+function falseBottom(c, W) {   // those in a tile, in its pixels
+  const out = [], n = W * 2 ** c.z, X = o => (o + 180) / 360 * n - c.x * W, Y = a => (1 - Math.asinh(Math.tan(a * Math.PI / 180)) / Math.PI) / 2 * n - c.y * W, soft = Math.max(4, .003 / 360 * n);
+  for (const [s, nn, w, e, from = 0, to = 99] of FALSE_BOTTOM) { if (c.z < from || c.z > to) continue; const b = [X(w), Y(nn), X(e), Y(s)]; if (b[0] < W + soft && b[2] > -soft && b[1] < W + soft && b[3] > -soft) out.push(b); }
+  return { boxes: out, soft };
+}
 const sameLook = (a, b) => a && b && a.v === b.v && a.lo === b.lo && a.hi === b.hi && a.lut === b.lut && String(a.band) === String(b.band) && a.dim === b.dim;
 let litBusy = 0;
 // The numbers and colors, at once, on the page. If this picture's light is known already it stays in, a little softer until waterLit is done.
@@ -639,10 +649,10 @@ function waterLit(t, c, pic) {
   const gray = reliefSig === 'sharp', shore = shoreAt(c), W = 256 * DPR, run = t.run = (t.run || 0) + 1; let o = null;
   const mine = () => t.run === run && !!D && !!water._map && (water._tiles[water._tileCoordsToKey(c)] || {}).el === t, still = () => mine() && bottomPic(c) === pic;   // the tile, and the picture, are still the ones on the map
   const done = (px, l) => { putWater(t, c, px, W, shore); t.lit = true; t.litBy = pic; t.light = l; t.look = o; };
-  const here = () => { if (!still()) return; const r = readHere(pic); if (!r) { waterFlat(t, c); return; } done(SFCWater.paint({ ...o, W, light: r.light, sea: shore ? r.sea : null, out: new Uint8ClampedArray(W * W * 4) }), r.half || (r.half = W > 256 ? SFCWater.halved(r, W) : r)); };
+  const here = () => { if (!still()) return; const r = readHere(pic, c); if (!r) { waterFlat(t, c); return; } done(SFCWater.paint({ ...o, W, light: r.light, sea: shore ? r.sea : null, out: new Uint8ClampedArray(W * W * 4) }), r.half || (r.half = W > 256 ? SFCWater.halved(r, W) : r)); };
   litSoon(() => {
     o = waterLook(t, c, shore); if (!o) { waterFlat(t, c); return; } if (pic._read || !DW.pics() || typeof createImageBitmap !== 'function') { here(); return; }
-    litBusy++; let im = null; createImageBitmap(pic).then(b => { im = b; return DW.run({ ...o, kind: 'water', im, W, gray, shore }, { get width() { return still() ? 1 : 0; } }); })
+    litBusy++; let im = null; createImageBitmap(pic).then(b => { im = b; return DW.run({ ...o, kind: 'water', im, W, gray, shore, wrong: falseBottom(c, W) }, { get width() { return still() ? 1 : 0; } }); })
       .then(r => { if (still() && r && r.px) { litDone.push(() => { if (still()) done(r.px, r.cs); }); if (!litT) litT = setTimeout(litShow, 150); } })
       .catch(e => { if (im) DW.picFailed(e); litSoon(here, still); }).finally(() => { if (!--litBusy && litDone.length) litShow(); });
   }, still);
@@ -11236,6 +11246,7 @@ if (window.sfcT) { const tiles = () => Object.values(water._tiles || {}).filter(
         for (let y = 8; y < W; y += 16) for (let x = 8; x < W; x += 16) { if (Math.abs(x - W / 2) < 12) continue; k++; const a = p[(y * W + x) * 4 + 3] > 200; if (x < W / 2) L0 += a; else R0 += a; } } return { tiles: n, left: L0 / (k / 2), right: R0 / (k / 2) }; },
     cover: () => { let n = 0, cut = 0, none = 0, wet = 0; const onLand = (a, o) => [D.land, ...D.rings].filter(r => ringLL(r, a, o)).length % 2 === 1; for (const t of tiles()) { const p = px(t), Y = [], X = []; for (let i = 8; i < W; i += 16) { Y.push(la(t.c, i)); X.push(lo(t.c, i)); } const v = paintOf(temp, Y, X); Y.forEach((a, y) => X.forEach((o, x) => { const q = v[y * X.length + x]; if (q !== q) return; n++; const on = p[((8 + y * 16) * W + 8 + x * 16) * 4 + 3] > 0, dry = onLand(a, o); if (dry && !on) cut++; if (!dry && !on) wet++; if (dry && on && [a - .0015, a + .0015].every(e => [o - .0015, o + .0015].every(i => onLand(e, i)))) none++; })); } return { n, cut: cut / n, wet: wet / n, none }; },
     filled: () => { const F = temp.chart || temp, out = []; for (const t of tiles()) { const Y = [], X = []; for (let i = 8; i < W; i += 16) { Y.push(la(t.c, i)); X.push(lo(t.c, i)); } const v = paintOf(temp, Y, X, 1); Y.forEach((a, y) => X.forEach((o, x) => { if (v[y * X.length + x] !== v[y * X.length + x] || temp(a, o) != null) return; let d = 9; for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) { const r = Math.round((a - G.lat0) / G.res) + i, q = Math.round((o - G.lon0) / G.res) + j; if (r < 0 || q < 0 || r >= G.ny || q >= G.nx || !(F.raw.v[r * G.nx + q] > -9000)) continue; d = Math.min(d, Math.hypot((G.lat0 + r * G.res - a) * 60, (G.lon0 + q * G.res - o) * 60 * .84)); } out.push([a, o, +d.toFixed(2), onLand(a, o) || [0, 1, 2, 3, 4, 5, 6, 7].some(i => onLand(a + Math.sin(i * Math.PI / 4) * .012, o + Math.cos(i * Math.PI / 4) * .014))]); })); } return out; },
+    lightAt: (a, o, ry, rx = ry) => { const z = water._tileZoom, q = map.project([a, o], z), p = q.divideBy(256).floor(), t = (water._tiles || {})[`${p.x}:${p.y}:${z}`], l = t && t.el.light && t.el.light.light; if (!l) return null; const e = q.subtract(p.multiplyBy(256)).floor(); let n = 0, k = 0; for (let y = -ry; y <= ry; y++) for (let x = -rx; x <= rx; x++) { const X = e.x + x, Y = e.y + y; if (X < 0 || Y < 0 || X > 255 || Y > 255) continue; n++; if (Math.abs(l[Y * 256 + X]) > 4) k++; } return { n, shaded: k / n }; },
     pics: () => DW.pics(), reliefAgain: () => { relief.redraw(); apply(); }, reliefKind: () => reliefSig,
     bare: () => { const f = temp.chart || temp, g = SFCWater.steepness({ v: evened(f.raw).raw, nx: G.nx, ny: G.ny, lat0: G.lat0, res: G.res, per: 100 }), P = brkAll.flatMap(l => l.p), k = .84, B = new Map(); for (const p of P) { const q = `${Math.floor(p[0] * 10)}|${Math.floor(p[1] * 10)}`; if (!B.has(q)) B.set(q, []); B.get(q).push(p); }
       const inn = (a, o) => (D.brk || []).filter(r => ringLL(r, a, o)).length % 2 === 1; let n = 0, far = 0; const at = []; for (let y = 2; y < G.ny - 2; y += 2) for (let x = 2; x < G.nx - 2; x += 2) { if (!(g[y * G.nx + x] >= .5)) continue; const a = G.lat0 + y * G.res, o = G.lon0 + x * G.res; if (!inn(a, o)) continue; n++; let d = 99; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const p of B.get(`${Math.floor(a * 10) + i}|${Math.floor(o * 10) + j}`) || []) d = Math.min(d, Math.hypot((p[0] - a) * 60, (p[1] - o) * 60 * k)); if (d > 4) { far++; if (at.length < 4) at.push([+a.toFixed(2), +o.toFixed(2)]); } } return { n, far, at }; },

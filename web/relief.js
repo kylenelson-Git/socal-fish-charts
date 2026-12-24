@@ -200,8 +200,14 @@ const FN = 64, FLAT = (() => { const t = new Float32Array(FN * FN);   // the gre
     for (let k = 1; k < SEA.length; k++) { const [ax, ay, a] = SEA[k - 1], [bx, by, b] = SEA[k], u = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2))), d = Math.hypot(ax + u * (bx - ax) - x, ay + u * (by - ay) - y); if (d < best) { best = d; g = a + u * (b - a); } }
     t[j * FN + i] = g; } return t; })();
 const isSea = (r, g, b) => b > .84 * g && (b > .95 * g || g > 130);
-// px: the picture's RGBA, W×W. Returns { sea (1 on water), light (Int8: hundredths brighter or darker than flat) }; gray: the plain side-lit picture, no land in it
-function reading(px, W, gray) {
+// px: the picture's RGBA, W×W. Returns { sea (1 on water), light (Int8: hundredths brighter or darker than flat) }; gray: the plain side-lit picture, no land in it; wrong: { boxes, soft }, where to leave the light out
+function reading(px, W, gray, wrong) { const r = readLight(px, W, gray); if (wrong) for (const b of wrong.boxes) hush(r.light, W, b, wrong.soft); return r; }
+// No light in a box ([left, top, right, bottom] in pixels) where the picture's bottom is known to be wrong, coming back softly over the pixels around it
+function hush(light, W, [x0, y0, x1, y1], soft) {
+  const lo = v => Math.max(0, Math.floor(v - soft)), hi = v => Math.min(W - 1, Math.ceil(v + soft));
+  for (let y = lo(y0), ye = hi(y1); y <= ye; y++) for (let x = lo(x0), xe = hi(x1); x <= xe; x++) { const dx = Math.max(x0 - x, 0, x - x1), dy = Math.max(y0 - y, 0, y - y1), d = Math.hypot(dx, dy) / soft; if (d < 1) light[y * W + x] *= d; }
+}
+function readLight(px, W, gray) {
   const n = W * W, light = new Int8Array(n), sea = gray ? null : new Uint8Array(n); if (gray) { for (let i = 0; i < n; i++) light[i] = Math.max(-100, Math.min(60, (px[i * 4 + 1] / 180 - 1) * 100)); return { sea, light }; }
   for (let i = 0, k = 0; i < n; i++, k += 4) if (isSea(px[k], px[k + 1], px[k + 2])) sea[i] = 1;
   const B = 8, m = W / B, flat = new Float32Array(m * m);   // the depth's color changes slowly, so it is read over blocks (the picture is a JPEG, and single pixels are off a little)

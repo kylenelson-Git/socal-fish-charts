@@ -112,6 +112,12 @@ async def main():
                 if d is not None: await pg.evaluate(f"sfcT.layers.day({d})")
                 await pg.wait_for_timeout(300); await until(pg, "sfcT.maps.settled() && sfcT.maps.breaks().length"); r = await pg.evaluate("sfcT.maps.bare()"); check(f"sharp_water_has_its_line_day_{d}", r["n"] > 200 and r["far"] <= .01 * r["n"], r)
             await close(ctx, pg, "math")
+        async def false_bottom():   # where NOAA's bottom is known to be wrong, its cliffs aren't drawn into the color
+            ctx, pg = await page(pic="slopes")
+            for name, ll, z in (("north_coronado", (32.426, -117.298), 12), ("away_from_it", (32.425, -117.55), 12), ("north_coronado_zoomed_out", (32.426, -117.298), 11), ("away_the_43_zoomed_out", (32.6535, -117.9695), 13), ("the_43_close_in", (32.6535, -117.9695), 16)):
+                await at(pg, ll, z); r = await pg.evaluate("q => sfcT.maps.lightAt(...q)", [*ll, 36 if z != 11 else 28]); check(f"false_bottom_{name}", r is not None and ((r["shaded"] > .15) if name.startswith("away") else (r["shaded"] == 0)), r)
+            await at(pg, (33.85, -118.65), 12); r = await pg.evaluate("[sfcT.maps.lightAt(33.85, -118.65, 1, 60), sfcT.maps.lightAt(33.87, -118.65, 1, 60)]"); check("no_seam_where_two_surveys_meet", r[0] and r[0]["shaded"] == 0 and r[1]["shaded"] > .15, r)
+            await close(ctx, pg, "false_bottom")
         async def zooms():   # by zoom: sharp ones first, then moderate, then all; thickness follows the strength
             ctx, pg = await page(); got = {}
             for z in (7, 8, 9, 10, 11): await at(pg, OFFSHORE, z); got[z] = await pg.evaluate("sfcT.maps.drawn()")
@@ -208,13 +214,13 @@ async def main():
         async def nowork():   # no background worker: the page draws the breaks itself, the same ones
             got = []
             for init in ("", "window.sfcNoWorker = true"):
-                ctx, pg = await page(init=init); await until(pg, "sfcT.maps.breaks().length", 30000); got.append(await pg.evaluate("JSON.stringify(sfcT.maps.breaks())")); await close(ctx, pg, "nowork" if init else "worker")
+                ctx, pg = await page(init=init); await until(pg, "sfcT.maps.breaks().length", 30000); got.append(await pg.evaluate("JSON.stringify(sfcT.maps.breaks().map(l => [l.p, l.g, l.max, l.nm]))")); await close(ctx, pg, "nowork" if init else "worker")
             check("the_same_lines_without_a_worker", got[0] == got[1], [len(g) for g in got])
         async def looks():
             for l, s in LOOKS.items():
                 ctx, pg = await page(state=s, pic="slopes"); await at(pg, OFFSHORE, 9); n = await pg.evaluate("sfcT.maps.pairs().length"); await pg.screenshot(path=f"{OUT}/look-{l}.png")
                 check(f"look_{l}", n >= 1, n); await close(ctx, pg, f"look_{l}")
-        for f in (lines, math, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, looks):
+        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, looks):
             if only and f.__name__ not in only.split(','): continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, f"{type(e).__name__}: {str(e)[:300]}")
