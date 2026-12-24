@@ -165,8 +165,9 @@ jobs:
           SFC_BLEND_FALLBACK: ${{ vars.SFC_BLEND_FALLBACK || '0' }}
           SFC_N21_AWS: ${{ vars.SFC_N21_AWS || '1' }}   # NOAA-21's water color from NOAA's archive on Amazon (pipeline/n21_aws.py). "0": the old copy again, and no NOAA-21-alone map
           SFC_L3S_NASA: ${{ vars.SFC_L3S_NASA || '0' }}   # "1": NASA's copy of the sharp map when NOAA's server fails (pipeline/l3s_nasa.py). The login is handed over only then, and only to fetch.py
-          EARTHDATA_USERNAME: ${{ vars.SFC_L3S_NASA == '1' && secrets.EARTHDATA_USERNAME || '' }}
-          EARTHDATA_PASSWORD: ${{ vars.SFC_L3S_NASA == '1' && secrets.EARTHDATA_PASSWORD || '' }}
+          SFC_MUR_NASA: ${{ vars.SFC_MUR_NASA || '0' }}   # "1": NASA's own copy of the gap-free blend when NOAA's servers fail (pipeline/mur_nasa.py), with the same login
+          EARTHDATA_USERNAME: ${{ (vars.SFC_L3S_NASA == '1' || vars.SFC_MUR_NASA == '1') && secrets.EARTHDATA_USERNAME || '' }}
+          EARTHDATA_PASSWORD: ${{ (vars.SFC_L3S_NASA == '1' || vars.SFC_MUR_NASA == '1') && secrets.EARTHDATA_PASSWORD || '' }}
         run: |
           set +e
           rm -f /tmp/sfc-dead-hosts.txt   # servers found dead this run (fetch.py, currents.py and now.py skip them)
