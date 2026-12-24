@@ -31,6 +31,10 @@ onmessage = async e => {
   const m = e.data;
   if (m.lut) { LUT = m.lut; LV = m.lv; }
   if (!m.job) return;
+  if (m.job.kind === 'breaks') {   // the break lines (relief.js): plain numbers back, no picture
+    let cs = null, err = null; try { cs = self.SFCWater.breakLines(m.job); } catch (x) { err = String((x && x.message) || x); }
+    postMessage({ id: m.id, px: null, cs, err }); return;
+  }
   if (m.job.kind) {   // a picture: one at a time per worker (the page doesn't send another until this one is back)
     let px = null, err = null; try { px = await picJob(m.job); } catch (x) { err = String((x && x.message) || x); }
     postMessage({ id: m.id, px, err }, px ? [px.buffer] : []); return;

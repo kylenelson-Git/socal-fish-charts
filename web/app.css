@@ -121,6 +121,7 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 #legend .ends { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
 #legend .lg { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; line-height: 1.45; }
 #legend .lg i { flex: none; width: 20px; height: 11px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, .25); }
+#legend .lg.brkk { flex-wrap: wrap; gap: 2px 6px; } #legend .lg.brkk span { width: 100%; font-weight: 500; } #legend .lg.brkk i { height: 5px; border: 1.5px solid #111D22; border-radius: 0; background: #FAF6EE; box-sizing: content-box; } #legend .lg.brkk i.b2 { height: 2.5px; } #legend .lg.brkk i.b1 { height: 1px; }
 
 #toast { position: fixed; z-index: 1200; left: 0; right: 0; margin: 0 auto; width: fit-content; scroll-margin-bottom: var(--safe-b); top: calc(6px + var(--safe-t)); background: var(--navy); color: #fff;
   padding: 10px 14px; border-radius: 12px; box-shadow: var(--shadow); font-size: 14px; max-width: 92vw; border: 1px solid #36597d; }
@@ -742,7 +743,7 @@ html[data-sd] .baiticon:not(.far) .bm { background: var(--sd-page); color: var(-
 html[data-sd="sun"] .baiticon:not(.far) .bm { border-width: 3px; }   /* heavier for glare */
 html[data-sd] #baitCard .baitsvg { background: var(--sd-page); color: var(--sd-ink); border: 1.5px solid var(--sd-ink); }
 /* the map's own words are measured and placed by the app, so the browser never resizes them by itself */
-.landicon, .buoyd, .plc, .sname, .bname, .baiticon { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.landicon, .buoyd, .plc, .sname, .bname, .baiticon, .brkt { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 /* the landings' fish counts: a sportboat on a pin, with the day's headline catch */
 .landicon .lm { position: absolute; left: 0; top: 0; width: 0; height: 0; }
 .landicon .lmc { position: absolute; left: calc(var(--s) / -2); top: calc(var(--s) / -2); width: var(--s); height: var(--s); box-sizing: border-box; border-radius: 50%; background: #fff; border: 2px solid #0b5cad; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
@@ -755,6 +756,8 @@ html[data-sd] #baitCard .baitsvg { background: var(--sd-page); color: var(--sd-i
 .landicon .lml { display: flex; align-items: center; gap: 3px; height: 19px; box-sizing: border-box; background: rgba(11, 34, 57, .9); color: #fff; font: 700 11px/1 system-ui, sans-serif; padding: 0 6px; border-radius: 8px; white-space: nowrap; }
 .buoyd .buoytag { position: absolute; box-sizing: border-box; text-align: center; padding-left: 0; padding-right: 0; } .buoyd .buoydot { position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 3px; background: #0b2239; border: 1.5px solid #fff; } .buoyd .buoydot::before { content: ''; position: absolute; inset: -18.5px; } .buoyd .buoytag::before { content: ''; position: absolute; inset: -12px -3px; }
 .landicon:focus, .buoyd:focus { outline: none; } .landicon:focus-visible .lmc, .buoyd:focus-visible .buoytag, .buoyd:focus-visible .buoydot { outline: 3px solid #ffb020; outline-offset: 2px; box-shadow: 0 0 0 7px #0b2239; }
+/* the warm and the cool side of a break: the number is the reading, the color only says which side is warmer */
+.brkt { pointer-events: none; } .brkt span { position: absolute; width: 42px; height: 21px; box-sizing: border-box; border: 1.5px solid #FAF6EE; border-radius: 4px; box-shadow: 0 0 0 1.5px #111D22; background: #1F5E93; color: #fff; font: 700 12.5px/18px system-ui, -apple-system, "Segoe UI", sans-serif; text-align: center; white-space: nowrap; } .brkt span.w { background: #A8371F; }
 .sname { pointer-events: none; } .sname .lbl { position: absolute; height: 20px; box-sizing: border-box; padding: 0 6px; font: 400 12px/20px system-ui, -apple-system, "Segoe UI", sans-serif; white-space: nowrap; } .bname .borderlbl { display: block; width: max-content; height: 20px; box-sizing: border-box; }
 .landsvg { display: inline-block; width: 1.45em; height: 1.05em; vertical-align: -.15em; }
 .landsvg svg { width: 100%; height: 100%; display: block; }

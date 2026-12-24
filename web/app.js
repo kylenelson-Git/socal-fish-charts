@@ -186,13 +186,13 @@ function unpack(s) {
   for (let k = 0; k < b.length; k++) u[k] = b.charCodeAt(k);
   if (t === 'i16') return new Int16Array(u.buffer); if (t === 'i8') return new Int8Array(u.buffer); if (t === 'u8') return u;
   if (t === 'q8') { const o = new Int16Array(u.length); for (let k = 0; k < u.length; k++) o[k] = u[k] ? Math.round((u[k] / 4.5) ** 2) : 0; return o; }   // depth in m, square-root steps
-  const o = new Int16Array(u.length);
+  const o = new Int16Array(u.length); o.half = t === 't8' ? 5 : t === 't15' ? 7.5 : t === 't16' ? 8 : t === 'c8' ? 8.4 : .5;   // half of one rounding step: how far the painted map may smooth it
   for (let k = 0; k < u.length; k++) { const v = u[k]; o[k] = t === 'g8' ? v * 10 : v === 255 ? -9999 : t === 't8' ? 5500 + 10 * v : t === 't15' ? 5000 + 15 * v : t === 't16' ? 4500 + 16 * v : Math.round((v / 60 - 2) * 1000); }   // t15: Baja's 50-88 °F in 0.15° steps; t16: the day maps' 45-85.6 °F in 0.16° steps (history.json since Dec 15, 2026)
   return o;
 }
 let G = null;
 function sampler(arr, scale, floor = -9000, grid = null) {   // grid: the chart's own (G) unless another is given (Baja's)
-  return (lat, lon) => {
+  const f = (lat, lon) => {
     const g = grid || G, x = (lon - g.lon0) / g.res, y = (lat - g.lat0) / g.res;
     if (!(x >= 0 && y >= 0 && x <= g.nx - 1 && y <= g.ny - 1)) return null;
     const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, i1 = Math.min(i + 1, g.nx - 1), j1 = Math.min(j + 1, g.ny - 1);
@@ -201,6 +201,14 @@ function sampler(arr, scale, floor = -9000, grid = null) {   // grid: the chart'
     add(i, j, (1 - fx) * (1 - fy)); add(i1, j, fx * (1 - fy)); add(i, j1, (1 - fx) * fy); add(i1, j1, fx * fy);
     return w > 0.35 ? s / w / scale : null;
   };
+  f.raw = { v: arr, scale, floor, half: arr.half || .5, grid }; return f;   // the readings themselves, for painting (paintOf) and the break lines
+}
+// The chart's own temperatures. Taps, the crosshair and the Trip plan read the wide-range copy (0.15°F steps); the colors are painted from the finer one
+// (0.1°F) unless the water is outside what that one can hold.
+function chartTemp(a) {
+  const f = sampler(unpack(a.temp15 || a.temp), 100); if (!a.temp15 || !a.temp) return f;
+  const v = unpack(a.temp); if (v.length === f.raw.v.length && !v.some(t => t === 5500 || t === 8040)) f.raw = { v, scale: 100, floor: -9000, half: v.half, grid: null };
+  return f;
 }
 // Baja to Cabo (data/baja.json, pipeline/baja.py; loaded the first time the map goes south of Ensenada): BT = NASA's satellite
 // temperature map (MUR) with its breaks, degree lines and coastline; BC = the Navy model's drift, now and every 6 hours to 3 days.
@@ -210,11 +218,12 @@ let BJ = null, BT = null, BC = null, bjP = null;
 // History days stay the chart's own (Baja has today only).
 const SEAM = .15;
 function withBaja(f) {
-  return (lat, lon) => {
+  const both = (lat, lon) => {
     const a = f(lat, lon); if (!BT || lat > BT.top || (a != null && lat >= G.lat0 + SEAM)) return a;
     const b = BT.f(lat, lon); if (b == null) return a; if (a == null) return b;
     const w = (lat - G.lat0) / SEAM; return w <= 0 ? b : w >= 1 ? a : a * w + b * (1 - w);
   };
+  both.chart = f; return both;
 }
 const inChartGrid = (lat, lon) => !!G && lat >= G.lat0 && lat <= G.lat0 + G.res * (G.ny - 1) && lon >= G.lon0 && lon <= G.lon0 + G.res * (G.nx - 1);
 const bajaTempHere = (lat, lon) => !!BT && dayIdx == null && !inChartGrid(lat, lon) && BT.f(lat, lon) != null;   // the readout names the source
@@ -567,42 +576,65 @@ const chlDay = i => D.chl.days[i] + (D.chl.est && D.chl.est[i] ? ` (${D.chl.est[
 let range = [60, 75];
 
 // ---------- water overlay (drawn per tile in Web Mercator, so it lines up with the chart at every zoom) ----------
-const Water = L.GridLayer.extend({
-  createTile(c) {
-    const t = document.createElement('canvas'), s = this.getTileSize(); t.width = s.x; t.height = s.y;
-    if (!D || S.ov === 'none') return t;
-    const ctx = t.getContext('2d'), img = ctx.createImageData(s.x, s.y), px = img.data, n = 256 * Math.pow(2, c.z);
-    const lons = new Float64Array(s.x), lats = new Float64Array(s.y);
-    for (let x = 0; x < s.x; x++) lons[x] = (c.x * s.x + x + .5) / n * 360 - 180;
-    for (let y = 0; y < s.y; y++) { const m = Math.PI * (1 - 2 * (c.y * s.y + y + .5) / n); lats[y] = Math.atan(Math.sinh(m)) * 180 / Math.PI; }
-    const f = S.ov === 'chl' ? chlNow : temp, lut = S.ov === 'chl' ? CHL : SST;
-    const [lo, hi] = S.ov === 'chl' ? D.chl.range : range, span = hi - lo || 1;
-    const tb = S.tBand && S.ov === 'temp' ? [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] : null;   // highlight a temperature range, dim the rest
-    for (let y = 0; y < s.y; y++) for (let x = 0; x < s.x; x++) {
-      const v = f(lats[y], lons[x]); if (v == null) continue;
-      const k = Math.max(0, Math.min(255, Math.round((v - lo) / span * 255))), p = (y * s.x + x) * 4;
-      px[p] = lut[k * 3]; px[p + 1] = lut[k * 3 + 1]; px[p + 2] = lut[k * 3 + 2]; px[p + 3] = !tb || (v >= tb[0] && v <= tb[1]) ? 255 : 52;
-    }
-    ctx.putImageData(img, 0, 0);
-    // cut the land out with the coastline (even-odd, so bays stay open)
-    const ox = c.x * s.x, oy = c.y * s.y, pt = q => map.project([q[1], q[0]], c.z);
-    ctx.globalCompositeOperation = 'destination-out'; ctx.beginPath();
-    for (const ring of [D.land, ...D.rings]) { ring.forEach((q, k) => { const p = pt(q); k ? ctx.lineTo(p.x - ox, p.y - oy) : ctx.moveTo(p.x - ox, p.y - oy); }); ctx.closePath(); }
-    ctx.fill('evenodd');
-    // Baja: its own coastline (NASA's map's land, every 2 miles), in a pass of its own: in one even-odd pass the strip where the two
-    // coastlines overlap would count twice and come back as water
-    if (BT && S.ov === 'temp' && lats[s.y - 1] <= BT.top + .05) {
-      const la0 = lats[s.y - 1] - .02, la1 = lats[0] + .02, lo0 = lons[0] - .02, lo1 = lons[s.x - 1] + .02; let any = false; ctx.beginPath();
-      for (const { r, bb } of BT.rings) { if (bb[0] > la1 || bb[1] < la0 || bb[2] > lo1 || bb[3] < lo0) continue; any = true;
-        r.forEach((q, k) => { const p = pt(q); k ? ctx.lineTo(p.x - ox, p.y - oy) : ctx.moveTo(p.x - ox, p.y - oy); }); ctx.closePath(); }
-      if (any) ctx.fill('evenodd');
-    }
-    ctx.globalCompositeOperation = 'source-over';
-    return t;
-  },
-});
+const SHORE_Z = 11;   // from here in, the color ends at the shoreline in NOAA's bottom picture, not at the chart's rough outline of the coast
+const smoothed = new WeakMap(), evened = raw => { let F = smoothed.get(raw.v); if (!F) { const g = raw.grid || G; smoothed.set(raw.v, F = SFCWater.fine({ v: raw.v, nx: g.nx, ny: g.ny, floor: raw.floor, half: raw.half }, 8)); } return F; };
+const sheetOf = (raw, la, lo, out, reach, only) => { const g = raw.grid || G; return SFCWater.sheet(evened(raw), { ...raw, nx: g.nx, ny: g.ny }, g, la, lo, out, reach, only); };
+// The numbers painted for a tile's rows and columns: a map's readings with the file's rounding evened out (relief.js), empty exactly where the map is.
+// reach (nm): also that far past the last reading, but only beside land. A gap in the water itself (a day's clouds) stays empty.
+function paintOf(f, la, lo, reach = 0) {
+  const out = new Float32Array(la.length * lo.length), own = f.chart || f, raw = own.raw;
+  if (!raw) { la.forEach((a, y) => lo.forEach((o, x) => { const v = f(a, o); out[y * lo.length + x] = v == null ? NaN : v; })); return out; }
+  const now = todayTemp(), full = now && (now.chart || now).raw, dry = reach && !raw.grid && full ? n => !(full.v[n] > full.floor) : null; sheetOf(raw, la, lo, out, dry ? reach : 0, dry);
+  if (!f.chart || !BT || Math.min(la[0], la[la.length - 1]) > BT.top) return out;
+  const b = sheetOf(BT.f.raw, la, lo, new Float32Array(out.length), 0, null), W = lo.length;   // the Baja map beside and below the chart's own, eased together along the seam (withBaja)
+  for (let y = 0; y < la.length; y++) { if (la[y] > BT.top) continue; const w = Math.max(0, Math.min(1, (la[y] - G.lat0) / SEAM)); for (let x = 0, i = y * W; x < W; x++, i++) { const p = out[i], q = b[i]; if (q !== q) continue; if (p !== p) out[i] = q; else if (w < 1) out[i] = p * w + q * (1 - w); } }
+  return out;
+}
+// What the bottom picture under a tile says: where its water is, and how the light falls on the bottom there (SFCWater.reading). It is the picture the map has
+// already loaded (never asked for again), so with none there, or over the chart, the color lies flat and ends at the chart's coastline.
+let picCtx = null;
+function bottomOf(c) {
+  if (!map.hasLayer(relief)) return null; const e = (relief._tiles || {})[relief._tileCoordsToKey(c)], t = e && e.loaded && e.el; if (!t || !t.width) return null;
+  if (t._read !== undefined) return t._read; t._read = null;
+  try {
+    const W = 256 * DPR; if (!picCtx) { const cv = document.createElement('canvas'); cv.width = cv.height = W; picCtx = cv.getContext('2d', { willReadFrequently: true }); }
+    picCtx.clearRect(0, 0, W, W); picCtx.drawImage(t, 0, 0, W, W); t._read = SFCWater.reading(picCtx.getImageData(0, 0, W, W).data, W, reliefSig === 'sharp');
+  } catch (e) { console.warn('bottom under the color', e); }
+  return t._read;
+}
+function drawWater(t, c) {
+  const W = 256 * DPR, ctx = t.getContext('2d'); t.width = t.height = W; t.lit = false; if (!D || S.ov === 'none') return;
+  const n = W * Math.pow(2, c.z), lo = new Float64Array(W), la = new Float64Array(W), ox = c.x * W, oy = c.y * W;
+  for (let i = 0; i < W; i++) { lo[i] = (ox + i + .5) / n * 360 - 180; la[i] = Math.atan(Math.sinh(Math.PI * (1 - 2 * (oy + i + .5) / n))) * 180 / Math.PI; }
+  const chl = S.ov === 'chl', f = chl ? chlNow : temp, lut = chl ? CHL : SST, [from, to] = chl ? D.chl.range : range, bot = bottomOf(c), sea = bot && bot.sea && c.z >= SHORE_Z ? bot.sea : null; if (!f) return;
+  const img = ctx.createImageData(W, W), band = S.tBand && S.ov === 'temp' ? [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] : null;   // highlight a temperature range, dim the rest
+  SFCWater.paint({ v: paintOf(f, la, lo, sea ? 1 : 0), W, lo: from, hi: to, lut, band, light: bot && bot.light, sea, out: img.data }); ctx.putImageData(img, 0, 0); t.lit = !!bot; if (sea) return;
+  // cut the land out with the coastline (even-odd, so bays stay open)
+  const pt = q => map.project([q[1], q[0]], c.z).multiplyBy(DPR);
+  ctx.globalCompositeOperation = 'destination-out'; ctx.beginPath();
+  for (const ring of [D.land, ...D.rings]) { ring.forEach((q, k) => { const p = pt(q); k ? ctx.lineTo(p.x - ox, p.y - oy) : ctx.moveTo(p.x - ox, p.y - oy); }); ctx.closePath(); }
+  ctx.fill('evenodd');
+  // Baja: its own coastline (NASA's map's land, every 2 miles), in a pass of its own: in one even-odd pass the strip where the two
+  // coastlines overlap would count twice and come back as water
+  if (BT && S.ov === 'temp' && la[W - 1] <= BT.top + .05) {
+    const la0 = la[W - 1] - .02, la1 = la[0] + .02, lo0 = lo[0] - .02, lo1 = lo[W - 1] + .02; let any = false; ctx.beginPath();
+    for (const { r, bb } of BT.rings) { if (bb[0] > la1 || bb[1] < la0 || bb[2] > lo1 || bb[3] < lo0) continue; any = true;
+      r.forEach((q, k) => { const p = pt(q); k ? ctx.lineTo(p.x - ox, p.y - oy) : ctx.moveTo(p.x - ox, p.y - oy); }); ctx.closePath(); }
+    if (any) ctx.fill('evenodd');
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+const Water = L.GridLayer.extend({ createTile(c) { const t = document.createElement('canvas'); drawWater(t, c); return t; } });
 const waterCredit = d => `Water: ${d && d.sharpVia ? esc(d.sharpVia) + ', ' : ''}NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP · ${d && d.chl && d.chl.s3 === false ? 'NOAA-21 (NESDIS)' : 'Copernicus Sentinel-3'}`;
-const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, attribution: waterCredit() });
+const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, maxNativeZoom: 16, attribution: waterCredit() });
+// The color is there at once; the bottom comes into it as each picture lands, a tile or two a frame so the map keeps moving
+const litQ = new Set(); let litRaf = 0;
+function litNext() {
+  litRaf = 0; const t0 = performance.now();
+  for (const k of litQ) { litQ.delete(k); const w = map.hasLayer(water) && (water._tiles || {})[k]; if (w && w.el.width && !w.el.lit) drawWater(w.el, w.coords); if (performance.now() - t0 > 8) break; }
+  if (litQ.size) litRaf = requestAnimationFrame(litNext);
+}
+relief.on('tileload', e => { litQ.add(relief._tileCoordsToKey(e.coords)); if (!litRaf) litRaf = requestAnimationFrame(litNext); });
 // the sharp map came from NASA's archive while NOAA's server was down (pipeline/l3s_nasa.py): the map's credit says so
 function creditWater() {
   const a = waterCredit(D), c = map.attributionControl; if (a === water.options.attribution) return;
@@ -1825,34 +1857,63 @@ const canvasR = L.canvas({ pane: 'lines', padding: .3 });
 function buildLines() {
   breaks.clearLayers(); iso.clearLayers(); fm.clearLayers();
   const ll = line => line.map(p => [p[1], p[0]]);
-  const brk = D.brk.map(ll);
   for (const g of D.iso || []) for (const line of g.lines) iso.addLayer(L.polyline(ll(line), { renderer: canvasR, color: '#fff', weight: Number.isInteger(g.f) ? 1.4 : .8, opacity: .75, interactive: false }));
-  if (BT && dayIdx == null) {   // Baja's breaks and degree lines where the chart's own don't reach (so no water gets two sets)
+  if (BT && dayIdx == null) {   // Baja's degree lines where the chart's own don't reach (so no water gets two sets)
     const mine = p => p[1] <= G.lat0 + .004 || !inChartGrid(p[1], p[0]);
     const south = line => { const out = []; let run = []; for (const p of line) { if (mine(p)) run.push(p); else { if (run.length > 1) out.push(run); run = []; } } if (run.length > 1) out.push(run); return out; };
-    for (const line of BT.brk || []) for (const seg of south(line)) brk.push(ll(seg));
     for (const g of BT.iso || []) for (const line of g.lines) for (const seg of south(line)) iso.addLayer(L.polyline(ll(seg), { renderer: canvasR, color: '#fff', weight: Number.isInteger(g.f) ? 1.4 : .8, opacity: .75, interactive: false }));
   }
   for (const g of D.contFm) for (const line of g.lines) {
     const fifty = g.label === 50;
     fm.addLayer(L.polyline(ll(line), { renderer: canvasR, color: fifty && S.preset === 'rockfish' ? '#ffb020' : '#13283f', weight: fifty && S.preset === 'rockfish' ? 2.6 : 1, opacity: fifty && S.preset === 'rockfish' ? .95 : .55, dashArray: g.label >= 500 ? '4 4' : null, interactive: false }));
   }
-  // a break is a cream line in an ink channel, so it shows on every color of the map; every channel first, so none cuts a line it crosses
-  for (const [color, weight] of [['#111D22', 4.4], ['#FAF6EE', 1.8]]) for (const l of brk) breaks.addLayer(L.polyline(l, { renderer: canvasR, color, weight, opacity: 1, interactive: false }));
-  lineRules(true);
+  drawBreaks(); lineRules(true);
 }
 
-// The smallest break loops wait until zoom 10, and the depth lines step back under the temperature colors (spec: "Labels on the map").
+// ---------- temperature breaks: one line down the steepest part of each (spec: "Better maps than the rivals", part 1) ----------
+// The chart's file draws a break as the outline of the water that changes fast enough to count (D.brk). The Trip plan reads those outlines; the map draws one
+// line inside each instead (SFCWater.breakLines, worked out in the background), thicker where the water changes faster, by the Trip plan's own words for it.
+// No other water is ever called a break.
+const brkDone = new WeakMap(), brkRun = new WeakSet(), brkInk = g => (g >= BRK_STRONG ? 3.4 : g >= BRK_MOD ? 2.2 : 1.4), brkFrom = z => (z <= 8 ? BRK_STRONG : z === 9 ? BRK_MOD : 0), BRK_PX = 30;
+let brkAll = [];
+function breaksOf(rings, raw) {   // the lines for one map's outlines, or null while they're being worked out
+  if (!rings || !rings.length || !raw) return []; const had = brkDone.get(rings); if (had) return had; if (brkRun.has(rings)) return null; brkRun.add(rings);
+  const g = raw.grid || G, job = { kind: 'breaks', rings, v: evened(raw).v, nx: g.nx, ny: g.ny, lat0: g.lat0, lon0: g.lon0, res: g.res, per: raw.scale }, put = l => { brkDone.set(rings, l); brkRun.delete(rings); drawBreaks(); lineRules(true); legend(); labelsSoon(); };
+  const here = () => setTimeout(() => { let l = []; try { l = SFCWater.breakLines(job); } catch (e) { console.warn('break lines', e); } put(l); });
+  if (DW.ok()) DW.run(job, { width: 1 }).then(r => (r && r.cs ? put(r.cs) : here()), here); else here();
+  return null;
+}
+function drawBreaks() {
+  breaks.clearLayers(); brkAll = []; if (!D || !temp) return;
+  const own = temp.chart || temp; brkAll = (breaksOf(D.brk, own.raw) || []).slice();
+  if (BT && dayIdx == null) {   // Baja's breaks where the chart's own don't reach (so no water gets two sets)
+    const mine = p => p[0] <= G.lat0 + .004 || !inChartGrid(p[0], p[1]);
+    for (const l of breaksOf(BT.brk, BT.f.raw) || []) { let run = null; const end = () => { if (run && run.p.length > 1) { run.max = Math.max(...run.g); brkAll.push(run); } run = null; }; l.p.forEach((p, i) => { if (!mine(p)) { end(); return; } run = run || { p: [], g: [], nm: l.nm }; run.p.push(p); run.g.push(l.g[i]); }); end(); }
+    brkAll.sort((a, b) => b.max - a.max);
+  }
+  // a cream line in an ink channel, so it shows on every color of the map; every channel first, so none cuts a line it crosses
+  for (const ink of [true, false]) for (const l of brkAll) for (let i = 0; i < l.p.length - 1;) { const w = brkInk(l.g[i]); let j = i + 1; while (j < l.p.length - 1 && brkInk(l.g[j]) === w) j++;
+    const m = L.polyline(l.p.slice(i, j + 1), { renderer: canvasR, color: ink ? '#111D22' : '#FAF6EE', weight: ink ? w + 3 : w, opacity: 1, interactive: false }); m.brk = l; m.g = l.g[i]; breaks.addLayer(m); i = j; }
+}
+
+// Zoomed out only the sharp breaks show, moderate ones from zoom 9 and all of them from 10; short ones wait for 10 too. The depth lines step back under the
+// temperature colors (spec: "Labels on the map").
 let lineSig = '';
-const isLoop = l => { const p = l.getLatLngs().flat(); return p.length > 2 && p[0].distanceTo(p[p.length - 1]) < 60; };
-const linePx = l => { const b = l.getBounds(), p = map.project(b.getNorthWest()), q = map.project(b.getSouthEast()); return Math.max(q.x - p.x, q.y - p.y); };
-const breakMin = z => (z <= 9 ? 10 : 0), depthInk = z => (!(tempsOn() && S.ov !== 'none') ? .55 : z <= 8 ? .16 : z === 9 ? .28 : .4);
+const linePx = l => { let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const q of l.p) { const p = map.project(q); x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); } return Math.max(x1 - x0, y1 - y0); };
+const brkShows = (l, z) => l.max >= brkFrom(z) && (z > 9 || linePx(l) >= BRK_PX), depthInk = z => (!(tempsOn() && S.ov !== 'none') ? .55 : z <= 8 ? .16 : z === 9 ? .28 : .4);
 function lineRules(again) {
-  const z = map.getZoom(), ink = depthInk(z), sig = `${breakMin(z) ? z : 10}|${ink}`; if (!again && sig === lineSig) return; lineSig = sig;
-  breaks.eachLayer(l => { const o = isLoop(l) && linePx(l) < breakMin(z) ? 0 : 1; if (l.options.opacity !== o) l.setStyle({ opacity: o }); });
+  const z = map.getZoom(), ink = depthInk(z), sig = `${Math.min(z, 10)}|${ink}`; if (!again && sig === lineSig) return; lineSig = sig;
+  const on = new Map(brkAll.map(l => [l, brkShows(l, z)])); breaks.eachLayer(l => { const o = on.get(l.brk) ? 1 : 0; if (l.options.opacity !== o) l.setStyle({ opacity: o }); });
   fm.eachLayer(l => { if (l.options.color === '#13283f' && l.options.opacity !== ink) l.setStyle({ opacity: ink }); });
 }
 map.on('zoomend', () => lineRules());
+// The water a mile to each side of a break's sharpest place in view, square to it: { ll, g, a and b (each side's place and temperature) }, or null
+function brkSides(l, seen) {
+  const at = l.p.map((p, i) => i).filter(i => l.g[i] >= BRK_MOD && seen(l.p[i])).sort((i, j) => l.g[j] - l.g[i]).slice(0, 40), out = [];
+  for (const i of at) { const p = l.p[i], q = l.p[Math.min(l.p.length - 1, i + 2)], o = l.p[Math.max(0, i - 2)], k = Math.cos(p[0] * Math.PI / 180); let tx = (q[1] - o[1]) * k, ty = q[0] - o[0]; const n = Math.hypot(tx, ty); if (!n) continue; tx /= n; ty /= n;
+    const side = s => { const la = p[0] + tx * s / 60, lo = p[1] - ty * s / 60 / k; return { la, lo, t: temp(la, lo) }; }, a = side(1), b = side(-1); if (a.t == null || b.t == null || Math.abs(a.t - b.t) < .8 || onLand(a.la, a.lo) || onLand(b.la, b.lo)) continue; out.push({ ll: L.latLng(p[0], p[1]), g: l.g[i], a, b }); }
+  return out;
+}
 
 let mkZ = null;
 const markZ = () => { const z = map.getZoom(); return z >= 13 ? 2 : z >= 11 ? 1 : z >= 10 ? 0 : z >= 8 ? -2 : -3; };
@@ -1917,6 +1978,8 @@ function legend() {
   if (D && D.chl && tempsOn() && S.ov === 'chl') { const [a, b] = D.chl.range; strip = { name: 'Water color', lo: 'clear', hi: 'green', css: cssRamp(CHL) }; parts.push(`<div class="sc"><div class="lt">Water color, mg/m³ chlorophyll</div><div class="bar" style="background:${cssRamp(CHL)}"></div><div class="ends"><span>${(10 ** a).toFixed(2)} clear</span><span>${(10 ** b).toFixed(1)} green</span></div></div>`); }
   else if (D && tempsOn() && S.ov === 'temp') { strip = { name: 'Water temp', lo: range[0].toFixed(1), hi: `${range[1].toFixed(1)}°F`, css: cssRamp(SST) }; parts.push(`<div class="sc"><div class="lt">Water temp, °F${tempsBlend() && dayIdx == null ? ' · blend, no sharp map' : ''}${dayIdx != null && HIST ? ` · <b>${lab(HIST.days[dayIdx].day)}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${range[0].toFixed(1)}</span><span>${range[1].toFixed(1)}</span></div></div>`); }
   if (D && tempsOn() && S.ov === 'temp' && S.tBand) parts.push(`<div class="lg"><i style="background:#fff;border-color:#0b2239"></i>bright = ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°F</div>`);
+  if (S.breaks && tempsOn() && S.ov === 'temp' && brkAll.length) { const z = map.getZoom(), wait = z <= 8 ? 'moderate and weak' : z === 9 ? 'weak' : '';
+    parts.push(`<div class="lg brkk"><i class="b3"></i>sharp${z >= 9 ? '<i class="b2"></i>moderate' : ''}${z >= 10 ? '<i class="b1"></i>weak' : ''} temperature break${wait ? `<span>Zoom in for ${wait} ones</span>` : ''}</div>`); }
   const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax);
   const depth = (lo, hi, css) => { strip = strip || { name: 'Depth', lo, hi: `${hi} ft`, css, note: /^Backup/.test(detailStatus) ? 'Backup' : /^Approx/.test(detailStatus) ? 'Approx.' : /^Detail un/.test(detailStatus) ? 'No detail' : '' }; };
   if (S.mode === 'gray' && S.tone === 'bands') { depth('0', `${DSHADE[DSHADE.length - 2][0].toLocaleString('en-US')}+`, bandCss()); parts.push(`<div class="sc"><div class="lt">Depth, feet</div><div class="bar" style="background:${bandCss()}"></div>${[0, 1].map(r => `<div class="ticks t2">${DSHADE.slice(0, -1).map((b, i) => i % 2 === r ? `<span style="left:${(i + 1) * 12.5}%">${b[0]}</span>` : '').join('')}</div>`).join('')}${map.getZoom() < 9 ? '<div class="fine">Zoom in for the depth colors.</div>' : ''}</div>`); }
@@ -1981,11 +2044,11 @@ function legend() {
 }
 let rt = null;
 map.on('moveend', () => { if (!D || !S.stretch || S.ov !== 'temp') return; clearTimeout(rt); rt = setTimeout(() => { const o = range.join(); computeRange(); if (range.join() !== o) { water.redraw(); legend(); } }, 250); });
-map.on('zoomend', () => { if (D && markZ() !== mkZ) buildMarkers(); if ((S.tone === 'bands' || S.tone === 'relief') && S.mode === 'gray') { reliefSync(); legend(); } });   // spot markers: only when their labels change (v0.10.1)
+map.on('zoomend', () => { if (S.breaks && tempsOn() && S.ov === 'temp' && brkAll.length) legend(); if (D && markZ() !== mkZ) buildMarkers(); if ((S.tone === 'bands' || S.tone === 'relief') && S.mode === 'gray') { reliefSync(); legend(); } });   // spot markers: only when their labels change (v0.10.1)
 map.on('moveend', () => { if (reliefOn() && (S.rfit || RFIT)) fitSoon(); });
 
 // ---------- apply settings ----------
-let depthSig = '', curSig = '', tbSig = '', tagSig = null, cynSig = null;
+let botWas = false, depthSig = '', curSig = '', tbSig = '', tagSig = null, cynSig = null;
 function apply() {
   if (S.mode !== 'temps' && S.mode !== 'wind') S.under = S.mode; if (S.mode !== 'wind') S.temps = S.mode === 'temps';   // each button's memory (Wind's own: wxTemps, wxCur)
   if (S.mode !== 'wind' && wxF != null) { wxStop(); wxF = null; wxRO(); }   // an hour picked in Wind stays in Wind
@@ -2011,7 +2074,7 @@ function apply() {
   if (cOp > 0 && !map.hasLayer(chart)) chart.addTo(map); if (!(cOp > 0) && map.hasLayer(chart)) map.removeLayer(chart);   // a hidden chart downloads nothing
   const wantWater = tempsOn() && S.ov !== 'none';
   if (wantWater && !map.hasLayer(water)) water.addTo(map); if (!wantWater && map.hasLayer(water)) map.removeLayer(water);
-  water.setOpacity(S.ovOp);
+  water.setOpacity(S.ovOp); if (map.hasLayer(relief) !== botWas) { botWas = !botWas; if (D && map.hasLayer(water)) water.redraw(); }
   const tsig = [S.tBand, S.tMin, S.tMax].join(); if (tsig !== tbSig) { tbSig = tsig; if (D && map.hasLayer(water)) water.redraw(); }
   const wantDepth = depthWanted() && !wx, sig = [S.mode === 'sat' ? 'gray' : S.mode, S.tone, S.dBand, S.dMin, S.dMax, S.dShallow, S.dShallowFt, S.dCont, S.hard, S.steep, S.tone === 'bands' && S.mode === 'gray', S.rfit].join();
   if (wantDepth && !map.hasLayer(depthL)) { depthL.addTo(map); depthSig = sig; }
@@ -2306,14 +2369,20 @@ function farOf(ll) {   // from the boat while its position is fresh, else from t
   return from ? `${nmBetween(from, ll).toFixed(1)} nm from ${boat ? 'the boat' : 'port'}` : '';
 }
 function rdDist() { const el = $('#rdFar'); if (el && rdArgs) el.textContent = farOf(rdArgs[0]); }
-let rdLand = false, rdSure = false, rdHtml = '', rdOldHtml = '';
+let rdLand = false, rdSure = false, rdNear = false, rdHtml = '', rdOldHtml = '';
 function rdFresh() {   // the three numbers again: the forecast arrived, or its hour moved on
   const el = $('#rdNums'), ll = rdArgs && rdArgs[0]; if (!el || !ll || $('#readout').hidden) return;
-  const t = temp ? temp(ll.lat, ll.lng) : null, html = rdNums(ll, t), old = rdOldNote(ll, t);
+  const t = tempBy(ll), html = rdNums(ll, t), old = rdOldNote(ll, t);
   if (html !== rdHtml) el.innerHTML = rdHtml = html; if (old !== rdOldHtml) $('#rdOld').innerHTML = rdOldHtml = old;
 }
 setInterval(() => { if (!$('#readout').hidden) { rdDist(); rdFresh(); } }, 15000);
 const wxEnded = () => !!W && W.T[W.T.length - 1] < Date.now() - 3 * 36e5;   // the forecast saved on this phone doesn't reach now, whatever hour is picked
+// The temperature at a place. Close in, the color runs up to a mile past the last reading to reach the real shoreline; a tap there gives that nearest reading,
+// and says it is the nearest water's (rdNear)
+function tempBy(ll) {
+  const t = temp ? temp(ll.lat, ll.lng) : null; if (t != null || !temp || S.ov !== 'temp' || !map.hasLayer(water) || !map.hasLayer(relief) || map.getZoom() < SHORE_Z || !inChartGrid(ll.lat, ll.lng)) return t;
+  const f = temp.chart || temp; if (!f.raw) return t; const v = paintOf(temp, [ll.lat], [ll.lng], 1)[0]; return v === v ? v : null;
+}
 function rdOldNote(ll, t) {   // old data says so without a tap, and under More too
   const p = W ? wxPoint(ll, wxFrame()) : null, out = [], now = dayIdx == null && t != null, baja = now && bajaTempHere(ll.lat, ll.lng), k = now && !baja ? tempsLook() : null, bd = baja ? daysSince(BT.day) : 0, end = W ? W.T[W.T.length - 1] : 0;
   if (k && k.late) out.push(`Water temperature is from ${k.words}.`); else if (bd >= 3) out.push(`Water temperature is from ${lab(BT.day)}, ${daysOld(bd)}.`);
@@ -2368,12 +2437,12 @@ function showReadout(ll, spot = null, buoy = null) {
   const pinOff = spot?.id && areaIssue(ll, areaFish());   // a built-in spot that's closed or unconfirmed gets no directions
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
-  const t = temp ? temp(ll.lat, ll.lng) : null, c = chlNow ? chlNow(ll.lat, ll.lng) : null;
+  const t = tempBy(ll), c = chlNow ? chlNow(ll.lat, ll.lng) : null;
   const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
   const cls = v => v < .12 ? 'clear blue' : v < .25 ? 'blue-green' : v < .6 ? 'green' : 'dirty green';
   const ageI = c != null && chlAge ? chlAge[Math.round((ll.lat - G.lat0) / G.res) * G.nx + Math.round((ll.lng - G.lon0) / G.res)] : -1;
   const ftNow = depthAt(ll), dCoarse = depth ? depth(ll.lat, ll.lng) : null;
-  rdSure = ftNow != null && ftNow <= 0; rdLand = rdSure || (ftNow === undefined && dCoarse != null && dCoarse <= 0);   // sure: the survey says land, not only the rough chart
+  rdSure = ftNow != null && ftNow <= 0; rdNear = t != null && !!temp && temp(ll.lat, ll.lng) == null; rdLand = rdSure || rdNear || (ftNow === undefined && dCoarse != null && dCoarse <= 0);   // sure: the survey says land, not only the rough chart
   const depthHtml = ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">${depthSrcUsgs(ll) ? 'USGS 1 m survey' : 'NOAA depth survey'}</span>`
     : `${dCoarse == null ? '—' : '≈' + ftText(dCoarse * 3.28084)} <span class="fine">coarse grid, checking NOAA…</span>`;
   r.innerHTML = `
@@ -2428,7 +2497,7 @@ function showReadout(ll, spot = null, buoy = null) {
   if (ftNow != null && ftNow <= 0) onLand();
   if (ftNow === undefined) {
     const mine = () => !!rdArgs && rdArgs[0] === ll && !r.hidden;   // a slow answer for the last tap never lands on this one
-    const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false; el.innerHTML = `<strong>${ftText(ft)}</strong> <span class="fine">NOAA depth survey</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = rdDeep(ft); if (ft != null) { rdLand = rdSure = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
+    const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false; el.innerHTML = `<strong>${ftText(ft)}</strong> <span class="fine">NOAA depth survey</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = rdDeep(ft); if (ft != null) { rdSure = ft <= 0; rdLand = rdSure || rdNear; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
     fetchDepth(ll).then(show).catch(() => false).then(ok => { if (!ok && mine()) { const el = $('#rdDepth .fine'); if (el) el.textContent = 'coarse grid (NOAA depth tiles unavailable right now)'; } });
   }
 }
@@ -2452,7 +2521,7 @@ function hud() {
   if (!S.cross) return;
   cancelAnimationFrame(hudRaf);
   hudRaf = requestAnimationFrame(() => {
-    const ll = map.getCenter(), ft = depthAt(ll), t = temp ? temp(ll.lat, ll.lng) : null, day = dayIdx != null && HIST ? ` ${lab(HIST.days[dayIdx].day)}` : '';   // a day or an hour the map was moved to is named beside its number
+    const ll = map.getCenter(), ft = depthAt(ll), t = tempBy(ll), day = dayIdx != null && HIST ? ` ${lab(HIST.days[dayIdx].day)}` : '';   // a day or an hour the map was moved to is named beside its number
     const inBay = !!bayAt(ll.lat, ll.lng), cd = !inBay && (C || BC) ? curDesc(curMapAt(ll.lat, ll.lng)) : null, at = curShown() !== 'off' && curSel ? ` ${curHour()}` : '';
     const cur = inBay ? 'Bay: tide sets the flow' : cd ? `<i class="cw">Current </i>${esc(curShort(cd))}${cd.word !== 'Slack' && cd.way !== 'none' ? ` to ${cd.comp}` : ''}${at}` : at ? `No current reading${at}` : '';
     const w = S.mode === 'wind' ? wxHud(ll) : null, dTxt = ft === undefined ? '…' : ft == null ? '—' : ft <= 0 ? 'land' : `${Math.round(ft).toLocaleString('en-US')} ft`, line = a => a.filter(Boolean).map(x => `<span>${x}</span>`).join(' ');
@@ -3688,6 +3757,13 @@ function fitLabels() {
   if (z >= 11) { townsN.filter(x => x.r !== 1).sort((x, y) => x.r - y.r).forEach(x => part(() => word(x))); if (names) (PLACES.piers || []).filter(p => p && Number.isFinite(p[1]) && Number.isFinite(p[2])).map(p => ({ n: p[0], ll: L.latLng(p[1], p[2]), r: 1.5, k: 'pier' })).forEach(x => part(() => word(x))); }
   // 9. the bait boats: the drawing, or with no room a small mark that still opens
   barges.forEach(({ x, q }, i) => { const big = place([[q.x - 17, q.y - 17]], 34, 34, `t${i}`); add(baitL, L.latLng(x.lat, x.lon), `baiticon${big ? '' : ' far'}`, `<div class="bm">${big ? BAIT_ICON : ''}</div>`, { pane: 'tags', size: 34, shape: [big ? [-17, -17, 34, 34] : [-6, -6, 12, 12]], title: x.name, tap: () => baitOpen(x) }); });
+  // 10. last, the warm and the cool side of the sharpest breaks on the screen, where both fit clear of everything: four breaks zoomed out, six close in
+  if (map.hasLayer(breaks) && D && temp) part(() => { let n = 0; const most = z <= 8 ? 4 : 6, w = 42, h = 21, seen = p => { const q = at(p[0], p[1]); return q.x > 24 && q.x < W - 24 && q.y > 14 && q.y < H - 14; }, had = [];
+    for (const l of brkAll) { if (n >= most || l.max < BRK_MOD) break; if (!brkShows(l, z)) continue;
+      for (const o of brkSides(l, seen)) { const p = at(o.ll.lat, o.ll.lng); if (had.some(q => Math.hypot(q.x - p.x, q.y - p.y) < 85)) continue;
+        const c = [o.a, o.b].map(s => { const q = at(s.la, s.lo), d = Math.hypot(q.x - p.x, q.y - p.y) || 1, ux = (q.x - p.x) / d, uy = (q.y - p.y) / d, off = Math.abs(ux) * w / 2 + Math.abs(uy) * h / 2 + 7; return [p.x + ux * off - w / 2, p.y + uy * off - h / 2]; });
+        if (!c.every(q => free(q[0], q[1], w, h))) continue; for (const q of c) take(q[0], q[1], w, h); had.push(p); n++;
+        [o.a, o.b].forEach((s, i) => { const warm = s.t > (i ? o.a : o.b).t; add(brkN, o.ll, 'brkt', `<span class="${warm ? 'w' : 'c'}" style="left:${Math.round(c[i][0] - p.x)}px;top:${Math.round(c[i][1] - p.y)}px">${s.t.toFixed(1)}°</span>`, { pane: 'tags', side: { warm, ...s, g: o.g } }); }); break; } } });
   // Only what changed is touched: a mark keeps its place on the page, so a finger, a keyboard or a drag on it is never cut off
   labBoxes = taken.slice(stays).map(o => map.containerPointToLayerPoint([o[0], o[1]])).map((p, i) => { const o = taken[stays + i]; return [p.x, p.y, p.x + o[2] - o[0], p.y + o[3] - o[1]]; }); labBoatAt = boatM ? map.latLngToLayerPoint(boatM.getLatLng()) : null;
   labBusy = true; const seen = new Set();
@@ -3720,7 +3796,7 @@ function labBoat(ll) {   // the boat moved: its place is cleared of labels, and 
   box.addEventListener('pointerdown', e => { if (e.isPrimary) on.clear(); on.add(e.pointerId); labDown = true; }, true);
   for (const k of ['pointerup', 'pointercancel']) addEventListener(k, up, true);
   addEventListener('pointermove', e => { if (labDown && e.pointerType === 'mouse' && !e.buttons) up(e); }, true); addEventListener('blur', () => { on.clear(); lifted(); }); }
-const spotNL = L.layerGroup().addTo(map);
+const spotNL = L.layerGroup().addTo(map), brkN = L.layerGroup().addTo(map);
 function landPart(ps) {   // a boat that stands for several landings: closer in until they part
   let z = map.getZoom() + 1; const pts = ps.map(p => L.latLng(p.lat, p.lon)), apart = z => pts.every((a, i) => pts.slice(i + 1).every(c => map.project(a, z).distanceTo(map.project(c, z)) >= boatSize(z) + 3)); while (z < 15 && !apart(z)) z++;
   map.setView(L.latLngBounds(pts).getCenter(), z);
@@ -10771,7 +10847,7 @@ async function load() {
   try {
     const [a, b] = await Promise.all([fetch('data/app.json', { cache: 'no-cache' }).then(chartFrom), harbors]);
     D = a; SP = b; G = D.grid; creditWater();
-    temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
+    temp = withBaja(chartTemp(D)); depth = sampler(unpack(D.depth), 1, -1);
     if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     if (S.port >= SP.ports.length) S.port = 0;
     keepWaters(); loadBad = false;
@@ -10806,7 +10882,7 @@ async function refreshData() {
     const a = await chartFrom(r);
     if (a && D && a.built !== D.built) {
       if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
-      D = a; G = D.grid; creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
+      D = a; G = D.grid; creditWater(); temp = withBaja(chartTemp(D)); depth = sampler(unpack(D.depth), 1, -1);
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
       buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); fresh = true;
       { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
@@ -11108,12 +11184,26 @@ if (window.sfcT) window.sfcT.v036 = { presetFish: () => ({ ...PRESET_SP }), edit
 if (window.sfcT) window.sfcT.trk = { ready: () => tracksOpen, cut: () => TDB.cut(), db: TDB, drawn: () => tracks.map(t => trackLine(t, 17).length), time: () => { for (const t of tracks) thinned.delete(t); const t0 = performance.now(); drawTracks(); return Math.round(performance.now() - t0); } };   // tools/test_track_lines.py
 if (window.sfcT) window.sfcT.labels = { fit: fitLabels, time: () => { fitLabels(); return Math.round(labMs); }, areas: () => (S.mpa && MPAS && S.mode !== 'wind' ? MPAS.areas.map(a => a.rings) : []), ports: () => LAND.ports.filter(p => landDays(p.id).length), towns: () => PLACES.towns, temps: () => D.buoys.filter(b => b.f24 != null).map(b => [b.lat, b.lon]),
   held: () => labDown, route: () => rpts.map(p => [p.lat, p.lng]),
-  lines: () => { const all = breaks.getLayers(), off = all.filter(l => l.options.opacity === 0), d = fm.getLayers().find(l => l.options.color === '#13283f'); return { all: all.length, shown: all.length - off.length, biggestHidden: Math.max(0, ...off.map(linePx)), openHidden: off.filter(l => !isLoop(l)).length, depth: d ? d.options.opacity : null }; } };
+  lines: () => { const z = map.getZoom(), off = brkAll.filter(l => !brkShows(l, z)), d = fm.getLayers().find(l => l.options.color === '#13283f'); return { all: brkAll.length, shown: brkAll.length - off.length, biggestHidden: Math.max(0, ...off.filter(l => l.max >= brkFrom(z)).map(linePx)), depth: d ? d.options.opacity : null }; } };
 if (window.sfcT) window.sfcT.track = { set: o => { if (rec) { Object.assign(rec, o); trackUI(); } } };
 if (window.sfcT) window.sfcT.layers = { apply, detail: w => { detailStatus = w; legend(); }, windAt, day: async k => { await loadHist(); await setDay(k); }, get S() { return S; }, tick: () => refreshRadarAge(), ready: () => curTried, breaks: () => JSON.stringify((D && D.brk || []).length) + JSON.stringify((D && D.brk || [])[0] || '').slice(0, 80), credits: () => creditList().map(h => { const e = document.createElement('div'); e.innerHTML = h; return e.innerText.replace(/\s+/g, ' ').trim(); }),
   on: () => [['water', water], ['chart', chart], ['sat', satL], ['relief', relief], ['wind', windL], ['cur', curL]].filter(x => map.hasLayer(x[1])).map(x => x[0]), ink: () => { let n = 0; for (const c of map.getPane('cur').querySelectorAll('canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 28) n = (n * 31 + d[i] + d[i + 3 - i % 4]) >>> 0; } return n; },
   lastHour: () => Math.max(...FC.G.map(g => (g.t0h + Math.min(FC.hours, g.hours ?? FC.hours)) * 36e5)), fix: (a, o) => { lastFix = { ll: L.latLng(a, o), t: Date.now() }; hud(); }, esri: () => { CFG.esriKey = 'k'; creditsUI(); },
   reading: (a, o) => { const t = temp(a, o), c = curShown() === 'off' ? null : curMapAt(a, o); return { day: tempsDayNow(), t: t == null ? null : +t.toFixed(2), cur: c && { kind: curPastOn() ? 'past' : fcAhead() ? 'fc' : 'now', solid: !fcAhead(), t: curSel ? curSel.t : null, kn: +(Math.hypot(c.u, c.v) * 1.94384).toFixed(3) } }; } };
+if (window.sfcT) { const tiles = () => Object.values(water._tiles || {}).filter(t => t.current && t.el.width).map(t => ({ c: t.coords, el: t.el, bot: bottomOf(t.coords), r: t.el.getBoundingClientRect() })), W = 256 * DPR, px = t => t.el.getContext('2d').getImageData(0, 0, W, W).data;
+  const la = (c, y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * (c.y * W + y + .5) / (W * 2 ** c.z)))) * 180 / Math.PI, lo = (c, x) => (c.x * W + x + .5) / (W * 2 ** c.z) * 360 - 180;
+  window.sfcT.maps = { breaks: () => brkAll, redraw: () => { computeRange(); water.redraw(); }, planG: (line, i) => { const s = breakStrength(todayTemp(), line, i); return s && s.g; }, paint: (a, b) => paintOf(temp, a, b), mid: () => { const t = tiles()[0]; if (!t) return null; const p = px(t); let a = 0; for (let i = 3; i < p.length; i += 4) a = Math.max(a, p[i]); return a ? { a } : null; },
+    settled: () => !litQ.size && !!D && (!map.hasLayer(breaks) || (!brkRun.has(D.brk) && !(BT && brkRun.has(BT.brk)))) && !(relief._tiles && map.hasLayer(relief) && Object.values(relief._tiles).some(t => t.current && !t.loaded && t.el.getAttribute && t.el.src && !t.el.complete)),
+    drawn: () => { const z = map.getZoom(), on = brkAll.filter(l => brkShows(l, z)), lit = new Set(); breaks.eachLayer(l => { if (l.options.opacity) lit.add(l.brk); }); return { all: brkAll.length, shown: lit.size, max: [...lit].map(l => l.max), same: on.length === lit.size, pieces: breaks.getLayers().filter(l => l.options.color === '#FAF6EE').map(l => [l.g, l.options.weight]) }; },
+    pairs: () => { const by = new Map(); for (const m of labOn.values()) if (m.lab.side) { const k = `${m.lab.ll.lat}|${m.lab.ll.lng}`, o = by.get(k) || {}; by.set(k, o); const s = m.lab.side, n = s.warm ? 'warm' : 'cool'; o[n] = parseFloat(m.lab.html.replace(/<[^>]*>/g, '')); o[`${n}At`] = temp(s.la, s.lo); o.g = s.g; } return [...by.values()]; },
+    colors: () => { let n = 0, lit = 0, dark = 0, mixed = 0; const off = []; for (const t of tiles()) { const p = px(t), c = t.c, Y = [], X = []; for (let i = 8; i < W; i += 16) { Y.push(la(c, i)); X.push(lo(c, i)); } const v = paintOf(temp, Y, X), sp = range[1] - range[0];
+        for (let y = 0; y < Y.length; y++) for (let x = 0; x < X.length; x++) { const k = ((8 + y * 16) * W + 8 + x * 16) * 4, q = v[y * X.length + x]; if (p[k + 3] !== 255 || q !== q) continue; const i = Math.max(0, Math.min(255, Math.round((q - range[0]) / sp * 255))) * 3, d = [0, 1, 2].map(j => p[k + j] - SST[i + j]); n++; off.push(Math.max(...d.map(Math.abs))); const up = d.some(e => e > 5), dn = d.some(e => e < -5); if (up && dn) mixed++; else if (up) lit++; else if (dn) dark++; } }
+      off.sort((a, b) => a - b); return { n, lit, dark, mixed, p99: off[Math.floor(off.length * .99)] }; },
+    halves: () => { let L0 = 0, R0 = 0, n = 0, k = 0; for (const t of tiles()) { const p = px(t), Y = [], X = []; for (let i = 8; i < W; i += 16) { Y.push(la(t.c, i)); X.push(lo(t.c, i)); } const v = paintOf(temp, Y, X); if (v.some(q => q !== q) || Y.some(a => X.some(o => onLand(a, o)))) continue; n++;
+        for (let y = 8; y < W; y += 16) for (let x = 8; x < W; x += 16) { if (Math.abs(x - W / 2) < 12) continue; k++; const a = p[(y * W + x) * 4 + 3] > 200; if (x < W / 2) L0 += a; else R0 += a; } } return { tiles: n, left: L0 / (k / 2), right: R0 / (k / 2) }; },
+    cover: () => { let n = 0, cut = 0, none = 0; const onLand = (a, o) => [D.land, ...D.rings].filter(r => ringLL(r, a, o)).length % 2 === 1; for (const t of tiles()) { const p = px(t), Y = [], X = []; for (let i = 8; i < W; i += 16) { Y.push(la(t.c, i)); X.push(lo(t.c, i)); } const v = paintOf(temp, Y, X); Y.forEach((a, y) => X.forEach((o, x) => { const q = v[y * X.length + x]; if (q !== q) return; n++; const on = p[((8 + y * 16) * W + 8 + x * 16) * 4 + 3] > 0, dry = onLand(a, o); if (dry && !on) cut++; if (dry && on && [a - .0015, a + .0015].every(e => [o - .0015, o + .0015].every(i => onLand(e, i)))) none++; })); } return { n, cut: cut / n, none }; },
+    filled: () => { const F = temp.chart || temp, out = []; for (const t of tiles()) { const Y = [], X = []; for (let i = 8; i < W; i += 16) { Y.push(la(t.c, i)); X.push(lo(t.c, i)); } const v = paintOf(temp, Y, X, 1); Y.forEach((a, y) => X.forEach((o, x) => { if (v[y * X.length + x] !== v[y * X.length + x] || temp(a, o) != null) return; let d = 9; for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) { const r = Math.round((a - G.lat0) / G.res) + i, q = Math.round((o - G.lon0) / G.res) + j; if (r < 0 || q < 0 || r >= G.ny || q >= G.nx || !(F.raw.v[r * G.nx + q] > -9000)) continue; d = Math.min(d, Math.hypot((G.lat0 + r * G.res - a) * 60, (G.lon0 + q * G.res - o) * 60 * .84)); } out.push([a, o, +d.toFixed(2), todayTemp()(a, o) == null]); })); } return out; },
+    seaHoles: () => { let n = 0; for (const t of tiles()) for (let y = 8; y < W; y += 32) for (let x = 8; x < W; x += 32) { const a = la(t.c, y), o = lo(t.c, x); if (temp(a, o) == null && todayTemp()(a, o) != null) n++; } return n; } }; }   // tools/test_better_maps.py
 if (window.sfcT) window.sfcT.wood = { breaks: () => breaks.getLayers().map(l => ({ color: l.options.color, weight: l.options.weight, opacity: l.options.opacity })), tips: () => Object.fromEntries(Object.keys(TIPS).map(k => [k, TIPS[k]()])),
   areas: () => { const l = mpaL.getLayers(); return MPAS.areas.map((a, i) => { const o = l[i].options; return { noTake: !!a.noTake, color: o.color, weight: o.weight, dash: o.dashArray, hatched: typeof o.fillColor === 'object', fill: o.fillOpacity }; }); } };   // tools/test_woodcut.py
 if (window.sfcT) window.sfcT.short = { at: () => { const b = tapMarker && !$('#readout').hidden && tapMarker.getElement() && tapMarker.getElement().getBoundingClientRect(); return b ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }, spots: () => SP.spots, open: s => { map.setView([s.lat, s.lon], 10, { animate: false }); showReadout(L.latLng(s.lat, s.lon), s); },

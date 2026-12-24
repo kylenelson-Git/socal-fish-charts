@@ -1,0 +1,172 @@
+"""Maps better than the rivals' (spec: "Better maps than the rivals", parts 1 to 3; approved by Kyle Dec 23, 2026).
+1. Each temperature break is one line down its steepest part, thicker where it is sharper, with the warm and the cool side's temperature on the sharpest.
+2. The bottom shows through the temperature colors, and the color has no stairs. 3. Close in, the color stops at the real shoreline.
+Drawing only: taps, the crosshair and the Trip plan read the same numbers as before, and NOAA is asked for nothing new.
+    python3 tools/run_gate.py --only test_better_maps.py"""
+import asyncio, base64, datetime, io, json, math, os, re, sys, urllib.parse
+from PIL import Image
+from playwright.async_api import async_playwright
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+OUT = os.environ.get('MAPS_SHOTS', '/tmp/maps-shots'); os.makedirs(OUT, exist_ok=True)
+FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Fri Dec 11, 12:15 PM Pacific
+LOOKS = {"day": {"screen": "auto"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}
+OFFSHORE, LOMA = (32.6, -118.6), (32.68, -117.25)
+fails, why, passes = [], [], 0
+def check(name, ok, info=None):
+    global passes
+    if ok: passes += 1; print(f"PASS {name}", flush=True)
+    else: fails.append(name); why.append(f"{name} {json.dumps(info, default=str, ensure_ascii=False)[:300]}"); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
+# NOAA's relief picture, made up: the colors its server gives flat bottom at a depth, and its land green
+SEA = {"shallow": (112, 170, 182), "mid": (90, 145, 179), "deep": (72, 114, 156), "abyss": (68, 100, 137)}; LAND = (54, 87, 67)
+def picture(kind):
+    im = Image.new('RGB', (512, 512), SEA.get(kind, SEA["mid"])); p = im.load()
+    if kind == "slopes":   # stripes of slope: lit, flat, dark
+        for x in range(512):
+            f = (1.3, 1, .6, 1)[x // 128]
+            for y in range(512): p[x, y] = tuple(min(255, int(c * f)) for c in SEA["mid"])
+    if kind == "shore":   # land on the left half of every tile
+        for x in range(256):
+            for y in range(512): p[x, y] = LAND
+    b = io.BytesIO(); im.save(b, 'JPEG', quality=80); return b.getvalue()
+PICS = {k: picture(k) for k in ("shallow", "mid", "deep", "abyss", "slopes", "shore")}
+NEAR = """(a, o, rings) => { const k = Math.cos(a * Math.PI / 180); let inn = false, best = 1e9; for (const r of rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+  if ((r[i][1] > a) !== (r[j][1] > a) && o < (r[j][0] - r[i][0]) * (a - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) inn = !inn; if (!i) continue;
+  const ax = (r[i - 1][0] - o) * k, ay = r[i - 1][1] - a, bx = (r[i][0] - o) * k, by = r[i][1] - a, d = (bx - ax) ** 2 + (by - ay) ** 2, t = d ? Math.max(0, Math.min(1, -(ax * (bx - ax) + ay * (by - ay)) / d)) : 0; best = Math.min(best, Math.hypot(ax + t * (bx - ax), ay + t * (by - ay)) * 60); } return [inn, best]; }"""
+
+async def until(pg, js, timeout=15000):
+    for _ in range(timeout // 100):
+        if await pg.evaluate(f"() => !!({js})"): return
+        await pg.wait_for_timeout(100)
+    raise TimeoutError(js[:140])
+
+async def main():
+    only = os.environ.get('ONLY', '')
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        async def page(vp=(390, 844), state=None, pic="mid", files=None, dsf=2, slow=0, init=''):
+            ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=dsf, is_mobile=vp[0] < 1000, has_touch=vp[0] < 1000, reduced_motion='reduce', timezone_id='America/Los_Angeles')
+            st = json.dumps(json.dumps({"mode": "temps", "ov": "temp", "breaks": True, "cur": "off", "cross": False, **(state or {})}))
+            await ctx.add_init_script(f"{init};localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', {st});")
+            pg = await ctx.new_page(); pg.errs = []; pg.asked = []; pg.pic = pic; pg.on("pageerror", lambda e: pg.errs.append(str(e)[:200])); await pg.clock.install(time=FIX)
+            await pg.route("**/sw.js", lambda r: r.abort())
+            async def net(r):
+                u = r.request.url
+                if u.startswith(BASE) or u.startswith('blob:') or u.startswith('data:'): return await r.continue_()
+                pg.asked.append(u)
+                if 'global_mosaic_hillshade' in u and pg.pic:
+                    if slow: await asyncio.sleep(slow)
+                    return await r.fulfill(status=200, content_type='image/jpeg', headers={'Access-Control-Allow-Origin': '*'}, body=PICS[pg.pic])
+                await r.abort()
+            await pg.route('**/*', net)
+            for name, f in (files or {}).items():
+                async def serve(route, _req=None, f=f): await route.fulfill(status=200, content_type='application/json', body=json.dumps(f(json.loads(await (await route.fetch()).text()))))
+                await pg.route(f"**/data/{name}.json", serve)
+            await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body='{"features": []}'))
+            await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await until(pg, "sfcT.maps && sfcT.layers.ready()")
+            await pg.evaluate("document.querySelector('#mapTile')?.click()"); await pg.wait_for_timeout(200); return ctx, pg
+        async def at(pg, ll, z):
+            await pg.evaluate("([a, o, z]) => { sfcT.map.setView([a, o], z, { animate: false }); }", [*ll, z]); await pg.wait_for_timeout(300); await until(pg, "sfcT.maps.settled()"); await pg.wait_for_timeout(120)
+        async def close(ctx, pg, n): check(f"{n}_no_page_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def lines():   # part 1: which water is a break doesn't change; how it is drawn does
+            for past in (False, True):
+                ctx, pg = await page(); n = "past_day_" if past else ""
+                if past: await pg.evaluate("sfcT.layers.day(2)")
+                await until(pg, "sfcT.maps.breaks().length")
+                r = await pg.evaluate("""() => { const near = %s, D = sfcT.D, L = sfcT.maps.breaks(); let out = 0, pts = 0, bare = []; for (const l of L) for (const q of l.p) { pts++; const [inn, d] = near(q[0], q[1], D.brk); if (!inn && d > .3) out++; }
+                    for (const r of D.brk) { let nm = 0; for (let i = 1; i < r.length; i++) nm += Math.hypot((r[i][0] - r[i - 1][0]) * .84, r[i][1] - r[i - 1][1]) * 60; if (nm < 3 || near(r[0][1], r[0][0], D.brk.filter(o => o !== r))[0]) continue; let best = 1e9; for (const l of L) best = Math.min(best, ...r.map(c => near(c[1], c[0], [l.p.map(q => [q[1], q[0]])])[1])); if (best > 2) bare.push([r[0], nm, best]); }
+                    const wide = D.brk.filter(r => r.length > 2).map(r => [Math.min(...r.map(q => q[0])), Math.max(...r.map(q => q[0]))]);
+                    return { lines: L.length, outlines: D.brk.length, pts, out, bare: bare.length, bare1: bare.slice(0, 3), g: L.slice(0, 3).map(l => l.max), sorted: L.every((l, i) => !i || l.max <= L[i - 1].max), nm: L.reduce((s, l) => s + l.nm, 0), was: D.brk.reduce((s, r) => s + r.reduce((t, q, i) => t + (i ? Math.hypot((q[0] - r[i - 1][0]) * .84, q[1] - r[i - 1][1]) * 60 : 0), 0), 0) }; }""" % NEAR)
+                check(f"{n}every_point_of_a_line_is_inside_an_outline", r["pts"] > 300 and r["out"] == 0, r)
+                check(f"{n}every_outline_has_its_line", r["bare"] <= 2, r)   # (a handful are thinner than a reading; one inside another outline is the rim of slower water in a wide break, not a break of its own)
+                check(f"{n}one_line_not_two_sides", r["nm"] < .6 * r["was"], r); check(f"{n}sharpest_first", r["sorted"] and r["g"][0] >= .5, r)
+                if not past:   # its strength is the one the Trip plan reads there
+                    s = await pg.evaluate("""() => sfcT.maps.breaks().slice(0, 12).map(l => { const i = l.g.indexOf(Math.max(...l.g)), x = sfcT.maps.planG(l.p.map(q => [q[1], q[0]]), i); return [l.max, x]; })""")
+                    check("a_line_is_as_strong_as_the_plan_says", all(b and abs(a - b) <= max(.08, .2 * b) for a, b in s), s)
+                    check("the_plan_still_reads_the_outlines", await pg.evaluate("JSON.stringify(sfcT.D.brk).length") == await pg.evaluate("fetch('data/app.json').then(r => r.json()).then(a => JSON.stringify(a.brk).length)"))
+                await close(ctx, pg, f"{n}lines")
+        async def zooms():   # by zoom: sharp ones first, then moderate, then all; thickness follows the strength
+            ctx, pg = await page(); got = {}
+            for z in (7, 8, 9, 10, 11): await at(pg, OFFSHORE, z); got[z] = await pg.evaluate("sfcT.maps.drawn()")
+            check("whole_coast_sharp_only", got[8]["shown"] and min(got[8]["max"]) >= .5, got[8]); check("moderate_from_9", min(got[9]["max"]) >= .33 and min(got[9]["max"]) < .5, got[9])
+            check("every_break_from_10", got[10]["shown"] == got[10]["all"] == got[11]["shown"] and min(got[10]["max"]) < .33, {k: (v["shown"], v["all"]) for k, v in got.items()})
+            check("thicker_where_sharper", all(sorted({w for g, w in got[10]["pieces"] if lo <= g < hi}) == [k] for lo, hi, k in ((.5, 9, 3.4), (.33, .5, 2.2), (0, .33, 1.4))), got[10]["pieces"][:6])
+            for z, says in ((8, "moderate"), (9, "weak")):
+                await at(pg, OFFSHORE, z); t = await pg.evaluate("document.querySelector('#legend').textContent"); check(f"the_key_says_what_waits_at_{z}", "break" in t and says in t and "zoom in" in t.lower(), t)
+            await at(pg, OFFSHORE, 10); t = await pg.evaluate("document.querySelector('#legend').textContent"); check("the_key_at_10", "break" in t and "zoom in for" not in t.lower(), t)
+            await pg.evaluate("sfcT.layers.S.breaks = false; sfcT.layers.apply()"); await pg.wait_for_timeout(200)
+            check("breaks_off", await pg.evaluate("!document.querySelector('.brkt') && !/break/.test(document.querySelector('#legend').textContent)"))
+            await close(ctx, pg, "zooms")
+        async def sides():   # the warm side and the cool side, on the sharpest breaks, never over anything
+            for vp in ((390, 844), (375, 667), (320, 568), (844, 390)):
+                ctx, pg = await page(vp); w = vp[0]; some = 0
+                for ll, z in ((OFFSHORE, 8), (OFFSHORE, 9), ((32.45, -118.9), 10), ((32.0, -119.0), 11)):
+                    await at(pg, ll, z); r = await pg.evaluate("""() => { const box = e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }, T = [...document.querySelectorAll('.brkt')].map(e => { const s = e.firstElementChild; return { warm: s.classList.contains('w'), t: parseFloat(s.textContent), text: s.textContent, b: box(s), bg: getComputedStyle(s).backgroundColor, font: parseFloat(getComputedStyle(s).fontSize) }; });
+                        const other = [...document.querySelectorAll('#brandHome, #stamp, #views, #tools button, #waterBtns > *, #legend, .buoytag, .buoydot, .lmc, .lml, .plc span, .borderlbl, .sname .lbl, .leaflet-marks-pane path')].filter(e => e.getClientRects().length).map(box), hit = (a, b) => a[0] < b[2] - 1 && b[0] < a[2] - 1 && a[1] < b[3] - 1 && b[1] < a[3] - 1;
+                        return { T, over: T.flatMap((t, i) => [...other.filter(o => hit(t.b, o)).map(o => [t.text, o]), ...T.slice(i + 1).filter(u => hit(t.b, u.b)).map(u => [t.text, u.text])]), off: T.filter(t => t.b[0] < 0 || t.b[1] < 0 || t.b[2] > innerWidth || t.b[3] > innerHeight).length, pairs: sfcT.maps.pairs() }; }""")
+                    k = f"{w}_zoom_{z}"; some += len(r["pairs"]); check(f"sides_{k}_clear", not r["over"] and not r["off"], r["over"][:4])
+                    check(f"sides_{k}_in_pairs", len(r["T"]) == 2 * len(r["pairs"]) and len(r["pairs"]) <= (4 if z <= 8 else 6), [len(r["T"]), len(r["pairs"])])
+                    check(f"sides_{k}_warm_is_warmer", all(q["warm"] > q["cool"] and abs(q["warmAt"] - q["warm"]) < .051 and abs(q["coolAt"] - q["cool"]) < .051 and q["g"] >= .33 for q in r["pairs"]), r["pairs"][:3])
+                    if r["T"] and w == 390 and z == 9: await pg.screenshot(path=f"{OUT}/sides-{w}-{z}.png")
+                check(f"sides_{w}_seen", some >= 2, some); await close(ctx, pg, f"sides_{w}")
+        async def smooth():   # part 2: no stairs, the same numbers
+            ctx, pg = await page(); await at(pg, OFFSHORE, 9)
+            r = await pg.evaluate("""() => { const G = sfcT.D.grid, u = s => { const b = atob(s.slice(s.indexOf(':') + 1)); return Uint8Array.from(b, c => c.charCodeAt(0)); }, t = u(sfcT.D.temp), at = (y, x) => t[y * G.nx + x]; let worst = 0, n = 0, both = 0, stair = 0, was = 0, tap = 0;
+                const la = [], lo = []; for (let i = 0; i < 300; i++) { la.push(G.lat0 + .3 + i * .0101); lo.push(G.lon0 + .2 + i * .0113); } const v = sfcT.maps.paint(la, lo);
+                for (let i = 0; i < 300; i++) for (let j = 0; j < 300; j++) { const y = (la[i] - G.lat0) / G.res, x = (lo[j] - G.lon0) / G.res, a = Math.floor(y), b = Math.floor(x), fy = y - a, fx = x - b, c = [at(a, b), at(a, b + 1), at(a + 1, b), at(a + 1, b + 1)], p = v[i * 300 + j], tp = sfcT.temp(la[i], lo[j]);
+                  if ((tp == null) !== (p == null || p !== p)) both++; if (c.some(q => q === 255 || q === 254 || !q) || p !== p) continue; n++; worst = Math.max(worst, Math.abs(p - 55 - ((c[0] * (1 - fx) + c[1] * fx) * (1 - fy) + (c[2] * (1 - fx) + c[3] * fx) * fy) / 10)); tap = Math.max(tap, Math.abs(p - tp)); }
+                const la2 = [32.6], lo2 = []; for (let i = 0; i < 4000; i++) lo2.push(-119.4 + i * .0005); const w = sfcT.maps.paint(la2, lo2), q = lo2.map(o => sfcT.temp(32.6, o)), rough = z => { let s = 0; for (let i = 20; i < z.length; i += 20) if (i + 20 < z.length) s += Math.abs(z[i - 20] - 2 * z[i] + z[i + 20]); return s; };
+                return { n, worst, both, tap, rough: rough([...w]), was: rough(q) }; }""")
+            check("no_point_moves_past_the_files_rounding", r["n"] > 30000 and r["worst"] <= .0501, r); check("color_exactly_where_there_was_color", r["both"] == 0, r); check("no_stairs", r["rough"] < .62 * r["was"], r)
+            t = await pg.evaluate("[[32.6, -118.6], [33.1, -118.0], [32.3, -119.2]].map(q => sfcT.temp(...q))"); raw = await pg.evaluate("""async () => { const a = await fetch('data/app.json').then(r => r.json()), b = atob(a.temp15.split(':')[1]), G = a.grid; return [[32.6, -118.6], [33.1, -118.0], [32.3, -119.2]].map(([la, lo]) => 50 + .15 * b.charCodeAt(Math.round((la - G.lat0) / G.res) * G.nx + Math.round((lo - G.lon0) / G.res))); }""")
+            check("a_tap_reads_the_file", all(abs(a - c) < .011 for a, c in zip(t, raw)), [t, raw])
+            await pg.evaluate("sfcT.layers.S.ov = 'chl'; sfcT.layers.apply(); sfcT.maps.redraw()"); await pg.wait_for_timeout(300); await until(pg, "sfcT.maps.settled()")
+            c = await pg.evaluate("(() => { const s = sfcT.maps.mid(); return s && s.a; })()"); check("water_color_draws", c is not None, c); await close(ctx, pg, "smooth")
+        MID = "sfcT.maps.colors()"
+        async def bottom():   # flat bottom matches the key at any depth, a slope only lightens or darkens it, and the picture is the one already here
+            for kind in ("shallow", "mid", "deep", "abyss"):
+                ctx, pg = await page(pic=kind); await at(pg, OFFSHORE, 9); r = await pg.evaluate(MID); check(f"flat_bottom_matches_the_key_{kind}", r["n"] > 5000 and r["p99"] <= 6, r); await close(ctx, pg, f"flat_{kind}")
+            ctx, pg = await page(pic="slopes"); await at(pg, OFFSHORE, 9); r = await pg.evaluate(MID); check("a_slope_shows", r["lit"] > 1500 and r["dark"] > 1500, r); check("a_slope_only_lightens_or_darkens", r["mixed"] < .01 * r["n"], r); await pg.screenshot(path=f"{OUT}/slopes.png")
+            for z in (7, 8, 10, 12): await at(pg, OFFSHORE, z); r = await pg.evaluate(MID); check(f"a_slope_shows_at_{z}", r["dark"] > .2 * r["n"], r)
+            other = [u for u in pg.asked if 'gis.ngdc.noaa.gov' in u and 'global_mosaic_hillshade' not in u]; twice = len(pg.asked) - len(set(pg.asked)); shade = [u for u in pg.asked if 'global_mosaic_hillshade' in u]
+            check("nothing_new_is_asked_of_noaa", not other, other[:2]); check("each_picture_once", len(shade) == len(set(shade)), [len(shade), len(set(shade))])
+            await pg.evaluate("sfcT.layers.S.under = 'chart'; sfcT.layers.apply()"); await at(pg, OFFSHORE, 9); r = await pg.evaluate(MID); check("over_the_chart_no_shading", r["p99"] <= 2, r); await close(ctx, pg, "bottom")
+            ctx, pg = await page(pic=None); await at(pg, OFFSHORE, 9); r = await pg.evaluate(MID); check("no_picture_plain_color", r["n"] > 5000 and r["p99"] <= 2, r); await close(ctx, pg, "no_picture")
+            ctx, pg = await page(pic="slopes", slow=1.5); await pg.evaluate("() => { sfcT.map.setView([32.6, -118.6], 10, { animate: false }); }"); await pg.wait_for_timeout(500); r = await pg.evaluate(MID); check("the_color_doesnt_wait_for_the_picture", r["n"] > 5000 and not r["dark"], r)
+            await pg.wait_for_timeout(1800); await until(pg, "sfcT.maps.settled()"); await pg.wait_for_timeout(200); r = await pg.evaluate(MID); check("then_the_bottom_comes_in", r["dark"] > 1000, r); await close(ctx, pg, "slow")
+        async def shore():   # part 3
+            ctx, pg = await page(pic="shore"); SEEN = "sfcT.maps.halves()"
+            await at(pg, (32.7, -117.35), 11); r = await pg.evaluate(SEEN); check("the_color_stops_at_the_pictures_land", r["tiles"] >= 4 and r["left"] == 0 and r["right"] > .98, r)
+            await at(pg, (32.7, -117.6), 10); r = await pg.evaluate(SEEN); check("zoomed_out_as_before", r["left"] > .9, r); await close(ctx, pg, "shore")
+            shots = []
+            for pic in (None, "mid"):
+                ctx, pg = await page(pic=pic); await at(pg, LOMA, 12); shots.append(await pg.evaluate("sfcT.maps.cover()"))
+                if not pic: check("without_a_picture_the_old_shoreline", shots[0]["cut"] > .1 and shots[0]["none"] == 0, shots)
+                else:   # a survey that says water where the map has no reading: color for a mile, and the tap says whose number it is
+                    f = await pg.evaluate("sfcT.maps.filled()"); check("color_past_the_last_reading_at_most_a_mile", not f or max(q[2] for q in f) <= 1.35, f[:3] if f else f)
+                    if f:
+                        await pg.evaluate("q => sfcT.short.tap(q[0], q[1])", f[0]); await pg.wait_for_timeout(200); t = await pg.evaluate("document.querySelector('#rdNums').textContent"); check("a_tap_there_says_nearest_water", "Nearest water" in t and "°F" in t, t)
+                await close(ctx, pg, f"loma_{pic}")
+        async def hidden():   # where a map has no number it stays empty: a day's clouds are never filled
+            ctx, pg = await page(pic="mid"); await pg.evaluate("sfcT.layers.day(0)"); await at(pg, (33.0, -117.6), 11)
+            f = await pg.evaluate("sfcT.maps.filled()"); g = await pg.evaluate("sfcT.maps.seaHoles()"); check("a_days_clouds_stay_empty", not f or not g or all(q[3] for q in f), [len(f or []), g]); await close(ctx, pg, "hidden")
+        async def blend():   # no sharp map: no breaks, as before
+            ctx, pg = await page(files={"app": lambda a: {**a, "brk": [], "sdays": []}}); await at(pg, OFFSHORE, 9)
+            check("no_sharp_map_no_breaks", await pg.evaluate("sfcT.maps.breaks().length === 0 && !document.querySelector('.brkt')")); await close(ctx, pg, "blend")
+        async def nowork():   # no background worker: the page draws the breaks itself, the same ones
+            got = []
+            for init in ("", "window.sfcNoWorker = true"):
+                ctx, pg = await page(init=init); await until(pg, "sfcT.maps.breaks().length", 30000); got.append(await pg.evaluate("JSON.stringify(sfcT.maps.breaks())")); await close(ctx, pg, "nowork" if init else "worker")
+            check("the_same_lines_without_a_worker", got[0] == got[1], [len(g) for g in got])
+        async def looks():
+            for l, s in LOOKS.items():
+                ctx, pg = await page(state=s, pic="slopes"); await at(pg, OFFSHORE, 9); n = await pg.evaluate("sfcT.maps.pairs().length"); await pg.screenshot(path=f"{OUT}/look-{l}.png")
+                check(f"look_{l}", n >= 1, n); await close(ctx, pg, f"look_{l}")
+        for f in (lines, zooms, sides, smooth, bottom, shore, hidden, blend, nowork, looks):
+            if only and f.__name__ not in only.split(','): continue
+            try: await f()
+            except Exception as e: check(f"{f.__name__}_ran", False, f"{type(e).__name__}: {str(e)[:300]}")
+        await b.close()
+    if fails: print("FAILED: " + "; ".join(why))
+    print(f"{passes} passed, {len(fails)} failed"); sys.exit(1 if fails else 0)
+asyncio.run(main())
