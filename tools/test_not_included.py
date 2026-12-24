@@ -111,6 +111,6 @@ async def main():
                 except Exception as e: check(f.__name__, False, repr(e))
         await asyncio.gather(*(part(f) for f in (signin, plan, signal, a_fault))); await b.close()
     check("no_errors", not errs, errs[:4])
-    for k, v in out.items(): print(k, v)
+    for k, v in sorted(out.items(), key=lambda x: x[1] != "PASS"): print(k, v)
     print("FAILS", fails or "none"); sys.exit(1 if fails else 0)
 asyncio.run(main())

@@ -97,6 +97,16 @@ async def differs(b):
     bad = {"edition": "<b>", "share": "javascript:alert(1)//", "friends": "http://plain.example.com", "privacy": "javascript:1", "terms": 7, "backupNote": ["x"], "feedbackKey": "a b", "odd": 1}
     ctx = await phone(b, bad, seed={"sfc.crews": [G]}); pg = await tab(ctx); u = await links(pg); check("odd_settings_are_ignored", await pg.evaluate("JSON.stringify(sfcDoor.site)") == "{}" and all(x.startswith(here + "#") for x in u) and await pg.evaluate("sfcT.links.server()") != bad["friends"], [u, await pg.evaluate("sfcDoor.site")]); await ctx.close()
 
+HERE = re.compile(r"[^.\n]*(only on this phone|stays? on (this|your) phone|this phone only|not even the developer)[^.\n]*")
+ALL = "[...document.body.children].filter(e => !['SCRIPT', 'STYLE'].includes(e.tagName)).map(e => e.textContent).join('\\n')"
+async def where_things_are_kept(b):   # this app keeps them on the phone only; another site may keep a copy it can't read, so it doesn't say that
+    for name, site, marks in (("free", None, [MARK]), ("other", SITE, [MARK]), ("other_empty", SITE, [])):
+        ctx = await phone(b, site, seed={"sfc.marks": marks}); pg = await tab(ctx); t = await pg.evaluate(ALL)
+        await go(pg, "location.hash = '#log'", 600); t += await pg.evaluate(ALL); await go(pg, "document.querySelector('[data-lt=spots]').click()", 500); t += await pg.evaluate(ALL)
+        said = sorted({m.group(0).strip()[:110] for m in HERE.finditer(t) if "chat" not in m.group(0)})
+        if name == "free": check("this_app_says_only_on_this_phone", len(said) >= 8 and "Saved only on this phone. Nobody else can see your spots, not even the developer, unless you share them." in t, said)
+        else: check(f"{name}_site_doesnt_say_only_on_this_phone", not said, said); check(f"{name}_site_says_nobody_else_can_see_them", "Nobody else can see your spots, not even us, unless you share them." in t and "Nobody else can see your catches, not even us." in t, "")
+        await ctx.close()
 async def plugged_in(b):
     ctx = await phone(b, SITE, PLUG % ""); pg = await tab(ctx); check("hears_ready", (await heard(pg)) == ["ready"]); check("a_late_listener_is_called_at_once", await pg.evaluate("(() => { let n = 0; const off = sfcDoor.on('ready', () => { n++; }); off(); return n; })()") == 1)
     await go(pg, "sfcDoor.open('settings')", 500); a = await at(pg); check("its_card_is_the_first_in_settings", await heard(pg) == ["settings"] and a["root"] == "Account" and a["screen"] and await pg.evaluate("(() => { const c = document.querySelector('#hsetCards'); return c.firstElementChild === __top && __top.nextElementSibling.classList.contains('hsetcard'); })()"), a)
@@ -164,8 +174,8 @@ async def main():
             async with gate:
                 try: await f(b)
                 except Exception as e: check(f.__name__, False, repr(e))
-        await asyncio.gather(*(part(f) for f in (nothing_plugged_in, differs, plugged_in, straight_in, broken, the_question, groups_in_files))); await b.close()
+        await asyncio.gather(*(part(f) for f in (nothing_plugged_in, differs, where_things_are_kept, plugged_in, straight_in, broken, the_question, groups_in_files))); await b.close()
     check("no_errors", not errs, errs[:4])
-    for k, v in out.items(): print(k, v)
+    for k, v in sorted(out.items(), key=lambda x: x[1] != "PASS"): print(k, v)
     print("FAILS", fails or "none"); sys.exit(1 if fails else 0)
 asyncio.run(main())

@@ -7812,15 +7812,17 @@ async function restoreFile(file, { groups = true, quiet = false } = {}) {
   let d; try { d = JSON.parse(await file.text()); } catch (e) { return no('That isn’t a Saltwater Dashboard backup file.'); }
   if (!d || d.app !== 'socal-fish-charts') return no('That isn’t a Saltwater Dashboard backup file.');   // the id inside stays the old one, so old backups still restore
   if (SITE.edition && d.from !== SITE.edition) groups = false;   // another edition's file: its fishing groups stay out
-  const had = new Set(marks.map(x => x.id)), of = k => Array.isArray(d[k]) ? d[k] : [];
+  const had = new Set(marks.map(x => x.id)), fresh = new Set(), of = k => Array.isArray(d[k]) ? d[k] : [];
   for (const x of of('marks')) { const m = cleanOf.mark(x); if (!m) { failed.mark++; continue; } if (had.has(m.id) || marks.some(o => o.lat === m.lat && o.lon === m.lon)) { same.mark++; continue; }
-    m.name = m.name || `Mark ${marks.length + 1}`; marks.push(m); added.mark++; }
+    m.name = m.name || `Mark ${marks.length + 1}`; marks.push(m); fresh.add(m); added.mark++; }
   for (const [k, kind, list] of [['routes', 'route', routes], ['tracks', 'track', tracks]]) for (const x of of(k)) {
-    if (x && typeof x.id === 'string' && byId(list, x.id)) { same[kind]++; continue; } const o = cleanOf[kind](x); if (!o) { failed[kind]++; continue; } list.push(o); added[kind]++; }
+    if (x && typeof x.id === 'string' && byId(list, x.id)) { same[kind]++; continue; } const o = cleanOf[kind](x); if (!o) { failed[kind]++; continue; } list.push(o); fresh.add(o); added[kind]++; }
   // v0.18.4: spots, routes and tracks are saved before the catches go in. They used to be saved after, so one catch or photo that wouldn't store
   // stopped the restore with nothing saved and nothing said. Now each catch stands alone, the count of what failed is shown, and running the same
   // file again fills in what's missing (a catch that came back without its photo gets the photo then).
-  for (const [k, kind, list] of [['marks', 'mark', marks], ['routes', 'route', routes], ['tracks', 'track', tracks]]) if (!keep(k, list, { restored: true, quiet })) { sum.full = true; failed[kind] += added[kind]; added[kind] = 0; }
+  for (const [k, kind, list] of [['marks', 'mark', marks], ['routes', 'route', routes], ['tracks', 'track', tracks]]) if (!keep(k, list, { restored: true, quiet: true })) {
+    sum.full = true; failed[kind] += added[kind]; added[kind] = 0; for (let i = list.length; i--;) if (fresh.has(list[i])) { keptAt[k].back.delete(list[i].id); list.splice(i, 1); } }   // not saved, so not shown: the same file can be opened again
+  const left = ['mark', 'route', 'track'].filter(k => sum.full && failed[k]).map(k => nOf(failed[k], k));
   keepFailed = sum.full;
   const stored = new Map((await DB.all().catch(() => catches)).map(c => [c.id, c]));   // what's really stored, not what's on screen
   let bad = 0, noPhoto = 0; const inUse = new Set([...stored.values()].map(c => c.photo)), full = e => { if (e && e.name === 'QuotaExceededError') sum.full = true; };
@@ -7838,7 +7840,8 @@ async function restoreFile(file, { groups = true, quiet = false } = {}) {
   const ng = sum.groups = groups ? groupsIn(d) : of('groups').filter(g => g && CREW_ID.test(g.i || '') && CREW_KEY.test(g.k || '')).length;   // (left out: how many the file had)
   drawMarks(); drawSaved(); renderMine(); await loadCatches();
   const short = bad || noPhoto ? ` ⚠️ ${[bad ? nOf(bad, 'catch', 'catches') : '', noPhoto ? nOf(noPhoto, 'photo') : ''].filter(Boolean).join(' and ')} couldn’t be saved. This phone’s storage may be full: free some space and restore the same file again. What’s already here is skipped.` : '';
-  if (!keepFailed && !quiet) toast(`Restored ${nOf(added.mark, 'mark')}, ${nOf(added.route, 'route')}, ${nOf(added.track, 'track')} and ${nOf(added.catch, 'catch', 'catches')} (duplicates skipped).${!ng ? '' : groups ? ` ${nOf(ng, 'code group')} came back too.` : ' Groups were left out: rejoin them with the invite link.'}${short}`, short ? 12000 : 5000);
+  if (keepFailed && !quiet) toast(`⚠️ ${left.join(', ') || 'Your spots'} couldn’t be brought back: this phone’s storage for the app is full. Free some space and restore the same file again. What’s already here is skipped.`, 12000);
+  else if (!quiet) toast(`Restored ${nOf(added.mark, 'mark')}, ${nOf(added.route, 'route')}, ${nOf(added.track, 'track')} and ${nOf(added.catch, 'catch', 'catches')} (duplicates skipped).${!ng ? '' : groups ? ` ${nOf(ng, 'code group')} came back too.` : ' Groups were left out: rejoin them with the invite link.'}${short}`, short ? 12000 : 5000);
   return sum;
 }
 // ---------- connection points: a person's saved things, for the paid parts (the shapes are a backup file's) ----------
@@ -10692,6 +10695,7 @@ if (NATIVE) {   // the iPhone app keeps its own saved copy, so the website's "ad
   $('#backupNote').textContent = 'The iPhone app also keeps a copy of your spots and log in its own files, so they survive iOS clearing storage and come along in your iPhone backup. Backup files are for moving to another phone or a computer. They contain your exact spots, so keep them private.';
 }
 if (SITE.backupNote) $('#backupNote').textContent = SITE.backupNote;
+if (SITE.edition) $$('[data-other]').forEach(el => { el.textContent = el.dataset.other; });   // where another site keeps things differs, so the words do
 for (const k of ['privacy', 'terms']) if (SITE[k]) for (const a of $$(`a[href="${k}.html"]`)) a.setAttribute('href', SITE[k]);
 for (const el of document.querySelectorAll('#cyear, #cyear2')) el.textContent = new Date().getFullYear();   // Copernicus asks for the year of the data in its credit (water color, kelp)
 checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500); setTimeout(() => checkPushLink(), 1200);

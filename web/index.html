@@ -486,7 +486,7 @@
       <button type="button" class="btn ghost big" id="mineAdd"><i class="ic ic-plus" aria-hidden="true"></i> Add spots</button>
       <button type="button" class="btn ghost big" id="mineShare"><i class="ic ic-share" aria-hidden="true"></i> Share all my spots</button>
     </div>
-    <div class="row hiderow"><p class="fine"><i class="ic ic-lock" aria-hidden="true"></i> Saved only on this phone. Nobody else can see your spots, not even the developer, unless you share them.</p><button type="button" class="btn ghost" id="hideBtn">Hide my stuff</button></div>
+    <div class="row hiderow"><p class="fine"><i class="ic ic-lock" aria-hidden="true"></i> <span data-other="Nobody else can see your spots, not even us, unless you share them.">Saved only on this phone. Nobody else can see your spots, not even the developer, unless you share them.</span></p><button type="button" class="btn ghost" id="hideBtn">Hide my stuff</button></div>
     <details class="curbox navbox" id="navBox">
       <summary><i class="ic ic-import" aria-hidden="true"></i> Bring your spots from Navionics</summary>
       <ol class="steps">
@@ -496,7 +496,7 @@
         <li>Back here, tap <b>Choose the files</b> and pick the .gpx files. You can pick several at once.</li>
       </ol>
       <button type="button" class="btn big" id="navImport"><i class="ic ic-folder" aria-hidden="true"></i> Choose the files</button>
-      <p class="fine">Names, notes and dates come along. Spots you already have are skipped, so importing twice is safe. Everything stays on this phone.</p>
+      <p class="fine">Names, notes and dates come along. Spots you already have are skipped, so importing twice is safe.<span data-other=""> Everything stays on this phone.</span></p>
       <p class="fine"><b>No Navionics subscription any more?</b> Its export is locked, but your markers are still on the screen: take screenshots of the marker list (or of each marker’s details) and use <b><i class="ic ic-plus" aria-hidden="true"></i> Add spots › <i class="ic ic-camera" aria-hidden="true"></i> From a screenshot</b>.</p>
     </details>
     <details class="curbox navbox" id="otherBox">
@@ -580,7 +580,7 @@
       <button type="button" class="btn ghost" id="hideBtn2">Hide my stuff</button>
     </div>
     <p class="fine" id="logAbout">Each catch saves the spot and the conditions at that moment: depth, water temperature and color, current, tide, light, moon, waves and wind.</p>
-    <p class="fine"><i class="ic ic-lock" aria-hidden="true"></i> Your log is saved only on this phone. Nobody else can see your catches, not even the developer.</p>
+    <p class="fine"><i class="ic ic-lock" aria-hidden="true"></i> <span data-other="Nobody else can see your catches, not even us.">Your log is saved only on this phone. Nobody else can see your catches, not even the developer.</span></p>
   </div>
 </section>
 
@@ -589,7 +589,7 @@
   <ul>
     <li><b>Pick a map</b> with the buttons at the top: <i class="ic ic-chart" aria-hidden="true"></i> Chart, <i class="ic ic-bottom" aria-hidden="true"></i> Bottom, <i class="ic ic-satellite" aria-hidden="true"></i> Satellite, <i class="ic ic-temps" aria-hidden="true"></i> Temps or <i class="ic ic-wind" aria-hidden="true"></i> Wind.</li>
     <li><b>Tap the water</b> anywhere for its depth, water temperature, current, wind and more.</li>
-    <li><b>Save a spot</b> with the Drop a mark button (<i class="ic ic-mark" aria-hidden="true"></i>), and <b>log a catch</b> with the Log a catch button (<i class="ic ic-catch" aria-hidden="true"></i>). They stay on your phone.</li>
+    <li><b>Save a spot</b> with the Drop a mark button (<i class="ic ic-mark" aria-hidden="true"></i>), and <b>log a catch</b> with the Log a catch button (<i class="ic ic-catch" aria-hidden="true"></i>).<span data-other=""> They stay on your phone.</span></li>
     <li><b>Layers</b>, the button on the right of the map: spots, structure, reserves and more. <b>Plan</b>, on Home: conditions, tides, live bait and a plan for the day you pick. The Home button at the top left takes you Home.</li>
     <li>The map key in the corner folds away: tap it.</li>
   </ul>
@@ -670,7 +670,7 @@
   </section>
   <h2>Your data</h2>
   <div class="row"><button type="button" class="btn ghost" id="setBackup"><i class="ic ic-save" aria-hidden="true"></i> Back up everything</button><button type="button" class="btn ghost" id="setRestore">Restore a backup</button></div>
-  <p class="fine" id="setBkNote">Your spots, logs, routes and tracks live on this phone only. A backup is how you keep them safe and move them to a new phone.</p>
+  <p class="fine" id="setBkNote" data-other="A backup is your own copy of your spots, logs, routes and tracks, in one file.">Your spots, logs, routes and tracks live on this phone only. A backup is how you keep them safe and move them to a new phone.</p>
   <h2>About</h2>
   <div class="row"><button type="button" class="btn ghost" id="setAcc"><i class="ic ic-ruler" aria-hidden="true"></i> How accurate is Saltwater Dashboard?</button></div>
   <div class="row"><button type="button" class="btn ghost" id="setNews"><i class="ic ic-sparkles" aria-hidden="true"></i> What’s new</button><button type="button" class="btn ghost" data-fb><i class="ic ic-chat" aria-hidden="true"></i> Send feedback</button><a class="btn ghost" href="privacy.html" target="_blank" rel="noopener"><i class="ic ic-lock" aria-hidden="true"></i> Privacy</a></div>
@@ -726,7 +726,7 @@
     <div class="seenrow"><span>Strength</span><div class="chips small" id="lfSeenStr"><button type="button" data-v="light">Light</button><button type="button" data-v="medium">Medium</button><button type="button" data-v="strong">Ripping</button></div></div>
     <div class="seenrow"><span>Water</span><label class="seenf"><input type="number" class="num" id="lfSeenF" inputmode="decimal" min="40" max="90" step="0.1" aria-label="Water temperature on your gauge, °F"> °F on your gauge</label></div>
     <div class="seenrow"><span>Color</span><div class="chips small" id="lfSeenColor"><button type="button" data-v="blue">Blue</button><button type="button" data-v="blue-green">Blue-green</button><button type="button" data-v="green">Green</button><button type="button" data-v="off">Off-color</button></div></div>
-    <p class="fine">The app's current is HF radar at the surface, averaged over 2–6 km and up to a couple of hours old, so on a reef, a kelp line or down deep it can run differently. What you saw is saved with this entry and shows in your log. Like the rest of the log, it stays on this phone.</p>
+    <p class="fine">The app's current is HF radar at the surface, averaged over 2–6 km and up to a couple of hours old, so on a reef, a kelp line or down deep it can run differently. What you saw is saved with this entry and shows in your log.<span data-other=""> Like the rest of the log, it stays on this phone.</span></p>
   </div>
   <div class="lfask" id="lfAsk" hidden role="group" aria-labelledby="lfAskT"><p id="lfAskT" role="status"></p><button type="button" class="btn ghost" id="lfAskOld">Change the old one</button><button type="button" class="btn" id="lfAskNew">Log it as a new catch</button></div>
   <div class="lf-foot"><button class="btn ghost" type="button" id="lfDelete" hidden>Delete</button><button class="btn" type="button" id="lfSave">Save catch</button></div>

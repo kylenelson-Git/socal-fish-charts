@@ -11,7 +11,7 @@
    Tests: tools/test_logbook.py. Nothing here sends anything anywhere. */
 window.sfcLogPage = (A, H, K) => {
   'use strict';
-  const { $, esc, setSheet, sheetEl, tab } = A, LG = A.log;
+  const { $, esc, setSheet, sheetEl, tab } = A, LG = A.log, OTHER = !!(A.SITE && A.SITE.edition);   // OTHER: another site may keep a copy it can't read, so "only on this phone" isn't said there
   if (!LG) return null;
   const { make, guard, svg, ICONS } = K;
   const SW = Object.assign({ logDetail: false, logIO: false, logPatterns: false, logSpots: false, logFill: false, logPast: false }, (A.CFG && A.CFG.pages) || {});
@@ -88,7 +88,7 @@ window.sfcLogPage = (A, H, K) => {
     <p class="hlogmsg" id="hlogMsg" role="status" hidden></p>
     <div id="hlogDetail" class="hlogview" hidden></div><div id="hlogIO" class="hlogview" hidden></div>
     <div id="hlogPat" class="hlogview" hidden></div><div id="hlogSpots" class="hlogview" hidden></div>
-    <p class="hlognote" id="hlogNote">Your log stays on this phone. Nobody else can see it, not even the developer.</p>`;
+    <p class="hlognote" id="hlogNote">${OTHER ? 'Nobody else can see your log, not even us.' : 'Your log stays on this phone. Nobody else can see it, not even the developer.'}</p>`;
   const list = $('#hlogList'), panel = $('#hlogPanel');
 
   // ---------- trips: a day at a spot; a catch with no spot name joins a trip that day within about a mile, else stands alone ----------
@@ -488,7 +488,7 @@ window.sfcLogPage = (A, H, K) => {
     const ms = LG.marks || [], es = (LG.catches || []).filter(e => !e.obs), R = LG.SPOT_R || 0.35;
     const acts = `<div class="hlspacts"><button type="button" class="hlogcta" data-sa="save">${svg(IC.pin, 22)}<span>Save a spot</span></button><button type="button" class="hlogbtn" data-sa="add">${svg(IC.download, 20)}<span>Add spots</span></button></div>`;
     if (!ms.length) {
-      box.innerHTML = `<div class="hlogcard"><div><h2>No spots saved yet</h2><p>Save a spot where you are, or add spots from Navionics, a chartplotter file or a screenshot. They stay on this phone.</p>${acts}</div></div>
+      box.innerHTML = `<div class="hlogcard"><div><h2>No spots saved yet</h2><p>Save a spot where you are, or add spots from Navionics, a chartplotter file or a screenshot.${OTHER ? '' : ' They stay on this phone.'}</p>${acts}</div></div>
         <button type="button" class="hlogbtn wide" data-sa="more">Routes, tracks and more</button>`;
       return;
     }
@@ -507,7 +507,7 @@ window.sfcLogPage = (A, H, K) => {
       <h3 class="hlsec">Sorted by last catch</h3><div class="hlspots">${rows}</div>
       <button type="button" class="hlogbtn wide" data-sa="more">Routes, tracks and more</button>
       <section id="hlogSm" class="hlsm" aria-label="Spot match"><h3 class="hlsec">Spot match</h3><p class="hlogsub">Working out your spots against right now…</p></section>
-      <p class="hlognote">Saved only on this phone. Nobody else can see your spots unless you share them.</p>`;
+      <p class="hlognote">${OTHER ? '' : 'Saved only on this phone. '}Nobody else can see your spots unless you share them.</p>`;
     if (keep) { const i = $('#hlogSpQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
     drawSm();
   }
