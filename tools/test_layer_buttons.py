@@ -9,8 +9,7 @@ OUT = os.environ.get('LAYER_SHOTS', '/tmp/layer-shots'); os.makedirs(OUT, exist_
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Fri Dec 11, 12:15 PM Pacific
 H = datetime.timedelta(hours=1)
 SIZES = {"320": (320, 568), "375": (375, 667), "390": (390, 844), "430": (430, 932), "side": (844, 390), "side_small": (568, 320), "wide": (1280, 800)}
-# This release's own shares of map. The requirement's 80% and 70% (60% and 35% with the panel open) are for the finished layout: the next release takes the full-width
-# bar off the top and puts the key inside the views, and raises these numbers to them.
+# The requirement's shares of map in sight: 80% on a normal phone and 70% on the smallest with one view open, 60% and 35% with the Layers panel open. A 375 by 667 phone is between the two.
 LOOKS = {"day": {"screen": "day"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}
 AT = (32.95, -117.75)   # open water with a radar reading
 COOLER = (32.75, -117.95)   # open water whose temperature changed between Dec 7 and Dec 9
@@ -22,15 +21,15 @@ def check(name, ok, info=None):
 STATE = """(() => { const vis = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden', q = s => [...document.querySelectorAll(s)].filter(vis), box = e => { const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; };
   const txt = s => q(s).map(e => e.innerText.replace(/\\s+/g, ' ').trim()).join(' | '), W = innerWidth, Hh = innerHeight, one = s => q(s).map(box)[0]; wordsWide = e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().width; }; let map = 0, all = 0;
   const list = s => q(s).map(e => ({ t: (e.innerText || '').replace(/\\s+/g, ' ').trim() || e.getAttribute('aria-label') || '', id: e.id, on: e.classList.contains('on') || e.getAttribute('aria-pressed') === 'true', off: e.disabled, b: box(e) }));
-  for (let y = 4; y < Hh; y += 8) for (let x = 4; x < W; x += 8) { all++; const e = document.elementFromPoint(x, y); if (e && e.closest('#map') && !e.closest('.leaflet-control, #hud')) map++; }
+  for (let y = 4; y < Hh; y += 8) for (let x = 4; x < W; x += 8) { all++; const e = document.elementFromPoint(x, y), k = e && e.closest('#legend'); if (e && (e.closest('#map') && !e.closest('.leaflet-control, #hud') || e.id === 'tools' || k && y > k.getBoundingClientRect().bottom + 2)) map++; }   // (map in sight: the gaps between the round buttons and the key's invisible tap area show it)
   const cut = q('#waterBtns *, #wbShelf *, #difDays, #credits *, #scaleNm, #optPanel button, #hud *, .dnote').filter(e => wordsWide(e) > e.getBoundingClientRect().width + 1 && getComputedStyle(e).display !== 'inline' && !e.closest('.scrolls') && !e.matches('.scrolls')).map(e => (e.id || e.className) + ':' + e.innerText);
   return { W, H: Hh, share: Math.round(100 * map / all), mode: sfcT.layers.S.mode, tabs: list('#modes button'), temps: one('#wbT'), curs: one('#wbC'), tBtn: list('#btnTemps')[0], cBtn: list('#btnCur')[0], tDay: list('#tempsDay')[0], cDay: list('#curDay')[0],
     shelf: one('#wbShelf'), shelfText: txt('#wbShelf'), days: list('#wbShelf .days button'), hour: txt('#wbShelf .hr span'), hours: list('#wbShelf .hr button'), dif: txt('#difDays'), difBox: one('#difDays'), notes: txt('.dnote'), key: txt('#legend'), stamp: txt('#stamp'),
-    tools: list('#tools button'), opt: one('#optPanel'), optText: txt('#optPanel'), optBtn: list('#optPanel button'), credits: txt('#credits'), credBox: one('#credits'), credCard: txt('#credCard'), scale: txt('#scaleNm'), scaleBox: one('#scaleNm'), hud: txt('#hud'), hudBox: one('#hud'), wx: one('#wxBar'), top: one('#top'), modes: one('#modes'), legend: one('#legend'), sheet: document.querySelector('#sheet').dataset.state,
+    tools: list('#tools button'), opt: one('#optPanel'), optText: txt('#optPanel'), optBtn: list('#optPanel button'), credits: txt('#credits'), credBox: one('#credits'), credCard: txt('#credCard'), scale: txt('#scaleNm'), scaleBox: one('#scaleNm'), hud: txt('#hud'), hudBox: one('#hud'), wx: one('#wxBar'), top: one('#stamp'), home: one('#brandHome'), modes: one('#modes'), legend: one('#legend'), sheet: document.querySelector('#sheet').dataset.state,
     read: one('#readout'), tags: q('.buoytag').length, over: document.documentElement.scrollWidth > W, cut, old: q('.leaflet-control-scale, .leaflet-control-attribution, #btnMore, #curPick, #tools .opt:not(#btnLive), #top #btnSet, #top .beta').length }; })()"""
 def hit(a, b): return bool(a and b and a[0] < b[2] - 1 and b[0] < a[2] - 1 and a[1] < b[3] - 1 and b[1] < a[3] - 1)
 def clashes(s):
-    parts = {k: s[k] for k in ("temps", "curs", "shelf", "difBox", "opt", "credBox", "scaleBox", "hudBox", "wx", "top", "modes", "legend") if s[k]}
+    parts = {k: s[k] for k in ("temps", "curs", "shelf", "difBox", "opt", "credBox", "scaleBox", "hudBox", "wx", "top", "home", "modes", "legend") if s[k]}
     parts.update({t["id"]: t["b"] for t in s["tools"]}); n = list(parts)
     return [(a, b) for i, a in enumerate(n) for b in n[i + 1:] if hit(parts[a], parts[b])] + [k for k, b in parts.items() if b[0] < 0 or b[2] > s["W"] or b[1] < 0 or b[3] > s["H"]]
 CONTRAST = """(() => { const rgb = s => s.match(/[\\d.]+/g).map(Number), lum = c => { const [r, g, b] = c.slice(0, 3).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
@@ -85,7 +84,7 @@ async def main():
             check(f"{k}_credits_one_line_with_not_for_navigation", "NOAA" in s["credits"] and "NASA" in s["credits"] and "not for navigation" in s["credits"] and s["credBox"][3] - s["credBox"][1] <= 20 and s["credBox"][3] == s["H"], [s["credits"], s["credBox"]])
             check(f"{k}_scale_in_nautical_miles", s["scale"].endswith(" nm") and s["scaleBox"][3] - s["scaleBox"][1] <= 18, [s["scale"], s["scaleBox"]])
             check(f"{k}_start_nothing_overlaps_or_is_cut", not clashes(s) and not s["cut"] and not s["over"], [clashes(s), s["cut"]])
-            if not side: check(f"{k}_share_of_map", s["share"] >= (62 if small else 80 if wide else 77 if vp[1] > 800 else 70), s["share"])
+            if not side: check(f"{k}_share_of_map", s["share"] >= (70 if small else 80 if vp[1] > 700 else 75), s["share"])
             s = await press(pg, "#btnCur", 900); await pg.screenshot(path=f"{OUT}/{k}-both.png")
             check(f"{k}_both_on_fits_and_says_different_days", s["cBtn"]["t"] == "Currents ON" and s["cDay"]["t"].startswith("Now Dec 11") and "Different days" in s["dif"] and not clashes(s) and not s["cut"], [s["cBtn"], s["cDay"], s["dif"], clashes(s), s["cut"]])
             check(f"{k}_every_half_48", all(x["b"][2] - x["b"][0] >= 48 and x["b"][3] - x["b"][1] >= 48 for x in (s["tBtn"], s["tDay"], s["cBtn"], s["cDay"])), [s["tBtn"], s["tDay"], s["cBtn"], s["cDay"]])
@@ -96,7 +95,7 @@ async def main():
             check(f"{k}_map_tap_closes_the_shelf_only", not s["shelf"] and not s["read"] and s["notes"] == "Current forecast, Sun 2 PM", [s["shelf"], s["read"], s["notes"]])
             s = await press(pg, "#btnLayers", 500); await pg.screenshot(path=f"{OUT}/{k}-options.png")
             check(f"{k}_options_panel_fits", s["opt"] and not clashes(s) and not s["cut"] and all(x["b"][3] - x["b"][1] >= 44 and x["b"][2] - x["b"][0] >= 44 for x in s["optBtn"]), [s["opt"], clashes(s), s["cut"], [x for x in s["optBtn"] if x["b"][3] - x["b"][1] < 44 or x["b"][2] - x["b"][0] < 44]])
-            if not side: check(f"{k}_options_leave_the_map", s["share"] >= (30 if small else 76 if wide else 55 if vp[1] > 800 else 42), s["share"])
+            if not side: check(f"{k}_options_leave_the_map", s["share"] >= (35 if small else 76 if wide else 58 if vp[1] > 700 else 46), s["share"])   # (with the forecast strip under the key; test_top_label.py measures it plain, at 60%)
             await pg.evaluate("void sfcT.map.fire('click', { latlng: sfcT.map.getCenter() })"); s = await st(pg)
             check(f"{k}_touching_the_map_closes_it", not s["opt"] and not s["read"] and s["temps"], [s["opt"], s["read"]])
             await pg.evaluate("sfcT.layers.S.cross = true; sfcT.layers.apply()"); s = await st(pg, 600); await pg.screenshot(path=f"{OUT}/{k}-cross.png")
@@ -118,7 +117,7 @@ async def main():
             check("temperature_shelf_two_days_back_and_latest_no_predictions", [x["t"] for x in s["days"]] == ["Mon Dec 7", "Tue Dec 8", "Latest Dec 9"] and "From satellites" in s["shelfText"] and "redict" not in s["shelfText"], [s["days"], s["shelfText"]])
             check("latest_is_marked", [x["t"] for x in s["days"] if x["on"]] == ["Latest Dec 9"], s["days"])
             s = await day(pg, 'temps', 'Mon'); past = await pg.evaluate(read, COOLER)
-            check("a_past_day_closes_the_shelf_and_names_itself", not s["shelf"] and s["tDay"]["t"].startswith("Mon Dec 7") and "Dec 7" in s["key"], [s["shelf"], s["tDay"], s["key"]])
+            check("a_past_day_closes_the_shelf_and_names_itself", not s["shelf"] and s["tDay"]["t"].startswith("Mon Dec 7") and "Dec 7" in s["stamp"], [s["shelf"], s["tDay"], s["stamp"]])
             check("a_past_day_draws_its_own_water", past["day"] == "2026-12-07" and past["t"] != live["t"], [past, live])
             check("a_past_day_hides_live_buoy_tags_and_the_label_says_its_source", s0["tags"] > 0 and s["tags"] == 0 and "Mon Dec 7" in s["stamp"] and "atellite" in s["stamp"], [s0["tags"], s["tags"], s["stamp"]])
             check("a_past_day_has_its_own_breaks", breaks0 and await pg.evaluate("sfcT.layers.breaks()") != breaks0)

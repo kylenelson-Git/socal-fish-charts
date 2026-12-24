@@ -1,6 +1,6 @@
 """v0.8.8: town and pier names along the coast
 - data/places.json (pipeline/places.py: NOAA's charts, plus Mexico's coastal towns and the piers placed on the charted piers)
-- big towns from zoom 8, the rest from 10, piers from 11; labels never overlap each other; Layers can turn them off and on
+- big towns from zoom 8, the rest and the piers from 11 (Less covering the map, label rules); labels never overlap each other; Layers can turn them off and on
 - canyon names (Kyle, Dec 22, 2026; spec: Canyon names on the map): 14 names on the water from zoom 9, all of them readable by zoom 10; names
   only, never a pin or a Trip plan ground; one inside a reserve or in Mexican waters carries its note; a canyon with a pin is never named twice
 
@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 0}
 VIEW = "window.dispatchEvent(new CustomEvent('sfc-test-view', {detail: {lat: %s, lon: %s, z: %s}}))"
-LAB = """() => { const els = [...document.querySelectorAll('.plc span')], r = els.map(e => e.getBoundingClientRect()); let over = 0;
+LAB = """() => { const els = [...document.querySelectorAll('.plc span, .landicon .lmt b')], r = els.map(e => e.getBoundingClientRect()); let over = 0;
   for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) if (r[i].left < r[j].right && r[i].right > r[j].left && r[i].top < r[j].bottom && r[i].bottom > r[j].top) over++;
   return { names: els.map(e => e.innerText), piers: document.querySelectorAll('.plc.pier').length, over }; }"""
 
@@ -21,7 +21,7 @@ CANYONS = {"Hueneme Canyon", "Mugu Canyon", "Dume Canyon", "Santa Monica Canyon"
            "La Jolla Canyon", "Coronado Canyon", "Catalina Canyon", "San Clemente Canyon"}
 PINNED = {"Carlsbad Canyon", "La Jolla Canyon", "Coronado Canyon", "Catalina Canyon", "San Clemente Canyon"}   # these have a pin in data/spots.json
 CLAB = """() => [...document.querySelectorAll('.plc.canyon span')].map(e => ({ n: e.firstChild.textContent, note: (e.querySelector('small') || {}).textContent || '' }))"""
-PINS = """() => [...document.querySelectorAll('.leaflet-tooltip.lbl')].map(e => e.innerText.split(' · ')[0])"""
+PINS = """() => [...document.querySelectorAll('.leaflet-tooltip.lbl, .sname .lbl')].map(e => e.innerText.split(' · ')[0])"""
 CROSS = """() => { const all = [...document.querySelectorAll('.plc span')].map(e => [!!e.closest('.canyon'), e.getBoundingClientRect()]);   // a canyon's name over any other name
   return all.filter(([c, a]) => c && all.some(([, b]) => b !== a && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)).length; }"""
 UNDER = """() => { const pins = [...document.querySelectorAll('.leaflet-marks-pane path')].map(e => e.getBoundingClientRect()).filter(r => r.width);
@@ -108,7 +108,7 @@ async def canyon_broken(b, check):   # an older saved places.json has no canyons
         pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.evaluate(VIEW % (33.1, -117.5, 9)); await pg.wait_for_timeout(1500)
         names, can = (await pg.evaluate(LAB))["names"], [x["n"] for x in await pg.evaluate(CLAB)]
-        check(f"canyons_{tag}_the_towns_still_show", "Encinitas" in names and can == ([] if val is None else ["Good Canyon"]) and not errs, (names, can, errs[:2]))
+        check(f"canyons_{tag}_the_towns_still_show", {"Carlsbad", "San Clemente"} <= set(names) and can == ([] if val is None else ["Good Canyon"]) and not errs, (names, can, errs[:2]))
         await ctx.close()
 
 async def canyon_wide_font(b, check):   # phones and test machines draw these names in different lettering: the same checks in a wide one (review, Dec 22)

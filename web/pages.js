@@ -64,7 +64,7 @@ window.sfcPagesStart = (A, H) => {
     });
     // the map's Home button: the SD mark becomes a house and the word Home (the name shows on Home itself)
     const brand = $('#brandHome'), lbl = brand.getAttribute('aria-label');
-    const hb = make('span', { className: 'phome' }, brand); hb.setAttribute('aria-hidden', 'true'); hb.innerHTML = `${svg(ICONS.home, 20)}<b>Home</b>`;
+    const hb = make('span', { className: 'phome' }, brand); hb.setAttribute('aria-hidden', 'true'); hb.innerHTML = `${svg(ICONS.home, 24)}`;
     brand.setAttribute('aria-label', 'Home'); undo.push(() => brand.setAttribute('aria-label', lbl || 'Saltwater Dashboard Home'));
     // the chat bubble: Groups, with the unread count Home's Groups tile shows; hidden with no groups
     chat = make('button', { id: 'hchat', type: 'button', className: 'hchat' });
@@ -98,7 +98,7 @@ window.sfcPagesStart = (A, H) => {
   const owns = s => (s === 'plan' && ON.plan && !!page) || (s === 'log' && !!LOG) || (s === 'settings' && !!SET) || (s === 'groups' && !!GRP);
   const covers = () => (!!page && !page.hidden) || !!(LOG && LOG.covers()) || !!(SET && SET.covers()) || !!(GRP && GRP.covers());
   const open = {};   // which cards are open, for this visit
-  const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'lowLeft', 'low', 'optPanel', 'credCard', 'routebar', 'navbar', 'anchorBar', 'cross'];   // the map, out of reach while a page covers it
+  const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'lowLeft', 'low', 'optPanel', 'credCard', 'routebar', 'navbar', 'navBack', 'anchorBar', 'cross'];   // the map, out of reach while a page covers it
   if (ON.plan) buildPlan();
   function buildPlan() {
     const pt = $('#p-today'); if (!pt) return;
@@ -451,7 +451,7 @@ window.sfcPagesStart = (A, H) => {
     const hs = storms[0], boxes = !$('#alertBox').hidden || !$('#headsBox').hidden, p = H.port(), now = Date.now();
     // Dec 14 review (item 1): the folded card names the harbor's warning and when it ends, or says plainly there are none for this harbor.
     // Never "none" when the warnings couldn't be read (the last fetch failed, or it's over 30 minutes old), or for Mexican waters (no NWS zones).
-    const unread = A.alertsFailed || !A.alertsAt || now - A.alertsAt > 30 * 60e3, mx = !!(p && p.mx);
+    const unread = A.alertsFailed || !A.alertsAt || now - A.alertsAt > 30 * 60e3, mx = A.homeMx;
     const more = A.harborOthers(hw, now);
     const later = !hw && !hs ? more.shift() : null;
     if (!hw && !hs && !later && !boxes && (!p || (unread && !A.alertsTried))) { setCard('warn', '', '', { hide: true }); return; }
@@ -460,7 +460,7 @@ window.sfcPagesStart = (A, H) => {
     const active = hw || later;
     const ends = !active ? '' : [Number.isFinite(active.onset)?'':'Start time unknown', active.overdue?`Was due to end ${S.format(active.ends)} PT · End unconfirmed · Check NWS for updates`:Number.isFinite(active.ends)?`Scheduled to end ${S.format(active.ends)} PT`:'End time unknown',active.limitedArea?'Exact area not checked':''].filter(Boolean).join(' · ');
     const none = hw || later ? '' : mx ? 'The Weather Service writes no warnings for Mexican waters' : unread ? 'Marine warnings couldn’t be checked' : hs ? '' : `No marine warnings for ${p ? p.n : 'your harbor'}’s waters`;
-    const checked = A.alertsAt && A.alertsAt<=now && !mx ? (unread?'Last complete check ':'Checked ')+S.format(A.alertsAt)+' PT' : '';
+    const checked = A.alertsAt && A.alertsAt<=now && !mx && !A.watersLost ? (unread?'Last complete check ':'Checked ')+S.format(A.alertsAt)+' PT' : '';
     const rows = [[active?.waters, ends || none].filter(Boolean).join(' · ')];
     for (const x of hw ? storms : storms.slice(1)) rows.push(`${A.stormTitle(x)} · Storm track`);
     if(more[0]) rows.push([more[0].label.slice(more[0].prefix.length),more[0].status].filter(Boolean).join(' · '));
@@ -523,7 +523,7 @@ window.sfcPagesStart = (A, H) => {
   function drawChart() {
     if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : A.noSea() || BAD), ''); return; }
     const t = A.tempsLook();
-    setCard('chart', line('', t ? `Temps ${A.lab(t.day)}${A.tempsBlend() ? ' · blend' : ''}` : 'Temperatures') + `<span class="hcsub${t && t.old ? ' old' : ''}">${t ? A.daysOld(t.days).replace(/^t/, 'T') : 'Buoys and satellites'}</span>`, '');
+    setCard('chart', line('', t ? `Temps ${A.lab(t.day)}${A.tempsBlend() ? ' · blend' : ''}` : 'Temperatures') + `<span class="hcsub${t && t.stale ? ' old' : ''}">${t ? A.daysOld(t.days).replace(/^t/, 'T') : 'Buoys and satellites'}</span>`, '');
   }
   const PARTS = [['warn', drawWarn], ['now', drawNow], ['wind', drawWind], ['tides', drawTides], ['cur', drawCur], ['bait', drawBait], ['counts', drawCounts], ['offline', drawOffline], ['chart', drawChart]];
   function draw() {

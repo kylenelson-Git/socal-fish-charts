@@ -96,7 +96,7 @@ COLORS = """(sel => { const out = []; const add = (el, p, c) => { for (const m o
   return out; })"""
 # the chrome over the map, and the badges on it that take the look (a catch count, a buoy, a distance, a group's mark): hidden, so what is
 # compared is the map's own colors and nothing else
-HIDE_UI = ("#top, #modes, #tools, #legend, #sheet, #readout, #lowLeft, #low, #optPanel, #toast, #hbar, #navbar, #home, #hpage, #hlog, #ports, .card, #logForm, #fbForm, "
+HIDE_UI = ("#top, #topLeft, #modes, #tools, #legend, #sheet, #readout, #lowLeft, #low, #optPanel, #toast, #hbar, #navbar, #home, #hpage, #hlog, #ports, .card, #logForm, #fbForm, "
            ".leaflet-control-container, .landicon .lml, .baiticon, .buoytag, .stk, .cwm span, .wxm, .leg")
 
 async def main():
@@ -192,17 +192,16 @@ async def main():
 
             # ---- 5. the map: its top bar, buttons, badges and legend frame; then its panels
             await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(900)
-            top = await pg.evaluate("[getComputedStyle(document.querySelector('#top')).backgroundColor, getComputedStyle(document.querySelector('#top .pbar')).backgroundColor]")
-            bars.append(top[1])
-            check(f"{sd}: the_maps_top_bar_is_the_looks_dark_ink", top[0] == hexrgb(TOKENS[sd]["--sd-top"]), top)
-            check(f"{sd}: the_bar_beside_the_apps_name_is_terracotta_on_home_log_and_map", bars == [INK["terracotta"]] * 3, bars)
-            fr = await pg.evaluate(FRAME, '#tools button, #legend, #modes')
+            top = await pg.evaluate("[getComputedStyle(document.querySelector('#brandHome')).backgroundColor]")
+            check(f"{sd}: the_maps_home_button_is_the_looks_dark_ink", top == [hexrgb(TOKENS[sd]["--sd-top"])], top)
+            check(f"{sd}: the_bar_beside_the_apps_name_is_terracotta_on_home_and_log", bars == [INK["terracotta"]] * 2, bars)
+            fr = await pg.evaluate(FRAME, '#tools button, #views')
             badf = [f for f in fr if f["shadow"] or f["grad"] or f["edge"] < (1.5 if sd == "sun" else 1) or f["color"] != line]
             check(f"{sd}: the_maps_buttons_and_legend_frame_have_an_ink_edge_and_no_shadow", len(fr) >= 3 and not badf, badf or len(fr))
-            lg = await pg.evaluate("(c => parseFloat(c.borderTopLeftRadius))(getComputedStyle(document.querySelector('#legend')))")
+            lg = await pg.evaluate("(c => parseFloat(c.borderTopLeftRadius))(getComputedStyle(document.querySelector('#views')))")
             check(f"{sd}: the_legend_frame_has_8_to_10_px_corners", 8 <= lg <= 10, lg)
             await pg.screenshot(path=f"{OUT}/map-{sd}.png")
-            rows = await pg.evaluate(CONTRAST, '#top, #legend, #tools, #modes, #waterBtns, #difDays, #wbShelf, #low'); left = await pg.evaluate(COLORS, '#top, #tools, #modes')
+            rows = await pg.evaluate(CONTRAST, '#top, #views, #tools, #waterBtns, #difDays, #wbShelf, #low'); left = await pg.evaluate(COLORS, '#top, #tools, #modes')
             left += [x for x in await pg.evaluate(COLORS, '#legend') if x[1] != 'color' or x[0] == 'legend']
             panels = {}
             for name, how, sel in (("settings", "sfcT.home.go('settings')", "#setCard"), ("whats_new", "document.querySelector('#setNews').click()", "#newsCard"),

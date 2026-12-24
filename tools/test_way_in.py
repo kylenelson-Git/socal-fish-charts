@@ -47,7 +47,9 @@ async def tab(ctx, deaf=False):
     await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=60000); await ready(pg); return pg
 async def told(pg):   # what was told since the last look: [kind, id, act, by]
     t = await pg.evaluate("__told.splice(0)"); return [[x.get("kind"), x.get("id"), x.get("act"), x.get("by")] for x in t]
-async def saved(pg, k="marks"): return await pg.evaluate("k => JSON.parse(localStorage.getItem('sfc.' + k) || '[]')", k)
+async def saved(pg, k="marks"):   # what the phone holds, not what's on screen
+    if k == "tracks": return await pg.evaluate("sfcT.trk.db.all().then(x => x.tracks)")
+    return await pg.evaluate("k => JSON.parse(localStorage.getItem('sfc.' + k) || '[]')", k)
 async def shows(pg, k="mark"): return await pg.evaluate("k => [...document.querySelectorAll(`#${k}List li .t`)].map(x => x.childNodes[0].textContent)", k)
 names = lambda l: [x["name"] for x in l]
 async def row(pg, name, b, k="mark"):   # a button in the list, on the row with that name
@@ -106,6 +108,15 @@ async def meanwhile(b):
     await finish(pg); check("its_saved_and_the_paid_parts_hear_it_closed", await told(pg) == [["mark", B["id"], "change", "person"]] and await pg.evaluate("__idle") == [["mark", B["id"]]] and "Half typed" in names(await saved(pg)), (await pg.evaluate("__idle"), names(await saved(pg))))
     r = await put(pg, "mark", [dict(B, name="Now")]); check("and_then_it_goes_in", r["done"] == [B["id"]], r); await ctx.close()
 
+async def tracks_in(b):   # tracks are in a database of their own, each saved alone
+    ctx = await phone(b, [], [], [K]); one = await tab(ctx); two = await tab(ctx); await told(one); K2 = dict(K, id="k2", name="Run", start=K["start"] + 9e6); K2["start"] = int(K2["start"]); byid = lambda l: sorted(l, key=lambda x: x["id"])
+    r = await put(one, "track", [K2]); await two.wait_for_timeout(500); check("a_track_goes_in_and_every_tab_shows_it", r["done"] == ["k2"] and byid(await saved(two, "tracks")) == [K, K2] and len(await shows(two, "track")) == 2, (r, await shows(two, "track")))
+    r = await put(one, "track", [dict(K, pts=K["pts"][:2])] if len(K["pts"]) > 2 else [], remove=["k2"], was={"k2": K2}); await two.wait_for_timeout(500); check("and_out_again", "k2" in r["done"] and await saved(one, "tracks") == [K] and len(await shows(two, "track")) == 1, (r, await shows(two, "track")))
+    long = dict(K, pts=K["pts"] + [[32.67, -117.43, 120, 1.0]], dur=120); await put(one, "track", [long]); r = await put(one, "track", [K]); check("a_longer_one_is_never_cut_short", r["done"] == [] and r["changed"] == ["k1"] and await saved(one, "tracks") == [long], r)
+    r = await put(one, "track", [dict(long, name="Other")], was={"k1": K}); check("a_changed_track_is_left", r["changed"] == ["k1"] and (await got(one, "track", "k1"))["name"] == "Drift", r); check("tracks_put_in_tell_nothing", await told(one) == [])
+    await one.evaluate("window.__put = sfcT.trk.db.put; sfcT.trk.db.put = l => l.some(t => t.id === 'k3') ? Promise.reject(new DOMException('full', 'QuotaExceededError')) : __put(l); window.__full = 'sfc.tracks'"); K3 = dict(K2, id="k3", start=K2["start"] + 1000)
+    r = await put(one, "track", [K2, K3]); check("a_full_phone_saves_what_fits_and_says_so", r["done"] == ["k2"] and r["full"] is True and byid(await saved(one, "tracks")) == [long, K2] and len(await lst(one, "track")) == 2, r)
+    ok = await one.evaluate("sfcDoor.clear()"); await two.wait_for_timeout(600); check("clear_takes_the_tracks_too", ok is True and await saved(one, "tracks") == [] and "No tracks yet" in "".join(await shows(two, "track")) and await lst(two, "track") == [], await shows(two, "track")); await ctx.close()
 async def full_to_the_last(b):   # no room even for the note a delete leaves: the shorter list makes it
     ctx = await phone(b, [A, B, C]); pg = await tab(ctx); await pg.evaluate(FILL); r = await put(pg, "mark", [], remove=[B["id"]]); check("a_delete_on_a_full_phone_is_done", r["done"] == [B["id"]] and names(await saved(pg)) == ["Alpha", "Coral"], r)
     check("and_seen", await shows(pg) == ["Alpha", "Coral"] == names(await lst(pg, "mark")), await shows(pg)); await pg.evaluate("localStorage.removeItem('sfc.zfill')"); await edit(pg, "Alpha", "Alpha 2"); check("it_doesnt_come_back", names(await saved(pg)) == ["Alpha 2", "Coral"], names(await saved(pg))); await ctx.close()
@@ -157,7 +168,7 @@ async def emptied(b):
 
 async def run():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (reading, lists_in, meanwhile, full_phone, full_to_the_last, catches_in, boat_in, bring_in, emptied)
+        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (reading, lists_in, meanwhile, tracks_in, full_phone, full_to_the_last, catches_in, boat_in, bring_in, emptied)
         res = []
         for i in range(0, len(parts), 3): res += await asyncio.gather(*(f(b) for f in parts[i:i + 3]), return_exceptions=True)
         for f, r in zip(parts, res): check(f"{f.__name__}_ran", r is None, repr(r))

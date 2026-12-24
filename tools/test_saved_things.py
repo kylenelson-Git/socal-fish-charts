@@ -52,7 +52,9 @@ async def tab(ctx, deaf=False):
     await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=60000); await ready(pg); return pg
 async def told(pg):   # what was told since the last look: [kind, id, act, by]
     t = await pg.evaluate("__told.splice(0)"); return [[x.get("kind"), x.get("id"), x.get("act"), x.get("by")] for x in t]
-async def saved(pg, k="marks"): return await pg.evaluate("k => JSON.parse(localStorage.getItem('sfc.' + k) || '[]')", k)
+async def saved(pg, k="marks"):   # what the phone holds, not what's on screen
+    if k == "tracks": return await pg.evaluate("sfcT.trk.db.all().then(x => x.tracks)")
+    return await pg.evaluate("k => JSON.parse(localStorage.getItem('sfc.' + k) || '[]')", k)
 async def shows(pg, k="mark"): return await pg.evaluate("k => [...document.querySelectorAll(`#${k}List li .t`)].map(x => x.childNodes[0].textContent)", k)
 names = lambda l: [x["name"] for x in l]
 async def row(pg, name, b, k="mark"):   # a button in the list, on the row with that name

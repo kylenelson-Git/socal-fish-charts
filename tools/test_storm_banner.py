@@ -65,10 +65,10 @@ READ = """() => { const c = document.querySelector('#warnChip'), rows = c.hidden
     stamp: s.textContent.trim(), stampCut: false, stampRed: s.classList.contains('warn'), stampSay: s.getAttribute('aria-label') || '' }; }"""
 
 
-# The map's header: is a line pushed out of the pill? With two things to say each has its own line, which may end in "…" but always shows how it starts.
-CUT = """(() => { const s = document.querySelector('#stamp'), p = s.getBoundingClientRect(), two = [...s.children].filter(e => e.tagName === 'SPAN');
-  if (!p.height || s.scrollHeight > s.clientHeight + 1) return true;
-  return two.length ? two.length !== 2 || two.some(e => { const r = e.getBoundingClientRect(); return r.top < p.top - 1 || r.bottom > p.bottom + 1 || r.height > 24 || r.width < 70; }) : s.scrollWidth > s.clientWidth + 1; })()"""
+# The map's header: a line each for the warning, the storm and the data's age. Is one cut or pushed out of the pill? (A long warning may take a second line; a storm's name may not end in "…".)
+CUT = """(() => { const s = document.querySelector('#stamp'), p = s.getBoundingClientRect(), lines = [...s.querySelectorAll('.sl > *')];
+  if (!p.height || s.scrollHeight > s.clientHeight + 1 || s.scrollWidth > s.clientWidth + 1 || lines.length < 2 || !/Temps/.test(lines[lines.length - 1].textContent)) return true;
+  return lines.some(e => { const r = e.getBoundingClientRect(); return r.top < p.top - 1 || r.bottom > p.bottom + 1 || r.height > (e.classList.contains('wrap') ? 37 : 24) || r.width < 70 || e.scrollWidth > e.clientWidth + 1; }); })()"""
 
 
 async def read(pg):
@@ -202,7 +202,7 @@ async def main():
         r = await read(pg)
         tags = await pg.evaluate("document.querySelectorAll('.stormtag').length")
         check("the file turns 12 hours old: every screen and the map drop the storm, and the list says since when", NAME not in "".join(r["home"]) + r["lab"] + r["sum"] + r["stamp"] + r["list"]
-              and "Storm tracks not updated since" in r["list"] and tags == 0 and not await pg.evaluate("document.querySelector('#stamp').classList.contains('two')"), (r, tags))
+              and "Storm tracks not updated since" in r["list"] and tags == 0 and not await pg.evaluate("!!document.querySelector('#stamp .sl .st, #stamp .ic-storm')"), (r, tags))
         await pg.context.close()
         pg = await open_home(b, (alert("Gale Warning", -2, 30, OFF, sure="Possible"),), width=320)
         r = await read(pg)
@@ -214,7 +214,7 @@ async def main():
             pg = await open_home(b, (warn,), storms=d, width=w)
             await pg.evaluate("document.querySelector('#mapTile').click()")
             await pg.wait_for_timeout(300)
-            r = await pg.evaluate("[...document.querySelectorAll('#stamp > span')].map(e => e.textContent.trim())")
+            r = await pg.evaluate("[...document.querySelectorAll('#stamp .sl > b')].map(e => e.textContent.trim())")
             check(f"{warn['properties']['event']} and a {kind.lower()}, {w} wide: a line each in the map's header", len(r) == 2 and r[1] == f"{kind} Testy" and not await pg.evaluate(CUT), r)
             await pg.context.close()
         for look in LOOKS:

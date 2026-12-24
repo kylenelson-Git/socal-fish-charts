@@ -65,7 +65,7 @@ CONTRAST = """(sel => { const lum = c => { const [r, g, b] = c.match(/[\\d.]+/g)
 TARGETS = """(sel => [...document.querySelectorAll(sel)].filter(e => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').filter(e => !e.disabled)
   .map(e => { const r = e.getBoundingClientRect(); return [e.id || e.dataset.bar || e.dataset.pt || e.className, Math.round(r.width), Math.round(r.height)]; }).filter(([, w, h]) => w > 0 && (w < 44 || h < 44)))"""
 MAPLOOK = """(() => { const r = s => { const e = document.querySelector(s); if (!e || e.offsetParent === null && getComputedStyle(e).position !== 'fixed') return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; };
-  const top = getComputedStyle(document.querySelector('#top'));
+  const top = getComputedStyle(document.querySelector('#stamp'));
   return { map: r('#map'), modes: r('#modes'), tools: r('#tools'), legend: r('#legend'), topH: Math.round(document.querySelector('#top').getBoundingClientRect().height), topBg: top.backgroundColor,
     stamp: [getComputedStyle(document.querySelector('#stamp')).backgroundColor, getComputedStyle(document.querySelector('#stamp')).color], set: r('#btnSet') && r('#btnSet').slice(1),
     mapBg: getComputedStyle(document.querySelector('#map')).backgroundColor, sheet: document.querySelector('#sheet').dataset.state,
@@ -179,7 +179,7 @@ async def main():
         mapb = await pg.evaluate("""(() => { const b = document.querySelector('#brandHome'), c = document.querySelector('#hchat'); return { label: b.getAttribute('aria-label'), text: b.innerText.trim(), w: Math.round(b.getBoundingClientRect().width),
           chat: !c.hidden && c.offsetParent !== null, badge: c.querySelector('.hbadge').hidden ? '' : c.querySelector('.hbadge').textContent, chatLabel: c.getAttribute('aria-label'), cw: Math.round(c.getBoundingClientRect().width) }; })()""")
         check("the_map_has_no_bottom_bar", s["sec"] == "map" and not s["bar"] and not s["page"], s)
-        check("on_the_map_the_sd_mark_is_a_clear_home_button", mapb["label"] == "Home" and mapb["text"].upper() == "HOME" and mapb["w"] >= 44, mapb)
+        check("on_the_map_the_sd_mark_is_a_clear_home_button", mapb["label"] == "Home" and mapb["text"].strip() == "" and mapb["w"] >= 44, mapb)
         check("the_map_has_a_chat_bubble_with_the_unread_badge", mapb["chat"] and mapb["badge"] == "2" and mapb["chatLabel"] == "Group chats, 2 new" and mapb["cw"] >= 44, mapb)
         check("the_map_top_bar_text_has_contrast", await pg.evaluate(CONTRAST + "('#brandHome b, #hchat .hbadge')") == [], await pg.evaluate(CONTRAST + "('#brandHome b, #hchat .hbadge')"))
         await pg.screenshot(path=f"{OUT}/map-home-chat.png")
@@ -261,7 +261,7 @@ async def main():
         ctx, pg, errs = await page()
         await tap(pg, '#mapTile', 500)
         dp = next(x for x in bait["barges"] if x["port"] == "Dana Point Harbor")
-        await pg.evaluate(f"sfcT.map.setView([{dp['lat']}, {dp['lon']}], 11, {{ animate: false }}); 0"); await pg.wait_for_timeout(600)
+        await pg.evaluate(f"sfcT.map.setView([{dp['lat']}, {dp['lon']}], 14, {{ animate: false }}); 0"); await pg.wait_for_timeout(600)
         await pg.locator(f'.baiticon[title="{dp["name"]}"]').tap(); await pg.wait_for_timeout(500)
         await pg.click('#baitCard [data-ball]'); await pg.wait_for_timeout(1000)
         v = await pg.evaluate("""(() => { const x = document.querySelector('#baitBox'), r = x.getBoundingClientRect(); return { page: !document.querySelector('#hpage').hidden, open: document.querySelector('[data-card=bait]').classList.contains('open'),
@@ -468,8 +468,8 @@ async def main():
         # ---- Dec 14 review, item 3: on a first visit the map tips never cover Plan or its bar (they wait for the Map)
         ctx, pg, errs = await page(ver=None, extra="Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });" + seed(portSet=1), wait=2000)
         await tap(pg, '#tiles [data-go=plan]', 900); s = await st(pg)
-        t3 = await pg.evaluate("""(() => { const c = document.querySelector('#tipsCard'), b = document.querySelector('#hbar'), r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-          const cr = c.getBoundingClientRect(), h = !c.hidden && cr.width ? document.elementFromPoint(cr.left + cr.width / 2, cr.top + 20) : null; return { pending: !c.hidden, tipsSeen: !!h && !!h.closest('#tipsCard'), bar: !!e && !!e.closest('#hbar') }; })()""")
+        t3 = await pg.evaluate("""(() => { const c = document.querySelector('#tipStrip'), b = document.querySelector('#hbar'), r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          const cr = c.getBoundingClientRect(), h = !c.hidden && cr.width ? document.elementFromPoint(cr.left + cr.width / 2, cr.top + 20) : null; return { pending: !c.hidden, tipsSeen: !!h && !!h.closest('#tipStrip'), bar: !!e && !!e.closest('#hbar') }; })()""")
         check("dec14_3_first_visit_plan_shows_no_map_tips_and_its_bar_is_reachable", s["sec"] == "plan" and s["page"] and t3["pending"] and not t3["tipsSeen"] and t3["bar"], {"s": s, "t3": t3})
         await ctx.close()
         # ---- Dec 14 review, item 5: a screen reader can't reach the map's temperature tags, count marks or bait marks behind Home or a page
