@@ -411,7 +411,7 @@
    "lat": 32.41179,
    "lon": -117.2542,
    "dep": null,
-   "note": "Mexican waters: you need a Mexican fishing license and a boat permit. Kelp, yellowtail, bonito, calico and rockfish.",
+   "note": "Mexican waters: each person needs a Mexican fishing permit. Check Mexico’s boat and entry paperwork before you cross. Kelp, yellowtail, bonito, calico and rockfish.",
    "src": "Island group position: the middle of the islands’ land in NOAA’s elevation mosaic",
    "approx": true,
    "private": false
@@ -437,7 +437,7 @@
    "lat": 31.80269,
    "lon": -116.7941,
    "dep": null,
-   "note": "Mexican waters: you need a Mexican fishing license and a boat permit. Off Ensenada.",
+   "note": "Mexican waters: each person needs a Mexican fishing permit. Check Mexico’s boat and entry paperwork before you cross. Off Ensenada.",
    "src": "Island position: the middle of the island’s land in NOAA’s elevation mosaic",
    "approx": true,
    "private": false
@@ -450,7 +450,7 @@
    "lat": 30.4881,
    "lon": -116.11332,
    "dep": null,
-   "note": "Mexican waters: you need a Mexican fishing license and a boat permit. Off San Quintín.",
+   "note": "Mexican waters: each person needs a Mexican fishing permit. Check Mexico’s boat and entry paperwork before you cross. Off San Quintín.",
    "src": "Island position: the middle of the island’s land in NOAA’s elevation mosaic",
    "approx": true,
    "private": false
@@ -476,7 +476,7 @@
    "lat": 32.4915,
    "lon": -117.4386,
    "dep": null,
-   "note": "Canyon edges in Mexican waters: you need a Mexican fishing license and a boat permit.",
+   "note": "Canyon edges in Mexican waters: each person needs a Mexican fishing permit. Check Mexico’s boat and entry paperwork before you cross.",
    "src": "NOAA chart named area (center)",
    "approx": true,
    "private": false
