@@ -26,6 +26,19 @@ new_sqlite_classes = ["Crew", "Gate"]
 tag = "v2"
 new_sqlite_classes = ["Keys"]
 
+# Dec 24: limits by address, per minute and Cloudflare location, counted by Cloudflare's rate limiter under a hash (src/index.js: busy,
+# failCount). A phone checks its groups a few times a minute; many phones can share one address (a marina's Wi-Fi, a phone company).
+# The namespace ids only have to be different from any other rate limiter's in this Cloudflare account.
+[[ratelimits]]
+name = "REQS"          # every request
+namespace_id = "46101"
+simple = { limit = 1200, period = 60 }
+
+[[ratelimits]]
+name = "AUTH_FAILS"    # refused ones (401/403); FAILS_PER_MIN in src/index.js is the same number
+namespace_id = "46102"
+simple = { limit = 120, period = 60 }
+
 # no saved request logs: the server shouldn't keep a record of who talks to it
 [observability]
 enabled = false
