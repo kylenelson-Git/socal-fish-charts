@@ -140,8 +140,10 @@ def table(cols, lon0, lon1, lat0, lat1, days, limit=None):
         else:
             left = deadline - time.monotonic()
             known = ndbc_all.load()["list"] if polite.ndbc_only() else None
-            if known and 0 <= time.time() - known["at"] < ndbc_all.LIST_S: st = [tuple(x) for x in known["st"] if lat0 <= x[2] <= lat1 and lon0 <= x[3] <= lon1]
-            else: st = stations(lon0, lon1, lat0, lat1, max(1.0, min(FILE_S, left if not polite.ndbc_only() else max(left - RETRY_S - AGAIN_S, left / 2))), deadline)
+            if known and 0 <= time.time() - known["at"] < ndbc_all.LIST_MAX_S:   # (it has just tried for a newer one)
+                st = [tuple(x) for x in known["st"] if lat0 <= x[2] <= lat1 and lon0 <= x[3] <= lon1]
+            elif not polite.ndbc_only(): st = stations(lon0, lon1, lat0, lat1, max(1.0, min(FILE_S, left)), deadline)
+            else: st = by(deadline, lambda: stations(lon0, lon1, lat0, lat1, max(1.0, min(FILE_S, max(left - RETRY_S - AGAIN_S, left / 2))), deadline))
             series_ = series(st, days, deadline)
     buf = io.StringIO(); buf.write(",".join(cols) + "\n" + ",".join(UNITS[c] for c in cols) + "\n"); n = 0
     for (sid, name, la, lo), rows in zip(st, series_):

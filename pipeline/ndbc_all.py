@@ -95,6 +95,7 @@ def stations(s, now, end):
     import ndbc
     old = s["list"]
     if old and 0 <= now - old["at"] < LIST_S: return old["st"]
+    end = min(end, time.monotonic() + 2 * FILE_S)
     try: st = [list(x) for x in ndbc.by(end, lambda: ndbc.stations(*BOX, FILE_S, end))]
     except Exception as e:  # noqa: BLE001
         if not old or now - old["at"] > LIST_MAX_S: raise
@@ -122,6 +123,7 @@ def read(days, deadline, now=None):
     """(stations, store) with every reading of the last `days` days, or an error."""
     import ndbc
     now = time.time() if now is None else now; s = load(); st = stations(s, now, deadline); ids = {x[0] for x in st}; top = int(now // H)
+    if s["sure"] is None: s.update(**{"from": None, "wfrom": None})
     if s["from"] is not None:   # an hour that left the files' reach without a good read is a hole: the station files again
         for h in range(max(s["sure"], s["from"] - 1) + 1, top - REACH_H + 1):
             if s["hours"].get(h, 0) < (h + 1) * H + LATE_S:
@@ -147,15 +149,15 @@ def read(days, deadline, now=None):
         try:
             got, share = parse(get(f"hourly2/hour_{h % 24:02d}.txt"), ids, hour=h); had = sum(any(t // 60 == h for t in r) for r in s["rows"].values())
             # yesterday's hour still (each is redone from about 8 minutes past), or a file cut short: not read, whatever it answers
-            if (h < top or now % H > 2100) and share < (.5 if h < top - 1 else .2 if h < top else 1e-9): raise RuntimeError("it still holds yesterday's hour: NDBC's files have stopped")
+            if (h < top or now % H > 2100) and share < (.95 if h < top - 1 else .2 if h < top else 1e-9): raise RuntimeError("it still holds yesterday's hour: NDBC's files have stopped")
             if h < top - 1 and len(got) < .8 * had: raise RuntimeError(f"only {len(got)} of {had} stations in it")
         except Exception as e:  # noqa: BLE001
             if h in must: raise RuntimeError(f"hour {h % 24:02d}: {e}") from None
             print(f"NDBC: hour {h % 24:02d}'s file failed ({e}); asked again next run")
             if time.monotonic() >= deadline: break
             continue
-        for k, r in s["rows"].items():   # what NDBC has withdrawn goes: a row the file skips, and in a settled hour any it lacks
-            for t in [t for t in r if t // 60 == h and t not in got.get(k, ()) and (h < top - 1 or t < max(got.get(k, ()), default=0))]: del r[t]
+        for k, r in s["rows"].items():   # what NDBC has withdrawn goes: a row the file skips, in a settled hour the last one too. (A station it lacks altogether keeps its rows: the file may be cut short. NDBC mostly blanks a bad value and leaves the row, and that comes through)
+            for t in [t for t in r if t // 60 == h and got.get(k) and t not in got[k] and (h < top - 1 or t < max(got[k]))]: del r[t]
         put(s, got, now); s["hours"][h] = now; n += 1
     if s["from"] is None and need: s["from"], s["sure"] = min(need), min(need) - 1
     if now - s["latest"] >= AGAIN_NEW_S:

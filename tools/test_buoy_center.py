@@ -178,15 +178,15 @@ n = Net(move=old3, rows={k: MET(k)[4].split() for k in STN}); c, out, _ = script
 (work / "buoys").mkdir(exist_ok=True); (work / "buoys/store.json.gz").write_bytes(b"junk"); n = Net(); script("now", n, store=True); check("6h a damaged store: read again", files(n) == 0 and strip(data("now.json")) == strip(d), files(n))
 c, *_ = chart(Net(every=False)); byfile = open("in/m_buoy.csv").read(); n = Net(); c, rep, st, out, asked = chart(n); check("6i the chart's eight days, no store: every station's own file once, the same table", open("in/m_buoy.csv").read() == byfile and files(n) == len(STN), (files(n), out[-300:]))
 aged(4000); n = Net(); c, rep, st, out, asked = chart(n, store=True); check("6j the next build: no station file, the same table", open("in/m_buoy.csv").read() == byfile and files(n) == 0 and www(n) <= 9, (files(n), www(n), out[-300:]))
-late = MET("46005")[4].split(); late[5:7] = ["123", "8.8"]; gone = MET("46010")[5].split()
-def edit(sid, p): return late if sid == "46005" and p[:5] == late[:5] else None if sid == "46010" and p[:5] == gone[:5] else p
+late = MET("46005")[4].split(); late[5:7] = ["123", "8.8"]; gone = MET("46010")[5].split(); blank = gone[:5] + ["MM"] * 14
+def edit(sid, p): return late if sid == "46005" and p[:5] == late[:5] else blank if sid == "46010" and p[:5] == gone[:5] else p
 import ndbc_all as NA, ndbc as ND
 def later(hours):   # the same store, `hours` from now, over the network n
     s0 = NA.load(); return NA.due(s0, NOW.timestamp() + hours * 3600, 8)
 top = int(NOW.timestamp() // 3600); check("6k late reports: an hour is read hourly to 3 hours after it, once more 12 hours after, then left", all(top - 1 - k in later(1.02) for k in range(0, 2)) and top - 6 not in later(1.02) and any(top - k in later(14) for k in (2, 3, 4)), (later(1.02), later(14)))
 import gzip
 s = json.load(gzip.open(work / "buoys/store.json.gz", "rt")); s["hours"] = {h: t - 13 * 3600 for h, t in s["hours"].items()}; s["latest"] = 0; json.dump(s, gzip.open(work / "buoys/store.json.gz", "wt"))
-n = Net(move=edit); chart(n, store=True); T = open("in/m_buoy.csv").read(); g_ = "{}-{}-{}T{}:{}:00Z".format(*gone[:5]); check("6l what NDBC corrected or withdrew since is corrected or withdrawn here", not [x for x in T.splitlines() if x.startswith("46010") and g_ in x] and NA.load()["rows"]["46005"][int(dt.datetime(*map(int, late[:5]), tzinfo=dt.timezone.utc).timestamp()) // 60][:2] == ["123", "8.8"] and files(n) == 0, files(n))
+n = Net(move=edit); chart(n, store=True); T = open("in/m_buoy.csv").read(); g_ = "{}-{}-{}T{}:{}:00Z".format(*gone[:5]); check("6l what NDBC corrected or blanked since is corrected or blanked here", all(",NaN," in x for x in T.splitlines() if x.startswith("46010") and g_ in x) and NA.load()["rows"]["46005"][int(dt.datetime(*map(int, late[:5]), tzinfo=dt.timezone.utc).timestamp()) // 60][:2] == ["123", "8.8"] and files(n) == 0, files(n))
 s = json.load(gzip.open(work / "buoys/store.json.gz", "rt")); s["hours"] = {str(int(h) - 30): t - 30 * 3600 for h, t in s["hours"].items()}; s["from"] -= 30; s["sure"] -= 30; json.dump(s, gzip.open(work / "buoys/store.json.gz", "wt"))
 n = Net(); chart(n, store=True); check("6m no run for over a day: the hours lost are read from the station files", files(n) == len(STN) and open("in/m_buoy.csv").read() == byfile, files(n))
 n = Net(part_down(len(STN) - 1), every=False); chart(n); k = files(n); check("6n an outage isn't asked about twice over", k <= 2 * len(STN), k)
@@ -199,7 +199,7 @@ class Sim:
     def __init__(s, seed, start=calendar.timegm((2026, 12, 29, 10, 9, 0)), late=True, days=12):
         s.r = random.Random(seed); s.now = start; s.stop = []; s.bad = lambda p: None; s.log = []; s.one = set()
         s.sta = [[f"46{k:03d}", "x", 32 + k * .1, -118.0] for k in range(1, 7)] + [["46086", "x", 32.5, -118.0]]
-        t0 = start // 60 - 47 * 1440; s.truth = {x[0]: {t: (f"{s.r.uniform(1, 9):.1f}", t + (s.r.choice([150, 100]) if late and s.r.random() < .03 else s.r.randint(5, 35))) for t in range(t0 + 7 * i, start // 60 + days * 1440, 60)} for i, x in enumerate(s.sta)}
+        t0 = start // 60 - 47 * 1440; s.truth = {x[0]: {t: (f"{s.r.uniform(1, 9):.1f}", t + (s.r.choice([150, 100]) if late and s.r.random() < .03 else s.r.randint(5, 35))) for t in range(t0 + 7 * i, start // 60 + days * 1440, 30)} for i, x in enumerate(s.sta)}
         shutil.rmtree(work / "buoys", ignore_errors=True)
     def asof(s):   # when the hour files were last redone
         m = s.now // 60; g = m - (m - 8) % 20
@@ -245,7 +245,7 @@ for seed in range(4):
         m, o, w_, e = S.build(8 if S.r.random() < .5 else .25); builds += 1; own_reads.append(o)
         # an hour whose file fails on the first build after a gap is there on the next: a hole is what two builds in a row lack
         m, was = [x for x in m or [] if x in was], m or []
-        if m: lost += [(seed, S.now // 60 - t) for k, t in m if S.now // 60 - t > 240]
+        if m: lost += [(seed, S.now // 60 - t) for k, t in m if S.now // 60 - S.truth[k][t][1] > 180]   # (there to be read for 3 hours)
 check(f"6o {builds} builds at odd times over New Year, hours failing, long gaps: no hole is left", not lost and 0 < sum(map(bool, own_reads)) < builds / 5, (lost[:8], sum(map(bool, own_reads))))
 S = Sim(1); S.build(); hole = []
 S.stop = [(S.now // 60 + 120, S.now // 60 + 420)]; back = S.now + 420 * 60; said = 0
@@ -258,9 +258,21 @@ S = Sim(3); S.one = {"46003"}; S.build(); S.now += 1200; m, a, b, e = S.build(8)
 check("6r one station's own file failing: only that one is asked again, until it comes", (a, a2, a3) == (1, 1, 0) and m and not m3, (a, a2, a3))
 S = Sim(4, late=False); S.build(); S.now += 4000; S.build(); k = max(t for t in S.S["rows"]["46002"] if t // 60 == S.now // 3600 - 1); S.truth["46002"].pop(k); S.now += 1300 + 3600; S.build(); check("6s a reading NDBC withdraws goes here too", k not in S.S["rows"]["46002"])
 S = Sim(5); S.build(); S.now += 1200; S.truth["46099"] = dict(S.truth["46001"]); S.sta.append(["46099", "x", 32, -118.0]); t_ = NA.load(); t_["list"]["at"] -= 90000; NA.save(t_, S.now); m, a, *_ = S.build(8); check("6t a new station comes with its eight days", not m and a == 8, a)
+S = Sim(6); S.build(); S.now += 6 * 3600; S.build(.25); had = sum(map(len, S.S["rows"].values())); real, cut = S.get, lambda url, *a: (lambda x: x if "hourly2" not in url else "\n".join(l for l in x.splitlines() if not l.startswith("46004")) + "\n")(real(url, *a)); S.get = cut; S.now += 14 * 3600; m, *_ = S.build(.25)
+check("6u' an hour file cut short doesn't take readings away", all(t in S.S["rows"]["46004"] for t, (v, a) in S.truth["46004"].items() if S.now // 60 - 1190 < t < S.now // 60 - 900), m)
+t_ = NA.load(); t_["sure"] = None; NA.save(t_, S.now); S.get = real; S.now += 1200; m, a, b, e = S.build(8); check("6u'' a store that can't say what it checked is read again", e is None and not m, (e, m))
 check("6u wind from a store hours old isn't used", NA.wind_rows("46086") is not None and (setattr(S, "now", S.now + 4 * 3600), NA.wind_rows("46086"))[1] is None)
 ND._get_again, ND._within, ND.stations, NA.time = kept
 t = time.monotonic(); hang = False
+class Drip(Net):   # the station list trickles
+    def __call__(s, req, *a, **k):
+        if "activestations" in req.full_url: s.log.append(("www.ndbc.noaa.gov", "list", "")); real_sleep(4)
+        return Net.__call__(s, req, *a, **k)
+urllib.request.urlopen = Drip(); shutil.rmtree(work / "buoys", ignore_errors=True)
+try:
+    with contextlib.redirect_stdout(io.StringIO()): ND.table(["station"], *NA.BOX, .25, limit=2)
+except TimeoutError: pass
+check("6v' ... nor the station list", time.monotonic() - t < 3, time.monotonic() - t); t = time.monotonic()
 try: ND.by(t + .3, lambda: real_sleep(3))
 except TimeoutError: hang = time.monotonic() - t < 1
 check("6v a server that trickles can't hold a download past its deadline", hang)
