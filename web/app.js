@@ -1917,7 +1917,7 @@ function legend() {
   const el = $('#legend'), parts = []; let strip = null;   // strip: the folded key in one thin row { name, lo, hi, css, note }, or { name, html }
   if (S.mode === 'wind' && W && !tempsOn()) { const V = WXV[S.wxv] || WXV.wind, t = V.ticks; parts.push(wxLegend()); strip = { name: { s: 'Wind', g: 'Gusts', w: 'Seas', r: 'Rain' }[V.k], lo: t[0][1], hi: t[t.length - 1][1] + ({ w: ' ft', r: '' }[V.k] ?? ' kn'), css: V.css }; }
   if (D && D.chl && tempsOn() && S.ov === 'chl') { const [a, b] = D.chl.range; strip = { name: 'Water color', lo: 'clear', hi: 'green', css: cssRamp(CHL) }; parts.push(`<div class="sc"><div class="lt">Water color, mg/m³ chlorophyll</div><div class="bar" style="background:${cssRamp(CHL)}"></div><div class="ends"><span>${(10 ** a).toFixed(2)} clear</span><span>${(10 ** b).toFixed(1)} green</span></div></div>`); }
-  else if (D && tempsOn() && S.ov === 'temp') { strip = { name: 'Water temp', lo: range[0].toFixed(1), hi: `${range[1].toFixed(1)}°F`, css: cssRamp(SST) }; parts.push(`<div class="sc"><div class="lt">Water temp, °F${tempsBlend() && dayIdx == null ? ' · blend, no sharp map' : ''}${dayOn() ? ` · <b class="nb">${dayTag(dayOn())}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${range[0].toFixed(1)}</span><span>${range[1].toFixed(1)}</span></div></div>`); }
+  else if (D && tempsOn() && S.ov === 'temp') { strip = { name: dayIdx === PASS_K ? dayTag(PASS) : 'Water temp', say: 'Water temp', lo: range[0].toFixed(1), hi: `${range[1].toFixed(1)}°F`, css: cssRamp(SST) }; parts.push(`<div class="sc"><div class="lt">Water temp, °F${tempsBlend() && dayIdx == null ? ' · blend, no sharp map' : ''}${dayOn() ? ` · <b class="nb">${dayTag(dayOn())}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${range[0].toFixed(1)}</span><span>${range[1].toFixed(1)}</span></div></div>`); }
   if (D && tempsOn() && S.ov === 'temp' && dayIdx === PASS_K) parts.push('<div class="lg cld"><i></i>Cloud, not seen</div>');   // (stays when the key is folded)
   if (D && tempsOn() && S.ov === 'temp' && S.tBand) parts.push(`<div class="lg"><i style="background:#fff;border-color:#0b2239"></i>bright = ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°F</div>`);
   const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax);
@@ -1979,7 +1979,7 @@ function legend() {
   el.innerHTML = parts.join('') + (parts.length && !S.legMini ? '<div class="legtog" aria-hidden="true">▾ tap to fold</div>' : '');
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini);
   el.setAttribute('role', S.legMini ? 'button' : 'group'); el.setAttribute('aria-expanded', !S.legMini);
-  el.setAttribute('aria-label', S.legMini ? `Map key${strip && strip.css ? `, ${strip.name} ${strip.lo} to ${strip.hi}` : strip && strip.say ? `, ${strip.say}` : ''}. ${[strip && strip.note, dayIdx === PASS_K && tempsOn() && S.ov === 'temp' ? 'Striped gray is cloud, not seen' : '', note].filter(Boolean).map(x => `${x.replace(/<[^>]*>/g, '').replace(/\.$/, '')}. `).join('')}Tap to open.` : 'Map key. Tap to fold.');
+  el.setAttribute('aria-label', S.legMini ? `Map key${strip && strip.css ? `, ${strip.say && strip.say !== strip.name ? `${strip.say}, ` : ''}${strip.name} ${strip.lo} to ${strip.hi}` : strip && strip.say ? `, ${strip.say}` : ''}. ${[strip && strip.note, dayIdx === PASS_K && tempsOn() && S.ov === 'temp' ? 'Striped gray is cloud, not seen' : '', note].filter(Boolean).map(x => `${x.replace(/<[^>]*>/g, '').replace(/\.$/, '')}. `).join('')}Tap to open.` : 'Map key. Tap to fold.');
   creditsUI();
 }
 let rt = null;
@@ -3871,7 +3871,7 @@ function wbUI() {   // the two buttons, and the tag that says their days differ
   const t = tempsOn() && !!D && S.ov !== 'none', c = curShown() !== 'off'; $('#lowLeft').classList.toggle('aside', measuring);   // (Go To's big panel puts them away itself: body.navdash)
   const set = (box, on, day, ov, two, says) => { const b = $(box).firstElementChild, d = $(box).lastElementChild; $(box).classList.toggle('on', on); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.querySelector('small').textContent = on ? 'ON' : 'OFF'; d.hidden = !on;
     if (on) { const h = `<span>${esc(ov)}</span><em>${esc(two)}</em><u aria-hidden="true">▴</u>`; if (d.dataset.h !== h) { d.innerHTML = h; d.dataset.h = h; } d.setAttribute('aria-label', `${says}: ${ov}, ${two}. Pick another day.`); } };
-  const td = t ? tempsDayNow() : null, back = S.ov === 'temp' ? dayOn() : null, one = back && dayIdx === PASS_K;
+  const td = t ? tempsDayNow() : null, back = S.ov === 'temp' ? dayOn() : null, one = back && dayIdx === PASS_K; $('#wbT').classList.toggle('pass', !!one);   // (its time is longer than a date: set a little closer on the smallest phone)
   set('#wbT', t, td, one ? passDay(back) : back ? dayWord(td) : 'Latest', one ? fmtClock.format(back.t) : td ? lab(td) : '', S.ov === 'chl' ? 'Water color' : 'Water temperature'); $('#btnTemps b').textContent = S.ov === 'chl' ? 'Color' : 'Temps';
   const at = curDayNow(), nw = curNowIs(); set('#wbC', c, at, at ? dayWord(at) : nw.word, at ? hourTxt(curSel.t) : nw.two, 'Currents');
   if ((shelfOf === 'temps' && !t) || (shelfOf === 'cur' && !c)) shelf(null);
