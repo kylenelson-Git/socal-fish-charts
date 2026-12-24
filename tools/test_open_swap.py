@@ -1,0 +1,67 @@
+"""The saved chart shows first (tools/test_open_fast.py), then the site's newest takes its place. What that must not get wrong:
+  - an open spot card, a trip plan and the Log's spot match say which water they are about;
+  - a chart counts as checked from when the site's whole answer came, and only the chart that is up; an answer that stops halfway is no answer;
+  - a past day someone is looking at stays; a saved Water color view comes back; a chart whose age isn't known doesn't show first;
+  - the offline copy waits 15 seconds at the most, or until the app is left.
+    python3 tools/run_gate.py --only test_open_swap.py        (needs: cryptography)"""
+import asyncio, base64, datetime as dt, json, os, re, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_open_fast import CHART, HALF, HOLD, SAY, SWAP, asked, built, chart, check, done, now, phones, ready, reset, until
+from plan_steps import plan_form
+
+
+def warmer():   # the same water 3°F up (t8 holds a byte for every 0.1°F and t15 for every 0.15; 255 is land)
+    out = {}
+    for name in ('temp', 'temp15'):
+        if not CHART.get(name): continue
+        kind, raw = CHART[name].split(':', 1); up = {'t8': 30, 't15': 20}[kind]; out[name] = kind + ':' + base64.b64encode(bytes(v if v == 255 else min(254, v + up) for v in base64.b64decode(raw))).decode()
+    return out
+
+
+async def main():
+    async with phones() as (http_, tls, ctx_, phone):
+        # 8. what is open when the site's chart comes: its water is 3°F warmer and its buoys 2°F
+        old, new = now(3), now(0.2); c, pg = await phone(http_, chart(old)); SWAP['data/app.json'] = chart(new, 2, **warmer()); HOLD['data/app.json'] = 90; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8)
+        await pg.evaluate("document.querySelector('[data-tab=\"plan\"]')?.click()"); await plan_form(pg)
+        await pg.evaluate("sfcT.plan.fix({ chl: 0.5, cur: { u: .12, v: .12 }, wx: {} })"); n0 = await pg.evaluate('sfcT.plan.stamp()'); await pg.evaluate("document.querySelector('#planGo').click()"); made = await until(pg, f'sfcT.plan.stamp() > {n0}', 45)
+        OUT = "(document.querySelector('#planOut') || {}).textContent || ''"; plan0 = await pg.evaluate(OUT); NEWER = 'Newer water temperatures came in'
+        buoy = next(b for b in CHART['buoys'] if isinstance(b.get('f'), (int, float))); await pg.evaluate("i => { const b = sfcT.D.buoys.find(y => y.id === i); sfcT.short.tap(b.lat, b.lon, null, b); }", buoy['id'])
+        CARD = "({ water: document.querySelector('#rdWater .big').textContent, card: document.querySelector('#readout').textContent, up: !document.querySelector('#readout').hidden })"; one = await pg.evaluate(CARD)
+        HOLD.clear(); await until(pg, built(new), 15); await asyncio.sleep(1); two = await pg.evaluate(CARD); deg = lambda x: float(re.sub(r'[^0-9.]', '', x) or 0)
+        check('8a an open spot card shows the new chart’s water', one['up'] and two['up'] and abs(deg(two['water']) - deg(one['water']) - 3) < .25, [one['water'], two['water']])
+        check('8b and its buoy the new reading', f"latest {buoy['f'] + 2:.1f}°F" in two['card'] and f"latest {buoy['f']:.1f}°F" in one['card'], [buoy['f'], re.findall('latest [^ ]*', one['card'] + two['card'])])
+        plan1 = await pg.evaluate(OUT); check('8c a plan made on the saved chart says newer water came in', made and NEWER not in plan0 and NEWER in plan1, [made, plan1[:300]]); check('8d no error', not pg.errs, pg.errs); await c.close()
+        # the saved chart's water is from two days before the site's: the plan keeps the day it was ranked on; the Log's spot match is worked out again
+        d1, d2 = [(dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=8, days=k)).strftime('%Y-%m-%d') for k in (4, 1)]; lab = lambda d: dt.date.fromisoformat(d).strftime('%b ') + str(int(d[-2:]))
+        c, pg = await phone(http_, chart(old, stats={**CHART['stats'], 'fromSharp': d1})); SWAP['data/app.json'] = chart(new, 2, **warmer(), stats={**CHART['stats'], 'fromSharp': d2}); HOLD['data/app.json'] = 90; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8)
+        await pg.evaluate("document.querySelector('[data-tab=\"plan\"]')?.click()"); await plan_form(pg); await pg.evaluate("sfcT.plan.fix({ chl: 0.5, cur: { u: .12, v: .12 }, wx: {} })"); n0 = await pg.evaluate('sfcT.plan.stamp()'); await pg.evaluate("document.querySelector('#planGo').click()"); await until(pg, f'sfcT.plan.stamp() > {n0}', 45)
+        plan0 = await pg.evaluate(OUT); await pg.evaluate("document.querySelector('[data-tab=\"log\"]')?.click()"); await asyncio.sleep(.5); await pg.evaluate("document.querySelector('#logSpots').insertAdjacentHTML('beforeend', '<i id=stalemark></i>')"); HOLD.clear(); await until(pg, built(new), 15); await asyncio.sleep(1); plan1 = await pg.evaluate(OUT)
+        check('8e a plan goes on naming the day of the water it was ranked on', f'from {lab(d1)}' in plan0 and f'from {lab(d1)}' in plan1 and lab(d2) not in plan1, [d1, d2, re.findall('Water temperatures are from[^.]*', plan0 + plan1)])
+        check('8f the Log’s spot match is worked out again', await pg.evaluate("!document.querySelector('#p-log').hidden && !document.querySelector('#stalemark')")); await c.close()
+
+        # 9. what counts as checked: from when the site's whole answer came, and only for the chart that is up
+        LOOK = "(sfcT.chart ? sfcT.chart() : {})"; T = lambda: pg.evaluate('Date.now()')
+        old, new = now(3), now(0.2); c, pg = await phone(http_, chart(old)); SWAP['data/app.json'] = chart(new); HOLD['data/app.json'] = 1.5; HALF['data/app.json'] = 4; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 5); await asyncio.sleep(2.5)
+        await pg.evaluate('sfcT.layers.day(2)'); d = (await pg.evaluate(SAY))['day']; await asyncio.sleep(5.5); s = await pg.evaluate(SAY); k = await pg.evaluate(LOOK)
+        check('9a a past day picked while the chart is half here stays', bool(d) and s['day'] == d and s['built'] == old, [d, s['day'], s['built']]); check('9b and the chart that’s up isn’t called checked for an answer that waits', k.get('okAt') == 0, k); here = await T()
+        await asyncio.sleep(3); await pg.evaluate('sfcT.layers.day(null)'); await until(pg, built(new), 6); k = await pg.evaluate(LOOK); check('9c once up, it counts as checked from when it came, not from when it was put up', 0 < k.get('okAt', 0) <= here, [k, here]); await c.close()
+        # it stops halfway: 15 seconds, then the lines may say it couldn't be checked
+        c, pg = await phone(http_, chart(old, stats={**CHART['stats'], 'fromSharp': d1})); SWAP['data/app.json'] = chart(new); HALF['data/app.json'] = 90; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 5); await asyncio.sleep(3); a = await pg.evaluate(SAY); ok = await until(pg, "/couldn.t check for a newer chart/.test((document.querySelector('#headsBox') || {}).textContent)", 17)
+        check('9d an answer that stops halfway: after 15 seconds the app says it couldn’t check', 'couldn’t check for a newer' not in a['words'] and ok, a['stamp']); HALF.clear(); check('9e and when the rest comes after all it’s used', await until(pg, built(new), 10)); await c.close()
+
+        # 10. Water color was the view, and the saved chart has none; a phone whose clock is behind
+        nochl = json.loads(chart(old)); nochl.pop('chl'); c, pg = await phone(http_, chart(old)); await pg.evaluate("t => { const s = JSON.parse(localStorage.getItem('sfc.state')); s.ov = 'chl'; s.mode = 'temps'; localStorage.setItem('sfc.state', JSON.stringify(s)); return caches.open('sfc-data').then(k => k.put(new URL('data/app.json', document.baseURI).href, new Response(t, { headers: { 'Content-Type': 'application/json' } }))); }", json.dumps(nochl))
+        SWAP['data/app.json'] = chart(new); HOLD['data/app.json'] = 90; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8); a = await pg.evaluate('sfcT.layers.S.ov'); HOLD.clear(); await until(pg, built(new), 15); z = await pg.evaluate('sfcT.layers.S.ov')
+        check('10a a saved Water color view comes back with the chart that has it', a == 'temp' and z == 'chl', [a, z]); await c.close()
+        c, pg = await phone(http_, chart(now(-5))); SWAP['data/app.json'] = chart(now(-6)); HOLD['data/app.json'] = 4; await pg.goto(http_, wait_until='commit'); await asyncio.sleep(2.5); s = await pg.evaluate(SAY)
+        check('10b a saved chart built later than the phone’s own clock says doesn’t show first: its age isn’t known', not s['ready'], s['built']); await c.close()
+
+        # 11. a first visit on a very weak signal that ends early: the offline copy starts as the app is left
+        reset(); HOLD['data/app.json'] = 60; c = await ctx_(tls); pg = await c.new_page(); await pg.goto(tls, wait_until='commit'); await until(pg, '!!window.sfcT', 10); await asyncio.sleep(1); a = len(asked('sw.js'))
+        await pg.evaluate("Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange'))"); await asyncio.sleep(1.5)
+        check('11a leaving the app starts the offline copy', a == 0 and len(asked('sw.js')) > 0, [a, len(asked('sw.js'))]); await c.close()
+        reset(); HOLD['data/app.json'] = 60; c = await ctx_(tls); pg = await c.new_page(); await pg.goto(tls, wait_until='commit'); await until(pg, '!!window.sfcT', 10); end = time.time() + 19
+        while time.time() < end and not asked('sw.js'): await asyncio.sleep(.2)
+        check('11b and it waits 15 seconds at the most', bool(asked('sw.js')), len(asked('sw.js'))); await c.close()
+    done()
+if __name__ == '__main__': asyncio.run(main())

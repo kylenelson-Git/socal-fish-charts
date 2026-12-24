@@ -107,7 +107,8 @@
     "test_map_labels.py",
     "test_goto_layers.py",
     "test_map_speed.py",
-    "test_open_fast.py"
+    "test_open_fast.py",
+    "test_open_swap.py"
    ],
   "server": [
    "test_crew_server.mjs"
@@ -169,6 +170,7 @@
   "smoke.py": "web",
   "test_v184_weak_signal.py": "web",
     "test_open_fast.py": "web",
+    "test_open_swap.py": "web",
   "test_now_clean.py": "none",
   "test_pipeline_fixes.py": "none",
   "test_chl_seam.py": "none",

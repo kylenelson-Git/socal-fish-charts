@@ -5,12 +5,12 @@
   - a past day someone picked meanwhile stays; an answer that comes after a later one's isn't used;
   - the offline copy isn't fetched while the chart is still coming, and doesn't fetch again what the page just did.
     python3 tools/run_gate.py --only test_open_fast.py        (needs: cryptography)"""
-import asyncio, datetime as dt, gzip, hashlib, http.server, json, os, re, ssl, sys, tempfile, threading, time
+import asyncio, contextlib, datetime as dt, gzip, hashlib, http.server, json, os, re, ssl, sys, tempfile, threading, time
 from playwright.async_api import async_playwright
 WEB = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith('http') else 'web'
 CHART = json.load(open(os.path.join(WEB, 'data/app.json')))
 now = lambda h=0: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=h)).strftime('%Y-%m-%dT%H:%MZ')
-HOLD, SEEN, SWAP, OFF = {}, [], {}, set()   # path: seconds to wait; (path, when, status, bytes); path: other content; paths with no answer at all
+HOLD, SEEN, SWAP, OFF, HALF = {}, [], {}, set(), {}   # path: seconds to wait; (path, when, status, bytes); path: other content; paths with no answer at all; path: seconds between the first half of the file and the rest
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -30,7 +30,11 @@ class H(http.server.BaseHTTPRequestHandler):
         try:
             self.send_response(code); self.send_header('Content-Type', kind); self.send_header('ETag', tag); self.send_header('Cache-Control', 'max-age=600')
             if code != 304: self.send_header('Content-Length', str(len(body)))
-            self.end_headers(); self.wfile.write(body)
+            self.end_headers(); half = len(body) // 2 if p in HALF else 0
+            if half:
+                self.wfile.write(body[:half]); self.wfile.flush(); end = time.time() + HALF[p]
+                while time.time() < end and p in HALF: time.sleep(.05)
+            self.wfile.write(body[half:])
         except OSError: pass
 
 
@@ -62,12 +66,13 @@ def chart(built, plus=0, **more):   # the day's chart as built at another moment
         if isinstance(b.get('f'), (int, float)): b['f'] = round(b['f'] + plus, 2)
     return json.dumps(c).encode()
 def asked(p): return [r for r in SEEN if r[0] == p]
-def reset(): HOLD.clear(); SEEN.clear(); SWAP.clear(); OFF.clear()
+def reset(): HOLD.clear(); SEEN.clear(); SWAP.clear(); OFF.clear(); HALF.clear()
 INIT = "if (!localStorage.getItem('sfc.test')) { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.state', JSON.stringify({ port: 2, mode: 'temps', speed: 20 })); }"
 SAY = "(() => ({ ready: document.body.dataset.ready === '1', built: window.sfcT && sfcT.D ? sfcT.D.built : null, words: document.body.innerText + ' ' + (document.querySelector('#headsBox') || {}).textContent + ' ' + (document.querySelector('#tbNote') || {}).textContent, stamp: (document.querySelector('#stamp') || {}).textContent, day: (document.querySelector('#dayLabel') || {}).textContent }))()"
 
 
-async def main():
+@contextlib.asynccontextmanager
+async def phones():   # the browser, the two servers and the steps every check uses (tools/test_open_swap.py too)
     http_, tls = serve(), serve(True)
     async with async_playwright() as p:
         b = await p.chromium.launch(args=['--ignore-certificate-errors'])
@@ -76,23 +81,29 @@ async def main():
             await c.add_init_script(INIT)
             if route: await c.route('**/*', lambda r: r.continue_() if r.request.url.startswith(base) else r.abort())   # (this turns the browser's own cache off)
             return c
-        async def until(pg, js, sec=30):
-            end = time.monotonic() + sec
-            while time.monotonic() < end:
-                try:
-                    if await pg.evaluate(js): return True
-                except Exception as e:
-                    if 'navigat' not in str(e) and 'destroyed' not in str(e): raise
-                await asyncio.sleep(.05)
-            return False
-        ready = "document.body && document.body.dataset.ready === '1'"
-        built = lambda t: f"!!window.sfcT && !!sfcT.D && sfcT.D.built === '{t}'"
-        async def phone(base, kept, also=''):   # a phone that has opened the app before, with this chart saved on it
+        async def phone(base, kept):   # a phone that has opened the app before, with this chart saved on it
             reset(); SWAP['data/app.json'] = kept; c = await ctx_(base); pg = await c.new_page(); pg.errs = []; pg.on('pageerror', lambda e: pg.errs.append(str(e)[:200]))
             await pg.goto(base); await until(pg, ready)
             await pg.evaluate("navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(() => navigator.serviceWorker.ready).then(() => 1)"); await until(pg, '!!navigator.serviceWorker.controller')
             await pg.reload(); await until(pg, ready); await until(pg, "caches.match(new URL('data/app.json', document.baseURI).href, { cacheName: 'sfc-data' }).then(r => !!r)"); await asyncio.sleep(.5); SEEN.clear(); return c, pg
+        yield http_, tls, ctx_, phone
+        await b.close()
+async def until(pg, js, sec=30):
+    end = time.monotonic() + sec
+    while time.monotonic() < end:
+        try:
+            if await pg.evaluate(js): return True
+        except Exception as e:
+            if 'navigat' not in str(e) and 'destroyed' not in str(e): raise
+        await asyncio.sleep(.05)
+    return False
+ready = "document.body && document.body.dataset.ready === '1'"
+built = lambda t: f"!!window.sfcT && !!sfcT.D && sfcT.D.built === '{t}'"
+def done(): print(f'{passes} passed, {len(fails)} failed'); sys.exit(1 if fails else 0)
 
+
+async def main():
+    async with phones() as (http_, tls, ctx_, phone):
         # 1. a first visit: the code all at once after the first paint, and the chart beside it
         tags = re.findall(r'<script src="([^"]+)"', open(os.path.join(WEB, 'index.html')).read()); boot = open(os.path.join(WEB, 'boot.js')).read(); m = re.search(r'\bCODE\s*=\s*\[([^\]]*)\]', boot)
         code = re.findall(r'''["']([^"']+)["']''', m.group(1)) if m else []
@@ -146,7 +157,7 @@ async def main():
         reset(); HOLD['data/app.json'] = 7; c = await ctx_(tls); pg = await c.new_page(); await pg.goto(tls, wait_until='commit'); await asyncio.sleep(5.5)
         check('7a isn’t fetched while a first visit’s chart is still coming', not asked('sw.js') and not (await pg.evaluate(SAY))['ready'], [r[0] for r in asked('sw.js')]); await until(pg, ready, 15)
         check('7b and is once it’s in', await until(pg, 'navigator.serviceWorker.getRegistration().then(r => !!(r && r.active))', 25)); await c.close()
-        # a chart that never comes: 30 seconds at the most is the rule in app.js; ↻ Refresh doesn't wait
+        # a chart that never comes: 15 seconds at the most is the rule in app.js (tools/test_open_swap.py); ↻ Refresh doesn't wait
         reset(); OFF.add('data/app.json'); c = await ctx_(tls); pg = await c.new_page(); await pg.goto(tls, wait_until='commit')
         check('7c with no chart at all it’s still set up', await until(pg, 'navigator.serviceWorker.getRegistration().then(r => !!r)', 30)); await c.close()
         # nothing the page has just fetched is sent again (over http, where the browser keeps files)
@@ -155,6 +166,5 @@ async def main():
         await pg.evaluate("navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(() => navigator.serviceWorker.ready).then(() => 1)"); again = [r for r in SEEN[n:] if r[0] in ('app.js', 'data/app.json', 'app.css', 'home.css', 'vendor/leaflet.js')]
         check('7d the offline copy asks about each file but doesn’t fetch again what the page just did', len(again) == 5 and all(r[2] == 304 for r in again), [r[:1] + r[2:] for r in again])
         whole = await pg.evaluate("caches.keys().then(async ks => { const k = await caches.open(ks.find(x => x.startsWith('sfc-shell'))), r = await k.match('app.js'); return r ? (await r.text()).length : 0; })"); check('7e and holds them whole', whole > 500000, whole); await c.close()
-        await b.close()
-    print(f'{passes} passed, {len(fails)} failed'); sys.exit(1 if fails else 0)
-asyncio.run(main())
+    done()
+if __name__ == '__main__': asyncio.run(main())
