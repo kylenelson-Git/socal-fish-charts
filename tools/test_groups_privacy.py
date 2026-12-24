@@ -79,7 +79,7 @@ async def phone(b, name="Mo", crews=(), seed=None, extra="", sw=False, perms=("g
             else: await route.fulfill(response=r)
         except Exception: pass   # noqa: BLE001 the page let go of the call, or closed
     await ctx.route(API + "/**", api)
-    kv = {"state": STATE, "ver": "9.9.9", "portSet": 1, "bkNudge": now_ms(), "tipsSeen": 1, "test": 1, **({"crewMe": name} if name else {}), **({"crews": list(crews)} if crews else {}), **(seed or {})}
+    kv = {"state": STATE, "ver": "9.9.9", "portSet": 1, "bkNudge": now_ms(), "tipsSeen": 1, "test": 1, **({"crewMe": name} if name else {}), **({"crews": list(crews)} if crews else {}), **(seed or {})}   # (json has no NaN: a time that isn't a number is null or words)
     js = "".join(f"localStorage.setItem('sfc.{k}', {json.dumps(json.dumps(v))});" for k, v in kv.items())
     await ctx.add_init_script("if (location.protocol.startsWith('http') && !sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); " + js + " }"
                               + "Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { window.__copied = t; } } }); navigator.share = async o => { (window.__shared = window.__shared || []).push(o); };"
@@ -293,8 +293,66 @@ async def part_twins(b):
     await pg.evaluate("document.querySelector('#chList [data-gjoin]').click()"); await pg.wait_for_timeout(800); c = await pg.evaluate(CARD); check("twins_an_invite_in_a_chat_asks_first_then", "You already have a group called" in c and g3["i"] not in [x["i"] for x in await pg.evaluate("sfcT.crew.list()")], c)
     check("twins_no_page_errors", not pg.errs, pg.errs); await ctx.close()
 
+# ---------- 5. an item with an impossible time is left out ----------
+async def part_times(b):
+    g = grp("Dana boat"); pat, me = Mem(g, "Pat").make(), Mem(g, "Mo").join(); n = now_ms()
+    bad = [1e17, None, "soon", -1e17, n + 3 * 3600e3]
+    m = lambda i, ts, **x: {"id": f"bad{i}", "ts": ts, "by": "Pat", "x": f"bad words {i}", **x}; ps = lambda i, ts: {"id": f"badp{i}", "ts": ts, "t": "spot", "by": "Pat", "n": f"Bad spot {i}", "sp": "", "c": 0, "note": "", "la": 33.4, "lo": -117.7}
+    seed = {"crewChat": {g["i"]: [m(i, t) for i, t in enumerate(bad)] + [{"id": "good1", "ts": n - 60e3, "by": "Pat", "x": "good words"}]}, "crewPosts": {g["i"]: [ps(i, t) for i, t in enumerate(bad)] + [{**ps(9, n - 60e3), "n": "Good spot"}]},
+            "crewKept": {g["i"]: [m(20, 1e17, at=n)]}}
+    ctx, pg = await phone(b, "Mo", [saved(g, me)], seed); ctx.off = True; await ready(pg)
+    feed = await pg.evaluate(txt("#grpFeed")); check("times_kept_posts_with_a_bad_time_are_left_out", "Good spot" in feed and "Bad spot" not in feed, feed)
+    await pg.evaluate(f"sfcT.chat.open('{g['i']}')"); await pg.wait_for_timeout(500); w = await pg.evaluate(WHO); kept = await pg.evaluate(txt("#chKept"))
+    check("times_a_chat_with_bad_kept_ones_opens", w == ["Pat: good words"] and "Kept on this phone" in kept, [w, kept, pg.errs])
+    ctx.off = False; await pg.evaluate(CLOSE)
+    # arriving: only what the server says, with times put in on the way
+    pat.post({"t": "spot", "n": "Reef one", "by": "Pat", "la": 33.4, "lo": -117.7}); pat.chat("first"); pat.live(33.3, -117.6)
+    def with_bad(kind, ts):
+        def f(j):
+            if not j.get(kind): return j
+            j[kind] = j[kind] + [{**j[kind][0], "id": f"arr{i}", "ts": t} for i, t in enumerate(ts(j["now"]))]
+            if "cl" in j: j["cl"] = 1e18
+            return j
+        return f
+    far = lambda now: [1e17, None, "soon", now + 11 * 60e3]
+    ctx.hook = lambda meth, u, d: None if meth != "GET" else with_bad("chat", far) if "/chat" in u else with_bad("posts", far) if "/posts" in u else with_bad("live", far) if u.endswith("/live") else None
+    await poll(pg, 1500); await pg.evaluate("sfcT.livePoll(true)"); await pg.wait_for_timeout(800); await pg.evaluate(f"sfcT.chat.open('{g['i']}')"); await pg.wait_for_timeout(1500)
+    w = await pg.evaluate(WHO); feed = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crewPosts'))"); boats = await pg.evaluate("[...sfcT.LIVEPOS.values()].flat().length")
+    check("times_arriving_messages_with_a_bad_time_are_left_out", w.count("Pat: first") == 1 and not pg.errs, [w, pg.errs])
+    check("times_and_posts", [p["n"] for p in feed[g["i"]]] == ["Reef one"], feed); check("times_and_boats", boats == 1, boats)
+    # ten minutes ahead is a clock, not a mistake; and what comes later still arrives
+    ctx.hook = lambda meth, u, d: with_bad("chat", lambda now: [now + 9 * 60e3]) if meth == "GET" and "/chat" in u else None; pat.chat("second"); await pg.evaluate("sfcT.chat.tick()"); await pg.wait_for_timeout(1200)
+    ctx.hook = None; w = await pg.evaluate(WHO); check("times_a_few_minutes_ahead_stays", w.count("Pat: second") == 2, w)
+    await pg.fill("#chText", "got it"); await pg.click("#chGo"); await pg.wait_for_timeout(900); w = await pg.evaluate(WHO); check("times_you_can_still_write", "You: got it" in w, w)
+    check("times_no_page_errors", not pg.errs, pg.errs); await ctx.close()
+    # a phone whose clock is two hours behind keeps its chat over a restart, and an answer with a mad clock changes nothing
+    ctx, pg = await phone(b, "Mo", [saved(g, me)], extra="(() => { const D = Date, n = D.now; Date.now = () => n() - 7200e3; })();"); await ready(pg); await poll(pg, 1500); await pg.evaluate(f"sfcT.chat.open('{g['i']}')"); await pg.wait_for_timeout(1200); w1 = await pg.evaluate(WHO)
+    ctx.hook = lambda meth, u, d: (lambda j: {**j, "now": 1e18}) if meth == "GET" else None; await pg.evaluate("sfcT.chat.tick()"); await pg.wait_for_timeout(900); await poll(pg, 900)
+    ctx.hook = None; ctx.off = True; await again(pg); await pg.evaluate(f"sfcT.chat.open('{g['i']}')"); await pg.wait_for_timeout(600); w2 = await pg.evaluate(WHO)
+    check("times_a_phone_with_a_slow_clock_keeps_its_chat", len(w1) >= 3 and w1 == w2 and not pg.errs, [w1, w2, pg.errs]); await ctx.close()
+
+# ---------- 6. damaged invites, backups and saved groups ----------
+async def part_damaged(b):
+    g = grp("Tuna club"); pat = Mem(g, "Pat").make(); g2 = grp("Dana boat"); lee, me = Mem(g2, "Lee").make(), Mem(g2, "Mo").join(); good = saved(g2, me)
+    ctx, pg = await phone(b, "Mo", [good]); await ready(pg); ids = "sfcT.crew.list().map(c => c.i)"
+    for f in "ikj":
+        await pg.evaluate(CLOSE); await pg.evaluate("window.__toasts = []"); await pg.evaluate(f"location.hash = {json.dumps(link({**g, f: [g[f]]})[10:])}"); await pg.wait_for_timeout(700); t = await pg.evaluate(TOASTS)
+        check(f"damaged_a_group_link_whose_{f}_is_no_text", await pg.evaluate(CARD) == "" and any("damaged" in x for x in t), [t, (await pg.evaluate(CARD))[:80]])
+        await pg.evaluate("window.__toasts = []"); await pg.evaluate(f"location.hash = {json.dumps(link({**g, f: [g[f]]}, 'friend', f='Pat')[10:])}"); await pg.wait_for_timeout(700); t = await pg.evaluate(TOASTS)
+        check(f"damaged_a_friend_link_whose_{f}_is_no_text", await pg.evaluate(CARD) == "" and any("damaged" in x for x in t), [t, (await pg.evaluate(CARD))[:80]])
+        lee.chat("words", g={**{k: g[k] for k in "ikjn"}, f: [g[f]]})
+    await pg.evaluate(CLOSE); await poll(pg, 1200); await pg.evaluate(f"sfcT.chat.open('{g2['i']}')"); await pg.wait_for_timeout(1200)
+    check("damaged_an_invite_in_a_chat_is_just_its_words", not await pg.evaluate("document.querySelectorAll('#chList [data-gjoin]').length") and (await pg.evaluate(WHO)).count("Lee: words") == 3, await pg.evaluate(WHO))
+    n = await pg.evaluate("l => sfcT.chat.into({ groups: l })", [{**g, "i": [g["i"]]}, {**g, "k": [g["k"]]}, {**g, "j": [g["j"]], "m": [pat.m], "mid": [pat.mid]}, None, 7]); back = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews'))")
+    check("damaged_a_backups_groups_need_text", all(isinstance(c.get(k, ""), str) for c in back for k in ("i", "k", "j", "m", "mid", "n")) and n <= 1, [n, back])
+    check("damaged_no_page_errors", not pg.errs, pg.errs); await ctx.close()
+    x = grp("Broken"); ctx, pg = await phone(b, "Mo", [None, 5, "x", {**saved(x, me), "i": [x["i"]]}, {**saved(x, me), "k": None}, {**saved(x, me), "j": 7}, {**saved(x, me), "k": "short"}, good]); await ready(pg); await poll(pg, 1200)
+    st = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews')).map(c => c && c.i)"); check("damaged_saved_groups_are_dropped_at_the_start", await pg.evaluate(ids) == [g2["i"]] and st == [g2["i"]] and not pg.errs, [await pg.evaluate(ids), st, pg.errs])
+    await pg.evaluate("document.querySelector('#crewList [data-crew]').click()"); await pg.wait_for_timeout(1200); c = await pg.evaluate(CARD); check("damaged_the_good_one_opens", c.startswith("Dana boat") and "Members (2)" in c, c[-300:]); await ctx.close()
+    ctx, pg = await phone(b, "Mo", None, {"crews": {"a": 1}}); await ready(pg); check("damaged_a_saved_list_that_is_no_list", await pg.evaluate(ids) == [] and not pg.errs, pg.errs); await ctx.close()
+
 # ---------- run ----------
-ALL = [("live", part_live), ("stop", part_stop), ("names", part_names), ("twins", part_twins)]
+ALL = [("live", part_live), ("stop", part_stop), ("names", part_names), ("twins", part_twins), ("times", part_times), ("damaged", part_damaged)]
 async def run():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])

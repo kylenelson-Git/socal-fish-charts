@@ -19,7 +19,7 @@
    Its own piece (Bennett's rule): CFG.friends = false in app.js and none of this runs. Tests: tools/test_friends.py. */
 window.sfcFriendsStart = A => {
   'use strict';
-  const { $, esc, store, NATIVE, toast, copy, b64u, unb64u, cleanStr, CREW_ID, CREW_KEY, fmtWkd } = A;
+  const { $, esc, store, NATIVE, toast, copy, b64u, unb64u, cleanStr, fmtWkd } = A;
   const emo = h => (window.sfcIc ? window.sfcIc.emo(h) : h);   // a message's emoji as the app's icons (app.js)
   const MAX = 100, ENDED_DAYS = 14, DAY = 864e5;
   const NOSIG = 'Adding a friend needs a signal. Try again when you have one.', NOTREADY = 'Friends isn’t ready yet. Try again in a few minutes.';
@@ -49,7 +49,7 @@ window.sfcFriendsStart = A => {
   const linkOf = c => `${site()}#friend=${b64u(JSON.stringify({ v: 2, i: c.i, k: c.k, j: c.j, f: A.crewMe() || 'A friend' }))}`;
   function fromLink(h) {   // "#friend=…" -> { i, k, j, f }, or null
     const m = /#friend=([\w-]+)/.exec(h || ''); if (!m) return null;
-    try { const d = JSON.parse(unb64u(m[1])); if (CREW_ID.test(d.i) && CREW_KEY.test(d.k) && CREW_KEY.test(d.j || '')) return { i: d.i, k: d.k, j: d.j, f: cleanStr(d.f, 30).trim() || 'Someone' }; } catch (e) { /* damaged */ }
+    try { const d = JSON.parse(unb64u(m[1])); if (A.keysOk(d) && d.j) return { i: d.i, k: d.k, j: d.j, f: cleanStr(d.f, 30).trim() || 'Someone' }; } catch (e) { /* damaged */ }
     return null;
   }
   function share(c) {   // the phone's share menu, as for a group's invite; copied when there's none (or it wouldn't open)
