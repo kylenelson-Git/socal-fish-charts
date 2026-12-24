@@ -7891,13 +7891,14 @@ function findMe() {   // GPS: a fix that comes after the place was chosen anothe
   job.then(p => {
     if (form !== f || f.finding !== job) return; f.finding = null;
     const ll = p && Number.isFinite(p.coords.latitude) && Number.isFinite(p.coords.longitude) ? L.latLng(p.coords.latitude, p.coords.longitude) : null;
-    if (ll) { if ($('#lfLL').value === typed0) $('#lfLL').value = ''; lastFix = { ll, t: Date.now() }; Object.assign(f, { ll, src: 'gps', place: '', acc: p.coords.accuracy, ways: f.ways && (!!f.way || !!placing) }); drawWhere(); refreshCond(); }   // (a list, the coordinates or the pin that's open stays open)
+    if (ll) { if ($('#lfLL').value === typed0) $('#lfLL').value = ''; if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) }; Object.assign(f, { ll, src: 'gps', place: '', acc: p.coords.accuracy, ways: f.ways && (!!f.way || !!placing) }); drawWhere(); refreshCond(); }   // (a list, the coordinates or the pin that's open stays open)
     else { f.gpsMiss = true; f.ways = true; drawWhere(); }
   });
 }
+const roughBy = acc => acc > 100 ? `, within about ${acc < 900 ? `${Math.round(acc * 3.28084 / 50) * 50} ft` : `${(acc / 1852).toFixed(1)} nm`}` : '';   // a GPS position too rough to trust says how far off it may be
 function drawWhere() {
   const f = form; if (!f) return; const ll = f.ll, mine = ll && !f.entry && f.src !== 'mark' ? myMarkNear(ll) : null, box = $('#lfPos'), had = $('.lfwhere').contains(document.activeElement);
-  const rough = f.src === 'gps' && f.acc > 100 ? `, within about ${f.acc < 900 ? `${Math.round(f.acc * 3.28084 / 50) * 50} ft` : `${(f.acc / 1852).toFixed(1)} nm`}` : '';
+  const rough = f.src === 'gps' ? roughBy(f.acc) : '';
   const under = f.finding ? (ll ? 'Finding your position…' : 'You can fill in the rest while it looks.')
     : f.gpsMiss ? (ll ? 'GPS isn’t available. The place hasn’t changed.' : `GPS isn’t available. Save now and add the place later. ${pastOn() ? 'Its water and wind fill in once it has one.' : 'Water and wind are only saved if you add it within 6 hours.'}`)
     : !ll ? (f.entry ? 'Set the place to add its water, wind and tide.' : 'Save now and add the place later, or set it here.')
@@ -8214,7 +8215,7 @@ $('#lfDelete').onclick = async () => {
   for (const p of new Set([f.entry.photo, now && now.photo])) if (p) DB.delPhoto(p).catch(() => {});   // (another open copy may have given it a new one)
   $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; $('#logForm').hidden = true; form = null; await loadCatches(); toast('Deleted');
 };
-function gpsFix(timeout = 9000) { return new Promise((res, rej) => { if (!('geolocation' in navigator)) { rej(new Error('no gps')); return; } navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, maximumAge: 20000, timeout }); }); }
+function gpsFix(timeout = 9000, maximumAge = 20000) { return new Promise((res, rej) => { if (!('geolocation' in navigator)) { rej(new Error('no gps')); return; } navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, maximumAge, timeout }); }); }
 function logHere() {   // the form opens at once; GPS fills in the place when it answers (Kyle, Dec 22: without GPS the catch still saves, as No position)
   if (lastFix && Date.now() - lastFix.t < 30000) openForm(lastFix.ll, 'gps'); else openForm(null, 'gps', null, true);
 }
@@ -9566,11 +9567,12 @@ let spotLL = null, spotType = 'pin', pendingShare = null;
 async function saveSpotHere() {
   let ll, how;
   if (S.cross) { ll = map.getCenter(); how = 'at the crosshair'; }
-  else if (lastFix && Date.now() - lastFix.t < 30000) { ll = lastFix.ll; how = 'your GPS position'; }
+  else if (lastFix && Math.abs(Date.now() - lastFix.t) < 5000) { ll = lastFix.ll; how = 'your GPS position'; }   // (older, the boat has moved on: the phone is asked again. SP5)
   else {
     toast('Getting your position…', 0);
-    const p = await soon(gpsFix().catch(() => null), 12000); $('#toast').hidden = true;
-    if (p) { ll = L.latLng(p.coords.latitude, p.coords.longitude); lastFix = { ll, t: Date.now() }; how = 'your GPS position'; }
+    const p = await soon(gpsFix(9000, 5000).catch(() => null), 12000), ago = lastFix ? Math.round((Date.now() - lastFix.t) / 1000) : NaN; $('#toast').hidden = true;
+    if (p) { ll = L.latLng(p.coords.latitude, p.coords.longitude); if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) }; how = `your GPS position${roughBy(p.coords.accuracy)}`; }
+    else if (ago >= 0 && ago < 45) { ll = lastFix.ll; how = `your GPS position ${ago} seconds ago`; }
     else {   // Kyle, Dec 22: without GPS a spot is placed first; the middle of the map is never saved as a place by itself
       if (placing || form || !$('#spotForm').hidden) return;   // (something else was opened while it looked)
       placeOnMap({ from: null, say: 'No GPS. Put the pin on your spot', snaps: false, done: at => openSpotForm(at, 'the pin you placed') }); return;
