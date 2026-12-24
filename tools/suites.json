@@ -106,6 +106,7 @@
     "test_copy_position.py",
     "test_track_lines.py",
     "test_two_tabs.py",
+    "test_app_copy.py",
     "test_wake_up.py",
     "test_home_tap.py",
     "test_file_positions.py",

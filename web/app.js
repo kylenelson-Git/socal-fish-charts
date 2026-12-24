@@ -7250,10 +7250,14 @@ function sunPhase(lat, lon, when) {
 }
 
 // ---------- catch log (IndexedDB: entries and photos stay on this phone) ----------
+// iPhone app: iOS cleared the log's database and left the rest, and the log isn't back from the app's own copy yet (logBack). logDb: 1 it's been here, 2 lost, 3 lost and a copy that couldn't be used put aside.
+// logGone: catches deleted since that copy was written, so they never come back from it
+let logLost = NATIVE && store.get('logDb', 0) > 1; const logGone = new Set(listOf(store.get('logGone', [])));
+const logEmptied = () => { if (!NATIVE || !(store.get('logDb', 0) || store.get('mirrorT', 0))) return; logLost = true; logGave = false; if (store.get('logDb', 0) !== 3) store.set('logDb', 2); };   // (a first install has neither: nothing was lost)
 const DB = (() => {
   let dbp = null, kept = [];   // kept: the log as last read. If the phone empties the database while the app is open, a new one starts with these, so neither the log nor the iPhone app's copy of it is lost
   const open = () => { if (dbp) return dbp; const mine = dbp = new Promise((res, rej) => { const r = indexedDB.open('sfc', 1);
-    r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('log')) { const l = db.createObjectStore('log', { keyPath: 'id' }); for (const e of kept) l.put(e); } if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos'); };
+    r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('log')) { logEmptied(); const l = db.createObjectStore('log', { keyPath: 'id' }); for (const e of kept) l.put(e); } if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos'); };
     r.onsuccess = () => { const db = r.result, off = () => { if (dbp === mine) dbp = null; }; db.onclose = off; db.onversionchange = () => { db.close(); off(); }; res(db); }; r.onerror = r.onblocked = () => rej(r.error || new Error('blocked')); });
     return mine; };
   const once = (name, mode, fn) => { let mine = null; return new Promise((res, rej) => { let tx = null, over = false;   // over: given up on, so it must not write later on
@@ -7263,6 +7267,7 @@ const DB = (() => {
   const run = (name, mode, fn) => once(name, mode, fn).catch(e => { if (e.message === 'no answer') throw e; return once(name, mode, fn); });   // one more try on a fresh connection, as the tracks have: iPhones drop it now and then
   return { all: () => run('log', 'readonly', s => s.getAll()).then(l => (kept = l)), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
     mend: (id, fn) => run('log', 'readwrite', s => { const q = s.get(id); q.onsuccess = () => { const e = q.result && fn(q.result); if (e) s.put(e); }; }),   // read and written in one step, so an edit made meanwhile is never undone; fn returns the changed entry, or nothing
+    add: list => run('log', 'readwrite', s => { for (const e of list) { const q = s.get(e.id); q.onsuccess = () => { if (!q.result && !logGone.has(e.id)) s.put(e); }; } }),   // only the ones that aren't there
     cut: () => dbp ? dbp.then(db => db.close()) : null,   // (tests only: a connection that dropped)
     photo: id => run('photos', 'readonly', s => s.get(id)), putPhoto: (id, b) => run('photos', 'readwrite', s => s.put(b, id)), delPhoto: id => run('photos', 'readwrite', s => s.delete(id)) };
 })();
@@ -7290,8 +7295,29 @@ async function fillNow() {
   if (n) { drawSaved(); renderMine(); }
   if (!ok) return true;   // they're here but not saved: the copy is read again at the next start
   fillGave = aside && !old && Date.now() - store.get('tracksFill', 0) < 2592e6 && await there(LOST);
-  if (!fillGave) { dbLost = false; store.set('tracksDb', 1); store.set('tracksFill', null); if (old) SFCN.remove(LOST).catch(() => {}); }
-  if (n) toast('Your tracks came back from the copy saved inside the app.', 6000); return true;
+  if (!fillGave) { dbLost = false; store.set('tracksDb', 1); store.set('tracksFill', null); if (old && !logLost) SFCN.remove(LOST).catch(() => {}); }
+  if (n) { fillSaid = Date.now(); toast('Your tracks came back from the copy saved inside the app.', 6000); } return true;
+}
+// The same for the catch log (logLost), with its photos: only what isn't here goes in, just as it was. False: not all of it yet, so the copy must stay as it is
+let logGave = false, logBackT = 0, fillSaid = 0;
+async function logBack() {
+  if (!logLost || logGave) return true;
+  const LOST = MIRROR + '.lost', names = await SFCN.list('mine').catch(() => null), there = f => !names || names.includes(f.slice(5)); let n = 0;
+  const pics = await SFCN.list(MIRROR_PH).catch(() => null);
+  const from = async f => {   // true when all that this copy holds is on the phone
+    const d = there(f) ? await SFCN.read(f).then(JSON.parse).catch(() => null) : {}; if (!d) return false;
+    const had = new Map((await DB.all()).map(e => [e.id, e])), log = (Array.isArray(d.log) ? d.log : []).filter(e => e && typeof e.id === 'string' && typeof e.t === 'string' && !logGone.has(e.id)), miss = log.filter(e => !had.has(e.id)); let ok = true;
+    if (miss.length) { try { await DB.add(miss); n += miss.length; } catch (e) { console.warn('saved copy, log', e); return false; } }
+    for (const e of log) { const p = e.photo, h = had.get(e.id); if (typeof p !== 'string' || (h && h.photo !== p) || logGone.has(e.id) || (pics && !pics.includes(p + '.txt'))) continue;
+      try { if (!(await DB.photo(p))) await DB.putPhoto(p, dataToBlob(await SFCN.read(`${MIRROR_PH}/${p}.txt`))); } catch (err) { console.warn('saved copy, photo', err); ok = false; } }
+    return ok; };
+  const now = await from(MIRROR), old = names && there(LOST) ? await from(LOST) : null;   // (old: null when there's none)
+  if (n) { await loadCatches(); toast(`Your ${Date.now() - fillSaid < 9000 ? 'tracks and ' : ''}catch log came back from the copy saved inside the app.`, 6000); }
+  if (!now) {   // tried again for ten minutes, then put aside, never dropped
+    logBackT = logBackT || store.get('logBack', 0) || Date.now(); if (!store.get('logBack', 0)) store.set('logBack', logBackT);
+    if (Date.now() - logBackT < 6e5 || (names && (there(LOST) || !(await SFCN.rename(MIRROR, LOST).then(() => true, () => false))))) return false; }
+  if (!now || (old === false && Date.now() - (store.get('logBack', 0) || Date.now()) < 2592e6)) { if (!store.get('logBack', 0)) store.set('logBack', Date.now()); store.set('logDb', 3); logGave = true; return true; }   // tried once at each start for a month
+  logLost = false; store.set('logDb', 1); store.set('logBack', null); if (old && !dbLost) SFCN.remove(LOST).catch(() => {}); return true;
 }
 async function mirrorNow() {
   clearTimeout(mirrorT); mirrorT = null;
@@ -7301,18 +7327,18 @@ async function mirrorNow() {
     await tracksReady; if (!(await mirrorFill())) { mirrorSoon(30000); return; }
     let mineT = tracks;   // tracks that couldn't be read just now are carried over from the copy that's there
     if (tracksFail) { const d = await SFCN.read(MIRROR).then(JSON.parse).catch(() => null); if (!d && store.get('mirrorT', 0)) { mirrorSoon(30000); return; } mineT = [...tracks, ...listOf(d && d.tracks).filter(t => goodTrack(t) && !gone.has(t.id) && !tracks.some(x => x.id === t.id))]; }
-    const log = await DB.all().catch(() => null); if (!log) return;   // never replace the copy with nothing because the database didn't open
+    const off = [...logGone]; let log = await DB.all().catch(() => null); if (log && logLost) { if (!(await logBack())) { mirrorSoon(30000); return; } log = await DB.all().catch(() => null); } if (!log) return;   // never replace the copy with nothing because the database didn't open
     const any = log.some(e => e.photo);   // the photos folder is only looked at when there are (or just were) photos: a missing folder logs an error
     const have = new Set(any || mirrorPhotos ? await SFCN.list(MIRROR_PH).catch(() => []) : []), need = new Set(); mirrorPhotos = any || have.size > 0;
     for (const e of log) {
       if (!e.photo) continue; const f = e.photo + '.txt'; need.add(f); if (have.has(f)) continue;
       const b = await DB.photo(e.photo).catch(() => null); if (b) await SFCN.write(`${MIRROR_PH}/${f}`, await blobToData(b));
     }
-    for (const f of have) if (!need.has(f)) SFCN.remove(`${MIRROR_PH}/${f}`).catch(() => {});
+    if (!logLost) for (const f of have) if (!need.has(f)) SFCN.remove(`${MIRROR_PH}/${f}`).catch(() => {});
     const n = marks.length + routes.length + mineT.length + log.length;
     if (mirrorLast >= 3 && n < mirrorLast / 2) await SFCN.remove(MIRROR + '.prev').catch(() => {}).then(() => SFCN.rename(MIRROR, MIRROR + '.prev')).catch(() => {});   // big drop: keep the previous copy too
     await SFCN.write(MIRROR, JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks: tracksOut(mineT), log, ...groupsOut() }));
-    mirrorLast = n; store.set('mirrorT', Date.now());
+    mirrorLast = n; store.set('mirrorT', Date.now()); if (!logLost) { if (store.get('logDb', 0) !== 1) store.set('logDb', 1); if (off.length) { for (const id of off) logGone.delete(id); idsSet('logGone', l => { for (const id of off) l.delete(id); }); } }
   } catch (e) { console.warn('saved copy', e); mirrorSoon(30000); }
   finally { mirrorBusy = false; }
 }
@@ -7335,6 +7361,7 @@ async function mirrorCheck() {   // at start-up, before anything is written over
 }
 if (NATIVE) {   // anything that changes marks, routes, tracks or the log schedules a fresh copy
   const set0 = store.set; store.set = (k, v) => { const ok = set0.call(store, k, v); if (k === 'marks' || k === 'routes' || k === 'crews') mirrorSoon(); return ok; };
+  const del0 = DB.del; DB.del = id => { logGone.add(id); idsSet('logGone', l => l.add(id)); return del0(id); };
   for (const k of ['put', 'mend', 'del', 'putPhoto', 'delPhoto']) { const f = DB[k]; DB[k] = (...a) => f(...a).then(r => { mirrorSoon(); return r; }); }
   document.addEventListener('visibilitychange', () => { if (document.hidden && mirrorT) mirrorNow(); });   // leaving the app: write now
 }
