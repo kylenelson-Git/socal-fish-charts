@@ -388,6 +388,15 @@ token (`GITHUB_DISPATCH_TOKEN`, a Cloudflare secret Kyle adds) it is a dry run t
 hours. How to deploy, what it asks and how often, and Kyle's token steps: `data-timer/README.md`. Tests: `tools/test_data_timer.py`
 (it runs the Worker's own `node --test` tests too).
 
+## Telling Kyle when ocean data stops (`pipeline/watch.py`, Dec 23, 2026; OFF by default)
+
+With the repository variable `SFC_DATA_ALERTS` at `1`, the timer check above looks at every source the live site publishes instead of
+the timer alone, about every 3 hours. A source that has stopped becomes one GitHub issue assigned to the owner (GitHub emails it), and
+the issue closes itself after 24 hours of working data. A new problem gets a second look 75 minutes later before anything is said.
+It reads five files from our own site, so NOAA gets no extra request. The limits,
+what people see and what to do for each source: `plans/data-watch.md`. `python3 pipeline/watch.py` prints what it would say now. Tests:
+`tools/test_data_watch.py`.
+
 ## NOAA requests: the contract
 
 Kyle, Dec 13, 2026: "Make sure we are pulling data correctly from noaa. Don't want to bug them if we don't have to." The first

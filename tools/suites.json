@@ -48,6 +48,7 @@
    "test_past_days.py",
    "test_accuracy_scoring.py",
    "test_data_timer.py",
+   "test_data_watch.py",
     "test_gated_commit.py",
     "test_home.py",
     "test_bait_card.py",
