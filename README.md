@@ -198,6 +198,7 @@ pipeline/             NOAA download + temperature/chlorophyll model + currents (
   landings.py         the landings' party-boat dock totals (Fish Reports Network) into landings.json; checks robots.txt, a page or two a run
   model_currents.py   NOAA WCOFS surface currents for the outer waters, regridded and scored against the radar, added to currents.json
   ndbc.py             the buoys, straight from NDBC's own files
+  ndbc_all.py         the same from the files that hold every station at once, and what the runs before read
   check.py            publish gate: a file that fails sanity checks is replaced by the last good copy
   static_layers.py    rebuilds structure.json (NOAA ENC Direct) and mpa.json (CDFW); run every few months
   rock.py             CDFW's hard/soft seafloor GeoTIFF (ds3091) into the rock tiles; run by hand (the map doesn't change)
@@ -486,7 +487,11 @@ Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks 
 and in 63 builds of Dec 23 and 24 the buoy center had the same stations and hours, never older. The daily workflow sets `SFC_NDBC_ONLY` to 1; the
 repository variable `SFC_NDBC_ONLY` = 0 puts these first again, with the buoy center behind them: coastwatch.pfeg.noaa.gov `cwwcNDBCMet`,
 upwell.pfeg.noaa.gov `cwwcNDBCMet`, coastwatch.pfeg.noaa.gov `ucsdHfrW2`, upwell.pfeg.noaa.gov `ucsdHfrW2`, coastwatch.pfeg.noaa.gov `ucsdHfrW6`,
-upwell.pfeg.noaa.gov `ucsdHfrW6`. A script run by hand without it does the same. As the only source, the buoy center gets one more try for a dropped
+upwell.pfeg.noaa.gov `ucsdHfrW6`. A script run by hand without it does the same. The buoys come from NDBC's files that hold every station at once
+(pipeline/ndbc_all.py: the newest readings, and one file for each of the last 24 hours), about 3 a run, kept between runs in pipeline/buoys. Replayed
+over the 59 builds of Dec 23 and 24: 252 requests a day to www.ndbc.noaa.gov, where the station files took 2,122 (3,268 without ERDDAP). The
+station files are read when those files fail or have stopped, and for the chart's eight days when the store is new or lost.
+As the only source, the buoy center gets one more try for a dropped
 answer (never for a 404), each script stops waiting on it in time to read the live copy, and a buoy table missing more than a third of the stations that have a file
 counts as an outage: the last good copy stays. The counts below are from before this change.
 

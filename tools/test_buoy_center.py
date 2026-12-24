@@ -2,11 +2,11 @@
 requirement", Dec 24, 2026). No network: a fake buoy center (its radar grids, station list and station files); any request to
 coastwatch.pfeg or upwell is recorded and refused. Each script runs as its own process would: imported fresh with the switch set.
     python3 tools/test_buoy_center.py"""
-import contextlib, csv, datetime as dt, importlib, io, json, os, pathlib, re, struct, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
+import contextlib, csv, functools, shutil, datetime as dt, importlib, io, json, os, pathlib, re, struct, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent; sys.path.insert(0, str(ROOT / "pipeline"))
 work = pathlib.Path(tempfile.mkdtemp()); (work / "pipeline/in").mkdir(parents=True); (work / "web/data").mkdir(parents=True); os.chdir(work / "pipeline")
-os.environ.update(SFC_REQ_LOG=str(work / "req"), SFC_DEAD_FILE=str(work / "dead"), SFC_GOES="0", SFC_N21_AWS="0", SFC_BLEND_FALLBACK="0", SFC_L3S_NASA="0", SFC_MUR_NASA="0", GITHUB_REPOSITORY="o/r")
+os.environ.update(SFC_REQ_LOG=str(work / "req"), SFC_DEAD_FILE=str(work / "dead"), SFC_BUOY_DIR=str(work / "buoys"), SFC_GOES="0", SFC_N21_AWS="0", SFC_BLEND_FALLBACK="0", SFC_L3S_NASA="0", SFC_MUR_NASA="0", GITHUB_REPOSITORY="o/r")
 os.environ.pop("SFC_SKIP", None)
 fails = []
 def check(name, ok, got=""):
@@ -48,9 +48,25 @@ def met(sid, days):
         t = NOW - dt.timedelta(hours=h, minutes=10); L.append(f"{t:%Y %m %d %H %M} {200 + h % 40} {4 + h % 5}.{h % 7} 9.9 1.{h % 9} 12 8.0 270 1015.0 15.{h % 4} 16.{h % 3} MM MM MM MM")
     return "\n".join(L) + "\n"
 
+MET = functools.lru_cache(None)(lambda sid: met(sid, 45).splitlines()[2:])
+def hourly(hh, move=lambda sid, p: p):
+    """hour_HH.txt: every station's rows of that hour, a day at most back (`move` changes a row, or drops it: None)."""
+    L = ["#STN    YY   MM DD hh mm WDIR WSPD GST  WVHT   DPD   APD MWD   PRES  ATMP  WTMP  DEWP  VIS PTDY  TIDE", "#txt    yr   mo dy hr mn degT m/s  m/s     m   sec   sec deg    hPa  degC  degC  degC  nmi  hPa    ft"]
+    L.append(f"99999 2020 01 01 {hh:02d} 00 " + "MM " * 14)
+    for sid in STN:
+        for ln in MET(sid)[:23]:
+            p = move(sid, ln.split())
+            if p and int(p[3]) == hh: L.append(" ".join([sid] + p))
+    return "\n".join(L) + "\n"
+def latest(rows=None):
+    L = ["#STN       LAT      LON  YYYY MM DD hh mm WDIR WSPD   GST WVHT  DPD APD MWD   PRES  PTDY  ATMP  WTMP  DEWP  VIS   TIDE", "#text      deg      deg   yr mo day hr mn degT  m/s   m/s   m   sec sec degT   hPa   hPa  degC  degC  degC  nmi     ft"]
+    for sid, (la, lo) in STN.items():
+        p = (rows or {}).get(sid) or MET(sid)[0].split(); L.append(" ".join([sid, str(la), str(lo)] + p[:13] + ["MM"] + p[13:16] + ["MM", "MM"]))
+    return "\n".join(L) + "\n"
+
 class Net:
     """`bad(host, path)`: an HTTP code, "slow" or None; `once`: only the first time for an address. The live site answers with `live`."""
-    def __init__(s, bad=lambda h, p: None, once=False, live=None): s.bad, s.once, s.live, s.log, s.seen, s.lock = bad, once, live or {}, [], set(), threading.Lock()
+    def __init__(s, bad=lambda h, p: None, once=False, live=None, every=True, move=lambda sid, p: p, rows=None): s.every, s.move, s.rows, s.bad, s.once, s.live, s.log, s.seen, s.lock = every, move, rows, bad, once, live or {}, [], set(), threading.Lock()
     def __call__(s, req, data=None, timeout=None, *a, **k):
         u = req if isinstance(req, str) else req.full_url; p = urllib.parse.urlsplit(u); h, q = p.hostname, urllib.parse.unquote(p.query)
         with s.lock: s.log.append((h, p.path, q)); first = u not in s.seen; s.seen.add(u)
@@ -65,6 +81,9 @@ class Net:
             nds, kind = p.path.split("/")[-1].rsplit(".", 1); return io.BytesIO(DAS.encode() if kind == "das" else ascii_(nds, q).encode() if kind == "ascii" else dods(nds, q))
         if h == "www.ndbc.noaa.gov":
             if p.path.endswith("activestations.xml"): return io.BytesIO(("<stations>" + "".join(f'<station id="{k.lower()}" lat="{a}" lon="{o}" name="Buoy {k}" type="buoy"/>' for k, (a, o) in STN.items()) + "</stations>").encode())
+            if "hourly2/" in p.path or "latest_obs/" in p.path:
+                if not s.every: raise urllib.error.HTTPError(u, 503, "x", {}, None)
+                return io.BytesIO((hourly(int(p.path[-6:-4]), s.move) if "hourly2/" in p.path else latest(s.rows)).encode())
             sid = p.path.split("/")[-1][:5]; return io.BytesIO(met(sid, 5 if "5day2" in p.path else 45).encode())
         raise AssertionError(u)
     west = lambda s: [x for x in s.log if x[0] in WEST]
@@ -72,12 +91,13 @@ class Net:
 
 import polite
 real_sleep = time.sleep
-def script(name, net, only="1", argv=(), late=0):
+def script(name, net, only="1", argv=(), late=0, store=False):
     """The script's main() in a fresh import, over `net`. -> (exit, what it printed, the module)"""
     os.environ["SFC_NDBC_ONLY"] = only or ""
     if only is None: del os.environ["SFC_NDBC_ONLY"]
     for f in ("dead", "req"): (work / f).unlink(missing_ok=True)
-    for m in (name, "ndbc", "goes"): sys.modules.pop(m, None)
+    if not store: shutil.rmtree(work / "buoys", ignore_errors=True)
+    for m in (name, "ndbc", "ndbc_all", "goes"): sys.modules.pop(m, None)
     urllib.request.urlopen = net; time.sleep = lambda s: real_sleep(min(s, .01)); out = io.StringIO(); code = 0; m = None
     try:
         with contextlib.redirect_stdout(out):
@@ -96,8 +116,8 @@ n = Net(); c, out, _ = script("now", n); d = data("now.json")
 check("1a now.py: every station, no request to the West Coast servers", c == 0 and len(d["stations"]) == len(STN) and not n.west(), (c, len(d["stations"]), n.west(), out))
 check("1b the source line names what was used, and no failure is claimed", d["source"] == "NOAA NDBC, Scripps CDIP and NOS stations" and "failed" not in out, (d["source"], out))
 good = d
-n = Net(lambda h, p: "slow" if "46005" in p or "activestations" in p else None, once=True); c, out, _ = script("now", n); check("1c one dropped answer (a station's file, the station list): asked once more, no station lost", len(data("now.json")["stations"]) == len(STN) and n.n("46005") == 2 and n.n("activestations") == 2, (n.n("46005"), n.n("activestations"), out))
-n = Net(lambda h, p: 404 if "46005" in p else None); script("now", n); check("1d a station with no file (404) isn't asked twice", n.n("46005") == 1 and len(data("now.json")["stations"]) == len(STN) - 1, n.n("46005"))
+n = Net(lambda h, p: "slow" if "46005" in p or "activestations" in p else None, once=True, every=False); c, out, _ = script("now", n); check("1c one dropped answer (a station's file, the station list): asked once more, no station lost", len(data("now.json")["stations"]) == len(STN) and n.n("46005") == 2 and n.n("activestations") == 2, (n.n("46005"), n.n("activestations"), out))
+n = Net(lambda h, p: 404 if "46005" in p else None, every=False); script("now", n); check("1d a station with no file (404) isn't asked twice", n.n("46005") == 1 and len(data("now.json")["stations"]) == len(STN) - 1, n.n("46005"))
 nolive(); n = Net(lambda h, p: 503, live={"now.json": good}); c, out, _ = script("now", n)
 check("1e the buoy center down: the live readings stay, with their own time, and the reason is printed", c == 0 and data("now.json") == good and "503" in out and "too" not in out and not n.west(), (c, out))
 n = Net(); c, out, _ = script("now", n, only="0"); check("1f switch 0: the West Coast servers first, as before", len(n.west()) == 2 and "ERDDAP failed" in out and len(data("now.json")["stations"]) == len(STN), (n.west(), out))
@@ -105,17 +125,17 @@ n = Net(); script("now", n, only=None); check("1g switch not set (a run by hand)
 
 some = sorted(STN)
 part_down = lambda k: (lambda h, p: 503 if p.startswith("/data/") and p.split("/")[-1][:5] in some[:k] else None)
-nolive(); n = Net(part_down(5), live={"now.json": good}); c, out, _ = script("now", n); check("1h five stations' files fail: the others are published, and the log names the five", len(data("now.json")["stations"]) == len(STN) - 5 and all(x in out for x in some[:5]), out)
-nolive(); n = Net(part_down(len(STN) - 6), live={"now.json": good}); c, out, _ = script("now", n); check("1i most fail: an outage. The live readings stay, not a table of the six that answered", data("now.json") == good and "stations failed" in out, (len(data("now.json")["stations"]), out))
-nolive(); n = Net(lambda h, p: None if not p.startswith("/data/") else 404 if p.split("/")[-1][:5] in some[:15] else 503 if p.split("/")[-1][:5] in some[15:24] else None, live={"now.json": good}); script("now", n)
+nolive(); n = Net(part_down(5), every=False, live={"now.json": good}); c, out, _ = script("now", n); check("1h five stations' files fail: the others are published, and the log names the five", len(data("now.json")["stations"]) == len(STN) - 5 and all(x in out for x in some[:5]), out)
+nolive(); n = Net(part_down(len(STN) - 6), every=False, live={"now.json": good}); c, out, _ = script("now", n); check("1i most fail: an outage. The live readings stay, not a table of the six that answered", data("now.json") == good and "stations failed" in out, (len(data("now.json")["stations"]), out))
+nolive(); n = Net(lambda h, p: None if not p.startswith("/data/") else 404 if p.split("/")[-1][:5] in some[:15] else 503 if p.split("/")[-1][:5] in some[15:24] else None, every=False, live={"now.json": good}); script("now", n)
 check("1i2 ... judged by the stations that have a file: 9 of 14 failing is an outage", data("now.json") == good, len(data("now.json")["stations"]))
 import now as N0
 check("1j reading the buoys ends in time to read the live copy (60 s at most) before the step's 420 s", N0.LIMIT_S - N0.NDBC_MARGIN_S + 60 < 420, N0.NDBC_MARGIN_S)
 
 # ---------- the chart's buoys (fetch.py) ----------
 import fetch as F0
-def chart(net, only="1", keep=False):
-    os.environ["SFC_NDBC_ONLY"] = only; asked = []; sys.modules.pop("ndbc", None); urllib.request.urlopen = net
+def chart(net, only="1", keep=False, store=False):
+    os.environ["SFC_NDBC_ONLY"] = only; asked = []; [sys.modules.pop(m, None) for m in ("ndbc", "ndbc_all")]; store or shutil.rmtree(work / "buoys", ignore_errors=True); urllib.request.urlopen = net
     if not keep: [p.unlink() for p in pathlib.Path("in").glob("*") if p.is_file()]
     def get(name, urls, report, **k):
         asked.append(name); L = list(urls); h = F0.EXPECT[name]
@@ -134,11 +154,42 @@ check("2a fetch.py: the buoys come from the buoy center, ERDDAP's address is nev
 rows = list(csv.reader(open("in/m_buoy.csv"))); check("2b the same columns, Celsius, eight days", rows[0] == F0.EXPECT["m_buoy"] and len({r[3][:10] for r in rows[2:]}) in (8, 9) and rows[2][4].startswith("16."), rows[:3])
 c, rep, st, out, asked = chart(Net(lambda h, p: 503), keep=True); b = rep["m_buoy"]
 check("2c the buoy center down: the last good copy, and why is on record", c == 0 and b.get("stale") and "503" in st["m_buoy"]["error"] and st["m_buoy"]["fails"] == 1, (c, b, st["m_buoy"]))
-c, rep, st, out, asked = chart(Net()); c, rep, st, out, asked = chart(Net(part_down(len(STN) - 1)), keep=True); b = rep["m_buoy"]
+c, rep, st, out, asked = chart(Net()); c, rep, st, out, asked = chart(Net(part_down(len(STN) - 1), every=False), keep=True); b = rep["m_buoy"]
 check("2c2 one station of them all answers: an outage on record, and the last good copy", b.get("stale") and st["m_buoy"]["fails"] == 1 and "stations failed" in st["m_buoy"]["error"] and b["stations_with_wtmp"] == len(STN), (b, st["m_buoy"]))
 s = json.load(open("in/status.json")); s["m_buoy"]["good"] = F0.iso(F0.NOW - dt.timedelta(hours=25)); json.dump(s, open("in/status.json", "w"))
 c, rep, st, out, asked = chart(Net(lambda h, p: 503), keep=True); check("2d after 24 hours the copy is too old, as before: the site keeps its last chart", c != 0 and not rep["m_buoy"]["ok"], (c, rep["m_buoy"]))
 c, rep, st, out, asked = chart(Net(), only="0"); check("2e switch 0: ERDDAP first, then the buoy center", "m_buoy" in asked and rep["m_buoy"]["url"] == "NDBC direct", asked)
+
+# ---------- every buoy at once (ndbc_all.py) ----------
+table = lambda n: {s["id"]: s for s in data(n)["stations"]}
+www = lambda n: sum(h == "www.ndbc.noaa.gov" for h, *_ in n.log); files = lambda n: sum("/5day2/" in p or "/realtime2/" in p for _, p, _ in n.log)
+n = Net(every=False); script("now", n); by_file = data("now.json"); n = Net(); c, out, _ = script("now", n); d = data("now.json"); strip = lambda d: {k: v for k, v in d.items() if k not in ("built", "updated")}
+check("6a no store yet: the newest readings, the hours it needs and the station list. Not one station file, and the very same readings", strip(d) == strip(by_file) and files(n) == 0 and www(n) <= 9, (www(n), files(n), out))
+def aged(sec):   # the store as a run `sec` seconds ago left it
+    import gzip; p = work / "buoys/store.json.gz"; s = json.load(gzip.open(p, "rt")); s["hours"] = {h: t - sec for h, t in s["hours"].items()}; s["latest"] -= sec; json.dump(s, gzip.open(p, "wt"))
+aged(1500); n = Net(); c, out, _ = script("now", n, store=True); check("6b the next run: 3 files (2 in an hour's first minutes)", strip(data("now.json")) == strip(d) and www(n) in (2, 3), (www(n), n.log))
+n = Net(); script("now", n, store=True); check("6c minutes later in the same build: none again", www(n) == 0 and strip(data("now.json")) == strip(d), www(n))
+new = {"46005": (NOW - dt.timedelta(minutes=2)).strftime("%Y %m %d %H %M").split() + "111 7.7 9.9 2.2 12 8.0 270 1015.0 15.0 16.0 MM MM MM MM".split()}
+aged(1500); n = Net(rows=new); script("now", n, store=True); check("6d a report so far only in the newest-reading file is used", table("now.json")["46005"]["time"] == (NOW - dt.timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%MZ") if "time" in table("now.json")["46005"] else "2.2" in json.dumps(table("now.json")["46005"]) or "7.2" in json.dumps(table("now.json")["46005"]), table("now.json")["46005"])
+aged(1500); n = Net(lambda h, p: "slow" if "latest_obs" in p else None); script("now", n, store=True); check("6e that file down: the hours still serve, no station file", files(n) == 0 and len(data("now.json")["stations"]) == len(STN), files(n))
+aged(1500); n = Net(every=False); c, out, _ = script("now", n, store=True); check("6f the hour files down: the station files, as before", files(n) == len(STN) and strip(data("now.json")) == strip(by_file), (files(n), out))
+old3 = lambda sid, p: None if dt.datetime(*map(int, p[:5]), tzinfo=dt.timezone.utc) > NOW - dt.timedelta(hours=3) else p
+n = Net(move=old3, rows={k: MET(k)[4].split() for k in STN}); c, out, _ = script("now", n); check("6g files that answer but have stopped: the station files", files(n) == len(STN) and "nothing newer" in out, out)
+(work / "buoys").mkdir(exist_ok=True); (work / "buoys/store.json.gz").write_bytes(b"junk"); n = Net(); script("now", n, store=True); check("6h a damaged store: read again", files(n) == 0 and strip(data("now.json")) == strip(d), files(n))
+c, *_ = chart(Net(every=False)); byfile = open("in/m_buoy.csv").read(); n = Net(); c, rep, st, out, asked = chart(n); check("6i the chart's eight days, no store: every station's own file once, the same table", open("in/m_buoy.csv").read() == byfile and files(n) == len(STN), (files(n), out[-300:]))
+aged(4000); n = Net(); c, rep, st, out, asked = chart(n, store=True); check("6j the next build: no station file, the same table", open("in/m_buoy.csv").read() == byfile and files(n) == 0 and www(n) <= 9, (files(n), www(n), out[-300:]))
+late = MET("46005")[4].split(); late[5:7] = ["123", "8.8"]; gone = MET("46010")[5].split()
+def edit(sid, p): return late if sid == "46005" and p[:5] == late[:5] else None if sid == "46010" and p[:5] == gone[:5] else p
+import ndbc_all as NA, ndbc as ND
+def later(hours):   # the same store, `hours` from now, over the network n
+    s0 = NA.load(); return NA.due(s0, NOW.timestamp() + hours * 3600, 8)
+top = int(NOW.timestamp() // 3600); check("6k late reports: an hour is read hourly to 3 hours after it, once more 12 hours after, then left", all(top - 1 - k in later(1.02) for k in range(0, 2)) and top - 6 not in later(1.02) and any(top - k in later(14) for k in (2, 3, 4)), (later(1.02), later(14)))
+import gzip
+s = json.load(gzip.open(work / "buoys/store.json.gz", "rt")); s["hours"] = {h: t - 13 * 3600 for h, t in s["hours"].items()}; s["latest"] = 0; json.dump(s, gzip.open(work / "buoys/store.json.gz", "wt"))
+n = Net(move=edit); chart(n, store=True); T = open("in/m_buoy.csv").read(); g_ = "{}-{}-{}T{}:{}:00Z".format(*gone[:5]); check("6l what NDBC corrected or withdrew since is corrected or withdrawn here", not [x for x in T.splitlines() if x.startswith("46010") and g_ in x] and NA.load()["rows"]["46005"][int(dt.datetime(*map(int, late[:5]), tzinfo=dt.timezone.utc).timestamp()) // 60][:2] == ["123", "8.8"] and files(n) == 0, files(n))
+s = json.load(gzip.open(work / "buoys/store.json.gz", "rt")); s["hours"] = {str(int(h) - 30): t - 30 * 3600 for h, t in s["hours"].items()}; json.dump(s, gzip.open(work / "buoys/store.json.gz", "wt"))
+n = Net(); chart(n, store=True); check("6m no run for over a day: the hours lost are read from the station files", files(n) == len(STN) and open("in/m_buoy.csv").read() == byfile, files(n))
+n = Net(part_down(len(STN) - 1), every=False); chart(n); k = files(n); check("6n an outage isn't asked about twice over", k <= 2 * len(STN), k)
 
 # ---------- the currents now (currents.py) ----------
 n = Net(); c, out, _ = script("currents", n); d = data("currents.json")
@@ -214,6 +265,10 @@ def two(m):   # switch 0: the buoy center lists the newest hour, then fails; the
     m.fetch_ndbc = no; return rec(m)
 part(two, Net(), only="0"); r, _ = part(rec, Net()); check("4h switch 0: the fresher server fails and the other ends earlier. The hours between are asked for next run", np.isfinite(r[3]).any(1).all(), [i for i, x in enumerate(np.isfinite(r[3]).any(1)[::-1]) if not x])
 n = Net(lambda h, q: 404 if "realtime2" in q else None); part(wind, n); check("4i a buoy with no file (404) isn't asked twice", n.n("realtime2") == 4, n.n("realtime2"))
+
+chart(Net()); n = Net(); w2, _ = part(wind, n); same = set(w2) == set(w) and all(np.allclose(w[k][2], w2[k][2], equal_nan=True) and np.allclose(w[k][3], w2[k][3], equal_nan=True) for k in w)
+check("4j with the store, the wind needs no request, and is the same", len(n.log) == 0 and same, (n.log[:4], same))
+shutil.rmtree(work / "buoys")
 
 # ---------- the counts (polite.py) ----------
 n = Net(); script("currents", n); a = sum(h == "dods.ndbc.noaa.gov" for h, *_ in n.log); c2 = Clock(Net(), lambda u: 0); c2.run("forecast_currents"); c2.net.log.clear(); c2.run("forecast_currents"); b = sum(h == "dods.ndbc.noaa.gov" for h, *_ in c2.net.log)

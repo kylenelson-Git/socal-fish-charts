@@ -1,4 +1,5 @@
-"""Buoy readings straight from NOAA NDBC: the only source with SFC_NDBC_ONLY=1 (daily.yml's default, Dec 24, 2026; polite.py says
+"""(As the only source, ndbc_all.py's files with every buoy at once come first, and the station files below stand in for them.)
+Buoy readings straight from NOAA NDBC: the only source with SFC_NDBC_ONLY=1 (daily.yml's default, Dec 24, 2026; polite.py says
 why), else used when NOAA's ERDDAP servers refuse the GitHub runner (they block some shared cloud IP addresses). Station positions and names come from NDBC's activestations.xml;
 readings from each station's realtime2 file (last 45 days) or 5day2 file (last 5 days).
 
@@ -47,6 +48,7 @@ class Gap(list):
     def __init__(s, why): super().__init__(); s.why = why
 
 
+class Outage(RuntimeError): pass
 MISS_MAX = 1 / 3   # as the only source, a table with more of the box's stations that have a file failed than this is an outage, not a table: the caller keeps its last good copy
 
 
@@ -95,6 +97,15 @@ def _within(st, days, deadline):
     return [Gap("not read in time") if x is None else x for x in out]
 
 
+def series(st, days, deadline):
+    """Each station's own file, by the deadline. As the only source, too many failures raise (MISS_MAX)."""
+    out = _within(st, days, deadline)
+    gaps = [(s[0], x.why) for s, x in zip(st, out) if isinstance(x, Gap)]; have = sum(not isinstance(x, NoFile) for x in out)
+    if gaps: print(f"NDBC direct: {len(gaps)} of {len(st)} stations failed ({gaps[0][0]}: {gaps[0][1]}): {', '.join(g[0] for g in gaps)}")
+    if polite.ndbc_only() and len(gaps) > MISS_MAX * have: raise Outage(f"{len(gaps)} of {have} stations failed ({gaps[0][0]}: {gaps[0][1]})")
+    return out
+
+
 def table(cols, lon0, lon1, lat0, lat1, days, limit=None):
     """CSV text with ERDDAP's columns `cols` (a subset of UNITS) for every NDBC station in the box. limit (seconds, Dec 13,
     2026): the whole table returns within it, with the stations read by then (the callers set it to end just before their own
@@ -102,16 +113,24 @@ def table(cols, lon0, lon1, lat0, lat1, days, limit=None):
     if limit is None:
         st = stations(lon0, lon1, lat0, lat1)
         with ThreadPoolExecutor(6) as ex:
-            series = list(ex.map(lambda s: _series(s[0], days), st))
+            series_ = list(ex.map(lambda s: _series(s[0], days), st))
     else:
-        deadline = time.monotonic() + limit
-        st = stations(lon0, lon1, lat0, lat1, max(1.0, min(FILE_S, limit if not polite.ndbc_only() else max(limit - RETRY_S - AGAIN_S, limit / 2))), deadline)
-        series = _within(st, days, deadline)
-    gaps = [(s[0], x.why) for s, x in zip(st, series) if isinstance(x, Gap)]; have = sum(not isinstance(x, NoFile) for x in series)
-    if gaps: print(f"NDBC direct: {len(gaps)} of {len(st)} stations failed ({gaps[0][0]}: {gaps[0][1]}): {', '.join(g[0] for g in gaps)}")
-    if polite.ndbc_only() and len(gaps) > MISS_MAX * have: raise RuntimeError(f"{len(gaps)} of {have} stations failed ({gaps[0][0]}: {gaps[0][1]})")
+        deadline = time.monotonic() + limit; done = None
+        if polite.ndbc_only():   # every buoy at once, 3 files or so (ndbc_all.py); failing that, a file a station
+            import ndbc_all
+            try: done = ndbc_all.table_rows(lon0, lon1, lat0, lat1, days, time.monotonic() + limit * (.45 if days <= 1 else .75))
+            except Outage: raise   # the station files were read already
+            except Exception as e:  # noqa: BLE001
+                print(f"NDBC: the files with every buoy failed ({e}); reading the station files")
+        if done: st, series_ = done
+        else:
+            left = deadline - time.monotonic()
+            known = ndbc_all.load()["list"] if polite.ndbc_only() else None
+            if known and 0 <= time.time() - known["at"] < ndbc_all.LIST_S: st = [tuple(x) for x in known["st"] if lat0 <= x[2] <= lat1 and lon0 <= x[3] <= lon1]
+            else: st = stations(lon0, lon1, lat0, lat1, max(1.0, min(FILE_S, left if not polite.ndbc_only() else max(left - RETRY_S - AGAIN_S, left / 2))), deadline)
+            series_ = series(st, days, deadline)
     buf = io.StringIO(); buf.write(",".join(cols) + "\n" + ",".join(UNITS[c] for c in cols) + "\n"); n = 0
-    for (sid, name, la, lo), rows in zip(st, series):
+    for (sid, name, la, lo), rows in zip(st, series_):
         for t, r in sorted(rows, key=lambda x: x[0]):
             v = {"station": sid, "station_name": '"' + name.replace('"', "'") + '"', "longitude": f"{lo:.3f}", "latitude": f"{la:.3f}",
                  "time": t.strftime("%Y-%m-%dT%H:%M:%SZ")}

@@ -288,6 +288,11 @@ def buoy_wind(h0, T):
         print(f"  buoy winds from CoastWatch: {e}; asking the buoy center"); acc = {}
         for st in STATIONS:
             try:
+                have = None
+                if polite.ndbc_only(): import ndbc_all; have = ndbc_all.wind_rows(st)   # read for the buoys already (ndbc_all.py)
+                if have is not None:
+                    for tm, sp, di in have: add(st, tm, -sp * np.sin(np.deg2rad(di)), -sp * np.cos(np.deg2rad(di)))
+                    continue
                 for r in get(f"https://www.ndbc.noaa.gov/data/realtime2/{st}.txt", 90).decode().splitlines():
                     c = r.split()
                     if r.startswith("#") or len(c) < 7 or c[5] == "MM" or c[6] == "MM": continue

@@ -125,12 +125,20 @@ jobs:
       # Each feed's last good download and its status (pipeline/in) ride from run to run, so a feed that won't download
       # today falls back to its own last good copy instead of a different product (fetch.py). A new copy is saved every run.
       - name: Last good copies of the NOAA feeds
-        if: env.SFC_LANE != 'quick'   # (the quick lane's now.py keeps nothing between runs)
+        if: env.SFC_LANE != 'quick'   # (the quick lane's now.py keeps only the buoys, below)
         uses: actions/cache@v5
         with:
           path: pipeline/in
           key: feeds-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: feeds-
+      # The buoys' recent readings (pipeline/ndbc_all.py, under a megabyte), so a run reads NDBC's 3 newest files, not one for each of 43 stations.
+      # Every lane keeps it. Without it a run just reads more.
+      - name: Buoy readings from the runs before
+        uses: actions/cache@v5
+        with:
+          path: pipeline/buoys
+          key: buoys-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: buoys-
       # NASA's PACE water color, an afternoon fill for the water-color map, runs only when SFC_PACE (above) is "1". The Earthdata
       # login reaches pace.py alone, as environment variables. It never fails the build: one log line, and the granules it has
       # already read (pipeline/in/pace, carried by the cache step above) stay in use.
