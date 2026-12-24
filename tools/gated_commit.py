@@ -6,8 +6,8 @@ run (a data run) decides in this order, from the newest 100 runs on main:
   a. head_push = the newest push run of HEAD.
   b. It passed: HEAD, no gate needed.
   c. It failed (or timed out, or couldn't start, or needed approval): the newest other commit that passed the gate, no gate needed;
-     none: HEAD, and this run runs the gate on it. An older commit passed if its push run did, or if its push run was cancelled or
-     missing and a later data run ran the gate on it and passed (that is how it went live; see PROOF below).
+     none: HEAD, and this run runs the gate on it. An older commit passed if its newest push run did, or if that push run was
+     cancelled and a later data run ran the gate on it and passed (that is how it went live; see PROOF below).
   d. It's not finished: the same as c (HEAD's own push run deploys it right after this run).
   e. It was cancelled, skipped, neutral or stale, or HEAD has no push run: HEAD, and this run runs the gate on it, unless an earlier
      data run already passed the gate on HEAD (see RULE_SINCE below), then no gate is needed.
@@ -30,12 +30,14 @@ GATE_STEP = 'The test gate before a code deploy'   # the build job's step in dai
 RULE_SINCE = '2026-12-12T20:00:00Z'
 # Why a data run that passed on HEAD is proof that the gate passed on HEAD (case e): under this rule a data run that finds HEAD's
 # push run cancelled or missing always runs the gate on HEAD, and it only succeeds if the gate passed. A data run that picked an
-# older commit did so because HEAD's push run had failed, and that run stays failed (c is decided before e). A data run created
+# older commit did so because HEAD's push run had failed or was still going (c and d are decided before e). A data run created
 # before HEAD's push run is left out by the created_at test. And a data run can end "success" without having built anything (the
 # hourly timer skips while the live data is fresh), so the command line also checks, run by run, that the gate step itself passed.
 # PROOF for an older commit (cases c and d) is the same, and stricter: without that check of the gate step it never counts. The gate
 # step only runs on the commit the run started from (every other pick has gate=skip), so a run's head_sha is what its gate tested.
-MAX_ASKED = 12   # older commits: at most this many data runs are asked about, so a slow GitHub can't hold up the deploy
+# On Dec 24 0.36.66 failed the gate by chance (two test files), its re-run was cancelled, a data run then passed the gate on it and put it live. When
+# the next push failed, the data runs, which counted passed pushes only, put the version before it back.
+ASK_S = 45.0   # all of this script's questions after the first list share this many seconds: the job has 3 minutes, and it must always get to an answer
 
 
 def _when(s):
@@ -56,9 +58,30 @@ def _what_happened(r):
     return {'failure': 'failed', 'cancelled': 'was cancelled', 'timed_out': 'timed out'}.get(co, f'ended "{co}"')
 
 
-def choose(runs_json, head_sha, gate_passed=None):
+def _readable(raw):
+    """-> (runs, unreadable): this workflow's runs on main as (time, position, sha, run), newest first; and the commits of runs that say too little."""
+    runs, unreadable = [], set()
+    for pos, r in enumerate(raw):
+        s = r.get('head_sha') if isinstance(r, dict) else None
+        if not (isinstance(s, str) and SHA.match(s.lower()) and r.get('head_branch') == 'main' and isinstance(r.get('event'), str)):
+            continue
+        try:
+            good = isinstance(r.get('status'), str) and isinstance(r.get('conclusion'), (str, type(None))) and isinstance(r.get('created_at'), str)
+            t = _when(r['created_at']) if good else None
+        except (ValueError, TypeError):
+            t = None
+        if t is None:
+            unreadable.add(s.lower())
+        else:
+            runs.append((t, pos, s.lower(), r))
+    return sorted(runs, key=lambda x: (x[0], -x[1]), reverse=True), unreadable   # the list's own order breaks ties
+
+
+def choose(runs_json, head_sha, gate_passed=None, more=None):
     """-> (sha, gate, reason). gate is "skip" (that commit's push run, or an earlier data run, already passed the gate) or "run".
-    gate_passed(run) -> bool, if given, must also be true for a data run to count as proof in case e."""
+    gate_passed(run) -> bool, if given, must also be true for a data run to count as proof in case e.
+    more(sha) -> more of GitHub's runs, asked in cases c and d only: main's push runs (sha None), or one commit's runs. The newest 100
+    runs of every kind are only about a day, so an older commit's own runs may not be among them."""
     head = head_sha if isinstance(head_sha, str) else ''
     short = head[:7] or 'the commit that started this run'
 
@@ -73,63 +96,49 @@ def choose(runs_json, head_sha, gate_passed=None):
         return fallback('GitHub\'s answer had no list of runs')
     if not all(isinstance(r, dict) for r in raw):
         return fallback('GitHub\'s answer was not in the expected shape')
-    runs = []   # this workflow's runs on main with a readable id, kind, state and time: (time, position, sha, run)
-    for pos, r in enumerate(raw):
-        s = r.get('head_sha')
-        if not (isinstance(s, str) and SHA.match(s.lower()) and r.get('head_branch') == 'main' and isinstance(r.get('event'), str)):
-            continue
-        try:
-            good = isinstance(r.get('status'), str) and isinstance(r.get('conclusion'), (str, type(None))) and isinstance(r.get('created_at'), str)
-            t = _when(r['created_at']) if good else None
-        except (ValueError, TypeError):
-            t = None
-        if t is None:
-            if s.lower() == head:
-                return fallback('GitHub\'s record of a run on this commit was unreadable')
-            continue
-        runs.append((t, pos, s.lower(), r))
-    runs.sort(key=lambda x: (x[0], -x[1]), reverse=True)   # newest first; the list's own order breaks ties
+    runs, unreadable = _readable(raw)
+    if head in unreadable:
+        return fallback('GitHub\'s record of a run on this commit was unreadable')
     pushes = [x for x in runs if x[3]['event'] == 'push']
     head_push = next((x for x in pushes if x[2] == head), None)
 
-    asked = 0
+    def ask(sha):
+        try:
+            return _readable(more(sha) or [])[0] if more else []
+        except Exception:
+            return []
 
-    def data_proof(sha, last_push):   # the data run that passed the gate on an older commit whose newest push run is last_push (or None)
-        nonlocal asked
-        if gate_passed is None or (last_push and not (last_push[3]['status'] == 'completed' and last_push[3]['conclusion'] in NOT_RUN)):
-            return None
-        since = max(_when(RULE_SINCE), last_push[0] if last_push else _when(RULE_SINCE))
-        cancelled = _ended(last_push[3]) if last_push else None
-
-        def order(x):   # asked first: the oldest run that finished after the push run was cancelled. That one ran the gate; while a push
-            end = _ended(x[3])   # run waits (4 hours on Dec 24), data runs use an older commit
-            return (bool(cancelled and end and end < cancelled), x[0])
-        for x in sorted(runs, key=order):
-            t, _, s, r = x
-            if s != sha or r['event'] == 'push' or r['status'] != 'completed' or r['conclusion'] != 'success' or t < since or (last_push and t <= last_push[0]):
-                continue
-            if asked >= MAX_ASKED:
-                return None
-            asked += 1
+    def data_proof(sha, last_push):   # True if a data run passed the gate on an older commit after its newest push run was cancelled
+        if gate_passed is None:
+            return False
+        began, cancelled = last_push[0], _ended(last_push[3])
+        proof = {}
+        for t, _, s, r in runs + ask(sha):
+            if s == sha and r['event'] != 'push' and r['status'] == 'completed' and r['conclusion'] == 'success' and t > began and t >= _when(RULE_SINCE):
+                end = _ended(r)
+                # asked first: the oldest run that finished after the push run was cancelled, because that one ran the gate; the ones
+                # that finished before used an older commit
+                proof[r.get('id', (t, r.get('updated_at')))] = (bool(cancelled and end and end < cancelled), t, r)
+        for _, _, r in sorted(proof.values(), key=lambda x: x[:2]):
             try:
                 if gate_passed(r):
-                    return x
+                    return True
             except Exception:
                 pass
-        return None
+        return False
 
     def older_passed(why):   # c and d: the newest other commit that passed the gate, in its push run or in a data run
         seen = {head}
-        for x in runs:   # newest first; main only moves forward, so the commit of the newest run is the newest commit
-            s, r = x[2], x[3]
-            if s in seen:
-                continue
-            seen.add(s)
-            last_push = next((p for p in pushes if p[2] == s), None)
-            if last_push and last_push[3]['status'] == 'completed' and last_push[3]['conclusion'] == 'success':
-                return s, 'skip', f'Using {s[:7]} (newest commit whose push deploy passed the gate; main is at {short}, whose push deploy {why}).'
-            if data_proof(s, last_push):
-                return s, 'skip', f'Using {s[:7]} (newest commit that passed the gate, in a data run; main is at {short}, whose push deploy {why}).'
+        for known in (lambda: pushes, lambda: [x for x in ask(None) if x[3]['event'] == 'push']):   # the first list, then the pushes before it
+            for t, pos, s, r in known():
+                if s in seen:   # newest first; only a commit's newest push run counts
+                    continue
+                seen.add(s)
+                done, end = r['status'] == 'completed', r['conclusion']
+                if done and end == 'success':
+                    return s, 'skip', f'Using {s[:7]} (newest commit whose push deploy passed the gate; main is at {short}, whose push deploy {why}).'
+                if done and end in NOT_RUN and data_proof(s, (t, pos, s, r)):
+                    return s, 'skip', f'Using {s[:7]} (newest commit that passed the gate, in a data run; main is at {short}, whose push deploy {why}).'
         return fallback(f'its push deploy {why} and no other commit has passed the gate in the runs GitHub lists')
 
     if head_push:
@@ -155,14 +164,14 @@ def choose(runs_json, head_sha, gate_passed=None):
     return fallback(f'{what}, and no earlier data run has passed the gate on it')
 
 
-def get_json(url, token, tries=2, wait=3.0):
+def get_json(url, token, tries=2, wait=3.0, timeout=20):
     headers = {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'saltwater-dashboard-deploy'}
     if token:
         headers['Authorization'] = 'Bearer ' + token
     err = None
     for i in range(tries):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as resp:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
                 return json.loads(resp.read(8_000_000).decode('utf-8')), None
         except Exception as e:   # network, HTTP error, bad JSON: all the same to us
             err = f'GitHub\'s list of runs couldn\'t be read ({type(e).__name__})'
@@ -171,13 +180,13 @@ def get_json(url, token, tries=2, wait=3.0):
     return None, err
 
 
-def fetch(api, repo, token, tries=2, wait=3.0):
-    return get_json(f'{api.rstrip("/")}/repos/{repo}/actions/workflows/daily.yml/runs?branch=main&per_page=100', token, tries, wait)
+def fetch(api, repo, token, tries=2, wait=3.0, only='', timeout=20):
+    return get_json(f'{api.rstrip("/")}/repos/{repo}/actions/workflows/daily.yml/runs?branch=main&per_page=100{only}', token, tries, wait, timeout)
 
 
-def gate_ran(api, repo, token, run, wait=3.0):
+def gate_ran(api, repo, token, run, wait=3.0, timeout=20):
     """True if that run's gate step finished with success (a run can end "success" with its build job skipped)."""
-    data, err = get_json(f'{api.rstrip("/")}/repos/{repo}/actions/runs/{int(run["id"])}/jobs?per_page=100', token, 1, wait)
+    data, err = get_json(f'{api.rstrip("/")}/repos/{repo}/actions/runs/{int(run["id"])}/jobs?per_page=100', token, 1, wait, timeout)
     return not err and any(st.get('name') == GATE_STEP and st.get('conclusion') == 'success'
                            for job in data['jobs'] for st in job.get('steps', []))
 
@@ -194,7 +203,18 @@ def decide(env):
     if err:
         return sha, 'run', f'Using {sha[:7] or "the commit that started this run"} (main\'s newest commit) and running the gate itself: {err}.'
     api, token = env.get('GITHUB_API_URL') or 'https://api.github.com', env.get('GITHUB_TOKEN', '')
-    return choose(data, sha, lambda run: gate_ran(api, repo, token, run))
+    until = time.monotonic() + float(env.get('GATED_COMMIT_ASK_S', ASK_S))
+
+    def left():   # seconds for the next question; none left counts as no answer
+        s = min(10.0, until - time.monotonic())
+        if s <= 0:
+            raise TimeoutError
+        return s
+
+    def more(commit):
+        d, _ = fetch(api, repo, token, 1, 0, '&event=push' if commit is None else f'&head_sha={commit}', left())
+        return d['workflow_runs']
+    return choose(data, sha, lambda run: gate_ran(api, repo, token, run, 0, left()), more)
 
 
 def main(env=None):

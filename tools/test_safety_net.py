@@ -250,6 +250,10 @@ os.environ['SCB_GATE_RUN_EXTRA_S'] = '4'
 rc, out, seen = many({'test_a.py': OK, 'test_stuck.py': STUCK, 'test_c.py': OK}, '--jobs', '2', timeouts={'test_stuck.py': 3})
 del os.environ['SCB_GATE_RUN_EXTRA_S']
 check('a file whose own run never ends is stopped and fails', rc == 1 and '2 passed, 1 failed' in summary(out) and 'FAILED: test_stuck.py' in out, out)
+WHY = "print('FAIL the tide\\n     it read 3.1, not 4.0\\n     second line'); print('\\n'.join(f'PASS {i}' for i in range(60))); print('     a detail of nothing'); print('\\n'.join('PASS' for i in range(30)))\n"
+rc, out, seen = many({'test_a.py': WHY, 'test_b.py': OK}, '--jobs', '2')
+check('a failure early in a long output keeps its detail lines (an intermittent one can\'t be asked again)',
+      rc == 1 and 'FAIL the tide\n     it read 3.1, not 4.0\n     second line' in out and 'a detail of nothing' not in out and 'PASS 5\n' not in out, out)
 stray = f'test_stray{os.getpid()}.py'
 rc, out, seen = many({stray: STRAY, 'test_b.py': SLOW}, '--jobs', '2')
 def running(word): return [p for p in filter(str.isdigit, os.listdir('/proc')) if os.path.exists(f'/proc/{p}/cmdline') and word in open(f'/proc/{p}/cmdline', 'rb').read()]
