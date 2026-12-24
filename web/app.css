@@ -351,7 +351,7 @@ textarea.txt { min-height: 64px; resize: vertical; }
 .lf-row #lfUnit { margin-top: 12px; }
 .lf-full { display: block; margin-top: 12px; font-size: 13px; font-weight: 600; color: var(--sub); }
 .lf-full .txt, .lf-full input[type=file] { margin-top: 5px; font-weight: 400; color: var(--ink); }
-.lf-full input[type=file] { display: block; font-size: 15px; }
+.lf-full input[type=file] { display: block; font-size: 15px; width: 100%; max-width: 100%; box-sizing: border-box; }
 .lf-pos { margin-top: 12px; font-size: 14px; font-variant-numeric: tabular-nums; }
 .lf-thumb { display: block; max-width: 100%; max-height: 220px; border-radius: 10px; margin-top: 8px; }
 .lf-foot { display: flex; gap: 10px; justify-content: flex-end; padding: 10px 14px calc(10px + var(--safe-b)); border-top: 1px solid var(--line); }
@@ -1186,6 +1186,8 @@ button.beta::after { inset: -13px -8px; }
 #placeBar { display: none; }
 body.placing #placeBar { display: flex; align-items: center; justify-content: center; position: fixed; z-index: 1160; top: 0; left: 0; right: 0; height: calc(52px + var(--safe-t)); padding-top: var(--safe-t); box-sizing: border-box; background: var(--sd-top, var(--navy)); color: var(--sd-top-ink, #fff); font-size: 17px; font-weight: 700; }
 body.placing #toast { top: calc(60px + var(--safe-t)) !important; bottom: auto !important; }
+/* Delete: an outline and red words, never filled like Save (Kyle, Dec 23) */
+html body #logForm #lfDelete.btn.ghost { background: transparent; color: var(--sd-danger-text, #a8101c); border: 1.5px solid var(--sd-danger-text, #a8101c); }
 html body :is(#logForm #lfMove, #logForm #lfNew, #logForm #lfAskOld, #placeCard #plCancel).btn.ghost { background: var(--sd-chip, var(--chip)); color: var(--sd-ink, var(--ink)); border: 1px solid var(--sd-rule, var(--line)); }
 body.placing > :not(#map, #placeBar, #placeCard, #toast, script, style) { visibility: hidden !important; }
 body.placing #map .leaflet-control-container { visibility: hidden; }
