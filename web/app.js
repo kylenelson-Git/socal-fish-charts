@@ -1959,6 +1959,7 @@ map.on('moveend', () => { if (reliefOn() && (S.rfit || RFIT)) fitSoon(); });
 // ---------- apply settings ----------
 let depthSig = '', curSig = '', tbSig = '', tagSig = null, cynSig = null;
 function apply() {
+  if (S.preset && PRESETS[S.preset]?.dBand) S.dMin = PRESETS[S.preset].dMin;   // a deep-reef view saved or left open while the 50 fm rule was in force follows the rule as it is now, like its tip
   if (S.mode !== 'temps' && S.mode !== 'wind') S.under = S.mode; if (S.mode !== 'wind') S.temps = S.mode === 'temps';   // each button's memory (Wind's own: wxTemps, wxCur)
   if (S.mode !== 'wind' && wxF != null) { wxStop(); wxF = null; wxRO(); }   // an hour picked in Wind stays in Wind
   rdFresh();
@@ -2026,6 +2027,10 @@ function apply() {
   if (dayIdx != null && !(tempsOn() && S.ov === 'temp')) setDay(null); else dayUI();
   wxUI(); botUI(); optsUI(); wbUI(); legend(); save(); hud(); scheduleHighSpots();
 }
+// The app left open past midnight in San Diego: the fish tip and the deep-reef depths carry dated rules, so they're drawn again on the new day
+let ruleDay = laDay(new Date());
+const newRuleDay = () => { const d = laDay(new Date()); if (d !== ruleDay) { ruleDay = d; apply(); } };
+setInterval(newRuleDay, 60e3); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') newRuleDay(); });
 // Limits from CDFW's Southern Region summary (checked Dec 2026); the dated ones switch to a reminder when the season ends.
 // When CDFW posts the 2027 depth limits (due before Apr 1, 2027), update together: GF_OPEN, NO_GF (the federal rule lets one cowcod and one yelloweye
 // be kept in December 2027), shelfMin and the FISH legalMin on Rockfish, Vermilion rockfish, Bocaccio and Lingcod; and salmonRule/SALMON_SET once the
@@ -2068,10 +2073,19 @@ const SALMON_SET = new Date('2027-04-01T00:00:00-07:00');
 const salmonRule = (d = new Date()) => d < SALMON_SET
   ? 'CDFW: the 2026 ocean salmon season is over. The 2027 season is set at the March and April 2027 PFMC meetings. In 2026, south of Pigeon Point, it was 2 salmon a day, 20 in minimum, no coho.'
   : 'CDFW sets ocean salmon seasons every spring: check the open dates and limits before the trip. Coho can never be kept.';
+// Size limits from Jan 1, 2027: California drops "alternate length" (14 CCR 1.62, 28.25, 28.30, 28.32 and 28.35, approved Oct 29, 2026, effective Jan 1, 2027;
+// read Dec 23, 2026 at nrm.dfg.ca.gov/FileHandler.ashx?DocumentID=247915). Through Dec 31, 2026 white seabass is 20½ in alternate length (28.35), not the 20 on CDFW's
+// Southern Region page. d: the day fished. home: the day a trip ends, when that's later: what's aboard has to be legal then too, so the size is that day's.
+const SIZES_2027 = new Date('2027-01-01T00:00:00-08:00'), sizes2027 = (d = new Date()) => d >= SIZES_2027;
+const minSize = (d, total, alt) => sizes2027(d) ? `${total} in minimum, total length.` : `${total} in minimum (${alt} in alternate length).`;
+const altEnded = d => sizes2027(d) ? ' The alternate length ended Jan 1, 2027.' : '';
+const baysRule = (d, home = d) => `CDFW: 5 bass combined (spotted bay, calico and barred sand bass, with no more than 4 barred sand bass), ${minSize(home, 14, 10)}${altEnded(home)}`;
+const sandbassRule = (d, home = d) => `CDFW: no more than 4 barred sand bass within the 5-bass combined limit (calico, barred sand and spotted bay bass); ${minSize(home, 14, 10)}${altEnded(home)}`;
+const barracudaRule = (d, home = d) => `CDFW: 10 barracuda within the 20-fish general bag; ${minSize(home, 28, 17)}${altEnded(home)}`;
+const bonitoRule = (d, home = d) => `CDFW: 10 bonito; 24 in fork length ${sizes2027(home) ? '' : '(or 5 lb) '}minimum, except up to 5 smaller may be kept.${sizes2027(home) ? ' The 5 lb option ended Jan 1, 2027.' : ''}`;
 const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
   bsb: 'CDFW: take is prohibited. Black (giant) sea bass are protected: release every one right away.',
   coho: 'CDFW: coho (silver) salmon may not be taken or kept anywhere in California. Release them.',
-  bays: 'CDFW: 5 bass combined (spotted bay, calico and barred sand bass, with no more than 4 barred sand bass), 14 in minimum (10 in alternate length).',
   bonefish: 'CDFW has no bonefish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
   striper: 'CDFW, south of Point Conception: 2 striped bass, no minimum size (18 in minimum north of it), open all year.',
   whitefish: 'CDFW: 10 ocean whitefish within the 20-fish general bag, no size limit, open all year at all depths.',
@@ -2080,16 +2094,13 @@ const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
   // v0.22.0 (review): the headline fish had no rule line. CDFW Southern Region page (updated Nov 2, 2026) for halibut, yellowtail and bass; 14 CCR 28.38 for tunas; 27.60(a) for the general bag
   halibut: 'CDFW: 5 fish south of Point Sur, 22 in minimum (total length). Open all year.',
   yellowtail: 'CDFW: 10 fish; 24 in fork length minimum, except up to 5 under 24 in may be kept. Open all year.',
-  sandbass: 'CDFW: no more than 4 barred sand bass within the 5-bass combined limit (calico, barred sand and spotted bay bass); 14 in minimum (10 in alternate length).',
   yellowfin: 'CDFW: 10 yellowfin per day, counted in the 20-fish general limit. Tunas are open all year.',
   bluefin: 'CDFW: 2 bluefin per day, on top of the 20-fish general limit. Tunas are open all year.',
   albacore: 'CDFW: south of Point Conception, 10 albacore per person, on top of the 20-fish general limit.',
   dorado: 'CDFW has no dorado rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
   wahoo: 'CDFW has no wahoo rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',   // 14 CCR 27.60(a): "No more than 20 finfish in combination of all species with not more than 10 of any one species"; wahoo named nowhere in 27.60 (wildlife.ca.gov/Fishing/Ocean/Regulations/Sport-Fishing/General-Ocean-Fishing-Regs, page updated Jan 2, 2025; read Dec 13, 2026)
-  bonito: 'CDFW: 10 bonito; 24 in fork length (or 5 lb) minimum, except up to 5 smaller may be kept.',
   swordfish: 'CDFW: 2 swordfish, no size limit, open all year.',   // 14 CCR 28.38(c) and 27.60(b), checked Dec 9, 2026
   trigger: 'CDFW has no triggerfish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
-  barracuda: 'CDFW: 10 barracuda within the 20-fish general bag; 28 in minimum (17 in alternate length).',
   opah: 'CDFW has no opah rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
 };
 const NO_KEEP = { 'Black sea bass': 'Black (giant) sea bass are protected in California: catch and release only.', 'Coho salmon': 'Coho (silver) salmon can’t be kept anywhere in California: release them.' };
@@ -2114,7 +2125,7 @@ const TIPS = {
   sandbass: () => 'Green marks 40–120 ft. Fish where smooth sand meets reef or artificial-reef texture: the edges hold bait and bass, and summer spawning schools stack on the flats.\nCDFW: no more than 4 barred sand bass within the 5-bass combined limit, 14 in minimum. ' + CHECK,
   halibut: () => 'Green marks 20–80 ft, with fine contours from NOAA’s survey. Smooth gray reads as sand or mud and grainy or blotchy texture as rock and reef: drift the sand edges next to structure.\nCDFW: 5 fish south of Point Sur, 22 in minimum. ' + CHECK,
   sheephead: () => 'Green marks 30–150 ft. Sheephead live on rocky reef: look for blotchy, rough texture with hard shadow edges in the relief.\n' + sheepRule() + ' ' + CHECK,
-  bluefin: () => 'Bright water is 61–67°F; the rest is dimmed. Bluefin push along temperature breaks (pink lines) and current edges, and over high spots like the 43, the 182, the 302, the Butterfly Bank, Tanner and Cortes. Look where the bright water meets a break or a bank, and watch for birds, foamers and sonar marks.\nCDFW: 2 bluefin per day (6 in possession on trips of 3 days or more), on top of the 20-fish general limit. ' + CHECK,
+  bluefin: () => 'Bright water is 61–67°F; the rest is dimmed. Bluefin push along temperature breaks (pink lines) and current edges, and over high spots like the 43, the 182, the 302, the Butterfly Bank, Tanner and Cortes. Look where the bright water meets a break or a bank, and watch for birds, foamers and sonar marks.\nCDFW: 2 bluefin per day (6 in possession on trips of 3 days or more, only with a multi-day declaration filed with CDFW), on top of the 20-fish general limit. ' + CHECK,
   yellowfin: () => 'Bright water is 68–76°F; the rest is dimmed. Yellowfin like warm blue water, often offshore and to the south: work breaks, kelp paddies and porpoise schools in the bright water.\nCDFW: 10 yellowfin per day, counted in the 20-fish general limit. ' + CHECK,
   albacore: () => 'Bright water is 60–65°F; the rest is dimmed. Albacore run offshore in cool, clean blue water: look along temperature breaks (pink lines) and current edges, often far outside the islands and around Tanner, Cortes and the outer banks. Troll feathers and cedar plugs at 6–8 kn, then switch to live bait on a stop.\nCDFW: south of Point Conception, 10 albacore per person, on top of the 20-fish general limit. ' + CHECK,
   marlin: () => 'Bright water is 68–75°F; the rest is dimmed. Striped marlin show on warm breaks and around high spots and banks like the 9 Mile, the 43, the 182 and the back sides of Catalina and San Clemente Island, mostly late summer and fall. Watch for birds, bait balls and tailing fish; troll lures at 7–9 kn or pitch live bait to a sighted fish.\nCDFW: 1 marlin per person (striped, blue or black), no size limit; many anglers release them. ' + CHECK,
@@ -2128,9 +2139,9 @@ const TIPS = {
   blackseabass: () => 'Green marks 30–150 ft. Black (giant) sea bass hold on the edges of rocky reef next to kelp, and gather there to spawn from late spring through summer. Some move off the reef over sand to feed on spawning squid.\n' + REG.bsb + ' ' + CHECK,
   whitefish: () => 'Green marks 60–300 ft. Ocean whitefish feed over rocky reef and the sand and gravel next to it, around the islands, the Coronados and offshore reefs. Fish close to the bottom with squid or small strip baits.\n' + REG.whitefish + ' ' + CHECK,
   triggerfish: () => 'Green marks 15–120 ft. Finescale triggerfish are a warm-water reef fish, common off Baja but uncommon here except in warm years. Look on rocky reef and kelp edges next to sand. Use small, strong hooks: they pick baits apart.\n' + REG.trigger + ' ' + CHECK,
-  barracuda: () => 'Bright water is 62–72°F; the rest is dimmed. Barracuda school along the coast, the kelp beds and the islands as the water warms in spring and summer: look for that warm water near shore, and watch for birds and bait.\n' + REG.barracuda + ' ' + CHECK,
+  barracuda: () => 'Bright water is 62–72°F; the rest is dimmed. Barracuda school along the coast, the kelp beds and the islands as the water warms in spring and summer: look for that warm water near shore, and watch for birds and bait.\n' + barracudaRule() + ' ' + CHECK,
   opah: () => 'Bright water is 60–68°F; the rest is dimmed. That’s where the offshore tuna boats work, and opah are rare, prized catches on those trips: mostly at dawn and dusk, often on a heavy jig fished 200–300 ft down near breaks and banks.\n' + REG.opah + ' ' + CHECK,
-  spottedbass: () => 'Green marks 3–30 ft. Spotted bay bass live in the bays and harbors (San Diego Bay, Mission Bay, Newport, Alamitos and others): work eelgrass flats, channel edges, docks, pilings and rock piles, best on a moving tide.\n' + REG.bays + ' ' + CHECK,
+  spottedbass: () => 'Green marks 3–30 ft. Spotted bay bass live in the bays and harbors (San Diego Bay, Mission Bay, Newport, Alamitos and others): work eelgrass flats, channel edges, docks, pilings and rock piles, best on a moving tide.\n' + baysRule() + ' ' + CHECK,
   bonefish: () => 'Green marks 1–15 ft. California bonefish cruise the shallow mud and sand flats of San Diego Bay (the back of the south bay especially) and Mission Bay, all year. Fish the flats and channel edges as the tide comes in; ghost shrimp is the bait.\n' + REG.bonefish + ' ' + CHECK,
   stripedbass: () => 'Green marks 3–30 ft. Striped bass are rare in SoCal salt water: most live from San Francisco Bay to Monterey and in inland lakes. Down here a few turn up in the surf, bays and harbors most years.\n' + REG.striper + ' ' + CHECK,
   chinook: () => 'Bright water is 50–56°F, the coldest water on the map; the rest is dimmed. Chinook salmon are uncommon south of Point Conception (the main ocean fishery is from Monterey north). If they show, look in the coldest water near bait.\n' + salmonRule() + ' ' + CHECK,
@@ -3814,14 +3825,14 @@ const HOW = {
   "Swordfish": "Deep-drop squid or mackerel baits near the bottom by day, or drift baits under lights at night."
 };
 const wsbOne = d => { const m = d.getUTCMonth() + 1, x = d.getUTCDate(); return (m === 3 && x >= 15) || m === 4 || m === 5 || (m === 6 && x <= 15); };
-const wsbRule = (d = new Date()) => wsbOne(d) ? 'CDFW: 1 white seabass a day from Mar 15 through Jun 15 south of Point Conception (3 the rest of the year); 28 in minimum (20 in alternate length). Open all year.'
-  : 'CDFW: 3 white seabass (only 1 from Mar 15 through Jun 15 south of Point Conception); 28 in minimum (20 in alternate length). Open all year.';
+const wsbRule = (d = new Date(), home = d) => `CDFW: ${wsbOne(d) ? '1 white seabass a day from Mar 15 through Jun 15 south of Point Conception (3 the rest of the year)'
+  : '3 white seabass (only 1 from Mar 15 through Jun 15 south of Point Conception)'}; ${minSize(home, 28, '20½')} Open all year.${altEnded(home)}`;
 const FISH = {
   'Yellowtail': { rule: () => REG.yellowtail, open: 1, t: [63], warm: 1, struct: 1, pel: 1, hab: /kelp|bank|island|point|reef|rock|fathom|ridge|high spot/i },
-  'Calico bass': { rule: () => REG.bays, near: 6, t: [63, 72], hab: /kelp|reef|rock|point|bed|jetty|wreck/i, max: 130 },
-  'Sand bass': { rule: () => REG.sandbass, near: 8, t: [64, 73], hab: /sand|flat|bay|pipe|jetty|wreck|bar\b/i, max: 130 },
+  'Calico bass': { rule: baysRule, near: 6, t: [63, 72], hab: /kelp|reef|rock|point|bed|jetty|wreck/i, max: 130 },
+  'Sand bass': { rule: sandbassRule, near: 8, t: [64, 73], hab: /sand|flat|bay|pipe|jetty|wreck|bar\b/i, max: 130 },
   // v0.20.0: open all year. The app had this as closed Mar 15 to Jun 15; CDFW's rule is a smaller limit in those months, not a closure (Southern Region page, updated Nov 2, 2026)
-  'White seabass': { open: 1, near: 6, t: [58], warm: 1, hab: /kelp|squid|bed|point|island/i, max: 200, rule: d => wsbRule(d) },
+  'White seabass': { open: 1, near: 6, t: [58], warm: 1, hab: /kelp|squid|bed|point|island/i, max: 200, rule: wsbRule },
   'Halibut': { rule: () => REG.halibut, near: 5, t: [58, 75], hab: /sand|flat|bay|harbor|beach|bar\b|strand/i, max: 120 },
   'Sheephead': { t: [55, 70], hab: /reef|rock|kelp|point|wreck|bank/i, max: 180, rule: d => sheepRule(d), closed: d => sheepClosed(d), closedTxt: SHEEP_CLOSED },   // v0.18.4: the Plan follows the rule text
   // legalMin: the 50 fm rule in rockRule; after 2026: closed Jan 1–Mar 31 (gfClosed), then open with a note to check CDFW's depth limits (GF_OPEN)
@@ -3832,12 +3843,12 @@ const FISH = {
   'Whitefish': { t: null, hab: /reef|rock|bank|ridge|fathom|high spot/i, min: 60, max: 400, rule: () => REG.whitefish },
   // v0.19.0: in the boats' counts every week, so the Plan can pick it. The rule is the same in 2026 and 2027 (14 CCR 28.54 and NOAA's final rule, checked Dec 22, 2026)
   'Sculpin': { t: null, hab: /reef|rock|wreck|pipe|bank|ridge|rubble|high spot/i, min: 40, max: 600, rule: d => inSeason2026(d) ? REG.sculpin : +laParts(d).year === 2027 ? `${REG.sculpin} Same in 2027 (checked Dec 22, 2026): check CDFW before you keep any.` : `${REG.sculpin} That’s the 2027 rule: check CDFW for this year.` },
-  'Bonito': { rule: () => REG.bonito, t: [62], warm: 1, pel: 1 },
-  'Barracuda': { near: 12, t: [62], warm: 1, pel: 1, max: 250, rule: () => REG.barracuda },
+  'Bonito': { rule: bonitoRule, t: [62], warm: 1, pel: 1 },
+  'Barracuda': { near: 12, t: [62], warm: 1, pel: 1, max: 250, rule: barracudaRule },
   // rare: never the "best bet" unless it's in their own log; closed: always, for the two that can't be kept
   'Black sea bass': { t: null, hab: /kelp|reef|rock|point|island|bed|wreck/i, min: 25, max: 160, closed: () => true, closedTxt: NO_KEEP['Black sea bass'] },
   'Triggerfish': { t: [64, 74], hab: /kelp|reef|rock|jetty|breakwater|island|point|wreck/i, max: 180, rare: 1, rule: () => REG.trigger },
-  'Spotted bay bass': { need: 1, t: null, hab: /\bbay\b|harbou?r|marina|eelgrass|channel|lagoon|flats?\b|slough/i, max: 40, rule: () => REG.bays },
+  'Spotted bay bass': { need: 1, t: null, hab: /\bbay\b|harbou?r|marina|eelgrass|channel|lagoon|flats?\b|slough/i, max: 40, rule: baysRule },
   'Bonefish': { need: 1, t: null, hab: /\bbay\b|flats?\b|lagoon|channel|slough/i, max: 20, rare: 1, rule: () => REG.bonefish },
   'Striped bass': { need: 1, t: null, hab: /surf|beach|\bbay\b|harbou?r|jetty|lagoon|pier/i, max: 40, rare: 1, rule: () => REG.striper },
   'Chinook salmon': { t: [50, 57], pel: 1, rare: 1, closed: d => d < SALMON_SET, closedTxt: 'The 2026 ocean salmon season is over; the 2027 dates are set at the March and April 2027 PFMC meetings.', rule: d => salmonRule(d) },
@@ -5399,7 +5410,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
       !priorityAlert ? gea : ''].filter(Boolean);
     if (lines.length) h.push(`<p class="fine planchk">${lines.join(' ')}</p>`); }
   for (const m of [...(P.miss || []), ...dataNotes]) h.push(`<p class="fine planmiss">${esc(m)}</p>`);
-  if (F.rule && P.season?.k !== 'unconfirmed' && !P.season?.late) { const rt = F.rule(P.day); h.push(`<p class="fine planrule"><i class="ic ic-rules" aria-hidden="true"></i> ${P.season && rt.includes(P.season.txt) ? '' : esc(rt) + ' '}${cdfwLink(rt)}. ${esc(CHECK)}</p>`); }
+  if (F.rule && P.season?.k !== 'unconfirmed' && !P.season?.late) { const rt = F.rule(P.day, P.ctx.endDay || P.day); h.push(`<p class="fine planrule"><i class="ic ic-rules" aria-hidden="true"></i> ${P.season && rt.includes(P.season.txt) ? '' : esc(rt) + ' '}${cdfwLink(rt)}. ${esc(CHECK)}</p>`); }
   else h.push(`<p class="fine planrule">${esc(CHECK)}</p>`);
   if (P.spots[0] && inMexico(P.spots[0].ll)) h.push('<p class="fine"><i class="ic ic-flag" aria-hidden="true"></i> Your first spot is in Mexican waters: Mexican rules and a Mexican license and boat permit apply there, not California’s.</p>');
   // ---- the rows
