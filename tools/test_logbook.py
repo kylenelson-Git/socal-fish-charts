@@ -6,6 +6,7 @@ Its own switch (CFG.pages.log): off is v0.31.1's sheet. Every catch here is inve
     python3 tools/run_gate.py --only test_logbook.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_logbook.py)"""
 import asyncio, datetime, json, os, re, sys, time
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('LOGBOOK_SHOTS', '/tmp/logbook-shots'); os.makedirs(OUT, exist_ok=True)
 UTC = datetime.timezone.utc

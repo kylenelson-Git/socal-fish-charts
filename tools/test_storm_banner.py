@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 
 import test_trip_restrictions as T
 from test_warning_order import alert, OFF, NOW

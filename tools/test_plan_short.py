@@ -13,6 +13,7 @@ import re
 
 import test_trip_restrictions as T
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 
 check, errors, choose, gale = T.check, T.errors, T.choose, T.gale
 APR, JAN, JUL, DEC = T.APR, T.JAN, T.JUL, T.DEC

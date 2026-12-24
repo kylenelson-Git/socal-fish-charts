@@ -7,6 +7,7 @@ CFG.styles = false (and ON = false in boot.js) is the app as in v0.31.0. The dep
 import asyncio, datetime, json, os, re, sys, urllib.request
 from plan_steps import plan_form
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('STYLES_SHOTS', '/tmp/styles-shots'); os.makedirs(OUT, exist_ok=True)
 UTC = datetime.timezone.utc

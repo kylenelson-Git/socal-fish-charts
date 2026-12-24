@@ -4,6 +4,7 @@ backup and restore; and that no track ever leaves the phone. Every track here is
     python3 tools/run_gate.py --only test_track_lines.py"""
 import asyncio, datetime, json, os, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('TRACK_SHOTS', '/tmp/track-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)

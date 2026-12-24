@@ -5,6 +5,7 @@ requirement's. The files for past days (pipeline/past_days.py, tools/test_past_d
 import asyncio, base64, datetime, gzip, json, math, os, re, struct, sys, urllib.request
 from zoneinfo import ZoneInfo
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 SHOTS = os.environ.get("SFC_SHOTS")
 UTC, LA = datetime.timezone.utc, ZoneInfo("America/Los_Angeles")

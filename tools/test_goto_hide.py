@@ -4,6 +4,7 @@ small button brings the panel back. That button also says when the GPS stops and
     python3 tools/run_gate.py --only test_goto_hide.py"""
 import asyncio, datetime, json, os, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('GOTO_SHOTS', '/tmp/goto-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Fri Dec 11, 12:15 PM Pacific

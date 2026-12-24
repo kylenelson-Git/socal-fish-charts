@@ -8,6 +8,7 @@ leaves the rest working (Bennett's rule). Invented names only; pinned data and c
     python3 tools/run_gate.py --only test_settings_page.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_settings_page.py)"""
 import asyncio, base64, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('SETTINGS_SHOTS', '/tmp/settings-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment, where the gate starts the clock
