@@ -593,6 +593,7 @@ const chlDay = i => D.chl.days[i] + (D.chl.est && D.chl.est[i] ? ` (${D.chl.est[
 let range = [60, 75];
 
 // ---------- water overlay (drawn per tile in Web Mercator, so it lines up with the chart at every zoom) ----------
+const waterVals = new Float64Array(256 * 256);   // one tile's readings at a time
 const Water = L.GridLayer.extend({
   createTile(c) {
     const t = document.createElement('canvas'), s = this.getTileSize(); t.width = s.x; t.height = s.y;
@@ -604,7 +605,7 @@ const Water = L.GridLayer.extend({
     const f = S.ov === 'chl' ? chlNow : temp, lut = S.ov === 'chl' ? CHL : SST;
     const [lo, hi] = S.ov === 'chl' ? D.chl.range : range, span = hi - lo || 1;
     const tb = S.tBand && S.ov === 'temp' ? [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] : null;   // highlight a temperature range, dim the rest
-    const vals = new Float64Array(s.x * s.y); f.fill(lats, lons, vals);
+    const vals = waterVals; f.fill(lats, lons, vals);
     for (let i = 0, p = 0; i < vals.length; i++, p += 4) {
       const v = vals[i]; if (v !== v) continue;   // (nothing measured here)
       const k = Math.max(0, Math.min(255, Math.round((v - lo) / span * 255)));
@@ -2730,9 +2731,12 @@ const marksCanvas = L.canvas({ pane: 'marks', padding: .2 });
 // 60 times, at the start and at every step of a pinch. These wait for the last of them, then are all measured, then all moved, before anything is drawn.
 const tipWait = new Map();
 const NameTip = L.Tooltip.extend({ _setPosition(at) { if (!tipWait.size) queueMicrotask(tipsPlace); tipWait.set(this, at); } });
+let tipTall = null;   // while a zoom runs, each name keeps the height it had at its first step; its end measures again
+map.on('zoomstart', () => { tipTall = new Map(); }); map.on('zoomend', () => { tipTall = null; });
 function tipsPlace() {
-  const all = [...tipWait].filter(([t]) => t._map); tipWait.clear(); const tall = all.map(([t]) => t._container.offsetHeight);
-  all.forEach(([t, at], i) => { t._container.classList.add('leaflet-tooltip-right'); L.DomUtil.setPosition(t._container, at.subtract(L.point(0, tall[i] / 2, true)).add(t.options.offset).add(t._getAnchor())); });
+  const all = [...tipWait].filter(([t]) => t._map), kept = tipTall || new Map(); tipWait.clear();
+  for (const [t] of all) if (!kept.has(t)) kept.set(t, t._container.offsetHeight);
+  for (const [t, at] of all) { t._container.classList.add('leaflet-tooltip-right'); L.DomUtil.setPosition(t._container, at.subtract(L.point(0, kept.get(t) / 2, true)).add(t.options.offset).add(t._getAnchor())); }
 }
 function drawMarks() {
   marksL.clearLayers();
@@ -3630,12 +3634,12 @@ function landMarks(z) {   // landings that would touch are one boat, with the nu
   }
   return out;
 }
-let labBusy = false, labRaf = 0, labMs = 0, labDown = false, labLate = false, labBoats = [], labBoxes = [], labBoatAt = null;
+let labBusy = false, labRaf = 0, labMs = 0, labDown = false, labLate = false, labHold = false, labBoats = [], labBoxes = [], labBoatAt = null;
 const labOn = new Map();   // the marks on the map now: only what changed is touched
 const okAt = x => !!x && Number.isFinite(x.lat) && Number.isFinite(x.lon);   // one bad record never takes the others with it
 const labelsSoon = () => { if (!labRaf) labRaf = requestAnimationFrame(() => { labRaf = 0; fitLabels(); }); };
 function fitLabels() {
-  if (!D || !SP || labBusy) return; if (labDown || map._animatingZoom) { labLate = true; return; } labLate = false; const t0 = performance.now(), z = map.getZoom(), size = map.getSize(), W = size.x, H = size.y, at = (a, b) => map.latLngToContainerPoint([a, b]), box0 = map.getContainer().getBoundingClientRect();
+  if (!D || !SP || labBusy || labHold) return; if (labDown || map._animatingZoom) { labLate = true; return; } labLate = false; const t0 = performance.now(), z = map.getZoom(), size = map.getSize(), W = size.x, H = size.y, at = (a, b) => map.latLngToContainerPoint([a, b]), box0 = map.getContainer().getBoundingClientRect();
   const near = (p, m = 200) => p.x > -m && p.x < W + m && p.y > -m && p.y < H + m, out = [], taken = [], lines = new Set(), C4 = 4;
   const take = (l, t, w, h, own) => { taken.push([l, t, l + w, t + h, own]); }, part = f => { try { f(); } catch (e) { console.warn('labels', e); } };
   // a free place is on the screen and clear of everything taken, and of the protected areas' outlines
@@ -3940,14 +3944,13 @@ if (crRO) for (const e of [$('#credits'), $('#credits .nfn'), $('#crAll')]) crRO
 function creditsUI() {
   const el = $('#crSrc'), t = tempsOn() && S.ov !== 'none', sat = map.hasLayer(satL) || (map.hasLayer(landL) && map.getZoom() >= LAND_Z), esri = sat && !!CFG.esriKey;
   const src = [esri && 'Powered by Esri', 'NOAA', t && 'NASA', t && !(D && D.chl && D.chl.s3 === false) && 'Copernicus', S.mode === 'wind' && 'NWS', curShown() !== 'off' && 'Scripps', sat && !esri && 'USGS', t && 'NDBC/CDIP', curShown() !== 'off' && BC && 'U.S. Navy', !sat && baseView() === 'gray' && 'USGS'].filter(Boolean);
-  const now = `${innerWidth}|${src}`;
-  if (now !== crWas) {
-    if (crRO) crWas = now; $('#crAll').textContent = innerWidth < 360 ? 'All' : 'All credits';
+  if (`${src}` !== crWas) {   // (no size is read before this: innerWidth lays the page out too)
+    if (crRO) crWas = `${src}`; $('#crAll').textContent = innerWidth < 360 ? 'All' : 'All credits';
     for (let n = src.length; n > 0; n--) { el.textContent = src.slice(0, n).join(', '); if (el.scrollWidth <= el.clientWidth || n === 1) break; }   // what doesn't fit is one tap away; words a license requires come first
   }
   if (!$('#credCard').hidden) credShow(true);
 }
-let crT = 0; map.on('layeradd layerremove', e => { if (e.layer && e.layer.getAttribution && e.layer.getAttribution()) { clearTimeout(crT); crT = setTimeout(creditsUI, 60); } }); addEventListener('resize', () => creditsUI());
+let crT = 0; map.on('layeradd layerremove', e => { if (e.layer && e.layer.getAttribution && e.layer.getAttribution()) { clearTimeout(crT); crT = setTimeout(creditsUI, 60); } }); addEventListener('resize', () => { crWas = ''; creditsUI(); });
 function credShow(on) {
   const c = $('#credCard'); if (!on && c.hidden) return; $('#crAll').setAttribute('aria-expanded', on);
   if (on) { shelf(null); optShow(false); c.innerHTML = `<div class="ophead"><b>Map credits</b><button type="button" class="opx" aria-label="Close">×</button></div><ul>${creditList().map(a => `<li>${a}</li>`).join('')}</ul><p>Not for navigation.</p>`; } else if (c.contains(document.activeElement)) { c.hidden = true; $('#crAll').focus(); }
@@ -10812,7 +10815,9 @@ async function load() {
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts;
     $('#planPort').innerHTML = opts; $('#planPort').value = S.port; planPortUI();
     $('#port').value = $('#port2').value = S.port;
-    buildLines(); buildMarkers(); buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
+    labHold = true; try { buildLines(); buildMarkers(); buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); } finally { labHold = false; }   // the labels are placed once, by drawBorder, not after each of these
+    if ($('#home').hidden) water.redraw(); else setTimeout(() => water.redraw());   // under Home the colors can wait until Home itself is up to date
+    drawBorder();
     loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
   } catch (e) {
