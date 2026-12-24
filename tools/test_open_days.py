@@ -36,6 +36,11 @@ async def main():
         await c.set_offline(False); SWAP['data/app.json'] = chart(new, 2, chl={**CHART['chl'], 'cbrk': []}); await pg.evaluate(TAP % '[data-refresh]'); await until(pg, built(new), 15); await asyncio.sleep(1); plan1 = await pg.evaluate(OUT)
         check('14a a plan made offline stops saying so once newer water is in', 'Your phone is offline' in plan0 and 'Your phone is offline' not in plan1 and f'from {lab(d1)}' in plan1, re.findall('Water temperatures are from.{0,160}', plan0 + plan1)); check('14b water color counts as newer water too', NEWER in plan1, plan1[:300]); await c.close()
 
+        # the same water in a newer chart, come while a past day (with its own breaks) is on the map: a plan has nothing newer to say
+        c, pg = await phone(http_, chart(old)); await pg.evaluate("document.querySelector('[data-tab=\"plan\"]')?.click()"); await plan_form(pg); await pg.evaluate("sfcT.plan.fix({ chl: 0.5, cur: { u: .12, v: .12 }, wx: {} })"); n0 = await pg.evaluate('sfcT.plan.stamp()'); await pg.evaluate("document.querySelector('#planGo').click()"); made = await until(pg, f'sfcT.plan.stamp() > {n0}', 45)
+        await pg.evaluate('sfcT.layers.day(1)'); up = await pg.evaluate('sfcT.chart().day'); SWAP['data/app.json'] = chart(new); await pg.evaluate(TAP % '[data-refresh]'); got = await until(pg, built(new), 15); await asyncio.sleep(1); plan1 = await pg.evaluate(OUT)
+        check('14c a newer chart with the same water says nothing of newer water', made and up == 1 and got and NEWER not in plan1 and len(plan1) > 200, [made, up, got, NEWER in plan1]); await c.close()
+
         # 15. choosing a view gives up the saved Water color one; the Log book's spot match; ↻ Refresh on a first visit
         c, pg = await phone(http_, chart(old)); await pg.evaluate("t => { const s = JSON.parse(localStorage.getItem('sfc.state')); s.ov = 'chl'; s.mode = 'temps'; localStorage.setItem('sfc.state', JSON.stringify(s)); return caches.open('sfc-data').then(k => k.put(new URL('data/app.json', document.baseURI).href, new Response(t, { headers: { 'Content-Type': 'application/json' } }))); }", json.dumps(nochl))
         SWAP['data/app.json'] = chart(new); HOLD['data/app.json'] = 90; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8); await pg.evaluate(TAP % '#ovPick [data-ov=temp]')
