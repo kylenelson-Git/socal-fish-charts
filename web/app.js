@@ -4115,13 +4115,13 @@ function qcLine() {   // what the automatic checks threw out in this update
 
 // ---------- NWS wind and wave forecast for a point just off the harbor (api.weather.gov) ----------
 const isoDur = s => { const m = /P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(s || '') || []; return ((+m[1] || 0) * 24 + (+m[2] || 0)) * 3600e3 + (+m[3] || 0) * 6e4; };
-var fcTried = '', windTried = false;   // Home's next days: the harbor whose forecast was last tried, and whether the wind map was: before that it's loading, after it (with nothing to show) there is no forecast
+var fcTried = '', fcLast = null, windTried = false;   // Home's next days: the harbor whose forecast was last tried, and whether the wind map was: before that it's loading, after it (with nothing to show) there is no forecast
 var fcOkAt = 0, windOkAt = 0;   // fixes-data: when the forecast and the wind map last loaded (Refresh says only what it reached; var: read before this line runs is 0, not an error)
 async function loadForecast(force, port = SP.ports[S.port]) {
   const p = harborPoint(3, port); if (!port || !p) return;
   // Trip-only requests may populate their own cache, never Today's forecast or its freshness indicator.
   const publish = data => {
-    store.set(key, data);
+    store.set(key, data); fcLast = { key, data };   // (Home reads this one first: with the phone's storage full the saved copy stays old)
     if (port !== SP.ports[S.port]) return;
     fcTried = key; fcOkAt = Date.now(); renderForecast(data); planDaysUI();
   };
@@ -6464,6 +6464,10 @@ function wF(k, f, g = W) {   // field k at frame f, decoded once: 255 = no value
   const key = k + f; let a = g.cache[key]; if (a) return a;
   const s = g[k][f]; a = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a[i] = c < 128 ? WCH[c] : 255; }
+  if (k === 'w') {   // seas of exactly 0 in one shore cell beside water that has some: the forecast's own edge (off Ensenada and Imperial Beach), not a calm
+    const nx = g.nx, ny = g.ny, b = a.slice();
+    for (let q = 0; q < b.length; q++) if (b[q] === 0) { const i = q % nx, j = (q / nx) | 0; for (const [dx, dy] of WNB) { const x = i + dx, y = j + dy; if (x < 0 || y < 0 || x >= nx || y >= ny) continue; const v = b[y * nx + x]; if (v !== 255 && v > 2) { a[q] = 255; break; } } }
+  }
   if (k !== 'x') {   // one grid cell of reach past the forecast's edge (the nearest cell's value), so the color doesn't stop short of the beach
     const nx = g.nx, ny = g.ny, b = a.slice();
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const q = j * nx + i; if (b[q] !== 255) continue;
@@ -6771,9 +6775,9 @@ function wxReadoutWire(r) {
   const sel = r.querySelector('#rdWx .fc.sel'), strip = r.querySelector('#rdWx .wxstrip');
   if (sel && strip) strip.scrollLeft = Math.max(0, sel.offsetLeft - strip.offsetLeft - 60);
 }
-function wxAsForecast(ll, from = -Infinity, to = Infinity) {   // the plan's fallback when the phone has no saved NWS point forecast (out of signal), Mexico's forecast strip, and Home's 20 nm out (from, to: only the hours it shows, so the rest needn't be unpacked)
+function wxAsForecast(ll, from = -Infinity, to = Infinity) {   // the plan's fallback when the phone has no saved NWS point forecast (out of signal), Mexico's forecast strip, and Home's 20 nm out (from, to: only the hours it shows and the one after them, so the rest needn't be unpacked)
   if (!W || !ll) return null; const wind = [], wave = [], gust = [], dir = [], per = [];   // in the NWS API's units: km/h, degrees from, m, s
-  for (let i = 0; i < W.t.length; i++) { const dur = (W.T[i + 1] || W.T[i] + 108e5) - W.T[i], at = W.T[i]; if (at >= to || at + dur <= from) continue; const p = wxPoint(ll, i); if (!p) continue;
+  for (let i = 0; i < W.t.length; i++) { const dur = (W.T[i + 1] || W.T[i] + 108e5) - W.T[i], at = W.T[i]; if (at + dur <= from || at >= to && W.T[i - 1] >= to) continue; const p = wxPoint(ll, i); if (!p) continue;
     wind.push([at, dur, p.kt * 1.852]); dir.push([at, dur, p.dir]); if (p.gust != null) gust.push([at, dur, p.gust * 1.852]);
     if (p.seas != null) wave.push([at, dur, p.seas / 3.28084]); if (p.per != null) per.push([at, dur, p.per]); }
   return wind.length ? { wind, wave, gust, dir, per } : null;
@@ -11003,8 +11007,8 @@ window.addEventListener('online', askAgain); document.addEventListener('visibili
 setInterval(refreshRadarAge, 30000);
 document.addEventListener('visibilitychange', refreshRadarAge);
 setInterval(() => { if (document.visibilityState !== 'visible') return; loadAlerts(); if (wxLiveOn() || !$('#p-today').hidden) loadLive(true); }, 10 * 60000);
-setInterval(() => { if (document.visibilityState === 'visible' && D) refreshData(); }, 30 * 60000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && D && Date.now() - lastRefresh > 20 * 60000) refreshData(); });
+setInterval(() => { if (document.visibilityState === 'visible' && D) { refreshData(); loadForecast(); } }, 30 * 60000);   // (the forecast near port too, for Home's next days: asked for again only when it's an hour old)
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && D && Date.now() - lastRefresh > 20 * 60000) { refreshData(); loadForecast(); } });
 tracksReady = tracksLoad().catch(e => { console.error(e); tracksFail = true; tracksOpen = true; });   // saved tracks, and one that was recording when the app closed
 // ---------- feedback: ideas and bug reports, straight to the developer ----------
 // Sent through Web3Forms (CFG.feedbackKey). With no key, Send hands the message to the phone's share menu instead.
@@ -11187,7 +11191,7 @@ apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
-    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, get windTried() { return windTried; },
+    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, get fcLast() { return fcLast; }, get windTried() { return windTried; },
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },

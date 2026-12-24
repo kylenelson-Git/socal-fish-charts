@@ -454,10 +454,10 @@ window.sfcHomeStart = A => {
 
   // ---------- the next days (Kyle, Dec 23): wind and seas for the next three half-days not yet started, near port and 20 nm out ----------
   // Near port: the forecast Plan's card shows. 20 nm out: the wind map at a point fixed for each harbor, each checked to be 20 nm from the harbor,
-  // 5 nm or more from land, in US waters and outside protected areas (a harbor without one, as in Mexico, has only its own row).
+  // 5 nm or more from land, in US waters, outside protected areas and in a warning zone that harbor's banners cover (a harbor without one, as in Mexico, has only its own row).
   // Nothing is asked for here. A half-day the forecast doesn't cover from end to end has no numbers, and neither has a forecast over 48 hours old.
   const OUT20 = { 'Dana Point Harbor': [33.291, -118.039], 'Oceanside Harbor': [33.039, -117.75], 'Mission Bay': [32.673, -117.639], 'Point Loma': [32.68, -117.635], 'Santa Barbara': [34.168, -119.974],
-    'Ventura': [33.916, -119.34], 'Channel Islands Harbor': [33.839, -119.332], 'Marina del Rey': [33.797, -118.804], 'Redondo Beach': [33.678, -118.743], 'San Pedro': [33.402, -118.118], 'Long Beach': [33.41, -118.1], 'Newport Beach': [33.28, -118.018] };
+    'Ventura': [34.214, -119.671], 'Channel Islands Harbor': [34.247, -119.617], 'Marina del Rey': [33.797, -118.804], 'Redondo Beach': [33.678, -118.743], 'San Pedro': [33.402, -118.118], 'Long Beach': [33.41, -118.1], 'Newport Beach': [33.28, -118.018] };
   const DAYL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   function halfDays(now) {   // 6 AM to noon and noon to 6 PM on the harbor's clock, whatever the phone's (and on the two days the clocks change)
     const out = [];
@@ -472,10 +472,15 @@ window.sfcHomeStart = A => {
     let t = s.a; for (const v of hit) { if (v[0] > t || !Number.isFinite(v[2])) return null; t = Math.max(t, end(v)); }
     return t >= s.b ? hit : null;
   }
+  function edge(ser, t) {   // the wind map's hours are moments: between two of them its value is on the way from one to the other
+    const v = ser.filter(x => x && Number.isFinite(x[2])).sort((a, b) => a[0] - b[0]), j = v.findIndex(x => x[0] > t), a = v[(j < 0 ? v.length : j) - 1], b = v[j]; if (!a) return [];
+    return [[t, 0, b && b[0] - a[0] <= 6 * 36e5 ? a[2] + (b[2] - a[2]) * (t - a[0]) / (b[0] - a[0]) : a[2], b && t - a[0] > b[0] - t ? b[0] : a[0]]];
+  }
   function dayCell(f, s) {
     const longest = f.src === 'grid' ? 6 * 36e5 : Infinity;   // the wind map's hours are 3 apart, then 6: a wider gap is hours it doesn't have
-    const w = through(f.wind, s, longest), v = through(f.wave, s, longest); if (!w || !v) return null;
-    const kn = w.map(x => x[2] / 1.852), lo = Math.min(...kn), hi = Math.max(...kn), t = Math.max(w[kn.indexOf(hi)][0], s.a), d = (Array.isArray(f.dir) ? f.dir : []).find(x => t >= x[0] && t < x[0] + x[1]);
+    let w = through(f.wind, s, longest), v = through(f.wave, s, longest); if (!w || !v) return null;
+    if (f.src === 'grid') [w, v] = [[f.wind, w], [f.wave, v]].map(([all, x]) => [...edge(all, s.a), ...x.filter(y => y[0] > s.a), ...edge(all, s.b)]);   // (so wind still building when the half-day ends counts)
+    const kn = w.map(x => x[2] / 1.852), lo = Math.min(...kn), hi = Math.max(...kn), top1 = w[kn.indexOf(hi)], t = top1[3] ?? Math.max(top1[0], s.a), d = (Array.isArray(f.dir) ? f.dir : []).find(x => t >= x[0] && t < x[0] + x[1]);
     const ft = v.map(x => x[2] * 3.28084), top = Math.max(...ft), dir = d && Number.isFinite(d[2]) ? fromDir(d[2]) : '';   // the direction at the strongest hour
     const span = (a, b, j) => (a === b ? `${b}` : `${a}${j}${b}`), one = x => (Math.round(x) < 1 ? '<1' : `${Math.round(x)}`);
     const seas = j => (top < 1 ? '<1' : span(one(Math.min(...ft)), one(top), j)), wind = j => span(Math.round(lo), Math.round(hi), j), calm = hi < 1;
@@ -484,21 +489,22 @@ window.sfcHomeStart = A => {
   }
   function drawDays() {
     const box = $('#nextDays'), p = port(), mx = p ? !!p.mx : A.homeMx; box.hidden = !portSet(); if (box.hidden) return;
-    const now = Date.now(), S3 = halfDays(now), key = p && fcKey(), nf = key ? store.get(key, null) : null, rows = [];
-    // each row's own time: when the Weather Service made its forecast (never when the phone fetched it), when the wind map was built (its wbuilt is only the waves' time)
+    const now = Date.now(), S3 = halfDays(now), key = p && fcKey(), nf = key ? (A.fcLast && A.fcLast.key === key ? A.fcLast.data : store.get(key, null)) : null, rows = [];
+    // each row's own time: when the Weather Service made its forecast (never when the phone fetched it), when the wind map was put together from it (said as the wind map's time; its wbuilt is only the waves')
     rows.push({ k: 'near', name: 'Near port', f: nf, made: nf ? (nf.src === 'grid' ? nf.made : A.issuedMs(nf.updated, nf.at)) : 0, tried: failed || !!nf || (mx ? A.windTried : !!key && A.fcTried === key) });
     const at = p ? OUT20[p.n] : null, W = A.W;
     if (at || (!p && !mx)) { const f = at && W ? A.wxAsForecast({ lat: at[0], lng: at[1] }, S3[0].a, S3[2].b) : null; rows.push({ k: 'out', name: '20 nm out', f: f && { ...f, src: 'grid' }, made: W ? Date.parse(W.built) : 0, tried: failed || A.windTried }); }
-    let made = Infinity;
+    let made = Infinity, by = '';
     const body = rows.map(r => {
       const has = r.f && Array.isArray(r.f.wind) && r.made > 0, h = (now - r.made) / 36e5, wide = t => `<td colspan="3" class="hdno">${t}</td>`;
       const cells = has && h <= 48 ? S3.map(s => dayCell(r.f, s)) : null;
-      if (cells && cells.some(Boolean)) made = Math.min(made, r.made);
+      if (cells && cells.some(Boolean)) if (r.made < made) { made = r.made; by = r.f.src === 'grid' ? 'Wind map' : 'Forecast'; }
       return `<tr data-row="${r.k}"><th scope="row">${r.name}${cells && h > 12 ? ` <small>${ageWords(h)}</small>` : ''}</th>${cells ? cells.map(c => (c ? `<td aria-label="${esc(c.said)}">${c.html}</td>` : '<td class="hdno">No forecast</td>')).join('')
         : wide(has ? `The last forecast is ${ageWords(h)}` : r.tried ? 'No forecast' : 'Loading…')}</tr>`;
     }).join('');
     const html = `<colgroup><col><col><col><col></colgroup><thead><tr><td></td>${S3.map(s => `<th scope="col" aria-label="${s.day}, ${s.said}"><b>${s.day.slice(0, 3)}</b> ${s.hours}</th>`).join('')}</tr></thead><tbody>${body}</tbody>`;
-    box.querySelector('.hdmade').textContent = made < Infinity ? `Forecast, ${when(made).replace(/:00(?=\s)/, '')}` : '';   // the older of the times behind the numbers shown
+    box.querySelector('.hdmade').textContent = made < Infinity ? `${by}, ${when(made).replace(/:00(?=\s)/, '')}` : '';   // the older of the times behind the numbers shown
+    const w = $('#fcOut'), hp = at && p; w.hidden = !hp; if (hp) w.textContent = `On Home, “20 nm out” is the wind map at a point 20 nm ${dirLong(fromDir((Math.atan2((at[1] - p.lon) * Math.cos(at[0] * Math.PI / 180), at[0] - p.lat) * 180 / Math.PI + 360) % 360))} of ${p.n}.`;
     if (html !== daysWas) { box.querySelector('table').innerHTML = html; daysWas = html; }
   }
   let daysWas = '';

@@ -20,8 +20,8 @@ CORS = {"Access-Control-Allow-Origin": "*"}
 WIND = json.load(urllib.request.urlopen(BASE + "data/wind.json")); PORTS = json.load(urllib.request.urlopen(BASE + "data/spots.json"))["ports"]
 PI = {p["n"]: i for i, p in enumerate(PORTS)}
 # the 12 fixed points about 20 nm out (checked for the plan: 20 nm from the harbor, 5 nm or more from land, in US waters, outside protected areas)
-OUT = {"Dana Point Harbor": (33.291, -118.039), "Oceanside Harbor": (33.039, -117.750), "Mission Bay": (32.673, -117.639), "Point Loma": (32.680, -117.635), "Santa Barbara": (34.168, -119.974), "Ventura": (33.916, -119.340),
-       "Channel Islands Harbor": (33.839, -119.332), "Marina del Rey": (33.797, -118.804), "Redondo Beach": (33.678, -118.743), "San Pedro": (33.402, -118.118), "Long Beach": (33.410, -118.100), "Newport Beach": (33.280, -118.018)}
+OUT = {"Dana Point Harbor": (33.291, -118.039), "Oceanside Harbor": (33.039, -117.750), "Mission Bay": (32.673, -117.639), "Point Loma": (32.680, -117.635), "Santa Barbara": (34.168, -119.974), "Ventura": (34.214, -119.671),
+       "Channel Islands Harbor": (34.247, -119.617), "Marina del Rey": (33.797, -118.804), "Redondo Beach": (33.678, -118.743), "San Pedro": (33.402, -118.118), "Long Beach": (33.410, -118.100), "Newport Beach": (33.280, -118.018)}
 COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW']
 r0 = lambda v: math.floor(v + .5)
 
@@ -49,11 +49,17 @@ def words(rows):   # rows: (kn, dir, ft) hour by hour, or None when the half-day
     ft = lambda v: "<1" if r0(v) < 1 else str(r0(v)); sl, sh = min(r[2] for r in rows), max(r[2] for r in rows)
     seas = "<1" if sh < 1 else ft(sl) if ft(sl) == ft(sh) else f"{ft(sl)}–{ft(sh)}"
     return ("Calm " if hi < 1 else f"{d} {r0(lo) if r0(lo) == r0(hi) else f'{r0(lo)}–{r0(hi)}'} kn · ") + f"{seas} ft"
-def out_words(place, now, g=WIND, shift=0):
-    T = [datetime.datetime.fromisoformat(t).timestamp() + shift for t in g["t"]]; res = []
+def out_words(place, now, g=WIND, shift=0):   # the map's hours are moments: between two of them the value is on its way from one to the other, at both ends of the half-day too (Dec 24 review)
+    T = [datetime.datetime.fromisoformat(t).timestamp() + shift for t in g["t"]]; res = []; P = [at(g, i, *place) for i in range(len(T))]
+    def edge(t):   # (kn, direction of the nearer hour, ft) at moment t
+        i = max((k for k in range(len(T)) if T[k] <= t), default=None)
+        if i is None or P[i] is None: return None
+        j = next((k for k in range(i + 1, len(T)) if P[k] is not None), None)
+        if T[i] == t or j is None or T[j] - T[i] > 6 * H: return P[i]
+        f = (t - T[i]) / (T[j] - T[i]); return P[i][0] + (P[j][0] - P[i][0]) * f, P[j if f > .5 else i][1], P[i][2] + (P[j][2] - P[i][2]) * f
     for a, b, _ in slots(now):
-        a, b = a.timestamp(), b.timestamp(); rows = [at(g, i, *place) for i in range(len(T)) if T[i] < b and (T[i + 1] if i + 1 < len(T) else T[i] + 3 * H) > a]
-        res.append(words(rows if rows and None not in rows and T[0] <= a and T[-1] + 3 * H >= b else None))
+        a, b = a.timestamp(), b.timestamp(); rows = [P[i] for i in range(len(T)) if T[i] < b and (T[i + 1] if i + 1 < len(T) else T[i] + 3 * H) > a]
+        res.append(words([edge(a), *[P[i] for i in range(len(T)) if a < T[i] < b], edge(b)] if rows and None not in rows and T[0] <= a and T[-1] + 3 * H >= b else None))
     return res
 # ---- an invented Weather Service forecast, different at every place: hour by hour from `start` ----
 def nws(updated, start, f, hours=144, drop=(), nulls=(), wave=None):
@@ -143,7 +149,7 @@ async def main():
             r = await pg.evaluate("(() => { const r = document.querySelector('#nextDays tbody td').getBoundingClientRect(); return [r.left + 20, r.top + 15]; })()"); await pg.touchscreen.tap(*r); await pg.wait_for_timeout(700)
             check("1_a_tap_opens_plan", await pg.evaluate("sfcT.home.cur") == "plan" and await pg.evaluate("location.hash") == "#plan"); check("1_no_errors", not pg.errs, pg.errs); await ctx.close()
             ctx, pg = await page(grid=lambda lat, lon: nws(la(2026, 12, 11, 12), T0, F1(lat))); d = await read(pg)
-            check("1_the_wind_maps_time_when_its_older", d.get("made") == "Forecast, 11:37 AM", d.get("made")); await ctx.close()
+            check("1_the_wind_maps_time_when_its_older", d.get("made") == "Wind map, 11:37 AM", d.get("made")); await ctx.close()
 
         async def s_harbors():   # every harbor, one after the other on the same phone: its own numbers, never the last one's
             ctx, pg = await page("Santa Barbara"); bad, seen = [], set()
@@ -151,8 +157,15 @@ async def main():
                 d = await harbor(pg, n)
                 if n == "Ensenada":
                     f = await pg.evaluate("JSON.parse(localStorage.getItem(sfcT.home.fcKey() ? 'sfc.' + sfcT.home.fcKey() : ''))"); S = lambda k: {x[0]: x for x in f[k]}; W, D_, V = S("wind"), S("dir"), S("wave"); want = []
-                    for a, e, _ in slots(FIX): a, e = a.timestamp() * 1000, e.timestamp() * 1000; ts = [t for t in W if t < e and t + W[t][1] > a]; want.append(words([(W[t][2] / 1.852, D_[t][2], V[t][2] * 3.28084) for t in ts]) if ts and all(t in V for t in ts) else "No forecast")
-                    check("2_a_mexican_harbor_has_only_its_own_row", d["shown"] and d["out"] is None and cells(d, "near") == want and all(re.search(r"\d", c) for c in want) and d["made"] == "Forecast, 11:37 AM", [d, want]); continue
+                    for a, e, _ in slots(FIX):
+                        a, e = a.timestamp() * 1000, e.timestamp() * 1000; ts = [t for t in W if t < e and t + W[t][1] > a]
+                        K = sorted(set(W) & set(V)); val = lambda t: (W[t][2] / 1.852, D_[t][2], V[t][2] * 3.28084)
+                        def edge(t):   # (as out_words: on the way from one of the map's hours to the next)
+                            i = max(x for x in K if x <= t); j = next((x for x in K if x > t), None)
+                            if j is None or j - i > 6 * 3600000: return val(i)
+                            q = (t - i) / (j - i); return val(i)[0] + (val(j)[0] - val(i)[0]) * q, val(j if q > .5 else i)[1], val(i)[2] + (val(j)[2] - val(i)[2]) * q
+                        want.append(words([edge(a), *[val(t) for t in K if a < t < e], edge(e)]) if ts and all(t in V for t in ts) else "No forecast")
+                    check("2_a_mexican_harbor_has_only_its_own_row", d["shown"] and d["out"] is None and cells(d, "near") == want and all(re.search(r"\d", c) for c in want) and d["made"] == "Wind map, 11:37 AM", [d, want]); continue
                 want = [near_words(FIX, T0, F1(near_lat(n))), out_words(OUT[n], FIX)]; got = [cells(d, "near"), cells(d, "out")]; seen.add(json.dumps(got))
                 if got != want or not all(re.search(r"\d ft$", c) for c in sum(want, [])): bad.append([n, got, want])
             check("2_all_12_harbors_have_two_rows_with_the_right_numbers", not bad and len(seen) == 12, [len(seen), bad[:2]])
@@ -180,13 +193,13 @@ async def main():
 
         async def s_age():   # how old each row is, by its own time
             hrs = lambda h: FIX - datetime.timedelta(hours=h); G = lambda h: (lambda lat, lon: nws(hrs(h), hrs(h), F1(lat))); W = lambda h: {**WIND, "built": hrs(h).isoformat(), "wbuilt": FIX.isoformat()}
-            for name, g, w, near, out, made in (("both_fresh", 2, 1, "Near port", "20 nm out", "Forecast, 10:15 AM"), ("near_13_h", 13, 1, "Near port 13 h old", "20 nm out", "Forecast, Thu 11:15 PM"), ("out_13_h", 2, 13, "Near port", "20 nm out 13 h old", "Forecast, Thu 11:15 PM"), ("near_47_h", 47, 1, "Near port 47 h old", "20 nm out", "Forecast, Wed 1:15 PM")):
+            for name, g, w, near, out, made in (("both_fresh", 2, 1, "Near port", "20 nm out", "Forecast, 10:15 AM"), ("near_13_h", 13, 1, "Near port 13 h old", "20 nm out", "Forecast, Thu 11:15 PM"), ("out_13_h", 2, 13, "Near port", "20 nm out 13 h old", "Wind map, Thu 11:15 PM"), ("near_47_h", 47, 1, "Near port 47 h old", "20 nm out", "Forecast, Wed 1:15 PM")):
                 ctx, pg = await page(grid=G(g), wind=W(w)); d = await read(pg)
                 check(f"4_{name}", d["shown"] and d["near"]["label"] == near and d["out"]["label"] == out and d["made"] == made and all(re.search(r"\d", c) for c in cells(d, "near") + cells(d, "out")), d); await ctx.close()
             ctx, pg = await page(grid=G(49), wind=W(1)); d = await read(pg)
-            check("4_near_49_h_its_numbers_go", d["shown"] and len(cells(d, "near")) == 1 and "2 days old" in cells(d, "near")[0] and not re.search(r"kn|ft", cells(d, "near")[0]) and cells(d, "out") == out_words(OUT["Long Beach"], FIX) and d["made"] == "Forecast, 11:15 AM", d); await ctx.close()
+            check("4_near_49_h_its_numbers_go", d["shown"] and len(cells(d, "near")) == 1 and "2 days old" in cells(d, "near")[0] and not re.search(r"kn|ft", cells(d, "near")[0]) and cells(d, "out") == out_words(OUT["Long Beach"], FIX) and d["made"] == "Wind map, 11:15 AM", d); await ctx.close()
             ctx, pg = await page(grid=G(49), wind=W(100)); d = await read(pg)
-            check("4_both_old_no_numbers_at_all", d["shown"] and "2 days old" in cells(d, "near")[0] and "4 days old" in cells(d, "out")[0] and not re.search(r"\d (kn|ft)|Forecast,", d["text"]), d); await ctx.close()
+            check("4_both_old_no_numbers_at_all", d["shown"] and "2 days old" in cells(d, "near")[0] and "4 days old" in cells(d, "out")[0] and not re.search(r"\d (kn|ft)|Forecast,|Wind map,", d["text"]), d); await ctx.close()
             f, key = nws(hrs(30), hrs(30), F1())["properties"], "fc.%s,%s" % (near_lat("Long Beach"), -118.17); ms = lambda v: int(datetime.datetime.fromisoformat(v["validTime"][:-5]).timestamp() * 1000)
             kept = {"at": int(hrs(14).timestamp() * 1000), "updated": f["updateTime"], **{k: [[ms(v), 3600000, v["value"]] for v in f[n]["values"]] for k, n in (("wind", "windSpeed"), ("dir", "windDirection"), ("wave", "waveHeight"))}}
             ctx, pg = await page(grid="down", wind="down", keep={key: kept}); d = await until(pg, lambda d: d["out"] and "Loading" not in str(d["out"]))
@@ -211,13 +224,13 @@ async def main():
             ctx, pg = await page(grid=long); d = await read(pg); check("5_values_that_last_hours", cells(d, "near") == ["W 6 kn · 3 ft", "W 9 kn · 3 ft", "W 12 kn · 3 ft"], cells(d, "near")); await ctx.close()
             w = copy.deepcopy(WIND); k = w["t"].index("2026-12-12T22:00:00+00:00")
             for q in "sdw": w[q][k] = " " * len(w[q][k])
-            want = out_words(OUT["Long Beach"], FIX); ctx, pg = await page(wind=w); d = await read(pg); check("5_the_wind_map_with_an_hour_empty", cells(d, "out") == [want[0], "No forecast", want[2]], [cells(d, "out"), want]); await ctx.close()
+            want = out_words(OUT["Long Beach"], FIX, w); ctx, pg = await page(wind=w); d = await read(pg); check("5_the_wind_map_with_an_hour_empty", cells(d, "out") == want and want[1] == "No forecast" and "kn" in want[0] + want[2], [cells(d, "out"), want]); await ctx.close()
             w = copy.deepcopy(WIND)
             for q in ("t", "s", "g", "d", "w", "r", "x", "p", "q"): del w[q][k - 1:k + 2]   # 11 AM, 2 PM and 5 PM gone: 8 AM can't stand for the whole afternoon
             ctx, pg = await page(wind=w); d = await read(pg); check("5_the_wind_map_missing_hours_never_fills_them", cells(d, "out")[1] == "No forecast" and cells(d, "out")[2] == want[2], [cells(d, "out"), want]); await ctx.close()
 
         async def s_loading():   # not tried yet is "Loading…"; tried and failed is "No forecast"
-            ev = asyncio.Event(); ctx, pg = await page(grid=ev); d = await read(pg); check("6_near_port_loading", cells(d, "near") == ["Loading…"] and cells(d, "out") == out_words(OUT["Long Beach"], FIX) and d["made"] == "Forecast, 11:37 AM", d)
+            ev = asyncio.Event(); ctx, pg = await page(grid=ev); d = await read(pg); check("6_near_port_loading", cells(d, "near") == ["Loading…"] and cells(d, "out") == out_words(OUT["Long Beach"], FIX) and d["made"] == "Wind map, 11:37 AM", d)
             ev.set(); d = await until(pg, lambda d: "kn" in str(cells(d, "near"))); check("6_then_its_numbers", cells(d, "near") == near_words(FIX, T0, F1(near_lat("Long Beach"))), d); await ctx.close()
             ev = asyncio.Event(); ctx, pg = await page(wind=ev); d = await read(pg); check("6_20_nm_out_loading", cells(d, "out") == ["Loading…"] and "kn" in str(cells(d, "near")), d)
             ev.set(); d = await until(pg, lambda d: "kn" in str(cells(d, "out")), 1500); check("6_the_wind_draws_home_when_it_comes", cells(d, "out") == out_words(OUT["Long Beach"], FIX), d); await ctx.close()
@@ -226,6 +239,36 @@ async def main():
             ctx, pg = await page(down=["**/data/app.json"], ready=False, wait=2500); d = await read(pg); check("6_the_days_data_didnt_load_never_loading_for_good", not d.get("missing") and "Loading" not in d["text"], d); check("6_no_errors", not pg.errs, pg.errs); await ctx.close()
             ctx, pg = await page(keep={"fc.%s,%s" % (near_lat("Long Beach"), -118.17): {"at": int(FIX.timestamp() * 1000), "updated": FIX.isoformat(), "wind": 5, "dir": None, "wave": [[1], None, "x"]}}); d = await read(pg)
             check("6_a_broken_saved_copy_says_no_forecast", set(cells(d, "near")) == {"No forecast"} and "kn" in str(cells(d, "out")) and await pg.evaluate("document.querySelectorAll('#tiles .htile').length") == 4, d); await ctx.close()
+
+        async def s_review():   # what a fresh reviewer found (Dec 24)
+            Z = json.load(urllib.request.urlopen(BASE + "data/zones.json"))["zones"]
+            def rings(x): return [x] if x and isinstance(x[0], list) and x[0] and isinstance(x[0][0], (int, float)) else [q for y in x if isinstance(y, list) for q in rings(y)]
+            def inside(la_, lo, ring):
+                c, pts = False, [(q if abs(q[0]) > 90 else (q[1], q[0])) for q in ring]
+                for (x1, y1), (x2, y2) in zip(pts, pts[-1:] + pts[:-1]):
+                    if (y1 > la_) != (y2 > la_) and lo < (x2 - x1) * (la_ - y1) / (y2 - y1) + x1: c = not c
+                return c
+            off = {n: [k for k, v in Z.items() if any(inside(*OUT[n], q) for q in rings(v["rings"]))] for n in OUT}
+            watched = lambda n: PORTS[PI[n]].get("z") or (["PZZ655", "PZZ676"] if PORTS[PI[n]]["lat"] > 33.39 else ["PZZ740", "PZZ745"])   # (portZones in app.js)
+            check("8_a_warning_for_each_point_is_one_its_harbor_shows", all(len(z) == 1 and z[0] in watched(n) for n, z in off.items()), {n: [z, watched(n)] for n, z in off.items() if not z or z[0] not in watched(n)})
+            # the app left open: the forecast near port is asked for again, at most once an hour
+            ctx, pg = await page(now=la(2026, 12, 11, 12, 15)); n = lambda: sum("/gridpoints/" in u for u in pg.asked); was = n(); pg.grid = lambda lat, lon: nws(la(2026, 12, 11, 15), T0, lambda h: (28, 292, 10)); back = "document.dispatchEvent(new Event('visibilitychange'))"
+            await pg.clock.set_system_time(la(2026, 12, 11, 12, 50)); await pg.evaluate(back); await pg.wait_for_timeout(900); check("8_back_after_half_an_hour_asks_for_nothing", n() == was, [n(), was])
+            await pg.clock.set_system_time(la(2026, 12, 11, 15, 55)); await pg.evaluate(back); d = await until(pg, lambda d: "28 kn" in str(cells(d, "near"))); check("8_back_after_hours_shows_the_new_forecast", cells(d, "near") == ["WNW 28 kn · 10 ft"] * 3 and d["made"] == "Wind map, 11:37 AM" and n() == was + 1, [d, n(), was]); await ctx.close()
+            # Ensenada: the wind map's shore cell says seas of exactly 0 while the water beside it has 5 ft
+            e = PORTS[PI["Ensenada"]]; out = math.radians(e.get("out", 240)); here = (round(e["lat"] + 3 / 60 * math.cos(out), 4), round(e["lon"] + 3 / 60 * math.sin(out) / math.cos(math.radians(e["lat"])), 4)); g = WIND; x, y = int((here[1] - g["lon0"]) / g["res"]), int((here[0] - g["lat0"]) / g["res"])
+            ctx, pg = await page("Ensenada"); d = await read(pg); near_ft = [[v * .5 for v in (ALPHA.get(g["w"][i][(y + dy) * g["nx"] + x + dx]) for dx in (0, 1) for dy in (0, 1)) if v] for i in range(8, 11)]; top = [int(re.search(r"(\d+) ft", c)[1]) for c in cells(d, "near")]
+            check("8_seas_of_exactly_zero_at_the_shore_arent_a_forecast", all(near_ft) and top[0] >= r0(min(map(min, near_ft))), [top, near_ft]); await ctx.close()
+            # the phone's storage is full: the forecast that loaded is the one shown
+            ctx, pg = await page(); await pg.evaluate("(() => { const s = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k.startsWith('sfc.fc.')) throw new DOMException('full', 'QuotaExceededError'); return s.call(this, k, v); }; })()")
+            pg.grid = lambda lat, lon: nws(la(2026, 12, 11, 15), T0, lambda h: (28, 292, 10)); await pg.clock.set_system_time(la(2026, 12, 11, 15, 55)); await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); d = await until(pg, lambda d: "28 kn" in str(cells(d, "near"))); check("8_with_storage_full_home_shows_what_loaded", cells(d, "near") == ["WNW 28 kn · 10 ft"] * 3, d); await ctx.close()
+            # wind that builds through the afternoon: the 6 PM end counts
+            w = copy.deepcopy(WIND); C = {v: k for k, v in ALPHA.items()}
+            for i, t in enumerate(w["t"]):
+                h = (datetime.datetime.fromisoformat(t) - la(2026, 12, 12, 12)).total_seconds() / H; v = C[int(max(5, min(35, 10 + 3 * h)))]; w["s"][i] = "".join(v if c in ALPHA else c for c in w["s"][i])
+            ctx, pg = await page(wind=w); d = await read(pg); want = out_words(OUT["Long Beach"], FIX, w); check("8_building_wind_counts_to_the_end", cells(d, "out") == want and int(re.search(r"(\d+) kn", cells(d, "out")[1])[1]) >= 27, [cells(d, "out"), want]); await ctx.close()
+            # Plan says where the second row is
+            ctx, pg = await page("Dana Point Harbor"); t = await pg.evaluate("(document.querySelector('#fcOut') || {}).textContent || ''"); check("8_plan_says_where_20_nm_out_is", "20 nm" in t and "west-southwest of Dana Point Harbor" in t and "wind map" in t, t); await harbor(pg, "Ensenada"); t = await pg.evaluate("(document.querySelector('#fcOut') || { hidden: true }).hidden"); check("8_but_not_for_a_harbor_without_one", t is True, t); check("8_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_fit():   # every size and look: nothing cut, big enough to read, the five tiles on one screen
             BOX = """(() => { const e = document.querySelector('#nextDays'), r = e.getBoundingClientRect(), h = document.querySelector('#home'), txt = [], over = [];
@@ -252,7 +295,7 @@ async def main():
             ctx, pg = await page(down=["**/fonts/**"], grid=wide); m = await pg.evaluate(BOX); check("7_nothing_cut_in_a_wider_font", not m["over"] and m["side"], m); await ctx.close()
             ctx, pg = await page(down=["https://api.weather.gov/alerts/**"], wait=2500); o = await pg.evaluate(DOT); check("7_warnings_not_checked_covers_nothing", not o and await pg.evaluate("!document.querySelector('#warnChip').hidden"), o); await ctx.close()
 
-        for f in (s_now, s_harbors, s_times, s_age, s_gaps, s_loading, s_fit):
+        for f in (s_now, s_harbors, s_times, s_age, s_gaps, s_loading, s_review, s_fit):
             if ONLY and f.__name__ not in ONLY: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
