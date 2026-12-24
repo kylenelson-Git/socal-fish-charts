@@ -6081,7 +6081,7 @@ const homeMx = () => (SP.ports.length ? !!(SP.ports[S.port] && SP.ports[S.port].
 const sentence = s => s.charAt(0) + s.slice(1).toLowerCase();
 let stormsState = '', stormsBuilt = 0;   // '' fresh · 'old': the storm file is over 12 hours old · 'none': it couldn't be read (v0.18.4)
 let alertDamage=false, ALERTS=[], stampTxt='', alertsAt=0, alertsTried=false, alertsFailed=false;
-let alertNotices=[], alertRequest=0, alertsAsked=0, alertSeen=0, alertHistory=[], partialAlerts=false;
+let alertNotices=[], alertRequest=0, alertApplied=0, alertsAsked=0, alertsBusy=false, alertsLate=false, alertSeen=0, alertHistory=[], partialAlerts=false;
 try {
   const sv=store.get('alerts'), now=Date.now();
   if(sv&&Array.isArray(sv.list)&&Number.isFinite(sv.at)&&sv.at>=0&&sv.at<=now) {
@@ -6095,18 +6095,19 @@ try {
   }
 } catch(e) {}
 async function loadAlerts() {
-  const request=++alertRequest, started=Date.now(); alertsAsked=started;
+  const request=++alertRequest, started=Date.now(); alertsAsked=started; alertsBusy=true;
   // no answer in 15 seconds: it isn't given up on, but until it comes the screens say warnings weren't checked
-  const slow=setTimeout(()=>{ if(request===alertRequest&&!alertsTried&&!homeMx()) { alertsTried=true; renderAlerts(); refreshPlanWarnings(); } },15000);
+  const slow=setTimeout(()=>{ if(!alertsTried) { alertsLate=true; renderAlerts(); } },15000);
   try {
     const j=await getJSON('https://api.weather.gov/alerts/active?zone='+Object.keys(MZ).join(','), {...NWS_H,cache:'no-store'});
-    if(request!==alertRequest)return;
+    if(request<alertApplied)return;   // a newer check already answered. While a newer one is still out, this answer counts: that one may never come
     const now=Date.now(), {older,complete,current,seen}=Safety.listState(j,alertSeen,now);
     // Arrival time can validate a newly issued update, but does not prove when the snapshot was taken.
     if(started>now)throw new Error('Clock changed during warning check');
     // An older copy adds nothing to a full list we already have: that one stands, with its own check time.
     if(older && alertsAt && !alertsFailed && !partialAlerts && !alertDamage) { alertsTried=true; renderAlerts(); refreshPlanWarnings(); return; }
     const result=Safety.reconcile(j?.features,ALERTS,now,z=>Object.hasOwn(MZ,z),{history:alertHistory,complete,started,current});
+    alertApplied=request;
     alertSeen=seen;
     alertHistory=result.history;
     partialAlerts=result.partial;
@@ -6119,7 +6120,7 @@ async function loadAlerts() {
   } catch(e) {
     if(request!==alertRequest)return;
     alertsFailed=true;
-  } finally { clearTimeout(slow); }
+  } finally { clearTimeout(slow); if(request===alertRequest)alertsBusy=false; }
   alertsTried=true;
   renderAlerts();
   refreshPlanWarnings();
@@ -6284,7 +6285,8 @@ function stampSay(...a) {   // with nothing given, the same words again: the roo
   stampBox = stampSize();
 }
 if (window.ResizeObserver) { const o = new ResizeObserver(() => { if (stampSize() !== stampBox) stampSay(); }); o.observe($('#top')); o.observe($('#stamp')); o.observe($('#modes')); }   // a phone turned, a window made narrower, or text made larger (the views grow with it even where the label can't)
-const warnUnchecked = () => (alertsTried || loadBad) && !(homeMx() && !SP.ports.length) && (watersLost() || alertDamage || partialAlerts || alertsFailed || Date.now() - alertsAt > 30 * 60e3);   // v0.18.4: "no warnings" and "couldn't check" must not look the same
+const alertsDue = () => alertsTried || loadBad || (alertsLate && !homeMx());   // an answer is in, or should have been by now
+const warnUnchecked = () => alertsDue() && !(homeMx() && !SP.ports.length) && (watersLost() || alertDamage || partialAlerts || alertsFailed || Date.now() - alertsAt > 30 * 60e3);   // v0.18.4: "no warnings" and "couldn't check" must not look the same
 function paintStamp() {
   // a storm near the harbor or what's on screen outranks the harbor's advisories; a warning for the harbor itself comes first, with the storm on its own line under it
   const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, t = tempsLook(), old = !hit && !hs && !!t && t.late;
@@ -6310,7 +6312,7 @@ function renderAlerts() {
   const now = Date.now(), pz = portZones(), list = ALERTS.filter(a => showBulletin(a,now) && (mineAlert(a)||!a.zones.length)).sort((a, b) => strongerFirst(a, b) || a.onset - b.onset);
   const when = a => warningTime(a)+' · '+severityText(a);
   const unchecked = warnUnchecked(), lost = watersLost();
-  const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt && !lost ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>${lost?'The list of harbors didn’t load, so the app doesn’t know which waters are yours.':(alertDamage||partialAlerts)&&!alertsFailed?'Incomplete National Weather Service bulletin.':'No answer from the National Weather Service.'} <a href="${lost ? 'https://www.weather.gov/marine/' : `https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}`}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
+  const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt && !lost ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>${lost?`The list of harbors ${loadBad ? 'didn’t load' : 'is still loading'}, so the app doesn’t know which waters are yours.`:(alertDamage||partialAlerts)&&!alertsFailed?'Incomplete National Weather Service bulletin.':'No answer from the National Weather Service.'} <a href="${lost ? 'https://www.weather.gov/marine/' : `https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}`}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
   const stormNote = stormsState ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${stormsState === 'part' ? 'Some storm tracks' : 'Storm tracks'} ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : 'couldn’t be checked'}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
   $('#alertBox').innerHTML = stormsHtml() + stormNote + uncheckedHtml + [false,true].map(maybe=>{const group=list.filter(a=>Boolean(endUnverified(a,now)||Safety.possible(a))===maybe);return group.length?(maybe?"<h4>Possible warnings</h4>":"<h4>Matches</h4>")+group.map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${esc((warningOld(a,now)?'Last known · ':'')+(Safety.possible(a)?'May apply · ':'')+a.event)}</strong> <span class="when">${esc(when(a))}</span>
     <br><span class="where">${esc((a.zones.filter(z => pz.includes(z)).map(z => MZ[z]).join('; ') || 'Area unknown') + (a.limitedArea?' · Exact area not checked':''))}</span>${a.what ? `<br>${esc(a.what)}` : ''}</div>`).join(''):""}).join("")
@@ -10749,7 +10751,8 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
 // ---------- load ----------
 async function load() {
   const harbors = fetch('data/spots.json').then(r => r.json());
-  harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); if (loadBad) renderAlerts(); else homeHook('draw'); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
+  harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); renderAlerts(); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
+  if (!D) try { renderAlerts(); } catch (e) { console.error(e); }   // a warning saved on the phone leads from the start
   const slow = setTimeout(() => { if (!D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
   try {
     const [a, b] = await Promise.all([fetch('data/app.json', { cache: 'no-cache' }).then(chartFrom), harbors]);
@@ -10830,7 +10833,7 @@ $$('[data-refresh]').forEach(b => b.onclick = () => refreshAll());
 let displayedRadar = '';
 function refreshRadarAge() {
   if (document.hidden) return;
-  if (!D) { if (loadBad) { stormsExpire(); renderAlerts(); } return; }   // the warnings still start and end
+  if (!D) { if (loadBad || alertsAsked) { stormsExpire(); renderAlerts(); } return; }   // the warnings still start and end
   curTick();
   const signature = radarSignature() + (curSel ? curSel.t : '');
   if (signature !== displayedRadar) {
@@ -10854,7 +10857,13 @@ function refreshRadarAge() {
 }
 let displayedAlertState = '', displayedLook = '', shelfDay = laDay(new Date());
 for (const e of ['online', 'offline']) window.addEventListener(e, () => refreshRadarAge());
-const askAgain = () => { if (loadBad && !D && document.visibilityState === 'visible' && (alertsFailed || Date.now() - alertsAsked > 60e3)) loadAlerts(); };   // still no chart: warnings at least, when the signal or the app comes back
+// still no chart: warnings at least, when the signal or the app comes back. One at a time: a check that failed is tried again 5 seconds after it went out, one with no answer after 15
+let askTimer = 0;
+function askAgain() {
+  clearTimeout(askTimer); if (D || !alertsAsked || document.visibilityState !== 'visible') return;
+  const open = alertsBusy || alertsFailed, wait = alertsAsked + (alertsBusy ? 15e3 : alertsFailed ? 5e3 : 60e3) - Date.now();
+  if (wait <= 0) loadAlerts(); else if (open) askTimer = setTimeout(askAgain, wait);
+}
 window.addEventListener('online', askAgain); document.addEventListener('visibilitychange', askAgain);
 setInterval(refreshRadarAge, 30000);
 document.addEventListener('visibilitychange', refreshRadarAge);
@@ -11047,7 +11056,7 @@ if (typeof window.sfcHomeStart === 'function') try {
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
-    get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried || loadBad; }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
+    get alertsAt() { return alertsAt; }, get alertsTried() { return alertsDue(); }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
     // the Log book page (logpage.js, v0.33.0): the catch log read-only, and the app's own ways to log, edit, show and restore
     log: { get catches() { return catches; }, get failed() { return logFailed; }, get hidden() { return !!S.hide; }, get openEntry() { return openEntry; }, get openAsk() { return openAsk; }, on: f => logSubs.push(f),
       photo: id => DB.photo(id), condRows, tideWord, moonBucket, MOON_ICON, fmtStamp, logHere, gps: e => hasPos(e) ? gps(posOf(e)) : '', hasPos,
