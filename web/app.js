@@ -4310,12 +4310,11 @@ function planFcEnd() {   // how far the NWS wind forecast on this phone reaches 
   if (f && f.wind && f.wind.length) { const v = f.wind[f.wind.length - 1]; end = Math.max(end, v[0] + v[1]); }
   return end > Date.now() ? end : 0;
 }
-// a trip that runs past midnight: its plan stays until its return
-const planUnderway = () => !!lastPlan && lastPlan.dayStr === planDay && lastPlan.travel.back > Date.now();
 function planDaysUI() {   // "Plan for": today, each day the forecast reaches, and a calendar for anything later
   const box = $('#planDays'); if (!box) return;
   const today = laDay(new Date());
-  if (!planDay || (planDay < today && !planUnderway())) {
+  const underway = planDay < today && lastPlan?.dayStr === planDay && lastPlan.travel.back > Date.now();   // a trip that runs past midnight: its plan stays until its return
+  if (!planDay || (planDay < today && !underway)) {
     const rolled = !!planDay;
     planDay = dayAdd(today, 1);
     if (rolled && planRevision) invalidateTripPlan('Trip date changed. Check the selected day and make a new plan before sharing.');
@@ -5589,7 +5588,7 @@ function refreshPlanWarnings() {
   if (planStatus) { showPlanStatus(planStatus); return; }
   const P = lastPlan;
   if (!P || !$('#planShare')) return;
-  if (P.dayStr < laDay(new Date()) && !planUnderway()) planDaysUI();   // its day has passed: the plan goes, as at any other look at the days
+  if (P.dayStr < laDay(new Date())) planDaysUI();   // its day has passed: the plan goes once its return has too, as at any other look at the days
   if (!lastPlan) { homeHook('draw'); return; }
   if (P.dayStr !== planDay || departurePort() !== P.port) {
     invalidateTripPlan('Trip settings changed. Make a new plan before sharing.');
