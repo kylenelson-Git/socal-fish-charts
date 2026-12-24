@@ -2,7 +2,7 @@
 Numbers in the check names are the requirement's. NOAA's depth server here is a pretend one: 20 m (65.6 ft) everywhere, except a shoal and dry land off
 Ventura, two humps and an islet by North Coronado. So every number a screen should show is known. Every catch and position is invented.
     python3 tools/run_gate.py --only test_depth_fix.py"""
-import asyncio, datetime, json, math, os, struct, sys, urllib.parse
+import asyncio, base64, datetime, json, math, os, struct, sys, urllib.parse, zlib
 import numpy as np
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -57,13 +57,14 @@ async def main():
             ctx = await b.new_context(viewport={"width": vp[0], "height": vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles", service_workers="block")
             st = {"port": 0, "mode": "gray", "cur": "off", "places": False, "spots": False, "buoys": False, "mpa": False, **(state or {})}
             await ctx.add_init_script(GPS + PENS + f"try {{ if (!localStorage.getItem('sfc.test')) {{ localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.lastBackup', '{int(FIX.timestamp() * 1000)}'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(st))}); }} }} catch (e) {{}}")
-            pg = await ctx.new_page(); pg.set_default_timeout(6000); pg.errs, pg.asked, pg.mode, pg.hold = [], [], mode, asyncio.Event(); pg.hold.clear() if hold else pg.hold.set(); pg.on("pageerror", lambda e: pg.errs.append(str(e)[:300])); await pg.clock.set_system_time(FIX)
+            pg = await ctx.new_page(); pg.set_default_timeout(6000); pg.errs, pg.asked, pg.mode, pg.hold = [], [], mode, asyncio.Event(); pg.go = asyncio.Event(); pg.hold.clear() if hold else pg.hold.set(); pg.on("pageerror", lambda e: pg.errs.append(str(e)[:300])); await pg.clock.set_system_time(FIX)
             async def net(r):
                 u = r.request.url
                 if u.startswith(BASE):
                     if "/tiles/usgs/1" in u:
                         pg.asked.append(u)
                         if pg.mode == "no-new" and "?" in u: return await r.abort()
+                        if pg.mode == "hang-new" and "?" in u: await pg.go.wait()
                     return await r.continue_()
                 if "/DEM_global_mosaic/ImageServer/exportImage" in u and pg.mode != "off":
                     await pg.hold.wait(); g, f = grid(u)
@@ -97,9 +98,25 @@ async def main():
         ctx, pg = await page(); r = [await pg.evaluate(GET, [14, *(new or old)]), await pg.evaluate(GET, [15, 2 * (new or old)[0], 2 * (new or old)[1]]), await pg.evaluate(GET, [14, *old])]; q = [u for u in pg.asked if any(f"/{z}/{x}/{y}.bin" in u for z, x, y in ((14, *(new or old)), (15, 2 * (new or old)[0], 2 * (new or old)[1])))]
         check("4_a_rebuilt_square_has_a_new_address", all(r) and len(q) >= 2 and all("?" in u for u in q), [r, q]); check("4_the_others_keep_theirs", [u for u in pg.asked if u.endswith(f"/14/{old[0]}/{old[1]}.bin")], pg.asked[-4:])
         r = await pg.evaluate("([a, b]) => [SFCDepth.tileUrl(14, ...a), SFCDepth.tileUrl(15, b[0] * 2, b[1] * 2), SFCDepth.tileUrl(14, ...b)]", [new or old, new or old]); check("9_saving_for_the_boat_takes_the_new_ones", "?" in r[0] and "?" in r[1], r); await ctx.close()
-        ctx, pg = await page(mode="no-new"); r = await pg.evaluate(GET, [14, *(new or old)]); q = [u for u in pg.asked if f"/14/{(new or old)[0]}/{(new or old)[1]}.bin" in u]; check("9_with_no_signal_the_saved_close_up_still_opens", r and len(q) >= 2 and "?" in q[0] and "?" not in q[1], [r, q])
-        pg.mode, pg.asked[:] = "lerc", []; await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=2)); r = await pg.evaluate(GET, [14, *(new or old)]); check("9_and_the_new_one_comes_when_the_signal_is_back", r and any("?" in u for u in pg.asked), [r, pg.asked]); pg.asked[:] = []; await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=5)); await pg.evaluate(GET, [14, *(new or old)]); check("9_once_not_every_time", not pg.asked, pg.asked)
-        await ctx.close(); ctx, pg = await page(mode="no-new"); await pg.evaluate(GET, [14, *(new or old)]); pg.mode = "off"; await ctx.set_offline(True); await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=2)); r = await pg.evaluate(GET, [14, *(new or old)]); check("9_still_no_signal_it_stays", r, r); await ctx.close()
+        # A phone that saved a close-up before its square was built again. The saved one here says 328 ft everywhere, so it can't be mistaken for the new.
+        sq = new or old; n14 = 2 ** 14; mid = lambda x, y: (math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + .3) / n14)))), (x + .3) / n14 * 360 - 180); at = mid(*sq); F43 = (32.6531, -117.9680); f43 = (int((F43[1] + 180) / 360 * n14), int((1 - math.asinh(math.tan(math.radians(F43[0]))) / math.pi) / 2 * n14))
+        SAVE = "async ([b, us]) => { const u8 = Uint8Array.from(atob(b), c => c.charCodeAt(0)), c = await caches.open('sfc-tiles2'); for (const u of us) await c.put(new URL(u, document.baseURI).href, new Response(u8)); }"
+        flat = np.zeros((258, 258), "<i2"); flat[0, 0] = -400; body = base64.b64encode(b"SFD1" + zlib.compress(flat.tobytes())).decode()
+        kids = lambda x, y: [f"tiles/usgs/14/{x}/{y}.bin"] + [f"tiles/usgs/15/{2 * x + a}/{2 * y + b}.bin" for a in (0, 1) for b in (0, 1)]
+        PEEK = "([la, lo, z]) => { const D = SFCDepth, n = 2 ** z, x = Math.floor((lo + 180) / 360 * n), y = Math.floor((1 - Math.asinh(Math.tan(la * Math.PI / 180)) / Math.PI) / 2 * n); return D.peek(z, x, y) ? [D.isOld(z, x, y), D.peek(z, x, y)[5000]] : null; }"
+        async def saved(mode):
+            c, g = await page(mode="lerc"); await g.evaluate(SAVE, [body, kids(*sq) + kids(*f43)]); g.mode = mode; g.asked[:] = []; return c, g
+        card = "(document.querySelector('#rdDepth') || {}).innerText || ''"
+        ctx, pg = await saved("no-new"); await see(pg, *at, 15, 2500); d = await tap(pg, *at); check("9_with_no_signal_the_saved_close_up_still_opens", d[0] == "Depth 328 ft" and "older saved copy" in d[1], d); r = await pg.evaluate(AT, [*at, 16]); check("9_at_the_closest_zoom_too", abs(r["ft"] - 328) < 1 and r["own"], r)
+        check("9_the_old_address_is_never_asked_for", pg.asked and all("?" in u for u in pg.asked), pg.asked[:4])
+        pg.mode = "lerc"; await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.wait_for_timeout(1500); d = await pg.evaluate("[document.querySelector('#rdDeep').innerText, " + card + "]"); r = [await pg.evaluate(PEEK, [*at, z]) for z in (15, 16)]; check("9_signal_back_the_open_card_follows", "328" not in d[0] and "older" not in d[1] and "ft" in d[1], d); check("9_and_the_map_at_every_zoom", all(x and not x[0] and x[1] != -400 for x in r), r)
+        await ctx.close(); ctx, pg = await saved("no-new"); await see(pg, *F43, 15, 2500); d = await tap(pg, *F43); hud = await T(pg, "#hud"); check("9_an_old_copy_of_the_43_gives_no_number", d[0] == "Depth uncertain" and not any(c.isdigit() for c in d[1]), [d, hud]); pg.mode = "lerc"
+        for _ in range(72):   # no "online" from the phone: it asks again by itself, every 30 seconds
+            if "uncertain" not in await T(pg, "#rdDeep"): break
+            await pg.wait_for_timeout(500)
+        d = [await T(pg, "#rdDeep"), await pg.evaluate(card)]; check("9_it_asks_again_by_itself", d[0].startswith("Depth 3") and "NOAA depth survey" in d[1], d); check("no_page_errors_old_copies", not pg.errs, pg.errs); await ctx.close()
+        ctx, pg = await saved("hang-new"); await see(pg, *at, 15, 4500); d = await tap(pg, *at); check("9_a_signal_that_hangs_shows_the_saved_one", d[0] == "Depth 328 ft", d); pg.go.set(); await pg.wait_for_timeout(1500); d = await T(pg, "#rdDeep"); check("9_then_the_new_one", d.startswith("Depth") and "328" not in d, d); await ctx.close()
+        ctx, pg = await page(); pg.mode = "hang-new"; pg.asked[:] = []; await see(pg, *at, 15, 4000); r = await pg.evaluate(PEEK, [*at, 15]); q = list(pg.asked); pg.go.set(); await pg.wait_for_timeout(1500); a = await pg.evaluate(PEEK, [*at, 15]); check("9_nothing_saved_it_waits_for_the_new_one", r is None and a and not a[0] and q and all("?" in u or f"/{old[0]}/" in u for u in q if any(k in u for k in kids(*sq))), [r, a, q[:4]]); await ctx.close()
 
         # ---------- 8: the rough depth while NOAA's loads ----------
         ctx, pg = await page(hold=True); rough = lambda la, lo: pg.evaluate("([a, o]) => sfcT.num.depthM(a, o) * 3.28084", [la, lo]); D = lambda s: float("".join(c for c in s.split("ft")[0] if c.isdigit() or c == ".") or "nan")

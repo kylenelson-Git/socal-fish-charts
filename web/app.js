@@ -975,6 +975,9 @@ function loadUsgs() {
   return usgsP;
 }
 loadUsgs();
+let rdDepthAgain = null, newDepthT = 0;
+addEventListener('sfc-depth-new', () => { clearTimeout(newDepthT); newDepthT = setTimeout(() => {   // a close-up kept from before was swapped for the new one: the map, the open card and the crosshair follow
+  depthSig = null; if (map.hasLayer(depthL)) depthL.redraw(); if (map.hasLayer(relief)) relief.redraw(); hsSig = ''; apply(); if (rdDepthAgain) rdDepthAgain(); hud(); }, 300); });
 async function loadRock() {
   try {
     const r = await fetch('data/rock.json').then(x => { if (!x.ok) throw new Error(x.status); return x.json(); });
@@ -1035,11 +1038,12 @@ function rockJobs(b, z) {   // the rock tiles over bounds b at zoom z, for savin
   return out;
 }
 // depth in feet at a point (positive down, negative on land); null = no data; undefined = that tile isn't loaded yet
-function depthSrcUsgs(ll) {   // was that depth from the app's own (USGS + NOAA) tiles?
+function depthFrom(ll) {   // where depthAt's number comes from: the app's own (USGS + NOAA) tiles, an older copy of one, or NOAA's
   const z0 = Math.max(9, Math.min(16, Math.round(map.getZoom())));
-  for (let z = z0; z >= 9; z--) { const p = map.project(ll, z), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256); if (DL.peek(z, tx, ty)) return DL.isUsgs(z, tx, ty); }
-  return false;
+  for (let z = z0; z >= 9; z--) { const p = map.project(ll, z), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256); if (DL.peek(z, tx, ty)) return DL.isOld(z, tx, ty) ? 'old' : DL.isUsgs(z, tx, ty) && !DL.noaaOnly(ll.lat, ll.lng) ? 'usgs' : 'noaa'; }
+  return 'noaa';
 }
+const DEPTH_FROM = { usgs: 'USGS 1 m survey', noaa: 'NOAA depth survey', old: 'older saved copy, can read 5 ft too deep' };
 function depthAt(ll) {
   const z0 = Math.max(9, Math.min(16, Math.round(map.getZoom())));
   for (let z = z0; z >= 9; z--) {
@@ -1053,7 +1057,8 @@ function fetchDepth(ll, coarse) {   // coarse (v0.18.4): for a catch or the boat
   return DL.get(z, tx, ty).then(g => DL.sample(g, p.x - tx * 256, p.y - ty * 256));
 }
 // The places where NOAA's depth sources disagree (DOUBT in depth.js): no screen gives a depth there. Land that the survey does show, an islet, is still land.
-const depthDoubt = (ll, ft) => DL.doubt(ll.lat, ll.lng) && !(ft != null && ft <= 0);
+// Nor from an older saved close-up where the USGS model was wrong.
+const depthDoubt = (ll, ft) => (DL.doubt(ll.lat, ll.lng) || (DL.noaaOnly(ll.lat, ll.lng) && depthFrom(ll) === 'old')) && !(ft != null && ft <= 0);
 const spotDep = s => /depth survey/i.test(s.src || '') && DL.doubt(s.lat, s.lon) ? '' : s.dep || '';   // a listed spot's depth, unless it was read from NOAA's survey in one of those places
 const DOUBT_SAY = '<strong>Uncertain</strong> <span class="fine">NOAA’s depth sources disagree here. Use the chart and your sounder.</span>';
 { // stripes over each, above the depth colors and below every line, mark and name; fitLabels writes the words
@@ -2383,7 +2388,7 @@ function showReadout(ll, spot = null, buoy = null) {
   const ageI = c != null && chlAge ? chlAge[Math.round((ll.lat - G.lat0) / G.res) * G.nx + Math.round((ll.lng - G.lon0) / G.res)] : -1;
   const ftNow = depthAt(ll), dCoarse = depth ? depth(ll.lat, ll.lng) : null, ftRough = dCoarse == null ? null : DL.lowWaterFt(dCoarse * 3.28084, ll.lat, ll.lng), unsure = depthDoubt(ll, ftNow !== undefined ? ftNow : ftRough);   // the rough chart comes from the same NOAA depths
   rdSure = ftNow != null && ftNow <= 0; rdLand = rdSure || (ftNow === undefined && dCoarse != null && dCoarse <= 0);   // sure: the survey says land, not only the rough chart
-  const depthHtml = unsure ? DOUBT_SAY : ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">${depthSrcUsgs(ll) ? 'USGS 1 m survey' : 'NOAA depth survey'}</span>`
+  const depthHtml = unsure ? DOUBT_SAY : ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">${DEPTH_FROM[depthFrom(ll)]}</span>`
     : `${ftRough == null ? '—' : '≈' + ftText(ftRough)} <span class="fine">coarse grid, checking NOAA…</span>`;
   r.innerHTML = `
     <div class="pos"><button class="rdname" type="button" id="rdName" aria-expanded="false"><b class="sh${spot || buoy ? '' : ' at'}">${rdTitle(ll, spot, buoy)}</b><span class="lg">${esc(gps(ll))}</span></button><span class="rdsub sh" id="rdSub"><span id="rdDeep">${unsure ? 'Depth uncertain' : rdDeep(ftNow !== undefined ? ftNow : ftRough, ftNow === undefined)}</span><span id="rdFar" aria-live="off"></span></span><button class="x" type="button" aria-label="Close">×</button></div>
@@ -2435,9 +2440,10 @@ function showReadout(ll, spot = null, buoy = null) {
     if (cu) cu.innerHTML = '<span class="mut">on land</span>'; if (co) co.innerHTML = '<span class="mut">on land</span>';
   }
   if (ftNow != null && ftNow <= 0) onLand();
+  const mine = () => !!rdArgs && rdArgs[0] === ll && !r.hidden;   // a slow answer for the last tap never lands on this one
+  const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false; const no = depthDoubt(ll, ft); el.innerHTML = no ? DOUBT_SAY : `<strong>${ftText(ft)}</strong> <span class="fine">${DEPTH_FROM[depthFrom(ll)]}</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = no ? 'Depth uncertain' : rdDeep(ft); if (ft != null) { rdLand = rdSure = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
+  rdDepthAgain = () => show(depthAt(ll));
   if (ftNow === undefined) {
-    const mine = () => !!rdArgs && rdArgs[0] === ll && !r.hidden;   // a slow answer for the last tap never lands on this one
-    const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false; const no = depthDoubt(ll, ft); el.innerHTML = no ? DOUBT_SAY : `<strong>${ftText(ft)}</strong> <span class="fine">NOAA depth survey</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = no ? 'Depth uncertain' : rdDeep(ft); if (ft != null) { rdLand = rdSure = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
     fetchDepth(ll).then(show).catch(() => false).then(ok => { if (!ok && !unsure && mine()) { const el = $('#rdDepth .fine'); if (el) el.textContent = 'coarse grid (NOAA depth tiles unavailable right now)'; } });
   }
 }
@@ -4395,6 +4401,7 @@ function fishHere(F, ll, txt, mineHere) {   // does this place fit the fish's of
   if (!F.off && !F.near) return true; const d = landDist(ll); if (!d) return true;
   return !(F.off && d.main < F.off) && !(F.near && d.any > F.near);
 }
+const planFm = (c, ft) => DL.doubt(c.lat, c.lon) ? null : Math.round((c.roughFt == null && /\d/.test(c.dep || '') ? ft : DL.lowWaterFt(ft, c.lat, c.lon)) / 6);   // the number said: the rough chart's gets corrected, and none in an uncertain place
 // A charted reef with no charted depth: the plan's rules use the rough chart's number as it is (roughFt), and the words get it corrected, or none (dep).
 const planDepthFt = c => { if (c.roughFt != null) return c.roughFt; const m = /(\d[\d,]*)(?:\s*[–-]\s*[\d,]+)?\s*(fm|fathom|ft|feet)?/i.exec(c.dep || '');   // "114–116 ft", "≈279 fm", "209 fm top": fathoms are 6 ft
   if (m) return +m[1].replace(/,/g, '') * (/^f(m|athom)/i.test(m[2] || '') ? 6 : 1); const d = depth ? depth(c.lat, c.lon) : null; return d == null ? null : d * 3.28084; };
@@ -4706,7 +4713,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     const t = x.temp ? x.temp(c.lat, c.lon) : null, why = [], lifts = [], lf = {}; let sc = 0, wf = 1;   // wf: how well the water suits the fish, 0 to 1   // lifts: [how much, its words], the biggest said first (rules)
     if (c.kx && (t == null || !x.rng || t < x.rng[0])) continue;   // a rare exception only in the fish's own water (yellowfin at Box Canyon: 68°F or warmer)
     const bank = BANK_RE.test(c.txt || ''), bN = F.pel ? breakNear(ll, x) : null, cN = F.pel && rules ? cbrkNear(ll, x) : null;
-    if (legal) why.push(`${Math.round(ft / 6)} fm: deeper than the ${Math.round(legal / 6)} fm rule`);
+    if (legal) { const fm = planFm(c, ft); why.push(`${fm > legal / 6 ? `${fm} fm: d` : 'D'}eeper than the ${Math.round(legal / 6)} fm rule`); }
     if (F.t) {
       if (t == null) continue;
       const r = x.rng, off = t < r[0] ? r[0] - t : t > r[1] ? t - r[1] : 0;

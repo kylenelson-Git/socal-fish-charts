@@ -408,7 +408,8 @@ def load_done(rev=None):   # rev: only the squares built with this REV (a work f
 
 
 def write_index(done):
-    rows = sorted([r["x"], r["y"], r["kids"], 1 if r["z14"] else 0] for r in done.values() if r.get("kids"))
+    was = {tuple(r[:2]): r[4:] for r in json.load(open(INDEX))["tiles"]} if os.path.exists(INDEX) else {}   # a square keeps its fifth number, or phones would go back to its old address
+    rows = sorted([r["x"], r["y"], r["kids"], 1 if r["z14"] else 0] + ([r["rev"]] if r.get("rev") else was.get((r["x"], r["y"]), [])) for r in done.values() if r.get("kids"))
     us = [r["usgs"] for r in done.values() if r.get("kids") and r.get("water")]
     out = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"),
            "src": "USGS CoNED Topobathymetric Model, Southern California and the Channel Islands (1 m), blended with NOAA NCEI's depth mosaic",

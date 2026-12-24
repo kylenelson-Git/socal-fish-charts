@@ -29,6 +29,9 @@ const DOUBT = [[32.383, -117.33, 32.452, -117.25], [32.045, -118.292, 32.10, -11
 const inAny = (boxes, la, lo) => boxes.some(b => la >= b[0] && la <= b[2] && lo >= b[1] && lo <= b[3]);
 const highWater = (la, lo) => inAny(HIGH_IN, la, lo) && !inAny(HIGH_NOT, la, lo);
 const doubt = (la, lo) => inAny(DOUBT, la, lo);
+// Where the app's own close-ups hold NOAA's depths, because the USGS model is wrong there (The 43, and west of Farnsworth).
+const NOAA_ONLY = [[32.65, -117.981, 32.659, -117.958], [33.328, -118.564, 33.344, -118.544]];
+const noaaOnly = (la, lo) => inAny(NOAA_ONLY, la, lo);
 const toLow = q => (q < 0 ? Math.min(-1, q + HIGH_Q) : q);   // quarter-meters, up from the sea: water stays water (never under 1 ft), land stays put
 const lowWaterFt = (ft, la, lo) => (ft > 0 && highWater(la, lo) ? Math.max(FT / SCALE, ft - HIGH_Q * FT / SCALE) : ft);   // the same, for a depth in feet
 function lowWater(g, z, x, y) {   // a whole NOAA tile, in place
@@ -266,7 +269,7 @@ function readLerc(buf) {
   return { w: W, h: H, data: out };
 }
 
-const cache = new Map(), pending = new Map(), MAXC = 90, OLD = new Map();   // OLD: close-ups drawn from their old address, and when
+const cache = new Map(), pending = new Map(), MAXC = 90, OLD = new Set();   // OLD: close-ups from before their square was built again
 let lercErrs = 0;
 function noaa(z, x, y) {
   const grid = (url, read) => fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
@@ -276,24 +279,51 @@ function noaa(z, x, y) {
     .then(g => lowWater(g, z, x, y));
 }
 const own = url => fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then(readSfd);
+// A square built again, asked for under its new address. A phone that kept the old copy shows that one when the new one fails, or after 3 seconds
+// (a weak signal can hang for minutes), and swaps the new one in when it comes: it asks again every 30 seconds and when the signal is back.
+const asked = new Map();   // new copies on the way, by address
+const ask = url => { if (!asked.has(url)) asked.set(url, own(url).finally(() => asked.delete(url))); return asked.get(url); };
+const kept = url => typeof caches === 'undefined' ? Promise.reject(new Error('no saved tiles')) : caches.match(url).then(r => { if (!r) throw new Error('not saved'); return r.arrayBuffer(); }).then(readSfd);   // only what the phone has
+function ownTile(z, x, y) {
+  const url = usgsUrl(z, x, y), was = usgsUrl(z, x, y, true); if (was === url) return own(url).then(g => ({ g }));
+  const fresh = ask(url), older = () => kept(was).then(g => ({ g, fresh }));
+  return new Promise((ok, no) => {
+    const t = setTimeout(() => older().then(ok, () => {}), 3000);
+    fresh.then(g => { clearTimeout(t); ok({ g }); }, e => { clearTimeout(t); older().then(ok, () => no(e)); });
+  });
+}
+function swap(z, x, y, g) {   // the new copy is here: in place of the old one, and of the zoom-16 pieces cut from it
+  const k = z + '/' + x + '/' + y; let n = 0;
+  if (OLD.has(k)) { cache.set(k, g); OLD.delete(k); n++; }
+  if (z === 15) for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const c = '16/' + (2 * x + i) + '/' + (2 * y + j); if (OLD.has(c)) { cache.set(c, upsample(g, i, j)); OLD.delete(c); n++; } }
+  if (n) window.dispatchEvent(new Event('sfc-depth-new'));
+}
+function renew() {
+  if (!OLD.size) { clearInterval(renewT); renewT = 0; return; }
+  if (navigator.onLine === false) return;
+  const want = new Map(); for (const k of OLD) { const u = usgsOf(...k.split('/').map(Number)); if (u) want.set(u.join('/'), u); else OLD.delete(k); }
+  for (const u of want.values()) ask(usgsUrl(...u)).then(g => swap(...u, g), () => {});
+}
+let renewT = 0; if (typeof window !== 'undefined') window.addEventListener('online', renew);
 function get(z, x, y) {
   const k = z + '/' + x + '/' + y;
-  if (cache.has(k) && !(Date.now() - OLD.get(k) > 30000)) { const v = cache.get(k); cache.delete(k); cache.set(k, v); return Promise.resolve(v); }
+  if (cache.has(k)) { const v = cache.get(k); cache.delete(k); cache.set(k, v); return Promise.resolve(v); }
   if (pending.has(k)) return pending.get(k);
   const u = usgsOf(z, x, y), g0 = gen;
   let from = !!u, old = false;
-  const mine = !u ? null : z === 16 ? get(15, x >> 1, y >> 1).then(g => { if (!SRC.has(15 + '/' + (x >> 1) + '/' + (y >> 1))) throw new Error('parent from NOAA'); old = OLD.has(15 + '/' + (x >> 1) + '/' + (y >> 1)); return upsample(g, x & 1, y & 1); })
-    : own(usgsUrl(u[0], u[1], u[2])).catch(e => { const was = usgsUrl(u[0], u[1], u[2], true); if (was === usgsUrl(u[0], u[1], u[2])) throw e; return own(was).then(g => { old = true; return g; }); });   // no signal: the copy saved before it was built again, until the new one can be had (asked for again after 30 seconds)
+  const mine = !u ? null : z === 16 ? get(15, x >> 1, y >> 1).then(g => { const up = 15 + '/' + (x >> 1) + '/' + (y >> 1); if (!SRC.has(up)) throw new Error('parent from NOAA'); old = OLD.has(up); return upsample(g, x & 1, y & 1); })
+    : ownTile(...u).then(r => { if (r.fresh) { old = true; r.fresh.then(g => p.then(() => swap(...u, g)), () => {}); } return r.g; });
   const p = (mine ? mine.catch(e => { from = false; if (usgsErrs++ < 3) console.warn('depth tile ' + k + ': ' + e.message + ', using NOAA'); return noaa(z, x, y); }) : noaa(z, x, y))
     .then(g => { if (!from && gen !== g0 && usgsOf(z, x, y)) return g;   // a NOAA copy that the list has since replaced: draw it once, don't keep it
       // An empty raster is a valid encoding, but cannot fill the map. Let later views try again.
       if (!g.some(v => v !== NODATA)) throw new Error('empty depth tile');
-      cache.set(k, g); if (from) SRC.add(k); else SRC.delete(k); if (from && old) OLD.set(k, Date.now()); else OLD.delete(k); while (cache.size > MAXC) { const o = cache.keys().next().value; cache.delete(o); SRC.delete(o); OLD.delete(o); } return g; })
-    .catch(e => { if (!OLD.has(k) || !cache.has(k)) throw e; OLD.set(k, Date.now()); return cache.get(k); })   // still no signal: the old copy stays
+      cache.set(k, g); if (from) SRC.add(k); else SRC.delete(k); if (from && old) { OLD.add(k); if (!renewT) renewT = setInterval(renew, 30000); } else OLD.delete(k);
+      while (cache.size > MAXC) { const o = cache.keys().next().value; cache.delete(o); SRC.delete(o); OLD.delete(o); } return g; })
     .finally(() => { if (pending.get(k) === p) pending.delete(k); });
   pending.set(k, p); return p;
 }
 const isUsgs = (z, x, y) => SRC.has(z + '/' + x + '/' + y);   // this cached grid came from the app's own tiles
+const isOld = (z, x, y) => OLD.has(z + '/' + x + '/' + y);   // ... from before that square was built again
 const peek = (z, x, y) => cache.get(z + '/' + x + '/' + y) || null;
 
 // depth in feet (positive down; negative = land) at fractional pixel (px, py) inside tile, 0..256
@@ -446,5 +476,5 @@ function shade(g, pxM, zf = 10) {
   }
   return out;
 }
-window.SFCDepth = { readSfd, get, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, readLerc, lzw, setUsgs, usgsOf, isUsgs, doubt, DOUBT, lowWaterFt, SCALE, FT, NODATA, N, PAD, M };
+window.SFCDepth = { readSfd, get, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, readLerc, lzw, setUsgs, usgsOf, isUsgs, isOld, noaaOnly, doubt, DOUBT, lowWaterFt, SCALE, FT, NODATA, N, PAD, M };
 })();

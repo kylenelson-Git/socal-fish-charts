@@ -20,7 +20,7 @@ check("app_high_water_boxes_match", js_list("HIGH_IN") == T["in"], js_list("HIGH
 check("app_not_boxes_match", js_list("HIGH_NOT") == T["notIn"], js_list("HIGH_NOT"))
 m = re.search(r"\bHIGH_Q\s*=\s*(\d+)", JS); check("app_shift_matches", bool(m) and int(m.group(1)) == T["quarterMeters"], m and m.group(1))
 places = P["uncertain"]["places"]; check("app_uncertain_places_match", js_list("DOUBT") == [p["box"] for p in places], js_list("DOUBT"))
-check("ten_places", len(places) == 10, len(places))
+check("app_noaa_instead_places_match", js_list("NOAA_ONLY") == [p["box"] for p in P["noaaInstead"]["places"]], js_list("NOAA_ONLY")); check("ten_places", len(places) == 10, len(places))
 for p in places: check(f"list_rule {p['name']}", p["wrong"] >= p["readings"] / 5 and p["readings"] >= 9 and p["why"], p)
 for p in places + P["noaaInstead"]["places"]: s, w, n, e = p["box"]; check(f"box_is_a_box {p['name']}", 30 < s < n < 35 and -121 < w < e < -116, p["box"])
 
@@ -43,7 +43,9 @@ with tempfile.TemporaryDirectory() as d:   # a work folder that holds an earlier
     was, U.WORK = U.WORK, d; open(os.path.join(d, "done.1.jsonl"), "w").write('{"x": 1, "y": 1, "kids": 15, "z14": true}\n{"x": 2, "y": 2, "kids": 15, "z14": true, "rev": 1}\n')
     try: got = sorted(U.load_done(1))
     except TypeError as e: got = e
-    check("an_earlier_builds_records_do_not_count", got == [(2, 2)], got); U.WORK = was
+    check("an_earlier_builds_records_do_not_count", got == [(2, 2)], got)
+    keep, U.INDEX = U.INDEX, os.path.join(d, "ix.json"); json.dump({"tiles": [[1, 1, 15, 1, 1], [2, 2, 15, 1], [3, 3, 15, 1]]}, open(U.INDEX, "w"))
+    rows = U.write_index({(x, x): {"x": x, "y": x, "kids": 15, "z14": True, **({"rev": 2} if x == 2 else {})} for x in (1, 2, 3)})["tiles"]; check("a_square_keeps_its_new_address", rows == [[1, 1, 15, 1, 1], [2, 2, 15, 1, 2], [3, 3, 15, 1]], rows); U.INDEX = keep; U.WORK = was
 own = getattr(U, "noaa_only", None); check("builder_knows_where_to_use_noaa", callable(own))
 if callable(own):
     for p in P["noaaInstead"]["places"]:
