@@ -141,6 +141,11 @@ n = Nasa(days=(1, 2, 3)); code, rep, st, out = run(n, copy=3); check("10k NASA l
 run(Nasa(days=range(2, 9), lost=(5,)), copy=3); n = Nasa(days=range(2, 9), lost=(5,)); code, rep, st, out = run(n, keep=True); check("10l a day NASA can't deliver isn't asked for every build", n.hosts() == ["cmr"] and rep["m_mur"]["times"] == 5 and not rep["m_mur"].get("stale"), (n.hosts(), rep["m_mur"]))
 n = Nasa(lost=(5,)); code, rep, st, out = run(n, keep=True); check("10m ... nor does it hold back a newer day", rep["m_mur"]["last"] == day(1) and rep["m_mur"]["times"] == 5, rep["m_mur"])
 run(Nasa(lost=(4, 5)), copy=3, age_h=73); n = Nasa(days=range(2, 9)); code, rep, st, out = run(n, keep=True); check("10n a short copy isn't swapped for a list that ends a day earlier", n.hosts() == ["cmr"] and rep["m_mur"]["last"] == day(1), (n.hosts(), rep["m_mur"]))
+# the review of the join (Dec 24): a short copy of NASA's in hand
+run(Nasa(days=range(2, 9), lost=(5, 6)), copy=3, age_h=73); code, rep, st, out = run(Nasa(lost=(5, 6)), keep=True); check("10o four days in hand, NASA has four with a newer day: taken", rep["m_mur"]["last"] == day(1) and rep["m_mur"]["times"] == 4 and not rep["m_mur"].get("stale"), rep["m_mur"])
+code, rep, st, out = run(Nasa(lost=(3, 5, 6)), keep=True); check("10p ... three days: the four stay", rep["m_mur"]["times"] == 4, rep["m_mur"])
+run(Nasa(lost=(4, 5)), copy=3, age_h=73); code, rep, st, out = run(Nasa(lost=(1,)), keep=True); check("10q the short copy's newest day doesn't arrive again, five older ones do: no step back", code == 0 and rep["m_mur"]["last"] == day(1), rep["m_mur"])
+code, rep, st, out = run(Nasa(), keep=True); check("10r ... and all six once they do", rep["m_mur"]["times"] == 6 and rep["m_mur"]["last"] == day(1) and not rep["m_mur"].get("stale"), rep["m_mur"])
 check("10i late in the build NASA isn't started", fetch.nasa_budget(elapsed=880) < l3s_nasa.MIN_S and fetch.nasa_budget(elapsed=100) == l3s_nasa.BUDGET_S)
 # both of NOAA's servers out: each map from its own NASA copy, and one failing doesn't stop the other
 class Both(Nasa):
