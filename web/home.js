@@ -227,7 +227,7 @@ window.sfcHomeStart = A => {
   // the safety net (v0.29.1): if a card or the readout opens while Home is the screen by any way that didn't ask Home first, Home
   // steps aside to where it shows (Groups for a group's card, Settings for its card, else the map), so nothing is ever open
   // unseen behind Home. The first-visit tips wait on purpose: they're about the map, and show when it's first opened.
-  const NET = el => el.id !== 'tipsCard' && el.id !== 'newsCard' && el.matches('section.card, #readout, #navbar, #anAlarm, #logForm, #fbForm');
+  const NET = el => el.id !== 'newsCard' && el.matches('section.card, #readout, #navbar, #anAlarm, #logForm, #fbForm');
   const ONMAP = el => el.matches('#readout, #navbar, #anAlarm');   // what only shows on the map (cards show over a section's page)
   const net = new MutationObserver(guard(recs => {
     const page = !!(PG && PG.covers());
@@ -465,9 +465,8 @@ window.sfcHomeStart = A => {
   const ageWords = h => (h < 48 ? `${Math.round(h)} h old` : `${Math.round(h / 24)} days old`);
   const windWord = kn => (kn < 1 ? 'Calm' : kn < 10 ? 'Light' : kn < 15 ? 'Moderate' : kn < 20 ? 'Fresh' : 'Strong');
   const knots = n => `${n} knot${n === 1 ? '' : 's'}`;
-  // whether the temperatures are marked old: the app's own rule (app.js tempsLook, the same on every screen), or a temperature feed on its
-  // last good copy (Dec 12 bug: the map warns of it too)
-  const tempsOld = () => { const t = A.tempsLook(); return !!(t && t.old) || !!(A.tempsNote && A.tempsNote()); };
+  // whether the temperatures are marked old: by age only, the same on every screen (app.js tempsLook; Kyle, Dec 23)
+  const tempsOld = () => { const t = A.tempsLook(); return !!t && t.stale; };
   // the nearest buoy's reading within 25 nm, unless it's over 12 hours old (Plan's Today drops those too: then { stale })
   function young(key, tkey) {
     const o = nearestObs(harborPoint(), key, 25); if (!o) return null;
@@ -581,17 +580,17 @@ window.sfcHomeStart = A => {
     let storms = [], rows = [], failed = false;
     try { storms = stormHits().map(x => ({ warn: true, title: stormTitle(x), detail: 'Storm track. Open Plan for the advisory' })); } catch (e) { console.error('Home: the storms couldn’t be read', e); }
     try { rows = A.areaBanners(now); } catch (e) { failed = !rows.length; console.error('Home: the warnings couldn’t be read', e); }
-    const unchecked = failed || (!rows.length && A.alertsTried && (A.alertsFailed || A.alertsPartial || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
+    const unchecked = failed || (!rows.length && A.alertsTried && !(A.homeMx && !A.D) && (A.alertsFailed || A.alertsPartial || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
     if (storms.length) {
       const first = r => r.warn && r.soon;   // the harbor's red warnings in effect or due within 12 hours, then the storm, then the rest
       const never = !rows.length && !A.alertsTried;
       rows = [...rows.filter(first), ...storms, ...rows.filter(r => !first(r))];
-      if (never || (unchecked && (failed || !A.alertsPartial || now - A.alertsAt > 30 * 60e3))) rows.push({ warn: false, title: A.alertsAt && !failed ? `Warnings not checked since ${when(A.alertsAt)}` : never ? 'Checking marine warnings' : 'Couldn’t check warnings', detail: 'Open Plan and check NWS' });   // a storm doesn't stand in for them
+      if (never || (unchecked && (failed || !A.alertsPartial || now - A.alertsAt > 30 * 60e3))) rows.push({ warn: false, title: A.alertsAt && !failed && !A.watersLost ? `Warnings not checked since ${when(A.alertsAt)}` : never ? 'Checking marine warnings' : 'Couldn’t check warnings', detail: 'Open Plan and check NWS' });   // a storm doesn't stand in for them
     }
     chip.hidden = !(rows.length || unchecked) || !portSet();
     if (chip.hidden) return;
     if (!rows.length) {
-      if (!A.alertsAt || failed || (A.alertsPartial && !A.alertsFailed)) { alertFailed(); return; }
+      if (!A.alertsAt || failed || A.watersLost || (A.alertsPartial && !A.alertsFailed)) { alertFailed(); return; }
       chip.className = 'hchip unchecked'; t.textContent = `Warnings not checked since ${when(A.alertsAt)}`;
       chip.title = `${t.textContent}. Open Plan for details`; chip.setAttribute('aria-label', chip.title); return;
     }

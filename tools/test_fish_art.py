@@ -149,8 +149,9 @@ async def main():
         check("log_a_catch_each_species_chip_shows_its_drawing_named_in_alt_inside_the_chip", chips and not badc, badc[:4])
         await pg.evaluate("document.querySelector('#logForm').hidden = true")
         await pg.evaluate("document.querySelector('#hbar [data-bar=map]').click()"); await pg.wait_for_timeout(900)
+        await pg.evaluate("sfcT.map.setView([33.0, -117.45], 10, { animate: false }); 0"); await pg.wait_for_timeout(600)   # the fish's name joins its count from zoom 10
         mk = await pg.evaluate("[...document.querySelectorAll('.landicon .lml')].map(l => ({ t: l.textContent.trim(), alt: (l.querySelector('img.fishart') || {}).alt || null }))")
-        badm = [m for m in mk if re.match(r'\d', m["t"]) and not m["alt"]]
+        badm = [m for m in mk if re.match(r'\d', m["t"]) and not m["alt"] and not re.fullmatch(r"\d landings", m["t"])]   # (several landings under one boat: their number, never a fish)
         check("map_count_labels_show_the_headline_fishs_drawing", mk and any(m["alt"] for m in mk) and not badm and all(not m["alt"] or m["alt"].lower() in m["t"] or m["alt"] == "Whitefish" for m in mk), mk[:6])
         await pg.evaluate("sfcT.landOpen('dp')"); await pg.wait_for_timeout(700); await settle(pg)
         card = await pg.evaluate("[...document.querySelectorAll('#landCard .cntfish')].map(s => ({ t: s.textContent.trim(), alt: (s.querySelector('img.fishart') || {}).alt || null }))")
