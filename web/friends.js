@@ -76,7 +76,7 @@ window.sfcFriendsStart = A => {
     const ps = A.crewPosts(c.i), nw = ps.filter(p => p.ts > (mark[c.i] || 0) && !A.crewMine(p.id)).length, cn = A.chatNew(c), inv = invites(c);
     const lm = NATIVE ? null : lastOf(c);   // the newest message, how long ago first (so a long one is cut at its end)
     const last = lm ? `<small class="cwlast"><i class="ic ic-chat" aria-hidden="true"></i> ${esc(A.crewAgo(lm.ts))} · ${esc(A.crewWho(c, lm))}: ${emo(esc(lm.g ? `📨 invite to “${lm.g.n}”` : lm.x))}</small>` : '';
-    return `<li data-f="${esc(c.i)}" class="frow"><button type="button" class="cwrow" data-fopen aria-label="${esc(c.n)}, your friend"><span><i class="ic ic-user" aria-hidden="true"></i> <b class="frname">${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}${cn ? ` <em class="cwnew"><i class="ic ic-chat" aria-hidden="true"></i> ${cn}</em>` : ''}</span>
+    return `<li data-f="${esc(c.i)}" class="frow"><button type="button" class="cwrow" data-fopen aria-label="${esc(c.n)}, your friend"><span><i class="ic ic-user" aria-hidden="true"></i> <b class="frname">${esc(c.n)}</b>${A.twinMark(c) ? `<small>${esc(A.twinMark(c))}</small>` : ''}${nw ? ` <em class="cwnew">${nw} new</em>` : ''}${cn ? ` <em class="cwnew"><i class="ic ic-chat" aria-hidden="true"></i> ${cn}</em>` : ''}</span>
       ${c.ls ? `<small class="frlost"><i class="ic ic-alert" aria-hidden="true"></i> Can’t reach ${esc(c.n)} right now. If that lasts ${A.GONE_DAYS} days, it’s taken as ended.</small>` : ''}<small>${ps.length ? `${ps.length} spot${ps.length === 1 ? '' : 's'} or hot bite${ps.length === 1 ? '' : 's'}, newest ${esc(A.crewAgo(ps[0].ts))}` : `Friends since ${esc(A.crewAgo(c.at))}`}</small>${last}</button>
       ${NATIVE ? '' : `<button type="button" class="btn ghost cwgo" data-fchat aria-label="Chat with ${esc(c.n)}"><i class="ic ic-chat" aria-hidden="true"></i> Chat</button>`}
       ${inv.map(m => `<div class="frinv" data-m="${esc(m.id)}"><span><i class="ic ic-mail" aria-hidden="true"></i> ${esc(c.n)} invited you to <b>“${esc(m.g.n)}”</b></span><button type="button" class="btn" data-fjoin>Join</button></div>`).join('')}</li>`;
@@ -242,7 +242,7 @@ window.sfcFriendsStart = A => {
     const how = await Promise.race([A.crewLeave(c), new Promise(r => setTimeout(() => r('slow'), 8000))]);
     if (how === 'sent') toast(`Removed ${nm}. Your friendship and chat are over; they keep what you already sent them.`, 5500); else later();
   }
-  function join(m) { if (A.crewMe()) A.crewJoinGo(m.g); else A.crewJoinCard(m.g); }
+  function join(m) { if (A.crewMe() && !A.crewHas(m.g)) A.crewJoinGo(m.g); else A.crewJoinCard(m.g); }
 
   // ---------- ended by the other phone (or a link that expired): app.js's crewGone hands it here ----------
   function gone(c) {
@@ -264,7 +264,7 @@ window.sfcFriendsStart = A => {
   // ---------- Start a group from friends (the New group card) ----------
   function pickHtml() {
     const ok = pals().filter(palSure); if (!ok.length) return '';
-    return `<p class="lf">Add friends</p><div class="chips" id="cwFriends" role="group" aria-label="Add friends">${ok.map(c => `<button type="button" data-f="${esc(c.i)}" aria-pressed="false">${esc(c.n)}</button>`).join('')}</div>
+    return `<p class="lf">Add friends</p><div class="chips" id="cwFriends" role="group" aria-label="Add friends">${ok.map(c => `<button type="button" data-f="${esc(c.i)}" aria-pressed="false">${esc(c.n + A.twinMark(c))}</button>`).join('')}</div>
       <p class="fine">Each friend you pick gets the group’s invite in your chat with them, with a Join button.</p>`;
   }
   function pickWire(el) {
