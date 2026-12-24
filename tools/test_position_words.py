@@ -82,6 +82,20 @@ async def main():
                 ctx, pg, errs = await page(SIZES[k]); await record(pg); await fix(pg, A, 900); await pg.clock.run_for(50000); await fix(pg, A, 900); await pg.clock.run_for(12000); await pg.evaluate("sfcT.track.set({ start: Date.now() - 11 * 3600e3, dist: 136.34 })"); s = await st(pg); await quiet(pg); await shot(pg, f"{k}-rough"); check(f"{k}_the_button_holds_the_words", "rough GPS" in s["pill"] and s["pillFits"] and not s["over"], s["pill"])
                 await pg.evaluate("sfcT.track.set({ bad: true })"); s = await st(pg); check(f"{k}_and_both_troubles", "not saving · rough GPS" in s["pill"] and s["pillFits"] and not s["over"], s["pill"]); await close(ctx, f"fits_{k}", errs)
 
+        async def steer(pg, to=T):   # the way a person starts it: tap the map, then Go to
+            await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", list(to)); await pg.wait_for_timeout(500); await pg.click('#goIt'); await pg.wait_for_timeout(300); await quiet(pg)
+        async def run(pg, at, brg, kn, n=8):   # n positions, five seconds apart
+            for _ in range(n): at = by(at, brg, kn * 5 / 3600); await fix(pg, at, 6, kn, brg, 20); await pg.clock.run_for(5000)
+            return at, await st(pg)
+        async def closing():   # N2
+            TTG, ARR = "TIME TO GO", "ARRIVE"; ctx, pg, errs = await page(); await steer(pg); at, s = await run(pg, A, 180, 20)
+            check("closing_both_show", s["tiles"][TTG][0].isdigit() and ":" in s["tiles"][ARR][0], [s["tiles"].get(TTG), s["tiles"].get(ARR)]); at, s = await run(pg, at, 0, 20, 14); await shot(pg, "390-going-away")
+            check("running_away_both_are_a_dash", s["tiles"][TTG] == ["—", "not closing"] and s["tiles"][ARR] == ["—", ""] and "going away" in s["tiles"]["CLOSING"][1], s["tiles"]); check("a_boat_turned_right_round_isnt_on_course", s["big"].startswith(("180°", "179°")), s["big"]); check("the_distance_still_counts", s["tiles"]["DISTANCE"][0] not in ("—", "") and s["tiles"]["SPEED"][0] == "20.0", s["tiles"])
+            await pg.click('#navDashBtn'); s = await st(pg); await shot(pg, "390-going-away-bar"); check("the_thin_bar_too", s["nums"][2] == "— ETA" and "NM" in s["nums"][1] and s["nums"][1][0].isdigit(), s["nums"])
+            at, s = await run(pg, at, 180, 20, 14); check("turned_back_the_bar_has_it_again", "min" in s["nums"][2], s["nums"]); await pg.click('#navDashBtn'); s = await st(pg); check("and_the_panel", s["tiles"][TTG][0].isdigit() and ":" in s["tiles"][ARR][0], s["tiles"])
+            sq = math.degrees(math.atan2((T[1] - at[1]) * math.cos(math.radians(at[0])), T[0] - at[0])) + 90; [await fix(pg, at, 6, 20, sq % 360, 10) for _ in range(20)]; s = await st(pg); check("square_to_the_spot_isnt_closing", s["tiles"]["CLOSING"][0] in ("0.0", "-0.0") and s["tiles"][TTG][0] == "—" and s["tiles"][ARR][0] == "—", s["tiles"])
+            [await fix(pg, at, 6, 0, None, 10) for _ in range(20)]; s = await st(pg); check("stopped_it_is_a_plan_at_cruising_speed_and_says_so", "at 20 kn" in s["tiles"][TTG][1] and "at 20 kn" in s["tiles"][ARR][1], s["tiles"]); await shot(pg, "390-stopped"); await close(ctx, "closing", errs)
+
         for f in PARTS(locals()):
             if not only or f.__name__ in only: await f()
         await b.close()
