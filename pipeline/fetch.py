@@ -561,7 +561,7 @@ def main():
             if g[0] not in NASA_COPY and polite.ndbc_only() and "m_buoy" not in report: buoys(report, BUOYS_S)   # the chart's third input, before the rest
             if not force and nasa_is_first(g[0]): nasa_first(g[0], grid_urls(*g[1:]), status, report, login); continue
             if news and hold(g[0], news, status, report): continue
-            get(g[0], grid_urls(*g[1:]), report, known_gone=bool((status.get(g[0]) or {}).get("unknownSince")), end=feed_end(g[0]))
+            get(g[0], grid_urls(*g[1:]), report, known_gone=bool((status.get(g[0]) or {}).get("unknownSince")), **({"end": feed_end(g[0])} if polite.ndbc_only() else {}))
         if force: ostia(report)   # only the Copernicus test build: the daily chart never swaps one product for another
         if "m_buoy" not in report: buoys(report)
         if os.environ.get("SFC_MUR_NASA", "0") == "1" and not force and not nasa_is_first("m_mur"): from_nasa("m_mur", status, report, login)   # first: no chart without the blend
