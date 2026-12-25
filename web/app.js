@@ -125,6 +125,7 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 // list saved while a copy is open brings nothing deleted back. Storage the phone cleared, or a damaged list, is never taken as a delete.
 const kept = {};   // list's name -> { get: this copy's list, form: an item as it's stored, holds: a delete beats a change, show: draws it (out: what it lost), raw: the text last read or saved here, objs: this copy's item for each one in raw, gone: deleted, here or by a note, and still in the stored list, heal: the stored list needs putting right }
 const keptRaw = k => { try { return localStorage.getItem('sfc.' + k); } catch (e) { return null; } };
+const keptHurt = new WeakMap();   // a group read from the store -> which of its fields were damaged there (crewsOk): they prove nothing, so an open copy that has them whole keeps its own
 const keptIn = (raw, k) => { let v; try { v = JSON.parse(raw); } catch (e) { return null; } if (!Array.isArray(v)) return null; v = v.filter(x => x && typeof x === 'object'); return k === 'crews' ? crewsOk(v) : v; };
 const keptHash = t => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
   a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
@@ -136,7 +137,7 @@ function keptIds(k, l) {   // the id of each item in a list: a group's own; a sp
     let at = id; for (let n = 2; used.has(at); n++) at = `${id}x${n}`; used.add(at); return at; });
 }
 const keptBase = id => id.replace(/^([mr][0-9a-z]{11})x\d+$/, '$1');   // what two alike have in common
-const goneAt = (k, id) => keptRaw(`gone.${k}.${id}`), isGone = (k, id, x) => { const t = goneAt(k, id); return t !== null && !(k === 'crews' && x && x.at > +t); };   // (a group joined again after it was left is a new one)
+const goneAt = (k, id) => keptRaw(`gone.${k}.${id}`), isGone = (k, id, x) => { const t = goneAt(k, id); return t !== null && !(k === 'crews' && x && x.at > +t && !(keptHurt.get(x) || []).includes('at')); };   // (a group joined again after it was left is a new one)
 const goneSet = (k, id, t) => { try { if (t) localStorage.setItem(`sfc.gone.${k}.${id}`, t); else localStorage.removeItem(`sfc.gone.${k}.${id}`); } catch (e) { /* a full phone: tried again once the list is saved */ } };
 try { for (const q of Object.keys(localStorage)) if (q.startsWith('sfc.gone.') && !(Date.now() - localStorage.getItem(q) < 365 * 864e5)) localStorage.removeItem(q); } catch (e) { /* private mode */ }
 const keptBy = ids => { const by = new Map(); ids.forEach((id, i) => { const b = keptBase(id), l = by.get(b); if (l) l.push(i); else by.set(b, [i]); }); return by; };
@@ -167,7 +168,9 @@ function keptJoin(k, v) {   // v, this copy's list, takes in what's stored now: 
     const w = was.get(m); if (!w) return m;
     if (ti.length === 1 && mi.length === 1 && here.has(m) && isGone(k, tIds[i], t) && !changed(m)) { at.gone.add(m); at.heal = true; out.push(m); return m; }
     if (keptTxt(t) === wTxt.get(m)) return m;
-    const a = at.form(w), n = at.form(m), c = at.form(t); for (const q of new Set([...Object.keys(a), ...Object.keys(c)])) if (JSON.stringify(a[q]) === JSON.stringify(n[q])) { if (c[q] === undefined) delete m[q]; else m[q] = c[q]; }   // field by field: what was changed here stays
+    const a = at.form(w), n = at.form(m), c = at.form(t), hurt = keptHurt.get(t) || []; for (const q of new Set([...Object.keys(a), ...Object.keys(c)])) if (JSON.stringify(a[q]) === JSON.stringify(n[q])) {
+      if (n[q] !== undefined && (hurt.includes(q) || (k === 'crews' && c[q] === undefined && ['j', 'm', 'mid'].includes(q)))) { at.heal = true; continue; }   // damaged there, or a group's invite or this phone's key in it is missing, which nothing in the app ever takes out: the stored one is put right
+      if (c[q] === undefined) delete m[q]; else m[q] = c[q]; }   // field by field: what was changed here stays
     return m; });
   all.forEach((m, j) => { if (took.has(m) || !here.has(m) || !was.has(m)) return; const b = keptBase(ids[j]);
     if ((emptied || noted(mBy.get(b).map(q => ids[q]), (tBy.get(b) || []).map(q => tIds[q]), was.get(m))) && !changed(m)) { left.add(m); out.push(m); } else at.heal = true; });   // deleted there; or nobody deleted it, and the stored list was an old one
@@ -10269,7 +10272,12 @@ const crewForm = ({ i, k, j, n, at, own, m, mid, lead, rn, gone, pr, fm, nr, kp,
   ...(pr ? { pr: 1 } : {}), ...(fm ? { fm } : {}), ...(nr != null ? { nr } : {}), ...(kp ? { kp: 1 } : {}), ...(ls ? { ls } : {}) });   // pr, fm, nr, kp, ls: a friendship (v0.30; ls: when it first couldn't be reached)
 const crewsAt = Date.now();
 // a saved group with no usable id or key is left out wherever the stored list is read (keptIn), so it can't stop the app or the others (one with only a broken invite code loses just that)
-const crewsOk = l => l.map(c => (c && typeof c === 'object' && c.j != null && !(typeof c.j === 'string' && CREW_KEY.test(c.j)) ? { ...c, j: undefined } : c)).filter(keysOk).map(c => ({ ...c, n: cleanStr(c.n, 40) || (c.pr ? '' : 'Fishing group'), at: okNum(c.at, 0, 1e14) ? c.at : crewsAt, ...(c.gone != null && !okNum(c.gone, 1, 1e14) ? { gone: undefined } : {}), ...(c.ls != null && !okNum(c.ls, 1, 1e14) ? { ls: undefined } : {}), ...('m' in c && !(typeof c.m === 'string' && CREW_KEY.test(c.m)) ? { m: undefined, mid: undefined } : {}) }));
+const crewsOk = l => l.map(c => {
+  const bad = [], at = okNum(c.at, 0, 1e14), n = cleanStr(c.n, 40), drop = q => { bad.push(q); return { [q]: undefined }; };
+  const x = { ...c, ...(c.j != null && !(typeof c.j === 'string' && CREW_KEY.test(c.j)) ? drop('j') : {}) }; if (!keysOk(x)) return null;
+  if (!at) bad.push('at'); if (!n && !c.pr) bad.push('n');
+  Object.assign(x, { n: n || (c.pr ? '' : 'Fishing group'), at: at ? c.at : crewsAt }, c.gone != null && !okNum(c.gone, 1, 1e14) ? drop('gone') : {}, c.ls != null && !okNum(c.ls, 1, 1e14) ? drop('ls') : {}, 'm' in c && !(typeof c.m === 'string' && CREW_KEY.test(c.m)) ? { ...drop('m'), ...drop('mid') } : {});
+  if (bad.length) keptHurt.set(x, bad); return x; }).filter(Boolean);
 const crewsBad = l => l.some(c => !keysOk(c) || (c.gone != null && !okNum(c.gone, 1, 1e14)) || (c.ls != null && !okNum(c.ls, 1, 1e14)));
 let crews = keptOpen('crews', { get: () => crews, form: c => crewForm(c), holds: true, show: crewsTaken });   // holds: a group left in one copy of the app stays left, whatever the other one noted about it meanwhile
 { let l = null; try { l = JSON.parse(kept.crews.raw); } catch (e) { /* nothing readable there */ } if (Array.isArray(l) && crewsBad(l)) keep('crews', crews, null, true); }   // taken out of the stored list too
@@ -10500,13 +10508,14 @@ function sentBack(c, list) {   // from a check, over everything kept (an answer 
   }
   return any;
 }
+function crewStill(c) { keptCheck(); if (!crews.some(x => x.i === c.i)) throw Object.assign(new Error('left'), { status: 401, left: true }); }   // left in another copy of the app since this was opened: nothing more goes there (the server may not know of it yet)
 async function crewSend(c, body) {
   await crewReady(c);
   const again = `p|${c.i}|${JSON.stringify(body)}`; if (sendOld(again)) await crewSync(c);
   const rt = await crewKeys(c), iv = crypto.getRandomValues(new Uint8Array(12)), del = sendDel(again);
   const pt = new TextEncoder().encode(JSON.stringify({ v: 1, ...body, by: crewMe() }));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(c.i) }, rt.key, pt));
-  sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/posts`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ct: bytesB64u(ct), iv: bytesB64u(iv), del: toHex(await sha256(del)), ...(body.t === 'bite' ? { notify: true } : {}) }) }); } catch (e) { sendOut.delete(del); if (e.status !== 401 && sentAfterAll(c, again, del, crewPosts(c.i))) return; throw e; } finally { sendOut.delete(del); }   // notify: the others' phones buzz (v0.23)
+  crewStill(c); sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/posts`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ct: bytesB64u(ct), iv: bytesB64u(iv), del: toHex(await sha256(del)), ...(body.t === 'bite' ? { notify: true } : {}) }) }); } catch (e) { sendOut.delete(del); if (e.status !== 401 && sentAfterAll(c, again, del, crewPosts(c.i))) return; throw e; } finally { sendOut.delete(del); }   // notify: the others' phones buzz (v0.23)
   sentGot(again, r.id, del);
   const seen = store.get('crewSeen', {}); seen[c.i] = Math.max(seen[c.i] || 0, tsOk(r.ts) ? r.ts : 0); store.set('crewSeen', seen);
   await crewSync(c).catch(() => {});   // it's sent: a check that fails right after doesn't make it unsent
@@ -10832,10 +10841,10 @@ function crewTellCard(ll) {
       if (sent.length) store.set('crewLast', sent.map(c => c.i));
       renderCrews(); drawCrew();
       if (!failed.length) { toast(`Sent to ${sent.length > 1 && !sent.some(c => c.pr) ? `${sent.length} groups` : toWords(sent)}.`); if (sent.length === 1) crewOpen(sent[0].i, false); else { $('#crewCard').hidden = true; crewView = null; } return; }
-      b.disabled = false; sendLbl();
+      b.disabled = false; sendLbl(); const left = failed.filter(([, e2]) => e2.left).map(([c]) => c), off = failed.filter(([, e2]) => !e2.left);
       if (which) for (const x of which.querySelectorAll('button')) { const ok = sent.some(c => c.i === x.dataset.g); if (ok) { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); } }   // only the ones that didn't go stay picked
       sendLbl();
-      toast(`${sent.length ? `Sent to ${sent.map(c => toWords([c])).join(', ')}. ` : ''}${failed.some(([, e2]) => e2.status === 429) ? 'A group is busy: try it again in a few minutes.' : `Couldn’t reach ${failed.length > 1 ? 'the others' : sent.length ? toWords([failed[0][0]]) : failed[0][0].pr ? failed[0][0].n : 'the group'}. Check your signal and try again.`}`, 5500);
+      toast(`${sent.length ? `Sent to ${sent.map(c => toWords([c])).join(', ')}. ` : ''}${left.length ? `You left ${left.map(c => toWords([c])).join(', ')} in another window, so nothing was sent there. ` : ''}${!off.length ? '' : off.some(([, e2]) => e2.status === 429) ? 'A group is busy: try it again in a few minutes.' : `Couldn’t reach ${off.length > 1 ? 'the others' : sent.length || left.length ? toWords([off[0][0]]) : off[0][0].pr ? off[0][0].n : 'the group'}. Check your signal and try again.`}`.trim(), 5500);
     };
   });
 }
@@ -11162,6 +11171,7 @@ function liveStop(quiet) {   // quiet: nothing to tell the server (it doesn't kn
   return quiet ? Promise.resolve('sent') : liveHalt(gs);
 }
 function liveDrop(c, tell) {   // left or removed from a group you share with. tell: the server hears it too (leaving, which may have to wait for signal)
+  liveSync();   // stopped or changed in another copy meanwhile: that's the share that counts, not the one remembered here
   if (!liveShare || !liveShare.to.includes(c.i)) return;
   liveShare.to = liveShare.to.filter(i => i !== c.i); if (!liveShare.to.length) liveStop(true); else { liveKeep(); liveUI(); }
   if (tell) liveHalt([c]);
@@ -11240,7 +11250,7 @@ async function chatSend(c, x, g = null) {   // g (v0.30): a group's invite, sent
   const again = `c|${c.i}|${g ? g.i : ''}|${x}`;
   if (sendOld(again)) { const n = sendTok.get(again).length; await chatSync(c); if ((sendTok.get(again) || []).length < n) return; }   // it did go through
   const rt = await crewKeys(c), del = sendDel(again), sealed = await crewSeal(c, 'chat', { v: 1, x, by: crewMe(), ...(g ? { g } : {}) });
-  sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) }); } catch (e) { sendOut.delete(del); if (e.status !== 401 && sentAfterAll(c, again, del, crewChat(c.i))) return; throw e; } finally { sendOut.delete(del); }
+  crewStill(c); sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) }); } catch (e) { sendOut.delete(del); if (e.status !== 401 && sentAfterAll(c, again, del, crewChat(c.i))) return; throw e; } finally { sendOut.delete(del); }
   sentGot(again, r.id, del); const ts = tsOk(r.ts) ? r.ts : srvNow();
   setCrewChat(c.i, crewChat(c.i).filter(m => m.id !== r.id).concat([{ id: r.id, ts, ...(CREW_MID(c.mid) ? { m: c.mid } : {}), by: crewMe() || 'Me', x, ...(g ? { g } : {}) }]).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
   chatCl.set(c.i, Math.max(chatCl.get(c.i) || 0, ts));
@@ -11292,7 +11302,7 @@ function crewChatOpen(id) {
       try { await chatSend(c, x); f.value = ''; chatSeenNow(id); chatPaint(c); const sc = chatScroller(); sc.scrollTop = sc.scrollHeight; renderCrews(); }
       catch (e) {
         if (e.status === 401) { crewGone(c); if (c.pr && c.gone) { if (chatView === id) crewChatOpen(id); return; } }   // v0.30: the friendship ended: friends.js said so; the chat shows it ended (no Send)
-        toast(e.status === 429 ? 'The group is busy: try again in a few minutes.' : 'Couldn’t send. Check your signal and try again: your message is still there.', 5000); }
+        toast(e.left ? `You left ${toWords([c])} in another window, so it wasn’t sent.` : e.status === 429 ? 'The group is busy: try again in a few minutes.' : 'Couldn’t send. Check your signal and try again: your message is still there.', 5000); }
       finally { b.disabled = false; b.textContent = 'Send'; }
     };
     if (!ended) el.querySelector('#chGo').onclick = send;
