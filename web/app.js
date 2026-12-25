@@ -10516,7 +10516,7 @@ function sentBack(c, list) {   // from a check, over everything kept (an answer 
     sentGot(k, x.id, t.del); any = true;
     // a chat message still in the box because "couldn't send": it went after all, so the box is emptied and the same words later are a new message.
     // A spot whose form is still open: Send again within the hour is the same one, not a second (a bite: within the 5 minutes; the next one may be a new fish)
-    if (x.a) { if (shareCall('wentAfterAll', c.i, x.a)) toast('That did go through.'); }
+    if (x.a) { const say = shareCall('wentAfterAll', c.i, x.a); if (say) toast(say, 4000); }
     else if (!x.t) { const f = chatOn() && chatView === c.i ? $('#chText') : null; if (f && f.value.trim() === x.x) { f.value = ''; toast('That message did go through.'); } }
     else { sendTok.set(k, (sendTok.get(k) || []).concat({ ...t, got: 1 })); sendKeep(); toast(x.t === 'bite' ? 'That bite did go through.' : 'That spot did go through.'); }
     break;
@@ -10925,7 +10925,7 @@ async function crewPoll(full = false) {
   try {
     for (const c of crewsOn().slice()) {
       try { const seen = store.get('crewSeen', {})[c.i] || 0; for (const p of await crewSync(c, full)) if (!crewMine(p.id) && !(p.m && p.m === c.mid) && p.ts > seen) fresh.push([c, p]);
-        if ((chatCl.get(c.i) || 0) > chatNewest(c.i)) for (const m of await chatSync(c)) if (!crewMine(m.id) && !(m.m && m.m === c.mid) && m.ts > chatSeenAt(c.i) && chatView !== c.i) freshChat.push([c, m]); }
+        if ((chatCl.get(c.i) || 0) > chatNewest(c.i) || shareCall('waiting', c.i)) for (const m of await chatSync(c)) if (!crewMine(m.id) && !(m.m && m.m === c.mid) && m.ts > chatSeenAt(c.i) && chatView !== c.i) freshChat.push([c, m]); }
       catch (e) { if (e.status === 401) crewGone(c); }
     }
   } finally { crewBusy = false; }
@@ -11248,7 +11248,7 @@ const chatDay = ts => { const d = dayGap(ts - chatSkew); return d <= 0 ? 'today'
 const chatAgain = new Set();   // chats read again from the start, once
 async function chatSync(c, full = false) {   // new messages, and the deleted ones dropped (every check lists them: v0.23.1); returns those new here
   await crewReady(c);
-  const again = !!SH && !chatAgain.has(c.i) && crewChat(c.i).concat(crewKept(c.i).filter(k => srvNow() - k.ts < CHAT_DAYS * 864e5)).some(m => !m.a && typeof m.x === 'string' && m.x.endsWith(SH.tail)); if (again) full = true;   // one came in on an older version, which kept only its words
+  const again = !!SH && !chatAgain.has(c.i) && crewChat(c.i).concat(crewKept(c.i).filter(k => srvNow() - k.ts < CHAT_DAYS * 864e5)).some(m => !m.a && typeof m.x === 'string' && m.x.endsWith(SH.tail)); if (again || shareCall('waiting', c.i)) full = true;   // one came in on an older version, which kept only its words
   const rt = await crewKeys(c), old = crewChat(c.i), seen = new Set(old.map(m => m.id)), got = [], gone = new Set();
   let since = full ? 0 : chatNewest(c.i), j = null;
   for (let page = 0; page < 12; page++) {
@@ -11263,14 +11263,14 @@ async function chatSync(c, full = false) {   // new messages, and the deleted on
   if (namesDue(c) || got.some(m => crewStranger(c, m.m))) await chatNamesLoad(c);   // someone new: the member list, fresh
   if (again) { chatAgain.add(c.i); const by = new Map(got.filter(m => m.a).map(m => [m.id, m])), kept = crewKept(c.i);   // the copies kept from it too
     if (kept.some(k => !k.a && by.has(k.id))) setCrewKept(c.i, kept.map(k => (!k.a && by.has(k.id) ? { ...k, x: by.get(k.id).x, a: by.get(k.id).a, ...(by.get(k.id).m && by.get(k.id).m === c.mid ? { me: 1 } : {}) } : k))); }
-  if (shareCall('synced', c)) toast('That did go through.');
+  { const say = shareCall('synced', c, full); if (say) toast(say, 4000); }
   if (back || again) chatPaint(c);   // its Delete, or its card
   return got.filter(m => !seen.has(m.id) && !gone.has(m.id));
 }
 async function chatSend(c, x, g = null, a = null) {   // g (v0.30): a group's invite, sent to a friend. a: shared spots or catches (friends.js), already checked; x is then what an older app shows
   await crewReady(c);
   const mx = a ? shareCall('words', a) : x, again = chatKey(c, { g, a, x: mx });
-  if (sendOld(again)) { const n = sendTok.get(again).length; await chatSync(c); if ((sendTok.get(again) || []).length < n) return; }   // it did go through
+  if (sendOld(again)) { const n = sendTok.get(again).length; await chatSync(c, true); if ((sendTok.get(again) || []).length < n) return; }   // it did go through
   const rt = await crewKeys(c), del = sendDel(again), sealed = await crewSeal(c, 'chat', { v: 1, x, by: crewMe(), ...(g ? { g } : {}), ...(a ? { a } : {}) });
   crewStill(c); sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) }); } catch (e) { sendOut.delete(del); if (e.status !== 401 && sentAfterAll(c, again, del, crewChat(c.i))) return; throw e; } finally { sendOut.delete(del); }
   sentGot(again, r.id, del); const ts = tsOk(r.ts) ? r.ts : srvNow();
@@ -11858,7 +11858,7 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
 } catch (e) { console.error(e); FR = null; const f = $('#friendSec'); if (f) f.hidden = true; }   // a mistake in Friends: the groups as they were
 // ---------- spots and catches in a chat (friends.js, sfcChatShareStart): its own piece, CFG.chatShare; without it a chat is its words ----------
 if (CFG.chatShare && !NATIVE && crewApi() && typeof window.sfcChatShareStart === 'function') try {
-  SH = window.sfcChatShareStart({ $, esc, emo, store, toast, okNum, cleanStr, CREW_MID, inBox, TYPES, BTAGS, btagList, hasPos, crewMe, meField, takeMe, crewCard, crewChatOpen, chatStop, chatOn, chatPaint, chatSend, liveCard, renderCrews, palSure, crewNm, sync: c => chatSync(c), mine: c => crewChat(c.i).filter(m => crewMine(m.id) || (!!m.m && m.m === c.mid)),
+  SH = window.sfcChatShareStart({ $, esc, emo, store, toast, okNum, cleanStr, CREW_MID, inBox, TYPES, BTAGS, btagList, hasPos, crewMe, meField, takeMe, crewCard, crewChatOpen, chatStop, chatOn, chatPaint, chatSend, liveCard, renderCrews, palSure, crewNm, sync: c => chatSync(c, true), mine: c => crewChat(c.i).filter(m => crewMine(m.id) || (!!m.m && m.m === c.mid)),
     gps: (la, lo) => gps(L.latLng(la, lo)), placeNote: (la, lo) => placeNote(L.latLng(la, lo)), mpaReady: () => !!MPAS,
     mpaLoad: () => (mpaLoading || (mpaLoading = loadMpa().then(() => { const c = MPAS && chatOn() && crews.find(x => x.i === chatView); if (c) chatPaint(c); setTimeout(() => { mpaLoading = null; }, 20000); }))),
     members: c => { crewMemMemo.delete(c.i); return crewMembers(c); }, memName: (c, m) => { const l = chatNames.get(c.i); return l && l.n[m.mid] ? memberName(l, m.mid) : m.n; }, gone: crewGone, seen: chatSeenNow, log: () => DB.all(),

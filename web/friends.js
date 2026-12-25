@@ -495,14 +495,16 @@ window.sfcChatShareStart = B => {
     if (now >= o.end) { go(o); return; }
     paint();
   }
+  const DUP = 'Some of these did go the first time, so nothing was sent now. Check what’s left.';
   const shutOut = w => `Not sent: your ${w}. The server isn’t letting this phone into this chat right now.`;
   function stop(why) {   // nothing had left the phone
     const o = out; if (!o || o.posting) return; clearInterval(o.timer); out = null; const w = nOf(o.a.k, o.a.l.length); store.set('shareOut', why === 'hidden' ? { w, at: Date.now(), off: 1 } : null);   // off: kept until the reason has been on screen, since the app may be closing
-    if (why === 'tap') { toast('Stopped. Nothing was sent.', 4000); const b = $('#chPlus'); if (b) b.focus({ preventScroll: true }); }
+    const may = tries.some(t => t.id === o.id && t.keys.some(k => o.keys.includes(k)));   // sent once before, with no answer
+    if (why === 'tap') { toast(may ? 'Stopped. Nothing was sent now, but the first try may have gone. Look in the chat.' : 'Stopped. Nothing was sent.', may ? 6000 : 4000); const b = $('#chPlus'); if (b) b.focus({ preventScroll: true }); }
     else if (why === 'left') toast(`Not sent: you left the chat before your ${w} went.`, 6000);
-    else { const may = tries.some(t => t.id === o.id && t.j === JSON.stringify(o.a));   // sent once before, with no answer
+    else {
       failed = { id: o.id, p: o.p, a: o.a, why: (why === 'hidden' ? `Your ${w} didn’t go: the app was closed or in the background before the 10 seconds were up.` : why === 'new' ? 'Someone new joined since you checked, so nothing was sent. Check who gets it.' : why === 'changed' ? 'Something you picked was changed or deleted meanwhile, so nothing was sent.'
-        : why === 'over' ? shutOut(w) : why === 'dup' ? 'Some of these did go the first time, so nothing was sent now. Check what’s left.' : `No signal, so your ${w} didn’t go.`) + (may ? ' The first try may have gone, though. Look in the chat first.' : '') }; }
+        : why === 'over' ? shutOut(w) : why === 'dup' ? DUP : `No signal, so your ${w} didn’t go.`) + (may ? ' The first try may have gone, though. Look in the chat first.' : '') }; if (!here(o)) toast(failed.why, 6000); }
     paint();
   }
   async function go(o) {
@@ -511,7 +513,7 @@ window.sfcChatShareStart = B => {
       if (tries.some(t => t.id === o.id)) { await soon(B.sync(c)); if (out !== o) return; }
       const ms = await soon(B.members(c)), have = new Set((o.a.k === 's' ? spotsNow() : await catchesNow()).map(x => x.key)); if (out !== o) return;
       const why = away(o) || (ms.some(m => !o.mids.has(m.mid)) ? 'new' : !canGet(c) ? 'over' : o.keys.some(k => !have.has(k)) ? 'changed' : null); if (why) { stop(why); return; }
-    } catch (e) { if (out !== o) return; stop(e.status === 401 ? 'over' : 'signal'); if (e.status === 401) { B.gone(c); if (here(o)) B.crewChatOpen(o.id); } return; }
+    } catch (e) { if (out !== o) return; if (e.status === 401) B.gone(c); if (out !== o) return; stop(e.status === 401 ? 'over' : 'signal'); if (e.status === 401 && here(o)) B.crewChatOpen(o.id); return; }
     const j = JSON.stringify(o.a), had = B.mine(c).filter(m => m.a && JSON.stringify(m.a) === j).map(m => m.id);
     o.posting = true; store.set('shareOut', { w: nOf(o.a.k, o.a.l.length), at: Date.now(), post: 1 }); paint();
     try {
@@ -521,22 +523,24 @@ window.sfcChatShareStart = B => {
       out = null; if (!closing) store.set('shareOut', null); const w = nOf(o.a.k, o.a.l.length);   // (closing: that's why there was no answer, so it's said at the next opening)
       if (e.status === 401) { B.gone(c); if (here(o)) { failed = { id: o.id, p: o.p, a: o.a, why: shutOut(w) }; B.crewChatOpen(o.id); } else toast(shutOut(w), 6000); return; }
       const why = e.status === 429 ? `The group is busy, so your ${w} didn’t go. Try again in a few minutes.` : e.status >= 400 && e.status < 500 ? `The server didn’t take your ${w}, so nothing was sent.` : `No answer, so your ${w} may or may not have gone. Look in the chat before you send ${o.a.l.length === 1 ? 'it' : 'them'} again.`;
-      if (!(e.status >= 400 && e.status < 500)) tries = tries.concat({ id: o.id, j, keys: o.keys, had }).slice(-50);
+      if (!(e.status >= 400 && e.status < 500)) tries = tries.concat({ id: o.id, j, keys: o.keys, had, looks: 0 }).slice(-50);
       failed = { id: o.id, p: o.p, why, a: o.a }; if (here(o)) paint(); else toast(why, 6000);
     }
   }
-  function wentAfterAll(id, a) {   // the chat shows that one with no answer did go: it's marked as sent, and never goes a second time from the box, the check screen or the countdown -> true to say so
-    const j = JSON.stringify(a), t = tries.find(x => x.id === id && x.j === j), same = x => JSON.stringify(x) === j; let any = !!t; if (t) { tries = tries.filter(x => x !== t); sent(id, t.keys); }
-    const left = l => l.filter(k => !t || !t.keys.includes(k));   // picked again, and not among those that went
-    if (failed && failed.id === id && failed.a && same(failed.a)) { failed = null; any = true; }
+  function wentAfterAll(id, a) {   // the chat shows that one with no answer did go: it's marked as sent, and never goes a second time from the box, the check screen or the countdown -> what to say, or ''
+    const j = JSON.stringify(a), t = tries.find(x => x.id === id && x.j === j), same = x => JSON.stringify(x) === j; let any = !!t, other = false; if (t) { tries = tries.filter(x => x !== t); sent(id, t.keys); }
+    const left = l => l.filter(k => !t || !t.keys.includes(k));   // picked again, and not among those that went. other: all of them went, but as they were the first time (without the place, say)
+    if (failed && failed.id === id) { const on = [...failed.p.on], l = failed.a && same(failed.a) ? [] : left(on);
+      if (l.length < on.length || !on.length) { any = true; if (l.length) { failed.p.on = new Set(l); failed.a = null; failed.why = DUP; } else { if (failed.a && !same(failed.a)) other = true; failed = null; } } }
     if (out && !out.posting && out.id === id && (same(out.a) || left(out.keys).length < out.keys.length)) { any = true; const l = same(out.a) ? [] : left(out.keys);
-      if (l.length) { out.p.on = new Set(l); stop('dup'); } else { clearInterval(out.timer); sent(id, out.keys); out = null; store.set('shareOut', null); } }
-    if (P && P.id === id && $('#crewCard').dataset.kind === 'share' && !$('#crewCard').hidden) { const p = P, l = p.on.size && same(pack(p)) ? [] : left([...p.on]);
-      if (l.length < p.on.size) { any = true; if (!l.length) P = null; else p.on = new Set(l); setTimeout(() => { if (P === p) { if (p.on2) check(p); else pick(); } else if (!P) B.crewChatOpen(id); }, 0); } }
-    if (any) paint(); return any;
+      if (l.length) { out.p.on = new Set(l); stop('dup'); } else { if (!same(out.a)) other = true; clearInterval(out.timer); out = null; store.set('shareOut', null); } }
+    if (P && P.id === id && $('#crewCard').dataset.kind === 'share' && !$('#crewCard').hidden) { const p = P, eq = p.on.size && same(pack(p)), l = eq ? [] : left([...p.on]);
+      if (l.length < p.on.size) { any = true; if (!l.length) { if (!eq) other = true; P = null; } else p.on = new Set(l); setTimeout(() => { if (P === p) { if (p.on2) check(p); else pick(); } else if (!P) B.crewChatOpen(id); }, 0); } }
+    if (any) paint(); return !any ? '' : other ? 'The first one did go through, as it was then. Nothing was sent now.' : 'That did go through.';
   }
-  function synced(c) {   // after each look at the chat: is one with no answer in it? (sendTok, app.js, forgets after an hour; a boat can be out of signal for longer)
-    let any = false; for (const t of tries.filter(x => x.id === c.i)) if (B.mine(c).some(m => m.a && !t.had.includes(m.id) && JSON.stringify(m.a) === t.j) && wentAfterAll(c.i, JSON.parse(t.j))) any = true; return any;
+  const waiting = id => tries.some(t => t.id === id && t.looks < 3);   // one with no answer: the next looks read the whole chat, since a message sent after it would hide it
+  function synced(c, full) {   // after each look at the chat: is one with no answer in it? (sendTok, app.js, forgets after an hour; a boat can be out of signal for longer)
+    let say = ''; for (const t of tries.filter(x => x.id === c.i)) { if (full) t.looks++; if (B.mine(c).some(m => m.a && !t.had.includes(m.id) && JSON.stringify(m.a) === t.j)) say = wentAfterAll(c.i, JSON.parse(t.j)) || say; } return say;
   }
   function paint() {   // the box above the message field
     const box = $('#chShare'); if (!box || !B.chatOn()) return; const id = B.chatView, c = group(id), was = box.dataset.show || '';
@@ -546,10 +550,10 @@ window.sfcChatShareStart = B => {
     if (show !== was || (show && !box.firstChild) || show === 'fail') {
       box.dataset.show = show; const held = box.contains(document.activeElement), w = show && out ? nOf(out.a.k, out.a.l.length) : '';
       if (show === 'count' || show === 'look') box.innerHTML = `<div class="shbox shgo" role="group" aria-labelledby="shSay"><b id="shSay">Sending ${w} to ${esc(nameOf(c))} ${show === 'count' ? 'in <span id="shLeft"></span>…' : '…'}</b><p id="shYet">Nothing has left your phone yet.</p><div class="shbar" aria-hidden="true"><i></i></div><button type="button" class="btn big shbig" id="shStop" aria-describedby="shSay shYet">Stop, don’t send</button></div>`;
-      else if (show === 'post') box.innerHTML = `<div class="shbox shgo"><b>Sending ${w} to ${esc(nameOf(c))}…</b></div>`;
+      else if (show === 'post') box.innerHTML = `<div class="shbox shgo" id="shOut" tabindex="-1"><b>Sending ${w} to ${esc(nameOf(c))}…</b></div>`;
       else if (show === 'fail') box.innerHTML = `<div class="shbox" role="alert"><p>${esc(failed.why)}</p><div class="cwb">${canGet(c) ? '<button type="button" class="btn" id="shAgain">Check and send again</button>' : ''}<button type="button" class="btn ghost" id="shForget">Forget it</button></div></div>`;
       else if (was) box.innerHTML = '';
-      if (held) { const f = box.querySelector('#shStop, #shAgain, #shForget'); if (f) f.focus({ preventScroll: true }); }
+      if (held) { const f = box.querySelector('#shStop, #shAgain, #shForget, #shOut'); if (f) f.focus({ preventScroll: true }); }
       if (show) box.onclick = async e => {
         if (e.target.closest('#shStop')) stop('tap');
         else if (e.target.closest('#shForget')) { failed = null; paint(); }
@@ -562,13 +566,15 @@ window.sfcChatShareStart = B => {
     if (show === 'count') { box.querySelector('#shLeft').textContent = left; box.querySelector('.shbar i').style.width = `${Math.max(0, (out.end - performance.now()) / WAIT * 100)}%`; }
   }
   const quit = () => { if (out && !out.posting) stop('hidden'); };
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') quit(); else paint(); }); window.addEventListener('pagehide', () => { closing = true; quit(); }); window.addEventListener('pageshow', () => { closing = false; paint(); });
+  const cut = () => { if (out && out.posting) store.set('shareOut', { ...store.get('shareOut', {}), off: 1 }); };   // closed on the way
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') quit(); else paint(); }); window.addEventListener('pagehide', () => { closing = true; quit(); cut(); }); window.addEventListener('pageshow', () => { closing = false; paint(); });
   const lastTime = () => {   // one cut short by the app closing: said once. Still counting, as far as it says: another window may be, so wait it out
     const s = store.get('shareOut', null); if (!s || typeof s !== 'object' || typeof s.w !== 'string' || out || failed) return; const age = Date.now() - s.at;
-    if (!s.off && age >= 0 && age < 40e3) { setTimeout(lastTime, 41e3 - age); return; }
+    const max = s.post ? 120e3 : 40e3;
+    if (!s.off && age >= 0 && age < max) { setTimeout(lastTime, max + 1000 - age); return; }
     store.set('shareOut', null); toast(s.post ? `The app closed while your ${s.w.slice(0, 20)} ${/^1 /.test(s.w) ? 'was' : 'were'} on the way, and may or may not have gone. Look in the chat.` : `Your ${s.w.slice(0, 20)} didn’t go: the app closed before the 10 seconds were up.`, 7000); };
   setTimeout(lastTime, 1500);
 
-  return { clean, words, tail: TAIL, body, tap, plusHtml, wire, paint, wentAfterAll, synced,
+  return { clean, words, tail: TAIL, body, tap, plusHtml, wire, paint, wentAfterAll, synced, waiting,
     test: { clean, redraw: () => redraw && redraw(), fits, size, get marks() { return B.marks; }, pack: () => P && pack(P), state: () => (out ? (out.posting ? 'post' : out.looking ? 'look' : 'count') : failed ? 'fail' : ''), CT_MAX } };
 };
