@@ -361,6 +361,7 @@ let stampLast = null;   // the label's words as last said (stampSay)
     const r = low.getBoundingClientRect(), tb = foot(top); if (tb) { root.setProperty('--tb', `${Math.round(tb + 5)}px`); const a = act.getBoundingClientRect(), low0 = a.height && a.top > nav.getBoundingClientRect().bottom ? a.top : r.height ? r.top : innerHeight, tab = $('#navFull').getBoundingClientRect(), nb = foot([nav, ...(tab.width && $('#recPill').getBoundingClientRect().right > tab.left ? [$('#navFull')] : [])]) || tb, vb = Math.max(tb, nb, foot([...left.children, $('#navFull'), $('#navBack')])) + 6;
       root.setProperty('--nb', `${Math.round(Math.min(nb + 5, low0 - 54))}px`); root.setProperty('--vb', `${Math.round(vb > low0 - 60 ? tb + 6 : vb)}px`);
       root.setProperty('--nvb', `${Math.round(nav.getBoundingClientRect().bottom)}px`);   // on a low screen a recording stands in the panel's own foot
+      if (tab.width) root.setProperty('--nfw', `${Math.ceil(tab.width)}px`);   // beside Full map, however wide its words are
       root.setProperty('--ndb', `${Math.round($('#navDash').getBoundingClientRect().bottom)}px`);   // held sideways, Go To's two buttons stand in the big panel's lower left corner
       // the open key stops above whatever is open below it, with room for a running recording between them
       const under = Math.min(low0, ...[...over, ab].map(e => e.getBoundingClientRect()).filter(b => b.height && b.left < innerWidth / 2).map(b => b.top)), key = $('#legend').getBoundingClientRect(), pill = $('#recPill').getBoundingClientRect();
