@@ -35,7 +35,7 @@ def moved(at, uv, hours): return (at[0] + uv[1] / 1e5 * hours * 3600 / KM, at[1]
 def nm(a, b): return math.hypot((b[0] - a[0]) * KM, (b[1] - a[1]) * KM * math.cos(math.radians(a[0]))) / NM
 ms = lambda t: int(t.timestamp() * 1000)
 MOCK = """(() => { const on = new Map(); let n = 0, last = null; const g = { watchPosition(a, b) { const k = ++n; on.set(k, [a, b]); if (last) setTimeout(() => on.has(k) && a(last), 0); return k; }, clearWatch(k) { on.delete(k); },
-    getCurrentPosition(a, b) { setTimeout(() => window.__once ? a(window.__once()) : b({ code: 2 }), 5); } };
+    getCurrentPosition(a, b) { setTimeout(() => window.__once ? a(window.__once()) : b({ code: 2 }), window.__slow || 5); } };
   Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => g });
   const pos = (lat, lon, accuracy = 6, old = 0) => ({ coords: { latitude: lat, longitude: lon, accuracy, speed: .2, heading: 170 }, timestamp: Date.now() - old }); window.__pos = pos;
   window.__fix = (...a) => { last = pos(...a); for (const [f] of [...on.values()]) f(last); };
@@ -116,10 +116,9 @@ async def main():
             want = moved(moved(SEA, PAST_UV, 9), FC_UV, 3.25)
             check("measured_first_then_forecast", nm((w['lat'], w['lon']), want) < .25 and w['m'] > 8 and w['f'] > 3, [w, want]); check("smaller_area_when_measured", 2.6 < w['r'] < 3.3, w['r'])
             check("says_measured_then_forecast", 'measured, then forecast' in s['card'], s['card']); await close(ctx, 'measured', pg)
-            ctx, pg = await page(paddies=[m], past=measured(drop=(5, 8))); await js(pg, "sfcT.pad.open('kaaaaaaaa')", 1200); w = (await st(pg))['at'][0]
-            check("a_short_radar_gap_is_bridged", not w['gap'] and w['r'] >= 2.6, w); await close(ctx, 'bridge', pg)
-            ctx, pg = await page(paddies=[mark(hours=20.25)], past=measured(drop=(2, 5, 8, 11, 14, 17))); await js(pg, "sfcT.pad.open('kaaaaaaaa')", 1200); s = await st(pg)
-            check("a_long_radar_gap_isnt", s['at'][0]['gap'] and 'No current reading here' in s['card'], [s['at'], s['card']]); await close(ctx, 'longgap', pg)
+            for name, drop, ok in (("six_hours", (5, 8), True), ("nine_hours", (5, 8, 11), False)):   # hours with no reading of their own, whichever side they're filled from
+                ctx, pg = await page(paddies=[mark(hours=20.25)], past=measured(drop=drop)); await js(pg, "sfcT.pad.open('kaaaaaaaa')", 1200); s = await st(pg); w = s['at'][0]
+                check(f"a_hole_of_{name}", (not w['gap'] and w['r'] > 5.5 and w['h'] >= 5.5) if ok else (w['gap'] and s['areas'] == 0 and 'No current reading here' in s['card']), [w, s['card']]); await close(ctx, name, pg)   # (5.5: the forecast's own table; measured all the way it would be 4.7)
             # the signal comes back: the measured current takes the forecast's place
             ctx, pg = await page(at=FIX, paddies=[mark(hours=0)]); pg.net['on'] = False; s = await later(pg, 9); a = s['at'][0]
             d = json.loads(measured()); 
@@ -127,6 +126,18 @@ async def main():
                 for k in range(3): g['h'].append(g['h'][-1] + 3); g['u'].append(g['u'][-1]); g['v'].append(g['v'][-1])
             pg.net.update(on=True, fc=forecast(later=9), past=json.dumps(d)); await js(pg, "sfcT.pad.fresh()", 2500); s = await st(pg, 500); c = s['at'][0]
             check("measured_replaces_forecast", a['m'] == 0 and c['m'] > 4 and c['lon'] < a['lon'] - .02, [a, c]); await close(ctx, 'back', pg)
+
+        async def weak_signal():   # the area never vanishes because a new forecast came and the big file of measured hours didn't
+            ctx, pg = await page(paddies=[mark(hours=0)]); pg.net['on'] = False; s = await later(pg, 14); a = s['at'][0]; pg.net.update(on=True, fc=forecast(later=14)); await js(pg, "sfcT.pad.fresh()", 2500); c = (await st(pg, 500))['at'][0]
+            check("area_stays_when_the_signal_is_weak", a['r'] and c['r'] and abs(c['r'] - a['r']) < .3 and nm((a['lat'], a['lon']), (c['lat'], c['lon'])) < .3, [a, c])
+            _, p2 = await page(at=FIX + datetime.timedelta(hours=14.2), ctx=ctx, fc=forecast(later=14)); c = (await st(p2, 1200))['at'][0]; check("and_after_the_app_is_opened_again", c['r'] and nm((a['lat'], a['lon']), (c['lat'], c['lon'])) < .4, c)
+            check("what_is_kept_has_no_position", '32.9' not in (w := await p2.evaluate("localStorage.getItem('sfc.paddyWay')")) and '117.' not in w, w[:200]); await close(ctx, 'weak', p2)
+            ctx, pg = await page(paddies=[mark(hours=20.25)], past=measured(), store="Object.defineProperty(Navigator.prototype, 'onLine', { get: () => false });"); s = await st(pg, 1500); check("opened_with_no_signal_uses_the_saved_file", s['at'][0]['r'], s['at']); await close(ctx, 'offline', pg)
+            ctx, pg = await page(paddies=[mark(hours=20.25)]); await js(pg, "sfcT.pad.open('kaaaaaaaa')", 1500); s = await st(pg); check("not_loaded_isnt_called_no_reading", s['at'][0]['need'] and 'loaded' in s['card'] and 'No current reading' not in s['card'] and s['areas'] == 0, [s['at'], s['card']]); await close(ctx, 'need', pg)
+
+        async def clock():   # a phone clock that was ahead when it was marked: no small, sure area that never grows
+            ctx, pg = await page(paddies=[mark(hours=-3)]); await js(pg, "sfcT.pad.open('kaaaaaaaa')", 700); s = await st(pg); check("marked_later_than_now_isnt_guessed", s['at'][0]['clock'] and s['at'][0]['r'] is None and s['areas'] == 0 and 'clock' in s['card'], [s['at'], s['card']])
+            await pg.evaluate("a => { window.__once = () => window.__pos(...a); }", list(SEA)); s = await press(pg, '#pdSee', 700); x = s['list'][0]['s'][0]; check("seen_again_puts_it_right", abs(x['t'] - await pg.evaluate("Date.now()")) < 60000 and s['at'][0]['r'] and s['at'][0]['r'] < .5, [x, s['at']]); s = await later(pg, 3); check("and_it_grows_again", s['at'][0]['r'] > .8, s['at']); await close(ctx, 'clock', pg)
 
         async def nothing_known():   # outside the radar's reach, and after two days
             ctx, pg = await page(paddies=[mark(FAR, 3)]); await js(pg, "sfcT.pad.open('kaaaaaaaa')", 700); s = await st(pg); w = s['at'][0]
@@ -146,6 +157,9 @@ async def main():
             s = await press(pg, '#pdMore', 300); check("more_shows_what_was_kept", 'First marked' in s['card'] and "117° 45.000" in s['card'], s['card'])
             s = await press(pg, '#pdGone', 400); check("gone_deletes", s['list'] == [] and not s['open'] and s['dots'] == 0 and s['areas'] == 0, s)
             s = await js(pg, "document.querySelector('#toast .undo').click()", 400); check("gone_can_be_undone", len(s['list']) == 1 and s['dots'] == 1, s['list'])
+            await js(pg, "sfcT.pad.open('kaaaaaaaa')", 400); w = (await st(pg))['at'][0]; await pg.evaluate("a => { window.__once = () => window.__pos(...a); window.__slow = 900; }", [w['lat'], w['lon']]); n = len(s['list'][0].get('s', []))
+            await js(pg, "(document.querySelector('#pdSee').click(), document.querySelector('#pdSee').click())", 100); await pg.wait_for_timeout(1500); s = await st(pg); check("a_double_tap_counts_once", len(s['list'][0].get('s', [])) == n + 1, s['list'])
+            await js(pg, "document.querySelector('#pdSee').click()", 100); await press(pg, '#pdX', 100); await pg.wait_for_timeout(1500); s = await st(pg); check("closed_while_it_looked_changes_nothing", len(s['list'][0].get('s', [])) == n + 1 and not s['open'], s['list'])
             await js(pg, "sfcT.pad.open('kaaaaaaaa')", 400); s = await press(pg, '#pdGo', 500); nav = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.navTo'))"); w = s['at'][0]
             check("go_to_the_middle", nav and abs(nav['lat'] - w['lat']) < .003 and 'paddy' in nav['name'].lower(), nav); await close(ctx, 'buttons', pg)
 
@@ -154,8 +168,9 @@ async def main():
             check("marked_from_a_tap", len(s['list']) == 1 and s['list'][0]['by'] == 'map' and s['open'], s['list']); s = await press(pg, '#pdX'); check("card_closes", not s['open'] and s['dots'] == 1 and s['areas'] >= 1, s)
             c = await pg.evaluate("(() => { const b = document.querySelector('.pdm').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2, b.width]; })()"); await pg.touchscreen.tap(c[0] + 14, c[1] + 10); s = await st(pg, 500); check("dot_opens_it_with_a_thumb", s['open'] and c[2] >= 44, [c, s['rd'][:80]])
             s = await js(pg, "sfcT.map.fire('click', { latlng: L.latLng(33.0, -117.9) })", 500); check("another_place_replaces_it", not s['open'] and 'Marked' not in s['labs'], s['labs'])
-            await js(pg, "document.querySelector('#readout .x').click()"); await js(pg, "document.querySelector('#hideBtn').click()", 400); s = await st(pg); check("hide_my_stuff_hides_it", s['dots'] == 0 and s['areas'] == 0, s)
+            s = await js(pg, "sfcT.pad.open(sfcT.pad.list()[0].id)", 400); check("opened_again", s['open']); await js(pg, "document.querySelector('#hideBtn').click()", 400); s = await st(pg); check("hide_my_stuff_hides_it", s['dots'] == 0 and s['areas'] == 0 and not s['open'] and '32°' not in s['rd'], s)
             s = await js(pg, "document.querySelector('#hideBtn').click()", 400); check("and_shows_it_again", s['dots'] == 1, s['dots']); check("listed_with_my_spots", await pg.evaluate("!document.querySelector('#paddyBox').hidden && /Marked today/.test(document.querySelector('#paddyList').textContent)"))
+            await js(pg, "document.querySelector('#lMarks').click()", 400); s = await js(pg, "document.querySelector('[data-pd]').click()", 600); check("show_brings_its_drawing_back", s['open'] and s['dots'] == 1 and s['areas'] >= 1, s)
             n = len(s['list']); await js(pg, "sfcT.map.fire('click', { latlng: L.latLng(33.2, -117.2) })", 900); await press(pg, '#rdMore'); s = await press(pg, '#padIt', 400); check("not_on_land", len(s['list']) == n and 'land' in s['toast'], [s['toast'], s['list']]); await close(ctx, 'tapped', pg)
 
         async def old_gps():   # an old or lost position is never taken as where the paddy is
@@ -170,13 +185,14 @@ async def main():
 
         async def stored():   # two copies of the app, a damaged list, a full phone, the backup
             ctx, pg = await page(paddies=[mark(hours=1)]); _, p2 = await page(ctx=ctx); await js(pg, "sfcT.pad.add(32.9, -117.7, 'map')"); s = await js(p2, "sfcT.pad.add(32.8, -117.8, 'map')", 600); check("two_copies_keep_both", len(s['list']) == 3 and len((await st(pg, 600))['at']) == 3, s['list'])
-            await js(pg, "sfcT.pad.open('kaaaaaaaa')", 300); await press(pg, '#pdGone', 500); s = await js(p2, "sfcT.pad.add(32.7, -117.9, 'map')", 600); check("a_deleted_one_stays_deleted", sorted(x['id'] == 'kaaaaaaaa' for x in s['list']) == [False] * 3, s['list'])
+            await js(p2, "sfcT.pad.open('kaaaaaaaa')", 300); await js(pg, "sfcT.pad.open('kaaaaaaaa')", 300); await press(pg, '#pdGone', 500); s = await st(p2, 700); check("deleted_elsewhere_closes_its_card", not s['open'], s['card']); s = await js(p2, "sfcT.pad.add(32.7, -117.9, 'map')", 600); check("a_deleted_one_stays_deleted", sorted(x['id'] == 'kaaaaaaaa' for x in s['list']) == [False] * 3, s['list'])
             async with pg.expect_download() as dl: await pg.evaluate("void sfcT.pad.backup()")
             path = f'{OUT}/backup.json'; await (await dl.value).save_as(path); d = json.load(open(path)); check("in_the_backup", len(d.get('paddies', [])) == 3, list(d)); await close(ctx, 'copies', pg)
             d['paddies'] += [{'id': 'kbad', 't': 'x', 'lat': 1, 'lon': 2}, None, {'id': 'kccccccccc', 't': ms(FIX), 'lat': 99, 'lon': 2}, {'id': '<img src=x onerror=boom>', 't': ms(FIX) - 1000, 'lat': 32.5, 'lon': -118, 'by': '<b>', 'f': '<b>', 's': [{'t': 1}, {'t': ms(FIX), 'lat': 32.51, 'lon': -118.01}, 'x']}]; json.dump(d, open(path, 'w'))
             ctx, pg = await page(paddies=[d['paddies'][0]]); text = open(path).read(); await pg.evaluate("async t => { await sfcT.pad.restore(new File([t], 'b.json')); }", text); s = await st(pg, 600); x = [q for q in s['list'] if q['lat'] == 32.5]
             check("restored_without_doubles", len(s['list']) == 4 and len({q['id'] for q in s['list']}) == 4 and '3 kelp paddies' in s['toast'], [s['list'], s['toast']]); check("only_clean_values_restored", x and '<' not in json.dumps(x) and len(x[0]['s']) == 1, x); await close(ctx, 'backup', pg)
-            ctx, pg = await page(store="localStorage.setItem('sfc.paddies', '[{\"id\":\"kq1q1q1q1\"},5,{\"id\":\"kw\",\"t\":\"now\",\"lat\":null}]');"); s = await js(pg, "sfcT.pad.add(32.9, -117.7, 'map')", 400); check("damaged_marks_break_nothing", s['dots'] == 1, s); await close(ctx, 'damaged', pg)
+            ctx, pg = await page(store="localStorage.setItem('sfc.paddies', '[{\"id\":\"kq1q1q1q1\"},5,{\"id\":\"kw\",\"t\":\"now\",\"lat\":null}]');"); s = await js(pg, "sfcT.pad.add(32.9, -117.7, 'map')", 400); check("damaged_marks_break_nothing", s['dots'] == 1, s)
+            good = json.dumps({'app': 'socal-fish-charts', 'v': 1, 'paddies': [mark(id='q1q1q1q1')]}); await pg.evaluate("async t => { await sfcT.pad.restore(new File([t], 'b.json')); }", good); s = await js(pg, "sfcT.pad.open(sfcT.pad.list().find(p => p.lat === 32.95).id)", 500); check("a_damaged_twin_doesnt_shadow_it", s['open'] and 'Marked today' in s['card'], s['card']); await close(ctx, 'damaged', pg)
             ctx, pg = await page(); await pg.evaluate("void (Storage.prototype.setItem = () => { throw new Error('full'); })"); s = await js(pg, "sfcT.pad.add(32.9, -117.7, 'map')", 500); check("a_full_phone_is_told", 'Not saved' in s['toast'], s['toast']); await close(ctx, 'full', pg)
 
         async def screens():   # phone sizes and looks
@@ -185,10 +201,12 @@ async def main():
                 check(f"fits_{name}", not s['cut'] and not s['over'] and x[0] >= -1 and x[2] <= s['W'] + 1 and x[3] <= s['H'] + 1 and all(q[2] >= 44 and q[3] >= 44 for q in s['btn']), [s['cut'], x, s['btn']]); check(f"middle_in_sight_{name}", 0 < m[0] < s['W'] and 0 < m[1] < s['H'] and not (x[0] < m[0] < x[2] and x[1] < m[1] < x[3]), [m, x]); await shot(pg, f'size-{name}')
                 await js(pg, "document.querySelector('#pdX').click()"); await boat(pg); r = await pg.evaluate("(() => { const r = document.querySelector('#readout').getBoundingClientRect(), b = [...document.querySelectorAll('#readout .row button')].map(e => { const q = e.getBoundingClientRect(), a = document.createRange(); a.selectNodeContents(e); const t = a.getBoundingClientRect(); return [e.id, q.width, q.height, q.left >= r.left - 1 && q.right <= r.right + 1 && q.bottom <= innerHeight + 1, t.left >= q.left && t.right <= q.right]; }); return b; })()")
                 check(f"boat_card_fits_{name}", len(r) == 3 and all(q[1] >= 44 and q[2] >= 44 and q[3] and q[4] for q in r), r); await shot(pg, f'boat-{name}'); await close(ctx, f'size_{name}', pg)
+            ctx, pg = await page(vp=(375, 553), paddies=[mark(NEARMX, 60)]); await js(pg, "sfcT.pad.open('kaaaaaaaa')", 900); s = await st(pg); check("small_phone_still_says_why_no_area", 'stopped guessing' in s['card'] and 'Mexican' in s['card'], s['card']); await close(ctx, 'why', pg)
+            ctx, pg = await page(vp=(320, 568), paddies=[mark(NEARMX, 3)]); await js(pg, "sfcT.pad.open('kaaaaaaaa')", 900); s = await st(pg); check("small_phone_still_says_not_a_sighting", 'Not a sighting' in s['card'] and 'Likely moved' in s['card'], s['card']); await close(ctx, 'sighting', pg)
             for name, look in LOOKS.items():
                 ctx, pg = await page(state=look, paddies=[mark(NEARMX, 6)]); await js(pg, "sfcT.pad.open('kaaaaaaaa')", 900); await press(pg, '#pdMore'); ink = await pg.evaluate(INK); check(f"words_readable_{name}", ink and min(q[1] for q in ink) >= 4.5, sorted(ink, key=lambda q: q[1])[:4]); await shot(pg, f'look-{name}'); await close(ctx, f'look_{name}', pg)
 
-        for f in (basics, measured_wins, nothing_known, buttons, tapped, old_gps, notes, stored, screens):
+        for f in (basics, measured_wins, weak_signal, clock, nothing_known, buttons, tapped, old_gps, notes, stored, screens):
             if only and f.__name__ not in only.split(','): continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])

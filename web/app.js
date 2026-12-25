@@ -3115,7 +3115,7 @@ let paddies = keptOpen('paddies', { get: () => paddies, show: () => pdDraw() });
 let pdSel = null, pdPast = null, pdPastT = 0, pdPastN = -Infinity, pdSig = null;   // pdSel: the open card, { id, more, put }; pdPast: the measured hours the marks go by (a new build empties PAST, these stay until newer ones are here)
 const pdRuns = new Map(), pdShapes = new Map(), paddyL = L.layerGroup(), pdInk = L.svg({ pane: 'paddy', padding: .3 });
 const pdNum = (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi, pdSaw = x => !!x && typeof x === 'object' && pdNum(x.t, 1e12, 1e14) && pdNum(x.lat, -90, 90) && pdNum(x.lon, -180, 180);
-const pdOk = p => pdSaw(p) && typeof p.id === 'string', pdList = () => paddies.filter(pdOk), pdSeen = p => (Array.isArray(p.s) ? p.s : []).filter(pdSaw), pdFrom = p => pdSeen(p).reduce((a, x) => x.t >= a.t ? x : a, p);   // pdFrom: where and when it was last seen
+const pdOk = p => pdSaw(p) && typeof p.id === 'string', pdList = () => paddies.filter(pdOk), pdBy = id => pdList().find(p => p.id === id), pdSeen = p => (Array.isArray(p.s) ? p.s : []).filter(pdSaw), pdFrom = p => pdSeen(p).pop() || p;   // pdFrom: where and when it was last seen (the last one added, whatever the phone's clock said)
 const pdTable = (T, h) => { let i = 0; while (i < T.length - 2 && T[i + 1][0] < h) i++; const [a, x] = T[i], [b, y] = T[i + 1]; return x + (y - x) * (h - a) / (b - a); };
 const pdNewest = () => pdPast ? Math.max(...pdPast.G.map(g => g.h[g.h.length - 1])) * 36e5 : -Infinity;
 function pdMeas(la, lo, t, off) {   // what the radar measured there within so many hours of t, the nearest first
@@ -3123,34 +3123,40 @@ function pdMeas(la, lo, t, off) {   // what the radar measured there within so m
   const hs = [...new Set(pdPast.G.flatMap(g => g.h))].filter(h => Math.abs(h * 36e5 - t) <= off * 36e5).sort((a, b) => Math.abs(a * 36e5 - t) - Math.abs(b * 36e5 - t));
   for (const h of hs) { const c = pastAt(la, lo, h * 36e5, pdPast); if (c) return c; } return null;
 }
-function pdCur(la, lo, t) {   // the current there then: [u, v in m/s, 'm' measured, 'f' forecast, 'h' a hole in the radar, bridged], or null
+function pdCur(la, lo, t, was) {   // the current there then: [u, v in m/s, 'm' measured, 'f' forecast, 'h' a hole in the radar, bridged], or null. was: what this step went by before the last update
   const put = (c, k) => c && Number.isFinite(c.u) && Number.isFinite(c.v) ? [c.u, c.v, k] : null, f = () => { const c = fcAt(la, lo, t, true); return c && c.zone !== 'baja' ? put(c, 'f') : null; };   // (the Navy model south of the radar was never checked for this)
-  return put(pdMeas(la, lo, t, PAST_STEP / 2), 'm') || f() || put(pdMeas(la, lo, t, PAST_STEP * 1.5), 'h');
+  return put(pdMeas(la, lo, t, PAST_STEP / 2), 'm') || f() || was || put(pdMeas(la, lo, t, PAST_STEP * 1.5), 'h');
 }
+// What each half hour went by is kept, on the phone too (sfc.paddyWay: currents only, no position): a new forecast starts later than the old one, and the measured hours that
+// take its place are a big file that a weak signal may not bring. Without this the area would vanish when the signal came back.
+let pdWay = store.get('paddyWay', null); if (!pdWay || typeof pdWay !== 'object' || Array.isArray(pdWay)) pdWay = {};
+const pdStep = c => Array.isArray(c) && pdNum(c[0], -5, 5) && pdNum(c[1], -5, 5) && (c[2] === 'm' || c[2] === 'f') ? c : null;
 function pdRun(p) {   // the way it went, half an hour at a time: worked out once, then only the new steps
-  const o = pdFrom(p), key = `${p.id}|${o.t}|${o.lat}|${o.lon}`; let r = pdRuns.get(p.id);
-  if (!r || r.key !== key || r.fc !== FC || r.past !== pdPast) { r = { key, fc: FC, past: pdPast, end: null, s: { t: o.t, la: o.lat, lo: o.lon, m: 0, f: 0, h: 0, gapH: 0, last: null, pts: [[o.lat, o.lon]] } }; pdRuns.set(p.id, r); }
-  const step = (s, to) => {
-    const d = to - s.t, mid = s.t + d / 2, hrs = d / 36e5; let c = pdCur(s.la, s.lo, mid), gapH = 0;
-    if (!c) { gapH = s.gapH + hrs; if (gapH > PD_BRIDGE) return null; c = s.last; for (let k = 1; !c && k <= PD_BRIDGE; k++) c = pdCur(s.la, s.lo, mid + k * 36e5); if (!c) return null; c = [c[0], c[1], 'h']; }
+  const o = pdFrom(p), key = `${p.id}|${o.t}|${o.lat}|${o.lon}`; let r = pdRuns.get(p.id), way = pdWay[p.id]; if (!way || way.t !== o.t || !Array.isArray(way.c)) way = pdWay[p.id] = { t: o.t, c: [] };
+  if (!r || r.key !== key || r.fc !== FC || r.past !== pdPast) { r = { key, fc: FC, past: pdPast, end: false, n: 0, s: { t: o.t, la: o.lat, lo: o.lon, m: 0, f: 0, h: 0, gapH: 0, last: null, pts: [[o.lat, o.lon]] } }; pdRuns.set(p.id, r); }
+  const step = (s, to, was) => {
+    const d = to - s.t, mid = s.t + d / 2, hrs = d / 36e5; let c = pdCur(s.la, s.lo, mid, was);
+    if (!c) { c = s.last; for (let k = 1; !c && k <= PD_BRIDGE; k++) c = pdCur(s.la, s.lo, mid + k * 36e5); if (!c) return null; c = [c[0], c[1], 'h']; }
+    const gapH = c[2] === 'h' ? s.gapH + hrs : 0; if (gapH > PD_BRIDGE + .01) return null;   // every hour without its own reading counts, whichever side of the hole it's filled from
     const n = { ...s, t: to, gapH, last: c, [c[2]]: s[c[2]] + hrs }, la = s.la + c[1] * d / 1e6 / 111.32, lo = s.lo + c[0] * d / 1e6 / (111.32 * Math.cos(s.la * Math.PI / 180));
     if (!placeOnLand(L.latLng(la, lo))) { n.la = la; n.lo = lo; n.pts = [...s.pts, [la, lo]]; } return n;   // (against the shore it stays where it was)
   };
   const now = Math.min(Date.now(), o.t + PD_STOP * 36e5);
-  while (!r.end && r.s.t + PD_STEP <= now) { const n = step(r.s, r.s.t + PD_STEP); if (n) r.s = n; else r.end = true; }
+  while (!r.end && r.s.t + PD_STEP <= now) { const n = step(r.s, r.s.t + PD_STEP, pdStep(way.c[r.n])); if (!n) { r.end = true; break; } if (n.last[2] !== 'h') { const c = [+n.last[0].toFixed(3), +n.last[1].toFixed(3), n.last[2]]; if (String(way.c[r.n]) !== String(c)) { way.c[r.n] = c; pdWayNew = true; } } r.s = n; r.n++; }
   return r.end ? null : now > r.s.t ? step(r.s, now) : r.s;
 }
-function pdWhere(p) {   // where it likely is now: { lat, lon: the middle, r: give or take (nm), path, m, f, h: hours of each kind of current }. r is null when there's no saying: old, gap, or wait (the current hasn't loaded yet)
-  const o = pdFrom(p), age = Math.max(0, (Date.now() - o.t) / 36e5), none = why => ({ id: p.id, lat: o.lat, lon: o.lon, r: null, age, m: 0, f: 0, h: 0, old: false, gap: false, wait: false, path: [], [why]: true });
-  if (age >= PD_STOP) return none('old'); const made = FC ? Math.min(...FC.G.map(g => g.t0h * 36e5)) : NaN, s = pdRun(p);
-  if (!s) return none(curTried && !pdBusy ? 'gap' : 'wait'); if (!s.m && !s.f && age > PD_STEP / 36e5 && !curTried) return none('wait');
+let pdWayNew = false;
+function pdWhere(p) {   // where it likely is now: { lat, lon: the middle, r: give or take (nm), path, m, f, h: hours of each kind of current }. r is null when there's no saying, and why is on: old, gap, need (the current it goes by hasn't loaded), wait (it's loading), clock (marked later than now)
+  const o = pdFrom(p), age = Math.max(0, (Date.now() - o.t) / 36e5), none = why => ({ id: p.id, lat: o.lat, lon: o.lon, r: null, age, m: 0, f: 0, h: 0, old: false, gap: false, need: false, wait: false, clock: false, path: [], [why]: true });
+  if (o.t > Date.now() + 6e4) return none('clock'); if (age >= PD_STOP) return none('old'); const made = FC && FC.G.length ? Math.min(...FC.G.map(g => g.t0h * 36e5)) : NaN, s = pdRun(p);
+  if (!s) return none(!curTried || pdBusy ? 'wait' : !(made > 0) || o.t < made && pdNewest() < made - (PAST_STEP * 1.5) * 36e5 ? 'need' : 'gap');
   const late = Math.max(0, (o.t - made) / 36e5 - 6); let r = pdTable(s.f + s.h <= PD_BRIDGE && s.m ? PD_MEAS : PD_FC, age); if (!s.m && s.f && late > 0) r += Math.min(1.2, .1 + .04 * age);   // a forecast already old when the paddy was marked is a little further off
   return { ...none('live'), lat: s.la, lon: s.lo, r, m: s.m, f: s.f, h: s.h, path: s.pts };
 }
 let pdBusy = false;
 async function pdFetch() {   // the measured hours, only for a mark from before the forecast starts, and only when there are newer ones to be had
   if (PAST && PAST !== pdPast && Math.max(...PAST.G.map(g => g.h[g.h.length - 1])) * 36e5 > pdNewest()) pdPast = PAST;
-  if (pdBusy || !FC || !FC.G.length || navigator.onLine === false || Date.now() - pdPastT < 6e5 && FC.t0h === pdPastN) return; const at = Math.max(...FC.G.map(g => g.t0h)) * 36e5;
+  if (pdBusy || !FC || !FC.G.length || Date.now() - pdPastT < 6e5 && FC.t0h === pdPastN) return; const at = Math.max(...FC.G.map(g => g.t0h)) * 36e5;
   if (pdNewest() > at - (PAST_STEP + 1) * 36e5 || !pdList().some(p => { const o = pdFrom(p); return o.t < at && Date.now() - o.t < PD_STOP * 36e5; })) return;
   pdBusy = true; pdPastT = Date.now(); pdPastN = FC.t0h;
   try { const j = await soon(fetch('data/pastcur.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null), 40000), P = j && pastFrom(j); if (P) pdPast = P; } catch (e) { /* no signal: the forecast alone */ }
@@ -3183,7 +3189,8 @@ const pdSaid = p => { const o = pdFrom(p); return `${o === p ? 'Marked' : 'Seen 
 const pdWent = (p, w) => { const o = pdFrom(p), a = L.latLng(o.lat, o.lon), b = L.latLng(w.lat, w.lon), d = nmBetween(a, b); return `${pdNm(d)} nm${d < .1 ? '' : ` ${COMPASS[Math.round(bearing(a, b) / 22.5) % 16]}`}`; };
 function pdDraw() {   // the map, the open card and the list in Mine
   paddyL.clearLayers(); const all = CFG.paddies ? pdList() : [], at = (q, cls, html, size, more = {}) => L.marker(q, { pane: 'marks', keyboard: false, interactive: false, icon: L.divIcon({ className: cls, html, iconSize: [size, size], iconAnchor: [size / 2, size / 2] }), ...more });
-  if (pdSel && !all.some(p => p.id === pdSel.id)) pdSel = null; for (const id of pdRuns.keys()) if (!all.some(p => p.id === id)) { pdRuns.delete(id); pdShapes.delete(id); }
+  if (pdSel && !all.some(p => p.id === pdSel.id)) { if (pdUp()) $('#readout').hidden = true; pdSel = null; } for (const id of pdRuns.keys()) if (!all.some(p => p.id === id)) { pdRuns.delete(id); pdShapes.delete(id); }
+  for (const id of Object.keys(pdWay)) if (!all.some(p => p.id === id && Date.now() - pdFrom(p).t < PD_STOP * 36e5)) { delete pdWay[id]; pdWayNew = true; }
   for (const p of all) { const w = pdWhere(p), o = pdFrom(p), a = L.latLng(o.lat, o.lon), b = L.latLng(w.lat, w.lon), on = !!pdSel && pdSel.id === p.id;
     if (w.r) { const s = pdShape(w), put = (l, cls) => paddyL.addLayer(l(cls)), ink = { renderer: pdInk, interactive: false, smoothFactor: 0 };
       put(c => L.polygon(s.fill, { ...ink, stroke: false, fillColor: '#fff', fillOpacity: on ? .3 : .18, className: c }), 'pdarea'); for (const [color, weight, dashArray] of [['#fff', 3.4, null], ['#0b1a24', 1.4, '6 5']]) put(c => L.polyline(s.edge, { ...ink, color, weight, dashArray, className: c }), 'pdedge');
@@ -3194,24 +3201,24 @@ function pdDraw() {   // the map, the open card and the list in Mine
     const z = map.getZoom(), pa = map.project(a, z), pb = map.project(b, z), R = w.r ? map.project(L.latLng(w.lat - w.r / 60, w.lon), z).y - pb.y : 0, lab = (q, dy, t) => paddyL.addLayer(at(map.unproject(q.add([0, dy]), z), 'pdlw', `<span class="pdl">${t}</span>`, 0));
     if (on && w.r) { const up = pa.y < pb.y ? -1 : 1; lab(pb, up > 0 ? -Math.max(R, 14) - 15 : Math.max(R, 14) + 15, 'Likely here now'); lab(pa, up * 24, o === p ? 'Marked' : 'Seen again'); }
     else if (z >= 9) lab(pb, 24, on ? (o === p ? 'Marked' : 'Seen again') : w.old ? 'Old paddy' : `Paddy, ${pdAge(w.age)}`); }
-  pdSig = [FC, pdPast, MPAS, D, Math.floor(Date.now() / 6e4)]; pdCard(); pdRows(all); if (all.length) pdFetch();
-  if (pdUp() && 'saw' in pdSel && !pdSel.saw && !rdHeld && pdWhere(paddies.find(p => p.id === pdSel.id)).r) pdSight();   // the current came in after the card was opened
+  pdSig = [FC, pdPast, MPAS, D, Math.floor(Date.now() / 6e4)]; pdCard(); pdRows(all); if (all.length) pdFetch(); if (pdWayNew && CFG.paddies) { pdWayNew = false; store.set('paddyWay', Object.keys(pdWay).length ? pdWay : null); }
+  if (pdUp() && 'saw' in pdSel && !pdSel.saw && !rdHeld && pdWhere(pdBy(pdSel.id)).r) pdSight();   // the current came in after the card was opened
 }
 function pdRows(all) {
   const box = $('#paddyBox'); if (!box) return; box.hidden = !all.length || !!S.hide; if (box.hidden) { $('#paddyList').innerHTML = ''; return; }
-  $('#paddyList').innerHTML = all.map(p => { const w = pdWhere(p); return `<li><span class="mki"><i class="ic ic-leaf" aria-hidden="true"></i></span><span class="t">${esc(pdSaid(p))}<small>${w.r ? `Likely moved ${pdWent(p, w)}, give or take ${w.r.toFixed(1)} nm` : w.old ? 'Too long ago to say where it is' : w.gap ? 'No current reading there' : 'Reading the current…'}</small></span><button type="button" data-pd="${esc(p.id)}">Show</button></li>`; }).join('');
+  $('#paddyList').innerHTML = all.map(p => { const w = pdWhere(p); return `<li><span class="mki"><i class="ic ic-leaf" aria-hidden="true"></i></span><span class="t">${esc(pdSaid(p))}<small>${w.r ? `Likely moved ${pdWent(p, w)}, give or take ${w.r.toFixed(1)} nm` : w.old ? 'Too long ago to say where it is' : w.gap ? 'No current reading there' : w.need ? 'The current hasn’t loaded' : w.clock ? 'The time it was marked isn’t known' : 'Reading the current…'}</small></span><button type="button" data-pd="${esc(p.id)}">Show</button></li>`; }).join('');
 }
 const pdUp = () => !!pdSel && !$('#readout').hidden && !!$('#readout .pdc');
 function pdOff() { if (pdSel) { pdSel = null; setTimeout(pdDraw, 0); } }   // something else took the panel, or it was closed
 function pdOpen(id) {
-  const r = $('#readout'); lowClose(); if (S.hide) return; baitClose(); rdArgs = null; meC = null; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; }
+  const r = $('#readout'); if (S.hide || !pdBy(id)) return; lowClose(); if (!S.marks) { S.marks = true; save(); apply(); } baitClose(); rdArgs = null; meC = null; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; }
   pdSel = { id, more: false, put: {} }; r.classList.remove('me'); r.classList.add('brief');
   r.innerHTML = '<div class="pdc"><div class="pos"><i class="ic ic-leaf" aria-hidden="true"></i><b>Kelp paddy<small id="pdWhen"></small></b><button class="x" type="button" id="pdX" aria-label="Close">×</button></div><div id="pdNums"></div><p id="pdSay"></p><div id="pdNote"></div><div id="pdKept"></div><div id="pdBtns"></div><p class="fine" id="pdFine"></p></div>';
-  r.querySelector('#pdX').onclick = () => { r.hidden = true; }; r.querySelector('#pdBtns').onclick = e => { const b = e.target.closest('button'), p = pdSel && paddies.find(x => x.id === pdSel.id); if (!b || !p) return; ({ pdGo, pdSee, pdGone, pdMore: () => { pdSel.more = !pdSel.more; pdCard(); } })[b.id](p); };
+  r.querySelector('#pdX').onclick = () => { r.hidden = true; }; r.querySelector('#pdBtns').onclick = e => { const b = e.target.closest('button'), p = pdSel && pdBy(pdSel.id); if (!b || !p) return; ({ pdGo, pdSee, pdGone, pdMore: () => { pdSel.more = !pdSel.more; pdCard(); } })[b.id](p); };
   r.hidden = false; r.scrollTop = 0; rdHeld = false; pdDraw(); rdAside(); pdSight();
 }
 function pdSight() {   // all of it in what shows above the card (or beside it), at the zoom it had, or 11 from farther out, where an hour's drift can be seen
-  const p = paddies.find(x => pdSel && x.id === pdSel.id); if (!p) return; const w = pdWhere(p), o = pdFrom(p), r = w.r || .3; pdSel.saw = !!w.r; rdWatch = Date.now() + 1500; const q = $('#readout').getBoundingClientRect(), side = q.top < innerHeight * .3 || q.right < innerWidth * .62 && q.width < innerWidth * .62;
+  const p = pdSel && pdBy(pdSel.id); if (!p) return; const w = pdWhere(p), o = pdFrom(p), r = w.r || .3; pdSel.saw = !!w.r; rdWatch = Date.now() + 1500; const q = $('#readout').getBoundingClientRect(), side = q.top < innerHeight * .3 || q.right < innerWidth * .62 && q.width < innerWidth * .62;
   const k = Math.cos(w.lat * Math.PI / 180), b = L.latLngBounds([[w.lat - r / 60, w.lon - r / 60 / k], [w.lat + r / 60, w.lon + r / 60 / k]]).extend([o.lat, o.lon]), M = Math.max(40, ...['#stamp', '#brandHome', '#views', '#navbar'].map(k => $(k)).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(e => e.top < innerHeight * .4 && (!side || e.right > q.right)).map(e => e.bottom)) + 30, tl = side ? [q.right + 14, M] : [30, M], br = side ? [64, 36] : [30, innerHeight - q.top + 34];
   const size = map.getSize(), room = L.point(Math.max(60, size.x - tl[0] - br[0]), Math.max(60, size.y - tl[1] - br[1])), z = Math.max(map.getMinZoom(), Math.min(Math.max(map.getZoom(), 11), Math.floor(map.getScaleZoom(Math.min(room.x / Math.max(1, map.project(b.getNorthEast(), 10).x - map.project(b.getSouthWest(), 10).x), room.y / Math.max(1, map.project(b.getSouthWest(), 10).y - map.project(b.getNorthEast(), 10).y)), 10))));
   const mid = map.project(b.getCenter(), z), was = map.latLngToContainerPoint(b.getCenter()), box = [map.latLngToContainerPoint(b.getNorthWest()), map.latLngToContainerPoint(b.getSouthEast())];
@@ -3219,19 +3226,19 @@ function pdSight() {   // all of it in what shows above the card (or beside it),
   map.setView(map.unproject(mid.add([(size.x - tl[0] - br[0]) / 2 + tl[0] - size.x / 2, (size.y - tl[1] - br[1]) / 2 + tl[1] - size.y / 2].map(v => -v)), z), z, { animate: false });
 }
 function pdCard() {   // put up once; after that only the words that changed, so a button under a finger stays that button
-  if (!pdUp()) return; const p = paddies.find(x => x.id === pdSel.id); if (!p) return; const w = pdWhere(p), o = pdFrom(p), again = o !== p, r = $('#readout');
+  if (!pdUp()) return; const p = pdBy(pdSel.id); if (!p) return; const w = pdWhere(p), o = pdFrom(p), again = o !== p, r = $('#readout');
   const put = (q, html) => { if (pdSel.put[q] === html) return; pdSel.put[q] = html; r.querySelector(q).innerHTML = html; }, btn = (id, t, go) => `<button class="btn ${go ? 'go' : 'ghost'}" type="button" id="${id}">${t}</button>`;
   put('#pdWhen', esc(pdSaid(p))); put('#pdNums', w.r ? `<div class="pdn"><span><b>${pdWent(p, w)}</b>Likely moved</span><span><b>${w.r.toFixed(1)} nm</b>give or take</span><span><b>${pdAge(w.age)}</b>since ${again ? 'you saw it' : 'marked'}</span></div>` : '');
-  put('#pdSay', w.r ? `Likely somewhere inside the dashed line, about ${(w.r * 2).toFixed(w.r < 5 ? 1 : 0)} nm across.${w.r >= 5 ? ' That’s a direction to try, not a place.' : ''}` : w.old ? 'More than two days have passed. It could be a long way off, so the app has stopped guessing.' : w.gap ? `No current reading here, so the app can’t say where it went. This is where you ${again ? 'last saw' : 'marked'} it.` : 'Reading the current…');
+  put('#pdSay', w.r ? `Likely somewhere inside the dashed line, about ${(w.r * 2).toFixed(w.r < 5 ? 1 : 0)} nm across.${w.r >= 5 ? ' That’s a direction to try, not a place.' : ''}` : w.old ? 'More than two days have passed. It could be a long way off, so the app has stopped guessing.' : w.gap ? `No current reading here, so the app can’t say where it went. This is where you ${again ? 'last saw' : 'marked'} it.` : w.need ? 'The current it goes by hasn’t loaded, so the app can’t say where it went yet. It keeps trying.' : w.clock ? 'The phone’s clock was changed, so when it was marked isn’t known, and the app can’t say where it went.' : 'Reading the current…');
   put('#pdNote', pdNotes(p, w)); const cu = p.cu && Number.isFinite(p.cu.kn) && Number.isFinite(p.cu.dir) ? p.cu : null, n = pdSeen(p).length;
   put('#pdKept', pdSel.more ? `<div class="pdk">${[w.r ? ['Middle now', gps(L.latLng(w.lat, w.lon))] : 0, ['First marked', `${gps(L.latLng(p.lat, p.lon))}, ${fmtStamp.format(p.t)}, ${p.by === 'boat' ? 'your boat’s GPS' : 'placed on the map'}`], n ? ['Seen again', `${nOf(n, 'time')}, last ${fmtStamp.format(o.t)}`] : 0, pdNum(p.f, 20, 110) ? ['Water then', `${p.f.toFixed(1)}°F`] : 0, cu ? ['Current then', cu.kn < .1 ? 'Slack' : `${cu.kn.toFixed(1)} kn toward ${COMPASS[Math.round(cu.dir / 22.5) % 16]}`] : 0].filter(Boolean).map(([a, b]) => `<div><span>${a}</span> ${esc(b)}</div>`).join('')}<div>Paddy marks stay on this phone and in your own backup.</div></div>` : '');
   const more = btn('pdMore', pdSel.more ? 'Less' : 'More'); put('#pdBtns', w.old ? `<div class="row">${btn('pdSee', 'I see it again', true)}${btn('pdGone', 'Delete mark')}</div><div class="row">${more}</div>` : `<div class="row">${btn('pdGo', w.r ? 'Go to the middle' : 'Go to your mark', true)}${btn('pdSee', 'I see it again')}</div><div class="row">${btn('pdGone', 'It’s gone')}${more}</div>`);
-  put('#pdFine', w.r ? `${w.age < .5 ? 'The mark moves with the coastal radar’s current.' : `Worked out from the coastal radar’s ${w.m ? w.f ? 'current, measured, then forecast' : 'measured current' : 'forecast current'}.`} Not a sighting.` : '');
+  put('#pdFine', w.r ? `<span class="pdw">${w.age < .5 ? 'The mark moves with the coastal radar’s current.' : `Worked out from the coastal radar’s ${w.m ? w.f ? 'current, measured, then forecast' : 'measured current' : 'forecast current'}.`} </span> Not a sighting.` : '');
 }
 function pdAdd(ll, t, by) {
   ll = L.latLng(ll); if (placeOnLand(ll)) { toast('That’s on land. Tap the water where the paddy is.', 4000); return null; }
   const T = todayTemp(), f = T ? T(ll.lat, ll.lng) : null, c = curDesc(curAt(ll.lat, ll.lng, 'now')), p = { id: 'k' + newId(), t: Math.round(t), lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), by, ...(Number.isFinite(f) ? { f: +f.toFixed(1) } : {}), ...(c ? { cu: { kn: +c.kn.toFixed(2), dir: Math.round(c.dir) } } : {}) };
-  paddies.push(p); keep('paddies', paddies); if (S.hide) { pdDraw(); if (!keepFailed) toast('Paddy marked. It’s hidden with the rest of your stuff.', 4000); } else { if (!S.marks) { S.marks = true; save(); apply(); } pdOpen(p.id); } return p;
+  paddies.push(p); keep('paddies', paddies); if (S.hide) { pdDraw(); if (!keepFailed) toast('Paddy marked. It’s hidden with the rest of your stuff.', 4000); } else pdOpen(p.id); return p;
 }
 function pdBoat() {   // from the boat's card: where the boat is now, or, when the GPS is old or rough, a place chosen on the map
   const c = meC; if (!c) return; clockCheck(); if (boatAt && !meNewer(c.f, boatAt)) c.f = boatAt; const f = c.f; if (!boatDoubt(f)) { pdAdd(f.ll, f.t, 'boat'); return; }
@@ -3239,16 +3246,17 @@ function pdBoat() {   // from the boat's card: where the boat is now, or, when t
 }
 function pdGo(p) { const w = pdWhere(p); startNav(L.latLng(w.lat, w.lon), w.r ? `Kelp paddy, likely middle at ${fmtClock.format(Date.now())}` : 'Kelp paddy, where you marked it'); }
 function pdSay(p, ll, t) {   // seen again there: the area starts small again
-  if (placeOnLand(ll)) { toast('That’s on land. Tap the water where the paddy is.', 4000); return; } const x = { t: Math.round(Math.max(t, pdFrom(p).t + 1)), lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6) };
+  if (placeOnLand(ll)) { toast('That’s on land. Tap the water where the paddy is.', 4000); return; } const x = { t: Math.round(t), lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6) };
   p.s = [...pdSeen(p), x].slice(-40); keep('paddies', paddies); pdOpen(p.id); if (keepFailed) return;
-  toastUndo('Moved to where you see it now.', () => { keptCheck(); const q = paddies.find(y => y.id === p.id); if (!q) return; q.s = pdSeen(q).filter(y => y.t !== x.t); if (!q.s.length) delete q.s; keep('paddies', paddies); pdDraw(); });
+  toastUndo('Moved to where you see it now.', () => { keptCheck(); const q = pdBy(p.id); if (!q) return; q.s = pdSeen(q).filter(y => y.t !== x.t || y.lat !== x.lat || y.lon !== x.lon); if (!q.s.length) delete q.s; keep('paddies', paddies); pdDraw(); });
 }
+let pdSeeing = false;
 async function pdSee(p) {   // the boat's own position when it's near enough to be looking at it; else the angler puts the pin
-  let f = lastFix && Math.abs(Date.now() - lastFix.t) < 5000 ? { ll: lastFix.ll, t: lastFix.t, acc: 0 } : null; const id = p.id;
-  if (!f) { toast('Getting your position…', 0); const q = await soon(gpsFix(9000, 5000).catch(() => null), 12000); $('#toast').hidden = true; if (q) f = { ll: L.latLng(q.coords.latitude, q.coords.longitude), t: fixTime(q), acc: q.coords.accuracy }; }
-  p = paddies.find(x => x.id === id); if (!p || placing) return; const w = pdWhere(p), mid = L.latLng(w.lat, w.lon);
+  if (pdSeeing) return; let f = lastFix && Math.abs(Date.now() - lastFix.t) < 5000 ? { ll: lastFix.ll, t: lastFix.t, acc: 0 } : null; const id = p.id;
+  if (!f) { pdSeeing = true; toast('Getting your position…', 0); const q = await soon(gpsFix(9000, 5000).catch(() => null), 12000); pdSeeing = false; if (!pdUp() || pdSel.id !== id) { if (/^Getting your position/.test($('#toast').textContent.trim())) $('#toast').hidden = true; return; } $('#toast').hidden = true; if (q) f = { ll: L.latLng(q.coords.latitude, q.coords.longitude), t: fixTime(q), acc: q.coords.accuracy }; }
+  p = pdBy(id); if (!p || placing) return; const w = pdWhere(p), mid = L.latLng(w.lat, w.lon);
   if (f && f.acc <= 100 && Date.now() - f.t < 60000 && nmBetween(f.ll, mid) <= Math.max(3, (w.r || 0) * 2)) { pdSay(p, f.ll, f.t); return; }
-  placeOnMap({ from: mid, say: 'Put the pin where you see the paddy', snaps: false, done: at => { const q = paddies.find(x => x.id === id); if (q) pdSay(q, at, Date.now()); } });
+  placeOnMap({ from: mid, say: 'Put the pin where you see the paddy', snaps: false, done: at => { const q = pdBy(id); if (q) pdSay(q, at, Date.now()); } });
 }
 function pdGone(p) {
   const i = paddies.indexOf(p); paddies.splice(i, 1); $('#readout').hidden = true; pdSel = null; keep('paddies', paddies, p); pdDraw();
@@ -3256,10 +3264,10 @@ function pdGone(p) {
 }
 function pdIn(list) {   // from a backup file: only plain, checked values; the ones already here are skipped. How many came in
   let n = 0; for (const m of Array.isArray(list) ? list.slice(0, 2000) : []) { if (!pdSaw(m) || paddies.some(x => pdOk(x) && (x.id === m.id || x.t === m.t && x.lat === m.lat && x.lon === m.lon))) continue; const s = (Array.isArray(m.s) ? m.s : []).filter(pdSaw).slice(-40).map(x => ({ t: x.t, lat: x.lat, lon: x.lon }));
-    paddies.push({ id: typeof m.id === 'string' && /^k[0-9a-z]{6,20}$/.test(m.id) ? m.id : 'k' + newId(), t: m.t, lat: m.lat, lon: m.lon, by: m.by === 'boat' ? 'boat' : 'map', ...(pdNum(m.f, 20, 110) ? { f: m.f } : {}), ...(m.cu && pdNum(m.cu.kn, 0, 20) && pdNum(m.cu.dir, 0, 360) ? { cu: { kn: m.cu.kn, dir: m.cu.dir } } : {}), ...(s.length ? { s } : {}) }); n++; }
+    paddies.push({ id: typeof m.id === 'string' && /^k[0-9a-z]{6,20}$/.test(m.id) && !paddies.some(x => x && x.id === m.id) ? m.id : 'k' + newId(), t: m.t, lat: m.lat, lon: m.lon, by: m.by === 'boat' ? 'boat' : 'map', ...(pdNum(m.f, 20, 110) ? { f: m.f } : {}), ...(m.cu && pdNum(m.cu.kn, 0, 20) && pdNum(m.cu.dir, 0, 360) ? { cu: { kn: m.cu.kn, dir: m.cu.dir } } : {}), ...(s.length ? { s } : {}) }); n++; }
   return n;
 }
-document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('button[data-pd]'); if (!b) return; sheet(false); const p = paddies.find(x => x.id === b.dataset.pd); if (p) pdOpen(p.id); else pdDraw(); });
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('button[data-pd]'); if (!b) return; sheet(false); const p = pdBy(b.dataset.pd); if (p) pdOpen(p.id); else pdDraw(); });
 map.on('zoomend', () => { if (paddies.length) pdDraw(); });
 setInterval(() => { if (!paddies.length || document.hidden || !CFG.paddies) return; if (!pdSig || [FC, pdPast, MPAS, D, Math.floor(Date.now() / 6e4)].some((v, i) => v !== pdSig[i])) pdDraw(); }, 3000);
 // ---------- location help: when the phone blocks GPS for the app, a short line where it matters and a card that shows how to turn it on ----------
@@ -8882,7 +8890,7 @@ async function importMany(files) {   // pictures go to the reader together, afte
 $('#navImport').onclick = $('#otherImport').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
 $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLast));
 // privacy screen: hide every personal layer and list (for screenshots or handing someone the phone)
-function setHide(v) { S.hide = v; apply(); renderMine(); renderLog(); asFresh(); toast(v ? 'Your marks, routes, tracks and catches are hidden.' : 'Showing your stuff again.'); }
+function setHide(v) { S.hide = v; if (v && pdUp()) $('#readout').hidden = true; apply(); renderMine(); renderLog(); asFresh(); toast(v ? 'Your marks, routes, tracks and catches are hidden.' : 'Showing your stuff again.'); }
 $('#hideBtn').onclick = () => setHide(!S.hide); $('#hideBtn2').onclick = () => setHide(!S.hide);
 
 // ---------- the U.S.–Mexico line (NOAA, treaty boundary) and Mexican waters ----------
@@ -12209,7 +12217,7 @@ if (window.sfcT) window.sfcT.layers = { apply, detail: w => { detailStatus = w; 
 if (window.sfcT) window.sfcT.short = { at: () => { const b = tapMarker && !$('#readout').hidden && tapMarker.getElement() && tapMarker.getElement().getBoundingClientRect(); return b ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }, spots: () => SP.spots, open: s => { map.setView([s.lat, s.lon], 10, { animate: false }); showReadout(L.latLng(s.lat, s.lon), s); },
   again: () => rdArgs && showReadout(...rdArgs), fix: (la, lo, ago) => { lastFix = { ll: L.latLng(la, lo), t: Date.now() - ago }; }, dist: () => rdDist(), fresh: () => rdFresh(), mark: m => markSpot(m), tap: (la, lo, spot, buoy) => showReadout(L.latLng(la, lo), spot || null, buoy || null), buoys: () => D.buoys, boat: (la, lo) => boatFix('locate', L.latLng(la, lo), 10, null, null, true), wind: () => W, scrub: i => { wxF = i; } };   // tools/test_short_panel.py
 if (window.sfcT) window.sfcT.catchPlace = { reload: loadCatches, fill: () => logFill() };   // tools/test_catch_place.py
-if (window.sfcT) window.sfcT.pad = { list: () => pdList(), where: id => { const w = pdWhere(paddies.find(p => p.id === id)); delete w.path; return w; }, open: pdOpen, add: (la, lo, by) => { pdAdd(L.latLng(la, lo), Date.now(), by); }, backup: backupAll, restore: f => restoreFile(f), fresh: () => { refreshData(); },   // tools/test_paddy_marks.py
-  mapFc: (la, lo) => fcAt(la, lo, Date.now()), shape: id => { const s = pdShape(pdWhere(paddies.find(p => p.id === id))); return { cut: s.cut, wet: s.fill.length > 0, dry: s.fill.filter(q => { const c = [0, 1].map(k => q.reduce((a, x) => a + x[k], 0) / q.length); return onLand(c[0], c[1]); }).length }; } };
+if (window.sfcT) window.sfcT.pad = { list: () => pdList(), where: id => { const w = pdWhere(pdBy(id)); delete w.path; return w; }, open: pdOpen, add: (la, lo, by) => { pdAdd(L.latLng(la, lo), Date.now(), by); }, backup: backupAll, restore: f => restoreFile(f), fresh: () => { refreshData(); },   // tools/test_paddy_marks.py
+  mapFc: (la, lo) => fcAt(la, lo, Date.now()), shape: id => { const s = pdShape(pdWhere(pdBy(id))); return { cut: s.cut, wet: s.fill.length > 0, dry: s.fill.filter(q => { const c = [0, 1].map(k => q.reduce((a, x) => a + x[k], 0) / q.length); return onLand(c[0], c[1]); }).length }; } };
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
 })();
