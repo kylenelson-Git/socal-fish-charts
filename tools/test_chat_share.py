@@ -216,6 +216,9 @@ async def part_c(b):
     await got(c); await patient.until(c, "/inside Laguna/.test(document.querySelector('#chList').textContent)"); r = (await c.evaluate(CARDS))[-1]
     check("c_the_place_carries_its_note_on_the_other_phone", "inside Laguna Beach" in r["rows"][0] and "Secret words 5" in r["rows"][0] and "some were caught" in r["fine"] and r["btns"] == ["Show on map"], r)
     await picker(a, "c"); await tick(a, "Halibut"); await to_check(a); sw = await a.evaluate("[...document.querySelectorAll('[role=switch]')].map(x => x.getAttribute('aria-checked'))"); check("c_next_time_both_are_off_again", sw == ["false", "false"], sw)
+    # a number typed is for exactly what was on the screen: switching the place on asks for it again
+    await a.click("#shBack"); await a.click("#shAll"); await to_check(a); await a.fill("#shType", "6"); live = await a.evaluate("document.querySelector('#shSend').disabled"); await a.click("[data-sw=place]"); await a.wait_for_timeout(1200)
+    k = await a.evaluate("[document.querySelector('#shType').value, document.querySelector('#shSend').disabled, document.activeElement.dataset.sw]"); check("c_switching_the_place_on_asks_for_the_number_again", not live and k == ["", True, "place"], [live, k]); await a.click("[data-sw=place]")
     # notes can make it too big for one message
     await a.click("#shBack"); await a.click("#shBack"); await put_log(a, [fish(i, notes="long words " * 25) for i in range(20, 34)]); await picker(a, "c"); await a.fill("#shFind", "yellowtail"); await a.click("#shAll"); n = await a.evaluate("document.querySelectorAll('.shpick[aria-checked=true]').length"); await to_check(a); await a.click("[data-sw=notes]"); t = await text(a); await a.fill("#shType", str(n))
     check("c_notes_that_dont_fit_are_said_and_block_send", "One message holds" in t and "switch something off" in t and await a.evaluate("document.querySelector('#shSend').disabled"), t)
@@ -264,13 +267,28 @@ async def part_d(b):
     await picker(a); u = await a.evaluate("({ sent: document.querySelectorAll('.shsent').length, all: document.querySelector('#shAll').textContent })"); check("d_and_is_marked_as_sent", u["sent"] == 3 and u["all"].startswith("Pick the other"), u); await a.click("#shBack")
     # no answer, then "Check and send again" at once: the chat finds the first one while the check screen is up, or while the second counts down
     twos = "sfcT.chat.list().filter(m => m.a && m.a.l.length === 2).length"
+    async def quiet(route): await route.abort("connectionreset")   # (the chat's own checks don't get through yet)
     for where in ("check", "count"):
         n0 = posts(g); await a.route(pat, lost); await begin(*(("Test spot 1", "Test spot 3") if where == "check" else ("Test spot 1", "Test spot 4"))); await gone_out(a); await a.unroute(pat, lost)
-        async def quiet(route): await route.abort("connectionreset")   # (the chat's own checks don't get through yet)
         await a.route(pat + "?*", quiet); await a.click("#shAgain"); await a.wait_for_selector("#shSend"); await patient.until(a, "!document.querySelector('#shSend').disabled"); await a.wait_for_timeout(1200)
         if where == "count": await a.click("#shSend"); await a.wait_for_timeout(500)
         st = await state(a); await a.unroute(pat + "?*", quiet); await patient.hear(a); await a.evaluate("sfcT.chat.sync()"); h = await patient.heard(a, "did go through"); await ff(a, 13000); await a.wait_for_timeout(500)
         check(f"d_no_second_one_when_the_first_turns_up_at_the_{where}", "did go through" in h and st == ("count" if where == "count" else "") and posts(g) == n0 and await state(a) == "" and await a.evaluate("document.querySelector('#crewCard').dataset.kind") == "chat", [h, st, posts(g) - n0, await a.evaluate(twos)])
+    # the retry itself cut short; an hour and more with no signal; a part of it picked again; closed while it's on the way
+    async def lose(*n):
+        await a.route(pat, lost); await begin(*n); await gone_out(a); await a.unroute(pat, lost); await a.route(pat + "?*", quiet)
+    async def found(): await a.unroute(pat + "?*", quiet); await patient.hear(a); await a.evaluate("sfcT.chat.sync()"); return await patient.heard(a, "did go through")
+    async def again():
+        await a.click("#shAgain"); await a.wait_for_selector("#shSend"); await patient.until(a, "!document.querySelector('#shSend').disabled"); await a.wait_for_timeout(1200); await a.click("#shSend"); await a.wait_for_timeout(400)
+    await lose("Test spot 2", "Test spot 3"); await again(); n0 = posts(g); await a.evaluate("window.__ff(60000)"); await a.wait_for_timeout(500); t = await text(a, "#chShare"); h = await found(); check("d_a_retry_cut_short_says_the_first_may_have_gone_and_is_let_go_when_it_did", "The first try may have gone" in t and "did go through" in h and await state(a) == "" and posts(g) == n0, [t, h, await state(a)])
+    await lose("Test spot 2", "Test spot 4"); n0 = posts(g); await a.evaluate("(() => { const d = Date.now.bind(Date); Date.now = () => d() + 61 * 60e3; })()"); h = await found(); check("d_found_after_more_than_an_hour_too", "did go through" in h and await state(a) == "" and posts(g) == n0, [h, await state(a)])
+    await lose("Test spot 3", "Test spot 4"); await a.click("#shForget"); await picker(a); await tick(a, "Test spot 3", "Test spot 1"); await to_check(a); await a.click("#shSend"); await a.wait_for_timeout(400); n0 = posts(g); await found(); await a.wait_for_timeout(300); t = await text(a, "#chShare"); check("d_one_of_them_picked_again_stops_when_the_first_turns_up", "Some of these did go the first time" in t and posts(g) == n0, t)
+    await a.click("#shAgain"); await a.wait_for_selector("#shSend"); t = await text(a); check("d_and_only_whats_left_is_picked", "Test spot 1" in t and "Test spot 3" not in t, t); await a.click("#shNo")
+    async def hang(route):
+        if route.request.method == "POST": seen.append(3); return   # never answered
+        await route.fallback()
+    await a.route(pat, hang); k0 = seen.count(3); await begin(); await ff(a, 11000); await patient.until(a, "sfcT.share.state() === 'post'"); await a.wait_for_timeout(400); at = await a.evaluate("localStorage.getItem('sfc.shareOut')"); await a.evaluate("window.addEventListener('pagehide', () => { const s = JSON.parse(localStorage.getItem('sfc.shareOut')); s.at -= 60000; localStorage.setItem('sfc.shareOut', JSON.stringify(s)); })")
+    await a.unroute(pat, hang); await ready(a); said = "(t => t.hidden ? '' : t.textContent)(document.querySelector('#toast'))"; h = await patient.until(a, f"/on the way/.test({said}) && {said}", 4000); check("d_closed_while_it_was_on_the_way_is_said", "2 spots were on the way, and may or may not have gone" in str(h) and '"post":1' in str(at), [h, at]); await chat(a)
     # closed the usual way while it counts (the app is told): said at the next opening, once
     said = "(t => t.hidden ? '' : t.textContent)(document.querySelector('#toast'))"
     await begin(); await ready(a); h = await patient.until(a, f"/didn’t go/.test({said}) && {said}", 4000); await ready(a); await a.wait_for_timeout(2000); h2 = await a.evaluate(said)
@@ -278,7 +296,7 @@ async def part_d(b):
     # removed from the group while it counts
     n0 = posts(g); await begin()
     async def out(route): await route.fulfill(status=401, body='{"error":"no"}')
-    await a.route(f"**/v1/crews/{g}/**", out); await ff(a, 13000); await a.wait_for_timeout(900); n1 = posts(g); check("d_removed_from_the_group_sends_nothing", n1 == n0 and await state(a) == "", [n0, n1, await state(a)])
+    await a.route(f"**/v1/crews/{g}/**", out); await ff(a, 13000); await a.wait_for_timeout(900); n1 = posts(g); t = await text(a, "#chShare"); check("d_removed_from_the_group_sends_nothing_and_says_so", n1 == n0 and await state(a) == "fail" and "Not sent: your 2 spots" in t and not await a.evaluate("!!document.querySelector('#shAgain')"), [n0, n1, t])
     await chat(a); await a.click("#chPlus"); await a.wait_for_timeout(300); t = await text(a, "#chShare"); check("d_and_then_nothing_can_be_picked_there", "nothing can be shared here" in t and not await a.evaluate("!!document.querySelector('[data-sh]')"), t); await a.unroute(f"**/v1/crews/{g}/**", out)
     check("d_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await a.context.close(); await c.context.close()
     # a group whose people can't be read: nothing can be sent
@@ -300,6 +318,7 @@ async def part_e(b):
     # the friendship ends while one counts down
     await picker(a); await tick(a, "Test spot 2"); await to_check(a); await a.click("#shSend"); await a.wait_for_timeout(300)
     await c.click("#chBack"); await c.click("#frRemove"); await c.wait_for_timeout(200); await c.click("#frRemove"); await c.wait_for_timeout(1200); await ff(a, 13000); await a.wait_for_timeout(1200); await chat(a)
+    t = await text(a, "#chShare"); check("e_and_its_said", "Not sent: your 1 spot." in t, t)
     check("e_once_its_over_nothing_goes_and_there_is_no_plus", posts(g) == 1 and not await a.evaluate("!!document.querySelector('#chPlus')"), [posts(g), await text(a)])
     check("e_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await a.context.close(); await c.context.close()
 

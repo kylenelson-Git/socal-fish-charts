@@ -11248,7 +11248,7 @@ const chatDay = ts => { const d = dayGap(ts - chatSkew); return d <= 0 ? 'today'
 const chatAgain = new Set();   // chats read again from the start, once
 async function chatSync(c, full = false) {   // new messages, and the deleted ones dropped (every check lists them: v0.23.1); returns those new here
   await crewReady(c);
-  const again = !!SH && !chatAgain.has(c.i) && crewChat(c.i).some(m => !m.a && typeof m.x === 'string' && m.x.endsWith(SH.tail)); if (again) full = true;   // one came in on an older version, which kept only its words
+  const again = !!SH && !chatAgain.has(c.i) && crewChat(c.i).concat(crewKept(c.i).filter(k => srvNow() - k.ts < CHAT_DAYS * 864e5)).some(m => !m.a && typeof m.x === 'string' && m.x.endsWith(SH.tail)); if (again) full = true;   // one came in on an older version, which kept only its words
   const rt = await crewKeys(c), old = crewChat(c.i), seen = new Set(old.map(m => m.id)), got = [], gone = new Set();
   let since = full ? 0 : chatNewest(c.i), j = null;
   for (let page = 0; page < 12; page++) {
@@ -11263,6 +11263,7 @@ async function chatSync(c, full = false) {   // new messages, and the deleted on
   if (namesDue(c) || got.some(m => crewStranger(c, m.m))) await chatNamesLoad(c);   // someone new: the member list, fresh
   if (again) { chatAgain.add(c.i); const by = new Map(got.filter(m => m.a).map(m => [m.id, m])), kept = crewKept(c.i);   // the copies kept from it too
     if (kept.some(k => !k.a && by.has(k.id))) setCrewKept(c.i, kept.map(k => (!k.a && by.has(k.id) ? { ...k, x: by.get(k.id).x, a: by.get(k.id).a, ...(by.get(k.id).m && by.get(k.id).m === c.mid ? { me: 1 } : {}) } : k))); }
+  if (shareCall('synced', c)) toast('That did go through.');
   if (back || again) chatPaint(c);   // its Delete, or its card
   return got.filter(m => !seen.has(m.id) && !gone.has(m.id));
 }
@@ -11327,7 +11328,7 @@ function crewChatOpen(id) {
         toast(e.left ? `No longer on this phone: ${toWords([c])}. Your message wasn’t sent.` : e.status === 429 ? 'The group is busy: try again in a few minutes.' : 'Couldn’t send. Check your signal and try again: your message is still there.', 5000); }
       finally { b.disabled = false; b.textContent = 'Send'; }
     };
-    if (!ended) { el.querySelector('#chGo').onclick = send; shareCall('wire', el, c); }
+    shareCall('wire', el, c); if (!ended) el.querySelector('#chGo').onclick = send;
     if (!ended) el.querySelector('#chText').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
     el.onclick = async e => {
       if (!chatOn()) return;
@@ -11857,7 +11858,7 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
 } catch (e) { console.error(e); FR = null; const f = $('#friendSec'); if (f) f.hidden = true; }   // a mistake in Friends: the groups as they were
 // ---------- spots and catches in a chat (friends.js, sfcChatShareStart): its own piece, CFG.chatShare; without it a chat is its words ----------
 if (CFG.chatShare && !NATIVE && crewApi() && typeof window.sfcChatShareStart === 'function') try {
-  SH = window.sfcChatShareStart({ $, esc, emo, store, toast, okNum, cleanStr, CREW_MID, inBox, TYPES, BTAGS, btagList, hasPos, crewMe, meField, takeMe, crewCard, crewChatOpen, chatStop, chatOn, chatPaint, chatSend, liveCard, renderCrews, palSure, crewNm,
+  SH = window.sfcChatShareStart({ $, esc, emo, store, toast, okNum, cleanStr, CREW_MID, inBox, TYPES, BTAGS, btagList, hasPos, crewMe, meField, takeMe, crewCard, crewChatOpen, chatStop, chatOn, chatPaint, chatSend, liveCard, renderCrews, palSure, crewNm, sync: c => chatSync(c), mine: c => crewChat(c.i).filter(m => crewMine(m.id) || (!!m.m && m.m === c.mid)),
     gps: (la, lo) => gps(L.latLng(la, lo)), placeNote: (la, lo) => placeNote(L.latLng(la, lo)), mpaReady: () => !!MPAS,
     mpaLoad: () => (mpaLoading || (mpaLoading = loadMpa().then(() => { const c = MPAS && chatOn() && crews.find(x => x.i === chatView); if (c) chatPaint(c); setTimeout(() => { mpaLoading = null; }, 20000); }))),
     members: c => { crewMemMemo.delete(c.i); return crewMembers(c); }, memName: (c, m) => { const l = chatNames.get(c.i); return l && l.n[m.mid] ? memberName(l, m.mid) : m.n; }, gone: crewGone, seen: chatSeenNow, log: () => DB.all(),
