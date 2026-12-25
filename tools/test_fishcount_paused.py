@@ -12,6 +12,7 @@ With the same data not paused, no paused line shows anywhere.
     python3 tools/run_gate.py --only test_fishcount_paused.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_fishcount_paused.py)"""
 import asyncio, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
+from plan_steps import plan_ready
 import patient   # waits count the page's own time (tools/patient.py)
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('BAIT_SHOTS', '/tmp/fishcount-paused'); os.makedirs(OUT, exist_ok=True)
@@ -70,7 +71,7 @@ async def main():
             await pg.evaluate("sfcT.plan.fix({ t: 66, chl: 0.5, cur: { u: 0.1, v: 0.1 }, wx: {} })")
             n0 = await pg.evaluate("sfcT.plan.stamp ? sfcT.plan.stamp() : -1")
             await pg.select_option("#planFish", 'best'); await pg.select_option("#planRange", '15'); await pg.click("#planGo")
-            try: await pg.wait_for_function("n => sfcT.plan.stamp && sfcT.plan.stamp() > n", arg=n0, timeout=45000)
+            try: await plan_ready(pg, n0)
             except Exception: return None, '', ''
             await pg.wait_for_timeout(300)
             top = await pg.evaluate("document.querySelector('#planOut').innerText.replace(/\\s+/g, ' ')")   # what shows without a tap

@@ -6,7 +6,7 @@ where it came from; links still land where they show. Each piece has its own swi
 The deploy runs this on the minified build (true is !0 there), so nothing here depends on app.js's exact text.
     python3 tools/run_gate.py --only test_pages.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_pages.py)"""
 import asyncio, base64, datetime, json, os, re, sys, time, urllib.request
-from plan_steps import plan_form
+from plan_steps import plan_form, plan_ready
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -234,7 +234,7 @@ async def main():
             if await pg.evaluate("document.querySelector('#planSmall').checked") != small: await plan_form(pg); await pg.click('#planSmall')
             await pg.evaluate("o => sfcT.plan.fix(o)", {'t': 66, 'chl': 0.5, 'cur': {'u': 0.1, 'v': 0.1}, 'wx': {}})
             n0 = await pg.evaluate("sfcT.plan.stamp()"); await plan_form(pg); await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15"); await pg.click('#planGo')
-            await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000); await pg.wait_for_timeout(500)
+            await plan_ready(pg, n0); await pg.wait_for_timeout(500)
             return await pg.evaluate("""(() => { const y = document.querySelector('#planOut'), text = y.innerText.replace(/\\s+/g, ' ').trim(), top = y.firstElementChild.getBoundingClientRect().top;   // as it shows without a tap
               document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }); return { text, top, high: innerHeight, made: !document.querySelector('#planGo').checkVisibility() && document.querySelector('#planChange').checkVisibility(), flag: !!y.querySelector('.planverdict.rough'),
               out: document.querySelector('#planOut').innerText, verdict: (document.querySelector('#planOut .planverdict') || {}).textContent || '' }; })()""")

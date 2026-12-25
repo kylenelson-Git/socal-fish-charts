@@ -9,7 +9,7 @@
    11/7. Held grounds never show; open-coast halibut sand up the coast. 12. The counts say what, not where; one boat is flagged.
 Usage: python3 tools/test_review_fixes.py http://127.0.0.1:8796/"""
 import asyncio, json, math, re, sys, datetime
-from plan_steps import plan_form
+from plan_steps import plan_form, plan_ready
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -71,7 +71,7 @@ async def main():
             now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
             await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000, **(fc or {})))])
             n0 = await pg.evaluate("sfcT.plan.stamp()"); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
-            try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
+            try: await plan_ready(pg, n0)
             except Exception: return None, ''
             await pg.wait_for_timeout(300)
             await pg.evaluate(ICON_AS_TEXT)
