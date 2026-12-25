@@ -116,6 +116,8 @@ async def main():
             check("o1_weak_signal_after_an_update_leaves_one_release_that_opens_with_no_signal", one(r, 900), r)
             s.rule = lambda p: 'login'; pg = await open_(s, ctx, 12); await pg.wait_for_timeout(2500); await pg.close(); r = await offline(s, ctx)
             check("o1_a_login_page_never_replaces_an_app_file", one(r, 900), r)
+            s.rule = lambda p: 'login' if p == 'index.html' else None; pg = await open_(s, ctx, 12); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx)
+            check("o1_nor_the_apps_own_page_when_only_that_one_is_answered_so", one(r, 900), r)
             s.rule = lambda p: 900 if p == 'app.js' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx)
             check("o7_an_old_app_js_handed_out_with_a_new_release_is_not_installed", one(r, 900), r)
             s.rule = lambda p: 'half' if p == 'home.css' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(5000); c = await pg.evaluate(CACHES); await pg.close(); r = await offline(s, ctx)

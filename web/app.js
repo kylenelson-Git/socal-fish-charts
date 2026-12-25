@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.75';
+const VERSION = '0.36.76';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -236,7 +236,7 @@ const gpsC = ll => `${dmStr(ll.lat, 'N', 'S', '')} ${dmStr(ll.lng, 'E', 'W', '')
 const nmBetween = (a, b) => map.distance(a, b) / 1852;
 const bearing = (a, b) => { const r = Math.PI / 180, y = Math.sin((b.lng - a.lng) * r) * Math.cos(b.lat * r), x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lng - a.lng) * r); return (Math.atan2(y, x) / r + 360) % 360; };
 const brg3 = v => String((Math.round(v) % 360 + 360) % 360).padStart(3, '0');
-const fmtDur = sec => { const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = Math.floor(sec % 60); return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`; };
+const fmtDur = sec => { sec = Math.max(0, sec); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = Math.floor(sec % 60); return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`; };
 const fmtHM = hours => { if (!Number.isFinite(hours)) return '—'; const m = Math.round(hours * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
 function download(name, text, type) {   // resolves true once the file is saved or shared
   if (NATIVE)   // an <a download> does nothing inside the iPhone app: the share sheet saves it to Files or sends it on
@@ -2804,7 +2804,7 @@ function recSave(r) {
     if (r.pts.length === n || tail(n)) { r.part = n; r.ok = true; tailDrop(r.start, n); } }, () => {
     if (r.ok || rec !== r) return; r.bad = true; trackUI(); if (r.told) return; r.told = true; toast('⚠️ This track isn’t being saved: this phone’s storage is full. Free some space, and keep the app open until you stop the track.', 12000); }).finally(() => { r.busy = false; });
 }
-const trackOf = t => ({ id: t.start.toString(36), name: `Track ${fmtStamp.format(new Date(t.start))}`, start: t.start, pts: t.pts, dist: +t.dist.toFixed(3), dur: t.pts[t.pts.length - 1][2] });
+const trackOf = t => ({ id: t.start.toString(36), name: `Track ${fmtStamp.format(new Date(t.start))}`, start: t.start, pts: t.pts, dist: +t.dist.toFixed(3), dur: Math.max(0, t.pts[t.pts.length - 1][2]) });   // (never below zero: the clock may have been set back meanwhile)
 async function stopTrack(quiet) {
   if (!rec) return;
   const r = rec; navigator.geolocation.clearWatch(r.watch); clearInterval(r.tick); rec = null; r.done = true; wakeOff();
@@ -3467,7 +3467,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.75', ['Stop sharing your location is the last thing your group gets. With no signal, the stop waits on your phone and the app says so.', 'Names on spots, bites, chats and boats come from the group’s member list. Two people with the same name get a number.', 'On weak signal, sending a spot or a message again no longer posts it twice.', 'When you leave a group, you can delete what you shared there first. A leader can remove several people at once.']],
+  const NEWS = [['0.36.76', ['On weak signal the app opens with the last data it has within about 10 seconds, and an update never leaves it half old and half new.', 'If part of the app doesn’t load, it says so, and a tap tries again.', 'Save for offline says how much of the map is really on your phone.', 'Every group message reaches everyone, a deleted post leaves the other phones at their next check, and what you typed stays until it’s sent.', 'Recording says when the GPS is gone, and why a track wasn’t saved.', 'Go To shows no arrival time while you aren’t getting closer.', 'Picking a fish that’s closed today says so on the map.']],
+    ['0.36.75', ['Stop sharing your location is the last thing your group gets. With no signal, the stop waits on your phone and the app says so.', 'Names on spots, bites, chats and boats come from the group’s member list. Two people with the same name get a number.', 'On weak signal, sending a spot or a message again no longer posts it twice.', 'When you leave a group, you can delete what you shared there first. A leader can remove several people at once.']],
     ['0.36.74', ['A plan now follows the newest forecast: if it gets rougher, or a stop has no forecast, the plan and Home say so.', 'After the phone sleeps, wind, seas, tides and buoy readings are loaded again, and old ones are never shown as now.', 'Spots, routes, groups and catches stay safe when the app is open twice.', 'Files with positions like 33-17.4N now land in the right place, and imports say how many lines were left out.', 'A catch saves within a couple of seconds on weak signal, and the app asks before saving a date that hasn’t come yet.', 'When a warning appears on Home, a tap still opens the tile you touched.']],
     ['0.36.73', ['California’s size limits change January 1, 2027, and the app switches by itself that day. Calico, sand and spotted bay bass: 14 in total length. Barracuda and white seabass: 28 in total length. Bonito: 24 in fork length, up to 5 smaller. Alternate length and bonito’s 5 lb option end.', 'White seabass is 20½ in alternate length through December 31. The app said 20.', 'Mexican waters: each person needs a Mexican fishing permit. The app now says to check Mexico’s boat and entry paperwork, instead of naming a boat permit.', 'Bluefin: 6 in possession on long trips needs a multi-day declaration filed with CDFW. Rockfish and lingcod rules now name the Groundfish Exclusion Areas.']],
     ['0.36.72', ['Bluefin view and Trip Plan now count 58 to 68°F as bluefin water. It was 61 to 67 on the map, and 60 and up in the plan.', 'Go To now shows your boat and the spot together when it starts.', 'How accurate is Saltwater Dashboard? now says why water temperature has no score, and shows the currents score beside a simple guess that nothing changes.', 'New Terms of use page, in Settings under About.']],
@@ -4488,7 +4489,7 @@ function planFcEnd() {   // how far the NWS wind forecast on this phone reaches 
 function planDaysUI() {   // "Plan for": today, each day the forecast reaches, and a calendar for anything later
   const box = $('#planDays'); if (!box) return;
   const today = laDay(new Date());
-  const underway = planDay < today && lastPlan?.dayStr === planDay && Math.max(lastPlan.travel.back, +dayNoon(today) - 9 * 36e5) > Date.now();   // a trip that runs past midnight: its plan stays until its return, and until 3 AM for a boat out later than planned
+  const underway = planDay < today && lastPlan?.dayStr === planDay && Math.max(lastPlan.travel.back, laInputMs(dayAdd(planDay, 1) + 'T03:00')) > Date.now();   // a trip that runs past midnight: its plan stays until its return, and until 3 AM for a boat out later than planned
   if (!planDay || (planDay < today && !underway)) {
     const rolled = !!planDay;
     planDay = dayAdd(today, 1);
@@ -5436,7 +5437,7 @@ function planNews(P) {   // what's newer and rougher than the plan, or null. Rea
       const m = look(sp.src0, wxAsForecast(sp.ll), sp.news && sp.news.what, sp.inBay); if (!m) continue;
       let w = m.what && P.travel.ranges.filter(([, b]) => b > now).map(([a, b]) => spotWx(sp.ll, Math.max(a, now), b)).filter(Boolean).sort((a, b) => b.rough - a.rough || b.hi - a.hi)[0];
       if (w && sp.inBay) w = { ...w, seas: null, per: null, bay: true, rough: r(w.hi) >= 20 };
-      sp.news = w ? { wx: w, at: mapAt, what: m.what } : null; if (!m.what && m.all && !sp.wx0?.rough) sp.okAt = mapAt;
+      sp.news = w ? { wx: w, at: mapAt, what: m.what } : null; const w0 = sp.wx0; if (!m.what && m.all && !w0?.rough && !(P.small && w0 && (r(w0.hi) >= 15 || (w0.seas != null && r(w0.seas) >= 3)))) sp.okAt = mapAt;
     }
   }
   const stops = P.spots.filter(s => s.news); if (!F.news && !stops.length) return null;

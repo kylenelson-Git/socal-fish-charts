@@ -153,6 +153,7 @@ async def main():
             f = await Phone().open(b); r = await f.plan('2026-12-11'); f.signal = False   # Friday, back at sunset; a boat out later than planned still reads its plan, and its size limits, that night (test_sizes_2027.py)
             await f.wake(FIX + 12.25 * H); r = await f.look(); t = await f.home(); check("2_out_later_than_planned_it_stays_that_night", 'Fri Dec 11' in r['title'] and '12 hours old' in r['top'] and 'best bet' not in (r['all'] + t).lower() and not r['again'], [r['all'][:400], t])
             await f.wake(FIX + 15.25 * H); r = await f.look(); check("2_and_is_gone_from_3_in_the_morning", not r['title'], r['all'][:300]); check("2_no_errors_that_night", not f.errs, f.errs); await f.ctx.close()
+            f = await Phone().open(b); r = await f.plan('2026-12-11'); f.signal = False; await f.wake(FIX + 61.25 * H); r = await f.look(); check("2_asleep_for_days_it_isnt_there_before_3_either", not r['title'], r['all'][:300]); await f.ctx.close()   # Monday 1:30 AM
 
             f = await Phone().open(b); r = await f.plan('2026-12-11', back='03:00'); f.stuck = True; await f.wake(FIX + 13 * H); r = await f.look()   # Friday noon, back at 3 AM; it is 1:15 AM
             check("2_a_trip_past_midnight_says_its_forecasts_age", 'Fri Dec 11' in r['title'] and '13 hours old' in r['top'] and 'best bet' not in r['all'].lower(), r['all'][:400])
