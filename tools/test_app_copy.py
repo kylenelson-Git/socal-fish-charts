@@ -4,6 +4,7 @@ The app runs in Chrome with a stand-in for the iPhone side, as in test_native_si
 import asyncio, datetime, json, sys, time
 from pathlib import Path
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 WEB, SITE = Path(__file__).resolve().parent.parent / "web", "https://kylenelson-git.github.io/socal-fish-charts/"
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment

@@ -4,6 +4,7 @@ On return the plan's own harbor is asked for too: one request more an hour. The 
     python3 tools/run_gate.py --only test_plan_newer_home.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_plan_newer_home.py)"""
 import asyncio, os, re, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 import test_plan_old_forecast as T
 from test_plan_old_forecast import FIX, H, check
 from test_plan_newer_judged import NOW, Phone, line, news

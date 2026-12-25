@@ -9,6 +9,7 @@ The Weather Service, the wind map and the saved spot here are all made up.
 import asyncio, datetime, json, re, sys
 from urllib.parse import parse_qs, urlparse
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 UTC = datetime.timezone.utc; H = datetime.timedelta(hours=1)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=UTC)   # the pinned data's moment: Friday, 12:15 PM in San Diego

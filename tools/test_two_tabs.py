@@ -4,6 +4,7 @@ the last save wins."). A copy that's "asleep" here hears nothing from the other 
     python3 tools/run_gate.py --only test_two_tabs.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_two_tabs.py)"""
 import asyncio, base64, json, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 fails, passes, errs = [], 0, []
 def check(name, ok, info=None):
