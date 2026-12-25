@@ -496,6 +496,11 @@ async def part_i(b):
         check(f"i_{how}_during_the_last_look_of_a_retry_sends_nothing", "Nothing has left your phone yet" in yet and posts(g) == n0 and ("you left the chat" if how == "left" else "didn’t go: the app was closed or in the background") in sd, [yet, posts(g) - n0, sd])
         if how == "left": await a.route(pat, dead); await begin("Test spot 5"); await gone_out(a); await a.unroute(pat, dead)
     await a.click("#shForget")
+    # a retry that goes reads the chat once, before its last check, and not again on the way out
+    await a.route(pat, dead); await begin("Test spot 4"); await gone_out(a); await a.unroute(pat, dead); await a.evaluate("(() => { const d = Date.now.bind(Date); Date.now = () => d() + 6 * 60e3; })()"); await a.click("#shAgain"); await a.wait_for_selector("#shSend"); await patient.until(a, "!document.querySelector('#shSend').disabled"); await a.wait_for_timeout(1200); await a.click("#shSend"); await a.wait_for_timeout(300); order = []
+    async def noted(route): order.append(route.request.url.split("/")[-1].split("?")[0] if route.request.method == "GET" else "sent"); await route.fallback()
+    await a.route(f"**/v1/crews/{g}/**", noted); await gone_out(a); await a.unroute(f"**/v1/crews/{g}/**", noted); k = order[:order.index("sent")] if "sent" in order else []
+    check("i_a_retry_that_goes_has_its_last_check_last", "chat" in k and "members" in k and "chat" not in k[k.index("members"):], order)
     # left during the last look and back before it's in
     n0 = posts(g); await begin("Test spot 2"); await a.route(mem, slow); await ff(a); await patient.until(a, "sfcT.share.state() === 'look'"); await a.click("#chBack"); await a.wait_for_timeout(500); await chat(a); await a.wait_for_timeout(4500); await a.unroute(mem, slow)
     check("i_left_and_back_during_the_last_look_sends_nothing", posts(g) == n0 and await state(a) == "" and "you left the chat" in await a.evaluate(SAID), [posts(g) - n0, await state(a)])
