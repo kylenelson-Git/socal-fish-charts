@@ -11572,7 +11572,7 @@ async function chatSync(c, full = false) {   // new messages, and the deleted on
   if (namesDue(c) || fresh.some(m => crewStranger(c, m.m))) await chatNamesLoad(c);   // someone new: the member list, fresh
   if (again) { chatAgain.add(c.i); const by = new Map([...got.values()].filter(m => m.a).map(m => [m.id, m])), kept = crewKept(c.i);   // the copies kept from it too
     if (kept.some(k => !k.a && by.has(k.id))) setCrewKept(c.i, kept.map(k => (!k.a && by.has(k.id) ? { ...k, x: by.get(k.id).x, a: by.get(k.id).a, ...(by.get(k.id).m && by.get(k.id).m === c.mid ? { me: 1 } : {}) } : k))); }
-  { const say = shareCall('synced', c, full); if (say) toast(say, 4000); }
+  { const say = shareCall('synced', c, full, old.concat([...got.values()]).filter(m => !gone.has(m.id))); if (say) toast(say, 4000); }
   if (back || again) chatPaint(c);   // its Delete, or its card
   return fresh.filter(m => !gone.has(m.id));
 }
@@ -12203,7 +12203,7 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
 } catch (e) { console.error(e); FR = null; const f = $('#friendSec'); if (f) f.hidden = true; }   // a mistake in Friends: the groups as they were
 // ---------- spots and catches in a chat (friends.js, sfcChatShareStart): its own piece, CFG.chatShare; without it a chat is its words ----------
 if (CFG.chatShare && !NATIVE && crewApi() && typeof window.sfcChatShareStart === 'function') try {
-  SH = window.sfcChatShareStart({ $, esc, emo, store, toast, okNum, cleanStr, CREW_MID, inBox, TYPES, BTAGS, btagList, hasPos, crewMe, meField, takeMe, crewCard, crewChatOpen, chatStop, chatOn, chatPaint, chatSend, liveCard, renderCrews, palSure, crewNm, sync: c => chatSync(c, true), mine: c => crewChat(c.i).filter(m => crewMine(m.id) || (!!m.m && m.m === c.mid)),
+  SH = window.sfcChatShareStart({ $, esc, emo, store, toast, okNum, cleanStr, CREW_MID, inBox, TYPES, BTAGS, btagList, hasPos, crewMe, meField, takeMe, crewCard, crewChatOpen, chatStop, chatOn, chatPaint, chatSend, liveCard, renderCrews, palSure, crewNm, sync: c => chatSync(c, true), mine: (c, list = crewChat(c.i)) => list.filter(m => crewMine(m.id) || (!!m.m && m.m === c.mid)),
     gps: (la, lo) => gps(L.latLng(la, lo)), placeNote: (la, lo) => placeNote(L.latLng(la, lo)), mpaReady: () => !!MPAS,
     mpaLoad: () => (mpaLoading || (mpaLoading = loadMpa().then(() => { const c = MPAS && chatOn() && crews.find(x => x.i === chatView); if (c) chatPaint(c); setTimeout(() => { mpaLoading = null; }, 20000); }))),
     members: c => { crewMemMemo.delete(c.i); return crewMembers(c); }, memName: (c, m) => { const l = chatNames.get(c.i); return l && l.n[m.mid] ? memberName(l, m.mid) : m.n; }, gone: crewGone, seen: chatSeenNow, log: () => DB.all(),

@@ -520,10 +520,10 @@ window.sfcChatShareStart = B => {
       const ms = await soon(B.members(c)), all = o.a.k === 's' ? spotsNow() : await catchesNow(); if (out !== o) return;
       const why = away(o) || (ms.some(m => !o.mids.has(m.mid)) ? 'new' : !canGet(c) ? 'over' : JSON.stringify(pack({ ...o.p, all, on: new Set(o.keys) })) !== JSON.stringify(o.a) ? 'changed' : null); if (why) { stop(why); return; }
     } catch (e) { if (out !== o) return; if (e.status === 401) B.gone(c); if (out !== o) return; stop(e.status === 401 ? 'over' : 'signal'); if (e.status === 401 && here(o)) B.crewChatOpen(o.id); return; }
-    const j = JSON.stringify(o.a), had = B.mine(c).filter(m => m.a && JSON.stringify(m.a) === j).map(m => m.id);
+    const j = JSON.stringify(o.a), had = [...new Set(mineNow(c).filter(m => m.a && JSON.stringify(m.a) === j).map(m => m.id))];
     const mineToo = t => t.id === o.id && t.j === j, before = triesNow().filter(mineToo), others = () => triesNow().filter(t => !mineToo(t)), at = Date.now();
-    if (!triesSet(others().concat({ id: o.id, j, keys: o.keys, had, looks: 0, at }))) { stop('full'); return; }   // without it, the app closing now could mean a second one later
-    clearInterval(o.timer); o.posting = true; o.j = j; store.set('shareOut', { w: nOf(o.a.k, o.a.l.length), at, post: 1, id: o.id, t: at }); paint();
+    if (!triesSet(others().concat({ id: o.id, j, keys: o.keys, had, looks: 0, at })) || !store.set('shareOut', { w: nOf(o.a.k, o.a.l.length), at, post: 1, id: o.id, t: at })) { triesSet(others().concat(before)); stop('full'); return; }   // without them, the app closing now could mean a second one later, or a wrong word about this one
+    clearInterval(o.timer); o.posting = true; o.j = j; paint();
     try {
       await B.chatSend(c, words(o.a) + TAIL, null, o.a, () => { const why = away(o); if (why) throw Object.assign(new Error('stopped'), { why }); }); out = null; store.set('shareOut', null); sent(o.id, o.keys); triesSet(others().map(t => (t.id === o.id && t.keys.some(k => o.keys.includes(k)) ? { ...t, looks: 3 } : t)));   // (these have gone now, so no more "may have gone" about them)
       toast(`Sent ${nOf(o.a.k, o.a.l.length)} to ${nameOf(c)}.`, 4000); if (here(o)) { B.seen(o.id); B.chatPaint(c); paint(); B.toEnd(); } B.renderCrews();
@@ -549,9 +549,10 @@ window.sfcChatShareStart = B => {
   }
   const going = t => !!out && out.posting && out.id === t.id && out.j === t.j;   // on its way: its own answer says how it went
   const waiting = id => triesNow().some(t => t.id === id && t.looks < 3 && !going(t));   // one with no answer: the next looks read the whole chat, since a message sent after it would hide it
-  function synced(c, full) {   // after each look at the chat: is one with no answer in it? (sendTok, app.js, forgets after an hour; a boat can be out of signal for longer)
-    let say = ''; if (full && waiting(c.i)) triesSet(triesNow().map(t => (t.id === c.i && !going(t) ? { ...t, looks: (+t.looks || 0) + 1 } : t)));
-    for (const t of triesNow().filter(x => x.id === c.i && !going(x))) { if (B.mine(c).some(m => m.a && !t.had.includes(m.id) && JSON.stringify(m.a) === t.j)) say = wentAfterAll(c.i, JSON.parse(t.j)) || say; } return say;
+  const read = new Map(), mineNow = c => B.mine(c).concat(read.get(c.i) || []);   // chat -> this phone's shares as last read: a full phone can't keep what it reads
+  function synced(c, full, list) {   // list: what this look read, with what was here. after each look at the chat: is one with no answer in it? (sendTok, app.js, forgets after an hour; a boat can be out of signal for longer)
+    read.set(c.i, B.mine(c, list).filter(m => m.a)); let say = ''; if (full && waiting(c.i)) triesSet(triesNow().map(t => (t.id === c.i && !going(t) ? { ...t, looks: (+t.looks || 0) + 1 } : t)));
+    for (const t of triesNow().filter(x => x.id === c.i && !going(x))) { if (mineNow(c).some(m => m.a && !t.had.includes(m.id) && JSON.stringify(m.a) === t.j)) say = wentAfterAll(c.i, JSON.parse(t.j)) || say; } return say;
   }
   function paint() {   // the box above the message field
     const box = $('#chShare'); if (!box || !B.chatOn()) return; const id = B.chatView, c = group(id), was = box.dataset.show || '';
