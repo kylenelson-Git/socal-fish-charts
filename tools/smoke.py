@@ -3,6 +3,7 @@ Serves web/ locally, blocks every request that leaves the machine (so NOAA or Gi
 and fails if the page throws or never says it's ready.   python3 tools/smoke.py [web dir]"""
 import asyncio, sys, threading, http.server, functools, socketserver
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 WEB = sys.argv[1] if len(sys.argv) > 1 else 'web'
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass

@@ -12,6 +12,7 @@ Waits are plain polls on page.evaluate: frame-based waits stall under a pinned c
     python3 tools/run_gate.py --only test_home_aging.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_home_aging.py)"""
 import asyncio, datetime, json, re, sys, time
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment (12:15 PM in San Diego)
 PORT = 3   # Point Loma

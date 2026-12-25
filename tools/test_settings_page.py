@@ -8,6 +8,7 @@ leaves the rest working (Bennett's rule). Invented names only; pinned data and c
     python3 tools/run_gate.py --only test_settings_page.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_settings_page.py)"""
 import asyncio, base64, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('SETTINGS_SHOTS', '/tmp/settings-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment, where the gate starts the clock
@@ -95,7 +96,7 @@ async def main():
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
             init = "try { localStorage.setItem('sfc.test', '1');" + seed(state=state or {"port": 2}, portSet=1, ver="0.36.4") + extra + " } catch (e) {}"
             await ctx.add_init_script(init)
-            pg = await ctx.new_page(); errs = []; pg.set_default_timeout(15000)
+            pg = await ctx.new_page(); errs = []; patient.limit(pg, 15000)
             pg.on('pageerror', lambda e: errs.append(str(e)[:200]))
             await pg.clock.set_system_time(FIX)
             await pg.route("**/sw.js", lambda r: r.abort())
@@ -179,7 +180,7 @@ async def main():
         await back(pg); await pg.wait_for_timeout(400); s = await st(pg)
         check("back_from_there_is_settings_with_no_card", s["sec"] == "settings" and s["page"] and not s["news"], s)
         # Restore: the file picker, and the person stays in Settings
-        async with pg.expect_file_chooser() as fc: await tap(pg, '#setRestore', 300)
+        async with pg.expect_file_chooser(timeout=15000) as fc: await tap(pg, '#setRestore', 300)
         await (await fc.value).set_files({"name": "b.json", "mimeType": "application/json", "buffer": b"not a backup"}); await pg.wait_for_timeout(900); s = await st(pg)
         check("restore_stays_in_settings", s["sec"] == "settings" and s["page"], s)
         await tap(pg, '#hbar [data-bar=home]', 600)
@@ -332,7 +333,7 @@ async def main():
         check("a_double_tap_on_a_close_button_only_closes_the_card", not bad, bad)
         far = await pg.evaluate("(() => { const r = document.querySelector('#hbar [data-bar=plan]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")   # (the bar hides while a card shows)
         await tap(pg, '#setAcc', 600); bx = await pg.locator('#accClose').bounding_box()
-        await pg.mouse.click(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2); await pg.wait_for_timeout(120); await pg.mouse.click(*far); await pg.wait_for_timeout(800); s = await st(pg)
+        one = asyncio.ensure_future(pg.mouse.click(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2)); await asyncio.sleep(.12); await pg.mouse.click(*far); await one; await pg.wait_for_timeout(800); s = await st(pg)
         check("a_quick_tap_somewhere_else_still_works", s["sec"] == "plan", s); await pg.evaluate("sfcT.home.go('settings')"); await pg.wait_for_timeout(700)
         await tap(pg, '#hset [data-fb]', 500); await tap(pg, '#fbClose', 600); await pg.evaluate("document.querySelector('#setKn').focus(); document.querySelector('#fbForm').hidden = true"); await pg.wait_for_timeout(200)
         f = await pg.evaluate("document.activeElement.id"); check("a_send_that_finishes_late_leaves_the_field_alone", f == "setKn", f)

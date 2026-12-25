@@ -19,6 +19,7 @@ import re
 import sys
 
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 
 BASE = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].startswith("http") else "http://127.0.0.1:8796/"
 ROOT = Path(__file__).resolve().parent.parent
@@ -141,7 +142,7 @@ async def open_app(b, width=390, look="day", no_mpa=False, extra=None):
     ctx = await b.new_context(viewport={"width": width, "height": 844}, is_mobile=True, has_touch=True,
                               device_scale_factor=2 if SHOTS else 1, timezone_id="America/Los_Angeles")
     pg = await ctx.new_page()
-    pg.set_default_timeout(15000)
+    patient.limit(pg, 15000)
     pg.on("pageerror", lambda e: errors.append(str(e)[:150]))
     await pg.clock.set_fixed_time(NOW)
     await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())

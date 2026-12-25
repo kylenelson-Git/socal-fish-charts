@@ -280,6 +280,7 @@ with tempfile.TemporaryDirectory() as d:
 
 # ---------- 8. the page: ⚙️ › 📏 How accurate is Saltwater Dashboard?, one percentage per measure (Kyle, Dec 10: "percentages, not charts") ----------
 from playwright.sync_api import sync_playwright
+import patient   # waits count the page's own time
 def acc_json(since_days, built_days=0, thin=False):
     n = lambda k: 5 if thin else k
     return {"v": 1, "built": iso(now_h - 24 * built_days), "runs": 240, "since": iso(now_h - 24 * since_days), "last": iso(now_h - 24 * built_days),
