@@ -110,14 +110,17 @@ async def main():
         async def end(s, ctx): s.stop = True; await ctx.close(); s.srv.shutdown()
         parts = {}
 
+        async def page():   # O1: only the app's own page is answered with a login page (a phone of its own: files gathered by an earlier try would hide it)
+            s, ctx = await used(); s.n = 901; s.rule = lambda p: 'login' if p == 'index.html' else None; pg = await open_(s, ctx, 12); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx)
+            check("o1_nor_the_apps_own_page_when_only_that_one_is_answered_so", one(r, 900), r)
+            s.rule = lambda p: None; pg = await open_(s, ctx); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx); check("o1_and_the_next_good_signal_brings_the_release", one(r, 901), r); await end(s, ctx)
+
         async def update():   # O1, O7: an update on a signal that drops, then one that gets through
             s, ctx = await used(); s.n = 901; was = s.body; s.body = lambda p, n: was(p, n) + (b'\0' if p == PIC and n == 901 else b''); s.rule = lambda p: 'stall' if p == 'app.js' else None   # (release 901 changes a picture too)
             pg = await open_(s, ctx, 12); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx)
             check("o1_weak_signal_after_an_update_leaves_one_release_that_opens_with_no_signal", one(r, 900), r)
             s.rule = lambda p: 'login'; pg = await open_(s, ctx, 12); await pg.wait_for_timeout(2500); await pg.close(); r = await offline(s, ctx)
             check("o1_a_login_page_never_replaces_an_app_file", one(r, 900), r)
-            s.rule = lambda p: 'login' if p == 'index.html' else None; pg = await open_(s, ctx, 12); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx)
-            check("o1_nor_the_apps_own_page_when_only_that_one_is_answered_so", one(r, 900), r)
             s.rule = lambda p: 900 if p == 'app.js' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx)
             check("o7_an_old_app_js_handed_out_with_a_new_release_is_not_installed", one(r, 900), r)
             s.rule = lambda p: 'half' if p == 'home.css' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(5000); c = await pg.evaluate(CACHES); await pg.close(); r = await offline(s, ctx)
@@ -129,7 +132,7 @@ async def main():
             check("o1_what_had_arrived_before_is_not_downloaded_again", asked == 0, asked); check("o1_a_changed_picture_comes_with_its_release", pic == size + 1, [pic, size])
             s.n = 900; s.rule = lambda p: None; pg = await open_(s, ctx); t = await until(pg, "fetch('app.js').then(r => r.text()).then(t => t.includes('REL:900'))", 25); await pg.wait_for_timeout(1500); await pg.close(); r = await offline(s, ctx)
             check("o1_going_back_to_the_release_before_works_the_same_way", t and one(r, 900), [t, r]); await end(s, ctx)
-        parts['update'] = update
+        parts['update'] = update; parts['page'] = page
 
         async def repair():   # O7: a file that was still the old one at the install, one app.js's own number can't show
             s, ctx = await phone(); s.rule = lambda p: 899 if p in ('home.js', 'index.html') else None
@@ -195,7 +198,7 @@ async def main():
             try: await parts[k]()
             except Exception as e: check(f"{k}_ran_to_the_end", False, f"{type(e).__name__}: {str(e)[:300]}")
             print(f"  ({k}: {time.time() - t:.0f} s)", flush=True)
-        for ks in (('update', 'repair'), ('data',), ('first', 'iphone')): await asyncio.gather(*[part(k) for k in ks if not ONLY or k in ONLY])   # (each phone has its own server; the two with nothing timed run side by side)
+        for ks in (('update', 'repair'), ('page',), ('data',), ('first', 'iphone')): await asyncio.gather(*[part(k) for k in ks if not ONLY or k in ONLY])   # (each phone has its own server; the two with nothing timed run side by side)
         await b.close()
     print(f"\n{passes} passed, {len(fails)} failed"); print("ALL PASS" if not fails else f"FAILED: {fails}"); return 1 if fails else 0
 

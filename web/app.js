@@ -10444,7 +10444,7 @@ const memberName = (l, mid) => l.n[mid] + (l.num[mid] ? ` (${l.num[mid]})` : '')
 const crewStranger = (c, mid) => !!mid && !(chatNames.get(c.i) || { n: {} }).n[mid];
 const namesDue = c => { const l = chatNames.get(c.i); return !l || !!l.miss || (c.rev != null && l.r !== c.rev); };
 function crewWho(c, x) {   // x: a post, a message or a boat ({ m: member id, by: the name typed in it })
-  if (x.m ? x.m === c.mid : x.id && crewMine(x.id)) return crewMe() || x.by;   // this phone's own
+  if ((x.m && x.m === c.mid) || (x.id && crewMine(x.id))) return crewMe() || x.by;   // this phone's own (also from before it left the group and came back as another member)
   if (c.pr) return c.n || x.by;   // a friend: their name on this phone, which follows the pair's list
   if (!x.m) return x.by;          // from before the server said who sent it (v0.23.1)
   const l = chatNames.get(c.i); if (l && l.n[x.m]) return memberName(l, x.m);
@@ -10750,7 +10750,7 @@ async function crewBack(c, j) {   // back into a group the server says this phon
 }
 async function crewJoinGo(j) {   // join a group from its link's { i, k, j, n } (v0.30: also an invite a friend sent, from its Join button)
   const out = crews.find(x => x.i === j.i && x.gone && !x.pr); if (out) { await crewBack(out, j); return; }
-  if (!crews.some(x => x.i === j.i)) { crews.push({ i: j.i, k: j.k, ...(j.j ? { j: j.j } : {}), n: j.n, at: Date.now(), own: false }); saveCrews(); }
+  if (!crews.some(x => x.i === j.i)) { crews.push({ i: j.i, k: j.k, ...(j.j ? { j: j.j } : {}), n: j.n, at: Date.now(), own: false }); saveCrews(); setCrewChat(j.i, null); }   // (nothing left over from an earlier time in it)
   const seen = store.get('crewSeen', {}); seen[j.i] = Date.now(); store.set('crewSeen', seen);
   const c = crews.find(x => x.i === j.i);
   try { await crewSync(c, true); toast(`You’re in “${c.n}”. Its posts show in Groups and on the map.`, 4500); crewOpen(c.i); }
@@ -10758,7 +10758,12 @@ async function crewJoinGo(j) {   // join a group from its link's { i, k, j, n } 
     else { toast('Joined. Can’t reach the group right now; you’ll be added when you’re back online.', 5000); crewOpen(c.i); } }
   renderCrews(); drawCrew();
 }
-function crewAsk(c) { if (crews.some(x => x.i === c.i && !(x.gone && !x.pr))) { toast(`You’re already in “${c.n}”.`); crewOpen(c.i); } else crewJoinCard(c); }
+async function crewAsk(c) {
+  const h = crews.find(x => x.i === c.i && !x.gone && !x.pr);   // a link with another invite than the one here: the leader may have taken this phone out, and it hasn't heard yet
+  if (h && c.j && h.j !== c.j) toast('Checking the invite…', 5000);
+  if (h && c.j && h.j !== c.j && await soon(crewSync(h).then(() => 0, e => e.status), 5000) === 401) { crewGone(h); $('#toast').hidden = true; }
+  if (crews.some(x => x.i === c.i && !(x.gone && !x.pr))) { toast(`You’re already in “${c.n}”.`); crewOpen(c.i); } else crewJoinCard(c);
+}
 function checkCrewLink(e) {
   if (/^#friend=/.test(location.hash)) {   // v0.30: a friend link (friends.js reads it; with Friends off, or friends.js not running, a plain note)
     if (frBoot) return;   // at start-up: read once friends.js has started (the end of this file)
@@ -11006,14 +11011,14 @@ function drawCrew() {
   }
 }
 let crewNext = false;   // a whole check asked for while a lighter one is out: it comes right after
-async function crewPoll(full = false) {   // full: every post, so deleted ones go (see crewFull)
+async function crewPoll(full = false) {   // full: every post, so deleted ones go (see crewFull); 'back': the app came back on screen
   leaveRetry().catch(() => {}); liveStopsSend(); if (sendTok.size) sendKeep();
   if (crewBusy && full && crewBusy !== 'full') crewNext = true;
   if (crewBusy || !crewApi() || !crewsOn().length || !navigator.onLine) return; crewBusy = full ? 'full' : true; const fresh = [], freshChat = [];
   try {
     for (const c of crewsOn().slice()) {
       try { const seen = store.get('crewSeen', {})[c.i] || 0; for (const p of await crewCheck(c, full)) if (!crewMine(p.id) && !(p.m && p.m === c.mid) && p.ts > seen) fresh.push([c, p]);
-        if ((chatCl.get(c.i) || 0) > (chatGot(c.i) || 0)) for (const m of await chatSync(c)) if (!crewMine(m.id) && !(m.m && m.m === c.mid) && m.ts > chatSeenAt(c.i) && !(chatOn() && chatView === c.i)) freshChat.push([c, m]); }
+        if ((chatCl.get(c.i) || 0) > (chatGot(c.i) || 0) || (full && crewChat(c.i).length && Math.abs(Date.now() - (chatAsked.get(c.i) || 0)) >= CREW_FULL)) for (const m of await chatSync(c)) if (!crewMine(m.id) && !(m.m && m.m === c.mid) && m.ts > chatSeenAt(c.i) && !(chatOn() && chatView === c.i)) freshChat.push([c, m]); }
       catch (e) { if (e.status === 401) crewGone(c); }
     }
   } finally { crewBusy = false; }
@@ -11026,7 +11031,7 @@ async function crewPoll(full = false) {   // full: every post, so deleted ones g
   pushCheck(); if (crewNext) { crewNext = false; crewPoll(true); }
 }
 async function crewCheck(c, full) {
-  const all = full || Math.abs(Date.now() - (crewFull.get(c.i) || 0)) >= CREW_FULL;
+  const ago = Math.abs(Date.now() - (crewFull.get(c.i) || 0)), all = ago >= CREW_FULL || (full && !(full === 'back' && ago < 60e3 && crewPosts(c.i).length >= 50));   // (glancing at another app and back doesn't read a busy group's whole list again within a minute)
   try { return await crewSync(c, all); } catch (e) { if (!all || e.status || crewPosts(c.i).length < 50) throw e; return crewSync(c); }   // a busy group's whole list didn't get through on a weak signal: at least what's new
 }
 // the toast for what's new in a group (v0.31.1, review): it shows over Home too, so with either "Newest message on Home" or the
@@ -11044,7 +11049,7 @@ function crewToastText(fresh, freshChat) {
 }
 function crewToast(fresh, freshChat) { const t = crewToastText(fresh, freshChat); if (t) toast(t, 6000); }
 setInterval(() => { if (document.visibilityState === 'visible') crewPoll(); }, 5 * 60000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') crewPoll(true); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') crewPoll('back'); });
 
 // ----- live location: your groups' boats on the map while they share where they are (v0.17; server/src/index.js "live") -----
 // You switch it on for the groups you pick and for a set time (1 h, 4 h or the day: 12 h at most, so it never runs on for days).
@@ -11339,6 +11344,7 @@ const fmtYMD = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }), fmtMDay = new
 const dayGap = ts => Math.round((Date.parse(fmtYMD.format(ts)) - Date.parse(fmtYMD.format(Date.now()))) / 864e5);   // 0 today, 1 tomorrow, -1 yesterday
 const chatWhen = ts => { if (!(Math.abs(ts) < 8.6e15)) return ''; const d = dayGap(ts); return `${d === 0 ? '' : d === -1 ? 'Yesterday ' : d > -7 ? fmtWkd.format(ts) + ' ' : fmtMDay.format(ts) + ', '}${fmtClock.format(ts)}`; };
 const chatDay = ts => { const d = dayGap(ts - chatSkew); return d <= 0 ? 'today' : d === 1 ? 'tomorrow' : fmtWkd.format(ts - chatSkew); };
+const chatAsked = new Map();   // group id -> when its chat was last read: every answer lists the deleted messages, so a whole check reads it too, at most every 4 minutes
 async function chatSync(c) {   // new messages, and the deleted ones dropped (every check lists them: v0.23.1); returns those new here
   await crewReady(c);
   const rt = await crewKeys(c), was = new Set(crewChat(c.i).map(m => m.id)), cl = chatCl.get(c.i) || 0, got = new Map(), gone = new Set();
@@ -11355,6 +11361,7 @@ async function chatSync(c) {   // new messages, and the deleted ones dropped (ev
     since = Math.max(t - 1, since + 1);   // (equal times on both sides of the cut)
   }
   if (!crews.some(x => x.i === c.i)) return [];   // left meanwhile
+  chatAsked.set(c.i, Date.now());
   const old = crewChat(c.i), here = new Set(old.map(m => m.id));   // read again: this phone may have sent or deleted one while the check was out
   const back = sentBack(c, old.concat([...got.values()])), cut = srvNow() - CHAT_DAYS * 864e5, fresh = [...got.values()].filter(m => !was.has(m.id));
   setCrewChat(c.i, old.filter(m => !got.has(m.id)).concat([...got.values()].filter(m => here.has(m.id) || !was.has(m.id))).filter(m => m.ts >= cut && !gone.has(m.id)).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP), top);
@@ -11367,7 +11374,8 @@ async function chatSend(c, x, g = null) {   // g (v0.30): a group's invite, sent
   const again = `c|${c.i}|${g ? g.i : ''}|${x}`;
   if (sendOld(again)) { const n = sendTok.get(again).length; await chatSync(c); if ((sendTok.get(again) || []).length < n) return; }   // it did go through
   const rt = await crewKeys(c), del = sendDel(again), sealed = await crewSeal(c, 'chat', { v: 1, x, by: crewMe(), ...(g ? { g } : {}) });
-  crewStill(c); sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) }); } catch (e) { sendOut.delete(del); if (e.status !== 401 && sentAfterAll(c, again, del, crewChat(c.i))) return; throw e; } finally { sendOut.delete(del); }
+  const ac = new AbortController(), hang = setTimeout(() => ac.abort(), LIVE_HANG);   // no answer in 20 s: let go, so it can be sent again (the server knows it by the same token)
+  crewStill(c); sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', signal: ac.signal, headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) }); } catch (e) { sendOut.delete(del); if (e.status !== 401 && sentAfterAll(c, again, del, crewChat(c.i))) return; throw e; } finally { clearTimeout(hang); sendOut.delete(del); }
   sentGot(again, r.id, del); const ts = tsOk(r.ts) ? r.ts : srvNow();
   setCrewChat(c.i, crewChat(c.i).filter(m => m.id !== r.id).concat([{ id: r.id, ts, ...(CREW_MID(c.mid) ? { m: c.mid } : {}), by: crewMe() || 'Me', x, ...(g ? { g } : {}) }]).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
   chatCl.set(c.i, Math.max(chatCl.get(c.i) || 0, ts));
@@ -11390,6 +11398,10 @@ const chatDraft = id => cleanStr(chatDraftFull.get(id) ?? chatDrafts()[id], 1e4)
 function chatDraftSet(id, v) { const d = chatDrafts(); if (v.trim() && crews.some(c => c.i === id)) d[id] = v; else { if (!(id in d) && !chatDraftFull.has(id)) return; v = ''; delete d[id]; }
   if (store.set('chatDraft', Object.keys(d).length ? d : null)) chatDraftFull.delete(id); else chatDraftFull.set(id, v); }
 for (const id of Object.keys(chatDrafts())) if (!crews.some(c => c.i === id)) chatDraftSet(id, '');   // a group left in an older version of the app
+window.addEventListener('storage', e => {   // sent or typed in another open copy: this one's box follows, unless something else was typed here since
+  if (e.key !== 'sfc.chatDraft' || !chatOn() || chatOut.has(chatView)) return; let was = null; try { was = JSON.parse(e.oldValue); } catch (err) { /* unreadable: as if there was none */ }
+  const f = $('#chText'); if (f && f.value.trim() === String((was && was[chatView]) || '').trim()) f.value = chatDraft(chatView);
+});
 const chatBox = id => (chatOn() && chatView === id ? $('#chText') : null);
 const chatLess = (v, { x, cut }) => { const t = v.trimStart(), rest = t.slice(x.length); return t.startsWith(x) && (cut || !rest || /^\s/.test(rest)) ? rest.trimStart() : v; };   // the text without what was sent
 const chatWith = (v, { x, cut }) => { const t = v.trimStart(); return t.startsWith(x) && (cut || !/^[\p{L}\p{N}]/u.test(t.slice(x.length))) ? v : v.trim() ? `${x} ${v}` : x; };   // the text with it: in front of what was typed since
@@ -11929,7 +11941,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => (
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
   liveSend, livePoll, liveTick, liveStart: (h = 1, n = crews.length) => liveStart(crews.slice(0, n), h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
   tellAt: (la, lo) => crewTellCard(L.latLng(la, lo)),
-  chat: { open: i => crewChatOpen(i || crews[0].i), list: i => crewChat(i || crews[0].i), kept: i => crewKept(i || crews[0].i), sync: () => crewPoll(), tick: () => chatTick(), pushCheck, pushBook, out: () => groupsOut(), into: d => groupsIn(d), get crews() { return crews; } },
+  chat: { open: i => crewChatOpen(i || crews[0].i), list: i => crewChat(i || crews[0].i), kept: i => crewKept(i || crews[0].i), sync: full => crewPoll(full), tick: () => chatTick(), pushCheck, pushBook, out: () => groupsOut(), into: d => groupsIn(d), get crews() { return crews; } },
   temp: (la, lo) => (temp ? temp(la, lo) : null), get C() { return C; }, get D() { return D; }, get NOW() { return NOW; }, ver: VERSION, accOpen: () => accOpen(), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
   get STORMS() { return STORMS; }, loadStorms, stormHits, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.

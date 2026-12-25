@@ -67,6 +67,7 @@ async def main():
             await pg.fill('#chText', text); await pg.evaluate("document.querySelector('#chGo').click()"); await pg.wait_for_timeout(wait)
         async def back(pg, wait=700):
             await pg.evaluate(BACK); await pg.wait_for_timeout(wait)
+        async def whole(pg, wait=700): await pg.evaluate("sfcT.chat.sync(true)"); await pg.wait_for_timeout(wait)   # every post read again, as when Groups is opened
         async def tell(pg, spot, la=33.4, lo=-118.1):
             await pg.evaluate("a => sfcT.tellAt(...a)", [la, lo]); await pg.evaluate("document.querySelector('#cwKind [data-k=spot]').click()"); await pg.fill('#cwSpot', spot)
             await pg.evaluate("document.querySelector('#cwSend').click()"); await pg.wait_for_selector('#cwLeave', state='attached'); await pg.wait_for_timeout(300); await pg.evaluate(CLOSE)
@@ -206,21 +207,30 @@ async def main():
             if cut['at'] and since > cut['at']: await route.abort('timedout'); return True
             await route.fulfill(json={**rp, 'posts': it}, headers={'Access-Control-Allow-Origin': '*'}); return True
         PIDS = "Object.values(JSON.parse(localStorage['sfc.crewPosts'])).flat().map(p => p.id)"
-        ca.hook = busy; await back(A, 1200); got = await A.evaluate(PIDS); check("G2_a_busy_groups_posts_all_arrive", len(set(got)) == len(got) == 260, len(got))
-        gone = many.pop(3), many.pop(-3); cut['at'] = many[0]['ts'] + 1000; await back(A, 1000); got = await A.evaluate(PIDS)
+        ca.hook = busy; await whole(A, 1200); got = await A.evaluate(PIDS); check("G2_a_busy_groups_posts_all_arrive", len(set(got)) == len(got) == 260, len(got))
+        gone = many.pop(3), many.pop(-3); cut['at'] = many[0]['ts'] + 1000; await whole(A, 1000); got = await A.evaluate(PIDS)
         check("G2_the_second_answer_lost_drops_nothing", len(got) == 260, len(got))
-        cut['at'] = None; ca.calls.clear(); await back(A, 1200); got = await A.evaluate(PIDS); n = len([c for c in ca.calls if c[1] == 'posts'])
+        cut['at'] = None; ca.calls.clear(); await whole(A, 1200); got = await A.evaluate(PIDS); n = len([c for c in ca.calls if c[1] == 'posts'])
         check("G2_the_whole_answer_drops_just_the_deleted_ones", sorted(got) == sorted(x['id'] for x in many) and n == 2, [len(got), n])
         # a weak signal that never brings the whole list of a busy group: what's new still comes
         sincewas = many[-1]['ts']; many.append({**p0, 'id': 'new000000001', 'ts': now - 1000})
         async def weak(route, m, path, q):
             if m == 'GET' and path == 'posts' and int(q['since'][0]) < sincewas: await route.abort('timedout'); return True
             return await busy(route, m, path, q)
-        ca.hook = weak; await back(A, 1000); got = await A.evaluate(PIDS); check("G2_a_busy_group_on_a_weak_signal_still_gets_whats_new", 'new000000001' in got and len(got) == 259, len(got))
+        ca.hook = weak; await whole(A, 1000); got = await A.evaluate(PIDS); check("G2_a_busy_group_on_a_weak_signal_still_gets_whats_new", 'new000000001' in got and len(got) == 259, len(got))
         # more posts than a phone keeps (the newest 400): a whole check reads no further back than those
-        many[:] = [{**p0, 'id': f'lots{i:012d}', 'ts': now - 500000 + i * 1000} for i in range(450)]; ca.hook = busy; await back(A, 1800); got = await A.evaluate(PIDS); many.pop(-3); ca.calls.clear(); await back(A, 1800); q = [c[2] for c in ca.calls if c[1] == 'posts']; now_ = await A.evaluate(PIDS)
+        many[:] = [{**p0, 'id': f'lots{i:012d}', 'ts': now - 500000 + i * 1000} for i in range(450)]; ca.hook = busy; await whole(A, 1800); got = await A.evaluate(PIDS); many.pop(-3); ca.calls.clear(); await whole(A, 1800); q = [c[2] for c in ca.calls if c[1] == 'posts']; now_ = await A.evaluate(PIDS)
         check("G2_a_very_busy_groups_check_reads_only_what_the_phone_keeps", len(got) == 400 and 'lots%012d' % 447 in got and 'lots%012d' % 447 not in now_ and len(now_) == 399 and q[0] == now - 500000 + 50000 - 1 and len(q) == 3, [len(got), len(now_), q]); ca.hook = None
-        await back(A); await A.evaluate(CLOSE)
+        # back from another app within a minute: a busy group's whole list isn't read again, but what's new is, and a small group's is (above)
+        many[:] = [{**p0, 'id': f'some{i:012d}', 'ts': now - 400000 + i * 1000} for i in range(120)]; ca.hook = busy; await whole(A, 1000); many.append({**p0, 'id': 'new000000002', 'ts': now - 1000}); ca.calls.clear(); await back(A, 1000); q = [c[2] for c in ca.calls if c[1] == 'posts']; got = await A.evaluate(PIDS)
+        check("G2_a_glance_at_another_app_doesnt_read_a_busy_group_whole_again", q == [now - 400000 + 119000] and 'new000000002' in got, [q, len(got)])
+        await A.evaluate("() => { const f = Date.now; window.__now = f; Date.now = () => f() + 70000; }"); ca.calls.clear(); await back(A, 1000); q = [c[2] for c in ca.calls if c[1] == 'posts']; await A.evaluate("Date.now = window.__now"); check("G2_a_minute_later_it_does", q == [0], q); ca.hook = None
+        await whole(A); await A.evaluate(CLOSE)
+
+        # a chat message deleted for everyone: the others' phones drop it at a whole check too, with the chat closed and nobody writing
+        TXT = "JSON.stringify(Object.values(JSON.parse(localStorage['sfc.crewChat'])).flat())"
+        await chat(B); await say(B, 'gone soon'); await back(A); had = 'gone soon' in await A.evaluate(TXT); await B.evaluate(DEL); await B.wait_for_timeout(100); await B.evaluate(DEL); await B.wait_for_timeout(500); await B.evaluate(CLOSE)
+        await A.evaluate("() => { const f = Date.now; window.__now = f; Date.now = () => f() + 5 * 60000; }"); await back(A, 1000); got = await A.evaluate(TXT); await A.evaluate("Date.now = window.__now"); check("G2_a_deleted_message_leaves_the_other_phones_too", had and 'gone soon' not in got, [had, got[-300:]])
 
         # ---------- G3: typed text is kept ----------
         BOX = "document.querySelector('#chText').value"
@@ -248,6 +258,13 @@ async def main():
         check("G3_a_failed_one_comes_back_before_whats_typed_since", got == 'third and a fourth', got)
         await B.evaluate("document.querySelector('#chGo').click()"); await B.wait_for_timeout(300); await chat(B, two); await B.fill('#chText', 'other chat'); await B.wait_for_timeout(1500); here, t = await B.evaluate(BOX), await B.evaluate(TOAST); await chat(B, gid); got = await B.evaluate(BOX)
         check("G3_a_failed_one_never_lands_in_another_groups_box", [here, got] == ['other chat', 'third and a fourth'] and 'Boys' in t, [here, got, t])
+        # a send that gets no answer lets go after 20 seconds, and sent again the group has it once
+        await B.evaluate("() => { const t = window.setTimeout; window.__st = t; window.setTimeout = (f, ms, ...a) => t(f, ms === 20000 ? 1500 : ms, ...a); }"); cb.hook = delay(12, True); await B.fill('#chText', ''); await say(B, 'engine is out', 400); await B.evaluate(CLOSE); await chat(B, gid); cb.hook = None
+        got = await until(B, "[document.querySelector('#chGo').disabled, document.querySelector('#chText').value]", [False, 'engine is out'], 4000); await B.evaluate("window.setTimeout = window.__st"); await B.evaluate("document.querySelector('#chGo').click()"); n = await until(B, SHOWN, lambda x: x.count('engine is out') == 1, 3000)
+        check("G3_a_send_with_no_answer_lets_go_and_goes_once", got == [False, 'engine is out'] and n.count('engine is out') == 1, [got, n[-3:]])
+        # two open copies on one phone: sent in one, it leaves the other's box
+        B2 = await cb.new_page(); await B2.route(lambda u: not u.startswith(BASE) and not u.startswith(API), lambda r: r.abort()); await start(B2); await B.fill('#chText', 'from two copies'); await chat(B2, gid); b2 = await B2.evaluate(BOX); await say(B, 'from two copies'); got = await until(B2, BOX, '', 2500)
+        check("G3_sent_in_one_copy_it_leaves_the_others_box", [b2, got] == ['from two copies', ''], [b2, got]); await B2.close(); await B.fill('#chText', '')
         cb.hook = None; long_ = 'x' * 490; await B.evaluate("v => { const f = document.querySelector('#chText'); f.value = v; f.dispatchEvent(new Event('input')); }", long_ + ' ' + 'y' * 30); await B.evaluate("document.querySelector('#chGo').click()"); await B.wait_for_timeout(700); got = await B.evaluate(BOX)
         check("G3_whats_past_the_longest_message_stays_in_the_box", got == 'y' * 21, got)
         await B.evaluate("document.querySelector('#chText').value = ''; document.querySelector('#chText').dispatchEvent(new Event('input'))"); await B.evaluate(CLOSE)
@@ -290,13 +307,17 @@ async def main():
         await back(B, 900); await chat(B, gid); got = await B.evaluate(f"sfcT.chat.list('{gid}').map(m => m.x)"); check("GR11_with_what_was_said_meanwhile", got[-1:] == ['A9 while Bob was out'], got[-3:]); await say(B, 'B9 back'); await B.evaluate(CLOSE)
         await chat(A); got = await until(A, MSGS, lambda x: 'B9 back' in x, 3000); check("GR11_and_can_write_again", 'B9 back' in got, got[-2:]); await A.evaluate(CLOSE)
         j, t = await paste(link2); check("GR11_someone_still_in_is_told_so", not j and 'already in' in t, [j, t])
+        # taken out again, and the new link tapped before this phone has heard of it: Join is offered at once; what this phone shared before is still its own
+        await B.evaluate(CLOSE); await tell(B, 'My reef', 33.4, -118.1); await A.evaluate(f"document.querySelector('#crewList [data-crew=\"{gid}\"]').click()"); await A.wait_for_timeout(800); await A.evaluate(rm); await A.wait_for_timeout(100); await A.evaluate(rm); await A.wait_for_timeout(900); link2 = await A.input_value('#cwLink'); await A.evaluate(CLOSE)
+        j, t = await paste(link2); got = await B.evaluate(GONE); check("GR11_the_new_link_works_before_the_phone_has_heard", j and 'Boys' in t and got is False, [j, t, got])
+        t = await until(B, "(document.querySelector('#crewCard .cwlist') || {}).innerText || ''", lambda x: 'My reef' in x, 2000); check("GR11_what_i_shared_before_is_still_mine", 'My reef' in t and 'left the group' not in t, t); await B.evaluate(CLOSE)
         # leaving takes the place in the list with it: a phone that leaves and joins again gets everything
         await B.evaluate(CLOSE); await B.evaluate(f"document.querySelector('#crewList [data-crew=\"{gid}\"]').click()"); await B.wait_for_timeout(300)
         for _ in range(2): await B.evaluate("document.querySelector('#cwLeave').click()"); await B.wait_for_timeout(300)
         await join(B, link2); await chat(B, gid); await B.wait_for_timeout(400); got = await B.evaluate(f"sfcT.chat.list('{gid}').map(m => m.x)"); check("G1_after_leaving_and_joining_again_all_of_it_comes", got[:2] == ['B1 warden at the ramp', 'A1 anyone out?'] and got[-1:] == ['B9 back'], got)
         check("no_errors", not A.errs + B.errs + C.errs, A.errs + B.errs + C.errs)
         await b.close()
-try: asyncio.run(asyncio.wait_for(main(), 280))
+try: asyncio.run(asyncio.wait_for(main(), 560))
 except Exception as e: fails.append('stopped'); print(f"FAIL stopped: {type(e).__name__}: {str(e)[:500]}", flush=True)   # noqa: BLE001
 finally: DEV.close()
 print(f"{passes} passed, {len(fails)} failed" if fails else f"{passes} passed", flush=True)

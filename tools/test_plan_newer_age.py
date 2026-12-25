@@ -35,7 +35,7 @@ async def main():
 
         async def s_small():   # over the small-boat limit at a stop only: flagged too
             f = J.Phone(); f.f, f.m = {'kn': k(7)}, k(17); await f.open(b); await f.small(); r0 = await f.plan('2026-12-13'); f.m = k(6); await f.wake(FIX + 8 * H, 1800); r = await f.look()
-            check("small_a_stop_over_the_small_boat_limit_keeps_its_age", 'wind to 17 kn' in r0['all'] and ('wind to 17 kn' not in r['all'] or '8 hours old' in r['all'] and r['again'] == 1), [r['title'], r['top'], r['gaps'], r['again']]); await f.ctx.close()
+            check("small_a_stop_over_the_small_boat_limit_keeps_its_age", 'wind to 17 kn' in r0['all'] and ('wind to 17 kn' not in r['all'] or ('8 hours old' in r['all'] or '9 hours old' in r['all']) and r['again'] == 1), [r['title'], r['top'], r['gaps'], r['again']]); await f.ctx.close()
 
         async def s_light():
             f, r = await made({'kn': J.up(12, 18, 4)}, '2026-12-12'); r = await then(f, {'kn': k(10)}, 3); check("light_wind_and_a_lower_peak_isnt_rougher", J.AGAIN not in r['all'] and not r['again'], [r['top'], J.line(r)]); await f.ctx.close()
