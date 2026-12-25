@@ -1,5 +1,5 @@
 # TEMPORARY: a trial of daily.yml's jobs that publishes nothing (plans/deploy-tests-in-parts.md). Never on main.
-name: "Trial: deploy in parts (hour, idle)"
+name: "Trial: deploy in parts (other)"
 on:
   push:
     branches: [claude/project-thread-ukvow1]
@@ -10,7 +10,7 @@ concurrency:
   group: trial-parts
   cancel-in-progress: false
 jobs:
-  hour_fresh:
+  other_fresh:
     runs-on: ubuntu-latest
     outputs:
       go: ${{ steps.x.outputs.go }}
@@ -18,10 +18,10 @@ jobs:
       gate: ${{ steps.x.outputs.gate }}
     steps:
       - id: x
-        run: printf 'go=true\nref=\ngate=skip\n' >> "$GITHUB_OUTPUT"
-  hour_part:
-    needs: hour_fresh
-    if: needs.hour_fresh.outputs.go == 'true' && ('schedule' == 'push' || needs.hour_fresh.outputs.gate != 'skip')
+        run: printf 'go=true\nref=\ngate=run\n' >> "$GITHUB_OUTPUT"
+  other_part:
+    needs: other_fresh
+    if: needs.other_fresh.outputs.go == 'true' && ('push' == 'push' || needs.other_fresh.outputs.gate != 'skip')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -37,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ needs.hour_fresh.outputs.ref || github.sha }}
+          ref: ${{ needs.other_fresh.outputs.ref || github.sha }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -63,9 +63,9 @@ jobs:
         id: answer
         if: ${{ !cancelled() }}
         run: echo "p${{ matrix.part }}=$(cat "$RUNNER_TEMP/part.json")" >> "$GITHUB_OUTPUT"
-  hour_gate:
-    needs: [hour_fresh, hour_part]
-    if: ${{ !cancelled() && needs.hour_fresh.outputs.go == 'true' && needs.hour_part.result != 'skipped' }}
+  other_gate:
+    needs: [other_fresh, other_part]
+    if: ${{ !cancelled() && needs.other_fresh.outputs.go == 'true' && needs.other_part.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -73,7 +73,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ needs.hour_fresh.outputs.ref || github.sha }}
+          ref: ${{ needs.other_fresh.outputs.ref || github.sha }}
       - name: "TRIAL: a short list"
         run: |
           python3 - <<'PY'
@@ -87,16 +87,16 @@ jobs:
       - name: The test gate before a code deploy
         id: join
         env:
-          PARTS: ${{ toJSON(needs.hour_part.outputs) }}
-          RESULT: ${{ needs.hour_part.result }}
+          PARTS: ${{ toJSON(needs.other_part.outputs) }}
+          RESULT: ${{ needs.other_part.result }}
         run: |
           printf '%s' "$PARTS" > "$RUNNER_TEMP/parts.json"
           python3 tools/run_gate.py --minified --join "$RUNNER_TEMP/parts.json" --tested "$RUNNER_TEMP/tested"
           [ "$RESULT" = success ] || { echo "::error::a machine did not end well ($RESULT)"; exit 1; }
           echo "code=${{ github.run_attempt }} $(cat "$RUNNER_TEMP/tested")" >> "$GITHUB_OUTPUT"
-  hour_build:
-    needs: hour_fresh
-    if: needs.hour_fresh.outputs.go == 'true'
+  other_build:
+    needs: other_fresh
+    if: needs.other_fresh.outputs.go == 'true'
     runs-on: ubuntu-latest
     # 60, not 30: a push run builds the data (up to about 17 minutes when NOAA is slow) and then runs the test gate (about 15
     # minutes and growing). At 30 the Dec 12 push run for the hourly-data change was cut off inside the gate and never deployed.
@@ -115,12 +115,13 @@ jobs:
         uses: actions/checkout@v5
         continue-on-error: true
         with:
-          ref: ${{ needs.hour_fresh.outputs.ref || github.sha }}
+          ref: ${{ needs.other_fresh.outputs.ref || github.sha }}
       - name: That commit can't be fetched, so the commit that started this run is used (and the gate runs)
         if: steps.code.outcome == 'failure'
         uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
+      - run: echo "// changed" >> web/app.js
       - name: Get the minifier (the next step asks again if npm doesn't answer)
         run: npx --yes esbuild@0.25.0 --version || sleep 15
       # Smaller code for phones (v0.10.0): comments and spaces out, nothing renamed, and every file checked before it replaces
@@ -143,168 +144,19 @@ jobs:
         run: echo "data=x" >> "$GITHUB_OUTPUT"
       - id: shipped
         run: echo "code=${{ github.run_attempt }} $(git rev-parse HEAD) $(cd web && sha256sum app.js depth.js relief.js depthwork.js native.js sw.js home.js pages.js friends.js logpage.js boot.js app.css 2>/dev/null | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-  hour_deploy:
-    needs: [hour_fresh, hour_build, hour_gate]
+  other_deploy:
+    needs: [other_fresh, other_build, other_gate]
     timeout-minutes: 15
     # The build is done, and the gate passed. No gate only when the pick said this commit has passed it (a push always has one); then the build
     # tested itself if it had to build another commit.
-    if: ${{ !cancelled() && needs.hour_build.result == 'success' && needs.hour_build.outputs.pages == 'true' && (needs.hour_gate.result == 'success' || (needs.hour_gate.result == 'skipped' && 'schedule' != 'push' && needs.hour_fresh.outputs.gate == 'skip')) }}
+    if: ${{ !cancelled() && needs.other_build.result == 'success' && needs.other_build.outputs.pages == 'true' && (needs.other_gate.result == 'success' || (needs.other_gate.result == 'skipped' && 'push' != 'push' && needs.other_fresh.outputs.gate == 'skip')) }}
     runs-on: ubuntu-latest
     steps:
       - name: What goes out is what was tested
-        if: needs.hour_gate.result == 'success'
+        if: needs.other_gate.result == 'success'
         env:
-          TESTED: ${{ needs.hour_gate.outputs.code }}
-          BUILT: ${{ needs.hour_build.outputs.code }}
-        run: |
-          [ -n "$TESTED" ] && [ "$TESTED" = "$BUILT" ] || { echo "::error::The build is not what the gate tested (built $BUILT, tested $TESTED), so nothing was published. Run all jobs again."; exit 1; }
-      - run: echo "WOULD PUBLISH"
-  idle_fresh:
-    runs-on: ubuntu-latest
-    outputs:
-      go: ${{ steps.x.outputs.go }}
-      ref: ${{ steps.x.outputs.ref }}
-      gate: ${{ steps.x.outputs.gate }}
-    steps:
-      - id: x
-        run: printf 'go=false\nref=\ngate=\n' >> "$GITHUB_OUTPUT"
-  idle_part:
-    needs: idle_fresh
-    if: needs.idle_fresh.outputs.go == 'true' && ('schedule' == 'push' || needs.idle_fresh.outputs.gate != 'skip')
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false   # the others go on after a failure, so one run shows every file that failed
-      matrix:
-        part: [1, 2, 3, 4, 5]
-    outputs:
-      p1: ${{ steps.answer.outputs.p1 }}
-      p2: ${{ steps.answer.outputs.p2 }}
-      p3: ${{ steps.answer.outputs.p3 }}
-      p4: ${{ steps.answer.outputs.p4 }}
-      p5: ${{ steps.answer.outputs.p5 }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.idle_fresh.outputs.ref || github.sha }}
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
-      - name: "TRIAL: a short list"
-        run: |
-          python3 - <<'PY'
-          import json
-          s = json.load(open('tools/suites.json')); g = s['lists']['gate']; t = json.load(open('tools/gate_times.json'))['secs']
-          keep = [f for f in g if 15 <= t.get(f, 0) <= 40][:9] + ['test_pipeline_fixes.py']
-          s['lists']['unsorted'] += [f for f in g if f not in keep]; s['lists']['gate'] = keep
-          json.dump(s, open('tools/suites.json', 'w'))
-          PY
-      - name: Install (the build's pinned versions, and what the tests need)
-        run: |
-          pip install --quiet numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2 playwright==1.63.0 pillow==11.3.0 cryptography==50.0.1 h5py==3.16.0
-          python3 -m playwright install --with-deps chromium > /dev/null || { sudo apt-get update -qq && python3 -m playwright install --with-deps chromium > /dev/null; }
-          sudo apt-get install -y -q faketime iproute2 iptables > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -q faketime iproute2 iptables > /dev/null; }   # the gate's pinned clock and blocked network
-      - name: Get the minifier (a second try if npm doesn't answer)
-        run: npx --yes esbuild@0.25.0 --version || { sleep 15; npx --yes esbuild@0.25.0 --version; }
-      - name: Run this machine's part of the tests
-        run: python3 tools/run_gate.py --minified --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result "$RUNNER_TEMP/part.json"
-      - name: Hand its answer to the gate job
-        id: answer
-        if: ${{ !cancelled() }}
-        run: echo "p${{ matrix.part }}=$(cat "$RUNNER_TEMP/part.json")" >> "$GITHUB_OUTPUT"
-  idle_gate:
-    needs: [idle_fresh, idle_part]
-    if: ${{ !cancelled() && needs.idle_fresh.outputs.go == 'true' && needs.idle_part.result != 'skipped' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      code: ${{ steps.join.outputs.code }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.idle_fresh.outputs.ref || github.sha }}
-      - name: "TRIAL: a short list"
-        run: |
-          python3 - <<'PY'
-          import json
-          s = json.load(open('tools/suites.json')); g = s['lists']['gate']; t = json.load(open('tools/gate_times.json'))['secs']
-          keep = [f for f in g if 15 <= t.get(f, 0) <= 40][:9] + ['test_pipeline_fixes.py']
-          s['lists']['unsorted'] += [f for f in g if f not in keep]; s['lists']['gate'] = keep
-          json.dump(s, open('tools/suites.json', 'w'))
-          PY
-      # tools/gated_commit.py looks for a step with this name that succeeded: that is its proof that a commit passed the gate.
-      - name: The test gate before a code deploy
-        id: join
-        env:
-          PARTS: ${{ toJSON(needs.idle_part.outputs) }}
-          RESULT: ${{ needs.idle_part.result }}
-        run: |
-          printf '%s' "$PARTS" > "$RUNNER_TEMP/parts.json"
-          python3 tools/run_gate.py --minified --join "$RUNNER_TEMP/parts.json" --tested "$RUNNER_TEMP/tested"
-          [ "$RESULT" = success ] || { echo "::error::a machine did not end well ($RESULT)"; exit 1; }
-          echo "code=${{ github.run_attempt }} $(cat "$RUNNER_TEMP/tested")" >> "$GITHUB_OUTPUT"
-  idle_build:
-    needs: idle_fresh
-    if: needs.idle_fresh.outputs.go == 'true'
-    runs-on: ubuntu-latest
-    # 60, not 30: a push run builds the data (up to about 17 minutes when NOAA is slow) and then runs the test gate (about 15
-    # minutes and growing). At 30 the Dec 12 push run for the hourly-data change was cut off inside the gate and never deployed.
-    # 90, not 60 (Kyle, Dec 15): five push runs on Dec 15 took 54 to 60 minutes, one with 20 seconds to spare.
-    # 180, not 120 (Dec 23): the push runs for 0.36.54 and 0.36.56 took about 86 minutes, and 0.36.57 to 0.36.62 add test files. A run cut off here publishes nothing.
-    timeout-minutes: 40
-    # The switch for NASA's PACE water color (pipeline/pace.py, the spec's "NASA PACE water color: the data contract"): "0" is
-    # off, and with it off the build is byte for byte what it was before PACE. "1" turns it on, only with Kyle's OK.
-    outputs:
-      pages: ${{ steps.pages.outputs.on }}
-      data: ${{ steps.manifest.outputs.data }}
-      code: ${{ steps.shipped.outputs.code }}
-    steps:
-      # The commit the "fresh" job picked (empty: the commit that started this run).
-      - id: code
-        uses: actions/checkout@v5
-        continue-on-error: true
-        with:
-          ref: ${{ needs.idle_fresh.outputs.ref || github.sha }}
-      - name: That commit can't be fetched, so the commit that started this run is used (and the gate runs)
-        if: steps.code.outcome == 'failure'
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ github.sha }}
-      - name: Get the minifier (the next step asks again if npm doesn't answer)
-        run: npx --yes esbuild@0.25.0 --version || sleep 15
-      # Smaller code for phones (v0.10.0): comments and spaces out, nothing renamed, and every file checked before it replaces
-      # the original. Any problem: the code goes out as written.
-      # (The same commands are in tools/minify_web.sh for the local gate, python3 tools/run_gate.py --minified; tools/test_gated_commit.py checks they match.
-      # A file the picked commit doesn't have, such as home.js or friends.js in an older one, is skipped.)
-      - name: Minify the app's code
-        run: |
-          for f in web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js web/sw.js web/home.js web/pages.js web/friends.js web/logpage.js web/boot.js; do [ -f "$f" ] || continue; node --check "$f" || { echo "::error::$f doesn't parse: nothing deploys until it's fixed"; exit 1; }; done   # v0.18.4: a broken file stops the deploy
-          rm -rf /tmp/min && mkdir -p /tmp/min && ok=1
-          if ! npx --yes esbuild@0.25.0 web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js --minify-whitespace --minify-syntax --outdir=/tmp/min --log-level=warning; then ok=0; fi
-          if [ "$ok" = 1 ] && ! npx --yes esbuild@0.25.0 web/app.css --minify --outfile=/tmp/min/app.css --log-level=warning; then ok=0; fi
-          if [ "$ok" = 1 ]; then for f in /tmp/min/*.js; do if ! node --check "$f"; then ok=0; fi; done; fi
-          if [ "$ok" = 1 ] && [ -s /tmp/min/app.js ] && [ -s /tmp/min/app.css ]; then
-            wc -c web/app.js web/app.css; cp /tmp/min/*.js /tmp/min/app.css web/; wc -c web/app.js web/app.css
-          else echo "::warning::Minifying didn't work this time: the code goes out as written"; fi
-      - id: pages
-        run: echo "on=true" >> "$GITHUB_OUTPUT"
-      - id: manifest
-        run: echo "data=x" >> "$GITHUB_OUTPUT"
-      - id: shipped
-        run: echo "code=${{ github.run_attempt }} $(git rev-parse HEAD) $(cd web && sha256sum app.js depth.js relief.js depthwork.js native.js sw.js home.js pages.js friends.js logpage.js boot.js app.css 2>/dev/null | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-  idle_deploy:
-    needs: [idle_fresh, idle_build, idle_gate]
-    timeout-minutes: 15
-    # The build is done, and the gate passed. No gate only when the pick said this commit has passed it (a push always has one); then the build
-    # tested itself if it had to build another commit.
-    if: ${{ !cancelled() && needs.idle_build.result == 'success' && needs.idle_build.outputs.pages == 'true' && (needs.idle_gate.result == 'success' || (needs.idle_gate.result == 'skipped' && 'schedule' != 'push' && needs.idle_fresh.outputs.gate == 'skip')) }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: What goes out is what was tested
-        if: needs.idle_gate.result == 'success'
-        env:
-          TESTED: ${{ needs.idle_gate.outputs.code }}
-          BUILT: ${{ needs.idle_build.outputs.code }}
+          TESTED: ${{ needs.other_gate.outputs.code }}
+          BUILT: ${{ needs.other_build.outputs.code }}
         run: |
           [ -n "$TESTED" ] && [ "$TESTED" = "$BUILT" ] || { echo "::error::The build is not what the gate tested (built $BUILT, tested $TESTED), so nothing was published. Run all jobs again."; exit 1; }
       - run: echo "WOULD PUBLISH"
