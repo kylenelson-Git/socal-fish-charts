@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.77';
+const VERSION = '0.36.78';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -364,20 +364,22 @@ map.attributionControl.setPrefix(false);
 // them starts at --low, and Leaflet's own credit box and miles scale are gone (app.css): #credits names the main sources, a tap lists them all.
 let onFit = null;   // what follows a control's change of size: the map's own words (fitLabels)
 let stampLast = null;   // the label's words as last said (stampSay)
-{ const low = $('#low'), rb = $('#routebar'), ab = $('#anchorBar'), top = [$('#brandHome'), $('#stamp')], left = $('#topLeft'), nav = $('#navbar'), over = [$('#lowLeft'), rb, $('#readout'), $('#optPanel')], root = document.documentElement.style;
+{ const low = $('#low'), rb = $('#routebar'), ab = $('#anchorBar'), top = [$('#brandHome'), $('#stamp')], left = $('#topLeft'), nav = $('#navbar'), act = $('#ndAct'), over = [$('#lowLeft'), rb, $('#readout'), $('#optPanel')], root = document.documentElement.style;
   const foot = es => Math.max(0, ...es.map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.bottom));
   const fit = () => {   // --tb: under the Home button and the label (two lines, or three when a warning is long); --nb: under the steering bar too; --vb: under the views, for a note
-    const r = low.getBoundingClientRect(), tb = foot(top); if (tb) { root.setProperty('--tb', `${Math.round(tb + 5)}px`); const low0 = r.height ? r.top : innerHeight, tab = $('#navFull').getBoundingClientRect(), nb = foot([nav, ...(tab.width && $('#recPill').getBoundingClientRect().right > tab.left ? [$('#navFull')] : [])]) || tb, vb = Math.max(tb, nb, foot([...left.children, $('#navFull'), $('#navBack')])) + 6;
+    const r = low.getBoundingClientRect(), tb = foot(top); if (tb) { root.setProperty('--tb', `${Math.round(tb + 5)}px`); const a = act.getBoundingClientRect(), low0 = a.height && a.top > nav.getBoundingClientRect().bottom ? a.top : r.height ? r.top : innerHeight, tab = $('#navFull').getBoundingClientRect(), nb = foot([nav, ...(tab.width && $('#recPill').getBoundingClientRect().right > tab.left ? [$('#navFull')] : [])]) || tb, vb = Math.max(tb, nb, foot([...left.children, $('#navFull'), $('#navBack')])) + 6;
       root.setProperty('--nb', `${Math.round(Math.min(nb + 5, low0 - 54))}px`); root.setProperty('--vb', `${Math.round(vb > low0 - 60 ? tb + 6 : vb)}px`);
+      root.setProperty('--nvb', `${Math.round(nav.getBoundingClientRect().bottom)}px`);   // on a low screen a recording stands in the panel's own foot
+      root.setProperty('--ndb', `${Math.round($('#navDash').getBoundingClientRect().bottom)}px`);   // held sideways, Go To's two buttons stand in the big panel's lower left corner
       // the open key stops above whatever is open below it, with room for a running recording between them
       const under = Math.min(low0, ...[...over, ab].map(e => e.getBoundingClientRect()).filter(b => b.height && b.left < innerWidth / 2).map(b => b.top)), key = $('#legend').getBoundingClientRect(), pill = $('#recPill').getBoundingClientRect();
       if (key.height) root.setProperty('--keyh', `${Math.max(56, Math.floor(under - key.top - 9 - (pill.height && pill.top > key.top ? pill.height + 6 : 0)))}px`); }
     if (r.height) root.setProperty('--low', `${Math.round(innerHeight - r.top)}px`); if (!rb.hidden) root.setProperty('--rbh', `${rb.offsetHeight}px`);
     if (onFit) onFit();
     if (!ab.hidden) {   // the anchor watch's distance and Stop sit above whatever is open along the bottom, and never off the screen
-      const tops = over.map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.top), roof = (tb || 52) + 4;
+      const tops = [...over, ...(act.getBoundingClientRect().top > nav.getBoundingClientRect().bottom ? [act] : [])].map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.top), roof = (tb || 52) + 4;
       root.setProperty('--ab', `${Math.round(Math.min(innerHeight - Math.min(...tops, r.height ? r.top : innerHeight) + 8, innerHeight - roof - ab.offsetHeight))}px`); } };
-  if (window.ResizeObserver) { const ro = new ResizeObserver(fit); for (const e of [low, ab, ...over, ...top, nav, $('#navBack'), ...left.children]) ro.observe(e); }
+  if (window.ResizeObserver) { const ro = new ResizeObserver(fit); for (const e of [low, ab, act, $('#navDash'), ...over, ...top, nav, $('#navBack'), ...left.children]) ro.observe(e); }
   new MutationObserver(() => { fit(); stampSay(); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });   // the tab bar comes or goes (Home off): the strips move without changing size
   addEventListener('resize', fit); fit(); }
 function scaleNm() {   // a thin line of nautical miles, true at the middle of the map
@@ -2652,7 +2654,7 @@ function showReadout(ll, spot = null, buoy = null) {
   if (!pinOff) r.querySelector('#goIt').onclick = () => startNav(ll, spot ? spot.s : (buoy ? `Buoy ${buoy.id}` : ''));
   r.querySelector('#copyIt').onclick = () => copy(`${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}  (${gps(ll)})`);
   if (!pinOff) r.querySelector('#routeIt').onclick = () => { close(); startMeasure(); if (pp) addRoutePt(pp); addRoutePt(ll); };
-  r.querySelector('#logIt').onclick = () => { close(); openForm(ll, 'tap'); };
+  r.querySelector('#logIt').onclick = () => { close(); openForm(ll, 'tap', null, false, true); };
   if (r.querySelector('#crewIt')) r.querySelector('#crewIt').onclick = () => { close(); crewTellCard(ll); };
   r.querySelector('#obsIt').onclick = () => { close(); openForm(ll, 'tap'); form.obs = true; formUI(); };
   r.querySelector('.types').onclick = e => { const b = e.target.closest('button[data-type]'); if (!b) return; if (b.dataset.type === 'bottom') openSpotForm(ll, 'where you tapped', spot ? spot.s : '', 'bottom'); else addMark(ll, spot ? spot.s : '', b.dataset.type); };
@@ -3113,7 +3115,7 @@ function boatFix(who, ll, acc, sog = null, cog = null, follow = false, t = Date.
   }
   boatM.setLatLng(ll); labBoat(ll); boatAcc.setLatLng(ll).setRadius(Math.max(1, Math.min(acc || 1, 2000)));
   const el = boatM.getElement(); if (el) { el.classList.toggle('moving', moving); if (moving) el.querySelector('svg').style.transform = `rotate(${Math.round(cog)}deg)`; el.dataset.cog = moving ? Math.round(cog) : ''; }
-  if (follow && !placing && ($('#readout').hidden || meOpen()) && Date.now() - userMoved > 20000 && !map.getBounds().pad(-.18).contains(ll)) map.panTo(ll, { animate: true });
+  if (follow && !placing && ($('#readout').hidden || meOpen()) && Date.now() - userMoved > 20000 && !map.getBounds().pad(navTo && !navHid() ? -.02 : -.18).contains(ll)) map.panTo(ll, { animate: true });   // (Go To framed the boat and its target in the open part of the map, often near an edge: it isn't pulled back under the panel)
   meFresh();
 }
 function boatDone(who) {
@@ -3588,7 +3590,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const hadController = !!navigator.serviceWorker.controller; let reloaded = false, swReg = null, kept = false;
   if (!hadController) try { performance.setResourceTimingBufferSize(1500); } catch (e) { /* the usual 250 */ }   // (firstSave reads it)
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; r.update().catch(() => {}); }).catch(() => {});
-  const busy = () => rec || measuring || placing || !$('#logForm').hidden || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden || inHand();
+  const busy = () => rec || measuring || placing || !$('#logForm').hidden || !$('#savedCard').hidden || filling.size || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden || inHand();
   navigator.serviceWorker.addEventListener('controllerchange', () => {   // a new version took over: load it now unless you're in the middle of something
     if (!hadController) { if (!kept) { kept = true; firstSave(); } return; }   // (the first visit: nothing to reload, but its data was fetched before the worker could keep it)
     if (reloaded) return;
@@ -3610,7 +3612,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.77', ['Depths from Palos Verdes to Point Conception and around the northern islands read about 5 ft too deep. They now count from low water, like your paper chart.', 'Ten places where NOAA’s depth sources disagree now say “Depth uncertain” instead of a number. Use the chart and your sounder there.', 'Close-up depths you saved before are corrected when you open them, and the new ones load by themselves on a good signal.']],
+  const NEWS = [['0.36.78', ['Log a catch is one tap: tap the fish and it’s saved, with the time and your position. One more, Details and Undo come right after.', 'The big Go To screen has its own Log catch and Save spot buttons.', 'Home shows the wind and seas for the next days, near your port and 20 nm out.', 'The words in Trip Plan and Go To are bigger, and the main button on each screen is the only filled one.', 'The map has a new look, drawn like a woodcut print.']],
+    ['0.36.77', ['Depths from Palos Verdes to Point Conception and around the northern islands read about 5 ft too deep. They now count from low water, like your paper chart.', 'Ten places where NOAA’s depth sources disagree now say “Depth uncertain” instead of a number. Use the chart and your sounder there.', 'Close-up depths you saved before are corrected when you open them, and the new ones load by themselves on a good signal.']],
     ['0.36.76', ['On weak signal the app opens with the last data it has within about 10 seconds, and an update never leaves it half old and half new.', 'If part of the app doesn’t load, it says so, and a tap tries again.', 'Save for offline says how much of the map is really on your phone.', 'Every group message reaches everyone, a deleted post leaves the other phones at their next check, and what you typed stays until it’s sent.', 'Recording says when the GPS is gone, and why a track wasn’t saved.', 'Go To shows no arrival time while you aren’t getting closer.', 'Picking a fish that’s closed today says so on the map.']],
     ['0.36.75', ['Stop sharing your location is the last thing your group gets. With no signal, the stop waits on your phone and the app says so.', 'Names on spots, bites, chats and boats come from the group’s member list. Two people with the same name get a number.', 'On weak signal, sending a spot or a message again no longer posts it twice.', 'When you leave a group, you can delete what you shared there first. A leader can remove several people at once.']],
     ['0.36.74', ['A plan now follows the newest forecast: if it gets rougher, or a stop has no forecast, the plan and Home say so.', 'After the phone sleeps, wind, seas, tides and buoy readings are loaded again, and old ones are never shown as now.', 'Spots, routes, groups and catches stay safe when the app is open twice.', 'Files with positions like 33-17.4N now land in the right place, and imports say how many lines were left out.', 'A catch saves within a couple of seconds on weak signal, and the app asks before saving a date that hasn’t come yet.', 'When a warning appears on Home, a tap still opens the tile you touched.']],
@@ -3937,7 +3940,7 @@ function fitLabels() {
     ready(c[0], c[1], w, h, own)) { take(c[0], c[1], w, h); return c; } return null; };
   const add = (layer, ll, cls, html, more) => out.push({ layer, ll, cls, html, ...more });
   // 1. what stays put: the controls, then the marks and the readings other layers draw, then the outlines
-  for (const e of document.querySelectorAll('#brandHome, #stamp, #views, #recPill, #tipStrip, #tools button, #waterBtns > *, #difDays, #wbShelf, #scaleNm, #low, #readout, #optPanel, #navbar, #routebar, #anchorBar, #navBack, .leaflet-control-zoom')) { const r = e.getBoundingClientRect(); if (r.height) take(r.left - box0.left, r.top - box0.top, r.width, r.height); }
+  for (const e of document.querySelectorAll('#brandHome, #stamp, #views, #recPill, #tipStrip, #tools button, #waterBtns > *, #difDays, #wbShelf, #scaleNm, #low, #readout, #optPanel, #navbar, #ndAct button, #routebar, #anchorBar, #navBack, .leaflet-control-zoom')) { const r = e.getBoundingClientRect(); if (r.height) take(r.left - box0.left, r.top - box0.top, r.width, r.height); }
   for (const e of map.getPane('marks').querySelectorAll('.mk, .ck, .wxm, .boat, .stormtag, .livem, .cwm, .placepin, .anicon, .stk, .hs, .leg, .rpt')) { const r = e.getBoundingClientRect(); if (r.width && r.right > -200 && r.left < innerWidth + 200 && r.bottom > -200 && r.top < innerHeight + 200) take(r.left - box0.left, r.top - box0.top, r.width, r.height); }
   for (const m of [marksL, catchesL]) if (map.hasLayer(m)) m.eachLayer(x => { const t = x.getTooltip && x.getTooltip(), e = t && x.isTooltipOpen() && t.getElement(); if (e) { const r = e.getBoundingClientRect(); take(r.left - box0.left, r.top - box0.top, r.width, r.height); } });
   if (map.hasLayer(marksL) && marks.length > 250) for (const m of marks) { if (!okAt(m)) continue; const p = at(m.lat, m.lon); if (near(p)) take(p.x - 6, p.y - 6, 12, 12); }   // (so many are dots on one sheet, not marks of their own)
@@ -4473,14 +4476,15 @@ function qcLine() {   // what the automatic checks threw out in this update
 
 // ---------- NWS wind and wave forecast for a point just off the harbor (api.weather.gov) ----------
 const isoDur = s => { const m = /P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(s || '') || []; return ((+m[1] || 0) * 24 + (+m[2] || 0)) * 3600e3 + (+m[3] || 0) * 6e4; };
+var fcTried = '', fcLast = null, windTried = false;   // Home's next days: the harbor whose forecast was last tried, and whether the wind map was: before that it's loading, after it (with nothing to show) there is no forecast
 var fcOkAt = 0, windOkAt = 0;   // fixes-data: when the forecast and the wind map last loaded (Refresh says only what it reached; var: read before this line runs is 0, not an error)
 async function loadForecast(force, port = SP.ports[S.port]) {
   const p = harborPoint(3, port); if (!port || !p) return;
   // Trip-only requests may populate their own cache, never Today's forecast or its freshness indicator.
   const publish = data => {
-    store.set(key, data);
+    store.set(key, data); fcLast = { key, data };   // (Home reads this one first: with the phone's storage full the saved copy stays old)
     if (port !== SP.ports[S.port]) { if (lastPlan && lastPlan.port === port) planNewer(); return; }
-    fcOkAt = Date.now(); renderForecast(data); planDaysUI(); planNewer();
+    fcTried = key; fcOkAt = Date.now(); renderForecast(data); planDaysUI(); planNewer();
   };
   const key = `fc.${p.lat},${p.lng}`, cached = store.get(key, null);
   if (port.mx) {   // (made: when the wind map itself was built, so the Plan can tell how old this copy is, v0.18.4) no NWS point forecast in Mexico: the wind map's copy for the same spot (the NHC's offshore grids), saved where the plan looks
@@ -4503,7 +4507,7 @@ async function loadForecast(force, port = SP.ports[S.port]) {
     const ser = k => ((pr[k] && pr[k].values) || []).map(v => { const [a, b] = v.validTime.split('/'); return [Date.parse(a), isoDur(b), v.value]; });
     const data = { at: Date.now(), updated: pr.updateTime, wind: ser('windSpeed'), gust: ser('windGust'), dir: ser('windDirection'), wave: ser('waveHeight'), per: ser('wavePeriod'), swell: ser('primarySwellHeight'), swellDir: ser('primarySwellDirection') };
     publish(data);
-  } catch (e) { if (port !== SP.ports[S.port]) return; if (cached) renderForecast(cached, true); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; } }
+  } catch (e) { if (port !== SP.ports[S.port]) return; fcTried = key; homeHook('draw'); if (cached) renderForecast(cached, true); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; } }
 }
 // the harbor's wind forecast and the marine text again, unless they're under an hour old: on return, every half hour on screen, and when the Wind card is opened (requirement W1)
 let windAsk = null, fcStale = false;
@@ -6240,10 +6244,10 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     [P.isToday ? 'From now' : P.spots[0] && !P.spots[0].inBay ? 'Calc. start' : 'Check from', P.from],
     ['First light', P.sun.dawn], ['Sunset', P.sun.set], [P.travel.estimated ? 'Est. return' : 'Return', P.travel.estimated && !P.travel.trip ? null : P.travel.back]
   ];
-  h.push('<div class="tripTimes" aria-label="Pacific time">' + timeCells.map(([label, t]) => {
+  h.push('<div class="tripTimes" aria-label="Pacific time"><div>' + timeCells.map(([label, t], i) => {
     const valid = Number.isFinite(t), different = valid && laDay(new Date(t)) !== P.dayStr;
-    return `<div><span>${label}</span> <b>${valid ? (different ? fmtWkd.format(t) + ' ' : '') + tm(t).replace(/\s*([AP]M)$/, ' <small>$1</small>') : 'Unknown'}</b></div>`;
-  }).join('') + '</div>');
+    return `${i === 2 ? '</div><div>' : ''}<div><span>${label}</span> <b>${valid ? (different ? fmtWkd.format(t) + ' ' : '') + tm(t).replace(/\s*([AP]M)$/, ' <small>$1</small>') : 'Unknown'}</b></div>`;
+  }).join('') + '</div></div>');
   h.push(`<p class="plantide">${P.tides.best ? `Moving water <b>${span(tm(P.tides.best.from), tm(P.tides.best.to))}</b> PT, ${P.tides.best.word}.` : `<span class="fine">Times are Pacific.${P.tides.day.length ? '' : ' ' + noTides}</span>`}</p>`);
   // ---- where
   const look = tempsLook(), old = !!look && look.old;   // v0.22.0 (review): an old chart is never called today's
@@ -6947,6 +6951,10 @@ function wF(k, f, g = W) {   // field k at frame f, decoded once: 255 = no value
   const key = k + f; let a = g.cache[key]; if (a) return a;
   const s = g[k][f]; a = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a[i] = c < 128 ? WCH[c] : 255; }
+  if (k === 'w') {   // seas of exactly 0 in one shore cell beside water that has some: the forecast's own edge (off Ensenada and Imperial Beach), not a calm
+    const nx = g.nx, ny = g.ny, b = a.slice();
+    for (let q = 0; q < b.length; q++) if (b[q] === 0) { const i = q % nx, j = (q / nx) | 0; for (const [dx, dy] of WNB) { const x = i + dx, y = j + dy; if (x < 0 || y < 0 || x >= nx || y >= ny) continue; const v = b[y * nx + x]; if (v !== 255 && v > 2) { a[q] = 255; break; } } }
+  }
   if (k !== 'x') {   // one grid cell of reach past the forecast's edge (the nearest cell's value), so the color doesn't stop short of the beach
     const nx = g.nx, ny = g.ny, b = a.slice();
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const q = j * nx + i; if (b[q] !== 255) continue;
@@ -7114,6 +7122,7 @@ async function loadWind() {   // true when there's a forecast to show
   let w;
   let saved = false;
   try { w = await fetch('data/wind.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); saved = r.headers.get('X-SFC-Saved') != null; return r.json(); }); } catch (e) { return !!W; }
+  finally { windTried = true; homeHook('draw'); }   // Home's next days: 20 nm out (it draws a moment later, once W below is in, or says there is none)
   if (w && w.t && w.t.length && w.s && !saved) windOkAt = Date.now();   // (fixes-data: reached, new or the same build; the phone's saved copy isn't a check)
   if (!w || !w.t || !w.t.length || !w.s || (W && W.built === w.built)) return !!W;
   const wetOf = s => { const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a[i] = c < 128 && WCH[c] !== 255 ? 1 : 0; } return a; };   // where the NWS forecasts waves, before any reach is added
@@ -7259,9 +7268,9 @@ function wxReadoutWire(r) {
   const sel = r.querySelector('#rdWx .fc.sel'), strip = r.querySelector('#rdWx .wxstrip');
   if (sel && strip) strip.scrollLeft = Math.max(0, sel.offsetLeft - strip.offsetLeft - 60);
 }
-function wxAsForecast(ll) {   // the plan's fallback when the phone has no saved NWS point forecast (out of signal), and Mexico's forecast strip
+function wxAsForecast(ll, from = -Infinity, to = Infinity) {   // the plan's fallback when the phone has no saved NWS point forecast (out of signal), Mexico's forecast strip, and Home's 20 nm out (from, to: only the hours it shows and the one after them, so the rest needn't be unpacked)
   if (!W || !ll) return null; const wind = [], wave = [], gust = [], dir = [], per = [];   // in the NWS API's units: km/h, degrees from, m, s
-  for (let i = 0; i < W.t.length; i++) { const p = wxPoint(ll, i); if (!p) continue; const dur = (W.T[i + 1] || W.T[i] + 108e5) - W.T[i], at = W.T[i];
+  for (let i = 0; i < W.t.length; i++) { const dur = (W.T[i + 1] || W.T[i] + 108e5) - W.T[i], at = W.T[i]; if (at + dur <= from || at >= to && W.T[i - 1] >= to) continue; const p = wxPoint(ll, i); if (!p) continue;
     wind.push([at, dur, p.kt * 1.852]); dir.push([at, dur, p.dir]); if (p.gust != null) gust.push([at, dur, p.gust * 1.852]);
     if (p.seas != null) wave.push([at, dur, p.seas / 3.28084]); if (p.per != null) per.push([at, dur, p.per]); }
   return wind.length ? { wind, wave, gust, dir, per } : null;
@@ -8029,12 +8038,13 @@ const pad2 = n => String(n).padStart(2, '0');
 const toLocalInput = ms => { const p = laParts(new Date(ms)); return `${p.year}-${p.month}-${p.day}T${pad2(+p.hour % 24)}:${p.minute}`; };
 const laInputMs = v => { const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(v || ''); if (!m) return NaN; const want = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]); let t = want;
   for (let k = 0; k < 2; k++) { const p = laParts(new Date(t)); t += want - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute); } return t; };
-function openForm(ll, src, entry = null, finding = false) {   // ll null: no position (yet); finding: GPS has been asked
-  if (placing) placing.end();
+function openForm(ll, src, entry = null, finding = false, fast = false) {   // ll null: no position (yet); finding: GPS has been asked (true, or its answer still to come); fast: a tap on a fish saves it
+  if (placing) placing.end(); savedOff(); if (entry && !finding && entry.cond && entry.cond.pend) finding = filling.get(entry.id) || false;   // (its first position may still be on its way; a place set by hand since is never looked for again)
   const last = store.get('logLast', {});
   form = { ll, src, entry, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
     obs: !!(entry && entry.obs), seen: entry && entry.seen ? { ...entry.seen } : {},
-    count: entry ? entry.count : 1, kept: entry ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb') };
+    count: entry ? entry.count : 1, kept: entry ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb'),
+    fast: fast && !entry, fixAt: src === 'gps' && ll && lastFix ? lastFix.t : 0, acc: null };
   // v0.36: Recent (the last five different fish logged, newest first), then Kyle's groups, then "Your fish" (typed ones), Other… and No fish
   const recent = []; for (const e of catches) if (!e.obs && e.species && !recent.includes(e.species)) { recent.push(e.species); if (recent.length >= LOG_RECENT) break; }
   const grouped = new Set(LOG_GROUPS.flatMap(g => g[2])), yours = [...new Set(store.get('logSpecies', []))].filter(x => x && !grouped.has(x));
@@ -8047,7 +8057,7 @@ function openForm(ll, src, entry = null, finding = false) {   // ll null: no pos
   form.other = false; $('#lfOther').value = ''; $('#lfOther').hidden = true;
   $('#lfBaitList').innerHTML = [...new Set([...store.get('logBaits', []), ...BAITS])].map(b => `<option value="${esc(b)}">`).join('');
   $('#methodList').innerHTML = [...new Set([...store.get('logMethods', []), ...METHODS])].map(b => `<option value="${esc(b)}">`).join('');
-  $('#lfBait').value = entry ? (entry.bait || '') : (last.bait || ''); $('#lfMethod').value = entry ? (entry.method || '') : (last.method || '');
+  const lure = entry || ((last.baitOf || last.species) === form.species ? last : {}); $('#lfBait').value = lure.bait || ''; $('#lfMethod').value = lure.method || '';   // (the last bait comes back with the fish it was for)
   $('#lfSize').value = entry && entry.size ? entry.size.v : ''; $('#lfNotes').value = entry ? (entry.notes || '') : '';
   $('#lfTime').value = toLocalInput(entry ? Date.parse(entry.t) : Date.now());
   $('#lfPhoto').value = ''; $('#lfLL').value = ''; $('#lfThumb').hidden = true; $('#lfSeenF').value = form.seen.f != null ? form.seen.f : '';
@@ -8060,9 +8070,9 @@ function openForm(ll, src, entry = null, finding = false) {   // ll null: no pos
   const q = $('#lfQuick'), one = !entry && !logFailed && !!last.species && !!form.species;
   q.hidden = !one;
   if (one) form.quick = true;
-  $('#logForm .lf-body').scrollTop = 0;
-  if (finding) findMe(); else drawWhere();
-  if (entry) renderCond(entry.cond, ll || !pastOn() ? Date.parse(entry.t) : NaN); else refreshCond();
+  $('#logForm .lf-body').scrollTop = 0; if (form.fast) hush(form);   // (the fish come up under a finger that just tapped the map's button)
+  if (finding) findMe(finding === true ? undefined : finding); else drawWhere();
+  if (entry && !unread(entry.cond)) renderCond(entry.cond, ll || !pastOn() ? Date.parse(entry.t) : NaN); else refreshCond();
 }
 // ---------- where a catch was (Kyle, Dec 22: "Either use location, input cordinates, use existing spots, or drag and drop a pin on the map") ----------
 // The same for a new catch and a saved one. Everything here stays on the phone, like the rest of the log.
@@ -8085,24 +8095,29 @@ function setPlace(ll, src, name = '', acc = null) {
   if (!form) return; stopSave(); $('#lfLL').value = ''; Object.assign(form, { ll, src, place: name, acc, finding: null, ways: false, way: '', gpsMiss: false });
   drawWhere(); refreshCond();
 }
-function findMe() {   // GPS: a fix that comes after the place was chosen another way, or after the form closed, changes nothing
+function askGps(ms = 0) {   // (a phone waiting on its own permission box may never answer; asked: when this try began)
+  const at = performance.now(), job = soon(gpsFix(ms || undefined).catch(() => null), ms ? ms + 500 : 12000); job.asked = at; return job;
+}
+const fixLL = p => p && p.coords && Number.isFinite(p.coords.latitude) && Number.isFinite(p.coords.longitude) ? L.latLng(p.coords.latitude, p.coords.longitude) : null;
+function findMe(given) {   // GPS: a fix that comes after the place was chosen another way, or after the form closed, changes nothing
   const f = form; if (!f) return;
   f.gpsMiss = false; f.way = ''; const typed0 = $('#lfLL').value;
-  const job = f.finding = soon(gpsFix().catch(() => null), 12000);   // (a phone waiting on its own permission box may never answer)
+  const job = f.finding = given || askGps(); f.auto = !!given;   // (given: the look that a tap on a fish began, not one asked for here)
   drawWhere();
   job.then(p => {
     if (form !== f || f.finding !== job) return; f.finding = null;
-    const ll = p && Number.isFinite(p.coords.latitude) && Number.isFinite(p.coords.longitude) ? L.latLng(p.coords.latitude, p.coords.longitude) : null;
-    if (ll) { if ($('#lfLL').value === typed0) $('#lfLL').value = ''; if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) }; Object.assign(f, { ll, src: 'gps', place: '', acc: p.coords.accuracy, ways: f.ways && (!!f.way || !!placing) }); drawWhere(); refreshCond(); }   // (a list, the coordinates or the pin that's open stays open)
-    else { f.gpsMiss = true; f.ways = true; drawWhere(); }
+    const ll = fixLL(p), box = $('.lfwhere'), tall = box.offsetHeight;
+    if (ll) { if ($('#lfLL').value === typed0) $('#lfLL').value = ''; if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) }; Object.assign(f, { ll, src: 'gps', fixAt: fixTime(p), place: '', acc: p.coords.accuracy, ways: f.ways && (!!f.way || !!placing) }); drawWhere(); refreshCond(); }   // (a list, the coordinates or the pin that's open stays open)
+    else { f.gpsMiss = true; if (!f.fast) f.ways = true; drawWhere(); }   // (the four ways stay behind Set the place while a tap saves)
+    if (f.fast && box.offsetHeight !== tall && f.quiet !== Infinity) hush(f);   // the fish moved: a tap already on its way was meant for the one that was there
   });
 }
 const roughBy = acc => acc > 100 ? `, within about ${acc < 900 ? `${Math.round(acc * 3.28084 / 50) * 50} ft` : `${(acc / 1852).toFixed(1)} nm`}` : '';   // a GPS position too rough to trust says how far off it may be
 function drawWhere() {
   const f = form; if (!f) return; const ll = f.ll, mine = ll && !f.entry && f.src !== 'mark' ? myMarkNear(ll) : null, box = $('#lfPos'), had = $('.lfwhere').contains(document.activeElement);
   const rough = f.src === 'gps' ? roughBy(f.acc) : '';
-  const under = f.finding ? (ll ? 'Finding your position…' : 'You can fill in the rest while it looks.')
-    : f.gpsMiss ? (ll ? 'GPS isn’t available. The place hasn’t changed.' : `GPS isn’t available. Save now and add the place later. ${pastOn() ? 'Its water and wind may fill in once it has one.' : 'Water and wind are only saved if you add it within 6 hours.'}`)
+  const under = f.finding ? (ll ? 'Finding your position…' : f.fast ? 'You can tap the fish while it looks.' : 'You can fill in the rest while it looks.')
+    : f.gpsMiss ? (ll ? 'GPS isn’t available. The place hasn’t changed.' : f.fast ? 'GPS isn’t available. Tap the fish now and add the place later.' : `GPS isn’t available. Save now and add the place later. ${pastOn() ? 'Its water and wind may fill in once it has one.' : 'Water and wind are only saved if you add it within 6 hours.'}`)
     : !ll ? (f.entry ? 'Set the place to add its water, wind and tide.' : 'Save now and add the place later, or set it here.')
     : f.src === 'gps' && placeOnLand(ll) ? `${PLACE_FROM.gps}${rough}. That’s on land: if you caught it somewhere else, change the place.` : (f.place ? `${f.place}, ` : '') + (PLACE_FROM[f.src] || 'saved position') + rough;
   box.innerHTML = `<strong>${ll ? esc(gps(ll)) : f.finding ? 'Finding your position…' : 'No position yet'}</strong> <span class="fine">${esc(under)}</span>${mine ? `<br><span class="lfat">At ${esc(mine.name)}</span>` : ''}`;
@@ -8188,8 +8203,9 @@ const READ_KEYS = ['sst', 'chl', 'cur', 'waves', 'wind', 'buoy'], NEAR_NM = .25,
 const readsOf = c => Object.fromEntries(READ_KEYS.filter(k => c && c[k] && !(pastOn() && pastFilled(c, k))).map(k => [k, c[k]]));   // (not what was filled in from past records: that is worked out again for the new place and time)
 const HERE_KEYS = ['depthFt', 'block', 'spot', 'port'];   // what belongs to the place alone, whatever the time
 const readAt = (x, r) => x && okNum(x.lat, -90, 90) && okNum(x.lon, -180, 180) && Number.isFinite(Date.parse(x.t)) ? { lat: +(+x.lat).toFixed(6), lon: +(+x.lon).toFixed(6), t: x.t, r: readsOf(r), filled: Object.fromEntries(Object.entries((r && r.filled) || {}).filter(([k]) => r[k] && !(pastOn() && pastFilled(r, k)))) } : null;   // where and when some readings were taken
+const unread = c => !!c && !!c.pend && !READ_KEYS.some(k => c[k]);   // saved by a tap, its readings still to come
 async function condFor(e, ll, when, read = {}) {
-  if (e) { const p0 = posOf(e); if (e.cond && (p0 && ll ? nmBetween(p0, ll) < .001 : !p0 && !ll) && when === Date.parse(e.t)) return e.cond; }
+  if (e) { const p0 = posOf(e); if (e.cond && !unread(e.cond) && (p0 && ll ? nmBetween(p0, ll) < .001 : !p0 && !ll) && when === Date.parse(e.t)) return e.cond; }
   const c = await captureConditions(ll, when, read).catch(err => { if (!e) throw err; console.error(err); return captureConditions(null, when); });   // (a mistake while reading never costs a catch the readings it has)
   return e ? condOf(e, ll, when, copyOf(c)) : c;
 }
@@ -8222,15 +8238,16 @@ function formWhen(f) {   // the time box, in ms; NaN = not a time. A saved catch
 const myMarkNear = ll => { let b = null; for (const m of marks) { const d = nmBetween(ll, L.latLng(m.lat, m.lon)); if (d <= .25 && (!b || d < b.d)) b = { name: m.name, d }; } return b; };   // My spots only, never friends'
 const quickOff = () => { if (form && form.quick) { form.quick = false; $('#lfQuick').hidden = true; } };
 function formUI() {
+  $('#logForm').classList.toggle('fast', !!form.fast); $('#lfHint').hidden = $('#lfMore').hidden = !form.fast; $('#lfSpH').hidden = !!form.fast;
   const chips = $$('#lfSpecies button[data-s]'), known = chips.some(b => b.dataset.s === form.species);
-  chips.forEach(b => b.classList.toggle('on', !form.obs && b.dataset.s === form.species));
+  chips.forEach(b => b.classList.toggle('on', !form.fast && !form.obs && b.dataset.s === form.species));   // (nothing looks picked while a tap saves)
   const oth = $('#lfSpecies button[data-other]'); if (oth) oth.classList.toggle('on', !form.obs && !!form.other && !known);
   const ob = $('#lfSpecies button[data-obs]'); if (ob) ob.classList.toggle('on', !!form.obs);
   for (const el of [$('#lfStep').closest('.lf-row'), $('#lfSize').closest('.lf-row')]) el.hidden = !!form.obs;   // no fish: no count, kept or size
   $('#lfTitle').textContent = form.entry ? (form.obs ? 'Edit conditions' : 'Edit catch') : (form.obs ? 'Log conditions' : 'Log a catch');
   $('#lfSave').textContent = form.entry ? 'Save changes' : form.obs ? 'Save conditions' : 'Save catch';
   $('#lfAskOld').textContent = form.ask === 'date' ? 'Save it anyway' : form.ask === 'gone' ? 'Leave it deleted' : 'Change the old one'; $('#lfAskNew').textContent = form.ask === 'date' ? 'Change the date' : form.ask === 'gone' ? 'Save it again' : 'Log it as a new catch';
-  $('#lfAsk').hidden = !form.ask; $('#lfSave').hidden = !!form.ask; $('#lfDelete').hidden = !form.entry || !!form.ask;
+  $('#lfAsk').hidden = !form.ask; $('#lfSave').hidden = !!form.ask || !!form.fast; $('#lfDelete').hidden = !form.entry || !!form.ask;
   for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']]) $$(id + ' button').forEach(b => b.classList.toggle('on', form.seen[k] === b.dataset.v));
   $$('#lfKept button').forEach(b => b.classList.toggle('on', b.dataset.k === form.kept));
   const nk = !form.obs && NO_KEEP[form.species], nkEl = $('#lfNoKeep');   // the two that can't be kept say so, louder if marked kept
@@ -8239,7 +8256,7 @@ function formUI() {
   $('#lfCount').textContent = form.count;
 }
 async function refreshCond() {
-  const f = form; if (!f) return; const when = formWhen(f), dl = $('#lfCond');
+  const f = form; if (!f || f.fast) return; const when = formWhen(f), dl = $('#lfCond');
   if (!Number.isFinite(when)) { f.job = null; f.cond = null; dl.innerHTML = '<dt>—</dt><dd>Enter the date and time first.</dd>'; return; }
   dl.innerHTML = '<dt>…</dt><dd>reading the conditions</dd>';
   const read = f.read = { e: f.entry, ll: f.ll, when }, job = f.job = read.job = condFor(f.entry, f.ll, when, read).catch(err => { console.error(err); return { live: false }; }), c = await job;
@@ -8248,6 +8265,7 @@ async function refreshCond() {
 const renderCond = (c, when) => { $('#lfCond').innerHTML = condRows(c, when).map(([a, b, src]) => `<dt>${esc(a)}</dt><dd>${emo(esc(b))}${src ? `<br><small>${esc(src)}</small>` : ''}</dd>`).join('') || '<dt>—</dt><dd>no readings</dd>'; };
 $('#lfSpecies').onclick = e => {
   if (!form) return;
+  if (form.fast) { const b = e.target.closest('button'); if (!b) return; if (b.dataset.s) { fastSave(b.dataset.s, NO_KEEP[b.dataset.s] ? 'released' : 'kept'); return; } details(); }   // Other… and No fish: the whole form
   if (e.target.closest('button[data-obs]')) { form.obs = !form.obs; if (form.obs) { form.other = false; $('#lfOther').hidden = true; } formUI(); return; }
   form.obs = false;
   if (e.target.closest('button[data-other]')) {   // "Other…": type any fish; it gets its own button next time
@@ -8256,7 +8274,8 @@ $('#lfSpecies').onclick = e => {
   form.other = false; $('#lfOther').hidden = true; form.species = b.dataset.s; if (NO_KEEP[form.species]) form.kept = 'released'; formUI(); };
 $('#logForm .lf-body').addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.id !== 'lfQuick') quickOff(); }, true);
 for (const ev of ['input', 'change']) $('#logForm .lf-body').addEventListener(ev, quickOff, true);
-$('#lfQuick').onclick = () => { const f = form; if (!f || !f.quick) return; f.count = 1; if (f.kept === 'both') f.kept = 'kept'; saveForm(true); };
+$('#lfQuick').onclick = () => { const f = form; if (!f || !f.quick) return; const kept = f.kept === 'released' ? 'released' : 'kept'; if (f.fast) { fastSave(f.species, kept); return; } f.count = 1; f.kept = kept; saveForm(true); };
+$('#lfMore').onclick = () => { details(); $('#lfTitle').focus({ preventScroll: true }); };
 $('#lfOther').addEventListener('input', e => { if (!form) return; form.other = true; form.species = canonSpecies(e.target.value); formUI(); });
 for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']])
   $(id).onclick = e => { const b = e.target.closest('button[data-v]'); if (!b || !form) return; form.seen[k] = form.seen[k] === b.dataset.v ? null : b.dataset.v; formUI(); };
@@ -8264,7 +8283,7 @@ $('#lfKept').onclick = e => { const b = e.target.closest('button[data-k]'); if (
 $('#lfUnit').onclick = e => { const b = e.target.closest('button[data-u]'); if (!b) return; form.unit = b.dataset.u; formUI(); };
 $('#lfStep').onclick = e => { const b = e.target.closest('button[data-d]'); if (!b) return; form.count = Math.max(1, Math.min(999, form.count + +b.dataset.d)); formUI(); };
 $('#lfTime').addEventListener('change', () => { if (form) refreshCond(); });
-$('#lfClose').onclick = () => { $('#logForm').hidden = true; form = null; };
+$('#lfClose').onclick = () => { $('#logForm').hidden = true; form = null; keyBack(cardFrom); };
 // ---------- a new fish never replaces a saved catch (Kyle, Dec 23, 2026) ----------
 const oldName = e => `your ${e.obs ? 'conditions report' : spLow(e.species || 'fish')} from ${fmtStamp.format(new Date(e.t))}`;
 const fishOf = f => f.obs ? 'obs' : `fish ${f.species || ''}`;
@@ -8287,7 +8306,7 @@ const askOff = () => { if (form && form.ask) { form.ask = false; formUI(); } }; 
 // The question, its answers and the new form each put other buttons under the finger: the second half of a double tap does nothing
 // (counted from when the new buttons are on the screen, and by when the finger touched: on a phone that freezes for a moment, that tap waits its turn and is handled late)
 const hush = f => { const shown = () => { if (f.quiet === Infinity) f.quiet = performance.now() + 600; }; f.quiet = Infinity; requestAnimationFrame(() => setTimeout(shown, 0)); setTimeout(shown, 2000); };   // (2 seconds at most, should the screen never say it has drawn)
-let fingerDown = Infinity; $('#logForm').addEventListener('pointerdown', e => { fingerDown = e.timeStamp; }, true);   // (an iPhone may stamp the click itself when the page gets to it)
+let fingerDown = Infinity, fingerAt = [-999, -999]; document.addEventListener('pointerdown', e => { fingerDown = e.timeStamp; fingerAt = [e.clientX, e.clientY]; }, true);   // (an iPhone may stamp the click itself when the page gets to it)
 const touchedAt = e => { const now = performance.now(), at = Math.min(e.timeStamp, e.detail ? fingerDown : now, now); return now - at < 5000 ? at : now; };   // (a time that makes no sense is not used: it would leave the form dead)
 $('#logForm').addEventListener('click', e => { if (form && touchedAt(e) < form.quiet) { e.stopPropagation(); e.preventDefault(); } }, true);
 $('#logForm .lf-body').addEventListener('click', e => { if (e.target.closest('button')) askOff(); }, true);
@@ -8296,9 +8315,10 @@ const FORM_TEXT = ['#lfSize', '#lfBait', '#lfMethod', '#lfNotes', '#lfSeenF', '#
 const formNow = f => ({ fish: fishOf(f), count: f.count, kept: f.kept, unit: f.unit, cur: f.seen.cur, str: f.seen.str, color: f.seen.color, ...Object.fromEntries(FORM_TEXT.map(id => [id, $(id).value])) });
 function newInstead() {   // from the Edit form to a new catch, now and here. What was changed in the form comes along, with the fish it shows; nothing else of the saved one does, and that one stays as it was
   const f = form; if (!f || !f.entry || f.writing) return;
-  const now = formNow(f), did = new Set(Object.keys(now).filter(k => now[k] !== f.start[k])), moved = f.src !== 'edit' && !!f.ll, other = $('#lfOther').value, thumb = $('#lfThumb').src, any = did.size > 0 || f.other || moved || !!f.photoJob;
+  const now = formNow(f), did = new Set(Object.keys(now).filter(k => now[k] !== f.start[k])), moved = f.src !== 'edit' && !!f.ll && !longAgo(f), other = $('#lfOther').value, thumb = $('#lfThumb').src, any = did.size > 0 || f.other || moved || !!f.photoJob;
   logHere(); const n = form; hush(n);
   if (any) {
+    details();   // (what comes along has to show)
     quickOff(); n.obs = f.obs; n.species = f.other ? f.species : f.species || n.species;
     for (const k of ['count', 'kept', 'unit']) if (did.has(k) && f[k] != null) n[k] = f[k];
     if (!n.obs && NO_KEEP[n.species]) n.kept = 'released';
@@ -8307,7 +8327,7 @@ function newInstead() {   // from the Edit form to a new catch, now and here. Wh
     if (did.has('#lfSize')) n.unit = f.unit;
     if (f.other || !n.obs && !$$('#lfSpecies button[data-s]').some(b => b.dataset.s === n.species)) { n.other = true; $('#lfOther').hidden = false; $('#lfOther').value = f.other ? other : n.species; }   // (a typed fish with no button of its own)
     if (f.photoJob) { n.photoJob = f.photoJob; n.photoBusy = f.photoBusy; n.newPhoto = f.newPhoto; if (f.newPhoto) { $('#lfThumb').src = thumb; $('#lfThumb').hidden = false; } }
-    if (moved) setPlace(f.ll, f.src, f.place, f.acc); else if (did.has('#lfTime')) refreshCond();
+    if (moved) { setPlace(f.ll, f.src, f.place, f.acc); n.fixAt = f.fixAt; } else if (did.has('#lfTime')) refreshCond();
     if (now['#lfLL']) { n.ways = true; n.way = 'type'; $('#lfLL').value = now['#lfLL']; drawWhere(); readTyped(); }
     formUI();
   }
@@ -8332,6 +8352,11 @@ async function shrinkPhoto(file) {
   return new Promise((res, rej) => cv.toBlob(b => b ? res(b) : rej(new Error('encode')), 'image/jpeg', .82));
 }
 const remember = (key, v) => { if (!v) return; const a = store.get(key, []).filter(x => x !== v); a.unshift(v); store.set(key, a.slice(0, 20)); };
+function typedLeft(f) {   // coordinates typed but not used: never dropped without a word
+  if (!$('#lfLL').value.trim()) return false;
+  f.ways = true; f.way = 'type'; drawWhere(); readTyped();
+  toast($('#lfLLUse').disabled ? 'Those coordinates can’t be read. Fix them or clear the box, then save.' : `The coordinates you typed aren’t used yet. Tap ${$('#lfLLUse').textContent}, or clear the box.`, 5000); $('#lfLL').scrollIntoView({ block: 'center' }); return true;
+}
 $('#lfSave').onclick = () => saveForm(false);
 // On a weak signal a catch is saved with what the phone has, and the depth and tide are added when they arrive. Only the conditions are touched, in the entry as it is stored then:
 // nothing is written if the catch was deleted, or its place or time changed. An edit saved meanwhile keeps its own changes and gets the readings too (again).
@@ -8369,7 +8394,7 @@ async function saveOver(f, e) {
     if (any(FISH) && !x.obs !== !e.obs) for (const k of FISH) put.add(k);   // (a fish in one and a conditions report in the other: never half of each)
     for (const k of put) if (e[k] === undefined) delete y[k]; else y[k] = e[k];
     if (put.has('seen')) { const s0 = b.seen || {}, s1 = e.seen || {}, s = sanitizeSeen({ ...x.seen, ...Object.fromEntries(Object.keys({ ...s0, ...s1 }).filter(k => s0[k] !== s1[k]).map(k => [k, s1[k]])) }); if (s) y.seen = s; else delete y.seen; }
-    if (!any(['t', 'lat', 'lon'])) y.cond = x.cond || e.cond;
+    if (!any(['t', 'lat', 'lon'])) y.cond = unread(x.cond) && e.cond && e.lat != null && sameWhere(x, e) ? e.cond : x.cond || e.cond;   // (tapped a moment ago, its readings still to come: the form's own; without a place yet, the tap goes on looking for one)
     else if (['t', 'lat', 'lon'].every(k => put.has(k) || x[k] === f.entry[k])) y.cond = e.cond;
     else { const ll = posOf(y), when = Date.parse(y.t), mo = moon(new Date(when)); y.cond = condOf(x, ll, when, { live: false, ...(ll ? { sun: sunPhase(ll.lat, ll.lng, when) } : {}), moon: { name: mo.name, lit: Math.round(mo.lit * 100) } }); }   // moved in one copy and re-timed in the other: neither's readings belong to it, and the Log book fills in what it can
     return y; });
@@ -8380,16 +8405,14 @@ async function saveForm(quick) {
   const f = form; if (!f || f.saving) return;   // (saving: a second tap)
   if (!f.obs && !f.species) { toast('Type the fish under “Other…”, or tap one of the buttons.'); $('#lfOther').hidden = false; $('#lfOther').focus(); return; }
   if (!Number.isFinite(formWhen(f))) { toast('Enter the date and time first.'); $('#lfTime').focus(); return; }
-  if ($('#lfLL').value.trim()) {   // typed but not used: never dropped without a word
-    f.ways = true; f.way = 'type'; drawWhere(); readTyped();
-    toast($('#lfLLUse').disabled ? 'Those coordinates can’t be read. Fix them or clear the box, then save.' : `The coordinates you typed aren’t used yet. Tap ${$('#lfLLUse').textContent}, or clear the box.`, 5000); $('#lfLL').scrollIntoView({ block: 'center' }); return; }
+  if (typedLeft(f)) return;
   if (replaces(f)) { askFirst(f); return; } if (ahead(f, formWhen(f))) { askDate(f, formWhen(f)); return; }
   $('#lfSave').disabled = true; const turn = f.saving = {}, asked = !!f.finding; let t0 = performance.now(); const left = () => t0 + SAVE_WAIT - performance.now();
   try {
     // GPS still looking, or the place or time just changed: wait for it, so a catch is never saved with another place's water. Closing the form meanwhile saves nothing.
     // The readings are only waited for a moment: the rest of them are added to the saved catch (addLater).
     while (f.finding || (f.job && left() > 0) || f.photoBusy) { const gps = f.finding, job = !gps && left() > 0 && f.job; $('#lfSave').textContent = gps ? 'Finding your position…' : job ? 'Reading the conditions…' : 'Getting the photo ready…'; await (gps || (job ? Promise.race([job, nap(left())]) : f.photoBusy)); await null; if (gps) t0 = performance.now(); if (form !== f || f.saving !== turn) return; }
-    if (asked && f.gpsMiss && (f.entry || f.ll)) { stopSave(); toast('GPS isn’t available, so the place hasn’t changed. Save again to keep it.', 5000); return; }   // they asked for a new place: the old one is never saved without a word
+    if (asked && f.gpsMiss && !f.auto && (f.entry || f.ll)) { stopSave(); toast('GPS isn’t available, so the place hasn’t changed. Save again to keep it.', 5000); return; }   // they asked for a new place: the old one is never saved without a word
     const when = formWhen(f); if (!Number.isFinite(when)) { stopSave(); toast('Enter the date and time first.'); return; }   // (cleared while it waited)
     const late = f.read && f.read.when === when && (f.job || (f.cond && f.read.open)) ? f.read : null, reading = !!f.job;   // some are still being read
     if (!late && (f.job || !f.cond)) f.cond = await condFor(f.entry, f.ll, when); if (form !== f || f.saving !== turn) return;
@@ -8418,10 +8441,105 @@ $('#lfDelete').onclick = async () => {
   $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; $('#logForm').hidden = true; form = null; await loadCatches(); toast('Deleted');
 };
 function gpsFix(timeout = 9000, maximumAge = 20000) { return new Promise((res, rej) => { if (!('geolocation' in navigator)) { rej(new Error('no gps')); return; } navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, maximumAge, timeout }); }); }
-function logHere() {   // the form opens at once; GPS fills in the place when it answers (Kyle, Dec 22: without GPS the catch still saves, as No position)
-  if (lastFix && Date.now() - lastFix.t < 30000) openForm(lastFix.ll, 'gps'); else openForm(null, 'gps', null, true);
+function logHere(e) {   // the form opens at once; GPS fills in the place when it answers (Kyle, Dec 22: without GPS the catch still saves, as No position)
+  const from = e ? e.currentTarget : document.activeElement; if (!from.closest('#savedCard')) cardFrom = from;   // (One more: still the button that opened the first)
+  if (lastFix && Math.abs(Date.now() - lastFix.t) < 30000) openForm(lastFix.ll, 'gps', null, false, true); else openForm(null, 'gps', null, true, true);
 }
-$('#btnCatch').onclick = logHere;
+// ---------- tap a fish and it's saved (Kyle, Dec 23, 2026, from the pictures) ----------
+// The catch is on the phone the moment the fish is tapped, with that time and cond.pend; its place and readings are added when they arrive, in one step that
+// changes nothing if it was edited or taken back meanwhile (saving an edit drops cond.pend). The card then offers One more, Details and Undo.
+const GPS_LATE = 60e3, SAVED_MS = 20e3;   // a position from more than a minute before or after the tap isn't where that fish was caught
+let saved = null, savedT = 0, cardQuiet = null, cardFrom = null;   // the catch on the card: { e, kept, at, near, look: GPS's first try is on, miss: it gave up, done, n: how many so far }; cardFrom: what had the keyboard before
+const longAgo = f => f.src === 'gps' && !!f.ll && Math.abs(Date.now() - f.fixAt) > GPS_LATE;   // (a form open a while: the boat may have moved)
+function gpsNear(first, when) {   // a position measured within a minute of the tap. one: the first try; all: with a second one, when the first ran out of time instead of being refused
+  const t0 = performance.now(), asked = first.asked ?? t0, ok = p => (fixLL(p) && Math.abs(fixTime(p) - when) <= GPS_LATE ? p : null), one = first.then(ok); one.asked = asked;   // (by when the phone measured it, not when it was handed over)
+  return { one, all: one.then(p => { const now = performance.now(), left = GPS_LATE - (now - t0); return p || now - asked < 3000 || left < 2000 ? p : askGps(left).then(ok); }) };
+}
+function details() {   // from the fast form to the whole one, with the time it is now
+  const f = form; if (!f || !f.fast) return;
+  const old = longAgo(f); if (old) f.ll = null;
+  f.fast = false; hush(f); quickOff(); $('#lfTime').value = toLocalInput(Date.now()); formUI(); f.start = formNow(f); $('#logForm .lf-body').scrollTop = 0; if (old) findMe(); refreshCond();
+}
+async function fastSave(species, kept) {
+  const f = form; if (!f || !f.fast || f.saving || typedLeft(f)) return;
+  f.saving = {}; const old = longAgo(f);
+  if (!await fastAdd(species, kept, { ll: old ? null : f.ll, src: f.src, acc: f.src === 'gps' ? f.acc : null, fix: f.finding || (old || f.src === 'gps' && !f.ll ? askGps() : null) }, () => { if (form === f) { $('#logForm').hidden = true; form = null; } })) f.saving = null;
+}
+async function fastAdd(species, how, at, stored, n = 1) {   // at: { ll, src, acc, fix: GPS still to answer }; stored: called the moment it's on the phone; n: how many One more makes
+  const when = Date.now(), last = store.get('logLast', {}), same = (last.baitOf || last.species) === species, kept = NO_KEEP[species] ? 'released' : how;
+  const e = { id: 'c' + newId(), v: 1, t: new Date(when).toISOString(), ...placeAs(at.ll, at.src), species, count: 1, kept, size: null,
+    bait: (same && last.bait) || '', method: (same && last.method) || '', notes: '', photo: null, cond: { live: true, pend: true } };
+  const slow = setTimeout(() => toast('Still saving. This phone’s storage isn’t answering.', 8000), 6000);
+  try { await DB.put(e); } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); return false; } finally { clearTimeout(slow); }
+  if (!SPECIES.includes(species)) remember('logSpecies', species);
+  const mine = { ...last, species, kept, baitOf: same ? species : last.baitOf || last.species }; store.set('logLast', mine);   // (the last bait stays with the fish it was for)
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  const near = at.fix ? gpsNear(at.fix, when) : null, s = saved = { e, kept, at, near, look: !!near, done: false, quiet: Infinity, n, last, mine: JSON.stringify(mine) };
+  filling.set(e.id, near && near.one); stored(); savedShow();   // (the card first: reading the whole log back can take a moment)
+  fastFill(s, when, loadCatches()).finally(() => filling.delete(e.id)); return true;
+}
+const placeAs = (ll, src) => ({ lat: ll ? +ll.lat.toFixed(6) : null, lon: ll ? +ll.lng.toFixed(6) : null, src: ll ? src : 'none' });
+const filling = new Map();   // catches whose place or readings are on their way, each with GPS's first try: the app doesn't restart for an update meanwhile
+async function pendMend(e, put) {   // into the catch as it is on the phone now, unless it was edited or taken back; true = it's stored
+  let did = false; await DB.mend(e.id, x => { if (!x.cond || !x.cond.pend || x.t !== e.t) return null; did = true; return Object.assign(x, put); });
+  if (did) { Object.assign(e, put); await loadCatches(); } return did;
+}
+async function pendRead(e) {   // the readings for the place it has, and pend is over; what was filled in from past records meanwhile stays
+  const when = Date.parse(e.t), ll = posOf(e), read = { e: null, ll, when }; let c, late = true; try { c = await captureConditions(ll, when, read); } catch (err) { console.error(err); late = false; c = await captureConditions(null, when); }
+  const open = read.open, { pend, ...had } = e.cond || {}, did = await pendMend(e, { cond: unread(e.cond) ? c : { ...c, ...had } });
+  if (did && late && open) addLater({ ...e, cond: c }, Object.assign(read, { job: Promise.resolve(c) }), false);   // (a depth or tide still on its way on a weak signal is added when it arrives)
+  return did;
+}
+async function fastFill(s, when, listed) {   // the place, stored the moment GPS answers; then its readings
+  const { e, at, near } = s, redraw = () => { if (saved === s && !$('#savedCard').hidden) savedDraw(); }; s.acc = at.acc; redraw();
+  listed.then(redraw, () => {});
+  try {
+    if (near) { let p = await near.one; s.look = false;
+      if (!p) { s.miss = true; filling.set(e.id, null); redraw(); if (saved === s) savedTimer(); p = await near.all; }   // (it keeps looking, but nobody has to wait for it: the card goes and the forms open as without GPS)
+      const ll = fixLL(p); if (ll) { s.miss = false; s.acc = p.coords.accuracy; if (s.acc < 100) lastFix = { ll, t: fixTime(p) }; await pendMend(e, placeAs(ll, 'gps')); redraw(); } }
+    if (!await pendRead(e)) { await loadCatches(); const x = catches.find(c => c.id === e.id); if (x) Object.assign(e, x); }   // (finished in another tab)
+  } catch (err) { console.error(err); s.bad = true; s.look = false; }
+  s.done = true; if (saved === s && !$('#savedCard').hidden) { savedDraw(); savedTimer(); }
+}
+async function pendFinish() {   // at the start: catches the app was closed on before their readings came. Within 6 hours their place is read now; after that only what never changes, as for any catch logged late
+  let left = []; try { left = (await DB.all()).filter(e => e.cond && e.cond.pend && !filling.has(e.id)); } catch (err) { return; }
+  for (const e of left) {
+    const when = Date.parse(e.t), late = GPS_LATE - Math.abs(Date.now() - when); filling.set(e.id, null);
+    try { if (!hasPos(e) && late > 2000) { const p = await gpsNear(askGps(late), when).one; if (p) await pendMend(e, placeAs(fixLL(p), 'gps')); } await pendRead(e); } catch (err) { console.warn('readings', err); }   // (opened again within the minute: its position can still be had)
+    filling.delete(e.id);
+  }
+}
+function savedDraw() {
+  const s = saved; if (!s) return; const e = s.e, c = e.cond, art = fishImg(e.species, 58, 'svart');
+  $('#savedCard').dataset.done = s.done ? '1' : ''; $('#svArt').innerHTML = art; $('#svArt').hidden = !art; $('#svT').textContent = `${e.species} saved${s.n > 1 ? `, ${s.n} now` : ''}`;
+  $('#svLine').textContent = [fmtClock.format(new Date(e.t)), s.look ? 'Finding your position…' : !hasPos(e) && !s.bad ? 'No position yet' : !s.done ? 'reading the water…' : '', c.sst ? sstTxt(c) : '', c.tide ? `${tideWord(c.tide)} tide` : '', e.kept, [e.bait, e.method].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+  const note = [NO_KEEP[e.species], s.bad ? 'Its place and water couldn’t be saved on this phone (storage full?).' : '', s.done && s.miss && hasPos(e) ? 'GPS isn’t available. The place hasn’t changed.' : '', (s.done || s.miss) && !s.bad && !hasPos(e) ? 'Tap Details to set the place.' : '', s.done && e.src === 'gps' && s.acc > 100 ? `Your GPS position${roughBy(s.acc)}.` : '', s.done && hasPos(e) && placeOnLand(posOf(e)) ? 'That place is on land: tap Details to change it.' : ''].filter(Boolean).join(' ');
+  $('#svNote').textContent = note; $('#svNote').hidden = !note;
+}
+const savedTimer = () => { clearTimeout(savedT); savedT = setTimeout(savedEnd, SAVED_MS); };
+const savedEnd = () => { if (document.activeElement.matches('#savedCard button:focus-visible')) savedTimer(); else savedOff(true); };   // (never from under a keyboard)
+function savedShow() {
+  $('#toast').hidden = true; savedDraw(); $('#savedCard').hidden = false; hush(saved); if (saved.done) savedTimer(); else clearTimeout(savedT);
+  $('#svT').focus({ preventScroll: true });
+}
+function savedOff(quiet = false) {   // quiet: what comes up from under it doesn't get the second half of a double tap
+  clearTimeout(savedT); const c = $('#savedCard'), had = c.contains(document.activeElement); saved = null; c.hidden = true; if (quiet) cardQuiet = { t: performance.now() + 600, x: fingerAt[0], y: fingerAt[1] };
+  if (had) { const b = [$('#btnCatch'), cardFrom].find(x => x && x.isConnected && x !== document.body && x.checkVisibility()); if (b) b.focus({ preventScroll: true }); } }   // (the keyboard isn't left on a card that's gone)
+document.addEventListener('click', e => { const q = cardQuiet; if (saved ? touchedAt(e) < saved.quiet : q && e.detail && touchedAt(e) < q.t && Math.hypot(e.clientX - q.x, e.clientY - q.y) < 48) { e.stopPropagation(); e.preventDefault(); } }, true);   // (anywhere: the form is gone at once, so the second half of a double tap on a fish would land on the map under it; once the card is gone, only a second tap in the same place)
+$('#svClose').onclick = () => savedOff(true);
+$('#svMore').onclick = async () => {   // another of the same fish: a catch of its own, where the boat is now (a place chosen by hand stays)
+  const s = saved; if (!s || s.busy) return; s.busy = true; clearTimeout(savedT);
+  const gpsWay = s.e.src === 'gps' || s.e.src === 'none', fresh = gpsWay && lastFix && Math.abs(Date.now() - lastFix.t) < 30000;
+  const at = !gpsWay ? { ll: posOf(s.e), src: s.e.src } : fresh ? { ll: lastFix.ll, src: 'gps', acc: null } : { ll: null, src: 'gps', fix: s.look ? s.near.one : askGps() };
+  if (!await fastAdd(s.e.species, s.kept, at, () => {}, s.n + 1)) { s.busy = false; if (s.done) savedTimer(); }
+};
+$('#svDetails').onclick = () => { const s = saved, x = s && catches.find(c => c.id === s.e.id); if (x) openForm(posOf(x), 'edit', x); };
+$('#svUndo').onclick = async () => {
+  const s = saved; if (!s || s.busy) return; s.busy = true;
+  try { await DB.del(s.e.id); if (JSON.stringify(store.get('logLast', {})) === s.mine) store.set('logLast', s.last); if (saved === s) savedOff(true); await loadCatches();   // (a fish tapped by mistake isn't offered next)
+    toast(`Removed that ${spLow(s.e.species)}`); } catch (err) { s.busy = false; toast('Couldn’t undo that on this phone.'); }
+};
+$('#btnCatch').onclick = $('#ndCatch').onclick = logHere;
 // --- log tab ---
 const moonBucket = lit => lit < 15 ? 'new' : lit < 45 ? 'crescent' : lit < 75 ? 'half' : lit < 95 ? 'gibbous' : 'full';
 function patterns(list) {
@@ -9541,7 +9659,7 @@ function navWatchOn() {   // (a watch the phone refused is over: turning locatio
 function navRetry() { if (!navTo) return; if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } if (navDenied) { navLost = true; boatTrouble('lost'); } navDenied = false; navWatchOn(); navHud(); }
 function startNav(ll, name, hid = false) {   // hid: this trip's panel was hidden for a full map when the app closed
   ll = L.latLng(ll); navTo = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}) }; store.set('navTo', navTo); navArrived = false;
-  $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false); optShow(false);
+  $('#readout').hidden = true; rdAside(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false); optShow(false);   // (rdAside now, not a moment later: the course below is framed around the buttons it brings back)
   navShow();
   if (navTarget) map.removeLayer(navTarget);
   navTarget = L.circleMarker([navTo.lat, navTo.lon], { pane: 'marks', radius: 12, color: '#ff00c8', weight: 3.5, fillColor: '#fff', fillOpacity: .55, interactive: false }).addTo(map);
@@ -9610,7 +9728,7 @@ function onNavFix(p) {
 // The boat and the target together, once per trip, in the open part of the map: every gap the panel, the label, the buttons and the bottom rows leave is tried,
 // and the one that shows them closest wins. Held sideways or on a small phone the big panel leaves little, and padding by its height put both off the screen.
 function navFrame(bounds) {
-  const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), over = ['#navbar', '#navFull', '#navBack', '#stamp', '#brandHome', '#views', '#recPill', '#wxBar', '#low'].map(q => $(q)).concat($$('#tools button, #lowLeft .wb')).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(b => b.width && b.height);
+  const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), over = ['#navbar', '#ndAct', '#navFull', '#navBack', '#stamp', '#brandHome', '#views', '#recPill', '#wxBar', '#low'].map(q => $(q)).concat($$('#tools button, #lowLeft .wb')).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(b => b.width && b.height);
   let rooms = [{ l: m.left, t: m.top, r: m.right, b: m.bottom }];
   for (const k of over) { rooms = rooms.flatMap(o => k.left < o.r && k.right > o.l && k.top < o.b && k.bottom > o.t ? [{ ...o, b: k.top }, { ...o, t: k.bottom }, { ...o, r: k.left }, { ...o, l: k.right }].filter(x => x.r - x.l > 48 && x.b - x.t > 48) : [o]);
     rooms = rooms.filter((a, i) => !rooms.some((c, n) => n !== i && c.l <= a.l && c.t <= a.t && c.r >= a.r && c.b >= a.b && (n < i || c.l < a.l || c.t < a.t || c.r > a.r || c.b > a.b))); }
@@ -9664,10 +9782,15 @@ function navDashBuild(box) {   // built once; every GPS fix then only changes th
     <div class="nd-grid">${ND_TILES.map((k, i) => `<div class="nd${i === 1 ? ' go' : ''}"><small>${k}</small><b></b><i></i></div>`).join('')}</div><div class="nd-more"></div>`;
   box._el = { msg: box.querySelector('.nd-msg'), steer: box.querySelector('.nd-steer'), arrow: box.querySelector('.nd-arrow'), big: box.querySelector('.nd-big'), sub: box.querySelector('.nd-t small'),
     tiles: [...box.querySelectorAll('.nd')].map(d => ({ d, b: d.querySelector('b'), i: d.querySelector('i') })), more: box.querySelector('.nd-more'), rot: 0 };
-  box.addEventListener('scroll', navDashMore, { passive: true }); if (window.ResizeObserver) { const o = new ResizeObserver(navDashMore); o.observe(box); o.observe(box.querySelector('.nd-grid')); }
+  box.addEventListener('scroll', navDashMore, { passive: true }); if (window.ResizeObserver) { const o = new ResizeObserver(navDashFit); o.observe(box); o.observe(box.querySelector('.nd-grid')); }
 }
-function navDashMore() {   // held sideways with larger text the big panel can still be too tall: it scrolls, with an arrow while there's more below
-  const box = $('#navDash'); $('#navbar').classList.toggle('ndmore', !box.hidden && box.scrollHeight - box.clientHeight - box.scrollTop > 4);
+function navDashMore() {   // with larger text the big panel can be too tall: it scrolls, with an arrow while there's more below
+  const box = $('#navDash'), bar = $('#navbar').classList, over = () => box.hidden ? 0 : box.scrollHeight - box.clientHeight; bar.toggle('ndmore', over() - box.scrollTop > 4);
+}
+function navDashFit() {   // held sideways the last line gives way first; only then the two buttons (app.css)
+  const box = $('#navDash'), bar = $('#navbar').classList, over = () => !box.hidden && box.scrollHeight - box.clientHeight > 4;
+  bar.remove('ndtight'); if (over()) { bar.add('ndtight'); if (over()) bar.remove('ndtight'); }
+  bar.toggle('ndlong', over()); navDashMore();
 }
 function navDash(msg) {
   if (!msg) msg = (navDoubt() || {}).line;
@@ -9781,22 +9904,28 @@ new MutationObserver(() => dayUI()).observe($('#readout'), { attributes: true, a
 // ---------- spots: one-tap save, paste or import, share by link ----------
 const inBox = (la, lo) => la >= 21.5 && la <= 35.5 && lo >= -123.5 && lo <= -108.5;   // southern California and Baja, to Cabo and the East Cape
 let spotLL = null, spotType = 'pin', pendingShare = null;
-async function saveSpotHere() {
-  let ll, how;
-  if (S.cross) { ll = map.getCenter(); how = 'at the crosshair'; }
+let spotLook = false, spotFrom = null;   // a GPS look is on; what had the keyboard before the card
+const keyBack = from => { if (from && from.isConnected && from !== document.body && from.checkVisibility()) from.focus({ preventScroll: true }); };
+async function saveSpotHere(from, cross = S.cross) {   // cross: the map's middle, when the crosshair marks it (never from Go To's own button: that one is where the boat is)
+  if (spotLook) return;
+  let ll, how; spotFrom = from;
+  if (cross) { ll = map.getCenter(); how = 'at the crosshair'; }
   else if (lastFix && Math.abs(Date.now() - lastFix.t) < 5000) { ll = lastFix.ll; how = 'your GPS position'; }   // (older, the boat has moved on: the phone is asked again. SP5)
   else {
-    toast('Getting your position…', 0);
-    const p = await soon(gpsFix(9000, 5000).catch(() => null), 12000), ago = lastFix ? Math.round((Date.now() - lastFix.t) / 1000) : NaN; $('#toast').hidden = true;
+    toast('Getting your position…', 0); spotLook = true;
+    const p = await soon(gpsFix(9000, 5000).catch(() => null), 12000), ago = lastFix ? Math.round((Date.now() - lastFix.t) / 1000) : NaN; spotLook = false; $('#toast').hidden = true;
+    if (placing || form || !$('#spotForm').hidden) return;   // (something else was opened while it looked)
     if (p) { ll = L.latLng(p.coords.latitude, p.coords.longitude); if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) }; how = `your GPS position${roughBy(p.coords.accuracy)}`; }
     else if (ago >= 0 && ago < 45) { ll = lastFix.ll; how = `your GPS position ${ago} seconds ago`; }
     else {   // Kyle, Dec 22: without GPS a spot is placed first; the middle of the map is never saved as a place by itself
-      if (placing || form || !$('#spotForm').hidden) return;   // (something else was opened while it looked)
       placeOnMap({ from: null, say: 'No GPS. Put the pin on your spot', snaps: false, done: at => openSpotForm(at, 'the pin you placed') }); return;
     }
   }
-  openSpotForm(ll, how);
+  openSpotForm(ll, how); hush(spotCard);
 }
+const spotCard = { quiet: 0 };   // (on Go To's big screen the card's own Save comes up right under the button's finger: the second half of a double tap does nothing there either)
+$('#spotForm').addEventListener('pointerdown', e => { fingerDown = e.timeStamp; }, true);
+$('#spotForm').addEventListener('click', e => { if (touchedAt(e) < spotCard.quiet) { e.stopPropagation(); e.preventDefault(); } }, true);
 function openSpotForm(ll, how, name = '', type = 'pin') {
   spotLL = L.latLng(ll); spotType = TYPES[type] ? type : 'pin';
   $$('#sfBot button').forEach(b => { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); });
@@ -9810,9 +9939,9 @@ $('#sfType').onclick = e => { const b = e.target.closest('button[data-t]'); if (
 $('#sfBot').innerHTML = Object.entries(BTAGS).map(([k, v]) => `<button type="button" data-b="${k}" aria-pressed="false">${v}</button>`).join('');
 $('#sfBot').onclick = e => { const b = e.target.closest('button[data-b]'); if (!b) return; b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on'));
   if (spotType === 'pin' && $$('#sfBot button.on').length) { spotType = 'bottom'; $$('#sfType button').forEach(x => x.classList.toggle('on', x.dataset.t === 'bottom')); } };   // a plain pin with a bottom picked becomes a bottom note
-$('#sfSave').onclick = () => { if (!spotLL) return; addMark(spotLL, $('#sfName').value.trim().slice(0, 80), spotType, $$('#sfBot button.on').map(b => b.dataset.b)); $('#spotForm').hidden = true; spotLL = null; if (BOT && btOn()) btSoon(); };
-$('#sfClose').onclick = () => { $('#spotForm').hidden = true; spotLL = null; };
-$('#btnSpot').onclick = saveSpotHere;
+$('#sfSave').onclick = () => { if (!spotLL) return; addMark(spotLL, $('#sfName').value.trim().slice(0, 80), spotType, $$('#sfBot button.on').map(b => b.dataset.b)); $('#spotForm').hidden = true; spotLL = null; keyBack(spotFrom); if (BOT && btOn()) btSoon(); };
+$('#sfClose').onclick = () => { $('#spotForm').hidden = true; spotLL = null; keyBack(spotFrom); };
+$('#btnSpot').onclick = e => saveSpotHere(e.currentTarget); $('#ndSpot').onclick = e => saveSpotHere(e.currentTarget, false);
 $('#mineSave').onclick = () => { sheet(false); saveSpotHere(); };
 
 // paste parser: one spot per line, any common format; words around the numbers become the name
@@ -11827,7 +11956,7 @@ async function load() {
     $('#planPort').innerHTML = opts; $('#planPort').value = S.port; planPortUI();
     $('#port').value = $('#port2').value = S.port;
     buildLines(); buildMarkers(); buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
-    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
+    const wet = [loadTides(), loadCurrents(), loadNow()]; loadForecast(); loadAlerts(); loadCatches(); soon(Promise.allSettled(wet), 15000).then(pendFinish); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
   } catch (e) {
     console.error(e); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
@@ -12127,7 +12256,7 @@ apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
-    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
+    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, get fcLast() { return fcLast; }, get windTried() { return windTried; },
     NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
@@ -12198,6 +12327,7 @@ if (window.sfcT) window.sfcT.wood = { breaks: () => breaks.getLayers().map(l => 
   areas: () => { const l = mpaL.getLayers(); return MPAS.areas.map((a, i) => { const o = l[i].options; return { noTake: !!a.noTake, color: o.color, weight: o.weight, dash: o.dashArray, hatched: typeof o.fillColor === 'object', fill: o.fillOpacity }; }); } };   // tools/test_woodcut.py
 if (window.sfcT) window.sfcT.short = { at: () => { const b = tapMarker && !$('#readout').hidden && tapMarker.getElement() && tapMarker.getElement().getBoundingClientRect(); return b ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }, spots: () => SP.spots, open: s => { map.setView([s.lat, s.lon], 10, { animate: false }); showReadout(L.latLng(s.lat, s.lon), s); },
   again: () => rdArgs && showReadout(...rdArgs), fix: (la, lo, ago) => { lastFix = { ll: L.latLng(la, lo), t: Date.now() - ago }; }, dist: () => rdDist(), fresh: () => rdFresh(), mark: m => markSpot(m), tap: (la, lo, spot, buoy) => showReadout(L.latLng(la, lo), spot || null, buoy || null), buoys: () => D.buoys, boat: (la, lo) => boatFix('locate', L.latLng(la, lo), 10, null, null, true), wind: () => W, scrub: i => { wxF = i; } };   // tools/test_short_panel.py
+if (window.sfcT) window.sfcT.fastTap = (la, lo) => openForm(L.latLng(la, lo), 'tap', null, false, true);   // tools/test_fast_catch.py
 if (window.sfcT) window.sfcT.catchPlace = { reload: loadCatches, fill: () => logFill() };   // tools/test_catch_place.py
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
 })();
