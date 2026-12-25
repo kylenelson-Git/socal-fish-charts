@@ -364,6 +364,7 @@ let stampLast = null;   // the label's words as last said (stampSay)
       const back = nbk.getBoundingClientRect(), vb = Math.max(tb, nb, foot([...left.children, $('#navFull'), nbk])) + 6;
       root.setProperty('--nb', `${Math.round(Math.min(nb + 5, low0 - 54))}px`); root.setProperty('--vb', `${Math.round(vb > low0 - 60 ? tb + 6 : vb)}px`);
       root.setProperty('--nvb', `${Math.round(nav.getBoundingClientRect().bottom)}px`);   // on a low screen a recording stands in the panel's own foot
+      if (tab.width) root.setProperty('--nfw', `${Math.ceil(tab.width)}px`);   // beside Full map, however wide its words are
       root.setProperty('--ndb', `${Math.round($('#navDash').getBoundingClientRect().bottom)}px`);   // held sideways, Go To's two buttons stand in the big panel's lower left corner
       // the open key stops above whatever is open below it, with room for a running recording between them
       const under = Math.min(low0, ...[...over, ab].map(e => e.getBoundingClientRect()).filter(b => b.height && b.left < innerWidth / 2).map(b => b.top)), key = $('#legend').getBoundingClientRect(), pill = $('#recPill').getBoundingClientRect();

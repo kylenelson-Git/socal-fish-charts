@@ -61,6 +61,7 @@ async def main():
         async def steer(pg, at=T): await fix(pg, *A); await tap(pg, at); await pg.evaluate("document.querySelector('#goIt').click()"); await pg.wait_for_timeout(300); await quiet(pg); await fix(pg, *A)   # the way a person starts it: tap the map, then Go to
         async def st(pg, ms=350): await pg.wait_for_timeout(ms); return await pg.evaluate(STATE)
         async def press(pg, sel, ms=350): await pg.evaluate("s => document.querySelector(s).click()", sel); return await st(pg, ms)
+        async def drawn(pg): await pg.evaluate("() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 700)))")   # a form takes no tap until 0.6 s after it's on the screen (hush in app.js), and a busy computer draws it late
         see = lambda pg, sel: pg.evaluate("s => { const e = document.querySelector(s); return !!e && e.checkVisibility(); }", sel)
         async def shot(pg, name): await pg.screenshot(path=f"{OUT}/{name}.png")
         both = lambda s: s["shown"] == ["Log catch", "Save spot"]
@@ -188,7 +189,7 @@ async def main():
                 check(f"10_{vp[0]}{'_big' if big else ''}_the_recording_isnt_on_the_last_line", bool(s["rec"]) and not await pg.evaluate(OVER), s["rec"]); await shot(pg, f"10_{vp[0]}{'_big' if big else ''}_rec"); await ctx.close()
             # sideways: the saved card leaves the steering words alone; the two buttons stay while the last line can give way
             for vp in ((568, 320), (667, 375), (844, 390)):
-                ctx, pg = await page(vp); await press(pg, '#ndCatch', 900); await pg.tap('#lfSpecies .lfgrp:not([data-g=recent]) button[data-s="Yellowtail"]'); await until(pg, "document.querySelector('#logForm').hidden && !document.querySelector('#savedCard').hidden", 4000); r = await pg.evaluate("(() => { const c = document.querySelector('#savedCard').getBoundingClientRect(); return [c.left, c.top, c.right, c.bottom, innerWidth, innerHeight]; })()"); s = await st(pg, 700); await shot(pg, f"10_{vp[0]}_saved")   # (the card first: on a busy machine it can be gone again after the picture)
+                ctx, pg = await page(vp); await press(pg, '#ndCatch', 900); await drawn(pg); await pg.tap('#lfSpecies .lfgrp:not([data-g=recent]) button[data-s="Yellowtail"]'); await until(pg, "document.querySelector('#logForm').hidden && !document.querySelector('#savedCard').hidden", 4000); s = await st(pg, 700); await shot(pg, f"10_{vp[0]}_saved"); r = await pg.evaluate("(() => { const c = document.querySelector('#savedCard').getBoundingClientRect(); return [c.left, c.top, c.right, c.bottom, innerWidth, innerHeight]; })()")
                 check(f"10_{vp[0]}_the_saved_card_leaves_the_steering", s["steer"] >= 95 and r[0] >= 0 and r[2] <= r[4] and r[1] >= 0 and r[3] <= r[5], [s["steer"], r]); await ctx.close()
             for vp, big, wind in (((667, 375), False, True), ((667, 375), True, False), ((844, 390), True, True), ((932, 430), True, True)):
                 n = f"10_{vp[0]}{'_big' if big else ''}{'_wind' if wind else ''}"; ctx, pg = await page(vp, wind=wind); await pg.evaluate(BIG) if big else None; await pg.evaluate("(() => { const s = document.querySelector('#stamp'); s.style.minHeight = s.offsetHeight + 17 + 'px'; })()") if not big else None

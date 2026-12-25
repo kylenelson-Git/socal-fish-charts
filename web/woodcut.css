@@ -55,7 +55,7 @@ html[data-sd][data-sd] body #legend .bar { border-radius: 0; box-shadow: 0 0 0 1
 /* the panels along the bottom: a thick and a thin ink line on top, straight sides */
 html[data-sd][data-sd] body :is(#readout, #optPanel) { border: 1px solid var(--wc-edge); border-bottom: 0; border-radius: 0; box-shadow: 0 -2px 0 var(--wc-paper), 0 -4px 0 var(--wc-edge); }
 html[data-sd="nv"][data-sd] body :is(#readout, #optPanel) { box-shadow: 0 -2px 0 #000, 0 -4px 0 var(--wc-edge); }
-@media (max-width: 899px) and (min-height: 481px) { html[data-sd][data-sd] body #readout { border-left: 0; border-right: 0; } }
+@media (max-width: 899px) and (min-height: 481px) { html[data-sd][data-sd] body #readout { border-left: 0; border-right: 0; } html[data-sd="sun"][data-sd] body #readout { border-left: 2px solid transparent; border-right: 2px solid transparent; } }   /* (Bright sun's edge was 2 points a side: the room it took is kept, so no button moves to another row) */
 @media (min-width: 900px), (max-height: 600px) and (min-width: 500px) { html[data-sd][data-sd] body #readout { border-bottom: 1px solid var(--wc-edge); } }
 html[data-sd][data-sd] body.routing :is(#readout, #optPanel) { border-radius: 0; border-bottom: 2px solid var(--wc-edge); }
 html[data-sd][data-sd] body #optPanel { background-image: repeating-linear-gradient(var(--wc-edge) 0 7px, transparent 7px 13px), repeating-linear-gradient(var(--wc-edge) 0 7px, transparent 7px 13px); background-size: 2px 100%; background-position: 3px 0, calc(100% - 3px) 0; background-repeat: no-repeat; }
