@@ -477,7 +477,7 @@ JOIN = """      - name: The test gate before a code deploy
           echo "code=${{ github.run_attempt }} $(cat "$RUNNER_TEMP/tested")" >> "$GITHUB_OUTPUT"
 """
 check('the step that adds the parts up is exactly this one, under the name gated_commit.py looks for, and nothing in these jobs is excused',
-      gj.rstrip('\n') + '\n' == gj[:gj.index('      - name: ')] + JOIN and f'name: {gc.GATE_STEP}\n' in JOIN and 'continue-on-error' not in gj + pj, gj)
+      gj[gj.index('      - name: '):].startswith(JOIN + '      - name: What to do now\n        if: failure()\n') and gj.count('      - ') == 3 and f'name: {gc.GATE_STEP}\n' in JOIN and 'continue-on-error' not in gj + pj, gj)
 SAME = r"""      - name: What goes out is what was tested
         if: needs.gate.result == 'success'
         env:
@@ -488,16 +488,34 @@ SAME = r"""      - name: What goes out is what was tested
 """
 check('before anything is published the deploy compares the attempt, commit and code that were built with what was tested, in exactly this step; an empty answer is no match',
       dj[dj.index('    steps:\n') + 11:].startswith(SAME + '      - id: deployment\n        uses: actions/deploy-pages@v5\n') and 'code: ${{ steps.join.outputs.code }}' in gj and 'code: ${{ steps.shipped.outputs.code }}' in build, dj[:1800])
+UPLOAD = r"""      - id: shipped
+        run: echo "code=${{ github.run_attempt }} $(git rev-parse HEAD) $(cd web && sha256sum app.js depth.js relief.js depthwork.js native.js sw.js home.js pages.js friends.js logpage.js boot.js app.css 2>/dev/null | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - if: steps.pages.outputs.on == 'true'
+        uses: actions/configure-pages@v6
+      - id: manifest
+        if: steps.pages.outputs.on == 'true'
+        run: echo "data=$(python3 tools/live_check.py manifest web/data)" >> "$GITHUB_OUTPUT"
+      - if: steps.pages.outputs.on == 'true'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          name: github-pages-${{ github.run_attempt }}   # each attempt's own: with two of one name in a run, the deploy step stops ("Re-run all jobs" after a red gate)
+          path: web
+"""
 up = re.sub(r'^ *#.*\n', '', build[build.index('      - id: shipped'):], flags=re.M)
-check('nothing touches the site between finding its number and handing it to the deploy', re.findall(r'^      (?:- |  )(?:run|uses): (\S+ \S+|\S+)', up, re.M) ==
-      ['echo "code=${{', 'actions/configure-pages@v6', 'echo "data=$(python3', 'actions/upload-pages-artifact@v5'], up)
+check('from finding the site\'s number to handing it to the deploy the steps are exactly these, so nothing changes the site in between', up == UPLOAD, up)
+pub = re.findall(r'uses: actions/deploy-pages@v5\n(.*\n.*\n)', dj)
+check('each attempt\'s upload has its own name, and both publishing steps ask for the one the build made ("Re-run all jobs" after a red gate would find two)',
+      pub == ['        with:\n          artifact_name: ${{ needs.build.outputs.site }}\n'] * 2 and re.search(r'^      site: github-pages-\$\{\{ github\.run_attempt \}\}(?: |$)', build, re.M) is not None, pub)
+check('one deploy at a time, and none is cut off', '\nconcurrency:\n  group: pages\n  cancel-in-progress: false\n' in wf, '')
+check('the minifier is asked for twice', 'run: npx --yes esbuild@0.25.0 --version || { sleep 15; npx --yes esbuild@0.25.0 --version; }' in pj and 'run: npx --yes esbuild@0.25.0 --version || sleep 15' in build, '')
 check('no other shell anywhere: without -e a step would go on after a line that failed', not re.search(r'\bdefaults:|\bshell:', re.sub(r'#.*', '', wf)), '')
 check('a build that fails is never excused (only the fetch of the picked commit may fail)', build.count('continue-on-error') == 1 and 'continue-on-error: true' in co and 'continue-on-error: true\n' in dj and dj.count('continue-on-error') == 1 and '- id: live\n        continue-on-error: true' in dj, '')
 # The feeds' and buoys' copies ride from run to run in GitHub's cache, which saves them when the job ends well. The build job can now end well while the gate fails:
 # what a refused commit wrote must not reach the next hourly run, so a run with a gate only reads them.
+WHERE = {'feeds': 'in', 'buoys': 'buoys'}
 KEEP = {'feeds': "env.SFC_LANE != 'quick' && ", 'buoys': ''}
 for name, also in KEEP.items():
-    steps = [x for x in re.split(r'^(?=      - )', build, flags=re.M) if f'restore-keys: {name}-' in x]
+    steps = [x for x in re.split(r'^(?=      - )', build, flags=re.M) if f'restore-keys: {name}-' in x and f'path: pipeline/{WHERE[name]}\n' in x and f'key: {name}-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}\n' in x]
     ifs = {re.search(r'uses: (\S+)', x)[1]: (re.search(r'^        if: (.+?)(?:   #.*)?$', x, re.M) or ['', ''])[1] for x in steps}
     orig = "github.event_name == 'push' || needs.fresh.outputs.gate != 'skip'"
     check(f'the {name} cache is saved only by a run that needs no gate, and read by every run', len(steps) == 2 and ifs ==
