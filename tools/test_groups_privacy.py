@@ -21,6 +21,7 @@ any phone with the group's link could be, so a check can send what this version 
 """
 import asyncio, base64, hashlib, json, os, pathlib, re, sys, time, urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
+import patient   # waits count the page's own time
 from crew_dev import DevServer, API
 from playwright.async_api import async_playwright
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -558,6 +559,22 @@ async def part_tabs(b):
     await pg.evaluate("sfcT.liveTick()"); on = await pg.evaluate("!!sfcT.liveShare"); await pg.evaluate(CLOSE); await pg.evaluate("document.querySelector('#btnLive').click()"); await pg.wait_for_timeout(300); await pg.click("#lvStop"); await pg.wait_for_timeout(1500)
     check("tabs_with_storage_full_sharing_and_stop_still_work", up == [1, 1] and on and [x.sees() for x in lead] == [[], []], [up, on])
     check("tabs_no_page_errors", not pg.errs and not p2.errs, [pg.errs, p2.errs]); await ctx.close()
+    # a group left in one copy while the other one shares with it and has its chat open: nothing more goes there, the other group's share goes on
+    ctx, pg = await phone(b, "Mo", [saved(a, c) for a, c in zip(g, v)]); await ready(pg); p2 = await tab(ctx); await p2.add_init_script("sessionStorage.setItem('seeded', '1')"); await ready(p2); await share(p2); up = [len(x.sees()) for x in lead]
+    await p2.evaluate(CLOSE); await p2.evaluate(f"sfcT.chat.open('{g[0]['i']}')"); await p2.wait_for_timeout(900)
+    await pg.evaluate(CLOSE); await pg.evaluate("i => document.querySelector(`#crewList [data-crew='${i}']`).click()", g[0]["i"]); await pg.wait_for_timeout(900); await pg.click("#cwLeave"); await pg.wait_for_timeout(200); await pg.click("#cwLeave"); await pg.wait_for_timeout(1500)
+    await p2.wait_for_timeout(10500); ctx.log.clear(); await p2.evaluate("sfcT.liveSend(true)"); await p2.wait_for_timeout(1500); r = [await x.evaluate(KEPT) for x in (pg, p2)]
+    check("tabs_a_group_left_in_one_copy_gets_nothing_more_from_the_other", up == [1, 1] and "position" not in lives(ctx, g[0]) and "position" in lives(ctx, g[1]) and not lead[0].sees() and len(lead[1].sees()) == 1, [up, [(u, d[:20], s) for m, u, d, s in ctx.log if m == "POST"], await p2.evaluate("sfcT.liveShare"), [len(x.sees()) for x in lead]])
+    check("tabs_and_is_gone_from_both", r == [["Sam boat"]] * 2 and not await p2.evaluate(f"!!document.querySelector('#crewList [data-crew=\"{g[0]['i']}\"]')") and not pg.errs and not p2.errs, [r, pg.errs, p2.errs])
+    await p2.evaluate("sfcT.liveStop && sfcT.liveStop()"); await ctx.close()
+    # an older copy of the app writes a list with damaged groups in it: they come to neither copy, the good ones keep their keys, and nothing written later brings them back
+    v[0] = Mem(g[0], "Mo").join(); ctx, pg = await phone(b, "Mo", [saved(a, c) for a, c in zip(g, v)]); await ready(pg); p2 = await tab(ctx); await p2.add_init_script("sessionStorage.setItem('seeded', '1')"); await ready(p2); old = await tab(ctx); await old.goto(pg.url.split("index.html")[0] + "privacy.html")
+    x = grp("Broken"); bad = [{**saved(x, v[0]), "k": "short"}, {**saved(grp("No id"), v[0]), "i": 7}, None]
+    await old.evaluate("l => localStorage.setItem('sfc.crews', JSON.stringify(l))", [*bad, saved(g[0], v[0])]); await pg.wait_for_timeout(900)
+    r = [await x.evaluate("sfcT.crew.list().map(c => c.n).sort()") for x in (pg, p2)]; await pg.evaluate("sfcT.crew.poll()"); await p2.evaluate("sfcT.crew.poll()"); await pg.wait_for_timeout(1200); st = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews'))")
+    check("tabs_damaged_groups_from_an_older_copy_reach_no_copy", r == [["Pat boat", "Sam boat"]] * 2 and not pg.errs and not p2.errs, [r, pg.errs, p2.errs])
+    check("tabs_and_the_good_ones_keep_their_keys", sorted(c["k"] for c in st if c and c.get("n") != "Broken" and c.get("i") != 7) == sorted(a["k"] for a in g), st)
+    await again(pg); st = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews'))"); check("tabs_the_damaged_ones_are_out_of_the_stored_list_after_an_opening", sorted((c or {}).get("n", "?") for c in st) == ["Pat boat", "Sam boat"], st); await ctx.close()
     # the time picked ran out while the app was closed: the position comes down when it opens
     ctx, pg = await phone(b, "Mo", [saved(a, c) for a, c in zip(g, v)]); await ready(pg); await share(pg); up = [len(x.sees()) for x in lead]
     await pg.evaluate("(() => { const s = JSON.parse(localStorage.getItem('sfc.liveShare')); s.at -= 7200e3; s.until = Date.now() - 60e3; localStorage.setItem('sfc.liveShare', JSON.stringify(s)); })()"); await again(pg); await pg.wait_for_timeout(1500)
