@@ -82,7 +82,6 @@ async def main():
             x = sat["bars"][17]; await pg.mouse.click((x["b"][0] + x["b"][2]) / 2, sat["plot"][1] + 6); s = await st(pg); w = want[17]
             check("a_tap_reads_that_hour_out", s["head"].startswith("5 PM") and w["word"] in s["head"] and f"{w['kn']:.1f} kn" in s["head"] and f"toward {w['comp']}" in s["head"], [s["head"], w])
             check("the_marker_sits_on_it", abs((s["marker"][0] + s["marker"][2]) / 2 - (x["b"][0] + x["b"][2]) / 2) < 1, [s["marker"], x])
-            mon = await day(pg, 3); w = [await truth(pg, x["t"]) for x in mon["bars"]]; check("each_day_is_drawn_to_the_same_scale", abs(max(q["kn"] for q in w) - top) > .02 and all(abs(x["h"] / tall - q["kn"] / top) < .04 or q["kn"] < .04 for x, q in zip(mon["bars"], w)), [top, [(x["h"], round(q["kn"], 2)) for x, q in zip(mon["bars"], w)]])
             sun = await day(pg, 2); check("changing_the_day_keeps_the_hour", sun["head"].startswith("5 PM") and [hour(x["t"]).day for x in sun["bars"]] == [13] * 24, sun["head"])
             mon = await day(pg, 3); check("the_last_day_stops_where_the_forecast_does", [hour(x["t"]).hour for x in mon["bars"]] == list(range(10)) and "Monday 9 AM" in mon["fine"], [len(mon["bars"]), mon["fine"]])
             check("an_hour_it_doesnt_have_becomes_the_nearest", mon["head"].startswith("9 AM"), mon["head"])
@@ -95,6 +94,10 @@ async def main():
             await day(pg, 1); await pg.evaluate("void sfcT.layers.tick()"); await pg.wait_for_timeout(500); s = await st(pg)
             check("a_refresh_keeps_the_day_and_hour", s["head"].startswith("5 PM") and s["days"][1]["on"], s["head"])
             s = await tap(pg, (33.4, -118.9)); check("another_place_starts_at_today", bool(s) and s["days"][0]["on"] and s["head"].startswith("1 PM"), s and s["head"])
+            await tap(pg, (33.0, -118.9)); tops = []
+            for n in (1, 2):
+                s = await day(pg, n); tops.append((max(x["h"] for x in s["bars"]), await pg.evaluate("ts => Math.max(...ts.map(t => sfcT.curDesc(sfcT.fcAt(33, -118.9, t), 33, -118.9).kn))", [x["t"] for x in s["bars"]])))
+            (h1, k1), (h2, k2) = tops; check("each_day_is_drawn_to_the_same_scale", abs(k1 - k2) > .05 and abs(h1 / h2 - k1 / k2) < .02, tops)
             await close(ctx, "bars", errs)
 
         async def keys():
