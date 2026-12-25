@@ -262,9 +262,19 @@ async def main():
         await B.evaluate("() => { const t = window.setTimeout; window.__st = t; window.setTimeout = (f, ms, ...a) => t(f, ms === 20000 ? 1500 : ms, ...a); }"); cb.hook = delay(12, True); await B.fill('#chText', ''); await say(B, 'engine is out', 400); await B.evaluate(CLOSE); await chat(B, gid); cb.hook = None
         got = await until(B, "[document.querySelector('#chGo').disabled, document.querySelector('#chText').value]", [False, 'engine is out'], 4000); await B.evaluate("window.setTimeout = window.__st"); await B.evaluate("document.querySelector('#chGo').click()"); n = await until(B, SHOWN, lambda x: x.count('engine is out') == 1, 3000)
         check("G3_a_send_with_no_answer_lets_go_and_goes_once", got == [False, 'engine is out'] and n.count('engine is out') == 1, [got, n[-3:]])
+        # sent again more than 5 minutes later the app looks first whether it did go through: with no answer to that either, it lets go too
+        cb.hook = delay(0, True); await B.fill('#chText', ''); await say(B, 'call me later', 900)
+        async def stall(route, m, path, q):
+            if path != 'chat': return False
+            await asyncio.sleep(7 if m == 'GET' else 0); await route.abort('timedout'); return True
+        cb.hook = stall; await B.evaluate("() => { const f = Date.now; window.__now = f; Date.now = () => f() + 6 * 60000; const t = window.setTimeout; window.__st = t; window.setTimeout = (f, ms, ...a) => t(f, ms === 20000 ? 1500 : ms, ...a); document.querySelector('#chGo').click(); }"); await B.wait_for_timeout(400); b2 = await B.evaluate("document.querySelector('#chGo').disabled")
+        got = await until(B, "[document.querySelector('#chGo').disabled, document.querySelector('#chText').value]", [False, 'call me later'], 4000); check("G3_the_look_before_a_late_second_try_lets_go_too", b2 is True and got == [False, 'call me later'], [b2, got])
+        await B.wait_for_timeout(4500); cb.hook = None; await B.evaluate("window.setTimeout = window.__st; Date.now = window.__now"); await B.fill('#chText', '')
         # two open copies on one phone: sent in one, it leaves the other's box
         B2 = await cb.new_page(); await B2.route(lambda u: not u.startswith(BASE) and not u.startswith(API), lambda r: r.abort()); await start(B2); await B.fill('#chText', 'from two copies'); await chat(B2, gid); b2 = await B2.evaluate(BOX); await say(B, 'from two copies'); got = await until(B2, BOX, '', 2500)
-        check("G3_sent_in_one_copy_it_leaves_the_others_box", [b2, got] == ['from two copies', ''], [b2, got]); await B2.close(); await B.fill('#chText', '')
+        check("G3_sent_in_one_copy_it_leaves_the_others_box", [b2, got] == ['from two copies', ''], [b2, got])
+        cb.hook = delay(2.5, False); await B.fill('#chText', 'hello'); await until(B2, BOX, 'hello', 2500); await B.evaluate("document.querySelector('#chGo').click()"); await B2.wait_for_timeout(300); await B2.fill('#chText', 'hello and bring ice'); n = await until(B, SHOWN, lambda x: x[-1:] == ['hello'], 6000); await B2.wait_for_timeout(500); got = [n[-1:], await B2.evaluate(BOX), await B.evaluate(BOX)]
+        check("G3_words_typed_on_in_the_other_copy_while_it_goes_stay", got == [['hello'], 'and bring ice', 'and bring ice'], got); cb.hook = None; await B2.close(); await B.fill('#chText', '')
         cb.hook = None; long_ = 'x' * 490; await B.evaluate("v => { const f = document.querySelector('#chText'); f.value = v; f.dispatchEvent(new Event('input')); }", long_ + ' ' + 'y' * 30); await B.evaluate("document.querySelector('#chGo').click()"); await B.wait_for_timeout(700); got = await B.evaluate(BOX)
         check("G3_whats_past_the_longest_message_stays_in_the_box", got == 'y' * 21, got)
         await B.evaluate("document.querySelector('#chText').value = ''; document.querySelector('#chText').dispatchEvent(new Event('input'))"); await B.evaluate(CLOSE)

@@ -11372,7 +11372,7 @@ async function chatSync(c) {   // new messages, and the deleted ones dropped (ev
 async function chatSend(c, x, g = null) {   // g (v0.30): a group's invite, sent to a friend
   await crewReady(c);
   const again = `c|${c.i}|${g ? g.i : ''}|${x}`;
-  if (sendOld(again)) { const n = sendTok.get(again).length; await chatSync(c); if ((sendTok.get(again) || []).length < n) return; }   // it did go through
+  if (sendOld(again)) { const n = sendTok.get(again).length; if (!await soon(chatSync(c), LIVE_HANG)) throw new Error('no answer'); if ((sendTok.get(again) || []).length < n) return; }   // it did go through
   const rt = await crewKeys(c), del = sendDel(again), sealed = await crewSeal(c, 'chat', { v: 1, x, by: crewMe(), ...(g ? { g } : {}) });
   const ac = new AbortController(), hang = setTimeout(() => ac.abort(), LIVE_HANG);   // no answer in 20 s: let go, so it can be sent again (the server knows it by the same token)
   crewStill(c); sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', signal: ac.signal, headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) }); } catch (e) { sendOut.delete(del); if (e.status !== 401 && sentAfterAll(c, again, del, crewChat(c.i))) return; throw e; } finally { clearTimeout(hang); sendOut.delete(del); }
@@ -11399,7 +11399,7 @@ function chatDraftSet(id, v) { const d = chatDrafts(); if (v.trim() && crews.som
   if (store.set('chatDraft', Object.keys(d).length ? d : null)) chatDraftFull.delete(id); else chatDraftFull.set(id, v); }
 for (const id of Object.keys(chatDrafts())) if (!crews.some(c => c.i === id)) chatDraftSet(id, '');   // a group left in an older version of the app
 window.addEventListener('storage', e => {   // sent or typed in another open copy: this one's box follows, unless something else was typed here since
-  if (e.key !== 'sfc.chatDraft' || !chatOn() || chatOut.has(chatView)) return; let was = null; try { was = JSON.parse(e.oldValue); } catch (err) { /* unreadable: as if there was none */ }
+  if (e.key !== 'sfc.chatDraft' || !chatOn()) return; let was = null; try { was = JSON.parse(e.oldValue); } catch (err) { /* unreadable: as if there was none */ }
   const f = $('#chText'); if (f && f.value.trim() === String((was && was[chatView]) || '').trim()) f.value = chatDraft(chatView);
 });
 const chatBox = id => (chatOn() && chatView === id ? $('#chText') : null);
