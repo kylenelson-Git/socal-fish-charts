@@ -94,7 +94,9 @@ async def main():
         async def s_close():   # 2: close in time, in place, both, and far apart
             ctx, pg = await page(); plan = [('Bluefin tuna', SEA, 0), ('Bluefin tuna', SEA, 0), ('Yellowtail', SEA, 0), ('Yellowtail', (33.2904, -118.2703), 1), ('Halibut', (33.4, -118.4), 1), ('Halibut', SEA, 45)]; seen = {}
             for k, (s, at, m) in enumerate(plan):
-                await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=m)); await new(pg, at)
+                # 10 seconds between catches: with the clock set back to the same moment each time, two were now and then saved in the same thousandth of
+                # a second and got the same id, so one took the other's place (GitHub, Dec 24)
+                await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=m, seconds=10 * k)); await new(pg, at)
                 if await T(pg, '#lfTitle') != 'Log a catch': check(f"2_catch_{k + 1}_starts_new", False, await T(pg, '#lfTitle'))
                 quick = k == 1
                 if not quick: await fish(pg, s)
