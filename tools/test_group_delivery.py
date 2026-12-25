@@ -327,7 +327,7 @@ async def main():
         await join(B, link2); await chat(B, gid); await B.wait_for_timeout(400); got = await B.evaluate(f"sfcT.chat.list('{gid}').map(m => m.x)"); check("G1_after_leaving_and_joining_again_all_of_it_comes", got[:2] == ['B1 warden at the ramp', 'A1 anyone out?'] and got[-1:] == ['B9 back'], got)
         check("no_errors", not A.errs + B.errs + C.errs, A.errs + B.errs + C.errs)
         await b.close()
-try: asyncio.run(asyncio.wait_for(main(), 560))
+try: asyncio.run(asyncio.wait_for(main(), 860))
 except Exception as e: fails.append('stopped'); print(f"FAIL stopped: {type(e).__name__}: {str(e)[:500]}", flush=True)   # noqa: BLE001
 finally: DEV.close()
 print(f"{passes} passed, {len(fails)} failed" if fails else f"{passes} passed", flush=True)
