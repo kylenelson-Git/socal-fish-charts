@@ -222,6 +222,50 @@ async def main():
         check("G2_a_very_busy_groups_check_reads_only_what_the_phone_keeps", len(got) == 400 and 'lots%012d' % 447 in got and 'lots%012d' % 447 not in now_ and len(now_) == 399 and q[0] == now - 500000 + 50000 - 1 and len(q) == 3, [len(got), len(now_), q]); ca.hook = None
         await back(A); await A.evaluate(CLOSE)
 
+        # ---------- G3: typed text is kept ----------
+        BOX = "document.querySelector('#chText').value"
+        await make(B, 'Second'); two = await B.evaluate("sfcT.chat.crews.find(c => c.n === 'Second').i")
+        await chat(B, gid); await B.fill('#chText', 'half a thought'); await B.evaluate(CLOSE); await chat(B, two); other = await B.evaluate(BOX); await B.fill('#chText', 'for the second'); await B.evaluate(CLOSE)
+        await chat(B, gid); one_, _ = await B.evaluate(BOX), await B.evaluate(CLOSE); await chat(B, two); two_ = await B.evaluate(BOX)
+        check("G3_text_stays_when_the_chat_closes_each_group_its_own", [other, one_, two_] == ['', 'half a thought', 'for the second'], [other, one_, two_])
+        await say(B, 'for the second'); check("G3_a_sent_message_leaves_the_box", await B.evaluate(BOX) == '' and await B.evaluate(SHOWN) == ['for the second'], [await B.evaluate(BOX), await B.evaluate(SHOWN)])
+        await B.evaluate(CLOSE); await chat(B, two); check("G3_and_doesnt_come_back", await B.evaluate(BOX) == '', await B.evaluate(BOX))
+        def delay(s, fail):
+            async def h(route, m, path, q):
+                if m != 'POST' or path != 'chat': return False
+                await asyncio.sleep(s)
+                if fail: await route.abort('timedout'); return True
+                return False
+            return h
+        await chat(B, gid); cb.hook = delay(1.2, True); await say(B, 'net in the prop', 300); await B.evaluate(CLOSE); t = await until(B, TOAST, lambda x: 'Couldn’t send' in x, 4000); await chat(B, gid); got = await B.evaluate(BOX)
+        check("G3_a_send_that_fails_after_the_chat_was_closed_gives_the_text_back", got == 'net in the prop' and 'still there' in t, [got, t])
+        await B.evaluate("document.querySelector('#chGo').click()"); await B.wait_for_timeout(300); await B.evaluate(CLOSE); await chat(B, gid); b2 = await B.evaluate("[document.querySelector('#chGo').disabled, document.querySelector('#chGo').textContent]")
+        await B.wait_for_timeout(1400); got = [await B.evaluate(BOX), await B.evaluate("document.querySelector('#chGo').disabled")]
+        check("G3_a_chat_opened_again_while_sending_says_so_and_gets_the_text_back", b2 == [True, 'Sending…'] and got == ['net in the prop', False], [b2, got])
+        cb.hook = delay(1.2, False); await say(B, 'first', 300); await B.fill('#chText', 'second, typed meanwhile'); await B.wait_for_timeout(1600); got = [await B.evaluate(BOX), (await B.evaluate(SHOWN))[-1]]
+        check("G3_words_typed_while_one_goes_out_stay", got == ['second, typed meanwhile', 'first'], got)
+        cb.hook = delay(1.2, True); await say(B, 'third', 300); await B.fill('#chText', 'and a fourth'); await B.wait_for_timeout(1600); got = await B.evaluate(BOX)
+        check("G3_a_failed_one_comes_back_before_whats_typed_since", got == 'third and a fourth', got)
+        await B.evaluate("document.querySelector('#chGo').click()"); await B.wait_for_timeout(300); await chat(B, two); await B.fill('#chText', 'other chat'); await B.wait_for_timeout(1500); here, t = await B.evaluate(BOX), await B.evaluate(TOAST); await chat(B, gid); got = await B.evaluate(BOX)
+        check("G3_a_failed_one_never_lands_in_another_groups_box", [here, got] == ['other chat', 'third and a fourth'] and 'Boys' in t, [here, got, t])
+        cb.hook = None; long_ = 'x' * 490; await B.evaluate("v => { const f = document.querySelector('#chText'); f.value = v; f.dispatchEvent(new Event('input')); }", long_ + ' ' + 'y' * 30); await B.evaluate("document.querySelector('#chGo').click()"); await B.wait_for_timeout(700); got = await B.evaluate(BOX)
+        check("G3_whats_past_the_longest_message_stays_in_the_box", got == 'y' * 21, got)
+        await B.evaluate("document.querySelector('#chText').value = ''; document.querySelector('#chText').dispatchEvent(new Event('input'))"); await B.evaluate(CLOSE)
+
+        # typed on in the same box while it goes out: only what went leaves; an app closed and opened again still has the text, which is in no backup and goes with the group
+        await chat(B, gid); cb.hook = delay(1.2, False); await say(B, 'at the dock', 300); await B.fill('#chText', 'at the dock by six'); await B.wait_for_timeout(1600); cb.hook = None; got = [await B.evaluate(BOX), (await B.evaluate(SHOWN))[-1]]
+        check("G3_only_what_was_sent_leaves_the_box", got == ['by six', 'at the dock'], got)
+        await start(B); await B.wait_for_timeout(3200); await chat(B, gid); got = await B.evaluate(BOX); out = await B.evaluate("JSON.stringify(sfcT.chat.out())"); check("G3_text_is_still_there_after_the_app_was_closed", got == 'by six', got); check("G3_and_in_no_backup", 'by six' not in out and 'Boys' in out, out)
+        # the answer was lost, the chat closed: a check finds the message, says so, and it isn't in the box any more
+        async def lost(route, m, path, q):
+            if m == 'POST' and path == 'chat': await route.fetch(url=DEV.base + route.request.url[len(API):]); await route.abort('timedout'); return True
+        cb.hook = lost; await say(B, 'lost on the way', 800); cb.hook = None; had = await B.evaluate(BOX); await B.fill('#chText', 'lost on the way and more'); await B.evaluate(CLOSE); await clear_toast(B); await back(B); t = await until(B, TOAST, lambda x: 'did go through' in x, 2500); await chat(B, gid); got = [had, await B.evaluate(BOX)]
+        check("G3_one_that_did_go_through_leaves_the_box_with_the_chat_closed", got == ['lost on the way', 'and more'] and 'did go through' in t, [got, t])
+        await B.fill('#chText', ''); await B.evaluate(CLOSE); await B.evaluate(f"document.querySelector('#crewList [data-crew=\"{two}\"]').click()"); await B.wait_for_timeout(300); await B.evaluate("document.querySelector('#cwChat').click()"); await B.wait_for_timeout(300); await B.fill('#chText', 'secret words'); on = await B.evaluate("JSON.stringify(localStorage).includes('secret words')")
+        await B.evaluate(CLOSE); await B.evaluate(f"document.querySelector('#crewList [data-crew=\"{two}\"]').click()"); await B.wait_for_timeout(300)
+        for _ in range(2): await B.evaluate("document.querySelector('#cwLeave').click()"); await B.wait_for_timeout(300)
+        off = await B.evaluate("JSON.stringify(localStorage).includes('secret words')"); check("G3_the_text_leaves_the_phone_with_the_group", on is True and off is False, [on, off])
+
         check("no_errors", not A.errs + B.errs + C.errs, A.errs + B.errs + C.errs)
         await b.close()
 try: asyncio.run(asyncio.wait_for(main(), 280))

@@ -10421,7 +10421,7 @@ const crewHeard = c => { const l = store.get('crewHeard', null); return +(l && l
 function crewHear(c) { if (Date.now() - crewHeard(c) < 864e5) return; const l = store.get('crewHeard', null), all = l && typeof l === 'object' ? l : {}; all[c.i] = Date.now(); store.set('crewHeard', Object.fromEntries(Object.entries(all).filter(([i]) => crews.some(x => x.i === i) || Date.now() - all[i] < 30 * 864e5))); }
 const saveCrews = gone => { keep('crews', crews, gone); setTimeout(() => pushBook(), 0); };   // gone: the group just left
 function crewsTaken(out) {   // another copy of the app joined, left or changed a group. out: the ones left there, so nothing here goes on with them
-  for (const c of out) { chatNames.delete(c.i); liveDrop(c); LIVEPOS.delete(c.i); liveCount.delete(c.i); crewRT.delete(c.i); crewMemMemo.delete(c.i); chatCl.delete(c.i);
+  for (const c of out) { chatDraftSet(c.i, ''); chatNames.delete(c.i); liveDrop(c); LIVEPOS.delete(c.i); liveCount.delete(c.i); crewRT.delete(c.i); crewMemMemo.delete(c.i); chatCl.delete(c.i);
     if (chatView === c.i) { chatStop(); $('#crewCard').hidden = true; } if (crewView === c.i) { $('#crewCard').hidden = true; crewView = null; } }
   if (out.length) sendKeep(); renderCrews(); drawCrew(); drawLive();
 }
@@ -10591,7 +10591,7 @@ function sentBack(c, list) {   // from a check, over everything kept (an answer 
     sentGot(k, x.id, t.del); any = true;
     // a chat message still in the box because "couldn't send": it went after all, so the box is emptied and the same words later are a new message.
     // A spot whose form is still open: Send again within the hour is the same one, not a second (a bite: within the 5 minutes; the next one may be a new fish)
-    if (!x.t) { const f = chatOn() && chatView === c.i ? $('#chText') : null; if (f && f.value.trim() === x.x) { f.value = ''; toast('That message did go through.'); } }
+    if (!x.t) { if (chatWent(c.i, x.x)) toast('That message did go through.'); }
     else { sendTok.set(k, (sendTok.get(k) || []).concat({ ...t, got: 1 })); sendKeep(); toast(x.t === 'bite' ? 'That bite did go through.' : 'That spot did go through.'); }
     break;
   }
@@ -10872,7 +10872,7 @@ function crewLeave(c, quiet) {   // quiet: the server already doesn't know this 
   liveDrop(c, !quiet); LIVEPOS.delete(c.i); liveCount.delete(c.i);
   how.then(r => { if (r === 'sent') liveWaitOver(c.i); });   // the server has the leave, which takes your position down too
   const was = crews.find(x => x.i === c.i); crews = crews.filter(x => x !== was); saveCrews(was); setCrewPosts(c.i, null); crewRT.delete(c.i); crewMemMemo.delete(c.i); if (chatNames.delete(c.i)) crewNamesKeep();
-  sendKeep(); setCrewChat(c.i, null); setCrewKept(c.i, null); chatCl.delete(c.i); if (chatView === c.i) chatStop();   // v0.23: its chat and kept messages go too (the server drops this phone's push address)
+  sendKeep(); setCrewChat(c.i, null); setCrewKept(c.i, null); chatDraftSet(c.i, ''); chatCl.delete(c.i); if (chatView === c.i) chatStop();   // v0.23: its chat and kept messages go too (the server drops this phone's push address)
   { const r = store.get('pushReg', {}); delete r[c.i]; store.set('pushReg', r); const mu = store.get('pushMute', {}); delete mu[c.i]; store.set('pushMute', mu); }
   renderCrews(); drawCrew(); drawLive();
   return how;
@@ -11370,6 +11370,23 @@ async function chatDelete(c, id) {   // their own message (its delete token), or
 // ----- the chat card -----
 let chatView = null, chatTimer = null;
 const chatOn = () => !!chatView && !$('#crewCard').hidden && $('#crewCard').dataset.kind === 'chat';
+// What's typed stays until it's sent (Dec 25), each group its own: kept on the phone (sfc.chatDraft: group id -> text), as a phone closes an app it hasn't
+// shown for a while. It goes with the group, and no backup has it. While a message goes out its words stay in the box and here; only those leave once it's sent
+const chatOut = new Map(), chatDraftFull = new Map();   // group id -> { x: the words on their way, cut: more came after them }; what a full phone couldn't save
+const chatDrafts = () => { const d = store.get('chatDraft', null); return d && typeof d === 'object' ? d : {}; };
+const chatDraft = id => cleanStr(chatDraftFull.get(id) ?? chatDrafts()[id], 1e4);
+function chatDraftSet(id, v) { const d = chatDrafts(); if (v.trim() && crews.some(c => c.i === id)) d[id] = v; else { if (!(id in d) && !chatDraftFull.has(id)) return; v = ''; delete d[id]; }
+  if (store.set('chatDraft', Object.keys(d).length ? d : null)) chatDraftFull.delete(id); else chatDraftFull.set(id, v); }
+for (const id of Object.keys(chatDrafts())) if (!crews.some(c => c.i === id)) chatDraftSet(id, '');   // a group left in an older version of the app
+const chatBox = id => (chatOn() && chatView === id ? $('#chText') : null);
+const chatLess = (v, { x, cut }) => { const t = v.trimStart(), rest = t.slice(x.length); return t.startsWith(x) && (cut || !rest || /^\s/.test(rest)) ? rest.trimStart() : v; };   // the text without what was sent
+const chatWith = (v, { x, cut }) => { const t = v.trimStart(); return t.startsWith(x) && (cut || !/^[\p{L}\p{N}]/u.test(t.slice(x.length))) ? v : v.trim() ? `${x} ${v}` : x; };   // the text with it: in front of what was typed since
+function chatWent(id, x) {   // a check found a message that got no answer: out of the box it goes
+  const o = chatOut.get(id); if (o) return o.x === x;   // (on its way again: its own answer empties the box)
+  const d = chatDraft(id), v = chatLess(d, { x }); if (v === d) return false;
+  chatDraftSet(id, v); const f = chatBox(id); if (f) f.value = v; return true;
+}
+function chatGoUi(id) { const b = chatBox(id) && $('#chGo'), on = chatOut.has(id); if (b) { b.disabled = on; b.textContent = on ? 'Sending…' : 'Send'; } }
 function chatLi(c, m, keptIds, now) {
   const mine = crewMine(m.id) || (!!m.m && m.m === c.mid), going = chatGoing(m, now);   // (own by member id too: after a restore the token to delete it may be missing)
   const inv = m.g ? `<p><i class="ic ic-mail" aria-hidden="true"></i> ${mine ? 'You invited them to' : 'An invite to'} the code group “${esc(m.g.n)}”</p>${mine ? '' : crews.some(x => x.i === m.g.i) ? '<p class="fine">✓ You’re in it</p>' : '<div class="cwb"><button type="button" class="btn" data-gjoin>Join</button></div>'}` : '';   // v0.30
@@ -11401,15 +11418,17 @@ function crewChatOpen(id) {
     <div class="chsend"><input class="txt" id="chText" maxlength="${CHAT_LEN}" enterkeyhint="send" autocomplete="off" placeholder="Message ${esc(c.n)}" aria-label="Message"><button type="button" class="btn" id="chGo">Send</button></div>`}`, el => {
     el.querySelector('#chBack').onclick = () => { chatStop(); crewOpen(id); };
     const send = async () => {
-      const f = el.querySelector('#chText'), x = f.value.trim().slice(0, CHAT_LEN), b = el.querySelector('#chGo'); if (!x || b.disabled) return;
+      const t = el.querySelector('#chText').value, x = t.trim().slice(0, CHAT_LEN).replace(/[\ud800-\udbff]$/, '').trimEnd(), o = { x, cut: t.trim().length > x.length }; if (!x || chatOut.has(id)) return;
       if (!takeMe(el)) return; const nm = el.querySelector('#cwMe'); if (nm) nm.closest('label').remove();
-      b.disabled = true; b.textContent = 'Sending…';
-      try { await chatSend(c, x); f.value = ''; chatSeenNow(id); chatPaint(c); const sc = chatScroller(); sc.scrollTop = sc.scrollHeight; renderCrews(); }
+      chatDraftSet(id, t); chatOut.set(id, o); chatGoUi(id);
+      const over = way => { chatOut.delete(id); const f = chatBox(id), v = way(f ? f.value : chatDraft(id), o); chatDraftSet(id, v); if (f && f.value !== v) f.value = v; chatGoUi(id); };   // the chat may be closed by now, opened again, or another one on screen
+      try { await chatSend(c, x); over(chatLess); if (chatBox(id)) { chatSeenNow(id); chatPaint(c); const sc = chatScroller(); sc.scrollTop = sc.scrollHeight; } renderCrews(); }
       catch (e) {
+        over(chatWith);
         if (e.status === 401) { crewGone(c); if (c.pr && c.gone) { if (chatView === id) crewChatOpen(id); return; } }   // v0.30: the friendship ended: friends.js said so; the chat shows it ended (no Send)
-        toast(e.left ? `No longer on this phone: ${toWords([c])}. Your message wasn’t sent.` : e.status === 429 ? 'The group is busy: try again in a few minutes.' : 'Couldn’t send. Check your signal and try again: your message is still there.', 5000); }
-      finally { b.disabled = false; b.textContent = 'Send'; }
+        toast(e.left ? `No longer on this phone: ${toWords([c])}. Your message wasn’t sent.` : e.status === 429 ? 'The group is busy: try again in a few minutes.' : `Couldn’t send${chatBox(id) ? '' : ` to ${toWords([c])}`}. Check your signal and try again: your message is still there.`, 5000); }
     };
+    if (!ended) { const f = el.querySelector('#chText'); f.value = chatDraft(id); f.oninput = () => { const o = chatOut.get(id); chatDraftSet(id, o ? chatWith(f.value, o) : f.value); }; chatGoUi(id); }
     if (!ended) el.querySelector('#chGo').onclick = send;
     if (!ended) el.querySelector('#chText').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
     el.onclick = async e => {
