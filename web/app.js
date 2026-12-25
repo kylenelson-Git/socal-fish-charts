@@ -3662,7 +3662,7 @@ let newsShow = () => {};   // Settings › What's new
 
 // ---------- panel ----------
 const sheetEl = $('#sheet');
-function setSheet(st) { sheetEl.dataset.state = st; sheetEl.classList.toggle('open', st !== 'closed'); homeHook('sheet', st); }
+function setSheet(st) { sheetEl.dataset.state = st; sheetEl.classList.toggle('open', st !== 'closed'); document.body.classList.toggle('side-open', st !== 'closed'); homeHook('sheet', st); }   // side-open: on a wide screen the map's controls make room for the list, and only then (app.css, iPads)
 const sheet = open => setSheet(open === undefined ? (sheetEl.dataset.state === 'closed' ? 'half' : 'closed') : open ? (sheetEl.dataset.state === 'closed' ? 'half' : sheetEl.dataset.state) : 'closed');
 let drag = null, swallowClick = false;
 const peek = () => { const p = parseFloat(getComputedStyle(document.body).getPropertyValue('--peek')); return Number.isFinite(p) ? p : 60; };   // the closed panel's height (app.css; 0 with Home: no tab bar), read when it's needed (Home starts after this file)
