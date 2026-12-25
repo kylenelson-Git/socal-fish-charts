@@ -12,7 +12,7 @@ switch, advisories judged by the Weather Service's zone shapes, and white seabas
 5. An advisory that covers the plan's water is said once, with the waters and the time in plain words, and the day never reads "Good".
     python3 -m http.server 8796 -d web &   then   python3 tools/test_plan_biting.py http://127.0.0.1:8796/"""
 import asyncio, json, math, sys, datetime
-from plan_steps import plan_form
+from plan_steps import plan_form, plan_ready
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -81,7 +81,7 @@ async def main():
                 await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000, **(calm if isinstance(calm, dict) else {})))])
             n0 = await pg.evaluate("sfcT.plan.stamp ? sfcT.plan.stamp() : -1")
             await plan_form(pg); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
-            try: await pg.wait_for_function("n => sfcT.plan.stamp && sfcT.plan.stamp() > n", arg=n0, timeout=45000)
+            try: await plan_ready(pg, n0)
             except Exception: return None, ''
             await pg.wait_for_timeout(300)
             await pg.evaluate(ICON_AS_TEXT)

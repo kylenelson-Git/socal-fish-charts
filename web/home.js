@@ -196,7 +196,7 @@ window.sfcHomeStart = A => {
     if (k === 'ready') {
       dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length); failed = !dataReady || !A.D;
       if (closeOpen) { const first = $('#portsClose').hidden; closeOpen(); if (dataReady) pickPort(first); }
-      if (cur === 'home') { draw(); askIfNoPort(); } if (PG) PG.drawSoon(); return;
+      if (cur === 'home') { if (fingerOn()) drawSoon(); else drawStill(); askIfNoPort(); } if (PG) PG.drawSoon(); return;
     }
     if (k === 'draw' || k === 'port') { drawSoon(); if (PG) PG.drawSoon(); return; }
     if (k === 'reveal') { if (PG) PG.reveal(v); return; }   // app.js is about to scroll to a part of Plan (All bait reports): a page opens that part's card first
@@ -407,8 +407,9 @@ window.sfcHomeStart = A => {
     try {
       if (planMade()) {   // the tile repeats the plan's own warning or restriction: it's the plan as seen without opening it
         const flags = [P.flagName, P.season ? P.season.short : P.gea ? 'No groundfish aboard at one stop' : ''].filter(Boolean);
-        parts.push(...flags, `${P.best && !P.cautionFirst ? 'Best bet' : 'Plan'} ${fmtWkd.format(P.day)}: ${P.pick}`);
-        if (flags.length) return P.port.n !== port()?.n ? [...parts, `From ${P.port.n}`] : parts;
+        parts.push(...flags, ...(P.news ? [P.news.short] : []), `${P.best && !P.cautionFirst && !P.unsure ? 'Best bet' : 'Plan'} ${fmtWkd.format(P.day)}: ${P.pick}`);
+        if (P.fcOld) parts.push(`Forecast ${P.fcOld}`);
+        if (flags.length || P.news) return P.port.n !== port()?.n ? [...parts, `From ${P.port.n}`] : parts;
       }
       if (parts.length && P.port.n !== port()?.n) return [...parts, `From ${P.port.n}`];
       const t = portSet() && nextTide(); if (t) parts.push(t);
@@ -572,7 +573,7 @@ window.sfcHomeStart = A => {
     $('#mapTile').after(b); undo.push(() => b.remove());
     onClick(b, () => {
       if (retrying) return; retrying = true; b.disabled = true; b.textContent = 'Trying…';
-      const done = () => { retrying = false; b.disabled = false; b.textContent = 'Try again'; if (!dead) { dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length); failed = !dataReady || !A.D; if (cur === 'home') { draw(); askIfNoPort(); } } };
+      const done = () => { retrying = false; b.disabled = false; b.textContent = 'Try again'; if (!dead) { dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length); failed = !dataReady || !A.D; if (cur === 'home') { if (fingerOn()) drawSoon(); else drawStill(); askIfNoPort(); } } };
       Promise.resolve().then(() => A.refreshData()).then(done, done);
     });
     return b;
@@ -615,7 +616,7 @@ window.sfcHomeStart = A => {
     chip.setAttribute('aria-label', words); chip.title = words;
     chip.className = 'hchip unchecked failed'; if (t) t.textContent = words; else chip.textContent = words; chip.hidden = false;
   }
-  const when = ms => `${laDay(new Date(ms)) === laDay(new Date()) ? '' : fmtWkd.format(ms) + ' '}${fmtClock.format(ms)}`;
+  const when = ms => `${laDay(new Date(ms)) === laDay(new Date()) ? '' : `${fmtWkd.format(ms)} ${Date.now() - ms > 6 * 864e5 ? `${A.lab(laDay(new Date(ms)))}, ` : ''}`}${fmtClock.format(ms)}`;   // (more than 6 days ago: its date too, W7)
 
   // the picture: today's temperatures about 20 miles across, centered a little offshore of the port. Its colors are fit to what's
   // in it by the Temps map's own rule (app.js fitRange: the 2nd to 98th percentile, to the half degree, at least 2°F) and a scale
@@ -740,7 +741,33 @@ window.sfcHomeStart = A => {
     }
   }
   let drawT = 0;   // fresh data often comes in bursts: one redraw for each burst
-  function drawSoon() { if (drawT || dead) return; drawT = setTimeout(() => { drawT = 0; if (cur === 'home') draw(); }, 60); }
+  function drawSoon() { if (drawT || dead) return; const due = () => { drawT = 0; if (cur !== 'home') { heldAt = 0; return; } if (fingerOn()) { drawT = setTimeout(due, 50); return; } drawStill(); }; drawT = setTimeout(due, 60); }
+  // A finger on Home (requirement W8): a warning that comes in moves the tiles down, so what's new is drawn 0.4 s after the finger lifts, and never
+  // more than 2 s late. A tap already on its way when the tiles move (they moved under the finger, or it landed within 0.3 s) opens the tile it was aimed at.
+  const TAPS = '#mapTile, #tiles [data-go], #warnChip', tapKey = el => { const t = el && el.closest ? el.closest(TAPS) : null; return t ? t.dataset.go || t.id : ''; };
+  const tapSpots = () => [...document.querySelectorAll(TAPS)].map(el => { const r = el.getBoundingClientRect(); return { k: tapKey(el), l: r.left, t: r.top, r: r.right, b: r.bottom }; });
+  let downAt = 0, upAt = -1e9, heldAt = 0, moves = 0, movedAt = -1e9, spotsWere = [], aim = null;
+  function fingerOn() {
+    const now = performance.now(), on = (downAt && now - downAt < 2000) || now - upAt < 400;
+    if (on && !heldAt) heldAt = now;
+    return !!on && now - heldAt < 2000;
+  }
+  function drawStill() {   // draw, and remember where everything was if it moved
+    heldAt = 0; const was = tapSpots(); draw();
+    const is = new Map(tapSpots().map(s => [s.k, s])); if (was.some(s => s.b > s.t && (!is.has(s.k) || Math.abs(is.get(s.k).t - s.t) > 4))) { spotsWere = was; moves++; movedAt = performance.now(); }
+  }
+  const onHome = (ev, f) => { const h = $('#home'), g = guard(f), o = { capture: true, passive: ev !== 'click' }; h.addEventListener(ev, g, o); undo.push(() => h.removeEventListener(ev, g, o)); };
+  onHome('pointerdown', e => {
+    if (e.target.closest('.hhead, #styleMenu')) return;   // (the top row stays where it is, and a picked style shows at once)
+    downAt = performance.now(); const late = downAt - movedAt < 300, s = late ? spotsWere.find(q => e.clientX >= q.l && e.clientX <= q.r && e.clientY >= q.t && e.clientY <= q.b) : null;
+    aim = { k: s ? s.k : tapKey(e.target), moves: s ? -1 : moves };
+  });
+  for (const ev of ['pointerup', 'pointercancel']) listen(window, ev, () => { if (downAt) { downAt = 0; upAt = performance.now(); } });
+  onHome('click', e => {
+    const a = aim; aim = null; if (!a || !a.k || a.moves === moves || performance.now() - upAt > 1000 || tapKey(e.target) === a.k) return;
+    const el = [...document.querySelectorAll(TAPS)].find(x => tapKey(x) === a.k); if (!el || !el.offsetParent) return;
+    e.preventDefault(); e.stopImmediatePropagation(); el.click();
+  });
   let picked = 0;
   function homeShown() { draw(); askIfNoPort(); }
   if (typeof ResizeObserver === 'function') {
@@ -748,7 +775,7 @@ window.sfcHomeStart = A => {
     for (const id of ['#homePic','#ageChip','#warnChip','#picScale']) resizeHome.observe($(id));
     undo.push(() => resizeHome.disconnect());
   }
-  const tick = setInterval(() => { if (cur === 'home' && document.visibilityState === 'visible') draw(); }, 60e3);   // ages and the warning keep up
+  const tick = setInterval(() => { if (cur !== 'home' || document.visibilityState !== 'visible') return; if (fingerOn()) drawSoon(); else drawStill(); }, 60e3);   // ages and the warning keep up
   undo.push(() => { clearInterval(tick); clearTimeout(drawT); });
 
   // ---------- the port picker: the one-time question, the port button's, and Settings' select stays as it was ----------

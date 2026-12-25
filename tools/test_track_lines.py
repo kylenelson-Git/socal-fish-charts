@@ -1,12 +1,15 @@
 """Track lines stay on the map until the track is deleted (spec: "Track lines stay until deleted"; Kyle, Dec 23, 2026).
 Also that nothing drops a track or cuts it short: a full phone, a database that won't open, the app killed while recording, very long tracks,
 backup and restore; and that no track ever leaves the phone. Every track here is made up.
-    python3 tools/run_gate.py --only test_track_lines.py"""
-import asyncio, datetime, json, os, sys
+Run in two halves, so neither runs into its time limit on a slow computer: this file, and test_track_store.py, which runs the parts named in STORE.
+    python3 tools/run_gate.py --only test_track_lines.py --only test_track_store.py        (ONLY=iphone,late in front: just those parts, of either half)"""
+import asyncio, datetime, json, os, sys, time
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
-OUT = os.environ.get('TRACK_SHOTS', '/tmp/track-shots'); os.makedirs(OUT, exist_ok=True)
+HALF = os.environ.get('TRACK_HALF', 'lines')   # 'store' from test_track_store.py
+STORE = ('iphone', 'refused', 'restarts', 'late', 'store', 'broken', 'tabs')   # the phone's storage fails, or two things use it at once; every other part is in 'lines'
+OUT = os.environ.get('TRACK_SHOTS', '/tmp/track-shots') + ('-store' if HALF == 'store' else ''); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)
 LOOKS = {"day": {"screen": "day"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}
 GPS = """(() => { let ok = null, bad = null; const g = { watchPosition(a, b) { ok = a; bad = b; return 7; }, clearWatch() { ok = bad = null; }, getCurrentPosition(a, b) { b({ code: 2 }); } };
@@ -294,13 +297,16 @@ async def main():
             await pg.evaluate(FILL); await again(pg, {"putFail": 1}); await pg.evaluate(UNFILL); await pg.evaluate("window.__f.putFail = 0"); await look(pg); await reopen(pg); s = await reopen(pg); check("nor_one_saved_only_on_a_later_try", s["pts"] == [50], s["pts"]); await close(ctx2, pg, "second_gap")
             check("a_recording_with_a_gap_is_never_doubled", len(seen[0]) == 1 and seen[0][0][0] == seen[0][0][1] and seen[0] == seen[1] == seen[2], seen); await close(ctx, B, "second_tabs")
 
-        jobs = [("second", second), ("stays", stays), ("before", before), ("switch", switch), ("killed", killed), ("full", full), ("broken", broken), ("restarts", restarts), ("store", store), ("late", late), ("refused", refused), ("tabs", tabs), ("rollback", rollback), ("iphone", iphone), ("long", long), ("backup", backup), ("private", private), ("fits", fits)]
+        jobs = [("iphone", iphone), ("second", second), ("stays", stays), ("before", before), ("switch", switch), ("killed", killed), ("full", full), ("broken", broken), ("restarts", restarts), ("store", store), ("late", late), ("refused", refused), ("tabs", tabs), ("rollback", rollback), ("long", long), ("backup", backup), ("private", private), ("fits", fits)]   # (the longest first)
+        assert set(STORE) <= {n for n, _ in jobs}, STORE
         gate = asyncio.Semaphore(4)
         async def run(name, f):
-            if only and name not in only.split(','): return
+            if name not in only.split(',') if only else (name in STORE) != (HALF == 'store'): return
             async with gate:
+                t0 = time.monotonic()
                 try: await f()
                 except Exception as e: check(f"{name}_ran_to_the_end", False, str(e)[:500])
+                print(f"  {name}: {time.monotonic() - t0:.0f} s", flush=True)
         await asyncio.gather(*[run(n, f) for n, f in jobs]); await run("many", many); await b.close()   # (the timing on its own)
     print(f"{passes} passed, {len(fails)} failed"); print("ALL PASS" if not fails else f"FAILED: {fails}"); return 1 if fails else 0
 sys.exit(asyncio.run(main()))
