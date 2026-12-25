@@ -349,8 +349,8 @@ window.sfcHomeStart = A => {
     if (!convos().length) return 'Start a group with your fishing buddies';
     let best = null;
     for (const c of convos()) {
-      if (!NATIVE) for (const m of crewChat(c.i)) if (!best || m.ts > best.ts) best = { ts: m.ts, by: m.by, words: m.g ? `📨 Invite to “${m.g.n}”` : m.x };   // (v0.30: a group invite from a friend, never its link)
-      for (const q of crewPosts(c.i)) if (!best || q.ts > best.ts) best = { ts: q.ts, by: q.by, words: `${q.t === 'bite' ? 'hot bite, ' : 'spot, '}${crewTitle(q)}` };
+      if (!NATIVE) for (const m of crewChat(c.i)) if (!best || m.ts > best.ts) best = { ts: m.ts, by: A.crewWho(c, m), words: m.g ? `📨 Invite to “${m.g.n}”` : m.x };   // (v0.30: a group invite from a friend, never its link)
+      for (const q of crewPosts(c.i)) if (!best || q.ts > best.ts) best = { ts: q.ts, by: A.crewWho(c, q), words: `${q.t === 'bite' ? 'hot bite, ' : 'spot, '}${crewTitle(q)}` };
     }
     if (!best) return 'No messages yet';
     return `${best.by}, ${crewAgo(best.ts)}${homeWords() && store.get('pushWords', true) !== false ? `: ${best.words}` : ''}`;   // the words: only with both switches on

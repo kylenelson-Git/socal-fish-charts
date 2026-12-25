@@ -861,6 +861,10 @@ a { color: #1d6fe0; }
 .cwmlist li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 15px; }
 .cwmlist .cwmn small { color: var(--sub); font-size: 12.5px; margin-left: 2px; }
 .cwmlist .cwmb { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.cwmlist .cwpick { flex: none; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin: -7px 0 -7px -11px; }
+.cwmlist .cwpick input { width: 22px; height: 22px; } .cwmlist .cwpick + .cwmn { flex: 0 1 auto; max-width: calc(100% - 41px); overflow-wrap: anywhere; }
+.cwmlist .cwmany .btn { flex: 1; min-height: 44px; }
+#crewCard > #cwLeaveMore { margin-top: 10px; } #cwLeaveMore .fine { flex: 1 0 100%; margin: 0; }
 .cwmlist .btn { padding: 6px 10px; font-size: 13px; min-height: 36px; }
 .cwmlist .cwrm { color: #c62828; border-color: rgba(198, 40, 40, .45); }
 :where(html.night) .cwmlist .cwrm { color: #ff8a80; } @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .cwmlist .cwrm { color: #ff8a80; } }
