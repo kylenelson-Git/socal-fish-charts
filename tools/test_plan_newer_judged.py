@@ -5,6 +5,7 @@ worse keeps the plan from being called old. The phone and its made-up Weather Se
     python3 tools/run_gate.py --only test_plan_newer_judged.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_plan_newer_judged.py)"""
 import asyncio, datetime, re, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 import test_plan_newer_forecast as N, test_plan_old_forecast as T
 from test_plan_old_forecast import BASE, FIX, H, check, iso
 AGAIN, NOW = 'rougher than when this plan was made', 'Rougher forecast now'
