@@ -11950,8 +11950,8 @@ window.addEventListener('online', askAgain); document.addEventListener('visibili
 setInterval(refreshRadarAge, 30000);
 document.addEventListener('visibilitychange', refreshRadarAge);
 setInterval(() => { if (document.visibilityState !== 'visible') return; loadAlerts(); if (wxLiveOn() || !$('#p-today').hidden) loadLive(true); }, 10 * 60000);
-setInterval(() => { if (document.visibilityState === 'visible' && D) { refreshData(); loadForecast(); } }, 30 * 60000);   // (the forecast near port too, for Home's next days: asked for again only when it's an hour old)
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && D && Date.now() - lastRefresh > 20 * 60000) { refreshData(); loadForecast(); } });
+setInterval(() => { if (document.visibilityState === 'visible' && D) refreshData(); }, 30 * 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && D && Date.now() - lastRefresh > 20 * 60000) refreshData(); });
 tracksReady = tracksLoad().catch(e => { console.error(e); tracksFail = true; tracksOpen = true; });   // saved tracks, and one that was recording when the app closed
 // ---------- feedback: ideas and bug reports, straight to the developer ----------
 // Sent through Web3Forms (CFG.feedbackKey). With no key, Send hands the message to the phone's share menu instead.

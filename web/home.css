@@ -111,7 +111,7 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 
 /* the next days (Kyle, Dec 23): a table, and one button the size of the box behind it, so a tap anywhere opens Plan and a screen reader still reads cells */
 #nextDays[hidden] { display: none; }
-#nextDays > .hinner { position: relative; flex-direction: column; gap: 4px; padding: 9px 12px 8px; }
+#nextDays > .hinner { position: relative; pointer-events: auto; flex-direction: column; gap: 4px; padding: 9px 12px 8px; }
 #nextDays .hdgo { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; outline: none; }
 #nextDays:has(.hdgo:focus-visible) { padding: 3px; background: var(--hfocus); }
 #nextDays .hdhead, #nextDays table { position: relative; pointer-events: none; }

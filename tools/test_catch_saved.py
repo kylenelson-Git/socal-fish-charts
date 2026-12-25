@@ -56,7 +56,8 @@ async def main():
             return False
         shut = lambda pg: until(pg, lambda: pg.evaluate("document.querySelector('#logForm').hidden"))
         async def new(pg, a=SEA, fish='Dorado', notes=''):
-            await tap(pg, '#btnCatch'); await pg.wait_for_timeout(200); await pg.evaluate("a => __geo.go(...a)", list(a)); await pg.wait_for_timeout(150); await pg.evaluate("s => document.querySelector(`#lfSpecies [data-s='${s}']`).click()", fish)
+            await tap(pg, '#btnCatch'); await pg.wait_for_selector('#lfMore:visible'); await pg.wait_for_timeout(1000); await tap(pg, '#lfMore'); await pg.wait_for_selector('#lfSave:visible'); await pg.wait_for_timeout(800)   # (0.36.78: the whole form is behind Add details first)
+            await pg.evaluate("a => __geo.go(...a)", list(a)); await pg.wait_for_timeout(150); await pg.evaluate("s => document.querySelector(`#lfSpecies [data-s='${s}']`).click()", fish)
             if notes: await pg.fill('#lfNotes', notes)
         async def save(pg):   # taps Save; seconds until the catch is in the phone's database, or None
             n, t0 = len(await logs(pg)), time.monotonic(); await tap(pg, '#lfSave')
@@ -119,6 +120,16 @@ async def main():
 
         ctx, pg = await page(hold=True); await new(pg); await save(pg); await shut(pg); await tap(pg, '#toast .undo'); await pg.wait_for_timeout(800)
         gone0 = not await logs(pg); await release(pg); check("D5_undo_takes_it_away_and_the_late_readings_dont_bring_it_back", gone0 and not await logs(pg), await logs(pg)); await ctx.close()
+        # the same for a fish saved by its tap (0.36.78), also when it's edited before its readings are in
+        async def tapped(pg):
+            await tap(pg, '#btnCatch'); await pg.wait_for_selector('#lfMore:visible'); await pg.wait_for_timeout(1000); await pg.evaluate("a => __geo.go(...a)", list(SEA)); await pg.wait_for_timeout(200)
+            await tap(pg, "#lfSpecies [data-s='Dorado']"); await until(pg, lambda: more(pg, 0)); return next(iter((await logs(pg)).values()), {})
+        ctx, pg = await page(hold=True); await tapped(pg); await pg.wait_for_timeout(7000); mid = next(iter((await logs(pg)).values()), {}); await release(pg); e = next(iter((await logs(pg)).values()), {})
+        check("D5_a_tapped_fish_isnt_left_waiting", 'sst' in (mid.get("cond") or {}) and not (mid.get("cond") or {}).get("pend") and not tide_of(mid), mid.get("cond"))
+        check("D5_and_its_late_tide_is_added_too", bool(tide_of(e)) and {k: v for k, v in e.items() if k != 'cond'} == {k: v for k, v in mid.items() if k != 'cond'}, e); await ctx.close()
+        ctx, pg = await page(hold=True); e0 = await tapped(pg); await pg.wait_for_timeout(1000); await tap(pg, '#svDetails'); await pg.wait_for_selector('#lfSave:visible'); await pg.wait_for_timeout(800); await pg.fill('#lfNotes', 'edited early'); await tap(pg, '#lfSave'); await shut(pg)
+        await release(pg); await pg.wait_for_timeout(500); e = (await logs(pg)).get(e0.get("id")) or {}; c = e.get("cond") or {}
+        check("D5_edited_before_its_readings_came_it_gets_them_and_keeps_the_edit", e.get("notes") == 'edited early' and bool(tide_of(e)) and 'sst' in c and not c.get("pend") and e.get("lat") == e0.get("lat"), e); check("D5_a_tap_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def meanwhile(change):   # a catch saved on a weak signal, edited before its readings arrive
             ctx, pg = await page(hold=True); await new(pg); await save(pg); await shut(pg); i, was = next(iter((await logs(pg)).items())); await edit(pg, i); await change(pg); await tap(pg, '#lfSave'); await shut(pg); mid = (await logs(pg)).get(i); return ctx, pg, i, was, mid
