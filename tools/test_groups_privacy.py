@@ -690,8 +690,8 @@ async def part_later(b):
     lost = lambda what: (lambda m, u, d: "lost" if m == "POST" and u.endswith(what) else None)
     g = grp("Dana boat"); pat, me = Mem(g, "Pat").make(), Mem(g, "Mo").join(); ctx, pg = await phone(b, "Mo", [saved(g, me)]); await ready(pg)
     # a spot whose answer was lost, then seen by a check: it says so, and Send again 6 minutes later is the same spot
-    await pg.evaluate("sfcT.tellAt(33.4, -117.7)"); await pg.wait_for_timeout(400); await pg.evaluate(spot); await pg.fill("#cwSpot", "Reef nine"); ctx.hook = lost("/posts"); await pg.click("#cwSend"); await pg.wait_for_timeout(1200); ctx.hook = None
-    await pg.evaluate("window.__toasts = []"); await poll(pg, 1500); t = await pg.evaluate(TOASTS); check("later_a_spot_that_got_through_says_so", any("spot did go through" in x for x in t), t)
+    await pg.evaluate("sfcT.tellAt(33.4, -117.7)"); await pg.wait_for_timeout(400); await pg.evaluate(spot); await pg.fill("#cwSpot", "Reef nine"); ctx.hook = lost("/posts"); await pg.evaluate("window.__toasts = []"); await pg.click("#cwSend"); await pg.wait_for_timeout(1200); ctx.hook = None   # (listening from before the tap: the app's own check, 2.5 s after it opens, may be the one that finds it)
+    await poll(pg, 1500); t = await pg.evaluate(TOASTS); check("later_a_spot_that_got_through_says_so", any("spot did go through" in x for x in t), t)
     await pg.evaluate(later, 6); await pg.click("#cwSend"); await pg.wait_for_timeout(1500); check("later_sent_again_after_6_minutes_is_one_spot", len(pat.posts()) == 1, len(pat.posts()))
     # with no check in between: the group is asked first
     await pg.evaluate("sfcT.tellAt(33.4, -117.7)"); await pg.wait_for_timeout(400); await pg.evaluate(spot); await pg.fill("#cwSpot", "Reef ten"); ctx.hook = lost("/posts"); await pg.click("#cwSend"); await pg.wait_for_timeout(1200); ctx.hook = None
