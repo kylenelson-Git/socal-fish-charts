@@ -5,7 +5,7 @@ a file in no list, a missing file, a file in two lists, a hang, a crash, a print
 the pinned data, the blocked network and a damaged fixture must all come out right. Then it checks the real
 repository's lists and pinned data.        python3 tools/test_safety_net.py
 """
-import hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile
+import difflib, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 RUNNER = os.path.join(ROOT, 'tools', 'run_gate.py')
@@ -419,6 +419,11 @@ rc, out = join(d, good)
 check('the join of all parts passes, in the usual summary line', rc == 0 and summary(out).startswith('GATE SUMMARY: 7 passed, 0 failed, 0 known bugs, 0 skipped, 1 unsorted') and '3 machines' in summary(out) and all(f in out for f in SEVEN), out)
 
 
+x = json.loads(part(d, 1, 3, env={'GITHUB_RUN_ATTEMPT': '3'})[2] or '{}')
+check('a part says which attempt, commit, list and build it is of', [x.get(k) for k in ('attempt', 'commit', 'lists', 'network', 'build', 'part', 'of')] ==
+      ['3', subprocess.run(['git', '-C', d, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip(), ['gate'], 'off', 'as written', 1, 3], x)
+
+
 def wrong(name, answers, *words, env=None, at=None):
     rc, out = join(at or d, answers, env)
     check(f'the join fails: {name}', rc == 1 and 'NOT A PASS' in out and all(w in out for w in words) and 'Traceback' not in out, [rc, out])
@@ -518,6 +523,9 @@ for jobs in (1, 2):
     check(f'in a part a file that fails is not tried again (jobs {jobs})', rc == 1 and len(seen['test_a.py']['start']) == 1 and ['test_a.py', 'failed'] in [x[:2] for x in ans['results']], [seen, out])
 rc, out, ans, seen = whole({'test_a.py': OK, 'test_hang.py': HANG}, timeouts={'test_hang.py': 3}, more={'jobs': {'gate': 2}})
 check('in a part a file\'s own time limit holds', rc == 1 and 'FAILED: test_hang.py (timed out after 3 s)' in out, out)
+for why, body in {'hangs': 'time.sleep(600)', 'stops its runner': 'import signal; os.kill(os.getppid(), signal.SIGKILL); time.sleep(1)'}.items():
+    rc, out, ans, seen = whole({'test_a.py': NOTE + f"if len(open(os.path.join(notes, me + '.start')).read().split()) == 1: {body}\nprint('ALL PASS')\n", 'test_b.py': OK}, timeouts={'test_a.py': 3}, more={'jobs': {'gate': 2}})
+    check(f'in a part a file that {why} the first time is not tried again', rc == 1 and len(seen['test_a.py']['start']) == 1 and ['test_a.py', 'failed'] in [x[:2] for x in ans['results']], [seen, out])
 rc, out, ans, seen = whole({f'test_{c}.py': SLOW for c in 'abcdefg'[:cores + 3]}, more={'jobs': {'gate': 99}})
 top = max(sum(1 for w in seen.values() if w['start'][0] <= v['start'][0] < w['end'][0]) for v in seen.values()) if seen else 0
 check('in a part never more run at once than the machine\'s cores less one', rc == 0 and top <= max(1, cores), [top, cores, out])
@@ -541,18 +549,48 @@ b = mini({'gate': list(SEVEN)}, SEVEN); open(os.path.join(b, 'tools', 'gate_time
 rc, out, ans = part(in_git(b), 1, 2)
 check('an unreadable tools/gate_times.json never stops the gate', rc == 0 and ans, out)
 
-# tests.yml, read as text (PyYAML isn't on the runners)
-ty = open(os.path.join(ROOT, '.github', 'workflows', 'tests.yml')).read()
-nums = [int(x) for x in re.search(r'part: \[([\d, ]+)\]', ty).group(1).split(',')] if 'part: [' in ty else []
-RUN_PART, LAST_JOB = '''      - name: Run this machine's part of the tests
+# tests.yml, word for word but for its comments and the installing: "|| true", a comment sign, one more condition, another shell (without -e a
+# failed join would be ignored), a path filter or a second try would each excuse a failure. Change both on purpose or not at all.
+TESTS_YML = r'''name: Tests
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests
+  cancel-in-progress: true
+jobs:
+  part:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
+    outputs:
+      p1: ${{ steps.answer.outputs.p1 }}
+      p2: ${{ steps.answer.outputs.p2 }}
+      p3: ${{ steps.answer.outputs.p3 }}
+      p4: ${{ steps.answer.outputs.p4 }}
+      p5: ${{ steps.answer.outputs.p5 }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install the browser
+        run: |
+      - name: Run this machine's part of the tests
         run: python3 tools/run_gate.py --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result "$RUNNER_TEMP/part.json"
       - name: Hand its answer to the last job
         id: answer
         if: ${{ !cancelled() }}
         run: echo "p${{ matrix.part }}=$(cat "$RUNNER_TEMP/part.json")" >> "$GITHUB_OUTPUT"
-''', '''  browser:
+  browser:
     needs: part
-    if: ${{ !cancelled() }}   # also when a machine failed, to say which files; without this line GitHub would skip the job
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -569,12 +607,12 @@ RUN_PART, LAST_JOB = '''      - name: Run this machine's part of the tests
           python3 tools/run_gate.py --join "$RUNNER_TEMP/parts.json"
           [ "$RESULT" = success ] || { echo "::error::a machine did not end well ($RESULT)"; exit 1; }
 '''
+ty = '\n'.join(re.sub(r'\s+#.*$', '', x) for x in open(os.path.join(ROOT, '.github', 'workflows', 'tests.yml')).read().splitlines() if not x.strip().startswith('#')) + '\n'
+ty = re.sub(r'(      - name: Install the browser\n        run: \|\n)(?:          .*\n)+', r'\1', ty)
+nums = [int(x) for x in re.search(r'part: \[([\d, ]+)\]', ty).group(1).split(',')] if 'part: [' in ty else []
+check('tests.yml is the one these checks know', ty == TESTS_YML, ''.join(difflib.unified_diff(TESTS_YML.splitlines(True), ty.splitlines(True), n=1)))
 check('tests.yml: every machine has a part of its own, and its answer a name of its own',
       nums == list(range(1, len(nums) + 1)) and len(nums) > 1 and [int(a) for a, b in re.findall(r'^      p(\d+): \$\{\{ steps\.answer\.outputs\.p(\d+) \}\}$', ty, re.M) if a == b] == nums, nums)
-check('tests.yml: one machine\'s failure never stops the others, and nothing is excused or tried again', 'fail-fast: false' in ty and 'continue-on-error' not in ty and ty.count('run_gate.py --') == 2, '')
-# The steps that decide, word for word: "|| true", a comment sign, one more condition or a second try would each excuse a failure. Change both on purpose or not at all.
-check('tests.yml: the steps that run a part and hand on its answer are exactly these', RUN_PART + '  browser:\n' in ty, ty)
-check('tests.yml: the last job, which says pass or fail, is exactly this one, and the file ends with it', ty.endswith('\n' + LAST_JOB), ty)
 
 # 5. a damaged fixture stops the run before any test
 def changed(fx, man):

@@ -23,3 +23,7 @@ trial on GitHub, one run as it is and one with a failing file and a left-out fil
 **Out of scope here.** The deploy's gate in `daily.yml` (the next change), and skipping a run because the same content already passed.
 
 **Way back.** Revert the commit: `tests.yml` runs `tools/run_tests.sh all` again, which this change leaves working.
+
+**Trials (Dec 25, 2026, the same workflow under another name).** All 133 files on five machines: green in 16 min 7 s from start to end (run
+51853440539; the slowest machine's tests 15 min). A file made to fail: red, naming it (51851753569). Its failed jobs alone run again: red, the
+other parts were from the first attempt. A file left out of one answer: red, "never ran" (51852047197).
