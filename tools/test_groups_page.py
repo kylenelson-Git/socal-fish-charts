@@ -4,7 +4,7 @@ notification tap open Groups as a full page in the Settings page's look: a big t
 right, the bottom bar with Groups marked, and cards in this order: Your groups, Friends, Newest, Live now, Join a group. Every part of
 today's sheet is on the page with the same buttons and words. A chat (or any group card) opens as a view inside the page; the back swipe
 returns to the list. No groups and no friends: one card says what a group is, with New group, Add a friend and Join a group. Its own
-switch (CFG.pages.groups): off is today's sheet; a mistake in the page puts the sheet back and leaves the rest working (Bennett's rule).
+switch (CFG.pages.groups): off is today's sheet; a mistake in the page puts the sheet back and leaves the rest working (the own-piece rule).
 Invented names only; pinned data and clock (the gate).
     python3 tools/run_gate.py --only test_groups_page.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_groups_page.py)"""
 import asyncio, base64, datetime, json, os, re, sys
