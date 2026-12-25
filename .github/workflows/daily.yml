@@ -75,7 +75,7 @@ jobs:
       # Which commit to build (tools/gated_commit.py): a push uses its own commit. Every other run uses main's newest commit if its
       # push run passed (that run included the test gate); if that run failed or is still going, the newest other commit that
       # passed it, in its push run or in a data run; if it was cancelled or is missing, the newest commit with the gate run on it here, unless an earlier data run already
-      # passed the gate on it. Nothing found, or GitHub's answer unreadable: the newest commit, with the gate.
+      # passed the gate on it. Nothing found, or GitHub's answer unreadable: the newest commit, and the build runs the gate itself.
       # The log and the run's summary page say which commit and why.
       - id: pick
         if: steps.age.outputs.go == 'true'
@@ -84,76 +84,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/gated_commit.py
-  # The test gate on a push, or when the pick has no commit that passed it: five machines share the list, beside the build instead of after
-  # it, so a release no longer holds up the hourly data for over an hour (plans/deploy-tests-in-parts.md). They test the minified code, and
-  # the deploy job publishes only if the build's code files are the very bytes they tested.
-  part:
-    needs: fresh
-    if: needs.fresh.outputs.go == 'true' && (github.event_name == 'push' || needs.fresh.outputs.gate != 'skip')
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false   # the others go on after a failure, so one run shows every file that failed
-      matrix:
-        part: [1, 2, 3, 4, 5]
-    outputs:
-      p1: ${{ steps.answer.outputs.p1 }}
-      p2: ${{ steps.answer.outputs.p2 }}
-      p3: ${{ steps.answer.outputs.p3 }}
-      p4: ${{ steps.answer.outputs.p4 }}
-      p5: ${{ steps.answer.outputs.p5 }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.fresh.outputs.ref || github.sha }}
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
-      - name: Install (the build's pinned versions, and what the tests need)
-        run: |
-          pip install --quiet numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2 playwright==1.63.0 pillow==11.3.0 cryptography==50.0.1 h5py==3.16.0
-          python3 -m playwright install --with-deps chromium > /dev/null || { sudo apt-get update -qq && python3 -m playwright install --with-deps chromium > /dev/null; }
-          sudo apt-get install -y -q faketime iproute2 iptables > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -q faketime iproute2 iptables > /dev/null; }   # the gate's pinned clock and blocked network
-      - name: Get the minifier (a second try if npm doesn't answer)
-        run: npx --yes esbuild@0.25.0 --version || { sleep 15; npx --yes esbuild@0.25.0 --version; }
-      - name: Run this machine's part of the tests
-        run: python3 tools/run_gate.py --minified --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result "$RUNNER_TEMP/part.json"
-      - name: Hand its answer to the gate job
-        id: answer
-        if: ${{ !cancelled() }}
-        run: echo "p${{ matrix.part }}=$(cat "$RUNNER_TEMP/part.json")" >> "$GITHUB_OUTPUT"
-  gate:
-    needs: [fresh, part]
-    if: ${{ !cancelled() && needs.fresh.outputs.go == 'true' && needs.part.result != 'skipped' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      code: ${{ steps.join.outputs.code }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.fresh.outputs.ref || github.sha }}
-      # tools/gated_commit.py looks for a step with this name that succeeded: that is its proof that a commit passed the gate.
-      - name: The test gate before a code deploy
-        id: join
-        env:
-          PARTS: ${{ toJSON(needs.part.outputs) }}
-          RESULT: ${{ needs.part.result }}
-        run: |
-          printf '%s' "$PARTS" > "$RUNNER_TEMP/parts.json"
-          python3 tools/run_gate.py --minified --join "$RUNNER_TEMP/parts.json" --tested "$RUNNER_TEMP/tested"
-          [ "$RESULT" = success ] || { echo "::error::a machine did not end well ($RESULT)"; exit 1; }
-          echo "code=${{ github.run_attempt }} $(cat "$RUNNER_TEMP/tested")" >> "$GITHUB_OUTPUT"
-      - name: What to do now
-        if: failure()
-        run: |
-          echo "::error::The gate did not pass, so nothing was published. The live site keeps its version, and the hourly data goes on with it."
-          echo "::error::A test failed: fix it and push. A machine failed before its tests (installing, npm, a lost runner): Re-run all jobs, never only the failed ones (README, 'When a push run is red')."
   build:
     needs: fresh
     if: needs.fresh.outputs.go == 'true'
     runs-on: ubuntu-latest
-    # (Since the gate runs on machines of its own this job takes about 8 minutes, over an hour only when it has to run the gate itself, below. What follows is how the limit grew.)
     # 60, not 30: a push run builds the data (up to about 17 minutes when NOAA is slow) and then runs the test gate (about 15
     # minutes and growing). At 30 the Dec 12 push run for the hourly-data change was cut off inside the gate and never deployed.
     # 90, not 60 (Kyle, Dec 15): five push runs on Dec 15 took 54 to 60 minutes, one with 20 seconds to spare.
@@ -170,8 +104,6 @@ jobs:
     outputs:
       pages: ${{ steps.pages.outputs.on }}
       data: ${{ steps.manifest.outputs.data }}
-      code: ${{ steps.shipped.outputs.code }}
-      site: github-pages-${{ github.run_attempt }}   # the upload's name, as the deploy job asks for it: that job alone can be a later attempt
     steps:
       # The commit the "fresh" job picked (empty: the commit that started this run).
       - id: code
@@ -193,18 +125,9 @@ jobs:
           rm -f /tmp/sfc-requests.log   # polite.py's count of this run's NOAA, NWS and NASA requests starts here, before PACE
       # Each feed's last good download and its status (pipeline/in) ride from run to run, so a feed that won't download
       # today falls back to its own last good copy instead of a different product (fetch.py). A new copy is saved every run.
-      # A run whose gate is on other machines (a push, or a pick that isn't "skip") only reads them: this job can end well while the gate fails,
-      # and what a refused commit wrote must not reach the next hourly run.
       - name: Last good copies of the NOAA feeds
-        if: env.SFC_LANE != 'quick' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'   # (the quick lane's now.py keeps only the buoys, below)
+        if: env.SFC_LANE != 'quick'   # (the quick lane's now.py keeps only the buoys, below)
         uses: actions/cache@v5
-        with:
-          path: pipeline/in
-          key: feeds-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: feeds-
-      - name: Last good copies of the NOAA feeds (a run with the gate reads them and saves none)
-        if: env.SFC_LANE != 'quick' && (github.event_name == 'push' || needs.fresh.outputs.gate != 'skip')
-        uses: actions/cache/restore@v5
         with:
           path: pipeline/in
           key: feeds-${{ github.run_id }}-${{ github.run_attempt }}
@@ -212,15 +135,7 @@ jobs:
       # The buoys' recent readings (pipeline/ndbc_all.py, under a megabyte), so a run reads NDBC's 3 newest files, not one for each of 43 stations.
       # Every lane keeps it. Without it a run just reads more.
       - name: Buoy readings from the runs before
-        if: github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'
         uses: actions/cache@v5
-        with:
-          path: pipeline/buoys
-          key: buoys-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: buoys-
-      - name: Buoy readings from the runs before (a run with the gate reads them and saves none)
-        if: github.event_name == 'push' || needs.fresh.outputs.gate != 'skip'
-        uses: actions/cache/restore@v5
         with:
           path: pipeline/buoys
           key: buoys-${{ github.run_id }}-${{ github.run_attempt }}
@@ -289,7 +204,7 @@ jobs:
         # Secrets and variables > Actions > Variables), so it needs no release. Not set: on, the landings' counts are read from the Fish
         # Reports Network. "0" pauses them from the next hourly build: no request to those sites; the last counts stay up with their date,
         # marked paused. One place for the beta, the iPhone app and the paid app, which all read this site's data/landings.json. Only this
-        # step gets it: the test gate, when it runs in this job, needs counts that are on.
+        # step gets it: the test gate runs in the same job, on counts that are on.
         env:
           SFC_FISH_COUNTS: ${{ vars.SFC_FISH_COUNTS || '1' }}
           SFC_NDBC_ONLY: ${{ vars.SFC_NDBC_ONLY || '1' }}   # buoys and currents from NOAA's buoy center only (pipeline/polite.py)
@@ -368,8 +283,6 @@ jobs:
           key: ocr-7.0.0-a
       - name: The text reader for screenshots (pinned versions, checked by hash)
         run: timeout 300 python3 pipeline/vendor_ocr.py || echo "::warning::No screenshot text reader this run"
-      - name: Get the minifier (the next step asks again if npm doesn't answer)
-        run: npx --yes esbuild@0.25.0 --version || sleep 15
       # Smaller code for phones (v0.10.0): comments and spaces out, nothing renamed, and every file checked before it replaces
       # the original. Any problem: the code goes out as written.
       # (The same commands are in tools/minify_web.sh for the local gate, python3 tools/run_gate.py --minified; tools/test_gated_commit.py checks they match.
@@ -396,10 +309,8 @@ jobs:
       # They run on the minified build, as it deploys; locally: python3 tools/run_gate.py --minified
       # Step 0 of the rebuild plan (Dec 2026): this is the test gate, tools/run_gate.py: every file in the gate list of
       # tools/suites.json, on the pinned data in tools/fixtures/ (never this run's data), with the clock pinned and the network blocked.
-      # Since Dec 2026 the gate runs on machines of its own (jobs "part" and "gate" above). Here it runs only when they were left out because the
-      # picked commit had passed, but that commit couldn't be fetched, so this build is of another one: the whole gate then runs on this machine.
       - name: The test gate before a code deploy
-        if: steps.code.outcome == 'failure' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'
+        if: github.event_name == 'push' || needs.fresh.outputs.gate != 'skip' || steps.code.outcome == 'failure'
         run: |
           sudo apt-get install -y -q faketime iproute2 iptables > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -q faketime iproute2 iptables > /dev/null; }   # the gate's pinned clock and blocked network
           pip install --quiet pillow==11.3.0 cryptography==50.0.1 h5py==3.16.0   # for the tests that tests.yml ran alone before; h5py: test_pace.py reads a made-up PACE file
@@ -416,9 +327,6 @@ jobs:
             echo "on=false" >> "$GITHUB_OUTPUT"
             echo "::warning::The data was rebuilt, but the app wasn't published: GitHub Pages is off or set to a branch. Set Settings > Pages > Source to GitHub Actions, then run this workflow again."
           fi
-      # The attempt ("Re-run failed jobs" must not publish an earlier attempt's data after a new gate), the commit, and its code files as they go out, as one number: the deploy job compares them with what the gate's machines tested (run_gate.py, code_mark)
-      - id: shipped
-        run: echo "code=${{ github.run_attempt }} $(git rev-parse HEAD) $(cd web && sha256sum app.js depth.js relief.js depthwork.js native.js sw.js home.js pages.js friends.js logpage.js boot.js app.css 2>/dev/null | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - if: steps.pages.outputs.on == 'true'
         uses: actions/configure-pages@v6
       # Dec 13, 2026: Pages once served three data files as 200 with 0 bytes for 71 minutes after a good deploy. The byte count of
@@ -429,30 +337,18 @@ jobs:
       - if: steps.pages.outputs.on == 'true'
         uses: actions/upload-pages-artifact@v5
         with:
-          name: github-pages-${{ github.run_attempt }}   # each attempt's own: with two of one name in a run, the deploy step stops ("Re-run all jobs" after a red gate)
           path: web
   deploy:
-    needs: [fresh, build, gate]
+    needs: build
     timeout-minutes: 15
-    # The build is done, and the gate passed. No gate only when the pick said this commit has passed it (a push always has one); then the build
-    # tested itself if it had to build another commit.
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.pages == 'true' && (needs.gate.result == 'success' || (needs.gate.result == 'skipped' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip')) }}
+    if: needs.build.outputs.pages == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: What goes out is what was tested
-        if: needs.gate.result == 'success'
-        env:
-          TESTED: ${{ needs.gate.outputs.code }}
-          BUILT: ${{ needs.build.outputs.code }}
-        run: |
-          [ -n "$TESTED" ] && [ "$TESTED" = "$BUILT" ] || { echo "::error::The build is not what the gate tested (built $BUILT, tested $TESTED), so nothing was published. Run all jobs again."; exit 1; }
       - id: deployment
         uses: actions/deploy-pages@v5
-        with:
-          artifact_name: ${{ needs.build.outputs.site }}
       # The live site must serve each data file just published: HTTP 200, the same byte count, valid JSON (tools/live_check.py;
       # requests to our own site only). If not: publish the same bundle once more, check again, and fail the run naming the files.
       - uses: actions/checkout@v5
@@ -466,8 +362,6 @@ jobs:
         run: python3 tools/live_check.py check "${{ steps.deployment.outputs.page_url }}" "$DATA" --wait 90
       - if: steps.live.outcome == 'failure'
         uses: actions/deploy-pages@v5
-        with:
-          artifact_name: ${{ needs.build.outputs.site }}
       - if: steps.live.outcome == 'failure'
         env:
           DATA: ${{ needs.build.outputs.data }}
