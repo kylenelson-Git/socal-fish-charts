@@ -564,8 +564,8 @@ async def part_k(b):
     await a.evaluate("sfcT.chat.sync()"); await a.wait_for_timeout(900); mid = await a.evaluate(SAID); let.set(); await patient.until(a, "sfcT.share.state() !== 'post'"); await a.wait_for_timeout(500); st, sd, l = await state(a), await a.evaluate(SAID), await held(c); await a.unroute(pat, late)
     check("k_a_retry_seen_before_its_answer_is_lost_is_one_and_said_right", l == [["Test spot 2", "Test spot 1"]] and st == "" and "did go through" not in mid and "Sent 2 spots" in sd and await a.evaluate(TR) in (None, "null"), [l, st, mid, sd])
     # tried again and stopped long after it was sent with others: no talk of a first try
-    await a.route(pat, dead); await begin("Test spot 3"); await gone_out(a); await a.unroute(pat, dead); await a.click("#shForget"); await begin("Test spot 3", "Test spot 4"); await gone_out(a); await begin("Test spot 3", "Test spot 5"); await a.click("#shStop"); await a.wait_for_timeout(300); t = await a.evaluate("document.querySelector('#toast').textContent")
-    check("k_once_theyve_gone_no_more_talk_of_a_first_try", t == "Stopped. Nothing was sent.", t)
+    await a.route(pat, dead); await begin("Test spot 3"); await gone_out(a); await a.unroute(pat, dead); await a.click("#shForget"); await begin("Test spot 3", "Test spot 4"); await gone_out(a); lk = await a.evaluate("JSON.parse(localStorage.getItem('sfc.shareTries')).map(t => t.looks)"); await begin("Test spot 3", "Test spot 5"); await a.click("#shStop"); await a.wait_for_timeout(300); t = await a.evaluate("document.querySelector('#toast').textContent")
+    check("k_once_theyve_gone_no_more_talk_of_a_first_try", t == "Stopped. Nothing was sent." and lk == [3], [t, lk])
     # a phone with no room left: without a note of the try nothing goes
     n0 = posts(g); await a.evaluate("() => { window.__si = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (/shareTries/.test(k)) throw new DOMException('full', 'QuotaExceededError'); return window.__si.call(this, k, v); }; }"); await begin("Test spot 5"); await gone_out(a); t = await text(a, "#chShare"); await a.evaluate("() => { Storage.prototype.setItem = window.__si; }")
     check("k_a_full_phone_sends_nothing_and_says_so", posts(g) == n0 and await state(a) == "fail" and "storage for the app is full, so your 1 spot didn’t go" in t, [posts(g) - n0, t]); await a.click("#shForget")
@@ -577,6 +577,9 @@ async def part_k(b):
     await a.route(pat, lost); await begin("Test spot 5", "Test spot 6"); await gone_out(a); await a.unroute(pat, lost); await a.route(pat + "?*", quiet); await chat(a, 1); await a.route(pat2, never); await begin("Test spot 1", "Test spot 2", "Test spot 3"); await ff(a); await patient.until(a, "sfcT.share.state() === 'post'"); await a.wait_for_timeout(500)
     await a.unroute(pat + "?*", quiet); await ready(a); await a.unroute(pat2, never); h = await patient.until(a, f"/did go through/.test({SAID}) && /on the way/.test({SAID}) && {SAID}", 9000); h = h or await a.evaluate(SAID)
     check("k_one_found_doesnt_hide_the_other_that_was_cut_off", "Your 2 spots did go through" in h and "The app closed while your 3 spots were on the way" in h and posts(g2) <= 1, [h, posts(g2)])
+    # found while the note about another one, cut off, still waits to be said: that note stays
+    await chat(a, 0); await a.route(pat, lost); await begin("Test spot 2", "Test spot 6"); await gone_out(a); await a.unroute(pat, lost); await a.evaluate("g => localStorage.setItem('sfc.shareOut', JSON.stringify({ w: '3 spots', at: Date.now(), post: 1, id: g, t: 5 }))", g2); await a.evaluate("sfcT.chat.sync()"); await patient.until(a, "sfcT.share.state() === ''"); k = await a.evaluate("localStorage.getItem('sfc.shareOut')")
+    check("k_the_note_about_another_one_stays_until_its_said", await state(a) == "" and "3 spots" in str(k), k)
     # the group left while a retry is on its way: nothing of it stays. And one over 14 days old goes at the next opening
     await chat(a, 1); await a.route(pat2, dead); await begin("Test spot 4"); await gone_out(a); await a.unroute(pat2, dead); let2 = asyncio.Event()
     async def gone(route):
