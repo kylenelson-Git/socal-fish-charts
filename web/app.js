@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.74';
+const VERSION = '0.36.75';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -125,7 +125,8 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 // list saved while a copy is open brings nothing deleted back. Storage the phone cleared, or a damaged list, is never taken as a delete.
 const kept = {};   // list's name -> { get: this copy's list, form: an item as it's stored, holds: a delete beats a change, show: draws it (out: what it lost), raw: the text last read or saved here, objs: this copy's item for each one in raw, gone: deleted, here or by a note, and still in the stored list, heal: the stored list needs putting right }
 const keptRaw = k => { try { return localStorage.getItem('sfc.' + k); } catch (e) { return null; } };
-const keptIn = raw => { try { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : null; } catch (e) { return null; } };
+const keptHurt = new WeakMap();   // a group read from the store -> which of its fields were damaged there (crewsOk): they prove nothing, so an open copy that has them whole keeps its own
+const keptIn = (raw, k) => { let v; try { v = JSON.parse(raw); } catch (e) { return null; } if (!Array.isArray(v)) return null; v = v.filter(x => x && typeof x === 'object'); return k === 'crews' ? crewsOk(v) : v; };
 const keptHash = t => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
   a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
   return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36).padStart(11, '0'); };   // cyrb53, a public-domain 53-bit hash
@@ -136,22 +137,22 @@ function keptIds(k, l) {   // the id of each item in a list: a group's own; a sp
     let at = id; for (let n = 2; used.has(at); n++) at = `${id}x${n}`; used.add(at); return at; });
 }
 const keptBase = id => id.replace(/^([mr][0-9a-z]{11})x\d+$/, '$1');   // what two alike have in common
-const goneAt = (k, id) => keptRaw(`gone.${k}.${id}`), isGone = (k, id, x) => { const t = goneAt(k, id); return t !== null && !(k === 'crews' && x && x.at > +t); };   // (a group joined again after it was left is a new one)
+const goneAt = (k, id) => keptRaw(`gone.${k}.${id}`), isGone = (k, id, x) => { const t = goneAt(k, id); return t !== null && !(k === 'crews' && x && x.at > +t && !(keptHurt.get(x) || []).includes('at')); };   // (a group joined again after it was left is a new one)
 const goneSet = (k, id, t) => { try { if (t) localStorage.setItem(`sfc.gone.${k}.${id}`, t); else localStorage.removeItem(`sfc.gone.${k}.${id}`); } catch (e) { /* a full phone: tried again once the list is saved */ } };
 try { for (const q of Object.keys(localStorage)) if (q.startsWith('sfc.gone.') && !(Date.now() - localStorage.getItem(q) < 365 * 864e5)) localStorage.removeItem(q); } catch (e) { /* private mode */ }
 const keptBy = ids => { const by = new Map(); ids.forEach((id, i) => { const b = keptBase(id), l = by.get(b); if (l) l.push(i); else by.set(b, [i]); }); return by; };
 function keptOpen(k, o) {
-  const raw = keptRaw(k), v = keptIn(raw) || [], ids = keptIds(k, v);
+  const raw = keptRaw(k), v = keptIn(raw, k) || [], ids = keptIds(k, v);
   if (!o.holds) ids.forEach((id, i) => { if (isGone(k, id, v[i])) goneSet(k, id); });   // the app opens on a list with a deleted spot in it: a version that knows no notes may have restored it from a backup, so it stays (coming back once is the smaller harm)
   const gone = new Set(v.filter((x, i) => isGone(k, ids[i], x)));   // a group left stays left
   kept[k] = { form: x => x, ...o, raw, objs: v, gone, heal: gone.size > 0, era: keptRaw('emptied') }; return v.filter(x => !gone.has(x));
 }
 const keptTxt = o => JSON.stringify(Object.keys(o).filter(q => o[q] !== undefined).sort().map(q => [q, o[q]]));
 function keptJoin(k, v) {   // v, this copy's list, takes in what's stored now: the items it lost by that, or null when there's nothing to take in. Items stay the same objects: the rest of the app holds on to them
-  const at = kept[k], raw = keptRaw(k), theirs = raw === null ? null : keptIn(raw); if (!theirs) return null;
+  const at = kept[k], raw = keptRaw(k), theirs = raw === null ? null : keptIn(raw, k); if (!theirs) return null;
   const tIds = keptIds(k, theirs), same = raw === at.raw; if (same && !at.heal && !tIds.some((id, i) => isGone(k, id, theirs[i]))) return null;
   const era = keptRaw('emptied'), emptied = !same && !at.holds && era !== null && era !== at.era; if (!same) at.era = era;   // a later version's Delete everything
-  const old = keptIn(at.raw) || [], was = new Map(at.objs.map((m, i) => [m, old[i]])), wTxt = new Map([...was].map(([m, w]) => [m, keptTxt(w)])), here = new Set(v);
+  const old = keptIn(at.raw, k) || [], was = new Map(at.objs.map((m, i) => [m, old[i]])), wTxt = new Map([...was].map(([m, w]) => [m, keptTxt(w)])), here = new Set(v);
   const all = [...new Set([...at.objs, ...v])], ids = keptIds(k, all.map(m => was.get(m) || at.form(m))), mBy = keptBy(ids), tBy = keptBy(tIds), pair = theirs.map(() => null), took = new Set(), left = new Set();
   const changed = m => !at.holds && keptTxt(at.form(m)) !== wTxt.get(m);   // changed here since: it stays, whoever deleted it
   for (const [b, ti] of tBy) { const mi = mBy.get(b) || []; if (!mi.length) continue;   // which is which: the one that reads the same, then the same id, then (two alike) the next one
@@ -167,7 +168,9 @@ function keptJoin(k, v) {   // v, this copy's list, takes in what's stored now: 
     const w = was.get(m); if (!w) return m;
     if (ti.length === 1 && mi.length === 1 && here.has(m) && isGone(k, tIds[i], t) && !changed(m)) { at.gone.add(m); at.heal = true; out.push(m); return m; }
     if (keptTxt(t) === wTxt.get(m)) return m;
-    const a = at.form(w), n = at.form(m), c = at.form(t); for (const q of new Set([...Object.keys(a), ...Object.keys(c)])) if (JSON.stringify(a[q]) === JSON.stringify(n[q])) { if (c[q] === undefined) delete m[q]; else m[q] = c[q]; }   // field by field: what was changed here stays
+    const a = at.form(w), n = at.form(m), c = at.form(t), hurt = keptHurt.get(t) || []; for (const q of new Set([...Object.keys(a), ...Object.keys(c)])) if (JSON.stringify(a[q]) === JSON.stringify(n[q])) {
+      if (n[q] !== undefined && (hurt.includes(q) || (k === 'crews' && c[q] === undefined && (q === 'j' || q === 'm' || (q === 'mid' && (c.m === undefined || c.m === n.m)))))) { at.heal = true; continue; }   // damaged there, or a group's invite or this phone's key in it is missing, which nothing in the app ever takes out: the stored one is put right. (A new key with no member id is a group joined again whose join isn't answered yet: an old id beside it would stop the join)
+      if (c[q] === undefined) delete m[q]; else m[q] = c[q]; }   // field by field: what was changed here stays
     return m; });
   all.forEach((m, j) => { if (took.has(m) || !here.has(m) || !was.has(m)) return; const b = keptBase(ids[j]);
     if ((emptied || noted(mBy.get(b).map(q => ids[q]), (tBy.get(b) || []).map(q => tIds[q]), was.get(m))) && !changed(m)) { left.add(m); out.push(m); } else at.heal = true; });   // deleted there; or nobody deleted it, and the stored list was an old one
@@ -180,12 +183,12 @@ const keptCheck = () => { for (const k in kept) { const at = kept[k], out = kept
 const keep = (k, v, gone, quiet) => { const at = kept[k], put = [], cut = [];   // gone: the item Delete was tapped on. quiet: nothing was tapped, so a full phone isn't told of
   if (at) {
     if (gone) at.gone.add(gone); for (const m of v) at.gone.delete(m);
-    const here = new Set(v), objs0 = at.objs, old = keptIn(at.raw) || [], ids0 = keptIds(k, old), had = new Map(objs0.map((m, i) => [m, old[i]])), ids = l => keptIds(k, l.map(x => at.form(x)));
+    const here = new Set(v), objs0 = at.objs, old = keptIn(at.raw, k) || [], ids0 = keptIds(k, old), had = new Map(objs0.map((m, i) => [m, old[i]])), ids = l => keptIds(k, l.map(x => at.form(x)));
     for (const m of objs0) if (!here.has(m) && !at.gone.has(m) && !v.some(x => !had.has(x) && ids([x])[0] === ids([m])[0])) v.push(m);
     if (!quiet) { const now = ids(v), back = new Set(now.filter((id, i) => !had.has(v[i]) || (!at.holds && isGone(k, id) && keptTxt(v[i]) !== keptTxt(had.get(v[i])))).map(keptBase));   // added, put back, or changed here since: no longer deleted
       for (const id of now) { const t = back.has(keptBase(id)) ? goneAt(k, id) : null; if (t !== null) { put.push([id, t]); goneSet(k, id); } } }
     const out = keptJoin(k, v); if (out && !quiet) setTimeout(() => at.show(out), 0);
-    if (at.gone.size) { const ids1 = keptIds(k, keptIn(at.raw) || []), off = new Map(), now = new Set(ids(v));
+    if (at.gone.size) { const ids1 = keptIds(k, keptIn(at.raw, k) || []), off = new Map(), now = new Set(ids(v));
       for (const [l, q] of [[objs0, ids0], [at.objs, ids1]]) l.forEach((x, i) => { if (at.gone.has(x)) off.set(keptBase(q[i]), x); });
       for (const id of new Set([...ids0, ...ids1])) { const x = off.get(keptBase(id)); if (x && !now.has(id) && !isGone(k, id, x)) cut.push([id, String(k === 'crews' ? Math.max(Date.now(), (+x.at || 0) + 1) : Date.now()), goneAt(k, id)]); } }
   }
@@ -3053,7 +3056,7 @@ const locBtn = what => `<button type="button" class="lochelp" data-lochelp="${wh
 const LOC_WHY = { nav: 'navigate to your spot', locate: 'show where you are', track: 'record a track', anchor: 'watch your anchor', anwatch: 'watch your anchor', live: 'share where you are with your group' };
 const LOC_RETRY = { nav: () => navRetry(), locate: () => { if (watch == null) $('#btnLocate').click(); }, track: () => { if (!rec) startTrack(); }, anchor: () => anStart(),
   anwatch: () => { if (anWatch != null) { navigator.geolocation.clearWatch(anWatch); anWatch = null; } anWatchOn(); },
-  live: () => { liveDenied = false; liveWatchOff(); liveWatchOn(); liveTimerOn(); if (!$('#crewCard').hidden) liveCard(false); } };
+  live: () => { liveDenied = false; liveWatchOff(); liveWatchOn(); liveTimerOn(); liveCardFresh(); } };
 let locWhat = '', locBusy = false;
 function locSteps() {   // the steps for this phone and the way the app was opened: { dev, lead, steps, warn, still, more: [title, text, offer a backup] }
   const ua = navigator.userAgent, dev = IOS ? (/iPhone/.test(ua) ? 'iPhone' : 'iPad') : /Android/i.test(ua) ? 'phone' : 'browser';
@@ -3404,7 +3407,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.74', ['A plan now follows the newest forecast: if it gets rougher, or a stop has no forecast, the plan and Home say so.', 'After the phone sleeps, wind, seas, tides and buoy readings are loaded again, and old ones are never shown as now.', 'Spots, routes, groups and catches stay safe when the app is open twice.', 'Files with positions like 33-17.4N now land in the right place, and imports say how many lines were left out.', 'A catch saves within a couple of seconds on weak signal, and the app asks before saving a date that hasn’t come yet.', 'When a warning appears on Home, a tap still opens the tile you touched.']],
+  const NEWS = [['0.36.75', ['Stop sharing your location is the last thing your group gets. With no signal, the stop waits on your phone and the app says so.', 'Names on spots, bites, chats and boats come from the group’s member list. Two people with the same name get a number.', 'On weak signal, sending a spot or a message again no longer posts it twice.', 'When you leave a group, you can delete what you shared there first. A leader can remove several people at once.']],
+    ['0.36.74', ['A plan now follows the newest forecast: if it gets rougher, or a stop has no forecast, the plan and Home say so.', 'After the phone sleeps, wind, seas, tides and buoy readings are loaded again, and old ones are never shown as now.', 'Spots, routes, groups and catches stay safe when the app is open twice.', 'Files with positions like 33-17.4N now land in the right place, and imports say how many lines were left out.', 'A catch saves within a couple of seconds on weak signal, and the app asks before saving a date that hasn’t come yet.', 'When a warning appears on Home, a tap still opens the tile you touched.']],
     ['0.36.73', ['California’s size limits change January 1, 2027, and the app switches by itself that day. Calico, sand and spotted bay bass: 14 in total length. Barracuda and white seabass: 28 in total length. Bonito: 24 in fork length, up to 5 smaller. Alternate length and bonito’s 5 lb option end.', 'White seabass is 20½ in alternate length through December 31. The app said 20.', 'Mexican waters: each person needs a Mexican fishing permit. The app now says to check Mexico’s boat and entry paperwork, instead of naming a boat permit.', 'Bluefin: 6 in possession on long trips needs a multi-day declaration filed with CDFW. Rockfish and lingcod rules now name the Groundfish Exclusion Areas.']],
     ['0.36.72', ['Bluefin view and Trip Plan now count 58 to 68°F as bluefin water. It was 61 to 67 on the map, and 60 and up in the plan.', 'Go To now shows your boat and the spot together when it starts.', 'How accurate is Saltwater Dashboard? now says why water temperature has no score, and shows the currents score beside a simple guess that nothing changes.', 'New Terms of use page, in Settings under About.']],
     ['0.36.71', ['If today’s data doesn’t load, the map still shows your harbor’s marine warning.', 'A harbor never shows another area’s marine warnings when the data doesn’t load.', 'Delete in Log a catch no longer looks like Save, and the photo picker fits small phones.', 'On a computer, a click on a Home tile no longer gets lost when new tides or wind arrive at that moment.']],
@@ -10261,22 +10265,52 @@ const crewApi = () => String(store.get('crewApi', '') || CFG.crewApi || '').repl
 // v0.30 Friends (friends.js): a friendship is a pair, a group the server keeps to two phones, kept here in the same list marked
 // pr: 1, with n: the friend's name ('' until they accept), fm: their member id (the maker's phone learns it, and the name, from the
 // member list once they've joined) and nr: the group's change count when the name was last read (names follow name changes).
+const CREW_ID = /^[A-Za-z0-9_-]{22}$/, CREW_KEY = /^[A-Za-z0-9_-]{43}$/, CREW_DAYS = 30, CREW_BITE_H = 48;
+const CREW_MID = v => typeof v === 'string' && /^[\w-]{16}$/.test(v);
+const keysOk = g => !!g && typeof g === 'object' && typeof g.i === 'string' && CREW_ID.test(g.i) && typeof g.k === 'string' && CREW_KEY.test(g.k) && (g.j == null || (typeof g.j === 'string' && CREW_KEY.test(g.j)));   // Dec 23: a group's id, key and invite, from a link, a message, a backup or this phone's storage: text of the right shape, nothing else
+const crewForm = ({ i, k, j, n, at, own, m, mid, lead, rn, gone, pr, fm, nr, kp, ls }) => ({ i, k, n, at, own, ...(j ? { j } : {}), ...(m ? { m } : {}), ...(mid ? { mid } : {}), ...(lead ? { lead } : {}), ...(rn ? { rn: 1 } : {}), ...(gone ? { gone } : {}),
+  ...(pr ? { pr: 1 } : {}), ...(fm ? { fm } : {}), ...(nr != null ? { nr } : {}), ...(kp ? { kp: 1 } : {}), ...(ls ? { ls } : {}) });   // pr, fm, nr, kp, ls: a friendship (v0.30; ls: when it first couldn't be reached)
+const crewsAt = Date.now();
+// a saved group with no usable id or key is left out wherever the stored list is read (keptIn), so it can't stop the app or the others (one with only a broken invite code loses just that)
+const crewsOk = l => l.map(c => {
+  const bad = [], at = okNum(c.at, 0, 1e14), n = cleanStr(c.n, 40), drop = q => { bad.push(q); return { [q]: undefined }; };
+  const x = { ...c, ...(c.j != null && !(typeof c.j === 'string' && CREW_KEY.test(c.j)) ? drop('j') : {}) }; if (!keysOk(x)) return null;
+  if (!at) bad.push('at'); if (!n && !c.pr) bad.push('n');
+  Object.assign(x, { n: n || (c.pr ? '' : 'Fishing group'), at: at ? c.at : crewsAt }, c.gone != null && !okNum(c.gone, 1, 1e14) ? drop('gone') : {}, c.ls != null && !okNum(c.ls, 1, 1e14) ? drop('ls') : {}, 'm' in c && !(typeof c.m === 'string' && CREW_KEY.test(c.m)) ? { ...drop('m'), ...drop('mid') } : {});
+  if (bad.length) keptHurt.set(x, bad); return x; }).filter(Boolean);
+const crewsBad = l => l.some(c => !keysOk(c) || (c.gone != null && !okNum(c.gone, 1, 1e14)) || (c.ls != null && !okNum(c.ls, 1, 1e14)));
 let crews = keptOpen('crews', { get: () => crews, form: c => crewForm(c), holds: true, show: crewsTaken });   // holds: a group left in one copy of the app stays left, whatever the other one noted about it meanwhile
+{ let l = null; try { l = JSON.parse(kept.crews.raw); } catch (e) { /* nothing readable there */ } if (Array.isArray(l) && crewsBad(l)) keep('crews', crews, null, true); }   // taken out of the stored list too
 const crewsOn = () => (CFG.friends ? crews : crews.filter(c => !c.pr));   // what the app checks, shows and notifies about: with Friends off, pairs stay stored, untouched
 const grps = () => crews.filter(c => !c.pr);                               // code groups only: a pair never shows as a group
 const pals = () => (CFG.friends ? crews.filter(c => c.pr) : []);           // friends, waiting links and ended ones
 const palOk = c => !!c.pr && !c.gone && (!c.own || !!c.fm);               // a friend who accepted, still a friend (you can chat)
 const palSure = c => palOk(c) && (!c.own || !!c.kp);                       // and, on the phone that made the link, kept: "Is this who you sent it to?" (kp: Keep tapped)
 const talks = () => crewsOn().filter(c => !c.pr || palOk(c));             // everyone you can talk to: groups and accepted friends (Home's one-tap chat)
-const targets = () => [...pals().filter(palSure), ...grps()];             // where a post or your location can go: friends first, then groups
-const crewLabel = c => (c.pr ? `👤 ${c.n}` : c.n);                        // a friend's chip says so
+const targets = () => [...pals().filter(palSure), ...grps().filter(c => !c.gone)];   // where a post or your location can go: friends first, then groups (not one that says this phone isn't in it)
+// two friends (or groups) with one name are told apart wherever you pick one (Dec 23): "Pat (friend since Dec 3)", with a number when the days match too
+function twinMark(c) {
+  if (!c.n) return ''; const day = x => `${x.pr ? 'friend since' : x.own ? 'made' : 'joined'} ${fmtMDay.format(x.at)}`;
+  const all = crewsOn().filter(x => nameSame(x.n, c.n) && !(x.pr && !palOk(x))); if (all.length < 2 || !all.includes(c)) return '';
+  const same = all.filter(x => day(x) === day(c)).sort((a, b) => a.at - b.at); return ` (${day(c)}${same.length > 1 ? `, ${same.indexOf(c) + 1}` : ''})`;
+}
+const crewNm = c => c.n + twinMark(c);
+const crewLabel = c => (c.pr ? `👤 ${crewNm(c)}` : crewNm(c));            // a friend's chip says so
 const toWords = cs => { const f = cs.filter(c => c.pr).length, g = cs.length - f;   // "Bennett", "“The boat”", "2 friends and 1 group"
-  return cs.length === 1 ? (cs[0].pr ? cs[0].n : `“${cs[0].n}”`) : [f ? `${f} friend${f === 1 ? '' : 's'}` : '', g ? `${g} group${g === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and '); };
+  return cs.length === 1 ? (cs[0].pr ? cs[0].n : `“${cs[0].n}”`) + twinMark(cs[0]) : [f ? `${f} friend${f === 1 ? '' : 's'}` : '', g ? `${g} group${g === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and '); };
 let FR = null, frBoot = true;   // friends.js, once started (the end of this file; frBoot until then); a mistake in it never breaks the groups
 const friendsCall = (k, ...a) => { try { return FR && typeof FR[k] === 'function' ? FR[k](...a) : undefined; } catch (e) { console.error(e); return undefined; } };
 const crewRT = new Map();                  // group id -> { key: CryptoKey, inv: invite token, tok: the token this phone uses }
 let crewPending = null, crewBusy = false, crewView = null;
-const CREW_ID = /^[A-Za-z0-9_-]{22}$/, CREW_KEY = /^[A-Za-z0-9_-]{43}$/, CREW_DAYS = 30, CREW_BITE_H = 48;
+// Times (Dec 23): a post, message or boat is taken only with a time that is a number and no more than 10 minutes past the server's own
+// clock; anything else is left out, as it comes in and when it's read back, so a chat always opens. chatSkew: the server's clock minus
+// this phone's (each check says), so ⏳, the 14 days and this follow the server, not a wrong phone clock; kept for the next start
+const SRV_AHEAD = 10 * 60e3, srvOk = t => typeof t === 'number' && t > 1.6e12 && t < 4.1e12;   // (2020 to 2099: an answer with any other "now" isn't believed)
+let chatSkew = (k => (srvOk(Date.now() + k) ? k : 0))(+store.get('srvSkew', 0) || 0), skewKept = chatSkew;
+const srvNow = () => Date.now() + chatSkew;
+function srvSays(t) { if (srvOk(t)) { chatSkew = t - Date.now(); if (Math.abs(chatSkew - skewKept) > 60e3) { skewKept = chatSkew; store.set('srvSkew', chatSkew); } } return srvNow(); }   // the "now" of an answer -> the time to judge its items by
+const tsOk = (ts, now = srvNow()) => typeof ts === 'number' && Number.isFinite(ts) && ts > 0 && ts <= now + SRV_AHEAD;
+const tsKept = l => (Array.isArray(l) ? l.filter(x => x && tsOk(x.ts)) : []);
 const bytesB64u = a => { let s = ''; for (const x of a) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
 const b64uBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 const randB64u = n => bytesB64u(crypto.getRandomValues(new Uint8Array(n)));
@@ -10301,25 +10335,77 @@ async function crewFetch(path, opt = {}) {
   return j;
 }
 const crewEnded = new Set();   // v0.30: pair ids the server said ended (410 "ended"), as opposed to a bare 401 or a fault
-const crewForm = ({ i, k, j, n, at, own, m, mid, lead, rn, gone, pr, fm, nr, kp, ls }) => ({ i, k, n, at, own, ...(j ? { j } : {}), ...(m ? { m } : {}), ...(mid ? { mid } : {}), ...(lead ? { lead } : {}), ...(rn ? { rn: 1 } : {}), ...(gone ? { gone } : {}),
-  ...(pr ? { pr: 1 } : {}), ...(fm ? { fm } : {}), ...(nr != null ? { nr } : {}), ...(kp ? { kp: 1 } : {}), ...(ls ? { ls } : {}) });   // pr, fm, nr, kp, ls: a friendship (v0.30; ls: when it first couldn't be reached)   // (v0.23: the notifications' copy of the keys follows)
+// when each group last answered, to the day (crewIdle). Kept apart from the list of groups (Dec 24): every open copy of the app notes it,
+// and a check that finds nothing new has no need to save the groups
+const crewHeard = c => { const l = store.get('crewHeard', null); return +(l && l[c.i]) || c.ok || 0; };
+function crewHear(c) { if (Date.now() - crewHeard(c) < 864e5) return; const l = store.get('crewHeard', null), all = l && typeof l === 'object' ? l : {}; all[c.i] = Date.now(); store.set('crewHeard', Object.fromEntries(Object.entries(all).filter(([i]) => crews.some(x => x.i === i) || Date.now() - all[i] < 30 * 864e5))); }
 const saveCrews = gone => { keep('crews', crews, gone); setTimeout(() => pushBook(), 0); };   // gone: the group just left
 function crewsTaken(out) {   // another copy of the app joined, left or changed a group. out: the ones left there, so nothing here goes on with them
-  for (const c of out) { liveDrop(c); LIVEPOS.delete(c.i); liveCount.delete(c.i); crewRT.delete(c.i); crewMemMemo.delete(c.i); chatCl.delete(c.i);
+  for (const c of out) { chatNames.delete(c.i); liveDrop(c); LIVEPOS.delete(c.i); liveCount.delete(c.i); crewRT.delete(c.i); crewMemMemo.delete(c.i); chatCl.delete(c.i);
     if (chatView === c.i) { chatStop(); $('#crewCard').hidden = true; } if (crewView === c.i) { $('#crewCard').hidden = true; crewView = null; } }
-  renderCrews(); drawCrew(); drawLive();
+  if (out.length) sendKeep(); renderCrews(); drawCrew(); drawLive();
 }
 const crewMe = () => cleanStr(store.get('crewMe', ''), 30);
-const crewPosts = id => (store.get('crewPosts', {})[id] || []);
+const crewPosts = id => tsKept(store.get('crewPosts', {})[id]);
 function setCrewPosts(id, list) { const all = store.get('crewPosts', {}); if (list) all[id] = list; else delete all[id]; store.set('crewPosts', all); }
 const crewMine = id => !!store.get('crewDel', {})[id];
 const crewLeads = c => !!c.mid && c.lead === c.mid;
+// Names (Dec 23): who wrote a post or a message, and whose boat it is, comes from the group's member list by the member id the server gives
+// with it (m), never from the name typed inside it. The lists are kept on the phone, so the names are there as soon as the app starts and
+// notifications have them; each is read again when the group's membership count (rev) moves or someone not on it turns up.
+// the same name to a reader's eye: spaces, marks that don't show, Cyrillic and Greek letters drawn like ours make no difference (sw.js has the same lines)
+const LOOKS = Object.fromEntries('ɑa ɡg ӏl ӀI вb нh аa еe оo рp сc уy хx іi јj ѕs һh ԁd ԛq ԝw кk мm тt АA ВB ЕE КK МM НH ОO РP СC ТT УY ХX ІI ЈJ ЅS αa οo ρp νv ιi κk υu χx ΑA ΒB ΕE ΖZ ΗH ΙI ΚK ΜM ΝN ΟO ΡP ΤT ΥY ΧX'.split(' ').map(x => [x[0], x[1]]));
+const nameKey = (s, shape) => { const f = x => x.replace(/[\u0251\u0261\u0370-\u052f]/g, y => LOOKS[y] || y); const t = f(String(s || '').normalize('NFKC').replace(/[\s\u2800\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu, '')); return f(shape ? t.replace(/[I1|]/g, 'l').replace(/[^L]/g, x => x.toLowerCase()) : t.toLowerCase()); };
+const nameSame = (a, b) => nameKey(a) === nameKey(b) || nameKey(a, 1) === nameKey(b, 1);   // the second: a capital I or a 1 for an l, in any case but a capital L's (Ian isn't Lan)
+const chatNames = new Map(Object.entries((x => (x && typeof x === 'object' ? x : {}))(store.get('crewNames', null))).filter(([, l]) => l && l.n && typeof l.n === 'object')
+  .map(([i, l]) => [i, { r: l.r ?? null, n: l.n, num: l.num || {}, old: l.old || {}, miss: l.miss ? 1 : 0 }]));   // group id -> { r: the count it was read at, n: member id -> name, num: -> 2, 3… for a name someone else there already has, old: the names of members who left, miss: 1 when it needs reading }
+const crewNamesKeep = () => store.set('crewNames', Object.fromEntries(chatNames));
+const memberName = (l, mid) => l.n[mid] + (l.num[mid] ? ` (${l.num[mid]})` : '');
+const crewStranger = (c, mid) => !!mid && !(chatNames.get(c.i) || { n: {} }).n[mid];
+const namesDue = c => { const l = chatNames.get(c.i); return !l || !!l.miss || (c.rev != null && l.r !== c.rev); };
+function crewWho(c, x) {   // x: a post, a message or a boat ({ m: member id, by: the name typed in it })
+  if (x.m ? x.m === c.mid : x.id && crewMine(x.id)) return crewMe() || x.by;   // this phone's own
+  if (c.pr) return c.n || x.by;   // a friend: their name on this phone, which follows the pair's list
+  if (!x.m) return x.by;          // from before the server said who sent it (v0.23.1)
+  const l = chatNames.get(c.i); if (l && l.n[x.m]) return memberName(l, x.m);
+  const free = s => (l && Object.values(l.n).some(n => nameSame(n, s)) ? 'Someone' : s), by = free(x.by);   // not on the list: never under the name of someone who is
+  return !l || namesDue(c) ? by : `${free(l.old[x.m] || x.by)} (left the group)`;
+}
+function crewNamesTake(c, ms) {   // the member list as the server just gave it
+  if (!crews.some(x => x.i === c.i)) return;   // left while it was on its way
+  const was = chatNames.get(c.i), n = {}, num = {}, old = { ...(was && was.old) }, used = [];
+  for (const m of ms) { n[m.mid] = m.n; delete old[m.mid]; }
+  if (was) for (const [mid, x] of Object.entries(was.n)) if (!n[mid]) old[mid] = x;
+  // two members with one name: whoever had it first keeps it plain, the next one shows as "Pat (2)"
+  // (one past the highest number in use, not a count: Ai, AI and Al are 1, 2 and 3, though Ai and Al alone differ)
+  const rank = m => (was && was.n[m.mid] === m.n ? was.num[m.mid] || 1 : 1e6);
+  for (const m of ms.map((m, i) => [m, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(x => x[0])) {
+    const i = Math.max(0, ...used.filter(u => nameSame(u[0], m.n)).map(u => u[1])) + 1; used.push([m.n, i]); if (i > 1 && m.n !== 'Someone') num[m.mid] = i; }
+  chatNames.set(c.i, { r: c.rev ?? null, n, num, old: Object.fromEntries(Object.entries(old).slice(-60)) });
+  crewNamesKeep(); setTimeout(() => pushBook(), 0);
+  const ch = [];   // who is called something else now: said once (renameSay), also when the app is closed before it could be
+  for (const m of ms) { const p = was ? was.n[m.mid] : c.pr && c.fm === m.mid ? c.n : null; if (!m.me && p && p !== m.n && p !== 'Someone' && m.n !== 'Someone') ch.push([c.i, m.mid, p, m.n]); }
+  if (ch.length) { store.set('crewRenamed', store.get('crewRenamed', []).concat(ch).slice(-12)); renameSay(); }
+}
+let renameT = null;
+function renameSay() {   // after the check that's running, and after the toast on screen
+  clearTimeout(renameT); let l = store.get('crewRenamed', []); if (!Array.isArray(l) || !l.length || document.visibilityState !== 'visible') return;
+  if (crewBusy || !$('#toast').hidden) { renameT = setTimeout(renameSay, 700); return; }
+  store.set('crewRenamed', null);
+  l = l.map(([i, mid, a, b]) => ({ c: crewsOn().find(x => x.i === i), mid, a, b })).filter(x => x.c && !x.c.gone).sort((x, y) => (y.c.pr ? 1 : 0) - (x.c.pr ? 1 : 0));
+  l = l.filter((x, k) => !l.slice(0, k).some(y => y.a === x.a && y.b === x.b));   // a friend who is in your groups too: once
+  const say = ({ c, mid, a, b }) => c.pr ? `${a} is now called ${b}.${pals().some(x => x !== c && palOk(x) && nameSame(x.n, b)) ? ` You have another friend called ${b}.` : ''}`
+    : !crewWords() ? `A member of “${c.n}” changed their name.`
+    : `${a} in “${c.n}” is now called ${b}.${(chatNames.get(c.i) || { num: {} }).num[mid] ? ` Someone there already has that name, so it shows as “${memberName(chatNames.get(c.i), mid)}”.` : ''}`;
+  if (l.length) toast(l.slice(0, 3).map(say).join(' ') + (l.length > 3 ? ` And ${l.length - 3} more.` : ''), 7000);
+}
+const crewHas = g => crewsOn().some(x => !x.pr && x.i !== g.i && nameSame(x.n, g.n));   // another group of yours has this one's name
 const crewTitle = p => p.t === 'bite' ? `${p.sp || 'Fish'}${p.c ? ' ×' + p.c : ''}` : (p.n || 'Spot');
 const crewAgo = ts => { const m = Math.max(0, Math.round((Date.now() - ts) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
 const crewAgoShort = ts => { const m = Math.max(0, Math.round((Date.now() - ts) / 60000)); return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
 function cleanPost(d, p) {
   const la = +d.la, lo = +d.lo, ok = Number.isFinite(la) && Number.isFinite(lo) && inBox(la, lo);
-  return { id: String(p.id), ts: +p.ts, t: d.t === 'spot' ? 'spot' : 'bite', by: cleanStr(d.by, 30) || 'Someone', n: cleanStr(d.n, 60), sp: cleanStr(d.sp, 40),
+  return { id: String(p.id), ts: +p.ts, ...(CREW_MID(p.m) ? { m: p.m } : {}), t: d.t === 'spot' ? 'spot' : 'bite', by: cleanStr(d.by, 30) || 'Someone', n: cleanStr(d.n, 60), sp: cleanStr(d.sp, 40),
     c: Math.max(0, Math.min(999, Math.round(+d.c) || 0)), note: cleanStr(d.note, 300), ...(ok ? { la, lo } : {}) };
 }
 async function crewSeal(c, what, obj) {   // a member's name or the invite secret, scrambled for the group (the server keeps it, can't read it)
@@ -10355,43 +10441,84 @@ async function crewState(c, s) {   // who leads, and the current invite (the lea
   let ch = false;
   if (typeof s.rev === 'number') c.rev = s.rev;   // counts the group's membership changes: the members list is fetched again only when it moves
   if ('lead' in s && (s.lead || null) !== (c.lead || null)) { c.lead = s.lead || null; ch = true; }
-  if (s.inv) { const x = await crewUnseal(c, 'inv', s.inv); if (x && CREW_KEY.test(x.j || '') && x.j !== c.j) { c.j = x.j; ch = true; } }
+  if (s.inv) { const x = await crewUnseal(c, 'inv', s.inv); if (x && typeof x.j === 'string' && CREW_KEY.test(x.j) && x.j !== c.j) { c.j = x.j; ch = true; } }
   if (ch) saveCrews();
   if (c.own && !c.lead && c.mid) {   // the maker of a group from before leaders takes the lead
     try { const r = await crewFetch(`/v1/crews/${c.i}/claim`, { method: 'POST', headers: { Authorization: 'Bearer ' + c.m }, body: '{}' }); c.lead = r.lead; saveCrews(); }
     catch (e) { /* someone else got there first, or offline */ }
   }
 }
+const crewFilled = new Set();   // groups whose posts have been read since the app started
 async function crewSync(c, full = false) {   // new posts (all of them when full, which also drops deleted ones); returns those new here
   await crewReady(c); if (c.rn) await crewName(c).catch(() => {});
   const rt = await crewKeys(c), old = crewPosts(c.i), seen = new Set(old.map(p => p.id)), got = [], aad = new TextEncoder().encode(c.i);
-  let since = full ? 0 : old.reduce((m, p) => Math.max(m, p.ts), 0), j = null;
+  const fill = !full && !crewFilled.has(c.i) && old.some(p => !p.m);   // kept by a version that didn't keep who sent them: read once more, to have that
+  let since = full || fill ? 0 : old.reduce((m, p) => Math.max(m, p.ts), 0), j = null;
   for (let page = 0; page < 12; page++) {
     j = await crewFetch(`/v1/crews/${c.i}/posts?since=${since}`, { headers: { Authorization: 'Bearer ' + rt.tok } });
     if (c.gone || c.ls) { delete c.gone; delete c.ls; saveCrews(); renderCrews(); }   // the server knows this phone here after all
+    crewHear(c);   // Dec 15: when it last answered, to the day (crewIdle)
     if (c.pr) c.mx = j.max || 0;   // v0.30: a pair says max: 2 (a server from before pairs doesn't: friends.js then takes it back)
+    const now = srvSays(j.now);
     for (const p of j.posts || []) {
-      since = Math.max(since, +p.ts || 0);
+      if (!tsOk(p.ts, now)) continue; since = Math.max(since, p.ts);
       try { const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64uBytes(p.iv), additionalData: aad }, rt.key, b64uBytes(p.ct)); got.push(cleanPost(JSON.parse(new TextDecoder().decode(pt)), p)); }
       catch (e) { /* not made with this group's key: skipped */ }
     }
     if (!j.posts || j.posts.length < 200) break;
   }
-  if (j) { await crewState(c, j); if (typeof j.live === 'number') liveCount.set(c.i, j.live); if (j.cl) chatCl.set(c.i, +j.cl); }   // (how many share their location there: v3 servers; when its newest chat message came: v4)
-  const cut = Date.now() - CREW_DAYS * 864e5;
-  const list = (full ? got : old.concat(got.filter(p => !seen.has(p.id)))).filter(p => p.ts >= cut).sort((a, b) => b.ts - a.ts).slice(0, 400);
+  if (j) { await crewState(c, j); if (typeof j.live === 'number') liveCount.set(c.i, j.live); if (j.cl && tsOk(j.cl)) chatCl.set(c.i, j.cl); }   // (how many share their location there: v3 servers; when its newest chat message came: v4)
+  crewFilled.add(c.i); sentBack(c, old.concat(got));
+  const cut = Date.now() - CREW_DAYS * 864e5, now = new Set(got.map(p => p.id));
+  const list = (full ? got : old.filter(p => !now.has(p.id)).concat(got)).filter(p => p.ts >= cut).sort((a, b) => b.ts - a.ts).slice(0, 400);
   setCrewPosts(c.i, list);
+  if (namesDue(c) || (c.rev == null && got.some(p => crewStranger(c, p.m)))) await chatNamesLoad(c);   // the names on them, before anything says who wrote what
   return got.filter(p => !seen.has(p.id));
 }
+// Sending again after a failure (Dec 23): the group may have it and only the answer was lost, so the same words to the same group go with the
+// same delete token as before, by which the server knows them (within the hour) and answers with the one it has, instead of posting them twice
+// (for 5 minutes: the same words later are a new message). When a check brings it back first, it's marked as this phone's own and can be deleted here
+const SEND_AGAIN = 5 * 60e3, sendTok = new Map(Object.entries((x => (x && typeof x === 'object' ? x : {}))(store.get('sendTok', null))).filter(([, l]) => Array.isArray(l) && l.every(x => x && typeof x.del === 'string' && typeof x.at === 'number')));   // group id and what was sent -> [{ del, at }], one for each try that got no answer (a new one after 5 minutes)
+function sendKeep() { for (const [k, l] of sendTok) { const r = l.filter(x => Math.abs(Date.now() - x.at) < 60 * 60e3 && crews.some(c => k.startsWith(`${k[0]}|${c.i}|`))); if (r.length) sendTok.set(k, r); else sendTok.delete(k); } store.set('sendTok', sendTok.size ? Object.fromEntries(sendTok) : null); }
+if (sendTok.size) sendKeep();   // nothing older than an hour, or of a group you left, stays on the phone
+const sendOut = new Set();   // the ones on their way right now: their own answer says how they went
+function sendDel(k) { const l = sendTok.get(k) || [], x = l[l.length - 1]; if (x && Math.abs(Date.now() - x.at) < (x.got && !/"t":"bite"/.test(k) ? 60 * 60e3 : SEND_AGAIN)) return x.del; const del = randB64u(24); sendTok.set(k, l.concat({ del, at: Date.now() })); sendKeep(); return del; }
+// a try from more than 5 minutes ago that never got an answer: the group is checked for it before the same thing goes as a new one
+const sendOld = k => { const l = sendTok.get(k) || [], x = l[l.length - 1]; return !!x && !x.got && Math.abs(Date.now() - x.at) >= SEND_AGAIN; };
+function sentAfterAll(c, k, del, list) {   // the answer failed, but a check has already seen the item: it's sent
+  if (!sentBack(c, list)) return false;
+  const l = sendTok.get(k) || [], x = l.find(y => y.del === del); if (x && !x.got) return false;
+  if (x) { const r = l.filter(y => y !== x); if (r.length) sendTok.set(k, r); else sendTok.delete(k); sendKeep(); }
+  return true;
+}
+function sentGot(k, id, del) { const dels = store.get('crewDel', {}); dels[id] = del; store.set('crewDel', dels); const l = sendTok.get(k); if (l) { const r = l.filter(x => x.del !== del); if (r.length) sendTok.set(k, r); else sendTok.delete(k); } sendKeep(); }   // the group has it, under this id
+const postSame = p => JSON.stringify([p.t, p.n, p.sp, p.c, p.note, p.la ?? null, p.lo ?? null]);
+function sentBack(c, list) {   // from a check, over everything kept (an answer may fail only after the check saw the item): what this phone sent and got no answer for -> whether any was found
+  if (!sendTok.size) return false; let any = false;
+  for (const x of list) if (x.m && x.m === c.mid && !crewMine(x.id)) for (const [k, l] of sendTok) {
+    let same = false; try { same = x.t ? k.startsWith(`p|${c.i}|`) && postSame(cleanPost(JSON.parse(k.slice(c.i.length + 3)), x)) === postSame(x) : k === `c|${c.i}|${x.g ? x.g.i : ''}|${x.x}`; } catch (e) { same = false; }
+    const at = x.ts - chatSkew, open = same ? l.filter(y => !y.got && !sendOut.has(y.del)) : []; if (!open.length) continue;
+    const t = open.filter(y => y.at <= at + 60e3).pop(); if (!t) continue;   // the newest try made before the group got it; an older item with the same words is another one
+    sentGot(k, x.id, t.del); any = true;
+    // a chat message still in the box because "couldn't send": it went after all, so the box is emptied and the same words later are a new message.
+    // A spot whose form is still open: Send again within the hour is the same one, not a second (a bite: within the 5 minutes; the next one may be a new fish)
+    if (!x.t) { const f = chatOn() && chatView === c.i ? $('#chText') : null; if (f && f.value.trim() === x.x) { f.value = ''; toast('That message did go through.'); } }
+    else { sendTok.set(k, (sendTok.get(k) || []).concat({ ...t, got: 1 })); sendKeep(); toast(x.t === 'bite' ? 'That bite did go through.' : 'That spot did go through.'); }
+    break;
+  }
+  return any;
+}
+function crewStill(c) { keptCheck(); if (!crews.some(x => x.i === c.i)) throw Object.assign(new Error('left'), { status: 401, left: true }); }   // left in another copy of the app since this was opened: nothing more goes there (the server may not know of it yet)
 async function crewSend(c, body) {
   await crewReady(c);
-  const rt = await crewKeys(c), iv = crypto.getRandomValues(new Uint8Array(12)), del = randB64u(24);
+  const again = `p|${c.i}|${JSON.stringify(body)}`; if (sendOld(again)) await crewSync(c);
+  const rt = await crewKeys(c), iv = crypto.getRandomValues(new Uint8Array(12)), del = sendDel(again);
   const pt = new TextEncoder().encode(JSON.stringify({ v: 1, ...body, by: crewMe() }));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(c.i) }, rt.key, pt));
-  const r = await crewFetch(`/v1/crews/${c.i}/posts`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ct: bytesB64u(ct), iv: bytesB64u(iv), del: toHex(await sha256(del)), ...(body.t === 'bite' ? { notify: true } : {}) }) });   // notify: the others' phones buzz (v0.23)
-  const dels = store.get('crewDel', {}); dels[r.id] = del; store.set('crewDel', dels);
-  const seen = store.get('crewSeen', {}); seen[c.i] = Math.max(seen[c.i] || 0, r.ts); store.set('crewSeen', seen);
-  await crewSync(c);
+  crewStill(c); sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/posts`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ct: bytesB64u(ct), iv: bytesB64u(iv), del: toHex(await sha256(del)), ...(body.t === 'bite' ? { notify: true } : {}) }) }); } catch (e) { sendOut.delete(del); if (e.status !== 401 && sentAfterAll(c, again, del, crewPosts(c.i))) return; throw e; } finally { sendOut.delete(del); }   // notify: the others' phones buzz (v0.23)
+  sentGot(again, r.id, del);
+  const seen = store.get('crewSeen', {}); seen[c.i] = Math.max(seen[c.i] || 0, tsOk(r.ts) ? r.ts : 0); store.set('crewSeen', seen);
+  await crewSync(c).catch(() => {});   // it's sent: a check that fails right after doesn't make it unsent
 }
 async function crewDelete(c, pid) {   // their own post (its delete token), or any post when they lead the group
   const dels = store.get('crewDel', {}), del = dels[pid]; if (!del && !crewLeads(c)) return;
@@ -10415,15 +10542,29 @@ async function crewMembers(c) {   // [{ mid, ts, n, lead, me }], oldest first; n
   if ((r.lead || null) !== (c.lead || null)) { c.lead = r.lead || null; saveCrews(); }
   const ms = await Promise.all((r.members || []).map(async m => { const x = m.name ? await crewUnseal(c, 'name', m.name) : null;
     return { mid: m.mid, ts: m.ts, n: cleanStr(x && x.n, 30) || 'Someone', lead: m.mid === r.lead, me: m.mid === r.me }; }));
+  ms.rev = typeof r.rev === 'number' ? r.rev : null;   // which list this is: a removal says so (Dec 24)
   ms.leadAway = !!r.leadAway;   // the leader's phone hasn't checked the group in two weeks: a member can take over
   if (typeof r.rev === 'number') { c.rev = r.rev; crewMemMemo.set(c.i, { rev: r.rev, t: Date.now(), ms }); }
+  crewNamesTake(c, ms);
   return ms;
 }
-async function crewRemove(c, mid) {   // the leader: that phone's token stops working, and a new invite replaces the old link
+// Removing (rev, Dec 24): of the list the leader was looking at. When someone joined meanwhile the server removes nobody (409), or the newcomer would be handed the new link unseen
+async function crewRemove(c, mid, rev = null) {   // the leader: that phone's token stops working, and a new invite replaces the old link
   const j = randB64u(32), inv = bytesB64u(await sha256('sfc-join:' + j)), rt = await crewKeys(c);
   await crewFetch(`/v1/crews/${c.i}/members/${mid}/remove`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok },
-    body: JSON.stringify({ auth: toHex(await sha256(inv)), inv: await crewSeal(c, 'inv', { j }) }) });
+    body: JSON.stringify({ auth: toHex(await sha256(inv)), inv: await crewSeal(c, 'inv', { j }), ...(rev != null ? { rev } : {}) }) });
   c.j = j; saveCrews(); crewMemMemo.delete(c.i);
+}
+async function crewRemoveMany(c, mids, rev = null) {   // several at once, with one new invite (Dec 23). A server from before that (404) takes them one at a time. A failure on the way carries how many are out (done)
+  const j = randB64u(32), inv = bytesB64u(await sha256('sfc-join:' + j)), rt = await crewKeys(c); let n = 0;
+  try {
+    await crewFetch(`/v1/crews/${c.i}/members/remove`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok },
+      body: JSON.stringify({ mids, auth: toHex(await sha256(inv)), inv: await crewSeal(c, 'inv', { j }), ...(rev != null ? { rev } : {}) }) });
+    c.j = j; saveCrews(); crewMemMemo.delete(c.i);
+  } catch (e) {
+    if (e.status !== 404) throw e;
+    for (const mid of mids) { try { await crewRemove(c, mid); } catch (e2) { if (e2.status !== 404) { e2.done = n; throw e2; } } n++; }   // (404 here: already out)
+  }
 }
 async function crewHandOff(c, mid) { const rt = await crewKeys(c); const r = await crewFetch(`/v1/crews/${c.i}/members/${mid}/lead`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: '{}' }); c.lead = r.lead; saveCrews(); crewMemMemo.delete(c.i); }
 async function crewClaim(c) { await crewReady(c); const rt = await crewKeys(c); const r = await crewFetch(`/v1/crews/${c.i}/claim`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: '{}' }); c.lead = r.lead; saveCrews(); crewMemMemo.delete(c.i); }
@@ -10436,7 +10577,7 @@ function crewInvite(c) {
 }
 function crewFromLink(s) {   // "#crew=…" or a pasted message with the link in it -> { i, k, j, n }, or null
   const m = /#crew=([\w-]+)/.exec(s || ''); if (!m) return null;
-  try { const d = JSON.parse(unb64u(m[1])); if (CREW_ID.test(d.i) && CREW_KEY.test(d.k) && (d.j == null || CREW_KEY.test(d.j))) return { i: d.i, k: d.k, ...(d.j ? { j: d.j } : {}), n: cleanStr(d.n, 40) || 'Fishing group' }; } catch (e) { /* damaged */ }
+  try { const d = JSON.parse(unb64u(m[1])); if (keysOk(d)) return { i: d.i, k: d.k, ...(d.j ? { j: d.j } : {}), n: cleanStr(d.n, 40) || 'Fishing group' }; } catch (e) { /* damaged */ }
   return null;
 }
 // backups: the groups' keys and this phone's place in them (its member token), so a restored phone is still in its groups
@@ -10446,11 +10587,12 @@ const groupsOut = () => crews.length ? { groups: crews.map(({ i, k, j, n, at, ow
 function groupsIn(d) {   // from a backup file: the groups this phone isn't already in; returns how many
   let n = 0; keptCheck();
   for (const g of Array.isArray(d.groups) ? d.groups.slice(0, 400) : []) {   // (v0.30: 400, was 50: up to 100 friends come along too)
-    if (!g || !CREW_ID.test(g.i || '') || !CREW_KEY.test(g.k || '') || crews.some(x => x.i === g.i)) continue;
-    const m = CREW_KEY.test(g.m || '') ? g.m : null, pr = g.pr === 1;   // pr: a friend (its name may be '' while the link waits)
+    if (g && typeof g === 'object' && g.j != null && !(typeof g.j === 'string' && CREW_KEY.test(g.j))) delete g.j;   // only the invite is damaged: the group still comes back, without it
+    if (!keysOk(g) || crews.some(x => x.i === g.i)) continue;
+    const m = typeof g.m === 'string' && CREW_KEY.test(g.m) ? g.m : null, pr = g.pr === 1;   // pr: a friend (its name may be '' while the link waits)
     crews.push({ i: g.i, k: g.k, n: pr ? cleanStr(g.n, 30) : cleanStr(g.n, 40) || 'Fishing group', at: okNum(g.at, 0, 1e14) ? g.at : Date.now(), own: g.own === true,
-      ...(CREW_KEY.test(g.j || '') ? { j: g.j } : {}), ...(m ? { m } : {}), ...(m && /^[\w-]{16}$/.test(g.mid || '') ? { mid: g.mid } : {}),
-      ...(pr ? { pr: 1 } : {}), ...(pr && /^[\w-]{16}$/.test(g.fm || '') ? { fm: g.fm } : {}), ...(pr && g.kp === 1 ? { kp: 1 } : {}) }); n++;
+      ...(g.j ? { j: g.j } : {}), ...(m ? { m } : {}), ...(m && CREW_MID(g.mid) ? { mid: g.mid } : {}),
+      ...(pr ? { pr: 1 } : {}), ...(pr && CREW_MID(g.fm) ? { fm: g.fm } : {}), ...(pr && g.kp === 1 ? { kp: 1 } : {}) }); n++;
   }
   const kept = d.kept && typeof d.kept === 'object' ? d.kept : {}, all = store.get('crewKept', {});   // kept messages, for groups this phone is in
   for (const [gi, list] of Object.entries(kept)) if (CREW_ID.test(gi) && crews.some(x => x.i === gi) && Array.isArray(list)) {
@@ -10465,21 +10607,27 @@ function groupsIn(d) {   // from a backup file: the groups this phone isn't alre
   if (n) { saveCrews(); if (!crewMe() && cleanStr(d.me, 30)) store.set('crewMe', cleanStr(d.me, 30)); renderCrews(); drawCrew(); crewPoll(true); }
   return n;
 }
-const GONE_DAYS = 3;
+const GONE_DAYS = 3, IDLE_DAYS = 180;
+// Dec 15: the relay deletes a group with no activity for 6 months (it then answers as for a group that never existed). A phone that last
+// heard from the group that long ago (crewHeard; before it was kept, the newest of joining and the posts and chat kept here) says so plainly
+const crewIdle = c => { const last = crewHeard(c) || Math.max(c.at || 0, ...crewPosts(c.i).map(p => +p.ts || 0), ...crewChat(c.i).map(m => +m.ts || 0));
+  return Date.now() - last >= IDLE_DAYS * 864e5; };
 function crewGone(c) {   // the server says this phone isn't in the group: removed by its leader, the link was replaced, or the server is wrong
   // v0.18.4: one such answer used to wipe the group and its key from the phone at once, so a server fault would have emptied every phone for good.
   // Now the group stays, marked, and is dropped only if the server still says so three days later. A good answer in between clears the mark.
   keptCheck(); if (!crews.includes(c)) return;   // left in another window meanwhile: nothing to say
+  LIVEPOS.delete(c.i); drawLive();   // its boats go from the map at once
   if (c.pr && friendsCall('gone', c)) return;   // v0.30: a friendship that ended (friends.js says so in its own words, and keeps the saved chat 14 days)
-  if (!c.gone) { c.gone = Date.now(); saveCrews(); renderCrews();
-    toast(`The server says this phone is no longer in “${c.n}”. It stays here for ${GONE_DAYS} days in case that’s a mistake. If you were removed, ask someone in it for the new invite link.`, 8000); return; }
+  if (!c.gone && crewIdle(c)) { c.gone = Date.now(); saveCrews(); liveDrop(c); renderCrews(); toast(`This phone hadn’t checked “${c.n}” for 6 months, and the server doesn’t know it there any more: the group ended, or you were removed. It comes off this phone in ${GONE_DAYS} days.`, 9000); return; }
+  if (!c.gone) { const shared = !!liveShare && liveShare.to.includes(c.i); c.gone = Date.now(); saveCrews(); liveDrop(c); renderCrews(); liveCardFresh();   // (Dec 23: nor does the app say it's still sending your position there)
+    toast(`The server says this phone is no longer in “${c.n}”${shared ? ', so sharing your location there has stopped' : ''}. It stays here for ${GONE_DAYS} days in case that’s a mistake. If you were removed, ask someone in it for the new invite link.`, 8000); return; }
   if (Date.now() - c.gone < GONE_DAYS * 864e5) return;
   crewLeave(c, true); if (crewView === c.i) { $('#crewCard').hidden = true; crewView = null; }
   toast(`“${c.n}” was taken off this phone: the server hasn’t known this phone in it for ${GONE_DAYS} days.`, 6500);
 }
 // ----- the group card: join, a group's posts and members, a new group, telling the group -----
 const cwHead = t => `<div class="lf-head"><strong>${t}</strong><button class="x" type="button" data-cx aria-label="Close">×</button></div>`;
-const PRIV = 'Only phones with the group’s invite link can read it. Posts and chat messages are scrambled on the phone with a key that’s only in the link, so our server can’t read them (it sees when things are sent and how big they are). Anyone who ever had the link holds the key, including someone later removed. Posts are gone after 30 days, messages after 14. Whoever made the group leads it and can remove people.';
+const PRIV = 'Only phones with the group’s invite link can read it. Posts and chat messages are scrambled on the phone with a key that’s only in the link, so our server can’t read them (it sees when things are sent and how big they are). It also sees each phone’s notification address (which could link one phone across its groups), which member sent each post and chat message, who leads, the day each member last checked in, who is sharing their live location and when, and whether a group is just two friends. A group with no activity for 6 months is deleted, and a group nobody has opened since this update is cleaned up the first time anyone opens it. Anyone who ever had the link holds the key, including someone later removed. Posts are gone after 30 days, messages after 14. Whoever made the group leads it and can remove people.';
 function crewCard(html, wire, kind = '') {
   const el = $('#crewCard'); el.innerHTML = html; el.hidden = false; el.scrollTop = 0; el.dataset.kind = kind; el.onclick = null;   // kind: 'live' for the 📡 card, which refreshes itself; 'chat' (v0.23), whose taps it handles itself
   el.querySelectorAll('[data-cx]').forEach(b => b.onclick = () => { el.hidden = true; crewView = null; crewPending = null; });
@@ -10492,8 +10640,8 @@ function takeMe(el, ask = 'Add your name so the group knows who posted.') {
   store.set('crewMe', v); return true;
 }
 function crewJoinCard(c) {
-  crewPending = c;
-  crewCard(`${cwHead(`<i class="ic ic-groups" aria-hidden="true"></i> Join “${esc(c.n)}”?`)}<p>A private code group: its members share spots and hot bites. ${PRIV}</p>${meField()}
+  crewPending = c; crewView = null;
+  crewCard(`${cwHead(`<i class="ic ic-groups" aria-hidden="true"></i> Join “${esc(c.n)}”?`)}<p>A private code group: its members share spots and hot bites. ${PRIV}</p>${crewHas(c) ? `<p class="frwarn"><i class="ic ic-alert" aria-hidden="true"></i> You already have a group called “${esc(c.n)}”. This is a different one with the same name. Join only if you know who sent it.</p>` : ''}${meField()}
     <div class="row"><button type="button" class="btn big" id="cwJoin">Join the group</button><button type="button" class="btn ghost" data-cx>Not now</button></div>`, el => {
     el.querySelector('#cwJoin').onclick = async () => {
       if (!takeMe(el)) return;
@@ -10507,7 +10655,8 @@ async function crewJoinGo(j) {   // join a group from its link's { i, k, j, n } 
   const seen = store.get('crewSeen', {}); seen[j.i] = Date.now(); store.set('crewSeen', seen);
   const c = crews.find(x => x.i === j.i);
   try { await crewSync(c, true); toast(`You’re in “${c.n}”. Its posts show in Groups and on the map.`, 4500); crewOpen(c.i); }
-  catch (e) { if (e.status === 401) { crewLeave(c, true); toast('That invite link doesn’t work: the group isn’t on the server, or its leader replaced the link. Ask for a new one.', 6000); $('#crewCard').hidden = true; } else { toast('Joined. Can’t reach the group right now; you’ll be added when you’re back online.', 5000); crewOpen(c.i); } }
+  catch (e) { if (e.status === 401) { crewLeave(c, true); toast('That invite link doesn’t work: the group isn’t on the server, or its leader replaced the link. Ask for a new one.', 6000); $('#crewCard').hidden = true; } else if (e.status === 429) { toast('Lots of people joined this group just now. You’ll be added in a few minutes.', 6000); crewOpen(c.i); }   // Dec 15: the relay holds back a busy group's joins; the next check (crewPoll, crewReady) joins
+    else { toast('Joined. Can’t reach the group right now; you’ll be added when you’re back online.', 5000); crewOpen(c.i); } }
   renderCrews(); drawCrew();
 }
 function crewAsk(c) { if (crews.some(x => x.i === c.i)) { toast(`You’re already in “${c.n}”.`); crewOpen(c.i); } else crewJoinCard(c); }
@@ -10528,15 +10677,18 @@ function checkCrewLink(e) {
   homeHook('show', 'groups'); crewAsk(c);
 }
 function crewPostHtml(c, p) {
-  return `<li data-p="${esc(p.id)}"><span class="cwi">${p.t === 'bite' ? '<i class="ic ic-hotbite" aria-hidden="true"></i>' : '<i class="ic ic-mark" aria-hidden="true"></i>'}</span><div class="cwt"><b>${esc(crewTitle(p))}</b> <small>${esc(p.by)} · ${crewAgo(p.ts)}</small>
+  return `<li data-p="${esc(p.id)}"><span class="cwi">${p.t === 'bite' ? '<i class="ic ic-hotbite" aria-hidden="true"></i>' : '<i class="ic ic-mark" aria-hidden="true"></i>'}</span><div class="cwt"><b>${esc(crewTitle(p))}</b> <small>${esc(crewWho(c, p))} · ${crewAgo(p.ts)}</small>
     ${p.note ? `<p>${esc(p.note)}</p>` : ''}<div class="cwb">${p.la != null ? '<button type="button" class="btn ghost" data-show>Show</button>' : ''}${p.t === 'spot' && p.la != null ? '<button type="button" class="btn ghost" data-save>Save to my spots</button>' : ''}${crewMine(p.id) || (crewLeads(c) && !c.pr) ? '<button type="button" class="btn ghost" data-del>Delete</button>' : ''}</div></div></li>`;
 }
 function crewMemHtml(c, ms) {   // everyone in the group; the leader gets Make leader and Remove beside the others
-  const L = crewLeads(c), take = c.mid ? ' <button type="button" class="btn ghost" data-claim><i class="ic ic-crown" aria-hidden="true"></i> Lead it</button>' : '';
+  const L = crewLeads(c), many = L && ms.filter(m => !m.me).length > 1, nm = m => { const l = chatNames.get(c.i); return l && l.n[m.mid] ? memberName(l, m.mid) : m.n; }, take = c.mid ? ' <button type="button" class="btn ghost" data-claim><i class="ic ic-crown" aria-hidden="true"></i> Lead it</button>' : '';
   return (!ms.some(m => m.lead) ? `<li class="cwnone">Nobody leads this group yet.${take}</li>` : ms.leadAway && !L ? `<li class="cwnone">Its leader hasn’t opened the group in two weeks, so someone else can take over.${take}</li>` : '')
-    + ms.map(m => `<li data-m="${esc(m.mid)}"><span class="cwmn"><b>${esc(m.n)}</b>${m.me ? ' (you)' : ''}${m.lead ? ' · <i class="ic ic-crown" aria-hidden="true"></i> leader' : ''} <small>joined ${crewAgo(m.ts)}</small></span>
-      ${L && !m.me ? '<span class="cwmb"><button type="button" class="btn ghost" data-handoff><i class="ic ic-crown" aria-hidden="true"></i> Make leader</button><button type="button" class="btn ghost cwrm" data-rm>Remove</button></span>' : ''}</li>`).join('');
+    + ms.map(m => `<li data-m="${esc(m.mid)}">${many && !m.me ? `<label class="cwpick"><input type="checkbox" data-pick aria-label="Pick ${esc(nm(m))} to remove"></label>` : ''}<span class="cwmn"><b>${esc(nm(m))}</b>${m.me ? ' (you)' : ''}${m.lead ? ' · <i class="ic ic-crown" aria-hidden="true"></i> leader' : ''} <small>joined ${crewAgo(m.ts)}</small></span>
+      ${L && !m.me ? '<span class="cwmb"><button type="button" class="btn ghost" data-handoff><i class="ic ic-crown" aria-hidden="true"></i> Make leader</button><button type="button" class="btn ghost cwrm" data-rm>Remove</button></span>' : ''}</li>`).join('')
+    + (many ? '<li class="cwmany" hidden><button type="button" class="btn ghost cwrm" id="cwRmMany"></button></li>' : '');   // Dec 23: more than one ticked: out together
 }
+const MEM_CHANGED = 'Someone joined while you were looking, so nobody was removed. Check the list and try again.';
+const memTicked = () => $$('#cwMemList [data-pick]:checked').map(x => x.closest('[data-m]'));   // the members the leader has ticked: while there are any, a check doesn't draw the card again
 function crewOpen(id, refresh = true) {
   const c = crews.find(x => x.i === id); if (!c) return;
   if (c.pr) { if (CFG.friends) friendsCall('open', id, refresh); return; }   // v0.30: a friend has their own card (friends.js), never the group card
@@ -10547,43 +10699,78 @@ function crewOpen(id, refresh = true) {
     <p class="fine">${ps.length} post${ps.length === 1 ? '' : 's'} in the last 30 days. ${PRIV}</p>
     <details class="cwmem" id="cwMem"><summary><i class="ic ic-groups" aria-hidden="true"></i> Members<span id="cwMemN"></span></summary><ul class="cwmlist" id="cwMemList"><li class="cwnone">${crewApi() ? 'Loading…' : 'Not available.'}</li></ul></details>
     <div class="row"><button type="button" class="btn" id="cwInv"><i class="ic ic-mail" aria-hidden="true"></i> Invite someone</button><button type="button" class="btn ghost" id="cwRe">↻ Refresh</button><button type="button" class="btn ghost" id="cwLeave">Leave</button></div>
+    <div class="row" id="cwLeaveMore" hidden><button type="button" class="btn ghost" id="cwLeaveDel">Leave and delete what I shared</button><p class="fine">That also deletes your posts and messages here for everyone. They can’t be deleted from this phone once you’ve left.</p></div>
     <details class="cwlink"><summary>Invite link</summary><input class="txt" readonly id="cwLink" value="${esc(crewLink(c))}" aria-label="Invite link"></details>`, el => {
     el.querySelector('#cwInv').onclick = () => crewInvite(c);
     if (el.querySelector('#cwChat')) el.querySelector('#cwChat').onclick = () => crewChatOpen(id);
     el.querySelector('#cwRe').onclick = async () => { try { await crewSync(c, true); crewOpen(id, false); renderCrews(); drawCrew(); } catch (e) { if (e.status === 401) crewGone(c); else toast('Can’t reach the group right now.'); } };
     el.querySelector('#cwLink').onfocus = e => e.target.select();
-    const lv = el.querySelector('#cwLeave');
-    lv.onclick = () => { if (lv.dataset.armed !== '1') { lv.dataset.armed = '1'; const kn = crewKept(c.i).length; lv.textContent = `Tap again to leave${crewLeads(c) ? ' (the longest-standing member leads)' : ''}${kn ? ` · your ${kn} kept message${kn === 1 ? '' : 's'} go too` : ''}`; setTimeout(() => { lv.dataset.armed = ''; lv.textContent = 'Leave'; }, 5000); return; }
+    const lv = el.querySelector('#cwLeave'), more = el.querySelector('#cwLeaveMore'), dl = el.querySelector('#cwLeaveDel');
+    dl.onclick = async () => {   // Dec 23: your own posts and messages first, while the server still lets this phone delete them; then you leave
+      dl.disabled = lv.disabled = true; dl.textContent = 'Deleting…'; crewView = null;   // (no check draws the card again meanwhile)
+      const up = () => dl.isConnected && !el.hidden, r = await crewWipe(c, (n, of) => { dl.textContent = `Deleting ${n} of ${of}…`; });
+      if (r.out) { crewLeave(c, true); if (up()) el.hidden = true; toast(`The server doesn’t know this phone in “${c.n}” any more, so nothing could be deleted. It’s off this phone now.`, 7000); return; }
+      if (r.left) { if (up()) crewOpen(id, false); renderCrews(); drawCrew(); toast(`${r.left < 0 ? 'Couldn’t reach the group, so nothing was deleted.' : `Deleted ${r.done}. ${r.left} couldn’t be deleted right now.`} You’re still in “${c.n}”, so you can try again when you have signal.`, 7000); return; }
+      crewLeave(c); if (up()) el.hidden = true;
+      toast(`You left “${c.n}”. ${r.done ? `Deleted what you shared there (${r.done}). Anyone who already saw it may still have it.` : 'There was nothing of yours to delete.'}${r.cant ? ` ${r.cant} from before can’t be deleted from this phone: posts go after 30 days, messages after 14.` : ''}`, 7000);
+    };
+    lv.onclick = () => { if (lv.dataset.armed !== '1') { lv.dataset.armed = '1'; more.hidden = false; const kn = crewKept(c.i).length; const alone = memN === 1 && !!c.j;   // (the list was read as this card opened. No invite of its own: a group from the first week, which may stay)
+      lv.textContent = `Tap again to leave${alone ? '. You’re the last one here, so the group, its posts and its invite link are deleted' : crewLeads(c) ? ' (the longest-standing member leads)' : ''}${kn ? ` · your ${kn} kept message${kn === 1 ? '' : 's'} go too` : ''}`; setTimeout(() => { lv.dataset.armed = ''; lv.textContent = 'Leave'; if (!dl.disabled) more.hidden = true; }, 8000); return; }
       crewLeave(c); el.hidden = true; toast(`You left “${c.n}”.`); };
     el.querySelector('.cwlist').onclick = async e => {
       const li = e.target.closest('li[data-p]'); if (!li) return; const p = crewPosts(id).find(x => x.id === li.dataset.p); if (!p) return;
       if (e.target.closest('[data-show]')) { el.hidden = true; map.setView([p.la, p.lo], Math.max(map.getZoom(), 13)); showReadout(L.latLng(p.la, p.lo), crewSpot(c, p)); }
-      else if (e.target.closest('[data-save]')) addSpots([{ name: p.n || `${p.by}’s spot`, lat: p.la, lon: p.lo, type: 'fish' }], c.n);
+      else if (e.target.closest('[data-save]')) addSpots([{ name: p.n || `${crewWho(c, p)}’s spot`, lat: p.la, lon: p.lo, type: 'fish' }], c.n);
       else if (e.target.closest('[data-del]')) { const b = e.target.closest('[data-del]');
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to delete'; return; }
         try { await crewDelete(c, p.id); crewOpen(id, false); renderCrews(); drawCrew(); toast('Deleted for the whole group.'); } catch (err) { toast('Couldn’t delete it right now.'); } }
     };
-    const list = el.querySelector('#cwMemList');
-    if (crewApi()) crewMembers(c).then(ms => {
+    const list = el.querySelector('#cwMemList'); let listRev = null, memN = 0;   // which member list is on screen, and how many are on it
+    if (crewApi()) crewMembers(c).then(ms => { listRev = ms.rev; memN = ms.length;
       if (crewView !== id || !list.isConnected) return;
       el.querySelector('#cwMemN').textContent = ` (${ms.length})`; list.innerHTML = crewMemHtml(c, ms); el.querySelector('.cwlead').hidden = !crewLeads(c);
       if (crewLeads(c) || !ms.some(m => m.lead) || ms.leadAway) el.querySelector('#cwMem').open = true;   // the leader sees it open; so does a group that needs one
       el.querySelector('#cwLink').value = crewLink(c);
     }).catch(err => { if (err.status === 401) crewGone(c); else if (list.isConnected) list.innerHTML = '<li class="cwnone">Can’t reach the group right now.</li>'; });
+    list.onchange = () => { const n = memTicked().length, b = list.querySelector('#cwRmMany'); if (!b) return; b.closest('li').hidden = n < 1; b.dataset.armed = ''; b.textContent = `Remove ${n} member${n === 1 ? '' : 's'}`; };
     list.onclick = async e => {
       const b = e.target.closest('button'); if (!b) return;
+      if (b.id === 'cwRmMany') {
+        const who = memTicked(), nms = who.map(li => li.querySelector('b').textContent), all = nms.length > 3 ? `${nms.length} members` : nms.length > 1 ? `${nms.slice(0, -1).join(', ')} and ${nms[nms.length - 1]}` : nms[0]; if (!who.length) return;
+        if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = `Tap again to remove ${all}`; return; }
+        b.disabled = true;
+        try { await crewRemoveMany(c, who.map(li => li.dataset.m), listRev); toast(`Removed ${all}. The old invite link no longer works; everyone still in “${c.n}” gets the new one.`, 6500); }
+        catch (err) { crewMemMemo.delete(c.i); toast(err.done ? `Removed ${err.done} of ${who.length}, then couldn’t reach the group. Try the rest again.` : err.status === 409 ? MEM_CHANGED : err.status === 403 ? 'Only the group’s leader can do that.' : 'Couldn’t reach the group. Try again.', 5000); }
+        crewOpen(id, false); renderCrews(); return;
+      }
       if (b.dataset.claim != null) { try { await crewClaim(c); toast(`You lead “${c.n}” now.`); } catch (err) { toast(err.status === 409 ? 'Its leader is back, or someone else just took over.' : 'Couldn’t reach the group.'); } crewOpen(id, false); renderCrews(); return; }
       const li = b.closest('[data-m]'); if (!li) return; const mid = li.dataset.m, name = li.querySelector('b').textContent;
       if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = b.dataset.rm != null ? `Tap again to remove ${name}` : `Tap again: ${name} leads`; return; }
       b.disabled = true;
       try {
-        if (b.dataset.rm != null) { await crewRemove(c, mid); toast(`Removed ${name}. The old invite link no longer works; everyone still in “${c.n}” gets the new one.`, 6500); }
+        if (b.dataset.rm != null) { await crewRemove(c, mid, listRev); toast(`Removed ${name}. The old invite link no longer works; everyone still in “${c.n}” gets the new one.`, 6500); }
         else { await crewHandOff(c, mid); toast(`${name} leads “${c.n}” now.`); }
-      } catch (err) { toast(err.status === 403 ? 'Only the group’s leader can do that.' : 'Couldn’t reach the group. Try again.'); }
+      } catch (err) { crewMemMemo.delete(c.i); toast(err.status === 409 && b.dataset.rm != null ? MEM_CHANGED : err.status === 403 ? 'Only the group’s leader can do that.' : 'Couldn’t reach the group. Try again.', 5000); }
       crewOpen(id, false); renderCrews();
     };
   });
-  if (refresh) crewSync(c, true).then(() => { if (crewView === id && !$('#crewCard').hidden) crewOpen(id, false); renderCrews(); drawCrew(); }).catch(e => { if (e.status === 401) crewGone(c); });
+  if (refresh) crewSync(c, true).then(() => { if (crewView === id && !$('#crewCard').hidden && !memTicked().length) crewOpen(id, false); renderCrews(); drawCrew(); }).catch(e => { if (e.status === 401) crewGone(c); });
+}
+async function crewWipe(c, say) {   // Dec 23: deletes this phone's own posts and messages in a group (what it has the delete tokens for; the server's lists say which) -> { done, left, cant }; left: -1 when the group couldn't be read, out: the server doesn't know this phone in it
+  const mine = new Map(); let done = 0, left = 0, cant = 0;
+  try {
+    await crewReady(c); const rt = await crewKeys(c), dels = store.get('crewDel', {});
+    for (const kind of ['posts', 'chat']) for (let since = 0, page = 0; page < 12; page++) {
+      const j = await crewFetch(`/v1/crews/${c.i}/${kind}?since=${since}`, { headers: { Authorization: 'Bearer ' + rt.tok } }), l = j[kind] || [], now = srvSays(j.now);
+      for (const p of l) { if (tsOk(p.ts, now)) since = Math.max(since, p.ts); if (dels[p.id] || (p.m === c.mid && crewLeads(c))) mine.set(String(p.id), kind); else if (p.m === c.mid) cant++; }
+      if (l.length < 200) break;
+    }
+  } catch (e) { return { done, left: -1, cant, out: e.status === 401 }; }   // (401: not in it any more, so the server won't take a delete from this phone)
+  for (const [id, kind] of mine) {
+    say(done + left + 1, mine.size);
+    try { await (kind === 'chat' ? chatDelete(c, id) : crewDelete(c, id)); done++; } catch (e) { left++; }
+  }
+  return { done, left, cant };
 }
 function crewLeave(c, quiet) {   // quiet: the server already doesn't know this phone in it (removed), so there's nothing to tell it
   // -> a promise of 'sent' (the server has it, or already didn't know this phone), 'queued' (it failed: tried again with each check) or 'none' (nothing to send)
@@ -10593,9 +10780,10 @@ function crewLeave(c, quiet) {   // quiet: the server already doesn't know this 
     const l = store.get('crewLeaving', []); l.push({ i: c.i, m: c.m, at: Date.now() }); store.set('crewLeaving', l.slice(-20));   // v0.23.1: no signal: tried again with each check
     return 'queued';
   });
-  liveDrop(c); LIVEPOS.delete(c.i); liveCount.delete(c.i);
-  const was = crews.find(x => x.i === c.i); crews = crews.filter(x => x !== was); saveCrews(was); setCrewPosts(c.i, null); crewRT.delete(c.i); crewMemMemo.delete(c.i);
-  setCrewChat(c.i, null); setCrewKept(c.i, null); chatCl.delete(c.i); if (chatView === c.i) chatStop();   // v0.23: its chat and kept messages go too (the server drops this phone's push address)
+  liveDrop(c, !quiet); LIVEPOS.delete(c.i); liveCount.delete(c.i);
+  how.then(r => { if (r === 'sent') liveWaitOver(c.i); });   // the server has the leave, which takes your position down too
+  const was = crews.find(x => x.i === c.i); crews = crews.filter(x => x !== was); saveCrews(was); setCrewPosts(c.i, null); crewRT.delete(c.i); crewMemMemo.delete(c.i); if (chatNames.delete(c.i)) crewNamesKeep();
+  sendKeep(); setCrewChat(c.i, null); setCrewKept(c.i, null); chatCl.delete(c.i); if (chatView === c.i) chatStop();   // v0.23: its chat and kept messages go too (the server drops this phone's push address)
   { const r = store.get('pushReg', {}); delete r[c.i]; store.set('pushReg', r); const mu = store.get('pushMute', {}); delete mu[c.i]; store.set('pushMute', mu); }
   renderCrews(); drawCrew(); drawLive();
   return how;
@@ -10626,25 +10814,25 @@ function crewNewCard() {
 function crewTellCard(ll) {
   const to0 = targets();   // v0.30: friends first, then groups
   if (!to0.length) { crewNewCard(); return; }
-  let last = store.get('crewLast', []).filter(i => to0.some(c => c.i === i)); if (!last.length) last = [to0[0].i];   // the groups that got your last post
+  const was = (x => (Array.isArray(x) ? x : []))(store.get('crewLast', null)), last = was.filter(i => to0.some(c => c.i === i)), ask = to0.length > 1 || (was.length > 0 && !last.length);   // the groups that got your last post; nobody else is picked for you (Dec 24: a spot must not go to another group because the usual one is gone)
   crewCard(`${cwHead(`<i class="ic ic-groups" aria-hidden="true"></i> ${TELL}`)}<p class="fine">${esc(gps(ll))}</p>
-    ${to0.length > 1 ? `<p class="lf">Send to</p><div class="chips" id="cwWhich" role="group" aria-label="Send to">${to0.map(c => `<button type="button" data-g="${esc(c.i)}" aria-pressed="${last.includes(c.i)}"${last.includes(c.i) ? ' class="on"' : ''}>${emo(esc(crewLabel(c)))}</button>`).join('')}</div>` : `<p><b>${emo(esc(crewLabel(to0[0])))}</b></p>`}
+    ${ask ? `<p class="lf">Send to</p><div class="chips" id="cwWhich" role="group" aria-label="Send to">${to0.map(c => `<button type="button" data-g="${esc(c.i)}" aria-pressed="${last.includes(c.i)}"${last.includes(c.i) ? ' class="on"' : ''}>${emo(esc(crewLabel(c)))}</button>`).join('')}</div>` : `<p><b>${emo(esc(crewLabel(to0[0])))}</b></p>`}
     <div class="chips" id="cwKind" role="group" aria-label="What to send"><button type="button" data-k="bite" class="on"><i class="ic ic-hotbite" aria-hidden="true"></i> Hot bite here</button><button type="button" data-k="spot"><i class="ic ic-mark" aria-hidden="true"></i> A spot</button></div>
     <label class="lf" data-k="bite">Fish <select id="cwSp">${SPECIES.map(s => `<option>${esc(s)}</option>`).join('')}</select></label>
     <label class="lf" data-k="bite">How many (optional) <input class="txt" id="cwN" type="number" min="0" max="999" inputmode="numeric"></label>
     <label class="lf" data-k="spot" hidden>Spot name <input class="txt" id="cwSpot" maxlength="60" placeholder="like Kelp edge"></label>
     <label class="lf">Note (optional) <input class="txt" id="cwNote" maxlength="200" placeholder="bait, depth, what’s working"></label>${meField()}
-    <div class="row"><button type="button" class="btn big" id="cwSend">Send to the group</button></div><p class="fine">Only ${CFG.friends ? 'the friends and groups you pick see' : 'the group sees'} it. It’s scrambled before it leaves your phone.</p>`, el => {
+    <div class="row"><button type="button" class="btn big" id="cwSend">Send</button></div><p class="fine">Only ${CFG.friends ? 'the friends and groups you pick see' : 'the group sees'} it. It’s scrambled before it leaves your phone.</p>`, el => {
     let kind = 'bite';
     const which = el.querySelector('#cwWhich'), picked = () => which ? [...which.querySelectorAll('button.on')].map(b => crews.find(c => c.i === b.dataset.g)).filter(Boolean) : [to0[0]];
-    const sendLbl = () => { const p = picked(), n = p.length; el.querySelector('#cwSend').textContent = !n || (!p.some(c => c.pr) && n === 1) ? 'Send to the group' : !p.some(c => c.pr) ? `Send to ${n} groups` : `Send to ${toWords(p)}`; };
+    const sendLbl = () => { const p = picked(), n = p.length; el.querySelector('#cwSend').textContent = !n ? 'Send' : n > 1 && !p.some(c => c.pr) ? `Send to ${n} groups` : `Send to ${toWords(p)}`; };
     if (which) which.onclick = e => { const b = e.target.closest('button[data-g]'); if (!b) return; const on = !b.classList.contains('on'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); sendLbl(); };
     sendLbl();
     el.querySelector('#cwKind').onclick = e => { const b = e.target.closest('button[data-k]'); if (!b) return; kind = b.dataset.k;
       el.querySelectorAll('#cwKind button').forEach(x => x.classList.toggle('on', x === b)); el.querySelectorAll('label[data-k]').forEach(l => { l.hidden = l.dataset.k !== kind; }); };
     el.querySelector('#cwSend').onclick = async e => {
       if (!takeMe(el)) return;
-      const to = picked(), b = e.target, note = el.querySelector('#cwNote').value.trim().slice(0, 200);
+      const to = picked().filter(c => !c.gone), b = e.target, note = el.querySelector('#cwNote').value.trim().slice(0, 200);
       if (!to.length) { toast(to0.some(c => c.pr) ? 'Pick at least one friend or group to send it to.' : 'Pick at least one group to send it to.'); return; }
       const body = kind === 'bite' ? { t: 'bite', sp: el.querySelector('#cwSp').value, c: Math.max(0, Math.min(999, Math.round(+el.querySelector('#cwN').value) || 0)) }
         : { t: 'spot', n: el.querySelector('#cwSpot').value.trim().slice(0, 60) || 'Spot' };
@@ -10653,14 +10841,14 @@ function crewTellCard(ll) {
       if (sent.length) store.set('crewLast', sent.map(c => c.i));
       renderCrews(); drawCrew();
       if (!failed.length) { toast(`Sent to ${sent.length > 1 && !sent.some(c => c.pr) ? `${sent.length} groups` : toWords(sent)}.`); if (sent.length === 1) crewOpen(sent[0].i, false); else { $('#crewCard').hidden = true; crewView = null; } return; }
-      b.disabled = false; sendLbl();
+      b.disabled = false; sendLbl(); const left = failed.filter(([, e2]) => e2.left).map(([c]) => c), off = failed.filter(([, e2]) => !e2.left);
       if (which) for (const x of which.querySelectorAll('button')) { const ok = sent.some(c => c.i === x.dataset.g); if (ok) { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); } }   // only the ones that didn't go stay picked
       sendLbl();
-      toast(`${sent.length ? `Sent to ${sent.map(c => toWords([c])).join(', ')}. ` : ''}${failed.some(([, e2]) => e2.status === 429) ? 'A group is busy: try it again in a few minutes.' : `Couldn’t reach ${failed.length > 1 ? 'the others' : sent.length ? toWords([failed[0][0]]) : failed[0][0].pr ? failed[0][0].n : 'the group'}. Check your signal and try again.`}`, 5500);
+      toast(`${sent.length ? `Sent to ${sent.map(c => toWords([c])).join(', ')}. ` : ''}${left.length ? `No longer on this phone: ${left.map(c => toWords([c])).join(', ')}. Nothing was sent there. ` : ''}${!off.length ? '' : off.some(([, e2]) => e2.status === 429) ? 'A group is busy: try it again in a few minutes.' : `Couldn’t reach ${off.length > 1 ? 'the others' : sent.length || left.length ? toWords([off[0][0]]) : off[0][0].pr ? off[0][0].n : 'the group'}. Check your signal and try again.`}`.trim(), 5500);
     };
   });
 }
-const crewSpot = (c, p) => ({ n: `${p.t === 'bite' ? '🔥' : '📍'} ${crewTitle(p)}`, s: crewTitle(p), note: `${p.by} · ${c.pr ? 'friend' : c.n} · ${crewAgo(p.ts)}${p.note ? ` · ${p.note}` : ''}` });
+const crewSpot = (c, p) => ({ n: `${p.t === 'bite' ? '🔥' : '📍'} ${crewTitle(p)}`, s: crewTitle(p), note: `${crewWho(c, p)} · ${c.pr ? 'friend' : c.n} · ${crewAgo(p.ts)}${p.note ? ` · ${p.note}` : ''}` });
 // ----- the Groups tab: your groups, the newest posts from all of them, and joining one -----
 const grpNew = () => { const seen = store.get('crewSeen', {}); return crewsOn().filter(c => !(c.pr && c.gone)).reduce((n, c) => n + crewPosts(c.i).filter(p => p.ts > (seen[c.i] || 0) && !crewMine(p.id)).length + chatNew(c), 0); };   // v0.32: an ended friendship (its saved chat) never counts as new
 function renderCrews() {
@@ -10669,14 +10857,14 @@ function renderCrews() {
   const seen = store.get('crewSeen', {}), mark = (!$('#p-groups').hidden && grpMark) || seen, isNew = (c, p) => p.ts > (mark[c.i] || 0) && !crewMine(p.id);   // while the tab stays open, what was new when it opened stays marked
   $('#crewList').innerHTML = grps().map(c => { const ps = crewPosts(c.i), nw = ps.filter(p => isNew(c, p)).length, cn = chatNew(c);
     const lm = NATIVE ? null : crewChat(c.i).reduce((a, m) => (!a || m.ts > a.ts ? m : a), null);   // v0.29: the newest message, and a Chat button that opens the chat directly
-    const last = lm ? `<small class="cwlast"><i class="ic ic-chat" aria-hidden="true"></i> ${crewAgo(lm.ts)} · ${esc(lm.by)}: ${esc(lm.x)}</small>` : '';   // (when first: a long message is cut at the end)
+    const last = lm ? `<small class="cwlast"><i class="ic ic-chat" aria-hidden="true"></i> ${crewAgo(lm.ts)} · ${esc(crewWho(c, lm))}: ${esc(lm.x)}</small>` : '';   // (when first: a long message is cut at the end)
     const chatBtn = NATIVE || c.gone ? '' : `<button type="button" class="btn ghost cwgo" data-chat="${esc(c.i)}" aria-label="Chat with ${esc(c.n)}"><i class="ic ic-chat" aria-hidden="true"></i> Chat</button>`;
-    return `<li><button type="button" class="cwrow" data-crew="${esc(c.i)}"><span>${crewLeads(c) ? '<i class="ic ic-crown" aria-hidden="true"></i>' : '<i class="ic ic-groups" aria-hidden="true"></i>'} <b>${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}${cn ? ` <em class="cwnew"><i class="ic ic-chat" aria-hidden="true"></i> ${cn}</em>` : ''}</span><small>${c.gone ? `<i class="ic ic-alert" aria-hidden="true"></i> The server doesn’t know this phone here. Kept until ${fmtWkd.format(new Date(c.gone + GONE_DAYS * 864e5))}.` : ps.length ? `${ps.length} post${ps.length === 1 ? '' : 's'}, newest ${crewAgo(ps[0].ts)}` : 'no posts yet'}</small>${last}</button>${chatBtn}</li>`; }).join('')
+    return `<li><button type="button" class="cwrow" data-crew="${esc(c.i)}"><span>${crewLeads(c) ? '<i class="ic ic-crown" aria-hidden="true"></i>' : '<i class="ic ic-groups" aria-hidden="true"></i>'} <b>${esc(c.n)}</b>${twinMark(c) ? `<small>${esc(twinMark(c))}</small>` : ''}${nw ? ` <em class="cwnew">${nw} new</em>` : ''}${cn ? ` <em class="cwnew"><i class="ic ic-chat" aria-hidden="true"></i> ${cn}</em>` : ''}</span><small>${c.gone ? `<i class="ic ic-alert" aria-hidden="true"></i> The server doesn’t know this phone here. Kept until ${fmtWkd.format(new Date(c.gone + GONE_DAYS * 864e5))}.` : ps.length ? `${ps.length} post${ps.length === 1 ? '' : 's'}, newest ${crewAgo(ps[0].ts)}` : 'no posts yet'}</small>${last}</button>${chatBtn}</li>`; }).join('')
     || '<li class="cwnone">No code groups yet. Make one and send the invite link to your fishing buddies.</li>';
   // every group's newest posts in one list, so being in several is as easy as being in one
   const feed = grps().flatMap(c => crewPosts(c.i).map(p => [c, p])).sort((a, b) => b[1].ts - a[1].ts).slice(0, 12);
   $('#grpFeedBox').hidden = !feed.length;
-  $('#grpFeed').innerHTML = feed.map(([c, p]) => `<li data-g="${esc(c.i)}" data-p="${esc(p.id)}"><span class="cwi">${p.t === 'bite' ? '<i class="ic ic-hotbite" aria-hidden="true"></i>' : '<i class="ic ic-mark" aria-hidden="true"></i>'}</span><div class="cwt"><b>${esc(crewTitle(p))}</b>${isNew(c, p) ? ' <em class="cwnew">new</em>' : ''} <small>${esc(p.by)} · <button type="button" data-open>${esc(c.n)}</button> · ${crewAgo(p.ts)}</small>
+  $('#grpFeed').innerHTML = feed.map(([c, p]) => `<li data-g="${esc(c.i)}" data-p="${esc(p.id)}"><span class="cwi">${p.t === 'bite' ? '<i class="ic ic-hotbite" aria-hidden="true"></i>' : '<i class="ic ic-mark" aria-hidden="true"></i>'}</span><div class="cwt"><b>${esc(crewTitle(p))}</b>${isNew(c, p) ? ' <em class="cwnew">new</em>' : ''} <small>${esc(crewWho(c, p))} · <button type="button" data-open>${esc(c.n)}</button> · ${crewAgo(p.ts)}</small>
     ${p.note ? `<p>${esc(p.note)}</p>` : ''}<div class="cwb">${p.la != null ? '<button type="button" class="btn ghost" data-show>Show</button>' : ''}${p.t === 'spot' && p.la != null ? '<button type="button" class="btn ghost" data-save>Save to my spots</button>' : ''}</div></div></li>`).join('');
   const looking = (!$('#p-groups').hidden && sheetEl.dataset.state !== 'closed') || !!(window.sfcGrpUp && window.sfcGrpUp());   // (or the Groups page, pages.js)   // on screen right now: what's new has been seen (its marks stay until the next look)
   if (looking) { const now = Date.now(); for (const c of crewsOn()) seen[c.i] = now; store.set('crewSeen', seen); }
@@ -10689,7 +10877,7 @@ $('#grpFeed').onclick = e => {
   const li = e.target.closest('li[data-p]'); if (!li) return; const c = crews.find(x => x.i === li.dataset.g), p = c && crewPosts(c.i).find(x => x.id === li.dataset.p); if (!p) return;
   if (e.target.closest('[data-open]')) crewOpen(c.i);
   else if (e.target.closest('[data-show]')) { sheet(false); map.setView([p.la, p.lo], Math.max(map.getZoom(), 13)); showReadout(L.latLng(p.la, p.lo), crewSpot(c, p)); }
-  else if (e.target.closest('[data-save]')) addSpots([{ name: p.n || `${p.by}’s spot`, lat: p.la, lon: p.lo, type: 'fish' }], c.n);
+  else if (e.target.closest('[data-save]')) addSpots([{ name: p.n || `${crewWho(c, p)}’s spot`, lat: p.la, lon: p.lo, type: 'fish' }], c.n);
 };
 $$('[data-grp]').forEach(b => b.onclick = () => { tab('groups'); sheet(true); });
 $('#crewList').onclick = e => { const ch = e.target.closest('[data-chat]'); if (ch) { crewChatOpen(ch.dataset.chat); return; }
@@ -10712,26 +10900,26 @@ function drawCrew() {
   const cut = Date.now() - CREW_BITE_H * 3600e3;
   for (const c of crewsOn()) for (const p of crewPosts(c.i)) {
     if (p.la == null || (p.t === 'bite' && p.ts < cut)) continue;
-    const icon = L.divIcon({ className: 'cwm', html: `<b>${p.t === 'bite' ? '🔥' : '📍'}</b><span>${esc(p.by)} ${crewAgoShort(p.ts)}</span>`, iconSize: null, iconAnchor: [12, 12] });
-    L.marker([p.la, p.lo], { icon, pane: 'marks', title: `${crewTitle(p)} · ${p.by}`, keyboard: false }).on('click', () => showReadout(L.latLng(p.la, p.lo), crewSpot(c, p))).addTo(crewL);
+    const icon = L.divIcon({ className: 'cwm', html: `<b>${p.t === 'bite' ? '🔥' : '📍'}</b><span>${esc(crewWho(c, p))} ${crewAgoShort(p.ts)}</span>`, iconSize: null, iconAnchor: [12, 12] });
+    L.marker([p.la, p.lo], { icon, pane: 'marks', title: `${crewTitle(p)} · ${crewWho(c, p)}`, keyboard: false }).on('click', () => showReadout(L.latLng(p.la, p.lo), crewSpot(c, p))).addTo(crewL);
   }
 }
 async function crewPoll(full = false) {
-  leaveRetry().catch(() => {});
+  leaveRetry().catch(() => {}); liveStopsSend(); if (sendTok.size) sendKeep();
   if (crewBusy || !crewApi() || !crewsOn().length || !navigator.onLine) return; crewBusy = true; const fresh = [], freshChat = [];
   try {
     for (const c of crewsOn().slice()) {
-      try { const seen = store.get('crewSeen', {})[c.i] || 0; for (const p of await crewSync(c, full)) if (!crewMine(p.id) && p.ts > seen) fresh.push([c, p]);
-        if ((chatCl.get(c.i) || 0) > chatNewest(c.i)) for (const m of await chatSync(c)) if (!crewMine(m.id) && m.ts > chatSeenAt(c.i) && chatView !== c.i) freshChat.push([c, m]); }
+      try { const seen = store.get('crewSeen', {})[c.i] || 0; for (const p of await crewSync(c, full)) if (!crewMine(p.id) && !(p.m && p.m === c.mid) && p.ts > seen) fresh.push([c, p]);
+        if ((chatCl.get(c.i) || 0) > chatNewest(c.i)) for (const m of await chatSync(c)) if (!crewMine(m.id) && !(m.m && m.m === c.mid) && m.ts > chatSeenAt(c.i) && chatView !== c.i) freshChat.push([c, m]); }
       catch (e) { if (e.status === 401) crewGone(c); }
     }
   } finally { crewBusy = false; }
   if (CFG.friends) await friendsCall('synced');   // v0.30: friends' names (and a waiting link that's been accepted), from their member lists when they changed
   renderCrews(); drawCrew();
   if ([...liveCount.entries()].some(([i, k]) => k - (liveOn() && liveShare.to.includes(i) ? 1 : 0) > 0) || liveAll().length) { livePoll(); liveTimerOn(); }
-  if (crewView && !$('#crewCard').hidden) crewOpen(crewView, false);
+  if (crewView && !$('#crewCard').hidden && !memTicked().length) crewOpen(crewView, false);
   if (chatOn()) { const c = crews.find(x => x.i === chatView); if (c) { chatSeenNow(c.i); chatPaint(c); renderCrews(); } }
-  crewToast(fresh, freshChat);
+  crewToast(fresh, freshChat); renameSay();
   pushCheck();
 }
 // the toast for what's new in a group (v0.31.1, review): it shows over Home too, so with either "Newest message on Home" or the
@@ -10741,10 +10929,10 @@ function crewToastText(fresh, freshChat) {
   const words = crewWords();
   const at = c => (c.pr ? '' : ` · ${c.n}`), inn = c => (c.pr ? `from ${c.n || 'your friend'}` : `in ${c.n}`);   // v0.32: a friend's own name says who; with the words off, a friend is named as a group is
   if (fresh.length) { const [c, p] = fresh[0], more = fresh.length > 1 ? ` (and ${fresh.length - 1} more in Groups)` : '';
-    return words ? `${p.t === 'bite' ? '🔥' : '📍'} ${p.by}${at(c)}: ${crewTitle(p)}${more}` : `${p.t === 'bite' ? '🔥 New hot bite' : '📍 New spot'} ${inn(c)}${more}`; }
+    return words ? `${p.t === 'bite' ? '🔥' : '📍'} ${crewWho(c, p)}${at(c)}: ${crewTitle(p)}${more}` : `${p.t === 'bite' ? '🔥 New hot bite' : '📍 New spot'} ${inn(c)}${more}`; }
   if (freshChat.length) { const [c, m] = freshChat[freshChat.length - 1], more = freshChat.length > 1 ? ` (and ${freshChat.length - 1} more)` : '';
     const mx = m.g ? `📨 Invite to “${m.g.n}”` : m.x;   // v0.32: a friend's group invite reads as one, never as its link (which holds the group's key)
-    return words ? `💬 ${m.by}${at(c)}: ${mx.length > 90 ? mx.slice(0, 88) + '…' : mx}${more}` : `💬 New message ${inn(c)}${more}`; }
+    return words ? `💬 ${crewWho(c, m)}${at(c)}: ${mx.length > 90 ? mx.slice(0, 88) + '…' : mx}${more}` : `💬 New message ${inn(c)}${more}`; }
   return '';
 }
 function crewToast(fresh, freshChat) { const t = crewToastText(fresh, freshChat); if (t) toast(t, 6000); }
@@ -10758,16 +10946,19 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // map: an arrow the way they're heading, their name and how old the fix is (gray past 10 minutes, gone at 20). A web page can't
 // send while the phone is locked or the app is in the background, so their buddies see the age grow until it's back on screen.
 const LIVE_EVERY = 60e3, LIVE_SOONER = 20e3, LIVE_MOVE = 200, LIVE_FADE = 10 * 60e3, LIVE_GONE = 20 * 60e3, LIVE_POLL = 45e3;
-let liveShare = store.get('liveShare', null);   // { to: [group ids], until: ms, at: ms } while sharing
+const liveRead = () => { const x = store.get('liveShare', null); return x && Array.isArray(x.to) && x.to.every(i => typeof i === 'string') && okNum(x.at, 1, 1e14) && okNum(x.until, 1, 1e14) ? x : null; };
+let liveShare = liveRead(), liveKept = true;   // { to: [group ids], until: ms, at: ms } while sharing. liveKept: this phone's storage has it as it is here
+const liveGot = new Map();   // group id -> { at: when the server last had your position there, bad: the last try didn't get through }; empty at the start of each share
 let liveWatch = null, liveFix = null, liveSent = 0, liveSentLL = null, liveDenied = false, liveTimer = null, livePolling = false, livePolled = 0;
-const liveCount = new Map(), LIVEPOS = new Map();   // group id -> how many share there (from the posts check); group id -> [{ mid, ts, la, lo, s, c, n }]
+const liveCount = new Map(), LIVEPOS = new Map();   // group id -> how many share there (from the posts check); group id -> [{ mid, ts, la, lo, s, c, by, n }]
 const liveL = L.layerGroup();
-const liveOn = () => !!liveShare && Date.now() < liveShare.until && liveShare.to.some(i => crewsOn().some(c => c.i === i));
-const liveGroups = () => liveShare ? crewsOn().filter(c => liveShare.to.includes(c.i) && !(c.pr && c.ls)) : [];   // v0.30: paused to a friend whose row says "Can't reach …" (every send would fail)
+const liveOver = () => Date.now() >= liveShare.until || Date.now() < liveShare.at - 60e3;   // the time picked is up, or the phone's clock was set back since (it would run on for that much longer)
+const liveOn = () => !!liveShare && !liveOver() && liveShare.to.some(i => crewsOn().some(c => c.i === i && !c.gone));
+const liveGroups = () => liveShare ? crewsOn().filter(c => liveShare.to.includes(c.i) && !c.gone && !(c.pr && c.ls)) : [];   // v0.30: paused to a friend whose row says "Can't reach …" (every send would fail)
 const livePaused = () => liveShare ? crewsOn().filter(c => liveShare.to.includes(c.i) && c.pr && c.ls) : [];
 const liveAll = () => {   // everyone sharing in any of your groups, newest first; a buddy who shares with two of your groups shows once
   const now = Date.now(), seen = new Set(), out = [];
-  for (const c of crewsOn()) for (const x of LIVEPOS.get(c.i) || []) if (now - x.ts < LIVE_GONE) out.push([c, x]);
+  for (const c of crewsOn()) for (const x of LIVEPOS.get(c.i) || []) if (now - x.ts < LIVE_GONE) out.push([c, { ...x, n: crewWho(c, { m: x.mid, by: x.by }) }]);   // (n: the name on the member list, by: the one sent with the position)
   out.sort((a, b) => b[1].ts - a[1].ts);
   return out.filter(([, x]) => { const k = `${x.n}|${x.la.toFixed(3)}|${x.lo.toFixed(3)}`; if (seen.has(k)) return false; seen.add(k); return true; });
 };
@@ -10784,21 +10975,95 @@ function liveWatchOn() {
   liveWatch = navigator.geolocation.watchPosition(liveOnFix, liveErr, { enableHighAccuracy: true, maximumAge: 10000, timeout: 60000 });
 }
 function liveWatchOff() { if (liveWatch != null) { navigator.geolocation.clearWatch(liveWatch); liveWatch = null; } boatDone('live'); }
+// Stop means stop (Dec 23): everything sent to a group's live location goes one at a time, each waiting for the one before, so a stop is
+// the last thing the server gets. A position is sent only while the share it was made for is on (liveNo changes with every start and stop)
+// and that group is still in it, looked at again right before it goes. A stop is kept on the phone until the server has it: no signal, or
+// the server busy, and it goes again as soon as there's signal, with each check and every 15 s; let go after 20 minutes, when the server
+// has forgotten the position by itself, or when the group doesn't know this phone any more.
+const LIVE_CUT = 5000, LIVE_HANG = 20e3;   // a stop waits this long for a position on its way, then cuts it off; no answer in 20 s: let go
+let liveNo = 0;
+// Two open copies of the app (Dec 24): the share is the phone's, not the copy's. Before anything is sent, and whenever another copy changes it,
+// it's read again: a stop there stops it here, and this copy sends its own stop too, in case a position of its own was still on its way
+const liveKeep = () => { store.set('liveShare', liveShare); liveKept = JSON.stringify(store.get('liveShare', null)) === JSON.stringify(liveShare); };   // (storage full: this copy goes by its own)
+function liveSync() {
+  if (!liveKept) return; const x = liveRead(), was = liveShare, sig = s => (s ? `${s.at}|${s.to}` : ''); if (sig(x) === sig(was)) return;
+  liveNo++; liveShare = x; const to = x ? x.to : [];
+  for (const i of to) liveWaitOver(i);
+  const out = crews.filter(c => was && was.to.includes(c.i) && !to.includes(c.i)); if (out.length) liveHalt(out);
+  if (x) { if (!was || was.at !== x.at) { liveSent = 0; liveSentLL = null; liveGot.clear(); } liveWatchOn(); liveTimerOn(); } else { liveWatchOff(); liveSent = 0; liveSentLL = null; liveFix = null; }
+  liveUI(); liveCardFresh();
+}
+window.addEventListener('storage', e => { if (!e.key || e.key === 'sfc.liveShare') liveSync(); });
+let liveWaits = (x => (x && typeof x === 'object' && !Array.isArray(x) ? x : {}))(store.get('liveStops', null));   // group id -> { m: this phone's token there, at: when it stopped }
+const liveLine = new Map(), liveStopping = new Map();   // group id -> { end, ac, cut: when a position was last cut off }; group id -> the stop going out now
+const liveWaitsSave = () => store.set('liveStops', Object.keys(liveWaits).length ? liveWaits : null);
+const liveWaitOver = i => { if (liveWaits[i]) { delete liveWaits[i]; liveWaitsSave(); } };
+function liveReq(i, tok, body, still) {   // -> true once the server has it, false when it was no longer wanted
+  const q = liveLine.get(i) || { end: Promise.resolve(), ac: null, cut: 0 }; liveLine.set(i, q);
+  const run = q.end.then(async () => {
+    if (!still()) return false;
+    const ac = q.ac = new AbortController(), t = setTimeout(() => { q.cut = Date.now(); ac.abort(); }, LIVE_HANG);
+    try { await crewFetch(`/v1/crews/${i}/live`, { method: 'POST', signal: ac.signal, headers: { Authorization: 'Bearer ' + tok }, body: JSON.stringify(body) }); return true; }
+    finally { clearTimeout(t); q.ac = null; }
+  });
+  q.end = run.catch(() => {}); return run;
+}
+function liveHalt(cs) {   // these groups stop getting your position -> a promise of 'sent' (every waiting stop got through) or 'waiting'
+  if (!crewApi()) return Promise.resolve('sent');
+  for (const c of cs) if (c.m) {
+    liveWaits[c.i] = { m: c.m, at: Date.now() };
+    const q = liveLine.get(c.i), ac = q && q.ac; if (ac) setTimeout(() => { if (q.ac === ac) { q.cut = Date.now(); ac.abort(); } }, LIVE_CUT);
+  }
+  liveWaitsSave(); if (Object.keys(liveWaits).length) liveTimerOn();
+  return liveStopsSend();
+}
+async function liveStopsSend() {   // the stops still waiting
+  for (const [i, x] of Object.entries(liveWaits)) if (!x || !(Date.now() - x.at < LIVE_GONE)) liveWaitOver(i);
+  if (crewApi() && navigator.onLine !== false) await Promise.all(Object.keys(liveWaits).map(i => {
+    if (!liveStopping.has(i)) liveStopping.set(i, (async () => {
+      for (let x = liveWaits[i], last = null; x && x !== last; last = x, x = liveWaits[i]) try {   // (again at once only for a newer stop, made while this one was out)
+        const got = await liveReq(i, x.m, { stop: true }, () => liveWaits[i] === x), q = liveLine.get(i);
+        if (got && q.cut && Date.now() - q.cut < 60e3) q.cut = 0;   // a position was cut off on its way, so it may still get there: once more with the next check
+        else if (got && liveWaits[i] === x) liveWaitOver(i);
+      } catch (e) { if ((e.status === 401 || e.status === 404 || e.status === 410) && liveWaits[i] === x) liveWaitOver(i); }   // nothing there to stop
+    })().finally(() => liveStopping.delete(i)));
+    return liveStopping.get(i);
+  }));
+  return Object.keys(liveWaits).length ? 'waiting' : 'sent';
+}
+const LIVE_LATE = 'Your last position can still show for up to 20 minutes, until your phone has signal.';
+async function liveStopSay(going, up = '') {   // says it stopped only once the server has it; no answer yet, or none to be had: what can still show
+  const done = `📡 Stopped sharing your location${up ? ': ' + up : '.'}`, late = `📡 Stopped sharing${up ? ': ' + up : '.'} ${LIVE_LATE}`;
+  const how = await Promise.race([going, new Promise(r => setTimeout(() => r('slow'), 1500))]);
+  if (how === 'sent') { toast(done, 5000); return; }
+  toast(late, 8000); const was = $('#toast').textContent;
+  if (how === 'slow' && await going === 'sent' && !$('#toast').hidden && $('#toast').textContent === was) toast(done, 5000);
+}
 async function liveSend(force = false) {   // to each group you picked: every minute, or sooner (20 s at the least) after you move 200 m
+  liveSync();
   if (!liveOn() || !liveFix || document.visibilityState !== 'visible') return;
   const now = Date.now(), f = liveFix;
   if (now - f.t > 5 * 60e3) return;   // an old fix isn't sent as if it were new
   if (!force && (now - liveSent < LIVE_SOONER || (now - liveSent < LIVE_EVERY && liveSentLL && map.distance(liveSentLL, f.ll) < LIVE_MOVE))) return;
   liveSent = now; liveSentLL = f.ll;
   const body = { v: 1, la: +f.ll.lat.toFixed(5), lo: +f.ll.lng.toFixed(5), s: f.sog != null ? +f.sog.toFixed(1) : null, c: f.cog != null ? Math.round(f.cog) : null, a: Math.round(f.acc), n: crewMe() || 'Member' };
+  const no = liveNo, on = c => (liveSync(), no === liveNo) && !!liveShare && liveShare.to.includes(c.i);   // this same share, and this group still in it
   for (const c of liveGroups()) {
-    try { await crewReady(c); await crewFetch(`/v1/crews/${c.i}/live`, { method: 'POST', headers: { Authorization: 'Bearer ' + c.m }, body: JSON.stringify(await crewSeal(c, 'live', body)) }); }
+    if (!on(c)) continue;
+    try { await crewReady(c); const box = await crewSeal(c, 'live', body); if (await liveReq(c.i, c.m, box, () => on(c)) && on(c)) liveGot.set(c.i, { at: Date.now() }); }
     catch (e) {
+      if (!on(c)) continue;
+      { const x = liveGot.get(c.i); if (e.status !== 429 || !x) liveGot.set(c.i, { ...x, bad: 1 }); }   // (429: it has one from seconds ago)
       if (e.status === 404) { liveStop(true); toast('Live location isn’t on the group server yet. Try again later today.', 5000); return; }
-      if (e.status === 401) crewGone(c);   // (429, or no signal: the next fix goes instead)
+      if (e.status === 401) { crewGone(c); liveDrop(c); liveCardFresh(); }   // (429, or no signal: the next fix goes instead)
     }
   }
   liveUI();
+}
+function liveSaid() {   // the sharing card's line (Dec 23): "Last sent" only for what a group has, and which of them the last try didn't reach
+  const gs = liveGroups(), at = Math.max(0, ...gs.map(c => (liveGot.get(c.i) || {}).at || 0)), bad = gs.filter(c => (liveGot.get(c.i) || {}).bad);
+  if (!at) return bad.length ? 'Not sent yet: can’t reach the group server. It keeps trying.' : 'Waiting for GPS…';
+  return `Last sent ${crewAgo(at)}.${bad.length === gs.length ? ' Can’t reach the group server right now. It keeps trying.' : bad.length ? ` Not reaching ${bad.map(crewNm).join(', ')} right now.` : ''}`;
 }
 async function livePoll(all = false) {   // the boats of everyone sharing, for each group whose posts check says someone is (all: every group, when you look)
   if (livePolling || !crewApi() || document.visibilityState !== 'visible' || navigator.onLine === false) return;
@@ -10809,19 +11074,21 @@ async function livePoll(all = false) {   // the boats of everyone sharing, for e
       if (!all && (liveCount.get(c.i) || 0) - mine <= 0 && !(LIVEPOS.get(c.i) || []).length) continue;
       try {
         await crewReady(c);
-        const r = await crewFetch(`/v1/crews/${c.i}/live`, { headers: { Authorization: 'Bearer ' + c.m } }), out = [], now = +r.now || Date.now();
+        const r = await crewFetch(`/v1/crews/${c.i}/live`, { headers: { Authorization: 'Bearer ' + c.m } }), out = [], now = srvSays(r.now);
         for (const x of r.live || []) {
-          if (x.mid === c.mid) continue; const d = await crewUnseal(c, 'live', x); if (!d) continue;   // (not made with this group's key: skipped)
+          if (x.mid === c.mid || !tsOk(x.ts, now)) continue; const d = await crewUnseal(c, 'live', x); if (!d) continue;   // (not made with this group's key: skipped)
           const la = +d.la, lo = +d.lo; if (!Number.isFinite(la) || !Number.isFinite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) continue;
           const num = v => v != null && Number.isFinite(+v) ? +v : null;
-          out.push({ mid: x.mid, ts: Date.now() - Math.max(0, now - (+x.ts || 0)), la, lo, s: num(d.s), c: num(d.c), n: cleanStr(d.n, 30) || 'Someone' });   // (ages by the server's clock: phones' clocks differ)
+          out.push({ mid: x.mid, ts: Date.now() - Math.max(0, now - (+x.ts || 0)), la, lo, s: num(d.s), c: num(d.c), by: cleanStr(d.n, 30) || 'Someone' });   // (ages by the server's clock: phones' clocks differ)
         }
+        if (namesDue(c) || out.some(x => crewStranger(c, x.mid))) await chatNamesLoad(c);
+        for (const x of out) x.n = crewWho(c, { m: x.mid, by: x.by });
         LIVEPOS.set(c.i, out); liveCount.set(c.i, out.length + mine);
       } catch (e) { if (e.status === 401) crewGone(c); else if (e.status === 404) { LIVEPOS.delete(c.i); liveCount.set(c.i, 0); } }
     }
   } finally { livePolling = false; }
   drawLive(); liveUI(); if (liveAll().length) liveTimerOn();
-  const cc = $('#crewCard'); if (!cc.hidden && cc.dataset.kind === 'live') liveCard(false);   // the 📡 card on screen: its list too
+  liveCardFresh();   // the 📡 card on screen: its list too
 }
 function drawLive() {
   liveL.clearLayers(); const all = liveAll();
@@ -10839,7 +11106,7 @@ function liveListHtml(withSelf) {   // who's sharing, with distance and bearing 
   const port = SP.ports[S.port], fix = lastFix && Date.now() - lastFix.t < 5 * 60e3, me = fix ? lastFix.ll : port ? L.latLng(port.lat, port.lon) : null, all = liveAll();
   const rows = all.map(([c, x], i) => { const ll = L.latLng(x.la, x.lo);
     return `<li data-li="${i}"><b><i class="ic ic-live" aria-hidden="true"></i> ${esc(x.n)}</b><small>${esc(c.pr ? 'Friend' : c.n)} · ${esc(crewAgo(x.ts))}${me ? ` · ${nmBetween(me, ll).toFixed(1)} nm at ${brg3(bearing(me, ll))}°T${fix ? '' : ` from ${esc(port.n)}`}` : ''}</small><button type="button" class="btn ghost" data-show>Show</button></li>`; });
-  if (withSelf && liveOn()) rows.unshift(`<li><b><i class="ic ic-live" aria-hidden="true"></i> You</b><small>to ${esc(liveGroups().map(c => c.n).join(', '))} until ${esc(fmtClock.format(liveShare.until))}</small></li>`);
+  if (withSelf && liveOn()) rows.unshift(`<li><b><i class="ic ic-live" aria-hidden="true"></i> You</b><small>to ${esc(liveGroups().map(crewNm).join(', '))} until ${esc(fmtClock.format(liveShare.until))}</small></li>`);
   return rows.join('');
 }
 function liveShow(i) { const x = liveAll()[i]; if (!x) return; $('#crewCard').hidden = true; crewView = null; sheet(false); map.setView([x[1].la, x[1].lo], Math.max(map.getZoom(), 12)); showReadout(L.latLng(x[1].la, x[1].lo), liveSpot(x[0], x[1])); }
@@ -10847,23 +11114,29 @@ function liveUI() {   // the 📡 button (out while you share, or while a buddy 
   const b = $('#btnLive'); if (!b) return;
   const can = !!crewApi() && targets().length > 0, on = liveOn(), n = liveAll().length;
   b.hidden = !can; b.classList.toggle('live', on); b.classList.toggle('buddies', !on && n > 0); b.querySelector('em').textContent = n ? String(n) : '';
-  b.setAttribute('aria-label', on ? `Sharing your location with ${liveGroups().map(c => c.n).join(', ')}. Tap to see it or stop.` : n ? `${n} from your ${CFG.friends ? 'friends and groups' : 'groups'} sharing where they are. Tap to see them.` : `Share my location with my ${CFG.friends ? 'friends or groups' : 'group'}`);
+  b.setAttribute('aria-label', on ? `Sharing your location with ${liveGroups().map(crewNm).join(', ')}. Tap to see it or stop.` : n ? `${n} from your ${CFG.friends ? 'friends and groups' : 'groups'} sharing where they are. Tap to see them.` : `Share my location with my ${CFG.friends ? 'friends or groups' : 'group'}`);
   $('#liveRow').hidden = !can; const ps = on ? livePaused() : []; setIc($('#liveOpen'), on ? `📡 Sharing until ${fmtClock.format(liveShare.until)}${ps.length ? ` · Paused for ${ps.map(c => c.n).join(', ')}: can’t reach them right now` : ''} · Stop or change` : '📡 Share my location');
   $('#grpLiveBox').hidden = !n && !on; $('#grpLive').innerHTML = liveListHtml(true);
 }
-function liveCard(ask = true, only = null) {   // ask: also check every group for anyone sharing (you're looking), and redraw when that's back. only: a friend's card's button picks just them (v0.30)
+const liveNowHtml = () => (liveAll().length ? `<ul class="livelist" id="lvList">${liveListHtml(false)}</ul>` : `<p class="fine">Nobody else in your ${CFG.friends ? 'friends and groups' : 'groups'} is sharing right now.</p>`);
+function liveCardFresh() {   // the 📡 card on screen after a check. Dec 23: the form you're filling in (who, how long, your name) is never drawn again, only who's live now
+  const el = $('#crewCard'); if (el.hidden || el.dataset.kind !== 'live') return;
+  const now = el.querySelector('#lvNow'); if (now && el.querySelector('#lvGo')) now.innerHTML = liveNowHtml(); else liveCard(false);
+}
+function liveCard(ask = true, only = null) {   // ask: also check every group for anyone sharing (you're looking), and refresh the list when that's back. only: who is picked: just them, from a friend's card's button (v0.30)
   const to0 = targets();   // v0.30: friends first, then groups
   if (!to0.length) { crewNewCard(); return; }
+  crewView = null;   // (opened from a friend's card: a check of the groups doesn't put that card back over this one)
   if (ask) setTimeout(() => livePoll(true), 0);
-  const on = liveOn(), n = liveAll().length, list = `<h3>Live now</h3>${n ? `<ul class="livelist" id="lvList">${liveListHtml(false)}</ul>` : `<p class="fine">Nobody else in your ${CFG.friends ? 'friends and groups' : 'groups'} is sharing right now.</p>`}`;
-  let pick = (only ? [only] : (liveShare && liveShare.to) || store.get('crewLast', [])).filter(i => to0.some(c => c.i === i)); if (!pick.length) pick = [to0[0].i];
+  const on = liveOn(), list = `<h3>Live now</h3><div id="lvNow">${liveNowHtml()}</div>`;
+  const wasTo = (x => (Array.isArray(x) ? x : []))(store.get('liveLast', null)), pick = (only ? [].concat(only) : (liveShare && liveShare.to) || wasTo).filter(i => to0.some(c => c.i === i)), ask1 = to0.length > 1 || ((wasTo.length > 0 || !!only) && !pick.length);   // (Dec 24) who you shared with last time; nobody else is picked for you
   const html = on
-    ? `${cwHead('<i class="ic ic-live" aria-hidden="true"></i> Sharing your location')}<p>With <b>${esc(liveGroups().map(c => c.n).join(', '))}</b> until <b>${esc(fmtClock.format(liveShare.until))}</b> (${esc(fmtHM((liveShare.until - Date.now()) / 36e5))} left).${liveSent ? ` Last sent ${esc(crewAgo(liveSent))}.` : ' Waiting for GPS…'}</p>
+    ? `${cwHead('<i class="ic ic-live" aria-hidden="true"></i> Sharing your location')}<p>With <b>${esc(liveGroups().map(crewNm).join(', '))}</b> until <b>${esc(fmtClock.format(liveShare.until))}</b> (${esc(fmtHM((liveShare.until - Date.now()) / 36e5))} left). ${esc(liveSaid())}</p>
       ${liveDenied ? `<p class="mxrow"><i class="ic ic-mark" aria-hidden="true"></i> Location is off for this app, so nothing is being sent. ${locBtn('live')}</p>` : ''}
       <div class="row"><button type="button" class="btn big" id="lvStop">Stop sharing</button></div>
       <p class="fine">Sent only while this app is open on your screen. It’s scrambled on your phone like a post, and the server keeps only your newest position, in memory, for 20 minutes.</p>${list}`
-    : `${cwHead('<i class="ic ic-live" aria-hidden="true"></i> Share my location')}<p>Your buddies see your boat on their map, with your name and the way you’re heading, while this app is open on your screen.</p>
-      ${to0.length > 1 ? `<p class="lf">Share with</p><div class="chips" id="lvWhich" role="group" aria-label="Share with">${to0.map(c => `<button type="button" data-g="${esc(c.i)}" aria-pressed="${pick.includes(c.i)}"${pick.includes(c.i) ? ' class="on"' : ''}>${emo(esc(crewLabel(c)))}</button>`).join('')}</div>` : `<p>With <b>${emo(esc(crewLabel(to0[0])))}</b></p>`}
+    : `${cwHead('<i class="ic ic-live" aria-hidden="true"></i> Share my location')}<p>Your buddies see your boat on their map, with your name, your speed and the way you’re heading, while this app is open on your screen.</p>
+      ${ask1 ? `<p class="lf">Share with</p><div class="chips" id="lvWhich" role="group" aria-label="Share with">${to0.map(c => `<button type="button" data-g="${esc(c.i)}" aria-pressed="${pick.includes(c.i)}"${pick.includes(c.i) ? ' class="on"' : ''}>${emo(esc(crewLabel(c)))}</button>`).join('')}</div>` : `<p>With <b>${emo(esc(crewLabel(to0[0])))}</b></p>`}
       <p class="lf">For</p><div class="chips" id="lvFor" role="group" aria-label="For how long"><button type="button" data-h="1" aria-pressed="false">1 hour</button><button type="button" data-h="4" class="on" aria-pressed="true">4 hours</button><button type="button" data-h="12" aria-pressed="false">All day (12 h)</button></div>${meField()}
       <div class="row"><button type="button" class="btn big" id="lvGo">Start sharing</button></div>
       <p class="fine">Only ${CFG.friends ? 'the friends and groups you pick see' : 'phones in the groups you pick see'} it. It’s scrambled on your phone before it leaves, like a post, and the server keeps only your newest position, in memory, for 20 minutes. It stops by itself when the time’s up; <i class="ic ic-live" aria-hidden="true"></i> on the map stops it sooner.</p>${list}`;
@@ -10874,29 +11147,41 @@ function liveCard(ask = true, only = null) {   // ask: also check every group fo
     const go = el.querySelector('#lvGo');
     if (go) go.onclick = () => {
       if (!takeMe(el)) return;
-      const to = which ? [...which.querySelectorAll('button.on')].map(b => crews.find(c => c.i === b.dataset.g)).filter(Boolean) : [to0[0]];
+      const all = which ? [...which.querySelectorAll('button.on')].map(b => crews.find(c => c.i === b.dataset.g)).filter(Boolean) : [to0[0]], to = all.filter(c => !c.gone);
+      if (to.length < all.length) { liveCard(false, to.map(c => c.i)); toast(`This phone is no longer in ${toWords(all.filter(c => c.gone))}, so your location can’t go there. Look at who is picked, then start.`, 6000); return; }   // (it was taken out while the card was open)
       if (!to.length) { toast(to0.some(c => c.pr) ? 'Pick at least one friend or group to share with.' : 'Pick at least one group to share with.'); return; }
       liveStart(to, +(fr.querySelector('button.on') || { dataset: { h: 4 } }).dataset.h || 4); liveCard(false);
     };
-    const st = el.querySelector('#lvStop'); if (st) st.onclick = () => { liveStop(); toast('📡 Stopped sharing your location.'); liveCard(false); };
-    const ls = el.querySelector('#lvList'); if (ls) ls.onclick = e => { const li = e.target.closest('li[data-li]'); if (li && e.target.closest('[data-show]')) liveShow(+li.dataset.li); };
+    const st = el.querySelector('#lvStop'); if (st) st.onclick = () => { liveStopSay(liveStop()); liveCard(false); };
+    el.querySelector('#lvNow').onclick = e => { const li = e.target.closest('li[data-li]'); if (li && e.target.closest('[data-show]')) liveShow(+li.dataset.li); };
   }, 'live');
 }
 function liveStart(to, hours) {
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
-  liveShare = { to: to.map(c => c.i), until: Date.now() + Math.min(12, Math.max(.25, hours)) * 36e5, at: Date.now() }; store.set('liveShare', liveShare);
-  liveSent = 0; liveSentLL = null; liveDenied = false; liveFix = null; liveWatchOn(); liveTimerOn(); liveUI();
+  const was = liveShare ? liveShare.to : []; liveNo++;
+  for (const c of to) liveWaitOver(c.i);   // sharing with them again: a stop still waiting there no longer counts
+  liveHalt(crews.filter(c => was.includes(c.i) && !to.includes(c)));   // and whoever is no longer picked is stopped
+  liveShare = { to: to.map(c => c.i), until: Date.now() + Math.min(12, Math.max(.25, hours)) * 36e5, at: Date.now() }; liveKeep(); store.set('liveLast', liveShare.to);
+  liveSent = 0; liveSentLL = null; liveGot.clear(); liveDenied = false; liveFix = null; liveWatchOn(); liveTimerOn(); liveUI();
   toast(`📡 Sharing your location with ${to.length > 1 && !to.some(c => c.pr) ? `${to.length} groups` : toWords(to)} until ${fmtClock.format(liveShare.until)}.`, 5000);
 }
-function liveStop(quiet) {   // quiet: nothing to tell the server (it doesn't know this phone any more, or doesn't do live location)
-  const gs = liveGroups(); liveShare = null; store.set('liveShare', null); liveWatchOff(); liveSent = 0; liveSentLL = null; liveFix = null; liveUI();
-  if (!quiet) for (const c of gs) if (c.m) crewFetch(`/v1/crews/${c.i}/live`, { method: 'POST', headers: { Authorization: 'Bearer ' + c.m }, body: JSON.stringify({ stop: true }) }).catch(() => {});
+function liveStop(quiet) {   // quiet: nothing to tell the server (it doesn't know this phone any more, or doesn't do live location) -> liveHalt's promise
+  const gs = liveShare ? crews.filter(c => liveShare.to.includes(c.i)) : [];
+  liveNo++; liveShare = null; liveKeep(); liveWatchOff(); liveSent = 0; liveSentLL = null; liveFix = null; liveUI();
+  return quiet ? Promise.resolve('sent') : liveHalt(gs);
 }
-function liveDrop(c) { if (!liveShare || !liveShare.to.includes(c.i)) return; liveShare.to = liveShare.to.filter(i => i !== c.i); if (!liveShare.to.length) liveStop(true); else { store.set('liveShare', liveShare); liveUI(); } }   // left or removed from a group you share with
+function liveDrop(c, tell) {   // left or removed from a group you share with. tell: the server hears it too (leaving, which may have to wait for signal)
+  liveSync();   // stopped or changed in another copy meanwhile: that's the share that counts, not the one remembered here
+  if (!liveShare || !liveShare.to.includes(c.i)) return;
+  liveShare.to = liveShare.to.filter(i => i !== c.i); if (!liveShare.to.length) liveStop(true); else { liveKeep(); liveUI(); }
+  if (tell) liveHalt([c]);
+}
 const liveTimerOn = () => { if (!liveTimer) liveTimer = setInterval(liveTick, 15e3); };
 function liveTick() {   // every 15 s while you share or someone in your groups does: the time limit, a send when standing still, their boats
+  liveSync();
   const vis = document.visibilityState === 'visible';
-  if (liveShare && Date.now() >= liveShare.until) { liveStop(); toast('📡 Stopped sharing your location: the time you picked is up.', 5000); }
+  if (Object.keys(liveWaits).length) liveStopsSend();
+  if (liveShare && liveOver()) { const why = Date.now() < liveShare.until ? 'this phone’s clock was changed.' : 'the time you picked is up.'; liveStopSay(liveStop(), why); }
   else if (liveOn() && vis) {
     if (liveWatch == null && !liveDenied) liveWatchOn();
     if (!liveFix || Date.now() - liveFix.t > 50e3) navigator.geolocation.getCurrentPosition(liveOnFix, liveErr, { enableHighAccuracy: true, maximumAge: 20000, timeout: 20000 });   // standing still: some phones stop reporting
@@ -10904,11 +11189,13 @@ function liveTick() {   // every 15 s while you share or someone in your groups 
   }
   const others = [...liveCount.entries()].some(([i, k]) => k - (liveOn() && liveShare.to.includes(i) ? 1 : 0) > 0) || liveAll().length > 0;
   if (vis && others && Date.now() - livePolled >= LIVE_POLL) livePoll(); else { drawLive(); liveUI(); }   // (ages move on and old fixes fade)
-  if (!liveShare && !others) { clearInterval(liveTimer); liveTimer = null; }
+  if (!liveShare && !others && !Object.keys(liveWaits).length) { clearInterval(liveTimer); liveTimer = null; }
 }
+if (Object.keys(liveWaits).length) liveTimerOn();   // a stop still waiting from before the app was closed
+window.addEventListener('online', () => { leaveRetry().catch(() => {}); liveStopsSend(); });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') { liveWatchOff(); return; }   // a page in the background can't send: the watch starts again when it's back
-  if (liveShare) { if (Date.now() >= liveShare.until) liveTick(); else { liveWatchOn(); liveTimerOn(); } }
+  liveSync(); if (liveShare) { if (liveOver()) liveTick(); else { liveWatchOn(); liveTimerOn(); } }
 });
 $('#btnLive').onclick = () => liveCard();
 $('#liveOpen').onclick = () => liveCard();
@@ -10921,11 +11208,9 @@ window.addEventListener('hashchange', checkCrewLink);
 // it goes; Keep puts a copy on this phone that no deletion touches. Notifications (below) bring new ones while the app is closed.
 const CHAT_DAYS = 14, CHAT_WARN_DAYS = 2, CHAT_LEN = 500, CHAT_POLL = 15e3, CHAT_QUIET = 60e3, CHAT_KEEP = 200;   // v0.23.1: 200 a group (was 600), every 60 s when quiet
 const chatCl = new Map();   // group id -> when its newest message came (the posts check says), so chat is fetched only when there's news
-let chatSkew = 0;   // the server's clock minus this phone's (each chat check says), so ⏳ and the 14 days follow the server, not a wrong phone clock
-const srvNow = () => Date.now() + chatSkew;
-const crewChat = id => (store.get('crewChat', {})[id] || []);
+const crewChat = id => tsKept(store.get('crewChat', {})[id]);
 function setCrewChat(id, list) { const all = store.get('crewChat', {}); if (list) all[id] = list; else delete all[id]; return store.set('crewChat', all); }
-const crewKept = id => (store.get('crewKept', {})[id] || []);
+const crewKept = id => (l => (Array.isArray(l) ? l.filter(k => k && typeof k === 'object' && typeof k.x === 'string') : []))((store.get('crewKept', null) || {})[id]);
 function setCrewKept(id, list) { const all = store.get('crewKept', {}); if (list && list.length) all[id] = list; else delete all[id]; return keep('crewKept', all); }   // keep(): a full phone says so
 const chatSeenAt = id => store.get('chatSeen', {})[id] || 0;
 function chatSeenNow(id) { const s = store.get('chatSeen', {}); s[id] = Math.max(s[id] || 0, chatNewest(id)); store.set('chatSeen', s); }   // the newest message seen, in the server's time (v0.23.1)
@@ -10933,17 +11218,15 @@ const chatNew = c => crewChat(c.i).filter(m => m.ts > chatSeenAt(c.i) && !crewMi
 const chatNewest = id => crewChat(id).reduce((m, x) => Math.max(m, x.ts), 0);
 // v0.30: g, a code group's invite a friend sent inside your chat with them ("start a group from friends"): { i, k, j, n } as in its link.
 // Its x is the invite in words with the link, so a phone from before v0.30 (which keeps only x) shows a message it can read and copy.
-const cleanInvite = g => (g && typeof g === 'object' && CREW_ID.test(g.i || '') && CREW_KEY.test(g.k || '') && (g.j == null || CREW_KEY.test(g.j)) ? { i: g.i, k: g.k, ...(g.j ? { j: g.j } : {}), n: cleanStr(g.n, 40) || 'Fishing group' } : null);
-const cleanChat = (d, p) => ({ id: String(p.id), ts: +p.ts, by: cleanStr(d.by, 30) || 'Someone', x: cleanStr(d.x, CHAT_LEN), ...(/^[\w-]{16}$/.test(p.m || '') ? { m: p.m } : {}), ...(cleanInvite(d.g) ? { g: cleanInvite(d.g) } : {}) });   // m: who sent it, as the server knows them
+const cleanInvite = g => (keysOk(g) ? { i: g.i, k: g.k, ...(g.j ? { j: g.j } : {}), n: cleanStr(g.n, 40) || 'Fishing group' } : null);
+const cleanChat = (d, p) => ({ id: String(p.id), ts: +p.ts, by: cleanStr(d.by, 30) || 'Someone', x: cleanStr(d.x, CHAT_LEN), ...(CREW_MID(p.m) ? { m: p.m } : {}), ...(cleanInvite(d.g) ? { g: cleanInvite(d.g) } : {}) });   // m: who sent it, as the server knows them
 const chatEnd = m => m.ts + CHAT_DAYS * 864e5, chatGoing = (m, now = srvNow()) => chatEnd(m) - now < CHAT_WARN_DAYS * 864e5;
-// the sender's name as the group's member list has it (the server says which member sent each message), so nobody can write under
-// someone else's name; the name inside the message only stands in until the list has loaded
-const chatNames = new Map();   // group id -> Map(member id -> name)
-const chatName = (c, m) => (m.m && chatNames.get(c.i) && chatNames.get(c.i).get(m.m)) || m.by;
-async function chatNamesLoad(c, fresh) { try { if (fresh) crewMemMemo.delete(c.i); const ms = await crewMembers(c); chatNames.set(c.i, new Map(ms.map(x => [x.mid, x.n || 'Someone']))); return true; } catch (e) { return false; } }   // fresh: someone not on the list we had
+// the sender's name as the group's member list has it (crewWho, above: the server says which member sent each message), so nobody can
+// write under someone else's name. The list read again: when it can't be, it's marked, so nobody on it is said to have left
+async function chatNamesLoad(c) { try { crewMemMemo.delete(c.i); await crewMembers(c); return true; } catch (e) { const l = chatNames.get(c.i); if (l && !l.miss) { l.miss = 1; crewNamesKeep(); } return false; } }
 const fmtYMD = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }), fmtMDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: TZ });
 const dayGap = ts => Math.round((Date.parse(fmtYMD.format(ts)) - Date.parse(fmtYMD.format(Date.now()))) / 864e5);   // 0 today, 1 tomorrow, -1 yesterday
-const chatWhen = ts => { const d = dayGap(ts); return `${d === 0 ? '' : d === -1 ? 'Yesterday ' : d > -7 ? fmtWkd.format(ts) + ' ' : fmtMDay.format(ts) + ', '}${fmtClock.format(ts)}`; };
+const chatWhen = ts => { if (!(Math.abs(ts) < 8.6e15)) return ''; const d = dayGap(ts); return `${d === 0 ? '' : d === -1 ? 'Yesterday ' : d > -7 ? fmtWkd.format(ts) + ' ' : fmtMDay.format(ts) + ', '}${fmtClock.format(ts)}`; };
 const chatDay = ts => { const d = dayGap(ts - chatSkew); return d <= 0 ? 'today' : d === 1 ? 'tomorrow' : fmtWkd.format(ts - chatSkew); };
 async function chatSync(c, full = false) {   // new messages, and the deleted ones dropped (every check lists them: v0.23.1); returns those new here
   await crewReady(c);
@@ -10951,23 +11234,26 @@ async function chatSync(c, full = false) {   // new messages, and the deleted on
   let since = full ? 0 : chatNewest(c.i), j = null;
   for (let page = 0; page < 12; page++) {
     j = await crewFetch(`/v1/crews/${c.i}/chat?since=${since}`, { headers: { Authorization: 'Bearer ' + rt.tok } });
-    if (typeof j.now === 'number') chatSkew = j.now - Date.now();
+    const now = srvSays(j.now);
     for (const id of Array.isArray(j.gone) ? j.gone : []) gone.add(String(id));
-    for (const p of j.chat || []) { since = Math.max(since, +p.ts || 0); const d = await crewUnseal(c, 'chat', p); if (d && typeof d.x === 'string') got.push(cleanChat(d, p)); }   // not made with this group's key: skipped
+    for (const p of j.chat || []) { if (!tsOk(p.ts, now)) continue; since = Math.max(since, p.ts); const d = await crewUnseal(c, 'chat', p); if (d && typeof d.x === 'string') got.push(cleanChat(d, p)); }   // not made with this group's key: skipped
     if (!j.chat || j.chat.length < 200) break;
   }
-  if (got.some(m => m.m && !(chatNames.get(c.i) || new Map()).has(m.m))) await chatNamesLoad(c, true);   // someone new: the member list, fresh
-  const cut = srvNow() - CHAT_DAYS * 864e5;
+  const back = sentBack(c, old.concat(got)), cut = srvNow() - CHAT_DAYS * 864e5;
   setCrewChat(c.i, (full ? got : old.concat(got.filter(m => !seen.has(m.id)))).filter(m => m.ts >= cut && !gone.has(m.id)).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
+  if (namesDue(c) || got.some(m => crewStranger(c, m.m))) await chatNamesLoad(c);   // someone new: the member list, fresh
+  if (back) chatPaint(c);   // its Delete
   return got.filter(m => !seen.has(m.id) && !gone.has(m.id));
 }
 async function chatSend(c, x, g = null) {   // g (v0.30): a group's invite, sent to a friend
   await crewReady(c);
-  const rt = await crewKeys(c), del = randB64u(24), sealed = await crewSeal(c, 'chat', { v: 1, x, by: crewMe(), ...(g ? { g } : {}) });
-  const r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) });
-  const dels = store.get('crewDel', {}); dels[r.id] = del; store.set('crewDel', dels);
-  setCrewChat(c.i, crewChat(c.i).concat([{ id: r.id, ts: r.ts, by: crewMe() || 'Me', x, ...(g ? { g } : {}) }]).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
-  chatCl.set(c.i, Math.max(chatCl.get(c.i) || 0, r.ts));
+  const again = `c|${c.i}|${g ? g.i : ''}|${x}`;
+  if (sendOld(again)) { const n = sendTok.get(again).length; await chatSync(c); if ((sendTok.get(again) || []).length < n) return; }   // it did go through
+  const rt = await crewKeys(c), del = sendDel(again), sealed = await crewSeal(c, 'chat', { v: 1, x, by: crewMe(), ...(g ? { g } : {}) });
+  crewStill(c); sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) }); } catch (e) { sendOut.delete(del); if (e.status !== 401 && sentAfterAll(c, again, del, crewChat(c.i))) return; throw e; } finally { sendOut.delete(del); }
+  sentGot(again, r.id, del); const ts = tsOk(r.ts) ? r.ts : srvNow();
+  setCrewChat(c.i, crewChat(c.i).filter(m => m.id !== r.id).concat([{ id: r.id, ts, ...(CREW_MID(c.mid) ? { m: c.mid } : {}), by: crewMe() || 'Me', x, ...(g ? { g } : {}) }]).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
+  chatCl.set(c.i, Math.max(chatCl.get(c.i) || 0, ts));
 }
 async function chatDelete(c, id) {   // their own message (its delete token), or any message when they lead the group
   const dels = store.get('crewDel', {}), del = dels[id]; if (!del && !crewLeads(c)) return;
@@ -10980,10 +11266,10 @@ async function chatDelete(c, id) {   // their own message (its delete token), or
 let chatView = null, chatTimer = null;
 const chatOn = () => !!chatView && !$('#crewCard').hidden && $('#crewCard').dataset.kind === 'chat';
 function chatLi(c, m, keptIds, now) {
-  const mine = crewMine(m.id), going = chatGoing(m, now);
+  const mine = crewMine(m.id) || (!!m.m && m.m === c.mid), going = chatGoing(m, now);   // (own by member id too: after a restore the token to delete it may be missing)
   const inv = m.g ? `<p><i class="ic ic-mail" aria-hidden="true"></i> ${mine ? 'You invited them to' : 'An invite to'} the code group “${esc(m.g.n)}”</p>${mine ? '' : crews.some(x => x.i === m.g.i) ? '<p class="fine">✓ You’re in it</p>' : '<div class="cwb"><button type="button" class="btn" data-gjoin>Join</button></div>'}` : '';   // v0.30
-  return `<li data-c="${esc(m.id)}" class="${mine ? 'me' : ''}${going ? ' going' : ''}"><div class="chm"><b>${esc(mine ? 'You' : chatName(c, m))}</b> <small>${esc(chatWhen(m.ts - chatSkew))}</small></div>${inv || `<p>${esc(m.x)}</p>`}
-    <div class="chb">${going ? `<span class="chgo"><i class="ic ic-hourglass" aria-hidden="true"></i> goes ${esc(chatDay(chatEnd(m)))}</span>` : ''}${keptIds.has(m.id) ? '<span class="chkd"><i class="ic ic-keep" aria-hidden="true"></i> Kept</span>' : '<button type="button" class="linkbtn" data-keep><i class="ic ic-keep" aria-hidden="true"></i> Keep</button>'}${mine || (crewLeads(c) && !c.pr) ? '<button type="button" class="linkbtn" data-cdel>Delete</button>' : ''}</div></li>`;
+  return `<li data-c="${esc(m.id)}" class="${mine ? 'me' : ''}${going ? ' going' : ''}"><div class="chm"><b>${esc(mine ? 'You' : crewWho(c, m))}</b> <small>${esc(chatWhen(m.ts - chatSkew))}</small></div>${inv || `<p>${esc(m.x)}</p>`}
+    <div class="chb">${going ? `<span class="chgo"><i class="ic ic-hourglass" aria-hidden="true"></i> goes ${esc(chatDay(chatEnd(m)))}</span>` : ''}${keptIds.has(m.id) ? '<span class="chkd"><i class="ic ic-keep" aria-hidden="true"></i> Kept</span>' : '<button type="button" class="linkbtn" data-keep><i class="ic ic-keep" aria-hidden="true"></i> Keep</button>'}${crewMine(m.id) || (crewLeads(c) && !c.pr) ? '<button type="button" class="linkbtn" data-cdel>Delete</button>' : ''}</div></li>`;
 }
 const chatScroller = () => { const el = $('#crewCard'); return (el && el.closest('#hgrp')) || el; };   // review, Dec 14: inside the Groups page the page scrolls, not the card
 function chatPaint(c) {   // the messages and the kept ones; the box you type in is left alone
@@ -11016,7 +11302,7 @@ function crewChatOpen(id) {
       try { await chatSend(c, x); f.value = ''; chatSeenNow(id); chatPaint(c); const sc = chatScroller(); sc.scrollTop = sc.scrollHeight; renderCrews(); }
       catch (e) {
         if (e.status === 401) { crewGone(c); if (c.pr && c.gone) { if (chatView === id) crewChatOpen(id); return; } }   // v0.30: the friendship ended: friends.js said so; the chat shows it ended (no Send)
-        toast(e.status === 429 ? 'The group is busy: try again in a few minutes.' : 'Couldn’t send. Check your signal and try again: your message is still there.', 5000); }
+        toast(e.left ? `No longer on this phone: ${toWords([c])}. Your message wasn’t sent.` : e.status === 429 ? 'The group is busy: try again in a few minutes.' : 'Couldn’t send. Check your signal and try again: your message is still there.', 5000); }
       finally { b.disabled = false; b.textContent = 'Send'; }
     };
     if (!ended) el.querySelector('#chGo').onclick = send;
@@ -11026,8 +11312,8 @@ function crewChatOpen(id) {
       const pb = e.target.closest('[data-push]');
       if (pb) { const v = pb.dataset.push; pb.disabled = true; if (v === 'on') await pushTurnOn(); else await pushMute(c, v === 'mute'); chatPaint(c); return; }
       const li = e.target.closest('li[data-c]'), m = li && crewChat(id).find(x => x.id === li.dataset.c);
-      if (m && m.g && e.target.closest('[data-gjoin]')) { if (crewMe()) crewJoinGo(m.g); else crewJoinCard(m.g); return; }   // v0.30: an invite from a friend
-      if (m && e.target.closest('[data-keep]')) { if (setCrewKept(id, crewKept(id).filter(k => k.id !== m.id).concat([{ id: m.id, ts: m.ts, by: crewMine(m.id) ? (crewMe() || 'Me') : chatName(c, m), x: m.x, at: Date.now() }]).slice(-200))) { chatPaint(c); toast('📌 Kept on this phone, and in your backups. It stays after the chat deletes the message.', 4500); } return; }
+      if (m && m.g && e.target.closest('[data-gjoin]')) { if (crewMe() && !crewHas(m.g)) crewJoinGo(m.g); else crewJoinCard(m.g); return; }   // v0.30: an invite from a friend
+      if (m && e.target.closest('[data-keep]')) { if (setCrewKept(id, crewKept(id).filter(k => k.id !== m.id).concat([{ id: m.id, ts: m.ts, by: crewMine(m.id) ? (crewMe() || 'Me') : crewWho(c, m), x: m.x, at: Date.now() }]).slice(-200))) { chatPaint(c); toast('📌 Kept on this phone, and in your backups. It stays after the chat deletes the message.', 4500); } return; }
       if (m && e.target.closest('[data-cdel]')) { const b = e.target.closest('[data-cdel]');
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to delete for everyone'; setTimeout(() => { if (b.isConnected) { b.dataset.armed = ''; b.textContent = 'Delete'; } }, 5000); return; }
         try { await chatDelete(c, m.id); chatPaint(c); renderCrews(); toast('Deleted from the chat. Anyone who already saw it, got a notification or kept it may still have it.', 6000); } catch (err) { toast('Couldn’t delete it right now.'); } return; }
@@ -11036,7 +11322,7 @@ function crewChatOpen(id) {
     };
   }, 'chat');
   chatPaint(c); const sc = chatScroller(); sc.scrollTop = sc.scrollHeight;
-  Promise.all([chatSync(c), chatNamesLoad(c)]).then(() => { if (chatView === id) { chatSeenNow(id); chatPaint(c); renderCrews(); } }).catch(e => { if (e.status === 401) crewGone(c); });
+  chatSync(c).then(() => { if (chatView === id) { chatSeenNow(id); chatPaint(c); renderCrews(); } }).catch(e => { if (e.status === 401) crewGone(c); });
   chatLastNew = Date.now(); clearTimeout(chatTimer); chatTimer = setTimeout(chatTick, CHAT_POLL);
 }
 let chatLastNew = 0;
@@ -11097,6 +11383,7 @@ async function pushSync(sub) {   // each group learns this device's address, or 
   store.set('pushReg', reg);
   return failed;
 }
+const pushAsked = new Set();
 async function pushBook() {   // for the service worker to show who said what: each group's key, name and members' names; only groups that notify
   // here (not muted, not gone), and whether to show the words at all; gone when notifications are off. sw.js never serves it to a page.
   if (!('caches' in window)) return;
@@ -11104,7 +11391,8 @@ async function pushBook() {   // for the service worker to show who said what: e
     const cache = await caches.open('sfc-push'), mute = store.get('pushMute', {});
     if (!pushIsOn()) { await cache.delete('push.json'); return; }
     // v0.30: f: 1 marks a friend (n is then their name), so the notification reads "Bennett: …" and not as a group's
-    const g = Object.fromEntries(crewsOn().filter(c => !mute[c.i] && !c.gone).map(c => [c.i, { k: c.k, n: c.n, ...(c.pr ? { f: 1 } : {}), ...(chatNames.get(c.i) ? { ms: Object.fromEntries(chatNames.get(c.i)) } : {}) }]));
+    const g = Object.fromEntries(crewsOn().filter(c => !mute[c.i] && !c.gone).map(c => [c.i, { k: c.k, n: c.n, ...(c.pr ? { f: 1 } : {}), ...(l => (l ? { ms: Object.fromEntries(Object.keys(l.n).map(m => [m, memberName(l, m)])) } : {}))(chatNames.get(c.i)) }]));
+    for (const c of crewsOn()) if (g[c.i] && !g[c.i].ms && c.mid && !pushAsked.has(c.i)) { pushAsked.add(c.i); chatNamesLoad(c); }   // no list for it yet: read now, and the book is written again when it's here
     await cache.put('push.json', new Response(JSON.stringify({ v: 2, w: store.get('pushWords', true) !== false, g }), { headers: { 'Content-Type': 'application/json' } }));
   } catch (e) { /* storage blocked: notifications say "New message" without the words */ }
 }
@@ -11486,14 +11774,14 @@ for (const el of document.querySelectorAll('#cyear, #cyear2')) el.textContent = 
 checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500); setTimeout(() => checkPushLink(), 1200);
 if (liveShare) {   // sharing when the app was last closed: carry on until the time picked, and say so; past it, it's over
   if (liveOn()) { liveWatchOn(); liveTimerOn(); setTimeout(() => toast(`📡 Still sharing your location with ${liveGroups().map(c => `“${c.n}”`).join(', ')} until ${fmtClock.format(liveShare.until)}. Tap 📡 to stop.`, 6000), 3000); }
-  else liveStop(true);
+  else liveStop(Date.now() - liveShare.until >= LIVE_GONE);   // it ended while the app was closed: the last position comes down now, unless it's long gone
 }
 liveUI();
 if (navTo) setTimeout(() => { homeHook('show', 'map'); startNav(L.latLng(navTo.lat, navTo.lon), navTo.name, navHid()); }, 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
 try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => ({ ...NET }), say: (...a) => toast(...a), sayUndo: (...a) => toastUndo(...a), get PIPES() { return PIPES; }, get pipeDrawn() { return pipeDrawn; }, get STRUCT() { return STRUCT; }, structShown: () => map.hasLayer(structL), pipesShown: () => map.hasLayer(pipeL) && pipeDrawn.length > 0, parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
-  liveSend, livePoll, liveTick, liveStart: (h = 1) => liveStart(crews, h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
+  liveSend, livePoll, liveTick, liveStart: (h = 1, n = crews.length) => liveStart(crews.slice(0, n), h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
   tellAt: (la, lo) => crewTellCard(L.latLng(la, lo)),
   chat: { open: i => crewChatOpen(i || crews[0].i), list: i => crewChat(i || crews[0].i), kept: i => crewKept(i || crews[0].i), sync: () => crewPoll(), tick: () => chatTick(), pushCheck, pushBook, out: () => groupsOut(), into: d => groupsIn(d), get crews() { return crews; } },
   temp: (la, lo) => (temp ? temp(la, lo) : null), get C() { return C; }, get D() { return D; }, get NOW() { return NOW; }, ver: VERSION, accOpen: () => accOpen(), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
@@ -11501,7 +11789,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => (
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
   imp: { parseLine, parseTable, gpx: text => importGpx(new File([text], 'x.gpx', { type: 'application/gpx+xml' })), restore: text => restoreFile(new File([text], 'b.json', { type: 'application/json' })) },
   plan: { pinOff: id => pinsOff.get(id)?.k || '', routeTap: id => { startMeasure(); pinRoute(SP.spots.find(s => s.id === id)); const n = rpts.length; stopMeasure(); return n; }, geaAt: (lat, lon) => inGroundfishArea(L.latLng(lat, lon)), waterAt: (lat, lon) => fishingWater({ll:L.latLng(lat, lon)}), chartWater: id => { const spot = visibleSpots().find(s => s.id === id); return spot && fishingWater({spot, ll:L.latLng(spot.lat, spot.lon)}); }, stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), look: () => tempsLook(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { departure: lastPlan.port.n, offshore: lastPlan.searchOffshore, baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
-  crew: { poll: () => crewPoll(true), list: () => crews.map(c => ({ i: c.i, n: c.n, gone: c.gone || null })), toast: (fresh, chat) => crewToast(fresh || [], chat || []) },
+  crew: { poll: () => crewPoll(true), send: (i, body) => crewSend(crews.find(c => c.i === i), body), list: () => crews.map(c => ({ i: c.i, n: c.n, gone: c.gone || null })), toast: (fresh, chat) => crewToast(fresh || [], chat || []) },
   num: { formTime: ms => toLocalInput(ms), formMs: v => laInputMs(v), curDesc, ftText, sunTimes, inRing, inSeason2026, fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), cond: (la, lo) => captureConditions(L.latLng(la, lo), Date.now()), tip: k => tipText(k), accHtml: A => accHtml(A, false), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
@@ -11509,7 +11797,7 @@ apply(); load();
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
     harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
-    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
+    NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
     get alertsAt() { return alertsAt; }, get alertsTried() { return alertsDue(); }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
@@ -11533,13 +11821,13 @@ else $('#home').hidden = true;   // home.js didn't load: the same
 // ---------- Friends (friends.js, v0.30): it gets exactly these pieces of the app; the app asks it things through friendsCall ----------
 // Its own piece (Bennett's rule): CFG.friends = false shows no Friends at all, and a mistake in friends.js leaves the groups working.
 if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') try {
-  FR = window.sfcFriendsStart({ $, esc, store, CFG, NATIVE, toast, copy, b64u, unb64u, cleanStr, okNum, CREW_ID, CREW_KEY, PRIV, fmtWkd,
-    crewApi, crewCreate, crewJoin, crewSync, crewMembers, crewLeave, crewCard, cwHead, meField, takeMe, crewMe, crewPosts, crewPostHtml, crewMine, crewLeads, crewDelete,
+  FR = window.sfcFriendsStart({ $, esc, store, CFG, NATIVE, toast, copy, b64u, unb64u, cleanStr, okNum, keysOk, PRIV, fmtWkd,
+    crewApi, crewCreate, crewJoin, crewSync, crewMembers, crewLeave, crewCard, cwHead, meField, takeMe, crewMe, crewPosts, crewPostHtml, crewMine, crewLeads, crewWho, crewHas, twinMark, crewDelete,
     crewChat, crewKept, setCrewChat, setCrewKept, chatNew, chatSend, crewAgo, crewChatOpen, crewJoinGo, crewJoinCard, crewLink, liveCard, renderCrews, drawCrew, saveCrews, crewSpot,
     pals, palOk, palSure, crewFetch, liveDrop, iosTab, crewEnded, GONE_DAYS, grpTab: () => tab('groups'),
     show: (c, p) => { $('#crewCard').hidden = true; crewView = null; sheet(false); map.setView([p.la, p.lo], Math.max(map.getZoom(), 13)); showReadout(L.latLng(p.la, p.lo), crewSpot(c, p)); },
-    save: (c, p) => addSpots([{ name: p.n || `${p.by}’s spot`, lat: p.la, lon: p.lo, type: 'fish' }], c.n || 'your friend'),
-    get crews() { return crews; }, set crews(v) { crews = v; }, get crewView() { return crewView; }, set crewView(v) { crewView = v; } });
+    save: (c, p) => addSpots([{ name: p.n || `${crewWho(c, p)}’s spot`, lat: p.la, lon: p.lo, type: 'fish' }], c.n || 'your friend'),
+    nameSame, get crews() { return crews; }, set crews(v) { crews = v; }, get crewView() { return crewView; }, set crewView(v) { crewView = v; } });
   renderCrews();
   if (window.sfcT) window.sfcT.friends = FR.test;
 } catch (e) { console.error(e); FR = null; const f = $('#friendSec'); if (f) f.hidden = true; }   // a mistake in Friends: the groups as they were

@@ -86,7 +86,7 @@
     "test_icons.py",
     "test_v036.py",
     "test_settings_page.py",
-    "test_groups_page.py",
+    "test_groups_page.py", "test_groups_privacy.py",
     "test_exports.py",
     "test_plan_properties.py",
     "test_home_aging.py",
@@ -206,9 +206,9 @@
   "test_fishcount_switch.py": "none"
  },
  "jobs": {"gate": 3},
- "first": ["test_track_store.py", "test_track_lines.py", "test_map_labels.py", "test_copy_position.py", "test_goto_layers.py", "test_top_label.py", "test_styles.py", "test_layer_buttons.py", "test_goto_hide.py", "test_friends.py", "test_home.py", "test_past_days.py", "test_logbook2.py", "test_dates_warnings.py", "test_plan_followups.py", "test_plan_grounds.py", "test_plan_words.py", "test_printmaker.py", "test_pages.py", "test_icons.py", "test_trip_restrictions.py"],
+ "first": ["test_groups_privacy.py", "test_track_store.py", "test_track_lines.py", "test_map_labels.py", "test_copy_position.py", "test_goto_layers.py", "test_top_label.py", "test_styles.py", "test_layer_buttons.py", "test_goto_hide.py", "test_friends.py", "test_home.py", "test_past_days.py", "test_logbook2.py", "test_dates_warnings.py", "test_plan_followups.py", "test_plan_grounds.py", "test_plan_words.py", "test_printmaker.py", "test_pages.py", "test_icons.py", "test_trip_restrictions.py"],
  "alone": [],
- "timeouts": {"test_layer_buttons.py": 600, "test_blend_fallback.py": 600, "test_chl_fallback.py": 900, "test_top_label.py": 900, "test_goto_hide.py": 900, "test_styles.py": 900, "test_past_days.py": 900,
+ "timeouts": {"test_groups_privacy.py": 1500, "test_layer_buttons.py": 600, "test_blend_fallback.py": 600, "test_chl_fallback.py": 900, "test_top_label.py": 900, "test_goto_hide.py": 900, "test_styles.py": 900, "test_past_days.py": 900,
   "test_friends.py": 600, "test_home.py": 600, "test_logbook2.py": 600, "test_dates_warnings.py": 600, "test_plan_followups.py": 600, "test_plan_grounds.py": 600, "test_plan_words.py": 600,
    "test_copy_position.py": 600, "test_track_lines.py": 900, "test_track_store.py": 900, "test_map_labels.py": 900, "test_goto_layers.py": 600}
 }
