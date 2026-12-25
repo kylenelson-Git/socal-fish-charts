@@ -4,6 +4,7 @@ Numbers in the check names are the requirement's. Every catch, spot and position
     python3 tools/run_gate.py --only test_catch_place.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_catch_place.py)"""
 import asyncio, datetime, json, re, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment
 MARKS = [{"name": "Kelp corner", "lat": 33.31, "lon": -118.33, "type": "kelp"}, {"name": "Rockpile south", "lat": 33.268, "lon": -118.289, "type": "pin"},
@@ -39,7 +40,7 @@ async def main():
             state = json.dumps({"screen": look, "port": 0})
             await ctx.add_init_script(GEO + f"try {{ if (!localStorage.getItem('sfc.test')) {{ localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.state', JSON.stringify({state})); localStorage.setItem('sfc.marks', JSON.stringify({json.dumps(marks)}));"
                 f" localStorage.setItem('sfc.ver', '\"0.36.46\"'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.lastBackup', '{int(FIX.timestamp() * 1000)}'); {extra} }} }} catch (e) {{}}")
-            pg = await ctx.new_page(); pg.set_default_timeout(4000); pg.errs = []; pg.sent = []
+            pg = await ctx.new_page(); patient.limit(pg, 4000); pg.errs = []; pg.sent = []
             pg.on('pageerror', lambda e: pg.errs.append(str(e)[:300]))
             pg.on('request', lambda r: pg.sent.append(r.url + ' ' + (r.post_data or '')) if not r.url.startswith(BASE) else None)
             await pg.clock.set_system_time(FIX)

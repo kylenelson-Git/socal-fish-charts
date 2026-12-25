@@ -328,15 +328,34 @@ def stop(p):
         p.wait()
 
 
+def page_notes(path):
+    """What tools/patient.py wrote about a test's pages, as [files they asked the local test server for and didn't get, how often they stood still]: a line each, or ''."""
+    lost, still = {}, []
+    for x in open(path) if os.path.exists(path) else []:
+        try:
+            kind, *what, at = json.loads(x)
+        except ValueError:      # a test stopped while it wrote this line
+            continue
+        if kind == 'lost':
+            lost.setdefault((what[0] or 'the page itself', what[1]), []).append(at)
+        else:
+            still.append(what[0])
+    said = [f'{n} ({r}, {len(at)}x, first at {at[0]} s)' for (n, r), at in lost.items()]
+    return [', '.join(said[:8]) + (f' and {len(said) - 8} more' if len(said) > 8 else ''),
+            f'{len(still)} time{"s" if len(still) > 1 else ""} for 3 seconds or more, the longest {max(still)} s' if still else '']
+
+
 def run_one(f, s, farm, url, env):
     path = os.path.join(farm, 'tools', f)
     style = s.get('args', {}).get(f, 'url')
     cmd = (['node', path] if f.endswith('.mjs') else [sys.executable, path]) + {'url': [url], 'web': [os.path.join(farm, 'web')], 'none': []}[style]
     limit = s.get('timeouts', {}).get(f, s.get('timeout_s', 300))
     log = os.path.join(farm, 'gate-logs', f + '.log')
+    if os.path.exists(log + '.lost'):      # the round before (--repeat)
+        os.remove(log + '.lost')
     t0, away = time.monotonic(), turned_away()
     with open(log, 'w') as out:
-        p = subprocess.Popen(cmd, cwd=farm, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        p = subprocess.Popen(cmd, cwd=farm, env=dict(env, SCB_GATE_LOST=log + '.lost'), stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
         try:
             rc, why = p.wait(timeout=limit), ''
         except subprocess.TimeoutExpired:
@@ -357,12 +376,32 @@ def run_one(f, s, farm, url, env):
     away = turned_away() - away
     if verdict == 'failed' and away:      # said, never excused: the file still failed
         text = text.rstrip() + f'\n(connections turned away while it ran: {away} times, retries counted; a page may have missed a file)\n'
+    lost, still = page_notes(log + '.lost')
+    if still:
+        text = text.rstrip() + f'\nA PAGE STOOD STILL: {still}\n'
+    if lost:      # the same: said, never excused. On a pass it's only said
+        text = text.rstrip() + f'\nAPP FILES THAT DID NOT LOAD: {lost}\n'
+        why += f'; app files did not load: {lost}' if verdict == 'failed' else ''
     return verdict, why, secs, text
 
 
 def show(f, verdict, why, secs, text):
     lines = text.rstrip().splitlines()
-    print('\n'.join([x for x in lines[:-25] if x.startswith('FAIL')][:60] + lines[-25:]))      # the end of it, and every failure before that
+    # the end of it, and before that every failure and every note (a slow try, say), each with its detail lines (five spaces). 60 failures,
+    # 60 notes and 60 detail lines of each at most, counted apart so that notes never hide a failure
+    early, kind, heads, more = [], '', {'FAIL': 0, 'NOTE': 0}, {'FAIL': 0, 'NOTE': 0}
+    for x in lines[:-25]:
+        if x[:4] in heads:
+            kind = x[:4]; heads[kind] += 1
+            if heads[kind] > 60: kind = ''
+        elif kind and x.startswith('     '):
+            more[kind] += 1
+            if more[kind] > 60: continue
+        else:
+            kind = ''
+        if kind:
+            early.append(x)
+    print('\n'.join(early + lines[-25:]))
     print(f'-> {verdict.upper()} in {secs:.0f} s' + (f' ({why})' if why else ''))
     print('::endgroup::', flush=True)
     if verdict == 'failed':

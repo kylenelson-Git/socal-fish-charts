@@ -5,6 +5,7 @@ refusing a wide map that isn't the same map as the old one.
 import asyncio, base64, copy, json, os, re, sys
 import numpy as np
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].startswith('http') else "http://127.0.0.1:8796/"
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, os.path.join(ROOT, 'pipeline'))

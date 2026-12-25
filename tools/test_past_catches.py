@@ -5,6 +5,7 @@ requirement's. The files for past days (pipeline/past_days.py, tools/test_past_d
 import asyncio, base64, datetime, gzip, json, math, os, re, struct, sys, urllib.request
 from zoneinfo import ZoneInfo
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 SHOTS = os.environ.get("SFC_SHOTS")
 UTC, LA = datetime.timezone.utc, ZoneInfo("America/Los_Angeles")
@@ -79,7 +80,7 @@ async def main():
             await ctx.add_init_script(f"try {{ if (!localStorage.getItem('sfc.test')) {{ localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.state', JSON.stringify({state}));"
                 f" localStorage.setItem('sfc.ver', '\"0.36.46\"'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.lastBackup', '{int(now.timestamp() * 1000)}'); }} }} catch (e) {{}}")
             if init: await ctx.add_init_script(init)
-            pg = await ctx.new_page(); pg.set_default_timeout(5000); pg.set_default_navigation_timeout(30000); pg.errs, pg.past, pg.all = [], [], []
+            pg = await ctx.new_page(); patient.limit(pg, 5000); pg.set_default_navigation_timeout(30000); pg.errs, pg.past, pg.all = [], [], []
             pg.files, pg.ix, pg.hold = dict(files), index(*files) if ix is None else ix, hold
             pg.on('pageerror', lambda e: pg.errs.append(str(e)[:300]))
             pg.on('console', lambda m: pg.errs.append(m.text[:300]) if m.type == 'error' and 'Failed to load' not in m.text and 'ERR_' not in m.text else None)   # (a mistake on the page is caught by its guard and only said here)
@@ -257,10 +258,10 @@ async def main():
             await tap(pg, '.hlogtabs [data-lt=catches]'); await pg.wait_for_timeout(200); await tap(pg, '#hlogFilt'); await pg.wait_for_timeout(200); await pg.evaluate("[...document.querySelectorAll('#hlogPanel button')].find(b => /69°F and up/.test(b.textContent)).click()"); await pg.wait_for_timeout(250)
             check("9_filters_find_them", "3 catches" in await T(pg, '#hlogCount'), await T(pg, '#hlogCount'))
             await tap(pg, '#hlogBackup'); await pg.wait_for_timeout(300)
-            async with pg.expect_download() as dl: await tap(pg, '#hlogIO [data-io=backup]')
+            async with pg.expect_download(timeout=5000) as dl: await tap(pg, '#hlogIO [data-io=backup]')
             body = open(await (await dl.value).path()).read(); before = await logs(pg)
             await tap(pg, '#hlogIO [data-io=csv]'); await pg.wait_for_timeout(200)
-            async with pg.expect_download() as dl: await tap(pg, '#hlogIO [data-io=csv]')
+            async with pg.expect_download(timeout=5000) as dl: await tap(pg, '#hlogIO [data-io=csv]')
             rows = [x.split(',') for x in open(await (await dl.value).path()).read().strip().split('\n')]; h = rows[0]; col = lambda k: [r[h.index(k)] for r in rows[1:]]
             check("10_the_spreadsheet_has_them_and_says_which", col("water_f") == ["71", "71", "71", "50.5"] and col("filled_in_later") == ["water current"] * 3 + [""], [h[-1], rows[1:]]); check("9_no_errors", not pg.errs, pg.errs); await ctx.close()
             ctx, pg = await page(files={}); await pg.evaluate("t => sfcT.imp.restore(t)", body); await pg.wait_for_timeout(1500); got = await logs(pg)

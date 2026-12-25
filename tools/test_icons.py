@@ -16,6 +16,7 @@ its real colors in Day, Night and Bright sun (10:04 PM, "1. Yes": no Bright sun 
     python3 tools/run_gate.py --only test_icons.py"""
 import asyncio, base64, datetime, json, os, re, sys, urllib.request
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 from PIL import Image
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
