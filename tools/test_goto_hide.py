@@ -4,6 +4,7 @@ small button brings the panel back. That button also says when the GPS stops and
     python3 tools/run_gate.py --only test_goto_hide.py"""
 import asyncio, datetime, json, os, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('GOTO_SHOTS', '/tmp/goto-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Fri Dec 11, 12:15 PM Pacific
@@ -72,7 +73,7 @@ async def main():
             if go: await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(500)
             return ctx, pg, errs
         async def st(pg, ms=350): await pg.wait_for_timeout(ms); return await pg.evaluate(STATE)
-        async def press(pg, sel, ms=350): await pg.click(sel, timeout=5000); return await st(pg, ms)
+        async def press(pg, sel, ms=350): await patient.click(pg, sel, 5000); return await st(pg, ms)
         async def shot(pg, name): await pg.screenshot(path=f"{OUT}/{name}.png")
         async def fix(pg, lat, lon, speed=5, heading=170, ms=250): await pg.evaluate("a => window.__fix(...a)", [lat, lon, speed, heading]); return await st(pg, ms)
         async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); await ctx.close()
@@ -167,6 +168,16 @@ async def main():
                 await pg.evaluate("s => { location.hash = s; }", sec); await st(pg, 700); on = await pg.evaluate("(() => { const e = document.querySelector('#navBack'), b = e.getBoundingClientRect(), h = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!h && e.contains(h) || !e.inert && !e.closest('[inert]'); })()"); check(f"out_of_reach_on_{sec}", not on, on)
             await pg.evaluate("location.hash = 'map'"); s = await st(pg, 700); check("and_back_on_the_map", s["back"] and s["backReach"] >= 95, [s["back"], s["backReach"]]); await close(ctx, "pages", errs)
 
+        async def framing(k):   # tapping Go to shows the boat and the spot, both in the open part of the map: not under the panel, its tab, the buttons or the row at the bottom, and not off the screen
+            OPEN = """(() => { const m = sfcT.map.getContainer().getBoundingClientRect(), on = ll => { const p = sfcT.map.latLngToContainerPoint(ll); return [m.left + p.x, m.top + p.y]; }, ends = Object.values(sfcT.map._layers).find(l => l.options && l.options.color === '#ff00c8' && l.getLatLngs).getLatLngs().map(on);
+              const over = ['#navbar', '#navFull', '#navBack', '#stamp', '#brandHome', '#low', '#wxBar', '#recPill', ...document.querySelectorAll('#tools button, #lowLeft .wb')].map(e => typeof e === 'string' ? document.querySelector(e) : e).filter(e => e && e.getClientRects().length).map(e => [e.id, e.getBoundingClientRect()]).filter(b => b[1].width && b[1].height);
+              return { zoom: sfcT.map.getZoom(), ends: ends.map(p => p.map(Math.round)), size: [innerWidth, innerHeight], under: ends.map(p => p[0] < 4 || p[1] < 4 || p[0] > innerWidth - 4 || p[1] > innerHeight - 4 ? ['off the screen'] : over.filter(([, b]) => p[0] > b.left - 4 && p[0] < b.right + 4 && p[1] > b.top - 4 && p[1] < b.bottom + 4).map(x => x[0])) }; })()"""
+            for dash in (False, True):
+                for name, to in (("near", (T["lat"], T["lon"])), ("south", (32.70, -117.75)), ("west", (33.40, -118.60)), ("far", (32.45, -119.6))):
+                    ctx, pg, errs = await page(SIZES[k], state={"navDash": dash}); await steer(pg, *to); await pg.wait_for_timeout(500); o = await pg.evaluate(OPEN); n = f"{k}_{'big' if dash else 'small'}_{name}"; await shot(pg, f"frame-{n}")
+                    roomy = name == "near" or name != "far" and (k in ("390", "wide") or k in ("320", "375", "side") and not dash)   # (elsewhere no gap may hold both: the big panel on a small or sideways phone, or a spot 110 nm off, where the map stops at its own north edge)
+                    check(f"{n}_boat_and_spot_{'in_the_open' if roomy else 'on_the_screen'}", (not any(o["under"]) if roomy else "off the screen" not in o["under"][0] + o["under"][1]) and (name != "near" or o["zoom"] >= 9), o); await close(ctx, f"frame_{n}", errs)
+
         async def arrive():
             ctx, pg, errs = await page(); await steer(pg); await press(pg, "#navFull"); h = await fix(pg, 33.4116, -117.6921); await shot(pg, "390-arrived"); check("arrival_shows_while_hidden", "You’re at" in h["toastText"] and h["backText"] == "Here" and await pg.evaluate("window.__buzz") == 1 and not h["nav"], [h["toastText"], h["backText"], await pg.evaluate("window.__buzz")]); check("the_note_leaves_the_button", not hit(h["toast"], h["back"]), [h["toast"], h["back"]]); await close(ctx, "arrive", errs)
 
@@ -242,7 +253,7 @@ async def main():
             await press(pg, "#navDashBtn"); h = await press(pg, "#navFull"); await shot(pg, f"look-{k}-hidden"); check(f"{k}_button_reads", (h["ink"] or 0) >= 4.5, h["ink"]); a = h["bg"]; await pg.evaluate("window.__gpsErr(3)"); h = await st(pg); await shot(pg, f"look-{k}-no-gps"); check(f"{k}_alarm_reads_and_differs", (h["ink"] or 0) >= 4.5 and h["bg"] != a, [h["ink"], h["bg"]])
             red = await pg.evaluate("getComputedStyle(document.querySelector('#navBack')).filter"); check(f"{k}_button_red_only_in_night_vision", ("sdnv" in red) == (k == "nv"), red); await close(ctx, f"look_{k}", errs)
 
-        jobs = [("basics", basics), ("dash", dash), ("works", works), ("gps", gps), ("trust", trust), ("quietly", quietly), ("pages", pages), ("arrive", arrive), ("lasts", lasts), ("keys", keys), ("cutout", cutout), ("low", low)] + [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS] + [(f"numbers_{k}", lambda k=k: numbers(k)) for k in ("320", "360", "375", "390")] + [(f"sideways_{w}", lambda w=w, h=h: sideways(w, h)) for w, h in ((568, 320), (667, 375), (844, 390), (932, 430))] + [(f"aging_{k}_{'big' if g else 'small'}", lambda k=k, g=g: aging(k, g)) for k in ("320", "390", "side", "side_small") for g in (False, True)]
+        jobs = [("basics", basics), ("dash", dash), ("works", works), ("gps", gps), ("trust", trust), ("quietly", quietly), ("pages", pages), ("arrive", arrive), ("lasts", lasts), ("keys", keys), ("cutout", cutout), ("low", low)] + [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS] + [(f"framing_{k}", lambda k=k: framing(k)) for k in ("320", "375", "390", "side", "side_small", "wide")] + [(f"numbers_{k}", lambda k=k: numbers(k)) for k in ("320", "360", "375", "390")] + [(f"sideways_{w}", lambda w=w, h=h: sideways(w, h)) for w, h in ((568, 320), (667, 375), (844, 390), (932, 430))] + [(f"aging_{k}_{'big' if g else 'small'}", lambda k=k, g=g: aging(k, g)) for k in ("320", "390", "side", "side_small") for g in (False, True)]
         sem = asyncio.Semaphore(3)
         async def run(name, f):
             if only and name not in only.split(','): return

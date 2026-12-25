@@ -5,6 +5,7 @@ steering numbers still there. The wind's hours show too, and the big dash keeps 
     python3 tools/run_gate.py --only test_goto_layers.py"""
 import asyncio, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('GOTO_SHOTS', '/tmp/goto-layer-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Fri Dec 11, 12:15 PM Pacific
@@ -53,7 +54,7 @@ async def main():
             await pg.evaluate("a => window.__fix(...a)", A); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", T); await pg.wait_for_timeout(700)
             await pg.click('#goIt'); await pg.wait_for_timeout(300); await pg.evaluate("a => { document.querySelector('#toast').hidden = true; window.__fix(...a); }", A); await pg.wait_for_timeout(300)
         async def st(pg, ms=350): await pg.wait_for_timeout(ms); return await pg.evaluate(STATE)
-        async def press(pg, sel, ms=350): await pg.click(sel, timeout=5000); return await st(pg, ms)
+        async def press(pg, sel, ms=350): await patient.click(pg, sel, 5000); return await st(pg, ms)
         async def shot(pg, name): await pg.evaluate("document.querySelector('#toast').hidden = true"); await pg.screenshot(path=f"{OUT}/{name}.png")
         async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); await ctx.close()
         steering = lambda s: bool(s["nav"] and s["line"] and len(s["line"]) == 2 and s["line"][1] == list(T))

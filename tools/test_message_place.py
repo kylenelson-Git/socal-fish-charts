@@ -4,6 +4,7 @@ when a full screen leaves no room, never a title, a close or a back button; Log 
     python3 tools/run_gate.py --only test_message_place.py"""
 import asyncio, json, os, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('MSG_SHOTS', '/tmp/msg-shots'); os.makedirs(OUT, exist_ok=True)
 fails, passes = [], 0

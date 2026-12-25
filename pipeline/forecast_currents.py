@@ -23,7 +23,7 @@ ahead, anywhere the radar reaches, with no network.
 Keeps 48 days of hourly radar in pipeline/in (a few MB), adding only the new hours each run. If the radar can't be read, the
 last good forecast on the live site stays (it knows its own start time, and the app stops using it once it's too old).
 """
-import base64, datetime as dt, io, json, os, re, sys, time, urllib.request
+import base64, datetime as dt, io, json, os, re, sys, time, urllib.error, urllib.request
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import numpy as np
 from scipy.io import netcdf_file
@@ -31,7 +31,7 @@ from scipy.io import netcdf_file
 HERE = os.path.dirname(os.path.abspath(__file__))
 IN, OUT, WINDJSON = os.path.join(HERE, "in"), os.path.join(HERE, "..", "web", "data", "curfc.json"), os.path.join(HERE, "..", "web", "data", "wind.json")
 SKIP = [x for x in os.environ.get("SFC_SKIP", "").split(",") if x]   # pretend these hosts are down (testing), as in currents.py
-SERVERS = [x for x in ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"] if x.split("/")[2] not in SKIP]
+SERVERS = [x for x in ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"] if x.split("/")[2] not in SKIP and not polite.ndbc_only()]
 NDBC = "https://dods.ndbc.noaa.gov/thredds/dodsC"   # the same radar maps on NOAA's buoy center's server: often an hour or two fresher, and it answers when CoastWatch won't
 NDS = {"ucsdHfrW2": "hfradar_uswc_2km", "ucsdHfrW6": "hfradar_uswc_6km"}
 GRIDS = [("2 km", "ucsdHfrW2", (32.40, 33.62), (-118.70, -117.05)), ("6 km", "ucsdHfrW6", (30.30, 34.50), (-120.60, -115.80))]   # (the same boxes as currents.py)
@@ -45,15 +45,22 @@ STATIONS = ["46086", "46025", "46047", "46069"]   # offshore buoys with wind
 LAM, WSCALE = 0.7, 0.95                            # trust in the wind forecast; forecast wind (10 m) to buoy height
 ALPHA = "".join(chr(c) for c in range(35, 127) if c != 92)   # wind.json's packing (wind.py)
 H = 3600
+T_START, NET_END_S = time.monotonic(), 780   # daily.yml: timeout 900 python3 forecast_currents.py. The buoy center alone is waited on until NET_END_S: the sums take about 15 s, the live copy 60 s at most
 
 
 def get(u, timeout=120, tries=2):
     err = None
     for a in range(tries):
+        if polite.ndbc_only() and "noaa.gov" in u:
+            left = NET_END_S - (time.monotonic() - T_START)
+            if left < 1: raise err or RuntimeError("no time left this run")
+            timeout = min(timeout, left)
         try:
             with urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=timeout) as r: return r.read()
         except Exception as e:  # noqa: BLE001
-            err = e; time.sleep(3 * (a + 1))
+            err = e
+            if polite.ndbc_only() and isinstance(e, urllib.error.HTTPError) and e.code == 404: break   # not there: asking again won't help
+            time.sleep(3 * (a + 1))
     raise err
 
 
@@ -177,13 +184,14 @@ def record(ds, la, lo, now_h):
         place(hrs, ola, olo, np.where(ou == -128, np.nan, ou.astype("float32")).reshape(len(ou), len(ola), len(olo)), np.where(ov == -128, np.nan, ov.astype("float32")).reshape(len(ov), len(ola), len(olo)))
         have = min(end, oh0 + len(ou) - 1)
     a = max(h0, min(have, last if last is not None else have) - 5)   # the source's last few hours again: the radar fills in late, and QC empties some
+    asked = have   # the last hour a source was asked for and answered
     top, last_src = None, None   # the newest hour any reply held, and who answered last
     while srcs and a <= end:
         b = min(a + 4 * 24 - 1, end); got = False
         for src in list(srcs):
             if b > src[0] and a > src[0]: continue   # this source doesn't reach these hours yet
             try:
-                hi = take(src, a, min(b, src[0])); got = True; last_src = src
+                hi = take(src, a, min(b, src[0])); got = True; last_src = src; asked = max(asked, min(b, src[0]))
                 if hi is not None: top = hi if top is None else max(top, hi)
                 print(f"  {ds}: hours {a - h0} to {min(b, src[0]) - h0} of {T - 1} ({src[1]})", flush=True); break
             except Exception as ex:  # noqa: BLE001
@@ -196,12 +204,15 @@ def record(ds, la, lo, now_h):
     lo_ = max(x for x in (top, have) if x is not None) + 1
     spare = next((s for s in srcs if s is not last_src and s[0] >= lo_), None) if last_src is not None and lo_ <= end else None
     if spare is not None:
-        try: take(spare, lo_, min(end, spare[0]), once=True); print(f"  {ds}: hours {lo_ - h0} to {min(end, spare[0]) - h0} of {T - 1}, left out, from {spare[1]}", flush=True)
+        try: take(spare, lo_, min(end, spare[0]), once=True); asked = max(asked, min(end, spare[0])); print(f"  {ds}: hours {lo_ - h0} to {min(end, spare[0]) - h0} of {T - 1}, left out, from {spare[1]}", flush=True)
         except Exception as ex:  # noqa: BLE001
             print(f"  {ds}: {spare[1]} failed for the hours left out at {lo_ - h0} ({ex})")
     if U is None: raise RuntimeError(f"{ds}: nothing to work with")
     q = lambda x: np.where(np.isfinite(x), np.clip(np.rint(x), -127, 127), -128).astype("int8")
-    os.makedirs(IN, exist_ok=True); np.savez_compressed(path, h0=h0, lat=lat, lon=lon, u=q(U), v=q(V))
+    # Dec 24, 2026: hours no source answered for (each failed partway, or doesn't reach them) aren't saved as the record's, or the next run, which rereads only the
+    # record's last few hours, would never ask for them again
+    n = min(T, asked - h0 + 1)
+    if n > 0: os.makedirs(IN, exist_ok=True); np.savez_compressed(path, h0=h0, lat=lat, lon=lon, u=q(U[:n]), v=q(V[:n]))
     return h0, lat, lon, U, V
 
 
@@ -267,7 +278,7 @@ def buoy_wind(h0, T):
         i = int(tm // H) - h0
         if 0 <= i < T: sp = (wu * wu + wv * wv) ** .5; x = acc.setdefault(st, [np.zeros(T), np.zeros(T), np.zeros(T)]); x[0][i] += sp * wu; x[1][i] += sp * wv; x[2][i] += 1
     try:
-        if not SERVERS: raise RuntimeError("skipped")
+        if not SERVERS: raise RuntimeError("not asked")
         a = dt.datetime.fromtimestamp(h0 * H, dt.timezone.utc)
         q = f"station,time,WSPU,WSPV&station=~%22({'|'.join(STATIONS)})%22&time%3E={a:%Y-%m-%dT%H}:00:00Z"
         for r in get(f"{SERVERS[0]}/tabledap/cwwcNDBCMet.csv?{q}", 240).decode().splitlines()[2:]:
@@ -277,6 +288,11 @@ def buoy_wind(h0, T):
         print(f"  buoy winds from CoastWatch: {e}; asking the buoy center"); acc = {}
         for st in STATIONS:
             try:
+                have = None
+                if polite.ndbc_only(): import ndbc_all; have = ndbc_all.wind_rows(st)   # read for the buoys already (ndbc_all.py)
+                if have is not None:
+                    for tm, sp, di in have: add(st, tm, -sp * np.sin(np.deg2rad(di)), -sp * np.cos(np.deg2rad(di)))
+                    continue
                 for r in get(f"https://www.ndbc.noaa.gov/data/realtime2/{st}.txt", 90).decode().splitlines():
                     c = r.split()
                     if r.startswith("#") or len(c) < 7 or c[5] == "MM" or c[6] == "MM": continue

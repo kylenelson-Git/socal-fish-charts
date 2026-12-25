@@ -134,6 +134,7 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 
 .htiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(112px, auto); gap: 12px; }
 .htiles .htile.wide { grid-column: 1 / -1; }
+.htile > * { pointer-events: none; }   /* a press belongs to the tile itself, so new words in it never lose a click (home.js drawTiles and drawLine) */
 .htiles .hinner { flex-direction: column; padding: 9px 14px 10px; }
 .htiles .htop { display: flex; align-items: flex-start; justify-content: space-between; }
 .htiles .hnum { font-family: var(--hhead); font-size: 30px; font-weight: 700; line-height: 1; color: var(--hnumc); }
@@ -141,9 +142,8 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 .htiles .htname { margin-top: auto; font-family: var(--hhead); font-size: 21px; font-weight: 700; letter-spacing: .05em; line-height: 1.1; text-transform: uppercase; }
 .htiles .htsub { flex: none; margin-top: 4px; font-size: 13.5px; font-weight: 500; line-height: 1.35; color: var(--hink2);
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }   /* two lines: a long message ends in … */
-.htiles .htsub:has(.hl) { display: block; }
-.htiles .htsub .hl { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* Plan's two facts, a line each */
-@media (max-width: 380px) { .htiles .htsub .hl { white-space: normal; overflow: visible; text-overflow: clip; } .htiles .htsub:has(.hl) { overflow: visible; -webkit-line-clamp: unset; } }   /* a narrow phone: a fact that doesn't fit its half tile wraps, never cut (Dec 14 re-check: the next tide at 320 px) */
+.htiles .htsub:has(.hl) { display: block; overflow: visible; }   /* Plan's facts, a line each: the tile grows with them, so a third (a gale, then a rougher forecast) is never a sliver */
+.htiles .htsub .hl { display: block; }   /* a fact that doesn't fit its half tile wraps, never cut (Dec 14 re-check: the next tide at 320 px; Dec 24: “Rough conditions flagged” at 390) */
 .htiles .htsub .hsep { display: none; }
 .htiles .hdot { margin-left: auto; margin-right: 8px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--hbadge); color: var(--hbadge-ink); font: 700 13px/22px var(--hhead); text-align: center; }
 .hnote { margin: 0; font-size: 14px; line-height: 1.4; color: var(--hink2); }

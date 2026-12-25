@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 UTC = dt.timezone.utc
@@ -39,7 +40,7 @@ async def open_app(b, now, alerts=None, only=None, marks=(), no_mpa=False):
     ctx = await b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
                               device_scale_factor=2 if SHOTS else 1, timezone_id="America/Los_Angeles")
     pg = await ctx.new_page()
-    pg.set_default_timeout(12000)
+    patient.limit(pg, 12000)
     pg.on("pageerror", lambda e: errors.append(str(e)[:150]))
     await pg.clock.set_fixed_time(now)
     await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())

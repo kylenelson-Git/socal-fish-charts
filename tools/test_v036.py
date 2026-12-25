@@ -11,6 +11,7 @@ landing or the fleet fished; counts stay counts. Every catch, spot and count her
     python3 tools/run_gate.py --only test_v036.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_v036.py)"""
 import asyncio, base64, datetime, importlib, json, math, os, re, sys, types
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('V036_SHOTS', '/tmp/v036-shots'); os.makedirs(OUT, exist_ok=True)
 SCREENS = os.environ.get('V036_SCREENS')   # when set, the phone-size screens for Kyle go there too

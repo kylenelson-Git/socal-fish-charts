@@ -3,11 +3,12 @@ Every fresh start opens Home: the name and the home-port button, the big Map til
 marine warning, the one line: wind, waves, water, tide), then Groups, Plan, Log book and Settings. A new phone is asked its
 harbor once; a phone from before v0.29 keeps its own. Each section opens in the panel with only its own tabs; the map has no
 tab bar and a Layers button; the SD mark and the back gesture go Home. Share links still open the map. CFG.home = false is the
-app as in v0.28 (CFG.homeScreen = false), and each section's tile has its own switch (Bennett's rule).
+app as in v0.28 (CFG.homeScreen = false), and each section's tile has its own switch (the own-piece rule).
 The deploy runs this on the minified build (daily.yml minifies before its gate), so nothing here may depend on app.js's exact text.
     python3 tools/run_gate.py --only test_home.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_home.py)"""
 import asyncio, base64, datetime, json, os, re, sys, time, urllib.request
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('HOME_SHOTS', '/tmp/home-shots'); os.makedirs(OUT, exist_ok=True)
 def iso(t): return time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime(t))
@@ -23,7 +24,7 @@ TIDES_TOMORROW = {"predictions": [q for q in TIDES["predictions"] if q["t"] >= "
 def b64u(n): return base64.urlsafe_b64encode(os.urandom(n)).decode().rstrip("=")
 def group(gid, name): return {"i": gid, "k": b64u(32), "j": b64u(16), "n": name, "at": MS - 5 * 86400000, "own": True}
 G1, G2 = "A" * 22, "B" * 22
-CHAT1 = [{"id": "m1", "ts": MS - 26 * 3600000, "by": "Max", "x": "Leaving the dock at 5"}, {"id": "m2", "ts": MS - 3 * 3600000, "by": "Bennett", "x": "Yellowtail under the birds off La Jolla"}]
+CHAT1 = [{"id": "m1", "ts": MS - 26 * 3600000, "by": "Max", "x": "Leaving the dock at 5"}, {"id": "m2", "ts": MS - 3 * 3600000, "by": "Testpal", "x": "Yellowtail under the birds off La Jolla"}]
 CHAT2 = [{"id": "n1", "ts": MS - 40 * 60000, "by": "Brendan", "x": "Bait barge has sardines"}]
 # the switches in app.js as served, plain or minified: (pattern, what it becomes)
 ON = r"(?:true|!0)"
@@ -262,7 +263,7 @@ async def main():
         check("no_page_errors_links", not errs, errs)
         await ctx.close()
 
-        # ---- 8. the switches (Bennett's rule): a section's tile off; Home off is the app as in v0.28
+        # ---- 8. the switches (the own-piece rule): a section's tile off; Home off is the app as in v0.28
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", patch=[PLAN_TILE_OFF])
         t = await pg.evaluate("[...document.querySelectorAll('#tiles .htile')].map(t => t.querySelector('.hnum').textContent + ' ' + t.querySelector('.htname').textContent)")
         await pg.evaluate("location.hash = '#plan'"); await pg.wait_for_timeout(400); s = await st(pg)
@@ -295,7 +296,7 @@ async def main():
         # ---- 10. Groups, made smart (Kyle, Dec 12): the tile says what's waiting, and the chat is one tap away
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=one)
         t = await pg.evaluate(TILE + "('groups')")
-        check("the_groups_tile_says_how_many_are_new_and_the_newest_one", t["dot"] == "2" and "Bennett" in t["sub"] and "3 h ago" in t["sub"] and "Yellowtail under the birds" in t["sub"], t)
+        check("the_groups_tile_says_how_many_are_new_and_the_newest_one", t["dot"] == "2" and "Testpal" in t["sub"] and "3 h ago" in t["sub"] and "Yellowtail under the birds" in t["sub"], t)
         await pg.click('#tiles [data-go="groups"]'); await pg.wait_for_timeout(900)
         s, c = await st(pg), await pg.evaluate(CARD)
         check("in_one_group_the_tile_opens_its_chat_at_once", s["sec"] == "groups" and c["open"] and c["kind"] == "chat" and "The boat" in c["title"] and c["msgs"] == ["Leaving the dock at 5", "Yellowtail under the birds off La Jolla"], {"s": s, "c": c})
@@ -304,11 +305,11 @@ async def main():
         s, c = await st(pg), await pg.evaluate(CARD)
         row = await pg.evaluate("(() => { const li = document.querySelector('#crewList li'); return { text: li.innerText.replace(/\\s+/g, ' ').trim(), chat: !!li.querySelector('[data-chat]') }; })()")
         check("closing_the_chat_leaves_the_groups_list_with_each_groups_newest_message_and_a_chat_button", s["sec"] == "groups" and s["panel"] == ["p-groups"] and s["sheetShown"] and not c["open"]
-              and "Bennett: Yellowtail under the birds" in row["text"] and row["chat"], {"s": s, "c": c, "row": row})
+              and "Testpal: Yellowtail under the birds" in row["text"] and row["chat"], {"s": s, "c": c, "row": row})
         await pg.screenshot(path=f"{OUT}/groups-list.png")
         await pg.click('#brandHome'); await pg.wait_for_timeout(400)
         t = await pg.evaluate(TILE + "('groups')")
-        check("once_read_the_tile_stops_counting_them", t["dot"] == "" and "Bennett" in t["sub"], t)
+        check("once_read_the_tile_stops_counting_them", t["dot"] == "" and "Testpal" in t["sub"], t)
         await pg.click('#tiles [data-go="groups"]'); await pg.wait_for_timeout(700)
         await pg.go_back(); await pg.wait_for_timeout(500)
         s, c = await st(pg), await pg.evaluate(CARD)
@@ -318,7 +319,7 @@ async def main():
         # the words follow the notifications' privacy choice
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=one + seed(pushWords=False))
         t = await pg.evaluate(TILE + "('groups')")
-        check("with_words_off_the_tile_says_who_and_when_only", "Bennett" in t["sub"] and "3 h ago" in t["sub"] and "Yellowtail" not in t["sub"], t)
+        check("with_words_off_the_tile_says_who_and_when_only", "Testpal" in t["sub"] and "3 h ago" in t["sub"] and "Yellowtail" not in t["sub"], t)
         await ctx.close()
         # several groups: the list, each with a Chat button
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=seed(crews=[group(G1, "The boat"), group(G2, "Club")], crewChat={G1: CHAT1, G2: CHAT2}, crewMe="Kyle"))
@@ -493,7 +494,7 @@ async def main():
         check("no_page_errors_cold_chat", not errs, errs)
         await ctx.close()
 
-        # Bennett's rule: a broken picture is an empty picture, nothing more
+        # the own-piece rule: a broken picture is an empty picture, nothing more
         BADPIC = "(() => { const g = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (...a) { if (this.id === 'homePic') throw new Error('test: no canvas'); return g.apply(this, a); }; })();"
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=BADPIC)
         h = await pg.evaluate("({ tiles: document.querySelectorAll('#tiles .htile').length, cells: document.querySelectorAll('#line .hcell').length, port: document.querySelector('#portBtn .hpn').textContent, scale: !document.querySelector('#picScale').hidden })")
@@ -507,7 +508,7 @@ async def main():
         SHOTS = os.environ.get('V0311_SHOTS', '/tmp/v0292'); os.makedirs(SHOTS, exist_ok=True)
         TOASTED = """(([kind, hw, pw]) => { localStorage.setItem('sfc.homeWords', JSON.stringify(hw)); localStorage.setItem('sfc.pushWords', JSON.stringify(pw));
           const c = { i: 'A'.repeat(22), n: 'The boat' };
-          if (kind === 'chat') sfcT.crew.toast([], [[c, { id: 'z1', ts: Date.now(), by: 'Bennett', x: 'Yellowtail under the birds off La Jolla' }]]);
+          if (kind === 'chat') sfcT.crew.toast([], [[c, { id: 'z1', ts: Date.now(), by: 'Testpal', x: 'Yellowtail under the birds off La Jolla' }]]);
           else sfcT.crew.toast([[c, kind === 'bite' ? { t: 'bite', by: 'Max', sp: 'Yellowtail', c: 3 } : { t: 'spot', by: 'Max', n: 'Secret reef', note: 'the kelp edge' }]], []);
           const t = document.querySelector('#toast'), r = t.getBoundingClientRect(), cs = getComputedStyle(t);   // (the toast lets taps through, so it's never what elementFromPoint finds)
           return { text: t.textContent.trim(), ic: [...t.querySelectorAll('.ic')].map(i => [...i.classList].find(c => c.startsWith('ic-'))), shows: !t.hidden && !t.inert && !t.closest('[inert]') && cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.top >= 0 && r.bottom <= innerHeight }; })"""
@@ -518,10 +519,10 @@ async def main():
             for hw, pw in ((True, True), (False, True), (True, False), (False, False)):
                 both = hw and pw
                 # (Dec 13 evening: the toast's emoji is the app's icon: its words and its icon are checked apart, chat 💬, hot bite 🔥, spot 📍)
-                for kind, full, bare, icn in (("chat", "Bennett · The boat: Yellowtail under the birds off La Jolla", "New message in The boat", "ic-chat"),
+                for kind, full, bare, icn in (("chat", "Testpal · The boat: Yellowtail under the birds off La Jolla", "New message in The boat", "ic-chat"),
                                          ("bite", "Max · The boat: Yellowtail ×3", "New hot bite in The boat", "ic-hotbite"), ("spot", "Max · The boat: Secret reef", "New spot in The boat", "ic-mark")):
                     r = await pg.evaluate(TOASTED, [kind, hw, pw])
-                    leak = [w for w in ("Yellowtail", "Bennett", "Max", "Secret reef", "kelp") if w in r["text"]]
+                    leak = [w for w in ("Yellowtail", "Testpal", "Max", "Secret reef", "kelp") if w in r["text"]]
                     check(f"toast_{kind}_on_{where}_home_words_{'on' if hw else 'off'}_push_words_{'on' if pw else 'off'}",
                           s["home"] == (where == "home") and r["shows"] and r["ic"] == [icn] and (r["text"] == full if both else (r["text"] == bare and not leak)), {"r": r, "leak": leak, "s": s})
                     if where == "home" and kind == "chat" and not hw and pw: await pg.screenshot(path=f"{SHOTS}/toast-home-words-off.png")
@@ -567,7 +568,7 @@ async def main():
         check("no_page_errors_picture_fails_later", not errs, errs)
         await ctx.close()
 
-        # Bennett's rule: if Home's router fails, the app is the v0.28 app, every control in reach
+        # the own-piece rule: if Home's router fails, the app is the v0.28 app, every control in reach
         FAILS = """(() => { for (const k of ['pushState', 'replaceState']) { const f = History.prototype[k];
           History.prototype[k] = function (...a) { if (window.__fail === k || (localStorage.getItem('sfc.test.fail') === k)) throw new DOMException('test: refused', 'SecurityError'); return f.apply(this, a); }; } })();"""
         async def v028(pg, name):
@@ -680,7 +681,7 @@ async def main():
         await pg.click('#tiles [data-go="groups"]'); await pg.wait_for_timeout(700); await pg.click('#crewCard [data-cx]'); await pg.wait_for_timeout(300)
         lst = await pg.evaluate("document.querySelector('#crewList li').innerText")
         check("newest_message_on_home_is_its_own_setting_shown_without_notifications", row == ["Newest message on Home On", True] and hb == "Off", {"row": row, "b": hb})
-        check("on_the_tile_shows_the_words_off_shows_who_and_when_only", "Yellowtail under the birds" in t1["sub"] and "Bennett" in t2["sub"] and "3 h ago" in t2["sub"] and "Yellowtail" not in t2["sub"]
+        check("on_the_tile_shows_the_words_off_shows_who_and_when_only", "Yellowtail under the birds" in t1["sub"] and "Testpal" in t2["sub"] and "3 h ago" in t2["sub"] and "Yellowtail" not in t2["sub"]
               and "Yellowtail under the birds" in lst, {"on": t1, "off": t2, "list": lst})
         await ctx.close()
         priv = urllib.request.urlopen(BASE + "privacy.html").read().decode()
@@ -819,6 +820,19 @@ async def main():
         gone = await pg.evaluate("document.querySelector('#home').hidden")
         check("if_the_maps_code_fails_home_gets_out_of_the_way", gone)
         await ctx.close()
+
+        # ---- 8b. the tides, the wind and group news arrive in the first seconds and change a tile's words: a tap that has begun still counts
+        # (a mouse press, on the words of the four small tiles and on the Map tile's tide; a touch in Chromium never lost it)
+        for go, sec, on in (("groups", "groups", ""), ("plan", "plan", ""), ("log", "log", ""), ("settings", "settings", ""), ("map", "map", "#line .hcell:last-child .hval")):
+            ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", tides=TIDES)
+            WORDS = "document.querySelector('#tiles [data-go=plan] .htsub').textContent"; was = await pg.evaluate(WORDS)
+            r = await pg.evaluate("q => { const b = document.querySelector(q).getBoundingClientRect(); return [b.x + 12, b.y + b.height / 2]; }", on or f"#tiles [data-go={go}] .htname")
+            await pg.mouse.move(*r); await pg.mouse.down(); await pg.clock.set_system_time(FIX + datetime.timedelta(hours=7)); await pg.evaluate("document.querySelector('#homePic').style.width = '50%'")
+            for _ in range(40):
+                if await pg.evaluate(WORDS) != was: break
+                await pg.wait_for_timeout(100)
+            now = await pg.evaluate(WORDS); await pg.mouse.up(); await pg.wait_for_timeout(600); got = await pg.evaluate("document.body.dataset.sec")
+            check(f"a_tap_on_{go}_counts_when_a_tiles_words_change_during_it", was != now and got == sec and not errs, [was, now, got, errs]); await ctx.close()
 
         # ---- 9. small and large phones: Home's first row shows without scrolling, nothing runs off the side
         for name, vp in (("iPhone SE", (375, 667)), ("iPhone 15 Pro Max", (430, 932))):

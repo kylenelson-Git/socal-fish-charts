@@ -7,6 +7,7 @@ here is invented. Nothing may leave the phone: the test server is the only host,
     python3 tools/run_gate.py --only test_logbook2.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_logbook2.py)"""
 import asyncio, datetime, json, math, os, re, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('LOGBOOK_SHOTS', '/tmp/logbook2-shots'); os.makedirs(OUT, exist_ok=True)
 UTC = datetime.timezone.utc

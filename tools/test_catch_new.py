@@ -3,6 +3,7 @@ to edit your original catch log when u want to log a new catch/fish"). Every cat
     python3 tools/run_gate.py --only test_catch_new.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_catch_new.py)"""
 import asyncio, datetime, json, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment
 SEA = (33.29, -118.27)
@@ -33,7 +34,7 @@ async def main():
             state = json.dumps({"screen": look, "port": 0})
             await ctx.add_init_script(GEO + f"try {{ if (!localStorage.getItem('sfc.test')) {{ localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.state', JSON.stringify({state})); localStorage.setItem('sfc.ver', '\"0.36.46\"');"
                 f" localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.lastBackup', '{int(FIX.timestamp() * 1000)}'); }} }} catch (e) {{}}")
-            pg = await ctx.new_page(); pg.set_default_timeout(4000); pg.errs = []
+            pg = await ctx.new_page(); patient.limit(pg, 4000); pg.errs = []
             pg.on('pageerror', lambda e: pg.errs.append(str(e)[:300]))
             if clock: await pg.clock.set_system_time(FIX)
             await pg.route("**/sw.js", lambda r: r.abort())
@@ -54,6 +55,8 @@ async def main():
                 was, at = at, await pg.evaluate(CENTER, '#map .boat')
                 if at == was: break
                 await pg.wait_for_timeout(200)
+        async def two(pg, x, y, gap):   # two taps `gap` ms apart by the finger, not by the page: one that stands still mustn't make the second tap late
+            one = asyncio.ensure_future(pg.touchscreen.tap(x, y)); await asyncio.sleep(gap / 1000); await pg.touchscreen.tap(x, y); await one
         async def edit(pg, i):
             await pg.evaluate("i => sfcT.v036.edit(i)", i); await pg.wait_for_selector('#logForm:not([hidden])')
         async def fish(pg, s): await pg.evaluate("s => document.querySelector(`#lfSpecies [data-s='${s}']`).click()", s)
@@ -94,7 +97,9 @@ async def main():
         async def s_close():   # 2: close in time, in place, both, and far apart
             ctx, pg = await page(); plan = [('Bluefin tuna', SEA, 0), ('Bluefin tuna', SEA, 0), ('Yellowtail', SEA, 0), ('Yellowtail', (33.2904, -118.2703), 1), ('Halibut', (33.4, -118.4), 1), ('Halibut', SEA, 45)]; seen = {}
             for k, (s, at, m) in enumerate(plan):
-                await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=m)); quick = k == 1; await new(pg, at, quick)
+                # 10 seconds between catches: with the clock set back to the same moment each time, two were now and then saved in the same thousandth of
+                # a second and got the same id, so one took the other's place (GitHub, Dec 24)
+                await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=m, seconds=10 * k)); quick = k == 1; await new(pg, at, quick)
                 if await T(pg, '#lfTitle') != 'Log a catch': check(f"2_catch_{k + 1}_starts_new", False, await T(pg, '#lfTitle'))
                 if not quick: await fish(pg, s)
                 await pg.wait_for_timeout(700); await pg.tap('#lfQuick' if quick else '#lfSave'); await gone(pg); got = await logs(pg)
@@ -145,7 +150,7 @@ async def main():
         async def s_double():   # 4: a double tap on Save is no answer; on either phone size
             async def one(vp, gap):
                 ctx, pg = await page(log=[entry("old")], vp=vp); before = await logs(pg); await edit(pg, "old"); await fish(pg, 'White seabass'); await pg.wait_for_timeout(200)
-                c = await pg.evaluate(CENTER, '#lfSave'); await pg.touchscreen.tap(*c); await pg.wait_for_timeout(gap); await pg.touchscreen.tap(*c); await pg.wait_for_timeout(1200)
+                c = await pg.evaluate(CENTER, '#lfSave'); await two(pg, *c, gap); await pg.wait_for_timeout(1200)
                 check(f"4_a_double_tap_{gap}_{vp[0]}_replaces_nothing", await logs(pg) == before and bool(await T(pg, '#lfAsk')), [await logs(pg), await T(pg, '#lfAsk')]); await ctx.close()
             for vp, gap in (((390, 844), 60), ((390, 844), 250), ((320, 568), 120)): await one(vp, gap)
 
@@ -217,13 +222,13 @@ async def main():
             ctx, pg = await page(log=[entry("old", kept="released"), entry("typed", "Opaleye", ago=60)]); before = await logs(pg); await pg.evaluate("localStorage.setItem('sfc.logLast', JSON.stringify({ species: 'Calico bass', kept: 'kept' }))")
             async def twice(sel, at=.5, gap=90):
                 r = await pg.evaluate("s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }", sel); c = (r[0] + r[2] * at, r[1] + r[3] / 2)
-                await pg.touchscreen.tap(*c); await pg.wait_for_timeout(gap); await pg.touchscreen.tap(*c); await pg.wait_for_timeout(300); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(900)
+                await two(pg, *c, gap); await pg.wait_for_timeout(300); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(900)
             await edit(pg, "old"); await twice('#lfNew'); check("9_a_double_tap_on_log_a_new_catch_logs_nothing", await logs(pg) == before and await T(pg, '#lfTitle') == 'Log a catch', len(await logs(pg)))
             await tap(pg, '#lfClose'); await edit(pg, "old"); await fish(pg, 'Dorado'); await pg.tap('#lfSave'); await pg.wait_for_timeout(750); await twice('#lfAskNew', .8)
             check("9_nor_does_one_on_log_it_as_a_new_catch", await logs(pg) == before and await T(pg, '#lfTitle') == 'Log a catch', len(await logs(pg))); await tap(pg, '#lfClose')
             await edit(pg, "old"); await fish(pg, 'Dorado'); await pg.tap('#lfMove'); await tap(pg, '#lfWays [data-way=gps]'); await pg.tap('#lfSave'); await pg.wait_for_timeout(750); y = (await pg.evaluate(CENTER, '#lfAskOld'))[1]
             await pg.evaluate("y => { const b = document.querySelector('#logForm .lf-body'), r = document.querySelector('#lfKept [data-k=both]').getBoundingClientRect(); b.scrollTop += r.top + r.height / 2 - y; }", y); x = (await pg.evaluate(CENTER, '#lfKept [data-k=both]'))[0]
-            await pg.touchscreen.tap(x, y); await pg.wait_for_timeout(90); await pg.touchscreen.tap(x, y); await pg.wait_for_timeout(200); await pg.evaluate("__geo.go(33.29, -118.27)"); await gone(pg); e = (await logs(pg))["old"]
+            await two(pg, x, y, 90); await pg.wait_for_timeout(200); await pg.evaluate("__geo.go(33.29, -118.27)"); await gone(pg); e = (await logs(pg))["old"]
             check("9_nor_does_one_on_change_the_old_one", e["species"] == 'Dorado' and e["kept"] == 'released', e)
             for k in range(6): await new(pg); await fish(pg, ['Halibut', 'Bonito', 'Barracuda', 'Lingcod', 'Squid', 'Wahoo'][k]); await pg.tap('#lfSave'); await gone(pg)   # (Opaleye is no longer one of the recent fish)
             await edit(pg, "typed"); await pg.fill('#lfNotes', 'one more'); await pg.tap('#lfNew'); await pg.wait_for_timeout(200)
