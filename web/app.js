@@ -34,6 +34,7 @@ const CFG = {
   // v0.33.0. Switching it off in a release also means ON = false at the top of boot.js (else the first paint shows the style for a moment).
   styles: true,
   stylesAutoDay: 'day',           // Auto by day: 'day' (Kyle: "Auto switches at sunset") or 'phone' (the phone's light or dark look, as the map does by day)
+  hourBars: false,                // the current forecast at a place, one bar an hour and one day at a time (spec: Current forecast, hour by hour; Kyle, Dec 25). false = the six looks
   anchorWatch: false,             // the anchor watch is built (v0.8.4) but on hold: a web page can't sound it with the phone locked. true brings it back
   // Web3Forms access key for the 💬 feedback form (free form-to-email service; the key is public by design and only
   // routes messages to the developer's inbox). Empty = Send opens the phone's share menu instead.
@@ -1765,9 +1766,114 @@ function fcStrip(lat, lon) {
     turn = at > 0 ? `Turns ${s0 > 0 ? 'downhill' : 'uphill'} about ${fcDay(now + at * 36e5)}.` : `No turn ${s0 > 0 ? 'downhill' : 'uphill'} in sight through ${thru}.`; }
   if (live.length !== al.length) turn = '';   // Never imply a turn or no turn across missing hours.
   const z = cells[0].f.zone;
-  if (z === 'baja') return `<div class="fcbox"><div class="fcrow">${row}</div><p class="fcturn">${turn ? `<b>${esc(turn)}</b> ` : ''}<span>The Navy model’s drift ahead.</span></p><p class="fine">Each step is the model’s average over the day around that hour${BC.modelTo ? `; its run reaches ${esc(fcDay(Date.parse(BC.modelTo.replace('Z', ':00Z'))))}` : ''}. Nothing measures the current down here to score it.</p></div>`;
+  if (z === 'baja') return `<div class="fcbox"><div class="fcrow">${row}</div><p class="fcturn">${turn ? `<b>${esc(turn)}</b> ` : ''}<span>The Navy model’s drift ahead.</span></p><p class="fine">Each step is the model’s average over the day around that hour${BC.modelTo ? `; its run reaches ${esc(fcDay(Date.parse(BC.modelTo.replace('Z', ':00Z'))))}` : ''}. Nothing measures the current down here to score it.${CFG.hourBars ? ' So there’s no hour by hour here.' : ''}</p></div>`;
   return `<div class="fcbox"><p class="fine">First forecast · ${esc(forecastLabel(cells[0].f))}</p><div class="fcrow">${row}</div>${turn?`<p class="fcturn">${esc(turn)}</p>`:''}</div>`;
 }
+// ---------- the same forecast hour by hour (spec: "Current forecast, hour by hour"; CFG.hourBars) ----------
+// one day at a time, a bar an hour: its height is the speed, its color the way it runs. The hours come from the forecast already on the phone.
+const HB_WAY = { up: ['u', 'Uphill', 'uphill'], down: ['d', 'Downhill', 'downhill'], cross: ['c', 'Across', 'across the coast'], slack: ['s', 'Slack', 'little current'], none: ['n', '', ''] };
+const HB_DAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+// the parts of a day: [until this hour, "at" words, "by" words]. The hour itself is too rough to say, so no sentence ever names one.
+const HB_PART = [[5, 'before dawn', 'before dawn'], [9, 'in the early morning', 'by early morning'], [12, 'in the late morning', 'by late morning'], [15, 'in the early afternoon', 'by early afternoon'],
+  [18, 'in the late afternoon', 'by late afternoon'], [21, 'in the evening', 'by evening'], [24, 'at night', 'at night']];
+const hbPart = h => HB_PART.find(p => h < p[0]);
+const hbWeekday = iso => HB_DAY[new Date(`${iso}T12:00:00Z`).getUTCDay()];
+// the days with a forecast, each with every hour on its clock (23 or 25 when the clocks change): { day, hours: [{ t, h, d }] }, d null where there's none
+function hbDays(at, now) {
+  const H = 36e5, first = Math.floor(now / H) * H + H, last = first + 73 * H, days = [];
+  for (let t = first; t <= last; t += H) {
+    const day = laDay(new Date(t)); if (days.some(x => x.day === day)) continue;
+    let a = t; while (laDay(new Date(a - H)) === day) a -= H;
+    const hours = []; for (let b = a; laDay(new Date(b)) === day; b += H) hours.push({ t: b, h: +laParts(new Date(b)).hour % 24, d: b >= first && b <= last ? at(b) || null : null });
+    if (hours.some(x => x.d)) days.push({ day, hours });
+  }
+  return days.slice(0, 4);
+}
+// one sentence for a day, in parts of the day; null when an hour is missing inside it or there are too few to say anything
+function hbSay(hours) {
+  const a = hours.findIndex(x => x.d), z = hours.reduce((k, x, i) => x.d ? i : k, -1), on = a < 0 ? [] : hours.slice(a, z + 1); if (on.length < 3 || on.some(x => !x.d)) return null;
+  const all = on.length === hours.length, half = w => on.filter(x => x.d.way === w).length * 2 >= on.length, name = w => HB_WAY[w][2];
+  let runs = []; for (const x of on) { const r = runs[runs.length - 1]; if (r && r.w === x.d.way) r.n++; else runs.push({ w: x.d.way, h: x.h, n: 1 }); }
+  runs = runs.reduce((o, r, i) => { const e = o[o.length - 1], q = runs[i + 1]; if (e && ((r.w === 'slack' && q && q.w === e.w) || r.w === e.w)) e.n += r.n; else o.push(r); return o; }, []);   // a lull with the same way before and after it is no turn either
+  while (runs.length > 1) {   // an hour or two of another way is no turn: it joins the longer run beside it
+    const i = runs.reduce((m, r, k) => r.n < runs[m].n ? k : m, 0); if (runs[i].n >= 3) break;
+    const l = runs[i - 1], r = runs[i + 1]; if (l && (!r || l.n >= r.n)) l.n += runs[i].n; else { r.n += runs[i].n; r.h = runs[i].h; } runs.splice(i, 1);
+    runs = runs.reduce((o, q) => { const e = o[o.length - 1]; if (e && e.w === q.w) e.n += q.n; else o.push(q); return o; }, []);
+  }
+  if (half('slack')) {
+    const more = runs.filter(r => r.w !== 'slack' && r.w !== 'none');
+    return on.every(x => x.d.way === 'slack') ? `little current ${all ? 'all day' : 'throughout'}.` : `little current ${all ? 'most of the day' : 'most of the time'}${more.length && more.length < 3 ? more.map(r => `, ${name(r.w)} ${hbPart(r.h)[1]}`).join('') : ''}.`;
+  }
+  const way = on.some(x => x.d.way === 'none') ? '' : runs.length > 4 || (runs.length === 1 && !half(runs[0].w)) ? 'changes direction several times.'
+    : runs.length === 1 ? `${name(runs[0].w)} ${all ? 'most of the day' : 'throughout'}.` : `${runs.map((r, i) => i ? `${name(r.w)} ${hbPart(r.h)[2]}` : `${name(r.w)} first`).join(', ')}.`;
+  const kn = on.map(x => x.d.kn); let force = '';
+  if (Math.max(...kn) - Math.min(...kn) < .1) force = `About the same strength ${all ? 'all day' : 'throughout'}.`;
+  else if (runs.length < 3) {
+    const parts = HB_PART.map(p => { const k = on.filter(x => hbPart(x.h) === p).map(x => x.d.kn); return [p[1], k.length ? k.reduce((u, v) => u + v, 0) / k.length : -1]; });
+    force = `Strongest ${parts.reduce((m, q) => q[1] > m[1] ? q : m)[0]}.`;
+  }
+  return way ? `${way}${force ? ` ${force}` : ''}` : force ? force[0].toLowerCase() + force.slice(1) : null;
+}
+const hbPicks = new Map(); let hbMade = null;   // what's picked at each place ({ map, day, h, t }), kept here because the panel is drawn again every minute; and the last place's hours
+function hbAt(lat, lon) {   // the place's days, and the forecast they came from; null where the radar's forecast doesn't reach
+  const now = Date.now(), key = `${lat},${lon},${Math.floor(now / 36e5)}`; if (hbMade && hbMade.key === key && hbMade.fc === FC && (!FC || fcOk(hbMade.t))) return hbMade.is;
+  const t = Math.floor(now / 36e5) * 36e5 + 36e5, f0 = fcAt(lat, lon, t); let is = null;
+  if (f0 && !f0.baja && !f0.near) {
+    const days = hbDays(b => { const f = fcAt(lat, lon, b); return f && !f.near && f.g === f0.g && f.origin === f0.origin && f.variant === f0.variant ? curDesc(f, lat, lon) : null; }, now);   // one grid's run only: never two mixed in a graph
+    if (days.length) is = { days, f: f0 };
+  }
+  hbMade = { key, fc: FC, t, is }; return is;
+}
+function hbShown(lat, lon, map) {   // the day and hour to show: the one picked here, or the map's when it moves, or the next hour
+  const m = hbAt(lat, lon); if (!m) return null;
+  const key = `${lat},${lon}`; let p = hbPicks.get(key);
+  if (!p || (map !== undefined && p.map !== map)) { if (hbPicks.size > 20) hbPicks.clear(); p = { map: map === undefined ? null : map, day: map ? laDay(new Date(map)) : '', h: null, t: map || 0 }; if (map) p.h = +laParts(new Date(map)).hour % 24; hbPicks.set(key, p); }
+  const day = m.days.find(x => x.day === p.day) || m.days[0], on = day.hours.filter(x => x.d);
+  return { m, p, day, on, at: on.find(x => x.t === p.t) || (p.h == null ? on[0] : on.reduce((a, x) => Math.abs(x.h - p.h) < Math.abs(a.h - p.h) ? x : a)) };
+}
+const hbHour = h => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
+const hbHead = x => [hbHour(x.h), x.d.way === 'slack' ? 'Slack, under 0.1 kn' : x.d.way === 'none' ? `${x.d.kn.toFixed(1)} kn toward ${x.d.comp}` : `${x.d.word}, ${x.d.kn.toFixed(1)} kn toward ${x.d.comp}`];
+const hbLeft = (s, x) => `left: ${(s.day.hours.indexOf(x) * 100 / s.day.hours.length).toFixed(3)}%; width: ${(100 / s.day.hours.length).toFixed(3)}%;`;
+// (attributes are written just as a browser writes them back, so drawing the same thing again changes nothing on the screen)
+function hbBox(lat, lon, map) {
+  const s = CFG.hourBars ? hbShown(lat, lon, map) : null; if (!s) return '';
+  const { m, day, on, at } = s, n = day.hours.length, today = laDay(new Date()), top = Math.max(.4, ...m.days.flatMap(x => x.hours.map(q => q.d ? q.d.kn : 0))), idx = x => day.hours.indexOf(x);
+  const lastDay = m.days[m.days.length - 1], end = lastDay.hours.filter(x => x.d).pop(), name = hbWeekday(day.day), whole = day.hours[0].d, words = day.day === today || whole ? hbSay(day.hours) : null;
+  const lead = day.day === today ? 'Rest of today' : on.length < n ? `${name}, up to ${hbHour(on[on.length - 1].h)}` : name, [when, what] = hbHead(at), ways = Object.keys(HB_WAY).filter(w => w !== 'none' && on.some(x => x.d.way === w));
+  return `<div class="hrday" data-at="${lat},${lon}"><div class="hrdays" role="group" aria-label="Day of the current forecast">${m.days.map(x => `<button type="button" data-hrday="${x.day}" class="${x === day ? 'on' : ''}" aria-pressed="${x === day}">${x.day === today ? 'Today' : hbWeekday(x.day).slice(0, 3)}</button>`).join('')}</div>`
+    + `<p class="hrhead"><b>${when}</b> <span>${esc(what)}</span></p>`
+    + `<div class="hrbars" role="slider" tabindex="0" aria-label="${name}, current hour by hour" aria-valuemin="${idx(on[0])}" aria-valuemax="${idx(on[on.length - 1])}" aria-valuenow="${idx(at)}" aria-valuetext="${esc(`${when} ${what}`)}" data-slots="${n}"><i class="hrat" style="${hbLeft(s, at)}"></i><small aria-hidden="true">${top.toFixed(1)} kn</small>`
+    + `<svg viewBox="0 0 ${n * 10} 100" preserveAspectRatio="none" aria-hidden="true">${on.map(x => { const h = Math.max(2, x.d.kn / top * 100); return `<rect class="${HB_WAY[x.d.way][0]}" data-t="${x.t}" x="${idx(x) * 10 + 1}" y="${(100 - h).toFixed(1)}" width="8" height="${h.toFixed(1)}"></rect>`; }).join('')}</svg>`
+    + `<div class="hrdirs" aria-hidden="true">${on.filter(x => x.h % 3 === 0).map(x => `<span class="hrarrow" style="${hbLeft(s, x)}">${x.d.way === 'slack' ? '·' : `<i style="transform: rotate(${Math.round(x.d.dir)}deg);">↑</i>`}</span>`).join('')}</div></div>`
+    + `<div class="hrticks" aria-hidden="true">${day.hours.filter((x, i) => x.h % 6 === 0 && (!i || day.hours[i - 1].h !== x.h)).map(x => `<span style="left: ${(idx(x) * 100 / n).toFixed(3)}%;">${x.h === 12 ? 'Noon' : hbHour(x.h)}</span>`).join('')}</div>`
+    + (ways.length ? `<p class="hrkey">${ways.map(w => `<span><i class="${HB_WAY[w][0]}" aria-hidden="true"></i>${HB_WAY[w][1]}</span>`).join('')}</p>` : '')
+    + (words ? `<p class="hrsay"><b>${lead}:</b> ${words}</p>` : '')
+    + `<p class="fine">Forecast from the coastal radar, made from readings to ${fcStampShort(m.f.origin)}. It ends ${hbWeekday(lastDay.day)} ${hbHour(end.h)}. Times are rough: often 2 to 4 hours off.</p></div>`;
+}
+const fcStampShort = t => `${hbWeekday(laDay(new Date(t))).slice(0, 3)} ${hbHour(+laParts(new Date(t)).hour % 24)}`;
+function hbPut(el, html) {   // draws a reading again without taking the keyboard off its place in the bars
+  if (el.innerHTML === html) return; const a = document.activeElement, at = a && el.contains(a) && a.closest('.hrday') ? a.dataset.hrday || 'bars' : null; el.innerHTML = html;
+  if (at) { const b = el.querySelector(at === 'bars' ? '.hrbars' : `[data-hrday="${at}"]`); if (b) b.focus({ preventScroll: true }); }
+}
+function hbPick(bars, pick) {   // pick: the shown hours and the one at now → the one to show. Only the marker and the words move, so a finger can keep sliding
+  const box = bars.closest('.hrday'), [lat, lon] = box.dataset.at.split(',').map(Number), s = hbShown(lat, lon); if (!s) return;
+  const x = pick(s); if (!x || !x.d) return; Object.assign(s.p, { day: s.day.day, h: x.h, t: x.t });
+  const [when, what] = hbHead(x); box.querySelector('.hrat').setAttribute('style', hbLeft(s, x)); box.querySelector('.hrhead b').textContent = when; box.querySelector('.hrhead span').textContent = what;
+  bars.setAttribute('aria-valuenow', s.day.hours.indexOf(x)); bars.setAttribute('aria-valuetext', `${when} ${what}`);
+}
+const hbNear = clientX => s => { const r = hbDrag.bars.getBoundingClientRect(), i = Math.floor((clientX - r.left) / r.width * s.day.hours.length); return s.on.reduce((a, x) => Math.abs(s.day.hours.indexOf(x) - i) < Math.abs(s.day.hours.indexOf(a) - i) ? x : a); };
+let hbDrag = null;   // the finger on the bars: a mouse picks at once, a finger once it lifts or slides sideways, so scrolling past picks nothing
+document.addEventListener('pointerdown', e => { const bars = e.target.closest && e.target.closest('.hrbars'); if (!bars || !e.isPrimary || e.button > 0) return;
+  hbDrag = { bars, id: e.pointerId, x: e.clientX, on: e.pointerType === 'mouse' }; if (hbDrag.on) hbPick(bars, hbNear(e.clientX)); });
+document.addEventListener('pointermove', e => { if (!hbDrag || e.pointerId !== hbDrag.id) return; if (!hbDrag.bars.isConnected) { hbDrag = null; return; } if (Math.abs(e.clientX - hbDrag.x) > 6) hbDrag.on = true; if (hbDrag.on) hbPick(hbDrag.bars, hbNear(e.clientX)); });
+document.addEventListener('pointerup', e => { if (!hbDrag || e.pointerId !== hbDrag.id) return; if (hbDrag.bars.isConnected) hbPick(hbDrag.bars, hbNear(e.clientX)); hbDrag = null; });
+document.addEventListener('pointercancel', () => { hbDrag = null; });
+document.addEventListener('keydown', e => { const bars = e.target.closest && e.target.closest('.hrbars'); if (!bars || e.altKey || e.ctrlKey || e.metaKey) return;
+  const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 3, PageDown: -3, Home: -99, End: 99 }[e.key]; if (!by) return;
+  e.preventDefault(); hbPick(bars, s => s.on[Math.max(0, Math.min(s.on.length - 1, s.on.indexOf(s.at) + by))]); });
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-hrday]'); if (!b) return;
+  const box = b.closest('.hrday'), [lat, lon] = box.dataset.at.split(',').map(Number), s = hbShown(lat, lon); if (!s) return;
+  if (s.p.h == null) { s.p.h = s.at.h; } s.p.day = b.dataset.hrday; s.p.t = 0; hbPut(box.parentElement, box.parentElement.innerHTML.replace(box.outerHTML, () => hbBox(lat, lon))); });
 // the whole map at one hour ahead, for the arrows (kept for the last few hours looked at)
 function fcGrids(tMs) {
   const now = Date.now(), key = tMs / 36e5;
@@ -1918,8 +2024,8 @@ function renderCurrent() {
   $('#curHead').textContent = `Current off ${port.n}`;
   const cls = now && (now.way === 'up' || now.way === 'down') ? now.way : '';
   const deep = C.D && C.D.length ? C.D.map(g => { const d = curDesc(curAtDepth(lat, lon, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean) : [];
-  $('#curNow').innerHTML = (now ? `<span class="cw ${cls}">${esc(curLine(now))}</span><br><span class="fine">${esc(observationLabel(c0))}${day ? ` · 24-hour average (not a live reading): ${esc(curLine(day))} (${esc(observationLabel(daily, 'day'))})` : ''}</span>` : 'No radar reading near this harbor right now.')
-    + (deep.length ? `<br><span class="fine">Below (NOAA’s model, not measured): ${esc(deep.join(' · '))}</span>` : '') + fcStrip(lat, lon);
+  hbPut($('#curNow'), (now ? `<span class="cw ${cls}">${esc(curLine(now))}</span><br><span class="fine">${esc(observationLabel(c0))}${day ? ` · 24-hour average (not a live reading): ${esc(curLine(day))} (${esc(observationLabel(daily, 'day'))})` : ''}</span>` : 'No radar reading near this harbor right now.')
+    + (deep.length ? `<br><span class="fine">Below (NOAA’s model, not measured): ${esc(deep.join(' · '))}</span>` : '') + (hbBox(lat, lon) || fcStrip(lat, lon)));
 }
 
 const breaks = L.layerGroup(), iso = L.layerGroup(), fm = L.layerGroup(), spotsL = L.layerGroup(), buoysL = L.layerGroup(), marksL = L.layerGroup();
@@ -2401,14 +2507,15 @@ function currentAtTap(ll) {
   if (!observed || (!n.baja && (n.model || RADAR_NAMES.some(name => gridIssue(C?.G.find(g => g.name === name))))))
     parts.push(`<div>Radar grids · ${esc(gridSummary())}</div>`);
   if (average && !daily.baja) parts.push(`<div class="fine">24-hour average (not a live reading) · ${esc(curShort(average))} · ${esc(observationLabel(daily, 'day'))}</div>`);
-  if(!h&&!past)parts.push(fcStrip(lat, lon));
+  const hours = past ? '' : hbBox(lat, lon, h ? curSel.t : null);
+  if (hours) parts.push(hours); else if(!h&&!past)parts.push(fcStrip(lat, lon));
   return parts.join('');
 }
 function refreshTappedCurrent() {
   const el = $('#rdCur');
   if (el && tapMarker && !$('#readout').hidden) {
     const html = currentAtTap(tapMarker.getLatLng());
-    if (el.innerHTML !== html) el.innerHTML = html;
+    hbPut(el, html);
   }
 }
 // ---------- the short spot panel (spec: "Less covering the map", step 1): name or position, depth and distance; any note that matters; water, wind and seas ----------
@@ -12044,6 +12151,7 @@ if (window.sfcT) window.sfcT.layers = { apply, detail: w => { detailStatus = w; 
   reading: (a, o) => { const t = temp(a, o), c = curShown() === 'off' ? null : curMapAt(a, o); return { day: tempsDayNow(), t: t == null ? null : +t.toFixed(2), cur: c && { kind: curPastOn() ? 'past' : fcAhead() ? 'fc' : 'now', solid: !fcAhead(), t: curSel ? curSel.t : null, kn: +(Math.hypot(c.u, c.v) * 1.94384).toFixed(3) } }; } };
 if (window.sfcT) window.sfcT.short = { at: () => { const b = tapMarker && !$('#readout').hidden && tapMarker.getElement() && tapMarker.getElement().getBoundingClientRect(); return b ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }, spots: () => SP.spots, open: s => { map.setView([s.lat, s.lon], 10, { animate: false }); showReadout(L.latLng(s.lat, s.lon), s); },
   again: () => rdArgs && showReadout(...rdArgs), fix: (la, lo, ago) => { lastFix = { ll: L.latLng(la, lo), t: Date.now() - ago }; }, dist: () => rdDist(), fresh: () => rdFresh(), mark: m => markSpot(m), tap: (la, lo, spot, buoy) => showReadout(L.latLng(la, lo), spot || null, buoy || null), buoys: () => D.buoys, boat: (la, lo) => boatFix('locate', L.latLng(la, lo), 10, null, null, true), wind: () => W, scrub: i => { wxF = i; } };   // tools/test_short_panel.py
+if (window.sfcT) window.sfcT.hourBars = { on: v => { if (v === undefined) return CFG.hourBars; CFG.hourBars = !!v; renderCurrent(); refreshTappedCurrent(); return CFG.hourBars; }, days: hbDays, say: hbSay };   // tools/test_hour_bars.py
 if (window.sfcT) window.sfcT.catchPlace = { reload: loadCatches, fill: () => logFill() };   // tools/test_catch_place.py
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
 })();
