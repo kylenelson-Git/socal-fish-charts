@@ -10990,7 +10990,7 @@ async function crewPoll(full = false) {
   try {
     for (const c of crewsOn().slice()) {
       try { const seen = store.get('crewSeen', {})[c.i] || 0; for (const p of await crewSync(c, full)) if (!crewMine(p.id) && !(p.m && p.m === c.mid) && p.ts > seen) fresh.push([c, p]);
-        if ((chatCl.get(c.i) || 0) > chatNewest(c.i)) for (const m of await chatSync(c)) if (!crewMine(m.id) && !(m.m && m.m === c.mid) && m.ts > chatSeenAt(c.i) && chatView !== c.i) freshChat.push([c, m]); }
+        if ((chatCl.get(c.i) || 0) > (chatGot(c.i) || 0)) for (const m of await chatSync(c)) if (!crewMine(m.id) && !(m.m && m.m === c.mid) && m.ts > chatSeenAt(c.i) && !(chatOn() && chatView === c.i)) freshChat.push([c, m]); }
       catch (e) { if (e.status === 401) crewGone(c); }
     }
   } finally { crewBusy = false; }
@@ -11289,11 +11289,15 @@ window.addEventListener('hashchange', checkCrewLink);
 const CHAT_DAYS = 14, CHAT_WARN_DAYS = 2, CHAT_LEN = 500, CHAT_POLL = 15e3, CHAT_QUIET = 60e3, CHAT_KEEP = 200;   // v0.23.1: 200 a group (was 600), every 60 s when quiet
 const chatCl = new Map();   // group id -> when its newest message came (the posts check says), so chat is fetched only when there's news
 const crewChat = id => tsKept(store.get('crewChat', {})[id]);
-function setCrewChat(id, list) { const all = store.get('crewChat', {}); if (list) all[id] = list; else delete all[id]; return store.set('crewChat', all); }
+// Up to when everything was fetched (Dec 25), beside the lists as "got": group id -> time. Only a check that got its whole answer moves it; what this phone
+// adds itself (a message just sent) doesn't, or one sent before it and not here yet would never be asked for. One save has both, so a full phone keeps the
+// two in step. Missing (a list from before this): all 14 days are asked for, once
+const chatGot = id => { const g = store.get('crewChat', {}).got; return g && typeof g[id] === 'number' ? g[id] : null; };
+function setCrewChat(id, list, got = null) { const all = store.get('crewChat', {}), g = all.got && typeof all.got === 'object' ? all.got : {}; if (list) all[id] = list; else { delete all[id]; delete g[id]; } if (got !== null) g[id] = Math.max(g[id] || 0, got); if (Object.keys(g).length) all.got = g; else delete all.got; return store.set('crewChat', all); }
 const crewKept = id => (l => (Array.isArray(l) ? l.filter(k => k && typeof k === 'object' && typeof k.x === 'string') : []))((store.get('crewKept', null) || {})[id]);
 function setCrewKept(id, list) { const all = store.get('crewKept', {}); if (list && list.length) all[id] = list; else delete all[id]; return keep('crewKept', all); }   // keep(): a full phone says so
 const chatSeenAt = id => store.get('chatSeen', {})[id] || 0;
-function chatSeenNow(id) { const s = store.get('chatSeen', {}); s[id] = Math.max(s[id] || 0, chatNewest(id)); store.set('chatSeen', s); }   // the newest message seen, in the server's time (v0.23.1)
+function chatSeenNow(id) { const s = store.get('chatSeen', {}); s[id] = Math.max(s[id] || 0, chatGot(id) ?? chatNewest(id)); store.set('chatSeen', s); }   // the newest message seen, in the server's time (v0.23.1); not this phone's own past what was fetched: one from before it may still come
 const chatNew = c => crewChat(c.i).filter(m => m.ts > chatSeenAt(c.i) && !crewMine(m.id)).length;
 const chatNewest = id => crewChat(id).reduce((m, x) => Math.max(m, x.ts), 0);
 // v0.30: g, a code group's invite a friend sent inside your chat with them ("start a group from friends"): { i, k, j, n } as in its link.
@@ -11308,22 +11312,28 @@ const fmtYMD = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }), fmtMDay = new
 const dayGap = ts => Math.round((Date.parse(fmtYMD.format(ts)) - Date.parse(fmtYMD.format(Date.now()))) / 864e5);   // 0 today, 1 tomorrow, -1 yesterday
 const chatWhen = ts => { if (!(Math.abs(ts) < 8.6e15)) return ''; const d = dayGap(ts); return `${d === 0 ? '' : d === -1 ? 'Yesterday ' : d > -7 ? fmtWkd.format(ts) + ' ' : fmtMDay.format(ts) + ', '}${fmtClock.format(ts)}`; };
 const chatDay = ts => { const d = dayGap(ts - chatSkew); return d <= 0 ? 'today' : d === 1 ? 'tomorrow' : fmtWkd.format(ts - chatSkew); };
-async function chatSync(c, full = false) {   // new messages, and the deleted ones dropped (every check lists them: v0.23.1); returns those new here
+async function chatSync(c) {   // new messages, and the deleted ones dropped (every check lists them: v0.23.1); returns those new here
   await crewReady(c);
-  const rt = await crewKeys(c), old = crewChat(c.i), seen = new Set(old.map(m => m.id)), got = [], gone = new Set();
-  let since = full ? 0 : chatNewest(c.i), j = null;
+  const rt = await crewKeys(c), was = new Set(crewChat(c.i).map(m => m.id)), cl = chatCl.get(c.i) || 0, got = new Map(), gone = new Set();
+  let top = chatGot(c.i) || 0, since = top;
   for (let page = 0; page < 12; page++) {
-    j = await crewFetch(`/v1/crews/${c.i}/chat?since=${since}`, { headers: { Authorization: 'Bearer ' + rt.tok } });
+    const j = await crewFetch(`/v1/crews/${c.i}/chat?since=${since}`, { headers: { Authorization: 'Bearer ' + rt.tok } }); let t = 0;
+    if (!j || !Array.isArray(j.chat)) throw new Error('bad answer');
     const now = srvSays(j.now);
     for (const id of Array.isArray(j.gone) ? j.gone : []) gone.add(String(id));
-    for (const p of j.chat || []) { if (!tsOk(p.ts, now)) continue; since = Math.max(since, p.ts); const d = await crewUnseal(c, 'chat', p); if (d && typeof d.x === 'string') got.push(cleanChat(d, p)); }   // not made with this group's key: skipped
-    if (!j.chat || j.chat.length < 200) break;
+    for (const p of j.chat) { if (!tsOk(p.ts, now)) continue; t = Math.max(t, p.ts); const d = await crewUnseal(c, 'chat', p); if (d && typeof d.x === 'string') got.set(String(p.id), cleanChat(d, p)); }   // not made with this group's key: skipped
+    top = Math.max(top, t);
+    if (j.chat.length < 200) { top = Math.min(Math.max(top, cl), (srvOk(j.now) ? j.now : now) - 1); break; }   // that's all of it (also when the newest one, which the posts check told of, is deleted), up to just before the server's own time: another message may still get this same thousandth of a second
+    if (t <= since) break;
+    since = Math.max(t - 1, since + 1);   // (equal times on both sides of the cut)
   }
-  const back = sentBack(c, old.concat(got)), cut = srvNow() - CHAT_DAYS * 864e5;
-  setCrewChat(c.i, (full ? got : old.concat(got.filter(m => !seen.has(m.id)))).filter(m => m.ts >= cut && !gone.has(m.id)).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
-  if (namesDue(c) || got.some(m => crewStranger(c, m.m))) await chatNamesLoad(c);   // someone new: the member list, fresh
+  if (!crews.some(x => x.i === c.i)) return [];   // left meanwhile
+  const old = crewChat(c.i), here = new Set(old.map(m => m.id));   // read again: this phone may have sent or deleted one while the check was out
+  const back = sentBack(c, old.concat([...got.values()])), cut = srvNow() - CHAT_DAYS * 864e5, fresh = [...got.values()].filter(m => !was.has(m.id));
+  setCrewChat(c.i, old.filter(m => !got.has(m.id)).concat([...got.values()].filter(m => here.has(m.id) || !was.has(m.id))).filter(m => m.ts >= cut && !gone.has(m.id)).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP), top);
+  if (namesDue(c) || fresh.some(m => crewStranger(c, m.m))) await chatNamesLoad(c);   // someone new: the member list, fresh
   if (back) chatPaint(c);   // its Delete
-  return got.filter(m => !seen.has(m.id) && !gone.has(m.id));
+  return fresh.filter(m => !gone.has(m.id));
 }
 async function chatSend(c, x, g = null) {   // g (v0.30): a group's invite, sent to a friend
   await crewReady(c);
@@ -11402,7 +11412,7 @@ function crewChatOpen(id) {
     };
   }, 'chat');
   chatPaint(c); const sc = chatScroller(); sc.scrollTop = sc.scrollHeight;
-  chatSync(c).then(() => { if (chatView === id) { chatSeenNow(id); chatPaint(c); renderCrews(); } }).catch(e => { if (e.status === 401) crewGone(c); });
+  chatSync(c).then(() => { if (chatOn() && chatView === id) { chatSeenNow(id); chatPaint(c); } renderCrews(); }).catch(e => { if (e.status === 401) crewGone(c); });
   chatLastNew = Date.now(); clearTimeout(chatTimer); chatTimer = setTimeout(chatTick, CHAT_POLL);
 }
 let chatLastNew = 0;

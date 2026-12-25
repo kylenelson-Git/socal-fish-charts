@@ -107,6 +107,7 @@
     "test_copy_position.py",
     "test_track_lines.py",
     "test_two_tabs.py",
+    "test_group_delivery.py",
     "test_offline_update.py",
     "test_offline_words.py",
     "test_lost_script.py",

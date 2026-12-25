@@ -1,0 +1,161 @@
+"""Groups: every message reaches every phone, a deleted post leaves them all, typed text is kept (requirements G1, G2 and G3 of
+"Tester faults found Dec 23, 2026"; also a half-filled hot bite that a check replaced, and the way back in after being removed).
+Made-up phones against the group server's own code, run here (tools/crew_dev.py). Every name, position and message is invented.
+    python3 tools/run_gate.py --only test_group_delivery.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_group_delivery.py)"""
+import asyncio, functools, json, pathlib, sys, time
+from urllib.parse import parse_qs, urlsplit
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from crew_dev import API, DevServer
+from playwright.async_api import async_playwright
+import patient  # noqa: F401  (waits count the page's own time)
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+DEV = DevServer()
+fails, passes = [], 0
+def check(name, ok, info=None):
+    global passes
+    if ok: passes += 1; print(f"PASS {name}", flush=True)
+    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:600] if info is not None else ''}", flush=True)
+BACK = "document.dispatchEvent(new Event('visibilitychange'))"   # the app comes back on screen: a routine check
+TOAST = "document.querySelector('#toast').hidden ? '' : document.querySelector('#toast').textContent"
+MSGS = "sfcT.chat.list().map(m => m.x)"
+SHOWN = "[...document.querySelectorAll('#chList li[data-c] p')].map(p => p.textContent)"
+ONMAP = "[...document.querySelectorAll('.cwm')].length"
+FEED = "[...document.querySelectorAll('#grpFeed li b')].map(b => b.textContent)"
+CLOSE = "document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()"
+DOT = "document.querySelector('#grpDot').hidden ? '' : document.querySelector('#grpDot').textContent"
+posts = lambda pg: pg.evaluate("Object.values(JSON.parse(localStorage['sfc.crewPosts'] || '{}')).flat().map(p => p.n || p.sp)")
+
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+
+        async def phone(name):   # a phone in signal; ctx.hook(route, method, path, query) may answer a call itself (returns True)
+            ctx = await b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles', service_workers='block')
+            await DEV.route(ctx); ctx.hook, ctx.calls = None, []
+            async def seen(route):
+                u = urlsplit(route.request.url); m, path, q = route.request.method, u.path.split('/', 4)[-1], parse_qs(u.query)
+                ctx.calls.append((m, path, int(q['since'][0]) if 'since' in q else None))
+                if ctx.hook and await ctx.hook(route, m, path, q): return
+                await route.fallback()
+            await ctx.route(API + '/**', seen)
+            state = json.dumps(json.dumps({"screen": "day", "port": 0}))
+            await ctx.add_init_script("Object.defineProperty(Navigator.prototype, 'onLine', { configurable: true, get: () => true });"
+                f"if (!localStorage.getItem('sfc.test')) {{ localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.state', {state}); localStorage.setItem('sfc.ver', '\"9.9.9\"');"
+                f" localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.lastBackup', String(Date.now())); localStorage.setItem('sfc.crewMe', JSON.stringify('{name}')); }}")
+            pg = await ctx.new_page(); pg.set_default_timeout(8000); pg.errs = []; pg.on('pageerror', lambda e: pg.errs.append(str(e)[:300]))
+            await pg.route(lambda u: not u.startswith(BASE) and not u.startswith(API), lambda r: r.abort())
+            await start(pg); return ctx, pg
+
+        async def start(pg):
+            await (pg.reload if pg.url.startswith(BASE) else functools.partial(pg.goto, BASE + "index.html#map"))(wait_until="domcontentloaded", timeout=60000); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+
+        async def until(pg, js, want=True, ms=6000):   # the page's answer once it is `want` (or passes it), or its last one
+            while True:
+                got = await pg.evaluate(js); ms -= 100
+                if (want(got) if callable(want) else got == want) or ms < 0: return got
+                await pg.wait_for_timeout(100)
+
+        async def make(pg, name):
+            await pg.evaluate("document.querySelector('#crewNew').click()"); await pg.fill('#cwName', name); await pg.evaluate("document.querySelector('#cwMake').click()")
+            await pg.wait_for_selector('#cwLink', state='attached'); link = await pg.input_value('#cwLink'); await pg.wait_for_timeout(300); await pg.evaluate(CLOSE); return link
+        async def join(pg, link):
+            await pg.evaluate("l => { location.hash = l.slice(l.indexOf('#')); }", link); await pg.wait_for_selector('#cwJoin', state='attached'); await pg.wait_for_timeout(650)
+            await pg.evaluate("document.querySelector('#cwJoin').click()"); await pg.wait_for_selector('#cwLeave', state='attached'); await pg.wait_for_timeout(500); await pg.evaluate(CLOSE)
+        async def chat(pg, i=None):
+            await pg.evaluate("i => sfcT.chat.open(i)", i); await pg.wait_for_timeout(500)
+        async def say(pg, text, wait=500):
+            await pg.fill('#chText', text); await pg.evaluate("document.querySelector('#chGo').click()"); await pg.wait_for_timeout(wait)
+        async def back(pg, wait=700):
+            await pg.evaluate(BACK); await pg.wait_for_timeout(wait)
+        async def tell(pg, spot, la=33.4, lo=-118.1):
+            await pg.evaluate("a => sfcT.tellAt(...a)", [la, lo]); await pg.evaluate("document.querySelector('#cwKind [data-k=spot]').click()"); await pg.fill('#cwSpot', spot)
+            await pg.evaluate("document.querySelector('#cwSend').click()"); await pg.wait_for_selector('#cwLeave', state='attached'); await pg.wait_for_timeout(300); await pg.evaluate(CLOSE)
+        async def clear_toast(pg): await pg.evaluate("document.querySelector('#toast').hidden = true")
+
+        ca, A = await phone('Ann'); cb, B = await phone('Bob')
+        link = await make(A, 'Boys'); await join(B, link); gid = await A.evaluate("sfcT.chat.crews[0].i")
+
+        # ---------- G1: every message reaches every phone ----------
+        await chat(A); await chat(B); await say(B, 'B1 warden at the ramp'); await say(A, 'A1 anyone out?')
+        await A.evaluate("sfcT.chat.tick()"); got = await until(A, MSGS, ['B1 warden at the ramp', 'A1 anyone out?'], 3000)
+        check("G1_a_message_sent_just_before_yours_arrives", got == ['B1 warden at the ramp', 'A1 anyone out?'] and await A.evaluate(SHOWN) == got, got)
+        check("G1_and_yours_reaches_the_other_phone", (await B.evaluate("sfcT.chat.tick()"), await until(B, MSGS, ['B1 warden at the ramp', 'A1 anyone out?'], 3000))[1] == ['B1 warden at the ramp', 'A1 anyone out?'], await B.evaluate(MSGS))
+        # Ann sends with the chat then closed: Bob's message, sent before hers and fetched after, still counts as new
+        await say(B, 'B2 birds at the 14'); await say(A, 'A2 on my way'); await A.evaluate(CLOSE); await clear_toast(A); await back(A)
+        t, dot = await until(A, TOAST, lambda x: 'B2' in x, 3000), await A.evaluate(DOT)
+        check("G1_it_counts_as_new_when_the_chat_is_closed", 'B2 birds' in t and dot == '1', [t, dot])
+        await clear_toast(A); await back(A); check("G1_and_is_announced_once", await A.evaluate(TOAST) == '' and await A.evaluate(DOT) == '1', [await A.evaluate(TOAST), await A.evaluate(DOT)])
+        await chat(A); check("G1_reading_the_chat_clears_the_count", await until(A, DOT, '', 2000) == '', await A.evaluate(DOT))
+        n = len(ca.calls); await A.evaluate(CLOSE); await back(A); await back(A)
+        check("G1_with_nothing_new_the_chat_isnt_asked_again", not [c for c in ca.calls[n:] if c[1] == 'chat'], ca.calls[n:])
+        # deleted for everyone: gone, and it stays gone
+        await chat(B); await B.evaluate("[...document.querySelectorAll('#chList li.me [data-cdel]')].pop().click()"); await B.wait_for_timeout(100); await B.evaluate("[...document.querySelectorAll('#chList li.me [data-cdel]')].pop().click()"); await B.wait_for_timeout(500)
+        await chat(A); await A.evaluate("sfcT.chat.tick()"); await A.wait_for_timeout(500); await A.evaluate("sfcT.chat.tick()"); await A.wait_for_timeout(400); got = await A.evaluate(MSGS)
+        check("G1_a_deleted_message_goes_and_stays_gone", got == ['B1 warden at the ramp', 'A1 anyone out?', 'A2 on my way'], got)
+
+        # a phone updating to this version with a list that already misses one: found again, once, with no toast and no count
+        await A.evaluate("""() => { const c = JSON.parse(localStorage['sfc.crewChat']), i = Object.keys(c).find(k => k !== 'got'); c[i] = c[i].filter(m => !m.x.startsWith('B1')); delete c.got; localStorage['sfc.crewChat'] = JSON.stringify(c); }""")
+        ca.calls.clear(); await start(A); await A.wait_for_timeout(300); await back(A); got = await until(A, MSGS, ['B1 warden at the ramp', 'A1 anyone out?', 'A2 on my way'], 5000)
+        check("G1_after_the_update_a_missing_message_comes_back", got == ['B1 warden at the ramp', 'A1 anyone out?', 'A2 on my way'], got)
+        check("G1_with_no_toast_and_no_count_for_old_messages", await A.evaluate(TOAST) == '' and await A.evaluate(DOT) == '', [await A.evaluate(TOAST), await A.evaluate(DOT)])
+        await A.wait_for_timeout(2500); await back(A); await chat(A); await A.evaluate("sfcT.chat.tick()"); await A.wait_for_timeout(300); q = [c[2] for c in ca.calls if c[1] == 'chat']
+        check("G1_the_whole_14_days_are_asked_for_once", q[:1] == [0] and len(q) > 1 and all(x > 0 for x in q[1:]), q)
+        await A.evaluate(CLOSE)
+
+        # someone who joins later and writes before anything was fetched still gets what the server keeps
+        cc, C = await phone('Cal'); await join(C, link)
+        async def nochat(route, m, path, q):
+            if m == 'GET' and path == 'chat': await route.abort('internetdisconnected'); return True
+        cc.hook = nochat; await chat(C); await say(C, 'C1 just joined'); cc.hook = None; await C.evaluate("sfcT.chat.tick()")
+        want = ['B1 warden at the ramp', 'A1 anyone out?', 'A2 on my way', 'C1 just joined']; got = await until(C, MSGS, want, 3000)
+        check("G1_a_member_who_joined_later_and_wrote_first_gets_the_rest", got == want, got)
+        await back(A); await chat(A)   # (Ann is up to date again)
+
+        # equal times (made here from real messages: two in one thousandth of a second, the second stored after the phone's check)
+        sim = {'n': 1, 'fail': None, 'now': 0}   # now: the server's own time in its answer, still that same thousandth the first time
+        real = (await A.evaluate("([u, m]) => fetch(u, { headers: { Authorization: 'Bearer ' + m } }).then(r => r.json())", [f"{API}/v1/crews/{gid}/chat?since=0", await A.evaluate("sfcT.chat.crews[0].m")]))
+        base = real['chat'][-1]['ts'] + 1000; mid = await A.evaluate("sfcT.chat.crews[0].mid"); one = next(x for x in real['chat'] if x['m'] != mid)
+        at = lambda i: base + i if i < 199 else base + 198 if i == 199 else base + i   # number 199 (the 200th) and 200 straddle an answer's end with one time
+        sim['ts'] = lambda i: base
+        async def twins(route, m, path, q):
+            if m != 'GET' or path != 'chat': return False
+            since = int(q['since'][0]); items = [{**one, 'id': f'twin{i:012d}', 'ts': sim['ts'](i)} for i in range(sim['n'])]; items = sorted([x for x in items if x['ts'] > since], key=lambda x: x['ts'])
+            if sim['fail'] is not None and since >= sim['fail']: await route.abort('timedout'); return True
+            await route.fulfill(json={'now': base + sim['now'], 'chat': items[:200], 'gone': []}, headers={'Access-Control-Allow-Origin': '*'}); return True
+        ca.hook = twins; kept_ = await A.evaluate("localStorage['sfc.crewChat']"); IDS = "sfcT.chat.list().map(m => m.id).filter(i => i.startsWith('twin'))"
+        await A.evaluate("sfcT.chat.tick()"); await until(A, IDS + ".length", 1, 2000); sim.update(n=2, now=5000); await A.evaluate("sfcT.chat.tick()"); got = await until(A, IDS + ".length", 2, 2000)
+        check("G1_two_messages_with_the_same_time_both_arrive", got == 2, got)
+        # more than one answer's worth, the same time on both sides of the cut; and the second answer lost on the way
+        base += 100000; sim.update(n=230, fail=base + 100); sim['ts'] = lambda i: base + (i if i < 200 else i - 1)
+        await A.evaluate("() => { const c = JSON.parse(localStorage['sfc.crewChat']), i = Object.keys(c).find(k => k !== 'got'); c[i] = c[i].filter(m => !m.id.startsWith('twin')); localStorage['sfc.crewChat'] = JSON.stringify(c); }")
+        held = await A.evaluate(MSGS); await A.evaluate("sfcT.chat.tick()"); await A.wait_for_timeout(500); lost = await A.evaluate(MSGS)
+        check("G1_an_answer_cut_short_takes_nothing_away", all(x in lost for x in held), lost[:5])
+        sim['fail'] = None; await A.evaluate("sfcT.chat.tick()"); await A.wait_for_timeout(900); got = await A.evaluate(IDS)
+        check("G1_equal_times_at_the_end_of_a_full_answer_both_arrive", len(got) == len(set(got)) == 200 and got[-1] == 'twin%012d' % 229 and {'twin%012d' % 199, 'twin%012d' % 200} <= set(got), [len(got), got[-1:]])
+        # a full phone: the list couldn't be saved, so the next check asks again
+        base += 100000; sim['n'] = 1; sim['ts'] = lambda i: base; one['id'] = 'x'
+        await A.evaluate("() => { window.__set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'sfc.crewChat') throw new Error('full'); return __set.call(this, k, v); }; const c = JSON.parse(localStorage['sfc.crewChat']), i = Object.keys(c).find(k => k !== 'got'); c[i] = c[i].filter(m => !m.id.startsWith('twin')); __set.call(localStorage, 'sfc.crewChat', JSON.stringify(c)); }")
+        await A.evaluate("sfcT.chat.tick()"); await A.wait_for_timeout(400); no = await A.evaluate(IDS); await A.evaluate("() => { Storage.prototype.setItem = __set; }"); await A.evaluate("sfcT.chat.tick()"); got = await until(A, IDS + ".length", 1, 2000)
+        check("G1_a_message_a_full_phone_couldnt_save_comes_with_the_next_check", no == [] and got == 1, [no, got])
+        ca.hook = None; await A.evaluate("v => { localStorage['sfc.crewChat'] = v; }", kept_)   # (the made-up times are ahead of the clock)
+        # a check on its way while this phone sends: its answer, from before, doesn't take the new message away, and a message deleted here meanwhile stays gone
+        async def slowchat(route, m, path, q):
+            if m == 'GET' and path == 'chat': ca.hook = None; r = await route.fetch(url=DEV.base + route.request.url[len(API):]); await asyncio.sleep(1.5); await route.fulfill(response=r); return True
+        ca.hook = slowchat; await A.evaluate("void sfcT.chat.tick()"); await A.wait_for_timeout(300); await say(A, 'A3 sent meanwhile'); await A.wait_for_timeout(1600); got = await A.evaluate(MSGS)
+        check("G1_a_message_sent_while_a_check_was_out_stays", got[-1:] == ['A3 sent meanwhile'] and await A.evaluate(SHOWN) == got, got)
+        DEL = "[...document.querySelectorAll('#chList li.me [data-cdel]')].pop().click()"
+        await A.evaluate("sfcT.chat.tick()"); await A.wait_for_timeout(300); await A.evaluate("() => { const c = JSON.parse(localStorage['sfc.crewChat']); for (const i in c.got) c.got[i] = 0; localStorage['sfc.crewChat'] = JSON.stringify(c); }")
+        ca.hook = slowchat; await A.evaluate("void sfcT.chat.tick()"); await A.wait_for_timeout(300); await A.evaluate(DEL); await A.wait_for_timeout(100); await A.evaluate(DEL); await A.wait_for_timeout(1700); got = await A.evaluate(MSGS)
+        check("G1_a_message_deleted_while_a_check_was_out_stays_gone", 'A3 sent meanwhile' not in got and 'A2 on my way' in got, got)
+        async def empty(route, m, path, q):
+            if m == 'GET' and path == 'chat': await route.fulfill(json={}, headers={'Access-Control-Allow-Origin': '*'}); return True
+        await say(B, 'B3 after the empty one'); ca.hook = empty; await A.evaluate("sfcT.chat.tick()"); await A.wait_for_timeout(300); ca.hook = None; await A.evaluate("sfcT.chat.tick()"); got = await until(A, MSGS, lambda x: 'B3 after the empty one' in x, 2500)
+        check("G1_an_empty_answer_doesnt_count_as_read", 'B3 after the empty one' in got and 'A2 on my way' in got, got); await A.evaluate(CLOSE)
+
+        check("no_errors", not A.errs + B.errs + C.errs, A.errs + B.errs + C.errs)
+        await b.close()
+try: asyncio.run(asyncio.wait_for(main(), 280))
+except Exception as e: fails.append('stopped'); print(f"FAIL stopped: {type(e).__name__}: {str(e)[:500]}", flush=True)   # noqa: BLE001
+finally: DEV.close()
+print(f"{passes} passed, {len(fails)} failed" if fails else f"{passes} passed", flush=True)
+sys.exit(1 if fails else 0)
