@@ -2046,6 +2046,7 @@ function legend() {
   if (reliefOn() && detailStatus && parts.length) {
     parts[0] = parts[0].replace(/<\/div>$/, '<div class="bottomStatus" role="status">' + esc(detailStatus) + '</div></div>');
   }
+  const lost = mpaLost() ? 'Protected areas not loaded' : ''; if (lost) parts.push(`<div class="dnote">${lost}</div>`);
   const note = curNote(); if (note) parts.push(`<div class="dnote">${note}</div>`);   // never folds away: another time's arrows are always named
   detailCheck();
   // folded, the key is one thin row: the colors on the map with their numbers, else the current arrows' colors, else just its name
@@ -2054,7 +2055,7 @@ function legend() {
   el.innerHTML = parts.join('') + (parts.length && !S.legMini ? '<div class="legtog" aria-hidden="true">▾ tap to fold</div>' : '');
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini);
   el.setAttribute('role', S.legMini ? 'button' : 'group'); el.setAttribute('aria-expanded', !S.legMini);
-  el.setAttribute('aria-label', S.legMini ? `Map key${strip && strip.css ? `, ${strip.name} ${strip.lo} to ${strip.hi}` : strip && strip.say ? `, ${strip.say}` : ''}. ${[strip && strip.note, note].filter(Boolean).map(x => `${x.replace(/<[^>]*>/g, '').replace(/\.$/, '')}. `).join('')}Tap to open.` : 'Map key. Tap to fold.');
+  el.setAttribute('aria-label', S.legMini ? `Map key${strip && strip.css ? `, ${strip.name} ${strip.lo} to ${strip.hi}` : strip && strip.say ? `, ${strip.say}` : ''}. ${[strip && strip.note, lost, note].filter(Boolean).map(x => `${x.replace(/<[^>]*>/g, '').replace(/\.$/, '')}. `).join('')}Tap to open.` : 'Map key. Tap to fold.');
   creditsUI();
 }
 let rt = null;
@@ -2295,11 +2296,16 @@ const PRESETS = {
   rocks: { mode: 'gray', contrast: 1.9, chartOp: .45, dBand: false, dShallow: false, dCont: 'auto', cur: 'off', tBand: false, hard: true, struct: true, mpa: true, high: true, steep: true },
 };
 if (S.preset === 'bluefin' && S.tMin === 61 && S.tMax === 67) { S.tMin = 58; S.tMax = 68; save(); }   // a phone left on the Bluefin view keeps its saved range: move it, so the map matches the tip
+// RULES-1 (Dec 24): a fish that's closed today says so as it's picked: its season words are further down the panel, out of sight, and the map had none. The app's own words, from the Plan's season check
+function shutToday(p) {
+  const n = PRESET_SP[p], s = n && seasonIssue(n, new Date()); if (!s) return '';
+  return `⚠️ ${n}: ${s.k !== 'closed' ? s.txt : `${NO_KEEP[n] ? '' : 'closed today. '}${s.txt.match(/^.*?\.(?= |$)/)[0]}`}`;
+}
 function setPreset(p) {
   Object.assign(S, PRESETS[p], { preset: p });
   if (p === 'rocks') { loadStruct(); loadMpa(); if (map.getZoom() < 13) toast('Orange is rock. Near shore it’s the state’s seafloor map; zoom in close for the bottom texture farther out.', 4500); }
   if (D) buildLines();
-  if (PRESETS[p].dBand && map.getZoom() < 11) toast('Zoom in on a reef, bank or kelp line to read the bottom.');
+  const shut = shutToday(p); if (shut) toast(shut, 9000); else if (PRESETS[p].dBand && map.getZoom() < 11) toast('Zoom in on a reef, bank or kelp line to read the bottom.');
   apply(); if (D) { computeRange(); water.redraw(); legend(); }
 }
 
@@ -2473,7 +2479,7 @@ function showReadout(ll, spot = null, buoy = null) {
     ${(() => { const x = STORMS.length ? stormConeAt(ll) : null; return x ? `<div class="mxrow storm"><i class="ic ic-storm" aria-hidden="true"></i> <strong>Inside ${esc(stormTitle(x))}’s forecast cone</strong><span class="fine">: NHC expects its center to pass within this area in the next 5 days. Plan › Today has the advisory.</span></div>` : ''; })()}
     ${inMexico(ll) ? '<div class="mxrow"><i class="ic ic-flag" aria-hidden="true"></i> <strong>Mexican waters</strong><span class="fine">: each person needs a Mexican fishing permit (CONAPESCA). ' + MX_PAPERS + ' Mexican rules apply, not California’s.</span></div>' : ''}
     ${areaRow(ll, spot)}
-    ${(() => { if (!MPAS) { loadMpa(); return '<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
+    ${(() => { if (!MPAS) { loadMpa(true); return '<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
       const a = mpaAt(ll), all = a && !a.noTake ? areasAt(ll) : [a];   // the closure around Anacapa and the conservation area under it each have a rule: both show
       return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '<i class="ic ic-ban" aria-hidden="true"></i>' : '<i class="ic ic-alert" aria-hidden="true"></i>'} ${all.map(x => `Inside <strong>${esc(x.name)}</strong>: ${esc(x.rule)}${x.rule.endsWith('.') ? '' : '.'}`).join('<br>')} These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</div>` : ''; })()}
     <div id="rdOld">${rdOldHtml = rdOldNote(ll, t)}</div>
@@ -2618,14 +2624,18 @@ function routeBar() {
   $('#rbTotal').textContent = n < 2 ? (n ? 'Tap the next point' : 'Tap the chart to add points') : `${d.toFixed(1)} nm · ${fmtHM(d / S.speed)} · ${n - 1} leg${n > 2 ? 's' : ''}`;
   $('#rbSave').textContent = 'Save';
 }
-function addRoutePt(ll) { rpts.push(L.latLng(ll.lat, ll.lng)); routeDraw(); }
+let nameOut = 0;   // when the keyboard was put away from a route's name: the tap on the chart that did it isn't a point (NAV-4)
+function addRoutePt(ll) { const inp = $('#rbName'); if (inp && (document.activeElement === inp || Date.now() - nameOut < 700)) { inp.blur(); return; } rpts.push(L.latLng(ll.lat, ll.lng)); routeDraw(); }
 function startMeasure() {
   measuring = true; naming = false; rpts = []; routeDraw();
   $('#routebar').hidden = false; $('#btnRuler').classList.add('on'); $('#readout').hidden = true; $('#rbSpeed').value = S.speed;
 }
 function stopMeasure() { measuring = false; naming = false; rpts = []; routeDraw(); $('#routebar').hidden = true; $('#btnRuler').classList.remove('on'); }
-$('#btnRuler').onclick = () => { optShow(false); if (measuring) stopMeasure(); else startMeasure(); };
-$('#rbClose').onclick = stopMeasure;
+// closing the ruler with a route on it that isn't saved: the route can come back, also over one begun since (NAV-5)
+function routeClose() { const was = rpts; stopMeasure(); routeBack(was); }
+function routeBack(was) { if (was.length > 1) toastUndo('Closed without saving the route.', () => { const now = rpts; startMeasure(); rpts = was; routeDraw(); routeBack(now); }); }
+$('#btnRuler').onclick = () => { optShow(false); if (measuring) routeClose(); else startMeasure(); };
+$('#rbClose').onclick = routeClose;
 $('#rbUndo').onclick = () => { if (naming) { naming = false; routeBar(); return; } rpts.pop(); routeDraw(); };
 $('#rbHarbor').onclick = () => { const port = SP.ports[S.port]; if (!port) return; const pp = L.latLng(port.lat, port.lon);
   if (!rpts.length || nmBetween(rpts[0], pp) > .01) { rpts.unshift(pp); routeDraw(); } toast(`Route starts at ${port.n}`); };
@@ -2633,7 +2643,7 @@ $('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 
 $('#rbSave').onclick = () => {
   if (rpts.length < 2) { toast('Add at least two points first.'); return; }
   if (!naming) { naming = true; $('#rbTotal').innerHTML = `<input type="text" id="rbName" value="${esc(`Route ${routes.length + 1}`)}" aria-label="Route name" style="flex:1;min-height:36px;font-size:16px;padding:0 8px;border-radius:8px;border:1px solid var(--line)">`;
-    $('#rbSave').textContent = 'Save route'; const inp = $('#rbName'); inp.focus(); inp.select(); return; }
+    $('#rbSave').textContent = 'Save route'; const inp = $('#rbName'); inp.onblur = () => { nameOut = Date.now(); }; inp.focus(); inp.select(); return; }
   const name = ($('#rbName').value || '').trim() || `Route ${routes.length + 1}`, id = newId();
   routes.push({ id, name, pts: rpts.map(p => [+p.lat.toFixed(6), +p.lng.toFixed(6)]), t: new Date().toISOString() });
   keep('routes', routes); shown.routes.add(id); stopMeasure(); renderMine(); drawSaved(); if (!keepFailed) toast(`Saved ${name}`);
@@ -2742,26 +2752,38 @@ function trackUI() {
   btn.classList.toggle('rec', !!rec); pill.hidden = !rec; document.body.classList.toggle('tracking', !!rec);
   if (!rec) return;
   if (pill.classList.contains('confirm')) return;
-  const sec = (Date.now() - rec.start) / 1000, kn = rec.lastKn;
+  const sec = (Date.now() - rec.start) / 1000, kn = rec.lastKn, gap = trackGap(rec); trackTell(rec, gap);
   if (!pill.querySelector('span')) pill.innerHTML = '<span></span><b>Stop</b>';   // (made once: a press that lasts over a redraw still counts)
-  pill.firstChild.textContent = `● ${fmtDur(sec)} · ${rec.dist.toFixed(rec.dist < 100 ? 2 : 0)} nm${rec.bad ? ' · not saving' : kn != null ? ` · ${kn.toFixed(1)} kn` : ''}`;
+  const nm = `${rec.dist.toFixed(rec.dist < 100 ? 2 : 0)} nm`;   // (both troubles at once are all the button has room for)
+  pill.firstChild.textContent = rec.bad && gap ? `● not saving · ${gap}` : `● ${fmtDur(sec)} · ${rec.bad ? `${nm} · not saving` : `${nm}${gap ? ` · ${gap}` : kn != null ? ` · ${kn.toFixed(1)} kn` : ''}`}`;
 }
+// The line takes only positions good to 60 m. With none for a minute the button says so in the speed's place, and one note says why (N1, Dec 24). rec.at and rec.up: when the last one came in,
+// by the phone's clock and by the time the app has been open, so a clock set back hides nothing. rec.rough: the last one too rough to use
+const trackGap = r => Math.max(Date.now() - r.at, performance.now() - r.up) < 60000 ? '' : r.rough && r.rough.up > r.up && performance.now() - r.rough.up < 60000 ? 'rough GPS' : 'no GPS';
+function trackTell(r, gap) {
+  const now = Date.now(); if (now - r.seen > 5000) r.wait = 10; else if (r.wait) r.wait--; r.seen = now;   // the phone slept: the GPS gets ten seconds to answer first
+  if (!gap) { r.said = ''; return; } if (r.said || r.wait) return; r.said = gap;
+  toast(gap === 'no GPS' ? '⚠️ No GPS position for over a minute, so this track isn’t growing. It goes on by itself when the GPS is back.' : `⚠️ The GPS is rough (±${Math.round(r.rough.acc)} m), so this track isn’t growing: it takes only positions good to 60 m. It goes on by itself when the GPS is better.`, 9000);
+}
+const trackWhy = (r, off) => off ? 'Track not saved: location was turned off.' : r.pts.length ? (trackGap(r) ? 'Track not saved: only one good GPS position came in.' : 'Track too short to save.')
+  : r.rough ? `Track not saved: the GPS was too rough (±${Math.round(r.rough.acc)} m). A track takes only positions good to 60 m.` : 'Track not saved: no GPS position came in.';
 function startTrack() {
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
-  rec = { start: Date.now(), pts: [], dist: 0, lastKn: null, kept: 0, part: 0, next: 25, ok: true, busy: false };   // kept: how many of its points the database has; part: where its newest small-store piece begins
+  rec = { start: Date.now(), pts: [], dist: 0, lastKn: null, kept: 0, part: 0, next: 25, ok: true, busy: false, at: Date.now(), up: performance.now(), seen: Date.now() };   // kept: how many of its points the database has; part: where its newest small-store piece begins
   rec.casing = L.polyline([], { pane: 'trk', color: '#fff', weight: 7, opacity: .85, interactive: false }).addTo(map);
   rec.line = L.polyline([], { pane: 'trk', color: '#ff7a1a', weight: 3.6, interactive: false }).addTo(map);
   rec.watch = navigator.geolocation.watchPosition(onFix, err => {
-    if (err.code === 1) { boatTrouble('off'); stopTrack(true); locHelp('track'); } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
-  rec.tick = setInterval(trackUI, 1000); wakeOn(); trackUI(); userMoved = 0;
+    if (err.code !== 1) boatTrouble('lost'); else { boatTrouble('off'); stopTrack(true); locHelp('track'); } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+  rec.tick = setInterval(trackUI, 1000); const r = rec, lit = wakeOn(); trackUI(); userMoved = 0;
   if (lastFix && Date.now() - lastFix.t < 120000) boatFix('track', lastFix.ll, 30, null, null, true, lastFix.t, false);   // the boat shows right away where it was last seen
-  toast('Recording. The red arrow is your boat: tap it to copy your position. Keep the app open: the screen stays on.', 5500);
+  soon(lit, 1000).then(() => { if (rec === r) toast(`Recording. The red arrow is your boat: tap it to copy your position. Keep the app open${wake ? ': the screen stays on' : ' and the screen on: this phone may turn it off by itself'}.`, 5500); });   // (a phone low on power, or an older one, refuses: NAV-7)
 }
 function onFix(p) {
   if (!rec) return;
   const c = p.coords, now = Date.now(), ll = L.latLng(c.latitude, c.longitude), kn = c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null;
   if (c.accuracy <= 300) boatFix('track', ll, c.accuracy, kn, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, true, fixTime(p));   // the boat shows even while the fix is too rough to add to the line
-  if (c.accuracy > 60) return;
+  if (c.accuracy > 60) { rec.rough = { acc: c.accuracy, up: performance.now() }; return; }
+  if (p.timestamp !== rec.stamp) { rec.stamp = p.timestamp; rec.at = now; rec.up = performance.now(); }   // (the same one handed over again is no news)
   const last = rec.pts[rec.pts.length - 1], tsec = Math.round((now - rec.start) / 1000); rec.lastKn = kn;
   if (last) { const d = map.distance([last[0], last[1]], ll); if (d < 8 && tsec - last[2] < 30) return; rec.dist += d / 1852; }
   rec.pts.push([+ll.lat.toFixed(6), +ll.lng.toFixed(6), tsec, kn != null ? +kn.toFixed(1) : null]); lastFix = { ll, t: fixTime(p) };
@@ -2784,7 +2806,7 @@ async function stopTrack(quiet) {
   if (!rec) return;
   const r = rec; navigator.geolocation.clearWatch(r.watch); clearInterval(r.tick); rec = null; r.done = true; wakeOff();
   map.removeLayer(r.line); map.removeLayer(r.casing); boatDone('track'); $('#recPill').classList.remove('confirm'); trackUI();
-  if (r.pts.length < 2) { if (quiet !== true) toast('Track too short to save.'); tailDrop(r.start); renderMine(); drawSaved(); return; }
+  if (r.pts.length < 2) { if (quiet !== true || r.pts.length || r.rough) toast(trackWhy(r, quiet === true), 5000); tailDrop(r.start); renderMine(); drawSaved(); return; }
   const tr = trackOf(r); trackLead = null; trackIn(tr); renderMine(); drawSaved();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear it
   if (await tracksPut([tr])) toast(`Saved ${tr.name}: ${tr.dist.toFixed(2)} nm${S.tracks ? '' : '. Track lines are off in Layers.'}`, S.tracks ? 2600 : 5000);   // if neither place could take it, its pieces stay and it comes back next time
@@ -2850,16 +2872,16 @@ $('#p-marks').addEventListener('click', e => {
   if (ds.go || ds.share || ds.del || ds.ed || ds.ok ? mi < 0 : (ds.rshow || ds.rgpx || ds.rdel) && ri < 0) { drawMarks(); toast(`That ${ds.rshow || ds.rgpx || ds.rdel ? 'route' : 'spot'} was deleted in another window.`, 4000); return; }
   if (ds.go) { const m = marks[mi]; startNav(L.latLng(m.lat, m.lon), m.name); }
   if (ds.share) { const m = marks[mi]; shareSpots([m], m.name); }
-  if (ds.del) { const at = mi, gone = marks.splice(at, 1)[0]; keep('marks', marks, gone); drawMarks();
+  if (ds.del) { const at = mi, gone = marks.splice(at, 1)[0]; keep('marks', marks, gone); keptRows(drawMarks);
     const same = () => marks.filter(m => sameSpot(m, gone)).length, left = same();   // (it may be back already: a backup restored in another open copy)
-    toastUndo(`Deleted ${gone.name}`, () => { keptCheck(); if (same() <= left) { marks.splice(Math.min(at, marks.length), 0, gone); keep('marks', marks); } drawMarks(); toast(`${gone.name} is back`); }); }
+    toastUndo(`Deleted ${gone.name}`, () => { keptCheck(); if (same() <= left) { marks.splice(Math.min(at, marks.length), 0, gone); keep('marks', marks); } keptRows(drawMarks); toast(`${gone.name} is back`); }); }
   if (ds.ed) { const i = mi, li = b.closest('li'); li.dataset.had = JSON.stringify([marks[i].type || 'pin', btagList(marks[i].bot)]);
     li.innerHTML = `<input type="text" value="${esc(marks[i].name)}" aria-label="Name"><select aria-label="Icon">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${(marks[i].type || 'pin') === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select><button type="button" data-ok="${i}">Save</button>
       <div class="chips btags sm" role="group" aria-label="What's on the bottom here">${Object.entries(BTAGS).map(([k, v]) => { const on = btagList(marks[i].bot).includes(k); return `<button type="button" data-bt="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}">${v}</button>`; }).join('')}</div>`;
     li.querySelector('input').focus(); }
   if (ds.ok) { const i = mi, li = b.closest('li'), box = li.querySelector('input'), v = box.value.trim(), ty = li.querySelector('select').value, had = JSON.parse(li.dataset.had); if (v && box.value !== box.defaultValue) marks[i].name = v; if (ty !== had[0]) marks[i].type = ty;   // only what was changed in this row
     const tags = btagList([...li.querySelectorAll('button[data-bt].on')].map(x => x.dataset.bt)); if (tags.join() !== had[1].join()) { if (tags.length) marks[i].bot = tags; else delete marks[i].bot; }
-    keep('marks', marks); drawMarks(); if (BOT && btOn()) btSoon(); }
+    li.textContent = ''; keep('marks', marks); keptRows(drawMarks); if (BOT && btOn()) btSoon(); }   // (a name half typed in another row stays: SP3)
   if (ds.rshow) { const r = routes[ri]; if (shown.routes.has(r.id)) shown.routes.delete(r.id); else { shown.routes.add(r.id); fitTo(r.pts); sheet(false); } drawSaved(); renderMine(); }
   if (ds.rgpx) { const r = routes[ri];
     download(`${fileSafe(r.name)}.gpx`, gpxWrap(`  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`), 'application/gpx+xml'); }
@@ -5558,7 +5580,7 @@ async function makePlan(id) {
   lastPlan = null;
   showPlanStatus('Working it out…');
   if (!ZONES) await loadZones(); if (!ROCK) await loadRock(); if (!GROUNDS) await loadGrounds(); try { await loadKelp(); await kelpWarm(); } catch (e) { /* no kelp map: no kelp beds */ }   // v0.20.0: zone shapes for advisories; the bay boxes for the same-bay rule
-  if (!MPAS) await loadMpa();   // v0.18.4: the same loader as the map's; if it fails, the plan says its spots aren't checked
+  if (!MPAS) await loadMpa(true);   // v0.18.4: the same loader as the map's; if it fails, the plan says its spots aren't checked
   if(id!==planRevision || port!==departurePort())return;
   const today = evidence.today;
   if (!planDay) planDay = dayAdd(today, 1);
@@ -7908,13 +7930,14 @@ function findMe() {   // GPS: a fix that comes after the place was chosen anothe
   job.then(p => {
     if (form !== f || f.finding !== job) return; f.finding = null;
     const ll = p && Number.isFinite(p.coords.latitude) && Number.isFinite(p.coords.longitude) ? L.latLng(p.coords.latitude, p.coords.longitude) : null;
-    if (ll) { if ($('#lfLL').value === typed0) $('#lfLL').value = ''; lastFix = { ll, t: Date.now() }; Object.assign(f, { ll, src: 'gps', place: '', acc: p.coords.accuracy, ways: f.ways && (!!f.way || !!placing) }); drawWhere(); refreshCond(); }   // (a list, the coordinates or the pin that's open stays open)
+    if (ll) { if ($('#lfLL').value === typed0) $('#lfLL').value = ''; if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) }; Object.assign(f, { ll, src: 'gps', place: '', acc: p.coords.accuracy, ways: f.ways && (!!f.way || !!placing) }); drawWhere(); refreshCond(); }   // (a list, the coordinates or the pin that's open stays open)
     else { f.gpsMiss = true; f.ways = true; drawWhere(); }
   });
 }
+const roughBy = acc => acc > 100 ? `, within about ${acc < 900 ? `${Math.round(acc * 3.28084 / 50) * 50} ft` : `${(acc / 1852).toFixed(1)} nm`}` : '';   // a GPS position too rough to trust says how far off it may be
 function drawWhere() {
   const f = form; if (!f) return; const ll = f.ll, mine = ll && !f.entry && f.src !== 'mark' ? myMarkNear(ll) : null, box = $('#lfPos'), had = $('.lfwhere').contains(document.activeElement);
-  const rough = f.src === 'gps' && f.acc > 100 ? `, within about ${f.acc < 900 ? `${Math.round(f.acc * 3.28084 / 50) * 50} ft` : `${(f.acc / 1852).toFixed(1)} nm`}` : '';
+  const rough = f.src === 'gps' ? roughBy(f.acc) : '';
   const under = f.finding ? (ll ? 'Finding your position…' : 'You can fill in the rest while it looks.')
     : f.gpsMiss ? (ll ? 'GPS isn’t available. The place hasn’t changed.' : `GPS isn’t available. Save now and add the place later. ${pastOn() ? 'Its water and wind fill in once it has one.' : 'Water and wind are only saved if you add it within 6 hours.'}`)
     : !ll ? (f.entry ? 'Set the place to add its water, wind and tide.' : 'Save now and add the place later, or set it here.')
@@ -8231,7 +8254,7 @@ $('#lfDelete').onclick = async () => {
   for (const p of new Set([f.entry.photo, now && now.photo])) if (p) DB.delPhoto(p).catch(() => {});   // (another open copy may have given it a new one)
   $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; $('#logForm').hidden = true; form = null; await loadCatches(); toast('Deleted');
 };
-function gpsFix(timeout = 9000) { return new Promise((res, rej) => { if (!('geolocation' in navigator)) { rej(new Error('no gps')); return; } navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, maximumAge: 20000, timeout }); }); }
+function gpsFix(timeout = 9000, maximumAge = 20000) { return new Promise((res, rej) => { if (!('geolocation' in navigator)) { rej(new Error('no gps')); return; } navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, maximumAge, timeout }); }); }
 function logHere() {   // the form opens at once; GPS fills in the place when it answers (Kyle, Dec 22: without GPS the catch still saves, as No position)
   if (lastFix && Date.now() - lastFix.t < 30000) openForm(lastFix.ll, 'gps'); else openForm(null, 'gps', null, true);
 }
@@ -8839,7 +8862,20 @@ async function loadStruct() {   // v0.18.4: a failed load used to count as "no w
   catch (e) { STRUCT = null; if (S.struct || S.preset === 'rocks') toast('⚠️ The wreck and rock marks didn’t load, so none are showing. Switch the layer off and on to try again.', 6500); return; }
   drawStruct();
 }
-async function loadMpa() { if (MPAS) { drawMpa(); return; } try { MPAS = await fetch('data/mpa.json').then(r => r.json()); } catch (e) { return; }
+// N4 (Dec 24): with no protected areas loaded the map looked like water with none in it. Now the map's key says so for as long as it lasts, and a note once for each try the person made
+let mpaMiss = 0, mpaTold = 0;   // tries that came to nothing, and the one the note was about
+const mpaLost = () => !MPAS && mpaMiss > 0 && S.mpa && S.mode !== 'wind';
+function mpaSay() {   // on the map only: opened later, it says so then
+  if (MPAS || !S.mpa || mpaMiss === mpaTold || (document.body.dataset.sec || 'map') !== 'map') return; mpaTold = mpaMiss;
+  toast('⚠️ The protected areas (MPAs) haven’t loaded, so none are showing. Switch their layer off and on to try again.', 6500);
+}
+new MutationObserver(() => { if (mpaMiss && !MPAS && S.mpa && document.body.dataset.sec === 'map') loadMpa(true).then(mpaSay); }).observe(document.body, { attributes: true, attributeFilter: ['data-sec'] });
+window.addEventListener('online', () => { if (mpaMiss && !MPAS) loadMpa(true); });
+async function loadMpa(quiet) {   // quiet: a try nobody asked for, or whose own screen says what came of it
+  if (MPAS) { drawMpa(); return; }
+  let said = false, d = null; const miss = () => { if (MPAS || said) return; said = true; if (!quiet || !mpaMiss) mpaMiss++; legend(); mpaSay(); }, late = setTimeout(miss, 12000);
+  try { d = await fetch('data/mpa.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); if (!d || !Array.isArray(d.areas)) d = null; } catch (e) { d = null; }
+  clearTimeout(late); if (MPAS) return; if (!d) { miss(); return; } MPAS = d;
   for (const a of MPAS.areas) a.bb = L.latLngBounds(a.rings.flat()); drawMpa(); legend(); pinsForFish();
   if (lastPlan?.noMpa) planRun(); }   // a plan made before the reserves could be checked is made again
 function drawPipes(z, b, view) {   // v0.25.0
@@ -9388,7 +9424,7 @@ function onNavFix(p) {
     if (dts > 1 && d > 4) { if (sog == null) sog = d / dts * 1.94384; if (cog == null) cog = bearing(navFix.ll, ll); } }
   if (sog != null && sog > 60) { sog = navFix ? navFix.sog : null; cog = navFix ? navFix.cog : null; }   // a GPS jump, not a boat
   if (navFix && navFix.sog != null && sog != null) sog = .6 * navFix.sog + .4 * sog;                      // steady the numbers
-  if (navFix && navFix.cog != null && cog != null) { const r = Math.PI / 180, x = .6 * Math.cos(navFix.cog * r) + .4 * Math.cos(cog * r), y = .6 * Math.sin(navFix.cog * r) + .4 * Math.sin(cog * r); cog = (Math.atan2(y, x) / r + 360) % 360; }
+  if (navFix && navFix.cog != null && cog != null && Math.abs((cog - navFix.cog + 540) % 360 - 180) < 120) { const r = Math.PI / 180, x = .6 * Math.cos(navFix.cog * r) + .4 * Math.cos(cog * r), y = .6 * Math.sin(navFix.cog * r) + .4 * Math.sin(cog * r); cog = (Math.atan2(y, x) / r + 360) % 360; }
   navFix = { ll, t: now, sog, cog, acc: p.coords.accuracy }; navDenied = navLost = false;
   if (p.coords.accuracy < 100) lastFix = { ll, t: now };
   if (navTo && !navTo.from && p.coords.accuracy < 100) { navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; store.set('navTo', navTo); }   // the start of the line
@@ -9411,6 +9447,10 @@ function navFrame(bounds) {
   }
   map.fitBounds(bounds, { padding: [30, 30], maxZoom: 13, animate: false });   // no gap holds both: at least the whole screen does
 }
+// N2 (Dec 24): under way, time to go and arrival show only while the distance is really closing. Not moving, they are what the trip would take at the cruising speed, and say so
+const navVmg = rel => rel == null ? null : navFix.sog * Math.cos(rel * Math.PI / 180);   // how fast the distance is closing, in knots; rel: how far the spot is off the boat's course
+const navCloses = rel => rel != null && +navVmg(rel).toFixed(1) > 0;
+const navNear = nm => nm < .1, navHere = nm => navNear(nm) && navFix.acc <= 100;   // N3 (Dec 24): "you're there" only from a position good to 100 m; a rough one whose middle lands on the spot says nothing of the kind
 function navHud(msg) {
   if (!navTo) return; if (!msg) msg = (navDoubt() || {}).line; const T = L.latLng(navTo.lat, navTo.lon);
   $('#navName').textContent = navTo.name; navDash(msg); navBackSay();
@@ -9418,7 +9458,7 @@ function navHud(msg) {
     if (navDenied) $('#navSub').innerHTML = `<i class="ic ic-mark" aria-hidden="true"></i> Location is off. ${locBtn('nav')}`; else $('#navSub').textContent = msg || 'Waiting for GPS…'; return; }
   const from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed;
   const rel = moving && navFix.cog != null ? ((brg - navFix.cog + 540) % 360) - 180 : null;
-  $('#navNums').innerHTML = `<span class="nb"><b>${brg3(brg)}°</b><small>BEARING °T</small></span><span class="nb"><b>${nm < 10 ? nm.toFixed(2) : nm.toFixed(1)}</b><small>NM</small></span><span class="nb"><b>${nm < .1 ? 'Here' : nm / spd >= 48 ? `${(nm / spd / 24).toFixed(1)} days` : nm / spd >= 10 ? `${Math.round(nm / spd)} h` : fmtHM(nm / spd).replace(/^(\d+) h (\d+) min$/, '$1 <i>h</i> $2 <i>min</i>')}</b><small>${moving ? 'ETA' : `ETA AT ${S.speed} KN`}</small></span>`;
+  $('#navNums').innerHTML = `<span class="nb"><b>${brg3(brg)}°</b><small>BEARING °T</small></span><span class="nb"><b>${nm < 10 ? nm.toFixed(2) : nm.toFixed(1)}</b><small>NM</small></span><span class="nb"><b>${navHere(nm) ? 'Here' : navNear(nm) || moving && !navCloses(rel) ? '—' : nm / spd >= 48 ? `${(nm / spd / 24).toFixed(1)} days` : nm / spd >= 10 ? `${Math.round(nm / spd)} h` : fmtHM(nm / spd).replace(/^(\d+) h (\d+) min$/, '$1 <i>h</i> $2 <i>min</i>')}</b><small>${moving ? 'ETA' : `ETA AT ${S.speed} KN`}</small></span>`;
   $('#navSub').innerHTML = msg ? esc(msg) : rel == null ? `${navFix.sog != null ? `${navFix.sog.toFixed(1)} kn` : 'Stopped'} · GPS ±${Math.round(navFix.acc)} m`
     : `${Math.abs(rel) < 5 ? `${icon('ok')} On course` : `Steer <b>${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right →' : '← left'}</b>`} · course ${brg3(navFix.cog)}° · ${navFix.sog.toFixed(1)} kn`;
   if (navLine) navLine.setLatLngs([from, T]); else navLine = L.polyline([from, T], { pane: 'trk', color: '#ff00c8', weight: 4, dashArray: '9 7', interactive: false }).addTo(map);
@@ -9426,7 +9466,7 @@ function navHud(msg) {
   if (moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
     if (navHead) navHead.setLatLngs([from, ahead]); else navHead = L.polyline([from, ahead], { pane: 'trk', color: '#e8112d', weight: 4, interactive: false }).addTo(map); }
   if (!navFitted && !map._animatingZoom) { navFitted = true; if (!(navHid() && userMoved)) navFrame(L.latLngBounds([from, T])); }   // (a map still zooming ignores a move: the next position tries again)
-  if (nm < .1 && !navArrived) { navArrived = true; toast(`🎯 You’re at ${navTo.name}.`, 6000); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
+  if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt()) { navArrived = true; toast(`🎯 You’re at ${navTo.name}.`, 6000); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
 $('#navEnd').onclick = stopNav; $('#navFull').onclick = () => navHide(true); $('#navBack').onclick = () => navHide(false);
 // the dashboard: big tiles for the helm (open or hidden with one tap, remembered); the thin bar is what's left when it's hidden
@@ -9464,22 +9504,22 @@ function navDash(msg) {
   const T = L.latLng(navTo.lat, navTo.lon), from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), r = Math.PI / 180;
   const moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed, hrs = nm / spd;
   const rel = moving && navFix.cog != null ? ((brg - navFix.cog + 540) % 360) - 180 : null;
-  const vmg = rel == null ? null : navFix.sog * Math.cos(rel * r);   // how fast the distance is really closing
+  const vmg = navVmg(rel), here = navHere(nm), rough = navNear(nm) && !here, away = rough || moving && !navCloses(rel);
   let xte = null;   // off the straight line from where navigation started: + right of it, - left (nm)
   if (navTo.from) { const A = L.latLng(navTo.from[0], navTo.from[1]), R = 3440.065, d13 = nmBetween(A, from) / R;
     if (d13 * R > .02 && nmBetween(A, T) > .05) xte = Math.asin(Math.sin(d13) * Math.sin((bearing(A, from) - bearing(A, T)) * r)) * R; }
   const dep = navDepthFt(from), tt = todayTemp(), wt = tt ? tt(from.lat, from.lng) : null, cd = C ? curDesc(curAt(from.lat, from.lng, 'now')) : null;
-  E.steer.className = `nd-steer ${nm < .1 || rel == null ? 'idle' : Math.abs(rel) < 5 ? 'ok' : Math.abs(rel) < 30 ? 'near' : 'off'}`;
+  E.steer.className = `nd-steer ${navNear(nm) || rel == null ? 'idle' : Math.abs(rel) < 5 ? 'ok' : Math.abs(rel) < 30 ? 'near' : 'off'}`;
   if (rel != null) { E.rot += ((rel - E.rot + 540) % 360) - 180; E.arrow.style.transform = `rotate(${Math.round(E.rot)}deg)`; }   // the short way round, never a spin through 360
-  set(E.big, nm < .1 ? 'You’re there' : rel == null ? `Steer ${brg3(brg)}°` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
-  set(E.sub, nm < .1 || rel != null ? '' : moving ? 'waiting for your course' : 'get moving to see left or right');
-  const [tv, tu] = nm < .1 ? ['Here', ''] : hmTile(hrs), eta = nm < .1 ? null : fmtClock.format(new Date(Date.now() + hrs * 3600e3));
+  set(E.big, here ? 'You’re there' : rough ? 'Rough GPS' : rel == null ? `Steer ${brg3(brg)}°` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
+  set(E.sub, navNear(nm) || rel != null ? '' : moving ? 'waiting for your course' : 'get moving to see left or right');
+  const [tv, tu] = here ? ['Here', ''] : away ? ['—', rough ? '' : 'not closing'] : hmTile(hrs), eta = here || away ? null : fmtClock.format(new Date(Date.now() + hrs * 3600e3));
   tiles([[moving && navFix.cog != null ? `${brg3(navFix.cog)}°` : '—', moving ? 'your course' : 'not moving'],
     [`${brg3(brg)}°`, 'steer for this'],
     [navFix.sog != null ? navFix.sog.toFixed(1) : '—', 'kn'],
     [nm < 10 ? nm.toFixed(2) : nm.toFixed(1), 'nm'],
     [tv, moving || !tu ? tu : `${tu} at ${S.speed} kn`],
-    [eta ? eta.replace(/\s?[AP]M$/, '') : 'Now', eta ? eta.slice(-2) : ''],
+    [eta ? eta.replace(/\s?[AP]M$/, '') : here ? 'Now' : '—', eta ? `${eta.slice(-2)}${moving ? '' : ` at ${S.speed} kn`}` : ''],
     [vmg == null ? '—' : vmg.toFixed(1), vmg == null ? 'speed to spot' : vmg < 0 ? 'kn · going away' : 'kn toward it', vmg != null && vmg < 0],
     [xte == null ? '—' : Math.abs(xte).toFixed(2), xte == null ? 'from your start' : Math.abs(xte) < .01 ? 'nm · on it' : `nm ${xte > 0 ? 'right' : 'left'}`],
     [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']]);
@@ -9566,11 +9606,12 @@ let spotLL = null, spotType = 'pin', pendingShare = null;
 async function saveSpotHere() {
   let ll, how;
   if (S.cross) { ll = map.getCenter(); how = 'at the crosshair'; }
-  else if (lastFix && Date.now() - lastFix.t < 30000) { ll = lastFix.ll; how = 'your GPS position'; }
+  else if (lastFix && Math.abs(Date.now() - lastFix.t) < 5000) { ll = lastFix.ll; how = 'your GPS position'; }   // (older, the boat has moved on: the phone is asked again. SP5)
   else {
     toast('Getting your position…', 0);
-    const p = await soon(gpsFix().catch(() => null), 12000); $('#toast').hidden = true;
-    if (p) { ll = L.latLng(p.coords.latitude, p.coords.longitude); lastFix = { ll, t: Date.now() }; how = 'your GPS position'; }
+    const p = await soon(gpsFix(9000, 5000).catch(() => null), 12000), ago = lastFix ? Math.round((Date.now() - lastFix.t) / 1000) : NaN; $('#toast').hidden = true;
+    if (p) { ll = L.latLng(p.coords.latitude, p.coords.longitude); if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) }; how = `your GPS position${roughBy(p.coords.accuracy)}`; }
+    else if (ago >= 0 && ago < 45) { ll = lastFix.ll; how = `your GPS position ${ago} seconds ago`; }
     else {   // Kyle, Dec 22: without GPS a spot is placed first; the middle of the map is never saved as a place by itself
       if (placing || form || !$('#spotForm').hidden) return;   // (something else was opened while it looked)
       placeOnMap({ from: null, say: 'No GPS. Put the pin on your spot', snaps: false, done: at => openSpotForm(at, 'the pin you placed') }); return;
