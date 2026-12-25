@@ -52,8 +52,8 @@ check('after 3 minutes the line comes from the boat', s.st === 'drift' && near(s
 check('and it says how long it has watched', near(s.min, 4, .2), s.min);
 w = new D.Watch(); let list = boat(HOME, T0, 12, .5, 90); list = list.concat(boat(list[list.length - 1], T0 + 12 * 6e4 + 5000, 11, .5, 180)); f = feed(w, list); s = w.state(f.t);
 check('the drift turned: the line follows the last 10 minutes, not the first 12', s.st === 'drift' && turn(s.v.to, 180) < 15, s.v);
-w = new D.Watch(); list = boat(HOME, T0, 6, .5, 90); list[40] = { ...list[40], lat: list[40].lat + 300 / FT / 111195 }; f = feed(w, list); s = w.state(f.t);
-check('one position 300 ft off neither ends the drift nor swings the line', s.st === 'drift' && turn(s.v.to, 90) < 15 && near(s.min, 6, .2), s);
+w = new D.Watch(); list = boat(HOME, T0, 6, .5, 90, 2); list[70] = { ...list[70], lat: list[70].lat + 300 / FT / 111195 }; f = feed(w, list); s = w.state(f.t);
+check('one position 300 ft off neither ends the drift nor swings the line', s.st === 'drift' && turn(s.v.to, 90) < 2 && near(s.min, 6, .2), s);
 w = new D.Watch(); f = feed(w, boat(HOME, T0, 5, 0, 0)); s = w.state(f.t);
 check('a boat lying still drifts under 0.1 kn and its way can’t be called', s.st === 'drift' && s.v.kn < .1 && D.sure(s.v, 'boat') === false, s);
 
