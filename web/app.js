@@ -4423,7 +4423,7 @@ function planFcEnd() {   // how far the NWS wind forecast on this phone reaches 
 function planDaysUI() {   // "Plan for": today, each day the forecast reaches, and a calendar for anything later
   const box = $('#planDays'); if (!box) return;
   const today = laDay(new Date());
-  const underway = planDay < today && lastPlan?.dayStr === planDay && lastPlan.travel.back > Date.now();   // a trip that runs past midnight: its plan stays until its return
+  const underway = planDay < today && lastPlan?.dayStr === planDay && Math.max(lastPlan.travel.back, +dayNoon(today) - 9 * 36e5) > Date.now();   // a trip that runs past midnight: its plan stays until its return, and until 3 AM for a boat out later than planned
   if (!planDay || (planDay < today && !underway)) {
     const rolled = !!planDay;
     planDay = dayAdd(today, 1);
