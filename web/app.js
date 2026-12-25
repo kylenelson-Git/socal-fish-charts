@@ -4695,8 +4695,10 @@ const SD_BAY = [[32.6825,-117.2363],[32.6875,-117.2384],[32.7,-117.2387],[32.712
 // Kyle, Dec 25, 2026: "Don't recommend halibut fishing inside Dana point harbor." Nothing inside the breakwaters is offered for halibut: no listed place, chart symbol,
 // backup or saved mark. The outline is the outer edge of both breakwaters on NOAA's chart (ENC Direct, read Dec 25, 2026), closed across the entrance; the bay's box also holds ocean outside the wall, so the bay uses this outline too.
 const DANA_WALLS = [[33.466, -117.7085], [33.4604, -117.7074], [33.4602, -117.7071], [33.4590, -117.7060], [33.4578, -117.7045], [33.4575, -117.7029], [33.4569, -117.7006], [33.4564, -117.6985], [33.4558, -117.6959], [33.4554, -117.6945], [33.4542, -117.6914], [33.4567, -117.6921], [33.4572, -117.6912], [33.4579, -117.6898], [33.4593, -117.6897], [33.4614, -117.6895], [33.466, -117.6895]];
-const PLAN_BAYS = [{ n: 'Mission Bay', box: [32.757, -117.252, 32.8, -117.2], noSat: true }, { n: 'San Diego Bay', box: [32.59, -117.238, 32.738, -117.085], ring: SD_BAY }, { n: 'Dana Point Harbor', box: [33.455, -117.708, 33.466, -117.688], ring: DANA_WALLS }];
+const PLAN_BAYS = [{ n: 'Mission Bay', box: [32.757, -117.252, 32.8, -117.2], noSat: true }, { n: 'San Diego Bay', box: [32.59, -117.238, 32.738, -117.085], ring: SD_BAY }, { n: 'Dana Point Harbor', box: [33.454, -117.709, 33.466, -117.688], ring: DANA_WALLS }];
 const noHalibut = (la, lo) => inRing(DANA_WALLS, la, lo);
+const NO_HALIBUT = 'The app doesn’t suggest halibut inside Dana Point Harbor. Switch off “Stay in the bay” for sand outside the harbor, or pick another fish.';
+const noHalibutBay = P => P.pick === 'Halibut' && P.bayOnly && P.port.n === 'Dana Point Harbor' && !P.spots.length;
 const inBayBox = (b, la, lo) => la >= b.box[0] && la <= b.box[2] && lo >= b.box[1] && lo <= b.box[3];
 const bayAt = (la, lo) => PLAN_BAYS.find(b => inBayBox(b, la, lo) && (!b.ring || inRing(b.ring, la, lo))) || null;
 const llOf = s => s.ll ? [s.ll.lat, s.ll.lng] : [s.lat, s.lon];
@@ -5306,9 +5308,9 @@ function planBackups(ctx, all, main, ctxFor, evidence) {
   const off = s => ctx.rng && s.t != null ? (s.t < ctx.rng[0] ? ctx.rng[0] - s.t : s.t > ctx.rng[1] ? s.t - ctx.rng[1] : 0) : 0;
   const closer = l => l.filter(s => s.nm < main.nm - 1).sort((a, b) => a.nm - b.nm)[0], bay = s => planInBay(s), inBay = bay(main);
   // Offshore is a search style. Keep the sheltered fallback if the wind changes.
-  const shelter = ctx.offshore ? planSpots({ ...ctxFor('Halibut'), offshore: false, coast: true, bay: true })
-    .filter(s => apart(s) && suits(FISH.Halibut, s)).map(s => ({ ...s, fish: 'Halibut' }))[0] : null;
-  const wind = inBay ? null : take(shelter || same.find(bay) || others.find(bay) || closer(same) || closer(others));   // v0.20.0: when the wind comes up, water inside the bay beats water that's merely nearer
+  const inTheBay = n => planSpots({ ...ctxFor(n), offshore: false, coast: true, bay: true }).filter(s => apart(s) && suits(FISH[n], s)).map(s => ({ ...s, fish: n }))[0] || null;
+  const shelter = ctx.offshore ? inTheBay('Halibut') : null;
+  const wind = inBay ? null : take(shelter || same.find(bay) || others.find(bay) || inTheBay('Spotted bay bass') || closer(same) || closer(others));   // v0.20.0: when the wind comes up, water inside the bay beats water that's merely nearer. Bass where halibut isn't offered (Dana Point Harbor)
   const bite = take(same.find(free) || others.find(free));
   const water = take(same.filter(free).sort((a, b) => off(a) - off(b))[0] || others.find(free));
   return [{ k: 'wind', s: wind, inBay }, { k: 'bite', s: bite }, { k: 'water', s: water }, { k: 'bait', s: null }];
@@ -6159,7 +6161,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   };
   for (const n of namedLater) h.push(`<p class="fine planmiss">${esc(n.replace(/^⚠ /, ''))}</p>`);
   if (P.spots.length) h.push(`<ol class="planspots" role="list">${P.spots.map(placeHtml).join('')}</ol>`);
-  else if (!P.season) { const bk = (P.all || []).filter(q => q.bk); h.push(drifts && P.bayOnly && P.port.n === 'Dana Point Harbor' ? '<p class="fine">The app doesn’t suggest halibut inside Dana Point Harbor. Switch off “Stay in the bay” for sand outside the harbor, or pick another fish.</p>' : `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. ${bk.length ? `In range there are only backups for ${esc(P.pick.toLowerCase())} (${bk.slice(0, 3).map(q => esc(q.n)).join(', ')}): an artificial reef or open water with no structure never comes first. ` : ''}Try a longer run or another fish.</p>`); }
+  else if (!P.season) { const bk = (P.all || []).filter(q => q.bk); h.push(noHalibutBay(P) ? `<p class="fine">${NO_HALIBUT}</p>` : `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. ${bk.length ? `In range there are only backups for ${esc(P.pick.toLowerCase())} (${bk.slice(0, 3).map(q => esc(q.n)).join(', ')}): an artificial reef or open water with no structure never comes first. ` : ''}Try a longer run or another fish.</p>`); }
   const leftIn = s => { const a = /^(?:No fishing: )?inside ([^,.]+)/i.exec(s.why); return (s.ll && inMexico(s.ll) ? ' (🇲🇽 Mexican waters)' : '') + (a ? ` (inside ${a[1]})` : ''); };   // the closed row names the place, so its area goes with the name
   if (P.skipped?.length) { const some = P.skipped.slice(0, 5), more = P.skipped.length - some.length;
     h.push(`<details class="planrow planleft" data-row="skipped"><summary><b>Not suggested</b> <span>${some.map(s => `${esc(s.n)}${esc(leftIn(s))} · ${s.word}`).join(', ')}${more ? `, ${more} more` : ''}</span></summary><div class="planrowin"><ul class="planlist planskip">${some.map((s, i) => `<li><button type="button" class="planspot" data-plan-skip="${i}">${esc(s.n)}</button> · <b>${s.word}</b><div class="fine">${esc(s.why)}</div></li>`).join('')}</ul>${more ? `<p class="fine">${more} more in range. Their pins are gray on the map.</p>` : ''}</div></details>`); }
@@ -6264,7 +6266,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     leadLines.splice(cautionOut && leadOut ? 1 + warningLines.length : 0, 0, ...rules);   // before any line that can name a stop
     const placeNotes = P.season ? [] : P.spots.map((s, i) => [planSharePlace(s, i), s.mine ? '' : reserveNote(s)]).filter(x => x[1]).map(([n, note]) => `${n}${note}`);
     const text = [...leadLines, ...laterSpotCautions(P, true), ...planNotice({...P, advs: advsOut}, Date.now(), hidden), hidden ? 'This plan has saved spots. Their names, times, conditions and area rules aren’t shared. Ask the skipper, and check CDFW and any other rules for where you’ll fish.' : `Calculated start ${fmtStamp.format(P.from)} PT · Cruising speed ${P.speed} kn · ${P.travel.estimated?'Estimated return':'Return'} ${P.travel.trip?fmtStamp.format(P.travel.back)+" PT":"unknown"}.`, hidden ? '' : P.currentNote, !hidden && look && look.old ? `Water temperatures are from ${look.words}.` : '', hidden ? '' : P.fleetNote, P.bite && !P.season && !hidden ? `Trip comparison: ${biteTxt(P.bite, P.pick)} (Fish Reports Network)` : '', ...placeNotes, P.lead?.shareWhy ? P.lead.shareWhy(P.spots) : P.lead?.why, P.tides.best && !hidden ? `Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}).` : '',
-      P.spots.length ? `${P.searchOffshore ? 'Offshore search areas (no paddy sighting confirmed)' : P.pick === 'Halibut' ? 'Alternative drift areas' : 'Spots'}: ${P.spots.map(planSharePlace).join(', ')}.` : '', HOW[P.pick] && !P.season ? `How: ${HOW[P.pick]}` : '', bb ? `Bait (${bb.name}): ${baitTxt(bb)}, as of ${baitWhen(bb)}.` : '', P.season ? '' : 'Ideas for a trip, not permission to fish. Check NWS and CDFW.', '(Saltwater Dashboard)'].filter(Boolean).join('\n');
+      P.spots.length ? `${P.searchOffshore ? 'Offshore search areas (no paddy sighting confirmed)' : P.pick === 'Halibut' ? 'Alternative drift areas' : 'Spots'}: ${P.spots.map(planSharePlace).join(', ')}.` : noHalibutBay(P) ? NO_HALIBUT : '', HOW[P.pick] && !P.season && !noHalibutBay(P) ? `How: ${HOW[P.pick]}` : '', bb ? `Bait (${bb.name}): ${baitTxt(bb)}, as of ${baitWhen(bb)}.` : '', P.season ? '' : 'Ideas for a trip, not permission to fish. Check NWS and CDFW.', '(Saltwater Dashboard)'].filter(Boolean).join('\n');
     if (NATIVE) SFCN.share({ title: 'Fishing plan', text }).catch(() => copy(text));
     else if (navigator.share) navigator.share({ title: 'Fishing plan', text }).catch(() => {});
     else copy(text);
