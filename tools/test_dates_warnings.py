@@ -6,6 +6,7 @@ Warnings: Home has one banner for offshore waters and one for inshore, the stron
     python3 tools/run_gate.py --only test_dates_warnings.py"""
 import asyncio, datetime, json, os, re, sys, time
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('DATES_SHOTS', '/tmp/dates-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Friday Dec 11, 12:15 PM in San Diego: where the gate starts the clock

@@ -4,8 +4,9 @@ open coast; named places inside Mission Bay, San Diego Bay and Dana Point Harbor
 harbor's own bay, leaves the open-coast boat counts out, and judges the day on wind alone.
 Usage: python3 tools/test_grounds.py http://127.0.0.1:8000/"""
 import asyncio, sys, json, math, datetime
-from plan_steps import plan_form
+from plan_steps import plan_form, plan_ready
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000/"; fails = []
 def check(name, ok, got=''):
     if not ok: fails.append(f"{name}: {got}")
@@ -44,7 +45,7 @@ async def main():
                 now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
                 await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000, **calm))])
             n0 = await pg.evaluate("sfcT.plan.stamp()"); await plan_form(pg); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
-            try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
+            try: await plan_ready(pg, n0)
             except Exception: return None, ''
             await pg.wait_for_timeout(300); return await pg.evaluate("sfcT.plan.last()"), await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
         names = lambda P: [s['n'] for s in (P or {}).get('spots', [])] + [x['n'] for x in (P or {}).get('backups', []) if x.get('n')]

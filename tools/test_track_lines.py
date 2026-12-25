@@ -1,11 +1,15 @@
 """Track lines stay on the map until the track is deleted (spec: "Track lines stay until deleted"; Kyle, Dec 23, 2026).
 Also that nothing drops a track or cuts it short: a full phone, a database that won't open, the app killed while recording, very long tracks,
 backup and restore; and that no track ever leaves the phone. Every track here is made up.
-    python3 tools/run_gate.py --only test_track_lines.py"""
-import asyncio, datetime, json, os, sys
+Run in two halves, so neither runs into its time limit on a slow computer: this file, and test_track_store.py, which runs the parts named in STORE.
+    python3 tools/run_gate.py --only test_track_lines.py --only test_track_store.py        (ONLY=iphone,late in front: just those parts, of either half)"""
+import asyncio, datetime, json, os, sys, time
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
-OUT = os.environ.get('TRACK_SHOTS', '/tmp/track-shots'); os.makedirs(OUT, exist_ok=True)
+HALF = os.environ.get('TRACK_HALF', 'lines')   # 'store' from test_track_store.py
+STORE = ('iphone', 'refused', 'restarts', 'late', 'store', 'broken', 'tabs')   # the phone's storage fails, or two things use it at once; every other part is in 'lines'
+OUT = os.environ.get('TRACK_SHOTS', '/tmp/track-shots') + ('-store' if HALF == 'store' else ''); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)
 LOOKS = {"day": {"screen": "day"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}
 GPS = """(() => { let ok = null, bad = null; const g = { watchPosition(a, b) { ok = a; bad = b; return 7; }, clearWatch() { ok = bad = null; }, getCurrentPosition(a, b) { b({ code: 2 }); } };
@@ -74,6 +78,7 @@ async def main():
                 else: await r.abort()
             await pg.route('**/*', net); await pg.goto(BASE); await ready(pg); return ctx, pg
         async def st(pg, ms=300): await pg.wait_for_timeout(ms); return await pg.evaluate(STATE)
+        async def said(pg, word, most=9000): return await patient.heard(pg, word, most)   # every message a person could see since patient.hear(), once one with this word has shown (or the time is up)
         async def reopen(pg): await pg.goto("about:blank"); await pg.goto(BASE); await ready(pg); return await st(pg)   # the page is gone at once, as when the phone kills the app
         async def js(pg, sel, ms=300): await pg.evaluate("s => document.querySelector(s).click()", sel); return await st(pg, ms)
         async def drive(pg, n, lat=33.40, lon=-117.70):
@@ -123,8 +128,8 @@ async def main():
             old = {"start": 1796900000000, "pts": track(1, 23)["pts"], "dist": 1.5}; ctx, pg = await page(small={"sfc.trackLive": json.dumps(old)}); s = await st(pg); check("one_left_by_the_previous_version_is_saved_too", s["pts"] == [23] and s["lines"] == 1, s); await close(ctx, pg, "old_live")
 
         async def full():
-            ctx, pg = await page([track(1)]); await pg.evaluate(FILL); await record(pg, 60); s = await js(pg, "#btnTrack", 700); check("a_full_small_store_still_saves_the_track", s["n"] == 2 and "Not saved" not in s["toast"] and "Saved" in s["toast"], s["toast"]); s = await reopen(pg); check("whole_after_a_restart", sorted(s["pts"]) == [60, 60], s["pts"]); await close(ctx, pg, "full")
-            ctx, pg = await page(init=NODB); await record(pg, 40); s = await js(pg, "#btnTrack", 700); check("no_database_uses_the_small_store", "Saved" in s["toast"] and "Not saved" not in s["toast"], s["toast"]); s = await reopen(pg); check("and_the_line_stays", s["pts"] == [40] and s["lines"] == 1, s); await record(pg, 31, lat=33.35); s = await reopen(pg); check("killed_with_no_database_too", sorted(s["pts"]) == [31, 40], s["pts"])
+            ctx, pg = await page([track(1)]); await pg.evaluate(FILL); await record(pg, 60); await patient.hear(pg); s = await js(pg, "#btnTrack", 700); r = await said(pg, "Saved", 3000); f = await patient.flashed(pg); s = await st(pg, 0); check("a_full_small_store_still_saves_the_track", s["n"] == 2 and "Not saved" not in f and "Saved" in r, [r, f]); s = await reopen(pg); check("whole_after_a_restart", sorted(s["pts"]) == [60, 60], s["pts"]); await close(ctx, pg, "full")
+            ctx, pg = await page(init=NODB); await record(pg, 40); await patient.hear(pg); await js(pg, "#btnTrack", 700); r = await said(pg, "Saved", 3000); f = await patient.flashed(pg); check("no_database_uses_the_small_store", "Saved" in r and "Not saved" not in f, [r, f]); s = await reopen(pg); check("and_the_line_stays", s["pts"] == [40] and s["lines"] == 1, s); await record(pg, 31, lat=33.35); s = await reopen(pg); check("killed_with_no_database_too", sorted(s["pts"]) == [31, 40], s["pts"])
             r = await pg.evaluate("(document.querySelector('#trackList').textContent + '')"); check("the_list_says_it_couldnt_open_them", "Couldn’t open" in r and "aren’t deleted" in r, r[:200]); await pg.evaluate("window.__f.failOpen = 0; document.dispatchEvent(new Event('visibilitychange'))"); s = await st(pg, 900); check("it_tries_again_when_the_app_is_looked_at", "Couldn’t open" not in s["rows"][0]["t"] and s["n"] == 2, s["rows"][:1]); await close(ctx, pg, "nodb")
             ctx, pg = await page(init=NODB); await pg.evaluate(FILL); await record(pg, 8); s = await st(pg); await drive(pg, 22, lat=33.41); pill = await pg.evaluate("document.querySelector('#recPill').innerText"); check("neither_store_works_and_it_says_so_while_recording", "isn’t being saved" in s["toast"] and "not saving" in pill, [s["toast"], pill]); s = await js(pg, "#btnTrack", 700); check("and_at_the_end", "Not saved" in s["toast"] and s["n"] == 1 and s["lines"] == 1, s)
             await pg.evaluate(UNFILL); await record(pg, 12, lat=33.35); s = await js(pg, "#btnTrack", 700); check("once_there_is_room_both_are_saved", s["n"] == 2, s); s = await reopen(pg); check("the_first_wasnt_overwritten_by_the_second", sorted(s["pts"]) == [12, 30], s["pts"]); await close(ctx, pg, "neither")
@@ -163,7 +168,7 @@ async def main():
         async def late():   # an answer that comes after the app gave up on it must change nothing
             ctx, pg = await page(init=CTL); await record(pg, 40); await js(pg, "#btnTrack", 500); await pg.evaluate("sfcT.trk.cut(); window.__f.lateOpen = 1"); await rowbtn(pg, "Delete"); await js(pg, "#toast .undo"); await pg.clock.run_for(9000); s = await st(pg, 600); n = await pg.evaluate("__late()"); await pg.wait_for_timeout(500); d = await pg.evaluate(STORED)
             check("a_late_delete_doesnt_undo_an_undo", n == 1 and s["n"] == 1 and [t["n"] for t in d["tracks"]] == [40], [n, d]); s = await reopen(pg); check("and_the_track_is_there_after_a_restart", s["pts"] == [40], s["pts"])
-            await record(pg, 10, lat=33.36); await pg.evaluate("sfcT.trk.cut(); window.__f.lateOpen = 1"); await js(pg, "#btnTrack", 100); await pg.clock.run_for(9000); s = await st(pg, 500); check("a_save_that_timed_out_used_the_small_store", "Not saved" not in s["toast"] and s["n"] == 2, s["toast"]); await rowbtn(pg, "Delete"); await pg.evaluate("__late()"); await pg.wait_for_timeout(500); s = await reopen(pg); check("a_late_save_doesnt_bring_a_deleted_track_back", s["pts"] == [40], s["pts"]); await close(ctx, pg, "late")
+            await record(pg, 10, lat=33.36); await pg.evaluate("sfcT.trk.cut(); window.__f.lateOpen = 1"); await patient.hear(pg); await js(pg, "#btnTrack", 100); await pg.clock.run_for(9000); s = await st(pg, 500); r = await patient.flashed(pg); check("a_save_that_timed_out_used_the_small_store", "Not saved" not in r and s["n"] == 2, r); await rowbtn(pg, "Delete"); await pg.evaluate("__late()"); await pg.wait_for_timeout(500); s = await reopen(pg); check("a_late_save_doesnt_bring_a_deleted_track_back", s["pts"] == [40], s["pts"]); await close(ctx, pg, "late")
             ctx, pg = await page([track(1), track(2, day=3)], init=CTL); await pg.wait_for_timeout(500); await again(pg, {"lateOpen": 1}, False); await rowbtn(pg, "Delete"); await pg.evaluate("__late()"); s = await st(pg, 700); check("deleted_while_the_tracks_were_still_opening_stays_deleted", s["n"] == 1, s["rows"]); await rowbtn(pg, "Hide"); s = await reopen(pg); check("also_after_a_restart", s["n"] == 1 and s["lines"] == 0, s["rows"]); await close(ctx, pg, "late_load")
 
         async def refused():   # neither store takes the finished track; its pieces are the only copy
@@ -279,8 +284,8 @@ async def main():
 
         async def second():   # the second fresh review's faults
             ctx, pg = await page(init=CTL); await pg.evaluate("window.__f.putFail = 1; localStorage.setItem('hold', 'x'.repeat(1500))"); await pg.evaluate(FILL); await pg.evaluate("localStorage.removeItem('hold')"); T = [track(1), track(2, day=3)]
-            await pg.evaluate(BACK, bak(T)); await pg.wait_for_timeout(500); s = await pg.evaluate("document.querySelector('#toast').textContent"); await pg.evaluate(BACK, bak(T)); r = await st(pg, 500); check("a_second_restore_of_unsaved_tracks_doesnt_claim_success", "Not saved" in s and "Not saved" in r["toast"], [s, r["toast"]])
-            g = "<?xml version='1.0'?><gpx version='1.1'><trk><name>L</name><trkseg><trkpt lat='33.1' lon='-117.7'/><trkpt lat='33.2' lon='-117.7'/></trkseg></trk></gpx>"; await pg.evaluate(FILL); await pg.evaluate(GPX, g); await pg.wait_for_timeout(400); await pg.evaluate("document.querySelector('#toast').textContent = ''"); await pg.evaluate(GPX, g); r = await st(pg, 400); check("nor_does_a_second_import_say_it_is_already_here", "Not saved" in r["toast"], r["toast"]); await close(ctx, pg, "second_restore")
+            await patient.hear(pg); await pg.evaluate(BACK, bak(T)); s = await said(pg, "Not saved"); await pg.wait_for_timeout(500); await patient.hear(pg); await pg.evaluate(BACK, bak(T)); r = await said(pg, "Not saved"); check("a_second_restore_of_unsaved_tracks_doesnt_claim_success", "Not saved" in s and "Not saved" in r, [s, r])
+            g = "<?xml version='1.0'?><gpx version='1.1'><trk><name>L</name><trkseg><trkpt lat='33.1' lon='-117.7'/><trkpt lat='33.2' lon='-117.7'/></trkseg></trk></gpx>"; await pg.evaluate(FILL); await pg.evaluate(GPX, g); await pg.wait_for_timeout(400); await patient.hear(pg); await pg.evaluate(GPX, g); r = await said(pg, "Not saved"); check("nor_does_a_second_import_say_it_is_already_here", "Not saved" in r, r); await close(ctx, pg, "second_restore")
             ctx, pg = await page(init=CTL); await pg.evaluate(BACK, bak([track(1, n=300), track(2, day=3)])); await pg.wait_for_timeout(300); await pg.evaluate("t => localStorage.setItem('sfc.tracks', JSON.stringify([t]))", track(1, n=300)); await pg.evaluate(FILL); await again(pg, {"lateOpen": 1, "putFail": 1}, False); await rowbtn(pg, "Delete", 0, 100); await pg.evaluate(FILL); await js(pg, "#toast .undo", 100); await pg.evaluate("__late()"); await pg.wait_for_timeout(800)
             await pg.evaluate(UNFILL); await pg.evaluate("window.__f.putFail = 0"); await rowbtn(pg, "Delete", 1, 600); await look(pg); s = await reopen(pg); check("deleted_undone_and_deleted_again_stays_deleted", s["n"] == 1 and s["pts"] == [60], s["pts"]); await close(ctx, pg, "second_undo")
             ctx, pg = await page(); await pg.evaluate(GPX, "<?xml version='1.0'?><gpx version='1.1'>" + "".join(f"<trk><name>L{i}</name><trkseg><trkpt lat='{33 + i * .001:.3f}' lon='-117.7'/><trkpt lat='33.9' lon='-117.7'/></trkseg></trk>" for i in range(230)) + "</gpx>"); s = await st(pg, 700); check("a_file_of_230_tracks_brings_them_all", s["n"] == 230, [s["n"], s["toast"]]); await close(ctx, pg, "second_gpx")
@@ -292,13 +297,16 @@ async def main():
             await pg.evaluate(FILL); await again(pg, {"putFail": 1}); await pg.evaluate(UNFILL); await pg.evaluate("window.__f.putFail = 0"); await look(pg); await reopen(pg); s = await reopen(pg); check("nor_one_saved_only_on_a_later_try", s["pts"] == [50], s["pts"]); await close(ctx2, pg, "second_gap")
             check("a_recording_with_a_gap_is_never_doubled", len(seen[0]) == 1 and seen[0][0][0] == seen[0][0][1] and seen[0] == seen[1] == seen[2], seen); await close(ctx, B, "second_tabs")
 
-        jobs = [("second", second), ("stays", stays), ("before", before), ("switch", switch), ("killed", killed), ("full", full), ("broken", broken), ("restarts", restarts), ("store", store), ("late", late), ("refused", refused), ("tabs", tabs), ("rollback", rollback), ("iphone", iphone), ("long", long), ("backup", backup), ("private", private), ("fits", fits)]
+        jobs = [("iphone", iphone), ("second", second), ("stays", stays), ("before", before), ("switch", switch), ("killed", killed), ("full", full), ("broken", broken), ("restarts", restarts), ("store", store), ("late", late), ("refused", refused), ("tabs", tabs), ("rollback", rollback), ("long", long), ("backup", backup), ("private", private), ("fits", fits)]   # (the longest first)
+        assert set(STORE) <= {n for n, _ in jobs}, STORE
         gate = asyncio.Semaphore(4)
         async def run(name, f):
-            if only and name not in only.split(','): return
+            if name not in only.split(',') if only else (name in STORE) != (HALF == 'store'): return
             async with gate:
+                t0 = time.monotonic()
                 try: await f()
                 except Exception as e: check(f"{name}_ran_to_the_end", False, str(e)[:500])
+                print(f"  {name}: {time.monotonic() - t0:.0f} s", flush=True)
         await asyncio.gather(*[run(n, f) for n, f in jobs]); await run("many", many); await b.close()   # (the timing on its own)
     print(f"{passes} passed, {len(fails)} failed"); print("ALL PASS" if not fails else f"FAILED: {fails}"); return 1 if fails else 0
 sys.exit(asyncio.run(main()))

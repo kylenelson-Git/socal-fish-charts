@@ -483,7 +483,7 @@ window.sfcLogPage = (A, H, K) => {
   $('#hlogPat').onclick = guard(ev => { const b = ev.target.closest('[data-pf]'); if (!b) return; patFish = b.dataset.pf; drawPat(); const again = $(`#hlogPat [data-pf="${CSS.escape(patFish)}"]`); if (again) again.focus({ preventScroll: true }); });
 
   // ---------- slice 5: My spots, with Spot match moved here (Kyle Dec 12) ----------
-  let spotQ = '', smSeq = 0, smRows = [];
+  let spotQ = '', smSeq = 0, smRows = [], spMs = [];   // spMs: the spots as listed, so a tap opens the one it shows
   function drawSpots() {
     const box = $('#hlogSpots'); if (blocked(box)) return;
     const ms = LG.marks || [], es = (LG.catches || []).filter(e => !e.obs), R = LG.SPOT_R || 0.35;
@@ -493,7 +493,7 @@ window.sfcLogPage = (A, H, K) => {
         <button type="button" class="hlogbtn wide" data-sa="more">Routes, tracks and more</button>`;
       return;
     }
-    const stat = ms.map((m, i) => ({ m, i, n: 0, last: '' }));
+    spMs = [...ms]; const stat = ms.map((m, i) => ({ m, i, n: 0, last: '' }));
     for (const e of es) {   // each catch counts at its nearest spot within SPOT_R
       let best = null, bd = R; if (!LG.hasPos(e)) continue; for (const x of stat) { const d = LG.nm([e.lat, e.lon], [x.m.lat, x.m.lon]); if (d <= bd) { bd = d; best = x; } }
       if (best) { best.n += e.count > 0 ? e.count : 1; if (e.t > best.last) best.last = e.t; }   // Kyle, Dec 14, 7:42 AM: "My spots counts total fish" (it counted entries)
@@ -532,7 +532,7 @@ window.sfcLogPage = (A, H, K) => {
     if (d.sa === 'save') { H.go('map'); setTimeout(guard(() => LG.saveSpot()), 60); }
     else if (d.sa === 'add') LG.addSpots();
     else if (d.sa === 'more') { want = 'spots'; tab('marks'); }   // the old panel: routes, tracks, hide, rename and delete
-    else if (d.go != null) { const m = (LG.marks || [])[+d.go]; if (m) { LG.chartAt(m.lat, m.lon); if (H.cur === 'log') H.go('map'); } }
+    else if (d.go != null) { const m = spMs[+d.go]; if (m) { LG.chartAt(m.lat, m.lon); if (H.cur === 'log') H.go('map'); } }
     else if (d.smshow != null) { const r = smRows[+d.smshow]; if (r) { LG.chartAt(r.lat, r.lon); if (H.cur === 'log') H.go('map'); } }
     else if (d.smnone != null) { const r = smRows[+d.smnone]; if (r) LG.noBite(r.lat, r.lon); }
   });

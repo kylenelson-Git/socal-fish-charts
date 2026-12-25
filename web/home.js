@@ -196,7 +196,7 @@ window.sfcHomeStart = A => {
     if (k === 'ready') {
       dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length); failed = !dataReady || !A.D;
       if (closeOpen) { const first = $('#portsClose').hidden; closeOpen(); if (dataReady) pickPort(first); }
-      if (cur === 'home') { draw(); askIfNoPort(); } if (PG) PG.drawSoon(); return;
+      if (cur === 'home') { if (fingerOn()) drawSoon(); else drawStill(); askIfNoPort(); } if (PG) PG.drawSoon(); return;
     }
     if (k === 'draw' || k === 'port') { drawSoon(); if (PG) PG.drawSoon(); return; }
     if (k === 'reveal') { if (PG) PG.reveal(v); return; }   // app.js is about to scroll to a part of Plan (All bait reports): a page opens that part's card first
@@ -258,7 +258,7 @@ window.sfcHomeStart = A => {
   if (hwRow && hwBtn) {
     const paint = () => { hwBtn.textContent = homeWords() ? 'On' : 'Off'; hwBtn.setAttribute('aria-pressed', String(homeWords())); };
     hwRow.hidden = false; paint(); undo.push(() => { hwRow.hidden = true; });
-    onClick(hwBtn, () => { store.set('homeWords', !homeWords()); paint(); tilesWas = ''; });
+    onClick(hwBtn, () => { store.set('homeWords', !homeWords()); paint(); tilesWas = null; });
   }
 
   // ---------- Plan reads in the order a trip is planned, with jump buttons that stay on top (Kyle, Dec 12) ----------
@@ -349,8 +349,8 @@ window.sfcHomeStart = A => {
     if (!convos().length) return 'Start a group with your fishing buddies';
     let best = null;
     for (const c of convos()) {
-      if (!NATIVE) for (const m of crewChat(c.i)) if (!best || m.ts > best.ts) best = { ts: m.ts, by: m.by, words: m.g ? `📨 Invite to “${m.g.n}”` : m.x };   // (v0.30: a group invite from a friend, never its link)
-      for (const q of crewPosts(c.i)) if (!best || q.ts > best.ts) best = { ts: q.ts, by: q.by, words: `${q.t === 'bite' ? 'hot bite, ' : 'spot, '}${crewTitle(q)}` };
+      if (!NATIVE) for (const m of crewChat(c.i)) if (!best || m.ts > best.ts) best = { ts: m.ts, by: A.crewWho(c, m), words: m.g ? `📨 Invite to “${m.g.n}”` : m.x };   // (v0.30: a group invite from a friend, never its link)
+      for (const q of crewPosts(c.i)) if (!best || q.ts > best.ts) best = { ts: q.ts, by: A.crewWho(c, q), words: `${q.t === 'bite' ? 'hot bite, ' : 'spot, '}${crewTitle(q)}` };
     }
     if (!best) return 'No messages yet';
     return `${best.by}, ${crewAgo(best.ts)}${homeWords() && store.get('pushWords', true) !== false ? `: ${best.words}` : ''}`;   // the words: only with both switches on
@@ -407,8 +407,9 @@ window.sfcHomeStart = A => {
     try {
       if (planMade()) {   // the tile repeats the plan's own warning or restriction: it's the plan as seen without opening it
         const flags = [P.flagName, P.season ? P.season.short : P.gea ? 'No groundfish aboard at one stop' : ''].filter(Boolean);
-        parts.push(...flags, `${P.best && !P.cautionFirst ? 'Best bet' : 'Plan'} ${fmtWkd.format(P.day)}: ${P.pick}`);
-        if (flags.length) return P.port.n !== port()?.n ? [...parts, `From ${P.port.n}`] : parts;
+        parts.push(...flags, ...(P.news ? [P.news.short] : []), `${P.best && !P.cautionFirst && !P.unsure ? 'Best bet' : 'Plan'} ${fmtWkd.format(P.day)}: ${P.pick}`);
+        if (P.fcOld) parts.push(`Forecast ${P.fcOld}`);
+        if (flags.length || P.news) return P.port.n !== port()?.n ? [...parts, `From ${P.port.n}`] : parts;
       }
       if (parts.length && P.port.n !== port()?.n) return [...parts, `From ${P.port.n}`];
       const t = portSet() && nextTide(); if (t) parts.push(t);
@@ -430,12 +431,17 @@ window.sfcHomeStart = A => {
   const emo = h => (window.sfcIc ? window.sfcIc.emo(h) : h);   // a group message's emoji as the app's icons (app.js)
   function drawTiles() {
     const list = tiles(), el = $('#tiles');
-    const html = list.map((t, i) => `<button type="button" class="htile${list.length % 2 && i === list.length - 1 ? ' wide' : ''}" data-go="${t.id}">
-      <span class="hinner"><span class="htop"><b class="hnum">${i + 2}</b>${t.dot ? `<span class="hdot" aria-label="${t.dot} new">${t.dot > 9 ? '9+' : t.dot}</span>` : ''}<i class="ic ic-${TILE_IC[t.id]}" aria-hidden="true"></i></span>
-      <b class="htname">${esc(t.title)}</b><span class="htsub">${t.lines && t.lines.length ? t.lines.map(l => `<span class="hl">${esc(l)}</span>`).join('<span class="hsep"> · </span>') : emo(esc(t.sub))}</span></span></button>`).join('');
-    if (html !== tilesWas) { el.innerHTML = html; tilesWas = html; }   // redrawn only when it changed, so a focused tile keeps its focus
+    const inside = t => `<span class="hinner"><span class="htop"><b class="hnum">${list.indexOf(t) + 2}</b>${t.dot ? `<span class="hdot" aria-label="${t.dot} new">${t.dot > 9 ? '9+' : t.dot}</span>` : ''}<i class="ic ic-${TILE_IC[t.id]}" aria-hidden="true"></i></span>
+      <b class="htname">${esc(t.title)}</b><span class="htsub">${t.lines && t.lines.length ? t.lines.map(l => `<span class="hl">${esc(l)}</span>`).join('<span class="hsep"> · </span>') : emo(esc(t.sub))}</span></span>`;
+    const now = list.map(inside), had = [...el.children];
+    // only what changed is redrawn, inside its own button: the tides and the wind come in the first seconds, and a button swapped under a finger lost its tap
+    // (home.css: the button itself is what's pressed, never the words in it)
+    if (tilesWas && had.length === list.length && list.every((t, i) => had[i].dataset.go === t.id)) now.forEach((h, i) => { if (h !== tilesWas[i]) had[i].innerHTML = h; });
+    else el.innerHTML = list.map((t, i) => `<button type="button" class="htile${list.length % 2 && i === list.length - 1 ? ' wide' : ''}" data-go="${t.id}">
+      ${now[i]}</button>`).join('');
+    tilesWas = now;
   }
-  let tilesWas = '';
+  let tilesWas = null;
   onClick($('#tiles'), e => {
     const b = e.target.closest('[data-go]'); if (!b) return;
     if (b.dataset.go === 'plan' && $('#p-trip')) { let made = false; try { made = planMade(); } catch (err) { /* no plan */ } if (made) lastTab.plan = 'trip'; }   // a plan made: the tile opens on it
@@ -567,7 +573,7 @@ window.sfcHomeStart = A => {
     $('#mapTile').after(b); undo.push(() => b.remove());
     onClick(b, () => {
       if (retrying) return; retrying = true; b.disabled = true; b.textContent = 'Trying…';
-      const done = () => { retrying = false; b.disabled = false; b.textContent = 'Try again'; if (!dead) { dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length); failed = !dataReady || !A.D; if (cur === 'home') { draw(); askIfNoPort(); } } };
+      const done = () => { retrying = false; b.disabled = false; b.textContent = 'Try again'; if (!dead) { dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length); failed = !dataReady || !A.D; if (cur === 'home') { if (fingerOn()) drawSoon(); else drawStill(); askIfNoPort(); } } };
       Promise.resolve().then(() => A.refreshData()).then(done, done);
     });
     return b;
@@ -610,7 +616,7 @@ window.sfcHomeStart = A => {
     chip.setAttribute('aria-label', words); chip.title = words;
     chip.className = 'hchip unchecked failed'; if (t) t.textContent = words; else chip.textContent = words; chip.hidden = false;
   }
-  const when = ms => `${laDay(new Date(ms)) === laDay(new Date()) ? '' : fmtWkd.format(ms) + ' '}${fmtClock.format(ms)}`;
+  const when = ms => `${laDay(new Date(ms)) === laDay(new Date()) ? '' : `${fmtWkd.format(ms)} ${Date.now() - ms > 6 * 864e5 ? `${A.lab(laDay(new Date(ms)))}, ` : ''}`}${fmtClock.format(ms)}`;   // (more than 6 days ago: its date too, W7)
 
   // the picture: today's temperatures about 20 miles across, centered a little offshore of the port. Its colors are fit to what's
   // in it by the Temps map's own rule (app.js fitRange: the 2nd to 98th percentile, to the half degree, at least 2°F) and a scale
@@ -723,7 +729,7 @@ window.sfcHomeStart = A => {
 
   // each part on its own: a mistake in one leaves that part empty, never Home (and never the app)
   const EMPTY = {
-    tiles: () => { tilesWas = ''; $('#tiles').innerHTML = ''; },
+    tiles: () => { tilesWas = null; $('#tiles').innerHTML = ''; },
     line: () => { $('#line').innerHTML = ''; },
     alert: () => { alertFailed(); },
     picture: () => { picKey = ''; $('#ageChip').hidden = true; $('#picScale').hidden = true; picMissing(true); },
@@ -735,7 +741,33 @@ window.sfcHomeStart = A => {
     }
   }
   let drawT = 0;   // fresh data often comes in bursts: one redraw for each burst
-  function drawSoon() { if (drawT || dead) return; drawT = setTimeout(() => { drawT = 0; if (cur === 'home') draw(); }, 60); }
+  function drawSoon() { if (drawT || dead) return; const due = () => { drawT = 0; if (cur !== 'home') { heldAt = 0; return; } if (fingerOn()) { drawT = setTimeout(due, 50); return; } drawStill(); }; drawT = setTimeout(due, 60); }
+  // A finger on Home (requirement W8): a warning that comes in moves the tiles down, so what's new is drawn 0.4 s after the finger lifts, and never
+  // more than 2 s late. A tap already on its way when the tiles move (they moved under the finger, or it landed within 0.3 s) opens the tile it was aimed at.
+  const TAPS = '#mapTile, #tiles [data-go], #warnChip', tapKey = el => { const t = el && el.closest ? el.closest(TAPS) : null; return t ? t.dataset.go || t.id : ''; };
+  const tapSpots = () => [...document.querySelectorAll(TAPS)].map(el => { const r = el.getBoundingClientRect(); return { k: tapKey(el), l: r.left, t: r.top, r: r.right, b: r.bottom }; });
+  let downAt = 0, upAt = -1e9, heldAt = 0, moves = 0, movedAt = -1e9, spotsWere = [], aim = null;
+  function fingerOn() {
+    const now = performance.now(), on = (downAt && now - downAt < 2000) || now - upAt < 400;
+    if (on && !heldAt) heldAt = now;
+    return !!on && now - heldAt < 2000;
+  }
+  function drawStill() {   // draw, and remember where everything was if it moved
+    heldAt = 0; const was = tapSpots(); draw();
+    const is = new Map(tapSpots().map(s => [s.k, s])); if (was.some(s => s.b > s.t && (!is.has(s.k) || Math.abs(is.get(s.k).t - s.t) > 4))) { spotsWere = was; moves++; movedAt = performance.now(); }
+  }
+  const onHome = (ev, f) => { const h = $('#home'), g = guard(f), o = { capture: true, passive: ev !== 'click' }; h.addEventListener(ev, g, o); undo.push(() => h.removeEventListener(ev, g, o)); };
+  onHome('pointerdown', e => {
+    if (e.target.closest('.hhead, #styleMenu')) return;   // (the top row stays where it is, and a picked style shows at once)
+    downAt = performance.now(); const late = downAt - movedAt < 300, s = late ? spotsWere.find(q => e.clientX >= q.l && e.clientX <= q.r && e.clientY >= q.t && e.clientY <= q.b) : null;
+    aim = { k: s ? s.k : tapKey(e.target), moves: s ? -1 : moves };
+  });
+  for (const ev of ['pointerup', 'pointercancel']) listen(window, ev, () => { if (downAt) { downAt = 0; upAt = performance.now(); } });
+  onHome('click', e => {
+    const a = aim; aim = null; if (!a || !a.k || a.moves === moves || performance.now() - upAt > 1000 || tapKey(e.target) === a.k) return;
+    const el = [...document.querySelectorAll(TAPS)].find(x => tapKey(x) === a.k); if (!el || !el.offsetParent) return;
+    e.preventDefault(); e.stopImmediatePropagation(); el.click();
+  });
   let picked = 0;
   function homeShown() { draw(); askIfNoPort(); }
   if (typeof ResizeObserver === 'function') {
@@ -743,7 +775,7 @@ window.sfcHomeStart = A => {
     for (const id of ['#homePic','#ageChip','#warnChip','#picScale']) resizeHome.observe($(id));
     undo.push(() => resizeHome.disconnect());
   }
-  const tick = setInterval(() => { if (cur === 'home' && document.visibilityState === 'visible') draw(); }, 60e3);   // ages and the warning keep up
+  const tick = setInterval(() => { if (cur !== 'home' || document.visibilityState !== 'visible') return; if (fingerOn()) drawSoon(); else drawStill(); }, 60e3);   // ages and the warning keep up
   undo.push(() => { clearInterval(tick); clearTimeout(drawT); });
 
   // ---------- the port picker: the one-time question, the port button's, and Settings' select stays as it was ----------
