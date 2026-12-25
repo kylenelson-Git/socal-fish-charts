@@ -300,11 +300,12 @@ window.sfcFriendsStart = A => {
 window.sfcChatShareStart = B => {
   'use strict';
   const { $, esc, emo, store, toast, okNum, cleanStr, CREW_MID } = B;
-  const CT_MAX = 3000, WAIT = 10000, HOLD = 1000, MANY = 10, ALL_FROM = 4, ROWS = 200, LATE = 4000;   // HOLD: Send ignores taps this long after the check screen was drawn (a double tap on Next); LATE: a page that stood still this long was away
+  const CT_MAX = 3000, WAIT = 10000, HOLD = 1000, MANY = 10, ALL_FROM = 4, ROWS = 200, LATE = 4000, SEEN = 6;   // HOLD: Send ignores taps this long after the check screen was drawn (a double tap on Next); LATE: a page that stood still this long was away
   const TAIL = ' (Not showing? Update the app.)';   // sw.js takes it off in a notification
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k), one = { s: 'spot', c: 'catch' }, many = { s: 'spots', c: 'catches' };
   const nOf = (k, n) => `${n} ${n === 1 ? one[k] : many[k]}`, words = a => `Shared ${nOf(a.k, a.l.length)}`;
-  const plain = (v, n) => cleanStr(v, n * 2).replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ').trim().slice(0, n);   // one line, and nothing that turns the text around
+  const plain = (v, n) => { const t = cleanStr(v, n * 2).replace(/[\u0000-\u001f\u007f\u061c\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g, ' ').trim().slice(0, n).trim(); return /[^\s\u200d\ufe0e\ufe0f]/.test(t) ? t : ''; };   // one line, nothing that turns the text around or can't be seen; the same again when it's checked twice (what was sent is compared with what came back)
+  const dayOk = d => /^20\d\d-\d\d-\d\d$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(Date.parse(d)).toISOString().slice(0, 10) === d;
   const TZ = 'America/Los_Angeles', dayKey = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: TZ });
   const fDay = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: TZ }), fDayY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: TZ });
   const dayTxt = d => (d.slice(0, 4) === dayKey.format(new Date()).slice(0, 4) ? fDay : fDayY).format(new Date(`${d}T20:00:00Z`));
@@ -318,7 +319,7 @@ window.sfcChatShareStart = B => {
       if (a.k === 's') { if (!Array.isArray(x) || !where([x[1], x[2]])) continue;
         const bot = B.btagList(cleanStr(x[4], 120)).filter(t => own(B.BTAGS, t)); l.push([plain(x[0], 60) || 'Spot', x[1], x[2], typeof x[3] === 'string' && own(B.TYPES, x[3]) ? x[3] : 'pin', ...(bot.length ? [bot.join(',')] : [])]); }
       else if (a.k === 'c') { if (!x || typeof x !== 'object' || !plain(x.s, 40)) continue;
-        const z = Array.isArray(x.z) && okNum(x.z[0], 0.01, 9999) && (x.z[1] === 'lb' || x.z[1] === 'in') ? [x.z[0], x.z[1]] : null, d = typeof x.d === 'string' && /^20\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(x.d) ? x.d : '';
+        const z = Array.isArray(x.z) && okNum(x.z[0], 0.01, 9999) && (x.z[1] === 'lb' || x.z[1] === 'in') ? [x.z[0], x.z[1]] : null, d = typeof x.d === 'string' && dayOk(x.d) ? x.d : '';
         l.push({ s: plain(x.s, 40), ...(okNum(x.n, 1, 999) ? { n: Math.round(x.n) } : {}), ...(z ? { z } : {}), ...(d ? { d } : {}), ...(plain(x.b, 60) ? { b: plain(x.b, 60) } : {}), ...(plain(x.o, 300) ? { o: plain(x.o, 300) } : {}), ...(where(x.p) ? { p: [x.p[0], x.p[1]] } : {}) }); }
     }
     return l.length ? { k: a.k, l } : null;
@@ -339,26 +340,31 @@ window.sfcChatShareStart = B => {
   }
   const posIn = a => a.l.map((x, i) => [a.k === 's' ? [x[1], x[2]] : x.p, i]).filter(x => x[0]);
   const unchecked = a => (posIn(a).length && !B.mpaReady() ? `<p class="fine shnote">The reserve map hasn’t loaded, so ${posIn(a).length === 1 ? 'this isn’t' : 'these aren’t'} checked against the no-fishing areas.</p>` : '');
+  const opened = new Set(), restHtml = a => a.l.slice(SEEN).map((x, i) => rowHtml(a, i + SEEN)).join('');   // opened: the cards whose other rows are showing (they're made only then: a chat can hold hundreds)
   function body(m, mine) {   // a shared card, in the chat's list or among the kept ones
-    const a = m.a, n = a.l.length, seen = 6, at = posIn(a), row = i => rowHtml(a, i);
+    const a = m.a, n = a.l.length, at = posIn(a), row = i => rowHtml(a, i);
     if (at.length && !B.mpaReady()) B.mpaLoad();
-    return `<p>${esc(words(a))}</p><div class="shgot">${a.l.slice(0, seen).map((x, i) => row(i)).join('')}${n > seen ? `<details><summary>${n - seen} more</summary>${a.l.slice(seen).map((x, i) => row(i + seen)).join('')}</details>` : ''}${unchecked(a)}
+    return `<p>${esc(words(a))}</p><div class="shgot">${a.l.slice(0, SEEN).map((x, i) => row(i)).join('')}${n > SEEN ? (opened.has(m.id) ? restHtml(a) : `<button type="button" class="linkbtn shmore" data-shmore>Show ${n - SEEN} more</button>`) : ''}${unchecked(a)}
       ${a.k === 'c' && at.length < n ? `<p class="fine">${at.length ? 'Where some were caught isn’t shared.' : n === 1 ? 'Where it was caught isn’t shared.' : 'Where they were caught isn’t shared.'}</p>` : ''}
       ${at.length ? `<div class="cwb"><button type="button" class="btn ghost" data-shmap>Show on map</button>${a.k === 's' && !mine ? '<button type="button" class="btn ghost" data-shsave>Save to my spots</button>' : ''}</div>` : ''}</div>`;
   }
-  function tap(c, m, by, e) {   // a tap on a shared card's own buttons -> true when it was one
-    if (!m || !m.a) return false; const a = m.a;
-    if (e.target.closest('[data-shmap]')) { B.show(posIn(a).map(([p, i]) => ({ name: a.k === 's' ? a.l[i][0] : `${a.l[i].s}${a.l[i].d ? `, ${dayTxt(a.l[i].d)}` : ''}`, lat: p[0], lon: p[1], type: a.k === 's' ? a.l[i][3] : 'fish', ...(a.k === 's' && a.l[i][4] ? { bot: B.btagList(a.l[i][4]) } : {}) })), by); return true; }
+  function tap(c, m, by, mine, e) {   // a tap on a shared card's own buttons -> true when it was one. mine: yours (never by the name, which anyone can type)
+    if (!m || !m.a) return false; const a = m.a, more = e.target.closest('[data-shmore]');
+    if (more) { opened.add(m.id); const box = more.parentElement; more.insertAdjacentHTML('beforebegin', restHtml(a)); more.remove(); box.tabIndex = -1; box.focus({ preventScroll: true }); return true; }
+    if (e.target.closest('[data-shmap]')) { B.show(posIn(a).map(([p, i]) => ({ name: a.k === 's' ? a.l[i][0] : `${a.l[i].s}${a.l[i].d ? `, ${dayTxt(a.l[i].d)}` : ''}`, lat: p[0], lon: p[1], type: a.k === 's' ? a.l[i][3] : 'fish', ...(a.k === 's' && a.l[i][4] ? { bot: B.btagList(a.l[i][4]) } : {}) })), by, mine); return true; }
     if (e.target.closest('[data-shsave]')) { B.save(a.l.map(x => ({ name: x[0], lat: x[1], lon: x[2], type: x[3], ...(x[4] ? { bot: B.btagList(x[4]) } : {}) })), by); return true; }
     return false;
   }
 
   // ---------- picking ----------
+  let redraw = null;     // the check screen, drawn again as when the reserve map comes in (tests)
   let P = null;          // what's being picked: { id: the chat, k, all: [{ key, out: o => item, txt }], on: Set of keys, place, notes, q }
   let out = null;        // what's about to go: { id, k, a, keys, mids, P, end, timer, last, posting }
   let failed = null;     // what didn't go, with its picks: { id, why, P }
-  const went = new Map();   // chat -> the keys sent there since the app opened: "Pick the other 12"
-  const group = id => B.crews.find(c => c.i === id), nameOf = c => c.n || 'your friend';
+  const went = new Map(), sent = (id, keys) => { const s = went.get(id) || new Set(); keys.forEach(k => s.add(k)); went.set(id, s); };   // chat -> the keys sent there since the app opened: "Pick the other 12"
+  let closing = false;   // the page is going: what's drawn now nobody reads
+  let tries = [];        // sent with no answer, so they may have gone: { id, j: what was sent, keys }
+  const group = id => B.crews.find(c => c.i === id), nameOf = c => (c.n ? B.crewNm(c) : 'your friend');   // (two groups with one name: which, as in the list)
   const canGet = c => !c.gone && (!c.pr || B.palSure(c));
   const can = k => x => !!clean({ k, l: [x.out({})] });   // (one damaged in storage isn't offered, so what's ticked and what's listed always match)
   const spotKey = m => JSON.stringify([m.name, m.lat, m.lon, m.type, B.btagList(m.bot)]);
@@ -419,7 +425,7 @@ window.sfcChatShareStart = B => {
   // ---------- check first: who gets it, and exactly what ----------
   function check(p) {
     P = p; const c = group(p.id); if (!c) return; B.chatStop();
-    let ms = null, at = performance.now();
+    let ms = null, at = performance.now(), drawn = 0;   // drawn: how many were on it
     const all = p.all.length;
     B.crewCard(`${back(['Pick', 'Check first'])}<div id="shBody"></div>`, el => {
       const q = s => el.querySelector(s), box = q('#shBody');
@@ -435,10 +441,10 @@ window.sfcChatShareStart = B => {
       const draw = () => {
         const a = pack(p); if (!a) { pick(); return; }
         const n = a.l.length, f = fits(a), over = f < n, every = n === all && n >= ALL_FROM, type = every || n > MANY, w = nOf(p.k, n), at2 = posIn(a).length;
-        const x = i => `<button type="button" class="x" data-out="${i}" aria-label="Take this one out">×</button>`, rows = a.l.map((_, i) => rowHtml(a, i, x(i))).join('');
+        const x = i => `<button type="button" class="x" data-out="${i}" aria-label="Take out ${esc(p.k === 's' ? a.l[i][0] : `${a.l[i].s}${a.l[i].d ? `, ${dayTxt(a.l[i].d)}` : ''}`)}">×</button>`, rows = a.l.map((_, i) => rowHtml(a, i, x(i))).join('');
         const sw = (k, t, on, off) => `<button type="button" class="shrow shsw" role="switch" aria-checked="${p[k]}" data-sw="${k}"><span class="shw"><b>${t}</b><small>${p[k] ? on : off}</small></span><span class="shtog" aria-hidden="true"></span></button>`;
         if (at2 && !B.mpaReady()) B.mpaLoad().then(() => { if (alive(el, p) && B.mpaReady()) draw(); });
-        const was = q('#cwMe') ? q('#cwMe').value : null;
+        const was = q('#cwMe') ? q('#cwMe').value : null, num = q('#shType') && drawn === n ? q('#shType').value : '', listed = !!q('details.shlist[open]'), foc = box.contains(document.activeElement) ? document.activeElement.id : ''; drawn = n;   // drawn again (the reserve map came in, a switch): what was typed and opened stays
         box.innerHTML = `<div class="shto">To <b>${esc(nameOf(c))}</b><span id="shPeople">${people()}</span></div>
           ${type ? `<p class="shbox shall"><b>${every ? `This is every ${one[p.k]} you have: all ${n}.` : `This is ${w}.`}</b></p>` : ''}
           ${n > MANY ? `<details class="shlist"><summary>See the list of ${n}</summary>${rows}</details>` : `<div class="shlist">${rows}</div>`}
@@ -448,8 +454,8 @@ window.sfcChatShareStart = B => {
           ${over ? `<p class="shbox">One message holds ${f} of these. Take ${n - f} out${p.k === 'c' && (p.notes || p.place) ? ', or switch something off' : ''}, and send the rest after.</p>` : ''}
           ${type ? `<label class="shbox shtype"><b>To send, type ${n} here</b><input class="txt" id="shType" inputmode="numeric" autocomplete="off" maxlength="4"></label>` : ''}${B.meField()}
           <button type="button" class="btn big shbig" id="shSend" data-over="${over ? 1 : ''}">Send ${every ? `all ${w}` : w} to ${esc(nameOf(c))}</button><button type="button" class="btn ghost shbig" id="shNo">Don’t send</button>`;
-        if (was && q('#cwMe')) q('#cwMe').value = was;
-        at = performance.now(); ok(); who();
+        if (was && q('#cwMe')) q('#cwMe').value = was; if (num && q('#shType')) q('#shType').value = num; if (listed && q('details.shlist')) q('details.shlist').open = true;
+        at = performance.now(); ok(); who(); if (foc && q('#' + foc)) q('#' + foc).focus({ preventScroll: true });
       };
       const who = () => { const b = q('#shWho'); if (b) b.onclick = load; };
       const load = async () => { ms = null; q('#shPeople').innerHTML = people(); ok();
@@ -459,7 +465,7 @@ window.sfcChatShareStart = B => {
       box.oninput = ok;
       box.onclick = e => {
         const o = e.target.closest('[data-out]'), s = e.target.closest('[data-sw]');
-        if (o) { p.on.delete(chosen(p)[+o.dataset.out].key); if (!p.on.size) pick(); else draw(); }
+        if (o) { p.on.delete(chosen(p)[+o.dataset.out].key); if (!p.on.size) pick(); else { draw(); const l = box.querySelectorAll('[data-out]'), nx = l[Math.min(+o.dataset.out, l.length - 1)]; if (nx) nx.focus({ preventScroll: true }); } }
         else if (s) { p[s.dataset.sw] = !p[s.dataset.sw]; draw(); const n = q(`[data-sw="${s.dataset.sw}"]`); if (n) n.focus(); }
         else if (e.target.closest('#shNo')) { P = null; B.crewChatOpen(p.id); toast('Nothing was sent.'); }
         else if (e.target.closest('#shSend')) {
@@ -469,17 +475,17 @@ window.sfcChatShareStart = B => {
           count(p, a, new Set(ms.map(m => m.mid)));
         }
       };
-      draw(); load();
+      redraw = draw; draw(); load();
     }, 'share');
   }
   const soon = (pr, ms = 15000) => { let t; return Promise.race([pr, new Promise((_, no) => { t = setTimeout(() => no(new Error('slow')), ms); })]).finally(() => clearTimeout(t)); };
 
   // ---------- 10 seconds to stop it, then one last look, then it goes ----------
   function count(p, a, mids) {
-    P = null; failed = null; const now = performance.now();
+    P = null; failed = null; const now = performance.now(), w = nOf(a.k, a.l.length);
     out = { id: p.id, a, p, keys: chosen(p).map(x => x.key), mids, end: now + WAIT, last: now, posting: false };
-    store.set('shareOut', { w: nOf(a.k, a.l.length), at: Date.now() });
-    B.crewChatOpen(p.id); out.timer = setInterval(tick, 200); B.toEnd();
+    store.set('shareOut', { w, at: Date.now() });
+    B.crewChatOpen(p.id); out.timer = setInterval(tick, 200); B.toEnd(); const st = $('#shStop'); if (st) st.focus({ preventScroll: true });
   }
   const here = o => B.chatOn() && B.chatView === o.id;
   const away = o => (document.visibilityState === 'hidden' ? 'hidden' : !here(o) ? 'left' : navigator.onLine === false ? 'signal' : null);
@@ -490,29 +496,37 @@ window.sfcChatShareStart = B => {
     paint();
   }
   function stop(why) {   // nothing had left the phone
-    const o = out; if (!o || o.posting) return; clearInterval(o.timer); out = null; store.set('shareOut', null); const w = nOf(o.a.k, o.a.l.length);
-    if (why === 'tap') toast('Stopped. Nothing was sent.', 4000);
+    const o = out; if (!o || o.posting) return; clearInterval(o.timer); out = null; const w = nOf(o.a.k, o.a.l.length); store.set('shareOut', why === 'hidden' ? { w, at: Date.now(), off: 1 } : null);   // off: kept until the reason has been on screen, since the app may be closing
+    if (why === 'tap') { toast('Stopped. Nothing was sent.', 4000); const b = $('#chPlus'); if (b) b.focus({ preventScroll: true }); }
+    else if (why === 'over') { const c = group(o.id); toast(`Not sent: your ${w}. ${c ? nameOf(c) : 'That chat'} isn’t open to you any more.`, 6000); }
     else if (why === 'left') toast(`Not sent: you left the chat before your ${w} went.`, 6000);
     else { failed = { id: o.id, p: o.p, why: why === 'hidden' ? `Your ${w} didn’t go: the app was closed or in the background before the 10 seconds were up.` : why === 'new' ? 'Someone new joined since you checked, so nothing was sent. Check who gets it.' : why === 'changed' ? 'Something you picked was changed or deleted meanwhile, so nothing was sent.' : `No signal, so your ${w} didn’t go.` }; }
     paint();
   }
   async function go(o) {
-    o.looking = true; clearInterval(o.timer); paint(); const c = group(o.id); if (!c) { stop('left'); return; }
+    o.looking = true; clearInterval(o.timer); paint(); const c = group(o.id); if (!c) { stop('over'); return; }
     try {   // who's in it now, and are the picks still as they were? (Stop still works)
       const ms = await soon(B.members(c)), have = new Set((o.a.k === 's' ? spotsNow() : await catchesNow()).map(x => x.key)); if (out !== o) return;
-      const why = away(o) || (ms.some(m => !o.mids.has(m.mid)) ? 'new' : !canGet(c) ? 'left' : o.keys.some(k => !have.has(k)) ? 'changed' : null); if (why) { stop(why); return; }
+      const why = away(o) || (ms.some(m => !o.mids.has(m.mid)) ? 'new' : !canGet(c) ? 'over' : o.keys.some(k => !have.has(k)) ? 'changed' : null); if (why) { stop(why); return; }
     } catch (e) { if (out !== o) return; stop('signal'); if (e.status === 401) { failed = null; B.gone(c); if (here(o)) B.crewChatOpen(o.id); } return; }
     o.posting = true; store.set('shareOut', null); paint();
     try {
-      await B.chatSend(c, words(o.a) + TAIL, null, o.a); out = null;
-      const s = went.get(o.id) || new Set(); o.keys.forEach(k => s.add(k)); went.set(o.id, s);
+      await B.chatSend(c, words(o.a) + TAIL, null, o.a); out = null; sent(o.id, o.keys); tries = tries.filter(t => t.id !== o.id || t.j !== JSON.stringify(o.a));
       toast(`Sent ${nOf(o.a.k, o.a.l.length)} to ${nameOf(c)}.`, 4000); if (here(o)) { B.seen(o.id); B.chatPaint(c); paint(); B.toEnd(); } B.renderCrews();
     } catch (e) {
       out = null; const w = nOf(o.a.k, o.a.l.length);
       if (e.status === 401) { B.gone(c); toast(`Your ${w} didn’t go: this phone isn’t in it any more, as far as the server knows.`, 6000); if (here(o)) B.crewChatOpen(o.id); return; }
-      const why = e.status === 429 ? `The group is busy, so your ${w} didn’t go. Try again in a few minutes.` : `Couldn’t send your ${w}. Check your signal and try again.`;
+      const why = e.status === 429 ? `The group is busy, so your ${w} didn’t go. Try again in a few minutes.` : e.status >= 400 && e.status < 500 ? `The server didn’t take your ${w}, so nothing was sent.` : `No answer, so your ${w} may or may not have gone. Look in the chat before you send ${o.a.l.length === 1 ? 'it' : 'them'} again.`;
+      if (!(e.status >= 400 && e.status < 500)) tries = tries.concat({ id: o.id, j: JSON.stringify(o.a), keys: o.keys }).slice(-50);
       failed = { id: o.id, p: o.p, why, a: o.a }; if (here(o)) paint(); else toast(why, 6000);
     }
+  }
+  function wentAfterAll(id, a) {   // the chat shows that one with no answer did go: it's marked as sent, and never goes a second time from the box, the check screen or the countdown -> true to say so
+    const j = JSON.stringify(a), t = tries.find(x => x.id === id && x.j === j); let any = !!t; if (t) { tries = tries.filter(x => x !== t); sent(id, t.keys); }
+    if (failed && failed.id === id && failed.a && JSON.stringify(failed.a) === j) { failed = null; any = true; }
+    if (out && !out.posting && out.id === id && JSON.stringify(out.a) === j) { clearInterval(out.timer); sent(id, out.keys); out = null; store.set('shareOut', null); any = true; }
+    if (P && P.id === id && $('#crewCard').dataset.kind === 'share' && !$('#crewCard').hidden && JSON.stringify(pack(P)) === j) { sent(id, [...P.on]); P = null; any = true; setTimeout(() => B.crewChatOpen(id), 0); }
+    if (any) paint(); return any;
   }
   function paint() {   // the box above the message field
     const box = $('#chShare'); if (!box || !B.chatOn()) return; const id = B.chatView, c = group(id), was = box.dataset.show || '';
@@ -521,9 +535,9 @@ window.sfcChatShareStart = B => {
     if (b && show) b.setAttribute('aria-expanded', 'false');
     if (show !== was || (show && !box.firstChild) || show === 'fail') {
       box.dataset.show = show; const w = show && out ? nOf(out.a.k, out.a.l.length) : '';
-      if (show === 'count' || show === 'look') box.innerHTML = `<div class="shbox shgo" aria-live="off"><b>Sending ${w} to ${esc(nameOf(c))} ${show === 'count' ? 'in <span id="shLeft"></span>…' : '…'}</b><p>Nothing has left your phone yet.</p><div class="shbar" aria-hidden="true"><i></i></div><button type="button" class="btn big shbig" id="shStop">Stop, don’t send</button></div>`;
+      if (show === 'count' || show === 'look') box.innerHTML = `<div class="shbox shgo" role="group" aria-labelledby="shSay"><b id="shSay">Sending ${w} to ${esc(nameOf(c))} ${show === 'count' ? 'in <span id="shLeft"></span>…' : '…'}</b><p id="shYet">Nothing has left your phone yet.</p><div class="shbar" aria-hidden="true"><i></i></div><button type="button" class="btn big shbig" id="shStop" aria-describedby="shSay shYet">Stop, don’t send</button></div>`;
       else if (show === 'post') box.innerHTML = `<div class="shbox shgo"><b>Sending ${w} to ${esc(nameOf(c))}…</b></div>`;
-      else if (show === 'fail') box.innerHTML = `<div class="shbox"><p>${esc(failed.why)}</p><div class="cwb"><button type="button" class="btn" id="shAgain">Check and send again</button><button type="button" class="btn ghost" id="shForget">Forget it</button></div></div>`;
+      else if (show === 'fail') box.innerHTML = `<div class="shbox" role="alert"><p>${esc(failed.why)}</p><div class="cwb"><button type="button" class="btn" id="shAgain">Check and send again</button><button type="button" class="btn ghost" id="shForget">Forget it</button></div></div>`;
       else if (was) box.innerHTML = '';
       if (show) box.onclick = async e => {
         if (e.target.closest('#shStop')) stop('tap');
@@ -532,12 +546,17 @@ window.sfcChatShareStart = B => {
           p.all = now; const have = new Set(now.map(x => x.key)); p.on = new Set([...p.on].filter(k => have.has(k))); failed = null; if (p.on.size) check(p); else { P = p; pick(); } }
       };
     }
+    if (show === 'fail' && !closing && document.visibilityState !== 'hidden' && store.get('shareOut', null)) store.set('shareOut', null);   // it's been said
     if (show === 'count') { box.querySelector('#shLeft').textContent = left; box.querySelector('.shbar i').style.width = `${Math.max(0, (out.end - performance.now()) / WAIT * 100)}%`; }
   }
   const quit = () => { if (out && !out.posting) stop('hidden'); };
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') quit(); }); window.addEventListener('pagehide', quit);
-  { const s = store.get('shareOut', null); if (s && typeof s === 'object' && !(Math.abs(Date.now() - s.at) < 40e3)) { store.set('shareOut', null); if (typeof s.w === 'string') setTimeout(() => toast(`Your ${s.w.slice(0, 20)} weren’t sent: the app closed before the 10 seconds were up.`, 7000), 1500); } }   // (newer: another window may still be counting)
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') quit(); else paint(); }); window.addEventListener('pagehide', () => { closing = true; quit(); }); window.addEventListener('pageshow', () => { closing = false; paint(); });
+  const lastTime = () => {   // one cut short by the app closing: said once. Still counting, as far as it says: another window may be, so wait it out
+    const s = store.get('shareOut', null); if (!s || typeof s !== 'object' || typeof s.w !== 'string' || out || failed) return; const age = Date.now() - s.at;
+    if (!s.off && age >= 0 && age < 40e3) { setTimeout(lastTime, 41e3 - age); return; }
+    store.set('shareOut', null); toast(`Your ${s.w.slice(0, 20)} didn’t go: the app closed before the 10 seconds were up.`, 7000); };
+  setTimeout(lastTime, 1500);
 
-  return { clean, words, tail: TAIL, body, tap, plusHtml, wire, paint, wentAfterAll: (id, a) => { if (failed && failed.id === id && failed.a && JSON.stringify(failed.a) === JSON.stringify(a)) { failed = null; paint(); return true; } return false; },
-    test: { clean, fits, size, get marks() { return B.marks; }, pack: () => P && pack(P), state: () => (out ? (out.posting ? 'post' : out.looking ? 'look' : 'count') : failed ? 'fail' : ''), CT_MAX } };
+  return { clean, words, tail: TAIL, body, tap, plusHtml, wire, paint, wentAfterAll,
+    test: { clean, redraw: () => redraw && redraw(), fits, size, get marks() { return B.marks; }, pack: () => P && pack(P), state: () => (out ? (out.posting ? 'post' : out.looking ? 'look' : 'count') : failed ? 'fail' : ''), CT_MAX } };
 };

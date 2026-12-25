@@ -10245,12 +10245,16 @@ function checkShared() {
 }
 const sharedL = L.layerGroup(); let sharedFrom = '';
 function sharedShut() { pendingShare = null; $('#shareIn').hidden = true; sharedL.clearLayers(); if (map.hasLayer(sharedL)) map.removeLayer(sharedL); }
+function sharedList(list) {   // each with its protected-area or Mexican-waters note; past 8, the others open with a tap
+  const li = x => `<li>${emo((TYPES[x.type] || TYPES.pin)[0])} ${esc(x.name || 'Spot')}<small>${esc(gps(L.latLng(x.lat, x.lon)))}${emo(esc(placeNote(L.latLng(x.lat, x.lon))))}</small></li>`, rest = list.slice(8), noted = rest.filter(x => placeNote(L.latLng(x.lat, x.lon))).length, was = $('#siList details[open]');
+  $('#siList').innerHTML = `${MPAS ? '' : '<li><small>The reserve map hasn’t loaded, so these aren’t checked against the no-fishing areas.</small></li>'}${list.slice(0, 8).map(li).join('')}${rest.length ? `<li><details${was ? ' open' : ''}><summary>…and ${rest.length} more${noted ? ` (${noted} in a protected area or Mexican waters)` : ''}</summary><ul class="silist">${rest.map(li).join('')}</ul></details></li>` : ''}`;
+}
 function sharedCard(list, from = '', mine = false) {   // from: who shared them in a chat ('' = a link). Their pins show while the card is up. mine: your own, so there's nothing to add
   sharedShut(); pendingShare = list; sharedFrom = from; homeHook('show', 'map');   // (Home: the map, where the card and the spots show)
   if (from) { for (const x of list) L.marker([x.lat, x.lon], { icon: L.divIcon({ className: 'shpin', html: `📍<span>${esc(x.name || 'Spot')}</span>`, iconSize: null, iconAnchor: [10, 20] }), pane: 'marks', title: x.name || 'Spot', keyboard: false }).on('click', () => showReadout(L.latLng(x.lat, x.lon), { n: `📍 ${x.name || 'Spot'}`, s: x.name || 'Spot', note: mine ? 'Shared by you' : `Shared by ${from}` })).addTo(sharedL); sharedL.addTo(map); }
   $('#siAdd').hidden = mine;
   $('#siTitle').textContent = from ? `${nOf(list.length, 'place')} ${mine ? 'you shared' : `from ${from}`}` : `${list.length} spot${list.length === 1 ? '' : 's'} shared with you`;
-  $('#siList').innerHTML = list.slice(0, 8).map(x => `<li>${emo((TYPES[x.type] || TYPES.pin)[0])} ${esc(x.name || 'Spot')}<small>${esc(gps(L.latLng(x.lat, x.lon)))}${emo(esc(placeNote(L.latLng(x.lat, x.lon))))}</small></li>`).join('') + (list.length > 8 ? `<li>…and ${list.length - 8} more</li>` : '');
+  sharedList(list); if (!MPAS) loadMpa().then(() => { if (MPAS && pendingShare === list) sharedList(list); });
   $('#siIos').hidden = NATIVE || !(navigator.standalone === false && /iPhone|iPad/.test(navigator.userAgent));
   $('#shareIn').hidden = false;
   fitTo(list.map(x => [x.lat, x.lon]));
@@ -11257,7 +11261,8 @@ async function chatSync(c, full = false) {   // new messages, and the deleted on
   const back = sentBack(c, old.concat(got)), cut = srvNow() - CHAT_DAYS * 864e5;
   setCrewChat(c.i, (full ? got : old.concat(got.filter(m => !seen.has(m.id)))).filter(m => m.ts >= cut && !gone.has(m.id)).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
   if (namesDue(c) || got.some(m => crewStranger(c, m.m))) await chatNamesLoad(c);   // someone new: the member list, fresh
-  if (again) chatAgain.add(c.i);
+  if (again) { chatAgain.add(c.i); const by = new Map(got.filter(m => m.a).map(m => [m.id, m])), kept = crewKept(c.i);   // the copies kept from it too
+    if (kept.some(k => !k.a && by.has(k.id))) setCrewKept(c.i, kept.map(k => (!k.a && by.has(k.id) ? { ...k, x: by.get(k.id).x, a: by.get(k.id).a, ...(by.get(k.id).m && by.get(k.id).m === c.mid ? { me: 1 } : {}) } : k))); }
   if (back || again) chatPaint(c);   // its Delete, or its card
   return got.filter(m => !seen.has(m.id) && !gone.has(m.id));
 }
@@ -11334,9 +11339,9 @@ function crewChatOpen(id) {
       if (m && e.target.closest('[data-cdel]')) { const b = e.target.closest('[data-cdel]');
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to delete for everyone'; setTimeout(() => { if (b.isConnected) { b.dataset.armed = ''; b.textContent = 'Delete'; } }, 5000); return; }
         try { await chatDelete(c, m.id); chatPaint(c); renderCrews(); toast('Deleted from the chat. Anyone who already saw it, got a notification or kept it may still have it.', 6000); } catch (err) { toast('Couldn’t delete it right now.'); } return; }
-      if (m && shareCall('tap', c, m, crewMine(m.id) || (m.m && m.m === c.mid) ? 'you' : crewWho(c, m), e)) return;
+      if (m && shareCall('tap', c, m, crewWho(c, m), crewMine(m.id) || (!!m.m && m.m === c.mid), e)) return;
       const k = e.target.closest('li[data-k]');
-      if (k) { const kk = crewKept(id).find(x => x.id === k.dataset.k); if (kk && shareCall('tap', c, kk, kk.me ? 'you' : kk.by, e)) return; }
+      if (k) { const kk = crewKept(id).find(x => x.id === k.dataset.k); if (kk && shareCall('tap', c, kk, kk.by, !!kk.me, e)) return; }
       if (k && e.target.closest('[data-unkeep]')) { setCrewKept(id, crewKept(id).filter(x => x.id !== k.dataset.k)); chatPaint(c); }
     };
   }, 'chat');
@@ -11852,11 +11857,11 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
 } catch (e) { console.error(e); FR = null; const f = $('#friendSec'); if (f) f.hidden = true; }   // a mistake in Friends: the groups as they were
 // ---------- spots and catches in a chat (friends.js, sfcChatShareStart): its own piece, CFG.chatShare; without it a chat is its words ----------
 if (CFG.chatShare && !NATIVE && crewApi() && typeof window.sfcChatShareStart === 'function') try {
-  SH = window.sfcChatShareStart({ $, esc, emo, store, toast, okNum, cleanStr, CREW_MID, inBox, TYPES, BTAGS, btagList, hasPos, crewMe, meField, takeMe, crewCard, crewChatOpen, chatStop, chatOn, chatPaint, chatSend, liveCard, renderCrews, palSure,
+  SH = window.sfcChatShareStart({ $, esc, emo, store, toast, okNum, cleanStr, CREW_MID, inBox, TYPES, BTAGS, btagList, hasPos, crewMe, meField, takeMe, crewCard, crewChatOpen, chatStop, chatOn, chatPaint, chatSend, liveCard, renderCrews, palSure, crewNm,
     gps: (la, lo) => gps(L.latLng(la, lo)), placeNote: (la, lo) => placeNote(L.latLng(la, lo)), mpaReady: () => !!MPAS,
     mpaLoad: () => (mpaLoading || (mpaLoading = loadMpa().then(() => { const c = MPAS && chatOn() && crews.find(x => x.i === chatView); if (c) chatPaint(c); setTimeout(() => { mpaLoading = null; }, 20000); }))),
     members: c => { crewMemMemo.delete(c.i); return crewMembers(c); }, memName: (c, m) => { const l = chatNames.get(c.i); return l && l.n[m.mid] ? memberName(l, m.mid) : m.n; }, gone: crewGone, seen: chatSeenNow, log: () => DB.all(),
-    toEnd: () => { const sc = chatScroller(); sc.scrollTop = sc.scrollHeight; }, show: (list, by) => { chatStop(); $('#crewCard').hidden = true; crewView = null; sheet(false); sharedCard(list, by, by === 'you'); }, save: (list, by) => addSpots(list, by),
+    toEnd: () => { const sc = chatScroller(); sc.scrollTop = sc.scrollHeight; }, show: (list, by, mine) => { chatStop(); $('#crewCard').hidden = true; crewView = null; sheet(false); sharedCard(list, by, mine); }, save: (list, by) => addSpots(list, by),
     get marks() { return marks; }, get crews() { return crews; }, get chatView() { return chatView; } });
   if (window.sfcT) window.sfcT.share = SH.test;
   if (chatOn()) crewChatOpen(chatView);   // one opened while the app was starting: with its +
