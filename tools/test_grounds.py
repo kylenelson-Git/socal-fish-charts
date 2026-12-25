@@ -128,7 +128,7 @@ async def main():
             check(f'if the wind comes up on a {fish} plan, the harbor is still the sheltered backup, for spotted bay bass', P and wind(P) == ('Spotted bay bass', 'Dana Cove') and 'spotted bay bass at Dana Cove' in t and 'Dana Cove' not in hal(P), P and (P['pick'], P['backups']))
         await plan_form(pn); await pn.set_checked('#planOffshore', False)
         await plan_form(pd); await pd.check('#planBay'); P, t = await plan(pd, 'Dana Point Harbor', 'Halibut', '15')
-        check('Stay in the bay with halibut from Dana Point: no place, and it says why and what to do', P and not P['spots'] and 'doesn’t suggest halibut inside Dana Point Harbor' in t and 'Try a longer run' not in t, (names(P), t[:400]))
+        check('Stay in the bay with halibut from Dana Point: no place, and it says why and what to do', P and not P['spots'] and 'doesn’t suggest halibut inside Dana Point Harbor' in t and 'Try a longer run' not in t and 'Drift slowly' not in t, (names(P), t[:400]))
         sh = await pd.evaluate("async () => { let t = ''; Object.defineProperty(navigator, 'share', { configurable: true, value: async x => { t = x.text; } }); document.querySelector('#planShare').click(); await Promise.resolve(); return t; }")
         check('and a shared copy of that plan says why too, with no way to fish it', 'doesn’t suggest halibut inside Dana Point Harbor' in sh and 'How:' not in sh, sh[-600:])
         P, t = await plan(pd, 'Dana Point Harbor', 'best', '15')

@@ -6206,7 +6206,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   if (P.baitLine) when.push(FA ? esc(P.baitLine.txt).replace(/^(🦑|🐟) /, () => fishImg(P.baitLine.k === 'squid' ? 'Squid' : 'Mackerel', 30, 'blart')) : esc(P.baitLine.txt));
   { const e = P.tides.day[0];
     h.push(row('tides', 'Tides, light and bait', e ? `${e[2] ? 'high' : 'low'} ${e[1].toFixed(1)} ft ${tm(e[0])}` : P.tides.none === 'table' ? 'no tide table yet' : 'no tide times', `<ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`)); }
-  { let body = HOW[P.pick] && !P.season ? `<p class="planhow"><i class="ic ic-fishing" aria-hidden="true"></i> <b>How to fish it:</b> ${esc(HOW[P.pick])}</p>` : '';
+  { let body = HOW[P.pick] && !P.season && !noHalibutBay(P) ? `<p class="planhow"><i class="ic ic-fishing" aria-hidden="true"></i> <b>How to fish it:</b> ${esc(HOW[P.pick])}</p>` : '';
     if (P.spots.length && P.searchOffshore) body += '<p class="planbite">Look for bait and birds along breaks or around high spots. Watch for floating kelp. These are search areas, with no confirmed paddy sightings.</p>';
     if (P.spots.length && (drifts || P.searchOffshore)) body += `<ul class="planlist">${P.spots.map(x => `<li><b>${esc(x.n)}</b>${esc(reserveNote(x))}<div class="drift-why">${esc(drifts ? driftWhy(x, P.spots[0]) : offshoreWhy(x))}</div></li>`).join('')}</ul>`;
     if (pt) {
@@ -6214,7 +6214,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
       if (pt.tide.length) bits.push(`${pt.tide[0][0]} tide`); if (pt.light.length) bits.push(`mostly ${pt.light[0][0]}`); if (pt.bait.length) bits.push(`best bait: ${pt.bait[0][0]}`);
       body += `<h3>Your pattern</h3><p>From your log (${nOf(pt.n, 'fish', 'fish')}): ${esc(bits.join(' · ') || 'not enough detail yet')}.</p>`;
     }
-    h.push(row('how', 'How to fish it', pt ? 'bait, lures, your pattern' : 'bait and lures', body)); }
+    if (body || !noHalibutBay(P)) h.push(row('how', 'How to fish it', pt ? 'bait, lures, your pattern' : 'bait and lures', body)); }
   { let body = P.fleetNote ? `<p class="planbite fine">${esc(P.fleetNote)}</p>` : '';
     if (P.bite) body += `<p class="planbite"><i class="ic ic-catch" aria-hidden="true"></i> <b>Trip comparison:</b> ${esc(biteTxt(P.bite, P.pick))} <span class="fine">Counts: Fish Reports Network. Reported at landings. Fishing locations and catch odds are unknown.</span></p>`;
     else if (biteNone) body += `<p class="planbite fine">${esc(biteNone)}</p>`;
