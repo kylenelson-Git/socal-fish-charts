@@ -28,6 +28,7 @@ const CFG = {
   // groups = Groups as a page, layout A (Dec 14; same spec; needs frame). false = the old sheet.
   pages: { frame: true, plan: true, trip: true, log: true, logDetail: true, logIO: true, logPatterns: true, logSpots: true, logFill: true, logPast: true, settings: true, groups: true },
   friends: true,                  // Friends (spec: Friends, Kyle Dec 12; friends.js): a buddy added once, a chat and sharing for two. false = no Friends anywhere;
+  chatShare: true,                // spots and catches in a chat (spec: "Share spots and catches in a chat", Kyle Dec 24; friends.js). false = no + in a chat; one that comes in shows its words alone
                                   // a #friend= link gets a plain note, and friendships already on the phone stay stored, untouched
   // color styles for Home, the pages, the bar and the harbor picker (spec: Color styles: the requirement, Kyle Dec 12; home.css, boot.js): they
   // follow the one Screen setting (Day, Bright sun, Night; Night vision = Night with Red at night; Auto by the map's rule). false = as in
@@ -10240,16 +10241,23 @@ function checkShared() {
   try { const d = JSON.parse(unb64u(m[1]));
     list = (Array.isArray(d.s) ? d.s : []).slice(0, 300).map(a => ({ name: cleanStr(a[0], 60), lat: +a[1], lon: +a[2], type: TYPES[a[3]] ? a[3] : 'pin', bot: btagList(cleanStr(a[4], 120)) })).filter(x => Number.isFinite(x.lat) && Number.isFinite(x.lon) && inBox(x.lat, x.lon)); } catch (e) { list = []; }
   if (!list.length) { toast('That spot link was empty or damaged.'); return; }
-  pendingShare = list; homeHook('show', 'map');   // (Home: the map, where the card and the spots show)
-  $('#siTitle').textContent = `${list.length} spot${list.length === 1 ? '' : 's'} shared with you`;
-  $('#siList').innerHTML = list.slice(0, 8).map(x => `<li>${emo((TYPES[x.type] || TYPES.pin)[0])} ${esc(x.name || 'Spot')}<small>${esc(gps(L.latLng(x.lat, x.lon)))}</small></li>`).join('') + (list.length > 8 ? `<li>…and ${list.length - 8} more</li>` : '');
+  sharedCard(list);
+}
+const sharedL = L.layerGroup(); let sharedFrom = '';
+function sharedShut() { pendingShare = null; $('#shareIn').hidden = true; sharedL.clearLayers(); if (map.hasLayer(sharedL)) map.removeLayer(sharedL); }
+function sharedCard(list, from = '', mine = false) {   // from: who shared them in a chat ('' = a link). Their pins show while the card is up. mine: your own, so there's nothing to add
+  sharedShut(); pendingShare = list; sharedFrom = from; homeHook('show', 'map');   // (Home: the map, where the card and the spots show)
+  if (from) { for (const x of list) L.marker([x.lat, x.lon], { icon: L.divIcon({ className: 'shpin', html: `📍<span>${esc(x.name || 'Spot')}</span>`, iconSize: null, iconAnchor: [10, 20] }), pane: 'marks', title: x.name || 'Spot', keyboard: false }).on('click', () => showReadout(L.latLng(x.lat, x.lon), { n: `📍 ${x.name || 'Spot'}`, s: x.name || 'Spot', note: mine ? 'Shared by you' : `Shared by ${from}` })).addTo(sharedL); sharedL.addTo(map); }
+  $('#siAdd').hidden = mine;
+  $('#siTitle').textContent = from ? `${nOf(list.length, 'place')} ${mine ? 'you shared' : `from ${from}`}` : `${list.length} spot${list.length === 1 ? '' : 's'} shared with you`;
+  $('#siList').innerHTML = list.slice(0, 8).map(x => `<li>${emo((TYPES[x.type] || TYPES.pin)[0])} ${esc(x.name || 'Spot')}<small>${esc(gps(L.latLng(x.lat, x.lon)))}${emo(esc(placeNote(L.latLng(x.lat, x.lon))))}</small></li>`).join('') + (list.length > 8 ? `<li>…and ${list.length - 8} more</li>` : '');
   $('#siIos').hidden = NATIVE || !(navigator.standalone === false && /iPhone|iPad/.test(navigator.userAgent));
   $('#shareIn').hidden = false;
   fitTo(list.map(x => [x.lat, x.lon]));
 }
-$('#siAdd').onclick = () => { if (pendingShare) addSpots(pendingShare, 'the link'); pendingShare = null; $('#shareIn').hidden = true; };
+$('#siAdd').onclick = () => { if (pendingShare) addSpots(pendingShare, sharedFrom || 'the link'); sharedShut(); };
 $('#siCopy').onclick = () => { if (pendingShare) copy(pendingShare.map(x => `${x.name || 'Spot'}: ${x.lat.toFixed(5)}, ${x.lon.toFixed(5)}`).join('\n')); };
-$('#siNo').onclick = () => { pendingShare = null; $('#shareIn').hidden = true; };
+$('#siNo').onclick = sharedShut;
 window.addEventListener('hashchange', checkShared);
 
 // ---------- code groups (crews in the code): private groups that share spots and hot bites (server/: a Cloudflare Worker) ----------
@@ -10299,6 +10307,8 @@ const crewLabel = c => (c.pr ? `👤 ${crewNm(c)}` : crewNm(c));            // a
 const toWords = cs => { const f = cs.filter(c => c.pr).length, g = cs.length - f;   // "Bennett", "“The boat”", "2 friends and 1 group"
   return cs.length === 1 ? (cs[0].pr ? cs[0].n : `“${cs[0].n}”`) + twinMark(cs[0]) : [f ? `${f} friend${f === 1 ? '' : 's'}` : '', g ? `${g} group${g === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and '); };
 let FR = null, frBoot = true;   // friends.js, once started (the end of this file; frBoot until then); a mistake in it never breaks the groups
+let SH = null;   // spots and catches in a chat (friends.js, sfcChatShareStart), once started
+const shareCall = (k, ...a) => { try { return SH && typeof SH[k] === 'function' ? SH[k](...a) : undefined; } catch (e) { console.error(e); return undefined; } };
 const friendsCall = (k, ...a) => { try { return FR && typeof FR[k] === 'function' ? FR[k](...a) : undefined; } catch (e) { console.error(e); return undefined; } };
 const crewRT = new Map();                  // group id -> { key: CryptoKey, inv: invite token, tok: the token this phone uses }
 let crewPending = null, crewBusy = false, crewView = null;
@@ -10496,13 +10506,14 @@ const postSame = p => JSON.stringify([p.t, p.n, p.sp, p.c, p.note, p.la ?? null,
 function sentBack(c, list) {   // from a check, over everything kept (an answer may fail only after the check saw the item): what this phone sent and got no answer for -> whether any was found
   if (!sendTok.size) return false; let any = false;
   for (const x of list) if (x.m && x.m === c.mid && !crewMine(x.id)) for (const [k, l] of sendTok) {
-    let same = false; try { same = x.t ? k.startsWith(`p|${c.i}|`) && postSame(cleanPost(JSON.parse(k.slice(c.i.length + 3)), x)) === postSame(x) : k === `c|${c.i}|${x.g ? x.g.i : ''}|${x.x}`; } catch (e) { same = false; }
+    let same = false; try { same = x.t ? k.startsWith(`p|${c.i}|`) && postSame(cleanPost(JSON.parse(k.slice(c.i.length + 3)), x)) === postSame(x) : k === chatKey(c, x); } catch (e) { same = false; }
     const at = x.ts - chatSkew, open = same ? l.filter(y => !y.got && !sendOut.has(y.del)) : []; if (!open.length) continue;
     const t = open.filter(y => y.at <= at + 60e3).pop(); if (!t) continue;   // the newest try made before the group got it; an older item with the same words is another one
     sentGot(k, x.id, t.del); any = true;
     // a chat message still in the box because "couldn't send": it went after all, so the box is emptied and the same words later are a new message.
     // A spot whose form is still open: Send again within the hour is the same one, not a second (a bite: within the 5 minutes; the next one may be a new fish)
-    if (!x.t) { const f = chatOn() && chatView === c.i ? $('#chText') : null; if (f && f.value.trim() === x.x) { f.value = ''; toast('That message did go through.'); } }
+    if (x.a) { if (shareCall('wentAfterAll', c.i, x.a)) toast('That did go through.'); }
+    else if (!x.t) { const f = chatOn() && chatView === c.i ? $('#chText') : null; if (f && f.value.trim() === x.x) { f.value = ''; toast('That message did go through.'); } }
     else { sendTok.set(k, (sendTok.get(k) || []).concat({ ...t, got: 1 })); sendKeep(); toast(x.t === 'bite' ? 'That bite did go through.' : 'That spot did go through.'); }
     break;
   }
@@ -10598,7 +10609,7 @@ function groupsIn(d) {   // from a backup file: the groups this phone isn't alre
   for (const [gi, list] of Object.entries(kept)) if (CREW_ID.test(gi) && crews.some(x => x.i === gi) && Array.isArray(list)) {
     const have = new Set((all[gi] || []).map(k => k.id));
     all[gi] = (all[gi] || []).concat(list.slice(0, 200).filter(k => k && typeof k.id === 'string' && !have.has(k.id) && typeof k.x === 'string')
-      .map(k => ({ id: cleanStr(k.id, 40), ts: okNum(k.ts, 0, 1e14) ? k.ts : 0, by: cleanStr(k.by, 30) || 'Someone', x: cleanStr(k.x, 500), at: okNum(k.at, 0, 1e14) ? k.at : Date.now() }))).slice(-200);
+      .map(k => ({ id: cleanStr(k.id, 40), ts: okNum(k.ts, 0, 1e14) ? k.ts : 0, by: cleanStr(k.by, 30) || 'Someone', x: cleanStr(k.x, 500), ...chatShared(k.a), ...(k.a && k.me === 1 ? { me: 1 } : {}), at: okNum(k.at, 0, 1e14) ? k.at : Date.now() }))).slice(-200);
   }
   if (Object.keys(kept).length) keep('crewKept', all);
   const dels = d.dels && typeof d.dels === 'object' ? d.dels : {}, mine = store.get('crewDel', {}); let nd = 0;
@@ -11219,7 +11230,9 @@ const chatNewest = id => crewChat(id).reduce((m, x) => Math.max(m, x.ts), 0);
 // v0.30: g, a code group's invite a friend sent inside your chat with them ("start a group from friends"): { i, k, j, n } as in its link.
 // Its x is the invite in words with the link, so a phone from before v0.30 (which keeps only x) shows a message it can read and copy.
 const cleanInvite = g => (keysOk(g) ? { i: g.i, k: g.k, ...(g.j ? { j: g.j } : {}), n: cleanStr(g.n, 40) || 'Fishing group' } : null);
-const cleanChat = (d, p) => ({ id: String(p.id), ts: +p.ts, by: cleanStr(d.by, 30) || 'Someone', x: cleanStr(d.x, CHAT_LEN), ...(CREW_MID(p.m) ? { m: p.m } : {}), ...(cleanInvite(d.g) ? { g: cleanInvite(d.g) } : {}) });   // m: who sent it, as the server knows them
+const cleanChat = (d, p) => ({ id: String(p.id), ts: +p.ts, by: cleanStr(d.by, 30) || 'Someone', x: cleanStr(d.x, CHAT_LEN), ...(CREW_MID(p.m) ? { m: p.m } : {}), ...(cleanInvite(d.g) ? { g: cleanInvite(d.g) } : chatShared(d.a)) });   // m: who sent it, as the server knows them
+function chatShared(v) { const a = v ? shareCall('clean', v) : null; return a ? { a, x: shareCall('words', a) } : {}; }   // shared spots or catches, checked, with this app's own words for them (never the sender's)
+const chatKey = (c, m) => `c|${c.i}|${m.g ? m.g.i : m.a ? JSON.stringify(m.a) : ''}|${m.x}`;   // what was sent, for a try that got no answer (sendTok)
 const chatEnd = m => m.ts + CHAT_DAYS * 864e5, chatGoing = (m, now = srvNow()) => chatEnd(m) - now < CHAT_WARN_DAYS * 864e5;
 // the sender's name as the group's member list has it (crewWho, above: the server says which member sent each message), so nobody can
 // write under someone else's name. The list read again: when it can't be, it's marked, so nobody on it is said to have left
@@ -11228,8 +11241,10 @@ const fmtYMD = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }), fmtMDay = new
 const dayGap = ts => Math.round((Date.parse(fmtYMD.format(ts)) - Date.parse(fmtYMD.format(Date.now()))) / 864e5);   // 0 today, 1 tomorrow, -1 yesterday
 const chatWhen = ts => { if (!(Math.abs(ts) < 8.6e15)) return ''; const d = dayGap(ts); return `${d === 0 ? '' : d === -1 ? 'Yesterday ' : d > -7 ? fmtWkd.format(ts) + ' ' : fmtMDay.format(ts) + ', '}${fmtClock.format(ts)}`; };
 const chatDay = ts => { const d = dayGap(ts - chatSkew); return d <= 0 ? 'today' : d === 1 ? 'tomorrow' : fmtWkd.format(ts - chatSkew); };
+const chatAgain = new Set();   // chats read again from the start, once
 async function chatSync(c, full = false) {   // new messages, and the deleted ones dropped (every check lists them: v0.23.1); returns those new here
   await crewReady(c);
+  if (SH && !chatAgain.has(c.i) && crewChat(c.i).some(m => !m.a && typeof m.x === 'string' && m.x.endsWith(SH.tail))) { chatAgain.add(c.i); full = true; }   // came in on an older version, which kept only the words
   const rt = await crewKeys(c), old = crewChat(c.i), seen = new Set(old.map(m => m.id)), got = [], gone = new Set();
   let since = full ? 0 : chatNewest(c.i), j = null;
   for (let page = 0; page < 12; page++) {
@@ -11245,14 +11260,14 @@ async function chatSync(c, full = false) {   // new messages, and the deleted on
   if (back) chatPaint(c);   // its Delete
   return got.filter(m => !seen.has(m.id) && !gone.has(m.id));
 }
-async function chatSend(c, x, g = null) {   // g (v0.30): a group's invite, sent to a friend
+async function chatSend(c, x, g = null, a = null) {   // g (v0.30): a group's invite, sent to a friend. a: shared spots or catches (friends.js), already checked; x is then what an older app shows
   await crewReady(c);
-  const again = `c|${c.i}|${g ? g.i : ''}|${x}`;
+  const mx = a ? shareCall('words', a) : x, again = chatKey(c, { g, a, x: mx });
   if (sendOld(again)) { const n = sendTok.get(again).length; await chatSync(c); if ((sendTok.get(again) || []).length < n) return; }   // it did go through
-  const rt = await crewKeys(c), del = sendDel(again), sealed = await crewSeal(c, 'chat', { v: 1, x, by: crewMe(), ...(g ? { g } : {}) });
+  const rt = await crewKeys(c), del = sendDel(again), sealed = await crewSeal(c, 'chat', { v: 1, x, by: crewMe(), ...(g ? { g } : {}), ...(a ? { a } : {}) });
   crewStill(c); sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) }); } catch (e) { sendOut.delete(del); if (e.status !== 401 && sentAfterAll(c, again, del, crewChat(c.i))) return; throw e; } finally { sendOut.delete(del); }
   sentGot(again, r.id, del); const ts = tsOk(r.ts) ? r.ts : srvNow();
-  setCrewChat(c.i, crewChat(c.i).filter(m => m.id !== r.id).concat([{ id: r.id, ts, ...(CREW_MID(c.mid) ? { m: c.mid } : {}), by: crewMe() || 'Me', x, ...(g ? { g } : {}) }]).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
+  setCrewChat(c.i, crewChat(c.i).filter(m => m.id !== r.id).concat([{ id: r.id, ts, ...(CREW_MID(c.mid) ? { m: c.mid } : {}), by: crewMe() || 'Me', x: mx, ...(g ? { g } : {}), ...(a ? { a } : {}) }]).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
   chatCl.set(c.i, Math.max(chatCl.get(c.i) || 0, ts));
 }
 async function chatDelete(c, id) {   // their own message (its delete token), or any message when they lead the group
@@ -11264,11 +11279,12 @@ async function chatDelete(c, id) {   // their own message (its delete token), or
 }
 // ----- the chat card -----
 let chatView = null, chatTimer = null;
+let mpaLoading = null;   // the reserve map, asked for by a shared card (at most every 20 seconds)
 const chatOn = () => !!chatView && !$('#crewCard').hidden && $('#crewCard').dataset.kind === 'chat';
 function chatLi(c, m, keptIds, now) {
   const mine = crewMine(m.id) || (!!m.m && m.m === c.mid), going = chatGoing(m, now);   // (own by member id too: after a restore the token to delete it may be missing)
   const inv = m.g ? `<p><i class="ic ic-mail" aria-hidden="true"></i> ${mine ? 'You invited them to' : 'An invite to'} the code group “${esc(m.g.n)}”</p>${mine ? '' : crews.some(x => x.i === m.g.i) ? '<p class="fine">✓ You’re in it</p>' : '<div class="cwb"><button type="button" class="btn" data-gjoin>Join</button></div>'}` : '';   // v0.30
-  return `<li data-c="${esc(m.id)}" class="${mine ? 'me' : ''}${going ? ' going' : ''}"><div class="chm"><b>${esc(mine ? 'You' : crewWho(c, m))}</b> <small>${esc(chatWhen(m.ts - chatSkew))}</small></div>${inv || `<p>${esc(m.x)}</p>`}
+  return `<li data-c="${esc(m.id)}" class="${mine ? 'me' : ''}${going ? ' going' : ''}"><div class="chm"><b>${esc(mine ? 'You' : crewWho(c, m))}</b> <small>${esc(chatWhen(m.ts - chatSkew))}</small></div>${inv || (m.a && shareCall('body', m, mine)) || `<p>${esc(m.x)}</p>`}
     <div class="chb">${going ? `<span class="chgo"><i class="ic ic-hourglass" aria-hidden="true"></i> goes ${esc(chatDay(chatEnd(m)))}</span>` : ''}${keptIds.has(m.id) ? '<span class="chkd"><i class="ic ic-keep" aria-hidden="true"></i> Kept</span>' : '<button type="button" class="linkbtn" data-keep><i class="ic ic-keep" aria-hidden="true"></i> Keep</button>'}${crewMine(m.id) || (crewLeads(c) && !c.pr) ? '<button type="button" class="linkbtn" data-cdel>Delete</button>' : ''}</div></li>`;
 }
 const chatScroller = () => { const el = $('#crewCard'); return (el && el.closest('#hgrp')) || el; };   // review, Dec 14: inside the Groups page the page scrolls, not the card
@@ -11280,7 +11296,7 @@ function chatPaint(c) {   // the messages and the kept ones; the box you type in
   el.querySelector('#chGoing').hidden = !going;
   box.innerHTML = list.length ? list.map(m => chatLi(c, m, keptIds, now)).join('') : `<li class="cwnone">No messages yet. ${c.pr ? `Say hi to ${esc(c.n || 'your friend')}.` : 'Say something to the group.'}</li>`;
   const kb = el.querySelector('#chKept'); kb.hidden = !kept.length;
-  if (kept.length) { el.querySelector('#chKeptN').textContent = ` (${kept.length})`; el.querySelector('#chKeptList').innerHTML = kept.slice().sort((a, b) => a.ts - b.ts).map(k => `<li data-k="${esc(k.id)}"><div class="chm"><b>${esc(k.by)}</b> <small>${esc(chatWhen(k.ts - chatSkew))}</small></div><p>${esc(k.x)}</p><div class="chb"><button type="button" class="linkbtn" data-unkeep>Remove from this phone</button></div></li>`).join(''); }
+  if (kept.length) { el.querySelector('#chKeptN').textContent = ` (${kept.length})`; el.querySelector('#chKeptList').innerHTML = kept.slice().sort((a, b) => a.ts - b.ts).map(k => `<li data-k="${esc(k.id)}"><div class="chm"><b>${esc(k.by)}</b> <small>${esc(chatWhen(k.ts - chatSkew))}</small></div>${(k.a && shareCall('body', k, !!k.me)) || `<p>${esc(k.x)}</p>`}<div class="chb"><button type="button" class="linkbtn" data-unkeep>Remove from this phone</button></div></li>`).join(''); }
   el.querySelector('#chPush').innerHTML = pushRowHtml(c);
   if (atEnd) sc.scrollTop = sc.scrollHeight;
 }
@@ -11292,8 +11308,8 @@ function crewChatOpen(id) {
     <p class="fine chnote">Messages are deleted after 14 days. <i class="ic ic-hourglass" aria-hidden="true"></i> marks the ones with 2 days left; <i class="ic ic-keep" aria-hidden="true"></i> Keep saves a copy on this phone. Scrambled on your phone before they leave it, like posts.</p>
     <p class="chgoing" id="chGoing" hidden></p><ul class="chlist" id="chList"></ul>
     <details class="chkept" id="chKept" hidden><summary><i class="ic ic-keep" aria-hidden="true"></i> Kept on this phone<span id="chKeptN"></span></summary><ul class="chlist" id="chKeptList"></ul></details>
-    <div id="chPush"></div>${ended ? `<p class="chsend chended">${esc(friendsCall('endedNote', c) || 'No longer friends.')}</p>` : `${meField()}
-    <div class="chsend"><input class="txt" id="chText" maxlength="${CHAT_LEN}" enterkeyhint="send" autocomplete="off" placeholder="Message ${esc(c.n)}" aria-label="Message"><button type="button" class="btn" id="chGo">Send</button></div>`}`, el => {
+    <div id="chPush"></div><div id="chShare"></div>${ended ? `<p class="chsend chended">${esc(friendsCall('endedNote', c) || 'No longer friends.')}</p>` : `${meField()}
+    <div class="chsend">${shareCall('plusHtml', c) || ''}<input class="txt" id="chText" maxlength="${CHAT_LEN}" enterkeyhint="send" autocomplete="off" placeholder="Message ${esc(c.n)}" aria-label="Message"><button type="button" class="btn" id="chGo">Send</button></div>`}`, el => {
     el.querySelector('#chBack').onclick = () => { chatStop(); crewOpen(id); };
     const send = async () => {
       const f = el.querySelector('#chText'), x = f.value.trim().slice(0, CHAT_LEN), b = el.querySelector('#chGo'); if (!x || b.disabled) return;
@@ -11305,7 +11321,7 @@ function crewChatOpen(id) {
         toast(e.left ? `No longer on this phone: ${toWords([c])}. Your message wasn’t sent.` : e.status === 429 ? 'The group is busy: try again in a few minutes.' : 'Couldn’t send. Check your signal and try again: your message is still there.', 5000); }
       finally { b.disabled = false; b.textContent = 'Send'; }
     };
-    if (!ended) el.querySelector('#chGo').onclick = send;
+    if (!ended) { el.querySelector('#chGo').onclick = send; shareCall('wire', el, c); }
     if (!ended) el.querySelector('#chText').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
     el.onclick = async e => {
       if (!chatOn()) return;
@@ -11313,11 +11329,13 @@ function crewChatOpen(id) {
       if (pb) { const v = pb.dataset.push; pb.disabled = true; if (v === 'on') await pushTurnOn(); else await pushMute(c, v === 'mute'); chatPaint(c); return; }
       const li = e.target.closest('li[data-c]'), m = li && crewChat(id).find(x => x.id === li.dataset.c);
       if (m && m.g && e.target.closest('[data-gjoin]')) { if (crewMe() && !crewHas(m.g)) crewJoinGo(m.g); else crewJoinCard(m.g); return; }   // v0.30: an invite from a friend
-      if (m && e.target.closest('[data-keep]')) { if (setCrewKept(id, crewKept(id).filter(k => k.id !== m.id).concat([{ id: m.id, ts: m.ts, by: crewMine(m.id) ? (crewMe() || 'Me') : crewWho(c, m), x: m.x, at: Date.now() }]).slice(-200))) { chatPaint(c); toast('📌 Kept on this phone, and in your backups. It stays after the chat deletes the message.', 4500); } return; }
+      if (m && e.target.closest('[data-keep]')) { if (setCrewKept(id, crewKept(id).filter(k => k.id !== m.id).concat([{ id: m.id, ts: m.ts, by: crewMine(m.id) ? (crewMe() || 'Me') : crewWho(c, m), x: m.x, ...(m.a ? { a: m.a, ...(crewMine(m.id) || (m.m && m.m === c.mid) ? { me: 1 } : {}) } : {}), at: Date.now() }]).slice(-200))) { chatPaint(c); toast('📌 Kept on this phone, and in your backups. It stays after the chat deletes the message.', 4500); } return; }
       if (m && e.target.closest('[data-cdel]')) { const b = e.target.closest('[data-cdel]');
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to delete for everyone'; setTimeout(() => { if (b.isConnected) { b.dataset.armed = ''; b.textContent = 'Delete'; } }, 5000); return; }
         try { await chatDelete(c, m.id); chatPaint(c); renderCrews(); toast('Deleted from the chat. Anyone who already saw it, got a notification or kept it may still have it.', 6000); } catch (err) { toast('Couldn’t delete it right now.'); } return; }
+      if (m && shareCall('tap', c, m, crewMine(m.id) || (m.m && m.m === c.mid) ? 'you' : crewWho(c, m), e)) return;
       const k = e.target.closest('li[data-k]');
+      if (k) { const kk = crewKept(id).find(x => x.id === k.dataset.k); if (kk && shareCall('tap', c, kk, kk.me ? 'you' : kk.by, e)) return; }
       if (k && e.target.closest('[data-unkeep]')) { setCrewKept(id, crewKept(id).filter(x => x.id !== k.dataset.k)); chatPaint(c); }
     };
   }, 'chat');
@@ -11831,6 +11849,17 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
   renderCrews();
   if (window.sfcT) window.sfcT.friends = FR.test;
 } catch (e) { console.error(e); FR = null; const f = $('#friendSec'); if (f) f.hidden = true; }   // a mistake in Friends: the groups as they were
+// ---------- spots and catches in a chat (friends.js, sfcChatShareStart): its own piece, CFG.chatShare; without it a chat is its words ----------
+if (CFG.chatShare && !NATIVE && crewApi() && typeof window.sfcChatShareStart === 'function') try {
+  SH = window.sfcChatShareStart({ $, esc, emo, store, toast, okNum, cleanStr, CREW_MID, inBox, TYPES, BTAGS, btagList, hasPos, crewMe, meField, takeMe, crewCard, crewChatOpen, chatStop, chatOn, chatPaint, chatSend, liveCard, renderCrews, palSure,
+    gps: (la, lo) => gps(L.latLng(la, lo)), placeNote: (la, lo) => placeNote(L.latLng(la, lo)), mpaReady: () => !!MPAS,
+    mpaLoad: () => (mpaLoading || (mpaLoading = loadMpa().then(() => { const c = MPAS && chatOn() && crews.find(x => x.i === chatView); if (c) chatPaint(c); setTimeout(() => { mpaLoading = null; }, 20000); }))),
+    members: c => { crewMemMemo.delete(c.i); return crewMembers(c); }, memName: (c, m) => { const l = chatNames.get(c.i); return l && l.n[m.mid] ? memberName(l, m.mid) : m.n; }, gone: crewGone, seen: chatSeenNow, log: () => DB.all(),
+    toEnd: () => { const sc = chatScroller(); sc.scrollTop = sc.scrollHeight; }, show: (list, by) => sharedCard(list, by, by === 'you'), save: (list, by) => addSpots(list, by),
+    get marks() { return marks; }, get crews() { return crews; }, get chatView() { return chatView; } });
+  if (window.sfcT) window.sfcT.share = SH.test;
+  if (chatOn()) crewChatOpen(chatView);   // one opened while the app was starting: with its +
+} catch (e) { console.error(e); SH = null; }
 if (window.sfcT) window.sfcT.lr = { baitWhen, baitAsof: b => baitAsof(b).txt, issued: issuedMs, capture: captureConditions, setCur: setCurrents, noCur: () => { C = null; BC = null; } };   // the Dec 15 live review's checks (tools/test_live_review.py)
 if (window.sfcT) window.sfcT.as = { read: (k, c, pic) => { asRead.set(k, c); asPics.set(k, pic); }, done: () => { asEnd = null; }, put: asPut, mark: m => { marks.push(m); keep('marks', marks); drawMarks(); } };   // tools/test_spot_names.py
 if (window.sfcT) window.sfcT.v036 = { cutLog: () => DB.cut(), presetFish: () => ({ ...PRESET_SP }), edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(posOf(e), 'edit', e); }, failLog: v => { logFailed = !!v; },
