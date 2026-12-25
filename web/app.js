@@ -2481,7 +2481,7 @@ function rdInSight() {   // move the map only when the tapped spot is under a pa
   const r = $('#readout'); const mark = tapMarker || (meOpen() && boatM); if (r.hidden || !mark || placing) return;
   if (map._animatingZoom) { map.once('zoomend', () => setTimeout(rdInSight, 0)); return; }
   const w = innerWidth, h = innerHeight, M = 16, at = map.getContainer().getBoundingClientRect(), p = map.latLngToContainerPoint(mark.getLatLng()).add([at.left, at.top]), wide = w >= 900;
-  const over = ['#brandHome', '#stamp', '#navbar', '#views', '#recPill', '#tools', '#low', '#readout', ...(wide ? ['#sheet'] : [])].map(q => $(q)).filter(e => e && e.getClientRects().length).map(e => { const b = e.getBoundingClientRect(); return e.id === 'views' ? { left: b.left, right: b.right, top: b.top, bottom: b.bottom + 12 } : b; });   // (the key's tap area reaches a little under the views)
+  const over = ['#brandHome', '#stamp', '#navbar', '#views', '#recPill', '#tools', '#low', '#readout', ...(wide ? ['#sheet'] : [])].map(q => $(q)).filter(e => e && e.getClientRects().length).map(e => { const b = e.getBoundingClientRect(); return e.id === 'views' ? { left: b.left, right: b.right, top: b.top, bottom: b.bottom + 20 } : b; });   // (the key's tap area reaches a little under the views)
   const clear = (x, y) => x >= M && x <= w - M && y >= M && y <= h - M && !over.some(b => x > b.left - M && x < b.right + M && y > b.top - M && y < b.bottom + M);
   if (clear(p.x, p.y)) return;
   // the nearest clear place to where it was tapped, so the map moves as little as it can
