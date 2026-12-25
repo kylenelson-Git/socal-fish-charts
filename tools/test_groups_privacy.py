@@ -228,6 +228,7 @@ async def part_names(b):
     first = sam.post({"t": "spot", "n": "First spot", "by": "Pat", "la": 33.2, "lo": -117.6})   # already on the phone, kept without who sent it
     old = {"id": "oldpost1", "ts": now_ms() - 3600e3, "t": "spot", "by": "Uncle Joe", "n": "Old kelp", "sp": "", "c": 0, "note": "", "la": 33.4, "lo": -117.7}   # as versions before this one kept it: no m
     ctx, pg = await phone(b, "Mo", [saved(g, me), saved(g2, me2), saved(pal, me3, pr=1, fm=rick.mid)], {"crewPosts": {g["i"]: [old, {**old, "id": first["id"], "ts": first["ts"], "by": "Pat", "n": "First spot"}]}}, extra=PUSH, sw=True, perms=("geolocation", "notifications"))
+    ctx.hook = lambda m, u, d: (lambda j: {**j, "posts": [{"id": "oldpost1", "ts": int(old["ts"]), "ct": "AA", "iv": "AA"}] + j["posts"]}) if m == "GET" and "/posts" in u and g["i"] in u else None   # the group still has it
     await ready(pg); await pg.wait_for_timeout(3500); feed = await pg.evaluate(txt("#grpFeed"))
     check("names_posts_kept_by_an_older_version", "Old kelp" in feed and "Uncle Joe ·" in feed and "Sam ·" in feed and "Pat" not in feed, feed)
     # Sam writes under Pat's name everywhere he can
