@@ -303,7 +303,7 @@ async def part_d(b):
         if route.request.method == "POST": seen.append(3); return   # never answered
         await route.fallback()
     await a.route(pat, hang); k0 = seen.count(3); await begin(); await ff(a, 11000); await patient.until(a, "sfcT.share.state() === 'post'"); await a.wait_for_timeout(400); at = await a.evaluate("localStorage.getItem('sfc.shareOut')"); await a.evaluate("window.addEventListener('pagehide', () => { const s = JSON.parse(localStorage.getItem('sfc.shareOut')); s.at -= 60000; localStorage.setItem('sfc.shareOut', JSON.stringify(s)); })")
-    await a.unroute(pat, hang); await ready(a); said = "(t => t.hidden ? '' : t.textContent)(document.querySelector('#toast'))"; h = await patient.until(a, f"/on the way/.test({said}) && {said}", 4000); check("d_closed_while_it_was_on_the_way_is_said", "2 spots were on the way, and may or may not have gone" in str(h) and '"post":1' in str(at), [h, at]); await chat(a)
+    await ready(a); await a.unroute(pat, hang); said = "(t => t.hidden ? '' : t.textContent)(document.querySelector('#toast'))"; h = await patient.until(a, f"/on the way/.test({said}) && {said}", 4000); check("d_closed_while_it_was_on_the_way_is_said", "2 spots were on the way, and may or may not have gone" in str(h) and '"post":1' in str(at), [h, at]); await chat(a)
     # closed the usual way while it counts (the app is told): said at the next opening, once
     said = "(t => t.hidden ? '' : t.textContent)(document.querySelector('#toast'))"
     await begin(); await ready(a); h = await patient.until(a, f"/didn’t go/.test({said}) && {said}", 4000); await ready(a); await a.wait_for_timeout(2000); h2 = await a.evaluate(said)
