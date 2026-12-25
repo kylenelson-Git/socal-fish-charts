@@ -3003,8 +3003,17 @@ function boatFix(who, ll, acc, sog = null, cog = null, follow = false, t = Date.
   }
   boatM.setLatLng(ll); labBoat(ll); boatAcc.setLatLng(ll).setRadius(Math.max(1, Math.min(acc || 1, 2000)));
   const el = boatM.getElement(); if (el) { el.classList.toggle('moving', moving); if (moving) el.querySelector('svg').style.transform = `rotate(${Math.round(cog)}deg)`; el.dataset.cog = moving ? Math.round(cog) : ''; }
-  if (follow && !placing && ($('#readout').hidden || meOpen()) && Date.now() - userMoved > 20000 && !map.getBounds().pad(navTo && !navHid() ? -.02 : -.18).contains(ll)) map.panTo(ll, { animate: true });   // (Go To framed the boat and its target in the open part of the map, often near an edge: it isn't pulled back under the panel)
+  if (follow && !placing && ($('#readout').hidden || meOpen()) && Date.now() - userMoved > 20000) boatKeep(ll);
   meFresh();
+}
+// the map goes along when the boat nears its edge. With Go To's panel up, the boat and its target were framed in what it leaves open, often near an edge: then the map moves only
+// once the boat is off the screen or under the panel, the two buttons or the bottom rows, and puts it in the middle of what's open
+function boatKeep(ll) {
+  if (!navTo || navHid()) { if (!map.getBounds().pad(-.18).contains(ll)) map.panTo(ll, { animate: true }); return; }
+  const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), p = map.latLngToContainerPoint(ll), x = p.x + m.left, y = p.y + m.top, box = q => { const e = $(q); return e && e.getClientRects().length ? e.getBoundingClientRect() : null; }, nav = box('#navbar'), act = box('#ndAct'), low = box('#low');
+  if (p.x > 12 && p.x < size.x - 12 && p.y > 12 && p.y < size.y - 12 && ![nav, act, low].some(b => b && x > b.left && x < b.right && y > b.top && y < b.bottom)) return;
+  const top = nav ? nav.bottom : m.top, end = Math.min(m.bottom, ...[act, low].filter(b => b && b.top > top).map(b => b.top)), mid = nav && end - top > 48 ? (nav.left + nav.right) / 2 : size.x / 2 + m.left;
+  map.panBy([p.x + m.left - mid, y - (end - top > 48 ? (top + end) / 2 : m.top + size.y / 2)], { animate: true });
 }
 function boatDone(who) {
   boatUsers.delete(who); if (boatUsers.size) return;
@@ -8140,7 +8149,7 @@ async function refreshCond() {
   const f = form; if (!f || f.fast) return; const when = formWhen(f), dl = $('#lfCond');
   if (!Number.isFinite(when)) { f.job = null; f.cond = null; dl.innerHTML = '<dt>—</dt><dd>Enter the date and time first.</dd>'; return; }
   dl.innerHTML = '<dt>…</dt><dd>reading the conditions</dd>';
-  const read = f.read = { e: f.entry, ll: f.ll, when }, job = f.job = read.job = condFor(f.entry, f.ll, when, read).catch(err => { console.error(err); return { live: false }; }), c = await job;
+  const read = f.read = { e: f.entry, ll: f.ll, when }, job = f.job = read.job = condFor(f.entry, f.ll, when, read).catch(err => { console.error(err); return { live: false }; }), c = await job; read.left = read.open;   // (what it gave up on: it may be here by the time it's saved)
   if (f.job !== job) return; f.job = null; f.cond = c; if (form === f) renderCond(c, f.ll || !pastOn() ? when : NaN);   // (a newer place or time is being read: this one is dropped)
 }
 const renderCond = (c, when) => { $('#lfCond').innerHTML = condRows(c, when).map(([a, b, src]) => `<dt>${esc(a)}</dt><dd>${emo(esc(b))}${src ? `<br><small>${esc(src)}</small>` : ''}</dd>`).join('') || '<dt>—</dt><dd>no readings</dd>'; };
@@ -8295,7 +8304,7 @@ async function saveForm(quick) {
     while (f.finding || (f.job && left() > 0) || f.photoBusy) { const gps = f.finding, job = !gps && left() > 0 && f.job; $('#lfSave').textContent = gps ? 'Finding your position…' : job ? 'Reading the conditions…' : 'Getting the photo ready…'; await (gps || (job ? Promise.race([job, nap(left())]) : f.photoBusy)); await null; if (gps) t0 = performance.now(); if (form !== f || f.saving !== turn) return; }
     if (asked && f.gpsMiss && !f.auto && (f.entry || f.ll)) { stopSave(); toast('GPS isn’t available, so the place hasn’t changed. Save again to keep it.', 5000); return; }   // they asked for a new place: the old one is never saved without a word
     const when = formWhen(f); if (!Number.isFinite(when)) { stopSave(); toast('Enter the date and time first.'); return; }   // (cleared while it waited)
-    const late = f.read && f.read.when === when && (f.job || (f.cond && f.read.open)) ? f.read : null, reading = !!f.job;   // some are still being read
+    const late = f.read && f.read.when === when && (f.job || (f.cond && f.read.left)) ? f.read : null, reading = !!f.job;   // some are still being read
     if (!late && (f.job || !f.cond)) f.cond = await condFor(f.entry, f.ll, when); if (form !== f || f.saving !== turn) return;
     if (replaces(f)) { askFirst(f); return; } if (ahead(f, when)) { askDate(f, when); return; }   // (the fish or the date was changed while it waited)
     let e = entryOf(f, when); const pic = f.newPhoto || (f.again && f.pic), old = f.again ? null : f.entry; if (late && reading) e.cond = condSoFar(late); const cond = e.cond;
@@ -8362,13 +8371,13 @@ async function fastAdd(species, how, at, stored, n = 1) {   // at: { ll, src, ac
 const placeAs = (ll, src) => ({ lat: ll ? +ll.lat.toFixed(6) : null, lon: ll ? +ll.lng.toFixed(6) : null, src: ll ? src : 'none' });
 const filling = new Map();   // catches whose place or readings are on their way, each with GPS's first try: the app doesn't restart for an update meanwhile
 async function pendMend(e, put) {   // into the catch as it is on the phone now, unless it was edited or taken back; true = it's stored
-  let did = false; await DB.mend(e.id, x => { if (!x.cond || !x.cond.pend || x.t !== e.t) return null; did = true; return Object.assign(x, put); });
-  if (did) { Object.assign(e, put); await loadCatches(); } return did;
+  let did = null; await DB.mend(e.id, x => { if (!x.cond || !x.cond.pend || x.t !== e.t) return null; did = typeof put === 'function' ? put(x) : put; return Object.assign(x, did); });
+  if (did) { Object.assign(e, did); await loadCatches(); } return !!did;
 }
 async function pendRead(e) {   // the readings for the place it has, and pend is over; what was filled in from past records meanwhile stays
   const when = Date.parse(e.t), ll = posOf(e), read = { e: null, ll, when }; let c, late = true; try { c = await captureConditions(ll, when, read); } catch (err) { console.error(err); late = false; c = await captureConditions(null, when); }
-  const open = read.open, { pend, ...had } = e.cond || {}, did = await pendMend(e, { cond: unread(e.cond) ? c : { ...c, ...had } });
-  if (did && late && open) addLater({ ...e, cond: c }, Object.assign(read, { job: Promise.resolve(c) }), false);   // (a depth or tide still on its way on a weak signal is added when it arrives)
+  const open = read.open, did = await pendMend(e, x => { const { pend, ...had } = x.cond; return { cond: unread(x.cond) ? c : { ...c, ...had } }; });
+  if (did && late && open && !lates.has(e.id)) addLater({ ...e, cond: c }, Object.assign(read, { job: Promise.resolve(c) }), false);   // (a depth or tide still on its way on a weak signal is added when it arrives)
   return did;
 }
 async function fastFill(s, when, listed) {   // the place, stored the moment GPS answers; then its readings
