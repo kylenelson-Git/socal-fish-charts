@@ -19,6 +19,7 @@ import re
 import sys
 
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 
 BASE = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].startswith("http") else "http://127.0.0.1:8796/"
 ROOT = Path(__file__).resolve().parent.parent
@@ -58,7 +59,7 @@ LINES = {
     "Tijuana River Mouth SMCA": "limited take: only anchovy, sardine, Pacific mackerel and jack mackerel, by hand-held dip net; no hook and line",
 }
 FARNSWORTH = "NOAA’s depth grid reads 18 fm on top; the pinnacles can come shallower than the grid shows. Inside Farnsworth Offshore SMCA: pelagic fish such as yellowtail and tuna by hook and line or spear, white seabass by spear only, no calico or sand bass, no bottom fish."
-CORONADO = "Canyon edges in Mexican waters: you need a Mexican fishing license and a boat permit."
+CORONADO = "Canyon edges in Mexican waters: each person needs a Mexican fishing permit. Check Mexico’s boat and entry paperwork before you cross."
 # The reserve file and the spots before this change (v0.36.47), everything but the wording
 SHAPES = "4c4c757f1e483cdce72190088584df6b02217288498844b48f99713627893c14"
 PINS = "aa2027bbae4ad89fc92b85d78201b9e283c61387ca8702b04c3bcdfa9aa5d168"
@@ -114,7 +115,9 @@ def files():
     note = {s["id"]: s.get("note") for s in spots}
     check("Farnsworth Bank's note says what's allowed", note["farns"] == FARNSWORTH, note["farns"])
     check("Coronado Canyon's note says it's in Mexican waters", note["coronadocyn"] == CORONADO, note["coronadocyn"])
-    pins = hashlib.sha256(json.dumps([[s[k] for k in s if k != "note"] for s in spots]).encode()).hexdigest()
+    TIDE = {"f175": ("≈175 fm top", "≈176 fm top"), "osborn": ("≈20 fm top", "≈26 fm top")}   # Dec 24, 2026: two bank tops' depths corrected with the depth fix; everything else is as it was
+    check("the two corrected bank tops", all(s["dep"] == TIDE[s["id"]][0] for s in spots if s["id"] in TIDE), [s["dep"] for s in spots if s["id"] in TIDE])
+    pins = hashlib.sha256(json.dumps([[TIDE[s["id"]][1] if k == "dep" and s["id"] in TIDE else s[k] for k in s if k != "note"] for s in spots]).encode()).hexdigest()
     check("no spot moved or changed besides notes", pins == PINS, pins)
 
     sys.path.insert(0, str(ROOT / "pipeline"))
@@ -141,7 +144,7 @@ async def open_app(b, width=390, look="day", no_mpa=False, extra=None):
     ctx = await b.new_context(viewport={"width": width, "height": 844}, is_mobile=True, has_touch=True,
                               device_scale_factor=2 if SHOTS else 1, timezone_id="America/Los_Angeles")
     pg = await ctx.new_page()
-    pg.set_default_timeout(15000)
+    patient.limit(pg, 15000)
     pg.on("pageerror", lambda e: errors.append(str(e)[:150]))
     await pg.clock.set_fixed_time(NOW)
     await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())

@@ -281,7 +281,7 @@ LANDINGS_MAX = 250_000   # bytes, landings.json as published (Dec 11, 2026: 9.7 
 
 def check_landings(d, live=False):
     bad, t = [], d.get("trips") or []
-    if not t: bad.append("no trips")
+    if not t and d.get("paused") is not True: bad.append("no trips")   # (paused with no last copy to carry: an empty file that says so)
     if len(t) > 1500: bad.append(f"{len(t)} trips")
     size = len(json.dumps(d, separators=(",", ":")))   # v0.36: 7 report days a site (was 3); a busy summer week is well under this
     if size > LANDINGS_MAX: bad.append(f"{size} bytes (the limit is {LANDINGS_MAX})")
@@ -293,6 +293,7 @@ def check_landings(d, live=False):
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(x.get("d"))) or not (0 <= x.get("a", -1) <= 600): bad.append(f"trip {x.get('b')}"); break
         if any(not (isinstance(f, list) and len(f) >= 3 and isinstance(f[0], str) and len(f[0]) <= 40 and 0 <= f[1] <= 20000 and 0 <= f[2] <= 20000)
                for f in x.get("f", [])): bad.append(f"fish on {x.get('b')}"); break
+    if d.get("paused") is True: return bad   # the fish counts switch is off (landings.py): the last counts, kept as they were, however old
     newest = max((x.get("d", "") for x in t), default="")
     if newest and dt.date.fromisoformat(newest) < dt.date.today() - dt.timedelta(days=21 if live else 10): bad.append(f"newest count {newest}")
     if hours_old(d["built"]) > (24 * 7 if live else 3): bad.append(f"built {d['built']}")

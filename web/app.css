@@ -307,6 +307,7 @@ body.navigating #topLeft { z-index: 965; }
 .list li select { width: auto; min-height: 40px; font-size: 16px; }
 .list li input[type=text] { flex: 1; min-height: 40px; font-size: 16px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
 .list li button.on { background: var(--navy); color: #fff; }
+#markList li:has(> input[type=text]) { flex-wrap: wrap; } #markList li > input[type=text] { flex: 1 1 100%; min-width: 0; } #markList li:has(> input[type=text]) > select { flex: 1; }   /* a spot being renamed: its name has the whole row, 18 px of it before (SP3) */
 #trackList li { flex-wrap: wrap; row-gap: 8px; } #trackList .t { flex: 1 0 100%; } #trackList li button { min-width: 44px; } #trackList li button:last-child { margin-left: auto; }   /* a track's name on its own line, its buttons under it, delete apart at the right */
 
 .tidebox { margin-top: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
@@ -758,7 +759,7 @@ html[data-sd] #baitCard .baitsvg { background: var(--sd-page); color: var(--sd-i
 .landicon:focus, .buoyd:focus { outline: none; } .landicon:focus-visible .lmc, .buoyd:focus-visible .buoytag, .buoyd:focus-visible .buoydot { outline: 3px solid #ffb020; outline-offset: 2px; box-shadow: 0 0 0 7px #0b2239; }
 /* the warm and the cool side of a break: the number is the reading, the color only says which side is warmer */
 .brkt { pointer-events: none; } .brkt span { position: absolute; width: 42px; height: 21px; box-sizing: border-box; border: 1.5px solid #FAF6EE; border-radius: 4px; box-shadow: 0 0 0 1.5px #111D22; background: #1F5E93; color: #fff; font: 700 12.5px/18px system-ui, -apple-system, "Segoe UI", sans-serif; text-align: center; white-space: nowrap; } .brkt span.w { background: #A8371F; }
-.sname { pointer-events: none; } .sname .lbl { position: absolute; height: 20px; box-sizing: border-box; padding: 0 6px; font: 400 12px/20px system-ui, -apple-system, "Segoe UI", sans-serif; white-space: nowrap; } .bname .borderlbl { display: block; width: max-content; height: 20px; box-sizing: border-box; }
+.sname { pointer-events: none; } .sname .lbl { position: absolute; height: 20px; box-sizing: border-box; padding: 0 6px; font: 400 12px/20px system-ui, -apple-system, "Segoe UI", sans-serif; white-space: nowrap; } .leaflet-doubt-pane.plain path { fill: none; } .dbt .lbl { font-weight: 600; box-shadow: 0 0 0 1px #1d2b38; } .bname .borderlbl { display: block; width: max-content; height: 20px; box-sizing: border-box; }
 .landsvg { display: inline-block; width: 1.45em; height: 1.05em; vertical-align: -.15em; }
 .landsvg svg { width: 100%; height: 100%; display: block; }
 /* the bait card: a tap on a bait boat. The report in big type for a rocking boat; an old report in the warning color */
@@ -863,6 +864,10 @@ a { color: #1d6fe0; }
 .cwmlist li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 15px; }
 .cwmlist .cwmn small { color: var(--sub); font-size: 12.5px; margin-left: 2px; }
 .cwmlist .cwmb { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.cwmlist .cwpick { flex: none; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin: -7px 0 -7px -11px; }
+.cwmlist .cwpick input { width: 22px; height: 22px; } .cwmlist .cwpick + .cwmn { flex: 0 1 auto; max-width: calc(100% - 41px); overflow-wrap: anywhere; }
+.cwmlist .cwmany .btn { flex: 1; min-height: 44px; }
+#crewCard > #cwLeaveMore { margin-top: 10px; } #cwLeaveMore .fine { flex: 1 0 100%; margin: 0; }
 .cwmlist .btn { padding: 6px 10px; font-size: 13px; min-height: 36px; }
 .cwmlist .cwrm { color: #c62828; border-color: rgba(198, 40, 40, .45); }
 :where(html.night) .cwmlist .cwrm { color: #ff8a80; } @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .cwmlist .cwrm { color: #ff8a80; } }

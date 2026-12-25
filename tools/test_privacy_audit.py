@@ -5,6 +5,7 @@ Then checks that no request URL or body anywhere carries the secret coordinates,
 lookup, and that share links keep the spots after the # (never sent to a server). Lists every host contacted."""
 import asyncio, json, re, sys, urllib.parse
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8793/"
 SECRET = (32.86123, -117.31456)            # where the GPS says we are: the mark and the catch go here
 NEEDLES = ["32.861", "32.8612", "117.314", "117.3145", "-117.31", "32.86,", "3286123", "11731456"]
@@ -17,7 +18,7 @@ async def run():
                                   timezone_id="America/Los_Angeles")
         src = re.sub(r"feedbackKey: '[^']*',", "feedbackKey: 'TESTKEY',", open("web/app.js").read(), count=1)
         await ctx.add_init_script("window.__shares = []; navigator.share = d => { window.__shares.push(d); return Promise.resolve(); };")
-        pg = await ctx.new_page(); pg.set_default_timeout(20000)
+        pg = await ctx.new_page(); patient.limit(pg, 20000)
         await pg.route("**/app.js", lambda r: r.fulfill(body=src, content_type="application/javascript"))
         await pg.route("https://api.web3forms.com/**", lambda r: r.fulfill(status=200, content_type="application/json", body='{"success":true}', headers={"Access-Control-Allow-Origin": "*"}))
         blocked = {"dem": False}

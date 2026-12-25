@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
 from crew_dev import DevServer
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes, serialization
@@ -92,7 +93,7 @@ async def wait_pushes(n=1, tries=40):
 async def run():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-        kctx, kp, kerr = await phone(b, "Kyle", FAKE_PUSH, sw=True); bctx, bp, berr = await phone(b, "Bennett")
+        kctx, kp, kerr = await phone(b, "Kyle", FAKE_PUSH, sw=True); bctx, bp, berr = await phone(b, "Testpal")
         await ready(kp)
         await kp.evaluate("document.querySelector('#crewNew').click()"); await kp.fill("#cwName", "Dana Point boys"); await kp.click("#cwMake"); await kp.wait_for_timeout(2000)
         link = await kp.evaluate("document.querySelector('#cwLink').value")
@@ -111,7 +112,7 @@ async def run():
         check("own_message_shows_as_you", len(ch["msgs"]) == 1 and ch["msgs"][0]["who"] == "You" and ch["msgs"][0]["me"] and ch["msgs"][0]["x"] == "Heading out at 5, sardines at the barge" and ch["msgs"][0]["del"], ch["msgs"])
         dump = json.dumps(DEV.dump())
         check("server_holds_no_words", "Heading out" not in dump and "sardines" not in dump and "Kyle" not in dump and '"c:' in dump, dump[:200])
-        # Bennett: a toast, the Groups tab counts it, the chat shows who and when
+        # Testpal: a toast, the Groups tab counts it, the chat shows who and when
         await ready(bp); await bp.evaluate("sfcT.chat.sync()"); await bp.wait_for_timeout(1500)
         t = await bp.evaluate("[...document.querySelectorAll('.toast, #toast')].map(x => x.textContent).join(' | ')")
         dot = await bp.evaluate("({ dot: document.querySelector('#grpDot').hidden ? '' : document.querySelector('#grpDot').textContent, row: document.querySelector('#crewList').textContent })")
@@ -125,9 +126,9 @@ async def run():
         await say(bp, "I'll bring the 40s. Meet at the fuel dock")
         await kp.evaluate("sfcT.chat.tick()"); await kp.wait_for_timeout(1500)
         ch = await kp.evaluate(CHAT)
-        check("reply_comes_in_while_the_chat_is_open", [m["x"] for m in ch["msgs"]] == ["Heading out at 5, sardines at the barge", "I'll bring the 40s. Meet at the fuel dock"] and ch["msgs"][1]["who"] == "Bennett", ch["msgs"])
+        check("reply_comes_in_while_the_chat_is_open", [m["x"] for m in ch["msgs"]] == ["Heading out at 5, sardines at the barge", "I'll bring the 40s. Meet at the fuel dock"] and ch["msgs"][1]["who"] == "Testpal", ch["msgs"])
         check("leader_can_delete_anyones", ch["msgs"][1]["del"], ch["msgs"])
-        # Bennett deletes his own (two taps); gone for Kyle
+        # Testpal deletes his own (two taps); gone for Kyle
         await bp.evaluate("[...document.querySelectorAll('#chList li.me [data-cdel]')].pop().click()"); await bp.wait_for_timeout(200)
         armed = await bp.evaluate("[...document.querySelectorAll('#chList li.me [data-cdel]')].pop().textContent")
         await bp.evaluate("[...document.querySelectorAll('#chList li.me [data-cdel]')].pop().click()"); await bp.wait_for_timeout(1200)
@@ -137,10 +138,10 @@ async def run():
         check("deleted_drops_from_an_open_chat_and_storage_without_reopening", stored == ["Heading out at 5, sardines at the barge"], stored)
         # a name typed into a message can't pass for someone else: the member list's name shows
         await bp.evaluate("localStorage.setItem('sfc.crewMe', JSON.stringify('Kyle'))"); await say(bp, "Meet at the fuel dock at 4")
-        await bp.evaluate("localStorage.setItem('sfc.crewMe', JSON.stringify('Bennett'))")
+        await bp.evaluate("localStorage.setItem('sfc.crewMe', JSON.stringify('Testpal'))")
         await kp.evaluate("sfcT.chat.tick()"); await kp.wait_for_timeout(1500); ch = await kp.evaluate(CHAT)
         fake = [m for m in ch["msgs"] if m["x"].startswith("Meet at the fuel dock")]
-        check("sender_name_comes_from_the_member_list", fake and fake[0]["who"] == "Bennett", fake)
+        check("sender_name_comes_from_the_member_list", fake and fake[0]["who"] == "Testpal", fake)
 
         # 14 days: a message 13 days old shows ⏳; Keep saves a copy that outlives the server's delete
         DEV.days_later(-13); await bp.evaluate("sfcT.chat.open()"); await bp.wait_for_timeout(800); await say(bp, "Kelp edge off the Point, 25 fathoms"); DEV.days_later(13)
@@ -174,11 +175,11 @@ async def run():
         ch = await kp.evaluate(CHAT); w = {k: v for k, v in DEV.dump()[gid].items() if k.startswith("w:")}
         book = await kp.evaluate("caches.open('sfc-push').then(c => c.match('push.json')).then(r => r && r.json())")
         check("turn_on_registers_the_phone_with_the_group", len(w) == 1 and list(w.values())[0]["e"] == EP and "Notifications on" in ch["push"], {"w": w, "push": ch["push"]})
-        check("service_worker_gets_the_group_key", book and book["g"].get(gid, {}).get("n") == "Dana Point boys" and book.get("w") is True and "Bennett" in json.dumps(book["g"][gid].get("ms", {})), book)
+        check("service_worker_gets_the_group_key", book and book["g"].get(gid, {}).get("n") == "Dana Point boys" and book.get("w") is True and "Testpal" in json.dumps(book["g"][gid].get("ms", {})), book)
         served = await kp.evaluate("fetch('push.json', { cache: 'no-store' }).then(r => r.status)")
         check("group_keys_never_served_as_a_web_address", served == 404, served)
         DEV.pushes()
-        # Bennett writes: one push, encrypted for Kyle's phone only, carrying the scrambled message
+        # Testpal writes: one push, encrypted for Kyle's phone only, carrying the scrambled message
         await bp.evaluate("sfcT.chat.open()"); await bp.wait_for_timeout(800); await say(bp, "Fish on! Yellows on the surface iron")
         got = await wait_pushes()
         pl = json.loads(open_push(base64.b64decode(got[0]["body"]))) if got else {}
@@ -193,7 +194,7 @@ async def run():
         notes = "navigator.serviceWorker.ready.then(r => r.getNotifications()).then(ns => ns.map(n => ({ title: n.title, body: n.body, tag: n.tag, url: n.data && n.data.url })))"
         if rid: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps(pl)}); await kp.wait_for_timeout(1500)
         ns = await kp.evaluate(notes)
-        check("notification_says_who_said_what", any(n["title"] == "💬 Dana Point boys" and n["body"] == "Bennett: Fish on! Yellows on the surface iron" and n["url"].endswith(f"#chat={gid}") for n in ns), {"rid": rid, "ns": ns})
+        check("notification_says_who_said_what", any(n["title"] == "💬 Dana Point boys" and n["body"] == "Testpal: Fish on! Yellows on the surface iron" and n["url"].endswith(f"#chat={gid}") for n in ns), {"rid": rid, "ns": ns})
         if rid: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps(pl)}); await kp.wait_for_timeout(1200)
         ns = await kp.evaluate(notes); chats = [n for n in ns if n["tag"] == f"chat:{gid}"]
         check("a_groups_chat_is_one_notification_that_counts", len(chats) == 1 and chats[0]["title"] == "💬 Dana Point boys · 2 new", chats)
@@ -208,7 +209,7 @@ async def run():
             check("hot_bite_buzzes", len(got) == 1 and bpl.get("k") == "bite" and bpl.get("ct"), bpl)
             if rid and bpl: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps(bpl)}); await kp.wait_for_timeout(1500)
             ns = await kp.evaluate(notes)
-            check("bite_notification_reads_right", any(n["title"] == "🔥 Dana Point boys" and n["body"] == "Bennett: Yellowtail ×3 · surface iron, blue and white" and f"#bite={gid}:" in n["url"] for n in ns), ns)
+            check("bite_notification_reads_right", any(n["title"] == "🔥 Dana Point boys" and n["body"] == "Testpal: Yellowtail ×3 · surface iron, blue and white" and f"#bite={gid}:" in n["url"] for n in ns), ns)
             if rid and bpl: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps({**bpl, "id": "another-bite-01"})}); await kp.wait_for_timeout(1200)
             ns = await kp.evaluate(notes)
             check("each_hot_bite_keeps_its_own_notification", len([n for n in ns if n["tag"].startswith(f"bite:{gid}:")]) == 2, [n["tag"] for n in ns])
@@ -218,12 +219,12 @@ async def run():
         else: check("hot_bite_buzzes", False, "sfcT.tellAt missing")
         await kp.evaluate("sfcT.chat.open()"); await kp.wait_for_timeout(700); DEV.pushes(); await say(kp, "On my way"); got = await wait_pushes(tries=8)
         check("never_your_own", not got, got)
-        # mute with no signal says the group finds out later; with signal the address goes and Bennett's next message doesn't buzz
+        # mute with no signal says the group finds out later; with signal the address goes and Testpal's next message doesn't buzz
         await DEV.offline(kctx); await kp.evaluate("document.querySelector('[data-push=mute]').click()"); await kp.wait_for_timeout(1500)
         t = await kp.evaluate("[...document.querySelectorAll('.toast, #toast')].map(x => x.textContent).join(' | ')")
         check("mute_with_no_signal_says_so", "finds out when you have signal" in t, t)
         await DEV.offline(kctx, False); await kp.evaluate("document.querySelector('[data-push=unmute]').click()"); await kp.wait_for_timeout(1500)
-        # mute the group: the address goes; Bennett's next message doesn't buzz
+        # mute the group: the address goes; Testpal's next message doesn't buzz
         await kp.evaluate("document.querySelector('[data-push=mute]').click()"); await kp.wait_for_timeout(1500)
         w = [k for k in DEV.dump()[gid] if k.startswith("w:")]; ch = await kp.evaluate(CHAT)
         check("mute_takes_the_address_back", not w and "Muted" in ch["push"], {"w": w, "push": ch["push"]})

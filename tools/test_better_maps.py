@@ -114,7 +114,7 @@ async def main():
             await close(ctx, pg, "math")
         async def false_bottom():   # where NOAA's bottom is known to be wrong, its cliffs aren't drawn into the color
             ctx, pg = await page(pic="slopes")
-            for name, ll, z in (("north_coronado", (32.426, -117.298), 12), ("south_of_it", (32.355, -117.29), 12), ("away_from_it", (32.425, -117.55), 12), ("north_coronado_zoomed_out", (32.426, -117.298), 11), ("away_the_43_zoomed_out", (32.6535, -117.9695), 13), ("the_43_close_in", (32.6535, -117.9695), 16)):
+            for name, ll, z in (("north_coronado", (32.426, -117.298), 12), ("south_of_it", (32.355, -117.29), 12), ("away_from_it", (32.425, -117.55), 12), ("north_coronado_zoomed_out", (32.426, -117.298), 11), ("south_of_san_nicolas", (33.197, -119.5), 13), ("away_the_43", (32.6535, -117.9695), 13)):
                 await at(pg, ll, z); r = await pg.evaluate("q => sfcT.maps.lightAt(...q)", [*ll, 36 if z != 11 else 28]); check(f"false_bottom_{name}", r is not None and ((r["shaded"] > .15) if name.startswith("away") else (r["shaded"] == 0)), r)
             await at(pg, (33.85, -118.65), 12); r = await pg.evaluate("[sfcT.maps.lightAt(33.85, -118.65, 1, 60), sfcT.maps.lightAt(33.87, -118.65, 1, 60)]"); check("no_seam_where_two_surveys_meet", r[0] and r[0]["shaded"] == 0 and r[1]["shaded"] > .15, r)
             await close(ctx, pg, "false_bottom")

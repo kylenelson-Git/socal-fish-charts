@@ -16,8 +16,9 @@ What this file holds the planner to, on the pinned data with the clock fixed:
 Words: no go, no-go or safe; nothing says where the boats fished. The deploy runs this on the minified build: nothing here depends on app.js's text except the switches' names.
     python3 tools/run_gate.py --only test_plan_followups.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_plan_followups.py)"""
 import asyncio, base64, datetime, json, math, re, sys
-from plan_steps import plan_form
+from plan_steps import plan_form, plan_ready
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 # Dec 13 evening (Kyle's icons): the app draws its emoji as icons (<i class="ic ic-<name>">). Before reading words, each icon is read back as
 # the emoji it stands for, so these checks still see the same symbol in the same place.
@@ -131,7 +132,7 @@ async def main():
             now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
             await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000))])
             n0 = await pg.evaluate("sfcT.plan.stamp()"); await plan_form(pg); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
-            try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
+            try: await plan_ready(pg, n0)
             except Exception: return None, ''
             await pg.wait_for_timeout(300); await pg.evaluate(ICON_AS_TEXT); P = await pg.evaluate("sfcT.plan.last()"); txt = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)"); seen.append('\n'.join(l for l in txt.split('\n') if '📋' not in l)); return P, txt
         async def done(*pgs):   # close a page the test has finished with (its errors stay counted): keeps memory and time down on a 2-core machine

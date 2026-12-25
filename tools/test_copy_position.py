@@ -4,6 +4,7 @@ never copied as a current one. Every position here is made up.
     python3 tools/run_gate.py --only test_copy_position.py"""
 import asyncio, datetime, json, os, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('COPY_SHOTS', '/tmp/copy-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Fri Dec 11, 12:15 PM Pacific
@@ -16,7 +17,7 @@ MOCK = """(() => { const on = new Map(); let n = 0, last = null; window.__asked 
   const g = { watchPosition(a, b) { const k = ++n; on.set(k, [a, b]); if (last) setTimeout(() => on.has(k) && a(last), 0); return k; }, clearWatch(k) { on.delete(k); },
     getCurrentPosition(a, b, o) { window.__asked++; window.__opts = o; window.__late = [a, b]; setTimeout(() => { if (window.__once === 'wait') return; if (window.__once) a(window.__once); else b({ code: window.__code || 3 }); }, 20); } };
   Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => g });
-  const pos = window.__pos = (lat, lon, accuracy = 6, old = 0, speed = 0.2, heading = 170) => ({ coords: { latitude: lat, longitude: lon, accuracy, speed, heading }, timestamp: Date.now() - old });
+  const pos = window.__pos = (lat, lon, accuracy = 6, old = 0, speed = 0.2, heading = 170) => ({ coords: { latitude: lat, longitude: lon, accuracy, speed, heading }, timestamp: window.__stamp = Date.now() - old });
   window.__fix = (...a) => { last = pos(...a); for (const [f] of [...on.values()]) f(last); last = null; }; window.__keep = (...a) => { last = pos(...a); for (const [f] of [...on.values()]) f(last); };
   window.__err = code => { const was = [...on]; if (code === 1) for (const [k] of was) on.delete(k); for (const [, [, f]] of was) f({ code }); };   // (a refused watch is over)
   window.__clip = 'before'; window.__mode = 'ok'; const c = { writeText: t => window.__mode === 'refuse' ? Promise.reject(new Error('no')) : window.__mode === 'hang' ? new Promise(ok => { window.__paste = () => { window.__clip = t; ok(); }; }) : (window.__clip = t, Promise.resolve()), readText: () => Promise.resolve(window.__clip) };
@@ -40,6 +41,12 @@ def check(name, ok, info=None):
     else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
 def hit(a, b): return bool(a and b and a[0] < b[2] - 1 and b[0] < a[2] - 1 and a[1] < b[3] - 1 and b[1] < a[3] - 1)
 
+# how old the position is by the page's own clock, and what the card says, in the same moment: on a slow computer the taps alone can take 13 seconds
+AGE = "t => [(Date.now() - t) / 1000, document.querySelector('#meAge').textContent.trim()]"
+def right_age(said, r):   # right to the second; the words are put right once a second
+    said_as = lambda s: 'just now' if s < 5 else f'{s} seconds ago' if s < 60 else '1 minute ago' if s < 120 else f'{s // 60} minutes ago'
+    return any(said == said_as(s) for s in range(max(0, int(r[0]) - 1), int(r[0]) + 2))
+
 async def main():
     only = os.environ.get('ONLY', '')
     async with async_playwright() as p:
@@ -58,10 +65,13 @@ async def main():
         async def js(pg, code, ms=300): await pg.evaluate(f"void ({code})"); return await st(pg, ms)
         async def see(pg, at, z=14, dy=0): return await js(pg, f"sfcT.map.stop().setView([{at[0]}, {at[1]}], {z}, {{ animate: false }}).panBy([0, {-dy}], {{ animate: false }})", 500)
         async def tap(pg, dx=0, dy=0, ms=350):   # a finger on the boat, or beside it
-            c = await pg.evaluate("(() => { const e = document.querySelector('.boat'); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2, innerWidth]; })()")
+            AT = "(() => { const e = document.querySelector('.boat'); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2, innerWidth]; })()"; c = await pg.evaluate(AT)
             if not c: return await st(pg, ms)
+            for _ in range(30):   # (a finger goes to where the boat is: once the map has stopped moving under it)
+                was = c; await pg.wait_for_timeout(100); c = await pg.evaluate(AT) or was
+                if c == was: break
             await (pg.touchscreen.tap(c[0] + dx, c[1] + dy) if c[2] < 1000 else pg.mouse.click(c[0] + dx, c[1] + dy)); return await st(pg, ms)
-        async def press(pg, sel, ms=300): await pg.click(sel, timeout=3000); return await st(pg, ms)
+        async def press(pg, sel, ms=300): await patient.click(pg, sel, 3000); return await st(pg, ms)
         async def locate(pg, at=A, *a): await js(pg, "document.querySelector('#btnLocate').click()", 100); await fix(pg, at, *a, ms=700); return await see(pg, at)
         async def steer(pg, at=A, dy=0): await js(pg, f"sfcT.map.fire('click', {{ latlng: L.latLng({T[0]}, {T[1]}) }})", 500); await pg.click('#goIt'); await fix(pg, at); return await see(pg, at, dy=dy)
         async def shot(pg, name): await pg.screenshot(path=f"{OUT}/{name}.png")
@@ -69,17 +79,18 @@ async def main():
 
         async def basics():   # 1, 2, 3 and 5
             ctx, pg, errs = await page(); s0 = await st(pg); await js(pg, "document.querySelector('#btnLocate').click()", 100); s = await fix(pg, A); check("locating_says_the_boat_can_be_tapped", "You’re here (±6 m)" in s["toast"] and "Tap the boat to copy your position" in s["toast"], s["toast"])
-            s = await see(pg, A); check("no_new_button_on_the_map", s["tools"] == s0["tools"] and not s["me"], [s0["tools"], s["tools"]]); s = await tap(pg); await shot(pg, "390-copied")
+            await fix(pg, A, ms=0); stamp = await pg.evaluate("window.__stamp"); s = await see(pg, A); check("no_new_button_on_the_map", s["tools"] == s0["tools"] and not s["me"], [s0["tools"], s["tools"]]); s = await tap(pg); await shot(pg, "390-copied")
             check("one_tap_copies_the_gps_position", s["clip"] == TXT, s["clip"]); check("and_says_so", s["me"] and s["head"] == "Copied", [s["me"], s["head"]]); check("the_position_is_shown", s["at"] == "33° 24.690′ N 117° 41.520′ W", s["at"])
-            check("with_its_accuracy_and_age", "GPS ±6 m" in s["sub"] and s["age"] == "just now", s["sub"]); check("no_warning_on_a_good_one", not s["why"], s["why"])
+            r = await pg.evaluate(AGE, stamp); check("with_its_accuracy_and_age", "GPS ±6 m" in s["sub"] and right_age(r[1], r) and (r[0] > 3 or r[1] == "just now"), [s["sub"], r]); check("no_warning_on_a_good_one", not s["why"], s["why"])
             s = await js(pg, "document.querySelector('#readout .x').click()"); await pg.evaluate("window.__clip = 'before'"); s = await tap(pg, 9, -9); check("a_tap_off_the_middle_copies_the_boat_not_the_finger", s["clip"] == TXT, s["clip"])
-            s = await fix(pg, B); check("the_card_keeps_what_was_copied", s["at"].startswith("33° 24.690′") and s["head"] == "Copied" and s["clip"] == TXT, [s["at"], s["clip"]]); await pg.clock.run_for(32000); s = await st(pg); check("and_its_age_counts_on", "3" in s["age"] and "seconds ago" in s["age"], s["age"])
+            s = await fix(pg, B); check("the_card_keeps_what_was_copied", s["at"].startswith("33° 24.690′") and s["head"] == "Copied" and s["clip"] == TXT, [s["at"], s["clip"]]); await pg.clock.run_for(32000); s = await pg.evaluate(AGE, stamp); check("and_its_age_counts_on", s[0] >= 32 and right_age(s[1], s), s)
             await fix(pg, B); s = await press(pg, "#meGo"); check("copy_again_takes_the_newest", s["clip"] == TXTB and s["at"].startswith("33° 25.290′") and s["head"] == "Copied", [s["clip"], s["at"]])
             hit_ = await pg.evaluate("t => sfcT.imp.parseLine(t)", TXT); check("it_pastes_back_as_the_same_place_with_no_name", hit_ and abs(hit_["lat"] - A[0]) < 1e-5 and abs(hit_["lon"] - A[1]) < 1e-5 and hit_["name"] == "", hit_)
             s = await press(pg, "#readout .x"); check("the_card_closes", not s["me"] and not s["spot"] and s["boats"] == 1, s["me"]); await close(ctx, "basics", errs)
 
         async def old():   # 4: an old position
-            ctx, pg, errs = await page(); await locate(pg); await pg.clock.fast_forward(55000); await pg.evaluate("window.__clip = 'before'"); s = await tap(pg); check("under_a_minute_is_current", s["clip"] == TXT and "seconds ago" in s["age"], [s["clip"], s["age"]]); await press(pg, "#readout .x")
+            ctx, pg, errs = await page(); t0 = await pg.evaluate("Date.now()"); await locate(pg); spent = await pg.evaluate("Date.now()") - t0   # (counted in: finding the boat takes seconds on a busy computer)
+            await pg.clock.fast_forward(max(0, 55000 - int(spent))); await pg.evaluate("window.__clip = 'before'"); s = await tap(pg); check("under_a_minute_is_current", s["clip"] == TXT and "seconds ago" in s["age"], [s["clip"], s["age"]]); await press(pg, "#readout .x")
             await pg.evaluate("window.__clip = 'before'"); await pg.clock.fast_forward(195000); n = (await st(pg))["asked"]; s = await tap(pg); await shot(pg, "390-old"); check("an_old_position_is_not_copied", s["me"] and s["clip"] == "before" and s["head"] == "Not copied", [s["clip"], s["head"]])
             check("it_says_how_old", "4 minutes old" in s["why"] and s["go"] == "Copy anyway", [s["why"], s["go"]]); check("and_asks_the_phone_once", s["asked"] == n + 1 and (await pg.evaluate("window.__opts.maximumAge")) == 0 and "no new one yet" in s["why"], [n, s["asked"], s["why"]])
             await pg.clock.run_for(70000); s = await st(pg); check("its_age_counts_on", "5 minutes old" in s["why"] or "6 minutes old" in s["why"], s["why"]); check("without_asking_again", s["asked"] == n + 1, s["asked"])
@@ -174,7 +185,7 @@ async def main():
             ctx, pg, errs = await page(); await locate(pg); await see(pg, A, 12); await js(pg, "document.querySelector('#btnRuler').click()"); await tap(pg, 24, 0); await js(pg, line); got = await pg.evaluate(pts); want = A[1] + 24 * 360 / 256 / 2 ** 12; check("a_route_point_beside_the_boat_lands_under_the_finger", len(got) == 2 and abs(got[0][1] - want) < 6e-4, [got, want]); await close(ctx, "route_beside", errs)
             ctx, pg, errs = await page((1280, 800)); await locate(pg); await js(pg, "document.querySelector('#btnRuler').click()"); await tap(pg); await js(pg, line); c = (await st(pg))["boat"]; x, y = (c[0] + c[2]) / 2, (c[1] + c[3]) / 2; was = await pg.evaluate(pts); await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x - 40, y + 5, steps=4); await pg.mouse.move(x - 80, y + 10, steps=4); await pg.mouse.up(); await pg.wait_for_timeout(300); got = await pg.evaluate(pts)
             check("a_route_point_under_the_boat_can_be_dragged", len(was) == 2 and abs(was[0][1] - A[1]) < 3e-4 and got[0][1] < A[1] - .004, [was, got]); await js(pg, "document.querySelector('#btnRuler').click()"); await see(pg, A); s = await tap(pg); check("and_the_boat_copies_again_after", s["clip"] == TXT, s["clip"]); await close(ctx, "route_drag", errs)
-            boat = (32.69532, -117.23837 - 22 * 360 / 256 / 2 ** 14); ctx, pg, errs = await page(state={"bait": True}); await locate(pg, boat); await pg.wait_for_timeout(600); s = await tap(pg, 24, 0, 600); card = await pg.evaluate("[...document.querySelectorAll('#baitCard, .baitcard')].some(e => e.getClientRects().length > 0)"); check("a_bait_barge_beside_the_boat_opens_by_its_own_tap", s["clip"] == "before" and not s["me"] and card, [s["clip"], s["me"], card]); await shot(pg, "390-barge"); await close(ctx, "barge", errs)
+            boat = (32.69532, -117.23837 - 22 * 360 / 256 / 2 ** 14); ctx, pg, errs = await page(state={"bait": True}); await locate(pg, boat); await pg.wait_for_timeout(600); await patient.until(pg, "(() => { const b = document.querySelector('.boat').getBoundingClientRect(), e = document.elementFromPoint(b.left + b.width / 2 + 24, b.top + b.height / 2); return !!e && !!e.closest('.baiticon'); })()", 5000); s = await tap(pg, 24, 0, 600); card = await pg.evaluate("[...document.querySelectorAll('#baitCard, .baitcard')].some(e => e.getClientRects().length > 0)"); check("a_bait_barge_beside_the_boat_opens_by_its_own_tap", s["clip"] == "before" and not s["me"] and card, [s["clip"], s["me"], card]); await shot(pg, "390-barge"); await close(ctx, "barge", errs)
             for gap in (36, 42):   # between the two, the nearer drawing gets the tap
                 at = (32.69532, -117.23837 - gap * 360 / 256 / 2 ** 14); ctx, pg, errs = await page(state={"bait": True}); await locate(pg, at); await pg.wait_for_timeout(600); s = await tap(pg, 16, 0, 500); check(f"a_tap_nearer_the_boat_copies_{gap}", s["me"] and s["clip"] != "before", [s["clip"], s["me"]]); await press(pg, "#readout .x") if s["me"] else None; await see(pg, at); await pg.evaluate("window.__clip = 'before'"); s = await tap(pg, gap - 12, 0, 500); check(f"and_nearer_the_barge_opens_it_{gap}", s["clip"] == "before" and not s["me"], [s["clip"], s["me"]]); await close(ctx, f"between_{gap}", errs)
 
@@ -193,7 +204,8 @@ async def main():
             ctx, pg, errs = await page(); await js(pg, "document.querySelector('#btnLocate').click()", 100); await fix(pg, A, 6, 100000); await js(pg, "document.querySelector('#btnLocate').click()"); await js(pg, "document.querySelector('#btnTrack').click()", 300); await see(pg, A); await tap(pg); s = await press(pg, "#meGo"); check("a_last_seen_place_has_the_time_it_was_measured", s["clip"] == f"{TXT} (GPS from 12:13 PM)", s["clip"]); await close(ctx, "measured", errs)
 
         async def sharing():   # while friends see the boat live
-            until = int(FIX.timestamp() * 1000) + 4 * 3600000; seed = f"localStorage.setItem('sfc.crews', {json.dumps(json.dumps([{'i': 'g1', 'k': 'k', 'n': 'Test boats'}]))}); if (!localStorage.getItem('sfc.liveShare')) localStorage.setItem('sfc.liveShare', {json.dumps(json.dumps({'to': ['g1'], 'until': until, 'at': until - 5 * 3600000}))});"
+            GID = 'g' * 22  # (an id and a key of the shape the app makes)
+            until = int(FIX.timestamp() * 1000) + 4 * 3600000; seed = f"localStorage.setItem('sfc.crews', {json.dumps(json.dumps([{'i': GID, 'k': 'k' * 43, 'n': 'Test boats'}]))}); if (!localStorage.getItem('sfc.liveShare')) localStorage.setItem('sfc.liveShare', {json.dumps(json.dumps({'to': [GID], 'until': until, 'at': until - 5 * 3600000}))});"
             ctx, pg, errs = await page(seed=seed); check("sharing_is_on", await pg.evaluate("window.__on()") == 1, await pg.evaluate("window.__on()")); await fix(pg, A); await see(pg, A); s = await tap(pg); check("while_sharing", s["clip"] == TXT, [s["clip"], s["boats"]]); await press(pg, "#readout .x"); await pg.evaluate("window.__clip = 'before'")
             await js(pg, "window.__err(1)"); s = await st(pg); check("the_boat_goes_when_sharing_is_blocked", s["boats"] == 0, s["boats"]); await close(ctx, "sharing", errs)
             ctx, pg, errs = await page(seed=seed); await fix(pg, A, 6, 5 * 60000); await see(pg, A); s = await tap(pg); check("a_late_one_while_sharing_has_its_own_age", s["clip"] == "before" and "5 minutes old" in s["why"], [s["clip"], s["why"]]); await fix(pg, B); await press(pg, "#meGo"); await pg.evaluate("window.__clip = 'before'; window.__code = 1"); await js(pg, "window.__err(1)"); s = await press(pg, "#meGo"); check("blocked_while_sharing_isnt_current", s["clip"] == "before" and "Location is off" in s["why"], [s["clip"], s["why"]]); await close(ctx, "sharing_late", errs)

@@ -5,6 +5,7 @@ or a swipe up shows everything. The map moves so the spot isn't under a panel; t
     python3 tools/run_gate.py --only test_short_panel.py"""
 import asyncio, datetime, json, os, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('SHORT_SHOTS', '/tmp/short-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)
@@ -90,7 +91,7 @@ async def main():
             await pg.evaluate(swipe, [90, 20]); await pg.wait_for_timeout(300); s = await pg.evaluate(STATE); check("swipe_up_opens_everything", not s["short"], s["expanded"])
             await look(pg, OPEN); await pg.evaluate(swipe, [20, 60]); s = await pg.evaluate(STATE); check("swipe_down_doesnt", s["short"])
             await pg.evaluate(swipe, [40, 34]); s = await pg.evaluate(STATE); check("a_shaky_tap_doesnt", s["short"])
-            s = await look(pg, MEX); check("mexico_note_without_a_tap", s["short"] and "Mexican waters" in s["notes"] and "CONAPESCA" in s["notes"], s["notes"]); await pg.screenshot(path=f"{OUT}/mexico.png")
+            s = await look(pg, MEX); check("mexico_note_without_a_tap", s["short"] and "Mexican waters" in s["notes"] and "each person needs a Mexican fishing permit (CONAPESCA)" in s["notes"] and "boat and entry paperwork" in s["notes"], s["notes"]); await pg.screenshot(path=f"{OUT}/mexico.png")
             s = await look(pg, SHUT, 12); check("closed_area_note_without_a_tap", s["short"] and "Laguna Beach" in s["notes"] and "aren’t the legal lines" in s["notes"], s["notes"]); await pg.screenshot(path=f"{OUT}/closed.png")
             # a named spot leads with its name; a danger in its note is never folded away
             async def spot(id):
