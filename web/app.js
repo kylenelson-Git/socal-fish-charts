@@ -4247,11 +4247,13 @@ const nightNow = () => document.documentElement.classList.contains('night');
 $('#btnNight').onclick = () => { if (nightNow()) screenPick(S.dayPick && S.dayPick !== 'auto' || document.documentElement.classList.contains('autonight') ? (S.dayPick && S.dayPick !== 'auto' ? S.dayPick : 'day') : 'auto'); else { S.dayPick = screenChoice(); screenPick(S.nightRed ? 'nv' : 'night'); } optsUI(); };
 // ---------- the credits: one line with the main sources, always on; a tap lists every one ----------
 const creditList = () => Object.keys(map.attributionControl._attributions).filter(k => map.attributionControl._attributions[k] > 0);
+let crKey = '';   // what the credit line was last measured for ('' = not yet, or while it couldn't be seen)
 function creditsUI() {
   const el = $('#crSrc'), t = tempsOn() && S.ov !== 'none', sat = map.hasLayer(satL) || (map.hasLayer(landL) && map.getZoom() >= LAND_Z), esri = sat && !!CFG.esriKey;
   const src = [esri && 'Powered by Esri', 'NOAA', t && 'NASA', t && !(D && D.chl && D.chl.s3 === false) && 'Copernicus', S.mode === 'wind' && 'NWS', curShown() !== 'off' && 'Scripps', sat && !esri && 'USGS', t && 'NDBC/CDIP', curShown() !== 'off' && BC && 'U.S. Navy', !sat && baseView() === 'gray' && 'USGS'].filter(Boolean);
   $('#crAll').textContent = innerWidth < 360 ? 'All' : 'All credits';
-  for (let n = src.length; n > 0; n--) { el.textContent = src.slice(0, n).join(', '); if (el.scrollWidth <= el.clientWidth || n === 1) break; }   // what doesn't fit is one tap away; words a license requires come first
+  const key = [src, innerWidth, document.documentElement.dataset.sd, document.fonts && document.fonts.status].join('|');   // measured again only when something about it changed: each measure lays the whole page out
+  if (key !== crKey) { for (let n = src.length; n > 0; n--) { el.textContent = src.slice(0, n).join(', '); if (el.scrollWidth <= el.clientWidth || n === 1) break; } crKey = el.clientWidth ? key : ''; }   // what doesn't fit is one tap away; words a license requires come first
   if (!$('#credCard').hidden) credShow(true);
 }
 let crT = 0; map.on('layeradd layerremove', e => { if (e.layer && e.layer.getAttribution && e.layer.getAttribution()) { clearTimeout(crT); crT = setTimeout(creditsUI, 60); } }); addEventListener('resize', () => creditsUI());

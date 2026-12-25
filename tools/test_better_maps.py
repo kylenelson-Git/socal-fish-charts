@@ -216,11 +216,19 @@ async def main():
             for init in ("", "window.sfcNoWorker = true"):
                 ctx, pg = await page(init=init); await until(pg, "sfcT.maps.breaks().length", 30000); got.append(await pg.evaluate("JSON.stringify(sfcT.maps.breaks().map(l => [l.p, l.g, l.max, l.nm]))")); await close(ctx, pg, "nowork" if init else "worker")
             check("the_same_lines_without_a_worker", got[0] == got[1], [len(g) for g in got])
+        async def credits():   # the credit line is measured again only when something about it changed: each measure lays the whole page out
+            ctx, pg = await page(); await at(pg, OFFSHORE, 9); fits = "(() => { const e = document.querySelector('#crSrc'); return [e.textContent, e.clientWidth > 0 && e.scrollWidth <= e.clientWidth]; })()"
+            await pg.evaluate("() => { window.__n = 0; new MutationObserver(m => { __n += m.length; }).observe(document.querySelector('#crSrc'), { childList: true, characterData: true, subtree: true }); }"); a = await pg.evaluate(fits)
+            for z in (10, 9, 10, 9): await at(pg, OFFSHORE, z)
+            n = await pg.evaluate("__n"); check("credits_arent_measured_again_for_nothing", n == 0 and a[1], [n, a])
+            await pg.set_viewport_size({"width": 320, "height": 640}); await pg.wait_for_timeout(500); b_ = await pg.evaluate(fits); check("credits_fit_a_narrower_screen", b_[1] and len(b_[0]) <= len(a[0]), [a, b_])
+            await pg.set_viewport_size({"width": 390, "height": 844}); await pg.wait_for_timeout(500); c = await pg.evaluate(fits); check("credits_come_back_on_a_wider_one", c == a, [a, c])
+            await pg.evaluate("document.querySelector('[data-mode=wind]').click()"); await pg.wait_for_timeout(1500); d = await pg.evaluate(fits); check("credits_change_with_the_view", d[1] and d[0] != a[0], [a, d]); await close(ctx, pg, "credits")
         async def looks():
             for l, s in LOOKS.items():
                 ctx, pg = await page(state=s, pic="slopes"); await at(pg, OFFSHORE, 9); n = await pg.evaluate("sfcT.maps.pairs().length"); await pg.screenshot(path=f"{OUT}/look-{l}.png")
                 check(f"look_{l}", n >= 1, n); await close(ctx, pg, f"look_{l}")
-        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, looks):
+        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, credits, looks):
             if only and f.__name__ not in only.split(','): continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, f"{type(e).__name__}: {str(e)[:300]}")
