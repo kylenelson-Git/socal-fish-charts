@@ -1,5 +1,5 @@
 # TEMPORARY: a trial of tests.yml in parts (plans/tests-in-parts.md). Never on main.
-name: "Trial: tests in parts (failing file)"
+name: "Trial: tests in parts (left-out file)"
 on:
   push:
     branches: [claude/project-thread-ukvow1]
@@ -36,7 +36,6 @@ jobs:
           keep = [f for f in g if 15 <= t.get(f, 0) <= 40][:15]
           s['lists']['unsorted'] += [f for f in g if f not in keep]; s['lists']['gate'] = keep
           json.dump(s, open('tools/suites.json', 'w')); print(len(keep), keep)
-          f = 'tools/' + keep[4]; x = open(f).read(); open(f, 'w').write("print('FAIL on purpose, for the trial')\n" + x); print('will fail:', f)
           PY
       - name: Install the browser
         run: |
@@ -45,6 +44,9 @@ jobs:
           sudo apt-get install -y -q faketime iproute2 iptables > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -q faketime iproute2 iptables > /dev/null; }   # the gate's pinned clock and blocked network
       - name: Run this machine's part of the tests
         run: python3 tools/run_gate.py --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result "$RUNNER_TEMP/part.json"
+      - name: "TRIAL: part 3 leaves a file out of its answer"
+        if: ${{ matrix.part == 3 }}
+        run: python3 -c "import json, os; p = os.environ['RUNNER_TEMP'] + '/part.json'; x = json.load(open(p)); print('left out', x['results'].pop(0)); json.dump(x, open(p, 'w'))"
       - name: Hand its answer to the last job
         id: answer
         if: ${{ !cancelled() }}
@@ -67,7 +69,6 @@ jobs:
           keep = [f for f in g if 15 <= t.get(f, 0) <= 40][:15]
           s['lists']['unsorted'] += [f for f in g if f not in keep]; s['lists']['gate'] = keep
           json.dump(s, open('tools/suites.json', 'w')); print(len(keep), keep)
-          f = 'tools/' + keep[4]; x = open(f).read(); open(f, 'w').write("print('FAIL on purpose, for the trial')\n" + x); print('will fail:', f)
           PY
       - name: Every listed file ran once and passed
         env:
