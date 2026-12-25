@@ -152,6 +152,76 @@ async def main():
         await say(B, 'B3 after the empty one'); ca.hook = empty; await A.evaluate("sfcT.chat.tick()"); await A.wait_for_timeout(300); ca.hook = None; await A.evaluate("sfcT.chat.tick()"); got = await until(A, MSGS, lambda x: 'B3 after the empty one' in x, 2500)
         check("G1_an_empty_answer_doesnt_count_as_read", 'B3 after the empty one' in got and 'A2 on my way' in got, got); await A.evaluate(CLOSE)
 
+        # ---------- G2: a post deleted for the group leaves the other phones ----------
+        await tell(B, 'Private reef'); await tell(B, 'Kelp edge', 33.42, -118.12); await clear_toast(A); await back(A)
+        check("G2_two_spots_arrive", await until(A, ONMAP, 2, 3000) == 2 and 'Private reef (and 1 more in Groups)' in await A.evaluate(TOAST), [await A.evaluate(ONMAP), await A.evaluate(TOAST)])
+        # answers that failed or came cut off: nothing is dropped
+        html = lambda r: r.fulfill(status=200, body='<html>Sign in to the harbor Wi-Fi</html>', headers={'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/html'})
+        bad = {'server_error': lambda r: r.fulfill(status=500, json={'error': 'server error'}, headers={'Access-Control-Allow-Origin': '*'}), 'no_signal': lambda r: r.abort('internetdisconnected'), 'a_wifi_sign_in_page': html,
+               'an_empty_answer': lambda r: r.fulfill(json={}, headers={'Access-Control-Allow-Origin': '*'}), 'half_an_answer': lambda r: r.fulfill(status=200, body='{"now":1,"posts":[', headers={'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json'})}
+        for k, f in bad.items():
+            async def broken(route, m, path, q, f=f):
+                if m == 'GET' and path == 'posts': await f(route); return True
+            ca.hook = broken; await back(A, 400); await A.evaluate("sfcT.crew.poll()"); await A.wait_for_timeout(200); got = await posts(A)
+            check(f"G2_{k}_drops_nothing", sorted(got) == ['Kelp edge', 'Private reef'], got)
+        ca.hook = None
+        await B.evaluate("sfcT.friends, document.querySelector('#crewList [data-crew]').click()"); await B.wait_for_timeout(500)
+        for _ in range(2): await B.evaluate("[...document.querySelectorAll('.cwlist li')].find(l => l.textContent.includes('Private reef')).querySelector('[data-del]').click()"); await B.wait_for_timeout(300)
+        await clear_toast(A); ca.calls.clear(); await back(A); got = await until(A, ONMAP, 1, 2500)
+        check("G2_the_other_phones_next_check_takes_it_off_the_map", got == 1, got)
+        check("G2_and_out_of_the_newest_list_and_the_phone", await A.evaluate(FEED) == ['Kelp edge'] and await posts(A) == ['Kelp edge'], [await A.evaluate(FEED), await posts(A)])
+        q = [c for c in ca.calls if c[1] == 'posts']; check("G2_with_one_request_as_before_and_no_toast", len(q) == 1 and await A.evaluate(TOAST) == '', [q, await A.evaluate(TOAST)])
+        # at the start, and when Groups is opened; the timed ones ask for everything at most every few minutes, else only for what's new
+        async def drop(pg, name):
+            await pg.evaluate(f"document.querySelector('#crewList [data-crew=\"{gid}\"]').click()"); await pg.wait_for_timeout(700)
+            for _ in range(2): await pg.evaluate("n => [...document.querySelectorAll('.cwlist li')].find(l => l.textContent.includes(n)).querySelector('[data-del]').click()", name); await pg.wait_for_timeout(300)
+            await pg.evaluate(CLOSE)
+        await tell(B, 'Second reef', 33.41, -118.13); await tell(B, 'Third reef', 33.4, -118.14); await back(A); three = sorted(await posts(A)); await drop(B, 'Second reef'); ca.calls.clear()
+        await A.evaluate("sfcT.chat.sync()"); await A.wait_for_timeout(400); q = [c[2] for c in ca.calls if c[1] == 'posts']
+        check("G2_a_check_right_after_a_whole_one_asks_only_for_whats_new", three == ['Kelp edge', 'Second reef', 'Third reef'] and len(q) == 1 and q[0] > 0 and sorted(await posts(A)) == three, [three, q])
+        await A.evaluate("() => { const f = Date.now; window.__now = f; Date.now = () => f() + 5 * 60000; }"); await A.evaluate("sfcT.chat.sync()"); got = await until(A, "Object.values(JSON.parse(localStorage['sfc.crewPosts'])).flat().length", 2, 2500); await A.evaluate("() => { Date.now = __now; }")
+        check("G2_a_timed_check_minutes_later_drops_it_too", got == 2 and sorted(await posts(A)) == ['Kelp edge', 'Third reef'], await posts(A))
+        await drop(B, 'Third reef'); await start(A); got = await until(A, "Object.values(JSON.parse(localStorage['sfc.crewPosts'])).flat().map(p => p.n)", ['Kelp edge'], 6000); check("G2_the_check_at_the_start_drops_it", got == ['Kelp edge'], got)
+        # one kept by a version that didn't keep who sent it: it goes the same way
+        await A.evaluate("() => { const c = JSON.parse(localStorage['sfc.crewPosts']), i = Object.keys(c)[0], { m, ...x } = c[i][0]; c[i].push({ ...x, id: 'oldpost1', n: 'Old one' }); localStorage['sfc.crewPosts'] = JSON.stringify(c); }")
+        await start(A); got = await until(A, "Object.values(JSON.parse(localStorage['sfc.crewPosts'])).flat().map(p => p.n)", ['Kelp edge'], 6000); check("G2_a_deleted_post_kept_by_an_older_version_goes_too", got == ['Kelp edge'], got)
+        await tell(B, 'Fourth reef', 33.4, -118.15); await back(A); n = await posts(A); await drop(B, 'Fourth reef'); await A.evaluate("document.querySelector('#tabGroups').click()"); got = await until(A, "Object.values(JSON.parse(localStorage['sfc.crewPosts'])).flat().map(p => p.n)", ['Kelp edge'], 3000)
+        check("G2_opening_groups_drops_it", 'Fourth reef' in n and got == ['Kelp edge'], [n, got])
+        # back in the app while a timed check is out: the whole check still comes, after it
+        async def slow1(route, m, path, q):
+            if m == 'GET' and path == 'posts': ca.hook = None; await asyncio.sleep(1)
+        await tell(B, 'Fifth reef', 33.4, -118.16); await back(A); n = await posts(A); await drop(B, 'Fifth reef'); ca.hook = slow1; await A.evaluate("void sfcT.chat.sync()"); await A.wait_for_timeout(200); await A.evaluate(BACK)
+        got = await until(A, "Object.values(JSON.parse(localStorage['sfc.crewPosts'])).flat().map(p => p.n)", ['Kelp edge'], 4000); check("G2_coming_back_while_a_timed_check_is_out_still_drops_it", 'Fifth reef' in n and got == ['Kelp edge'], [n, got])
+        # a check that was on its way while this phone posted keeps the new post
+        async def slow(route, m, path, q):
+            if m == 'GET' and path == 'posts': ca.hook = None; r = await route.fetch(url=DEV.base + route.request.url[len(API):]); await asyncio.sleep(1.5); await route.fulfill(response=r); return True
+        ca.hook = slow; await A.evaluate(BACK); await A.wait_for_timeout(300); await tell(A, 'Mine meanwhile', 33.44, -118.14); await A.wait_for_timeout(1500); got = await posts(A)
+        check("G2_a_post_made_while_a_check_was_out_stays", sorted(got) == ['Kelp edge', 'Mine meanwhile'], got)
+        # a busy group: more posts than one answer holds, and the second answer is lost
+        rp = (await A.evaluate("([u, m]) => fetch(u, { headers: { Authorization: 'Bearer ' + m } }).then(r => r.json())", [f"{API}/v1/crews/{gid}/posts?since=0", await A.evaluate("sfcT.chat.crews[0].m")])); p0 = rp['posts'][0]
+        now = int(time.time() * 1000); many = [{**p0, 'id': f'many{i:012d}', 'ts': now - 400000 + (i if i < 200 else i - 1) * 1000} for i in range(260)]; cut = {'at': None}
+        async def busy(route, m, path, q):
+            if m != 'GET' or path != 'posts': return False
+            since = int(q['since'][0]); it = [x for x in many if x['ts'] > since][:200]
+            if cut['at'] and since > cut['at']: await route.abort('timedout'); return True
+            await route.fulfill(json={**rp, 'posts': it}, headers={'Access-Control-Allow-Origin': '*'}); return True
+        PIDS = "Object.values(JSON.parse(localStorage['sfc.crewPosts'])).flat().map(p => p.id)"
+        ca.hook = busy; await back(A, 1200); got = await A.evaluate(PIDS); check("G2_a_busy_groups_posts_all_arrive", len(set(got)) == len(got) == 260, len(got))
+        gone = many.pop(3), many.pop(-3); cut['at'] = many[0]['ts'] + 1000; await back(A, 1000); got = await A.evaluate(PIDS)
+        check("G2_the_second_answer_lost_drops_nothing", len(got) == 260, len(got))
+        cut['at'] = None; ca.calls.clear(); await back(A, 1200); got = await A.evaluate(PIDS); n = len([c for c in ca.calls if c[1] == 'posts'])
+        check("G2_the_whole_answer_drops_just_the_deleted_ones", sorted(got) == sorted(x['id'] for x in many) and n == 2, [len(got), n])
+        # a weak signal that never brings the whole list of a busy group: what's new still comes
+        sincewas = many[-1]['ts']; many.append({**p0, 'id': 'new000000001', 'ts': now - 1000})
+        async def weak(route, m, path, q):
+            if m == 'GET' and path == 'posts' and int(q['since'][0]) < sincewas: await route.abort('timedout'); return True
+            return await busy(route, m, path, q)
+        ca.hook = weak; await back(A, 1000); got = await A.evaluate(PIDS); check("G2_a_busy_group_on_a_weak_signal_still_gets_whats_new", 'new000000001' in got and len(got) == 259, len(got))
+        # more posts than a phone keeps (the newest 400): a whole check reads no further back than those
+        many[:] = [{**p0, 'id': f'lots{i:012d}', 'ts': now - 500000 + i * 1000} for i in range(450)]; ca.hook = busy; await back(A, 1800); got = await A.evaluate(PIDS); many.pop(-3); ca.calls.clear(); await back(A, 1800); q = [c[2] for c in ca.calls if c[1] == 'posts']; now_ = await A.evaluate(PIDS)
+        check("G2_a_very_busy_groups_check_reads_only_what_the_phone_keeps", len(got) == 400 and 'lots%012d' % 447 in got and 'lots%012d' % 447 not in now_ and len(now_) == 399 and q[0] == now - 500000 + 50000 - 1 and len(q) == 3, [len(got), len(now_), q]); ca.hook = None
+        await back(A); await A.evaluate(CLOSE)
+
         check("no_errors", not A.errs + B.errs + C.errs, A.errs + B.errs + C.errs)
         await b.close()
 try: asyncio.run(asyncio.wait_for(main(), 280))

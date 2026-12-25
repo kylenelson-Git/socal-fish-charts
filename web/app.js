@@ -10529,31 +10529,40 @@ async function crewState(c, s) {   // who leads, and the current invite (the lea
   }
 }
 const crewFilled = new Set();   // groups whose posts have been read since the app started
+// A deleted post (Dec 25): the server lists only what's there, so only a whole check, every post read again, shows that one is gone. Coming back to the
+// app, its start and opening Groups are whole checks; the timed ones (and a notification's) unless one got through in the last 4 minutes. For up to 199
+// posts that's one request, as before. crewFull: group id -> when the last whole one got through
+const CREW_FULL = 4 * 60e3, CREW_KEEP = 400, crewFull = new Map();
 async function crewSync(c, full = false) {   // new posts (all of them when full, which also drops deleted ones); returns those new here
   await crewReady(c); if (c.rn) await crewName(c).catch(() => {});
-  const rt = await crewKeys(c), old = crewPosts(c.i), seen = new Set(old.map(p => p.id)), got = [], aad = new TextEncoder().encode(c.i);
+  const rt = await crewKeys(c), old = crewPosts(c.i), was = new Set(old.map(p => p.id)), got = new Map(), listed = new Set(), aad = new TextEncoder().encode(c.i);
   const fill = !full && !crewFilled.has(c.i) && old.some(p => !p.m);   // kept by a version that didn't keep who sent them: read once more, to have that
-  let since = full || fill ? 0 : old.reduce((m, p) => Math.max(m, p.ts), 0), j = null;
+  let since = full && old.length >= CREW_KEEP ? old.reduce((m, p) => Math.min(m, p.ts), Infinity) - 1 : full || fill ? 0 : old.reduce((m, p) => Math.max(m, p.ts), 0), j = null, all = false;   // (a phone keeps the newest 400: it doesn't read past them)
   for (let page = 0; page < 12; page++) {
-    j = await crewFetch(`/v1/crews/${c.i}/posts?since=${since}`, { headers: { Authorization: 'Bearer ' + rt.tok } });
+    j = await crewFetch(`/v1/crews/${c.i}/posts?since=${since}`, { headers: { Authorization: 'Bearer ' + rt.tok } }); let t = 0;
+    if (!j || !Array.isArray(j.posts)) throw new Error('bad answer');   // not the group's own answer: nothing is taken from it
     if (c.gone || c.ls) { delete c.gone; delete c.ls; saveCrews(); renderCrews(); }   // the server knows this phone here after all
     crewHear(c);   // Dec 15: when it last answered, to the day (crewIdle)
     if (c.pr) c.mx = j.max || 0;   // v0.30: a pair says max: 2 (a server from before pairs doesn't: friends.js then takes it back)
     const now = srvSays(j.now);
-    for (const p of j.posts || []) {
-      if (!tsOk(p.ts, now)) continue; since = Math.max(since, p.ts);
-      try { const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64uBytes(p.iv), additionalData: aad }, rt.key, b64uBytes(p.ct)); got.push(cleanPost(JSON.parse(new TextDecoder().decode(pt)), p)); }
+    for (const p of j.posts) {
+      listed.add(String(p.id)); if (!tsOk(p.ts, now)) continue; t = Math.max(t, p.ts);
+      try { const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64uBytes(p.iv), additionalData: aad }, rt.key, b64uBytes(p.ct)); got.set(String(p.id), cleanPost(JSON.parse(new TextDecoder().decode(pt)), p)); }
       catch (e) { /* not made with this group's key: skipped */ }
     }
-    if (!j.posts || j.posts.length < 200) break;
+    if (j.posts.length < 200) { all = true; break; }
+    if (t <= since) break;
+    since = Math.max(t - 1, since + 1);   // (equal times on both sides of the cut)
   }
   if (j) { await crewState(c, j); if (typeof j.live === 'number') liveCount.set(c.i, j.live); if (j.cl && tsOk(j.cl)) chatCl.set(c.i, j.cl); }   // (how many share their location there: v3 servers; when its newest chat message came: v4)
-  crewFilled.add(c.i); sentBack(c, old.concat(got));
-  const cut = Date.now() - CREW_DAYS * 864e5, now = new Set(got.map(p => p.id));
-  const list = (full ? got : old.filter(p => !now.has(p.id)).concat(got)).filter(p => p.ts >= cut).sort((a, b) => b.ts - a.ts).slice(0, 400);
-  setCrewPosts(c.i, list);
-  if (namesDue(c) || (c.rev == null && got.some(p => crewStranger(c, p.m)))) await chatNamesLoad(c);   // the names on them, before anything says who wrote what
-  return got.filter(p => !seen.has(p.id));
+  if (!crews.some(x => x.i === c.i)) return [];   // left meanwhile
+  if (full && all) crewFull.set(c.i, Date.now());
+  const now = crewPosts(c.i), here = new Set(now.map(p => p.id)), read = [...got.values()];   // what's here now: this phone may have posted or deleted one while the check was out
+  crewFilled.add(c.i); sentBack(c, now.concat(read));
+  const cut = Date.now() - CREW_DAYS * 864e5, deleted = p => full && all && was.has(p.id) && !listed.has(p.id);   // only a whole answer says so, and only of what was here before it was asked for
+  setCrewPosts(c.i, now.filter(p => !got.has(p.id) && !deleted(p)).concat(read.filter(p => here.has(p.id) || !was.has(p.id))).filter(p => p.ts >= cut).sort((a, b) => b.ts - a.ts).slice(0, CREW_KEEP));
+  if (namesDue(c) || (c.rev == null && read.some(p => crewStranger(c, p.m)))) await chatNamesLoad(c);   // the names on them, before anything says who wrote what
+  return read.filter(p => !was.has(p.id));
 }
 // Sending again after a failure (Dec 23): the group may have it and only the answer was lost, so the same words to the same group go with the
 // same delete token as before, by which the server knows them (within the hour) and answers with the one it has, instead of posting them twice
@@ -10952,7 +10961,7 @@ function renderCrews() {
   const n = looking ? 0 : grpNew(), dot = $('#grpDot'); dot.hidden = !n; dot.textContent = n > 9 ? '9+' : String(n); $('#tabGroups').setAttribute('aria-label', n ? `Groups, ${n} new` : 'Groups');
   liveUI(); homeHook('draw');
 }
-function grpTab() { grpMark = { ...store.get('crewSeen', {}) }; renderCrews(); setTimeout(() => { renderCrews(); crewPoll(); livePoll(true); }, 0); }   // opening the tab: what's here now (again once the panel is up, so what's new counts as seen), then a check for more
+function grpTab() { grpMark = { ...store.get('crewSeen', {}) }; renderCrews(); setTimeout(() => { renderCrews(); crewPoll(true); livePoll(true); }, 0); }   // opening the tab: what's here now (again once the panel is up, so what's new counts as seen), then a check for more
 $('#grpFeed').onclick = e => {
   const li = e.target.closest('li[data-p]'); if (!li) return; const c = crews.find(x => x.i === li.dataset.g), p = c && crewPosts(c.i).find(x => x.id === li.dataset.p); if (!p) return;
   if (e.target.closest('[data-open]')) crewOpen(c.i);
@@ -10984,12 +10993,14 @@ function drawCrew() {
     L.marker([p.la, p.lo], { icon, pane: 'marks', title: `${crewTitle(p)} · ${crewWho(c, p)}`, keyboard: false }).on('click', () => showReadout(L.latLng(p.la, p.lo), crewSpot(c, p))).addTo(crewL);
   }
 }
-async function crewPoll(full = false) {
+let crewNext = false;   // a whole check asked for while a lighter one is out: it comes right after
+async function crewPoll(full = false) {   // full: every post, so deleted ones go (see crewFull)
   leaveRetry().catch(() => {}); liveStopsSend(); if (sendTok.size) sendKeep();
-  if (crewBusy || !crewApi() || !crewsOn().length || !navigator.onLine) return; crewBusy = true; const fresh = [], freshChat = [];
+  if (crewBusy && full && crewBusy !== 'full') crewNext = true;
+  if (crewBusy || !crewApi() || !crewsOn().length || !navigator.onLine) return; crewBusy = full ? 'full' : true; const fresh = [], freshChat = [];
   try {
     for (const c of crewsOn().slice()) {
-      try { const seen = store.get('crewSeen', {})[c.i] || 0; for (const p of await crewSync(c, full)) if (!crewMine(p.id) && !(p.m && p.m === c.mid) && p.ts > seen) fresh.push([c, p]);
+      try { const seen = store.get('crewSeen', {})[c.i] || 0; for (const p of await crewCheck(c, full)) if (!crewMine(p.id) && !(p.m && p.m === c.mid) && p.ts > seen) fresh.push([c, p]);
         if ((chatCl.get(c.i) || 0) > (chatGot(c.i) || 0)) for (const m of await chatSync(c)) if (!crewMine(m.id) && !(m.m && m.m === c.mid) && m.ts > chatSeenAt(c.i) && !(chatOn() && chatView === c.i)) freshChat.push([c, m]); }
       catch (e) { if (e.status === 401) crewGone(c); }
     }
@@ -11000,7 +11011,11 @@ async function crewPoll(full = false) {
   if (crewView && !$('#crewCard').hidden && !memTicked().length) crewOpen(crewView, false);
   if (chatOn()) { const c = crews.find(x => x.i === chatView); if (c) { chatSeenNow(c.i); chatPaint(c); renderCrews(); } }
   crewToast(fresh, freshChat); renameSay();
-  pushCheck();
+  pushCheck(); if (crewNext) { crewNext = false; crewPoll(true); }
+}
+async function crewCheck(c, full) {
+  const all = full || Math.abs(Date.now() - (crewFull.get(c.i) || 0)) >= CREW_FULL;
+  try { return await crewSync(c, all); } catch (e) { if (!all || e.status || crewPosts(c.i).length < 50) throw e; return crewSync(c); }   // a busy group's whole list didn't get through on a weak signal: at least what's new
 }
 // the toast for what's new in a group (v0.31.1, review): it shows over Home too, so with either "Newest message on Home" or the
 // notifications' words off it says only what came and in which group: never the words, who wrote them, or a spot's name
@@ -11017,7 +11032,7 @@ function crewToastText(fresh, freshChat) {
 }
 function crewToast(fresh, freshChat) { const t = crewToastText(fresh, freshChat); if (t) toast(t, 6000); }
 setInterval(() => { if (document.visibilityState === 'visible') crewPoll(); }, 5 * 60000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') crewPoll(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') crewPoll(true); });
 
 // ----- live location: your groups' boats on the map while they share where they are (v0.17; server/src/index.js "live") -----
 // You switch it on for the groups you pick and for a set time (1 h, 4 h or the day: 12 h at most, so it never runs on for days).
@@ -11871,7 +11886,7 @@ if (NATIVE) {   // the iPhone app keeps its own saved copy, so the website's "ad
   $('#backupNote').textContent = 'The iPhone app also keeps a copy of your spots and log in its own files, so they survive iOS clearing storage and come along in your iPhone backup. Backup files are for moving to another phone or a computer. They contain your exact spots, so keep them private.';
 }
 for (const el of document.querySelectorAll('#cyear, #cyear2')) el.textContent = new Date().getFullYear();   // Copernicus asks for the year of the data in its credit (water color, kelp)
-checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500); setTimeout(() => checkPushLink(), 1200);
+checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(true), 2500); setTimeout(() => checkPushLink(), 1200);
 if (liveShare) {   // sharing when the app was last closed: carry on until the time picked, and say so; past it, it's over
   if (liveOn()) { liveWatchOn(); liveTimerOn(); setTimeout(() => toast(`📡 Still sharing your location with ${liveGroups().map(c => `“${c.n}”`).join(', ')} until ${fmtClock.format(liveShare.until)}. Tap 📡 to stop.`, 6000), 3000); }
   else liveStop(Date.now() - liveShare.until >= LIVE_GONE);   // it ended while the app was closed: the last position comes down now, unless it's long gone
