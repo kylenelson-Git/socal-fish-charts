@@ -3491,9 +3491,9 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const hadController = !!navigator.serviceWorker.controller; let reloaded = false, swReg = null, kept = false;
   if (!hadController) try { performance.setResourceTimingBufferSize(1500); } catch (e) { /* the usual 250 */ }   // (firstSave reads it)
   // The offline copy (about 2.7 MB) waits for the day's chart and the map's first pictures: on a weak signal they shared the line, and a first visit took twice as long.
-  // 15 seconds at the most, and neither ↻ Refresh nor leaving the app waits.
+  // A first visit starts it as soon as the chart is in: until it's whole the app doesn't open offline. 15 seconds at the most, and neither ↻ Refresh nor leaving the app waits.
   let swOn = null; const swStart = () => swOn || (swOn = navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; return r.update().catch(() => {}); }).catch(() => { swOn = null; }));
-  swGo = swStart; chartDone.then(() => setTimeout(swStart, 4000)); setTimeout(swStart, 15000); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') swStart(); });
+  swGo = swStart; chartDone.then(() => (hadController ? setTimeout(swStart, 4000) : swStart())); setTimeout(swStart, 15000); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') swStart(); });
   const busy = () => rec || measuring || placing || !$('#logForm').hidden || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden || inHand();
   navigator.serviceWorker.addEventListener('controllerchange', () => {   // a new version took over: load it now unless you're in the middle of something
     if (!hadController) { if (!kept) { kept = true; firstSave(); } return; }   // (the first visit: nothing to reload, but its data was fetched before the worker could keep it)
@@ -11564,7 +11564,7 @@ const pushIsOn = () => pushCan() && store.get('pushOn', false) === true && Notif
 const b64Url = s => String(s || '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const subOut = s => { const j = s.toJSON(); return { endpoint: j.endpoint, p: b64Url(j.keys && j.keys.p256dh), a: b64Url(j.keys && j.keys.auth) }; };
 const subHash = async ep => toHex(await sha256(ep)).slice(0, 16);   // this device's address, as each group knows it (v0.23.1: a member may have 3 devices)
-const swReg = () => (swGo(), Promise.race([navigator.serviceWorker.ready, new Promise((ok, no) => setTimeout(() => no(new Error('no service worker')), 8000))]));
+const swReg = () => (swGo(), Promise.race([navigator.serviceWorker.ready, new Promise((ok, no) => setTimeout(() => no(new Error('no service worker')), navigator.serviceWorker.controller ? 8000 : 20000))]));   // (a first visit is still storing the app)
 let pushKeyMem = null, pushPrepP = null;
 // The server's key and the service worker, fetched before the tap that turns notifications on: Safari on an iPhone lets a page
 // subscribe only right after a tap, so nothing slow may sit between the tap and the subscribe. Started when a chat or Settings opens.
@@ -11773,7 +11773,10 @@ async function chartCheck(ask, n, tries = 0) {   // the saved chart is up: now t
   clearTimeout(quit); chartHeld = false; chartAsked(true); chartIn();
 }
 async function refreshData(all) {   // all: Refresh, which asks for the forecasts and tides itself
-  if (!D) { await load(); return { fresh: !!D, ok: !!D }; }   // v0.18.4: the first load failed: try it again (this used to answer "Up to date")
+  if (!D) {   // v0.18.4: the first load failed: try it again (this used to answer "Up to date"). Only the site's own answer counts, not the chart kept on the phone
+    const t0 = Date.now(); await load(); while (D && (chartAsking && !chartHeld)) await new Promise(ok => setTimeout(ok, 200));
+    const ok = !!D && chartOkAt >= t0; return { fresh: ok, ok };
+  }
   lastRefresh = Date.now(); const n = ++chartN, { fresh, ok } = await chartAsk().then(chartFrom).then(c => chartNew(c, n)).catch(() => ({ fresh: false, ok: false }));   // (offline: keep what we have)
   if (!chartHeld) chartAsked();
   await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
@@ -11781,7 +11784,7 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
 }
 function chartNew(c, n) {   // the site's answer (or the saved copy the phone gave for it) takes the place of the chart that's up
   const a = c.j, ok = !c.saved; let fresh = false;   // not ok: the offline copy answered (no signal, or too slow): don't call it up to date
-  if (n < chartGot) return { fresh, ok }; chartGot = n; if (c.at) chartOkAt = c.at;
+  if (n < chartGot || Date.parse(a.built) < Date.parse(D.built)) return { fresh, ok }; chartGot = n; if (c.at) chartOkAt = c.at;   // (older than the one that's up: a server of the content network that is minutes behind)
   if (a && D && a.built !== D.built) {
     const was = chartWater(NOWD ? { ...D, brk: NOWD.brk } : D);   // (a past day on the map lends D its breaks)
     if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand

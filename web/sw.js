@@ -144,9 +144,9 @@ self.addEventListener('fetch', e => {
     // still updates the saved copy for next time. With no saved copy there's nothing to fall back on, so it keeps waiting.
     const last = () => caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true })).then(saved);
     // O2: the answer counts once all of it is here. The 9 seconds start over with every piece that arrives, so a slow download gets through and one that stops doesn't.
-    // Once one file has given way, the others asked for in the next minute wait 3 seconds: the day's chart is asked for first, and the rest after it.
+    // Once one file has given way, the others asked for in the next minute wait 3 seconds; the day's chart always gets its 9 (the rest is asked for while it's still coming, and its next try is half a minute later).
     let done, t = 0; const answer = new Promise(ok => { done = ok; });
-    const alive = () => { clearTimeout(t); t = setTimeout(() => last().catch(() => null).then(hit => { if (hit) { stalledAt = Date.now(); done(hit); } else t = setTimeout(() => done(Response.error()), STALL - DATA_WAIT); }), Date.now() - stalledAt < 60000 ? DATA_WAIT / 3 : DATA_WAIT); };
+    const alive = () => { clearTimeout(t); t = setTimeout(() => last().catch(() => null).then(hit => { if (hit) { stalledAt = Date.now(); done(hit); } else t = setTimeout(() => done(Response.error()), STALL - DATA_WAIT); }), Date.now() - stalledAt < 60000 && !u.pathname.endsWith('/data/app.json') ? DATA_WAIT / 3 : DATA_WAIT); };
     alive();
     const net = fetch(req).then(async r => {
       if (!r.ok) return await last() || r;   // a server hiccup (404/500 during a deploy) never replaces the last good copy
