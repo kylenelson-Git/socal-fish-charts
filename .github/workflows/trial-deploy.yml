@@ -49,7 +49,8 @@ jobs:
           keep = [f for f in g if 15 <= t.get(f, 0) <= 40][:9] + ['test_pipeline_fixes.py']
           s['lists']['unsorted'] += [f for f in g if f not in keep]; s['lists']['gate'] = keep
           json.dump(s, open('tools/suites.json', 'w'))
-          f = 'tools/' + keep[0]; x = open(f).read(); open(f, 'w').write("import os\nif os.environ.get('GITHUB_RUN_ATTEMPT') == '1': print('FAIL on purpose')\n" + x)
+          import os; f = 'tools/' + keep[0]; x = open(f).read()
+          if os.environ['GITHUB_RUN_ATTEMPT'] == '1': open(f, 'w').write("print('FAIL on purpose')" + chr(10) + x)
           PY
       - name: Install (the build's pinned versions, and what the tests need)
         run: |
