@@ -119,16 +119,17 @@ async def part_live(b):
     v = [Mem(club, "Mo").join(), Mem(boat, "Mo").join(), Mem(pal, "Mo").join()]
     crews = [saved(club, v[0]), saved(boat, v[1]), saved(pal, v[2], pr=1, fm=lee.mid)]
     ctx, pg = await phone(b, None, crews, {"liveLast": [club["i"]]})
-    ctx.hook = lambda m, u, d: 1.0 if m == "GET" and u.endswith("/live") else None   # the check takes a moment, as on the water
+    ctx.hook = lambda m, u, d: 3.0 if m == "GET" and u.endswith("/live") else None   # the check takes a moment, as on the water: the third group is asked last, after the words below are typed and Lee has started, on a slow machine too
     await ready(pg)
     # from the friend's own card: just them, one hour, a name half typed
     await pg.evaluate(f"sfcT.friends.open('{pal['i']}')"); await pg.wait_for_timeout(1200); await pg.click("#frLive"); await pg.wait_for_timeout(300)
     first = await pg.evaluate(PICK); await pg.click('#lvFor button[data-h="1"]'); await pg.fill("#cwMe", "Moe")
     lee.live(33.3, -117.6); await pg.wait_for_timeout(4500)
-    for _ in range(60):   # the next check comes in its own time: on a slow machine later than that
+    for _ in range(120):   # the check comes in its own time: on a slow machine later than that
         if re.search(r"Live now[\s\S]*Lee .*nm at", await pg.evaluate(CARD)): break
         await pg.wait_for_timeout(100)
     p1 = await pg.evaluate(PICK); now = await pg.evaluate(CARD)
+    ctx.hook = lambda m, u, d: 1.0 if m == "GET" and u.endswith("/live") else None
     check("live_a_friends_card_picks_just_them", first["to"] == [pal["i"]], first)
     check("live_the_background_check_keeps_the_friend_the_hours_and_the_name", p1 == {"to": [pal["i"]], "hrs": ["1"], "name": "Moe"}, p1)
     check("live_and_refreshes_who_is_live_now", "Live now" in now and re.search(r"Lee .*nm at", now), now[-300:])
