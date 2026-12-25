@@ -1,10 +1,10 @@
 """v0.14: the Groups tab, and being in several code groups
 Three phones against the group server's own code run here (tools/crew_dev_server.mjs):
 - Groups is its own tab at the bottom; Mine points to it
-- Kyle makes two groups; Bennett joins both, Pat only the first: each phone lists exactly its groups
+- Kyle makes two groups; Testpal joins both, Pat only the first: each phone lists exactly its groups
 - Kyle taps the water and Tell my group: with two groups he picks which ones get it (the last one used starts picked);
   picking both sends one hot bite to both
-- Bennett's Groups tab shows a count of what's new, one list with the newest posts from all his groups (each tagged with its
+- Testpal's Groups tab shows a count of what's new, one list with the newest posts from all his groups (each tagged with its
   group), and the count clears once he has looked; Pat, in one group, sees one post
 - the phone remembers which groups got the last post
 - leaving one group keeps the other, with its posts
@@ -49,7 +49,7 @@ DOT = "(() => { const d = document.querySelector('#grpDot'); return d.hidden ? '
 async def run():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-        kp, kerr = await phone(b, "Kyle"); bp, berr = await phone(b, "Bennett"); pp, perr = await phone(b, "Pat")
+        kp, kerr = await phone(b, "Kyle"); bp, berr = await phone(b, "Testpal"); pp, perr = await phone(b, "Pat")
         await ready(kp)
         tabs = await kp.evaluate("({ tabs: [...document.querySelectorAll('.tabs button')].filter(x => !x.hidden).map(x => x.dataset.tab), fits: [...document.querySelectorAll('.tabs button')].every(x => x.hidden || x.scrollWidth <= x.clientWidth + 1), moved: !document.querySelector('#grpMoved').hidden, inMine: !!document.querySelector('#p-marks #crewSec'), inTab: !!document.querySelector('#p-groups #crewSec') })")
         check("groups_is_its_own_tab", tabs == {"tabs": ["layers", "today", "spots", "marks", "log", "groups"], "fits": True, "moved": True, "inMine": False, "inTab": True}, tabs)
@@ -75,7 +75,7 @@ async def run():
         await kp.click("#cwWhich button:nth-child(1)"); await kp.click("#cwWhich button:nth-child(2)"); await kp.click("#cwSend"); await kp.wait_for_timeout(500)
         check("remembers_last_groups_and_needs_one", both == 2 and "at least one group" in await kp.evaluate("document.querySelector('#toast').textContent") and not await kp.evaluate("document.querySelector('#crewCard').hidden"), both)
         await kp.evaluate(close)
-        # Bennett: a count on the tab, one list across both groups, and the count clears once he has looked
+        # Testpal: a count on the tab, one list across both groups, and the count clears once he has looked
         await ready(bp); await bp.wait_for_timeout(2500)
         dot = await bp.evaluate(DOT)
         check("tab_counts_whats_new", dot == "2", dot)
@@ -91,7 +91,7 @@ async def run():
         # Pat is only in the first group
         await ready(pp); await pp.wait_for_timeout(2000); await pp.evaluate("document.querySelector('.tabs [data-tab=groups]').click()"); await pp.wait_for_timeout(1000); pf = await pp.evaluate(FEED)
         check("one_group_one_post", len(pf) == 1 and "Dana Point boys" in pf[0]["by"], pf)
-        # Bennett leaves Work crew: the other group and its post stay
+        # Testpal leaves Work crew: the other group and its post stay
         await bp.evaluate("document.querySelector('.tabs [data-tab=groups]').click()"); await bp.wait_for_timeout(500); await bp.evaluate("[...document.querySelectorAll('#crewList [data-crew]')][1].click()"); await bp.wait_for_timeout(1500)
         await bp.click("#cwLeave"); await bp.click("#cwLeave"); await bp.wait_for_timeout(1500)
         left = await bp.evaluate(f"({{ groups: {GROUPS}, feed: {FEED}.length }})")

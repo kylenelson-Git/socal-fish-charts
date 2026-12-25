@@ -14,10 +14,10 @@ const CFG = {
   homeScreen: true,               // Home, the first screen (spec: Home screen, Kyle Dec 12; home.js). false = the app as in v0.28: the map first, with the tab bar.
                                   // One exception: Home is in index.html so it paints first, so switching it off in a release also means adding
                                   // hidden to <section id="home"> in index.html (else Home shows for a moment until this file runs)
-  homeTiles: { groups: true, plan: true, log: true },   // each section's tile on Home (Bennett's rule): false hides one that breaks, and its address opens Home
+  homeTiles: { groups: true, plan: true, log: true },   // each section's tile on Home (the own-piece rule): false hides one that breaks, and its address opens Home
   homeSmart: { planOrder: true, chatFirst: true, tileNews: true },   // Plan in trip order with jump buttons; one tap to the chat when in one group; what the Groups and Plan tiles say. false = the plain way
   // the sections as their own pages in the Home look (spec: Section dashboards: the requirement; pages.js), each piece its own
-  // switch (Bennett's rule): frame = the bottom bar on section pages, and the map's Home button and chat bubble; plan = Plan
+  // switch (the own-piece rule): frame = the bottom bar on section pages, and the map's Home button and chat bubble; plan = Plan
   // as a page of cards; trip = the Trip plan tab as a page (needs plan); log = Log book as a page of recent catches (logpage.js, v0.33.0;
   // needs frame). false = that piece exactly as before it.
   // The Log book's later slices (v0.36.0, each needs log): logDetail = a catch opens its own details page; logIO = Backup opens Bring in,
@@ -10296,7 +10296,7 @@ function twinMark(c) {
 }
 const crewNm = c => c.n + twinMark(c);
 const crewLabel = c => (c.pr ? `👤 ${crewNm(c)}` : crewNm(c));            // a friend's chip says so
-const toWords = cs => { const f = cs.filter(c => c.pr).length, g = cs.length - f;   // "Bennett", "“The boat”", "2 friends and 1 group"
+const toWords = cs => { const f = cs.filter(c => c.pr).length, g = cs.length - f;   // "Testpal", "“The boat”", "2 friends and 1 group"
   return cs.length === 1 ? (cs[0].pr ? cs[0].n : `“${cs[0].n}”`) + twinMark(cs[0]) : [f ? `${f} friend${f === 1 ? '' : 's'}` : '', g ? `${g} group${g === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and '); };
 let FR = null, frBoot = true;   // friends.js, once started (the end of this file; frBoot until then); a mistake in it never breaks the groups
 const friendsCall = (k, ...a) => { try { return FR && typeof FR[k] === 'function' ? FR[k](...a) : undefined; } catch (e) { console.error(e); return undefined; } };
@@ -11390,7 +11390,7 @@ async function pushBook() {   // for the service worker to show who said what: e
   try {
     const cache = await caches.open('sfc-push'), mute = store.get('pushMute', {});
     if (!pushIsOn()) { await cache.delete('push.json'); return; }
-    // v0.30: f: 1 marks a friend (n is then their name), so the notification reads "Bennett: …" and not as a group's
+    // v0.30: f: 1 marks a friend (n is then their name), so the notification reads "Testpal: …" and not as a group's
     const g = Object.fromEntries(crewsOn().filter(c => !mute[c.i] && !c.gone).map(c => [c.i, { k: c.k, n: c.n, ...(c.pr ? { f: 1 } : {}), ...(l => (l ? { ms: Object.fromEntries(Object.keys(l.n).map(m => [m, memberName(l, m)])) } : {}))(chatNames.get(c.i)) }]));
     for (const c of crewsOn()) if (g[c.i] && !g[c.i].ms && c.mid && !pushAsked.has(c.i)) { pushAsked.add(c.i); chatNamesLoad(c); }   // no list for it yet: read now, and the book is written again when it's here
     await cache.put('push.json', new Response(JSON.stringify({ v: 2, w: store.get('pushWords', true) !== false, g }), { headers: { 'Content-Type': 'application/json' } }));
@@ -11819,7 +11819,7 @@ if (typeof window.sfcHomeStart === 'function') try {
 } catch (e) { console.error(e); try { if (typeof window.sfcHomeOff === 'function') window.sfcHomeOff(); } catch (e2) { console.error(e2); } document.body.classList.remove('homeon'); delete document.body.dataset.sec; for (const el of document.body.children) { el.inert = false; if (el.dataset.atHid) { el.removeAttribute('aria-hidden'); delete el.dataset.atHid; } } $('#home').hidden = $('#ports').hidden = true; window.sfcHome = null; }   // a mistake in Home: the app as it was (the map, the tab bar)
 else $('#home').hidden = true;   // home.js didn't load: the same
 // ---------- Friends (friends.js, v0.30): it gets exactly these pieces of the app; the app asks it things through friendsCall ----------
-// Its own piece (Bennett's rule): CFG.friends = false shows no Friends at all, and a mistake in friends.js leaves the groups working.
+// Its own piece: CFG.friends = false shows no Friends at all, and a mistake in friends.js leaves the groups working.
 if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') try {
   FR = window.sfcFriendsStart({ $, esc, store, CFG, NATIVE, toast, copy, b64u, unb64u, cleanStr, okNum, keysOk, PRIV, fmtWkd,
     crewApi, crewCreate, crewJoin, crewSync, crewMembers, crewLeave, crewCard, cwHead, meField, takeMe, crewMe, crewPosts, crewPostHtml, crewMine, crewLeads, crewWho, crewHas, twinMark, crewDelete,

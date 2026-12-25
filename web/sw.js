@@ -88,13 +88,13 @@ async function pushNote(d) {
   if (!d || typeof d.g !== 'string' || !/^[\w-]{22}$/.test(d.g)) return { title: 'Saltwater Dashboard', body: 'Something new in your code group', tag: 'sfc', url: './' };
   const bite = d.k === 'bite', url = bite ? `./#bite=${d.g}${/^[\w-]{1,40}$/.test(d.id || '') ? ':' + d.id : ''}` : `./#chat=${d.g}`;
   let book = null, g = null; try { const r = await (await caches.open(PUSH)).match('push.json'); book = r && await r.json(); g = book && book.g[d.g]; } catch (err) { g = null; }
-  const pal = !!g && g.f === 1;   // v0.30: a friend (g.n is their name): "Bennett: …", not as a group's
+  const pal = !!g && g.f === 1;   // v0.30: a friend (g.n is their name): "Testpal: …", not as a group's
   const name = g ? clip(g.n, 40) || (pal ? 'Your friend' : 'Your group') : 'Your code group';
   // v0.23.1: each hot bite its own notification; a group's chat one notification that counts what came in
   const tag = bite ? `bite:${d.g}:${/^[\w-]{1,40}$/.test(d.id || '') ? d.id : 'x'}` : `chat:${d.g}`;
   let n = 1; if (!bite) try { const prev = await self.registration.getNotifications({ tag }); if (prev.length) n = ((prev[0].data && prev[0].data.n) || 1) + 1; } catch (err) { n = 1; }
   const out = { title: `${bite ? '🔥' : '💬'} ${name}${n > 1 ? ` · ${n} new` : ''}`, body: bite ? 'New hot bite' : 'New message', tag, url, n };
-  if (pal) out.title = `${bite ? '🔥' : '💬'} Friend${n > 1 ? ` · ${n} new` : ''}`, out.body = `${bite ? 'New hot bite' : 'New message'} from ${name}`;   // (the words, below, read "Bennett: …")
+  if (pal) out.title = `${bite ? '🔥' : '💬'} Friend${n > 1 ? ` · ${n} new` : ''}`, out.body = `${bite ? 'New hot bite' : 'New message'} from ${name}`;   // (the words, below, read "Testpal: …")
   if (!g || book.w === false || typeof d.ct !== 'string' || typeof d.iv !== 'string') return out;   // w: off = the words stay in the app
   try {
     const key = await crypto.subtle.importKey('raw', ub(g.k), 'AES-GCM', false, ['decrypt']);

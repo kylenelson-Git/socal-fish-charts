@@ -2,11 +2,11 @@
 Two phones against the group server's own code run here (tools/crew_dev_server.mjs), each with its own GPS:
 - 📡 shows once you're in a group; its card picks the groups and how long, and Start shares
 - Kyle shares: his 📡 goes green, his own boat shows, and the server holds only a scrambled position (in memory, not storage)
-- Bennett's map shows Kyle's boat with his name and age, pointing the way he's heading; a tap gives the readout with Go to;
+- Testpal's map shows Kyle's boat with his name and age, pointing the way he's heading; a tap gives the readout with Go to;
   the Groups tab lists him with distance and bearing; 📡 counts him
-- Kyle moves: Bennett sees him move; Kyle stops: he's gone from Bennett's map after the next check
+- Kyle moves: Testpal sees him move; Kyle stops: he's gone from Testpal's map after the next check
 - the time picked runs out: sharing stops by itself and says so; reopening the app inside the time carries on and says so
-- Bennett switches off group posts in Layers: the live boats go too
+- Testpal switches off group posts in Layers: the live boats go too
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v170.py http://127.0.0.1:8796/
 """
@@ -39,7 +39,7 @@ LIVEBTN = "(() => { const b = document.querySelector('#btnLive'); return { hidde
 async def run():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-        kctx, kp, kerr = await phone(b, "Kyle", KYLE); bctx, bp, berr = await phone(b, "Bennett", BEN)
+        kctx, kp, kerr = await phone(b, "Kyle", KYLE); bctx, bp, berr = await phone(b, "Testpal", BEN)
         await ready(kp)
         check("no_button_without_a_group", await kp.evaluate(LIVEBTN + ".hidden"))
         await kp.evaluate("document.querySelector('#crewNew').click()"); await kp.fill("#cwName", "Dana Point boys"); await kp.click("#cwMake"); await kp.wait_for_timeout(2000)
@@ -62,7 +62,7 @@ async def run():
         check("button_green_and_stays_out", btn["live"] and btn["shown"], btn)
         dump = json.dumps(DEV.dump())
         check("server_stores_no_position", "33.4" not in dump and "-117.7" not in dump and "Kyle" not in dump and '"live' not in dump, dump[:300])
-        # Bennett sees him
+        # Testpal sees him
         await ready(bp); await bp.wait_for_timeout(4500)
         m = await bp.evaluate(MARKS)
         check("buddy_on_the_map", len(m) == 1 and m[0]["t"].startswith("Kyle") and not m[0]["old"], m)
@@ -82,7 +82,7 @@ async def run():
         await bp.evaluate("sfcT.livePoll()"); await bp.wait_for_timeout(900)
         pos = await bp.evaluate("sfcT.LIVEPOS.size ? [...sfcT.LIVEPOS.values()][0].map(x => [x.la, x.lo]) : []")
         check("he_moves_on_your_map", pos and abs(pos[0][0] - KYLE2[0]) < 1e-4 and abs(pos[0][1] - KYLE2[1]) < 1e-4, pos)
-        # Kyle stops: gone from Bennett's map at the next check
+        # Kyle stops: gone from Testpal's map at the next check
         await kp.evaluate("document.querySelector('#btnLive').click()"); await kp.wait_for_timeout(400); await kp.click("#lvStop"); await kp.wait_for_timeout(900)
         check("stop_stops", await kp.evaluate("sfcT.liveShare === null && !document.querySelector('#btnLive').classList.contains('live')"))
         await bp.evaluate("sfcT.livePoll()"); await bp.wait_for_timeout(900)
@@ -104,7 +104,7 @@ async def run():
         check("card_lists_who_is_live", "Kyle" in lc and "Live now" in lc and "from Dana Point" in lc, lc[:400])
         await bp.evaluate("document.querySelector('#lCrew').click()"); await bp.wait_for_timeout(500)
         check("layers_switch_hides_them", n_on == 1 and await bp.evaluate(MARKS) == [], n_on)
-        await kp.screenshot(path="/tmp/v170_kyle.png"); await bp.evaluate("document.querySelector('#lCrew').click()"); await bp.wait_for_timeout(400); await bp.screenshot(path="/tmp/v170_bennett.png")
+        await kp.screenshot(path="/tmp/v170_kyle.png"); await bp.evaluate("document.querySelector('#lCrew').click()"); await bp.wait_for_timeout(400); await bp.screenshot(path="/tmp/v170_testpal.png")
         check("no_errors", not kerr and not berr, (kerr[:2], berr[:2]))
         await b.close()
     print(json.dumps(out, indent=1, ensure_ascii=False)); print("FAILS:", fails or "none")

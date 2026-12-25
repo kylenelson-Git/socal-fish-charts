@@ -1,7 +1,7 @@
 /* Home (spec: Home screen, approved by Kyle Dec 12; "In the live app (v0.29.0)"). The first screen of every fresh start: the
    name and the home-port button, the big Map tile (today's water temperatures around the port, any marine warning, and the
    one line: wind, waves, water, current, as in Plan's Today), then a tile for each section: Groups, Plan, Log book, Settings.
-   Its own piece (Bennett's rule): it talks to app.js only through homeHook() there and a few of app.js's own functions, a
+   Its own piece: it talks to app.js only through homeHook() there and a few of app.js's own functions, a
    mistake here never breaks the map, and CFG.homeScreen = false puts the app back exactly as in v0.28. Each section's tile has its
    own switch too (CFG.homeTiles).
 
@@ -30,7 +30,7 @@ window.sfcHomeStart = A => {
   const brand = $('#brandHome');
   if (!CFG.homeScreen) { $('#home').hidden = true; return; }   // switched off: the SD mark stays the name (a disabled button), the tab bar stays, nothing below runs
 
-  // ---------- Bennett's rule (v0.29.1, after the red-team review): a mistake in Home puts the app back as it was without Home ----------
+  // ---------- the own-piece rule (v0.29.1, after the red-team review): a mistake in Home puts the app back as it was without Home ----------
   // Everything Home changes outside itself is undone by uninstall(): its listeners go, the buttons it took over get their own
   // handlers back, nothing stays out of reach, and the map with the old tab bar is what's left. Every way into the router runs
   // through guard(), so an exception there uninstalls Home instead of leaving a page that can't be used. app.js calls it too
