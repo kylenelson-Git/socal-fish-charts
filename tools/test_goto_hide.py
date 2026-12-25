@@ -109,7 +109,7 @@ async def main():
             ctx, pg, errs = await page(); await steer(pg); await press(pg, "#navFull")
             s = await tap(pg, 33.38, -117.72); await shot(pg, "390-hidden-spot"); check("a_spot_opens", s["read"] and s["back"] and not clash(s, "back"), [s["read"], s["back"] and clash(s, "back")]); await pg.evaluate("document.querySelector('#readout .rd-x, #readout .x, #readout [aria-label=Close]').click()"); await st(pg)
             for m in ("wind", "chart", "sat", "gray"):
-                await pg.evaluate("m => document.querySelector(`#modes [data-mode=${m}]`).click()", m); s = await st(pg, 600); check(f"{m}_view_works", s["back"] and not clash(s, "back") and (m != "wind" or s["wx"]), [s["wx"], s["back"] and clash(s, "back")])
+                await pg.evaluate("m => { document.querySelector(`#modes [data-mode=${m}]`).click(); if (m === 'wind') document.querySelector('#btnFc').click(); }", m); s = await st(pg, 600); check(f"{m}_view_works", s["back"] and not clash(s, "back") and (m != "wind" or s["wx"]), [s["wx"], s["back"] and clash(s, "back")])
             s = await press(pg, "#btnLayers", 500); check("layers_open", s["opt"] and not s["nav"], s["opt"]); await tap(pg, 33.38, -117.72)
             await pg.evaluate("document.querySelector('#btnTrack').click()"); await quiet(pg); s = await st(pg, 900); check("recording_works", s["rec"] and not clash(s, "back"), [s["rec"], clash(s, "back")]); await close(ctx, "works", errs)
 
