@@ -203,7 +203,7 @@ async def run():
         await patient.until(bp, "!document.querySelector('#shSend').disabled"); await bp.wait_for_timeout(1300); await bp.click("#shSend"); await bp.wait_for_timeout(11500)
         got = await wait_pushes(); sp = json.loads(open_push(base64.b64decode(got[0]["body"]))) if got else {}
         if rid and sp: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps(sp)}); await kp.wait_for_timeout(1500)
-        ns = await kp.evaluate(notes); check("shared_spots_notification_says_how_many", any(n["body"] == "Bennett: Shared 1 spot" for n in ns) and "ledge" not in json.dumps(ns), ns)
+        ns = await kp.evaluate(notes); check("shared_spots_notification_says_how_many", any(n["body"] == "Testpal: Shared 1 spot" for n in ns) and "ledge" not in json.dumps(ns), ns)
         await bp.click("#chList li:last-child [data-cdel]"); await bp.click("#chList li:last-child [data-cdel]"); await bp.wait_for_timeout(800)
         # a hot bite buzzes; a spot doesn't; your own never
         DEV.pushes()
