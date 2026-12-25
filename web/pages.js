@@ -396,6 +396,7 @@ window.sfcPagesStart = (A, H) => {
     const on = force != null ? force : !open[k]; open[k] = on;
     c.classList.toggle('open', on); c.querySelector('.hcbtn').setAttribute('aria-expanded', String(on)); c.querySelector('.hcbody').hidden = !on;
     if (on) drawNone(k);
+    if (on && k === 'wind') A.freshWind(true);   // "Tap to load a new one" does, when it's an hour old (W1)
   }
   function drawNone(k) {   // a card opened on a part that has nothing to show right now says so, in its words
     const body = cardsWere && cardsWere[k]; if (!body) return;
@@ -496,13 +497,14 @@ window.sfcPagesStart = (A, H) => {
     const c = A.landHead();
     if (!c) { setCard('counts', line('', state() === 'loading' ? 'Loading…' : 'Counts didn’t load'), ''); return; }
     if (c.off) { setCard('counts', line('', 'Counts are off in Layers'), ''); return; }
+    if (c.pausedOnly) { setCard('counts', line('', 'Fish counts are paused'), ''); return; }   // the switch is off, and there were no last counts to keep
     if (c.none) { setCard('counts', line('', 'No landing near this harbor'), ''); return; }
     const recent = c.day === 'Today' || c.day === 'Yesterday';
-    setCard('counts', (c.top && c.topN && window.sfcFish ? `<span class="hcline">${window.sfcFish.img(c.topN, 40, 'hcart')}${esc(c.top)}</span>` : line('', c.top || 'No fish counted yet')) + `<span class="hcsub${recent ? '' : ' old'}">${esc(c.n)}, ${esc(c.day)}, ${c.boats} boat${c.boats === 1 ? '' : 's'}</span>`, '');
+    setCard('counts', (c.top && c.topN && window.sfcFish ? `<span class="hcline">${window.sfcFish.img(c.topN, 40, 'hcart')}${esc(c.top)}</span>` : line('', c.top || 'No fish counted yet')) + `<span class="hcsub${recent ? '' : ' old'}">${esc(c.n)}, ${esc(c.day)}, ${c.boats} boat${c.boats === 1 ? '' : 's'}</span>` + (c.paused ? `<span class="hcsub">${esc(c.paused)}</span>` : ''), '');   // the fish counts switch is off: the last counts, and one line
   }
   function drawOffline() {
-    const rec = store.get('boat', null), p = H.port(), ok = !!(rec && p && rec.port === p.n);
-    setCard('offline', ok ? line('', 'Map saved') + `<span class="hcsub">${esc(A.whenTxt(rec.at))}, ${rec.nm} nm</span>` : `<span class="hcline old">Map not saved</span><span class="hcsub">Save it on Wi-Fi before a trip</span>`, '');
+    const rec = store.get('boat', null), p = H.port(), ok = !!(rec && p && rec.port === p.n), part = ok && rec.failed > rec.n * .1;   // (app.js: partSaved)
+    setCard('offline', part ? `<span class="hcline old">Map partly saved</span><span class="hcsub">${(rec.n - rec.failed).toLocaleString('en-US')} of ${rec.n.toLocaleString('en-US')} map tiles, ${esc(A.whenTxt(rec.at))}</span>` : ok ? line('', 'Map saved') + `<span class="hcsub">${esc(A.whenTxt(rec.at))}, ${rec.nm} nm</span>` : `<span class="hcline old">Map not saved</span><span class="hcsub">Save it on Wi-Fi before a trip</span>`, '');
   }
   function drawChart() {
     if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : BAD), ''); return; }

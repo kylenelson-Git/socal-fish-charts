@@ -18,8 +18,9 @@ Words: the first reason names the rule that lifted a place; a layer that couldn'
 The deploy runs this on the minified build: nothing here depends on app.js's exact text except the switch's name.
     python3 tools/run_gate.py --only test_plan_rules.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_plan_rules.py)"""
 import asyncio, base64, datetime, json, math, re, sys
-from plan_steps import plan_form
+from plan_steps import plan_form, plan_ready
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 UTC = datetime.timezone.utc
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=UTC)   # where the gate starts the clock: 12:15 PM in San Diego on the pinned day
@@ -47,7 +48,7 @@ def counts(fish):   # one day of 3/4-day counts at a landing in Point Loma (made
 B_OPEN = dict(lon=-117.432, lat0=32.735, lat1=32.765, dT=2.0, w=0.08)   # open water 8.5 nm off the mainland in 1,400 ft, no named place within 6 nm
 OPEN_MARK = {'name': 'Open water test', 'lat': 32.75, 'lon': round(-117.432 + 0.5 / (60 * KM), 4), 'type': 'pin'}   # 0.5 nm east of that break
 BANNED = [r"no[- ]?go", r"go for it", r"good day", r"\bsafe\b", r"\bunsafe\b", r"should go", r"don['’]t go", r"\bgo\b"]
-FLEET = [r"\bfleet\b", r"where the (sport)?boats", r"(sport)?boats (are|were|have been) (fishing|working|sitting|at|on|off|near)", r"landings? (is|are|were) fishing"]
+FLEET = [r"\bfleet\b", r"where the (sport)?boats", r"(sport)?boats (are|were|have been) (fishing|working|sitting|at|on|off|near)", r"landings? (is|are|were) fishing", r"squid (boat|fleet)", r"commercial"]
 def words(text, pats): t = re.sub(r"(?i)\bGo to\b", "", text); return [w for w in pats if re.search(w, t, re.I)]
 def forecast(at_ms, t0, kn=6, wave=0.6):
     ser = lambda v: [[t0 + h * 3600000, 3600000, v] for h in range(90)]
@@ -104,7 +105,7 @@ async def main():
             now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
             await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000))])
             n0 = await pg.evaluate("sfcT.plan.stamp()"); await plan_form(pg); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
-            try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
+            try: await plan_ready(pg, n0)
             except Exception: return None, ''
             await pg.wait_for_timeout(300); P = await pg.evaluate("sfcT.plan.last()"); txt = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)"); seen.append('\n'.join(l for l in txt.split('\n') if '📋' not in l)); return P, txt
         async def done(*pgs):
@@ -273,6 +274,30 @@ async def main():
             check(f"counts_blend_{tag}_the_others_named_are_pelagics_only", C1 and C1['pick'] == pick and C1['alts'] == alts, C1 and (C1['pick'], C1['alts']))
         cp_ = await page(land=counts([('Calico bass', 400), ('Whitefish', 150), ('Bonito', 100), ('Rockfish', 80)])); await fix(cp_, t=70); C2, _ = await plan(cp_, 'best', '30', 'Point Loma'); await done(cp_)
         check("counts_blend_for_a_fish_that_is_not_pelagic_is_unchanged", C2 and C2['pick'] == 'Calico bass' and C2['alts'][:1] == ['Whitefish'] and any(a not in PELAGIC for a in C2['alts']), C2 and (C2['pick'], C2['alts']))
+
+        # ---- bluefin water is 58°F or warmer (Kyle, Dec 23, 2026: "Fix both"; it was 60), and the seabass tip never points at commercial boats
+        bf_ = await page(clear_brk=True); say = {}
+        for t in (57, 58, 59, 64, 74):
+            await fix(bf_, t=t); B, _ = await plan(bf_, 'Bluefin tuna', '60'); say[t] = {s['n']: s for s in (B or {}).get('all', [])}
+        both = sorted(set(say[57]) & set(say[58]) & set(say[59]) & set(say[64]) & set(say[74])); sc_ = lambda t: [round(say[t][n]['sc'], 3) for n in both]
+        check("bluefin_at_58_and_59_scores_the_same_as_at_64", len(both) >= 3 and sc_(58) == sc_(64) and sc_(59) == sc_(64), {t: sc_(t)[:4] for t in say})
+        check("bluefin_below_58_is_still_marked_down", len(both) >= 3 and all(a < b_ for a, b_ in zip(sc_(57), sc_(58))), {t: sc_(t)[:4] for t in say})
+        check("bluefin_in_warm_water_is_still_not_marked_down", len(both) >= 3 and sc_(74) == sc_(64), {t: sc_(t)[:4] for t in say})
+        await fix(bf_, t=62); _, tw = await plan(bf_, 'White seabass', '30'); await done(bf_)
+        check("the_white_seabass_tip_says_squid_beds_and_never_squid_boats", 'near squid beds and kelp' in tw and not re.search(r"squid boat", tw, re.I), tw[:300])
+
+        # the Bluefin view brightens the same water and its tip says so; a phone left on the view before this kept 61 to 67°F, and moves with it; a typed range (no view on) stays
+        async def band(state=None, tap=None):
+            c2 = await b.new_context(viewport={'width': 390, 'height': 844}); p2 = await c2.new_page(); p2.errs = []; pages.append(p2); p2.on("pageerror", lambda e: p2.errs.append(str(e)[:200]))
+            await p2.route("**/sw.js", lambda r: r.abort()); await p2.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            await p2.add_init_script("localStorage.setItem('sfc.test', '1');" + (f"localStorage.setItem('sfc.state', {json.dumps(json.dumps({'mode': 'temps', 'ov': 'temp', 'tBand': True, **state}))});" if state else ''))
+            await p2.goto(BASE + "index.html#map"); await p2.wait_for_selector("body[data-ready='1']", timeout=60000)
+            if tap: await p2.evaluate("k => document.querySelector(`[data-preset=\"${k}\"]`).click()", tap); await p2.wait_for_timeout(250)
+            g = await p2.evaluate("({ r: [sfcT.S.tMin, sfcT.S.tMax], on: sfcT.S.tBand, p: sfcT.S.preset, tip: document.querySelector('#tip').textContent })"); await c2.close(); return g
+        g1, g2, g3, g4 = await asyncio.gather(band(tap='bluefin'), band({'preset': 'bluefin', 'tMin': 61, 'tMax': 67}), band({'preset': None, 'tMin': 61, 'tMax': 67}), band({'preset': 'opah', 'tMin': 60, 'tMax': 68}))
+        check("the_bluefin_view_brightens_58_to_68_and_its_tip_says_so", g1['r'] == [58, 68] and g1['on'] and '58–68°F' in g1['tip'], g1)
+        check("a_phone_left_on_the_old_bluefin_view_opens_at_58_to_68", g2['r'] == [58, 68] and g2['on'] and g2['p'] == 'bluefin' and '58–68°F' in g2['tip'], g2)
+        check("a_typed_61_to_67_stays_as_typed_and_other_fish_keep_theirs", g3['r'] == [61, 67] and g4['r'] == [60, 68], (g3, g4))
 
         off = await page(patch=(r"planRules:\s*(?:true|!0)", "planRules:false")); Po, _ = await plan(off, rng='30'); await done(off)
         check("switch_off_no_rule_lifts_are_counted", Po and Po['all'] and all(s.get('lf') is None for s in Po['all']), Po and Po['all'][:2])

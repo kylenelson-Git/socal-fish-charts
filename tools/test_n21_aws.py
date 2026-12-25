@@ -283,6 +283,7 @@ check("make_app_data.py hands it to the app", '{"s3": False} if D.get("cs3") is 
 if BASE:
     import asyncio
     from playwright.async_api import async_playwright
+    import patient   # waits count the page's own time
     sys.path.insert(0, str(ROOT / "tools")); from fresh import fresh_data
     async def look(alone):
         async with async_playwright() as p:

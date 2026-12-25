@@ -8,6 +8,7 @@
 import asyncio, json, sys, time, datetime
 from plan_steps import plan_form
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 def iso(dt): return time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime(dt))
 ALERT = {"features": [{"properties": {"event": "Small Craft Advisory", "onset": iso(time.time() - 3600), "ends": iso(time.time() + 3 * 86400), "headline": "test",

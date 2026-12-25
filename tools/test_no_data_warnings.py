@@ -4,6 +4,7 @@ said only "Couldn't load today's data", and without the harbor list every harbor
     python3 tools/run_gate.py --only test_no_data_warnings.py"""
 import asyncio, datetime, json, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc); H = datetime.timedelta(hours=1)   # Friday Dec 11, 12:15 PM in San Diego
 GALE, SCA, FAIL, NOT = "Gale Warning", "Small Craft Advisory", "Couldn’t load today’s data", "Warnings not checked"
