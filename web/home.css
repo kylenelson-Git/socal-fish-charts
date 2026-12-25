@@ -114,6 +114,7 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 #nextDays > .hinner { position: relative; pointer-events: auto; flex-direction: column; gap: 4px; padding: 9px 12px 8px; }
 #nextDays .hdgo { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; outline: none; }
 #nextDays:has(.hdgo:focus-visible) { padding: 3px; background: var(--hfocus); }
+@media (forced-colors: active) { html[data-sd] :is(.hchamf, .htile):focus-visible, #nextDays:has(.hdgo:focus-visible) { background: Highlight; forced-color-adjust: none; } }   /* (a computer's high-contrast mode drops the colors: the ring takes its own) */
 #nextDays .hdhead, #nextDays table { position: relative; pointer-events: none; }
 .hdhead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .hdhead h2 { margin: 0; font-family: var(--hhead); font-size: 19px; font-weight: 600; letter-spacing: .04em; line-height: 1.2; text-transform: uppercase; color: var(--hink); }
