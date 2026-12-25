@@ -2145,7 +2145,7 @@ function apply() {
   if (pipesWanted() !== pipeWas) { pipeWas = pipesWanted(); drawPipeLayer(); }
   if (map.hasLayer(spotsL) !== cynSig) { const first = cynSig === null; cynSig = map.hasLayer(spotsL); if (!first) drawPlaces(); }   // a pinned canyon's name comes and goes with its pin
   const tg = tagsOn(); if (tg !== tagSig) { const first = tagSig === null; tagSig = tg; if (!first && wxLiveOn()) drawWx(); if (!first) drawPlaces(); }   // labels move beside or off the temperature tags (town names too: Dec 12)
-  $$('#modes button').forEach(b => { const on = b.dataset.mode === base; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+  $$('#modes button').forEach(b => { const on = b.dataset.mode === base; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); if (on) b.setAttribute('aria-expanded', trayOn); else b.removeAttribute('aria-expanded'); });
   $$('#tones button').forEach(b => b.classList.toggle('on', b.dataset.tone === S.tone));
   $$('#overlays button').forEach(b => b.classList.toggle('on', b.dataset.ov === S.ov));
   $$('#presets button').forEach(b => b.classList.toggle('on', b.dataset.preset === S.preset));
@@ -3716,7 +3716,7 @@ $$('.tabs button').forEach(b => b.onclick = () => { if (swallowClick) return; ta
 const windAt = t => { if (S.mode === 'wind') wxAt(t); else { planWx = t; $('#modes [data-mode=wind]').click(); } };   // the Wind view at a plan's morning; on it already, only the hour moves
 $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) return; const v = b.dataset.mode;
   const stay = $('#optPanel').contains(b);   // picked inside Layers, while Go To runs: Layers stays open with the new view's switches
-  if (v === baseView()) { if (!stay) optShow($('#optPanel').hidden, b); return; }   // the view that's on, tapped again: its switches
+  if (v === baseView()) { if (!stay) { if (v === 'gray' && barLong()) trayShow(!trayOn); else optShow($('#optPanel').hidden, b); } return; }   // the view that's on, tapped again: its switches (Bottom's, in their own tray)
   if (!stay) optShow(false); shelf(null); S.preset = null; if (v === 'wind') S.mode = 'wind'; else { S.under = v; S.mode = S.temps ? 'temps' : v; }   // temperature and currents stay on over the new view
   if (S.mode === 'temps' && S.ov === 'none') S.ov = 'temp'; if (S.mode === 'wind' && !S.wxCur) curSel = null; apply(); if (D) { water.redraw(); }
   if (v === 'chart' && chartMiss) { chartMiss = false; chart.redraw(); }   // its lines under Temps may have failed before: ask again, so a chart that isn't there says so
@@ -3730,14 +3730,15 @@ $('#presets').onclick = e => { const b = e.target.closest('button'); if (b) setP
 $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.tone = b.dataset.tone; apply(); };
 // ---------- each view's options bar: Bottom's map styles and one-tap extras; the same strip of extras in Temps ----------
 // The extras are the Layers checkboxes by another door: a tap flips the checkbox and lets its own handler do the work.
-function botUI() { $('#botBar').hidden = S.mode !== 'gray'; $('#windBar').hidden = S.mode !== 'wind'; const now = [measuring, !$('#readout').hidden], was = botUI.was || []; botUI.was = now; if (now.some((on, i) => on && !was[i])) { optShow(false); shelf(null); } }   // only as a route or a spot opens: Layers works while a route is up
+function botUI() { $('#botBar').hidden = !trayOn && S.mode !== 'gray'; $('#windBar').hidden = S.mode !== 'wind'; const now = [measuring, !$('#readout').hidden], was = botUI.was || []; botUI.was = now; if (now.some((on, i) => on && !was[i])) { optShow(false); shelf(null); } }   // only as a route or a spot opens: Layers works while a route is up
 function optsUI() {
   $$('.optrow button[data-opt]').forEach(b => { const on = !!$('#' + b.dataset.opt).checked; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $$('#botStyle button').forEach(b => { const on = b.dataset.tone === S.tone; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
-  $('#obBand').textContent = `Highlight ${Math.min(S.dMin, S.dMax)}–${Math.max(S.dMin, S.dMax)} ft`;
-  $('#obFit').hidden = S.tone !== 'relief'; $('#obShallow').textContent = `Shallow: under ${S.dShallowFt} ft`;
+  $('#obBand b').textContent = `${Math.min(S.dMin, S.dMax)}–${Math.max(S.dMin, S.dMax)} ft`; $('#botStyle').classList.toggle('cvd', !!S.cvd);
+  $('#obFit').hidden = S.tone !== 'relief'; $('#obShallow b').textContent = `${S.dShallowFt} ft`;
   { const n = nightNow(), b = $('#btnNight'); b.classList.toggle('on', n); b.setAttribute('aria-pressed', n); }
 }
+$('#botBar').addEventListener('click', e => { if (trayOn && S.mode === 'temps' && e.target.closest('button')) { dayPick++; tempsSet(false); } }, true);   // picked over the temperatures: they step aside, or the choice wouldn't show (the Temps button brings them back)
 $('#botStyle').onclick = e => { const b = e.target.closest('button[data-tone]'); if (!b) return; S.tone = b.dataset.tone; apply();
   if (S.tone === 'relief') toast(map.getZoom() < 9 ? 'Relief: zoom in a little for the depth colors.' : `Relief: ${S.cvd ? 'yellow shallows to blue' : 'red shallows to blue'} deep water, lit from the northwest, with the chart hidden. Slide “Chart on top” to bring it back.`, 3600, 'under');
   else if (S.tone === 'sharp') toast('Sharp: light from the northwest, relief exaggerated. Ledges, banks and canyon walls stand out.', 3200, 'under');
@@ -3837,7 +3838,7 @@ function fitLabels() {
     ready(c[0], c[1], w, h, own)) { take(c[0], c[1], w, h); return c; } return null; };
   const add = (layer, ll, cls, html, more) => out.push({ layer, ll, cls, html, ...more });
   // 1. what stays put: the controls, then the marks and the readings other layers draw, then the outlines
-  for (const e of document.querySelectorAll('#brandHome, #stamp, #views, #recPill, #tipStrip, #tools button, #waterBtns > *, #difDays, #wbShelf, #scaleNm, #low, #readout, #optPanel, #navbar, #ndAct button, #routebar, #anchorBar, #navBack, .leaflet-control-zoom')) { const r = e.getBoundingClientRect(); if (r.height) take(r.left - box0.left, r.top - box0.top, r.width, r.height); }
+  for (const e of document.querySelectorAll('#brandHome, #stamp, #views, #recPill, #tipStrip, #tools button, #waterBtns > *, #fcRow, #difDays, #wbShelf, #scaleNm, #low, #readout, #optPanel, #navbar, #ndAct button, #routebar, #anchorBar, #navBack, .leaflet-control-zoom')) { const r = e.getBoundingClientRect(); if (r.height) take(r.left - box0.left, r.top - box0.top, r.width, r.height); }
   for (const e of map.getPane('marks').querySelectorAll('.mk, .ck, .wxm, .boat, .stormtag, .livem, .cwm, .placepin, .anicon, .stk, .hs, .leg, .rpt')) { const r = e.getBoundingClientRect(); if (r.width && r.right > -200 && r.left < innerWidth + 200 && r.bottom > -200 && r.top < innerHeight + 200) take(r.left - box0.left, r.top - box0.top, r.width, r.height); }
   for (const m of [marksL, catchesL]) if (map.hasLayer(m)) m.eachLayer(x => { const t = x.getTooltip && x.getTooltip(), e = t && x.isTooltipOpen() && t.getElement(); if (e) { const r = e.getBoundingClientRect(); take(r.left - box0.left, r.top - box0.top, r.width, r.height); } });
   if (map.hasLayer(marksL) && marks.length > 250) for (const m of marks) { if (!okAt(m)) continue; const p = at(m.lat, m.lon); if (near(p)) take(p.x - 6, p.y - 6, 12, 12); }   // (so many are dots on one sheet, not marks of their own)
@@ -4055,7 +4056,7 @@ $('#btnCur').onclick = () => {
 $('#tempsDay').onclick = () => shelf(shelfOf === 'temps' ? null : 'temps');
 $('#curDay').onclick = () => shelf(shelfOf === 'cur' ? null : 'cur');
 async function shelf(of) {   // one at a time; the days that need a file show once it's here
-  if (shelfOf === of) return; const was = shelfOf; shelfOf = of; shelfSays = ''; if (of) { optShow(false); credShow(false); }
+  if (shelfOf === of) return; const was = shelfOf; shelfOf = of; shelfSays = ''; if (of) { fcShow(true); optShow(false); credShow(false); }
   if (of === 'temps' && S.ov === 'temp' && !HIST) { shelfSays = 'Loading the days before…'; shelfUI(); const h = await loadHist(); if (shelfOf !== of) return; shelfSays = h ? '' : 'The days before aren’t available right now.'; }
   if (of === 'cur' && !PAST && !pastBad) { shelfSays = 'Loading the days before…'; shelfUI(); await loadPast(); if (shelfOf !== of) return; shelfSays = ''; }
   shelfUI(); if (of && (document.activeElement === $('#tempsDay') || document.activeElement === $('#curDay'))) ($('#wbShelf .on') || $('#wbShelf button')).focus({ preventScroll: true });
@@ -4093,23 +4094,60 @@ $('#wbShelf').onclick = async e => {
 };
 function wbUI() {   // the two buttons, and the tag that says their days differ
   const t = tempsOn() && !!D && S.ov !== 'none', c = curShown() !== 'off'; $('#lowLeft').classList.toggle('aside', measuring);   // (Go To's big panel puts them away itself: body.navdash)
-  const set = (box, on, day, ov, two, says) => { const b = $(box).firstElementChild, d = $(box).lastElementChild; $(box).classList.toggle('on', on); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.querySelector('small').textContent = on ? 'ON' : 'OFF'; d.hidden = !on;
-    if (on) { const h = `<span>${esc(ov)}</span><em>${esc(two)}</em><u aria-hidden="true">▴</u>`; if (d.dataset.h !== h) { d.innerHTML = h; d.dataset.h = h; } d.setAttribute('aria-label', `${says}: ${ov}, ${two}. Pick another day.`); } };
+  const set = (box, on, day, ov, two, says) => { const b = $(box).firstElementChild, d = $(box === '#wbT' ? '#tempsDay' : '#curDay'); $(box).classList.toggle('on', on); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); d.hidden = !on;
+    if (on) { const h = `${b.firstElementChild.outerHTML}<span>${esc(ov)}</span><em>${esc(two)}</em><u aria-hidden="true">▴</u>`; if (d.dataset.h !== h) { d.innerHTML = h; d.dataset.h = h; } d.setAttribute('aria-label', `${says}: ${ov}, ${two}. Pick another day.`); } };
   const td = t ? tempsDayNow() : null, back = dayIdx != null && HIST && S.ov === 'temp';
   set('#wbT', t, td, back ? dayWord(td) : 'Latest', td ? lab(td) : '', S.ov === 'chl' ? 'Water color' : 'Water temperature'); $('#btnTemps b').textContent = S.ov === 'chl' ? 'Color' : 'Temps';
   const at = curDayNow(), nw = curNowIs(); set('#wbC', c, at, at ? wkOld(curSel.t) ? lab(at) : dayWord(at) : nw.word, at ? hourTxt(curSel.t) : nw.two, 'Currents');
   if ((shelfOf === 'temps' && !t) || (shelfOf === 'cur' && !c)) shelf(null);
+  fcUI();
   $('#difDays').hidden = !(t && c && td && td !== (at || nw.day || laDay(new Date())));
+}
+// ---------- one Forecast button (Kyle, Dec 25: "I only want that to show if the user is wanting to look at predictions") ----------
+// The wind's hours and the day pickers are folded behind it at every start. Whenever the map shows any time but now, the button carries that time, with Now beside it.
+let fcOpen = false;
+function fcAt() {   // the time the map shows, when it isn't now: { txt, past }
+  if (S.mode === 'wind' && W && wxF != null && wxFrame() !== wxNowIdx()) { const t = W.T[wxFrame()]; return { txt: wxWhen(t), past: t < Date.now() }; }
+  if (curShown() !== 'off' && curSel) return { txt: wxWhen(curSel.t), past: curSel.k === 'past' };
+  return tempsOn() && S.ov === 'temp' && dayIdx != null && HIST ? { txt: lab(HIST.days[dayIdx].day), past: true } : null;
+}
+function fcUI() {
+  const b = $('#btnFc'), at = fcAt(), t = !$('#tempsDay').hidden, c = !$('#curDay').hidden, none = !t && !c && S.mode !== 'wind';
+  b.classList.toggle('away', !!at && !fcOpen); b.setAttribute('aria-expanded', fcOpen); $('#fcNow').hidden = !at || fcOpen;
+  const [one, two] = fcOpen ? ['Close ▾', 'Forecast'] : [`${at ? at.txt : 'Now'} ▴`, at && at.past ? 'Earlier' : 'Forecast']; b.firstElementChild.textContent = one; b.lastElementChild.textContent = two;
+  b.setAttribute('aria-label', fcOpen ? 'Close the forecast' : `The map shows ${at ? at.txt : 'now'}. Open the forecast and other days`);
+  $('#fcWind').hidden = $('#fcCur').hidden = !none; $('#fcRow').hidden = !fcOpen || !(t || c || none);
+}
+function fcShow(on) {
+  if (fcOpen === on) return; fcOpen = on; if (on) { optShow(false); credShow(false); } else { wxStop(); if (shelfOf) shelf(null); }
+  wxUI(); fcUI(); hud();
+}
+$('#btnFc').onclick = () => fcShow(!fcOpen);
+$('#fcNow').onclick = async () => {   // everything the map shows, back to now
+  wxStop(); if (wxF != null && W) setWxF(wxNowIdx()); if (curSel) { curSel = null; refreshTappedCurrent(); }
+  if (dayIdx != null) await pickDay('temps', null); else { dayPick++; apply(); hud(); } $('#btnFc').focus({ preventScroll: true });
+};
+$('#fcWind').onclick = () => $('#modes [data-mode=wind]').click();
+$('#fcCur').onclick = () => $('#btnCur').click();
+// ---------- Bottom's tray: the view that's on, tapped again, opens its five styles and eight switches under the bar. The same row Layers has, moved there and back ----------
+let trayOn = false; const barTall = window.matchMedia ? matchMedia('(min-height: 481px)') : null, barLong = () => !barTall || barTall.matches;   // (held sideways there's no room under the bar: Layers, as before)
+if (barTall && barTall.addEventListener) barTall.addEventListener('change', () => trayShow(false));
+function trayShow(on) {
+  if (trayOn === on) return; const el = $('#botBar'), had = el.contains(document.activeElement), b = $('#modes [data-mode=gray]');
+  if (on) { shelf(null); optShow(false); credShow(false); $('#readout').hidden || $('#readout .x').click(); if (innerWidth < 900) setSheet('closed'); }
+  trayOn = on; if (on) $('#views').append(el); else $('#dayBar').after(el);
+  document.body.classList.toggle('tray-open', on); b.setAttribute('aria-expanded', on); el.setAttribute('role', 'group'); el.setAttribute('aria-label', 'Bottom map choices'); botUI(); optsUI(); if (on) el.scrollTop = 0;
+  if (had && !on) b.focus({ preventScroll: true });
 }
 const curNote = () => curShown() === 'off' || !curSel || curDepthOn() ? '' : `<b>${curSel.k === 'past' ? 'Measured current' : 'Current forecast'},</b> ${curHour()}`;
 // ---------- the options panel: the view that's on tapped again, or Layers ----------
 function optShow(on, from = $('#btnLayers')) {
-  const el = $('#optPanel'); if (el.hidden === !on) return;
+  trayShow(false); const el = $('#optPanel'); if (el.hidden === !on) return;
   if (on) { shelf(null); credShow(false); $('#readout').hidden || $('#readout .x').click(); if (innerWidth < 900) setSheet('closed'); optShow.from = from; }
   const had = el.contains(document.activeElement); el.hidden = !on; document.body.classList.toggle('opt-open', on); $('#btnLayers').setAttribute('aria-expanded', on);
   viewsPlace(); if (navTo) navDash();   // (the big dash steps aside while Layers is open)
   if (on && navTo && innerHeight <= 480) { wxStop(); wxUI(); }   // held sideways Layers covers the wind's hours, so a forecast that's playing stops
-  if (on) { $('#opLive').hidden = $('#btnLive').hidden; botUI(); optsUI(); el.focus({ preventScroll: true }); } else if (had && optShow.from) optShow.from.focus({ preventScroll: true });
+  wxUI(); if (on) { $('#opLive').hidden = $('#btnLive').hidden; botUI(); optsUI(); el.focus({ preventScroll: true }); } else if (had && optShow.from) optShow.from.focus({ preventScroll: true });
   dayUI();
 }
 // While the Go To panel has the top of the screen (Kyle, Dec 23: "need to be able to change between map overlays"), the views and their color key are the first thing in
@@ -4142,7 +4180,7 @@ function credShow(on) {
 }
 $('#credits').onclick = () => credShow($('#credCard').hidden);
 $('#credCard').onclick = e => { if (e.target.closest('.opx')) credShow(false); };
-function lowClose() { const was = shelfOf || !$('#optPanel').hidden || !$('#credCard').hidden; if (was) { shelf(null); optShow(false); credShow(false); } return !!was; }
+function lowClose() { const was = trayOn || shelfOf || !$('#optPanel').hidden || !$('#credCard').hidden; if (was) { shelf(null); optShow(false); credShow(false); } return !!was; }
 map.on('dragstart', () => { optShow(false); credShow(false); });
 addEventListener('keydown', e => { if (e.key === 'Escape' && lowClose()) e.stopPropagation(); });
 $('#curDepth').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return; dayPick++; curSel = null;
@@ -7065,8 +7103,8 @@ const wxLow = window.matchMedia ? matchMedia('(max-height: 360px)') : null, wxNo
 if (wxLow && wxLow.addEventListener) wxLow.addEventListener('change', () => wxUI());
 function wxUI() {
   if (wxNoRoom()) { wxStop(); if (wxF != null && W) { setWxF(wxNowIdx()); return; } }
-  const bar = $('#wxBar'), show = S.mode === 'wind' && !!W && !measuring && $('#readout').hidden;
-  bar.hidden = !show; if (!show) { wxStop(); return; }
+  const bar = $('#wxBar'), show = S.mode === 'wind' && !!W && !measuring && $('#readout').hidden && (fcOpen || (fcAt() && document.body.matches('.navdash, .opt-open')));   // folded until it's asked for; where the Forecast button is away, another hour keeps its name
+  bar.hidden = !show; fcUI(); if (!show) { wxStop(); return; }
   wxTurn(); const f = wxFrame(), n = W.t.length, now = wxNowIdx(), sl = $('#wxSlider'), hrs = Math.round((W.T[f] - Date.now()) / 36e5);
   sl.max = n - 1; sl.value = f;
   const old = W.T[n - 1] < Date.now();
@@ -9625,7 +9663,7 @@ function onNavFix(p) {
 // The boat and the target together, once per trip, in the open part of the map: every gap the panel, the label, the buttons and the bottom rows leave is tried,
 // and the one that shows them closest wins. Held sideways or on a small phone the big panel leaves little, and padding by its height put both off the screen.
 function navFrame(bounds, acts = true) {   // acts: clear of the two buttons as well
-  const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), over = ['#navbar', acts && '#ndAct', '#navFull', '#navBack', '#stamp', '#brandHome', '#views', '#recPill', '#wxBar', '#low'].map(q => q && $(q)).concat($$('#tools button, #lowLeft .wb')).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(b => b.width && b.height);
+  const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), over = ['#navbar', acts && '#ndAct', '#navFull', '#navBack', '#stamp', '#brandHome', '#views', '#recPill', '#wxBar', '#low'].map(q => q && $(q)).concat($$('#tools button, #lowLeft .wb, #btnFc, #fcNow, #fcRow')).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(b => b.width && b.height);
   let rooms = [{ l: m.left, t: m.top, r: m.right, b: m.bottom }];
   for (const k of over) { rooms = rooms.flatMap(o => k.left < o.r && k.right > o.l && k.top < o.b && k.bottom > o.t ? [{ ...o, b: k.top }, { ...o, t: k.bottom }, { ...o, r: k.left }, { ...o, l: k.right }].filter(x => x.r - x.l > 48 && x.b - x.t > 48) : [o]);
     rooms = rooms.filter((a, i) => !rooms.some((c, n) => n !== i && c.l <= a.l && c.t <= a.t && c.r >= a.r && c.b >= a.b && (n < i || c.l < a.l || c.t < a.t || c.r > a.r || c.b > a.b))); }
@@ -9693,7 +9731,7 @@ function navDashFit() {   // held sideways the last line gives way first; only t
 function navDash(msg) {
   if (!msg) msg = (navDoubt() || {}).line;
   const on = S.navDash !== false && $('#optPanel').hidden, box = $('#navDash'), btn = $('#navDashBtn'); if (navHid()) return;   // hidden for a full map: a new position or setting doesn't bring it back
-  box.hidden = !on; $('#navNums').hidden = on; $('#navSub').hidden = on; document.body.classList.toggle('navdash', on); if (wxNoRoom()) wxUI(); btn.textContent = on ? 'Less ▴' : 'Dash ▾'; btn.setAttribute('aria-expanded', String(on));
+  box.hidden = !on; $('#navNums').hidden = on; $('#navSub').hidden = on; document.body.classList.toggle('navdash', on); wxUI(); btn.textContent = on ? 'Less ▴' : 'Dash ▾'; btn.setAttribute('aria-expanded', String(on));
   if (!on || !navTo) return;
   if (!box._el) navDashBuild(box);
   const E = box._el, set = (el, v) => { if (el.textContent !== v) el.textContent = v; }, tiles = v => v.forEach(([b, i, bad], k) => { set(E.tiles[k].b, b); set(E.tiles[k].i, i || ' '); if (k === 6) E.tiles[k].d.classList.toggle('bad', !!bad); });

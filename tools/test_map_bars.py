@@ -1,0 +1,144 @@
+"""The map's bars (spec: "The map's bars: the requirement"; Kyle, Dec 25, 2026: the views' bar "longer and thinner", the prediction bar "only ... if the user is
+wanting to look at predictions", "a better layout to find the bottom filters"; Kyle picked "A: one small Forecast button").
+The views stand in one long thin row. The forecast's hours and the day pickers are folded behind one Forecast button, which carries the time whenever the map
+shows any time but now. Bottom, tapped again, opens one tray with its five styles and eight switches.
+    python3 tools/run_gate.py --only test_map_bars.py   (one part: python3 tools/test_map_bars.py URL s_tray)"""
+import asyncio, datetime, json, os, sys
+from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+OUT = os.environ.get('BAR_SHOTS', '/tmp/bar-shots'); os.makedirs(OUT, exist_ok=True)
+FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Fri Dec 11, 12:15 PM Pacific
+SIZES = {"320": (320, 568), "375": (375, 667), "390": (390, 844), "430": (430, 932), "pad": (744, 1133), "pad_side": (1024, 768), "side": (844, 390), "side_small": (568, 320), "wide": (1280, 800)}
+LOOKS = {"day": {"screen": "day"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}
+A, T = (33.4445, -117.6990), (33.4115, -117.692)   # off Dana Point, about 2 nm apart
+GPS = """(() => { let ok = null, last = null; const g = { watchPosition(a) { ok = a; if (last) setTimeout(() => ok && ok(last), 0); return 7; }, clearWatch() { ok = null; }, getCurrentPosition(a) { if (last) setTimeout(() => a(last), 0); } };
+  Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => g });
+  window.__fix = (lat, lon, speed = 5, heading = 170) => { last = { coords: { latitude: lat, longitude: lon, accuracy: 6, speed, heading }, timestamp: Date.now() }; if (ok) ok(last); }; })();"""
+STATE = """(() => { const $ = s => document.querySelector(s), vis = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden', B = e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(v => Math.round(v * 10) / 10); }, box = s => { const e = $(s); return vis(e) ? B(e) : null; };
+  const txt = s => { const e = $(s); return vis(e) ? e.innerText.replace(/\\s+/g, ' ').trim() : ''; }, wide = e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().width; };
+  const top = (x, y, e) => { const h = document.elementFromPoint(x, y); return !!h && (h === e || e.contains(h)); }, S = sfcT.layers.S;
+  const btn = e => { const b = e.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2; let up = 0, down = 0; while (up < 40 && top(x, y - up - 1, e)) up++; while (down < 40 && top(x, y + down + 1, e)) down++;
+    const ink = [...e.children].filter(c => vis(c)).map(c => c.getBoundingClientRect()), l = Math.min(...ink.map(r => r.left), b.left), r = Math.max(...ink.map(q => q.right), b.right);
+    return { t: e.innerText.replace(/\\s+/g, ' ').trim() || e.getAttribute('aria-label'), id: e.id || e.dataset.mode || e.dataset.tone || e.dataset.opt, on: e.classList.contains('on') || e.getAttribute('aria-pressed') === 'true', b: B(e), tall: up + down + 1, ok: top(x, y, e), cut: wide(e) > b.width + 1 || r - l > b.width + 1 }; };
+  const list = s => [...document.querySelectorAll(s)].filter(vis).map(btn), m = [...document.querySelectorAll('#modes button')].find(e => e.classList.contains('on'));
+  return { W: innerWidth, H: innerHeight, cls: document.body.className, over: document.documentElement.scrollWidth > innerWidth, mode: S.mode, under: S.under, tone: S.tone, views: box('#views'), tabs: list('#modes button'), arrow: m ? getComputedStyle(m, '::after').content : '', open: m ? m.getAttribute('aria-expanded') : null, key: txt('#legend'), keyBox: box('#legend'), stamp: box('#stamp'), home: box('#brandHome'),
+    row: list('#waterBtns button'), fc: txt('#btnFc'), fcOpen: $('#btnFc') && $('#btnFc').getAttribute('aria-expanded'), fcAway: !!$('#btnFc') && $('#btnFc').classList.contains('away'), now: box('#fcNow'), days: list('#fcRow button'), dayRow: box('#fcRow'), temps: box('#tempsDay'), cur: box('#curDay'), shelf: box('#wbShelf'), dif: txt('#difDays'), difBox: box('#difDays'), scale: box('#scaleNm'),
+    wx: box('#wxBar'), wxText: txt('#wxLabel'), wxNow: box('#wxNow'), wxLbl: $('#wxLabel').textContent, playing: /Pause/.test($('#wxPlay').getAttribute('aria-label')), low: box('#low'), tools: list('#tools button'), opt: box('#optPanel'), read: box('#readout'), nav: box('#navbar'), dash: box('#navDash'), anchor: box('#anchorBar'),
+    tray: $('#views').contains($('#botBar')) ? box('#botBar') : null, inLayers: $('#optPanel').contains($('#botBar')) ? box('#botBar') : null, picks: list('#botBar button'), focus: document.activeElement ? document.activeElement.id || document.activeElement.dataset.mode || '' : '', cur0: S.cur, bands: S.dBand, high: S.high }; })()"""
+CONTRAST = """(() => { const rgb = s => s.match(/[\\d.]+/g).map(Number), lum = c => { const [r, g, b] = c.slice(0, 3).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+  const bgOf = e => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length < 4 || c[3] > .9) return c; } return [255, 255, 255]; };
+  return [...document.querySelectorAll('#waterBtns *, #fcRow *, #botBar *, #modes *, #views h6')].filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())).map(e => { const a = lum(rgb(getComputedStyle(e).color)), b = lum(bgOf(e)); return [e.innerText.slice(0, 24), +((Math.max(a, b) + .05) / (Math.min(a, b) + .05)).toFixed(2)]; }).filter(x => x[1] < 4.5); })()"""
+fails, passes = [], 0
+def check(name, ok, info=None):
+    global passes
+    if ok: passes += 1; print(f"PASS {name}", flush=True)
+    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
+def hit(a, b): return bool(a and b and a[0] < b[2] - 1 and b[0] < a[2] - 1 and a[1] < b[3] - 1 and b[1] < a[3] - 1)
+def clash(s, keys=("views", "stamp", "home", "scale", "difBox", "shelf", "dayRow", "low", "tray")):
+    parts = {k: s[k] for k in keys if s[k]}; parts.update({"row:" + b["id"]: b["b"] for b in s["row"]}); parts.update({"tool:" + b["id"]: b["b"] for b in s["tools"]}); n = list(parts)
+    if s["tray"]: parts.pop("views", None); n = [k for k in n if k != "views"]
+    return [(a, b) for i, a in enumerate(n) for b in n[i + 1:] if hit(parts[a], parts[b])] + [k for k, b in parts.items() if b[0] < 0 or b[2] > s["W"] or b[1] < 0 or b[3] > s["H"]]
+STYLES = ["relief", "color", "bands", "sharp", "gray"]
+SWITCHES = ["lBtype", "lFit", "dShallow", "dBand", "lHigh", "lSteep", "dHard", "lStruct"]
+
+async def until(pg, js, timeout=20000):
+    for _ in range(timeout // 100):
+        if await pg.evaluate(f"() => !!({js})"): return True
+        await pg.wait_for_timeout(100)
+    raise TimeoutError(js[:120])
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        async def page(vp=(390, 844), init="", **state):
+            touch = vp[0] != 1280
+            ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=touch, has_touch=touch, reduced_motion='reduce', timezone_id='America/Los_Angeles', service_workers='block')
+            await ctx.add_init_script(GPS + "if (!localStorage.getItem('sfc.test')) { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.tipsSeen', '1'); "
+                + f"localStorage.setItem('sfc.state', {json.dumps(json.dumps({'port': 2, 'mode': 'temps', 'under': 'gray', 'speed': 20, 'screen': 'day', **state}))}); }}" + init)
+            pg = await ctx.new_page(); pg.errs = []; pg.on("pageerror", lambda e: pg.errs.append(str(e)[:200])); await pg.clock.install(time=FIX)
+            await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort()); await start(pg); return ctx, pg
+        async def start(pg):
+            await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await until(pg, "sfcT.wind ? !!sfcT.wind() : true"); await until(pg, "sfcT.layers.ready()"); await pg.wait_for_timeout(400)
+            await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(500); await pg.evaluate("document.querySelector('#toast').hidden = true")
+        async def st(pg, ms=300): await pg.wait_for_timeout(ms); return await pg.evaluate(STATE)
+        async def press(pg, sel, ms=350): await patient.click(pg, sel, 5000); return await st(pg, ms)
+        async def hour(pg, i): await pg.evaluate("i => { const e = document.querySelector('#wxSlider'); e.value = i; e.dispatchEvent(new Event('input', { bubbles: true })); }", i); return await st(pg)
+        async def shot(pg, name): await pg.evaluate("document.querySelector('#toast').hidden = true"); await pg.screenshot(path=f"{OUT}/{name}.png")
+        async def close(ctx, pg, name): check(f"{name}_no_page_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_views():   # 1. longer and thinner
+            for k in ("320", "375", "390", "430", "pad", "pad_side", "wide"):
+                ctx, pg = await page(SIZES[k]); s = await st(pg); v = s["views"]; w = v[2] - v[0]; await shot(pg, f"{k}-views")
+                check(f"1_{k}_edge_to_edge_or_560", abs(w - min(560, s["W"] - 16)) <= 1 and (v[0] == 8 or s["W"] >= 900), v); check(f"1_{k}_thin", v[3] - v[1] <= 55, v[3] - v[1])
+                check(f"1_{k}_every_view_takes_a_44_point_tap", len(s["tabs"]) == 4 and all(t["ok"] and t["tall"] >= 44 for t in s["tabs"]), [(t["id"], t["tall"]) for t in s["tabs"]]); check(f"1_{k}_no_word_cut", not any(t["cut"] for t in s["tabs"]) and not s["over"], [t["id"] for t in s["tabs"] if t["cut"]])
+                check(f"1_{k}_the_view_thats_on_has_an_arrow", "▾" in s["arrow"], s["arrow"]); check(f"1_{k}_nothing_overlaps", not clash(s), clash(s))
+                tap = await pg.evaluate("(() => { const b = document.querySelector('.keystrip').getBoundingClientRect(), e = document.elementFromPoint(b.left + 30, b.bottom - 2); return !!e && !!e.closest('#legend'); })()"); check(f"1_{k}_the_key_still_opens", tap); await close(ctx, pg, f"1_{k}")
+            for look, seed in LOOKS.items():
+                for k in ("320", "390"):
+                    ctx, pg = await page(SIZES[k], **seed); s = await st(pg); check(f"1_{look}_{k}_thin_and_whole", s["views"][3] - s["views"][1] <= 55 and not any(t["cut"] for t in s["tabs"]), [s["views"], [t["id"] for t in s["tabs"] if t["cut"]]]); low = await pg.evaluate(CONTRAST); check(f"1_{look}_{k}_readable", not low, low); await shot(pg, f"{k}-{look}-views"); await ctx.close()
+            ctx, pg = await page(SIZES["320"]); await pg.add_style_tag(content="#modes, #modes *, #waterBtns, #waterBtns * { font-family: 'DejaVu Sans' !important; }"); s = await st(pg); check("1_wider_letters_still_fit", not any(t["cut"] for t in s["tabs"] + s["row"]) and not clash(s), [[t["id"] for t in s["tabs"] + s["row"] if t["cut"]], clash(s)]); await ctx.close()
+            for k in ("side", "side_small"):
+                ctx, pg = await page(SIZES[k], mode="gray"); s = await st(pg); check(f"1_{k}_held_sideways_as_before", s["views"][2] - s["views"][0] < 400 and all(t["tall"] >= 44 for t in s["tabs"]) and not clash(s), [s["views"], clash(s)])
+                s = await press(pg, "#modes [data-mode=gray]"); check(f"1_{k}_bottom_again_opens_layers", s["opt"] and s["inLayers"] and not s["tray"], [s["opt"], s["tray"]]); await close(ctx, pg, f"1_{k}")
+
+        async def s_fold():   # 2. folded until it's asked for
+            for k in ("320", "375", "390", "pad", "side", "side_small", "wide"):
+                ctx, pg = await page(SIZES[k], cur="now"); s = await st(pg); await shot(pg, f"{k}-folded")
+                check(f"2_{k}_folded_at_the_start", s["fc"] == "Now ▴ Forecast" and s["fcOpen"] == "false" and not s["temps"] and not s["cur"] and not s["wx"] and not s["now"], [s["fc"], s["temps"], s["cur"], s["wx"]])
+                check(f"2_{k}_the_buttons_fit", [x["id"] for x in s["row"]] == ["btnTemps", "btnCur", "btnFc"] and all(x["ok"] and x["tall"] >= 44 and not x["cut"] for x in s["row"]) and not clash(s), [s["row"], clash(s)])
+                o = await press(pg, "#btnFc"); await shot(pg, f"{k}-open"); check(f"2_{k}_a_tap_opens_the_days", o["fc"] == "Close ▾ Forecast" and o["fcOpen"] == "true" and o["temps"] and o["cur"] and not o["wx"] and not clash(o), [o["fc"], o["temps"], o["cur"], clash(o)]); check(f"2_{k}_the_days_take_a_tap", all(x["ok"] and x["tall"] >= 44 and not x["cut"] for x in o["days"]), o["days"])
+                check(f"2_{k}_and_nothing_moves_under_the_finger", [x["b"][:2] for x in o["row"]] == [x["b"][:2] for x in s["row"]], [[x["b"] for x in o["row"]], [x["b"] for x in s["row"]]])
+                d = await press(pg, "#curDay", 1500); await shot(pg, f"{k}-shelf"); check(f"2_{k}_the_shelf_of_days_fits", d["shelf"] and not clash(d), clash(d))
+                s = await press(pg, "#btnFc"); check(f"2_{k}_and_folds_again", s["fc"] == "Now ▴ Forecast" and not s["temps"] and not s["cur"] and not s["shelf"], [s["fc"], s["temps"], s["shelf"]]); await close(ctx, pg, f"2_{k}")
+
+        async def s_wind():   # 2. the wind's hours
+            for k in ("320", "390", "side"):
+                ctx, pg = await page(SIZES[k], cur="now"); s = await press(pg, "#modes [data-mode=wind]", 900); check(f"3_{k}_wind_opens_folded_at_now", s["mode"] == "wind" and not s["wx"] and s["fc"] == "Now ▴ Forecast", [s["wx"], s["fc"]])
+                o = await press(pg, "#btnFc", 600); check(f"3_{k}_a_tap_shows_the_hours", o["wx"] and "now" in o["wxText"] and not clash(o), [o["wx"], o["wxText"], clash(o)]); await shot(pg, f"{k}-wind-open")
+                h = await hour(pg, 8); n = h["wxText"].split(" · ")[0]; s = await press(pg, "#btnFc", 600); await shot(pg, f"{k}-wind-away"); check(f"3_{k}_folded_at_another_hour_the_button_says_it", not s["wx"] and s["fc"] == f"{n} ▴ Forecast" and s["fcAway"] and s["now"] and not clash(s) and not any(x["cut"] for x in s["row"]), [n, s["fc"], s["now"], clash(s)])
+                check(f"3_{k}_now_takes_a_44_point_tap", next((x["tall"] >= 44 and x["ok"] and x["b"][2] - x["b"][0] >= 40 for x in s["row"] if x["id"] == "fcNow"), False), s["row"])
+                s = await press(pg, "#fcNow", 500); check(f"3_{k}_one_tap_back_to_now", s["fc"] == "Now ▴ Forecast" and not s["now"] and not s["fcAway"], s["fc"]); s = await press(pg, "#btnFc", 500); check(f"3_{k}_and_the_hours_agree", "now" in s["wxText"] and not s["wxNow"], s["wxText"]); await close(ctx, pg, f"3_{k}")
+            ctx, pg = await page(); await press(pg, "#modes [data-mode=wind]", 900); await press(pg, "#btnFc", 500); s = await press(pg, "#wxPlay", 1900); s = await press(pg, "#btnFc", 300); t = s["fc"]; s = await st(pg, 2400); check("3_folding_stops_a_playing_forecast", s["fc"] == t and s["fcAway"], [t, s["fc"]]); s = await press(pg, "#btnFc", 400); check("3_opened_again_it_stands_still_at_that_hour", not s["playing"] and s["wxText"].split(" · ")[0] in t, [s["wxText"], t])
+            await start(pg); s = await st(pg); check("3_folded_at_every_start", not s["wx"] and s["fcOpen"] == "false" and not s["fcAway"], [s["wx"], s["fc"]]); await close(ctx, pg, "3_play")
+
+        async def s_other_times():   # 2. a day back, an hour ahead, two layers on two days
+            ctx, pg = await page(cur="now"); await press(pg, "#btnFc"); await press(pg, "#curDay", 1500); s = await press(pg, "#wbShelf .fu button", 800); s = await press(pg, "#btnFc", 500); await shot(pg, "390-cur-ahead"); check("4_currents_ahead_are_named", s["fcAway"] and s["fc"].endswith("Forecast") and "Sat" in s["fc"] and s["now"], s["fc"]); check("4_two_days_are_flagged_folded_too", "Different days" in s["dif"] and not clash(s), [s["dif"], clash(s)])
+            s = await press(pg, "#fcNow", 900); check("4_now_brings_both_back", not s["fcAway"] and s["fc"].startswith("Now") and not s["now"], [s["fc"], s["dif"]])
+            await press(pg, "#btnFc"); await press(pg, "#tempsDay", 1500); s = await press(pg, "#wbShelf .days button >> nth=0", 1500); s = await press(pg, "#btnFc", 500); check("4_a_day_back_says_so", s["fcAway"] and s["fc"] == "Mon 1 PM ▴ Earlier", s["fc"]); s = await press(pg, "#btnCur", 500); check("4_and_for_the_temperatures_alone_its_date", s["fcAway"] and s["fc"] == "Dec 7 ▴ Earlier", s["fc"]); s = await press(pg, "#fcNow", 1500); check("4_and_one_tap_brings_today", s["fc"].startswith("Now ▴ Forecast"), s["fc"]); await close(ctx, pg, "4")
+            ctx, pg = await page(mode="gray", temps=False); s = await press(pg, "#btnFc", 400); await shot(pg, "390-nothing-on"); check("4_nothing_on_offers_what_has_a_forecast", [x["t"] for x in s["days"]] == ["Wind and seas", "Currents"] and not clash(s), [s["days"], clash(s)])
+            c = await press(pg, "#fcCur", 900); check("4_currents_from_there", c["cur0"] != "off" and c["cur"] and c["fcOpen"] == "true", [c["cur0"], c["cur"]]); await press(pg, "#btnCur", 500); w = await press(pg, "#fcWind", 1200); check("4_wind_from_there", w["mode"] == "wind" and w["wx"] and w["fcOpen"] == "true", [w["mode"], w["wx"]]); await close(ctx, pg, "4_none")
+
+        async def s_still_named():   # 2. the hour is never unnamed: with Layers open, under Go To's big panel
+            ctx, pg = await page(); await press(pg, "#modes [data-mode=wind]", 900); await press(pg, "#btnFc"); await hour(pg, 8); await press(pg, "#btnFc"); s = await press(pg, "#btnLayers", 500); check("5_layers_keeps_the_hour_named", s["opt"] and s["wx"] and "now" not in s["wxText"], [s["wx"], s["wxText"]]); s = await press(pg, "#optClose", 400); check("5_and_closed_it_folds_back", not s["wx"] and s["fcAway"], [s["wx"], s["fc"]])
+            await pg.evaluate("a => window.__fix(...a)", A); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", T); await pg.wait_for_timeout(700); await pg.click('#goIt'); await pg.wait_for_timeout(300); await pg.evaluate("a => { document.querySelector('#toast').hidden = true; window.__fix(...a); }", A); s = await st(pg, 600)
+            named = lambda s: bool(s["wx"] and s["wxNow"]) or s["fcAway"] and any(x["id"] == "btnFc" for x in s["row"]); check("5_go_to_keeps_it_named", s["nav"] and named(s), [s["fc"], s["wx"], s["row"]])
+            s = await press(pg, "#navDashBtn", 600); check("5_and_so_does_its_other_panel", named(s), [s["dash"], s["wx"], s["row"]]); await shot(pg, "390-goto-away"); await close(ctx, pg, "5")
+
+        async def s_tray():   # 3. Bottom's choices
+            for k in ("320", "375", "390", "430", "pad", "pad_side", "wide"):
+                ctx, pg = await page(SIZES[k]); s = await press(pg, "#modes [data-mode=gray]", 400); await shot(pg, f"{k}-tray"); ids = [x["id"] for x in s["picks"]]
+                check(f"6_{k}_bottom_again_opens_the_tray_over_temps", s["tray"] and s["mode"] == "temps" and not s["opt"] and s["open"] == "true", [s["tray"], s["mode"], s["opt"], s["open"]])
+                want = [i for i in STYLES + SWITCHES if i not in ("lFit", "obFit") or s["tone"] == "relief"]; got = [i for i in STYLES + SWITCHES if any(i == x["id"] or i == {"obFit": "lFit", "obShallow": "dShallow", "obBand": "dBand"}.get(x["id"]) for x in s["picks"])]
+                check(f"6_{k}_every_choice_in_view", got == want and all(x["ok"] and x["tall"] >= 44 and not x["cut"] and x["b"][0] >= 0 and x["b"][2] <= s["W"] and x["b"][3] <= s["H"] for x in s["picks"]), [ids, [x for x in s["picks"] if not x["ok"] or x["tall"] < 44 or x["cut"]]]); check(f"6_{k}_under_the_bar_and_clear", s["tray"] and s["tray"][1] >= s["keyBox"][3] - 2 and not clash({**s, "tools": []}), [s["tray"], s["keyBox"], clash({**s, "tools": []})]); await close(ctx, pg, f"6_{k}")
+            for look, seed in LOOKS.items():
+                ctx, pg = await page(**seed); await press(pg, "#modes [data-mode=gray]", 400); await shot(pg, f"390-{look}-tray"); low = await pg.evaluate(CONTRAST); check(f"6_{look}_readable", not low, low); await ctx.close()
+            ctx, pg = await page(); await press(pg, "#modes [data-mode=gray]"); s = await press(pg, "#botStyle [data-tone=sharp]", 600); check("7_two_taps_to_a_style_and_temps_steps_aside", s["mode"] == "gray" and s["tone"] == "sharp" and s["tray"], [s["mode"], s["tone"], s["tray"]])
+            s = await press(pg, "#botOpts [data-opt=lHigh]", 400); check("7_a_switch_works_there", s["high"] is True and s["tray"], s["high"]); await pg.keyboard.press("Escape"); s = await st(pg); check("7_escape_closes_it_and_gives_the_keyboard_back", not s["tray"] and s["focus"] == "gray", [s["tray"], s["focus"]])
+            s = await press(pg, "#btnTemps", 500); check("7_temps_comes_back_with_its_button", s["mode"] == "temps", s["mode"]); await press(pg, "#modes [data-mode=gray]"); s = await press(pg, "#botOpts [data-opt=dBand]", 500); check("7_a_switch_over_temps_steps_it_aside_too", s["mode"] == "gray" and s["bands"] is True, [s["mode"], s["bands"]])
+            await pg.touchscreen.tap(200, 600); s = await st(pg, 700); check("7_a_touch_on_the_map_only_closes_it", not s["tray"] and not s["read"], [s["tray"], s["read"]]); await press(pg, "#modes [data-mode=gray]"); s = await press(pg, "#modes [data-mode=gray]"); check("7_a_third_tap_closes_it", not s["tray"] and s["mode"] == "gray", s["tray"])
+            await press(pg, "#modes [data-mode=gray]"); s = await press(pg, "#btnLayers", 500); check("7_layers_has_them_too_one_at_a_time", s["opt"] and s["inLayers"] and not s["tray"], [s["opt"], s["inLayers"], s["tray"]]); await press(pg, "#optClose"); await press(pg, "#modes [data-mode=gray]"); s = await press(pg, "#modes [data-mode=chart]", 700); check("7_another_view_closes_it", not s["tray"] and s["under"] == "chart", [s["tray"], s["under"]])
+            s = await press(pg, "#modes [data-mode=chart]", 400); check("7_the_other_views_choices_are_in_layers", s["opt"] and not s["tray"], s["opt"]); await press(pg, "#optClose"); await close(ctx, pg, "7")
+            ctx, pg = await page(mode="gray", temps=False); await pg.evaluate("document.querySelector('#legend').click()"); await pg.wait_for_timeout(200); s = await press(pg, "#modes [data-mode=gray]"); check("7_the_open_key_gives_it_room", s["tray"] and s["tray"][3] < s["H"] - 80 and s["keyBox"][3] - s["keyBox"][1] < 40, [s["tray"], s["keyBox"]]); await pg.set_viewport_size({"width": 844, "height": 390}); s = await st(pg, 500); check("7_turned_sideways_it_goes", not s["tray"], s["tray"]); await close(ctx, pg, "7_key")
+            ctx, pg = await page(); await pg.evaluate("a => window.__fix(...a)", A); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", T); await pg.wait_for_timeout(700); s = await press(pg, "#modes [data-mode=gray]"); check("7_it_closes_an_open_spot", s["tray"] and not s["read"], [s["tray"], s["read"]]); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", T); await pg.wait_for_timeout(500); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", T); s = await st(pg, 700); check("7_and_a_spot_closes_it", s["read"] and not s["tray"], [s["read"], s["tray"]])
+            await pg.click('#goIt'); await pg.wait_for_timeout(300); await pg.evaluate("a => { document.querySelector('#toast').hidden = true; window.__fix(...a); }", A); await press(pg, "#btnLayers", 500); s = await press(pg, "#btnTemps", 500) if False else await st(pg); check("7_in_go_to_the_views_are_in_layers_as_before", s["nav"] and s["opt"] and not s["tray"] and len(s["tabs"]) == 4 and all(t["tall"] >= 44 for t in s["tabs"]), [s["opt"], [(t["id"], t["tall"]) for t in s["tabs"]]]); await close(ctx, pg, "7_goto")
+
+        only = sys.argv[2:]
+        for f in (s_views, s_fold, s_wind, s_other_times, s_still_named, s_tray):
+            if only and f.__name__ not in only: continue
+            try: await f()
+            except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
+        await b.close()
+    print(f"\n{passes} passed, {len(fails)} failed" + (f": {', '.join(fails)}" if fails else ""), flush=True); sys.exit(1 if fails else 0)
+
+if __name__ == "__main__": asyncio.run(main())
