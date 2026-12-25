@@ -1,5 +1,5 @@
 # TEMPORARY: a trial of daily.yml's jobs that publishes nothing (plans/deploy-tests-in-parts.md). Never on main.
-name: "Trial: deploy in parts (other)"
+name: "Trial: deploy in parts (bad)"
 on:
   push:
     branches: [claude/project-thread-ukvow1]
@@ -10,7 +10,7 @@ concurrency:
   group: trial-parts
   cancel-in-progress: false
 jobs:
-  other_fresh:
+  bad_fresh:
     runs-on: ubuntu-latest
     outputs:
       go: ${{ steps.x.outputs.go }}
@@ -19,9 +19,9 @@ jobs:
     steps:
       - id: x
         run: printf 'go=true\nref=\ngate=run\n' >> "$GITHUB_OUTPUT"
-  other_part:
-    needs: other_fresh
-    if: needs.other_fresh.outputs.go == 'true' && ('push' == 'push' || needs.other_fresh.outputs.gate != 'skip')
+  bad_part:
+    needs: bad_fresh
+    if: needs.bad_fresh.outputs.go == 'true' && ('schedule' == 'push' || needs.bad_fresh.outputs.gate != 'skip')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -37,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ needs.other_fresh.outputs.ref || github.sha }}
+          ref: ${{ needs.bad_fresh.outputs.ref || github.sha }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -49,6 +49,7 @@ jobs:
           keep = [f for f in g if 15 <= t.get(f, 0) <= 40][:9] + ['test_pipeline_fixes.py']
           s['lists']['unsorted'] += [f for f in g if f not in keep]; s['lists']['gate'] = keep
           json.dump(s, open('tools/suites.json', 'w'))
+          f = 'tools/' + keep[0]; x = open(f).read(); open(f, 'w').write("print('FAIL on purpose')\n" + x)
           PY
       - name: Install (the build's pinned versions, and what the tests need)
         run: |
@@ -63,9 +64,9 @@ jobs:
         id: answer
         if: ${{ !cancelled() }}
         run: echo "p${{ matrix.part }}=$(cat "$RUNNER_TEMP/part.json")" >> "$GITHUB_OUTPUT"
-  other_gate:
-    needs: [other_fresh, other_part]
-    if: ${{ !cancelled() && needs.other_fresh.outputs.go == 'true' && needs.other_part.result != 'skipped' }}
+  bad_gate:
+    needs: [bad_fresh, bad_part]
+    if: ${{ !cancelled() && needs.bad_fresh.outputs.go == 'true' && needs.bad_part.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -73,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ needs.other_fresh.outputs.ref || github.sha }}
+          ref: ${{ needs.bad_fresh.outputs.ref || github.sha }}
       - name: "TRIAL: a short list"
         run: |
           python3 - <<'PY'
@@ -87,16 +88,16 @@ jobs:
       - name: The test gate before a code deploy
         id: join
         env:
-          PARTS: ${{ toJSON(needs.other_part.outputs) }}
-          RESULT: ${{ needs.other_part.result }}
+          PARTS: ${{ toJSON(needs.bad_part.outputs) }}
+          RESULT: ${{ needs.bad_part.result }}
         run: |
           printf '%s' "$PARTS" > "$RUNNER_TEMP/parts.json"
           python3 tools/run_gate.py --minified --join "$RUNNER_TEMP/parts.json" --tested "$RUNNER_TEMP/tested"
           [ "$RESULT" = success ] || { echo "::error::a machine did not end well ($RESULT)"; exit 1; }
           echo "code=${{ github.run_attempt }} $(cat "$RUNNER_TEMP/tested")" >> "$GITHUB_OUTPUT"
-  other_build:
-    needs: other_fresh
-    if: needs.other_fresh.outputs.go == 'true'
+  bad_build:
+    needs: bad_fresh
+    if: needs.bad_fresh.outputs.go == 'true'
     runs-on: ubuntu-latest
     # 60, not 30: a push run builds the data (up to about 17 minutes when NOAA is slow) and then runs the test gate (about 15
     # minutes and growing). At 30 the Dec 12 push run for the hourly-data change was cut off inside the gate and never deployed.
@@ -115,13 +116,12 @@ jobs:
         uses: actions/checkout@v5
         continue-on-error: true
         with:
-          ref: ${{ needs.other_fresh.outputs.ref || github.sha }}
+          ref: ${{ needs.bad_fresh.outputs.ref || github.sha }}
       - name: That commit can't be fetched, so the commit that started this run is used (and the gate runs)
         if: steps.code.outcome == 'failure'
         uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
-      - run: echo "// changed" >> web/app.js
       - name: Get the minifier (the next step asks again if npm doesn't answer)
         run: npx --yes esbuild@0.25.0 --version || sleep 15
       # Smaller code for phones (v0.10.0): comments and spaces out, nothing renamed, and every file checked before it replaces
@@ -144,19 +144,19 @@ jobs:
         run: echo "data=x" >> "$GITHUB_OUTPUT"
       - id: shipped
         run: echo "code=${{ github.run_attempt }} $(git rev-parse HEAD) $(cd web && sha256sum app.js depth.js relief.js depthwork.js native.js sw.js home.js pages.js friends.js logpage.js boot.js app.css 2>/dev/null | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-  other_deploy:
-    needs: [other_fresh, other_build, other_gate]
+  bad_deploy:
+    needs: [bad_fresh, bad_build, bad_gate]
     timeout-minutes: 15
     # The build is done, and the gate passed. No gate only when the pick said this commit has passed it (a push always has one); then the build
     # tested itself if it had to build another commit.
-    if: ${{ !cancelled() && needs.other_build.result == 'success' && needs.other_build.outputs.pages == 'true' && (needs.other_gate.result == 'success' || (needs.other_gate.result == 'skipped' && 'push' != 'push' && needs.other_fresh.outputs.gate == 'skip')) }}
+    if: ${{ !cancelled() && needs.bad_build.result == 'success' && needs.bad_build.outputs.pages == 'true' && (needs.bad_gate.result == 'success' || (needs.bad_gate.result == 'skipped' && 'schedule' != 'push' && needs.bad_fresh.outputs.gate == 'skip')) }}
     runs-on: ubuntu-latest
     steps:
       - name: What goes out is what was tested
-        if: needs.other_gate.result == 'success'
+        if: needs.bad_gate.result == 'success'
         env:
-          TESTED: ${{ needs.other_gate.outputs.code }}
-          BUILT: ${{ needs.other_build.outputs.code }}
+          TESTED: ${{ needs.bad_gate.outputs.code }}
+          BUILT: ${{ needs.bad_build.outputs.code }}
         run: |
           [ -n "$TESTED" ] && [ "$TESTED" = "$BUILT" ] || { echo "::error::The build is not what the gate tested (built $BUILT, tested $TESTED), so nothing was published. Run all jobs again."; exit 1; }
       - run: echo "WOULD PUBLISH"
