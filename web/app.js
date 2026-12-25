@@ -2758,7 +2758,11 @@ function trackUI() {
   const sec = (Date.now() - rec.start) / 1000, kn = rec.lastKn, gap = trackGap(rec); trackTell(rec, gap);
   if (!pill.querySelector('span')) pill.innerHTML = '<span></span><b>Stop</b>';   // (made once: a press that lasts over a redraw still counts)
   const nm = `${rec.dist.toFixed(rec.dist < 100 ? 2 : 0)} nm`;   // (both troubles at once are all the button has room for)
-  pill.firstChild.textContent = rec.bad && gap ? `● not saving · ${gap}` : `● ${fmtDur(sec)} · ${rec.bad ? `${nm} · not saving` : `${nm}${gap ? ` · ${gap}` : kn != null ? ` · ${kn.toFixed(1)} kn` : ''}`}`;
+  const why = rec.bad ? 'not saving' : gap, say = t => { pill.firstChild.textContent = t; };
+  say(rec.bad && gap ? `● not saving · ${gap}` : `● ${fmtDur(sec)} · ${nm}${why ? ` · ${why}` : kn != null ? ` · ${kn.toFixed(1)} kn` : ''}`);
+  if (!why) return;
+  const words = document.createRange(); words.selectNodeContents(pill.firstChild);   // a long trip in wide letters on the smallest phone: the trouble stays, the miles wait
+  if (words.getBoundingClientRect().right > pill.lastChild.getBoundingClientRect().left - 2 || pill.scrollWidth > pill.clientWidth) say(rec.bad && gap ? '● not saving' : `● ${fmtDur(sec)} · ${why}`);
 }
 // The line takes only positions good to 60 m. With none for a minute the button says so in the speed's place, and one note says why (N1, Dec 24). rec.at and rec.up: when the last one came in,
 // by the phone's clock and by the time the app has been open, so a clock set back hides nothing. rec.rough: the last one too rough to use
