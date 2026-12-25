@@ -11244,7 +11244,7 @@ const chatDay = ts => { const d = dayGap(ts - chatSkew); return d <= 0 ? 'today'
 const chatAgain = new Set();   // chats read again from the start, once
 async function chatSync(c, full = false) {   // new messages, and the deleted ones dropped (every check lists them: v0.23.1); returns those new here
   await crewReady(c);
-  if (SH && !chatAgain.has(c.i) && crewChat(c.i).some(m => !m.a && typeof m.x === 'string' && m.x.endsWith(SH.tail))) { chatAgain.add(c.i); full = true; }   // came in on an older version, which kept only the words
+  const again = !!SH && !chatAgain.has(c.i) && crewChat(c.i).some(m => !m.a && typeof m.x === 'string' && m.x.endsWith(SH.tail)); if (again) full = true;   // one came in on an older version, which kept only its words
   const rt = await crewKeys(c), old = crewChat(c.i), seen = new Set(old.map(m => m.id)), got = [], gone = new Set();
   let since = full ? 0 : chatNewest(c.i), j = null;
   for (let page = 0; page < 12; page++) {
@@ -11257,7 +11257,8 @@ async function chatSync(c, full = false) {   // new messages, and the deleted on
   const back = sentBack(c, old.concat(got)), cut = srvNow() - CHAT_DAYS * 864e5;
   setCrewChat(c.i, (full ? got : old.concat(got.filter(m => !seen.has(m.id)))).filter(m => m.ts >= cut && !gone.has(m.id)).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
   if (namesDue(c) || got.some(m => crewStranger(c, m.m))) await chatNamesLoad(c);   // someone new: the member list, fresh
-  if (back) chatPaint(c);   // its Delete
+  if (again) chatAgain.add(c.i);
+  if (back || again) chatPaint(c);   // its Delete, or its card
   return got.filter(m => !seen.has(m.id) && !gone.has(m.id));
 }
 async function chatSend(c, x, g = null, a = null) {   // g (v0.30): a group's invite, sent to a friend. a: shared spots or catches (friends.js), already checked; x is then what an older app shows
@@ -11855,7 +11856,7 @@ if (CFG.chatShare && !NATIVE && crewApi() && typeof window.sfcChatShareStart ===
     gps: (la, lo) => gps(L.latLng(la, lo)), placeNote: (la, lo) => placeNote(L.latLng(la, lo)), mpaReady: () => !!MPAS,
     mpaLoad: () => (mpaLoading || (mpaLoading = loadMpa().then(() => { const c = MPAS && chatOn() && crews.find(x => x.i === chatView); if (c) chatPaint(c); setTimeout(() => { mpaLoading = null; }, 20000); }))),
     members: c => { crewMemMemo.delete(c.i); return crewMembers(c); }, memName: (c, m) => { const l = chatNames.get(c.i); return l && l.n[m.mid] ? memberName(l, m.mid) : m.n; }, gone: crewGone, seen: chatSeenNow, log: () => DB.all(),
-    toEnd: () => { const sc = chatScroller(); sc.scrollTop = sc.scrollHeight; }, show: (list, by) => sharedCard(list, by, by === 'you'), save: (list, by) => addSpots(list, by),
+    toEnd: () => { const sc = chatScroller(); sc.scrollTop = sc.scrollHeight; }, show: (list, by) => { chatStop(); $('#crewCard').hidden = true; crewView = null; sheet(false); sharedCard(list, by, by === 'you'); }, save: (list, by) => addSpots(list, by),
     get marks() { return marks; }, get crews() { return crews; }, get chatView() { return chatView; } });
   if (window.sfcT) window.sfcT.share = SH.test;
   if (chatOn()) crewChatOpen(chatView);   // one opened while the app was starting: with its +

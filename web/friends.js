@@ -539,5 +539,5 @@ window.sfcChatShareStart = B => {
   { const s = store.get('shareOut', null); if (s && typeof s === 'object' && !(Math.abs(Date.now() - s.at) < 40e3)) { store.set('shareOut', null); if (typeof s.w === 'string') setTimeout(() => toast(`Your ${s.w.slice(0, 20)} weren’t sent: the app closed before the 10 seconds were up.`, 7000), 1500); } }   // (newer: another window may still be counting)
 
   return { clean, words, tail: TAIL, body, tap, plusHtml, wire, paint, wentAfterAll: (id, a) => { if (failed && failed.id === id && failed.a && JSON.stringify(failed.a) === JSON.stringify(a)) { failed = null; paint(); return true; } return false; },
-    test: { fits, size, pack: () => P && pack(P), state: () => (out ? (out.posting ? 'post' : out.looking ? 'look' : 'count') : failed ? 'fail' : ''), CT_MAX } };
+    test: { clean, fits, size, get marks() { return B.marks; }, pack: () => P && pack(P), state: () => (out ? (out.posting ? 'post' : out.looking ? 'look' : 'count') : failed ? 'fail' : ''), CT_MAX } };
 };

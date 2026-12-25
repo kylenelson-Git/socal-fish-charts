@@ -39,6 +39,7 @@
    "test_plan_backup.py",
    "test_backup_roundtrip.py",
    "test_native_sim.py",
+   "test_chat_share.py",
    "test_v230_chat.py",
    "test_safety_net.py",
    "test_throttle.py",

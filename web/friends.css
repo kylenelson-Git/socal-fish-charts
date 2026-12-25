@@ -21,7 +21,7 @@
 :where(html.night) #crewCard .frwarn { background: #4a3500; color: #ffe2a8; } :where(html.night) #crewCard .frrm { color: #ff8a80; }
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) #crewCard .frwarn { background: #4a3500; color: #ffe2a8; } :where(html:not(.day):not(.sun)) #crewCard .frrm { color: #ff8a80; } }
 /* Spots and catches in a chat (friends.js, sfcChatShareStart) */
-#crewCard .shplus { flex: none; width: 48px; min-width: 48px; height: 48px; padding: 0; border-radius: 24px; display: inline-flex; align-items: center; justify-content: center; background: transparent; color: var(--ink); border: 2px solid var(--sub); }
+html #crewCard .chsend .btn.shplus { flex: none; width: 48px; min-width: 48px; height: 48px; padding: 0; border-radius: 24px; display: inline-flex; align-items: center; justify-content: center; background: transparent; color: var(--ink); border: 2px solid var(--sub); }
 #crewCard .shplus .ic { width: 24px; height: 24px; margin: 0; }
 #crewCard #chShare { margin: 8px 14px 0; } #crewCard #chShare:empty { display: none; }
 #crewCard .shmenu { border: 2px solid var(--sub); border-radius: 14px; overflow: hidden; } #crewCard .shmenu .shrow { padding: 6px 12px; min-height: 64px; } #crewCard .shmenu .shrow:last-child { border-bottom: 0; }
@@ -29,14 +29,16 @@
 #crewCard button.shrow, #crewCard .shpick { cursor: pointer; }
 #crewCard .shrow > .ic { width: 26px; height: 26px; } #crewCard .shrow > img { flex: none; width: 58px; height: auto; }
 #crewCard .shw { flex: 1; min-width: 0; overflow-wrap: anywhere; } #crewCard .shw small { display: block; margin-top: 2px; color: var(--sub); font-size: 14.5px; } #crewCard .shw .shnote { color: var(--ink); }
-#crewCard .shrow .x { flex: none; width: 48px; height: 48px; }
+#crewCard .shrow .x { flex: none; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 24px; background: var(--chip); color: var(--ink); font: inherit; font-size: 22px; line-height: 1; cursor: pointer; }
+#crewCard #shBody > p:not(.shbox) { margin: 12px 14px 0; }
+#crewCard #shBack { min-width: 48px; min-height: 44px; text-align: left; } #crewCard :is(#shAll, #shNone, #shAgain, #shForget, #shWho) { min-height: 46px; }
 #crewCard .shlist { margin: 6px 14px 0; } #crewCard .shlead { font-size: 16px; } #crewCard .shfind { width: 100%; box-sizing: border-box; min-height: 48px; font-size: 17px; }
-#crewCard .shlist summary, #crewCard .shgot summary, #crewCard .shto summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
+#crewCard .shlist summary, #crewCard .shgot summary, #crewCard .shto summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; text-decoration: underline; }
 #crewCard .shpick { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; padding: 0; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); font: inherit; text-align: left; } #crewCard .shpick .shrow { flex: 1; min-width: 0; border: 0; }
 #crewCard .shbx { flex: none; width: 30px; height: 30px; box-sizing: border-box; display: grid; place-items: center; border: 2.5px solid var(--sub); border-radius: 8px; font-weight: 800; font-size: 20px; line-height: 1; }
 #crewCard .shpick[aria-checked="true"] .shbx { background: var(--ink); border-color: var(--ink); color: var(--panel); } #crewCard .shpick[aria-checked="true"] .shbx::after { content: '✓'; }
 #crewCard .shsent { flex: none; color: var(--sub); font-size: 13.5px; }
-#crewCard .shfoot { align-items: center; } #crewCard .shfoot span { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; } #crewCard .shfoot .btn { min-height: 52px; min-width: 104px; justify-content: center; font-size: 18px; } #crewCard .shfoot .linkbtn { min-height: 44px; font-size: 16px; }
+#crewCard .shfoot { align-items: center; } #hgrp > #crewCard .shfoot { bottom: calc(-28px - var(--safe-b, 0px)); } #crewCard .shfoot span { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; } #crewCard .shfoot .btn { min-height: 52px; min-width: 104px; justify-content: center; font-size: 18px; } #crewCard .shfoot .linkbtn { min-height: 44px; font-size: 16px; }
 #crewCard .shto { margin: 6px 14px 8px; padding: 10px 12px; border-radius: 12px; background: var(--chip); color: var(--ink); font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; } #crewCard .shto b { font-size: 19px; } #crewCard .shto small { display: block; color: var(--ink); font-size: 15px; }
 #crewCard .shbox { display: block; margin: 12px 14px 0; padding: 12px; border: 2px solid var(--sub); border-radius: 12px; color: var(--ink); font-size: 17px; line-height: 1.4; } #crewCard #chShare .shbox { margin: 0; } #crewCard .shbox p { margin: 4px 0 0; }
 #crewCard .shall { border-color: #e0a100; } #crewCard .shall b { font-size: 20px; } #crewCard .shgo { border: 2.5px dashed #e0a100; }
