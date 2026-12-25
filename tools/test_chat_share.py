@@ -598,12 +598,15 @@ async def part_k(b):
     check("k_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await a.context.close(); await c.context.close()
 
 async def run():
+    global DEV
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
         async def part(k):
             try: await globals()["part_" + k.lower()](b)
             except Exception as e: check(f"{k.lower()}_ran_to_its_end", False, f"{type(e).__name__}: {str(e)[:700]} line {e.__traceback__.tb_next.tb_lineno if e.__traceback__.tb_next else ''}")   # noqa: BLE001
-        for i in range(0, len(PARTS), 2): await asyncio.gather(*[part(k) for k in PARTS[i:i + 2]])
+        for i in range(0, len(PARTS), 2):
+            if i: DEV.close(); DEV = DevServer()   # its own server for each pair: one takes only so many new groups a day
+            await asyncio.gather(*[part(k) for k in PARTS[i:i + 2]])
         await b.close()
     print(f"\n{n_ok} passed, {len(fails)} failed"); print("FAILED:", fails) if fails else None
 try: asyncio.run(run())
