@@ -19,7 +19,7 @@ from crew_dev import DevServer
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
-PARTS = [p for p in os.environ.get("CHAT_SHARE", "").split(",") if p] or list("ABCDEFG")
+PARTS = [p for p in os.environ.get("CHAT_SHARE", "").split(",") if p] or list("ABCDEFGH")
 SHOTS = os.environ.get("CHAT_SHARE_SHOTS", "")
 DEV = DevServer(); fails, n_ok = [], 0
 def check(name, ok, detail=""):
@@ -419,6 +419,33 @@ async def part_g(b):
         await picker(a, "c"); await a.click("#shAll"); await to_check(a); await see("catches"); await a.click("#shNo"); await picker(a); await tick(a, "South test"); await to_check(a); await a.click("#shSend"); await a.wait_for_timeout(300); await DEV.offline(a.context); await a.wait_for_timeout(600); await see("failed", "#shAgain"); check(f"g_{tag}", not bad and not a.errs, [bad, a.errs]); await a.context.close()
     jobs = [(l, w) for l in LOOKS for w in (390, 320)]
     for i in range(0, len(jobs), 2): await asyncio.gather(*[one(*j) for j in jobs[i:i + 2]])
+
+# ---------- H: a share and typed words in one chat don't disturb each other ----------
+async def part_h(b):
+    a, c = await phone(b, "Skipper", [spot(1), spot(2), spot(3)]), await phone(b, "Deckhand")
+    await ready(a); link = await make(a, "Test boat"); await join(c, link); g = await gid(a); await chat(a); pat = f"**/v1/crews/{g}/chat"; box = "document.querySelector('#chText').value"
+    async def begin(*n): await picker(a); await tick(a, *n); await to_check(a); await a.click("#shSend"); await a.wait_for_timeout(500)
+    await a.fill("#chText", "meet at the"); await begin("Test spot 1"); v = await a.evaluate(box); await gone_out(a); w = await a.evaluate(box)
+    check("h_words_half_typed_stay_through_a_share", v == w == "meet at the" and posts(g) == 1 and await state(a) == "", [v, w, posts(g)])
+    # it arrives and no answer ever comes: after 20 seconds (here 1.5) the app lets go and says so, and the next look finds it
+    sent = []
+    async def hang(route):
+        if route.request.method == "POST": sent.append(1); await route.fetch(url=DEV.base + route.request.url.split(".dev", 1)[1]); return   # (posts doesn't count one passed on from here)
+        await route.fallback()
+    await a.evaluate("() => { const t = window.setTimeout; window.__st = t; window.setTimeout = (f, ms, ...r) => t(f, ms === 20000 ? 1500 : ms, ...r); }")
+    await a.route(pat, hang); await begin("Test spot 2"); await gone_out(a); st, t = await state(a), await text(a, "#chShare"); await a.evaluate("() => { window.setTimeout = window.__st; }"); await a.unroute(pat, hang)
+    check("h_no_answer_in_20_seconds_lets_go_and_says_so", st == "fail" and "may or may not have gone" in t and len(sent) == 1, [st, t, len(sent)])
+    await a.evaluate("sfcT.chat.sync()"); await patient.until(a, "sfcT.share.state() === ''"); said = await a.evaluate(SAID); n = await a.evaluate("sfcT.chat.list().filter(m => m.a).length"); w = await a.evaluate(box)
+    check("h_then_its_found_once_and_the_words_are_untouched", "did go through" in said and "That message did go through" not in said and n == 2 and posts(g) == 1 and len(sent) == 1 and w == "meet at the", [said, n, posts(g), w])
+    # words on their way when a share goes out: each gets there once, and only the words leave the box
+    let = asyncio.Event()
+    async def slow(route):
+        if route.request.method == "POST" and not let.is_set(): await let.wait()
+        await route.fallback()
+    await a.fill("#chText", "meet at the bank"); await a.route(pat, slow); await a.click("#chGo"); await a.wait_for_timeout(300); u = await a.evaluate("document.querySelector('#chGo').textContent"); await begin("Test spot 3"); await a.wait_for_timeout(300); mid = [await a.evaluate(box), await a.evaluate("document.querySelector('#chGo').textContent"), await state(a)]
+    let.set(); await patient.until(a, "document.querySelector('#chText').value === ''"); await gone_out(a); await a.unroute(pat, slow); await got(c); await chat(c); await got(c); l = await c.evaluate("sfcT.chat.list().map(m => m.x)")
+    check("h_words_and_a_share_at_once_both_go_once", u == "Sending…" and mid == ["meet at the bank", "Sending…", "count"] and posts(g) == 3 and l.count("meet at the bank") == 1 and sum(x.startswith("Shared") for x in l) == 3 and await a.evaluate(box) == "", [u, mid, posts(g), l])
+    check("h_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await a.context.close(); await c.context.close()
 
 async def run():
     async with async_playwright() as p:
