@@ -335,6 +335,16 @@ os.environ['SCB_GATE_RUN_EXTRA_S'] = '4'
 rc, out, seen = many({'test_a.py': OK, 'test_stuck.py': STUCK, 'test_c.py': OK}, '--jobs', '2', timeouts={'test_stuck.py': 3})
 del os.environ['SCB_GATE_RUN_EXTRA_S']
 check('a file whose own run never ends is stopped and fails', rc == 1 and '2 passed, 1 failed' in summary(out) and 'FAILED: test_stuck.py' in out, out)
+WHY = "print('NOTE try 1 of 3 was slow'); print('FAIL the tide\\n     it read 3.1, not 4.0\\n     second line'); print('\\n'.join(f'PASS {i}' for i in range(60))); print('     a detail of nothing'); print('\\n'.join('PASS' for i in range(30)))\n"
+rc, out, seen = many({'test_a.py': WHY, 'test_b.py': OK}, '--jobs', '2')
+check('a note and a failure early in a long output are shown, the failure with its detail lines (an intermittent one can\'t be asked again)',
+      rc == 1 and 'NOTE try 1 of 3 was slow\nFAIL the tide\n     it read 3.1, not 4.0\n     second line' in out and 'a detail of nothing' not in out and 'PASS 5\n' not in out, out)
+MANY = "print('\\n'.join('FAIL %d\\n' % i + '\\n'.join('     more' for _ in range(5)) for i in range(50))); print('FAIL last\\n' + '     more\\n' * 130 + 'FAIL after\\n' + 'PASS\\n' * 30)\n"
+rc, out, seen = many({'test_a.py': MANY, 'test_b.py': OK}, '--jobs', '2')
+check('and no number of detail lines hides a failure', rc == 1 and all(f'\nFAIL {i}\n' in out for i in [*range(50), 'last', 'after']) and out.count('     more') <= 60, out)
+NOTES = "print('\\n'.join('NOTE %d\\n     detail' % i for i in range(130))); print('FAIL the last\\n     why it failed\\n' + 'PASS\\n' * 30)\n"
+rc, out, seen = many({'test_a.py': NOTES, 'test_b.py': OK}, '--jobs', '2')
+check('and no number of notes hides a failure or its details', rc == 1 and '\nFAIL the last\n     why it failed\n' in out and out.count('\nNOTE ') == 60, out)
 stray = f'test_stray{os.getpid()}.py'
 rc, out, seen = many({stray: STRAY, 'test_b.py': SLOW}, '--jobs', '2')
 def running(word): return [p for p in filter(str.isdigit, os.listdir('/proc')) if os.path.exists(f'/proc/{p}/cmdline') and word in open(f'/proc/{p}/cmdline', 'rb').read()]
