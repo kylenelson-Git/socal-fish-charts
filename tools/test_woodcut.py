@@ -133,8 +133,10 @@ async def main():
             await pg.evaluate("(b => b.getAttribute('aria-pressed') !== 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#btnLayers').click()"); await pg.wait_for_timeout(450)
             up(await pg.evaluate("[...document.querySelectorAll('#optPanel .scrolls button')].filter(e => e.getClientRects().length).length > 5"), f"{n}_bottom_switches"); await screen(pg, f"{n}_bottom_layers", look, taller=8); await pg.evaluate("document.querySelector('#optClose').click()")   # the bottom's rows of switches, which scroll sideways
             await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(300)
-            if await pg.evaluate("(d => d && d.getClientRects().length > 0)(document.querySelector('.wbday'))"):
-                await pg.evaluate("[...document.querySelectorAll('.wbday')].find(e => e.getClientRects().length).click()"); await pg.wait_for_timeout(400); await screen(pg, f"{n}_days", look); await pg.evaluate("[...document.querySelectorAll('.wbday')].find(e => e.getClientRects().length).click()"); await pg.wait_for_timeout(200)
+            await pg.evaluate("(b => b.getClientRects().length && b.getAttribute('aria-expanded') !== 'true' && b.click())(document.querySelector('#btnFc'))"); await pg.wait_for_timeout(300)   # the days are folded behind the Forecast button
+            if up(await pg.evaluate("[...document.querySelectorAll('.wbday')].some(e => e.getClientRects().length > 0)"), f"{n}_days"):
+                await screen(pg, f"{n}_forecast", look)
+                await pg.evaluate("[...document.querySelectorAll('.wbday')].find(e => e.getClientRects().length).click()"); await pg.wait_for_timeout(400); await screen(pg, f"{n}_days", look); await pg.evaluate("[...document.querySelectorAll('.wbday')].find(e => e.getClientRects().length).click(); document.querySelector('#btnFc').click()"); await pg.wait_for_timeout(200)
             await pg.evaluate("document.querySelector('#crAll').click()"); await pg.wait_for_timeout(300); await screen(pg, f"{n}_credits", look); await pg.evaluate("document.querySelector('#crAll').click()")
             for name, ll in (("spot", OPEN), ("shut", SHUT)):
                 await at(pg, ll, 10); await pg.evaluate("([a, o]) => { sfcT.map.fire('click', { latlng: L.latLng(a, o) }); }", list(ll)); await pg.wait_for_timeout(800); await screen(pg, f"{n}_{name}", look, taller=8)

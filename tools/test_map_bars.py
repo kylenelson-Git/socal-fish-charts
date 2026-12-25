@@ -3,7 +3,7 @@ wanting to look at predictions", "a better layout to find the bottom filters"; K
 The views stand in one long thin row. The forecast's hours and the day pickers are folded behind one Forecast button, which carries the time whenever the map
 shows any time but now. Bottom, tapped again, opens one tray with its five styles and eight switches.
     python3 tools/run_gate.py --only test_map_bars.py   (one part: python3 tools/test_map_bars.py URL s_tray)"""
-import asyncio, datetime, json, os, sys
+import asyncio, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -51,13 +51,21 @@ async def until(pg, js, timeout=20000):
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(vp=(390, 844), init="", **state):
+        async def page(vp=(390, 844), init="", at=0, files=None, **state):   # at: hours after FIX; files: {name: function(json) -> json, or None for a missing file}
             touch = vp[0] != 1280
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=touch, has_touch=touch, reduced_motion='reduce', timezone_id='America/Los_Angeles', service_workers='block')
             await ctx.add_init_script(GPS + "if (!localStorage.getItem('sfc.test')) { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.tipsSeen', '1'); "
                 + f"localStorage.setItem('sfc.state', {json.dumps(json.dumps({'port': 2, 'mode': 'temps', 'under': 'gray', 'speed': 20, 'screen': 'day', **state}))}); }}" + init)
-            pg = await ctx.new_page(); pg.errs = []; pg.on("pageerror", lambda e: pg.errs.append(str(e)[:200])); await pg.clock.install(time=FIX)
-            await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort()); await start(pg); return ctx, pg
+            pg = await ctx.new_page(); pg.errs = []; pg.on("pageerror", lambda e: pg.errs.append(str(e)[:200])); await pg.clock.install(time=FIX + datetime.timedelta(hours=at))
+            await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            for name, f in (files or {}).items():
+                def giver(f):
+                    async def give(r):
+                        if f is None: return await r.fulfill(status=404, body='')
+                        a = await r.fetch(); await r.fulfill(status=200, content_type='application/json', body=json.dumps(f(await a.json())))
+                    return give
+                await pg.route(f"**/data/{name}.json*", giver(f))
+            await start(pg); return ctx, pg
         async def start(pg):
             await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await until(pg, "sfcT.wind ? !!sfcT.wind() : true"); await until(pg, "sfcT.layers.ready()"); await pg.wait_for_timeout(400)
             await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(500); await pg.evaluate("document.querySelector('#toast').hidden = true")
@@ -96,7 +104,7 @@ async def main():
             for k in ("320", "390", "side"):
                 ctx, pg = await page(SIZES[k], cur="now"); s = await press(pg, "#modes [data-mode=wind]", 900); check(f"3_{k}_wind_opens_folded_at_now", s["mode"] == "wind" and not s["wx"] and s["fc"] == "Now ▴ Forecast", [s["wx"], s["fc"]])
                 o = await press(pg, "#btnFc", 600); check(f"3_{k}_a_tap_shows_the_hours", o["wx"] and "now" in o["wxText"] and not clash(o), [o["wx"], o["wxText"], clash(o)]); await shot(pg, f"{k}-wind-open")
-                h = await hour(pg, 8); n = h["wxText"].split(" · ")[0]; s = await press(pg, "#btnFc", 600); await shot(pg, f"{k}-wind-away"); check(f"3_{k}_folded_at_another_hour_the_button_says_it", not s["wx"] and s["fc"] == f"{n} ▴ Forecast" and s["fcAway"] and s["now"] and not clash(s) and not any(x["cut"] for x in s["row"]), [n, s["fc"], s["now"], clash(s)])
+                h = await hour(pg, 8); n = h["wxText"].split(" · ")[0]; s = await press(pg, "#btnFc", 600); await shot(pg, f"{k}-wind-away"); check(f"3_{k}_folded_at_another_hour_the_button_says_it", not s["wx"] and s["fc"] == (f"{n} ▴" if k == "320" else f"{n} ▴ Forecast") and s["fcAway"] and s["now"] and not clash(s) and not any(x["cut"] for x in s["row"]), [n, s["fc"], s["now"], clash(s)])
                 check(f"3_{k}_now_takes_a_44_point_tap", next((x["tall"] >= 44 and x["ok"] and x["b"][2] - x["b"][0] >= 40 for x in s["row"] if x["id"] == "fcNow"), False), s["row"])
                 s = await press(pg, "#fcNow", 500); check(f"3_{k}_one_tap_back_to_now", s["fc"] == "Now ▴ Forecast" and not s["now"] and not s["fcAway"], s["fc"]); s = await press(pg, "#btnFc", 500); check(f"3_{k}_and_the_hours_agree", "now" in s["wxText"] and not s["wxNow"], s["wxText"]); await close(ctx, pg, f"3_{k}")
             ctx, pg = await page(); await press(pg, "#modes [data-mode=wind]", 900); await press(pg, "#btnFc", 500); s = await press(pg, "#wxPlay", 1900); s = await press(pg, "#btnFc", 300); t = s["fc"]; s = await st(pg, 2400); check("3_folding_stops_a_playing_forecast", s["fc"] == t and s["fcAway"], [t, s["fc"]]); s = await press(pg, "#btnFc", 400); check("3_opened_again_it_stands_still_at_that_hour", not s["playing"] and s["wxText"].split(" · ")[0] in t, [s["wxText"], t])
@@ -133,8 +141,40 @@ async def main():
             ctx, pg = await page(); await pg.evaluate("a => window.__fix(...a)", A); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", T); await pg.wait_for_timeout(700); s = await press(pg, "#modes [data-mode=gray]"); check("7_it_closes_an_open_spot", s["tray"] and not s["read"], [s["tray"], s["read"]]); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", T); await pg.wait_for_timeout(500); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", T); s = await st(pg, 700); check("7_and_a_spot_closes_it", s["read"] and not s["tray"], [s["read"], s["tray"]])
             await pg.click('#goIt'); await pg.wait_for_timeout(300); await pg.evaluate("a => { document.querySelector('#toast').hidden = true; window.__fix(...a); }", A); await press(pg, "#btnLayers", 500); s = await press(pg, "#btnTemps", 500) if False else await st(pg); check("7_in_go_to_the_views_are_in_layers_as_before", s["nav"] and s["opt"] and not s["tray"] and len(s["tabs"]) == 4 and all(t["tall"] >= 44 for t in s["tabs"]), [s["opt"], [(t["id"], t["tall"]) for t in s["tabs"]]]); await close(ctx, pg, "7_goto")
 
+        async def s_review():   # what the fresh review found (Dec 25)
+            src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web', 'app.js')).read(); names = re.findall(r"^(?:async )?function (\w+)\(", src, re.M); twice = sorted({n for n in names if names.count(n) > 1}); check("8_no_two_functions_share_a_name", not twice, twice)   # (the later one silently replaces the earlier: this took every current forecast away)
+            tap = lambda pg: pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", (32.80, -117.45)); read = "document.querySelector('#readout').textContent"
+            ctx, pg = await page(cur="now"); await tap(pg); await pg.wait_for_timeout(900); await pg.evaluate("document.querySelector('#rdMore').click()"); await pg.wait_for_timeout(500); t = await pg.evaluate(read); check("8_a_spot_has_its_current_forecast", "First forecast" in t or "Next" in t and "uphill" in t, t[:900]); await pg.evaluate("document.querySelector('#readout .x').click()")
+            await press(pg, "#btnFc"); await press(pg, "#curDay", 1500); await press(pg, "#wbShelf .fu button", 800); await press(pg, "#btnFc"); r = await pg.evaluate("sfcT.layers.reading(32.80, -117.45)"); check("8_a_forecast_current_reads_at_a_point", bool(r and r.get("cur") and r["cur"].get("kind") == "fc"), r); await tap(pg); await pg.wait_for_timeout(900); t = await pg.evaluate(read); check("8_and_in_its_card", "No forecast here at this hour" not in t and "kn" in t, t[:500]); await close(ctx, pg, "8_cur")
+            # what isn't now is never called now
+            ctx, pg = await page(mode="wind", at=24 * 7); s = await st(pg, 600); await shot(pg, "390-old-wind"); check("8_an_old_wind_forecast_says_so", s["fc"] == "Wed 11 AM ▴ Old forecast" and s["fcAway"] and not s["now"] and not clash(s) and not any(x["cut"] for x in s["row"]), [s["fc"], s["now"], clash(s), s["row"]]); s = await press(pg, "#btnLayers", 500); check("8_with_layers_open_too", s["wx"] and "old forecast" in s["wxText"], [s["wx"], s["wxText"]]); await close(ctx, pg, "8_old")
+            def late(d):
+                for g in d["grids"]:
+                    if "nowEnd" in g: g["nowEnd"] = g["dayEnd"] = "2026-12-12T05:00Z"
+                return d
+            for n, kw, want in (("average", dict(cur="day"), "24 h avg ▴ Currents"), ("yesterdays_radar", dict(cur="now", files={"currents": late}, at=12.4), "Latest Dec 11 ▴ Currents"), ("no_radar", dict(cur="now", files={"currents": late}, at=18), "No radar ▴ Currents")):
+                for k in ("320", "390"):
+                    ctx, pg = await page(SIZES[k], **kw); s = await st(pg); await shot(pg, f"{k}-{n}"); check(f"8_{k}_{n}_is_not_called_now", s["fc"] == want and not s["now"] and not clash(s) and not any(x["cut"] for x in s["row"]), [s["fc"], s["now"], clash(s), s["row"]]); await ctx.close()
+            # the smallest phones, also with wider letters: Now never under a round button
+            WIDE = "addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = '* { font-family: \"DejaVu Sans\", Verdana, sans-serif !important; }'; document.adoptedStyleSheets ? (() => { const c = new CSSStyleSheet(); c.replaceSync(s.textContent); document.adoptedStyleSheets = [c]; })() : document.head.append(s); });"
+            for vp in ((320, 568), (360, 640), (375, 667)):
+                for wide in (False, True):
+                    ctx, pg = await page(vp, init=WIDE if wide else "", mode="wind"); s = await hour(pg, 24); n = f"8_{vp[0]}{'_wide' if wide else ''}"; await shot(pg, n); check(f"{n}_the_hour_and_now_fit", s["fcAway"] and s["now"] and all(x["ok"] and not x["cut"] for x in s["row"]) and not clash(s), [s["fc"], s["row"], clash(s)]); await ctx.close()
+            # two layers at two times
+            ctx, pg = await page(cur="now", temps=False, wxCur=True, wxTemps=False, mode="wind"); s = await hour(pg, 24); check("8_wind_ahead_over_todays_currents_is_flagged", "Different days" in s["dif"] and not clash(s), [s["fc"], s["dif"], clash(s)]); s = await hour(pg, 0); s = await press(pg, "#fcNow", 500) if s["now"] else s; check("8_and_not_when_both_are_now", not s["dif"], s["dif"])
+            await press(pg, "#btnFc"); await press(pg, "#curDay", 1500); await press(pg, "#wbShelf .fu button", 800); s = await press(pg, "#btnFc", 500); await pg.evaluate("a => window.__fix(...a)", A); await tap(pg); await pg.wait_for_timeout(700); await pg.click('#goIt'); await pg.wait_for_timeout(300); await pg.evaluate("a => { document.querySelector('#toast').hidden = true; window.__fix(...a); }", A); s = await st(pg, 600); s = s if "navdash" in s["cls"] else await press(pg, "#navDashBtn", 600); await shot(pg, "390-goto-two-times"); check("8_go_tos_big_panel_names_currents_ahead", s["wx"] and "currents Sat" in s["wxText"], [s["wx"], s["wxText"]]); await close(ctx, pg, "8_two")
+            # held sideways with Go To's small panel: the hours take the day buttons' place
+            ctx, pg = await page(SIZES["side"], cur="now", navDash=False); await pg.evaluate("a => window.__fix(...a)", A); await tap(pg); await pg.wait_for_timeout(700); await pg.click('#goIt'); await pg.wait_for_timeout(300); await pg.evaluate("a => { document.querySelector('#toast').hidden = true; window.__fix(...a); }", A); await st(pg, 600); await press(pg, "#btnFc"); s = await press(pg, "#curDay", 1500); await shot(pg, "side-goto-shelf"); check("8_sideways_the_shelf_clears_go_to", s["nav"] and s["shelf"] and not s["dash"] and s["shelf"][1] >= s["nav"][3] and (not s["difBox"] or s["difBox"][1] >= s["nav"][3]), [s["nav"], s["shelf"], s["difBox"]]); await close(ctx, pg, "8_side")
+            # a switch that is on, hidden by the temperatures: a tap shows it, never turns it off
+            ctx, pg = await page(bands=False); await press(pg, "#modes [data-mode=gray]"); on = [x["id"] for x in (await st(pg))["picks"] if x["on"] and x["id"] in SWITCHES]; check("8_some_switch_is_on_over_temps", bool(on), on); s = await press(pg, f"#botOpts [data-opt={on[0]}]", 500); check("8_a_tap_shows_what_was_hidden", s["mode"] == "gray" and any(x["id"] == on[0] and x["on"] for x in s["picks"]), [on, s["mode"], [x["id"] for x in s["picks"] if x["on"]]]); s = await press(pg, f"#botOpts [data-opt={on[0]}]", 500); check("8_and_the_next_turns_it_off", not any(x["id"] == on[0] and x["on"] for x in s["picks"])); await close(ctx, pg, "8_tray")
+            # keyboard, and a missing file
+            ctx, pg = await page(mode="gray", temps=False); await press(pg, "#btnFc", 400); await pg.focus("#fcCur"); await pg.keyboard.press("Enter"); s = await st(pg, 700); check("8_the_keyboard_goes_on_to_the_day", s["focus"] == "curDay", s["focus"]); await press(pg, "#btnCur", 400); await pg.focus("#fcWind"); await pg.keyboard.press("Enter"); s = await st(pg, 900); check("8_and_to_the_winds_hours", s["focus"] in ("wxPlay", "wxSlider"), s["focus"]); await pg.keyboard.press("Escape"); s = await st(pg); check("8_escape_folds_the_forecast", s["fcOpen"] == "false" and s["focus"] == "btnFc", [s["fcOpen"], s["focus"]]); await close(ctx, pg, "8_keys")
+            ctx, pg = await page(mode="gray", temps=False, files={"wind": None}); await press(pg, "#modes [data-mode=wind]", 900); s = await press(pg, "#btnFc", 500); t = await pg.evaluate("document.querySelector('#fcRow').innerText"); await shot(pg, "390-no-wind-file"); check("8_a_missing_wind_forecast_says_so", s["dayRow"] and "wind forecast" in t.lower() and not clash(s), [s["dayRow"], t]); await close(ctx, pg, "8_missing")
+            # letters 30% larger on the smallest phone: no word leaves its button in the tray
+            ctx, pg = await page((320, 568)); await press(pg, "#modes [data-mode=gray]", 400); await pg.evaluate("for (const [e, s] of [...document.querySelectorAll('#botBar button, #botBar h6, #botBar .optrow')].map(e => [e, parseFloat(getComputedStyle(e).fontSize)])) e.style.fontSize = s * 1.3 + 'px'"); s = await st(pg); await shot(pg, "320-tray-large"); check("8_larger_letters_stay_in_their_buttons", s["picks"] and not any(x["cut"] for x in s["picks"]), [(x["t"], x["b"]) for x in s["picks"] if x["cut"]]); await ctx.close()
+
         only = sys.argv[2:]
-        for f in (s_views, s_fold, s_wind, s_other_times, s_still_named, s_tray):
+        for f in (s_views, s_fold, s_wind, s_other_times, s_still_named, s_tray, s_review):
             if only and f.__name__ not in only: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])

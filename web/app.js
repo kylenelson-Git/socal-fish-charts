@@ -3502,7 +3502,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   swCheck = async () => { if (!swReg) return false; try { await swReg.update(); return !!(swReg.installing || swReg.waiting); } catch (e) { return false; } };
 }
 // first-visit tips: one small strip at a time under the views, never a card over the map. A view's own tip uses the same strip, and waits while these run
-const MAP_TIPS = ['Tap the water for its depth, temperature and current.', 'Temps and Currents are at the lower left. Tap a day to change it.', 'Layers, lower right, has spots, reserves and map tools.',
+const MAP_TIPS = ['Tap the water for its depth, temperature and current.', 'Temps and Currents are at the lower left. Forecast, beside them, has other days.', 'Layers, lower right, has spots, reserves and map tools.',
   'Save a spot or log a catch, lower right. They stay on this phone.', 'The Home button, top left, has conditions, tides, bait and Plan.'];
 let tipAt = -1, tipTimer = 0;   // tipAt: which of these shows, -1 none
 function tipDraw(text, buttons) { const el = $('#tipStrip'); if (!text && el.contains(document.activeElement)) $('#map').focus({ preventScroll: true }); $('.tiptext').textContent = text; for (const id of ['#tipNext', '#tipClose']) $(id).hidden = !buttons; $('#tipNext').textContent = tipAt === MAP_TIPS.length - 1 ? 'Got it' : 'Next'; el.hidden = !text; }
@@ -3741,7 +3741,7 @@ function optsUI() {
   $('#obFit').hidden = S.tone !== 'relief'; $('#obShallow b').textContent = `${S.dShallowFt} ft`;
   { const n = nightNow(), b = $('#btnNight'); b.classList.toggle('on', n); b.setAttribute('aria-pressed', n); }
 }
-$('#botBar').addEventListener('click', e => { if (trayOn && S.mode === 'temps' && e.target.closest('button')) { dayPick++; tempsSet(false); } }, true);   // picked over the temperatures: they step aside, or the choice wouldn't show (the Temps button brings them back)
+$('#botBar').addEventListener('click', e => { const b = e.target.closest('button'); if (!trayOn || S.mode !== 'temps' || !b) return; if (b.dataset.opt && $('#' + b.dataset.opt).checked) e.stopPropagation(); dayPick++; tempsSet(false); }, true);   // picked over the temperatures: they step aside, or the choice wouldn't show (the Temps button brings them back). A switch that was on under them is only shown, never turned off unseen
 $('#botStyle').onclick = e => { const b = e.target.closest('button[data-tone]'); if (!b) return; S.tone = b.dataset.tone; apply();
   if (S.tone === 'relief') toast(map.getZoom() < 9 ? 'Relief: zoom in a little for the depth colors.' : `Relief: ${S.cvd ? 'yellow shallows to blue' : 'red shallows to blue'} deep water, lit from the northwest, with the chart hidden. Slide “Chart on top” to bring it back.`, 3600, 'under');
   else if (S.tone === 'sharp') toast('Sharp: light from the northwest, relief exaggerated. Ledges, banks and canyon walls stand out.', 3200, 'under');
@@ -4104,22 +4104,32 @@ function wbUI() {   // the two buttons, and the tag that says their days differ
   const at = curDayNow(), nw = curNowIs(); set('#wbC', c, at, at ? wkOld(curSel.t) ? lab(at) : dayWord(at) : nw.word, at ? hourTxt(curSel.t) : nw.two, 'Currents');
   if ((shelfOf === 'temps' && !t) || (shelfOf === 'cur' && !c)) shelf(null);
   fcUI();
-  $('#difDays').hidden = !(t && c && td && td !== (at || nw.day || laDay(new Date())));
 }
 // ---------- one Forecast button (Kyle, Dec 25: "I only want that to show if the user is wanting to look at predictions") ----------
 // The wind's hours and the day pickers are folded behind it at every start. Whenever the map shows any time but now, the button carries that time, with Now beside it.
 let fcOpen = false;
-function fcAt() {   // the time the map shows, when it isn't now: { txt, past }
-  if (S.mode === 'wind' && W && wxF != null && wxFrame() !== wxNowIdx()) { const t = W.T[wxFrame()]; return { txt: wxWhen(t), past: t < Date.now() }; }
-  if (curShown() !== 'off' && curSel) return { txt: wxWhen(curSel.t), past: curSel.k === 'past' };
-  return tempsOn() && S.ov === 'temp' && dayIdx != null && HIST ? { txt: lab(HIST.days[dayIdx].day), past: true } : null;
+// What the map shows when that isn't now: { txt, sub, hot: marked, back: Now brings it back }. A forecast that has run out, the 24-hour average, yesterday's radar and no radar are never called now
+function fcShown() {
+  const at = (t, sub) => ({ txt: wxWhen(t), sub: sub || (t < Date.now() ? 'Earlier' : 'Forecast'), hot: true, back: !sub }), cur = curShown() !== 'off', back = tempsOn() && S.ov === 'temp' && dayIdx != null && HIST;
+  if (S.mode === 'wind' && W) { const t = W.T[wxFrame()]; if (W.T[W.t.length - 1] < Date.now()) return { ...at(t, 'Old forecast'), back: !!(back || (cur && curSel)) }; if (wxF != null && wxFrame() !== wxNowIdx()) return at(t); }
+  if (cur && curSel) return at(curSel.t);
+  if (back) return { txt: lab(HIST.days[dayIdx].day), sub: 'Earlier', hot: true, back: true };
+  const nw = cur && (C || document.body.dataset.ready === '1') ? curNowIs() : null;
+  return nw && (nw.word === 'Latest' || /avg|No radar/.test(nw.two)) ? { txt: nw.word === 'Latest' ? `Latest ${nw.two}` : nw.two, sub: 'Currents' } : null;
 }
+const fcSmall = window.matchMedia ? matchMedia('(max-width: 375px)') : null; if (fcSmall && fcSmall.addEventListener) fcSmall.addEventListener('change', () => fcUI());
 function fcUI() {
-  const b = $('#btnFc'), at = fcAt(), t = !$('#tempsDay').hidden, c = !$('#curDay').hidden, none = !t && !c && S.mode !== 'wind';
-  b.classList.toggle('away', !!at && !fcOpen); b.setAttribute('aria-expanded', fcOpen); $('#fcNow').hidden = !at || fcOpen;
-  const [one, two] = fcOpen ? ['Close ▾', 'Forecast'] : [`${at ? at.txt : 'Now'} ▴`, at && at.past ? 'Earlier' : 'Forecast']; b.firstElementChild.textContent = one; b.lastElementChild.textContent = two;
-  b.setAttribute('aria-label', fcOpen ? 'Close the forecast' : `The map shows ${at ? at.txt : 'now'}. Open the forecast and other days`);
-  $('#fcWind').hidden = $('#fcCur').hidden = !none; $('#fcRow').hidden = !fcOpen || !(t || c || none);
+  const b = $('#btnFc'), at = fcShown(), t = !$('#tempsDay').hidden, c = !$('#curDay').hidden, wind = S.mode === 'wind', none = !t && !c && !wind;
+  b.classList.toggle('away', !!at && !!at.hot && !fcOpen); b.setAttribute('aria-expanded', fcOpen); $('#fcNow').hidden = !at || !at.back || fcOpen;
+  let two = fcOpen ? ['Close ▾', 'Forecast'] : [`${at ? at.txt : 'Now'} ▴`, at ? at.sub : 'Forecast'];
+  const m = !fcOpen && at && at.hot && fcSmall && fcSmall.matches && at.txt.match(/^(.+?),? (\d+ [AP]M)$/); if (m) two = at.sub === 'Old forecast' ? [`${m[1]} ▴`, at.sub] : [m[1], `${m[2]} ▴`];   // the smallest phones: the day over the hour, so Now fits beside it
+  b.firstElementChild.textContent = two[0]; b.lastElementChild.textContent = two[1];
+  b.setAttribute('aria-label', fcOpen ? 'Close the forecast' : `The map shows ${!at ? 'now' : at.sub === 'Currents' ? `currents: ${at.txt}` : at.sub === 'Old forecast' ? `an old forecast, ${at.txt}` : at.txt}. Open the forecast and other days`);
+  $('#fcWind').hidden = $('#fcCur').hidden = !none; $('#fcNone').hidden = !wind || !!W; $('#fcRow').hidden = !fcOpen || !(t || c || none || !W);
+  // two layers at two times: temperatures and currents, or the wind and the currents
+  const td = t ? tempsDayNow() : null, cd = c ? curDayNow() || curNowIs().day || laDay(new Date()) : null, wt = wind && W ? W.T[wxFrame()] : null, ct = curSel ? curSel.t : Date.now(), d = $('#difDays');
+  const days = !!cd && ((!!td && td !== cd) || (wt != null && laDay(new Date(wt)) !== cd)), times = !!cd && !days && wt != null && (wxF != null || !!curSel) && Math.abs(wt - ct) > 90 * 6e4;
+  d.lastChild.data = times ? ' Different times' : ' Different days'; d.hidden = !(days || times);
 }
 function fcShow(on) {
   if (fcOpen === on) return; fcOpen = on; if (on) { optShow(false); credShow(false); } else { wxStop(); if (shelfOf) shelf(null); }
@@ -4130,8 +4140,8 @@ $('#fcNow').onclick = async () => {   // everything the map shows, back to now
   wxStop(); if (wxF != null && W) setWxF(wxNowIdx()); if (curSel) { curSel = null; refreshTappedCurrent(); }
   if (dayIdx != null) await pickDay('temps', null); else { dayPick++; apply(); hud(); } $('#btnFc').focus({ preventScroll: true });
 };
-$('#fcWind').onclick = () => $('#modes [data-mode=wind]').click();
-$('#fcCur').onclick = () => $('#btnCur').click();
+$('#fcWind').onclick = () => { $('#modes [data-mode=wind]').click(); $($('#wxBar').hidden ? '#btnFc' : '#wxPlay').focus({ preventScroll: true }); };   // (each button here goes away as it is pressed: the keyboard goes on to what it opened)
+$('#fcCur').onclick = () => { $('#btnCur').click(); $($('#curDay').hidden ? '#btnFc' : '#curDay').focus({ preventScroll: true }); };
 // ---------- Bottom's tray: the view that's on, tapped again, opens its five styles and eight switches under the bar. The same row Layers has, moved there and back ----------
 let trayOn = false; const barTall = window.matchMedia ? matchMedia('(min-height: 481px)') : null, barLong = () => !barTall || barTall.matches;   // (held sideways there's no room under the bar: Layers, as before)
 if (barTall && barTall.addEventListener) barTall.addEventListener('change', () => trayShow(false));
@@ -4185,7 +4195,7 @@ $('#credits').onclick = () => credShow($('#credCard').hidden);
 $('#credCard').onclick = e => { if (e.target.closest('.opx')) credShow(false); };
 function lowClose() { const was = trayOn || shelfOf || !$('#optPanel').hidden || !$('#credCard').hidden; if (was) { shelf(null); optShow(false); credShow(false); } return !!was; }
 map.on('dragstart', () => { optShow(false); credShow(false); });
-addEventListener('keydown', e => { if (e.key === 'Escape' && lowClose()) e.stopPropagation(); });
+addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (lowClose()) e.stopPropagation(); else if (fcOpen && document.activeElement && document.activeElement.closest('#lowLeft, #wxBar')) { fcShow(false); $('#btnFc').focus({ preventScroll: true }); e.stopPropagation(); } });
 $('#curDepth').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return; dayPick++; curSel = null;
   S.curDepth = +b.dataset.depth; if (S.cur === 'off') S.cur = S.curLast || 'now'; apply(); legend();
   toast(S.curDepth ? `Current at ${S.curDepth} ft: NOAA’s ocean model (hollow arrows), not a measurement. Tap the water to compare depths.` : 'Current at the surface: HF radar where it reaches.', 4000); };
@@ -7106,12 +7116,13 @@ const wxLow = window.matchMedia ? matchMedia('(max-height: 360px)') : null, wxNo
 if (wxLow && wxLow.addEventListener) wxLow.addEventListener('change', () => wxUI());
 function wxUI() {
   if (wxNoRoom()) { wxStop(); if (wxF != null && W) { setWxF(wxNowIdx()); return; } }
-  const bar = $('#wxBar'), show = S.mode === 'wind' && !!W && !measuring && $('#readout').hidden && (fcOpen || (fcAt() && document.body.matches('.navdash, .opt-open')));   // folded until it's asked for; where the Forecast button is away, another hour keeps its name
+  const away = (fcShown() || {}).hot, bar = $('#wxBar'), show = S.mode === 'wind' && !!W && !measuring && $('#readout').hidden && (fcOpen || (away && document.body.matches('.navdash, .opt-open')));   // folded until it's asked for; where the Forecast button is away, another hour keeps its name
   bar.hidden = !show; fcUI(); if (!show) wxStop(); if (S.mode !== 'wind' || !W) return;
   wxTurn(); const f = wxFrame(), n = W.t.length, now = wxNowIdx(), sl = $('#wxSlider'), hrs = Math.round((W.T[f] - Date.now()) / 36e5);
   sl.max = n - 1; sl.value = f;
   const old = W.T[n - 1] < Date.now();
-  $('#wxLabel').textContent = `${wxWhen(W.T[f])}${f === now ? (old ? ' · old forecast' : ' · now') : hrs > 0 ? ` · in ${hrs < 48 ? hrs + ' h' : Math.round(hrs / 24) + ' days'}` : ` · ${-hrs} h ago`}`;
+  const apart = !document.body.matches('.navdash, .opt-open') ? '' : curShown() !== 'off' && curSel && Math.abs(curSel.t - W.T[f]) > 90 * 6e4 ? `currents ${wxWhen(curSel.t)}` : tempsOn() && S.ov === 'temp' && dayIdx != null && HIST ? `temps ${lab(HIST.days[dayIdx].day)}` : '';   // where the day buttons are away, another layer's own time is named here
+  $('#wxLabel').textContent = `${wxWhen(W.T[f])}${f === now ? (old ? ' · old forecast' : ' · now') : hrs > 0 ? ` · in ${hrs < 48 ? hrs + ' h' : Math.round(hrs / 24) + ' days'}` : ` · ${-hrs} h ago`}${apart ? ` · ${apart}` : ''}`; bar.classList.toggle('apart', !!apart);
   setIc($('#wxPlay'), wxPlayT ? '⏸' : '▶'); $('#wxPlay').setAttribute('aria-label', wxPlayT ? 'Pause' : 'Play the forecast');
   $('#wxNow').disabled = $('#wxNow').hidden = f === now;   // only there when there's somewhere to go back to
   $$('#wxView button').forEach(b => b.classList.toggle('on', b.dataset.v === S.wxv));

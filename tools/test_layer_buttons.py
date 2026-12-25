@@ -203,7 +203,7 @@ async def main():
             ctx, pg, errs = await page(state={"cur": "now"}); await pg.click("#modes [data-mode=wind]"); s = await st(pg, 800)
             check("wind_starts_with_both_off", not s["tBtn"]["on"] and not s["cBtn"]["on"] and "Wind" in s["key"], [s["tBtn"], s["cBtn"], s["key"]])
             s = await press(pg, "#btnTemps", 700); lay = await pg.evaluate("sfcT.layers.on()")
-            check("temperature_over_wind_keeps_the_arrows_and_owns_the_key", s["mode"] == "wind" and "water" in lay and "wind" in lay and "Water temp" in s["key"], [s["mode"], lay, s["key"]])
+            check("temperature_over_wind_keeps_the_arrows_and_owns_the_key", s["mode"] == "wind" and "water" in lay and "wind" in lay and "Water temp" in s["key"], [s["mode"], lay, s["key"]]); await unfold(pg); s = await st(pg); check("and_the_winds_hours_are_a_tap_away", s["wx"] and s["tDay"], [s["wx"], s["tDay"]])
             s = await press(pg, "#modes [data-mode=gray]", 500); check("leaving_wind_brings_each_back", s["tBtn"]["on"] and s["cBtn"]["on"], [s["tBtn"], s["cBtn"]])
             await press(pg, "#btnTemps"); await pg.click("#modes [data-mode=wind]"); s = await st(pg, 500); check("wind_remembers_its_own", s["tBtn"]["on"], s["tBtn"])
             await pg.click("#modes [data-mode=wind]"); s = await st(pg, 500)
