@@ -9,6 +9,7 @@ Invented names only; pinned data and clock (the gate).
     python3 tools/run_gate.py --only test_groups_page.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_groups_page.py)"""
 import asyncio, base64, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('GROUPS_SHOTS', '/tmp/groups-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment, where the gate starts the clock
@@ -101,7 +102,7 @@ async def main():
             init = "try { localStorage.setItem('sfc.test', '1');" + seed(state=state or {"port": 2}, portSet=1, ver="0.36.4", tipsSeen=1) + extra + " } catch (e) {}"
             await ctx.add_init_script(init)
             if big: await ctx.add_init_script("document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '125%'; const s = document.createElement('style'); s.textContent = 'body{font-size:125%}'; document.head.appendChild(s); });")
-            pg = await ctx.new_page(); errs = []; pg.set_default_timeout(15000)
+            pg = await ctx.new_page(); errs = []; patient.limit(pg, 15000)
             pg.on('pageerror', lambda e: errs.append(str(e)[:200]))
             await pg.clock.set_system_time(FIX)
             await pg.route("**/sw.js", lambda r: r.abort())
@@ -124,7 +125,7 @@ async def main():
             except Exception as e: say(f"NOTE evaluate failed: {str(e)[:120]}"); return None
         async def st(pg): return (await ev(pg, ST)) or {k: None for k in ('sec', 'hash', 'home', 'page', 'plan', 'log', 'set', 'title', 'bar', 'mark', 'sheet', 'oldPanel', 'card', 'cardIn', 'kind', 'list', 'back', 'focus', 'sub')}
         async def tap(pg, sel, ms=500):   # a missing control is a failed check later, never a crash here
-            try: await pg.click(sel, timeout=4000)
+            try: await patient.click(pg, sel, 4000)
             except Exception as e: say(f"NOTE could not tap {sel}: {str(e)[:120]}")
             await pg.wait_for_timeout(ms)
         async def back(pg, ms=700): await ev(pg, "history.back()"); await pg.wait_for_timeout(ms)

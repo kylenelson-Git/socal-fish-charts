@@ -208,7 +208,7 @@ def settle(name, report, status):
     if os.path.exists(last) and st.get("box") != box: os.remove(last); print(f"{name}: the last good copy is for another chart box, so it can't stand in")
     if os.path.exists(last) and age is not None and age <= MAX_AGE_H.get(name, 72):
         ok, info = check(name, last)
-        if ok and nasa_copy_old(st, info): ok = False; os.remove(last); print(f"{name}: NASA's copy is too old to stand in (newest day {info['last'][:10]})")
+        if ok and nasa_copy_old(name, st, info): ok = False; os.remove(last); print(f"{name}: NASA's copy is too old to stand in (newest day {info['last'][:10]})")
         if ok:
             os.replace(last, f"in/{name}.csv")
             report[name] = {"ok": True, "stale": True, "from": st["good"], "url": "last good copy", "unknown": bool(r.get("unknown")), **via, **info}
@@ -296,7 +296,8 @@ def goes_budget(elapsed=None):
     elapsed = elapsed_s() if elapsed is None else elapsed
     return int(max(0, min(goes.BUDGET_S, LIMIT_S - GOES_END_S - elapsed)))
 
-# ---------- off by default: SFC_L3S_NASA=1, NASA's copy of the sharp map when NOAA's server fails (l3s_nasa.py, Dec 22, 2026) ----------
+# ---------- off by default: SFC_L3S_NASA=1 and SFC_MUR_NASA=1, NASA's copies of the sharp map and of the gap-free blend when NOAA's
+# servers fail (l3s_nasa.py, Dec 22, 2026; mur_nasa.py, Dec 24, 2026) ----------
 def nasa_budget(elapsed=None):
     """Seconds NASA's copy may take: its own BUDGET_S, or what is left before the NDBC fallback's own end (see above)."""
     import l3s_nasa
@@ -306,31 +307,33 @@ def nasa_in_hand(st):
     """Is the copy in hand NASA's? Code from before this one renews `good` and leaves `via`, so after a rollback `via` alone could credit NOAA's map to NASA."""
     return bool(st.get("via")) and st.get("via_good") == st.get("good")
 
-def nasa_copy_old(st, info):
-    """NASA's copy in hand whose newest day is past l3s_nasa.MAX_DAY_H: asking the catalog renews `good`, so the 72 hours alone wouldn't end it."""
+NASA_COPY = {"m_l3s": "l3s_nasa", "m_mur": "mur_nasa"}   # the feeds NASA can stand in for, and the module that says how
+def nasa_copy_old(name, st, info):
+    """NASA's copy in hand whose newest day is past that map's MAX_DAY_H (84 hours; the blend 132): asking the catalog renews `good`, so the 72 hours alone wouldn't end it."""
     if not nasa_in_hand(st): return False
-    import l3s_nasa
-    return l3s_nasa.too_old(info["last"], NOW)
+    import importlib, l3s_nasa
+    return l3s_nasa.too_old(info["last"], NOW, importlib.import_module(NASA_COPY[name]).MAX_DAY_H)
 
-def sharp_from_nasa(status, report, env):
-    """After NOAA's sharp map: when it failed, NASA's copy of the same map if it is newer than ours or ours is too old to use. When NOAA
+def from_nasa(name, status, report, env):
+    """After NOAA's sharp map (l3s_nasa.py) or the gap-free blend (mur_nasa.py): when it failed, NASA's copy of the same map if it is newer than ours or ours is too old to use. When NOAA
     answered with an older newest day than the NASA copy in hand, NASA's stays (and is kept up to date) until NOAA catches up. When
     NOAA answered with a map past l3s_nasa.MAX_DAY_H (it stalled), NASA's is taken only if it is newer. Any failure leaves things as they were."""
-    name, st, last, part = "m_l3s", status.setdefault("m_l3s", {}), "in/m_l3s.last", "in/.m_l3s.nasa.part"
+    module = NASA_COPY[name]; st, last, part, wrong = status.setdefault(name, {}), f"in/{name}.last", f"in/.{name}.nasa.part", f"{module}_error"
     r, age, ok, info = report.get(name, {}), hours_since(st.get("good")), False, {}; back, stalled = bool(r.get("ok")), False
     try:
-        import l3s_nasa
+        import importlib, l3s_nasa
+        src = importlib.import_module(module)
         if os.path.exists(last) and st.get("box") == [LON0, LAT0, LON1, LAT1] and age is not None and age <= MAX_AGE_H.get(name, 72):
-            ok, info = check(name, last); ok = ok and not nasa_copy_old(st, info)   # (past that age even NOAA's older day is better: its chart says how old it is)
+            ok, info = check(name, last); ok = ok and not nasa_copy_old(name, st, info)   # (past that age even NOAA's older day is better: its chart says how old it is)
         ours = info.get("last") if ok else None
         if back and not (ok and nasa_in_hand(st) and info["last"] > r["last"]):   # NOAA's map is the one in use
             if not l3s_nasa.too_old(r["last"], NOW): st.pop("nasa_refused", None); return
             ok, ours, stalled = True, r["last"], True
         refused = st.setdefault("nasa_refused", {})
-        try: new = l3s_nasa.stand_in(part, ours, ok, refused, now=NOW, env=env, budget=nasa_budget())
+        try: new = l3s_nasa.stand_in(part, ours, ok, refused, now=NOW, env=env, budget=nasa_budget(), src=src, ours_n=info.get("times") if ok and nasa_in_hand(st) else None)
         except l3s_nasa.NasaError as e:
             if not back or stalled: raise
-            new = False; report["l3s_nasa_error"] = str(e)[-300:]; print(f"     {name}: NASA wasn't any help ({e})")
+            new = False; report[wrong] = str(e)[-300:]; print(f"     {name}: NASA wasn't any help ({e})")
         if stalled: print(f"     {name}: NOAA answers, but its newest day is {r['last'][:10]}")
         elif back: print(f"     {name}: NOAA is back, but its newest day ({r['last'][:10]}) is older than NASA's copy")
         if not new and (stalled or not nasa_in_hand(st)): print(f"     {name}: NASA's copy is no newer than ours"); return
@@ -339,10 +342,10 @@ def sharp_from_nasa(status, report, env):
             if not good: raise RuntimeError(f"check: {info}")
             os.replace(part, f"in/{name}.csv")
         else: shutil.copy(last, f"in/{name}.csv")
-        report[name] = {"ok": True, "via": "NASA", "url": "NASA PO.DAAC L3S_LEO_DY-STAR-v2.81", "unknown": bool(r.get("unknown")), "errors": r.get("errors") or [], **({"noaa_ok": True} if back else {}), **info}
+        report[name] = {"ok": True, "via": "NASA", "url": f"NASA PO.DAAC {src.SHORT_NAME}", "unknown": bool(r.get("unknown")), "errors": r.get("errors") or [], **({"noaa_ok": True} if back else {}), **info}
         print(f"OK   {name} (NASA's copy{', nothing newer to take' if not new else ''}): {info}")
     except Exception as e:  # noqa: BLE001
-        report["l3s_nasa_error"] = str(e)[-300:]; print(f"FAIL {name} (NASA's copy): {str(e)[-300:]}")
+        report[wrong] = str(e)[-300:]; print(f"FAIL {name} (NASA's copy): {str(e)[-300:]}")
     finally:
         if os.path.exists(part): os.remove(part)
 
@@ -446,7 +449,7 @@ def main():
     os.makedirs("in", exist_ok=True)
     if sys.argv[1:2] == ["--ostia-only"]:   # a manual test of the Copernicus login
         sys.exit(0 if ostia({}) else 1)
-    login = {k: os.environ.pop(k) for k in ("EARTHDATA_USERNAME", "EARTHDATA_PASSWORD") if k in os.environ}   # for l3s_nasa.py alone: no child process gets it
+    login = {k: os.environ.pop(k) for k in ("EARTHDATA_USERNAME", "EARTHDATA_PASSWORD") if k in os.environ}   # for l3s_nasa.py and mur_nasa.py alone: no child process gets it
     status = load_status()
     for f in os.listdir("in"):   # the last run's files (restored by the workflow's cache step) become this run's fallbacks
         if f.endswith(".csv"): os.replace(os.path.join("in", f), os.path.join("in", f[:-4] + ".last"))
@@ -485,7 +488,8 @@ def main():
                 else: print(f"FAIL m_buoy (NDBC direct): {info}")
             except Exception as e:  # noqa: BLE001
                 print(f"FAIL m_buoy (NDBC direct): {e}")
-        if os.environ.get("SFC_L3S_NASA", "0") == "1" and not force: sharp_from_nasa(status, report, login)
+        if os.environ.get("SFC_MUR_NASA", "0") == "1" and not force: from_nasa("m_mur", status, report, login)   # first: no chart without the blend
+        if os.environ.get("SFC_L3S_NASA", "0") == "1" and not force: from_nasa("m_l3s", status, report, login)
         for name in EXPECT: settle(name, report, status)   # failed downloads fall back to their own last good copy
         json.dump(status, open(STATUS, "w"), indent=1)
         try:   # GOES-West's hourly looks for big_model.py's cloud-gap fill (goes.py, Dec 11, 2026): an extra, never fails the build

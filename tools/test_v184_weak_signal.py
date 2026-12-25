@@ -3,6 +3,7 @@ service worker gives up after 9 seconds and serves the last saved copy (marked a
 Runs its own little server so it can stall the data files:   python3 tools/test_v184_weak_signal.py [web dir]"""
 import asyncio, sys, time, re, threading, http.server, functools
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 WEB = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith('http') else 'web'
 STALL = {'on': False}
 DATA = re.compile(r'/data/(app|currents|curfc|pastcur|now|history|wind|bait|landings|kelp|baja|storms)\.json')

@@ -66,6 +66,7 @@ def lines(report, status, failed):
         stale = [c[0] for c in copies]
         unk = [when(status.get(f, {}).get("unknownSince")) for f in feeds if status.get(f, {}).get("unknownSince")]
         unk = [t for t in unk if t]
+        if key == "m_mur" and report.get("m_mur", {}).get("via") and not stale: unk = []   # NASA's own copy (mur_nasa.py): the same map from its maker, nothing to say unless it is old
         missing = any(not report.get(f, {}).get("ok") for f in feeds) if report else False
         dl, seen = min(copies, key=lambda c: c[0]) if copies else (None, None)
         kept = f" The chart is using the last good copy, from the {say(dl)} download{f' (newest observation {say(seen)})' if seen else ''}." if copies else ""
