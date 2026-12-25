@@ -4,6 +4,7 @@ phone, and an update that arrives never reloads the app over a form, a card or a
     python3 tools/run_gate.py --only test_offline_words.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_offline_words.py)"""
 import asyncio, base64, json, re, sys, time, urllib.request
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 TILES = ("gis.charttools.noaa.gov", "gis.ngdc.noaa.gov")
