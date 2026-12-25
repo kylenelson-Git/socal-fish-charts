@@ -228,6 +228,7 @@ async def part_names(b):
     first = sam.post({"t": "spot", "n": "First spot", "by": "Pat", "la": 33.2, "lo": -117.6})   # already on the phone, kept without who sent it
     old = {"id": "oldpost1", "ts": now_ms() - 3600e3, "t": "spot", "by": "Uncle Joe", "n": "Old kelp", "sp": "", "c": 0, "note": "", "la": 33.4, "lo": -117.7}   # as versions before this one kept it: no m
     ctx, pg = await phone(b, "Mo", [saved(g, me), saved(g2, me2), saved(pal, me3, pr=1, fm=rick.mid)], {"crewPosts": {g["i"]: [old, {**old, "id": first["id"], "ts": first["ts"], "by": "Pat", "n": "First spot"}]}}, extra=PUSH, sw=True, perms=("geolocation", "notifications"))
+    ctx.hook = lambda m, u, d: (lambda j: {**j, "posts": [{"id": "oldpost1", "ts": int(old["ts"]), "ct": "AA", "iv": "AA"}] + j["posts"]}) if m == "GET" and "/posts" in u and g["i"] in u else None   # the group still has it
     await ready(pg); await pg.wait_for_timeout(3500); feed = await pg.evaluate(txt("#grpFeed"))
     check("names_posts_kept_by_an_older_version", "Old kelp" in feed and "Uncle Joe ·" in feed and "Sam ·" in feed and "Pat" not in feed, feed)
     # Sam writes under Pat's name everywhere he can
@@ -690,8 +691,8 @@ async def part_later(b):
     lost = lambda what: (lambda m, u, d: "lost" if m == "POST" and u.endswith(what) else None)
     g = grp("Dana boat"); pat, me = Mem(g, "Pat").make(), Mem(g, "Mo").join(); ctx, pg = await phone(b, "Mo", [saved(g, me)]); await ready(pg)
     # a spot whose answer was lost, then seen by a check: it says so, and Send again 6 minutes later is the same spot
-    await pg.evaluate("sfcT.tellAt(33.4, -117.7)"); await pg.wait_for_timeout(400); await pg.evaluate(spot); await pg.fill("#cwSpot", "Reef nine"); ctx.hook = lost("/posts"); await pg.click("#cwSend"); await pg.wait_for_timeout(1200); ctx.hook = None
-    await pg.evaluate("window.__toasts = []"); await poll(pg, 1500); t = await pg.evaluate(TOASTS); check("later_a_spot_that_got_through_says_so", any("spot did go through" in x for x in t), t)
+    await pg.evaluate("sfcT.tellAt(33.4, -117.7)"); await pg.wait_for_timeout(400); await pg.evaluate(spot); await pg.fill("#cwSpot", "Reef nine"); ctx.hook = lost("/posts"); await pg.evaluate("window.__toasts = []"); await pg.click("#cwSend"); await pg.wait_for_timeout(1200); ctx.hook = None   # (listening from before the tap: the app's own check, 2.5 s after it opens, may be the one that finds it)
+    await poll(pg, 1500); t = await pg.evaluate(TOASTS); check("later_a_spot_that_got_through_says_so", any("spot did go through" in x for x in t), t)
     await pg.evaluate(later, 6); await pg.click("#cwSend"); await pg.wait_for_timeout(1500); check("later_sent_again_after_6_minutes_is_one_spot", len(pat.posts()) == 1, len(pat.posts()))
     # with no check in between: the group is asked first
     await pg.evaluate("sfcT.tellAt(33.4, -117.7)"); await pg.wait_for_timeout(400); await pg.evaluate(spot); await pg.fill("#cwSpot", "Reef ten"); ctx.hook = lost("/posts"); await pg.click("#cwSend"); await pg.wait_for_timeout(1200); ctx.hook = None
