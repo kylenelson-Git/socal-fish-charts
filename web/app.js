@@ -169,7 +169,7 @@ function keptJoin(k, v) {   // v, this copy's list, takes in what's stored now: 
     if (ti.length === 1 && mi.length === 1 && here.has(m) && isGone(k, tIds[i], t) && !changed(m)) { at.gone.add(m); at.heal = true; out.push(m); return m; }
     if (keptTxt(t) === wTxt.get(m)) return m;
     const a = at.form(w), n = at.form(m), c = at.form(t), hurt = keptHurt.get(t) || []; for (const q of new Set([...Object.keys(a), ...Object.keys(c)])) if (JSON.stringify(a[q]) === JSON.stringify(n[q])) {
-      if (n[q] !== undefined && (hurt.includes(q) || (k === 'crews' && c[q] === undefined && ['j', 'm', 'mid'].includes(q)))) { at.heal = true; continue; }   // damaged there, or a group's invite or this phone's key in it is missing, which nothing in the app ever takes out: the stored one is put right
+      if (n[q] !== undefined && (hurt.includes(q) || (k === 'crews' && c[q] === undefined && (q === 'j' || q === 'm' || (q === 'mid' && (c.m === undefined || c.m === n.m)))))) { at.heal = true; continue; }   // damaged there, or a group's invite or this phone's key in it is missing, which nothing in the app ever takes out: the stored one is put right. (A new key with no member id is a group joined again whose join isn't answered yet: an old id beside it would stop the join)
       if (c[q] === undefined) delete m[q]; else m[q] = c[q]; }   // field by field: what was changed here stays
     return m; });
   all.forEach((m, j) => { if (took.has(m) || !here.has(m) || !was.has(m)) return; const b = keptBase(ids[j]);
@@ -10844,7 +10844,7 @@ function crewTellCard(ll) {
       b.disabled = false; sendLbl(); const left = failed.filter(([, e2]) => e2.left).map(([c]) => c), off = failed.filter(([, e2]) => !e2.left);
       if (which) for (const x of which.querySelectorAll('button')) { const ok = sent.some(c => c.i === x.dataset.g); if (ok) { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); } }   // only the ones that didn't go stay picked
       sendLbl();
-      toast(`${sent.length ? `Sent to ${sent.map(c => toWords([c])).join(', ')}. ` : ''}${left.length ? `You left ${left.map(c => toWords([c])).join(', ')} in another window, so nothing was sent there. ` : ''}${!off.length ? '' : off.some(([, e2]) => e2.status === 429) ? 'A group is busy: try it again in a few minutes.' : `Couldn’t reach ${off.length > 1 ? 'the others' : sent.length || left.length ? toWords([off[0][0]]) : off[0][0].pr ? off[0][0].n : 'the group'}. Check your signal and try again.`}`.trim(), 5500);
+      toast(`${sent.length ? `Sent to ${sent.map(c => toWords([c])).join(', ')}. ` : ''}${left.length ? `No longer on this phone: ${left.map(c => toWords([c])).join(', ')}. Nothing was sent there. ` : ''}${!off.length ? '' : off.some(([, e2]) => e2.status === 429) ? 'A group is busy: try it again in a few minutes.' : `Couldn’t reach ${off.length > 1 ? 'the others' : sent.length || left.length ? toWords([off[0][0]]) : off[0][0].pr ? off[0][0].n : 'the group'}. Check your signal and try again.`}`.trim(), 5500);
     };
   });
 }
@@ -11302,7 +11302,7 @@ function crewChatOpen(id) {
       try { await chatSend(c, x); f.value = ''; chatSeenNow(id); chatPaint(c); const sc = chatScroller(); sc.scrollTop = sc.scrollHeight; renderCrews(); }
       catch (e) {
         if (e.status === 401) { crewGone(c); if (c.pr && c.gone) { if (chatView === id) crewChatOpen(id); return; } }   // v0.30: the friendship ended: friends.js said so; the chat shows it ended (no Send)
-        toast(e.left ? `You left ${toWords([c])} in another window, so it wasn’t sent.` : e.status === 429 ? 'The group is busy: try again in a few minutes.' : 'Couldn’t send. Check your signal and try again: your message is still there.', 5000); }
+        toast(e.left ? `No longer on this phone: ${toWords([c])}. Your message wasn’t sent.` : e.status === 429 ? 'The group is busy: try again in a few minutes.' : 'Couldn’t send. Check your signal and try again: your message is still there.', 5000); }
       finally { b.disabled = false; b.textContent = 'Send'; }
     };
     if (!ended) el.querySelector('#chGo').onclick = send;

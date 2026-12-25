@@ -274,10 +274,10 @@ window.sfcFriendsStart = A => {
   const picked = el => { const box = el.querySelector('#cwFriends'); return box ? [...box.querySelectorAll('button.on')].map(b => find(b.dataset.f)).filter(Boolean) : []; };
   async function pickSend(to, g) {   // the friends picked: each gets the invite in your chat with them. True when it went to someone (then no share menu)
     if (!to.length) return false;
-    const inv = { i: g.i, k: g.k, ...(g.j ? { j: g.j } : {}), n: g.n }, x = `Join my code group “${g.n}” on Saltwater Dashboard: ${A.crewLink(g)}`, sent = [], failed = [];
-    for (const c of to) { try { await A.chatSend(c, x, inv); sent.push(c.n); } catch (e) { failed.push(c.n); } }
+    const inv = { i: g.i, k: g.k, ...(g.j ? { j: g.j } : {}), n: g.n }, x = `Join my code group “${g.n}” on Saltwater Dashboard: ${A.crewLink(g)}`, sent = [], failed = [], left = [];
+    for (const c of to) { try { await A.chatSend(c, x, inv); sent.push(c.n); } catch (e) { (e.left ? left : failed).push(c.n); } }
     const and = l => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : l[0]);
-    toast(`${sent.length ? `Sent the invite to ${and(sent)}: they join when they tap Join.` : ''}${failed.length ? ` Couldn’t reach ${and(failed)}: use 📨 Invite someone below when you have signal.` : ''}`.trim(), 6500);
+    toast(`${sent.length ? `Sent the invite to ${and(sent)}: they join when they tap Join.` : ''}${failed.length ? ` Couldn’t reach ${and(failed)}: use 📨 Invite someone below when you have signal.` : ''}${left.length ? ` No longer on this phone: ${and(left)}. Nothing was sent there.` : ''}`.trim(), 6500);
     A.renderCrews();
     return sent.length > 0;
   }
