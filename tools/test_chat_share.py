@@ -13,6 +13,7 @@ read as it was just before it's scrambled (SPY), and "nothing was sent" is count
  I. a lost answer with the app closed in between; the last look before it goes: left and back, a retry minutes later
  J. what the last look compares: a friend no longer confirmed, a catch changed meanwhile, a place that arrives late; more than 10 with noted places
  K. a retry whose first try was refused, with a check in between; two groups; a full phone; a group left on the way; words about an old try
+ L. an old copy of the same share in a long chat isn't the new one; the log form over Stop; sent, with no room to show it
  G. the looks: 390 and 320 px, Day, Night, Bright sun and Night vision
 
     python3 tools/run_gate.py --only test_chat_share.py            (one part: CHAT_SHARE=A,C)
@@ -23,7 +24,7 @@ from crew_dev import DevServer
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
-PARTS = [p for p in os.environ.get("CHAT_SHARE", "").split(",") if p] or list("ABCDEFGHIJK")
+PARTS = [p for p in os.environ.get("CHAT_SHARE", "").split(",") if p] or list("ABCDEFGHIJKL")
 SHOTS = os.environ.get("CHAT_SHARE_SHOTS", "")
 DEV = DevServer(); fails, n_ok = [], 0
 def check(name, ok, detail=""):
@@ -596,6 +597,35 @@ async def part_k(b):
     check("k_a_group_left_on_the_way_keeps_nothing", "Test spot 4" in str(k) and "Test spot 4" not in str(k2), [k, k2])
     await a.evaluate("g => localStorage.setItem('sfc.shareTries', JSON.stringify([{ id: g, j: JSON.stringify({ k: 's', l: [['Old one', 33.1, -117.9, 'pin']] }), keys: ['x'], had: [], looks: 0, at: Date.now() - 15 * 864e5 }]))", g); k = await a.evaluate(TR); await ready(a); k2 = await a.evaluate(TR); check("k_older_than_14_days_goes_at_the_next_opening", "Old one" in str(k) and k2 in (None, "null"), [k, k2])
     check("k_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await a.context.close(); await c.context.close()
+
+# ---------- L: the last look at the joined release ----------
+async def part_l(b):
+    # more messages since than a phone keeps: the same spot shared again and lost isn't taken for the old one
+    a, c = await phone(b, "Skipper", [spot(1), spot(2), spot(3)], patch=(r"CHAT_KEEP\s*=\s*200", "CHAT_KEEP=3")), await phone(b, "Deckhand"); await ready(a); link = await make(a, "Test boat"); await join(c, link); g = await gid(a); await chat(a); pat = f"**/v1/crews/{g}/chat"
+    async def begin(*n): await picker(a); await tick(a, *n); await to_check(a); await a.click("#shSend"); await a.wait_for_timeout(400)
+    async def dead(route):
+        if route.request.method == "POST": await route.abort("connectionreset"); return
+        await route.fallback()
+    async def lost(route):
+        if route.request.method == "POST": await route.fetch(url=DEV.base + route.request.url.split(".dev", 1)[1]); await route.abort("connectionreset"); return
+        await route.fallback()
+    await begin("Test spot 1"); await gone_out(a); DEV.days_later(.01)
+    for i in range(4): await a.fill("#chText", f"word {i}"); await a.click("#chGo"); await a.wait_for_timeout(700)
+    await ready(a); await chat(a); await a.evaluate("sfcT.chat.sync()"); await a.wait_for_timeout(700); kept = await a.evaluate("sfcT.chat.list().map(m => m.x)")
+    await a.route(pat, dead); await begin("Test spot 1"); n0 = posts(g); await gone_out(a); await a.unroute(pat, dead); await a.evaluate("sfcT.chat.sync()"); await a.wait_for_timeout(1200); sd, k = await a.evaluate(SAID), await a.evaluate("localStorage.getItem('sfc.shareTries')")
+    check("l_an_old_copy_isnt_taken_for_the_one_that_was_lost", len(kept) == 3 and not any("Shared" in x for x in kept) and posts(g) == n0 and "did go through" not in sd and await state(a) == "fail" and "Test spot 1" in str(k), [kept, posts(g) - n0, sd, await state(a), k]); await a.evaluate("document.querySelector('#shForget')?.click()")
+    # and one that did arrive is still found there
+    await a.route(pat, lost); await begin("Test spot 2"); await gone_out(a); await a.unroute(pat, lost); await a.evaluate("sfcT.chat.sync()"); await patient.until(a, "sfcT.share.state() === ''"); sd = await a.evaluate(SAID)
+    check("l_one_that_did_arrive_is_still_found", "Your 1 spot did go through" in sd, sd)
+    # sent, and no room to keep it here: said, since the chat can't show it
+    await a.evaluate("() => { window.__si = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (/crewChat/.test(k)) throw new DOMException('full', 'QuotaExceededError'); return window.__si.call(this, k, v); }; }"); n0 = posts(g); await begin("Test spot 3"); await gone_out(a); await a.wait_for_timeout(400); t = await a.evaluate("document.querySelector('#toast').textContent"); await a.evaluate("() => { Storage.prototype.setItem = window.__si; delete window.__si; }")
+    check("l_sent_with_no_room_to_show_it_is_said", posts(g) == n0 + 1 and t == "Sent 1 spot to Test boat. This phone’s storage for the app is full, so the chat here can’t show it.", [posts(g) - n0, t]); await a.context.close(); await c.context.close()
+    # a fish logged by one tap, then straight to the chat: its card is out of Stop's way, and the log form over the chat ends the countdown
+    a, c, g, pat = await pair(b, [spot(1), spot(2)]); await a.evaluate(SHUT); await a.evaluate("document.querySelector('#btnCatch').click()"); await a.wait_for_timeout(900); await a.evaluate("[...document.querySelectorAll('#lfSpecies button')].find(x => /Yellowtail/.test(x.textContent) && x.getClientRects().length).click()"); await a.wait_for_timeout(700); up = await a.evaluate("!document.querySelector('#savedCard').hidden")
+    await chat(a); await begin("Test spot 1"); cov = await a.evaluate("(() => { const r = document.querySelector('#shStop').getBoundingClientRect(); return [.05, .5, .95].flatMap(x => [.1, .5, .9].map(y => { const e = document.elementFromPoint(r.left + r.width * x, r.top + r.height * y); return e && (e.id || e.className); })); })()"); card = await a.evaluate("document.querySelector('#savedCard').hidden")
+    check("l_the_saved_fish_card_goes_when_the_countdown_starts", up and card and await state(a) == "count" and all(x == "shStop" for x in cov), [up, card, cov]); n0 = posts(g)
+    await a.evaluate("document.querySelector('#btnCatch').click()"); await a.wait_for_timeout(600); op = await a.evaluate("!document.querySelector('#logForm').hidden"); st = await state(a); await ff(a, 13000); await a.wait_for_timeout(500); sd = await a.evaluate(SAID)
+    check("l_the_log_form_over_the_chat_ends_the_countdown", op and st == "" and posts(g) == n0 and "Not sent: you left the chat before your 1 spot went." in sd, [op, st, posts(g) - n0, sd]); check("l_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await a.context.close(); await c.context.close()
 
 async def run():
     global DEV

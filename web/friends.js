@@ -490,10 +490,10 @@ window.sfcChatShareStart = B => {
     P = null; failed = null; const now = performance.now(), w = nOf(a.k, a.l.length);
     out = { id: p.id, a, p, keys: chosen(p).map(x => x.key), mids, end: now + WAIT, last: now, posting: false };
     store.set('shareOut', { w, at: Date.now() });
-    B.crewChatOpen(p.id); out.timer = setInterval(tick, 200); B.toEnd(); const st = $('#shStop'); if (st) st.focus({ preventScroll: true });
+    B.savedOff(); B.crewChatOpen(p.id); out.timer = setInterval(tick, 200); B.toEnd(); const st = $('#shStop'); if (st) st.focus({ preventScroll: true });
   }
   const here = o => B.chatOn() && B.chatView === o.id;
-  const away = o => (document.visibilityState === 'hidden' ? 'hidden' : !here(o) ? 'left' : navigator.onLine === false ? 'signal' : null);
+  const away = o => (document.visibilityState === 'hidden' ? 'hidden' : !here(o) || !$('#logForm').hidden ? 'left' : navigator.onLine === false ? 'signal' : null);
   function tick() {
     const o = out; if (!o || o.posting) return; const now = performance.now(), gap = now - o.last; o.last = now;
     const why = away(o) || (gap > LATE ? 'hidden' : null); if (why) { stop(why); return; }
@@ -520,13 +520,13 @@ window.sfcChatShareStart = B => {
       const ms = await soon(B.members(c)), all = o.a.k === 's' ? spotsNow() : await catchesNow(); if (out !== o) return;
       const why = away(o) || (ms.some(m => !o.mids.has(m.mid)) ? 'new' : !canGet(c) ? 'over' : JSON.stringify(pack({ ...o.p, all, on: new Set(o.keys) })) !== JSON.stringify(o.a) ? 'changed' : null); if (why) { stop(why); return; }
     } catch (e) { if (out !== o) return; if (e.status === 401) B.gone(c); if (out !== o) return; stop(e.status === 401 ? 'over' : 'signal'); if (e.status === 401 && here(o)) B.crewChatOpen(o.id); return; }
-    const j = JSON.stringify(o.a), had = [...new Set(mineNow(c).filter(m => m.a && JSON.stringify(m.a) === j).map(m => m.id))];
+    const j = JSON.stringify(o.a), had = [...new Set(mineNow(c).filter(m => m.a && JSON.stringify(m.a) === j).map(m => m.id))], top = B.chatGot(c.i) || 0;   // top: the newest message this phone had read, by the server's own clock
     const mineToo = t => t.id === o.id && t.j === j, before = triesNow().filter(mineToo), others = () => triesNow().filter(t => !mineToo(t)), at = Date.now();
-    if (!triesSet(others().concat({ id: o.id, j, keys: o.keys, had, looks: 0, at })) || !store.set('shareOut', { w: nOf(o.a.k, o.a.l.length), at, post: 1, id: o.id, t: at })) { triesSet(others().concat(before)); stop('full'); return; }   // without them, the app closing now could mean a second one later, or a wrong word about this one
+    if (!triesSet(others().concat({ id: o.id, j, keys: o.keys, had, top, looks: 0, at })) || !store.set('shareOut', { w: nOf(o.a.k, o.a.l.length), at, post: 1, id: o.id, t: at })) { triesSet(others().concat(before)); stop('full'); return; }   // without them, the app closing now could mean a second one later, or a wrong word about this one
     clearInterval(o.timer); o.posting = true; o.j = j; paint();
     try {
       await B.chatSend(c, words(o.a) + TAIL, null, o.a, () => { const why = away(o); if (why) throw Object.assign(new Error('stopped'), { why }); }); out = null; store.set('shareOut', null); sent(o.id, o.keys); triesSet(others().map(t => (t.id === o.id && t.keys.some(k => o.keys.includes(k)) ? { ...t, looks: 3 } : t)));   // (these have gone now, so no more "may have gone" about them)
-      toast(`Sent ${nOf(o.a.k, o.a.l.length)} to ${nameOf(c)}.`, 4000); if (here(o)) { B.seen(o.id); B.chatPaint(c); paint(); B.toEnd(); } B.renderCrews();
+      { const kept = B.mine(c).some(m => m.a && !had.includes(m.id) && JSON.stringify(m.a) === j); toast(`Sent ${nOf(o.a.k, o.a.l.length)} to ${nameOf(c)}.${kept ? '' : ' This phone’s storage for the app is full, so the chat here can’t show it.'}`, kept ? 4000 : 8000); } if (here(o)) { B.seen(o.id); B.chatPaint(c); paint(); B.toEnd(); } B.renderCrews();
     } catch (e) {
       if (e.why || (e.status >= 400 && e.status < 500)) triesSet(others().concat(before));   // this one didn't go; one from before may have
       if (e.why) { o.posting = false; stop(e.why); return; }   // left, hidden or out of signal in the last moment, with nothing sent
@@ -552,7 +552,7 @@ window.sfcChatShareStart = B => {
   const read = new Map(), mineNow = c => B.mine(c).concat(read.get(c.i) || []);   // chat -> this phone's shares as last read: a full phone can't keep what it reads
   function synced(c, full, list) {   // list: what this look read, with what was here. after each look at the chat: is one with no answer in it? (sendTok, app.js, forgets after an hour; a boat can be out of signal for longer)
     read.set(c.i, B.mine(c, list).filter(m => m.a)); let say = ''; if (full && waiting(c.i)) triesSet(triesNow().map(t => (t.id === c.i && !going(t) ? { ...t, looks: (+t.looks || 0) + 1 } : t)));
-    for (const t of triesNow().filter(x => x.id === c.i && !going(x))) { if (mineNow(c).some(m => m.a && !t.had.includes(m.id) && JSON.stringify(m.a) === t.j)) say = wentAfterAll(c.i, JSON.parse(t.j)) || say; } return say;
+    for (const t of triesNow().filter(x => x.id === c.i && !going(x))) { if (mineNow(c).some(m => m.a && !t.had.includes(m.id) && !(m.ts < t.top - 60e3) && JSON.stringify(m.a) === t.j)) say = wentAfterAll(c.i, JSON.parse(t.j)) || say; } return say;
   }
   function paint() {   // the box above the message field
     const box = $('#chShare'); if (!box || !B.chatOn()) return; const id = B.chatView, c = group(id), was = box.dataset.show || '';
