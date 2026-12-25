@@ -9,6 +9,9 @@ read as it was just before it's scrambled (SPY), and "nothing was sent" is count
     the server failing (no second try by itself), and one that went after all
  E. a friend: not before Keep; none once it's over
  F. an older version shows the words, and the card after its update; a damaged or hostile message; the notification
+ H. a share and typed words in one chat don't disturb each other
+ I. a lost answer with the app closed in between; the last look before it goes: left and back, a retry minutes later
+ J. what the last look compares: a friend no longer confirmed, a catch changed meanwhile, a place that arrives late; more than 10 with noted places
  G. the looks: 390 and 320 px, Day, Night, Bright sun and Night vision
 
     python3 tools/run_gate.py --only test_chat_share.py            (one part: CHAT_SHARE=A,C)
@@ -19,7 +22,7 @@ from crew_dev import DevServer
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
-PARTS = [p for p in os.environ.get("CHAT_SHARE", "").split(",") if p] or list("ABCDEFGH")
+PARTS = [p for p in os.environ.get("CHAT_SHARE", "").split(",") if p] or list("ABCDEFGHIJ")
 SHOTS = os.environ.get("CHAT_SHARE_SHOTS", "")
 DEV = DevServer(); fails, n_ok = [], 0
 def check(name, ok, detail=""):
@@ -446,6 +449,90 @@ async def part_h(b):
     let.set(); await patient.until(a, "document.querySelector('#chText').value === ''"); await gone_out(a); await a.unroute(pat, slow); await got(c); await chat(c); await got(c); l = await c.evaluate("sfcT.chat.list().map(m => m.x)")
     check("h_words_and_a_share_at_once_both_go_once", u == "Sending…" and mid == ["meet at the bank", "Sending…", "count"] and posts(g) == 3 and l.count("meet at the bank") == 1 and sum(x.startswith("Shared") for x in l) == 3 and await a.evaluate(box) == "", [u, mid, posts(g), l])
     check("h_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await a.context.close(); await c.context.close()
+
+# ---------- I: a lost answer, and the last look ----------
+async def pair(b, marks):
+    a, c = await phone(b, "Skipper", marks), await phone(b, "Deckhand"); await ready(a); link = await make(a, "Test boat"); await join(c, link); g = await gid(a); await chat(a); return a, c, g, f"**/v1/crews/{g}/chat"
+async def held(c):   # what the group really holds, read by the other phone
+    await chat(c); await got(c); return await c.evaluate("sfcT.chat.list().filter(m => m.a).map(m => m.a.l.map(x => x[0] === 'Yellowtail' ? 1 : x[0] || x.s))")
+HIDE = "(Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }), document.dispatchEvent(new Event('visibilitychange')))"
+async def part_i(b):
+    a, c, g, pat = await pair(b, [spot(i) for i in range(1, 7)]); mem = f"**/v1/crews/{g}/members"
+    async def lost(route):   # it arrives, the answer doesn't
+        if route.request.method == "POST": await route.fetch(url=DEV.base + route.request.url.split(".dev", 1)[1]); await route.abort("connectionreset"); return
+        await route.fallback()
+    async def dead(route):   # it doesn't even arrive
+        if route.request.method == "POST": await route.abort("connectionreset"); return
+        await route.fallback()
+    async def quiet(route): await route.abort("connectionreset")
+    async def begin(*n): await picker(a); await tick(a, *n); await to_check(a); await a.click("#shSend"); await a.wait_for_timeout(400)
+    async def lose(*n): await a.route(pat, lost); await begin(*n); await gone_out(a); await a.unroute(pat, lost)
+    # closed after a lost answer: found and said at the next opening, and marked
+    await lose("Test spot 1", "Test spot 2"); await ready(a); h = await patient.until(a, f"/did go through/.test({SAID}) && {SAID}", 8000); await chat(a); await picker(a); n = await a.evaluate("document.querySelectorAll('.shsent').length"); await a.click("#shBack")
+    check("i_closed_after_a_lost_answer_its_found_said_and_marked", "Your 2 spots did go through" in str(h) and n == 2 and await a.evaluate("localStorage.getItem('sfc.shareTries')") in (None, "null"), [h, n])
+    # closed, and the chat can't be read until the last look: the same again doesn't go twice, by the app's own look (nothing here asks for one)
+    await lose("Test spot 3", "Test spot 4"); await a.route(pat + "?*", quiet); await ready(a); await chat(a); await begin("Test spot 3", "Test spot 4"); n0 = posts(g); await a.unroute(pat + "?*", quiet); await gone_out(a); await a.wait_for_timeout(600); l = await held(c)
+    check("i_the_same_again_after_closing_doesnt_go_twice", l == [["Test spot 2", "Test spot 1"], ["Test spot 4", "Test spot 3"]] and posts(g) == n0 and "did go through" in await a.evaluate(SAID), [l, posts(g) - n0, await a.evaluate(SAID)])
+    # and without closing: the retry reads the chat by itself first
+    await lose("Test spot 5"); await a.route(pat + "?*", quiet); await a.click("#shAgain"); await a.wait_for_selector("#shSend"); await patient.until(a, "!document.querySelector('#shSend').disabled"); await a.wait_for_timeout(1200); await a.click("#shSend"); await a.wait_for_timeout(300); n0, st = posts(g), await state(a); await a.unroute(pat + "?*", quiet); await gone_out(a); await a.wait_for_timeout(500); l = await held(c)
+    check("i_a_retry_reads_the_chat_first", st in ("count", "") and len(l) == 3 and posts(g) == n0, [st, l, posts(g) - n0])
+    # closed while it's on its way, and it got there; more than an hour on, one of the two again
+    async def hang(route):
+        if route.request.method == "POST": await route.fetch(url=DEV.base + route.request.url.split(".dev", 1)[1]); return
+        await route.fallback()
+    await a.route(pat, hang); await begin("Test spot 6", "Test spot 1"); await ff(a); await patient.until(a, "sfcT.share.state() === 'post'"); await a.wait_for_timeout(700); await a.route(pat + "?*", quiet); await a.context.add_init_script("(() => { const d = Date.now.bind(Date); Date.now = () => d() + 61 * 60e3; })()"); await ready(a); await a.unroute(pat, hang); await chat(a)
+    await begin("Test spot 6"); n0 = posts(g); await a.unroute(pat + "?*", quiet); await gone_out(a); await a.wait_for_timeout(500); l = await held(c); check("i_closed_on_its_way_and_a_part_again_an_hour_later_doesnt_go_twice", len(l) == 4 and posts(g) == n0 and "did go through" in await a.evaluate(SAID), [l, posts(g) - n0, await a.evaluate(SAID)])
+    # the same ones on purpose a second time, and that one never arrives: the first isn't taken for it
+    await a.route(pat, dead); await begin("Test spot 5"); await gone_out(a); await a.unroute(pat, dead); await a.evaluate("sfcT.chat.sync()"); await a.wait_for_timeout(900); st, t = await state(a), await text(a, "#chShare")
+    check("i_an_earlier_one_isnt_taken_for_the_lost_one", st == "fail" and "may or may not have gone" in t, [st, t])
+    # tried again 6 minutes later: left, or the app hidden, while the chat is read once more: nothing goes
+    async def slow(route): await asyncio.sleep(3); await route.fallback()
+    for how in ("left", "hidden"):
+        await a.evaluate("(() => { const d = Date.now.bind(Date); Date.now = () => d() + 6 * 60e3; })()"); await a.click("#shAgain"); await a.wait_for_selector("#shSend"); await patient.until(a, "!document.querySelector('#shSend').disabled"); await a.wait_for_timeout(1200); await a.click("#shSend"); await a.wait_for_timeout(300)
+        n0 = posts(g); await a.route(pat + "?*", slow); await ff(a); await a.wait_for_timeout(300); yet = await text(a, "#chShare")
+        if how == "left": await a.click("#chBack")
+        else: await a.evaluate(HIDE)
+        await a.wait_for_timeout(5000); await a.unroute(pat + "?*", slow); await a.evaluate("delete document.visibilityState"); await chat(a); sd = await a.evaluate(SAID) + await text(a, "#chShare")
+        check(f"i_{how}_during_the_last_look_of_a_retry_sends_nothing", "Nothing has left your phone yet" in yet and posts(g) == n0 and ("you left the chat" if how == "left" else "didn’t go: the app was closed or in the background") in sd, [yet, posts(g) - n0, sd])
+        if how == "left": await a.route(pat, dead); await begin("Test spot 5"); await gone_out(a); await a.unroute(pat, dead)
+    await a.click("#shForget")
+    # left during the last look and back before it's in
+    n0 = posts(g); await begin("Test spot 2"); await a.route(mem, slow); await ff(a); await patient.until(a, "sfcT.share.state() === 'look'"); await a.click("#chBack"); await a.wait_for_timeout(500); await chat(a); await a.wait_for_timeout(4500); await a.unroute(mem, slow)
+    check("i_left_and_back_during_the_last_look_sends_nothing", posts(g) == n0 and await state(a) == "" and "you left the chat" in await a.evaluate(SAID), [posts(g) - n0, await state(a)])
+    # hidden in the very last moment, once its own check is over and before it leaves
+    await begin("Test spot 2"); await a.evaluate("h => { const e = SubtleCrypto.prototype.encrypt; SubtleCrypto.prototype.encrypt = function (...x) { SubtleCrypto.prototype.encrypt = e; Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); return e.apply(this, x); }; }", 0); await gone_out(a); await a.evaluate("delete document.visibilityState"); t = await text(a, "#chShare")
+    check("i_hidden_in_the_last_moment_sends_nothing", posts(g) == n0 and await state(a) == "fail" and "didn’t go: the app was closed or in the background" in t, [posts(g) - n0, await state(a), t])
+    # a group that's left takes what was kept for it along
+    await a.click("#shForget"); await a.route(pat, dead); await begin("Test spot 2"); await gone_out(a); await a.unroute(pat, dead); k = await a.evaluate("localStorage.getItem('sfc.shareTries')"); await a.evaluate("sfcT.share.forget(sfcT.chat.crews[0].i)")
+    check("i_whats_kept_goes_with_the_group", "Test spot 2" in str(k) and await a.evaluate("localStorage.getItem('sfc.shareTries')") in (None, "null"), k)
+    check("i_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await a.context.close(); await c.context.close()
+
+# ---------- J: what the last look compares ----------
+async def part_j(b):
+    a, c, g, pat = await pair(b, [spot(i) for i in range(1, 11)] + [RESERVE, MEXICO]); L = [fish(1), {**fish(2), "species": "Bonito", "lat": None, "lon": None, "src": "none", "notes": ""}, {**fish(3), "species": "Halibut"}]; await put_log(a, L)
+    async def begin(*n, sw=()):
+        await picker(a, "c"); await tick(a, *n); await to_check(a)
+        for k in sw: await a.click(f"[data-sw={k}]"); await a.wait_for_timeout(1200)
+        await a.click("#shSend"); await a.wait_for_timeout(400)
+    # saved by one tap, its place comes in while it counts: with the place off it goes, without the place
+    await begin("Bonito"); await put_log(a, [{**L[1], "lat": 33.3, "lon": -117.95, "src": "gps", "notes": "Secret words too"}]); await gone_out(a); s = (await sealed(a))[-1]
+    check("j_a_place_that_arrives_late_doesnt_stop_it_or_go_along", posts(g) == 1 and await state(a) == "" and "33.3" not in json.dumps(s["a"]) and "Secret" not in json.dumps(s), [posts(g), s])
+    # with the place or notes on, another place or other words stop it
+    await begin("Yellowtail", sw=("place",)); await put_log(a, [{**L[0], "lat": 33.41}]); await gone_out(a); t1 = await text(a, "#chShare"); await a.click("#shForget")
+    await begin("Halibut", sw=("notes",)); await put_log(a, [{**L[2], "notes": "Other words"}]); await gone_out(a); t2 = await text(a, "#chShare"); await a.click("#shForget")
+    check("j_another_place_or_other_notes_stop_it_when_theyd_go", posts(g) == 1 and "was changed or deleted" in t1 and "was changed or deleted" in t2, [posts(g), t1, t2])
+    # one of two changed: it isn't left out without a word
+    await begin("Yellowtail", "Halibut"); await put_log(a, [{**L[2], "count": 9}]); await gone_out(a); await a.click("#shAgain"); await a.wait_for_selector("#shSend"); t, sd = await text(a), await a.evaluate(SAID)
+    check("j_a_pick_that_was_changed_is_left_out_and_said", posts(g) == 1 and "Halibut" not in t and "1 of the 2 you picked was changed or deleted, so it’s left out" in sd, [t, sd]); await a.click("#shNo")
+    # more than 10, the list closed: how many are in a protected area or Mexican waters is said
+    await picker(a); await a.click("#shAll"); await to_check(a); await patient.until(a, "!!document.querySelector('.shnoted') && /2 of these are/.test(document.querySelector('.shnoted').textContent)"); t = await text(a, ".shnoted")
+    check("j_a_closed_list_says_how_many_have_a_note", t == "2 of these are in a protected area or Mexican waters. The list says which.", t); await a.click("#shNo"); check("j_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await a.context.close(); await c.context.close()
+    # a friend who isn't confirmed any more at the last look
+    a, c = await phone(b, "Skipper", [spot(1)]), await phone(b, "Deckhand"); await a.add_init_script("navigator.share = async o => { (window.__shared = window.__shared || []).push(o); }; navigator.canShare = () => true;"); await ready(a)
+    await a.click("#hgrpAddFriend"); await a.click("#frMake"); await a.wait_for_timeout(1500); link = await a.evaluate("((window.__shared || []).slice(-1)[0] || {}).url || ((window.__shared || []).slice(-1)[0] || {}).text || ''"); link = re.search(r"https?://\S*#friend=[\w-]+", link).group(0)
+    await ready(c, link); await c.click("#frAccept, #crewCard .btn:text-is('Accept')"); await c.wait_for_timeout(1500); await c.evaluate(SHUT); await a.evaluate("sfcT.crew.poll()"); await a.wait_for_timeout(1500); g = await gid(a); await a.evaluate(SHUT); await a.click("#friendList button:text-is('Keep')"); await a.wait_for_timeout(500)
+    await chat(a); await picker(a); await tick(a, "Test spot 1"); await to_check(a); await a.click("#shSend"); await a.wait_for_timeout(300); await a.evaluate("delete sfcT.chat.crews[0].kp"); await ff(a, 13000); await a.wait_for_timeout(900); t = await text(a, "#chShare")
+    check("j_a_friend_not_confirmed_at_the_last_look_gets_nothing", posts(g) == 0 and "Not sent: your 1 spot" in t, [posts(g), t]); await a.context.close(); await c.context.close()
 
 async def run():
     async with async_playwright() as p:

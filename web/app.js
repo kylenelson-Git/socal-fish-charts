@@ -10619,7 +10619,7 @@ const crewHeard = c => { const l = store.get('crewHeard', null); return +(l && l
 function crewHear(c) { if (Date.now() - crewHeard(c) < 864e5) return; const l = store.get('crewHeard', null), all = l && typeof l === 'object' ? l : {}; all[c.i] = Date.now(); store.set('crewHeard', Object.fromEntries(Object.entries(all).filter(([i]) => crews.some(x => x.i === i) || Date.now() - all[i] < 30 * 864e5))); }
 const saveCrews = gone => { keep('crews', crews, gone); setTimeout(() => pushBook(), 0); };   // gone: the group just left
 function crewsTaken(out) {   // another copy of the app joined, left or changed a group. out: the ones left there, so nothing here goes on with them
-  for (const c of out) { chatDraftSet(c.i, ''); chatNames.delete(c.i); liveDrop(c); LIVEPOS.delete(c.i); liveCount.delete(c.i); crewRT.delete(c.i); crewMemMemo.delete(c.i); chatCl.delete(c.i);
+  for (const c of out) { chatDraftSet(c.i, ''); shareCall('forget', c.i); chatNames.delete(c.i); liveDrop(c); LIVEPOS.delete(c.i); liveCount.delete(c.i); crewRT.delete(c.i); crewMemMemo.delete(c.i); chatCl.delete(c.i);
     if (chatView === c.i) { chatStop(); $('#crewCard').hidden = true; } if (crewView === c.i) { $('#crewCard').hidden = true; crewView = null; } }
   if (out.length) sendKeep(); renderCrews(); drawCrew(); drawLive();
 }
@@ -11086,7 +11086,7 @@ function crewLeave(c, quiet) {   // quiet: the server already doesn't know this 
   liveDrop(c, !quiet); LIVEPOS.delete(c.i); liveCount.delete(c.i);
   how.then(r => { if (r === 'sent') liveWaitOver(c.i); });   // the server has the leave, which takes your position down too
   const was = crews.find(x => x.i === c.i); crews = crews.filter(x => x !== was); saveCrews(was); setCrewPosts(c.i, null); crewRT.delete(c.i); crewMemMemo.delete(c.i); if (chatNames.delete(c.i)) crewNamesKeep();
-  sendKeep(); setCrewChat(c.i, null); setCrewKept(c.i, null); chatDraftSet(c.i, ''); chatCl.delete(c.i); if (chatView === c.i) chatStop();   // v0.23: its chat and kept messages go too (the server drops this phone's push address)
+  sendKeep(); setCrewChat(c.i, null); setCrewKept(c.i, null); chatDraftSet(c.i, ''); shareCall('forget', c.i); chatCl.delete(c.i); if (chatView === c.i) chatStop();   // v0.23: its chat and kept messages go too (the server drops this phone's push address)
   { const r = store.get('pushReg', {}); delete r[c.i]; store.set('pushReg', r); const mu = store.get('pushMute', {}); delete mu[c.i]; store.set('pushMute', mu); }
   renderCrews(); drawCrew(); drawLive();
   return how;
@@ -11575,12 +11575,13 @@ async function chatSync(c, full = false) {   // new messages, and the deleted on
   if (back || again) chatPaint(c);   // its Delete, or its card
   return fresh.filter(m => !gone.has(m.id));
 }
-async function chatSend(c, x, g = null, a = null) {   // g (v0.30): a group's invite, sent to a friend. a: shared spots or catches (friends.js), already checked; x is then what an older app shows
+async function chatSend(c, x, g = null, a = null, last = null) {   // g (v0.30): a group's invite, sent to a friend. a: shared spots or catches (friends.js), already checked, and the chat just read; x is then what an older app shows. last: throws when it may not go any more, asked right before it leaves
   await crewReady(c);
   const mx = a ? shareCall('words', a) : x, again = chatKey(c, { g, a, x: mx });
-  if (sendOld(again)) { const n = sendTok.get(again).length; if (!await soon(chatSync(c), LIVE_HANG)) throw new Error('no answer'); if ((sendTok.get(again) || []).length < n) return; }   // it did go through
+  if (!a && sendOld(again)) { const n = sendTok.get(again).length; if (!await soon(chatSync(c), LIVE_HANG)) throw new Error('no answer'); if ((sendTok.get(again) || []).length < n) return; }   // it did go through
   const rt = await crewKeys(c), del = sendDel(again), sealed = await crewSeal(c, 'chat', { v: 1, x, by: crewMe(), ...(g ? { g } : {}), ...(a ? { a } : {}) });
   const ac = new AbortController(), hang = setTimeout(() => ac.abort(), LIVE_HANG);   // no answer in 20 s: let go, so it can be sent again (the server knows it by the same token)
+  if (last) try { last(); } catch (e) { clearTimeout(hang); throw e; }
   crewStill(c); sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', signal: ac.signal, headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) }); } catch (e) { sendOut.delete(del); if (e.status !== 401 && sentAfterAll(c, again, del, crewChat(c.i))) return; throw e; } finally { clearTimeout(hang); sendOut.delete(del); }
   sentGot(again, r.id, del); const ts = tsOk(r.ts) ? r.ts : srvNow();
   setCrewChat(c.i, crewChat(c.i).filter(m => m.id !== r.id).concat([{ id: r.id, ts, ...(CREW_MID(c.mid) ? { m: c.mid } : {}), by: crewMe() || 'Me', x: mx, ...(g ? { g } : {}), ...(a ? { a } : {}) }]).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
