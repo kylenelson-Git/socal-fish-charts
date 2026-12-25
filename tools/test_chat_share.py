@@ -300,12 +300,13 @@ async def part_f(b):
     n = await phone(b, store=await c.context.storage_state()); await ready(n); await chat(n)
     for k, (m, want) in forged.items():
         await a.evaluate("m => { window.__forge = m; }", {"v": 1, "by": "Skipper", "x": "", **m} if k != "no_words" else {"v": 1, "by": "Skipper", **m}); await a.fill("#chText", f"send {k}"); await a.click("#chGo"); await a.wait_for_timeout(500); await got(n); r = (await n.evaluate(CARDS))[-1]
-        ok = r["p"] == want and "\u202e" not in "".join(r["rows"]) and "°" not in "".join(r["rows"] if k == "catch" else []); check(f"f_forged_{k}", ok, [want, r])
+        ok = r["p"] == want and await n.evaluate("sfcT.chat.list().slice(-1)[0].x") == want and "\u202e" not in "".join(r["rows"]) and "°" not in "".join(r["rows"] if k == "catch" else []); check(f"f_forged_{k}", ok, [want, r])
         if k in ("another_story", "odd_keys"): await n.click("#chList li:last-child [data-shmap]"); await n.wait_for_timeout(500); await n.evaluate("document.querySelector('#siNo').click()"); await chat(n)
     check("f_nothing_in_a_message_runs", not await n.evaluate("window.__hit || document.querySelectorAll('#crewCard img[src=x]').length"))
     cl = await n.evaluate("(() => { const c = sfcT.share.clean, big = c({ k: 's', l: Array.from({ length: 5000 }, () => ['n'.repeat(500), 33.1, -117.9, 'pin']) }); return [c(null), c({}), c({ k: 's', l: [] }), big.l.length, big.l[0][0].length]; })()"); check("f_a_huge_one_is_cut", cl == [None, None, None, 300, 60], cl)
     check("f_no_errors", not a.errs and not c.errs and not n.errs, [a.errs, c.errs, n.errs])
     src = await (await a.context.request.get(BASE + "sw.js")).text(); check("f_a_notification_leaves_out_the_line_for_older_versions", re.search(r"\.a\s*&&.{0,80}Not showing", src) is not None, src[-300:])
+    pv = await (await a.context.request.get(BASE + "privacy.html")).text(); check("f_the_privacy_page_says_what_goes", "spots or catches" in pv and "your notes on it are not sent" in pv and "only if you switch them on for that message" in pv)
     for p in (a, c, n): await p.context.close()
 
 # ---------- G: the looks ----------
@@ -329,7 +330,7 @@ async def part_g(b):
         async def see(name, sel=None):
             await a.wait_for_timeout(250); r = await a.evaluate(FIT); r += (await a.evaluate(RED) if look == "nv" else [])
             if sel: v = await a.evaluate("s => { const e = document.querySelector(s), r = e.getBoundingClientRect(), x = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e.contains(x) || (x && x.closest(s)) ? 1 : [r.top, r.bottom, innerHeight, x && (x.id || x.className)]; }", sel); r += [] if v == 1 else [["not in reach", sel, v]]
-            if name == "pick": r += await a.evaluate("(() => { const f = document.querySelector('.shfoot').getBoundingClientRect(), y = Math.round(f.bottom) + 3, b = document.querySelector('#hbar').getBoundingClientRect().top; const x = y < b ? document.elementFromPoint(innerWidth / 2, y) : null; return x && x.closest('.shlist') ? [['the list shows under Next', y, b]] : []; })()")
+            if name == "pick": r += await a.evaluate("(() => { const f = document.querySelector('.shfoot').getBoundingClientRect(), y = Math.round(f.bottom) + 3, b = document.querySelector('#hbar').getBoundingClientRect().top; const x = y < b ? document.elementFromPoint(40, y) : null; return x && x.closest('.shlist') ? [['the list shows under Next', y, b]] : []; })()")
             if r: bad[name] = r[:6]
             if SHOTS: await a.screenshot(path=f"{SHOTS}/g-{tag}-{name}.png")
         await a.click("#chPlus"); await see("menu", "[data-sh=live]"); await a.click("[data-sh=s]"); await a.wait_for_selector("#shList"); await a.click("#shAll"); await see("pick", "#shNext"); await a.click("#shList [data-i]"); await tick(a, "South test"); await tick(a, "South test"); await to_check(a); await patient.until(a, "sfcT.share.pack()"); await see("many")
