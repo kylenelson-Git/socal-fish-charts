@@ -9819,12 +9819,13 @@ async function saveSpotHere(from, cross = S.cross) {   // cross: the map's middl
       placeOnMap({ from: null, say: 'No GPS. Put the pin on your spot', snaps: false, done: at => openSpotForm(at, 'the pin you placed') }); return;
     }
   }
-  openSpotForm(ll, how); hush(spotCard);
+  openSpotForm(ll, how); if (navTo) hush(spotCard);
 }
 const spotCard = { quiet: 0 };   // (on Go To's big screen the card's own Save comes up right under the button's finger: the second half of a double tap does nothing there either)
 $('#spotForm').addEventListener('pointerdown', e => { fingerDown = e.timeStamp; }, true);
 $('#spotForm').addEventListener('click', e => { if (touchedAt(e) < spotCard.quiet) { e.stopPropagation(); e.preventDefault(); } }, true);
 function openSpotForm(ll, how, name = '', type = 'pin') {
+  savedOff();   // (on an upright iPad the last fish's card would stand over Save spot)
   spotLL = L.latLng(ll); spotType = TYPES[type] ? type : 'pin';
   $$('#sfBot button').forEach(b => { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); });
   $('#sfPos').textContent = `${gps(spotLL)} · ${how}`;
