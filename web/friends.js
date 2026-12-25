@@ -365,11 +365,10 @@ window.sfcChatShareStart = B => {
   let closing = false;   // the page is going: what's drawn now nobody reads
   // Sent and no answer yet (or none at all), so they may have gone: { id, j: what was sent, keys, had: the same ones that were in the chat before, looks, at }. Kept on this phone
   // (sfc.shareTries, in no backup) from just before one leaves until it's found, answered or 14 days old, so closing the app in between never makes a second one
-  let triesFull = null;  // what a full phone couldn't save
   const DAYS14 = 14 * 864e5, tryOk = t => { try { return !!t && typeof t.id === 'string' && okNum(t.at, 0, 1e14) && Math.abs(Date.now() - t.at) < DAYS14 && Array.isArray(t.keys) && Array.isArray(t.had) && !!clean(JSON.parse(t.j)) && !!group(t.id); } catch (e) { return false; } };
-  const triesNow = () => { if (triesFull) return triesFull; const l = store.get('shareTries', null); return Array.isArray(l) ? l.filter(tryOk) : []; };
-  const triesSet = l => { l = l.slice(-50); triesFull = store.set('shareTries', l.length ? l : null) ? null : l; };
-  const forget = id => { if (triesFull || store.get('shareTries', null)) triesSet(triesNow().filter(t => t.id !== id)); };   // the group was left
+  const triesNow = () => { const l = store.get('shareTries', null); return Array.isArray(l) ? l.filter(tryOk) : []; };
+  const triesSet = l => { l = l.filter(tryOk).slice(-50); return store.set('shareTries', l.length ? l : null); };   // -> false when the phone is full
+  const forget = id => { if (store.get('shareTries', null)) triesSet(triesNow().filter(t => t.id !== id)); };   // the group was left
   const group = id => B.crews.find(c => c.i === id), nameOf = c => (c.n ? B.crewNm(c) : 'your friend');   // (two groups with one name: which, as in the list)
   const canGet = c => !c.gone && (!c.pr || B.palSure(c));
   const can = k => x => !!clean({ k, l: [x.out({})] });   // (one damaged in storage isn't offered, so what's ticked and what's listed always match)
@@ -506,12 +505,12 @@ window.sfcChatShareStart = B => {
   const shutOut = w => `Not sent: your ${w}. The server isn’t letting this phone into this chat right now.`;
   function stop(why) {   // nothing had left the phone
     const o = out; if (!o || o.posting) return; clearInterval(o.timer); out = null; const w = nOf(o.a.k, o.a.l.length); store.set('shareOut', why === 'hidden' ? { w, at: Date.now(), off: 1 } : null);   // off: kept until the reason has been on screen, since the app may be closing
-    const may = triesNow().some(t => t.id === o.id && t.keys.some(k => o.keys.includes(k)));   // sent once before, with no answer
+    const may = triesNow().some(t => t.id === o.id && !(t.looks >= 3) && t.keys.some(k => o.keys.includes(k)));   // sent once before, with no answer, and three looks at the whole chat haven't settled it
     if (why === 'tap') { toast(may ? 'Stopped. Nothing was sent now, but the first try may have gone. Look in the chat.' : 'Stopped. Nothing was sent.', may ? 6000 : 4000); const b = $('#chPlus'); if (b) b.focus({ preventScroll: true }); }
     else if (why === 'left') toast(`Not sent: you left the chat before your ${w} went.`, 6000);
     else {
       failed = { id: o.id, p: o.p, a: o.a, why: (why === 'hidden' ? `Your ${w} didn’t go: the app was closed or in the background before the 10 seconds were up.` : why === 'new' ? 'Someone new joined since you checked, so nothing was sent. Check who gets it.' : why === 'changed' ? 'Something you picked was changed or deleted meanwhile, so nothing was sent.'
-        : why === 'over' ? shutOut(w) : why === 'dup' ? DUP : `No signal, so your ${w} didn’t go.`) + (may ? ' The first try may have gone, though. Look in the chat first.' : '') }; if (!here(o)) toast(failed.why, 6000); }
+        : why === 'over' ? shutOut(w) : why === 'dup' ? DUP : why === 'full' ? `This phone’s storage for the app is full, so your ${w} didn’t go. Free some space and try again.` : `No signal, so your ${w} didn’t go.`) + (may ? ' The first try may have gone, though. Look in the chat first.' : '') }; if (!here(o)) toast(failed.why, 6000); }
     paint();
   }
   async function go(o) {
@@ -522,10 +521,11 @@ window.sfcChatShareStart = B => {
       const why = away(o) || (ms.some(m => !o.mids.has(m.mid)) ? 'new' : !canGet(c) ? 'over' : JSON.stringify(pack({ ...o.p, all, on: new Set(o.keys) })) !== JSON.stringify(o.a) ? 'changed' : null); if (why) { stop(why); return; }
     } catch (e) { if (out !== o) return; if (e.status === 401) B.gone(c); if (out !== o) return; stop(e.status === 401 ? 'over' : 'signal'); if (e.status === 401 && here(o)) B.crewChatOpen(o.id); return; }
     const j = JSON.stringify(o.a), had = B.mine(c).filter(m => m.a && JSON.stringify(m.a) === j).map(m => m.id);
-    const mineToo = t => t.id === o.id && t.j === j, before = triesNow().filter(mineToo), others = () => triesNow().filter(t => !mineToo(t));
-    clearInterval(o.timer); o.posting = true; o.j = j; store.set('shareOut', { w: nOf(o.a.k, o.a.l.length), at: Date.now(), post: 1 }); triesSet(others().concat({ id: o.id, j, keys: o.keys, had, looks: 0, at: Date.now() })); paint();
+    const mineToo = t => t.id === o.id && t.j === j, before = triesNow().filter(mineToo), others = () => triesNow().filter(t => !mineToo(t)), at = Date.now();
+    if (!triesSet(others().concat({ id: o.id, j, keys: o.keys, had, looks: 0, at }))) { stop('full'); return; }   // without it, the app closing now could mean a second one later
+    clearInterval(o.timer); o.posting = true; o.j = j; store.set('shareOut', { w: nOf(o.a.k, o.a.l.length), at, post: 1, id: o.id, t: at }); paint();
     try {
-      await B.chatSend(c, words(o.a) + TAIL, null, o.a, () => { const why = away(o); if (why) throw Object.assign(new Error('stopped'), { why }); }); out = null; store.set('shareOut', null); sent(o.id, o.keys); triesSet(others());
+      await B.chatSend(c, words(o.a) + TAIL, null, o.a, () => { const why = away(o); if (why) throw Object.assign(new Error('stopped'), { why }); }); out = null; store.set('shareOut', null); sent(o.id, o.keys); triesSet(others().map(t => (t.id === o.id && t.keys.some(k => o.keys.includes(k)) ? { ...t, looks: 3 } : t)));   // (these have gone now, so no more "may have gone" about them)
       toast(`Sent ${nOf(o.a.k, o.a.l.length)} to ${nameOf(c)}.`, 4000); if (here(o)) { B.seen(o.id); B.chatPaint(c); paint(); B.toEnd(); } B.renderCrews();
     } catch (e) {
       if (e.why || (e.status >= 400 && e.status < 500)) triesSet(others().concat(before));   // this one didn't go; one from before may have
@@ -537,7 +537,7 @@ window.sfcChatShareStart = B => {
     }
   }
   function wentAfterAll(id, a) {   // the chat shows that one with no answer did go: it's marked as sent, and never goes a second time from the box, the check screen or the countdown -> what to say, or ''
-    const j = JSON.stringify(a), t = triesNow().find(x => x.id === id && x.j === j), same = x => JSON.stringify(x) === j; let any = !!t, other = false; if (t) { triesSet(triesNow().filter(x => x.id !== id || x.j !== j)); sent(id, t.keys); if (!out && (store.get('shareOut', null) || {}).post) store.set('shareOut', null); }   // (the app closed on it: found, so nothing more to say)
+    const j = JSON.stringify(a), t = triesNow().find(x => x.id === id && x.j === j), same = x => JSON.stringify(x) === j; let any = !!t, other = false; if (t) { triesSet(triesNow().filter(x => x.id !== id || x.j !== j)); sent(id, t.keys); const so = store.get('shareOut', null); if (!out && so && so.post && so.id === id && so.t === t.at) store.set('shareOut', null); }   // (the app closed on this one: found, so nothing more to say)
     const left = l => l.filter(k => !t || !t.keys.includes(k));   // picked again, and not among those that went. other: all of them went, but as they were the first time (without the place, say)
     if (failed && failed.id === id) { const on = [...failed.p.on], l = failed.a && same(failed.a) ? [] : left(on);
       if (l.length < on.length || !on.length) { any = true; if (l.length) { failed.p.on = new Set(l); failed.a = null; failed.why = DUP; } else { if (failed.a && !same(failed.a)) other = true; failed = null; } } }
@@ -584,6 +584,7 @@ window.sfcChatShareStart = B => {
     const max = s.post ? 120e3 : 40e3;
     if (!s.off && age >= 0 && age < max) { setTimeout(lastTime, max + 1000 - age); return; }
     store.set('shareOut', null); toast(s.post ? `The app closed while your ${s.w.slice(0, 20)} ${/^1 /.test(s.w) ? 'was' : 'were'} on the way, and may or may not have gone. Look in the chat.` : `Your ${s.w.slice(0, 20)} didn’t go: the app closed before the 10 seconds were up.`, 7000); };
+  forget('');   // at the start: the ones over 14 days old, or of a group that's gone
   setTimeout(lastTime, 1500);
 
   return { clean, words, tail: TAIL, body, tap, plusHtml, wire, paint, wentAfterAll, synced, waiting, forget,

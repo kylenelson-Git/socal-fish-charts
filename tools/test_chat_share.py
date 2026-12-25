@@ -12,6 +12,7 @@ read as it was just before it's scrambled (SPY), and "nothing was sent" is count
  H. a share and typed words in one chat don't disturb each other
  I. a lost answer with the app closed in between; the last look before it goes: left and back, a retry minutes later
  J. what the last look compares: a friend no longer confirmed, a catch changed meanwhile, a place that arrives late; more than 10 with noted places
+ K. a retry whose first try was refused, with a check in between; two groups; a full phone; a group left on the way; words about an old try
  G. the looks: 390 and 320 px, Day, Night, Bright sun and Night vision
 
     python3 tools/run_gate.py --only test_chat_share.py            (one part: CHAT_SHARE=A,C)
@@ -22,7 +23,7 @@ from crew_dev import DevServer
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
-PARTS = [p for p in os.environ.get("CHAT_SHARE", "").split(",") if p] or list("ABCDEFGHIJ")
+PARTS = [p for p in os.environ.get("CHAT_SHARE", "").split(",") if p] or list("ABCDEFGHIJK")
 SHOTS = os.environ.get("CHAT_SHARE_SHOTS", "")
 DEV = DevServer(); fails, n_ok = [], 0
 def check(name, ok, detail=""):
@@ -538,6 +539,53 @@ async def part_j(b):
     await ready(c, link); await c.click("#frAccept, #crewCard .btn:text-is('Accept')"); await c.wait_for_timeout(1500); await c.evaluate(SHUT); await a.evaluate("sfcT.crew.poll()"); await a.wait_for_timeout(1500); g = await gid(a); await a.evaluate(SHUT); await a.click("#friendList button:text-is('Keep')"); await a.wait_for_timeout(500)
     await chat(a); await picker(a); await tick(a, "Test spot 1"); await to_check(a); await a.click("#shSend"); await a.wait_for_timeout(300); await a.evaluate("delete sfcT.chat.crews[0].kp"); await ff(a, 13000); await a.wait_for_timeout(900); t = await text(a, "#chShare")
     check("j_a_friend_not_confirmed_at_the_last_look_gets_nothing", posts(g) == 0 and "Not sent: your 1 spot" in t, [posts(g), t]); await a.context.close(); await c.context.close()
+
+# ---------- K: what's kept about a try ----------
+async def part_k(b):
+    a, c, g, pat = await pair(b, [spot(i) for i in range(1, 7)]); TR = "localStorage.getItem('sfc.shareTries')"
+    async def begin(*n): await picker(a); await tick(a, *n); await to_check(a); await a.click("#shSend"); await a.wait_for_timeout(400)
+    async def later(ms): await a.evaluate("ms => { const d = Date.now.bind(Date); Date.now = () => d() + ms; }", ms)
+    async def again(): await a.click("#shAgain"); await a.wait_for_selector("#shSend"); await patient.until(a, "!document.querySelector('#shSend').disabled"); await a.wait_for_timeout(1200); await a.click("#shSend"); await a.wait_for_timeout(300)
+    async def busy(route):
+        if route.request.method == "POST": await route.fulfill(status=429, body="{}"); return
+        await route.fallback()
+    async def dead(route):
+        if route.request.method == "POST": await route.abort("connectionreset"); return
+        await route.fallback()
+    async def never(route):
+        if route.request.method == "POST": return
+        await route.fallback()
+    # refused as busy; six minutes on it's sent again and arrives; a check sees it before the answer, which then is lost: one, and no offer of a second
+    let = asyncio.Event()
+    async def late(route):
+        if route.request.method == "POST": await route.fetch(url=DEV.base + route.request.url.split(".dev", 1)[1]); await let.wait(); await route.abort("connectionreset"); return
+        await route.fallback()
+    await a.route(pat, busy); await begin("Test spot 1", "Test spot 2"); await gone_out(a); await a.unroute(pat, busy); await later(6 * 60000); await a.route(pat, late); await again(); await ff(a); await patient.until(a, "sfcT.share.state() === 'post'"); await a.wait_for_timeout(700)
+    await a.evaluate("sfcT.chat.sync()"); await a.wait_for_timeout(900); mid = await a.evaluate(SAID); let.set(); await patient.until(a, "sfcT.share.state() !== 'post'"); await a.wait_for_timeout(500); st, sd, l = await state(a), await a.evaluate(SAID), await held(c); await a.unroute(pat, late)
+    check("k_a_retry_seen_before_its_answer_is_lost_is_one_and_said_right", l == [["Test spot 2", "Test spot 1"]] and st == "" and "did go through" not in mid and "Sent 2 spots" in sd and await a.evaluate(TR) in (None, "null"), [l, st, mid, sd])
+    # tried again and stopped long after it was sent with others: no talk of a first try
+    await a.route(pat, dead); await begin("Test spot 3"); await gone_out(a); await a.unroute(pat, dead); await a.click("#shForget"); await begin("Test spot 3", "Test spot 4"); await gone_out(a); await begin("Test spot 3", "Test spot 5"); await a.click("#shStop"); await a.wait_for_timeout(300); t = await a.evaluate("document.querySelector('#toast').textContent")
+    check("k_once_theyve_gone_no_more_talk_of_a_first_try", t == "Stopped. Nothing was sent.", t)
+    # a phone with no room left: without a note of the try nothing goes
+    n0 = posts(g); await a.evaluate("() => { window.__si = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (/shareTries/.test(k)) throw new DOMException('full', 'QuotaExceededError'); return window.__si.call(this, k, v); }; }"); await begin("Test spot 5"); await gone_out(a); t = await text(a, "#chShare"); await a.evaluate("() => { Storage.prototype.setItem = window.__si; }")
+    check("k_a_full_phone_sends_nothing_and_says_so", posts(g) == n0 and await state(a) == "fail" and "storage for the app is full, so your 1 spot didn’t go" in t, [posts(g) - n0, t]); await a.click("#shForget")
+    # one lost in this group, and three closed on the way in another, which never arrive: both are said at the next opening
+    await a.evaluate(SHUT); await make(a, "Other boat"); g2 = await gid(a, 1); pat2 = f"**/v1/crews/{g2}/chat"; await chat(a, 0); quiet = lambda r: r.abort("connectionreset")
+    async def lost(route):
+        if route.request.method == "POST": await route.fetch(url=DEV.base + route.request.url.split(".dev", 1)[1]); await route.abort("connectionreset"); return
+        await route.fallback()
+    await a.route(pat, lost); await begin("Test spot 5", "Test spot 6"); await gone_out(a); await a.unroute(pat, lost); await a.route(pat + "?*", quiet); await chat(a, 1); await a.route(pat2, never); await begin("Test spot 1", "Test spot 2", "Test spot 3"); await ff(a); await patient.until(a, "sfcT.share.state() === 'post'"); await a.wait_for_timeout(500)
+    await a.unroute(pat + "?*", quiet); await ready(a); await a.unroute(pat2, never); h = await patient.until(a, f"/did go through/.test({SAID}) && /on the way/.test({SAID}) && {SAID}", 9000); h = h or await a.evaluate(SAID)
+    check("k_one_found_doesnt_hide_the_other_that_was_cut_off", "Your 2 spots did go through" in h and "The app closed while your 3 spots were on the way" in h and posts(g2) <= 1, [h, posts(g2)])
+    # the group left while a retry is on its way: nothing of it stays. And one over 14 days old goes at the next opening
+    await chat(a, 1); await a.route(pat2, dead); await begin("Test spot 4"); await gone_out(a); await a.unroute(pat2, dead); let2 = asyncio.Event()
+    async def gone(route):
+        if route.request.method == "POST": await let2.wait(); await route.fulfill(status=401, body='{"error":"no"}'); return
+        await route.fallback()
+    await a.route(pat2, gone); await again(); await ff(a); await patient.until(a, "sfcT.share.state() === 'post'"); k = await a.evaluate(TR); await a.evaluate("id => { const l = sfcT.chat.crews, i = l.findIndex(c => c.i === id); sfcT.share.forget(id); l.splice(i, 1); }", g2); let2.set(); await patient.until(a, "sfcT.share.state() !== 'post'"); await a.wait_for_timeout(400); k2 = await a.evaluate(TR); await a.unroute(pat2, gone)
+    check("k_a_group_left_on_the_way_keeps_nothing", "Test spot 4" in str(k) and "Test spot 4" not in str(k2), [k, k2])
+    await a.evaluate("g => localStorage.setItem('sfc.shareTries', JSON.stringify([{ id: g, j: JSON.stringify({ k: 's', l: [['Old one', 33.1, -117.9, 'pin']] }), keys: ['x'], had: [], looks: 0, at: Date.now() - 15 * 864e5 }]))", g); k = await a.evaluate(TR); await ready(a); k2 = await a.evaluate(TR); check("k_older_than_14_days_goes_at_the_next_opening", "Old one" in str(k) and k2 in (None, "null"), [k, k2])
+    check("k_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await a.context.close(); await c.context.close()
 
 async def run():
     async with async_playwright() as p:

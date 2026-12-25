@@ -10784,7 +10784,8 @@ function sentBack(c, list) {   // from a check, over everything kept (an answer 
   if (!sendTok.size) return false; let any = false;
   for (const x of list) if (x.m && x.m === c.mid && !crewMine(x.id)) for (const [k, l] of sendTok) {
     let same = false; try { same = x.t ? k.startsWith(`p|${c.i}|`) && postSame(cleanPost(JSON.parse(k.slice(c.i.length + 3)), x)) === postSame(x) : k === chatKey(c, x); } catch (e) { same = false; }
-    const at = x.ts - chatSkew, open = same ? l.filter(y => !y.got && !sendOut.has(y.del)) : []; if (!open.length) continue;
+    const at = x.ts - chatSkew, open = same && !l.some(y => sendOut.has(y.del)) ? l.filter(y => !y.got) : []; if (!open.length) continue;
+    // (while the same words are on their way again, what's found is most likely that one: its own answer says so, or the check after it)
     const t = open.filter(y => y.at <= at + 60e3).pop(); if (!t) continue;   // the newest try made before the group got it; an older item with the same words is another one
     sentGot(k, x.id, t.del); any = true;
     // a chat message still in the box because "couldn't send": it went after all, so the box is emptied and the same words later are a new message.
