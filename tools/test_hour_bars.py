@@ -20,11 +20,11 @@ def check(name, ok, info=None):
 STATE = """(sel => { const b = document.querySelector(sel + ' .hrday'); if (!b) return null; const q = s => [...b.querySelectorAll(s)], box = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(v => Math.round(v * 10) / 10); }, bars = b.querySelector('.hrbars');
   const over = q('*').filter(e => !(e instanceof SVGElement) && !e.matches('.hrarrow') && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map(e => e.className + ':' + e.textContent.slice(0, 30));
   return { days: q('[data-hrday]').map(e => ({ t: e.textContent, on: e.classList.contains('on'), pressed: e.getAttribute('aria-pressed'), b: box(e) })), head: b.querySelector('.hrhead').textContent.replace(/\\s+/g, ' ').trim(), say: b.querySelector('.hrsay') ? b.querySelector('.hrsay').textContent : null,
-    bars: q('.hrbars [data-t]').map(e => ({ t: +e.dataset.t, c: e.getAttribute('class'), h: +e.getAttribute('height'), b: box(e) })), slots: +bars.dataset.slots, key: q('.hrkey span').map(e => e.textContent.trim()), fine: q('.fine').map(e => e.textContent).join(' '), arrows: q('.hrarrow').length, out: q('.hrarrow i, .hrticks span').filter(e => { const r = e.getBoundingClientRect(), o = b.getBoundingClientRect(); return r.left < o.left - 4 || r.right > o.right + 4; }).length, box: box(b), plot: box(bars), marker: box(b.querySelector('.hrat')),
+    bars: q('.hrbars [data-t]').map(e => ({ t: +e.dataset.t, c: e.getAttribute('class'), dash: getComputedStyle(e).strokeDasharray, h: +e.getAttribute('height'), b: box(e) })), slots: +bars.dataset.slots, key: q('.hrkey span').map(e => e.textContent.trim()), fine: q('.fine').map(e => e.textContent).join(' '), arrows: q('.hrarrow').length, out: q('.hrarrow i, .hrticks span').filter(e => { const r = e.getBoundingClientRect(), o = b.getBoundingClientRect(); return r.left < o.left - 4 || r.right > o.right + 4; }).length, box: box(b), plot: box(bars), marker: box(b.querySelector('.hrat')),
     role: bars.getAttribute('role'), tab: bars.tabIndex, label: bars.getAttribute('aria-label'), text: bars.getAttribute('aria-valuetext'), min: +bars.getAttribute('aria-valuemin'), max: +bars.getAttribute('aria-valuemax'), now: +bars.getAttribute('aria-valuenow'), focus: document.activeElement === bars, over }; })"""
 CONTRAST = """(() => { const rgb = s => s.match(/[\\d.]+/g).map(Number), lum = c => { const [r, g, b] = c.slice(0, 3).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }, bgOf = e => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length < 4 || c[3] > .8) return c; } return [255, 255, 255]; };
   const ratio = (a, b) => { a = lum(a); b = lum(b); return +((Math.max(a, b) + .05) / (Math.min(a, b) + .05)).toFixed(2); }, box = document.querySelector('#rdCur .hrday'), out = [];
-  for (const e of box.querySelectorAll('*')) { const svg = e instanceof SVGElement, cs = getComputedStyle(e); if (svg) { if (e.tagName === 'text') out.push(['text ' + e.textContent, ratio(rgb(cs.fill), bgOf(box)), 4.5]); else if (e.dataset.t && cs.opacity === '1') out.push(['bar ' + e.getAttribute('class'), ratio(rgb(cs.stroke === 'none' ? cs.fill : cs.stroke), bgOf(box)), 3]); }
+  for (const e of box.querySelectorAll('*')) { const svg = e instanceof SVGElement, cs = getComputedStyle(e); if (svg) { if (e.tagName === 'text') out.push(['text ' + e.textContent, ratio(rgb(cs.fill), bgOf(box)), 4.5]); else if (e.dataset.t) out.push(['bar ' + e.getAttribute('class'), ratio(rgb(cs.stroke === 'none' ? cs.fill : cs.stroke).slice(0, 3).map((v, i) => v * cs.opacity + bgOf(box)[i] * (1 - cs.opacity)), bgOf(box)), 3]); }
     else if ([...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) out.push([e.textContent.slice(0, 24), ratio(rgb(cs.color), bgOf(e)), 4.5]); }
   return out.filter(x => x[1] < x[2]); })()"""
 CLOCK = re.compile(r"\d")
@@ -32,19 +32,29 @@ CLOCK = re.compile(r"\d")
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(vp=(390, 844), state=None, on=True, fix=FIX, curfc=None):
+        async def page(vp=(390, 844), state=None, on=True, fix=FIX, curfc=None, later=0):
             touch = vp[0] < 1000
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=1, is_mobile=touch, has_touch=touch, reduced_motion='reduce', timezone_id='America/Los_Angeles')
             await ctx.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', " + json.dumps(json.dumps({"port": 2, "mode": "temps", "cur": "now", **(state or {})})) + ");")
             pg = await ctx.new_page(); errs = []; pg.asked = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200])); pg.on("request", lambda r: pg.asked.append(r.url)); await pg.clock.install(time=fix)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            if later:   # the whole sample forecast and its radar, that many hours later
+                async def shift(route):
+                    d = await (await route.fetch()).json(); move = lambda v: (datetime.datetime.strptime(v, "%Y-%m-%dT%H:%MZ") + datetime.timedelta(hours=later)).strftime("%Y-%m-%dT%H:%MZ")
+                    if "t0h" in d: d["t0h"] += later
+                    for o in (d, *d["grids"]):
+                        for q in ("built", "nowEnd", "dayStart", "dayEnd", "freshEnd"):
+                            if o.get(q): o[q] = move(o[q])
+                        if o is not d and "t0h" in o: o["t0h"] += later
+                    await route.fulfill(status=200, content_type='application/json', body=json.dumps(d))
+                await pg.route("**/data/curfc.json*", shift); await pg.route("**/data/currents.json*", shift)
             if curfc is not None:
                 async def serve(route):
                     r = await route.fetch(); d = await r.json(); curfc(d); await route.fulfill(status=200, content_type='application/json', body=json.dumps(d))
                 await pg.route("**/data/curfc.json*", serve)
             await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body='{"features": []}'))
             await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
-            await pg.wait_for_function("sfcT.layers.ready() && sfcT.FC !== undefined", timeout=20000)
+            await pg.wait_for_function("() => sfcT.layers.ready() && sfcT.FC !== undefined", timeout=20000)
             if on: await pg.evaluate("sfcT.hourBars && sfcT.hourBars.on(true)")
             await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(400); return ctx, pg, errs
         async def tap(pg, at):
@@ -89,6 +99,7 @@ async def main():
             check("the_top_says_its_speed", await pg.inner_text("#rdCur .hrbars small") == f"{max(top, .4):.1f} kn", [await pg.inner_text("#rdCur .hrbars small"), top])
             check("speeds_compare_from_day_to_day", abs(tall - max(x["h"] for x in sat["bars"])) < .1)
             check("it_says_what_it_is_made_of_and_how_rough", "coastal radar" in sat["fine"] and "Fri 9 AM" in sat["fine"] and "often 2 to 4 hours off" in sat["fine"], sat["fine"])
+            check("the_last_days_words_say_it_runs_out", mon["say"].startswith("Monday, while the forecast lasts: ") and not CLOCK.search(mon["say"]), mon["say"])
             check("the_words_for_the_day_name_no_hour", sat["say"].startswith("Saturday: ") and not CLOCK.search(sat["say"]), sat["say"])
             check("todays_words_are_for_what_is_left", (await day(pg, 0))["say"].startswith("Rest of today: "))
             await day(pg, 1); await pg.evaluate("void sfcT.layers.tick()"); await pg.wait_for_timeout(500); s = await st(pg)
@@ -143,13 +154,63 @@ async def main():
                 "a_turn": ("u" * 15 + "d" * 9, None, "uphill first, downhill by late afternoon. About the same strength all day."), "a_turn_before_dawn": ("u" * 3 + "d" * 21, None, "uphill first, downhill before dawn. About the same strength all day."), "a_turn_at_night": ("c" * 21 + "d" * 3, None, "across the coast first, downhill at night. About the same strength all day."),
                 "three_ways": ("u" * 8 + "c" * 6 + "d" * 10, rise, "uphill first, across the coast by early morning, downhill by early afternoon."), "a_blip_isnt_a_turn": ("u" * 10 + "dd" + "u" * 12, None, "uphill most of the day. About the same strength all day."),
                 "a_lull_isnt_a_turn": ("u" * 6 + "sss" + "u" * 5 + "ccc" + "ddd" + "cccc", rise, "uphill first, across the coast by early afternoon, downhill by late afternoon, across the coast by evening."), "a_turn_through_slack": ("u" * 9 + "ssss" + "d" * 11, rise, "uphill first, little current by late morning, downhill by early afternoon."),
-                "too_many_turns": (("uuu" + "ddd") * 4, None, "changes direction several times. About the same strength all day."), "slack_all_day": ("s" * 24, None, "little current all day."), "mostly_slack": ("s" * 15 + "ddddd" + "ssss", None, "little current most of the day, downhill in the late afternoon."),
+                "never_twice_in_one_part": ("u" * 5 + "ddd" + "u" * 16, rise, "changes direction several times."), "the_other_way_isnt_hidden": ("-" * 14 + "dddddddd" + "uu", None, "mostly downhill. About the same strength throughout."), "no_way_has_most_of_it": ("-" * 14 + "sddddd" + "uu" + "ss", None, "changes direction several times."),
+                "the_other_way_at_its_strongest": ("dd" + "u" * 22, [1.4] * 2 + [.3] * 22, "uphill most of the day."), "mostly_isnt_throughout": ("-" * 14 + "uuuuuuu" + "ccc", rise, "uphill first, across the coast at night. Strongest at night."), "a_stray_hour": ("-" * 14 + "uuuuuuuuu" + "c", None, "mostly uphill. About the same strength throughout."),
+                "strongest_is_the_tallest_bar": ("u" * 24, [.8] + [.2] * 8 + [.5] * 3 + [.3] * 12, "uphill most of the day. Strongest before dawn."), "two_parts_as_strong": ("u" * 24, [.8] + [.2] * 16 + [.78] + [.3] * 6, "uphill most of the day."),
+                "half_isnt_most": ("u" * 12 + "s" * 12, None, "uphill first, little current by early afternoon."), "how_long_the_rest_runs": ("u" * 8 + "s" * 16, None, "little current most of the day, uphill from before dawn to early morning."),
+                "too_many_turns": (("uuu" + "ddd") * 4, None, "changes direction several times. About the same strength all day."), "slack_all_day": ("s" * 24, None, "little current all day."), "mostly_slack": ("s" * 15 + "ddddd" + "ssss", None, "little current most of the day, downhill from late afternoon to evening."),
                 "no_coast_to_name_it_by": ("n" * 24, rise, "strongest at night."), "a_gap": ("u" * 9 + "-" + "u" * 14, None, None), "gone_by_isnt_a_gap": ("-" * 13 + "u" * 11, None, "uphill throughout. About the same strength throughout."), "an_end_isnt_a_gap": ("d" * 10 + "-" * 14, None, "downhill throughout. About the same strength throughout."), "two_hours_say_nothing": ("-" * 22 + "uu", None, None)}
             for k, (d, kn, want) in cases.items():
                 try: got = await say(d, kn)
                 except Exception as e: got = str(e)[:120]
                 check(f"words_{k}", got == want, got)
             await close(ctx, "words", errs)
+
+        async def true_words():
+            """over the whole sample forecast: every sentence fits the bars it stands over"""
+            ctx, pg, errs = await page(); part = lambda h: next(p for n, p in ((5, "before dawn"), (9, "early morning"), (12, "late morning"), (15, "early afternoon"), (18, "late afternoon"), (21, "evening"), (24, "night")) if h < n)
+            got = await pg.evaluate("""() => { const o = [], now = Date.now(); for (let a = 32.45; a < 34.1; a += .1) for (let l = -119.6; l < -117.2; l += .1) { const at = t => { const f = sfcT.fcAt(a, l, t); return f && !f.near && !f.baja ? sfcT.curDesc(f, a, l) : null; };
+              for (const d of sfcT.hourBars.days(at, now)) { const s = sfcT.hourBars.say(d.hours); if (s) o.push({ at: [a.toFixed(2), l.toFixed(2), d.day], s, all: d.hours.every(x => x.d), h: d.hours.filter(x => x.d).map(x => [x.h, x.d.way, x.d.kn]) }); } } return o; }""")
+            NAMES, AGAINST, bad = {"uphill": "up", "downhill": "down", "across the coast": "cross", "little current": "slack"}, {"up": "down", "down": "up"}, []
+            for g in got:
+                s, H = g["s"], g["h"]; way, _, force = s.partition(". "); way = way.rstrip("."); top = max(H, key=lambda x: x[2]); why = None
+                if CLOCK.search(s): why = "names an hour"
+                if force.startswith("Strongest") and part(top[0]) not in force: why = "the tallest bar is elsewhere"
+                if force.startswith("About") and max(x[2] for x in H) - min(x[2] for x in H) >= .1: why = "not the same strength"
+                for n, w in NAMES.items():
+                    k = [x[1] == w for x in H]
+                    if way == f"{n} throughout" and not all(k): why = "throughout isn't true"
+                    if (way.startswith(f"{n} most of") or way == f"mostly {n}") and sum(k) * 2 <= len(k): why = "not most of it"
+                if " first, " in way:
+                    bits = way.split(", "); ps = [re.sub(r".* (?=before dawn|early|late|evening|night)", "", b) for b in bits[1:]]; order = [p for _, p in ((0, "before dawn"), (0, "early morning"), (0, "late morning"), (0, "early afternoon"), (0, "late afternoon"), (0, "evening"), (0, "night"))]
+                    if len(set(ps)) < len(ps): why = "one part named twice"
+                    for i, b in enumerate(bits):   # between the parts it names, the water never runs the opposite way
+                        w = next(v for n, v in NAMES.items() if b.startswith(n)); lo = order.index(ps[i - 1]) if i else -1; hi = order.index(ps[i]) if i < len(ps) else 99
+                        if any(lo < order.index(part(h)) < hi and v == AGAINST.get(w) for h, v, _ in H): why = "hides the opposite way"
+                if why: bad.append([why, g["at"], s, "".join({"up": "u", "down": "d", "cross": "c", "slack": "s", "none": "n"}[x[1]] for x in H)])
+            check("every_sentence_fits_its_bars", len(got) > 300 and not bad, [len(got), len(bad), bad[:5]]); told = sum(not g["s"].startswith("changes") for g in got) / max(1, len(got)); print("sentences that say more than 'changes direction several times':", round(told, 2)); check("most_days_get_real_words", told > .7, told); await close(ctx, "true_words", errs)
+
+        async def time_passes():
+            ctx, pg, errs = await page(fix=FIX + datetime.timedelta(hours=10), later=11); s = await tap(pg, AT); x = s["bars"][-1]; await pg.mouse.click((x["b"][0] + x["b"][2]) / 2, s["plot"][1] + 40); a = (await st(pg))["head"]
+            await pg.clock.fast_forward("01:00:00"); await pg.evaluate("void sfcT.layers.tick()"); await pg.wait_for_timeout(500); s = await st(pg)
+            check("an_hour_gone_by_gives_way_to_the_next", a.startswith("11 PM") and s["days"][0]["t"] == "Sat" and s["days"][0]["on"] and s["head"].startswith("12 AM"), [a, s["head"], s["days"][:2]]); await close(ctx, "time_passes", errs)
+            ctx, pg, errs = await page(); s = await tap(pg, AT); s = await day(pg, 1); y = s["plot"][1] + 40; await pg.mouse.move(s["bars"][3]["b"][0] + 4, y); await pg.mouse.down()
+            await pg.evaluate("(() => { const b = document.querySelector('#rdCur'), h = b.innerHTML; b.innerHTML = ''; b.innerHTML = h; })()"); await pg.mouse.move(s["bars"][20]["b"][0] + 4, y); a = (await st(pg))["head"]; await pg.mouse.up()
+            check("a_slide_lives_through_a_redraw", a.startswith("8 PM"), a)
+            await pg.mouse.move(s["bars"][3]["b"][0] + 4, y); await pg.mouse.down(); await pg.evaluate("addEventListener('pointerup', e => e.stopImmediatePropagation(), { capture: true, once: true })"); await pg.mouse.up(); await pg.mouse.move(s["bars"][20]["b"][0] + 4, y); a = (await st(pg))["head"]
+            check("a_lost_lift_ends_the_slide", a.startswith("3 AM"), a); await close(ctx, "slides", errs)
+
+        async def forecast_changes():
+            ctx, pg, errs = await page(); await tap(pg, NEAR); s = await day(pg, 1); a = await pg.evaluate("sfcT.fcAt(33.24, -117.64, Date.now() + 36e5).g")
+            b4 = [x["h"] for x in s["bars"]]; await pg.evaluate("fetch('data/currents.json').then(r => r.json()).then(d => { const g = d.grids.find(x => x.name === '2 km'); g.nowEnd = '2026-12-11T14:00Z'; sfcT.lr.setCur(d); })")
+            await pg.evaluate("document.querySelector('#readout .x').click()"); g = await pg.evaluate("(sfcT.fcAt(33.24, -117.64, Date.now() + 36e5) || {}).g"); s = await tap(pg, NEAR); check("bars_follow_a_radar_that_drops_out", a == "2 km" and g != a and (s is None or [x["h"] for x in (await day(pg, 1))["bars"]] != b4), [a, g]); await close(ctx, "radar", errs)
+            ctx, pg, errs = await page(); await tap(pg, AT); await pg.evaluate("fetch('data/curfc.json').then(r => r.json()).then(d => sfcT.hourBars.put({ ...d, hours: 20 }))"); await pg.wait_for_timeout(300); s = await tap(pg, AT)
+            check("a_new_forecast_replaces_the_bars", bool(s) and "Saturday 5 AM" in s["fine"], s and s["fine"]); await close(ctx, "new_forecast", errs)
+            def one(d): d["grids"][0]["hours"] = 20
+            ctx, pg, errs = await page(curfc=one); await pg.click("#curDay"); await pg.wait_for_timeout(600); await pg.click("#wbShelf [data-day='2026-12-13']"); await pg.wait_for_timeout(400); await tap(pg, NEAR); s = await tap(pg, NEAR)
+            check("the_graph_holds_the_maps_hour", bool(s) and next(x["t"] for x in s["days"] if x["on"]) == "Sun" and s["head"].startswith("2 PM"), s and [s["days"], s["head"]]); await close(ctx, "map_hour", errs)
+            def tonight(d): d["hours"] = 9
+            ctx, pg, errs = await page(curfc=tonight); s = await tap(pg, AT); check("a_day_cut_short_says_so", bool(s) and s["say"].startswith("Rest of today, while the forecast lasts: "), s and s["say"]); await close(ctx, "tonight", errs)
 
         async def calendar():
             ctx, pg, errs = await page()
@@ -160,10 +221,11 @@ async def main():
             d = await days("2026-12-12T07:30:00Z"); check("the_last_half_hour_of_a_day_starts_with_tomorrow", isinstance(d, list) and [x["day"] for x in d] == ["2026-12-12", "2026-12-13", "2026-12-14"] and d[0]["has"] == 24, d)
             d = await days("2027-03-13T20:15:00Z"); check("a_spring_day_has_23_hours", isinstance(d, list) and [(x["day"], x["slots"], x["has"]) for x in d][1:3] == [("2027-03-14", 23, 23), ("2027-03-15", 24, 24)], d)
             d = await days("2026-10-31T20:15:00Z"); check("a_fall_day_has_25_hours", isinstance(d, list) and [(x["day"], x["slots"], x["has"]) for x in d][1:3] == [("2026-11-01", 25, 25), ("2026-11-02", 24, 24)], d)
+            d = await pg.evaluate("sfcT.hourBars.days(t => ({ kn: .3, way: 'up' }), Date.parse('2026-10-31T20:15:00Z'))[1].hours.map(x => sfcT.hourBars.hour(x)).slice(0, 4)"); check("the_hour_that_comes_twice_says_so", d == ["12 AM", "1 AM", "1 AM again", "2 AM"], d)
             d = await days("2026-12-11T20:15:00Z", 0); check("no_forecast_no_days", d == [], d); await close(ctx, "calendar", errs)
 
         async def without():
-            ctx, pg, errs = await page(); await tap(pg, BAJA); await pg.wait_for_function("!!sfcT.BC", timeout=20000); await tap(pg, BAJA); t = await pg.inner_text("#rdCur")
+            ctx, pg, errs = await page(); await tap(pg, BAJA); await pg.wait_for_function("() => !!sfcT.BC", timeout=20000); await tap(pg, BAJA); t = await pg.inner_text("#rdCur")
             s = await st(pg); check("past_the_radar_there_are_no_bars_and_it_says_why", s is None and "average over the day" in t and "no hour by hour" in t and await pg.evaluate("document.querySelectorAll('#rdCur .fcc').length") >= 5, t)
             s = await tap(pg, LANDED); check("on_land_nothing", s is None and "On land" in await pg.inner_text("#rdCur")); await close(ctx, "past_the_radar", errs)
             def old(d):
@@ -177,8 +239,13 @@ async def main():
             check("two_grids_are_never_mixed", far == "6 km" and bool(s) and [x["t"] for x in s["days"]] == ["Today", "Sat"] and "Saturday 5 AM" in s["fine"], [far, s and s["days"], s and s["fine"]]); await close(ctx, "one_grid", errs)
 
         async def home_card():
-            ctx, pg, errs = await page(state={"port": 0}); await pg.evaluate("document.querySelector('.tabs [data-tab=today]') && document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(500)
-            n = await pg.evaluate("[document.querySelectorAll('#curNow .hrday').length, document.querySelectorAll('#curNow .fcc').length]"); check("the_harbors_card_shows_the_same", n in ([1, 0], [0, 0]) and (n[0] == 1 or not await pg.evaluate("document.querySelector('#curNow').textContent.includes('First forecast')")), n); await close(ctx, "harbor", errs)
+            ctx, pg, errs = await page(); draw = "sfcT.hourBars.on(true)"; ok = await pg.evaluate("(() => { const n = document.querySelector('#curNow'), box = document.createElement('div'); box.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#fff;color:#000'; document.body.append(box); box.append(n); return !!n.querySelector('.hrday'); })()")
+            s = ok and await st(pg, "#curNow"); check("the_harbors_card_shows_the_same", bool(s) and [x["t"] for x in s["days"]] == ["Today", "Sat", "Sun", "Mon"], await pg.inner_text("#curNow"))
+            if s:
+                await pg.click("#curNow [data-hrday] >> nth=1"); s = await st(pg, "#curNow"); x = s["bars"][17]; await pg.mouse.click((x["b"][0] + x["b"][2]) / 2, s["plot"][1] + 40); await pg.keyboard.press("ArrowRight"); s = await st(pg, "#curNow")
+                check("the_harbors_card_works_too", s["days"][1]["on"] and s["head"].startswith("6 PM") and s["focus"], s["head"])
+                await pg.clock.fast_forward("01:00:00"); await pg.evaluate(draw); s = await st(pg, "#curNow"); a = s["focus"]; await pg.click("#curNow [data-hrday] >> nth=0"); await pg.clock.fast_forward("01:00:00"); await pg.evaluate(draw); k = await pg.evaluate("document.activeElement.outerHTML.slice(0, 90)"); check("the_harbors_card_keeps_the_keyboards_place", a and "data-hrday" in k, [a, k, s["head"]])
+            await close(ctx, "harbor", errs)
 
         async def fits():
             for z, vp in SIZES.items():
@@ -188,12 +255,12 @@ async def main():
                     if not s: check(f"{k}_shows", False); await ctx.close(); continue
                     s = await day(pg, 1); await pg.evaluate("document.querySelector('#rdCur .hrday').scrollIntoView({ block: 'center' })"); s = await st(pg)
                     check(f"{k}_fits", not s["over"] and not s["out"] and s["box"][0] >= 0 and s["box"][2] <= vp[0] and all(x["b"][3] - x["b"][1] >= 44 and x["b"][2] - x["b"][0] >= 44 for x in s["days"]) and s["plot"][3] - s["plot"][1] >= 80, [s["over"], s["out"], s["box"], s["days"], s["plot"]])
-                    im = Image.open(io.BytesIO(await pg.screenshot())).convert("RGB"); seen = {}
+                    im = Image.open(io.BytesIO(await pg.screenshot())).convert("RGB"); seen, dash = {}, {}
                     for x in s["bars"]:
-                        if x["b"][3] - x["b"][1] > 8 and x["b"][3] < s["plot"][3] and hour(x["t"]).hour != 13: seen[x["c"]] = im.getpixel((round((x["b"][0] + x["b"][2]) / 2), round((x["b"][1] + x["b"][3]) / 2)))
-                    apart = min(max(abs(i - j) for i, j in zip(seen[m], seen[n])) for m in seen for n in seen if m < n); check(f"{k}_ways_look_different", len(seen) >= 3 and apart >= 40, [apart, seen])
+                        if x["b"][3] - x["b"][1] > 8 and x["b"][3] < s["plot"][3] and hour(x["t"]).hour != 13: dash[x["c"]] = x["dash"]; seen[x["c"]] = im.getpixel((round((x["b"][0] + x["b"][2]) / 2), round((x["b"][1] + x["b"][3]) / 2)))
+                    apart = min(max(abs(i - j) for i, j in zip(seen[m], seen[n])) for m in seen for n in seen if m < n and dash[m] == dash[n]); check(f"{k}_ways_look_different", len(seen) >= 3 and apart >= 40, [apart, seen])
                     c = await pg.evaluate(CONTRAST); check(f"{k}_reads", not c, c); await pg.screenshot(path=f"{OUT}/{k}.png"); await close(ctx, k, errs)
-        await asyncio.gather(*[f() for f in (off, bars, keys, with_map)]); await asyncio.gather(*[f() for f in (words, calendar, without, home_card)]); await fits(); await b.close()
+        await asyncio.gather(*[f() for f in (off, bars, keys, with_map)]); await asyncio.gather(*[f() for f in (words, calendar, without, home_card)]); await asyncio.gather(*[f() for f in (true_words, time_passes, forecast_changes)]); await fits(); await b.close()
 
 asyncio.run(main())
 print(f"{passes} passed, {len(fails)} failed"); print("FAILED:" if fails else "ALL PASSED", fails or ""); sys.exit(1 if fails else 0)
