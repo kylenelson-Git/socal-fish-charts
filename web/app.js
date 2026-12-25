@@ -11594,7 +11594,7 @@ async function chatSync(c, full = false) {   // new messages, and the deleted on
   if (back || again) chatPaint(c);   // its Delete, or its card
   return fresh.filter(m => !gone.has(m.id));
 }
-async function chatSend(c, x, g = null, a = null, last = null) {   // g (v0.30): a group's invite, sent to a friend. a: shared spots or catches (friends.js), already checked, and the chat just read; x is then what an older app shows. last: throws when it may not go any more, asked right before it leaves
+async function chatSend(c, x, g = null, a = null, last = null) {   // g (v0.30): a group's invite, sent to a friend. a: shared spots or catches (friends.js), already checked, and the chat just read; x is then what an older app shows. last: throws when it may not go any more, asked right before it leaves. -> false: sent, but this phone had no room to keep it
   await crewReady(c);
   const mx = a ? shareCall('words', a) : x, again = chatKey(c, { g, a, x: mx });
   if (!a && sendOld(again)) { const n = sendTok.get(again).length; if (!await soon(chatSync(c), LIVE_HANG)) throw new Error('no answer'); if ((sendTok.get(again) || []).length < n) return; }   // it did go through
@@ -11603,8 +11603,8 @@ async function chatSend(c, x, g = null, a = null, last = null) {   // g (v0.30):
   if (last) try { last(); } catch (e) { clearTimeout(hang); throw e; }
   crewStill(c); sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', signal: ac.signal, headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) }); } catch (e) { sendOut.delete(del); if (e.status !== 401 && sentAfterAll(c, again, del, crewChat(c.i))) return; throw e; } finally { clearTimeout(hang); sendOut.delete(del); }
   sentGot(again, r.id, del); const ts = tsOk(r.ts) ? r.ts : srvNow();
-  setCrewChat(c.i, crewChat(c.i).filter(m => m.id !== r.id).concat([{ id: r.id, ts, ...(CREW_MID(c.mid) ? { m: c.mid } : {}), by: crewMe() || 'Me', x: mx, ...(g ? { g } : {}), ...(a ? { a } : {}) }]).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
-  chatCl.set(c.i, Math.max(chatCl.get(c.i) || 0, ts));
+  const kept = setCrewChat(c.i, crewChat(c.i).filter(m => m.id !== r.id).concat([{ id: r.id, ts, ...(CREW_MID(c.mid) ? { m: c.mid } : {}), by: crewMe() || 'Me', x: mx, ...(g ? { g } : {}), ...(a ? { a } : {}) }]).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
+  chatCl.set(c.i, Math.max(chatCl.get(c.i) || 0, ts)); return kept;
 }
 async function chatDelete(c, id) {   // their own message (its delete token), or any message when they lead the group
   const dels = store.get('crewDel', {}), del = dels[id]; if (!del && !crewLeads(c)) return;

@@ -493,7 +493,8 @@ window.sfcChatShareStart = B => {
     B.savedOff(); B.crewChatOpen(p.id); out.timer = setInterval(tick, 200); B.toEnd(); const st = $('#shStop'); if (st) st.focus({ preventScroll: true });
   }
   const here = o => B.chatOn() && B.chatView === o.id;
-  const away = o => (document.visibilityState === 'hidden' ? 'hidden' : !here(o) || !$('#logForm').hidden ? 'left' : navigator.onLine === false ? 'signal' : null);
+  const covered = () => { const f = $('#logForm'), b = $('#chShare'); if (f.hidden || !b) return false; const x = f.getBoundingClientRect(), y = b.getBoundingClientRect(), l = (y.left + y.right) / 2, t = (y.top + y.bottom) / 2; return l > x.left && l < x.right && t > x.top && t < x.bottom; };   // Log a catch lies over the middle of Stop (on a wide screen it stands to the right, over its end at most)
+  const away = o => (document.visibilityState === 'hidden' ? 'hidden' : !here(o) || covered() ? 'left' : navigator.onLine === false ? 'signal' : null);
   function tick() {
     const o = out; if (!o || o.posting) return; const now = performance.now(), gap = now - o.last; o.last = now;
     const why = away(o) || (gap > LATE ? 'hidden' : null); if (why) { stop(why); return; }
@@ -525,8 +526,8 @@ window.sfcChatShareStart = B => {
     if (!triesSet(others().concat({ id: o.id, j, keys: o.keys, had, top, looks: 0, at })) || !store.set('shareOut', { w: nOf(o.a.k, o.a.l.length), at, post: 1, id: o.id, t: at })) { triesSet(others().concat(before)); stop('full'); return; }   // without them, the app closing now could mean a second one later, or a wrong word about this one
     clearInterval(o.timer); o.posting = true; o.j = j; paint();
     try {
-      await B.chatSend(c, words(o.a) + TAIL, null, o.a, () => { const why = away(o); if (why) throw Object.assign(new Error('stopped'), { why }); }); out = null; store.set('shareOut', null); sent(o.id, o.keys); triesSet(others().map(t => (t.id === o.id && t.keys.some(k => o.keys.includes(k)) ? { ...t, looks: 3 } : t)));   // (these have gone now, so no more "may have gone" about them)
-      { const kept = B.mine(c).some(m => m.a && !had.includes(m.id) && JSON.stringify(m.a) === j); toast(`Sent ${nOf(o.a.k, o.a.l.length)} to ${nameOf(c)}.${kept ? '' : ' This phone’s storage for the app is full, so the chat here can’t show it.'}`, kept ? 4000 : 8000); } if (here(o)) { B.seen(o.id); B.chatPaint(c); paint(); B.toEnd(); } B.renderCrews();
+      const kept = await B.chatSend(c, words(o.a) + TAIL, null, o.a, () => { const why = away(o); if (why) throw Object.assign(new Error('stopped'), { why }); }); out = null; store.set('shareOut', null); sent(o.id, o.keys); triesSet(others().map(t => (t.id === o.id && t.keys.some(k => o.keys.includes(k)) ? { ...t, looks: 3 } : t)));   // (these have gone now, so no more "may have gone" about them)
+      toast(`Sent ${nOf(o.a.k, o.a.l.length)} to ${nameOf(c)}.${kept === false ? ' This phone’s storage for the app is full, so the chat here can’t show it.' : ''}`, kept === false ? 8000 : 4000); if (here(o)) { B.seen(o.id); B.chatPaint(c); paint(); B.toEnd(); } B.renderCrews();
     } catch (e) {
       if (e.why || (e.status >= 400 && e.status < 500)) triesSet(others().concat(before));   // this one didn't go; one from before may have
       if (e.why) { o.posting = false; stop(e.why); return; }   // left, hidden or out of signal in the last moment, with nothing sent
