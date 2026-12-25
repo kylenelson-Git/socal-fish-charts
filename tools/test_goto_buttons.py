@@ -131,6 +131,18 @@ async def main():
                 r = await pg.evaluate("""a => a.map(q => { const m = sfcT.map, c = m.getContainer().getBoundingClientRect(), p = m.latLngToContainerPoint(q), x = p.x + c.left, y = p.y + c.top; return [Math.round(x), Math.round(y), x > 0 && y > 0 && x < innerWidth && y < innerHeight, ...['#navbar', '#ndAct button', '#low', '#tools button'].filter(k => [...document.querySelectorAll(k)].some(e => { const b = e.getBoundingClientRect(); return e.checkVisibility() && x > b.left - 4 && x < b.right + 4 && y > b.top - 4 && y < b.bottom + 4; }))]; })""", [list(A[:2]), list(T)])
                 check(f"9_{vp[0]}_with_my_position_on_boat_and_target_both_show", both(s) and all(x[2] and len(x) == 3 for x in r), [r, s["boxes"]]); await ctx.close()
 
+        async def s_follow():   # under way the boat never stays under the panel or the two buttons (My position on), and it isn't moved while it shows
+            for vp in ((390, 844), (320, 568), (1280, 800), (844, 390)):
+                ctx, pg = await page(vp, go=False); await pg.evaluate("document.querySelector('#btnLocate').click()"); await pg.wait_for_timeout(200); await fix(pg, *A, ms=2500); await tap(pg, T, 1500); await pg.evaluate("document.querySelector('#goIt').click()"); await pg.wait_for_timeout(1500); await quiet(pg); await fix(pg, *A, ms=1200)
+                spot = lambda ll: pg.evaluate("""q => { const m = sfcT.map, c = m.getContainer().getBoundingClientRect(), p = m.latLngToContainerPoint(q), x = p.x + c.left, y = p.y + c.top; return [Math.round(x), Math.round(y), x > 0 && y > 0 && x < innerWidth && y < innerHeight, ['#navbar', '#ndAct', '#low'].filter(k => { const e = document.querySelector(k), b = e.getBoundingClientRect(); return e.checkVisibility() && x > b.left && x < b.right && y > b.top && y < b.bottom; })]; }""", list(ll))
+                under = lambda q: pg.evaluate("q => { const b = document.querySelector(q).getBoundingClientRect(), m = sfcT.map, c = m.getContainer().getBoundingClientRect(), l = m.containerPointToLatLng([b.left + b.width / 2 - c.left, b.top + b.height / 2 - c.top]); return [l.lat, l.lng]; }", q)
+                bad = []
+                for q in ('#ndAct', '#navbar', '#low'):
+                    ll = await under(q); await pg.clock.fast_forward(30000); await fix(pg, *ll, ms=900); r = await spot(ll)
+                    if not r[2] or r[3]: bad.append([q, r])
+                c0 = await pg.evaluate("sfcT.map.getCenter().lat"); p2 = [ll[0] + .0004, ll[1]]; await pg.clock.fast_forward(30000); await fix(pg, *p2, ms=900)
+                check(f"9_{vp[0]}_the_boat_never_stays_under_anything", not bad, bad); check(f"9_{vp[0]}_and_the_map_holds_still_while_it_shows", c0 == await pg.evaluate("sfcT.map.getCenter().lat")); await ctx.close()
+
         async def s_anchor(vp):   # the anchor watch keeps its place above them; where a low screen has no room for both, the anchor watch stays
             BAR = "(() => { document.querySelector('#anStatus').innerHTML = '<b class=\"good\">1,240 ft</b> from the anchor · circle 200 ft · farthest 1,240 ft'; document.querySelector('#anchorBar').hidden = false; document.body.classList.add('anchored'); })()"   # (the watch itself is on hold, CFG.anchorWatch: its bar is shown by hand, as the older tests do)
             for wind in (False, True):
@@ -195,7 +207,7 @@ async def main():
             ctx, pg = await page(); w = await pg.evaluate("(document.querySelector('#ndAct') || document.body).innerText"); check("8_no_words_about_going", 'Log catch' in w and not re.search(r'\b(go|no-go|safe)\b', w, re.I), w[:200])
             h = await pg.evaluate("[...document.querySelectorAll('#ndAct button')].map(b => [b.type, b.getAttribute('aria-label') || b.innerText.replace(/\\s+/g, ' ').trim()])"); check("8_said_aloud_as_written", h == [["button", "Log catch"], ["button", "Save spot"]], h); await ctx.close()
 
-        jobs = [(f.__name__, f, ()) for f in (s_do, s_double, s_when, s_safe, s_more, s_low, s_target, s_looks, s_review)] + [(f.__name__, f, (vp,)) for f in (s_sizes, s_wind, s_anchor) for vp in SIZES]; sem = asyncio.Semaphore(3)
+        jobs = [(f.__name__, f, ()) for f in (s_do, s_double, s_when, s_safe, s_more, s_low, s_target, s_follow, s_looks, s_review)] + [(f.__name__, f, (vp,)) for f in (s_sizes, s_wind, s_anchor) for vp in SIZES]; sem = asyncio.Semaphore(3)
         async def run(name, f, a):
             if ONLY and name not in ONLY: return
             async with sem:

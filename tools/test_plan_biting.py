@@ -143,6 +143,7 @@ async def main():
                 if x.get('lat') is None: continue   # a line with no place to offer says so in words
                 check(f"{name}: the {x['k']} backup is a different place from the first spot", nm((x['lat'], x['lon']), (main['lat'], main['lon'])) >= 1, (x['n'], main['n']))
                 ok = {Q['pick']} | ({'Calico bass', 'Sand bass', 'Sheephead'} if Q['pick'] == 'Halibut' else {'Halibut', 'Yellowtail'})   # Kyle, Dec 9: on a halibut plan the backup is bass or sheephead, not yellowtail
+                if x['k'] == 'wind' and Q['departure'] == 'Dana Point Harbor' and x['n'] == 'Dana Cove': ok = {'Spotted bay bass'}   # Kyle, Dec 25: never halibut inside that harbor, so its sheltered backup is bay bass
                 check(f"{name}: the {x['k']} backup is the same fish, or the right other fish", x['fish'] in ok, x['fish'])
                 check(f"{name}: no open-water fish sent into a bay ({x['k']})", not (x['fish'] in ('Yellowtail', 'Yellowfin tuna') and 'Bay' in x['n']), (x['fish'], x['n']))
                 for y in bk:   # and never the same place twice, whatever the fish
