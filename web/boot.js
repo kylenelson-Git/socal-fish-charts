@@ -33,3 +33,52 @@
   try { rec = JSON.parse(localStorage.getItem('sfc.sd')); } catch (e) { rec = null; }
   try { apply(pick(rec, Date.now())); } catch (e) { apply('night'); }
 })();
+/* Requirement O6: a part of the app that didn't arrive. This file is the first script and needs no other, so it watches the rest: a script or a style sheet that fails is
+   asked for once more by itself, and if it comes, the page opens again with it. If it doesn't, the screen says so, and a tap asks again. The page is only opened again
+   once the missing file has come, so a lost signal never swaps the app for the browser's own error page, and by itself only once (sessionStorage), so it can't go round
+   and round. An app that broke off half way (files of two releases, left by an older version) counts as a part that didn't load. */
+(function () {
+  'use strict';
+  var ONCE = 'sfc.again', TEXT = 'Part of the app didn\u2019t load. Check your signal and tap to try again.', WAIT = 'Still loading. The signal is weak.';
+  var LOOK = { day: ['#FAF6EE', '#111D22', '#9A3F20'], night: ['#1D2B34', '#E8E1D3', '#E58A66'], sun: ['#FFFFFF', '#0A0F12', '#0A0F12'], nv: ['#120400', '#FF2A00', '#E05A00'] };   // home.css's own colors: this must read when home.css is what was lost
+  var lost = [], done = false, asking = false, box = null, doc = document;
+  function mine(u) { return !!u && u.indexOf(location.origin + '/') === 0; }
+  function up() { var v = doc.getElementById('ver'); return !!v && !!v.textContent; }   // app.js ran: it writes its version near its end
+  function say(text, tap) {
+    if (!box) {
+      box = doc.createElement('button'); box.id = 'partLost'; box.type = 'button'; box.setAttribute('role', 'alert'); box.onclick = function () { if (box.getAttribute('data-tap')) ask(true); };
+      doc.documentElement.appendChild(box);   // (left of the map's buttons once the map is up; beside <body>: the app makes what is in it untouchable while Home is up)
+    }
+    var c = LOOK[doc.documentElement.getAttribute('data-sd')] || LOOK.night;
+    box.style.cssText = 'position:fixed;z-index:2147483000;left:12px;right:' + (up() ? 76 : 12) + 'px;bottom:calc(84px + env(safe-area-inset-bottom, 0px));margin:0 auto;max-width:480px;min-height:56px;padding:14px 16px;border-radius:10px;'
+      + 'font:600 17px/1.35 Barlow,-apple-system,system-ui,sans-serif;text-align:left;-webkit-appearance:none;appearance:none;cursor:' + (tap ? 'pointer' : 'default') + ';background:' + c[0] + ';color:' + c[1] + ';border:2px solid ' + c[2];
+    if (tap) box.setAttribute('data-tap', '1'); else box.removeAttribute('data-tap');
+    box.textContent = text;
+  }
+  function hide() { if (box) { box.remove(); box = null; } }
+  function flag(v) { try { if (v === undefined) return sessionStorage.getItem(ONCE); if (v) sessionStorage.setItem(ONCE, v); else sessionStorage.removeItem(ONCE); return sessionStorage.getItem(ONCE) === (v || null); } catch (e) { return v === undefined ? '1' : false; } }   // no storage: never by itself, only on a tap
+  function pending() { var l = doc.scripts, s = l[l.length - 1]; return s && mine(s.src) ? s.src : new URL('app.js', location.href).href; }   // still being waited for: the last script the page has got to
+  function ask(tapped) {   // the missing files once more, whole; then the page again
+    if (asking) return; asking = true;
+    if (!tapped && !flag('1')) { asking = false; say(TEXT, true); return; }
+    if (tapped) say('Trying again\u2026');
+    var want = lost.length ? lost.slice() : [pending()], ended = false;
+    var end = function (ok) { if (ended) return; ended = true; clearTimeout(t); asking = false; if (ok) location.reload(); else if (!done || lost.length || !up()) say(TEXT, true); };
+    var t = setTimeout(function () { end(false); }, 30000);
+    Promise.all(want.map(function (u) { return fetch(u, { cache: 'reload' }).then(function (r) { if (!r.ok || (/^text\/html/i.test(r.headers.get('Content-Type') || ''))) throw new Error(r.status); return r.arrayBuffer(); }); })).then(function () { end(true); }, function () { end(false); });
+  }
+  addEventListener('error', function (e) {
+    var t = e.target; if (done || !t || !t.tagName) return;
+    var u = t.tagName === 'SCRIPT' ? t.src : t.tagName === 'LINK' && /stylesheet/.test(t.rel) ? t.href : '';
+    if (mine(u)) lost.push(u);
+  }, true);
+  // every script of the page has run or failed: the time to say what is missing
+  doc.addEventListener('DOMContentLoaded', function () {
+    done = true; clearTimeout(slow); clearTimeout(stuck);
+    if (lost.length || !up()) { if (flag()) say(TEXT, true); else ask(false); } else { flag(''); if (!asking) hide(); }
+  });
+  // or one is still being waited for: say so, and after a minute offer to ask again (never by itself: what has come so far would be lost)
+  var slow = setTimeout(function () { if (!done && !box) say(WAIT); }, 20000), stuck = setTimeout(function () { if (!done && !asking) say(TEXT, true); }, 60000);
+  // an update that takes over while this page's files are still coming: the page starts again, so all of them are from one release (app.js does this for a page that is up)
+  try { var sw = navigator.serviceWorker; if (sw && sw.controller) sw.addEventListener('controllerchange', function () { if (!done) location.reload(); }); } catch (e) { /* no worker here */ }
+})();
