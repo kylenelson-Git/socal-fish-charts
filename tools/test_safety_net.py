@@ -91,6 +91,7 @@ def mini(lists, tests, fixture=None, bugs=None, extra=None, timeouts=None, args=
 
 def run(d, *extra_args, timeout=180, extra_env=None):
     env = {k: v for k, v in os.environ.items() if k != 'SCB_GATE_MINDIR'}   # nothing of an outer gate run's minified build leaks in
+    env['GITHUB_RUN_ATTEMPT'] = '1'   # nor its attempt: on GitHub's second attempt these checks still make up their own
     env.update(extra_env or {})
     p = subprocess.run([sys.executable, os.path.join(d, 'tools', 'run_gate.py'), '--port', str(free_port()), *extra_args],
                        capture_output=True, text=True, timeout=timeout, env=env)
@@ -386,7 +387,7 @@ rc, out, seen = many({f'test_{c}.py': "print('page %s')\nimport time; time.sleep
 blocks = [b.split('::endgroup::')[0] for b in out.split('::group::')[1:]]
 check('each file\'s output is printed whole, not mixed with another\'s', len(blocks) == 4 and all(b.count(f'page {b[5]}') == 2 and b.count('page ') == 2 for b in blocks), out)
 
-# 4b. the gate in parts (Tests on several machines, tests.yml; plans/tests-in-parts.md): --part K/N runs one part of the list, --join adds the
+# 4c. the gate in parts (Tests on several machines, tests.yml; plans/tests-in-parts.md): --part K/N runs one part of the list, --join adds the
 # parts up. The join is what says pass, so every way a file can be missed, doubled, skipped or failed must turn it red.
 def in_git(d):   # the parts and the join say which commit they ran on
     for c in (['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'x']):
@@ -442,6 +443,7 @@ wrong('a file ran twice', changed_part('p1', results=res('p1') + res('p2')[:1]),
 wrong('a file twice, and another left out', changed_part('p2', results=res('p2')[1:] + res('p1')[:1]), lost, 'never ran', 'ran 2 times')
 wrong('the same part twice', {**good, 'p2': good['p1']}, 'part 1 of 3', 'part 2 of 3')
 wrong('a file that is not in the list', changed_part('p2', results=res('p2') + [['test_later.py', 'passed', 1]]), 'test_later.py', 'not in the list')
+wrong('a time that makes no sense', changed_part('p2', took=float('nan')), 'p2')
 for v in ('failed', 'skipped', 'Passed', '', None, True):
     wrong(f'a file whose verdict is {v!r}', changed_part('p2', results=[[lost, v, 1]] + res('p2')[1:]), lost)
 wrong('a part from another commit', changed_part('p2', commit='0' * 40), 'commit')
@@ -477,6 +479,27 @@ for extra in (['--only', 'test_a.py'], ['--repeat', '2'], ['--allow-network']):
     rc, out, ans = part(d, 1, 3, *extra)
     check(f'--part with {extra[0]} is refused', rc == 2 and not ans, out)
 
+def whole(tests, **kw):   # everything as one part, 1/1: a file in a part runs as it does in the gate
+    notes = tempfile.mkdtemp(prefix='scb-notes-'); os.chmod(notes, 0o777); made.append(notes)
+    rc, out, ans = part(in_git(mini({'gate': list(tests)}, tests, **kw)), 1, 1, env={'SCB_NOTES': notes})
+    return rc, out, json.loads(ans or '{"results": []}'), noted(notes)
+
+
+rc, out, ans, seen = whole({'test_a.py': NET, 'test_b.py': CLOCK, 'test_c.py': DATA, 'test_d.py': ARGS}, args={'test_d.py': 'none'}, more={'jobs': {'gate': 2}})
+check('in a part the blocked network, the pinned clock, the pinned data and a file\'s own arguments hold too', rc == 0 and '4 passed' in out and 'Network: off' in out and ans.get('network') == 'off', out)
+FIRST_FAILS = NOTE + "bad = seen('end') == 0; note('end'); print('FAIL the first time' if bad else 'ALL PASS'); sys.exit(1 if bad else 0)\n"
+for jobs in (1, 2):
+    rc, out, ans, seen = whole({'test_a.py': FIRST_FAILS, 'test_b.py': OK}, more={'jobs': {'gate': jobs}})
+    check(f'in a part a file that fails is not tried again (jobs {jobs})', rc == 1 and len(seen['test_a.py']['start']) == 1 and ['test_a.py', 'failed'] in [x[:2] for x in ans['results']], [seen, out])
+rc, out, ans, seen = whole({'test_a.py': OK, 'test_hang.py': HANG}, timeouts={'test_hang.py': 3}, more={'jobs': {'gate': 2}})
+check('in a part a file\'s own time limit holds', rc == 1 and 'FAILED: test_hang.py (timed out after 3 s)' in out, out)
+rc, out, ans, seen = whole({f'test_{c}.py': SLOW for c in 'abcdefg'[:cores + 3]}, more={'jobs': {'gate': 99}})
+top = max(sum(1 for w in seen.values() if w['start'][0] <= v['start'][0] < w['end'][0]) for v in seen.values()) if seen else 0
+check('in a part never more run at once than the machine\'s cores less one', rc == 0 and top <= max(1, cores), [top, cores, out])
+rc, out, ans, seen = whole({'test_a.py': SLOW, 'test_alone.py': SLOW, 'test_c.py': SLOW}, more={'jobs': {'gate': 3}, 'alone': ['test_alone.py']})
+me = seen.get('test_alone.py')
+check('in a part a file marked to run alone runs alone', rc == 0 and me and all(v['end'][0] <= me['start'][0] or v['start'][0] >= me['end'][0] for f, v in seen.items() if f != 'test_alone.py'), [seen, out])
+
 T = {f'test_{i:02d}.py': 30 + 7 * i for i in range(40)}; T['test_39.py'] = 900
 names = list(T)
 for what, secs in (('known', T), ('none known', {}), ('one unknown', {k: v for k, v in T.items() if k != 'test_05.py'}), ('an old name', {**T, 'test_gone.py': 50}), ('nonsense', {**T, 'test_01.py': 'x', 'test_02.py': -5, 'test_03.py': None, 'test_04.py': True})):
@@ -496,15 +519,37 @@ check('an unreadable tools/gate_times.json never stops the gate', rc == 0 and an
 # tests.yml, read as text (PyYAML isn't on the runners)
 ty = open(os.path.join(ROOT, '.github', 'workflows', 'tests.yml')).read()
 nums = [int(x) for x in re.search(r'part: \[([\d, ]+)\]', ty).group(1).split(',')] if 'part: [' in ty else []
-last = ty[ty.index('\n  browser:'):]
-check('tests.yml: every machine runs its own part, and hands its answer on under its own name',
-      nums == list(range(1, len(nums) + 1)) and len(nums) > 1 and '--part ${{ matrix.part }}/${{ strategy.job-total }}' in ty
-      and [int(a) for a, b in re.findall(r'^      p(\d+): \$\{\{ steps\.answer\.outputs\.p(\d+) \}\}$', ty, re.M) if a == b] == nums, nums)
-check('tests.yml: one machine\'s failure never stops the others, and nothing is excused or tried again',
-      'fail-fast: false' in ty and 'continue-on-error' not in ty and not re.search(r'retry|rerun|--repeat|max-parallel', ty), '')
-check('tests.yml: the last job runs whatever the machines said, reads every answer and also asks whether all of them ended well',
-      'needs: part' in last and 'if: ${{ !cancelled() }}' in last and 'PARTS: ${{ toJSON(needs.part.outputs) }}' in last and '--join' in last
-      and 'RESULT: ${{ needs.part.result }}' in last and '[ "$RESULT" = success ]' in last, last)
+RUN_PART, LAST_JOB = '''      - name: Run this machine's part of the tests
+        run: python3 tools/run_gate.py --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result "$RUNNER_TEMP/part.json"
+      - name: Hand its answer to the last job
+        id: answer
+        if: ${{ !cancelled() }}
+        run: echo "p${{ matrix.part }}=$(cat "$RUNNER_TEMP/part.json")" >> "$GITHUB_OUTPUT"
+''', '''  browser:
+    needs: part
+    if: ${{ !cancelled() }}   # also when a machine failed, to say which files; without this line GitHub would skip the job
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Every listed file ran once and passed
+        env:
+          PARTS: ${{ toJSON(needs.part.outputs) }}
+          RESULT: ${{ needs.part.result }}
+        run: |
+          printf '%s' "$PARTS" > "$RUNNER_TEMP/parts.json"
+          python3 tools/run_gate.py --join "$RUNNER_TEMP/parts.json"
+          [ "$RESULT" = success ] || { echo "::error::a machine did not end well ($RESULT)"; exit 1; }
+'''
+check('tests.yml: every machine has a part of its own, and its answer a name of its own',
+      nums == list(range(1, len(nums) + 1)) and len(nums) > 1 and [int(a) for a, b in re.findall(r'^      p(\d+): \$\{\{ steps\.answer\.outputs\.p(\d+) \}\}$', ty, re.M) if a == b] == nums, nums)
+check('tests.yml: one machine\'s failure never stops the others, and nothing is excused or tried again', 'fail-fast: false' in ty and 'continue-on-error' not in ty and ty.count('run_gate.py --') == 2, '')
+# The steps that decide, word for word: "|| true", a comment sign, one more condition or a second try would each excuse a failure. Change both on purpose or not at all.
+check('tests.yml: the steps that run a part and hand on its answer are exactly these', RUN_PART + '  browser:\n' in ty, ty)
+check('tests.yml: the last job, which says pass or fail, is exactly this one, and the file ends with it', ty.endswith('\n' + LAST_JOB), ty)
 
 # 5. a damaged fixture stops the run before any test
 def changed(fx, man):

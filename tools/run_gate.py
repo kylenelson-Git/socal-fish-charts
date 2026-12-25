@@ -553,6 +553,8 @@ def join_parts(path, s, man):
             x = json.loads(text)
             k, of, took = int(x['part']), int(x['of']), float(x['took'])
             rows = [(str(f), verdict, float(secs)) for f, verdict, secs in x['results']]
+            if not all(0 <= secs < 1e6 for secs in [took] + [r[2] for r in rows]):      # NaN too
+                raise ValueError('a time that makes no sense')
             bad = ([f'it ran on commit {str(x["commit"])[:7] or "(unknown)"}, not {here[:7]}'] if x['commit'] != here else []) + \
                   ([f'it is from attempt {x["attempt"]}, not {attempt}: use "Re-run all jobs", never only the failed ones'] if x['attempt'] != attempt else []) + \
                   ([f'it ran the list {x["lists"]}, not the gate'] if x['lists'] != ['gate'] else []) + \
@@ -604,7 +606,7 @@ def finish(results, files, s, a, names, pin, minidir, took, at_once=''):
         results.append((f'({missed} more)', 'failed', 'never ran', 0))
     if a.part:
         with open(a.part_result, 'w') as f:
-            json.dump({'part': a.part[0], 'of': a.part[1], 'commit': commit(), 'attempt': os.environ.get('GITHUB_RUN_ATTEMPT', ''), 'lists': names, 'network': 'off',
+            json.dump({'part': a.part[0], 'of': a.part[1], 'commit': commit(), 'attempt': os.environ.get('GITHUB_RUN_ATTEMPT', ''), 'lists': names, 'network': 'on' if a.allow_network else 'off',
                        'build': 'minified' if minidir else 'as written', 'took': round(took), 'results': [[f, v, round(t)] for f, v, _, t in results]}, f)
     n = {v: sum(1 for r in results if r[1] == v) for v in ('passed', 'failed', 'skipped')}
     mins, secs = divmod(int(took), 60)
