@@ -1,0 +1,26 @@
+# The deploy's tests on several machines: the requirement (Dec 25, 2026)
+
+**Job.** The second half of plans/tests-in-parts.md. A release's deploy (`daily.yml` on a push) builds the data in about 8 minutes and then runs
+the whole gate, 63 to 75 minutes, on the same machine. Until it ends no hourly data goes out, and what it publishes is over an hour old.
+
+**What changes.** The gate runs on five machines beside the build instead of after it, on the minified code, and a job adds the parts up. The
+deploy job waits for both.
+
+**It must**
+1. publish only if the gate passed: every listed file ran exactly once on this commit in this attempt, none failed, and none was skipped but
+   `test_pipeline_fixes.py`, which leaves out its reading of the app's source on minified code, as it always has;
+2. publish only what was tested: the build's commit and the bytes of its code files are the same as on the gate's machines, or nothing goes out;
+3. leave the hourly runs as they are: a run whose commit already passed starts no gate, and builds and publishes as before;
+4. run the gate for a data run whenever it did before: when no commit is known to have passed, and on the build's own machine when the picked
+   commit had passed but couldn't be fetched;
+5. leave `tools/gated_commit.py` as it is: its proof that a commit passed is still a step called "The test gate before a code deploy" that
+   succeeded in a run that succeeded, and that step now is the one that adds the parts up;
+6. keep one deploy at a time, and the live site as it is whenever anything fails.
+
+**How it's tested.** `tools/test_safety_net.py` (the join on minified parts) and `tools/test_gated_commit.py` (every combination of event, pick and
+job results against the conditions in the workflow file); then a trial on GitHub of the same jobs without the publishing.
+
+**Changed on purpose.** If minifying fails on the build's machine the code used to go out as written; now it isn't what was tested, so a push
+publishes nothing and is run again. Data runs without a gate still go out as before.
+
+**Way back.** Revert the commit. `run_gate.py` without `--part` is unchanged.

@@ -479,6 +479,31 @@ for extra in (['--only', 'test_a.py'], ['--repeat', '2'], ['--allow-network']):
     rc, out, ans = part(d, 1, 3, *extra)
     check(f'--part with {extra[0]} is refused', rc == 2 and not ans, out)
 
+# the deploy's gate (daily.yml): the same on the minified build
+dep = {p: json.dumps({**json.loads(v or '{}'), 'build': 'minified', 'code': 'c0de'}) for p, v in good.items()}
+
+
+def dep_join(name, ok, answers, *words, at=d, commit=None):
+    f, tested = os.path.join(at, 'gate-parts.json'), os.path.join(at, 'gate-tested'); open(f, 'w').write(json.dumps(answers))
+    if os.path.exists(tested): os.remove(tested)
+    rc, out = run(at, '--minified', '--join', f, '--tested', tested)
+    said = open(tested).read() if os.path.exists(tested) else ''
+    check(f'the deploy\'s join: {name}', (rc == 0 and re.fullmatch(r'[0-9a-f]{40} c0de\n', said) if ok else rc == 1 and not said and 'NOT A PASS' in out) and all(w in out for w in words), [rc, said, out])
+
+
+dep_join('all passed on the minified build, and it says which commit and code', True, dep, 'Build: minified.')
+dep_join('parts that tested the plain build fail it', False, good, 'as written')
+wrong('minified parts in the Tests run', dep, 'minified')
+dep_join('parts that tested different code fail it', False, {**dep, 'p2': dep['p2'].replace('c0de', 'beef')}, 'different code')
+dep_join('a part left out fails it', False, {k: v for k, v in dep.items() if k != 'p1'}, 'part 1 of 3')
+said_skip = lambda f: {p: v.replace(f'["{f}", "passed"', f'["{f}", "skipped"') for p, v in dep.items()}
+dep_join('a skipped file fails it', False, said_skip('test_a.py'), 'test_a.py skipped')
+reads = {**SEVEN, 'test_pipeline_fixes.py': SKIP}; pf = in_git(mini({'gate': list(reads)}, reads)); one = json.loads(part(pf, 1, 1)[2])
+dep_join('but the one file that by design leaves out a part on minified code may say so', True, {'p1': json.dumps({**one, 'build': 'minified', 'code': 'c0de'})}, '1 skipped', at=pf)
+wrong('that file skipped in the Tests run', {'p1': json.dumps(one)}, 'test_pipeline_fixes.py skipped', at=pf)
+dep_join('and it may not fail', False, {'p1': json.dumps({**one, 'build': 'minified', 'code': 'c0de'}).replace('"skipped"', '"failed"')}, 'test_pipeline_fixes.py failed', at=pf)
+
+
 def whole(tests, **kw):   # everything as one part, 1/1: a file in a part runs as it does in the gate
     notes = tempfile.mkdtemp(prefix='scb-notes-'); os.chmod(notes, 0o777); made.append(notes)
     rc, out, ans = part(in_git(mini({'gate': list(tests)}, tests, **kw)), 1, 1, env={'SCB_NOTES': notes})
@@ -616,6 +641,8 @@ try:
     own = tempfile.mkdtemp(prefix='scb-own-'); os.chmod(own, 0o777); made.append(own)
     rc, out = run(d, '--minified', '--jobs', '2', extra_env={'TMPDIR': own})
     check('--minified with several at once: each sees the minified code', rc == 0 and '2 passed' in summary(out) and 'Build: minified.' in summary(out), out)
+    in_git(d); rc, out, ans = part(d, 1, 1, '--minified'); x = json.loads(ans or '{}')
+    check('--minified in a part: it sees the minified code, and its number is that code\'s, not the plain one\'s', rc == 0 and '2 passed' in out and x.get('build') == 'minified' and len(x.get('code', '')) == 64 and x['code'] != run_gate.code_mark(os.path.join(d, 'web')), out)
     check('and nothing is left behind in the temporary folder', not os.listdir(own), os.listdir(own))
     d = mini_min(OK); open(os.path.join(d, 'web', 'depth.js'), 'w').write('var = ;\n')
     rc, out = run(d, '--minified')

@@ -84,6 +84,64 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/gated_commit.py
+  # The test gate on a push, or when the pick has no commit that passed it: five machines share the list, beside the build instead of after
+  # it, so a release no longer holds up the hourly data for over an hour (plans/deploy-tests-in-parts.md). They test the minified code, and
+  # the deploy job publishes only if the build's code files are the very bytes they tested.
+  part:
+    needs: fresh
+    if: needs.fresh.outputs.go == 'true' && (github.event_name == 'push' || needs.fresh.outputs.gate != 'skip')
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false   # the others go on after a failure, so one run shows every file that failed
+      matrix:
+        part: [1, 2, 3, 4, 5]
+    outputs:
+      p1: ${{ steps.answer.outputs.p1 }}
+      p2: ${{ steps.answer.outputs.p2 }}
+      p3: ${{ steps.answer.outputs.p3 }}
+      p4: ${{ steps.answer.outputs.p4 }}
+      p5: ${{ steps.answer.outputs.p5 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.fresh.outputs.ref || github.sha }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install (the build's pinned versions, and what the tests need)
+        run: |
+          pip install --quiet numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2 playwright==1.63.0 pillow==11.3.0 cryptography==50.0.1 h5py==3.16.0
+          python3 -m playwright install --with-deps chromium > /dev/null || { sudo apt-get update -qq && python3 -m playwright install --with-deps chromium > /dev/null; }
+          sudo apt-get install -y -q faketime iproute2 iptables > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -q faketime iproute2 iptables > /dev/null; }   # the gate's pinned clock and blocked network
+      - name: Run this machine's part of the tests
+        run: python3 tools/run_gate.py --minified --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result "$RUNNER_TEMP/part.json"
+      - name: Hand its answer to the gate job
+        id: answer
+        if: ${{ !cancelled() }}
+        run: echo "p${{ matrix.part }}=$(cat "$RUNNER_TEMP/part.json")" >> "$GITHUB_OUTPUT"
+  gate:
+    needs: [fresh, part]
+    if: ${{ !cancelled() && needs.fresh.outputs.go == 'true' && needs.part.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      code: ${{ steps.join.outputs.code }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.fresh.outputs.ref || github.sha }}
+      # tools/gated_commit.py looks for a step with this name that succeeded: that is its proof that a commit passed the gate.
+      - name: The test gate before a code deploy
+        id: join
+        env:
+          PARTS: ${{ toJSON(needs.part.outputs) }}
+          RESULT: ${{ needs.part.result }}
+        run: |
+          printf '%s' "$PARTS" > "$RUNNER_TEMP/parts.json"
+          python3 tools/run_gate.py --minified --join "$RUNNER_TEMP/parts.json" --tested "$RUNNER_TEMP/tested"
+          [ "$RESULT" = success ] || { echo "::error::a machine did not end well ($RESULT)"; exit 1; }
+          echo "code=$(cat "$RUNNER_TEMP/tested")" >> "$GITHUB_OUTPUT"
   build:
     needs: fresh
     if: needs.fresh.outputs.go == 'true'
@@ -104,6 +162,7 @@ jobs:
     outputs:
       pages: ${{ steps.pages.outputs.on }}
       data: ${{ steps.manifest.outputs.data }}
+      code: ${{ steps.shipped.outputs.code }}
     steps:
       # The commit the "fresh" job picked (empty: the commit that started this run).
       - id: code
@@ -309,8 +368,10 @@ jobs:
       # They run on the minified build, as it deploys; locally: python3 tools/run_gate.py --minified
       # Step 0 of the rebuild plan (Dec 2026): this is the test gate, tools/run_gate.py: every file in the gate list of
       # tools/suites.json, on the pinned data in tools/fixtures/ (never this run's data), with the clock pinned and the network blocked.
+      # Since Dec 2026 the gate runs on machines of its own (jobs "part" and "gate" above). Here it runs only when they were left out because the
+      # picked commit had passed, but that commit couldn't be fetched, so this build is of another one: the whole gate then runs on this machine.
       - name: The test gate before a code deploy
-        if: github.event_name == 'push' || needs.fresh.outputs.gate != 'skip' || steps.code.outcome == 'failure'
+        if: steps.code.outcome == 'failure' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'
         run: |
           sudo apt-get install -y -q faketime iproute2 iptables > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -q faketime iproute2 iptables > /dev/null; }   # the gate's pinned clock and blocked network
           pip install --quiet pillow==11.3.0 cryptography==50.0.1 h5py==3.16.0   # for the tests that tests.yml ran alone before; h5py: test_pace.py reads a made-up PACE file
@@ -327,6 +388,9 @@ jobs:
             echo "on=false" >> "$GITHUB_OUTPUT"
             echo "::warning::The data was rebuilt, but the app wasn't published: GitHub Pages is off or set to a branch. Set Settings > Pages > Source to GitHub Actions, then run this workflow again."
           fi
+      # The commit and its code files as they go out, as one number: the deploy job compares them with what the gate's machines tested (run_gate.py, code_mark)
+      - id: shipped
+        run: echo "code=$(git rev-parse HEAD) $(cd web && sha256sum app.js depth.js relief.js depthwork.js native.js sw.js home.js pages.js friends.js logpage.js boot.js app.css 2>/dev/null | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - if: steps.pages.outputs.on == 'true'
         uses: actions/configure-pages@v6
       # Dec 13, 2026: Pages once served three data files as 200 with 0 bytes for 71 minutes after a good deploy. The byte count of
@@ -339,14 +403,23 @@ jobs:
         with:
           path: web
   deploy:
-    needs: build
+    needs: [fresh, build, gate]
     timeout-minutes: 15
-    if: needs.build.outputs.pages == 'true'
+    # The build is done, and the gate passed. No gate only when the pick said this commit has passed it (a push always has one); then the build
+    # tested itself if it had to build another commit.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.pages == 'true' && (needs.gate.result == 'success' || (needs.gate.result == 'skipped' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip')) }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: What goes out is what was tested
+        if: needs.gate.result == 'success'
+        env:
+          TESTED: ${{ needs.gate.outputs.code }}
+          BUILT: ${{ needs.build.outputs.code }}
+        run: |
+          [ -n "$TESTED" ] && [ "$TESTED" = "$BUILT" ] || { echo "::error::The build is not what the gate tested (built $BUILT, tested $TESTED), so nothing was published. Run all jobs again."; exit 1; }
       - id: deployment
         uses: actions/deploy-pages@v5
       # The live site must serve each data file just published: HTTP 200, the same byte count, valid JSON (tools/live_check.py;
