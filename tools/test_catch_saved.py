@@ -1,11 +1,12 @@
 """A catch is saved whatever the signal or the phone's database does (requirements D3, D5), and a date still to come is asked about (C9; Dec 23, 2026).
 Every catch and position here is invented.
     python3 tools/run_gate.py --only test_catch_saved.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_catch_saved.py)"""
-import asyncio, datetime, json, sys, time
+import asyncio, base64, datetime, json, sys, time
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment
 SEA = (33.29, -118.27)
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 fails, passes = [], 0
 def check(name, ok, info=None):
     global passes
@@ -63,6 +64,14 @@ async def main():
         async def edit(pg, i): await pg.evaluate("i => sfcT.v036.edit(i)", i); await pg.wait_for_selector('#logForm:not([hidden])')
         async def release(pg): pg.gate.set(); await pg.wait_for_timeout(1500)
         tide_of = lambda e: ((e or {}).get("cond") or {}).get("tide")
+
+        # ---------- two catches in one millisecond (the phone's clock was set back) ----------
+        ctx, pg = await page(); await pg.clock.set_fixed_time(FIX)
+        for note in ('first', 'second'):
+            await new(pg, notes=note)
+            await pg.set_input_files('#lfPhoto', files=[{"name": "a.png", "mimeType": "image/png", "buffer": base64.b64decode(PNG)}]); await pg.wait_for_timeout(400); await tap(pg, '#lfSave'); await shut(pg); await pg.wait_for_timeout(300)
+        got = list((await logs(pg)).values())
+        check("same_moment_both_catches_are_kept", sorted(e["notes"] for e in got) == ['first', 'second'], [(e["id"], e["notes"]) for e in got]); check("same_moment_each_has_its_own_photo", len({e["photo"] for e in got if e["photo"]}) == 2, [e["photo"] for e in got]); check("same_moment_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         # ---------- D3 ----------
         for how in ('cut', 'emptied'):

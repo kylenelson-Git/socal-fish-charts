@@ -117,6 +117,7 @@ const store = {
 let keepFailed = false;
 // (deleting a track only helps while the small store holds some: since Dec 23 they live in their own database)
 const keepSay = () => { keepFailed = true; setTimeout(() => toast(`⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything)${listOf(store.get('tracks', [])).length ? ', then delete some old tracks' : ''}.`, 12000), 50); };
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);   // never the time alone: a clock set back gave a new catch an old one's id, and it took its place
 // D1 (Dec 24): spots, routes and groups are each one list in that store, and the app can be open twice (a link someone sent opens a second copy). Each copy
 // remembers what it last saw stored, so a save puts only its own changes on top of what's stored now. An item goes only when Delete (or Leave) was tapped on
 // it, and that leaves a note of its own (sfc.gone.<list>.<id>: when), written before the list. An item that's merely missing from the stored list proves
@@ -2633,7 +2634,7 @@ $('#rbSave').onclick = () => {
   if (rpts.length < 2) { toast('Add at least two points first.'); return; }
   if (!naming) { naming = true; $('#rbTotal').innerHTML = `<input type="text" id="rbName" value="${esc(`Route ${routes.length + 1}`)}" aria-label="Route name" style="flex:1;min-height:36px;font-size:16px;padding:0 8px;border-radius:8px;border:1px solid var(--line)">`;
     $('#rbSave').textContent = 'Save route'; const inp = $('#rbName'); inp.focus(); inp.select(); return; }
-  const name = ($('#rbName').value || '').trim() || `Route ${routes.length + 1}`, id = Date.now().toString(36);
+  const name = ($('#rbName').value || '').trim() || `Route ${routes.length + 1}`, id = newId();
   routes.push({ id, name, pts: rpts.map(p => [+p.lat.toFixed(6), +p.lng.toFixed(6)]), t: new Date().toISOString() });
   keep('routes', routes); shown.routes.add(id); stopMeasure(); renderMine(); drawSaved(); if (!keepFailed) toast(`Saved ${name}`);
 };
@@ -8128,7 +8129,7 @@ function addLater(e, d, reading) {   // reading: the form was still waiting for 
 }
 function entryOf(f, when) {   // the catch as the form shows it
   const size = parseFloat($('#lfSize').value), gauge = parseFloat($('#lfSeenF').value), seen = sanitizeSeen({ ...f.seen, f: Number.isFinite(gauge) && gauge >= 40 && gauge <= 90 ? gauge : null });
-  const e = { id: f.entry && !f.again ? f.entry.id : 'c' + Date.now().toString(36), v: 1, t: new Date(when).toISOString(), lat: f.ll ? +f.ll.lat.toFixed(6) : null, lon: f.ll ? +f.ll.lng.toFixed(6) : null, src: f.src === 'edit' ? (f.entry && f.entry.src) || 'map' : f.ll ? f.src : 'none',
+  const e = { id: f.entry && !f.again ? f.entry.id : 'c' + newId(), v: 1, t: new Date(when).toISOString(), lat: f.ll ? +f.ll.lat.toFixed(6) : null, lon: f.ll ? +f.ll.lng.toFixed(6) : null, src: f.src === 'edit' ? (f.entry && f.entry.src) || 'map' : f.ll ? f.src : 'none',
     species: f.obs ? 'Conditions only' : f.species, count: f.obs ? 0 : f.count, kept: f.obs ? null : f.kept,
     size: !f.obs && Number.isFinite(size) && size > 0 ? { v: +size.toFixed(1), u: f.unit } : null,
     bait: $('#lfBait').value.trim().slice(0, 60), method: $('#lfMethod').value.trim().slice(0, 60), notes: $('#lfNotes').value.trim().slice(0, 2000), photo: f.again ? null : f.photo, cond: f.cond };
@@ -8171,7 +8172,7 @@ async function saveForm(quick) {
     if (replaces(f)) { askFirst(f); return; } if (ahead(f, when)) { askDate(f, when); return; }   // (the fish or the date was changed while it waited)
     let e = entryOf(f, when); const pic = f.newPhoto || (f.again && f.pic), old = f.again ? null : f.entry; if (late && reading) e.cond = condSoFar(late); const cond = e.cond;
     f.writing = true;   // from here it's being saved: nothing starts it a second time
-    if (pic) { const pid = 'p' + Date.now().toString(36); await DB.putPhoto(pid, pic); e.photo = pid; }
+    if (pic) { const pid = 'p' + newId(); await DB.putPhoto(pid, pic); e.photo = pid; }
     if (old) { const pid = e.photo; e = await saveOver(f, e); if (!e) { if (pic) DB.delPhoto(pid).catch(() => {}); if (form === f) askGone(f); return; } } else await DB.put(e);
     const id = e.id, was = lates.get(id), seen = e.seen; if (late && e.cond === cond) addLater(e, late, reading); else if (was) { if (sameWhere(was, e)) was.write(); else lates.delete(id); }
     remember('logBaits', e.bait); remember('logMethods', e.method);
@@ -8531,7 +8532,7 @@ async function restoreFile(file, own) {   // own: the iPhone app's own copy
   // file again fills in what's missing (a catch that came back without its photo gets the photo then).
   const okM = keep('marks', marks), okR = keep('routes', routes), okT = !(nt || unsaved.size) || await tracksPut(newT), kept = okM && okR && okT;
   const stored = new Map((await DB.all().catch(() => catches)).map(c => [c.id, c])), have = stored;   // what's really stored, not what's on screen
-  let bad = 0, noPhoto = 0; const photoIn = async src => { const pid = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); await DB.putPhoto(pid, await dataToBlob(src)); return pid; };
+  let bad = 0, noPhoto = 0; const photoIn = async src => { const pid = 'p' + newId(); await DB.putPhoto(pid, await dataToBlob(src)); return pid; };
   for (const e of Array.isArray(d.log) ? d.log : []) {
     const psrc = e && d.photos && typeof e.photo === 'string' && typeof d.photos[e.photo] === 'string' && d.photos[e.photo].startsWith('data:image/') ? d.photos[e.photo] : null;
     if (e && typeof e.id === 'string' && have.has(e.id)) {   // already here: only a missing photo is filled in (also one that went when the phone emptied the database)

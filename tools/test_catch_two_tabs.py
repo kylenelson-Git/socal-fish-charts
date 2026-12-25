@@ -53,7 +53,15 @@ async def main():
         async def opened(pg): return not await shut(pg)
         async def photo(pg): await pg.set_input_files('#lfPhoto', files=[{"name": "a.png", "mimeType": "image/png", "buffer": base64.b64decode(PIC)}]); await pg.wait_for_timeout(300)
         async def save(pg): await tap(pg, '#lfSave'); return await until(lambda: shut(pg), 5)
-        async def erase(pg, i): await edit(pg, i); await tap(pg, '#lfDelete'); await pg.wait_for_timeout(100); await tap(pg, '#lfDelete'); await until(lambda: shut(pg))
+        async def erase(pg, i):   # and it's really gone: on a busy machine the 3 seconds for the second tap can pass
+            for _ in range(4):
+                await edit(pg, i); await tap(pg, '#lfDelete'); await pg.wait_for_timeout(100); await tap(pg, '#lfDelete'); await until(lambda: shut(pg))
+                if i not in (await look(pg))[0]: return
+        async def calm(pg):   # the app gives the log 1.5 s before it opens a form on what it has: wait for a moment when the phone reads it well inside that
+            async def quick(): t0 = time.monotonic(); await look(pg); return time.monotonic() - t0 < .3
+            for _ in range(60):
+                if await quick() and await quick(): return
+                await asyncio.sleep(.5)
         whole = lambda log, ph: sorted(e["photo"] for e in log.values() if e["photo"]) == sorted(ph)   # each photo belongs to a catch, and each catch has its own
         note = lambda pg: pg.evaluate("document.querySelector('#lfNotes').value")
 
@@ -85,7 +93,7 @@ async def main():
             await sleep(two); await edit(two, 'c2'); await two.wait_for_timeout(300); await two.fill('#lfNotes', 'still mine'); await erase(one, 'c2'); await tap(two, '#lfSave'); await until(lambda: asks(two)); await two.wait_for_timeout(800); await tap(two, '#lfAskNew'); await until(lambda: shut(two)); log, ph = await look(two)
             new = [e for k, e in log.items() if k not in ('c3', 'c4')]; check("save_it_again_keeps_what_was_typed_and_the_photo", len(new) == 1 and (new[0]['notes'], new[0]['species'], new[0]['src'], new[0]['cond'].get('sst', {}).get('f')) == ('still mine', 'Yellowtail', 'gps', 50.5) and new[0]['photo'] and whole(log, ph), [new, ph])
             await wake(one); check("the_other_copy_shows_it", len(await listed(one)) == 3, await listed(one))
-            await wake(two); await sleep(two); await two.evaluate("document.querySelector('#logList [data-open=\"c3\"]').click()"); await two.wait_for_timeout(300); await erase(one, 'c3'); ok = await edit(two, 'c3')
+            await wake(two); await sleep(two); await two.evaluate("document.querySelector('#logList [data-open=\"c3\"]').click()"); await two.wait_for_timeout(300); await erase(one, 'c3'); await calm(two); ok = await edit(two, 'c3')
             check("edit_on_a_deleted_one_says_so", not ok and 'c3' not in await listed(two) and await toast(two) == 'That catch was deleted in another window.', [ok, await toast(two), await listed(two)])
             await sleep(one); await edit(one, 'c4'); await one.fill('#lfNotes', 'mine'); await wake(two); await edit(two, 'c4'); await two.fill('#lfBait', 'Squid'); await save(two); await wake(one)
             check("a_change_elsewhere_leaves_an_open_form_alone", await opened(one) and await note(one) == 'mine' and await one.evaluate("document.querySelector('#lfBait').value") == 'Sardine', await note(one)); await save(one); e = (await look(one))[0]['c4']; check("and_both_are_saved", (e['notes'], e['bait']) == ('mine', 'Squid'), e); await ctx.close()
