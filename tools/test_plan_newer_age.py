@@ -4,6 +4,7 @@ that is flagged as rough. And light wind that rises to light wind is not "roughe
     python3 tools/run_gate.py --only test_plan_newer_age.py"""
 import asyncio, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 import test_plan_newer_judged as J, test_plan_old_forecast as T
 from test_plan_old_forecast import FIX, H, check
 k = lambda n: (lambda t: n)

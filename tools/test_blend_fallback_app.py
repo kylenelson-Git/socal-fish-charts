@@ -12,7 +12,7 @@ blend's day, no breaks, the build's heads-up line), and, as a control, as it is.
 The deploy runs this on the minified build: nothing here depends on app.js's exact text.
     python3 tools/run_gate.py --only test_blend_fallback_app.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_blend_fallback_app.py)"""
 import asyncio, datetime, json, os, re, sys
-from plan_steps import plan_form
+from plan_steps import plan_form, plan_ready
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -85,7 +85,7 @@ async def main():
             fish = await pg.evaluate("[...document.querySelectorAll('#planFish option')].map(o => o.value).find(v => /yellowtail/i.test(v)) || 'best'")
             await plan_form(pg); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", await pg.evaluate("[...document.querySelectorAll('#planRange option')].map(o => o.value).pop()"))
             await pg.click("#planGo")
-            try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
+            try: await plan_ready(pg, n0)
             except Exception: pass
             await pg.wait_for_timeout(300)
             r['plan'] = await pg.evaluate("document.querySelector('#planOut').innerText"); P = await pg.evaluate("sfcT.plan.last()") or {}

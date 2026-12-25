@@ -3,6 +3,7 @@ Every place is made up, and where each belongs is worked out here from whole deg
     python3 tools/run_gate.py --only test_file_positions.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_file_positions.py)"""
 import asyncio, base64, csv, io, json, sys, zipfile
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 fails, passes = [], 0
 def check(name, ok, info=None):
