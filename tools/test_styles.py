@@ -683,7 +683,8 @@ async def main():
           const w = reach(-1, 0) + reach(1, 0) + 1, h = reach(0, -1) + reach(0, 1) + 1; if (w < 44 || h < 44) out[q] = [w, h]; } return out; })"""
         ctx, pg, errs = await page(state={"port": 2, "screen": "day"})
         await pg.evaluate("location.hash = '#map'"); await pg.wait_for_timeout(1200)
-        small = {"map": await pg.evaluate(HIT, ["#stamp", "#btnTemps", "#tempsDay", "#btnCur"])}
+        await pg.click("#btnFc"); await pg.wait_for_timeout(200)   # the day pickers are folded behind the Forecast button
+        small = {"map": await pg.evaluate(HIT, ["#stamp", "#btnTemps", "#tempsDay", "#btnCur", "#btnFc"])}; await pg.click("#btnFc"); await pg.wait_for_timeout(200)
         line = await pg.evaluate("(() => { const r = document.querySelector('#credits').getBoundingClientRect(), a = document.querySelector('#crAll').getBoundingClientRect(); return [a.width, r.height, [...Array(9)].every((_, i) => { const e = document.elementFromPoint(r.left + 8 + i * (r.width - 16) / 8, r.top + r.height / 2); return e && e.closest('#credits'); }), !!document.elementFromPoint(a.left + a.width / 2, r.top - 8).closest('#crAll')]; })()")
         check("the_whole_credits_line_opens_the_full_list", line[0] >= 44 and line[2] and line[3], line)   # a thin line on purpose (Dec 22): its words, all of it, and the strip above "All credits" answer a tap
         await pg.click("#btnLayers"); await pg.wait_for_timeout(400); small["layers panel"] = await pg.evaluate(HIT, ["button.beta", "#optClose", "#ovPick button", "#tempOpts button", "#opTools button", "#btnSet"]); await pg.click("#optClose"); await pg.wait_for_timeout(300)
