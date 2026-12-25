@@ -17,7 +17,9 @@ deploy job waits for both.
    succeeded in a run that succeeded, and that step now is the one that adds the parts up;
 6. keep what a refused commit wrote away from the hourly runs: a run with a gate reads the feeds' and buoys' saved copies and saves none
    (GitHub saves them when the build job ends well, which it now can while the gate fails);
-7. publish only a build and a gate of the same attempt, so "Re-run failed jobs" can't put an earlier attempt's data out;
+7. publish only a build and a gate of the same attempt, so a gate run again can't put an earlier attempt's data out. (Running only a failed deploy job again
+   still publishes that run's own build, as it always has: do it at once or not at all);
+   and after a red gate "Re-run all jobs" must be able to publish: each attempt's upload has its own name;
 8. keep one deploy at a time, and the live site as it is whenever anything fails.
 
 **How it's tested.** `tools/test_safety_net.py` (the join on minified parts) and `tools/test_gated_commit.py` (every combination of event, pick and

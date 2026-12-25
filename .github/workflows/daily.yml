@@ -75,7 +75,7 @@ jobs:
       # Which commit to build (tools/gated_commit.py): a push uses its own commit. Every other run uses main's newest commit if its
       # push run passed (that run included the test gate); if that run failed or is still going, the newest other commit that
       # passed it, in its push run or in a data run; if it was cancelled or is missing, the newest commit with the gate run on it here, unless an earlier data run already
-      # passed the gate on it. Nothing found, or GitHub's answer unreadable: the newest commit, and the build runs the gate itself.
+      # passed the gate on it. Nothing found, or GitHub's answer unreadable: the newest commit, with the gate.
       # The log and the run's summary page say which commit and why.
       - id: pick
         if: steps.age.outputs.go == 'true'
@@ -144,10 +144,16 @@ jobs:
           python3 tools/run_gate.py --minified --join "$RUNNER_TEMP/parts.json" --tested "$RUNNER_TEMP/tested"
           [ "$RESULT" = success ] || { echo "::error::a machine did not end well ($RESULT)"; exit 1; }
           echo "code=${{ github.run_attempt }} $(cat "$RUNNER_TEMP/tested")" >> "$GITHUB_OUTPUT"
+      - name: What to do now
+        if: failure()
+        run: |
+          echo "::error::The gate did not pass, so nothing was published. The live site keeps its version, and the hourly data goes on with it."
+          echo "::error::A test failed: fix it and push. A machine failed before its tests (installing, npm, a lost runner): Re-run all jobs, never only the failed ones (README, 'When a push run is red')."
   build:
     needs: fresh
     if: needs.fresh.outputs.go == 'true'
     runs-on: ubuntu-latest
+    # (Since the gate runs on machines of its own this job takes about 8 minutes, over an hour only when it has to run the gate itself, below. What follows is how the limit grew.)
     # 60, not 30: a push run builds the data (up to about 17 minutes when NOAA is slow) and then runs the test gate (about 15
     # minutes and growing). At 30 the Dec 12 push run for the hourly-data change was cut off inside the gate and never deployed.
     # 90, not 60 (Kyle, Dec 15): five push runs on Dec 15 took 54 to 60 minutes, one with 20 seconds to spare.
@@ -165,6 +171,7 @@ jobs:
       pages: ${{ steps.pages.outputs.on }}
       data: ${{ steps.manifest.outputs.data }}
       code: ${{ steps.shipped.outputs.code }}
+      site: github-pages-${{ github.run_attempt }}   # the upload's name, as the deploy job asks for it: that job alone can be a later attempt
     steps:
       # The commit the "fresh" job picked (empty: the commit that started this run).
       - id: code
@@ -282,7 +289,7 @@ jobs:
         # Secrets and variables > Actions > Variables), so it needs no release. Not set: on, the landings' counts are read from the Fish
         # Reports Network. "0" pauses them from the next hourly build: no request to those sites; the last counts stay up with their date,
         # marked paused. One place for the beta, the iPhone app and the paid app, which all read this site's data/landings.json. Only this
-        # step gets it: the test gate runs in the same job, on counts that are on.
+        # step gets it: the test gate, when it runs in this job, needs counts that are on.
         env:
           SFC_FISH_COUNTS: ${{ vars.SFC_FISH_COUNTS || '1' }}
           SFC_NDBC_ONLY: ${{ vars.SFC_NDBC_ONLY || '1' }}   # buoys and currents from NOAA's buoy center only (pipeline/polite.py)
@@ -422,6 +429,7 @@ jobs:
       - if: steps.pages.outputs.on == 'true'
         uses: actions/upload-pages-artifact@v5
         with:
+          name: github-pages-${{ github.run_attempt }}   # each attempt's own: with two of one name in a run, the deploy step stops ("Re-run all jobs" after a red gate)
           path: web
   deploy:
     needs: [fresh, build, gate]
@@ -443,6 +451,8 @@ jobs:
           [ -n "$TESTED" ] && [ "$TESTED" = "$BUILT" ] || { echo "::error::The build is not what the gate tested (built $BUILT, tested $TESTED), so nothing was published. Run all jobs again."; exit 1; }
       - id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.build.outputs.site }}
       # The live site must serve each data file just published: HTTP 200, the same byte count, valid JSON (tools/live_check.py;
       # requests to our own site only). If not: publish the same bundle once more, check again, and fail the run naming the files.
       - uses: actions/checkout@v5
@@ -456,6 +466,8 @@ jobs:
         run: python3 tools/live_check.py check "${{ steps.deployment.outputs.page_url }}" "$DATA" --wait 90
       - if: steps.live.outcome == 'failure'
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.build.outputs.site }}
       - if: steps.live.outcome == 'failure'
         env:
           DATA: ${{ needs.build.outputs.data }}
