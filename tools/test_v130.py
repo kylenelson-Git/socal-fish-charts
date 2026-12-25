@@ -150,7 +150,7 @@ async def run():
 
         # ---------- a new name in Settings reaches the group ----------
         if DEV:
-            kctx, kp, kerr = await phone(b, ua=IPHONE, name="Kyle", dev=True); bctx, bp, berr = await phone(b, ua=ANDROID, name="Bennett", dev=True)
+            kctx, kp, kerr = await phone(b, ua=IPHONE, name="Kyle", dev=True); bctx, bp, berr = await phone(b, ua=ANDROID, name="Testpal", dev=True)
             await ready(kp); await kp.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await kp.wait_for_timeout(300)
             await kp.evaluate("document.querySelector('#crewNew').click()"); await kp.fill("#cwName", "Dana Point boys"); await kp.click("#cwMake"); await kp.wait_for_timeout(2000)
             link = await kp.evaluate("document.querySelector('#cwLink').value")

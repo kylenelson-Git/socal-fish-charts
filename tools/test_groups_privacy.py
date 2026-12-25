@@ -279,19 +279,19 @@ async def part_names(b):
 
 # ---------- 4. a changed name is said once; the same name twice can be told apart ----------
 async def part_twins(b):
-    g, f1, f2 = grp("Dana boat"), grp("Bennett"), grp("Rick")
+    g, f1, f2 = grp("Dana boat"), grp("Testpal"), grp("Rick")
     pat, sam, me = Mem(g, "Pat").make(), Mem(g, "Sam").join(), Mem(g, "Mo").join()
-    b1, b2 = Mem(f1, "Bennett").make(2), Mem(f2, "Rick").make(2); v1, v2 = Mem(f1, "Mo").join(), Mem(f2, "Mo").join(); day = 864e5
+    b1, b2 = Mem(f1, "Testpal").make(2), Mem(f2, "Rick").make(2); v1, v2 = Mem(f1, "Mo").join(), Mem(f2, "Mo").join(); day = 864e5
     ctx, pg = await phone(b, "Mo", [saved(g, me), saved(f1, v1, pr=1, fm=b1.mid, at=now_ms() - 20 * day), saved(f2, v2, pr=1, fm=b2.mid, at=now_ms() - 8 * day)]); await ready(pg); await poll(pg, 1500)
-    await pg.evaluate("window.__toasts = []"); b2.rename("Bennett"); await poll(pg, 3500); t = await pg.evaluate(TOASTS)
-    check("twins_a_friends_new_name_is_said", sum("Rick is now called Bennett" in x for x in t) == 1, t)
+    await pg.evaluate("window.__toasts = []"); b2.rename("Testpal"); await poll(pg, 3500); t = await pg.evaluate(TOASTS)
+    check("twins_a_friends_new_name_is_said", sum("Rick is now called Testpal" in x for x in t) == 1, t)
     await pg.evaluate("window.__toasts = []"); await poll(pg, 2500); await again(pg); await poll(pg, 3000); t = await pg.evaluate(TOASTS); check("twins_and_only_once", not any("now called" in x for x in t), t)
     await pg.evaluate("sfcT.tellAt(32.9, -117.6)"); await pg.wait_for_timeout(300); tell = await pg.evaluate("[...document.querySelectorAll('#cwWhich button')].map(x => x.innerText.trim())"); await pg.evaluate(CLOSE)
     await pg.evaluate("document.querySelector('#btnLive').click()"); await pg.wait_for_timeout(300); live = await pg.evaluate("[...document.querySelectorAll('#lvWhich button')].map(x => x.innerText.trim())"); await pg.evaluate(CLOSE)
     await pg.evaluate("document.querySelector('#crewNew').click()"); await pg.wait_for_timeout(300); new = await pg.evaluate("[...document.querySelectorAll('#cwFriends button')].map(x => x.innerText.trim())"); await pg.evaluate(CLOSE)
     for name, l in (("tell", tell), ("live", live), ("new_group", new)):
-        tw = [x for x in l if "Bennett" in x]; check(f"twins_told_apart_in_the_{name}_list", len(tw) == 2 and len(set(tw)) == 2 and all(re.search(r"Bennett \(friend since \w{3} \d+\)$", x) for x in tw), l)
-    rows = await pg.evaluate(txt("#friendList")); check("twins_told_apart_in_the_friends_list", len(re.findall(r"Bennett \(friend since", rows)) == 2, rows)
+        tw = [x for x in l if "Testpal" in x]; check(f"twins_told_apart_in_the_{name}_list", len(tw) == 2 and len(set(tw)) == 2 and all(re.search(r"Testpal \(friend since \w{3} \d+\)$", x) for x in tw), l)
+    rows = await pg.evaluate(txt("#friendList")); check("twins_told_apart_in_the_friends_list", len(re.findall(r"Testpal \(friend since", rows)) == 2, rows)
     # a member takes another member's name: said with its text as text, and theirs carries a number
     sam.chat("one"); await poll(pg, 7000); await pg.evaluate("window.__toasts = []"); sam.rename("<b>Pat</b>"); sam.chat("two"); await poll(pg, 1000); await until(pg, "window.__toasts.some(x => x.includes('now called'))", 12000); t = await pg.evaluate(TOASTS)
     check("twins_a_members_new_name_is_said_after_the_message", sum("Sam in “Dana boat” is now called <b>Pat</b>" in x for x in t) == 1 and any("two" in x for x in t), t)

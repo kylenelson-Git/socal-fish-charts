@@ -16,7 +16,7 @@
    Start a group from friends: the new group's invite goes inside each picked friend's chat, as a message whose words are the invite
    and its link (what a phone from before v0.30 shows) with the invite itself alongside (g), which this version shows with a Join
    button, also in the iPhone app (where chat isn't shown) on the friend's card and row.
-   Its own piece (Bennett's rule): CFG.friends = false in app.js and none of this runs. Tests: tools/test_friends.py. */
+   Its own piece: CFG.friends = false in app.js and none of this runs. Tests: tools/test_friends.py. */
 window.sfcFriendsStart = A => {
   'use strict';
   const { $, esc, store, NATIVE, toast, copy, b64u, unb64u, cleanStr, fmtWkd } = A;

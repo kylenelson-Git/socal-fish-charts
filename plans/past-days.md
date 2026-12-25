@@ -30,6 +30,10 @@ out the reading itself. No request holds a place, and phones never ask NOAA.
   403, 429, 503 or three failures nothing more is asked. Radar days about to expire come first. Filling in from 2022 is under 200, once.
 - A run goes red (GitHub emails it) when one kind has had no new date for over 7 days or a file is damaged; `tools/audit_live.py`, run daily by
   `accuracy.yml`, checks the published list from outside in case the job itself stops.
+- **Switched off since Dec 24, 2026** (the "Past-day files" workflow is disabled on GitHub): coastwatch.pfeg.noaa.gov's robots.txt asks programs not to make
+  the requests it needs. Saved dates stay on the site and keep filling in catches. Switch it on again only with NOAA's yes or an allowed source: GitHub, Actions,
+  "Past-day files", "Enable workflow". `tools/audit_live.py` reports the pause and goes back to its 9-day limit once a newer date is on the site. The Log book
+  says a reading "may" fill in. Radar days older than about 91 days can't be fetched later.
 - Size: about 25 KB a date without radar, 140 KB with: about 56 MB at first, then 50 MB a year (Pages allows 1 GB; the site is about 130 MB).
 - MUR against nine buoys through 2025 (20,926 daytime readings): typical miss 0.8 °F, within 2 °F 92% of the time. MUR may use those buoys, so this
   isn't independent. The app shows it as "about", whole degrees.

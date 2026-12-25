@@ -4,7 +4,7 @@ page's look: a big title with the accent mark, a Back button at the header's rig
 per section (Screen, Your boat, Navigation, Groups when Groups is on, Your data, About). The controls are the old card's own, moved, so
 each works and saves at once as before. Back, the back gesture and a button that sends the angler somewhere return to where Settings
 was opened. Its own switch (CFG.pages.settings): off is the old card, exactly as now; a mistake in the page puts the old card back and
-leaves the rest working (Bennett's rule). Invented names only; pinned data and clock (the gate).
+leaves the rest working (the own-piece rule). Invented names only; pinned data and clock (the gate).
     python3 tools/run_gate.py --only test_settings_page.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_settings_page.py)"""
 import asyncio, base64, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
@@ -341,7 +341,7 @@ async def main():
         await pg.evaluate("history.back()"); await pg.wait_for_timeout(600); o = await pg.evaluate(OPEN); s = await st(pg); check("a_card_open_before_settings_closes_first", o == "" and s["page"], (o, s))
         check("no_page_errors_cards", not errs, errs); await ctx.close()
 
-        # ---- 11. Bennett's rule: a mistake in the page puts the old card back, and the rest keeps working
+        # ---- 11. the own-piece rule: a mistake in the page puts the old card back, and the rest keeps working
         ctx, pg, errs = await page(extra=GROUP)
         await tap(pg, '#tiles [data-go="settings"]', 700)
         await pg.evaluate("(e => { if (e) e.focus = () => { throw new Error('test: a mistake in the Settings page'); }; })(document.querySelector('#hsetTitle'))")
@@ -359,7 +359,7 @@ async def main():
         check("taking_the_page_out_puts_the_old_card_back", s["card"] and not s["page"] and before == await pg.evaluate(ORDER), {"s": s})
         await tap(pg, '#setClose', 600); await tap(pg, '#tiles [data-go=plan]', 900); s = await st(pg)
         check("and_plan_is_still_a_page", s["plan"] and s["sec"] == "plan", s)
-        check("no_page_errors_bennett", not errs, errs)
+        check("no_page_errors_testpal", not errs, errs)
         await ctx.close()
         # review, Dec 14: a mistake while the page shows brings Settings back the old way, and the map is not left out of reach
         ctx, pg, errs = await page(extra=GROUP)

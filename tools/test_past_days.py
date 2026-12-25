@@ -115,7 +115,7 @@ def cur(d, name, t, la, lo):
     n, c = int(m.sum()), int(m[:k].sum()); u, v = i8(g['u']), i8(g['v']); assert len(u) == n * d['nh']
     return None if u[h * n + c] == -128 else (u[h * n + c] / 100, v[h * n + c] / 100)
 
-wanted = lambda n: str(n) in os.environ.get('SFC_PARTS', '1234567')
+wanted = lambda n: str(n) in os.environ.get('SFC_PARTS', '12345678')
 NAMES = {'Santa Monica Basin - 33NM WSW of Santa Monica, CA': 'Santa Monica Basin', 'TANNER BANK - 121 NM West of San Diego, CA': 'Tanner Bank', 'WEST SANTA BARBARA  38 NM West of Santa Barbara, CA': 'West Santa Barbara',
          'Point Loma South, CA (191)': 'Point Loma South', '9410665 - Los Angeles Pier J, CA': 'Los Angeles Pier J', '9410692 - Los Angeles Pier S': 'Los Angeles Pier S', 'La Jolla, CA (073)': 'La Jolla'}   # as NOAA writes them (Dec 11, 2026)
 if wanted(1): got = {k: P.short(k) for k in NAMES}; check('a_station_has_its_plain_name', got == NAMES, got)
@@ -300,6 +300,36 @@ try:
         for k in range(6):
             t = D(2026, 12, 23) + dt.timedelta(days=k); S.last = secs(f'{t}T00:00:00Z'); S.first = secs(f'{t - dt.timedelta(days=91)}T00:00:00Z'); S.status = {} if k else {'w2': 500, 'w6': 500}; run(r, t)
         lost = [f'{x} {p}' for x in (D(2026, 9, 26) + dt.timedelta(days=i) for i in range(6)) for p in ('cur2', 'cur6') if not (day(r, x) or {}).get(p)]; check('7i one failed day costs no radar that was about to be dropped', not lost, lost)
+
+    # ---------- 8. the daily check of the published list (tools/audit_live.py part 4), with past.yml switched off (Dec 24, 2026) ----------
+    if wanted(8):
+        part4 = re.search(r'\n# -+ 4\. the past-day files.*?(?=\nprint\("\\nRESULT)', open(os.path.join(ROOT, 'tools', 'audit_live.py')).read(), re.S).group(0)
+        def audit(now, ix=None, **last):   # what part 4 complains about, that day, with that list on the site
+            def get(url):
+                if ix == 'gone': raise RuntimeError('404')
+                return json.dumps({'v': 1, 'have': [['2023-03-11', '2026-12-22']], 'last': {'sst': '2026-12-22', 'cur2': '2026-12-22', 'cur6': None, 'obs': '2026-12-21', **last}, **(ix or {})}).encode()
+            ns = dict(json=json, dt=dt, BASE='', NOW=dt.datetime(*now, tzinfo=UTC), bad=[], get=get)
+            with contextlib.redirect_stdout(io.StringIO()) as out: exec(part4, ns)
+            return ns['bad'], out.getvalue()
+        xmas = (2026, 12, 25); one = lambda b, *w: len(b) == 1 and all(x in b[0] for x in w)
+        b, o = audit(xmas); check('8a job off: no complaint about the 6 km radar that never came', not b and 'switched off' in o, (b, o))
+        b, o = audit((2027, 3, 1)); check('8a nor about dates getting old', not b, b)
+        b, o = audit(xmas, 'gone'); check("8b job off: a list that can't be read is still a failure", one(b, "can't be read"), b)
+        for p, d in (('sst', '2026-12-21'), ('cur2', '2026-12-21'), ('obs', '2026-12-20'), ('obs', None)):
+            b, o = audit(xmas, **{p: d}); check(f'8b and so is {p} going back to {d}', one(b, 'missing', p), b)
+        for name, ix in (('an empty list', {'have': []}), ('the oldest dates gone', {'have': [['2024-01-01', '2026-12-22']]}), ('a hole in the middle', {'have': [['2023-03-11', '2025-01-01'], ['2025-02-01', '2026-12-22']]})):
+            b, o = audit(xmas, ix); check('8b and so is ' + name, one(b, 'missing'), b)
+        for name, ix, last in (('a list the app would refuse', {'v': 2}, {}), ('a date that is no date', {}, {'sst': 'zzz'})):
+            b, o = audit(xmas, ix, **last); check('8b and so is ' + name, one(b, "can't be read"), b)
+        on = dict(sst='2027-02-27', cur2='2027-02-27', cur6='2027-02-27', obs='2027-02-27'); on_ix = {'have': [['2022-01-01', '2027-02-27']]}
+        b, o = audit((2027, 3, 1), on_ix, **on); check('8c job back on (a newer date): fine, and no word of a pause', not b and 'switched off' not in o, (b, o))
+        for p in ('cur2', 'cur6'):
+            b, o = audit((2027, 3, 1), on_ix, **{p: '2027-02-27'}); check(f'8c one newer date is enough, here {p}: the others are late', one(b, 'over 9 days', 'sst', 'obs') and p not in b[0], b)
+        for name, ix, w in (('saved dates lost', {'have': [['2027-02-01', '2027-02-27']]}, 'missing'), ('no dates at all', {'have': []}, 'missing'), ('a broken list', {'have': None}, "can't be read")):
+            b, o = audit((2027, 3, 1), ix, **on); check('8c job back on, and ' + name, one(b, w), b)
+        b, o = audit((2027, 3, 8), on_ix, **on); check('8c 9 days old is still fine', not b, b)
+        b, o = audit((2027, 3, 9), on_ix, **{**on, 'sst': '2027-03-08'}); check('8c 10 days old is not', one(b, 'cur2', 'cur6', 'obs') and 'sst' not in b[0], b)
+        b, o = audit((2027, 3, 1), on_ix, **{**on, 'cur6': None}); check('8c nor is a kind that never came', one(b, 'cur6 none'), b)
 
 finally: shutil.rmtree(TMP, ignore_errors=True)
 print(f"{'FAILED: ' + ', '.join(fails) if fails else 'all passed'}"); sys.exit(1 if fails else 0)

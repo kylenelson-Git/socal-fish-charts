@@ -1,0 +1,32 @@
+{
+ "about": "Where NOAA's depth mosaic needs help, and the evidence. Boxes are [south, west, north, east]. web/depth.js carries the same numbers (tools/test_depth_places.py checks that they match) and pipeline/usgs_depth.py reads this file.",
+ "tide": {
+  "quarterMeters": 6,
+  "in": [[33.77, -120.51, 34.62, -119.14], [33.20, -119.14, 34.20, -117.80]],
+  "notIn": [[32.62, -118.90, 33.85, -117.45], [32.45, -117.83, 33.60, -117.00]],
+  "why": "Two of the mosaic's models (Santa Barbara 2008, Santa Monica 2010) count from mean high water; charts and the models around them count from low water. 1.5 m (4.9 ft) is the tide between the two here. notIn: the Orange County and San Diego models lie on top there and are right.",
+  "checked": "Dec 24, 2026, chart soundings. Typical miss before and after: 3 to 30 ft 6.1 to 2.5 ft (2,107 soundings), 30 to 60 ft 6.4 to 2.4 (2,318), 60 to 120 ft 5.7 to 2.9 (3,107), 120 to 300 ft 5.6 to 3.6 (6,290). More than 3 ft too deep in 30 to 60 ft: 85% to 30%."
+ },
+ "uncertain": {
+  "rule": "A place is listed only when at least a fifth of the independent readings in it (chart soundings and sonar) are off by both 60 ft and 20%, after the tide correction. Take one off when better data arrive.",
+  "places": [
+   {"name": "North Coronado", "box": [32.383, -117.33, 32.452, -117.25], "readings": 37, "wrong": 23, "why": "A false hole: the chart says 54 to 318 ft, the mosaic up to 2,890. NOAA's charted depth areas prove it down to 32.383 N; nothing on hand can check farther south."},
+   {"name": "60 Mile Bank, northwest edge", "box": [32.045, -118.292, 32.10, -118.236], "readings": 884, "wrong": 329, "why": "2016 sonar: about 470 ft where the mosaic says about 820."},
+   {"name": "60 Mile Bank, south", "box": [32.008, -118.226, 32.022, -118.21], "readings": 50, "wrong": 25, "why": "Sonar: about 510 ft where the mosaic says about 1,010."},
+   {"name": "San Nicolas Island, south side", "box": [33.189, -119.524, 33.205, -119.476], "readings": 330, "wrong": 104, "why": "Sonar: about 480 ft where the mosaic says about 570, in patches."},
+   {"name": "San Nicolas Island, west end", "box": [33.236, -119.649, 33.251, -119.625], "readings": 169, "wrong": 39, "why": "Sonar: about 370 ft where the mosaic says about 520, in patches. Worse zoomed out than close in."},
+   {"name": "San Nicolas Island, east, outer", "box": [33.200, -119.29, 33.221, -119.274], "readings": 9, "wrong": 5, "why": "Chart soundings: about 340 ft where the mosaic says about 470. Few readings."},
+   {"name": "San Nicolas Island, east, inner", "box": [33.245, -119.322, 33.259, -119.299], "readings": 9, "wrong": 4, "why": "Chart soundings: about 390 ft where the mosaic says about 700. Few readings."},
+   {"name": "Santa Rosa Island, west", "box": [33.942, -120.398, 33.969, -120.378], "readings": 13, "wrong": 7, "why": "Chart soundings: about 470 ft where the mosaic says about 610. Few readings."},
+   {"name": "Point Dume", "box": [33.982, -118.816, 33.996, -118.794], "readings": 26, "wrong": 8, "why": "Chart soundings: about 550 ft where the mosaic says about 720."},
+   {"name": "San Miguel Island, west", "box": [34.114, -120.452, 34.127, -120.431], "readings": 16, "wrong": 8, "why": "Chart soundings: about 70 ft where the mosaic says about 170."}
+  ]
+ },
+ "noaaInstead": {
+  "why": "Here the USGS 1 m model is wrong and NOAA's mosaic is right, so the app's own close-up tiles use NOAA's depths.",
+  "places": [
+   {"name": "The 43", "box": [32.650, -117.981, 32.659, -117.958], "sonar": [[32.6541, -117.9706, 291], [32.6531, -117.9680, 335]], "why": "A false spire to 167 ft and a false hole to 659 ft."},
+   {"name": "West of Farnsworth Bank", "box": [33.328, -118.564, 33.344, -118.544], "sonar": [[33.331, -118.545, 520]], "why": "A false hole to 2,850 ft."}
+  ]
+ }
+}
