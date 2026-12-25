@@ -214,7 +214,7 @@ async def main():
             check(f'{port}, {rng} nm: halibut on open-coast sand, not inside the harbor', s0 and Q['pick'] == 'Halibut' and not s0.get('inBay') and any(g in s0['n'] for g in ground), Q and (Q['pick'], names(Q)))
         CC, _ = await plan(pg, 'Point Loma', 'Spotted bay bass', '15', bay=True); cc = next((x for x in (CC or {}).get('spots', []) if x['n'] == 'Crown Cove'), None)
         check('Crown Cove, moved east off the Strand, is in San Diego Bay', cc is None or await pg.evaluate("p => sfcT.plan.inBay(p[0], p[1]) && !!sfcT.num.depthM(p[0], p[1])", [cc['lat'], cc['lon']]), cc)
-        D1, _ = await plan(pg, 'Dana Point Harbor', 'Halibut', '15', bay=True)
+        D1, _ = await plan(pg, 'Dana Point Harbor', 'Spotted bay bass', '15', bay=True)   # was Halibut until Kyle, Dec 25, 2026: no halibut inside this harbor (tools/test_grounds.py)
         check('Stay in the bay from Dana Point still uses the harbor', D1 and D1['spots'] and all(s.get('inBay') for s in D1['spots']), D1 and [(s['n'], s.get('inBay')) for s in D1['spots']])
 
         # 12. the counts say what, not where; one boat is flagged

@@ -117,6 +117,8 @@ async def main():
         check("D5_a_reading_slower_than_the_form_waits_for_isnt_lost", bool(tide_of(e)), e.get("cond")); await ctx.close()
         ctx, pg = await page(hold=True); await new(pg); await pg.wait_for_timeout(5600); t = await save(pg); await shut(pg); await release(pg); e = next(iter((await logs(pg)).values()), {})
         check("D5_nor_one_the_form_had_given_up_on", t is not None and t < 2.6 and bool(tide_of(e)), [t, e.get("cond")]); await ctx.close()
+        ctx, pg = await page(hold=True); await new(pg); await pg.wait_for_timeout(5600); await release(pg); await save(pg); await shut(pg); e = next(iter((await logs(pg)).values()), {})
+        check("D5_nor_one_that_came_after_it_gave_up_but_before_save", bool(tide_of(e)) and 'sst' in (e.get("cond") or {}), e.get("cond")); await ctx.close()
 
         ctx, pg = await page(hold=True); await new(pg); await save(pg); await shut(pg); await tap(pg, '#toast .undo'); await pg.wait_for_timeout(800)
         gone0 = not await logs(pg); await release(pg); check("D5_undo_takes_it_away_and_the_late_readings_dont_bring_it_back", gone0 and not await logs(pg), await logs(pg)); await ctx.close()

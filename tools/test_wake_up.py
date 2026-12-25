@@ -163,6 +163,7 @@ async def main(more=False):   # more: the two parts test_wake_month.py runs
         async def s_catch():   # a reading over 12 hours old isn't saved as a catch's conditions: the same is saved as with no reading at all (review of Dec 24, finding 4)
             async def saved(hours, readings=True):
                 net = Net(); net.nws = False; ctx = await phone(net); await ctx.grant_permissions(["geolocation"]); await ctx.set_geolocation({"latitude": 33.749, "longitude": -119.053, "accuracy": 8})   # at the Santa Monica Basin buoy, read at 10:50 AM
+                await ctx.add_init_script("{ const g = Geolocation.prototype; for (const k of ['getCurrentPosition', 'watchPosition']) { const was = g[k]; g[k] = function (ok, ...r) { return was.call(this, p => ok({ coords: p.coords, timestamp: Date.now() }), ...r); }; } }")   # measured now by the page's own clock, which this test moves on (a quick catch takes no position measured hours before it)
                 if not readings: await ctx.route("**/data/now.json", lambda r: r.abort())
                 pg = await opened(ctx, net, FIX); await go(pg, "map"); await pg.wait_for_timeout(400); net.up = False
                 if hours: await wake(pg, net, FIX + H(hours))

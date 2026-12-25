@@ -257,6 +257,12 @@ async def main():
             await pg.evaluate("i => sfcT.v036.edit(i)", i); await pg.wait_for_timeout(QUIET); t = await T(pg, '#lfPos'); waits = await pg.evaluate("__geo.wait()"); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(500); await pg.fill('#lfNotes', 'a note'); await pg.tap('#lfSave'); await until(pg, "document.querySelector('#logForm').hidden", 20000); e = (await logs(pg))[i]
             check("15_a_place_set_by_hand_was_saved_while_gps_looked", waits > 0 and near(was, (33.175, -118.33333), 1e-3), [waits, was]); check("15_opened_again_it_isnt_looking_for_another", 'Finding' not in t, t); check("15_and_gps_never_replaces_it", near(e, (was["lat"], was["lon"])) and e["src"] == was["src"] and e["notes"] == 'a note', e); check("15_no_errors", not pg.errs, pg.errs); await ctx.close()
 
+        async def s_spot_after():   # an upright iPad: a fish, then the pin while the fish's card is still up (the iPad check, Dec 25)
+            ctx, pg = await page(vp=(820, 1180)); await new(pg); await tapped(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await filled(pg); await pg.wait_for_timeout(QUIET); up = await see(pg, '#savedCard'); await pg.tap('#btnSpot'); await pg.wait_for_timeout(300)
+            if not await see(pg, '#spotForm'): await pg.evaluate("__geo.go(33.29, -118.27)"); await until(pg, "!document.querySelector('#spotForm').hidden")
+            top = await pg.evaluate("(() => { const b = document.querySelector('#sfSave').getBoundingClientRect(), e = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return e && e.id; })()")
+            check("16_save_a_spot_puts_the_last_fishs_card_away", up and not await see(pg, '#savedCard') and top == 'sfSave', [up, top]); check("16_no_errors", not pg.errs, pg.errs); await ctx.close()
+
         async def s_place():   # a place chosen by hand, a spot tapped on the map
             ctx, pg = await page(); await new(pg); await pg.tap('#lfMove') if await see(pg, '#lfMove') else None; await pg.tap('#lfWays [data-way=type]'); await pg.fill('#lfLL', '33 10.500, 118 20.000'); await pg.tap(fish("Yellowtail")); await pg.wait_for_timeout(400)
             check("10_coordinates_typed_but_not_used_stop_the_save", await logs(pg) == {} and 'aren’t used yet' in await T(pg, '#toast'), await T(pg, '#toast')); await pg.evaluate("document.querySelector('#lfLLUse').click()"); await pg.wait_for_timeout(200); await tapped(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await filled(pg); l = list((await logs(pg)).values())
@@ -286,7 +292,7 @@ async def main():
                     if vp[0] == 390 and look != 'nv': check(f"12_one_more_stands_out_{look}", main.get('One more') != main.get('Details'), main)
                     await ctx.close()
 
-        for f in (s_form, s_tap, s_undo, s_more, s_double, s_gps, s_details, s_keep, s_fail, s_place, s_ways, s_review, s_review2, s_review3, s_looks):
+        for f in (s_form, s_tap, s_undo, s_more, s_double, s_gps, s_details, s_keep, s_fail, s_place, s_ways, s_review, s_review2, s_review3, s_spot_after, s_looks):
             if ONLY and f.__name__ not in ONLY: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:400])
