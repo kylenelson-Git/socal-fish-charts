@@ -115,7 +115,9 @@ def files():
     note = {s["id"]: s.get("note") for s in spots}
     check("Farnsworth Bank's note says what's allowed", note["farns"] == FARNSWORTH, note["farns"])
     check("Coronado Canyon's note says it's in Mexican waters", note["coronadocyn"] == CORONADO, note["coronadocyn"])
-    pins = hashlib.sha256(json.dumps([[s[k] for k in s if k != "note"] for s in spots]).encode()).hexdigest()
+    TIDE = {"f175": ("≈175 fm top", "≈176 fm top"), "osborn": ("≈20 fm top", "≈26 fm top")}   # Dec 24, 2026: two bank tops' depths corrected with the depth fix; everything else is as it was
+    check("the two corrected bank tops", all(s["dep"] == TIDE[s["id"]][0] for s in spots if s["id"] in TIDE), [s["dep"] for s in spots if s["id"] in TIDE])
+    pins = hashlib.sha256(json.dumps([[TIDE[s["id"]][1] if k == "dep" and s["id"] in TIDE else s[k] for k in s if k != "note"] for s in spots]).encode()).hexdigest()
     check("no spot moved or changed besides notes", pins == PINS, pins)
 
     sys.path.insert(0, str(ROOT / "pipeline"))

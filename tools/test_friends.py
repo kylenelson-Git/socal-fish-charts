@@ -15,7 +15,7 @@ groups list marked pr: 1, shown only under Friends (web/friends.js). Phones agai
  9. Home: one conversation (a waiting link doesn't count) opens its chat in one tap
     and v0.29.1's Home: a friend's notification or link opened while Home is up shows in Groups (read only once it shows),
     a link opened cold has Home one step back, and Newest message on Home off keeps a friend's words and invites off Home
-10. Notifications read "Bennett: ..." and open the chat; backup and restore carry a friend
+10. Notifications read "Testpal: ..." and open the chat; backup and restore carry a friend
 11. 100 friends at most; no signal; never under Code groups; the switch off (CFG.friends = false, found in app.js as served, plain or minified)
 
     python3 tools/run_gate.py --only test_friends.py
@@ -196,12 +196,12 @@ async def run():
         await ready(bp, L1); c = await bp.evaluate(CARD)
         check("accept_asks_for_your_name", "cwMe" in c["ids"], c["ids"])
         await bp.screenshot(path="/tmp/fr_accept.png")   # phone-size looks, for the owner (not checks)
-        await bp.fill("#cwMe", "Bennett"); await bp.click("#frAccept"); await bp.wait_for_timeout(2500)
+        await bp.fill("#cwMe", "Testpal"); await bp.click("#frAccept"); await bp.wait_for_timeout(2500)
         check("accepted_pair_holds_two", members(pid) == 2, members(pid))
         await groups(bp); rb = await bp.evaluate(ROWS)
         check("friend_lists_the_maker_by_name", len(rb) == 1 and rb[0]["name"] == "Kyle" and not rb[0]["wait"], rb)
         await sync(kp); rows = await kp.evaluate(ROWS)
-        check("maker_learns_the_friends_name_on_sync", len(rows) == 1 and rows[0]["name"] == "Bennett" and not rows[0]["wait"], rows)
+        check("maker_learns_the_friends_name_on_sync", len(rows) == 1 and rows[0]["name"] == "Testpal" and not rows[0]["wait"], rows)
         check("maker_is_asked_is_this_who_you_sent_it_to", "Is this who you sent it to?" in rows[0]["text"] and "whatever they typed" in rows[0]["text"] and "Keep" in rows[0]["btns"] and "Remove" in rows[0]["btns"] and "💬 Chat" in rows[0]["btns"], rows)
         check("keep_card_on_the_website_says_chat_is_open_to_ask_who_it_is", "chat is open so you can ask who it is" in rows[0]["text"] and "text or a call" not in rows[0]["text"], rows[0]["text"])
         await kp.evaluate(f"document.querySelector('#friendList li[data-f=\"{pid}\"] [data-fkeep]').click()"); await kp.wait_for_timeout(400)
@@ -209,9 +209,9 @@ async def run():
         check("keep_makes_them_a_friend", rows and "Is this who" not in rows[0]["text"] and "💬 Chat" in rows[0]["btns"], rows)
         await bp.evaluate("(() => { const f = document.querySelector('#setMe'); f.value = 'Ben'; f.dispatchEvent(new Event('change')); })()"); await bp.wait_for_timeout(1500)
         await sync(kp); n1 = (await kp.evaluate(ROWS))[0]["name"]
-        await bp.evaluate("(() => { const f = document.querySelector('#setMe'); f.value = 'Bennett'; f.dispatchEvent(new Event('change')); })()"); await bp.wait_for_timeout(1500)
+        await bp.evaluate("(() => { const f = document.querySelector('#setMe'); f.value = 'Testpal'; f.dispatchEvent(new Event('change')); })()"); await bp.wait_for_timeout(1500)
         await sync(kp); n2 = (await kp.evaluate(ROWS))[0]["name"]
-        check("names_follow_name_changes", n1 == "Ben" and n2 == "Bennett", [n1, n2])
+        check("names_follow_name_changes", n1 == "Ben" and n2 == "Testpal", [n1, n2])
 
         # ---- 3. one link, one friend ----
         await ready(pp, L1); await patient.hear(pp); await pp.click("#frAccept"); await pp.wait_for_timeout(1800)
@@ -239,7 +239,7 @@ async def run():
         if r2 and any("Clear" in x or "Cancel" in x for x in r2[0]["btns"]):
             await kp.evaluate(f"[...document.querySelectorAll('#friendList li[data-f=\"{pid2}\"] button')].find(x => /Clear|Cancel/.test(x.textContent)).click()"); await kp.wait_for_timeout(600)
         check("an_expired_link_can_be_cleared", not [r for r in await kp.evaluate(ROWS) if r["id"] == pid2], await kp.evaluate(ROWS))
-        # a second "Kyle" (Pat's phone, named Kyle for a moment): Bennett is asked before adding a double
+        # a second "Kyle" (Pat's phone, named Kyle for a moment): Testpal is asked before adding a double
         await pp.evaluate("localStorage.setItem('sfc.crewMe', JSON.stringify('Kyle'))"); await ready(pp); await groups(pp); await add_friend(pp); await pp.wait_for_timeout(300)
         await pp.click("#frMake"); await pp.wait_for_timeout(1500); L3 = ((await pp.evaluate(SHARED)) or {}).get("url", ""); pid3 = link_data(L3).get("i")
         await ready(bp, L3); c = await bp.evaluate(CARD)
@@ -251,10 +251,10 @@ async def run():
         # ---- 4. chat both ways ----
         await groups(kp); await kp.evaluate(f"document.querySelector('#friendList li[data-f=\"{pid}\"] [data-fchat]').click()"); await kp.wait_for_timeout(1200)
         ch = await kp.evaluate(CHAT)
-        check("friend_chat_is_the_group_chat_card", ch["kind"] == "chat" and "Bennett" in ch["title"] and "deleted after 14 days" in ch["text"] and ch["send"], ch)
+        check("friend_chat_is_the_group_chat_card", ch["kind"] == "chat" and "Testpal" in ch["title"] and "deleted after 14 days" in ch["text"] and ch["send"], ch)
         await kp.fill("#chText", "Heading out at 5, want to come?"); await kp.click("#chGo"); await kp.wait_for_timeout(1000)
         dump = json.dumps(DEV.dump()[pid])
-        check("server_holds_no_words_or_names", "Heading out" not in dump and "Kyle" not in dump and "Bennett" not in dump, dump[:200])
+        check("server_holds_no_words_or_names", "Heading out" not in dump and "Kyle" not in dump and "Testpal" not in dump, dump[:200])
         await ready(bp, BASE + "index.html"); await sync(bp); t = await bp.evaluate(TOAST)
         await bp.screenshot(path="/tmp/v032/home_unread_friend_words_on.png")
         check("v032_friend_message_toast_with_words_on_says_who_and_the_words", t.startswith("💬 Kyle: Heading out at 5") and "·" not in t, t)
@@ -281,7 +281,7 @@ async def run():
         check("friend_reads_it", [m["x"] for m in ch["msgs"]] == ["Heading out at 5, want to come?"] and ch["msgs"][0]["who"] == "Kyle", ch["msgs"])
         await bp.fill("#chText", "Yes! Meet at the fuel dock"); await bp.click("#chGo"); await bp.wait_for_timeout(1000)
         await kp.evaluate("sfcT.chat.tick()"); await kp.wait_for_timeout(1500); ch = await kp.evaluate(CHAT)
-        check("reply_comes_back", [m["x"] for m in ch["msgs"]] == ["Heading out at 5, want to come?", "Yes! Meet at the fuel dock"] and ch["msgs"][1]["who"] == "Bennett", ch["msgs"])
+        check("reply_comes_back", [m["x"] for m in ch["msgs"]] == ["Heading out at 5, want to come?", "Yes! Meet at the fuel dock"] and ch["msgs"][1]["who"] == "Testpal", ch["msgs"])
         await kp.screenshot(path="/tmp/fr_chat.png"); await kp.screenshot(path="/tmp/v032/friend_chat.png")
         g = await kp.evaluate(GEOM + "('#crewCard')"); await kp.evaluate(GEOM_OFF)
         check("v032_friend_chat_send_box_clear_of_the_bar_and_home_strip", clear_of_bar(g) and g["what"] in ("chGo", "chText", "chPlus"), g)   # (the + of Dec 25 is in the same row)
@@ -295,7 +295,7 @@ async def run():
         await bp.evaluate("localStorage.setItem('sfc.homeWords', 'true')")
         await bp.evaluate(close); await kp.evaluate(close)
 
-        # ---- 9 (part). Home: exactly one conversation opens its chat (Bennett: one friend) ----
+        # ---- 9 (part). Home: exactly one conversation opens its chat (Testpal: one friend) ----
         await ready(bp, BASE + "index.html"); await bp.click('#tiles [data-go="groups"]'); await bp.wait_for_timeout(900); ch = await bp.evaluate(CHAT)
         check("one_friend_home_tile_opens_the_chat", ch["kind"] == "chat" and not ch["hidden"] and "Kyle" in ch["title"], ch)
         await bp.evaluate(close)
@@ -303,7 +303,7 @@ async def run():
         # ---- a code group, and Max (the iPhone app) as Kyle's second friend ----
         await kp.evaluate("document.querySelector('#crewNew').click()"); await kp.wait_for_timeout(300)
         nf = await kp.evaluate(CARD)
-        check("new_group_offers_add_friends", "Add friends" in nf["text"] and "Bennett" in nf["btns"], nf)
+        check("new_group_offers_add_friends", "Add friends" in nf["text"] and "Testpal" in nf["btns"], nf)
         await kp.fill("#cwName", "Dana Point boys"); await kp.click("#cwMake"); await kp.wait_for_timeout(2000)
         glink = await kp.evaluate("document.querySelector('#cwLink').value"); gid = await kp.evaluate("sfcT.chat.crews.find(c => !c.pr).i"); await kp.evaluate(close)
         await ready(pp, glink); await pp.click("#cwJoin"); await pp.wait_for_timeout(1500); await pp.evaluate(close)
@@ -321,10 +321,10 @@ async def run():
         await kp.evaluate("sfcT.tellAt(33.43, -117.71)"); await kp.wait_for_timeout(500)
         before_keep = await kp.evaluate("[...document.querySelectorAll('#cwWhich button')].map(x => x.textContent)"); await kp.evaluate(close)
         await kp.evaluate("document.querySelector('#crewNew').click()"); await kp.wait_for_timeout(300); ng = await kp.evaluate(CARD); await kp.evaluate(close)
-        check("until_keep_they_get_no_spots_location_or_group_invites", before_keep == ["👤 Bennett", "Dana Point boys"] and "Max" not in ng["btns"] and "Bennett" in ng["btns"], {"tell": before_keep, "new": ng["btns"]})
+        check("until_keep_they_get_no_spots_location_or_group_invites", before_keep == ["👤 Testpal", "Dana Point boys"] and "Max" not in ng["btns"] and "Testpal" in ng["btns"], {"tell": before_keep, "new": ng["btns"]})
         await kp.evaluate("document.querySelector('#liveOpen').click()"); await kp.wait_for_timeout(500)
         lk = await kp.evaluate("({ chips: [...document.querySelectorAll('#lvWhich button')].map(x => x.textContent), text: document.querySelector('#crewCard').textContent })"); await kp.evaluate(close)
-        check("until_keep_the_live_location_picker_doesnt_list_them", lk["chips"] == ["👤 Bennett", "Dana Point boys"] and "Max" not in lk["text"], lk)
+        check("until_keep_the_live_location_picker_doesnt_list_them", lk["chips"] == ["👤 Testpal", "Dana Point boys"] and "Max" not in lk["text"], lk)
         await groups(kp); await kp.screenshot(path="/tmp/fr_check.png")
         await kp.evaluate(f"document.querySelector('#friendList li[data-f=\"{pidm}\"] [data-fkeep]').click()"); await kp.wait_for_timeout(400)
         await groups(kp); await kp.screenshot(path="/tmp/fr_groups.png")
@@ -335,23 +335,23 @@ async def run():
         check("v032_groups_with_friends_clear_of_the_bar_and_home_strip", clear_of_bar(g), g)
         await kp.evaluate("sfcT.tellAt(33.43, -117.71)"); await kp.wait_for_timeout(500)
         tc = await kp.evaluate("({ title: document.querySelector('#crewCard .lf-head strong').textContent, chips: [...document.querySelectorAll('#cwWhich button')].map(x => x.textContent) })")
-        check("tell_friends_or_groups_lists_friends_first", "Tell friends or groups" in tc["title"] and tc["chips"][:2] == ["👤 Bennett", "👤 Max"] and tc["chips"][2:] == ["Dana Point boys"], tc)
+        check("tell_friends_or_groups_lists_friends_first", "Tell friends or groups" in tc["title"] and tc["chips"][:2] == ["👤 Testpal", "👤 Max"] and tc["chips"][2:] == ["Dana Point boys"], tc)
         await kp.screenshot(path="/tmp/fr_tell.png")
-        await kp.evaluate("document.querySelectorAll('#cwWhich button').forEach(x => { if (x.classList.contains('on') !== x.textContent.includes('Bennett')) x.click(); })")
+        await kp.evaluate("document.querySelectorAll('#cwWhich button').forEach(x => { if (x.classList.contains('on') !== x.textContent.includes('Testpal')) x.click(); })")
         await kp.evaluate("document.querySelector('#cwKind [data-k=spot]').click()"); await kp.fill("#cwSpot", "Kelp corner"); await patient.hear(kp); await kp.click("#cwSend"); await kp.wait_for_timeout(1800)
         t = await patient.heard(kp)
         await bp.evaluate(close); await bp.evaluate("localStorage.setItem('sfc.homeWords', 'false'); sfcT.home.go('home')"); await bp.wait_for_timeout(500)
         await sync(bp); ts = await bp.evaluate(TOAST); await bp.evaluate("localStorage.setItem('sfc.homeWords', 'true')")
         check("v032_words_off_a_friends_spot_toast_over_home_has_no_spot_name", ts == "📍 New spot from Kyle", ts)
         await bp.evaluate(f"sfcT.friends.open('{(await bp.evaluate('sfcT.friends.list()[0].i'))}')"); await bp.wait_for_timeout(600); fc = await bp.evaluate(CARD)
-        check("spot_to_a_friend", "Sent to Bennett" in t and "Kelp corner" in fc["text"] and "Show" in fc["btns"] and "Save to my spots" in fc["btns"], {"toast": t, "card": fc})
+        check("spot_to_a_friend", "Sent to Testpal" in t and "Kelp corner" in fc["text"] and "Show" in fc["btns"] and "Save to my spots" in fc["btns"], {"toast": t, "card": fc})
         await bp.screenshot(path="/tmp/fr_friend.png")
         g = await bp.evaluate(GEOM + "('#crewCard')"); await bp.evaluate(GEOM_OFF)
         check("v032_friend_card_clear_of_the_bar_and_home_strip", clear_of_bar(g), g)
         check("friends_card_has_what_it_needs", fc["kind"] == "friend" and "💬 Chat" in " ".join(fc["btns"]) and "📡 Share my location" in fc["btns"] and "Remove friend" in fc["btns"] and "cwInv" not in fc["ids"] and "cwLeave" not in fc["ids"] and "cwMem" not in fc["ids"] and "cwLink" not in fc["ids"], fc)
         await bp.evaluate(close); await kp.evaluate(close)
         await kp.evaluate("sfcT.tellAt(33.44, -117.70)"); await kp.wait_for_timeout(500)
-        await kp.evaluate("document.querySelectorAll('#cwWhich button').forEach(x => { if (x.classList.contains('on') !== (x.textContent.includes('Bennett') || x.textContent.includes('Dana'))) x.click(); })")
+        await kp.evaluate("document.querySelectorAll('#cwWhich button').forEach(x => { if (x.classList.contains('on') !== (x.textContent.includes('Testpal') || x.textContent.includes('Dana'))) x.click(); })")
         lbl = await kp.evaluate("document.querySelector('#cwSend').textContent")
         await kp.select_option("#cwSp", "Yellowtail"); await kp.fill("#cwN", "3"); await patient.hear(kp); await kp.click("#cwSend"); await kp.wait_for_timeout(2500); t = await patient.heard(kp)
         await sync(bp); await sync(pp)
@@ -361,8 +361,8 @@ async def run():
         # ---- 6. live location to a friend ----
         await kp.evaluate(close); await kp.evaluate("document.querySelector('#liveOpen').click()"); await kp.wait_for_timeout(600)
         lc = await kp.evaluate("[...document.querySelectorAll('#lvWhich button')].map(x => x.textContent)")
-        check("live_picker_lists_friends_first", lc[:2] == ["👤 Bennett", "👤 Max"] and "Dana Point boys" in lc, lc)
-        await kp.evaluate("document.querySelectorAll('#lvWhich button').forEach(x => { if (x.classList.contains('on') !== x.textContent.includes('Bennett')) x.click(); })")
+        check("live_picker_lists_friends_first", lc[:2] == ["👤 Testpal", "👤 Max"] and "Dana Point boys" in lc, lc)
+        await kp.evaluate("document.querySelectorAll('#lvWhich button').forEach(x => { if (x.classList.contains('on') !== x.textContent.includes('Testpal')) x.click(); })")
         await kp.click("#lvGo"); await kp.wait_for_timeout(2500); await kp.evaluate("sfcT.liveSend(true)"); await kp.wait_for_timeout(1500)
         await bp.evaluate("sfcT.livePoll(true)"); await bp.wait_for_timeout(1500)
         lv = await bp.evaluate("[...sfcT.LIVEPOS.values()].flat().map(x => x.n)")
@@ -373,7 +373,7 @@ async def run():
         await groups(kp); await kp.evaluate("document.querySelector('#crewNew').click()"); await kp.wait_for_timeout(300)
         await kp.fill("#cwName", "Squid crew"); await kp.evaluate("document.querySelectorAll('#cwFriends button').forEach(x => x.click())"); await kp.screenshot(path="/tmp/fr_newgroup.png"); await patient.hear(kp); await kp.click("#cwMake"); await kp.wait_for_timeout(3000)
         t = await patient.heard(kp); sid = await kp.evaluate("sfcT.chat.crews.find(c => c.n === 'Squid crew').i"); await kp.evaluate(close)
-        check("invites_go_to_the_picked_friends", "Bennett" in t and "Max" in t, t)
+        check("invites_go_to_the_picked_friends", "Testpal" in t and "Max" in t, t)
         await sync(bp); await sync(mp)
         await bp.evaluate("sfcT.friends.open(sfcT.friends.list()[0].i)"); await bp.wait_for_timeout(600); fc = await bp.evaluate(CARD)
         check("friend_sees_the_invite_with_join", "Squid crew" in fc["text"] and "Join" in fc["btns"], fc)
@@ -393,7 +393,7 @@ async def run():
         await kp.evaluate(f"sfcT.chat.open('{pid}')"); await kp.wait_for_timeout(900)
         await kp.evaluate("document.querySelector('[data-push=on]').click()"); await kp.wait_for_timeout(2500)
         book = await kp.evaluate("caches.open('sfc-push').then(c => c.match('push.json')).then(r => r && r.json())")
-        check("push_book_marks_a_friend", book and book["g"].get(pid, {}).get("f") == 1 and book["g"][pid].get("n") == "Bennett", book and book["g"].get(pid))
+        check("push_book_marks_a_friend", book and book["g"].get(pid, {}).get("f") == 1 and book["g"][pid].get("n") == "Testpal", book and book["g"].get(pid))
         await kp.evaluate(close); DEV.pushes()
         await bp.evaluate(f"sfcT.chat.open('{pid}')"); await bp.wait_for_timeout(800); await bp.fill("#chText", "Fish on! Yellows on the iron"); await bp.click("#chGo"); await bp.wait_for_timeout(800)
         got = await wait_pushes(); pl = json.loads(open_push(base64.b64decode(got[0]["body"]))) if got else {}
@@ -404,9 +404,9 @@ async def run():
         if rid and pl: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps(pl)}); await kp.wait_for_timeout(1500)
         ns = await kp.evaluate("navigator.serviceWorker.ready.then(r => r.getNotifications()).then(ns => ns.map(n => ({ title: n.title, body: n.body, url: n.data && n.data.url })))")
         note = [n for n in ns if n["url"] and n["url"].endswith(f"#chat={pid}")]
-        check("friend_notification_reads_name_colon_words", note and note[0]["body"] == "Bennett: Fish on! Yellows on the iron" and "Dana" not in note[0]["title"], {"pl": bool(pl), "rid": rid, "ns": ns})
+        check("friend_notification_reads_name_colon_words", note and note[0]["body"] == "Testpal: Fish on! Yellows on the iron" and "Dana" not in note[0]["title"], {"pl": bool(pl), "rid": rid, "ns": ns})
         await kp.evaluate(f"location.hash = '#chat={pid}'"); await kp.wait_for_timeout(1300); ch = await kp.evaluate(CHAT)
-        check("tapping_it_opens_the_chat", ch["kind"] == "chat" and "Bennett" in ch["title"] and any("Fish on" in m["x"] for m in ch["msgs"]), ch)
+        check("tapping_it_opens_the_chat", ch["kind"] == "chat" and "Testpal" in ch["title"] and any("Fish on" in m["x"] for m in ch["msgs"]), ch)
         await kp.evaluate(close); await bp.evaluate(close)
         # a group invite from a friend reads as one in a notification and on Home, never as its link (which holds the group's key)
         await groups(bp); await bp.evaluate("document.querySelector('#crewNew').click()"); await bp.wait_for_timeout(300)
@@ -417,12 +417,12 @@ async def run():
         await kp.evaluate("navigator.serviceWorker.ready.then(r => r.getNotifications()).then(ns => ns.forEach(n => n.close()))")
         if rid and ipl: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps(ipl)}); await kp.wait_for_timeout(1500)
         ns = await kp.evaluate(NOTES)
-        check("invite_notification_reads_as_an_invite_not_a_link", any(n["body"] == "Bennett: 📨 Invite to “Bait run”" for n in ns) and not any("#crew=" in (n["body"] or "") for n in ns), {"pl": bool(ipl), "ns": ns})
+        check("invite_notification_reads_as_an_invite_not_a_link", any(n["body"] == "Testpal: 📨 Invite to “Bait run”" for n in ns) and not any("#crew=" in (n["body"] or "") for n in ns), {"pl": bool(ipl), "ns": ns})
         await kp.evaluate("localStorage.setItem('sfc.pushWords', 'false'); sfcT.chat.pushBook()"); await kp.wait_for_timeout(500)
         await kp.evaluate("navigator.serviceWorker.ready.then(r => r.getNotifications()).then(ns => ns.forEach(n => n.close()))")
         if rid and ipl: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps(ipl)}); await kp.wait_for_timeout(1500)
         ns = await kp.evaluate(NOTES)
-        check("words_off_a_friends_notification_says_only_who", any(n["title"] == "💬 Friend" and n["body"] == "New message from Bennett" for n in ns), ns)
+        check("words_off_a_friends_notification_says_only_who", any(n["title"] == "💬 Friend" and n["body"] == "New message from Testpal" for n in ns), ns)
         await ready(kp, BASE + "index.html"); await sync(kp)
         tile = await kp.evaluate("document.querySelector('#tiles [data-go=groups] .htsub').textContent")
         await kp.evaluate("localStorage.setItem('sfc.pushWords', 'true')"); await ready(kp, BASE + "index.html")
@@ -432,23 +432,23 @@ async def run():
         await kp.evaluate("localStorage.setItem('sfc.homeWords', 'false')"); await ready(kp, BASE + "index.html")
         tile3 = await kp.evaluate("document.querySelector('#tiles [data-go=groups] .htsub').textContent")
         home3 = await kp.evaluate("document.querySelector('#home').innerText")
-        check("newest_message_on_home_off_no_friends_words_or_invite_on_home", "Bennett" in tile3 and "Invite" not in home3 and "Bait run" not in home3 and "Fish on" not in home3 and "📨" not in home3 and "#crew=" not in home3, [tile3, home3[:300]])
+        check("newest_message_on_home_off_no_friends_words_or_invite_on_home", "Testpal" in tile3 and "Invite" not in home3 and "Bait run" not in home3 and "Fish on" not in home3 and "📨" not in home3 and "#crew=" not in home3, [tile3, home3[:300]])
         await kp.evaluate("localStorage.setItem('sfc.homeWords', 'true')")
         # v0.29.1's Home: a friend's notification tapped while Home is up opens the chat in Groups, where it shows, and counts as read only then
         await ready(kp, BASE + "index.html"); h0 = await kp.evaluate(ST); await kp.evaluate(SPY)
         await kp.evaluate(SW_OPEN + f"('#chat={pid}')"); await kp.wait_for_timeout(1200)
         s1, ch, vis, seen = await kp.evaluate(ST), await kp.evaluate(CHAT), await kp.evaluate(VIS + "('#crewCard')"), await kp.evaluate("window.__seen")
-        check("friend_notification_on_home_opens_the_chat_in_groups_where_it_shows", h0["home"] and s1["sec"] == "groups" and not s1["home"] and ch["kind"] == "chat" and "Bennett" in ch["title"] and vis, {"h0": h0, "s1": s1, "ch": ch["title"], "vis": vis})
+        check("friend_notification_on_home_opens_the_chat_in_groups_where_it_shows", h0["home"] and s1["sec"] == "groups" and not s1["home"] and ch["kind"] == "chat" and "Testpal" in ch["title"] and vis, {"h0": h0, "s1": s1, "ch": ch["title"], "vis": vis})
         check("and_it_counts_as_read_only_once_it_shows", len(seen) > 0 and all(not x["home"] and x["sec"] == "groups" for x in seen), seen)
         await kp.go_back(); await kp.wait_for_timeout(600)
         check("and_back_from_it_is_home", (await kp.evaluate(ST))["home"], await kp.evaluate(ST))
         bk = await kp.evaluate("sfcT.chat.out()")
         fr = [g for g in bk.get("groups", []) if g["i"] == pid]
-        check("backup_carries_the_friend", fr and fr[0].get("pr") == 1 and fr[0].get("n") == "Bennett" and fr[0].get("m"), fr)
+        check("backup_carries_the_friend", fr and fr[0].get("pr") == 1 and fr[0].get("n") == "Testpal" and fr[0].get("m"), fr)
         rctx, rp, rerr = await phone(b, None); await ready(rp)
         await rp.evaluate(f"sfcT.imp.restore({json.dumps(json.dumps({'app': 'socal-fish-charts', 'v': 1, 'marks': [], 'routes': [], 'tracks': [], 'log': [], **bk}))})"); await rp.wait_for_timeout(3000)
         await groups(rp); rr = await rp.evaluate(ROWS)
-        check("restore_brings_the_friend_back", any(r["id"] == pid and r["name"] == "Bennett" for r in rr) and pid not in await rp.evaluate(CREWLIST) and gid in await rp.evaluate(CREWLIST), rr)
+        check("restore_brings_the_friend_back", any(r["id"] == pid and r["name"] == "Testpal" for r in rr) and pid not in await rp.evaluate(CREWLIST) and gid in await rp.evaluate(CREWLIST), rr)
         await rctx.close()
 
         # ---- 11. no signal; 100 friends; the switch off ----
@@ -465,7 +465,7 @@ async def run():
         check("at_most_100_friends_and_says_why", "100" in add["t"] and add["d"], add)
         await cctx.close()
         g1 = {"i": "G" * 22, "k": b64u(bytes(32)), "j": b64u(bytes([1]) * 32), "n": "The boat", "at": 1, "own": True}
-        p1 = {"i": "P" * 22, "k": b64u(bytes([2]) * 32), "j": b64u(bytes([3]) * 32), "n": "Bennett", "at": 1, "own": True, "pr": 1, "fm": "f" * 16}
+        p1 = {"i": "P" * 22, "k": b64u(bytes([2]) * 32), "j": b64u(bytes([3]) * 32), "n": "Testpal", "at": 1, "own": True, "pr": 1, "fm": "f" * 16}
         seeded = json.dumps([g1, p1])
         octx, op, oerr = await phone(b, "Kyle", seed=f"localStorage.setItem('sfc.crews', {json.dumps(seeded)});", patch=[FRIENDS_OFF])
         await op.route("https://scb-api.socalbight.workers.dev/**", lambda r: r.abort())
@@ -474,7 +474,7 @@ async def run():
         off = await op.evaluate("({ sec: !!document.querySelector('#friendSec') && !document.querySelector('#friendSec').hidden, list: [...document.querySelectorAll('#crewList [data-crew]')].map(b => b.dataset.crew), stored: localStorage.getItem('sfc.crews'), card: document.querySelector('#crewCard').hidden })")
         await op.evaluate("sfcT.tellAt(33.43, -117.71)"); await op.wait_for_timeout(400)
         tell = await op.evaluate("document.querySelector('#crewCard').textContent")
-        check("switch_off_no_friends_ui_and_a_plain_note", not off["sec"] and off["list"] == ["G" * 22] and "Friends" in t and off["card"] and "Bennett" not in tell, {"toast": t, **off, "tell": tell[:200]})
+        check("switch_off_no_friends_ui_and_a_plain_note", not off["sec"] and off["list"] == ["G" * 22] and "Friends" in t and off["card"] and "Testpal" not in tell, {"toast": t, **off, "tell": tell[:200]})
         check("switch_off_leaves_pairs_stored_untouched", [c for c in json.loads(off["stored"]) if c.get("pr")] == [p1], off["stored"])   # (the group itself may get this phone's member token as usual)
         check("switch_off_no_page_errors", not oerr, oerr)
         await octx.close()
@@ -543,10 +543,10 @@ async def run():
         check("remove_ends_it_on_the_server_when_back_in_signal", members(pidm) is None and ended(pidm), DEV.dump().get(pidm))
         await sync(mp); await groups(mp); rm = await mp.evaluate(ROWS)
         check("other_phone_shows_no_longer_friends", rm and rm[0]["gone"] and "No longer friends" in rm[0]["text"] and "Clear" in rm[0]["btns"], rm)
-        await kp.evaluate(close); await kp.evaluate("document.querySelector('#liveOpen').click()"); await kp.wait_for_timeout(500)   # Kyle shares his location with Bennett
-        await kp.evaluate("document.querySelectorAll('#lvWhich button').forEach(x => { if (x.classList.contains('on') !== x.textContent.includes('Bennett')) x.click(); })"); await kp.click("#lvGo"); await kp.wait_for_timeout(800); await kp.evaluate(close)
+        await kp.evaluate(close); await kp.evaluate("document.querySelector('#liveOpen').click()"); await kp.wait_for_timeout(500)   # Kyle shares his location with Testpal
+        await kp.evaluate("document.querySelectorAll('#lvWhich button').forEach(x => { if (x.classList.contains('on') !== x.textContent.includes('Testpal')) x.click(); })"); await kp.click("#lvGo"); await kp.wait_for_timeout(800); await kp.evaluate(close)
         sharing = await kp.evaluate("!!sfcT.liveShare")
-        await kp.evaluate(f"sfcT.chat.open('{pid}')"); await kp.wait_for_timeout(900)   # Kyle has the chat open when Bennett removes him
+        await kp.evaluate(f"sfcT.chat.open('{pid}')"); await kp.wait_for_timeout(900)   # Kyle has the chat open when Testpal removes him
         await bp.evaluate(f"sfcT.friends.open('{pid}')"); await bp.wait_for_timeout(400)
         await bp.click("#frRemove"); await bp.wait_for_timeout(150); await bp.click("#frRemove"); await bp.wait_for_timeout(1500)
         await kp.fill("#chText", "Still on for tomorrow?"); await patient.hear(kp); await kp.click("#chGo"); await kp.wait_for_timeout(1500); t = await patient.heard(kp); no = await patient.flashed(kp); ch = await kp.evaluate(CHAT)
@@ -558,7 +558,7 @@ async def run():
         check("live_sharing_stops_when_the_friend_removes_you", sharing and not lv["share"] and lv["label"] == "📡 Share my location", {"before": sharing, **lv})
         check("removed_by_the_friend_keeps_the_saved_chat", rk and rk[0]["gone"] and "No longer friends" in rk[0]["text"] and len(ch["msgs"]) >= 2 and not ch["send"], {"row": rk, "chat": ch})
         await kp.evaluate(close); await kp.evaluate("sfcT.home.go('home')"); await kp.wait_for_timeout(500); n0 = await kp.evaluate(BADGE + "('#hbar [data-bar=groups]')")
-        theirs = await kp.evaluate(f"sfcT.chat.list('{pid}').filter(m => m.by === 'Bennett').length")
+        theirs = await kp.evaluate(f"sfcT.chat.list('{pid}').filter(m => m.by === 'Testpal').length")
         await kp.evaluate(f"(() => {{ const s = JSON.parse(localStorage.getItem('sfc.chatSeen') || '{{}}'); s['{pid}'] = 0; localStorage.setItem('sfc.chatSeen', JSON.stringify(s)); }})()")
         await kp.evaluate("sfcT.home.go('map')"); await kp.wait_for_timeout(300); await kp.evaluate("sfcT.home.go('home')"); await kp.wait_for_timeout(500); n1 = await kp.evaluate(BADGE + "('#hbar [data-bar=groups]')")
         check("v032_an_ended_friends_unread_messages_never_count_on_the_badge", theirs >= 2 and n1 == n0, {"before": n0, "after_unread": n1, "their_msgs": theirs})
