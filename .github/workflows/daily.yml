@@ -114,6 +114,8 @@ jobs:
           pip install --quiet numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2 playwright==1.63.0 pillow==11.3.0 cryptography==50.0.1 h5py==3.16.0
           python3 -m playwright install --with-deps chromium > /dev/null || { sudo apt-get update -qq && python3 -m playwright install --with-deps chromium > /dev/null; }
           sudo apt-get install -y -q faketime iproute2 iptables > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -q faketime iproute2 iptables > /dev/null; }   # the gate's pinned clock and blocked network
+      - name: Get the minifier (a second try if npm doesn't answer)
+        run: npx --yes esbuild@0.25.0 --version || { sleep 15; npx --yes esbuild@0.25.0 --version; }
       - name: Run this machine's part of the tests
         run: python3 tools/run_gate.py --minified --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result "$RUNNER_TEMP/part.json"
       - name: Hand its answer to the gate job
@@ -141,7 +143,7 @@ jobs:
           printf '%s' "$PARTS" > "$RUNNER_TEMP/parts.json"
           python3 tools/run_gate.py --minified --join "$RUNNER_TEMP/parts.json" --tested "$RUNNER_TEMP/tested"
           [ "$RESULT" = success ] || { echo "::error::a machine did not end well ($RESULT)"; exit 1; }
-          echo "code=$(cat "$RUNNER_TEMP/tested")" >> "$GITHUB_OUTPUT"
+          echo "code=${{ github.run_attempt }} $(cat "$RUNNER_TEMP/tested")" >> "$GITHUB_OUTPUT"
   build:
     needs: fresh
     if: needs.fresh.outputs.go == 'true'
@@ -184,9 +186,18 @@ jobs:
           rm -f /tmp/sfc-requests.log   # polite.py's count of this run's NOAA, NWS and NASA requests starts here, before PACE
       # Each feed's last good download and its status (pipeline/in) ride from run to run, so a feed that won't download
       # today falls back to its own last good copy instead of a different product (fetch.py). A new copy is saved every run.
+      # A run whose gate is on other machines (a push, or a pick that isn't "skip") only reads them: this job can end well while the gate fails,
+      # and what a refused commit wrote must not reach the next hourly run.
       - name: Last good copies of the NOAA feeds
-        if: env.SFC_LANE != 'quick'   # (the quick lane's now.py keeps only the buoys, below)
+        if: env.SFC_LANE != 'quick' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'   # (the quick lane's now.py keeps only the buoys, below)
         uses: actions/cache@v5
+        with:
+          path: pipeline/in
+          key: feeds-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: feeds-
+      - name: Last good copies of the NOAA feeds (a run with the gate reads them and saves none)
+        if: env.SFC_LANE != 'quick' && (github.event_name == 'push' || needs.fresh.outputs.gate != 'skip')
+        uses: actions/cache/restore@v5
         with:
           path: pipeline/in
           key: feeds-${{ github.run_id }}-${{ github.run_attempt }}
@@ -194,7 +205,15 @@ jobs:
       # The buoys' recent readings (pipeline/ndbc_all.py, under a megabyte), so a run reads NDBC's 3 newest files, not one for each of 43 stations.
       # Every lane keeps it. Without it a run just reads more.
       - name: Buoy readings from the runs before
+        if: github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'
         uses: actions/cache@v5
+        with:
+          path: pipeline/buoys
+          key: buoys-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: buoys-
+      - name: Buoy readings from the runs before (a run with the gate reads them and saves none)
+        if: github.event_name == 'push' || needs.fresh.outputs.gate != 'skip'
+        uses: actions/cache/restore@v5
         with:
           path: pipeline/buoys
           key: buoys-${{ github.run_id }}-${{ github.run_attempt }}
@@ -342,6 +361,8 @@ jobs:
           key: ocr-7.0.0-a
       - name: The text reader for screenshots (pinned versions, checked by hash)
         run: timeout 300 python3 pipeline/vendor_ocr.py || echo "::warning::No screenshot text reader this run"
+      - name: Get the minifier (the next step asks again if npm doesn't answer)
+        run: npx --yes esbuild@0.25.0 --version || sleep 15
       # Smaller code for phones (v0.10.0): comments and spaces out, nothing renamed, and every file checked before it replaces
       # the original. Any problem: the code goes out as written.
       # (The same commands are in tools/minify_web.sh for the local gate, python3 tools/run_gate.py --minified; tools/test_gated_commit.py checks they match.
@@ -388,9 +409,9 @@ jobs:
             echo "on=false" >> "$GITHUB_OUTPUT"
             echo "::warning::The data was rebuilt, but the app wasn't published: GitHub Pages is off or set to a branch. Set Settings > Pages > Source to GitHub Actions, then run this workflow again."
           fi
-      # The commit and its code files as they go out, as one number: the deploy job compares them with what the gate's machines tested (run_gate.py, code_mark)
+      # The attempt ("Re-run failed jobs" must not publish an earlier attempt's data after a new gate), the commit, and its code files as they go out, as one number: the deploy job compares them with what the gate's machines tested (run_gate.py, code_mark)
       - id: shipped
-        run: echo "code=$(git rev-parse HEAD) $(cd web && sha256sum app.js depth.js relief.js depthwork.js native.js sw.js home.js pages.js friends.js logpage.js boot.js app.css 2>/dev/null | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: echo "code=${{ github.run_attempt }} $(git rev-parse HEAD) $(cd web && sha256sum app.js depth.js relief.js depthwork.js native.js sw.js home.js pages.js friends.js logpage.js boot.js app.css 2>/dev/null | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - if: steps.pages.outputs.on == 'true'
         uses: actions/configure-pages@v6
       # Dec 13, 2026: Pages once served three data files as 200 with 0 bytes for 71 minutes after a good deploy. The byte count of

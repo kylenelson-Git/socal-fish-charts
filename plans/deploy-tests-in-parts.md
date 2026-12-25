@@ -15,7 +15,10 @@ deploy job waits for both.
    commit had passed but couldn't be fetched;
 5. leave `tools/gated_commit.py` as it is: its proof that a commit passed is still a step called "The test gate before a code deploy" that
    succeeded in a run that succeeded, and that step now is the one that adds the parts up;
-6. keep one deploy at a time, and the live site as it is whenever anything fails.
+6. keep what a refused commit wrote away from the hourly runs: a run with a gate reads the feeds' and buoys' saved copies and saves none
+   (GitHub saves them when the build job ends well, which it now can while the gate fails);
+7. publish only a build and a gate of the same attempt, so "Re-run failed jobs" can't put an earlier attempt's data out;
+8. keep one deploy at a time, and the live site as it is whenever anything fails.
 
 **How it's tested.** `tools/test_safety_net.py` (the join on minified parts) and `tools/test_gated_commit.py` (every combination of event, pick and
 job results against the conditions in the workflow file); then a trial on GitHub of the same jobs without the publishing.
