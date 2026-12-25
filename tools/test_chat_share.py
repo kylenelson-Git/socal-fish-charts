@@ -40,7 +40,9 @@ def fish(i, **k): return {"id": f"tst{i}", "v": 1, "t": f"2026-12-{9 - i % 8:02d
 INIT = """(() => { if (!window.SubtleCrypto) return; const enc = SubtleCrypto.prototype.encrypt; window.__sealed = [];   // SPY: what's scrambled, as it was; __forge: what a changed app would send instead
   SubtleCrypto.prototype.encrypt = function (al, k, data) { let t = ''; try { t = new TextDecoder().decode(data); } catch (e) { /* not text */ }
     if (t.startsWith('{') && t.includes('"x"')) { if (window.__forge) { t = JSON.stringify(window.__forge); window.__forge = null; data = new TextEncoder().encode(t); } window.__sealed.push(t); } return enc.call(this, al, k, data); };
-  const now = performance.now.bind(performance); let ahead = 0; performance.now = () => now() + ahead; window.__ff = ms => { ahead += ms; }; })();"""
+  const now = performance.now.bind(performance); let ahead = 0; performance.now = () => now() + ahead; window.__ff = ms => { ahead += ms; };
+  window.__said = []; new MutationObserver(() => { const t = document.getElementById('toast'); if (t && !t.hidden && t.textContent && window.__said.slice(-1)[0] !== t.textContent) window.__said.push(t.textContent); }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'] }); })();"""   # __said: every message since the page opened, for one that comes while it's still loading
+SAID = "window.__said.join(' | ')"
 async def phone(b, name=None, marks=(), patch=None, w=390, h=844, store=None, look=None, sw=False):
     ctx = await b.new_context(service_workers="allow" if sw else "block", viewport={"width": w, "height": h}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles", storage_state=store)
     await fresh_data(ctx); await DEV.route(ctx)
@@ -248,7 +250,7 @@ async def part_d(b):
     await begin(); await patient.hear(a); await a.click("#chBack"); h = await patient.heard(a, "Not sent"); await ff(a, 13000); check("d_leaving_the_chat_sends_nothing", "you left the chat before your 2 spots went" in h and posts(g) == 0, [h, posts(g)]); await chat(a)
     # closed while it counts: said at the next opening
     await begin(); left = await a.evaluate("localStorage.getItem('sfc.shareOut')"); await a.evaluate("t => window.addEventListener('pagehide', () => localStorage.setItem('sfc.shareOut', JSON.stringify({ w: '2 spots', at: Date.now() - 60000 })))", 0)   # (a phone that ends the app gives it no pagehide)
-    await a.goto("about:blank"); await a.goto(BASE + "index.html#groups"); await a.wait_for_selector("body[data-ready='1']", timeout=60000); await patient.hear(a); h = await patient.heard(a, "didn’t go"); check("d_closed_while_it_counted_is_said_at_the_next_opening", left and "2 spots" in left and "Your 2 spots didn’t go: the app closed" in h and posts(g) == 0, [left, h, posts(g)]); await chat(a)
+    await a.goto("about:blank"); await a.goto(BASE + "index.html#groups"); await a.wait_for_selector("body[data-ready='1']", timeout=60000); h = await patient.until(a, f"/didn’t go/.test({SAID}) && {SAID}", 6000); check("d_closed_while_it_counted_is_said_at_the_next_opening", left and "2 spots" in left and "Your 2 spots didn’t go: the app closed" in str(h) and posts(g) == 0, [left, h, posts(g)]); await chat(a)
     # someone new
     d = await phone(b, "Newcomer"); await begin(); await join(d, link); await nothing("d_someone_new_stops_it", "Someone new joined since you checked"); await a.click("#shAgain"); await a.wait_for_selector("#shSend"); await patient.until(a, "/Newcomer/.test(document.querySelector('#shPeople').textContent)")
     check("d_and_the_check_screen_names_them", "2 people: Deckhand, Newcomer" in await text(a), await text(a)); await a.click("#shNo"); await d.context.close()
@@ -303,10 +305,9 @@ async def part_d(b):
         if route.request.method == "POST": seen.append(3); return   # never answered
         await route.fallback()
     await a.route(pat, hang); k0 = seen.count(3); await begin(); await ff(a, 11000); await patient.until(a, "sfcT.share.state() === 'post'"); await a.wait_for_timeout(400); at = await a.evaluate("localStorage.getItem('sfc.shareOut')"); await a.evaluate("window.addEventListener('pagehide', () => { const s = JSON.parse(localStorage.getItem('sfc.shareOut')); s.at -= 60000; localStorage.setItem('sfc.shareOut', JSON.stringify(s)); })")
-    await ready(a); await a.unroute(pat, hang); said = "(t => t.hidden ? '' : t.textContent)(document.querySelector('#toast'))"; h = await patient.until(a, f"/on the way/.test({said}) && {said}", 4000); check("d_closed_while_it_was_on_the_way_is_said", "2 spots were on the way, and may or may not have gone" in str(h) and '"post":1' in str(at), [h, at]); await chat(a)
+    await ready(a); await a.unroute(pat, hang); h = await patient.until(a, f"/on the way/.test({SAID}) && {SAID}", 6000); check("d_closed_while_it_was_on_the_way_is_said", "2 spots were on the way, and may or may not have gone" in str(h) and '"post":1' in str(at), [h, at]); await chat(a)
     # closed the usual way while it counts (the app is told): said at the next opening, once
-    said = "(t => t.hidden ? '' : t.textContent)(document.querySelector('#toast'))"
-    await begin(); await ready(a); h = await patient.until(a, f"/didn’t go/.test({said}) && {said}", 4000); await ready(a); await a.wait_for_timeout(2000); h2 = await a.evaluate(said)
+    await begin(); await ready(a); h = await patient.until(a, f"/didn’t go/.test({SAID}) && {SAID}", 6000); await ready(a); await a.wait_for_timeout(2000); h2 = await a.evaluate(SAID)
     check("d_closed_the_usual_way_is_said_once", "Your 2 spots didn’t go: the app closed" in str(h) and "didn’t go" not in h2, [h, h2]); await chat(a)
     # removed from the group while it counts
     n0 = posts(g); await begin()
