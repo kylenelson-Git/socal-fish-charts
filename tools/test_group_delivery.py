@@ -266,6 +266,34 @@ async def main():
         for _ in range(2): await B.evaluate("document.querySelector('#cwLeave').click()"); await B.wait_for_timeout(300)
         off = await B.evaluate("JSON.stringify(localStorage).includes('secret words')"); check("G3_the_text_leaves_the_phone_with_the_group", on is True and off is False, [on, off])
 
+        # ---------- a half-filled hot bite stays (GR8) ----------
+        await tell(A, 'Shown spot'); await back(B); await B.evaluate(f"document.querySelector('#crewList [data-crew=\"{gid}\"]').click()"); await B.wait_for_timeout(700)
+        await B.evaluate("document.querySelector('#crewCard [data-show]').click()"); await B.wait_for_timeout(300); await B.evaluate("sfcT.tellAt(33.47, -118.06)"); await B.fill('#cwNote', 'squid, 90 feet'); await back(B, 900)
+        got = await B.evaluate("(document.querySelector('#cwNote') || {}).value"); check("GR8_a_half_filled_hot_bite_stays_through_a_check", got == 'squid, 90 feet', got)
+        await B.evaluate(f"document.querySelector('#crewList [data-crew=\"{gid}\"]').click()"); await B.wait_for_timeout(500); await B.evaluate("document.querySelector('#crewNew').click()"); await B.fill('#cwName', 'Third'); await back(B, 900)
+        got = await B.evaluate("(document.querySelector('#cwName') || {}).value"); check("GR8_so_does_a_new_groups_name", got == 'Third', got); await B.evaluate(CLOSE)
+
+        # ---------- back in after being removed (GR11) ----------
+        await chat(B, gid); await B.evaluate("document.querySelector('#chList [data-keep]').click()"); await B.wait_for_timeout(200); await B.evaluate(CLOSE); had = await B.evaluate(f"sfcT.chat.list('{gid}').length")
+        await A.evaluate(f"document.querySelector('#crewList [data-crew=\"{gid}\"]').click()"); await A.wait_for_timeout(800); rm = "[...document.querySelectorAll('#cwMemList li')].find(l => l.textContent.includes('Bob')).querySelector('[data-rm]').click()"
+        await A.evaluate(rm); await A.wait_for_timeout(100); await A.evaluate(rm); await A.wait_for_timeout(900); link2 = await A.input_value('#cwLink'); await A.evaluate(CLOSE)
+        await chat(A); await say(A, 'A9 while Bob was out'); await A.evaluate(CLOSE)
+        await back(B); t = await B.evaluate(TOAST); GONE = f"!!sfcT.crew.list().find(c => c.i === '{gid}').gone"; check("GR11_removed_the_app_says_to_ask_for_the_new_link", 'new invite link' in t and link2 != link and await B.evaluate(GONE), t)
+        async def paste(v):
+            await clear_toast(B); await B.evaluate("v => { document.querySelector('#crewPaste').value = v; document.querySelector('#crewPasteGo').click(); }", v); await B.wait_for_timeout(650)
+            j = await B.evaluate("!document.querySelector('#crewCard').hidden && !!document.querySelector('#cwJoin')")
+            if j: await B.evaluate("document.querySelector('#cwJoin').click()"); await B.wait_for_timeout(900)
+            return j, await B.evaluate(TOAST)
+        j, t = await paste(link); got = [await B.evaluate(f"sfcT.chat.list('{gid}').length"), await B.evaluate(f"sfcT.chat.kept('{gid}').length"), await B.evaluate(GONE)]
+        check("GR11_the_old_link_says_it_doesnt_work_and_takes_nothing_away", j and 'doesn’t work' in t and got == [had, 1, True], [j, t, got]); await B.evaluate(CLOSE)
+        j, t = await paste(link2); got = await B.evaluate(GONE); check("GR11_the_new_link_lets_you_back_in", j and 'Boys' in t and got is False, [j, t, got]); await B.evaluate(CLOSE)
+        await back(B, 900); await chat(B, gid); got = await B.evaluate(f"sfcT.chat.list('{gid}').map(m => m.x)"); check("GR11_with_what_was_said_meanwhile", got[-1:] == ['A9 while Bob was out'], got[-3:]); await say(B, 'B9 back'); await B.evaluate(CLOSE)
+        await chat(A); got = await until(A, MSGS, lambda x: 'B9 back' in x, 3000); check("GR11_and_can_write_again", 'B9 back' in got, got[-2:]); await A.evaluate(CLOSE)
+        j, t = await paste(link2); check("GR11_someone_still_in_is_told_so", not j and 'already in' in t, [j, t])
+        # leaving takes the place in the list with it: a phone that leaves and joins again gets everything
+        await B.evaluate(CLOSE); await B.evaluate(f"document.querySelector('#crewList [data-crew=\"{gid}\"]').click()"); await B.wait_for_timeout(300)
+        for _ in range(2): await B.evaluate("document.querySelector('#cwLeave').click()"); await B.wait_for_timeout(300)
+        await join(B, link2); await chat(B, gid); await B.wait_for_timeout(400); got = await B.evaluate(f"sfcT.chat.list('{gid}').map(m => m.x)"); check("G1_after_leaving_and_joining_again_all_of_it_comes", got[:2] == ['B1 warden at the ramp', 'A1 anyone out?'] and got[-1:] == ['B9 back'], got)
         check("no_errors", not A.errs + B.errs + C.errs, A.errs + B.errs + C.errs)
         await b.close()
 try: asyncio.run(asyncio.wait_for(main(), 280))

@@ -10739,7 +10739,17 @@ function crewJoinCard(c) {
     };
   });
 }
+async function crewBack(c, j) {   // back into a group the server says this phone is no longer in (Dec 25), with its new link. Until the server takes it nothing here changes
+  const n = { i: c.i, k: c.k, ...(j.j ? { j: j.j } : {}), m: c.m || randB64u(32) };   // (this phone's own key and token: asked again after a lost answer, the server knows it)
+  try { await crewJoin(n); }
+  catch (e) { toast(e.status === 401 ? 'That invite link doesn’t work: the group isn’t on the server, or its leader replaced the link. Ask for a new one.' : e.status === 429 ? 'Lots of people joined this group just now. Open the link again in a few minutes.' : e.status === 409 ? 'That group is full.' : 'Can’t reach the group right now. Open the link again when you have signal.', 6000); $('#crewCard').hidden = true; return; }
+  keptCheck(); if (!crews.includes(c)) return;   // left in another window meanwhile
+  Object.assign(c, { m: n.m, mid: n.mid, ...(n.j ? { j: n.j } : {}) }); delete c.gone; saveCrews(); crewMemMemo.delete(c.i); const reg = store.get('pushReg', {}); delete reg[c.i]; store.set('pushReg', reg);   // (its notifications are set up again)
+  try { await crewSync(c, true); } catch (e) { /* the next check */ }
+  toast(`You’re in “${c.n}”. Its posts show in Groups and on the map.`, 4500); crewOpen(c.i); renderCrews(); drawCrew(); crewPoll();
+}
 async function crewJoinGo(j) {   // join a group from its link's { i, k, j, n } (v0.30: also an invite a friend sent, from its Join button)
+  const out = crews.find(x => x.i === j.i && x.gone && !x.pr); if (out) { await crewBack(out, j); return; }
   if (!crews.some(x => x.i === j.i)) { crews.push({ i: j.i, k: j.k, ...(j.j ? { j: j.j } : {}), n: j.n, at: Date.now(), own: false }); saveCrews(); }
   const seen = store.get('crewSeen', {}); seen[j.i] = Date.now(); store.set('crewSeen', seen);
   const c = crews.find(x => x.i === j.i);
@@ -10748,7 +10758,7 @@ async function crewJoinGo(j) {   // join a group from its link's { i, k, j, n } 
     else { toast('Joined. Can’t reach the group right now; you’ll be added when you’re back online.', 5000); crewOpen(c.i); } }
   renderCrews(); drawCrew();
 }
-function crewAsk(c) { if (crews.some(x => x.i === c.i)) { toast(`You’re already in “${c.n}”.`); crewOpen(c.i); } else crewJoinCard(c); }
+function crewAsk(c) { if (crews.some(x => x.i === c.i && !(x.gone && !x.pr))) { toast(`You’re already in “${c.n}”.`); crewOpen(c.i); } else crewJoinCard(c); }
 function checkCrewLink(e) {
   if (/^#friend=/.test(location.hash)) {   // v0.30: a friend link (friends.js reads it; with Friends off, or friends.js not running, a plain note)
     if (frBoot) return;   // at start-up: read once friends.js has started (the end of this file)
@@ -10887,6 +10897,7 @@ async function leaveRetry() {   // leaves sent with no signal: tried again until
   store.set('crewLeaving', store.get('crewLeaving', []).filter(x => !done.has(x.m)));   // (read again: another group may have been left meanwhile, here or in another copy)
 }
 function crewNewCard() {
+  crewView = null;   // (opened from a group's card: a check doesn't put that one back over this)
   crewCard(`${cwHead('<i class="ic ic-groups" aria-hidden="true"></i> New code group')}<p>A private group for your fishing buddies to share spots and hot bites. ${PRIV}</p>
     <label class="lf">Group name <input class="txt" id="cwName" maxlength="40" placeholder="like Dana Point boys"></label>${friendsCall('pickHtml') || ''}${meField()}
     <div class="row"><button type="button" class="btn big" id="cwMake">Make it and invite</button></div>`, el => {
@@ -10903,6 +10914,7 @@ function crewNewCard() {
 function crewTellCard(ll) {
   const to0 = targets();   // v0.30: friends first, then groups
   if (!to0.length) { crewNewCard(); return; }
+  crewView = null;   // (Show on a group's card, then this one: a check doesn't put that card back over it)
   const was = (x => (Array.isArray(x) ? x : []))(store.get('crewLast', null)), last = was.filter(i => to0.some(c => c.i === i)), ask = to0.length > 1 || (was.length > 0 && !last.length);   // the groups that got your last post; nobody else is picked for you (Dec 24: a spot must not go to another group because the usual one is gone)
   crewCard(`${cwHead(`<i class="ic ic-groups" aria-hidden="true"></i> ${TELL}`)}<p class="fine">${esc(gps(ll))}</p>
     ${ask ? `<p class="lf">Send to</p><div class="chips" id="cwWhich" role="group" aria-label="Send to">${to0.map(c => `<button type="button" data-g="${esc(c.i)}" aria-pressed="${last.includes(c.i)}"${last.includes(c.i) ? ' class="on"' : ''}>${emo(esc(crewLabel(c)))}</button>`).join('')}</div>` : `<p><b>${emo(esc(crewLabel(to0[0])))}</b></p>`}
@@ -11389,7 +11401,7 @@ function chatWent(id, x) {   // a check found a message that got no answer: out 
 function chatGoUi(id) { const b = chatBox(id) && $('#chGo'), on = chatOut.has(id); if (b) { b.disabled = on; b.textContent = on ? 'Sending…' : 'Send'; } }
 function chatLi(c, m, keptIds, now) {
   const mine = crewMine(m.id) || (!!m.m && m.m === c.mid), going = chatGoing(m, now);   // (own by member id too: after a restore the token to delete it may be missing)
-  const inv = m.g ? `<p><i class="ic ic-mail" aria-hidden="true"></i> ${mine ? 'You invited them to' : 'An invite to'} the code group “${esc(m.g.n)}”</p>${mine ? '' : crews.some(x => x.i === m.g.i) ? '<p class="fine">✓ You’re in it</p>' : '<div class="cwb"><button type="button" class="btn" data-gjoin>Join</button></div>'}` : '';   // v0.30
+  const inv = m.g ? `<p><i class="ic ic-mail" aria-hidden="true"></i> ${mine ? 'You invited them to' : 'An invite to'} the code group “${esc(m.g.n)}”</p>${mine ? '' : crews.some(x => x.i === m.g.i && !x.gone) ? '<p class="fine">✓ You’re in it</p>' : '<div class="cwb"><button type="button" class="btn" data-gjoin>Join</button></div>'}` : '';   // v0.30
   return `<li data-c="${esc(m.id)}" class="${mine ? 'me' : ''}${going ? ' going' : ''}"><div class="chm"><b>${esc(mine ? 'You' : crewWho(c, m))}</b> <small>${esc(chatWhen(m.ts - chatSkew))}</small></div>${inv || `<p>${esc(m.x)}</p>`}
     <div class="chb">${going ? `<span class="chgo"><i class="ic ic-hourglass" aria-hidden="true"></i> goes ${esc(chatDay(chatEnd(m)))}</span>` : ''}${keptIds.has(m.id) ? '<span class="chkd"><i class="ic ic-keep" aria-hidden="true"></i> Kept</span>' : '<button type="button" class="linkbtn" data-keep><i class="ic ic-keep" aria-hidden="true"></i> Keep</button>'}${crewMine(m.id) || (crewLeads(c) && !c.pr) ? '<button type="button" class="linkbtn" data-cdel>Delete</button>' : ''}</div></li>`;
 }
