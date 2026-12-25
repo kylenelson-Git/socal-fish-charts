@@ -26,6 +26,7 @@ MED_MIN, MED_MAX = 9.0, 28.0         # and the day's median
 MIN_WATER = 0.69                     # the blend has no gaps: every real day had a value on 70.1% of the box (35,658 of 50,851 cells, Dec 18 to 23, 2026); the rest is land
 ENOUGH = 5                           # of 6: a shorter set could share no day with an older sharp map, and big_model.py needs one, so our full copy is better
 MAX_DAY_H = 132                      # no chart without the blend, so NASA's copy may be as old as NOAA's can get: 72 hours kept, its newest day up to 60 hours old when downloaded
+LATE_H = 54                          # as in l3s_nasa.py: a day is posted about 33 hours after it begins, stamped 09:00
 HEADER = "time,latitude,longitude,analysed_sst\nUTC,degrees_north,degrees_east,degree_C\n"
 NAME = re.compile(r"(\d{8})090000-JPL-L4_GHRSST-SSTfnd-MUR-GLOB-v02\.0-fv04\.1")
 # the box, on the grid's cell centers (89.99 S going north, 179.99 W going east)
