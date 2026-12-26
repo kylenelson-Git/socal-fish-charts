@@ -137,7 +137,7 @@ async def main():
             check("up_and_down_still_scrolls_the_card", await pg.evaluate("getComputedStyle(document.querySelector('#rdCur .hrbars')).touchAction") == "pan-y"); await close(ctx, "keys", errs)
 
         async def with_map():
-            ctx, pg, errs = await page(); await pg.click("#curDay"); await pg.wait_for_timeout(600); await pg.click("#wbShelf [data-day='2026-12-13']"); await pg.wait_for_timeout(400)
+            ctx, pg, errs = await page(); await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_timeout(600); await pg.click("#wbShelf [data-day='2026-12-13']"); await pg.wait_for_timeout(400)
             on = await pg.evaluate("document.querySelector('#curDay').innerText.replace(/\\s+/g, ' ')"); await tap(pg, AT); s = await tap(pg, AT)   # (the first tap only folds the days away)
             check("a_tap_with_the_map_ahead_opens_on_its_day_and_hour", bool(s) and "Sun" in on and "2 PM" in on and s["days"][2]["on"] and s["head"].startswith("2 PM"), [on, s and s["head"]])
             await pg.evaluate("document.querySelector('#wbShelf').hidden && document.querySelector('#curDay').click()"); await pg.wait_for_timeout(400); await pg.evaluate("document.querySelector('#wbShelf [data-hr=\"1\"]').click()"); s = await st(pg)
@@ -207,7 +207,7 @@ async def main():
             ctx, pg, errs = await page(); await tap(pg, AT); await pg.evaluate("fetch('data/curfc.json').then(r => r.json()).then(d => sfcT.hourBars.put({ ...d, hours: 20 }))"); await pg.wait_for_timeout(300); s = await tap(pg, AT)
             check("a_new_forecast_replaces_the_bars", bool(s) and "Saturday 5 AM" in s["fine"], s and s["fine"]); await close(ctx, "new_forecast", errs)
             def one(d): d["grids"][0]["hours"] = 20
-            ctx, pg, errs = await page(curfc=one); await pg.click("#curDay"); await pg.wait_for_timeout(600); await pg.click("#wbShelf [data-day='2026-12-13']"); await pg.wait_for_timeout(400); await tap(pg, NEAR); s = await tap(pg, NEAR)
+            ctx, pg, errs = await page(curfc=one); await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_timeout(600); await pg.click("#wbShelf [data-day='2026-12-13']"); await pg.wait_for_timeout(400); await tap(pg, NEAR); s = await tap(pg, NEAR)
             check("the_graph_holds_the_maps_hour", bool(s) and next(x["t"] for x in s["days"] if x["on"]) == "Sun" and s["head"].startswith("2 PM"), s and [s["days"], s["head"]]); await close(ctx, "map_hour", errs)
             def tonight(d): d["hours"] = 9
             ctx, pg, errs = await page(curfc=tonight); s = await tap(pg, AT); check("a_day_cut_short_says_so", bool(s) and s["say"].startswith("Rest of today, while the forecast lasts: "), s and s["say"]); await close(ctx, "tonight", errs)
