@@ -39,10 +39,13 @@ class ChartPair(unittest.TestCase):
             if history is not None:
                 path.write_bytes(history)
             live = {"app.json": json.dumps(self.chart).encode(), "history.json": json.dumps(self.hist).encode()}
+            if self.hist is None:
+                live.pop("history.json")
             with patch.multiple(check, DATA=".", NOW=dt.datetime(2027, 1, 7, 12, tzinfo=dt.timezone.utc)), \
                  patch.object(check, "live_copy", side_effect=live.get) as fetch, \
                  patch.object(sys, "argv", ["check.py"] + (["--dry"] if dry else [])):
                 check.main()
+            self.assertEqual(json.loads(Path("app.json").read_text()), self.chart)
             return (path.read_bytes() if path.exists() else None), [c.args[0] for c in fetch.call_args_list]
 
     def test_carried_chart_has_all_six_days(self):
@@ -65,6 +68,21 @@ class ChartPair(unittest.TestCase):
                 if change == "scale": day["t16"] = day["t"]
                 with patch.object(self, "hist", bad):
                     self.assertIsNone(self.gate({}, history=b"partial")[0])
+
+    def test_local_pair_and_legacy_scale(self):
+        for day in self.hist["days"]:
+            day.pop("t16")
+        legacy = json.dumps(self.hist).encode()
+        self.assertEqual(self.gate(self.chart, failed=True)[0], legacy)
+        data, calls = self.gate(self.chart, history=legacy, failed=True)
+        self.assertEqual(data, legacy)
+        self.assertNotIn("history.json", calls)
+
+    def test_missing_companion_keeps_valid_chart(self):
+        self.hist = None
+        data, calls = self.gate(self.chart, history=b"partial", failed=True)
+        self.assertIsNone(data)
+        self.assertEqual(calls.count("history.json"), 1)
 
     def test_new_chart_and_dry_run_leave_files_alone(self):
         for opts in ({}, {"dry": True, "failed": True}):
