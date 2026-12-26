@@ -108,6 +108,8 @@ html[data-sd="nv"] #hlog .hlpast { color: var(--pg-ink); }   /* small print: Red
 #hlog .hlpb { margin: 0 0 16px; }
 #hlog .hlpd dd { font-variant-numeric: tabular-nums; }
 #hlog .hlpnb { margin: 16px 0 0; }
+#hlog .hlogcard .hlpreverse:not(:first-child) { margin-top: 16px; }
+#hlog .hlphead.hlpcompare { font-size: 1em !important; }
 #hlog .hlnb { list-style: none; margin: 0; padding: 0; }
 #hlog .hlnb li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding: 8px 0; border-bottom: 1px solid var(--pg-line); }
 #hlog .hlnb span { min-width: 0; overflow-wrap: anywhere; }
