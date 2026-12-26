@@ -1,0 +1,142 @@
+"""Any hour of a forecast day for the map's current arrows: the slider in the Currents shelf (spec: "Current forecast, hour by hour", approved by
+Kyle Dec 25, 2026). Built switched off with the place's bars (CFG.hourBars in web/app.js). Nothing new is downloaded.
+    python3 tools/run_gate.py --only test_hour_slider.py"""
+import asyncio, datetime, json, os, sys
+from playwright.async_api import async_playwright
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+OUT = os.environ.get('SLIDER_SHOTS', '/tmp/slider-shots'); os.makedirs(OUT, exist_ok=True)
+UTC, PT8 = datetime.timezone.utc, datetime.timedelta(hours=-8)
+FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=UTC)   # Fri Dec 11, 12:15 PM Pacific; the sample forecast ends Mon Dec 14, 9 AM
+SIZES = {"320": (320, 568), "375": (375, 667), "390": (390, 844), "430": (430, 932), "side": (844, 390), "low": (568, 320), "wide": (1280, 800)}
+LOOKS = {"day": {"screen": "day"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}
+AT = (33.2, -118.9)
+fails, passes = [], 0
+def check(name, ok, info=None):
+    global passes
+    if ok: passes += 1; print(f"PASS {name}", flush=True)
+    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
+STATE = """(() => { const $ = s => document.querySelector(s), txt = s => $(s) ? $(s).textContent.replace(/\\s+/g, ' ').trim() : null, box = e => { const r = e.getBoundingClientRect(); return r.width ? [r.left, r.top, r.right, r.bottom].map(v => Math.round(v * 10) / 10) : null; }, el = $('#hrSlide'), shelf = $('#wbShelf'), c = sfcT.layers.reading(33.2, -118.9).cur;
+  const parts = shelf.hidden ? [] : [...shelf.querySelectorAll('button, .hrname, .hrmarks i')].filter(e => box(e)), over = ['#tools button', '#views', '#stamp', '#brandHome', '#btnFc', '#wbC', '#wbT', '#low'].flatMap(q => [...document.querySelectorAll(q)]).map(e => [e.id || e.textContent.slice(0, 20), box(e)]).filter(x => x[1]), S = box(shelf);
+  return { open: !shelf.hidden, name: txt('#wbShelf .hr [role=status]'), s: el && box(el) ? { v: +el.value, min: +el.min, max: +el.max, label: el.getAttribute('aria-label'), text: el.getAttribute('aria-valuetext'), b: box(el), from: el.style.getPropertyValue('--a'), to: el.style.getPropertyValue('--b') } : null, there: !!el,
+    btn: [...document.querySelectorAll('#wbShelf .hr button')].map(e => ({ off: e.disabled, b: box(e) })), marks: [...document.querySelectorAll('#wbShelf .hrmarks i')].filter(e => box(e)).map(e => ({ t: e.textContent, b: box(e) })), t: c && c.t, kind: c && c.kind, note: [...document.querySelectorAll('#legend .dnote')].map(e => e.textContent.replace(/\\s+/g, ' ').trim()).filter(x => /urrent/.test(x)).join('|'), day: txt('#curDay'), fc: txt('#btnFc'),
+    shelf: S, clash: S ? over.filter(([, o]) => o[0] < S[2] - .5 && o[2] > S[0] + .5 && o[1] < S[3] - .5 && o[3] > S[1] + .5).map(x => x[0]) : [], cut: parts.filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map(e => e.textContent), out: parts.filter(e => { const r = e.getBoundingClientRect(); const row = getComputedStyle(e.closest('.hr') || e).position === 'absolute' ? [0, 0, innerWidth] : S; return r.left < row[0] - .5 || r.right > row[2] + .5 || r.top < 0 || r.bottom > innerHeight; }).map(e => e.textContent), focus: document.activeElement === el, rd: txt('#rdCur .hrhead') }; })()"""
+CONTRAST = """(() => { const rgb = s => s.match(/[\\d.]+/g).map(Number), lum = c => { const [r, g, b] = c.slice(0, 3).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }, bgOf = e => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length < 4 || c[3] > .8) return c; } return [255, 255, 255]; };
+  return [...document.querySelectorAll('#wbShelf .hrname, #wbShelf .hrmarks i, #wbShelf .hr button:not(:disabled)')].filter(e => e.getBoundingClientRect().width).map(e => { const a = lum(rgb(getComputedStyle(e).color)), b = lum(bgOf(e)); return [e.textContent, +((Math.max(a, b) + .05) / (Math.min(a, b) + .05)).toFixed(2)]; }).filter(x => x[1] < 4.5); })()"""
+pt = lambda ms: datetime.datetime.fromtimestamp(ms / 1000, UTC) + PT8 if ms else None
+at = lambda s: (pt(s["t"]).strftime("%a %-I %p") if s["t"] else None)
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        async def page(vp=(390, 844), state=None, on=True, fix=FIX, days=True, slow=None):
+            touch = vp[0] < 1000
+            ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=1, is_mobile=touch, has_touch=touch, reduced_motion='reduce', timezone_id='America/Los_Angeles')
+            await ctx.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', " + json.dumps(json.dumps({"port": 2, "mode": "temps", "cur": "now", **(state or {})})) + ");")
+            pg = await ctx.new_page(); errs = []; pg.asked = []; pg.on("pageerror", lambda e: (errs.append(str(e)[:200]), print("page error:", (e.stack or str(e))[:300], flush=True))); pg.on("request", lambda r: pg.asked.append(r.url)); await pg.clock.install(time=fix)
+            await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            if slow:
+                async def cut(route): d = await (await route.fetch()).json(); slow(d); await route.fulfill(status=200, content_type='application/json', body=json.dumps(d))
+                await pg.route("**/data/curfc.json*", cut)
+            await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body='{"features": []}'))
+            await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+            await pg.wait_for_function("() => sfcT.layers.ready() && sfcT.FC !== undefined", timeout=20000)
+            await pg.evaluate("on => sfcT.hourBars.on(on)", on)
+            await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(400)
+            if days:
+                await pg.click("#btnFc"); await pg.click("#curDay")
+                await pg.wait_for_function("() => !document.querySelector('#wbShelf').hidden && !/Loading/.test(document.querySelector('#wbShelf').textContent)", timeout=9000)
+            return ctx, pg, errs
+        async def st(pg, ms=150): await pg.wait_for_timeout(ms); return await pg.evaluate(STATE)
+        async def pick(pg, name): await pg.click(f"#wbShelf .days button:has-text('{name}')"); return await st(pg, 400)
+        async def step(pg, k): await pg.click(f"#wbShelf .hr button[data-hr='{k}']"); return await st(pg)
+        async def slide(pg, v): await pg.evaluate("v => { const e = document.querySelector('#hrSlide'); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }", v); return await st(pg)
+        async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); await ctx.close()
+
+        async def off():
+            ctx, pg, errs = await page(on=False); s = await pick(pg, "Sat"); check("off_there_is_no_slider", not s["there"] and s["name"] == "2 PM", s)
+            s = await step(pg, 1); check("off_the_steps_are_three_hours_as_before", s["name"] == "5 PM" and at(s) == "Sat 5 PM", [s["name"], at(s)]); await close(ctx, "off", errs)
+
+        async def hours():
+            ctx, pg, errs = await page(); s = await pick(pg, "Sat"); n = len(pg.asked)
+            check("a_forecast_day_has_a_slider_over_its_24_hours", s["s"] and [s["s"]["min"], s["s"]["max"], s["s"]["v"], s["s"]["from"], s["s"]["to"]] == [0, 23, 14, "0%", "100%"] and s["name"] == "2 PM", s)
+            if not s["s"]: await ctx.close(); return
+            check("its_clock_is_marked", [m["t"] for m in s["marks"]] == ["12 AM", "6", "Noon", "6", "11 PM"], s["marks"])
+            s = await step(pg, 1); check("later_moves_one_hour", s["name"] == "3 PM" and s["s"]["v"] == 15 and at(s) == "Sat 3 PM" and s["kind"] == "fc", [s["name"], s["s"], at(s)])
+            s = await step(pg, -1); s = await step(pg, -1); check("earlier_too", s["name"] == "1 PM" and at(s) == "Sat 1 PM", [s["name"], at(s)])
+            s = await slide(pg, 6); check("the_arrows_the_strip_and_the_button_name_the_same_hour", at(s) == "Sat 6 AM" and s["note"] == "Current forecast, Sat 6 AM" and s["day"].startswith("Sat6 AM") and s["name"] == "6 AM" and s["s"]["text"] == "Sat 6 AM", s)
+            got = []
+            for v in range(24): s = await slide(pg, v); got.append(at(s))
+            check("every_hour_of_the_day_can_be_shown", got == [(datetime.datetime(2026, 12, 12, h)).strftime("%a %-I %p") for h in range(24)], got)
+            check("at_the_days_ends_a_step_stops", s["btn"][1]["off"] and not s["btn"][0]["off"], s["btn"]); s = await slide(pg, 0); check("and_at_its_start", s["btn"][0]["off"] and not s["btn"][1]["off"], s["btn"])
+            s = await slide(pg, 19); s = await pick(pg, "Sun"); check("changing_the_day_keeps_the_hour", at(s) == "Sun 7 PM" and s["s"]["v"] == 19, [at(s), s["s"]])
+            s = await pick(pg, "Mon"); check("a_day_without_that_hour_takes_the_nearest_it_has", at(s) == "Mon 9 AM" and s["s"]["v"] == 9 and s["btn"][1]["off"], [at(s), s["s"], s["btn"]])
+            s = await slide(pg, 20); check("past_the_forecasts_end_cant_be_picked", at(s) == "Mon 9 AM" and s["s"]["v"] == 9, [at(s), s["s"]])
+            check("nothing_was_downloaded", not [u for u in pg.asked[n:] if "/data/cur" in u or "http" in u and not u.startswith(BASE) and "tile" not in u], pg.asked[n:][:5])
+            s = await pick(pg, "Thu"); check("a_past_day_keeps_its_three_hour_steps_and_no_slider", not s["there"] and s["note"].startswith("Measured current, Thu"), [s["there"], s["note"]])
+            a = s["t"]; s = await step(pg, -1); check("a_past_step_is_a_radar_hour", a - s["t"] == 3 * 36e5, [a, s["t"]]); await close(ctx, "hours", errs)
+
+        async def today():
+            ctx, pg, errs = await page(); s = await st(pg); check("today_starts_at_now", s["s"] and s["name"] == "Now" and s["s"]["v"] == 12 and s["s"]["text"] == "Now" and s["btn"][0]["off"] and s["kind"] == "now", s)
+            if not s["s"]: await ctx.close(); return
+            s = await step(pg, 1); check("the_next_hour_is_the_forecasts", s["name"] == "1 PM" and at(s) == "Fri 1 PM" and s["note"] == "Current forecast, Fri 1 PM" and s["s"]["v"] == 13, [s["name"], at(s), s["note"], s["s"]])
+            s = await slide(pg, 23); check("up_to_the_days_last", at(s) == "Fri 11 PM" and s["btn"][1]["off"], [at(s), s["btn"]])
+            s = await slide(pg, 3); check("hours_already_passed_cant_be_picked_and_now_is_now", s["name"] == "Now" and s["s"]["v"] == 12 and not s["note"] and s["day"].startswith("Now"), [s["name"], s["s"], s["note"], s["day"]])
+            await slide(pg, 13); await pg.clock.fast_forward("01:00:00"); s = await st(pg, 400); check("an_hour_that_has_come_goes_back_to_now", s["name"] == "Now" and s["s"]["v"] == 13 and not s["note"], [s["name"], s["s"], s["note"]]); await close(ctx, "today", errs)
+
+        async def keys():
+            ctx, pg, errs = await page(); s = await pick(pg, "Sat")
+            if not s["s"]: check("keyboard", False); await ctx.close(); return
+            check("it_is_named_for_a_screen_reader", s["s"]["label"] == "Hour of the day" and s["s"]["text"] == "Sat 2 PM", s["s"])
+            await pg.focus("#hrSlide"); await pg.keyboard.press("ArrowRight"); s = await st(pg); check("the_arrow_keys_move_an_hour_and_keep_their_place", at(s) == "Sat 3 PM" and s["focus"] and s["s"]["text"] == "Sat 3 PM", [at(s), s["focus"], s["s"]])
+            await pg.keyboard.press("Home"); s = await st(pg); check("home_is_the_days_first_hour", at(s) == "Sat 12 AM" and s["focus"], at(s)); await pg.keyboard.press("End"); s = await st(pg); check("end_is_its_last", at(s) == "Sat 11 PM", at(s))
+            x = s["s"]["b"]; y = (x[1] + x[3]) / 2; await pg.mouse.move(x[2] - 14, y); await pg.mouse.down(); seen = []
+            for k in range(1, 9): await pg.mouse.move(x[2] - 14 - k * (x[2] - x[0] - 28) / 10, y); seen.append(at(await st(pg, 40)))
+            await pg.mouse.up(); s = await st(pg); check("dragging_moves_the_arrows_all_the_way", len(set(seen)) >= 7 and s["t"] < 1.7e12 + 1e12 and pt(s["t"]).hour in (4, 5), [seen, at(s)]); await close(ctx, "keys", errs)
+
+        async def place():
+            ctx, pg, errs = await page(); await pick(pg, "Sat"); await slide(pg, 9)
+            tap = "([a, o]) => { sfcT.map.setView([a, o], 10, { animate: false }); sfcT.map.fire('click', { latlng: L.latLng(a, o) }); }"
+            await pg.evaluate(tap, list(AT)); await pg.wait_for_timeout(400); await pg.evaluate(tap, list(AT)); await pg.wait_for_timeout(500)
+            await pg.evaluate("(() => { const m = [...document.querySelectorAll('#readout button')].find(e => /^More/.test(e.textContent.trim())); if (m && m.getAttribute('aria-expanded') !== 'true') m.click(); })()"); s = await st(pg, 400)
+            check("a_tapped_place_opens_at_the_sliders_hour", bool(s["rd"]) and s["rd"].startswith("9 AM"), s["rd"]); await close(ctx, "place", errs)
+
+        async def without():
+            def short(d):
+                d["hours"] = 30
+                for g in d["grids"]: g["hours"] = 30
+            ctx, pg, errs = await page(slow=short); s = await pick(pg, "Sat")
+            check("a_short_forecast_ends_where_it_ends", bool(s["s"]) and at(s) == "Sat 2 PM", [at(s), s["s"]])
+            if s["s"]: s = await slide(pg, 23); check("and_its_later_hours_are_out_of_reach", at(s) == "Sat 3 PM" and s["btn"][1]["off"], [at(s), s["s"]])
+            await close(ctx, "short", errs)
+            ctx, pg, errs = await page(fix=datetime.datetime(2026, 12, 12, 7, 30, tzinfo=UTC), days=False)   # 11:30 PM: nothing left of today
+            await pg.click("#btnFc"); await pg.click("#curDay"); s = await st(pg, 900); check("late_at_night_today_has_no_slider", s["open"] and not s["there"], s); await close(ctx, "late", errs)
+            ctx, pg, errs = await page(state={"cur": "day"}); s = await st(pg); check("the_average_is_never_called_now", bool(s["s"]) and s["name"] == "24 h avg" and s["s"]["text"] == "24 h avg", [s["name"], s["s"]]); await close(ctx, "average", errs)
+
+        async def clocks():   # the days the clocks change: 23 and 25 hours, each once
+            ctx, pg, errs = await page(days=False); q = "iso => sfcT.hourBars.clock ? sfcT.hourBars.clock(iso).map(t => new Date(t).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric' })) : []"
+            a, c, d = [await pg.evaluate(q, iso) for iso in ("2027-03-14", "2027-11-07", "2027-01-20")]
+            check("spring_forward_has_23_hours", len(a) == 23 and a[1:3] == ["1 AM", "3 AM"], a); check("fall_back_has_25", len(c) == 25 and c[:4] == ["12 AM", "1 AM", "1 AM", "2 AM"] and c[-1] == "11 PM", c); check("any_other_day_24", len(d) == 24 and d[0] == "12 AM" and d[-1] == "11 PM", d); await close(ctx, "clocks", errs)
+
+        async def fits(z, look):
+            vp = SIZES[z]; ctx, pg, errs = await page(vp, state=LOOKS[look]); s = await pick(pg, "Sat"); k = f"{z}_{look}"; small = z == "low"
+            check(f"{k}_fits", s["open"] and s["name"] == "2 PM" and not s["cut"] and not s["out"] and not s["clash"] and all(x["b"][3] - x["b"][1] >= 44 and x["b"][2] - x["b"][0] >= 44 for x in s["btn"]), [s["cut"], s["out"], s["clash"], s["btn"], s["shelf"]])
+            if small: check(f"{k}_the_buttons_do_it_alone", s["there"] and not s["s"], s["s"])
+            else:
+                check(f"{k}_slider_is_easy_to_hold", s["s"] and s["s"]["b"][3] - s["s"]["b"][1] >= 44 and s["s"]["b"][2] - s["s"]["b"][0] >= (130 if z == "320" else 150), s["s"]); m = [x["b"] for x in s["marks"]]
+                check(f"{k}_marks_stand_apart", all(a[2] + 3 <= c[0] for a, c in zip(m, m[1:])), m)
+            c = await pg.evaluate(CONTRAST); check(f"{k}_reads", not c, c); await pg.screenshot(path=f"{OUT}/{k}.png"); await close(ctx, k, errs)
+        async def nav():   # under Go To's small panel
+            for z in ("390", "side", "low"):
+                ctx, pg, errs = await page(SIZES[z], days=False); await ctx.grant_permissions(["geolocation"], origin=BASE.rstrip("/")); await ctx.set_geolocation({"latitude": 33.40, "longitude": -117.95, "accuracy": 8})
+                await pg.evaluate("void sfcT.map.fire('click', { latlng: L.latLng(33.2, -118.2) })"); await pg.wait_for_timeout(700); await pg.click("#goIt"); await pg.wait_for_timeout(900); await pg.evaluate("document.querySelector('#toast').hidden = true")
+                if await pg.evaluate("document.body.classList.contains('navdash')"): await pg.click("#navDashBtn"); await pg.wait_for_timeout(500)   # (the big panel puts the days away)
+                on = await pg.evaluate("document.body.classList.contains('navigating') && !document.body.classList.contains('navdash') || document.body.className"); check(f"goto_{z}_is_on", on is True, on)
+                await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000); s = await pick(pg, "Sat"); s = await step(pg, 1)
+                check(f"goto_{z}_fits", s["open"] and s["name"] == "3 PM" and at(s) == "Sat 3 PM" and not s["cut"] and not s["out"] and bool(s["s"]) == (z == "390"), [s["name"], at(s), s["cut"], s["out"], s["s"], s["shelf"]]); await pg.screenshot(path=f"{OUT}/goto-{z}.png"); await close(ctx, f"goto_{z}", errs)
+        await asyncio.gather(off(), hours(), today()); await asyncio.gather(keys(), place(), without()); await clocks(); await nav()
+        jobs = [(z, k) for z in SIZES for k in LOOKS if k == "day" or z in ("320", "390")]
+        for i in range(0, len(jobs), 3): await asyncio.gather(*[fits(*j) for j in jobs[i:i + 3]])
+        await b.close()
+
+asyncio.run(main())
+print(f"{passes} passed, {len(fails)} failed"); print("FAILED:" if fails else "ALL PASSED", fails or ""); sys.exit(1 if fails else 0)

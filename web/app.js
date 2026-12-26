@@ -4267,12 +4267,12 @@ function pastGrids(t) {
 }
 function pastAt(lat, lon, t) { const G = pastGrids(t); for (const n of RADAR_NAMES) { const c = G[n] && gridSample(G[n], 'now', lat, lon); if (c) return { ...c, lat, lon }; } return null; }
 const curMapAt = (lat, lon) => { const on = curShown() !== 'off', p = on ? curPastOn() : null; return p ? pastAt(lat, lon, p) : on && fcAhead() ? fcAt(lat, lon, curSel.t) : curAt(lat, lon, 'now'); };   // the current at a place at the time the map's arrows show
-// the hours a day has: measured ones for a past day, for a day ahead 2, 5, 8, 11 AM and PM while the forecast reaches them
+// the hours a day has: measured ones for a past day, for a day ahead 2, 5, 8, 11 AM and PM while the forecast reaches them (with CFG.hourBars every hour it reaches)
 function curHours(iso) {
   const today = laDay(new Date());
   if (iso < today) return PAST ? [...new Set(PAST.G.flatMap(g => g.h))].sort((a, b) => a - b).map(h => h * 36e5).filter(t => laDay(new Date(t)) === iso) : [];
   const out = [], h0 = Math.ceil(Date.now() / 36e5); 
-  for (let h = h0; h <= h0 + 73; h++) { const t = h * 36e5; if (hourOf(t) % 3 === 2 && laDay(new Date(t)) === iso && fcOk(t)) out.push(t); }
+  for (let h = h0; h <= h0 + 73; h++) { const t = h * 36e5; if ((CFG.hourBars || hourOf(t) % 3 === 2) && laDay(new Date(t)) === iso && fcOk(t)) out.push(t); }
   return out;
 }
 const curDayNow = () => curSel ? laDay(new Date(curSel.t)) : null, curHour = () => curSel ? `${wkOld(curSel.t) ? lab(curDayNow()) + ',' : dayWord(curDayNow())} ${hourTxt(curSel.t)}` : '';
@@ -4348,15 +4348,33 @@ function shelfUI() {
   } else {
     const at = curDayNow(), nw = curNowIs(), dep = curDepthOn(), [hs, i] = hourRow();   // from Now, later goes through the rest of today
     html = row(dep ? `Days before: radar. Now: ${dep} ft model` : 'Measured by radar', [...curBack().map(d => btn(d, dayWord(d), d === at)), btn('', nw.word, !at, nw.two)]) + row('Forecast', curNext().map(d => btn(d, dayWord(d), d === at)), 'fu')
-      + (hs.length > 1 ? `<div class="hr"><button type="button" data-hr="-1" aria-label="Earlier hour"${i > 0 ? '' : ' disabled'}>‹</button><span role="status">${at ? hourTxt(curSel.t) : curShown() === 'day' ? '24 h avg' : nw.word}</span><button type="button" data-hr="1" aria-label="Later hour"${i >= 0 && i < hs.length - 1 ? '' : ' disabled'}>›</button></div>` : '');
+      + (hs.length > 1 ? CFG.hourBars && !(curSel && curSel.k === 'past') ? hourSlide(hs, i) : `<div class="hr"><button type="button" data-hr="-1" aria-label="Earlier hour"${i > 0 ? '' : ' disabled'}>‹</button><span role="status">${at ? hourTxt(curSel.t) : curShown() === 'day' ? '24 h avg' : nw.word}</span><button type="button" data-hr="1" aria-label="Later hour"${i >= 0 && i < hs.length - 1 ? '' : ' disabled'}>›</button></div>` : '');
   }
   html += shelfSays ? `<p role="status">${esc(shelfSays)}</p>` : '';
-  const f = el.contains(document.activeElement) ? document.activeElement : null, key = f && (f.dataset.hr ? `[data-hr="${f.dataset.hr}"]` : `[data-day="${f.dataset.day}"]`); el.innerHTML = html; if (key) { let b = el.querySelector(key); if (b && b.disabled) b = el.querySelector('[data-hr]:not(:disabled)'); if (b) b.focus({ preventScroll: true }); }
+  const f = el.contains(document.activeElement) ? document.activeElement : null, key = f && (f.id ? `#${f.id}` : f.dataset.hr ? `[data-hr="${f.dataset.hr}"]` : `[data-day="${f.dataset.day}"]`); el.innerHTML = html; if (key) { let b = el.querySelector(key); if (b && b.disabled) b = el.querySelector('[data-hr]:not(:disabled)'); if (b) b.focus({ preventScroll: true }); }
 }
+// The slider over a forecast day's hours (spec: "Current forecast, hour by hour"): the whole day's clock, 23 or 25 hours when the clocks change, with the hours
+// already passed or past the forecast's end faint and out of reach. On today the hour under way is Now.
+function dayHoursOf(iso) { const H = 36e5; let t = Date.parse(`${iso}T12:00:00Z`); while (laDay(new Date(t - H)) === iso) t -= H; const out = []; for (; laDay(new Date(t)) === iso; t += H) out.push(t); return out; }
+const hourName = () => curSel ? hourTxt(curSel.t) : curShown() === 'day' ? '24 h avg' : curNowIs().word, hourSays = () => curSel ? curHour() : hourName();
+function hourSlots(hs) { const day = dayHoursOf(curDayNow() || laDay(new Date())), now = day.filter(t => t <= Date.now()).length - 1; return { day, slot: hs.map(t => t == null ? now : day.indexOf(t)) }; }   // slot: where on the clock each hour of the row stands
+function hourSlide(hs, i) {
+  const { day, slot } = hourSlots(hs), n = day.length - 1, x = k => `calc(13px + (100% - 26px) * ${(k / n).toFixed(4)})`, mark = (h, w) => `<i style="left:${x(day.findIndex(t => hourOf(t) === h))}">${w}</i>`;
+  return `<div class="hr slide"><button type="button" data-hr="-1" aria-label="Earlier hour"${i > 0 ? '' : ' disabled'}>‹</button><div class="hrmid"><span class="hrname" role="status">${esc(hourName())}</span><input type="range" id="hrSlide" min="0" max="${n}" step="1" value="${slot[Math.max(0, i)]}" aria-label="Hour of the day" aria-valuetext="${esc(hourSays())}" style="--a:${slot[0] ? x(slot[0]) : '0%'};--b:${slot[slot.length - 1] < n ? x(slot[slot.length - 1]) : '100%'}"><div class="hrmarks" aria-hidden="true">${mark(0, '12 AM')}${mark(6, '6')}${mark(12, 'Noon')}${mark(18, '6')}${mark(23, '11 PM')}</div></div><button type="button" data-hr="1" aria-label="Later hour"${i >= 0 && i < hs.length - 1 ? '' : ' disabled'}>›</button></div>`;
+}
+function hourGo(t) {   // the arrows, the strip and the button go to that hour of the day shown; null: Now
+  if (!t || !curSel || laDay(new Date(t)) !== curDayNow()) dayPick++; curSel = t ? { k: t > Date.now() ? 'fc' : 'past', t } : null; if (t) S.curDepth = 0; apply(); hud(); refreshTappedCurrent();
+}
+$('#wbShelf').addEventListener('input', e => {   // the shelf isn't drawn again under the finger: only what the hour changes
+  const el = e.target; if (el.id !== 'hrSlide') return; const [hs] = hourRow(); if (hs.length < 2) return;
+  const { slot } = hourSlots(hs), v = +el.value, k = slot.reduce((m, q, j) => Math.abs(q - v) < Math.abs(slot[m] - v) ? j : m, 0); el.value = slot[k];
+  if (hs[k] !== (curSel ? curSel.t : null)) hourGo(hs[k]);
+  $('#wbShelf .hrname').textContent = hourName(); el.setAttribute('aria-valuetext', hourSays()); const b = $$('#wbShelf .hr button'); b[0].disabled = k === 0; b[1].disabled = k === hs.length - 1;
+});
 const tempsDayLatest = () => { if (S.ov === 'chl') return tempsDayNow() || laDay(new Date()); const t = tempsLook(); return t ? t.day : laDay(new Date()); };
 $('#wbShelf').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return; const of = shelfOf;
-  if (b.dataset.hr) { const [hs, i] = hourRow(), t = hs[i + +b.dataset.hr]; if (t !== undefined) { if (!t || !curSel || laDay(new Date(t)) !== curDayNow()) dayPick++; curSel = t ? { k: t > Date.now() ? 'fc' : 'past', t } : null; if (t) S.curDepth = 0; apply(); hud(); refreshTappedCurrent(); shelfUI(); } return; }
+  if (b.dataset.hr) { const [hs, i] = hourRow(), t = hs[i + +b.dataset.hr]; if (t !== undefined) { hourGo(t); shelfUI(); } return; }
   const iso = b.dataset.day || null; if (of === 'temps' || !iso) shelf(null);   // a day with hours to pick keeps its shelf open for them
   await pickDay(of, iso);
 };
@@ -12608,7 +12626,7 @@ if (window.sfcT) window.sfcT.wood = { breaks: () => breaks.getLayers().map(l => 
   areas: () => { const l = mpaL.getLayers(); return MPAS.areas.map((a, i) => { const o = l[i].options; return { noTake: !!a.noTake, color: o.color, weight: o.weight, dash: o.dashArray, hatched: typeof o.fillColor === 'object', fill: o.fillOpacity }; }); } };   // tools/test_woodcut.py
 if (window.sfcT) window.sfcT.short = { at: () => { const b = tapMarker && !$('#readout').hidden && tapMarker.getElement() && tapMarker.getElement().getBoundingClientRect(); return b ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }, spots: () => SP.spots, open: s => { map.setView([s.lat, s.lon], 10, { animate: false }); showReadout(L.latLng(s.lat, s.lon), s); },
   again: () => rdArgs && showReadout(...rdArgs), fix: (la, lo, ago) => { lastFix = { ll: L.latLng(la, lo), t: Date.now() - ago }; }, dist: () => rdDist(), fresh: () => rdFresh(), mark: m => markSpot(m), tap: (la, lo, spot, buoy) => showReadout(L.latLng(la, lo), spot || null, buoy || null), buoys: () => D.buoys, boat: (la, lo) => boatFix('locate', L.latLng(la, lo), 10, null, null, true), wind: () => W, scrub: i => { wxF = i; } };   // tools/test_short_panel.py
-if (window.sfcT) window.sfcT.hourBars = { on: v => { if (v === undefined) return CFG.hourBars; CFG.hourBars = !!v; renderCurrent(); refreshTappedCurrent(); return CFG.hourBars; }, days: hbDays, say: hbSay, hour: hbName, put: setFc };   // tools/test_hour_bars.py
+if (window.sfcT) window.sfcT.hourBars = { on: v => { if (v === undefined) return CFG.hourBars; CFG.hourBars = !!v; renderCurrent(); refreshTappedCurrent(); shelfUI(); return CFG.hourBars; }, days: hbDays, clock: dayHoursOf, say: hbSay, hour: hbName, put: setFc };   // tools/test_hour_bars.py, test_hour_slider.py
 if (window.sfcT) window.sfcT.fastTap = (la, lo) => openForm(L.latLng(la, lo), 'tap', null, false, true);   // tools/test_fast_catch.py
 if (window.sfcT) window.sfcT.catchPlace = { reload: loadCatches, fill: () => logFill() };   // tools/test_catch_place.py
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
