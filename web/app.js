@@ -1811,7 +1811,7 @@ function fcAt(lat,lon,tMs) {
     const origin=g.t0h*36e5,lead=(tMs-origin)/36e5;
     const cell=k=>fcCell(g,k,lead,cs), B=FC.box||[];
     const zone=g.name==='2 km'?'near':lat>=B[0]&&lat<=B[1]&&lon>=B[2]&&lon<=B[3]?'mid':'outer';
-    const info={origin,lead,zone,lat,lon,g:g.name,fc:true,end:C.G.find(r=>r.name===g.name)?.end};
+    const info={origin,lead,zone,lat,lon,g:g.name,fc:true,end:(C?C.G:[]).find(r=>r.name===g.name)?.end};
     const sample=Safety.direct(g,x,y,cell);
     if(sample)return {...info,...sample};
     fallbacks.push({g,cell,info});
@@ -2015,7 +2015,7 @@ function arrow(ctx, x, y, u, v, model) {   // model = hollow head and dashed sha
 }
 // Which current arrows are on the map: 'off', 'now' or 'day'. Wind view keeps its own switch (off until asked for), so it
 // opens clean, and the button on the right flips whichever one applies.
-const curShown = () => !C && !BC ? 'off' : S.mode === 'wind' ? (S.wxCur ? (S.cur !== 'off' ? S.cur : S.curLast || 'now') : 'off') : S.cur;
+const curShown = () => !C && !BC && !FC ? 'off' : S.mode === 'wind' ? (S.wxCur ? (S.cur !== 'off' ? S.cur : S.curLast || 'now') : 'off') : S.cur;
 const CurLayer = L.GridLayer.extend({
   createTile(c) {
     const t = document.createElement('canvas'); t.width = t.height = 256 * DPR;
@@ -2035,7 +2035,7 @@ const CurLayer = L.GridLayer.extend({
       return t;
     }
     if (BC && !past) bajaArrows(ctx, z, ox, oy, nw, se, cm, fa ? curSel.t : Date.now());   // (nothing keeps the Navy model's past days)
-    if (!C) return t;
+    if (!C && !F) return t;   // (a forecast hour needs no readings)
     const layerGrid = name => F ? F[name] : C.G.find(g => g.name === name && !gridIssue(g, cm));
     const g2 = layerGrid('2 km'), g6 = layerGrid('6 km');   // a forecast is drawn hollow, like the model: an estimate, not a measurement (a past hour was measured: solid)
     // gap: where a fine cell has no reading, fill from the coarser grid (if it has one there)
@@ -2096,8 +2096,8 @@ async function loadCurrents() {
 }
 async function loadCurrentsNow() {
   try { const c = await fetch('data/currents.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); setCurrents(c); }
-  catch (e) { refreshRadarAge(); return; }
-  $('#curBox').hidden = false; $('#curLayers').hidden = false;
+  catch (e) { refreshRadarAge(); }   // the forecast is its own file: it's still asked for, and shows without the readings
+  if (C) { $('#curBox').hidden = false; $('#curLayers').hidden = false; }
   try { setFc(await fetch('data/curfc.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null)); } catch (e) { /* no forecast this time: the readings stand alone */ }
   const had = map.hasLayer(curL); apply(); if (had) curL.redraw();
   legend(); refreshTappedCurrent(); refreshPlanWarnings();
@@ -2833,7 +2833,7 @@ function hud() {
   cancelAnimationFrame(hudRaf);
   hudRaf = requestAnimationFrame(() => {
     const ll = map.getCenter(), ft = depthAt(ll), t = temp ? temp(ll.lat, ll.lng) : null, day = dayIdx != null && HIST ? ` ${lab(HIST.days[dayIdx].day)}` : '';   // a day or an hour the map was moved to is named beside its number
-    const inBay = !!bayAt(ll.lat, ll.lng), cd = !inBay && (C || BC) ? curDesc(curMapAt(ll.lat, ll.lng)) : null, at = curShown() !== 'off' && curSel ? ` ${curHour()}` : '';
+    const inBay = !!bayAt(ll.lat, ll.lng), cd = !inBay && (C || BC || FC) ? curDesc(curMapAt(ll.lat, ll.lng)) : null, at = curShown() !== 'off' && curSel ? ` ${curHour()}` : '';
     const cur = inBay ? 'Bay: tide sets the flow' : cd ? `<i class="cw">Current </i>${esc(curShort(cd))}${cd.word !== 'Slack' && cd.way !== 'none' ? ` to ${cd.comp}` : ''}${at}` : at ? `No current reading${at}` : '';
     const w = S.mode === 'wind' ? wxHud(ll) : null, dTxt = depthDoubt(ll, ft) ? 'depth uncertain' : ft === undefined ? '…' : ft == null ? '—' : ft <= 0 ? 'land' : `${Math.round(ft).toLocaleString('en-US')} ft`, line = a => a.filter(Boolean).map(x => `<span>${x}</span>`).join(' ');
     const deg = t != null ? `${t.toFixed(1)}°F${day}` : '', where = [esc(gpsC(ll)), farOf(ll)];
@@ -4308,7 +4308,7 @@ $('#btnTemps').onclick = async () => {
   if (on && curShown() !== 'off' && curSel && curSel.k === 'past') pickDay('cur', curDayNow());   // it joins the day the currents show
 };
 $('#btnCur').onclick = () => {
-  if (!C) { toast('The currents haven’t loaded yet. Try again in a moment.'); return; }
+  if (!C && !FC) { toast('The currents haven’t loaded yet. Try again in a moment.'); return; }
   const on = curShown() === 'off'; dayPick++; shelf(null); if (!on) curSel = null;
   if (S.mode === 'wind') S.wxCur = on; else if (on) S.cur = S.curLast || 'now'; else { S.curLast = S.cur; S.cur = 'off'; }
   apply(); hud(); if (!on) return;

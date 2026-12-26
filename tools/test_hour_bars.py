@@ -32,7 +32,7 @@ CLOCK = re.compile(r"\d")
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(vp=(390, 844), state=None, on=True, fix=FIX, curfc=None, later=0):
+        async def page(vp=(390, 844), state=None, on=True, fix=FIX, curfc=None, later=0, readings=True):
             touch = vp[0] < 1000
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=1, is_mobile=touch, has_touch=touch, reduced_motion='reduce', timezone_id='America/Los_Angeles')
             await ctx.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', " + json.dumps(json.dumps({"port": 2, "mode": "temps", "cur": "now", **(state or {})})) + ");")
@@ -52,6 +52,7 @@ async def main():
                 async def serve(route):
                     r = await route.fetch(); d = await r.json(); curfc(d); await route.fulfill(status=200, content_type='application/json', body=json.dumps(d))
                 await pg.route("**/data/curfc.json*", serve)
+            if not readings: await pg.route("**/data/currents.json*", lambda r: r.abort())   # the radar's own file doesn't come
             await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body='{"features": []}'))
             await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
             await pg.wait_for_function("() => sfcT.layers.ready() && sfcT.FC !== undefined", timeout=20000)
@@ -64,7 +65,7 @@ async def main():
         async def st(pg, sel='#rdCur'): await pg.wait_for_timeout(120); return await pg.evaluate(f"{STATE}({json.dumps(sel)})")
         async def day(pg, n): await pg.click(f"#rdCur [data-hrday] >> nth={n}"); return await st(pg)
         async def truth(pg, t): return await pg.evaluate("([a, o, t]) => { const f = sfcT.fcAt(a, o, t), d = f && sfcT.curDesc(f, a, o); return d && { kn: d.kn, way: d.way, word: d.word, comp: d.comp }; }", [*AT, t])
-        async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); await ctx.close()
+        async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); [await x.unroute_all(behavior="ignoreErrors") for x in ctx.pages]; await ctx.close()   # (a file still being served as the page goes isn't a fault)
         hour = lambda t: datetime.datetime.fromtimestamp(t / 1000, UTC).astimezone(datetime.timezone(datetime.timedelta(hours=-8)))
 
         async def off():
@@ -202,7 +203,7 @@ async def main():
 
         async def forecast_changes():
             ctx, pg, errs = await page(); await tap(pg, NEAR); s = await day(pg, 1); a = await pg.evaluate("sfcT.fcAt(33.24, -117.64, Date.now() + 36e5).g")
-            b4 = [x["h"] for x in s["bars"]]; await pg.evaluate("fetch('data/currents.json').then(r => r.json()).then(d => { const g = d.grids.find(x => x.name === '2 km'); g.nowEnd = '2026-12-11T14:00Z'; sfcT.lr.setCur(d); })")
+            b4 = [x["h"] for x in s["bars"]]; await pg.evaluate("fetch('data/curfc.json').then(r => r.json()).then(d => { d.grids.find(x => x.name === '2 km').t0h -= 8; sfcT.hourBars.put(d); })")   # (the close-in radar's own forecast is too old; the readings' hour no longer decides it: test_forecast_hour.py)
             await pg.evaluate("document.querySelector('#readout .x').click()"); g = await pg.evaluate("(sfcT.fcAt(33.24, -117.64, Date.now() + 36e5) || {}).g"); s = await tap(pg, NEAR); check("bars_follow_a_radar_that_drops_out", a == "2 km" and g != a and (s is None or [x["h"] for x in (await day(pg, 1))["bars"]] != b4), [a, g]); await close(ctx, "radar", errs)
             ctx, pg, errs = await page(); await tap(pg, AT); await pg.evaluate("fetch('data/curfc.json').then(r => r.json()).then(d => sfcT.hourBars.put({ ...d, hours: 20 }))"); await pg.wait_for_timeout(300); s = await tap(pg, AT)
             check("a_new_forecast_replaces_the_bars", bool(s) and "Saturday 5 AM" in s["fine"], s and s["fine"]); await close(ctx, "new_forecast", errs)
@@ -228,6 +229,12 @@ async def main():
             ctx, pg, errs = await page(); await tap(pg, BAJA); await pg.wait_for_function("() => !!sfcT.BC", timeout=20000); await tap(pg, BAJA); t = await pg.inner_text("#rdCur")
             s = await st(pg); check("past_the_radar_there_are_no_bars_and_it_says_why", s is None and "average over the day" in t and "no hour by hour" in t and await pg.evaluate("document.querySelectorAll('#rdCur .fcc').length") >= 5, t)
             s = await tap(pg, LANDED); check("on_land_nothing", s is None and "On land" in await pg.inner_text("#rdCur")); await close(ctx, "past_the_radar", errs)
+            for on in (True, False):   # the readings' file fails: the forecast is another file, and it's still good
+                ctx, pg, errs = await page(readings=False, on=on); k = "bars" if on else "looks"; s = await tap(pg, AT); t = await pg.inner_text("#rdCur"); check(f"without_the_readings_file_the_forecast_still_shows_{k}", (bool(s) and [x["t"] for x in s["days"]] == ["Today", "Sat", "Sun", "Mon"]) if on else s is None and "First forecast" in t and "Sun" in t, t)
+                check(f"and_no_reading_is_made_up_{k}", "No radar reading" in t and "Measured" not in t, t)
+                await pg.click("#readout .x"); await pg.wait_for_timeout(300); now = await pg.evaluate("[document.querySelector('#btnCur').getAttribute('aria-pressed'), document.querySelector('#btnFc').textContent, sfcT.layers.reading(33.2, -118.9).cur]"); check(f"now_says_there_is_no_radar_{k}", now[0] == "true" and "No radar" in now[1] and now[2] is None, now)
+                await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_timeout(900); await pg.click("#wbShelf .days button:has-text('Sat')"); await pg.wait_for_timeout(500); m = await pg.evaluate("[sfcT.layers.reading(33.2, -118.9).cur, document.querySelector('#legend').textContent]")
+                check(f"and_the_map_shows_its_days_{k}", bool(m[0]) and m[0]["kind"] == "fc" and "Current forecast, Sat 2 PM" in m[1].replace("\xa0", " "), m); await close(ctx, f"no_readings_{k}", errs)
             def old(d):
                 d["t0h"] -= 120
                 for g in d["grids"]: g["t0h"] -= 120

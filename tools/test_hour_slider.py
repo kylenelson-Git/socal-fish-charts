@@ -50,7 +50,7 @@ async def main():
         async def pick(pg, name): await pg.click(f"#wbShelf .days button:has-text('{name}')"); return await st(pg, 400)
         async def step(pg, k): await pg.click(f"#wbShelf .hr button[data-hr='{k}']"); return await st(pg)
         async def slide(pg, v): await pg.evaluate("v => { const e = document.querySelector('#hrSlide'); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }", v); return await st(pg)
-        async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); await ctx.close()
+        async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); [await x.unroute_all(behavior="ignoreErrors") for x in ctx.pages]; await ctx.close()   # (a file still being served as the page goes isn't a fault)
 
         async def off():
             ctx, pg, errs = await page(on=False); s = await pick(pg, "Sat"); check("off_there_is_no_slider", not s["there"] and s["name"] == "2 PM", s)

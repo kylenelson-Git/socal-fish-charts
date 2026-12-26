@@ -66,7 +66,7 @@ async def main():
             b = pg.locator("#wbShelf [data-day='2026-12-12']"); n = await b.count()
             if n: await b.click(); await pg.wait_for_timeout(500)
             return {"offered": n, "note": " ".join((await pg.evaluate("[...document.querySelectorAll('.dnote')].map(e => e.textContent).join(' ')")).split()), "key": " ".join((await pg.evaluate("document.querySelector('#legend').textContent")).split())}
-        async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); await ctx.close()
+        async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); [await x.unroute_all(behavior="ignoreErrors") for x in ctx.pages]; await ctx.close()   # (a file still being served as the page goes isn't a fault)
 
         # ---- a good forecast beside a reading of another hour, or beside none: used, by its own hour
         good = {"same_hour": ({}, 0),
