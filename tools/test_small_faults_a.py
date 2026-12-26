@@ -105,6 +105,26 @@ class RuleWording(unittest.TestCase):
         self.assertNotIn('Groundfish Exclusion Area', rendered[2])
         self.assertIn('Mexican waters', rendered[3])
 
+    def test_groundfish_layer_shows_exclusions_and_closes_the_pin(self):
+        issue = source_block(self.source, 'function areaIssue(ll, fish)', 'function areaRow(')
+        shapes = source_block(self.source, 'const geaL =', '\n') if 'const geaL =' in self.source else 'const geaL = null;'
+        result = js_value(f"""
+            const point = {{inside: true}}, GEA_RINGS = [[[0, 0], [0, 1], [1, 1]]],
+                PRESET_SP = {{vermilion: 'Vermilion rockfish', halibut: 'Halibut'}},
+                GEA_TARGETS = new Set(['Vermilion rockfish']), S = {{ preset: 'vermilion', mpa: true, mode: 'gray' }},
+                $ = () => ({{value:'Halibut'}}), nmBetween = () => 20, MPAS = null, FARNSWORTH = [], canvasR = null,
+                inGroundfishArea = ll => ll.inside, L = {{latLng: () => null, polygon: points => points, layerGroup: items => items}};
+            {issue}
+            {shapes}
+            const selectedFish = typeof mapAreaFish === 'function' ? mapAreaFish(point) : areaFish();
+            const closed = areaIssue(point, selectedFish)?.word || null;
+            const visible = () => typeof geaLayerVisible === 'function' && geaLayerVisible();
+            const reef = visible(); S.mode = 'wind'; const weather = visible();
+            S.mode = 'gray'; S.preset = 'halibut'; const halibut = visible();
+            console.log(JSON.stringify({{ closed, reef, weather, halibut, rings: geaL }}));
+        """)
+        self.assertEqual(result, {'closed': 'Closed', 'reef': True, 'weather': False, 'halibut': False, 'rings': [[[0, 0], [0, 1], [1, 1]]]})
+
 
 class SpotFormats(unittest.TestCase):
     @classmethod
