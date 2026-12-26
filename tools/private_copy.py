@@ -12,8 +12,11 @@ part 2; plans/private-copy.md). The storage is a Cloudflare R2 bucket without an
       at, FOLDER/whole.json written) or no FOLDER at all, and exit 1. A read-only key is enough.
   python3 tools/private_copy.py keep past|accuracy|kelp FOLDER
   python3 tools/private_copy.py kept past|accuracy|kelp FOLDER
+  python3 tools/private_copy.py later past|accuracy|kelp OUT KEPT OPEN
       What other jobs make and add to: saved as one packed file, and read back into a new FOLDER. keep refuses to lose anything: a file fewer (kelp
-      may), a file that isn't whole, a line of a log changed, or what another job saved in the meantime. kept: exit 3 when nothing was ever kept. Nothing calls pull, keep or kept yet (plans/closing-public-files.md).
+      may), a file that isn't whole, a line of a log changed, or what another job saved in the meantime. kept: exit 3 when nothing was ever kept.
+      later: while the files are public there are two copies, KEPT (what kept read) and OPEN (the branch or cache). It copies the one built last into OUT,
+      or the only one; exit 3 when there is neither, exit 1 when each has something the other lacks. No key needed. Nothing calls these yet (plans/closing-public-files.md).
 
 Whole or not at all: each file is stored under its own fingerprint (f/<sha256>), so nothing in use is ever overwritten. When every one of
 them is there, and the storage's own checksums say so, one small file (now.json) that names them all is replaced, in one step. Until then
@@ -37,7 +40,7 @@ ADDRESS = re.compile(r"https://[a-z0-9]+(\.[a-z]+)?\.r2\.cloudflarestorage\.com/
 TRIES, WAITS, TIMEOUT_S, LIMIT_S, LAST_S, AT_ONCE = 3, (3, 10), 45, 360, 60, 8   # (LIMIT_S: under the step's own limit in daily.yml, so a save that hangs ends here, with a reason)
 PNG_END = b"\0\0\0\0IEND\xaeB`\x82"
 YOUNG_H, FUTURE_MIN, KEEP_LOG = 3, 20, 1500
-KEPT, KEPT_DAYS = ("past", "accuracy", "kelp"), 3   # (each older version stays 3 days; the last two always)
+KEPT, KEPT_DAYS = {"past": "past/index.json", "accuracy": "accuracy/summary.json", "kelp": "data/kelp.json"}, 3   # (each older version stays 3 days; the last two always)
 
 
 class NotSaved(Exception): """Why, in words that may go in a public log: never an address, a header or an answer's text."""
@@ -274,7 +277,12 @@ def pull(folder, only, store):
 
 
 # ---------- what other jobs make and add to ----------
-def keep(name, folder, store, now):
+def fewer(name, old, files):
+    """What of an older version ({name: [fingerprint, bytes]}) is missing from files, or changed where it may only grow."""
+    return sorted(p for p, (h, n) in old.items() if name != "kelp" and p not in files or p.endswith(".jsonl") and p in files and name_of(files[p][:n]) != h)
+
+
+def gather(name, folder):
     files = {}
     for top, dirs, names in os.walk(folder):
         for n in sorted(names) + [x for x in dirs if os.path.islink(os.path.join(top, x))]:
@@ -285,10 +293,28 @@ def keep(name, folder, store, now):
     for p, b in files.items():
         if p.startswith(".") or "/." in p or not re.search(r"\.(json|jsonl|json\.gz|png)$", p): raise NotSaved(f"{p!r} doesn't belong here")
         if not readable(p, b): raise NotSaved(f"{p} isn't whole")
-    index = {p: [name_of(b), len(b)] for p, b in files.items()}; raw = store.get(f"k/{name}.json"); old = as_list(raw, "the list of what is kept") if raw is not None else None
+    if KEPT[name] not in files: raise NotSaved(f"{KEPT[name]} isn't there")
+    return files
+
+
+def later(name, out, *folders):
+    """The copy built last, of the two; never one that lacks something the other has."""
+    if os.path.exists(out): raise NotSaved("the folder is there already")
+    both = [(f, gather(name, f)) for f in folders if os.path.isdir(f)]
+    if not both: print(f"Kept ({name}): in neither place yet."); return 3
+    time_of = lambda x: when(json.loads(x[1][KEPT[name]]).get("built")) or dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+    best = max(both, key=time_of)   # (the same time: the first, which is ours)
+    for f, files in both:
+        lost = fewer(name, {p: [name_of(b), len(b)] for p, b in files.items()}, best[1])
+        if lost: raise NotSaved(f"the private copy and the public one ({name}) each have something the other lacks ({lost[0]!r} first), so neither is taken")
+    shutil.copytree(best[0], out); print(f"Kept ({name}): the {'private' if best[0] == folders[0] else 'public'} copy goes on, {len(best[1])} files."); return 0
+
+
+def keep(name, folder, store, now):
+    files = gather(name, folder); index = {p: [name_of(b), len(b)] for p, b in files.items()}; raw = store.get(f"k/{name}.json"); old = as_list(raw, "the list of what is kept") if raw is not None else None
     if old:
         if old["files"] == index: print(f"Kept ({name}): nothing new."); return
-        lost = sorted(p for p, (h, n) in old["files"].items() if name != "kelp" and p not in files or p.endswith(".jsonl") and p in files and name_of(files[p][:n]) != h)
+        lost = fewer(name, old["files"], files)
         if lost: raise NotSaved(f"{len(lost)} kept files would be lost or changed ({lost[0]!r} first)")
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as t:   # (no times or owners in it: the same files make the same pack)
@@ -320,8 +346,9 @@ def kept(name, folder, store):
 
 def main(argv, env=os.environ, now=lambda: dt.datetime.now(dt.timezone.utc), pause=time.sleep):
     cmd, a = (argv[1] if len(argv) > 1 else ""), argv[2:]
-    if not (cmd == "save" and len(a) == 3 and a[1] == "--expect" or cmd == "pull" and (len(a) == 1 or len(a) == 3 and a[1] == "--only") or cmd in ("keep", "kept") and len(a) == 2 and a[0] in KEPT): print(__doc__); return 2
+    if not (cmd == "save" and len(a) == 3 and a[1] == "--expect" or cmd == "pull" and (len(a) == 1 or len(a) == 3 and a[1] == "--only") or cmd in ("keep", "kept") and len(a) == 2 and a[0] in KEPT or cmd == "later" and len(a) == 4 and a[0] in KEPT): print(__doc__); return 2
     try:
+        if cmd == "later": return later(*a)
         got = {k: (env.get(k) or "").strip() for k in ("PRIVATE_URL", "PRIVATE_KEY_ID", "PRIVATE_SECRET")}
         for k, v in got.items():
             if not v: raise NotSaved(f"{k} isn't set")

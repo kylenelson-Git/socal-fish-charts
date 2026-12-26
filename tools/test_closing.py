@@ -121,6 +121,10 @@ for f in FIX.glob("*.json"):
 check("C4. a new file that fails the publish checks is replaced by the private copy's, asking nobody", kept(t, "storms.json") and "ASKED" not in p.stderr, p.stdout[-900:] + p.stderr[-500:])
 p = script(t, "lanes.py", "stamp", env={"SFC_LANE": "hourly"}); st = json.loads((t / "web" / "data" / "stamps.json").read_text())
 check("C5. the time file carries the last build's times on from the private copy", p.returncode == 0 and st["lanes"]["full"] == ago(1) and st["sat"] == {"x": ago(30)}, st)
+older = json.loads((last / "data" / "stamps.json").read_text()); site_ = {**older, "lanes": {"quick": ago(0), "hourly": ago(0), "full": ago(0.5)}}; seen_ = []
+def two_(u, **k): seen_.append(u); return (200, json.dumps(site_ if u.startswith("https://someone.github.io/") else older).encode())
+(TMP / "s" / "data").mkdir(parents=True); st = lanes.stamp_main({**SITE_ENV, "SFC_LANE": "quick", "SFC_LIVE_BASE": LAST}, data=str(TMP / "s" / "data"), here=str(TMP / "s"), getter=two_)
+check("C5b. ... but when a build ran is taken from the public one: after a failed save the timer doesn't start the full build over and over", st["lanes"]["full"] == ago(0.5), (st, seen_))
 p = run("import lanes, datetime as dt\nlanes.get = lambda u, **k: (200, open(%r, 'rb').read()) if u == 'https://someone.github.io/some-app/data/stamps.json' or u.startswith('https://someone.github.io/some-app/data/stamps.json?') else (404, b'')\nlanes.main(['age'])" % str(last / "data" / "stamps.json"), None)
 check("C6. how old the last build is can be told from the public time file", p.stdout.strip() in ("60", "61"), p.stdout + p.stderr[-400:])
 p = run("import lanes\nlanes.get = lambda u, **k: (None, b'')\nlanes.main(['age'])", None); check("C7. ... and when it can't, it's old: a build starts", p.stdout.strip() == "9999", p.stdout + p.stderr[-300:])
@@ -153,6 +157,8 @@ check("E2. opened with the same key: every file, byte for byte, and no other", r
 for what, bad, env in (("another key", raw, {"PRIVATE_SECRET": "another-made-up-secret-998877665544"}), ("one byte changed", raw[:-50] + bytes([raw[-50] ^ 1]) + raw[-49:], READ), ("cut off", raw[:-1000], READ), ("another salt", raw[:10] + bytes([raw[10] ^ 1]) + raw[11:], READ), ("empty", b"", READ)):
     (TMP / "bad.bin").write_bytes(bad); o = new("open2"); rc, out = tool(sealed, "open", TMP / "bad.bin", o, env=env); check(f"E3. {what}: refused, and nothing written", rc == 1 and not o.exists() and "::error::" in out, (rc, out))
 tool(sealed, "seal", TMP / "again.bin", w, "data", "tiles/kelp", env=READ); check("E4. sealing the same files again gives other bytes", (TMP / "again.bin").read_bytes() != raw)
+tool(sealed, "seal", TMP / "one.bin", w, "data/kelp.json", "tiles/kelp", "nothere", env=READ); o = new("open4"); rc, out = tool(sealed, "seal", TMP / "one.bin", w, "data/kelp.json", "tiles/kelp", "nothere", env=READ); tool(sealed, "open", TMP / "one.bin", o, env=READ)
+check("E4b. a part may be one file; one that isn't there is named", rc == 0 and "data/kelp.json" in files_in(o) and "tiles/kelp/14/2700/6513.png" in files_in(o) and "nothere" in out, (out, files_in(o).keys()))
 for env in ({}, {"PRIVATE_SECRET": "short"}): rc, out = tool(sealed, "seal", TMP / "none.bin", w, "data", env=env); check(f"E5. no key, or one far too short ({len(env)}): nothing is sealed, so nothing can go up open", rc == 1 and not (TMP / "none.bin").exists(), out)
 check("E6. the key is never in a message", READ["PRIVATE_SECRET"] not in out)
 (w / "data" / "link.json").symlink_to("/etc/hostname"); rc, out = tool(sealed, "seal", TMP / "link.bin", w, "data", env=READ); check("E7. a link among the files is refused", rc == 1 and not (TMP / "link.bin").exists(), out); (w / "data" / "link.json").unlink()
@@ -170,7 +176,7 @@ rc, out = tool(PC, "keep", "past", a); o = new("k1"); rc2, out2 = tool(PC, "kept
 n = len(S.items); rc, out = tool(PC, "keep", "past", a); check("F3. nothing changed: nothing is sent", rc == 0 and not [1 for m, k in S.seen if m == "PUT"] and len(S.items) == n, S.seen)
 b = new("less"); shutil.copytree(a, b); (b / "past" / "2026" / "2026-01-03.json.gz").unlink(); before = dict(S.items); rc, out = tool(PC, "keep", "past", b); check("F4. a day fewer is refused, and what is kept stays", rc == 1 and S.items == before and "2026-01-03" in out, out)
 e = new("empty"); e.mkdir(); rc, out = tool(PC, "keep", "past", e); check("F5. so is an empty folder", rc == 1 and S.items == before, out)
-rc, out = tool(PC, "keep", "kelp", b); c = new("kelp2"); (c / "data").mkdir(parents=True); (c / "data" / "kelp.json").write_text("{}"); rc2, out2 = tool(PC, "keep", "kelp", c); check("F6. a new week's kelp may have other squares", rc == rc2 == 0, out + out2)
+(b / "data").mkdir(); (b / "data" / "kelp.json").write_text("{}"); rc, out = tool(PC, "keep", "kelp", b); c = new("kelp2"); (c / "data").mkdir(parents=True); (c / "data" / "kelp.json").write_text("{}"); rc2, out2 = tool(PC, "keep", "kelp", c); check("F6. a new week's kelp may have other squares", rc == rc2 == 0, out + out2)
 L = new("acc"); (L / "accuracy" / "log").mkdir(parents=True); log = L / "accuracy" / "log" / "2027-04.jsonl"; log.write_text('{"a":1}\n'); (L / "accuracy" / "summary.json").write_text('{"v":1}'); tool(PC, "keep", "accuracy", L)
 log.write_text('{"a":1}\n{"a":2}\n'); (L / "accuracy" / "summary.json").write_text('{}'); rc, out = tool(PC, "keep", "accuracy", L); check("F7. the accuracy log grows; its summary may change", rc == 0, out)
 before = dict(S.items); log.write_text('{"a":9}\n{"a":2}\n{"a":3}\n'); rc, out = tool(PC, "keep", "accuracy", L); check("F8. a line already written can't change", rc == 1 and S.items == before and "2027-04.jsonl" in out, out)
@@ -191,6 +197,19 @@ for what, path, bad in (("a past day emptied", "past/2026/2026-01-02.json.gz", b
     check(f"F17. {what}: refused, and what is kept stays", rc == 1 and S.items == before, out)
 L = new("acc2"); L.mkdir(); (L / "log.jsonl").write_text('{"a":1}\n{"a":'); rc, out = tool(PC, "keep", "accuracy", L); check("F18. a log whose last line broke off is refused", rc == 1, out)
 (L / "log.jsonl").write_text('{"a":1}\n{"a":2}'); rc, out = tool(PC, "keep", "accuracy", L); check("F18b. ... also when what is there reads as one: the next line would be glued to it", rc == 1, out)
+for n, bad in (("kelp", {"tiles/kelp/14/1/1.png": PNG}), ("past", {"past/2026/2026-01-01.json.gz": gzip.compress(b"{}")}), ("accuracy", {"accuracy/log/2027-01.jsonl": b'{"a":1}\n'})):
+    fresh(); f = new("part"); [((f / k).parent.mkdir(parents=True, exist_ok=True), (f / k).write_bytes(v)) for k, v in bad.items()]; rc, out = tool(PC, "keep", n, f); check(f"F22. {n} without the file that sums it up is refused", rc == 1 and not S.items, out)
+# the private copy and the public one (branch or cache) side by side: which goes on
+def logs(name, built, *ns): f = new(name); (f / "accuracy" / "log").mkdir(parents=True); (f / "accuracy" / "log" / "2027-01.jsonl").write_text("".join('{"n":%d}\n' % n for n in ns)); (f / "accuracy" / "summary.json").write_text(json.dumps({"v": 1, "built": built})); return f
+def pick(a, b, name="accuracy"): o = new("picked"); rc, out = tool(PC, "later", name, o, a, b, env={}); return rc, files_in(o) if o.exists() else None, out
+short_, long_ = logs("p1", "2027-01-01T01:00Z", 1, 2), logs("p2", "2027-01-01T04:00Z", 1, 2, 3, 4)
+check("F23. the branch went on after the private copy was filled: the branch's", pick(short_, long_)[:2] == (0, files_in(long_)), pick(short_, long_))
+check("F24. the public files are back and the branch is behind: the private copy's", pick(long_, short_)[:2] == (0, files_in(long_)), pick(long_, short_))
+check("F25. only one of them there: that one, and it needs no key", pick(TMP / "no", short_)[:2] == (0, files_in(short_)) and pick(short_, TMP / "no")[:2] == (0, files_in(short_)))
+check("F26. neither: said apart (exit 3), nothing written", pick(TMP / "no", TMP / "no2")[:2] == (3, None))
+rc, got, out = pick(short_, logs("p3", "2027-01-01T05:00Z", 1, 9)); check("F27. each has lines the other lacks: neither is taken, and it's an error", rc == 1 and got is None and "::" in out, out)
+def kelps(name, built, *sq): f = new(name); (f / "data").mkdir(parents=True); (f / "data" / "kelp.json").write_text(json.dumps({"built": built})); [((f / "tiles/kelp/14/1").mkdir(parents=True, exist_ok=True), (f / f"tiles/kelp/14/1/{q}.png").write_bytes(PNG)) for q in sq]; return f
+k1, k2 = kelps("q1", "2027-01-04T10:30Z", 1, 2, 3), kelps("q2", "2027-01-11T10:30Z", 1); check("F28. kelp: the newer week, though it has fewer squares", pick(k1, k2, "kelp")[1] == files_in(k2) and pick(k2, k1, "kelp")[1] == files_in(k2))
 # two jobs at once: the second saves its list between the first one's look and its save
 fresh(); tool(PC, "keep", "past", a); one, two = new("one"), new("two"); shutil.copytree(a, one); shutil.copytree(a, two)
 (one / "past" / "2026" / "2026-03-04.json.gz").write_bytes(gzip.compress(b'{"d":4}')); (two / "past" / "2026" / "2026-03-05.json.gz").write_bytes(gzip.compress(b'{"d":5}')); did = []
@@ -232,7 +251,9 @@ for name, text in jobs_.items():
     check(f"H1. {name}: the files its checkout brings are all it runs", runs and not bad, (runs, bad))
 steps = [x for t in jobs_.values() for x in re.split(r"\n(?=    - )", "\n" + t) if x.lstrip().startswith("- ")]
 bare = [x[:120] for x in steps if not re.search(r"SFC_PUBLIC_DATA|SFC_PRIVATE_COPY", re.sub(r"(?m)#.*$", "", x))]; check("H2. every planned step hangs on a switch", len(steps) > 12 and not bare, bare)
-gives = [x for x in steps if re.search(r"uses: actions/(cache/save|cache@|upload)", x)]; check("H3. nothing unsealed is cached or handed over while closed", len(gives) >= 2 and all(re.search(r"\.bin", x) and not re.search(r"(?m)^\s*(path: )?(pipeline|web|/tmp)", x) for x in gives), gives)
+gives = [x for x in steps if re.search(r"uses: actions/(cache/save|cache@|upload)", x)]; code = re.sub(r"(?m)#(?!   \[).*$", "", plan); check("H5. a step's script never reads the switch from a variable nobody sets", not re.search(r"\$\{?SFC_(PUBLIC|PRIVATE)", code), re.findall(r".*\$\{?SFC_(?:PUBLIC|PRIVATE).*", code))
+check("H6. no '&&' chain hides a failed pull or read (bash -e goes on after one)", not re.search(r"private_copy\.py (pull|kept)[^\n|]*&&", code), re.findall(r".*private_copy\.py (?:pull|kept).*&&.*", code))
+check("H3. nothing unsealed is cached or handed over while closed", len(gives) >= 2 and all(re.search(r"\.bin", x) and not re.search(r"(?m)^\s*(path: )?(pipeline|web|/tmp)", x) for x in gives), gives)
 try: import yaml
 except ImportError: yaml = None   # (not on every machine; the coordinator's own tests read the real workflows)
 if yaml: check("H4. it reads as a workflow file does", same(lambda: set(yaml.safe_load(plan)) == {"daily", "data-timer-check", "accuracy"}))

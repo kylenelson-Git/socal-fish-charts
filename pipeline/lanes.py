@@ -176,6 +176,8 @@ def stamp_main(env=os.environ, now=None, data=None, here=None, getter=get):
     lane_ = lane(env)
     status, raw = getter(f"{live_base(env)}data/stamps.json?t={int(now.timestamp())}")
     live = read_stamps(raw, now) if status == 200 else None
+    if live_base(env).startswith("file:"):   # (the paid data is closed: when builds ran is in the time file that stays public, also when one couldn't be saved privately)
+        st_, raw_ = getter(f"{live_base({**env, 'SFC_LIVE_BASE': ''})}data/stamps.json?t={int(now.timestamp())}"); live = (read_stamps(raw_, now) if st_ == 200 else None) or live
     if live is None: print(f"stamp: no readable stamp on the live site ({'HTTP ' + str(status) if status else 'no answer'}): the lanes not run here start fresh")
     report = None
     try:

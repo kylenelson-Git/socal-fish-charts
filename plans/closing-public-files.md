@@ -12,8 +12,8 @@ The repository variable `SFC_PUBLIC_DATA`: `0` closes the files. Not set, or any
 storage, then publishes the app's address with only what is free for everyone (names, coastline, depth, protected areas, rules) and the time file `data/stamps.json`, which says
 when each build ran and holds no ocean data.
 
-What other jobs add to over time (past days, the accuracy log, kelp) moves to the private storage earlier, with the release that has the steps, whenever `SFC_PRIVATE_COPY` is `1`. While the
-files are public it also goes to its branch or cache, as now. So the switch only decides what is published, and nothing is behind on the way back.
+What other jobs add to over time (past days, the accuracy log, kelp) is kept in the private storage too, from the release that has the steps, whenever `SFC_PRIVATE_COPY` is `1`. While the
+files are public the branches and the cache go on as now, and a build takes whichever was built last (`private_copy.py later`). After the way back that is the private one, until the branches have caught up.
 
 ## Who reads a public copy today, and where each reads next
 
@@ -55,24 +55,25 @@ What was public before the day stays public: anyone may have it already. The pro
 2. **A read-only key** (Kyle): for the same storage, "Object Read only". GitHub environment `private-read`, only `main`: `PRIVATE_COPY_URL`, `PRIVATE_READ_KEY_ID`,
    `PRIVATE_READ_SECRET`; the last one also in `private-copy`. Back: delete the key.
 3. **Fill what is kept**, weeks before: past days, the accuracy log and kelp, once each, by a run that reads today's branches and cache and calls `keep`: from the past-days branch the
-   folder `past`, from the accuracy-log branch the folder `accuracy` (not its README or `.git`: refused), kelp as `data/kelp.json` and `tiles/kelp`. The branches stay. It must be done before 4: a job
-   that finds nothing kept stops, so that a log is never started again by itself. Back: nothing to undo, nobody reads it yet.
+   folder `past`, from the accuracy-log branch the folder `accuracy` (not its README or `.git`: refused), kelp as `data/kelp.json` and `tiles/kelp`. The branches stay. It must be done before 7: a job
+   that finds nothing kept once the files are closed stops, so that a log is never started again by itself. Back: nothing to undo, nobody reads it yet.
 4. **The workflow steps** of `plans/closing-jobs.yml`, with the switch not set (a release, with the tests that pin `daily.yml`). Back: revert.
 5. **Our hourly backup** reads the private storage first and the site second. Weeks before the day, so that no hour depends on it. Back: take the storage's connection out.
-6. **Rehearsal** (criterion 18): a full build on a branch of its own, closed, publishing nowhere: recorded inputs, the public address unreachable, one source failing. Its log and its build
+6. **Rehearsal** (criterion 18): a full build on a branch of its own, closed, publishing nowhere, with a storage and a read-only key made for it (the real environment lets only `main` in): recorded inputs, the public address unreachable, one source failing. Its log and its build
    copy are read for anything paid. Then a day with both: closed steps running, files still public. Back: nothing changed.
 7. **The day** (Kyle): the free app's own ending goes out first, then `SFC_PUBLIC_DATA` = `0`, then one full build by hand. `live_check.py closed` must pass. When that build and the next
    have kept their caches sealed, the old `feeds-`, `buoys-` and `kelp-` are deleted (not before: 20 days of our own forecasts can't be fetched again). A phone without an account looks at the old address, and the paid app is opened. Back: below.
 8. **30 days later**: remove the branches or leave them (Kyle). Back: a private copy of both is kept first.
 
 **The way back on the day (criterion 21):** set `SFC_PUBLIC_DATA` to anything but `0` and start one full build by hand. A full build publishes in under an hour when no test gate runs with it. That first
-build, and any before it, falls back on the private copy, because the site has no `app.json` yet. Past days, the accuracy log and kelp come from the private storage either way.
+build, and any before it, falls back on the private copy, because the site has no `app.json` yet. Past days, the accuracy log and kelp come from the private storage until their branches have
+caught up. If the old `feeds-` and `buoys-` caches are still there (step 7 not finished), delete them first: they are older than the sealed ones.
 
 ## Rules the pieces keep
 
-- The deploy doesn't wait for the private save, so a storage that is out never makes builds repeat (each one asks NOAA again). The next build takes its times from the private copy, so a
-  satellite day that wasn't saved is due again. Two failed saves in a row: `watch.py` says so.
-- The key that may write is only on a machine where nothing is installed. The machine that builds has the read-only key, in three steps, not in its environment.
+- The deploy doesn't wait for the private save, so a storage that is out never makes builds repeat (each one asks NOAA again). When builds ran is read from the public time file, also then, so
+  the timer doesn't start the full build again and again; what wasn't saved comes with the next one (hourly files within the hour, the chart within 3 hours). Two failed saves in a row: `watch.py` says so.
+- The key that may write is only on a machine where nothing is installed. The machine that builds has the read-only key, in three steps, two of them before anything is installed.
 - A copy is whole (every fingerprint checked) or isn't used. An old copy never passes for the last one.
 - A file nobody has decided on isn't published.
 - What is kept never loses a file or a line of a log, isn't replaced by a file that isn't whole, and two jobs at once can't undo each other (the storage itself refuses the later one).

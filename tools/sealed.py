@@ -4,7 +4,7 @@
 GitHub lets anyone signed in download a public repository's build copies ("artifacts"), and anyone who opens a pull request read its caches. Its logs are
 public too. So from the day on, what one machine or build hands to the next is sealed, and what is published is cut down to what is free for everyone.
 
-  python3 tools/sealed.py seal FILE FOLDER PATH...   the named parts of FOLDER, packed and sealed into FILE
+  python3 tools/sealed.py seal FILE FOLDER PATH...   the named files and folders in FOLDER, packed and sealed into FILE
   python3 tools/sealed.py open FILE FOLDER           the same parts, into a new FOLDER. Exit 1 and no folder when a single byte isn't as it was sealed
   python3 tools/sealed.py public WEB                 takes out of WEB every data file that isn't on the list of free ones (PUBLIC), past days and kelp
   python3 tools/sealed.py said FILE                  of what a step wrote into FILE, prints the lines for people (::warning::, ::error::) and how many there were
@@ -43,7 +43,9 @@ def seal(out, folder, parts, env):
     salt = os.urandom(16); word, mark = keys(env, salt); buf = io.BytesIO(); n = 0
     with tarfile.open(fileobj=buf, mode="w") as t:
         for part in parts:
-            for top, dirs, files in os.walk(os.path.join(folder, part)):
+            one = os.path.join(folder, part)
+            if not os.path.lexists(one): print(f"::warning::Not there to seal: {part}")
+            for top, dirs, files in [(os.path.dirname(one), [], [os.path.basename(one)])] if os.path.isfile(one) or os.path.islink(one) else os.walk(one):
                 for f in sorted(files) + [d for d in dirs if os.path.islink(os.path.join(top, d))]:
                     full = os.path.join(top, f); name = os.path.relpath(full, folder)
                     if os.path.islink(full): raise Refused(f"{name!r} is a link, not a file")
