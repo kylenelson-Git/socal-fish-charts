@@ -117,7 +117,7 @@ window.sfcLogPage = (A, H, K) => {
     const trips = [...byKey.values()];
     for (const t of trips) {
       t.es.sort((a, b) => b.t.localeCompare(a.t)); t.newest = t.es[0].t;
-      t.fish = t.es.reduce((s, e) => s + (e.count || 1), 0); t.cond = tripCond(t.es);
+      t.fish = t.es.reduce((s, e) => s + fishOf(e), 0); t.cond = tripCond(t.es);
       for (const e of t.es) info.set(e.id, { trip: t, spot: t.spot, hay: [e.species, t.spot, LG.hasPos(e) ? '' : 'no position', e.bait, e.method, e.notes].filter(Boolean).join(' ').toLowerCase() });
     }
     trips.sort((a, b) => b.newest.localeCompare(a.newest));
@@ -359,7 +359,7 @@ window.sfcLogPage = (A, H, K) => {
   $('#hlogDetail').onclick = guard(ev => {
     const b = ev.target.closest('[data-act]'); if (!b) return; const a = b.dataset.act, id = detailId;
     if (a === 'back') closeSub();
-    else if (a === 'edit') LG.edit(id);
+    else if (a === 'edit') LG.edit(id, formOpener('#hlogDetail [data-act=edit]', '#hlogNew, #hlogEmpty [data-act=new]'));
     else if (a === 'chart') { LG.chart(id); setView('list'); if (H.cur === 'log') H.go('map'); }
     else if (a === 'route') { setView('list'); if (H.cur === 'log') H.go('map'); setTimeout(guard(() => LG.route(id)), 60); }
   });
@@ -430,7 +430,7 @@ window.sfcLogPage = (A, H, K) => {
   ];
   let patFish = null;
   const tripOf = e => { const i = built && built.info.get(e.id); return i ? i.trip.key : e.id; };
-  const fishOf = e => e.count || 1;
+  const fishOf = e => Number(e.count) || 1;
   function needLine(name, n, t) {
     const f = Math.max(0, MIN_FISH - n), d = Math.max(0, MIN_TRIPS - t);
     return f && d ? `log ${f} more ${name} on ${d} more trips` : f ? `log ${f} more ${name}` : `log ${name} on ${plural(d, 'more trip')}`;
@@ -462,7 +462,7 @@ window.sfcLogPage = (A, H, K) => {
     } else {
       const big = sz.slice().sort((a, b) => b.size.v - a.size.v).slice(0, Math.ceil(sz.length / 2)), lo = big[big.length - 1].size.v, hi = big[0].size.v;
       const pick = (get, list) => { const m = new Map(); for (const e of big) { const b = get(e); if (b) m.set(b, (m.get(b) || 0) + 1); } const best = [...m].sort((a, b) => b[1] - a[1] || list.findIndex(x => x[0] === a[0]) - list.findIndex(x => x[0] === b[0]))[0]; return best ? [best, list.find(x => x[0] === best[0])] : null; };
-      const t = pick(CONDS[1][3], CONDS[1][4]) || pick(CONDS[0][3], CONDS[0][4]);
+      const t = pick(CONDS[1][3], CONDS[1][4]) || pick(SW.logDays ? DAYS.water[1] : CONDS[0][3], CONDS[0][4]);
       body = `<p class="hlphead">Your ${big.length} biggest ${esc(name)} (${lo} to ${hi} ${esc(u[0])})${t ? `: ${t[0][1]} of ${big.length} ${esc(t[1][2])}` : ''}</p>
         <p>${t ? `Compared within your ${plural(sz.length, name, name)} with a size saved, from ${plural(trips.size, 'trip')}.` : 'No tide or water temperature was saved with them.'}</p>`;
     }
@@ -471,6 +471,7 @@ window.sfcLogPage = (A, H, K) => {
   function drawPat() {
     const box = $('#hlogPat'); if (blocked(box)) return;
     if (!built) build();
+    box.toggleAttribute('data-days', SW.logDays);
     if (SW.logDays) { drawDays(box); return; }
     const fishEs = built.trips.flatMap(t => t.es);   // (catches only: build() leaves out the conditions-only entries)
     const tally = new Map(); for (const e of fishEs) tally.set(e.species, (tally.get(e.species) || 0) + fishOf(e));
@@ -548,7 +549,8 @@ window.sfcLogPage = (A, H, K) => {
       return a.length ? `<p class="hlogsub">${prefix}: ${a.join(', ')}.</p>` : '';
     };
     const fishLate = late(V, 'Filled in later from past records');
-    const more = `<button type="button" class="hlogbtn wide" data-pm aria-expanded="${allOpen}">${allOpen ? 'Hide the counts' : 'See all the counts'}</button>`;
+    if (!N && !reports.length) allOpen = false;
+    const more = N || reports.length ? `<button type="button" class="hlogbtn wide" data-pm aria-expanded="${allOpen}">${allOpen ? 'Hide the counts' : 'See all the counts'}</button>` : '';
     let cards;
     if (N < MIN_DAYS) {
       const savedNoBiteDays = noBiteDayCount(reports);
@@ -561,11 +563,11 @@ window.sfcLogPage = (A, H, K) => {
       cards = dayCard('shared', `${secH(`What your ${name} days shared`)}${hit.map(k => `<p class="hlphead">${esc(label(k, V[k].top[0], 2))}</p><div class="hlprs hlpb">${dayBar(`${Name} days`, V[k].top[1], V[k].n, true)}</div>`).join('') || '<p class="hlphead">Nothing stands out yet</p>'}
           ${no.length ? `<p>No clear pattern in the ${list3(no.map(k => DAYS[k][0].toLowerCase()), 'or')}.</p>` : ''}${notes.length ? `<p class="hlogsub">${notes.join(' ')}</p>` : ''}${fishLate}
           <p class="hlogsub">${fish} fish on ${N} days. A day counts once, so one hot day can’t look like a rule.</p>`)
-        + dayCard('nobite', `${secH('Were your no-bite days any different?')}<p>The app can’t tell yet. These may just be the days you go. Log ${MIN_DAYS} no-bite days and it compares them.${M ? ` You have ${M} so far.` : ''}</p><button type="button" class="hlogbtn wide" data-pn>Log a no-bite day</button>`)
+        + dayCard('nobite', `${secH('Were your no-bite days any different?')}<p>The app can’t tell yet. These may just be the days you go. Log ${MIN_DAYS} no-bite days${all ? '' : ' after ' + esc(name)} and it compares them.${M ? ` You have ${M} so far.` : ''}</p><button type="button" class="hlogbtn wide" data-pn>Log a no-bite day</button>`)
         + dayCard('where', `${secH('When and where you caught them')}${plain(['time', 'season', 'depth', 'bait'])}${more}`);
     } else {
       const yes = [], reverse = [], no = [], spread = [], notes = [], partial = [];
-      let compared = false;
+      let compared = false, fewReadings = false;
       const two = (k, g, reverseGap = false) => `<p class="hlphead${reverseGap ? ' hlpcompare' : ''}">${esc(label(k, g, 2))}</p><div class="hlprs hlpb">${dayBar(`${Name} days`, V[k].of(g), V[k].n, !reverseGap)}${dayBar('No-bite days', S[k].of(g), S[k].n, false)}</div>`;
       for (const k of ['current', 'water', 'moon']) {
         const v = V[k], o = S[k];
@@ -579,23 +581,30 @@ window.sfcLogPage = (A, H, K) => {
         if (o.n < M) partial.push(less(k, o.n, M, 'no-bite days', ''));
         const gs = groups(k).map(x => x[0]);
         const gap = g => v.of(g) * o.n - o.of(g) * v.n;   // (whole numbers, so exactly 5 in 10 is 5 in 10)
-        const wide = gs.reduce((a, g) => gap(g) > gap(a) ? g : a);
-        if (2 * gap(wide) >= v.n * o.n) { yes.push(two(k, wide)); continue; }
-        const back = gs.reduce((a, g) => gap(g) < gap(a) ? g : a);
-        if (-2 * gap(back) >= v.n * o.n) { reverse.push(two(k, back, true)); continue; }
+        const widest = Math.max(...gs.map(gap));
+        if (2 * widest >= v.n * o.n) {
+          if (Math.min(v.n, o.n) < 15) fewReadings = true;
+          for (const g of gs) if (gap(g) === widest) yes.push(two(k, g));
+          continue;
+        }
+        const reverseGap = Math.min(...gs.map(gap));
+        if (-2 * reverseGap >= v.n * o.n) {
+          for (const g of gs) if (gap(g) === reverseGap) reverse.push(two(k, g, true));
+          continue;
+        }
         const big = g => Math.max(v.of(g) / v.n, o.of(g) / o.n), most = gs.reduce((a, g) => big(g) > big(a) ? g : a);
         if (big(most) < .5) spread.push(`${DAYS[k][0]}: spread out on both.`); else no.push(two(k, most));
       }
       const comparison = yes.length ? yes.join('') : compared
         ? `<p class="hlphead">Nothing stands out yet</p><p>Nothing here was at least 5 days in 10 more common on your ${esc(name)} days.</p>`
         : '<p class="hlphead">Nothing to compare yet</p><p>Too few of these days have a reading saved.</p>';
-      const luck = yes.length && (N < 15 || M < 15) ? '<p class="hlogsub">With this few days, a gap like this can still be luck.</p>' : '';
+      const luck = fewReadings ? '<p class="hlogsub">With this few days, a gap like this can still be luck.</p>' : '';
       const alike = no.length || spread.length ? `${secH('No clear difference')}${no.join('')}${spread.length ? `<p>${spread.join(' ')}</p>` : ''}` : '';
       const moreCommon = reverse.length ? `<h4 class="hlsec hlpreverse">More common on your no-bite days</h4>${reverse.join('')}` : '';
       const notCompared = notes.length ? `${alike || moreCommon ? '' : secH('Not compared')}<p class="hlogsub">${esc(notes.join(' '))}</p>` : '';
       cards = dayCard('different', `${secH(yes.length ? 'Different on your no-bite days' : 'Your no-bite days compared')}${comparison}
           <p class="hlogsub">${N} ${esc(name)} days against ${M} no-bite days. It’s what happened in your log, not a forecast.</p>
-          ${partial.length ? `<p class="hlogsub">${esc(partial.join(' '))}</p>` : ''}${fishLate}${late(S, 'On your no-bite days')}${luck}`)
+          ${partial.length ? `<p class="hlogsub">${esc(partial.join(' '))}</p>` : ''}${fishLate}${late(S, 'Filled in later from past records on your no-bite days')}${luck}`)
         + (alike || moreCommon || notCompared ? dayCard('alike', alike + moreCommon + notCompared) : '')
         + dayCard('where', `${secH('When and where you caught them')}${plain(['tide', 'time', 'season', 'depth', 'bait'])}${more}`);
     }
@@ -603,14 +612,40 @@ window.sfcLogPage = (A, H, K) => {
     function allCounts() {   // every condition with every group, in days, nothing pointed out; then sizes as before, and the reports themselves
       const rows = (k, v) => `<div class="hlprs">${groups(k).map(([g, l]) => dayBar(l, v.of(g), v.n, false)).join('')}</div>`;
       const one = k => dayCard(k, `${secH(DAYS[k][0])}${V[k].n ? `<p>${V[k].n < N ? `Saved on ${V[k].n} of your ${N} ${esc(name)} days.` : `On your ${N === 1 ? `${esc(name)} day` : `${N} ${esc(name)} days`}.`}</p>${rows(k, V[k])}` : '<p>Not saved on any of these days.</p>'}${S[k] && S[k].n >= MIN_DAYS && N ? `<p class="hlpnb">${S[k].n < M ? `Saved on ${S[k].n} of your ${M} no-bite days.` : `On your ${M} no-bite days.`}</p>${rows(k, S[k])}` : ''}`);
-      const shown = nbAll ? reports : reports.slice(0, 20);
+      const ordered = [...reports.filter(e => e.after), ...reports.filter(e => !e.after)];
+      const shown = nbAll ? ordered : ordered.slice(0, 20);
+      const caught = new Map();
+      for (const e of fishEs) {
+        const d = dayOf(e);
+        if (!caught.has(d)) caught.set(d, new Set());
+        caught.get(d).add(sameFish(e.species));
+      }
+      const reportList = (heading, entries) => entries.length ? secH(heading) + `<ul class="hlnb">${entries.map(e => {
+        const date = fDayY(e.t), time = fTime.format(new Date(e.t)), after = e.after === '*' ? 'Anything that bites' : e.after;
+        const fish = caught.get(dayOf(e)), uncounted = e.after && fish && (e.after === '*' || fish.has(sameFish(e.after)));
+        const target = after || 'No fish picked';
+        return `<li><span><b>${esc(date)} · ${esc(time)}</b><small>${after ? esc(after) : 'No fish picked, so it isn’t counted'}</small>${uncounted ? "<small>You caught one that day, so it isn't counted</small>" : ''}</span><button type="button" class="hlogbtn" data-ne="${esc(e.id)}" aria-label="${esc(`Edit ${date} · ${time} · ${target}`)}">Edit</button></li>`;
+      }).join('')}</ul>` : '';
       return `<div data-pall>${N ? ['water', 'current', 'moon', 'tide', 'time', 'season', 'light', 'depth', 'bait'].map(one).join('') + sizeCard(es, name) : ''}
-        ${reports.length ? dayCard('nbdays', `${secH('Your no-bite days')}<ul class="hlnb">${shown.map(e => `<li><span><b>${esc(fDayY(e.t))}</b><small>${e.after ? esc(e.after === '*' ? 'Anything that bites' : e.after) : 'No fish picked, so it isn’t counted'}</small></span><button type="button" class="hlogbtn" data-ne="${esc(e.id)}" aria-label="Edit ${esc(fDayY(e.t))}">Edit</button></li>`).join('')}</ul>${shown.length < reports.length ? `<button type="button" class="hlogbtn wide" data-nall>Show all ${reports.length}</button>` : ''}`) : ''}</div>`;
+        ${reports.length ? dayCard('nbdays', `${reportList('Your no-bite days', shown.filter(e => e.after))}${reportList('Other reports', shown.filter(e => !e.after))}${shown.length < reports.length ? `<button type="button" class="hlogbtn wide" data-nall>Show all ${reports.length}</button>` : ''}`) : ''}</div>`;
     }
   }
   $('#hlogPat').addEventListener('click', guard(ev => {
     const b = ev.target.closest('[data-pm], [data-pn], [data-ne], [data-nall]'); if (!b) return; const d = b.dataset;
-    if (d.pn != null) LG.noBiteHere(); else if (d.ne != null) LG.edit(d.ne); else if (d.nall != null) { nbAll = true; const i = $('#hlogPat .hlnb').children.length; drawPat(); const n = $('#hlogPat .hlnb').children[i]; if (n) n.querySelector('button').focus({ preventScroll: true }); }
+    const edits = () => [...el.querySelectorAll('#hlogPat [data-ne]')];
+    if (d.pn != null) LG.noBiteHere(null, formOpener('#hlogPat [data-pn]', '.hlogtabs [data-lt=patterns]'));
+    else if (d.ne != null) {
+      const i = edits().indexOf(b);
+      LG.edit(d.ne, () => {
+        const rows = edits();
+        return rows.find(x => x.dataset.ne === d.ne) || rows[Math.min(i, rows.length - 1)] ||
+          $('#hlogPat [data-pm]') || $('.hlogtabs [data-lt=patterns]');
+      });
+    } else if (d.nall != null) {
+      const i = edits().length;
+      nbAll = true; drawPat();
+      edits()[i]?.focus({ preventScroll: true });
+    }
     else { allOpen = !allOpen; nbAll = false; drawPat(); const again = $('#hlogPat [data-pm]'); if (again) again.focus({ preventScroll: true }); }
   }));
   $('#hlogPat').onclick = guard(ev => { const b = ev.target.closest('[data-pf]'); if (!b) return; patFish = b.dataset.pf; drawPat(); const again = $(`#hlogPat [data-pf="${CSS.escape(patFish)}"]`); if (again) again.focus({ preventScroll: true }); });
@@ -667,10 +702,13 @@ window.sfcLogPage = (A, H, K) => {
     else if (d.sa === 'more') { want = 'spots'; tab('marks'); }   // the old panel: routes, tracks, hide, rename and delete
     else if (d.go != null) { const m = spMs[+d.go]; if (m) { LG.chartAt(m.lat, m.lon); if (H.cur === 'log') H.go('map'); } }
     else if (d.smshow != null) { const r = smRows[+d.smshow]; if (r) { LG.chartAt(r.lat, r.lon); if (H.cur === 'log') H.go('map'); } }
-    else if (d.smnone != null) { const r = smRows[+d.smnone]; if (r) LG.noBite(r.lat, r.lon); }
+    else if (d.smnone != null) { const r = smRows[+d.smnone]; if (r) LG.noBite(r.lat, r.lon, formOpener(`#hlogSm [data-smnone="${CSS.escape(d.smnone)}"]`, '.hlogtabs [data-lt=spots]')); }
   });
 
   // ---------- taps ----------
+  const formOpener = (selector, fallback) => () =>
+    [...el.querySelectorAll(selector)].find(b => b.checkVisibility()) ||
+    (fallback ? [...el.querySelectorAll(fallback)].find(b => b.checkVisibility()) : null);
   const redraw = () => { limit = 40; draw(); };
   let qT = 0;
   $('#hlogQ').addEventListener('input', guard(() => { clearTimeout(qT); qT = setTimeout(guard(() => { q = $('#hlogQ').value.trim().toLowerCase(); redraw(); }), 120); }));
@@ -684,13 +722,15 @@ window.sfcLogPage = (A, H, K) => {
   $('#hlogActive').onclick = guard(e => { const b = e.target.closest('[data-rk]'); if (!b) return; const k = b.dataset.rk, v = b.dataset.rv; if (k === 'when') F.when = null; else F[k].delete(v); redraw(); });
   $('#hlogClear').onclick = guard(() => { q = ''; $('#hlogQ').value = ''; for (const k of ['fish', 'spot', 'water', 'tide', 'moon']) F[k].clear(); F.when = null; redraw(); });
   $('#hlogMore').onclick = guard(() => { limit += 40; draw(); });
-  $('#hlogNew').onclick = guard(() => LG.logHere());
-  if ($('#hlogNoBite')) $('#hlogNoBite').onclick = guard(() => LG.noBiteHere());
+  const newOpener = formOpener('#hlogNew, #hlogEmpty [data-act=new]');
+  const noBiteOpener = formOpener('#hlogNoBite, #hlogEmpty [data-act=nobite]');
+  $('#hlogNew').onclick = guard(() => LG.logHere(null, newOpener));
+  if ($('#hlogNoBite')) $('#hlogNoBite').onclick = guard(() => LG.noBiteHere(null, noBiteOpener));
   $('#hlogBackup').onclick = guard(() => { if (SW.logIO) { openSub('io'); return; } H.go('settings'); setTimeout(() => { const b = $('#setBackup'); if (b) b.scrollIntoView({ block: 'center' }); }, 60); });   // Back up everything and Restore a backup live in Settings until the Bring in, save out screen (slice 3)
-  $('#hlogEmpty').onclick = guard(e => { const b = e.target.closest('[data-act]'); if (!b) return; if (b.dataset.act === 'new') LG.logHere(); else if (b.dataset.act === 'nobite') LG.noBiteHere(); else LG.restore(); });
+  $('#hlogEmpty').onclick = guard(e => { const b = e.target.closest('[data-act]'); if (!b) return; if (b.dataset.act === 'new') LG.logHere(null, newOpener); else if (b.dataset.act === 'nobite') LG.noBiteHere(null, noBiteOpener); else LG.restore(); });
   list.onclick = guard(e => {
     const act = e.target.closest('[data-act]');
-    if (act) { const id = act.dataset.id; if (act.dataset.act === 'edit') LG.edit(id); else { LG.chart(id); if (H.cur === 'log') H.go('map'); } return; }
+    if (act) { const id = act.dataset.id; if (act.dataset.act === 'edit') LG.edit(id, formOpener(`[data-act=edit][data-id="${CSS.escape(id)}"]`, '#hlogNew, #hlogEmpty [data-act=new]')); else { LG.chart(id); if (H.cur === 'log') H.go('map'); } return; }
     const r = e.target.closest('.hlrow'); if (!r) return; if (SW.logDetail) openSub('detail', r.dataset.id); else toggleRow(r.dataset.id);
   });
   function toggleRow(id, force) {
