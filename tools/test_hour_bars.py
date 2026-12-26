@@ -141,7 +141,7 @@ async def main():
             on = await pg.evaluate("document.querySelector('#curDay').innerText.replace(/\\s+/g, ' ')"); await tap(pg, AT); s = await tap(pg, AT)   # (the first tap only folds the days away)
             check("a_tap_with_the_map_ahead_opens_on_its_day_and_hour", bool(s) and "Sun" in on and "2 PM" in on and s["days"][2]["on"] and s["head"].startswith("2 PM"), [on, s and s["head"]])
             await pg.evaluate("document.querySelector('#wbShelf').hidden && document.querySelector('#curDay').click()"); await pg.wait_for_timeout(400); await pg.evaluate("document.querySelector('#wbShelf [data-hr=\"1\"]').click()"); s = await st(pg)
-            check("and_follows_the_maps_hour", bool(s) and s["head"].startswith("5 PM"), s and s["head"])
+            check("and_follows_the_maps_hour", bool(s) and s["head"].startswith("3 PM"), s and s["head"])   # (one step is one hour with the slider: test_hour_slider.py)
             await close(ctx, "with_map", errs)
 
         async def words():

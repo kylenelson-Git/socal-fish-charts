@@ -71,7 +71,7 @@ async def main():
             s = await slide(pg, 19); s = await pick(pg, "Sun"); check("changing_the_day_keeps_the_hour", at(s) == "Sun 7 PM" and s["s"]["v"] == 19, [at(s), s["s"]])
             s = await pick(pg, "Mon"); check("a_day_without_that_hour_takes_the_nearest_it_has", at(s) == "Mon 9 AM" and s["s"]["v"] == 9 and s["btn"][1]["off"], [at(s), s["s"], s["btn"]])
             s = await slide(pg, 20); check("past_the_forecasts_end_cant_be_picked", at(s) == "Mon 9 AM" and s["s"]["v"] == 9, [at(s), s["s"]])
-            check("nothing_was_downloaded", not [u for u in pg.asked[n:] if "/data/cur" in u or "http" in u and not u.startswith(BASE) and "tile" not in u], pg.asked[n:][:5])
+            check("nothing_was_downloaded", not [u for u in pg.asked[n:] if "/data/" in u or "ndbc" in u or "radar" in u], pg.asked[n:][:5])
             s = await pick(pg, "Thu"); check("a_past_day_keeps_its_three_hour_steps_and_no_slider", not s["there"] and s["note"].startswith("Measured current, Thu"), [s["there"], s["note"]])
             a = s["t"]; s = await step(pg, -1); check("a_past_step_is_a_radar_hour", a - s["t"] == 3 * 36e5, [a, s["t"]]); await close(ctx, "hours", errs)
 
