@@ -77,10 +77,10 @@ async def main():
             ctx, pg, errs = await page(mode="temps", ov="temp"); s = await press(pg, "#btnLayers", 700); check("temps_switches_in_the_panel", s["day"] and s["inPanel"] and not s["cant"], [s["day"], s["cant"]]); await shot(pg, "390-temps")
             s = await press(pg, "#modes [data-mode=chart]", 700); check("temps_stay_on_over_a_new_view", s["on"] == "chart" and s["day"] and s["saved"]["temps"], [s["on"], s["day"]]); await close(ctx, "temps", errs)
         async def wind():   # a wind map says which hour it shows
-            ctx, pg, errs = await page(); await press(pg, "#btnLayers"); await press(pg, "#modes [data-mode=wind]", 900); s = await press(pg, "#optClose"); await shot(pg, "390-wind")
+            ctx, pg, errs = await page(); await press(pg, "#btnLayers"); await press(pg, "#modes [data-mode=wind]", 900); await press(pg, "#optClose"); s = await press(pg, "#btnFc"); await shot(pg, "390-wind")   # the hours are folded behind the Forecast button (Kyle, Dec 25; test_map_bars.py)
             check("wind_says_its_hour", s["wx"] and "now" in s["wxText"] and steering(s), [s["wx"], s["wxText"]]); check("wind_hours_clear_of_go_to", s["wx"] and s["wx"][1] > s["nav"][3], [s["wx"], s["nav"]])
             await pg.evaluate("(() => { const e = document.querySelector('#wxSlider'); e.value = 6; e.dispatchEvent(new Event('input', { bubbles: true })); })()"); t = await st(pg); check("wind_hours_move", t["wxText"] != s["wxText"] and "in " in t["wxText"], [s["wxText"], t["wxText"]])
-            s = await press(pg, "#navEnd"); check("wind_hours_stay_after_end", s["wx"] and s["views"] and s["on"] == "wind"); await close(ctx, "wind", errs)
+            await press(pg, "#navEnd", 600); s = await press(pg, "#navAskDo"); check("wind_hours_stay_after_end", s["wx"] and s["views"] and s["on"] == "wind"); await close(ctx, "wind", errs)
         async def dash():   # the big dash: Layers is there, makes room for itself, and gives the dash back
             ctx, pg, errs = await page(navDash=True); s = await st(pg); await shot(pg, "390-dash")
             check("big_dash_keeps_one_button", s["dash"] and s["tools"] == ["btnLayers"], [s["dash"], s["tools"]]); lb = s["layersBtn"]; check("big_dash_button_is_clear", lb and lb[2] - lb[0] >= 44 and lb[3] - lb[1] >= 44 and lb[1] > s["nav"][3] and not hit(lb, s["full"]) and lb[3] <= s["low"][1], [lb, s["nav"], s["full"], s["low"]])
@@ -94,7 +94,7 @@ async def main():
             await press(pg, "#btnLayers"); s = await press(pg, "#navFull"); check("full_map_with_layers_open", s["first"] and not s["inPanel"] and s["views"] == plain["views"], [plain["views"], s["views"]]); s = await press(pg, "#navBack")
             check("go_to_back_with_layers_open", s["inPanel"] == bool(s["opt"]) and bool(s["views"]) == bool(s["opt"]), [s["inPanel"], s["opt"], s["views"]])
             if not s["opt"]: await press(pg, "#btnLayers")
-            s = await press(pg, "#navEnd"); check("end_with_layers_open", s["first"] and not s["nav"] and s["views"] == plain["views"], [plain["views"], s["views"]])
+            await press(pg, "#navEnd", 600); s = await press(pg, "#navAskDo"); check("end_with_layers_open", s["first"] and not s["nav"] and s["views"] == plain["views"], [plain["views"], s["views"]])
             if s["opt"]: s = await press(pg, "#optClose")
             s = await press(pg, "#btnLayers"); check("without_go_to_layers_is_as_before", s["first"] and not s["inPanel"] and s["views"], [s["inPanel"], s["views"]]); s = await press(pg, "#modes [data-mode=chart]"); check("without_go_to_a_new_view_closes_layers", s["on"] == "chart" and not s["opt"], s["opt"]); s = await press(pg, "#modes [data-mode=chart]"); check("without_go_to_the_view_that_is_on_opens_layers", bool(s["opt"]))
             await press(pg, "#optClose"); await go(pg); await press(pg, "#btnLayers"); await pg.evaluate("sfcT.map.fire('dragstart')"); s = await st(pg); check("moving_the_map_puts_it_away", not s["opt"] and s["first"] and not s["views"], [s["opt"], s["first"]])
@@ -127,15 +127,16 @@ async def main():
         async def spots():   # spots added with Layers left open under another page: their pins land on the open map
             ctx, pg, errs = await page(); await press(pg, "#btnLayers"); await pg.evaluate("document.querySelector('#mineAdd').click()"); s = await st(pg); check("adding_spots_puts_layers_away", not s["opt"] and s["first"], [s["opt"], s["first"]]); await close(ctx, "spots", errs)
         async def playing():   # held sideways Layers takes the wind hours' place, so a forecast that is playing stops
-            ctx, pg, errs = await page(SIZES["side"]); await press(pg, "#btnLayers"); await press(pg, "#modes [data-mode=wind]", 900); await press(pg, "#optClose"); await press(pg, "#wxPlay", 1500); s = await press(pg, "#btnLayers"); t = await st(pg, 2500); check("playing_stops_under_layers", s["wxText"] == t["wxText"] and "now" not in t["wxText"], [s["wxText"], t["wxText"]]); await close(ctx, "playing", errs)
+            ctx, pg, errs = await page(SIZES["side"]); await press(pg, "#btnLayers"); await press(pg, "#modes [data-mode=wind]", 900); await press(pg, "#optClose"); await press(pg, "#btnFc"); await press(pg, "#wxPlay", 1500); s = await press(pg, "#btnLayers"); t = await st(pg, 2500); check("playing_stops_under_layers", s["wxText"] == t["wxText"] and "now" not in t["wxText"], [s["wxText"], t["wxText"]]); await close(ctx, "playing", errs)
         async def hours(k):   # a low screen has no room for the wind's hours under the big dash: the map goes back to now, and never shows or plays a later hour that nothing names
             ctx, pg, errs = await page({"low": (844, 340), "side_small": (568, 320), "side": (844, 390), "turned": (390, 844)}[k], navDash=k == "turned"); await press(pg, "#btnLayers"); await press(pg, "#modes [data-mode=wind]", 900); await press(pg, "#optClose")
+            if k != "turned": await press(pg, "#btnFc")
             await pg.evaluate("(() => { const e = document.querySelector('#wxSlider'); e.value = 12; e.dispatchEvent(new Event('input', { bubbles: true })); })()"); s = await st(pg); check(f"hours_{k}_a_later_hour_is_named", s["wx"] and "in " in s["wxText"], [s["wx"], s["wxText"]]); await press(pg, "#wxPlay", 300)
             if k == "turned": await pg.set_viewport_size({"width": 844, "height": 340}); s = await st(pg, 700)
             else: s = await press(pg, "#navDashBtn")
             t = await st(pg, 2000); await shot(pg, f"hours-{k}")
             if k == "side": check("hours_side_stay_with_the_dash", s["dash"] and t["wx"] and "in " in t["wxText"], [s["dash"], t["wx"], t["wxText"]])
-            else: check(f"hours_{k}_nothing_unnamed_under_the_dash", t["dash"] and not t["wx"] and "now" in t["wxText"], [t["dash"], t["wx"], s["wxText"], t["wxText"]]); t = await press(pg, "#navDashBtn"); check(f"hours_{k}_come_back_with_less", t["wx"] and "now" in t["wxText"] and not t["dash"], [t["wx"], t["wxText"]])
+            else: check(f"hours_{k}_nothing_unnamed_under_the_dash", t["dash"] and not t["wx"] and "now" in t["wxText"], [t["dash"], t["wx"], s["wxText"], t["wxText"]]); t = await press(pg, "#navDashBtn"); t = await press(pg, "#btnFc") if k == "turned" else t; check(f"hours_{k}_come_back_with_less", t["wx"] and "now" in t["wxText"] and not t["dash"], [t["wx"], t["wxText"]])
             await close(ctx, f"hours_{k}", errs)
         async def restart():   # a new Go to with Layers still open: the big dash shows at once
             ctx, pg, errs = await page(SIZES["wide"], steer=False, navDash=True); await press(pg, "#btnLayers"); await pg.evaluate("a => { window.__fix(...a); document.querySelector('#spotList button[data-nav]').click(); }", A); s = await st(pg); check("a_new_go_to_shows_the_big_dash", s["dash"] and not s["opt"], [s["dash"], s["opt"]]); await close(ctx, "restart", errs)

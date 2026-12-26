@@ -87,7 +87,7 @@ window.sfcHomeStart = A => {
       $('#home').hidden = s !== 'home';
       if (s !== 'home') under(false);   // leaving Home: lift its hiding before a page puts its own
       if (s !== 'home') { closePicker(); if (styleMenu && !styleMenu.hidden) styleOpen(false, false); }
-      if (from === 'groups' && s !== 'groups') { const c = $('#crewCard'), x = c.querySelector('[data-cx]'); if (!c.hidden && x) x.click(); }   // leaving Groups closes its chat
+      { const c = $('#crewCard'), x = c.querySelector('[data-cx]'); if (((from === 'groups' && s !== 'groups') || (s === 'home' && c.dataset.kind === 'chat')) && !c.hidden && x) x.click(); }   // leaving Groups closes its chat, and Home one that's over the map (from an invite link): it would lie under Home, where nobody reads it and a share would go out with its Stop out of sight. An unanswered invite stays
       if (s !== 'settings' && !$('#setCard').hidden) setClose();
       let paged = false; try { paged = !!(PG && PG.show(s, lastTab[s], from)); } catch (e) { console.error(e); paged = false; }   // a section that is a page draws itself (pages.js); a mistake there leaves the old way
       if (paged) { /* the page, or the old panel for a part that isn't a page yet */ }
@@ -384,8 +384,8 @@ window.sfcHomeStart = A => {
     return t.weekday ? [t.weekday,t.clock,t.kind,t.height].join(' ') : [t.kind,t.height,t.clock].join(' ');
   }
   function nextMorning() {   // (Plan's wind card) 6 to 11 AM, today's until 9 AM and tomorrow's after: the strongest wind and the biggest seas in it
-    const key = fcKey(), f = key ? store.get(key, null) : null, now = Date.now();
-    if (!f || !Array.isArray(f.wind) || !(now - (f.made || f.at || 0) < 12 * 36e5)) return null;   // (a forecast made over 12 hours ago isn't one to plan on; fixes-data: Mexico's copy is as old as the wind map it came from)
+    const key = fcKey(), f = key ? A.fcSaved(key) : null, now = Date.now();
+    if (!A.fcNow(f)) return null;   // (too old, or of unknown age: app.js, by when it was issued)
     const at = (ser, t) => { for (const v of ser || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
     const today = laDay(new Date(now)), late = (+laParts(new Date(now)).hour % 24) >= 9;
     let day = null, kn = null, dir = null, ft = null;
@@ -499,9 +499,9 @@ window.sfcHomeStart = A => {
   }
   function drawDays() {
     const box = $('#nextDays'), p = port(), mx = p ? !!p.mx : A.homeMx; box.hidden = !portSet(); if (box.hidden) return;
-    const now = Date.now(), S3 = halfDays(now), key = p && fcKey(), nf = key ? (A.fcLast && A.fcLast.key === key ? A.fcLast.data : store.get(key, null)) : null, rows = [];
+    const now = Date.now(), S3 = halfDays(now), key = p && fcKey(), nf = key ? A.fcSaved(key) : null, rows = [];
     // each row's own time: when the Weather Service made its forecast (never when the phone fetched it), when the wind map was put together from it (said as the wind map's time; its wbuilt is only the waves')
-    rows.push({ k: 'near', name: 'Near port', f: nf, made: nf ? (nf.src === 'grid' ? nf.made : A.issuedMs(nf.updated, nf.at)) : 0, tried: failed || !!nf || (mx ? A.windTried : !!key && A.fcTried === key) });
+    rows.push({ k: 'near', name: 'Near port', f: nf, made: A.fcMade(nf), tried: failed || !!nf || (mx ? A.windTried : !!key && A.fcTried === key) });
     const at = p ? OUT20[p.n] : null, W = A.W;
     if (at || (!p && !mx)) { const f = at && W ? A.wxAsForecast({ lat: at[0], lng: at[1] }, S3[0].a, S3[2].b) : null; rows.push({ k: 'out', name: '20 nm out', f: f && { ...f, src: 'grid' }, made: W ? Date.parse(W.built) : 0, tried: failed || A.windTried }); }
     let made = Infinity, by = '';
@@ -530,7 +530,7 @@ window.sfcHomeStart = A => {
 
   // the one line (F8's, on Home): the same buoys and current as Plan's Today, read just outside the harbor
   const OLD_H = 1.5;
-  const ageWords = h => (h < 48 ? `${Math.round(h)} h old` : `${Math.round(h / 24)} days old`);
+  const ageWords = h => (h < 48 ? `${Math.round(h)} h old` : `${Math.round(h / 24)} days old`), ageSaid = h => ageWords(h).replace(' h ', ' hours ');
   const windWord = kn => (kn < 1 ? 'Calm' : kn < 10 ? 'Light' : kn < 15 ? 'Moderate' : kn < 20 ? 'Fresh' : 'Strong');
   const knots = n => `${n} knot${n === 1 ? '' : 's'}`;
   // whether the temperatures are marked old: by age only, the same on every screen (app.js tempsLook; Kyle, Dec 23)
@@ -543,14 +543,14 @@ window.sfcHomeStart = A => {
   const DIRL = { N: 'north', NNE: 'north-northeast', NE: 'northeast', ENE: 'east-northeast', E: 'east', ESE: 'east-southeast', SE: 'southeast', SSE: 'south-southeast',
     S: 'south', SSW: 'south-southwest', SW: 'southwest', WSW: 'west-southwest', W: 'west', WNW: 'west-northwest', NW: 'northwest', NNW: 'north-northwest' };
   const dirLong = d => DIRL[d] || d;
-  // the saved forecast (Weather Service point forecast 3 nm off the harbor; in Mexico the wind map's copy) for this hour, unless it's over 12 hours old
+  // the saved forecast (Weather Service point forecast 3 nm off the harbor; in Mexico the wind map's copy) for this hour, unless it's too old or of unknown age (app.js fcNow); over 12 hours old it says so
   function fcWind() {
-    const key = fcKey(), f = key ? store.get(key, null) : null, now = Date.now();
-    if (!f || !Array.isArray(f.wind) || !(now - (f.made || f.at || 0) < 12 * 36e5)) return null;
+    const key = fcKey(), f = key ? A.fcSaved(key) : null, now = Date.now(); if (!A.fcNow(f)) return null;
     const at = ser => { for (const v of ser || []) if (now >= v[0] && now < v[0] + v[1]) return v[2]; return null; };
     const kmh = at(f.wind); if (kmh == null || !Number.isFinite(+kmh)) return null;
-    return { kn: kmh / 1.852, dir: at(f.dir), grid: f.src === 'grid' };
+    return { kn: kmh / 1.852, dir: at(f.dir), grid: f.src === 'grid', h: A.fcMadeH(f) };
   }
+  const fcWhy = () => { const key = fcKey(), f = key ? A.fcSaved(key) : null, h = f && Array.isArray(f.wind) ? A.fcMadeH(f) : 0; return h === Infinity ? 'Age unknown' : h > 18 ? 'Over 18 h old' : h && A.fcKept(f) ? 'Over 12 h old' : ''; };   // no station near, and why its forecast isn't shown
   const why = r => (!A.NOW ? 'Didn’t load' : r && r.stale ? 'Over 12 h old' : 'None nearby');   // short: a cell is a quarter of a phone
   function lineCells(home=false) {
     const p = port(), hp = harborPoint(); if (!p || !hp) return null;
@@ -560,28 +560,29 @@ window.sfcHomeStart = A => {
     const wd = A.NOW && young('windKn', 'windT'); let w = null;
     if (wd && wd.o) {
       const kn = Math.round(wd.o.windKn), dir = fromDir(wd.o.windDir), old = wd.h > OLD_H;
-      w = { value: kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`, sub: old ? ageWords(wd.h) : windWord(kn), old, two: `Station ${kn < 1 ? 'calm' : `${dir ? dir + ' ' : ''}${kn} KN`}`,   // (fixes-data: the word goes with the rounded number shown)
-        words: kn < 1 ? 'calm wind' : `${windWord(kn).toLowerCase()} ${dir ? dir + ' ' : ''}wind ${knots(kn)}` };
+      w = { value: kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`, sub: old ? ageWords(wd.h) : windWord(kn), old, two: `Station ${kn < 1 ? 'calm' : `${dir ? dir + ' ' : ''}${kn} KN`}${old ? `, ${ageWords(wd.h)}` : ''}`,   // (fixes-data: the word goes with the rounded number shown)
+        words: (kn < 1 ? 'calm wind' : `${windWord(kn).toLowerCase()} ${dir ? dir + ' ' : ''}wind ${knots(kn)}`) + (old ? `, ${ageSaid(wd.h)}` : '') };
     } else { const f = fcWind(); if (f) { const kn = Math.round(f.kn), dir = fromDir(f.dir), v = kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`;
-      w = { value: v, sub: f.grid ? 'Forecast, wind map' : 'Forecast', old: false, two: `Forecast ${kn < 1 ? 'calm' : v}`, words: kn < 1 ? 'forecast wind calm' : `forecast wind ${dir ? dirLong(dir) + ' ' : ''}${knots(kn)}` }; } }
+      const old = f.h > A.FC_SAY_H, aged = old ? `, ${ageWords(f.h)}` : '';
+      w = { value: v, sub: old ? `${f.grid ? 'Wind map' : 'Forecast'}${aged}` : f.grid ? 'Forecast, wind map' : 'Forecast', old, two: `Forecast ${kn < 1 ? 'calm' : v}${aged}`, words: `${kn < 1 ? 'forecast wind calm' : `forecast wind ${dir ? dirLong(dir) + ' ' : ''}${knots(kn)}`}${old ? `, ${ageSaid(f.h)}` : ''}` }; } }
     let wa = null; try { wa = harborWindAlert ? harborWindAlert() : null; } catch (e) { wa = null; }
     if (wa) {
       cells.push({ label: 'Wind', value: `${wa.dir ? wa.dir + ' ' : ''}${wa.lo}–${wa.hi} KN`, gust: wa.gust ? `G${wa.gust}` : '', sub: wa.event, sub2: w ? w.two : '', old: false, warn: true });
       words.push(`${wa.event.toLowerCase()}, ${wa.dir ? wa.dir.split('-').map(dirLong).join(' to ') + ' ' : ''}winds ${wa.lo} to ${wa.hi} knots${wa.gust ? `, gusts to ${wa.gust} knots` : ''}`);
       if (w) words.push(w.words);
     } else if (w) { cells.push({ label: 'Wind', value: w.value, sub: w.sub, old: w.old }); words.push(w.words); }
-    else none('Wind', why(wd));
+    else none('Wind', (why(wd) === 'None nearby' && fcWhy()) || why(wd));
     const wv = A.NOW && young('waveFt', 'waveT');
     if (wv && wv.o) {
       const old = wv.h > OLD_H;
       cells.push({ label: 'Waves', value: `${wv.o.waveFt.toFixed(1)} FT`, sub: old ? ageWords(wv.h) : wv.o.waveS ? `${Math.round(wv.o.waveS)} s period` : 'Height', old });
-      words.push(`waves ${wv.o.waveFt.toFixed(1)} feet${wv.o.waveS ? ` at ${Math.round(wv.o.waveS)} seconds` : ''}`);
+      words.push(`waves ${wv.o.waveFt.toFixed(1)} feet${wv.o.waveS ? ` at ${Math.round(wv.o.waveS)} seconds` : ''}${old ? `, ${ageSaid(wv.h)}` : ''}`);
     } else none('Waves', why(wv));
     const wt = A.NOW && young('waterF', 'waterT'), sat = !(wt && wt.o) && A.temp ? A.temp(hp.lat, hp.lng) : null;
     if (wt && wt.o) {
       const old = wt.h > OLD_H;
       cells.push({ label: 'Water', value: `${wt.o.waterF.toFixed(1)}°`, sub: old ? ageWords(wt.h) : 'Surface', old });
-      words.push(`water ${wt.o.waterF.toFixed(1)} degrees`);
+      words.push(`water ${wt.o.waterF.toFixed(1)} degrees${old ? `, ${ageSaid(wt.h)}` : ''}`);
     } else if (sat != null && Number.isFinite(sat)) {   // no buoy near: the temperature map at the same point, and its day
       const day = A.tempsDay();
       const blend = !!(A.tempsBlend && A.tempsBlend());
@@ -891,7 +892,7 @@ window.sfcHomeStart = A => {
   // the section pages (pages.js, v0.31.0): their own piece, with their own switches (CFG.pages). They draw a section that is a page and
   // the bottom bar; everything else stays Home's. A mistake in them takes them out (PG = null) and the section is shown the old way.
   if (typeof window.sfcPagesStart === 'function') try {
-    PG = window.sfcPagesStart(A, { go, back, step, quiet, toMap, tileOn, lineCells, nextTide, nextMorning, port, portSet, fcKey, ICON,
+    PG = window.sfcPagesStart(A, { go, back, step, quiet, toMap, tileOn, lineCells, nextTide, nextMorning, port, portSet, fcKey, ageWords, ageSaid, ICON,
       get cur() { return cur; }, get depth() { return depth; }, get trail() { return trail; }, get dataReady() { return dataReady; }, get failed() { return failed; },
       onDead: () => { PG = null; if (dead) return; const s = cur; cur = null; show(s); },
       reshow: () => { if (dead) return; const s = cur; cur = null; show(s); } }) || null;   // review, Dec 14: one page taken out while it shows: its section again, the old way

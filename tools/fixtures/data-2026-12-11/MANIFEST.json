@@ -61,8 +61,8 @@
    "sha256": "4e5535379ec2eafc4bd5a36fe30f4a5ac1a0fa1c2fc23a725f231df5b1be2401"
   },
   "mpa.json": {
-   "bytes": 72832,
-   "sha256": "7719adeb12479bbb7cffc2e17c42a465a439a30f3e183941b9cc7008d84f8427"
+   "bytes": 72938,
+   "sha256": "b45f778acb27858fa7bfa4ff0117dce28d633fccb65f7052bd87be91fc99fc54"
   },
   "now.json": {
    "bytes": 5146,
@@ -86,8 +86,8 @@
    "sha256": "7400319d8dc141d6efcf09edb26d67d5cb71a32da05d7dbf237dd958003c3876"
   },
   "spots.json": {
-   "bytes": 17059,
-   "sha256": "9bdf2ceb389a5dd1414a3bf934d825cad8e3d3ef93383e76880f29f81beb133e"
+   "bytes": 17160,
+   "sha256": "c4910b20809f051052f17f30e8229ee4a9c59be97f3facf46237a5d1cd2a05b9"
   },
   "status.json": {
    "bytes": 2367,

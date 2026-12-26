@@ -320,7 +320,7 @@
    "lat": 33.34333,
    "lon": -118.5205,
    "dep": "≈18 fm top",
-   "note": "NOAA’s depth grid reads 18 fm on top; the pinnacles can come shallower than the grid shows. Inside Farnsworth Offshore SMCA: pelagic fish such as yellowtail and tuna by hook and line or spear, white seabass by spear only, no calico or sand bass, no bottom fish.",
+   "note": "NOAA’s depth grid reads 18 fm on top, but its chart shows 57 ft a fifth of a mile away, and the pinnacles can come shallower still. Inside Farnsworth Offshore SMCA: pelagic fish such as yellowtail and tuna by hook and line or spear, white seabass by spear only, no calico or sand bass, no bottom fish.",
    "src": "Mark set on the top in NOAA’s depth survey",
    "approx": false,
    "private": false
@@ -385,7 +385,7 @@
    "lat": 32.4804,
    "lon": -119.2154,
    "dep": "≈12 fm top",
-   "note": "Bishop Rock, about 4.5 nm east-southeast, comes within a few feet of the surface.",
+   "note": "NOAA’s chart shows 54 ft a tenth of a mile from this mark. Bishop Rock, about 4.5 nm east-southeast, comes within a few feet of the surface.",
    "src": "Mark set on the top in NOAA’s depth survey",
    "approx": false,
    "private": false

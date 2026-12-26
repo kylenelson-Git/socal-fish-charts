@@ -198,6 +198,13 @@ async def run():
         if rid: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps(pl)}); await kp.wait_for_timeout(1200)
         ns = await kp.evaluate(notes); chats = [n for n in ns if n["tag"] == f"chat:{gid}"]
         check("a_groups_chat_is_one_notification_that_counts", len(chats) == 1 and chats[0]["title"] == "💬 Dana Point boys · 2 new", chats)
+        # Dec 25: spots shared in the chat (friends.js, sfcChatShareStart): how many, never their names or places, nor the line for older versions
+        await bp.evaluate("sfcT.as.mark({ name: 'Test ledge', lat: 33.3, lon: -117.9, type: 'pin', t: new Date().toISOString() })"); await bp.click("#chPlus"); await bp.click("[data-sh=s]"); await bp.click("#shList [data-i]"); await bp.click("#shNext")
+        await patient.until(bp, "!document.querySelector('#shSend').disabled"); await bp.wait_for_timeout(1300); await bp.click("#shSend"); await bp.wait_for_timeout(11500)
+        got = await wait_pushes(); sp = json.loads(open_push(base64.b64decode(got[0]["body"]))) if got else {}
+        if rid and sp: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps(sp)}); await kp.wait_for_timeout(1500)
+        ns = await kp.evaluate(notes); check("shared_spots_notification_says_how_many", any(n["body"] == "Testpal: Shared 1 spot" for n in ns) and "ledge" not in json.dumps(ns), ns)
+        await bp.click("#chList li:last-child [data-cdel]"); await bp.click("#chList li:last-child [data-cdel]"); await bp.wait_for_timeout(800)
         # a hot bite buzzes; a spot doesn't; your own never
         DEV.pushes()
         await bp.evaluate(close)
