@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Saves a finished build's data files in our private storage, for the paid app (requirement "Ocean data only for people who paid",
+part 2; plans/private-copy.md). The storage is a Cloudflare R2 bucket without any public address.
+
+  python3 tools/private_copy.py save SITE --expect MANIFEST_JSON
+      SITE: the site's folder as the build handed it over. MANIFEST_JSON: the build's own count, {file: bytes} (tools/live_check.py manifest).
+      Reads PRIVATE_URL (https://<account>.r2.cloudflarestorage.com/<bucket>), PRIVATE_KEY_ID and PRIVATE_SECRET, and GITHUB_RUN_ID, GITHUB_SHA.
+      Exit 0: saved, or the storage already holds a newer build. Exit 1 with a ::warning:: line: not saved, and the last copy is as it was.
+
+Whole or not at all: each file is stored under its own fingerprint (f/<sha256>), so nothing in use is ever overwritten. When every one of
+them is there, and the storage's own checksums say so, one small file (now.json) that names them all is replaced, in one step. Until then
+the paid app reads the last build. Files that neither this list nor the one before names go away once they are 3 hours old.
+
+  now.json   {"v", "built", "saved", "run", "commit", "files": {path: [sha256, bytes]}, "rest": [sha256, bytes]}: the hourly files by name, and
+             the fingerprint of a second list in the same form (past days and kelp squares: long, and rarely asked for)
+  log.json   one line a save, to show that no copy was ever more than 2 hours behind
+
+Python's own parts only: nothing installed runs where the key is. Only the storage is asked, never a data source or our own site.
+Tested by tools/test_private_copy.py
+"""
+import concurrent.futures, datetime as dt, gzip, hashlib, hmac, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import xml.etree.ElementTree as ET
+
+NAMES = re.compile(r"data/[a-z0-9_-]+\.json|data/past/index\.json|data/past/(\d{4})/\1-\d\d-\d\d\.json\.gz|tiles/kelp/14/\d{1,5}/\d{1,5}\.png")
+CORE = ("data/app.json", "data/now.json")   # a build without its chart or its buoys isn't one
+OURS = re.compile(r"f/[0-9a-f]{64}")
+ADDRESS = re.compile(r"https://[a-z0-9]+(\.[a-z]+)?\.r2\.cloudflarestorage\.com/[a-z0-9][a-z0-9-]+/?|http://127\.0\.0\.1:\d+/[a-z]+")   # (the second: the tests' made-up storage)
+TRIES, WAITS, TIMEOUT_S, LIMIT_S, AT_ONCE = 3, (3, 10), 45, 480, 8
+YOUNG_H, FUTURE_MIN, KEEP_LOG = 3, 20, 1500
+
+
+class NotSaved(Exception): """Why, in words that may go in a public log: never an address, a header or an answer's text."""
+
+
+# ---------- the storage ----------
+def sign(method, url, body, key_id, secret, stamp, region="auto", extra=None):
+    """The headers of one signed request (AWS Signature Version 4, which R2 takes). The secret itself is never sent."""
+    u = urllib.parse.urlsplit(url); digest = hashlib.sha256(body).hexdigest()
+    h = {"host": u.netloc, "x-amz-content-sha256": digest, "x-amz-date": stamp, **{k.lower(): v for k, v in (extra or {}).items()}}
+    names = ";".join(sorted(h)); query = "&".join(sorted(p if "=" in p else p + "=" for p in u.query.split("&") if p))
+    asked = "\n".join([method, u.path or "/", query, *(f"{k}:{h[k].strip()}" for k in sorted(h)), "", names, digest])
+    scope = f"{stamp[:8]}/{region}/s3/aws4_request"; k = ("AWS4" + secret).encode()
+    for part in scope.split("/"): k = hmac.new(k, part.encode(), hashlib.sha256).digest()
+    sig = hmac.new(k, "\n".join(["AWS4-HMAC-SHA256", stamp, scope, hashlib.sha256(asked.encode()).hexdigest()]).encode(), hashlib.sha256).hexdigest()
+    return {**{n: v for n, v in h.items() if n != "host"}, "Authorization": f"AWS4-HMAC-SHA256 Credential={key_id}/{scope}, SignedHeaders={names}, Signature={sig}"}
+
+
+def address(url): return url.rstrip("/") if ADDRESS.fullmatch(url) else None
+
+
+class Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k): return None   # an answer that points elsewhere is a failure: a signed request goes to the storage only
+
+
+class Storage:
+    def __init__(self, url, key_id, secret, now, pause):
+        self.url, self.key_id, self.secret, self.now, self.pause = url, key_id, secret, now, pause
+        self.end, self.open = now() + dt.timedelta(seconds=LIMIT_S), urllib.request.build_opener(Stay).open
+
+    def ask(self, method, key="", body=b"", query="", good=lambda st, body, etag: st in (200, 204)):
+        """(status, body, etag) of an answer that is good; a 404 on a read is an answer too. No answer, a 5xx or a "yes" that isn't good is asked again."""
+        why = "no answer"
+        for n in range(TRIES):
+            if n: self.pause(WAITS[n - 1])
+            if self.now() > self.end: raise NotSaved(f"it took longer than {LIMIT_S // 60} minutes (last: {why})")
+            url = f"{self.url}/{key}" + (f"?{query}" if query else "")
+            h = sign(method, url, body, self.key_id, self.secret, self.now().strftime("%Y%m%dT%H%M%SZ"), extra={"content-type": "application/octet-stream"} if method == "PUT" else None)
+            try:
+                with self.open(urllib.request.Request(url, method=method, data=body if method == "PUT" else None, headers=h), timeout=TIMEOUT_S) as r:
+                    st, got, etag = r.status, r.read(), (r.headers.get("ETag") or "").strip('"')
+            except urllib.error.HTTPError as e:
+                if e.code == 404 and method == "GET" and key: return 404, b"", ""
+                why = f"HTTP {e.code}"
+                if e.code < 500 and e.code not in (408, 429): break   # asking again won't change a refusal
+                continue
+            except Exception as e: why = f"no answer ({type(e).__name__})"; continue  # noqa: BLE001
+            if good(st, got, etag): return st, got, etag
+            why = "an answer that isn't right"
+        what = {"PUT": "saving", "GET": "reading", "DELETE": "deleting"}[method]
+        raise NotSaved(f"{what} {'the listing' if not key else key if not key.startswith('f/') else 'a file'} failed: {why}")
+
+    def get(self, key):
+        st, body, _ = self.ask("GET", key); return None if st == 404 else body
+
+    def put(self, key, body):   # the storage answers with the checksum of what it holds
+        md5 = hashlib.md5(body).hexdigest(); self.ask("PUT", key, body, good=lambda st, got, etag: st == 200 and etag == md5)
+
+    def names(self):
+        """{name: (md5, bytes, saved)} of every file under f/"""
+        out, token = {}, None
+        while True:
+            q = urllib.parse.urlencode({"list-type": "2", "prefix": "f/", **({"continuation-token": token} if token else {})}, quote_via=urllib.parse.quote)
+            page = {}
+            def read(st, body, etag):
+                try:
+                    x = ET.fromstring(body); ns = x.tag[:x.tag.index("}") + 1] if x.tag.startswith("{") else ""
+                    if x.tag != ns + "ListBucketResult": return False
+                    t = lambda e, n: e.findtext(ns + n) or ""
+                    page.update(more=t(x, "IsTruncated") == "true", token=t(x, "NextContinuationToken"),
+                                files={t(c, "Key"): (t(c, "ETag").strip('"'), int(t(c, "Size")), dt.datetime.fromisoformat(t(c, "LastModified").replace("Z", "+00:00"))) for c in x.iter(ns + "Contents")})
+                    return not page["more"] or bool(page["token"])
+                except (ET.ParseError, ValueError): return False
+            self.ask("GET", query=q, good=read); out.update(page["files"])
+            if not page["more"]: return out
+            token = page["token"]
+
+
+# ---------- the build ----------
+def when(s):
+    try: t = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except (ValueError, AttributeError, TypeError): return None
+    return t if t.tzinfo else None
+
+
+def collect(site, expect):
+    """{path: bytes} of the build's data files. NotSaved names the first thing that isn't whole."""
+    out, other = {}, []
+    if not isinstance(expect, dict) or not expect: raise NotSaved("the build's own count of its data files is missing")
+    for top in ("data", os.path.join("tiles", "kelp")):
+        for folder, dirs, files in os.walk(os.path.join(site, top)):
+            for n in sorted(files) + [d for d in dirs if os.path.islink(os.path.join(folder, d))]:
+                full = os.path.join(folder, n); path = os.path.relpath(full, site).replace(os.sep, "/")
+                if os.path.islink(full): raise NotSaved(f"{path!r} is a link, not a file")
+                if not NAMES.fullmatch(path): other.append(path); continue
+                with open(full, "rb") as f: out[path] = f.read()
+    mine = {p[5:]: len(b) for p, b in out.items() if re.fullmatch(r"data/[^/]+", p)}
+    if mine != expect:
+        n = sorted(k for k in {*mine, *expect} if mine.get(k) != expect.get(k))[0]
+        raise NotSaved(f"{n!r} is {mine.get(n, 'not here')} and the build counted {expect.get(n, 'none')} (bytes)")
+    for n in CORE:
+        if n not in out: raise NotSaved(f"the build has no {n}")
+    for p, b in out.items():
+        try:
+            if p.endswith(".png"): ok = b[:8] == b"\x89PNG\r\n\x1a\n"
+            else: ok = isinstance(json.loads(gzip.decompress(b) if p.endswith(".gz") else b), (dict, list))
+        except (ValueError, OSError, EOFError, __import__("zlib").error): ok = False
+        if not ok: raise NotSaved(f"{p} isn't whole")
+    if other: print(f"::warning::Private copy: left out, because their names are new here (tools/private_copy.py, NAMES): {', '.join(map(repr, sorted(other)[:5]))}")
+    return out
+
+
+def built(files):
+    """When this build was made: its stamp file's time, or the buoy file's (each build writes both)."""
+    for n in ("data/stamps.json", "data/now.json"):
+        try: t = when(json.loads(files[n]).get("built"))
+        except (KeyError, ValueError, AttributeError): t = None
+        if t: return t
+    raise NotSaved("the build doesn't say when it was made")
+
+
+# ---------- saving ----------
+pack = lambda d: json.dumps(d, separators=(",", ":"), sort_keys=True).encode()
+iso = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
+span = lambda s: f"{int(s) // 3600} h {int(s) % 3600 // 60} min"
+name_of = lambda b: hashlib.sha256(b).hexdigest()
+
+
+def named(store, raw):
+    """Every file a list names (None when the list can't be read as one: nothing is deleted on its word)."""
+    try:
+        d = json.loads(raw); rest = store.get("f/" + d["rest"][0])
+        return {"f/" + x[0] for x in [*d["files"].values(), d["rest"], *json.loads(rest).values()]}
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError): return None
+
+
+def save(site, expect, store, env, now):
+    files = collect(site, expect); t = built(files)
+    if t > now() + dt.timedelta(minutes=FUTURE_MIN): raise NotSaved("the build says it was made in the future")
+    raw = store.get("now.json"); before = None
+    if raw is not None:
+        try: before = when(json.loads(raw)["built"])
+        except (ValueError, KeyError, TypeError): pass
+    if before and t < before and before <= now() + dt.timedelta(minutes=FUTURE_MIN):
+        print(f"Private copy: the storage already holds a newer build ({iso(before)}; this one is from {iso(t)}), so it stays."); return
+    short = lambda p: re.fullmatch(r"data/[^/]+", p); entry = lambda b: [name_of(b), len(b)]
+    rest = pack({p: entry(b) for p, b in files.items() if not short(p)})
+    top = pack({"v": 1, "built": iso(t), "saved": iso(now()), "run": env.get("GITHUB_RUN_ID", ""), "commit": env.get("GITHUB_SHA", ""),
+                "files": {p: entry(b) for p, b in files.items() if short(p)}, "rest": entry(rest)})
+    want = {"f/" + name_of(b): b for b in [*files.values(), rest]}; sums = {k: (hashlib.md5(b).hexdigest(), len(b)) for k, b in want.items()}
+    missing = lambda have: [k for k in want if (have.get(k) or ())[:2] != sums[k]]
+    todo = missing(store.names())
+    with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
+        try: list(pool.map(lambda k: store.put(k, want[k]), todo))
+        except BaseException: pool.shutdown(cancel_futures=True); raise
+    have = store.names()   # what the storage itself says it holds, before anything points at it
+    if missing(have): raise NotSaved(f"{len(missing(have))} files aren't in the storage as they were sent")
+    old = named(store, raw) if raw is not None else set()
+    store.put("now.json", top)
+    print(f"Private copy: the build of {iso(t)} is saved whole: {len(files)} files, {len(todo)} of them new, {sum(len(want[k]) for k in todo):,} bytes sent.")
+    try: tidy(store, have, None if old is None else old | set(want), now)
+    except NotSaved as e: print(f"Private copy: old files stay until the next save ({e}).")
+    try: print(note(store, {"saved": iso(now()), "built": iso(t), "run": env.get("GITHUB_RUN_ID", ""), "files": len(files), "whole": True}, now()))
+    except NotSaved as e: print(f"::warning::Private copy: saved, but its line in the record isn't ({e}).")
+
+
+def tidy(store, have, keep, now):
+    """What neither this list nor the one before names, once it's a few hours old."""
+    if keep is None: return
+    for k, (_, _, saved) in have.items():
+        if k not in keep and OURS.fullmatch(k) and now() - saved > dt.timedelta(hours=YOUNG_H): store.ask("DELETE", k)
+
+
+def note(store, line, now):
+    """Adds the save to the record; returns what the last 7 days were like (criterion 16: 7 days, never more than 2 hours behind)."""
+    try: saves = [s for s in json.loads(store.get("log.json") or b"{}").get("saves", []) if isinstance(s, dict) and when(s.get("saved"))]
+    except (ValueError, AttributeError, TypeError): saves = []
+    saves = (saves + [line])[-KEEP_LOG:]; store.put("log.json", pack({"v": 1, "saves": saves}))
+    times = sorted(when(s["saved"]) for s in saves); start = now - dt.timedelta(days=7); inside = [t for t in times if t > start]
+    if times[0] > start: return f"Private copy: not yet 7 days of saves (since {iso(times[0])}, {len(times)} saves)."
+    line_up = [max(t for t in times if t <= start), *inside]; gap = max((b - a).total_seconds() for a, b in zip(line_up, line_up[1:]))
+    return (f"Private copy, last 7 days: {len(inside)} saves, every file checked against its build. Longest time between two: {span(gap)}"
+            + (" (more than 2 hours: was the free app's data newer in between?)." if gap > 7200 else "."))
+
+
+def main(argv, env=os.environ, now=lambda: dt.datetime.now(dt.timezone.utc), pause=time.sleep):
+    if argv[1:2] != ["save"] or len(argv) != 5 or argv[3] != "--expect": print(__doc__); return 2
+    try:
+        got = {k: (env.get(k) or "").strip() for k in ("PRIVATE_URL", "PRIVATE_KEY_ID", "PRIVATE_SECRET")}
+        for k, v in got.items():
+            if not v: raise NotSaved(f"{k} isn't set")
+        url = address(got["PRIVATE_URL"])
+        if not url: raise NotSaved("PRIVATE_URL isn't a private storage address (https://<account>.r2.cloudflarestorage.com/<bucket>)")
+        try: expect = json.loads(argv[4])
+        except ValueError: expect = None
+        save(argv[2], expect, Storage(url, got["PRIVATE_KEY_ID"], got["PRIVATE_SECRET"], now, pause), env, now); return 0
+    except NotSaved as e: why = str(e)
+    except Exception as e: why = f"something in the tool itself broke ({type(e).__name__})"  # noqa: BLE001
+    print(f"::warning::Private copy: not saved, {why}. The paid app keeps the last whole copy."); return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
