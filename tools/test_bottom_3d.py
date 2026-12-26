@@ -368,13 +368,13 @@ class Bottom3D(unittest.TestCase):
           };
           return {small:await go(.8), big:await go(100),
             partial:await go(16,'some'), all:await go(16,'all'),
-            nodata:await go(1,'nodata'), impossible:await go(120),
+            nodata:await go(1,'nodata'), impossible:await go(180),
             explicit:await go(.1,'',{z:14}), over:await go(100,'',{z:13})};
         }""")
-        for k, z in (("small", 13), ("big", 9), ("partial", 11), ("explicit", 14)):
+        for k, z in (("small", 13), ("big", 9), ("partial", 12), ("explicit", 14)):
             with self.subTest(k=k):
                 item = results[k]
-                self.assertLessEqual(len(item["calls"]), 12, item)
+                self.assertLessEqual(len(item["calls"]), 16, item)
                 self.assertEqual({t[0] for t in item["calls"]}, {z}, item)
                 self.assertEqual(len({tuple(t) for t in item["calls"]}), len(item["calls"]))
                 self.assertFalse(item["bad"])
@@ -430,6 +430,112 @@ class Bottom3D(unittest.TestCase):
         self.assertAlmostEqual(out["b"], 65.6168, places=4)
         self.assertFalse(out["wrong"])
         print("EXPLICIT_GATHER", json.dumps(out), flush=True)
+
+    def test_gather_auto_uses_sixteen_tiles_twelve_at_once(self):
+        out = self.js("""async () => {
+          const lat = Math.atan(Math.sinh(Math.PI * (1-2*824/2048))) * 180 / Math.PI;
+          const calls = [], tile = new Int16Array(258*258).fill(-40);
+          let active = 0, maximum = 0;
+          const m = await B.gather({lat, lon:0, nm:20, get:async (z,x,y) => {
+            calls.push([z,x,y]);
+            maximum = Math.max(maximum, ++active);
+            await new Promise(r => setTimeout(r, 1));
+            active--;
+            return tile;
+          }});
+          return {calls, maximum, width:m.w, height:m.h, missing:m.missing,
+            wrong:m.d.some(ft => Math.abs(ft-32.8084) > .0001 || !Number.isFinite(ft))};
+        }""")
+        print("AUTO_SIXTEEN", json.dumps(out), flush=True)
+        self.assertEqual(len(out["calls"]), 16)
+        self.assertEqual(len({tuple(t) for t in out["calls"]}), 16)
+        self.assertEqual({t[0] for t in out["calls"]}, {11})
+        self.assertEqual(len({t[1] for t in out["calls"]}), 4)
+        self.assertEqual(len({t[2] for t in out["calls"]}), 4)
+        self.assertLessEqual(out["maximum"], 12)
+        self.assertGreater(out["width"], 570)
+        self.assertGreater(out["height"], 570)
+        self.assertEqual(out["missing"], 0)
+        self.assertFalse(out["wrong"])
+
+    def test_lone_needles_use_raw_neighbors_before_doubt(self):
+        result = self.js("""() => {
+          const ft=3.28084;
+          const points=[
+            [8,8,320-212*ft,312], [13,9,320+212*ft,339],
+            [18,12,320-10*ft,320-10*ft], [22,8,320-16*ft,320-16*ft],
+            [0,17,320-80*ft,320], [30,0,320+80*ft,320+80*ft],
+            [7,20,320+100*ft,320], [0,0,320+80*ft,320], [13,21,320-100*ft,320],
+          ];
+          const changes=new Map(points.map(([x,y,value])=>[x+','+y,value]));
+          for (const [x,y,value] of [[7,8,312],[14,9,339],[30,1,NaN],[7,19,NaN]])
+            changes.set(x+','+y,value);
+          const o=grid(31,31,(x,y)=>changes.get(x+','+y) ?? 320,{mx:16,my:16});
+          // Make the stored Float32 control exactly one sample's spacing away.
+          o.mx=(320-o.d[8*31+22])/ft;
+          const raw=o.d.slice(), seen=new Map();
+          const color=(x,y,feet)=>{seen.set(x+','+y,feet);return [100,150,200];};
+          const l=start({...o,color});
+          const rows=points.slice(0,-1).map(([x,y,_,expected])=>{
+            // The exact-threshold input is rounded to Float32, as a gathered grid is.
+            const p=v.at(x,y), q=project(o,l,x,y,expected);
+            return {x,y,expected,paint:seen.get(x+','+y) ?? null,error:Math.hypot(p.x-q.x,p.y-q.y)};
+          });
+          const doubtful={...o,doubt:[[11,21,19,27]]};
+          const clean=raw.slice(); clean[21*31+13]=320;
+          const cleanImage=B.skin({...doubtful,d:clean}), image=B.skin(doubtful);
+          v.free(); c.replaceWith(c=c.cloneNode());
+          const look=start(doubtful), point=v.at(13,23), want=project(o,look,13,23,320);
+          return {rows,immutable:o.d.every((v,i)=>Object.is(v,raw[i])),
+            doubtfulError:Math.hypot(point.x-want.x,point.y-want.y),
+            sameSkin:image.data.every((v,i)=>v===cleanImage.data[i])};
+        }""")
+        print("NEEDLES", json.dumps(result), flush=True)
+        self.assertTrue(result["immutable"])
+        for row in result["rows"]:
+            with self.subTest(x=row["x"], y=row["y"]):
+                self.assertIsNotNone(row["paint"])
+                self.assertAlmostEqual(row["paint"], row["expected"], delta=.001)
+                if (row["x"], row["y"]) not in {(30,0),(7,20)}:
+                    self.assertLess(row["error"], .001)
+        self.assertLess(result["doubtfulError"], .001)
+        self.assertTrue(result["sameSkin"])
+
+    def test_doubt_clipped_at_model_corner_uses_known_ends(self):
+        out = self.js("""() => {
+          const depth=(x,y)=>450+2*(x-150)+4*(y-150), edge=150, end=260;
+          const o=grid(200,200,(x,y)=>x>edge&&y>edge?1600:depth(x,y),
+            {mx:32,my:32,doubt:[[edge,edge,end,end]]});
+          const image=B.skin(o), stripe = [], blank = [];
+          for (let y=151;y<200;y++) for(let x=151;x<200;x++) {
+            const i=4*(y*200+x);
+            if (!image.data[i+3]) blank.push([x,y]);
+            if (x===199) stripe.push(Array.from(image.data.slice(i,i+4)));
+          }
+          start(o);
+          const l=v.look({turn:180,tilt:85,zoom:2,x:188,y:188});
+          const pts=[[161,172],[198,199],[199,199],[179,199]];
+          const offsets=pts.map(([x,y])=>{
+            const a=(y-edge)/(end-edge), b=(x-edge)/(end-edge);
+            const h=a*(1-a), k=b*(1-b);
+            const ft=(h*depth(edge,y)+k*depth(x,edge))/(h+k);
+            const p=v.at(x,y), ref=project(o,l,x,y,ft);
+            return {x,y,out:p.out,error:Math.hypot(p.x-ref.x,p.y-ref.y)};
+          });
+          const strip = B.skin({...o,doubt:[[-5,150,260,260]]});
+          const cover = B.skin({...o,doubt:[[-5,-5,260,260]]});
+          return {blank:blank.length,stripe,offsets,strip:strip.data[4*(199*200+199)+3],
+            empty:cover.data.every(x=>x===0)};
+        }""")
+        print("CLIPPED_DOUBT", json.dumps({k:v for k,v in out.items() if k != "stripe"}), flush=True)
+        self.assertEqual(out["blank"], 0)
+        self.assertTrue(all(r == g == b and a == 255 for r,g,b,a in out["stripe"]))
+        self.assertEqual({p[0] for p in out["stripe"]}, {96,147})
+        self.assertEqual(out["strip"], 255)
+        self.assertTrue(out["empty"])
+        for p in out["offsets"]:
+            self.assertFalse(p["out"], p)
+            self.assertLess(p["error"], .05, p)
 
     def test_projection_peak_plain_and_canyon_at_nine_angles(self):
         out = self.js("""() => {
