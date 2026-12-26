@@ -52,9 +52,14 @@ async def phone(b, file=FILE, noaa=True, port=0, keep=None, extra=""):
         await route.fulfill(headers={"Access-Control-Allow-Origin": "*"}, json={"predictions": [{"t": (d0 + dt.timedelta(days=d, hours=h)).strftime("%Y-%m-%d %H:%M"), "v": str(v), "type": k} for d in range(4) for h, v, k in ((2.2, 9.9, "H"), (8.1, 8.8, "L"), (13.6, 9.9, "H"), (20.6, 8.8, "L"))]})
     await ctx.route("**/data/tides.json*", own); await ctx.route("https://api.tidesandcurrents.noaa.gov/**", noaa_); await ctx.route("https://api.weather.gov/**", lambda r: r.abort())
     return ctx
-async def tab(ctx, now=NOW, wait=1200):
+async def tab(ctx, now=NOW, wait=1200, wait_for="(sfcT.tides.data || []).length > 0"):
     pg = await ctx.new_page(); pg.set_default_timeout(8000); pg.on("pageerror", lambda e: errs.append(str(e)[:300])); await pg.clock.set_system_time(now)
-    await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(wait); return pg
+    await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(wait)
+    if not wait_for: return pg
+    for _ in range(40):   # a busy machine takes longer
+        if await pg.evaluate(wait_for): break
+        await pg.wait_for_timeout(200)
+    return pg
 LIST = "(sfcT.tides.data || []).map(q => [q.t, q.v, q.h])"
 def same(got, want): return len(got) >= len(want) > 5 and [x for x in got if want[0][0] <= x[0] <= want[-1][0]] == want
 NOAA_S = "(sfcT.tides.data || []).some(q => q.v > 8)"
@@ -116,7 +121,7 @@ OFF = "Object.defineProperty(navigator, 'onLine', { get: () => !localStorage.get
 QUIET = "localStorage.setItem('sfc.tgDay', JSON.stringify('2026-12-26'));"   # the day's tables count as saved ahead, so only what a catch asks for is asked
 async def storage(b):   # where the copy is kept, and what's said about it
     # the iPhone app: its pages have an address the browser's cache refuses
-    ctx = await phone(b, noaa=False, extra=OFF + "Cache.prototype.put = () => Promise.reject(new TypeError('scheme'));"); pg = await tab(ctx); said = await pg.evaluate(READY); await pg.evaluate("localStorage.setItem('off', '1')"); await pg.close(); ctx.file = None
+    ctx = await phone(b, noaa=False, extra=OFF + "Cache.prototype.put = () => Promise.reject(new TypeError('scheme'));"); pg = await tab(ctx, wait_for=READY + ".includes('through')"); said = await pg.evaluate(READY); await pg.evaluate("localStorage.setItem('off', '1')"); await pg.close(); ctx.file = None
     pg = await tab(ctx, NOW + dt.timedelta(days=40)); got = await pg.evaluate(LIST); check("the_iphone_app_has_it_with_no_signal", "through Fri, Apr 23" in said and same(got, pacific("TWC0419", dt.date(2027, 2, 3))), [said, got[:2]]); await pg.close()
     # its last days, no signal
     pg = await tab(ctx, NOW + dt.timedelta(days=116)); said = await pg.evaluate(READY); check("the_last_days_are_said_too", "through Fri, Apr 23" in said, said); await pg.close()

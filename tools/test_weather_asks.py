@@ -37,16 +37,17 @@ if (!localStorage.getItem('sfc.test')) {
     'sfc.tipsSeen':'1','sfc.state':JSON.stringify({port:2,mode:'gray',cur:'off'})});
 }
 const net = window.net = {
-  calls:[], held:[], hold:[], status:{}, retry:{}, grid:'A', wind:8, event:'Gale Warning',
+  calls:[], site:[], held:[], hold:[], status:{}, retry:{}, grid:'A', wind:8, event:'Gale Warning',
   count(s) { return this.calls.filter(u => u.includes(s)).length; },
   counts() { const c={}; for (const u of this.calls) c[u]=(c[u]||0)+1; return c; },
+  first(n) { this.held.splice(0, n).forEach(f => f()); },
   release() { this.hold=[]; this.held.splice(0).forEach(f => f()); }
 };
 const realFetch = window.fetch.bind(window);
 window.fetch = async (input, opts) => {
   const u = new URL(input.url || input, location.href), path = u.pathname;
   const pier = u.origin === 'https://api.tidesandcurrents.noaa.gov';
-  if (!pier && u.origin !== 'https://api.weather.gov') return realFetch(input, opts);
+  if (!pier && u.origin !== 'https://api.weather.gov') { net.site.push(path); return realFetch(input, opts); }
   const key = pier ? u.searchParams.get('product') : path.split('/')[1];
   if (key === "predictions") net.tables = (net.tables || 0)+1;
   else net.calls.push(u.href);
@@ -441,8 +442,55 @@ async def normal(ctx):
     await expect(pg, "one hour wind boundary", "net.count('/gridpoints/')===1 && !net.count('/zones/')")
     await expect(pg, "tide fallback remains independent", "net.tables>0")
     await pg.evaluate("net.calls=[];w.setPort(12);Promise.all([ask(),w.loadLive(true)])")
-    await expect(pg, "Mexican harbor uses wind map and piers only", """
-        !net.count('api.weather.gov') && net.count('product=wind')===4 && text('mfText').includes('Mexican waters')""")
+    await expect(pg, "Mexican harbor has the wind map's forecast, and the warnings and live wind of the whole chart", """
+        net.count('/alerts/')===1 && net.count('/stations/')===7 && net.count('product=wind')===4 &&
+        net.count('api.weather.gov')===8 && text('mfText').includes('Mexican waters')""")
+    await pg.evaluate("net.event='Storm Warning';w.loadAlerts()")
+    await expect(pg, "a warning issued since reaches a phone with a Mexican harbor", "read('alerts').list.some(a=>a.event==='Storm Warning')")
+
+
+async def weak(ctx):   # a signal so weak that every answer takes longer than the 15 seconds
+    pg = await ready(ctx)
+    await pg.evaluate("w.loadMarine().then(()=>{net.wind=11;w.setPort(1);return w.loadForecast(true)}).then(()=>w.setPort(2))")
+    await move(pg, 1000)
+    await pg.evaluate("net.calls=[];net.hold=['gridpoints','zones','alerts'];net.wind=14;net.event='Storm Warning';void ask()")
+    await pg.evaluate("window.planned=null;void w.planForecast(w.ports[2]).then(f=>planned=f.wind[0][2])")
+    await pg.wait_for_timeout(100)
+    await expect(pg, "a trip plan doesn't wait for a request when the saved forecast is fresh", "planned===8*1.852")
+    await pg.evaluate("w.setPort(1)")
+    await expect(pg, "another harbor shows its own", "strip()==='11'")
+    await pg.evaluate("w.setPort(2)")
+    await expect(pg, "back at a harbor, its saved forecast shows while the new one is on its way", "strip()==='8' && !text('fcNote').includes('saved copy')")
+    await move(pg, 17000)
+    await pg.evaluate("window.n=net.held.length;net.wind=19;net.event=null;void ask()")
+    await pg.evaluate("net.first(n)")
+    await until(pg, "fc().at===Date.now()")
+    await expect(pg, "a late answer counts while a newer request is still out", """
+        strip()==='14' && text('mfText').includes('14 knots') && read('alerts').list.some(a=>a.event==='Storm Warning')""")
+    await move(pg, 40000)
+    await pg.evaluate("net.release()")
+    await until(pg, "fc().at===Date.now()")
+    await expect(pg, "and the newer answer has the last word", "strip()==='19' && text('mfText').includes('19 knots') && !read('alerts').list.length")
+    await pg.evaluate("net.calls=[];net.site=[];net.hold=['gridpoints','zones','alerts'];tap()")
+    await until(pg, "net.count('/alerts/') && net.count('/gridpoints/') && net.site.includes(new URL('data/app.json',location.href).pathname)")
+    for i, t in enumerate((57000, 74000)):
+        await move(pg, t)
+        await pg.evaluate("tap()")
+        await pg.wait_for_timeout(200)
+        await expect(pg, f"another tap {t//1000 - 40} seconds on asks for the weather again and for nothing else", f"""
+            net.count('/alerts/')==={i + 2} && net.count('/gridpoints/')==={i + 2} && net.site.filter(p=>p.endsWith('/data/app.json')).length===1""")
+    await pg.evaluate("net.release()")
+    await until(pg, "!w.busy")
+    await expect(pg, "and Refresh ends with what came", "/warnings, forecasts|warnings and forecasts/i.test(text('toast')) && /checked just now/i.test(text('toast'))")
+
+
+async def words(ctx):
+    pg = await ready(ctx)
+    await pg.evaluate("net.status.gridpoints=500;w.loadForecast(true)")
+    await expect(pg, "forecast copy with a signal", "text('fcNote').includes('(saved copy; couldn’t check just now)')")
+    await pg.evaluate("Object.defineProperty(navigator,'onLine',{value:false,configurable:true});net.status={gridpoints:0,zones:0};Promise.all([w.loadForecast(true),w.loadMarine(true)])")
+    await expect(pg, "forecast copy without one", "text('fcNote').includes('(saved copy; no connection)')")
+    await expect(pg, "no marine copy and no signal", "text('mfText').includes('The NWS marine forecast needs a connection.')")
 
 
 async def main():
@@ -450,7 +498,7 @@ async def main():
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
         for scenario, *args in [(sharing,), (timing,), (warnings,), (retry, 403), (retry, 429),
-                                (paused,), (limits,), (clocks,), (addresses,), (age,), (normal,)]:
+                                (paused,), (limits,), (clocks,), (addresses,), (age,), (normal,), (weak,), (words,)]:
             ctx = await browser.new_context(service_workers="block", timezone_id="America/Los_Angeles",
                                             viewport={"width": 390, "height": 844}, is_mobile=True)
             await ctx.route("**/*", route)

@@ -4514,13 +4514,13 @@ var windOkAt = 0;
 const forecastKey = port => { const p = harborPoint(3, port); return p && `fc.${p.lat},${p.lng}`; };
 const forecastCopy = key => fcLast?.key === key ? fcLast.data : store.get(key, null);
 const gridChecks = new Map();
-async function forecastGrid(p, current) {
+async function forecastGrid(p, still) {   // the harbor's forecast page; its saved address is looked up again when it's over 30 days old, not found or has no wind in it, at most once an hour
   const pos = `${p.lat},${p.lng}`, key = 'fcgrid.' + pos, date = 'fcgridAt.' + pos, check = 'fcgridCheck.' + pos;
   const valid = u => typeof u === 'string' && u.startsWith('https://api.weather.gov/gridpoints/');
   const saved = store.get(key), at = store.get(date), now = Date.now();
   let grid = valid(saved) ? saved : null, looked = false;
   async function lookup() {
-    if (looked || !current() || nwsPaused()) return null;
+    if (looked || !still() || nwsPaused()) return null;
     looked = true;
     if (grid) {
       const last = gridChecks.get(pos) ?? store.get(check);
@@ -4529,14 +4529,14 @@ async function forecastGrid(p, current) {
     }
     const pt = await getJSON('https://api.weather.gov/points/' + pos, NWS_H);
     const url = pt?.properties?.forecastGridData;
-    if (!current() || !valid(url)) return null;
+    if (!still() || !valid(url)) return null;
     if (store.set(key, url)) store.set(date, Date.now());
     return url;
   }
   if (!grid || !Number.isFinite(at) || at > now || now - at > 30 * 864e5) {
     grid = await lookup().catch(() => null) || grid;
   }
-  while (grid && current()) {
+  while (grid && still()) {
     try {
       const pr = (await getJSON(grid, NWS_H))?.properties;
       if (Array.isArray(pr?.windSpeed?.values) && pr.windSpeed.values.some(v => Number.isFinite(v?.value))) return pr;
@@ -4571,20 +4571,17 @@ async function loadForecast(force, port = SP.ports[S.port]) {
     else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = W ? 'The wind map has no forecast for this harbor right now.' : 'Loading the wind map…'; }
     if (here()) renderMarine(); return;
   }
-  if (!weatherRequests.has(key) && cached && !force && !nwsPaused() && Date.now() - cached.at < 3600e3) {
-    if (here()) renderForecast(cached); return;
-  }
-  return weatherAsk(key, async current => {
+  if (cached && !force && Date.now() - cached.at < 3600e3) { if (here()) renderForecast(cached, nwsPaused()); return; }   // (a request that is out draws its own answer)
+  return weatherAsk(key, async ({ still, take, last }) => {
     try {
-      const pr = await forecastGrid(p, current);
-      if (!current()) return;
+      const pr = await forecastGrid(p, still);
       const ser = k => ((pr[k] && pr[k].values) || []).map(v => { const [a, b] = v.validTime.split('/'); return [Date.parse(a), isoDur(b), v.value]; });
       const data = { at: Date.now(), updated: pr.updateTime, wind: ser('windSpeed'), gust: ser('windGust'), dir: ser('windDirection'), wave: ser('waveHeight'), per: ser('wavePeriod'), swell: ser('primarySwellHeight'), swellDir: ser('primarySwellDirection') };
-      if (data.wind.some(([t, duration, speed]) => Number.isFinite(t) && duration > 0 && Number.isFinite(speed))) return publish(data);
+      if (data.wind.some(([t, duration, speed]) => Number.isFinite(t) && duration > 0 && Number.isFinite(speed))) return take() ? publish(data) : undefined;
     } catch (e) { /* use the saved forecast */ }
-    if (!current() || !here()) return;
-    fcTried = key; homeHook('draw');
-    if (cached) renderForecast(cached, true);
+    if (!last() || !here()) return;
+    const copy = forecastCopy(key); fcTried = key; homeHook('draw');   // (read now: an answer to an earlier request can have come in meanwhile)
+    if (copy) renderForecast(copy, true);
     else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; }
   });
 }
@@ -4613,7 +4610,7 @@ function renderForecast(f, stale) {
   const up = f.updated && Number.isFinite(issuedMs(f.updated, f.src === 'grid' ? null : f.at)) ? fmtStamp.format(new Date(issuedMs(f.updated, f.src === 'grid' ? null : f.at))) : '';
   $('#fcNote').innerHTML = (cols.length ? '' : 'The forecast saved on this phone has ended. A new one needs a connection. ') + (f.src === 'grid'
     ? `Forecast for 3 nm off ${esc(port.n)} from the wind map: the National Hurricane Center’s offshore forecast (the NWS has no point forecast for Mexican waters), wave period from NOAA’s WaveWatch III${up ? `, built ${esc(up)}` : ''}${stale ? ' (saved copy)' : ''}.`
-    : `NWS forecast for 3 nm off ${esc(port.n)}${up ? `, issued ${esc(up)}` : ''}${stale ? ' (saved copy; no connection)' : ''}.`)
+    : `NWS forecast for 3 nm off ${esc(port.n)}${up ? `, issued ${esc(up)}` : ''}${stale ? navigator.onLine === false ? ' (saved copy; no connection)' : ' (saved copy; couldn’t check just now)' : ''}.`)
     + ' Arrows point where the wind blows; colors go green under 10 kn, gold 10–15, orange 15–20, red 20+.';
   $('#fcBox').hidden = false;
 }
@@ -5260,7 +5257,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
 async function planForecast(port) {   // the same NWS forecast the Today tab shows; fetched again if it's over 3 hours old
   const p = harborPoint(3, port); if (!p) return null;
   const key = `fc.${p.lat},${p.lng}`; let f = forecastCopy(key);
-  if (weatherRequests.has(key) || !f || Date.now() - f.at > 3 * 3600e3) f = await loadForecast(true, port) || forecastCopy(key);
+  if (!f || Date.now() - f.at > 3 * 3600e3) f = await loadForecast(true, port) || forecastCopy(key);
   return f;
 }
 // a range in the planner's words: "6–9", and one number when its two ends are the same ("wind 8 kn", never "8–8 kn")
@@ -6637,17 +6634,19 @@ $('#planDays').addEventListener('change', e => { if (e.target.id === 'planDate' 
 
 // ---------- live weather: NWS marine warnings, the NWS marine forecast and live wind (api.weather.gov, NOAA CO-OPS) ----------
 const NWS_H = { headers: { Accept: 'application/geo+json' } };
-// A stuck request's callers follow its replacement, even if the first request never answers.
-const weatherRequests = new Map();
+// One request at a time for the same thing: an ask within 15 seconds waits for the one that is out. After that a new one goes out, and whoever waited for the first
+// waits for that one. An answer counts whenever it comes, unless a newer request's is already in: on a weak signal every answer can take longer than 15 seconds
+const weatherRequests = new Map(), weatherIn = new Map(); let weatherN = 0;
 const stillAsking = at => Date.now() >= at && Date.now() - at < 15000;
 function weatherAsk(key, ask) {
   const old = weatherRequests.get(key);
   if (old && stillAsking(old.at)) return old.promise;
-  const request = { at: Date.now() }, current = () => weatherRequests.get(key) === request;
+  const request = { at: Date.now(), n: ++weatherN }, last = () => weatherRequests.get(key) === request;
+  const still = () => !(weatherIn.get(key) > request.n), take = () => still() && !!weatherIn.set(key, request.n);
   request.promise = new Promise((resolve, reject) => { request.resolve = resolve; request.reject = reject; });
   weatherRequests.set(key, request);
   if (old) old.resolve(request.promise);
-  ask(current).finally(() => { if (current()) weatherRequests.delete(key); }).then(request.resolve, request.reject);
+  ask({ still, take, last }).finally(() => { if (last()) weatherRequests.delete(key); }).then(request.resolve, request.reject);
   return request.promise;
 }
 
@@ -6664,7 +6663,7 @@ function pauseNws(r) {
   else if (after && /[a-z]/i.test(after) && Number.isFinite(Date.parse(after))) ms = Date.parse(after) - now;
   nwsUntil = Math.max(nwsPauseEnd(), now + Math.max(0, Math.min(ms, 3600e3)));
   store.set('nwsPause', nwsUntil);
-  if (nwsUntil > now && !homeMx()) {
+  if (nwsUntil > now && !homeMx()) {   // what is on the screen says so (a Mexican harbor's comes from the wind map)
     if (mfAsked) renderMarine();
     const key = forecastKey(SP.ports[S.port]), copy = key && forecastCopy(key);
     if (copy) renderForecast(copy, true);
@@ -6720,7 +6719,6 @@ function retryAlerts() {
   if (alertRetryAt && Date.now() >= alertRetryAt && document.visibilityState === 'visible') loadAlerts();
 }
 function loadAlerts(manual = false) {
-  if (homeMx()) return Promise.resolve(false);
   const retry = !!alertRetryAt && !manual;
   if (retry && (Date.now() < alertRetryAt || document.visibilityState !== 'visible')) return Promise.resolve(false);
   clearTimeout(alertRetryTimer); alertRetryAt = 0;
@@ -6973,16 +6971,16 @@ async function loadMarine(force, keep = 30 * 60e3) {
     if (!weatherRequests.has(key) && c && !force && Date.now() - c.at < keep) {
       MF[z] = nwsPaused() ? { ...c, stale: true } : c; return;
     }
-    return weatherAsk(key, async current => {
+    return weatherAsk(key, async ({ take, last }) => {
       if (c) MF[z] = c;
       renderMarine();
       try {
         const p = (await getJSON('https://api.weather.gov/zones/coastal/' + z + '/forecast', NWS_H)).properties || {};
-        if (!current()) return;
         if (!p.periods?.length) throw new Error('no periods');
+        if (!take()) return;
         MF[z] = { at: Date.now(), updated: p.updated, periods: p.periods.slice(0, 6).map(x => [String(x.name || ''), String(x.detailedForecast || '')]) };
-        store.set(key, MF[z]);
-      } catch (e) { if (current() && c) MF[z] = { ...c, stale: true }; }
+        store.set(key, MF[z]); renderMarine();   // (at once: whoever asked may be waiting for a newer request)
+      } catch (e) { if (last() && MF[z]) MF[z] = { ...MF[z], stale: true }; }
     }).then(renderMarine);
   }));
   renderMarine();
@@ -6994,7 +6992,7 @@ function renderMarine() {
   if (!zones.length) { el.innerHTML = '<p class="fine">The NWS writes no zone forecast for Mexican waters. The wind and seas above are the National Hurricane Center’s offshore forecast.</p>'; return; }
   $$('#mfZone button').forEach(b => b.classList.toggle('on', +b.dataset.z === mfPick));
   if (!f) {
-    el.innerHTML = '<p class="fine">' + (weatherRequests.has('mf.' + z) && !nwsPaused() ? 'Loading the NWS marine forecast…' : 'Couldn’t load the NWS marine forecast right now.') + '</p>';
+    el.innerHTML = '<p class="fine">' + (navigator.onLine === false ? 'The NWS marine forecast needs a connection.' : !mfAsked || weatherRequests.has('mf.' + z) && !nwsPaused() ? 'Loading the NWS marine forecast…' : 'Couldn’t load the NWS marine forecast right now.') + '</p>';
     return;
   }
   el.innerHTML = f.periods.slice(0, 4).map(([n, t]) => { const [main, wave] = t.split(/Wave Detail:/i);
@@ -7014,7 +7012,6 @@ const val = o => o && o.value != null && !/^[XQB]$/.test(o.qualityControl || '')
 async function liveObs([id, name, lat, lon, src]) {
   try {
     if (src === 'nws') {
-      if (homeMx()) return null;
       const p = (await getJSON(`https://api.weather.gov/stations/${id}/observations/latest`, NWS_H)).properties, kmh = val(p.windSpeed);
       if (kmh == null) return null;
       return { id, name, lat, lon, live: true, t: Date.parse(p.timestamp), kn: kmh / 1.852, dir: val(p.windDirection), gust: val(p.windGust) != null ? val(p.windGust) / 1.852 : null,
@@ -7027,9 +7024,9 @@ async function liveObs([id, name, lat, lon, src]) {
 }
 function loadLive(force) {
   if (!weatherRequests.has('live') && !force && LIVE.length && Date.now() - liveAt < 10 * 60e3) return Promise.resolve();
-  return weatherAsk('live', async current => {
+  return weatherAsk('live', async ({ take }) => {
     const got = await Promise.all(LIVE_ST.map(liveObs));
-    if (!current()) return;
+    if (!take()) return;
     const ok = got.filter(o => o && Number.isFinite(o.t) && Number.isFinite(o.kn) && o.kn >= 0 && o.kn <= 80 && Date.now() - o.t < 4 * 3600e3);
     for (const o of ok) if (o.gust != null && (o.gust < o.kn || o.gust > 100)) o.gust = null;
     if (ok.length) liveAt = Date.now();
@@ -12265,20 +12262,18 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
 }
 // ↻ Refresh: everything new, right now. Home-screen apps have no reload button, and boats come back into signal after hours away.
 // Gets the newest temps, buoys, currents, warnings, forecasts and live wind, sends saved feedback, and installs a newer app if there is one.
-let refreshing = null, refreshStarted = 0, refreshPort;
+let refreshing = null;
 function refreshAll() {
-  const key = forecastKey(SP.ports[S.port]);
-  if (refreshing && key === refreshPort && stillAsking(refreshStarted)) {
-    const pending = ['alerts', key, ...portZones().map(z => 'mf.' + z)].map(k => weatherRequests.get(k));
-    if (pending.every(r => !r || stillAsking(r.at))) return refreshing;
+  if (refreshing) {   // still at it: only the weather requests that haven't answered are looked at again, and one that has been out over 15 seconds is sent again
+    const key = forecastKey(SP.ports[S.port]);
+    if (weatherRequests.has('alerts')) loadAlerts(true); if (key && weatherRequests.has(key)) loadForecast(true); if (portZones().some(z => weatherRequests.has('mf.' + z))) loadMarine();
+    return refreshing;
   }
-  refreshStarted = Date.now(); refreshPort = key;
   const btns = $$('[data-refresh]'); btns.forEach(b => b.classList.add('spin'));
-  const run = (async () => {
+  refreshing = (async () => {
     if (navigator.onLine === false) { toast('No signal. Showing what’s saved on your phone.', 4000); return; }
     toast('Refreshing…', 0); const t0 = Date.now();
     const [{ fresh, ok, warnings, forecast }, newApp] = await Promise.all([refreshData(true), swCheck(), loadMarine(true), loadLive(true), loadTides()]);
-    if (refreshing !== run) return;
     if (noSea()) { toast(`${noSea()}. No newer ocean data was loaded.`, 6000); fbFlush(); tidePrefetch(); crewPoll(true); return; }
     if (!ok) { toast('Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.', 5000); return; }
     fbFlush(); tidePrefetch(); crewPoll(true);
@@ -12294,10 +12289,8 @@ function refreshAll() {
     const chk = (did.length ? ` ${and(did).replace(/^./, x => x.toUpperCase())} checked just now.` : '') + (miss.length ? ` Couldn’t check ${and(miss)} just now.` : '');
     toast(`${fresh ? 'Updated ✓ New temps' : 'Temps'} from the ${built} update${fresh ? '' : ' (new ones about every hour)'}`
       + `${cur ? `. Radar grids · ${cur}` : ''}.${chk}`, 7000);
-  })().catch(() => { if (refreshing === run) toast('Couldn’t refresh everything. Try again in a minute.', 4000); }).finally(() => {
-    if (refreshing === run) { refreshing = null; btns.forEach(b => b.classList.remove('spin')); }
-  });
-  refreshing = run; return run;
+  })().catch(() => toast('Couldn’t refresh everything. Try again in a minute.', 4000)).finally(() => { refreshing = null; btns.forEach(b => b.classList.remove('spin')); });
+  return refreshing;
 }
 $$('[data-refresh]').forEach(b => b.onclick = () => refreshAll());
 // warnings every 10 minutes; live wind too when it's on screen
