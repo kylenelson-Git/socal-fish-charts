@@ -64,6 +64,17 @@ HELPERS = r"""() => {
   };
   window.deepFixture = () => {
     const gauss = (t, q) => Math.exp(-((t / q) ** 2));
+    const hash = (x, y) => {
+      let n = Math.imul(x, 1183186591) ^ Math.imul(y, 458671337);
+      n = Math.imul(n ^ (n >>> 15), 668265263);
+      return (n >>> 0) / 2147483648 - 1;
+    };
+    const mix = (a, b, t) => a * (1-t) + b * t;
+    const noise = (x, y, scale) => {
+      const a = x * scale, b = y * scale, i = Math.floor(a), j = Math.floor(b);
+      const u = a-i, v = b-j, s = u*u*(3-2*u), t = v*v*(3-2*v);
+      return mix(mix(hash(i,j), hash(i+1,j), s), mix(hash(i,j+1), hash(i+1,j+1), s), t);
+    };
     const depths = [0,30,60,120,240,480,900,1500,2600,4200];
     const colors = [[205,60,50],[236,120,60],[246,190,80],[236,226,110],[140,205,110],
       [80,190,170],[70,150,205],[60,110,185],[45,75,150],[30,45,105]];
@@ -75,23 +86,25 @@ HELPERS = r"""() => {
     };
     return grid(768, 768, (i, j) => {
       const x = i / 767, y = j / 767;
-      const shore = .72 - .15 * y + .055 * Math.sin(7 * y) + .07 * gauss(y - .43, .095);
+      const shore = .72 - .15 * y + .055 * Math.sin(7 * y) + .07 * gauss(y - .43, .095)
+        + .009 * noise(.8,y,38) + .012 * noise(.6,y,12);
       const inland = x - shore;
       if (inland > 0) {
-        const hills = .36 + .15 * Math.sin(91 * x + 40 * y) * Math.cos(72 * y - 19 * x)
-          + .12 * Math.sin(196 * x - 154 * y) * Math.sin(118 * y + 27 * x);
-        return -155 * (1 - Math.exp(-inland * 51)) * hills;
+        const hills = .48 + .23 * noise(x,y,18) + .19 * noise(x,y,47)
+          + .12 * noise(x,y,107) + .05 * noise(x,y,233);
+        return -245 * (1 - Math.exp(-inland * 55)) * hills;
       }
-      const sea = -inland, canyonAxis = .25 + .68 * sea + .035 * Math.sin(23 * sea);
-      const channel = gauss(y - canyonAxis, .023 + .04 * sea) * 1590
+      const sea = -inland, deep = 4400 * (1 - Math.exp(-4.5 * sea));
+      const canyonAxis = .25 + .67 * sea + .035 * Math.sin(23 * sea) + .017 * noise(x,y,13);
+      const channel = gauss(y - canyonAxis, .017 + .039 * sea) * 1650
         * Math.min(1, sea * 13) * Math.exp(-sea * 1.7);
-      const bankAxis = .64 + .55 * (x - .38) ** 2 + .18 * (x - .38);
-      const bank = gauss(y - bankAxis, .064) * gauss(x - .35, .205) * 2230;
-      const gullies = gauss(y - bankAxis - .065, .069) * gauss(x - .34, .24)
-        * (130 * Math.sin(242 * x + 69 * y) + 65 * Math.sin(374 * x - 37 * y));
-      const ripples = (15 * Math.sin(97 * x + 216 * y)
-        + 22 * Math.sin(219 * (x + .13 * Math.sin(15 * y)))) * Math.min(1, sea * 25);
-      return Math.max(12, 4400 * (1 - Math.exp(-4.5 * sea)) + channel - bank + gullies + ripples);
+      const bankAxis = .65 + .55 * (x - .38) ** 2 + .22 * (x - .38) + .02 * noise(x,y,11);
+      const bankCover = gauss(x - .34, .20);
+      const bank = gauss(y - bankAxis, .064) * bankCover * Math.min(2220,.82 * deep);
+      const gullies = gauss(y - bankAxis - .067, .063) * bankCover
+        * (165 * noise(x + .35*y, .14*y, 85) + 70 * noise(x, .28*y, 135));
+      const rough = 78 * noise(x,y,28) + 34 * noise(x,y,72) + 14 * noise(x,y,146);
+      return Math.max(8, deep + channel - bank + gullies + rough * Math.min(1, sea * 20));
     }, {mx: 88, my: 88, color: palette, land: [112,122,92]});
   };
 }"""
@@ -228,7 +241,12 @@ class Bottom3D(unittest.TestCase):
                 r.abort("blockedbyclient")
 
         ctx.route("**/*", route)
-        ctx.route_web_socket("**/*", lambda ws: ws.close(code=1008, reason="No socket access"))
+
+        def deny_socket(ws):
+            denied.append(ws.url)
+            ws.close(code=1008, reason="No socket access")
+
+        ctx.route_web_socket("**/*", deny_socket)
         ctx.on("weberror", lambda error: errors.append(str(error.error)))
         page = ctx.new_page()
         page.set_default_timeout(5000)
@@ -277,18 +295,24 @@ class Bottom3D(unittest.TestCase):
           });
           canvas.getContext = native.bind(canvas);
           document.createElement = create;
-          const supported = B.can();
-          return {actual, cases, supported};
+          let probe;
+          HTMLCanvasElement.prototype.getContext = function (...args) {
+            probe = native.apply(this,args);
+            return probe;
+          };
+          const supported = B.can(), released = probe.isContextLost();
+          return {actual, cases, supported, released};
         }""")
         self.assertFalse(actual["actual"])
         self.assertTrue(actual["supported"])
+        self.assertTrue(actual["released"])
         self.assertEqual(actual["cases"], [[False, 1, True], [False, 1, True],
             [True, 1, True], [True, 1, True], [False, 0, True], [False, 0, True]])
 
     def test_gather_native_samples_and_coordinates(self):
         info = self.js("""async () => {
           const z = 12, n = 256 * 2 ** z, R = 6378137;
-          const lat = 17, lon = 360 * 200 / 4096 - 180, nm = 14;
+          const lat = 17, lon = 360 * 200 / 4096 - 180, nm = 12;
           const asked = [];
           const value = (gx, gy) => ((3 * gx + 5 * gy) % 509) - 254;
           const m = await B.gather({lat, lon, nm, z, get: async (zz, xx, yy) => {
@@ -308,20 +332,21 @@ class Bottom3D(unittest.TestCase):
           return {asked, missing:m.missing, worst, w:m.w,h:m.h, mx:m.mx,my:m.my,
             meters: 2*Math.PI*R*Math.cos(lat*Math.PI/180)/n, typed:m.d instanceof Float32Array,
             edges: [fx(m.lon0)-x0, fy(m.lat1)-y0, fx(m.lon1)-x0-m.w+1, fy(m.lat0)-y0-m.h+1],
-            center: [Math.abs(fx(lon)-x0-m.w/2+.0), Math.abs(fy(lat)-y0-m.h/2+.0)],
+            center: [Math.abs(fx(lon)-x0-m.w/2), Math.abs(fy(lat)-y0-m.h/2)],
             span: [(fx(m.lon1)-fx(m.lon0))*m.mx, (fy(m.lat0)-fy(m.lat1))*m.my]};
         }""")
         self.assertEqual(info["missing"], 0)
         self.assertTrue(info["typed"])
         self.assertLess(info["worst"], 0.0001)
         self.assertEqual(len({tuple(k) for k in info["asked"]}), len(info["asked"]))
+        self.assertEqual(len(info["asked"]), 12)
         self.assertEqual({t[0] for t in info["asked"]}, {12})
         for pitch in ("mx", "my"):
             self.assertAlmostEqual(info[pitch], info["meters"], places=5)
         for edge in info["edges"]:
             self.assertAlmostEqual(edge, .5, places=6)
         self.assertTrue(all(e <= .51 for e in info["center"]), info)
-        self.assertTrue(all(abs(s - 14 * 1852) <= 2 * info["mx"] for s in info["span"]), info)
+        self.assertTrue(all(abs(s - 12 * 1852) <= 2 * info["mx"] for s in info["span"]), info)
 
     def test_gather_auto_limit_partial_and_all_failed(self):
         results = self.js("""async () => {
@@ -341,9 +366,9 @@ class Bottom3D(unittest.TestCase):
                 bad: m.d.some(e => Number.isFinite(e) && Math.abs(e - 32.8084) > .0001)};
             } catch(e) { return {calls, failure:e.message}; }
           };
-          return {small:await go(.8), big:await go(120),
+          return {small:await go(.8), big:await go(100),
             partial:await go(16,'some'), all:await go(16,'all'),
-            nodata:await go(1,'nodata'), impossible:await go(1000),
+            nodata:await go(1,'nodata'), impossible:await go(120),
             explicit:await go(.1,'',{z:14}), over:await go(100,'',{z:13})};
         }""")
         for k, z in (("small", 13), ("big", 9), ("partial", 11), ("explicit", 14)):
@@ -354,6 +379,7 @@ class Bottom3D(unittest.TestCase):
                 self.assertEqual(len({tuple(t) for t in item["calls"]}), len(item["calls"]))
                 self.assertFalse(item["bad"])
         self.assertIn(0, {t[1] for t in results["partial"]["calls"]})
+        self.assertEqual(len(results["big"]["calls"]), 12)
         self.assertGreater(results["partial"]["lon"][1], 180)
         item = results["partial"]
         self.assertEqual(item["missing"], 2)
@@ -388,6 +414,8 @@ class Bottom3D(unittest.TestCase):
                 self.assertFalse(c["out"])
                 self.assertLessEqual(c["err"], 2)
         self.assertTrue(out["outside"]["out"])
+        print("PROJECTION", json.dumps(dict(points=len(out["checks"]),
+            max_css_error=max(c["err"] for c in out["checks"]))), flush=True)
 
     def test_gap_exact_four_native_cells_pixels_and_pick(self):
         out = self.js("""async () => {
@@ -450,6 +478,28 @@ class Bottom3D(unittest.TestCase):
         self.assertTrue(all(r == g == b and a == 255 for r, g, b, a in stripes))
         self.assertGreaterEqual(len({p[0] for p in stripes}), 2)
 
+    def test_overlapping_doubt_never_uses_another_boxes_interior(self):
+        out = self.js("""() => {
+          const boxes = [[4,4,15,15],[9,7,20,19]];
+          const plane = (x,y) => 320 + 2*x + 5*y;
+          const inDoubt = (x,y) => boxes.some(([a,b,c,d]) => a<x&&b<y&&c>x&&d>y);
+          const o = grid(25,25,(x,y) => inDoubt(x,y) ? (x%2 ? 8000 : -5000) : plane(x,y),
+            {doubt:boxes});
+          const l=start(o), points=[[5,6],[10,6],[18,13],[22,12]];
+          const errors=points.map(([x,y])=>{
+            const a=v.at(x,y), b=project(o,l,x,y,plane(x,y));
+            return Math.hypot(a.x-b.x,a.y-b.y);
+          });
+          const original=B.skin(o);
+          const changed=B.skin({...o,d:grid(25,25,(x,y)=>inDoubt(x,y)?9999:plane(x,y)).d});
+          const unsupported=B.skin({...o,doubt:[[-1,-1,25,25]]});
+          return {errors, overlapGap:v.at(10,8).out,
+            independent:original.data.every((v,i)=>v===changed.data[i]),
+            unsupported:unsupported.data.every(v=>v===0)};
+        }""")
+        self.assertTrue(out["independent"] and out["unsupported"] and out["overlapGap"])
+        self.assertTrue(all(e is not None and e < .05 for e in out["errors"]), out)
+
     def test_land_cap_callback_and_light_direction(self):
         out = self.js("""async () => {
           const o = grid(41,41,()=>-1500,{land:[90,122,80],color:()=>[12,2,220]});
@@ -492,6 +542,7 @@ class Bottom3D(unittest.TestCase):
         self.assertGreater(out["hidden"], 0)
         self.assertEqual(out["bad"], 0)
         self.assertIsNone(out["offscreen"])
+        print("PICK", json.dumps(out), flush=True)
 
     def test_mouse_wheel_keyboard_and_look_limits(self):
         initial = self.js("() => start(grid(41,31))")
@@ -502,9 +553,22 @@ class Bottom3D(unittest.TestCase):
         drag = self.js("() => v.look()")
         self.assertNotEqual(initial["turn"], drag["turn"])
         self.assertNotEqual(initial["tilt"], drag["tilt"])
+        self.page.keyboard.down("Shift")
+        self.page.mouse.down()
+        self.page.mouse.move(280, 345)
+        self.page.mouse.up()
+        self.page.keyboard.up("Shift")
+        pan = self.js("() => v.look()")
+        self.assertNotEqual((pan["x"],pan["y"]), (drag["x"],drag["y"]))
+        self.assertEqual((pan["turn"],pan["tilt"]), (drag["turn"],drag["tilt"]))
         self.page.mouse.wheel(0, -250)
         self.page.wait_for_function(f"v.look().zoom > {drag['zoom']}")
         self.page.locator("canvas").focus()
+        before = self.js("() => v.look()")
+        self.page.keyboard.press("Shift+ArrowLeft")
+        pan = self.js("() => v.look()")
+        self.assertNotEqual(pan["x"], before["x"])
+        self.assertEqual(pan["turn"], before["turn"])
         for key, name in (("ArrowLeft", "turn"), ("ArrowUp", "tilt"),
                           ("+", "zoom"), ("ArrowRight", "turn"),
                           ("ArrowDown", "tilt"), ("-", "zoom")):
@@ -523,6 +587,7 @@ class Bottom3D(unittest.TestCase):
         def touch(kind, *coords):
             cdp.send("Input.dispatchTouchEvent", {
                 "type": kind, "touchPoints": [dict(x=x, y=y, id=i) for i, x, y in coords]})
+            self.js("() => ready()")
             return self.js("() => v.look()")
 
         initial = self.js("() => v.look()")
@@ -537,12 +602,18 @@ class Bottom3D(unittest.TestCase):
         pan = touch("touchMove", (1,138,295), (2,268,295))
         self.assertAlmostEqual(pan["zoom"], pinch["zoom"], delta=.015)
         self.assertNotEqual(pan["y"], pinch["y"])
-        self.assertEqual(touch("touchEnd", (1,138,295)), pan)
+        self.assertEqual(touch("touchEnd", (2,268,295)), pan)
         after = touch("touchMove", (1,155,296))
         self.assertNotEqual(after["turn"], pan["turn"])
         self.assertEqual(after["zoom"], pan["zoom"])
         self.assertEqual(touch("touchCancel"), after)
         self.assertEqual(touch("touchStart", (3,335,328)), after)
+        touch("touchEnd")
+        self.js("() => v.look({zoom:1,x:40,y:40})")
+        touch("touchStart", (4,115,205), (5,215,205))
+        translated = touch("touchMove", (4,135,205), (5,235,205))
+        self.assertAlmostEqual(translated["zoom"], 1, delta=.001)
+        self.assertNotEqual(translated["x"], 40)
         touch("touchEnd")
 
     def test_draw_only_on_change_and_swap_skin_without_geometry(self):
@@ -564,10 +635,15 @@ class Bottom3D(unittest.TestCase):
           await ready();
           const moved=count();
           const before=v.at(25,25);
-          v.skin(B.skin({...o,color:()=>[22,30,40]}));
+          const image=B.skin({...o,color:()=>[22,30,40]});
+          v.skin(image);
           const changed=await inFrame(gl=>rgb(gl,v.at(25,25)));
           const color=count();
+          image.data.fill(225);
+          v.skin(image);
+          const edited=await inFrame(gl=>rgb(gl,v.at(25,25)));
           return {initial,changed,a,idle,unchanged,moved,color,before,after:v.at(25,25),
+            edited, editedCount:count(),
             text:document.body.innerText.trim(), canvas:document.querySelectorAll('canvas').length,
             canvasText:c.textContent, textDraws:notes.texts};
         }""")
@@ -576,6 +652,8 @@ class Bottom3D(unittest.TestCase):
         self.assertEqual(out["unchanged"], out["a"])
         self.assertEqual(out["moved"][:2], [2, 2])
         self.assertEqual(out["color"][:2], [3, 3])
+        self.assertEqual(out["editedCount"][:2], [4, 4])
+        self.assertEqual(out["edited"], [225, 225, 225])
         self.assertNotEqual(out["initial"], out["changed"])
         self.assertEqual(out["before"], out["after"])
         self.assertEqual([out["text"], out["canvas"], out["canvasText"], out["textDraws"]],
@@ -602,11 +680,14 @@ class Bottom3D(unittest.TestCase):
           ext.restoreContext();
           await restored;
           const nextPixel=await inFrame(gl=>rgb(gl,at));
-          return {at, pixel, nextPixel, controls, after:v.look(),
-            frameAfter:frames-count, cancelled, stopped, contextLost:gl.isContextLost()};
+          const after=v.look(), contextLost=gl.isContextLost(), frameAfter=frames-count;
+          v.free();
+          return {at, pixel, nextPixel, controls, after,
+            frameAfter, cancelled, stopped, contextLost, released:gl.isContextLost()};
         }""")
         self.assertTrue(out["cancelled"] and out["stopped"])
         self.assertFalse(out["contextLost"])
+        self.assertTrue(out["released"])
         self.assertEqual(out["frameAfter"], 1)
         self.assertEqual(out["after"], out["controls"])
         self.assertEqual(out["pixel"], out["nextPixel"])
@@ -643,6 +724,7 @@ class Bottom3D(unittest.TestCase):
         self.assertEqual(out["created"], out["deleted"])
         self.assertGreater(out["created"], 0)
         self.assertTrue(out["style"])
+        print("FREE", json.dumps(out), flush=True)
 
     def test_small_and_wide_at_dpr_three_and_resize(self):
         page, _, denied, errors = self.open_page(320, 400, 3)
@@ -686,6 +768,7 @@ class Bottom3D(unittest.TestCase):
         self.assertIn([768,768,768*768*4], out["uploads"])
         # On this fixture, at least one third of the samples are above water.
         self.assertGreater(out["count"], 250000)
+        print("MESH", json.dumps(out), flush=True)
 
     def test_performance_and_three_synthetic_views(self):
         cdp = self.ctx.new_cdp_session(self.page)
@@ -696,10 +779,13 @@ class Bottom3D(unittest.TestCase):
           window.requestAnimationFrame=fn=>request.call(window,t=>{
             const begin=performance.now(); fn(t); entry.push(performance.now()-begin);
           });
+          let firstFrame=true;
           const first = await new Promise(resolve=>{
             const begin=performance.now();
             const surface=B.skin(fixture);
             window.v=B.view(c,{...fixture,skin:surface,onmove:()=>{
+              if (!firstFrame) return;
+              firstFrame=false;
               const gl=c.getContext('webgl');
               const color=rgb(gl,v.at(385,385));
               resolve({ms:performance.now()-begin,color});
@@ -707,9 +793,11 @@ class Bottom3D(unittest.TestCase):
           });
           const times=[];
           for(let i=0;i<36;i++) {
+            const begin=performance.now();
             v.look({turn:32+i*7});
+            const look=performance.now()-begin;
             await new Promise(r=>request.call(window,r));
-            times.push(entry.at(-1));
+            times.push(look+entry.at(-1));
           }
           v.look({turn:30,tilt:34,zoom:1,x:383.5,y:383.5});
           return {first, times};
@@ -734,4 +822,3 @@ class Bottom3D(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
-
