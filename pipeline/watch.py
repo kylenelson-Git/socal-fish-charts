@@ -167,7 +167,7 @@ def saves(api, repo):
                 out.append({"ok": any(s.get("name") == SAVED and s.get("conclusion") == "success" for s in j.get("steps") or []), "at": j.get("completed_at")})
             if out and out[-1]["ok"] or len(out) >= TRIES: break
         return out
-    except Exception: return None  # noqa: BLE001
+    except Exception as e: print(f"::warning::GitHub's list of builds can't be read ({type(e).__name__}), so this check can't tell whether the private copy is being saved. It needs actions: read"); return None  # noqa: BLE001
 
 
 def assess(now, files):

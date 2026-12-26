@@ -21,11 +21,12 @@ Tested by tools/test_private_copy.py
 import concurrent.futures, datetime as dt, gzip, hashlib, hmac, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 
-NAMES = re.compile(r"data/[a-z0-9_-]+\.json|data/past/index\.json|data/past/(\d{4})/\1-\d\d-\d\d\.json\.gz|tiles/kelp/14/\d{1,5}/\d{1,5}\.png")
+NAMES = re.compile(r"data/[A-Za-z0-9._-]+\.json|data/past/index\.json|data/past/(\d{4})/\1-\d\d-\d\d\.json\.gz|tiles/kelp/14/\d{1,5}/\d{1,5}\.png")
 CORE = ("data/app.json", "data/now.json")   # a build without its chart or its buoys isn't one
 OURS = re.compile(r"f/[0-9a-f]{64}")
 ADDRESS = re.compile(r"https://[a-z0-9]+(\.[a-z]+)?\.r2\.cloudflarestorage\.com/[a-z0-9][a-z0-9-]+/?|http://127\.0\.0\.1:\d+/[a-z]+")   # (the second: the tests' made-up storage)
-TRIES, WAITS, TIMEOUT_S, LIMIT_S, AT_ONCE = 3, (3, 10), 45, 480, 8
+TRIES, WAITS, TIMEOUT_S, LIMIT_S, AT_ONCE = 3, (3, 10), 45, 360, 8   # (LIMIT_S: under the step's own limit in daily.yml, so a save that hangs ends here, with a reason)
+PNG_END = b"\0\0\0\0IEND\xaeB`\x82"
 YOUNG_H, FUTURE_MIN, KEEP_LOG = 3, 20, 1500
 
 
@@ -64,10 +65,17 @@ class Storage:
             if n: self.pause(WAITS[n - 1])
             if self.now() > self.end: raise NotSaved(f"it took longer than {LIMIT_S // 60} minutes (last: {why})")
             url = f"{self.url}/{key}" + (f"?{query}" if query else "")
-            h = sign(method, url, body, self.key_id, self.secret, self.now().strftime("%Y%m%dT%H%M%SZ"), extra={"content-type": "application/octet-stream"} if method == "PUT" else None)
+            late = NotSaved(f"it took longer than {LIMIT_S // 60} minutes (last: an answer too slow to wait for)")
+            h = {"User-Agent": "saltwater-dashboard-private-copy", **sign(method, url, body, self.key_id, self.secret, self.now().strftime("%Y%m%dT%H%M%SZ"), extra={"content-type": "application/octet-stream"} if method == "PUT" else None)}
             try:
                 with self.open(urllib.request.Request(url, method=method, data=body if method == "PUT" else None, headers=h), timeout=TIMEOUT_S) as r:
-                    st, got, etag = r.status, r.read(), (r.headers.get("ETag") or "").strip('"')
+                    st, got, etag, parts, long = r.status, b"", (r.headers.get("ETag") or "").strip('"'), [], r.headers.get("Content-Length")
+                    while part := r.read1(1 << 20):   # as it comes: the time limit counts inside an answer too
+                        parts.append(part)
+                        if self.now() > self.end: raise late
+                    got = b"".join(parts)
+                    if long and len(got) != int(long): why = "an answer cut off in the middle"; continue
+            except NotSaved: raise
             except urllib.error.HTTPError as e:
                 if e.code == 404 and method == "GET" and key: return 404, b"", ""
                 why = f"HTTP {e.code}"
@@ -131,7 +139,7 @@ def collect(site, expect):
         if n not in out: raise NotSaved(f"the build has no {n}")
     for p, b in out.items():
         try:
-            if p.endswith(".png"): ok = b[:8] == b"\x89PNG\r\n\x1a\n"
+            if p.endswith(".png"): ok = b[:8] == b"\x89PNG\r\n\x1a\n" and b.endswith(PNG_END)
             else: ok = isinstance(json.loads(gzip.decompress(b) if p.endswith(".gz") else b), (dict, list))
         except (ValueError, OSError, EOFError, __import__("zlib").error): ok = False
         if not ok: raise NotSaved(f"{p} isn't whole")
@@ -158,9 +166,9 @@ name_of = lambda b: hashlib.sha256(b).hexdigest()
 def named(store, raw):
     """Every file a list names (None when the list can't be read as one: nothing is deleted on its word)."""
     try:
-        d = json.loads(raw); rest = store.get("f/" + d["rest"][0])
+        d = json.loads(raw); rest = store.get("f/" + d["rest"][0])   # (it doesn't come: the save goes on, and deletes nothing)
         return {"f/" + x[0] for x in [*d["files"].values(), d["rest"], *json.loads(rest).values()]}
-    except (ValueError, KeyError, TypeError, IndexError, AttributeError): return None
+    except (NotSaved, ValueError, KeyError, TypeError, IndexError, AttributeError): return None
 
 
 def save(site, expect, store, env, now):
@@ -185,7 +193,11 @@ def save(site, expect, store, env, now):
     have = store.names()   # what the storage itself says it holds, before anything points at it
     if missing(have): raise NotSaved(f"{len(missing(have))} files aren't in the storage as they were sent")
     old = named(store, raw) if raw is not None else set()
-    store.put("now.json", top)
+    try: store.put("now.json", top)
+    except NotSaved:   # perhaps only the answer was lost: what the storage holds now decides
+        try: there = store.get("now.json") == top
+        except NotSaved: there = False
+        if not there: raise
     print(f"Private copy: the build of {iso(t)} is saved whole: {len(files)} files, {len(todo)} of them new, {sum(len(want[k]) for k in todo):,} bytes sent.")
     try: tidy(store, have, None if old is None else old | set(want), now)
     except NotSaved as e: print(f"Private copy: old files stay until the next save ({e}).")

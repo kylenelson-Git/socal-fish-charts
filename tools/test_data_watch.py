@@ -470,6 +470,21 @@ def refuses(*a): raise OSError('403')
 f = good(); f['saves'] = watch.saves(refuses, 'o/r'); check('J8. nor does GitHub not answering, or not allowing it', watch.assess(NOW, f)[0] == {} and f['saves'] is None, f['saves'])
 a = runs('saved', 'saved', 'saved', 'saved'); watch.saves(a, 'o/r'); check('J9. it stops asking once it knows', len(a.asked) == 2, a.asked)
 a = runs(*['none'] * 60); watch.saves(a, 'o/r'); check('J10. and never asks much', len(a.asked) <= 41 and 'branch=main' in a.asked[0][1], len(a.asked))
+b, ok, _ = after('cut', 'cut', 'cut', 'saved'); check('J4b. builds that were cut off, however many, aren\'t failures', b == {} and 'copy' in ok, b)
+fetched, sent, held_ = watch.fetch, [], watch.github
+watch.fetch = lambda base, now=None, **k: good(now)
+def hub_(method, path, body=None):
+    if '/actions/' in path: return runs('failed', 'failed', 'saved')(method, path)
+    if method == 'POST': sent.append(body); return {'number': 1}
+    return []
+watch.github, slept, watch.time.sleep = (lambda token, **k: hub_), watch.time.sleep, lambda s: None
+try:
+    with contextlib.redirect_stdout(io.StringIO()): rc = watch.main(['tell'], {'GITHUB_TOKEN': 't', 'GITHUB_REPOSITORY': 'o/r'})
+finally: watch.fetch, watch.github, watch.time.sleep = fetched, held_, slept
+check('J13. the run itself asks for the saves, and says it', rc == 0 and len(sent) == 1 and 'private copy' in sent[0]['title'], sent)
+o = io.StringIO()
+with contextlib.redirect_stdout(o): watch.saves(refuses, 'o/r')
+check('J14. a list of builds it may not read is a warning in the log, not silence', '::warning::' in o.getvalue(), o.getvalue())
 b, ok, how = after('failed', 'failed', 'saved'); t, w_ = watch.title(['copy'], b, how), watch.words(['copy'], b, NOW, how)
 check('J11. the words: what stopped, what people see, what to do, and never a key', 'private copy' in t and 'not saved since' in t and 'free app' in w_ and 'Never paste the key' in w_ and 'None' not in w_, t + w_)
 hub = Hub(); f = good(later(0)); f['saves'] = [{'ok': False, 'at': ago(.5)}, {'ok': False, 'at': ago(1.5)}, {'ok': True, 'at': ago(2.5)}]; turn(hub, NOW, f)

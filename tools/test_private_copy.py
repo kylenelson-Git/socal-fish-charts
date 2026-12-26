@@ -12,7 +12,7 @@
   J. the job in daily.yml (before it's connected: the planned one, plans/private-copy-job.yml)
 Made-up files and a made-up storage on this machine: no network.        python3 tools/test_private_copy.py
 """
-import contextlib, datetime as dt, gzip, hashlib, http.server, io, json, os, re, shutil, sys, tempfile, threading, urllib.parse
+import contextlib, datetime as dt, gzip, hashlib, http.server, io, json, os, re, shutil, sys, tempfile, threading, time, urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -79,13 +79,14 @@ URL = f"http://127.0.0.1:{srv.server_address[1]}/ocean"
 
 # ---------- a made-up build ----------
 iso = lambda t: t.strftime("%Y-%m-%dT%H:%MZ")
+PNG = b"\x89PNG\r\n\x1a\n" + b"k" * 60 + b"\0\0\0\0IEND\xaeB`\x82"
 def build(built=None, **over):
     """A site folder as the build hands it over. over: path -> bytes (None: left out)."""
     d = Path(tempfile.mkdtemp(prefix="site-")); built = built or iso(NOW[0])
     files = {"index.html": b"<html>", "app.js": b"//", "data/app.json": b'{"temp":"' + b"A" * 4000 + b'"}', "data/now.json": json.dumps({"built": built, "stations": []}).encode(), "data/wind.json": b'{"t":[1,2,3]}\n',
              "data/stamps.json": json.dumps({"v": 1, "built": built}).encode(), "data/past/index.json": b'{"v":1,"have":[["2026-01-01","2026-01-02"]]}',
              "data/past/2026/2026-01-01.json.gz": gzip.compress(b'{"d":1}', mtime=0), "data/past/2026/2026-01-02.json.gz": gzip.compress(b'{"d":2}', mtime=0),
-             "tiles/kelp/14/2700/6513.png": b"\x89PNG\r\n\x1a\n" + b"k" * 60, "tiles/other/1.png": b"\x89PNG\r\n\x1a\n", "vendor/ocr/core.wasm": b"\0asm"}
+             "tiles/kelp/14/2700/6513.png": PNG, "tiles/other/1.png": b"\x89PNG\r\n\x1a\n", "vendor/ocr/core.wasm": b"\0asm"}
     files.update(over)
     for n, b in files.items():
         if b is None: continue
@@ -149,11 +150,14 @@ refused("D7. a web page in place of data", {"data/wind.json": b"<html>Not found<
 refused("D8. a past day cut off in the middle", {"data/past/2026/2026-01-02.json.gz": gzip.compress(b'{"d":' + b"2" * 900 + b"}", mtime=0)[:-9]})
 refused("D9. a past day that isn't the data inside", {"data/past/2026/2026-01-02.json.gz": gzip.compress(b"oops", mtime=0)})
 refused("D10. a kelp square that isn't a picture", {"tiles/kelp/14/2700/6513.png": b"nope"})
+refused("D10b. a kelp square cut off in the middle", {"tiles/kelp/14/2700/6513.png": PNG[:-5]})
 refused("D11. no temperature chart", {"data/app.json": None})
 refused("D12. no buoy file", {"data/now.json": None})
 refused("D13. a link in place of a file", {}, tweak=lambda d: ((d / "data/wind.json").rename(d / "w"), (d / "data/wind.json").symlink_to(d / "w")))
 fresh(); d = build(**{"data/past/2026/2026 01 03.json.gz": gzip.compress(b"{}")}); rc, out = save(d)
 check("D14. a file whose name is new here is left out and named; the rest is saved", rc == 0 and "2026 01 03" in out and "::warning::" in out and same(lambda: len(held()) == 8), out)
+fresh(); d = build(**{"data/Usgs.v2.json": b"{}"}); rc, out = save(d); check("D14b. a new kind of name in the data folder doesn't stop the saves", rc == 0 and same(lambda: held() == of(d)), out)
+check("D14c. every data file in the repository has a name it takes", all(PC.NAMES.fullmatch(f"data/{p.name}") for p in (ROOT / "web" / "data").iterdir() if p.is_file()))
 fresh(); rc, out = save(Path(tempfile.mkdtemp())); check("D15. an empty folder", rc == 1 and not S.items, out)
 fresh(); d = build(); e = {"PRIVATE_SECRET": ""}; rc, out = save(d, env=e); check("D16. no key saved: says so, touches nothing", rc == 1 and not S.seen and "PRIVATE_SECRET" in out, out)
 
@@ -194,6 +198,29 @@ def slow(s): t[0] += dt.timedelta(seconds=300)
 with contextlib.redirect_stdout(io.StringIO()) as o: rc = PC.main(["x", "save", str(build()), "--expect", json.dumps(sizes(build()))], {"PRIVATE_URL": URL, "PRIVATE_KEY_ID": KEY, "PRIVATE_SECRET": SECRET}, now=lambda: t[0], pause=slow)
 check("E14. a storage that never answers ends the save within its time", rc == 1 and len(S.seen) < 6, (rc, S.seen, o.getvalue()))
 
+broken("E15. the last list's long half can't be read: nothing is deleted this time, and the save goes on", (lambda seen: lambda m, k, b: 500 if m == "GET" and k == seen.setdefault("k", "f/" + json.loads(S.items["now.json"][0])["rest"][0]) else None)({}), ok=True)
+fresh(); one = build(); save(one); two = build(iso(later(60)), **{"data/wind.json": b'{"t":[9]}'}); lost = []
+def reply_lost(m, k, b):   # the list is written, and every answer to it is lost
+    if (m, k) == ("PUT", "now.json"): S.items[k] = (b, NOW[0]); lost.append(1); return "drop"
+S.fault = reply_lost; rc, out = save(two, now=later(60)); check("E16. the list is in place though its answer never came: that is a save", rc == 0 and len(lost) == PC.TRIES and same(lambda: held() == of(two)), out)
+broken("E17. no such storage: a 404 isn't taken for a yes", lambda m, k, b: 404)
+broken("E18. a listing that says there is more, but not where", lambda m, k, b: (200, b"<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>") if m == "GET" and not k else None)
+fresh(); t = [later(0)]; S.fault = lambda m, k, b: 503
+def slow2(s): t[0] += dt.timedelta(seconds=PC.LIMIT_S + 1)
+with contextlib.redirect_stdout(io.StringIO()) as o: rc = PC.main(["x", "save", str(build()), "--expect", json.dumps(sizes(build()))], {"PRIVATE_URL": URL, "PRIVATE_KEY_ID": KEY, "PRIVATE_SECRET": SECRET}, now=lambda: t[0], pause=slow2)
+check("E19. past its time it doesn't try again", rc == 1 and len(S.seen) == 1 and "minutes" in o.getvalue(), (S.seen, o.getvalue()))
+class Drip(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        self.send_response(200); self.send_header("Content-Length", "400"); self.end_headers()
+        try:
+            for _ in range(400): self.wfile.write(b"x"); self.wfile.flush(); time.sleep(.05)
+        except OSError: pass
+o3 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Drip); o3.daemon_threads = True; threading.Thread(target=o3.serve_forever, daemon=True).start()
+keep, PC.LIMIT_S = PC.LIMIT_S, 1; began = time.time(); out = io.StringIO()
+with contextlib.redirect_stdout(out): rc = PC.main(["x", "save", str(build()), "--expect", json.dumps(sizes(build()))], {"PRIVATE_URL": f"http://127.0.0.1:{o3.server_address[1]}/ocean", "PRIVATE_KEY_ID": KEY, "PRIVATE_SECRET": SECRET}, now=lambda: later(0) + dt.timedelta(seconds=time.time() - began), pause=lambda s: None)
+PC.LIMIT_S = keep; check("E20. nor does it wait on an answer that comes a byte at a time", rc == 1 and time.time() - began < 6, (time.time() - began, out.getvalue()))
+
 # ---------- F ----------
 fresh(); save(build(**{"data/wind.json": b'{"t":"one"}'})); w1 = "f/" + hashlib.sha256(b'{"t":"one"}').hexdigest()
 S.items["notes.txt"] = (b"not ours", later(-9999)); S.items["f/readme"] = (b"not ours", later(-9999)); half = "f/" + "a" * 64; S.items[half] = (b"left by a save that broke off", later(-9999)); young = "f/" + "b" * 64; S.items[young] = (b"x", later(50))
@@ -214,6 +241,11 @@ rc, out = save(build(iso(later(60)), **{"data/wind.json": b'{"t":"again"}'}), no
 fresh(); d = build(**{"data/stamps.json": None}); rc, out = save(d); check("G3. a build without its stamp file goes by the buoy file's time", rc == 0 and json.loads(S.items["now.json"][0])["built"][:16] + "Z" == iso(later(0)), out)
 fresh(); d = build(**{"data/stamps.json": b'{"v":1,"built":"2031-01-01T00:00Z"}'}); rc, out = save(d); check("G4. a build from the future isn't saved (it would shut out every one after it)", rc == 1 and not S.items, out)
 
+fresh(); save(build(iso(later(0))), now=later(0)); top = json.loads(S.items["now.json"][0]); top["built"] = "2031-01-01T00:00:00Z"; S.items["now.json"] = (json.dumps(top).encode(), NOW[0]); a = build(iso(later(60))); rc, out = save(a, now=later(60))
+check("G5. a stored list dated in the future (a wrong clock once) doesn't shut out the builds after it", rc == 0 and same(lambda: held() == of(a)), out)
+fresh(); save(build(iso(later(0))), now=later(50)); a = build(iso(later(30))); rc, out = save(a, now=later(55))
+check("G6. newer goes by when a build was made, not by when it was saved", rc == 0 and same(lambda: held() == of(a)), out)
+
 # ---------- H ----------
 said = []
 fresh(); said.append(save(build())[1])
@@ -232,6 +264,10 @@ o2 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Other); o2.daemon_threads
 S.fault = lambda m, k, b: (302, b"", {"Location": f"http://127.0.0.1:{o2.server_address[1]}/x"}); rc, out = save(build())
 check("H4. an answer that points somewhere else isn't followed", rc == 1 and not hits, (rc, hits))
 src = (ROOT / "tools" / "private_copy.py").read_text()
+fresh(); agents = []; S.fault = None; send = H.go
+def noted(self): agents.append(self.headers["User-Agent"]); send(self)
+H.do_GET = H.do_PUT = H.do_DELETE = noted; save(build()); H.do_GET = H.do_PUT = H.do_DELETE = send
+check("H4b. it says what it is, and nothing about who", set(agents) == {"saltwater-dashboard-private-copy"}, set(agents))
 check("H5. nothing but Python's own parts are used where the key is", set(re.findall(r"^(?:import|from) (.+)$", src, re.M)) and not re.search(r"boto|requests|subprocess|os\.system", src), "")
 check("H6. nothing here asks NOAA or anyone else", not re.search(r"noaa|nasa|github\.io", src, re.I))
 
@@ -258,6 +294,8 @@ check("J1. only while the switch is 1, and only when the build and the gate pass
 check("J2. it can't fail or hold up the run", re.search(r"^    continue-on-error: true", job, re.M) and re.search(r"^    timeout-minutes: \d+", job, re.M) and "private" not in yml[yml.index("\n  deploy:\n"):].split("\n")[2], job)
 check("J3. the key reaches one step, which runs our tool alone, on a machine where nothing was installed", len(keyed) == 1 and "run: python3 tools/private_copy.py save" in keyed[0] and not re.search(r"\b(pip|npm|npx|apt|apt-get)\b|setup-", job), keyed)
 check("J4. its secrets belong to main only, and it may write nothing on GitHub", "name: private-copy" in job and re.search(r"permissions:\n      contents: read\n    [a-z]", job) and "persist-credentials: false" in job, job)
+limits = [int(x) for x in re.findall(r"timeout-minutes: (\d+)", job)]
+check("J4b. the save is stopped as a failed step, which counts, before the job is cut off, which doesn't; and the tool stops itself before that", len(limits) == 2 and PC.LIMIT_S / 60 < limits[1] < limits[0] and "timeout-minutes" in keyed[0], (limits, PC.LIMIT_S))
 check("J5. it isn't started by anyone else's copy of the repository", not re.search(r"^  pull_request", yml, re.M))
 check("J6. the build's own count goes with it", "DATA: ${{ needs.build.outputs.data }}" in job and '--expect "$DATA"' in job)
 sys.path.insert(0, str(ROOT / "pipeline")); import watch  # noqa: E402

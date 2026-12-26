@@ -34,6 +34,7 @@
       - run: mkdir "$RUNNER_TEMP/web" && tar -xf "$RUNNER_TEMP/site/artifact.tar" -C "$RUNNER_TEMP/web" --no-same-owner
       - name: Save it
         id: save
+        timeout-minutes: 8   # a step cut off here has failed, which watch.py counts; a job cut off above is "cancelled", which it doesn't
         continue-on-error: true
         env:
           DATA: ${{ needs.build.outputs.data }}
