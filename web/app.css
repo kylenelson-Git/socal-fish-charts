@@ -1381,3 +1381,4 @@ body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 
 #savedCard .lf-head { padding: 0 0 8px; } #savedCard .lf-head .x { flex: none; width: 44px; height: 44px; border-radius: 22px; }
 .svbtns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 12px; } .svbtns .btn { min-width: 0; min-height: 56px; padding: 0 4px; font-size: 16px; font-weight: 700; }
 #logForm.fast #lfPos { min-height: 64px; }   /* (room for its longest words, so the fish stay put when GPS answers or gives up) */
+#legend.asout { display: none !important; }   /* while spots are added on a phone too short for the key and the pins (asShow) */
