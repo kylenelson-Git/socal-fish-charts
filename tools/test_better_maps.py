@@ -21,13 +21,13 @@ SEA = {"shallow": (112, 170, 182), "mid": (90, 145, 179), "deep": (72, 114, 156)
 # The deep bottom is steep nearly everywhere, and NOAA draws it in shadow: each of red, green and blue raised to a power (measured on 483 of its pictures, Dec 25, 2026). These are the deep
 # colors as dark as they usually are, which is what the key's own color stands for there; and the same three times as dark, a real slope in the shade
 def shadow(c, dark): k = math.log(c[1] * (1 - dark) / 255) / math.log(c[1] / 255); return tuple(round(255 * (v / 255) ** k) for v in c)
-USUAL = {"deep": .10, "abyss": .17, "floor": .12, "floor2": .13}; FLATS = dict(SEA); SEA.update({k: shadow(SEA[k], u) for k, u in USUAL.items()})
+USUAL = {"deep": .10, "abyss": .17, "floor": .12, "floor2": .09}; FLATS = dict(SEA); SEA.update({k: shadow(SEA[k], u) for k, u in USUAL.items()})
 def picture(kind):
     im = Image.new('RGB', (512, 512), SEA.get(kind, SEA["mid"])); p = im.load()
     if kind == "slopes":   # stripes of slope: lit, flat, dark
         for x in range(512):
-            f = (1.3, 1, .6, 1)[x // 128]
-            for y in range(512): p[x, y] = tuple(min(255, int(c * f)) for c in SEA["mid"])
+            c = (tuple(min(255, int(v * 1.3)) for v in SEA["mid"]), SEA["mid"], shadow(SEA["mid"], .4), SEA["mid"])[x // 128]
+            for y in range(512): p[x, y] = c
     if kind == "shore":   # land on the left half of every tile
         for x in range(256):
             for y in range(512): p[x, y] = LAND
