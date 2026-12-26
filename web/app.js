@@ -4367,17 +4367,29 @@ function qcLine() {   // what the automatic checks threw out in this update
 
 // ---------- NWS wind and wave forecast for a point just off the harbor (api.weather.gov) ----------
 const isoDur = s => { const m = /P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(s || '') || []; return ((+m[1] || 0) * 24 + (+m[2] || 0)) * 3600e3 + (+m[3] || 0) * 6e4; };
-var fcTried = '', fcLast = null, windTried = false;   // Home's next days: the harbor whose forecast was last tried, and whether the wind map was: before that it's loading, after it (with nothing to show) there is no forecast
+var fcTried = '', windTried = false;   // Home's next days: the harbor whose forecast was last tried, and whether the wind map was: before that it's loading, after it (with nothing to show) there is no forecast
 var fcOkAt = 0, windOkAt = 0;   // fixes-data: when the forecast and the wind map last loaded (Refresh says only what it reached; var: read before this line runs is 0, not an error)
+// A forecast that couldn't be saved (the phone's storage is full) stays here by its key, so every screen reads the same newest one, whichever port was asked for last
+const fcMem = {}, fcSaved = key => fcMem[key] || store.get(key, null);
+// How old a saved forecast is, for every screen: from when the Weather Service issued it, never from the download (Mexico's copy: from its wind map's own time).
+// No time, or one over an hour ahead, is not known, and that never counts as fresh. FC_SAY_H: older than this it says its age; FC_GONE_H: older than this it isn't the wind now
+const FC_SAY_H = 12, FC_GONE_H = 18, fcTime = t => t > 0 && t - Date.now() <= 36e5 ? t : 0;
+const fcMade = f => fcTime(!f ? 0 : f.src === 'grid' ? f.made : issuedMs(f.updated, f.at));
+const fcMadeH = f => { const t = fcMade(f); return t ? Math.max(0, (Date.now() - t) / 36e5) : Infinity; };
+const fcKept = f => f.src !== 'grid' && !(Date.now() - f.at < 12 * 36e5);   // fetched over 12 hours ago: as before, it isn't shown, whatever its own time
+const fcNewest = f => under(f.src === 'grid' ? windOkAt : f.at, 36e5);   // asked for within the hour: there is no newer one to load
+const fcNow = f => !!f && Array.isArray(f.wind) && fcMadeH(f) <= FC_GONE_H && !fcKept(f);   // may be shown as the wind now
+const under = (at, ms) => { const h = Date.now() - at; return h >= 0 && h < ms; };   // (a time ahead of the clock: the phone's clock was set back since, so it's no proof of anything)
+let fcOn = '';   // whose forecast the 48-hour strip is about
 async function loadForecast(force, port = SP.ports[S.port]) {
   const p = harborPoint(3, port); if (!port || !p) return;
   // Trip-only requests may populate their own cache, never Today's forecast or its freshness indicator.
   const publish = data => {
-    store.set(key, data); fcLast = { key, data };   // (Home reads this one first: with the phone's storage full the saved copy stays old)
+    if (store.set(key, data)) delete fcMem[key]; else fcMem[key] = data;
     if (port !== SP.ports[S.port]) { if (lastPlan && lastPlan.port === port) planNewer(); return; }
     fcTried = key; fcOkAt = Date.now(); renderForecast(data); planDaysUI(); planNewer();
   };
-  const key = `fc.${p.lat},${p.lng}`, cached = store.get(key, null);
+  const key = `fc.${p.lat},${p.lng}`, cached = fcSaved(key), turned = port === SP.ports[S.port] && fcOn !== key; if (turned) fcOn = key;
   if (port.mx) {   // (made: when the wind map itself was built, so the Plan can tell how old this copy is, v0.18.4) no NWS point forecast in Mexico: the wind map's copy for the same spot (the NHC's offshore grids), saved where the plan looks
     const g = wxAsForecast(p);
     // fixes-data (Dec 14): saved with the wind map's own build time as both at and made (never Date.now()), so Home, the Plans page and the
@@ -4389,16 +4401,18 @@ async function loadForecast(force, port = SP.ports[S.port]) {
     else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = W ? 'The wind map has no forecast for this harbor right now.' : 'Loading the wind map…'; }
     if (port === SP.ports[S.port]) renderMarine(); return;
   }
-  if (cached && !force && Date.now() - cached.at < 3600e3) { if (port === SP.ports[S.port]) renderForecast(cached); return; }   // (Refresh always forces, so this never counts as checked)
+  if (cached && !force && under(cached.at, 3600e3)) { if (port === SP.ports[S.port]) renderForecast(cached); return; }   // (Refresh always forces, so this never counts as checked)
+  if (turned) { if (cached) renderForecast(cached); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Loading the NWS forecast…'; } }   // never the last harbor's wind while this one's is on its way
+  const ctl = new AbortController(), give = setTimeout(() => ctl.abort(), 20e3);   // no whole answer in 20 s: the same as none
   try {
     let grid = store.get(`fcgrid.${p.lat},${p.lng}`, null);
-    const H = { headers: { Accept: 'application/geo+json' } };
+    const H = { headers: { Accept: 'application/geo+json' }, signal: ctl.signal };
     if (!grid) { const pt = await fetch(`https://api.weather.gov/points/${p.lat},${p.lng}`, H).then(r => r.json()); grid = pt.properties.forecastGridData; store.set(`fcgrid.${p.lat},${p.lng}`, grid); }
     const pr = (await fetch(grid, H).then(r => r.json())).properties;
     const ser = k => ((pr[k] && pr[k].values) || []).map(v => { const [a, b] = v.validTime.split('/'); return [Date.parse(a), isoDur(b), v.value]; });
     const data = { at: Date.now(), updated: pr.updateTime, wind: ser('windSpeed'), gust: ser('windGust'), dir: ser('windDirection'), wave: ser('waveHeight'), per: ser('wavePeriod'), swell: ser('primarySwellHeight'), swellDir: ser('primarySwellDirection') };
     publish(data);
-  } catch (e) { if (port !== SP.ports[S.port]) return; fcTried = key; homeHook('draw'); if (cached) renderForecast(cached, true); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; } }
+  } catch (e) { if (port !== SP.ports[S.port]) return; fcTried = key; homeHook('draw'); if (cached) renderForecast(cached, true); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; } } finally { clearTimeout(give); }
 }
 // the harbor's wind forecast and the marine text again, unless they're under an hour old: on return, every half hour on screen, and when the Wind card is opened (requirement W1)
 let windAsk = null, fcStale = false;
@@ -4423,7 +4437,7 @@ function renderForecast(f, stale) {
   }
   $('#fcStrip').innerHTML = `<div class="fc keycol"><div class="fd">&nbsp;</div><div class="ft">&nbsp;</div><div class="fw">kn</div><div class="fg">gust</div><div class="fv">seas</div><div class="fp">period</div></div>${cols.join('')}`;
   const up = f.updated && Number.isFinite(issuedMs(f.updated, f.src === 'grid' ? null : f.at)) ? fmtStamp.format(new Date(issuedMs(f.updated, f.src === 'grid' ? null : f.at))) : '';
-  $('#fcNote').innerHTML = (cols.length ? '' : 'The forecast saved on this phone has ended. A new one needs a connection. ') + (f.src === 'grid'
+  $('#fcNote').innerHTML = (cols.length ? '' : 'The forecast saved on this phone has ended. A new one needs a connection. ') + (fcMadeH(f) > FC_SAY_H ? `This forecast is ${hrsOld(fcMadeH(f))}. ` : '') + (f.src === 'grid'
     ? `Forecast for 3 nm off ${esc(port.n)} from the wind map: the National Hurricane Center’s offshore forecast (the NWS has no point forecast for Mexican waters), wave period from NOAA’s WaveWatch III${up ? `, built ${esc(up)}` : ''}${stale ? ' (saved copy)' : ''}.`
     : `NWS forecast for 3 nm off ${esc(port.n)}${up ? `, issued ${esc(up)}` : ''}${stale ? ' (saved copy; no connection)' : ''}.`)
     + ' Arrows point where the wind blows; colors go green under 10 kn, gold 10–15, orange 15–20, red 20+.';
@@ -4533,7 +4547,7 @@ function departurePort() {
 }
 function planFcEnd() {   // how far the NWS wind forecast on this phone reaches (ms): the harbor's point forecast or the wind map, whichever is longer
   let end = W && W.T.length ? W.T[W.T.length - 1] + 3 * 36e5 : 0;
-  const p = harborPoint(3, departurePort()), f = p ? store.get(`fc.${p.lat},${p.lng}`, null) : null;
+  const p = harborPoint(3, departurePort()), f = p ? fcSaved(`fc.${p.lat},${p.lng}`) : null;
   if (f && f.wind && f.wind.length) { const v = f.wind[f.wind.length - 1]; end = Math.max(end, v[0] + v[1]); }
   return end > Date.now() ? end : 0;
 }
@@ -5071,8 +5085,8 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
 }
 async function planForecast(port) {   // the same NWS forecast the Today tab shows; fetched again if it's over 3 hours old
   const p = harborPoint(3, port); if (!p) return null;
-  const key = `fc.${p.lat},${p.lng}`; let f = store.get(key, null);
-  if (!f || Date.now() - f.at > 3 * 3600e3) { await loadForecast(true, port); f = store.get(key, null); }
+  const key = `fc.${p.lat},${p.lng}`; let f = fcSaved(key);
+  if (!f || !under(f.at, 3 * 3600e3)) { await loadForecast(true, port); f = fcSaved(key); }
   return f;
 }
 // a range in the planner's words: "6–9", and one number when its two ends are the same ("wind 8 kn", never "8–8 kn")
@@ -5440,15 +5454,16 @@ function warningGroups(advs) {
     ['In this zone at another time',advs.filter(a=>a.otherTime)],
     ['Other area warnings',advs.filter(a=>!a.covers&&!a.possible&&!a.otherTime&&!a.other)],['Other warnings loaded',advs.filter(a=>a.other)]].filter(([,rows])=>rows.length);
 }
-const hrsOld = h => (h < 48 ? `${Math.round(h)} hours old` : `${Math.round(h / 24)} days old`);
+const hrsOld = h => (h < 48 ? `${Math.round(h)} hours old` : Number.isFinite(h) ? `${Math.round(h / 24)} days old` : 'of unknown age');
 // A plan's forecast grows old while the app stays open, so its age is worked out when the plan is made and at every refresh, never only once.
 // Past 6 hours it says so and is never marked as calm. tried: the plan asked for a newer one when it was made and got none.
-const FC_OLD_H = 6, fcAgeH = at => at ? (Date.now() - at) / 36e5 : 0;
-function harborWxAged(wx, at, tried) {
-  const h = fcAgeH(at); if (!wx || !(h > FC_OLD_H)) return wx;
+// made: when the Weather Service issued it. The 6 hours count from the download, but over 18 hours after its issue it's old too, however new the download, and then that age is the one said.
+const FC_OLD_H = 6, fcAgeH = at => at > 0 ? (Date.now() - at) / 36e5 : Infinity;
+function harborWxAged(wx, at, tried, made = at) {
+  const late = fcAgeH(made) > FC_GONE_H, h = fcAgeH(late ? made : at); if (!wx || !(h > FC_OLD_H)) return wx;
   const age = hrsOld(h), said = wx.txt.replace(/^[^\w\s]+\s/, '');
   return { ...wx, old: true, age, cls: wx.cls === 'rough' ? 'rough' : 'unk', why: `${wx.why || 'rough'} (from a forecast ${age})`,
-    txt: tried ? `⚠️ This forecast was saved ${age.replace(/old$/, 'ago')} and couldn’t be updated. It said: ${said}` : `⚠️ This forecast is ${age}. It said: ${said}` };
+    txt: late ? `⚠️ ${under(at, 36e5) ? 'The newest' : 'This'} forecast is ${age}${tried ? ' and couldn’t be updated' : ''}. It said: ${said}` : tried ? `⚠️ This forecast was saved ${age.replace(/old$/, 'ago')} and couldn’t be updated. It said: ${said}` : `⚠️ This forecast is ${age}. It said: ${said}` };
 }
 const spotWxAged = (w, at, tried) => w && fcAgeH(at) > FC_OLD_H ? { ...w, old: true, ageH: fcAgeH(at), tried } : w;
 // What a plan can't call a best bet on: an old forecast, or a stop with none.
@@ -5486,12 +5501,12 @@ function planNews(P) {   // what's newer and rougher than the plan, or null. Rea
   const F = P.fresh, now = Date.now(), r = Math.round, mapAt = W ? Date.parse(W.built) || 0 : 0, at = t => laDay(new Date(t)) === P.dayStr ? fmtClock.format(t) : fmtStamp.format(t);
   const look = (src, q, kept, bay) => { const n = F.judge(q, now, bay); return n && n.of.hi != null ? { wx: n.wx, ...fcCompare(F.judge(src, now, bay)?.of, n.of, kept, at) } : null; };   // null: a forecast with no wind for these hours isn't a newer one
   if (now < F.end) {   // (after the plan's last hour, what was known by then stays)
-    const p = harborPoint(3, P.port), f = p ? store.get(`fc.${p.lat},${p.lng}`, null) : null, fAt = f ? f.made || f.at : 0, kept = F.news && F.news.what;
+    const p = harborPoint(3, P.port), f = p ? fcSaved(`fc.${p.lat},${p.lng}`) : null, fAt = f ? f.made || f.at : 0, kept = F.news && F.news.what;
     let n = fAt > F.fcAt && fAt > (F.at || 0) ? look(F.src, f, kept) : null, nAt = fAt;
     if (mapAt > F.mapAt && mapAt > (F.at || 0) && !(n && (n.what || n.all))) {   // no newer whole forecast for the harbor: the wind map's, against what the map itself said there
       const q = wxAsForecast(p), m = look(F.map0 || F.src, q, kept); if (m && (m.what || !n)) { n = m; nAt = mapAt; if (!m.what && m.all && F.map0) m.all = !(look(F.src, q)?.what); }
     }
-    if (n) { F.news = n.what ? { wx: n.wx, at: nAt, what: n.what } : null; if (!n.what && n.all && F.wx?.cls !== 'rough') F.okAt = nAt; }   // okAt: a newer one that says no worse, so the plan is as old as that one (refreshPlanWarnings)
+    if (n) { const made = nAt === fAt ? fcMade(f) : fcTime(nAt); F.news = n.what ? { wx: n.wx, at: nAt, made, what: n.what } : null; if (!n.what && n.all && F.wx?.cls !== 'rough') { F.okAt = nAt; F.okMade = made; } }   // okAt: a newer one that says no worse, so the plan is as old as that one (refreshPlanWarnings)
     for (const sp of P.spots) {
       if (!(mapAt > F.mapAt) || (planFix && planFix.wx)) continue;
       const m = look(sp.src0, wxAsForecast(sp.ll), sp.news && sp.news.what, sp.inBay); if (!m) continue;
@@ -5510,7 +5525,7 @@ function planNews(P) {   // what's newer and rougher than the plan, or null. Rea
     stops: stops.map(s => [s.n, r(s.news.wx.lo), r(s.news.wx.hi), fcSeas(s.news.wx) && r(fcSeas(s.news.wx)), s.news.wx.per && r(s.news.wx.per)]) };
 }
 function harborWxNew(n) {   // the harbor's newer forecast as the plan's own: never calm, and called newer until it is old itself
-  const w = harborWxAged(n.wx, n.at, false); if (w.old) return w;
+  const w = harborWxAged(n.wx, n.at, false, n.made); if (w.old) return w;
   return { ...w, cls: w.cls === 'rough' ? 'rough' : 'unk', why: `${w.why || 'rough'} (from a newer forecast)`, txt: `⚠️ Newer forecast off the harbor: ${/^wind/.test(w.sum) ? '' : 'wind '}${w.sum}.` };
 }
 const planNewer = () => { if (lastPlan && !planStatus) refreshPlanWarnings(); };   // a forecast has just come in
@@ -5833,10 +5848,10 @@ async function makePlan(id) {
   }
   // v0.18.4: a forecast saved days ago used to drive this line with no age shown (a calm day from one the Weather Service had since changed).
   // Past 6 hours it says how old it is and is never marked as calm (harborWxAged). The plan keeps what it said, to age it again later.
-  const fresh = { wx, at: fAt, tried: fcAgeH(fAt) > FC_OLD_H, mapAt: W ? Date.parse(W.built) : 0, mapTried: false };
+  const fresh = { wx, at: fAt, made: src === f ? fcMade(f) : fcTime(fAt), tried: fcAgeH(fAt) > FC_OLD_H, mapAt: W ? fcTime(Date.parse(W.built)) : 0, mapTried: false };
   fresh.mapTried = fcAgeH(fresh.mapAt) > FC_OLD_H;
   Object.assign(fresh, { src, fcAt: f ? f.made || f.at : 0, judge, map0: wxAsForecast(harborPoint(3, port)), end: Math.max(sun.set, ...travel.ranges.map(x => x[1])), news: null });
-  wx = harborWxAged(wx, fresh.at, fresh.tried);
+  wx = harborWxAged(wx, fresh.at, fresh.tried, fresh.made);
   const fcEnd = planFcEnd(), wxWhy = wx ? '' : isToday && sun.set - Date.now() < 3 * 36e5 ? 'late' : fcEnd && from + 3 * 36e5 > fcEnd ? 'beyond' : 'none';
   planDaysUI();   // the forecast may have just arrived: the day buttons reach as far as it does
   if(id!==planRevision || requestedDay!==planDay || port!==departurePort())return;
@@ -5898,7 +5913,7 @@ function refreshPlanWarnings() {
     return;
   }
   const advs = planAdvisories(P.sun,P.spots,P.bayOnly,P.from,Date.now(),P.travel);
-  const news = planNews(P), harborWx = P.fresh.news ? harborWxNew(P.fresh.news) : harborWxAged(P.fresh.wx, Math.max(P.fresh.at || 0, P.fresh.okAt || 0), P.fresh.tried);
+  const news = planNews(P), harborWx = P.fresh.news ? harborWxNew(P.fresh.news) : harborWxAged(P.fresh.wx, Math.max(P.fresh.at || 0, P.fresh.okAt || 0), P.fresh.tried, Math.max(P.fresh.made, P.fresh.okMade || 0));
   for (const sp of P.spots) {
     sp.wx = sp.news ? { ...spotWxAged(sp.news.wx, sp.news.at, false), newer: true } : spotWxAged(sp.wx0, Math.max(P.fresh.mapAt, sp.okAt || 0), P.fresh.mapTried);
     if (sp.gap0 === undefined) sp.gap0 = sp.fcGap; sp.fcGap = sp.news ? spotFcGap(sp.ll, sp.news.wx, P.travel.trip ? P.travel.back : P.sun.set) : sp.gap0;   // a stop with no forecast until the newer map had one
@@ -6723,7 +6738,7 @@ async function loadMarine(force, keep = 30 * 60e3) {
   mfAsked = true;
   await Promise.all(portZones().map(async z => {
     const c = store.get(`mf.${z}`, null);
-    if (c && !force && Date.now() - c.at < keep) { MF[z] = c; return; }
+    if (c && !force && under(c.at, keep)) { MF[z] = c; return; }
     try {
       const p = (await getJSON(`https://api.weather.gov/zones/coastal/${z}/forecast`, NWS_H)).properties || {};
       if (!(p.periods || []).length) throw new Error('no periods');
@@ -7016,7 +7031,10 @@ const windL = new WindLayer({ pane: 'wind', maxZoom: 17, tileSize: 256, attribut
 // iPhones count a canvas's memory until it's garbage-collected, and past a cap new canvases come up blank: whole squares of a
 // layer go missing. Emptying each tile's canvas as Leaflet drops it gives that memory back right away.
 for (const lyr of [water, depthL, curL, windL, satL, landL, relief]) lyr.on('tileunload', e => { const t = e.tile; if (t && t.getContext) t.width = t.height = 0; });
-async function loadWind() {   // true when there's a forecast to show
+async function loadWind() {   // nobody waits over 20 s for it: Home then says there's none. One that's still arriving is used when it's here
+  return Promise.race([loadWindNow(), new Promise(ok => setTimeout(() => { if (!windTried) { windTried = true; homeHook('draw'); } ok(!!W); }, 20e3))]);
+}
+async function loadWindNow() {   // true when there's a forecast to show
   let w;
   let saved = false;
   try { w = await fetch('data/wind.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); saved = r.headers.get('X-SFC-Saved') != null; return r.json(); }); } catch (e) { return !!W; }
@@ -11927,7 +11945,7 @@ function hourTurn() {
   const now = Date.now(), old = NOW ? NOW.stations.reduce((n, s) => n + ['windT', 'waveT', 'waterT'].filter(k => s[k] && obsAgeH(s[k]) > 12).length, 0) : 0, gone = LIVE.filter(o => now - o.t > OBS_OLD_MS).length;
   const sig = [Math.floor(now / 36e5), old, gone].join(' '), day = laDay(new Date(now)); if (sig === hourWas) return; hourWas = sig;
   renderNow(); if (wxLiveOn()) drawWx(); if (S.mode === 'wind') wxUI();
-  const p = harborPoint(3), f = p && store.get(`fc.${p.lat},${p.lng}`, null); if (f) renderForecast(f, fcStale);
+  const p = harborPoint(3), f = p && fcSaved(`fc.${p.lat},${p.lng}`); if (f) renderForecast(f, fcStale);
   if (day === hourDay) return; hourDay = day;
   if (!$('#p-today').hidden) renderBoat();
   if (tideDue()) loadTides();
@@ -11972,7 +11990,7 @@ setInterval(refreshRadarAge, 30000);
 document.addEventListener('visibilitychange', refreshRadarAge);
 setInterval(() => { if (document.visibilityState !== 'visible') return; loadAlerts(); if (wxLiveOn() || !$('#p-today').hidden) loadLive(true); }, 10 * 60000);
 setInterval(() => { if (document.visibilityState === 'visible' && D) refreshData(); }, 30 * 60000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && D && Date.now() - lastRefresh > 20 * 60000) refreshData(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && D && !under(lastRefresh, 20 * 60000)) refreshData(); });
 tracksReady = tracksLoad().catch(e => { console.error(e); tracksFail = true; tracksOpen = true; });   // saved tracks, and one that was recording when the app closed
 // ---------- feedback: ideas and bug reports, straight to the developer ----------
 // Sent through Web3Forms (CFG.feedbackKey). With no key, Send hands the message to the phone's share menu instead.
@@ -12158,7 +12176,7 @@ apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
-    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, get fcLast() { return fcLast; }, get windTried() { return windTried; },
+    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, get windTried() { return windTried; },
     NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },

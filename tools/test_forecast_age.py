@@ -7,7 +7,7 @@
 8. a phone clock that ran ahead asks again once it's right; a new harbor's strip never shows the last harbor's wind; no answer in 20 s is no answer
 The Weather Service and the wind map are made up; the phone is test_plan_old_forecast.py's.
     python3 tools/run_gate.py --only test_forecast_age.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_forecast_age.py [address] [part ...])"""
-import asyncio, datetime, re, sys, time
+import asyncio, copy, datetime, re, sys, time
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 import test_plan_old_forecast as T
@@ -31,9 +31,7 @@ class Phone(T.Phone):
     async def windmap(s, r):
         s.asked.append(r.request.url)
         if s.late and s.late in r.request.url: s.hung.append(r); return
-        kn, s.kn = s.kn, s.kn if not callable(s.kn) else 6
-        try: await super().windmap(r)
-        finally: s.kn = kn
+        m = copy.copy(s); m.kn = 6 if callable(s.kn) else s.kn; await T.Phone.windmap(m, r)
     def n(s, part): return sum(part in u for u in s.asked)
     async def bar(s, to): await s.pg.evaluate("t => document.querySelector(`#hbar [data-bar=${t}]`).click()", to); await s.pg.wait_for_timeout(500)
     async def screens(s):   # Home's line and next days, and Plan's Wind card
