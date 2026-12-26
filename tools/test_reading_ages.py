@@ -267,6 +267,9 @@ def card(page, key):
 async def show_today(page):
     tab = page.locator('.hpgtabs [data-pt="today"]')
     if not await tab.is_visible():
+        # Let Home finish moving its tiles. A tap within 300 ms of a move
+        # intentionally goes to the tile that used to occupy that space.
+        await page.wait_for_timeout(450)
         await page.locator('#tiles [data-go="plan"]').click()
     await tab.click()
 
@@ -542,9 +545,13 @@ async def chart(page, server):
         else:
             days = {0: 2, 1: 2, 6: 2, 24: 3, 72: 5}[hour]
             await visible_text(note, f"Temps Dec 9, {days} days old")
+        if server.name == "color":
+            await visible_text(page.locator("#legend.mini .keystrip"), f"{days} days old")
         if hour >= 24 and server.name != "color":
             await visible_text(note, "This phone couldn’t check for a newer chart.")
         await page.locator("#optClose").click()
+        if server.name == "color":
+            await visible_text(page.locator("#legend.mini .keystrip"), f"{days} days old")
         if hour >= 24 and server.name != "color":
             day = {"sharp": 9, "sharp-fresh": 11, "blend": 10}[server.name]
             stamp = page.locator("#stamp")
@@ -577,9 +584,15 @@ async def folded_color(page, server):
         await age(page, server, hour)
         await visible_text(key, age_text)
         await expect(page.locator("#legend")).to_have_attribute("aria-label", re.compile(age_text))
-        assert await key.evaluate("""el => el.scrollWidth <= el.clientWidth &&
-            el.getBoundingClientRect().right <= innerWidth &&
-            el.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight))"""), await key.inner_text()
+        await expect(key).to_be_in_viewport(ratio=1)
+        # A redraw replaces the strip. Read the current element in the same
+        # browser task that measures its full width and single-line height.
+        size = await page.evaluate("""() => {
+            const el = document.querySelector('#legend.mini .keystrip');
+            return [el.scrollWidth, el.clientWidth, el.offsetHeight,
+                    Math.ceil(parseFloat(getComputedStyle(el).lineHeight))];
+        }""")
+        assert 0 < size[0] <= size[1] and 0 < size[2] <= size[3], (size, await key.inner_text())
 
 
 async def buoy_rows(page, server):
@@ -635,6 +648,9 @@ async def renew(page, server):
         (503, new), (502, {}), (200, {}), (200, dict(new, grid=None)),
         (200, dict(new, grid=dict(g, res=0))), (200, dict(new, grid=dict(g, lat0=None))),
         (200, dict(new, grid=dict(g, nx=g["nx"] + 1))),
+        (200, dict(new, grid=dict(g, ny=1.5))), (200, dict(new, grid=dict(g, lon0=200))),
+        (200, dict(new, temp=None, temp15=None)), (200, dict(new, depth="q8:AA==")),
+        (200, dict(new, chl=dict(new["chl"], now="c8:AA=="))),
         (200, dict(new, temp15="t15:AA==")), (200, dict(new, temp="t8:AA==")),
         (200, dict(new, temp15="unknown:" + blank)),
         (200, dict(new, temp="t8:" + blank, temp15="t15:" + blank)),
@@ -654,7 +670,16 @@ async def renew(page, server):
     assert await check_chart(page) == [new["built"], 65, original[2], "Saturday chart"]
     assert not await page.evaluate("sfcT.plan.look().unchecked")
     await page.evaluate("sfcT.num.tap(32.6, -118.6)")
-    await visible_text(page.locator("#rdWater"), "65.0")
+    await visible_text(page.locator("#rdNums"), "65.0°F")
+    await page.locator("#rdMore").click()
+    await visible_text(page.locator("#rdWater"), "65.0°F")
+
+    # A temperature-only chart with the original scale is still a complete map.
+    new.pop("temp15")
+    new.update(chl=None, built="2026-12-12T20:10Z")
+    server.files["app.json"] = json_bytes(new)
+    assert "Updated" in await refresh(page)
+    assert await check_chart(page) == [new["built"], 65, original[2], "Saturday chart"]
 
 
 async def retry(page, server):
