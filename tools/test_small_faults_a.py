@@ -248,6 +248,32 @@ class Navigation(unittest.TestCase):
     def test_rough_gps_does_not_report_arrival(self):
         self.assertEqual(self.dashboard(distance=0, accuracy=1800)['steer'], 'Rough GPS')
 
+    def test_reload_restores_the_route_draft_until_it_is_closed(self):
+        source = (WEB / 'app.js').read_text(encoding='utf-8')
+        route = source_block(source, 'const routeDraftKey =' if 'const routeDraftKey =' in source else 'function routeLinesDraw()', '// ---------- saved tracks:')
+        result = js_value(f"""
+            let measuring = false, naming = false, rpts = [], routes = [];
+            let framed = null; const fitTo = points => {{framed = points;}};
+            const idle = () => {{}}, layer = {{clearLayers: idle, addLayer: idle}}, routePts = layer, routeLines = layer,
+                L = {{latLng: (lat, lng) => ({{lat, lng}}), polyline: idle, marker: () => ({{on: idle}}), divIcon: idle}},
+                legLabel = idle, nmBetween = () => 1, S = {{speed:20}}, fmtHM = () => '', toast = idle, esc = String;
+            const fields = {{ '#rbTotal': {{ set innerHTML(html) {{
+                fields['#rbName'] = {{value: /value="([^"]*)"/.exec(html)[1], focus: idle, select: idle}};
+            }} }} }}, $ = key => key === '#rbName' ? fields[key] || null : fields[key] ||= {{classList: {{add: idle, remove: idle}}}};
+            const kept = new Map(), sessionStorage = {{getItem: key => kept.get(key), setItem: (key, value) => kept.set(key, value),
+                removeItem: key => kept.delete(key)}}, handlers = {{}}, window = {{addEventListener: (event, handler) => {{handlers[event] = handler;}}}},
+                location = {{hash:'#map'}}, performance = {{getEntriesByType: () => [{{type:'reload'}}]}}, homeHook = idle, navTo = null;
+            {route}
+            startMeasure(); addRoutePt({{lat: 1, lng: 2}}); addRoutePt({{lat: 3, lng: 4}});
+            $('#rbSave').onclick(); $('#rbName').value = 'Fixture route'; $('#rbName').oninput?.();
+            measuring = naming = false; rpts = []; delete fields['#rbName'];
+            handlers.load?.();
+            const restored = {{points: rpts, name: $('#rbName')?.value || null, open: measuring}};
+            stopMeasure();
+            console.log(JSON.stringify({{ restored, framed, remaining: kept.size }}));
+        """)
+        self.assertEqual(result, {'restored': {'points': [{'lat': 1, 'lng': 2}, {'lat': 3, 'lng': 4}], 'name': 'Fixture route', 'open': True}, 'framed': [[1, 2], [3, 4]], 'remaining': 0})
+
 
 class LogBookDates(unittest.TestCase):
     def test_saved_and_last_catch_dates_name_their_year(self):

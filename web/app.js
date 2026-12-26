@@ -2793,6 +2793,23 @@ const legLabel = (a, b) => L.marker(L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng
 let measuring = false, rpts = [], naming = false;
 const routeLines = L.layerGroup().addTo(map), routePts = L.layerGroup().addTo(map);
 let routes = keptOpen('routes', { get: () => routes, show: () => { drawSaved(); keptRows(renderMine); } });
+const routeDraftKey = 'sfc.routeDraft';
+function saveRouteDraft() {
+  try {
+    if (measuring && rpts.length) sessionStorage.setItem(routeDraftKey, JSON.stringify({ points: rpts.map(p => [p.lat, p.lng]), name: naming ? $('#rbName')?.value : undefined }));
+    else sessionStorage.removeItem(routeDraftKey);
+  } catch (e) { /* the ruler still works if this browser cannot keep a draft */ }
+}
+function restoreRouteDraft() {
+  let draft; try { draft = JSON.parse(sessionStorage.getItem(routeDraftKey)); } catch (e) { return; }
+  const points = draft?.points;
+  if (!Array.isArray(points) || !points.length || !points.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180)) return;
+  homeHook('show', 'map'); startMeasure(points.map(([lat, lng]) => L.latLng(lat, lng))); fitTo(points);
+  if (points.length > 1 && typeof draft.name === 'string') routeName(draft.name, false);
+}
+window.addEventListener('load', () => {
+  if (!navTo && !measuring && (!location.hash || location.hash === '#map') && performance.getEntriesByType('navigation')[0]?.type === 'reload') restoreRouteDraft();
+}, { once: true });
 function routeLinesDraw() {
   routeLines.clearLayers();
   if (rpts.length > 1) { routeLines.addLayer(L.polyline(rpts, { pane: 'trk', color: '#fff', weight: 6, opacity: .9, interactive: false }));
@@ -2805,10 +2822,11 @@ function routeDraw() {
   rpts.forEach((p, i) => {
     const m = L.marker(p, { pane: 'marks', draggable: true, autoPan: true, icon: L.divIcon({ className: '', html: '<div class="rpt"></div>', iconSize: [30, 30], iconAnchor: [15, 15] }) });
     m.on('drag', e => { rpts[i] = e.target.getLatLng(); routeLinesDraw(); });
+    m.on('dragend', saveRouteDraft);
     m.on('click', e => L.DomEvent.stopPropagation(e));
     routePts.addLayer(m);
   });
-  routeLinesDraw();
+  routeLinesDraw(); saveRouteDraft();
 }
 const routeNm = pts => { let d = 0; for (let i = 1; i < pts.length; i++) d += nmBetween(pts[i - 1], pts[i]); return d; };
 function routeBar() {
@@ -2819,8 +2837,8 @@ function routeBar() {
 }
 let nameOut = 0;   // when the keyboard was put away from a route's name: the tap on the chart that did it isn't a point (NAV-4)
 function addRoutePt(ll) { const inp = $('#rbName'); if (inp && (document.activeElement === inp || Date.now() - nameOut < 700)) { inp.blur(); return; } rpts.push(L.latLng(ll.lat, ll.lng)); routeDraw(); }
-function startMeasure() {
-  measuring = true; naming = false; rpts = []; routeDraw();
+function startMeasure(points = []) {
+  measuring = true; naming = false; rpts = points; routeDraw();
   $('#routebar').hidden = false; $('#btnRuler').classList.add('on'); $('#readout').hidden = true; $('#rbSpeed').value = S.speed;
 }
 function stopMeasure() { measuring = false; naming = false; rpts = []; routeDraw(); $('#routebar').hidden = true; $('#btnRuler').classList.remove('on'); }
@@ -2829,14 +2847,18 @@ function routeClose() { const was = rpts; stopMeasure(); routeBack(was); }
 function routeBack(was) { if (was.length > 1) toastUndo('Closed without saving the route.', () => { const now = rpts; startMeasure(); rpts = was; routeDraw(); routeBack(now); }); }
 $('#btnRuler').onclick = () => { optShow(false); if (measuring) routeClose(); else startMeasure(); };
 $('#rbClose').onclick = routeClose;
-$('#rbUndo').onclick = () => { if (naming) { naming = false; routeBar(); return; } rpts.pop(); routeDraw(); };
+$('#rbUndo').onclick = () => { if (naming) { naming = false; routeBar(); saveRouteDraft(); return; } rpts.pop(); routeDraw(); };
 $('#rbHarbor').onclick = () => { const port = SP.ports[S.port]; if (!port) return; const pp = L.latLng(port.lat, port.lon);
   if (!rpts.length || nmBetween(rpts[0], pp) > .01) { rpts.unshift(pp); routeDraw(); } toast(`Route starts at ${port.n}`); };
 $('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; save(); if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); } } e.target.value = S.speed; routeBar(); planTripUI(); };
+function routeName(name, focus = true) {
+  naming = true; $('#rbTotal').innerHTML = `<input type="text" id="rbName" value="${esc(name)}" aria-label="Route name" style="flex:1;min-height:36px;font-size:16px;padding:0 8px;border-radius:8px;border:1px solid var(--line)">`;
+  $('#rbSave').textContent = 'Save route'; const inp = $('#rbName'); inp.onblur = () => { nameOut = Date.now(); }; inp.oninput = saveRouteDraft;
+  if (focus) { inp.focus(); inp.select(); } saveRouteDraft();
+}
 $('#rbSave').onclick = () => {
   if (rpts.length < 2) { toast('Add at least two points first.'); return; }
-  if (!naming) { naming = true; $('#rbTotal').innerHTML = `<input type="text" id="rbName" value="${esc(`Route ${routes.length + 1}`)}" aria-label="Route name" style="flex:1;min-height:36px;font-size:16px;padding:0 8px;border-radius:8px;border:1px solid var(--line)">`;
-    $('#rbSave').textContent = 'Save route'; const inp = $('#rbName'); inp.onblur = () => { nameOut = Date.now(); }; inp.focus(); inp.select(); return; }
+  if (!naming) { routeName(`Route ${routes.length + 1}`); return; }
   const name = ($('#rbName').value || '').trim() || `Route ${routes.length + 1}`, id = newId();
   routes.push({ id, name, pts: rpts.map(p => [+p.lat.toFixed(6), +p.lng.toFixed(6)]), t: new Date().toISOString() });
   keep('routes', routes); shown.routes.add(id); stopMeasure(); renderMine(); drawSaved(); if (!keepFailed) toast(`Saved ${name}`);
@@ -12227,7 +12249,7 @@ async function load() {
     if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     if (S.port >= SP.ports.length) S.port = 0;
     keepWaters(); loadBad = false;
-    mapToPort();
+    if (!measuring) mapToPort();
     // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
     const opts = SP.ports.map((p, i) => i).sort((a, b) => SP.ports[b].lat - SP.ports[a].lat).map(i => `<option value="${i}">${esc(SP.ports[i].n)}</option>`).join('');
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts;
