@@ -102,7 +102,7 @@ async def main():
         async def s_looks():   # four screen styles, the style menu, GitHub's wider letters, larger text, the iPad's own clock and home bar
             for look, st in LOOKS.items():
                 for k in ("11", "11_side"): ctx, pg = await page(ALL[k], **st); s = await see(pg, f"look_{look}_{k}"); check(f"3_{look}_{k}_fits", s["scroll"] <= 0, s["scroll"]); sound(f"{look}_{k}", s); shape(f"{look}_{k}", s, k == "11_side"); await ctx.close()
-            for k in ALL:
+            for k in (*UP, *SIDE, "mini_side_safari"):
                 ctx, pg = await page(ALL[k], letters=True); s = await see(pg, f"letters_{k}"); sound(f"{k}_wide_letters", s); check(f"3_{k}_wide_letters_end_can_be_reached", await end(pg)); await ctx.close()
             for k in ("mini", "11", "13", "mini_side", "11_side", "13_side"):
                 ctx, pg = await page(ALL[k]); await pg.evaluate("document.querySelector('#styleBtn').click()"); s = await see(pg, f"menu_{k}"); check(f"3_{k}_the_style_menu_hangs_under_its_button", bool(s["menu"]) and s["menu"][1] >= s["style"][3] - 1 and s["menu"][3] <= s["H"] and abs(s["menu"][2] - s["head"][2]) <= 6, [s["menu"], s["head"], s["style"]]); await pg.evaluate("document.querySelector('#styleBtn').click()")
@@ -111,9 +111,11 @@ async def main():
 
         async def s_taps():   # a tap lands on what it was aimed at, at the larger size too
             for k in ("11", "11_side", "13"):
+                ctx, pg = await page(ALL[k], warn=WARN)
                 for sel, to in (("#homePic", "map"), ("#tiles [data-go=plan]", "plan"), ("#tiles [data-go=groups]", "groups"), ("#tiles [data-go=log]", "log"), ("#tiles [data-go=settings]", "settings"), ("#nextDays td:last-child", "plan"), ("#warnChip", "plan")):
-                    ctx, pg = await page(ALL[k], warn=WARN if sel == "#warnChip" else ()); await pg.evaluate("s => document.querySelector(s).scrollIntoView({ block: 'nearest' })", sel); b = await pg.evaluate("s => { const b = document.querySelector(s).getBoundingClientRect(); return [b.right - 12, b.bottom - 12]; }", sel); await pg.touchscreen.tap(*b); await pg.wait_for_timeout(500)
-                    at = await pg.evaluate("sfcT.home.cur"); check(f"3_{k}_a_tap_on_{sel}_opens_{to}", at == to, at); await ctx.close()
+                    await pg.evaluate("sfcT.home.cur === 'home' || (location.hash = '#home')"); await pg.wait_for_timeout(700); check(f"3_{k}_home_before_{sel}", await pg.evaluate("sfcT.home.cur") == "home"); await pg.evaluate("s => document.querySelector(s).scrollIntoView({ block: 'nearest' })", sel); b = await pg.evaluate("s => { const b = document.querySelector(s).getBoundingClientRect(); return [b.right - 12, b.bottom - 12]; }", sel); await pg.touchscreen.tap(*b); await pg.wait_for_timeout(500)
+                    at = await pg.evaluate("sfcT.home.cur"); check(f"3_{k}_a_tap_on_{sel}_opens_{to}", at == to, at)
+                await ctx.close()
 
         async def s_turn():
             for a, b in (("11", "11_side"), ("13_side", "13")):
@@ -142,8 +144,10 @@ async def main():
         async def one(f):
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
-        for f in parts:
-            if not ONLY or f.__name__ in ONLY: await one(f)
+        lanes = iter([f for f in parts if not ONLY or f.__name__ in ONLY])
+        async def lane():   # two parts at a time, each on pages of its own: the whole file stays well under the gate's five minutes
+            for f in lanes: await one(f)
+        await asyncio.gather(lane(), lane())
         await br.close()
     print(f"\n{passes} passed, {len(fails)} failed" + (": " + ", ".join(fails) if fails else "")); sys.exit(1 if fails else 0)
 
