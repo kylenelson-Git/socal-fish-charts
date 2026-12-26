@@ -180,7 +180,7 @@ async def main(more=False):   # more: the two parts test_wake_month.py runs
             net = Net(); net.files = []; ports = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "data-2026-12-11", "spots.json")))["ports"]; ctx = await phone(net, next(i for i, q in enumerate(ports) if q.get("mx"))); pg = await opened(ctx, net, FIX)
             pg.on("request", lambda r: net.files.append(r.url)); await go(pg, "plan"); await pg.wait_for_timeout(500); await wake(pg, net, FIX + H(20)); say = await card(pg, "wind"); now = await pg.evaluate(STRIP); net.files.clear()
             await pg.evaluate("document.querySelector('[data-card=wind] .hcbtn').click()"); await pg.wait_for_timeout(900)
-            check("1_in_ensenada_the_tap_asks_for_the_wind_map_again", "Tap to load a new one" in say and sum("data/wind.json" in u for u in net.files) == 1 and net.n("/gridpoints/") + net.n("/zones/") == 0, [say, net.files]); check("1_and_its_strip_starts_from_now", now and now[0][:2] == ["Sat", "10a"], now[:2])
+            check("1_in_ensenada_the_tap_asks_for_the_wind_map_again", "The newest forecast is 21 hours old." in say and sum("data/wind.json" in u for u in net.files) == 1 and net.n("/gridpoints/") + net.n("/zones/") == 0, [say, net.files]); check("1_and_its_strip_starts_from_now", now and now[0][:2] == ["Sat", "10a"], now[:2])
             check("5_ensenadas_tides_are_there", len(await pg.evaluate(TIDES)) > 3, await pg.evaluate(BOAT)); check("1_no_errors_in_ensenada", not pg.errs, pg.errs); await ctx.close()
 
         ran = set(sys.argv[2:])

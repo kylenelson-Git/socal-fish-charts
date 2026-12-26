@@ -139,8 +139,11 @@ async def main():
                 if name == 'tanner': await shot(f, '9-readings-tanner')
             check("9_no_errors", not f.errs, f.errs); await f.ctx.close()
 
+        async def s_years():   # the Copernicus credit has the year of the data, not the phone's
+            f = await Phone(now=datetime.datetime(2027, 1, 3, 20, 15, tzinfo=T.UTC)).open(b); y = "['#cyear', '#cyear2'].map(s => document.querySelector(s).textContent)"; a = await f.pg.evaluate(y); check("10_decembers_pictures_are_2026s", a == ['2026', '2026'], a); await f.ctx.close()
+
         only = sys.argv[2:]
-        for name, job in (('station', s_station), ('fit', s_fit), ('model', s_model), ('hour', s_hour), ('marine', s_marine), ('future', s_future), ('zones', s_zones)):
+        for name, job in (('station', s_station), ('fit', s_fit), ('model', s_model), ('hour', s_hour), ('marine', s_marine), ('future', s_future), ('zones', s_zones), ('years', s_years)):
             if only and name not in only: continue
             try: await job()
             except Exception as e: check(f"{name}_ran_to_the_end", False, repr(e))

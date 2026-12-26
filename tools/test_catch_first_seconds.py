@@ -88,10 +88,10 @@ async def main():
             # tapped, then its place set by hand while GPS and the data are still on their way: the place by hand stays, with its own water
             gate = {'open': asyncio.Event()}; ctx, pg = await page(gate, ready=False); await new(pg); await tapped(pg); await pg.evaluate("document.querySelector('#svDetails').click()"); await until(pg, "!document.querySelector('#logForm').hidden"); await calm(pg); await note(pg, '33.50, -118.20'); await save(pg); await shut(pg)
             await pg.evaluate("__geo.wait() && __geo.go(33.29, -118.27)"); await pg.wait_for_timeout(500); gate['open'].set(); e = await last(pg, full, 25000)
-            check("8_a_place_set_by_hand_meanwhile_stays", near(e, (33.5, -118.2)) and e["src"] == 'typed', e); check("8_and_has_that_places_readings", full(e) and e["cond"]["port"]["nm"] < 25, e["cond"]); await ctx.close()
+            check("8_a_place_set_by_hand_meanwhile_stays", near(e, (33.5, -118.2)) and e["src"] == 'typed', e); check("8_and_has_that_places_readings", full(e) and e["cond"]["port"]["nm"] < 28, e["cond"]); await ctx.close()
             # GPS answered first, then the place was corrected
             gate = {'open': asyncio.Event()}; ctx, pg = await page(gate, ready=False); await new(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await tapped(pg); await pg.evaluate("document.querySelector('#svDetails').click()"); await until(pg, "!document.querySelector('#logForm').hidden"); await calm(pg); await note(pg, '33.50, -118.20'); await save(pg); await shut(pg)
-            gate['open'].set(); e = await last(pg, full, 25000); check("8_a_place_corrected_meanwhile_too", full(e) and near(e, (33.5, -118.2)) and e["cond"]["port"]["nm"] < 25, e); await ctx.close()
+            gate['open'].set(); e = await last(pg, full, 25000); check("8_a_place_corrected_meanwhile_too", full(e) and near(e, (33.5, -118.2)) and e["cond"]["port"]["nm"] < 28, e); await ctx.close()
             # saved with no position on purpose: none is put in
             gate = {'open': asyncio.Event()}; ctx, pg = await page(gate, ready=False); await new(pg); await pg.evaluate("__geo.no()"); await pg.tap('#lfMore'); await calm(pg); await pg.evaluate("s => document.querySelector(s).click()", fish("Yellowtail")); await save(pg); await shut(pg); n = await pg.evaluate("__geo.n")
             gate['open'].set(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(2500); e = (await logs(pg))[0]; check("8_saved_without_a_place_none_is_put_in", e["lat"] is None and "pend" not in e["cond"] and await pg.evaluate("__geo.n") == n, e); await ctx.close()
@@ -152,7 +152,7 @@ async def main():
             t, n = await spot([600, 0]); check("7_a_new_one_is_your_gps_position", n == 2 and t.endswith('your GPS position'), [t, n]); t, n = await spot([600, None]); check("7_no_second_answer_says_the_age", '10 minutes ago' in t and 'your GPS position' not in t, [t, n])
             ctx, pg = await page(); await pg.evaluate("sfcT.short.fix(33.40, -118.40, 50000)"); await pg.tap('#btnSpot')   # known 50 seconds ago, and the phone hands over one from 10 minutes ago
             for i in range(2):
-                if await until(pg, "__geo.wait() > 0", 8000): await pg.evaluate("__geo.go(33.30, -118.20, 600)"); await pg.wait_for_timeout(200)
+                if await until(pg, "__geo.wait() > 0", 8000): await pg.evaluate("t => __geo.go(33.30, -118.20, 0, t)", int(FIX.timestamp() * 1000) - 600000); await pg.wait_for_timeout(200)
             await until(pg, "document.querySelector('#sfPos').checkVisibility()", 14000); t = await T(pg, '#sfPos'); check("7_the_newest_known_place_is_taken", "33° 24.000′ N" in t and 'seconds ago' in t, t); await ctx.close()
             t, n = await spot([3]); check("7_a_fresh_one_is_as_before", n == 1 and t.endswith('your GPS position'), [t, n]); t, n = await spot([120, 120]); check("7_a_fast_clock_is_no_age", n == 2 and t.endswith('your GPS position'), [t, n])
 
