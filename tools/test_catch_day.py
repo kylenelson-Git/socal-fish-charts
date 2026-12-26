@@ -25,6 +25,7 @@ SAVED = [entry("old", "2026-12-09", 71), entry("same", "2026-12-10", 68),
          entry("none", None, 73), entry("blend", "2026-12-08", 70.5, "blend"),
          entry("mur", "2026-12-09", 72, "mur"), entry("invalid", "2026-02-30", 67),
          entry("year", "2025-12-10", 69, stamp="2026-12-10T07:45:00Z")]
+SAVED.append(dict(entry("unplaced", "2026-12-09", 63), lat=None, lon=None))
 DB = """async rows => {
   const db = await new Promise((ok, fail) => {
     const r = indexedDB.open('sfc', 1);
@@ -39,11 +40,25 @@ DB = """async rows => {
   await new Promise((ok, fail) => { tx.oncomplete = ok; tx.onabort = () => fail(tx.error); });
   db.close(); return req.result.map(e => [e.id, e.cond.sst]);
 }"""
-FITS = """root => [root, ...root.querySelectorAll('*')].every(el => {
-  if (!el.offsetWidth) return true;
-  const b = el.getBoundingClientRect();
-  return b.right <= innerWidth + 1 && b.left >= -1 && el.scrollWidth <= el.clientWidth + 1;
+# Check the text itself. The button's invisible touch target extends beyond its box.
+FITS = """roots => roots.length === 1 && roots.every(root => {
+  const box = root.getBoundingClientRect();
+  if (!root.offsetWidth || !root.offsetHeight || getComputedStyle(root).visibility !== 'visible') return false;
+  return [root, ...root.querySelectorAll('*')].every(el => {
+    if (!el.offsetWidth) return true;
+    const b = el.getBoundingClientRect(), range = document.createRange();
+    range.selectNodeContents(el);
+    return b.right <= innerWidth + 1 && b.left >= -1 && el.scrollWidth <= el.clientWidth + 1 &&
+      [...range.getClientRects()].every(r => r.left >= box.left - 1 && r.right <= box.right + 1 &&
+        r.top >= box.top - 1 && r.bottom <= box.bottom + 1);
+  });
 })"""
+
+
+async def fits(locator):
+    await locator.wait_for(state="visible")
+    await locator.page.evaluate("document.fonts.ready.then(() => true)")
+    return await locator.evaluate_all(FITS)
 
 
 async def run():
@@ -82,7 +97,7 @@ async def run():
         line = await trip.inner_text()
         check('mixed trip keeps individual chart dates', all(w in line for w in
               ('71.0°F, chart of Dec 9', '70.5°F, chart of Dec 8', 'about 72°F, chart of Dec 9')), line)
-        check('trip fits', await trip.evaluate(FITS))
+        check('trip fits', await fits(trip))
         for key, expected in [('old', '71.0°F, chart of Dec 9'), ('same', '68.0°F'),
                               ('none', '73.0°F'), ('invalid', '67.0°F'),
                               ('year', '69.0°F, chart of Dec 10, 2025'),
@@ -92,13 +107,13 @@ async def run():
             value = pg.locator('#hlogDetail .hlogcond dt:text-is("Water") + dd')
             actual = await value.inner_text()
             check(key + ' water', actual == expected, actual)
-            check(key + ' fits', await value.evaluate(FITS))
+            check(key + ' fits', await fits(value))
             await pg.click('#hlogDetail .hlogback')
         await pg.click('.hlrow[data-id="old"]')
         await pg.click('#hlogDetail [data-act=edit]')
         edit = pg.locator('#lfCond dt:text-is("Water") + dd')
         check('editing', await edit.inner_text() == '71.0°F, chart of Dec 9')
-        check('edit fits', await edit.evaluate(FITS))
+        check('edit fits', await fits(edit))
         check('saved water unchanged', await pg.evaluate(DB, None) == before)
         # Use the app's older Log panel as well. It shows a then/now comparison.
         async def old_panel(route):
@@ -115,13 +130,17 @@ async def run():
         await pg.click('.tabs [data-tab=log]')
         row = pg.locator('#logList [data-open=old]')
         check('list', '71.0°F, chart of Dec 9' in await row.inner_text())
-        check('list fits', await row.evaluate(FITS))
+        check('list fits', await fits(row))
         await row.click()
         card = pg.locator('#ld-old .facts dt:text-is("Water") + dd')
         check('open catch', await card.inner_text() == '71.0°F, chart of Dec 9')
         then = pg.locator('#ld-old .tvt tr').filter(has_text='Water').locator('td').nth(1)
         check('then', await then.inner_text() == '71.0°F, chart of Dec 9')
-        check('comparison fits', await pg.locator('#ld-old .tvt').evaluate(FITS))
+        check('comparison fits', await fits(pg.locator('#ld-old .tvt')))
+        await pg.locator('#logList [data-open=unplaced]').click()
+        no_place = pg.locator('#ld-unplaced .facts dt:text-is("Water") + dd')
+        check('chart date without a position', await no_place.inner_text() == '63.0°F, chart of Dec 9')
+        check('no position fits', await fits(no_place))
         check('panel kept saved data', await pg.evaluate(DB, None) == before)
         check('page ran without errors', not errors, errors)
         await browser.close()
