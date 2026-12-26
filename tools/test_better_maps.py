@@ -320,10 +320,16 @@ async def main():
                 c2, p2 = await page(state={"cvd": cvd}); G = await p2.evaluate("sfcT.maps.grays()"); await c2.close()
                 for name, (key, gray) in zip(("temperature", "color"), G):
                     rows = lambda a: [a[i:i + 3] for i in range(0, 1024, 16)]; w = {k: min(M.dist(a, b) for a in [eye(q, m) for q in rows(key)] for b in [eye(q, m) for q in rows(gray)]) for k, m in EYES.items()}; check(f"gray_is_told_from_every_{name}{'_safe_colors' if cvd else ''}", min(w.values()) > 10, w)
-            far = lambda v, *c: v is not None and all(abs(v - e) > .06 for e in c); r = await pick(None); check("match_none_picked_nothing_gray", len(r) > 150 and not any(q["gray"] for q in r), len(r))
+            r = await pick(None); check("match_none_picked_nothing_gray", len(r) > 150 and not any(q["gray"] for q in r), len(r))
             T = sorted(q["t"] for q in r if q["t"] is not None); lo, hi = round(T[len(T) // 3], 1), round(T[len(T) * 3 // 4], 1)
-            r = await pick({"t": [lo, hi]}); judge("temperature", r, lambda q: lo <= q["t"] <= hi, lambda q: far(q["t"], lo, hi)); r2 = await pick({"t": [hi, lo]}); check("match_either_way_round", [q["m"] for q in r] == [q["m"] for q in r2])
-            r = await pick({"d": [600, 3600]}); judge("depth", r, lambda q: q["d"] is not None and 600 <= q["d"] <= 3600 and not q["bad"], lambda q: q["d"] is None or (abs(q["d"] - 600) > 5 and abs(q["d"] - 3600) > 5))
+            r = await pick({"t": [lo, hi]}); judge("temperature", r, lambda q: lo <= q["t"] <= hi, lambda q: q["t"] is not None); r2 = await pick({"t": [hi, lo]}); check("match_either_way_round", [q["m"] for q in r] == [q["m"] for q in r2])
+            r = await pick({"d": [600, 3600]}); judge("depth", r, lambda q: q["d"] is not None and 600 <= q["d"] <= 3600 and not q["bad"], lambda q: True)
+            # a depth survey tile with a hole in it: a tap there shows a dash, so it never matches, whatever the rough chart says. An older copy's hole is filled from a wider tile, or stays a dash
+            GRID = "(half, old, wide) => { const D = SFCDepth, g = f => Int16Array.from({ length: D.M * D.M }, (_, i) => f(i % D.M)), full = -1000 / D.FT * D.SCALE, a = g(x => half && x > D.M / 2 ? D.NODATA : full), b = g(() => full), z0 = Math.round(sfcT.map.getZoom()), was = window.__dl = window.__dl || { peek: D.peek, isOld: D.isOld }; if (half == null) Object.assign(D, was); else { D.peek = z => z === z0 ? a : wide && z === 9 ? b : null; D.isOld = z => old && z === z0; } dispatchEvent(new Event('sfc-depth-in')); }"
+            await at(pg, OFFSHORE, 10)
+            for n, a in (("a_hole_in_the_survey", [True, False, True]), ("an_old_copys_hole", [True, True, False]), ("an_old_copys_hole_filled", [True, True, True])):
+                await pg.evaluate(f"a => ({GRID})(...a)", a); r = await pick({"d": [900, 1200]}); judge(n, r, lambda q: q["d"] is not None and 900 <= q["d"] <= 1200 and not q["bad"], lambda q: True, both=n[-6:] != "filled")
+            await pg.evaluate(f"({GRID})(null)"); await at(pg, OFFSHORE, 9)
             r = await pick({"c": ["blue", "green"]}); judge("color", r, lambda q: q["c"] is not None and (q["c"] < .12 or .25 <= q["c"] < .6), lambda q: q["c"] is None or all(abs(q["c"] / e - 1) > .03 for e in (.12, .25, .6)))
             L = await pg.evaluate("sfcT.maps.breaks().map(l => ({ p: l.p, g: l.g }))")
             def nm(q):
@@ -334,9 +340,28 @@ async def main():
                         ax, ay, bx, by = (l["p"][i - 1][1] - q["o"]) * k * 60, (l["p"][i - 1][0] - q["a"]) * 60, (l["p"][i][1] - q["o"]) * k * 60, (l["p"][i][0] - q["a"]) * 60; d = (bx - ax) ** 2 + (by - ay) ** 2; t = max(0, min(1, -(ax * (bx - ax) + ay * (by - ay)) / d)) if d else 0; best = min(best, M.hypot(ax + t * (bx - ax), ay + t * (by - ay)))
                 return best
             r = await pick({"b": True}); [q.update(nm=nm(q)) for q in r]; judge("near_a_break", r, lambda q: q["nm"] <= 3, lambda q: abs(q["nm"] - 3) > .12)
-            r = await pick({"t": [lo, hi], "d": [600, 1e5], "b": True}); [q.update(nm=nm(q)) for q in r]; judge("all_of_them", r, lambda q: q["d"] is not None and lo <= q["t"] <= hi and q["d"] >= 600 and not q["bad"] and q["nm"] <= 3, lambda q: far(q["t"], lo, hi) and abs(q["nm"] - 3) > .12 and (q["d"] is None or abs(q["d"] - 600) > 5))
-            await pg.evaluate("sfcT.layers.day(2)"); await pg.wait_for_timeout(300); r = await pick({"t": [lo, hi]}); judge("past_day_temperature", r, lambda q: lo <= q["t"] <= hi, lambda q: far(q["t"], lo, hi), both=False)
+            r = await pick({"t": [lo, hi], "d": [600, 1e5], "b": True}); [q.update(nm=nm(q)) for q in r]; judge("all_of_them", r, lambda q: q["d"] is not None and lo <= q["t"] <= hi and q["d"] >= 600 and not q["bad"] and q["nm"] <= 3, lambda q: q["t"] is not None and abs(q["nm"] - 3) > .12)
+            await pg.evaluate("sfcT.layers.day(2)"); await pg.wait_for_timeout(300); r = await pick({"t": [lo, hi]}); judge("past_day_temperature", r, lambda q: lo <= q["t"] <= hi, lambda q: q["t"] is not None, both=False)
             await pg.evaluate("sfcT.maps.pick(null)"); await pg.evaluate("sfcT.maps.redraw()"); await pg.wait_for_timeout(300); await until(pg, "sfcT.maps.settled()"); r = await pg.evaluate("sfcT.maps.matched()"); check("match_cleared_the_color_is_back", not any(q["gray"] for q in r), len(r)); await close(ctx, pg, "match")
+        async def match_goto():   # while Go To runs, the card and the panel stay clear of its numbers and buttons, and a tap on Close only closes (GPT's review of Dec 26, 2026)
+            GPS = "(() => { let ok = null, last = null; const g = { watchPosition(a) { ok = a; if (last) setTimeout(() => ok && ok(last)); return 7; }, clearWatch() { ok = null; }, getCurrentPosition(a) { if (last) setTimeout(() => a(last)); } }; Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => g }); window.__fix = (lat, lon) => { last = { coords: { latitude: lat, longitude: lon, accuracy: 6, speed: 5, heading: 170 }, timestamp: Date.now() }; if (ok) ok(last); }; })()"
+            HIT = "s => { const e = typeof s === 'string' ? document.querySelector(s) : s, b = e && e.getBoundingClientRect(); if (!b || !b.width || getComputedStyle(e).visibility === 'hidden') return null; const h = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2); return !!h && (e === h || e.contains(h)); }"
+            for vp in ((390, 844), (320, 568), (844, 390), (568, 320)):
+                for dash in (False, True):
+                    n = f"{vp[0]}x{vp[1]}{'_big' if dash else ''}"; ctx, pg = await page(vp=vp, init=GPS, state={"navDash": dash, "port": 2}); await at(pg, (32.71, -118.77), 11); await pg.evaluate("sfcT.maps.pick({ t: [60, 70], d: [120, 4500], b: true, c: ['blue', 'mix', 'green'] })")
+                    await pg.evaluate("__fix(32.71, -118.77)"); await pg.evaluate("sfcT.short.tap(32.73, -118.77)"); await pg.wait_for_timeout(500); await pg.click('#goIt'); await pg.wait_for_timeout(300); await pg.evaluate("__fix(32.71, -118.77)"); await pg.wait_for_timeout(600); await pg.evaluate("document.querySelector('#toast').hidden = true")
+                    await pg.screenshot(path=f"{OUT}/match-goto-{n}.png"); nav = "document.body.classList.contains('navigating') && !document.querySelector('#navbar').hidden"; check(f"goto_runs_{n}", await pg.evaluate(nav))
+                    BTN = f"() => {{ const hit = {HIT}; return Object.fromEntries(['#btnLayers', '#navEnd', '#navDashBtn', '#ndAct button', '#btnTemps', '#mqCard .mqx', '#mqCard .mqe'].map(s => [s, hit(s)])); }}"; r = await pg.evaluate(BTN); check(f"goto_the_card_covers_no_button_{n}", False not in r.values() and (dash or r["#btnLayers"]), r)
+                    await pg.evaluate("sfcT.maps.pick({ t: [40, 41], b: true })"); await until(pg, "document.querySelector('#mqCard i').textContent.includes('No water here matches')"); await pg.wait_for_timeout(100); r2 = await pg.evaluate(BTN); check(f"goto_nor_with_something_to_say_{n}", False not in r2.values(), r2); await pg.screenshot(path=f"{OUT}/match-goto-none-{n}.png")
+                    await pg.evaluate("sfcT.maps.pick({ t: [60, 70], d: [120, 4500], b: true, c: ['blue', 'mix', 'green'] })")
+                    if dash: await pg.evaluate("document.querySelector('#navDashBtn').click()"); await pg.wait_for_timeout(300)
+                    await pg.click('#btnLayers'); await pg.evaluate("document.querySelector('#mqOpen').scrollIntoView()"); await pg.click('#mqOpen')
+                    if dash: await pg.evaluate("document.querySelector('#navDashBtn').click()")
+                    await pg.wait_for_timeout(400); await pg.screenshot(path=f"{OUT}/match-goto-panel-{n}.png")
+                    r = await pg.evaluate(f"() => {{ const hit = {HIT}, P = document.querySelector('#mqP'), p = P.getBoundingClientRect(), v = document.querySelector('#navbar').getBoundingClientRect(), out = {{ apart: p.top >= v.bottom - 1 || p.left >= v.right - 1, tall: p.height, wide: p.width, in: p.top >= 0 && p.bottom <= innerHeight + 1 && p.right <= innerWidth && P.scrollWidth <= P.clientWidth }}; const no = []; for (const e of P.querySelectorAll('button')) {{ if (!e.closest('.ophead')) e.scrollIntoView({{ block: 'center' }}); if (!hit(e)) no.push(e.className + e.textContent); }} P.scrollTop = 0; return {{ ...out, no }}; }}")
+                    check(f"goto_the_panel_stays_clear_{n}", r["apart"] and r["in"] and r["tall"] >= 90 and r["wide"] >= 280, r); check(f"goto_all_of_the_panel_in_reach_{n}", not r["no"], r["no"])
+                    x = await pg.evaluate("(() => { const b = document.querySelector('#mqP .opx').getBoundingClientRect(); return [(b.left + b.right) / 2, (b.top + b.bottom) / 2]; })()"); await pg.touchscreen.tap(*x); await pg.wait_for_timeout(300)
+                    r = await pg.evaluate(f"[document.querySelector('#mqP').hidden, !!document.querySelector('#navAsk:not([hidden])'), {nav}, document.body.classList.contains('navdash')]"); check(f"goto_close_only_closes_{n}", r == [True, False, True, dash], r); await close(ctx, pg, f"match_goto_{n}")
         async def match_panel():   # its row in Layers, its panel and the card on the map
             ctx, pg = await page(); check("nothing_of_it_while_its_off", await pg.evaluate("!document.querySelector('#mqOpen, #mqCard, #mqP')")); await close(ctx, pg, "match_off")
             for vp in ((390, 844), (320, 568), (844, 390)):
@@ -368,7 +393,7 @@ async def main():
             for l, s in LOOKS.items():
                 ctx, pg = await page(state=s, pic="slopes"); await at(pg, OFFSHORE, 9); n = await pg.evaluate("sfcT.maps.pairs().length"); await pg.screenshot(path=f"{OUT}/look-{l}.png")
                 check(f"look_{l}", n >= 1, n); await close(ctx, pg, f"look_{l}")
-        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, mislead, agree, pipes, credits, backup, match, match_panel, looks):
+        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, mislead, agree, pipes, credits, backup, match, match_panel, match_goto, looks):
             if only and f.__name__ not in only.split(','): continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, f"{type(e).__name__}: {str(e)[:300]}")

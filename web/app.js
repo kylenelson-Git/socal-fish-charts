@@ -282,7 +282,7 @@ function sampler(arr, scale, floor = -9000, grid = null) {   // grid: the chart'
     add(i, j, (1 - fx) * (1 - fy)); add(i1, j, fx * (1 - fy)); add(i, j1, (1 - fx) * fy); add(i1, j1, fx * fy);
     return w > 0.35 ? s / w / scale : null;
   };
-  f.raw = { v: arr, scale, floor, half: arr.half || .5, grid }; return f;   // the readings themselves, for painting (paintOf) and the break lines
+  f.raw = f.own = { v: arr, scale, floor, half: arr.half || .5, grid }; return f;   // the readings themselves: raw for painting (paintOf) and the break lines, own what a tap reads (tapsOf)
 }
 // The chart's own temperatures. Taps, the crosshair and the Trip plan read the wide-range copy (0.15°F steps); the colors are painted from the finer one
 // (0.1°F) unless the water is outside what that one can hold.
@@ -702,12 +702,33 @@ const waterRowCol = (c, W) => { const n = W * Math.pow(2, c.z), lo = new Float64
 // Water that matches (spec: "Water that matches"; Kyle, Dec 25, 2026): the picks are S.mq = { t: [from, to] °F, d: [from, to] ft, b: near a break, c: water color words }, each only
 // when picked. A pixel matches when the numbers a tap gives there fit them all; the rest of the water turns gray.
 const MQ_NM = 3, MQ_DEEP = 1e5, CHL_CUT = { blue: [0, .12], mix: [.12, .25], green: [.25, .6], dirty: [.6, 1e9] };
+// The numbers a tap gives at a tile's rows and columns, exactly (sampler, withBaja): the painted ones are smoothed, and come from a finer copy of the temperatures.
+function tapsOf(f, la, lo) {
+  const w = lo.length, out = new Float64Array(la.length * w).fill(NaN), c = f && (f.chart || f), r = c && c.own; if (!f) return out;
+  if (!r) { la.forEach((a, y) => lo.forEach((o, x) => { const t = f(a, o); if (t != null) out[y * w + x] = t; })); return out; }
+  const g = r.grid || G, V = r.v, F = r.floor, I = new Int32Array(w).fill(-1), U = new Float64Array(w), baja = f.chart && BT;
+  for (let x = 0; x < w; x++) { const X = (lo[x] - g.lon0) / g.res; if (X >= 0 && X <= g.nx - 1) { I[x] = Math.floor(X); U[x] = X - I[x]; } }
+  for (let y = 0; y < la.length; y++) {
+    const Y = (la[y] - g.lat0) / g.res, on = Y >= 0 && Y <= g.ny - 1, j = Math.floor(Y), v = Y - j, k0 = j * g.nx, k1 = Math.min(j + 1, g.ny - 1) * g.nx, south = baja && la[y] <= BT.top, seam = south && la[y] < G.lat0 + SEAM;
+    for (let x = 0, i = y * w; x < w; x++, i++) {
+      if (on && I[x] >= 0) { const a = I[x], b = Math.min(a + 1, g.nx - 1), u = U[x], p = V[k0 + a], q = V[k0 + b], m = V[k1 + a], n = V[k1 + b]; let s = 0, z = 0, e;
+        if (p > F && (e = (1 - u) * (1 - v)) > 0) { s += p * e; z += e; } if (q > F && (e = u * (1 - v)) > 0) { s += q * e; z += e; } if (m > F && (e = (1 - u) * v) > 0) { s += m * e; z += e; } if (n > F && (e = u * v) > 0) { s += n * e; z += e; }
+        if (z > .35) out[i] = s / z / r.scale; }
+      if (south && (seam || out[i] !== out[i])) { const t = f(la[y], lo[x]); out[i] = t == null ? NaN : t; }
+    }
+  }
+  return out;
+}
+// ... and along the beach, where the color runs on to the real shoreline, the one painted there (paintedAt)
+function tapsHere(f, la, lo, painted) { const t = tapsOf(f, la, lo); if (painted) for (let y = 0, i = 0; y < la.length; y++) for (let x = 0; x < lo.length; x++, i++) if (t[i] !== t[i] || inshore(coastAt(la[y], lo[x]))) t[i] = painted[i]; return t; }
+const tenths = v => { for (let i = 0; i < v.length; i++) { const x = v[i] * 10, n = Math.round(x); v[i] = Math.abs(x - n) > .499999 ? +v[i].toFixed(1) : n / 10; } return v; };   // as a card says it
 const mqOn = () => !!(CFG.match && S.mq && tempsOn() && (S.mq.t || S.mq.d || S.mq.b || (S.mq.c && S.mq.c.length))), mqSig = () => mqOn() ? JSON.stringify(S.mq) : '';
 let mqField = null; const mqNear = () => { if (!mqField || mqField.of !== brkAll) mqField = { of: brkAll, ...SFCWater.nearField({ lines: brkAll, min: BRK_MOD, far: MQ_NM + .6, ...G }) }; return mqField; };
-function mqDepths(c, la, lo) {   // the feet a tap reads at each pixel: the closest zoom's loaded tile here, else the rough chart's; none where the depth is uncertain, or on land
-  const out = new Float32Array(65536).fill(NaN); let g = null, z = Math.min(16, c.z), dz = 0; for (; z >= 9 && !g; z--) { dz = c.z - z; g = DL.peek(z, c.x >> dz, c.y >> dz); if (g) break; }
-  const s = 1 / 2 ** dz, ox = (c.x % 2 ** dz) * 256 * s, oy = (c.y % 2 ** dz) * 256 * s, bad = DL.DOUBT.some(b => b[0] < la[0] && b[2] > la[255] && b[1] < lo[255] && b[3] > lo[0]);
-  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) { let f = g ? DL.sample(g, ox + (x + .5) * s, oy + (y + .5) * s) : null; if (f == null && depth) { const m = depth(la[y], lo[x]); f = m == null ? null : DL.lowWaterFt(m * 3.28084, la[y], lo[x]); } if (f != null && f > 0 && !(bad && DL.doubt(la[y], lo[x]))) out[y * 256 + x] = f; }
+function mqDepths(c, la, lo) {   // the feet a tap says at each pixel (depthTile): the closest zoom's loaded tile, and past an older copy's hole a wider one; with none loaded, the rough chart's. No number in a survey's hole, where the depth is uncertain, or on land
+  const out = new Float32Array(65536).fill(NaN), T = []; for (let z = Math.min(16, c.z); z >= 9; z--) { const e = c.z - z, X = c.x >> e, Y = c.y >> e, g = DL.peek(z, X, Y); if (!g) continue; const s = 1 / 2 ** e; T.push([g, (c.x % 2 ** e) * 256 * s, (c.y % 2 ** e) * 256 * s, s]); if (!DL.isOld(z, X, Y)) break; }
+  const bad = DL.DOUBT.some(b => b[0] < la[0] && b[2] > la[255] && b[1] < lo[255] && b[3] > lo[0]), rough = T.length || !depth ? null : tapsOf(depth, la, lo);
+  for (let y = 0, i = 0; y < 256; y++) for (let x = 0; x < 256; x++, i++) { let f = null; if (rough) f = DL.lowWaterFt(rough[i] * 3.28084, la[y], lo[x]); else for (const [g, ox, oy, s] of T) if ((f = DL.sample(g, ox + (x + .5) * s, oy + (y + .5) * s)) != null) break;
+    if (f > 0 && !(bad && DL.doubt(la[y], lo[x]))) out[i] = Math.round(f); }
   return out;
 }
 let mqIn = 0, mqT = 0;   // depths that came in since: a tile they fall in is looked at again
@@ -717,11 +738,11 @@ function mqMask(t, c, v, shore) {   // worked out once for a tile, until the pic
   const none = new Uint8Array(65536), m = mqWork(c, v, shore, none); t.mq = { v, brk: brkAll, temp, chl: chlNow, key, m, none }; mqSoon(); return m;
 }
 function mqWork(c, v, shore, none) {
-  const q = S.mq, [la, lo] = waterRowCol(c, 256), chl = S.ov === 'chl', P = [], own = f => paintOf(f, la, lo, shore ? 1 : 0);
-  if (q.t) P.push([chl ? (temp ? own(temp) : new Float32Array(65536).fill(NaN)) : v, Math.min(...q.t), Math.max(...q.t)]);
+  const q = S.mq, [la, lo] = waterRowCol(c, 256), chl = S.ov === 'chl', P = [], taps = (f, here) => tapsHere(f, la, lo, shore && here ? v : null);
+  if (q.t) P.push([tenths(taps(temp, !chl)), Math.min(...q.t), Math.max(...q.t)]);
   if (q.d) P.push([mqDepths(c, la, lo), Math.min(...q.d), Math.max(...q.d)]);
   if (q.b) { const f = mqNear(), d = new Float32Array(65536).fill(NaN); for (let y = 0; y < 256; y++) { const Y = (la[y] - f.lat0) / f.c, j = Math.floor(Y), b = Y - j; if (j < 0 || j >= f.H - 1) continue; for (let x = 0; x < 256; x++) { const X = (lo[x] - f.lon0) / f.c, i = Math.floor(X), a = X - i; if (i < 0 || i >= f.W - 1) continue; const k = j * f.W + i; d[y * 256 + x] = (f.d[k] * (1 - a) + f.d[k + 1] * a) * (1 - b) + (f.d[k + f.W] * (1 - a) + f.d[k + f.W + 1] * a) * b; } } P.push([d, 0, MQ_NM]); }
-  if (q.c && q.c.length) { const w = chl ? v : chlNow ? own(chlNow) : new Float32Array(65536).fill(NaN), m = new Float32Array(65536).fill(NaN), R = q.c.map(k => CHL_CUT[k]).filter(Boolean); for (let i = 0; i < 65536; i++) { const x = 10 ** w[i]; if (R.some(r => x >= r[0] && x < r[1])) m[i] = 1; } P.push([m, 1, 1, w]); }
+  if (q.c && q.c.length) { const w = taps(chlNow, chl), m = new Float32Array(65536).fill(NaN), R = q.c.map(k => CHL_CUT[k]).filter(Boolean).map(r => r.map(Math.log10)); for (let i = 0; i < 65536; i++) for (const r of R) if (w[i] >= r[0] && w[i] < r[1]) { m[i] = 1; break; } P.push([m, 1, 1, w]); }
   return SFCWater.matching(65536, P, none);
 }
 function waterLook(t, c, shore) {   // what to paint in a tile: its numbers (worked out once for each map) and the colors
@@ -4396,7 +4417,8 @@ function mqMake() {
   const v2 = (k, v) => { S.mq = { ...(S.mq || {}), [k]: v }; const box = P.querySelectorAll(`input[data-k="${k}"]`)[0].parentElement, [x, y] = box.children, r = +x.max - +x.min; box.style.setProperty('--a', (x.value - x.min) / r); box.style.setProperty('--b', (y.value - x.min) / r); $(k === 't' ? '#mqTs' : '#mqDs').textContent = v ? (k === 't' ? mqSayT(v) : mqSayD(v)) : 'Any'; clearTimeout(slideT); slideT = setTimeout(() => mqSet({}), 120); };
   $('#tBand').closest('label').hidden = true;
 }
-function mqShow(on) { const p = $('#mqP'); if (!p || p.hidden === !on) return; const had = p.contains(document.activeElement); if (on) { shelf(null); optShow(false); credShow(false); $('#readout').hidden || $('#readout .x').click(); if (innerWidth < 900) setSheet('closed'); } p.hidden = !on; document.body.classList.toggle('mq-open', on); if (on) p.focus({ preventScroll: true }); else if (had) $('#btnLayers').focus({ preventScroll: true }); }
+function mqShow(on) { const p = $('#mqP'); if (!p || p.hidden === !on) return; const had = p.contains(document.activeElement); if (on) { shelf(null); optShow(false); credShow(false); $('#readout').hidden || $('#readout .x').click(); if (innerWidth < 900) setSheet('closed'); } p.hidden = !on; document.body.classList.toggle('opt-open', on);   // (it takes the place of Layers, so what steps aside for one does for the other)
+  if (navTo) navDash(); if (on && navTo && innerHeight <= 480) wxStop(); wxUI(); if (on) p.focus({ preventScroll: true }); else if (had) $('#btnLayers').focus({ preventScroll: true }); }
 // What the card says under the picks, from what is painted on the screen now: nothing matches, or part of the view has no reading to go by
 let mqTT = 0; const mqSoon = () => { if (!mqTT) mqTT = setTimeout(() => { mqTT = 0; mqTell(); }, 160); }; map.on('moveend', () => { if (mqOn()) mqSoon(); });
 function mqCount() { let n = 0, yes = 0, none = 0; const z = water._tileZoom, W = innerWidth, H = innerHeight; for (let y = 10; y < H; y += 20) for (let x = 10; x < W; x += 20) { const ll = map.containerPointToLatLng([x, y]), q = map.project(ll, z), k = `${Math.floor(q.x / 256)}:${Math.floor(q.y / 256)}:${z}`, t = (water._tiles || {})[k], m = t && t.el.mq; if (!m || onLand(ll.lat, ll.lng)) continue; const i = (Math.floor(q.y) & 255) * 256 + (Math.floor(q.x) & 255); n++; yes += m.m[i]; none += m.none[i]; } return { n, yes, none }; }
@@ -9991,7 +10013,7 @@ function navDashFit() {   // held sideways the last line gives way first; only t
 }
 function navDash(msg) {
   if (!msg) msg = (navDoubt() || {}).line;
-  const on = S.navDash !== false && $('#optPanel').hidden, box = $('#navDash'), btn = $('#navDashBtn'); if (navHid()) return;   // hidden for a full map: a new position or setting doesn't bring it back
+  const on = S.navDash !== false && !document.body.classList.contains('opt-open'), box = $('#navDash'), btn = $('#navDashBtn'); if (navHid()) return;   // hidden for a full map: a new position or setting doesn't bring it back
   box.hidden = !on; $('#navNums').hidden = on; $('#navSub').hidden = on; document.body.classList.toggle('navdash', on); wxUI(); btn.textContent = on ? 'Less ▴' : 'Dash ▾'; btn.setAttribute('aria-expanded', String(on));
   if (!on || !navTo) return;
   if (!box._el) navDashBuild(box);
@@ -12544,7 +12566,7 @@ if (window.sfcT) window.sfcT.layers = { apply, detail: w => { detailStatus = w; 
 if (window.sfcT) { const tiles = () => Object.values(water._tiles || {}).filter(t => t.current && t.el.width).map(t => ({ c: t.coords, el: t.el, r: t.el.getBoundingClientRect() })), W = 256 * DPR, px = t => { const w = t.el.width, d = t.el.getContext('2d').getImageData(0, 0, w, w).data; if (w === W) return d; const o = new Uint8ClampedArray(W * W * 4); for (let y = 0, k = 0; y < W; y++) for (let x = 0; x < W; x++, k += 4) { const i = ((y * w / W | 0) * w + (x * w / W | 0)) * 4; o[k] = d[i]; o[k + 1] = d[i + 1]; o[k + 2] = d[i + 2]; o[k + 3] = d[i + 3]; } return o; };
   const la = (c, y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * (c.y * W + y + .5) / (W * 2 ** c.z)))) * 180 / Math.PI, lo = (c, x) => (c.x * W + x + .5) / (W * 2 ** c.z) * 360 - 180;
   window.sfcT.maps = { pick: q => { CFG.match = true; S.mq = q; apply(); }, count: () => mqCount(), field: (a, o) => { const f = mqNear(), x = Math.round((o - f.lon0) / f.c), y = Math.round((a - f.lat0) / f.c); return f.d[y * f.W + x]; },
-    matched: () => { const out = []; for (const t of tiles()) { const w = waterLook(t.el, t.c, t.el.shore), p = px(t), m = w.match; for (let y = 6; y < 256; y += 20) for (let x = 6; x < 256; x += 20) { const X = Math.floor((x + .5) * W / 256), Y = Math.floor((y + .5) * W / 256), k = (Y * W + X) * 4, a = la(t.c, (y + .5) * W / 256 - .5), o = lo(t.c, (x + .5) * W / 256 - .5); if (p[k + 3] !== 255) continue; const r = [p[k], p[k + 1], p[k + 2]], c = chlNow && chlNow(a, o), d = depth && depth(a, o); out.push({ a, o, m: m ? m[y * 256 + x] : 1, gray: Math.max(...r) - Math.min(...r) < 9 && Math.max(...r) < 80, t: temp(a, o), c: c == null ? null : 10 ** c, d: d == null ? null : DL.lowWaterFt(d * 3.28084, a, o), bad: DL.doubt(a, o) }); } } return out; },
+    matched: () => { const out = []; for (const t of tiles()) { const w = waterLook(t.el, t.c, t.el.shore), p = px(t), m = w.match; for (let y = 6; y < 256; y += 20) for (let x = 6; x < 256; x += 20) { const X = Math.floor((x + .5) * W / 256), Y = Math.floor((y + .5) * W / 256), k = (Y * W + X) * 4, a = la(t.c, (y + .5) * W / 256 - .5), o = lo(t.c, (x + .5) * W / 256 - .5); if (p[k + 3] !== 255) continue; const r = [p[k], p[k + 1], p[k + 2]], ll = L.latLng(a, o), [f] = paintedAt(temp, 'temp', ll), [c] = paintedAt(chlNow, 'chl', ll), g = depthTile(ll), e = depth && depth(a, o), d = g ? g.ft : e == null ? null : DL.lowWaterFt(e * 3.28084, a, o); out.push({ a, o, m: m ? m[y * 256 + x] : 1, gray: Math.max(...r) - Math.min(...r) < 9 && Math.max(...r) < 80, t: f == null ? null : +f.toFixed(1), c: c == null ? null : 10 ** c, d: d == null ? null : Math.round(d), bad: DL.doubt(a, o) }); } } return out; },
     grays: () => [SST, CHL].map(lut => { const v = Float32Array.from({ length: 256 }, (_, i) => i), go = match => [...SFCWater.paint({ v, W: 16, lo: 0, hi: 255, lut, band: null, light: null, sea: null, match, out: new Uint8ClampedArray(1024) })]; return [go(null), go(new Uint8Array(256))]; }),
     breaks: () => brkAll, redraw: () => { computeRange(); water.redraw(); }, planG: (line, i) => { const s = breakStrength(todayTemp(), line, i); return s && s.g; }, paint: (a, b, r) => paintOf(temp, a, b, r), coastAt, mid: () => { const t = tiles()[0]; if (!t) return null; const p = px(t); let a = 0; for (let i = 3; i < p.length; i += 4) a = Math.max(a, p[i]); return a ? { a } : null; },
     settled: () => !litQ.length && !litBusy && !litDone.length && !(map.hasLayer(water) && Object.values(water._tiles).some(t => { const p = t.current && S.ov !== 'none' && bottomPic(t.coords); return p && !(t.el.lit && t.el.litBy === p); })) && !!D && (!map.hasLayer(breaks) || (!brkRun.has(D.brk) && !(BT && brkRun.has(BT.brk)))) && !(relief._tiles && map.hasLayer(relief) && Object.values(relief._tiles).some(t => t.current && !t.loaded)),
