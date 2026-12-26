@@ -8339,12 +8339,14 @@ const SAVE_WAIT = 1500, lates = new Map(), nap = ms => new Promise(res => setTim
 const condSoFar = d => { try { return condOf(d.e, d.ll, d.when, copyOf(d.raw)); } catch (err) { console.error(err); return { live: false }; } };
 const sameWhere = (a, b) => a.t === b.t && a.lat === b.lat && a.lon === b.lon;
 function addLater(e, d, reading) {   // reading: the form was still waiting for some; false: it had given up on the slowest, which may arrive yet
-  const first = Object.keys(e.cond || {}), mine = { t: e.t, lat: e.lat, lon: e.lon, cond: null }; lates.set(e.id, mine);
+  const base = copyOf(e.cond), same = (a, b) => JSON.stringify(a) === JSON.stringify(b), mine = { t: e.t, lat: e.lat, lon: e.lon, cond: null }; lates.set(e.id, mine);
   mine.write = async () => { if (!mine.cond || lates.get(e.id) !== mine) return;
     for (let i = 0; i < 4; i++) { let did = false;
       try { await DB.mend(e.id, x => { if (!sameWhere(x, mine)) return null; did = true;
-        const had = x.cond && typeof x.cond === 'object' ? x.cond : {}, c = copyOf(mine.cond), filled = { ...Object.fromEntries(Object.entries(had.filled || {}).filter(([k]) => !c[k])), ...c.filled };   // (what was filled in meanwhile stays, unless the reading itself is here now)
-        x.cond = { ...Object.fromEntries(Object.entries(had).filter(([k]) => !first.includes(k))), ...c }; if (Object.keys(filled).length) x.cond.filled = filled; else delete x.cond.filled; return x; });
+        const had = x.cond && typeof x.cond === 'object' ? x.cond : {}, c = copyOf(mine.cond);
+        const stay = Object.keys(base).filter(k => k !== 'filled' && had[k] !== undefined && !same(had[k], base[k])); for (const k of stay) c[k] = had[k];   // (put right since this one was read, from the site's newest chart or by an edit: what comes late never undoes it)
+        const filled = { ...Object.fromEntries(Object.entries(had.filled || {}).filter(([k]) => !c[k] || stay.includes(k))), ...c.filled };   // (what was filled in meanwhile stays, unless the reading itself is here now)
+        x.cond = { ...Object.fromEntries(Object.entries(had).filter(([k]) => !(k in base))), ...c }; if (Object.keys(filled).length) x.cond.filled = filled; else delete x.cond.filled; return x; });
         if (did) await loadCatches(); return; }
       catch (err) { console.warn('late readings', err); await nap(4000 * (i + 1)); } } };
   d.job.then(async c => { mine.cond = c; if (reading) await mine.write();
@@ -8369,7 +8371,7 @@ async function saveOver(f, e) {
     if (any(FISH) && !x.obs !== !e.obs) for (const k of FISH) put.add(k);   // (a fish in one and a conditions report in the other: never half of each)
     for (const k of put) if (e[k] === undefined) delete y[k]; else y[k] = e[k];
     if (put.has('seen')) { const s0 = b.seen || {}, s1 = e.seen || {}, s = sanitizeSeen({ ...x.seen, ...Object.fromEntries(Object.keys({ ...s0, ...s1 }).filter(k => s0[k] !== s1[k]).map(k => [k, s1[k]])) }); if (s) y.seen = s; else delete y.seen; }
-    if (!any(['t', 'lat', 'lon'])) y.cond = unread(x.cond) && e.cond && e.lat != null && sameWhere(x, e) ? e.cond : x.cond || e.cond;   // (tapped a moment ago, its readings still to come: the form's own; without a place yet, the tap goes on looking for one)
+    if (!any(['t', 'lat', 'lon'])) y.cond = unread(x.cond) && e.cond && e.lat != null && sameWhere(x, e) ? (readingsIn() ? e.cond : { ...e.cond, pend: true }) : x.cond || e.cond;   // (tapped a moment ago, its readings still to come: the form's own, and the tap adds what isn't in yet; without a place yet, the tap goes on looking for one)
     else if (['t', 'lat', 'lon'].every(k => put.has(k) || x[k] === f.entry[k])) y.cond = e.cond;
     else { const ll = posOf(y), when = Date.parse(y.t), mo = moon(new Date(when)); y.cond = condOf(x, ll, when, { live: false, ...(ll ? { sun: sunPhase(ll.lat, ll.lng, when) } : {}), moon: { name: mo.name, lit: Math.round(mo.lit * 100) } }); }   // moved in one copy and re-timed in the other: neither's readings belong to it, and the Log book fills in what it can
     return y; });
@@ -8455,17 +8457,19 @@ async function fastAdd(species, how, at, stored, n = 1) {   // at: { ll, src, ac
 }
 const placeAs = (ll, src) => ({ lat: ll ? +ll.lat.toFixed(6) : null, lon: ll ? +ll.lng.toFixed(6) : null, src: ll ? src : 'none' });
 const filling = new Map();   // catches whose place or readings are on their way, each with GPS's first try: the app doesn't restart for an update meanwhile
-async function pendMend(e, put) {   // into the catch as it is on the phone now, unless it was edited or taken back; true = it's stored
-  let did = null; await DB.mend(e.id, x => { if (!x.cond || !x.cond.pend || x.t !== e.t) return null; did = typeof put === 'function' ? put(x) : put; return Object.assign(x, did); });
+async function pendMend(e, put) {   // into the catch as it is on the phone now, unless it was edited or taken back (or put() gives nothing); true = it's stored
+  let did = null; await DB.mend(e.id, x => { if (!x.cond || !x.cond.pend || x.t !== e.t) return null; did = typeof put === 'function' ? put(x) : put; return did && Object.assign(x, did); });
   if (did) { Object.assign(e, did); await loadCatches(); } return !!did;
 }
 const readingsIn = () => loadBad || (!!D && wetIn && (!chartAsking || chartHeld));
-async function pendRead(e) {   // the readings for the place it has, and pend is over; what was filled in from past records meanwhile stays
+const placeOf = x => ({ lat: x.lat, lon: x.lon, src: x.src });
+async function pendRead(e, tries = 0) {   // the readings for the place it has, and pend is over; what was filled in from past records meanwhile stays
   const when = Date.parse(e.t), ll = posOf(e), read = { e: null, ll, when };
   // Right at opening the chart, currents and buoys may still be on their way, and what's read here is kept for good: up to 15 seconds for them (the catch is stored already)
   if (ll && Math.abs(Date.now() - when) < 216e5) for (const end = performance.now() + 15000; !readingsIn() && performance.now() < end;) await new Promise(ok => setTimeout(ok, 200));
   let c, late = true; try { c = await captureConditions(ll, when, read); } catch (err) { console.error(err); late = false; c = await captureConditions(null, when); }
-  const open = read.open, did = await pendMend(e, x => { const { pend, ...had } = x.cond; return { cond: unread(x.cond) ? c : { ...c, ...had } }; });
+  let moved = null; const open = read.open, did = await pendMend(e, x => { if (x.lat !== e.lat || x.lon !== e.lon) { moved = placeOf(x); return null; } const { pend, ...had } = x.cond; return { cond: unread(x.cond) ? c : { ...c, ...had } }; });
+  if (moved && tries < 3) { Object.assign(e, moved); return pendRead(e, tries + 1); }   // (another open copy found it a place meanwhile: what was read here belongs to the old one)
   if (did && late && open && !lates.has(e.id)) addLater({ ...e, cond: c }, Object.assign(read, { job: Promise.resolve(c) }), false);   // (a depth or tide still on its way on a weak signal is added when it arrives)
   return did;
 }
