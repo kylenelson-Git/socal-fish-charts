@@ -409,6 +409,19 @@ try:
         d = copies(secs('2026-10-10T19:00:00Z')); r = new(D(2026, 10, 1)); kept(r, D(2026, 10, 15), d); x = day(r, D(2026, 10, 10)); check('9f copies that stopped at noon: that day stays open', x and {'obs', 'cur2', 'cur6'} <= set(x['pend']), x and x.get('pend'))
         kept(r, D(2026, 10, 16), copies(secs('2026-10-16T14:23:00Z'))); x = day(r, D(2026, 10, 10)); check('9f and is whole once they run again', 'pend' not in x and x['cur2']['got'] == 26 and len({q[0]: q for q in x['obs']}['46025'][4]) == 26, x.get('pend'))
         d = copies(NOW, blank=60); r = new(D(2026, 10, 1)); kept(r, T, d); x = day(r, D(2026, 10, 10)); check('9f a radar record whose last hours are blank does not count as a look', x and 'cur2' not in x and 'cur2' not in x.get('asked', {}) and 'cur2' in x['pend'], x and (x.get('asked'), x.get('pend')))
+        # what the rehearsal on the real copies showed (Dec 26, 2026)
+        def store(d, f):
+            with gzip.open(f'{d}/store.json.gz', 'rt') as h: s = json.load(h)
+            f(s)
+            with gzip.open(f'{d}/store.json.gz', 'wt') as h: json.dump(s, h)
+        waves = lambda x: {q[0]: q for q in x['obs']}['46025'][5]; t8 = secs('2026-10-08T20:00:00Z') // 60
+        def hourtops(s): s['rows']['46025'][str(t8)][3:6] = ['2.0', None, '200']      # a height on the hour without its period, the full reading 10 minutes before
+        d = copies(NOW); store(d, hourtops); r = new(D(2026, 10, 8)); kept(r, T, d); w = [x for x in waves(day(r, D(2026, 10, 8))) if x[1] in (14 * 60 - 10, 14 * 60)]; check('9i a full wave reading goes before a nearer one without its period', len(w) == 1 and w[0][1] == 14 * 60 - 10 and w[0][3] == 14, w)
+        def bare(s): s['rows']['46025'][str(t8 - 10)][4] = None
+        d = copies(NOW); store(d, bare); r = new(D(2026, 10, 8)); kept(r, T, d); w = [x for x in waves(day(r, D(2026, 10, 8))) if x[1] == 14 * 60 - 10]; check('9i alone, it is kept as it is', w and w[0][3] is None and w[0][2] > 0, w)
+        r = new(D(2026, 10, 8)); kept(r, D(2026, 10, 11), copies(secs('2026-10-11T14:23:00Z'))); kept(r, D(2026, 10, 13), d); w = [x for x in waves(day(r, D(2026, 10, 8))) if x[1] == 14 * 60 - 10]; check('9i a second look at the same reading never loses its period', w and w[0][3] == 14, w)
+        def noname(s): s['list']['st'][0][1] = float('nan'); s['list']['st'][1][1] = ''
+        d = copies(NOW); store(d, noname); r = new(D(2026, 10, 8)); kept(r, T, d); q = {x[0]: x[1] for x in day(r, D(2026, 10, 8))['obs']}; check('9i a station without a name goes by its number, never "nan"', q['46025'] == '46025' and q['46232'] == '46232', q)
         # a stop is reported before the copies run out; a damaged file older than they reach is left alone
         r = new(D(2026, 10, 1)); kept(r, T, d0); s_ = lambda n: P.stale(r, T + DAY * n, P.KEPT_STALE); check('9g two days without a run: nothing to say', s_(2) == [], s_(2)); check('9g three: the temperature, while its copy still has the days', len(s_(3)) == 1 and 'sst' in s_(3)[0], s_(3))
         p = os.path.join(r, '2026', '2026-10-08.json.gz'); good = open(p, 'rb').read(); open(p, 'wb').write(good[:900]); kept(r, T, d0); check('9g a damaged file the copies still cover is made again', open(p, 'rb').read() == good)

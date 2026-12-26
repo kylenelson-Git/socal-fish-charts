@@ -275,8 +275,9 @@ def clean_obs(d):
 
 class Obs(list): """A date's stations; .sent: the hours each one has a line for in this answer, blank or not."""
 
-def short(name):
-    """A station's plain name, as on the live map (now.py): no number in front, distance, state or buoy number after."""
+def short(name, sid=""):
+    """A station's plain name, as on the live map (now.py): no number in front, distance, state or buoy number after. Without one, its number."""
+    if not isinstance(name, str) or not name.strip(): return str(sid)
     p = [x.strip() for x in str(name).split(" - ")]; n = p[1] if p[0].isdigit() and len(p) > 1 else p[0]
     n = re.sub(r"\s+", " ", re.split(r",|\(|\s\d+ ?NM\b", n)[0]).strip()[:60]
     return n.title() if n.isupper() else n
@@ -303,8 +304,12 @@ def get_obs(cl, days):
     if d is None: return {}, set(), None
     newest = int(d.t.max()); raw = {str(sid): np.sort(g.t.to_numpy()) for sid, g in d.groupby("station")}; d = clean_obs(d); out = {}
     val = lambda x, k=1.0, nd=0: None if not np.isfinite(x) else (round(float(x) * k, nd) if nd else int(round(float(x) * k)))
-    def hourly(g, need, s, nh, row):
-        ok = np.isfinite(g[need]); t = g["t"][ok]
+    def hourly(g, need, s, nh, row, full=None):
+        """`full`: a reading that has this too goes before a nearer one that doesn't."""
+        ok = np.isfinite(g[need]); both = ok & np.isfinite(g[full]) if full else ok
+        if full and both.any() and not both[ok].all():
+            a = {x[0]: x for x in hourly({**g, need: np.where(both, g[need], np.nan)}, need, s, nh, row)}; return sorted(({x[0]: x for x in hourly(g, need, s, nh, row)} | a).values())
+        t = g["t"][ok]
         if not len(t): return []
         c = s + 3600 * np.arange(nh); k = np.abs(t[None, :] - c[:, None]).argmin(1); near = np.abs(t[k] - c) <= 1800
         at = np.where(ok)[0][k]
@@ -314,9 +319,9 @@ def get_obs(cl, days):
         for sid, all_ in x.groupby("station", sort=True):
             g = {n: all_[n].to_numpy() for n in ["t", *LIMITS]}
             w = hourly(g, "WSPD", s, nh, lambda r: [val(r["WD"]), val(r["WSPD"], 1.94384), val(r["GST"], 1.94384)])
-            v = hourly(g, "WVHT", s, nh, lambda r: [val(r["WVHT"], 3.28084, 1), val(r["DPD"]), val(r["MWD"])])
+            v = hourly(g, "WVHT", s, nh, lambda r: [val(r["WVHT"], 3.28084, 1), val(r["DPD"]), val(r["MWD"])], "DPD")
             f = hourly(g, "WTMP", s, nh, lambda r: [round(float(r["WTMP"]) * 1.8 + 32, 1)])
-            if w or v or f: part.append([str(sid), short(all_.station_name.iloc[-1]), round(float(all_.latitude.iloc[-1]), 3), round(float(all_.longitude.iloc[-1]), 3), w, v, f])
+            if w or v or f: part.append([str(sid), short(all_.station_name.iloc[-1], sid), round(float(all_.latitude.iloc[-1]), 3), round(float(all_.longitude.iloc[-1]), 3), w, v, f])
         water = [{x[0]: x[2] for x in q[6]} for q in part]      # as now.py: water 7 F or more off the median of every station within 30 nm (2 or more)
         for a, q in enumerate(part):
             by = [water[b] for b, o in enumerate(part) if a != b and water[b] and math.hypot((o[2] - q[2]) * 60, (o[3] - q[3]) * 60 * math.cos(math.radians(q[2]))) <= 30]
@@ -363,6 +368,7 @@ def better(p, old, new, nh):
         have = {q[0]: q for q in new}
         for o in old:      # an hour this answer has a line for is as this answer says, blank or not; the rest is kept
             keep = [[x for x in a if x[0] not in new.sent.get(o[0], ())] for a in o[4:]]; q = have.get(o[0], [*o[:4], [], [], []])
+            was = {tuple(x[:3]): x for x in o[5]}; q[5] = [was.get(tuple(x[:3]), x) if x[3] is None else x for x in q[5]]      # the same wave reading, this time without its period
             q = [*q[:4], *(sorted(({x[0]: x for x in a} | {x[0]: x for x in b}).values()) for a, b in zip(keep, q[4:]))]
             if any(q[4:]): have[o[0]] = q
         return [have[k] for k in sorted(have)]

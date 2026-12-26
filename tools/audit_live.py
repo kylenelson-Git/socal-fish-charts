@@ -152,7 +152,7 @@ for m_ in miss[:12]: print(f"      {m_[0]}, {m_[1]}: app {m_[2]} vs CDFW {m_[3]}
 if miss: bad.append(f"reserves: {len(miss)} points disagree with CDFW away from a boundary")
 
 # ---------- 4. the past-day files (past.yml makes one a day; the radar's server drops a day after about 91): seen from outside, in case that job itself stops ----------
-# past.yml was switched off on Dec 24, 2026: its server asks programs not to download there (plans/past-days.md). PAST_OFF is what was on file by then. While nothing
+# past.yml was switched off on Dec 24, 2026: its server asked programs not to download there (plans/past-days.md; since then it reads the hourly build's own copies). PAST_OFF is what was on file by then. While nothing
 # newer is on the site, old dates are expected; once a newer date shows, the job is running again and the 9-day limit is back by itself. A loss counts either way.
 PAST_OFF = {"sst": "2026-12-22", "cur2": "2026-12-22", "obs": "2026-12-21"}; PAST_HAVE = ("2023-03-11", "2026-12-22")
 try:
