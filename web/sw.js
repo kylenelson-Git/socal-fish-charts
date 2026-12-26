@@ -42,6 +42,10 @@ function ownVersion(b) {   // an app.js from another release, as the content net
   const js = text(b), m = /\bVERSION\s*=\s*["']([\d.]+)["']/.exec(js); if (m ? m[1] !== APP : !js.includes(APP)) throw new Error(`app.js is ${m ? m[1] : 'another version'}, not ${APP}`);
 }
 const bytes = async r => new Uint8Array(await r.arrayBuffer());
+const builtAt = b => Date.parse((/"built":\s*"([^"]+)"/.exec(new TextDecoder().decode(b.subarray(0, 300))) || [])[1]);   // when a chart was put together (near its start)
+async function newerKept(c, req, b) {   // the chart kept on this phone is newer than the one that came: a server of the content network can be minutes behind. (Never one from the future: it would stay for good)
+  const r = await c.match(req, { ignoreSearch: true }), t = r ? builtAt(await bytes(r)) : NaN; return t > builtAt(b) && t < Date.now();
+}
 async function copyRest(c, from) { const o = await caches.open(from.k); for (const q of await o.keys()) if (q.url !== MARK && !await c.match(q)) { const r = await o.match(q); if (r) await c.put(q, r); } }   // what the set in use has beside
 async function newSet(cur) {   // every file asked of the server (cache: 'no-cache'), so a new version never picks up old copies from the browser's HTTP cache; one the page has just downloaded is answered "not changed" and isn't sent twice
   const isPart = async k => await caches.has(k) && !!await (await caches.open(k)).match(PART);
@@ -152,7 +156,7 @@ self.addEventListener('fetch', e => {
       if (!r.ok) return await last() || r;   // a server hiccup (404/500 during a deploy) never replaces the last good copy
       alive(); const b = await readAll(r, alive);
       if (!good(u.pathname, r, b)) throw new Error('not the data');   // a login page, or an answer cut short: never kept
-      const cp = plain(r, b); e.waitUntil(caches.open(DATA).then(c => c.put(req, cp)).catch(() => {})); return plain(r, b);
+      const cp = plain(r, b); e.waitUntil(caches.open(DATA).then(async c => { if (!u.pathname.endsWith('/data/app.json') || !await newerKept(c, req, b)) await c.put(req, cp); }).catch(() => {})); return plain(r, b);
     }).catch(() => last().then(hit => hit || Response.error(), () => Response.error())).then(r => { clearTimeout(t); t = -1; done(r); });
     e.waitUntil(net);
     e.respondWith(answer);
