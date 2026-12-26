@@ -1373,8 +1373,10 @@ body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 
   /* the map's controls, a tapped spot, a route and Go To stand at the left edge, and move over only while the side list is open */
   body.homeon:not(.side-open) :is(#topLeft, #lowLeft, #optPanel, #credCard, #readout, #routebar, #navbar, #ndAct) { left: calc(8px + var(--safe-l)); }
   #navbar { right: auto; width: 420px; border-radius: 14px; } #ndAct { left: calc(390px + var(--safe-l)); width: 420px; }
-  body.homeon.side-open #sheetClose { display: grid; } #sheetClose svg { transform: rotate(90deg); }   /* the way to close the list: it folds away to the left */
+  body.homeon.side-open #sheetClose { display: grid; top: 4px; right: 6px; width: 44px; height: 44px; border-radius: 22px; } #sheetClose svg { transform: rotate(90deg); }   /* the way to close the list: it folds away to the left */
+  body.homeon.side-open #sheet { padding-top: 52px; } body.homeon.side-open:is([data-sec="plan"], [data-sec="log"]) #sheet { padding-top: 4px; } body.homeon.side-open .tabs { padding-right: 58px; }   /* beside the section's tabs, or in a row of its own */
   #savedCard { right: calc(66px + var(--safe-r)); }   /* clear of the round buttons */
+  #navDash .nd :is(b, small, i) { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* already large, in a panel that keeps its width: a tile's words are never cut */
 }
 /* Go To's numbers can be read from the wheel */
 @media (min-width: 700px) and (min-height: 601px) {
