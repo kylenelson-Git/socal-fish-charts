@@ -6,6 +6,7 @@ too old, from the future, held over, damaged or not on its own grid is still ref
     python3 tools/run_gate.py --only test_forecast_hour.py"""
 import asyncio, base64, datetime, json, sys
 from playwright.async_api import async_playwright
+from plan_steps import plan_form, plan_ready
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Fri Dec 11, 12:15 PM Pacific; the sample radar and forecast are both from 9 AM (17Z)
@@ -90,6 +91,24 @@ async def main():
         # the two radars each by their own hour, neither lent the other's
         ctx, pg, errs = await page({"curfc": fc(-1, only="6 km")}); s = await look(pg)
         check("each_radars_forecast_keeps_its_own_hour", s["near"] and s["out"] and [s["near"]["origin"], s["out"]["origin"]] == [T0, T0 - 1], s); await close(ctx, "own_hours", errs)
+
+        # the arrows are the same forecast as a tapped place: each radar's from its own start hour; and a radar whose forecast runs out of time leaves the map
+        ARROWS = """t => { const m = sfcT.fcGrids(t); return Object.entries(m).map(([name, g]) => { let n = 0, off = 0, top = 0;
+          for (let k = 0; k < g.nx * g.ny; k++) { if (g.NU[k] === -128) continue; const a = g.lat0 + Math.floor(k / g.nx) * g.dlat, o = g.lon0 + (k % g.nx) * g.dlon, f = sfcT.fcAt(a, o, t); if (!f || f.g !== name) continue;
+            n++; top = Math.max(top, Math.hypot(g.NU[k], g.NV[k])); off = Math.max(off, Math.abs(f.u * 100 - g.NU[k]), Math.abs(f.v * 100 - g.NV[k])); } return { name, n, off, top }; }); }"""
+        ctx, pg, errs = await page({"curfc": fc(-2, only="6 km")}); a = await pg.evaluate(ARROWS, AHEAD)
+        check("arrows_are_each_radars_own_forecast", [g["name"] for g in a] == ["2 km", "6 km"] and all(g["n"] > 300 and g["top"] > 20 and g["off"] <= .51 for g in a), a)
+        await pg.clock.fast_forward(50 * 60000); a = await pg.evaluate(ARROWS, AHEAD); s = await look(pg)   # 1:05 PM: the 6 km one, from 7 AM, is over 6 hours old
+        check("arrows_drop_a_forecast_that_grew_old_while_open", [g["name"] for g in a] == ["2 km"] and s["near"] and s["out"] is None, [a, s]); await close(ctx, "arrows", errs)
+
+        # tomorrow's trip plan takes its current from the forecast, and names the forecast's hour, not the reading's
+        for name, files, said in (("the_same_hour", {}, "Dec 11, 9:00 AM PST"), ("another_hour", {"currents": radar(1)}, "Dec 11, 9:00 AM PST"), ("an_old_reading", {"currents": radar(-5)}, "Dec 11, 9:00 AM PST"), ("an_old_forecast", {"curfc": fc(-3)}, None)):
+            ctx, pg, errs = await page(files); now = await pg.evaluate("Date.now()"); ser = lambda v: [[now - now % 86400000 + h * 3600000, 3600000, v] for h in range(80)]
+            await pg.evaluate("document.querySelector('.tabs [data-tab=trip]').click()"); await pg.wait_for_timeout(300); await pg.evaluate("sfcT.plan.fix({ t: 66, chl: .5, wx: {} })")
+            await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", ["sfc." + await pg.evaluate("sfcT.plan.fcKey()"), json.dumps({"at": now - 3600000, "updated": "2026-12-11T18:00:00+00:00", **{k: ser(v) for k, v in {"wind": 10, "gust": 14, "dir": 270, "wave": .6, "per": 12, "swell": .5, "swellDir": 280}.items()}})])
+            await pg.evaluate("document.querySelector(\"#planDays [data-day='2026-12-12']\").click()"); n0 = await pg.evaluate("sfcT.plan.stamp()"); await plan_form(pg); await pg.click("#planGo"); await plan_ready(pg, n0)
+            shown = " ".join((await pg.evaluate("document.querySelector('#planOut').textContent")).split()); note = shown[shown.find("First spot ·"):][:240] if "First spot ·" in shown else ""
+            check(f"plan_beside_{name}", ("forecast" in note and f"origin {said}" in note if said else "No current used here" in note and "origin" not in note), note or shown[:800]); await close(ctx, f"plan_{name}", errs)
 
         # a score earned beside a reading of one hour is never pinned to a forecast from another
         row = lambda o: {"method": "direct", "grid": "2 km", "variant": "plain", "lead": 29, "observingEnd": o * 3600000, "dir": 91, "n": 500}
