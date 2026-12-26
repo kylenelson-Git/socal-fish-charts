@@ -169,15 +169,32 @@ async def engine(a):
     assert after["offset"] == 0 and after["goal"] == before["goal"]
 
 
-async def tabs(a):
-    await a.series()
-    saved = (await a.checkpoint())["saved"]
+async def second_tab(a):
     p = await a.page.context.new_page()
     b = Map(p, a.base)
     await p.route("**/*", b.route)
     await p.add_init_script(GPS)
     await p.goto(a.base + "index.html#map", wait_until="domcontentloaded")
     await p.locator("body[data-ready='1']").wait_for(state="attached")
+    return b
+
+
+async def first_fix(a):
+    await a.start()
+    await a.fix(O, .6, 90)
+    await a.tick()
+    before = await a.read()
+    await second_tab(a)
+    await a.tick(13)
+    after = await a.read()
+    assert after["watches"] == 1 and after["points"] == before["points"] == after["saved"]["now"]
+
+
+async def tabs(a):
+    await a.series()
+    saved = (await a.checkpoint())["saved"]
+    b = await second_tab(a)
+    p = b.page
     await b.press("#driftBack")
     s = await b.read()
     assert s["points"] == saved["now"] and s["watches"] == 1
@@ -278,7 +295,7 @@ async def folded(a):
     assert await a.words("#dpR") == warning
 
 
-CASES = (first_guess, ages, clock_recovery, manual, engine, tabs, quota, undo, delayed, sparse, dense, folded)
+CASES = (first_guess, ages, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded)
 
 
 async def run(base, cases):
