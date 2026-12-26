@@ -1375,7 +1375,8 @@ body.spot-open #lowLeft, body.opt-open #lowLeft, body.opt-open #tools, #lowLeft.
 #mapAt b { display: block; white-space: pre-line; font-size: 13.5px; font-weight: 700; } #mapAt span { font-size: 12.5px; font-weight: 600; text-decoration: underline; }
 body:is(.navdash, .routing):not(.spot-open, .opt-open) #mapAt:not([hidden]) { display: block; } body.navdash #mapAt { bottom: calc(var(--low) + var(--nda) + 20px); } body.routing #mapAt { bottom: calc(var(--low) + var(--rbh, 130px) + 18px); }
 @media (min-width: 900px) { #mapAt { left: calc(402px + var(--safe-l)); } } @media (max-height: 480px) and (min-width: 480px) { body.navdash:not(.routing) #mapAt { left: calc(10px + var(--safe-l)); bottom: calc(var(--low) + 6px); } }   /* held sideways Go To's two buttons stand in its panel, so the strip of map below is free */
-@media (max-height: 360px) { body.navdash:not(.routing) #mapAt:not([hidden]) { display: flex; gap: 8px; align-items: center; min-height: 32px; padding: 0 10px; bottom: calc(var(--low) + 1px); } #mapAt b { white-space: nowrap; } }
+@media (max-height: 480px) and (min-width: 800px) { body.navdash.routing #mapAt { left: calc(10px + var(--safe-l)); bottom: calc(var(--low) + 6px); max-width: calc(50vw - 245px - var(--safe-l)); } }   /* beside the route's bar */
+@media (max-height: 360px) { body.navdash:not(.routing, .spot-open, .opt-open) #mapAt:not([hidden]) { display: flex; gap: 8px; align-items: center; min-height: 32px; padding: 0 10px; bottom: calc(var(--low) + 1px); } #mapAt b { white-space: nowrap; } }
 body.routing #tools { bottom: calc(var(--low) + var(--rbh, 130px) + 18px); }
 body.routing #optPanel { bottom: calc(var(--low) + var(--rbh, 130px) + 14px); max-height: calc(100vh - var(--low) - var(--rbh, 130px) - 66px - var(--safe-t)); border-bottom: 1px solid var(--line); border-radius: 14px; }
 

@@ -4327,6 +4327,9 @@ function mapAtUI(at) {
   e.setAttribute('aria-label', `The map shows: ${said.join(', ')}${at.back ? '. Back to now' : ''}`);
 }
 $('#mapAt').onclick = () => $('#fcNow').onclick();
+// a small phone with a route under Go To's big panel has no room left to name another time: the map goes back to now, as the wind does (wxNoRoom)
+function mapAtRoom() { if (!$('#mapAt').hidden && !$('#mapAt').disabled && innerHeight <= 600 && innerWidth < 800 && document.body.matches('.navdash.routing')) $('#fcNow').onclick(); }
+new MutationObserver(mapAtRoom).observe(document.body, { attributes: true, attributeFilter: ['class'] }); addEventListener('resize', mapAtRoom);
 function fcShow(on) {
   if (fcOpen === on) return; fcOpen = on; if (on) { optShow(false); credShow(false); } else { wxStop(); if (shelfOf) shelf(null); }
   wxUI(); fcUI(); hud();
