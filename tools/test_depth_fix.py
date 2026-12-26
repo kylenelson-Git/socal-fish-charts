@@ -132,6 +132,7 @@ async def main():
         # ---------- an open card and the crosshair follow to the closer zoom's depth (GPT's review of Dec 25, 2026) ----------
         ctx, pg = await page(mode="finer", state={"cross": True}); C = OUT["Cortes"]; ft = lambda z: f"{round((20 + z) * 3.28084)} ft"; await see(pg, *C, 14, 2500); d = await tap(pg, *C); H = "document.querySelector('#hud').textContent"; a = [d[0], await pg.evaluate(H)]; await see(pg, *C, 15, 3500); d = [await T(pg, "#rdDeep"), await pg.evaluate("document.querySelector('#rdDepth').innerText"), await pg.evaluate(H)]
         check("closer_in_the_open_card_and_crosshair_follow", all(ft(14) in x for x in a) and all(ft(15) in x for x in d), [a, d]); await see(pg, *C, 12, 2500); d = await T(pg, "#rdDeep"); check("zooming_out_keeps_the_closer_depth", ft(15) in d, d); check("no_page_errors_closer", not pg.errs, pg.errs); await ctx.close()
+        ctx, pg = await page(mode="finer", hold=True); await see(pg, *C, 15, 600); await tap(pg, *C, 200); await see(pg, *C, 12, 600); pg.hold.set(); await pg.wait_for_timeout(2500); d = await T(pg, "#rdDeep"); check("a_wider_depth_never_replaces_a_closer_one", ft(15) in d, d); await ctx.close()   # tapped close in on a slow signal, then zoomed out
 
         # ---------- 8: the rough depth while NOAA's loads ----------
         ctx, pg = await page(hold=True); rough = lambda la, lo: pg.evaluate("([a, o]) => sfcT.num.depthM(a, o) * 3.28084", [la, lo]); D = lambda s: float("".join(c for c in s.split("ft")[0] if c.isdigit() or c == ".") or "nan")
