@@ -252,6 +252,7 @@ function paint(o) {
 // end to end, with a branch where the outline forks or closes on itself. It never leaves an outline and never finds a break of its own.
 // o: { rings ([lon, lat] outlines), v (the readings, every cell filled), nx, ny, lat0, lon0, res, per (v's units in a °F) }.
 // Returns [{ p: [[lat, lon], …], g: °F a nm at each point, max, nm (its length) }], the sharpest first.
+const CALM = .11;   // °F a nm, half of what the file's outlines start at (.22): the real lines never read under .18 (Dec 7 and 25, 2026)
 const FORK = 3;   // nm: a side arm shorter than this is part of the break's width, not a line of its own
 function steepness(o) {   // °F a nm in every cell, on the readings smoothed the way the Trip plan smooths them (two cells each side)
   const { v, nx, ny, lat0, res, per } = o, n = nx * ny, a = new Float32Array(n), b = new Float32Array(n), g = new Float32Array(n), K = [1, 4, 6, 4, 1], cl = (i, m) => (i < 0 ? 0 : i > m ? m : i);
@@ -295,7 +296,8 @@ function breakLines(o) {
   const add = p => {   // cells to a smooth line in degrees, its ends kept
     let q = p; for (let r = 0; r < 6; r++) q = q.map((c, i) => (i && i < q.length - 1 ? [(q[i - 1][0] + 2 * c[0] + q[i + 1][0]) / 4, (q[i - 1][1] + 2 * c[1] + q[i + 1][1]) / 4] : c));
     if (q.length > 8) q = q.filter((c, i) => i % 2 === 0 || i === q.length - 1);
-    const g = q.map(c => gAt(c[0] / F, c[1] / F)); out.push({ p: q.map(c => [lat0 + c[1] * cell, lon0 + c[0] * cell]), g, max: Math.max(...g), nm: nmOf(q) }); };
+    const g = q.map(c => gAt(c[0] / F, c[1] / F)); let a = 0;   // only where this map's own water changes: an outline that doesn't fit the map draws nothing on flat water
+    for (let i = 0; i <= q.length; i++) { if (i < q.length && g[i] >= CALM) continue; if (i - a > 1) { const r = q.slice(a, i), h = g.slice(a, i); out.push({ p: r.map(c => [lat0 + c[1] * cell, lon0 + c[0] * cell]), g: h, max: Math.max(...h), nm: nmOf(r) }); } a = i + 1; } };
   // how far each cell is from its outline, nm: an arm no longer than the break is wide isn't an arm
   const half = new Float32Array(N); for (let i = 0; i < N; i++) half[i] = m[i] ? 1e6 : 0;
   for (let y = 1; y < H - 1; y++) for (let x = 1, i = y * W + 1; x < W - 1; x++, i++) if (m[i]) half[i] = Math.min(half[i - 1] + sx, half[i - W] + sy, half[i - W - 1] + sd, half[i - W + 1] + sd);

@@ -259,6 +259,36 @@ async def main():
             check("numbers_seen", seen >= 12, seen)
             await at(pg, OFFSHORE, 8); d = await pg.evaluate("sfcT.maps.drawn()"); t = await pg.evaluate("document.querySelector('.brkk').innerHTML"); w = set(d["widths"])
             check("the_key_has_every_width_on_the_map", all((k in w) == (c in t) for k, c in ((2.2, 'class="b2"'), (1.4, 'class="b1"'))), [sorted(w), t]); await close(ctx, pg, "key")
+        async def agree():   # what a card says is what the map around it shows (GPT's review of Dec 25, 2026)
+            def flat(a): a = dict(a); a["temp"] = "t8:" + base64.b64encode(bytes([100]) * len(base64.b64decode(a["temp"].split(":", 1)[1]))).decode(); a.pop("temp15", None); a.pop("temp16", None); return a   # 65 F everywhere, under the day's own outlines
+            ctx, pg = await page(files={"app": flat}); await at(pg, OFFSHORE, 10); r = await pg.evaluate("({ n: sfcT.maps.drawn().shown, t: document.querySelectorAll('.brkt').length, out: sfcT.D.brk.length, v: sfcT.temp(32.6, -118.6) })")
+            check("no_break_line_where_the_water_doesnt_change", r["n"] == 0 and r["t"] == 0 and r["out"] > 50 and abs(r["v"] - 65) < .01, r); await close(ctx, pg, "flat")
+            ctx, pg = await page(); await until(pg, "sfcT.maps.breaks().length"); g = await pg.evaluate("sfcT.maps.breaks().flatMap(l => l.g)"); check("and_no_real_line_is_near_that_limit", min(g) > .15, min(g)); await close(ctx, pg, "real")
+            # water color close in: a tap on a painted pixel past the last reading gives the reading painted there
+            ctx, pg = await page(state={"ov": "chl"}); got = 0
+            for z in (11, 13):
+                await at(pg, LOMA, z); q = await pg.evaluate("sfcT.maps.strip()"); got += len(q)
+                for la, lo, v in q[:: max(1, len(q) // 6)][:6]:
+                    await pg.evaluate("q => sfcT.short.tap(q[0], q[1])", [la, lo]); await pg.wait_for_timeout(60); t = await pg.evaluate("document.querySelector('#rdColor').textContent")
+                    m = re.search(r"([\d.]+) mg", t); check(f"a_tap_on_painted_color_reads_it_{z}", m and abs(float(m[1]) - 10 ** v) < .006 + .01 * 10 ** v and "nearest water" in t, [la, lo, 10 ** v, t])
+            check("painted_color_past_the_last_reading_seen", got > 10, got); await close(ctx, pg, "color")
+            # the opened details follow the map to another day, as the three numbers do
+            ctx, pg = await page(); await at(pg, OFFSHORE, 9); await pg.evaluate("q => sfcT.short.tap(q[0], q[1])", list(OFFSHORE)); await pg.wait_for_timeout(200); await pg.evaluate("document.querySelector('#rdMore').click()"); T = "[document.querySelector('#rdNums b').textContent, document.querySelector('#rdWater .big').textContent, document.querySelector('#rdWater').textContent]"
+            seen = [await pg.evaluate(T)]
+            for d in ("0", "3", "null"): await pg.evaluate(f"sfcT.layers.day({d})"); await pg.wait_for_timeout(500); seen.append(await pg.evaluate(T))
+            check("open_details_follow_the_day", all(a == b_ for a, b_, _ in seen) and len({a for a, _, _ in seen}) > 1 and "buoys through" in seen[-1][2] and "buoys through" not in seen[1][2], seen); await close(ctx, pg, "details")
+            # the Mexico line: the warning starts at the drawn line, and its name is there to read at every zoom
+            ctx, pg = await page(); bad = []; r = await pg.evaluate("fetch('data/spots.json').then(r => r.json()).then(s => s.boundary)")
+            for a, c in list(zip(r, r[1:]))[1:]:
+                m = await pg.evaluate("""([a, c]) => { const M = sfcT.map, p = M.project(a, 17), q = M.project(c, 17), m = p.add(q).divideBy(2), up = d => { const l = M.unproject(m.add([0, d]), 17); return [l.lat, l.lng]; }; return [up(-6), up(6), up(0)]; }""", [a, c])
+                for k, want in ((0, False), (1, True)):
+                    await pg.evaluate("q => sfcT.short.tap(q[0], q[1])", m[k]); mx = await pg.evaluate("[...document.querySelectorAll('#readout .mxrow')].some(e => e.textContent.includes('Mexican waters'))")
+                    if mx != want: bad.append([a, c, want])
+            check("the_mexico_warning_starts_at_the_drawn_line", not bad, bad); await pg.evaluate("document.querySelector('#readout .x').click()")
+            for z in (13, 17):
+                a, c = r[4], r[5]; m = await pg.evaluate("([a, c]) => { const M = sfcT.map, l = M.unproject(M.project(a, 17).add(M.project(c, 17)).divideBy(2), 17); return [l.lat, l.lng]; }", [a, c]); await at(pg, m, z)
+                n = await pg.evaluate("[...document.querySelectorAll('.borderlbl')].filter(e => { const b = e.getBoundingClientRect(); return b.width && b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight; }).length"); check(f"the_mexico_line_has_its_name_{z}", n == 1, n)
+            await close(ctx, pg, "border")
         async def credits():   # the credit line is measured again only when something about it changed: each measure lays the whole page out
             ctx, pg = await page(); await at(pg, OFFSHORE, 9); fits = "(() => { const e = document.querySelector('#crSrc'); return [e.textContent, e.clientWidth > 0 && e.scrollWidth <= e.clientWidth]; })()"
             await pg.evaluate("() => { window.__n = 0; new MutationObserver(m => { __n += m.length; }).observe(document.querySelector('#crSrc'), { childList: true, characterData: true, subtree: true }); }"); a = await pg.evaluate(fits)
@@ -271,7 +301,7 @@ async def main():
             for l, s in LOOKS.items():
                 ctx, pg = await page(state=s, pic="slopes"); await at(pg, OFFSHORE, 9); n = await pg.evaluate("sfcT.maps.pairs().length"); await pg.screenshot(path=f"{OUT}/look-{l}.png")
                 check(f"look_{l}", n >= 1, n); await close(ctx, pg, f"look_{l}")
-        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, mislead, credits, looks):
+        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, mislead, agree, credits, looks):
             if only and f.__name__ not in only.split(','): continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, f"{type(e).__name__}: {str(e)[:300]}")
