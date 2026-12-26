@@ -149,5 +149,27 @@ class Navigation(unittest.TestCase):
     def test_rough_gps_does_not_report_arrival(self):
         self.assertEqual(self.dashboard(distance=0, accuracy=1800)['steer'], 'Rough GPS')
 
+
+class LogBookDates(unittest.TestCase):
+    def test_saved_and_last_catch_dates_name_their_year(self):
+        source = (WEB / 'logpage.js').read_text(encoding='utf-8')
+        year = source_block(source, 'const fYear =', '\n  const ')
+        month = source_block(source, 'const fMonth =', '\n')
+        rows = source_block(source, 'const rows = shown.map(x => { const nm', 'const keep = document.activeElement')
+        rendered = js_value(f"""
+            const TZ = 'America/Los_Angeles', ActualDate = globalThis.Date;
+            class Date extends ActualDate {{ constructor(...args) {{ super(...(args.length ? args : ['2027-01-05T20:00:00Z'])); }} }}
+            const esc = String, svg = () => '', IC = {{}}, shown = [
+                {{ m: {{ name: 'A' }}, i: 0, n: 1, last: '2026-01-05T20:00:00Z' }},
+                {{ m: {{ name: 'B', t: '2026-01-05T20:00:00Z' }}, i: 1, n: 0 }},
+                {{ m: {{ name: 'C', t: '2027-01-05T20:00:00Z' }}, i: 2, n: 0 }},
+            ];
+            {year}
+            {month}
+            {rows}
+            console.log(JSON.stringify([...rows.matchAll(new RegExp('<small>([^<]+)</small>', 'g'))].map(match => match[1])));
+        """)
+        self.assertEqual(rendered, ['1 fish · last Jan 5, 2026', 'No catches yet · saved Jan 5, 2026', 'No catches yet · saved Jan 5'])
+
 if __name__ == '__main__':
     unittest.main(argv=[arg for arg in sys.argv if not arg.startswith(('http://', 'https://'))])
