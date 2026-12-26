@@ -429,8 +429,21 @@ async def clock_second_reload(a):
     assert "Under you now" in await a.words("#dpN")
 
 
+async def quota_clock(a):
+    await a.series()
+    before = (await a.checkpoint())["saved"]
+    await fill_storage(a)
+    for offset in (-120000, 1100):
+        await a.page.clock.set_fixed_time(datetime.fromtimestamp(
+            (before["seen"] + offset) / 1000, timezone.utc))
+        await a.reload()
+        assert "clock changed" in await a.words("#dpW")
+        assert "Under you now" not in await a.words("#dpN")
+    assert await a.page.evaluate("localStorage.getItem('fixture.marker')") == "kept"
+
+
 CASES = (first_guess, ages, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded,
-         expiry_other_tab, expiry_renewed, stale_undo, stale_undo_before_fix, stale_checkpoint, stale_end_undo, clock_second_reload, quota_undo)
+         expiry_other_tab, expiry_renewed, stale_undo, stale_undo_before_fix, stale_checkpoint, stale_end_undo, clock_second_reload, quota_undo, quota_clock)
 
 
 async def run(base, cases):
