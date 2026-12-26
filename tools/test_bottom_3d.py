@@ -391,6 +391,46 @@ class Bottom3D(unittest.TestCase):
             self.assertTrue(results[k]["failure"])
             self.assertEqual(results[k]["calls"], [])
 
+    def test_gather_explicit_zoom_beyond_auto_tile_budget(self):
+        out = self.js("""async () => {
+          const calls = [], lat = 3, lon = 179.97, nm = 16, z = 12;
+          let active = 0, concurrency = 0, oversizeCalls = 0;
+          const get = async (zoom, x, y) => {
+            calls.push([zoom,x,y]);
+            const first = calls.length === 1;
+            concurrency = Math.max(concurrency, ++active);
+            await new Promise(resolve => setTimeout(resolve, 1));
+            active--;
+            if (first) throw Error('synthetic missing tile');
+            return new Int16Array(258 * 258).fill(-80);
+          };
+          let rejected = false;
+          try {
+            await B.gather({lat,lon,nm:45,z,get:async () => { oversizeCalls++; }});
+          } catch (e) {
+            rejected = e instanceof RangeError;
+          }
+          const m = await B.gather({lat,lon,nm,z,get});
+          const blank = m.d.reduce((n,ft) => n + Number(Number.isNaN(ft)), 0);
+          return {calls, concurrency, rejected, oversizeCalls, missing:m.missing, blank,
+            size:[m.w,m.h], east:m.lon1, a:m.d[0], b:m.d[m.d.length-1],
+            wrong:m.d.some(ft => Number.isFinite(ft) && Math.abs(ft-65.6168)>1e-4)};
+        }""")
+        self.assertTrue(out["rejected"])
+        self.assertEqual(out["oversizeCalls"], 0)
+        self.assertEqual(len(out["calls"]), 16)
+        self.assertEqual(len({tuple(t) for t in out["calls"]}), 16)
+        self.assertEqual({t[0] for t in out["calls"]}, {12})
+        self.assertIn(0, {t[1] for t in out["calls"]})
+        self.assertGreater(out["east"], 180)
+        self.assertLessEqual(out["concurrency"], 12)
+        self.assertEqual(out["missing"], 1)
+        self.assertGreater(out["blank"], 0)
+        self.assertIsNone(out["a"])
+        self.assertAlmostEqual(out["b"], 65.6168, places=4)
+        self.assertFalse(out["wrong"])
+        print("EXPLICIT_GATHER", json.dumps(out), flush=True)
+
     def test_projection_peak_plain_and_canyon_at_nine_angles(self):
         out = self.js("""() => {
           const places = [[21,20,90],[30,24,510],[38,29,1190]];
@@ -416,6 +456,49 @@ class Bottom3D(unittest.TestCase):
         self.assertTrue(out["outside"]["out"])
         print("PROJECTION", json.dumps(dict(points=len(out["checks"]),
             max_css_error=max(c["err"] for c in out["checks"]))), flush=True)
+
+    def test_subsampled_midpoint_peak_and_narrow_canyon(self):
+        out = self.js("""() => {
+          // None of the two extrema's rows or columns is on the evenly
+          // spaced 254-by-254 lattice for this native grid.
+          const peak = [385,385,40], canyon = [397,409,1830], plain = [410,378,800];
+          const o = grid(768,768,(x,y) => {
+            if (x === peak[0] && y === peak[1]) return peak[2];
+            const offset = Math.abs(y-canyon[1]);
+            return x === canyon[0] && offset <= 12 ? canyon[2]-55*offset : 800;
+          },{mx:20,my:20});
+          start(o);
+          const checks = [];
+          const verify = (l, place, [x,y,d]) => {
+            const want = project(o,l,x,y,d), at = v.at(x,y);
+            const hit = at.out || at.hidden ? null : v.pick(want.x,want.y);
+            return {place,turn:l.turn,tilt:l.tilt,out:at.out,hidden:at.hidden,
+              error:Math.hypot(at.x-want.x,at.y-want.y),
+              pickError:hit ? Math.hypot(hit.x-x,hit.y-y) : null};
+          };
+          for (const turn of [30,147,267]) for (const tilt of [17,34,71]) {
+            const l = v.look({turn,tilt});
+            checks.push(verify(l,'peak',peak), verify(l,'canyon',canyon), verify(l,'plain',plain));
+          }
+          // Look along the canyon's axis from above so its floor is exposed.
+          const exposed = verify(v.look({turn:0,tilt:85,x:canyon[0],y:canyon[1]}), 'canyon', canyon);
+          return {checks, exposed};
+        }""")
+        print("SUBSAMPLED_PROJECTION", json.dumps({
+            "max_css_error": {place: max(c["error"] for c in out["checks"] if c["place"] == place)
+                for place in ("peak", "canyon", "plain")},
+            "visible": sum(not c["hidden"] and not c["out"] for c in out["checks"]),
+            "exposed": out["exposed"],
+        }), flush=True)
+        for check in [*out["checks"], out["exposed"]]:
+            with self.subTest(check=check):
+                self.assertFalse(check["out"])
+                self.assertLessEqual(check["error"], 2)
+                if not check["hidden"]:
+                    self.assertIsNotNone(check["pickError"])
+                    self.assertLessEqual(check["pickError"], 1)
+        self.assertFalse(out["exposed"]["hidden"])
+        self.assertTrue(any(c["place"] == "peak" and not c["hidden"] for c in out["checks"]))
 
     def test_gap_exact_four_native_cells_pixels_and_pick(self):
         out = self.js("""async () => {
