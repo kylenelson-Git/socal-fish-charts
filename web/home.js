@@ -848,8 +848,8 @@ window.sfcHomeStart = A => {
   function pickPort(first) {
     if (!dataReady || dead) return;   // never an empty list
     const el = $('#ports'), list = $('#portList');
-    $('#portsIntro').textContent = first ? 'Pick the harbor you fish out of. Home shows the wind, waves, water and current just outside it, and distances and tides start there. You can change it any time.'
-      : 'Home shows the wind, waves, water and current just outside the harbor you pick.';
+    $('#portsIntro').textContent = first ? 'Pick the harbor you fish out of. Home shows the wind, waves and water temperature just outside it and its next tide, and distances start there. You can change it any time.'
+      : 'Home shows the wind, waves and water temperature just outside the harbor you pick, and its next tide.';
     $('#portsClose').hidden = first;
     const order = A.SP.ports.map((p, i) => i).sort((a, b) => A.SP.ports[b].lat - A.SP.ports[a].lat);   // north to south, as in Settings
     list.innerHTML = order.map(i => `<li><button type="button" data-i="${i}" aria-pressed="${portSet() && i === A.S.port}">${esc(A.SP.ports[i].n)}${A.SP.ports[i].mx ? ' <small>Mexico</small>' : ''}</button></li>`).join('');
