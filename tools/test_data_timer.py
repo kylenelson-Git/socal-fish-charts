@@ -1,6 +1,6 @@
 """The outside data timer (Dec 13, 2026; requirement /home/claude/plans/data-timer/requirement.md, data-timer/README.md).
 
-  A. the Worker's own tests (node --test data-timer/test/): W1 to W11, every request faked
+  A. the Worker's own tests (node --test data-timer/test/): W1 to W11 (W8, a NOAA listing down, went with the listings), every request faked
   B. the Worker asks our own site and GitHub, never NOAA (Dec 25, 2026), with the pipeline's user agent
   C. B1: the lane: quick or hourly only when the timer asks; anything else is full
   D. B2: carry: the files a lane doesn't rebuild come from the live site byte for byte; a missing one stays out; a broken one stops it

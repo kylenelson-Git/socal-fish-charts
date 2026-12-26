@@ -45,7 +45,7 @@ about 2 hours later than before, at the next 3-hour full build.
 ## Switching it on (Kyle; never paste the token in a chat)
 
 When: after two days of dry run, and after the ocean model cache change (until then each hourly build downloads the model again,
-and all NOAA requests would come to about 7% more than today instead of about 43% fewer).
+and all NOAA requests would come to about 7% more than today instead of about 43% fewer; estimated before the NOAA listings were removed).
 
 1. On GitHub: your picture > Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token.
    Name it saltwater-dashboard-data-timer, expiration 90 days, resource owner kylenelson-Git, "Only select repositories":

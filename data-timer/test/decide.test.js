@@ -10,7 +10,7 @@ const iso = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
 const stamp = (q, h, f, extra = {}) => JSON.stringify({ v: 1, built: iso(T0 - 5 * MIN), lanes: { quick: q == null ? null : iso(T0 - q * MIN), hourly: h == null ? null : iso(T0 - h * MIN), full: f == null ? null : iso(T0 - f * MIN) }, ...extra });
 
 test('W3: the timer has no address but our own site and GitHub, and says who we are', () => {
-  const hosts = Object.values(decide).filter(v => typeof v === 'string' && v.startsWith('https://')).map(v => new URL(v).hostname);
+  const hosts = JSON.stringify(Object.values(decide)).match(/[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|gov|io|net|org)\b/g).filter(h => h !== 'saltwaterdashboard.com');   // (the contact address)
   assert.deepEqual([...new Set(hosts)].sort(), ['api.github.com', 'kylenelson-git.github.io']);
   assert.match(UA, /^SaltwaterDashboard\/1\.0 \(\+https:\/\/kylenelson-git\.github\.io\/socal-fish-charts; support@saltwaterdashboard\.com\)$/);
 });

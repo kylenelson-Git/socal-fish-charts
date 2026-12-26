@@ -82,16 +82,20 @@ test('W1: a 200 answer with the run\'s id puts the id in the line', async () => 
   assert.match(r.line, /^started quick \(run 4242\): /);
 });
 
-test('W3: a whole day of ticks, with a token and without: only our own site and GitHub are ever asked', async () => {
+test('W3: a whole day of ticks, with a token and without, the stamp good or not: only our own site and GitHub are ever asked', async () => {
   for (const token of ['ghp_test', undefined]) {
     for (let i = 0; i < 144; i++) {
       const now = AT('00:00') + i * 10 * MIN;
       // the ages a day really has: quick up to 20 min, hourly up to 60, full up to 180
-      const r = await run(now, { [STAMPS_URL]: stampAt(now, (i % 3) * 10, (i % 7) * 10, (i % 19) * 10), ...idle }, { token });
-      const hosts = new Set(r.calls.map(c => new URL(c.url).hostname));
-      hosts.delete('kylenelson-git.github.io'); if (token) hosts.delete('api.github.com');
-      assert.deepEqual([...hosts], [], `${iso(now)}: ${r.line}`);
-      assert.ok(r.calls.length <= 3, r.line);
+      const good = stampAt(now, (i % 3) * 10, (i % 7) * 10, (i % 19) * 10);
+      for (const st of [good, { status: 404, body: '' }, '<html>', 'down']) {
+        const r = await run(now, { [STAMPS_URL]: st, ...idle }, { token });
+        const hosts = new Set(r.calls.map(c => new URL(c.url).hostname));
+        hosts.delete('kylenelson-git.github.io'); if (token) hosts.delete('api.github.com');
+        assert.deepEqual([...hosts], [], `${iso(now)}: ${r.line}`);
+        assert.ok(r.calls.length <= 3, r.line);
+        for (const c of r.calls) assert.equal(c.init.headers['User-Agent'], UA);
+      }
     }
   }
 });
@@ -174,14 +178,14 @@ test('W10: an old stamp: lanes due as usual, and the line says how long since a 
   assert.match(r2.line, /^started hourly: hourly 150 min ago, quick 150 min ago; no build has published for 2 h 26 min \|/);
 });
 
-test('W9: the scheduled time, not a late start, sets the tick: a :30 tick that runs at :31 stamps :30, and a :00 tick that runs at :01 is still the hourly one', async () => {
+test('W9: the scheduled time, not a late start, sets the tick: a :30 tick that runs at :31 stamps :30, and a :00 tick that runs at :11 is still the hourly one', async () => {
   const sched = AT('21:30');
   const n = net({ [STAMPS_URL]: stampAt(sched, 20, 40, 80), ...idle });
   const line = await tick({ now: sched + 70e3, scheduled: sched, token: 'x', fetch: n.fetch, timeouts: { stamp: 200, github: 200 } });
   assert.match(line, /^started quick/);
   assert.equal(JSON.parse(n.calls.find(c => c.url === DISPATCH).init.body).inputs.asked, '2026-12-13T21:30Z');
   const late = net({ [STAMPS_URL]: { status: 404, body: '' }, ...idle });
-  const line2 = await tick({ now: AT('22:01'), scheduled: AT('22:00'), token: 'x', fetch: late.fetch, timeouts: { stamp: 200, github: 200 } });
+  const line2 = await tick({ now: AT('22:11'), scheduled: AT('22:00'), token: 'x', fetch: late.fetch, timeouts: { stamp: 200, github: 200 } });
   assert.match(line2, /^started full: /);
 });
 
