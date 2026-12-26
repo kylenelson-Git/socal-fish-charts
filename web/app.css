@@ -1380,6 +1380,7 @@ body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 
 #savedCard p { margin: 4px 0 0; font-size: 15.5px; line-height: 1.4; } #savedCard p[hidden] { display: none; }
 @media (max-height: 480px) and (min-width: 480px) { body.navdash #savedCard { left: auto; right: calc(10px + var(--safe-r)); width: min(460px, calc(100vw - var(--ndl) - 32px - var(--safe-l) - var(--safe-r))); } }   /* held sideways with Go To's big panel: at the right, so the steering words and the two buttons stay in sight */
 #savedCard .lf-head { padding: 0 0 8px; } #savedCard .lf-head .x { flex: none; width: 44px; height: 44px; border-radius: 22px; }
-.svbtns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 12px; } .svbtns .btn { min-width: 0; min-height: 56px; padding: 0 4px; font-size: 16px; font-weight: 700; }
+.svrow { display: flex; align-items: center; gap: 10px; } .svrow p { flex: 1; min-width: 0; } .svrow .btn { flex: none; min-width: 76px; min-height: 44px; padding: 0 12px; font-size: 16px; font-weight: 700; }   /* Undo stays at the left and above the bottom row: the map has Log a catch and Save spot at the right, Go To’s big screen has them along the bottom, and a second tap there from habit took the fish away */
+.svbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; } .svbtns .btn { min-width: 0; min-height: 56px; padding: 0 4px; font-size: 16px; font-weight: 700; }
 #logForm.fast #lfPos { min-height: 64px; }   /* (room for its longest words, so the fish stay put when GPS answers or gives up) */
 #legend.asout { display: none !important; }   /* while spots are added on a phone too short for the key and the pins (asShow) */
