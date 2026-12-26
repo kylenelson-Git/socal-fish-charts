@@ -100,6 +100,25 @@ p = Place(); p.run(Noaa(), NOW); d = p.run(Noaa(), week); check("a_whole_one_tak
 moved = lambda r: [dict(x, t=(T(x["t"]) + dt.timedelta(minutes=9 * (-1) ** k)).strftime(F), v=str(float(x["v"]) + .05)) for k, x in enumerate(r)]
 p = Place(); p.run(Noaa(), NOW); d = p.run(Noaa({"TWC0419": moved}), week); check("so_does_one_noaa_worked_out_again", rows(d, "TWC0419") != want("TWC0419") and "TWC0419" not in p.said, p.said)
 i = short[len(short) // 2]; p = Place(); p.run(Noaa({"TWC0419": lambda r: r[:i + 1] + r[i + 3:]}), NOW); d = p.run(Noaa(), week); check("and_one_that_has_what_the_last_one_lacked", (real[i + 1][0], float(real[i + 1][1]), real[i + 1][2]) in rows(d, "TWC0419"), p.said)
+# one tide and the next gone from the last hour and a half of the old table: the new one goes on after it, so they can't have slid past an end
+seen = 0; wrong = []
+for k in range(8, 20):
+    p = Place(); p.run(Noaa(), NOW + (k - 8) * DAY); before = p.raw
+    for s in ids:
+        old = json.loads(before)["st"][s]; last = tides.events(old)[-1]; r = LONG[s]
+        i = next(i for i, x in enumerate(r) if int((x[0] - dt.datetime(1970, 1, 1)).total_seconds() // 60) == last[0])
+        if last[0] < old[1] - 80 or (r[i + 2][0] - r[i - 1][0]).total_seconds() > 17.9 * 3600: continue
+        seen += 1; q = Place(); q.live = before; t = [x[0].strftime(F) for x in r[i:i + 2]]
+        q.run(Noaa({s: lambda rows, t=t: [x for x in rows if x["t"] not in t]}), NOW + k * DAY)
+        if s not in q.said: wrong.append((s, t))
+check("nor_one_that_lost_them_near_the_old_ones_end", seen > 3 and not wrong, [seen, wrong[:4]])
+
+# ---- three stations whose tables are refused every time don't use up each day's tries
+for a in (0, 4, 22):
+    p = Place(); never = {s: b'{"predictions": []}' for s in ids[a:a + 3]}; got = []
+    for k in range(3): n = Noaa(never); d = p.run(n, NOW + k * DAY); got.append((len(d["st"]) if d else 0, len(n.asked)))
+    check(f"three_refused_from_{a}_on_hold_up_nobody", got[1][0] == 22 and got[2] == (22, 3) and look(d, NOW + 2 * DAY) == [], got)
+m = Noaa(); d = p.run(m, NOW + 3 * DAY); check("and_once_they_come_good_nothing_of_it_stays", len(d["st"]) == 25 and set(d) == {"v", "built", "tried", "st"}, list(d))
 
 # ---- stopped half way, or NOAA slow: what came in is kept, and so is when it was asked
 class Killed(BaseException): pass

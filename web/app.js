@@ -4381,8 +4381,7 @@ async function loadTides() {
       // A late station response must not evict a newer harbor's saved predictions.
       if (request !== tideRequest || tideFor !== key) return;
       if (!j.predictions) throw new Error(j.error && j.error.message ? j.error.message : 'no predictions');
-      data = j.predictions.filter(q=>q && ['H','L'].includes(q.type) && typeof q.t==='string' &&
-        (typeof q.v==='number'||(typeof q.v==='string'&&q.v.trim())) && Number.isFinite(+q.v))
+      data = j.predictions.filter(tideGood)
         .map(q => ({ t: q.t, v: +q.v, h: q.type === 'H' }));
       if (!data.length) {data=null; throw new Error('no valid predictions');} }
       for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith('sfc.tide.') && k !== 'sfc.' + key) localStorage.removeItem(k); }
@@ -7653,6 +7652,7 @@ const TIDE_ST = [['9410580', 'Newport Bay Entrance', 33.6033, -117.883], ['TWC04
   ['TWC0389', 'Puerto Peñasco', 31.3, -113.55], ['9507601', 'Guaymas', 27.9217, -110.9083], ['TWC0387', 'Topolobampo', 25.6, -109.05]];
 const nearestTide = (lat, lon) => { let b = null; for (const s of TIDE_ST) { const d = map.distance([lat, lon], [s[2], s[3]]); if (!b || d < b.d) b = { id: s[0], name: s[1], d }; } return b; };
 const tideMem = {}, tideBusy = {};
+const tideGood = q => q && ['H', 'L'].includes(q.type) && typeof q.t === 'string' && (typeof q.v === 'number' || (typeof q.v === 'string' && q.v.trim())) && Number.isFinite(+q.v);   // one of NOAA's predictions: a blank height is none, not 0 feet
 const tideSpan = begin => { const a = Date.UTC(+begin.slice(0, 4), +begin.slice(4, 6) - 1, +begin.slice(6)); return [a, a + 96 * 36e5]; };
 async function tideEvents(id, when, ask) {   // hi/lo events [utc ms, ft, isHigh] from the day before `when` through about 3 days after. ask: from NOAA, whatever is here already
   const p = laParts(new Date(when - 864e5)), begin = `${p.year}${p.month}${p.day}`, key = `tg.${id}.${begin}`;
@@ -7671,12 +7671,12 @@ async function tideLoad(id, when, begin, key, ask) {
     if (!ev && !ask && (j = bookTides(id, ...tideSpan(begin), false, when))) return j;   // the file's first day: enough for this time, not a whole table to keep
     const url = `${CFG.tideApi}?product=predictions&application=SoCalFishCharts&begin_date=${begin}&range=96&datum=MLLW&station=${id}&time_zone=gmt&units=english&interval=hilo&format=json`;
     if (!ev) try { netCount(url); j = await fetch(url).then(r => { if (!r.ok) { const er = new Error(`tide predictions: HTTP ${r.status}`); er.status = r.status; tideTold(r.status); throw er; } return r.json(); });
-      if (!j || !Array.isArray(j.predictions) || j.predictions.length < 2) throw new Error('no tide predictions');
+      if (!j || !Array.isArray(j.predictions) || j.predictions.length < 2 || !j.predictions.every(tideGood)) throw new Error('no tide predictions');   // (with one left out, the tide after it would pass for the next)
       ev = j.predictions.map(q => [Date.UTC(+q.t.slice(0, 4), +q.t.slice(5, 7) - 1, +q.t.slice(8, 10), +q.t.slice(11, 13), +q.t.slice(14, 16)), +q.v, q.type === 'H' ? 1 : 0]); }
     catch (e) {   // no signal offshore (or the service said no, or answered with no tides in it): any saved table for this station that covers the time will do (each covers 4 days)
       for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (!k || !k.startsWith(`sfc.tg.${id}.`)) continue;
         const c = store.get(k.slice(4), null); if (c && c.length > 1 && c[0][0] <= when && when <= c[c.length - 1][0]) return (tideMem[key] = c); }
-      const c = bookTides(id, ...tideSpan(begin), true); if (c && c[0][0] <= when && when <= c[c.length - 1][0]) return c;
+      const c = bookTides(id, ...tideSpan(begin), true, when); if (c && c[0][0] <= when && when <= c[c.length - 1][0]) return c;
       throw e;
     }
     const ks = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('sfc.tg.')) ks.push(k); }

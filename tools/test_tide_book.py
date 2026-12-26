@@ -170,10 +170,11 @@ async def refused(b):   # NOAA says no, or answers with nothing in it
         pg = await tab(ctx, NOW + dt.timedelta(hours=1), wait=21000); check(f"a_{no}_for_the_harbor_an_hour_later_too", not ctx.asked, ctx.asked); await ctx.close()
     # an answer with no tides in it is no answer: what the phone has is used
     end = cut_at(6.5)
-    for why, body in (("an_error_in_words", {"error": {"message": "No Predictions data was found."}}), ("an_empty_list", {"predictions": []}), ("a_list_of_something_else", {"predictions": [{"x": 1}, {"x": 2}]})):
+    for why, body in (("an_error_in_words", {"error": {"message": "No Predictions data was found."}}), ("an_empty_list", {"predictions": []}), ("a_list_of_something_else", {"predictions": [{"x": 1}, {"x": 2}]}),
+                      ("a_blank_height", {"predictions": [{"t": f"2026-12-{d} {h}", "v": v, "type": k} for d in (25, 26, 27, 28) for h, v, k in (("02:12", "9.9", "H"), ("08:06", "", "L"), ("13:36", "9.9", "H"), ("20:36", None, "L"))]})):
         ctx = await phone(b, file=end, extra=QUIET); await ctx.route("https://api.tidesandcurrents.noaa.gov/**", lambda r: r.fulfill(headers=CORS, json=body)); pg = await tab(ctx, wait=2000)
         got = await pg.evaluate("sfcT.num.tideAt(33.2, -117.6, Date.now()).then(t => t && t.next.ft, e => String(e))"); check(f"{why}_leaves_what_is_saved", got in [x[1] for x in pacific("TWC0419", dt.date(2026, 12, 26))], got)
-        check(f"{why}_isnt_kept", not await pg.evaluate("Object.keys(localStorage).some(k => k.startsWith('sfc.tg.') && JSON.parse(localStorage[k]).length < 2)")); await ctx.close()
+        check(f"{why}_isnt_kept", not await pg.evaluate("Object.keys(localStorage).some(k => k.startsWith('sfc.tg.') && JSON.parse(localStorage[k]).length < 2 || k.startsWith('sfc.tg.') && JSON.parse(localStorage[k]).some(e => !e[1]))")); await ctx.close()
 
 def cut_at(days):   # the file with every table ending that many days after NOW
     j = json.loads(FILE)
@@ -194,6 +195,10 @@ async def first_day(b):   # a catch on the file's first day in Pacific time: the
         when = at(2026, 12, 24) + dt.timedelta(hours=h); got = await pg.evaluate("t => sfcT.num.tideAt(33.2, -117.6, t).then(x => x && [x.since, x.next.ft], e => String(e))", when.timestamp() * 1000)
         r = [(dt.datetime.strptime(t, "%Y-%m-%d %H:%M").replace(tzinfo=UTC), float(v), k) for t, v, k in BOOK["gmt"]["TWC0419"]]; i = next(i for i, x in enumerate(r) if x[0] > when); check(f"a_catch_{h}_hours_into_the_file", i and got == [{"H": "high", "L": "low"}[r[i - 1][2]], r[i][1]] and not ctx.asked, [got, r[i - 1:i + 1], len(ctx.asked)]); ctx.asked.clear()
     before = await pg.evaluate("sfcT.num.tideAt(33.2, -117.6, %d).then(x => x, e => 'none')" % (at(2026, 12, 24, 0).timestamp() * 1000 - 36e5)); check("a_catch_before_the_file_isnt_made_up", before == "none", before); await ctx.close()
+    # the same with a file that is nearly used up, so NOAA is asked first, and doesn't answer
+    ctx = await phone(b, file=cut_at(6.5), noaa=False, extra=QUIET); pg = await tab(ctx); when = at(2026, 12, 24) + dt.timedelta(hours=18); ctx.asked.clear()
+    got = await pg.evaluate("t => sfcT.num.tideAt(33.2, -117.6, t).then(x => x && [x.since, x.next.ft], e => String(e))", when.timestamp() * 1000); i = next(i for i, x in enumerate(r) if x[0] > when)
+    check("a_catch_on_the_first_day_with_noaa_down", ctx.asked and got == [{"H": "high", "L": "low"}[r[i - 1][2]], r[i][1]], [got, len(ctx.asked)]); await ctx.close()
 
 async def signed_out(b):   # another site's gate says no to the ocean data: tides go on
     ctx = await phone(b)
