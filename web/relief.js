@@ -193,15 +193,26 @@ function inland(rings, g) {
 // ---------- the bottom under the colors, and the real shoreline, from the picture the map already has ----------
 // NOAA's relief picture is one color for each depth, lit from the northwest. The color says how deep, so how bright that color is on flat bottom is known,
 // and what is left over is the light: brighter than flat on a slope that faces it, darker on one that faces away. Land is drawn in greens and browns.
-// SEA: red to green, blue to green, and the green itself on flat bottom, from the waterline down (measured on NOAA's pictures from here, Dec 23, 2026).
-const SEA = [[.883, .907, 224], [.753, .968, 197], [.702, .989, 187], [.665, 1.036, 175], [.661, 1.07, 171], [.652, 1.088, 167], [.64, 1.144, 158], [.638, 1.196, 152], [.618, 1.238, 145], [.606, 1.31, 137], [.597, 1.372, 126.5], [.621, 1.369, 119], [.635, 1.368, 114], [.652, 1.357, 108], [.679, 1.363, 100.5], [.706, 1.286, 93], [.722, 1.27, 91], [.784, 1.17, 88], [.776, 1.1, 84]];
-const FN = 64, FLAT = (() => { const t = new Float32Array(FN * FN);   // the green on flat bottom for any red-to-green (.55 to 1) and blue-to-green (.84 to 1.44)
-  for (let j = 0; j < FN; j++) for (let i = 0; i < FN; i++) { const x = .55 + .45 * i / (FN - 1), y = .84 + .6 * j / (FN - 1); let best = 1e9, g = 150;
-    for (let k = 1; k < SEA.length; k++) { const [ax, ay, a] = SEA[k - 1], [bx, by, b] = SEA[k], u = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2))), d = Math.hypot(ax + u * (bx - ax) - x, ay + u * (by - ay) - y); if (d < best) { best = d; g = a + u * (b - a); } }
-    t[j * FN + i] = g; } return t; })();
+// SEA: red to green, blue to green, and the green itself on flat bottom, from the waterline down, and how dark the bottom usually is at that depth, in hundredths
+// (measured on NOAA's pictures from here, Dec 23 and 25, 2026: the deep bottom is steep nearly everywhere, and NOAA draws all of it dark).
+const SEA = [[.883, .907, 224, 0], [.753, .968, 197, 0], [.702, .989, 187, 0], [.665, 1.036, 175, 0], [.661, 1.07, 171, 0], [.652, 1.088, 167, 0], [.64, 1.144, 158, 0], [.638, 1.196, 152, 0], [.618, 1.238, 145, 2], [.606, 1.31, 137, 3], [.597, 1.372, 126.5, 4],
+  [.621, 1.369, 119, 8], [.635, 1.368, 114, 15], [.652, 1.357, 108, 24], [.679, 1.363, 100.5, 24], [.706, 1.286, 93, 26], [.722, 1.27, 91, 22], [.784, 1.17, 88, 16], [.776, 1.1, 84, 18]];
+// NOAA's shadow doesn't only darken a color, it raises it to a power, each of red, green and blue for itself: a deep slope in the shade has another red to green than
+// the same depth on the flat. What stays the same is how the three stand to each other as logarithms, so a dark color's depth is looked up by those (SHADE).
+// Part of what is usual at a depth is taken out (USUAL), or the deep water as a whole would be darker than the shallow, with an edge along the drop-off.
+const FN = 64, USUAL = .7, curve = (at, x0, dx, y0, dy) => { const t = new Float32Array(FN * FN), P = SEA.map(at), F = SEA.map(s => s[2] * (1 - s[3] / 100 * USUAL));
+  for (let j = 0; j < FN; j++) for (let i = 0; i < FN; i++) { const x = x0 + dx * i / (FN - 1), y = y0 + dy * j / (FN - 1); let best = 1e9, g = 150;
+    for (let k = 1; k < SEA.length; k++) { const [ax, ay] = P[k - 1], [bx, by] = P[k], u = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2))), d = Math.hypot(ax + u * (bx - ax) - x, ay + u * (by - ay) - y); if (d < best) { best = d; g = F[k - 1] + u * (F[k] - F[k - 1]); } }
+    t[j * FN + i] = g; }
+  return (x, y) => t[Math.round(Math.max(0, Math.min(1, (y - y0) / dy)) * (FN - 1)) * FN + Math.round(Math.max(0, Math.min(1, (x - x0) / dx)) * (FN - 1))]; };
+const lg = v => Math.log(Math.max(1, Math.min(254, v)) / 255), FLAT = curve(s => [s[0], s[1]], .55, .45, .84, .6), SHADE = curve(([a, b, g]) => [lg(a * g) / lg(g), lg(b * g) / lg(g)], 1.1, 1.1, .5, 1.3);
+// the green this color would have on ordinary bottom at its depth
+const flatOf = (r, g, b) => { const f = FLAT(r / g, b / g), w = Math.max(0, Math.min(1, (.94 - g / f) * 10)); return w ? f * (1 - w) + SHADE(lg(r) / lg(g), lg(b) / lg(g)) * w : f; };
 const isSea = (r, g, b) => b > .84 * g && (b > .95 * g || g > 130);
 // px: the picture's RGBA, W×W. Returns { sea (1 on water), light (Int8: hundredths brighter or darker than flat) }; gray: the plain side-lit picture, no land in it; wrong: { boxes, soft }, where to leave the light out
-function reading(px, W, gray, wrong) { const r = readLight(px, W, gray); if (wrong) for (const b of wrong.boxes) hush(r.light, W, b, wrong.soft); return r; }
+// (null for a picture that is white, gray or black all through: an empty one, sent in place of the real one, with no bottom to read)
+const blank = px => { if (Math.max(px[0], px[1], px[2]) - Math.min(px[0], px[1], px[2]) > 8) return false; for (let k = 4096; k < px.length; k += 4 * 97) if (Math.abs(px[k] - px[0]) + Math.abs(px[k + 1] - px[1]) + Math.abs(px[k + 2] - px[2]) > 6) return false; return true; };
+function reading(px, W, gray, wrong) { if (blank(px)) return null; const r = readLight(px, W, gray); if (wrong) for (const b of wrong.boxes) hush(r.light, W, b, wrong.soft); return r; }
 // No light in a box ([left, top, right, bottom] in pixels) where the picture's bottom is known to be wrong, coming back softly over the pixels around it
 function hush(light, W, [x0, y0, x1, y1], soft) {
   const lo = v => Math.max(0, Math.floor(v - soft)), hi = v => Math.min(W - 1, Math.ceil(v + soft));
@@ -212,7 +223,7 @@ function readLight(px, W, gray) {
   for (let i = 0, k = 0; i < n; i++, k += 4) if (isSea(px[k], px[k + 1], px[k + 2])) sea[i] = 1;
   const B = 8, m = W / B, flat = new Float32Array(m * m);   // the depth's color changes slowly, so it is read over blocks (the picture is a JPEG, and single pixels are off a little)
   for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) { let r = 0, g = 0, b = 0, c = 0; for (let v = 0; v < B; v++) for (let u = 0; u < B; u++) { const i = (y * B + v) * W + x * B + u; if (sea[i]) { r += px[i * 4]; g += px[i * 4 + 1]; b += px[i * 4 + 2]; c++; } }
-    flat[y * m + x] = c > 3 && g ? FLAT[Math.round(Math.max(0, Math.min(1, (b / g - .84) / .6)) * (FN - 1)) * FN + Math.round(Math.max(0, Math.min(1, (r / g - .55) / .45)) * (FN - 1))] : 0; }
+    flat[y * m + x] = c > 3 && g ? flatOf(r / c, g / c, b / c) : 0; }
   for (let y = 0; y < W; y++) { const fy = Math.max(0, Math.min(m - 1.001, (y + .5) / B - .5)), j = fy | 0, ty = fy - j; for (let x = 0; x < W; x++) { const i = y * W + x; if (!sea[i]) continue;
     const fx = Math.max(0, Math.min(m - 1.001, (x + .5) / B - .5)), q = fx | 0, tx = fx - q, k = j * m + q, a = flat[k], b = flat[k + 1], c = flat[k + m], d = flat[k + m + 1], wa = a ? (1 - tx) * (1 - ty) : 0, wb = b ? tx * (1 - ty) : 0, wc = c ? (1 - tx) * ty : 0, wd = d ? tx * ty : 0, s = wa + wb + wc + wd; if (!(s > .01)) continue;
     const e = px[i * 4 + 1] * s / (a * wa + b * wb + c * wc + d * wd) - 1; light[i] = e < -1 ? -100 : e > .6 ? 60 : e * 100; } }
@@ -226,12 +237,13 @@ function halved(r, W) {
 }
 // Lighter or darker, never another color. Differences too small to be a slope leave the color alone, so flat bottom matches the key.
 const DEEP = 1.5, QUIET = 4, LIT = (() => { const t = new Uint8Array(256 * 161); for (let l = -100; l <= 60; l++) { const q = Math.max(-1, Math.min(1, (Math.abs(l) <= QUIET ? 0 : (l - Math.sign(l) * QUIET) / 100) * DEEP)); for (let c = 0; c < 256; c++) { const x = c / 255; t[(l + 100) * 256 + c] = Math.round(255 * (q < 0 ? x + q * x * (1 - x * .45) * .75 : x + q * (Math.sqrt(x) - x) * 1.1)); } } return t; })();
-// o: { v (sheet's numbers, for every pixel, or one for each 2×2 of them), W, lo, hi, lut (256 colors), band ([from, to] or null: the rest is dimmed), light, dim (the darkest it may get), sea (or null), out }: the tile's RGBA
+const level = (l, dim) => Math.round(dim * Math.tanh(l / dim)), SOFT = {};   // light and dark both level off toward the most they may be, so a steep slope keeps its shape and the bright side can't pass for warmer water
+// o: { v (sheet's numbers, for every pixel, or one for each 2×2 of them), W, lo, hi, lut (256 colors), band ([from, to] or null: the rest is dimmed), light, dim (the darkest and the brightest it may get), sea (or null), out }: the tile's RGBA
 function paint(o) {
-  const { v, W, lo, hi, lut, band, light, sea } = o, n = W * W, px = o.out, sp = hi - lo || 1, two = v.length < n, w = W >> 1, dim = o.dim || 100;
+  const { v, W, lo, hi, lut, band, light, sea } = o, n = W * W, px = o.out, sp = hi - lo || 1, two = v.length < n, w = W >> 1, dim = o.dim || 100, soft = SOFT[dim] || (SOFT[dim] = Int8Array.from({ length: 161 }, (_, i) => level(i - 100, dim)));
   for (let i = 0, p = 0; i < n; i++, p += 4) { const t = v[two ? ((i / W | 0) >> 1) * w + (i % W >> 1) : i]; if (t !== t) { px[p + 3] = 0; continue; }
     let a = 255; if (sea) { const x = i % W; if (x && x < W - 1 && i >= W && i < n - W) { a = sea[i - W - 1] + sea[i - W] + sea[i - W + 1] + sea[i - 1] + sea[i] + sea[i + 1] + sea[i + W - 1] + sea[i + W] + sea[i + W + 1]; a = a === 9 ? 255 : a * 255 / 9 | 0; } else a = sea[i] ? 255 : 0; if (!a) { px[p + 3] = 0; continue; } }
-    let k = Math.round((t - lo) / sp * 255); k = (k < 0 ? 0 : k > 255 ? 255 : k) * 3; const L = light ? (light[i] < -dim ? 100 - dim : light[i] + 100) * 256 : 25600;
+    let k = Math.round((t - lo) / sp * 255); k = (k < 0 ? 0 : k > 255 ? 255 : k) * 3; const L = light ? (soft[light[i] + 100] + 100) * 256 : 25600;
     px[p] = LIT[L + lut[k]]; px[p + 1] = LIT[L + lut[k + 1]]; px[p + 2] = LIT[L + lut[k + 2]]; px[p + 3] = !band || (t >= band[0] && t <= band[1]) ? a : a * 52 / 255 | 0; }
   return px;
 }
@@ -303,5 +315,5 @@ function breakLines(o) {
     const far = c => r.reduce((z, q) => (Math.hypot(q[0] - c[0], q[1] - c[1]) > Math.hypot(z[0] - c[0], z[1] - c[1]) ? q : z), c), a = far(far(r[0])), b = far(a); if (a !== b) add([a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], b]); }
   return out.sort((x, y) => y.max - x.max);
 }
-self.SFCWater = { fine, sheet, inland, reading, halved, paint, steepness, breakLines };
+self.SFCWater = { fine, sheet, inland, reading, halved, paint, level, steepness, breakLines };
 })();

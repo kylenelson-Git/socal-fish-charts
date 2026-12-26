@@ -18,6 +18,10 @@ def check(name, ok, info=None):
     else: fails.append(name); why.append(f"{name} {json.dumps(info, default=str, ensure_ascii=False)[:300]}"); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
 # NOAA's relief picture, made up: the colors its server gives flat bottom at a depth, and its land green
 SEA = {"shallow": (112, 170, 182), "mid": (90, 145, 179), "deep": (72, 114, 156), "abyss": (68, 100, 137), "floor": (65, 83, 95), "floor2": (64, 82, 94)}; LAND = (54, 87, 67)
+# The deep bottom is steep nearly everywhere, and NOAA draws it in shadow: each of red, green and blue raised to a power (measured on 483 of its pictures, Dec 25, 2026). These are the deep
+# colors as dark as they usually are, which is what the key's own color stands for there; and the same three times as dark, a real slope in the shade
+def shadow(c, dark): k = math.log(c[1] * (1 - dark) / 255) / math.log(c[1] / 255); return tuple(round(255 * (v / 255) ** k) for v in c)
+USUAL = {"deep": .10, "abyss": .17, "floor": .12, "floor2": .13}; FLATS = dict(SEA); SEA.update({k: shadow(SEA[k], u) for k, u in USUAL.items()})
 def picture(kind):
     im = Image.new('RGB', (512, 512), SEA.get(kind, SEA["mid"])); p = im.load()
     if kind == "slopes":   # stripes of slope: lit, flat, dark
@@ -27,11 +31,16 @@ def picture(kind):
     if kind == "shore":   # land on the left half of every tile
         for x in range(256):
             for y in range(512): p[x, y] = LAND
+    if kind == "steep":   # the abyss: as it usually is, three times as dark, and flat
+        for x in range(512):
+            c = (SEA["abyss"], shadow(FLATS["abyss"], .5), SEA["abyss"], FLATS["abyss"])[x // 128]
+            for y in range(512): p[x, y] = c
+    if kind in ("white", "black", "blank"): im.paste({"white": (255,) * 3, "black": (0,) * 3, "blank": (204,) * 3}[kind], (0, 0, 512, 512))   # what a server can send in place of a picture
     if kind == "gray":   # the plain side-lit picture: flat is 180
         for x in range(512):
             for y in range(512): p[x, y] = ((180, 90)[x // 128 % 2],) * 3
     b = io.BytesIO(); im.save(b, 'JPEG', quality=80); return b.getvalue()
-PICS = {k: picture(k) for k in ("shallow", "mid", "deep", "abyss", "floor", "floor2", "slopes", "shore", "gray")}
+PICS = {k: picture(k) for k in ("shallow", "mid", "deep", "abyss", "floor", "floor2", "slopes", "shore", "gray", "steep", "white", "black", "blank")}
 def gappy(a):   # the day's file with no reading on land, and none in a square of open water
     g = a["grid"]; k = 4; im = Image.new('1', (g["nx"] * k, g["ny"] * k)); dr = ImageDraw.Draw(im); at = lambda q: ((q[0] - g["lon0"]) / g["res"] * k, (q[1] - g["lat0"]) / g["res"] * k)
     for r in [a["land"], *a["rings"]]: dr.polygon([at(q) for q in r], fill=1)
@@ -42,6 +51,16 @@ def gappy(a):   # the day's file with no reading on land, and none in a square o
             for x in range(g["nx"]):
                 la, lo = g["lat0"] + y * g["res"], g["lon0"] + x * g["res"]
                 if p[x * k, y * k] or (abs(la - HOLE[0]) < .05 and abs(lo - HOLE[1]) < .05): b[y * g["nx"] + x] = 255
+        a[key] = t + ':' + base64.b64encode(bytes(b)).decode()
+    return a
+def hotland(a):   # the day's file with a number in every land cell that is far off the water's: 80 F
+    a = dict(a); g = a["grid"]; rings = [a["land"], *a["rings"]]; hot = []
+    for y in range(g["ny"]):   # even-odd: a bay is an outline inside the land's
+        la = g["lat0"] + y * g["res"] + 1e-7; X = sorted(((q[0] - p[0]) * (la - p[1]) / (q[1] - p[1]) + p[0] - g["lon0"]) / g["res"] for r in rings for p, q in zip(r, r[-1:] + r[:-1]) if (p[1] > la) != (q[1] > la))
+        for u, v in zip(X[::2], X[1::2]): hot += [y * g["nx"] + x for x in range(max(0, math.ceil(u)), min(g["nx"] - 1, math.floor(v)) + 1)]
+    for key in ("temp", "temp15"):
+        t, b = a[key].split(':', 1); b = bytearray(base64.b64decode(b))
+        for k in hot: b[k] = {"t8": 250, "t15": 200}[t]
         a[key] = t + ':' + base64.b64encode(bytes(b)).decode()
     return a
 NEAR = """(a, o, rings) => { const k = Math.cos(a * Math.PI / 180); let inn = false, best = 1e9; for (const r of rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
@@ -216,6 +235,30 @@ async def main():
             for init in ("", "window.sfcNoWorker = true"):
                 ctx, pg = await page(init=init); await until(pg, "sfcT.maps.breaks().length", 30000); got.append(await pg.evaluate("JSON.stringify(sfcT.maps.breaks().map(l => [l.p, l.g, l.max, l.nm]))")); await close(ctx, pg, "nowork" if init else "worker")
             check("the_same_lines_without_a_worker", got[0] == got[1], [len(g) for g in got])
+        async def mislead():   # nothing drawn says what the water or the bottom doesn't (the review of Dec 25, 2026)
+            ctx, pg = await page(pic="mid", files={"app": hotland}); await at(pg, LOMA, 12); await pg.wait_for_timeout(300)
+            r = await pg.evaluate("""() => { const G = sfcT.D.grid, out = []; for (let i = 0; i < 60; i++) for (let j = 0; j < 60; j++) { const la = 32.62 + i * .002, lo = -117.28 + j * .002, c = sfcT.maps.coastAt(la, lo); if (c < 1) continue; const v = sfcT.maps.paint([la], [lo], 1)[0]; if (v === v) out.push([v, la, lo]); }
+                out.sort((a, b) => b[0] - a[0]); const wet = []; for (let i = 0; i < 30; i++) wet.push(sfcT.temp(32.62 + i * .004, -117.33)); return { n: out.length, hot: out[0], wet: Math.max(...wet) }; }""")
+            check("the_beach_takes_the_waters_number_not_the_lands", r["n"] > 50 and r["hot"][0] < r["wet"] + 2, r)
+            if r["hot"]:
+                await pg.evaluate("q => sfcT.short.tap(q[1], q[2])", r["hot"]); await pg.wait_for_timeout(300); t = await pg.evaluate("document.querySelector('#rdNums').textContent"); m = re.search(r"(\d\d\.\d)°F", t); check("and_so_does_a_tap_there", "Nearest water" in t and m and abs(float(m[1]) - r["hot"][0]) < .06, [t, r["hot"]])
+            await close(ctx, pg, "hotland")
+            ctx, pg = await page(pic="steep"); await at(pg, OFFSHORE, 9); r = await pg.evaluate("sfcT.maps.lightBands()")   # four bands: usual, in the shade, usual, flat
+            check("deep_water_as_a_whole_isnt_darker", r and all(abs(r[i]) <= 5 for i in (0, 2)), r); check("a_deep_slope_still_shows", r and r[1] <= -25 and 5 <= r[3] <= 30, r); await close(ctx, pg, "steep")
+            for cvd, most in ((False, 35), (True, 14)):
+                ctx, pg = await page(pic="slopes", state={"cvd": cvd}); await at(pg, OFFSHORE, 9); r = await pg.evaluate("sfcT.maps.softest()"); check(f"light_and_dark_have_a_limit{'_colorblind' if cvd else ''}", r and r[0] >= -most and r[1] <= most, r); await close(ctx, pg, "soft")
+            for k in ("white", "black", "blank"):
+                ctx, pg = await page(pic=k); await at(pg, LOMA, 12); r = await pg.evaluate("sfcT.maps.cover()"); check(f"an_empty_picture_is_no_picture_{k}", r["cut"] > .1 and r["none"] == 0, r); r = await pg.evaluate(MID); check(f"and_the_color_lies_flat_{k}", r["n"] > 1000 and r["p99"] <= 2, r); await close(ctx, pg, k)
+            ctx, pg = await page(pic="slopes")
+            for n, ll in (("119_14", (33.87, -119.14)), ("120_51", (33.88, -120.51))): await at(pg, ll, 12); r = await pg.evaluate("q => sfcT.maps.lightAt(...q)", [*ll, 40, 1]); r2 = await pg.evaluate("q => sfcT.maps.lightAt(...q)", [ll[0], ll[1] + .03, 40, 40]); check(f"no_seam_at_{n}", r and r["shaded"] == 0 and r2["shaded"] > .15, [r, r2])
+            await close(ctx, pg, "seams"); ctx, pg = await page(); seen = 0
+            for ll in (OFFSHORE, (31.8, -118.2), (33.2, -119.4)):   # a number stands where the water reads that number
+                for z in (7, 8, 9, 10):
+                    await at(pg, ll, z); r = await pg.evaluate("""() => [...document.querySelectorAll('.brkt span')].map(e => { const b = e.getBoundingClientRect(), m = document.querySelector('#map').getBoundingClientRect(), q = sfcT.map.containerPointToLatLng([(b.left + b.right) / 2 - m.left, (b.top + b.bottom) / 2 - m.top]); return [parseFloat(e.textContent), sfcT.temp(q.lat, q.lng)]; })""")
+                    seen += len(r); check(f"a_number_stands_in_its_own_water_{ll[0]}_{z}", all(t is not None and abs(v - t) <= .62 for v, t in r), r)
+            check("numbers_seen", seen >= 12, seen)
+            await at(pg, OFFSHORE, 8); d = await pg.evaluate("sfcT.maps.drawn()"); t = await pg.evaluate("document.querySelector('.brkk').innerHTML"); w = set(d["widths"])
+            check("the_key_has_every_width_on_the_map", all((k in w) == (c in t) for k, c in ((2.2, 'class="b2"'), (1.4, 'class="b1"'))), [sorted(w), t]); await close(ctx, pg, "key")
         async def credits():   # the credit line is measured again only when something about it changed: each measure lays the whole page out
             ctx, pg = await page(); await at(pg, OFFSHORE, 9); fits = "(() => { const e = document.querySelector('#crSrc'); return [e.textContent, e.clientWidth > 0 && e.scrollWidth <= e.clientWidth]; })()"
             await pg.evaluate("() => { window.__n = 0; new MutationObserver(m => { __n += m.length; }).observe(document.querySelector('#crSrc'), { childList: true, characterData: true, subtree: true }); }"); a = await pg.evaluate(fits)
@@ -228,7 +271,7 @@ async def main():
             for l, s in LOOKS.items():
                 ctx, pg = await page(state=s, pic="slopes"); await at(pg, OFFSHORE, 9); n = await pg.evaluate("sfcT.maps.pairs().length"); await pg.screenshot(path=f"{OUT}/look-{l}.png")
                 check(f"look_{l}", n >= 1, n); await close(ctx, pg, f"look_{l}")
-        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, credits, looks):
+        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, mislead, credits, looks):
             if only and f.__name__ not in only.split(','): continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, f"{type(e).__name__}: {str(e)[:300]}")
