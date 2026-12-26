@@ -207,7 +207,7 @@ async def tabs(a):
     assert (await b.reload(False))["watches"] == 0
 
 
-async def quota(a):
+async def fill_storage(a):
     error = await a.page.evaluate("""() => {
         localStorage.setItem('fixture.marker', 'kept');
         let lo = 0, hi = 6 * 1024 * 1024, error;
@@ -219,6 +219,10 @@ async def quota(a):
         return error;
     }""")
     assert error == "QuotaExceededError"
+
+
+async def quota(a):
+    await fill_storage(a)
     await a.series()
     await a.page.clock.run_for(13000)
     s = await a.read()
@@ -348,7 +352,7 @@ async def stale_undo_before_fix(a):
     await stale_undo(a, first_fix=False)
 
 
-async def stale_checkpoint(a):
+async def newer_checkpoint(a):
     await a.series()
     await a.checkpoint()
     await a.reload()
@@ -361,9 +365,48 @@ async def stale_checkpoint(a):
     await a.page.clock.run_for(6400)
     latest = await a.read()
     assert len(latest["points"]) == 23 and latest["saved"]["now"] == latest["points"]
+    return b, latest
+
+
+async def stale_end_undo(a):
+    b, latest = await newer_checkpoint(a)
+    await b.press("#driftBack")
+    await b.dp("end")
+    await b.press("#toast .undo")
+    assert (await b.reload())["points"] == latest["points"]
+
+
+async def stale_checkpoint(a):
+    b, latest = await newer_checkpoint(a)
     await a.page.clock.run_for(5000)
     assert (await b.read())["saved"] == latest["saved"]
+    # A later fix in B alone must not replace the checkpoint with a
+    # history that never contained A's latest fix.
+    await b.fix(advance_position(O, .6, 90, 245), .6, 90)
+    await b.tick(13)
+    assert (await b.read())["saved"] == latest["saved"]
     assert (await a.reload())["points"] == latest["points"]
+
+
+async def quota_undo(a):
+    await a.series()
+    old = (await a.checkpoint())["saved"]
+    await fill_storage(a)
+    await a.fix(advance_position(O, .6, 90, 230), .6, 90)
+    await a.tick(13)
+    full = await a.read()
+    assert len(full["points"]) == 23 and full["saved"] == old
+    assert "not saved" in await a.words("#dpW")
+    await a.dp("end")
+    assert (await a.read())["saved"] is None
+    await a.press("#toast .undo")
+    undone = await a.read()
+    assert undone["points"] == full["points"] and undone["watches"] == 1
+    assert undone["saved"] is None and "not saved" in await a.words("#dpW")
+    await a.page.evaluate("localStorage.removeItem('fixture.fill')")
+    assert (await a.checkpoint())["saved"]["now"] == full["points"]
+    assert (await a.reload())["points"] == full["points"]
+    assert await a.page.evaluate("localStorage.getItem('fixture.marker')") == "kept"
 
 
 async def clock_second_reload(a):
@@ -387,7 +430,7 @@ async def clock_second_reload(a):
 
 
 CASES = (first_guess, ages, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded,
-         expiry_other_tab, expiry_renewed, stale_undo, stale_undo_before_fix, stale_checkpoint, clock_second_reload)
+         expiry_other_tab, expiry_renewed, stale_undo, stale_undo_before_fix, stale_checkpoint, stale_end_undo, clock_second_reload, quota_undo)
 
 
 async def run(base, cases):
