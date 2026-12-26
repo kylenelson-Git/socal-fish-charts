@@ -13,7 +13,7 @@ part 2; plans/private-copy.md). The storage is a Cloudflare R2 bucket without an
   python3 tools/private_copy.py keep past|accuracy|kelp FOLDER
   python3 tools/private_copy.py kept past|accuracy|kelp FOLDER
       What other jobs make and add to: saved as one packed file, and read back into a new FOLDER. keep refuses to lose anything: a file fewer (kelp
-      may), or a line of a log changed. kept: exit 3 when nothing was ever kept. Nothing calls pull, keep or kept yet (plans/closing-public-files.md).
+      may), a file that isn't whole, a line of a log changed, or what another job saved in the meantime. kept: exit 3 when nothing was ever kept. Nothing calls pull, keep or kept yet (plans/closing-public-files.md).
 
 Whole or not at all: each file is stored under its own fingerprint (f/<sha256>), so nothing in use is ever overwritten. When every one of
 them is there, and the storage's own checksums say so, one small file (now.json) that names them all is replaced, in one step. Until then
@@ -68,7 +68,7 @@ class Storage:
         self.url, self.key_id, self.secret, self.now, self.pause = url, key_id, secret, now, pause
         self.end, self.open = now() + dt.timedelta(seconds=LIMIT_S), urllib.request.build_opener(Stay).open
 
-    def ask(self, method, key="", body=b"", query="", good=lambda st, body, etag: st in (200, 204)):
+    def ask(self, method, key="", body=b"", query="", only=None, good=lambda st, body, etag: st in (200, 204)):
         """(status, body, etag) of an answer that is good; a 404 on a read is an answer too. No answer, a 5xx or a "yes" that isn't good is asked again."""
         why = "no answer"
         for n in range(TRIES):
@@ -76,7 +76,7 @@ class Storage:
             if self.now() > self.end: raise NotSaved(f"it took longer than {LIMIT_S // 60} minutes (last: {why})")
             url = f"{self.url}/{key}" + (f"?{query}" if query else "")
             late = NotSaved(f"it took longer than {LIMIT_S // 60} minutes (last: an answer too slow to wait for)")
-            h = {"User-Agent": "saltwater-dashboard-private-copy", **sign(method, url, body, self.key_id, self.secret, self.now().strftime("%Y%m%dT%H%M%SZ"), extra={"content-type": "application/octet-stream"} if method == "PUT" else None)}
+            h = {"User-Agent": "saltwater-dashboard-private-copy", **sign(method, url, body, self.key_id, self.secret, self.now().strftime("%Y%m%dT%H%M%SZ"), extra={"content-type": "application/octet-stream", **(only or {})} if method == "PUT" else None)}
             try:
                 with self.open(urllib.request.Request(url, method=method, data=body if method == "PUT" else None, headers=h), timeout=TIMEOUT_S) as r:
                     st, got, etag, parts, long = r.status, b"", (r.headers.get("ETag") or "").strip('"'), [], r.headers.get("Content-Length")
@@ -100,8 +100,8 @@ class Storage:
     def get(self, key):
         st, body, _ = self.ask("GET", key); return None if st == 404 else body
 
-    def put(self, key, body):   # the storage answers with the checksum of what it holds
-        md5 = hashlib.md5(body).hexdigest(); self.ask("PUT", key, body, good=lambda st, got, etag: st == 200 and etag == md5)
+    def put(self, key, body, only=None):   # the storage answers with the checksum of what it holds. only: a condition it looks at in the same step (R2: If-Match, If-None-Match)
+        md5 = hashlib.md5(body).hexdigest(); self.ask("PUT", key, body, only=only, good=lambda st, got, etag: st == 200 and etag == md5)
 
     def names(self, under="f/"):
         """{name: (md5, bytes, saved)} of every file under f/ (or k/<name>/)"""
@@ -130,6 +130,15 @@ def when(s):
     return t if t.tzinfo else None
 
 
+def readable(p, b):
+    """A picture from its first byte to its last, JSON (packed or not), or a log with one JSON value a line."""
+    try:
+        if p.endswith(".png"): return b[:8] == b"\x89PNG\r\n\x1a\n" and b.endswith(PNG_END)
+        if p.endswith(".jsonl"): return b.endswith(b"\n") and all(isinstance(json.loads(x), dict) for x in b.splitlines())
+        return isinstance(json.loads(gzip.decompress(b) if p.endswith(".gz") else b), (dict, list))
+    except (ValueError, OSError, EOFError, __import__("zlib").error): return False
+
+
 def collect(site, expect):
     """{path: bytes} of the build's data files. NotSaved names the first thing that isn't whole."""
     out, other = {}, []
@@ -149,11 +158,7 @@ def collect(site, expect):
     for n in CORE:
         if n not in out: raise NotSaved(f"the build has no {n}")
     for p, b in out.items():
-        try:
-            if p.endswith(".png"): ok = b[:8] == b"\x89PNG\r\n\x1a\n" and b.endswith(PNG_END)
-            else: ok = isinstance(json.loads(gzip.decompress(b) if p.endswith(".gz") else b), (dict, list))
-        except (ValueError, OSError, EOFError, __import__("zlib").error): ok = False
-        if not ok: raise NotSaved(f"{p} isn't whole")
+        if not readable(p, b): raise NotSaved(f"{p} isn't whole")
     if other: print(f"::warning::Private copy: left out, because their names are new here (tools/private_copy.py, NAMES): {', '.join(repr(p) for p, _ in sorted(other)[:5])}")
     return out
 
@@ -277,6 +282,9 @@ def keep(name, folder, store, now):
             if os.path.islink(full): raise NotSaved(f"{p!r} is a link, not a file")
             with open(full, "rb") as f: files[p] = f.read()
     if not files: raise NotSaved("there is nothing in the folder")
+    for p, b in files.items():
+        if p.startswith(".") or "/." in p or not re.search(r"\.(json|jsonl|json\.gz|png)$", p): raise NotSaved(f"{p!r} doesn't belong here")
+        if not readable(p, b): raise NotSaved(f"{p} isn't whole")
     index = {p: [name_of(b), len(b)] for p, b in files.items()}; raw = store.get(f"k/{name}.json"); old = as_list(raw, "the list of what is kept") if raw is not None else None
     if old:
         if old["files"] == index: print(f"Kept ({name}): nothing new."); return
@@ -286,7 +294,11 @@ def keep(name, folder, store, now):
     with tarfile.open(fileobj=buf, mode="w") as t:   # (no times or owners in it: the same files make the same pack)
         for p in sorted(files): i = tarfile.TarInfo(p); i.size = len(files[p]); t.addfile(i, io.BytesIO(files[p]))
     body = gzip.compress(buf.getvalue(), 6, mtime=0); entry = [name_of(body), len(body)]; store.put(f"k/{name}/{entry[0]}", body)
-    store.put(f"k/{name}.json", pack({"v": 1, "saved": iso(now()), "pack": entry, "before": (old or {}).get("pack"), "files": index}))
+    top = pack({"v": 1, "saved": iso(now()), "pack": entry, "before": (old or {}).get("pack"), "files": index})
+    try: store.put(f"k/{name}.json", top, {"if-match": f'"{hashlib.md5(raw).hexdigest()}"'} if raw is not None else {"if-none-match": "*"})   # only over the list just looked at: another job may have saved since
+    except NotSaved as e:   # perhaps only the answer was lost: what the storage holds now decides
+        store.end = max(store.end, store.now() + dt.timedelta(seconds=LAST_S)); there = store.get(f"k/{name}.json")
+        if there != top: raise NotSaved("another job saved at the same time, so this one's work isn't kept: run it again") if there != raw else e
     print(f"Kept ({name}): {len(files)} files, {len(body):,} bytes.")
     mine = {f"k/{name}/{e[0]}" for e in (entry, (old or {}).get("pack")) if e}
     try:

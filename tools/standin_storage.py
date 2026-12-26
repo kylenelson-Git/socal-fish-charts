@@ -32,6 +32,7 @@ class H(http.server.BaseHTTPRequestHandler):
         want = PC.sign(m, f"http://{self.headers['Host']}{self.path}", body if f != "corrupt" else b"", KEY, SECRET, self.headers["x-amz-date"],
                        extra={k: self.headers[k] for k in re.search("SignedHeaders=([^,]*)", self.headers.get("Authorization", "SignedHeaders=")).group(1).split(";") if k not in ("", "host", "x-amz-date", "x-amz-content-sha256")})
         if f != "corrupt" and (self.headers.get("Authorization") != want["Authorization"] or self.headers.get("x-amz-content-sha256") != hashlib.sha256(body).hexdigest()): return self.say(403, b"<Error><Code>SignatureDoesNotMatch</Code></Error>")
+        if m == "PUT" and (im := self.headers.get("If-Match")) and (key not in S.items or im.strip('"') != hashlib.md5(S.items[key][0]).hexdigest()) or m == "PUT" and self.headers.get("If-None-Match") == "*" and key in S.items: return self.say(412, b"<Error><Code>PreconditionFailed</Code></Error>")
         if m == "PUT": S.items[key] = (body, NOW[0]); return self.say(200, ETag='"%s"' % hashlib.md5(body).hexdigest())
         if m == "DELETE": S.items.pop(key, None); return self.say(204)
         if q.get("list-type") == "2":

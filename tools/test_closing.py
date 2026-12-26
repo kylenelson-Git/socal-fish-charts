@@ -140,10 +140,9 @@ check("D3. what is left to publish: the app, the charts and the time file", rc =
 check("D4. ... no past days, no kelp, no data file of the day, and none that nobody has decided on", not [f for f in left if f.startswith("tiles/kelp") or f.startswith("data/") and f[5:] not in sealed.PUBLIC], left)
 check("D5. what nobody has decided on is named", "newthing.json" in out and "::warning::" in out and "wind.json" not in out.split("::warning::")[1], out)
 w = whole_site(); shutil.rmtree(w / "data"); (w / "data").symlink_to(last / "data"); rc, out = tool(sealed, "public", w); check("D6. a data folder that is a link is refused: nothing outside is deleted, and nothing is published", rc == 1 and (last / "data" / "wind.json").exists(), out)
-inn = new("in"); inn.mkdir()
-for n in ("wind_last.json", "landings_last.json", "waves_last.json", "status.json"): (inn / n).write_text("{}")
-rc, out = tool(sealed, "cache", inn); check("D7. the build's cache, which anyone's pull request can read, keeps no finished file", rc == 0 and set(files_in(inn)) == {"waves_last.json", "status.json"}, files_in(inn).keys())
-keeps = {m for n in (ROOT / "pipeline").glob("*.py") for m in re.findall(r'"in/(\w+_last\.json)"', n.read_text())}; check("D8. ... every such copy the scripts keep is decided on", keeps == sealed.FINISHED | {"waves_last.json"}, keeps)
+log = new("said.txt"); log.write_text("coolest 61.2 at 32.70, -117.40\n::warning::No wind forecast this run\nwarmest 66.0\n  ::error::not at the start of a line\n::error::The build stopped\n::add-mask::x\n"); rc, out = tool(sealed, "said", log)
+check("D7. of what a closed build says, the public log gets the warnings and how many lines there were", rc == 0 and "::warning::No wind forecast this run" in out and "::error::The build stopped" in out and "61.2" not in out and "66.0" not in out and "mask" not in out and "6 lines" in out, out)
+rc, out = tool(sealed, "said", TMP / "none.txt"); check("D8. ... and no file yet is no error", rc == 0, out)
 
 # ---------- E ----------
 w = whole_site(); box = TMP / "sealed.bin"; READ = {"PRIVATE_SECRET": "made-up-read-secret-0011223344556677"}
@@ -165,7 +164,7 @@ o = new("open3"); tool(sealed, "open", box, o, env=READ); fresh(); NOW[0] = dt.d
 check("E9. what was sealed and opened can be saved whole, by the build's own count", rc == 0 and "saved whole" in out, out)
 
 # ---------- F ----------
-fresh(); a = new("past"); (a / "past" / "2026").mkdir(parents=True); (a / "past" / "index.json").write_text('{"v":1}'); [(a / "past" / "2026" / f"2026-01-0{i}.json.gz").write_bytes(gzip.compress(b"%d" % i, mtime=0)) for i in range(1, 6)]
+fresh(); a = new("past"); (a / "past" / "2026").mkdir(parents=True); (a / "past" / "index.json").write_text('{"v":1}'); [(a / "past" / "2026" / f"2026-01-0{i}.json.gz").write_bytes(gzip.compress(b'{"d":%d}' % i, mtime=0)) for i in range(1, 6)]
 o = new("k0"); rc, out = tool(PC, "kept", "past", o); check("F1. nothing kept yet is said apart from a failure (exit 3)", rc == 3 and not o.exists(), (rc, out))
 rc, out = tool(PC, "keep", "past", a); o = new("k1"); rc2, out2 = tool(PC, "kept", "past", o); check("F2. kept and read back, byte for byte", rc == rc2 == 0 and files_in(o) == files_in(a), out + out2)
 n = len(S.items); rc, out = tool(PC, "keep", "past", a); check("F3. nothing changed: nothing is sent", rc == 0 and not [1 for m, k in S.seen if m == "PUT"] and len(S.items) == n, S.seen)
@@ -178,15 +177,32 @@ before = dict(S.items); log.write_text('{"a":9}\n{"a":2}\n{"a":3}\n'); rc, out =
 log.write_text('{"a":1}\n'); rc, out = tool(PC, "keep", "accuracy", L); check("F9. nor can one be lost", rc == 1 and S.items == before, out)
 S.items["k/accuracy.json"] = (b"{oops", NOW[0]); before = dict(S.items); log.write_text('{"a":1}\n{"a":2}\n{"a":3}\n'); rc, out = tool(PC, "keep", "accuracy", L); check("F10. a list that can't be read is never written over", rc == 1 and S.items == before, out)
 o = new("k2"); rc, out = tool(PC, "kept", "accuracy", o); check("F11. ... and reading it is a failure, not \"nothing kept yet\"", rc == 1 and not o.exists(), (rc, out))
-fresh(); tool(PC, "keep", "past", a); S.fault = lambda m, k, b: 503 if m == "PUT" and k == "k/past.json" else None; (a / "past" / "2026" / "2026-01-06.json.gz").write_bytes(gzip.compress(b"6", mtime=0)); rc, out = tool(PC, "keep", "past", a); S.fault = None
+fresh(); tool(PC, "keep", "past", a); S.fault = lambda m, k, b: 503 if m == "PUT" and k == "k/past.json" else None; (a / "past" / "2026" / "2026-01-06.json.gz").write_bytes(gzip.compress(b'{"d":6}', mtime=0)); rc, out = tool(PC, "keep", "past", a); S.fault = None
 o = new("k3"); rc2, _ = tool(PC, "kept", "past", o); check("F12. a save that breaks off leaves the last one whole", rc == 1 and rc2 == 0 and len(files_in(o)) == 6, (rc, rc2, out))
-for i in range(1, 9): NOW[0] = later(60 * 24 * i); (a / "past" / "2026" / f"2026-02-0{i}.json.gz").write_bytes(gzip.compress(b"2%d" % i, mtime=0)); rc, out = tool(PC, "keep", "past", a); assert rc == 0, out
+for i in range(1, 9): NOW[0] = later(60 * 24 * i); (a / "past" / "2026" / f"2026-02-0{i}.json.gz").write_bytes(gzip.compress(b'{"d":2%d}' % i, mtime=0)); rc, out = tool(PC, "keep", "past", a); assert rc == 0, out
 packs = [k for k in S.items if k.startswith("k/past/")]; check("F13. older versions go after a few days, never the last two", 2 <= len(packs) <= 5, packs)
 NOW[0] = later(60 * 24 * 20); was = json.loads(S.items["k/past.json"][0])["pack"][0]; (a / "past" / "index.json").write_text('{"v":2}'); tool(PC, "keep", "past", a); packs = [k for k in S.items if k.startswith("k/past/")]
 check("F13b. ... also when the last save was long ago: the one before stays", len(packs) == 2 and f"k/past/{was}" in packs, packs)
 save(build(iso(NOW[0])), now=NOW[0]); save(build(iso(NOW[0] + dt.timedelta(hours=9))), now=NOW[0] + dt.timedelta(hours=9)); check("F14. the hourly save's own tidying never touches them", [k for k in S.items if k.startswith("k/past/")] == packs and "k/past.json" in S.items)
 rc, out = tool(PC, "keep", "other", a); check("F15. only the three names it knows", rc == 2 or rc == 1, out)
 evil_dir = new("evil"); evil_dir.mkdir(); (evil_dir / "x").symlink_to("/etc/hostname"); rc, out = tool(PC, "keep", "kelp", evil_dir); check("F16. a link is refused", rc == 1, out)
+for what, path, bad in (("a past day emptied", "past/2026/2026-01-02.json.gz", b""), ("a past day cut off", "past/2026/2026-01-02.json.gz", gzip.compress(b'{"d":2}')[:-9]), ("the list of days emptied", "past/index.json", b""), ("a hidden folder (.git)", ".git/config.json", b"{}"), ("a file of a kind nobody keeps", "README.md", b"x")):
+    f = new("bad"); shutil.copytree(a, f); (f / path).parent.mkdir(parents=True, exist_ok=True); (f / path).write_bytes(bad); before = dict(S.items); rc, out = tool(PC, "keep", "past", f)
+    check(f"F17. {what}: refused, and what is kept stays", rc == 1 and S.items == before, out)
+L = new("acc2"); L.mkdir(); (L / "log.jsonl").write_text('{"a":1}\n{"a":'); rc, out = tool(PC, "keep", "accuracy", L); check("F18. a log whose last line broke off is refused", rc == 1, out)
+(L / "log.jsonl").write_text('{"a":1}\n{"a":2}'); rc, out = tool(PC, "keep", "accuracy", L); check("F18b. ... also when what is there reads as one: the next line would be glued to it", rc == 1, out)
+# two jobs at once: the second saves its list between the first one's look and its save
+fresh(); tool(PC, "keep", "past", a); one, two = new("one"), new("two"); shutil.copytree(a, one); shutil.copytree(a, two)
+(one / "past" / "2026" / "2026-03-04.json.gz").write_bytes(gzip.compress(b'{"d":4}')); (two / "past" / "2026" / "2026-03-05.json.gz").write_bytes(gzip.compress(b'{"d":5}')); did = []
+def meanwhile(m, k, b):
+    if m == "PUT" and k.startswith("k/past/") and not did: did.append(1); S.fault = None; did.append(tool(PC, "keep", "past", two)[0])
+S.fault = meanwhile; rc, out = tool(PC, "keep", "past", one); S.fault = None; o = new("k4"); tool(PC, "kept", "past", o); have = files_in(o)
+check("F19. two jobs at once: the later one is refused, and nothing the other added is lost", did == [1, 0] and rc == 1 and "past/2026/2026-03-05.json.gz" in have, (did, rc, out))
+fresh(); did.clear(); S.fault = meanwhile; rc, out = tool(PC, "keep", "past", one); S.fault = None; check("F20. ... also when it's the first time for both", did == [1, 0] and rc == 1 and any("03-05" in p for p in json.loads(S.items["k/past.json"][0])["files"]), (did, rc, out))
+fresh(); tool(PC, "keep", "past", a); n = [0]
+def lost_answer(m, k, b):
+    if m == "PUT" and k == "k/past.json" and not n[0]: n[0] = 1; S.items[k] = (b, NOW[0]); return 503
+S.fault = lost_answer; rc, out = tool(PC, "keep", "past", one); S.fault = None; check("F21. it was saved and only the answer got lost: that counts as saved", rc == 0 and n[0] == 1, out)
 
 # ---------- G ----------
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -199,4 +215,25 @@ tool(sealed, "public", w); rc, out = looked(); check("G2. all closed, the time f
 Quiet.send_head_ = Quiet.send_head; Quiet.send_head = lambda self: (self.send_error(503), None)[1] if "wind.json" in self.path else self.send_head_(); rc, out = looked(); Quiet.send_head = Quiet.send_head_
 check("G2b. an answer that is neither yes nor no isn't taken for closed", rc == 1 and "wind.json" in out, out)
 (w / "data" / "stamps.json").unlink(); rc, out = looked(); check("G3. an address that answers nothing isn't proof: the time file must be there", rc == 1 and "stamps.json" in out, out)
+
+# ---------- H: the planned steps ----------
+plan = (ROOT / "plans" / "closing-jobs.yml").read_text(); jobs_ = {}; top = job = None
+for line in plan.splitlines():
+    if m := re.match(r"([a-z-]+):\s*(#.*)?$", line): top = m[1]
+    elif m := re.match(r"  ([a-z]+):\s*(#.*)?$", line): job = f"{top}/{m[1]}"; jobs_[job] = ""
+    elif job: jobs_[job] += line + "\n"
+for name, text in jobs_.items():
+    runs = set(re.findall(r"python3 ((?:tools|pipeline)/\w+\.py)", re.sub(r"#.*", "", text))); files = re.search(r"# checkout: (.+)", text)
+    if not files: check(f"H1. {name}: says which files its checkout brings", False, text[:200]); continue
+    if files[1].startswith("everything"): continue
+    t = Path(tempfile.mkdtemp(prefix="sparse-", dir=TMP)); bring = files[1].split(", ")
+    for f in bring: (t / f).parent.mkdir(exist_ok=True); shutil.copy2(ROOT / f, t / f)
+    bad = [r for r in runs if r not in bring or "ModuleNotFoundError" in subprocess.run([sys.executable, "-I", "-c", f"import runpy, sys; sys.path.insert(0, {str((t / r).parent)!r}); sys.argv = ['x', {'closed' if 'live_check' in r else 'nothing'!r}, 'http://127.0.0.1:9/', '--wait', '0']; runpy.run_path({str(t / r)!r}, run_name='__main__')"], capture_output=True, text=True, cwd=t, env={"PATH": os.environ["PATH"], **({"SFC_LAST": "private", "SFC_LIVE_BASE": "file:///nowhere/"} if "watch" in r else {})}, timeout=60).stderr]
+    check(f"H1. {name}: the files its checkout brings are all it runs", runs and not bad, (runs, bad))
+steps = [x for t in jobs_.values() for x in re.split(r"\n(?=    - )", "\n" + t) if x.lstrip().startswith("- ")]
+bare = [x[:120] for x in steps if not re.search(r"SFC_PUBLIC_DATA|SFC_PRIVATE_COPY", re.sub(r"(?m)#.*$", "", x))]; check("H2. every planned step hangs on a switch", len(steps) > 12 and not bare, bare)
+gives = [x for x in steps if re.search(r"uses: actions/(cache/save|cache@|upload)", x)]; check("H3. nothing unsealed is cached or handed over while closed", len(gives) >= 2 and all(re.search(r"\.bin", x) and not re.search(r"(?m)^\s*(path: )?(pipeline|web|/tmp)", x) for x in gives), gives)
+try: import yaml
+except ImportError: yaml = None   # (not on every machine; the coordinator's own tests read the real workflows)
+if yaml: check("H4. it reads as a workflow file does", same(lambda: set(yaml.safe_load(plan)) == {"daily", "data-timer-check", "accuracy"}))
 done()

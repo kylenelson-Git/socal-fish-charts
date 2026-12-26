@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Closing the public data files (requirement "Ocean data only for people who paid", part 3; plans/closing-public-files.md). Nothing calls this yet.
 
-GitHub lets anyone signed in download a public repository's build copies ("artifacts"), and anyone who opens a pull request read its caches. So from
-the day on, what one machine hands to the next is sealed, and what is published or cached is cut down to what is free for everyone.
+GitHub lets anyone signed in download a public repository's build copies ("artifacts"), and anyone who opens a pull request read its caches. Its logs are
+public too. So from the day on, what one machine or build hands to the next is sealed, and what is published is cut down to what is free for everyone.
 
   python3 tools/sealed.py seal FILE FOLDER PATH...   the named parts of FOLDER, packed and sealed into FILE
   python3 tools/sealed.py open FILE FOLDER           the same parts, into a new FOLDER. Exit 1 and no folder when a single byte isn't as it was sealed
   python3 tools/sealed.py public WEB                 takes out of WEB every data file that isn't on the list of free ones (PUBLIC), past days and kelp
-  python3 tools/sealed.py cache FOLDER               takes the finished files out of the build's own cache folder (pipeline/in)
+  python3 tools/sealed.py said FILE                  of what a step wrote into FILE, prints the lines for people (::warning::, ::error::) and how many there were
+
+The caches (pipeline/in, pipeline/buoys) are sealed too: finished files, days of radar and our own past forecasts lie in them.
 
 The seal is made from PRIVATE_SECRET, the read-only key of our private storage, which both machines have anyway: AES-256 (the runner's openssl), then a
 SHA-256 mark over all of it (HMAC), looked at before anything is opened. Python's own parts otherwise. Tested by tools/test_closing.py
@@ -18,7 +20,6 @@ import hashlib, hmac, io, os, shutil, subprocess, sys, tarfile
 # A file that isn't here isn't published. So a new one has to be decided on (test D1).
 PUBLIC = {"blocks.json", "bottom.json", "chart.json", "grounds.json", "mpa.json", "pipes.json", "places.json", "rock.json", "spots.json", "stamps.json", "structure.json", "usgs.json", "zones.json"}
 BUILT = {f"{n}.json" for n in ("app", "currents", "curfc", "pastcur", "now", "history", "wind", "bait", "landings", "kelp", "baja", "storms", "accuracy", "status")}   # what the jobs make: closed
-FINISHED = {"wind_last.json", "landings_last.json"}   # finished files the scripts keep in the build's cache; the private copy has them too
 MAGIC = b"SEALED1\n"
 
 
@@ -80,10 +81,12 @@ def public(web):
     print(f"Taken out before publishing: {out} (files of the day, past days, kelp). Left in data/: {', '.join(sorted(os.listdir(data)))}")
 
 
-def cache(folder):
-    gone = [n for n in sorted(FINISHED) if os.path.lexists(os.path.join(folder, n))]
-    for n in gone: os.remove(os.path.join(folder, n))
-    print(f"Taken out of the build's cache: {', '.join(gone) or 'nothing'}.")
+def said(path):
+    if not os.path.exists(path): print("Nothing was written."); return
+    with open(path, encoding="utf-8", errors="replace") as f: lines = f.read().splitlines()
+    for x in lines:
+        if x.startswith(("::warning::", "::error::")): print(x)
+    print(f"({len(lines)} lines in all; the rest names readings, so it isn't in a public log. It is in the sealed file.)")
 
 
 def main(argv, env=os.environ):
@@ -92,7 +95,7 @@ def main(argv, env=os.environ):
         if cmd == "seal" and len(a) >= 3: seal(a[0], a[1], a[2:], env)
         elif cmd == "open" and len(a) == 2: unseal(a[0], a[1], env)
         elif cmd == "public" and len(a) == 1: public(a[0])
-        elif cmd == "cache" and len(a) == 1: cache(a[0])
+        elif cmd == "said" and len(a) == 1: said(a[0])
         else: print(__doc__); return 2
         return 0
     except Refused as e: why = str(e)
