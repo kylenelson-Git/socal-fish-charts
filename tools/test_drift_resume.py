@@ -295,7 +295,99 @@ async def folded(a):
     assert await a.words("#dpR") == warning
 
 
-CASES = (first_guess, ages, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded)
+async def expiry_other_tab(a, renewed=False):
+    await a.series()
+    old = (await a.checkpoint())["saved"]
+    await a.tick((old["seen"] + 600000 - (await a.read())["now"]) / 1000)
+    if renewed:
+        await a.fix(O, .6, 90)
+        await a.tick(1.1)
+    before = await a.read()
+    assert before["saved"]["seen"] == old["seen"]
+    assert (before["points"][-1]["t"] > old["seen"]) == renewed
+    b = await second_tab(a)
+    assert (await b.read())["watches"] == 0
+    assert (await b.read())["saved"] is None
+    after = await a.read()
+    assert after["watches"] == 1 and after["points"] == before["points"]
+    if not renewed:
+        await a.tick(1)
+        await a.fix(O, .6, 90)
+    saved = (await a.checkpoint())["saved"]
+    assert saved["seen"] > old["seen"] and saved["passes"][-1] == old["now"]
+
+
+async def expiry_renewed(a):
+    await expiry_other_tab(a, renewed=True)
+
+
+async def stale_undo(a, first_fix=True):
+    await a.series()
+    await a.checkpoint()
+    b = await second_tab(a)
+    await b.press("#driftBack")
+    await b.dp("end")
+    assert await b.words("#toast .undo") == "Undo"
+    point = (O[0] + .004, O[1])
+    await a.start(point)
+    if first_fix:
+        await a.fix(point, .6, 90)
+        await a.tick(1.1)
+        assert (await a.read())["saved"]["now"] == (await a.read())["points"]
+    assert await b.words("#toast .undo") == "Undo"
+    await b.press("#toast .undo")
+    assert (await b.read())["watches"] == 0
+    if not first_fix:
+        await a.fix(point, .6, 90)
+    latest = (await a.checkpoint())["saved"]
+    assert len(latest["now"]) == 1 and latest["now"][0]["lat"] == point[0]
+    assert (await a.reload())["points"] == latest["now"]
+
+
+async def stale_undo_before_fix(a):
+    await stale_undo(a, first_fix=False)
+
+
+async def stale_checkpoint(a):
+    await a.series()
+    await a.checkpoint()
+    await a.reload()
+    await a.tick(5)
+    b = await second_tab(a)
+    before = await b.read()
+    assert before["watches"] == 1 and len(before["points"]) == 22
+    await a.tick(1)
+    await a.fix(advance_position(O, .6, 90, 230), .6, 90)
+    await a.page.clock.run_for(6400)
+    latest = await a.read()
+    assert len(latest["points"]) == 23 and latest["saved"]["now"] == latest["points"]
+    await a.page.clock.run_for(5000)
+    assert (await b.read())["saved"] == latest["saved"]
+    assert (await a.reload())["points"] == latest["points"]
+
+
+async def clock_second_reload(a):
+    await a.series()
+    original = (await a.checkpoint())["saved"]
+    await a.page.clock.set_system_time(datetime.fromtimestamp(
+        (original["seen"] - 120000) / 1000, timezone.utc))
+    await a.reload()
+    assert "clock changed" in await a.words("#dpW")
+    await a.tick(121.1)
+    assert "Under you now" not in await a.words("#dpN")
+    after = await a.reload()
+    assert after["points"] == original["now"]
+    assert "Under you now" not in await a.words("#dpN")
+    assert "clock changed" in await a.words("#dpW")
+    await a.fix(advance_position(O, .6, 90, 211), .6, 90)
+    fresh = await a.checkpoint()
+    assert fresh["saved"]["seen"] > original["seen"]
+    await a.reload()
+    assert "Under you now" in await a.words("#dpN")
+
+
+CASES = (first_guess, ages, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded,
+         expiry_other_tab, expiry_renewed, stale_undo, stale_undo_before_fix, stale_checkpoint, clock_second_reload)
 
 
 async def run(base, cases):
