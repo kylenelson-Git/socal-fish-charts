@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.83';
+const VERSION = '0.36.84';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -336,6 +336,32 @@ const cssRamp = lut => `linear-gradient(90deg, ${[0, 32, 64, 96, 128, 160, 192, 
 // ---------- map ----------
 // bounceAtZoomLimits off (Kyle, Dec 22): a pinch stops at the closest and farthest zoom. With it on, a pinch ran far past 17 to a blur with
 // no detail, then the map jumped back out when the fingers lifted.
+// A drawing sheet (Leaflet's svg or canvas for lines, marks and areas) is a picture larger than the screen that the phone keeps, drawn on or not: 13 to 30 MB each
+// on an iPhone, and a map has six to ten (Dec 26: the map crashed on an iPhone). One with nothing on this part of the map rests: it takes no room until something
+// belongs on it again.
+{ const onSheet = l => (l._parts ? l._parts.length > 0 : l._empty ? !l._empty() : true), blank = r => { for (const k in r._layers) if (onSheet(r._layers[k])) return false; return true; };
+  const wake = r => { if (r._container) r._container.style.display = ''; };
+  const later = r => { if (!r._restT) r._restT = setTimeout(() => { r._restT = 0; if (r._map && r._container) r._rest(); }); };
+  const base = L.Renderer.prototype, vg = { add: L.SVG.prototype._addPath, up: L.SVG.prototype._updatePath, cut: L.SVG.prototype._removePath }, cv = { ask: L.Canvas.prototype._requestRedraw, draw: L.Canvas.prototype._redraw, size: L.Canvas.prototype._update, on: L.Canvas.prototype.onAdd };
+  L.SVG.include({
+    _rest() { const d = blank(this) ? 'none' : ''; if (this._container.style.display !== d) this._container.style.display = d; },
+    _updatePaths() { base._updatePaths.call(this); this._rest(); },
+    _reset() { base._reset.call(this); this._rest(); },   // (a jump: the shapes find their new places only after the sheet has)
+    _addPath(l) { vg.add.call(this, l); if (onSheet(l)) wake(this); else later(this); },
+    _updatePath(l) { vg.up.call(this, l); if (onSheet(l)) wake(this); else later(this); },
+    _removePath(l) { vg.cut.call(this, l); later(this); },
+  });
+  const pinched = m => !!(m._animatingZoom || (m.touchZoom && m.touchZoom._zooming));   // (every sheet is sized again when the zoom ends)
+  L.Canvas.include({
+    onAdd() { this._resting = false; cv.on.call(this); },
+    _rest() { if (!this._resting && blank(this)) { this._resting = true; const c = this._container; c.style.display = 'none'; c.width = c.height = 0; } },
+    _updatePaths() {   // (the sheet has just been given its size)
+      if (this._postponeUpdatePaths) return; this._redrawBounds = null; for (const k in this._layers) this._layers[k]._update();
+      this._resting = false; this._rest(); if (!this._resting) { this._container.style.display = ''; cv.draw.call(this); }
+    },
+    _requestRedraw(l) { if (this._resting && this._map && !pinched(this._map) && onSheet(l)) cv.size.call(this); cv.ask.call(this, l); },
+    _redraw() { if (this._resting) { this._redrawRequest = null; this._redrawBounds = null; return; } cv.draw.call(this); later(this); },
+  }); }
 const map = L.map('map', { zoomControl: false, minZoom: 6, maxZoom: 17, bounceAtZoomLimits: false, maxBounds: CFG.bounds, maxBoundsViscosity: .7, worldCopyJump: false })
   .setView([CFG.start.lat, CFG.start.lon], CFG.start.z);
 // The map can't wander off the app's area, but the middle of the screen (where the crosshair sits) can reach every edge of it:
@@ -3672,7 +3698,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.83', ['With Go To’s big panel or a route up, a button on the map names the time when the map isn’t showing now. Tap Show now to go back.',
+  const NEWS = [['0.36.84', ['The map uses less of your phone’s memory.']],
+    ['0.36.83', ['With Go To’s big panel or a route up, a button on the map names the time when the map isn’t showing now. Tap Show now to go back.',
       'A place you tap while Go To runs keeps its name and Close button in sight, also with the phone held sideways.',
       'Refresh asks again if your phone slept before the last answer came.',
       'Plan’s Spots list now shows the note for places in Mexican waters and protected areas.']],
