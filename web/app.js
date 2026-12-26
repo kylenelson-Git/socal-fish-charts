@@ -2667,7 +2667,7 @@ function showReadout(ll, spot = null, buoy = null) {
     ${inMexico(ll) ? '<div class="mxrow"><i class="ic ic-flag" aria-hidden="true"></i> <strong>Mexican waters</strong><span class="fine">: each person needs a Mexican fishing permit (CONAPESCA). ' + MX_PAPERS + ' Mexican rules apply, not California’s.</span></div>' : ''}
     ${farRow(ll)}${areaRow(ll, spot)}
     ${(() => { if (!MPAS) { loadMpa(true); return '<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
-      const a = mpaAt(ll), all = a && !a.noTake ? areasAt(ll) : [a];   // the closure around Anacapa and the conservation area under it each have a rule: both show
+      const all = areaRules(ll), a = all[0];   // the closure around Anacapa and the area under it each have a rule: both show
       return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '<i class="ic ic-ban" aria-hidden="true"></i>' : '<i class="ic ic-alert" aria-hidden="true"></i>'} ${all.map(x => `Inside <strong>${esc(x.name)}</strong>: ${esc(x.rule)}${x.rule.endsWith('.') ? '' : '.'}`).join('<br>')} These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</div>` : ''; })()}
     <div id="rdOld">${rdOldHtml = rdOldNote(ll, t)}</div>
     <div class="sh" id="rdNums">${rdHtml = rdNums(ll, t)}</div>
@@ -4341,9 +4341,12 @@ $('#mapAt').onclick = () => $('#fcNow').onclick();
 // a small phone with a route under Go To's big panel has no room left to name another time: the map goes back to now, as the wind does (wxNoRoom), and what has no now comes off it
 function mapAtRoom() {
   if ($('#mapAt').hidden || innerHeight > 600 || innerWidth >= 800 || !document.body.matches('.navdash.routing')) return;
-  const L_ = awayLayers(), avg = curShown() === 'day', old = L_.some(x => x.k === 'wind' && !x.back && !x.quiet); if (L_.some(x => x.back)) $('#fcNow').onclick(); if (!avg && !old) return;
-  if (avg) S.cur = S.curLast = 'now'; if (old) S.mode = S.temps ? 'temps' : S.under || 'gray';
-  dayPick++; apply(); toast(old ? 'The old wind forecast is off the map: there’s no room here to say how old it is.' : 'The currents are back to now: there’s no room here to say they’re an average.', 5000);
+  const avg = curShown() === 'day'; let say = avg ? 'The currents are back to now: there’s no room here to say they’re an average.' : 'The map is back to now: there’s no room here to name another time.';
+  if (awayLayers().some(x => x.back)) $('#fcNow').onclick(); if (avg) S.cur = S.curLast = 'now';
+  const still = awayLayers().filter(x => !x.back).map(x => x.k), wind = still.includes('wind'), cur = still.includes('cur');   // what even its newest can't call now
+  if (cur) { if (S.mode === 'wind') S.wxCur = false; S.curLast = 'now'; S.cur = 'off'; } if (wind) S.mode = S.temps ? 'temps' : S.under || 'gray';
+  if (wind || cur) say = `The ${wind && cur ? 'old wind forecast and currents are' : wind ? 'old wind forecast is' : 'older currents are'} off the map: there’s no room here to say how old ${wind && !cur ? 'it is' : 'they are'}.`;
+  if (avg || wind || cur) { dayPick++; apply(); } toast(say, 5000);
 }
 new MutationObserver(mapAtRoom).observe(document.body, { attributes: true, attributeFilter: ['class'] }); addEventListener('resize', mapAtRoom);
 function fcShow(on) {
@@ -4422,7 +4425,7 @@ $('#port').onchange = e => setPort(e.target.value);
 $('#port2').onchange = e => setPort(e.target.value);
 
 // what a place's name never stands in the list without (Kyle's rule): the protected area it's in and its rule, and Mexican waters
-const areaRules = ll => { const a = MPAS ? mpaAt(ll) : null; return !a ? [] : a.noTake ? [a] : areasAt(ll); };   // where two limited areas overlap, each has a rule
+const areaRules = ll => { const all = areasAt(ll), no = all.find(a => a.noTake); return no ? [no, ...all.filter(a => /closure/i.test(a.type))] : all; };   // where areas overlap each has a rule: no fishing makes a limited take moot, but not a closure's no entry
 const spotNote = ll => [...areaRules(ll).map(a => `Inside ${a.name}: ${a.rule}${a.rule.endsWith('.') ? '' : '.'}`), inMexico(ll) ? `${MX_PERMIT}.` : ''].filter(Boolean).map(t => `<small class="spnote">${esc(t)}</small>`).join('');
 function renderSpots() {
   const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
@@ -12265,7 +12268,7 @@ function refreshAll() {
     const built = bt && Number.isFinite(+bt) ? (laDay(bt) !== laDay(new Date()) ? wkd(+bt) + ' ' : '') + fmtClock.format(bt) : '';
     const did = [], miss = [], and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
     const since = Math.max(t0, Date.now() - NOW_MS);   // (and asleep twice, only what has just come)
-    (alertsAt >= since && !alertsFailed ? did : miss).push('warnings'); ((SP.ports[S.port]?.mx ? windOkAt : fcOkAt) >= since ? did : miss).push('forecasts'); (windOkAt >= since ? did : miss).push('wind');
+    (alertsAt >= since && !alertsFailed ? did : miss).push('warnings'); ((SP.ports[S.port]?.mx ? wxAsForecast(harborPoint(3)) && windOkAt : fcOkAt) >= since ? did : miss).push('forecasts'); (windOkAt >= since ? did : miss).push('wind');
     const chk = (did.length ? ` ${and(did).replace(/^./, x => x.toUpperCase())} checked just now.` : '') + (miss.length ? ` Couldn’t check ${and(miss)} just now.` : '');
     toast(`${fresh ? 'Updated ✓ New temps' : 'Temps'} from the ${built} update${fresh ? '' : ' (new ones about every hour)'}`
       + `${cur ? `. Radar grids · ${cur}` : ''}.${chk}`, 7000);

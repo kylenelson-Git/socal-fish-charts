@@ -199,6 +199,7 @@ async def taps(b, areas):
         rows = await tap(pg, *spot_in(areas, want))
         text = " ".join(r["text"] for r in rows)
         check(f"tap: {want[1]} still answers no fishing under the closure", f"Inside {want[1]}: no fishing of any kind." in text and rows[0]["nt"] and "limited take" not in text, text)
+        check(f"tap: and {want[0]}'s own rule shows with it", said(want[0]).strip() in text and text.index(want[1]) < text.index(want[0]), text)
     check("open water shows no protected-area row", not await tap(pg, 33.0, -117.9))
     if SHOTS:
         for name, at in (("anacapa-overlap", both), ("dana-point", (33.46, -117.72)), ("farnsworth-onshore", spot_in(areas, ["Farnsworth Onshore SMCA"]))):
@@ -250,16 +251,18 @@ async def list_notes(b, areas):
     one = next(s for s in spots if s["n"] == "The 267"); la, lo = one["lat"], one["lon"]; box = [[la - .02, lo - .02], [la - .02, lo + .02], [la + .02, lo + .02], [la + .02, lo - .02]]
     new = {"name": "Brand New SMCA", "full": "Brand New", "type": "SMCA", "noTake": False, "rule": GENERIC, "rings": [box]}
     over = {**new, "name": "Second Special Closure", "full": "Second", "type": "SpecialClosure", "rule": "no entry from January 1 to October 31"}   # two limited areas over one spot: both rules show, as on its card
-    pg = await open_app(b, extra=[new, over]); await patient.until(pg, "document.querySelector('#spotList').textContent.includes('Farnsworth')", 9000)
+    two = next(s for s in spots if s["n"] == "The 209"); la, lo = two["lat"], two["lon"]; box = [[la - .02, lo - .02], [la - .02, lo + .02], [la + .02, lo + .02], [la + .02, lo - .02]]
+    none, shut = {"name": "Third SMR", "full": "Third", "type": "SMR", "noTake": True, "rule": "no fishing of any kind", "rings": [box]}, {**over, "name": "Fourth Special Closure", "type": "Special Closure", "rings": [box]}   # and a no-fishing area doesn't hide the closure's no-entry rule
+    pg = await open_app(b, extra=[new, over, shut, none]); await patient.until(pg, "document.querySelector('#spotList').textContent.includes('Farnsworth')", 9000)
     await pg.wait_for_timeout(1500)
     rows = await pg.evaluate("Object.fromEntries([...document.querySelectorAll('#spotList li')].map(li => [li.querySelector('[data-spot]').dataset.spot, li.textContent.replace(/\\s+/g, ' ')]))")
     mx = [s for s in spots if in_mexico(s["lat"], s["lon"], sp["boundary"])]
     bare = [s["n"] for s in mx if "Mexican waters: fishing permit for each person; check boat and entry papers" not in rows.get(s["id"], "")]
     check("the Spots list: every place in Mexican waters carries its note", len(mx) >= 5 and not bare, bare or len(mx))
     check("the Spots list: and no other place does", rows and not [s["n"] for s in spots if s not in mx and "Mexican waters" in rows.get(s["id"], "")])
-    prot = [(s, a) for s in spots for a in [*areas, new, over] if within(a, s["lat"], s["lon"])]
+    prot = [(s, a) for s in spots for a in [*areas, new, over, shut, none] if within(a, s["lat"], s["lon"])]
     bare = [(s["n"], a["name"]) for s, a in prot if f"nside {a['name']}: {a['rule']}" not in rows.get(s["id"], "")]
-    check("the Spots list: every place in a protected area names it and its rule", len(prot) >= 3 and not bare, bare or len(prot))
+    check("the Spots list: every place in a protected area names it and its rule", len(prot) >= 5 and not bare, bare or len(prot))
     said = "The reserve map hasn’t loaded, so these spots aren’t checked against the reserves."
     check("the Spots list: with the reserve map there it says nothing of it", said not in await pg.evaluate("document.querySelector('#spotsNote').textContent"))
     await pg.context.close()

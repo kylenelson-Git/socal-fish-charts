@@ -206,6 +206,12 @@ async def main(more=False):   # more: the two parts test_wake_month.py runs
                 net = Net(); ctx = await phone(net, next(i for i, q in enumerate(ports) if q.get("mx"))); pg = await opened(ctx, net, LA(11, 13)); net.now = LA(11, 13, 12); await pg.clock.set_system_time(net.now)
                 if not up: await pg.route("**/data/wind.json*", lambda r: r.abort())
                 await pg.evaluate("document.querySelector('[data-refresh]').click()"); t = await told(pg); check(f"7_mexico_{'with' if up else 'without'}_the_wind_map", ("forecasts and wind checked just now" in t) if up else ("check forecasts and wind just now" in t and not re.search("[Ff]orecasts[^.]*checked", t)), t); await ctx.close()
+            # and a new wind map that doesn't reach the harbor is no check of its forecast (a full map first, then only its northern part)
+            net = Net(); ctx = await phone(net, next(i for i, q in enumerate(ports) if q.get("mx"))); pg = await opened(ctx, net, LA(11, 13)); net.now = LA(11, 13, 12); await pg.clock.set_system_time(net.now)
+            async def north(r):
+                d = await (await r.fetch()).json(); d["lat0"] += 6; d["built"] = "2026-12-11T21:10:00+00:00"; d.pop("far", None); await r.fulfill(json=d)
+            await pg.route("**/data/wind.json*", north); await pg.evaluate("document.querySelector('[data-refresh]').click()"); t = await told(pg)
+            check("7_mexico_with_a_wind_map_that_doesnt_reach_it", "wind checked just now" in t and "check forecasts just now" in t and not re.search("orecasts[^.]*checked", t), t); await ctx.close()
             # a refresh that is only slow asks once
             net = Net(); ctx = await phone(net); pg = await opened(ctx, net, LA(11, 13)); net.hold = ("/alerts/active", asyncio.Event()); net.calls.clear(); await pg.evaluate("document.querySelector('[data-refresh]').click()"); await pg.wait_for_timeout(1500)
             net.now = LA(11, 13, 1); await pg.clock.set_system_time(net.now); net.hold[1].set(); t = await told(pg); check("7_a_slow_refresh_asks_once", net.n("/gridpoints/") == 1 and net.n("/alerts/active") == 1 and "arnings, forecasts and wind checked just now" in t, [net.calls, t]); await ctx.close()
