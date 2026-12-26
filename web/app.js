@@ -9623,18 +9623,18 @@ function startNav(ll, name, hid = false, back = false) {   // hid: this trip's p
   else map.setView(T, Math.max(map.getZoom(), 11), { animate: false });   // (never gliding: a position that lands meanwhile couldn't move the map)
   navHud();
   if (was && !back && (was.lat !== navTo.lat || was.lon !== navTo.lon)) navAsk(`Changed to ${navTo.name}`, 'Undo', () => {   // a course under way was replaced: one tap has it back, with its own start line
-    startNav([was.lat, was.lon], was.name, !!was.hid, true); if (was.from) { navTo.from = was.from; store.set('navTo', navTo); navHud(); } }, 'OK');
+    startNav([was.lat, was.lon], was.name, !!was.hid, true); if (was.from) { navTo.from = was.from; store.set('navTo', navTo); navHud(); } }, 'OK', true);
 }
 // End asks first (Kyle, Dec 25: "I don't want people to accidentally click end"), and a new Go to that took a running course's place can be undone. One card for both: it covers none of the
-// steering numbers (app.css), takes no tap in its first half second (a second tap of a wet finger), and goes away by itself. The button at the right changes nothing; only the left one acts.
+// steering numbers (app.css) and goes away by itself. It takes no tap at first (a second tap of a wet finger): half a second after End, a whole one after Go to. Only #navAskDo acts.
 let askT = null, askAt = 0, askDo = null;
-function navAsk(q, yes, act, no) {   // no question: the card goes
-  const a = $('#navAsk'), had = a.contains(document.activeElement); clearTimeout(askT); askDo = q ? act : null; a.hidden = !q; document.body.classList.toggle('navask', !!q);
-  if (!q) { if (had && navTo && !navHid()) $('#navEnd').focus({ preventScroll: true }); return; }
-  $('#navAskQ').textContent = q; $('#navAskDo').textContent = yes; $('#navAskNo').textContent = no; askAt = performance.now(); askT = setTimeout(navAsk, 10000); $('#navAskNo').focus({ preventScroll: true });
+function navAsk(q, yes, act, no, undo = false) {   // no question: the card goes
+  const a = $('#navAsk'), had = a.contains(document.activeElement); clearTimeout(askT); askDo = q ? act : null; a.hidden = !q; a.classList.toggle('undo', undo); document.body.classList.toggle('navask', !!q);
+  if (!q) { if (had) $(navHid() ? '#navBack' : navTo ? '#navEnd' : '#map').focus({ preventScroll: true }); return; }
+  $('#navAskQ').textContent = q; $('#navAskDo').textContent = yes; $('#navAskNo').textContent = no; askAt = performance.now() + (undo ? 1000 : 500); askT = setTimeout(() => navAsk(), 10000); $('#navAskNo').focus({ preventScroll: true });
 }
-$('#navAsk').onclick = e => { const b = e.target.closest('button'); if (!b || performance.now() - askAt < 500) return; const act = b.id === 'navAskDo' && askDo; navAsk(); if (act) act(); };
-$('#navAsk').addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); navAsk(); } });
+$('#navAsk').onclick = e => { const b = e.target.closest('button'); if (!b || performance.now() < askAt) return; const act = b.id === 'navAskDo' && askDo; if (act) act(); navAsk(); };
+addEventListener('keydown', e => { const a = $('#navAsk'); if (e.key !== 'Escape' || a.hidden || a.inert) return; e.stopPropagation(); navAsk(); }, true);
 function stopNav() {
   navTo = null; navFix = null; navDenied = navLost = false; store.set('navTo', null);
   if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; }
@@ -9645,7 +9645,7 @@ function stopNav() {
 // The hidden panel belongs to this trip (navTo.hid), so it outlives closing the app, and End or a new Go to starts with the panel showing.
 const navHid = () => !!(navTo && navTo.hid);
 function navShow() {   // what shows: the panel, the one button that brings it back, or neither
-  navAsk(); const hid = navHid(); $('#navbar').hidden = !navTo || hid; $('#navBack').hidden = !hid; document.body.classList.toggle('navigating', !!navTo && !hid);
+  const hid = navHid(); $('#navbar').hidden = !navTo || hid; $('#navBack').hidden = !hid; navAsk(); document.body.classList.toggle('navigating', !!navTo && !hid);
   if (!navTo || hid) { document.body.classList.remove('navdash'); $('#navDash').hidden = true; }
   clearInterval(navTick); navTick = navTo ? setInterval(navAge, 5000) : null; if (!hid) navSaid('');   // the last position grows old without any news from the GPS
   viewsPlace(); wbUI(); wxUI();
