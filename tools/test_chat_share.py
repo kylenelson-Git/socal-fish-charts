@@ -26,7 +26,7 @@ from crew_dev import DevServer
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
-PARTS = [p for p in os.environ.get("CHAT_SHARE", "").split(",") if p] or list("ABCDEFGHIJKLMN")
+PARTS = [p for p in os.environ.get("CHAT_SHARE", "").split(",") if p] or list("ABCDEFGHIJKLMNO")
 SHOTS = os.environ.get("CHAT_SHARE_SHOTS", "")
 DEV = DevServer(); fails, n_ok = [], 0
 def check(name, ok, detail=""):
@@ -689,6 +689,33 @@ async def part_n(b):
     # an invite not yet answered stays
     link2 = await make(a, "Other boat"); await ready(c, link2); await c.wait_for_selector("#cwJoin"); await bar("home"); await c.wait_for_timeout(500); await bar("map"); await c.wait_for_timeout(500); up = await c.evaluate("!!document.querySelector('#cwJoin') && !document.querySelector('#crewCard').hidden"); check("n_an_unanswered_invite_stays", up, up)
     check("n_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await bye(a); await bye(c)
+
+# ---------- O: two fish that look alike ----------
+async def part_o(b):   # same day, kind, size and bait: once the place and notes are off, only the Log book knows them apart
+    a, c, g, pat = await pair(b, [spot(1)]); twin = lambda i, h: {**fish(1), "id": f"tst{i}", "t": f"2026-12-08T{h}:01:00.000Z", "lat": 33.2 + i * .01, "notes": f"Fish {i}"}; await put_log(a, [twin(i, 10 + i) for i in range(1, 8)])
+    async def lost(route):   # it arrives, the answer doesn't
+        if route.request.method == "POST": await route.fetch(url=DEV.base + route.request.url.split(".dev", 1)[1]); await route.abort("connectionreset"); return
+        await route.fallback()
+    async def quiet(route): await route.abort("connectionreset")
+    async def begin(i, send=True):
+        await picker(a, "c"); await a.locator('.shpick').nth(7 - i).click()   # (newest first)
+        await to_check(a)
+        if send: await a.click("#shSend"); await a.wait_for_timeout(400)
+    async def lose(i): await a.route(pat, lost); await begin(i); await gone_out(a); await a.unroute(pat, lost); await a.route(pat + "?*", quiet)
+    async def found(): await a.unroute(pat + "?*", quiet); await patient.hear(a); await a.evaluate("sfcT.chat.sync()"); return await patient.heard(a, "did go through")
+    # the first turns up while the other counts: the other goes too, once
+    await lose(1); await begin(2); n0, st = posts(g), await state(a); h = await found(); st2 = await state(a); await a.evaluate("sfcT.chat.sync()"); await gone_out(a); await a.wait_for_timeout(500); l = await held(c)
+    check("o_a_fish_that_looks_like_the_one_that_went_still_goes", st == st2 == "count" and "did go through" in h and posts(g) == n0 + 1 and len(l) == 2, [st, st2, h, posts(g) - n0, l])
+    # while the other waits in the box: it's still offered, and then goes
+    await lose(3); await begin(4); await a.evaluate("window.__ff(60000)"); await a.wait_for_timeout(500); st = await state(a); n0 = posts(g); await found(); st2 = await state(a); again = await a.evaluate("!!document.querySelector('#shAgain')")
+    if again: await a.click("#shAgain"); await a.wait_for_selector("#shSend"); await patient.until(a, "!document.querySelector('#shSend').disabled"); await a.wait_for_timeout(1200); await a.click("#shSend"); await a.wait_for_timeout(300); await gone_out(a); await a.wait_for_timeout(500)
+    l = await held(c); check("o_and_one_waiting_in_the_box_is_still_offered", st == st2 == "fail" and again and posts(g) == n0 + 1 and len(l) == 4, [st, st2, again, posts(g) - n0, len(l)])
+    # while the other is on the check screen: it stays there
+    await lose(5); await a.click("#shForget"); await begin(6, False); await found(); await a.wait_for_timeout(400); up = await a.evaluate("!!document.querySelector('#shSend')"); check("o_and_one_on_the_check_screen_stays", up, up)
+    if up: await a.click("#shNo")
+    # the very same fish again: still not twice
+    await lose(7); await begin(7); n0 = posts(g); await found(); await ff(a, 13000); await a.wait_for_timeout(500); l = await held(c); check("o_the_very_same_one_doesnt_go_twice", posts(g) == n0 and len(l) == 6 and await state(a) == "", [posts(g) - n0, len(l), await state(a)])
+    check("o_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await bye(a); await bye(c)
 
 async def run():
     global DEV
