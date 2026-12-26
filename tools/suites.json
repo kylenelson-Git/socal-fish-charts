@@ -135,7 +135,9 @@
     "test_fishcount_switch.py",
     "test_fishcount_paused.py",
     "test_depth_places.py",
-    "test_depth_fix.py"
+    "test_depth_fix.py",
+    "test_drift_math.mjs",
+    "test_drift_planner.py"
    ],
   "server": [
    "test_crew_server.mjs"
@@ -198,6 +200,7 @@
   "test_v184_weak_signal.py": "web",
   "test_now_clean.py": "none",
   "test_depth_places.py": "none",
+  "test_drift_math.mjs": "none",
   "test_pipeline_fixes.py": "none",
   "test_chl_seam.py": "none",
   "test_check_gate.py": "none",
@@ -226,6 +229,6 @@
  "timeouts": {"test_fast_catch.py": 900, "test_home_days.py": 900, "test_goto_buttons.py": 900, "test_catch_new.py": 600, "test_woodcut.py": 900, "test_woodcut_panels.py": 900,
    "test_groups_privacy.py": 1500, "test_layer_buttons.py": 600, "test_blend_fallback.py": 600, "test_chl_fallback.py": 900, "test_top_label.py": 900, "test_goto_hide.py": 900, "test_styles.py": 900, "test_past_days.py": 900,
   "test_friends.py": 600, "test_home.py": 600, "test_logbook2.py": 600, "test_dates_warnings.py": 600, "test_plan_followups.py": 600, "test_plan_grounds.py": 600, "test_plan_words.py": 600,
-   "test_copy_position.py": 600, "test_track_lines.py": 900, "test_track_store.py": 900, "test_map_labels.py": 900, "test_goto_layers.py": 600,
+   "test_copy_position.py": 600, "test_track_lines.py": 900, "test_track_store.py": 900, "test_map_labels.py": 900, "test_goto_layers.py": 600, "test_drift_planner.py": 900,
    "test_two_tabs.py": 600, "test_plan_old_forecast.py": 600, "test_plan_newer_judged.py": 600, "test_plan_newer_forecast.py": 600, "test_offline_update.py": 900, "test_position_words.py": 600, "test_group_delivery.py": 900, "test_catch_saved.py": 600, "test_depth_fix.py": 600}
 }

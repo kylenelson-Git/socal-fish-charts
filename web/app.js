@@ -2530,9 +2530,10 @@ function showReadout(ll, spot = null, buoy = null) {
       ${pp ? `<dt>From</dt><dd>${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${esc(port.n)}</dd>` : ''}
       ${(() => { const b = blockAt(ll); return b ? `<dt class="xr">Block</dt><dd class="xr">CDFW ${b.id}${/Mexic/.test(b.where) ? ' · Mexican waters' : ''}</dd>` : ''; })()}
     </dl>
-    <div class="row">${pinOff ? '' : '<button class="btn go" type="button" id="goIt"><i class="ic ic-go" aria-hidden="true"></i> Go to</button>'}<button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button>${pinOff ? '' : '<button class="btn ghost xb" type="button" id="routeIt">Route here</button>'}${crewApi() ? `<button class="btn ghost xb" type="button" id="crewIt"><i class="ic ic-groups" aria-hidden="true"></i> ${TELL}</button>` : ''}<button class="btn ghost xb" type="button" id="logIt"><i class="ic ic-fishing" aria-hidden="true"></i> Log catch</button><button class="btn ghost xb" type="button" id="obsIt"><i class="ic ic-eye" aria-hidden="true"></i> Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
+    <div class="row">${pinOff ? '' : '<button class="btn go" type="button" id="goIt"><i class="ic ic-go" aria-hidden="true"></i> Go to</button>'}<button class="btn" type="button" id="markIt">Mark it</button>${DRIFT && !rdLand && DRIFT.offer(ll.lat, ll.lng) ? '<button class="btn" type="button" id="driftIt">Drift</button>' : ''}<button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button>${pinOff ? '' : '<button class="btn ghost xb" type="button" id="routeIt">Route here</button>'}${crewApi() ? `<button class="btn ghost xb" type="button" id="crewIt"><i class="ic ic-groups" aria-hidden="true"></i> ${TELL}</button>` : ''}<button class="btn ghost xb" type="button" id="logIt"><i class="ic ic-fishing" aria-hidden="true"></i> Log catch</button><button class="btn ghost xb" type="button" id="obsIt"><i class="ic ic-eye" aria-hidden="true"></i> Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${emo(v[0])}</button>`).join('')}</div>`;
-  meC = null; r.classList.remove('me'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
+  meC = null; r.classList.remove('me', 'dp'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
+  if (r.querySelector('#driftIt')) r.querySelector('#driftIt').onclick = () => DRIFT.plan(ll, S.driftMin);
   r.querySelector('#rdMore').onclick = r.querySelector('#rdName').onclick = () => rdAll(r.classList.contains('brief'));
   if (all) { const held = rdHeld; rdHeld = true; rdAll(true); rdHeld = held; r.scrollTop = down; }   // someone reading keeps their place
   if (!same) { rdHeld = false; rdTries = 2; rdWatch = Date.now() + 1500; rdInSight(); }
@@ -2550,6 +2551,7 @@ function showReadout(ll, spot = null, buoy = null) {
   function onLand() {
     const w = $('#rdWater'), cu = $('#rdCur'), co = $('#rdColor'); if (!w) return;
     w.innerHTML = t != null ? `<span class="big">${t.toFixed(1)}°F</span> <span class="mut">nearest water (this spot is on land)</span>` : '<span class="mut">on land</span>';
+    if ($('#driftIt')) $('#driftIt').remove();
     const dp = $('#rdDeep'); rdLand = rdSure = true; rdFresh(); if (dp) dp.textContent = 'On land';
     if (cu) cu.innerHTML = '<span class="mut">on land</span>'; if (co) co.innerHTML = '<span class="mut">on land</span>';
   }
@@ -2627,6 +2629,32 @@ function drawSaved() {
 }
 const legLabel = (a, b) => L.marker(L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng) / 2), { pane: 'marks', interactive: false, keyboard: false,
   icon: L.divIcon({ className: '', html: `<div class="leg">${nmBetween(a, b).toFixed(1)} nm · ${brg3(bearing(a, b))}°T</div>`, iconSize: null }) });
+
+// ---------- the drift planner (drift.js) ----------
+let DRIFT = null, fakeCur, fakeWind;   // null when its file didn't come: then nothing offers it. (fake: tools/test_drift_planner.py only)
+// Enclosed water, where the radar doesn't see. The harbor boxes in rock.json also hold some ocean: off Newport's beach (its line below, read from the app's own depths) and outside Dana Point's walls
+const BALBOA = [[-117.9415, 33.6175], [-117.932, 33.61], [-117.925, 33.605], [-117.91, 33.6025], [-117.9, 33.6], [-117.8945, 33.5975], [-117.886, 33.595], [-117.881, 33.593]];
+function driftHarbor(p) {
+  if (bayAt(p.lat, p.lon)) return true; if (!inHarbor(p.lat, p.lon) || PLAN_BAYS.some(b => b.ring && inBayBox(b, p.lat, p.lon))) return false;
+  const i = BALBOA.findIndex(b => b[0] > p.lon); if (i < 1) return true; const a = BALBOA[i - 1], b = BALBOA[i]; return !(p.lat > 33.59 && p.lat < a[1] + (b[1] - a[1]) * (p.lon - a[0]) / (b[0] - a[0]));
+}
+function driftOn() {   // what drift.js needs from here
+  const day = () => new Date(), groundfish = () => GEA_TARGETS.has(areaFish());
+  DRIFT = window.SFCDrift ? SFCDrift.attach({ map, esc, COMPASS, locBtn, locHelp, fixTime, boatFix, boatDone, boatTrouble, wakeOn, wakeOff, toastUndo, startNav, stopNav, navHide, depthAt, fetchDepth, depthDoubt, groundfish, gea: inGroundfishArea, mexico: inMexico,
+    MEXICO: 'each person needs a Mexican fishing permit (CONAPESCA). Mexican rules apply, not California’s.', aside: rdAside, held: () => Date.now() - userMoved < 20000, land: p => onLand(p.lat, p.lon),
+    tile: ll => { const z = Math.max(9, Math.min(16, Math.round(map.getZoom()))), p = map.project(ll, z); return `${z}/${Math.floor(p.x / 256)}/${Math.floor(p.y / 256)}`; },
+    rock: ll => rockCov(ll.lat, ll.lng) ? rockAt(ll) : null, areas: () => { if (!MPAS) { loadMpa(true); return null; } return MPAS.areas; }, harbor: driftHarbor,
+    wind: p => { if (fakeWind !== undefined) return fakeWind; const w = W && !wxEnded() ? wxPoint(L.latLng(p.lat, p.lon), wxNowIdx()) : null, made = W ? Date.parse(W.built) : NaN; return w && { kt: w.kt, dir: w.dir, made: Date.now() - made > 12 * 36e5 ? `made ${fmtStamp.format(made)}` : '' }; },
+    current: p => {   // the radar carried forward to now; else its newest reading, else the ocean models
+      if (fakeCur !== undefined) return fakeCur; const f = fcAt(p.lat, p.lon, Date.now()); if (f && !f.baja) return { u: f.u, v: f.v, from: `worked out from radar, ${fmtStamp.format(f.origin)}` };
+      const c = curAt(p.lat, p.lon); if (!c) return null; const at = curEndMs(c);
+      return { u: c.u, v: c.v, from: c.baja ? 'a daily average from the Navy’s ocean model' : c.model ? 'NOAA’s ocean model, not measured' : `radar, ${fmtStamp.format(at)}` }; },
+    season: a => {   // the season words the app has: for the fish picked, or for rockfish over deeper water when none is
+      const fish = areaFish(), deep = Math.max(0, ...a.map(p => p.d || 0)), name = FISH[fish] ? fish : deep >= 100 ? 'Rockfish' : ''; if (!name) return ''; const s = seasonIssue(name, day()), F = FISH[name], min = F.legalMin ? F.legalMin(day()) : 0;
+      return s ? `<b>${esc(name)}:</b> ${esc(s.txt)}` : min && a.some(p => p.d > 0 && p.d < min) ? `<b>${esc(name)}:</b> ${esc(F.rule(day()))}` : ''; },
+    boat: () => { const l = boatAt && boatAt.sure && Date.now() - boatAt.t < 60000 ? boatAt.ll : lastFix && Date.now() - lastFix.t < 60000 ? lastFix.ll : null; return l && { lat: l.lat, lon: l.lng }; },
+    navIs: p => !!navTo && Math.abs(navTo.lat - p.lat) < 2e-6 && Math.abs(navTo.lon - p.lon) < 2e-6, keepMin: m => { S.driftMin = m; save(); }, clear: () => { meC = null; rdArgs = null; baitClose(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } } }) : null;
+}
 
 // ---------- route and ruler ----------
 let measuring = false, rpts = [], naming = false;
@@ -2777,8 +2805,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // ---------- track recording ----------
 let rec = null, wake = null, anchor = store.get('anchor', null);   // anchor: the anchor watch (below), kept so a reload picks it up again
 async function wakeOn() { try { if (!wake && 'wakeLock' in navigator && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch (e) { /* not allowed */ } }
-function wakeOff() { if (rec || navTo || anchor) return; try { if (wake) wake.release(); } catch (e) { /* already released */ } wake = null; }   // stays on while recording or navigating
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake = null; if (rec || navTo || anchor) wakeOn(); } });
+function wakeOff() { if (rec || navTo || anchor || (DRIFT && DRIFT.on())) return; try { if (wake) wake.release(); } catch (e) { /* already released */ } wake = null; }   // stays on while recording or navigating
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake = null; if (rec || navTo || anchor || (DRIFT && DRIFT.on())) wakeOn(); } });
 function trackUI() {
   const pill = $('#recPill'), btn = $('#btnTrack');
   btn.classList.toggle('rec', !!rec); pill.hidden = !rec; document.body.classList.toggle('tracking', !!rec);
@@ -3062,7 +3090,7 @@ function boatTaps() {   // (while a place or a route is being chosen, app.css le
 function boatTap() {
   if (!boatAt) return; clockCheck(); const r = $('#readout'); lowClose(); if (innerWidth < 900 && $('#sheet').dataset.state !== 'closed') setSheet('closed');
   baitClose(); rdArgs = null; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } $('#toast').hidden = true;
-  meC = { f: boatAt, st: 'busy', d: null, ask: '', fresh: false }; r.classList.add('brief', 'me'); r.innerHTML = ''; meTake(); r.hidden = false; r.scrollTop = 0; rdAside(); rdHeld = false; rdTries = 2; rdWatch = Date.now() + 1500; rdInSight();
+  meC = { f: boatAt, st: 'busy', d: null, ask: '', fresh: false }; r.classList.remove('dp'); r.classList.add('brief', 'me'); r.innerHTML = ''; meTake(); r.hidden = false; r.scrollTop = 0; rdAside(); rdHeld = false; rdTries = 2; rdWatch = Date.now() + 1500; rdInSight();
 }
 const meNewer = (a, b) => a.sure && (!b.sure || boatAhead(b) || a.t > b.t);   // is a, a real position, newer than b?
 function meTake() {   // the newest position there is: copied when it can be trusted, held when it can't
@@ -3117,8 +3145,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // ---------- location help: when the phone blocks GPS for the app, a short line where it matters and a card that shows how to turn it on ----------
 const HOME_APP = !NATIVE && (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches);   // opened from the Home Screen icon
 const locBtn = what => `<button type="button" class="lochelp" data-lochelp="${what}">Show me how</button>`;
-const LOC_WHY = { nav: 'navigate to your spot', locate: 'show where you are', track: 'record a track', anchor: 'watch your anchor', anwatch: 'watch your anchor', live: 'share where you are with your group' };
-const LOC_RETRY = { nav: () => navRetry(), locate: () => { if (watch == null) $('#btnLocate').click(); }, track: () => { if (!rec) startTrack(); }, anchor: () => anStart(),
+const LOC_WHY = { nav: 'navigate to your spot', locate: 'show where you are', track: 'record a track', anchor: 'watch your anchor', anwatch: 'watch your anchor', live: 'share where you are with your group', drift: 'follow your drift' };
+const LOC_RETRY = { nav: () => navRetry(), drift: () => DRIFT && DRIFT.retry(), locate: () => { if (watch == null) $('#btnLocate').click(); }, track: () => { if (!rec) startTrack(); }, anchor: () => anStart(),
   anwatch: () => { if (anWatch != null) { navigator.geolocation.clearWatch(anWatch); anWatch = null; } anWatchOn(); },
   live: () => { liveDenied = false; liveWatchOff(); liveWatchOn(); liveTimerOn(); liveCardFresh(); } };
 let locWhat = '', locBusy = false;
@@ -12138,6 +12166,7 @@ if (liveShare) {   // sharing when the app was last closed: carry on until the t
 liveUI();
 if (navTo) setTimeout(() => { homeHook('show', 'map'); startNav(L.latLng(navTo.lat, navTo.lon), navTo.name, navHid()); }, 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
+driftOn();
 try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => ({ ...NET }), say: (...a) => toast(...a), sayUndo: (...a) => toastUndo(...a), get PIPES() { return PIPES; }, get pipeDrawn() { return pipeDrawn; }, get STRUCT() { return STRUCT; }, structShown: () => map.hasLayer(structL), pipesShown: () => map.hasLayer(pipeL) && pipeDrawn.length > 0, parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
   liveSend, livePoll, liveTick, liveStart: (h = 1, n = crews.length) => liveStart(crews.slice(0, n), h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
@@ -12198,6 +12227,7 @@ if (window.sfcT) window.sfcT.trk = { ready: () => tracksOpen, cut: () => TDB.cut
 if (window.sfcT) window.sfcT.labels = { fit: fitLabels, time: () => { fitLabels(); return Math.round(labMs); }, areas: () => (S.mpa && MPAS && S.mode !== 'wind' ? MPAS.areas.map(a => a.rings) : []), ports: () => LAND.ports.filter(p => landDays(p.id).length), towns: () => PLACES.towns, temps: () => D.buoys.filter(b => b.f24 != null).map(b => [b.lat, b.lon]),
   held: () => labDown, route: () => rpts.map(p => [p.lat, p.lng]),
   lines: () => { const all = breaks.getLayers(), off = all.filter(l => l.options.opacity === 0), d = fm.getLayers().find(l => l.options.color === '#13283f'); return { all: all.length, shown: all.length - off.length, biggestHidden: Math.max(0, ...off.map(linePx)), openHidden: off.filter(l => !isLoop(l)).length, depth: d ? d.options.opacity : null }; } };
+if (window.sfcT) window.sfcT.drift = { get D() { return DRIFT && DRIFT.state(); }, api: () => DRIFT, set: o => { if (o.cur !== undefined) fakeCur = o.cur; if (o.wind !== undefined) fakeWind = o.wind; }, off: () => { DRIFT = null; }, walls: () => DANA_WALLS, zoom: () => map.getZoom(), px: p => map.latLngToContainerPoint([p.lat, p.lon]), depth: (la, lo) => fetchDepth(L.latLng(la, lo)) };   // tools/test_drift_planner.py
 if (window.sfcT) window.sfcT.track = { set: o => { if (rec) { Object.assign(rec, o); trackUI(); } } };
 if (window.sfcT) window.sfcT.layers = { apply, detail: w => { detailStatus = w; legend(); }, windAt, day: async k => { await loadHist(); await setDay(k); }, get S() { return S; }, tick: () => refreshRadarAge(), ready: () => curTried, breaks: () => JSON.stringify((D && D.brk || []).length) + JSON.stringify((D && D.brk || [])[0] || '').slice(0, 80), credits: () => creditList().map(h => { const e = document.createElement('div'); e.innerHTML = h; return e.innerText.replace(/\s+/g, ' ').trim(); }),
   on: () => [['water', water], ['chart', chart], ['sat', satL], ['relief', relief], ['wind', windL], ['cur', curL]].filter(x => map.hasLayer(x[1])).map(x => x[0]), ink: () => { let n = 0; for (const c of map.getPane('cur').querySelectorAll('canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 28) n = (n * 31 + d[i] + d[i + 3 - i % 4]) >>> 0; } return n; },

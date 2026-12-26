@@ -12,7 +12,7 @@ def check(name, ok, info=None):
     if ok: passes += 1; print(f"PASS {name}", flush=True)
     else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str)[:600] if info is not None else ''}", flush=True)
 read = lambda f: open(os.path.join(WEB, f), encoding='utf-8').read()
-CODE = ['index.html', 'app.css', 'app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'boot.js', 'home.js', 'pages.js', 'logpage.js', 'home.css', 'logpage.css', 'friends.js', 'friends.css', 'fish.js', 'fish.css', 'terms.html', 'privacy.html']
+CODE = ['index.html', 'app.css', 'app.js', 'depth.js', 'relief.js', 'drift.js', 'depthwork.js', 'native.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'boot.js', 'home.js', 'pages.js', 'logpage.js', 'home.css', 'logpage.css', 'friends.js', 'friends.css', 'fish.js', 'fish.css', 'terms.html', 'privacy.html']
 
 
 def release(f, n):

@@ -6,7 +6,7 @@ from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('LOST_SHOTS')   # a folder for screenshots
 TEXT, WAIT = "Part of the app didn’t load. Check your signal and tap to try again.", "Still loading. The signal is weak."
-FILES = ['app.js', 'home.js', 'pages.js', 'logpage.js', 'friends.js', 'fish.js', 'native.js', 'vendor/leaflet.js', 'depth.js', 'relief.js', 'app.css', 'home.css']
+FILES = ['app.js', 'home.js', 'pages.js', 'logpage.js', 'friends.js', 'fish.js', 'native.js', 'vendor/leaflet.js', 'depth.js', 'relief.js', 'drift.js', 'app.css', 'home.css']
 fails, passes = [], 0
 def check(name, ok, info=None):
     global passes

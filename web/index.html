@@ -184,6 +184,7 @@
 <!-- on Go To's big screen, where the map's own buttons are away: the same two, large -->
 <div id="ndAct" role="group" aria-label="Log catch, Save spot"><button type="button" id="ndCatch" class="catchbtn"><i class="ic ic-catch" aria-hidden="true"></i><span>Log catch</span></button><button type="button" id="ndSpot"><i class="ic ic-mark" aria-hidden="true"></i><span>Save spot</span></button></div>
 <!-- Go To, hidden for a full map: the way back, with the distance left or what's wrong with the GPS -->
+<button type="button" id="driftBack" hidden><i class="ic ic-boat" aria-hidden="true"></i><b></b></button>
 <button type="button" id="navBack" hidden><i class="ic ic-go" aria-hidden="true"></i><b></b></button>
 <span id="navSaid" role="status"></span>
 <div id="toast" role="status" aria-live="polite" hidden></div>
@@ -773,6 +774,7 @@
 <script src="vendor/leaflet.js"></script>
 <script src="depth.js"></script>
 <script src="relief.js"></script>
+<script src="drift.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

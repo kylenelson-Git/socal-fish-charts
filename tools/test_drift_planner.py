@@ -1,0 +1,181 @@
+"""The drift planner's screens (spec: "Drift planner for halibut and rockfish"; Kyle approved the pictures Dec 25, 2026). The math has its own file, test_drift_math.mjs.
+Every boat and position here is invented.
+    python3 tools/run_gate.py --only test_drift_planner.py"""
+import asyncio, datetime, json, math, os, re, sys
+from playwright.async_api import async_playwright
+BASE = next((a for a in sys.argv[1:] if a.startswith("http")), "http://127.0.0.1:8796/")
+ONLY = [a for a in sys.argv[1:] if not a.startswith("http")]
+OUT = os.environ.get('DRIFT_SHOTS', '/tmp/drift-shots'); os.makedirs(OUT, exist_ok=True)
+FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment: 12:15 PM Pacific
+SIZES = {"390": (390, 844), "320": (320, 568), "side": (844, 390), "side_small": (568, 320), "ipad": (1024, 768)}
+HAL = (33.6914, -118.2738)   # sand with rock edges in about 95 ft off San Pedro, inside the app's own depth tiles and the state's rock map
+E1 = {"u": .25, "v": 0, "from": "radar, test"}; CALM = {"kt": 0, "dir": 270, "made": ""}   # half a knot to the east, no wind
+fails, passes = [], 0
+def check(name, ok, info=None):
+    global passes
+    if ok: passes += 1; print(f"PASS {name}", flush=True)
+    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
+# a GPS the test drives: __fix(lat, lon, m/s, course, ±m) is a position, __gpsErr(1) is "blocked"
+GPS = """(() => { const w = new Map(); let n = 0, last = null; const g = { watchPosition(a, b) { w.set(++n, [a, b]); return n; }, clearWatch(k) { w.delete(k); }, getCurrentPosition(a, b) { last ? a(last) : b && b({ code: 3 }); } };
+  Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => g }); window.__watches = () => w.size;
+  window.__fix = (lat, lon, speed = 5, heading = 170, accuracy = 6) => { last = { coords: { latitude: lat, longitude: lon, accuracy, speed, heading }, timestamp: Date.now() }; for (const [a] of [...w.values()]) a(last); };
+  window.__gpsErr = code => { last = null; for (const [, b] of [...w.values()]) if (b) b({ code }); };
+  let on = 0; window.__awake = () => on; Object.defineProperty(Navigator.prototype, 'wakeLock', { configurable: true, get: () => ({ request: async () => { on++; return { release() { on--; } }; } }) }); })();"""
+STATE = """(() => { const $ = s => document.querySelector(s), r = $('#readout'), vis = e => !!e && e.checkVisibility() && e.getBoundingClientRect().height > 0, t = s => vis($(s)) ? $(s).innerText.replace(/\\s+/g, ' ').trim() : '', D = sfcT.drift && sfcT.drift.D, box = e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); };
+  const card = vis(r) && r.classList.contains('dp'), btn = [...r.querySelectorAll('button')].filter(vis), hit = e => { const b = e.getBoundingClientRect(), h = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!h && e.contains(h); };
+  const tags = [...document.querySelectorAll('.dtag')].filter(vis);
+  return { card, title: t('#dpT'), nums: t('#dpN'), stop: t('#dpR'), warn: t('#dpW'), say: t('#dpS'), also: t('#dpO'), fine: t('#dpF'), text: card ? r.innerText.replace(/\\s+/g, ' ') : '', chart: vis($('#dpC')), alt: $('#dpC') ? $('#dpC').getAttribute('aria-label') : '',
+    btn: btn.map(e => ({ k: e.dataset.dp, t: e.innerText.trim(), b: box(e), off: e.disabled, reach: hit(e), cut: e.scrollWidth > e.clientWidth + 1 })), tags: tags.map(e => ({ t: e.textContent, b: box(e) })), dim: getComputedStyle($('.leaflet-drift-pane') || document.body).opacity,
+    lines: document.querySelectorAll('.leaflet-drift-pane path').length, reds: document.querySelectorAll('.leaflet-drift-pane path[stroke="#d3121f"]').length, panel: box(r), wide: r.scrollWidth > r.clientWidth + 1 || document.documentElement.scrollWidth > innerWidth, W: innerWidth, H: innerHeight,
+    tab: t('#driftBack'), tabB: vis($('#driftBack')) ? [...box($('#driftBack')), hit($('#driftBack'))] : null, mode: D && D.mode, nav: vis($('#navbar')) ? t('#navName') || 'on' : '', watches: __watches(), awake: __awake(), min: D && D.min, plan: D && D.plan && D.plan.from, over: D && D.over }; })()"""
+
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+
+        async def page(vp=(390, 844), look='day', cur=E1, wind=CALM, wide=False, route=None, **state):
+            ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=1, is_mobile=vp[0] < 1000, has_touch=True, reduced_motion='reduce', timezone_id='America/Los_Angeles', service_workers='block')
+            st = {"port": 2, "mode": "temps", "speed": 20, "navDash": True, "screen": "night" if look == "nv" else look, "nightRed": look == "nv", **state}
+            keep = {"sfc.test": "1", "sfc.portSet": "1", "sfc.ver": '"9.9.9"', "sfc.tipsSeen": "1", "sfc.lastBackup": str(int(FIX.timestamp() * 1000)), "sfc.state": json.dumps(st)}
+            await ctx.add_init_script(GPS + f"if (!localStorage.getItem('sfc.test')) for (const [k, v] of Object.entries({json.dumps(keep)})) localStorage.setItem(k, v);")
+            pg = await ctx.new_page(); pg.set_default_timeout(8000); pg.errs = []; pg.on('pageerror', lambda e: pg.errs.append(str(e)[:300])); await pg.clock.install(time=FIX)
+            await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            if route: await route(pg)
+            await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(900)
+            if wide: await pg.evaluate("(() => { const s = new CSSStyleSheet(); s.replaceSync('* { font-family: \"DejaVu Sans\", sans-serif !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; })()")   # GitHub's wider letters
+            if cur != 'real': await pg.evaluate("a => sfcT.drift && sfcT.drift.set({ cur: a[0], wind: a[1] })", [cur, wind])
+            await pg.evaluate("document.querySelector('#toast').hidden = true"); return ctx, pg
+        async def st(pg, ms=250): await pg.wait_for_timeout(ms); return await pg.evaluate(STATE)
+        async def see(pg, q): return await pg.evaluate("s => { const e = document.querySelector(s); return !!e && e.checkVisibility(); }", q)
+        async def press(pg, q, ms=300):
+            ok = await pg.evaluate("s => { const e = document.querySelector(s); if (!e || !e.checkVisibility() || e.disabled) return false; e.click(); return true; }", q)
+            if not ok: print(f"INFO nothing to press: {q}", flush=True)
+            return await st(pg, ms)
+        async def tap(pg, at, z=15): await pg.evaluate("([a, o, z]) => { sfcT.map.setView([a, o], z, { animate: false }); sfcT.map.fire('click', { latlng: L.latLng(a, o) }); }", [*at, z]); await pg.wait_for_timeout(400)
+        async def plan(pg, at=HAL):   # tap, then Drift, then let the depths and the rock map come in
+            await tap(pg, at); await press(pg, '#driftIt'); s = await st(pg)
+            for _ in range(20):
+                if 'Checking' not in s['text'] + (s['alt'] or ''): break
+                await pg.clock.run_for(500); s = await st(pg, 150)
+            return s
+        async def boat(pg, at, kn, to, minutes, step=5, acc=6):   # a boat going straight; returns where it ends
+            v, r = kn * .514444, math.radians(to); la, lo = at
+            for _ in range(round(minutes * 60 / step)):
+                la += v * step * math.cos(r) / 111195; lo += v * step * math.sin(r) / (111195 * math.cos(math.radians(la)))
+                await pg.clock.run_for(step * 1000); await pg.evaluate("a => window.__fix(...a)", [la, lo, v, to, acc])
+            await pg.clock.run_for(3100); return la, lo
+        async def drifting(pg, kn=.6, to=112, minutes=5):
+            s = await plan(pg); at = (s['plan']['lat'], s['plan']['lon']) if s['plan'] else HAL; await press(pg, '[data-dp=go-live]'); await pg.evaluate("a => window.__fix(...a)", [*at, .3, to, 6]); at = await boat(pg, at, kn, to, minutes); return at, await st(pg)
+        clear = lambda s, tags=True: s['card'] and not s['wide'] and all(x['reach'] and not x['cut'] and x['b'][3] - x['b'][1] >= 44 for x in s['btn']) and (not tags or all(x['b'][0] >= 0 and x['b'][2] <= s['W'] and x['b'][1] >= 0 for x in s['tags']))
+        info = lambda s: {k: s[k] for k in ('btn', 'tags', 'panel', 'wide', 'W', 'H')}
+
+        async def s_plan():   # tap a spot, then Drift: where to start, the likely line, the bottom by minute
+            ctx, pg = await page(); await tap(pg, HAL); ids = await pg.evaluate("[...document.querySelectorAll('#readout .row button')].filter(e => e.checkVisibility()).map(e => e.id)"); check("1_a_tap_on_water_offers_drift", 'driftIt' in ids, ids)
+            s = await plan(pg); await pg.screenshot(path=f"{OUT}/plan.png")
+            check("1_the_card_opens", s['card'] and s['title'] == 'Drift plan' and s['mode'] == 'plan', s['title'])
+            check("1_start_is_up_the_drift", re.search(r'500 ft W Start from here 0.5 kn to E Likely drift 1,500 ft in 30 min', s['nums']), s['nums'])   # 10 minutes of half a knot to the east
+            check("1_it_says_first_guess_and_how_far_off", 'First guess: in 30 min it can be 1,000 ft or more off' in s['warn'] and '3 minutes' in s['warn'], s['warn'])
+            check("1_rock_and_sand_by_minute", s['chart'] and 'rock' in s['say'].lower() and 'sand or mud' in s['say'].lower() and 'min' in s['say'] and s['say'].startswith(('Rock', 'Sand', 'Patchy')), s['say'])
+            check("1_it_says_where_the_numbers_come_from", 'Wind calm (forecast)' in s['fine'] and 'Current 0.5 kn to E (radar, test)' in s['fine'] and 'state’s seafloor map' in s['fine'], s['fine'])
+            check("1_a_fan_and_never_a_bare_line", s['lines'] >= 6 and [t['t'] for t in s['tags']] == ['Start here', '30 min'], [s['lines'], s['tags']])
+            for m, ft, off in ((15, '750 ft', '550 ft'), (60, '3,000 ft', '2,000 ft')):
+                q = await press(pg, f'[data-dp=m{m}]', 500); check(f"1_{m}_minutes", f'{ft} in {m} min' in q['nums'] and f'it can be {off} or more off' in q['warn'] and f'{m} min' in [t['t'] for t in q['tags']], [q['nums'], q['warn'], q['tags']])
+            await press(pg, '#readout .x'); s = await st(pg); check("1_closing_it_clears_the_map", not s['card'] and s['mode'] is None and s['lines'] == 0 and not s['tab'] and not s['tags'], s)
+            s = await plan(pg, (33.688, -118.27)); check("1_the_length_is_remembered", s['min'] == 60, s['min']); await tap(pg, (33.69, -118.28)); s = await st(pg); check("1_another_tap_puts_it_away", not s['card'] and s['mode'] is None and s['lines'] == 0 and await see(pg, '#goIt'), s)
+            check("1_no_errors_and_no_gps_asked", not pg.errs and s['watches'] == 0, [pg.errs, s['watches']]); await ctx.close()
+
+        async def s_real():   # the forecast on the phone, not a made-up one
+            ctx, pg = await page(cur='real'); s = await plan(pg); check("2_real_wind_and_radar_with_its_hour", re.search(r'Wind \d+ kn from [NSEW]+ \(forecast\)\. Current .*worked out from radar, .*Dec 11', s['fine']), s['fine'])
+            s = await plan(pg, (32.30, -117.45)); check("2_mexican_waters_carry_their_note", 'Mexican waters' in s['also'] and 'CONAPESCA' in s['also'], s['also'] or s['text']); check("2_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_none():   # nothing to guess from, or too slow, or in a harbor: no start point, and the boat's own drift still works
+            for n, cur, wind, at, want in (("no_current", None, CALM, HAL, 'current reading'), ("no_wind", E1, None, HAL, 'wind forecast'), ("neither", None, None, HAL, 'wind or current'), ("too_slow", {**E1, "u": .05}, CALM, HAL, 'too slow to call'), ("harbor", E1, CALM, (32.690, -117.232), 'inside harbors and bays')):
+                ctx, pg = await page(cur=cur, wind=wind); s = await plan(pg, at); check(f"3_{n}_gives_no_start_point", s['card'] and want in s['warn'] and not s['plan'] and not any('Start here' in t['t'] for t in s['tags']) and [x['k'] for x in s['btn'] if x['k'] not in ('x', 'm15', 'm30', 'm60')] == ['go-live'], [s['warn'], s['btn'], s['tags']])
+                if n in ("neither", "harbor"): await press(pg, '[data-dp=go-live]'); await boat(pg, at, .6, 112, 4); s = await st(pg); check(f"3_{n}_but_the_boats_own_drift_works", '0.6 kn to ESE' in s['nums'] and '15 min' in [t['t'] for t in s['tags']], [s['nums'], s['tags'], s['warn']])
+                check(f"3_{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_live():   # the boat's own GPS takes over after 3 minutes
+            ctx, pg = await page(); s = await plan(pg); at = (s['plan']['lat'], s['plan']['lon']); s = await press(pg, '[data-dp=go-live]'); check("4_waits_for_gps", s['mode'] == 'live' and 'Waiting for GPS' in s['warn'] and s['watches'] == 1 and s['awake'] == 1, s)
+            await pg.evaluate("a => window.__fix(...a)", [*at, .3, 112, 6]); at = await boat(pg, at, .6, 112, 1); s = await st(pg); check("4_watching_says_how_long", '2 more minutes' in s['warn'] and 'neutral' in s['warn'] and [t['t'] for t in s['tags']] == ['First guess'], [s['warn'], s['tags']])
+            at = await boat(pg, at, .6, 112, 4); s = await st(pg); await pg.screenshot(path=f"{OUT}/live.png"); check("4_then_the_line_is_the_boats_own", s['title'] == 'Drifting · 5 min' and '0.6 kn to ESE Your real drift' in s['nums'] and 'Under you now' in s['nums'], [s['title'], s['nums']])
+            check("4_it_says_what_it_used_and_how_close", 'your boat’s last 5 minutes' in s['say'] and 'likely within about 200 ft' in s['say'], s['say']); check("4_the_first_guess_stays_faintly", 'First guess' in [t['t'] for t in s['tags']] and '15 min' in [t['t'] for t in s['tags']], s['tags'])
+            await press(pg, '#readout .x'); s = await st(pg); check("4_closed_the_drift_goes_on", not s['card'] and s['tab'] == '5 min' and s['tabB'][4] and s['watches'] == 1 and s['lines'] > 4, [s['tab'], s['tabB'], s['watches']])
+            at = await boat(pg, at, .6, 112, 1); s = await st(pg); check("4_and_the_button_counts", s['tab'] == '6 min', s['tab']); await tap(pg, (33.69, -118.28), 15); s = await st(pg); check("4_a_tap_still_shows_a_spot", await see(pg, '#goIt') and s['tab'] and s['mode'] == 'live', s['tab'])
+            s = await press(pg, '#driftBack'); check("4_the_button_brings_the_card_back", s['card'] and s['title'].startswith('Drifting') and not s['tab'], s['title'])
+            s = await press(pg, '[data-dp=end]'); check("4_end_lets_go_of_the_gps_and_the_screen", not s['card'] and s['mode'] is None and s['watches'] == 0 and s['awake'] == 0 and s['lines'] == 0, s)
+            s = await press(pg, '#toast .undo'); check("4_undo_brings_it_back", s['card'] and s['mode'] == 'live' and s['watches'] == 1, s); check("4_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_lost():   # rough, lost, blocked: the line stops, dims and says why, and starts over by itself
+            ctx, pg = await page(); at, s = await drifting(pg); check("5_drifting", s['title'] == 'Drifting · 5 min' and float(s['dim']) == 1, s['title'])
+            await pg.clock.run_for(66000); s = await st(pg); check("5_lost_after_a_minute", 'no GPS for over a minute' in s['warn'] and float(s['dim']) < .6 and 'real drift' not in s['nums'] and s['lines'] > 4, [s['warn'], s['dim'], s['nums']])
+            await press(pg, '#readout .x'); s = await st(pg); check("5_the_button_says_so_too", s['tab'] == 'No GPS', s['tab']); await press(pg, '#driftBack')
+            at = await boat(pg, at, .6, 200, 1); s = await st(pg); check("5_it_watches_again_by_itself", 'more minute' in s['warn'] and float(s['dim']) == 1, [s['warn'], s['dim']]); at = await boat(pg, at, .6, 200, 3); s = await st(pg); check("5_and_the_new_drift_is_its_own", 'to SSW Your real drift' in s['nums'] and 'pass 2' in s['title'], [s['nums'], s['title']])
+            await boat(pg, at, .6, 200, 1.2, acc=90); s = await st(pg); check("5_rough_gps_says_how_rough", 'GPS is rough (±90 m)' in s['warn'] and float(s['dim']) < .6, s['warn'])
+            await pg.evaluate("__gpsErr(1)"); await pg.clock.run_for(66000); s = await st(pg); check("5_blocked_says_location_is_off", 'Location is off' in s['warn'] and 'Show me how' in s['warn'] and await see(pg, '#locCard'), s['warn']); check("5_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_pass():   # the engine ends the drift; the next pass sets itself up from the drift just made
+            ctx, pg = await page(); at, s = await drifting(pg, minutes=12); at = await boat(pg, at, 7, 290, 1); s = await st(pg); await pg.screenshot(path=f"{OUT}/next.png")
+            check("6_the_engine_ends_the_drift", s['title'] == 'Next pass' and 'Pass 1' in [t['t'] for t in s['tags']] and 'Start pass 2' in [t['t'] for t in s['tags']], [s['title'], s['tags']]); check("6_same_line_first", 'Same line as your last pass' in s['nums'] and re.search(r'of 12 min over rock', s['nums']), s['nums'])
+            for k, want in (('left', '250 ft left'), ('left', '500 ft left'), ('right', '250 ft right'), ('same', 'Same line')): s = await press(pg, f'[data-dp={k}]'); check(f"6_{want.replace(' ', '_')}", want in s['nums'], s['nums'])
+            s = await press(pg, '[data-dp=left]'); g = await pg.evaluate("(() => { const D = sfcT.drift.D, a = D.pass[0], b = D.goal.from, R = Math.PI / 180; return [(b.lon - a.lon) * 111195 * Math.cos(a.lat * R) * 3.28084, (b.lat - a.lat) * 111195 * 3.28084]; })()")
+            check("6_left_is_left_facing_down_the_drift", abs(math.hypot(*g) - 250) < 8 and abs((math.degrees(math.atan2(*g)) % 360) - 22) < 4, g)   # drifting toward 112, left is 22
+            s = await press(pg, '[data-dp=go-pass]', 600); check("6_go_to_start_uses_go_to", s['nav'] == 'Start pass 2' and not s['card'] and s['tabB'] and s['tabB'][4], [s['nav'], s['tab'], s['tabB']])
+            q = await pg.evaluate("(() => { const p = sfcT.drift.D.goal.from; return [p.lat, p.lon]; })()"); at = await boat(pg, q, .6, 112, 4); s = await st(pg); check("6_drifting_again_brings_the_line_back", s['card'] and s['mode'] == 'live' and s['title'].startswith('Drifting, pass 2') and not s['nav'], [s['title'], s['mode'], s['nav']])
+            s = await press(pg, '[data-dp=go-next]'); check("6_next_pass_while_still_drifting", s['title'] == 'Next pass' and [x['t'] for x in s['btn'] if x['k'] == 'back'] == ['Back'], s['btn']); at = await boat(pg, at, .6, 112, 1); s = await st(pg); check("6_and_it_stays_until_you_go_back", s['title'] == 'Next pass', s['title']); s = await press(pg, '[data-dp=back]'); check("6_back_to_the_drift", s['title'].startswith('Drifting'), s['title'])
+            check("6_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_start():   # Go to start, then Start drifting ends that trip
+            ctx, pg = await page(); s = await plan(pg); q = s['plan']; s = await press(pg, '[data-dp=go-start]', 600); check("7_go_to_the_start", s['nav'] == 'Drift start' and not s['card'] and s['tab'] == 'Drift' and s['lines'] > 4 and s['tabB'][4], [s['nav'], s['tab'], s['tabB'], s['lines']])
+            await boat(pg, (q['lat'] - .0002, q['lon']), 3, 0, .2); s = await st(pg); check("7_at_the_start_the_button_says_so", s['tab'] == 'Start', s['tab']); r = await press(pg, '#driftBack'); check("7_the_plan_is_the_same_one", r['plan'] == q and r['card'], [r['plan'], q]); s = await press(pg, '[data-dp=go-live]'); check("7_start_drifting_ends_that_trip", s['mode'] == 'live' and not await pg.evaluate("!!localStorage.getItem('sfc.navTo') && localStorage.getItem('sfc.navTo') !== 'null'"), s['mode'])
+            await press(pg, '[data-dp=end]'); await tap(pg, (33.66, -118.25)); await press(pg, '#goIt'); await plan(pg); s = await press(pg, '[data-dp=go-live]'); check("7_another_trip_is_left_alone", await pg.evaluate("!!localStorage.getItem('sfc.navTo') && localStorage.getItem('sfc.navTo') !== 'null'"), s['nav']); check("7_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_closed():   # closed water: said first, in red, on the card and on the line
+            ctx, pg = await page(cur={**E1, "u": 0, "v": .3}); s = await plan(pg, (33.4995, -117.79)); r = await pg.evaluate("(() => { const a = sfcT.drift.D.said; return a.red.map(x => x.txt); })()")
+            await pg.screenshot(path=f"{OUT}/closed.png"); check("8_a_closed_area_is_said_with_its_rule", 'Laguna Beach' in s['stop'] and 'no fishing of any kind' in s['stop'] and re.search(r'at about \d+ min', s['stop']), [s['stop'], r]); check("8_and_the_line_turns_red_there", s['reds'] >= 1, s['reds'])
+            s = await plan(pg, (33.535, -117.79)); check("8_starting_inside_one", 'This drift starts inside Laguna Beach' in s['stop'] and 'at about' not in s['stop'].split('.')[0], s['stop']); await ctx.close()
+            async def cut(pg): await pg.route('**/data/mpa.json', lambda r: r.abort())
+            ctx, pg = await page(route=cut); s = await plan(pg); check("8_no_reserve_map_says_so", 'isn’t checked against the reserves' in s['also'], s['also']); await ctx.close()
+            ctx, pg = await page(); s = await plan(pg, (32.65, -117.95)); check("8_groundfish_area_noted_for_any_fish", 'Groundfish Exclusion Area' in s['also'] and not s['stop'], [s['also'], s['stop']])
+            await pg.evaluate("(() => { const f = document.querySelector('#planFish'); f.value = 'Rockfish'; })()"); s = await plan(pg, (32.65, -117.95)); check("8_and_in_red_for_rockfish", 'Groundfish Exclusion Area' in s['stop'] and s['reds'] >= 1, [s['stop'], s['also']]); check("8_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_dana():   # Kyle, Dec 25: "Don't recommend halibut fishing inside Dana point harbor."
+            ctx, pg = await page(cur={**E1, "u": 0, "v": -.3}); await tap(pg, (33.4600, -117.7000)); check("9_no_drift_offered_inside_the_harbor", not await see(pg, '#driftIt') and await see(pg, '#goIt'))
+            await tap(pg, (33.4590, -117.7075)); check("9_but_it_is_just_outside_the_wall", await see(pg, '#driftIt'))
+            s = await plan(pg, (33.4560, -117.7010)); check("9_a_start_that_lands_inside_is_not_given", 'inside Dana Point Harbor' in s['warn'] and not s['plan'] and not any('Start here' in t['t'] for t in s['tags']), [s['warn'], s['tags']])
+            await pg.evaluate("a => sfcT.drift.set({ cur: a })", {**E1, "u": 0, "v": .3}); s = await plan(pg, (33.4545, -117.7010)); end = await pg.evaluate("(() => { const D = sfcT.drift.D; return D.plan && [D.plan.min, SFCDrift.barred(D.plan.to)]; })()"); check("9_a_line_stops_at_the_harbor", end and end[0] < 30 and not end[1] and 'stops at Dana Point Harbor' in s['stop'], [end, s['stop'], s['warn']])
+            await press(pg, '[data-dp=go-live]'); await boat(pg, (33.4600, -117.7000), .5, 90, 4); s = await st(pg); check("9_a_boat_inside_gets_no_line", 'No drift line inside Dana Point Harbor' in s['warn'] and not any('min' in t['t'] for t in s['tags'] if t['t'] != 'First guess'), [s['warn'], s['tags']]); check("9_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_land():   # a line that meets the beach stops there; a tap on land offers nothing
+            ctx, pg = await page(cur={**E1, "u": 0, "v": .5}); s = await plan(pg, (33.6085, -117.935)); check("10_the_line_reaches_land", 'reaches land' in s['stop'], [s['stop'], s['warn'], s['nums']]); await tap(pg, (33.65, -117.80)); check("10_no_drift_on_land", not await see(pg, '#driftIt')); check("10_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_offline():   # depths and rock that aren't on the phone: said, never made up
+            async def cut(pg): await pg.route(re.compile(r'/tiles/'), lambda r: r.abort())
+            ctx, pg = await page(route=cut); s = await plan(pg); await pg.clock.run_for(12000); s = await st(pg); check("11_no_depths_or_rock_says_so", 'aren’t on the phone' in s['say'] and 'aren’t mapped' in s['say'] and s['plan'], [s['say'], s['chart']])
+            await press(pg, '[data-dp=go-live]'); await boat(pg, HAL, .6, 112, 4); s = await st(pg); check("11_the_boats_drift_still_works", '0.6 kn to ESE' in s['nums'], s['nums']); check("11_no_errors", not pg.errs, pg.errs); await ctx.close()
+            async def gone(pg): await pg.route('**/drift.js*', lambda r: r.fulfill(status=200, content_type='text/javascript', body=''))
+            ctx, pg = await page(route=gone, cur='real'); await tap(pg, HAL); check("11_without_its_file_nothing_offers_it", await see(pg, '#goIt') and not await see(pg, '#driftIt') and not pg.errs, pg.errs); await ctx.close()
+
+        async def s_share():   # the other users of the boat's GPS go on: a recording, the copy card, the anchor
+            ctx, pg = await page(); await pg.evaluate("document.querySelector('#btnTrack').click()"); at, s = await drifting(pg); check("12_a_track_records_along", s['watches'] == 2 and await pg.evaluate("document.querySelector('#recPill') && !document.querySelector('#recPill').hidden"), s['watches'])
+            await pg.evaluate("document.querySelector('.boat').dispatchEvent(new MouseEvent('click', { bubbles: true }))"); await pg.wait_for_timeout(300); s = await st(pg); check("12_a_tap_on_the_boat_copies_as_before", await see(pg, '#meGo') and s['mode'] == 'live' and s['tab'], s['tab']); await press(pg, '#driftBack'); s = await press(pg, '[data-dp=end]'); check("12_ending_the_drift_leaves_the_track", s['watches'] == 1 and s['awake'] == 1 and await see(pg, '.boat'), [s['watches'], s['awake']]); check("12_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_words():   # conditions only, and nothing sent
+            ctx, pg = await page(); sent = []; pg.on('request', lambda r: sent.append(r.url)); at, s = await drifting(pg); text = s['text']; at = await boat(pg, at, 7, 290, 1); text += (await st(pg))['text']; bad = [u for u in sent if not re.search(r'/tiles/|gis\.ngdc|/data/|weather\.gov|noaa|arcgis|\.png|\.webp|\.woff2', u)]; check("13_nothing_about_the_drift_is_sent", not bad and not any(re.search(r'33\.69\d', u) for u in sent), bad[:5])
+            src = await pg.evaluate("fetch('drift.js').then(r => r.text())"); check("13_never_go_no_go_or_safe", not re.search(r'\b(safe|safely|no-go|good to go|hot ?spot|best bite)\b', re.sub(r'search-and-rescue', '', src), re.I) and 'safe' not in text.lower()); await ctx.close()
+
+        async def s_sizes():   # every size, and Night, Sun and Night vision: all in reach, nothing cut, the tags on the map
+            async def one(k, look='day', wide=False):
+                n = f"14_{k}_{look}{'_wide' if wide else ''}"; ctx, pg = await page(SIZES[k], look, wide=wide); await tap(pg, HAL); await pg.screenshot(path=f"{OUT}/{n}-tap.png"); q = await pg.evaluate("[...document.querySelectorAll('#readout .row button')].filter(e => e.checkVisibility()).map(e => { const r = document.createRange(); r.selectNodeContents(e); const a = r.getBoundingClientRect(), b = e.getBoundingClientRect(); return [e.id, a.left >= b.left && a.right <= b.right && b.right <= document.querySelector('#readout').getBoundingClientRect().right, Math.round(b.width), Math.round(b.height)]; })"); check(f"{n}_the_four_buttons_fit", len(q) == 4 and all(x[1] and x[2] >= 44 and x[3] >= 44 for x in q), q)
+                s = await plan(pg); await pg.screenshot(path=f"{OUT}/{n}-plan.png"); check(f"{n}_plan_fits", clear(s), info(s)); at, s = await drifting(pg); await pg.screenshot(path=f"{OUT}/{n}-live.png"); check(f"{n}_live_fits", clear(s), info(s))
+                at = await boat(pg, at, 7, 290, 1); s = await press(pg, '[data-dp=left]', 500); await pg.screenshot(path=f"{OUT}/{n}-next.png"); check(f"{n}_next_fits", clear(s), info(s)); s = await press(pg, '[data-dp=go-pass]', 700); await pg.screenshot(path=f"{OUT}/{n}-goto.png"); check(f"{n}_the_way_back_is_in_reach", s['tabB'] and s['tabB'][4], s['tabB']); check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
+            await asyncio.gather(*[one(k) for k in SIZES]); await asyncio.gather(one('390', 'nv'), one('320', 'sun'), one('side', 'night'), one('320', wide=True), one('390', wide=True))
+
+        jobs = {k: f for k, f in locals().items() if k.startswith('s_')}; gate = asyncio.Semaphore(3)
+        async def run(k):
+            async with gate:
+                try: await jobs[k]()
+                except Exception as e: check(f"{k}_ran", False, f"{type(e).__name__}: {e}"[:600])
+        await asyncio.gather(*[run(k) for k in (ONLY or jobs)]); await b.close()
+    print(f"\n{passes} passed, {len(fails)} failed" + (f": {', '.join(fails)}" if fails else '')); sys.exit(1 if fails else 0)
+asyncio.run(main())
