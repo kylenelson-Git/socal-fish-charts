@@ -1,24 +1,17 @@
 // The timer's rules, with no network (requirement W2, W3, W9, W10): node --test data-timer/test/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import {
-  LISTINGS, UA, listingUrl, parseTime, readStamp, dueLane, ages, parseListing, newerDays, busyRun, EVERY_MIN, SLACK_MIN, FUTURE_MIN,
-} from '../src/decide.js';
+import * as decide from '../src/decide.js';
+import { UA, parseTime, readStamp, dueLane, ages, busyRun, EVERY_MIN, SLACK_MIN, FUTURE_MIN } from '../src/decide.js';
 
 const MIN = 60e3;
 const T0 = Date.parse('2026-12-13T21:00:00Z');
 const iso = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
 const stamp = (q, h, f, extra = {}) => JSON.stringify({ v: 1, built: iso(T0 - 5 * MIN), lanes: { quick: q == null ? null : iso(T0 - q * MIN), hourly: h == null ? null : iso(T0 - h * MIN), full: f == null ? null : iso(T0 - f * MIN) }, ...extra });
-const FIX = fileURLToPath(new URL('../../tools/fixtures/noaa/', import.meta.url));
 
-test('W3: the listing asks exactly the datasets and hosts of pipeline/polite.py HOLD_REFRESH_MIN, in its URL form', () => {
-  assert.deepEqual(Object.keys(LISTINGS).sort(), ['coastwatch.noaa.gov', 'coastwatch.pfeg.noaa.gov']);
-  assert.equal(listingUrl('coastwatch.noaa.gov', LISTINGS['coastwatch.noaa.gov']),
-    'https://coastwatch.noaa.gov/erddap/tabledap/allDatasets.csv?datasetID,maxTime&datasetID=~%22%28noaacwLEOACSPOSSTL3SnrtCDaily%7CnoaacwN20VIIRSchlaSectorUSDaily%7CnoaacwN21VIIRSchlaSectorUSDaily%7CnoaacwS3AOLCIchlaSectorCIDaily%7CnoaacwS3AOLCIchlaSectorDIDaily%7CnoaacwS3BOLCIchlaSectorCIDaily%7CnoaacwS3BOLCIchlaSectorDIDaily%29%22');
-  assert.equal(listingUrl('coastwatch.pfeg.noaa.gov', ['jplMURSST41', 'erdMWchla1day']),
-    'https://coastwatch.pfeg.noaa.gov/erddap/tabledap/allDatasets.csv?datasetID,maxTime&datasetID=~%22%28erdMWchla1day%7CjplMURSST41%29%22');
+test('W3: the timer has no address but our own site and GitHub, and says who we are', () => {
+  const hosts = Object.values(decide).filter(v => typeof v === 'string' && v.startsWith('https://')).map(v => new URL(v).hostname);
+  assert.deepEqual([...new Set(hosts)].sort(), ['api.github.com', 'kylenelson-git.github.io']);
   assert.match(UA, /^SaltwaterDashboard\/1\.0 \(\+https:\/\/kylenelson-git\.github\.io\/socal-fish-charts; support@saltwaterdashboard\.com\)$/);
 });
 
@@ -71,18 +64,12 @@ test('W10: a stamp that is missing its lanes, not JSON or another file is not ok
   assert.match(readStamp('{', T0).why, /JSON/);
 });
 
-test('W3: NOAA\'s recorded listings (Dec 13, 08:12Z) read as dataset times; a dataset the server leaves out is simply absent', () => {
-  const pfeg = parseListing(readFileSync(FIX + 'alldatasets-coastwatch.pfeg.noaa.gov-2026-12-13T0812Z.csv', 'utf8'), LISTINGS['coastwatch.pfeg.noaa.gov']);
-  assert.deepEqual(pfeg, { erdMWchla1day: Date.parse('2026-12-11T12:00:00Z'), jplMURSST41: Date.parse('2026-12-11T09:00:00Z') });
-  const cw = parseListing(readFileSync(FIX + 'alldatasets-coastwatch.noaa.gov-2026-12-13T0812Z.csv', 'utf8'), LISTINGS['coastwatch.noaa.gov']);
-  assert.deepEqual(cw, {});                         // that morning NOAA listed none of them (its outage)
-  assert.deepEqual(parseListing('<html>Error</html>', ['jplMURSST41']), {});
-});
-
-test('W3: a newer day than the stamp has is found; the same day, an older one or one the stamp has no time for is not', () => {
-  const s = readStamp(stamp(5, 5, 5, { sat: { jplMURSST41: '2026-12-11T09:00:00Z', noaacwS3AOLCIchlaSectorDIDaily: '2026-12-12T18:00:00Z' } }), T0);
-  const listing = { jplMURSST41: Date.parse('2026-12-12T09:00:00Z'), noaacwS3AOLCIchlaSectorDIDaily: Date.parse('2026-12-12T18:00:00Z'), erdMWchla1day: Date.parse('2026-12-13T12:00:00Z') };
-  assert.deepEqual(newerDays(listing, s).map(n => n.id), ['jplMURSST41']);
+test('W3: the satellite days in the stamp change nothing: old, new, missing or garbled, the clock decides', () => {
+  for (const sat of [undefined, null, {}, 'x', { jplMURSST41: '2026-12-01T09:00:00Z' }, { jplMURSST41: 'garbled' }]) {
+    const s = readStamp(stamp(5, 5, 177, { sat }), T0);
+    assert.equal(s.ok, true); assert.equal(dueLane(s, T0).lane, null);
+    assert.equal(dueLane(readStamp(stamp(5, 5, 178, { sat }), T0), T0).lane, 'full');
+  }
 });
 
 test('W7: any run that is not completed means a build is already queued or running', () => {

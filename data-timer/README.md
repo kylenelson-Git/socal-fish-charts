@@ -9,7 +9,7 @@ and logs one line.
 |---|---|---|
 | quick | buoys and shore stations | the last build started 18 minutes ago or more (every 20 minutes) |
 | hourly | quick, plus radar currents, the ocean model, wind and seas, the current forecast, hurricanes, bait and fish counts | the last hourly or full build started 58 minutes ago or more |
-| full | everything, the satellite chart and Baja included | the last full build started 178 minutes ago or more, or NOAA lists a newer satellite day than the site has (asked at :00 and :30, at most one full build every 50 minutes for that) |
+| full | everything, the satellite chart and Baja included | the last full build started 178 minutes ago or more (every 3 hours) |
 
 A bigger lane includes the smaller ones, so the one lane sent always carries everything due. The build takes what its lane doesn't
 rebuild from the live site, exactly as it is there (pipeline/lanes.py), and every build publishes data/stamps.json, which is what
@@ -17,10 +17,13 @@ the timer reads next time.
 
 ## What it asks, and how often
 
-Each tick: the stamp file from our own site (1 request); GitHub's list of runs, only when something is due or at :00 and :30
-(1); NOAA's dataset listings at :00 and :30 only, one small request each to coastwatch.noaa.gov and coastwatch.pfeg.noaa.gov, with
-the pipeline's user agent (2); one dispatch when it starts a build (1). At most 5 requests a tick. A day: 144 stamp reads, 48
-listings to each NOAA host, at most about 220 GitHub calls (the token allows 5,000 an hour). No data downloads.
+Each tick: the stamp file from our own site (1 request); GitHub's list of runs, only when something is due (1); one dispatch when it
+starts a build (1). At most 3 requests a tick. A day: 144 stamp reads and at most 288 GitHub calls (the token allows 5,000 an hour).
+
+It asks NOAA and NASA for nothing. Until Dec 25, 2026 it asked coastwatch.noaa.gov and coastwatch.pfeg.noaa.gov for a dataset
+listing at :00 and :30 (up to 48 a day each) and started a full build early when a newer satellite day was posted. Both listings are
+under paths those servers' robots.txt bars to programs, so they were removed. The price: a new satellite day can reach the site up to
+about 2 hours later than before, at the next 3-hour full build.
 
 ## Safety nets
 
@@ -29,7 +32,6 @@ listings to each NOAA host, at most about 220 GitHub calls (the token allows 5,0
 - GitHub refuses the token (expired, revoked, wrong permission), rate-limits or errors: one line saying so, nothing started, the
   next tick decides again. GitHub's own timer keeps building meanwhile. The guard (.github/workflows/data-timer-check.yml, every 3
   hours) turns red, and GitHub emails Kyle, when the timer hasn't started a build that published for 2 hours.
-- NOAA's listing down or slow (15 seconds): "nothing known"; the clock rules still apply, so the chart is rebuilt every 3 hours.
 - The stamp file missing or unreadable: a full build only at the :00 tick (at most 24 a day, the old pace).
 
 ## Deploy (Cloudflare, free plan)
@@ -56,5 +58,5 @@ and all NOAA requests would come to about 7% more than today instead of about 43
    then also speaks up if the timer never starts). It needs your yes, like any merge.
 5. Every 90 days GitHub emails before the token expires: regenerate it and paste the new value into the same secret.
 
-Cost: $0. One of the free plan's 5 cron triggers, 144 of 100,000 daily invocations, at most 5 of 50 outside requests a run, a few
+Cost: $0. One of the free plan's 5 cron triggers, 144 of 100,000 daily invocations, at most 3 of 50 outside requests a run, a few
 milliseconds of the 10 ms of computer time a run. GitHub Actions runners are free for a public repository.
