@@ -106,6 +106,68 @@ async def a_fault(b):
     ctx = await phone(b, status=503, site=False); pg = await ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e))); await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_timeout(2500)
     t = await pg.evaluate("[document.querySelector('#stamp').textContent, document.querySelector('#home').innerText, document.querySelector('#homeRetry').textContent]"); check("a_server_fault_is_said_as_before", t[0] == "Couldn’t load today’s data" and "Couldn’t load today’s data. The map still works." in t[1] and t[2] == "Try again", t); await ctx.close()
 
+# the chart's own shapes and names (Dec 26): the coastline, the depth lines, the rough depths and every name on the map come with the app, in data/chart.json,
+# so they stay when the day's ocean data is refused. That file never holds a temperature or anything else that changes from day to day
+FIXED = ("grid", "depth", "contFm", "land", "rings")
+NAMES = """() => { const e = s => [...document.querySelectorAll(s)].filter(x => x.checkVisibility()).map(x => x.innerText.replace(/\\s+/g, ' ').trim()).filter(Boolean).sort();
+  return { places: e('.leaflet-pane .plc'), border: e('.borderlbl'), doubt: e('.dbt') }; }"""
+VIEWS = [("the_whole_coast", 33.2, -118.0, 8), ("canyons_and_towns", 32.85, -117.3, 11), ("the_border", 32.5, -117.2, 10), ("an_island", 33.4, -118.4, 11)]
+CLEAN = "(() => { const S = sfcT.S; S.places = true; S.mpa = true; S.fm = true; S.bait = false; S.counts = false; S.buoys = false; S.spots = false; sfcT.layers.apply(); })()"
+async def names(pg):
+    await pg.evaluate("sfcDoor.open('map')"); await pg.evaluate(CLEAN); out = {}
+    for n, la, lo, z in VIEWS:
+        await pg.evaluate("([a, b, z]) => { sfcT.map.setView([a, b], z, { animate: false }); }", [la, lo, z]); await pg.wait_for_timeout(700); await pg.evaluate("sfcT.labels.fit()"); out[n] = await pg.evaluate(NAMES)
+    return out
+LINES = "() => { const p = []; sfcT.layers.fixed().eachLayer(l => p.push(l.getLatLngs().length)); return [p.length, p.reduce((a, b) => a + b, 0), sfcT.labels.lines()]; }"
+AWAY = "() => [33.2, 32.9, 33.4].map((a, i) => { const d = sfcT.plan.landDist(a, [-117.6, -117.5, -118.6][i]); return d && [+d.main.toFixed(3), +d.any.toFixed(3)]; })"
+async def tap(pg, la, lo):
+    await pg.evaluate("([a, b]) => sfcT.short.open({ lat: a, lon: b })", [la, lo]); await pg.wait_for_timeout(500); t = await pg.evaluate("document.querySelector('#readout').innerText"); await pg.evaluate("document.querySelector('#rdClose') && document.querySelector('#rdClose').click()"); return t
+def asked(ctx):
+    n = []; ctx.on("request", lambda r: n.append(r.url) if "data/chart.json" in r.url else None); return n
+
+async def the_shipped_file(b):
+    repo = (ROOT.parent / "pipeline").resolve().parent; read = lambda f: json.loads((repo / f).read_text()); c = read("web/data/chart.json")
+    check("the_chart_file_holds_the_chart_only", tuple(c) == FIXED and c["grid"]["nx"] * c["grid"]["ny"] > 200000, list(c))
+    for f in ("web/data/app.json", "tools/fixtures/data-2026-12-11/app.json", "tools/fixtures/data-2026-12-11/chart.json"): a = read(f); check(f"the_same_chart_as_in_{f}", all(a[k] == c[k] for k in FIXED), [k for k in FIXED if a[k] != c[k]])
+    a = read("pipeline/b_base.json"); check("the_same_shapes_as_the_pipelines", all(a[k] == c[k] for k in ("contFm", "land", "rings")), "run tools/chart_file.py")
+async def the_chart_stays(b):
+    full = await phone(b, site=False); n0 = asked(full); a = await tab(full); want = await names(a); lines = await a.evaluate(LINES); away = await a.evaluate(AWAY)
+    check("the_views_have_names_to_compare", all(want[v]["places"] for v, *_ in VIEWS) and any(want[v]["border"] for v, *_ in VIEWS) and lines[0] > 50 and all(away), [{v: {k: len(x) for k, x in want[v].items()} for v in want}, lines, away])
+    await go(a, "document.querySelector('[data-refresh]').click()", 1500); check("with_ocean_data_the_file_isnt_asked_for", not n0, n0)
+    for why, k in (("plan", {"status": 402}), ("signin", {"status": 401}), ("signal", {"gate": "d.gate = () => 'signal'"})):
+        ctx = await phone(b, **k); n = asked(ctx); pg = await tab(ctx); got = await names(pg)
+        for v, *_ in VIEWS: check(f"{why}_names_at_{v}", got[v] == want[v], {k: [sorted(set(want[v][k]) - set(got[v][k])), sorted(set(got[v][k]) - set(want[v][k]))] for k in want[v]})
+        g = await pg.evaluate(LINES); check(f"{why}_depth_lines", g[:2] == lines[:2] and g[2]["all"] == 0 and g[2]["depth"] == .55, [g, lines]); g = await pg.evaluate(AWAY); check(f"{why}_the_coastline", g == away, [g, away])
+        check(f"{why}_asked_for_once", len(n) == 1, n); await pg.evaluate("void sfcT.map.setView([33.0, -117.6], 9, { animate: false })"); await pg.wait_for_timeout(500); await shot(pg, f"{why}-7-chart")
+        if why == "plan":
+            t = await tap(pg, 32.9, -117.5); check("the_rough_depth_at_a_tap", re.search(r"≈\s?[\d,]+ (ft|fm)", t) and SAY[why] in t and not wrong(t) and "°F" not in t, t)
+            # nothing of the day comes with it: no temperature, no colors, no buoys, no breaks, with the temperatures switched on too
+            await go(pg, "sfcT.layers.S.ov = 'temp'; sfcT.layers.S.mode = 'temps'; sfcT.layers.apply()", 700)
+            t = await pg.evaluate("() => { let n = 0; const w = sfcT.map.getPane('water'); if (w) for (const c of w.querySelectorAll('canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) n += d[i] ? 1 : 0; } return [n, sfcT.temp(33.2, -117.6), !!sfcT.D, document.querySelectorAll('.buoytag').length, document.querySelector('#legend') ? document.querySelector('#legend').innerText : '']; }")
+            check("no_temperature_comes_with_it", t[:4] == [0, None, False, 0] and "Water temp" not in t[4], t); check("and_the_screen_still_says_why", SAY[why] in await pg.evaluate("document.querySelector('#stamp').innerText"), "")
+        if why == "signin":   # signed in now: the day's own chart takes over, once
+            ctx.status = None; await go(pg, "sfcT.refresh()", 1500); g = await pg.evaluate(LINES); t = await pg.evaluate("[!!sfcT.D, sfcT.temp(33.2, -117.6)]"); check("the_days_chart_takes_over", all(t) and g[:2] == lines[:2] and g[2]["all"] > 0 and len(n) == 1, [t, g, n])
+        await ctx.close()
+    await full.close()
+async def the_chart_comes_late_or_never(b):
+    ctx = await phone(b, status=401); let = asyncio.Event()
+    async def slow(route): await let.wait(); await route.fallback()
+    await ctx.route("**/data/chart.json", slow); pg = await tab(ctx); check("the_app_doesnt_wait_for_it", True); ctx.status = None; await go(pg, "sfcT.refresh()", 1500); a = await pg.evaluate(LINES); let.set(); await pg.wait_for_timeout(900); g = await pg.evaluate(LINES)
+    check("a_late_one_never_replaces_the_days", a == g and g[2]["all"] > 0 and await pg.evaluate("!!sfcT.temp(33.2, -117.6)"), [a, g]); await ctx.close()
+    ctx = await phone(b, status=402); await ctx.route("**/data/chart.json", lambda r: r.fulfill(status=404, body="no")); pg = await tab(ctx); await pg.evaluate("sfcDoor.open('map')"); t = await pg.evaluate("document.querySelector('#stamp').innerText"); check("without_it_the_app_goes_on", SAY["plan"] in t and not wrong(t), t)
+    await ctx.unroute("**/data/chart.json"); await go(pg, "sfcT.refresh()", 1500); g = await pg.evaluate(LINES); check("and_refresh_tries_again", g[0] > 50, g); await ctx.close()
+    # a fault isn't a refusal: as before
+    ctx = await phone(b, status=503, site=False); n = asked(ctx); pg = await ctx.new_page(); await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_timeout(2000); check("a_fault_doesnt_ask_for_it", not n, n); await ctx.close()
+async def the_refresh_button(b):   # another site draws on these two names: every refresh button has data-refresh, and "spin" while a refresh runs
+    ctx = await phone(b); pg = await tab(ctx); let = asyncio.Event()
+    async def slow(route): await let.wait(); await route.fallback()
+    await ctx.route("**/data/app.json*", slow); q = "[...document.querySelectorAll('[data-refresh]')].map(b => b.classList.contains('spin'))"; a = await pg.evaluate(q); await go(pg, "document.querySelector('[data-refresh]').click()", 400); m = await pg.evaluate(q); let.set()
+    for _ in range(80):
+        z = await pg.evaluate(q)
+        if not any(z): break
+        await pg.wait_for_timeout(250)
+    check("the_refresh_button_spins_while_it_runs", len(a) >= 1 and not any(a) and all(m) and not any(z), [a, m, z]); await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(args=["--no-sandbox"]); gate = asyncio.Semaphore(2)
@@ -113,7 +175,7 @@ async def main():
             async with gate:
                 try: await f(b)
                 except Exception as e: check(f.__name__, False, repr(e))
-        await asyncio.gather(*(part(f) for f in (signin, plan, signal, storms_go_on, a_fault))); await b.close()
+        await asyncio.gather(*(part(f) for f in (signin, plan, signal, storms_go_on, a_fault, the_shipped_file, the_chart_stays, the_chart_comes_late_or_never, the_refresh_button))); await b.close()
     check("no_errors", not errs, errs[:4])
     for k, v in sorted(out.items(), key=lambda x: x[1] != "PASS"): print(k, v)
     print("FAILS", fails or "none"); sys.exit(1 if fails else 0)
