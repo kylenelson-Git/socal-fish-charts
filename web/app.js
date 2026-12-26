@@ -365,7 +365,7 @@ map.attributionControl.setPrefix(false);
 // them starts at --low, and Leaflet's own credit box and miles scale are gone (app.css): #credits names the main sources, a tap lists them all.
 let onFit = null;   // what follows a control's change of size: the map's own words (fitLabels)
 let stampLast = null;   // the label's words as last said (stampSay)
-{ const low = $('#low'), rb = $('#routebar'), ab = $('#anchorBar'), top = [$('#brandHome'), $('#stamp')], left = $('#topLeft'), nav = $('#navbar'), act = $('#ndAct'), over = [$('#lowLeft'), rb, $('#readout'), $('#optPanel')], root = document.documentElement.style;
+{ const low = $('#low'), rb = $('#routebar'), ab = $('#anchorBar'), top = [$('#brandHome'), $('#stamp')], left = $('#topLeft'), nav = $('#navbar'), act = $('#ndAct'), over = [$('#lowLeft'), $('#mapAt'), rb, $('#readout'), $('#optPanel')], root = document.documentElement.style;
   const foot = es => Math.max(0, ...es.map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.bottom));
   const fit = () => {   // --tb: under the Home button and the label (two lines, or three when a warning is long); --nb: under the steering bar too; --vb: under the views, for a note
     const r = low.getBoundingClientRect(), tb = foot(top); if (tb) { root.setProperty('--tb', `${Math.round(tb + 5)}px`);
@@ -4310,8 +4310,18 @@ function fcUI() {
   const td = t ? tempsDayNow() : null, cd = c ? curDayNow() || curNowIs().day || laDay(new Date()) : null, wt = wind && W ? W.T[wxFrame()] : null, ct = curSel ? curSel.t : Date.now(), d = $('#difDays'),
     picked = !!curSel || (wt != null && ((wxF != null && wxFrame() !== wxNowIdx()) || W.T[W.t.length - 1] < Date.now()));   // the wind's hour is compared once one of the two isn't the newest: just after midnight the nearest hour, or the radar, is still yesterday's
   const days = !!cd && ((!!td && td !== cd) || (picked && wt != null && laDay(new Date(wt)) !== cd)), times = !!cd && !days && picked && wt != null && Math.abs(wt - ct) > 90 * 6e4;
-  d.lastChild.data = times ? ' Different times' : ' Different days'; d.hidden = !(days || times);
+  d.lastChild.data = times ? ' Different times' : ' Different days'; d.hidden = !(days || times); mapAtUI(at);
 }
+// Go To's big panel and Route put the Forecast button away (app.css shows this one there): each layer that isn't at now is named with its time, unless the wind's hours are open and say it
+function mapAtUI(at) {
+  const e = $('#mapAt'), on = !!at && !!at.hot && $('#wxBar').hidden, said = []; e.hidden = !on; if (!on) return;
+  if (S.mode === 'wind' && W) { const f = wxFrame(), t = wxWhen(W.T[f]); if (W.T[W.t.length - 1] < Date.now()) said.push(`Old wind forecast ${t}`); else if (wxF != null && f !== wxNowIdx()) said.push(`Wind ${t}`); }
+  if (curShown() !== 'off' && curSel) said.push(`Currents ${wxWhen(curSel.t)}`);
+  if (tempsOn() && S.ov === 'temp' && dayIdx != null && HIST) said.push(`Temps ${lab(HIST.days[dayIdx].day)}`);
+  e.firstElementChild.textContent = said.join('\n'); e.lastElementChild.textContent = at.back ? 'Show now' : ''; e.disabled = !at.back;
+  e.setAttribute('aria-label', `The map shows: ${said.join(', ')}${at.back ? '. Back to now' : ''}`);
+}
+$('#mapAt').onclick = () => $('#fcNow').onclick();
 function fcShow(on) {
   if (fcOpen === on) return; fcOpen = on; if (on) { optShow(false); credShow(false); } else { wxStop(); if (shelfOf) shelf(null); }
   wxUI(); fcUI(); hud();
