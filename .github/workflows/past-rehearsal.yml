@@ -71,9 +71,9 @@ jobs:
               if d >= '2026-12-14' or d[-2:] in ('10', '20'): print(*say)
           P
           python3 /tmp/cmp.py
-      - name: The files from Dec 23 on
+      - name: The files from Dec 19 on
         run: |
-          cd /tmp/a/past && tar -cf /tmp/new.tar index.json $(ls 2026/2026-12-2[3-9]* 2026/2026-12-3* 2>/dev/null) && ls -la /tmp/new.tar && sha256sum /tmp/new.tar && echo "BEGIN64" && base64 -w 3000 /tmp/new.tar && echo "END64"
+          cd /tmp/a/past && tar -cf /tmp/new.tar index.json $(ls 2026/2026-12-19* 2026/2026-12-2* 2026/2026-12-3* 2>/dev/null) && ls -la /tmp/new.tar && sha256sum /tmp/new.tar && echo "BEGIN64" && base64 -w 3000 /tmp/new.tar && echo "END64"
       - uses: actions/upload-artifact@v5
         with:
           name: past-days-rehearsal
