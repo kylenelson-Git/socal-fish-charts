@@ -57,10 +57,9 @@ class Radar(unittest.TestCase):
             rows = currents.ndbc_get("test", 25, LA, LO, (LAT, LON, self.seconds, .001, -32768))
         return dict(currents.grid(NAME, rows), src="dods.ndbc.noaa.gov")
 
-    def save(self, omit=None):
+    def save(self, *, warm=False, omit=None):
         take = self.seconds != omit
-        if omit is not None:
-            take[:-6] = False
+        if warm: take[:-6] = False
         axes = dict(lat=LAT, lon=LON, time=self.seconds[take])
         reply = dict(axes, u=self.u[take].ravel(), v=self.v[take].ravel())
         with patch.object(fc, "ndbc_axes", return_value=(LAT, LON, axes["time"] // fc.H, .001, -32768, axes["time"])), \
@@ -107,6 +106,31 @@ class Radar(unittest.TestCase):
         self.save()
         self.assertEqual(self.read(), self.direct())
 
+    def test_attempt(self):
+        with patch.dict(os.environ, GITHUB_RUN_ID="7", GITHUB_RUN_ATTEMPT="1"):
+            self.save()
+            os.environ["GITHUB_RUN_ATTEMPT"] = "2"
+            self.unchanged()
+
+    def test_record_formats(self):
+        self.save()
+        with np.load(self.cache) as z:
+            saved = dict(z)
+        for key in ("map_run", "map_hours", "map_uv", "at", "got"):
+            with self.subTest(missing=key):
+                np.savez_compressed(self.cache, **{k: v for k, v in saved.items() if k != key})
+                self.unchanged()
+        legacy = {k: v for k, v in saved.items() if not k.startswith("map_")}
+        np.savez_compressed(self.cache, **legacy)
+        self.unchanged()
+        self.assertEqual(past.record(DS)[3][-1, 0, 0], -30)
+
+    def test_day(self):
+        self.u[4] = 1204
+        self.save()
+        self.save(warm=True)
+        self.assertEqual(self.read(), self.direct())
+
     def test_next_map(self):
         self.save()
         self.path.write_bytes(self.original)
@@ -120,7 +144,7 @@ class Radar(unittest.TestCase):
 
     def test_first_hour(self):
         self.seed(END)
-        self.save(omit=(END - 2) * fc.H)
+        self.save(warm=True, omit=(END - 2) * fc.H)
         with np.load(self.cache) as z:
             self.assertEqual(z["u"][-3:, 0].tolist(), [36, -30, -30])
             self.assertEqual(z["got"][-3:].tolist(), [END - 3, END - 1, END])

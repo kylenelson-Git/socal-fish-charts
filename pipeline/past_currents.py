@@ -53,9 +53,41 @@ def maps(name, h0, lat, lon, U, V, now_h):
 
 
 def record(ds):
-    z = np.load(os.path.join(IN, f"hfr_{ds}.npz")); lat, lon = z["lat"], z["lon"]; shape = (-1, len(lat), len(lon))
+    with np.load(os.path.join(IN, f"hfr_{ds}.npz")) as z:
+        return unpack(z)
+
+
+def unpack(z):
+    lat, lon = z["lat"], z["lon"]; shape = (-1, len(lat), len(lon))
     un = lambda x: np.where(x == -128, np.nan, x.astype("float32")).reshape(shape)
     return int(z["h0"]), lat, lon, un(z["u"]), un(z["v"])
+
+
+def readings(z, built, run):
+    """Read the marks and their map window from one snapshot. Values here are in m/s."""
+    if "got" not in z: return None
+    got, at = z["got"], float(z["at"].item())
+    if got.ndim != 1 or not len(got) or got.dtype.kind not in "iu": return None
+    got = got.tolist()
+    if got != sorted(set(got)): return None
+    legacy = not any(k.startswith("map_") for k in z.files)
+    if legacy:
+        # Older files have only the map minute. Require a later minute and bound
+        # the save by both wall time and the end of the check clock's minute interval.
+        if not built + 60 <= at <= min(dt.datetime.now(dt.timezone.utc).timestamp(), check.NOW.timestamp() + 60): return None
+    elif not run or z["map_run"].item() != run or not built <= at <= check.NOW.timestamp():
+        return None
+    h0, lat, lon, U, V = unpack(z)
+    if got[0] < h0 or got[-1] >= h0 + len(U): return None
+    end = got[-1] + 1
+    start = max(h0, end - 25)
+    U, V = (x[start - h0:end - h0].astype("float64") / 100 for x in (U, V))
+    if not legacy:
+        samples = fc.map_samples(z, len(lat) * len(lon))
+        if min(samples) < start or max(samples) >= end or not set(got).intersection(range(start, end)) <= samples.keys(): return None
+        for h, pair in samples.items():
+            U[h - start], V[h - start] = pair.reshape(2, len(lat), len(lon))
+    return got, start, lat, lon, U, V
 
 
 def freshen(now_h):
@@ -65,19 +97,22 @@ def freshen(now_h):
     download (currents.grid), and the same rules as the publish check, or the grid stays as it is."""
     path = os.path.join(os.path.dirname(OUT), "currents.json")
     if not os.path.exists(path): return
-    d = json.load(open(path)); radar = {g["name"]: g for g in d["grids"] if not g.get("model")}; made = 0
+    run = fc.map_run(path)
+    with open(path) as f: d = json.load(f)
+    radar = {g["name"]: g for g in d["grids"] if not g.get("model")}; made = 0
     built = dt.datetime.fromisoformat(d["built"].replace("Z", "+00:00")).timestamp()   # when this run's readings step wrote it
     for name, ds, _, _ in fc.GRIDS:
         old = radar.get(name)
         if old and not old.get("reused"): continue
         try:
-            with np.load(os.path.join(IN, f"hfr_{ds}.npz")) as z: got = [int(x) for x in z["got"]] if "got" in z and float(z["at"]) >= built else None
-            if not got: print(f"currents: {name} stays as it is: the forecast step didn't read that radar this run either"); continue
-            h0, lat, lon, U, V = record(ds); e = max(got) - h0 + 1; U, V = U[:e].astype("float64"), V[:e].astype("float64")   # nothing past the hours read this run
-            n = min(25, len(U)); h0 += len(U) - n; U, V = U[-n:], V[-n:]   # the hours a download asks for
+            with np.load(os.path.join(IN, f"hfr_{ds}.npz")) as z:
+                window = readings(z, built, run)
+            if not window: print(f"currents: {name} stays as it is: the forecast step didn't read that radar this run either"); continue
+            got, h0, lat, lon, U, V = window
+            n = len(U)
             T, J, I = (x.ravel() for x in np.meshgrid(np.arange(n), np.arange(len(lat)), np.arange(len(lon)), indexing="ij"))
             times = np.array([dt.datetime.fromtimestamp((h0 + k) * H, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") for k in range(n)])
-            g = currents.grid(name, pd.DataFrame({"time": times[T], "latitude": lat[J], "longitude": lon[I], "water_u": U.ravel() / 100, "water_v": V.ravel() / 100}))
+            g = currents.grid(name, pd.DataFrame({"time": times[T], "latitude": lat[J], "longitude": lon[I], "water_u": U.ravel(), "water_v": V.ravel()}))
             end = lambda x: int(dt.datetime.fromisoformat(x["nowEnd"].replace("Z", "+00:00")).timestamp() // H)
             if not {end(g) - k for k in range(g["nowHours"])} <= set(got) or not 0 <= now_h - end(g) <= MAX_NOW_H or (old and end(g) <= end(old)): continue
             if polite.ndbc_only(): g["src"] = "dods.ndbc.noaa.gov"
@@ -86,7 +121,7 @@ def freshen(now_h):
             print(f"currents: {name} made again from the forecast's record: {old['nowEnd'] if old else 'no grid'} is now {g['nowEnd']} (its own read failed this run)")
         except Exception as e:  # noqa: BLE001   (one grid failing doesn't cost the other)
             print(f"currents: {name} not made again from the record ({e})")
-    if not made: return
+    if not made or fc.map_run(path) != run: return
     was = dict(d); d["grids"] = [radar[name] for name, *_ in fc.GRIDS if name in radar] + [g for g in d["grids"] if g.get("model")]
     d["source"] = "NOAA/Scripps HF radar (IOOS HFRNet)" + (" via NOAA NDBC THREDDS" if polite.ndbc_only() else "")
     def passes(x):
