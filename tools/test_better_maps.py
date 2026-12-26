@@ -294,6 +294,12 @@ async def main():
                 a, c = r[4], r[5]; m = await pg.evaluate("([a, c]) => { const M = sfcT.map, l = M.unproject(M.project(a, 17).add(M.project(c, 17)).divideBy(2), 17); return [l.lat, l.lng]; }", [a, c]); await at(pg, m, z)
                 n = await pg.evaluate("[...document.querySelectorAll('.borderlbl')].filter(e => { const b = e.getBoundingClientRect(); return b.width && b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight; }).length"); check(f"the_mexico_line_has_its_name_{z}", n == 1, n)
             await close(ctx, pg, "border")
+        async def pipes():   # a pipe never looks like a break: over the temperatures it is a thin broken line, everywhere else as it was
+            ctx, pg = await page(); HB = (33.66, -118.12); PIPE = "[...document.querySelectorAll('.leaflet-pane path')].filter(e => sfcT.pipeDrawn.length && e.closest('.leaflet-pipes-pane')).map(e => [e.getAttribute('stroke'), +e.getAttribute('stroke-width'), +e.getAttribute('stroke-opacity'), e.getAttribute('stroke-dasharray')]).filter(e => e[2] > 0)"
+            await at(pg, HB, 10); await until(pg, "sfcT.pipeDrawn.length"); r = await pg.evaluate(PIPE); check("a_pipe_is_no_break_line", r and all(q[3] and q[1] < 2.5 and q[0] != "#fff" for q in r), r[:4])
+            await pg.evaluate("document.querySelector('#btnTemps').click()"); await pg.wait_for_timeout(500); r = await pg.evaluate(PIPE); check("without_the_temperatures_pipes_are_as_before", any(q[0] == "#fff" for q in r) and not any(q[3] for q in r), r[:4])
+            await pg.evaluate("document.querySelector('#btnTemps').click()"); await pg.wait_for_timeout(500); r = await pg.evaluate(PIPE); check("and_broken_again_with_them", r and all(q[3] for q in r), r[:4])
+            q = await pg.evaluate("[...document.querySelectorAll('.leaflet-pipes-pane path')].filter(e => +e.getAttribute('stroke-width') === 20).length === sfcT.pipeDrawn.length"); check("a_pipe_still_takes_a_tap", q); await close(ctx, pg, "pipes")
         async def credits():   # the credit line is measured again only when something about it changed: each measure lays the whole page out
             ctx, pg = await page(); await at(pg, OFFSHORE, 9); fits = "(() => { const e = document.querySelector('#crSrc'); return [e.textContent, e.clientWidth > 0 && e.scrollWidth <= e.clientWidth]; })()"
             await pg.evaluate("() => { window.__n = 0; new MutationObserver(m => { __n += m.length; }).observe(document.querySelector('#crSrc'), { childList: true, characterData: true, subtree: true }); }"); a = await pg.evaluate(fits)
@@ -306,7 +312,7 @@ async def main():
             for l, s in LOOKS.items():
                 ctx, pg = await page(state=s, pic="slopes"); await at(pg, OFFSHORE, 9); n = await pg.evaluate("sfcT.maps.pairs().length"); await pg.screenshot(path=f"{OUT}/look-{l}.png")
                 check(f"look_{l}", n >= 1, n); await close(ctx, pg, f"look_{l}")
-        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, mislead, agree, credits, looks):
+        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, mislead, agree, pipes, credits, looks):
             if only and f.__name__ not in only.split(','): continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, f"{type(e).__name__}: {str(e)[:300]}")

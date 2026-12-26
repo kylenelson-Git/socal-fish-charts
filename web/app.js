@@ -2268,7 +2268,7 @@ function apply() {
     if (on && !map.hasLayer(layer)) layer.addTo(map); if (!on && map.hasLayer(layer)) map.removeLayer(layer);
   }
   lineRules();
-  if (pipesWanted() !== pipeWas) { pipeWas = pipesWanted(); drawPipeLayer(); }
+  if (pipeLook() !== pipeWas) { pipeWas = pipeLook(); drawPipeLayer(); }
   if (map.hasLayer(spotsL) !== cynSig) { const first = cynSig === null; cynSig = map.hasLayer(spotsL); if (!first) drawPlaces(); }   // a pinned canyon's name comes and goes with its pin
   const tg = tagsOn(); if (tg !== tagSig) { const first = tagSig === null; tagSig = tg; if (!first && wxLiveOn()) drawWx(); if (!first) drawPlaces(); }   // labels move beside or off the temperature tags (town names too: Dec 12)
   $$('#modes button').forEach(b => { const on = b.dataset.mode === base; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); if (on) b.setAttribute('aria-expanded', trayOn); else b.removeAttribute('aria-expanded'); });
@@ -9274,6 +9274,7 @@ let STRUCT = null, MPAS = null;   // MPAS stays null until the reserve map has l
 // how the position was found): several were redrawn on their ridges on the seafloor survey, where NOAA's chart was off.
 let PIPES = null, pipeDrawn = [], pipeFail = 0, pipeTold = 0, pipeWas = null;
 const pipeL = L.layerGroup();
+const pipeLook = () => (!pipesWanted() ? '' : tempsOn() && S.ov === 'temp' ? 'thin' : 'full');   // over the temperatures a line in ink and cream is a break, so there a pipe is a thin broken one
 const pipesWanted = () => S.mode !== 'wind' && (baseView() === 'gray' || !!S.struct);   // temperature over the Bottom view keeps them
 const PWORD = { sewer: 'Sewer pipe', intake: 'Intake pipe', oil: 'Oil or gas line', pipe: 'Pipeline' };
 // their own pane, above the canvases in 'lines' (the top one of those takes every tap, even where it draws nothing), as SVG whose
@@ -9337,8 +9338,8 @@ function drawPipes(z, b, view) {   // v0.25.0
     const word = (p.m && p.m.n) || PWORD[p.k] || 'Pipe';
     const tap = e => { L.DomEvent.stopPropagation(e); if (measuring) { addRoutePt(e.latlng); return; }
       toast(`${word}${p.m && p.m.o ? ` (${p.m.o})` : ''}: ${p.mi > p.own * 1.1 ? `part of about ${miles} miles of connected pipe` : `about ${miles} miles long`}${p.ft ? `, its far end in about ${p.ft} ft` : ''}.${p.note ? ` Chart note: ${p.note}${/[.!?]$/.test(p.note) ? '' : '.'}` : ''} ${p.m && p.m.h ? p.m.h : 'From NOAA’s nautical chart.'} Not for navigation.`, p.m ? 10000 : 7000); };
-    for (const [color, weight, opacity] of [['#000', 20, 0], ['#fff', 5.2, .92], ['#14181d', 2.4, .92]])
-      pipeL.addLayer(L.polyline(p.pts, { renderer: pipeSvg, color, weight, opacity, lineCap: 'round', lineJoin: 'round' }).on('click', tap));
+    for (const [color, weight, opacity, dashArray = null] of [['#000', 20, 0], ...(pipeLook() === 'thin' ? [['#14181d', 1.8, .75, '2 5']] : [['#fff', 5.2, .92], ['#14181d', 2.4, .92]])])
+      pipeL.addLayer(L.polyline(p.pts, { renderer: pipeSvg, color, weight, opacity, dashArray, lineCap: 'round', lineJoin: 'round' }).on('click', tap));
     pipeDrawn.push({ i, k: p.k, mi: p.mi, ft: p.ft, n: p.m ? p.m.n : null });
     if (z < 13) return;
     let best = null;   // the words go where the line passes closest to the middle of the screen
