@@ -194,7 +194,7 @@ async def main():
             for name, files, says in (("carried", {}, True), ("carried_past_the_readings_6_hours", {"currents": radar(-6), "curfc": fc(-6)}, True), ("too_old", {"currents": radar(-20), "curfc": fc(-20)}, False)):
                 ctx, pg, errs = await page(files); await pg.evaluate("document.querySelector('.tabs [data-tab=trip]').click()"); await pg.wait_for_timeout(300); await pg.evaluate("sfcT.plan.fix({ t: 66, chl: .5, wx: {} })"); await pg.evaluate("document.querySelector(\"#planDays [data-day='2026-12-11']\").click()"); await pg.wait_for_timeout(200); n0 = await pg.evaluate("sfcT.plan.stamp()"); await plan_form(pg); await pg.click("#planGo"); await plan_ready(pg, n0)
                 out = " ".join((await pg.evaluate("document.querySelector('#planOut').textContent")).split()); note = out[out.find("First spot ·"):][:200] if "First spot ·" in out else ""
-                check(f"todays_plan_{name}", ("Estimated for now" in note and "stale" not in out) if says else ("No current used here" in note and "stimated for now" not in out), note or out[:600])
+                check(f"todays_plan_{name}", ("Estimated for Dec 11, 12:00 PM PST" in note and "stale" not in out) if says else ("No current used here" in note and "Estimated for" not in out), note or out[:600])
                 if says:
                     await pg.clock.fast_forward(46 * 60000); await pg.wait_for_timeout(300); out = " ".join((await pg.evaluate("document.querySelector('#planOut').textContent")).split()); check(f"todays_plan_{name}_doesnt_ask_to_be_rebuilt_every_hour", "Current data changed" not in out or name != "carried", out[:300])
                 await close(ctx, f"plan_{name}", errs)
@@ -221,6 +221,33 @@ async def main():
                     await pg.evaluate("document.querySelector('#legend').click()"); s = await shelf(pg); check(f"{size}_{look}_the_days_fit", not s["cut"] and not s["out"] and ["Now", "Est.", True] in s["rows"][1][1], s); await pg.screenshot(path=f"{OUT}/days-{size}-{look}.png"); tops = await pg.evaluate("[...document.querySelectorAll('#wbShelf .fu button')].map(b => Math.round(b.getBoundingClientRect().top))"); check(f"{size}_{look}_now_and_the_days_ahead_share_a_row", len(tops) == 4 and len(set(tops)) == 1, tops)
                     d = await pg.evaluate("(() => { const e = document.querySelector('#curDay'); return [e.textContent, e.scrollWidth > e.clientWidth + 1]; })()"); check(f"{size}_{look}_the_button_fits", "Now" in d[0] and "Est." in d[0] and not d[1], d); await close(ctx, f"{size}_{look}", errs)
 
+        async def cards():   # the page Today's cards as drawn, not only what they're drawn from: at 3 and at 8 hours, and aloud
+            for h in (3, 8):
+                ctx, pg, errs = await page({"curfc": fc(NOON - h - T0), "currents": radar(NOON - h - T0)}); w = await pg.evaluate("(() => { const q = sfcT.nowEst.harbor(1.5), d = sfcT.curDesc(sfcT.nowEst.at(q.lat, q.lng)); return [d.word, d.comp]; })()")
+                await pg.evaluate("sfcT.home.go('plan')"); await pg.wait_for_timeout(400); await pg.click('.hpgtabs [data-pt="today"]'); await pg.wait_for_timeout(500); await pg.screenshot(path=f"{OUT}/cards-{h}.png")
+                now, cur = [" ".join((await pg.evaluate("k => { const e = document.querySelector(`[data-card=\"${k}\"] .hcsum`); return e ? e.textContent.replace(/([a-z])([A-Z])/g, '$1 $2') : ''; }", k)).split()) for k in ("now", "cur")]   # (the first card has no current in it)
+                check(f"{h}_hours_on_the_card_says_the_way_and_estimated", f"Toward {w[1]}" in cur and "stimated" in cur and "old" not in cur, [w, now, cur])
+                s = await pg.evaluate("sfcT.home.lineCells().sentence"); check(f"{h}_hours_on_the_sentence_ends_once", s.endswith("Not measured.") and ".." not in s, s)
+                fit = await pg.evaluate("[...document.querySelectorAll('[data-card=cur] .hcsum *')].every(e => e.scrollWidth <= e.clientWidth + 1)"); check(f"{h}_hours_on_the_card_fits", fit, None); await close(ctx, f"cards_{h}", errs)
+            ctx, pg, errs = await page({"currents": None}); check("without_the_readings_file_the_current_box_shows_too", "Estimated for now" in await pg.evaluate("document.querySelector('#curBox').hidden ? '' : document.querySelector('#curNow').textContent"), None); await close(ctx, "box", errs)
+
+        async def newer():   # a forecast left behind by the readings doesn't cover a newer measurement; an hour or two behind is the usual timing
+            for lag, says in ((1, True), (2, True), (3, False), (12, False)):
+                ctx, pg, errs = await page({"curfc": fc(-lag)}); k = kinds(await drawn(pg)); t = await tap(pg, NEAR); check(f"{lag}_hours_behind_the_reading_it_is_{'carried' if says else 'left out'}", (k["est"] > 60 and t.startswith("Now, est")) if says else (not k["est"] and k["read"] > 60 and t.startswith("Observed") and "estimated for now" not in await key(pg)), [k, t[:200]]); await close(ctx, f"newer_{lag}", errs)
+
+        async def words():   # what else is said about it
+            part = lambda d: {**d, "grids": [{**g, "ago": base64.b64encode(bytes(5 if (k % g["nx"]) % 2 == 0 and (k // g["nx"]) % 2 == 0 else 0 for k in range(g["nx"] * g["ny"]))).decode()} for g in d["grids"]]}
+            ctx, pg, errs = await page({"curfc": part}); t = await tap(pg, NEAR); check("one_quiet_neighbor_doesnt_make_the_place_quiet", "Carried forward 3 hours from the coastal radar at 9 AM" in t and "last heard" not in t, t[:300]); await close(ctx, "neighbor", errs)
+            ctx, pg, errs = await page(view=((30.0, -117.0), 9)); k = kinds(await drawn(pg)); check("with_no_carried_arrow_on_the_screen_the_key_doesnt_claim_one", not k["est"] and "estimated for now" not in await key(pg), [k, await key(pg)])
+            await pg.evaluate("sfcT.map.setView([33, -118.3], 9, { animate: false }); 0"); await pg.wait_for_timeout(500); check("and_says_so_once_the_map_is_moved_to_some", "estimated for now" in await key(pg), await key(pg)); await close(ctx, "none_here", errs)
+            ctx, pg, errs = await page({"curfc": quiet(13)}); s = await shelf(pg); check("nor_when_every_place_is_silent", "estimated for now" not in await key(pg) and "Est." not in str(s["rows"]), [await key(pg), s["rows"]]); await close(ctx, "all_silent", errs)
+            ctx, pg, errs = await page(state={"mode": "chart"}); await pg.evaluate("sfcT.layers.S.temps = false; sfcT.layers.S.mpa = false; sfcT.layers.S.legMini = true; sfcT.layers.S.mode = 'chart'; sfcT.layers.S.hard = false; sfcT.layers.apply()"); await pg.wait_for_timeout(300)
+            f = await pg.evaluate("[document.querySelector('.keystrip') ? document.querySelector('.keystrip').textContent : '', document.querySelector('#btnFc').getAttribute('aria-label')]"); check("folded_the_key_and_the_button_say_estimated", ("Current, est." in f[0] or not f[0].startswith("Current")) and "the current estimated" in f[1], f); await close(ctx, "folded", errs)
+            ctx, pg, errs = await page({"curfc": fc(-6), "currents": radar(-6)}); await pg.evaluate("document.querySelector('.tabs [data-tab=trip]').click()"); await pg.wait_for_timeout(300); await pg.evaluate("sfcT.plan.fix({ t: 66, chl: .5, wx: {} })")
+            await pg.evaluate("document.querySelector(\"#planDays [data-day='2026-12-11']\").click()"); await pg.wait_for_timeout(200); n0 = await pg.evaluate("sfcT.plan.stamp()"); await plan_form(pg); await pg.click("#planGo"); await plan_ready(pg, n0); out = lambda: pg.evaluate("document.querySelector('#planOut').textContent.replace(/\\s+/g, ' ')"); o = await out()
+            lifts = [x for x in o.split("·") if "moving water helps" in x or "counted lightly" in x or "the current is moving" in x]; check("the_plans_reasons_say_estimated", all("estimated" in x for x in lifts), lifts)
+            await pg.clock.fast_forward(4 * 3600000); await pg.wait_for_timeout(300); o = await out(); check("a_plan_left_open_for_hours_asks_to_be_rebuilt", "Current data changed or expired" in o, o[:300]); await close(ctx, "plan_open", errs)
+
         async def slider():   # with the hour slider on as well (CFG.hourBars): Now stands on the hour under way, and the hours after it are the forecast
             for size in ("320", "390", "side", "low"):
                 ctx, pg, errs = await page(vp=SIZES[size]); await pg.evaluate("sfcT.hourBars.on(true)"); s = await shelf(pg); nm = "document.querySelector('#wbShelf .hrname').textContent"
@@ -230,7 +257,7 @@ async def main():
                 await pg.click("#wbShelf [data-day='read']"); await pg.wait_for_timeout(200); await shelf(pg); check(f"{size}_the_measured_map_is_named_there", await pg.evaluate(nm) == "Radar" and not kinds(await drawn(pg))["est"], await pg.evaluate(nm))
                 await pg.click("#wbShelf .hr button[data-hr='1']"); await pg.wait_for_timeout(200); await pg.click("#wbShelf .hr button[data-hr='-1']"); await pg.wait_for_timeout(200); check(f"{size}_from_it_the_slider_goes_on_to_now", kinds(await drawn(pg))["est"] > 5, kinds(await drawn(pg))); await close(ctx, f"{size}_slider", errs)
 
-        jobs = {f.__name__: f for f in (off, arrows, ages, turn, two, silent, refused, others, measured, agree, slider, looks)}
+        jobs = {f.__name__: f for f in (off, arrows, ages, turn, two, silent, refused, others, measured, agree, cards, newer, words, slider, looks)}
         for name, f in jobs.items():
             if only and not any(name.startswith(x) for x in only): continue
             try: await f()
