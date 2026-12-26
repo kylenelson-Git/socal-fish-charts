@@ -22,7 +22,7 @@ API = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
 STATIONS = ("9410580", "TWC0419", "9410230", "TWC0413", "TWC0405", "9410120", "9410079", "9410092", "9410032", "TWC0463", "9410068", "9410660", "9410840",
             "9411065", "9411340", "9410971", "9410962", "9410988", "TWC0403", "TWC0401", "TWC0399", "TWC0397", "TWC0389", "9507601", "TWC0387")
 BACK, AHEAD, AGAIN = 2, 120, 113   # days: what a table covers, and the reach under which its station is asked again
-WAIT_H, PAUSE_S, IN_A_ROW = 20, 1.0, 3
+WAIT_H, APART_S, IN_A_ROW = 20, 1.0, 3
 GAP_MIN, LOW_FT, HIGH_FT = 30 * 60, -10, 30   # the longest time between a high and a low, and the heights that can be right (the upper Gulf's reach 20 feet)
 EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 minutes = lambda t: int((t - EPOCH).total_seconds() // 60)
@@ -107,7 +107,7 @@ def main(now=None, ask=ask_noaa, live=live_copy, sleep=time.sleep, out=OUT, kept
     asked = new = row = 0
     if due and (tried is None or now - tried >= dt.timedelta(hours=WAIT_H)):
         for s in due:
-            if asked: sleep(PAUSE_S)
+            if asked: sleep(APART_S)
             asked += 1
             try: have[s] = table(ask(url(s, begin)), begin); new += 1; row = 0
             except Exception as e:  # noqa: BLE001
