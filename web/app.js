@@ -246,8 +246,9 @@ function download(name, text, type) {   // resolves true once the file is saved 
   return Promise.resolve(true);
 }
 const xmlFileText = s => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu, '');   // XML 1.0 permits tabs, newlines and carriage returns
+const xmlFileField = s => esc(xmlFileText(s));
 const plotterCsvHeader = '"Name",Latitude,Longitude,Position,Type,Note,Saved';   // the quoted first heading identifies files with reversible spreadsheet escapes
-const gpxWrap = body => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Saltwater Dashboard" xmlns="http://www.topografix.com/GPX/1/1">\n${xmlFileText(body)}\n</gpx>\n`;
+const gpxWrap = body => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Saltwater Dashboard" xmlns="http://www.topografix.com/GPX/1/1">\n${body}\n</gpx>\n`;
 const fileSafe = s => String(s).replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'export';
 
 // ---------- Pacific time helpers ----------
@@ -3104,7 +3105,7 @@ $('#p-marks').addEventListener('click', e => {
     li.textContent = ''; keep('marks', marks); keptRows(drawMarks); if (BOT && btOn()) btSoon(); }   // (a name half typed in another row stays: SP3)
   if (ds.rshow) { const r = routes[ri]; if (shown.routes.has(r.id)) shown.routes.delete(r.id); else { shown.routes.add(r.id); fitTo(r.pts); sheet(false); } drawSaved(); renderMine(); }
   if (ds.rgpx) { const r = routes[ri];
-    download(`${fileSafe(r.name)}.gpx`, gpxWrap(`  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`), 'application/gpx+xml'); }
+    download(`${fileSafe(r.name)}.gpx`, gpxWrap(`  <rte><name>${xmlFileField(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${xmlFileField(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`), 'application/gpx+xml'); }
   if (ds.rdel) { const at = ri, gone = routes.splice(at, 1)[0], was = shown.routes.delete(gone.id); keep('routes', routes, gone); drawSaved(); renderMine();
     toastUndo(`Deleted ${gone.name}`, () => { routes.splice(Math.min(at, routes.length), 0, gone); if (was) shown.routes.add(gone.id); keep('routes', routes); drawSaved(); renderMine(); toast(`${gone.name} is back`); }); }
   const trk = tracks.find(x => x.id === (ds.tgo || ds.tshow || ds.tgpx || ds.tdel));
@@ -3113,7 +3114,7 @@ $('#p-marks').addEventListener('click', e => {
     if (go ? was : true) if (!trackHide([trk.id], !go)) toast('⚠️ Hidden for now only: this phone’s storage for the app is full.', 6000);
     drawSaved(); renderMine(); if (go) { fitTo(trk.pts.map(p => [p[0], p[1]])); sheet(false); } }
   if (trk && ds.tgpx) { const t = trk;
-    download(`${fileSafe(t.name)}.gpx`, gpxWrap(`  <trk><name>${esc(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`), 'application/gpx+xml'); }
+    download(`${fileSafe(t.name)}.gpx`, gpxWrap(`  <trk><name>${xmlFileField(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`), 'application/gpx+xml'); }
   if (trk && ds.tdel) { const was = hidden.has(trk.id), redo = () => { gone.delete(trk.id); if (was) trackHide([trk.id], true); trackIn(trk); drawSaved(); renderMine(); }; tracks.splice(tracks.indexOf(trk), 1); drawSaved(); renderMine();
     trackDrop(trk).catch(() => { if (!gone.has(trk.id)) return; redo(); tracksPut([trk]); toast(`⚠️ Couldn’t delete ${trk.name}. Close the app, open it again and try once more.`, 7000); });
     toastUndo(`Deleted ${trk.name}`, async () => { redo(); if (await tracksPut([trk])) toast(`${trk.name} is back`); }); }
@@ -3129,15 +3130,15 @@ function plotterFile(kind) {
     return '\ufeff' + [plotterCsvHeader].concat(marks.map(m => [q(m.name || 'Spot'), m.lat.toFixed(6), m.lon.toFixed(6), q(gpsC(L.latLng(m.lat, m.lon))), q((TYPES[m.type] || TYPES.pin)[1]), q(markDesc(m)), q((m.t || '').slice(0, 10))].join(','))).join('\r\n') + '\r\n';
   }
   if (kind === 'kml') {
-    const pt = m => `  <Placemark><name>${esc(m.name || 'Spot')}</name><description>${esc(markDesc(m) || (TYPES[m.type] || TYPES.pin)[1])}</description><ExtendedData><Data name="spotType"><value>${TYPES[m.type] ? m.type : 'pin'}</value></Data></ExtendedData><Point><coordinates>${m.lon},${m.lat},0</coordinates></Point></Placemark>`;
-    const line = (name, pts) => `  <Placemark><name>${esc(name || 'Line')}</name><LineString><tessellate>1</tessellate><coordinates>${pts.map(p => `${p[1]},${p[0]},0`).join(' ')}</coordinates></LineString></Placemark>`;
+    const pt = m => `  <Placemark><name>${xmlFileField(m.name || 'Spot')}</name><description>${xmlFileField(markDesc(m) || (TYPES[m.type] || TYPES.pin)[1])}</description><ExtendedData><Data name="spotType"><value>${TYPES[m.type] ? m.type : 'pin'}</value></Data></ExtendedData><Point><coordinates>${m.lon},${m.lat},0</coordinates></Point></Placemark>`;
+    const line = (name, pts) => `  <Placemark><name>${xmlFileField(name || 'Line')}</name><LineString><tessellate>1</tessellate><coordinates>${pts.map(p => `${p[1]},${p[0]},0`).join(' ')}</coordinates></LineString></Placemark>`;
     const body = [...marks.map(pt), ...routes.map(r => line(r.name, r.pts)), ...tracks.map(t => line(t.name, t.pts))].join('\n');
-    return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>My fishing spots</name>\n${xmlFileText(body)}\n</Document>\n</kml>\n`;
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>My fishing spots</name>\n${body}\n</Document>\n</kml>\n`;
   }
   return gpxWrap([   // GPX wants waypoints, then routes, then tracks
-    ...marks.map(m => `  <wpt lat="${m.lat}" lon="${m.lon}"><time>${m.t}</time><name>${esc(m.name)}</name>${markDesc(m) ? `<desc>${esc(markDesc(m))}</desc>` : ''}<sym>${SYM[m.type] || SYM.pin}</sym><type>${esc((TYPES[m.type] || TYPES.pin)[1])}</type></wpt>`),
-    ...routes.map(r => `  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`),
-    ...tracks.map(t => `  <trk><name>${esc(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`),
+    ...marks.map(m => `  <wpt lat="${m.lat}" lon="${m.lon}"><time>${m.t}</time><name>${xmlFileField(m.name)}</name>${markDesc(m) ? `<desc>${xmlFileField(markDesc(m))}</desc>` : ''}<sym>${SYM[m.type] || SYM.pin}</sym><type>${esc((TYPES[m.type] || TYPES.pin)[1])}</type></wpt>`),
+    ...routes.map(r => `  <rte><name>${xmlFileField(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${xmlFileField(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`),
+    ...tracks.map(t => `  <trk><name>${xmlFileField(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`),
   ].join('\n'));
 }
 function plotterUI() {
@@ -9147,7 +9148,7 @@ function sanitizeCond(c) {   // keep only plain numbers and short strings from a
 const samePath = (a, b) => a.length === b.length && a.every((p, i) => p[0] === b[i][0] && p[1] === b[i][1]);   // the same points in the same order
 async function importGpx(file) {
   if (file.size > 20e6) { note('That file is too big (20 MB max).'); return; }
-  const doc = new DOMParser().parseFromString(xmlFileText(await file.text()), 'application/xml');
+  const doc = new DOMParser().parseFromString(await file.text(), 'application/xml');
   if (doc.querySelector('parsererror') || !doc.getElementsByTagName('gpx').length) { note('That doesn’t look like a GPX file.'); return; }
   const num = v => { const x = plainDeg(/^\s*-?\d+,\d+\s*$/.test(v || '') ? String(v).replace(',', '.') : v); return Number.isFinite(x) ? x : null; },   // v0.18.4: "32,7157" used to read as 32
   txt = (el, tag) => { const n = el.getElementsByTagName(tag)[0]; return n ? n.textContent.trim().slice(0, 80) : ''; };
@@ -10345,7 +10346,8 @@ const parseSpots = text => parseBlock(spotLines(text).map(t => ({ t, c: null }))
 const plainDeg = v => typeof v === 'number' ? v : /^\s*[-+]?\d+(?:\.\d*)?(?:e[-+]?\d+)?\s*$/i.test(v || '') ? +v : NaN;
 const fileSpotType = v => { const label = String(v ?? '').trim().toLowerCase(); return Object.keys(TYPES).find(k => label === k || label === TYPES[k][1].toLowerCase()); };
 function cellDeg(v, isLon) {   // one latitude or longitude in a table: { v: degrees, bare: no sign and no letter, whole: whole degrees only }; null: not certain, or south or east
-  let t = String(v == null ? '' : v).trim().replace(/[\u2212\u2013\u2014]/g, '-').replace(/[º˚*]/g, '°').replace(/[’‘`´′]/g, '\'').replace(/[”“″]|''/g, '"').replace(/([a-z])[a-z]*\.?/gi, (w, a) => /^(?:n(?:orth)?|s(?:outh)?|e(?:ast)?|w(?:est)?)\.?$/i.test(w) ? a.toUpperCase() : /^deg(?:rees?)?\.?$/i.test(w) ? '°' : /^min(?:utes?)?\.?$/i.test(w) ? '\'' : /^sec(?:onds?)?\.?$/i.test(w) ? '"' : w);
+  const raw = String(v ?? ''); if (xmlFileText(raw) !== raw) return null;
+  let t = raw.trim().replace(/[\u2212\u2013\u2014]/g, '-').replace(/[º˚*]/g, '°').replace(/[’‘`´′]/g, '\'').replace(/[”“″]|''/g, '"').replace(/([a-z])[a-z]*\.?/gi, (w, a) => /^(?:n(?:orth)?|s(?:outh)?|e(?:ast)?|w(?:est)?)\.?$/i.test(w) ? a.toUpperCase() : /^deg(?:rees?)?\.?$/i.test(w) ? '°' : /^min(?:utes?)?\.?$/i.test(w) ? '\'' : /^sec(?:onds?)?\.?$/i.test(w) ? '"' : w);
   if (!t.includes('.') && (t.match(/,/g) || []).length === 1) t = t.replace(/(\d),(?=\d)/, '$1.');   // v0.18.4: a decimal comma, not degrees and minutes
   const m = /^([NSEW])?\s*([-+])?\s*(\d{1,3}(?:\.\d+)?)(?:(?:\s*[°:]\s*-?\s*|\s*-\s*|\s+)(\d{1,2}(?:\.\d+)?)(?:(?:\s*[':]\s*-?\s*|\s*-\s*|\s+)(\d{1,2}(?:\.\d+)?))?)?\s*[°'"]?\s*([NSEW])?$/.exec(t); if (!m || (m[1] && m[6])) return null;   // (a dash between the numbers only parts them)
   const [, h1, sign, d, mi, se, h2] = m, h = h1 || h2, dot = x => x.includes('.'); if (h && h !== (isLon ? 'W' : 'N')) return null;
@@ -10407,7 +10409,8 @@ async function unzipKml(buf) {   // KMZ is a zipped KML: find the first .kml ins
   return null;
 }
 function parseKml(text) {
-  const doc = new DOMParser().parseFromString(xmlFileText(text), 'application/xml'), out = []; out.left = 0;
+  const doc = new DOMParser().parseFromString(text, 'application/xml'), out = []; out.left = 0;
+  if (doc.querySelector('parsererror')) return null;
   out.lines = doc.getElementsByTagName('LineString').length;
   for (const pm of doc.getElementsByTagName('Placemark')) {
     const pt = pm.getElementsByTagName('Point')[0], c = pt && pt.getElementsByTagName('coordinates')[0]; if (!c) continue;
@@ -10860,6 +10863,7 @@ async function importAny(file) {
   const kml = /<kml[\s>]/i.test(text), geo = !kml && /^\s*\{/.test(text) ? parseGeo(text) : null, table = !kml && !geo ? parseTable(text) : null;
   if (!kml && !geo && !table && !/-?\d{1,3}[.°]\d*/.test(text)) { note(`${file.name} isn’t a file of spots this app reads (GPX, KML, KMZ, CSV or Google Maps saved places).`, 6000); return; }
   const plain = kml || geo || table ? null : parseSpots(text), list = kml ? parseKml(text) : geo || table || plain.spots;
+  if (!list) { note('That doesn’t look like a KML file.'); return; }
   if (list.some(x => x.two)) { asLater.push(text.trim()); return; }
   if (addSpots(list, file.name.slice(0, 40), ...(plain ? [plain.bad.length, 'line'] : []))) { asShut(); sheet(false); }
 }

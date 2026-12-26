@@ -140,7 +140,8 @@ class SpotFormats(unittest.TestCase):
     def plotter_fixture(self, marks):
         return f"""
             const marks = {json.dumps(marks)}, routes = [], tracks = [], gpsC = () => '',
-                L = {{ latLng: () => null }}, esc = String, markDesc = mark => mark.note || '';
+                L = {{ latLng: () => null }}, SYM = {{pin: 'Waypoint'}}, markDesc = mark => mark.note || '';
+            {source_block(self.source, 'const esc =', chr(10))}
             {self.plotter}
         """
 
@@ -187,12 +188,40 @@ class SpotFormats(unittest.TestCase):
         self.assertEqual(result[0]['name'], 'Samplemark')
         self.assertEqual(result[0]['note'], 'Allok')
 
+    def test_control_in_a_spreadsheet_coordinate_leaves_the_row_out(self):
+        table = 'Name,Latitude,Longitude\nUnreadable,33\x0b18.0,-118.9895\nReadable,33-18.0,-118.9895'
+        result = js_value(self.table + f"""
+            const spots = parseTable({json.dumps(table)});
+            console.log(JSON.stringify({{ names: spots.map(spot => spot.name), left: spots.left }}));
+        """)
+        self.assertEqual(result, {'names': ['Readable'], 'left': 1})
+
+    def test_malformed_xml_cannot_turn_into_a_different_position(self):
+        kml = source_block(self.source, 'function parseKml(', '// what adding a list')
+        gpx = source_block(self.source, 'async function importGpx(', 'const IMPORT_TYPES =')
+        result = js_value(self.gpx + kml + gpx + r"""
+            const payload = ['<kml><coordinates>-118.9895,33.0\u000b678</coordinates></kml>',
+                             '<gpx><wpt lat="33.0\u000b678" lon="-118.9895"/></gpx>'];
+            const read = [], notices = [], note = text => notices.push(text);
+            class DOMParser {
+                parseFromString(text) {
+                    read.push(text);
+                    return {querySelector: () => text.includes('\u000b') ? {} : null, getElementsByTagName: () => []};
+                }
+            }
+            const rejected = parseKml(payload[0]) === null;
+            importGpx({ size: payload[1].length, text: async () => payload[1] }).then(() =>
+                console.log(JSON.stringify({ rejected, exact: read.map((text, i) => text === payload[i]), notices })));
+        """)
+        self.assertEqual(result, {'rejected': True, 'exact': [True, True], 'notices': ['That doesn’t look like a GPX file.']})
+
     def test_gpx_output_keeps_xml_readable(self):
-        waypoint = '<wpt lat="33.0678" lon="-118.9895"><name>Sample\x0bmark 🌊</name><desc>A\nB</desc></wpt>'
-        xml = js_value(self.gpx + f'console.log(JSON.stringify(gpxWrap({json.dumps(waypoint)})));')
+        marks = [{'name': 'Sample\x0bmark 🌊', 'lat': 33.0678, 'lon': -118.9895, 'type': 'pin', 'note': 'A & B\nC'}]
+        xml = js_value(self.gpx + self.types + self.plotter_fixture(marks) + "console.log(JSON.stringify(plotterFile('gpx')));")
         root = ET.fromstring(xml)
         self.assertEqual(root.findtext('.//{*}name'), 'Samplemark 🌊')
-        self.assertEqual(root.findtext('.//{*}desc'), 'A\nB')
+        self.assertEqual(root.findtext('.//{*}desc'), 'A & B\nC')
+        self.assertEqual(root.find('.//{*}wpt').attrib, {'lat': '33.0678', 'lon': '-118.9895'})
 
     def test_many_spot_dots_sit_below_public_map_markers(self):
         panes = source_block(self.source, "for (const [n, z] of [['relief'", '\n')
