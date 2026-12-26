@@ -574,7 +574,7 @@ async def run(base, secure_base, selected):
                     kind = "FIXTURE ERROR"
                     detail += f"; uncaught browser errors: {app.errors}"
                 await page.unroute_all(behavior="ignoreErrors")
-                await page.unroute_all(behavior="ignoreErrors")   # a request still in flight must not end the run
+                await context.unroute_all(behavior="ignoreErrors")   # a request still in flight must not end the run
                 await context.close()
             results[kind] += 1
             print(f"{kind} {case.__name__}" + (f" | {detail}" if detail else ""), flush=True)
