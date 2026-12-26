@@ -39,6 +39,7 @@
    "test_plan_backup.py",
    "test_backup_roundtrip.py",
    "test_native_sim.py",
+   "test_chat_share.py",
    "test_v230_chat.py",
    "test_safety_net.py",
    "test_throttle.py",
@@ -223,10 +224,10 @@
   "test_fishcount_switch.py": "none"
  },
  "jobs": {"gate": 3},
- "first": ["test_fast_catch.py", "test_home_days.py", "test_goto_buttons.py", "test_woodcut.py", "test_woodcut_panels.py", "test_groups_privacy.py", "test_track_store.py", "test_track_lines.py", "test_map_labels.py", "test_copy_position.py", "test_goto_layers.py", "test_top_label.py", "test_styles.py", "test_layer_buttons.py", "test_goto_hide.py", "test_friends.py", "test_home.py", "test_past_days.py", "test_logbook2.py", "test_dates_warnings.py", "test_plan_followups.py", "test_plan_grounds.py", "test_plan_words.py", "test_printmaker.py", "test_pages.py", "test_icons.py", "test_trip_restrictions.py"],
+ "first": ["test_chat_share.py", "test_fast_catch.py", "test_home_days.py", "test_goto_buttons.py", "test_woodcut.py", "test_woodcut_panels.py", "test_groups_privacy.py", "test_track_store.py", "test_track_lines.py", "test_map_labels.py", "test_copy_position.py", "test_goto_layers.py", "test_top_label.py", "test_styles.py", "test_layer_buttons.py", "test_goto_hide.py", "test_friends.py", "test_home.py", "test_past_days.py", "test_logbook2.py", "test_dates_warnings.py", "test_plan_followups.py", "test_plan_grounds.py", "test_plan_words.py", "test_printmaker.py", "test_pages.py", "test_icons.py", "test_trip_restrictions.py"],
  "alone": [],
  "timeouts": {"test_fast_catch.py": 900, "test_home_days.py": 900, "test_goto_buttons.py": 900, "test_catch_new.py": 600, "test_woodcut.py": 900, "test_woodcut_panels.py": 900,
-   "test_groups_privacy.py": 1500, "test_layer_buttons.py": 600, "test_blend_fallback.py": 600, "test_chl_fallback.py": 900, "test_top_label.py": 900, "test_goto_hide.py": 900, "test_styles.py": 900, "test_past_days.py": 900,
+   "test_groups_privacy.py": 1500, "test_chat_share.py": 1200, "test_layer_buttons.py": 600, "test_blend_fallback.py": 600, "test_chl_fallback.py": 900, "test_top_label.py": 900, "test_goto_hide.py": 900, "test_styles.py": 900, "test_past_days.py": 900,
   "test_friends.py": 600, "test_home.py": 600, "test_logbook2.py": 600, "test_dates_warnings.py": 600, "test_plan_followups.py": 600, "test_plan_grounds.py": 600, "test_plan_words.py": 600,
    "test_copy_position.py": 600, "test_track_lines.py": 900, "test_track_store.py": 900, "test_map_labels.py": 900, "test_goto_layers.py": 600,
    "test_two_tabs.py": 600, "test_plan_old_forecast.py": 600, "test_plan_newer_judged.py": 600, "test_plan_newer_forecast.py": 600, "test_offline_update.py": 900, "test_position_words.py": 600, "test_group_delivery.py": 900, "test_catch_saved.py": 600, "test_depth_fix.py": 600}

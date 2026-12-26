@@ -284,7 +284,7 @@ async def run():
         check("reply_comes_back", [m["x"] for m in ch["msgs"]] == ["Heading out at 5, want to come?", "Yes! Meet at the fuel dock"] and ch["msgs"][1]["who"] == "Testpal", ch["msgs"])
         await kp.screenshot(path="/tmp/fr_chat.png"); await kp.screenshot(path="/tmp/v032/friend_chat.png")
         g = await kp.evaluate(GEOM + "('#crewCard')"); await kp.evaluate(GEOM_OFF)
-        check("v032_friend_chat_send_box_clear_of_the_bar_and_home_strip", clear_of_bar(g) and g["what"] in ("chGo", "chText"), g)
+        check("v032_friend_chat_send_box_clear_of_the_bar_and_home_strip", clear_of_bar(g) and g["what"] in ("chGo", "chText", "chPlus"), g)   # (the + of Dec 25 is in the same row)
         # "Newest message on Home" off: a friend's message over Home says only that a message came, and from which friend (v0.31.1's rule, crewToastText)
         await bp.evaluate("localStorage.setItem('sfc.homeWords', 'false')"); await bp.reload(wait_until="domcontentloaded"); await bp.wait_for_selector("body[data-ready='1']", timeout=60000); await bp.wait_for_timeout(1200)   # (a fresh page: its chat was open just now)
         await bp.evaluate("sfcT.home.go('home')"); await bp.wait_for_timeout(500)
