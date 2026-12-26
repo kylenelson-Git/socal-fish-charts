@@ -174,17 +174,17 @@ def record(ds, la, lo, now_h):
         same = lambda x, y: len(x) == len(y) and np.allclose(x, y, rtol=0, atol=1e-3)
         if not (same(la_, lat) and same(lo_, lon)): raise RuntimeError("it is on other grid lines than the record")
         n = len(la_) * len(lo_); i = hrs - h0; ok = (i >= 0) & (i < T); U[i[ok]] = u[ok].reshape(-1, n); V[i[ok]] = v[ok].reshape(-1, n)
+    held = set()   # every hour a reply held this run
     def take(src, a, b, once=False):
         """src's hours a..b placed (only those: a reply's hours outside them aren't used); the newest hour it held, or None."""
         hrs, la_, lo_, u, v = src[2](a, b, once=True) if once else src[2](a, b); m = (hrs >= a) & (hrs <= b)
-        place(hrs[m], la_, lo_, u[m], v[m]); return int(hrs[m].max()) if m.any() else None
+        place(hrs[m], la_, lo_, u[m], v[m]); held.update(int(h) for h in hrs[m]); return int(hrs[m].max()) if m.any() else None
     have = h0 - 1
     if old:
         oh0, ola, olo, ou, ov = old; hrs = oh0 + np.arange(len(ou))
         place(hrs, ola, olo, np.where(ou == -128, np.nan, ou.astype("float32")).reshape(len(ou), len(ola), len(olo)), np.where(ov == -128, np.nan, ov.astype("float32")).reshape(len(ov), len(ola), len(olo)))
         have = min(end, oh0 + len(ou) - 1)
     a = max(h0, min(have, last if last is not None else have) - 5)   # the source's last few hours again: the radar fills in late, and QC empties some
-    first = a      # (the first hour read again)
     asked = have   # the last hour a source was asked for and answered
     top, last_src = None, None   # the newest hour any reply held, and who answered last
     while srcs and a <= end:
@@ -214,7 +214,7 @@ def record(ds, la, lo, now_h):
     # record's last few hours, would never ask for them again
     n = min(T, asked - h0 + 1)
     # The hours a reply held this run and when it was saved: past_currents.freshen() trusts only those (plans/radar-late-reading.md)
-    marks = {"got": [first, top], "at": time.time()} if top is not None else {}
+    marks = {"got": sorted(held), "at": time.time()} if held else {}
     if n > 0: os.makedirs(IN, exist_ok=True); np.savez_compressed(path, h0=h0, lat=lat, lon=lon, u=q(U[:n]), v=q(V[:n]), **marks)
     return h0, lat, lon, U, V
 

@@ -61,7 +61,7 @@ def record(ds):
 def freshen(now_h):
     """plans/radar-late-reading.md: a radar grid of currents.json whose own read failed this run ("reused", or left out) is made again from the
     record when that holds a newer covered hour. No request to NOAA. A grid read fresh this run stays even if older: quality control may have
-    taken its newest hour back, and for the same reason only an hour that the forecast step read this run is used. The same sums as a
+    taken its newest hour back, and for the same reason "now" only averages hours the forecast step read this run. The same sums as a
     download (currents.grid), and the same rules as the publish check, or the grid stays as it is."""
     path = os.path.join(os.path.dirname(OUT), "currents.json")
     if not os.path.exists(path): return
@@ -73,12 +73,13 @@ def freshen(now_h):
         try:
             with np.load(os.path.join(IN, f"hfr_{ds}.npz")) as z: got = [int(x) for x in z["got"]] if "got" in z and float(z["at"]) >= built else None
             if not got: print(f"currents: {name} stays as it is: the forecast step didn't read that radar this run either"); continue
-            h0, lat, lon, U, V = record(ds); U, V = U.astype("float64"), V.astype("float64"); n = min(25, len(U)); h0 += len(U) - n; U, V = U[-n:], V[-n:]   # the hours a download asks for
+            h0, lat, lon, U, V = record(ds); e = max(got) - h0 + 1; U, V = U[:e].astype("float64"), V[:e].astype("float64")   # nothing past the hours read this run
+            n = min(25, len(U)); h0 += len(U) - n; U, V = U[-n:], V[-n:]   # the hours a download asks for
             T, J, I = (x.ravel() for x in np.meshgrid(np.arange(n), np.arange(len(lat)), np.arange(len(lon)), indexing="ij"))
             times = np.array([dt.datetime.fromtimestamp((h0 + k) * H, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") for k in range(n)])
             g = currents.grid(name, pd.DataFrame({"time": times[T], "latitude": lat[J], "longitude": lon[I], "water_u": U.ravel() / 100, "water_v": V.ravel() / 100}))
             end = lambda x: int(dt.datetime.fromisoformat(x["nowEnd"].replace("Z", "+00:00")).timestamp() // H)
-            if not (got[0] <= end(g) <= got[1] and 0 <= now_h - end(g) <= MAX_NOW_H) or (old and end(g) <= end(old)): continue
+            if not {end(g) - k for k in range(g["nowHours"])} <= set(got) or not 0 <= now_h - end(g) <= MAX_NOW_H or (old and end(g) <= end(old)): continue
             if polite.ndbc_only(): g["src"] = "dods.ndbc.noaa.gov"
             if not check.valid_radar(g): raise RuntimeError("the publish check would refuse it")
             radar[name] = g; made += 1
@@ -86,8 +87,12 @@ def freshen(now_h):
         except Exception as e:  # noqa: BLE001   (one grid failing doesn't cost the other)
             print(f"currents: {name} not made again from the record ({e})")
     if not made: return
-    d["grids"] = [radar[name] for name, *_ in fc.GRIDS if name in radar] + [g for g in d["grids"] if g.get("model")]
+    was = dict(d); d["grids"] = [radar[name] for name, *_ in fc.GRIDS if name in radar] + [g for g in d["grids"] if g.get("model")]
     d["source"] = "NOAA/Scripps HF radar (IOOS HFRNet)" + (" via NOAA NDBC THREDDS" if polite.ndbc_only() else "")
+    def passes(x):
+        try: return not check.check_currents(x)
+        except Exception: return False  # noqa: BLE001
+    if passes(was) and not passes(d): print("currents: the readings stay as they were: with the new map the file would fail the publish check"); return
     tmp = path + ".new"
     try:
         with open(tmp, "w") as f: json.dump(d, f, separators=(",", ":"))

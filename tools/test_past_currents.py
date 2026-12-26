@@ -99,10 +99,10 @@ with tempfile.TemporaryDirectory() as d:
     real = PC.IN, PC.OUT, time.time, check.NOW; PC.IN, PC.OUT = d, os.path.join(d, "out", "pastcur.json"); CUR = os.path.join(d, "out", "currents.json"); os.makedirs(os.path.join(d, "out"))
     time.time = lambda: NOW * 3600.0; check.NOW = dt.datetime.fromtimestamp(NOW * 3600, dt.timezone.utc)
     try:
-        def keep(ds, end, edit=None, got=(5, 0), at=NOW * 3600 + 60, cut=0, **k):   # got: the hours a reply held this run, back from the end; at: when it was saved
+        def keep(ds, end, edit=None, got=(5, 0), miss=(), at=NOW * 3600 + 60, cut=0, **k):   # got: the hours a reply held this run, back from the end; at: when it was saved
             h0, la, lo, U, V = rows(end, ds=ds, **k); la = la[cut:]; U, V = U[:, cut:], V[:, cut:]
             if edit: edit(U, V)
-            marks = {} if got is None else {"got": [end - got[0], end - got[1]], "at": at}
+            marks = {} if got is None else {"got": [end - k for k in range(got[0], got[1] - 1, -1) if k not in miss], "at": at}
             np.savez_compressed(os.path.join(d, f"hfr_{ds}.npz"), h0=h0, lat=la, lon=lo, u=U.reshape(len(U), -1), v=V.reshape(len(V), -1), **marks)
         def go(grids, **k):   # currents.json as the readings step left it -> as it goes out
             raw = json.dumps({"v": 1, "built": stamp(NOW), "source": "NOAA/Scripps HF radar (IOOS HFRNet) via the last good copy", "coast": {"x": 1}, "grids": grids}); open(CUR, "w").write(raw)
@@ -132,7 +132,11 @@ with tempfile.TemporaryDirectory() as d:
         # an hour nobody confirmed this run may have been taken back by quality control since it was saved
         keep("ucsdHfrW6", NOW - 3, got=None); t("late: a record that doesn't say what this run read changes nothing", go([near, old6])[1])
         keep("ucsdHfrW6", NOW - 3, at=NOW * 3600 - 1); t("late: nor one saved by an earlier run", go([near, old6])[1])
-        keep("ucsdHfrW6", NOW - 3, got=(8, 1)); t("late: nor hours past the ones a reply held this run", go([near, old6])[1])
+        keep("ucsdHfrW6", NOW - 3, got=(8, 1)); j, _, _ = go([near, old6]); t("late: hours past the ones a reply held this run are left off, and the ones it held are used", j["grids"][1]["nowEnd"] == stamp(NOW - 4) and j["grids"][1]["dayEnd"] == stamp(NOW - 4), j["grids"][1]["nowEnd"])
+        keep("ucsdHfrW6", NOW - 3, miss=(1,)); t("late: nor an average with an hour nobody confirmed in it", go([near, old6])[1])
+        keep("ucsdHfrW6", NOW - 3, got=(2, 0)); t("late: the three hours of the average are enough", go([near, old6])[0]["grids"][1]["nowEnd"] == stamp(NOW - 3))
+        def few(U, V): U[:, :, 10:] = -128; V[:, :, 10:] = -128; U[:, 1:] = -128; V[:, 1:] = -128
+        keep("ucsdHfrW6", NOW - 3, few); os.rename(os.path.join(d, "hfr_ucsdHfrW2.npz"), os.path.join(d, "x")); t("late: nor a map that would cost the whole file its publish check", go([old6])[1]); os.rename(os.path.join(d, "x"), os.path.join(d, "hfr_ucsdHfrW2.npz"))
         def blank(U, V): U[-6:] = -128; V[-6:] = -128
         keep("ucsdHfrW6", NOW - 1, blank); t("late: nor an hour from before the ones it held", go([near, {**old6, "nowEnd": stamp(NOW - 9)}])[1])
         keep("ucsdHfrW6", NOW - 3, cut=1); t("late: nor a map the publish check would refuse", go([near, old6])[1])
