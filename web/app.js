@@ -6686,7 +6686,7 @@ function harborWindAlert() {   // { event, dir, lo, hi, gust } or null: only fro
 // chartOkAt: when the site itself last answered with its newest chart. A copy kept on the phone (sw.js marks it) doesn't count, so the phone
 // can't tell whether a newer one is out: only then is "Update with a signal" any help.
 let waterN = 0;   // goes up with each chart that has other water (chartWater)
-let chartOkAt = 0, chartAsking = false, chartHeld = false, chartDue = false, wetIn = false;   // chartDue: the chart that's up is the phone's copy, and the site's is still to come; wetIn: the first tides, currents and buoys are in, or aren't coming
+let chartOkAt = 0, chartAsking = false, chartHeld = false, chartDue = false, wetIn = false;   // chartDue: the chart that's up is the phone's copy, and the site's is still to come; wetIn: the first currents and buoys are in, or aren't coming (a catch gets a late tide by itself: addLater)
 // chartAsking: the saved chart shows while the site is being asked, so nothing says yet that it couldn't be; chartHeld: its answer is here and waits for a past day to close
 const chartFrom = r => r.json().then(j => { if (!j || !j.grid) throw new Error('chart'); const saved = r.headers.get('X-SFC-Saved') != null; return { j, saved, at: r.ok && !saved ? Date.now() : 0 }; });   // at: when the site's answer was here whole (0: a kept copy). It counts as checked only once that chart is the one up
 const chartNewest = () => chartOkAt > 0 && Date.now() - chartOkAt < 3 * 36e5 && navigator.onLine !== false;
@@ -11963,7 +11963,7 @@ async function load(again) {   // again: the site's answer, waited for after all
     labHold = true; try { buildLines(); buildMarkers(); buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); } finally { labHold = false; labelsSoon(); }   // the labels are placed once, by drawBorder, not after each of these
     if ($('#home').hidden) water.redraw(); else setTimeout(() => water.redraw());   // under Home the colors can wait until Home itself is up to date
     drawBorder();
-    const wet = [loadTides(), loadCurrents(), loadNow()]; loadForecast(); loadAlerts(); loadCatches(); soon(Promise.allSettled(wet), 15000).then(() => { wetIn = true; pendFinish(); }); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
+    const wet = [loadTides(), loadCurrents(), loadNow()]; loadForecast(); loadAlerts(); loadCatches(); soon(Promise.allSettled(wet), 15000).then(pendFinish); Promise.allSettled(wet.slice(1)).then(() => { wetIn = true; }); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
     if (kept) chartCheck(ask, n); else { chartIn(); if (copy) chartDue = chartLater(n, 0); }
   } catch (e) {
