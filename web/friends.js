@@ -495,7 +495,7 @@ window.sfcChatShareStart = B => {
     B.savedOff(); B.crewChatOpen(p.id); out.timer = setInterval(tick, 200); B.toEnd(); const st = $('#shStop'); if (st) st.focus({ preventScroll: true });
   }
   const here = o => B.chatOn() && B.chatView === o.id;
-  const OVER = '.card, #home, #ports, #hpage, #hlog, #hset, #hgrp, #sheet, #logForm, #fbForm, #anAlarm';
+  const OVER = '.card, #home, #ports, #hpage, #hlog, #hset, #hgrp, #sheet, #logForm, #fbForm, #anAlarm, #navAsk';
   const covered = () => { const card = $('#crewCard'), b = $('#chShare'); if (card.closest('[inert]')) return true; if (!b) return false;   // a page, a form or another card (a landing's, What's new) over the middle of Stop (Log a catch on a wide screen stands to the right, over its end at most). What makes the card inert covers it too
     const r = b.getBoundingClientRect(), e = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2); return !!e && !card.contains(e) && !!e.closest(OVER) && !e.contains(card); };
   const away = o => (document.visibilityState === 'hidden' ? 'hidden' : !here(o) || covered() ? 'left' : navigator.onLine === false ? 'signal' : null);
@@ -541,14 +541,15 @@ window.sfcChatShareStart = B => {
       failed = { id: o.id, p: o.p, why, a: o.a }; if (here(o)) paint(); else toast(why, 6000);
     }
   }
+  const turnedUp = new Set();   // what turned up while the app is open: a second word about the same one says nothing about a twin
   function wentAfterAll(id, a) {   // the chat shows that one with no answer did go: it's marked as sent, and never goes a second time from the box, the check screen or the countdown -> what to say, or ''
-    const j = JSON.stringify(a), t = triesNow().find(x => x.id === id && x.j === j), same = x => JSON.stringify(x) === j; let any = !!t, other = false; if (t) { triesSet(triesNow().filter(x => x.id !== id || x.j !== j)); sent(id, t.keys); const so = store.get('shareOut', null); if (!out && so && so.post && so.id === id && so.t === t.at) store.set('shareOut', null); }   // (the app closed on this one: found, so nothing more to say)
+    const j = JSON.stringify(a), t = triesNow().find(x => x.id === id && x.j === j), same = x => !t && JSON.stringify(x) === j; let any = !!t, other = false; if (!t && turnedUp.has(id + j)) return ''; if (t) { turnedUp.add(id + j); triesSet(triesNow().filter(x => x.id !== id || x.j !== j)); sent(id, t.keys); const so = store.get('shareOut', null); if (!out && so && so.post && so.id === id && so.t === t.at) store.set('shareOut', null); }   // (the app closed on this one: found, so nothing more to say). same: only when it isn't known which entries it carried, since two fish can look alike once their place and notes are off
     const left = l => l.filter(k => !t || !t.keys.includes(k));   // picked again, and not among those that went. other: all of them went, but as they were the first time (without the place, say)
     if (failed && failed.id === id) { const on = [...failed.p.on], l = failed.a && same(failed.a) ? [] : left(on);
-      if (l.length < on.length || !on.length) { any = true; if (l.length) { failed.p.on = new Set(l); failed.a = null; failed.why = DUP; } else { if (failed.a && !same(failed.a)) other = true; failed = null; } } }
+      if (l.length < on.length || !on.length) { any = true; if (l.length) { failed.p.on = new Set(l); failed.a = null; failed.why = DUP; } else { if (failed.a && JSON.stringify(failed.a) !== j) other = true; failed = null; } } }
     if (out && !out.posting && out.id === id && (same(out.a) || left(out.keys).length < out.keys.length)) { any = true; const l = same(out.a) ? [] : left(out.keys);
-      if (l.length) { out.p.on = new Set(l); stop('dup'); } else { if (!same(out.a)) other = true; clearInterval(out.timer); out = null; store.set('shareOut', null); } }
-    if (P && P.id === id && $('#crewCard').dataset.kind === 'share' && !$('#crewCard').hidden) { const p = P, eq = p.on.size && same(pack(p)), l = eq ? [] : left([...p.on]);
+      if (l.length) { out.p.on = new Set(l); stop('dup'); } else { if (JSON.stringify(out.a) !== j) other = true; clearInterval(out.timer); out = null; store.set('shareOut', null); } }
+    if (P && P.id === id && $('#crewCard').dataset.kind === 'share' && !$('#crewCard').hidden) { const p = P, eq = p.on.size && JSON.stringify(pack(p)) === j, l = eq && !t ? [] : left([...p.on]);
       if (l.length < p.on.size) { any = true; if (!l.length) { if (!eq) other = true; P = null; } else p.on = new Set(l); setTimeout(() => { if (P === p) { if (p.on2) check(p); else pick(); } else if (!P) B.crewChatOpen(id); }, 0); } }
     if (any) paint(); return !any ? '' : other ? 'The first one did go through, as it was then. Nothing was sent now.' : `Your ${nOf(a.k, a.l.length)} did go through.`;
   }
