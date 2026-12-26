@@ -2,7 +2,7 @@
 import warnings
 import json, math, os, base64, pickle, numpy as np, matplotlib
 matplotlib.use("Agg"); import matplotlib.pyplot as plt
-from scipy.ndimage import gaussian_filter, distance_transform_edt
+from scipy.ndimage import binary_closing, gaussian_filter, distance_transform_edt
 from big_cfg import *
 sea = np.load("b_sea.npy"); ds = np.load("b_ds.npy"); depth = np.load("b_depth.npy"); base = json.load(open("b_base.json"))
 cube = np.load("b_cube.npy"); SC = np.load("b_SC.npy"); best = np.load("b_bestF.npy"); dd = json.load(open("b_days.json")); rep = json.load(open("b_model.json"))
@@ -60,8 +60,10 @@ out["fused"] = T(best); out["fused15"] = T15(best); out["isoFused"] = cont(bm, l
 BLEND_ONLY = bool(rep["best"].get("blendOnly"))   # no sharp map this build (big_model.py, SFC_BLEND_FALLBACK): no breaks are drawn
 # The breaks stand only on water the sharp map saw on the day the chart is from (Dec 26, 2026), as each day's own breaks do (brkSharp below).
 # Under cloud the chart is the blend plus the nearest clear water's correction, which jumps where the nearest patch changes: smooth water
-# got a steep edge there, and a break nobody saw. The temperatures are unchanged. tools/test_break_clouds.py.
+# got a steep edge there, and a break nobody saw. The temperatures are unchanged. Gaps up to 4 cells wide
+# (a single lost pixel makes 3) count as seen, or each lost pixel on a steep slope would get a ring of its own. tools/test_break_clouds.py.
 seen = np.zeros(sea.shape, bool) if BLEND_ONLY else ~np.isnan(SC[dd["sdays"].index(rep["best"]["fromSharp"])])
+seen = binary_closing(np.pad(seen, 5), np.ones((5, 5)))[5:-5, 5:-5]
 gK = np.where(OFF, np.nan_to_num(grad(np.where(seen, bm, np.nan), 1.0)), 0) if seen.any() else np.zeros(sea.shape)
 out["brk"] = longlines(cont(gK, [0.22], 5)[0]["lines"]) if seen.any() else []
 nS = len(dd["sdays"]); gS = [np.where(np.isnan(g), 0, g) for g in (grad(SC[k], 1.0) for k in range(nS))]

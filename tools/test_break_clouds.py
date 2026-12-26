@@ -5,11 +5,15 @@ The fault: under cloud the chart is NASA's blend plus the sharp map's nearest co
 pixel changes from one clear patch to another the correction jumps, so smooth water got a steep edge, and big_export.py drew it.
 No network: the real scripts run on made-up water in a throwaway folder.
 
+The clouds move from day to day: the oldest day is cloudless and the next one is clear only where the newest is cloudy, so a break
+allowed by another day's clear water shows up here.
+
   1  Smooth water (never steeper than 0.11 °F a nm, half of the 0.22 a break needs), clear in the northwest and southeast, cloud
      elsewhere: the chart's temperatures do jump under the cloud (1a, the control that gives this test teeth), and no break is drawn.
   2  The same water with a real front that runs from the clear patch into the cloud: the front is drawn where the sharp map saw it,
      as a cloudless day draws it, and nothing is drawn under the cloud or anywhere else.
-  3  A sharp map with next to no clear water on any day (under the 30 pixels full() needs) can't make a chart that carries the
+  3  Pinholes: one pixel in 42 lost, on a wide steep slope. The slope's outline is drawn as with none lost, not a ring around each hole.
+  4  A sharp map with next to no clear water on any day (under the 30 pixels full() needs) can't make a chart that carries the
      sharp map's date: big_model.py stops, and the site keeps its last chart, as when the sharp map is missing.
 
     python3 tools/test_break_clouds.py            (about a minute; the gate: python3 tools/run_gate.py --only test_break_clouds.py)
@@ -37,22 +41,27 @@ WAVE = 60.0; AMP = 0.075 * WAVE / (2 * np.pi)   # swells of temperature 60 nm lo
 FRONT = -119.5                                   # the real front's longitude: 2.5 °F across about 2 nm
 east = lambda lon: (np.asarray(lon) - LON0) * KX / 1.852
 north = lambda lat: (np.asarray(lat) - LAT0) * KY / 1.852
+SLOPE = (-119.6, 20.0, 0.3)                      # the wide slope (3): where it starts, how many nm across, °F a nm
 def water(lat, lon, sharp, front):
     """The sharp map's swells run east, the blend's run north: each smooth, and different, as the real two are. The blend sees the front softer."""
+    if front == "slope": return 60 + (SLOPE[2] if sharp else 0.8 * SLOPE[2]) * np.clip(east(lon) - east(SLOPE[0]), 0, SLOPE[1])
     s = 62 + AMP * np.sin(2 * np.pi * (east(lon) if sharp else north(lat)) / WAVE)
     return s + (2.5 / (1 + np.exp(-(np.asarray(lon) - FRONT) / (0.01 if sharp else 0.06))) if front else 0)
-def clear(lat, lon):   # what the sharp map saw: a patch in the northwest and one in the southeast
-    return ((lat >= 32.9) & (lon <= -119.0)) | ((lat <= 32.2) & (lon >= -118.4))
-speck = lambda lat, lon: (abs(lat - 32.5) < 0.035) & (abs(lon + 118.9) < 0.035)   # 16 pixels
+def clear(lat, lon, k):   # what the sharp map saw on day k: at last a patch in the northwest and one in the southeast
+    now = ((lat >= 32.9) & (lon <= -119.0)) | ((lat <= 32.2) & (lon >= -118.4))
+    return (np.ones(lat.shape, bool), ~now, now)[k]
+def pinholes(lat, lon, k):   # one pixel in 42 lost, each on its own, the same ones on every run
+    a, b = np.floor(lat * 50 + 0.25).astype(int), np.floor(lon * 50 + 0.25).astype(int); return ~((a % 6 == 0) & ((b + a // 6 * 3) % 7 == 0))
+speck = lambda lat, lon, k: (abs(lat - 32.5) < 0.035) & (abs(lon + 118.9) < 0.035)   # 16 pixels
 def grid_csv(path, var, lat0, lat1, lon0, lon1, hh, sharp, front, seen=None):
     la = np.round(np.arange(lat1, lat0 - 1e-9, -0.02), 4); lo = np.round(np.arange(lon0, lon1 + 1e-9, 0.02), 4)
     LA, LO = np.meshgrid(la, lo, indexing="ij"); v = (water(LA, LO, sharp, front) - 32) / 1.8
-    if seen: v = np.where(seen(LA, LO), v, np.nan)
     end = ",5" if sharp else ""
-    rows = [f"{a:.2f},{o:.2f},{'NaN' if np.isnan(x) else format(x, '.3f')}{end}" for a, o, x in zip(LA.ravel(), LO.ravel(), v.ravel())]
+    rows = lambda v: "\n".join(f"{t}{'NaN' if np.isnan(x) else format(x, '.3f')}{end}" for t, x in zip(at, v.ravel()))
+    at = [f"{a:.2f},{o:.2f}," for a, o in zip(LA.ravel(), LO.ravel())]
     with open(path, "w") as f:
         f.write(f"time,latitude,longitude,{var}{',quality_level' if sharp else ''}\nUTC,degrees_north,degrees_east,degree_C{',' if sharp else ''}\n")
-        for d in DAYS: f.write("\n".join(f"{d}T{hh}Z,{r}" for r in rows) + "\n")
+        for k, d in enumerate(DAYS): f.write(f"{d}T{hh}Z," + rows(np.where(seen(LA, LO, k), v, np.nan) if seen else v).replace("\n", f"\n{d}T{hh}Z,") + "\n")
 BUOYS = [("46025", 33.749, -119.053), ("46047", 32.433, -119.533), ("46053", 34.248, -119.841), ("46054", 34.274, -120.459),
          ("46069", 33.67, -120.2), ("46258", 32.75, -117.5), ("46266", 32.957, -117.279), ("46268", 34.022, -118.578),
          ("46086", 32.499, -118.052), ("46219", 33.221, -119.882), ("46221", 33.855, -118.633), ("46232", 32.517, -117.425)]
@@ -87,7 +96,8 @@ def cells(lines):
     return np.clip(np.rint(I).astype(int), 0, NY - 1), np.clip(np.rint(J).astype(int), 0, NX - 1), np.array(W)
 
 with ThreadPoolExecutor(3) as ex:
-    S, F, C, N = ex.map(lambda a: build(*a), [("smooth", False, clear), ("front", True, clear), ("cloudless", True, None), ("specks", False, speck)])
+    S, F, C, N, W, H = ex.map(lambda a: build(*a), [("smooth", False, clear), ("front", True, clear), ("cloudless", True, None), ("specks", False, speck),
+                                                             ("slope", "slope", None), ("pinholes", "slope", pinholes)])
 sea = np.load(PIPE / "b_sea.npy"); off = sea & (np.load(PIPE / "b_ds.npy") > 0.6)
 from scipy.ndimage import distance_transform_edt   # noqa: E402
 
@@ -111,8 +121,16 @@ else:
     check("2c_nothing_is_drawn_away_from_the_front", w[away].sum() == 0, f"{w[away].sum():.0f} km")
     check("2d_nothing_is_drawn_under_the_cloud", w[under].sum() == 0, f"{w[under].sum():.0f} km")
 
-# ---------------- 3. next to no clear water ----------------
-check("3a_a_sharp_map_with_16_clear_pixels_stops_the_build", N["step"] == "big_model.py" and "clear pixels" in N["log"],
+# ---------------- 3. pinholes ----------------
+if W["code"] or H["code"]: check("3_the_slope_builds", False, (W, H))
+else:
+    km = lambda b: round(float(cells(b["brk"])[2].sum()))
+    lost = float((np.isnan(H["SC"]) & ~np.isnan(W["SC"])).sum() / (~np.isnan(W["SC"])).sum())
+    check("3a_control_the_slope_is_drawn_and_some_water_is_lost", km(W) > 300 and lost > 0.015, (km(W), lost))
+    check("3b_no_rings_around_lost_pixels", abs(km(H) - km(W)) <= 0.05 * km(W) and len(H["brk"]) <= len(W["brk"]) + 1, {"km": (km(H), km(W)), "lines": (len(H["brk"]), len(W["brk"]))})
+
+# ---------------- 4. next to no clear water ----------------
+check("4a_a_sharp_map_with_16_clear_pixels_stops_the_build", N["step"] == "big_model.py" and "clear pixels" in N["log"],
       N.get("log") or {"built a chart that says fromSharp": N["model"]["best"]["fromSharp"], "clear pixels a day": N["model"]["sharp_px"]})
 
 shutil.rmtree(work, ignore_errors=True)
