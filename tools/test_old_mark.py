@@ -33,6 +33,7 @@ def check(name, ok, info=None):
     global passes
     if ok: passes += 1; print(f"PASS {name}", flush=True)
     else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900]}", flush=True)
+TOP = "(e => ({ t: e.textContent.replace(/\\s+/g, ' ').trim(), yellow: e.classList.contains('adv'), said: e.getAttribute('aria-label') }))(document.querySelector('#stamp'))"
 LINE = "(() => { const n = document.querySelector('#tbNote'); return { t: n.textContent.trim(), warn: n.classList.contains('warn') }; })()"
 
 async def main():
@@ -92,6 +93,12 @@ async def main():
                 await pg.wait_for_timeout(200)
             south_line = await pg.evaluate(LINE)
             check(f"bajas_map_{name}", age in south_line["t"] and south_line["warn"] == marked and ("couldn’t check for a newer chart" in south_line["t"]) == saved and not errs, south_line)
+            # the label at the top names the map on screen: Baja's own day there, the chart's again back north (Dec 26, 2026)
+            south_top = await pg.evaluate(TOP); late = "3 days" in age or saved; short = age.split(",")[0]; old_ = re.search(r"\d+ days old", age)
+            check(f"the_label_at_the_top_names_bajas_day_{name}", south_top["t"].startswith(f"Baja temps {short}{' · ' + old_[0] if old_ else ' · 1 day old' if saved else ''}") and south_top["yellow"] == late and short in south_top["said"], south_top)
+            app = {"stats": {}}; change(app); north = "Temps Dec " + str(int(app["stats"]["fromSharp"][-2:]))
+            await pg.evaluate("sfcT.map.setView([32.85, -117.4], 9, { animate: false }) && 0"); await pg.wait_for_timeout(500); north_top = await pg.evaluate(TOP)
+            check(f"and_the_charts_again_back_north_{name}", north_top["t"].startswith(north), north_top)
             if saved:   # the newest day this phone has may not be the newest there is
                 await pg.evaluate("sfcT.map.setView([32.85, -117.4], 9, { animate: false }) && 0"); await pg.evaluate("document.querySelector('#srcPick [data-src=sat]').click()"); await pg.wait_for_timeout(1200); sat = await pg.evaluate(LINE)
                 check(f"a_picked_day_{name}_is_only_the_newest_on_this_phone", "(newest on this phone)" in sat["t"] and not sat["warn"], sat)
