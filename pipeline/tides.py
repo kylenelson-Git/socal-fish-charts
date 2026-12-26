@@ -5,7 +5,8 @@ NOAA CO-OPS tide predictions, the same highs and lows the app has always asked f
 120 days ahead. A prediction doesn't change, so a station is asked for again only when its table reaches less than 113 days ahead: 25
 requests a week. Every other build sends the last file out as it is, from the live site or the copy kept from run to run (in/tides.json).
 A station that fails keeps its last good table, and nothing is asked again for 20 hours, whatever went wrong; "not allowed" (403), "too many"
-(429) or three failures in a row stop the asking at once.
+(429) or three failures in a row stop the asking at once. The file is written before the first request and after each answer, so a build that is
+stopped half way, or a slow NOAA (three minutes at most), loses neither what came in nor the time of asking.
 
 The file: { v: 1, built, tried, st: { station: [from, to, first, [t, h, t, h, ...]] } }
   from, to   whole minutes since 1970, world time: the table holds every high and low between the two
@@ -22,8 +23,8 @@ API = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
 STATIONS = ("9410580", "TWC0419", "9410230", "TWC0413", "TWC0405", "9410120", "9410079", "9410092", "9410032", "TWC0463", "9410068", "9410660", "9410840",
             "9411065", "9411340", "9410971", "9410962", "9410988", "TWC0403", "TWC0401", "TWC0399", "TWC0397", "TWC0389", "9507601", "TWC0387")
 BACK, AHEAD, AGAIN = 2, 120, 113   # days: what a table covers, and the reach under which its station is asked again
-WAIT_H, APART_S, IN_A_ROW = 20, 1.0, 3
-GAP_MIN, LOW_FT, HIGH_FT = 30 * 60, -10, 30   # the longest time between a high and a low, and the heights that can be right (the upper Gulf's reach 20 feet)
+WAIT_H, APART_S, IN_A_ROW, ALL_S = 20, 1.0, 3, 180   # ALL_S: seconds for all of them, less than the step's own limit
+GAP_MIN, LOW_FT, HIGH_FT = 18 * 60, -10, 30   # the longest time between a high and a low (17.2 hours in the saved tables), and the heights that can be right (the upper Gulf's reach 20 feet)
 EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 minutes = lambda t: int((t - EPOCH).total_seconds() // 60)
 iso = lambda t: t.strftime("%Y-%m-%dT%H:%MZ")
@@ -61,6 +62,12 @@ def url(station, begin):
             f"&station={station}&time_zone=gmt&units=english&interval=hilo&format=json")
 
 
+def when(x):
+    """The time in one of the file's own marks, or None."""
+    try: t = dt.datetime.fromisoformat(x.replace("Z", "+00:00")); return t if t.tzinfo else None
+    except Exception: return None  # noqa: BLE001
+
+
 def read(raw, now):
     """(the good tables that still reach 2 days on, when NOAA was last asked) of a file's text; nothing from one that can't be read."""
     try: j = json.loads(raw); st = j["st"] if j["v"] == 1 else {}
@@ -71,9 +78,8 @@ def read(raw, now):
             events(st[s])
             if st[s][1] > minutes(now + dt.timedelta(days=2)): good[s] = st[s]   # (a day more than check.py asks for)
         except Exception: continue  # noqa: BLE001
-    try: tried = dt.datetime.fromisoformat(j["tried"].replace("Z", "+00:00"))
-    except Exception: tried = None  # noqa: BLE001
-    return good, tried if tried and tried.tzinfo and tried <= now + dt.timedelta(minutes=15) else None
+    tried = when(j.get("tried"))
+    return good, tried if tried and tried <= now + dt.timedelta(minutes=15) else None
 
 
 def ask_noaa(u):
@@ -94,7 +100,14 @@ def from_disk(path):
     except OSError: return None
 
 
-def main(now=None, ask=ask_noaa, live=live_copy, sleep=time.sleep, out=OUT, kept=KEPT):
+def write(raw, *paths):   # all of it or none: a build stopped in the middle of writing leaves the last one
+    for p in paths:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p + ".new", "wb") as f: f.write(raw)
+        os.replace(p + ".new", p)
+
+
+def main(now=None, ask=ask_noaa, live=live_copy, sleep=time.sleep, clock=time.monotonic, out=OUT, kept=KEPT):
     now = now or dt.datetime.now(dt.timezone.utc)
     begin = now.replace(hour=0, minute=0, second=0, microsecond=0) - dt.timedelta(days=BACK)
     have, tried, raws = {}, None, [live(), from_disk(kept)]   # of the two copies, each station's longer table and the later time of asking
@@ -105,25 +118,24 @@ def main(now=None, ask=ask_noaa, live=live_copy, sleep=time.sleep, out=OUT, kept
         if t and (tried is None or t > tried): tried = t
     due = [s for s in STATIONS if s not in have or have[s][1] < minutes(now + dt.timedelta(days=AGAIN))]
     asked = new = row = 0
+
+    def save(raw=None):
+        raw = raw or json.dumps({"v": 1, "built": iso(now), "tried": iso(tried) if tried else None, "st": {s: have[s] for s in STATIONS if s in have}}, separators=(",", ":")).encode()
+        write(raw, *([kept, out] if have else [kept]))
     if due and (tried is None or now - tried >= dt.timedelta(hours=WAIT_H)):
+        tried, end = now, clock() + ALL_S
+        save()
         for s in due:
             if asked: sleep(APART_S)
+            if clock() > end: print("tides: NOAA is slow: no more requests until tomorrow"); break
             asked += 1
-            try: have[s] = table(ask(url(s, begin)), begin); new += 1; row = 0
+            try: have[s] = table(ask(url(s, begin)), begin); new += 1; row = 0; save()
             except Exception as e:  # noqa: BLE001
                 row += 1; print(f"tides: {s}: {type(e).__name__}: {e}; its last good table stays")
                 if getattr(e, "code", None) in (403, 429) or row >= IN_A_ROW: print("tides: no more requests until tomorrow"); break
-        tried = now
-    if not asked:   # as it was, to the byte, when one of the two copies holds all of it
-        for raw in raws:
-            if raw and have and read(raw, now) == (have, tried) and len(json.loads(raw)["st"]) == len(have): break
-        else: raw = None
-    else: raw = None
-    if raw is None: raw = json.dumps({"v": 1, "built": iso(now), "tried": iso(tried) if tried else None, "st": {s: have[s] for s in STATIONS if s in have}}, separators=(",", ":")).encode()
-    os.makedirs(os.path.dirname(kept), exist_ok=True)
-    with open(kept, "wb") as f: f.write(raw)
+    else:   # as it was, to the byte, when one of the two copies holds all of it
+        save(next((raw for raw in raws if raw and have and read(raw, now) == (have, tried) and len(json.loads(raw)["st"]) == len(have) and when(json.loads(raw).get("built"))), None))
     if have:
-        with open(out, "wb") as f: f.write(raw)
         print(f"tides.json: {len(have)} of {len(STATIONS)} stations, through {iso(EPOCH + dt.timedelta(minutes=min(x[1] for x in have.values())))[:10]} at least; NOAA asked {asked} times, {new} new")
     else: print("::warning::tides.json: no station's table this run, so it stays out and phones ask NOAA")
     return 0

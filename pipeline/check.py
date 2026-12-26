@@ -425,7 +425,7 @@ def check_tides(d, live=False, now=None):
     """The highs and lows (tides.py): every table whole, and still reaching past today."""
     import tides
     if d.get("v") != 1 or not isinstance(d.get("st"), dict) or not d["st"]: return ["not the format the app reads"]
-    p, soon = [], tides.minutes((now or dt.datetime.now(dt.timezone.utc)) + dt.timedelta(days=1))
+    p, soon = [] if tides.when(d.get("built")) else ["doesn't say when it was made"], tides.minutes((now or dt.datetime.now(dt.timezone.utc)) + dt.timedelta(days=1))
     for s, x in d["st"].items():
         try: tides.events(x)
         except Exception as e: p.append(f"{s}: {e}"); continue  # noqa: BLE001

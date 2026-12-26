@@ -29,12 +29,13 @@ class Noaa:
         return json.dumps({"predictions": h(rows) if h else rows}).encode()
 class Place:
     def __init__(s): s.d = tempfile.mkdtemp(); s.out, s.kept, s.live, s.naps = os.path.join(s.d, "tides.json"), os.path.join(s.d, "in", "tides.json"), None, []
-    def run(s, noaa, now, live="as published", keep=True):
+    def run(s, noaa, now, live="as published", keep=True, **more):
         for f in (s.out,) + (() if keep else (s.kept,)):   # every build starts from the repository: no file of the last one but the kept copy
             if os.path.exists(f): os.remove(f)
-        with contextlib.redirect_stdout(io.StringIO()) as o: s.code = tides.main(now=now, ask=noaa, live=lambda: s.live if live == "as published" else live, sleep=s.naps.append, out=s.out, kept=s.kept)
+        with contextlib.redirect_stdout(io.StringIO()) as o: s.code = tides.main(now=now, ask=noaa, live=lambda: s.live if live == "as published" else live, sleep=s.naps.append, out=s.out, kept=s.kept, **more)
         s.said = o.getvalue(); s.raw = open(s.out, "rb").read() if os.path.exists(s.out) else None; s.live = s.raw or s.live
         return json.loads(s.raw) if s.raw else None
+look = lambda x, now=NOW: gate.check_tides(x, now=now)
 rows = lambda d, st: [((dt.datetime(1970, 1, 1) + dt.timedelta(minutes=m)).strftime(F), v, k) for m, v, k in tides.events(d["st"][st])]
 want = lambda st: [(t, float(v), k) for t, v, k in BOOK["gmt"][st]]
 
@@ -82,16 +83,46 @@ p = Place(); n = Noaa(down); d = p.run(n, NOW); check("the_first_build_with_noaa
 n = Noaa(); p.run(n, NOW + dt.timedelta(hours=1)); check("and_waits_a_day_too", not n.asked and p.raw is None, len(n.asked))
 p = Place(); p.run(Noaa(), NOW); d = p.run(Noaa(down), NOW + 125 * DAY); check("a_table_that_ran_out_goes", d is None, d and list(d["st"]))
 
+# ---- stopped half way, or NOAA slow: what came in is kept, and so is when it was asked
+class Killed(BaseException): pass
+def killed_at(k, how=None):
+    n = Noaa(how); f = lambda u: (_ for _ in ()).throw(Killed()) if len(n.asked) == k else n(u); return n, f
+for why, start in (("the_first_build", False), ("a_later_one", True)):
+    p = Place(); now = NOW
+    if start: p.run(Noaa(), NOW); now = week
+    n, f = killed_at(7)
+    try: p.run(f, now)
+    except Killed: pass
+    d = json.load(open(p.out)) if os.path.exists(p.out) else {"st": {}}; new = [s for s in d["st"] if d["st"][s][0] == tides.minutes(now.replace(hour=0) - 2 * DAY)]
+    check(f"{why}_stopped_half_way_keeps_what_came_in", len(new) == 7 and len(d["st"]) == (25 if start else 7) and look(d, now) == [], [len(new), len(d["st"])])
+    m = Noaa(); d = p.run(m, now + dt.timedelta(hours=1), live=None); check(f"{why}_and_asks_nothing_the_next_hour", not m.asked and d and len(d["st"]) == (25 if start else 7), len(m.asked))
+    m = Noaa(); d = p.run(m, now + DAY, live=None); check(f"{why}_and_the_rest_the_next_day", len(m.asked) == 18 and d and len(d["st"]) == 25, len(m.asked))
+p = Place(); p.run(Noaa(), NOW); n = Noaa(); s = [0.0]
+def slow(u): s[0] += 28; return n(u)
+d = p.run(slow, week, clock=lambda: s[0]); check("a_slow_noaa_is_given_three_minutes", 6 <= len(n.asked) <= 8 and len(d["st"]) == 25, len(n.asked))
+# two copies, the site's and the kept one: of each station the longer table, and the later time of asking
+def two(at): p = Place(); p.run(Noaa(), at); return p.raw
+old, new = two(NOW), two(week)
+for why, a, b in (("site", new, old), ("kept", old, new)):
+    p = Place(); os.makedirs(os.path.dirname(p.kept)); open(p.kept, "wb").write(b); n = Noaa(); d = p.run(n, week + dt.timedelta(hours=2), live=a); check(f"the_longer_table_wins_from_the_{why}", not n.asked and p.raw == new, len(n.asked))
+late_try = json.loads(old); late_try["tried"] = tides.iso(week)
+for why, a, b in (("site", json.dumps(late_try).encode(), old), ("kept", old, json.dumps(late_try).encode())):
+    p = Place(); os.makedirs(os.path.dirname(p.kept)); open(p.kept, "wb").write(b); n = Noaa(); p.run(n, week + dt.timedelta(hours=2), live=a); check(f"the_later_time_of_asking_wins_from_the_{why}", not n.asked, len(n.asked))
+for bad_built in ("junk", None, 5):
+    x = dict(json.loads(old), built=bad_built); p = Place(); n = Noaa(); d = p.run(n, NOW + dt.timedelta(hours=2), live=json.dumps(x).encode()); check(f"a_file_that_says_{bad_built}_for_when_is_made_again", not n.asked and d and d["built"] == "2026-12-26T09:00Z" and len(d["st"]) == 25 and look(x), [d and d["built"], look(x)])
+
 # ---- what counts as damaged
 ok = lambda r: json.dumps({"predictions": r}).encode(); R = [{"t": t, "v": v, "type": k} for t, v, k in BOOK["gmt"]["TWC0419"]]
-cases = {"not_json": b"<html>", "an_error": b'{"error":{"message":"No Predictions data was found."}}', "nothing": ok([]), "two_highs_in_a_row": ok(R[:10] + R[11:]), "cut_short": ok(R[:400]), "starts_late": ok(R[8:]),
+hours = lambda i, j: (dt.datetime.strptime(R[j]["t"], F) - dt.datetime.strptime(R[i]["t"], F)).total_seconds() / 3600
+hole = next(i for i in range(60, 300) if 18.2 < hours(i, i + 3) < 20)   # one low and the high after it gone: the likeliest hole
+check("no_real_wait_is_that_long", max((dt.datetime.strptime(b[0], F) - dt.datetime.strptime(a[0], F)).total_seconds() / 3600 for r in BOOK["gmt"].values() for a, b in zip(r, r[1:])) < tides.GAP_MIN / 60 - .5)
+cases = {"one_low_and_high_gone": ok(R[:hole + 1] + R[hole + 3:]), "the_last_five_gone": ok(R[:-5]), "the_first_five_gone": ok(R[5:]), "not_json": b"<html>", "an_error": b'{"error":{"message":"No Predictions data was found."}}', "nothing": ok([]), "two_highs_in_a_row": ok(R[:10] + R[11:]), "cut_short": ok(R[:400]), "starts_late": ok(R[8:]),
          "a_hole": ok(R[:100] + R[108:]), "out_of_order": ok([R[2], R[1], R[0]] + R[3:]), "a_height_of_40_feet": ok([dict(R[0], v="40.1")] + R[1:]), "no_height": ok([dict(R[0], v="")] + R[1:]), "not_a_number": ok([dict(R[0], v="NaN")] + R[1:]), "another_kind": ok([dict(R[0], type="HH")] + R[1:])}
 for why, raw in cases.items():
     p = Place(); d = p.run(Noaa({"TWC0419": raw}), NOW); check(f"refused_{why}", d and "TWC0419" not in d["st"] and len(d["st"]) == 24, d and len(d["st"]))
 
 # ---- the last look before it goes out (check.py), the timer's quick runs (lanes.py), and the request count (polite.py)
 p = Place(); d = p.run(Noaa(), NOW); late = json.loads(p.raw); cut = json.loads(p.raw); cut["st"]["TWC0419"][3] = cut["st"]["TWC0419"][3][:-3]; gone = json.loads(p.raw); gone["st"] = {}
-look = lambda x, now=NOW: gate.check_tides(x, now=now)
 check("a_good_one_passes_the_last_look", look(d) == [], look(d)); check("a_damaged_one_doesnt", look(cut) and look(gone) and look({"v": 2}) and look(late, NOW + 130 * DAY), [look(cut), look(gone)])
 check("the_publish_checks_read_it", re.search(r'\("tides\.json", check_tides, False\)', open(os.path.join(ROOT, "pipeline/check.py")).read()) is not None)
 check("quick_runs_carry_it", "tides.json" in lanes.CARRY["quick"] and "tides.json" not in lanes.CARRY["hourly"], lanes.CARRY)

@@ -4293,26 +4293,30 @@ function moon(date) {   // mean lunar phase: good to about half a day
 }
 // The tide file (data/tides.json, made by pipeline/tides.py): every station's highs and lows from 2 days back to 120 days ahead, the same file for everyone.
 // A prediction doesn't change, so the copy on the phone is good for every day in it, with no signal too. It is asked for at most once a day, and it is the
-// app's own: no other site's gate or plan is asked about it. A file that is missing, damaged, slow or nearly used up is passed over, and NOAA is asked as before
-const BOOK = 'data/tides.json', BOOK_AGAIN = 20 * 36e5, BOOK_RETRY = 6e5, BOOK_WAIT = 5000, BOOK_LEFT = 7 * 864e5;
-let tideBook = null, bookKept = null, bookGet = null, bookFrom = 0, bookTried = 0;
+// app's own: no other site's gate or plan is asked about it. A file that is missing, damaged, slow or nearly used up is passed over, and NOAA is asked as before.
+// The phone's copy has a small database of its own, and only a file that was read through goes in: the day's data that sw.js and native.js keep is only known to be
+// JSON, and the iPhone app's pages can't use the browser's cache
+const BOOK = 'data/tides.json', BOOK_AGAIN = 20 * 36e5, BOOK_RETRY = 6e5, BOOK_WAIT = 5000, BOOK_LEFT = 7 * 864e5, BOOK_GAP = 18 * 60;   // the longest minutes between a high and a low (17.2 hours in NOAA's tables; pipeline/tides.py has the same)
+let tideBook = null, bookIn = 0, bookKept = null, bookGet = null, bookFrom = 0, bookTried = 0;
 function readBook(j) {   // { built, st: Map(station: { from, to, ev: [[ms, feet, high or not]] }) }, or null when anything in it can't be right
   try { if (j.v !== 1 || !Number.isFinite(Date.parse(j.built))) return null; const st = new Map();
     for (const [id, [a, b, first, d]] of Object.entries(j.st)) { let t = a; const ev = []; if (![a, b].every(Number.isInteger) || !(first === 0 || first === 1) || !Array.isArray(d) || !d.length || d.length % 2) return null;
-      for (let i = 0; i < d.length; i += 2) { if (!Number.isInteger(d[i]) || !Number.isInteger(d[i + 1]) || d[i] < (i ? 1 : 0) || d[i] > 1800 || d[i + 1] < -1e4 || d[i + 1] > 3e4) return null; t += d[i]; ev.push([t * 6e4, d[i + 1] / 1000, i / 2 % 2 === first ? 0 : 1]); }
-      if (b < t || b - t > 1800) return null; st.set(id, { from: a * 6e4, to: b * 6e4, ev }); }
+      for (let i = 0; i < d.length; i += 2) { if (!Number.isInteger(d[i]) || !Number.isInteger(d[i + 1]) || d[i] < (i ? 1 : 0) || d[i] > BOOK_GAP || d[i + 1] < -1e4 || d[i + 1] > 3e4) return null; t += d[i]; ev.push([t * 6e4, d[i + 1] / 1000, i / 2 % 2 === first ? 0 : 1]); }
+      if (b < t || b - t > BOOK_GAP) return null; st.set(id, { from: a * 6e4, to: b * 6e4, ev }); }
     return st.size ? { built: Date.parse(j.built), to: Math.min(...[...st.values()].map(x => x.to)), st } : null; } catch (e) { return null; }
 }
+const bookStore = (mode, ms, fn) => new Promise((res, rej) => { const h = setTimeout(() => rej(new Error('no answer')), ms), r = indexedDB.open('sfc-tides', 1); r.onupgradeneeded = () => r.result.createObjectStore('book'); r.onerror = () => rej(r.error);
+  r.onsuccess = () => { const db = r.result, end = (f, v) => { clearTimeout(h); db.close(); f(v); }; try { const tx = db.transaction('book', mode), q = fn(tx.objectStore('book')); tx.oncomplete = () => end(res, q.result); tx.onabort = () => end(rej, tx.error); } catch (e) { end(rej, e); } }; });
 async function bookAsk() {   // the newer one from the site. It goes on after the wait below is over, and serves the next time
   const ctl = new AbortController(), stop = setTimeout(() => ctl.abort(), 9e4);
   try { const r = await fetch(BOOK, { cache: 'no-cache', signal: ctl.signal }); if (!r.ok) throw new Error(`HTTP ${r.status}`); const text = await r.text(), b = readBook(JSON.parse(text)); if (!b) throw new Error('not a tide file');
     if (tideBook && b.built < tideBook.built) return;   // an old copy on its way
     tideBook = b; if (r.headers.get('X-SFC-Saved') == null) store.set('bookAt', Date.now());
-    if ('caches' in window) await (await caches.open('sfc-data')).put(new URL(BOOK, location).href, new Response(text, { headers: { 'Content-Type': 'application/json' } }));   // (sw.js keeps the day's data there. It isn't in charge yet the first time the app opens)
+    bookStore('readwrite', 2e4, s => s.put(text, 'tides')).then(() => { bookIn = b.built; }, e => console.warn('tides.json not kept', e.message));   // bookIn: that one is on the phone for good. With no room it isn't, and nobody is told that it is. (Nobody waits for the writing)
   } catch (e) { console.warn('tides.json', e.message); } finally { clearTimeout(stop); }
 }
 async function bookReady() {   // the copy on the phone first; the site's when there is none or a day has gone by. Nobody waits over 5 seconds for it, or at all while the copy here will do
-  await (bookKept || (bookKept = (async () => { try { const r = 'caches' in window && await (await caches.open('sfc-data')).match(BOOK, { ignoreSearch: true }); if (r) tideBook = readBook(await r.json()); } catch (e) { /* none kept */ } })()));
+  await (bookKept || (bookKept = bookStore('readonly', 2000, s => s.get('tides')).then(x => { const b = x ? readBook(JSON.parse(x)) : null; if (b) { bookIn = b.built; if (!tideBook) tideBook = b; } }).catch(() => { /* none kept */ })));
   const now = Date.now(), age = now - store.get('bookAt', 0), will = () => tideBook && tideBook.to > now + BOOK_LEFT;
   if (!bookGet && navigator.onLine !== false && (!tideBook || age < 0 || age > BOOK_AGAIN) && Math.abs(now - bookTried) > BOOK_RETRY) { bookFrom = bookTried = now; bookGet = bookAsk().finally(() => { bookGet = null; }); }
   if (bookGet && !will()) await Promise.race([bookGet, new Promise(ok => setTimeout(ok, Math.max(0, bookFrom + BOOK_WAIT - now)))]);
@@ -4348,8 +4352,9 @@ function tideRun(id) {
   if (!run || run.from > today || run.to < today) return null;
   run.data.sort((a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 : 0); return run;
 }
-const tideDays = id => { const b = tideBook && tideBook.st.get(id); if (b && b.to > Date.now() + 4 * 864e5) return `through ${fmtWkd.format(b.to - 864e5)}, ${fmtMonDay.format(b.to - 864e5)}`;   // its last whole day
-  const run = tideRun(id), n = run ? Math.round((Date.parse(run.to) - Date.parse(laDay(new Date()))) / 864e5) : -1; return n < 0 ? '' : n < 1 ? 'today' : n < 2 ? 'today and tomorrow' : 'today and the next 2 days'; };
+const tideDays = id => { const b = tideBook && bookIn >= tideBook.built ? tideBook.st.get(id) : null, today = laDay(new Date()), last = b ? b.to - 864e5 : 0, run = tideRun(id), end = [b ? laDay(new Date(last)) : '', run ? run.to : ''].sort()[1];   // last: in the file's last whole day
+  if (b && end > today && !(run && run.to >= end)) return `through ${fmtWkd.format(last)}, ${fmtMonDay.format(last)}`;
+  const n = end ? Math.round((Date.parse(end) - Date.parse(today)) / 864e5) : -1; return n < 0 ? '' : n < 1 ? 'today' : n < 2 ? 'today and tomorrow' : 'today and the next 2 days'; };
 let tideGot = '', tideOut = false;   // the table asked for that is in, and whether one is on its way
 const tideDue = () => !!tideFor && !tideFor.endsWith(laDay(new Date(Date.now() - 864e5)).replace(/-/g, ''));   // the harbor's table isn't today's: the whole date, not the day of the month (a month asleep)
 async function loadTides() {
@@ -7531,20 +7536,20 @@ const TIDE_ST = [['9410580', 'Newport Bay Entrance', 33.6033, -117.883], ['TWC04
 const nearestTide = (lat, lon) => { let b = null; for (const s of TIDE_ST) { const d = map.distance([lat, lon], [s[2], s[3]]); if (!b || d < b.d) b = { id: s[0], name: s[1], d }; } return b; };
 const tideMem = {}, tideBusy = {};
 const tideSpan = begin => { const a = Date.UTC(+begin.slice(0, 4), +begin.slice(4, 6) - 1, +begin.slice(6)); return [a, a + 96 * 36e5]; };
-async function tideEvents(id, when, noBook) {   // hi/lo events [utc ms, ft, isHigh] from the day before `when` through about 3 days after
+async function tideEvents(id, when, ask) {   // hi/lo events [utc ms, ft, isHigh] from the day before `when` through about 3 days after. ask: from NOAA, whatever is here already
   const p = laParts(new Date(when - 864e5)), begin = `${p.year}${p.month}${p.day}`, key = `tg.${id}.${begin}`;
-  if (tideMem[key]) return tideMem[key];
+  if (tideMem[key] && !ask) return tideMem[key];
   if (tideBusy[key]) return tideBusy[key];   // already on its way: share that one download
-  return (tideBusy[key] = tideLoad(id, when, begin, key, noBook).finally(() => { delete tideBusy[key]; }));
+  return (tideBusy[key] = tideLoad(id, when, begin, key, ask).finally(() => { delete tideBusy[key]; }));
 }
 // data manners (Kyle, Dec 13: "Don't want to bug them if we don't have to"): requests counted per host this visit (sfcT.net), and a 403 or 429 from
 // NOAA's tide service pauses the requests that can wait (the tables saved ahead, the Log book's fill-in) for a day
 const NET = {}, netCount = u => { try { const h = new URL(u).host; NET[h] = (NET[h] || 0) + 1; } catch (e) { /* not a URL */ } };
 const TIDE_PAUSE_MS = 864e5, tidePaused = () => Date.now() < store.get('tgPause', 0);
-async function tideLoad(id, when, begin, key, noBook) {
-  let ev = store.get(key, null);
+async function tideLoad(id, when, begin, key, ask) {
+  let ev = ask ? null : store.get(key, null);
   if (!ev) {
-    await bookReady(); ev = noBook ? null : bookTides(id, ...tideSpan(begin)); let j;
+    await bookReady(); ev = ask ? null : bookTides(id, ...tideSpan(begin)); let j;
     const url = `${CFG.tideApi}?product=predictions&application=SoCalFishCharts&begin_date=${begin}&range=96&datum=MLLW&station=${id}&time_zone=gmt&units=english&interval=hilo&format=json`;
     if (!ev) try { netCount(url); j = await fetch(url).then(r => { if (!r.ok) { const er = new Error(`tide predictions: HTTP ${r.status}`); er.status = r.status; if (r.status === 403 || r.status === 429) store.set('tgPause', Date.now() + TIDE_PAUSE_MS); throw er; } return r.json(); }); }
     catch (e) {   // no signal offshore (or the service said no): any saved table for this station that covers the time will do (each covers 4 days)
@@ -7561,12 +7566,17 @@ async function tideLoad(id, when, begin, key, noBook) {
   }
   return (tideMem[key] = ev);
 }
+async function tideHere(id, when) {   // a table that takes no request to NOAA
+  const p = laParts(new Date(when - 864e5)), begin = `${p.year}${p.month}${p.day}`, key = `tg.${id}.${begin}`; if (tideMem[key] || store.get(key, null)) return true;
+  await bookReady(); return !!bookTides(id, ...tideSpan(begin));
+}
 async function tideAt(lat, lon, when) {
   const st = nearestTide(lat, lon); if (!st || st.d > 75 * 1852) return null;   // (another coast's tide would be wrong, not rough)
-  // privacy: if this station's table isn't saved yet, nor in the tide file (the same for everyone), load every station's table at once, so no request points at where you are
-  const p = laParts(new Date(when - 864e5)), key = `tg.${st.id}.${p.year}${p.month}${p.day}`;
-  if (!tideMem[key] && !store.get(key, null)) { await bookReady(); if (!bookTides(st.id, ...tideSpan(key.slice(-8)))) await Promise.all(TIDE_ST.map(s => tideEvents(s[0], when, true).catch(() => null))); }
-  return tideFrom(st, await tideEvents(st.id, when), when);
+  // privacy: if this station's table isn't here, nor in the tide file (the same for everyone), every station's table is asked for, at once and only once, the ones
+  // that are here too: neither a request nor a gap in the list points at where you are
+  if (await tideHere(st.id, when)) return tideFrom(st, await tideEvents(st.id, when), when);
+  let ev = null, why = null; await Promise.all(TIDE_ST.map(s => tideEvents(s[0], when, true).then(x => { if (s[0] === st.id) ev = x; }, e => { if (s[0] === st.id) why = e; })));
+  if (!ev) throw why; return tideFrom(st, ev, when);
 }
 function tideFrom(st, ev, when) {   // the tide at `when` from a station's hi/lo table
   for (let k = 0; k < ev.length - 1; k++) if (ev[k][0] <= when && when <= ev[k + 1][0]) {
@@ -7587,11 +7597,11 @@ const fmtHrs = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)}h ${String(m % 6
 const tideWord = td => td.rising ? 'incoming' : 'outgoing';
 const tideText = td => !td ? '—' : `${tideWord(td)}, ${fmtHrs(td.sinceMin)} after ${td.since} (${td.ft.toFixed(1)} ft${td.swing != null ? `, ${td.swing} ft swing` : ''})`;
 const MOON_ICON = { 'New moon': '🌑', 'Waxing crescent': '🌒', 'First quarter': '🌓', 'Waxing gibbous': '🌔', 'Full moon': '🌕', 'Waning gibbous': '🌖', 'Last quarter': '🌗', 'Waning crescent': '🌘' };
-// save the day's tide tables for every station while there's signal, so catches logged offshore still get their tide
+// save the day's tide tables for every station while there's signal, so catches logged offshore still get their tide. Told to wait (tidePaused): only from the tide file
 function tidePrefetch() {
-  const today = laDay(new Date()); if (navigator.onLine === false || store.get('tgDay', '') === today || (tidePaused() && !tideBook)) return;
+  const today = laDay(new Date()); if (navigator.onLine === false || store.get('tgDay', '') === today) return;
   let left = TIDE_ST.length, ok = 0;
-  TIDE_ST.forEach((st, i) => setTimeout(() => tideEvents(st[0], Date.now()).then(() => ok++, () => {}).finally(() => { if (!--left && ok === TIDE_ST.length) store.set('tgDay', today); }), 300 * i));
+  TIDE_ST.forEach((st, i) => setTimeout(() => (tidePaused() ? tideHere(st[0], Date.now()) : Promise.resolve(true)).then(yes => { if (!yes) throw new Error('not now'); return tideEvents(st[0], Date.now()); }).then(() => ok++, () => {}).finally(() => { if (!--left && ok === TIDE_ST.length) store.set('tgDay', today); }), 300 * i));
 }
 function sunPhase(lat, lon, when) {
   const d = new Date(when), p = laParts(d), s = sunTimes(new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 20)), lat, lon), t = +d, mn = x => Math.round(x / 6e4);

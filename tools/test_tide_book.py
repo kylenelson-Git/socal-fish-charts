@@ -35,7 +35,7 @@ def pacific(st, day0, days=4, move=0):   # [[day and time in Pacific, feet, high
     return o
 async def phone(b, file=FILE, noaa=True, port=0, keep=None, extra=""):
     ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2 if SHOTS else 1, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
-    ctx.file, ctx.noaa, ctx.asked, ctx.files = file, noaa, [], []
+    ctx.file, ctx.noaa, ctx.asked, ctx.files, ctx.says = file, noaa, [], [], {}
     st = {"sfc.state": {"mode": "gray", "cur": "off", "port": port}, "sfc.ver": "9.9.9", "sfc.tipsSeen": 1, "sfc.portSet": 1}
     await ctx.add_init_script("if (!localStorage.getItem('seeded')) { localStorage.setItem('seeded', '1'); localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); for (const [k, v] of Object.entries(%s)) localStorage.setItem(k, JSON.stringify(v)); }" % json.dumps(st) + extra)
     await fresh_data(ctx)
@@ -44,7 +44,7 @@ async def phone(b, file=FILE, noaa=True, port=0, keep=None, extra=""):
         if f == "never": return   # it never answers
         if f is None: await route.abort()
         elif isinstance(f, int): await route.fulfill(status=f, body="no")
-        else: await route.fulfill(content_type="application/json", body=f)
+        else: await route.fulfill(content_type="application/json", body=f, headers=ctx.says)
     async def noaa_(route):
         q = dict(x.split("=", 1) for x in route.request.url.split("?")[1].split("&")); ctx.asked.append(q["station"])
         if not ctx.noaa: await route.abort(); return
@@ -106,9 +106,53 @@ async def instead(b):   # the file can't be used: NOAA is asked, as before
             check(f"{why}_asks_noaa", await pg.evaluate(NOAA_S) and "TWC0419" in ctx.asked, [ctx.asked[:3], await pg.evaluate(LIST)]); await ctx.close()
     gate = asyncio.Semaphore(3); await asyncio.gather(*(one(*c) for c in cases.items()))
     ctx = await phone(b, file=json.dumps(end), noaa=False); pg = await tab(ctx, wait=2000); got = await pg.evaluate(LIST); want = pacific("TWC0419", dt.date(2026, 12, 25)); check("ending_within_7_days_and_noaa_down_still_shows", same(got, want), got[:3]); await ctx.close()
-    # a damaged newer one never takes a good one's place
-    ctx = await phone(b, noaa=False); pg = await tab(ctx); await pg.close(); ctx.file = json.dumps(cut); pg = await tab(ctx, NOW + dt.timedelta(days=2)); await pg.close(); ctx.file = None
+    # a damaged newer one never takes a good one's place, also when the offline code (sw.js) or the iPhone app (native.js) kept it: they only look whether it can be read
+    ctx = await phone(b, noaa=False); pg = await tab(ctx); await pg.close(); ctx.file = json.dumps(cut); pg = await tab(ctx, NOW + dt.timedelta(days=2))
+    await pg.evaluate("t => caches.open('sfc-data').then(c => c.put(new URL('data/tides.json', location).href, new Response(t, { headers: { 'Content-Type': 'application/json' } })))", ctx.file); await pg.close(); ctx.file = None
     pg = await tab(ctx, NOW + dt.timedelta(days=40)); got = await pg.evaluate(LIST); check("a_damaged_newer_file_never_replaces_a_good_one", same(got, pacific("TWC0419", dt.date(2027, 2, 3))), got[:3]); await ctx.close()
+
+READY = r"(sfcT.tides.boat(), (document.querySelector('#boatList').textContent.match(/Tides(: not saved yet| at San Clemente, (through \w+, \w+ \d+|today and tomorrow|today and the next 2 days|today))/) || [''])[0])"
+OFF = "Object.defineProperty(navigator, 'onLine', { get: () => !localStorage.getItem('off') });"
+QUIET = "localStorage.setItem('sfc.tgDay', JSON.stringify('2026-12-26'));"   # the day's tables count as saved ahead, so only what a catch asks for is asked
+async def storage(b):   # where the copy is kept, and what's said about it
+    # the iPhone app: its pages have an address the browser's cache refuses
+    ctx = await phone(b, noaa=False, extra=OFF + "Cache.prototype.put = () => Promise.reject(new TypeError('scheme'));"); pg = await tab(ctx); said = await pg.evaluate(READY); await pg.evaluate("localStorage.setItem('off', '1')"); await pg.close(); ctx.file = None
+    pg = await tab(ctx, NOW + dt.timedelta(days=40)); got = await pg.evaluate(LIST); check("the_iphone_app_has_it_with_no_signal", "through Fri, Apr 23" in said and same(got, pacific("TWC0419", dt.date(2027, 2, 3))), [said, got[:2]]); await pg.close()
+    # its last days, no signal
+    pg = await tab(ctx, NOW + dt.timedelta(days=116)); said = await pg.evaluate(READY); check("the_last_days_are_said_too", "through Fri, Apr 23" in said, said); await pg.close()
+    pg = await tab(ctx, NOW + dt.timedelta(days=118)); said = await pg.evaluate(READY); check("the_last_day_is_today", said.rstrip().endswith("today"), said); await ctx.close()
+    # no room on the phone: tides show now, and nothing is promised for later
+    ctx = await phone(b, noaa=False, extra="const no = () => { throw new DOMException('full', 'QuotaExceededError'); }, put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (...a) { return this.name === 'book' ? no() : put.apply(this, a); }; Cache.prototype.put = async () => no();")
+    pg = await tab(ctx); said = await pg.evaluate(READY); check("no_room_promises_nothing", same(await pg.evaluate(LIST), pacific("TWC0419", dt.date(2026, 12, 25))) and "through" not in said, said); await ctx.close()
+    # storage that never answers
+    ctx = await phone(b, noaa=False, extra="const op = IDBFactory.prototype.open; IDBFactory.prototype.open = function (n, v) { return n === 'sfc-tides' ? {} : op.call(this, n, v); }; const co = CacheStorage.prototype.open; CacheStorage.prototype.open = function (n) { return n === 'sfc-data' ? new Promise(() => {}) : co.call(this, n); };")
+    pg = await tab(ctx, wait=4000); check("storage_that_never_answers_holds_nothing_up", same(await pg.evaluate(LIST), pacific("TWC0419", dt.date(2026, 12, 25))), [await pg.evaluate("sfcT.tides.data"), ctx.files, ctx.asked]); await ctx.close()
+
+async def asking(b):   # who is asked, and how often
+    cut = json.loads(FILE); cut["st"] = {k: v for k, v in cut["st"].items() if k not in ("9410230", "TWC0403")}; cut = json.dumps(cut)
+    ends = json.loads(FILE)   # every table ending on January 1
+    for x in ends["st"].values():
+        t, n = x[0], 0
+        while t + x[3][n] <= x[0] + 8 * 1440: t += x[3][n]; n += 2
+        x[1], x[3] = x[0] + 8 * 1440, x[3][:n]
+    PAUSED = "if (!localStorage.getItem('sfc.tgPause')) localStorage.setItem('sfc.tgPause', String(%d));" % ((NOW + dt.timedelta(hours=20)).timestamp() * 1000)
+    async def paused(why, f, most):
+        ctx = await phone(b, file=f, extra=PAUSED); pg = await tab(ctx, wait=21000); check(f"told_to_wait_{why}", len(ctx.asked) <= most, ctx.asked); return ctx, pg
+    ctx, pg = await paused("and_the_file_lacks_two", cut, 0); n = await pg.evaluate("Object.keys(localStorage).filter(k => k.startsWith('sfc.tg.')).length"); check("the_others_are_saved_from_the_file", n == 23, n); await ctx.close()
+    ctx, pg = await paused("and_the_file_is_nearly_used_up", json.dumps(ends), 1); await ctx.close()   # (the harbor's own table, which the screen needs now)
+    # told to wait in the middle of saving ahead: the rest isn't asked
+    ctx = await phone(b, file=None); await ctx.route(re.compile(r"tidesandcurrents.*time_zone=gmt"), lambda r: (ctx.asked.append("429"), asyncio.ensure_future(r.fulfill(status=429, headers={"Access-Control-Allow-Origin": "*"}, body="")))[1])
+    pg = await tab(ctx, wait=23000); check("told_to_wait_half_way_stops_the_rest", ctx.asked.count("429") <= 3, ctx.asked.count("429")); await ctx.close()
+    # a catch with no file: every station, so no request says where
+    every = sorted(tides.STATIONS); CATCH = "sfcT.num.tideAt(34.02, -119.7, Date.now()).then(t => t && t.id, e => 'none')"
+    ctx = await phone(b, file=None, extra=QUIET); pg = await tab(ctx); ctx.asked.clear(); got = await pg.evaluate(CATCH); check("a_catch_with_no_file_asks_for_every_station", got == "9410971" and sorted(ctx.asked) == every, sorted(ctx.asked)); await ctx.close()
+    ctx = await phone(b, file=None, noaa=False, extra=QUIET); pg = await tab(ctx); ctx.asked.clear(); got = await pg.evaluate(CATCH); await pg.wait_for_timeout(500); check("and_none_twice_when_noaa_is_down", got == "none" and sorted(ctx.asked) == every, sorted(ctx.asked)); await ctx.close()
+    ctx = await phone(b, extra=QUIET); pg = await tab(ctx); one = await pg.evaluate("sfcT.num.tideAt(33.2, -117.6, Date.now()).then(t => t.id)"); await pg.close(); ctx.file = cut.replace("9410971", "9410999"); ctx.asked.clear()
+    pg = await tab(ctx, NOW + dt.timedelta(hours=9)); await pg.evaluate("indexedDB.deleteDatabase('sfc-tides'); caches.delete('sfc-data')"); await pg.close(); ctx.file = None
+    pg = await tab(ctx, NOW + dt.timedelta(hours=9)); ctx.asked.clear(); got = await pg.evaluate(CATCH); check("an_earlier_catch_leaves_no_gap_in_the_list", one == "TWC0419" and got == "9410971" and sorted(ctx.asked) == every, sorted(set(every) - set(ctx.asked))); await ctx.close()
+    # our own site: a copy marked as an old one, or a clock that was wrong, doesn't count as asked today
+    ctx = await phone(b, noaa=False); ctx.says = {"X-SFC-Saved": "1"}; pg = await tab(ctx); await pg.close(); ctx.says = {}; pg = await tab(ctx, NOW + dt.timedelta(hours=1)); await pg.close(); pg = await tab(ctx, NOW + dt.timedelta(hours=2)); check("an_old_copy_doesnt_count_as_asked", len(ctx.files) == 2, len(ctx.files)); await ctx.close()
+    ctx = await phone(b, noaa=False); pg = await tab(ctx); await pg.evaluate("localStorage.setItem('sfc.bookAt', String(Date.now() + 40 * 864e5))"); await pg.close(); pg = await tab(ctx, NOW + dt.timedelta(hours=1)); check("a_clock_that_was_wrong_doesnt_stop_it", len(ctx.files) == 2, len(ctx.files)); await ctx.close()
 
 async def signed_out(b):   # another site's gate says no to the ocean data: tides go on
     ctx = await phone(b)
@@ -125,6 +169,6 @@ async def main():
         async def part(f):
             try: await f(b)
             except Exception as e: check(f.__name__, False, repr(e))
-        await asyncio.gather(*(part(f) for f in (the_file, clocks, instead, signed_out))); await b.close()
+        await asyncio.gather(*(part(f) for f in (the_file, clocks, instead, storage, asking, signed_out))); await b.close()
     check("no_errors", not errs, errs[:4]); print("FAILS", fails or "none"); sys.exit(1 if fails else 0)
 asyncio.run(main())
