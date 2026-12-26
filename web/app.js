@@ -2798,7 +2798,8 @@ function driftHarbor(p) {
 }
 function driftOn() {   // what drift.js needs from here
   const day = () => new Date(), groundfish = () => GEA_TARGETS.has(areaFish()), ownBad = new Set(); let mpaAsk = 0;
-  DRIFT = window.SFCDrift ? SFCDrift.attach({ map, esc, COMPASS, locBtn, locHelp, fixTime, boatFix, boatDone, boatTrouble, wakeOn, wakeOff, toastUndo, startNav, stopNav, navHide, depthDoubt, groundfish, gea: inGroundfishArea, mexico: inMexico,
+  DRIFT = window.SFCDrift ? SFCDrift.attach({ map, esc, COMPASS, locBtn, locHelp, fixTime, boatFix, boatDone, boatTrouble, wakeOn, wakeOff, toastUndo, startNav, stopNav, navHide, depthDoubt, groundfish, gea: inGroundfishArea, geas: GEA_RINGS.map(r => ({ name: 'Groundfish Exclusion Area', noTake: true, rings: [r] })), keep: k => store.set('drift', k), kept: () => store.get('drift', null),
+    covered: e => { const n = $('#navbar'); if (!navTo || navTo.hid || e.hidden || !n.getClientRects().length) return false; const a = n.getBoundingClientRect(), b = e.getBoundingClientRect(); return b.height > 0 && a.bottom > b.top + 4 && a.top < b.bottom && a.right > b.left + 4 && a.left < b.right - 4; }, mexico: inMexico,
     MEXICO: 'each person needs a Mexican fishing permit (CONAPESCA). Mexican rules apply, not California’s.', aside: rdAside, held: () => Date.now() - userMoved < 20000, busy: () => !!placing || measuring, seen: (ll, t) => { lastFix = { ll, t }; }, clock: t => fmtStamp.format(t), land: p => onLand(p.lat, p.lon),
     depth: (ll, boat) => {   // { ft }, or { k, get } to load it. The app's own close-ups first, whatever the zoom. Where the boat is, NOAA is only ever asked for a wide zoom-9 tile, never one that pins it
       for (const z of [15, 14]) { const p = map.project(ll, z), x = Math.floor(p.x / 256), y = Math.floor(p.y / 256); if (!DL.usgsOf(z, x, y)) continue; const g = DL.peek(z, x, y); if (!g) { if (!ownBad.has(`${z}/${x}/${y}`)) return { k: `${z}/${x}/${y}`, get: () => DL.ownOnly(z, x, y).catch(() => { ownBad.add(`${z}/${x}/${y}`); setTimeout(() => ownBad.delete(`${z}/${x}/${y}`), 30000); }) }; continue; }
@@ -3684,11 +3685,12 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   if (!hadController) try { performance.setResourceTimingBufferSize(1500); } catch (e) { /* the usual 250 */ }   // (firstSave reads it)
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; r.update().catch(() => {}); }).catch(() => {});
   const busy = () => rec || (DRIFT && DRIFT.state()) || measuring || placing || !$('#logForm').hidden || !$('#savedCard').hidden || filling.size || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden || inHand();
-  navigator.serviceWorker.addEventListener('controllerchange', () => {   // a new version took over: load it now unless you're in the middle of something
+  const swapped = () => {   // a new version took over: load it now unless you're in the middle of something
     if (!hadController) { if (!kept) { kept = true; firstSave(); } return; }   // (the first visit: nothing to reload, but its data was fetched before the worker could keep it)
-    if (reloaded) return;
+    if (reloaded) return; const undo = $('#toast .undo'); if (undo && !$('#toast').hidden) { setTimeout(swapped, 500); return; }   // something can still be brought back: its button stays, and the page too
     if (!busy()) { reloaded = true; location.reload(); } else toast('App updated. The new version loads next time you open it.', 6000);
-  });
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', swapped);
   // home-screen apps can sit in the background for days without a fresh start, so check for a new version whenever the app comes back
   const check = () => { if (swReg && document.visibilityState === 'visible') swReg.update().catch(() => {}); };
   document.addEventListener('visibilitychange', check); setInterval(check, 30 * 60000);

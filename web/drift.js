@@ -44,8 +44,14 @@ class Watch {
     if (this.seen && f.t - this.seen > OLD * 1000) { this.end(); this.run = false; this.late = []; this.more = this.carries(f); }
     this.seen = f.t; this.now.push({ lat: f.lat, lon: f.lon, t: f.t }); this.late = this.late.filter((p, i, a) => f.t - p.t <= 30000 || i >= a.length - 3); this.late.push(f);   // the last half minute, or the last four when they come slowly
     const l = this.late, kn = l.length > 3 && f.t - l[0].t >= 20000 ? pace(l) : null; if (kn == null) return;
-    if (kn > ENGINE + (this.run ? 0 : SLACK)) { if (!this.run) { const t = l[0].t; this.now = this.now.filter(p => p.t <= t); this.end(); this.run = true; } this.now = [f]; }
+    // an engine starts only when it shows without any one of the positions
+    if (kn > ENGINE + (this.run ? 0 : SLACK) && (this.run || l.every(q => pace(l.filter(p => p !== q)) > ENGINE + SLACK))) { if (!this.run) { const t = l[0].t; this.now = this.now.filter(p => p.t <= t); this.end(); this.run = true; } this.now = [f]; }
     else if (this.run) { this.run = false; this.now = [f]; }
+  }
+  copy() { return { now: thin(this.now), passes: this.passes.map(thin), seen: this.seen, run: this.run, more: this.more }; }   // what a reload needs: a position every 10 seconds
+  static from(k) {   // null unless every part of it is what copy() wrote
+    const good = a => Array.isArray(a) && a.every(p => p && [p.lat, p.lon, p.t].every(ok)); if (!k || !ok(k.seen) || !good(k.now) || !Array.isArray(k.passes) || !k.passes.every(p => good(p) && p.length > 1) || (k.seen && !k.now.length)) return null;
+    const w = new Watch(); w.now = k.now; w.passes = k.passes; w.seen = k.seen; w.run = !!k.run; w.more = !!k.more; return w;
   }
   state(t) {
     if (!this.seen) return { st: this.roughAt ? 'rough' : 'wait', min: 0, passes: this.passes };
@@ -55,6 +61,7 @@ class Watch {
     return { st: 'drift', min, v: fit(p.filter(q => this.seen - q.t <= KEEP * 1000)), at: p[p.length - 1] };
   }
 }
+const thin = p => { const o = []; for (const q of p) if (!o.length || q.t - o[o.length - 1].t >= 10000) o.push(q); if (p.length && o[o.length - 1] !== p[p.length - 1]) o.push(p[p.length - 1]); return o; };
 const median = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 function pace(p) {   // knots over the last half minute: the middle speed east and north among pairs of positions, so one bad position isn't an engine
   const u = [], v = [], half = (p[p.length - 1].t - p[0].t) / 2;
@@ -114,9 +121,9 @@ function contact(p, q, area) {
   return first;
 }
 
-function enters(pts, areas) {
+function enters(pts, areas, any = false) {   // any: areas open to a bottom drift too
   if (!pts.length) return null;
-  const la = pts.map(p => p.lat), lo = pts.map(p => p.lon), b = [Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)]; areas = areas.filter(a => { const c = shut(a) && boxOf(a); return c && c[0] <= b[2] && c[2] >= b[0] && c[1] <= b[3] && c[3] >= b[1]; });
+  const la = pts.map(p => p.lat), lo = pts.map(p => p.lon), b = [Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)]; areas = areas.filter(a => { const c = (any || shut(a)) && boxOf(a); return c && c[0] <= b[2] && c[2] >= b[0] && c[1] <= b[3] && c[3] >= b[1]; });
   if (!areas.length) return null;
   const start = pts[0];
   for (const area of areas) {
@@ -161,43 +168,36 @@ function attach(A) {
     const doubt = A.depthDoubt(at, d); if (r === undefined) { D.rockT = D.rockT || now(); if (now() - D.rockT < 8000) { wait = true; again(400); } r = null; }   // the rock map's piece didn't come: said as not mapped
     return { ...p, d: doubt ? null : d, doubt, r, wait };
   }
-  function line(from, v, min, basin = false) {   // every point of a straight drift, cut where it meets land, Dana Point Harbor (looked for every 30 ft) or, for a first guess, any other harbor
-    const a = [], n = Math.max(1, Math.ceil(v.kn * KN * min / 2 / 9)); for (let i = 0; i <= 120; i++) { const t = min * i / 120, p = move(from, v, t * 60);
-      for (let k = i ? 1 : n; k <= n; k++) if (barred(move(from, v, (t - min / 120 * (1 - k / n)) * 60))) return { a, stop: 'harbor', t }; if (basin && A.harbor(p)) return { a, stop: 'basin', t }; const s = sample({ ...p, t }); if (s.d != null ? s.d <= 0 : A.land(p)) return { a, stop: 'land', t }; a.push(s); }
-    return { a, stop: '', t: min };
+  const DANA_AREA = { rings: [DANA] };
+  function line(from, v, min, basin = false) {   // every point of a straight drift, cut where it meets land, Dana Point Harbor's outline or, for a first guess, any other harbor. t: the last point's minute
+    const a = [], done = stop => ({ a, stop, t: a.length ? a[a.length - 1].t : 0 }); for (let i = 0, was = from; i <= 120; i++) { const t = min * i / 120, p = move(from, v, t * 60);
+      if (barred(p) || contact(was, p, DANA_AREA) <= 1) return done('harbor'); was = p; if (basin && A.harbor(p)) return done('basin'); const s = sample({ ...p, t }); if (s.d != null ? s.d <= 0 : A.land(p)) return done('land'); a.push(s); }
+    return done('');
   }
   const tidy = a => { for (let i = 1; i < a.length - 1; i++) if (a[i - 1].r === a[i + 1].r) a[i].r = a[i - 1].r; return a; };   // one odd point isn't a stretch
   // closed water and other lines the drift crosses: { red: said first, in red; note: said after }
-  function crosses(a, word, edges) {
-    const red = [], note = [], areas = A.areas();
-    const subject = word === 'live' ? 'The boat' : word === 'Next pass' ? 'The next pass' : 'This drift';
+  function crosses(a, word, edges) {   // word: 'plan', 'live', 'Next pass', or 'last' for a boat the GPS has lost
+    const red = [], note = [], areas = A.areas(), last = word === 'last', boat = word === 'live' || last;
+    const subject = last ? 'The boat’s last line' : boat ? 'The boat' : word === 'Next pass' ? 'The next pass' : 'This drift';
     const timing = t => t < 1 ? 'in less than a minute' : `${word === 'live' ? 'in' : 'at'} about ${Math.round(t)} min`;
     const warning = (name, t, atStart, boundary = false) => atStart
-      ? `${subject} ${word === 'live' ? 'is' : 'starts'} ${boundary ? 'on the boundary of' : 'inside'} ${name}`
+      ? `${boat ? 'The boat' : subject} ${last ? 'was' : boat ? 'is' : 'starts'} ${boundary ? 'on the boundary of' : 'inside'} ${name}${last ? ' at its last position' : ''}`
       : `${subject} enters ${name} ${timing(t)}`;
+    const fanHit = l => {   // the fan's nearer edge, or an area lying whole between its edges and the line
+      if (!edges) return null; const left = enters(edges.left, l, true), right = enters(edges.right, l, true), rim = [...edges.left, ...edges.right.slice().reverse()].map(p => [p.lat, p.lon]);
+      return left && right ? (right.t < left.t ? right : left) : left || right || (l.some(x => x.rings.flat().some(q => inside(rim, { lat: q[0], lon: q[1] }))) ? { t: null } : null);
+    };
+    const could = (hit, name, rule) => hit.atStart ? `The fan already touches ${name}: ${rule}` : `It could also drift into ${name}${hit.t == null ? '' : ` ${timing(hit.t)}`}: ${rule}`;
     if (!areas) red.push({ t: -1, txt: 'The reserve map hasn’t loaded, so this line isn’t checked against the reserves.' });
     else for (const x of areas) {
-      const describe = (t, atStart, boundary) => `${warning(esc(x.full || x.name), t, atStart, boundary)}: ${esc(x.rule.replace(/\.$/, ''))}.`;
-      if (!shut(x)) {
-        const p = a.find(q => within(x, q));
-        if (p) note.push(describe(p.t, p === a[0]));
-        continue;
-      }
-      const hit = enters(a, [x]);
-      if (hit) {
-        red.push({ ...hit, txt: describe(hit.t, hit.atStart, hit.boundary) });
-      } else if (edges) {
-        const left = enters(edges.left, [x]), right = enters(edges.right, [x]);
-        const edge = !left || (right && right.t < left.t) ? right : left;
-        if (edge) {
-          const name = esc(x.full || x.name), rule = esc(x.rule.replace(/\.$/, ''));
-          note.push(edge.atStart ? `The fan already touches ${name}: ${rule}.`
-            : `It could also drift into ${name} ${timing(edge.t)}: ${rule}.`);
-        }
-      }
+      const name = esc(x.full || x.name), rule = `${esc(x.rule.replace(/\.$/, ''))}.`, hit = enters(a, [x], true);
+      if (hit) { const txt = `${warning(name, hit.t, hit.atStart, hit.boundary)}: ${rule}`; if (shut(x)) red.push({ ...hit, txt, tell: `${name} ${timing(hit.t)}: ${rule}` }); else note.push(txt); continue; }
+      const edge = shut(x) && fanHit([x]); if (edge) note.push(could(edge, name, rule));
     }
-    const g = a.find(q => A.gea(ll(q))); if (g) { const txt = `${warning('a Groundfish Exclusion Area', g.t, g === a[0])}: closed to rockfish, lingcod, sculpin and other groundfish all year. No fishing there for anything else with groundfish aboard.`; if (A.groundfish()) red.push({ t: g.t, txt, gea: true }); else note.push(txt); }
-    const m = a.find(q => A.mexico(ll(q))); if (m) note.push(`${m.t < .5 ? 'Mexican waters' : `Mexican waters from about ${Math.round(m.t)} min`}: ${A.MEXICO}`);
+    const G = 'a Groundfish Exclusion Area', rule = 'closed to rockfish, lingcod, sculpin and other groundfish all year. No fishing there for anything else with groundfish aboard.', g = enters(a, A.geas, true), edge = !g && fanHit(A.geas);
+    if (g) { const txt = `${warning(G, g.t, g.atStart, g.boundary)}: ${rule}`; if (A.groundfish()) red.push({ ...g, txt, gea: true, tell: `${G} ${timing(g.t)}: ${rule}` }); else note.push(txt); } else if (edge) note.push(could(edge, G, rule));
+    const mex = l => l && l.find(q => A.mexico(ll(q))), m = mex(a), e = !m && edges && [mex(edges.left), mex(edges.right)].filter(Boolean).sort((p, q) => p.t - q.t)[0];
+    if (m) note.push(`${m.t < .5 ? 'Mexican waters' : `Mexican waters from about ${Math.round(m.t)} min`}: ${A.MEXICO}`); else if (e) note.push(`It could also drift into Mexican waters ${timing(e.t)}: ${A.MEXICO}`);
     red.sort((p, q) => p.t - q.t); return { red, note, shut: red.some(x => x.area && x.atStart), bad: p => red.some(x => x.gea ? A.gea(ll(p)) : x.area && within(x.area, p)) };
   }
   const edgesOf = (from, v, t, kind) => { const f = fan(from, v, t, kind), put = l => l.map((p, i) => ({ ...p, t: t * i / 20 })); return { left: put(f.left), right: put(f.right) }; };
@@ -229,8 +229,10 @@ function attach(A) {
     for (const q of x.red) if (q.area && !q.atStart) G.addLayer(L.circleMarker(ll(move(from, v, q.t * 60)), shape({ radius: 4, color: nv() ? '#ff2a00' : '#d3121f', weight: 2, fillColor: nv() ? '#ff2a00' : '#d3121f', fillOpacity: 1 })));   // where it enters: a corner can fall between two of the line's points
     for (let m = ticks; m <= min + .01; m += ticks) G.addLayer(L.circleMarker(ll(move(from, v, m * 60)), shape({ radius: 5, color: c, weight: 2.5, fillColor: nv() ? '#000' : '#fff', fillOpacity: 1 })));
   }
-  const thin = p => { const o = []; for (const q of p) if (!o.length || q.t - o[o.length - 1].t >= 10000) o.push(q); if (p.length && o[o.length - 1] !== p[p.length - 1]) o.push(p[p.length - 1]); return o; };
-  function drawPass(p, n, full = true) { const l = thin(p).map(ll); if (l.length < 2) return; G.addLayer(L.polyline(l, shape({ color: nv() ? '#000' : '#fff', weight: 7, opacity: .9 }))); G.addLayer(L.polyline(l, shape({ color: ink() === '#0b1a24' ? '#ff7a1a' : ink(), weight: 4 }))); if (n) { const [x, y] = beside(way(p), 24); tag(pt(l[l.length >> 1]), full ? `Pass ${n}` : `${n}`, '', [-x, -y]); } }   // the last one in words, the older ones by number
+  function drawPass(p, n, full = true) {   // where the boat was seen; dots across a stretch with no GPS
+    const l = thin(p).map(ll); if (l.length < 2) return; const c = ink() === '#0b1a24' ? '#ff7a1a' : ink(), parts = [[]]; thin(p).forEach((q, i, a) => { if (i && q.t - a[i - 1].t > OLD * 1000) parts.push([]); parts[parts.length - 1].push(ll(q)); });
+    parts.slice(1).forEach((q, i) => G.addLayer(L.polyline([parts[i][parts[i].length - 1], q[0]], shape({ color: c, weight: 4, dashArray: '1 9' })))); for (const q of parts) if (q.length > 1) { G.addLayer(L.polyline(q, shape({ color: nv() ? '#000' : '#fff', weight: 7, opacity: .9 }))); G.addLayer(L.polyline(q, shape({ color: c, weight: 4 }))); }
+    if (n) { const [x, y] = beside(way(p), 24); tag(pt(l[l.length >> 1]), full ? `Pass ${n}` : `${n}`, '', [-x, -y]); } }   // the last one in words, the older ones by number
   function drawGuess() { const g = D.first; if (!g) return; const l = [g.from, g.to].map(ll); G.addLayer(L.polyline(l, shape({ color: nv() ? '#000' : '#fff', weight: 5, opacity: .6 }))); G.addLayer(L.polyline(l, shape({ color: nv() ? '#ff5a4a' : '#6b7780', weight: 2.5, dashArray: '3 7' }))); }
   function tagGuess() { const g = D.first; if (!g || D.mode !== 'live') return; for (let i = 12; i > 3; i--) { const p = { lat: g.from.lat + (g.to.lat - g.from.lat) * i / 12, lon: g.from.lon + (g.to.lon - g.from.lon) * i / 12 }; if (!inSight(p, 56, 18)) continue; if (D.endAt) { const q = map.latLngToContainerPoint(ll(p)), e = map.latLngToContainerPoint(ll(D.endAt.p)); if (Math.abs(q.x - e.x - D.endAt.at[0]) < 80 && Math.abs(q.y - e.y - D.endAt.at[1]) < 30) continue; } { tag(p, 'First guess', 'gh'); return; } } }   // at the guess's end, or as far along it as the screen shows, clear of the other tag
 
@@ -254,58 +256,61 @@ function attach(A) {
 
   // ----- what each card says: { title, seg, nums, red, warn, say, note, row, fine, a, boat, mark } -----
   const btn = (k, t, cls = '', off = false) => `<button type="button" class="btn ${cls}" data-dp="${k}"${off ? ' disabled' : ''}>${t}</button>`, num = (b, s) => `<div><b>${b}</b>${s}</div>`;
-  const STOPS = { land: t => `The line reaches land ${mins(t).replace('about', 'at about')}.`, harbor: t => `The line stops at Dana Point Harbor, ${mins(t)} along.`, basin: t => `The line stops at a harbor, ${mins(t)} along: the radar doesn’t see inside.` };
+  const STOPS = { land: t => `The line reaches land ${t < .5 ? 'in less than a minute' : mins(t).replace('about', 'at about')}.`, harbor: t => `The line stops at Dana Point Harbor, ${mins(t)} along.`, basin: t => `The line stops at a harbor, ${mins(t)} along: the radar doesn’t see inside.` };
   function plan() {
     const p = D.at, lead = D.min / 3, harbor = A.harbor(p), { w, c } = D.going && D.air ? D.air : D.air = { t: now(), w: harbor ? null : A.wind(p), c: harbor ? null : A.current(p) }, g = guess(c, w), good = sure(g), M = { title: 'Drift plan', seg: true, a: [], red: [], notes: [] };
     const src = [w && `Wind ${w.kt < 1 ? 'calm' : `${Math.round(w.kt)} kn from ${comp(w.dir)}`} (forecast${w.made ? `, ${w.made}` : ''}).`, c && `Current ${Math.hypot(c.u, c.v) / KN < .1 ? 'under 0.1 kn' : `${(Math.hypot(c.u, c.v) / KN).toFixed(1)} kn to ${comp(Math.atan2(c.u, c.v) / R)}`} (${c.from}).`].filter(Boolean).join(' ');
-    const none = t => { D.plan = null; M.warn = `${t} Drift in neutral for 3 minutes and the line comes from your boat.`; M.row = btn('go-live', 'Start drifting', 'go'); M.fine = src; const s = [sample({ ...p, t: 0 })]; M.nums = s[0].d > 0 ? num(`${Math.round(s[0].d).toLocaleString('en-US')} ft`, 'Depth at your spot') : ''; const x = crosses(s, 'plan'); M.red = x.red; M.notes = x.note; G.addLayer(spotDot(p)); return M; };
+    const old = s => ours() && (!s || far(D.nav, s).ft > 50) ? `<span class="stale">Go To still heads for the start of the ${D.navMin ? `${D.navMin} min` : 'earlier'} drift${s ? `, ${ft(far(s, D.nav).ft)} ${comp(far(s, D.nav).to)} of this one. Tap Go to start to steer for this one.` : '.'}</span>` : '';
+    const none = t => { D.plan = null; M.warn = `${t} Drift in neutral for 3 minutes and the line comes from your boat.`; M.row = btn('go-live', 'Start drifting', 'go'); M.fine = src; const s = [sample({ ...p, t: 0 })]; M.nums = s[0].d > 0 ? num(`${Math.round(s[0].d).toLocaleString('en-US')} ft`, 'Depth at your spot') : ''; const x = crosses(s, 'plan'); M.red = x.red; M.notes = [old(), ...x.note].filter(Boolean); G.addLayer(spotDot(p)); return M; };
     if (harbor) return none('No first guess in here: the radar doesn’t see inside harbors and bays.');
     if (!g) return none(`No first guess: there’s no ${!w && !c ? 'wind or current' : !w ? 'wind forecast' : 'current reading'} for this spot on the phone.`);
     if (!good) return none(`The likely drift is only ${g.kn < .1 ? 'under 0.1' : g.kn.toFixed(1)} kn, too slow to call which way.`);
     const s = start(p, g, lead), run = s && line(s, g, D.min, true); if (!s || run.t < lead) { D.plan = null; const m = none(`The start for this spot would be ${!s || run.stop === 'harbor' ? 'inside Dana Point Harbor' : run.stop === 'basin' ? 'inside a harbor, where the radar doesn’t see' : 'on land'}, so there isn’t one.`); m.nums = num(kn(g), 'Likely drift') + m.nums; return m; }
-    const say = bottomSay(run.a), t = run.stop ? run.t : D.min, a = tidy(run.a), x = crosses(a, 'plan', edgesOf(s, g, t, 'guess')), d = far(p, s); D.plan = { from: s, v: g, min: t, to: a[a.length - 1] };
+    const say = bottomSay(run.a), t = run.stop ? run.t : D.min, a = tidy(run.a), x = crosses(a, 'plan', edgesOf(s, g, t, 'guess')), d = far(p, s); D.plan = { from: s, v: g, min: t, to: a[a.length - 1], red: x.red }; const stale = old(s);
     drawLine(s, g, t, 'guess', a, x, D.min / 3); G.addLayer(spotDot(p)); G.addLayer(dot(s)); if (!x.shut) tag(s, 'Start here', 'st', beside(g)); tag(D.plan.to, `${Math.round(t)} min`, '', past(g));
-    M.a = a; M.mark = lead; M.red = x.red; M.notes = x.note; if (run.stop) M.red.push({ txt: STOPS[run.stop](run.t) });
+    M.a = a; M.mark = lead; M.red = x.red; M.notes = [stale, ...x.note].filter(Boolean); if (run.stop) M.red.push({ txt: STOPS[run.stop](run.t) });
     M.nums = num(`${ft(d.ft)} ${comp(d.to)}`, 'Start, from spot') + num(kn(g), 'Likely drift') + num(ft(g.kn * KN * t * 60 * FT), `in ${Math.round(t)} min`); M.say = say; M.keep = a.some(q => q.doubt || q.r == null);
     M.warn = `First guess: in ${Math.round(t)} min it can be ${ft(side('guess', t))} or more off.<span class="x2"> Drift in neutral for 3 minutes and the line corrects itself.</span>${D.going && now() - D.air.t > 36e5 ? ` Worked out ${A.clock(D.air.t)}.` : ''}`;
-    M.row = btn('go-start', 'Go to start', D.going || x.shut ? '' : 'go', x.shut) + btn('go-live', 'Start drifting', D.going ? 'go' : '');   // no way to a start inside closed water
+    M.row = btn('go-start', 'Go to start', (D.going && !stale) || x.shut ? '' : 'go', x.shut) + btn('go-live', 'Start drifting', D.going && !stale ? 'go' : '');   // no way to a start inside closed water
     M.fine = [src, 'Depths from NOAA and USGS' + (a.some(q => q.r != null) ? ', rock from the state’s seafloor map.' : '.'), seasonSay(M, a)].filter(Boolean).join(' '); return M;
   }
   const spotDot = p => L.circleMarker(ll(p), shape({ radius: 8, color: nv() ? '#000' : '#fff', weight: 3, fillColor: nv() ? '#ff5a4a' : '#ff00c8', fillOpacity: 1 }));
   function live(s) {
-    const W = D.watch, here = W.now[W.now.length - 1], n = W.passes.length + (W.more ? 0 : 1), M = { title: `Drifting${n > 1 ? `, pass ${n}` : ''}`, a: [], red: [], notes: [], nums: '' }, dim = s.st === 'lost' || s.st === 'rough';
+    const W = D.watch, here = W.now[W.now.length - 1], n = W.passes.length + (W.more ? 0 : 1), M = { title: `Drifting${n > 1 ? `, pass ${n}` : ''}`, a: [], red: [], notes: [], nums: '' }, dim = s.st === 'lost' || s.st === 'rough', word = dim ? 'last' : 'live';
     W.passes.forEach((p, i) => drawPass(p, i + 1, i === W.passes.length - 1)); drawGuess(); D.endAt = null; if (s.st === 'wait') D.last = null; if (W.now.length) drawPass(W.now); M.row = btn('go-next', 'Set up next pass', '', !(s.st === 'drift' || (dim && ripe(W.now)) || W.passes.length)) + btn('end', 'End drift');
     if (s.st === 'drift') D.last = { at: { lat: s.at.lat, lon: s.at.lon }, v: s.v, min: s.min, end: sure(s.v, 'boat') ? move(s.at, s.v, AHEAD * 60) : s.at };
     if (s.st === 'drift' || (dim && D.last)) {
       const { at, v, min } = D.last; M.title += ` · ${Math.floor(min)} min`; const u = here ? sample({ ...at, t: 0 }) : null, name = r => r ? 'rock' : 'sand';
       const under = num(u && u.d > 0 ? `${Math.round(u.d).toLocaleString('en-US')} ft${u.r == null ? '' : ` · ${name(u.r)}`}` : u && u.doubt ? 'Uncertain' : '—', dim ? 'At the last position' : 'Under you now');
       const mine = num(v.kn < .1 ? 'Under 0.1 kn' : sure(v, 'boat') ? kn(v) : `${v.kn.toFixed(1)} kn`, dim ? 'Your last drift' : 'Your real drift') + under;
-      if (barred(at) || !sure(v, 'boat')) { M.nums = mine; const x = crosses(u ? [u] : [], 'live'); M.red = x.red; M.notes = x.note; M.warn = barred(at) ? 'No drift line inside Dana Point Harbor.' : 'The boat is barely moving, so the way it drifts can’t be called yet.'; }
+      if (barred(at) || !sure(v, 'boat')) { M.nums = mine; const x = crosses(u ? [u] : [], word); M.red = x.red; M.notes = x.note; M.warn = barred(at) ? 'No drift line inside Dana Point Harbor.' : 'The boat is barely moving, so the way it drifts can’t be called yet.'; }
       else {
-      const run = line(at, v, AHEAD), t = run.stop ? run.t : AHEAD, a = tidy(run.a), x = crosses(a, 'live', edgesOf(at, v, t, 'boat')), rs = runs(a.length ? a : [u]); M.red = x.red; M.notes = x.note; if (run.stop) M.red.push({ txt: STOPS[run.stop](run.t) });
+      const run = line(at, v, AHEAD), t = run.stop ? run.t : AHEAD, a = tidy(run.a), x = crosses(a, word, edgesOf(at, v, t, 'boat')), rs = runs(a.length ? a : [u]); M.red = x.red; M.notes = x.note; if (run.stop) M.red.push({ txt: STOPS[run.stop](run.t) });
       if (a.length > 1) { drawLine(at, v, t, 'boat', a, x, 5); D.endAt = { p: a[a.length - 1], at: past(v) }; tag(D.endAt.p, `${Math.round(t)} min`, '', D.endAt.at); }
       const back = thin(W.now).filter(q => W.seen - q.t <= 48e4).slice(0, -1).map(q => sample({ lat: q.lat, lon: q.lon, t: (q.t - W.seen) / 6e4 })); M.a = tidy([...(dim ? [] : back), ...a]); M.boat = 0;
       M.nums = mine + (dim ? '' : rs[0].k === 'unmapped' ? num('Depth only', 'rock isn’t mapped') : num(rs[1] ? `${cap(name(rs[0].k === 'rock'))} for ${Math.max(1, Math.round(rs[0].b))} min` : cap(name(rs[0].k === 'rock')), rs[1] ? `then ${rs[1].k === 'unmapped' ? 'not mapped' : name(rs[1].k === 'rock')}` : `next ${Math.round(t)} min`));
-      if (!dim) M.say = `Corrected from your boat’s last ${Math.max(3, Math.min(10, Math.floor(min)))} minutes. In ${Math.round(t)} min you’re likely within about ${ft(side('boat', t))} of this line.`;
+      if (!dim && t >= 1) M.say = `Corrected from your boat’s last ${Math.max(3, Math.min(10, Math.floor(min)))} minutes. In ${Math.round(t)} min you’re likely within about ${ft(side('boat', t))} of this line.`;
       const no = doubtSay(M.a); if (no) M.notes.push(no); M.fine = seasonSay(M, a); }
     }
+    if ((dim && !D.last) || s.st === 'wait') { const x = here ? crosses([sample({ lat: here.lat, lon: here.lon, t: 0 })], word) : null; if (x) { M.red = x.red; M.notes = x.note; }   // no line of its own yet: where the boat is, and what the first guess enters
+      const g = D.first; if (g && !W.passes.length && (!here || far(here, g.from).ft < 600)) for (const q of g.red || []) if (q.area && !q.atStart) M.red.push({ ...q, txt: `The first guess enters ${q.tell}` }); }
     if (dim) { M.warn = D.off ? `Location is off, so the app can’t see the boat. ${A.locBtn('drift')}` : s.st === 'rough' ? `The GPS is rough${D.acc ? ` (±${Math.round(D.acc)} m)` : ''}, so the line has stopped moving. It starts watching again when the GPS is better.` : `Lost the boat: no GPS for over a minute${D.last ? ', so the line has stopped moving' : ''}. It starts watching again by itself. Keep the app open and the screen on.`; M.dim = true; }
     else if (s.st === 'engine') M.warn = 'Under way. The watch starts over when the boat is back under 2.5 knots.';
-    else if (s.st === 'wait') { const left = Math.max(1, Math.ceil(NEED / 60 - s.min)); if (here) { const u = sample({ lat: here.lat, lon: here.lon, t: 0 }), x = crosses([u], 'live'); M.red = x.red; M.notes = x.note; if (u.d > 0) M.nums = num(`${Math.round(u.d).toLocaleString('en-US')} ft${u.r == null ? '' : u.r ? ' · rock' : ' · sand'}`, 'Under you now'); }
+    else if (s.st === 'wait') { const left = Math.max(1, Math.ceil(NEED / 60 - s.min)); if (here) { const u = sample({ lat: here.lat, lon: here.lon, t: 0 }); if (u.d > 0) M.nums = num(`${Math.round(u.d).toLocaleString('en-US')} ft${u.r == null ? '' : u.r ? ' · rock' : ' · sand'}`, 'Under you now'); }
       M.warn = D.off ? `Location is off, so the app can’t see the boat. ${A.locBtn('drift')}` : !W.seen ? 'Waiting for GPS…' : `Watching the boat. Stay in neutral ${left} more minute${left === 1 ? '' : 's'} and the line comes from your real drift.`; }
     return M;
   }
   const AHEAD = 15, STEP = 250;
   function nextPass() {
-    const W = D.watch, p = D.pass, v = way(p), len = (p[p.length - 1].t - p[0].t) / 6e4, min = Math.max(5, Math.min(60, Math.round(len))), M = { title: `Next pass`, a: [], red: [], notes: [], nums: '' }, all = [...W.passes, ...(W.passes.includes(p) ? [] : [p])], off = D.over;
+    const W = D.watch, p = D.pass, v = way(p), len = (p[p.length - 1].t - p[0].t) / 6e4, min = Math.max(5, Math.min(60, Math.round(len))), M = { title: `Next pass`, a: [], red: [], notes: [], nums: '' }, all = [...W.passes, ...(W.passes.includes(p) ? [] : [p])], off = D.over, hereNow = W.now[W.now.length - 1], st = W.state(now()).st, mine = hereNow && st !== 'engine' ? crosses([sample({ lat: hereNow.lat, lon: hereNow.lon, t: 0 })], st === 'lost' || st === 'rough' ? 'last' : 'live').red.filter(q => q.area) : []; M.red = mine;   // the boat's own place stays said while another line is looked at
     all.forEach((q, i) => drawPass(q, i + 1, i === all.length - 1)); const s = sure(v, 'boat') ? next(p, v, off) : null, run = s && line(s, v, min), fine = !!s && run.a.length > 1;
     const ways = [['left', off < 0 ? 'Farther left' : 'Left'], ['same', 'Same line'], ['right', off > 0 ? 'Farther right' : 'Right']].map(([k, t]) => btn(k, t, k === (off < 0 ? 'left' : off > 0 ? 'right' : 'same') ? 'on' : '', Math.abs(off) >= 2000 && t.startsWith('Farther'))).join('');
     M.row = ways; M.row2 = btn('go-pass', 'Go to start', 'go', !fine) + btn('back', D.nextHand ? 'Back' : 'End drift'); const moved = off ? `${Math.abs(off).toLocaleString('en-US')} ft ${off < 0 ? 'left' : 'right'}` : 'Same line';
     if (!sure(v, 'boat')) { D.goal = null; M.warn = 'The last pass barely moved, so there’s no line to set up from it.'; return M; }
     if (!fine) { D.goal = null; M.nums = num(moved, off ? 'of your last pass' : 'as your last pass'); M.warn = `That start would be ${!s || run.stop === 'harbor' ? 'inside Dana Point Harbor' : 'on land'}.`; return M; }
     const t = run.stop ? run.t : min, a = tidy(run.a), x = crosses(a, 'Next pass', edgesOf(s, v, t, 'boat')), here = W.now[W.now.length - 1], fresh = here && now() - here.t < OLD * 1000, d = fresh ? far(here, s) : null, rock = runs(a).filter(q => q.k === 'rock').reduce((n, q) => n + q.b - q.a, 0), mapped = a.some(q => q.r != null);
-    D.goal = { from: s, v, min: t, to: a[a.length - 1], n: all.length + 1 }; drawLine(s, v, t, 'boat', a, x, min > 20 ? 10 : 5); G.addLayer(dot(s)); if (!x.shut) tag(s, `Start pass ${all.length + 1}`, 'st', beside(v)); else M.row2 = btn('go-pass', 'Go to start', '', true) + btn('back', D.nextHand ? 'Back' : 'End drift'); tag(D.goal.to, `${Math.round(t)} min`, '', past(v));
-    M.a = a; M.red = x.red; M.notes = x.note; if (run.stop) M.red.push({ txt: STOPS[run.stop](run.t) });
+    D.goal = { from: s, v, min: t, to: a[a.length - 1], n: all.length + 1, red: x.red }; drawLine(s, v, t, 'boat', a, x, min > 20 ? 10 : 5); G.addLayer(dot(s)); if (!x.shut) tag(s, `Start pass ${all.length + 1}`, 'st', beside(v)); else M.row2 = btn('go-pass', 'Go to start', '', true) + btn('back', D.nextHand ? 'Back' : 'End drift'); tag(D.goal.to, `${Math.round(t)} min`, '', past(v));
+    M.a = a; M.red = [...mine, ...x.red]; M.notes = x.note; if (run.stop) M.red.push({ txt: STOPS[run.stop](run.t) });
     M.nums = num(d ? `${ft(d.ft)} ${comp(d.to)}` : '—', 'Start, from boat') + num(moved, off ? 'of your last pass' : 'as your last pass') + (mapped ? num(`${Math.round(rock)} of ${Math.round(t)} min`, 'over rock') : num('Depth only', 'rock isn’t mapped'));
     if (D.going && W.state(now()).st === 'wait' && here && far(here, s).ft < 600) M.warn = 'Watching the boat. After 3 minutes in neutral the line comes from this pass.';
     M.fine = `Uses the drift your boat just made, not the forecast.${off ? ' Left and right are as you face the way the boat drifts.' : ''}${seasonSay(M, a)}`; const no = doubtSay(a); if (no) M.notes.push(no); return M;
@@ -322,6 +327,7 @@ function attach(A) {
         if (ours() && far(s.at, D.nav).ft < 1500) { A.stopNav(); if (card.hidden && document.body.dataset.sec === 'map' && !document.querySelector('body > :is(.card, #logForm, #fbForm):not([hidden])')) { raise(); return; } } }
       if (s.st === 'drift' && D.was !== 'drift' && !A.held()) frameSoon(); D.was = s.st;
       if (D.mode === 'next' && last && last[0].t === D.used) { D.pass = last; if (D.nextHand && s.st === 'engine') D.nextHand = false; } }
+    if (D.watch && now() - (D.kept || 0) > 9000) { D.kept = now(); A.keep({ ...D.watch.copy(), first: D.first, nav: D.nav, min: D.min }); }   // on this phone only, so a reload goes on with it
     const M = D.mode === 'plan' ? plan() : D.mode === 'live' ? live(s) : nextPass(); map.getPane('drift').style.opacity = map.getPane('driftTag').style.opacity = M.dim ? .45 : ''; D.said = M;
     tab.hidden = up(); if (!tab.hidden) { const shut = !M.dim && M.red.some(x => x.area || x.gea), t = shut ? 'Closed' : D.mode === 'plan' ? (nearStart() ? 'Start' : 'Drift') : M.dim ? 'No GPS' : s.st === 'drift' && D.mode === 'live' ? `${Math.floor(s.min)} min` : 'Drift'; if (tab.lastChild.textContent !== t) tab.lastChild.textContent = t; tab.classList.toggle('bad', !!M.dim); tab.classList.toggle('shut', shut); tab.setAttribute('aria-label', `Show the drift card${M.dim ? '. No GPS' : shut ? '. The line enters closed water' : ''}`); }
     if (!up()) { tagGuess(); return; }
@@ -332,7 +338,7 @@ function attach(A) {
     const h = card.offsetHeight; if (D.h && Math.abs(h - D.h) > 24 && !D.moved && !held()) frameSoon(); D.h = h;   // the card grew or shrank as its words came: the line stays clear of it
     if (D.frame && !A.busy()) { D.frame = false; frame(); }
     else if (D.mode === 'live' && D.last && !held() && now() - D.framed > 20000) { if (D.moved ? !inSight(D.last.at) : !(inSight(D.last.at) && (M.dim || inSight(D.last.end)))) (D.moved ? center : frame)(); }
-    tagGuess();
+    tagGuess(); if (A.covered(card)) A.navHide(true);   // never under Go To's panel
   }
   const again = (ms = 60) => { if (!soon && D) soon = setTimeout(show, ms); }, frameSoon = () => { D.frame = true; D.moved = 0; };
   let ownMove = false; const held = () => A.held() || A.busy() || now() - (D.moved || 0) < 20000, view = (c, z) => { ownMove = true; map.setView(c, z, { animate: false }); ownMove = false; };
@@ -365,11 +371,11 @@ function attach(A) {
     }, e => { if (!D) return; if (e.code === 1) { D.off = true; A.boatTrouble('off'); A.locHelp('drift'); } else A.boatTrouble('lost'); again(); }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
   }
   const unwatch = () => { if (gps != null) navigator.geolocation.clearWatch(gps); gps = null; A.boatDone('drift'); };
-  function close() { if (!D) return; const was = D; unwatch(); D = null; clearInterval(tick); clearTimeout(soon); soon = 0; G.clearLayers(); tab.hidden = true; if (card.classList.contains('dp')) { card.classList.remove('dp'); card.hidden = true; } A.wakeOff(); return was; }
+  function close() { if (!D) return; const was = D; unwatch(); if (D.watch) A.keep(null); D = null; clearInterval(tick); clearTimeout(soon); soon = 0; G.clearLayers(); tab.hidden = true; if (card.classList.contains('dp')) { card.classList.remove('dp'); card.hidden = true; } A.wakeOff(); return was; }
   function raise() { if (!D) return; A.clear(); card.classList.remove('brief', 'me'); card.classList.add('dp'); card.hidden = false; card.scrollTop = 0; put = {}; card.innerHTML = ''; A.aside(); show(); }
   function begin(o) { close(); D = o; tick = setInterval(show, 3000); frameSoon(); raise(); }
   let turned = 0;   // when the buttons last changed under the finger: a double tap must not end the drift
-  const go = (g, name) => { D.going = true; card.hidden = true; A.startNav(ll(g.from), name); D.nav = g.from; show(); };
+  const go = (g, name) => { D.going = true; card.hidden = true; A.startNav(ll(g.from), name); D.nav = g.from; D.navMin = D.mode === 'plan' ? D.min : 0; show(); };
   const ours = () => D.nav && A.navIs(D.nav);
   const undo = (was, said) => { if (was && was.watch) A.toastUndo(said, () => { begin(was); const w = was.watch; watch(); D.watch = w; show(); }); };
   const DO = {
@@ -386,6 +392,12 @@ function attach(A) {
   new MutationObserver(() => { if (!D) return; if (card.hidden || !card.classList.contains('dp')) { if (card.hidden && card.classList.contains('dp')) { card.classList.remove('dp'); return; } if (D.mode === 'plan' && !D.going) close(); else show(); } }).observe(card, { attributes: true, attributeFilter: ['hidden', 'class'] });
   new MutationObserver(() => { if (D) again(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-sd'] });
   addEventListener('resize', () => { if (D && up()) { frameSoon(); again(120); } }); document.addEventListener('visibilitychange', () => { if (D && document.visibilityState === 'visible') again(); });
+  function resume(k) {   // the app was loaded again mid-drift: go on, unless the last position is over 10 minutes old
+    const w = k && Math.abs(now() - k.seen) < KEEP * 1000 ? Watch.from(k) : null; if (!w) { if (k) A.keep(null); return; }
+    const line = g => g && [g.from, g.to].every(p => p && [p.lat, p.lon].every(ok)) && g.v && [g.v.u, g.v.v].every(ok) && ok(g.min) ? { from: g.from, to: g.to, v: vec(g.v.u, g.v.v), min: g.min } : null, nav = k.nav && [k.nav.lat, k.nav.lon].every(ok) ? k.nav : null;
+    D = { mode: 'live', at: w.now[w.now.length - 1], min: [15, 30, 60].includes(k.min) ? k.min : 30, over: 0, first: line(k.first), nav }; tick = setInterval(show, 3000); watch(); D.watch = w; show();
+  }
+  resume(A.kept());
   return { on: () => !!(D && D.watch), offer: (la, lo) => !barred({ lat: la, lon: lo }), plan: (l, min) => { const was = D; begin({ mode: 'plan', at: pt(l), min: [15, 30, 60].includes(min) ? min : 30, over: 0 }); undo(was, 'That ended the drift you were on.'); }, retry: () => { if (D && D.watch) { const w = D.watch; unwatch(); watch(); D.watch = w; show(); } }, state: () => D, show };
 }
 

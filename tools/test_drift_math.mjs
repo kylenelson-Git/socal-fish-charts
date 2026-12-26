@@ -66,6 +66,12 @@ check('back in neutral, a new watch starts on its own', s.st === 'drift' && turn
 w = new D.Watch(); f = feed(w, boat(HOME, T0, 1, .6, 100)); feed(w, boat(f, f.t + 5000, 1, 9, 280)); check('a minute between two runs isn’t a pass', w.passes.length === 0);
 w = new D.Watch(); f = feed(w, boat(HOME, T0, 5, 2, 100)); check('2 knots in a stiff breeze is still a drift', w.state(f.t).st === 'drift');
 
+// slow GPS, a position every 10 s: one bad position isn't an engine, two fast ones are
+w = new D.Watch(); list = boat(HOME, T0, 6, .6, 90, 2, 10); list[25] = { ...list[25], lat: list[25].lat + 320 / FT / 111195 }; let ran = false; for (const q of list) { w.fix(q); ran = ran || w.run; } s = w.state(list.at(-1).t);
+check('every 10 s, one position 320 ft off doesn’t end the drift', !ran && s.st === 'drift' && near(s.min, 6, .2) && turn(s.v.to, 90) < 3, [ran, s]);
+w = new D.Watch(); list = boat(HOME, T0, 6, .6, 90, 2, 10); feed(w, list); list = boat(list.at(-1), T0 + 6 * 6e4 + 10000, 1, 7, 90, 2, 10); let n = 0; for (const q of list) { w.fix(q); n++; if (w.run) break; }
+check('every 10 s, the engine still shows within 40 seconds', w.run && n <= 4, n);
+
 // GPS trouble
 w = new D.Watch(); f = feed(w, boat(HOME, T0, 5, .6, 100));
 check('a position over a minute old: lost, and no line', w.state(f.t + 55e3).st === 'drift' && w.state(f.t + 61e3).st === 'lost' && !w.state(f.t + 61e3).v);

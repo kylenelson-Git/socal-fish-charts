@@ -18,7 +18,7 @@ vm.runInNewContext(source.replace('  const doubtSay =', '  return {crosses, edge
 const D = env.window.SFCDrift;
 let areas;
 const card = D.attach({areas: () => areas, esc: String, map: {createPane: () => ({style: {}})},
-  gea: () => false, mexico: () => false});
+  gea: () => false, geas: [], mexico: () => false});
 const results = JSON.parse(fs.readFileSync(0, 'utf8')).map(test => {
   areas = test.areas;
   const pts = test.path.map(([lat, lon, t]) => ({lat, lon, t}));

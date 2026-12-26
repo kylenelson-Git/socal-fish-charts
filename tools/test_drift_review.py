@@ -375,6 +375,28 @@ async def second_plan_undo(app):
           state["at"] == before["at"] and state["fixes"] == before["fixes"], state)
 
 
+async def undo_outlives_an_update(app):
+    """A new version arriving while a replaced drift can be brought back leaves its Undo alone."""
+    await app.open(secure=True)
+    require(await app.page.evaluate("window.updateRegistered === true"), "No update listener")
+    await app.start()
+    await app.mature()
+    before = await app.state()
+    await app.plan((33.367, -118.211))
+    require(await app.words("#toast .undo") == "Undo", await app.words("#toast"))
+    documents = len(app.documents)
+    await app.page.evaluate("replaceController()")
+    await app.tick(2)
+    check(await app.words("#toast .undo") == "Undo", f"The toast was {await app.words('#toast')!r}")
+    await app.press("#toast .undo")
+    state = await app.state()
+    check(state["mode"] == "live" and state["fixes"] == before["fixes"], state)
+    # Then the notice comes, and the running drift isn't reloaded.
+    await app.tick(2)
+    check("App updated" in await app.words("#toast") and len(app.documents) == documents,
+          await app.words("#toast"))
+
+
 async def lost_gps(app, point, knots, prior_warning):
     await app.open()
     await app.start()
@@ -514,11 +536,13 @@ async def red_closed_button(app):
 
 
 CASES = (
-    boat_depth_requests, no_mid_drift_reload, second_plan_undo,
+    boat_depth_requests, no_mid_drift_reload, second_plan_undo, undo_outlives_an_update,
     lost_gps_barely_moving, lost_gps_dana_harbor, user_zoom_during_measured_drift, user_pin,
     narrow_depth_wording, narrow_season_wording, live_depth_wording, live_season_wording,
     one_pass_across_gap, slow_gps_detects_engine, red_closed_button,
 )
+
+SECURE = (no_mid_drift_reload, undo_outlives_an_update)   # the update listener only runs over https
 
 
 async def run(base, secure_base, selected):
@@ -528,7 +552,7 @@ async def run(base, secure_base, selected):
             "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
         ])
         for case in selected:
-            secure = case is no_mid_drift_reload
+            secure = case in SECURE
             context = await browser.new_context(
                 is_mobile=True, has_touch=True, device_scale_factor=1, reduced_motion="reduce",
                 timezone_id="America/Los_Angeles", service_workers="block",
@@ -569,7 +593,7 @@ def main():
     with ExitStack() as servers:
         base = args.url or servers.enter_context(serve(root))
         secure_base = (servers.enter_context(serve(root, secure=True))
-                       if no_mid_drift_reload in selected else None)
+                       if any(case in SECURE for case in selected) else None)
         return asyncio.run(run(base, secure_base, selected))
 
 
