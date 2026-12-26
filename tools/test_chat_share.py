@@ -15,6 +15,7 @@ read as it was just before it's scrambled (SPY), and "nothing was sent" is count
  K. a retry whose first try was refused, with a check in between; two groups; a full phone; a group left on the way; words about an old try
  L. an old copy of the same share in a long chat isn't the new one; the log form over Stop; sent, with no room to show it
  M. Hide my stuff; Delete on one found late; characters that can't be seen; a computer that slept
+ N. a chat over the map, as an invite link opens it: Home or Back to it stops the share; elsewhere Stop stays in sight
  G. the looks: 390 and 320 px, Day, Night, Bright sun and Night vision
 
     python3 tools/run_gate.py --only test_chat_share.py            (one part: CHAT_SHARE=A,C)
@@ -25,7 +26,7 @@ from crew_dev import DevServer
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
-PARTS = [p for p in os.environ.get("CHAT_SHARE", "").split(",") if p] or list("ABCDEFGHIJKLM")
+PARTS = [p for p in os.environ.get("CHAT_SHARE", "").split(",") if p] or list("ABCDEFGHIJKLMN")
 SHOTS = os.environ.get("CHAT_SHARE_SHOTS", "")
 DEV = DevServer(); fails, n_ok = [], 0
 def check(name, ok, detail=""):
@@ -663,6 +664,28 @@ async def part_m(b):
     await c.evaluate("(() => { const l = JSON.parse(localStorage.getItem('sfc.sendTok') || '{}'); for (const k in l) for (const x of l[k]) x.at -= 61 * 60000; localStorage.setItem('sfc.sendTok', JSON.stringify(l)); })()"); await ready(c); await chat(c); await got(c); await c.wait_for_timeout(500); sd = await c.evaluate(SAID); d = await c.evaluate("!!document.querySelector('#chList li:last-child .shgot') && !!document.querySelector('#chList li:last-child [data-cdel]')"); left = None
     if d: await c.click("#chList li:last-child [data-cdel]"); await c.click("#chList li:last-child [data-cdel]"); await c.wait_for_timeout(900); left = await held(a)
     check("m_found_over_an_hour_later_it_can_still_be_deleted", "did go through" in sd and d and left == [], [sd, d, left]); check("m_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await bye(a); await bye(c)
+
+# ---------- N: the chat over the map, not in the Groups page ----------
+async def part_n(b):
+    a, c = await phone(b, "Skipper"), await phone(b, "Deckhand", [spot(i) for i in range(1, 6)]); await ready(a); link = await make(a, "Test boat"); g = await gid(a)
+    await ready(c, link); await c.click("#cwJoin"); await patient.until(c, "sfcT.chat.crews.length > 0"); await c.wait_for_timeout(800); await c.evaluate(SHUT)
+    async def begin(n): await chat(c); sec = await c.evaluate("document.body.dataset.sec"); await picker(c); await tick(c, n); await to_check(c); await c.click("#shSend"); await c.wait_for_timeout(700); return sec, await state(c)
+    async def bar(k): await c.evaluate("k => document.querySelector(`#hbar [data-bar=\"${k}\"]`).click()", k)
+    async def back(): await c.evaluate("history.back()")
+    async def gone(name, n, go):
+        await c.evaluate("window.__said.length = 0"); st = await begin(n); await go(); await c.wait_for_timeout(700); sec = await c.evaluate("document.body.dataset.sec"); await ff(c, 12000); sd = await c.evaluate(SAID)
+        check(name, st == ("map", "count") and sec != "map" and posts(g) == 0 and "Not sent: you left the chat before your 1 spot went." in sd and await state(c) == "", [st, sec, posts(g), sd])
+    await gone("n_home_over_a_chat_on_the_map_stops_it", "Test spot 1", lambda: bar("home"))
+    await bar("map"); await c.wait_for_timeout(700); await gone("n_back_to_home_stops_it", "Test spot 2", back)
+    # on the other pages the chat stays on top: Stop is in sight there, and works
+    for k in ("log", "plan", "settings"):
+        await bar("map"); await c.wait_for_timeout(700); await begin("Test spot 3"); await c.evaluate("k => { location.hash = '#' + k; }", k); await c.wait_for_timeout(700); sec, st = await c.evaluate("document.body.dataset.sec"), await state(c); await c.click("#shStop"); await ff(c, 12000)
+        check(f"n_on_{k}_stop_stays_in_sight_and_works", sec == k and st == "count" and posts(g) == 0 and await state(c) == "", [sec, st, posts(g)])
+    # what's left under Home isn't read by anyone: a message that comes in counts as new
+    await bar("map"); await c.wait_for_timeout(700); await chat(c); await bar("home"); await c.wait_for_timeout(500); shut = await c.evaluate("document.querySelector('#crewCard').hidden"); check("n_the_chat_isnt_left_open_under_home", shut, shut)
+    # an invite not yet answered stays
+    link2 = await make(a, "Other boat"); await ready(c, link2); await c.wait_for_selector("#cwJoin"); await bar("home"); await c.wait_for_timeout(500); await bar("map"); await c.wait_for_timeout(500); up = await c.evaluate("!!document.querySelector('#cwJoin') && !document.querySelector('#crewCard').hidden"); check("n_an_unanswered_invite_stays", up, up)
+    check("n_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await bye(a); await bye(c)
 
 async def run():
     global DEV

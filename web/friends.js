@@ -495,7 +495,9 @@ window.sfcChatShareStart = B => {
     B.savedOff(); B.crewChatOpen(p.id); out.timer = setInterval(tick, 200); B.toEnd(); const st = $('#shStop'); if (st) st.focus({ preventScroll: true });
   }
   const here = o => B.chatOn() && B.chatView === o.id;
-  const covered = () => { const f = $('#logForm'), b = $('#chShare'); if (f.hidden || !b) return false; const x = f.getBoundingClientRect(), y = b.getBoundingClientRect(), l = (y.left + y.right) / 2, t = (y.top + y.bottom) / 2; return l > x.left && l < x.right && t > x.top && t < x.bottom; };   // Log a catch lies over the middle of Stop (on a wide screen it stands to the right, over its end at most)
+  const OVER = '#home, #ports, #hpage, #hlog, #hset, #hgrp, #setCard, #sheet, #logForm, #fbForm, #anAlarm';
+  const covered = () => { const card = $('#crewCard'), b = $('#chShare'); if (card.closest('[inert]')) return true; if (!b) return false;   // a page or a form over the middle of Stop (Log a catch on a wide screen stands to the right, over its end at most). What makes the card inert covers it too
+    const r = b.getBoundingClientRect(), e = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2); return !!e && !card.contains(e) && !!e.closest(OVER) && !e.contains(card); };
   const away = o => (document.visibilityState === 'hidden' ? 'hidden' : !here(o) || covered() ? 'left' : navigator.onLine === false ? 'signal' : null);
   function tick() {
     const o = out; if (!o || o.posting) return; const now = performance.now(), gap = Math.max(now - o.last, Date.now() - o.wall); o.last = now; o.wall = Date.now();   // (a computer that slept: its page clock may have stood still, the date hasn't)
