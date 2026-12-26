@@ -331,7 +331,8 @@ function get(z, x, y) {
       // An empty raster is a valid encoding, but cannot fill the map. Let later views try again.
       if (!old && !g.some(v => v !== NODATA)) throw new Error('empty depth tile');
       cache.set(k, g); if (from) SRC.add(k); else SRC.delete(k); if (from && old) { OLD.add(k); if (!renewT) renewT = setInterval(() => renew(), 30000); } else OLD.delete(k);
-      while (cache.size > MAXC) { const o = cache.keys().next().value; cache.delete(o); SRC.delete(o); OLD.delete(o); } return g; })
+      while (cache.size > MAXC) { const o = cache.keys().next().value; cache.delete(o); SRC.delete(o); OLD.delete(o); }
+      window.dispatchEvent(new Event('sfc-depth-in')); return g; })
     .finally(() => { if (pending.get(k) === p) pending.delete(k); });
   pending.set(k, p); return p;
 }

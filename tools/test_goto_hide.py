@@ -92,7 +92,7 @@ async def main():
             check("it_says_so_aloud", all(w in h["backName"] for w in ("Go To", "Reef", "2.0 nautical miles")) or all(w in h["backName"] for w in ("Go To", "33°", "2.0 nautical miles")), h["backName"])
             m = await fix(pg, 33.4300, -117.6960); check("course_and_distance_keep_moving", m["line"][0] == [33.43, -117.696] and m["backText"] == "1.1 nm" and not m["nav"], [m["line"], m["backText"]])
             r = await press(pg, "#navBack"); check("a_tap_brings_the_panel_back", r["nav"] and not r["back"] and r["nums"] and r["full"] and "navigating" in r["cls"] and not r["views"], [r["nav"], r["back"], r["cls"]]); check("with_todays_numbers", "1.1" in await pg.inner_text("#navNums"), await pg.inner_text("#navNums"))
-            e = await press(pg, "#navEnd"); check("end_clears_it_all", not e["nav"] and not e["back"] and not e["line"] and not e["ring"] and e["saved"] is None and not await pg.evaluate("window.__watching()"), [e["nav"], e["back"], e["line"], e["saved"]]); await close(ctx, "basics", errs)
+            await press(pg, "#navEnd", 600); e = await press(pg, "#navAskDo"); check("end_clears_it_all", not e["nav"] and not e["back"] and not e["line"] and not e["ring"] and e["saved"] is None and not await pg.evaluate("window.__watching()"), [e["nav"], e["back"], e["line"], e["saved"]]); await close(ctx, "basics", errs)
 
         async def dash():   # the big form hides the same way, and comes back big
             ctx, pg, errs = await page(state={"navDash": True}); s = await steer(pg); await shot(pg, "390-dash"); check("big_dash_has_the_tab", s["dash"] and tall(s["full"]) and s["fullReach"] >= 90 and s["dashBtn"] == "Less ▴", [s["dash"], s["full"], s["dashBtn"]])
@@ -109,7 +109,7 @@ async def main():
             ctx, pg, errs = await page(); await steer(pg); await press(pg, "#navFull")
             s = await tap(pg, 33.38, -117.72); await shot(pg, "390-hidden-spot"); check("a_spot_opens", s["read"] and s["back"] and not clash(s, "back"), [s["read"], s["back"] and clash(s, "back")]); await pg.evaluate("document.querySelector('#readout .rd-x, #readout .x, #readout [aria-label=Close]').click()"); await st(pg)
             for m in ("wind", "chart", "sat", "gray"):
-                await pg.evaluate("m => document.querySelector(`#modes [data-mode=${m}]`).click()", m); s = await st(pg, 600); check(f"{m}_view_works", s["back"] and not clash(s, "back") and (m != "wind" or s["wx"]), [s["wx"], s["back"] and clash(s, "back")])
+                await pg.evaluate("m => { document.querySelector(`#modes [data-mode=${m}]`).click(); if (m === 'wind') document.querySelector('#btnFc').click(); }", m); s = await st(pg, 600); check(f"{m}_view_works", s["back"] and not clash(s, "back") and (m != "wind" or s["wx"]), [s["wx"], s["back"] and clash(s, "back")])
             s = await press(pg, "#btnLayers", 500); check("layers_open", s["opt"] and not s["nav"], s["opt"]); await tap(pg, 33.38, -117.72)
             await pg.evaluate("document.querySelector('#btnTrack').click()"); await quiet(pg); s = await st(pg, 900); check("recording_works", s["rec"] and not clash(s, "back"), [s["rec"], clash(s, "back")]); await close(ctx, "works", errs)
 

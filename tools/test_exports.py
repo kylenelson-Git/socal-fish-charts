@@ -174,6 +174,7 @@ app = CODE['app.js']
 KITS = {
     'home': call_literal(app, 'window.sfcHomeStart'),
     'friends': call_literal(app, 'window.sfcFriendsStart'),
+    'share': call_literal(app, 'window.sfcChatShareStart'),
     'H': call_literal(CODE['home.js'], 'window.sfcPagesStart', 1),
     'K': call_literal(CODE['pages.js'], 'window.sfcLogPage', 2),
 }
@@ -181,7 +182,7 @@ for k, v in KITS.items():
     check(f'the {k} kit literal is found and read', bool(v) and len(v) > 3, v)
 for need in ('refreshData', 'fitRange', 'curAgeH', 'CUR_OLD_H', 'log'):
     check(f'app.js hands home.js {need}', need in (KITS['home'] or ()), sorted(KITS['home'] or ()))
-USES = {'home.js': [('A', 'home')], 'pages.js': [('A', 'home'), ('H', 'H')], 'logpage.js': [('A', 'home'), ('H', 'H'), ('K', 'K')], 'friends.js': [('A', 'friends')], 'native.js': []}
+USES = {'home.js': [('A', 'home')], 'pages.js': [('A', 'home'), ('H', 'H')], 'logpage.js': [('A', 'home'), ('H', 'H'), ('K', 'K')], 'friends.js': [('A', 'friends'), ('B', 'share')], 'native.js': []}
 set_on_A = set()
 for f in ('home.js', 'pages.js', 'logpage.js'):
     set_on_A |= reads_of(CODE[f], 'A')[1]

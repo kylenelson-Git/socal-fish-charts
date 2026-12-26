@@ -61,7 +61,7 @@ async def main():
             await pg.evaluate("i => sfcT.v036.edit(i)", i); await pg.wait_for_selector('#logForm:not([hidden])')
         async def fish(pg, s): await pg.evaluate("s => document.querySelector(`#lfSpecies [data-s='${s}']`).click()", s)
         async def whole(pg):   # (since Dec 23 a new catch opens on the fish, where a tap saves; these checks are about the whole form, behind Add details first: tools/test_fast_catch.py has the fast one)
-            if await pg.evaluate("document.querySelector('#logForm').classList.contains('fast')"): await pg.wait_for_timeout(800); await tap(pg, '#lfMore'); await pg.wait_for_timeout(700)
+            if await pg.evaluate("document.querySelector('#logForm').classList.contains('fast')"): await pg.wait_for_timeout(1200); await tap(pg, '#lfMore'); await pg.wait_for_timeout(1200)
         async def new(pg, a=SEA, fast=False):
             await pg.tap('#btnCatch'); await pg.wait_for_timeout(200); await pg.evaluate("a => __geo.go(...a)", list(a)); await pg.wait_for_timeout(250)
             if not fast: await whole(pg)

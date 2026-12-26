@@ -69,6 +69,7 @@ async def main():
                     return await r.continue_()
                 if "/DEM_global_mosaic/ImageServer/exportImage" in u and pg.mode != "off":
                     await pg.hold.wait(); g, f = grid(u)
+                    if pg.mode == "finer": q = urllib.parse.parse_qs(urllib.parse.urlsplit(u).query); x0, _, x1, _ = map(float, q["bbox"][0].split(",")); g = (g - 4 * round(math.log2(40075016.7 / 256 * int(q["size"][0].split(",")[0]) / (x1 - x0)))).astype("<i2")   # every closer zoom reads a meter deeper
                     if f == "lerc" and pg.mode == "tiff": return await r.abort()
                     return await r.fulfill(body=lerc(g) if f == "lerc" else tiff(g), content_type="application/octet-stream", headers={"access-control-allow-origin": "*"})
                 await r.abort()
@@ -127,6 +128,11 @@ async def main():
         ctx, pg = await saved("no-new"); await pg.evaluate("sessionStorage.setItem('sfc.view', '[%f, %f, 15]')" % F43); await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(2500)   # opened again right there, as an app update does: no wider tile was ever loaded
         d = await tap(pg, *F43, 1500); check("9_a_blank_is_filled_from_a_wider_tile", d[0] == "Depth 66 ft", d); await ctx.close()
         ctx, pg = await page(); pg.mode = "hang-new"; pg.asked[:] = []; await see(pg, *at, 15, 4000); r = await pg.evaluate(PEEK, [*at, 15]); q = list(pg.asked); pg.go.set(); await pg.wait_for_timeout(1500); a = await pg.evaluate(PEEK, [*at, 15]); check("9_nothing_saved_it_waits_for_the_new_one", r is None and a and not a[0] and q and all("?" in u for u in q if any(k in u for k in kids(*sq))), [r, a, q[:4]]); await ctx.close()
+
+        # ---------- an open card and the crosshair follow to the closer zoom's depth (GPT's review of Dec 25, 2026) ----------
+        ctx, pg = await page(mode="finer", state={"cross": True}); C = OUT["Cortes"]; ft = lambda z: f"{round((20 + z) * 3.28084)} ft"; await see(pg, *C, 14, 2500); d = await tap(pg, *C); H = "document.querySelector('#hud').textContent"; a = [d[0], await pg.evaluate(H)]; await see(pg, *C, 15, 3500); d = [await T(pg, "#rdDeep"), await pg.evaluate("document.querySelector('#rdDepth').innerText"), await pg.evaluate(H)]
+        check("closer_in_the_open_card_and_crosshair_follow", all(ft(14) in x for x in a) and all(ft(15) in x for x in d), [a, d]); await see(pg, *C, 12, 2500); d = await T(pg, "#rdDeep"); check("zooming_out_keeps_the_closer_depth", ft(15) in d, d); check("no_page_errors_closer", not pg.errs, pg.errs); await ctx.close()
+        ctx, pg = await page(mode="finer", hold=True); await see(pg, *C, 15, 600); await tap(pg, *C, 200); await see(pg, *C, 12, 600); pg.hold.set(); await pg.wait_for_timeout(2500); d = await T(pg, "#rdDeep"); check("a_wider_depth_never_replaces_a_closer_one", ft(15) in d, d); await ctx.close()   # tapped close in on a slow signal, then zoomed out
 
         # ---------- 8: the rough depth while NOAA's loads ----------
         ctx, pg = await page(hold=True); rough = lambda la, lo: pg.evaluate("([a, o]) => sfcT.num.depthM(a, o) * 3.28084", [la, lo]); D = lambda s: float("".join(c for c in s.split("ft")[0] if c.isdigit() or c == ".") or "nan")

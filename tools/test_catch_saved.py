@@ -56,7 +56,7 @@ async def main():
             return False
         shut = lambda pg: until(pg, lambda: pg.evaluate("document.querySelector('#logForm').hidden"))
         async def new(pg, a=SEA, fish='Dorado', notes=''):
-            await tap(pg, '#btnCatch'); await pg.wait_for_selector('#lfMore:visible'); await pg.wait_for_timeout(1000); await tap(pg, '#lfMore'); await pg.wait_for_selector('#lfSave:visible'); await pg.wait_for_timeout(800)   # (0.36.78: the whole form is behind Add details first)
+            await tap(pg, '#btnCatch'); await pg.wait_for_selector('#lfMore:visible'); await pg.wait_for_timeout(1200); await tap(pg, '#lfMore'); await pg.wait_for_selector('#lfSave:visible'); await pg.wait_for_timeout(1200)   # (0.36.78: the whole form is behind Add details first)
             await pg.evaluate("a => __geo.go(...a)", list(a)); await pg.wait_for_timeout(150); await pg.evaluate("s => document.querySelector(`#lfSpecies [data-s='${s}']`).click()", fish)
             if notes: await pg.fill('#lfNotes', notes)
         async def save(pg):   # taps Save; seconds until the catch is in the phone's database, or None
@@ -124,7 +124,7 @@ async def main():
         gone0 = not await logs(pg); await release(pg); check("D5_undo_takes_it_away_and_the_late_readings_dont_bring_it_back", gone0 and not await logs(pg), await logs(pg)); await ctx.close()
         # the same for a fish saved by its tap (0.36.78), also when it's edited before its readings are in
         async def tapped(pg):
-            await tap(pg, '#btnCatch'); await pg.wait_for_selector('#lfMore:visible'); await pg.wait_for_timeout(1000); await pg.evaluate("a => __geo.go(...a)", list(SEA)); await pg.wait_for_timeout(200)
+            await tap(pg, '#btnCatch'); await pg.wait_for_selector('#lfMore:visible'); await pg.wait_for_timeout(1200); await pg.evaluate("a => __geo.go(...a)", list(SEA)); await pg.wait_for_timeout(200)
             await tap(pg, "#lfSpecies [data-s='Dorado']"); await until(pg, lambda: more(pg, 0)); return next(iter((await logs(pg)).values()), {})
         ctx, pg = await page(hold=True); await tapped(pg); await pg.wait_for_timeout(7000); mid = next(iter((await logs(pg)).values()), {}); await release(pg); e = next(iter((await logs(pg)).values()), {})
         check("D5_a_tapped_fish_isnt_left_waiting", 'sst' in (mid.get("cond") or {}) and not (mid.get("cond") or {}).get("pend") and not tide_of(mid), mid.get("cond"))

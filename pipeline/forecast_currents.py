@@ -433,13 +433,20 @@ def score(A, U, V, mask, wind=None, archive=None, up=None):
 def b64(a): return base64.b64encode(a.astype("int8").tobytes()).decode()
 
 
+def start_hour(U):
+    """The newest hour the radar really covered: over a quarter of the cells of the best hour in the day before it, as the readings (currents.py) ask. The app prints
+    this hour and judges the forecast's age by it, so an hour with a cell or two (not all in yet, or emptied by quality control) can't be it (Dec 26, 2026)."""
+    n = np.isfinite(U).sum(1); last = int(np.where(n > 0)[0].max()); near = n[max(0, last - 24):last + 1]
+    return last - len(near) + 1 + int(np.where(near > .25 * near.max())[0].max())
+
+
 def main():
     now_h = int(dt.datetime.now(dt.timezone.utc).timestamp() // H); grids, scores, t0s = [], {}, []
     wind_ok = True
     for name, ds, la, lo in GRIDS:
       try:   # one radar grid failing doesn't cost the other
         h0, lat, lon, U, V = record(ds, la, lo, now_h); T = len(U)
-        filled = np.isfinite(U).any(1); t = int(np.where(filled)[0].max())          # the newest hour with any radar
+        t = start_hour(U)
         if now_h - (h0 + t) > 18: raise RuntimeError(f"{name}: the radar's newest hour is {now_h - (h0 + t)} hours old")
         U, V = U[:t + 1], V[:t + 1]; T = t + 1
         if T < (FIT_DAYS + 1) * 24: raise RuntimeError(f"{name}: only {T // 24} days of record so far")

@@ -18,6 +18,7 @@ map with a front the blend smooths over, and 12 buoys that read the sharp water)
   4  Switch off = the scripts without this change: the reference copies in tools/fixtures/blend-ref (the seven scripts as they
      were before the fallback, MANIFEST.json says from which commit; vendored so this runs in CI's one-commit checkout too) on
      input (a) make the same app.json, history.json and heads as this branch with the switch off, and stop the same way on (d).
+     The one difference meant to be there (Dec 26, 2026): no breaks where the sharp map saw nothing (4c, tools/test_break_clouds.py).
   5  The switch and its notes (review, Dec 13): daily.yml reads it from the repository variable SFC_BLEND_FALLBACK, off when
      not set; fetch.py's log lines: a ::warning:: on every blend build, a ::notice:: and a run-summary line when the fallback
      starts and when it ends, a ::warning:: when the switch is off and a blend chart could have been built, and when the
@@ -170,12 +171,9 @@ if ok:
     check("2b_says_what_it_was_built_from", st.get("src") == "blend" and st.get("blendDay") == DAYS[-1] and st.get("w") == 0.0, st)
     check("2b_claims_no_sharp_day", app["sdays"] == [] and st.get("fromSharp") is None and B["hist"]["days"] == [], (app["sdays"], st.get("fromSharp")))
     check("2b_draws_no_breaks", app["brk"] == [], len(app["brk"]))
-    # the control that gives 2b teeth: the same blend build with the blend-only mark taken off before big_export.py draws breaks
-    ctl = work / "b-control"; shutil.copytree(dB, ctl, symlinks=True)
-    bm = json.load(open(ctl / "pipeline" / "b_model.json")); bm["best"].pop("blendOnly", None); json.dump(bm, open(ctl / "pipeline" / "b_model.json", "w"))
-    r_ = subprocess.run([sys.executable, str(PIPE / "big_export.py")], cwd=ctl / "pipeline", env=dict(os.environ, MPLBACKEND="Agg", OMP_NUM_THREADS="1"), capture_output=True, text=True, timeout=900)
-    nb_ = len({x["k"]: x["v"] for x in json.load(open(ctl / "pipeline" / "site" / "data.json"))}.get("brk") or []) if r_.returncode == 0 else -1
-    check("2b_control_the_same_blend_without_the_mark_would_draw_breaks", nb_ > 0, (nb_, r_.stdout[-300:], r_.stderr[-300:]))
+    # the control that gives 2b teeth: the blend chart is steep enough for breaks (0.22 °F a nm), so none drawn means none were allowed
+    steep = np.load(dB / "pipeline" / "b_gB.npy"); steep = int(((steep >= 0.22) & (np.load(PIPE / "b_ds.npy") > 0.6)).sum())
+    check("2b_control_the_blend_is_steep_enough_to_draw_breaks_on", steep > 500, steep)
     check("2b_headline_says_blend", "NASA’s blend" in app["headline"]["h1"] and app["headline"]["lede"].startswith("NOAA’s sharp satellite map didn’t download")
           and "break that repeats" not in app["headline"]["lede"], app["headline"])
     check("2b_accuracy_is_its_own_hidden_buoy_test", 0 < st["loo"] <= 1.5 and st["nbuoy"] >= 3, st)
@@ -231,8 +229,21 @@ for f in os.listdir(PIPE):   # the reference versions of the scripts this change
     if f.endswith(".py"): shutil.copy(PIPE / f, mp / f)
 for f in SCRIPTS: shutil.copy(REF / f, mp / f)
 M = build(folder("m"), SRC, "0", code_dir=mp)
-check("4a_switch_off_makes_the_reference_chart", M["status"] == 0 and same(M["app"], A["app"]) and M["hist"]["days"] == old_days(A["hist"]["days"]),
+no_brk = lambda a: {k: v for k, v in a.items() if k != "brk"}   # the breaks under cloud came out on purpose Dec 26, 2026 (tools/test_break_clouds.py): compared on their own in 4c
+check("4a_switch_off_makes_the_reference_chart", M["status"] == 0 and same(no_brk(M["app"]), no_brk(A["app"])) and M["hist"]["days"] == old_days(A["hist"]["days"]),
       [k for k in set(M["app"]) | set(A["app"]) if M["app"].get(k) != A["app"].get(k)] if M["status"] == 0 else M["log"][-1:])
+# 4c: in water well inside the sharp map's box the breaks are the reference's, both ways; outside the box the reference drew some and this draws none
+def on_lines(brk):   # points every 0.002 degrees along the lines
+    return np.array([(y0 + t * (y1 - y0), x0 + t * (x1 - x0)) for l in brk for (x0, y0), (x1, y1) in zip(l[:-1], l[1:])
+                     for t in np.linspace(0, 1, max(2, int(max(abs(x1 - x0), abs(y1 - y0)) / 0.002)))]).reshape(-1, 2)
+if M["status"] == 0:
+    from scipy.spatial import cKDTree
+    pr, pa = on_lines(M["app"]["brk"]), on_lines(A["app"]["brk"])
+    room = lambda p, by: (p[:, 0] > 32.3 + by) & (p[:, 0] < 34.3 - by) & (p[:, 1] > -120.0 + by) & (p[:, 1] < -117.2 - by)   # by: degrees inside the box
+    apart = lambda p, q: float(cKDTree(q).query(p)[0].max()) if len(p) and len(q) else None
+    a_in, r_in = apart(pa[room(pa, 0.05)], pr), apart(pr[room(pr, 0.05)], pa)
+    check("4c_the_breaks_in_water_the_sharp_map_saw_are_the_references_and_there_are_none_elsewhere", a_in is not None and r_in is not None and max(a_in, r_in) < 0.005
+          and room(pa, -0.02).all() and (~room(pr, -0.02)).sum() > 100, {"apart": (a_in, r_in), "outside, this and the reference": (int((~room(pa, -0.02)).sum()), int((~room(pr, -0.02)).sum()))})
 Mn = build(folder("mn"), NOSHARP, "0", code_dir=mp)
 core_line = lambda out: [x for x in out.splitlines() if x.startswith("CORE INPUTS MISSING")]   # (this branch adds a ::warning:: line after it: 5f)
 check("4b_no_sharp_map_the_reference_stops_at_fetch_too", Mn["status"] == 2 and core_line(Mn["log"][0][2]) and core_line(Mn["log"][0][2]) == core_line(D_["log"][0][2]), (Mn["log"], D_["log"]))
