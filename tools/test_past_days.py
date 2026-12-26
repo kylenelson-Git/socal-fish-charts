@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The past-day files behind "Fill in past catches" (pipeline/past_days.py; the spec's section of that name; plans/past-days.md), against a
 made-up NOAA ERDDAP server: no network. Every value is worked out from its place and hour, so a wrong row, hour or unit shows.
-    python3 tools/test_past_days.py [ignored]      all of it; SFC_PARTS=35 runs only parts 3 and 5 (while fixing something)"""
+    python3 tools/test_past_days.py [ignored]      all of it; SFC_PARTS=35 runs only parts 3 and 5, 0 part 10 (while fixing something)"""
 import base64, contextlib, datetime as dt, gzip, io, json, math, os, re, shutil, socket, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 import numpy as np
 from scipy.io import netcdf_file
@@ -115,7 +115,7 @@ def cur(d, name, t, la, lo):
     n, c = int(m.sum()), int(m[:k].sum()); u, v = i8(g['u']), i8(g['v']); assert len(u) == n * d['nh']
     return None if u[h * n + c] == -128 else (u[h * n + c] / 100, v[h * n + c] / 100)
 
-wanted = lambda n: str(n) in os.environ.get('SFC_PARTS', '123456789')
+wanted = lambda n: str(n) in os.environ.get('SFC_PARTS', '1234567890')
 NAMES = {'Santa Monica Basin - 33NM WSW of Santa Monica, CA': 'Santa Monica Basin', 'TANNER BANK - 121 NM West of San Diego, CA': 'Tanner Bank', 'WEST SANTA BARBARA  38 NM West of Santa Barbara, CA': 'West Santa Barbara',
          'Point Loma South, CA (191)': 'Point Loma South', '9410665 - Los Angeles Pier J, CA': 'Los Angeles Pier J', '9410692 - Los Angeles Pier S': 'Los Angeles Pier S', 'La Jolla, CA (073)': 'La Jolla'}   # as NOAA writes them (Dec 11, 2026)
 if wanted(1): got = {k: P.short(k) for k in NAMES}; check('a_station_has_its_plain_name', got == NAMES, got)
@@ -324,26 +324,27 @@ try:
         on = dict(sst='2027-02-27', cur2='2027-02-27', cur6='2027-02-27', obs='2027-02-27'); on_ix = {'have': [['2022-01-01', '2027-02-27']]}
         b, o = audit((2027, 3, 1), on_ix, **on); check('8c job back on (a newer date): fine, and no word of a pause', not b and 'switched off' not in o, (b, o))
         for p in ('cur2', 'cur6'):
-            b, o = audit((2027, 3, 1), on_ix, **{p: '2027-02-27'}); check(f'8c one newer date is enough, here {p}: the others are late', one(b, 'over 9 days', 'sst', 'obs') and p not in b[0], b)
+            b, o = audit((2027, 3, 1), on_ix, **{p: '2027-02-27'}); check(f'8c one newer date is enough, here {p}: the others are late', one(b, 'nothing new', 'sst', 'obs') and p not in b[0], b)
         for name, ix, w in (('saved dates lost', {'have': [['2027-02-01', '2027-02-27']]}, 'missing'), ('no dates at all', {'have': []}, 'missing'), ('a broken list', {'have': None}, "can't be read")):
             b, o = audit((2027, 3, 1), ix, **on); check('8c job back on, and ' + name, one(b, w), b)
-        b, o = audit((2027, 3, 8), on_ix, **on); check('8c 9 days old is still fine', not b, b)
-        b, o = audit((2027, 3, 9), on_ix, **{**on, 'sst': '2027-03-08'}); check('8c 10 days old is not', one(b, 'cur2', 'cur6', 'obs') and 'sst' not in b[0], b)
+        for n, late in ((5, ''), (6, 'sst'), (7, 'sst obs'), (9, 'sst obs'), (10, 'sst cur2 cur6 obs')):      # the hourly build's copies hold the temperature for 6 days, the buoys for 9: said while they still do
+            b, o = audit((2027, 3, n - 1), on_ix, **on); got = [p for p in ('sst', 'cur2', 'cur6', 'obs') if b and p in b[0]]; check(f'8c {n} days old: late are {late or "none"}', got == late.split(), b)
+        b, o = audit((2027, 3, 10), on_ix, **{**on, 'sst': '2027-03-08'}); check('8c and only what is late is named', one(b, 'cur2', 'cur6', 'obs') and 'sst' not in b[0], b)
         b, o = audit((2027, 3, 1), on_ix, **{**on, 'cur6': None}); check('8c nor is a kind that never came', one(b, 'cur6 none'), b)
 
     # ---------- 9. from the hourly build's own copies, asking nobody (Dec 26, 2026) ----------
-    if wanted(9):
+    if wanted(9) or wanted(0):
         import ndbc_all as N, mur_nasa as M
         DAY = dt.timedelta(days=1); ST = [['46025', 'Santa Monica Basin - 33NM WSW of Santa Monica, CA', 33.755, -119.045], ['46232', 'Point Loma South, CA (191)', 32.53, -117.431], ['46086', 'San Clemente Basin', 32.499, -118.052], ['SDBC1', '9410170 - San Diego, CA', 32.71, -117.17]]
-        def copies(now, sst=6, step=.02, hh=9, buoys=9, radar=48, hole=None, sst_to=None, scale=1, blank=0):
+        def copies(now, sst=6, step=.02, hh=9, buoys=9, radar=48, hole=None, sst_to=None, scale=1, blank=0, warm=0, north=0):
             """in/ and buoys/ as the hourly build leaves them at `now` (seconds): the build's own store code, the record's and the map's own layouts."""
             d = tempfile.mkdtemp(dir=TMP); top = now // H; t0 = (now // 86400) * 86400; last = sst_to or dt.datetime.fromtimestamp(now - 33 * H, UTC).date()
-            la, lo = (np.round(np.arange(a, b + 1e-6, step), 4) for a, b in ((30.3, 34.5), (-120.6, -115.8))); O, A = np.meshgrid(lo, la)
+            la, lo = (np.round(np.arange(a, b + 1e-6, step), 4) for a, b in ((30.3 + north, 34.5 + north), (-120.6, -115.8))); O, A = np.meshgrid(lo, la)
             with open(f'{d}/m_mur.csv', 'w') as f:
                 f.write(M.HEADER)
                 for x in (last - DAY * k for k in range(sst - 1, -1, -1)):
                     if x == hole: continue
-                    t = secs(f'{x}T09:00:00Z'); v = temp(t, A, O); v[O > -116.4] = np.nan; T = f'{x}T{hh:02d}:00:00Z'
+                    t = secs(f'{x}T09:00:00Z'); v = temp(t, A, O) + warm; v[O > -116.4] = np.nan; T = f'{x}T{hh:02d}:00:00Z'
                     f.write(''.join(f'{T},{A[i, j]:.2f},{O[i, j]:.2f},{"NaN" if np.isnan(v[i, j]) else format(v[i, j], ".3f")}\n' for i in range(len(la)) for j in range(len(lo))))
             for ds, gs, (a0, a1), (o0, o1) in (('ucsdHfrW2', .1, (32.4, 33.62), (-118.7, -117.05)), ('ucsdHfrW6', .25, (30.3, 34.5), (-120.6, -115.8))):
                 la, lo = np.round(np.arange(a0, a1 + 1e-6, gs), 4), np.round(np.arange(o0, o1 + 1e-6, gs), 4); hrs = np.arange(top - radar * 24, top - 1); T, A, O = np.meshgrid(hrs * H, la, lo, indexing='ij')
@@ -361,7 +362,13 @@ try:
             b = io.StringIO()
             with contextlib.redirect_stdout(b): P.update(root, today, kept=P.Kept(d, d))
             return b.getvalue()
-        NOW = secs('2026-10-12T14:23:00Z'); T = D(2026, 10, 12); at = secs('2026-10-08T14:00:00Z'); reset(); d0 = copies(NOW); r = new(D(2026, 7, 1)); log = kept(r, T, d0); d = day(r, D(2026, 10, 8))
+        NOW = secs('2026-10-12T14:23:00Z'); T = D(2026, 10, 12); at = secs('2026-10-08T14:00:00Z'); reset(); d0 = copies(NOW)
+        def store(d, f):
+            with gzip.open(f'{d}/store.json.gz', 'rt') as h: s = json.load(h)
+            f(s)
+            with gzip.open(f'{d}/store.json.gz', 'wt') as h: json.dump(s, h)
+    if wanted(9):
+        import subprocess; r = new(D(2026, 7, 1)); log = kept(r, T, d0); d = day(r, D(2026, 10, 8))
         check('9a the days are made from the copies without one request', d and all(d.get(p) for p in P.PARTS) and not REQ, (log, d and list(d), REQ[:2]))
         reset(); r2 = new(D(2026, 10, 1)); run(r2, T); e = day(r2, D(2026, 10, 8))
         for la, lo in ((33.4, -118.0), (30.3, -120.6), (34.5, -117.0)): check(f'9b the temperature at {la}, {lo} is what the server gives', abs(sst(d, la, lo) - sst(e, la, lo)) <= .11 and sst(d, la, lo) > 40, (sst(d, la, lo), sst(e, la, lo)))
@@ -393,7 +400,7 @@ try:
             def go(d): x = open(f'{d}/{f}').read(); assert a in x; open(f'{d}/{f}', 'w').write(x.replace(a, b, 1))
             return go
         for name, how, k, lost in (('no temperature copy', gone('m_mur.csv'), {}, {'sst'}), ('half a temperature copy', cut('m_mur.csv'), {}, {'sst'}), ('temperatures in kelvin', edit('m_mur.csv', 'degree_C', 'kelvin'), {}, {'sst'}), ('another map (a 0.05 degree grid)', None, {'step': .05}, {'sst'}),
-                                   ('another map (another hour)', None, {'hh': 12}, {'sst'}), ('no radar record', gone('hfr_ucsdHfrW6.npz'), {}, {'cur6'}), ('half a radar record', cut('hfr_ucsdHfrW2.npz'), {}, {'cur2'}), ('no buoys', gone('store.json.gz'), {}, {'obs'}), ('half the buoy store', cut('store.json.gz'), {}, {'obs'})):
+                                   ('another map (another hour)', None, {'hh': 12}, {'sst'}), ('another map (another area)', None, {'north': 1}, {'sst'}), ('no radar record', gone('hfr_ucsdHfrW6.npz'), {}, {'cur6'}), ('half a radar record', cut('hfr_ucsdHfrW2.npz'), {}, {'cur2'}), ('no buoys', gone('store.json.gz'), {}, {'obs'}), ('half the buoy store', cut('store.json.gz'), {}, {'obs'})):
             got, log, _ = without(how, **k); check(f'9e {name}: only that part is missing, said, and nobody is asked', got == ALL - lost and '::warning::' in log and not REQ, (got, log[-300:]))
         def halfgrid(d): x = open(f'{d}/m_mur.csv').read().split('\n'); open(f'{d}/m_mur.csv', 'w').write('\n'.join(x[:9000] + x[9100:]))
         got, log, _ = without(halfgrid); check('9e a temperature copy with rows missing is not used', 'sst' not in got, log[-300:])
@@ -410,10 +417,6 @@ try:
         kept(r, D(2026, 10, 16), copies(secs('2026-10-16T14:23:00Z'))); x = day(r, D(2026, 10, 10)); check('9f and is whole once they run again', 'pend' not in x and x['cur2']['got'] == 26 and len({q[0]: q for q in x['obs']}['46025'][4]) == 26, x.get('pend'))
         d = copies(NOW, blank=60); r = new(D(2026, 10, 1)); kept(r, T, d); x = day(r, D(2026, 10, 10)); check('9f a radar record whose last hours are blank does not count as a look', x and 'cur2' not in x and 'cur2' not in x.get('asked', {}) and 'cur2' in x['pend'], x and (x.get('asked'), x.get('pend')))
         # what the rehearsal on the real copies showed (Dec 26, 2026)
-        def store(d, f):
-            with gzip.open(f'{d}/store.json.gz', 'rt') as h: s = json.load(h)
-            f(s)
-            with gzip.open(f'{d}/store.json.gz', 'wt') as h: json.dump(s, h)
         waves = lambda x: {q[0]: q for q in x['obs']}['46025'][5]; t8 = secs('2026-10-08T20:00:00Z') // 60
         def hourtops(s): s['rows']['46025'][str(t8)][3:6] = ['2.0', None, '200']      # a height on the hour without its period, the full reading 10 minutes before
         d = copies(NOW); store(d, hourtops); r = new(D(2026, 10, 8)); kept(r, T, d); w = [x for x in waves(day(r, D(2026, 10, 8))) if x[1] in (14 * 60 - 10, 14 * 60)]; check('9i a full wave reading goes before a nearer one without its period', len(w) == 1 and w[0][1] == 14 * 60 - 10 and w[0][3] == 14, w)
@@ -427,11 +430,42 @@ try:
         p = os.path.join(r, '2026', '2026-10-08.json.gz'); good = open(p, 'rb').read(); open(p, 'wb').write(good[:900]); kept(r, T, d0); check('9g a damaged file the copies still cover is made again', open(p, 'rb').read() == good)
         p = os.path.join(r, '2026', '2026-10-05.json.gz'); open(p, 'wb').write(b'x'); log = kept(r, T, d0); check('9g an older one is reported and left', open(p, 'rb').read() == b'x' and '::error::' in log and index(r)['damaged'] == ['2026-10-05'], log[-300:])
         # the script as the workflow runs it, and the workflow
-        import subprocess; r = new(); q = subprocess.run([sys.executable, '-c', "import sys, socket, runpy\ndef no(*a, **k): raise SystemExit('ASKED')\nsocket.socket.connect = no; socket.create_connection = no; socket.getaddrinfo = no\nsys.argv = sys.argv[1:]; sys.path.insert(0, 'pipeline'); runpy.run_path(sys.argv[0], run_name='__main__')", 'pipeline/past_days.py', r, '--kept', d0, d0, '--today', '2026-10-12'], cwd=ROOT, capture_output=True, text=True)
+        r = new(); q = subprocess.run([sys.executable, '-c', "import sys, socket, runpy\ndef no(*a, **k): raise SystemExit('ASKED')\nsocket.socket.connect = no; socket.create_connection = no; socket.getaddrinfo = no\nsys.argv = sys.argv[1:]; sys.path.insert(0, 'pipeline'); runpy.run_path(sys.argv[0], run_name='__main__')", 'pipeline/past_days.py', r, '--kept', d0, d0, '--today', '2026-10-12'], cwd=ROOT, capture_output=True, text=True)
         check('9h the script reads the copies by default and connects to nothing', q.returncode in (0, 3) and 'ASKED' not in q.stdout + q.stderr and '0 requests' in q.stdout and all(day(r, D(2026, 10, 8)).get(p) for p in P.PARTS), (q.returncode, q.stdout[-300:], q.stderr[-300:]))
         wf, daily_ = (open(os.path.join(ROOT, '.github', 'workflows', f)).read() for f in ('past.yml', 'daily.yml')); part = lambda y: sorted(set(re.findall(r'uses: actions/cache(?:/restore)?@(v\d+)\n\s+with:\n\s+path: (pipeline/\S+)\n\s+key: \S.*\n\s+restore-keys: (\S+)', y)))
         check('9h the workflow restores the very paths the hourly build saves', part(wf) == [x for x in part(daily_) if x[1] in ('pipeline/in', 'pipeline/buoys')] and len(part(wf)) == 2, (part(wf), part(daily_)))
         check('9h and never writes to that cache, nor asks the server', not re.search(r'actions/cache(/save)?@', wf) and '--server' not in wf and re.search(r'python3 past_days\.py /tmp/past/past \|\|', wf))
+
+    # ---------- 10. copies that stopped, went back or lack something (the fresh review of Dec 26, 2026) ----------
+    if wanted(0):
+        def go(r, days, d):
+            for k in days: kept(r, D(2026, 10, k), d)
+        d8 = copies(NOW, hole=D(2026, 10, 8)); r = new(D(2026, 10, 1)); go(r, (12, 13, 14, 15, 19, 20, 21, 22), d8); x = day(r, D(2026, 10, 8)); check('10 a copy that has stopped, with a map missing: never "no record"', 'sst' not in x and 'sst' in x.get('pend', []), (x.get('sst', '-'), x.get('pend')))
+        r = new(D(2026, 10, 8)); go(r, (12, 13, 14, 15, 16), d0); x = day(r, D(2026, 10, 10)); check('10 looking again at a copy that has stopped is not the second look', x.get('pend') == list(P.PARTS) and max(x['asked'].values()) < 5, (x.get('pend'), x['asked']))
+        w16 = copies(secs('2026-10-16T14:23:00Z'), warm=1); a = sst(x, 33.4, -118.0); kept(r, D(2026, 10, 16), w16); x = day(r, D(2026, 10, 10)); check('10 it comes when the copy runs again: the finished temperature', 'pend' not in x and abs(sst(x, 33.4, -118.0) - a - 1.8) <= .11, (x.get('pend'), a, sst(x, 33.4, -118.0)))
+        w13 = copies(secs('2026-10-13T14:23:00Z'), warm=1); r = new(D(2026, 10, 8)); kept(r, D(2026, 10, 13), w13); p = os.path.join(r, '2026', '2026-10-11.json.gz'); good = open(p, 'rb').read(); kept(r, D(2026, 10, 16), d0); check('10 an older copy never goes over a newer one', open(p, 'rb').read() == good, day(r, D(2026, 10, 11))['asked'])
+        both = copies(secs('2026-10-16T14:23:00Z')); shutil.copy(f'{w16}/m_mur.csv', f'{both}/m_mur.last'); r = new(D(2026, 10, 8)); kept(r, D(2026, 10, 16), both); check('10 the newest copy goes before the last good one', abs(sst(day(r, D(2026, 10, 11)), 33.4, -118.0) - (temp(secs('2026-10-11T09:00:00Z'), 33.4, -118.0) * 1.8 + 32)) <= .06, sst(day(r, D(2026, 10, 11)), 33.4, -118.0))
+        # the finished map goes over the server's larger one, where it reaches; a thin one doesn't
+        reset(); r = new(D(2026, 10, 8)); run(r, D(2026, 10, 13)); o = day(r, D(2026, 10, 11)); kept(r, D(2026, 10, 16), w16); x = day(r, D(2026, 10, 11))
+        check('10 the finished map goes over the larger one the server gave', 'pend' not in x and abs(sst(x, 33.4, -118.0) - sst(o, 33.4, -118.0) - 1.8) <= .11 and sst(x, 30.0, -118.0) == sst(o, 30.0, -118.0) > 40 and [x['sst'][k] for k in ('ny', 'nx', 'lat0', 'n')] == [o['sst'][k] for k in ('ny', 'nx', 'lat0', 'n')], (x.get('pend'), sst(x, 33.4, -118.0), sst(o, 33.4, -118.0), sst(x, 30.0, -118.0)))
+        def thin(d):
+            f = f'{d}/m_mur.csv'; x = open(f).read().split('\n'); open(f, 'w').write('\n'.join(l.rsplit(',', 1)[0] + ',NaN' if i > 1 and i % 10 == 0 and l else l for i, l in enumerate(x)))
+        t16 = tempfile.mkdtemp(dir=TMP); shutil.copytree(w16, t16, dirs_exist_ok=True); thin(t16); reset(); r = new(D(2026, 10, 8)); run(r, D(2026, 10, 13)); kept(r, D(2026, 10, 16), t16); x = day(r, D(2026, 10, 11)); check('10 a thinner one does not', x['sst'] == o['sst'], sst(x, 33.4, -118.0))
+        # radar: the record is never corrected later, so a second look fills in and changes nothing
+        r = new(D(2026, 10, 8)); kept(r, D(2026, 10, 13), copies(secs('2026-10-13T14:23:00Z'))); a = day(r, D(2026, 10, 11)); kept(r, D(2026, 10, 16), copies(secs('2026-10-16T14:23:00Z'), scale=.5)); x = day(r, D(2026, 10, 11)); check('10 a second look at the radar only fills in', x['cur2'] == a['cur2'] and x['cur6'] == a['cur6'] and 'pend' not in x, x.get('pend'))
+        # a station whose own file failed: the date waits for it
+        def gap(s): s['gaps'] = ['46232']; del s['rows']['46232']
+        d = copies(NOW); store(d, gap); r = new(D(2026, 10, 1)); kept(r, T, d); x = day(r, D(2026, 10, 7)); y = day(r, D(2026, 10, 5)); check('10 a buoy whose file failed: the date waits for it', x.get('pend') == ['obs'] and '46232' not in {q[0] for q in x['obs']}, x.get('pend'))
+        check('10 but not for ever', 'obs' not in y.get('pend', []), y.get('pend'))
+        kept(r, D(2026, 10, 13), copies(secs('2026-10-13T14:23:00Z'))); x = day(r, D(2026, 10, 7)); check('10 and has it the next day', 'pend' not in x and '46232' in {q[0] for q in x['obs']}, x.get('pend'))
+        # one date missing between others is said while its copy may still get it; a damaged file is only made again whole
+        r = new(D(2026, 10, 1)); kept(r, T, d8); x = [P.stale(r, T + DAY * n, P.KEPT_STALE) for n in (-1, 0)]; check('10 one missing date is reported four days on', '2026-10-08' not in str(x[0]) and len(x[1]) == 1 and '2026-10-08' in x[1][0] and 'sst' in x[1][0], x)
+        r = new(D(2026, 10, 1)); kept(r, T, d0); p = os.path.join(r, '2026', '2026-10-08.json.gz'); good = open(p, 'rb').read(); open(p, 'wb').write(b'x'); log = kept(r, T, d8); check('10 a damaged file is not replaced by one without its temperature', open(p, 'rb').read() == b'x' and index(r)['damaged'] == ['2026-10-08'], log[-300:])
+        kept(r, T, d0); check('10 and is made again once all of it is there', open(p, 'rb').read() == good and 'damaged' not in index(r), index(r).get('damaged'))
+        # as past.yml runs it: the two folders beside the script, and a red run when something stops
+        import subprocess; here = tempfile.mkdtemp(dir=TMP); [shutil.copy(os.path.join(ROOT, 'pipeline', f), here) for f in os.listdir(os.path.join(ROOT, 'pipeline')) if f.endswith('.py')]; x = open(f'{here}/past_days.py').read(); y = re.sub(r'\nCELLS = \{.*', '\nCELLS = {"cur2": 50, "cur6": 80}', x); assert x != y; open(f'{here}/past_days.py', 'w').write(y); os.symlink(d0, f'{here}/in'); os.symlink(d0, f'{here}/buoys'); r = new(); said = {}
+        for n in (12, 15, 16, 17, 18): q = subprocess.run([sys.executable, f'{here}/past_days.py', r, '--today', f'2026-10-{n}'], capture_output=True, text=True, env={**os.environ, 'HTTPS_PROXY': 'http://127.0.0.1:9', 'HTTP_PROXY': 'http://127.0.0.1:9'}); said[n] = (q.returncode, [x.split()[2] for x in q.stdout.splitlines() if '::error::' in x], q.stdout[-200:] + q.stderr[-200:])
+        check('10 the workflow\'s own command: finds the copies, and ends red as soon as one has stopped', said[12][:2] == (0, []) and all(day(r, D(2026, 10, 8)).get(p) for p in P.PARTS) and said[15][:2] == (0, []) and said[16][:2] == (3, ['sst:']) and said[17][:2] == (3, ['sst:']) and said[18][:2] == (3, ['sst:', 'obs:']), said)
 
 finally: shutil.rmtree(TMP, ignore_errors=True)
 print(f"{'FAILED: ' + ', '.join(fails) if fails else 'all passed'}"); sys.exit(1 if fails else 0)

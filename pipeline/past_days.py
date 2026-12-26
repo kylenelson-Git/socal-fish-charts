@@ -6,7 +6,8 @@ sent anywhere, and phones never ask NOAA.
 
 Dec 26, 2026: it asks nobody for anything. The files are made from what the hourly build already downloaded and keeps between runs
 (class Kept): the last 6 days of NASA's MUR map (IN/m_mur.csv), 9 days of every buoy (BUOYS/store.json.gz, ndbc_all.py) and 48 days of
-hourly radar (IN/hfr_*.npz, forecast_currents.py). A date must be written before it leaves those copies, so a stop is reported early.
+hourly radar (IN/hfr_*.npz, forecast_currents.py). A date must be written before it leaves those copies, so a stop is reported early,
+and a look counts as of the day the copy was made, not the day it is read.
 --server [--max-requests N] is the old way, NOAA's West Coast server, whose robots.txt bars programs from these requests: no workflow
 uses it, and it is only for the dates before the copies begin, should NOAA allow it.
 
@@ -44,7 +45,7 @@ FIRST = dt.date(2022, 1, 1)      # temperature, wind and waves from here
 RADAR_KEEPS = 89                 # days back that are safely whole on the radar's server (it keeps about 91)
 STALE = 7                        # days without a new date before the job says so (a red run, which GitHub emails)
 KEPT_STALE = {"sst": 4, "obs": 5}   # sooner from the kept copies: they hold temperature for 6 days and the buoys for 9, and a date is written when it is 2 days old
-KEPT_WHOLE = 5                   # a damaged file up to this old can be made again whole from them
+GAPS_DAYS = 7                    # and how long a date waits for a station whose own file failed
 READY, REDO, SETTLE = 2, 5, 10   # a date is asked for READY days on, once more REDO days on; a part still absent after SETTLE days may be settled as none
 AGAIN = 15                       # days between looks for radar that is still missing or thin after that, while its server has the day
 EMPTY_TRIES, BAD_TRIES = 2, 5    # days with an empty answer, or with one that can't be used, before temperature or buoys are given up as none
@@ -98,7 +99,7 @@ class Client:
 class Kept:
     """What the hourly build keeps between runs, read from disk: no request to anyone. A copy that is missing, damaged or not what it should be is Refused, so nothing is known."""
     left, n, since = 0, 0, 0
-    def __init__(self, feeds, buoys): self.feeds, self.buoys, self.dead, self.got = feeds, buoys, set(), {}
+    def __init__(self, feeds, buoys): self.feeds, self.buoys, self.dead, self.got, self.gaps = feeds, buoys, set(), {}, []
     def off(self, ds): return False
     def read(self, p):
         """(what get_*() works from, the first and the last time it covers), read once a run."""
@@ -113,6 +114,13 @@ class Kept:
         try: _, a, b = self.read(p)
         except Refused as e: print(f"::warning::past days, {p}: {e}"); return []
         return [d for d in days if (a <= mur_time(d) <= b if p == "sst" else a <= span(d)[0] <= b)]
+    def whole(self, day):
+        """Every part of this date is in the copies: a damaged file can be made again without losing one."""
+        return all(self.days(p, [day]) for p in PARTS) and mur_time(day) in self.read("sst")[0]["time"]
+    def look(self, p, day):
+        """How old the date was when this copy was made, by the newest thing in it (a map of the temperature comes a day later): looking again at a copy that has stopped is not a second look."""
+        n = (dt.datetime.fromtimestamp(self.read(p)[2], LA).date() - day).days + (p == "sst")
+        return min(n, REDO - 1) if p == "obs" and self.gaps and n < GAPS_DAYS else n      # a station's own file failed, and the build asks for it again: the date waits
     def sst(self):
         """The build's MUR days (fetch.py's m_mur: NASA's own files, else NOAA's copy of them)."""
         f = next((x for x in (os.path.join(self.feeds, "m_mur" + e) for e in (".csv", ".last")) if os.path.exists(x)), None)
@@ -140,6 +148,7 @@ class Kept:
         rows = [(x[0], x[1], x[3], x[2], int(m) * 60, *v) for x in s["list"]["st"] for m, v in s["rows"].get(x[0], {}).items()]
         d = pd.DataFrame(rows, columns=["station", "station_name", "longitude", "latitude", "t", *("WD" if c == "WDIR" else c for c in ndbc_all.COLS)])
         if d.empty: raise ValueError("no readings")
+        self.gaps = s.get("gaps") or []
         return d, max(int(s["from"]) * 3600, int(d.t[~d.station.isin(ndbc_all.WIND)].min())), int(d.t.max())
 
 
@@ -202,7 +211,7 @@ def get_sst(cl, days):
         if np.isfinite(a).mean() < .5: bad.add(d); continue       # about 7 cells in 10 here are sea, and MUR fills every one: fewer is a broken map
         q = np.where(np.isfinite(a), np.round((a * 1.8 + 32) * 10), 0).astype("<i2")
         out[d] = {"src": "mur", "lat0": round(float(g["latitude"][0]), 5), "lon0": round(float(g["longitude"][0]), 5), "dlat": round(dy, 6), "dlon": round(dx, 6),
-                  "ny": q.shape[0], "nx": q.shape[1], "n": int((q > 0).sum()), "f10": b64(np.diff(q, axis=1, prepend=np.zeros((q.shape[0], 1), "<i2")).astype("<i2"))}
+                  "ny": q.shape[0], "nx": q.shape[1], "n": int((q > 0).sum()), "f10": pack_sst(q)}
     return out, bad, int(g["time"].max())
 
 
@@ -360,10 +369,22 @@ def wants(d, p, age):
     asked = d.get("asked", {}).get(p, -1)
     return p not in RADAR or age <= SETTLE + 1 or asked <= SETTLE or age - asked >= AGAIN      # radar that stays missing or thin: a few more looks
 
-def better(p, old, new, nh):
-    """The part to keep: a second look adds and improves, and never takes readings away."""
+def unpack_sst(g): return np.cumsum(np.frombuffer(base64.b64decode(g["f10"]), "<i2").reshape(g["ny"], g["nx"]), axis=1).astype("<i2")
+def pack_sst(q): return b64(np.diff(q, axis=1, prepend=np.zeros((q.shape[0], 1), "<i2")).astype("<i2"))
+
+def lay_over(old, new):
+    """A map of a smaller box over a larger one on the same grid (the server's box was larger than the build's): the new one where it has a cell, the old one around it. None when it doesn't fit."""
+    if max(abs(old[k] - new[k]) for k in ("dlat", "dlon")) > 1e-5: return None
+    j, i = ((new[a] - old[a]) / old[s] for a, s in (("lat0", "dlat"), ("lon0", "dlon"))); y, x = round(j), round(i)
+    if max(abs(j - y), abs(i - x)) > .05 or min(y, x) < 0 or y + new["ny"] > old["ny"] or x + new["nx"] > old["nx"]: return None
+    q, n = unpack_sst(old), unpack_sst(new); box = q[y:y + new["ny"], x:x + new["nx"]]
+    if (n > 0).sum() < .98 * (box > 0).sum(): return None
+    box[n > 0] = n[n > 0]; return {**old, "n": int((q > 0).sum()), "f10": pack_sst(q)}
+
+def better(p, old, new, nh, fill=False):
+    """The part to keep: a second look adds and improves, and never takes readings away. `fill` (radar from the kept record, whose hours are never corrected later): it only adds."""
     if not old: return new
-    if p == "sst": return new if new["n"] >= .98 * old["n"] else old
+    if p == "sst": return new if new["n"] >= .98 * old["n"] else lay_over(old, new) or old
     if p == "obs":
         have = {q[0]: q for q in new}
         for o in old:      # an hour this answer has a line for is as this answer says, blank or not; the rest is kept
@@ -373,7 +394,7 @@ def better(p, old, new, nh):
             if any(q[4:]): have[o[0]] = q
         return [have[k] for k in sorted(have)]
     if [old[k] for k in GRID] != [new[k] for k in GRID]: return new if new["n"] > old["n"] else old
-    a, b = unpack_radar(old, nh), unpack_radar(new, nh); fresh = np.isfinite(b[0])
+    a, b = unpack_radar(old, nh), unpack_radar(new, nh); fresh = ~np.isfinite(a[0]) if fill else np.isfinite(b[0])
     return pack_radar(p, {k: new[k] for k in GRID}, *(np.where(fresh, y, x) for x, y in zip(a, b)))
 
 def settle(d, age):
@@ -400,13 +421,14 @@ def runs(days, most):
 holds = lambda d: ({p for p in PARTS if d.get(p)}, "pend" in d, {p for p in PARTS if d.get(p) and whole(d, p)})      # what a day has, whether more may come, what it has in full
 
 def stale(root, today, soon={}):
-    """What has had no new date for STALE days (`soon`: {part: days} where it is less), and damaged files: a line each. The radar's server drops a day after about 91, so a quiet stop loses days for good."""
+    """What has had no new date for STALE days (`soon`: {part: days} where it is less, and there a single missing date is said too, for three days), and damaged files: a line each. The radar's server drops a day after about 91, so a quiet stop loses days for good."""
     try:
         with open(os.path.join(root, "index.json")) as f: ix = json.load(f)
         last, hurt = ix["last"], ix.get("damaged", [])
     except (OSError, ValueError, KeyError): last, hurt = {}, []
-    lim = {p: soon.get(p, STALE) for p in PARTS}
-    return [f"{p}: no new date for over {lim[p]} days, the newest is {last.get(p) or 'none'}" for p in PARTS if (last.get(p) or "") < (today - dt.timedelta(days=lim[p])).isoformat()] + [f"{x}: damaged file, put it back from the branch's history" for x in hurt]
+    lim = {p: soon.get(p, STALE) for p in PARTS}; days = {p: [today - dt.timedelta(days=k) for k in range(n, n + 3)] for p, n in soon.items()}
+    lost = [f"{p}: nothing for {x}, though there are later dates" for p, v in days.items() for x in v if x >= FIRST and x.isoformat() < (last.get(p) or "") and x.isoformat() not in hurt and not load(root, x)[0].get(p)]
+    return lost + [f"{p}: no new date for over {lim[p]} days, the newest is {last.get(p) or 'none'}" for p in PARTS if (last.get(p) or "") < (today - dt.timedelta(days=lim[p])).isoformat()] + [f"{x}: damaged file, put it back from the branch's history" for x in hurt]
 
 
 def update(root, today, cap=12, kept=None):
@@ -418,7 +440,7 @@ def update(root, today, cap=12, kept=None):
     age = lambda x: (today - x).days; want = {p: [] for p in PARTS}; held, hurt = {}, []
     for day in every:
         d, bad = load(root, day)
-        if bad and age(day) > (KEPT_WHOLE if kept else RADAR_KEEPS): hurt.append(day); continue      # it can't be made whole again: leave it for a person
+        if bad and (not kept.whole(day) if kept else age(day) > RADAR_KEEPS): hurt.append(day); continue      # it can't be made whole again: leave it for a person
         before = json.dumps(d); held[day] = holds(d)
         if any(p in d for p in PARTS):
             settle(d, age(day)); held[day] = holds(d)
@@ -463,15 +485,18 @@ def update(root, today, cap=12, kept=None):
             if day in hurt or day not in held: continue
             d, _ = load(root, day); a = age(day); past = top is not None and top > day and d["t0"] >= cl.since
             if day in got:
-                d[p] = better(p, d.get(p), got[day], d["nh"]); d.get("tries", {}).pop(p, None)
+                if kept:
+                    a = min(a, kept.look(p, day))
+                    if p in d and a < d.get("asked", {}).get(p, -1): continue      # an older copy than the one this came from
+                d[p] = better(p, d.get(p), got[day], d["nh"], bool(kept)); d.get("tries", {}).pop(p, None)
                 if p == "sst" or newest >= d["t0"] + (d["nh"] - 2) * 3600: d.setdefault("asked", {})[p] = a      # the server's data runs past the end of the date: a full look
-            elif day in bad or past:
+            elif not kept and (day in bad or past):      # (a copy without a date says nothing about it)
                 t = d.setdefault("tries", {}).setdefault(p, [0, 0, ""])
                 if t[2] != today.isoformat(): t[day in bad] += 1; t[2] = today.isoformat()      # one a day, however many runs
                 if p not in d and p not in RADAR and a > SETTLE and (t[0] >= EMPTY_TRIES or t[1] >= BAD_TRIES): d[p] = None
                 if p in RADAR and (day not in bad or t[1] >= BAD_TRIES): d.setdefault("asked", {})[p] = a
             if not d.get("tries", True): del d["tries"]
-            settle(d, a)
+            settle(d, age(day))
             if any(x in d for x in PARTS): save(root, d); held[day] = holds(d)
         print(f"{p} {days[0]} to {days[-1]}: {len(got)} of {len(days)} days" + (f", {len(bad)} not usable" if bad else ""))
     have = [x for x in every if x in held and held[x][0]]; newest = lambda p: max((x for x in have if p in held[x][2]), default=None)

@@ -20,12 +20,23 @@ was off from Dec 24 until this change. That way stays behind `past_days.py --ser
 
 - A copy that is missing, damaged, on another grid or in other units is not used: that part stays "still to come" and the run says so. From the copies nothing is ever
   settled as "no record", except radar over 89 days old. A date is only made where the copy holds it from its first hour.
-- The temperature map is the live chart's box (30.3 to 34.5 N, 120.6 to 115.8 W); dates to Dec 22, 2026 reach a little farther south and east. The Harvest buoy
+- A look counts as of the day the copy was made, not the day it is read: a copy that has stopped never finishes a date, and an older copy (the last good one)
+  never goes over a newer one. A buoy whose own file failed keeps the date open for up to 7 days.
+- One date missing between others turns the run red too, on days 4 to 6 (temperature) and 5 to 7 (buoys). A damaged file is made again only when every part of
+  its date is still in the copies; else it is reported and left.
+- The radar record is not corrected after its hours are read (the build asks again for the last 5 hours only), so a second look only fills in empty hours. Dates from the
+  first source keep that source's readings.
+- A date whose finished temperature map the copy let go before it was looked at keeps its first map and stays in `pend` (Dec 20, 2026 and a few before it).
+- The temperature map is the live chart's box (30.3 to 34.5 N, 120.6 to 115.8 W); dates to Dec 22, 2026 reach a little farther south and east,
+  and there a finished map goes over the part it covers. The Harvest buoy
   (46218), just outside the live app's box, isn't in later dates.
 - Rehearsed on the real copies on Dec 26, 2026, beside days made the old way: radar the same to the cm/s for finished days, temperatures equal on Dec 19 and
   within 0.1 °F on Dec 20, the same 35 stations.
-- A wave reading with its period goes before a nearer one without; a second look never drops a period; a station without a name goes by its number.
-- 6 km radar: Sep 24 to Dec 21, 2026 from a copy kept that week (added once, by hand), then daily.
+- A wave reading with its period goes before a nearer one without; a second look at the same reading never drops its period; a station without a name goes by its number.
+- 6 km radar: Sep 24 to Dec 21, 2026 from a copy kept that week, then daily. **Added by hand before the job's first run**: the job
+  settles radar that is missing and over 89 days old as "no record".
+- Switching on (once): add those files to the `past-days` branch, then GitHub, Actions, "Past-day files", Enable workflow, Run workflow. Merging alone doesn't start it. By the
+  run of Dec 29, 2026, or Dec 23's temperature has to be added by hand from the copy kept too.
 
 | part | first source (`--server`: coastwatch.pfeg.noaa.gov) | from | in the file |
 |---|---|---|---|
@@ -49,11 +60,12 @@ was off from Dec 24 until this change. That way stays behind `past_days.py --ser
   403, 429, 503 or three failures nothing more is asked. Radar days about to expire come first. Filling in from 2022 is under 200, once.
 - A run goes red (GitHub emails it) when one kind has had no new date for some days (the table above) or a file is damaged; `tools/audit_live.py`, run daily by
   `accuracy.yml`, checks the published list from outside in case the job itself stops.
-- `tools/audit_live.py` allowed for the pause of Dec 24, 2026 and goes back to its 9-day limit once a newer date is on the site.
+- `tools/audit_live.py` allowed for the pause of Dec 24, 2026 and goes back to its limits once a newer date is on the site: 5 days for the temperature, 6
+  for the buoys and 9 for the radar, so a job that stops by itself is said while the copies still hold what it missed.
 - Size: about 25 KB a date without radar, 140 KB with: about 56 MB at first, then 50 MB a year (Pages allows 1 GB; the site is about 130 MB).
 - MUR against nine buoys through 2025 (20,926 daytime readings): typical miss 0.8 °F, within 2 °F 92% of the time. MUR may use those buoys, so this
   isn't independent. The app shows it as "about", whole degrees.
-- Test: `tools/test_past_days.py` (made-up server and copies, no network; about 4 minutes; `SFC_PARTS=9` runs one part, here the copies).
+- Test: `tools/test_past_days.py` (made-up server and copies, no network; about 4 minutes; `SFC_PARTS=90` runs only parts 9 and 10, the copies).
 - A station's position is the one NOAA lists now, also for old readings: a buoy that has been moved shows its present place.
 
 ## In the app (`web/app.js` pastFill, `web/logpage.js`; switch `CFG.pages.logPast`)
