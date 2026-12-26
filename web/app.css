@@ -1427,6 +1427,7 @@ html[data-sd="night"] #readout.dp .warn { background: #3a2c05; color: #ffe7a6; }
 body:has(#navBack:not([hidden])) #driftBack { margin-top: 62px; } body.navdash #driftBack { top: auto; bottom: calc(var(--low) + var(--nda) + 20px); right: auto; left: calc(10px + var(--safe-l)); } body:has(> :is(.card, #logForm, #fbForm, #credCard):not([hidden])) #driftBack { display: none; }
 html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 @media (min-width: 900px) { #driftBack { right: calc(66px + var(--safe-r)); } body.navdash #driftBack { left: calc(402px + var(--safe-l)); } } @media (max-height: 480px) { #driftBack { right: calc(122px + var(--safe-r)); height: 48px; } body.navdash #driftBack { bottom: calc(var(--low) + 4px); } }
+@media (max-height: 370px) and (min-width: 480px) { body.navdash #driftBack { top: calc(3px + var(--safe-t)); bottom: auto; left: auto; right: calc(8px + var(--safe-r)); height: 46px; } }   /* a small phone held sideways: Go To's big panel leaves no room for it below, so it stands at the top right */
 /* four buttons in the short spot panel: they share a narrow one, and Go to lets its arrow go there */
 #readout.brief .row:has(#driftIt) { gap: 7px; } #readout.brief .row:has(#driftIt) .btn { padding: 0 12px; }
 @media (max-width: 379px), (max-height: 480px) and (max-width: 899px) { #readout.brief .row:has(#driftIt) .btn { flex: 1 1 auto; padding: 0 6px; } #readout.brief .row:has(#driftIt) #goIt .ic { display: none; } }

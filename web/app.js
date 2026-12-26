@@ -2808,7 +2808,7 @@ function driftOn() {   // what drift.js needs from here
     wind: p => { if (fakeWind !== undefined) return fakeWind; const w = W && !wxEnded() ? wxPoint(L.latLng(p.lat, p.lon), wxNowIdx()) : null, made = W ? Date.parse(W.built) : NaN; return w && { kt: w.kt, dir: w.dir, made: Date.now() - made > 12 * 36e5 ? `made ${fmtStamp.format(made)}` : '' }; },
     current: p => {   // the radar carried forward to now; else its newest reading, else the ocean models
       if (fakeCur !== undefined) return fakeCur; const f = fcAt(p.lat, p.lon, Date.now()); if (f && !f.baja) return { u: f.u, v: f.v, from: `worked out from radar, ${fmtStamp.format(f.origin)}` };
-      const c = curAt(p.lat, p.lon); if (!c) return null; const at = curEndMs(c);
+      const c = curAt(p.lat, p.lon); if (!c) { if (!BJ && p.lat < 32 && Date.now() - bjFail > 3e5) loadBaja(); return null; } const at = curEndMs(c);   // off Ensenada and south the Navy model is fetched when it's wanted; the card looks again every 3 seconds
       return { u: c.u, v: c.v, from: c.baja ? 'a daily average from the Navy’s ocean model' : c.model ? 'NOAA’s ocean model, not measured' : `radar, ${fmtStamp.format(at)}` }; },
     season: a => {   // { name, closed, txt }: the season words the app has, for the fish picked, or for rockfish over deeper water when none is
       const fish = areaFish(), deep = Math.max(0, ...a.map(p => p.d || 0)), name = FISH[fish] ? fish : deep >= 100 ? 'Rockfish' : ''; if (!name) return null; const s = seasonIssue(name, day()), F = FISH[name], min = F.legalMin ? F.legalMin(day()) : 0;

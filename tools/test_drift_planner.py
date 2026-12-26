@@ -139,6 +139,22 @@ async def main():
             ctx, pg = await page(); s = await plan(pg, (32.65, -117.95)); check("8_groundfish_area_noted_for_any_fish", 'Groundfish Exclusion Area' in s['also'] and not s['stop'], [s['also'], s['stop']])
             await pg.evaluate("(() => { const f = document.querySelector('#planFish'); f.value = 'Rockfish'; })()"); s = await plan(pg, (32.65, -117.95)); check("8_and_in_red_for_rockfish", 'Groundfish Exclusion Area' in s['stop'] and s['reds'] >= 1, [s['stop'], s['also']]); check("8_no_errors", not pg.errs, pg.errs); await ctx.close()
 
+        async def s_gap():   # closed water stays said while the watch starts over, a drift just begun can be brought back, and a corner clipped between two samples is red on the map
+            ctx, pg = await page(); await plan(pg, (33.47, -117.80)); await press(pg, '[data-dp=go-live]'); at = await boat(pg, (33.535, -117.79), .6, 112, 4); s = await st(pg); check("16_inside_a_reserve", 'The boat is inside Laguna Beach' in s['stop'], s['stop'])
+            await pg.clock.run_for(75000); at = await boat(pg, at, .6, 112, .5); s = await st(pg); check("16_and_still_said_after_a_gap", 'more minute' in s['warn'] and 'The boat is inside Laguna Beach' in s['stop'], [s['warn'], s['stop']])
+            await press(pg, '#readout .x'); s = await st(pg); check("16_and_on_the_button", s['tab'] == 'Closed', s['tab']); await press(pg, '#driftBack'); await press(pg, '[data-dp=end]')
+            await plan(pg); await press(pg, '[data-dp=go-live]'); await boat(pg, HAL, .6, 112, .5); await plan(pg, (33.688, -118.27)); check("16_a_young_drift_has_undo_too", await see(pg, '#toast .undo')); await press(pg, '#toast .undo'); s = await st(pg); check("16_and_comes_back", s['mode'] == 'live' and s['watches'] == 1, [s['mode'], s['watches']]); check("16_no_errors", not pg.errs, pg.errs); await ctx.close()
+            async def thin(pg):   # five invented no-fishing strips 2 ft wide across the line, 5 ft apart: most fall between two samples
+                ft = 1 / 3.28084 / (111195 * math.cos(math.radians(HAL[0]))); la = HAL[0]
+                strip = lambda lo: [[[la - .001, lo], [la + .001, lo], [la + .001, lo + 2 * ft], [la - .001, lo + 2 * ft]]]
+                await pg.route('**/data/mpa.json', lambda r: r.fulfill(json={"areas": [{"name": f"Strip {i}", "noTake": True, "rule": "No fishing", "rings": strip(HAL[1] + (200 + 5 * i) * ft)} for i in range(5)]}))
+            ctx, pg = await page(route=thin); s = await plan(pg); check("16_a_thin_strip_is_said_and_red_on_the_map", all(f'Strip {i}' in s['stop'] for i in range(5)) and s['reds'] >= 5, [s['stop'], s['reds']]); await ctx.close()
+
+        async def s_mexico():   # past the radar: the Navy model's daily average, named as one, and the permit note
+            for at in ((31.85, -116.95), (31.6, -117.2)):
+                ctx, pg = await page(cur='real'); s = await plan(pg, at); await pg.clock.run_for(4000); s = await st(pg); cur = await pg.evaluate("([a, o]) => !!sfcT.bcAt(a, o)", at)
+                check(f"17_mexico_{at[0]}", cur and 'daily average' in s['fine'] and ('Likely drift' in s['nums'] or 'too slow' in s['warn']) and 'CONAPESCA' in s['also'], [cur, s['nums'], s['warn'], s['fine'], s['also']]); check(f"17_no_errors_{at[0]}", not pg.errs, pg.errs); await ctx.close()
+
         async def s_dana():   # Kyle, Dec 25: "Don't recommend halibut fishing inside Dana point harbor."
             ctx, pg = await page(cur={**E1, "u": 0, "v": -.3}); await tap(pg, (33.4600, -117.7000)); check("9_no_drift_offered_inside_the_harbor", not await see(pg, '#driftIt') and await see(pg, '#goIt'))
             await tap(pg, (33.4590, -117.7075)); check("9_but_it_is_just_outside_the_wall", await see(pg, '#driftIt'))
@@ -147,7 +163,7 @@ async def main():
             await press(pg, '[data-dp=go-live]'); await boat(pg, (33.4600, -117.7000), .5, 90, 4); s = await st(pg); check("9_a_boat_inside_gets_no_line", 'No drift line inside Dana Point Harbor' in s['warn'] and not any('min' in t['t'] for t in s['tags'] if t['t'] != 'First guess'), [s['warn'], s['tags']]); check("9_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_land():   # a line that meets the beach stops there; a tap on land offers nothing
-            ctx, pg = await page(cur={**E1, "u": 0, "v": .5}); s = await plan(pg, (33.6515, -118.003)); check("10_the_line_reaches_land", 'reaches land' in s['stop'], [s['stop'], s['warn'], s['nums']]); await tap(pg, (33.65, -117.80)); check("10_no_drift_on_land", not await see(pg, '#driftIt')); check("10_no_errors", not pg.errs, pg.errs); await ctx.close()
+            ctx, pg = await page(cur={**E1, "u": 0, "v": .5}); s = await plan(pg, (33.6515, -118.003)); check("10_the_line_reaches_land", 'reaches land' in s['stop'], [s['stop'], s['warn'], s['nums']]); m = re.search(r'([\d,]+) ft in (\d+) min', s['nums']); check("10_and_the_distance_stops_there_too", m and int(m[2]) < 30 and abs(int(m[1].replace(',', '')) - int(m[2]) * 50.6 * 2) < 160 and f'in {m[2]} min it can be' in s['warn'], [s['nums'], s['warn']]); await tap(pg, (33.65, -117.80)); check("10_no_drift_on_land", not await see(pg, '#driftIt')); check("10_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_offline():   # depths and rock that aren't on the phone: said, never made up
             async def cut(pg): await pg.route(re.compile(r'/tiles/'), lambda r: r.abort())
@@ -168,7 +184,7 @@ async def main():
             async def one(k, look='day', wide=False):
                 n = f"14_{k}_{look}{'_wide' if wide else ''}"; ctx, pg = await page(SIZES[k], look, wide=wide); await tap(pg, HAL); await pg.screenshot(path=f"{OUT}/{n}-tap.png"); q = await pg.evaluate("[...document.querySelectorAll('#readout .row button')].filter(e => e.checkVisibility()).map(e => { const r = document.createRange(); r.selectNodeContents(e); const a = r.getBoundingClientRect(), b = e.getBoundingClientRect(); return [e.id, a.left >= b.left && a.right <= b.right && b.right <= document.querySelector('#readout').getBoundingClientRect().right, Math.round(b.width), Math.round(b.height)]; })"); check(f"{n}_the_four_buttons_fit", len(q) == 4 and all(x[1] and x[2] >= 44 and x[3] >= 44 for x in q), q)
                 s = await plan(pg); await pg.screenshot(path=f"{OUT}/{n}-plan.png"); check(f"{n}_plan_fits", clear(s), info(s)); at, s = await drifting(pg); await pg.screenshot(path=f"{OUT}/{n}-live.png"); check(f"{n}_live_fits", clear(s), info(s))
-                at = await boat(pg, at, 7, 290, 1); s = await press(pg, '[data-dp=left]', 500); await pg.screenshot(path=f"{OUT}/{n}-next.png"); check(f"{n}_next_fits", clear(s), info(s)); s = await press(pg, '[data-dp=go-pass]', 700); await pg.screenshot(path=f"{OUT}/{n}-goto.png"); check(f"{n}_the_way_back_is_in_reach", s['tabB'] and s['tabB'][4], s['tabB']); check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
+                at = await boat(pg, at, 7, 290, 1); s = await press(pg, '[data-dp=left]', 500); await pg.screenshot(path=f"{OUT}/{n}-next.png"); check(f"{n}_next_fits", clear(s), info(s)); s = await press(pg, '[data-dp=go-pass]', 700); await pg.screenshot(path=f"{OUT}/{n}-goto.png"); check(f"{n}_the_way_back_is_in_reach", s['tabB'] and s['tabB'][4], s['tabB']); u = await pg.evaluate("(() => { const e = document.querySelector('#driftBack'), b = e.getBoundingClientRect(), hit = [[.2, .15], [.8, .15], [.5, .5], [.2, .85], [.8, .85]].filter(([x, y]) => { const q = document.elementFromPoint(b.left + b.width * x, b.top + b.height * y); return q && q.closest('#driftBack'); }).length; return [hit, Math.round(b.width), Math.round(b.height)]; })()"); check(f"{n}_and_nothing_covers_it", u[0] == 5 and min(u[1:]) >= 44, u); check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
             await asyncio.gather(*[one(k) for k in SIZES]); await asyncio.gather(one('390', 'nv'), one('320', 'sun'), one('side', 'night'), one('320', wide=True), one('390', wide=True))
 
         jobs = {k: f for k, f in locals().items() if k.startswith('s_')}; gate = asyncio.Semaphore(3)
