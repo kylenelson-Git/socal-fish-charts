@@ -312,7 +312,7 @@ function attach(A) {
   const AHEAD = 15, STEP = 250;
   function nextPass() {
     const W = D.watch, p = D.pass, v = way(p), len = (p[p.length - 1].t - p[0].t) / 6e4, min = Math.max(5, Math.min(60, Math.round(len))), M = { title: `Next pass`, a: [], red: [], notes: [], nums: '' }, all = [...W.passes, ...(W.passes.includes(p) ? [] : [p])], off = D.over, hereNow = W.now[W.now.length - 1], st = W.state(now()).st, mine = hereNow && st !== 'engine' ? crosses([sample({ lat: hereNow.lat, lon: hereNow.lon, t: 0 })], st === 'lost' || st === 'rough' ? 'last' : 'live').red.filter(q => q.area) : []; M.red = mine;   // the boat's own place stays said while another line is looked at
-    all.forEach((q, i) => drawPass(q, i + 1, i === all.length - 1)); const s = sure(v, 'boat') ? next(p, v, off) : null, run = s && line(s, v, min), fine = !!s && run.a.length > 1;
+    all.forEach((q, i) => drawPass(q, i + 1, i === all.length - 1)); const s = !sure(v, 'boat') ? null : D.routeOver === off && ours() ? D.nav : next(p, v, off), run = s && line(s, v, min), fine = !!s && run.a.length > 1;
     const ways = [['left', off < 0 ? 'Farther left' : 'Left'], ['same', 'Same line'], ['right', off > 0 ? 'Farther right' : 'Right']].map(([k, t]) => btn(k, t, k === (off < 0 ? 'left' : off > 0 ? 'right' : 'same') ? 'on' : '', Math.abs(off) >= 2000 && t.startsWith('Farther'))).join('');
     M.row = ways; M.row2 = btn('go-pass', 'Go to start', 'go', !fine) + btn('back', D.nextHand ? 'Back' : 'End drift'); const moved = off ? `${Math.abs(off).toLocaleString('en-US')} ft ${off < 0 ? 'left' : 'right'}` : 'Same line';
     if (!sure(v, 'boat')) { D.goal = null; M.warn = 'The last pass barely moved, so there’s no line to set up from it.'; return M; }
@@ -332,7 +332,7 @@ function attach(A) {
     G.clearLayers(); const s = D.watch ? D.watch.state(now()) : null;
     if (s) { const W = D.watch, last = W.passes[W.passes.length - 1];
       if (D.mode === 'live' && s.st === 'engine' && last && last[0].t !== D.used) { D.mode = 'next'; D.pass = last; D.used = last[0].t; D.over = 0; D.nextHand = false; D.last = null; D.first = null; frameSoon(); }   // the engine ended the drift: the next pass sets itself up
-      else if (D.mode === 'next' && s.st === 'drift' && W.now[0].t !== D.used) { D.mode = 'live'; if (D.goal) D.first = D.goal; frameSoon();   // drifting again: the line comes back by itself, and the trip to its start is over
+      else if (D.mode === 'next' && s.st === 'drift' && W.now[0].t !== D.used) { D.mode = 'live'; D.routeOver = null; if (D.goal) D.first = D.goal; frameSoon();   // drifting again: the line comes back by itself, and the trip to its start is over
         if (ours() && far(s.at, D.nav).ft < 1500) { A.stopNav(); if (card.hidden && document.body.dataset.sec === 'map' && !document.querySelector('body > :is(.card, #logForm, #fbForm):not([hidden])')) { raise(); return; } } }
       if (s.st === 'drift' && D.was !== 'drift' && !A.held()) frameSoon(); D.was = s.st;
       if (D.mode === 'next' && last && last[0].t === D.used) { D.pass = last; if (D.nextHand && s.st === 'engine') D.nextHand = false; } }
@@ -384,7 +384,7 @@ function attach(A) {
   function raise() { if (!D) return; A.clear(); card.classList.remove('brief', 'me'); card.classList.add('dp'); card.hidden = false; card.scrollTop = 0; put = {}; card.innerHTML = ''; A.aside(); show(); }
   function begin(o) { close(); D = o; tick = setInterval(show, 3000); frameSoon(); raise(); }
   let turned = 0;   // when the buttons last changed under the finger: a double tap must not end the drift
-  const go = (g, name) => { D.going = true; card.hidden = true; A.startNav(ll(g.from), name); D.nav = g.from; D.navMin = D.mode === 'plan' ? D.min : 0; show(); };
+  const go = (g, name) => { D.going = true; card.hidden = true; A.startNav(ll(g.from), name); D.nav = g.from; if (D.mode === 'next') { D.routeOver = D.over; D.kept = 0; } D.navMin = D.mode === 'plan' ? D.min : 0; show(); };
   const ours = () => D.nav && A.navIs(D.nav);
   const undo = (was, said) => { if (was && was.watch) A.toastUndo(said, () => { begin(was); const w = was.watch; watch(); D.watch = w; show(); }); };
   const DO = {
@@ -393,7 +393,7 @@ function attach(A) {
     'go-live': () => { if (ours()) A.stopNav(); D.first = D.plan; D.mode = 'live'; D.going = false; turned = performance.now(); frameSoon(); watch(); show(); },
     'go-next': () => { const W = D.watch, at = W.state(now()).st, cur = at === 'drift' || ((at === 'lost' || at === 'rough') && ripe(W.now)) ? W.now : W.passes[W.passes.length - 1]; if (!cur) return; turned = performance.now(); D.pass = cur; D.used = cur[0].t; D.nextHand = cur === W.now; D.over = 0; D.mode = 'next'; frameSoon(); show(); },
     left: () => { D.over = D.over < 0 ? D.over - STEP : -STEP; frameSoon(); show(); }, right: () => { D.over = D.over > 0 ? D.over + STEP : STEP; frameSoon(); show(); }, same: () => { D.over = 0; frameSoon(); show(); },
-    back: () => { if (!D.nextHand) { DO.end(); return; } D.mode = 'live'; D.used = 0; frameSoon(); show(); },
+    back: () => { if (!D.nextHand) { DO.end(); return; } D.mode = 'live'; D.used = 0; D.nav = null; D.kept = 0; frameSoon(); show(); },
   };
   for (const m of [15, 30, 60]) DO['m' + m] = () => { D.min = m; A.keepMin(m); frameSoon(); show(); };
   card.addEventListener('click', e => { const b = e.target.closest('[data-dp]'); if (b && D && !b.disabled && !((b.dataset.dp === 'end' || b.dataset.dp === 'back') && performance.now() - turned < 700)) DO[b.dataset.dp](); });
@@ -405,7 +405,16 @@ function attach(A) {
     const w = k && Math.abs(now() - k.seen) < KEEP * 1000 ? Watch.from(k) : null; if (!w) { if (k) A.keep(null); return; }
     if (w.seen > now()) w.ahead = w.seen;   // Let a new fix, not the clock catching up, make this current.
     const line = g => g && [g.from, g.to].every(p => p && [p.lat, p.lon].every(ok)) && g.v && [g.v.u, g.v.v].every(ok) && ok(g.min) ? { from: g.from, to: g.to, v: vec(g.v.u, g.v.v), min: g.min } : null, nav = k.nav && [k.nav.lat, k.nav.lon].every(ok) ? k.nav : null;
-    D = { mode: 'live', at: w.now[w.now.length - 1], min: [15, 30, 60].includes(k.min) ? k.min : 30, over: 0, first: line(k.first), nav }; tick = setInterval(show, 3000); watch(); D.watch = w; show();
+    D = { mode: 'live', at: w.now[w.now.length - 1], min: [15, 30, 60].includes(k.min) ? k.min : 30, over: 0, first: line(k.first), nav };
+    // Go To already keeps the exact start. Recover the side and whole steps from that pass, even if thinning shifted its heading.
+    const pass = ripe(w.now) ? w.now : w.passes[w.passes.length - 1], hand = pass === w.now;
+    if (pass && nav && A.navIs(nav, `Start pass ${w.passes.length + (hand ? 2 : 1)}`)) {
+      const [x, y] = xy(pass[0], nav), v = way(pass), feet = Math.hypot(x, y) * FT;
+      const over = Math.round(feet / STEP) * STEP * (x * v.v - y * v.u < 0 ? -1 : 1);
+      if (Math.abs(over) <= 2000 && Math.abs(Math.abs(over) - feet) < 1)
+        Object.assign(D, { mode: 'next', pass, used: pass[0].t, nextHand: hand, over, routeOver: over, going: true });
+    }
+    tick = setInterval(show, 3000); watch(); D.watch = w; show();
   }
   resume(A.kept());
   return { on: () => !!(D && D.watch), offer: (la, lo) => !barred({ lat: la, lon: lo }), plan: (l, min) => { const was = D; begin({ mode: 'plan', at: pt(l), min: [15, 30, 60].includes(min) ? min : 30, over: 0 }); undo(was, 'That ended the drift you were on.'); }, retry: () => { if (D && D.watch) { const w = D.watch; unwatch(); watch(); D.watch = w; show(); } }, state: () => D, show };
