@@ -1,0 +1,295 @@
+"""Drift checkpoints on the pinned local map. Run python tools/test_drift_resume.py."""
+import asyncio
+from datetime import datetime, timezone
+from pathlib import Path
+import sys
+import traceback
+
+from playwright.async_api import async_playwright
+
+from test_drift_review import DriftPage, GPS, OPEN_WATER as O, advance_position, serve
+
+ARGS = ["--disable-background-networking", "--disable-quic", "--disable-sync",
+        "--disable-component-update", "--disable-domain-reliability",
+        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+        "--proxy-server=http://127.0.0.1:1", "--proxy-bypass-list=127.0.0.1",
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
+
+
+def area(name, west, east):
+    return dict(name=name, noTake=True, rule="Fixture closed.", rings=[
+        [[O[0]+y, O[1]+x] for x, y in ((west, -.00036), (west, .00036),
+                                      (east, .00036), (east, -.00036))]])
+
+
+class Map(DriftPage):
+    areas = []
+
+    async def route(self, route):
+        if not route.request.url.startswith(self.base):
+            return await route.abort()
+        if route.request.url.split("?")[0] == self.base + "data/mpa.json":
+            return await route.fulfill(json={"areas": self.areas})
+        await route.continue_()
+
+    async def dp(self, key):
+        await self.press(f"[data-dp={key}]")
+
+    async def read(self):
+        return await self.page.evaluate("""() => {
+            const d = sfcT.drift.D, w = d?.watch;
+            return {saved: JSON.parse(localStorage.getItem('sfc.drift')),
+                    nav: JSON.parse(localStorage.getItem('sfc.navTo')),
+                    now: Date.now(), points: w?.now, stage: w?.state(Date.now()).st,
+                    watches: gpsWatches(), mode: d?.mode, offset: d?.over,
+                    goal: d?.goal?.from, first: d?.first};
+        }""")
+
+    async def reload(self, card=True):
+        await self.page.reload(wait_until="domcontentloaded")
+        await self.page.locator("body[data-ready='1']").wait_for(state="attached")
+        assert await self.page.evaluate("!!sfcT.drift.api()")
+        if card:
+            await self.press("#driftBack")
+        return await self.read()
+
+    async def series(self, times=range(0, 211, 10)):
+        await self.start()
+        previous = 0
+        for t in times:
+            if t:
+                await self.tick(t - previous)
+            point = advance_position(O, .6, 90, t)
+            await self.fix(point, .6, 90)
+            previous = t
+        await self.tick()
+        assert "Your real drift" in await self.words("#dpN")
+        return point
+
+    async def checkpoint(self):
+        await self.page.clock.run_for(13000)
+        s = await self.read()
+        assert s["saved"]["seen"] == s["points"][-1]["t"]
+        return s
+
+
+async def first_guess(a):
+    await a.start()
+    await a.fix(O, .6, 90)
+    before = await a.checkpoint()
+    warning = await a.words("#dpR")
+    assert "first guess enters Channel at about 17 min" in warning, warning
+    await a.dp("x")
+    await a.press("#driftBack")
+    assert await a.words("#dpR") == warning
+    after = await a.reload()
+    await a.tick()
+    assert after["stage"] == "wait" and after["points"] == before["points"]
+    for key in ("from", "to"):
+        assert after["first"][key] == before["first"][key]
+    assert await a.words("#dpR") == warning, await a.words("#dpR")
+    # A second reload uses the current map even if an older copy lacks warnings.
+    await a.page.evaluate("""() => {
+        const k = JSON.parse(localStorage.getItem('sfc.drift'));
+        delete k.first.red; localStorage.setItem('sfc.drift', JSON.stringify(k));
+    }""")
+    a.areas = [area("New Channel", .00108, .00129)]
+    await a.reload()
+    await a.tick()
+    assert "first guess enters New Channel" in await a.words("#dpR")
+
+
+async def ages(a):
+    await a.series()
+    original = (await a.checkpoint())["saved"]
+    for ms in (0, 60000, 60001, 599999, 600000, 600001, -600000, -120000, -1):
+        await a.page.evaluate("k => localStorage.setItem('sfc.drift', JSON.stringify(k))", original)
+        time = datetime.fromtimestamp((original["seen"] + ms) / 1000, timezone.utc)
+        await a.page.clock.set_fixed_time(time)
+        keep = abs(ms) < 600000
+        s = await a.reload(keep)
+        assert s["now"] - original["seen"] == ms
+        assert s["watches"] == int(keep) and bool(s["saved"]) == keep, ms
+        if keep:
+            nums = await a.words("#dpN")
+            current = 0 <= ms <= 60000
+            assert s["points"] == original["now"]
+            assert ("Under you now" in nums) == current, (ms, nums)
+            assert ("Your real drift" in nums) == current
+            assert s["stage"] == ("drift" if current else "lost")
+
+
+async def manual(a):
+    await a.series()
+    await a.dp("go-next")
+    await a.dp("left")
+    await a.tick(1)
+    await a.dp("left")
+    await a.dp("go-pass")
+    before = await a.checkpoint()
+    assert before["nav"]["name"] == "Start pass 2" and before["offset"] == -500
+    await a.reload(False)
+    await a.tick(2)
+    await a.press("#driftBack")
+    s = await a.read()
+    assert s["mode"] == "next" and s["offset"] == -500, (s["mode"], s["offset"])
+    assert "500 ft left" in await a.words("#dpN")
+    for key in ("lat", "lon", "name"):
+        assert before["nav"][key] == s["nav"][key]
+    for key in ("lat", "lon"):
+        assert abs(s["goal"][key] - s["nav"][key]) < 1e-6
+    await a.dp("back")
+    assert (await a.read())["mode"] == "live"
+    assert (await a.reload())["mode"] == "live"
+
+
+async def engine(a):
+    point = await a.series()
+    await a.track(point, knots=7, heading=270, seconds=70)
+    before = await a.checkpoint()
+    after = await a.reload()
+    assert after["mode"] == before["mode"] == "next"
+    assert after["offset"] == 0 and after["goal"] == before["goal"]
+
+
+async def tabs(a):
+    await a.series()
+    saved = (await a.checkpoint())["saved"]
+    p = await a.page.context.new_page()
+    b = Map(p, a.base)
+    await p.route("**/*", b.route)
+    await p.add_init_script(GPS)
+    await p.goto(a.base + "index.html#map", wait_until="domcontentloaded")
+    await p.locator("body[data-ready='1']").wait_for(state="attached")
+    await b.press("#driftBack")
+    s = await b.read()
+    assert s["points"] == saved["now"] and s["watches"] == 1
+    await b.dp("end")
+    assert not (await b.read())["saved"] and await b.words("#toast .undo") == "Undo"
+    await p.clock.run_for(13000)
+    assert not await b.words("#toast .undo")
+    assert not (await b.read())["saved"], "checkpoint returned after End"
+    assert (await a.read())["watches"] == 0
+    assert (await b.reload(False))["watches"] == 0
+
+
+async def quota(a):
+    error = await a.page.evaluate("""() => {
+        localStorage.setItem('fixture.marker', 'kept');
+        let lo = 0, hi = 6 * 1024 * 1024, error;
+        while (hi - lo > 1) {
+            const mid = (lo + hi) >> 1;
+            try { localStorage.setItem('fixture.fill', 'x'.repeat(mid)); lo = mid; }
+            catch (e) { hi = mid; error = e.name; }
+        }
+        return error;
+    }""")
+    assert error == "QuotaExceededError"
+    await a.series()
+    await a.page.clock.run_for(13000)
+    s = await a.read()
+    assert s["stage"] == "drift" and not s["saved"]
+    assert "not saved" in (await a.words("#readout")).lower()
+    await a.page.evaluate("localStorage.removeItem('fixture.fill')")
+    recovered = await a.checkpoint()
+    assert "not saved" not in (await a.words("#readout")).lower()
+    after = await a.reload()
+    assert after["watches"] == 1 and after["points"] == recovered["saved"]["now"]
+    assert await a.page.evaluate("localStorage.getItem('fixture.marker')") == "kept"
+
+
+async def undo(a, delay=0):
+    await a.series()
+    before = await a.checkpoint()
+    await a.dp("end")
+    assert (await a.read())["saved"] is None
+    await a.press("#toast .undo")
+    assert (await a.read())["points"] == before["points"]
+    if delay:
+        await a.page.clock.run_for(delay)
+    s = await a.reload(False)
+    assert s["watches"] == 1 and s["points"] == before["points"], s["watches"]
+
+
+async def delayed(a):
+    await undo(a, 13000)
+
+
+async def cadence(a, times, count):
+    await a.series(times)
+    before = await a.checkpoint()
+    s = await a.reload()
+    assert len(before["points"]) == len(times) and s["points"] == before["saved"]["now"]
+    assert all(s["points"][i] == before["points"][i] for i in (0, -1))
+    assert s["stage"] == "drift" and "Your real drift" in await a.words("#dpN"), len(s["points"])
+    assert len(s["points"]) == count
+
+
+async def sparse(a):
+    await cadence(a, [0, 59, 118, 177, 179, 180], 6)
+
+
+async def dense(a):
+    await cadence(a, range(0, 201, 2), 21)
+
+
+async def folded(a):
+    await a.series()
+    await a.dp("x")
+    assert await a.words("#driftBack") == "Closed"
+    await a.press("#driftBack")
+    s = await a.read()
+    await a.tick(68 - (s["now"] - s["points"][-1]["t"]) / 1000)
+    warning = await a.words("#dpR")
+    assert "was inside Box at its last position" in warning
+    await a.dp("x")
+    await a.tick(1)
+    button = a.page.locator("#driftBack")
+    for label in (await a.words("#driftBack"), await button.get_attribute("aria-label")):
+        assert all(word in label.lower() for word in ("last", "closed", "no gps")), label
+    assert await button.evaluate("e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight")
+    await a.press("#driftBack")
+    assert await a.words("#dpR") == warning
+
+
+CASES = (first_guess, ages, manual, engine, tabs, quota, undo, delayed, sparse, dense, folded)
+
+
+async def run(base, cases):
+    failed = 0
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(args=ARGS)
+        print("Chromium", browser.version)
+        for case in cases:
+            ctx = await browser.new_context(service_workers="block", is_mobile=True, has_touch=True,
+                                            reduced_motion="reduce", timezone_id="America/Los_Angeles")
+            await ctx.route("**/*", lambda r: r.abort())
+            await ctx.route_web_socket("**/*", lambda ws: ws.close())
+            page = await ctx.new_page()
+            page.set_default_timeout(7000)
+            a = Map(page, base)
+            if case == first_guess:
+                a.areas = [area("Channel", .00108, .00129)]
+            elif case == folded:
+                a.areas = [area("Box", -.0016, .0016)]
+            try:
+                await a.open(chart_only=True)
+                await case(a)
+                assert not a.errors, a.errors
+                print("PASS", case.__name__, flush=True)
+            except Exception:
+                failed += 1
+                print("FAIL", case.__name__, flush=True)
+                traceback.print_exc()
+            finally:
+                await ctx.close()
+        await browser.close()
+    print(f"{len(cases)-failed} passed, {failed} failed")
+    return int(bool(failed))
+
+
+if __name__ == "__main__":
+    by_name = {case.__name__: case for case in CASES}
+    selected = [by_name[name] for name in sys.argv[1:]] or CASES
+    with serve(Path(__file__).resolve().parents[1]) as url:
+        sys.exit(asyncio.run(run(url, selected)))
