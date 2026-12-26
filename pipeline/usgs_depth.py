@@ -338,9 +338,9 @@ def build(x14, y14, built):
     # whichever model has more fine detail at each spot, handed off gradually
     Rn = rough(np.where(okN, N0, 0), px); Ru = rough(np.where(okU, U, np.where(okN, N0, 0)), px)   # by NOAA's own numbers: the correction moves no hand-off
     w = 1 / (1 + np.exp(-3 * np.log((Ru + 2e-4) / (Rn + 2e-4)))); w = np.where(okU, w, 0.0)
-    w = gaussian_filter(w, 20 / px); w = np.where(okU, w, 0.0)
+    w = gaussian_filter(w, 20 / px); w = np.where(okU, w, 0.0); fill = okU   # fill: where USGS may stand alone, NOAA having nothing
     if any(b[0] < np.degrees(2 * np.arctan(np.exp(my_1[0] / R_EARTH)) - math.pi / 2) + .002 and b[2] > np.degrees(2 * np.arctan(np.exp(my_1[-1] / R_EARTH)) - math.pi / 2) - .002
-           and b[1] < np.degrees(mx_1[-1] / R_EARTH) + .002 and b[3] > np.degrees(mx_1[0] / R_EARTH) - .002 for b in (p["box"] for p in PLACES["noaaInstead"]["places"])): w = w * noaa_only(*merc2ll(MX, MY))
+           and b[1] < np.degrees(mx_1[-1] / R_EARTH) + .002 and b[3] > np.degrees(mx_1[0] / R_EARTH) - .002 for b in (p["box"] for p in PLACES["noaaInstead"]["places"])): k_ = noaa_only(*merc2ll(MX, MY)); w = w * k_; fill = okU & (k_ > 0)   # (never inside a place where it is wrong: a hole stays a hole there)
     # fade to NOAA toward any neighbor that isn't built, so the edge meets NOAA's own tiles
     which = (np.floor((np.arange(CAN) - MARG) / 1024)).astype(int)   # -1, 0, 1: neighbor column/row each canvas pixel falls in
     unb = np.zeros((CAN, CAN), bool)
@@ -348,7 +348,7 @@ def build(x14, y14, built):
         for dx in (-1, 0, 1):
             if (dx or dy) and (x14 + dx, y14 + dy) not in built: unb |= (which[:, None] == dy) & (which[None, :] == dx)
     if unb.any(): w *= np.clip(distance_transform_edt(~unb) / FADE, 0, 1)
-    blend = lambda M: np.where(okN, np.where(okU, w * U + (1 - w) * M, M), np.where(okU, U, np.nan))
+    blend = lambda M: np.where(okN, np.where(okU, w * U + (1 - w) * M, M), np.where(fill, U, np.nan))
     E = blend(N); E0 = E if same else blend(N0)   # E0: as if NOAA's were left alone, to keep its water water
     if not np.isfinite(E[MARG:-MARG, MARG:-MARG]).any(): return None
     res = {"x": x14, "y": y14, "kids": 0, "z14": False}

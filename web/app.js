@@ -4,6 +4,7 @@
 'use strict';
 const VERSION = '0.36.81';
 const CFG = {
+  match: false,                   // water that matches: built switched off (Dec 26, 2026)
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
   planBait: true,                 // the Trip plan's one bait-stop line: live squid when this harbor's barge lists it, else mackerel structure on the run (Kyle, Dec 12). false = no line
@@ -698,10 +699,35 @@ function readHere(t, c) {   // read on the page, for a phone whose background wo
   return t._read;
 }
 const waterRowCol = (c, W) => { const n = W * Math.pow(2, c.z), lo = new Float64Array(W), la = new Float64Array(W); for (let i = 0; i < W; i++) { lo[i] = (c.x * W + i + .5) / n * 360 - 180; la[i] = Math.atan(Math.sinh(Math.PI * (1 - 2 * (c.y * W + i + .5) / n))) * 180 / Math.PI; } return [la, lo]; };
+// Water that matches (spec: "Water that matches"; Kyle, Dec 25, 2026): the picks are S.mq = { t: [from, to] °F, d: [from, to] ft, b: near a break, c: water color words }, each only
+// when picked. A pixel matches when the numbers a tap gives there fit them all; the rest of the water turns gray.
+const MQ_NM = 3, MQ_DEEP = 1e5, CHL_CUT = { blue: [0, .12], mix: [.12, .25], green: [.25, .6], dirty: [.6, 1e9] };
+const mqOn = () => !!(CFG.match && S.mq && tempsOn() && (S.mq.t || S.mq.d || S.mq.b || (S.mq.c && S.mq.c.length))), mqSig = () => mqOn() ? JSON.stringify(S.mq) : '';
+let mqField = null; const mqNear = () => { if (!mqField || mqField.of !== brkAll) mqField = { of: brkAll, ...SFCWater.nearField({ lines: brkAll, min: BRK_MOD, far: MQ_NM + .6, ...G }) }; return mqField; };
+function mqDepths(c, la, lo) {   // the feet a tap reads at each pixel: the closest zoom's loaded tile here, else the rough chart's; none where the depth is uncertain, or on land
+  const out = new Float32Array(65536).fill(NaN); let g = null, z = Math.min(16, c.z), dz = 0; for (; z >= 9 && !g; z--) { dz = c.z - z; g = DL.peek(z, c.x >> dz, c.y >> dz); if (g) break; }
+  const s = 1 / 2 ** dz, ox = (c.x % 2 ** dz) * 256 * s, oy = (c.y % 2 ** dz) * 256 * s, bad = DL.DOUBT.some(b => b[0] < la[0] && b[2] > la[255] && b[1] < lo[255] && b[3] > lo[0]);
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) { let f = g ? DL.sample(g, ox + (x + .5) * s, oy + (y + .5) * s) : null; if (f == null && depth) { const m = depth(la[y], lo[x]); f = m == null ? null : DL.lowWaterFt(m * 3.28084, la[y], lo[x]); } if (f != null && f > 0 && !(bad && DL.doubt(la[y], lo[x]))) out[y * 256 + x] = f; }
+  return out;
+}
+let mqIn = 0, mqT = 0;   // depths that came in since: a tile they fall in is looked at again
+addEventListener('sfc-depth-in', () => { mqIn++; if (mqOn() && S.mq.d && !mqT) mqT = setTimeout(() => { mqT = 0; if (map.hasLayer(water)) water.redraw(); }, 250); });
+function mqMask(t, c, v, shore) {   // worked out once for a tile, until the picks, the map or its depths change
+  const key = [mqSig(), S.ov, S.mq.d ? mqIn : 0, shore], w = t.mq; if (w && w.v === v && w.brk === brkAll && w.temp === temp && w.chl === chlNow && w.key.every((k, i) => k === key[i])) return w.m;
+  const none = new Uint8Array(65536), m = mqWork(c, v, shore, none); t.mq = { v, brk: brkAll, temp, chl: chlNow, key, m, none }; mqSoon(); return m;
+}
+function mqWork(c, v, shore, none) {
+  const q = S.mq, [la, lo] = waterRowCol(c, 256), chl = S.ov === 'chl', P = [], own = f => paintOf(f, la, lo, shore ? 1 : 0);
+  if (q.t) P.push([chl ? (temp ? own(temp) : new Float32Array(65536).fill(NaN)) : v, Math.min(...q.t), Math.max(...q.t)]);
+  if (q.d) P.push([mqDepths(c, la, lo), Math.min(...q.d), Math.max(...q.d)]);
+  if (q.b) { const f = mqNear(), d = new Float32Array(65536).fill(NaN); for (let y = 0; y < 256; y++) { const Y = (la[y] - f.lat0) / f.c, j = Math.floor(Y), b = Y - j; if (j < 0 || j >= f.H - 1) continue; for (let x = 0; x < 256; x++) { const X = (lo[x] - f.lon0) / f.c, i = Math.floor(X), a = X - i; if (i < 0 || i >= f.W - 1) continue; const k = j * f.W + i; d[y * 256 + x] = (f.d[k] * (1 - a) + f.d[k + 1] * a) * (1 - b) + (f.d[k + f.W] * (1 - a) + f.d[k + f.W + 1] * a) * b; } } P.push([d, 0, MQ_NM]); }
+  if (q.c && q.c.length) { const w = chl ? v : chlNow ? own(chlNow) : new Float32Array(65536).fill(NaN), m = new Float32Array(65536).fill(NaN), R = q.c.map(k => CHL_CUT[k]).filter(Boolean); for (let i = 0; i < 65536; i++) { const x = 10 ** w[i]; if (R.some(r => x >= r[0] && x < r[1])) m[i] = 1; } P.push([m, 1, 1, w]); }
+  return SFCWater.matching(65536, P, none);
+}
 function waterLook(t, c, shore) {   // what to paint in a tile: its numbers (worked out once for each map) and the colors
   const chl = S.ov === 'chl', f = chl ? chlNow : temp; if (!D || S.ov === 'none' || !f) return null;
   if (t.of !== f || t.bt !== BT) { t.of = f; t.bt = BT; t.v0 = t.v1 = null; } const k = shore ? 'v1' : 'v0'; if (!t[k]) t[k] = paintOf(f, ...waterRowCol(c, 256), shore ? 1 : 0);
-  const [lo, hi] = chl ? D.chl.range : range; return { v: t[k], lo, hi, lut: chl ? CHL : SST, band: S.tBand && S.ov === 'temp' ? [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] : null, dim: S.cvd ? 14 : 35 };   // dim: how dark or bright a slope may get, less in the color-blind safe colors, which tell warm from cool by lightness; band: highlight a temperature range, dim the rest
+  const [lo, hi] = chl ? D.chl.range : range; return { v: t[k], lo, hi, lut: chl ? CHL : SST, band: S.tBand && S.ov === 'temp' ? [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] : null, dim: S.cvd ? 14 : 35, match: mqOn() ? mqMask(t, c, t[k], shore) : null };   // dim: how dark or bright a slope may get, less in the color-blind safe colors, which tell warm from cool by lightness; band: highlight a temperature range, dim the rest
 }
 function putWater(t, c, px, W, shore) {
   t.shore = shore; t.width = t.height = W; const ctx = t.getContext('2d'); ctx.putImageData(new ImageData(px, W, W), 0, 0); if (shore) return;
@@ -732,7 +758,7 @@ function falseBottom(c, W) {   // those in a tile, in its pixels
   for (const [s, nn, w, e, from = 0, to = 99] of FALSE_BOTTOM) { if (c.z < from || c.z > to) continue; const b = [X(w), Y(nn), X(e), Y(s)]; if (b[0] < W + soft && b[2] > -soft && b[1] < W + soft && b[3] > -soft) out.push(b); }
   return { boxes: out, soft };
 }
-const sameLook = (a, b) => a && b && a.v === b.v && a.lo === b.lo && a.hi === b.hi && a.lut === b.lut && String(a.band) === String(b.band) && a.dim === b.dim;
+const sameLook = (a, b) => a && b && a.v === b.v && a.lo === b.lo && a.hi === b.hi && a.lut === b.lut && String(a.band) === String(b.band) && a.dim === b.dim && !a.match === !b.match && (!a.match || a.match.every((q, i) => q === b.match[i]));
 let litBusy = 0, rdLitT = 0;
 // The numbers and colors, at once, on the page. If this picture's light is known already it stays in, a little softer until waterLit is done.
 function waterFlat(t, c) {
@@ -1108,6 +1134,8 @@ function clearDetail(t) {
   if (e) { clearTimeout(e.timer); awaitingDepth.delete(t); detailCheck(); }
 }
 // At zooms 6–8 only the relief imagery loads. From 9 on, the depth grid paints the water.
+// A server can answer with a picture of one plain color instead of the bottom: that is no picture, so the backup steps in as it does when none comes
+const plainPic = t => { try { const cv = document.createElement('canvas'); cv.width = cv.height = 16; const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(t, 0, 0, 16, 16); const p = x.getImageData(0, 0, 16, 16).data; if (Math.max(p[0], p[1], p[2]) - Math.min(p[0], p[1], p[2]) > 8) return false; for (let k = 4; k < p.length; k++) if (k % 4 !== 3 && Math.abs(p[k] - p[k % 4]) > 4) return false; return true; } catch (e) { return false; } };
 function watchDetails(layer, wide) {
   layer.on('tileloadstart', e => {
     if (wide && e.coords.z >= 9) return;
@@ -1118,7 +1146,7 @@ function watchDetails(layer, wide) {
   layer.on('tileload tileerror', e => {
     const t = e.tile, entry = awaitingDepth.get(t);
     if (!entry) return;
-    if (e.type === 'tileload' && (wide || t.hasDepthData)) clearDetail(t);
+    if (e.type === 'tileload' && (wide ? !plainPic(t) : t.hasDepthData)) clearDetail(t);
     else { clearTimeout(entry.timer); entry.show = entry.failed = true; detailCheck(); }
   });
   layer.on('tileunload', e => clearDetail(e.tile));
@@ -2049,7 +2077,7 @@ function breaksOf(rings, raw) {   // the lines for one map's outlines, or null w
   return null;
 }
 function drawBreaks() {
-  breaks.clearLayers(); brkAll = []; if (!D || !temp) return; labelsSoon();
+  breaks.clearLayers(); brkAll = []; if (!D || !temp) return; labelsSoon(); if (mqOn() && S.mq.b) setTimeout(() => { if (map.hasLayer(water)) water.redraw(); });
   const own = temp.chart || temp; brkAll = (breaksOf(D.brk, own.raw) || []).slice();
   if (BT && dayIdx == null) {   // Baja's breaks where the chart's own don't reach (so no water gets two sets)
     const mine = p => (p[0] <= G.lat0 + .004 || !inChartGrid(p[0], p[1])) && !BT.rings.some(({ r, bb }) => p[0] >= bb[0] && p[0] <= bb[1] && p[1] >= bb[2] && p[1] <= bb[3] && ringLL(r, p[0], p[1]));   // (its outlines are rough, and some run over land)
@@ -2244,7 +2272,7 @@ function apply() {
   const wantWater = tempsOn() && S.ov !== 'none';
   if (wantWater && !map.hasLayer(water)) water.addTo(map); if (!wantWater && map.hasLayer(water)) map.removeLayer(water);
   water.setOpacity(S.ovOp); if (map.hasLayer(relief) !== botWas) { botWas = !botWas; if (D && map.hasLayer(water)) water.redraw(); }
-  const tsig = [S.tBand, S.tMin, S.tMax].join(); if (tsig !== tbSig) { tbSig = tsig; if (D && map.hasLayer(water)) water.redraw(); }
+  mqUI(); const tsig = [S.tBand, S.tMin, S.tMax, mqSig()].join(); if (tsig !== tbSig) { tbSig = tsig; if (D && map.hasLayer(water)) water.redraw(); }
   const wantDepth = depthWanted() && !wx, sig = [S.mode === 'sat' ? 'gray' : S.mode, S.tone, S.dBand, S.dMin, S.dMax, S.dShallow, S.dShallowFt, S.dCont, S.hard, S.steep, S.tone === 'bands' && S.mode === 'gray', S.rfit].join();
   if (wantDepth && !map.hasLayer(depthL)) { depthL.addTo(map); depthSig = sig; }
   if (!wantDepth && map.hasLayer(depthL)) map.removeLayer(depthL);
@@ -4313,7 +4341,7 @@ const curNote = () => curShown() === 'off' || !curSel || curDepthOn() ? '' : `<b
 // ---------- the options panel: the view that's on tapped again, or Layers ----------
 function optShow(on, from = $('#btnLayers')) {
   trayShow(false); const el = $('#optPanel'); if (el.hidden === !on) return;
-  if (on) { shelf(null); credShow(false); $('#readout').hidden || $('#readout .x').click(); if (innerWidth < 900) setSheet('closed'); optShow.from = from; }
+  if (on) { shelf(null); credShow(false); mqShow(false); $('#readout').hidden || $('#readout .x').click(); if (innerWidth < 900) setSheet('closed'); optShow.from = from; }
   const had = el.contains(document.activeElement); el.hidden = !on; document.body.classList.toggle('opt-open', on); $('#btnLayers').setAttribute('aria-expanded', on);
   viewsPlace(); if (navTo) navDash();   // (the big dash steps aside while Layers is open)
   if (on && navTo && innerHeight <= 480) { wxStop(); wxUI(); }   // held sideways Layers covers the wind's hours, so a forecast that's playing stops
@@ -4333,6 +4361,46 @@ $('#btnAll').onclick = () => { optShow(false); tab('layers'); setSheet('half'); 
 $('#opLive').onclick = () => { optShow(false); liveCard(); };
 const nightNow = () => document.documentElement.classList.contains('night');
 $('#btnNight').onclick = () => { if (nightNow()) screenPick(S.dayPick && S.dayPick !== 'auto' || document.documentElement.classList.contains('autonight') ? (S.dayPick && S.dayPick !== 'auto' ? S.dayPick : 'day') : 'auto'); else { S.dayPick = screenChoice(); screenPick(S.nightRed ? 'nv' : 'night'); } optsUI(); };
+// ---------- Water that matches: its panel, and the card that says what is picked (spec: "Water that matches"; Kyle, Dec 25, 2026) ----------
+// Nothing of it is in the page while CFG.match is off.
+const MQ_T = [50, 80], MQ_FT = [0, 30, 60, 120, 180, 300, 600, 1200, 1800, 3000, 4500, 6000, MQ_DEEP], MQ_C = [['blue', 'Clear blue'], ['mix', 'Blue-green'], ['green', 'Green'], ['dirty', 'Dirty green']], ftSay = f => `${f.toLocaleString('en-US')} ft`;
+const mqSayT = ([a, b]) => a <= 0 ? `${b}°F and cooler` : b >= 99 ? `${a}°F and warmer` : a === b ? `${a}°F` : `${a} to ${b}°F`, mqSayD = ([a, b]) => a <= 0 ? `Shallower than ${ftSay(b)}` : b >= MQ_DEEP ? `Deeper than ${ftSay(a)}` : `${a.toLocaleString('en-US')} to ${ftSay(b)}`;
+const mqSayC = c => { const w = MQ_C.filter(([k]) => c.includes(k)).map(([, n], i) => i ? n.toLowerCase() : n); return w.length > 1 ? `${w.slice(0, -1).join(', ')} or ${w[w.length - 1]}` : w[0]; };
+const mqSay = q => [q.t && mqSayT(q.t), q.d && mqSayD(q.d), q.b && `Within ${MQ_NM} nm of a break`, q.c && q.c.length && mqSayC(q.c)].filter(Boolean);
+let mqMade = false;
+function mqSet(q) { const o = { ...(S.mq || {}), ...q }; for (const k in o) if (!o[k] || (k === 'c' && !o[k].length)) delete o[k]; S.mq = Object.keys(o).length ? o : null; apply(); save(); }
+function mqUI() {
+  if (!CFG.match) return; if (!mqMade) mqMake();
+  if (S.tBand) { S.mq = { ...(S.mq || {}), t: [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] }; S.tBand = false; }   // the old highlight, and a fish's preset, are the temperature pick now
+  $('#mqOpen').hidden = !tempsOn(); const on = mqOn(), q = S.mq || {}, say = mqSay(q); $('#mqCard').hidden = !on; $('#mqOpen').classList.toggle('on', on); $('#mqOpen b').textContent = on ? `${say.length} picked` : 'Off'; if (on) mqSoon(); if (!tempsOn()) mqShow(false);
+  $('#mqCard span').textContent = say.map(s => s.replace(/(\d) (?=nm|ft|to )/g, '$1\u00a0').replace(/to (?=\d)/g, 'to\u00a0')).join(' · ');
+  const ends = (n, a, b) => { const [x, y] = $$(`#mqP input[data-k="${n}"]`); x.value = a; y.value = b; const r = +x.max - +x.min, box = x.parentElement; box.style.setProperty('--a', (a - x.min) / r); box.style.setProperty('--b', (b - x.min) / r); x.style.zIndex = a > (+x.min + +x.max) / 2 ? 2 : 1; };
+  const t = q.t || [0, 99], d = q.d || [0, MQ_DEEP], at = f => MQ_FT.reduce((m, v, i) => Math.abs(v - f) < Math.abs(MQ_FT[m] - f) ? i : m, 0);
+  ends('t', Math.max(MQ_T[0], t[0]), Math.min(MQ_T[1], t[1])); ends('d', at(d[0]), at(d[1])); $('#mqTs').textContent = q.t ? mqSayT(q.t) : 'Any'; $('#mqDs').textContent = q.d ? mqSayD(q.d) : 'Any';
+  $$('#mqP input[data-k="t"]').forEach((e, i) => e.setAttribute('aria-valuetext', `${e.value}°F${+e.value === MQ_T[i] ? (i ? ' and warmer' : ' and cooler') : ''}`)); $$('#mqP input[data-k="d"]').forEach(e => e.setAttribute('aria-valuetext', +e.value === 12 ? 'the deepest' : ftSay(MQ_FT[e.value])));
+  for (const b of $$('#mqP button[data-c], #mqNear')) { const o = b.id ? !!q.b : (q.c || []).includes(b.dataset.c); b.classList.toggle('on', o); b.setAttribute('aria-pressed', o); }
+}
+function mqMake() {
+  mqMade = true; const two = (k, min, max, step, a, b) => `<div class="mqr"><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" aria-label="${a}"><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" aria-label="${b}"></div>`;
+  $('#opTools').insertAdjacentHTML('beforebegin', '<button type="button" id="mqOpen" aria-haspopup="dialog"><span>Water that matches</span><b></b></button>');
+  $('#topLeft').insertAdjacentHTML('beforeend', '<div id="mqCard" role="group" aria-label="Water that matches" hidden><button type="button" class="mqe" aria-haspopup="dialog"><b>Water that matches</b><span></span><i role="status"></i></button><button type="button" class="mqx">Clear</button></div>');
+  $('#credCard').insertAdjacentHTML('afterend', `<section id="mqP" role="dialog" aria-label="Water that matches" tabindex="-1" hidden><div class="ophead"><b>Water that matches</b><button type="button" class="mqx">Clear</button><button type="button" class="opx" aria-label="Close">×</button></div>
+    <p><span>Temperature</span><b id="mqTs"></b></p>${two('t', MQ_T[0], MQ_T[1], .5, 'Coolest temperature', 'Warmest temperature')}<p><span>Depth</span><b id="mqDs"></b></p>${two('d', 0, 12, 1, 'Shallowest depth', 'Deepest depth')}
+    <p><span>Water color</span></p><div class="optrow">${MQ_C.map(([k, n]) => `<button type="button" data-c="${k}">${n}</button>`).join('')}</div><div class="optrow"><button type="button" id="mqNear">Within ${MQ_NM} nm of a moderate or sharp break</button></div><p class="fine">Water that fits everything you pick keeps its color. The rest turns gray.</p></section>`);
+  $('#mqOpen').onclick = () => mqShow(true); $('#mqCard .mqe').onclick = () => mqShow($('#mqP').hidden); for (const b of $$('.mqx')) b.onclick = () => { const f = b.closest('#mqCard'); S.mq = null; apply(); save(); if (f) $('#btnLayers').focus({ preventScroll: true }); };
+  const P = $('#mqP'); P.querySelector('.opx').onclick = () => mqShow(false); $('#mqNear').onclick = () => mqSet({ b: !(S.mq && S.mq.b) });
+  P.addEventListener('click', e => { const b = e.target.closest('button[data-c]'); if (!b) return; const c = new Set((S.mq && S.mq.c) || []); c.has(b.dataset.c) ? c.delete(b.dataset.c) : c.add(b.dataset.c); mqSet({ c: [...c] }); });
+  let slideT = 0; P.addEventListener('input', e => { const k = e.target.dataset.k; if (!k) return; const [x, y] = $$(`#mqP input[data-k="${k}"]`); if (+x.value > +y.value) (e.target === x ? x.value = y.value : y.value = x.value);   // the ends can meet, not cross
+    const a = +x.value, b = +y.value, all = a === +x.min && b === +x.max, v = all ? null : k === 't' ? [a === +x.min ? 0 : a, b === +x.max ? 99 : b] : a === b ? null : [MQ_FT[a], MQ_FT[b]];
+    if (k === 'd' && a === b && !all) { const up = e.target === x; (up ? x : y).value = up ? a - 1 : b + 1; if (up ? a > 0 : b < 12) v2(k, up ? [MQ_FT[a - 1], MQ_FT[b]] : [MQ_FT[a], MQ_FT[b + 1]]); return; } v2(k, v); });
+  const v2 = (k, v) => { S.mq = { ...(S.mq || {}), [k]: v }; const box = P.querySelectorAll(`input[data-k="${k}"]`)[0].parentElement, [x, y] = box.children, r = +x.max - +x.min; box.style.setProperty('--a', (x.value - x.min) / r); box.style.setProperty('--b', (y.value - x.min) / r); $(k === 't' ? '#mqTs' : '#mqDs').textContent = v ? (k === 't' ? mqSayT(v) : mqSayD(v)) : 'Any'; clearTimeout(slideT); slideT = setTimeout(() => mqSet({}), 120); };
+  $('#tBand').closest('label').hidden = true;
+}
+function mqShow(on) { const p = $('#mqP'); if (!p || p.hidden === !on) return; const had = p.contains(document.activeElement); if (on) { shelf(null); optShow(false); credShow(false); $('#readout').hidden || $('#readout .x').click(); if (innerWidth < 900) setSheet('closed'); } p.hidden = !on; document.body.classList.toggle('mq-open', on); if (on) p.focus({ preventScroll: true }); else if (had) $('#btnLayers').focus({ preventScroll: true }); }
+// What the card says under the picks, from what is painted on the screen now: nothing matches, or part of the view has no reading to go by
+let mqTT = 0; const mqSoon = () => { if (!mqTT) mqTT = setTimeout(() => { mqTT = 0; mqTell(); }, 160); }; map.on('moveend', () => { if (mqOn()) mqSoon(); });
+function mqCount() { let n = 0, yes = 0, none = 0; const z = water._tileZoom, W = innerWidth, H = innerHeight; for (let y = 10; y < H; y += 20) for (let x = 10; x < W; x += 20) { const ll = map.containerPointToLatLng([x, y]), q = map.project(ll, z), k = `${Math.floor(q.x / 256)}:${Math.floor(q.y / 256)}:${z}`, t = (water._tiles || {})[k], m = t && t.el.mq; if (!m || onLand(ll.lat, ll.lng)) continue; const i = (Math.floor(q.y) & 255) * 256 + (Math.floor(q.x) & 255); n++; yes += m.m[i]; none += m.none[i]; } return { n, yes, none }; }
+function mqTell() { if (!mqMade || !mqOn()) return; const c = mqCount(), q = S.mq, e = $('#mqCard i'); if (!c.n) return; const s = q.b && !brkAll.length ? 'No breaks are drawn on this map, so nothing matches' : [!c.yes && 'No water here matches', c.none > c.n * .02 && 'Gray also where there is no reading'].filter(Boolean).join('. '); if (e.textContent !== s) e.textContent = s; }
 // ---------- the credits: one line with the main sources, always on; a tap lists every one ----------
 const creditList = () => Object.keys(map.attributionControl._attributions).filter(k => map.attributionControl._attributions[k] > 0);
 let crKey = '';   // what the credit line was last measured for ('' = not yet, or while it couldn't be seen)
@@ -4352,8 +4420,8 @@ function credShow(on) {
 }
 $('#credits').onclick = () => credShow($('#credCard').hidden);
 $('#credCard').onclick = e => { if (e.target.closest('.opx')) credShow(false); };
-function lowClose() { const was = trayOn || shelfOf || !$('#optPanel').hidden || !$('#credCard').hidden; if (was) { shelf(null); optShow(false); credShow(false); } return !!was; }
-map.on('dragstart', () => { optShow(false); credShow(false); });
+function lowClose() { const was = trayOn || shelfOf || !$('#optPanel').hidden || !$('#credCard').hidden || (mqMade && !$('#mqP').hidden); if (was) { shelf(null); optShow(false); credShow(false); mqShow(false); } return !!was; }
+map.on('dragstart', () => { optShow(false); credShow(false); mqShow(false); });
 addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (lowClose()) e.stopPropagation(); else if (fcOpen && document.activeElement && document.activeElement.closest('#lowLeft, #wxBar')) { fcShow(false); $('#btnFc').focus({ preventScroll: true }); e.stopPropagation(); } });
 $('#curDepth').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return; dayPick++; curSel = null;
   S.curDepth = +b.dataset.depth; if (S.cur === 'off') S.cur = S.curLast || 'now'; apply(); legend();
@@ -12475,7 +12543,10 @@ if (window.sfcT) window.sfcT.layers = { apply, detail: w => { detailStatus = w; 
   reading: (a, o) => { const t = temp(a, o), c = curShown() === 'off' ? null : curMapAt(a, o); return { day: tempsDayNow(), t: t == null ? null : +t.toFixed(2), cur: c && { kind: curPastOn() ? 'past' : fcAhead() ? 'fc' : 'now', solid: !fcAhead(), t: curSel ? curSel.t : null, kn: +(Math.hypot(c.u, c.v) * 1.94384).toFixed(3) } }; } };
 if (window.sfcT) { const tiles = () => Object.values(water._tiles || {}).filter(t => t.current && t.el.width).map(t => ({ c: t.coords, el: t.el, r: t.el.getBoundingClientRect() })), W = 256 * DPR, px = t => { const w = t.el.width, d = t.el.getContext('2d').getImageData(0, 0, w, w).data; if (w === W) return d; const o = new Uint8ClampedArray(W * W * 4); for (let y = 0, k = 0; y < W; y++) for (let x = 0; x < W; x++, k += 4) { const i = ((y * w / W | 0) * w + (x * w / W | 0)) * 4; o[k] = d[i]; o[k + 1] = d[i + 1]; o[k + 2] = d[i + 2]; o[k + 3] = d[i + 3]; } return o; };
   const la = (c, y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * (c.y * W + y + .5) / (W * 2 ** c.z)))) * 180 / Math.PI, lo = (c, x) => (c.x * W + x + .5) / (W * 2 ** c.z) * 360 - 180;
-  window.sfcT.maps = { breaks: () => brkAll, redraw: () => { computeRange(); water.redraw(); }, planG: (line, i) => { const s = breakStrength(todayTemp(), line, i); return s && s.g; }, paint: (a, b, r) => paintOf(temp, a, b, r), coastAt, mid: () => { const t = tiles()[0]; if (!t) return null; const p = px(t); let a = 0; for (let i = 3; i < p.length; i += 4) a = Math.max(a, p[i]); return a ? { a } : null; },
+  window.sfcT.maps = { pick: q => { CFG.match = true; S.mq = q; apply(); }, count: () => mqCount(), field: (a, o) => { const f = mqNear(), x = Math.round((o - f.lon0) / f.c), y = Math.round((a - f.lat0) / f.c); return f.d[y * f.W + x]; },
+    matched: () => { const out = []; for (const t of tiles()) { const w = waterLook(t.el, t.c, t.el.shore), p = px(t), m = w.match; for (let y = 6; y < 256; y += 20) for (let x = 6; x < 256; x += 20) { const X = Math.floor((x + .5) * W / 256), Y = Math.floor((y + .5) * W / 256), k = (Y * W + X) * 4, a = la(t.c, (y + .5) * W / 256 - .5), o = lo(t.c, (x + .5) * W / 256 - .5); if (p[k + 3] !== 255) continue; const r = [p[k], p[k + 1], p[k + 2]], c = chlNow && chlNow(a, o), d = depth && depth(a, o); out.push({ a, o, m: m ? m[y * 256 + x] : 1, gray: Math.max(...r) - Math.min(...r) < 9 && Math.max(...r) < 80, t: temp(a, o), c: c == null ? null : 10 ** c, d: d == null ? null : DL.lowWaterFt(d * 3.28084, a, o), bad: DL.doubt(a, o) }); } } return out; },
+    grays: () => [SST, CHL].map(lut => { const v = Float32Array.from({ length: 256 }, (_, i) => i), go = match => [...SFCWater.paint({ v, W: 16, lo: 0, hi: 255, lut, band: null, light: null, sea: null, match, out: new Uint8ClampedArray(1024) })]; return [go(null), go(new Uint8Array(256))]; }),
+    breaks: () => brkAll, redraw: () => { computeRange(); water.redraw(); }, planG: (line, i) => { const s = breakStrength(todayTemp(), line, i); return s && s.g; }, paint: (a, b, r) => paintOf(temp, a, b, r), coastAt, mid: () => { const t = tiles()[0]; if (!t) return null; const p = px(t); let a = 0; for (let i = 3; i < p.length; i += 4) a = Math.max(a, p[i]); return a ? { a } : null; },
     settled: () => !litQ.length && !litBusy && !litDone.length && !(map.hasLayer(water) && Object.values(water._tiles).some(t => { const p = t.current && S.ov !== 'none' && bottomPic(t.coords); return p && !(t.el.lit && t.el.litBy === p); })) && !!D && (!map.hasLayer(breaks) || (!brkRun.has(D.brk) && !(BT && brkRun.has(BT.brk)))) && !(relief._tiles && map.hasLayer(relief) && Object.values(relief._tiles).some(t => t.current && !t.loaded)),
     drawn: () => { const z = map.getZoom(), on = brkAll.filter(l => brkShows(l, z)), lit = new Set(); breaks.eachLayer(l => { if (l.options.opacity) lit.add(l.brk); }); return { all: brkAll.length, shown: lit.size, max: [...lit].map(l => l.max), same: on.length === lit.size, widths: [...new Set(breaks.getLayers().filter(l => l.options.color === '#FAF6EE' && l.options.opacity).map(l => l.options.weight))], pieces: breaks.getLayers().filter(l => l.options.color === '#FAF6EE').map(l => [l.g, l.options.weight]) }; },
     pairs: () => { const by = new Map(); for (const m of labOn.values()) if (m.lab.side) { const k = `${m.lab.ll.lat}|${m.lab.ll.lng}`, o = by.get(k) || {}; by.set(k, o); const s = m.lab.side, n = s.warm ? 'warm' : 'cool'; o[n] = parseFloat(m.lab.html.replace(/<[^>]*>/g, '')); o[`${n}At`] = temp(s.la, s.lo); o.g = s.g; } return [...by.values()]; },

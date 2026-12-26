@@ -53,6 +53,22 @@ if callable(own):
         check(f"only_noaa_inside {p['name']}", k[0, 0] == 0 and k[0, 1] == 0 and k[0, 2] == 1, k)
         g = own(np.array([[s - d / 111e3 for d in (0, 30, 64, 100, 140)]]), np.array([[(w + e) / 2] * 5]))[0]; check(f"no_step_at_its_edge {p['name']}", g[0] < .02 and g[4] == 1 and np.all(np.diff(g) >= 0) and .3 < g[2] < .7, g)
 
+# A hole in NOAA's grid inside a place where the USGS model is wrong stays a hole: that model never fills it, and NOAA is never credited with its number (GPT's review of Dec 25, 2026)
+def square(name, usgs, hole):   # one made-up square around the place: NOAA 100 m deep with a hole in its middle, the USGS model 50 m; the depths written at its middle and at its corner, m
+    s, w, n, e = next(p["box"] for p in P["noaaInstead"]["places"] if p["name"] == name); la, lo = (s + n) / 2, (w + e) / 2; x = int((lo + 180) / 360 * 2 ** 14); y = int((1 - math.asinh(math.tan(math.radians(la))) / math.pi) / 2 * 2 ** 14)
+    X, Y = ((lo + 180) / 360 * 2 ** 14 - x) * 256, ((1 - math.asinh(math.tan(math.radians(la))) / math.pi) / 2 * 2 ** 14 - y) * 256; N = np.full((U.CAN // 2,) * 2, -100., np.float32); c, r = int(X * 2) + U.MARG // 2, int(Y * 2) + U.MARG // 2
+    if hole: N[max(0, r - 6):r + 7, max(0, c - 6):c + 7] = np.nan
+    was = U.noaa_square, U.usgs_canvas, U.OUT; U.noaa_square = lambda *a: N.copy(); U.usgs_canvas = lambda MX, MY: np.full(MX.shape, float(usgs), np.float32)
+    with tempfile.TemporaryDirectory() as d:
+        U.OUT = d
+        try:
+            U.build(x, y, {(x + i, y + j) for i in (-1, 0, 1) for j in (-1, 0, 1)}); b = open(os.path.join(d, "14", str(x), f"{y}.bin"), "rb").read()
+        finally: U.noaa_square, U.usgs_canvas, U.OUT = was
+    g = np.frombuffer(zlib.decompress(b[4:]), "<i2").reshape(258, 258).astype(np.int64).copy(); g[:, 0] = np.cumsum(g[:, 0]); g = (np.cumsum(g, 1) + 32768) % 65536 - 32768; at = lambda i, j: None if g[i, j] == -32768 else g[i, j] / 4
+    return at(int(Y) + 1, int(X) + 1)
+for p in P["noaaInstead"]["places"]:
+    r = [square(p["name"], -50, h) for h in (False, True)]; check(f"a_hole_there_is_never_filled_from_the_wrong_model {p['name']}", r[0] == -100 and r[1] is None, r)
+
 # ---------- the shipped tiles ----------
 def tile(z, x, y):
     b = open(os.path.join(ROOT, "web", "tiles", "usgs", str(z), str(x), f"{y}.bin"), "rb").read(); assert b[:4] == b"SFD1"

@@ -4,6 +4,7 @@
 Drawing only: taps, the crosshair and the Trip plan read the same numbers as before, and NOAA is asked for nothing new.
     python3 tools/run_gate.py --only test_better_maps.py"""
 import asyncio, base64, datetime, io, json, math, os, re, sys, urllib.parse
+import math as M   # (one of the checks below is called math)
 from PIL import Image, ImageDraw
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -67,6 +68,11 @@ NEAR = """(a, o, rings) => { const k = Math.cos(a * Math.PI / 180); let inn = fa
   if ((r[i][1] > a) !== (r[j][1] > a) && o < (r[j][0] - r[i][0]) * (a - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) inn = !inn; if (!i) continue;
   const ax = (r[i - 1][0] - o) * k, ay = r[i - 1][1] - a, bx = (r[i][0] - o) * k, by = r[i][1] - a, d = (bx - ax) ** 2 + (by - ay) ** 2, t = d ? Math.max(0, Math.min(1, -(ax * (bx - ax) + ay * (by - ay)) / d)) : 0; best = Math.min(best, Math.hypot(ax + t * (bx - ax), ay + t * (by - ay)) * 60); } return [inn, best]; }"""
 
+# A color as each kind of eye sees it (Machado and others, 2009), in Lab, where a distance of about 2 can just be told apart
+EYES = {"plain": ((1, 0, 0), (0, 1, 0), (0, 0, 1)), "protan": ((.152286, 1.052583, -.204868), (.114503, .786281, .099216), (-.003882, -.048116, 1.051998)), "deutan": ((.367322, .860646, -.227968), (.280085, .672501, .047413), (-.01182, .04294, .968881)), "tritan": ((1.255528, -.076749, -.178779), (-.078411, .930809, .147602), (.004733, .691367, .3039))}
+def eye(c, m):
+    mul = lambda t, v: [sum(a * b for a, b in zip(r, v)) for r in t]; l = [min(1, max(0, v)) for v in mul(m, [x / 12.92 if x <= .04045 else ((x + .055) / 1.055) ** 2.4 for x in (v / 255 for v in c)])]
+    x, y, z = [v ** (1 / 3) if v > .008856 else 7.787 * v + 16 / 116 for v in (q / w for q, w in zip(mul(((.4124, .3576, .1805), (.2126, .7152, .0722), (.0193, .1192, .9505)), l), (.9505, 1, 1.089)))]; return (116 * y - 16, 500 * (x - y), 200 * (y - z))
 async def until(pg, js, timeout=15000):
     for _ in range(timeout // 100):
         if await pg.evaluate(f"() => !!({js})"): return
@@ -300,6 +306,56 @@ async def main():
             await pg.evaluate("document.querySelector('#btnTemps').click()"); await pg.wait_for_timeout(500); r = await pg.evaluate(PIPE); check("without_the_temperatures_pipes_are_as_before", any(q[0] == "#fff" for q in r) and not any(q[3] for q in r), r[:4])
             await pg.evaluate("document.querySelector('#btnTemps').click()"); await pg.wait_for_timeout(500); r = await pg.evaluate(PIPE); check("and_broken_again_with_them", r and all(q[3] for q in r), r[:4])
             q = await pg.evaluate("[...document.querySelectorAll('.leaflet-pipes-pane path')].filter(e => +e.getAttribute('stroke-width') === 20).length === sfcT.pipeDrawn.length"); check("a_pipe_still_takes_a_tap", q); await close(ctx, pg, "pipes")
+        async def backup():   # zoomed out, a plain gray answer in place of the bottom's picture brings the same backup as no answer (GPT's review of Dec 25, 2026)
+            for k, want in (("blank", True), (None, True), ("slopes", False)):
+                ctx, pg = await page(pic=k, state={"mode": "gray", "tone": "relief"}); await at(pg, OFFSHORE, 8); await pg.wait_for_timeout(1200); n = await pg.evaluate("document.querySelectorAll('.coarseDepth').length"); check(f"the_backup_bottom_shows_{k}", bool(n) == want, n); await close(ctx, pg, f"backup_{k}")
+        async def match():   # water that matches (Kyle, Dec 25, 2026): what fits every pick keeps its color, the rest turns gray, and no reading never fits
+            ctx, pg = await page(files={"app": gappy}); check("match_is_off_in_the_app", "match: false," in await pg.evaluate("fetch('app.js').then(r => r.text())")); await at(pg, OFFSHORE, 9)
+            async def pick(q, z=None):
+                await pg.evaluate("q => sfcT.maps.pick(q)", q); await pg.wait_for_timeout(200); await until(pg, "sfcT.maps.settled()"); await pg.wait_for_timeout(200); return await pg.evaluate("sfcT.maps.matched()")
+            def judge(n, r, fits, sure, both=True):   # fits: does it match by its own numbers; sure: far enough from the edge of a pick that rounding can't matter
+                r = [q for q in r if sure(q)]; bad = [q for q in r if bool(q["m"]) != fits(q)]; yes = sum(1 for q in r if q["m"]); check(f"match_{n}", len(r) > 150 and not bad and (not both or 0 < yes < len(r)), [len(r), yes, len(bad), bad[:2]])
+                g = [q for q in r if q["gray"] == bool(q["m"])]; check(f"match_{n}_gray_is_what_doesnt_match", not g, [len(g), g[:2]])
+            for cvd in (False, True):   # every eye tells the gray from every color of the key (the three common kinds of color blindness, full strength)
+                c2, p2 = await page(state={"cvd": cvd}); G = await p2.evaluate("sfcT.maps.grays()"); await c2.close()
+                for name, (key, gray) in zip(("temperature", "color"), G):
+                    rows = lambda a: [a[i:i + 3] for i in range(0, 1024, 16)]; w = {k: min(M.dist(a, b) for a in [eye(q, m) for q in rows(key)] for b in [eye(q, m) for q in rows(gray)]) for k, m in EYES.items()}; check(f"gray_is_told_from_every_{name}{'_safe_colors' if cvd else ''}", min(w.values()) > 10, w)
+            far = lambda v, *c: v is not None and all(abs(v - e) > .06 for e in c); r = await pick(None); check("match_none_picked_nothing_gray", len(r) > 150 and not any(q["gray"] for q in r), len(r))
+            T = sorted(q["t"] for q in r if q["t"] is not None); lo, hi = round(T[len(T) // 3], 1), round(T[len(T) * 3 // 4], 1)
+            r = await pick({"t": [lo, hi]}); judge("temperature", r, lambda q: lo <= q["t"] <= hi, lambda q: far(q["t"], lo, hi)); r2 = await pick({"t": [hi, lo]}); check("match_either_way_round", [q["m"] for q in r] == [q["m"] for q in r2])
+            r = await pick({"d": [600, 3600]}); judge("depth", r, lambda q: q["d"] is not None and 600 <= q["d"] <= 3600 and not q["bad"], lambda q: q["d"] is None or (abs(q["d"] - 600) > 5 and abs(q["d"] - 3600) > 5))
+            r = await pick({"c": ["blue", "green"]}); judge("color", r, lambda q: q["c"] is not None and (q["c"] < .12 or .25 <= q["c"] < .6), lambda q: q["c"] is None or all(abs(q["c"] / e - 1) > .03 for e in (.12, .25, .6)))
+            L = await pg.evaluate("sfcT.maps.breaks().map(l => ({ p: l.p, g: l.g }))")
+            def nm(q):
+                best = 99; k = M.cos(M.radians(q["a"]))
+                for l in L:
+                    for i in range(1, len(l["p"])):
+                        if max(l["g"][i - 1], l["g"][i]) < .33: continue
+                        ax, ay, bx, by = (l["p"][i - 1][1] - q["o"]) * k * 60, (l["p"][i - 1][0] - q["a"]) * 60, (l["p"][i][1] - q["o"]) * k * 60, (l["p"][i][0] - q["a"]) * 60; d = (bx - ax) ** 2 + (by - ay) ** 2; t = max(0, min(1, -(ax * (bx - ax) + ay * (by - ay)) / d)) if d else 0; best = min(best, M.hypot(ax + t * (bx - ax), ay + t * (by - ay)))
+                return best
+            r = await pick({"b": True}); [q.update(nm=nm(q)) for q in r]; judge("near_a_break", r, lambda q: q["nm"] <= 3, lambda q: abs(q["nm"] - 3) > .12)
+            r = await pick({"t": [lo, hi], "d": [600, 1e5], "b": True}); [q.update(nm=nm(q)) for q in r]; judge("all_of_them", r, lambda q: q["d"] is not None and lo <= q["t"] <= hi and q["d"] >= 600 and not q["bad"] and q["nm"] <= 3, lambda q: far(q["t"], lo, hi) and abs(q["nm"] - 3) > .12 and (q["d"] is None or abs(q["d"] - 600) > 5))
+            await pg.evaluate("sfcT.layers.day(2)"); await pg.wait_for_timeout(300); r = await pick({"t": [lo, hi]}); judge("past_day_temperature", r, lambda q: lo <= q["t"] <= hi, lambda q: far(q["t"], lo, hi), both=False)
+            await pg.evaluate("sfcT.maps.pick(null)"); await pg.evaluate("sfcT.maps.redraw()"); await pg.wait_for_timeout(300); await until(pg, "sfcT.maps.settled()"); r = await pg.evaluate("sfcT.maps.matched()"); check("match_cleared_the_color_is_back", not any(q["gray"] for q in r), len(r)); await close(ctx, pg, "match")
+        async def match_panel():   # its row in Layers, its panel and the card on the map
+            ctx, pg = await page(); check("nothing_of_it_while_its_off", await pg.evaluate("!document.querySelector('#mqOpen, #mqCard, #mqP')")); await close(ctx, pg, "match_off")
+            for vp in ((390, 844), (320, 568), (844, 390)):
+                n = f"{vp[0]}x{vp[1]}"; ctx, pg = await page(vp=vp, files={"app": gappy}); await at(pg, OFFSHORE, 9); await pg.evaluate("sfcT.maps.pick(null)"); card = "document.querySelector('#mqCard')"
+                check(f"no_card_with_nothing_picked_{n}", await pg.evaluate(card + ".hidden")); await pg.click('#btnLayers'); await pg.click('#mqOpen'); await pg.wait_for_timeout(200)
+                async def slide(k, i, v): await pg.evaluate("([k, i, v]) => { const e = document.querySelectorAll(`#mqP input[data-k=\"${k}\"]`)[i]; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }", [k, i, v]); await pg.wait_for_timeout(300)
+                r = await pg.evaluate("() => { const p = document.querySelector('#mqP'), b = p.getBoundingClientRect(); return { in: b.top >= 40 && b.left >= 0 && b.right <= innerWidth && p.scrollWidth <= p.clientWidth, small: [...p.querySelectorAll('button')].filter(e => { const q = e.getBoundingClientRect(); return q.height < 44 || q.width < 44 || e.scrollWidth > e.clientWidth + 1; }).map(e => e.textContent), layers: document.querySelector('#optPanel').hidden }; }"); check(f"the_panel_fits_{n}", r["in"] and not r["small"] and r["layers"], r)
+                await slide('t', 0, 60); await slide('t', 1, 64.5); await slide('d', 0, 6); await pg.click('#mqNear'); await pg.click('#mqP [data-c=blue]'); await pg.click('#mqP [data-c=mix]'); await pg.wait_for_timeout(400)
+                q = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.state')).mq"); check(f"the_picks_are_kept_{n}", q == {"t": [60, 64.5], "d": [600, 100000], "b": True, "c": ["blue", "mix"]}, q)
+                t = (await pg.evaluate(card + ".querySelector('span').textContent")).replace("\u00a0", " "); check(f"the_card_lists_them_{n}", t == "60 to 64.5°F · Deeper than 600 ft · Within 3 nm of a break · Clear blue or blue-green", t)
+                w = await pg.evaluate(card + ".textContent + document.querySelector('#mqP').textContent"); check(f"it_never_says_fish_or_go_{n}", not re.search(r"\b(fish|bite|best|go|safe)\b", w, re.I), w)
+                await slide('t', 0, 70); r = await pg.evaluate("[...document.querySelectorAll('#mqP input[data-k=t]')].map(e => +e.value)"); check(f"the_ends_dont_cross_{n}", r[0] <= r[1], r)
+                await slide('t', 0, 50); await slide('t', 1, 50); await pg.click('#mqP .opx'); await until(pg, card + ".querySelector('i').textContent.startsWith('No water here matches')"); check(f"says_when_nothing_matches_{n}", (await pg.evaluate("sfcT.maps.count()"))["yes"] == 0)
+                await slide('t', 1, 80); check(f"both_ends_out_is_any_{n}", not (await pg.evaluate("JSON.parse(localStorage.getItem('sfc.state')).mq")).get("t"))
+                r = await pg.evaluate("() => { const c = document.querySelector('#mqCard').getBoundingClientRect(), hit = [...document.querySelectorAll('#tools button, #lowLeft, #views, #stamp, #brandHome')].filter(e => { const b = e.getBoundingClientRect(); return b.width && b.left < c.right - 1 && b.right > c.left + 1 && b.top < c.bottom - 1 && b.bottom > c.top + 1; }).map(e => e.id); return [hit, c.right <= innerWidth, c.height]; }"); check(f"the_card_covers_no_control_{n}", not r[0] and r[1], r)
+                await pg.evaluate("sfcT.maps.pick({ t: [40, 99] })"); await at(pg, HOLE, 11); await until(pg, card + ".querySelector('i').textContent.includes('no reading')"); check(f"says_where_there_is_no_reading_{n}", True)
+                await pg.click('#mqCard .mqx'); await pg.wait_for_timeout(200); check(f"clear_takes_it_all_off_{n}", await pg.evaluate(card + ".hidden && JSON.parse(localStorage.getItem('sfc.state')).mq === null && document.activeElement.id === 'btnLayers'"))
+                await pg.evaluate("sfcT.maps.pick({ b: true })"); await pg.click('#mqCard .mqe'); await pg.keyboard.press('Escape'); check(f"escape_closes_the_panel_{n}", await pg.evaluate("document.querySelector('#mqP').hidden")); await close(ctx, pg, f"match_panel_{n}")
+            ctx, pg = await page(state={"tBand": True, "tMin": 61, "tMax": 65}); await pg.evaluate("sfcT.maps.pick(null)"); q = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.state')).mq"); t = await pg.evaluate("document.querySelector('#mqCard span').textContent"); check("the_old_highlight_is_a_pick_now", "61" in t and "65" in t, [q, t]); await close(ctx, pg, "match_old")
         async def credits():   # the credit line is measured again only when something about it changed: each measure lays the whole page out
             ctx, pg = await page(); await at(pg, OFFSHORE, 9); fits = "(() => { const e = document.querySelector('#crSrc'); return [e.textContent, e.clientWidth > 0 && e.scrollWidth <= e.clientWidth]; })()"
             await pg.evaluate("() => { window.__n = 0; new MutationObserver(m => { __n += m.length; }).observe(document.querySelector('#crSrc'), { childList: true, characterData: true, subtree: true }); }"); a = await pg.evaluate(fits)
@@ -312,7 +368,7 @@ async def main():
             for l, s in LOOKS.items():
                 ctx, pg = await page(state=s, pic="slopes"); await at(pg, OFFSHORE, 9); n = await pg.evaluate("sfcT.maps.pairs().length"); await pg.screenshot(path=f"{OUT}/look-{l}.png")
                 check(f"look_{l}", n >= 1, n); await close(ctx, pg, f"look_{l}")
-        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, mislead, agree, pipes, credits, looks):
+        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, mislead, agree, pipes, credits, backup, match, match_panel, looks):
             if only and f.__name__ not in only.split(','): continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, f"{type(e).__name__}: {str(e)[:300]}")

@@ -8,7 +8,7 @@ html[data-sd="night"][data-sd] body :is(.card, #toast, #sheet, #logForm, #fbForm
 html[data-sd="nv"] { --wc-edge: #B23000; --wc-ochre: #E05A00; }   /* (raw: most of the frame goes through the red filter, home.css) */
 
 /* a panel or a button that stands free on the map: a 2-point edge. Where today's edge is 1 point, the padding gives the other back */
-html[data-sd][data-sd] body :is(#top button.pname, .stamp, #views, #tools button, #ndAct button, .wb, #btnFc, #fcNow, #fcRow button, #wbShelf, #difDays, #recPill, #tipStrip, #toast, #routebar, #anchorBar, #credCard, .card, #logForm, #fbForm) { border: 2px solid var(--wc-edge); border-radius: var(--wc-r); box-shadow: none; }
+html[data-sd][data-sd] body :is(#top button.pname, .stamp, #views, #tools button, #ndAct button, .wb, #btnFc, #fcNow, #fcRow button, #wbShelf, #difDays, #recPill, #tipStrip, #toast, #routebar, #anchorBar, #credCard, #mqCard, .card, #logForm, #fbForm) { border: 2px solid var(--wc-edge); border-radius: var(--wc-r); box-shadow: none; }
 html[data-sd][data-sd] body #navBack { border-radius: var(--wc-r); }   /* (the way back to Go To keeps the course line's color on its edge) */
 html[data-sd="nv"][data-sd] body #views#views { border-color: #D41900; }   /* (its key keeps real colors, so the panel isn't filtered) */
 html[data-sd][data-sd] body button.pname .phome { width: 40px; height: 40px; }
@@ -32,8 +32,8 @@ html[data-sd][data-sd] body #views #botBar #botStyle button { border: 1.5px soli
 @media (forced-colors: active) { html[data-sd][data-sd] body #views #botBar #botOpts button:not(:focus-visible) { outline: 1px solid; outline-offset: -1px; } }
 
 /* a control inside a panel: a thinner edge, drawn inside it so it takes no room */
-html[data-sd][data-sd] body :is(#optPanel .optrow button, #opTools button, #readout .btn, #routebar .btn, #anchorBar .btn, #wbShelf button, .card .btn, #logForm .btn, #fbForm .btn) { border: 0; border-radius: var(--wc-r2); box-shadow: inset 0 0 0 1.5px var(--wc-edge); }
-@media (forced-colors: active) { html[data-sd][data-sd] body :is(#optPanel .optrow button, #opTools button, #readout .btn, #routebar .btn, #anchorBar .btn, #wbShelf button, .card .btn, #logForm .btn, #fbForm .btn):not(:focus-visible) { outline: 1px solid; outline-offset: -1px; } }   /* (a computer's high-contrast mode drops shadows; the focused button keeps its own ring) */
+html[data-sd][data-sd] body :is(#optPanel .optrow button, #opTools button, #readout .btn, #routebar .btn, #anchorBar .btn, #wbShelf button, #mqP .optrow button, .card .btn, #logForm .btn, #fbForm .btn) { border: 0; border-radius: var(--wc-r2); box-shadow: inset 0 0 0 1.5px var(--wc-edge); }
+@media (forced-colors: active) { html[data-sd][data-sd] body :is(#optPanel .optrow button, #opTools button, #readout .btn, #routebar .btn, #anchorBar .btn, #wbShelf button, #mqP .optrow button, .card .btn, #logForm .btn, #fbForm .btn):not(:focus-visible) { outline: 1px solid; outline-offset: -1px; } }   /* (a computer's high-contrast mode drops shadows; the focused button keeps its own ring) */
 html[data-sd][data-sd] body #optPanel .scrolls button { padding: 0 12px; }   /* (their 1-point border was part of their width) */
 html[data-sd][data-sd] body #wbShelf .days button.on { box-shadow: inset 0 0 0 1.5px var(--wc-edge), inset 0 -4px 0 #111D22; }   /* (its ochre alone is 2 to 1 on the paper) */
 html[data-sd][data-sd] body #wbShelf .fu button { border: 2px dashed var(--wc-edge); box-shadow: none; } html[data-sd][data-sd] body #wbShelf .days.fu button.on, html[data-sd][data-sd] body #wbShelf .fu button.on { border: 0; box-shadow: inset 0 0 0 1.5px var(--wc-edge), inset 0 -4px 0 #111D22; }
@@ -45,7 +45,7 @@ html[data-sd][data-sd] body :is(#readout, .card) :is(.mparow, .mxrow, .nokeep) {
 /* what is on: ink, with an ochre bar under it */
 html[data-sd="night"][data-sd] body :is(#views, #tools, #optPanel) { --sd-sel: #D2DBE0; --sd-sel-ink: #0E1519; }
 html[data-sd][data-sd] body #modes button { border-radius: 7px; } html[data-sd][data-sd] body :is(#modes button.on, #dayBar .seg button.on, #wxView button.on) { box-shadow: inset 0 -4px 0 var(--wc-ochre); }
-html[data-sd][data-sd] body :is(#optPanel .optrow button.on, #opTools button.on, #opTools button.rec) { box-shadow: inset 0 0 0 1.5px var(--wc-edge), inset 0 -4px 0 var(--wc-ochre); }
+html[data-sd][data-sd] body :is(#optPanel .optrow button.on, #mqP .optrow button.on, #opTools button.on, #opTools button.rec) { box-shadow: inset 0 0 0 1.5px var(--wc-edge), inset 0 -4px 0 var(--wc-ochre); }
 
 /* the color key: a ruler, inked at its edges with a tick in the middle */
 html[data-sd][data-sd] body .keystrip i { box-sizing: border-box; position: relative; height: 10px; border: 1.5px solid var(--wc-edge); border-radius: 0; } html[data-sd][data-sd] body .keystrip i::before { content: ''; position: absolute; left: 50%; top: -4px; height: 4px; border-left: 2px solid var(--wc-edge); }
@@ -54,8 +54,8 @@ html[data-sd][data-sd] body #legend .bar { border-radius: 0; box-shadow: 0 0 0 1
 #legend .lg i.hatch { background: repeating-linear-gradient(135deg, #d61f45 0 1.5px, rgba(214, 31, 69, .17) 1.5px 5px) !important; border-color: #d61f45 !important; }
 
 /* the panels along the bottom: a thick and a thin ink line on top, straight sides */
-html[data-sd][data-sd] body :is(#readout, #optPanel) { border: 1px solid var(--wc-edge); border-bottom: 0; border-radius: 0; box-shadow: 0 -2px 0 var(--wc-paper), 0 -4px 0 var(--wc-edge); }
-html[data-sd="nv"][data-sd] body :is(#readout, #optPanel) { box-shadow: 0 -2px 0 #000, 0 -4px 0 var(--wc-edge); }
+html[data-sd][data-sd] body :is(#readout, #optPanel, #mqP) { border: 1px solid var(--wc-edge); border-bottom: 0; border-radius: 0; box-shadow: 0 -2px 0 var(--wc-paper), 0 -4px 0 var(--wc-edge); }
+html[data-sd="nv"][data-sd] body :is(#readout, #optPanel, #mqP) { box-shadow: 0 -2px 0 #000, 0 -4px 0 var(--wc-edge); }
 @media (max-width: 899px) and (min-height: 481px) { html[data-sd][data-sd] body #readout { border-left: 0; border-right: 0; } html[data-sd="sun"][data-sd] body #readout { border-left: 2px solid transparent; border-right: 2px solid transparent; } }   /* (Bright sun's edge was 2 points a side: the room it took is kept, so no button moves to another row) */
 @media (min-width: 900px), (max-height: 600px) and (min-width: 500px) { html[data-sd][data-sd] body #readout { border-bottom: 1px solid var(--wc-edge); } }
 html[data-sd][data-sd] body.routing :is(#readout, #optPanel) { border-radius: 0; border-bottom: 2px solid var(--wc-edge); }
