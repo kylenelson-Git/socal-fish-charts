@@ -14,6 +14,7 @@ read as it was just before it's scrambled (SPY), and "nothing was sent" is count
  J. what the last look compares: a friend no longer confirmed, a catch changed meanwhile, a place that arrives late; more than 10 with noted places
  K. a retry whose first try was refused, with a check in between; two groups; a full phone; a group left on the way; words about an old try
  L. an old copy of the same share in a long chat isn't the new one; the log form over Stop; sent, with no room to show it
+ M. Hide my stuff; Delete on one found late; characters that can't be seen; a computer that slept
  G. the looks: 390 and 320 px, Day, Night, Bright sun and Night vision
 
     python3 tools/run_gate.py --only test_chat_share.py            (one part: CHAT_SHARE=A,C)
@@ -24,7 +25,7 @@ from crew_dev import DevServer
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
-PARTS = [p for p in os.environ.get("CHAT_SHARE", "").split(",") if p] or list("ABCDEFGHIJKL")
+PARTS = [p for p in os.environ.get("CHAT_SHARE", "").split(",") if p] or list("ABCDEFGHIJKLM")
 SHOTS = os.environ.get("CHAT_SHARE_SHOTS", "")
 DEV = DevServer(); fails, n_ok = [], 0
 def check(name, ok, detail=""):
@@ -40,7 +41,7 @@ def spot(i, **k): return {"name": f"Test spot {i}", "lat": round(33.1 + i * .003
 RESERVE = {"name": "Reserve test", "lat": 33.5392, "lon": -117.7935, "type": "reef", "t": "2026-12-01T12:00:00.000Z"}   # inside a no-fishing area on the app's own map (checked in part A)
 MEXICO = {"name": "South test", "lat": 32.35, "lon": -117.4, "type": "fish", "t": "2026-12-01T12:00:00.000Z"}
 def fish(i, **k): return {"id": f"tst{i}", "v": 1, "t": f"2026-12-{9 - i % 8:02d}T19:{i % 60:02d}:00.000Z", "lat": 33.2 + i * .001, "lon": -117.9, "src": "gps", "species": "Yellowtail", "count": 1 + i % 3, "kept": 1, "bait": "Sardine",
-                          "size": {"v": 20 + i, "u": "lb"}, "notes": f"Secret words {i}", "method": "Fly-line", "cond": {"sst": 63.3}, **k}
+                          "size": {"v": 20 + i, "u": "lb"}, "notes": f"Secret words {i}", "method": "Fly-line", "cond": {"sst": {"f": 63.3, "nm": 0}}, **k}
 
 INIT = """(() => { if (!window.SubtleCrypto) return; const enc = SubtleCrypto.prototype.encrypt; window.__sealed = [];   // SPY: what's scrambled, as it was; __forge: what a changed app would send instead
   SubtleCrypto.prototype.encrypt = function (al, k, data) { let t = ''; try { t = new TextDecoder().decode(data); } catch (e) { /* not text */ }
@@ -632,6 +633,33 @@ async def part_l(b):
     # on a wide screen the form stands beside the chat: a share goes
     await a.evaluate("document.querySelector('#lfCancel')?.click()"); await a.evaluate(SHUT); await a.set_viewport_size({"width": 1180, "height": 820}); await a.wait_for_timeout(400); await a.evaluate("document.querySelector('#btnCatch').click()"); await a.wait_for_timeout(700); await a.evaluate("g => { location.hash = '#chat=' + g; }", g); await a.wait_for_selector("#chPlus"); await a.wait_for_timeout(600); n0 = posts(g)
     await begin("Test spot 2"); op = await a.evaluate("!document.querySelector('#logForm').hidden"); st = await state(a); await gone_out(a); check("l_beside_the_log_form_on_a_wide_screen_it_goes", op and st == "count" and posts(g) == n0 + 1, [op, st, posts(g) - n0]); check("l_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await a.context.close(); await c.context.close()
+
+# ---------- M: from the privacy review ----------
+async def part_m(b):
+    odd = {**spot(3), "name": "Rock\u00ad\u034f\U000e0041\u3164 pile \U0001f41f"}
+    a, c = await phone(b, "Skipper", [spot(1), spot(2), odd]), await phone(b, "Deck\u202ehand", [spot(9)]); await ready(a); link = await make(a, "Test boat\u202e"); await join(c, link); g = await gid(a); await put_log(a, [fish(1)]); await ready(a); pat = f"**/v1/crews/{g}/chat"
+    async def begin(pg, *n): await chat(pg); await picker(pg); await tick(pg, *n); await to_check(pg); await pg.click("#shSend"); await pg.wait_for_timeout(400)
+    async def dead(route):
+        if route.request.method == "POST": await route.abort("connectionreset"); return
+        await route.fallback()
+    async def lost(route):
+        if route.request.method == "POST": await route.fetch(url=DEV.base + route.request.url.split(".dev", 1)[1]); await route.abort("connectionreset"); return
+        await route.fallback()
+    HIDE_ON = "document.querySelector('#hideBtn').click()"
+    # Hide my stuff hides here too, also in "Check and send again"
+    await a.route(pat, dead); await begin(a, "Test spot 1"); await gone_out(a); await a.unroute(pat, dead); await a.evaluate(HIDE_ON); await a.click("#shAgain"); await a.wait_for_timeout(500); r1 = await a.evaluate("[!!document.querySelector('#shBody'), document.querySelector('#toast').textContent]")
+    await chat(a); await a.click("#chPlus"); await a.wait_for_timeout(300); r2 = await text(a, "#chShare"); n = await a.evaluate("document.querySelectorAll('[data-sh=s], [data-sh=c]').length"); await a.evaluate(HIDE_ON); await a.click("#chPlus"); await a.click("#chPlus"); await a.wait_for_timeout(200); n2 = await a.evaluate("document.querySelectorAll('[data-sh=s], [data-sh=c]').length")
+    check("m_hide_my_stuff_hides_here_too", r1[0] is False and "Hide my stuff is on" in r1[1] and "Hide my stuff is on" in r2 and n == 0 and n2 == 2, [r1, r2, n, n2])
+    # what can't be seen isn't sent, and a name doesn't turn the words around
+    await chat(a); await picker(a); await a.evaluate("[...document.querySelectorAll('.shpick')].find(x => /pile/.test(x.textContent)).click()"); lead = await text(a, ".shlead"); await to_check(a); to = await text(a, ".shto"); s = await a.evaluate("sfcT.share.pack().l[0][0]"); await a.click("#shNo")
+    check("m_what_cant_be_seen_isnt_sent", s == "Rock pile \U0001f41f", ascii(s)); check("m_a_name_doesnt_turn_the_words_around", "\u202e" not in lead + to and "Test boat" in lead and "1 person: Deck hand" in to, [ascii(lead), ascii(to)])
+    # the computer slept, and the page's own clock stood still
+    await begin(a, "Test spot 2"); n0 = posts(g); await a.evaluate("() => { const r = Date.now.bind(Date); Date.now = () => r() + 3 * 3600e3; }"); await a.wait_for_timeout(700); check("m_a_computer_that_slept_sends_nothing", await state(a) == "fail" and posts(g) == n0 and "in the background" in await text(a, "#chShare"), [await state(a), posts(g) - n0])
+    # found more than an hour later: its sender can still delete it
+    await ready(c); await c.route(pat, lost); await begin(c, "Test spot 9"); await gone_out(c); await c.unroute(pat, lost)
+    await c.evaluate("(() => { const l = JSON.parse(localStorage.getItem('sfc.sendTok') || '{}'); for (const k in l) for (const x of l[k]) x.at -= 61 * 60000; localStorage.setItem('sfc.sendTok', JSON.stringify(l)); })()"); await ready(c); await chat(c); await got(c); await c.wait_for_timeout(500); sd = await c.evaluate(SAID); d = await c.evaluate("!!document.querySelector('#chList li:last-child .shgot') && !!document.querySelector('#chList li:last-child [data-cdel]')"); left = None
+    if d: await c.click("#chList li:last-child [data-cdel]"); await c.click("#chList li:last-child [data-cdel]"); await c.wait_for_timeout(900); left = await held(a)
+    check("m_found_over_an_hour_later_it_can_still_be_deleted", "did go through" in sd and d and left == [], [sd, d, left]); check("m_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await a.context.close(); await c.context.close()
 
 async def run():
     global DEV

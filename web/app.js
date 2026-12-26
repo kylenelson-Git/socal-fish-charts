@@ -11595,13 +11595,13 @@ async function chatSync(c, full = false) {   // new messages, and the deleted on
   if (back || again) chatPaint(c);   // its Delete, or its card
   return fresh.filter(m => !gone.has(m.id));
 }
-async function chatSend(c, x, g = null, a = null, last = null) {   // g (v0.30): a group's invite, sent to a friend. a: shared spots or catches (friends.js), already checked, and the chat just read; x is then what an older app shows. last: throws when it may not go any more, asked right before it leaves. -> false: sent, but this phone had no room to keep it
+async function chatSend(c, x, g = null, a = null, last = null) {   // g (v0.30): a group's invite, sent to a friend. a: shared spots or catches (friends.js), already checked, and the chat just read; x is then what an older app shows. last: throws when it may not go any more, asked right before it leaves, with its delete token. -> false: sent, but this phone had no room to keep it
   await crewReady(c);
   const mx = a ? shareCall('words', a) : x, again = chatKey(c, { g, a, x: mx });
   if (!a && sendOld(again)) { const n = sendTok.get(again).length; if (!await soon(chatSync(c), LIVE_HANG)) throw new Error('no answer'); if ((sendTok.get(again) || []).length < n) return; }   // it did go through
   const rt = await crewKeys(c), del = sendDel(again), sealed = await crewSeal(c, 'chat', { v: 1, x, by: crewMe(), ...(g ? { g } : {}), ...(a ? { a } : {}) });
   const ac = new AbortController(), hang = setTimeout(() => ac.abort(), LIVE_HANG);   // no answer in 20 s: let go, so it can be sent again (the server knows it by the same token)
-  if (last) try { last(); } catch (e) { clearTimeout(hang); throw e; }
+  if (last) try { last(del); } catch (e) { clearTimeout(hang); throw e; }
   crewStill(c); sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', signal: ac.signal, headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) }); } catch (e) { sendOut.delete(del); if (e.status !== 401 && sentAfterAll(c, again, del, crewChat(c.i))) return; throw e; } finally { clearTimeout(hang); sendOut.delete(del); }
   sentGot(again, r.id, del); const ts = tsOk(r.ts) ? r.ts : srvNow();
   const kept = setCrewChat(c.i, crewChat(c.i).filter(m => m.id !== r.id).concat([{ id: r.id, ts, ...(CREW_MID(c.mid) ? { m: c.mid } : {}), by: crewMe() || 'Me', x: mx, ...(g ? { g } : {}), ...(a ? { a } : {}) }]).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
@@ -12222,7 +12222,7 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
 } catch (e) { console.error(e); FR = null; const f = $('#friendSec'); if (f) f.hidden = true; }   // a mistake in Friends: the groups as they were
 // ---------- spots and catches in a chat (friends.js, sfcChatShareStart): its own piece, CFG.chatShare; without it a chat is its words ----------
 if (CFG.chatShare && !NATIVE && crewApi() && typeof window.sfcChatShareStart === 'function') try {
-  SH = window.sfcChatShareStart({ $, esc, emo, store, toast, okNum, cleanStr, CREW_MID, inBox, TYPES, BTAGS, btagList, hasPos, crewMe, meField, takeMe, crewCard, crewChatOpen, chatStop, chatOn, chatPaint, chatSend, liveCard, renderCrews, palSure, crewNm, savedOff, sync: c => chatSync(c, true), chatGot, mine: (c, list = crewChat(c.i)) => list.filter(m => crewMine(m.id) || (!!m.m && m.m === c.mid)),
+  SH = window.sfcChatShareStart({ $, esc, emo, store, toast, okNum, cleanStr, CREW_MID, inBox, TYPES, BTAGS, btagList, hasPos, crewMe, meField, takeMe, crewCard, crewChatOpen, chatStop, chatOn, chatPaint, chatSend, liveCard, renderCrews, palSure, crewNm, savedOff, hidden: () => !!S.hide, own: (id, del) => { if (crewMine(id)) return; const d = store.get('crewDel', {}); d[id] = del; store.set('crewDel', d); }, sync: c => chatSync(c, true), chatGot, mine: (c, list = crewChat(c.i)) => list.filter(m => crewMine(m.id) || (!!m.m && m.m === c.mid)),
     gps: (la, lo) => gps(L.latLng(la, lo)), placeNote: (la, lo) => placeNote(L.latLng(la, lo)), mpaReady: () => !!MPAS,
     mpaLoad: () => (mpaLoading || (mpaLoading = loadMpa().then(() => { const c = MPAS && chatOn() && crews.find(x => x.i === chatView); if (c) chatPaint(c); setTimeout(() => { mpaLoading = null; }, 20000); }))),
     members: c => { crewMemMemo.delete(c.i); return crewMembers(c); }, memName: (c, m) => { const l = chatNames.get(c.i); return l && l.n[m.mid] ? memberName(l, m.mid) : m.n; }, gone: crewGone, seen: chatSeenNow, log: () => DB.all(),
