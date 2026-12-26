@@ -110,5 +110,44 @@ class SpotFormats(unittest.TestCase):
         self.assertEqual(root.findtext('.//{*}name'), 'Samplemark 🌊')
         self.assertEqual(root.findtext('.//{*}desc'), 'A\nB')
 
+
+class Navigation(unittest.TestCase):
+    def dashboard(self, *, speed=0, course=None, distance=12, accuracy=5):
+        source = (WEB / 'app.js').read_text(encoding='utf-8')
+        code = '\n'.join((source_block(source, 'const brg3 =', '\n'),
+                          source_block(source, 'const hmTile =', '\n'),
+                          source_block(source, 'const navVmg =', 'function navHud('),
+                          source_block(source, 'function navDash(msg)', "$('#navDashBtn').onclick =")))
+        fixture = json.dumps({'sog': speed, 'cog': course, 'acc': accuracy, 'nm': distance})
+        return js_value(f"""
+            const inputs = {fixture};
+            const idle = () => {{}}, empty = () => null;
+            const element = () => ({{ textContent: '', hidden: true, style: {{}},
+                                      setAttribute: idle, classList: {{ toggle: idle }} }});
+            const E = {{ msg: element(), steer: element(), big: element(), sub: element(), arrow: element(), more: element(),
+                        rot: 0, tiles: Array.from({{ length: 9 }}, () => ({{ d: element(), b: element(), i: element() }})) }};
+            const box = {{ _el: E }}, $ = selector => selector === '#navDash' ? box : element();
+            const document = {{ body: element() }}, S = {{ speed: 20 }}, navTo = {{}}, navFix = inputs, navDenied = false;
+            const L = {{ latLng: empty }}, navDoubt = empty, navHid = () => false, wxUI = idle, navDashMore = idle;
+            const nmBetween = () => inputs.nm, bearing = () => 208, navDepthFt = empty, todayTemp = empty, C = null;
+            const fmtClock = {{ format: () => '12:00 PM' }};
+            {code}
+            navDash();
+            console.log(JSON.stringify({{ steer: E.big.textContent, tiles: E.tiles.map(el => el.b.textContent) }}));
+        """)
+
+    def test_absolute_course_and_bearing_say_true(self):
+        standing = self.dashboard()
+        moving = self.dashboard(speed=12, course=180)
+        self.assertEqual(standing['steer'], 'Steer 208°T')
+        self.assertEqual(moving['tiles'][:2], ['180°T', '208°T'])
+        self.assertEqual(moving['steer'], '28° right')
+
+    def test_running_away_has_no_arrival_estimate(self):
+        self.assertEqual(self.dashboard(speed=20, course=28)['tiles'][4:6], ['—', '—'])
+
+    def test_rough_gps_does_not_report_arrival(self):
+        self.assertEqual(self.dashboard(distance=0, accuracy=1800)['steer'], 'Rough GPS')
+
 if __name__ == '__main__':
     unittest.main(argv=[arg for arg in sys.argv if not arg.startswith(('http://', 'https://'))])
