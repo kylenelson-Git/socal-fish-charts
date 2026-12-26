@@ -210,7 +210,9 @@ check('H. B1: the dispatch takes a lane (full, hourly or quick; full by default)
 check('H. B1: the build\'s lane is quick or hourly only for a dispatch asking for one; full for everything else',
       "SFC_LANE: ${{ github.event_name == 'workflow_dispatch' && (inputs.lane == 'quick' || inputs.lane == 'hourly') && inputs.lane || 'full' }}" in wf
       and "SFC_ASKED: ${{ github.event_name == 'workflow_dispatch' && inputs.asked || '' }}" in wf, '')
-want_if = {'Last good copies of the NOAA feeds': "if: env.SFC_LANE != 'quick'",
+# (two steps read the feeds' copies since the gate runs beside the build: one saves them again, one doesn't. tools/test_gated_commit.py says which when)
+want_if = {'Last good copies of the NOAA feeds': "if: env.SFC_LANE != 'quick' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'",
+           'Last good copies of the NOAA feeds (a run with the gate reads them and saves none)': "if: env.SFC_LANE != 'quick' && (github.event_name == 'push' || needs.fresh.outputs.gate != 'skip')",
            'NASA PACE water color (only when SFC_PACE is 1)': "if: env.SFC_PACE == '1' && env.SFC_LANE == 'full'",
            "What this lane doesn't rebuild, from the live site": "if: env.SFC_LANE != 'full'",
            'Build the water data': "if: env.SFC_LANE == 'full'",
