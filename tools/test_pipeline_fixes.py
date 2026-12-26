@@ -639,7 +639,7 @@ print(f"     forecast_currents.py NDBC requests a build (both grids alike) over 
 # The app judges a forecast by its own start hour and prints it, so that hour has to be real. The newest hour can hold a cell or two (not all in yet, or emptied by
 # quality control). The readings (currents.py) skip an hour under a quarter of the best one's cells; the forecast took any hour with a single cell as its start.
 def run_start(cells_last, days_thin=0):
-    """main() on a made-up 2 km record of 120 cells whose newest hours hold only cells_last = [.., newest]; the water has run 25 cm/s off its usual for 12 hours.
+    """main() on a made-up 2 km record of 120 cells whose newest hours hold only cells_last = [.., newest]; the water has run 25 cm/s off its usual since three covered hours before them.
     Returns how old the forecast says its start is, how old the reading made from the very same hours says it is, and the usual size of "what the water is doing now"."""
     lat, lon = np.round(np.linspace(32.5, 33.4, 10), 4), np.round(np.linspace(-118.6, -117.28, 12), 4); n = 120; T = FC.KEEP_DAYS * 24 + 1
     now_h = int(dt.datetime.now(dt.timezone.utc).timestamp() // FC.H); h0 = now_h - T + 1; rng = np.random.default_rng(1)
