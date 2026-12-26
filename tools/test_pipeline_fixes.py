@@ -683,5 +683,26 @@ for name, last, age in (("one cell in the newest hour", [1], 1), ("one cell in t
 r = run_start([31]); check("12c over a quarter of the cells is an hour like any other", r[:2] == (0, 0), r)
 r = run_start([1] * 19); check("12d no covered hour in the last 18: no forecast at all, not one that says it's fresh", r[0] is None, r)
 
+# ---------- 13. how long each place has been silent when the forecast starts (spec: "Current arrows carried to the present hour") ----------
+# One radar grid has one start hour, but a place in it may not have been heard for hours. The app needs to know, so the file says it per place.
+def run_ago(silent):
+    """main() on a made-up 2 km record of 120 cells; silent = {cell: hours since its last reading}. Returns (the hours by cell, which cells have a forecast, what the publish check says)."""
+    lat, lon = np.round(np.linspace(32.5, 33.4, 10), 4), np.round(np.linspace(-118.6, -117.28, 12), 4); T = FC.KEEP_DAYS * 24 + 1; now_h = int(dt.datetime.now(dt.timezone.utc).timestamp() // FC.H); h0 = now_h - T + 1
+    U = (10 * np.cos(2 * np.pi * (h0 + np.arange(T)) / FC.TIDES[0])[:, None] + np.random.default_rng(1).normal(0, 3, (T, 120)) + 5).astype("float32"); V = U * .5 + 3
+    for c, h in silent.items(): U[T - h:, c] = np.nan; V[T - h:, c] = np.nan
+    real = FC.record, FC.GRIDS, FC.OUT
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            FC.record = lambda ds, la, lo, nh: (h0, lat, lon, U.copy(), V.copy()); FC.GRIDS = [("2 km", "test", (32.4, 33.6), (-118.7, -117.0))]; FC.OUT = os.path.join(d, "curfc.json"); FC.main(); j = json.load(open(FC.OUT))
+        finally: FC.record, FC.GRIDS, FC.OUT = real
+    g = j["grids"][0]; ago = np.frombuffer(base64.b64decode(g["ago"]), "int8") if "ago" in g else None; return ago, np.frombuffer(base64.b64decode(g["p"]), "int8").reshape(-1, 26)[:, 0] != -128, j
+import check as CK
+quiet = {3: 1, 7: 5, 20: 12, 33: 13, 50: 30}; ago, has, j = run_ago(quiet); ok13 = ago is not None and len(ago) == 120
+check("13a each place says how many hours it had been silent", ok13 and all(ago[c] == h for c, h in quiet.items() if has[c]) and all(ago[c] == 0 for c in range(120) if c not in quiet), ago is not None and ago.tolist())
+check("13b (a place silent over a day has no forecast, one silent 13 hours still does)", has[33] and not has[50] and has[7], [bool(has[c]) for c in quiet])
+bad = lambda v: [p for p in CK.check_curfc({**j, "grids": [{**j["grids"][0], "ago": v}]}) if "silent" in p]
+check("13c the publish check takes it, and an older file without it", not [p for p in CK.check_curfc(j) if "silent" in p] and not [p for p in CK.check_curfc({**j, "grids": [{k: v for k, v in j["grids"][0].items() if k != "ago"}]}) if "silent" in p])
+check("13d and refuses one of the wrong size, or that can't be read", bad(base64.b64encode(b"\0" * 119).decode()) and bad(5) and bad(base64.b64encode(b"\xff" * 120).decode()))
+
 print(f"\n{passes} passed, {len(fails)} failed")
 if fails: print("FAILED: " + "; ".join(fails)); sys.exit(1)

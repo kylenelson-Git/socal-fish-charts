@@ -39,6 +39,7 @@ const CFG = {
   styles: true,
   stylesAutoDay: 'day',           // Auto by day: 'day' (Kyle: "Auto switches at sunset") or 'phone' (the phone's light or dark look, as the map does by day)
   hourBars: false,                // the current forecast at a place, one bar an hour and one day at a time (spec: Current forecast, hour by hour; Kyle, Dec 25). false = the six looks
+  nowEst: false,                 // the map's Now current arrows as an estimate for this hour, carried from the radar's newest one (spec: Current arrows carried to the present hour; Kyle, Dec 26). false = the last reading
   anchorWatch: false,             // the anchor watch is built (v0.8.4) but on hold: a web page can't sound it with the phone locked. true brings it back
   // Web3Forms access key for the 💬 feedback form (free form-to-email service; the key is public by design and only
   // routes messages to the developer's inbox). Empty = Send opens the phone's share menu instead.
@@ -1602,7 +1603,7 @@ const deepNote = () => { const g = curModel(), q = (g && g.qc) || {}, a = q.nAll
   return 'Below the surface nothing measures the current day to day, so these are NOAA’s ocean model (WCOFS), not measurements.'
     + (a != null ? ` At the surface, where the radar can check it, the same model got uphill vs downhill right ${o != null ? `${Math.round(o * 100)}% of the time out past the islands and ` : ''}${Math.round(a * 100)}% across all the radar’s water today.` : ''); };
 // Grid times describe the observation window, never the build time or a guaranteed last sample at one cell.
-const CUR_OLD_H = 6, MODEL_OLD_H = 12, RADAR_NAMES = ['2 km', '6 km'];   // (the ocean model comes later than the radar: at a depth it is about 5 hours old when it arrives)
+const CUR_OLD_H = 6, NOW_EST_H = 18, QUIET_H = 12, MODEL_OLD_H = 12, RADAR_NAMES = ['2 km', '6 km'];   // (the ocean model comes later than the radar: at a depth it is about 5 hours old when it arrives)
 const radarStamp = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: TZ, timeZoneName: 'short' });
 function radarTime(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:00(?::00(?:\.000)?)?Z$/.test(value)) return NaN;
@@ -1616,7 +1617,7 @@ function gridIssue(g, which = 'now', now = Date.now()) {
   if (!g) return 'missing';
   if (g.model) return which !== 'forecast' && !(now - (which === 'day' ? g.dayMs : g.end) <= MODEL_OLD_H * 36e5) ? 'stale' : '';   // 12 hours after its own last hour
   if (!Number.isFinite(now)) return 'clock unverified';
-  const forecast = which === 'forecast', day = which === 'day', file = forecast ? FC : C;
+  const est = which === 'est', forecast = which === 'forecast' || est, day = which === 'day', file = forecast ? FC : C;   // est: the forecast asked for the hour it is now
   const t = forecast ? g.t0h * 36e5 : day ? g.dayMs : g.end;
   if (!Number.isFinite(t) || t <= 0 || t > now) return 'time unverified';
   if (!forecast && !(day ? g.hasDay : g.hasNow)) return 'no usable vectors';
@@ -1625,13 +1626,14 @@ function gridIssue(g, which = 'now', now = Date.now()) {
   if ([file.held, file.reused, g.held, g.reused].some(v => v !== undefined && typeof v !== 'boolean')) return 'status unverified';
   const keptNewer = !forecast && g.keptNewer === true && radarTime(g.freshEnd) < t;
   const held = file.held || file.reused || g.held || (g.reused && !keptNewer);
-  if (now - t > CUR_OLD_H * 36e5) return held ? 'stale, reused' : 'stale';
+  if (est && g.ago === false) return 'status unverified';
+  if (est ? Math.floor(now / 36e5) - g.t0h > NOW_EST_H : now - t > CUR_OLD_H * 36e5) return held ? 'stale, reused' : 'stale';
   if (held) return file.held || g.held ? 'held' : 'reused';
   return '';   // a forecast is judged by its own start hour, which is printed with it: the build reads the radar for it separately, so the readings beside it may be of an hour before or after, or missing
 }
 const curGrid = c => c && !c.baja ? C?.G.find(g => !!g.model === !!c.model && g.name === c.g) : null;
 function radarSignature() {
-  return [gridSummary(), gridSummary('day'), gridSummary('forecast'), ...[...(C?.G || []), ...(C?.D || [])].filter(g => g.model).map(g => gridIssue(g) + gridIssue(g, 'day'))].join('|');
+  return [gridSummary(), gridSummary('day'), gridSummary('forecast'), estOf().map(g => g.name).join(), ...[...(C?.G || []), ...(C?.D || [])].filter(g => g.model).map(g => gridIssue(g) + gridIssue(g, 'day'))].join('|');
 }
 function radarGap(lat, lon) {
   for (const g of C?.G || []) {
@@ -1641,7 +1643,7 @@ function radarGap(lat, lon) {
   }
   return 'No reading';
 }
-const curEndMs = c => c && !c.model ? curGrid(c)?.end ?? NaN : NaN;
+const curEndMs = c => c && c.est ? c.origin : c && !c.model ? curGrid(c)?.end ?? NaN : NaN;
 const curAgeH = c => { const t = curEndMs(c); return Number.isFinite(t) ? (Date.now() - t) / 36e5 : null; };
 function gridSummary(which = 'now', now = Date.now()) {
   const forecast = which === 'forecast', file = forecast ? FC : C;
@@ -1654,6 +1656,7 @@ function gridSummary(which = 'now', now = Date.now()) {
 }
 function observationLabel(c, which = 'now') {
   if (!c) return 'No current radar reading here';
+  if (c.est) return `Estimated for now · ${c.near ? sampleLabel(c) + ' · ' : ''}${estFrom(c)}`;
   if (c.baja || c.model) return c.baja ? 'Navy drift model' : 'NOAA ocean model';
   const g = curGrid(c), day = which === 'day', issue = gridIssue(g, which);
   if (issue) return `${c.g} radar · ${issue}`;
@@ -1685,6 +1688,22 @@ function waterPath(lat,lon,a,b) {
 function curAt(lat, lon, which='now', reach=2) {
   const c=curAtC(lat,lon,which,reach) || bcAt(lat,lon);
   return c ? {...c,lat,lon}:null;
+}
+// The current now, for everything that says it: the radar carried to this hour where it can be, else the reading, else the model. A catch keeps curAt's reading.
+function curNow(lat, lon, reach = 2) {
+  const e = CFG.nowEst ? estAt(lat, lon) : null; if (e && !e.near) return e;
+  const c = e && curAt(lat, lon, 'now', 0); return e && !(c && !c.model && !c.baja) ? e : curAt(lat, lon, 'now', reach);
+}
+const curThere = () => !!C || estOf().length > 0;   // something to say about the current now
+const hourSaid = t => (laDay(new Date(t)) === laDay(new Date()) ? '' : fmtWkd.format(t) + ' ') + hourTxt(t);
+function estFrom(c) {   // how far it was carried, and from what
+  const at = hourSaid(c.origin); if (c.ago >= 3) return `Carried forward ${nOf(c.lead + c.ago, 'hour')}. The coastal radar last heard this spot at ${hourSaid(c.origin - c.ago * 36e5)}. Not measured.`;
+  return `${c.lead ? `Carried forward ${nOf(c.lead, 'hour')} from the coastal radar at ${at}` : `Estimated from the coastal radar’s ${at} hour`}. Not measured.`;
+}
+function lastRead(lat, lon) {   // the radar's last reading at a place, however old, by its own hour
+  let best = null; for (const g of C?.G || []) { if (g.model || !/^($|stale|reused|held)/.test(gridIssue(g))) continue; const c = gridSample(g, 'now', lat, lon); if (c && (!best || g.end > best.end)) best = { ...c, end: g.end, lat, lon }; }
+  if (!best) return 'No radar reading here in the last hours.'; const d = curDesc(best), h = nowHour() - best.end / 36e5;
+  return `Last radar reading here: ${hourSaid(best.end)}, ${d.word === 'Slack' ? 'slack, under 0.1 kn' : `${d.word.toLowerCase()} ${d.kn.toFixed(1)} kn${d.way === 'none' ? '' : ` toward ${d.comp}`}`}, ${h ? `${nOf(h, 'hour')} old` : 'this hour'}.`;
 }
 function curAtC(lat,lon,which='now',reach=2) {
   if(!C)return null;
@@ -1730,7 +1749,7 @@ function curDesc(c, lat, lon) {
   if (kn < .1) word = 'Slack';
   else if (up == null) word = `Toward ${comp}`;
   else word = off <= 45 ? 'Uphill' : off >= 135 ? 'Downhill' : off <= 70 ? 'Slight uphill' : off >= 110 ? 'Slight downhill' : 'Across the coast';
-  return { kn, dir, along, up, off, word, way: kn < .1 ? 'slack' : up == null ? 'none' : off <= 70 ? 'up' : off >= 110 ? 'down' : 'cross', comp, model: !!c.model, baja: !!c.baja };
+  return { kn, dir, along, up, off, word, way: kn < .1 ? 'slack' : up == null ? 'none' : off <= 70 ? 'up' : off >= 110 ? 'down' : 'cross', comp, model: !!c.model, baja: !!c.baja, est: !!c.est };
 }
 const curModel = () => C && C.G.find(g => g.model);
 // Baja: the Navy model's drift at a place and time (frames every 6 hours from h0, each the 25-hour average around its hour, so
@@ -1763,7 +1782,7 @@ function bajaCurNote() {   // where the Baja arrows come from, and how far to tr
 // The phone gets the pieces for every radar cell (steady tide, background, what the water is doing now, and in the outer waters
 // how it answers to the wind) and works out any hour to three days ahead right here, with no network. The file also carries
 // how the same forecast scored against the radar over the last two weeks, so the app never claims more than that.
-let FC = null, curSel = null;   // curSel: the time the map's arrows show, { k: 'past' or 'fc', t (ms) }, or null for now (what the radar measured last)
+let FC = null, curRead = null, curSel = null;   // curSel: the time the map's arrows show, { k: 'past' or 'fc', t (ms) }, or null for now (what the radar measured last; with CFG.nowEst that hour carried to this one, unless curRead: the reading itself was asked for)
 function setFc(d) {
   FC = null; if (!d || d.v !== 1 || !Array.isArray(d.grids) || !Array.isArray(d.per) || d.per.length !== 5) return;
   const dec = b64 => { const b = atob(b64), a = new Int8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
@@ -1791,7 +1810,8 @@ function setFc(d) {
               a.every(row => Array.isArray(row) && row.length === 4 && row.every(Number.isFinite))))) continue;
         const gq = w ? w.gq ?? .01 : 0;
         if (w && (!Number.isFinite(gq) || gq <= 0 || gq > 1)) continue;
-        G.push({ ...g, P, WG, GRP, W: w ? w.w : null, gq });
+        let ago = null; if (g.ago !== undefined) { try { ago = dec(g.ago); } catch { ago = false; } if (ago && (ago.length !== n || ago.some(h => h < 0))) ago = false; }   // hours since the radar last heard each place, as of its start hour
+        G.push({ ...g, P, WG, GRP, W: w ? w.w : null, gq, ago });
       } catch { /* A damaged sibling must not disable a good grid. */ }
     }
     FC = { ...d, G, om: d.per.map(x => 2 * Math.PI / x), memo: new Map() };
@@ -1815,27 +1835,35 @@ function fcCell(g, k, L, cs) {   // one cell, L hours after the grid's newest ra
   const usedWind=!!(g.GRP && g.GRP[k]>0);
   return [u,v,usedWind];
 }
-function fcAt(lat,lon,tMs) {
+// The hour it is now, and the grids whose newest radar hour may be carried to it (spec: "Current arrows carried to the present hour"). A place its radar hasn't
+// heard for over 12 hours isn't carried, nor anything over 18 hours in all.
+const nowHour = (now = Date.now()) => Math.floor(now / 36e5);
+const estOf = () => CFG.nowEst && FC ? FC.G.filter(g => !gridIssue(g, 'est')) : [];
+const estCell = (g, k, L, cs) => { const q = g.ago ? g.ago[k] : 0; return q > QUIET_H || L + q > NOW_EST_H ? null : fcCell(g, k, L, cs); };
+const estAt = (lat, lon) => estOf().length ? fcAt(lat, lon, nowHour() * 36e5, true) : null;
+function fcAt(lat,lon,tMs,est=false) {
   const th=tMs/36e5, now=Date.now(), cs=FC && fcCs(th), fallbacks=[];
-  const grids=(FC?.G||[]).filter(g=>forecastCovers(g,tMs,now))
+  const grids=(est?estOf():(FC?.G||[]).filter(g=>forecastCovers(g,tMs,now)))
     .sort((a,b)=>RADAR_NAMES.indexOf(a.name)-RADAR_NAMES.indexOf(b.name));
   for (const g of grids) {
     const x=(lon-g.lon0)/g.dlon, y=(lat-g.lat0)/g.dlat;
     if(x < -3 || y < -3 || x>g.nx+2 || y>g.ny+2)continue;
     const origin=g.t0h*36e5,lead=(tMs-origin)/36e5;
-    const cell=k=>fcCell(g,k,lead,cs), B=FC.box||[];
+    let ago=0,last=0;   // the longest any of the cells used has been silent
+    const cell=est?k=>{const c=estCell(g,k,lead,cs);last=g.ago?g.ago[k]:0;if(c)ago=Math.max(ago,last);return c;}:k=>fcCell(g,k,lead,cs), B=FC.box||[];
     const zone=g.name==='2 km'?'near':lat>=B[0]&&lat<=B[1]&&lon>=B[2]&&lon<=B[3]?'mid':'outer';
-    const info={origin,lead,zone,lat,lon,g:g.name,fc:true,end:(C?C.G:[]).find(r=>r.name===g.name)?.end};
+    const info={origin,lead,zone,lat,lon,g:g.name,...(est?{est:true}:{fc:true}),end:(C?C.G:[]).find(r=>r.name===g.name)?.end};
     const sample=Safety.direct(g,x,y,cell);
-    if(sample)return {...info,...sample};
-    fallbacks.push({g,cell,info});
+    if(sample)return {...info,...sample,...(est?{ago}:{})};
+    fallbacks.push({g,cell,info,last:()=>last});
   }
   let best=null;
-  for (const {g,cell,info} of fallbacks) {
-    const c=Safety.nearby(g,lat,lon,cell,waterPath);
-    if(c && (!best||c.km<best.km))best={...info,...c};
+  for (const {g,cell,info,last} of fallbacks) {
+    let ago=0;
+    const c=Safety.nearby(g,lat,lon,cell,(...p)=>{const ok=waterPath(...p);if(ok)ago=last();return ok;});
+    if(c && (!best||c.km<best.km))best={...info,...c,...(est?{ago}:{})};
   }
-  if(best)return best;
+  if(best||est)return best;
   const c=bcAt(lat,lon,tMs);
   return c?{...c,zone:'baja',lead:th-BC.h0,fc:true}:null;
 }
@@ -1982,13 +2010,14 @@ document.addEventListener('click', e => { const b = e.target.closest && e.target
   const box = b.closest('.hrday'), [lat, lon] = box.dataset.at.split(',').map(Number), s = hbShown(lat, lon); if (!s) return;
   if (s.p.h == null) { s.p.h = s.at.h; } s.p.day = b.dataset.hrday; s.p.t = 0; hbPut(box.parentElement, box.parentElement.innerHTML.replace(box.outerHTML, () => hbBox(lat, lon))); });
 // the whole map at one hour ahead, for the arrows (kept for the last few hours looked at)
-function fcGrids(tMs) {
+const estGrids = () => { const g = estOf(); return g.length ? fcGrids(nowHour() * 36e5, g) : null; };   // the same for this hour, or null when nothing may be carried to it
+function fcGrids(tMs, est) {
   const now = Date.now(), key = tMs / 36e5;
-  const active = FC.G.filter(g => forecastCovers(g, key * 36e5, now));
-  const signature = key + '/' + active.map(g => g.name).join('/');
+  const active = est || FC.G.filter(g => forecastCovers(g, key * 36e5, now)), cell = est ? estCell : fcCell;
+  const signature = (est ? 'now ' : '') + key + '/' + active.map(g => g.name).join('/');
   let m = FC.memo.get(signature); if (m) return m; m = {}; const cs = fcCs(key);
   for (const g of active) { const L = key - g.t0h, n = g.nx * g.ny, NU = new Int8Array(n).fill(-128), NV = new Int8Array(n).fill(-128);
-    if (L >= 0 && L <= FC.hours) for (let k = 0; k < n; k++) { const c = fcCell(g, k, L, cs); if (c) { NU[k] = Math.max(-127, Math.min(127, Math.round(c[0]))); NV[k] = Math.max(-127, Math.min(127, Math.round(c[1]))); } }
+    if (L >= 0 && L <= FC.hours) for (let k = 0; k < n; k++) { const c = cell(g, k, L, cs); if (c) { NU[k] = Math.max(-127, Math.min(127, Math.round(c[0]))); NV[k] = Math.max(-127, Math.min(127, Math.round(c[1]))); } }
     m[g.name] = { name: g.name, lat0: g.lat0, lon0: g.lon0, dlat: g.dlat, dlon: g.dlon, nx: g.nx, ny: g.ny, NU, NV, DU: NU, DV: NV }; }
   if (FC.memo.size > 5) FC.memo.clear(); FC.memo.set(signature, m); return m;
 }
@@ -2001,30 +2030,35 @@ function modelNote(which = 'now') {   // how well the model matched the radar to
     return `Out there, “now” shows the model’s 24-hour average: it matched the radar’s latest hours on uphill vs downhill ${Math.round(a * 100)}% of the time today, better than the model’s own latest hours (${Math.round((q.modelNow || 0) * 100)}%).`;
   return a != null && n >= 30 ? `Out where the radar does reach, the model matched it on uphill vs downhill ${Math.round(a * 100)}% of the time today.` : 'Not enough radar out there to check the model today.';
 }
-const curLine = d => !d ? 'no radar reading here' : (d.word === 'Slack' ? 'Slack (under 0.1 kn)' : d.way === 'none' ? `${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)` : `${d.word} · ${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)`) + (d.model ? ' · model' : '');
-const curShort = d => !d ? '' : (d.word === 'Slack' ? 'slack' : `${d.word.toLowerCase()} ${d.kn.toFixed(1)} kn`) + (d.model ? ' (model)' : '');
+const curLine = d => !d ? 'no radar reading here' : (d.word === 'Slack' ? 'Slack (under 0.1 kn)' : d.way === 'none' ? `${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)` : `${d.word} · ${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)`) + (d.model ? ' · model' : d.est ? ' · estimated' : '');
+const curShort = d => !d ? '' : (d.word === 'Slack' ? 'slack' : `${d.word.toLowerCase()} ${d.kn.toFixed(1)} kn`) + (d.model ? ' (model)' : d.est ? ' (est.)' : '');
 const fmtWkd = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: TZ });
 // a time more than 6 days old says its date as well, "Fri Dec 11, 12:15 PM": a bare "Fri" reads as this week's (requirement W7)
 const wkOld = t => Date.now() - t > 6 * 864e5, wkd = t => fmtWkd.format(t) + (wkOld(t) ? ` ${lab(laDay(new Date(t)))},` : '');
 const curWhen = c => { if (!c) return C ? gridSummary() : ''; const t = curEndMs(c); if (!Number.isFinite(t)) return ''; const e = new Date(t); return (Date.now() - t > 18 * 36e5 || laDay(e) !== laDay(new Date()) ? wkd(t) + ' ' : '') + fmtClock.format(e); };   // v0.18.4: an old reading (offline, or the radar down) names its day; fixes-data: so does one from yesterday
 const curColor = kn => kn < .25 ? '#c4e9ff' : kn < .5 ? '#4cc3ff' : kn < .8 ? '#ffd23f' : '#ff7a3d';
-function arrow(ctx, x, y, u, v, model) {   // model = hollow head and dashed shaft: an estimate, not a measurement
+// A solid shaft was measured, a dashed one wasn't. A filled head comes from the radar ('read', or 'est': carried to this hour); a hollow one is a model or a later hour
+let arrowLog = null;   // (a test asks which arrows were drawn)
+function arrow(ctx, x, y, u, v, kind) {
+  const model = kind === 'model' || kind === 'fc', est = kind === 'est', three = CFG.nowEst, hole = three ? '#143d56' : '#fff';   // three: with three kinds on one map a hollow head is empty inside, and the dashes stand clear
   const kn = Math.hypot(u, v) * 1.94384, col = curColor(kn);
   if (kn < .1) {
     ctx.beginPath(); ctx.arc(x,y,3.3,0,Math.PI*2);
     ctx.lineWidth=2;ctx.strokeStyle='#091d2a';ctx.stroke();
-    ctx.fillStyle=model?'#143d56':'#f4fcff';ctx.fill();
-    if(model){ctx.lineWidth=1.7;ctx.strokeStyle='#f4fcff';ctx.stroke()}
+    ctx.fillStyle=model||est?'#143d56':'#f4fcff';ctx.fill();
+    if(model||est){ctx.lineWidth=1.7;ctx.strokeStyle='#f4fcff';ctx.stroke()}
+    if(est){ctx.beginPath();ctx.arc(x,y,3.3,Math.PI/2,Math.PI*1.5);ctx.fillStyle='#f4fcff';ctx.fill()}   // half filled
     return;
   }
   const len = Math.min(34, 10 + kn * 26), ang = Math.atan2(-v, u), dx = Math.cos(ang) * len / 2, dy = Math.sin(ang) * len / 2;
   const tx = x + dx, ty = y + dy, hx = Math.cos(ang), hy = Math.sin(ang), h = 6.5;
-  const path = () => { ctx.beginPath(); ctx.moveTo(x - dx, y - dy); ctx.lineTo(tx - hx * h * .6, ty - hy * h * .6); };
+  const neck = h * (three && model ? 1.1 : .6), path = () => { ctx.beginPath(); ctx.moveTo(x - dx, y - dy); ctx.lineTo(tx - hx * neck, ty - hy * neck); };
   const head = () => { ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(tx - hx * h - hy * h * .62, ty - hy * h + hx * h * .62); ctx.lineTo(tx - hx * h + hy * h * .62, ty - hy * h - hx * h * .62); ctx.closePath(); };
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   path(); ctx.lineWidth = 4.4; ctx.strokeStyle = 'rgba(11,34,57,.82)'; ctx.stroke();
-  head(); ctx.lineWidth = 2.6; ctx.stroke(); ctx.fillStyle = model ? '#fff' : col; ctx.fill();
-  if (model) { head(); ctx.lineWidth = 1.6; ctx.strokeStyle = col; ctx.stroke(); ctx.setLineDash([3.5, 3]); }
+  head(); ctx.lineWidth = 2.6; ctx.stroke(); ctx.fillStyle = model ? hole : col; ctx.fill();
+  if (model) { head(); ctx.lineWidth = 1.6; ctx.strokeStyle = col; ctx.stroke(); }
+  if (model || est) { ctx.setLineDash([3.5, 3]); if (three) ctx.lineCap = 'butt'; }
   path(); ctx.lineWidth = 2.2; ctx.strokeStyle = col; ctx.stroke(); ctx.setLineDash([]);
 }
 // Which current arrows are on the map: 'off', 'now' or 'day'. Wind view keeps its own switch (off until asked for), so it
@@ -2036,6 +2070,7 @@ const CurLayer = L.GridLayer.extend({
     const cm = curShown(); if (cm === 'off') return t;
     const ctx = t.getContext('2d'); ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     const z = c.z, ox = c.x * 256, oy = c.y * 256, nw = map.unproject([ox - 24, oy - 24], z), se = map.unproject([ox + 280, oy + 280], z);
+    const put = (lat, lon, u, v, kind) => { const p = map.project([lat, lon], z); arrow(ctx, p.x - ox, p.y - oy, u, v, kind); if (arrowLog) arrowLog.push({ lat, lon, u, v, kind }); };
     const ft = curDepthOn(), fa = fcAhead(), past = curPastOn(), F = past ? pastGrids(past) : fa ? (FC ? fcGrids(curSel.t) : {}) : null;
     if (ft) {   // below the surface: the model everywhere the bottom is deeper than this
       const g = C.D.find(d => d.depthFt === ft), U = cm === 'now' ? g.NU : g.DU, V = cm === 'now' ? g.NV : g.DV, st = z <= 8 ? 3 : z === 9 ? 2 : 1; if (gridIssue(g, cm)) return t;
@@ -2044,38 +2079,37 @@ const CurLayer = L.GridLayer.extend({
       for (let j = Math.ceil(j0 / st) * st; j <= j1; j += st) for (let i = Math.ceil(i0 / st) * st; i <= i1; i += st) {
         const k = j * g.nx + i, lat = g.lat0 + j * g.dlat, lon = g.lon0 + i * g.dlon; if (U[k] === -128) continue;
         const dm = depth ? depth(lat, lon) : null; if (dm != null && dm * 3.28084 < ft * 1.1) continue;
-        const p = map.project([lat, lon], z); arrow(ctx, p.x - ox, p.y - oy, U[k] / 100, V[k] / 100, true);
+        put(lat, lon, U[k] / 100, V[k] / 100, 'model');
       }
       return t;
     }
-    if (BC && !past) bajaArrows(ctx, z, ox, oy, nw, se, cm, fa ? curSel.t : Date.now());   // (nothing keeps the Navy model's past days)
-    if (!C && !F) return t;   // (a forecast hour needs no readings)
-    const layerGrid = name => F ? F[name] : C.G.find(g => g.name === name && !gridIssue(g, cm));
-    const g2 = layerGrid('2 km'), g6 = layerGrid('6 km');   // a forecast is drawn hollow, like the model: an estimate, not a measurement (a past hour was measured: solid)
-    // gap: where a fine cell has no reading, fill from the coarser grid (if it has one there)
-    const draw = (g, stride, skip, gap) => {
-      const U = cm === 'now' ? g.NU : g.DU, V = cm === 'now' ? g.NV : g.DV;
+    const E = !F && cm === 'now' && !curRead ? estGrids() : null;   // the radar's newest hour carried to this one
+    if (BC && !past) bajaArrows(put, z, nw, se, cm, fa ? curSel.t : Date.now(), !!E);   // (nothing keeps the Navy model's past days)
+    if (!C && !F && !E) return t;   // (a forecast hour needs no readings)
+    const layerGrid = name => F ? F[name] : C?.G.find(g => g.name === name && !gridIssue(g, cm));
+    const r2 = layerGrid('2 km'), r6 = layerGrid('6 km'), e2 = E && E['2 km'], e6 = E && E['6 km'], g2 = e2 || r2, g6 = e6 || r6;   // a forecast is drawn hollow, like the model: an estimate, not a measurement (a past hour was measured: solid)
+    // from: whose number a place gets, the first that has one: what was carried to this hour before what was read. gap: the coarser grid, only over water
+    const kind = fa ? 'fc' : 'read', near = [[e2, 'est'], [e6, 'est', true], [r2, kind], [r6, kind, true]].filter(x => x[0]), far = [[e6, 'est'], [r6, kind]].filter(x => x[0]);
+    const draw = (g, stride, skip, from) => {
       const i0 = Math.max(0, Math.floor((nw.lng - g.lon0) / g.dlon)), i1 = Math.min(g.nx - 1, Math.ceil((se.lng - g.lon0) / g.dlon));
       const j0 = Math.max(0, Math.floor((se.lat - g.lat0) / g.dlat)), j1 = Math.min(g.ny - 1, Math.ceil((nw.lat - g.lat0) / g.dlat));
       for (let j = Math.ceil(j0 / stride) * stride; j <= j1; j += stride) for (let i = Math.ceil(i0 / stride) * stride; i <= i1; i += stride) {
         const k = j * g.nx + i, lat = g.lat0 + j * g.dlat, lon = g.lon0 + i * g.dlon;
         if (skip && skip(lat, lon)) continue;
-        let u, v;
-        if (U[k] !== -128 && V[k] !== -128) { u = U[k] / 100; v = V[k] / 100; }
-        else if (gap) {
-          const dm = depth ? depth(lat, lon) : null; if (dm == null || dm < 3) continue;   // only over water
-          const s = gridSample(gap, cm, lat, lon); if (!s) continue; u = s.u; v = s.v; }
-        else continue;
-        const p = map.project([lat, lon], z); arrow(ctx, p.x - ox, p.y - oy, u, v, !!fa);
+        const own = from.map(([s, , gap]) => gap ? null : s === g ? vectorAt(s, cm, k) : gridSample(s, cm, lat, lon)), wet = () => { const dm = depth ? depth(lat, lon) : null; return own.some(Boolean) || (dm != null && dm >= 3); };
+        for (let q = 0; q < from.length; q++) {
+          const [s, how, gap] = from[q], c = gap ? wet() && gridSample(s, cm, lat, lon) : own[q]; if (!c) continue;
+          if (Array.isArray(c)) put(lat, lon, c[0] / 100, c[1] / 100, how); else put(lat, lon, c.u, c.v, how); break;
+        }
       }
     };
     const inside2 = (lat, lon) => g2 && lat >= g2.lat0 && lat <= g2.lat0 + (g2.ny - 1) * g2.dlat && lon >= g2.lon0 && lon <= g2.lon0 + (g2.nx - 1) * g2.dlon;
-    if (g2) draw(g2, z <= 8 ? 8 : z === 9 ? 5 : z === 10 ? 3 : z === 11 ? 2 : 1, null, g6);
-    if (g6) draw(g6, z <= 8 ? 3 : z === 9 ? 2 : 1, g2 ? inside2 : null);
-    const gm = F ? null : C.G.find(g => g.model && !gridIssue(g, cm));
+    if (g2) draw(g2, z <= 8 ? 8 : z === 9 ? 5 : z === 10 ? 3 : z === 11 ? 2 : 1, null, near);
+    if (g6) draw(g6, z <= 8 ? 3 : z === 9 ? 2 : 1, g2 ? inside2 : null, far);
+    const gm = F ? null : C?.G.find(g => g.model && !gridIssue(g, cm));
     if (gm) {   // model arrows out in the banks and outer waters, only where no radar cell nearby has a reading
       const U = cm === 'now' ? gm.NU : gm.DU, V = cm === 'now' ? gm.NV : gm.DV, st = z <= 8 ? 3 : z === 9 ? 2 : 1;
-      const radarNear = (lat, lon) => [g2, g6].some(g => { if (!g) return false; const RU = cm === 'now' ? g.NU : g.DU, x = Math.round((lon - g.lon0) / g.dlon), y = Math.round((lat - g.lat0) / g.dlat);
+      const radarNear = (lat, lon) => [e2, e6, r2, r6].some(g => { if (!g) return false; const RU = cm === 'now' ? g.NU : g.DU, x = Math.round((lon - g.lon0) / g.dlon), y = Math.round((lat - g.lat0) / g.dlat);
         for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const ii = x + di, jj = y + dj; if (ii >= 0 && jj >= 0 && ii < g.nx && jj < g.ny && RU[jj * g.nx + ii] !== -128) return true; } return false; });
       const i0 = Math.max(0, Math.floor((nw.lng - gm.lon0) / gm.dlon)), i1 = Math.min(gm.nx - 1, Math.ceil((se.lng - gm.lon0) / gm.dlon));
       const j0 = Math.max(0, Math.floor((se.lat - gm.lat0) / gm.dlat)), j1 = Math.min(gm.ny - 1, Math.ceil((nw.lat - gm.lat0) / gm.dlat));
@@ -2083,7 +2117,7 @@ const CurLayer = L.GridLayer.extend({
         const k = j * gm.nx + i, lat = gm.lat0 + j * gm.dlat, lon = gm.lon0 + i * gm.dlon;
         if (U[k] === -128 || lon > (gm.west ?? -118.3) || radarNear(lat, lon)) continue;
         const dm = depth ? depth(lat, lon) : null; if (dm != null && dm < 3) continue;
-        const p = map.project([lat, lon], z); arrow(ctx, p.x - ox, p.y - oy, U[k] / 100, V[k] / 100, true);
+        put(lat, lon, U[k] / 100, V[k] / 100, 'model');
       }
     }
     return t;
@@ -2091,16 +2125,16 @@ const CurLayer = L.GridLayer.extend({
 });
 // Baja: the Navy model's arrows (hollow: a model, not a measurement) wherever the radar and NOAA's model have nothing nearby,
 // spaced about 40 px apart at any zoom (the model's cells are 0.16°: at zoom 6 they'd sit 7 px apart)
-function bajaArrows(ctx, z, ox, oy, nw, se, cm, tMs) {
+function bajaArrows(put, z, nw, se, cm, tMs, est) {
   const px = BC.dlon * 256 * 2 ** z / 360, st = Math.max(1, Math.ceil(40 / px));
   const i0 = Math.max(0, Math.floor((nw.lng - BC.lon0) / BC.dlon)), i1 = Math.min(BC.nx - 1, Math.ceil((se.lng - BC.lon0) / BC.dlon));
   const j0 = Math.max(0, Math.floor((se.lat - BC.lat0) / BC.dlat)), j1 = Math.min(BC.ny - 1, Math.ceil((nw.lat - BC.lat0) / BC.dlat));
   for (let j = Math.ceil(j0 / st) * st; j <= j1; j += st) for (let i = Math.ceil(i0 / st) * st; i <= i1; i += st) {
     const lat = BC.lat0 + j * BC.dlat, lon = BC.lon0 + i * BC.dlon;
-    if (curAtC(lat, lon, cm, 1)) continue;   // the radar or NOAA's model has it
+    if (curAtC(lat, lon, cm, 1) || (est && estAt(lat, lon))) continue;   // the radar or NOAA's model has it
     if (BT && BT.f(lat, lon) == null && lat <= BT.top) continue;   // on land by NASA's map (the model's coast is coarser)
     const c = bcAt(lat, lon, tMs); if (!c || c.near) continue;
-    const p = map.project([lat, lon], z); arrow(ctx, p.x - ox, p.y - oy, c.u, c.v, true);
+    put(lat, lon, c.u, c.v, 'model');
   }
 }
 const curL = new CurLayer({ pane: 'cur', maxZoom: 17, tileSize: 256, attribution: 'Current: NOAA/Scripps HF radar; offshore, NOAA WCOFS model; Baja, U.S. Navy HYCOM model' });
@@ -2122,7 +2156,7 @@ function renderCurrent() {
   const hp = harborPoint(1.5), lat = hp.lat, lon = hp.lng;   // a mile and a half outside the harbor, toward open water
   $('#curNote').textContent = `HF radar grids · ${gridSummary()}. Times refer to each grid, not every point. The app refreshes it every hour. Check the time shown for delays. Uphill means up the coast toward Point Conception. Downhill means toward Mexico.`
     + (!gridIssue(curModel()) ? ` Hollow arrows outside radar coverage are NOAA ocean model estimates. ${modelNote('now')}` : '');
-  const c0 = curAt(lat, lon, 'now', 3), now = curDesc(c0), daily = curAt(lat, lon, 'day', 3), day = curDesc(daily);
+  const c0 = curNow(lat, lon, 3), now = curDesc(c0), daily = curAt(lat, lon, 'day', 3), day = curDesc(daily);
   if (c0 && c0.baja) {   // past the radar's reach (Ensenada and south): the Navy model's drift, said to be a model
     $('#curHead').textContent = `Current off ${port.n}`;
     $('#curNow').innerHTML = `<span class="cw">${esc(curLine(now))}</span><br><span class="fine">${esc(bajaCurNote())}</span>` + fcStrip(lat, lon);
@@ -2300,16 +2334,17 @@ function legend() {
     if (seen(false)) parts.push('<div class="lg"><i style="background:rgba(123,47,247,.25);border:1px dashed #7b2ff7"></i>purple: limited fishing</div>'); }
   if (S.wind && S.mode !== 'wind') parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
   if (S.mode === 'wind' && W && tempsOn()) parts.push(`<div class="lg">White arrows: wind, NWS forecast${wxAge()}</div>`);
-  if (curShown() !== 'off' && curPastOn()) parts.push(`<div class="lg cur">Current <b>measured</b> ${esc(fcDay(curPastOn()))}, 3-hour average: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn</div>`);
+  const E = estShown(); if (curShown() !== 'off' && curPastOn()) parts.push(`<div class="lg cur">Current <b>measured</b> ${esc(fcDay(curPastOn()))}, 3-hour average: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn</div>`);
   else if (curShown() !== 'off' && fcAhead()) parts.push(`<div class="lg cur">Current <b>forecast</b> for ${esc(fcDay(curSel.t))} (<b class="hollow">△</b> not measured): <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn</div>`);
+  else if (E) parts.push(`<div class="lg cur"><span>Current <b>estimated for now</b> from radar at ${esc(estHours(E))}:</span> <span class="nw"><b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn</span></div><div class="lg cur"><span>${estKey(E)}</span></div>`);
   else if (deepOld()) parts.push(`<div class="lg cur" role="status">Current at ${curDepthOn()} ft: the model is over 12 hours old, so it isn’t shown</div>`);
-  else if (curShown() !== 'off') parts.push(`<div class="lg cur">Current ${curDepthOn() ? `at ${curDepthOn()} ft ` : ''}${curShown() === 'now' ? 'now' : '24 h avg'}${curDepthOn() ? ' <span class="nw">(<b class="hollow">△</b> model)</span>' : ''}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${(!gridIssue(curModel(), curShown()) || (BC && map.getBounds().getSouth() < 31)) && !curDepthOn() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
+  else if (curShown() !== 'off') parts.push(`<div class="lg cur">Current ${curDepthOn() ? `at ${curDepthOn()} ft ` : ''}${curRead && curShown() === 'now' ? `<b>measured</b>, ${esc(readHours())}` : curShown() === 'now' ? 'now' : '24 h avg'}${curDepthOn() ? ' <span class="nw">(<b class="hollow">△</b> model)</span>' : ''}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${(!gridIssue(curModel(), curShown()) || (BC && map.getBounds().getSouth() < 31)) && !curDepthOn() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
   if (curShown() !== 'off' && !curDepthOn()) {
     const which = fcAhead() ? 'forecast' : curShown();
     const gaps = curPastOn() ? [] : RADAR_NAMES.map(name => {
       const g = (fcAhead() ? FC : C)?.G.find(x => x.name === name);
       const issue = gridIssue(g, which) || (fcAhead() && !forecastCovers(g, curSel.t, Date.now()) ? 'out of range' : '');
-      return issue ? `${name} ${issue}` : '';
+      return issue && !(E && E[name]) ? `${name} ${issue}` : '';
     }).filter(Boolean);
     parts.push('<div class="lg cur">Blank water ≠ calm. Tap to check.</div>');
     if (gaps.length) parts.push(`<div class="lg cur" role="status">${esc(gaps.join(' · '))}</div>`);
@@ -2372,7 +2407,7 @@ function apply() {
   const wantRock = S.hard && !!ROCK && !wx && S.mode !== 'temps';
   if (wantRock && !map.hasLayer(rockL)) rockL.addTo(map); if (!wantRock && map.hasLayer(rockL)) map.removeLayer(rockL);
   refreshTappedCurrent();
-  const cm = curShown(), wantCur = cm !== 'off', csig = cm + '@' + curDepthOn() + (curSel ? curSel.k + curSel.t : '');
+  const cm = curShown(), wantCur = cm !== 'off', csig = cm + '@' + curDepthOn() + (curSel ? curSel.k + curSel.t : '') + (curRead || '');
   if (wantCur && !map.hasLayer(curL)) { curL.addTo(map); curSig = csig; }
   if (!wantCur && map.hasLayer(curL)) map.removeLayer(curL);
   if (wantCur && csig !== curSig) { curSig = csig; curL.redraw(); }
@@ -2638,18 +2673,24 @@ function currentAtTap(ll) {
     const c = pastAt(lat, lon, past), was = curDesc(c);
     parts.push(`<div><b>Map shows ${esc(radarStamp.format(past))}</b></div>`, was ? `<div><strong>Measured then · ${esc(was.word === 'Slack' ? 'Weak or slack (under 0.1 kn)' : curLine(was))}</strong></div><div class="fine">HF radar ${esc(c.g)} · 3-hour average · ${esc(sampleLabel(c))}</div>` : '<div>No radar reading here at that hour. Flow is unknown.</div>');
   }
+  const est = CFG.nowEst ? curNow(lat, lon) : null, ed = est && est.est ? curDesc(est) : null, slackE = ed && ed.word === 'Slack';   // the radar's newest hour carried to this one
+  const now = ed ? `<div><strong>Now, estimated · ${esc(slackE ? 'Weak or slack · Under 0.1 kn' : curLine({ ...ed, est: false }))}</strong></div>${slackE ? '<div class="fine">No reliable direction at this speed.</div>' : ''}<div class="fine">${est.near ? esc(sampleLabel(est)) + '. ' : ''}${esc(estFrom(est))}</div>` : '';
   const n = curAt(lat, lon), daily = curAt(lat, lon, 'day');
   const observed = curDesc(n), average = curDesc(daily);
-  if (observed) {
-    const weak=observed.word==='Slack';
-    const measured=n.allZero && !n.model && !n.baja && !n.near;
-    const value=weak ? (measured ? 'Measured zero · 0 kn' : 'Weak or slack · Under 0.1 kn') : curLine(observed);
-    parts.push(`<div><strong>${n.model || n.baja ? 'Model estimate' : 'Observed current'} · ${esc(value)}</strong></div>`);
-    if(weak)parts.push('<div class="fine">No reliable direction at this speed.</div>');
-    parts.push(`<div class="fine">${esc(n.baja ? bajaCurNote() : observationLabel(n))}</div>`);
-  } else parts.push('<div>No radar reading here.</div><div class="fine">Flow is unknown. Blank water does not mean slack.</div>');
-  if (!observed || (!n.baja && (n.model || RADAR_NAMES.some(name => gridIssue(C?.G.find(g => g.name === name))))))
-    parts.push(`<div>Radar grids · ${esc(gridSummary())}</div>`);
+  if (now && !curRead) parts.push(now, `<div class="fine">${esc(lastRead(lat, lon))}</div>`);
+  else {
+    if (observed) {
+      const weak=observed.word==='Slack';
+      const measured=n.allZero && !n.model && !n.baja && !n.near;
+      const value=weak ? (measured ? 'Measured zero · 0 kn' : 'Weak or slack · Under 0.1 kn') : curLine(observed);
+      parts.push(`<div><strong>${n.model || n.baja ? 'Model estimate' : 'Observed current'} · ${esc(value)}</strong></div>`);
+      if(weak)parts.push('<div class="fine">No reliable direction at this speed.</div>');
+      parts.push(`<div class="fine">${esc(n.baja ? bajaCurNote() : observationLabel(n))}</div>`);
+    } else parts.push('<div>No radar reading here.</div><div class="fine">Flow is unknown. Blank water does not mean slack.</div>');
+    if (!observed || (!n.baja && (n.model || RADAR_NAMES.some(name => gridIssue(C?.G.find(g => g.name === name))))))
+      parts.push(`<div>Radar grids · ${esc(gridSummary())}</div>`);
+    if (now) parts.push(now);
+  }
   if (average && !daily.baja) parts.push(`<div class="fine">24-hour average (not a live reading) · ${esc(curShort(average))} · ${esc(observationLabel(daily, 'day'))}</div>`);
   const hours = past ? '' : hbBox(lat, lon, h ? curSel.t : null);
   if (hours) parts.push(hours); else if(!h&&!past)parts.push(fcStrip(lat, lon));
@@ -4080,7 +4121,7 @@ $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) retur
   const stay = $('#optPanel').contains(b);   // picked inside Layers, while Go To runs: Layers stays open with the new view's switches
   if (v === baseView()) { if (!stay) { if (v === 'gray' && barLong()) trayShow(!trayOn); else optShow($('#optPanel').hidden, b); } return; }   // the view that's on, tapped again: its switches (Bottom's, in their own tray)
   if (!stay) optShow(false); shelf(null); S.preset = null; if (v === 'wind') S.mode = 'wind'; else { S.under = v; S.mode = S.temps ? 'temps' : v; }   // temperature and currents stay on over the new view
-  if (S.mode === 'temps' && S.ov === 'none') S.ov = 'temp'; if (S.mode === 'wind' && !S.wxCur) curSel = null; apply(); if (D) { water.redraw(); }
+  if (S.mode === 'temps' && S.ov === 'none') S.ov = 'temp'; if (S.mode === 'wind' && !S.wxCur) curSel = curRead = null; apply(); if (D) { water.redraw(); }
   if (v === 'chart' && chartMiss) { chartMiss = false; chart.redraw(); }   // its lines under Temps may have failed before: ask again, so a chart that isn't there says so
   modeTip(v);
   if (v === 'sat' && map.getZoom() < 10) { mapPlacing = true; map.once('zoomend', () => { mapPlacing = false; }); map.setZoom(10); }   // (the app's own zoom, not the angler looking somewhere)
@@ -4370,7 +4411,7 @@ function pastGrids(t) {
   if (PAST.memo.size > 8) PAST.memo.clear(); PAST.memo.set(t, m); return m;
 }
 function pastAt(lat, lon, t) { const G = pastGrids(t); for (const n of RADAR_NAMES) { const c = G[n] && gridSample(G[n], 'now', lat, lon); if (c) return { ...c, lat, lon }; } return null; }
-const curMapAt = (lat, lon) => { const on = curShown() !== 'off', p = on ? curPastOn() : null; return p ? pastAt(lat, lon, p) : on && fcAhead() ? fcAt(lat, lon, curSel.t) : curAt(lat, lon, 'now'); };   // the current at a place at the time the map's arrows show
+const curMapAt = (lat, lon) => { const on = curShown() !== 'off', p = on ? curPastOn() : null; return p ? pastAt(lat, lon, p) : on && fcAhead() ? fcAt(lat, lon, curSel.t) : on && curRead ? curAt(lat, lon, 'now') : curNow(lat, lon); };   // the current at a place at the time the map's arrows show
 // the hours a day has: measured ones for a past day, for a day ahead 2, 5, 8, 11 AM and PM while the forecast reaches them (with CFG.hourBars every hour it reaches)
 function curHours(iso) {
   const today = laDay(new Date());
@@ -4381,12 +4422,12 @@ function curHours(iso) {
 }
 const curDayNow = () => curSel ? laDay(new Date(curSel.t)) : null, curHour = () => curSel ? `${wkOld(curSel.t) ? lab(curDayNow()) + ',' : dayWord(curDayNow())} ${hourTxt(curSel.t)}` : '';
 function curPickDay(iso, hour) {   // iso: a day, or null for now; hour: the one wanted, else it keeps the hour that was showing, else the one nearest 2 PM. False when that day has nothing
-  if (!iso) { curSel = null; return true; }
+  if (!iso) { curSel = curRead = null; return true; }
   const hs = curHours(iso); if (!hs.length) return false;
   const want = hour ?? (curSel ? hourOf(curSel.t) : 14), t = hs.reduce((a, b) => Math.abs(hourOf(b) - want) < Math.abs(hourOf(a) - want) ? b : a);
-  curSel = { k: iso < laDay(new Date()) ? 'past' : 'fc', t }; S.curDepth = 0; return true;   // (nothing keeps or forecasts the water below)
+  curRead = null; curSel = { k: iso < laDay(new Date()) ? 'past' : 'fc', t }; S.curDepth = 0; return true;   // (nothing keeps or forecasts the water below)
 }
-function curTick() { if (curSel && ((curSel.k === 'fc' && curSel.t <= Date.now()) || (curSel.k === 'past' && !PAST))) { curSel = null; apply(); shelfUI(); } }   // the hour has come: the radar has it now
+function curTick() { if (curRead && (!CFG.nowEst || !readGrids().length)) { curRead = null; apply(); shelfUI(); } if (curSel && ((curSel.k === 'fc' && curSel.t <= Date.now()) || (curSel.k === 'past' && !PAST))) { curSel = curRead = null; apply(); shelfUI(); } }   // the hour has come: the radar has it now
 const tempsDayNow = () => { if (S.ov === 'chl') { const c = colorLook(); return c ? dayFrom(laDay(new Date()), -c.days) : null; } if (aSel) return aSel.day; if (dayIdx != null && HIST) return HIST.days[dayIdx].day; const t = tempsLook(); return t ? t.day : null; };
 const tagsOn = () => S.buoys && S.mode !== 'wind' && nowMap();   // the buoys' tags are live readings: not on a past day or a predicted one
 function tempsBack() { const t = tempsLook(); return HIST && t ? HIST.days.map((d, k) => ({ day: d.day, k })).filter(d => d.day < t.day).slice(-2) : []; }
@@ -4404,7 +4445,7 @@ async function pickDay(of, iso, part) {   // iso: null for Latest or Now; part: 
     await setDay(iso ? k : null); if (late()) return;
     if (cur) { if (iso) await loadPast(); if (late()) return; curPickDay(iso); }
   } else {
-    if (!curPickDay(iso)) return;
+    if (!curPickDay(iso)) return; curRead = part === 'read' || null;
     const q = temps && iso && iso >= laDay(new Date()) ? aheadPart(iso, hourOf(curSel.t)) : null;
     if (q) setAhead(iso, q);
     else if (temps && (!iso || iso <= laDay(new Date()))) { if (!iso || iso === chart) await setDay(null); else { apply(); const h = HIST || await loadHist(); if (late()) return; const k = h ? h.days.findIndex(d => d.day === iso) : -1; if (k >= 0) await setDay(k); } if (late()) return; }
@@ -4422,7 +4463,7 @@ $('#btnTemps').onclick = async () => {
 };
 $('#btnCur').onclick = () => {
   if (!C && !FC) { toast('The currents haven’t loaded yet. Try again in a moment.'); return; }
-  const on = curShown() === 'off'; dayPick++; shelf(null); if (!on) curSel = null;
+  const on = curShown() === 'off'; dayPick++; shelf(null); if (!on) curSel = curRead = null;
   if (S.mode === 'wind') S.wxCur = on; else if (on) S.cur = S.curLast || 'now'; else { S.curLast = S.cur; S.cur = 'off'; }
   apply(); hud(); if (!on) return;
   if (tempsOn() && aSel) pickDay('temps', aSel.day, aSel.part);
@@ -4441,9 +4482,22 @@ async function shelf(of) {   // one at a time; the days that need a file show on
   if (!of && was && $('#wbShelf').contains(document.activeElement)) $(was === 'temps' ? '#tempsDay' : '#curDay').focus();
 }
 // what the arrows with no hour picked are: the radar the app may use and its own day (after midnight that's still yesterday; the older one, when the two radars differ), a depth from the model, or the average
-function curNowIs() {
+// With CFG.nowEst: what the arrows are carried from, what the key says of them, and the last reading's own hours. Near shore is the 2 km radar's water, offshore the 6 km one's
+const estShown = () => curShown() === 'now' && !curSel && !curRead && !curDepthOn() ? estGrids() : null;
+const RADAR_WATER = { '2 km': 'near shore', '6 km': 'offshore' };
+const byRadar = a => { const h = [...new Set(a.map(x => x[1]))]; return a.length > 1 && h.length === 1 ? hourSaid(h[0]) : a.map(([n, t]) => `${hourSaid(t)} ${RADAR_WATER[n]}`).join(', '); };   // [[radar, hour]]
+const readGrids = () => RADAR_NAMES.map(n => C?.G.find(g => g.name === n)).filter(g => g && !gridIssue(g)), readHours = (a = readGrids()) => byRadar(a.map(g => [g.name, g.end]));
+const estHours = E => byRadar(RADAR_NAMES.filter(n => E[n]).map(n => [n, FC.G.find(g => g.name === n).t0h * 36e5]));
+function estKey(E) {   // a reading stands where nothing could be carried: named only while some of that water is on the screen
+  const v = map.getBounds(), e6 = E['6 km'], solid = readGrids().filter(g => { const e = E[g.name]; for (let k = 0; k < g.nx * g.ny; k++) { if (g.NU[k] === -128) continue; const lat = g.lat0 + Math.floor(k / g.nx) * g.dlat, lon = g.lon0 + (k % g.nx) * g.dlon;
+    if (v.contains([lat, lon]) && !(e && gridSample(e, 'now', lat, lon)) && !(e6 && gridSample(e6, 'now', lat, lon))) return true; } return false; });
+  const noaa = !gridIssue(curModel()), navy = BC && v.getSouth() < 31;
+  return ['Dashed: not measured', solid.length ? `Solid: measured at ${esc(readHours(solid))}` : '', noaa || navy ? `<span class="nw"><b class="hollow">△</b> ${noaa && navy ? 'a model' : noaa ? 'NOAA’s model' : 'the Navy’s model'}</span>` : ''].filter(Boolean).join(' · ');
+}
+function curNowIs(read = curRead) {
   const dep = curDepthOn(), ends = (C ? C.G : []).filter(g => !g.model && !gridIssue(g)).map(g => g.end), end = ends.length ? Math.min(...ends) : 0, day = end ? laDay(new Date(end)) : null;
   if (dep) { const g = C.D.find(d => d.depthFt === dep), t = curShown() === 'day' ? g.dayMs : g.end; return deepOld() ? { word: `${dep} ft`, two: 'Too old', day: null } : { word: Number.isFinite(t) && laDay(new Date(t)) !== laDay(new Date()) ? 'Latest' : 'Now', two: `${dep} ft`, day: null }; } if (curShown() === 'day') return { word: 'Now', two: '24 h avg', day };
+  if (read && end) return { word: 'Radar', two: hourSaid(end), day, read }; if (estOf().length) return { word: 'Now', two: 'Est.', day: laDay(new Date()), est: true };
   return { word: !day || day === laDay(new Date()) ? 'Now' : 'Latest', two: day ? lab(day) : 'No radar', day };
 }
 function hourRow() { const today = laDay(new Date()), at = curDayNow() || today, hs = at === today ? [null, ...curHours(today)] : curHours(at); return [hs, hs.indexOf(curSel ? curSel.t : null)]; }   // null: Now
@@ -4456,9 +4510,9 @@ function shelfUI() {
     const chl = S.ov === 'chl', at = chl || dayIdx == null ? null : HIST.days[dayIdx].day, back = chl ? [] : tempsBack().map(d => d.day); if (at && !back.includes(at)) { back.push(at); back.sort(); }   // (the satellite's own newest day, picked in the options panel)
     html = row(chl ? 'Water color' : 'From satellites', [...back.map(d => btn(d, dayWord(d), d === at)), btn('', 'Latest', !at && !aSel)]) + (chl ? '' : aheadRow());
   } else {
-    const at = curDayNow(), nw = curNowIs(), dep = curDepthOn(), [hs, i] = hourRow();   // from Now, later goes through the rest of today
-    html = row(dep ? `Days before: radar. ${deepOld() ? `The ${dep} ft model is over 12 hours old` : `${nw.word}: ${dep} ft model`}` : 'Measured by radar', [...curBack().map(d => btn(d, dayWord(d), d === at)), btn('', nw.word, !at, nw.two)]) + row('Forecast', curNext().map(d => btn(d, dayWord(d), d === at)), 'fu')
-      + (hs.length > 1 ? CFG.hourBars && !(curSel && curSel.k === 'past') ? hourSlide(hs, i) : `<div class="hr"><button type="button" data-hr="-1" aria-label="Earlier hour"${i > 0 ? '' : ' disabled'}>‹</button><span role="status">${at ? hourTxt(curSel.t) : curShown() === 'day' ? '24 h avg' : nw.word}</span><button type="button" data-hr="1" aria-label="Later hour"${i >= 0 && i < hs.length - 1 ? '' : ' disabled'}>›</button></div>` : '');
+    const at = curDayNow(), nw = curNowIs(null), dep = curDepthOn(), [hs, i] = hourRow(), rd = nw.est && !!readGrids().length && curNowIs(true), nowB = btn('', nw.word, !at && !curRead, nw.two), next = curNext().map(d => btn(d, dayWord(d), d === at));   // from Now, later goes through the rest of today
+    html = row(dep ? `Days before: radar. ${deepOld() ? `The ${dep} ft model is over 12 hours old` : `${nw.word}: ${dep} ft model`}` : 'Measured by radar', [...curBack().map(d => btn(d, dayWord(d), d === at)), ...(nw.est ? rd ? [btn('read', rd.word, !at && !!curRead, rd.two)] : [] : [nowB])]) + (nw.est ? row(next.length ? 'Estimated now, then forecast' : 'Estimated now', [nowB, ...next], 'fu') : row('Forecast', next, 'fu'))
+      + (hs.length > 1 ? CFG.hourBars && !(curSel && curSel.k === 'past') ? hourSlide(hs, i) : `<div class="hr"><button type="button" data-hr="-1" aria-label="Earlier hour"${i > 0 ? '' : ' disabled'}>‹</button><span role="status">${at ? hourTxt(curSel.t) : curShown() === 'day' ? '24 h avg' : hourName()}</span><button type="button" data-hr="1" aria-label="Later hour"${i >= 0 && i < hs.length - 1 ? '' : ' disabled'}>›</button></div>` : '');
   }
   html += shelfSays ? `<p role="status">${esc(shelfSays)}</p>` : '';
   const f = el.contains(document.activeElement) ? document.activeElement : null, key = f && (f.id ? `#${f.id}` : f.dataset.hr ? `[data-hr="${f.dataset.hr}"]` : f.dataset.ahead ? `[data-ahead="${f.dataset.ahead}"]` : f.dataset.part ? `[data-part="${f.dataset.part}"]` : `[data-day="${f.dataset.day}"]`); el.innerHTML = html; if (key) { let b = el.querySelector(key); if (b && b.disabled) b = el.querySelector('[data-hr]:not(:disabled)'); if (b) b.focus({ preventScroll: true }); }
@@ -4473,7 +4527,7 @@ function hourSlide(hs, i) {
   return `<div class="hr slide"><button type="button" data-hr="-1" aria-label="Earlier hour"${i > 0 ? '' : ' disabled'}>‹</button><div class="hrmid"><span class="hrname" role="status">${esc(hourName())}</span><input type="range" id="hrSlide" min="0" max="${n}" step="1" value="${slot[Math.max(0, i)]}" aria-label="Hour of the day" aria-valuetext="${esc(hourSays())}" style="--a:${slot[0] ? x(slot[0]) : '0%'};--b:${slot[slot.length - 1] < n ? x(slot[slot.length - 1]) : '100%'}"><div class="hrmarks" aria-hidden="true">${mark(0, '12 AM')}${mark(6, '6')}${mark(12, 'Noon')}${mark(18, '6')}${mark(23, '11 PM')}</div></div><button type="button" data-hr="1" aria-label="Later hour"${i >= 0 && i < hs.length - 1 ? '' : ' disabled'}>›</button></div>`;
 }
 function hourGo(t) {   // the arrows, the strip and the button go to that hour of the day shown; null: Now
-  if (!t || !curSel || laDay(new Date(t)) !== curDayNow()) dayPick++; curSel = t ? { k: t > Date.now() ? 'fc' : 'past', t } : null; if (t) S.curDepth = 0; hourTemps(t); apply(); hud(); refreshTappedCurrent();
+  if (!t || !curSel || laDay(new Date(t)) !== curDayNow()) dayPick++; curRead = null; curSel = t ? { k: t > Date.now() ? 'fc' : 'past', t } : null; if (t) S.curDepth = 0; hourTemps(t); apply(); hud(); refreshTappedCurrent();
 }
 // The predicted temperatures go along: the morning map before 10 AM, the afternoon one from 10 AM, or the one that day has, always under its own hours' name.
 // A day with neither leaves the temperatures as they were, and Now is today's map.
@@ -4493,8 +4547,8 @@ $('#wbShelf').onclick = async e => {
   if (b.dataset.hr) { const [hs, i] = hourRow(), t = hs[i + +b.dataset.hr]; if (t !== undefined) { hourGo(t); shelfUI(); } return; }
   if (b.dataset.part) { if (aSel) await pickDay('temps', aSel.day, b.dataset.part); return; }
   if (b.dataset.ahead) { const q = aheadPart(b.dataset.ahead, aSel && aSel.part === 'pm' ? 14 : 5); if (q) await pickDay('temps', b.dataset.ahead, q); return; }   // it stays open for the time of day
-  const iso = b.dataset.day || null; if (of === 'temps' || !iso) shelf(null);   // a day with hours to pick keeps its shelf open for them
-  await pickDay(of, iso);
+  const iso = b.dataset.day || null; if (of === 'temps' || !iso || iso === 'read') shelf(null);   // a day with hours to pick keeps its shelf open for them
+  await pickDay(of, iso === 'read' ? null : iso, iso === 'read' ? iso : undefined);
 };
 function wbUI() {   // the two buttons, and the tag that says their days differ
   const t = tempsOn() && !!D && S.ov !== 'none', c = curShown() !== 'off'; $('#lowLeft').classList.toggle('aside', measuring);   // (Go To's big panel puts them away itself: body.navdash)
@@ -4503,7 +4557,7 @@ function wbUI() {   // the two buttons, and the tag that says their days differ
   const td = t ? tempsDayNow() : null, back = dayIdx != null && HIST && S.ov === 'temp';
   if (aSel) set('#wbT', t, td, dayWord(td), A_PART[aSel.part].button, `${aheadName(aSel)} water temperature`, `${dayWord(td)} ${lab(td)}, ${A_PART[aSel.part].says}`);
   else set('#wbT', t, td, back ? dayWord(td) : 'Latest', td ? lab(td) : '', S.ov === 'chl' ? 'Water color' : 'Water temperature'); $('#btnTemps b').textContent = S.ov === 'chl' ? 'Color' : 'Temps';
-  const at = curDayNow(), nw = curNowIs(); set('#wbC', c, at, at ? wkOld(curSel.t) ? lab(at) : dayWord(at) : nw.word, at ? hourTxt(curSel.t) : nw.two, 'Currents');
+  const at = curDayNow(), nw = curNowIs(); set('#wbC', c, at, at ? wkOld(curSel.t) ? lab(at) : dayWord(at) : nw.word, at ? hourTxt(curSel.t) : nw.two, 'Currents', !at && nw.est ? 'Now, estimated' : !at && nw.read ? `Measured by radar, ${nw.two}` : '');
   if ((shelfOf === 'temps' && !t) || (shelfOf === 'cur' && !c)) shelf(null);
   fcUI();
 }
@@ -4514,7 +4568,7 @@ let fcOpen = false;
 function fcShown() {
   const at = (t, sub) => ({ txt: wxWhen(t), sub: sub || (t < Date.now() ? 'Earlier' : 'Forecast'), hot: true, back: !sub }), cur = curShown() !== 'off', temps = tempsOn() && S.ov === 'temp', back = temps && (aSel || (dayIdx != null && HIST));
   if (S.mode === 'wind' && W) { const t = W.T[wxFrame()]; if (W.T[W.t.length - 1] < Date.now()) return { ...at(t, 'Old forecast'), back: !!(back || (cur && curSel)) }; if (wxF != null && wxFrame() !== wxNowIdx()) return at(t); }
-  if (cur && curSel) return at(curSel.t);
+  if (cur && curSel) return at(curSel.t); if (cur && curRead && curNowIs().read) return { txt: `Radar ${curNowIs().two}`, sub: 'Measured', hot: true, back: true };
   if (back && aSel) return { txt: `${dayWord(aSel.day)} ${A_PART[aSel.part].button}`, sub: 'Predicted', hot: true, back: true };
   if (back) return { txt: lab(HIST.days[dayIdx].day), sub: 'Earlier', hot: true, back: true };
   if (S.mode === 'wind' && W && Date.now() - Date.parse(W.built) > FC_SAY_H * 36e5) return { txt: `From ${fmtWkd.format(Date.parse(W.built))}`, sub: 'Forecast' };   // over 12 hours old: today's wind, as it was forecast then
@@ -4544,7 +4598,7 @@ function fcShow(on) {
 }
 $('#btnFc').onclick = () => fcShow(!fcOpen);
 $('#fcNow').onclick = async () => {   // everything the map shows, back to now
-  wxStop(); if (wxF != null && W) setWxF(wxNowIdx()); if (curSel) { curSel = null; refreshTappedCurrent(); }
+  wxStop(); if (wxF != null && W) setWxF(wxNowIdx()); if (curSel || curRead) { curSel = curRead = null; refreshTappedCurrent(); }
   if (dayIdx != null || aSel) await pickDay('temps', null); else { dayPick++; apply(); hud(); } $('#btnFc').focus({ preventScroll: true });
 };
 $('#fcWind').onclick = () => { $('#modes [data-mode=wind]').click(); $($('#wxBar').hidden ? '#btnFc' : '#wxPlay').focus({ preventScroll: true }); };   // (each button here goes away as it is pressed: the keyboard goes on to what it opened)
@@ -4559,7 +4613,7 @@ function trayShow(on) {
   document.body.classList.toggle('tray-open', on); b.setAttribute('aria-expanded', on); el.setAttribute('role', 'group'); el.setAttribute('aria-label', 'Bottom map choices'); botUI(); optsUI(); if (on) el.scrollTop = 0;
   if (had && !on) b.focus({ preventScroll: true });
 }
-const curNote = () => curShown() === 'off' || !curSel || curDepthOn() ? '' : `<b>${curSel.k === 'past' ? 'Measured current' : 'Current forecast'},</b> ${curHour()}`;
+const curNote = () => curShown() === 'off' || curDepthOn() ? '' : curRead && !curSel && curShown() === 'now' ? `<b>Measured current,</b> ${esc(readHours())}` : !curSel ? '' : `<b>${curSel.k === 'past' ? 'Measured current' : 'Current forecast'},</b> ${curHour()}`;
 // ---------- the options panel: the view that's on tapped again, or Layers ----------
 function optShow(on, from = $('#btnLayers')) {
   trayShow(false); const el = $('#optPanel'); if (el.hidden === !on) return;
@@ -4605,10 +4659,10 @@ $('#credCard').onclick = e => { if (e.target.closest('.opx')) credShow(false); }
 function lowClose() { const was = trayOn || shelfOf || !$('#optPanel').hidden || !$('#credCard').hidden || !$('#sureCard').hidden; if (was) { shelf(null); optShow(false); credShow(false); sureShow(false); } return !!was; }
 map.on('dragstart', () => { optShow(false); credShow(false); sureShow(false); });
 addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (lowClose()) e.stopPropagation(); else if (fcOpen && document.activeElement && document.activeElement.closest('#lowLeft, #wxBar')) { fcShow(false); $('#btnFc').focus({ preventScroll: true }); e.stopPropagation(); } });
-$('#curDepth').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return; dayPick++; curSel = null;
+$('#curDepth').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return; dayPick++; curSel = curRead = null;
   S.curDepth = +b.dataset.depth; if (S.cur === 'off') S.cur = S.curLast || 'now'; apply(); legend();
   toast(S.curDepth ? `Current at ${S.curDepth} ft: NOAA’s ocean model (hollow arrows), not a measurement. Tap the water to compare depths.` : 'Current at the surface: HF radar where it reaches.', 4000); };
-$('#curMode').onclick = e => { const b = e.target.closest('button[data-cur]'); if (!b) return; S.cur = b.dataset.cur; if (S.cur !== 'off') S.curLast = S.cur; dayPick++; curSel = null; apply();
+$('#curMode').onclick = e => { const b = e.target.closest('button[data-cur]'); if (!b) return; S.cur = b.dataset.cur; if (S.cur !== 'off') S.curLast = S.cur; dayPick++; curSel = curRead = null; apply();
   if (S.cur !== 'off' && map.getZoom() > 13) toast('Zoom out a little to see the current arrows (one every 2 km).'); };
 $('#port').onchange = e => setPort(e.target.value);
 $('#port2').onchange = e => setPort(e.target.value);
@@ -4616,7 +4670,7 @@ $('#port2').onchange = e => setPort(e.target.value);
 function renderSpots() {
   const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
   const tt = todayTemp(), rows = visibleSpots().map(s => ({ s, d: pp ? nmBetween(pp, L.latLng(s.lat, s.lon)) : 0, t: tt ? tt(s.lat, s.lon) : null })).sort((a, b) => a.d - b.d);
-  const cur = s => { if (bayAt(s.lat, s.lon)) return ' · Bay: tide sets the flow'; if (!C) return ''; const cd = curDesc(curAt(s.lat, s.lon, 'now')); return cd ? ` · current ${esc(curShort(cd))}` : ''; };   // Dec 15 review: the radar reads the ocean, not a bay
+  const cur = s => { if (bayAt(s.lat, s.lon)) return ' · Bay: tide sets the flow'; if (!curThere()) return ''; const cd = curDesc(curNow(s.lat, s.lon)); return cd ? ` · current ${esc(curShort(cd))}` : ''; };   // Dec 15 review: the radar reads the ocean, not a bay
   const off = s => areaIssue(L.latLng(s.lat, s.lon), areaFish());
   $('#spotList').innerHTML = rows.map(({ s, d, t }) => ({ s, d, t, o: off(s) })).map(({ s, d, t, o }) => `<li${o ? ' class="spot-off"' : ''}><span class="t">${esc(s.n)}<small>${o ? `<b>${o.word}</b> · ` : ''}${spotDep(s) ? esc(spotDep(s)) + ' · ' : ''}${d.toFixed(1)} nm at ${pp ? brg3(bearing(pp, L.latLng(s.lat, s.lon))) : '—'}°T${cur(s)}</small></span>
     <span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span><button type="button" data-spot="${esc(s.id)}">Show</button>${o ? '' : `<button type="button" data-nav="${esc(s.id)}" aria-label="Go to"><i class="ic ic-go" aria-hidden="true"></i></button>`}</li>`).join('');
@@ -5466,7 +5520,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
       sc += v; lf.known = +v.toFixed(4); if (v >= LIFT_SAY) lifts.push([v, kw]); else why.push(kw); }   // not lifted: said right after the water, so it stays among the three reasons shown
     const fcd = planCurT ? fcAt(c.lat, c.lon, planCurT) : null;   // a later day: the current forecast for that morning, where the radar reaches
     const fz = planFix && planFix.curAt ? planFix.curAt.find(z => nmBetween(L.latLng(z[0], z[1]), ll) <= z[2]) : null;   // tests pin the current by place
-    const current = planFix && planFix.noCur ? null : fz ? fz[3] : C ? (planCurT ? fcd : curAt(c.lat, c.lon, 'now')) : null;
+    const current = planFix && planFix.noCur ? null : fz ? fz[3] : curThere() ? (planCurT ? fcd : curNow(c.lat, c.lon)) : null;
     // A nearby estimate, a model or today's reading cannot stand in for a future point.
     const cd = current && !current.near && !current.model && !current.baja && (!planCurT || current.fc || !!fz)
       ? curDesc(current,c.lat,c.lon) : null;
@@ -6163,7 +6217,7 @@ async function makePlan(id) {
   // For a coastal trip within 15 nm: yellowtail only when everything lines up, white seabass when the boats are catching them, halibut otherwise. Offshore: yellowtail, tuna or dorado
   // when the boats are catching them (5 or more) and the water suits, otherwise what the boats are catching. No month decides any of it (Kyle, Dec 12).
   const colorAt = ll => planFix && planFix.chl != null ? planFix.chl : (v => v == null ? null : 10 ** v)(chlNow ? chlNow(ll.lat, ll.lng) : null);
-  const curHere = ll => planFix && planFix.cur ? curDesc(planFix.cur, ll.lat, ll.lng) : C ? curDesc(planCurT ? fcAt(ll.lat, ll.lng, planCurT) : curAt(ll.lat, ll.lng, 'now')) : null;
+  const curHere = ll => planFix && planFix.cur ? curDesc(planFix.cur, ll.lat, ll.lng) : curThere() ? curDesc(planCurT ? fcAt(ll.lat, ll.lng, planCurT) : curNow(ll.lat, ll.lng)) : null;
   const first = (n, need, ocean) => { if (shut(n)) return null; const c = ctxFor(n), sp = planSpots(c).find(q => !q.bk && (!need || planGround(c.F, q)) && (!ocean || !planInBay(q))); return sp ? { n, c, sp, off: c.rng && sp.t != null ? (sp.t < c.rng[0] ? c.rng[0] - sp.t : sp.t > c.rng[1] ? sp.t - c.rng[1] : 0) : 0 } : null; };
   const and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
   let lead = null, hasMark = false;
@@ -6630,7 +6684,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   const water = !look ? '' : `Water temperatures are from ${look.words}${tempsBlend() ? ' (NASA’s blend tuned to the buoys)' : ''}${old ? ': the spots are ranked on them' : ''}.`;
   const tempScope = P.isToday ? '' : ' This chart does not predict trip-day water temperatures.';
   const staleGrids = [], grids = (C?.G || []).filter(g => !g.model).map(g => {
-    const status = gridIssue(g);
+    const status = P.isToday && estOf().some(e => e.name === g.name) ? '' : gridIssue(g);   // (this plan's current was carried to now, not read from it)
     const age = Number.isFinite(g.end) && Date.now()>=g.end ? nOf(Math.max(status.startsWith('stale') ? 7 : 0, Math.round((Date.now()-g.end)/36e5)), 'hour')+' old' : '';
     const line = [g.name, status, age].filter(Boolean).join(' '); if (status) staleGrids.push(line);
     return line;
@@ -6910,7 +6964,7 @@ $('#autoBack').onclick = () => { $('#backTime').value=''; planBoatUI(); if (last
 $('#planCurrents').onclick = () => {
   sheet(false);
   homeHook('show','map');
-  curSel = null;
+  curSel = curRead = null;
   S.curDepth = 0;
   S.cur = S.curLast = 'now';
   if (S.mode==='wind') S.wxCur=true;
@@ -8954,7 +9008,7 @@ async function todayVsPattern(list, pt) {
   const ll = L.latLng(best.lat, best.lon), out = [];
   const t = todayTemp() ? todayTemp()(best.lat, best.lon) : null;
   if (t != null && pt.sst) { const ok = t >= pt.sst[0] - .3 && t <= pt.sst[2] + .3; out.push(`<li class="${ok ? 'ok' : 'no'}">Water ${t.toFixed(1)}°F <span class="fine">your range ${pt.sst[0].toFixed(1)}–${pt.sst[2].toFixed(1)}°F</span></li>`); }
-  const cn = C ? curDesc(curAt(best.lat, best.lon, 'now')) : null;
+  const cn = curThere() ? curDesc(curNow(best.lat, best.lon)) : null;
   if (cn && pt.cur.length) { const ok = curSimple(cn.word) === pt.cur[0][0]; out.push(`<li class="${ok ? 'ok' : 'no'}">Current ${esc(curShort(cn))} <span class="fine">you do best ${esc(pt.cur[0][0])}</span></li>`); }
   try { const td = await tideAt(best.lat, best.lon, Date.now()); if (td && pt.tide.length) { const ok = tideWord(td) === pt.tide[0][0]; out.push(`<li class="${ok ? 'ok' : 'no'}">Tide ${esc(tideWord(td))} now <span class="fine">you do best ${esc(pt.tide[0][0])}</span></li>`); } } catch (e) { /* offline */ }
   return out.length ? `<div class="tvp"><div class="lbl2">Right now at your best spot (${esc(best.cond && best.cond.spot ? best.cond.spot.n : gpsC(ll))})</div><ul>${out.join('')}</ul></div>` : '';
@@ -9044,7 +9098,7 @@ function spotTally(g) {   // per bucket: [fish, no-fish logs, fish counted for t
   return t;
 }
 async function spotNow(g) {   // right now at the spot: the radar's current (or the model's), the tide, today's water
-  const n = {}, cd = C ? curDesc(curAt(g.lat, g.lon, 'now')) : null;
+  const n = {}, cd = curThere() ? curDesc(curNow(g.lat, g.lon)) : null;
   if (cd) { n.dir = curSimple(cd.word); n.str = cd.word === 'Slack' ? 'light' : strBucket(cd.kn); n.cd = cd; }
   try { const td = await tideAt(g.lat, g.lon, Date.now()); if (td) n.tide = tideWord(td); } catch (e) { /* offline: no tide */ }
   const tt = todayTemp(), f = tt ? tt(g.lat, g.lon) : null; if (f != null) n.f = f;
@@ -9122,7 +9176,7 @@ $('#logSpots').onclick = e => {
 async function thenVsNow(e) {
   const c = e.cond || {}, rows = [], now = Date.now(); if (!hasPos(e)) return rows;   // nowhere to compare
   const tNow = todayTemp() ? todayTemp()(e.lat, e.lon) : null; if (c.sst || tNow != null) rows.push(['Water', c.sst ? sstTxt(c) : '—', tNow != null ? tNow.toFixed(1) + '°F' : '—', c.sst && tNow != null ? Math.abs(tNow - c.sst.f) <= 1 : null]);
-  const cn = C ? curDesc(curAt(e.lat, e.lon, 'now')) : null;
+  const cn = curThere() ? curDesc(curNow(e.lat, e.lon)) : null;
   if (c.cur || cn) rows.push(['Current', c.cur ? curSimple(c.cur.word) : '—', cn ? curSimple(cn.word) : '—', c.cur && cn ? curSimple(c.cur.word) === curSimple(cn.word) : null]);
   let td = null; try { td = await tideAt(e.lat, e.lon, now); } catch (x) { /* offline */ }
   if (c.tide || td) rows.push(['Tide', c.tide ? tideWord(c.tide) : '—', td ? tideWord(td) : '—', c.tide && td ? c.tide.rising === td.rising : null]);
@@ -10219,7 +10273,7 @@ function navDash(msg) {
   let xte = null;   // off the straight line from where navigation started: + right of it, - left (nm)
   if (navTo.from) { const A = L.latLng(navTo.from[0], navTo.from[1]), R = 3440.065, d13 = nmBetween(A, from) / R;
     if (d13 * R > .02 && nmBetween(A, T) > .05) xte = Math.asin(Math.sin(d13) * Math.sin((bearing(A, from) - bearing(A, T)) * r)) * R; }
-  const dep = navDepthFt(from), tt = todayTemp(), wt = tt ? tt(from.lat, from.lng) : null, cd = C ? curDesc(curAt(from.lat, from.lng, 'now')) : null;
+  const dep = navDepthFt(from), tt = todayTemp(), wt = tt ? tt(from.lat, from.lng) : null, cd = curThere() ? curDesc(curNow(from.lat, from.lng)) : null;
   E.steer.className = `nd-steer ${navNear(nm) || rel == null ? 'idle' : Math.abs(rel) < 5 ? 'ok' : Math.abs(rel) < 30 ? 'near' : 'off'}`;
   if (rel != null) { E.rot += ((rel - E.rot + 540) % 360) - 180; E.arrow.style.transform = `rotate(${Math.round(E.rot)}deg)`; }   // the short way round, never a spin through 360
   set(E.big, here ? 'You’re there' : rough ? 'Rough GPS' : rel == null ? `Steer ${brg3(brg)}°` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
@@ -10387,7 +10441,7 @@ const aheadKept = async () => { const x = NATIVE ? await SFCN.read('ahead.json')
 const A_CREDIT = 'Prediction: Saltwater Dashboard, from NOAA satellite readings';
 function aheadLeave() { if (!aSel) return; aSel = null; map.attributionControl.removeAttribution(A_CREDIT); sureShow(false); aheadWipe(); }   // (the caller puts the other map on)
 function aheadBack() {   // today's map again, and the currents with it when they showed the same day
-  if (!CFG.ahead.map) return; if (aSel) { if (curSel && curDayNow() === aSel.day) curSel = null; setDay(null); hud(); } shelfUI();
+  if (!CFG.ahead.map) return; if (aSel) { if (curSel && curDayNow() === aSel.day) curSel = curRead = null; setDay(null); hud(); } shelfUI();
 }
 function aheadUse(a) {   // a newer file: the map on screen is updated in place, or left when it's no longer there
   const was = aSel; AHEAD = a; if (was && !setAhead(was.day, was.part)) aheadBack(); aheadTick(true);
@@ -12567,7 +12621,7 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
     if (r.headers.get('X-SFC-Saved') != null) ok = false;   // the offline copy answered (no signal, or too slow): don't call it up to date
     const a = await chartFrom(r);
     if (a && D && a.built !== D.built) {
-      if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; const ah = aSel; aheadLeave(); HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
+      if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; const ah = aSel; aheadLeave(); HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = curRead = null;   // a new build: back to today, history reloads on demand
       D = a; G = D.grid; creditWater(); copyYears(); temp = withBaja(chartTemp(D)); depth = sampler(unpack(D.depth), 1, -1);
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
       buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); fresh = true; if (ah && tempsOn() && S.ov === 'temp') setAhead(ah.day, ah.part);   // a predicted map stays on: it isn't from the chart
@@ -12624,7 +12678,7 @@ function refreshRadarAge() {
   hourTurn();
   if (!D) { if (loadBad || alertsAsked) { stormsExpire(); renderAlerts(); } return; }   // the warnings still start and end
   curTick(); aheadTick();
-  const signature = radarSignature() + (curSel ? curSel.t : '');
+  const signature = radarSignature() + (curSel ? curSel.t : '') + (estOf().length ? nowHour() : '') + !!curRead;   // carried arrows move on with the hour
   if (signature !== displayedRadar) {
     displayedRadar = signature;
     renderCurrent(); homeHook('draw'); renderSpots(); refreshTappedCurrent();
@@ -12844,7 +12898,7 @@ apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
-    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, get windTried() { return windTried; },
+    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curNow, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, get windTried() { return windTried; },
     NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
@@ -12929,6 +12983,8 @@ if (window.sfcT) window.sfcT.wood = { breaks: () => breaks.getLayers().map(l => 
 if (window.sfcT) window.sfcT.short = { at: () => { const b = tapMarker && !$('#readout').hidden && tapMarker.getElement() && tapMarker.getElement().getBoundingClientRect(); return b ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }, spots: () => SP.spots, open: s => { map.setView([s.lat, s.lon], 10, { animate: false }); showReadout(L.latLng(s.lat, s.lon), s); },
   again: () => rdArgs && showReadout(...rdArgs), fix: (la, lo, ago) => { lastFix = { ll: L.latLng(la, lo), t: Date.now() - ago }; }, dist: () => rdDist(), fresh: () => rdFresh(), mark: m => markSpot(m), tap: (la, lo, spot, buoy) => showReadout(L.latLng(la, lo), spot || null, buoy || null), buoys: () => D.buoys, boat: (la, lo) => boatFix('locate', L.latLng(la, lo), 10, null, null, true), wind: () => W, scrub: i => { wxF = i; } };   // tools/test_short_panel.py
 if (window.sfcT) window.sfcT.hourBars = { on: v => { if (v === undefined) return CFG.hourBars; CFG.hourBars = !!v; renderCurrent(); refreshTappedCurrent(); shelfUI(); return CFG.hourBars; }, days: hbDays, clock: dayHoursOf, say: hbSay, hour: hbName, put: setFc };   // tools/test_hour_bars.py, test_hour_slider.py
+if (window.sfcT) window.sfcT.nowEst = { on: v => { if (v === undefined) return CFG.nowEst; CFG.nowEst = !!v; curRead = null; renderCurrent(); refreshTappedCurrent(); apply(); if (map.hasLayer(curL)) curL.redraw(); wbUI(); shelfUI(); legend(); return CFG.nowEst; }, at: (a, o) => curNow(a, o), harbor: d => harborPoint(d), arrow,
+  drawn: () => { arrowLog = []; if (map.hasLayer(curL)) curL.redraw(); const seen = new Set(), l = arrowLog.filter(x => { const k = [x.lat, x.lon, x.kind].join(); return !seen.has(k) && seen.add(k); }); arrowLog = null; return l; } };   // tools/test_now_est.py
 if (window.sfcT) window.sfcT.fastTap = (la, lo) => openForm(L.latLng(la, lo), 'tap', null, false, true);   // tools/test_fast_catch.py
 if (window.sfcT) window.sfcT.catchPlace = { reload: loadCatches, fill: () => logFill() };   // tools/test_catch_place.py
 if (window.sfcT) window.sfcT.ahead = { cfg: () => CFG.ahead, on: o => { Object.assign(CFG.ahead, o); return loadAhead(); }, load: () => loadAhead(), reset: async () => { if (aSel) await setDay(null); AHEAD = null; await aheadBox().then(c => c.delete(A_KEPT)); }, get A() { return AHEAD; }, range: aheadRange, spot: aheadSpot, days: aheadDays, old: aheadOld,

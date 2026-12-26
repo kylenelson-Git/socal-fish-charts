@@ -500,6 +500,8 @@ def main():
                 import traceback; print(f"  outer waters: no wind part this run ({e}; line {traceback.extract_tb(e.__traceback__)[-1].lineno}); the outer score stays the windless one"); wg = None
         pack[~ok] = 0; q = np.clip(np.rint(pack), -127, 127); q[~ok, 0] = -128   # -128 in the first slot = no forecast in this cell
         g["p"] = b64(q); g["cells"] = int(ok.sum())
+        heard = (np.isfinite(U) & np.isfinite(V))[::-1]; silent = np.where(heard.any(0), heard.argmax(0), 127)   # hours since each place's last reading, at the start hour
+        g["ago"] = b64(np.where(ok, np.minimum(silent, 127), 0))
         if wg: g["wind"] = wg
         grids.append(g); t0s.append(h0 + t)
       except Exception as ex:  # noqa: BLE001

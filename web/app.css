@@ -1353,6 +1353,7 @@ body.spot-open #hud { display: none; }
 #wbShelf { width: 100%; max-width: 330px; box-sizing: border-box; display: grid; gap: 4px; padding: 4px 6px 6px; border: 1.5px solid var(--ink); border-radius: 10px; background: var(--panel); color: var(--ink); } #wbShelf[hidden] { display: none; }
 #wbShelf h6 { margin: 0; font-size: 12px; line-height: 15px; font-weight: 700; } #wbShelf p { margin: 0; font-size: 12.5px; line-height: 1.3; }
 #wbShelf .days { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; } #wbShelf .hr { display: grid; grid-template-columns: 56px 1fr 56px; gap: 5px; align-items: center; text-align: center; font-size: 16px; font-weight: 700; }
+@media (min-height: 431px) { #wbShelf .days.fu:has(> :nth-child(4)) { grid-template-columns: repeat(4, 1fr); } }   /* Now stands with the days ahead (CFG.nowEst) */
 #wbShelf button { height: 48px; padding: 0; display: grid; place-content: center; justify-items: center; line-height: 16px; border: 1.5px solid var(--ink); border-radius: 7px; background: var(--panel); color: var(--ink); font-size: 14.5px; font-weight: 700; white-space: nowrap; } #wbShelf small { font-size: 12px; font-weight: 600; }
 #wbShelf .fu button { border-style: dashed; } #wbShelf button.on { background: #d89a35; color: #0b1218; border-style: solid; } #wbShelf .hr button { font-size: 24px; } #wbShelf .hr button:disabled { opacity: .35; }
 /* the hour slider: 44 px to hold, reaching over the hour's name and the marks so the row stays low */

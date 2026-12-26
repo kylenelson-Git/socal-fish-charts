@@ -348,6 +348,10 @@ def check_curfc(d, live=False):
         try: n = len(base64.b64decode(g["p"]))
         except Exception: n = -1  # noqa: BLE001
         if n != g.get("nx", 0) * g.get("ny", 0) * 26: p.append(f"{g.get('name')}: the cell data is the wrong size")
+        if "ago" in g:   # hours each place had been silent at the start: the app carries the current to the hour it is only where it can read them
+            try: ago = base64.b64decode(g["ago"])
+            except Exception: ago = b""  # noqa: BLE001
+            if len(ago) != g.get("nx", 0) * g.get("ny", 0) or any(x > 127 for x in ago): p.append(f"{g.get('name')}: the hours each place had been silent can't be read")
         w = g.get("wind")
         if w and (len(base64.b64decode(w["g"])) != g["nx"] * g["ny"] * 8 or len(base64.b64decode(w["grp"])) != g["nx"] * g["ny"] or any(len(x) != 73 for x in w["w"])): p.append("the wind part is the wrong size")
     sc = (d.get("score") or {}).get("near") or {}
