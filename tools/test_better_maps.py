@@ -264,6 +264,8 @@ async def main():
             ctx, pg = await page(files={"app": flat}); await at(pg, OFFSHORE, 10); r = await pg.evaluate("({ n: sfcT.maps.drawn().shown, t: document.querySelectorAll('.brkt').length, out: sfcT.D.brk.length, v: sfcT.temp(32.6, -118.6) })")
             check("no_break_line_where_the_water_doesnt_change", r["n"] == 0 and r["t"] == 0 and r["out"] > 50 and abs(r["v"] - 65) < .01, r); await close(ctx, pg, "flat")
             ctx, pg = await page(); await until(pg, "sfcT.maps.breaks().length"); g = await pg.evaluate("sfcT.maps.breaks().flatMap(l => l.g)"); check("and_no_real_line_is_near_that_limit", min(g) > .15, min(g)); await close(ctx, pg, "real")
+            ctx, pg = await page(files={"app": gappy}); await at(pg, LOMA, 11); r = await pg.evaluate("""() => { let bad = 0; const q = sfcT.maps.strip(); for (const [a, o, v] of q) { sfcT.short.tap(a, o); const t = parseFloat(document.querySelector('#rdNums b').textContent); if (!(Math.abs(t - v) < .06)) bad++; } return [q.length, bad]; }""")
+            check("every_painted_pixel_past_the_last_reading_reads_as_painted", r[0] > 100 and r[1] == 0, r); await close(ctx, pg, "strip")
             # water color close in: a tap on a painted pixel past the last reading gives the reading painted there
             ctx, pg = await page(state={"ov": "chl"}); got = 0
             for z in (11, 13):
@@ -272,6 +274,9 @@ async def main():
                     await pg.evaluate("q => sfcT.short.tap(q[0], q[1])", [la, lo]); await pg.wait_for_timeout(60); t = await pg.evaluate("document.querySelector('#rdColor').textContent")
                     m = re.search(r"([\d.]+) mg", t); check(f"a_tap_on_painted_color_reads_it_{z}", m and abs(float(m[1]) - 10 ** v) < .006 + .01 * 10 ** v and "nearest water" in t, [la, lo, 10 ** v, t])
             check("painted_color_past_the_last_reading_seen", got > 10, got); await close(ctx, pg, "color")
+            for ov, sel in (("temp", "#rdNums b"), ("chl", "#rdColor")):   # and moving in closer never blanks an open card there
+                ctx, pg = await page(state={"ov": ov}, files={"app": gappy}, slow=.3); await at(pg, LOMA, 11); q = [x for x in await pg.evaluate("sfcT.maps.strip()") if abs(x[0] - LOMA[0]) < .1]; q = q[len(q) // 2]; await pg.evaluate("q => sfcT.short.tap(q[0], q[1])", q[:2]); T = f"document.querySelector('{sel}').textContent"; a = await pg.evaluate(T)
+                await pg.evaluate("q => { sfcT.map.setView(q, 13, { animate: false }); sfcT.short.fresh(); }", q[:2]); await pg.wait_for_timeout(400); await until(pg, "sfcT.maps.settled()"); await pg.wait_for_timeout(300); b_ = await pg.evaluate(T); check(f"closer_in_a_beach_card_keeps_its_reading_{ov}", re.search(r"\d", a) and re.search(r"\d", b_), [q, a, b_]); await close(ctx, pg, f"beach_{ov}")
             # the opened details follow the map to another day, as the three numbers do
             ctx, pg = await page(); await at(pg, OFFSHORE, 9); await pg.evaluate("q => sfcT.short.tap(q[0], q[1])", list(OFFSHORE)); await pg.wait_for_timeout(200); await pg.evaluate("document.querySelector('#rdMore').click()"); T = "[document.querySelector('#rdNums b').textContent, document.querySelector('#rdWater .big').textContent, document.querySelector('#rdWater').textContent]"
             seen = [await pg.evaluate(T)]
