@@ -303,8 +303,9 @@ async def main():
             for vp in ((390, 844), (320, 640)):
                 ctx, pg, errs, outside = await page(log=LOG, extra=" localStorage.setItem('sfc.logSpecies', JSON.stringify(['Opaleye']));"
                                                     " localStorage.setItem('sfc.logLast', JSON.stringify({ species: 'Yellowtail', kept: 'kept', bait: 'Sardine', method: 'Drift', unit: 'lb' }));", vp=vp)
-                await pg.evaluate("document.querySelector('#btnCatch').click()"); await pg.wait_for_timeout(1500)
-                pk = await pg.evaluate(PICKER)
+                await pg.evaluate("document.querySelector('#btnCatch').click()"); await pg.wait_for_timeout(1500); fast = await pg.evaluate(PICKER); await pg.evaluate("document.querySelector('#lfMore').click()"); await pg.wait_for_timeout(1200)   # (the form takes no tap until 0.6 seconds after the screen has drawn it)
+                pk = await pg.evaluate(PICKER)   # (since Dec 23 the form opens on the fish alone, big; the picker with a chosen fish is behind Add details first)
+                check(f"picker_fast_form_has_the_same_fish_all_44px_at_{vp[0]}", [(g["head"], g["fish"]) for g in fast["groups"]] == [(g["head"], g["fish"]) for g in pk["groups"]] and not fast["small"] and not fast["on"], [fast["small"][:6], fast["on"]])
                 heads = [g["head"] for g in pk["groups"]]
                 if vp[0] == 390:
                     check("picker_group_order", heads == ["Recent", "Pelagic", "Inshore", "Deepwater", "Bait", "Your fish"] and pk["tail"] == ["other", "obs"], {"heads": heads, "tail": pk["tail"]})
@@ -368,20 +369,20 @@ async def main():
                     await pg.evaluate("document.querySelector('#lfQuick').click()"); await pg.wait_for_timeout(2500)
                     db = await pg.evaluate(READ_DB)
                     new = [e for e in db if e["id"] != "k%03d" % (N[0] - 1)]
-                    toast = await pg.evaluate("({ t: document.querySelector('#toast').textContent, undo: !!document.querySelector('#toast button.undo'), form: document.querySelector('#logForm').hidden })")
+                    card = await pg.evaluate("({ t: document.querySelector('#svT').textContent, undo: document.querySelector('#svUndo').checkVisibility(), form: document.querySelector('#logForm').hidden })")
                     e = new[0] if len(new) == 1 else {}
                     check("one_tap_saves_exactly_the_defaults", len(new) == 1 and e.get("species") == "Calico bass" and e.get("kept") == "released" and e.get("count") == 1 and e.get("src") == "gps"
                           and abs(e.get("lat", 0) - FIXLL[0]) < 1e-4 and abs(e.get("lon", 0) - FIXLL[1]) < 1e-4 and e.get("bait") == "Plastic" and e.get("method") == "Drift" and e.get("size") is None
                           and isinstance(e.get("cond"), dict) and e["cond"].get("live") is True and "sun" in e["cond"] and "moon" in e["cond"], e)
-                    check("one_tap_toast_with_undo", toast["form"] and toast["undo"] and toast["t"].startswith("Logged Calico bass"), toast)
-                    await pg.evaluate("document.querySelector('#toast button.undo').click()"); await pg.wait_for_timeout(1200)
+                    check("one_tap_card_with_undo", card["form"] and card["undo"] and card["t"].startswith("Calico bass saved"), card)   # (a card since Dec 23, where a short message was)
+                    await pg.evaluate("document.querySelector('#svUndo').click()"); await pg.wait_for_timeout(1200)
                     check("one_tap_undo_removes_it", len(await pg.evaluate(READ_DB)) == 1)
                     # a change in the form hides the button; Save saves what's on screen
                     await pg.evaluate("document.querySelector('#btnCatch').click()"); await pg.wait_for_timeout(1500)
-                    await pg.evaluate("document.querySelector('#lfStep [data-d=\"1\"]').click()"); await pg.wait_for_timeout(200)
+                    await pg.evaluate("document.querySelector('#lfMore').click()"); await pg.wait_for_timeout(1200); await pg.evaluate("document.querySelector('#lfStep [data-d=\"1\"]').click()"); await pg.wait_for_timeout(200)
                     hid1 = await pg.evaluate("(b => b.hidden || b.offsetParent === null)(document.querySelector('#lfQuick'))")
                     await pg.evaluate("document.querySelector('#lfClose').click()"); await pg.evaluate("document.querySelector('#btnCatch').click()"); await pg.wait_for_timeout(1500)
-                    await pg.fill('#lfNotes', 'x'); await pg.wait_for_timeout(200)
+                    await pg.evaluate("document.querySelector('#lfMore').click()"); await pg.wait_for_timeout(1200); await pg.fill('#lfNotes', 'x'); await pg.wait_for_timeout(200)
                     hid2 = await pg.evaluate("(b => b.hidden || b.offsetParent === null)(document.querySelector('#lfQuick'))")
                     await pg.evaluate("document.querySelector('#lfClose').click()"); await pg.evaluate("document.querySelector('#btnCatch').click()"); await pg.wait_for_timeout(1500)
                     await pg.evaluate("document.querySelector('#lfSpecies button[data-obs]').click()"); await pg.wait_for_timeout(200)

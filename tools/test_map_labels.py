@@ -275,11 +275,11 @@ async def main():
             await pg.route("**/data/bait.json*", late); await pg.evaluate("document.querySelector('[data-refresh]').click()"); await pg.wait_for_timeout(5000); await pg.evaluate("document.querySelector('#landCard [data-lbait]').click()"); await pg.wait_for_timeout(300); t = await pg.evaluate("document.querySelector('#baitCard').innerText"); check("the_landings_bait_button_opens_the_newest_report", "Testfish" in t, t[:120])
             await pg.evaluate("document.documentElement.style.setProperty('-webkit-text-size-adjust', '150%')"); await pg.evaluate(SHUT); s = await go(pg, SEEN["san_diego"], 9, 500); f = await pg.evaluate("[...document.querySelectorAll('.landicon .lmt b')].slice(0, 1).map(e => e.getBoundingClientRect().height)"); check("larger_text_in_the_browser_never_makes_labels_overlap", not s["over"], s["over"][:5]); await close(ctx, "second_b", errs)
 
-        async def lines():   # the smallest break loops wait for zoom 10, and the depth lines step back under the temperature colors
+        async def lines():   # weak and short breaks wait for zoom 10 (strength by zoom: test_better_maps.py), and the depth lines step back under the temperature colors
             ctx, pg, errs = await page(state={"breaks": True, "fm": True}); got = {}
             for z in (7, 8, 9, 10, 11): await go(pg, SEEN["san_diego"], z); got[z] = await pg.evaluate("sfcT.labels.lines()")
             check("the_smallest_breaks_wait_for_10", 0 < got[8]["shown"] < got[8]["all"] and got[7]["shown"] <= got[8]["shown"] <= got[9]["shown"] < got[10]["shown"] == got[10]["all"], got)
-            check("every_hidden_break_is_a_closed_loop_smaller_than_a_spots_dot", all(g["biggestHidden"] < 10 and not g["openHidden"] for g in got.values()), got); check("depth_lines_are_fainter_under_the_temperatures", got[8]["depth"] < got[9]["depth"] < got[10]["depth"] <= .4, got)
+            check("a_break_strong_enough_for_the_zoom_hides_only_when_it_is_short", all(g["biggestHidden"] < 30 for g in got.values()) and not got[10]["biggestHidden"], got); check("depth_lines_are_fainter_under_the_temperatures", got[8]["depth"] < got[9]["depth"] < got[10]["depth"] <= .4, got)
             await pg.click("#btnTemps"); await pg.wait_for_timeout(500); g = await pg.evaluate("sfcT.labels.lines()"); check("and_full_strength_without_them", g["depth"] >= .55, g); await pg.click("#btnTemps"); await pg.wait_for_timeout(500); g = await pg.evaluate("sfcT.labels.lines()"); check("and_faint_again_with_them", g["depth"] <= .4, g); await close(ctx, "lines", errs)
 
         async def hidden(k):   # Go To, open and hidden for a full map: nothing written sits under its panel, its small button or the course's end
@@ -297,7 +297,7 @@ async def main():
             for name, at, q, t in (("spot", (33.40089, -118.00555), ".sname .lbl", "14 Mile"), ("spot2", (33.325, -117.52833), ".sname .lbl", "Pendleton"), ("buoy", (32.75, -117.5), ".buoytag", "71.3"), ("bait", (32.69532, -117.23837), ".baiticon:not(.far) .bm", "")):
                 for z in (12, 14):
                     ctx, pg, errs = await page(); await pg.evaluate("navigator.geolocation.watchPosition = () => 1"); await go(pg, at, z); was = await pg.evaluate(see, [*at, q, t]); await pg.evaluate("a => { sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) }); }", list(at)); await pg.wait_for_timeout(500); await pg.evaluate("document.querySelector('#goIt').click()"); await pg.wait_for_timeout(500); await pg.evaluate("document.querySelector('#navFull').click()"); s = await go(pg, at, z, 600); s["over"] = [o for o in s["over"] if not (name == "bait" and o[0] == "bait" and o[2] == "pin")]   # (the course ends at the bait boat itself)
-                    now = await pg.evaluate(see, [*at, q, t]); check(f"headed_{name}_{z}_keeps_what_it_says", was == 1 and now == 1 and not s["over"], [was, now, s["over"]]); await shot(pg, f"headed-{name}-{z}"); await pg.evaluate("document.querySelector('#navEnd').click()")
+                    now = await pg.evaluate(see, [*at, q, t]); check(f"headed_{name}_{z}_keeps_what_it_says", was == 1 and now == 1 and not s["over"], [was, now, s["over"]]); await shot(pg, f"headed-{name}-{z}"); await pg.evaluate("document.querySelector('#navEnd').click()"); await pg.wait_for_timeout(600); await pg.evaluate("document.querySelector('#navAskDo').click()")
                     if name != "bait":
                         await pg.evaluate("a => { sfcT.short.fix(a[0], a[1], 0); document.querySelector('#btnTrack').click(); }", list(at)); await pg.wait_for_timeout(500); s = await go(pg, at, z, 600); now = await pg.evaluate(see, [*at, q, t]); check(f"headed_{name}_{z}_with_the_boat_on_it", now == 1 and not s["over"] and await pg.evaluate("document.querySelectorAll('.boat').length") == 1, [now, s["over"]]); await shot(pg, f"on-{name}-{z}")
                     await close(ctx, f"headed_{name}_{z}", errs)
@@ -311,7 +311,7 @@ async def main():
                 await pg.evaluate("a => { sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) }); }", list(at)); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#goIt').click()"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#navFull').click()")
                 t = await go(pg, at, 13, 350); wrong += [x for x in t["over"] + t["under"] + t["off"] if "pipe" not in str(x)]
                 if was and not await pg.evaluate(has, s["s"]): lost["ring"].append(s["s"])
-                await pg.evaluate("document.querySelector('#navEnd').click()")
+                await pg.evaluate("document.querySelector('#navEnd').click()"); await pg.wait_for_timeout(600); await pg.evaluate("document.querySelector('#navAskDo').click()")
             await pg.evaluate("a => { sfcT.short.fix(a[0], a[1], 0); document.querySelector('#btnTrack').click(); }", [spots[0]["lat"], spots[0]["lon"]]); await pg.wait_for_timeout(500)
             for s in spots:
                 at = [s["lat"], s["lon"]]; await go(pg, (at[0] + .004, at[1]), 13, 200); was = await pg.evaluate(has, s["s"]); await pg.evaluate("a => sfcT.short.fix(a[0], a[1], 0)", at); t = await go(pg, at, 13, 450); wrong += [x for x in t["over"] + t["under"] + t["off"] if "pipe" not in str(x)]

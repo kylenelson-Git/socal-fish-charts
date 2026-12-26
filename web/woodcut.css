@@ -1,0 +1,103 @@
+/* The woodcut look on the map (spec: "Less covering the map", "The woodcut look"; Kyle's pick, Dec 22): ink edges and small square corners on
+   the map's panels and buttons, an ochre bar under what's on. Only borders, corners, colors and line styles: no rule here may move or resize
+   anything (tools/test_woodcut.py measures every screen with this file and without it). The map's own marks change in every look alike, since
+   Night vision keeps the map's real colors. The break lines and the hatching are drawn in app.js. */
+html[data-sd] { --wc-edge: var(--sd-line); --wc-paper: var(--sd-panel); --wc-r: 9px; --wc-r2: 7px; --wc-ochre: #D89A35; }
+html[data-sd="night"] { --wc-edge: #6F8798; }
+html[data-sd="night"][data-sd] body :is(.card, #toast, #sheet, #logForm, #fbForm) { --wc-edge: var(--sd-line); }   /* cards and notes also open over the pages, whose edges are rust at night */
+html[data-sd="nv"] { --wc-edge: #B23000; --wc-ochre: #E05A00; }   /* (raw: most of the frame goes through the red filter, home.css) */
+
+/* a panel or a button that stands free on the map: a 2-point edge. Where today's edge is 1 point, the padding gives the other back */
+html[data-sd][data-sd] body :is(#top button.pname, .stamp, #views, #tools button, #ndAct button, .wb, #btnFc, #fcNow, #fcRow button, #wbShelf, #difDays, #recPill, #tipStrip, #toast, #routebar, #anchorBar, #credCard, .card, #logForm, #fbForm) { border: 2px solid var(--wc-edge); border-radius: var(--wc-r); box-shadow: none; }
+html[data-sd][data-sd] body #navBack { border-radius: var(--wc-r); }   /* (the way back to Go To keeps the course line's color on its edge) */
+html[data-sd="nv"][data-sd] body #views#views { border-color: #D41900; }   /* (its key keeps real colors, so the panel isn't filtered) */
+html[data-sd][data-sd] body button.pname .phome { width: 40px; height: 40px; }
+html[data-sd][data-sd]:not([data-sd="sun"]) body .card { padding: 11px 13px 13px; } html[data-sd="nv"][data-sd] body .card { padding: 10px 12px 12px; }   /* (Bright sun's cards had 2 points already, Night vision's none) */
+html[data-sd]:not([data-sd="nv"]) body #recPill:not(.confirm) { padding: 2px 4px 2px 11px; }
+html[data-sd][data-sd] body .stamp { padding: 2px 12px; } @media (max-width: 359px) { html[data-sd][data-sd] body .stamp { padding: 2px 9px; } }
+html[data-sd]:not([data-sd="sun"]) body #modes { padding: 1px 1px 0; } html[data-sd]:not([data-sd="sun"]) body #legend { padding: 5px 8px 5px; } html[data-sd]:not([data-sd="sun"]) body #legend.mini { padding: 1px 8px 3px; }
+@media (max-height: 480px) { html[data-sd]:not([data-sd="sun"]) body #modes { padding: 1px 1px 1px; } html[data-sd]:not([data-sd="sun"]) body #legend.mini { padding: 2px 7px 3px; } }
+html[data-sd][data-sd] body #wbShelf { padding: 3.5px 5.5px 5.5px; } html[data-sd][data-sd] body #tipStrip { padding: 2px 3px 2px 9px; } html[data-sd][data-sd] body #tipStrip:has(#tipNext[hidden]) { padding: 5px 9px; }
+html[data-sd]:not([data-sd="sun"]) body #toast { padding: 9px 13px; } html[data-sd][data-sd] body #routebar { padding: 8px 10px; } html[data-sd][data-sd] body #anchorBar { padding: 6px 8px; } html[data-sd][data-sd] body #credCard { padding: 1px 13px 9px; }
+html[data-sd][data-sd] body #difDays { padding: 0 8.5px 0 6.5px; } @media (max-height: 480px) { html[data-sd][data-sd] body #difDays { padding: 0 4.5px; } }
+html[data-sd][data-sd] body .leaflet-control-zoom { border-radius: var(--wc-r); box-shadow: 0 0 0 2px var(--wc-edge); }
+html[data-sd][data-sd] body #recPill b { border-radius: 5px; }
+html[data-sd][data-sd] body #waterBtns#waterBtns .wb { border-width: 0; } html[data-sd][data-sd] body .wb::after { box-shadow: inset 0 0 0 2px var(--wc-edge); border-radius: 8px; }
+html[data-sd][data-sd] body .wbday[aria-expanded=true] { box-shadow: inset 0 0 0 2px var(--wc-ochre); }
+/* the views' long thin row, and Bottom's tray hanging from it */
+@media (min-height: 481px) { html[data-sd][data-sd] body #topLeft > #views #legend.mini { padding: 0 8px 1px; } html[data-sd][data-sd] body #topLeft > #views .keystrip i { height: 8px; } html[data-sd][data-sd] body #topLeft > #views #modes { padding: 1px 1px 0; } }
+html[data-sd][data-sd] body #views #botBar { left: -2px; right: -2px; border: 2px solid var(--wc-edge); border-radius: 0 0 var(--wc-r) var(--wc-r); } html[data-sd="nv"][data-sd] body #views #botBar { --panel: #0A0200; --sd-sel: var(--navy); }
+html[data-sd][data-sd] body #views #botBar .optrow button { border: 0; border-radius: var(--wc-r2); box-shadow: inset 0 0 0 1.5px var(--wc-edge); } html[data-sd][data-sd] body #views #botBar #botOpts button.on { box-shadow: inset 0 0 0 1.5px var(--wc-edge), inset 0 -4px 0 var(--wc-ochre); }
+html[data-sd][data-sd] body #views #botBar #botStyle button { border: 1.5px solid var(--wc-edge); box-shadow: none; } html[data-sd][data-sd] body #views #botBar #botStyle button.on { box-shadow: 0 0 0 2px var(--wc-ochre); }
+@media (forced-colors: active) { html[data-sd][data-sd] body #views #botBar #botOpts button:not(:focus-visible) { outline: 1px solid; outline-offset: -1px; } }
+
+/* a control inside a panel: a thinner edge, drawn inside it so it takes no room */
+html[data-sd][data-sd] body :is(#optPanel .optrow button, #opTools button, #readout .btn, #routebar .btn, #anchorBar .btn, #wbShelf button, .card .btn, #logForm .btn, #fbForm .btn) { border: 0; border-radius: var(--wc-r2); box-shadow: inset 0 0 0 1.5px var(--wc-edge); }
+@media (forced-colors: active) { html[data-sd][data-sd] body :is(#optPanel .optrow button, #opTools button, #readout .btn, #routebar .btn, #anchorBar .btn, #wbShelf button, .card .btn, #logForm .btn, #fbForm .btn):not(:focus-visible) { outline: 1px solid; outline-offset: -1px; } }   /* (a computer's high-contrast mode drops shadows; the focused button keeps its own ring) */
+html[data-sd][data-sd] body #optPanel .scrolls button { padding: 0 12px; }   /* (their 1-point border was part of their width) */
+html[data-sd][data-sd] body #wbShelf .days button.on { box-shadow: inset 0 0 0 1.5px var(--wc-edge), inset 0 -4px 0 #111D22; }   /* (its ochre alone is 2 to 1 on the paper) */
+html[data-sd][data-sd] body #wbShelf .fu button { border: 2px dashed var(--wc-edge); box-shadow: none; } html[data-sd][data-sd] body #wbShelf .days.fu button.on, html[data-sd][data-sd] body #wbShelf .fu button.on { border: 0; box-shadow: inset 0 0 0 1.5px var(--wc-edge), inset 0 -4px 0 #111D22; }
+html[data-sd][data-sd] body :is(#dayBar .seg, #wxView) { position: relative; border-radius: var(--wc-r2); } html[data-sd][data-sd] body :is(#dayBar .seg button, #wxView button) { border-radius: var(--wc-r2); }
+html[data-sd][data-sd] body :is(#dayBar .seg, #wxView)::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 1.5px var(--wc-edge); border-radius: var(--wc-r2); pointer-events: none; }
+html[data-sd][data-sd] body :is(#readout, #routebar, .lf-head) .x { border-radius: var(--wc-r2); } html[data-sd][data-sd] body :is(#navEnd, #navDashBtn, #opLive, #navAsk button) { border-radius: var(--wc-r2); }
+html[data-sd][data-sd] body :is(#readout, .card) :is(.mparow, .mxrow, .nokeep) { border-radius: var(--wc-r2); }
+
+/* what is on: ink, with an ochre bar under it */
+html[data-sd="night"][data-sd] body :is(#views, #tools, #optPanel) { --sd-sel: #D2DBE0; --sd-sel-ink: #0E1519; }
+html[data-sd][data-sd] body #modes button { border-radius: 7px; } html[data-sd][data-sd] body :is(#modes button.on, #dayBar .seg button.on, #wxView button.on) { box-shadow: inset 0 -4px 0 var(--wc-ochre); }
+html[data-sd][data-sd] body :is(#optPanel .optrow button.on, #opTools button.on, #opTools button.rec) { box-shadow: inset 0 0 0 1.5px var(--wc-edge), inset 0 -4px 0 var(--wc-ochre); }
+
+/* the color key: a ruler, inked at its edges with a tick in the middle */
+html[data-sd][data-sd] body .keystrip i { box-sizing: border-box; position: relative; height: 10px; border: 1.5px solid var(--wc-edge); border-radius: 0; } html[data-sd][data-sd] body .keystrip i::before { content: ''; position: absolute; left: 50%; top: -4px; height: 4px; border-left: 2px solid var(--wc-edge); }
+html[data-sd][data-sd] body #legend .bar { border-radius: 0; box-shadow: 0 0 0 1.5px var(--wc-edge); } html[data-sd][data-sd] body #legend .lg i { border-radius: 0; }
+#legend .lg.brkk.brkk i { border-color: #111D22; background: #FAF6EE; }
+#legend .lg i.hatch { background: repeating-linear-gradient(135deg, #d61f45 0 1.5px, rgba(214, 31, 69, .17) 1.5px 5px) !important; border-color: #d61f45 !important; }
+
+/* the panels along the bottom: a thick and a thin ink line on top, straight sides */
+html[data-sd][data-sd] body :is(#readout, #optPanel) { border: 1px solid var(--wc-edge); border-bottom: 0; border-radius: 0; box-shadow: 0 -2px 0 var(--wc-paper), 0 -4px 0 var(--wc-edge); }
+html[data-sd="nv"][data-sd] body :is(#readout, #optPanel) { box-shadow: 0 -2px 0 #000, 0 -4px 0 var(--wc-edge); }
+@media (max-width: 899px) and (min-height: 481px) { html[data-sd][data-sd] body #readout { border-left: 0; border-right: 0; } html[data-sd="sun"][data-sd] body #readout { border-left: 2px solid transparent; border-right: 2px solid transparent; } }   /* (Bright sun's edge was 2 points a side: the room it took is kept, so no button moves to another row) */
+@media (min-width: 900px), (max-height: 600px) and (min-width: 500px) { html[data-sd][data-sd] body #readout { border-bottom: 1px solid var(--wc-edge); } }
+html[data-sd][data-sd] body.routing :is(#readout, #optPanel) { border-radius: 0; border-bottom: 2px solid var(--wc-edge); }
+html[data-sd][data-sd] body #optPanel { background-image: repeating-linear-gradient(var(--wc-edge) 0 7px, transparent 7px 13px), repeating-linear-gradient(var(--wc-edge) 0 7px, transparent 7px 13px); background-size: 2px 100%; background-position: 3px 0, calc(100% - 3px) 0; background-repeat: no-repeat; }
+html[data-sd][data-sd] body #navbar { border-bottom: 2px solid var(--wc-edge); border-radius: 0; box-shadow: 0 2px 0 var(--sd-top, #000), 0 3px 0 var(--wc-edge); }
+html[data-sd][data-sd] body #sheet { border-top: 2px solid var(--wc-edge); border-radius: 0; }
+html[data-sd][data-sd] body #credits { border-top-color: var(--wc-edge); box-shadow: 0 -1px 0 var(--wc-edge); } html[data-sd][data-sd] body :is(#hud, #wxBar) { border-top-color: var(--wc-edge); }
+/* under way the views sit inside Layers; in Night vision that panel then isn't filtered itself (home.css), so its own lines take the filtered red */
+html[data-sd][data-sd] body #optPanel#optPanel #views { border-radius: var(--wc-r); }
+html[data-sd="nv"][data-sd] body #optPanel#optPanel:has(> #views) { border-color: #D41900; box-shadow: 0 -2px 0 #000, 0 -4px 0 #D41900; background-image: repeating-linear-gradient(#D41900 0 7px, transparent 7px 13px), repeating-linear-gradient(#D41900 0 7px, transparent 7px 13px); background-size: 2px 100%; background-position: 3px 0, calc(100% - 3px) 0; background-repeat: no-repeat; }
+/* the short spot panel's three numbers stand between fine rules */
+html[data-sd][data-sd] body #rdNums .nm { padding: 4px 0 2px; border-top: 1px solid var(--wc-edge); border-bottom: 1px solid var(--wc-edge); } html[data-sd][data-sd] body #rdNums .nm > span { position: relative; }
+html[data-sd][data-sd] body #rdNums .nm > span + span::before { content: ''; position: absolute; left: -7px; top: 0; bottom: 0; border-left: 1px solid var(--wc-edge); } @media (max-width: 359px), (max-height: 600px) { html[data-sd][data-sd] body #rdNums .nm > span + span::before { left: -4px; } }
+
+/* the map's own marks, the same in every look and with the looks switched off: tags ringed like a printed stamp, landings with an ink ring
+   (gray when the count is old) */
+.buoytag.buoytag { border: 2px solid #FAF6EE; border-radius: 4px; padding: 3px 4px; } .buoyd .buoytag.buoytag { padding-left: 0; padding-right: 0; } .buoyd .buoytag.buoytag::before { inset: -13px -4px; }   /* (the finger's room is measured from inside the border) */
+.landicon .lml.lml { border-radius: 4px; box-shadow: 0 0 0 1.5px #FAF6EE; }
+.landicon .lmc.lmc { border: 2.5px solid #111D22; } .landicon:not(:focus-visible) .lmc.lmc { box-shadow: none; } .landicon .lm.old .lmc.lmc { border-color: #75858E; }
+
+/* Night vision: what is on is a darker red with the orange bar, so its words read; Go to is orange, as in the approved picture */
+html[data-sd="nv"][data-sd] body :is(#modes button.on, #optPanel .optrow button.on, #dayBar .seg button.on, #wxView button.on, #opTools button:is(.on, .rec), #tools button:is(.on, .spotbtn), #routebar .btn:not(.ghost), #anchorBar .btn:not(.ghost), #readout .btn:not(.go), :is(.card, #logForm, #fbForm) :is(.btn:not(.ghost), .chips button.on, .typechips button.on, .lfways button.on)) { background: #3C0600; color: #F4E6DE; }
+html[data-sd="nv"][data-sd] body :is(.card, #logForm, #fbForm) :is(.chips button.on, .typechips button.on, .lfways button.on) { box-shadow: inset 0 -4px 0 var(--wc-ochre); }
+/* Night: rust on slate is 2 to 1, so what is picked in a card has a cream bar (ochre is too close to the rust) */
+html[data-sd="night"][data-sd] body :is(.card, #logForm, #fbForm) :is(.chips button.on, .typechips button.on, .lfways button.on) { box-shadow: inset 0 -4px 0 #FAF6EE; }
+html[data-sd="nv"][data-sd] body :is(#readout .btn.go, #tools button.catchbtn, #ndAct .catchbtn) { background: #E05A00; color: #000; } html[data-sd="nv"][data-sd] body #tools button.catchbtn svg { fill: #000; }
+html[data-sd="nv"][data-sd] body :is(#optPanel, #readout, .card, #logForm, #fbForm) { --chip: #2A0800; --panel: #0A0200; }
+html[data-sd="nv"][data-sd] body :is(#readout, .card) :is(.mparow, .mxrow) { background: #2A0A00; } html[data-sd="nv"][data-sd] body #tbNote.warn { background: #2A0A00; }
+/* the wind's strength in words, dark enough on paper (it was 4.0 to 1 for the green); Night vision's filter leaves no hues to tell apart */
+html:is([data-sd="day"], [data-sd="sun"]):not(.cvd) body #readout .w0 { color: #0A7A52; } html:is([data-sd="day"], [data-sd="sun"]):not(.cvd) body #readout .w1 { color: #8A5800; }
+html:is([data-sd="day"], [data-sd="sun"]):not(.cvd) body #readout .w2 { color: #B0480C; } html:is([data-sd="day"], [data-sd="sun"]):not(.cvd) body #readout .w3 { color: #C8102E; }
+html:is([data-sd="day"], [data-sd="sun"]).cvd body #readout .w1 { color: #B04A00; }
+html[data-sd="nv"][data-sd] body #readout :is(.w0, .w1, .w2, .w3) { color: #F4E6DE; }
+html[data-sd="nv"][data-sd] body #navbar :is(.nd, .nd-steer) { background: #1C0500; } html[data-sd="nv"][data-sd] body #navbar :is(small, i, .nd-more) { color: #F4E6DE; }
+/* the spot panel: Go to in rust, the rest on paper, as in the approved picture; its × stands plain */
+html[data-sd]:not([data-sd="nv"]) body #readout .btn:not(.go) { background: var(--sd-chip); color: var(--sd-ink); } html[data-sd]:not([data-sd="nv"]) body #readout .btn.go { background: var(--sd-accent); color: var(--sd-accent-ink); }
+/* the boat's own position: Copy is the first button, as Go to is on a spot */
+html[data-sd]:not([data-sd="nv"]) body #readout#readout #meGo { background: var(--sd-accent); color: var(--sd-accent-ink); } html[data-sd="nv"] body #readout#readout #meGo { background: #E05A00; color: #000; border: 0; }
+html[data-sd][data-sd] body #readout .x { background: none; }
+/* a picked chip's small words, dark on dark in Bright sun */
+html[data-sd="sun"][data-sd] body :is(.card, #logForm, #fbForm) :is(.chips, .typechips) button.on small { color: inherit; }
+html[data-sd][data-sd] body :is(.card, #logForm, #fbForm) :is(.chips button, .lfwhere, .lfways button) { border-radius: var(--wc-r2); }
+html[data-sd][data-sd] body #logForm#logForm :is(#lfMove, #lfNew, #lfAskOld), html[data-sd][data-sd] body #placeCard#placeCard #plCancel { border: 0; padding: 0 17px; }
+html[data-sd][data-sd] body #logForm#logForm #lfDelete { border-width: 2px; padding: 0 21px; box-shadow: none; }   /* (one edge, in its red) */
+@media (max-width: 899px) { html[data-sd][data-sd] body :is(#logForm#logForm, #fbForm#fbForm) { border-width: 2px var(--sd-edge) 0; border-left-color: transparent; border-right-color: transparent; border-radius: 0; } }   /* (they fill the screen to its edges; the sides keep their room, so nothing inside wraps differently) */

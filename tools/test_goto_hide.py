@@ -92,7 +92,7 @@ async def main():
             check("it_says_so_aloud", all(w in h["backName"] for w in ("Go To", "Reef", "2.0 nautical miles")) or all(w in h["backName"] for w in ("Go To", "33°", "2.0 nautical miles")), h["backName"])
             m = await fix(pg, 33.4300, -117.6960); check("course_and_distance_keep_moving", m["line"][0] == [33.43, -117.696] and m["backText"] == "1.1 nm" and not m["nav"], [m["line"], m["backText"]])
             r = await press(pg, "#navBack"); check("a_tap_brings_the_panel_back", r["nav"] and not r["back"] and r["nums"] and r["full"] and "navigating" in r["cls"] and not r["views"], [r["nav"], r["back"], r["cls"]]); check("with_todays_numbers", "1.1" in await pg.inner_text("#navNums"), await pg.inner_text("#navNums"))
-            e = await press(pg, "#navEnd"); check("end_clears_it_all", not e["nav"] and not e["back"] and not e["line"] and not e["ring"] and e["saved"] is None and not await pg.evaluate("window.__watching()"), [e["nav"], e["back"], e["line"], e["saved"]]); await close(ctx, "basics", errs)
+            await press(pg, "#navEnd", 600); e = await press(pg, "#navAskDo"); check("end_clears_it_all", not e["nav"] and not e["back"] and not e["line"] and not e["ring"] and e["saved"] is None and not await pg.evaluate("window.__watching()"), [e["nav"], e["back"], e["line"], e["saved"]]); await close(ctx, "basics", errs)
 
         async def dash():   # the big form hides the same way, and comes back big
             ctx, pg, errs = await page(state={"navDash": True}); s = await steer(pg); await shot(pg, "390-dash"); check("big_dash_has_the_tab", s["dash"] and tall(s["full"]) and s["fullReach"] >= 90 and s["dashBtn"] == "Less ▴", [s["dash"], s["full"], s["dashBtn"]])
@@ -109,7 +109,7 @@ async def main():
             ctx, pg, errs = await page(); await steer(pg); await press(pg, "#navFull")
             s = await tap(pg, 33.38, -117.72); await shot(pg, "390-hidden-spot"); check("a_spot_opens", s["read"] and s["back"] and not clash(s, "back"), [s["read"], s["back"] and clash(s, "back")]); await pg.evaluate("document.querySelector('#readout .rd-x, #readout .x, #readout [aria-label=Close]').click()"); await st(pg)
             for m in ("wind", "chart", "sat", "gray"):
-                await pg.evaluate("m => document.querySelector(`#modes [data-mode=${m}]`).click()", m); s = await st(pg, 600); check(f"{m}_view_works", s["back"] and not clash(s, "back") and (m != "wind" or s["wx"]), [s["wx"], s["back"] and clash(s, "back")])
+                await pg.evaluate("m => { document.querySelector(`#modes [data-mode=${m}]`).click(); if (m === 'wind') document.querySelector('#btnFc').click(); }", m); s = await st(pg, 600); check(f"{m}_view_works", s["back"] and not clash(s, "back") and (m != "wind" or s["wx"]), [s["wx"], s["back"] and clash(s, "back")])
             s = await press(pg, "#btnLayers", 500); check("layers_open", s["opt"] and not s["nav"], s["opt"]); await tap(pg, 33.38, -117.72)
             await pg.evaluate("document.querySelector('#btnTrack').click()"); await quiet(pg); s = await st(pg, 900); check("recording_works", s["rec"] and not clash(s, "back"), [s["rec"], clash(s, "back")]); await close(ctx, "works", errs)
 
@@ -234,7 +234,9 @@ async def main():
             for name, w, h, big in (("larger_text", 568, 320, 1), ("short", 568, 232, 0)):
                 ctx, pg, errs = await page((w, h), state={"navDash": True}, alerts=[GALE]); await steer(pg)
                 if big: await pg.evaluate("document.documentElement.style.webkitTextSizeAdjust = '150%'")
-                s = await st(pg, 500); await shot(pg, f"{name}-scroll"); t = await pg.evaluate(TILES); check(f"{name}_scrolls_and_says_so", t["scrolls"] and t["more"] and t["nav"][3] <= h and all(b[1] >= 0 and b[3] <= h for b in t["btns"]), [t["scrolls"], t["more"], t["nav"], t["btns"]])
+                s = await st(pg, 500); await shot(pg, f"{name}-scroll"); t = await pg.evaluate(TILES)
+                if big: check(f"{name}_all_nine_tiles_on_the_screen_and_nothing_cut", not t["scrolls"] and not t["more"] and not t["out"] and not t["cut"] and not t["over"] and not t["loose"] and t["nav"][3] <= h and all(b[1] >= 0 and b[3] <= h for b in t["tiles"] + t["btns"]) and t["big"] >= 22, [t[k] for k in ("scrolls", "more", "out", "cut", "over", "loose", "nav", "big")])   # (since Dec 24 it closes up instead of scrolling)
+                else: check(f"{name}_scrolls_and_says_so", t["scrolls"] and t["more"] and t["nav"][3] <= h and all(b[1] >= 0 and b[3] <= h for b in t["btns"]), [t["scrolls"], t["more"], t["nav"], t["btns"]])
                 await pg.evaluate("document.querySelector('#navDash').scrollTop = 9999"); await st(pg, 300); t = await pg.evaluate(TILES); await shot(pg, f"{name}-scrolled"); check(f"{name}_the_last_tile_can_be_reached", t["tiles"][8][3] <= min(h, t["dashBox"][3]) + 1 and not t["more"], [t["tiles"][8], t["dashBox"], t["more"]]); await close(ctx, name, errs)
         async def sideways(w, h):   # a phone held sideways shows the whole big panel, whatever it has to say
             n = f"{w}x{h}"; near = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'storms_test.json'))); near["built"] = (FIX - datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%MZ"); near["storms"][0]["track"].append({"lat": 29.0, "lon": -116.0, "t": "2026-12-14 12:00 PM Mon", "kt": 45, "cls": "Tropical Storm"})

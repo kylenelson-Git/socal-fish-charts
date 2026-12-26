@@ -87,7 +87,7 @@ window.sfcHomeStart = A => {
       $('#home').hidden = s !== 'home';
       if (s !== 'home') under(false);   // leaving Home: lift its hiding before a page puts its own
       if (s !== 'home') { closePicker(); if (styleMenu && !styleMenu.hidden) styleOpen(false, false); }
-      if (from === 'groups' && s !== 'groups') { const c = $('#crewCard'), x = c.querySelector('[data-cx]'); if (!c.hidden && x) x.click(); }   // leaving Groups closes its chat
+      { const c = $('#crewCard'), x = c.querySelector('[data-cx]'); if (((from === 'groups' && s !== 'groups') || (s === 'home' && c.dataset.kind === 'chat')) && !c.hidden && x) x.click(); }   // leaving Groups closes its chat, and Home one that's over the map (from an invite link): it would lie under Home, where nobody reads it and a share would go out with its Stop out of sight. An unanswered invite stays
       if (s !== 'settings' && !$('#setCard').hidden) setClose();
       let paged = false; try { paged = !!(PG && PG.show(s, lastTab[s], from)); } catch (e) { console.error(e); paged = false; }   // a section that is a page draws itself (pages.js); a mistake there leaves the old way
       if (paged) { /* the page, or the old panel for a part that isn't a page yet */ }
@@ -132,7 +132,7 @@ window.sfcHomeStart = A => {
   undo.push(() => { bandMo.disconnect(); de.style.backgroundColor = ''; });
   // While Home is up, the map and everything else under it is out of reach of the keyboard and screen readers (notes, the
   // what's-new card and the night-red tint stay: they show over Home). Only while Home really shows: never anything out of reach otherwise.
-  const OVER = new Set(['home', 'ports', 'toast', 'newsCard', 'nightRed', 'hbar', 'hpage', 'logForm']);   // (hbar and hpage are hidden on Home by the page router; logForm: a catch being logged or edited stays on top, so Back never leaves it half typed behind Home)
+  const OVER = new Set(['home', 'ports', 'toast', 'newsCard', 'nightRed', 'hbar', 'hpage', 'logForm', 'savedCard']);   // (hbar and hpage are hidden on Home by the page router; savedCard: Undo for the fish just tapped; logForm: a catch being logged or edited stays on top, so Back never leaves it half typed behind Home)
   // Dec 14 review, item 5: aria-hidden as well as inert, so no screen reader or reading tool can reach the map behind Home
   // (only on elements that didn't already carry their own aria-hidden, and only those are given it back)
   const atHide = (el, on) => { if (on) { if (!el.hasAttribute('aria-hidden')) { el.setAttribute('aria-hidden', 'true'); el.dataset.atHid = '1'; } } else if (el.dataset.atHid) { el.removeAttribute('aria-hidden'); delete el.dataset.atHid; } };
@@ -346,7 +346,7 @@ window.sfcHomeStart = A => {
   // Groups says what's waiting: the newest message or post of all the groups (its words only while Settings' "Newest message on
   // Home" is on and notifications show words too)
   function groupsLine() {
-    if (!convos().length) return 'Start a group with your fishing buddies';
+    if (!convos().length) return 'Your fishing buddies';
     let best = null;
     for (const c of convos()) {
       if (!NATIVE) for (const m of crewChat(c.i)) if (!best || m.ts > best.ts) best = { ts: m.ts, by: A.crewWho(c, m), words: m.g ? `📨 Invite to “${m.g.n}”` : m.x };   // (v0.30: a group invite from a friend, never its link)
@@ -355,7 +355,7 @@ window.sfcHomeStart = A => {
     if (!best) return 'No messages yet';
     return `${best.by}, ${crewAgo(best.ts)}${homeWords() && store.get('pushWords', true) !== false ? `: ${best.words}` : ''}`;   // the words: only with both switches on
   }
-  // Plan says what to plan around: the pick once a plan is made, the next tide, and the next morning's wind and seas
+  // Plan says what to plan around: the pick once a plan is made and the next tide (the wind and seas ahead are in the next days' box)
   const fcKey = () => { const hp = harborPoint(3); return hp ? `fc.${hp.lat},${hp.lng}` : null; };   // where the app keeps the NWS forecast for this harbor
   function upcomingTide() {
     const d=A.tideData;
@@ -383,7 +383,7 @@ window.sfcHomeStart = A => {
     const t=upcomingTide(); if(!t)return null;
     return t.weekday ? [t.weekday,t.clock,t.kind,t.height].join(' ') : [t.kind,t.height,t.clock].join(' ');
   }
-  function nextMorning() {   // 6 to 11 AM, today's until 9 AM and tomorrow's after: the strongest wind and the biggest seas in it
+  function nextMorning() {   // (Plan's wind card) 6 to 11 AM, today's until 9 AM and tomorrow's after: the strongest wind and the biggest seas in it
     const key = fcKey(), f = key ? store.get(key, null) : null, now = Date.now();
     if (!f || !Array.isArray(f.wind) || !(now - (f.made || f.at || 0) < 12 * 36e5)) return null;   // (a forecast made over 12 hours ago isn't one to plan on; fixes-data: Mexico's copy is as old as the wind map it came from)
     const at = (ser, t) => { for (const v of ser || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
@@ -413,7 +413,6 @@ window.sfcHomeStart = A => {
       }
       if (parts.length && P.port.n !== port()?.n) return [...parts, `From ${P.port.n}`];
       const t = portSet() && nextTide(); if (t) parts.push(t);
-      const m = portSet() && nextMorning(); if (m) parts.push(m);
     } catch (e) { console.error(e); }
     return parts.slice(0, 2);   // each on its own line of the tile
   }
@@ -423,7 +422,7 @@ window.sfcHomeStart = A => {
       { id: 'groups', title: 'Groups', sub: g, dot: n },
       { id: 'plan', title: 'Plan', sub: 'Today’s details for your port, and spots', lines: SMART.tileNews ? planLine() : [] },
       { id: 'log', title: 'Log book', sub: 'Your marks and catches' },
-      { id: 'settings', title: 'Settings', sub: 'Home port, boat, backups' },
+      { id: 'settings', title: 'Settings', sub: 'Port, boat, backups' },
     ].filter(t => tileOn(t.id));
   }
   // the tiles' icons: Kyle's printmaker drawings (home.css draws them in the look's ink; tools/make_ui_icons.py)
@@ -442,9 +441,11 @@ window.sfcHomeStart = A => {
     tilesWas = now;
   }
   let tilesWas = null;
+  const tripTab = () => { if ($('#p-trip')) { let made = false; try { made = planMade(); } catch (err) { /* no plan */ } if (made) lastTab.plan = 'trip'; } };   // a plan made: Plan opens on it
+  onClick($('#nextDays .hdgo'), () => { tripTab(); go('plan'); });
   onClick($('#tiles'), e => {
     const b = e.target.closest('[data-go]'); if (!b) return;
-    if (b.dataset.go === 'plan' && $('#p-trip')) { let made = false; try { made = planMade(); } catch (err) { /* no plan */ } if (made) lastTab.plan = 'trip'; }   // a plan made: the tile opens on it
+    if (b.dataset.go === 'plan') tripTab();
     go(b.dataset.go);
     // in exactly one group, Groups opens its chat at once (the website: the iPhone app has no chat yet); closing it leaves the Groups list
     if (SMART.chatFirst && b.dataset.go === 'groups' && cur === 'groups' && !NATIVE && convos().length === 1 && !convos()[0].gone) { try { crewChatOpen(convos()[0].i); } catch (err) { console.error(err); } }
@@ -456,6 +457,67 @@ window.sfcHomeStart = A => {
     if (cur === 'plan') tab('today'); else go('plan');
   });
   onClick($('#portBtn'), () => { if (dataReady) pickPort(false); });   // (no harbors to pick from until today's data is in)
+
+  // ---------- the next days (Kyle, Dec 23): wind and seas for the next three half-days not yet started, near port and 20 nm out ----------
+  // Near port: the forecast Plan's card shows. 20 nm out: the wind map at a point fixed for each harbor, each checked to be 20 nm from the harbor,
+  // 5 nm or more from land, in US waters, outside protected areas and in a warning zone that harbor's banners cover (a harbor without one, as in Mexico, has only its own row).
+  // Nothing is asked for here. A half-day the forecast doesn't cover from end to end has no numbers, and neither has a forecast over 48 hours old.
+  const OUT20 = { 'Dana Point Harbor': [33.291, -118.039], 'Oceanside Harbor': [33.039, -117.75], 'Mission Bay': [32.673, -117.639], 'Point Loma': [32.68, -117.635], 'Santa Barbara': [34.168, -119.974],
+    'Ventura': [34.214, -119.671], 'Channel Islands Harbor': [34.247, -119.617], 'Marina del Rey': [33.797, -118.804], 'Redondo Beach': [33.678, -118.743], 'San Pedro': [33.402, -118.118], 'Long Beach': [33.41, -118.1], 'Newport Beach': [33.28, -118.018] };
+  const DAYL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  function halfDays(now) {   // 6 AM to noon and noon to 6 PM on the harbor's clock, whatever the phone's (and on the two days the clocks change)
+    const out = [];
+    for (let i = 0, d = Date.parse(laDay(new Date(now)) + 'T12:00:00Z'); i < 3; i++, d += 864e5) for (const h of ['06', '12']) {
+      const a = A.laInputMs(`${new Date(d).toISOString().slice(0, 10)}T${h}:00`), am = h === '06';
+      if (a > now && out.length < 3) out.push({ a, b: a + 6 * 36e5, day: DAYL[new Date(d).getUTCDay()], hours: am ? '6 AM–noon' : 'Noon–6', said: am ? '6 AM to noon' : 'noon to 6 PM' });
+    }
+    return out;
+  }
+  function through(ser, s, longest) {   // the values that hold during the half-day, or null if any of it has none (longest: how long one can stand for)
+    const end = v => v[0] + Math.min(v[1], longest), hit = (Array.isArray(ser) ? ser : []).filter(v => v && v[1] > 0 && v[0] < s.b && end(v) > s.a).sort((x, y) => x[0] - y[0]);
+    let t = s.a; for (const v of hit) { if (v[0] > t || !Number.isFinite(v[2])) return null; t = Math.max(t, end(v)); }
+    return t >= s.b ? hit : null;
+  }
+  function edge(ser, t) {   // the wind map's hours are moments: between two of them its value is on the way from one to the other
+    const v = ser.filter(x => x && Number.isFinite(x[2])).sort((a, b) => a[0] - b[0]), j = v.findIndex(x => x[0] > t), a = v[(j < 0 ? v.length : j) - 1], b = v[j]; if (!a) return [];
+    return [[t, 0, b && b[0] - a[0] <= 6 * 36e5 ? a[2] + (b[2] - a[2]) * (t - a[0]) / (b[0] - a[0]) : a[2], b && t - a[0] > b[0] - t ? b[0] : a[0]]];
+  }
+  function dayCell(f, s) {
+    const longest = f.src === 'grid' ? 6 * 36e5 : Infinity;   // the wind map's hours are 3 apart, then 6: a wider gap is hours it doesn't have
+    let w = through(f.wind, s, longest), v = through(f.wave, s, longest); if (!w || !v) return null;
+    if (f.src === 'grid') [w, v] = [[f.wind, w], [f.wave, v]].map(([all, x]) => [...edge(all, s.a), ...x.filter(y => y[0] > s.a), ...edge(all, s.b)]);   // (so wind still building when the half-day ends counts)
+    const kn = w.map(x => x[2] / 1.852), lo = Math.min(...kn), hi = Math.max(...kn), top1 = w[kn.indexOf(hi)], t = top1[3] ?? Math.max(top1[0], s.a), d = (Array.isArray(f.dir) ? f.dir : []).find(x => t >= x[0] && t < x[0] + x[1]);
+    const ft = v.map(x => x[2] * 3.28084), top = Math.max(...ft), dir = d && Number.isFinite(d[2]) ? fromDir(d[2]) : '';   // the direction at the strongest hour
+    // gusts are said when they are strong: 20 kn or more and at least 5 over the strongest wind shown (Dec 24). Any hour known counts; a missing one hides nothing
+    let g = (Array.isArray(f.gust) ? f.gust : []).filter(x => x && Number.isFinite(x[2]) && x[0] < s.b && x[0] + Math.min(x[1], longest) > s.a);
+    if (f.src === 'grid' && g.length) g = [...edge(f.gust, s.a), ...g.filter(y => y[0] > s.a), ...edge(f.gust, s.b)];
+    const top2 = Math.round(Math.max(0, ...g.map(x => x[2])) / 1.852), gust = top2 >= 20 && top2 >= Math.round(hi) + 5 ? top2 : 0;
+    const span = (a, b, j) => (a === b ? `${b}` : `${a}${j}${b}`), one = x => (Math.round(x) < 1 ? '<1' : `${Math.round(x)}`);
+    const seas = j => (top < 1 ? '<1' : span(one(Math.min(...ft)), one(top), j)), wind = j => span(Math.round(lo), Math.round(hi), j), calm = hi < 1;
+    return { html: calm ? `<b>Calm${gust ? ` <span class="hdgust">gusts ${gust}</span>` : ''}</b> ${gust ? 'kn · ' : ''}${esc(seas('–'))} ft` : `<b>${dir ? `<span class="hddir${dir.length > 2 ? ' long' : ''}">${dir}</span> ` : ''}<span>${wind('–')}</span>${gust ? ` <span class="hdgust">gusts ${gust}</span>` : ''}</b> kn · ${esc(seas('–'))} ft`,
+      said: `${calm ? 'Calm wind' : `Wind ${dir ? `from the ${dirLong(dir)}, ` : ''}${wind(' to ')} ${wind('') === '1' ? 'knot' : 'knots'}`}${gust ? `, gusts to ${gust} knots` : ''}, seas ${seas(' to ').replace('<1', 'under 1')} ${/^<?1$/.test(seas('')) ? 'foot' : 'feet'}` };
+  }
+  function drawDays() {
+    const box = $('#nextDays'), p = port(), mx = p ? !!p.mx : A.homeMx; box.hidden = !portSet(); if (box.hidden) return;
+    const now = Date.now(), S3 = halfDays(now), key = p && fcKey(), nf = key ? (A.fcLast && A.fcLast.key === key ? A.fcLast.data : store.get(key, null)) : null, rows = [];
+    // each row's own time: when the Weather Service made its forecast (never when the phone fetched it), when the wind map was put together from it (said as the wind map's time; its wbuilt is only the waves')
+    rows.push({ k: 'near', name: 'Near port', f: nf, made: nf ? (nf.src === 'grid' ? nf.made : A.issuedMs(nf.updated, nf.at)) : 0, tried: failed || !!nf || (mx ? A.windTried : !!key && A.fcTried === key) });
+    const at = p ? OUT20[p.n] : null, W = A.W;
+    if (at || (!p && !mx)) { const f = at && W ? A.wxAsForecast({ lat: at[0], lng: at[1] }, S3[0].a, S3[2].b) : null; rows.push({ k: 'out', name: '20 nm out', f: f && { ...f, src: 'grid' }, made: W ? Date.parse(W.built) : 0, tried: failed || A.windTried }); }
+    let made = Infinity, by = '';
+    const body = rows.map(r => {
+      const has = r.f && Array.isArray(r.f.wind) && r.made > 0, h = (now - r.made) / 36e5, wide = t => `<td colspan="3" class="hdno">${t}</td>`;
+      const cells = has && h <= 48 ? S3.map(s => dayCell(r.f, s)) : null;
+      if (cells && cells.some(Boolean)) if (r.made < made) { made = r.made; by = r.f.src === 'grid' ? 'Wind map' : 'Forecast'; }
+      return `<tr data-row="${r.k}"><th scope="row">${r.name}${cells && h > 12 ? ` <small>${ageWords(h)}</small>` : ''}</th>${cells ? cells.map(c => (c ? `<td aria-label="${esc(c.said)}">${c.html}</td>` : '<td class="hdno">No forecast</td>')).join('')
+        : wide(has ? `The last forecast is ${ageWords(h)}` : r.tried ? 'No forecast' : 'Loading…')}</tr>`;
+    }).join('');
+    const html = `<colgroup><col><col><col><col></colgroup><thead><tr><td></td>${S3.map(s => `<th scope="col" aria-label="${s.day}, ${s.said}"><b>${s.day.slice(0, 3)}</b> ${s.hours}</th>`).join('')}</tr></thead><tbody>${body}</tbody>`;
+    box.querySelector('.hdmade').textContent = made < Infinity ? `${by}, ${when(made).replace(/:00(?=\s)/, '')}` : '';   // the older of the times behind the numbers shown
+    const w = $('#fcOut'), hp = at && p; w.hidden = !hp; if (hp) w.textContent = `On Home, “20 nm out” is the wind map at a point 20 nm ${dirLong(fromDir((Math.atan2((at[1] - p.lon) * Math.cos(at[0] * Math.PI / 180), at[0] - p.lat) * 180 / Math.PI + 360) % 360))} of ${p.n}.`;
+    if (html !== daysWas) { box.querySelector('table').innerHTML = html; daysWas = html; }
+  }
+  let daysWas = '';
 
   // the home port's name, kept for a start when today's data doesn't load (v0.29.1)
   function drawPort() {
@@ -623,7 +685,7 @@ window.sfcHomeStart = A => {
   // on it says what they span. Drawn at the phone's pixels (up to 2x) so the coast is sharp; the temperatures are read on a grid
   // every PIC_STEP CSS pixels and smoothly scaled up (a few thousand reads, not one per pixel). Redrawn only when the data, the
   // port, the size or the color-blind colors change; the chip's day is checked on every draw.
-  const PIC_STEP = 4;
+  const PIC_STEP = 4, PIC_H = 118;
   let picKey = '', picCalls = 0, picRange = null;
   function drawPicture() {
     const cv = $('#homePic'), age = $('#ageChip'), sc = $('#picScale'), p = port();
@@ -631,14 +693,15 @@ window.sfcHomeStart = A => {
     const ok = !!(p && A.temp && A.D && portSet()), day = ok ? A.tempsDay() : null;
     age.hidden = !day;
     if (day) { const label = A.tempsLabel(); age.querySelector('.ht').textContent = label; age.classList.toggle('old', tempsOld()); age.classList.toggle('aged', / old$/.test(label)); }
-    if (!ok) { sc.hidden = true; picKey = ''; delete cv.dataset.dot; const ctx = cv.getContext('2d'); if (ctx) { cv.width = cv.clientWidth || 358; cv.height = cv.clientHeight || 226; } return; }
-    const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(cv.clientWidth || 358), H = Math.round(cv.clientHeight || 226);
+    if (!ok) { sc.hidden = true; picKey = ''; delete cv.dataset.dot; const ctx = cv.getContext('2d'); if (ctx) { cv.width = cv.clientWidth || 358; cv.height = cv.clientHeight || PIC_H; } return; }
+    const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(cv.clientWidth || 358), H = Math.round(cv.clientHeight || PIC_H);
     const pc = picColors();
     const key = `${A.D.built}|${A.S.port}|${W}x${H}@${dpr}|${A.palNow}|${pc.key}`;
     if (key === picKey) return;   // the picture only changes with the data, the port, the size, the color-blind colors or the style
     const ctx = cv.getContext('2d'); if (!ctx) return;
     picKey = key; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-    const c = harborPoint(4), lonSpan = 0.72, latSpan = lonSpan * Math.cos(c.lat * Math.PI / 180) * H / W;
+    const lonSpan = 0.72, nmPx = W / (lonSpan * 60 * Math.cos(p.lat * Math.PI / 180));   // (4 nm offshore, or less on a wide, low picture, so the harbor's dot stays on it)
+    const c = harborPoint(Math.min(4, (H / 2 - 18) / nmPx)), latSpan = lonSpan * Math.cos(c.lat * Math.PI / 180) * H / W;
     const lon0 = c.lng - lonSpan / 2, lat1 = c.lat + latSpan / 2, X = lon => (lon - lon0) / lonSpan * W, Y = lat => (lat1 - lat) / latSpan * H;   // CSS pixels
     const land = new Path2D();   // the chart's own coastline and islands
     for (const r of [A.D.land, ...(A.D.rings || [])]) {
@@ -708,18 +771,16 @@ window.sfcHomeStart = A => {
       key: [land, none, dot, ring, coast, cold, warm].join('/') };
   }
 
-  // the chips and the scale sit where they don't cover the harbor's dot (or each other): each tries its places in turn
+  // the chips and the scale sit where they don't cover the harbor's dot (or each other): each tries its places in turn (the warnings, and that they weren't checked, are above the picture)
   function placeChips() {
     const cv = $('#homePic'), W = cv.clientWidth, H = cv.clientHeight, [dx, dy] = String(cv.dataset.dot || '').split(',').map(Number), R = 6 + 1.25 + 4;
     const hitsDot = (x, y, w, h) => Number.isFinite(dx) && Number.isFinite(dy) && Math.hypot(Math.max(x, Math.min(dx, x + w)) - dx, Math.max(y, Math.min(dy, y + h)) - dy) < R;
     const placed = [], clear = (x, y, w, h) => x >= 0 && y >= 0 && x + w <= W && y + h <= H && !hitsDot(x, y, w, h) && !placed.some(b => x < b[0] + b[2] + 6 && b[0] < x + w + 6 && y < b[1] + b[3] + 4 && b[1] < y + h + 4);
     const PLACES = [
-      ['#warnChip', (w, h) => [[22, 16], [22, 52], [22, H - 14 - h]]],
-      ['#ageChip', (w, h) => [[W - 22 - w, 16], [W - 22 - w, 52], [W - 22 - w, H - 14 - h], [22, 16], [22, 52], [22, H - 14 - h]]],
-      ['#picScale', (w, h) => [[12, H - 10 - h], [W - 12 - w, H - 10 - h], [(W - w) / 2, H - 10 - h], [22, 88], [W - 22 - w, 88]]],
+      ['#ageChip', (w, h) => [[W - 8 - w, H - 8 - h], [W - 22 - w, 16], [W - 22 - w, 52], [W - 22 - w, H - 14 - h], [22, 16], [22, 52], [22, H - 14 - h]]],
+      ['#picScale', (w, h) => [[8, H - 10 - h], [8, H - 44 - h], [W - 12 - w, H - 10 - h], [(W - w) / 2, H - 10 - h], [22, 88], [W - 22 - w, 88]]],
     ];
     for (const [sel, places] of PLACES) {
-      if (sel === '#warnChip' && $(sel).classList.contains('multiple')) continue;
       const el = $(sel); if (el.hidden) continue;
       el.style.right = 'auto'; el.style.left = '0px'; el.style.top = '0px';
       const w = el.offsetWidth, h = el.offsetHeight, all = places(w, h), at = all.find(([x, y]) => clear(x, y, w, h)) || all[0];
@@ -730,13 +791,14 @@ window.sfcHomeStart = A => {
   // each part on its own: a mistake in one leaves that part empty, never Home (and never the app)
   const EMPTY = {
     tiles: () => { tilesWas = null; $('#tiles').innerHTML = ''; },
+    days: () => { $('#nextDays').hidden = true; },   // (never old numbers left standing)
     line: () => { $('#line').innerHTML = ''; },
     alert: () => { alertFailed(); },
     picture: () => { picKey = ''; $('#ageChip').hidden = true; $('#picScale').hidden = true; picMissing(true); },
   };
   function draw() {
     if (dead) return;
-    for (const [name, f] of [['port', drawPort], ['tiles', drawTiles], ['line', drawLine], ['alert', drawAlert], ['picture', drawPicture], ['places', placeChips]]) {
+    for (const [name, f] of [['port', drawPort], ['tiles', drawTiles], ['days', drawDays], ['line', drawLine], ['alert', drawAlert], ['picture', drawPicture], ['places', placeChips]]) {
       try { f(); } catch (e) { console.error(`Home: the ${name} couldn’t be drawn`, e); try { if (EMPTY[name]) EMPTY[name](); } catch (e2) { /* left as it was */ } }
     }
   }
@@ -744,7 +806,7 @@ window.sfcHomeStart = A => {
   function drawSoon() { if (drawT || dead) return; const due = () => { drawT = 0; if (cur !== 'home') { heldAt = 0; return; } if (fingerOn()) { drawT = setTimeout(due, 50); return; } drawStill(); }; drawT = setTimeout(due, 60); }
   // A finger on Home (requirement W8): a warning that comes in moves the tiles down, so what's new is drawn 0.4 s after the finger lifts, and never
   // more than 2 s late. A tap already on its way when the tiles move (they moved under the finger, or it landed within 0.3 s) opens the tile it was aimed at.
-  const TAPS = '#mapTile, #tiles [data-go], #warnChip', tapKey = el => { const t = el && el.closest ? el.closest(TAPS) : null; return t ? t.dataset.go || t.id : ''; };
+  const TAPS = '#mapTile, #tiles [data-go], #nextDays .hdgo, #warnChip', tapKey = el => { const t = el && el.closest ? el.closest(TAPS) : null; return t ? t.dataset.go || t.id || 'days' : ''; };
   const tapSpots = () => [...document.querySelectorAll(TAPS)].map(el => { const r = el.getBoundingClientRect(); return { k: tapKey(el), l: r.left, t: r.top, r: r.right, b: r.bottom }; });
   let downAt = 0, upAt = -1e9, heldAt = 0, moves = 0, movedAt = -1e9, spotsWere = [], aim = null;
   function fingerOn() {
@@ -777,6 +839,7 @@ window.sfcHomeStart = A => {
   }
   const tick = setInterval(() => { if (cur !== 'home' || document.visibilityState !== 'visible') return; if (fingerOn()) drawSoon(); else drawStill(); }, 60e3);   // ages and the warning keep up
   undo.push(() => { clearInterval(tick); clearTimeout(drawT); });
+  listen(document, 'visibilitychange', () => { if (cur === 'home' && document.visibilityState === 'visible') drawSoon(); });   // back after hours away: the half-days and every age are now's at once
 
   // ---------- the port picker: the one-time question, the port button's, and Settings' select stays as it was ----------
   let closeOpen = null;
@@ -836,7 +899,7 @@ window.sfcHomeStart = A => {
   } catch (e) { console.error('the section pages couldn’t start', e); PG = null; }
   start(); if (dead) return; window.sfcHomeUp = true;
   if (window.sfcT) window.sfcT.home = { get cur() { return cur; }, go, back, lineCells, portSet, fcKey, planLine, groupsLine, get picked() { return picked; }, tiles: () => tiles().map(t => t.id),
-    get picCalls() { return picCalls; }, get picRange() { return picRange; }, knots, uninstall };
+    get picCalls() { return picCalls; }, get picRange() { return picRange; }, OUT20, knots, uninstall };
 
   } catch (e) { uninstall(); throw e; }   // (app.js logs it; the app is as it was without Home)
 };

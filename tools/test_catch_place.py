@@ -71,7 +71,11 @@ async def main():
             await pg.click('#lfSave'); await until(pg, "document.querySelector('#logForm').hidden", 12000); return {e["id"]: e for e in await pg.evaluate(LOGS)}
         async def edit(pg, i):
             await pg.evaluate("i => sfcT.v036.edit(i)", i); await pg.wait_for_selector('#logForm:not([hidden])')
-        async def newcatch(pg): await tap(pg, '#btnCatch'); await pg.wait_for_timeout(250)
+        async def whole(pg):   # (since Dec 23 a new catch opens on the fish, where a tap saves; these checks are about the whole form, behind Add details first: tools/test_fast_catch.py has the fast one)
+            await pg.wait_for_selector('#lfMore:visible'); await pg.wait_for_timeout(1200); await tap(pg, '#lfMore'); await pg.wait_for_selector('#lfSave:visible', timeout=8000); await pg.wait_for_timeout(1000)   # (a tap too soon after a form opens is ignored on purpose)
+        async def newcatch(pg, fast=False):
+            await tap(pg, '#btnCatch'); await pg.wait_for_timeout(250)
+            if not fast: await whole(pg)
         near = lambda e, la, lo, d=2e-5: bool(e) and e["lat"] is not None and abs(e["lat"] - la) < d and abs(e["lon"] - lo) < d
 
         async def s_open():   # 1, 2, 3, 6
@@ -235,7 +239,7 @@ async def main():
                   const s = getComputedStyle(d), t = getComputedStyle(document.querySelector('#lfSave')), panel = rgb(getComputedStyle(document.querySelector('#logForm')).backgroundColor), x = [lum(rgb(s.color)), lum(panel)].sort((a, b) => b - a), foot = document.querySelector('.lf-foot'), r = [d, document.querySelector('#lfSave')].map(e => e.getBoundingClientRect());
                   const out = { see: rgb(s.backgroundColor)[3] === 0, edge: parseFloat(s.borderTopWidth) >= 1 && s.borderTopColor === s.color, save: t.backgroundColor, contrast: (x[0] + .05) / (x[1] + .05), fits: r.every(q => q.left >= 0 && q.right <= innerWidth && q.height >= 44) && foot.scrollWidth <= foot.clientWidth && r[0].right <= r[1].left };
                   d.hidden = true; d.textContent = 'Delete'; return out; })()""")
-                check(f"delete_is_an_outline_and_save_is_filled {vp[0]} {look}", k["see"] and k["edge"] and not k["save"].endswith(", 0)") and k["contrast"] >= 4.5 and k["fits"], k)   # Kyle, Dec 23, from the before and after picture
+                check(f"delete_is_an_outline_and_save_is_filled {vp[0]} {look}", k["see"] and k["edge"] and not (k["save"].startswith("rgba(") and k["save"].endswith(", 0)")) and k["contrast"] >= 4.5 and k["fits"], k)   # Kyle, Dec 23, from the before and after picture
                 await pg.click('#lfWays [data-way=map]'); await pg.wait_for_timeout(300); c = await pg.evaluate("(() => { const r = document.querySelector('#placeCard').getBoundingClientRect(); return [r.left >= 0, r.right <= innerWidth, r.bottom <= innerHeight, [...document.querySelectorAll('#placeCard button')].every(b => b.getBoundingClientRect().height >= 44)]; })()")
                 check(f"7_the_pin_card_fits {vp[0]} {look}", all(c), c); await ctx.close()
 
@@ -256,7 +260,7 @@ async def main():
             check("r14_the_keyboard_stays_on_the_place", await pg.evaluate("document.activeElement.id") == 'lfMove', await pg.evaluate("document.activeElement.id"))
             await ways(pg); await pg.click('#lfWays [data-way=map]'); await pg.wait_for_timeout(300); check("r14_and_goes_to_the_pins_card", await pg.evaluate("document.activeElement.id") == 'plUse')
             await pg.click('#plCancel'); await save(pg); await tap(pg, '#hbar [data-bar=map]'); await pg.wait_for_timeout(500); check("r1_the_map_works_afterwards", await pg.evaluate(under) == [False, None], await pg.evaluate(under))
-            await tap(pg, '#hbar [data-bar=log]'); await pg.wait_for_timeout(400); await pg.click('#hlogNew'); await pg.evaluate("__geo.no()"); await pg.wait_for_timeout(200); await pg.click('#lfWays [data-way=map]'); await pg.wait_for_timeout(400)
+            await tap(pg, '#hbar [data-bar=log]'); await pg.wait_for_timeout(400); await pg.click('#hlogNew'); await whole(pg); await pg.evaluate("__geo.no()"); await pg.wait_for_timeout(200); await pg.click('#lfWays [data-way=map]'); await pg.wait_for_timeout(400)
             t0 = await T(pg, '#plAt'); await pull(pg); check("r1_the_log_books_own_log_a_catch_too", t0 != await T(pg, '#plAt'), t0)
             check("r1_no_errors", not pg.errs, pg.errs); await ctx.close()
 
@@ -350,8 +354,8 @@ async def main():
             await spot(pg, 'Rockpile south'); got = await save(pg); check("s6_choosing_a_spot_settles_it", near(got["a"], 33.268, -118.289), got["a"])
             await newcatch(pg); await pg.click('#lfSave'); await pg.wait_for_timeout(200); await pg.fill('#lfTime', ''); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(600)
             check("s7_clearing_the_time_while_it_waits_asks_for_the_time", 'Enter the date and time' in await T(pg, '#toast') and await pg.evaluate("!document.querySelector('#lfSave').disabled"), await T(pg, '#toast')); await tap(pg, '#lfClose')
-            await newcatch(pg); await pg.wait_for_timeout(300); k = len(await pg.evaluate(LOGS)); await pg.evaluate("(() => { const p0 = IDBObjectStore.prototype.put, q = document.querySelector('#lfQuick'); window.__puts = 0; IDBObjectStore.prototype.put = function (...a) { __puts++; return p0.apply(this, a); }; q.click(); q.click(); })()"); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(900)
-            check("s8_a_double_tap_logs_one_fish", await pg.evaluate("__puts") == 1 and len(await pg.evaluate(LOGS)) == k + 1, [k, await pg.evaluate("__puts")])
+            await newcatch(pg, True); await pg.wait_for_timeout(800); k = len(await pg.evaluate(LOGS)); await pg.evaluate("(() => { const p0 = IDBObjectStore.prototype.put, q = document.querySelector('#lfQuick'); window.__puts = []; IDBObjectStore.prototype.put = function (...a) { if (a[0] && a[0].species) __puts.push(a[0].id); return p0.apply(this, a); }; q.click(); q.click(); })()"); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(900)
+            check("s8_a_double_tap_logs_one_fish", len(set(await pg.evaluate("__puts"))) == 1 and len(await pg.evaluate(LOGS)) == k + 1, [k, await pg.evaluate("__puts")])
             check("s1_8_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_keep():   # 3, 4, 5: the readings a catch came with are never lost
