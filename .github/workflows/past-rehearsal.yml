@@ -1,0 +1,81 @@
+# A rehearsal on this branch only (Dec 26, 2026), never merged: makes the past-day files from the hourly build's cached copies and compares
+# them with the ones on file. Asks NOAA and NASA for nothing, writes nowhere: read-only permissions, the cache is only restored.
+name: Past-day files (rehearsal)
+on:
+  push:
+    branches: [claude/project-thread-o6z64i]
+    paths: [.github/workflows/past-rehearsal.yml]
+permissions:
+  contents: read
+concurrency:
+  group: past-rehearsal
+  cancel-in-progress: false
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/cache/restore@v5
+        with:
+          path: pipeline/in
+          key: feeds-none
+          restore-keys: feeds-
+      - uses: actions/cache/restore@v5
+        with:
+          path: pipeline/buoys
+          key: buoys-none
+          restore-keys: buoys-
+      - name: Make them
+        working-directory: pipeline
+        run: |
+          pip install --quiet numpy==2.5.3 scipy==1.18.1 pandas==3.0.5
+          ls -la in buoys | head -60
+          git fetch -q --depth=1 origin past-days && mkdir -p /tmp/a /tmp/b && git -C .. archive FETCH_HEAD past | tar -x -C /tmp/a && cp -r /tmp/a/past /tmp/old
+          echo "== on top of the files so far"; python3 past_days.py /tmp/a/past || echo "exit $?"
+          echo "== from the copies alone"; python3 past_days.py /tmp/b/past || echo "exit $?"
+          cat /tmp/a/past/index.json | head -c 3000; echo
+      - name: Compare with the days on file
+        working-directory: pipeline
+        run: |
+          cat > /tmp/cmp.py <<'P'
+          import sys, gzip, json, base64, glob, os, numpy as np
+          sys.path.insert(0, '.'); import past_days as P
+          rd = lambda r, d: json.load(gzip.open(f'{r}/{d[:4]}/{d}.json.gz')) if os.path.exists(f'{r}/{d[:4]}/{d}.json.gz') else {}
+          def sst(s): return np.cumsum(np.frombuffer(base64.b64decode(s['f10']), '<i2').reshape(s['ny'], s['nx']), 1).astype('<i2')
+          for f in sorted(glob.glob('/tmp/b/past/2026/*.gz')):
+              d = os.path.basename(f)[:10]; n, o, m = rd('/tmp/b/past', d), rd('/tmp/old', d), rd('/tmp/a/past', d); say = [d, 'new:', *[p for p in P.PARTS if n.get(p)], '| merged:', *[p for p in P.PARTS if m.get(p)], 'pend', m.get('pend')]
+              if n.get('sst') and o.get('sst'):
+                  a, b = sst(n['sst']), sst(o['sst']); j = round((n['sst']['lat0'] - o['sst']['lat0']) / .02); i = round((n['sst']['lon0'] - o['sst']['lon0']) / .02); b = b[j:j + a.shape[0], i:i + a.shape[1]]; k = (a > 0) & (b > 0)
+                  say.append(f"sst: same sea {((a > 0) == (b > 0)).mean():.4f}, median {np.median(a[k] - b[k]) / 10:+.2f} F, largest {np.abs(a[k] - b[k]).max() / 10:.1f} F, equal {(a[k] == b[k]).mean():.3f}")
+              for p in ('cur2', 'cur6'):
+                  if n.get(p): say.append(f"{p} got {n[p]['got']}/{n['nh']} n {n[p]['n']}")
+                  if n.get(p) and o.get(p):
+                      A, B = P.unpack_radar(n[p], n['nh']), P.unpack_radar(o[p], o['nh']); k = np.isfinite(A[0]) & np.isfinite(B[0]); e = np.hypot(A[0] - B[0], A[1] - B[1])[k]
+                      say.append(f"{p}: grid {'same' if [n[p][x] for x in P.GRID] == [o[p][x] for x in P.GRID] else [(n[p][x], o[p][x]) for x in P.GRID]}, on file n {o[p]['n']}, both {k.sum()}, off by at most {e.max() * 100:.1f} cm/s, 99% within {np.percentile(e, 99) * 100:.1f}")
+              if n.get('obs'): say.append(f"obs {len(n['obs'])} stations")
+              if n.get('obs') and o.get('obs'):
+                  A, B = ({q[0]: q for q in x['obs']} for x in (n, o)); say.append(f"only new {sorted(set(A) - set(B))} only on file {sorted(set(B) - set(A))}")
+                  for i, w in ((4, 'wind'), (5, 'waves'), (6, 'water')):
+                      same = diff = na = nb = 0; ex = None
+                      for s in set(A) & set(B):
+                          x, y = ({r[0]: r for r in q[s][i]} for q in (A, B)); na += len(set(x) - set(y)); nb += len(set(y) - set(x))
+                          for h in set(x) & set(y):
+                              if x[h] == y[h]: same += 1
+                              else: diff += 1; ex = ex or (s, x[h], y[h])
+                      say.append(f"{w} same {same} differ {diff} only new {na} only file {nb} {ex or ''}")
+                  say.append(f"names differ {[(A[s][1:4], B[s][1:4]) for s in set(A) & set(B) if A[s][1:4] != B[s][1:4]][:6]}")
+              if d >= '2026-12-14' or d[-2:] in ('10', '20'): print(*say)
+          P
+          python3 /tmp/cmp.py
+      - name: The files from Dec 23 on
+        run: |
+          cd /tmp/a/past && tar -cf /tmp/new.tar index.json $(ls 2026/2026-12-2[3-9]* 2026/2026-12-3* 2>/dev/null) && ls -la /tmp/new.tar && sha256sum /tmp/new.tar && echo "BEGIN64" && base64 -w 3000 /tmp/new.tar && echo "END64"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: past-days-rehearsal
+          path: /tmp/a/past
+          retention-days: 14
