@@ -4389,7 +4389,7 @@ $('#port').onchange = e => setPort(e.target.value);
 $('#port2').onchange = e => setPort(e.target.value);
 
 /* Plan's Spots (spec: "Six interface improvements", part 6; Kyle, Dec 23): a row is one big button that shows the spot on the map, and Go to beside it.
-   A place in Mexican waters or a protected area never stands here without its note, and a closed or unconfirmed one says why and gets no Go to.
+   A place in Mexican waters or a protected area never stands here without its note, and a closed or unconfirmed one says why and leaves Go to out.
    Run times are the straight line at the boat's own speed; a place inside a bay is farther by water, and says so. Tests: tools/test_spots_page.py */
 function spotNote(ll, off) {   // plain text: the word and the reason, the area and its rule, Mexican waters
   const a = MPAS ? mpaAt(ll) : null, area = a ? `${off ? 'inside' : 'Inside'} ${a.name}: ${a.rule}` : '';

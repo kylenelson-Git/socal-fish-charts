@@ -34,7 +34,7 @@ async def main():
                 for tb in tabs:   # v0.31.0: Plan is a page with its own tabs (pages.js); a section in the panel has the panel's
                     onpage = await pg.query_selector(f'#hpage:not([hidden]) [data-pt={tb}]')
                     await pg.click(f'#hpage [data-pt={tb}]' if onpage else f'.tabs [data-tab={tb}]', timeout=10000); await pg.wait_for_timeout(300)
-                home = '#hbar [data-bar=home]' if await pg.query_selector('#hgrp:not([hidden])') else '#brandHome'   # v0.36.8: the Groups page covers the header; its bar goes home
+                home = '#hbar [data-bar=home]' if await pg.query_selector('#hgrp:not([hidden]), #hpage:not([hidden])') else '#brandHome'   # v0.36.8: the Groups page covers the header, and so does Plan's Spots (part 6, Dec 23); the bar goes home
                 await pg.click(home, timeout=10000); await pg.wait_for_timeout(300)
             await pg.click('#mapTile', timeout=10000); await pg.wait_for_timeout(300); await pg.click('#btnLayers', timeout=10000); await pg.wait_for_timeout(300)
         except Exception as e: errs.append(f'Home and its sections: {str(e)[:160]}')
