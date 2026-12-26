@@ -2799,6 +2799,7 @@ function driftHarbor(p) {
 function driftOn() {   // what drift.js needs from here
   const day = () => new Date(), groundfish = () => GEA_TARGETS.has(areaFish()), ownBad = new Set(); let mpaAsk = 0;
   DRIFT = window.SFCDrift ? SFCDrift.attach({ map, esc, COMPASS, locBtn, locHelp, fixTime, boatFix, boatDone, boatTrouble, wakeOn, wakeOff, toastUndo, startNav, stopNav, navHide, depthDoubt, groundfish, gea: inGroundfishArea, geas: GEA_RINGS.map(r => ({ name: 'Groundfish Exclusion Area', noTake: true, rings: [r] })), keep: k => store.set('drift', k), kept: () => store.get('drift', null),
+    keepOwner: id => store.set('driftOwner', id), owner: () => store.get('driftOwner', null), say: msg => toast(msg),
     covered: e => { const n = $('#navbar'); if (!navTo || navTo.hid || e.hidden || !n.getClientRects().length) return false; const a = n.getBoundingClientRect(), b = e.getBoundingClientRect(); return b.height > 0 && a.bottom > b.top + 4 && a.top < b.bottom && a.right > b.left + 4 && a.left < b.right - 4; }, mexico: inMexico,
     MEXICO: 'each person needs a Mexican fishing permit (CONAPESCA). Mexican rules apply, not California’s.', aside: rdAside, held: () => Date.now() - userMoved < 20000, busy: () => !!placing || measuring, seen: (ll, t) => { lastFix = { ll, t }; }, clock: t => fmtStamp.format(t), land: p => onLand(p.lat, p.lon),
     depth: (ll, boat) => {   // { ft }, or { k, get } to load it. The app's own close-ups first, whatever the zoom. Where the boat is, NOAA is only ever asked for a wide zoom-9 tile, never one that pins it
