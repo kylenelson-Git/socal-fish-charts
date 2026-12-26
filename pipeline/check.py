@@ -421,6 +421,33 @@ def check_storms(d, live=False):
     return p
 
 
+def carry_history(chart):
+    """Keep the companion maps from the same build as the selected chart."""
+    path = os.path.join(DATA, "history.json")
+    n = chart["grid"]["nx"] * chart["grid"]["ny"]
+
+    def matches(data):
+        try:
+            h = json.loads(data)
+            if h["v"] != 1 or h["built"] != chart["built"]: return False
+            if [d["day"] for d in h["days"]] != [s[:10] for s in chart["sdays"]]: return False
+            return all(len(raw(d["t"], "t8:")) == n and ("t16" not in d or len(raw(d["t16"], "t16:")) == n)
+                       for d in h["days"])
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return False
+
+    if os.path.exists(path):
+        with open(path, "rb") as src:
+            if matches(src.read()): return
+        os.remove(path)
+    if not chart["sdays"]: return
+    data = live_copy("history.json")
+    if not matches(data):
+        warn("history.json: no matching copy for the retained chart; leaving out the satellite days")
+        return
+    with open(path, "wb") as out: out.write(data)
+
+
 def main():
     dry = "--dry" in sys.argv; failed = 0; stop = False
     for name, fn, required in (("app.json", check_app, True), ("currents.json", check_currents, False), ("now.json", check_now, False),
@@ -440,7 +467,9 @@ def main():
                 current = json.load(src)
             problems = fn(current)
         except Exception as e: problems = [f"unreadable ({e})"]  # noqa: BLE001
-        if not problems: print(f"{name}: passed"); continue
+        if not problems:
+            if name == "app.json" and not dry and os.path.exists("build_failed"): carry_history(current)
+            print(f"{name}: passed"); continue
         failed += 1; warn(f"{name} failed the publish checks: {'; '.join(problems[:5])}")
         if dry: continue
         if name == "wind.json":
@@ -473,7 +502,9 @@ def main():
         if old_ok:
             with open(path, "wb") as out: out.write(old)
             warn(f"{name}: kept the last good copy from the live site")
-            if name == "app.json": open("gate_kept_app", "w").write("1")   # heads.py then says the chart isn't from this run
+            if name == "app.json":
+                carry_history(json.loads(old))
+                with open("gate_kept_app", "w") as flag: flag.write("1")   # heads.py then says the chart isn't from this run
         elif required: stop = True; warn(f"{name}: no good copy on the live site either. Nothing is published this run: the live site keeps what it has")   # v0.18.4: was "publishing the new one anyway"
         else: os.remove(path); warn(f"{name}: left out of this update; the app hides it until a good copy arrives")
     print(f"publish checks done: {failed} file(s) failed")
