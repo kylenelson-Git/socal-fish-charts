@@ -183,7 +183,7 @@ async def main():
         async def s_keep():   # fish that can't be kept; bait only with the same fish
             ctx, pg = await page(last={"species": "Calico bass", "kept": "released", "bait": "Plastic", "method": "Drift", "unit": "lb"})
             await new(pg); await tapped(pg, "Black sea bass"); t = await T(pg, '#savedCard'); e = list((await logs(pg)).values())
-            check("8_a_fish_that_cant_be_kept_is_released", len(e) == 1 and e[0]["kept"] == "released" and 'released' in t and 'catch and release only' in t, [e, t]); check("8_no_bait_from_another_fish", e[0]["bait"] == '' and e[0]["method"] == '' and 'Plastic' not in t, e)
+            check("8_a_fish_that_cant_be_kept_is_released", len(e) == 1 and e[0]["kept"] == "released" and 'released' in t and 'don’t target them' in t, [e, t]); check("8_no_bait_from_another_fish", e[0]["bait"] == '' and e[0]["method"] == '' and 'Plastic' not in t, e)
             await calm(pg); await pg.tap('#svClose'); await new(pg); await tapped(pg, "Calico bass"); e = next(x for x in (await logs(pg)).values() if x["species"] == "Calico bass"); t = await T(pg, '#savedCard')
             check("8_the_last_bait_comes_back_with_its_own_fish", e["bait"] == 'Plastic' and e["method"] == 'Drift' and 'Plastic' in t and e["kept"] == 'kept', [e, t])
             await calm(pg); await pg.tap('#svClose'); await new(pg); q = await T(pg, '#lfQuick'); await pg.evaluate("__geo.no()"); await pg.tap('#lfQuick'); await done(pg); l = [x for x in (await logs(pg)).values() if x["species"] == "Calico bass"]

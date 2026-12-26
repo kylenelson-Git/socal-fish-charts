@@ -2183,7 +2183,7 @@ const rockRule = d => inSeason2026(d)
   : gfNext(d);
 // Sheephead, 14 CCR 28.26: closed to boats Jan 1 through the last day of February every year; 2 fish, 12 in. Not tied to a year.
 const sheepClosed = (d = new Date()) => +laParts(d).month <= 2;
-const SHEEP_CLOSED = 'The boat-based sheephead season is closed Jan 1 through the last day of February. It reopens Mar 1 (shore anglers and divers can fish year-round).';
+const SHEEP_CLOSED = 'The boat-based sheephead season is closed Jan 1 through the last day of February. It reopens Mar 1 (shore anglers and divers can fish year-round). Shore anglers may use no boat or kayak for it, and divers going by boat may have only spearfishing gear aboard.';
 const sheepRule = d => sheepClosed(d) ? `CDFW: ${SHEEP_CLOSED} 2 fish, 12 in minimum.` : 'CDFW: 2 fish, 12 in minimum. Open to boat anglers Mar 1 through Dec 31 (shore anglers and divers year-round).';
 const CHECK = 'Limits change: check CDFW before keeping fish.';
 // Southern Management Area, Oct 1–Dec 31, 2026: shelf rockfish and lingcod only seaward of the 50 fm line, nearshore closed (CDFW groundfish summary).
@@ -2192,7 +2192,8 @@ const shelfMin = after => inSeason2026() ? 300 : after;   // where the deep-reef
 // 50 CFR 660.360(c)(3)) and CDFW's standing season agree. From Apr 1 the season is open, but CDFW had not posted 2027 depth limits for state waters
 // when this was written, so the text says to check. Bag numbers are the ones in both the federal rule and CDFW's summary.
 const gfClosed = (d = new Date()) => !inSeason2026(d) && +laParts(d).month <= 3;
-const GF_CLOSED = 'Boat-based fishing for rockfish, cabezon, greenlings and lingcod is closed Jan 1 through Mar 31 south of Point Conception. It reopens Apr 1 (shore anglers and spear divers can fish year-round, outside Groundfish Exclusion Areas). For cabezon and greenlings, federal rules changed Jan 1, 2027 and California’s may follow: check CDFW.';
+// 14 CCR 27.20(b)(1)(C) and (D), 28.55(b)(1) and, for sheephead, 28.26(a): the shore and dive exceptions and their limits, read Dec 25, 2026
+const GF_CLOSED = 'Boat-based fishing for rockfish, cabezon, greenlings and lingcod is closed Jan 1 through Mar 31 south of Point Conception. It reopens Apr 1 (shore anglers and spear divers can fish year-round, outside Groundfish Exclusion Areas). Shore anglers may use no boat or kayak for it, and divers going by boat may have only spearfishing gear aboard. Bronzespotted rockfish, cowcod, quillback and yelloweye can never be kept. For cabezon and greenlings, federal rules changed Jan 1, 2027 and California’s may follow: check CDFW.';
 const GF_OPEN = 'The boat season for rockfish and lingcod opened Apr 1. This year’s depth limits aren’t in the app: check CDFW’s groundfish page before the trip. Bag: 10 rockfish, cabezon and greenlings in total, with no more than 2 vermilion, 2 canary and 1 copper; 2 lingcod, 22 in minimum.';
 // Checked twice Dec 22, 2026: rockfish and lingcod are closed to boats Jan 1 to Mar 31, 2027 under NOAA's final rule (FR 2026-24262) and the state rule in force
 // (14 CCR 27.45), and both open them at all depths Apr 1 to Jun 30. The federal rule opens cabezon and greenlings on Jan 1; the state's still closes them, and its
@@ -2212,9 +2213,9 @@ const verRule = d => inSeason2026(d) ? `CDFW, through Dec 31: vermilion only sea
 const bocRule = d => inSeason2026(d) ? `CDFW, through Dec 31: bocaccio only seaward of the 50 fm boundary line. They count in the 10-fish rockfish bag, with no separate limit. ${LINE50} ${NO_GF}` : gfNext(d);
 const lingRule = d => inSeason2026(d) ? `CDFW: 2 lingcod, 22 in minimum. Through Dec 31, boats may keep them only seaward of the 50 fm boundary line. ${LINE50} CDFW requires a descending device for taking rockfish and lingcod from a boat. ${GEA_LINE}` : gfNext(d);
 // ocean salmon: the 2026 season is over; 2027's comes out of the March–April 2027 PFMC meetings
-const SALMON_SET = new Date('2027-04-01T00:00:00-07:00');
+const SALMON_SET = new Date('2027-04-03T00:00:00-07:00');   // 14 CCR 27.80 as the state published it (nrm.dfg.ca.gov DocumentID 246781, read Dec 25, 2026): Pigeon Point to Mexico opens April 3, 2027
 const salmonRule = (d = new Date()) => d < SALMON_SET
-  ? 'CDFW: the 2026 ocean salmon season is over. The 2027 season is set at the March and April 2027 PFMC meetings. In 2026, south of Pigeon Point, it was 2 salmon a day, 20 in minimum, no coho.'
+  ? 'CDFW: the 2026 ocean salmon season is over. The state has published April 3, 2027 as the next opening from Pigeon Point to Mexico, with 2 salmon a day, 24 in minimum total length and no coho. That can still change: check CDFW.'
   : 'CDFW sets ocean salmon seasons every spring: check the open dates and limits before the trip. Coho can never be kept.';
 // Size limits from Jan 1, 2027: California drops "alternate length" (14 CCR 1.62, 28.25, 28.30, 28.32 and 28.35, approved Oct 29, 2026, effective Jan 1, 2027;
 // read Dec 23, 2026 at nrm.dfg.ca.gov/FileHandler.ashx?DocumentID=247915). Through Dec 31, 2026 white seabass is 20½ in alternate length (28.35), not the 20 on CDFW's
@@ -2246,7 +2247,7 @@ const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
   trigger: 'CDFW has no triggerfish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
   opah: 'CDFW has no opah rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
 };
-const NO_KEEP = { 'Black sea bass': 'Black (giant) sea bass are protected in California: catch and release only.', 'Coho salmon': 'Coho (silver) salmon can’t be kept anywhere in California: release them.' };
+const NO_KEEP = { 'Black sea bass': 'Giant (black) sea bass are protected in California: don’t target them, and release an accidental catch right away.', 'Coho salmon': 'Coho (silver) salmon can’t be kept anywhere in California: release them.' };
 // lobster season: 6 PM on the Friday before the first Wednesday in October, through the first Wednesday after March 15
 const lobsterRule = () => {   // v0.18.4: in Pacific time whatever zone the phone is set to (both ends of the season fall in daylight time, UTC-7)
   const now = new Date(), md = d => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: TZ }).format(d);
@@ -2266,9 +2267,9 @@ const gfTip = () => gfUnconfirmed() ? '2027 rules unconfirmed. The green depths 
 const TIPS = {
   offshore: () => 'White lines with dark edges are temperature breaks that showed up in the newest satellite maps. Tap anywhere for the temperature, depth and distance.',
   yellowtail: () => 'Green marks 150–300 ft, where local yellowtail hold on deep structure. Look for high spots, ridges and steep edges in the relief, then yo-yo iron or drop live squid. Flip to Temps to find the warmest water and breaks nearby.\nCDFW: 10 fish; 24 in fork length minimum, except up to 5 under 24 in may be kept. ' + CHECK,
-  wsb: () => 'Green marks 30–120 ft. Work kelp edges and squid beds, best at night and first light. Turn up “Chart on top” to see the chart’s kelp symbols.\nCDFW: 3 fish (only 1 from Mar 15 to Jun 15 south of Point Conception); 28 in minimum. ' + CHECK,
-  calico: () => 'Green marks 20–80 ft. Look for the chart’s kelp symbols and rough, blotchy reef texture in the relief; fish the edges and the kelp line.\nCDFW: 5 bass combined (calico, barred sand and spotted bay bass), 14 in minimum. ' + CHECK,
-  sandbass: () => 'Green marks 40–120 ft. Fish where smooth sand meets reef or artificial-reef texture: the edges hold bait and bass, and summer spawning schools stack on the flats.\nCDFW: no more than 4 barred sand bass within the 5-bass combined limit, 14 in minimum. ' + CHECK,
+  wsb: () => 'Green marks 30–120 ft. Work kelp edges and squid beds, best at night and first light. Turn up “Chart on top” to see the chart’s kelp symbols.\nCDFW: 3 fish (only 1 from Mar 15 to Jun 15 south of Point Conception); 28 in minimum, total length. ' + CHECK,
+  calico: () => 'Green marks 20–80 ft. Look for the chart’s kelp symbols and rough, blotchy reef texture in the relief; fish the edges and the kelp line.\nCDFW: 5 bass combined (calico, barred sand and spotted bay bass, with no more than 4 barred sand bass), 14 in minimum, total length. ' + CHECK,
+  sandbass: () => 'Green marks 40–120 ft. Fish where smooth sand meets reef or artificial-reef texture: the edges hold bait and bass, and summer spawning schools stack on the flats.\nCDFW: no more than 4 barred sand bass within the 5-bass combined limit, 14 in minimum, total length. ' + CHECK,
   halibut: () => 'Green marks 20–80 ft, with fine contours from NOAA’s survey. Smooth gray reads as sand or mud and grainy or blotchy texture as rock and reef: drift the sand edges next to structure.\nCDFW: 5 fish south of Point Sur, 22 in minimum. ' + CHECK,
   sheephead: () => 'Green marks 30–150 ft. Sheephead live on rocky reef: look for blotchy, rough texture with hard shadow edges in the relief.\n' + sheepRule() + ' ' + CHECK,
   bluefin: () => 'Bright water is 58–68°F; the rest is dimmed. Bluefin push along temperature breaks (white lines with dark edges) and current edges, and over high spots like the 43, the 182, the 302, the Butterfly Bank, Tanner and Cortes. Look where the bright water meets a break or a bank, and watch for birds, foamers and sonar marks.\nCDFW: 2 bluefin per day (6 in possession on trips of 3 days or more, only with a multi-day declaration filed with CDFW), on top of the 20-fish general limit. ' + CHECK,
@@ -4417,10 +4418,11 @@ async function loadForecast(force, port = SP.ports[S.port]) {
   if (turned) { if (cached) renderForecast(cached); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Loading the NWS forecast…'; } }   // never the last harbor's wind while this one's is on its way
   const ctl = new AbortController(), give = setTimeout(() => ctl.abort(), 20e3);   // no whole answer in 20 s: the same as none
   try {
-    let grid = store.get(`fcgrid.${p.lat},${p.lng}`, null);
+    const gk = `fcgrid.${p.lat},${p.lng}`; let grid = store.get(gk, null), ans = null;
     const H = { headers: { Accept: 'application/geo+json' }, signal: ctl.signal };
-    if (!grid) { const pt = await fetch(`https://api.weather.gov/points/${p.lat},${p.lng}`, H).then(r => r.json()); grid = pt.properties.forecastGridData; store.set(`fcgrid.${p.lat},${p.lng}`, grid); }
-    const pr = (await fetch(grid, H).then(r => r.json())).properties;
+    if (grid) { ans = await fetch(grid, H); if (ans.status === 404 || ans.status === 410) grid = null; }   // the Weather Service moves these addresses now and then: looked up again, once
+    if (!grid) { const pt = await fetch(`https://api.weather.gov/points/${p.lat},${p.lng}`, H).then(r => r.json()); grid = pt.properties.forecastGridData; store.set(gk, grid); ans = await fetch(grid, H); }
+    const pr = (await ans.json()).properties;
     const ser = k => ((pr[k] && pr[k].values) || []).map(v => { const [a, b] = v.validTime.split('/'); return [Date.parse(a), isoDur(b), v.value]; });
     const data = { at: Date.now(), updated: pr.updateTime, wind: ser('windSpeed'), gust: ser('windGust'), dir: ser('windDirection'), wave: ser('waveHeight'), per: ser('wavePeriod'), swell: ser('primarySwellHeight'), swellDir: ser('primarySwellDirection') };
     publish(data);
@@ -4526,7 +4528,7 @@ const FISH = {
   'Spotted bay bass': { need: 1, t: null, hab: /\bbay\b|harbou?r|marina|eelgrass|channel|lagoon|flats?\b|slough/i, max: 40, rule: baysRule },
   'Bonefish': { need: 1, t: null, hab: /\bbay\b|flats?\b|lagoon|channel|slough/i, max: 20, rare: 1, rule: () => REG.bonefish },
   'Striped bass': { need: 1, t: null, hab: /surf|beach|\bbay\b|harbou?r|jetty|lagoon|pier/i, max: 40, rare: 1, rule: () => REG.striper },
-  'Chinook salmon': { t: [50, 57], pel: 1, rare: 1, closed: d => d < SALMON_SET, closedTxt: 'The 2026 ocean salmon season is over; the 2027 dates are set at the March and April 2027 PFMC meetings.', rule: d => salmonRule(d) },
+  'Chinook salmon': { t: [50, 57], pel: 1, rare: 1, closed: d => d < SALMON_SET, closedTxt: 'The 2026 ocean salmon season is over. The state has published April 3, 2027 as the next opening here, and that can still change.', rule: d => salmonRule(d) },
   'Coho salmon': { t: [50, 57], pel: 1, rare: 1, closed: () => true, closedTxt: NO_KEEP['Coho salmon'] },
   'Opah': { off: 10, t: [60, 68], pel: 1, min: 600, rare: 1, rule: () => REG.opah },
   'Bluefin tuna': { rule: () => REG.bluefin, off: 8, t: [58], warm: 1, pel: 1, min: 600 },

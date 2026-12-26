@@ -18,10 +18,11 @@ CELL = """n => { const c = [...document.querySelectorAll('#line .hcell')].find(x
 
 class Phone(T.Phone):
     """issued: the forecast's own time (a moment, None for none, or what the answer says word for word). kn: a number, or a function of San Diego's time. late: requests with this in them are never answered."""
-    def __init__(s, now=FIX, issued=None, age=None): super().__init__(now); s.issued = now - age * H if age is not None else issued; s.late, s.asked, s.hung = None, [], []
+    def __init__(s, now=FIX, issued=None, age=None): super().__init__(now); s.issued = now - age * H if age is not None else issued; s.late, s.asked, s.hung, s.gone = None, [], [], None
     async def nws(s, r):
         u = r.request.url; s.asked.append(u)
         if s.late and s.late in u: s.hung.append(r); return
+        if s.gone and s.gone in u: return await r.fulfill(status=404, json={'title': 'Not Found', 'status': 404}, headers={'Access-Control-Allow-Origin': '*'})
         if s.signal and '/zones/coastal/' in u: return await r.fulfill(json={'properties': {'updated': iso(s.now - H), 'periods': [{'name': 'Tonight', 'detailedForecast': 'W wind 5 kt.'}] * 4}}, headers={'Access-Control-Allow-Origin': '*'})
         if not s.signal or '/gridpoints/' not in u: return await super().nws(r)
         t0 = s.now.replace(minute=0, second=0, microsecond=0) - 6 * H; kn = s.kn if callable(s.kn) else (lambda t: s.kn)
@@ -113,7 +114,13 @@ async def main():
                     f.late = None; await f.windmap(f.hung[0]); z = await f.until(f"/\\d\\s*kn/.test({got})", 6000); check("8_a_slow_wind_map_that_still_comes_is_used", z, await f.pg.evaluate(got))
                 await f.ctx.close()
 
-        only = sys.argv[2:]; jobs = (('issued', s_issued), ('offline', s_offline), ('rougher', s_rougher), ('unknown', s_unknown), ('full', s_full), ('bars', s_bars), ('clock', s_clock), ('harbor', s_harbor), ('hang', s_hang))
+        async def s_moved():   # 9: the Weather Service moves a harbor's forecast to another address: looked up again, once, not kept for good
+            f = await Phone(age=1).open(b); await f.pg.evaluate("Object.keys(localStorage).filter(k => k.startsWith('sfc.fcgrid.')).forEach(k => localStorage.setItem(k, JSON.stringify('https://api.weather.gov/gridpoints/OLD/1,1')))")
+            f.gone = '/gridpoints/OLD/'; f.kn, f.issued = 28, FIX + 1 * H; n = f.n('/points/'); await f.wake(FIX + 2 * H, 2000); d = await f.screens()
+            check("9_an_address_that_moved_is_looked_up_again", f.n('/points/') == n + 1 and d['wind']['val'] == 'WNW 28 KN' and '28 kn' in d['near'], [f.n('/points/'), n, d]); n = f.n('/points/'); await f.wake(FIX + 4 * H, 2000); check("9_and_kept_from_then_on", f.n('/points/') == n and f.n('/gridpoints/OLD/') == 1, [f.n('/points/'), n, f.n('/gridpoints/OLD/')])
+            f.gone = '/gridpoints/'; await f.wake(FIX + 6 * H, 2000); check("9_gone_everywhere_it_asks_once_more_and_stops", f.n('/points/') == n + 1 and (await f.screens())['wind']['val'] == 'WNW 28 KN', [f.n('/points/'), n]); check("9_no_errors", not f.errs, f.errs); await f.ctx.close()
+
+        only = sys.argv[2:]; jobs = (('issued', s_issued), ('offline', s_offline), ('rougher', s_rougher), ('unknown', s_unknown), ('full', s_full), ('bars', s_bars), ('clock', s_clock), ('harbor', s_harbor), ('moved', s_moved), ('hang', s_hang))
         async def one(name, job):
             try: await job()
             except Exception as e: check(f"{name}_ran_to_the_end", False, repr(e))

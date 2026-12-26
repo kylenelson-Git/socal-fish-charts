@@ -116,10 +116,19 @@ async def tips(b, now, new, zone):
     pg = await open_app(b, now, zone); want = NEW if new else OLD
     for p, f in (("barracuda", "Barracuda"), ("spottedbass", "Spotted bay bass")):
         t = await preset(pg, p); check(f"{f} tip at {now:%H:%M:%S} UTC, phone in {zone}", want[f] in t, t)
-    for p, says in (("calico", "14 in minimum."), ("sandbass", "14 in minimum."), ("wsb", "28 in minimum.")):   # short tips: the total length only, right on both sides
+    for p, says in (("calico", "with no more than 4 barred sand bass), 14 in minimum, total length."), ("sandbass", "no more than 4 barred sand bass within the 5-bass combined limit, 14 in minimum, total length."), ("wsb", "28 in minimum, total length.")):   # short tips: the total length only, right on both sides
         t = await preset(pg, p); check(f"{p} tip at {now:%H:%M:%S} UTC, phone in {zone}", says in t and "alternate" not in t, t)
     t = await preset(pg, "bluefin")
     check(f"bluefin tip names the declaration ({zone})", "2 bluefin per day" in t and "6 in possession on trips of 3 days or more, only with a multi-day declaration filed with CDFW" in t, t)
+    if new:   # the boat closure's own limits: 14 CCR 27.20(b)(1)(D) and 28.55(b)(1), read Dec 25, 2026
+        r = await pg.evaluate("t => sfcT.num.fishRule('Rockfish', t)", FIRST.isoformat())
+        check(f"closed season: a dive boat's gear ({zone})", "divers going by boat may have only spearfishing gear aboard" in r and "spear divers can fish year-round" in r, r)
+        check(f"closed season: no boat or kayak for shore anglers ({zone})", "Shore anglers may use no boat or kayak" in r, r)
+        s = await pg.evaluate("t => sfcT.num.fishRule('Sheephead', t)", FIRST.isoformat())   # 14 CCR 28.26(a)
+        check(f"sheephead closed season: the same two limits ({zone})", "Shore anglers may use no boat or kayak" in s and "only spearfishing gear aboard" in s and "reopens Mar 1" in s, s)
+        for t, shut in (("2027-04-03T06:59:59Z", True), ("2027-04-03T07:00:01Z", False)):   # 14 CCR 27.80(f)(4) as the state has published it
+            c = await pg.evaluate("t => sfcT.num.fishRule('Chinook salmon', t)", t); check(f"salmon at {t} ({zone})", ("April 3, 2027" in c and "24 in minimum" in c and "can still change" in c) == shut and "20 in" not in c, c)
+        check(f"closed season: the four never kept ({zone})", "Bronzespotted rockfish, cowcod, quillback and yelloweye can never be kept" in r, r)
     await pg.context.close()
 
 

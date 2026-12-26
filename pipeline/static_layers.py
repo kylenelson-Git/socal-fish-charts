@@ -126,7 +126,7 @@ AREA_RULES = {
     "Crystal Cove SMCA": _HOOK,
     "Dana Point SMCA": _HOOK,
     "Swami's SMCA": "limited take: hook and line from shore only; white seabass and pelagic fish by spear; no hook and line from boats",
-    "San Dieguito Lagoon SMCA": "limited take: fish by hook and line from shore only; no boats or wading; closed 8 p.m. to 5 a.m.",
+    "San Dieguito Lagoon SMCA": "limited take: fish by hook and line from shore only; no boats or wading; closed 8 p.m. to 5 a.m.; the reserve’s shoreline is currently closed to the public",
     "San Diego-Scripps Coastal SMCA": "limited take: only anchovy, sardine, Pacific mackerel and jack mackerel, by hook and line",
     "South La Jolla SMCA": "limited take: pelagic fish by hook and line only; no calico or sand bass, bottom fish or white seabass, no spearfishing",
     "Tijuana River Mouth SMCA": "limited take: only anchovy, sardine, Pacific mackerel and jack mackerel, by hand-held dip net; no hook and line",
