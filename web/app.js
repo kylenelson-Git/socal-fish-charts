@@ -2744,9 +2744,11 @@ function hud() {
     const cur = inBay ? 'Bay: tide sets the flow' : cd ? `<i class="cw">Current </i>${esc(curShort(cd))}${cd.word !== 'Slack' && cd.way !== 'none' ? ` to ${cd.comp}` : ''}${at}` : at ? `No current reading${at}` : '';
     const w = S.mode === 'wind' ? wxHud(ll) : null, dTxt = depthDoubt(ll, ft) ? 'depth uncertain' : ft === undefined ? '…' : ft == null ? '—' : ft <= 0 ? 'land' : `${Math.round(ft).toLocaleString('en-US')} ft`, line = a => a.filter(Boolean).map(x => `<span>${x}</span>`).join(' ');
     const deg = t != null ? `${t.toFixed(1)}°F${day}` : '', where = [esc(gpsC(ll)), farOf(ll)];
+    const areas = [...areaRules(ll).map(a => `${a.name}: ${a.noTake ? 'no fishing' : 'limited fishing'}`),
+      inGroundfishArea(ll) ? 'Groundfish Exclusion Area' : '', inMexico(ll) ? 'Mexican waters' : ''].filter(Boolean).join(' · ');
     hudEl.classList.toggle('wx', !!w);
-    const html = w ? `<div class="d">${line([w.big])}</div>${w.sub ? `<div class="s">${line([w.sub])}</div>` : ''}<div class="s m">${line([dTxt, deg, cur])}</div><div class="s m">${line(where)}</div>`   // Wind view: the forecast you picked leads
-      : `<div class="d">${line([dTxt, deg, cur])}</div><div class="s">${line(where)}</div>`;
+    const html = (w ? `<div class="d">${line([w.big])}</div>${w.sub ? `<div class="s">${line([w.sub])}</div>` : ''}<div class="s m">${line([dTxt, deg, cur])}</div><div class="s m">${line(where)}</div>`   // Wind view: the forecast you picked leads
+      : `<div class="d">${line([dTxt, deg, cur])}</div><div class="s">${line(where)}</div>`) + (areas ? `<div class="s">${esc(areas)}</div>` : '');
     if (html !== hudHtml) hudEl.innerHTML = `<div class="hudt">${hudHtml = html}</div><button type="button" id="hudOff" aria-label="Turn the crosshair off">×</button>`;
     if (ft === undefined) { clearTimeout(hudT); hudT = setTimeout(() => fetchDepth(map.getCenter()).then(() => hud(), () => {}), 350); }
   });
@@ -9374,7 +9376,7 @@ async function loadMpa(quiet) {   // quiet: a try nobody asked for, or whose own
   let said = false, d = null; const miss = () => { if (MPAS || said) return; said = true; if (!quiet || !mpaMiss) mpaMiss++; legend(); mpaSay(); }, late = setTimeout(miss, 12000);
   try { d = await fetch('data/mpa.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); if (!d || !Array.isArray(d.areas)) d = null; } catch (e) { d = null; }
   clearTimeout(late); if (MPAS) return; if (!d) { miss(); return; } MPAS = d;
-  for (const a of MPAS.areas) a.bb = L.latLngBounds(a.rings.flat()); drawMpa(); legend(); pinsForFish();
+  for (const a of MPAS.areas) a.bb = L.latLngBounds(a.rings.flat()); drawMpa(); legend(); pinsForFish(); hud();
   if (lastPlan?.noMpa) planRun(); }   // a plan made before the reserves could be checked is made again
 function drawPipes(z, b, view) {   // v0.25.0
   const mid = map.latLngToContainerPoint(view.getCenter()), placed = [], words = [];

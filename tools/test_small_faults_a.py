@@ -82,6 +82,29 @@ class RuleWording(unittest.TestCase):
         """)
         self.assertEqual(colors, [['#ffb020', '#13283f']] * 4 + [['#13283f', '#13283f']])
 
+    def test_crosshair_shows_the_areas_at_the_map_center(self):
+        hud = source_block(self.source, 'function hud() {', "map.on('move zoomend', hud)")
+        rendered = js_value(f"""
+            let at, hudRaf, hudHtml = '';
+            const S = {{cross: true, mode: 'gray'}}, hudEl = {{classList: {{toggle() {{}}}}}},
+                map = {{getCenter: () => at}}, cancelAnimationFrame = () => {{}}, requestAnimationFrame = f => f(),
+                depthAt = () => 70, temp = null, dayIdx = null, HIST = null, bayAt = () => false,
+                C = null, BC = null, curSel = null, curShown = () => 'off', depthDoubt = () => false,
+                esc = String, gpsC = () => 'Fixture coordinates', farOf = () => '', wxHud = () => ({{big: 'Light wind'}}),
+                areaRules = point => point.areas || [], inGroundfishArea = point => point.groundfish, inMexico = point => point.mexico;
+            {hud}
+            const answers = [];
+            for (at of [{{areas: [{{name: 'Fixture reserve', noTake: true}}]}}, {{groundfish: true}}, {{}}]) {{
+                hud(); answers.push(hudEl.innerHTML);
+            }}
+            at = {{mexico: true}}; S.mode = 'wind'; hud(); answers.push(hudEl.innerHTML);
+            console.log(JSON.stringify(answers));
+        """)
+        self.assertIn('Fixture reserve: no fishing', rendered[0])
+        self.assertIn('Groundfish Exclusion Area', rendered[1])
+        self.assertNotIn('Groundfish Exclusion Area', rendered[2])
+        self.assertIn('Mexican waters', rendered[3])
+
 
 class SpotFormats(unittest.TestCase):
     @classmethod
