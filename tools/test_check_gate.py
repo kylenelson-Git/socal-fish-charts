@@ -68,6 +68,7 @@ short = lambda r: (r[0] and len(r[0]), *r[1:4])
 LIVE = raws['history.json']
 r = gate(raws['app.json'], failed=True); ck('the build failed: the live past days go out with the live chart', r[0] == LIVE and r[1:4] == (1, [], 0), short(r))
 r = gate(raws['app.json'], own=OWN, failed=True); ck('the build failed after it wrote its own past days: the live ones go out', r[0] == LIVE and r[1:4] == (1, [], 0), short(r))
+r = gate(GOOD, own=OWN, failed=True); ck('the build failed late and the live chart couldn\'t be copied, so this run\'s own chart goes out: its own past days stay', r[0] == OWN and r[4] == GOOD and r[1:4] == (0, [], 0), short(r))
 r = gate(raws['app.json'], failed=True, hours=7); ck('the build failed and the live chart is over 6 hours old: the same', r[0] == LIVE and r[1:4] == (1, [], 0), short(r))
 r = gate(REFUSED, own=OWN); ck('the gate refused the new chart: the past days are the live ones, not the refused build\'s', r[4] == raws['app.json'] and r[0] == LIVE and r[1:4] == (1, [], 0), short(r))
 for what, live in (('not to be had', None), ('empty', b''), ('cut short', LIVE[:len(LIVE) // 2]), ('a web page', b'<html>404</html>'), ('not UTF-8', b'\xff\xfe\x00'), ('a list', b'[]'), ('without days', pack({**HIST, 'days': []})),

@@ -427,8 +427,12 @@ def history_with_live_chart():
     from another build is left out, with one warning: the app then says the past days aren't available. Never fails the build."""
     path, why = os.path.join(DATA, "history.json"), None
     try:
-        old = live_copy("history.json")
         with open(os.path.join(DATA, "app.json")) as src: built = json.load(src)["built"]
+        try:
+            with open(path) as src: own = json.load(src)
+            if own["built"] == built and isinstance(own["days"], list) and own["days"]: print("history.json: already from the build of the chart that goes out"); return
+        except Exception: pass  # noqa: BLE001  (none, or not usable: the live site's then)
+        old = live_copy("history.json")
         d = json.loads(old) if old is not None else None
         if d is None: why = "no copy on the live site to go with it"
         elif not isinstance(d.get("days"), list) or not d["days"]: why = "the live copy has no days in it"

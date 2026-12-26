@@ -45,6 +45,8 @@ w[jj:jj + 3, ii:ii + 3] = round((52.0 - 50) / 0.15); lat, lon = g['lat0'] + (jj 
 q8 = np.frombuffer(base64.b64decode(d['depth'].split(':', 1)[1]), 'u1').reshape(g['ny'], g['nx']); wet = q8 > 0
 day = np.where(wet, round((60 - 45) / 0.16), round((66 - 45) / 0.16)).astype('u1'); past = {'v': 1, 'built': d['built'], 'days': [{'day': d['sdays'][-1], 'clear': 50, 't': d['temp'], 't16': 't16:' + base64.b64encode(day.tobytes()).decode(), 'brk': []}]}
 bj, bi = next((j, i) for j in range(40, g['ny'] - 40) for i in range(40, g['nx'] - 40) if wet[j - 1:j + 2, i - 1:i + 1].all() and not wet[j - 1:j + 2, i + 1:i + 3].any())   # water with land to its east
+cj, ci = next((j, i) for j in range(40, g['ny'] - 40) for i in range(40, g['nx'] - 40) if wet[j, i] and not wet[j, i + 1] and not wet[j + 1, i] and not wet[j + 1, i + 1])   # one water cell with land on three sides of the tap
+corner = [g['lat0'] + (cj + 0.6) * g['res'], g['lon0'] + (ci + 0.6) * g['res']]
 beach = [g['lat0'] + bj * g['res'], g['lon0'] + (bi + 0.45) * g['res']]; inland = [g['lat0'] + bj * g['res'], g['lon0'] + (bi + 2) * g['res']]
 with15 = copy.deepcopy(d); with15['temp15'] = 't15:' + base64.b64encode(w.tobytes()).decode()
 async def main():
@@ -66,8 +68,8 @@ async def main():
         await pg.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.state', JSON.stringify({ mode: 'temps', ov: 'temp' }))")
         await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(800)
         await pg.evaluate("document.querySelector('#srcPick [data-src=sat]').click()"); await pg.wait_for_timeout(1200)
-        v = await pg.evaluate("ps => ps.map(([la, lo]) => sfcT.num.tempF(la, lo))", [beach, inland])
-        ok('on a past day a tap in the water at the beach reads the water, 60 °F', v[0] is not None and abs(v[0] - 60) < 0.1, v); ok('and land well inside still has its number for the drawing', v[1] is not None and abs(v[1] - 66) < 0.1, v)
+        v = await pg.evaluate("ps => ps.map(([la, lo]) => sfcT.num.tempF(la, lo))", [beach, inland, corner])
+        ok('on a past day a tap in the water at the beach reads the water, 60 °F', v[0] is not None and abs(v[0] - 60) < 0.1, v); ok('and where only one of the four cells around the tap is water, still the water', v[2] is not None and abs(v[2] - 60) < 0.1, v); ok('and land well inside still has its number for the drawing', v[1] is not None and abs(v[1] - 66) < 0.1, v)
         await b.close()
     print('ALL PASS' if not fails else 'FAIL ' + ' | '.join(fails)); sys.exit(1 if fails else 0)
 asyncio.run(main())

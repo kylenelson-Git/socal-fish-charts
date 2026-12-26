@@ -39,6 +39,7 @@ LINE = "(() => { const n = document.querySelector('#tbNote'); return { t: n.text
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
+        newer = {}   # a page's newer Baja map: its day and build
         async def page(change, saved=False, path="index.html", state=None, baja=None):
             ctx = await b.new_context(viewport={'width': 320, 'height': 640}, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
             await ctx.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.state', " + json.dumps(json.dumps({"port": 2, **(state or {})})) + ");")
@@ -50,7 +51,7 @@ async def main():
                 await route.fulfill(status=200, content_type='application/json', headers={'X-SFC-Saved': '1'} if saved else {}, body=json.dumps(body))   # the header the offline copy carries (sw.js)
             await pg.route("**/data/app.json", app)
             async def south(route):   # Baja's own map, from this day
-                body = json.loads(await (await route.fetch()).text()); body["t"]["day"] = baja; await route.fulfill(json=body)
+                body = json.loads(await (await route.fetch()).text()); body["t"]["day"], body["built"] = newer.get(pg) or (baja, body["built"]); await route.fulfill(json=body)
             if baja: await pg.route("**/data/baja.json*", south)
             await pg.goto(BASE + path); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(700)
             return ctx, pg, errs
@@ -96,6 +97,9 @@ async def main():
             # the label at the top names the map on screen: Baja's own day there, the chart's again back north (Dec 26, 2026)
             south_top = await pg.evaluate(TOP); late = "3 days" in age or saved; short = age.split(",")[0]; old_ = re.search(r"\d+ days old", age)
             check(f"the_label_at_the_top_names_bajas_day_{name}", south_top["t"].startswith(f"Baja temps {short}{' · ' + old_[0] if old_ else ' · 1 day old' if saved else ''}") and south_top["yellow"] == late and short in south_top["said"], south_top)
+            if name == "three_days_under_a_new_chart":   # a newer map arrives while Baja is on screen (a slow refresh): the label changes with it, no move needed
+                newer[pg] = ("2026-12-10", "2026-12-11T20:14Z"); await pg.evaluate("sfcT.loadBaja(true).then(() => 0)"); await pg.wait_for_timeout(500); new_top, new_line = await pg.evaluate(TOP), await pg.evaluate(LINE)
+                check("a_newer_baja_map_changes_the_label_at_once", "Dec 10" in new_line["t"] and new_top["t"].startswith("Baja temps Dec 10") and not new_top["yellow"], [new_top, new_line])
             app = {"stats": {}}; change(app); north = "Temps Dec " + str(int(app["stats"]["fromSharp"][-2:]))
             await pg.evaluate("sfcT.map.setView([32.85, -117.4], 9, { animate: false }) && 0"); await pg.wait_for_timeout(500); north_top = await pg.evaluate(TOP)
             check(f"and_the_charts_again_back_north_{name}", north_top["t"].startswith(north), north_top)

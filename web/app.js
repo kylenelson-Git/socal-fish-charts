@@ -271,7 +271,7 @@ function unpack(s) {
   return o;
 }
 let G = null;
-function sampler(arr, scale, floor = -9000, grid = null) {   // grid: the chart's own (G) unless another is given (Baja's)
+function sampler(arr, scale, floor = -9000, grid = null, least = 0.35) {   // grid: the chart's own (G) unless another is given (Baja's); least: how much of the spot must have a number
   return (lat, lon) => {
     const g = grid || G, x = (lon - g.lon0) / g.res, y = (lat - g.lat0) / g.res;
     if (!(x >= 0 && y >= 0 && x <= g.nx - 1 && y <= g.ny - 1)) return null;
@@ -279,7 +279,7 @@ function sampler(arr, scale, floor = -9000, grid = null) {   // grid: the chart'
     let s = 0, w = 0;
     const add = (ii, jj, ww) => { const v = arr[jj * g.nx + ii]; if (v > floor && ww > 0) { s += v * ww; w += ww; } };
     add(i, j, (1 - fx) * (1 - fy)); add(i1, j, fx * (1 - fy)); add(i, j1, (1 - fx) * fy); add(i1, j1, fx * fy);
-    return w > 0.35 ? s / w / scale : null;
+    return w > least ? s / w / scale : null;
   };
 }
 // Baja to Cabo (data/baja.json, pipeline/baja.py; loaded the first time the map goes south of Ensenada): BT = NASA's satellite
@@ -4320,7 +4320,8 @@ const southLook = () => {
   const days = Math.max(0, daysSince(BT.day)), unsure = !!(tempsLook() || {}).unchecked;
   return { days, late: days >= 3 || unsure, words: `${lab(BT.day)}, ${daysOld(days)}`, label: `Baja temps ${lab(BT.day)}${days >= 2 || (unsure && days > 0) ? ` · ${daysOld(days)}` : ''}` };
 };
-let stSouth = false;
+let stSouth = '';   // what paintStamp last wrote for Baja
+const southSaid = t => t ? `${t.label}|${t.late}` : '';
 const tempsLabel = () => { const t = tempsLook(); return t ? `Temps ${lab(t.day)}${tempsBlend() ? ' · blend' : ''}${t.aged ? ` · ${daysOld(t.days)}` : ''}` : null; };   // the age joins once it's old (tempsLook)
 
 // ---------- latest buoy and shore readings (data/now.json, rebuilt every 2 hours with quality checks) ----------
@@ -6689,7 +6690,7 @@ const warnUnchecked = () => alertsDue() && !(homeMx() && !SP.ports.length) && (w
 function paintStamp() {
   // a storm near the harbor or what's on screen outranks the harbor's advisories; a warning for the harbor itself comes first, with the storm on its own line under it
   const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, south = southLook(), t = south || tempsLook(), old = !hit && !hs && !!t && t.late;
-  stSouth = !!south;
+  stSouth = southSaid(south);
   const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), past = dayIdx != null && HIST ? HIST.days[dayIdx].day : null, heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
   const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : 'Loading today’s data…', map = bad || (past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), age = !map ? [] : past || bad ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
@@ -9756,15 +9757,15 @@ async function setDay(k) {   // k = index into HIST.days, or null for today's be
   if (k != null) { const h = HIST || await loadHist(); if (!h || !h.days[k]) { toast('The 6-day history isn’t available right now.'); k = null; } }
   dayIdx = k;
   if (k == null) { temp = NOWD.temp; D.brk = NOWD.brk; D.iso = NOWD.iso; }
-  else {   // the file has numbers in its land cells too (that day's blend, up to a degree or two off the water beside it): at the beach only the water cells count (Dec 26, 2026)
-    const d = HIST.days[k], t = unpack(d.t16 || d.t), dz = unpack(D.depth), all = sampler(t, 100), wet = sampler(t.map((v, i) => dz[i] > 0 ? v : -9999), 100);
+  else {   // the file has numbers in its land cells too (that day's blend, up to a degree or two off the water beside it): at the beach only the water cells count, however few (Dec 26, 2026)
+    const d = HIST.days[k], t = unpack(d.t16 || d.t), dz = unpack(D.depth), all = sampler(t, 100), wet = sampler(t.map((v, i) => dz[i] > 0 ? v : -9999), 100, -9000, null, 0);
     temp = (lat, lon) => { const f = wet(lat, lon); return f == null ? all(lat, lon) : f; }; D.brk = d.brk || []; D.iso = []; }
   buildLines(); computeRange(); water.redraw(); apply(); paintStamp(); rdFresh();
 }
 // the Temps bar: temperature or water color, and for temperature, today's best guess or what the satellite saw on a day
 // (the newest first), with a line saying where the map comes from
 function dayUI() {
-  if (D && !!southLook() !== stSouth) paintStamp();   // the label at the top follows the map across the border too
+  if (D && southSaid(southLook()) !== stSouth) paintStamp();   // the label at the top follows the map across the border, and a newer Baja map, too
   const bar = $('#dayBar'), show = !!D && tempsOn() && S.ov !== 'none';
   bar.hidden = !show; if ((!show || $('#optPanel').hidden) && playT) { clearInterval(playT); playT = null; } if (!show) return;
   const chl = S.ov === 'chl', sat = !chl && dayIdx != null && HIST;
