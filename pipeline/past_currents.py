@@ -15,13 +15,14 @@ Kept to DAYS Pacific days back, so a phone can line the currents up with a satel
 import datetime as dt, json, os, sys
 from zoneinfo import ZoneInfo
 import numpy as np, pandas as pd
-import currents, forecast_currents as fc, polite
+import check, currents, forecast_currents as fc, polite
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IN, OUT = fc.IN, os.path.join(HERE, "..", "web", "data", "pastcur.json")
 DAYS, STEP, H = 5, 3, 3600
 MAX_AGE_H = 18          # the forecast's own limit for the radar's newest hour
 MIN_SHARE = 0.25        # an hour counts with a quarter of the best hour's coverage or more (currents.py's rule for a covered hour)
+MAX_NOW_H = 10          # freshen(): check.py refuses a fresh grid over 12 hours old, by the minute and some minutes later in the build
 PT = ZoneInfo("America/Los_Angeles")
 
 
@@ -60,21 +61,26 @@ def record(ds):
 def freshen(now_h):
     """plans/radar-late-reading.md: a radar grid of currents.json whose own read failed this run ("reused", or left out) is made again from the
     record when that holds a newer covered hour. No request to NOAA. A grid read fresh this run stays even if older: quality control may have
-    taken its newest hour back. The same sums as a download (currents.grid), and check.py judges the result as a fresh grid."""
+    taken its newest hour back, and for the same reason only an hour that the forecast step read this run is used. The same sums as a
+    download (currents.grid), and the same rules as the publish check, or the grid stays as it is."""
     path = os.path.join(os.path.dirname(OUT), "currents.json")
     if not os.path.exists(path): return
     d = json.load(open(path)); radar = {g["name"]: g for g in d["grids"] if not g.get("model")}; made = 0
+    built = dt.datetime.fromisoformat(d["built"].replace("Z", "+00:00")).timestamp()   # when this run's readings step wrote it
     for name, ds, _, _ in fc.GRIDS:
         old = radar.get(name)
         if old and not old.get("reused"): continue
         try:
-            h0, lat, lon, U, V = record(ds); n = min(25, len(U)); h0 += len(U) - n; U, V = U[-n:], V[-n:]   # the hours a download asks for
+            with np.load(os.path.join(IN, f"hfr_{ds}.npz")) as z: got = [int(x) for x in z["got"]] if "got" in z and float(z["at"]) >= built else None
+            if not got: print(f"currents: {name} stays as it is: the forecast step didn't read that radar this run either"); continue
+            h0, lat, lon, U, V = record(ds); U, V = U.astype("float64"), V.astype("float64"); n = min(25, len(U)); h0 += len(U) - n; U, V = U[-n:], V[-n:]   # the hours a download asks for
             T, J, I = (x.ravel() for x in np.meshgrid(np.arange(n), np.arange(len(lat)), np.arange(len(lon)), indexing="ij"))
             times = np.array([dt.datetime.fromtimestamp((h0 + k) * H, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") for k in range(n)])
             g = currents.grid(name, pd.DataFrame({"time": times[T], "latitude": lat[J], "longitude": lon[I], "water_u": U.ravel() / 100, "water_v": V.ravel() / 100}))
             end = lambda x: int(dt.datetime.fromisoformat(x["nowEnd"].replace("Z", "+00:00")).timestamp() // H)
-            if not 0 <= now_h - end(g) <= currents.KEEP_MAX_AGE_H or (old and end(g) <= end(old)): continue
+            if not (got[0] <= end(g) <= got[1] and 0 <= now_h - end(g) <= MAX_NOW_H) or (old and end(g) <= end(old)): continue
             if polite.ndbc_only(): g["src"] = "dods.ndbc.noaa.gov"
+            if not check.valid_radar(g): raise RuntimeError("the publish check would refuse it")
             radar[name] = g; made += 1
             print(f"currents: {name} made again from the forecast's record: {old['nowEnd'] if old else 'no grid'} is now {g['nowEnd']} (its own read failed this run)")
         except Exception as e:  # noqa: BLE001   (one grid failing doesn't cost the other)

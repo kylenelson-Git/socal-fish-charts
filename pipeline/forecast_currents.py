@@ -184,6 +184,7 @@ def record(ds, la, lo, now_h):
         place(hrs, ola, olo, np.where(ou == -128, np.nan, ou.astype("float32")).reshape(len(ou), len(ola), len(olo)), np.where(ov == -128, np.nan, ov.astype("float32")).reshape(len(ov), len(ola), len(olo)))
         have = min(end, oh0 + len(ou) - 1)
     a = max(h0, min(have, last if last is not None else have) - 5)   # the source's last few hours again: the radar fills in late, and QC empties some
+    first = a      # (the first hour read again)
     asked = have   # the last hour a source was asked for and answered
     top, last_src = None, None   # the newest hour any reply held, and who answered last
     while srcs and a <= end:
@@ -212,7 +213,9 @@ def record(ds, la, lo, now_h):
     # Dec 24, 2026: hours no source answered for (each failed partway, or doesn't reach them) aren't saved as the record's, or the next run, which rereads only the
     # record's last few hours, would never ask for them again
     n = min(T, asked - h0 + 1)
-    if n > 0: os.makedirs(IN, exist_ok=True); np.savez_compressed(path, h0=h0, lat=lat, lon=lon, u=q(U[:n]), v=q(V[:n]))
+    # The hours a reply held this run and when it was saved: past_currents.freshen() trusts only those (plans/radar-late-reading.md)
+    marks = {"got": [first, top], "at": time.time()} if top is not None else {}
+    if n > 0: os.makedirs(IN, exist_ok=True); np.savez_compressed(path, h0=h0, lat=lat, lon=lon, u=q(U[:n]), v=q(V[:n]), **marks)
     return h0, lat, lon, U, V
 
 

@@ -14,11 +14,13 @@ the 2 km read also skips the 6 km read. The map then kept the live grid ("reused
 2. The same sums and checks as a download: `currents.grid()` on the last 25 hours of the record, so "now", "day", the quality checks and
    the times mean what they always did. The grid isn't marked reused, and check.py judges it as a fresh one.
 3. No request to NOAA.
-4. Never: over a grid read fresh this run (its newest hour may be earlier because quality control took one back); with an equal or older
-   hour; with an hour over 12 hours old or ahead of the clock; or in any way that touches the model grids or the other radar grid.
+4. Never: over a grid read fresh this run (its newest hour may be earlier because quality control took one back); with an hour the
+   forecast step didn't read itself this run, for the same reason (the record says which hours it read, and when); with an equal or older
+   hour; with an hour over 10 hours old (check.py refuses a fresh grid past 12, and runs later) or ahead of the clock; with a grid
+   check.py would refuse; or in any way that touches the model grids or the other radar grid.
 5. A record that can't be read, or anything else that goes wrong, leaves `currents.json` exactly as it was, and the past days are still made.
 6. The buoys-only build carries the live file and doesn't run this.
 
-**Tests.** `tools/test_past_currents.py`.
+**Tests.** `tools/test_past_currents.py` ("late") and `tools/test_pipeline_fixes.py` (10n).
 
-**Not changed.** How often the builds run, how late NOAA posts an hour (about 2 hours), and the app's 6-hour limit on a reading.
+**Not changed.** With no `currents.json` at all (both reads and the live copy failed) none is made up. Also as before: how often the builds run, how late NOAA posts an hour (about 2 hours), and the app's 6-hour limit on a reading.

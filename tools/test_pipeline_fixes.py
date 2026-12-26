@@ -20,7 +20,7 @@ Plain Python on made-up inputs: no network, no browser (the app's unpack() is ru
     a source left out at the end asked once of the other source; a grid's axes nonempty, finite, 1-D and the record's, cached or
     incoming; NDBC's reply times its axes' own seconds (plans/radar-axis-check.md)
 (8, wind.py's fog and thunder reach, is in tools/test_wind_waves.py.)      usage: python3 tools/test_pipeline_fixes.py"""
-import base64, datetime as dt, json, os, re, shutil, subprocess, sys, tempfile
+import time, base64, datetime as dt, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 import numpy as np, pandas as pd
 
@@ -377,6 +377,22 @@ h0, U, sv, calls = run_record(499290, 499270, 499271)
 check("10l a kept record ending in the future (past now + 2 h) isn't kept past the source", h0 + len(U) - 1 == 499270, h0 + len(U) - 1)
 h0, U, sv, calls = run_record(499270, 499272, 499273, ds="ucsdHfrW2")
 check("10m 2 km with a fresher source: extended as before", h0 + len(U) - 1 == 499272 and at(h0, U, 499272)[0] == 60, h0 + len(U) - 1)
+# 10n: the record says which hours a reply held this run, and when (past_currents.freshen trusts only those; plans/radar-late-reading.md)
+def marks(cache_end, src_end, fail=False):
+    tmp = tempfile.mkdtemp(); saved = (FC.IN, FC.newest_hour, FC.fetch, list(FC.SKIP), list(FC.SERVERS)); h0c = cache_end - TT + 1; u = np.full((TT, 9), 7, "int8")
+    np.savez_compressed(os.path.join(tmp, "hfr_ucsdHfrW6.npz"), h0=h0c, lat=FLAT, lon=FLON, u=u, v=u, got=[1, 2], at=3)   # (an earlier run's marks)
+    def fk(ds_, la, lo, a, b):
+        if fail: raise RuntimeError("no answer")
+        hrs = np.arange(a, b + 1); x = np.full((len(hrs), 3, 3), 9, "float32"); x[-1] = np.nan; return hrs, FLAT, FLON, x, x.copy()   # (its newest hour sent empty: held, and blank)
+    FC.IN, FC.newest_hour, FC.fetch = tmp, (lambda d: src_end), fk; FC.SKIP.append("dods.ndbc.noaa.gov"); FC.SERVERS[:] = FC.SERVERS or ["https://coastwatch.pfeg.noaa.gov/erddap"]
+    try:
+        FC.record("ucsdHfrW6", LA2, LO2, cache_end + 3); z = np.load(os.path.join(tmp, "hfr_ucsdHfrW6.npz")); return ([int(x) for x in z["got"]], float(z["at"])) if "got" in z else None
+    finally:
+        FC.IN, FC.newest_hour, FC.fetch = saved[0], saved[1], saved[2]; FC.SKIP[:] = saved[3]; FC.SERVERS[:] = saved[4]; shutil.rmtree(tmp, ignore_errors=True)
+t_was = time.time(); m = marks(499270, 499272)
+check("10n the saved record says which hours were read, and when", bool(m) and m[0] == [499265, 499272] and t_was - 1 <= m[1] <= time.time() + 1, m)
+m = marks(499270, 499268); check("10n a source behind the record: only up to the hour it held", bool(m) and m[0][1] == 499268, m)
+check("10n nobody answered: the saved record claims no reading, not even the run's before", marks(499270, 499272, fail=True) is None)
 
 # 10n-10p: review HOLD on 09256d88 (Dec 16, 2026)
 # 10n: a kept 1-hour 2 km window and a fresh 3-hour 6 km window both end at the same hour. The model's "now" (su) is the 6 km window's
