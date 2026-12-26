@@ -362,7 +362,7 @@ def run_record(cache_end, src_end, now_h, src_val=60.0, empty=(), ds="ucsdHfrW6"
         FC.IN, FC.newest_hour, FC.fetch = saved[0], saved[1], saved[2]; FC.SKIP[:] = saved[3]; FC.SERVERS[:] = saved[4]; shutil.rmtree(tmp, ignore_errors=True)
     return h0, U, sv, calls
 at = lambda h0, U, h: U[h - h0] if 0 <= h - h0 < len(U) else np.full(U.shape[1], np.nan)
-t0h = lambda h0, U: int(h0 + np.where(np.isfinite(U).any(1))[0].max())   # as forecast_currents.main stamps a grid's t0h
+t0h = lambda h0, U: int(h0 + FC.start_hour(U))   # as forecast_currents.main stamps a grid's t0h
 h0, U, sv, calls = run_record(499270, 499268, 499271)
 check("10h the record isn't cut back: kept to 499270 when the source says 499268", h0 + len(U) - 1 == 499270, h0 + len(U) - 1)
 check("10h ...and saved that way", sv[0] + sv[1] - 1 == 499270, sv)
@@ -634,6 +634,37 @@ for mode, mk, ce, want in MODES:
 check("11e the healthy warm and cold modes ask what tools/test_polite_fetch.py derives for forecast_currents.py (per grid)",
       got_n["warm, tie (CoastWatch first)"] == Counter({PF: 2, ND: 2}) and got_n["cold, tie (CoastWatch first)"] == Counter({PF: 1 + math.ceil((FC.KEEP_DAYS * 24 + 1) / 96), ND: 2}))
 print(f"     forecast_currents.py NDBC requests a build (both grids alike) over polite's budget of {polite.BUDGET_BUILD[ND]}, before currents.py's own: " + ("; ".join(over) or "none"))
+
+# ---------- 12. the forecast's start hour is one the radar really covered (Dec 26, 2026) ----------
+# The app judges a forecast by its own start hour and prints it, so that hour has to be real. The newest hour can hold a cell or two (not all in yet, or emptied by
+# quality control). The readings (currents.py) skip an hour under a quarter of the best one's cells; the forecast took any hour with a single cell as its start.
+def run_start(cells_last, days_thin=0):
+    """main() on a made-up 2 km record of 120 cells whose newest hours hold only cells_last = [.., newest]; the water has run 25 cm/s off its usual for 12 hours.
+    Returns how old the forecast says its start is, how old the reading made from the very same hours says it is, and the usual size of "what the water is doing now"."""
+    lat, lon = np.round(np.linspace(32.5, 33.4, 10), 4), np.round(np.linspace(-118.6, -117.28, 12), 4); n = 120; T = FC.KEEP_DAYS * 24 + 1
+    now_h = int(dt.datetime.now(dt.timezone.utc).timestamp() // FC.H); h0 = now_h - T + 1; rng = np.random.default_rng(1)
+    U = (10 * np.cos(2 * np.pi * (h0 + np.arange(T)) / FC.TIDES[0])[:, None] + rng.normal(0, 3, (T, n)) + 5).astype("float32"); V = U * .5 + 3
+    U[-3 - len(cells_last):] += 25
+    for i, c in enumerate(cells_last): U[T - len(cells_last) + i, c:] = np.nan; V[T - len(cells_last) + i, c:] = np.nan
+    LA, LO = np.meshgrid(lat, lon, indexing="ij"); LA, LO = LA.ravel(), LO.ravel()
+    rows = [pd.DataFrame({"time": pd.Timestamp((h0 + i) * 3600, unit="s"), "latitude": LA[ok], "longitude": LO[ok], "water_u": U[i][ok] / 100, "water_v": V[i][ok] / 100})
+            for i in range(T - 30, T) for ok in [np.isfinite(U[i])]]
+    end = int(pd.Timestamp(CU.grid("2 km", pd.concat(rows))["nowEnd"]).timestamp() // 3600)
+    real = FC.record, FC.GRIDS, FC.OUT
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            FC.record = lambda ds, la, lo, nh: (h0, lat, lon, U.copy(), V.copy()); FC.GRIDS = [("2 km", "test", (32.4, 33.6), (-118.7, -117.0))]; FC.OUT = os.path.join(d, "curfc.json")
+            try: FC.main()
+            except RuntimeError: return None, now_h - end, None
+            g = json.load(open(FC.OUT)); assert g["t0h"] == g["grids"][0]["t0h"]; g = g["grids"][0]; P = np.frombuffer(base64.b64decode(g["p"]), "int8").reshape(-1, 26)
+            return now_h - g["t0h"], now_h - end, float(np.median(P[1:, 2]))
+        finally: FC.record, FC.GRIDS, FC.OUT = real
+full = run_start([120]); check("12a every cell in: it starts at the newest hour, as the reading does", full[:2] == (0, 0), full)
+for name, last, age in (("one cell in the newest hour", [1], 1), ("one cell in the newest two", [1, 1], 2), ("a cell or two for five hours", [2, 1, 1, 2, 1], 5), ("just under a quarter", [29], 1)):
+    r = run_start(last); check(f"12b {name}: it starts {age} h back, at the hour the reading ends", r[:2] == (age, age), r)
+    check(f"12b {name}: what the water is doing now is still in it", r[2] is not None and r[2] > .5 * full[2], (r[2], full[2]))
+r = run_start([31]); check("12c over a quarter of the cells is an hour like any other", r[:2] == (0, 0), r)
+r = run_start([1] * 19); check("12d no covered hour in the last 18: no forecast at all, not one that says it's fresh", r[0] is None, r)
 
 print(f"\n{passes} passed, {len(fails)} failed")
 if fails: print("FAILED: " + "; ".join(fails)); sys.exit(1)
