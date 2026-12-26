@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.81';
+const VERSION = '0.36.82';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -3671,7 +3671,13 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.81', ['The bar with Chart, Bottom, Satellite and Wind is longer and thinner, so more of the map shows.', 'Forecasts are folded behind one Forecast button. It says Now, or the time the map shows, and one tap brings you back to now.', 'Tap Bottom again for all its styles and switches in one place, also while Temps is on.', 'End now asks before it stops navigation, and picking another spot while you’re navigating can be undone.']],
+  const NEWS = [['0.36.82', ['A wind forecast says how old it is once it’s over 12 hours old, and after 18 hours it no longer shows as the wind now.',
+      'A fish logged in the first seconds on a weak signal still gets its temperature, current, wind and tide.',
+      'Rules from January 1: what a diver’s boat may carry while rockfish, lingcod and sheephead are closed to boats. Also new words for giant sea bass and salmon.',
+      'Temperature break lines are now drawn only where the satellite saw the water. Under clouds the chart fills in the temperature, and some lines there weren’t real.',
+      'The current forecast no longer disappears when a newer radar hour arrives.',
+      'Tap the water past the coastal forecast zones, like Tanner or Cortes, and the app says that warnings aren’t checked there.']],
+    ['0.36.81', ['The bar with Chart, Bottom, Satellite and Wind is longer and thinner, so more of the map shows.', 'Forecasts are folded behind one Forecast button. It says Now, or the time the map shows, and one tap brings you back to now.', 'Tap Bottom again for all its styles and switches in one place, also while Temps is on.', 'End now asks before it stops navigation, and picking another spot while you’re navigating can be undone.']],
     ['0.36.80', ['Each temperature break is one clear line now, thicker where the change is sharper. Zoom in for the water temperature on its warm and cool sides.', 'With Temps on, the shape of the bottom shows through the colors, and the colors are smooth instead of blocks.', 'The colors reach the real shoreline, into the bays and harbors. Close to shore they come from the nearest reading.']],
     ['0.36.79', ['Share spots and catches in a chat: tap + beside the message box and pick one, a few or all. You check the list and who gets it first, and nothing leaves your phone for 10 seconds, so you can stop it. A catch goes without its place and notes unless you turn them on.', 'Undo for a saved catch has moved, so a quick second tap can’t remove the fish. A removed fish can be put back.']],
     ['0.36.78', ['Log a catch is one tap: tap the fish and it’s saved, with the time and your position. One more, Details and Undo come right after.', 'The big Go To screen has its own Log catch and Save spot buttons.', 'Home shows the wind and seas for the next days, near your port and 20 nm out.', 'The words in Trip Plan and Go To are bigger, and the main button on each screen is the only filled one.', 'The map has a new look, drawn like a woodcut print.', 'The Trip plan no longer suggests halibut inside Dana Point Harbor. If the wind comes up, its sheltered backup there is Dana Cove for spotted bay bass.']],
@@ -7322,7 +7328,7 @@ function wxUI() {
   sl.max = n - 1; sl.value = f;
   const old = W.T[n - 1] < Date.now();
   const apart = !document.body.matches('.navdash, .opt-open') ? '' : curShown() !== 'off' && curSel && Math.abs(curSel.t - W.T[f]) > 90 * 6e4 ? `currents ${wxWhen(curSel.t)}` : tempsOn() && S.ov === 'temp' && dayIdx != null && HIST ? `temps ${lab(HIST.days[dayIdx].day)}` : '';   // where the day buttons are away, another layer's own time is named here
-  $('#wxLabel').textContent = `${wxWhen(W.T[f])}${f === now ? (old ? ' · old forecast' : ' · now') : hrs > 0 ? ` · in ${hrs < 48 ? hrs + ' h' : Math.round(hrs / 24) + ' days'}` : ` · ${-hrs} h ago`}${apart ? ` · ${apart}` : ''}`; bar.classList.toggle('apart', !!apart);
+  $('#wxLabel').textContent = `${wxWhen(W.T[f])}${f === now ? (old ? ' · old forecast' : Date.now() - Date.parse(W.built) > FC_SAY_H * 36e5 ? ` · forecast from ${fmtWkd.format(Date.parse(W.built))}` : ' · now') : hrs > 0 ? ` · in ${hrs < 48 ? hrs + ' h' : Math.round(hrs / 24) + ' days'}` : ` · ${-hrs} h ago`}${apart ? ` · ${apart}` : ''}`; bar.classList.toggle('apart', !!apart);
   setIc($('#wxPlay'), wxPlayT ? '⏸' : '▶'); $('#wxPlay').setAttribute('aria-label', wxPlayT ? 'Pause' : 'Play the forecast');
   $('#wxNow').disabled = $('#wxNow').hidden = f === now;   // only there when there's somewhere to go back to
   $$('#wxView button').forEach(b => b.classList.toggle('on', b.dataset.v === S.wxv));
