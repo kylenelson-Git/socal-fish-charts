@@ -632,6 +632,10 @@ body.navigating.routing #optPanel { --bar: calc(var(--rbh, 130px) + 14px); } bod
 #lfSpecies button.obs { border-style: dashed; }
 /* v0.36: the picker in groups (Recent, Pelagic, Inshore, Deepwater, Bait, Your fish); it scrolls inside the form; 44 px targets */
 #lfSpecies { max-height: min(46vh, 380px); overflow-y: auto; overscroll-behavior: contain; padding: 2px 2px 4px; display: flex; flex-wrap: wrap; gap: 8px; align-content: flex-start; }
+#lfSpecies[hidden], .lf-full[hidden], #lfAfterOther[hidden] { display: none; }
+#lfAfter { display: flex; flex-wrap: wrap; gap: 8px; }
+#lfAfter button { min-height: 44px; min-width: 44px; }
+#lfAfterOther { margin-top: 8px; }
 #lfSpecies .lfgrp { flex: 1 0 100%; }
 #lfSpecies .lfgh { font-size: 13px; font-weight: 700; letter-spacing: .02em; margin: 4px 0 4px; color: var(--ink); }
 #lfSpecies button { min-height: 44px; min-width: 44px; }

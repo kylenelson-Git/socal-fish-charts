@@ -104,6 +104,16 @@ html[data-sd="nv"] #hlog .hlpast { color: var(--pg-ink); }   /* small print: Red
 #hlog .hlprb { height: 12px; background: var(--pg-chip); border: 1px solid var(--pg-line); }
 #hlog .hlprb i { display: block; height: 100%; background: var(--pg-ink-3); }
 #hlog .hlpr.top .hlprb i { background: var(--pg-accent); }
+/* Patterns counted in days (Dec 25, 2026) */
+#hlog .hlpb { margin: 0 0 16px; }
+#hlog .hlpd dd { font-variant-numeric: tabular-nums; }
+#hlog .hlpnb { margin: 16px 0 0; }
+#hlog .hlnb { list-style: none; margin: 0; padding: 0; }
+#hlog .hlnb li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding: 8px 0; border-bottom: 1px solid var(--pg-line); }
+#hlog .hlnb span { min-width: 0; overflow-wrap: anywhere; }
+#hlog .hlnb b { display: block; font-size: 16px; font-weight: 600; }
+#hlog .hlnb small { display: block; font-size: 15px; color: var(--pg-ink-2); }
+#hlog .hlnb .hlogbtn { flex: none; }
 #hlog .hlspacts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
 #hlog .hlspacts .hlogbtn, #hlog .hlspacts .hlogcta { min-height: 50px; }
 #hlog .hlogcard .hlspacts { margin: 14px 0 0; }
@@ -119,5 +129,5 @@ html[data-sd="nv"] #hlog .hlpast { color: var(--pg-ink); }   /* small print: Red
 #hlog .hlok, #hlog .hlno { font-weight: 700; }
 #hlog .hlspots + .hlogbtn.wide { margin-top: 14px; }
 /* Night vision: what the user typed can hold emoji, which phones draw in full color; through the red filter, as slice 1's rows (home.css) */
-html[data-sd="nv"] #hlog :is(.hldtitle, .hldsub, .hlogcond dd, .hldmore dd, .hlsmv, .hlsmrow li, .hlphead, .hlpr .hlprl) { filter: url(#sdnv); }
+html[data-sd="nv"] #hlog :is(.hldtitle, .hldsub, .hlogcond dd, .hldmore dd, .hlsmv, .hlsmrow li, .hlphead, .hlpr .hlprl, .hlnb small, .hlpd dd) { filter: url(#sdnv); }
 @media (max-width: 360px) { #hlog .hlogtabs button { font-size: 14px; letter-spacing: .03em; } #hlog h1 { font-size: 30px; } #hlog .hldet { padding-left: 0; } #hlog .hlogph { width: 52px; height: 52px; } #hlog .hldhero { width: 100%; height: 150px; } #hlog .hlpr { grid-template-columns: minmax(80px, 7em) 1fr auto; } }

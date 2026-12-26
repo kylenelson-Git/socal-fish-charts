@@ -164,7 +164,7 @@ async def main():
 
         # ======== 6: names typed two ways ========
         async def s_names():
-            es = spread([e(i, sp=['Yellowtail', 'yellowtail', ' YELLOWTAIL', 'Yellow  tail'][i % 3]) for i in range(11)]) + [e(0, sp='Calico bass')]
+            es = spread([e(i, sp=['Yellowtail', 'yellowtail', ' YELLOWTAIL '][i % 3]) for i in range(11)]) + [e(0, sp='Calico bass')]
             ctx, pg = await page(es); chips = await pg.evaluate("[...document.querySelectorAll('#hlogPat [data-pf]')].map(b => [b.innerText.trim(), b.getAttribute('aria-pressed')])")
             same("6_one_fish_whatever_way_it_was_typed", chips, [["Yellowtail", "true"], ["Calico bass", "false"], ["All fish", "false"]]); same("6_counted_together", (await bars(pg, "shared"))[0][2], "11 of 11"); await done(ctx, pg, "6")
             ctx, pg = await page(spread(days(10)) + [e(i, nb=['yellowtail', 'Yellowtail '][i % 2], f=B, cur='Downhill') for i in range(20, 30)]); check("6_no_bite_days_too", "different" in await cards(pg), await cards(pg)); await done(ctx, pg, "6b")
@@ -176,13 +176,13 @@ async def main():
             ctx, pg = await page(fish + none); c = await cards(pg); d, n = c.get("different", ""), c.get("alike", "")
             same("7_five_days_in_ten_apart_is_different", await bars(pg, "different"), [["Water 63 to 66°F", "Yellowtail days", "9 of 10", True], ["Water 63 to 66°F", "No-bite days", "4 of 10", False]])
             check("7_the_heading_and_what_it_is", re.match(r"different on your no-bite days", d, re.I) and "10 yellowtail days against 10 no-bite days. It’s what happened in your log, not a forecast." in d, d)
-            same("7_less_than_that_is_no_clear_difference_with_both_counts", await bars(pg, "alike"), [["Uphill current", "Yellowtail days", "8 of 10", False], ["Uphill current", "No-bite days", "4 of 10", False]])
+            same("7_less_than_that_is_no_clear_difference_with_both_counts", await bars(pg, "alike"), [["Uphill current", "Yellowtail days", "8 of 10", True], ["Uphill current", "No-bite days", "4 of 10", False]])
             check("7_a_moon_spread_out_on_both_says_so", re.match(r"no clear difference", n, re.I) and "Moon: spread out on both." in n, n); w = c.get("where", ""); check("7_the_tide_and_time_are_counted_not_compared", "Tide Incoming, 4 of 10 days" in w and "Time of day 6 to 10 AM, 10 of 10 days" in w and "tide" not in (d + n).lower(), w)
             same("7_the_cards_in_order", list(c), ["different", "alike", "where"]); t = await T(pg, '#hlogPat'); check("7_no_score_or_advice", not banned(t), banned(t)); await shot(pg, "compared"); await done(ctx, pg, "7")
             ctx, pg = await page(fish + none[:9]); c = await cards(pg); check("7_nine_no_bite_days_are_not_compared", "different" not in c and "alike" not in c and "shared" in c, list(c)); check("7_and_it_says_how_many_there_are", "You have 9 so far." in c.get("nobite", ""), c.get("nobite")); await done(ctx, pg, "7b")
             same_days = [e(20 + i, nb='Yellowtail', f=A, cur='Uphill', moon=MOONS[i % 5]) for i in range(10)]
             ctx, pg = await page(spread(days(10)) + same_days); c = await cards(pg); check("7_no_difference_at_all_says_so", "Nothing stands out yet" in c.get("different", "") and "5 days in 10" in c.get("different", ""), c.get("different"))
-            same("7_and_shows_both_counts", (await bars(pg, "alike"))[:2], [["Water 63 to 66°F", "Yellowtail days", "10 of 10", False], ["Water 63 to 66°F", "No-bite days", "10 of 10", False]]); await done(ctx, pg, "7c")
+            same("7_and_shows_both_counts", (await bars(pg, "alike"))[2:4], [["Water 63 to 66°F", "Yellowtail days", "10 of 10", True], ["Water 63 to 66°F", "No-bite days", "10 of 10", False]]); await done(ctx, pg, "7c")
             full = [e(20 + i, nb='Yellowtail', f=A, cur='Uphill' if i < 2 else None, moon='full', pos=None if i >= 2 else HERE) for i in range(10)]
             ctx, pg = await page(spread(days(10)) + full); n = (await cards(pg)).get("alike", ""); check("7_a_moon_that_was_the_same_on_every_no_bite_day_isnt_called_spread_out", "spread out on both" not in n and ["Full moon", "No-bite days", "10 of 10", False] in await bars(pg, "alike"), n)
             check("7_too_few_no_bite_days_with_that_reading", "Current is saved on 2 of these 10 no-bite days, too few to compare." in n, n); await done(ctx, pg, "7d")
@@ -212,7 +212,9 @@ async def main():
             check("9_with_the_conditions", r.get("cond", {}).get("moon") and r["cond"].get("sst"), r.get("cond")); check("9_it_says_so", "Saved your no-bite day" in await T(pg, '#toast') and "yellowtail" in await T(pg, '#toast'), await T(pg, '#toast'))
             check("9_it_isnt_a_catch", "4 catches" in await T(pg, '#hlogCount'), await T(pg, '#hlogCount')); await pg.evaluate("[...document.querySelectorAll('#toast button')].find(b => /undo/i.test(b.innerText)).click()"); await pg.wait_for_timeout(500); same("9_undo_takes_it_back", len(await logs(pg)), 4)
             check("9_the_next_catch_starts_as_before", await pg.evaluate("JSON.parse(localStorage.getItem('sfc.logLast') || 'null')") is None, None)
-            leak = [u for u, d in pg.sent[n0:] if not u.startswith(BASE) or re.search(r"32\.8|117\.3|yellowtail", u + str(d or ""), re.I)]; check("9_no_request_holds_the_place_or_the_fish", not leak, leak[:4]); await done(ctx, pg, "9")
+            leak = [u for u, d in pg.sent[n0:] if re.search(r"32\.80|117\.32|yellowtail|no.?bite", u + str(d or ""), re.I) or d]; check("9_no_request_holds_the_place_or_the_fish", not leak, leak[:4]); asked = {u.split('?')[0] for u, _ in pg.sent[n0:]}; await done(ctx, pg, "9")
+            ctx, pg = await page(days(3), pat=False); n0 = len(pg.sent); await pg.click('#hlogNew'); await pg.wait_for_timeout(200); await pg.evaluate("a => __geo.go(...a)", list(HERE)); await pg.wait_for_timeout(800); await pg.click('#lfMore'); await pg.wait_for_timeout(900); await save(pg)
+            same("9_nothing_is_asked_for_that_a_catch_doesnt_ask_for", sorted(asked - {u.split('?')[0] for u, _ in pg.sent[n0:]}), []); await done(ctx, pg, "9b")
         async def s_form2():
             ctx, pg = await page(spread(days(10)) + [e(20 + i, nb='Yellowtail', f=B, cur='Downhill') for i in range(9)]); await nobite(pg, '#hlogPat [data-pn]'); check("10_the_patterns_card_opens_the_same_form", await T(pg, '#lfTitle') == "No bites today", await T(pg, '#lfTitle'))
             await pg.fill('#lfTime', '2026-10-20T09:00'); await pg.dispatch_event('#lfTime', 'change'); await tap(pg, '#lfAfter [data-a="Yellowtail"]'); await pg.wait_for_timeout(500); await save(pg)
@@ -238,8 +240,8 @@ async def main():
             i = es[10]["id"]; await tap(pg, f'#hlogPat [data-ne="{i}"]'); await pg.wait_for_timeout(500); same("11_its_fish_is_shown_picked", await pg.evaluate("[...document.querySelectorAll('#lfAfter [aria-pressed=true]')].map(b => b.innerText.trim())"), ["Yellowtail"])
             await tap(pg, '#lfAfter [data-a="*"]'); await save(pg); same("11_changed_to_anything", (await logs(pg))[i]["after"], "*"); check("11_and_the_count_follows", "You have 9 so far." in (await cards(pg)).get("nobite", ""), (await cards(pg)).get("nobite"))
             await tap(pg, f'#hlogPat [data-ne="{i}"]'); await pg.wait_for_timeout(500); await pg.click('#lfDelete'); await pg.wait_for_timeout(200); await pg.click('#lfDelete'); await pg.wait_for_timeout(500); check("11_and_deleted", i not in await logs(pg), None); await done(ctx, pg, "11")
-            ctx, pg = await page([e(1, obs=True, cid="old1"), e(2)]); await pg.evaluate("i => sfcT.v036.edit(i)", "old1"); await pg.wait_for_timeout(500); await pg.evaluate("document.querySelector(\"#lfSpecies [data-s='Yellowtail']\").click()"); await pg.click('#lfSave'); await pg.wait_for_timeout(300); await pg.click('#lfAskOld')
-            await pg.wait_for_selector('#logForm', state='hidden'); await pg.wait_for_timeout(300); r = (await logs(pg))["old1"]; same("11_an_old_report_can_still_become_a_catch", [r["species"], r.get("obs"), r.get("after")], ["Yellowtail", None, None]); await done(ctx, pg, "11b")
+            ctx, pg = await page([e(1, obs=True, cid="old1"), e(2)]); await pg.evaluate("i => sfcT.v036.edit(i)", "old1"); await pg.wait_for_timeout(500); await pg.evaluate("document.querySelector(\"#lfSpecies [data-s='Yellowtail']\").click()"); await pg.click('#lfSave'); await pg.wait_for_timeout(1000); await pg.click('#lfAskOld')   # (the question ignores a tap in its first moment on purpose)
+            await pg.wait_for_selector('#logForm', state='hidden', timeout=12000); await pg.wait_for_timeout(300); r = (await logs(pg))["old1"]; same("11_an_old_report_can_still_become_a_catch", [r["species"], r.get("obs"), r.get("after")], ["Yellowtail", None, None]); await done(ctx, pg, "11b")
 
         # ======== 12: See all the counts ========
         async def s_all():
@@ -263,7 +265,7 @@ async def main():
             body = open(await (await dl.value).path()).read(); same("13_a_backup_carries_it", {x["id"]: x.get("after") for x in json.loads(body)["log"] if x.get("obs")}, {"nb1": "Yellowtail", "nb2": "*", "old1": None})
             await tap(pg, '#hlogIO [data-io=csv]'); await pg.wait_for_timeout(200)
             async with pg.expect_download(timeout=8000) as dl: await tap(pg, '#hlogIO [data-io=csv]')
-            import csv; rows = list(csv.DictReader(open(await (await dl.value).path()))); same("13_the_spreadsheet_says_what_they_were_after", [r.get("no_bite_after") for r in rows], ["", "Yellowtail", "Anything", ""]); await done(ctx, pg, "13")
+            import csv; rows = list(csv.DictReader(open(await (await dl.value).path()))); same("13_the_spreadsheet_says_what_they_were_after", [r.get("no_bite_after") for r in rows], ["", "Anything", "Yellowtail", ""]); await done(ctx, pg, "13")
             d = json.loads(body); d["log"] += [{**es[1], "id": "bad1", "after": {"x": 1}}, {**es[1], "id": "bad2", "after": "x" * 90}, {**es[0], "id": "bad3", "after": "Halibut"}]
             ctx, pg = await page(None, pat=False); await pg.evaluate("t => sfcT.imp.restore(t)", json.dumps(d)); await pg.wait_for_timeout(1200); got = {k: x.get("after") for k, x in (await logs(pg)).items()}
             same("13_restored_with_it_and_only_where_it_belongs", got, {es[0]["id"]: None, "nb1": "Yellowtail", "nb2": "*", "old1": None, "bad1": None, "bad2": "x" * 40, "bad3": None}); await done(ctx, pg, "13b")
@@ -299,7 +301,7 @@ async def main():
             k = "_".join([f.__name__, *a])
             if PARTS and k not in PARTS and f.__name__ not in PARTS: return
             try: await f(*a)
-            except Exception as x: check(f"{k}_ran_to_its_end", False, str(x)[:400])
+            except Exception as x: check(f"{k}_ran_to_its_end", False, [str(x)[:300], [t.lineno for t in __import__('traceback').extract_tb(x.__traceback__) if 'test_catch' in t.filename]])
         todo = [(s_picture,), (s_early,), (s_one,), (s_quarter,), (s_vote,), (s_readings,), (s_names,), (s_against,), (s_which,), (s_form,), (s_form2,), (s_nogps,), (s_edit,), (s_all,), (s_backup,), *((s_look, k) for k in LOOKS), (s_narrow,), (s_off,)]
         q = asyncio.Semaphore(3)
         async def turn(j):

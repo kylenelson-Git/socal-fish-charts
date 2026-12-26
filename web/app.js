@@ -24,9 +24,10 @@ const CFG = {
   // save out; logPatterns = Patterns with counts on the page; logSpots = My spots with Spot match on the page; logFill = tide, moon and
   // light worked out for old catches. false = that slice exactly as v0.34.0 had it. logPast = water temperature, current, wind and waves of old
   // catches filled in from past records (needs logFill; Kyle, Dec 22). false = nothing is asked for or filled; what was filled stays, and says so.
+  // logDays = Patterns counted in days, not fish, and the No bites today button (Kyle, Dec 25, 2026; needs logPatterns). false = Patterns as v0.36.0 had it; no-bite days already saved stay in the log.
   // settings = Settings as a page in the same look (Dec 14; spec: Groups and Settings pages: the requirement; needs frame). false = the old card.
   // groups = Groups as a page, layout A (Dec 14; same spec; needs frame). false = the old sheet.
-  pages: { frame: true, plan: true, trip: true, log: true, logDetail: true, logIO: true, logPatterns: true, logSpots: true, logFill: true, logPast: true, settings: true, groups: true },
+  pages: { frame: true, plan: true, trip: true, log: true, logDetail: true, logIO: true, logPatterns: true, logSpots: true, logFill: true, logPast: true, logDays: true, settings: true, groups: true },
   friends: true,                  // Friends (spec: Friends, Kyle Dec 12; friends.js): a buddy added once, a chat and sharing for two. false = no Friends anywhere;
                                   // a #friend= link gets a plain note, and friendships already on the phone stay stored, untouched
   // color styles for Home, the pages, the bar and the harbor picker (spec: Color styles: the requirement, Kyle Dec 12; home.css, boot.js): they
@@ -7645,6 +7646,9 @@ function seenText(x) {
 const sanitizeSeen = x => { if (!x || typeof x !== 'object') return null; const o = {};
   if (SEEN_CUR[x.cur]) o.cur = x.cur; if (SEEN_STR[x.str]) o.str = x.str; if (okNum(x.f, 30, 100)) o.f = +x.f.toFixed(1); if (SEEN_COLOR[x.color]) o.color = x.color;
   return Object.keys(o).length ? o : null; };
+// What a no-bite day was spent on (e.after, on a conditions report only): a fish, or ANY_FISH for "Anything that bites". A report without it is a plain conditions report, as before.
+const ANY_FISH = '*', afterText = a => a === ANY_FISH ? 'anything that bites' : spLow(a), AFTER_FIRST = ['Yellowtail', 'Bluefin tuna', 'Halibut', 'Calico bass', 'White seabass'];   // (offered until the log has fish of its own)
+const daysOn = () => !!(CFG.pages && CFG.pages.logPatterns && CFG.pages.logDays);
 // The readings a catch had before its place or time was changed (cond.was): shown in words with how far off they are, never counted for the new place.
 function wasText(w, when) {
   const yr = t => laDay(new Date(t)).slice(0, 4), y = w.t && yr(w.t), year = y && (y !== yr(Date.now()) || (Number.isFinite(when) && y !== yr(when)));   // the year when it isn't this one, or isn't the catch's
@@ -7921,7 +7925,7 @@ function drawCatches() {
   for (const e of catches) {
     if (!hasPos(e)) continue;
     const m = L.marker([e.lat, e.lon], { pane: 'marks', icon: L.divIcon({ className: '', html: `<div class="ck">${e.obs ? '👁' : '🎣'}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] }) });
-    m.bindTooltip(esc(e.obs ? `Conditions${e.seen && e.seen.cur ? ': current ' + SEEN_CUR[e.seen.cur] : ''}` : `${e.species}${e.count > 1 ? ' ×' + e.count : ''}`), { className: 'lbl', direction: 'right', offset: [12, 0] });
+    m.bindTooltip(esc(e.obs ? `${e.after ? `No bites, after ${afterText(e.after)}` : 'Conditions'}${e.seen && e.seen.cur ? ': current ' + SEEN_CUR[e.seen.cur] : ''}` : `${e.species}${e.count > 1 ? ' ×' + e.count : ''}`), { className: 'lbl', direction: 'right', offset: [12, 0] });
     m.on('click', ev => { L.DomEvent.stopPropagation(ev); if (measuring) { addRoutePt(L.latLng(e.lat, e.lon)); return; }
       if (onBoat(ev.originalEvent)) { map.fire('click', { latlng: boatM.getLatLng(), originalEvent: ev.originalEvent }); return; }   // the boat is on it: a tap there is about where the boat is now, never the old catch
       showEntry(e.id); });
@@ -7939,7 +7943,7 @@ function openForm(ll, src, entry = null, finding = false, fast = false) {   // l
   if (placing) placing.end(); savedOff(); if (entry && !finding && entry.cond && entry.cond.pend) finding = filling.get(entry.id) || false;   // (its first position may still be on its way; a place set by hand since is never looked for again)
   const last = store.get('logLast', {});
   form = { ll, src, entry, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
-    obs: !!(entry && entry.obs), seen: entry && entry.seen ? { ...entry.seen } : {},
+    obs: !!(entry && entry.obs), nb: daysOn() && !!(entry && entry.obs), after: (entry && entry.obs && entry.after) || null, seen: entry && entry.seen ? { ...entry.seen } : {},
     count: entry ? entry.count : 1, kept: entry ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb'),
     fast: fast && !entry, fixAt: src === 'gps' && ll && lastFix ? lastFix.t : 0, acc: null };
   // v0.36: Recent (the last five different fish logged, newest first), then Kyle's groups, then "Your fish" (typed ones), Other… and No fish
@@ -7951,7 +7955,7 @@ function openForm(ll, src, entry = null, finding = false, fast = false) {   // l
   $('#lfSpecies').innerHTML = grp('recent', 'Recent', recent) + LOG_GROUPS.map(([k, h, list]) => grp(k, h, list)).join('') + grp('yours', 'Your fish', yours)
     + '<button type="button" class="other" data-other="1">Other…</button><button type="button" class="obs" data-obs="1"><i class="ic ic-eye" aria-hidden="true"></i> No fish, just conditions</button>';
   $('#lfSpecies').scrollTop = 0;
-  form.other = false; $('#lfOther').value = ''; $('#lfOther').hidden = true;
+  form.other = false; $('#lfOther').value = ''; $('#lfOther').hidden = true; drawAfter();
   $('#lfBaitList').innerHTML = [...new Set([...store.get('logBaits', []), ...BAITS])].map(b => `<option value="${esc(b)}">`).join('');
   $('#methodList').innerHTML = [...new Set([...store.get('logMethods', []), ...METHODS])].map(b => `<option value="${esc(b)}">`).join('');
   const lure = entry || ((last.baitOf || last.species) === form.species ? last : {}); $('#lfBait').value = lure.bait || ''; $('#lfMethod').value = lure.method || '';   // (the last bait comes back with the fish it was for)
@@ -7971,6 +7975,26 @@ function openForm(ll, src, entry = null, finding = false, fast = false) {   // l
   if (finding) findMe(finding === true ? undefined : finding); else drawWhere();
   if (entry && !unread(entry.cond)) renderCond(entry.cond, ll || !pastOn() ? Date.parse(entry.t) : NaN); else refreshCond();
 }
+// ---------- a day with no bites (Kyle, Dec 25, 2026, from the pictures) ----------
+// Saved as a conditions report (e.obs) with the one thing it lacked: what they were after. Nothing is picked for them. A saved report opened again can be given its fish too (form.nb).
+function noBites(ll, src, finding) {
+  openForm(ll, src, null, finding); const f = form; f.obs = f.nb = true; quickOff(); formUI(); f.start = formNow(f); drawWhere();
+}
+function noBiteHere(e) {   // as Log a catch: the form opens at once, and GPS fills in the place
+  cardFrom = (e && e.currentTarget) || document.activeElement; if (lastFix && Math.abs(Date.now() - lastFix.t) < 30000) noBites(lastFix.ll, 'gps', false); else noBites(null, 'gps', true);
+}
+function drawAfter() {   // the fish they log or were after lately, newest first, then the two that are always there
+  const f = form, own = []; for (const e of catches) { const s = e.obs ? e.after : e.species; if (s && s !== ANY_FISH && !own.some(x => x.toLowerCase() === s.toLowerCase())) own.push(s); if (own.length >= LOG_RECENT) break; }
+  for (const s of AFTER_FIRST) if (own.length < LOG_RECENT && !own.includes(s)) own.push(s);
+  if (f.after && f.after !== ANY_FISH && !own.includes(f.after)) own.unshift(f.after);
+  $('#lfAfter').innerHTML = own.map(s => `<button type="button" data-a="${esc(s)}">${fishImg(s, 30, 'lfart')}${esc(s)}</button>`).join('') + `<button type="button" data-a="${ANY_FISH}">Anything that bites</button><button type="button" class="other" data-other="1">Another fish</button>`;
+  $('#lfAfterOther').value = ''; $('#lfAfterOther').hidden = true; $('#lfAfterList').innerHTML = SPECIES.map(s => `<option value="${esc(s)}">`).join('');
+}
+$('#lfAfter').onclick = e => {
+  const b = e.target.closest('button'), f = form, inp = $('#lfAfterOther'); if (!b || !f) return; const other = !!b.dataset.other;
+  f.after = other ? canonSpecies(inp.value) || null : b.dataset.a; f.afterOther = other; inp.hidden = !other; formUI(); if (other) inp.focus();
+};
+$('#lfAfterOther').addEventListener('input', e => { if (!form) return; form.after = canonSpecies(e.target.value) || null; form.afterOther = true; formUI(); });
 // ---------- where a catch was (Kyle, Dec 22: "Either use location, input cordinates, use existing spots, or drag and drop a pin on the map") ----------
 // The same for a new catch and a saved one. Everything here stays on the phone, like the rest of the log.
 const PLACE_FROM = { gps: 'your GPS position', edit: 'saved position', spot: 'the spot (from Spot match)', tap: 'the spot you tapped', mark: 'from My spots', typed: 'coordinates you typed', pin: 'the pin you placed' };
@@ -8141,8 +8165,16 @@ function formUI() {
   const oth = $('#lfSpecies button[data-other]'); if (oth) oth.classList.toggle('on', !form.obs && !!form.other && !known);
   const ob = $('#lfSpecies button[data-obs]'); if (ob) ob.classList.toggle('on', !!form.obs);
   for (const el of [$('#lfStep').closest('.lf-row'), $('#lfSize').closest('.lf-row')]) el.hidden = !!form.obs;   // no fish: no count, kept or size
-  $('#lfTitle').textContent = form.entry ? (form.obs ? 'Edit conditions' : 'Edit catch') : (form.obs ? 'Log conditions' : 'Log a catch');
-  $('#lfSave').textContent = form.entry ? 'Save changes' : form.obs ? 'Save conditions' : 'Save catch';
+  // a no-bite day: the question instead of the fish. A plain report opened to be changed shows both, so it can be given what they were after or still turned into the catch it was
+  const nb = !!form.nb && form.obs, plain = nb && !!form.entry && !form.entry.after, off = nb && !plain;
+  $('#lfAfterBox').hidden = !nb; $('#lfAfterNote').hidden = !!form.entry && !plain;
+  $('#lfAfterNote').textContent = plain ? 'Pick one to count this as a no-bite day in Patterns.' : 'Saved with the time, water, current and moon. It stays on this phone.';
+  $$('#lfAfter button').forEach(b => { const on = b.dataset.other ? !!form.afterOther : !form.afterOther && b.dataset.a === form.after; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  $('#lfSpecies').hidden = off; if (off) { $('#lfSpH').hidden = true; $('#lfOther').hidden = true; }
+  for (const id of ['#lfBait', '#lfMethod', '#lfPhoto']) $(id).closest('label').hidden = off;
+  $('.lfwhere').setAttribute('aria-label', nb ? 'Where you fished' : 'Where you caught it');
+  $('#lfTitle').textContent = form.entry ? (off ? 'Edit no-bite day' : form.obs ? 'Edit conditions' : 'Edit catch') : off ? 'No bites today' : form.obs ? 'Log conditions' : 'Log a catch';
+  $('#lfSave').textContent = form.entry ? 'Save changes' : off ? 'Save no-bite day' : form.obs ? 'Save conditions' : 'Save catch';
   $('#lfAskOld').textContent = form.ask === 'date' ? 'Save it anyway' : form.ask === 'gone' ? 'Leave it deleted' : 'Change the old one'; $('#lfAskNew').textContent = form.ask === 'date' ? 'Change the date' : form.ask === 'gone' ? 'Save it again' : 'Log it as a new catch';
   $('#lfAsk').hidden = !form.ask; $('#lfSave').hidden = !!form.ask || !!form.fast; $('#lfDelete').hidden = !form.entry || !!form.ask;
   for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']]) $$(id + ' button').forEach(b => b.classList.toggle('on', form.seen[k] === b.dataset.v));
@@ -8182,7 +8214,7 @@ $('#lfStep').onclick = e => { const b = e.target.closest('button[data-d]'); if (
 $('#lfTime').addEventListener('change', () => { if (form) refreshCond(); });
 $('#lfClose').onclick = () => { $('#logForm').hidden = true; form = null; keyBack(cardFrom); };
 // ---------- a new fish never replaces a saved catch (Kyle, Dec 23, 2026) ----------
-const oldName = e => `your ${e.obs ? 'conditions report' : spLow(e.species || 'fish')} from ${fmtStamp.format(new Date(e.t))}`;
+const oldName = e => `your ${e.obs ? (e.after ? 'no-bite day' : 'conditions report') : spLow(e.species || 'fish')} from ${fmtStamp.format(new Date(e.t))}`;
 const fishOf = f => f.obs ? 'obs' : `fish ${f.species || ''}`;
 const replaces = f => !!f.entry && fishOf(f) !== fishOf(f.entry) && f.sure !== fishOf(f);   // a different fish over a saved catch, and not the one they agreed to: a second catch, or a mistake put right?
 function askFirst(f) {
@@ -8209,14 +8241,14 @@ $('#logForm').addEventListener('click', e => { if (form && touchedAt(e) < form.q
 $('#logForm .lf-body').addEventListener('click', e => { if (e.target.closest('button')) askOff(); }, true);
 for (const ev of ['input', 'change']) $('#logForm .lf-body').addEventListener(ev, askOff, true);
 const FORM_TEXT = ['#lfSize', '#lfBait', '#lfMethod', '#lfNotes', '#lfSeenF', '#lfTime', '#lfLL'];
-const formNow = f => ({ fish: fishOf(f), count: f.count, kept: f.kept, unit: f.unit, cur: f.seen.cur, str: f.seen.str, color: f.seen.color, ...Object.fromEntries(FORM_TEXT.map(id => [id, $(id).value])) });
+const formNow = f => ({ fish: fishOf(f), after: f.after, count: f.count, kept: f.kept, unit: f.unit, cur: f.seen.cur, str: f.seen.str, color: f.seen.color, ...Object.fromEntries(FORM_TEXT.map(id => [id, $(id).value])) });
 function newInstead() {   // from the Edit form to a new catch, now and here. What was changed in the form comes along, with the fish it shows; nothing else of the saved one does, and that one stays as it was
   const f = form; if (!f || !f.entry || f.writing) return;
   const now = formNow(f), did = new Set(Object.keys(now).filter(k => now[k] !== f.start[k])), moved = f.src !== 'edit' && !!f.ll && !longAgo(f), other = $('#lfOther').value, thumb = $('#lfThumb').src, any = did.size > 0 || f.other || moved || !!f.photoJob;
   logHere(); const n = form; hush(n);
   if (any) {
     details();   // (what comes along has to show)
-    quickOff(); n.obs = f.obs; n.species = f.other ? f.species : f.species || n.species;
+    quickOff(); n.obs = f.obs; if (f.nb && f.obs && f.after) { n.nb = true; n.after = f.after; drawAfter(); } n.species = f.other ? f.species : f.species || n.species;
     for (const k of ['count', 'kept', 'unit']) if (did.has(k) && f[k] != null) n[k] = f[k];
     if (!n.obs && NO_KEEP[n.species]) n.kept = 'released';
     for (const k of ['cur', 'str', 'color']) if (did.has(k)) n.seen[k] = f.seen[k];
@@ -8279,12 +8311,12 @@ function entryOf(f, when) {   // the catch as the form shows it
     species: f.obs ? 'Conditions only' : f.species, count: f.obs ? 0 : f.count, kept: f.obs ? null : f.kept,
     size: !f.obs && Number.isFinite(size) && size > 0 ? { v: +size.toFixed(1), u: f.unit } : null,
     bait: $('#lfBait').value.trim().slice(0, 60), method: $('#lfMethod').value.trim().slice(0, 60), notes: $('#lfNotes').value.trim().slice(0, 2000), photo: f.again ? null : f.photo, cond: f.cond };
-  if (f.obs) e.obs = true; if (seen) e.seen = seen; return e;
+  if (f.obs) e.obs = true; if (f.obs && f.after) e.after = f.after; if (seen) e.seen = seen; return e;
 }
 // An edit puts only what was changed in its form on the entry as it's stored now, in one step: another open copy may have changed the rest meanwhile. Gives what was saved, or null when that catch is gone
 async function saveOver(f, e) {
   const b = f.base, differ = (x, y) => JSON.stringify(x || null) !== JSON.stringify(y || null), set = Object.keys({ ...b, ...e }).filter(k => k !== 'cond' && differ(e[k], b[k])), any = l => l.some(k => set.includes(k));
-  const WHERE = ['lat', 'lon', 'src'], FISH = ['species', 'count', 'kept', 'size', 'obs']; let out = null, old = null;
+  const WHERE = ['lat', 'lon', 'src'], FISH = ['species', 'count', 'kept', 'size', 'obs', 'after']; let out = null, old = null;
   await DB.mend(e.id, x => {
     const y = out = { ...x }, put = new Set(set); old = x.photo;
     if (any(['lat', 'lon'])) for (const k of WHERE) put.add(k);
@@ -8301,6 +8333,7 @@ async function saveOver(f, e) {
 async function saveForm(quick) {
   const f = form; if (!f || f.saving) return;   // (saving: a second tap)
   if (!f.obs && !f.species) { toast('Type the fish under “Other…”, or tap one of the buttons.'); $('#lfOther').hidden = false; $('#lfOther').focus(); return; }
+  if (f.obs && f.nb && !f.after && (!f.entry || f.entry.after || f.afterOther)) { toast(f.afterOther ? 'Type what you were after, or tap one of the buttons.' : 'Tap what you were after first.'); (f.afterOther ? $('#lfAfterOther') : $('#lfAfter button')).focus(); return; }
   if (!Number.isFinite(formWhen(f))) { toast('Enter the date and time first.'); $('#lfTime').focus(); return; }
   if (typedLeft(f)) return;
   if (replaces(f)) { askFirst(f); return; } if (ahead(f, formWhen(f))) { askDate(f, formWhen(f)); return; }
@@ -8320,14 +8353,15 @@ async function saveForm(quick) {
     if (old) { const pid = e.photo; e = await saveOver(f, e); if (!e) { if (pic) DB.delPhoto(pid).catch(() => {}); if (form === f) askGone(f); return; } } else await DB.put(e);
     const id = e.id, was = lates.get(id), seen = e.seen; if (late && e.cond === cond) addLater(e, late, reading); else if (was) { if (sameWhere(was, e)) was.write(); else lates.delete(id); }
     remember('logBaits', e.bait); remember('logMethods', e.method);
+    if (e.after && e.after !== ANY_FISH && !SPECIES.includes(e.after)) remember('logSpecies', e.after);   // (typed the same way next time, here and on a catch)
     if (!f.obs) { if (!SPECIES.includes(e.species)) remember('logSpecies', e.species); store.set('logLast', { species: e.species, kept: e.kept, bait: e.bait, method: e.method, unit: f.unit }); }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     $('#logForm').hidden = true; form = null; await loadCatches();
     const c = e.cond || {};
-    const msg = e.obs ? `${old ? `Changed ${oldName(e)}` : 'Saved your conditions report'}${seen ? ' · ' + seenText(seen) : ''}`
+    const msg = e.obs ? `${old ? `Changed ${oldName(e)}` : e.after ? `Saved your no-bite day, after ${afterText(e.after)}` : 'Saved your conditions report'}${seen ? ' · ' + seenText(seen) : ''}`
       : `${old ? `Changed ${oldName(e)}` : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}`}${c.sst ? ` · ${sstTxt(c)}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}${hasPos(e) ? '' : ' · no position yet'}${late ? ' · still reading the conditions' : ''}`;
     if (old) toast(msg, 4000);
-    else toastUndo(msg, async () => { try { await DB.del(e.id); if (e.photo) DB.delPhoto(e.photo).catch(() => {}); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } });   // v0.36: a new entry can be taken back
+    else toastUndo(msg, async () => { try { await DB.del(e.id); if (e.photo) DB.delPhoto(e.photo).catch(() => {}); await loadCatches(); toast(e.after ? 'Removed that no-bite day' : e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } });   // v0.36: a new entry can be taken back
   } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#lfSave').disabled = false; f.writing = false; if (form === f) { f.saving = null; formUI(); } }
 }
 $('#lfDelete').onclick = async () => {
@@ -8669,14 +8703,14 @@ $('#logCsv').onclick = () => {
   catchCsv();
 };
 function catchCsv() {   // every catch and its conditions, one row each (the panel's button and the Log book's Bring in, save out)
-  const head = ['date', 'time', 'species', 'count', 'kept', 'size', 'size_unit', 'bait', 'technique', 'notes', 'lat', 'lon', 'depth_ft', 'water_f', 'buoy_water_f', 'chlorophyll_mg_m3', 'current_kn', 'current_toward_deg', 'current', 'tide_ft', 'tide', 'tide_since', 'tide_swing_ft', 'tide_station', 'light', 'moon', 'moon_lit_pct', 'waves_ft', 'waves_s', 'waves_from_deg', 'wind_kn', 'wind_from_deg', 'gust_kn', 'near_spot', 'from_harbor', 'harbor_nm', 'harbor_bearing_t', 'cdfw_block', 'seen_current', 'seen_strength', 'seen_water_f', 'seen_color', 'filled_in_later'];
+  const head = ['date', 'time', 'species', 'count', 'kept', 'size', 'size_unit', 'bait', 'technique', 'notes', 'lat', 'lon', 'depth_ft', 'water_f', 'buoy_water_f', 'chlorophyll_mg_m3', 'current_kn', 'current_toward_deg', 'current', 'tide_ft', 'tide', 'tide_since', 'tide_swing_ft', 'tide_station', 'light', 'moon', 'moon_lit_pct', 'waves_ft', 'waves_s', 'waves_from_deg', 'wind_kn', 'wind_from_deg', 'gust_kn', 'near_spot', 'from_harbor', 'harbor_nm', 'harbor_bearing_t', 'cdfw_block', 'seen_current', 'seen_strength', 'seen_water_f', 'seen_color', 'filled_in_later', 'no_bite_after'];
   const rows = catches.slice().reverse().map(e => { const c = e.cond || {}, d = new Date(e.t), p = laParts(d);
     return [`${p.year}-${p.month}-${p.day}`, `${p.hour}:${p.minute}`, e.species, e.count, e.kept, e.size && e.size.v, e.size && e.size.u, e.bait, e.method, e.notes, e.lat, e.lon, c.depthFt, c.sst && c.sst.f, c.buoy && c.buoy.f, c.chl && c.chl.mg,
       c.cur && c.cur.kn, c.cur && c.cur.dir, c.cur && c.cur.word, c.tide && c.tide.ft, c.tide && tideWord(c.tide), c.tide && `${fmtHrs(c.tide.sinceMin)} after ${c.tide.since}`, c.tide && c.tide.swing, c.tide && c.tide.station,
       c.sun && c.sun.phase, c.moon && c.moon.name, c.moon && c.moon.lit, c.waves && c.waves.ft, c.waves && c.waves.s, c.waves && c.waves.dir, c.wind && c.wind.kn, c.wind && c.wind.dir, c.wind && c.wind.gust,
       c.spot && c.spot.n, c.port && c.port.n, c.port && c.port.nm, c.port && c.port.brg, c.block,
       e.seen && e.seen.cur && SEEN_CUR[e.seen.cur], e.seen && e.seen.str && SEEN_STR[e.seen.str], e.seen && e.seen.f, e.seen && e.seen.color && SEEN_COLOR[e.seen.color],
-      PAST_KEYS.filter(k => pastFilled(c, k)).map(k => PAST_CSV[k]).join(' ')].map(csvCell).join(','); });
+      PAST_KEYS.filter(k => pastFilled(c, k)).map(k => PAST_CSV[k]).join(' '), e.obs && e.after ? (e.after === ANY_FISH ? 'Anything' : e.after) : ''].map(csvCell).join(','); });
   download(`catch-log-${laDay(new Date())}.csv`, [head.join(','), ...rows].join('\n') + '\n', 'text/csv');
   toast('Spreadsheet saved. Keep it private: it has your exact catch spots.', 5000);
   toast('Exported. The file has exact positions: share it carefully.', 4000);
@@ -8783,7 +8817,7 @@ async function restoreFile(file, own) {   // own: the iPhone app's own copy
       count: e.obs === true ? 0 : okNum(e.count, 1, 999) ? Math.round(e.count) : 1, kept: e.obs === true ? null : ['kept', 'released', 'both'].includes(e.kept) ? e.kept : 'kept',
       size: e.size && okNum(e.size.v, 0, 5000) ? { v: e.size.v, u: e.size.u === 'in' ? 'in' : 'lb' } : null, bait: cleanStr(e.bait, 60), method: cleanStr(e.method, 60), notes: cleanStr(e.notes, 2000),
       photo: null, cond: sanitizeCond(e.cond) };
-    if (e.obs === true) entry.obs = true; const seen = sanitizeSeen(e.seen); if (seen) entry.seen = seen;
+    if (e.obs === true) { entry.obs = true; const after = cleanStr(e.after, 40); if (after) entry.after = after; } const seen = sanitizeSeen(e.seen); if (seen) entry.seen = seen;
     if (psrc) { try { entry.photo = await photoIn(psrc); } catch (err) { noPhoto++; } }
     try { await DB.put(entry); nc++; } catch (err) { bad++; } }
   const ng = groupsIn(d);
@@ -12172,7 +12206,7 @@ if (typeof window.sfcHomeStart === 'function') try {
       lastBackupAt: () => store.get('lastBackup', 0), get marks() { return marks; }, get nRoutes() { return routes.length; }, get nTracks() { return tracks.length; },
       csv: () => catchCsv(), gpx: () => plotterSend('gpx'), addSpots: () => $('#mineAdd').onclick(), saveSpot: () => { sheet(false); saveSpotHere(); },
       chartAt: (lat, lon) => { map.setView([lat, lon], Math.max(map.getZoom(), 13)); sheet(false); },
-      noBite: (lat, lon) => { openForm(L.latLng(lat, lon), 'spot'); form.obs = true; formUI(); },
+      noBiteHere, noBite: (lat, lon) => { if (daysOn()) { noBites(L.latLng(lat, lon), 'spot', false); return; } openForm(L.latLng(lat, lon), 'spot'); form.obs = true; formUI(); },
       spotMatch: sp => spotMatchRows(sp), SPOT_R, nm: (a, b) => nmBetween(L.latLng(a[0], a[1]), L.latLng(b[0], b[1])),
       fill: () => bookFill(), pastNote, pastOn, filledText, gapText, sstTxt, pastDone, pastOk, seenText, fmtDay: t => fmtStamp.format(new Date(t)) } });
 } catch (e) { console.error(e); try { if (typeof window.sfcHomeOff === 'function') window.sfcHomeOff(); } catch (e2) { console.error(e2); } document.body.classList.remove('homeon'); delete document.body.dataset.sec; for (const el of document.body.children) { el.inert = false; if (el.dataset.atHid) { el.removeAttribute('aria-hidden'); delete el.dataset.atHid; } } $('#home').hidden = $('#ports').hidden = true; window.sfcHome = null; }   // a mistake in Home: the app as it was (the map, the tab bar)

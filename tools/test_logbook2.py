@@ -311,8 +311,8 @@ async def main():
             check(f"{screen}_no_page_errors_backup", not errs, errs)
             await ctx.close()
 
-            # ======== slice 4: Patterns with counts ========
-            ctx, pg, errs, outside = await page(screen=screen)
+            # ======== slice 4: Patterns with counts, as it is with the days switch off (since Dec 25, 2026 Patterns counts days: tools/test_catch_patterns.py) ========
+            ctx, pg, errs, outside = await page(screen=screen, patch=[off("logDays")])
             await openlog(pg); await tap(pg, '.hlogtabs [data-lt=patterns]', 800); s = await st(pg)
             check(f"{screen}_patterns_opens_on_the_page_not_the_old_panel", s["pat"] and s["page"] and s["tabs"] == ["patterns"] and s["sheet"] == "closed", s)
             await shot(pg, f"patterns-{screen}")
