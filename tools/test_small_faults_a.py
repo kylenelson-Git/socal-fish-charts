@@ -125,6 +125,19 @@ class SpotFormats(unittest.TestCase):
         self.assertEqual(root.findtext('.//{*}name'), 'Samplemark 🌊')
         self.assertEqual(root.findtext('.//{*}desc'), 'A\nB')
 
+    def test_many_spot_dots_sit_below_public_map_markers(self):
+        panes = source_block(self.source, "for (const [n, z] of [['relief'", '\n')
+        renderer = source_block(self.source, 'const marksCanvas =', '\n')
+        order = js_value(f"""
+            const panes = {{}}, map = {{ createPane(name) {{ return panes[name] = {{ style: {{}} }}; }} }},
+                L = {{ canvas: options => options }};
+            {panes}
+            {renderer}
+            const z = key => panes[key].style.zIndex;
+            console.log(JSON.stringify([z(marksCanvas.pane), z('tags'), z('places'), z('marks')]));
+        """)
+        self.assertLess(order[0], min(order[1:]))
+
 
 class Navigation(unittest.TestCase):
     def dashboard(self, *, speed=0, course=None, distance=12, accuracy=5):

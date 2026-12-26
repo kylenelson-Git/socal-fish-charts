@@ -396,7 +396,7 @@ function scaleNm() {   // a thin line of nautical miles, true at the middle of t
   el.textContent = `${n} nm`; el.style.width = `${(n / nm * 100).toFixed(1)}px`;
 }
 map.whenReady(scaleNm); map.on('zoomend moveend resize', scaleNm);
-for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['doubt', 385], ['wind', 390], ['cur', 400], ['lines', 420], ['pipes', 425], ['tags', 428], ['places', 430], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;   // Dec 14 review, item 8: the buoy temperature tags, bait barges and landing marks ('tags') sit just under the town names; the user's own marks, boat and pins stay on top
+for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['doubt', 385], ['wind', 390], ['cur', 400], ['lines', 420], ['pipes', 425], ['spotDots', 427], ['tags', 428], ['places', 430], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;   // Dec 14 review, item 8: the buoy temperature tags, bait barges and landing marks ('tags') sit just under the town names; the user's own marks, boat and pins stay on top
 for (const n of ['water', 'depth', 'doubt', 'cur']) map.getPane(n).style.pointerEvents = 'none';
 
 // NOAA's services render each tile on request: we ask for the tile's exact Web Mercator box, at the screen's pixel density.
@@ -3021,7 +3021,8 @@ function keptRows(draw) {   // draws the list again after another copy changed i
   for (const li of open) { const m = rowOf.get(li), same = [...ul.children].find(x => x !== li && rowOf.get(x) === m); if (same) same.replaceWith(li); else ul.insertBefore(li, ul.children[rows.indexOf(li)] || null); }   // (its spot was deleted there: Save says so)
   if (on) { a.focus({ preventScroll: true }); if (sel) a.setSelectionRange(...sel); }
 }
-const marksCanvas = L.canvas({ pane: 'marks', padding: .2 });
+// Many saved spots share one interactive canvas below the individually tappable map markers.
+const marksCanvas = L.canvas({ pane: 'spotDots', padding: .2 });
 function drawMarks() {
   marksL.clearLayers();
   const many = marks.length > 250;
