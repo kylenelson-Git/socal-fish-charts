@@ -8,7 +8,7 @@ html[data-sd="night"][data-sd] body :is(.card, #toast, #sheet, #logForm, #fbForm
 html[data-sd="nv"] { --wc-edge: #B23000; --wc-ochre: #E05A00; }   /* (raw: most of the frame goes through the red filter, home.css) */
 
 /* a panel or a button that stands free on the map: a 2-point edge. Where today's edge is 1 point, the padding gives the other back */
-html[data-sd][data-sd] body :is(#top button.pname, .stamp, #views, #tools button, #ndAct button, .wb, #btnFc, #fcNow, #fcRow button, #wbShelf, #difDays, #recPill, #tipStrip, #toast, #routebar, #anchorBar, #credCard, .card, #logForm, #fbForm) { border: 2px solid var(--wc-edge); border-radius: var(--wc-r); box-shadow: none; }
+html[data-sd][data-sd] body :is(#top button.pname, #hchat, .stamp, #views, #tools button, #ndAct button, .wb, #btnFc, #fcNow, #fcRow button, #wbShelf, #difDays, #recPill, #tipStrip, #toast, #routebar, #anchorBar, #credCard, .card, #logForm, #fbForm) { border: 2px solid var(--wc-edge); border-radius: var(--wc-r); box-shadow: none; }
 html[data-sd][data-sd] body #navBack { border-radius: var(--wc-r); }   /* (the way back to Go To keeps the course line's color on its edge) */
 html[data-sd="nv"][data-sd] body #views#views { border-color: #D41900; }   /* (its key keeps real colors, so the panel isn't filtered) */
 html[data-sd][data-sd] body button.pname .phome { width: 40px; height: 40px; }

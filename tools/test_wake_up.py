@@ -110,7 +110,7 @@ async def main(more=False):   # more: the two parts test_wake_month.py runs
               for (let i = 0; i < d.length; i += 4 * 97) if (d[i + 3] > 120 && d[i + 3] < 220) { if (d[i + 1] > d[i] && d[i + 1] > d[i + 2]) o.calm++; else if (d[i] > d[i + 1] + 40) o.gale++; } } return o; }"""
             look = lambda: pg.evaluate("document.querySelector('#wxLabel').innerText"); a, px = await look(), await pg.evaluate(PX); check("4_at_first_calm_and_now", "Fri" in a and "now" in a and px["calm"] > 50 and px["gale"] == 0, [a, px])
             all_new = lambda px: px["gale"] > 50 and px["calm"] == 0
-            net.up = False; await later(pg, net, LA(12, 5, 30)); a, px = await look(), await pg.evaluate(PX); check("4_left_open_the_colors_and_the_label_move_on_together", a == "Sat 5 AM · now" and all_new(px), [a, px])
+            net.up = False; await later(pg, net, LA(12, 5, 30)); a, px = await look(), await pg.evaluate(PX); check("4_left_open_the_colors_and_the_label_move_on_together", a == "Sat 5 AM · forecast from Fri" and all_new(px), [a, px])
             await shot(pg, "readings-w4-wind.png"); await ctx.close()
             net.up = True; ctx = await phone(net); pg = await opened(ctx, net, LA(11, 13)); await go(pg, "map"); await pg.wait_for_timeout(700); await pg.evaluate("document.querySelector('#modes [data-mode=wind]').click()"); await pg.wait_for_timeout(1500)
             net.up = False; await pg.clock.set_system_time(LA(12, 5, 30)); await pg.touchscreen.tap(120, 430); await pg.wait_for_timeout(700)   # tapped before the half-minute check
@@ -148,7 +148,7 @@ async def main(more=False):   # more: the two parts test_wake_month.py runs
             net.up = False; await later(pg, net, FIX + H(9.5)); check("6_still_there_11_hours_later", await pg.evaluate(TAGS) == n, await pg.evaluate(TAGS))
             await go(pg, "plan"); await pg.wait_for_timeout(400); facts = await pg.evaluate("document.querySelector('#nowFacts').innerText"); check("6_and_on_plan_with_their_age", "Waves" in facts and "h old" in facts, facts)
             await later(pg, net, FIX + H(17)); facts = await pg.evaluate("document.querySelector('#nowFacts').innerText"); qc = await pg.evaluate("document.querySelector('#qcNote').innerText"); check("6_18_hours_old_isnt_plans_conditions_now", facts.strip() == "" and "over 12 hours old" in qc, [facts, qc[:120]])
-            await go(pg, "map"); await pg.wait_for_timeout(500); check("6_or_the_wind_views", await pg.evaluate(TAGS) == 0, await pg.evaluate(TAGS)); check("6_where_the_forecast_still_shows", "now" in await pg.evaluate("document.querySelector('#wxLabel').innerText") and await pg.evaluate("document.querySelectorAll('.leaflet-wind-pane canvas').length") > 0)
+            await go(pg, "map"); await pg.wait_for_timeout(500); check("6_or_the_wind_views", await pg.evaluate(TAGS) == 0, await pg.evaluate(TAGS)); check("6_where_the_forecast_still_shows", "forecast from Fri" in await pg.evaluate("document.querySelector('#wxLabel').innerText") and await pg.evaluate("document.querySelectorAll('.leaflet-wind-pane canvas').length") > 0)
             await shot(pg, "readings-w6-wind.png"); await go(pg, "home"); await pg.wait_for_timeout(400); w = await pg.evaluate(CELL, "Waves"); check("6_or_homes", "Over 12 h old" in w, w); check("6_no_errors", not pg.errs, pg.errs); await ctx.close()
             net = Net(); net.nws = False; ctx = await phone(net, 3); pg = await opened(ctx, net, FIX); await go(pg, "plan"); await pg.wait_for_timeout(400); net.up = False; await wake(pg, net, FIX + H(24)); facts = await pg.evaluate("document.querySelector('#nowFacts').innerText")
             check("6_woken_a_day_later_with_no_signal", facts.strip() == "", facts); await ctx.close()
@@ -180,7 +180,7 @@ async def main(more=False):   # more: the two parts test_wake_month.py runs
             net = Net(); net.files = []; ports = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "data-2026-12-11", "spots.json")))["ports"]; ctx = await phone(net, next(i for i, q in enumerate(ports) if q.get("mx"))); pg = await opened(ctx, net, FIX)
             pg.on("request", lambda r: net.files.append(r.url)); await go(pg, "plan"); await pg.wait_for_timeout(500); await wake(pg, net, FIX + H(20)); say = await card(pg, "wind"); now = await pg.evaluate(STRIP); net.files.clear()
             await pg.evaluate("document.querySelector('[data-card=wind] .hcbtn').click()"); await pg.wait_for_timeout(900)
-            check("1_in_ensenada_the_tap_asks_for_the_wind_map_again", "Tap to load a new one" in say and sum("data/wind.json" in u for u in net.files) == 1 and net.n("/gridpoints/") + net.n("/zones/") == 0, [say, net.files]); check("1_and_its_strip_starts_from_now", now and now[0][:2] == ["Sat", "10a"], now[:2])
+            check("1_in_ensenada_the_tap_asks_for_the_wind_map_again", "The newest forecast is 21 hours old." in say and sum("data/wind.json" in u for u in net.files) == 1 and net.n("/gridpoints/") + net.n("/zones/") == 0, [say, net.files]); check("1_and_its_strip_starts_from_now", now and now[0][:2] == ["Sat", "10a"], now[:2])
             check("5_ensenadas_tides_are_there", len(await pg.evaluate(TIDES)) > 3, await pg.evaluate(BOAT)); check("1_no_errors_in_ensenada", not pg.errs, pg.errs); await ctx.close()
 
         ran = set(sys.argv[2:])
