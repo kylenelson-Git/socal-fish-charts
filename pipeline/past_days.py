@@ -115,8 +115,11 @@ class Kept:
         except Refused as e: print(f"::warning::past days, {p}: {e}"); return []
         return [d for d in days if (a <= mur_time(d) <= b if p == "sst" else a <= span(d)[0] <= b)]
     def whole(self, day):
-        """Every part of this date is in the copies: a damaged file can be made again without losing one."""
-        return all(self.days(p, [day]) for p in PARTS) and mur_time(day) in self.read("sst")[0]["time"]
+        """The copies give every part of this date in full: a damaged file can be made again without losing any of it."""
+        if not all(self.days(p, [day]) for p in PARTS) or self.gaps: return False
+        try: x = {p: (get_radar(self, [day], p) if p in RADAR else {"sst": get_sst, "obs": get_obs}[p](self, [day]))[0].get(day) for p in PARTS}
+        except Exception as e: print(f"::warning::past days, {day}: {type(e).__name__}: {e}"); return False  # noqa: BLE001
+        return all(x.values()) and all(whole({**x, "nh": span(day)[1]}, p) for p in PARTS)
     def look(self, p, day):
         """How old the date was when this copy was made, by the newest thing in it (a map of the temperature comes a day later): looking again at a copy that has stopped is not a second look."""
         n = (dt.datetime.fromtimestamp(self.read(p)[2], LA).date() - day).days + (p == "sst")
@@ -382,7 +385,7 @@ def lay_over(old, new):
     box[n > 0] = n[n > 0]; return {**old, "n": int((q > 0).sum()), "f10": pack_sst(q)}
 
 def better(p, old, new, nh, fill=False):
-    """The part to keep: a second look adds and improves, and never takes readings away. `fill` (radar from the kept record, whose hours are never corrected later): it only adds."""
+    """The part to keep: a second look adds and improves, and never takes readings away. `fill` (radar from the kept record, after a full look: its hours aren't corrected later): it only adds."""
     if not old: return new
     if p == "sst": return new if new["n"] >= .98 * old["n"] else lay_over(old, new) or old
     if p == "obs":
@@ -488,7 +491,7 @@ def update(root, today, cap=12, kept=None):
                 if kept:
                     a = min(a, kept.look(p, day))
                     if p in d and a < d.get("asked", {}).get(p, -1): continue      # an older copy than the one this came from
-                d[p] = better(p, d.get(p), got[day], d["nh"], bool(kept)); d.get("tries", {}).pop(p, None)
+                d[p] = better(p, d.get(p), got[day], d["nh"], bool(kept) and p in d.get("asked", {})); d.get("tries", {}).pop(p, None)
                 if p == "sst" or newest >= d["t0"] + (d["nh"] - 2) * 3600: d.setdefault("asked", {})[p] = a      # the server's data runs past the end of the date: a full look
             elif not kept and (day in bad or past):      # (a copy without a date says nothing about it)
                 t = d.setdefault("tries", {}).setdefault(p, [0, 0, ""])
