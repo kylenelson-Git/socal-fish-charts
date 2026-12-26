@@ -10264,7 +10264,10 @@ function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, l
 const spotLines = text => String(text).split(/\r?\n/).flatMap(l => {
   if (!l.includes(';')) return [l]; const parts = l.split(';'), all = parts.join(', '), read = (t, from) => parseLine(ocrFix(t), false, from), r = read(all); if (!r && posLike(all.replace(/\s+/g, ' ')) && !parts.some(t => read(t))) return [all]; if (!r || read(all, r.k + r.f) || parts.filter(t => read(t)).length > 1 || parts.filter(across).length > 1) return parts;
   return r.two || !parts.some(t => { const o = read(t); return o && !elseWhere(r, o); }) ? [all] : parts; });
-const parseSpots = text => parseBlock(spotLines(text).map(t => ({ t, c: null })));
+function parseSpots(text) {
+  const bad = [], table = parseTable(text, bad);
+  return table ? { spots: table, bad } : parseBlock(spotLines(text).map(t => ({ t, c: null })));
+}
 // A position in a file is read whole or not at all: "33-17.400" is never cut short to 33, and one that isn't certain is left out and counted, never guessed.
 const plainDeg = v => typeof v === 'number' ? v : /^\s*[-+]?\d+(?:\.\d*)?(?:e[-+]?\d+)?\s*$/i.test(v || '') ? +v : NaN;
 function cellDeg(v, isLon) {   // one latitude or longitude in a table: { v: degrees, bare: no sign and no letter, whole: whole degrees only }; null: not certain, or south or east
@@ -10274,7 +10277,7 @@ function cellDeg(v, isLon) {   // one latitude or longitude in a table: { v: deg
   const [, h1, sign, d, mi, se, h2] = m, h = h1 || h2, dot = x => x.includes('.'); if (h && h !== (isLon ? 'W' : 'N')) return null;
   if (isLon ? sign === '+' && !h : sign === '-') return null;   // this coast: north and west
   if ((mi && (dot(d) || +mi >= 60)) || (se && (dot(mi) || +se >= 60))) return null;
-  return { v: (+d + (mi || 0) / 60 + (se || 0) / 3600) * (isLon ? -1 : 1), bare: !h && !sign, whole: !mi && !dot(d) };
+  return { v: (+d + (mi || 0) / 60 + (se || 0) / 3600) * (isLon ? -1 : 1), bare: !h && !sign, whole: !mi && !dot(d), minutes: !!mi && !dot(mi) && !se };
 }
 const leftTxt = (n, what = 'place', why = 'outside the app’s area, or the position couldn’t be read') => n ? ` ${n.toLocaleString('en-US')} ${what}${n === 1 ? ' was' : 's were'} left out: ${why}.` : '';
 // files other apps make: Google Maps saved places and anything else in GeoJSON; a spreadsheet saved as CSV with named columns; KMZ
@@ -10292,21 +10295,102 @@ function parseGeo(text) {
   }
   return out;
 }
-function parseTable(text) {   // CSV (or tab-separated) with a header row naming the latitude and longitude columns; null if it isn't one
+function parseTable(text, bad = null) {   // CSV (or tab-separated) with a header row naming the latitude and longitude columns; null if it isn't one
   const rows = String(text).replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim()); if (rows.length < 2) return null;
   const sep = (rows[0].match(/\t/g) || []).length ? '\t' : (rows[0].match(/;/g) || []).length > (rows[0].match(/,/g) || []).length ? ';' : ',';
   let torn = false;   // the row just cut ended inside quotes: a note with a line break in it
   const cut = l => { const out = []; let cur = '', q = false; for (let i = 0; i < l.length; i++) { const ch = l[i]; if (q) { if (ch === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; } else if (ch === '"' && !cur.trim()) q = true; else if (ch === sep) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); torn = q; return out.map(x => x.trim()); };
   const head = cut(rows[0]).map(h => h.toLowerCase()), col = re => head.findIndex(h => re.test(h));
-  const iLa = col(/^(lat|latitude|y)(\s*\(.*\))?$/), iLo = col(/^(lon|lng|long|longitude|x)(\s*\(.*\))?$/); if (iLa < 0 || iLo < 0) return null;
-  if (head.some((h, i) => i !== iLa && i !== iLo && (/^(lat|lon|lng).*(min|sec)/.test(h) || (i === iLa + 1 && /^min/.test(h))))) return null;   // minutes in a column of their own: read as a pasted list is
-  const iN0 = col(/^(name|title|waypoint|label|spot|mark)$/), iN = iN0 < 0 ? col(/name/) : iN0, iD = col(/^(desc|description|notes?|comments?)$/), out = [];
-  const flip = (i, re) => new RegExp(`\\((?:[^)]*[^a-z)])?(?:${re})\\)`).test(head[i]), east = flip(iLo, 'e|east'), south = flip(iLa, 's|south'), side = (c, i) => i !== iN && i !== iD && /^(?:n|s|e|w|north|south|east|west)$/i.test(c[i] || '') ? ` ${c[i][0]}` : '';   // (N or S, E or W in a column of their own, after the numbers or in the heading)
-  const list = rows.slice(1, 5001).map(l => { const cont = torn, c = cut(l); if (cont) torn = !torn; return { c, cont, la: cellDeg((c[iLa] || '') + side(c, iLa + 1), false), lo: cellDeg((c[iLo] || '') + side(c, iLo + 1), true) }; });
+  // Read whole labels. A direction or axis binds a part even if the columns are out of order.
+  // Without one, a part has to follow the coordinate (or its direction or previous part).
+  const key = h => h.replace(/[\s_.\-()/\[\]]/g, '').replace(/['′]{2}|[″”"]/g, 'sec').replace(/['′’]/g, 'min');
+  const axis = s => /^(?:lat|latitude|latitud|y)$/.test(s) ? 0 : /^(?:lon|long|lng|longitude|longitud|x)$/.test(s) ? 1 : -1;
+  const side = s => /^(?:n|north|norte)$/.test(s) ? 0 : /^(?:w|o|west|oeste)$/.test(s) ? 1 : -1;
+  const unit = k => {
+    const m = /^(.*?)(?:arc)?(minutes?|minutos?|mins?|seconds?|segundos?|secs?|segs?)(?:de|of)?(.*)$/.exec(k);
+    const label = t => !t || axis(t) >= 0 || side(t) >= 0 || /^(?:s|south|sur|e|east|este)$/.test(t);
+    return m && label(m[1]) && label(m[3]) ? m : null;
+  };
+  const coords = [{}, {}];
+  let last = -1, unsure = false;
+  for (const [i, h] of head.entries()) {
+    const k = key(h), plain = key(h.replace(/[(\[][^)\]]*[)\]]$|[′'″”"]+$/, ''));
+    const base = axis(plain.replace(/(?:°|º|deg|degrees?|grados?|north|norte|west|oeste)$/, ''));
+    const dir = /^(?:ns|sn|nortesur|northsouth)$/.test(k) ? 0 : /^(?:ew|we|eo|oe|eastwest|esteoeste)$/.test(k) ? 1 : -1;
+    let which = -1, field;
+    if (base >= 0 && !/^(?:min|sec|minutes?|seconds?|minutos?|segundos?)$/.test(k.slice(plain.length))) {
+      which = base; field = 'deg';
+    } else if (dir >= 0) { which = dir; field = 'dir'; }
+    else {
+      // "(N)" can specify an axis, "(s)" or "[arcsec]" just repeats a unit.
+      const tag = k.slice(plain.length), bare = unit(plain);
+      let m = unit(k);
+      if (bare && tag && (bare[1] || bare[3]) && side(tag) >= 0) {
+        if (axis(bare[1] || bare[3]) !== side(tag)) unsure = true;
+        m = bare;
+      } else if (bare && tag && side(tag) < 0 && axis(tag) < 0) {
+        if (!/^(?:s|m|(?:arc)?(?:mins?|minutes?|minutos?|secs?|seconds?|segs?|segundos?))$/.test(tag)) unsure = true;
+        m = bare;
+      }
+      if (!m) {
+        if (unit(k.replace(/[°º0-9]+$/, '')) || /^(?:lat|lon|lng|long|latitude|longitude|latitud|longitud)[ms]$/.test(k)) unsure = true;
+        last = -1; continue;
+      }
+      const before = m[1], after = m[3];
+      if (before && after && (axis(before) < 0 || axis(before) !== side(after))) { unsure = true; continue; }
+      const label = before || after;
+      which = !label ? last : Math.max(axis(label), side(label));
+      field = m[2][0] === 'm' ? 'min' : 'sec';
+      if (which < 0 && (!label || /^(?:s|south|sur|e|east|este)$/.test(label))) unsure = true;
+    }
+    if (which >= 0) {
+      if (coords[which][field] != null) unsure = true;
+      else coords[which][field] = i;
+    }
+    last = which;
+  }
+  if (coords.some(x => x.deg == null)) return null;
+  const iN0 = col(/^(name|nombre|title|waypoint|label|spot|mark)$/), iN = iN0 < 0 ? col(/name/) : iN0, iD = col(/^(desc|description|notes?|comments?|notas?)$/), out = [];
+  const flip = (i, re) => new RegExp(`\\((?:[^)]*[^a-z)])?(?:${re})\\)`).test(head[i]);
+  const read = (c, { deg, dir, min, sec }, index) => {
+    const lon = index === 1, h = dir ?? (deg + 1), letter = (c[h] || '').toLowerCase();
+    const v = cellDeg(c[deg].replace(/grados?/gi, '°').replace(/minutos?/gi, 'min').replace(/segundos?/gi, 'sec')
+      .replace(/norte/gi, 'N').replace(/(^|[^a-z])o(?:este)?(?![a-z])/gi, '$1W'), lon);
+    if (!v || (v.bare && flip(deg, lon ? 'e|east|este' : 's|south|sur'))) return null;
+    if (dir != null && letter && side(letter) !== index) return null;
+    // An unnamed direction next to the coordinate can also put it outside the area.
+    if (dir == null && h !== iN && h !== iD && (lon ? /^(?:e|east|este)$/ : /^(?:s|south|sur)$/).test(letter)) return null;
+    const amount = (i, re) => {
+      const x = c[i].replace(re, '').trim().replace(',', '.');
+      return /^\d{1,2}(?:\.\d+)?$/.test(x) && +x < 60 ? x : null;
+    };
+    const mi = min == null ? null : amount(min, /(?:[′']|min(?:utes?|utos?)?\.?)$/i);
+    const se = sec == null ? null : amount(sec, /(?:[″"]|sec(?:onds?)?\.?|seg(?:undos?)?\.?)$/i);
+    if ((min != null && !mi) || (sec != null && !se)) return null;
+    // A fractional last part already completes a coordinate. Keep it for the review card.
+    if (mi && !v.whole) return { ...v, two: true };
+    const sign = lon ? -1 : 1;
+    if (mi) { v.v += sign * mi / 60; v.whole = false; v.minutes = !mi.includes('.'); }
+    if (se && !v.minutes) return { ...v, two: true };
+    if (se) v.v += sign * se / 3600;
+    return v;
+  };
   out.left = 0; if (rows.length > 5001) out.of = rows.length - 1;
-  for (const { c, cont, la: a, lo: o } of list) { const la = a ? a.v : NaN, lo = o ? o.v : NaN;
-    if (!a || !o || !inBox(la, lo) || (a.whole && o.whole) || (o.bare && east) || (a.bare && south)) { if (c.some(x => x) && !(cont && !a && !o)) out.left++; continue; }   // (a longitude with no minus and no letter is west, as every one here is; only one that says east isn't)
-    const note = iD >= 0 ? (c[iD] || '').slice(0, 300) : ''; out.push({ name: iN >= 0 ? (c[iN] || '').slice(0, 60) : '', lat: +la.toFixed(6), lon: +lo.toFixed(6), ...(note ? { note } : {}) }); }
+  const omit = at => { out.left++; if (bad) bad.push(rows[at]); };
+  if (bad && out.of) for (let at = 5001; at < rows.length; at++) omit(at);
+  for (let at = 1; at < Math.min(rows.length, 5001); at++) {
+    const cont = torn, c = cut(rows[at]);
+    if (cont) { torn = !torn; continue; }
+    if (!c.some(Boolean)) continue;
+    // Several files can share a review card. Another header may change the order of the columns.
+    if (!/\d/.test(rows[at]) && c.some(x => axis(key(x.toLowerCase())) >= 0)) unsure = true;
+    if (c.length !== head.length) { omit(at); continue; }
+    const a = read(c, coords[0], 0), o = read(c, coords[1], 1);
+    if (!a || !o || !inBox(a.v, o.v) || (a.whole && o.whole)) { omit(at); continue; }
+    const note = iD >= 0 ? c[iD].slice(0, 300) : '';
+    out.push({ name: iN >= 0 ? c[iN].slice(0, 60) : '', lat: +a.v.toFixed(6), lon: +o.v.toFixed(6), ...(note ? { note } : {}),
+      ...(unsure || a.two || o.two ? { two: true } : {}), ...(bad ? { at, f: 2, raw: rows[at] } : {}) });
+  }
   return out;
 }
 async function unzipKml(buf) {   // KMZ is a zipped KML: find the first .kml inside and unpack it with the browser's own unzipper
