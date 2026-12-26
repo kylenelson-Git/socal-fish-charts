@@ -90,7 +90,16 @@ class SpotFormats(unittest.TestCase):
         cls.bounds = source_block(cls.source, 'const inBox =', '\n')
         cls.spot_line = cls.bounds + '\n' + source_block(cls.source, 'const LATR =', '// Lists copied from another app')
         cls.gpx = source_block(cls.source, 'function download(', 'const fileSafe =')
-        cls.table = cls.gpx + '\n' + cls.bounds + '\n' + source_block(cls.source, 'const plainDeg =', 'async function unzipKml')
+        cls.types = source_block(cls.source, 'const TYPES =', '\n')
+        cls.table = '\n'.join((cls.gpx, cls.bounds, cls.types, source_block(cls.source, 'const plainDeg =', 'async function unzipKml')))
+        cls.plotter = source_block(cls.source, 'function plotterFile(', 'function plotterUI(')
+
+    def plotter_fixture(self, marks):
+        return f"""
+            const marks = {json.dumps(marks)}, routes = [], tracks = [], gpsC = () => '',
+                L = {{ latLng: () => null }}, esc = String, markDesc = mark => mark.note || '';
+            {self.plotter}
+        """
 
     def test_copied_names_that_are_numbers(self):
         names = js_value(self.spot_line + """
@@ -137,6 +146,25 @@ class SpotFormats(unittest.TestCase):
             console.log(JSON.stringify([z(marksCanvas.pane), z('tags'), z('places'), z('marks')]));
         """)
         self.assertLess(order[0], min(order[1:]))
+
+    def test_own_spreadsheets_keep_hazard_icons_and_names(self):
+        marks = [{'name': '-150 edge', 'lat': 33.0678, 'lon': -118.9895, 'type': 'hazard'},
+                 {'name': "'-150 edge", 'lat': 33.0679, 'lon': -118.9896, 'type': 'reef'}]
+        result = js_value(self.table + self.plotter_fixture(marks) + """
+            console.log(JSON.stringify(parseTable(plotterFile('csv'))));
+        """)
+        self.assertEqual(result, marks)
+
+    def test_kml_carries_the_waypoint_icon(self):
+        marks = [{'name': 'Sample hazard', 'lat': 33.0678, 'lon': -118.9895, 'type': 'hazard'}]
+        xml = js_value(self.gpx + self.types + self.plotter_fixture(marks) + "console.log(JSON.stringify(plotterFile('kml')));")
+        root = ET.fromstring(xml)
+        self.assertEqual(root.findtext('.//{*}Data[@name="spotType"]/{*}value'), 'hazard')
+
+    def test_export_picker_identifies_gpx_for_round_trips(self):
+        html = (WEB / 'index.html').read_text(encoding='utf-8')
+        picker = source_block(html, 'id="plotBox"', 'id="plotGpx"')
+        self.assertIn('Use GPX to bring back routes and tracks.', picker)
 
 
 class Navigation(unittest.TestCase):

@@ -246,6 +246,7 @@ function download(name, text, type) {   // resolves true once the file is saved 
   return Promise.resolve(true);
 }
 const xmlFileText = s => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu, '');   // XML 1.0 permits tabs, newlines and carriage returns
+const plotterCsvHeader = '"Name",Latitude,Longitude,Position,Type,Note,Saved';   // the quoted first heading identifies files with reversible spreadsheet escapes
 const gpxWrap = body => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Saltwater Dashboard" xmlns="http://www.topografix.com/GPX/1/1">\n${xmlFileText(body)}\n</gpx>\n`;
 const fileSafe = s => String(s).replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'export';
 
@@ -3098,12 +3099,12 @@ $('#p-marks').addEventListener('click', e => {
 // apps. On a phone the share sheet takes the file (AirDrop, Files, a card reader); elsewhere it downloads. Nothing is uploaded.
 function plotterFile(kind) {
   if (kind === 'csv') {   // spots only, one row each, for Excel, Numbers or Google Sheets
-    const q = v => { v = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v;   // v0.18.4: a name like =HYPERLINK(...) stays text in Excel
+    const q = v => { v = String(v == null ? '' : v); if (/^[=+\-@\t\r']/.test(v)) v = "'" + v;   // Excel reads these as text; escape a leading apostrophe too so it comes back whole
       return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
-    return '\ufeff' + ['Name,Latitude,Longitude,Position,Type,Note,Saved'].concat(marks.map(m => [q(m.name || 'Spot'), m.lat.toFixed(6), m.lon.toFixed(6), q(gpsC(L.latLng(m.lat, m.lon))), q((TYPES[m.type] || TYPES.pin)[1]), q(markDesc(m)), q((m.t || '').slice(0, 10))].join(','))).join('\r\n') + '\r\n';
+    return '\ufeff' + [plotterCsvHeader].concat(marks.map(m => [q(m.name || 'Spot'), m.lat.toFixed(6), m.lon.toFixed(6), q(gpsC(L.latLng(m.lat, m.lon))), q((TYPES[m.type] || TYPES.pin)[1]), q(markDesc(m)), q((m.t || '').slice(0, 10))].join(','))).join('\r\n') + '\r\n';
   }
   if (kind === 'kml') {
-    const pt = m => `  <Placemark><name>${esc(m.name || 'Spot')}</name><description>${esc(markDesc(m) || (TYPES[m.type] || TYPES.pin)[1])}</description><Point><coordinates>${m.lon},${m.lat},0</coordinates></Point></Placemark>`;
+    const pt = m => `  <Placemark><name>${esc(m.name || 'Spot')}</name><description>${esc(markDesc(m) || (TYPES[m.type] || TYPES.pin)[1])}</description><ExtendedData><Data name="spotType"><value>${TYPES[m.type] ? m.type : 'pin'}</value></Data></ExtendedData><Point><coordinates>${m.lon},${m.lat},0</coordinates></Point></Placemark>`;
     const line = (name, pts) => `  <Placemark><name>${esc(name || 'Line')}</name><LineString><tessellate>1</tessellate><coordinates>${pts.map(p => `${p[1]},${p[0]},0`).join(' ')}</coordinates></LineString></Placemark>`;
     const body = [...marks.map(pt), ...routes.map(r => line(r.name, r.pts)), ...tracks.map(t => line(t.name, t.pts))].join('\n');
     return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>My fishing spots</name>\n${xmlFileText(body)}\n</Document>\n</kml>\n`;
@@ -10313,6 +10314,7 @@ const spotLines = text => String(text).split(/\r?\n/).flatMap(l => {
 const parseSpots = text => parseBlock(spotLines(text).map(t => ({ t, c: null })));
 // A position in a file is read whole or not at all: "33-17.400" is never cut short to 33, and one that isn't certain is left out and counted, never guessed.
 const plainDeg = v => typeof v === 'number' ? v : /^\s*[-+]?\d+(?:\.\d*)?(?:e[-+]?\d+)?\s*$/i.test(v || '') ? +v : NaN;
+const fileSpotType = v => { const label = String(v ?? '').trim().toLowerCase(); return Object.keys(TYPES).find(k => label === k || label === TYPES[k][1].toLowerCase()); };
 function cellDeg(v, isLon) {   // one latitude or longitude in a table: { v: degrees, bare: no sign and no letter, whole: whole degrees only }; null: not certain, or south or east
   let t = String(v == null ? '' : v).trim().replace(/[\u2212\u2013\u2014]/g, '-').replace(/[º˚*]/g, '°').replace(/[’‘`´′]/g, '\'').replace(/[”“″]|''/g, '"').replace(/([a-z])[a-z]*\.?/gi, (w, a) => /^(?:n(?:orth)?|s(?:outh)?|e(?:ast)?|w(?:est)?)\.?$/i.test(w) ? a.toUpperCase() : /^deg(?:rees?)?\.?$/i.test(w) ? '°' : /^min(?:utes?)?\.?$/i.test(w) ? '\'' : /^sec(?:onds?)?\.?$/i.test(w) ? '"' : w);
   if (!t.includes('.') && (t.match(/,/g) || []).length === 1) t = t.replace(/(\d),(?=\d)/, '$1.');   // v0.18.4: a decimal comma, not degrees and minutes
@@ -10346,13 +10348,16 @@ function parseTable(text) {   // CSV (or tab-separated) with a header row naming
   const head = cut(rows[0]).map(h => h.toLowerCase()), col = re => head.findIndex(h => re.test(h));
   const iLa = col(/^(lat|latitude|y)(\s*\(.*\))?$/), iLo = col(/^(lon|lng|long|longitude|x)(\s*\(.*\))?$/); if (iLa < 0 || iLo < 0) return null;
   if (head.some((h, i) => i !== iLa && i !== iLo && (/^(lat|lon|lng).*(min|sec)/.test(h) || (i === iLa + 1 && /^min/.test(h))))) return null;   // minutes in a column of their own: read as a pasted list is
-  const iN0 = col(/^(name|title|waypoint|label|spot|mark)$/), iN = iN0 < 0 ? col(/name/) : iN0, iD = col(/^(desc|description|notes?|comments?)$/), out = [];
+  const iN0 = col(/^(name|title|waypoint|label|spot|mark)$/), iN = iN0 < 0 ? col(/name/) : iN0, iD = col(/^(desc|description|notes?|comments?)$/), iT = col(/^type$/), out = [];
+  const own = rows[0].trim() === plotterCsvHeader;
+  const textOf = v => xmlFileText(own ? (v || '').replace(/^'(?=[=+\-@\t\r'])/, '') : v);
   const flip = (i, re) => new RegExp(`\\((?:[^)]*[^a-z)])?(?:${re})\\)`).test(head[i]), east = flip(iLo, 'e|east'), south = flip(iLa, 's|south'), side = (c, i) => i !== iN && i !== iD && /^(?:n|s|e|w|north|south|east|west)$/i.test(c[i] || '') ? ` ${c[i][0]}` : '';   // (N or S, E or W in a column of their own, after the numbers or in the heading)
   const list = rows.slice(1, 5001).map(l => { const cont = torn, c = cut(l); if (cont) torn = !torn; return { c, cont, la: cellDeg((c[iLa] || '') + side(c, iLa + 1), false), lo: cellDeg((c[iLo] || '') + side(c, iLo + 1), true) }; });
   out.left = 0; if (rows.length > 5001) out.of = rows.length - 1;
   for (const { c, cont, la: a, lo: o } of list) { const la = a ? a.v : NaN, lo = o ? o.v : NaN;
     if (!a || !o || !inBox(la, lo) || (a.whole && o.whole) || (o.bare && east) || (a.bare && south)) { if (c.some(x => x) && !(cont && !a && !o)) out.left++; continue; }   // (a longitude with no minus and no letter is west, as every one here is; only one that says east isn't)
-    const note = iD >= 0 ? xmlFileText(c[iD]).slice(0, 300) : ''; out.push({ name: iN >= 0 ? xmlFileText(c[iN]).slice(0, 60) : '', lat: +la.toFixed(6), lon: +lo.toFixed(6), ...(note ? { note } : {}) }); }
+    const note = textOf(c[iD]).slice(0, 300), type = fileSpotType(c[iT]);
+    out.push({ name: textOf(c[iN]).slice(0, 60), lat: +la.toFixed(6), lon: +lo.toFixed(6), ...(note ? { note } : {}), ...(type ? { type } : {}) }); }
   return out;
 }
 async function unzipKml(buf) {   // KMZ is a zipped KML: find the first .kml inside and unpack it with the browser's own unzipper
@@ -10374,11 +10379,14 @@ async function unzipKml(buf) {   // KMZ is a zipped KML: find the first .kml ins
 }
 function parseKml(text) {
   const doc = new DOMParser().parseFromString(xmlFileText(text), 'application/xml'), out = []; out.left = 0;
+  out.lines = doc.getElementsByTagName('LineString').length;
   for (const pm of doc.getElementsByTagName('Placemark')) {
     const pt = pm.getElementsByTagName('Point')[0], c = pt && pt.getElementsByTagName('coordinates')[0]; if (!c) continue;
     const at = c.textContent.trim().split(/\s*,\s*|\s+/).map(plainDeg), sure = (at.length === 2 || at.length === 3) && !(at[2] && at.every(Number.isInteger)), lo = sure ? at[0] : NaN, la = sure ? at[1] : NaN, nm = pm.getElementsByTagName('name')[0], ds = pm.getElementsByTagName('description')[0];
     const note = ds ? ds.textContent.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) : '';
-    if (Number.isFinite(la) && Number.isFinite(lo) && inBox(la, lo)) out.push({ name: nm ? nm.textContent.trim().slice(0, 60) : '', lat: +la.toFixed(6), lon: +lo.toFixed(6), ...(note ? { note } : {}) }); else out.left++;   // (sure: "-118,27,33,29" has commas for decimal points, and would land 380 miles south)
+    const typeData = [...pm.getElementsByTagName('Data')].find(d => d.getAttribute('name') === 'spotType');
+    const type = fileSpotType(typeData?.getElementsByTagName('value')[0]?.textContent);
+    if (Number.isFinite(la) && Number.isFinite(lo) && inBox(la, lo)) out.push({ name: nm ? nm.textContent.trim().slice(0, 60) : '', lat: +la.toFixed(6), lon: +lo.toFixed(6), ...(note ? { note } : {}), ...(type ? { type } : {}) }); else out.left++;   // (sure: "-118,27,33,29" has commas for decimal points, and would land 380 miles south)
   }
   return out;
 }
@@ -10404,7 +10412,8 @@ function addSpots(list, from, left = list.left || 0, what = 'place') {   // skip
   }
   keep('marks', marks); drawMarks();
   if (n) fitTo(list.map(x => [x.lat, x.lon]));
-  note(`${n ? `Added ${ofTxt(n, list.of)}${from ? ` from ${from}` : ''}${dup ? ` (${dup} already saved)` : ''}.` : dup ? 'You already have those spots.' : left ? 'No spots added.' : 'No spots found.'}${leftTxt(left, what)}${n && list.of ? SPLIT : ''}`, left || list.of ? 8000 : 4500);
+  const lines = list.lines ? ' KML lines weren’t added. Use GPX to bring back routes and tracks.' : '';
+  note(`${n ? `Added ${ofTxt(n, list.of)}${from ? ` from ${from}` : ''}${dup ? ` (${dup} already saved)` : ''}.` : dup ? 'You already have those spots.' : left ? 'No spots added.' : 'No spots found.'}${leftTxt(left, what)}${n && list.of ? SPLIT : ''}${lines}`, left || list.of || lines ? 8000 : 4500);
   return n;
 }
 const ofTxt = (n, of) => of ? `${n.toLocaleString('en-US')} of ${of.toLocaleString('en-US')} spots` : nOf(n, 'spot', 'spots'), SPLIT = ' One file can add 5,000 at a time: split it to add the rest.';
