@@ -16,7 +16,7 @@ part 2; plans/private-copy.md). The storage is a Cloudflare R2 bucket without an
       What other jobs make and add to: saved as one packed file, and read back into a new FOLDER. keep refuses to lose anything: a file fewer (kelp
       may), a file that isn't whole, a line of a log changed, or what another job saved in the meantime. kept: exit 3 when nothing was ever kept.
       later: while the files are public there are two copies, KEPT (what kept read) and OPEN (the branch or cache). It copies the one built last into OUT,
-      or the only one; exit 3 when there is neither, exit 1 when each has something the other lacks. No key needed. Nothing calls these yet (plans/closing-public-files.md).
+      or the only one; exit 3 when there is neither, exit 1 when each has something the other lacks (but for runs of the accuracy log: they are joined). No key needed. Nothing calls these yet (plans/closing-public-files.md).
 
 Whole or not at all: each file is stored under its own fingerprint (f/<sha256>), so nothing in use is ever overwritten. When every one of
 them is there, and the storage's own checksums say so, one small file (now.json) that names them all is replaced, in one step. Until then
@@ -282,6 +282,21 @@ def fewer(name, old, files):
     return sorted(p for p, (h, n) in old.items() if name != "kelp" and p not in files or p.endswith(".jsonl") and p in files and name_of(files[p][:n]) != h)
 
 
+def all_there(old, new):
+    """Every line of old is in new, in the same order. (Lines may have come in between: a run whose private save had failed, from the public branch: later.)"""
+    rest = iter(new.splitlines()); return all(any(x == y for y in rest) for x in old.splitlines())
+
+
+def together(a, b):
+    """Two copies of one month's log, each with runs the other lacks, as one: every run once, by its time. None when that can't be told."""
+    runs = {}
+    for line in a.splitlines() + b.splitlines():
+        try: at = json.loads(line)["at"]
+        except (ValueError, KeyError, TypeError): return None
+        if not when(at) or runs.setdefault(at, line) != line: return None
+    out = b"".join(runs[t] + b"\n" for t in sorted(runs, key=when)); return out if all_there(a, out) and all_there(b, out) else None
+
+
 def gather(name, folder):
     files = {}
     for top, dirs, names in os.walk(folder):
@@ -298,16 +313,23 @@ def gather(name, folder):
 
 
 def later(name, out, *folders):
-    """The copy built last, of the two; never one that lacks something the other has."""
+    """The copy built last, of the two; never one that lacks something the other has. Runs of the accuracy log that only the older copy has come in at their time."""
     if os.path.exists(out): raise NotSaved("the folder is there already")
     both = [(f, gather(name, f)) for f in folders if os.path.isdir(f)]
     if not both: print(f"Kept ({name}): in neither place yet."); return 3
     time_of = lambda x: when(json.loads(x[1][KEPT[name]]).get("built")) or dt.datetime.min.replace(tzinfo=dt.timezone.utc)
     best = max(both, key=time_of)   # (the same time: the first, which is ours)
+    joined = {}
     for f, files in both:
-        lost = fewer(name, {p: [name_of(b), len(b)] for p, b in files.items()}, best[1])
+        lost = [p for p in fewer(name, {p: [name_of(b), len(b)] for p, b in files.items()}, best[1])]
+        for p in [p for p in lost if p.endswith(".jsonl")]:   # (a month only the older copy has is taken whole)
+            one = together(files[p], best[1][p]) if p in best[1] else files[p]
+            if one is not None: joined[p] = one; lost.remove(p)
         if lost: raise NotSaved(f"the private copy and the public one ({name}) each have something the other lacks ({lost[0]!r} first), so neither is taken")
-    shutil.copytree(best[0], out); print(f"Kept ({name}): the {'private' if best[0] == folders[0] else 'public'} copy goes on, {len(best[1])} files."); return 0
+    shutil.copytree(best[0], out)
+    for p, b in joined.items():
+        with open(os.path.join(out, p), "wb") as f: f.write(b)
+    print(f"Kept ({name}): the {'private' if best[0] == folders[0] else 'public'} copy goes on, {len(best[1])} files{', with runs that only the other one had' if joined else ''}."); return 0
 
 
 def keep(name, folder, store, now):
@@ -315,6 +337,9 @@ def keep(name, folder, store, now):
     if old:
         if old["files"] == index: print(f"Kept ({name}): nothing new."); return
         lost = fewer(name, old["files"], files)
+        if any(p in files for p in lost):   # a log that isn't simply longer: every line of it must still be there
+            had = unpacked(whole(store, f"k/{name}/{old['pack'][0]}", old["pack"])) if isinstance(old.get("pack"), list) and len(old["pack"]) == 2 else {}
+            lost = [p for p in lost if p not in files or p not in had or not all_there(had[p], files[p])]
         if lost: raise NotSaved(f"{len(lost)} kept files would be lost or changed ({lost[0]!r} first)")
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as t:   # (no times or owners in it: the same files make the same pack)
@@ -331,6 +356,10 @@ def keep(name, folder, store, now):
         for k, (_, _, saved) in store.names(f"k/{name}/").items():
             if k not in mine and now() - saved > dt.timedelta(days=KEPT_DAYS): store.ask("DELETE", k)
     except NotSaved as e: print(f"Kept ({name}): older versions stay until the next time ({e}).")
+
+
+def unpacked(body):
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(body))) as t: return {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
 
 
 def kept(name, folder, store):

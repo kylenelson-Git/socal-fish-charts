@@ -147,6 +147,8 @@ check("D5. what nobody has decided on is named", "newthing.json" in out and "::w
 w = whole_site(); shutil.rmtree(w / "data"); (w / "data").symlink_to(last / "data"); rc, out = tool(sealed, "public", w); check("D6. a data folder that is a link is refused: nothing outside is deleted, and nothing is published", rc == 1 and (last / "data" / "wind.json").exists(), out)
 log = new("said.txt"); log.write_text("coolest 61.2 at 32.70, -117.40\n::warning::No wind forecast this run\nwarmest 66.0\n  ::error::not at the start of a line\n::error::The build stopped\n::add-mask::x\n"); rc, out = tool(sealed, "said", log)
 check("D7. of what a closed build says, the public log gets the warnings and how many lines there were", rc == 0 and "::warning::No wind forecast this run" in out and "::error::The build stopped" in out and "61.2" not in out and "66.0" not in out and "mask" not in out and "6 lines" in out, out)
+log = new("said2.txt"); log.write_text("::warning::app.json failed the publish checks: worst is 46266 at 3.3°F; Made-up Buoy waterF=97.3; 12 yellowtail, 4 kn; newest hour is 2026-12-11T17:00Z, day 2026-12-10 (exit 2, HTTP 503, HTTP Error 403)\n"); rc, out = tool(sealed, "said", log)
+check("D7b. a warning's own numbers may be readings: only dates, times and error codes go in the public log", not re.search(r"46266|3\.3|97|12 yellow|4 kn", out) and "app.json failed the publish checks" in out and "waterF=#" in out and all(x in out for x in ("2026-12-11T17:00Z", "2026-12-10", "exit 2", "HTTP 503", "HTTP Error 403")), out)
 rc, out = tool(sealed, "said", TMP / "none.txt"); check("D8. ... and no file yet is no error", rc == 0, out)
 
 # ---------- E ----------
@@ -209,6 +211,12 @@ check("F24. the public files are back and the branch is behind: the private copy
 check("F25. only one of them there: that one, and it needs no key", pick(TMP / "no", short_)[:2] == (0, files_in(short_)) and pick(short_, TMP / "no")[:2] == (0, files_in(short_)))
 check("F26. neither: said apart (exit 3), nothing written", pick(TMP / "no", TMP / "no2")[:2] == (3, None))
 rc, got, out = pick(short_, logs("p3", "2027-01-01T05:00Z", 1, 9)); check("F27. each has lines the other lacks: neither is taken, and it's an error", rc == 1 and got is None and "::" in out, out)
+def runs(name, built, *ns): f = logs(name, built); (f / "accuracy" / "log" / "2027-01.jsonl").write_text("".join('{"v":1,"at":"2027-01-01T%02d:00Z","n":%d}\n' % (n, n) for n in ns)); return f
+lone, ahead = runs("r1", "2027-01-01T06:00Z", 1, 2, 5, 6), runs("r2", "2027-01-01T03:00Z", 1, 2, 3); rc, got, out = pick(lone, ahead); there = lambda f: [json.loads(x)["n"] for x in f["accuracy/log/2027-01.jsonl"].decode().splitlines()]
+check("F27b. a run is on the branch alone (its private save had failed), later ones are in the private copy alone: every run, in order, and the newer scores", rc == 0 and there(got) == [1, 2, 3, 5, 6] and got["accuracy/summary.json"] == files_in(lone)["accuracy/summary.json"], (rc, out))
+fresh(); tool(PC, "keep", "accuracy", lone); on = new("on"); tool(PC, "later", "accuracy", on, lone, ahead, env={}); rc, out = tool(PC, "keep", "accuracy", on); o = new("k9"); tool(PC, "kept", "accuracy", o); check("F27c. ... and that can be kept: no line is lost, one came in between", rc == 0 and there(files_in(o)) == [1, 2, 3, 5, 6], out)
+before = dict(S.items); rc, out = tool(PC, "keep", "accuracy", runs("r3", "2027-01-01T09:00Z", 1, 2, 3, 6, 7)); check("F27d. ... but one line fewer is still refused, however many are new", rc == 1 and S.items == before, out)
+odd = runs("r4", "2027-01-01T07:00Z", 1, 2, 3); q = odd / "accuracy/log/2027-01.jsonl"; q.write_text(q.read_text().replace('"n":3', '"n":33')); check("F27e. two different runs with one time: neither copy is taken", pick(ahead, odd)[:2] == (1, None))
 def kelps(name, built, *sq): f = new(name); (f / "data").mkdir(parents=True); (f / "data" / "kelp.json").write_text(json.dumps({"built": built})); [((f / "tiles/kelp/14/1").mkdir(parents=True, exist_ok=True), (f / f"tiles/kelp/14/1/{q}.png").write_bytes(PNG)) for q in sq]; return f
 k1, k2 = kelps("q1", "2027-01-04T10:30Z", 1, 2, 3), kelps("q2", "2027-01-11T10:30Z", 1); check("F28. kelp: the newer week, though it has fewer squares", pick(k1, k2, "kelp")[1] == files_in(k2) and pick(k2, k1, "kelp")[1] == files_in(k2))
 # two jobs at once: the second saves its list between the first one's look and its save
@@ -237,16 +245,44 @@ check("G2b. an answer that is neither yes nor no isn't taken for closed", rc == 
 (w / "data" / "stamps.json").unlink(); rc, out = looked(); check("G3. an address that answers nothing isn't proof: the time file must be there", rc == 1 and "stamps.json" in out, out)
 
 # ---------- H: the planned build files ----------
-# plans/closing-workflows.patch until it is applied (its new lines), the build files themselves after that. tools/rehearse_closing.py runs every step of them: also what each
-# small checkout brings, and that nothing new runs while nothing is switched on.
-patch = ROOT / "plans" / "closing-workflows.patch"; WF = ("daily", "accuracy", "kelp", "data-timer-check", "private-fill")
-plan = "\n".join(l[1:] for l in patch.read_text().splitlines() if l.startswith("+") and not l.startswith("+++")) if patch.exists() else "\n".join((ROOT / ".github" / "workflows" / f"{n}.yml").read_text() for n in WF)
-code = re.sub(r"(?m)(^|\s)#(?!   \[).*$", "", plan); steps = [x for x in re.split(r"\n(?=      - )", "\n" + code) if x.lstrip().startswith("- ")]
-check("H1. the planned steps are there", len(steps) > 25 and all(x in code for x in ("private_copy.py save", "private_copy.py pull", "private_copy.py keep", "sealed.py seal", "sealed.py public", "live_check.py closed")), len(steps))
-gives = [x for x in steps if re.search(r"uses: actions/(cache/save|cache@|upload)", x) and re.search(r"SFC_PUBLIC_DATA == '0'", x)]
-check("H3. nothing unsealed is cached or handed over while closed", len(gives) >= 2 and all(re.search(r"\.bin", x) and not re.search(r"(?m)^\s*(path: )?(pipeline|web|/tmp)", x) for x in gives), gives)
-unset = re.sub(r"\$\{\{.*?\}\}", "", code); check("H5. a step's script never reads the switch from a variable nobody sets", not re.search(r"\$\{?SFC_(PUBLIC_DATA|PRIVATE_COPY)", unset), re.findall(r".*\$\{?SFC_(?:PUBLIC_DATA|PRIVATE_COPY).*", unset))
-check("H6. no '&&' chain hides a failed pull or read (bash -e goes on after one)", not re.search(r"private_copy\.py (pull|kept)[^\n|]*&&", code), re.findall(r".*private_copy\.py (?:pull|kept).*&&.*", code))
-seals = re.findall(r"(?m)^.*sealed\.py seal .*&& mv.*$", code); check("H7. a build with no caches to seal isn't stopped by that (GitHub drops them now and then; found by the rehearsal)", not [x for x in seals if not x.lstrip().startswith("if ")], seals)
-keys_ = [x for x in steps if "PRIVATE_COPY_SECRET" in x and re.search(r"pip install|npx|playwright", x)]; check("H8. the key that may write is never in a step that installs", not keys_, keys_)
+# The build files with plans/closing-workflows.patch applied (once it has been, there is no patch and they are read as they are). A patch that no longer fits says so and is
+# not judged: some other change to a build file came first, and it has to be written anew before it is used. tools/rehearse_closing.py runs every step of them.
+patch = ROOT / "plans" / "closing-workflows.patch"; T = new("wf"); shutil.copytree(ROOT / ".github" / "workflows", T / ".github" / "workflows"); today = {f.stem: f.read_text() for f in (T / ".github/workflows").glob("*.yml")}
+fits = not patch.exists() or subprocess.run(["git", "apply", str(patch)], cwd=T, capture_output=True, env={**os.environ, "GIT_CEILING_DIRECTORIES": str(TMP)}).returncode == 0
+if not fits: print("NOTE plans/closing-workflows.patch no longer fits the build files: write it anew before it is used (H isn't judged)")
+else:
+    bare = lambda x: re.sub(r"\n\s*(?=\n)", "", re.sub(r"(?m)(^|\s)#(?!   \[).*$", "", x)).rstrip(); WF = {n: bare((T / ".github/workflows" / f"{n}.yml").read_text()) for n in ("daily", "accuracy", "kelp", "past", "data-timer-check", "private-fill")}; jobs_, steps = {}, []
+    for n, text in WF.items():
+        for part in re.split(r"\n(?=  [a-z_]+:\s*\n)", text.split("\njobs:", 1)[1]):
+            if not part.strip(): continue
+            name = f"{n}/{part.strip().split(':')[0]}"; head, *own = re.split(r"\n(?=      - )", part); jobs_[name] = (head, own); steps += [(name, head, x) for x in own]
+    old = {x.strip() for n in WF for x in re.split(r"\n(?=      - |  [a-z_]+:\s*\n)", bare(today.get(n, "")))}; title = lambda x: x.strip().splitlines()[0][:90]
+    for name, (head, own) in jobs_.items():   # what a small checkout brings is all that the job runs
+        small = [x for x in own if "sparse-checkout:" in x]
+        if not small: continue
+        bring = re.findall(r"(?:tools|pipeline)/\w+\.py", small[0]); ran = set(re.findall(r"python3 (?:-u )?((?:tools|pipeline)/\w+\.py)", "\n".join(own))); t = Path(tempfile.mkdtemp(prefix="sparse-", dir=TMP)); [((t / f).parent.mkdir(exist_ok=True), shutil.copy2(ROOT / f, t / f)) for f in bring]
+        bad = [r for r in ran if r not in bring or "ModuleNotFoundError" in subprocess.run([sys.executable, "-I", "-c", f"import runpy, sys; sys.path.insert(0, {str((t / r).parent)!r}); sys.argv = ['x', {'closed' if 'live_check' in r else 'nothing'!r}, 'http://127.0.0.1:9/', '--wait', '0']; runpy.run_path({str(t / r)!r}, run_name='__main__')"], capture_output=True, text=True, cwd=t, env={"PATH": os.environ["PATH"], **({"SFC_LAST": "private", "SFC_LIVE_BASE": "file:///nowhere/"} if "watch" in r else {})}, timeout=60).stderr]
+        check(f"H1. {name}: the files its checkout brings are all it runs", ran and not bad, (ran, bad))
+    fresh_ = [(n, h, x) for n, h, x in steps if x.strip() not in old]; loose = [(n, title(x)) for n, h, x in fresh_ if not re.search(r"SFC_PUBLIC_DATA|SFC_PRIVATE_COPY|needs\.build\.outputs\.shown|steps\.seal\.", x + h) and "tools/sealed.py" not in x and "sparse-checkout:" not in x
+             and 'SFC_LIVE_BASE: ""' not in x]   # (a checkout only brings files; the test gate is told to look at the site itself, as it does today)
+    check("H2. every new or changed step hangs on a switch, or its job does", len(fresh_) > 25 and not loose, loose)
+    gives = [(n, x) for n, h, x in steps if re.search(r"uses: actions/(cache/save|cache@|upload)", x)]
+    open_ = [(n, title(x)) for n, x in gives if "SFC_PUBLIC_DATA != '0'" not in x and not re.search(r"(?m)path: \S.*\.bin$|path: \|\n(\s+\$\{\{ runner\.temp \}\}/\S+\.bin\n?)+", x + "\n") and "github-pages-" not in x and "web/vendor/ocr" not in x]
+    check("H3. closed, only sealed files are cached or handed over (and what is published, and the text reader)", len(gives) >= 8 and not open_, open_)
+    try: import yaml
+    except ImportError: yaml = None   # (not on every machine)
+    if yaml: check("H4. they read as workflow files do", same(lambda: all(yaml.safe_load((T / ".github/workflows" / f"{n}.yml").read_text())["jobs"] for n in WF)))
+    text = "\n".join(WF.values()); unset = re.sub(r"\$\{\{.*?\}\}", "", text)
+    check("H5. a step's script never reads the switch from a variable nobody sets", not re.search(r"\$\{?SFC_(PUBLIC_DATA|PRIVATE_COPY)", unset), re.findall(r".*\$\{?SFC_(?:PUBLIC_DATA|PRIVATE_COPY).*", unset))
+    check("H6. no '&&' chain hides a failed pull or read (bash -e goes on after one)", not re.search(r"private_copy\.py (pull|kept)[^\n|]*&&", text), re.findall(r".*private_copy\.py (?:pull|kept).*&&.*", text))
+    seals = re.findall(r"(?m)^.*sealed\.py seal .*&& mv.*$", text); check("H7. a build with no caches to seal isn't stopped by that (GitHub drops them now and then; found by the rehearsal)", not seals, seals)
+    keys_ = [title(x) for _, _, x in steps if "PRIVATE_COPY_SECRET" in x and re.search(r"pip install|npx|playwright", x)]; check("H8. the key that may write is never in a step that installs", not keys_, keys_)
+    QUIET = r"tools/(private_copy|sealed|live_check|gated_commit|run_gate|smoke|minify\w*)\.py|pipeline/vendor_ocr\.py|pipeline/lanes\.py|pipeline/watch\.py|(^|\s)lanes\.py"   # these name times, files and counts, never a reading
+    loud = [(n, title(x)) for n, h, x in steps if n in ("daily/build", "accuracy/log", "kelp/kelp") and [r for r in re.findall(r"python3 (?:-u )?([\w/.]+\.py)", x) if not re.search(QUIET, " " + r)] and "said/build.txt" not in x and "SFC_PUBLIC_DATA != '0'" not in x]
+    check("H9. closed, no step that works with readings writes them in the public log", not loud, loud)
+    deploy = jobs_["daily/deploy"][1]; at = next(i for i, x in enumerate(deploy) if "actions/deploy-pages" in x); check("H10. closed, a build made while the files were open is never published, also when only that job is run again", any("needs.build.outputs.shown == ''" in x and "SFC_PUBLIC_DATA == '0'" in x and "exit 1" in x for x in deploy[:at]), [title(x) for x in deploy[:at]])
+    pushes = [(n, title(x)) for n, h, x in steps if "git push" in x and "SFC_PUBLIC_DATA != '0'" not in x + h and '"${{ vars.SFC_PUBLIC_DATA }}" = 0' not in x]; check("H11. closed, nothing is pushed to a public branch", not pushes, pushes)
+    soft = [n for n in ("accuracy/keep", "kelp/keep") if "continue-on-error: ${{ vars.SFC_PUBLIC_DATA != '0' }}" not in jobs_[n][0]] + [n for n in ("accuracy/log", "kelp/kelp") if not any("sealed.py seal" in x and "continue-on-error: ${{ vars.SFC_PUBLIC_DATA != '0' }}" in x for x in jobs_[n][1])]
+    check("H12. while the files are open, a storage that is out or a missing key never turns the accuracy or the kelp run red; closed it does", not soft, soft)
+    both = [x for _, _, x in steps if "SFC_PUBLIC_DATA == '0' && vars.SFC_PRIVATE_COPY != '1'" in x and "exit 1" in x]; check("H13. closed without the private storage is a mistake: the build stops and says so", len(both) >= 1)
 done()

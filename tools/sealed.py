@@ -7,14 +7,14 @@ public too. So from the day on, what one machine or build hands to the next is s
   python3 tools/sealed.py seal FILE FOLDER PATH...   the named files and folders in FOLDER, packed and sealed into FILE
   python3 tools/sealed.py open FILE FOLDER           the same parts, into a new FOLDER. Exit 1 and no folder when a single byte isn't as it was sealed
   python3 tools/sealed.py public WEB                 takes out of WEB every data file that isn't on the list of free ones (PUBLIC), past days and kelp
-  python3 tools/sealed.py said FILE                  of what a step wrote into FILE, prints the lines for people (::warning::, ::error::) and how many there were
+  python3 tools/sealed.py said FILE                  of what a step wrote into FILE, prints the lines for people (::warning::, ::error::), their numbers left out, and how many there were
 
 The caches (pipeline/in, pipeline/buoys) are sealed too: finished files, days of radar and our own past forecasts lie in them.
 
 The seal is made from PRIVATE_SECRET, the read-only key of our private storage, which both machines have anyway: AES-256 (the runner's openssl), then a
 SHA-256 mark over all of it (HMAC), looked at before anything is opened. Python's own parts otherwise. Tested by tools/test_closing.py
 """
-import hashlib, hmac, io, os, shutil, subprocess, sys, tarfile
+import hashlib, hmac, io, os, re, shutil, subprocess, sys, tarfile
 
 # Free for everyone, and the same every day (charts, places, rules), but for the tide file (highs and lows, free by the requirement; new once a week) and the time file: that
 # one says when each build ran, and holds no ocean data.
@@ -84,12 +84,20 @@ def public(web):
     print(f"Taken out before publishing: {out} (files of the day, past days, kelp). Left in data/: {', '.join(sorted(os.listdir(data)))}")
 
 
+# A warning can carry a reading (check.py names the buoy that is off, and by how much). In a public log it keeps dates, times and error codes; every other number is "#".
+MAY_STAY = re.compile(r"\d{4}-\d\d-\d\d(?:T\d\d(?::\d\d){0,2}(?:Z|\+00:00)?)?|\b(?:exit|HTTP Error|HTTP) \d{1,3}\b")
+def no_numbers(x):
+    out, at = [], 0
+    for m in MAY_STAY.finditer(x): out += [re.sub(r"\d+(?:[.,]\d+)*", "#", x[at:m.start()]), m[0]]; at = m.end()
+    return "".join(out) + re.sub(r"\d+(?:[.,]\d+)*", "#", x[at:])
+
+
 def said(path):
     if not os.path.exists(path): print("Nothing was written."); return
     with open(path, encoding="utf-8", errors="replace") as f: lines = f.read().splitlines()
     for x in lines:
-        if x.startswith(("::warning::", "::error::")): print(x)
-    print(f"({len(lines)} lines in all; the rest names readings, so it isn't in a public log. It is in the sealed file.)")
+        if x.startswith(("::warning::", "::error::")): print(no_numbers(x))
+    print(f"({len(lines)} lines in all; the rest, and the warnings' own numbers (#), aren't for a public log. They are in the sealed file.)")
 
 
 def main(argv, env=os.environ):
