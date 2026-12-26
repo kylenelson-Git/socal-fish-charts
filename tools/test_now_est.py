@@ -126,7 +126,7 @@ async def main():
             check("the_hour_turns_while_its_open_the_place_moves_on", "Carried forward 4 hours" in t, t[:300]); check("and_the_map_is_drawn_again_by_itself", await pg.evaluate("window.__n") > n, None)
             a2 = await drawn(pg); e = [x for x in a2 if x["kind"] == "est"]; o = await pg.evaluate(OFF, [e, (NOON + 1) * 3600000]); check("the_arrows_are_the_new_hours", a2 != a and len(e) > 60 and all(v is not None and v <= .72 for v in o), max(v or 0 for v in o))
             await close(ctx, "turn", errs)
-            ctx, pg, errs = await page({"curfc": fc(NOON - 18 - T0)}); ok = kinds(await drawn(pg))["est"] > 60; await pg.clock.fast_forward(46 * 60000); await pg.wait_for_timeout(300)
+            ctx, pg, errs = await page({"curfc": fc(NOON - 18 - T0), "currents": radar(NOON - 18 - T0)}); ok = kinds(await drawn(pg))["est"] > 60; await pg.clock.fast_forward(46 * 60000); await pg.wait_for_timeout(300)
             check("it_stops_at_18_hours_while_open", ok and not kinds(await drawn(pg))["est"] and "Current now" in await key(pg), await key(pg)); await close(ctx, "stop", errs)
 
         async def two():   # two radars at two hours, or one of them only
