@@ -27,10 +27,10 @@ State: built and tested here with made-up storage. **Not connected**: nothing ru
 
 ## Switching it on (Kyle)
 
-1. Cloudflare: a storage (R2 bucket) named `saltwater-dashboard-data`, with no public address: no r2.dev address, no domain of its own.
+1. Cloudflare: a storage (R2 bucket) named `saltwater-ocean-data`, jurisdiction United States (it can't be changed later), with no public address: no r2.dev address, no domain of its own.
 2. Cloudflare: an R2 key for that one storage only, "Object Read & Write".
 3. GitHub, this repository, Settings, Environments: `private-copy`, "Deployment branches": only `main`. In it, three secrets: `PRIVATE_COPY_URL`
-   (`https://<account>.r2.cloudflarestorage.com/saltwater-dashboard-data`), `PRIVATE_COPY_KEY_ID`, `PRIVATE_COPY_SECRET`. Never in a chat.
+   (`https://<account>.us.r2.cloudflarestorage.com/saltwater-ocean-data`), `PRIVATE_COPY_KEY_ID`, `PRIVATE_COPY_SECRET`. Never in a chat.
 4. The repository variable `SFC_PRIVATE_COPY` = `1`. Undo: `0`. The storage then keeps its last copy.
 
 ## Before anyone is charged
