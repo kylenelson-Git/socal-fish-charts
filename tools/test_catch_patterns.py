@@ -464,7 +464,7 @@ async def main():
             r = (await logs(pg))['report']
             same("a3_report_edit_keeps_catch", [r.get(k) for k in ('species', 'count', 'kept', 'size', 'obs', 'after')], ['Bonito', 3, 'kept', {'v': 7, 'u': 'lb'}, None, None])
             same("a3_other_edits_come_along", [r[k] for k in ('notes', 't', 'lat', 'lon')], ['Changed here', '2026-12-05T17:00:00.000Z', 33.29, -118.27])
-            same("a3_explains_target", await T(pg, '#toast'), "That report is a catch now, so what you were after wasn't saved.")
+            same("a3_explains_target", await T(pg, '#toast'), "That report is a catch now, so what you were after wasn’t saved.")
             await ctx.close()
 
         async def s_report_count():
@@ -714,7 +714,7 @@ async def main():
             b = '#hlogPat [data-pc="nbdays"]'
             sections = await pg.locator(b + ' ul').evaluate_all("(ls) => ls.map(l => [l.previousElementSibling.textContent,[...l.querySelectorAll('[data-ne]')].map(b => b.dataset.ne)])")
             same("c14_plain_reports_have_a_separate_heading", sections, [['Your no-bite days', ['caught','nb8','nb7']], ['Other reports', ['plain']]])
-            check("c14_caught_that_day_and_plain_report_are_explained", "You caught one that day, so it isn't counted" in await T(pg, b) and "No fish picked, so it isn’t counted" in await T(pg, b), await T(pg, b))
+            check("c14_caught_that_day_and_plain_report_are_explained", "You caught one that day, so it isn’t counted" in await T(pg, b) and "No fish picked, so it isn’t counted" in await T(pg, b), await T(pg, b))
             for hour in (7,8):
                 sel = f'{b} [data-ne="nb{hour}"]'
                 name = await pg.locator(sel).get_attribute('aria-label')

@@ -8689,7 +8689,7 @@ async function saveForm(quick) {
     const c = e.cond || {};
     const msg = e.obs ? `${old ? `Changed ${oldName(e)}` : e.after ? `Saved your no-bite day, after ${afterText(e.after)}` : 'Saved your conditions report'}${seen ? ' · ' + seenText(seen) : ''}`
       : `${old ? `Changed ${oldName(e)}` : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}`}${c.sst ? ` · ${sstTxt(c)}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}${hasPos(e) ? '' : ' · no position yet'}${late ? ' · still reading the conditions' : ''}`;
-    if (old && old.obs && f.obs && f.after && !e.obs) toast("That report is a catch now, so what you were after wasn't saved.", 5000);
+    if (old && old.obs && f.obs && f.after && !e.obs) toast('That report is a catch now, so what you were after wasn’t saved.', 5000);
     else if (old) toast(msg, 4000);
     else toastUndo(msg, async () => { try { await DB.del(e.id); if (e.photo) DB.delPhoto(e.photo).catch(() => {}); await loadCatches(); toast(e.after ? 'Removed that no-bite day' : e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } });   // v0.36: a new entry can be taken back
   } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#lfSave').disabled = false; f.writing = false; if (form === f) { f.saving = null; formUI(); } }

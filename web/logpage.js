@@ -624,7 +624,7 @@ window.sfcLogPage = (A, H, K) => {
         const date = fDayY(e.t), time = fTime.format(new Date(e.t)), after = e.after === '*' ? 'Anything that bites' : e.after;
         const fish = caught.get(dayOf(e)), uncounted = e.after && fish && (e.after === '*' || fish.has(sameFish(e.after)));
         const target = after || 'No fish picked';
-        return `<li><span><b>${esc(date)} · ${esc(time)}</b><small>${after ? esc(after) : 'No fish picked, so it isn’t counted'}</small>${uncounted ? "<small>You caught one that day, so it isn't counted</small>" : ''}</span><button type="button" class="hlogbtn" data-ne="${esc(e.id)}" aria-label="${esc(`Edit ${date} · ${time} · ${target}`)}">Edit</button></li>`;
+        return `<li><span><b>${esc(date)} · ${esc(time)}</b><small>${after ? esc(after) : 'No fish picked, so it isn’t counted'}</small>${uncounted ? '<small>You caught one that day, so it isn’t counted</small>' : ''}</span><button type="button" class="hlogbtn" data-ne="${esc(e.id)}" aria-label="${esc(`Edit ${date} · ${time} · ${target}`)}">Edit</button></li>`;
       }).join('')}</ul>` : '';
       return `<div data-pall>${N ? ['water', 'current', 'moon', 'tide', 'time', 'season', 'light', 'depth', 'bait'].map(one).join('') + sizeCard(es, name) : ''}
         ${reports.length ? dayCard('nbdays', `${reportList('Your no-bite days', shown.filter(e => e.after))}${reportList('Other reports', shown.filter(e => !e.after))}${shown.length < reports.length ? `<button type="button" class="hlogbtn wide" data-nall>Show all ${reports.length}</button>` : ''}`) : ''}</div>`;
