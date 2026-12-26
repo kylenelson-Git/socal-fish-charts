@@ -4,7 +4,7 @@ with no signal (the requirement: "The tide file", Dec 25, 2026). Tested by tools
 NOAA CO-OPS tide predictions, the same highs and lows the app has always asked for (feet above mean lower low water), from 2 days back to
 120 days ahead. A prediction doesn't change, so a station is asked for again only when its table reaches less than 113 days ahead: 25
 requests a week. Every other build sends the last file out as it is, from the live site or the copy kept from run to run (in/tides.json).
-A station that fails keeps its last good table, and nothing is asked again for 20 hours, whatever went wrong; "not allowed" (403), "too many"
+A station that fails, or whose new table lacks a high or low the last one had, keeps its last good table, and nothing is asked again for 20 hours, whatever went wrong; "not allowed" (403), "too many"
 (429) or three failures in a row stop the asking at once. The file is written before the first request and after each answer, so a build that is
 stopped half way, or a slow NOAA (three minutes at most), loses neither what came in nor the time of asking.
 
@@ -55,6 +55,13 @@ def table(raw, begin):
         t = minutes(dt.datetime.strptime(x["t"], "%Y-%m-%d %H:%M").replace(tzinfo=dt.timezone.utc)); d += [t - at, round(float(x["v"]) * 1000)]; at = t
     out = [a, a + (BACK + AHEAD) * 1440, int(p[0]["type"] == "H"), d]; events(out)
     return out
+
+
+def lost(old, new):
+    """How many highs and lows of the last good table the new one lacks, on the days both cover. A low and the high after it can be missing with the rest still
+    taking turns and no wait too long, and a prediction doesn't go away. (Worked out again, NOAA's times may move some minutes: up to 90 count as the same.)"""
+    a, b = max(old[0], new[0]) + 90, min(old[1], new[1]) - 90; there = events(new)
+    return sum(1 for t, _, k in events(old) if a <= t <= b and not any(x[2] == k and abs(x[0] - t) <= 90 for x in there))
 
 
 def url(station, begin):
@@ -129,7 +136,10 @@ def main(now=None, ask=ask_noaa, live=live_copy, sleep=time.sleep, clock=time.mo
             if asked: sleep(APART_S)
             if clock() > end: print("tides: NOAA is slow: no more requests until tomorrow"); break
             asked += 1
-            try: have[s] = table(ask(url(s, begin)), begin); new += 1; row = 0; save()
+            try:
+                x = table(ask(url(s, begin)), begin); gone = lost(have[s], x) if s in have else 0
+                if gone: raise ValueError(f"{gone} highs and lows of the last table are missing")
+                have[s] = x; new += 1; row = 0; save()
             except Exception as e:  # noqa: BLE001
                 row += 1; print(f"tides: {s}: {type(e).__name__}: {e}; its last good table stays")
                 if getattr(e, "code", None) in (403, 429) or row >= IN_A_ROW: print("tides: no more requests until tomorrow"); break

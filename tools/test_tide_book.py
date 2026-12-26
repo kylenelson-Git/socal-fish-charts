@@ -156,6 +156,40 @@ async def asking(b):   # who is asked, and how often
     ctx = await phone(b, noaa=False); ctx.says = {"X-SFC-Saved": "1"}; pg = await tab(ctx); await pg.close(); ctx.says = {}; pg = await tab(ctx, NOW + dt.timedelta(hours=1)); await pg.close(); pg = await tab(ctx, NOW + dt.timedelta(hours=2)); check("an_old_copy_doesnt_count_as_asked", len(ctx.files) == 2, len(ctx.files)); await ctx.close()
     ctx = await phone(b, noaa=False); pg = await tab(ctx); await pg.evaluate("localStorage.setItem('sfc.bookAt', String(Date.now() + 40 * 864e5))"); await pg.close(); pg = await tab(ctx, NOW + dt.timedelta(hours=1)); check("a_clock_that_was_wrong_doesnt_stop_it", len(ctx.files) == 2, len(ctx.files)); await ctx.close()
 
+CORS = {"Access-Control-Allow-Origin": "*"}
+async def refused(b):   # NOAA says no, or answers with nothing in it
+    # the harbor's own request is the first one out: told to wait there, the tables that can wait aren't asked for, nor when the app is opened again
+    for no in (403, 429):
+        ctx = await phone(b, file=None); own = []; await ctx.route(re.compile(r"tidesandcurrents.*time_zone=lst_ldt"), lambda r: (own.append(1), asyncio.ensure_future(r.fulfill(status=no, headers=CORS, body="")))[1])
+        pg = await tab(ctx, wait=21000); check(f"a_{no}_for_the_harbor_stops_the_rest", own and not ctx.asked, [len(own), ctx.asked]); await pg.close()
+        pg = await tab(ctx, NOW + dt.timedelta(hours=1), wait=21000); check(f"a_{no}_for_the_harbor_an_hour_later_too", not ctx.asked, ctx.asked); await ctx.close()
+    # an answer with no tides in it is no answer: what the phone has is used
+    end = cut_at(6.5)
+    for why, body in (("an_error_in_words", {"error": {"message": "No Predictions data was found."}}), ("an_empty_list", {"predictions": []}), ("a_list_of_something_else", {"predictions": [{"x": 1}, {"x": 2}]})):
+        ctx = await phone(b, file=end, extra=QUIET); await ctx.route("https://api.tidesandcurrents.noaa.gov/**", lambda r: r.fulfill(headers=CORS, json=body)); pg = await tab(ctx, wait=2000)
+        got = await pg.evaluate("sfcT.num.tideAt(33.2, -117.6, Date.now()).then(t => t && t.next.ft, e => String(e))"); check(f"{why}_leaves_what_is_saved", got in [x[1] for x in pacific("TWC0419", dt.date(2026, 12, 26))], got)
+        check(f"{why}_isnt_kept", not await pg.evaluate("Object.keys(localStorage).some(k => k.startsWith('sfc.tg.') && JSON.parse(localStorage[k]).length < 2)")); await ctx.close()
+
+def cut_at(days):   # the file with every table ending that many days after NOW
+    j = json.loads(FILE)
+    for x in j["st"].values():
+        x[1] = tides.minutes(NOW + dt.timedelta(days=days)); t, n = x[0], 0
+        while n < len(x[3]) and t + x[3][n] <= x[1]: t += x[3][n]; n += 2
+        x[3] = x[3][:n]; tides.events(x)
+    return json.dumps(j)
+async def limits(b):   # how long the file is waited for, and how much has to be left in it
+    ctx = await phone(b, file="never", extra="{ const f = window.fetch; window.asks = []; window.fetch = (u, o) => { asks.push([String(u.url || u), performance.now()]); return f(u, o); }; }"); pg = await tab(ctx, wait=9000)
+    t = await pg.evaluate("[asks.find(a => a[0].includes('data/tides.json')), asks.find(a => a[0].includes('tidesandcurrents'))].map(a => a && a[1])"); check("noaa_is_asked_after_five_seconds", None not in t and 4900 <= t[1] - t[0] <= 6500, t); await ctx.close()
+    for days, asks in ((6.5, True), (7.5, False)):
+        ctx = await phone(b, file=cut_at(days), extra=QUIET); pg = await tab(ctx, wait=3000); check(f"with_{days}_days_left_noaa_is{'' if asks else '_not'}_asked", bool(ctx.asked) == asks and await pg.evaluate(NOAA_S) == asks, ctx.asked); await ctx.close()
+
+async def first_day(b):   # a catch on the file's first day in Pacific time: the day before isn't in the file, the tides on both sides of the catch are
+    ctx = await phone(b, noaa=False, extra=QUIET); pg = await tab(ctx)
+    for h in (8, 18, 30):
+        when = at(2026, 12, 24) + dt.timedelta(hours=h); got = await pg.evaluate("t => sfcT.num.tideAt(33.2, -117.6, t).then(x => x && [x.since, x.next.ft], e => String(e))", when.timestamp() * 1000)
+        r = [(dt.datetime.strptime(t, "%Y-%m-%d %H:%M").replace(tzinfo=UTC), float(v), k) for t, v, k in BOOK["gmt"]["TWC0419"]]; i = next(i for i, x in enumerate(r) if x[0] > when); check(f"a_catch_{h}_hours_into_the_file", i and got == [{"H": "high", "L": "low"}[r[i - 1][2]], r[i][1]] and not ctx.asked, [got, r[i - 1:i + 1], len(ctx.asked)]); ctx.asked.clear()
+    before = await pg.evaluate("sfcT.num.tideAt(33.2, -117.6, %d).then(x => x, e => 'none')" % (at(2026, 12, 24, 0).timestamp() * 1000 - 36e5)); check("a_catch_before_the_file_isnt_made_up", before == "none", before); await ctx.close()
+
 async def signed_out(b):   # another site's gate says no to the ocean data: tides go on
     ctx = await phone(b)
     async def page(route):
@@ -171,6 +205,6 @@ async def main():
         async def part(f):
             try: await f(b)
             except Exception as e: check(f.__name__, False, repr(e))
-        await asyncio.gather(*(part(f) for f in (the_file, clocks, instead, storage, asking, signed_out))); await b.close()
+        await asyncio.gather(*(part(f) for f in (the_file, clocks, instead, storage, asking, refused, limits, first_day, signed_out))); await b.close()
     check("no_errors", not errs, errs[:4]); print("FAILS", fails or "none"); sys.exit(1 if fails else 0)
 asyncio.run(main())

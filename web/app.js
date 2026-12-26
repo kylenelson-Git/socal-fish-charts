@@ -4321,9 +4321,10 @@ async function bookReady() {   // the copy on the phone first; the site's when t
   if (!bookGet && navigator.onLine !== false && (!tideBook || age < 0 || age > BOOK_AGAIN) && Math.abs(now - bookTried) > BOOK_RETRY) { bookFrom = bookTried = now; bookGet = bookAsk().finally(() => { bookGet = null; }); }
   if (bookGet && !will()) await Promise.race([bookGet, new Promise(ok => setTimeout(ok, Math.max(0, bookFrom + BOOK_WAIT - now)))]);
 }
-// a station's highs and lows from a to b (ms). last: NOAA couldn't be reached either, so a file with under 7 days left will do, and as much of the time as it has
-function bookTides(id, a, b, last) {
-  const t = tideBook && tideBook.st.get(id); if (!t || t.from > a || (last ? t.to < Date.now() : t.to < b || t.to < Date.now() + BOOK_LEFT)) return null;
+// a station's highs and lows from a to b (ms). last: NOAA couldn't be reached either, so a file with under 7 days left will do, and as much of the time as it has.
+// when: one time is asked about, so a file that begins after a will do if it has a tide before that time
+function bookTides(id, a, b, last, when) {
+  const t = tideBook && tideBook.st.get(id); if (!t || (t.from > a && !(t.ev[0][0] <= when)) || (last ? t.to < Date.now() : t.to < b || t.to < Date.now() + BOOK_LEFT)) return null;
   const ev = t.ev.filter(e => e[0] >= a && e[0] <= b); return ev.length > 1 ? ev : null;
 }
 function bookDays(id, day, last) {   // four Pacific days from `day`, as tideData. The hours are the clock's own on the days it changes, as in NOAA's list
@@ -4375,7 +4376,7 @@ async function loadTides() {
       data = bookDays(st[0], day);
       if (!data) { const url = `${CFG.tideApi}?product=predictions&application=SoCalFishCharts&begin_date=${begin}&range=96&datum=MLLW&station=${st[0]}&time_zone=lst_ldt&units=english&interval=hilo&format=json`;
       const response = await fetch(url);
-      if (!response.ok) throw new Error('prediction service unavailable');
+      if (!response.ok) { tideTold(response.status); throw new Error('prediction service unavailable'); }
       const j = await response.json();
       // A late station response must not evict a newer harbor's saved predictions.
       if (request !== tideRequest || tideFor !== key) return;
@@ -7545,21 +7546,22 @@ async function tideEvents(id, when, ask) {   // hi/lo events [utc ms, ft, isHigh
 // data manners (Kyle, Dec 13: "Don't want to bug them if we don't have to"): requests counted per host this visit (sfcT.net), and a 403 or 429 from
 // NOAA's tide service pauses the requests that can wait (the tables saved ahead, the Log book's fill-in) for a day
 const NET = {}, netCount = u => { try { const h = new URL(u).host; NET[h] = (NET[h] || 0) + 1; } catch (e) { /* not a URL */ } };
-const TIDE_PAUSE_MS = 864e5, tidePaused = () => Date.now() < store.get('tgPause', 0);
+const TIDE_PAUSE_MS = 864e5, tidePaused = () => Date.now() < store.get('tgPause', 0), tideTold = status => { if (status === 403 || status === 429) store.set('tgPause', Date.now() + TIDE_PAUSE_MS); };
 async function tideLoad(id, when, begin, key, ask) {
   let ev = ask ? null : store.get(key, null);
   if (!ev) {
     await bookReady(); ev = ask ? null : bookTides(id, ...tideSpan(begin)); let j;
+    if (!ev && !ask && (j = bookTides(id, ...tideSpan(begin), false, when))) return j;   // the file's first day: enough for this time, not a whole table to keep
     const url = `${CFG.tideApi}?product=predictions&application=SoCalFishCharts&begin_date=${begin}&range=96&datum=MLLW&station=${id}&time_zone=gmt&units=english&interval=hilo&format=json`;
-    if (!ev) try { netCount(url); j = await fetch(url).then(r => { if (!r.ok) { const er = new Error(`tide predictions: HTTP ${r.status}`); er.status = r.status; if (r.status === 403 || r.status === 429) store.set('tgPause', Date.now() + TIDE_PAUSE_MS); throw er; } return r.json(); }); }
-    catch (e) {   // no signal offshore (or the service said no): any saved table for this station that covers the time will do (each covers 4 days)
+    if (!ev) try { netCount(url); j = await fetch(url).then(r => { if (!r.ok) { const er = new Error(`tide predictions: HTTP ${r.status}`); er.status = r.status; tideTold(r.status); throw er; } return r.json(); });
+      if (!j || !Array.isArray(j.predictions) || j.predictions.length < 2) throw new Error('no tide predictions');
+      ev = j.predictions.map(q => [Date.UTC(+q.t.slice(0, 4), +q.t.slice(5, 7) - 1, +q.t.slice(8, 10), +q.t.slice(11, 13), +q.t.slice(14, 16)), +q.v, q.type === 'H' ? 1 : 0]); }
+    catch (e) {   // no signal offshore (or the service said no, or answered with no tides in it): any saved table for this station that covers the time will do (each covers 4 days)
       for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (!k || !k.startsWith(`sfc.tg.${id}.`)) continue;
         const c = store.get(k.slice(4), null); if (c && c.length > 1 && c[0][0] <= when && when <= c[c.length - 1][0]) return (tideMem[key] = c); }
       const c = bookTides(id, ...tideSpan(begin), true); if (c && c[0][0] <= when && when <= c[c.length - 1][0]) return c;
       throw e;
     }
-    if (!ev && !j.predictions) throw new Error('no tide predictions');
-    if (!ev) ev = j.predictions.map(q => [Date.UTC(+q.t.slice(0, 4), +q.t.slice(5, 7) - 1, +q.t.slice(8, 10), +q.t.slice(11, 13), +q.t.slice(14, 16)), +q.v, q.type === 'H' ? 1 : 0]);
     const ks = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('sfc.tg.')) ks.push(k); }
     ks.sort((a, b) => a.slice(-8).localeCompare(b.slice(-8))); while (ks.length > 45) localStorage.removeItem(ks.shift());   // about 3 days of every station
     store.set(key, ev);
@@ -7568,7 +7570,7 @@ async function tideLoad(id, when, begin, key, ask) {
 }
 async function tideHere(id, when) {   // a table that takes no request to NOAA
   const p = laParts(new Date(when - 864e5)), begin = `${p.year}${p.month}${p.day}`, key = `tg.${id}.${begin}`; if (tideMem[key] || store.get(key, null)) return true;
-  await bookReady(); return !!bookTides(id, ...tideSpan(begin));
+  await bookReady(); return !!bookTides(id, ...tideSpan(begin), false, when);
 }
 async function tideAt(lat, lon, when) {
   const st = nearestTide(lat, lon); if (!st || st.d > 75 * 1852) return null;   // (another coast's tide would be wrong, not rough)

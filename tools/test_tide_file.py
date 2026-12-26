@@ -15,8 +15,14 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {str(detail)[:600]}"))
     if not ok: fails.append(name)
 NOW = dt.datetime(2026, 12, 26, 7, 0, tzinfo=dt.timezone.utc); DAY = dt.timedelta(days=1); F = "%Y-%m-%d %H:%M"
+T = lambda x: dt.datetime.strptime(x, F)
+def long(rs):   # NOAA's own table, and after its last tide the same tides over again: a day has the same ones whichever week it's asked for
+    first = [(T(t), v, k) for t, v, k in rs]; again = first if first[0][2] != first[-1][2] else first[1:]; out = list(first)
+    for _ in range(3): on = max(out[-1][0] + dt.timedelta(hours=6), T("2027-04-25 00:01")) - again[0][0]; out += [(t + on, v, k) for t, v, k in again]
+    return out
+LONG = {st: long(rs) for st, rs in BOOK["gmt"].items()}
 class Noaa:
-    """The stand-in: real heights, moved on by whole days when a later week is asked for. how: {station: a function of the rows, or an HTTP status}."""
+    """The stand-in: NOAA's real tables, carried on past their end (above). how: {station: a function of the rows, or an HTTP status}."""
     def __init__(s, how=None): s.how, s.asked = how or {}, []
     def __call__(s, url):
         q = dict(x.split("=", 1) for x in url.split("?")[1].split("&")); s.asked.append(q); st = q["station"]; h = s.how.get(st)
@@ -24,8 +30,7 @@ class Noaa:
         if isinstance(h, int): raise urllib.error.HTTPError(url, h, "no", {}, None)
         if isinstance(h, Exception): raise h
         if isinstance(h, bytes): return h
-        on = dt.datetime.strptime(q["begin_date"], "%Y%m%d") - dt.datetime(2026, 12, 24)
-        rows = [{"t": (dt.datetime.strptime(t, F) + on).strftime(F), "v": v, "type": k} for t, v, k in BOOK["gmt"][st]]
+        on = dt.datetime.strptime(q["begin_date"], "%Y%m%d"); rows = [{"t": t.strftime(F), "v": v, "type": k} for t, v, k in LONG[st] if on <= t <= on + int(q["range"]) * dt.timedelta(hours=1)]
         return json.dumps({"predictions": h(rows) if h else rows}).encode()
 class Place:
     def __init__(s): s.d = tempfile.mkdtemp(); s.out, s.kept, s.live, s.naps = os.path.join(s.d, "tides.json"), os.path.join(s.d, "in", "tides.json"), None, []
@@ -82,6 +87,19 @@ check("a_dead_service_is_asked_three_times_a_day", 6 <= total <= 12, total)
 p = Place(); n = Noaa(down); d = p.run(n, NOW); check("the_first_build_with_noaa_down_leaves_the_file_out", d is None and p.code == 0 and len(n.asked) == 3, d)
 n = Noaa(); p.run(n, NOW + dt.timedelta(hours=1)); check("and_waits_a_day_too", not n.asked and p.raw is None, len(n.asked))
 p = Place(); p.run(Noaa(), NOW); d = p.run(Noaa(down), NOW + 125 * DAY); check("a_table_that_ran_out_goes", d is None, d and list(d["st"]))
+
+# ---- a new table that lacks a low and the high after it: they still take turns, and the wait across them can be shorter than a real one
+real = BOOK["gmt"]["TWC0419"]; short = [i for i in range(40, len(real) - 60) if (T(real[i + 3][0]) - T(real[i][0])).total_seconds() < 17.9 * 3600]
+at = lambda r, i: next(k for k, x in enumerate(r) if x["t"] == real[i][0])
+wrong = []
+for i in short[::12]:
+    p = Place(); p.run(Noaa(), NOW); d = p.run(Noaa({"TWC0419": lambda r: r[:at(r, i) + 1] + r[at(r, i) + 3:]}), week)
+    if rows(d, "TWC0419") != want("TWC0419") or "TWC0419" not in p.said: wrong.append(real[i + 1][0])
+check("a_new_table_that_lost_a_low_and_a_high_is_refused", len(short) > 60 and not wrong, wrong)
+p = Place(); p.run(Noaa(), NOW); d = p.run(Noaa(), week); check("a_whole_one_takes_its_place", rows(d, "TWC0419")[0][0].startswith("2027-01-01") and "TWC0419" not in p.said, p.said)
+moved = lambda r: [dict(x, t=(T(x["t"]) + dt.timedelta(minutes=9 * (-1) ** k)).strftime(F), v=str(float(x["v"]) + .05)) for k, x in enumerate(r)]
+p = Place(); p.run(Noaa(), NOW); d = p.run(Noaa({"TWC0419": moved}), week); check("so_does_one_noaa_worked_out_again", rows(d, "TWC0419") != want("TWC0419") and "TWC0419" not in p.said, p.said)
+i = short[len(short) // 2]; p = Place(); p.run(Noaa({"TWC0419": lambda r: r[:i + 1] + r[i + 3:]}), NOW); d = p.run(Noaa(), week); check("and_one_that_has_what_the_last_one_lacked", (real[i + 1][0], float(real[i + 1][1]), real[i + 1][2]) in rows(d, "TWC0419"), p.said)
 
 # ---- stopped half way, or NOAA slow: what came in is kept, and so is when it was asked
 class Killed(BaseException): pass
