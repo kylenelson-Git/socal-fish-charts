@@ -681,6 +681,9 @@ async def part_n(b):
     for k in ("log", "plan", "settings"):
         await bar("map"); await c.wait_for_timeout(700); await begin("Test spot 3"); await c.evaluate("k => { location.hash = '#' + k; }", k); await c.wait_for_timeout(700); sec, st = await c.evaluate("document.body.dataset.sec"), await state(c); await c.click("#shStop"); await ff(c, 12000)
         check(f"n_on_{k}_stop_stays_in_sight_and_works", sec == k and st == "count" and posts(g) == 0 and await state(c) == "", [sec, st, posts(g)])
+    # another card over it (What's new, from Settings on a wide screen; any card, on a phone): stopped
+    await bar("map"); await c.wait_for_timeout(700); n0 = posts(g); await begin("Test spot 4"); st = await state(c); await c.evaluate("(() => { const l = document.querySelector('#landCard'), r = document.querySelector('#crewCard').getBoundingClientRect(); l.innerHTML = '<p>Made-up landing</p>'; l.style.minHeight = r.height + 'px'; l.hidden = false; })()"); await c.wait_for_timeout(700); st2 = await state(c); await ff(c, 12000); sd = await c.evaluate(SAID); await c.evaluate("(() => { const l = document.querySelector('#landCard'); l.hidden = true; l.innerHTML = ''; l.style.minHeight = ''; })()")
+    check("n_another_card_over_stop_stops_it", st == "count" and st2 == "" and posts(g) == n0 and "Not sent: you left the chat" in sd, [st, st2, posts(g) - n0, sd])
     # what's left under Home isn't read by anyone: a message that comes in counts as new
     await bar("map"); await c.wait_for_timeout(700); await chat(c); await bar("home"); await c.wait_for_timeout(500); shut = await c.evaluate("document.querySelector('#crewCard').hidden"); check("n_the_chat_isnt_left_open_under_home", shut, shut)
     # an invite not yet answered stays

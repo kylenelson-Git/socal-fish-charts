@@ -8438,7 +8438,10 @@ $('#svUndo').onclick = async () => {
   const s = saved; if (!s || s.busy) return; s.busy = true;
   try { const was = (await DB.all()).find(e => e.id === s.e.id); await DB.del(s.e.id); if (JSON.stringify(store.get('logLast', {})) === s.mine) store.set('logLast', s.last); if (saved === s) savedOff(true); await loadCatches();   // (a fish tapped by mistake isn't offered next)
     const msg = `Removed that ${spLow(s.e.species)}`; if (!was) { toast(msg); return; }
-    toastUndo(msg, async () => { try { await DB.put({ ...was, id: 'c' + newId() }); await loadCatches(); toast(`Your ${spLow(was.species)} is back`); pendFinish(); } catch (err) { console.error(err); toast('Couldn’t put it back on this phone.', 5000); } });   // (a new id: a deleted one never comes back; pendFinish: its place and readings, if they were still on their way)
+    if (lates.has(was.id)) was.cond = { ...was.cond, pend: true };   // (a tide or depth still on its way would go to the old id: read again)
+    const put = async () => { try { await DB.put({ ...was, id: 'c' + newId() }); if (JSON.stringify(store.get('logLast', {})) === JSON.stringify(s.last)) store.set('logLast', JSON.parse(s.mine)); await loadCatches(); toast(`Your ${spLow(was.species)} is back`); pendFinish(); }
+      catch (err) { console.error(err); toastUndo('Couldn’t put it back on this phone. Free some space and try again.', put, 15000); } };
+    toastUndo(msg, put);   // (a new id: a deleted one never comes back; pendFinish: its place and readings, if they were still on their way)
   } catch (err) { s.busy = false; toast('Couldn’t undo that on this phone.'); }
 };
 $('#btnCatch').onclick = $('#ndCatch').onclick = logHere;
