@@ -122,12 +122,15 @@ async def tips(b, now, new, zone):
     check(f"bluefin tip names the declaration ({zone})", "2 bluefin per day" in t and "6 in possession on trips of 3 days or more, only with a multi-day declaration filed with CDFW" in t, t)
     if new:   # the boat closure's own limits: 14 CCR 27.20(b)(1)(D) and 28.55(b)(1), read Dec 25, 2026
         r = await pg.evaluate("t => sfcT.num.fishRule('Rockfish', t)", FIRST.isoformat())
-        check(f"closed season: a dive boat's gear ({zone})", "divers going by boat may have only spearfishing gear aboard" in r and "spear divers can fish year-round" in r, r)
+        check(f"closed season: a dive boat's gear ({zone})", "While it’s closed to boats, a diver’s boat may carry no fishing gear except spearfishing gear." in r and "Shore anglers and spear divers can fish year-round, outside Groundfish Exclusion Areas." in r, r)
         check(f"closed season: no boat or kayak for shore anglers ({zone})", "Shore anglers may use no boat or kayak" in r, r)
         s = await pg.evaluate("t => sfcT.num.fishRule('Sheephead', t)", FIRST.isoformat())   # 14 CCR 28.26(a)
-        check(f"sheephead closed season: the same two limits ({zone})", "Shore anglers may use no boat or kayak" in s and "only spearfishing gear aboard" in s and "reopens Mar 1" in s, s)
-        for t, shut in (("2027-04-03T06:59:59Z", True), ("2027-04-03T07:00:01Z", False)):   # 14 CCR 27.80(f)(4) as the state has published it
-            c = await pg.evaluate("t => sfcT.num.fishRule('Chinook salmon', t)", t); check(f"salmon at {t} ({zone})", ("April 3, 2027" in c and "24 in minimum" in c and "can still change" in c) == shut and "20 in" not in c, c)
+        check(f"sheephead closed season: the same two limits ({zone})", "Shore anglers may use no boat or kayak" in s and "While it’s closed to boats, a diver’s boat may carry no fishing gear except spearfishing gear." in s and "reopens Mar 1" in s, s)
+        o = await pg.evaluate("t => sfcT.num.fishRule('Sheephead', t)", "2027-06-01T19:00:00Z"); check(f"sheephead open season names it too ({zone})", "Shore anglers and divers: year-round, but in Jan and Feb a diver’s boat may carry no fishing gear except spearfishing gear." in o, o)
+        for t, shut in (("2027-03-31T19:00:00Z", True), ("2027-04-02T19:00:00Z", True), ("2027-04-03T06:59:59.500Z", True), ("2027-04-03T07:00:00Z", False), ("2027-04-03T19:00:00Z", False), ("2027-04-04T06:59:59Z", False)):   # 14 CCR 27.80 as the state has published it; San Diego's midnight
+            c = await pg.evaluate("t => sfcT.num.fishRule('Chinook salmon', t)", t); q = await pg.evaluate("t => sfcT.num.season('Chinook salmon', t)", t)
+            check(f"salmon at {t} ({zone})", ("opens April 3, 2027, with 2 a day and 24 in minimum, total length" in c and "can change that" in c) if shut else "2027 ocean salmon dates and limits aren’t confirmed in this app" in c, c)
+            check(f"salmon in a plan at {t} ({zone})", q and (q["k"] == "closed" and "until April 3, 2027" in q["txt"] if shut else q["k"] == "unconfirmed" and "ocean salmon dates and limits aren’t confirmed" in q["txt"] and "rockfish" not in q["txt"]), q)
         check(f"closed season: the four never kept ({zone})", "Bronzespotted rockfish, cowcod, quillback and yelloweye can never be kept" in r, r)
     await pg.context.close()
 
@@ -236,7 +239,7 @@ async def words(b):
     for f in ("Rockfish", "Vermilion rockfish", "Bocaccio", "Lingcod"):
         r = await pg.evaluate("f => sfcT.num.fishRule(f, '2027-04-20T20:00:00Z')", f); check(f"{f} in April 2027 names the exclusion areas once", r.count(gea) == 1, r)
         r = await pg.evaluate("f => sfcT.num.fishRule(f, '2026-12-20T20:00:00Z')", f); check(f"{f} in December names the exclusion areas and the never-keep fish or device once", r.count(gea) == 1 and r.count("descending device") == 1, r)
-        r = await pg.evaluate("f => sfcT.num.fishRule(f, '2027-02-01T20:00:00Z')", f); check(f"{f} while closed: shore and spear fishing is outside the exclusion areas", "year-round, outside Groundfish Exclusion Areas)" in r, r)
+        r = await pg.evaluate("f => sfcT.num.fishRule(f, '2027-02-01T20:00:00Z')", f); check(f"{f} while closed: shore and spear fishing is outside the exclusion areas", "year-round, outside Groundfish Exclusion Areas." in r, r)
     await pg.context.close()
     ports = json.loads((Path(__file__).resolve().parent.parent / "web/data/spots.json").read_text())["ports"]
     pg = await open_app(b, dt.datetime(2026, 12, 20, 20, tzinfo=UTC), state=json.dumps({"port": next(i for i, p in enumerate(ports) if "Ensenada" in p["n"])}))

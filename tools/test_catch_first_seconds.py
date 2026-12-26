@@ -110,8 +110,13 @@ async def main():
                 if tide:
                     async def slow(route): await asyncio.sleep(8); await route.fulfill(json={"predictions": [{"t": f"2026-12-{d} {h}", "v": v, "type": k} for d in (10, 11, 12, 13) for h, v, k in (("01:00", "0.5", "L"), ("07:12", "5.1", "H"), ("13:24", "0.4", "L"), ("19:36", "4.9", "H"))]}, headers={"Access-Control-Allow-Origin": "*"})
                     await pg.route("**/api.tidesandcurrents.noaa.gov/**", slow); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
-                await pg.evaluate(PUT, OLD); await pg.evaluate("sfcT.catchPlace.reload()"); await pg.wait_for_timeout(300); await pg.evaluate("sfcT.v036.edit('old1')"); await calm(pg); await note(pg, ll); await pg.wait_for_timeout(800); await pg.evaluate("document.querySelector('#lfSave').click()"); await until(pg, "document.querySelector('#logForm').hidden")
-                gate['open'].set(); e = await last(pg, lambda e: "pend" not in e["cond"], 30000); await pg.wait_for_timeout(11000 if tide else 1500); c = (await logs(pg))[-1]["cond"]; was = c.get("was") or {}
+                else: await new(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await tapped(pg); await pg.evaluate("document.querySelector('#svClose').click()")   # (the app has made its log by then)
+                await pg.evaluate(PUT, OLD); await pg.evaluate("void sfcT.catchPlace.reload()"); await pg.wait_for_timeout(600); await pg.evaluate("void sfcT.v036.edit('old1')"); await calm(pg); await note(pg, ll); await pg.wait_for_timeout(800); await pg.evaluate("document.querySelector('#lfSave').click()"); await until(pg, "document.querySelector('#logForm').hidden")
+                gate['open'].set(); mine = lambda l: next(x for x in l if x["id"] == "old1")
+                for _ in range(150):
+                    if "pend" not in mine(await logs(pg))["cond"]: break
+                    await pg.wait_for_timeout(200)
+                await pg.wait_for_timeout(11000 if tide else 1500); c = mine(await logs(pg))["cond"]; was = c.get("was") or {}
                 if tide: check("11_moved_a_little_its_own_readings_stay", c.get("sst", {}).get("f") == 55.5 and c.get("wind", {}).get("kn") == 33, c)
                 else: check("11_moved_3_miles_the_first_readings_are_set_aside", was.get("sst", {}).get("f") == 55.5 and was.get("wind", {}).get("kn") == 33 and c.get("sst", {}).get("f") != 55.5 and "wind" in c, c)
                 check(f"11_no_errors_{name}", not pg.errs, pg.errs); await ctx.close()

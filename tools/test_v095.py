@@ -170,7 +170,7 @@ async def run():
             t = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
             if "Black sea bass" in t and "WHERE" in t.upper(): break
             await pg.wait_for_timeout(200)
-        out["plan_bsb"] = t[:200]; check("plan_says_bsb_release_only", "⛔" in t and "don’t target them" in t, t[:400])
+        out["plan_bsb"] = t[:200]; check("plan_says_bsb_release_only", "⛔" in t and "sea bass isn’t allowed in California" in t, t[:400])
         # bay fish from Point Loma: the plan finds the South Bay flats (a public bay mark), with the bass rule
         await pg.select_option("#planFish", "Spotted bay bass")
         for _ in range(100):
@@ -189,7 +189,7 @@ async def run():
         await pg.click("#lfSpecies [data-s='Halibut']"); await pg.wait_for_timeout(200)
         gone_note = await pg.evaluate("document.querySelector('#lfNoKeep').hidden")
         out["log_bsb"] = {**lg, "warn": warn, "gone": gone_note}
-        check("log_bsb_released_with_note", lg["kept"] == "released" and "don’t target them" in lg["note"] and warn and gone_note, out["log_bsb"])
+        check("log_bsb_released_with_note", lg["kept"] == "released" and "sea bass isn’t allowed in California" in lg["note"] and warn and gone_note, out["log_bsb"])
         await pg.click("#lfClose"); await pg.wait_for_timeout(300)
         # ----- the crosshair reaches the top of the map's area, zoomed out -----
         await pg.evaluate(VIEW % (34.0, -118.6, 10)); await pg.wait_for_timeout(800); await pg.evaluate(VIEW % (34.09, -118.6, 10)); await pg.wait_for_timeout(1500)   # zoom out, then pan up
