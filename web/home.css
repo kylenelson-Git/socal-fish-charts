@@ -934,3 +934,32 @@ html[data-sd="nv"] #warnChip { --hadvisory-bg:var(--sd-raised); --hadvisory-ink:
 /* Night vision: the strip under the key keeps to red like the words around it, and a picked half carries a line so it isn't told by shade alone */
 html[data-sd="nv"] #legend .dnote { background: var(--sd-panel); color: var(--sd-ink); border-top-color: var(--sd-line); }
 html[data-sd="nv"] :is(#dayBar .seg, #wxView) button.on { box-shadow: inset 0 0 0 1.5px currentColor; }
+
+/* ---------- iPads: Home and the harbor list ---------- (Kyle, Dec 25, 2026)
+   All of it asks for 601 points of height too, so no phone gets any of it, the largest held sideways included. --iz: how much larger the words of every page are.
+   (No vh inside an enlarged part: Safari and Chrome disagree about it there. The picture fills what's left by itself.) */
+@media (min-width: 700px) and (min-height: 601px) {
+  :root { --iz: 1; }
+  #home > *, #ports > * { max-width: none; zoom: var(--iz); }
+  #home { padding-left: calc(24px + var(--safe-l, 0px)); padding-right: calc(24px + var(--safe-r, 0px)); }
+  #home > .hsmenu { right: calc((24px + var(--safe-r, 0px)) / var(--iz)); }
+  /* the picture takes the room the rest leaves, never less than its own 118 (a canvas's own size must not count: it is drawn at the size it gets) */
+  #home > .homeChart { flex: 1 0 auto; } #home .homeChart > #warnChip { flex-shrink: 0; } #home #mapTile.hbig { flex: 1 0 auto; display: flex; height: auto; min-height: calc(var(--hpic-h) + 144px); }
+  #home #mapTile > .hinner { flex: 1; min-width: 0; height: auto; } #homePic { flex: 1 0 var(--hpic-h); height: 0; min-height: var(--hpic-h); } #home .hbelow { flex: none; }
+  #hbar button { max-width: 140px; }
+}
+@media (min-width: 700px) and (min-height: 701px) { #hbar button { min-height: 64px; font-size: 14.5px; } #hbar .hbi .ic { width: 28px; height: 28px; } }
+@media (min-width: 700px) and (min-height: 1000px) and (orientation: portrait) { :root { --iz: 1.1; } }
+@media (min-width: 800px) and (min-height: 1050px) and (orientation: portrait) { :root { --iz: 1.2; } }
+@media (min-width: 1000px) and (min-height: 1220px) and (orientation: portrait) { :root { --iz: 1.4; } }
+/* on its side: the picture is the left half, Next days and the four tiles stand at the right, all as tall as the screen */
+@media (min-width: 900px) and (min-height: 601px) and (orientation: landscape) {
+  #home:not([hidden]) { display: grid; grid-template: auto auto minmax(auto, 1fr) / minmax(0, 1.12fr) minmax(0, 1fr); gap: 16px 18px; padding-bottom: calc(20px + var(--safe-b, 0px));
+    padding-left: max(24px + var(--safe-l, 0px), 50vw - 640px); padding-right: max(24px + var(--safe-r, 0px), 50vw - 640px); }
+  #home > * { margin: 0; } #home > :is(.hhead, #homeNote) { grid-column: 1 / -1; } #home > .homeChart { grid-area: 2 / 1 / 4 / 2; }
+  #home > #nextDays { grid-area: 2 / 2; } #home > #tiles { grid-area: 3 / 2; grid-auto-rows: minmax(112px, 1fr); } #home > #nextDays[hidden] ~ #tiles { grid-row: 2 / 4; } #home > #homeNote { grid-row: 4; }
+  #home > .hsmenu { right: calc(max(24px + var(--safe-r, 0px), 50vw - 640px) / var(--iz)); }
+  #ports > * { max-width: calc(1000px / var(--iz)); } #portList { grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+}
+@media (min-width: 900px) and (min-height: 701px) and (orientation: landscape) { :root { --iz: 1.1; } }
+@media (min-width: 1300px) and (min-height: 860px) and (orientation: landscape) { :root { --iz: 1.25; } }
