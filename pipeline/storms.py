@@ -14,6 +14,7 @@ one failed download, and must not linger long after the advisory it came from.
 """
 import datetime as dt, io, json, os, re, sys, time, urllib.request, zipfile
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
+import lanes   # live_base(): where the last published copy is read
 import xml.etree.ElementTree as ET
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "data", "storms.json")
@@ -113,9 +114,8 @@ def main():
         print(f"::warning::storms: NHC feed unavailable ({str(e)[:160]})")
         repo = os.environ.get("GITHUB_REPOSITORY", "")
         if "/" in repo:
-            owner, name = repo.split("/", 1)
             try:
-                d = json.loads(get(f"https://{owner.lower()}.github.io/{name}/data/storms.json", 30, 1))
+                d = json.loads(get(lanes.live_base() + "data/storms.json", 30, 1))
                 if (now - dt.datetime.fromisoformat(d["built"].replace("Z", "+00:00"))).total_seconds() < 12 * 3600:
                     json.dump(d, open(OUT, "w"), separators=(",", ":")); print("storms: kept the live site's copy")
             except Exception:  # noqa: BLE001

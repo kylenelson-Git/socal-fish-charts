@@ -13,7 +13,7 @@ count's date and links to the landing's page on the source site.
 import datetime as dt, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, urllib.robotparser
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
-import throttle
+import lanes, throttle
 
 OUT = "../web/data/landings.json"
 UA = "socal-fish-charts (github.com/kylenelson-Git/socal-fish-charts)"
@@ -272,9 +272,8 @@ def get(url):
 def live_copy(wait=60):
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" not in repo: return None
-    owner, name = repo.split("/", 1)
     try:
-        with urllib.request.urlopen(f"https://{owner.lower()}.github.io/{name}/data/landings.json", timeout=wait) as r: return r.read()
+        with urllib.request.urlopen(lanes.live_base() + "data/landings.json", timeout=wait) as r: return r.read()
     except Exception:  # noqa: BLE001
         return None
 

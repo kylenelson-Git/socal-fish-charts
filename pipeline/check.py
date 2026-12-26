@@ -9,6 +9,7 @@ Usage:  python3 check.py            # check ../web/data, restore from the live s
 """
 import base64, datetime as dt, json, math, os, re, sys, urllib.request
 import time
+import lanes
 
 DATA = "../web/data"
 NOW = dt.datetime.now(dt.timezone.utc)
@@ -303,10 +304,9 @@ def check_landings(d, live=False):
 def live_copy(name):
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" not in repo: return None
-    owner, rname = repo.split("/", 1)
     for attempt in range(3):   # v0.18.4: one blip no longer means "no good copy"
         try:
-            with urllib.request.urlopen(f"https://{owner.lower()}.github.io/{rname}/data/{name}", timeout=60) as r: return r.read()
+            with urllib.request.urlopen(lanes.live_base() + f"data/{name}", timeout=60) as r: return r.read()
         except Exception:  # noqa: BLE001
             if attempt < 2: time.sleep(5 * (attempt + 1))
     return None

@@ -7,18 +7,27 @@ part 2; plans/private-copy.md). The storage is a Cloudflare R2 bucket without an
       Reads PRIVATE_URL (https://<account>.r2.cloudflarestorage.com/<bucket>), PRIVATE_KEY_ID and PRIVATE_SECRET, and GITHUB_RUN_ID, GITHUB_SHA.
       Exit 0: saved, or the storage already holds a newer build. Exit 1 with a ::warning:: line: not saved, and the last copy is as it was.
 
+  python3 tools/private_copy.py pull FOLDER [--only stamps,now]
+      The other way: the hourly files of the build saved last, into FOLDER/data/, for the next build to fall back on. Whole (every fingerprint looked
+      at, FOLDER/whole.json written) or no FOLDER at all, and exit 1. A read-only key is enough.
+  python3 tools/private_copy.py keep past|accuracy|kelp FOLDER
+  python3 tools/private_copy.py kept past|accuracy|kelp FOLDER
+      What other jobs make and add to: saved as one packed file, and read back into a new FOLDER. keep refuses to lose anything: a file fewer (kelp
+      may), or a line of a log changed. kept: exit 3 when nothing was ever kept. Nothing calls pull, keep or kept yet (plans/closing-public-files.md).
+
 Whole or not at all: each file is stored under its own fingerprint (f/<sha256>), so nothing in use is ever overwritten. When every one of
 them is there, and the storage's own checksums say so, one small file (now.json) that names them all is replaced, in one step. Until then
 the paid app reads the last build. Files that neither this list nor the one before names go away once they are 3 hours old.
 
   now.json   {"v", "built", "saved", "run", "commit", "files": {path: [sha256, bytes]}, "rest": [sha256, bytes]}: the hourly files by name, and
              the fingerprint of a second list in the same form (past days and kelp squares: long, and rarely asked for)
+  k/past.json   {"v", "saved", "pack": [sha256, bytes], "before": [...], "files": {path: [sha256, bytes]}}: what is kept under that name, k/past/<sha256>
   log.json   one line a save, to show that no copy was ever more than 2 hours behind
 
 Python's own parts only: nothing installed runs where the key is. Only the storage is asked, never a data source or our own site.
 Tested by tools/test_private_copy.py
 """
-import concurrent.futures, datetime as dt, gzip, hashlib, hmac, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import concurrent.futures, datetime as dt, gzip, hashlib, hmac, io, json, os, re, shutil, sys, tarfile, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 
 NAMES = re.compile(r"data/[A-Za-z0-9._-]+\.json|data/past/index\.json|data/past/(\d{4})/\1-\d\d-\d\d\.json\.gz|tiles/kelp/14/\d{1,5}/\d{1,5}\.png")
@@ -28,6 +37,7 @@ ADDRESS = re.compile(r"https://[a-z0-9]+(\.[a-z]+)?\.r2\.cloudflarestorage\.com/
 TRIES, WAITS, TIMEOUT_S, LIMIT_S, LAST_S, AT_ONCE = 3, (3, 10), 45, 360, 60, 8   # (LIMIT_S: under the step's own limit in daily.yml, so a save that hangs ends here, with a reason)
 PNG_END = b"\0\0\0\0IEND\xaeB`\x82"
 YOUNG_H, FUTURE_MIN, KEEP_LOG = 3, 20, 1500
+KEPT, KEPT_DAYS = ("past", "accuracy", "kelp"), 3   # (each older version stays 3 days; the last two always)
 
 
 class NotSaved(Exception): """Why, in words that may go in a public log: never an address, a header or an answer's text."""
@@ -93,11 +103,11 @@ class Storage:
     def put(self, key, body):   # the storage answers with the checksum of what it holds
         md5 = hashlib.md5(body).hexdigest(); self.ask("PUT", key, body, good=lambda st, got, etag: st == 200 and etag == md5)
 
-    def names(self):
-        """{name: (md5, bytes, saved)} of every file under f/"""
+    def names(self, under="f/"):
+        """{name: (md5, bytes, saved)} of every file under f/ (or k/<name>/)"""
         out, token = {}, None
         while True:
-            q = urllib.parse.urlencode({"list-type": "2", "prefix": "f/", **({"continuation-token": token} if token else {})}, quote_via=urllib.parse.quote)
+            q = urllib.parse.urlencode({"list-type": "2", "prefix": under, **({"continuation-token": token} if token else {})}, quote_via=urllib.parse.quote)
             page = {}
             def read(st, body, etag):
                 try:
@@ -226,20 +236,95 @@ def note(store, line, now):
             + (" (more than 2 hours: was the free app's data newer in between?)." if gap > 7200 else "."))
 
 
+# ---------- reading it back ----------
+def whole(store, key, entry):
+    b = store.get(key)
+    if b is None or name_of(b) != entry[0] or len(b) != entry[1]: raise NotSaved(f"{key if not key.startswith('f/') else 'a file'} isn't there whole")
+    return b
+
+
+def as_list(raw, where):
+    """A list's {name: [fingerprint, bytes]}, or NotSaved."""
+    try:
+        d = json.loads(raw)
+        if d["v"] != 1 or not isinstance(d["files"], dict): raise ValueError
+        for p, (h, n) in d["files"].items():
+            if not re.fullmatch(r"[0-9a-f]{64}", h) or type(n) is not int: raise ValueError
+        return d
+    except (ValueError, KeyError, TypeError): raise NotSaved(f"{where} can't be read")
+
+
+def pull(folder, only, store):
+    part = folder.rstrip("/") + ".part"; shutil.rmtree(part, ignore_errors=True); shutil.rmtree(folder, ignore_errors=True)   # an older copy never passes for the last one
+    raw = store.get("now.json")
+    if raw is None: raise NotSaved("nothing is saved there yet")
+    d = as_list(raw, "the list"); files = {p: e for p, e in d["files"].items() if not only or p[5:-5] in only}
+    if not all(re.fullmatch(r"data/[A-Za-z0-9._-]+\.json", p) for p in files): raise NotSaved("the list names something that isn't a data file")
+    with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool: got = dict(zip(files, pool.map(lambda e: whole(store, "f/" + e[0], e), files.values())))
+    os.makedirs(os.path.join(part, "data"))
+    for p, b in got.items():
+        with open(os.path.join(part, p), "wb") as f: f.write(b)
+    with open(os.path.join(part, "whole.json"), "w") as f: json.dump({"built": d.get("built"), "saved": d.get("saved")}, f)
+    os.rename(part, folder); print(f"Private copy: {len(got)} files read, of the build of {d.get('built')}.")
+
+
+# ---------- what other jobs make and add to ----------
+def keep(name, folder, store, now):
+    files = {}
+    for top, dirs, names in os.walk(folder):
+        for n in sorted(names) + [x for x in dirs if os.path.islink(os.path.join(top, x))]:
+            full = os.path.join(top, n); p = os.path.relpath(full, folder).replace(os.sep, "/")
+            if os.path.islink(full): raise NotSaved(f"{p!r} is a link, not a file")
+            with open(full, "rb") as f: files[p] = f.read()
+    if not files: raise NotSaved("there is nothing in the folder")
+    index = {p: [name_of(b), len(b)] for p, b in files.items()}; raw = store.get(f"k/{name}.json"); old = as_list(raw, "the list of what is kept") if raw is not None else None
+    if old:
+        if old["files"] == index: print(f"Kept ({name}): nothing new."); return
+        lost = sorted(p for p, (h, n) in old["files"].items() if name != "kelp" and p not in files or p.endswith(".jsonl") and p in files and name_of(files[p][:n]) != h)
+        if lost: raise NotSaved(f"{len(lost)} kept files would be lost or changed ({lost[0]!r} first)")
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:   # (no times or owners in it: the same files make the same pack)
+        for p in sorted(files): i = tarfile.TarInfo(p); i.size = len(files[p]); t.addfile(i, io.BytesIO(files[p]))
+    body = gzip.compress(buf.getvalue(), 6, mtime=0); entry = [name_of(body), len(body)]; store.put(f"k/{name}/{entry[0]}", body)
+    store.put(f"k/{name}.json", pack({"v": 1, "saved": iso(now()), "pack": entry, "before": (old or {}).get("pack"), "files": index}))
+    print(f"Kept ({name}): {len(files)} files, {len(body):,} bytes.")
+    mine = {f"k/{name}/{e[0]}" for e in (entry, (old or {}).get("pack")) if e}
+    try:
+        for k, (_, _, saved) in store.names(f"k/{name}/").items():
+            if k not in mine and now() - saved > dt.timedelta(days=KEPT_DAYS): store.ask("DELETE", k)
+    except NotSaved as e: print(f"Kept ({name}): older versions stay until the next time ({e}).")
+
+
+def kept(name, folder, store):
+    if os.path.exists(folder): raise NotSaved("the folder is there already")
+    raw = store.get(f"k/{name}.json")
+    if raw is None: print(f"Kept ({name}): nothing yet."); return 3
+    d = as_list(raw, "the list of what is kept"); entry = d.get("pack")
+    if not isinstance(entry, list) or len(entry) != 2: raise NotSaved("the list of what is kept can't be read")
+    body = whole(store, f"k/{name}/{entry[0]}", entry); part = folder.rstrip("/") + ".part"; shutil.rmtree(part, ignore_errors=True)
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(body))) as t: t.extractall(part, filter="data")
+    os.rename(part, folder); print(f"Kept ({name}): {len(d['files'])} files read, saved {d.get('saved')}."); return 0
+
+
 def main(argv, env=os.environ, now=lambda: dt.datetime.now(dt.timezone.utc), pause=time.sleep):
-    if argv[1:2] != ["save"] or len(argv) != 5 or argv[3] != "--expect": print(__doc__); return 2
+    cmd, a = (argv[1] if len(argv) > 1 else ""), argv[2:]
+    if not (cmd == "save" and len(a) == 3 and a[1] == "--expect" or cmd == "pull" and (len(a) == 1 or len(a) == 3 and a[1] == "--only") or cmd in ("keep", "kept") and len(a) == 2 and a[0] in KEPT): print(__doc__); return 2
     try:
         got = {k: (env.get(k) or "").strip() for k in ("PRIVATE_URL", "PRIVATE_KEY_ID", "PRIVATE_SECRET")}
         for k, v in got.items():
             if not v: raise NotSaved(f"{k} isn't set")
         url = address(got["PRIVATE_URL"])
         if not url: raise NotSaved("PRIVATE_URL isn't a private storage address (https://<account>.r2.cloudflarestorage.com/<bucket>)")
-        try: expect = json.loads(argv[4])
+        store = Storage(url, got["PRIVATE_KEY_ID"], got["PRIVATE_SECRET"], now, pause)
+        if cmd == "pull": pull(a[0], a[2].split(",") if a[2:] else None, store); return 0
+        if cmd == "keep": keep(a[0], a[1], store, now); return 0
+        if cmd == "kept": return kept(a[0], a[1], store)
+        try: expect = json.loads(a[2])
         except ValueError: expect = None
-        save(argv[2], expect, Storage(url, got["PRIVATE_KEY_ID"], got["PRIVATE_SECRET"], now, pause), env, now); return 0
+        save(a[0], expect, store, env, now); return 0
     except NotSaved as e: why = str(e)
     except Exception as e: why = f"something in the tool itself broke ({type(e).__name__})"  # noqa: BLE001
-    print(f"::warning::Private copy: not saved, {why}. The paid app keeps the last whole copy."); return 1
+    print(f"::warning::Private copy: not saved, {why}. The paid app keeps the last whole copy." if cmd == "save" else f"::warning::Private copy ({cmd}): {why}."); return 1
 
 
 if __name__ == "__main__":

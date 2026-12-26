@@ -12,6 +12,7 @@ T_START = time.monotonic()
 # daily.yml: timeout 420 python3 now.py. The NDBC fallback (E) ends NDBC_MARGIN_S before it: the work after it (reading the
 # table, the quality checks, writing now.json) took 0.2 s for the real fallback's 1,092 readings (measured Dec 13, 2026).
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
+import lanes   # live_base(): where the last published copy is read
 LIMIT_S, NDBC_MARGIN_S = 420, 70 if polite.ndbc_only() else 2   # (NDBC alone: room to read the live copy too, 60 s at most)
 import pandas as pd
 
@@ -104,9 +105,8 @@ def main():
     if text is None:
         repo = os.environ.get("GITHUB_REPOSITORY", "")
         if "/" not in repo: raise SystemExit(f"now: {err}")
-        owner, name = repo.split("/", 1)
         try:
-            with urllib.request.urlopen(f"https://{owner.lower()}.github.io/{name}/data/now.json", timeout=60) as r: data = r.read()
+            with urllib.request.urlopen(lanes.live_base() + "data/now.json", timeout=60) as r: data = r.read()
             json.loads(data); open(OUT, "wb").write(data); print(f"now: {err}; reused the live copy"); return
         except Exception as e2:  # noqa: BLE001
             raise SystemExit(f"now: {err}; live copy unavailable too ({e2})")

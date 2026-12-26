@@ -19,6 +19,7 @@ grid stays, with its own times, marked "reused", "keptNewer" and "freshEnd" (kee
 """
 import base64, datetime as dt, io, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, warnings
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
+import lanes   # live_base(): where the last published copy is read
 import numpy as np, pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
 
@@ -222,9 +223,8 @@ def grid(name, d):
 def live_copy():
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" not in repo: return {}
-    owner, name = repo.split("/", 1)
     try:
-        with urllib.request.urlopen(f"https://{owner.lower()}.github.io/{name}/data/currents.json", timeout=60) as r:
+        with urllib.request.urlopen(lanes.live_base() + "data/currents.json", timeout=60) as r:
             return json.loads(r.read())
     except Exception:  # noqa: BLE001
         return {}

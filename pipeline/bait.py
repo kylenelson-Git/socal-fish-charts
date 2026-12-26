@@ -6,7 +6,7 @@ and the app always shows the barge's own "as of" time and links to the official 
 """
 import csv, datetime as dt, io, json, os, re, sys, urllib.request
 from zoneinfo import ZoneInfo
-import throttle
+import lanes, throttle
 
 OUT = "../web/data/bait.json"
 SHEET = ("https://docs.google.com/spreadsheets/d/e/2PACX-1vSdG-EL9GxlkGH9N26rWvrbzHmXuIeNz1fsI9xGgmdNrqY70tlkIhl-Voh5mMEogdHUh21mKW88dXys"
@@ -55,9 +55,8 @@ def parse(text, now):
 def live_copy():
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" not in repo: return None
-    owner, name = repo.split("/", 1)
     try:
-        with urllib.request.urlopen(f"https://{owner.lower()}.github.io/{name}/data/bait.json", timeout=60) as r: return r.read()
+        with urllib.request.urlopen(lanes.live_base() + "data/bait.json", timeout=60) as r: return r.read()
     except Exception:  # noqa: BLE001
         return None
 

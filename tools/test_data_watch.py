@@ -492,6 +492,15 @@ def quiet(hour, on):
         with contextlib.redirect_stdout(io.StringIO()): return watch.main(['tell'], {'GITHUB_TOKEN': 't', 'GITHUB_REPOSITORY': 'o/r', **({'SFC_PRIVATE_COPY': '1'} if on else {})})
     finally: watch.fetch, watch.github, watch.dt = fetched, held_, real
 check('J15. saving is on and the builds can\'t be read: the run fails once a day, so GitHub\'s own email says it; off, never', (quiet(15, True), quiet(18, True), quiet(3, True), quiet(15, False)) == (1, 0, 0, 0), (quiet(15, True), quiet(18, True), quiet(3, True), quiet(15, False)))
+ran, bases = [], []
+def private(env, code=0):
+    ran.clear(); bases.clear(); real = watch.subprocess.run; watch.fetch = lambda base, now=None, **k: bases.append((base, len(ran))) or good(now); watch.github, sl = (lambda token, **k: lambda m, path, b=None: []), watch.time.sleep
+    watch.subprocess.run, watch.time.sleep = (lambda cmd, **k: ran.append((cmd, k)) or type('R', (), {'returncode': code})()), lambda s: None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()): return watch.main(['tell'], {'GITHUB_TOKEN': 't', 'GITHUB_REPOSITORY': 'o/r', **env})
+    finally: watch.subprocess.run, watch.fetch, watch.github, watch.time.sleep = real, fetched, held_, sl
+private({}); check('K1. as it is today: the live site is looked at, and nothing else runs', not ran and bases == [('https://o.github.io/r/', 0)], (ran, bases))
+private({'SFC_LIVE_BASE': 'file:///tmp/made-up-last/', 'SFC_LAST': 'private', 'PRIVATE_SECRET': 's'}); check('K2. once the public files are closed: our private storage is asked first, then the folder it filled is looked at', len(ran) == 1 and ran[0][0][1:4] == [os.path.join(watch.HERE, '..', 'tools', 'private_copy.py'), 'pull', '/tmp/made-up-last/'] and bases == [('file:///tmp/made-up-last/', 1)], (ran, bases))
 o = io.StringIO()
 with contextlib.redirect_stdout(o): watch.saves(refuses, 'o/r')
 check('J14. a list of builds it may not read is a warning in the log, not silence', '::warning::' in o.getvalue(), o.getvalue())

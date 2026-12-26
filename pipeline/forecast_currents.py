@@ -25,6 +25,7 @@ last good forecast on the live site stays (it knows its own start time, and the 
 """
 import base64, datetime as dt, io, json, os, re, sys, time, urllib.error, urllib.request
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
+import lanes   # live_base(): where the last published copy is read
 import numpy as np
 from scipy.io import netcdf_file
 
@@ -508,9 +509,8 @@ def keep_live():
     """No new forecast: the one on the live site carries on if it's still young enough to be useful."""
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" not in repo: return False
-    owner, name = repo.split("/", 1)
     try:
-        raw = get(f"https://{owner.lower()}.github.io/{name}/data/curfc.json", 60, 1); d = json.loads(raw)
+        raw = get(lanes.live_base() + "data/curfc.json", 60, 1); d = json.loads(raw)
         if time.time() / H - d["t0h"] > 40: return False
         open(OUT, "wb").write(raw); return True
     except Exception:  # noqa: BLE001

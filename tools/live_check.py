@@ -10,6 +10,8 @@ noticed: the app had no chart, wind forecast or fish counts for 71 minutes.)
       JSON. A file that fails is asked again every --every seconds (default 10) until --wait seconds (default 90) are up: a fresh
       deploy takes a moment to reach every server. Exit 0 when all pass; else exit 1 with a ::warning:: line (or ::error:: with
       --final) naming the files, and "bad=<files>" in $GITHUB_OUTPUT.
+  python3 tools/live_check.py closed SITE_URL [--wait 90]
+      From the day the public files close (plans/closing-public-files.md): exit 1 naming each paid file the old address still gives out.
 Only our own site is asked: never NOAA or any other data source.
 """
 import json, os, sys, time, urllib.error, urllib.request
@@ -44,7 +46,26 @@ def check(base, man, wait=90, every=10, tag=None):
         todo = {f: man[f] for f in bad}; time.sleep(every)
 
 
+def still_open(base, wait=90, every=10):
+    """The paid files the address still gives out after `wait` seconds; ["stamps.json isn't there"] when it answers nothing, which proves nothing."""
+    import sealed
+    def st(path):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f"{base.rstrip('/')}/{path}?v={int(time.time() * 1000)}", headers={"Cache-Control": "no-cache", "User-Agent": "saltwater-dashboard-live-check"}, method="HEAD"), timeout=60) as r: return r.status
+        except urllib.error.HTTPError as e: return e.code
+        except Exception: return None  # noqa: BLE001
+    names, end = sorted(f"data/{n}" for n in sealed.BUILT) + ["data/past/index.json"], time.time() + wait
+    while True:
+        got = {n: st(n) for n in names}; bad = [n + ("" if s == 200 else f" (no clear answer: {s})") for n, s in got.items() if s != 404]
+        if st("data/stamps.json") != 200: bad.append("data/stamps.json isn't there, so this address proves nothing")
+        if not bad or time.time() + every > end: return bad
+        time.sleep(every)
+
+
 def main(argv):
+    if argv[1:2] == ["closed"] and len(argv) >= 3:
+        bad = still_open(argv[2], wait=float(argv[argv.index("--wait") + 1]) if "--wait" in argv else 90)
+        print(f"::error::The old address still gives out: {', '.join(bad)}" if bad else "Closed: the old address gives out no paid file, and still has the time file."); return 1 if bad else 0
     if argv[1:2] == ["manifest"]: print(json.dumps(manifest(argv[2]), separators=(",", ":"))); return 0
     if argv[1:2] != ["check"] or len(argv) < 4: print(__doc__); return 2
     base, man = argv[2], json.loads(argv[3]); opt = lambda k, d: float(argv[argv.index(k) + 1]) if k in argv else d

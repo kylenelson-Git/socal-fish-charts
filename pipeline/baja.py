@@ -24,6 +24,7 @@ Both sources change once a day, so a young enough live copy is reused as is (see
 """
 import base64, datetime as dt, io, json, math, os, re, sys, threading, time, urllib.parse, urllib.request, warnings
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
+import lanes   # live_base(): where the last published copy is read
 import numpy as np, matplotlib
 matplotlib.use("Agg"); import matplotlib.pyplot as plt
 from scipy.io import netcdf_file
@@ -288,8 +289,7 @@ def currents_part(now, old=None):
 def live():
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" not in repo: return None
-    owner, name = repo.split("/", 1)
-    try: return json.loads(get(f"https://{owner.lower()}.github.io/{name}/data/baja.json", 60, 1))
+    try: return json.loads(get(lanes.live_base() + "data/baja.json", 60, 1))
     except Exception:  # noqa: BLE001
         return None
 

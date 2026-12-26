@@ -9,10 +9,13 @@ with one lane; every other kind of run is "full", the build as it was before.
     python3 lanes.py stamp         ../web/data/stamps.json: what the timer reads to decide what is due (every lane; never fails)
     python3 lanes.py timer-check   the guard (.github/workflows/data-timer-check.yml): exit 1 when the timer stopped starting builds
 
-Reads SFC_LANE, SFC_ASKED (the timer's tick), GITHUB_EVENT_NAME and GITHUB_REPOSITORY (SFC_LIVE_BASE overrides the live site, for
-tests). Requests go to our own site only. Tested by tools/test_data_timer.py.
+    python3 lanes.py age           how many minutes ago the last build was made, from the public time file (9999: can't be told)
+
+Reads SFC_LANE, SFC_ASKED (the timer's tick), GITHUB_EVENT_NAME and GITHUB_REPOSITORY. SFC_LIVE_BASE overrides the live site: in tests, and from the
+day the public files close a folder (file:///.../) with the last copy from our private storage (tools/private_copy.py pull; plans/closing-public-files.md).
+Every script of the pipeline that falls back on the last published copy asks live_base() where it is. Requests go to our own site only. Tested by tools/test_data_timer.py.
 """
-import datetime as dt, json, os, sys, time, urllib.error, urllib.request
+import datetime as dt, json, os, sys, time, urllib.error, urllib.parse, urllib.request
 
 LANES = ("quick", "hourly", "full")
 # Switch-on (after the dry run, Kyle's token in Cloudflare and the WCOFS cache): True here, and daily.yml's timer hourly. The guard
@@ -42,6 +45,7 @@ def live_base(env=os.environ):
 def get(url, tries=3, timeout=60):
     """(HTTP status, bytes): 404 at once; anything else but 200 tried again (5 s, then 10 s). Status None: no answer."""
     status, body = None, b""
+    if url.startswith("file:"): return from_folder(url)
     for attempt in range(tries):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={"Cache-Control": "no-cache"}), timeout=timeout) as r:
@@ -51,6 +55,16 @@ def get(url, tries=3, timeout=60):
         if status in (200, 404): break
         if attempt < tries - 1: time.sleep(5 * (attempt + 1))
     return status, body
+
+
+def from_folder(url):
+    """The same answers from a folder: 404 for a file the last build didn't have, no answer when the folder isn't there whole."""
+    path = urllib.request.url2pathname(urllib.parse.urlsplit(url).path)
+    if not os.path.exists(os.path.join(os.path.dirname(path), "..", "whole.json")): return None, b""
+    try:
+        with open(path, "rb") as f: return 200, f.read()
+    except FileNotFoundError: return 404, b""
+    except OSError: return None, b""
 
 
 def carry(lane_, base, data=DATA, getter=get):
@@ -204,6 +218,9 @@ def main(argv=sys.argv[1:], env=os.environ):
         except Exception as e:  # noqa: BLE001 - the stamp never fails the build
             print(f"::warning::The stamp file couldn't be written ({type(e).__name__}: {e}); the timer then waits for the next build's")
         return 0
+    if cmd == "age":
+        now = dt.datetime.now(dt.timezone.utc); status, raw = get(f"{live_base(env)}data/stamps.json?t={int(now.timestamp())}", tries=1, timeout=30)
+        t = when(((read_stamps(raw, now) if status == 200 else None) or {}).get("built")); print(int((now - t).total_seconds() // 60) if t else 9999); return 0
     if cmd == "timer-check":
         now = dt.datetime.now(dt.timezone.utc)
         status, raw = get(f"{live_base(env)}data/stamps.json?t={int(now.timestamp())}")

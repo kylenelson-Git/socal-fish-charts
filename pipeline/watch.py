@@ -15,10 +15,11 @@ has worked again ("ok"), and whether that has lasted 24 hours ("done"). Only iss
 The issues are public, like the files: every word in them is written here, and only times come from the data.
 Tested by tools/test_data_watch.py.
 """
-import datetime as dt, json, os, re, sys, time, urllib.request
+import datetime as dt, json, os, re, subprocess, sys, time, urllib.parse, urllib.request
 from zoneinfo import ZoneInfo
 
 import lanes
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 LA = ZoneInfo("America/Los_Angeles")
 OVER_H = 24                  # hours a source must have worked before its problem is over
@@ -154,6 +155,15 @@ def fetch(base, getter=lanes.get, now=None, pause=time.sleep):
         out["stamps"] = one("stamps")
         if lanes.read_stamps(json.dumps(out["stamps"]), now): return {**out, **{n: one(n) for n in FILES}}
     return out
+
+
+def last_copy(env):
+    """Where the data is looked at: the live site. From the day the public files close (SFC_LAST is "private"; plans/closing-public-files.md) the folder
+    SFC_LIVE_BASE names, filled anew from our private storage before each look. When that fails the folder is gone, and counts as a site that stopped."""
+    base = lanes.live_base(env)
+    if env.get("SFC_LAST") == "private" and base.startswith("file:"):
+        subprocess.run([sys.executable, os.path.join(HERE, "..", "tools", "private_copy.py"), "pull", urllib.request.url2pathname(urllib.parse.urlsplit(base).path)], env=dict(env), timeout=600)
+    return base
 
 
 def saves(api, repo):
@@ -443,7 +453,7 @@ def main(argv=sys.argv[1:], env=os.environ):
         return 0
     repo = env["GITHUB_REPOSITORY"]; api, owner = github(env["GITHUB_TOKEN"]), repo.split("/")[0]
     if cmd == "trial": return trial(api, repo, owner, now)
-    read = lambda t: {**fetch(lanes.live_base(env), now=t), "saves": saves(api, repo)}
+    read = lambda t: {**fetch(last_copy(env), now=t), "saves": saves(api, repo)}
     def again(): time.sleep(AGAIN_S); t = dt.datetime.now(dt.timezone.utc); return t, read(t)
     files = read(now); code = tell(now, files, api, repo, owner, again)
     # saving is on and nobody could see it stop: a red run, which GitHub emails, once a day

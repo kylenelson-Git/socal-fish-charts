@@ -39,6 +39,7 @@ the file goes out without them and the app shows height alone.
 """
 import bisect, datetime as dt, json, math, os, sys, threading, time, urllib.parse, urllib.request
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
+import lanes   # live_base(): where the last published copy is read
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, wait
 
@@ -371,11 +372,10 @@ LIVE_BY = None   # the time a live-site read must end by: before the deadline (s
 def live_copy():
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" not in repo: return None
-    owner, name = repo.split("/", 1)
     t = 60 if LIVE_BY is None else min(60, LIVE_BY - time.time())
     if t < 2: print("wind: no time left to read the live site's copy"); return None
     try:
-        with urllib.request.urlopen(f"https://{owner.lower()}.github.io/{name}/data/wind.json", timeout=t) as r: return r.read()
+        with urllib.request.urlopen(lanes.live_base() + "data/wind.json", timeout=t) as r: return r.read()
     except Exception:  # noqa: BLE001
         return None
 
