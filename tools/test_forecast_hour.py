@@ -61,6 +61,7 @@ async def main():
             await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", list(at)); await pg.wait_for_timeout(500)
             t = await pg.evaluate("(document.querySelector('#rdCur') || {}).textContent || ''"); await pg.evaluate("document.querySelector('#readout .x').click()"); await pg.wait_for_timeout(200); return " ".join(t.split())
         async def tomorrow(pg):   # the map set to tomorrow, 2 PM, from its own list of days; what the key says, and how many arrows
+            if await pg.evaluate("(() => { const b = document.querySelector('#btnFc'); return !!b && b.getAttribute('aria-expanded') !== 'true'; })()"): await pg.click('#btnFc'); await pg.wait_for_timeout(400)   # (from 0.36.81 on, the days are behind Forecast)
             await pg.click('#curDay'); await pg.wait_for_function("() => !/Loading/.test(document.querySelector('#wbShelf').innerText)", timeout=9000)
             b = pg.locator("#wbShelf [data-day='2026-12-12']"); n = await b.count()
             if n: await b.click(); await pg.wait_for_timeout(500)
