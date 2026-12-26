@@ -72,7 +72,7 @@ async def main():
         async def edit(pg, i):
             await pg.evaluate("i => sfcT.v036.edit(i)", i); await pg.wait_for_selector('#logForm:not([hidden])')
         async def whole(pg):   # (since Dec 23 a new catch opens on the fish, where a tap saves; these checks are about the whole form, behind Add details first: tools/test_fast_catch.py has the fast one)
-            await pg.wait_for_selector('#lfMore:visible'); await pg.wait_for_timeout(1200); await tap(pg, '#lfMore'); await pg.wait_for_selector('#lfSave:visible', timeout=8000); await pg.wait_for_timeout(1000)   # (a tap too soon after a form opens is ignored on purpose)
+            await pg.wait_for_selector('#lfMore:visible'); await pg.wait_for_timeout(1500); await tap(pg, '#lfMore'); await pg.wait_for_selector('#lfSave:visible', timeout=8000); await pg.wait_for_timeout(1000)   # (a tap too soon after a form opens is ignored on purpose)
         async def newcatch(pg, fast=False):
             await tap(pg, '#btnCatch'); await pg.wait_for_timeout(250)
             if not fast: await whole(pg)

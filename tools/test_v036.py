@@ -433,7 +433,7 @@ async def main():
             c, pg2, e2, r = await wind(extra=fc(MS - 20 * 60000))
             check("wind_station_wins", r and r["sub"] != ["Forecast"] and "KN" in r["val"] or (r and r["val"] == "CALM"), r); await c.close()
             c, pg2, e2, r = await wind(now=nostation, extra=fc(MS - 13 * 3600000))
-            check("wind_forecast_over_12h_old_dash", r and r["val"] == "—" and r["sub"] == ["None nearby"], r); await c.close()
+            check("wind_forecast_over_12h_old_dash", r and r["val"] == "—" and r["sub"] == ["Over 12 h old"], r); await c.close()
             c, pg2, e2, r = await wind(now=nostation, extra=fc(MS - 20 * 60000, kn=0.4))
             check("wind_forecast_calm", r and r["val"] == "CALM" and r["sub"] == ["Forecast"], r); await c.close()
             c, pg2, e2, r = await wind(now=nostation)

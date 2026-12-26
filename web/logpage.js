@@ -211,7 +211,7 @@ window.sfcLogPage = (A, H, K) => {
   function detHtml(e) {
     const rows = LG.condRows(e.cond, Date.parse(e.t)).filter(r => r[0] !== 'Note'), at = LG.hasPos(e);
     const extra = [e.bait ? ['Bait', e.bait] : null, e.method ? ['How', e.method] : null, e.notes ? ['Notes', e.notes] : null].filter(Boolean);
-    const miss = !e.cond ? '<p class="hlogsub">No conditions were saved with this catch.</p>' : !LG.hasPos(e) ? `<p class="hlogsub">${NOPOS(e)}</p>` : lateHtml(e);
+    const miss = e.cond && e.cond.pend && LG.hasPos(e) ? '<p class="hlogsub">Its readings are still coming. They’re added when the app has its data.</p>' : !e.cond ? '<p class="hlogsub">No conditions were saved with this catch.</p>' : !LG.hasPos(e) ? `<p class="hlogsub">${NOPOS(e)}</p>` : lateHtml(e);
     return `<dl class="hlogdl">${[...rows, ...extra].map(([a, b, src]) => `<dt>${esc(a)}</dt><dd>${esc(noEmoji(b))}${srcHtml(src)}</dd>`).join('')}</dl>${miss}
       <div class="hlogacts"><button type="button" class="hlogbtn" data-act="edit" data-id="${esc(e.id)}">${at ? 'Edit' : 'Set the place'}</button>${at ? `<button type="button" class="hlogbtn" data-act="chart" data-id="${esc(e.id)}">Show on chart</button>` : ''}</div>`;
   }
@@ -318,7 +318,7 @@ window.sfcLogPage = (A, H, K) => {
     function condTable(e) {
     const c = e.cond || null, all = LG.condRows(c, Date.parse(e.t)).filter(r => r[0] !== 'Note'), got = new Map(all.map(([a, b]) => [a, noEmoji(b)])), src = new Map(all.map(r => [r[0], r[2]]));
     if (c && c.tide && got.has('Tide')) { const st = stage(c.tide, e.t); got.set('Tide', cap(got.get('Tide').replace(/^(incoming|outgoing)/, STAGE_WORD[st]))); }
-    const rows = COND_ORDER.map(k => got.has(k) ? [k, got.get(k), src.get(k)] : [k, (PAST[k] && LG.gapText(c, PAST[k])) || 'Not saved', '', true]);   // the last: nothing there
+    const rows = COND_ORDER.map(k => got.has(k) ? [k, got.get(k), src.get(k)] : [k, (PAST[k] && LG.gapText(c, PAST[k])) || (c && c.pend ? 'Still coming' : 'Not saved'), '', true]);   // the last: nothing there
     for (const [k, v] of got) if (!COND_ORDER.includes(k)) rows.push([k, v, src.get(k)]);
     return rows;
   }
@@ -334,7 +334,7 @@ window.sfcLogPage = (A, H, K) => {
     const hero = e.photo ? `<span class="hldhero hlogph" data-pid="${esc(e.photo)}" aria-hidden="true">${svg(IC.fish, 56)}</span>`
       : `<span class="hldhero hlogph none${FA ? ' art' : ''}">${FA ? FA.img(e.species, 240) : svg(IC.fish, 56)}</span>`;
     const c = e.cond, fl = (c && c.filled) || {}, saved = c ? Object.keys(c).filter(k => !['live', 'pend', 'filled', 'past', 'was', 'from', 'held'].includes(k) && !fl[k]) : [];
-    const why = !at0 ? `<p class="hlogsub">${NOPOS(e)}</p>` : !c || (!saved.length && !c.was && !Object.values(PAST).some(k => c[k])) ? `<p class="hlogsub">No conditions were saved with this catch.${Object.keys(fl).length ? ' What is shown was worked out later from its time and place.' : ''}</p>${lateHtml(e)}`
+    const why = !at0 ? `<p class="hlogsub">${NOPOS(e)}</p>` : c && c.pend ? '<p class="hlogsub">Its readings are still coming. They’re added when the app has its data.</p>' : !c || (!saved.length && !c.was && !Object.values(PAST).some(k => c[k])) ? `<p class="hlogsub">No conditions were saved with this catch.${Object.keys(fl).length ? ' What is shown was worked out later from its time and place.' : ''}</p>${lateHtml(e)}`
       : lateHtml(e);
     const more = [at0 ? ['Place', LG.gps(e)] : null, e.seen && LG.seenText ? ['You saw', LG.seenText(e.seen)] : null, e.size && e.size.v ? ['Size', sizeTxt(e)] : null, e.bait ? ['Bait', e.bait] : null,
       e.method ? ['How', e.method] : null, e.notes ? ['Notes', e.notes] : null].filter(Boolean);
