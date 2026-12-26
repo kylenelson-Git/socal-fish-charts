@@ -23,6 +23,7 @@
 <link rel="stylesheet" href="logpage.css">
 <link rel="stylesheet" href="friends.css">
 <link rel="stylesheet" href="fish.css">
+<link rel="stylesheet" href="woodcut.css">
 </head>
 <body>
 <svg id="sdFilters" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0"><filter id="sdnv" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="1 .7152 .0722 0 0  .12 .0858 .0087 0 0  0 0 0 0 0  0 0 0 1 0"/></filter></svg>
@@ -55,6 +56,11 @@
   </a>
       <button type="button" id="warnChip" class="hchip warn" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3v18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6 4h13L6 9.5z" fill="currentColor"/><path d="M6 11h13L6 16.5z" fill="currentColor"/></svg><span class="ht"></span></button>
   </div>
+  <section id="nextDays" class="htile" aria-label="Next days" hidden><div class="hinner">
+    <button type="button" class="hdgo" aria-label="Next days: open Plan"></button>
+    <div class="hdhead"><h2>Next days</h2><span class="hdmade"></span></div>
+    <table aria-label="Next days: wind and seas forecast"></table>
+  </div></section>
   <div id="tiles" class="htiles"></div>
   <p id="homeNote" class="hnote" role="status" hidden></p>
 </section>
@@ -175,6 +181,8 @@
   <div class="navsub" id="navSub"></div>
   <div class="navdash" id="navDash" hidden></div>
 </section>
+<!-- on Go To's big screen, where the map's own buttons are away: the same two, large -->
+<div id="ndAct" role="group" aria-label="Log catch, Save spot"><button type="button" id="ndCatch" class="catchbtn"><i class="ic ic-catch" aria-hidden="true"></i><span>Log catch</span></button><button type="button" id="ndSpot"><i class="ic ic-mark" aria-hidden="true"></i><span>Save spot</span></button></div>
 <!-- Go To, hidden for a full map: the way back, with the distance left or what's wrong with the GPS -->
 <button type="button" id="navBack" hidden><i class="ic ic-go" aria-hidden="true"></i><b></b></button>
 <span id="navSaid" role="status"></span>
@@ -452,6 +460,7 @@
       <h2>Wind and seas, next 48 hours</h2>
       <div class="fcstrip" id="fcStrip"></div>
       <p class="fine" id="fcNote"></p>
+      <p class="fine" id="fcOut" hidden></p>
       <div class="mfhead"><h2>NWS marine forecast</h2><div class="chips small" id="mfZone"><button type="button" data-z="0" class="on">Inshore</button><button type="button" data-z="1">Offshore</button></div></div>
       <div id="mfText"></div>
     </section>
@@ -699,7 +708,8 @@
       <div id="lfType" hidden><input type="text" id="lfLL" class="txt" aria-label="Latitude, then longitude" aria-describedby="lfLLRead" placeholder="Latitude, longitude" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="80" enterkeyhint="done"><p class="fine" id="lfLLRead" role="status"></p><button type="button" class="btn" id="lfLLUse" disabled>Use this place</button></div>
     </section>
     <i class="ic ic-rod icart lfart" aria-hidden="true"></i>
-    <div class="lbl2">Species</div>
+    <div class="lbl2" id="lfSpH">Species</div>
+    <p id="lfHint" hidden>Tap the fish. That saves it.</p>
     <div class="chips small" id="lfSpecies"></div>
     <input type="text" id="lfOther" class="txt" maxlength="40" placeholder="Type the fish (opaleye, thresher shark…)" aria-label="Other fish" autocomplete="off" hidden>
     <div class="lf-row">
@@ -726,7 +736,14 @@
     <p class="fine">The app's current is HF radar at the surface, averaged over 2–6 km and up to a couple of hours old, so on a reef, a kelp line or down deep it can run differently. What you saw is saved with this entry and shows in your log. Like the rest of the log, it stays on this phone.</p>
   </div>
   <div class="lfask" id="lfAsk" hidden role="group" aria-labelledby="lfAskT"><p id="lfAskT" role="status"></p><button type="button" class="btn ghost" id="lfAskOld">Change the old one</button><button type="button" class="btn" id="lfAskNew">Log it as a new catch</button></div>
-  <div class="lf-foot"><button class="btn ghost" type="button" id="lfDelete" hidden>Delete</button><button class="btn" type="button" id="lfSave">Save catch</button></div>
+  <div class="lf-foot"><button class="btn ghost" type="button" id="lfDelete" hidden>Delete</button><button class="btn ghost" type="button" id="lfMore" hidden>Add details first</button><button class="btn" type="button" id="lfSave">Save catch</button></div>
+</section>
+
+<section id="savedCard" class="card" hidden aria-label="Catch saved">
+  <div class="lf-head"><span id="svArt"></span><strong id="svT" tabindex="-1"></strong><button class="x" type="button" id="svClose" aria-label="Close">×</button></div>
+  <p id="svLine" role="status"></p>
+  <p id="svNote" role="status" hidden></p>
+  <div class="svbtns"><button type="button" class="btn" id="svMore">One more</button><button type="button" class="btn ghost" id="svDetails">Details</button><button type="button" class="btn ghost" id="svUndo">Undo</button></div>
 </section>
 
 <div id="placeBar" aria-hidden="true">Drag the pin, or tap the map</div>

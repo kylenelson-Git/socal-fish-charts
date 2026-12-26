@@ -23,7 +23,7 @@ TIDES = {"predictions": [{"t": "2026-12-11 07:44", "v": "2.1", "type": "L"}, {"t
 def b64u(n): return base64.urlsafe_b64encode(os.urandom(n)).decode().rstrip("=")
 def group(gid, name): return {"i": gid, "k": b64u(32), "j": b64u(16), "n": name, "at": MS - 5 * 86400000, "own": True}
 G1 = "A" * 22
-CHAT1 = [{"id": "m1", "ts": MS - 26 * 3600000, "by": "Max", "x": "Leaving the dock at 5"}, {"id": "m2", "ts": MS - 3 * 3600000, "by": "Bennett", "x": "Yellowtail under the birds off La Jolla"}]
+CHAT1 = [{"id": "m1", "ts": MS - 26 * 3600000, "by": "Max", "x": "Leaving the dock at 5"}, {"id": "m2", "ts": MS - 3 * 3600000, "by": "Testpal", "x": "Yellowtail under the birds off La Jolla"}]
 def seed(**kv): return "".join(f"localStorage.setItem('sfc.{k}', {json.dumps(json.dumps(v))});" for k, v in kv.items())
 ONE = seed(crews=[group(G1, "The boat")], crewChat={G1: CHAT1}, crewMe="Kyle")
 ON = r"(?:true|!0)"   # the switches as served, plain or minified
@@ -352,7 +352,7 @@ async def main():
         check("with_no_groups_there_is_no_chat_bubble", await pg.evaluate("document.querySelector('#hchat').hidden"))
         await ctx.close()
 
-        # ---- 8. the switches (Bennett's rule): each piece off is v0.29.1
+        # ---- 8. the switches (the own-piece rule): each piece off is v0.29.1
         ctx, pg, errs = await page(patch=[FRAME_OFF])
         s = await st(pg); br = await pg.evaluate("[document.querySelector('#brandHome').getAttribute('aria-label'), !!document.querySelector('#hchat'), !!document.querySelector('#hbar')]")
         await tap(pg, '#tiles [data-go=plan]', 700); s2 = await st(pg)
@@ -399,7 +399,7 @@ async def main():
         # ---- 10. v0.31.1 (review): the three Home fixes hold with the bottom bar and over the Plan and Trip plan pages
         SHOTS = os.environ.get('V0311_SHOTS', '/tmp/v0292'); os.makedirs(SHOTS, exist_ok=True)
         TOASTED = """(([hw, pw]) => { localStorage.setItem('sfc.homeWords', JSON.stringify(hw)); localStorage.setItem('sfc.pushWords', JSON.stringify(pw));
-          sfcT.crew.toast([], [[{ i: 'A'.repeat(22), n: 'The boat' }, { id: 'z1', ts: Date.now(), by: 'Bennett', x: 'Yellowtail under the birds off La Jolla' }]]);
+          sfcT.crew.toast([], [[{ i: 'A'.repeat(22), n: 'The boat' }, { id: 'z1', ts: Date.now(), by: 'Testpal', x: 'Yellowtail under the birds off La Jolla' }]]);
           const t = document.querySelector('#toast'), r = t.getBoundingClientRect(), cs = getComputedStyle(t);
           return { text: t.textContent.trim(), ic: [...t.querySelectorAll('.ic')].map(i => [...i.classList].find(c => c.startsWith('ic-'))), shows: !t.hidden && !t.closest('[inert]') && cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.top >= 0 && r.bottom <= innerHeight }; })"""   # (Dec 13 evening: the toast's emoji is the app's icon, so its words and its icon are read apart)
         ctx, pg, errs = await page(extra=ONE)
@@ -409,7 +409,7 @@ async def main():
             s = await st(pg)
             for hw, pw in ((True, True), (False, True), (True, False), (False, False)):
                 r = await pg.evaluate(TOASTED, [hw, pw])
-                ok = r["text"] == ("Bennett · The boat: Yellowtail under the birds off La Jolla" if hw and pw else "New message in The boat") and r["ic"] == ["ic-chat"]
+                ok = r["text"] == ("Testpal · The boat: Yellowtail under the birds off La Jolla" if hw and pw else "New message in The boat") and r["ic"] == ["ic-chat"]
                 where_ok = (s["home"] and not s["bar"]) if where == "home" else (s["bar"] and s["page"] and s["tabs"] == ["today" if where == "plan" else "trip"])
                 check(f"v0311_toast_over_{where}_home_words_{'on' if hw else 'off'}_push_words_{'on' if pw else 'off'}", ok and r["shows"] and where_ok, {"r": r, "s": s})
         check("v0311_no_page_errors_toasts", not errs, errs)

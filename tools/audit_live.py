@@ -152,11 +152,21 @@ for m_ in miss[:12]: print(f"      {m_[0]}, {m_[1]}: app {m_[2]} vs CDFW {m_[3]}
 if miss: bad.append(f"reserves: {len(miss)} points disagree with CDFW away from a boundary")
 
 # ---------- 4. the past-day files (past.yml makes one a day; the radar's server drops a day after about 91): seen from outside, in case that job itself stops ----------
+# past.yml was switched off on Dec 24, 2026: its server asks programs not to download there (plans/past-days.md). PAST_OFF is what was on file by then. While nothing
+# newer is on the site, old dates are expected; once a newer date shows, the job is running again and the 9-day limit is back by itself. A loss counts either way.
+PAST_OFF = {"sst": "2026-12-22", "cur2": "2026-12-22", "obs": "2026-12-21"}; PAST_HAVE = ("2023-03-11", "2026-12-22")
 try:
-    ix = json.loads(get(BASE + "data/past/index.json")); old = (NOW - dt.timedelta(days=9)).date().isoformat(); late = [f"{p} {d or 'none'}" for p, d in ix["last"].items() if (d or "") < old]
-    print("\n4. PAST DAYS  newest date of each kind:", ", ".join(f"{p} {d}" for p, d in ix["last"].items()))
-except Exception as e: late = [f"the list can't be read ({str(e)[:80]})"]  # noqa: BLE001
-if late: bad.append("past-day files: nothing new for over 9 days: " + ", ".join(late))
+    ix = json.loads(get(BASE + "data/past/index.json")); last = {p: d or "" for p, d in ix["last"].items()}; old = (NOW - dt.timedelta(days=9)).date().isoformat()
+    if ix["v"] != 1: raise ValueError(f"version {ix['v']}, which the app refuses")
+    for d in filter(None, last.values()): dt.date.fromisoformat(d)
+    print("\n4. PAST DAYS  newest date of each kind:", ", ".join(f"{p} {d or 'none'}" for p, d in last.items()))
+    on = any(d > PAST_OFF.get(p, "") for p, d in last.items()); why = "saved dates are missing"
+    if not any(a <= PAST_HAVE[0] and b >= PAST_HAVE[1] for a, b in ix["have"]): late = [f"on file {ix['have']}, was {' to '.join(PAST_HAVE)}"[:200]]
+    elif on: late = [f"{p} {d or 'none'}" for p, d in last.items() if d < old]; why = "nothing new for over 9 days"
+    else: late = [f"{p} {last.get(p) or 'none'}, was {d}" for p, d in PAST_OFF.items() if last.get(p, "") < d]
+    if not on: print("   -> the daily download is switched off, so these stay as they are")
+except Exception as e: late = [f"{type(e).__name__} {e}"[:120]]; why = "the list can't be read"  # noqa: BLE001
+if late: bad.append(f"past-day files: {why}: " + ", ".join(late))
 
 print("\nRESULT:", "all parts within their limits" if not bad else "; ".join(bad))
 sys.exit(1 if bad else 0)

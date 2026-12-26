@@ -5,7 +5,7 @@ blend's day, no breaks, the build's heads-up line), and, as a control, as it is.
   - the map's Temps line says it's the blend, with no breaks; with the panel closed the label at the top carries the heads-up sign; the legend says "blend, no sharp map";
   - Plan's Today facts say the sharp map is not in this build; "Latest satellite" says there are no sharp days in this build;
   - a trip plan for an open-water fish says no breaks are drawn and scores no spot on a break;
-  - (review, Dec 13) the tap readout names the blend; a fish tip that points at the pink break lines says there are none today;
+  - (review, Dec 13) the tap readout names the blend; a fish tip that points at the break lines says there are none today;
     the plan's "beat NOAA's forecast" line isn't claimed for a blend chart; a catch logged now saves its water temperature's
     source ("blend"); the accuracy page says how many blend-chart checks its score leaves out (and nothing when there are none);
   - the control (the normal chart) shows none of these words; no page errors either way; no "AI", "safe" or "go" words added.
@@ -120,9 +120,9 @@ async def main():
         check("control_plan_has_no_blend_note", 'No temperature breaks today' not in N['plan'] and N['plan'].strip() != '', N['plan'][:300])
         check("tap_readout_names_the_blend", 'NASA’s blend tuned to the buoys' in B['tap'] and 'no sharp map' in B['tap'], B['tap'])
         check("control_tap_readout_best_guess", 'best guess' in N['tap'] and 'blend' not in N['tap'], N['tap'])
-        check("tips_that_point_at_pink_lines_say_there_are_none_today", B['tipOff'].startswith('⚠️ No pink lines today') and B['tipBf'].startswith('⚠️ No pink lines today'), (B['tipOff'][:120], B['tipBf'][:120]))
-        check("tips_without_pink_lines_unchanged", B['tipYt'] == N['tipYt'] and 'No pink lines' not in B['tipYt'], B['tipYt'][:120])
-        check("control_tips_plain", 'No pink lines' not in N['tipOff'] + N['tipBf'], N['tipOff'][:120])
+        check("tips_that_point_at_break_lines_say_there_are_none_today", B['tipOff'].startswith('⚠️ No break lines today') and B['tipBf'].startswith('⚠️ No break lines today'), (B['tipOff'][:120], B['tipBf'][:120]))
+        check("tips_without_break_lines_unchanged", B['tipYt'] == N['tipYt'] and 'No break lines' not in B['tipYt'], B['tipYt'][:120])
+        check("control_tips_plain", 'No break lines' not in N['tipOff'] + N['tipBf'] and N['tipOff'].startswith('White lines with dark edges'), N['tipOff'][:120])
         # Neither product has evidence here for a comparative forecast claim.
         check("plan_distinguishes_the_two_temperature_sources",
               'Water temperatures are from Dec 9, 2 days old' in N['plan'] and 'NASA’s blend tuned to the buoys' not in N['plan']

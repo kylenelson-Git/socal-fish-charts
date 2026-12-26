@@ -334,7 +334,7 @@ window.sfcLogPage = (A, H, K) => {
     const sub = [fDayY(t), fTime.format(t), spot || (at0 ? '' : 'No position'), kept].filter(Boolean).map(esc).join(' · ');
     const hero = e.photo ? `<span class="hldhero hlogph" data-pid="${esc(e.photo)}" aria-hidden="true">${svg(IC.fish, 56)}</span>`
       : `<span class="hldhero hlogph none${FA ? ' art' : ''}">${FA ? FA.img(e.species, 240) : svg(IC.fish, 56)}</span>`;
-    const c = e.cond, fl = (c && c.filled) || {}, saved = c ? Object.keys(c).filter(k => !['live', 'filled', 'past', 'was', 'from', 'held'].includes(k) && !fl[k]) : [];
+    const c = e.cond, fl = (c && c.filled) || {}, saved = c ? Object.keys(c).filter(k => !['live', 'pend', 'filled', 'past', 'was', 'from', 'held'].includes(k) && !fl[k]) : [];
     const why = !at0 ? `<p class="hlogsub">${NOPOS(e)}</p>` : !c || (!saved.length && !c.was && !Object.values(PAST).some(k => c[k])) ? `<p class="hlogsub">No conditions were saved with this catch.${Object.keys(fl).length ? ' What is shown was worked out later from its time and place.' : ''}</p>${lateHtml(e)}`
       : lateHtml(e);
     const more = [at0 ? ['Place', LG.gps(e)] : null, e.seen && LG.seenText ? ['You saw', LG.seenText(e.seen)] : null, e.size && e.size.v ? ['Size', sizeTxt(e)] : null, e.bait ? ['Bait', e.bait] : null,

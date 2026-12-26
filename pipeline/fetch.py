@@ -191,9 +191,10 @@ def settle(name, report, status):
     via = {"via": st["via"]} if nasa_in_hand(st) else {}   # the copy in hand is NASA's (l3s_nasa.py)
     box = [LON0, LAT0, LON1, LAT1]   # a copy saved for another chart box (v0.18 widened it) can't stand in: it doesn't cover this one
     if r.get("held"): return True   # SFC_POLITE_HOLDS=1: not downloaded this build; the copy and its status stand as they are
-    if r.get("ok") and not r.get("via"):
+    if r.get("ok") and (not r.get("via") or r.get("nasa_first")):
         st.update(good=iso(), fails=0, unknownSince=None, box=box); st.pop("error", None)
         for k in ("via", "via_good"): st.pop(k, None)
+        if r.get("via"): st.update(via=r["via"], via_good=st["good"])   # NASA is this map's first source: nothing failed
         if os.path.exists(last): os.remove(last)
         return True
     st["fails"] = st.get("fails", 0) + 1; st["tried"] = iso()
@@ -216,12 +217,16 @@ def settle(name, report, status):
     if os.path.exists(last) and (age is None or age > MAX_AGE_H.get(name, 72)): os.remove(last)   # too old to stand in
     return False
 
-def get(name, urls, report, known_gone=False):
+def get(name, urls, report, known_gone=False, end=None):
     """Downloads feed `name` from the first of `urls` that works. known_gone (Dec 13, 2026): NOAA said in an earlier build that it
     doesn't recognize the dataset (status unknownSince). Then its info page is asked first, once per dataset and server this run
     (dataset_known). Where that page answers 404, only the first data address on that server is asked (its info page and its data
     can disagree: NOAA's server has listed a dataset late while serving it), not every address form; a page that is slow or
-    errors means "ask every form"; a server already skipped this run is skipped as before, without asking its info page."""
+    errors means "ask every form"; a server already skipped this run is skipped as before, without asking its info page.
+    end (feed_end()): seconds into the build after which nothing is started for this feed, and its last good copy stands in."""
+    room = lambda: min(BUDGET - (dt.datetime.now().timestamp() - t0), end - elapsed_s() if end else BUDGET)
+    if end and end - elapsed_s() < 20:
+        report[name] = {"ok": False, "errors": [{"curl": "no time left this build"}], "unknown": False}; print(f"FAIL {name}: no time left this build"); return False
     if known_gone:
         urls, keep, firsts = list(urls), [], set()
         for u in urls:
@@ -233,23 +238,23 @@ def get(name, urls, report, known_gone=False):
     for u in urls:
         host = urllib.parse.urlsplit(u).hostname
         if host in dead_hosts(): errs.append({"url": u, "curl": f"{host} failed earlier this run; skipped"}); continue
-        left = BUDGET - (dt.datetime.now().timestamp() - t0)
+        left = room()
         if left < 20: errs.append({"url": u, "curl": "time budget used up"}); break
         if os.path.exists(tmp): os.remove(tmp)   # so a stalled try is seen as zero bytes, not the last try's leftovers
         # --retry-max-time 30: a quick hiccup (503) gets one more try, a 150-second stall doesn't
         for attempt in range(3):   # a connection dropped part-way (curl 18, 52, 55, 56, 92) gets two more tries at the same address
-            left = BUDGET - (dt.datetime.now().timestamp() - t0)
+            left = room()
             if os.path.exists(tmp): os.remove(tmp)
             p = subprocess.run(["curl", "-A", UA, "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(max(10, min(150, left)))), "--retry", "1", "--retry-delay", "3",
                                 "--retry-max-time", "30", "-o", tmp, u], capture_output=True, text=True)
             polite.note(host, p.returncode == 0, (p.stderr.strip().splitlines() or [""])[-1][-160:])
             if p.returncode not in DROPPED or attempt == 2 or left < 40: break
             print(f"     {name}: connection dropped (curl {p.returncode}), trying again"); time.sleep(3)
-        left = BUDGET - (dt.datetime.now().timestamp() - t0)
+        left = room()
         if p.returncode == 22 and re.search(r"error: 403\b", p.stderr) and host not in _polite_retried and left - RETRY_403_S >= 30:
             _polite_retried.add(host)
             print(f"     {name}: {host} answered 403; one more try in {RETRY_403_S} s"); time.sleep(RETRY_403_S)
-            left = BUDGET - (dt.datetime.now().timestamp() - t0)
+            left = room()
             if os.path.exists(tmp): os.remove(tmp)
             p = subprocess.run(["curl", "-A", UA, "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(max(10, min(150, left)))), "--retry", "1", "--retry-delay", "3",
                                 "--retry-max-time", "30", "-o", tmp, u], capture_output=True, text=True)
@@ -280,6 +285,11 @@ def get(name, urls, report, known_gone=False):
 NDBC_MARGIN_S = 10   # the NDBC fallback ends this long before the hard limit (the 2.8 s measured, with room for a slower runner)
 GOES_END_S = 3       # GOES ends this long before the hard limit (its own files and the report after it)
 elapsed_s = lambda: time.monotonic() - T_START
+# With the buoys read before the water color (SFC_NDBC_ONLY), the feeds share what is left: a download is not started after these, and one
+# that is running ends at most about 35 s later (curl's own second try). The chart needs the buoys; without a water color it keeps the last good copy.
+MAPS_END_S = 700     # the two temperature maps from NOAA: the buoys still get 150 s
+COLOR_END_S = 760    # the water color: NASA as the stand-in (SFC_NASA_FIRST=0), GOES and the settling still fit
+feed_end = lambda name: None if not polite.ndbc_only() else MAPS_END_S if name in NASA_COPY else COLOR_END_S
 
 def ndbc_limit(elapsed=None):
     """Seconds the NDBC buoy fallback may run (E): until NDBC_MARGIN_S before the hard limit. A fallback stopped there would have
@@ -312,7 +322,8 @@ def nasa_copy_old(name, st, info):
     """NASA's copy in hand whose newest day is past that map's MAX_DAY_H (84 hours; the blend 132): asking the catalog renews `good`, so the 72 hours alone wouldn't end it."""
     if not nasa_in_hand(st): return False
     import importlib, l3s_nasa
-    return l3s_nasa.too_old(info["last"], NOW, importlib.import_module(NASA_COPY[name]).MAX_DAY_H)
+    old = importlib.import_module(NASA_COPY[name]).MAX_DAY_H
+    return l3s_nasa.too_old(info["last"], NOW, max(old, NASA_KEPT_H) if nasa_is_first(name) else old)
 
 def from_nasa(name, status, report, env):
     """After NOAA's sharp map (l3s_nasa.py) or the gap-free blend (mur_nasa.py): when it failed, NASA's copy of the same map if it is newer than ours or ours is too old to use. When NOAA
@@ -346,6 +357,64 @@ def from_nasa(name, status, report, env):
         print(f"OK   {name} (NASA's copy{', nothing newer to take' if not new else ''}): {info}")
     except Exception as e:  # noqa: BLE001
         report[wrong] = str(e)[-300:]; print(f"FAIL {name} (NASA's copy): {str(e)[-300:]}")
+    finally:
+        if os.path.exists(part): os.remove(part)
+
+# ---------- SFC_NASA_FIRST=1, daily.yml's default (Dec 24, 2026): NOAA's servers bar scripted downloads in robots.txt, NASA offers them ----------
+def nasa_is_first(name):
+    """The map's own switch must be on too: it hands over the login."""
+    import importlib
+    return os.environ.get("SFC_NASA_FIRST", "0").strip() not in ("", "0") and name in NASA_COPY and os.environ.get(importlib.import_module(NASA_COPY[name]).SWITCH, "0") == "1"
+
+NASA_KEPT_H = 132    # asked first, NASA's copy is the usual one and lasts as NOAA's did: 72 hours kept, its newest day up to 60 hours old when downloaded
+NASA_SHARE_S = 150   # both maps together: a NASA that hangs costs the build no more than this
+BLEND_S = 60         # of which kept for the blend, asked second: there is no chart without it
+BUOYS_S = 300        # the buoys' own limit when they come before the water color
+SHORT_N = 5          # of 6 days: with fewer NOAA is asked too
+nasa_spent = [0.0]
+def beats(a, b, enough):
+    """Map `a` before map `b` (check()'s info): one with enough days, none of them stalled, before one without, then the newest day, then the fuller."""
+    import l3s_nasa
+    rank = lambda m: (m["times"] >= enough and not l3s_nasa.too_old(m["last"], NOW), m["last"][:10], m["times"])
+    return rank(a) > rank(b)
+
+def nasa_first(name, urls, status, report, env):
+    """The sharp map or the blend from NASA; NOAA is asked only when that fails or NASA's newest day is late (LATE_H), and the newer of the
+    two is used, on the same day the fuller one, NASA's when they are alike. Never a step back from a copy in hand that is still good."""
+    import importlib, l3s_nasa
+    src = importlib.import_module(NASA_COPY[name]); st, last, part, wrong = status.setdefault(name, {}), f"in/{name}.last", f"in/.{name}.nasa.part", f"{NASA_COPY[name]}_error"
+    age, hand, mine, why = hours_since(st.get("good")), None, None, None
+    if os.path.exists(last) and st.get("box") == [LON0, LAT0, LON1, LAT1] and age is not None and age <= MAX_AGE_H.get(name, 72):
+        ok, info = check(name, last); hand = info if ok and not nasa_copy_old(name, st, info) else None
+    t0 = time.monotonic()
+    try:
+        theirs = nasa_in_hand(st); ours = hand["last"] if hand else None
+        if hand and not theirs and st.get("nasa_less") != hand["last"][:10]: ours = iso(dt.datetime.fromisoformat(ours.replace("Z", "+00:00")) - dt.timedelta(days=1))[:10] + ours[10:]   # NOAA's copy gives way to NASA's of the same day, once: when NASA's was the shorter it waits for a newer day
+        usable = bool(hand) and (theirs or not l3s_nasa.too_old(hand["last"], NOW))   # NOAA's stalled map in hand holds back nothing newer
+        try:
+            if l3s_nasa.stand_in(part, ours, usable, st.setdefault("nasa_refused", {}), now=NOW, env=env, budget=min(nasa_budget(), NASA_SHARE_S - nasa_spent[0] - (BLEND_S if name == "m_l3s" and nasa_is_first("m_mur") else 0)), src=src, ours_n=hand.get("times") if hand and theirs else None):
+                ok, info = check(name, part)
+                if not ok: raise RuntimeError(f"check: {info}")
+                if hand and (info["last"][:10], info["times"] if not theirs else 9) < (hand["last"][:10], hand["times"] if not theirs else 0):
+                    st["nasa_less"] = hand["last"][:10]; raise RuntimeError(f"NASA's {info['times']} days to {info['last'][:10]} are less than the copy in hand")
+                mine = info
+            elif theirs: shutil.copy(last, part); mine = hand
+            else: why = "NASA has no newer day than the copy in hand"
+        except Exception as e:  # noqa: BLE001
+            why = str(e)[-300:]; report[wrong] = why; print(f"FAIL {name} (NASA, asked first): {why}")
+        nasa_spent[0] += time.monotonic() - t0
+        late = bool(mine) and l3s_nasa.too_old(mine["last"], NOW, src.LATE_H)
+        if late: print(f"     {name}: NASA's newest day is {mine['last'][:10]}, later than usual; asking NOAA too")
+        short = bool(mine) and mine["times"] < SHORT_N
+        if short: print(f"     {name}: NASA gave only {mine['times']} days; asking NOAA too")
+        if not mine or late or short: get(name, urls, report, known_gone=bool(st.get("unknownSince")), end=feed_end(name))
+        r = report.get(name) or {}
+        if mine and not (r.get("ok") and beats(r, mine, src.ENOUGH)):
+            os.replace(part, f"in/{name}.csv")
+            report[name] = {"ok": True, "via": "NASA", "nasa_first": True, "url": f"NASA PO.DAAC {src.SHORT_NAME}", "unknown": False, "errors": [], **mine}; print(f"OK   {name} (NASA): {mine}")
+        elif r.get("ok") and hand and hand["last"][:10] > r["last"][:10] and beats(hand, r, src.ENOUGH):   # NASA failed and NOAA is behind the copy in hand
+            os.remove(f"in/{name}.csv"); report[name] = {"ok": False, "errors": [f"NASA: {why}; NOAA's newest day is {r['last'][:10]}, older than the copy in hand"]}
+        elif not r.get("ok") and why: r.setdefault("errors", []).append(f"NASA: {why}")
     finally:
         if os.path.exists(part): os.remove(part)
 
@@ -445,6 +514,19 @@ def ostia(report, name="m_mur"):
         report["ostia_error"] = str(e)[-500:]
         print(f"FAIL {name} (Copernicus OSTIA): {str(e)[-500:]}"); return False
 
+def buoys(report, limit=None):
+    """The m_buoy feed. As NDBC's own (SFC_NDBC_ONLY) it is read before the water color, whose many slow downloads the chart can do without."""
+    if polite.ndbc_only(): report["m_buoy"] = {"ok": False, "errors": [], "unknown": False}   # Dec 24, 2026: straight from NDBC, ERDDAP isn't asked
+    if polite.ndbc_only() or not get("m_buoy", buoy_urls(), report):
+        try:   # ERDDAP refused or not asked: read the same buoys straight from NDBC
+            import ndbc
+            open("in/.m_buoy.part", "w").write(ndbc.table(EXPECT["m_buoy"], LON0, LON1, LAT0, LAT1, 8, limit=min(ndbc_limit(), limit or LIMIT_S)))
+            ok, info = check("m_buoy", "in/.m_buoy.part")
+            if ok: os.replace("in/.m_buoy.part", "in/m_buoy.csv"); report["m_buoy"] = {"ok": True, "url": "NDBC direct", **info}; print(f"OK   m_buoy (NDBC direct): {info}")
+            else: report["m_buoy"]["errors"].append(f"NDBC direct: {info}"); print(f"FAIL m_buoy (NDBC direct): {info}")
+        except Exception as e:  # noqa: BLE001
+            report["m_buoy"]["errors"].append(f"NDBC direct: {str(e)[-200:]}"); print(f"FAIL m_buoy (NDBC direct): {e}")
+
 def main():
     os.makedirs("in", exist_ok=True)
     if sys.argv[1:2] == ["--ostia-only"]:   # a manual test of the Copernicus login
@@ -476,20 +558,14 @@ def main():
             if g is n21: continue                             # done above
             if report.get(g[0], {}).get("ok"): continue      # a backup entry only runs when the main one failed
             if force and g[0] != "m_l3s": continue            # test: no NOAA blend or chlorophyll, so OSTIA fills in
+            if g[0] not in NASA_COPY and polite.ndbc_only() and "m_buoy" not in report: buoys(report, BUOYS_S)   # the chart's third input, before the rest
+            if not force and nasa_is_first(g[0]): nasa_first(g[0], grid_urls(*g[1:]), status, report, login); continue
             if news and hold(g[0], news, status, report): continue
-            get(g[0], grid_urls(*g[1:]), report, known_gone=bool((status.get(g[0]) or {}).get("unknownSince")))
+            get(g[0], grid_urls(*g[1:]), report, known_gone=bool((status.get(g[0]) or {}).get("unknownSince")), **({"end": feed_end(g[0])} if polite.ndbc_only() else {}))
         if force: ostia(report)   # only the Copernicus test build: the daily chart never swaps one product for another
-        if not get("m_buoy", buoy_urls(), report):
-            try:   # ERDDAP refused: read the same buoys straight from NDBC
-                import ndbc
-                open("in/.m_buoy.part", "w").write(ndbc.table(EXPECT["m_buoy"], LON0, LON1, LAT0, LAT1, 8, limit=ndbc_limit()))
-                ok, info = check("m_buoy", "in/.m_buoy.part")
-                if ok: os.replace("in/.m_buoy.part", "in/m_buoy.csv"); report["m_buoy"] = {"ok": True, "url": "NDBC direct", **info}; print(f"OK   m_buoy (NDBC direct): {info}")
-                else: print(f"FAIL m_buoy (NDBC direct): {info}")
-            except Exception as e:  # noqa: BLE001
-                print(f"FAIL m_buoy (NDBC direct): {e}")
-        if os.environ.get("SFC_MUR_NASA", "0") == "1" and not force: from_nasa("m_mur", status, report, login)   # first: no chart without the blend
-        if os.environ.get("SFC_L3S_NASA", "0") == "1" and not force: from_nasa("m_l3s", status, report, login)
+        if "m_buoy" not in report: buoys(report)
+        if os.environ.get("SFC_MUR_NASA", "0") == "1" and not force and not nasa_is_first("m_mur"): from_nasa("m_mur", status, report, login)   # first: no chart without the blend
+        if os.environ.get("SFC_L3S_NASA", "0") == "1" and not force and not nasa_is_first("m_l3s"): from_nasa("m_l3s", status, report, login)
         for name in EXPECT: settle(name, report, status)   # failed downloads fall back to their own last good copy
         json.dump(status, open(STATUS, "w"), indent=1)
         try:   # GOES-West's hourly looks for big_model.py's cloud-gap fill (goes.py, Dec 11, 2026): an extra, never fails the build

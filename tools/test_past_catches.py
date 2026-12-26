@@ -206,9 +206,9 @@ async def main():
             D = datetime.date(2026, 12, 9); d = D.isoformat(); S = sst(lambda la, lo: 60)
             log = [entry("y", at(2026, 12, 10, 15, 0), BANK), entry("w", at(2026, 12, 9, 7, 0), BANK)]
             ctx, pg = await page(log[:1], {}); await book(pg); rows, t = await detail(pg, "y")
-            check("6_yesterday_asks_for_nothing", pg.past == [], pg.past); check("6_it_says_when", "fill in from past records about 2 days after the catch" in t, t); check("6_no_errors", not pg.errs, pg.errs); await ctx.close()
+            check("6_yesterday_asks_for_nothing", pg.past == [], pg.past); check("6_it_says_when", "may fill in from past records later." in t, t); check("6_no_errors", not pg.errs, pg.errs); await ctx.close()
             ctx, pg = await page(log[1:], {d: dayfile(D, pend=("cur2", "cur6", "obs"), sst=S)}, index(d, pend=[d])); got = await book(pg, has(pg, "w", "sst")); c = got["w"]["cond"]
-            check("6_what_is_there_fills_in", c.get("sst", {}).get("f") == 60 and "cur" not in c, c); rows, t = await detail(pg, "w"); check("6_the_rest_says_it_is_to_come", rows["Current"] == rows["Wind"] == "Not posted yet. It fills in later.", rows); await back(pg)
+            check("6_what_is_there_fills_in", c.get("sst", {}).get("f") == 60 and "cur" not in c, c); rows, t = await detail(pg, "w"); check("6_the_rest_says_it_is_to_come", rows["Current"] == rows["Wind"] == "Not posted yet. It may fill in later.", rows); await back(pg)
             pg.past.clear(); await book(pg); check("6_not_asked_again_the_same_day", pg.past == [], pg.past)
             pg.files[d] = dayfile(D, sst=sst(lambda la, lo: 66), cur2=None, cur6=radar(26, NW), obs=[buoy("46253", "San Pedro South", 33.5, -118.1, wind=[(420, 90, 7, None)], waves=[(420, 2, 9, 180)], temp=[(420, 61.2)])]); await tap(pg, '.hlogfill button')
             await pg.clock.set_system_time(FIX + datetime.timedelta(days=1)); got = await book(pg, has(pg, "w", "cur")); c = got["w"]["cond"]
@@ -271,8 +271,8 @@ async def main():
         async def s_form():   # 11
             ctx, pg = await page([entry("a", at(2026, 10, 15, 7, 10), BANK)]); await edit(pg, "a"); note = lambda: T(pg, '#lfCond')
             async def when(v): await pg.fill('#lfTime', v); await pg.dispatch_event('#lfTime', 'change'); await pg.wait_for_timeout(700); return await note()
-            t = await when('2026-10-14T07:10'); check("11_an_old_catch", "Too long ago to read live. Water temperature, current, waves and wind fill in from past records the next time you open the Log book with signal." in t, t); await pg.evaluate("document.querySelector('#lfCond').scrollIntoView({ block: 'end' })"); await shot(pg, "form")
-            t = await when('2026-12-10T15:00'); check("11_yesterday", "Too long ago to read live. Water temperature, current, waves and wind fill in from past records about 2 days after the catch." in t, t)
+            t = await when('2026-10-14T07:10'); check("11_an_old_catch", "Too long ago to read live. Water temperature, current, waves and wind may fill in from past records the next time you open the Log book with signal." in t, t); await pg.evaluate("document.querySelector('#lfCond').scrollIntoView({ block: 'end' })"); await shot(pg, "form")
+            t = await when('2026-12-10T15:00'); check("11_yesterday", "Too long ago to read live. Water temperature, current, waves and wind may fill in from past records later." in t, t)
             t = await when('2020-06-14T07:10'); check("11_before_the_records", "Too long ago to read live, and before the past records begin (January 2022)." in t and "fill in" not in t, t); await tap(pg, '#lfClose'); await ctx.close()
             ctx, pg = await page([entry("np", at(2026, 10, 15, 7, 10), None)]); await book(pg); rows, t = await detail(pg, "np"); check("11_no_position_says_it_can_still_fill", "Set the place to add its water, wind, tide and depth." in t and "6 hours" not in t, t); await ctx.close()
 

@@ -1,10 +1,10 @@
 """v0.9.2: crews (private groups that share hot bites and spots)
 Two phones against the crew server's own code run here (tools/crew_dev_server.mjs; the real server is never called):
 - Kyle makes a crew in Mine › Crews; the invite link carries the crew's key after the #
-- Bennett opens the link, joins with his name, taps the water and sends a hot bite with 👥 Tell my crew
+- Testpal opens the link, joins with his name, taps the water and sends a hot bite with 👥 Tell my crew
 - what the server stores is scrambled: no fish, name, note or position in it, and it's bound to the crew (moving it to another
   crew fails)
-- Kyle sees the bite in the crew's list and on the map; he made the group, so as its leader he can delete it too (v0.12); Bennett's delete reaches Kyle
+- Kyle sees the bite in the crew's list and on the map; he made the group, so as its leader he can delete it too (v0.12); Testpal's delete reaches Kyle
 - a link with the right crew id but the wrong key gets nothing and is dropped; leaving a crew clears it
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v092.py http://127.0.0.1:8796/
@@ -63,16 +63,16 @@ async def run():
         d = json.loads(base64.urlsafe_b64decode(link.split("#crew=")[1] + "==="))
         check("link_holds_id_key_name", d["i"] == crew_id and len(d["k"]) == 43 and len(d.get("j", "")) == 43 and d["n"] == "Dana Point crew", d)
         check("server_never_saw_the_key", d["k"] not in json.dumps(DEV.dump()) and d["j"] not in json.dumps(DEV.dump()))
-        # Bennett joins from the link
+        # Testpal joins from the link
         await ready(bp, link)
         jt = await bp.evaluate("(document.querySelector('#crewCard strong') || {}).textContent || ''")
         check("join_card", "Join “Dana Point crew”" in jt and not await bp.evaluate("document.querySelector('#crewCard').hidden"), jt)
         check("link_cleared_from_address_bar", "#crew=" not in bp.url, bp.url)
-        await bp.fill("#cwMe", "Bennett"); await bp.click("#cwJoin"); await bp.wait_for_timeout(1500)
+        await bp.fill("#cwMe", "Testpal"); await bp.click("#cwJoin"); await bp.wait_for_timeout(1500)
         crews_b = await bp.evaluate("JSON.parse(localStorage.getItem('sfc.crews') || '[]')")
         check("joined", len(crews_b) == 1 and crews_b[0]["i"] == crew_id and crews_b[0]["own"] is False, crews_b)
         await bp.evaluate("document.querySelector('#crewCard [data-cx]').click()")
-        # Bennett sends a hot bite from the map
+        # Testpal sends a hot bite from the map
         ok = await tap(bp, SPOT); check("tell_my_crew_on_tap", ok)
         await bp.click("#rdMore"); await bp.click("#crewIt"); await bp.wait_for_timeout(500)
         await bp.select_option("#cwSp", "Yellowtail"); await bp.fill("#cwN", "3"); await bp.fill("#cwNote", "on the yoyo, 120 ft")
@@ -80,7 +80,7 @@ async def run():
         posts = posts_of(crew_id)
         check("posted", len(posts) == 1, len(posts))
         raw = b64u_bytes(posts[0]["ct"]) if posts else b""
-        check("scrambled_on_the_server", posts and not any(w.encode() in raw for w in ("Yellowtail", "Bennett", "yoyo", "33.3", "117.7")) and len(raw) > 40, raw[:40])
+        check("scrambled_on_the_server", posts and not any(w.encode() in raw for w in ("Yellowtail", "Testpal", "yoyo", "33.3", "117.7")) and len(raw) > 40, raw[:40])
         # moving the post to another crew doesn't work (it's bound to its crew)
         other = await bp.evaluate("""async ([p, k]) => { try { const key = await crypto.subtle.importKey('raw', Uint8Array.from(atob(k.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0)), 'AES-GCM', false, ['decrypt']);
             const b = s => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0));
@@ -91,13 +91,13 @@ async def run():
         await kp.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await kp.wait_for_timeout(300)
         await kp.evaluate("document.querySelector('#crewList [data-crew]').click()"); await kp.wait_for_timeout(1800)
         feed = await kp.evaluate("document.querySelector('.cwlist').innerText")
-        check("kyle_reads_it", "Yellowtail ×3" in feed and "Bennett" in feed and "on the yoyo, 120 ft" in feed, feed[:200])
+        check("kyle_reads_it", "Yellowtail ×3" in feed and "Testpal" in feed and "on the yoyo, 120 ft" in feed, feed[:200])
         kdel = await kp.evaluate("document.querySelectorAll('.cwlist [data-del]').length")
         check("the_leader_can_delete_any_post", kdel == 1, kdel)   # Kyle made the group, so he leads it (v0.12)
         await kp.evaluate("document.querySelector('#crewCard [data-cx]').click()"); await kp.evaluate(VIEW % (SPOT[0], SPOT[1], 12)); await kp.wait_for_timeout(1200)
         mk = await kp.evaluate("[...document.querySelectorAll('.cwm')].map(e => e.textContent)")
-        check("on_kyles_map", any("Bennett" in m and "🔥" in m for m in mk), mk)
-        # Bennett deletes it; Kyle's list follows
+        check("on_kyles_map", any("Testpal" in m and "🔥" in m for m in mk), mk)
+        # Testpal deletes it; Kyle's list follows
         await bp.evaluate("document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()")
         await bp.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await bp.wait_for_timeout(300)
         await bp.evaluate("document.querySelector('#crewList [data-crew]').click()"); await bp.wait_for_timeout(1500)
