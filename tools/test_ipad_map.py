@@ -16,7 +16,7 @@ GPS = """(() => { let ok = null, last = null; const g = { watchPosition(a) { ok 
   Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => g });
   window.__fix = (lat, lon, speed = 5, heading = 170) => { last = { coords: { latitude: lat, longitude: lon, accuracy: 6, speed, heading }, timestamp: Date.now() }; if (ok) ok(last); }; })();"""
 SEE = """(() => { const vis = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden', box = s => { const e = document.querySelector(s); if (!vis(e)) return null; const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); };
-  const o = { W: innerWidth, H: innerHeight, over: document.documentElement.scrollWidth > innerWidth }; for (const [k, s] of Object.entries({ home: '#brandHome', stamp: '#stamp', views: '#views', low: '#low', row: '#waterBtns', opt: '#optPanel', cred: '#credCard', read: '#readout', route: '#routebar', nav: '#navbar', dash: '#navDash', full: '#navFull', catch: '#ndCatch', spot: '#ndSpot', back: '#navBack', sheet: '#sheet', shut: '#sheetClose', rec: '#recPill', saved: '#savedCard', anchor: '#anchorBar', wx: '#wxBar', mark: '.leaflet-marks-pane .placepin' })) o[k] = box(s);
+  const o = { W: innerWidth, H: innerHeight, over: document.documentElement.scrollWidth > innerWidth }; for (const [k, s] of Object.entries({ home: '#brandHome', stamp: '#stamp', views: '#views', low: '#low', row: '#waterBtns', opt: '#optPanel', cred: '#credCard', read: '#readout', route: '#routebar', nav: '#navbar', dash: '#navDash', full: '#navFull', catch: '#ndCatch', spot: '#ndSpot', back: '#navBack', sheet: '#sheet', shut: '#sheetClose', rec: '#recPill', saved: '#savedCard', anchor: '#anchorBar', wx: '#wxBar', ask: '#navAsk', mark: '.leaflet-marks-pane .placepin' })) o[k] = box(s);
   o.tools = [...document.querySelectorAll('#tools button')].filter(vis).map(e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); });
   o.small = [...document.querySelectorAll('button, a, select, input:not([type=checkbox])')].filter(e => vis(e) && !e.closest('.leaflet-container, #home, #hpage, #hset, #hgrp, #hlog, #ports, .fine')).map(e => { const b = e.getBoundingClientRect(); return [e.id || e.innerText.trim().slice(0, 20) || e.className, Math.round(b.width), Math.round(b.height)]; });
   o.font = s => 0; const f = s => { const e = document.querySelector(s); return vis(e) ? parseFloat(getComputedStyle(e).fontSize) : 0; }; o.num = f('.nd b'); o.steer = f('.nd-steer .nd-t'); o.scroll = (e => vis(e) ? e.scrollHeight - e.clientHeight : 0)(document.querySelector('#navDash'));
@@ -54,6 +54,7 @@ async def main():
             return s
         async def press(pg, q): await pg.evaluate("q => document.querySelector(q).click()", q); await pg.wait_for_timeout(250)
         async def tap(pg, at, ms=500): await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", list(at)); await pg.wait_for_timeout(ms)
+        async def end(pg): await press(pg, "#navEnd"); await pg.wait_for_timeout(700); await press(pg, "#navAskDo")   # End asks first, and takes no tap for its first half second
         async def list_open(pg): await pg.evaluate("document.querySelector('#btnLayers').click(); document.querySelector('#btnAll').click()"); await pg.wait_for_timeout(450)
         async def goto(pg, a=A, t=T, speed=5):
             await pg.evaluate("a => __fix(...a)", [*a, speed]); await pg.wait_for_timeout(200); await tap(pg, t); await press(pg, "#goIt"); await pg.evaluate("a => __fix(...a)", [*a, speed]); await pg.wait_for_timeout(500)
@@ -98,9 +99,10 @@ async def main():
             for k in ("11", "11_side", "13", "mini_side"):
                 vp = ALL[k]; ctx, pg = await page(vp); await goto(pg, (33.44, -119.9), (32.7, -117.4), 24); s = await see(pg, f"long_{k}"); check(f"1_{k}_a_long_trip_every_number_whole", not s["cut"] and not clash(s), [s["cut"], clash(s)])
                 await letters(pg); s = await see(pg, f"wide_{k}"); check(f"1_{k}_wide_letters_every_number_whole", not s["cut"] and not clash(s), [s["cut"], clash(s)])
+                await press(pg, "#navEnd"); s = await see(pg, f"ask_{k}", 700); a = s["ask"]; check(f"1_{k}_end_asks_beside_the_course", bool(a) and (vp[0] < 900 or a[0] == s["nav"][0] and a[2] == s["nav"][2]) and not hit(a, s["nav"]) and a[2] <= vp[0] and a[3] <= vp[1], [a, s["nav"]]); await press(pg, "#navAskNo")
                 await press(pg, "#btnTrack"); s = await see(pg, f"rec_{k}"); check(f"1_{k}_a_recording_covers_nothing", bool(s["rec"]) and not clash(s), [s["rec"], clash(s)]); await press(pg, "#navDashBtn"); s = await see(pg, f"short_{k}"); check(f"1_{k}_the_short_panel_covers_nothing", bool(s["nav"]) and not s["dash"] and not clash(s), clash(s))
                 await press(pg, "#navFull"); s = await see(pg, f"hid_{k}"); check(f"1_{k}_hidden_covers_nothing", not s["nav"] and bool(s["back"]) and not clash(s), clash(s)); await press(pg, "#navBack")
-                if vp[0] >= 900: await list_open(pg); s = await see(pg, f"golist_{k}"); check(f"1_{k}_beside_the_open_list", bool(s["nav"]) and s["nav"][0] >= s["sheet"][2] and not clash(s), [s["nav"], s["sheet"], clash(s)])
+                if vp[0] >= 900: await list_open(pg); s = await see(pg, f"golist_{k}"); await press(pg, "#navEnd"); a = (await see(pg, "", 700))["ask"]; check(f"1_{k}_end_asks_beside_the_list", bool(a) and a[0] == s["nav"][0] and a[2] == s["nav"][2], [a, s["nav"]]); await press(pg, "#navAskNo"); check(f"1_{k}_beside_the_open_list", bool(s["nav"]) and s["nav"][0] >= s["sheet"][2] and not clash(s), [s["nav"], s["sheet"], clash(s)])
                 check(f"1_{k}_no_errors", not pg.errs, pg.errs); await ctx.close()
                 ctx, pg = await page(vp); await press(pg, "#btnRuler"); await tap(pg, A); await tap(pg, T); s = await see(pg, f"route_{k}")
                 check(f"2_{k}_a_route_covers_nothing", bool(s["route"]) and (vp[0] < 900 or edge(s["route"])) and not clash(s), [s["route"], clash(s)]); await ctx.close()
@@ -120,7 +122,10 @@ async def main():
 
         async def s_saved():   # a fish just saved: its card leaves the round buttons alone
             for k, vp in WIDE.items():
-                ctx, pg = await page(vp); await pg.evaluate("__fix(33.4445, -117.699)"); await press(pg, "#btnCatch"); await pg.wait_for_timeout(900); await pg.click('#logForm button:has-text("Yellowtail") >> visible=true'); await pg.wait_for_timeout(700); s = await see(pg, f"saved_{k}")
+                ctx, pg = await page(vp); await pg.evaluate("__fix(33.4445, -117.699)"); await press(pg, "#btnCatch"); await pg.wait_for_timeout(900)
+                for _ in range(3):   # the form takes no tap in its first moments, which last longer on a busy computer
+                    if await pg.evaluate("!document.querySelector('#logForm').hidden"): await pg.click('#logForm button:has-text("Yellowtail") >> visible=true'); await patient.until(pg, "!document.querySelector('#savedCard').hidden", 3000)
+                s = await see(pg, f"saved_{k}")
                 check(f"2_{k}_the_saved_card_leaves_the_buttons_free", bool(s["saved"]) and s["saved"][2] <= vp[0] and not [t for t in s["tools"] if hit(t, s["saved"])] and len(s["tools"]) >= 4, [s["saved"], s["tools"]]); await ctx.close()
 
         async def s_looks():   # the four screen styles, larger text, the iPad's own clock and home bar
@@ -134,7 +139,7 @@ async def main():
         async def s_phones():   # phones keep their own layout, the largest on its side too (where the two buttons stand in the panel's own foot); beside another app an iPad's window is a phone's
             for vp, left, num in (((390, 844), 0, 28), ((430, 932), 0, 28), ((932, 430), 224, 23), ((956, 440), 224, 23), ((507, 1180), 0, 28), ((678, 1180), 0, 28)):
                 ctx, pg = await page(vp); await goto(pg); s = await see(pg, f"phone_{vp[0]}"); check(f"5_{vp[0]}x{vp[1]}_go_to_as_it_was", s["nav"][0] == left and s["num"] == num and not [x for x in clash(s) if vp[1] > 480 or x not in (("nav", "catch"), ("nav", "spot"))], [s["nav"], s["num"], clash(s)])
-                if vp[0] >= 900: await press(pg, "#navEnd"); s = await see(pg); check(f"5_{vp[0]}x{vp[1]}_the_views_as_they_were", bool(s["views"]) and s["views"][0] == 392, s["views"])
+                if vp[0] >= 900: await end(pg); s = await see(pg); check(f"5_{vp[0]}x{vp[1]}_the_views_as_they_were", bool(s["views"]) and s["views"][0] == 392, s["views"])
                 await ctx.close()
 
         parts = [s_edge, s_list, s_spot, s_goto, s_more, s_turn, s_saved, s_looks, s_phones]
