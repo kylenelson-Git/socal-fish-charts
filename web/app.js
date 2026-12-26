@@ -374,6 +374,7 @@ let stampLast = null;   // the label's words as last said (stampSay)
       const back = nbk.getBoundingClientRect(), vb = Math.max(tb, nb, foot([...left.children, $('#navFull'), nbk])) + 6;
       root.setProperty('--nb', `${Math.round(Math.min(nb + 5, low0 - 54))}px`); root.setProperty('--vb', `${Math.round(vb > low0 - 60 ? tb + 6 : vb)}px`);
       root.setProperty('--nvb', `${Math.round(nav.getBoundingClientRect().bottom)}px`);   // on a low screen a recording stands in the panel's own foot
+      { const n = nav.getBoundingClientRect(), p = $('#recPill').getBoundingClientRect(); root.setProperty('--cdt', `${Math.round(Math.max(n.bottom, $('#navFull').getBoundingClientRect().bottom, p.height && p.top >= n.bottom - 8 ? p.bottom + 3 : 0))}px`); }   // a tapped place's card stops under the panel and its Full map tab, and under a recording that stands below it
       if (tab.width) root.setProperty('--nfw', `${Math.ceil(tab.width)}px`);   // beside Full map, however wide its words are
       root.setProperty('--ndb', `${Math.round($('#navDash').getBoundingClientRect().bottom)}px`);   // held sideways, Go To's two buttons stand in the big panel's lower left corner
       // the open key stops above whatever is open below it, with room for a running recording between them
@@ -3674,7 +3675,6 @@ let newsShow = () => {};   // Settings › What's new
   const NEWS = [['0.36.83', ['With Go To’s big panel or a route up, a button on the map names the time when the map isn’t showing now. Tap Show now to go back.',
       'A place you tap while Go To runs keeps its name and Close button in sight, also with the phone held sideways.',
       'Refresh asks again if your phone slept before the last answer came.',
-      'A spreadsheet of spots with seconds in their own columns now lands in the right place.',
       'Plan’s Spots list now shows the note for places in Mexican waters and protected areas.']],
     ['0.36.82', ['A wind forecast says how old it is once it’s over 12 hours old, and after 18 hours it no longer shows as the wind now.',
       'A fish logged in the first seconds on a weak signal still gets its temperature, current, wind and tide.',
@@ -4315,20 +4315,36 @@ function fcUI() {
   const td = t ? tempsDayNow() : null, cd = c ? curDayNow() || curNowIs().day || laDay(new Date()) : null, wt = wind && W ? W.T[wxFrame()] : null, ct = curSel ? curSel.t : Date.now(), d = $('#difDays'),
     picked = !!curSel || (wt != null && ((wxF != null && wxFrame() !== wxNowIdx()) || W.T[W.t.length - 1] < Date.now()));   // the wind's hour is compared once one of the two isn't the newest: just after midnight the nearest hour, or the radar, is still yesterday's
   const days = !!cd && ((!!td && td !== cd) || (picked && wt != null && laDay(new Date(wt)) !== cd)), times = !!cd && !days && picked && wt != null && Math.abs(wt - ct) > 90 * 6e4;
-  d.lastChild.data = times ? ' Different times' : ' Different days'; d.hidden = !(days || times); mapAtUI(at);
+  d.lastChild.data = times ? ' Different times' : ' Different days'; d.hidden = !(days || times); mapAtUI();
 }
-// Go To's big panel and Route put the Forecast button away (app.css shows this one there): each layer that isn't at now is named with its time, unless the wind's hours are open and say it
-function mapAtUI(at) {
-  const e = $('#mapAt'), on = !!at && !!at.hot && $('#wxBar').hidden, said = []; e.hidden = !on; if (!on) return;
-  if (S.mode === 'wind' && W) { const f = wxFrame(), t = wxWhen(W.T[f]); if (W.T[W.t.length - 1] < Date.now()) said.push(`Old wind forecast ${t}`); else if (wxF != null && f !== wxNowIdx()) said.push(`Wind ${t}`); }
-  if (curShown() !== 'off' && curSel) said.push(`Currents ${wxWhen(curSel.t)}`);
-  if (tempsOn() && S.ov === 'temp' && dayIdx != null && HIST) said.push(`Temps ${lab(HIST.days[dayIdx].day)}`);
-  e.firstElementChild.textContent = said.join('\n'); e.lastElementChild.textContent = at.back ? 'Show now' : ''; e.disabled = !at.back;
-  e.setAttribute('aria-label', `The map shows: ${said.join(', ')}${at.back ? '. Back to now' : ''}`);
+// Go To's big panel and Route put the Forecast button away (app.css shows #mapAt there), so each layer that isn't at now is named with its own time.
+// back: Show now brings it back; quiet: the newest there is, or an average, so nothing newer to show
+function awayLayers() {
+  const out = [], cm = curShown();
+  if (S.mode === 'wind' && W) { const f = wxFrame(), t = wxWhen(W.T[f]), made = Date.parse(W.built);
+    if (W.T[W.t.length - 1] < Date.now()) out.push({ k: 'wind', t: `old wind forecast ${t}` }); else if (wxF != null && f !== wxNowIdx()) out.push({ k: 'wind', t: `wind ${t}`, back: true });
+    else if (Date.now() - made > FC_SAY_H * 36e5) out.push({ k: 'wind', t: `wind forecast from ${fmtWkd.format(made)}`, quiet: true }); }
+  if (cm !== 'off' && curSel) out.push({ k: 'cur', t: `currents ${wxWhen(curSel.t)}`, back: true });
+  else if (cm === 'day') out.push({ k: 'cur', t: 'currents 24 h average', quiet: true });
+  else if (cm !== 'off' && C) { const n = curNowIs(); if (n.word === 'Latest') out.push({ k: 'cur', t: `currents ${n.day ? lab(n.day) : n.two}, the latest`, quiet: true }); }
+  if (tempsOn() && S.ov === 'temp' && dayIdx != null && HIST) out.push({ k: 'temps', t: `temps ${lab(HIST.days[dayIdx].day)}`, back: true });
+  return out;
+}
+const wxBarSeen = () => !$('#wxBar').hidden && !(wxLow && wxLow.matches && document.body.classList.contains('navdash'));   // (the smallest phones sideways: app.css takes the hours away there)
+function mapAtUI() {
+  const e = $('#mapAt'), L_ = awayLayers(), on = L_.length > 0 && !wxBarSeen(), back = L_.some(x => x.back); e.hidden = !on; if (!on) return;
+  const said = L_.map(x => x.t.replace(/^./, c => c.toUpperCase()));
+  e.firstElementChild.textContent = said.join('\n'); e.lastElementChild.textContent = back ? 'Show now' : ''; e.disabled = !back; e.classList.toggle('quiet', L_.every(x => x.quiet));
+  e.setAttribute('aria-label', `The map shows: ${said.join(', ')}${back ? '. Back to now' : ''}`);
 }
 $('#mapAt').onclick = () => $('#fcNow').onclick();
-// a small phone with a route under Go To's big panel has no room left to name another time: the map goes back to now, as the wind does (wxNoRoom)
-function mapAtRoom() { if (!$('#mapAt').hidden && !$('#mapAt').disabled && innerHeight <= 600 && innerWidth < 800 && document.body.matches('.navdash.routing')) $('#fcNow').onclick(); }
+// a small phone with a route under Go To's big panel has no room left to name another time: the map goes back to now, as the wind does (wxNoRoom), and what has no now comes off it
+function mapAtRoom() {
+  if ($('#mapAt').hidden || innerHeight > 600 || innerWidth >= 800 || !document.body.matches('.navdash.routing')) return;
+  const L_ = awayLayers(), avg = curShown() === 'day', old = L_.some(x => x.k === 'wind' && !x.back && !x.quiet); if (L_.some(x => x.back)) $('#fcNow').onclick(); if (!avg && !old) return;
+  if (avg) S.cur = S.curLast = 'now'; if (old) S.mode = S.temps ? 'temps' : S.under || 'gray';
+  dayPick++; apply(); toast(old ? 'The old wind forecast is off the map: there’s no room here to say how old it is.' : 'The currents are back to now: there’s no room here to say they’re an average.', 5000);
+}
 new MutationObserver(mapAtRoom).observe(document.body, { attributes: true, attributeFilter: ['class'] }); addEventListener('resize', mapAtRoom);
 function fcShow(on) {
   if (fcOpen === on) return; fcOpen = on; if (on) { optShow(false); credShow(false); } else { wxStop(); if (shelfOf) shelf(null); }
@@ -4406,7 +4422,8 @@ $('#port').onchange = e => setPort(e.target.value);
 $('#port2').onchange = e => setPort(e.target.value);
 
 // what a place's name never stands in the list without (Kyle's rule): the protected area it's in and its rule, and Mexican waters
-const spotNote = ll => { const a = MPAS ? mpaAt(ll) : null; return [a ? `Inside ${a.name}: ${a.rule}.` : '', inMexico(ll) ? `${MX_PERMIT}.` : ''].filter(Boolean).map(t => `<small class="spnote">${esc(t)}</small>`).join(''); };
+const areaRules = ll => { const a = MPAS ? mpaAt(ll) : null; return !a ? [] : a.noTake ? [a] : areasAt(ll); };   // where two limited areas overlap, each has a rule
+const spotNote = ll => [...areaRules(ll).map(a => `Inside ${a.name}: ${a.rule}${a.rule.endsWith('.') ? '' : '.'}`), inMexico(ll) ? `${MX_PERMIT}.` : ''].filter(Boolean).map(t => `<small class="spnote">${esc(t)}</small>`).join('');
 function renderSpots() {
   const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
   const tt = todayTemp(), rows = visibleSpots().map(s => ({ s, d: pp ? nmBetween(pp, L.latLng(s.lat, s.lon)) : 0, t: tt ? tt(s.lat, s.lon) : null })).sort((a, b) => a.d - b.d);
@@ -4418,7 +4435,7 @@ function renderSpots() {
 }
 function spotsNote(n = visibleSpots().length) {
   const port = SP.ports[S.port], t = tempsLook();
-  $('#spotsNote').textContent = port ? `${n} spots, nearest first from ${port.n}.${t ? ` Temperatures are from ${t.words}.` : ''}` : '';
+  $('#spotsNote').textContent = port ? `${n} spots, nearest first from ${port.n}.${t ? ` Temperatures are from ${t.words}.` : ''}${MPAS ? '' : ' The reserve map hasn’t loaded, so these spots aren’t checked against the reserves.'}` : '';
 }
 $('#spotList').addEventListener('click', e => { const n = e.target.closest('button[data-nav]'); if (n) { const s = SP.spots.find(x => x.id === n.dataset.nav); if (s) startNav(L.latLng(s.lat, s.lon), s.s); return; }
   const b = e.target.closest('button[data-spot]'); if (!b) return; const s = SP.spots.find(x => x.id === b.dataset.spot);
@@ -4643,7 +4660,8 @@ async function loadForecast(force, port = SP.ports[S.port]) {
   const publish = data => {
     if (store.set(key, data)) delete fcMem[key]; else fcMem[key] = data;
     if (port !== SP.ports[S.port]) { if (lastPlan && lastPlan.port === port) planNewer(); return; }
-    fcTried = key; fcOkAt = Date.now(); renderForecast(data); planDaysUI(); planNewer();
+    fcTried = key; fcOkAt = port.mx ? windOkAt : Date.now();   // (Mexico's comes from the wind map: checked when that was)
+    renderForecast(data); planDaysUI(); planNewer();
   };
   const key = `fc.${p.lat},${p.lng}`, cached = fcSaved(key), turned = port === SP.ports[S.port] && fcOn !== key; if (turned) fcOn = key;
   if (port.mx) {   // (made: when the wind map itself was built, so the Plan can tell how old this copy is, v0.18.4) no NWS point forecast in Mexico: the wind map's copy for the same spot (the NHC's offshore grids), saved where the plan looks
@@ -7348,10 +7366,10 @@ function wxUI() {
   wxTurn(); const f = wxFrame(), n = W.t.length, now = wxNowIdx(), sl = $('#wxSlider'), hrs = Math.round((W.T[f] - Date.now()) / 36e5);
   sl.max = n - 1; sl.value = f;
   const old = W.T[n - 1] < Date.now();
-  const apart = !document.body.matches('.navdash, .opt-open') ? '' : curShown() !== 'off' && curSel && Math.abs(curSel.t - W.T[f]) > 90 * 6e4 ? `currents ${wxWhen(curSel.t)}` : tempsOn() && S.ov === 'temp' && dayIdx != null && HIST ? `temps ${lab(HIST.days[dayIdx].day)}` : '';   // where the day buttons are away, another layer's own time is named here
+  const others = !document.body.matches('.navdash, .opt-open') ? [] : awayLayers().filter(x => x.k !== 'wind' && !(x.k === 'cur' && x.back && f !== now && Math.abs(curSel.t - W.T[f]) <= 90 * 6e4)), apart = others.map(x => x.t).join(' · ');   // where the day buttons are away, another layer's own time is named here; currents within an hour and a half of the picked wind hour go with it, but not beside "now"
   $('#wxLabel').textContent = `${wxWhen(W.T[f])}${f === now ? (old ? ' · old forecast' : Date.now() - Date.parse(W.built) > FC_SAY_H * 36e5 ? ` · forecast from ${fmtWkd.format(Date.parse(W.built))}` : ' · now') : hrs > 0 ? ` · in ${hrs < 48 ? hrs + ' h' : Math.round(hrs / 24) + ' days'}` : ` · ${-hrs} h ago`}${apart ? ` · ${apart}` : ''}`; bar.classList.toggle('apart', !!apart);
   setIc($('#wxPlay'), wxPlayT ? '⏸' : '▶'); $('#wxPlay').setAttribute('aria-label', wxPlayT ? 'Pause' : 'Play the forecast');
-  $('#wxNow').disabled = $('#wxNow').hidden = f === now;   // only there when there's somewhere to go back to
+  $('#wxNow').disabled = $('#wxNow').hidden = f === now && !others.some(x => x.back);   // only there when there's somewhere to go back to
   $$('#wxView button').forEach(b => b.classList.toggle('on', b.dataset.v === S.wxv));
   if (!show) return;   // folded: the hour's own words above are still kept right
   const wpx = $('#wxDays').clientWidth;
@@ -7379,7 +7397,7 @@ function wxRainNote() {   // an empty rain map looks broken: say there's none, a
 }
 $('#wxView').onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; S.wxv = b.dataset.v; save(); windL.repaint(); wxUI(); legend(); hud(); };
 $('#wxSlider').addEventListener('input', e => { wxStop(); setWxF(+e.target.value); });
-$('#wxNow').onclick = () => { wxStop(); setWxF(wxNowIdx()); };
+$('#wxNow').onclick = () => { if (document.body.matches('.navdash, .opt-open')) { $('#fcNow').onclick(); return; } wxStop(); setWxF(wxNowIdx()); };   // (where it names the other layers too, it brings them all back)
 $('#wxPlay').onclick = () => {
   if (wxPlayT) { wxStop(); wxUI(); return; }
   let f = wxFrame(); if (f >= W.t.length - 1) f = wxNowIdx() - 1;
@@ -12247,7 +12265,7 @@ function refreshAll() {
     const built = bt && Number.isFinite(+bt) ? (laDay(bt) !== laDay(new Date()) ? wkd(+bt) + ' ' : '') + fmtClock.format(bt) : '';
     const did = [], miss = [], and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
     const since = Math.max(t0, Date.now() - NOW_MS);   // (and asleep twice, only what has just come)
-    (alertsAt >= since && !alertsFailed ? did : miss).push('warnings'); (fcOkAt >= since ? did : miss).push('forecasts'); (windOkAt >= since ? did : miss).push('wind');
+    (alertsAt >= since && !alertsFailed ? did : miss).push('warnings'); ((SP.ports[S.port]?.mx ? windOkAt : fcOkAt) >= since ? did : miss).push('forecasts'); (windOkAt >= since ? did : miss).push('wind');
     const chk = (did.length ? ` ${and(did).replace(/^./, x => x.toUpperCase())} checked just now.` : '') + (miss.length ? ` Couldn’t check ${and(miss)} just now.` : '');
     toast(`${fresh ? 'Updated ✓ New temps' : 'Temps'} from the ${built} update${fresh ? '' : ' (new ones about every hour)'}`
       + `${cur ? `. Radar grids · ${cur}` : ''}.${chk}`, 7000);

@@ -158,7 +158,7 @@ async def open_app(b, width=390, look="day", no_mpa=False, extra=None):
         async def add(route):
             response = await route.fetch()
             data = await response.json()
-            data["areas"].append(extra)
+            data["areas"].extend(extra if isinstance(extra, list) else [extra])
             await route.fulfill(response=response, json=data)
         await pg.route("**/data/mpa.json*", add)
     state = {"port": 2, "screen": "night" if look == "nv" else look, "nightRed": look == "nv"}
@@ -249,16 +249,24 @@ async def list_notes(b, areas):
     sp = json.loads((ROOT / "web/data/spots.json").read_text()); spots = [s for s in sp["spots"] if not s.get("private")]
     one = next(s for s in spots if s["n"] == "The 267"); la, lo = one["lat"], one["lon"]; box = [[la - .02, lo - .02], [la - .02, lo + .02], [la + .02, lo + .02], [la + .02, lo - .02]]
     new = {"name": "Brand New SMCA", "full": "Brand New", "type": "SMCA", "noTake": False, "rule": GENERIC, "rings": [box]}
-    pg = await open_app(b, extra=new); await patient.until(pg, "document.querySelector('#spotList').textContent.includes('Farnsworth')", 9000)
+    over = {**new, "name": "Second Special Closure", "full": "Second", "type": "SpecialClosure", "rule": "no entry from January 1 to October 31"}   # two limited areas over one spot: both rules show, as on its card
+    pg = await open_app(b, extra=[new, over]); await patient.until(pg, "document.querySelector('#spotList').textContent.includes('Farnsworth')", 9000)
     await pg.wait_for_timeout(1500)
     rows = await pg.evaluate("Object.fromEntries([...document.querySelectorAll('#spotList li')].map(li => [li.querySelector('[data-spot]').dataset.spot, li.textContent.replace(/\\s+/g, ' ')]))")
     mx = [s for s in spots if in_mexico(s["lat"], s["lon"], sp["boundary"])]
     bare = [s["n"] for s in mx if "Mexican waters: fishing permit for each person; check boat and entry papers" not in rows.get(s["id"], "")]
     check("the Spots list: every place in Mexican waters carries its note", len(mx) >= 5 and not bare, bare or len(mx))
     check("the Spots list: and no other place does", rows and not [s["n"] for s in spots if s not in mx and "Mexican waters" in rows.get(s["id"], "")])
-    prot = [(s, a) for s in spots for a in [*areas, new] if within(a, s["lat"], s["lon"])]
+    prot = [(s, a) for s in spots for a in [*areas, new, over] if within(a, s["lat"], s["lon"])]
     bare = [(s["n"], a["name"]) for s, a in prot if f"nside {a['name']}: {a['rule']}" not in rows.get(s["id"], "")]
-    check("the Spots list: every place in a protected area names it and its rule", len(prot) >= 2 and not bare, bare or len(prot))
+    check("the Spots list: every place in a protected area names it and its rule", len(prot) >= 3 and not bare, bare or len(prot))
+    said = "The reserve map hasn’t loaded, so these spots aren’t checked against the reserves."
+    check("the Spots list: with the reserve map there it says nothing of it", said not in await pg.evaluate("document.querySelector('#spotsNote').textContent"))
+    await pg.context.close()
+    pg = await open_app(b, no_mpa=True); await patient.until(pg, "document.querySelector('#spotList').textContent.includes('Farnsworth')", 9000); await pg.wait_for_timeout(800)
+    t = await pg.evaluate("document.querySelector('#spotsNote').textContent"); check("the Spots list: without the reserve map it says the reserves aren't checked", said in t, t)
+    await pg.unroute("**/data/mpa.json*"); await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.wait_for_timeout(1500)
+    t = await pg.evaluate("document.querySelector('#spotsNote').textContent"); check("the Spots list: and stops saying so once it has loaded", said not in t and "spots" in t, t)
     await pg.context.close()
 
 

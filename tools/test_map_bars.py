@@ -220,13 +220,17 @@ async def main():
                     check(f"10_{vp[0]}_{n}_the_days_are_clear_under_go_to", len(s["days"]) == 2 and not under and all(x["ok"] for x in s["days"]) and not any(hit(x["b"], y["b"]) for x in s["days"] for y in s["tools"] + s["row"]) and not clash(s), [under, s["nav"], [(x["t"], x["b"], x["ok"]) for x in s["days"]], [(x["id"], x["b"]) for x in s["tools"] + s["row"]], clash(s)])
                     s = await press(pg, "#btnFc", 500); check(f"10_{vp[0]}_{n}_and_the_round_buttons_come_back", len(s["tools"]) > 0, [x["id"] for x in s["tools"]]); await ctx.close()
 
-        async def s_goto_route():   # found by GPT, Dec 26: Go To's big panel and Route put the Forecast button away, and the map went on showing another hour or day without a word
+        def goto_kit():
             TAG = "(() => { const e = document.querySelector('#mapAt'), v = e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'; if (!v) return null; const b = e.getBoundingClientRect(), h = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return { t: e.innerText.replace(/\\s+/g, ' ').trim(), b: [b.left, b.top, b.right, b.bottom], ok: !!h && e.contains(h), cut: e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1, said: e.getAttribute('aria-label') }; })()"
             async def tag(pg, ms=300): await pg.wait_for_timeout(ms); return await pg.evaluate(TAG)
             async def others(pg): return await pg.evaluate("['#navbar', '#ndAct', '#routebar', '#low', '#tools', '#views', '#stamp', '#anchorBar'].flatMap(s => { const e = document.querySelector(s); return s === '#tools' ? [...document.querySelectorAll('#tools button')] : e ? [e] : []; }).filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden').map(e => { const b = e.getBoundingClientRect(); return [e.id, [b.left, b.top, b.right, b.bottom]]; })")
             def clear(t, o, vp, tall=44): return bool(t) and t["ok"] and not t["cut"] and t["b"][3] - t["b"][1] >= tall and t["b"][0] >= 0 and t["b"][2] <= vp[0] and not [i for i, x in o if hit(t["b"], x)]
             async def day(pg, sel): await press(pg, "#btnFc"); await press(pg, "#curDay", 1500); await pg.evaluate("s => document.querySelector('#wbShelf ' + s).click()", sel); await pg.wait_for_timeout(1200); await press(pg, "#btnFc")
             async def go(pg): await pg.evaluate("a => window.__fix(...a)", A); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", T); await pg.wait_for_timeout(700); await pg.click('#goIt'); await pg.wait_for_timeout(700); await pg.evaluate("document.querySelector('#toast').hidden = true")
+            return tag, others, clear, day, go
+
+        async def s_goto_route():   # found by GPT, Dec 26: Go To's big panel and Route put the Forecast button away, and the map went on showing another hour or day without a word
+            tag, others, clear, day, go = goto_kit()
             for n in ("320", "390", "side_small", "side", "pad", "pad_side", "wide"):
                 vp = SIZES[n]
                 ctx, pg = await page(vp, mode="gray", cur="now"); await go(pg); check(f"11_{n}_go_to_with_the_newest_currents_has_no_label", await tag(pg) is None and "navdash" in (await st(pg))["cls"], await tag(pg)); await ctx.close()
@@ -253,8 +257,34 @@ async def main():
                 ctx, pg = await page(mode="gray", **{**LOOKS[look], "cur": "now"}); await day(pg, "[data-day='2026-12-10']"); await go(pg); await tag(pg); await shot(pg, f"{look}-goto-past-currents")
                 q = await pg.evaluate("(() => { const f = s => s.match(/[\\d.]+/g).slice(0, 3).map(Number), l = c => { const [r, g, b] = c.map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }, e = document.querySelector('#mapAt'); if (!e) return 0; const c = getComputedStyle(e), a = l(f(c.color)), b = l(f(c.backgroundColor)); return (Math.max(a, b) + .05) / (Math.min(a, b) + .05); })()"); check(f"11_{look}_its_words_stand_out", q >= 4.5, q); await ctx.close()
 
+        async def s_every_layer():   # found by GPT's review, Dec 26: beside the wind's hours, or with the 24-hour average on, a layer that isn't at now still went without its time
+            tag, others, clear, day, go = goto_kit()
+            route = lambda pg: pg.evaluate("document.querySelector('#btnRuler').click()")
+            def radar(d):   # its last hour is 9 PM on Dec 11
+                for g in d["grids"]:
+                    if "nowEnd" in g: g["nowEnd"] = g["dayEnd"] = "2026-12-12T05:00Z"
+                return d
+            ctx, pg = await page(mode="wind", wxCur=True, cur="now", at=1); await day(pg, ".hr button:last-of-type"); await go(pg); s = await st(pg); await shot(pg, "390-goto-wind-now-currents-later"); check("12_currents_an_hour_ahead_are_named_beside_the_wind_now", s["wx"] and "now" in s["wxText"] and "currents Fri 2 PM" in s["wxText"] and s["wxNow"], [s["wxText"], s["wxNow"]])
+            if s["wxNow"]: s = await press(pg, "#wxNow", 900)
+            check("12_and_back_to_now_brings_them_back_too", "Fri 2 PM" not in (s["wxText"] or s["fc"]) or "now" not in s["wxText"], s["wxText"]); await close(ctx, pg, "12_beside")
+            for sel, word in (("[data-day='2026-12-12']", "Sat"), ("[data-day='2026-12-10']", "Thu")):
+                ctx, pg = await page((568, 320), mode="wind", wxCur=True, cur="now"); await day(pg, sel); await go(pg); t, o = await tag(pg), await others(pg); await shot(pg, f"side_small-goto-wind-currents-{word}"); check(f"12_the_smallest_phone_sideways_names_{word}", bool(t) and t["t"].startswith(f"Currents {word}") and clear(t, o, (568, 320), 32), [t, o]); await close(ctx, pg, f"12_low_{word}")
+            for n in ("320", "390", "side"):
+                for how in ("goto", "route", "both"):
+                    ctx, pg = await page(SIZES[n], mode="gray", cur="day")
+                    if how != "route": await go(pg)
+                    if how != "goto": await route(pg)
+                    t, o = await tag(pg, 900), await others(pg); await shot(pg, f"{n}-{how}-average"); cur = await pg.evaluate("sfcT.layers.S.cur")
+                    if (n, how) == ("320", "both"): check("12_no_room_for_the_average_takes_it_off", t is None and cur == "now", [t, cur])
+                    else: check(f"12_{n}_{how}_names_the_average", bool(t) and t["t"] == "Currents 24 h average" and clear(t, o, SIZES[n]), [t, o])
+                    await close(ctx, pg, f"12_{n}_{how}")
+            ctx, pg = await page((320, 568), mode="wind", cur="off", temps=False, at=24 * 9); await go(pg); s = await st(pg); check("12_go_to_calls_the_old_wind_old", "old forecast" in s["wxText"], s["wxText"]); await route(pg); t = await tag(pg, 900); await shot(pg, "320-both-old-wind"); check("12_no_room_for_an_old_wind_takes_it_off", t is None and (await st(pg))["mode"] != "wind", [t, (await st(pg))["mode"]]); await close(ctx, pg, "12_old")
+            ctx, pg = await page((844, 390), mode="wind", wxCur=True, wxTemps=True, cur="now"); await day(pg, ".fu button"); await press(pg, "#btnFc"); await press(pg, "#tempsDay", 900); await pg.evaluate("document.querySelector('#wbShelf [data-day]:not([data-day=\"\"])').click()"); await pg.wait_for_timeout(1500); await press(pg, "#btnFc"); await hour(pg, 24); await go(pg); await route(pg); t, o = await tag(pg, 900), await others(pg); await shot(pg, "side-both-three-layers"); check("12_three_layers_fit_beside_the_route", bool(t) and all(w in t["t"] for w in ("Wind ", "Currents ", "Temps ")) and clear(t, o, (844, 390)), [t, o]); await close(ctx, pg, "12_three")
+            ctx, pg = await page(mode="gray", cur="now", at=12.4, files={"currents": radar}); await go(pg); t = await tag(pg); s = await st(pg); check("12_yesterdays_radar_is_named_when_it_is_the_latest", "Latest" not in s["fc"] and bool(t) and "Currents Dec 11, the latest" in t["t"], [t, await pg.evaluate("document.querySelector('#btnFc').textContent")]); await close(ctx, pg, "12_late")
+            ctx, pg = await page(mode="wind", cur="off", temps=False, at=14); await go(pg); t = await tag(pg); s = await st(pg); check("12_an_older_wind_forecast_says_from_when", "from Fri" in ((t or {}).get("t", "") + s["wxText"]), [t, s["wxText"], await pg.evaluate("document.querySelector('#btnFc').textContent")]); await close(ctx, pg, "12_from")
+
         only = sys.argv[2:]
-        for f in (s_views, s_fold, s_wind, s_other_times, s_still_named, s_tray, s_review, s_second, s_third, s_goto_route):
+        for f in (s_views, s_fold, s_wind, s_other_times, s_still_named, s_tray, s_review, s_second, s_third, s_goto_route, s_every_layer):
             if only and f.__name__ not in only: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
