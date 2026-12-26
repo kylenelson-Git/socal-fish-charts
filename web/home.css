@@ -909,7 +909,7 @@ html[data-sd="nv"] #hpgTitle .planIcon { filter: url(#sdnv); }
 #hpgTitle .planIcon { border-radius:8px; flex:none; width:36px; height:36px; }
 @media(max-width:415px) { #home .hcells .hcell:last-child .hval { max-width:7em; } }
 #home .hcells .hsub { white-space:normal; text-wrap:balance; }   /* an age ("Forecast, 13 h old") takes a second line before it runs into the next reading */
-#home .htile.hbig:has(.hsub.old) { height:auto; min-height:calc(var(--hpic-h) + 144px); }   /* and the tile grows by it, as for a warning */
+@media(max-width:380px) { #home .htile.hbig:has(.hsub.old) { height:auto; min-height:calc(var(--hpic-h) + 144px); } }   /* and where the wind takes two lines too, the tile grows by it, as for a warning */
 
 #home #ageChip.old { border:2px dotted currentColor; }
 #home #ageChip.old:not(.aged)::before { content:'Old'; }   /* its own words say the age when there is one ("3 days old") */
