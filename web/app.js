@@ -1618,12 +1618,7 @@ function gridIssue(g, which = 'now', now = Date.now()) {
   const held = file.held || file.reused || g.held || (g.reused && !keptNewer);
   if (now - t > CUR_OLD_H * 36e5) return held ? 'stale, reused' : 'stale';
   if (held) return file.held || g.held ? 'held' : 'reused';
-  if (forecast) {
-    const observed=C?.G.find(r=>!r.model && r.name===g.name);
-    if (!observed || gridIssue(observed,'now',now)) return 'radar unavailable';
-    if (observed.end!==t) return 'radar time mismatch';
-  }
-  return '';
+  return '';   // a forecast is judged by its own start hour, which is printed with it: the build reads the radar for it separately, so the readings beside it may be of an hour before or after, or missing
 }
 const curGrid = c => c && !c.baja ? C?.G.find(g => !!g.model === !!c.model && g.name === c.g) : null;
 function radarSignature() {
@@ -1821,7 +1816,7 @@ function fcAt(lat,lon,tMs) {
     const origin=g.t0h*36e5,lead=(tMs-origin)/36e5;
     const cell=k=>fcCell(g,k,lead,cs), B=FC.box||[];
     const zone=g.name==='2 km'?'near':lat>=B[0]&&lat<=B[1]&&lon>=B[2]&&lon<=B[3]?'mid':'outer';
-    const info={origin,lead,zone,lat,lon,g:g.name,fc:true,end:C.G.find(r=>r.name===g.name).end};
+    const info={origin,lead,zone,lat,lon,g:g.name,fc:true,end:C.G.find(r=>r.name===g.name)?.end};
     const sample=Safety.direct(g,x,y,cell);
     if(sample)return {...info,...sample};
     fallbacks.push({g,cell,info});
