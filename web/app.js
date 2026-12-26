@@ -2032,8 +2032,8 @@ function buildLines() {
     for (const g of BT.iso || []) for (const line of g.lines) for (const seg of south(line)) iso.addLayer(L.polyline(ll(seg), { renderer: canvasR, color: '#fff', weight: Number.isInteger(g.f) ? 1.4 : .8, opacity: .75, interactive: false }));
   }
   for (const g of D.contFm) for (const line of g.lines) {
-    const fifty = g.label === 50;
-    fm.addLayer(L.polyline(ll(line), { renderer: canvasR, color: fifty && S.preset === 'rockfish' ? '#ffb020' : '#13283f', weight: fifty && S.preset === 'rockfish' ? 2.6 : 1, opacity: fifty && S.preset === 'rockfish' ? .95 : .55, dashArray: g.label >= 500 ? '4 4' : null, interactive: false }));
+    const fifty = g.label === 50 && ['rockfish', 'vermilion', 'bocaccio', 'lingcod'].includes(S.preset);
+    fm.addLayer(L.polyline(ll(line), { renderer: canvasR, color: fifty ? '#ffb020' : '#13283f', weight: fifty ? 2.6 : 1, opacity: fifty ? .95 : .55, dashArray: g.label >= 500 ? '4 4' : null, interactive: false }));
   }
   drawBreaks(); lineRules(true);
 }

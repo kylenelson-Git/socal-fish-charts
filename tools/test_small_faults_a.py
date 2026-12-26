@@ -67,6 +67,21 @@ class RuleWording(unittest.TestCase):
     def test_sheephead_open_and_winter_boat_gear(self):
         self.assertIn('Shore anglers and divers: year-round, but in Jan and Feb a boat used to dive for them or carry them may have no fishing gear aboard except spearfishing gear.', self.source)
 
+    def test_fish_layers_highlight_the_fifty_fathom_contour(self):
+        build = source_block(self.source, 'function buildLines()', '// ---------- temperature breaks')
+        colors = js_value(f"""
+            const D = {{contFm: [50, 100].map(label => ({{ label, lines: [[[0, 0], [0, 1]]] }}))}},
+                L = {{polyline: (_, style) => style}}, S = {{}}, BT = null, canvasR = {{}},
+                iso = {{clearLayers: () => {{}}}}, breaks = iso, drawBreaks = () => {{}}, lineRules = () => {{}};
+            let inks;
+            const fm = {{ clearLayers() {{ inks = []; }}, addLayer(style) {{ inks.push(style.color); }} }};
+            {build}
+            console.log(JSON.stringify(['rockfish', 'vermilion', 'bocaccio', 'lingcod', 'yellowtail'].map(preset => {{
+                S.preset = preset; buildLines(); return inks;
+            }})));
+        """)
+        self.assertEqual(colors, [['#ffb020', '#13283f']] * 4 + [['#13283f', '#13283f']])
+
 
 class SpotFormats(unittest.TestCase):
     @classmethod
