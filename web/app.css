@@ -418,7 +418,7 @@ textarea.txt { min-height: 64px; resize: vertical; }
   #sheet { left: calc(10px + var(--safe-l)); right: auto; top: calc(62px + var(--safe-t)); bottom: 28px; width: 370px; height: auto; max-height: none; border-radius: 16px; transform: none !important; }
   #sheet[data-state="half"] .panel { padding-bottom: 18px; }
   #sheet[data-state="closed"] { bottom: auto; } #sheet[data-state="closed"] .panel { display: none; }   /* a closed side panel is just its tabs, not an empty white box */
-  #sheetClose svg { display: none; } #sheetClose::before { content: '×'; font-size: 24px; line-height: 1; } #sheetClose { width: 44px; height: 44px; border-radius: 22px; } .tabs { padding-right: 56px; } #sheet:not([data-state="closed"]) .tabs { box-sizing: border-box; min-height: 49px; }   /* at the side it had no way to close; it has its own row, so no list scrolls under it */
+  #sheetClose svg { display: none; } #sheetClose::before { content: '×'; font-size: 24px; line-height: 1; } #sheetClose { width: 44px; height: 44px; border-radius: 22px; } .tabs { padding-right: 56px; } body:not(.homeon) #sheet:not([data-state="closed"]) .tabs, body.homeon:is([data-sec="plan"], [data-sec="log"]) #sheet:not([data-state="closed"]) .tabs { box-sizing: border-box; min-height: 49px; } body.homeon:not([data-sec="plan"]):not([data-sec="log"]) #sheet:not([data-state="closed"]) { padding-top: 48px; box-sizing: border-box; }   /* at the side it had no way to close; it has its own row, so no list scrolls under it */
   #logForm, #fbForm { left: auto; right: calc(10px + var(--safe-r)); top: calc(62px + var(--safe-t)); bottom: 10px; width: 420px; border-radius: 16px; }
   #grab { display: none; }
   #topLeft { left: calc(392px + var(--safe-l)); }

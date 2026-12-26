@@ -67,6 +67,8 @@ async def main():
         ask = lambda pg, n: until(pg, f"__geo.n >= {n} && __geo.wait() > 0")
         full = lambda e: "pend" not in e["cond"] and all(k in e["cond"] for k in WATER)
 
+        async def note(pg, ll): await pg.evaluate("document.querySelector('#lfMove').click()"); await pg.evaluate("document.querySelector('#lfWays [data-way=type]').click()"); await pg.fill('#lfLL', ll); await pg.evaluate("document.querySelector('#lfLLUse').click()")
+
         async def s_weak():   # CT1: the app's data still on its way when the fish is tapped
             gate = {'open': asyncio.Event()}; ctx, pg = await page(gate, ready=False)
             await new(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); ok = await tapped(pg); await pg.wait_for_timeout(1500); e = (await logs(pg))[0]
@@ -81,7 +83,6 @@ async def main():
             check("2_a_note_saved_meanwhile_keeps_the_readings_coming", full(e) and e["notes"] == 'on the drift' and near(e, SEA), e); check("2_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_form():   # the whole form, saved before the data is in
-            async def note(pg, ll): await pg.evaluate("document.querySelector('#lfMove').click()"); await pg.evaluate("document.querySelector('#lfWays [data-way=type]').click()"); await pg.fill('#lfLL', ll); await pg.evaluate("document.querySelector('#lfLLUse').click()")
             save = lambda pg: pg.evaluate("document.querySelector('#lfSave').click()"); shut = lambda pg: until(pg, "document.querySelector('#logForm').hidden")
             gate = {'open': asyncio.Event()}; ctx, pg = await page(gate, ready=False); await new(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.tap('#lfMore'); await calm(pg); await pg.evaluate("s => document.querySelector(s).click()", fish("Yellowtail")); await save(pg); await shut(pg)
             gate['open'].set(); e = await last(pg, full, 25000); check("8_a_catch_from_the_whole_form_gets_its_readings_too", full(e) and near(e, SEA), e); check("8_no_errors", not pg.errs, pg.errs); await ctx.close()
@@ -95,6 +96,29 @@ async def main():
             # saved with no position on purpose: none is put in
             gate = {'open': asyncio.Event()}; ctx, pg = await page(gate, ready=False); await new(pg); await pg.evaluate("__geo.no()"); await pg.tap('#lfMore'); await calm(pg); await pg.evaluate("s => document.querySelector(s).click()", fish("Yellowtail")); await save(pg); await shut(pg); n = await pg.evaluate("__geo.n")
             gate['open'].set(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(2500); e = (await logs(pg))[0]; check("8_saved_without_a_place_none_is_put_in", e["lat"] is None and "pend" not in e["cond"] and await pg.evaluate("__geo.n") == n, e); await ctx.close()
+
+        async def s_open():   # the whole form open while the data comes, and an older catch edited meanwhile
+            for name, only in (('nothing_in_yet', None), ('the_chart_in', ('currents', 'now.json'))):
+                gate = {'open': asyncio.Event(), **({'only': only} if only else {})}; ctx, pg = await page(gate, ready=False); await new(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.tap('#lfMore'); await pg.wait_for_timeout(7000); gate['open'].set()
+                await until(pg, "/kn|mph/i.test(document.querySelector('#lfCond').innerText)", 12000); await pg.evaluate("s => document.querySelector(s).click()", fish("Yellowtail")); await pg.evaluate("document.querySelector('#lfSave').click()"); await until(pg, "document.querySelector('#logForm').hidden"); e = await last(pg, full, 15000)
+                check(f"11_a_form_open_since_before_the_data_has_it_when_saved_{name}", full(e) and near(e, SEA), e); await ctx.close()
+            OLD = {"id": "old1", "v": 1, "t": "2026-12-11T19:15:00.000Z", "lat": 33.29, "lon": -118.27, "src": "gps", "species": "Halibut", "count": 1, "kept": "kept", "size": None, "bait": "", "method": "", "notes": "", "photo": None, "cond": {"live": True, "sst": {"f": 55.5, "day": "2026-12-11"}, "wind": {"kn": 33, "dir": 270, "gust": None, "at": "Test", "nm": 3}, "cur": {"kn": 1.99, "dir": 90, "word": "Uphill", "comp": "E", "at": "2026-12-11T18:00Z"}, "moon": {"name": "New moon", "lit": 3}}}
+            PUT = "e => new Promise(r => { const o = indexedDB.open('sfc'); o.onsuccess = () => { const t = o.result.transaction('log', 'readwrite'); t.objectStore('log').put(e); t.oncomplete = () => { o.result.close(); r(); }; }; })"
+            # an hour-old catch moved a little, or a lot, before the data is in: the readings it was saved with stay its own, or are set aside
+            for name, ll, tide in (('a_little', '33.2915, -118.27', True), ('3_miles', '33.34, -118.27', False)):
+                gate = {'open': asyncio.Event(), **({'only': ('currents', 'now.json')} if tide else {})}; ctx, pg = await page(gate, ready=False)
+                if tide:
+                    async def slow(route): await asyncio.sleep(8); await route.fulfill(json={"predictions": [{"t": f"2026-12-{d} {h}", "v": v, "type": k} for d in (10, 11, 12, 13) for h, v, k in (("01:00", "0.5", "L"), ("07:12", "5.1", "H"), ("13:24", "0.4", "L"), ("19:36", "4.9", "H"))]}, headers={"Access-Control-Allow-Origin": "*"})
+                    await pg.route("**/api.tidesandcurrents.noaa.gov/**", slow); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+                await pg.evaluate(PUT, OLD); await pg.evaluate("sfcT.catchPlace.reload()"); await pg.wait_for_timeout(300); await pg.evaluate("sfcT.v036.edit('old1')"); await calm(pg); await note(pg, ll); await pg.wait_for_timeout(800); await pg.evaluate("document.querySelector('#lfSave').click()"); await until(pg, "document.querySelector('#logForm').hidden")
+                gate['open'].set(); e = await last(pg, lambda e: "pend" not in e["cond"], 30000); await pg.wait_for_timeout(11000 if tide else 1500); c = (await logs(pg))[-1]["cond"]; was = c.get("was") or {}
+                if tide: check("11_moved_a_little_its_own_readings_stay", c.get("sst", {}).get("f") == 55.5 and c.get("wind", {}).get("kn") == 33, c)
+                else: check("11_moved_3_miles_the_first_readings_are_set_aside", was.get("sst", {}).get("f") == 55.5 and was.get("wind", {}).get("kn") == 33 and c.get("sst", {}).get("f") != 55.5 and "wind" in c, c)
+                check(f"11_no_errors_{name}", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_words():   # the Log book on a catch whose readings are still coming
+            gate = {'open': asyncio.Event()}; ctx, pg = await page(gate, ready=False); await new(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await tapped(pg); await pg.wait_for_timeout(500); await pg.evaluate("document.querySelector('#svClose').click()"); await pg.evaluate("sfcT.home.go('log')"); await pg.wait_for_timeout(900)
+            await pg.evaluate("document.querySelector('.hlrow').click()"); await pg.wait_for_timeout(700); t = await T(pg, '#hlogDetail'); check("12_the_log_book_says_its_readings_are_coming", 'Its readings are still coming' in t and 'No conditions were saved' not in t and 'Not saved' not in t, t[:600]); await ctx.close()
 
         async def s_slow():   # the chart is here, the buoys and currents take 22 seconds more
             gate = {'open': asyncio.Event(), 'only': ('currents', 'now.json')}; ctx, pg = await page(gate, ready=False); await new(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await tapped(pg); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(22000)
@@ -156,7 +180,7 @@ async def main():
             await until(pg, "document.querySelector('#sfPos').checkVisibility()", 14000); t = await T(pg, '#sfPos'); check("7_the_newest_known_place_is_taken", "33° 24.000′ N" in t and 'seconds ago' in t, t); await ctx.close()
             t, n = await spot([3]); check("7_a_fresh_one_is_as_before", n == 1 and t.endswith('your GPS position'), [t, n]); t, n = await spot([120, 120]); check("7_a_fast_clock_is_no_age", n == 2 and t.endswith('your GPS position'), [t, n])
 
-        for f in (s_weak, s_weak_details, s_form, s_slow, s_fail, s_run, s_clock, s_more, s_spot):
+        for f in (s_weak, s_weak_details, s_form, s_open, s_words, s_slow, s_fail, s_run, s_clock, s_more, s_spot):
             if ONLY and f.__name__ not in ONLY: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:400])
