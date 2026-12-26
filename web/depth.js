@@ -335,6 +335,11 @@ function get(z, x, y) {
     .finally(() => { if (pending.get(k) === p) pending.delete(k); });
   pending.set(k, p); return p;
 }
+// Only the app's own tile, never NOAA's in its place: for where the boat is (NOAA is asked about that with a wide tile only)
+function ownOnly(z, x, y) {
+  const k = z + '/' + x + '/' + y, u = z > 15 ? null : usgsOf(z, x, y); if (cache.has(k) && SRC.has(k)) return Promise.resolve(cache.get(k)); if (!u) return Promise.reject(new Error('not one of ours'));
+  return ownTile(...u).then(r => { if (!r.fresh && !r.g.some(v => v !== NODATA)) throw new Error('empty depth tile'); if (SRC.has(k)) return cache.get(k); cache.set(k, r.g); SRC.add(k); if (r.fresh) { OLD.add(k); r.fresh.then(g => swap(...u, g), () => {}); } else OLD.delete(k); return r.g; });
+}
 const isUsgs = (z, x, y) => SRC.has(z + '/' + x + '/' + y);   // this cached grid came from the app's own tiles
 const isOld = (z, x, y) => OLD.has(z + '/' + x + '/' + y);   // ... from before that square was built again
 const peek = (z, x, y) => cache.get(z + '/' + x + '/' + y) || null;
@@ -489,5 +494,5 @@ function shade(g, pxM, zf = 10) {
   }
   return out;
 }
-window.SFCDepth = { readSfd, get, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, readLerc, lzw, setUsgs, usgsOf, isUsgs, isOld, noaaOnly, doubt, DOUBT, lowWaterFt, SCALE, FT, NODATA, N, PAD, M };
+window.SFCDepth = { readSfd, get, ownOnly, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, readLerc, lzw, setUsgs, usgsOf, isUsgs, isOld, noaaOnly, doubt, DOUBT, lowWaterFt, SCALE, FT, NODATA, N, PAD, M };
 })();

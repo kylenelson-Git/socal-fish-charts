@@ -2530,7 +2530,7 @@ function showReadout(ll, spot = null, buoy = null) {
       ${pp ? `<dt>From</dt><dd>${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${esc(port.n)}</dd>` : ''}
       ${(() => { const b = blockAt(ll); return b ? `<dt class="xr">Block</dt><dd class="xr">CDFW ${b.id}${/Mexic/.test(b.where) ? ' · Mexican waters' : ''}</dd>` : ''; })()}
     </dl>
-    <div class="row">${pinOff ? '' : '<button class="btn go" type="button" id="goIt"><i class="ic ic-go" aria-hidden="true"></i> Go to</button>'}<button class="btn" type="button" id="markIt">Mark it</button>${DRIFT && !rdLand && DRIFT.offer(ll.lat, ll.lng) ? '<button class="btn" type="button" id="driftIt">Drift</button>' : ''}<button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button>${pinOff ? '' : '<button class="btn ghost xb" type="button" id="routeIt">Route here</button>'}${crewApi() ? `<button class="btn ghost xb" type="button" id="crewIt"><i class="ic ic-groups" aria-hidden="true"></i> ${TELL}</button>` : ''}<button class="btn ghost xb" type="button" id="logIt"><i class="ic ic-fishing" aria-hidden="true"></i> Log catch</button><button class="btn ghost xb" type="button" id="obsIt"><i class="ic ic-eye" aria-hidden="true"></i> Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
+    <div class="row">${pinOff ? '' : '<button class="btn go" type="button" id="goIt"><i class="ic ic-go" aria-hidden="true"></i> Go to</button>'}<button class="btn" type="button" id="markIt">Mark it</button>${DRIFT && !rdLand && !pinOff && DRIFT.offer(ll.lat, ll.lng) ? '<button class="btn" type="button" id="driftIt">Drift</button>' : ''}<button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button>${pinOff ? '' : '<button class="btn ghost xb" type="button" id="routeIt">Route here</button>'}${crewApi() ? `<button class="btn ghost xb" type="button" id="crewIt"><i class="ic ic-groups" aria-hidden="true"></i> ${TELL}</button>` : ''}<button class="btn ghost xb" type="button" id="logIt"><i class="ic ic-fishing" aria-hidden="true"></i> Log catch</button><button class="btn ghost xb" type="button" id="obsIt"><i class="ic ic-eye" aria-hidden="true"></i> Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${emo(v[0])}</button>`).join('')}</div>`;
   meC = null; r.classList.remove('me', 'dp'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
   if (r.querySelector('#driftIt')) r.querySelector('#driftIt').onclick = () => DRIFT.plan(ll, S.driftMin);
@@ -2632,26 +2632,33 @@ const legLabel = (a, b) => L.marker(L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng
 
 // ---------- the drift planner (drift.js) ----------
 let DRIFT = null, fakeCur, fakeWind;   // null when its file didn't come: then nothing offers it. (fake: tools/test_drift_planner.py only)
-// Enclosed water, where the radar doesn't see. The harbor boxes in rock.json also hold some ocean: off Newport's beach (its line below, read from the app's own depths) and outside Dana Point's walls
-const BALBOA = [[-117.9415, 33.6175], [-117.932, 33.61], [-117.925, 33.605], [-117.91, 33.6025], [-117.9, 33.6], [-117.8945, 33.5975], [-117.886, 33.595], [-117.881, 33.593]];
+// Enclosed water, where the radar doesn't see. The harbor boxes in rock.json also hold some ocean: outside Dana Point's walls, and on the sea side of these lines, read from the app's own depths:
+// the Los Angeles and Long Beach breakwaters, the beach from Long Beach to Sunset Beach, Newport's beach, and Oceanside's jetties. Two island harbors aren't in those boxes
+const SEAWARD = [[[-118.29, 33.7078], [-118.252, 33.7085], [-118.237, 33.713], [-118.219, 33.7185], [-118.2, 33.7228], [-118.135, 33.7228]], [[-118.125, 33.742], [-118.112, 33.7395], [-118.105, 33.736], [-118.1, 33.7275], [-118.086, 33.7235], [-118.078, 33.7185], [-118.07, 33.7145], [-118.045, 33.7]],
+  [[-117.9415, 33.6175], [-117.932, 33.61], [-117.925, 33.605], [-117.91, 33.6025], [-117.9, 33.6], [-117.8945, 33.5975], [-117.886, 33.595], [-117.881, 33.593]], [[-117.403, 33.2045], [-117.385, 33.2045]]];
+const ISLE_HARBORS = [[33.424, -118.515, 33.44, -118.497], [33.342, -118.331, 33.3495, -118.3225]];   // Cat Harbor, Avalon
 function driftHarbor(p) {
-  if (bayAt(p.lat, p.lon)) return true; if (!inHarbor(p.lat, p.lon) || PLAN_BAYS.some(b => b.ring && inBayBox(b, p.lat, p.lon))) return false;
-  const i = BALBOA.findIndex(b => b[0] > p.lon); if (i < 1) return true; const a = BALBOA[i - 1], b = BALBOA[i]; return !(p.lat > 33.59 && p.lat < a[1] + (b[1] - a[1]) * (p.lon - a[0]) / (b[0] - a[0]));
+  if (bayAt(p.lat, p.lon) || ISLE_HARBORS.some(h => p.lat >= h[0] && p.lat <= h[2] && p.lon >= h[1] && p.lon <= h[3])) return true; if (!inHarbor(p.lat, p.lon) || PLAN_BAYS.some(b => b.ring && inBayBox(b, p.lat, p.lon))) return false;
+  for (const l of SEAWARD) for (let i = 1; i < l.length; i++) { const a = l[i - 1], b = l[i]; if (p.lon >= a[0] && p.lon <= b[0]) return p.lat >= a[1] + (b[1] - a[1]) * (p.lon - a[0]) / (b[0] - a[0]); }
+  return true;
 }
 function driftOn() {   // what drift.js needs from here
-  const day = () => new Date(), groundfish = () => GEA_TARGETS.has(areaFish());
-  DRIFT = window.SFCDrift ? SFCDrift.attach({ map, esc, COMPASS, locBtn, locHelp, fixTime, boatFix, boatDone, boatTrouble, wakeOn, wakeOff, toastUndo, startNav, stopNav, navHide, depthAt, fetchDepth, depthDoubt, groundfish, gea: inGroundfishArea, mexico: inMexico,
-    MEXICO: 'each person needs a Mexican fishing permit (CONAPESCA). Mexican rules apply, not California’s.', aside: rdAside, held: () => Date.now() - userMoved < 20000, land: p => onLand(p.lat, p.lon),
-    tile: ll => { const z = Math.max(9, Math.min(16, Math.round(map.getZoom()))), p = map.project(ll, z); return `${z}/${Math.floor(p.x / 256)}/${Math.floor(p.y / 256)}`; },
-    rock: ll => rockCov(ll.lat, ll.lng) ? rockAt(ll) : null, areas: () => { if (!MPAS) { loadMpa(true); return null; } return MPAS.areas; }, harbor: driftHarbor,
+  const day = () => new Date(), groundfish = () => GEA_TARGETS.has(areaFish()), ownBad = new Set(); let mpaAsk = 0;
+  DRIFT = window.SFCDrift ? SFCDrift.attach({ map, esc, COMPASS, locBtn, locHelp, fixTime, boatFix, boatDone, boatTrouble, wakeOn, wakeOff, toastUndo, startNav, stopNav, navHide, depthDoubt, groundfish, gea: inGroundfishArea, mexico: inMexico,
+    MEXICO: 'each person needs a Mexican fishing permit (CONAPESCA). Mexican rules apply, not California’s.', aside: rdAside, held: () => Date.now() - userMoved < 20000, busy: () => !!placing || measuring, seen: (ll, t) => { lastFix = { ll, t }; }, clock: t => fmtStamp.format(t), land: p => onLand(p.lat, p.lon),
+    depth: (ll, boat) => {   // { ft }, or { k, get } to load it. The app's own close-ups first, whatever the zoom. Where the boat is, NOAA is only ever asked for a wide zoom-9 tile, never one that pins it
+      for (const z of [15, 14]) { const p = map.project(ll, z), x = Math.floor(p.x / 256), y = Math.floor(p.y / 256); if (!DL.usgsOf(z, x, y)) continue; const g = DL.peek(z, x, y); if (!g) { if (!ownBad.has(`${z}/${x}/${y}`)) return { k: `${z}/${x}/${y}`, get: () => DL.ownOnly(z, x, y).catch(() => { ownBad.add(`${z}/${x}/${y}`); setTimeout(() => ownBad.delete(`${z}/${x}/${y}`), 30000); }) }; continue; }
+        const ft = DL.sample(g, p.x - x * 256, p.y - y * 256); if (ft != null) return { ft }; }
+      const ft = depthAt(ll); if (ft !== undefined) return { ft }; const z = boat ? 9 : Math.max(9, Math.min(16, Math.round(map.getZoom()))), p = map.project(ll, z); return { k: `${z}/${Math.floor(p.x / 256)}/${Math.floor(p.y / 256)}`, get: () => fetchDepth(ll, boat) }; },
+    rock: ll => rockCov(ll.lat, ll.lng) ? rockAt(ll) : null, areas: () => { if (!MPAS) { if (Date.now() - mpaAsk > 30000) { mpaAsk = Date.now(); loadMpa(true); } return null; } return MPAS.areas; }, harbor: driftHarbor,
     wind: p => { if (fakeWind !== undefined) return fakeWind; const w = W && !wxEnded() ? wxPoint(L.latLng(p.lat, p.lon), wxNowIdx()) : null, made = W ? Date.parse(W.built) : NaN; return w && { kt: w.kt, dir: w.dir, made: Date.now() - made > 12 * 36e5 ? `made ${fmtStamp.format(made)}` : '' }; },
     current: p => {   // the radar carried forward to now; else its newest reading, else the ocean models
       if (fakeCur !== undefined) return fakeCur; const f = fcAt(p.lat, p.lon, Date.now()); if (f && !f.baja) return { u: f.u, v: f.v, from: `worked out from radar, ${fmtStamp.format(f.origin)}` };
       const c = curAt(p.lat, p.lon); if (!c) return null; const at = curEndMs(c);
       return { u: c.u, v: c.v, from: c.baja ? 'a daily average from the Navy’s ocean model' : c.model ? 'NOAA’s ocean model, not measured' : `radar, ${fmtStamp.format(at)}` }; },
-    season: a => {   // the season words the app has: for the fish picked, or for rockfish over deeper water when none is
-      const fish = areaFish(), deep = Math.max(0, ...a.map(p => p.d || 0)), name = FISH[fish] ? fish : deep >= 100 ? 'Rockfish' : ''; if (!name) return ''; const s = seasonIssue(name, day()), F = FISH[name], min = F.legalMin ? F.legalMin(day()) : 0;
-      return s ? `<b>${esc(name)}:</b> ${esc(s.txt)}` : min && a.some(p => p.d > 0 && p.d < min) ? `<b>${esc(name)}:</b> ${esc(F.rule(day()))}` : ''; },
+    season: a => {   // { name, closed, txt }: the season words the app has, for the fish picked, or for rockfish over deeper water when none is
+      const fish = areaFish(), deep = Math.max(0, ...a.map(p => p.d || 0)), name = FISH[fish] ? fish : deep >= 100 ? 'Rockfish' : ''; if (!name) return null; const s = seasonIssue(name, day()), F = FISH[name], min = F.legalMin ? F.legalMin(day()) : 0;
+      return s ? { name: esc(name), closed: esc(s.short), txt: esc(s.txt) } : min && a.some(p => p.d > 0 && p.d < min) ? { name: esc(name), closed: '', txt: esc(F.rule(day())) } : null; },
     boat: () => { const l = boatAt && boatAt.sure && Date.now() - boatAt.t < 60000 ? boatAt.ll : lastFix && Date.now() - lastFix.t < 60000 ? lastFix.ll : null; return l && { lat: l.lat, lon: l.lng }; },
     navIs: p => !!navTo && Math.abs(navTo.lat - p.lat) < 2e-6 && Math.abs(navTo.lon - p.lon) < 2e-6, keepMin: m => { S.driftMin = m; save(); }, clear: () => { meC = null; rdArgs = null; baitClose(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } } }) : null;
 }
@@ -3515,7 +3522,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const hadController = !!navigator.serviceWorker.controller; let reloaded = false, swReg = null, kept = false;
   if (!hadController) try { performance.setResourceTimingBufferSize(1500); } catch (e) { /* the usual 250 */ }   // (firstSave reads it)
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; r.update().catch(() => {}); }).catch(() => {});
-  const busy = () => rec || measuring || placing || !$('#logForm').hidden || !$('#savedCard').hidden || filling.size || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden || inHand();
+  const busy = () => rec || (DRIFT && DRIFT.state()) || measuring || placing || !$('#logForm').hidden || !$('#savedCard').hidden || filling.size || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden || inHand();
   navigator.serviceWorker.addEventListener('controllerchange', () => {   // a new version took over: load it now unless you're in the middle of something
     if (!hadController) { if (!kept) { kept = true; firstSave(); } return; }   // (the first visit: nothing to reload, but its data was fetched before the worker could keep it)
     if (reloaded) return;

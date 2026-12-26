@@ -74,7 +74,7 @@ async def main():
             ctx, pg = await page(); await tap(pg, HAL); ids = await pg.evaluate("[...document.querySelectorAll('#readout .row button')].filter(e => e.checkVisibility()).map(e => e.id)"); check("1_a_tap_on_water_offers_drift", 'driftIt' in ids, ids)
             s = await plan(pg); await pg.screenshot(path=f"{OUT}/plan.png")
             check("1_the_card_opens", s['card'] and s['title'] == 'Drift plan' and s['mode'] == 'plan', s['title'])
-            check("1_start_is_up_the_drift", re.search(r'500 ft W Start from here 0.5 kn to E Likely drift 1,500 ft in 30 min', s['nums']), s['nums'])   # 10 minutes of half a knot to the east
+            check("1_start_is_up_the_drift", re.search(r'500 ft W Start, from spot 0.5 kn to E Likely drift 1,500 ft in 30 min', s['nums']), s['nums'])   # 10 minutes of half a knot to the east
             check("1_it_says_first_guess_and_how_far_off", 'First guess: in 30 min it can be 1,000 ft or more off' in s['warn'] and '3 minutes' in s['warn'], s['warn'])
             check("1_rock_and_sand_by_minute", s['chart'] and 'rock' in s['say'].lower() and 'sand or mud' in s['say'].lower() and 'min' in s['say'] and s['say'].startswith(('Rock', 'Sand', 'Patchy')), s['say'])
             check("1_it_says_where_the_numbers_come_from", 'Wind calm (forecast)' in s['fine'] and 'Current 0.5 kn to E (radar, test)' in s['fine'] and 'state’s seafloor map' in s['fine'], s['fine'])
@@ -110,7 +110,7 @@ async def main():
             ctx, pg = await page(); at, s = await drifting(pg); check("5_drifting", s['title'] == 'Drifting · 5 min' and float(s['dim']) == 1, s['title'])
             await pg.clock.run_for(66000); s = await st(pg); check("5_lost_after_a_minute", 'no GPS for over a minute' in s['warn'] and float(s['dim']) < .6 and 'real drift' not in s['nums'] and s['lines'] > 4, [s['warn'], s['dim'], s['nums']])
             await press(pg, '#readout .x'); s = await st(pg); check("5_the_button_says_so_too", s['tab'] == 'No GPS', s['tab']); await press(pg, '#driftBack')
-            at = await boat(pg, at, .6, 200, 1); s = await st(pg); check("5_it_watches_again_by_itself", 'more minute' in s['warn'] and float(s['dim']) == 1, [s['warn'], s['dim']]); at = await boat(pg, at, .6, 200, 3); s = await st(pg); check("5_and_the_new_drift_is_its_own", 'to SSW Your real drift' in s['nums'] and 'pass 2' in s['title'], [s['nums'], s['title']])
+            at = await boat(pg, at, .6, 200, 1); s = await st(pg); check("5_it_watches_again_by_itself", 'more minute' in s['warn'] and float(s['dim']) == 1, [s['warn'], s['dim']]); at = await boat(pg, at, .6, 200, 3); s = await st(pg); check("5_and_the_new_drift_is_its_own", 'to SSW Your real drift' in s['nums'] and 'pass 2' not in s['title'], [s['nums'], s['title']])   # it came back where that drift would have taken it: still pass 1
             await boat(pg, at, .6, 200, 1.2, acc=90); s = await st(pg); check("5_rough_gps_says_how_rough", 'GPS is rough (±90 m)' in s['warn'] and float(s['dim']) < .6, s['warn'])
             await pg.evaluate("__gpsErr(1)"); await pg.clock.run_for(66000); s = await st(pg); check("5_blocked_says_location_is_off", 'Location is off' in s['warn'] and 'Show me how' in s['warn'] and await see(pg, '#locCard'), s['warn']); check("5_no_errors", not pg.errs, pg.errs); await ctx.close()
 
@@ -135,7 +135,7 @@ async def main():
             await pg.screenshot(path=f"{OUT}/closed.png"); check("8_a_closed_area_is_said_with_its_rule", 'Laguna Beach' in s['stop'] and 'no fishing of any kind' in s['stop'] and re.search(r'at about \d+ min', s['stop']), [s['stop'], r]); check("8_and_the_line_turns_red_there", s['reds'] >= 1, s['reds'])
             s = await plan(pg, (33.535, -117.79)); check("8_starting_inside_one", 'This drift starts inside Laguna Beach' in s['stop'] and 'at about' not in s['stop'].split('.')[0], s['stop']); await ctx.close()
             async def cut(pg): await pg.route('**/data/mpa.json', lambda r: r.abort())
-            ctx, pg = await page(route=cut); s = await plan(pg); check("8_no_reserve_map_says_so", 'isn’t checked against the reserves' in s['also'], s['also']); await ctx.close()
+            ctx, pg = await page(route=cut); s = await plan(pg); check("8_no_reserve_map_says_so", 'isn’t checked against the reserves' in s['stop'], s['stop']); await ctx.close()
             ctx, pg = await page(); s = await plan(pg, (32.65, -117.95)); check("8_groundfish_area_noted_for_any_fish", 'Groundfish Exclusion Area' in s['also'] and not s['stop'], [s['also'], s['stop']])
             await pg.evaluate("(() => { const f = document.querySelector('#planFish'); f.value = 'Rockfish'; })()"); s = await plan(pg, (32.65, -117.95)); check("8_and_in_red_for_rockfish", 'Groundfish Exclusion Area' in s['stop'] and s['reds'] >= 1, [s['stop'], s['also']]); check("8_no_errors", not pg.errs, pg.errs); await ctx.close()
 
@@ -147,7 +147,7 @@ async def main():
             await press(pg, '[data-dp=go-live]'); await boat(pg, (33.4600, -117.7000), .5, 90, 4); s = await st(pg); check("9_a_boat_inside_gets_no_line", 'No drift line inside Dana Point Harbor' in s['warn'] and not any('min' in t['t'] for t in s['tags'] if t['t'] != 'First guess'), [s['warn'], s['tags']]); check("9_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_land():   # a line that meets the beach stops there; a tap on land offers nothing
-            ctx, pg = await page(cur={**E1, "u": 0, "v": .5}); s = await plan(pg, (33.6085, -117.935)); check("10_the_line_reaches_land", 'reaches land' in s['stop'], [s['stop'], s['warn'], s['nums']]); await tap(pg, (33.65, -117.80)); check("10_no_drift_on_land", not await see(pg, '#driftIt')); check("10_no_errors", not pg.errs, pg.errs); await ctx.close()
+            ctx, pg = await page(cur={**E1, "u": 0, "v": .5}); s = await plan(pg, (33.6515, -118.003)); check("10_the_line_reaches_land", 'reaches land' in s['stop'], [s['stop'], s['warn'], s['nums']]); await tap(pg, (33.65, -117.80)); check("10_no_drift_on_land", not await see(pg, '#driftIt')); check("10_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_offline():   # depths and rock that aren't on the phone: said, never made up
             async def cut(pg): await pg.route(re.compile(r'/tiles/'), lambda r: r.abort())
