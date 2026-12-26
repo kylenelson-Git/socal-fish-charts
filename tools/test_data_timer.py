@@ -1,7 +1,7 @@
 """The outside data timer (Dec 13, 2026; requirement /home/claude/plans/data-timer/requirement.md, data-timer/README.md).
 
-  A. the Worker's own tests (node --test data-timer/test/): W1 to W11, every request faked
-  B. the Worker asks NOAA exactly what pipeline/polite.py would (datasets, hosts, address form, user agent)
+  A. the Worker's own tests (node --test data-timer/test/): W1 to W11 (W8, a NOAA listing down, went with the listings), every request faked
+  B. the Worker asks our own site and GitHub, never NOAA (Dec 25, 2026), with the pipeline's user agent
   C. B1: the lane: quick or hourly only when the timer asks; anything else is full
   D. B2: carry: the files a lane doesn't rebuild come from the live site byte for byte; a missing one stays out; a broken one stops it
   E. B2: a quick build changes only now.json and stamps.json (a fake live site made of the pinned data)
@@ -25,31 +25,21 @@ TMP = tempfile.mkdtemp(prefix='saltwater-dashboard-timer-')
 FIX = os.path.join(ROOT, 'tools', 'fixtures', 'data-2026-12-11')
 T = lambda s: dt.datetime.fromisoformat(s.replace('Z', '+00:00'))
 
-# ---- A. the Worker's tests
+# ---- A. the Worker's tests (22: the ones about NOAA's listings went with the listings, Dec 25, 2026)
 p = subprocess.run(['node', '--test', '--test-reporter=spec'] + sorted(os.path.join(ROOT, 'data-timer', 'test', f) for f in os.listdir(os.path.join(ROOT, 'data-timer', 'test')) if f.endswith('.test.js')),
                    capture_output=True, text=True, timeout=120, cwd=os.path.join(ROOT, 'data-timer'))
 out = p.stdout + p.stderr
 n_pass = re.search(r'ℹ pass (\d+)', out); n_fail = re.search(r'ℹ fail (\d+)', out)
 print('\n'.join(l for l in out.splitlines() if l.startswith(('✔', '✖', 'ℹ tests', 'ℹ pass', 'ℹ fail'))))
 check(f'A. the Worker\'s tests pass under node --test ({n_pass.group(1) if n_pass else "?"} passed)',
-      p.returncode == 0 and n_pass and int(n_pass.group(1)) >= 24 and n_fail and n_fail.group(1) == '0', out[-1500:])
+      p.returncode == 0 and n_pass and int(n_pass.group(1)) >= 22 and n_fail and n_fail.group(1) == '0', out[-1500:])
 
-# ---- B. the Worker's NOAA requests are the pipeline's
-js = ("import {LISTINGS, UA, listingUrl} from './src/decide.js';"
-      "console.log(JSON.stringify({L: LISTINGS, UA, urls: Object.fromEntries(Object.keys(LISTINGS).map(h => [h, listingUrl(h, LISTINGS[h])]))}))")
-p = subprocess.run(['node', '--input-type=module', '-e', js], capture_output=True, text=True, timeout=60, cwd=os.path.join(ROOT, 'data-timer'))
-try: W = json.loads(p.stdout)
-except ValueError: W = {'L': {}, 'UA': '', 'urls': {}}
-want = {}
-for ds, host, _ in polite.HOLD_REFRESH_MIN.values(): want.setdefault(host, set()).add(ds)
-check('B. the Worker lists exactly the once-a-day maps of polite.HOLD_REFRESH_MIN, on the same hosts', {h: set(v) for h, v in W['L'].items()} == want, (W['L'], want))
-asked = []
-polite.newest(polite.CW, sorted(want[polite.CW]), getter=lambda url, timeout: asked.append(url) or b'')
-polite.newest(polite.PFEG, sorted(want[polite.PFEG]), getter=lambda url, timeout: asked.append(url) or b'')
-check('B. ... at the very addresses polite.newest() asks (one listing request per host)', sorted(W['urls'].values()) == sorted(asked), (W['urls'], asked))
-check('B. ... with the pipeline\'s user agent', W['UA'] == polite.UA, W['UA'])
-src = ''.join(open(os.path.join(ROOT, 'data-timer', 'src', f)).read() for f in os.listdir(os.path.join(ROOT, 'data-timer', 'src')))
-check('B. the Worker asks no NOAA host but the two listings (no data download)', set(re.findall(r'https://([a-z.]*noaa\.gov)', src)) <= set() and set(W['L']) == {polite.CW, polite.PFEG}, re.findall(r'https://[^\s\'"`]+', src))
+# ---- B. the Worker asks NOAA for nothing (until Dec 25, 2026 it asked two dataset listings every half hour)
+src = ''.join(open(os.path.join(ROOT, 'data-timer', 'src', f)).read() for f in sorted(os.listdir(os.path.join(ROOT, 'data-timer', 'src'))))
+p = subprocess.run(['node', '--input-type=module', '-e', "import {UA} from './src/decide.js'; console.log(UA)"], capture_output=True, text=True, timeout=60, cwd=os.path.join(ROOT, 'data-timer'))
+check('B. the only hosts in the Worker\'s code are our own site and GitHub\'s', set(re.findall(r'https?://([A-Za-z0-9.-]+)', src)) == {'kylenelson-git.github.io', 'api.github.com'}, re.findall(r'https?://[^\s\'"`]+', src))
+check('B. ... no NOAA or NASA host is named and no ERDDAP address is built, in any form', not re.search(r'noaa\.gov|nasa\.gov|coastwatch|erddap|allDatasets|pfeg|upwell', src, re.I), re.findall(r'.*(?:noaa\.gov|nasa\.gov|coastwatch|erddap).*', src))
+check('B. ... with the pipeline\'s user agent', p.stdout.strip() == polite.UA, p.stdout + p.stderr[-300:])
 
 # ---- C. the lane
 for env, want_lane in (({}, 'full'), ({'SFC_LANE': 'full'}, 'full'), ({'SFC_LANE': 'hourly'}, 'hourly'), ({'SFC_LANE': 'quick'}, 'quick'),
