@@ -174,7 +174,10 @@ async def sharing(ctx):
     await pg.evaluate("net.calls=[];net.wind=25;w.planForecast(w.ports[5])")
     await expect(pg, "another departure has its own forecast", """
         net.count('/gridpoints/')===1 && strip()==='8' && w.last.key===key && fc().wind[0][2]===8*1.852""")
-    await pg.evaluate("net.status={alerts:500,gridpoints:500}; w.refreshAll()")
+    await pg.evaluate("net.partial=true;w.refreshAll()")
+    await expect(pg, "partial warnings and good forecast reported separately", """
+        /forecasts and wind checked just now/i.test(text('toast')) && /couldn’t check warnings just now/i.test(text('toast'))""")
+    await pg.evaluate("net.partial=false;net.status={alerts:500,gridpoints:500}; w.refreshAll()")
     await expect(pg, "failed checks never counted at the same clock time",
                  "/couldn’t check warnings(,| and) forecasts/i.test(text('toast'))")
     await pg.evaluate("net.status={};net.calls=[];tap();tap();w.busy")
@@ -203,12 +206,13 @@ async def timing(ctx):
         joins===1 && strip()==='21' && text('mfText').includes('21 knots') &&
         !read('alerts').list.length && w.at===Date.now()-5000 &&
         fc().at===w.at && read('mf.'+homeZone).at===w.at""")
-    await pg.evaluate("net.calls=[];net.hold=['gridpoints','zones','alerts'];void ask()")
+    await pg.evaluate("net.calls=[];net.hold=['gridpoints','zones','alerts'];window.followed=false;void ask().then(()=>followed=true)")
     await move(pg, 19000)
     await pg.evaluate("net.wind=17;net.hold=[];ask()")
     await expect(pg, "clock reversal passes requests that never answer", """
         net.count('/alerts/')===2 && net.count('/gridpoints/')===2 && net.count('/zones/')===4 &&
         strip()==='17' && text('mfText').includes('17 knots') && w.at===Date.now()""")
+    await expect(pg, "callers of a stuck request finish with the replacement", "followed")
     await pg.evaluate("net.calls=[];net.hold=['gridpoints','zones','alerts'];tap()")
     await until(pg, "net.count('/alerts/')")
     await move(pg, 34000)
@@ -218,8 +222,18 @@ async def timing(ctx):
         net.count('/alerts/')===2 && net.count('/gridpoints/')===2 && net.count('/zones/')===4""")
     await pg.evaluate("net.release()")
     await until(pg, "!w.busy")
+    await pg.evaluate("net.calls=[];net.hold=['alerts','gridpoints','zones'];void ask()")
+    await move(pg, 48000)
+    await pg.evaluate("tap()")
+    await move(pg, 49000)
+    await pg.evaluate("net.hold=[];tap()")
+    await pg.wait_for_timeout(500)
+    await expect(pg, "joined requests expire from send time, not tap time", """
+        net.count('/alerts/')===2 && net.count('/gridpoints/')===2 && net.count('/zones/')===4""")
+    await pg.evaluate("net.release()")
+    await until(pg, "!w.busy")
     await pg.evaluate("net.calls=[];net.hold=['points'];void (window.trip=w.planForecast(w.ports[4]))")
-    await move(pg, 54000)
+    await move(pg, 69000)
     await pg.evaluate("net.hold=[];net.grid='B';w.planForecast(w.ports[4])")
     await pg.evaluate("net.release();trip")
     await expect(pg, "a delayed address cannot replace the new one", """
@@ -274,6 +288,7 @@ async def paused(ctx):
     pg = await ready(ctx)
     await pg.evaluate("Promise.all([w.loadLive(),w.loadMarine()])")
     await pg.evaluate("window.start=Date.now();net.status.gridpoints=429;w.loadForecast(true)")
+    await expect(pg, "pause marks the marine copy already on screen", "text('mfText').includes('saved copy, couldn’t check just now')")
     await move(pg, 599999)
     await pg.evaluate("net.calls=[];net.wind=12;net.status={};Promise.all([ask(),w.loadLive(true),w.planForecast(w.ports[5])])")
     await expect(pg, "429 pauses grids, points, zones and airports", """
