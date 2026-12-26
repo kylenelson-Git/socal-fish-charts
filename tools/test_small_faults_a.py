@@ -67,5 +67,26 @@ class RuleWording(unittest.TestCase):
     def test_sheephead_open_and_winter_boat_gear(self):
         self.assertIn('Shore anglers and divers: year-round, but in Jan and Feb a boat used to dive for them or carry them may have no fishing gear aboard except spearfishing gear.', self.source)
 
+
+class SpotFormats(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = (WEB / 'app.js').read_text(encoding='utf-8')
+        cls.bounds = source_block(cls.source, 'const inBox =', '\n')
+        cls.spot_line = cls.bounds + '\n' + source_block(cls.source, 'const LATR =', '// Lists copied from another app')
+        cls.table = cls.bounds + '\n' + source_block(cls.source, 'const plainDeg =', 'async function unzipKml')
+
+    def test_copied_names_that_are_numbers(self):
+        names = js_value(self.spot_line + """
+            console.log(JSON.stringify(['43: 33.04560, -118.98760', '182: 33.05670, -118.98830',
+              '3: Example spot 33.06780, -118.98950'].map(line => parseLine(line).name)));
+        """)
+        self.assertEqual(names, ['43', '182', 'Example spot'])
+
+    def test_copy_instructions_name_the_log_book_tab(self):
+        html = (WEB / 'index.html').read_text(encoding='utf-8')
+        guidance = source_block(html, '<p class="fine" id="siIos"', '</p>')
+        self.assertIn('Log book › My spots › Add spots', guidance)
+
 if __name__ == '__main__':
     unittest.main(argv=[arg for arg in sys.argv if not arg.startswith(('http://', 'https://'))])
