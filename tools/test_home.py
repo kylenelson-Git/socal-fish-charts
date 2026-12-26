@@ -768,7 +768,7 @@ async def main():
         ctx, pg, errs = await page(state={"port": 7}, ver="0.28.0", edits={"**/data/currents.json": cur_end(8, ("6 km",))}, wait=1500)
         cn = await pg.locator('#curNow').text_content()
         cm = await pg.evaluate(READ_CUR)
-        check("an_old_offshore_reading_at_marina_del_rey_cannot_use_the_nearshore_hour", "No radar reading near this harbor" in cn and "9:00" not in cn and cm["value"]=="—" and cm["sub"]=="8 h old", [cn,cm])
+        check("an_old_offshore_reading_at_marina_del_rey_cannot_use_the_nearshore_hour", "No radar reading near this harbor" in cn and "9:00" not in cn.split("First forecast")[0] and "origin Dec 11, 9:00 AM" in cn and cm["value"]=="—" and cm["sub"]=="8 h old", [cn,cm])
         await ctx.close()
         # 3. Refresh claims only what it reached: the warnings and the Weather Service forecast don't load here; a build from another day names the day
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", aborts=["https://api.weather.gov/**"], data=lambda body: body.update(built="2026-12-10T19:37Z"))

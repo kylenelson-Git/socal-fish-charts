@@ -206,6 +206,8 @@ else:
     if mkb is None:   # blend not posted yet for the newest sharp day: use the newest blend day on or before it
         mkb = max([i for i, t in enumerate(days) if t[:10] <= sdays[kb][:10]] or [len(days) - 1])
     bg, npx = full(L[kb], cube[mkb])
+    if not npx:   # nearly every day clouded out: this would be the blend alone under the sharp map's date (Dec 26, 2026). The site keeps its last chart
+        raise SystemExit(f"NO CHART: the sharp map has under 30 clear pixels in the box on {sdays[kb][:10]}, the day this chart would be from")
 bgw = Wb * bg + (1 - Wb) * cube[mkb]
 bgb = np.array([bil(bgw, *BL[i]) for i in range(NB)]); r = B24 - bgb
 cf = corr(r, list(range(NB)), LAT.ravel(), LON.ravel(), U.ravel(), dmain.ravel()).reshape(NY, NX)

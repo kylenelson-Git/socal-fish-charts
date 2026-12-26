@@ -185,6 +185,8 @@
 </section>
 <!-- on Go To's big screen, where the map's own buttons are away: the same two, large -->
 <div id="ndAct" role="group" aria-label="Log catch, Save spot"><button type="button" id="ndCatch" class="catchbtn"><i class="ic ic-catch" aria-hidden="true"></i><span>Log catch</span></button><button type="button" id="ndSpot"><i class="ic ic-mark" aria-hidden="true"></i><span>Save spot</span></button></div>
+<!-- End asks first (Kyle, Dec 25): a wrong tap on a moving boat never drops the course -->
+<div id="navAsk" role="alertdialog" aria-labelledby="navAskQ" hidden><strong id="navAskQ"></strong><button type="button" id="navAskDo"></button><button type="button" id="navAskNo"></button></div>
 <!-- Go To, hidden for a full map: the way back, with the distance left or what's wrong with the GPS -->
 <button type="button" id="navBack" hidden><i class="ic ic-go" aria-hidden="true"></i><b></b></button>
 <span id="navSaid" role="status"></span>
@@ -254,7 +256,7 @@
         <button type="button" data-preset="spottedbass">Spotted bay bass</button>
         <button type="button" data-preset="halibut">Halibut</button>
         <button type="button" data-preset="sheephead">Sheephead</button>
-        <button type="button" data-preset="blackseabass" title="Giant sea bass: catch and release only">Black sea bass</button>
+        <button type="button" data-preset="blackseabass" title="Giant sea bass: can’t be fished for or kept">Black sea bass</button>
         <button type="button" data-preset="triggerfish">Triggerfish</button>
         <button type="button" data-preset="stripedbass">Striped bass</button>
         <button type="button" data-preset="bonefish">Bonefish</button>
@@ -743,9 +745,9 @@
 
 <section id="savedCard" class="card" hidden aria-label="Catch saved">
   <div class="lf-head"><span id="svArt"></span><strong id="svT" tabindex="-1"></strong><button class="x" type="button" id="svClose" aria-label="Close">×</button></div>
-  <p id="svLine" role="status"></p>
+  <div class="svrow"><button type="button" class="btn ghost" id="svUndo">Undo</button><p id="svLine" role="status"></p></div>
   <p id="svNote" role="status" hidden></p>
-  <div class="svbtns"><button type="button" class="btn" id="svMore">One more</button><button type="button" class="btn ghost" id="svDetails">Details</button><button type="button" class="btn ghost" id="svUndo">Undo</button></div>
+  <div class="svbtns"><button type="button" class="btn" id="svMore">One more</button><button type="button" class="btn ghost" id="svDetails">Details</button></div>
 </section>
 
 <div id="placeBar" aria-hidden="true">Drag the pin, or tap the map</div>

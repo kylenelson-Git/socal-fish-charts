@@ -27,7 +27,7 @@ SHA = re.compile(r'^[0-9a-f]{40}$')
 PENDING = ('queued', 'in_progress', 'waiting', 'pending', 'requested')
 BAD_ENDS = ('failure', 'timed_out', 'startup_failure', 'action_required')
 NOT_RUN = ('cancelled', 'skipped', 'neutral', 'stale')
-GATE_STEP = 'The test gate before a code deploy'   # the build job's step in daily.yml (tools/test_gated_commit.py checks the name)
+GATE_STEP = 'The test gate before a code deploy'   # the step in daily.yml's gate job that adds the machines' parts up, or in the build job when that runs the gate itself (tools/test_gated_commit.py checks the name)
 # Data runs from before this rule never ran the gate, so a "success" from before this moment says nothing about the gate.
 RULE_SINCE = '2026-12-12T20:00:00Z'
 # Why a data run that passed on HEAD is proof that the gate passed on HEAD (case e): under this rule a data run that finds HEAD's
@@ -47,7 +47,7 @@ def _when(s):
 
 
 def _longest_first(x):
-    """Sorts (time, position, sha, run): the gate takes 40 minutes or more and a data run without it a few, so its run is among the longest."""
+    """Sorts (time, position, sha, run): the gate takes 15 minutes or more and a data run without it a few, so its run is among the longest."""
     try:
         long = (_when(x[3]['updated_at']) - x[0]).total_seconds()
     except (KeyError, ValueError, TypeError, AttributeError):

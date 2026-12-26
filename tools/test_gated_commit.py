@@ -413,19 +413,124 @@ co = block(build, r'^      - id: code\n', r'^      - (?!id: code)')
 check('the build job checks out the picked ref (an empty one falls back to the triggering commit)', 'actions/checkout@v5' in co and 'ref: ${{ needs.fresh.outputs.ref || github.sha }}' in co, co)
 fb = block(build, r'^      - name: [^\n]*can\'t be fetched', r'^      - (?!name: [^\n]*can\'t be fetched)')
 check('if that commit can\'t be fetched, the triggering commit is checked out instead', "steps.code.outcome == 'failure'" in fb and 'ref: ${{ github.sha }}' in fb, fb)
+jobs = {n: block(wf, rf'^  {n}:', r'^  \S') for n in re.findall(r'^  (\w+):$', wf[wf.index('\njobs:'):], re.M)}
+needs = {n: set(re.findall(r'\w+', (re.search(r'^    needs: (.+)$', j, re.M) or ['', ''])[1])) for n, j in jobs.items()}
+check('the jobs are fresh, part, gate, build and deploy, and the deploy waits for the build and the gate',
+      needs == {'fresh': set(), 'part': {'fresh'}, 'gate': {'fresh', 'part'}, 'build': {'fresh'}, 'deploy': {'fresh', 'build', 'gate'}}, needs)
 check('every needs.* reference points at a job that exists and is listed in needs',
-      all(m in ('fresh', 'build') for m in re.findall(r'needs\.(\w+)\.outputs\.', wf)) and 'needs.fresh.outputs.ref' in build and 'needs.fresh.outputs.gate' in build, '')
+      all(m in needs[n] for n, j in jobs.items() for m in re.findall(r'needs\.(\w+)\.', j)) and 'needs.fresh.outputs.ref' in build and 'needs.fresh.outputs.gate' in build, needs)
 gate = block(build, r'^      - name: The test gate before a code deploy', r'^      - (?!name: The test gate)')
 ifline = next((l for l in gate.splitlines() if l.strip().startswith('if:')), '')
-check('the gate step runs on a push, or when the pick says run (anything but skip), or when the pick\'s commit failed to fetch',
-      "github.event_name == 'push'" in ifline and "needs.fresh.outputs.gate != 'skip'" in ifline and "steps.code.outcome == 'failure'" in ifline, ifline)
-check('the gate step still runs tools/run_gate.py', 'python3 tools/run_gate.py' in gate, gate)
+check('the build runs the whole gate itself only when the pick\'s commit had passed but couldn\'t be fetched, so no other machine tests what it built',
+      ifline.strip() == "if: steps.code.outcome == 'failure' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'", ifline)
+check('the gate step still runs tools/run_gate.py, whole', gate.rstrip().endswith('python3 tools/run_gate.py') or '\n          python3 tools/run_gate.py\n' in gate, gate)
+
+
+def job_if(n):   # the job's condition as Python, to ask it about every case (only what these conditions use: && || ! == != and names)
+    e = re.search(r'^    if: (.+)$', jobs[n], re.M)[1].strip()
+    e = e[3:-2] if e.startswith('${{') else e
+    if '!cancelled()' not in e:   # GitHub's rule: without a status function in it, a job whose needed job failed or was skipped is skipped too
+        e = ' && '.join([f"needs.{x}.result == 'success'" for x in sorted(needs[n])] + [f'({e})'])
+    e = e.replace('!cancelled()', 'True').replace('&&', ' and ').replace('||', ' or ')
+    return re.sub(r"[a-z_]+(?:\.[a-z_]+)+", lambda m: f'v[{m[0]!r}]', e)
+
+
+COND = {n: job_if(n) for n in ('part', 'gate', 'build', 'deploy')}
+bad = []
+for ev in ('push', 'schedule', 'workflow_dispatch', 'workflow_run'):
+    for go in ('true', 'false', ''):
+        for pick in ('skip', 'run', ''):
+            for tests in ('success', 'failure', 'cancelled'):
+                for made in ('success', 'failure', 'cancelled'):
+                    for pages in ('true', 'false', ''):
+                        v = {'github.event_name': ev, 'needs.fresh.result': 'success', 'needs.fresh.outputs.go': go, 'needs.fresh.outputs.gate': pick}
+                        must = go == 'true' and (ev == 'push' or pick != 'skip')   # as before: a push, or anything but a sure "skip"
+                        v['needs.part.result'] = tests if eval(COND['part'], {'v': v}) else 'skipped'
+                        joined = 'success' if v['needs.part.result'] == 'success' else 'failure'
+                        v['needs.gate.result'] = joined if eval(COND['gate'], {'v': v}) else 'skipped'
+                        v['needs.build.result'] = made if eval(COND['build'], {'v': v}) else 'skipped'
+                        v['needs.build.outputs.pages'] = pages if v['needs.build.result'] == 'success' else ''
+                        out = bool(eval(COND['deploy'], {'v': v}))
+                        want = go == 'true' and made == 'success' and pages == 'true' and (tests == 'success' if must else True)
+                        if (v['needs.part.result'] != 'skipped') != must or (v['needs.gate.result'] != 'skipped') != must or out != want:
+                            bad.append((ev, go, pick, tests, made, pages, out, want))
+check('in every case the gate runs when it must and only then, and the deploy goes out only with a build that worked and a gate that passed (or none needed)', not bad, bad[:5])
+for lost in ('failure', 'cancelled', 'skipped'):   # a gate job that ended badly though its machines did well
+    v = {'github.event_name': 'push', 'needs.fresh.result': 'success', 'needs.fresh.outputs.go': 'true', 'needs.fresh.outputs.gate': 'run', 'needs.gate.result': lost, 'needs.build.result': 'success', 'needs.build.outputs.pages': 'true'}
+    check(f'a push whose gate job ended "{lost}" publishes nothing', not eval(COND['deploy'], {'v': v}), COND['deploy'])
+gj, pj, dj = jobs['gate'], jobs['part'], jobs['deploy']
+nums = [int(x) for x in re.search(r'part: \[([\d, ]+)\]', pj).group(1).split(',')]
+check('every machine has a part of its own, tests the minified code, and hands its answer on under a name of its own',
+      nums == list(range(1, len(nums) + 1)) and [int(a) for a, b in re.findall(r'^      p(\d+): \$\{\{ steps\.answer\.outputs\.p(\d+) \}\}$', pj, re.M) if a == b] == nums
+      and '\n        run: python3 tools/run_gate.py --minified --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result "$RUNNER_TEMP/part.json"\n' in pj and 'fail-fast: false' in pj, pj)
+check('the parts, the join and the build take the same commit', all('ref: ${{ needs.fresh.outputs.ref || github.sha }}' in j for j in (pj, gj, build)), '')
+check('the parts use the build\'s pinned versions', all(x in pj for x in re.findall(r'\b(?:numpy|scipy|pandas|matplotlib|playwright|pillow|cryptography|h5py)==[\d.]+', build)) and 'python-version: "3.13"' in pj and 'python-version: "3.13"' in build, pj)
+JOIN = """      - name: The test gate before a code deploy
+        id: join
+        env:
+          PARTS: ${{ toJSON(needs.part.outputs) }}
+          RESULT: ${{ needs.part.result }}
+        run: |
+          printf '%s' "$PARTS" > "$RUNNER_TEMP/parts.json"
+          python3 tools/run_gate.py --minified --join "$RUNNER_TEMP/parts.json" --tested "$RUNNER_TEMP/tested"
+          [ "$RESULT" = success ] || { echo "::error::a machine did not end well ($RESULT)"; exit 1; }
+          echo "code=${{ github.run_attempt }} $(cat "$RUNNER_TEMP/tested")" >> "$GITHUB_OUTPUT"
+"""
+check('the step that adds the parts up is exactly this one, under the name gated_commit.py looks for, and nothing in these jobs is excused',
+      gj[gj.index('      - name: '):].startswith(JOIN + '      - name: What to do now\n        if: failure()\n') and gj.count('      - ') == 3 and f'name: {gc.GATE_STEP}\n' in JOIN and 'continue-on-error' not in gj + pj, gj)
+SAME = r"""      - name: What goes out is what was tested
+        if: needs.gate.result == 'success'
+        env:
+          TESTED: ${{ needs.gate.outputs.code }}
+          BUILT: ${{ needs.build.outputs.code }}
+        run: |
+          [ -n "$TESTED" ] && [ "$TESTED" = "$BUILT" ] || { echo "::error::The build is not what the gate tested (built $BUILT, tested $TESTED), so nothing was published. Run all jobs again."; exit 1; }
+"""
+check('before anything is published the deploy compares the attempt, commit and code that were built with what was tested, in exactly this step; an empty answer is no match',
+      dj[dj.index('    steps:\n') + 11:].startswith(SAME + '      - id: deployment\n        uses: actions/deploy-pages@v5\n') and 'code: ${{ steps.join.outputs.code }}' in gj and 'code: ${{ steps.shipped.outputs.code }}' in build, dj[:1800])
+UPLOAD = r"""      - id: shipped
+        run: echo "code=${{ github.run_attempt }} $(git rev-parse HEAD) $(cd web && sha256sum app.js depth.js relief.js depthwork.js native.js sw.js home.js pages.js friends.js logpage.js boot.js app.css 2>/dev/null | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - if: steps.pages.outputs.on == 'true'
+        uses: actions/configure-pages@v6
+      - id: manifest
+        if: steps.pages.outputs.on == 'true'
+        run: echo "data=$(python3 tools/live_check.py manifest web/data)" >> "$GITHUB_OUTPUT"
+      - if: steps.pages.outputs.on == 'true'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          name: github-pages-${{ github.run_attempt }}   # each attempt's own: with two of one name in a run, the deploy step stops ("Re-run all jobs" after a red gate)
+          path: web
+"""
+up = re.sub(r'^ *#.*\n', '', build[build.index('      - id: shipped'):], flags=re.M)
+check('from finding the site\'s number to handing it to the deploy the steps are exactly these, so nothing changes the site in between', up == UPLOAD, up)
+pub = re.findall(r'uses: actions/deploy-pages@v5\n(.*\n.*\n)', dj)
+check('each attempt\'s upload has its own name, and both publishing steps ask for the one the build made ("Re-run all jobs" after a red gate would find two)',
+      pub == ['        with:\n          artifact_name: ${{ needs.build.outputs.site }}\n'] * 2 and re.search(r'^      site: github-pages-\$\{\{ github\.run_attempt \}\}(?: |$)', build, re.M) is not None, pub)
+check('one deploy at a time, and none is cut off', '\nconcurrency:\n  group: pages\n  cancel-in-progress: false\n' in wf, '')
+check('the minifier is asked for twice', 'run: npx --yes esbuild@0.25.0 --version || { sleep 15; npx --yes esbuild@0.25.0 --version; }' in pj and 'run: npx --yes esbuild@0.25.0 --version || sleep 15' in build, '')
+check('no other shell anywhere: without -e a step would go on after a line that failed', not re.search(r'\bdefaults:|\bshell:', re.sub(r'#.*', '', wf)), '')
+check('a build that fails is never excused (only the fetch of the picked commit may fail)', build.count('continue-on-error') == 1 and 'continue-on-error: true' in co and 'continue-on-error: true\n' in dj and dj.count('continue-on-error') == 1 and '- id: live\n        continue-on-error: true' in dj, '')
+# The feeds' and buoys' copies ride from run to run in GitHub's cache, which saves them when the job ends well. The build job can now end well while the gate fails:
+# what a refused commit wrote must not reach the next hourly run, so a run with a gate only reads them.
+WHERE = {'feeds': 'in', 'buoys': 'buoys'}
+KEEP = {'feeds': "env.SFC_LANE != 'quick' && ", 'buoys': ''}
+for name, also in KEEP.items():
+    steps = [x for x in re.split(r'^(?=      - )', build, flags=re.M) if f'restore-keys: {name}-' in x and f'path: pipeline/{WHERE[name]}\n' in x and f'key: {name}-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}\n' in x]
+    ifs = {re.search(r'uses: (\S+)', x)[1]: (re.search(r'^        if: (.+?)(?:   #.*)?$', x, re.M) or ['', ''])[1] for x in steps}
+    orig = "github.event_name == 'push' || needs.fresh.outputs.gate != 'skip'"
+    check(f'the {name} cache is saved only by a run that needs no gate, and read by every run', len(steps) == 2 and ifs ==
+          {'actions/cache@v5': also + "github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'", 'actions/cache/restore@v5': also + (f'({orig})' if also else orig)}, ifs)
+check('nothing else is saved but the text reader, which is checked by its hash', re.findall(r'uses: (actions/cache(?:/save)?@\S+)', wf) == ['actions/cache@v5'] * 3 and 'key: ocr-' in wf, '')
+sys.path.insert(0, os.path.join(ROOT, 'tools')); import run_gate   # noqa: E402
+line = re.search(r'- id: shipped\n        run: echo "code=\$\{\{ github\.run_attempt \}\} \$\(git rev-parse HEAD\) \$\((.+)\)" >> "\$GITHUB_OUTPUT"\n', build)
+there = subprocess.run(['bash', '-c', line[1]], cwd=ROOT, capture_output=True, text=True).stdout.strip() if line else ''
+check('the build and the gate\'s machines find the same number for the same code files', there == run_gate.code_mark(os.path.join(ROOT, 'web')) and len(there) == 64, there)
 mini = block(build, r'^      - name: Minify the app\'s code', r'^      # |^      - (?!name: Minify)')
 check('the minify step is inline (the deploy does not depend on a helper file), skips a file an older commit lacks, and checks home.js and friends.js',
       'esbuild@0.25.0' in mini and 'tools/minify_web.sh' not in mini and '[ -f "$f" ] || continue' in mini and 'web/home.js' in mini and 'web/friends.js' in mini, mini)
 pos = lambda s: build.find(s)
 check('order: minify, then smoke test, then the gate, then the Pages upload',
-      0 < pos("name: Minify the app's code") < pos('name: Smoke test the build') < pos('name: The test gate before a code deploy') < pos('uses: actions/upload-pages-artifact'), '')
+      0 < pos("name: Minify the app's code") < pos('name: Smoke test the build') < pos('name: The test gate before a code deploy') < pos('- id: shipped') < pos('uses: actions/upload-pages-artifact'), '')
 
 sh_path = os.path.join(ROOT, 'tools', 'minify_web.sh')
 sh = open(sh_path).read() if os.path.isfile(sh_path) else ''
