@@ -63,6 +63,7 @@ async def refused(b, why, **k):
     say = SAY[why]; ctx = await phone(b, **k); pg = await tab(ctx); await pg.evaluate("e => sfcT.DB.put(e).then(() => sfcT.catchPlace.reload())", CATCH); await pg.wait_for_timeout(400)
     n = lambda x: f"{why}_{x}"
     await shot(pg, f"{why}-1-home"); t = await pg.evaluate("document.querySelector('#home').innerText"); check(n("home_says_why"), say in t and not wrong(t), [wrong(t), t])
+    t = await pg.evaluate("[...document.querySelectorAll('#nextDays [data-row=out] .hdno')].map(x => x.textContent)"); check(n("the_wind_map_row_says_why_too"), t == [{"signin": "Sign in", "plan": "Not included", "signal": "Connect"}[why]], t)
     await go(pg, "document.querySelector('#homeRetry').click()", 700); check(n("home_leads_to_the_right_page"), await pg.evaluate("__open") == ["subscribe" if why == "plan" else "account"], await pg.evaluate("[__open, document.querySelector('#homeRetry').textContent]"))
     await go(pg, "sfcDoor.open('map')", 700); await shot(pg, f"{why}-2-map"); t = await pg.evaluate("document.querySelector('#stamp').innerText"); check(n("the_map_says_why"), say in t, t)
     await go(pg, "sfcT.short.open({ lat: 33.2, lon: -117.6 })", 700); t = await pg.evaluate("document.querySelector('#readout').innerText"); await shot(pg, f"{why}-3-tap"); check(n("a_tap_on_the_water"), say in t and not wrong(t), [wrong(t), t])

@@ -141,6 +141,27 @@ async def catches_in(b):
     await pg.evaluate("sfcT.v036.edit('c1')"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#lfDelete').click(); document.querySelector('#lfDelete').click()"); await pg.wait_for_timeout(500); check("and_deleting_it", (await pg.evaluate("__idle"))[2:] == [["catch", "c1"]], await pg.evaluate("__idle"))
     r = await pg.evaluate("async () => { const c = document.createElement('canvas'); c.width = c.height = 9; const p = await new Promise(r => c.toBlob(r, 'image/jpeg')); await sfcDoor.putPhoto('pnine9', p); const r = await sfcDoor.put('photo', [], { remove: ['pnine9'] }); return [r.done, await sfcDoor.photo('pnine9')]; }"); check("a_photo_can_be_removed", r == [["pnine9"], None], r); await ctx.close()
 
+async def slowly(b):   # the tracks' database takes its time to empty, and another tab looks at it before it's done
+    ctx = await phone(b, [A], [], [K]); one = await tab(ctx); two = await tab(ctx); await one.evaluate("window.__wipe = sfcT.trk.db.wipe; sfcT.trk.db.wipe = async (...a) => { await new Promise(r => setTimeout(r, 900)); return __wipe.apply(sfcT.trk.db, a); }; 0")
+    ok = await one.evaluate("sfcDoor.clear()"); await two.wait_for_timeout(700); check("tracks_removed_slowly_are_gone_in_the_other_tab_too", ok is True and await lst(two, "track") == [] == await saved(two, "tracks") and await lst(two, "mark") == [], (await lst(two, "track"), await saved(two, "tracks"))); await ctx.close()
+async def cut_short(b):   # a catch the app was closed on before its readings came carries a mark for this phone only: it never leaves it, and what comes in doesn't end the reading
+    P = {"live": True, "pend": True}; now = "new Date().toISOString()"; ctx = await phone(b); pg = await tab(ctx); await told(pg)
+    raw = lambda: pg.evaluate("sfcT.DB.all().then(l => Object.fromEntries(l.map(e => [e.id, e.cond])))")
+    c1, c2, c3 = (catch(i, cond=P) for i in ("c1", "c2", "c3")); await pg.evaluate("l => Promise.all(l.map(e => sfcT.DB.put(e)))", [c1, c2, c3]); out1 = dict(c1, cond={"live": True})
+    check("the_mark_never_leaves_the_phone", await got(pg, "catch", "c1") == out1 and all("pend" not in x["cond"] for x in await lst(pg, "catch")), await got(pg, "catch", "c1"))
+    r = await put(pg, "catch", [dict(out1, notes="typed elsewhere"), dict(c2, lat=33.1, lon=-117.5, cond={"live": True}), dict(catch("c4"), cond=P)], was={"c1": out1, "c2": dict(c2, cond={"live": True})}, remove=["c3"]); c = await raw()
+    check("a_note_from_elsewhere_goes_in_and_its_still_read", "c1" in r["done"] and c["c1"] == P and (await got(pg, "catch", "c1"))["notes"] == "typed elsewhere", (r, c))
+    check("one_moved_elsewhere_isnt_read_at_the_old_place", "c2" in r["done"] and c["c2"] == {"live": True}, (r, c)); check("nor_one_logged_elsewhere", c["c4"] == {"live": True}, c); check("and_one_removed_is_gone", "c3" in r["done"] and "c3" not in c, (r, c))
+    # two tabs, Home's one-tap catch: added by the person, filled in by the app, taken back by the person
+    await told(pg); await pg.evaluate("document.querySelector('#btnCatch').click()"); await pg.wait_for_timeout(900); await pg.evaluate("document.querySelector('#lfSpecies .lfgrp:not([data-g=recent]) button[data-s=Yellowtail]').click()")
+    t = []
+    for _ in range(80):
+        t += await told(pg)
+        if len(t) > 1: break
+        await pg.wait_for_timeout(150)
+    i = t[0][1] if t else ""; check("one_tap_is_told_once_and_its_readings_as_the_apps", t == [["catch", i, "add", "person"], ["catch", i, "change", "app"]], t); await pg.wait_for_timeout(900)
+    await pg.evaluate("document.querySelector('#svUndo').click()"); await pg.wait_for_timeout(500); t = await told(pg); check("its_undo_is_a_delete", t == [["catch", i, "delete", "person"]], t); await ctx.close()
+
 async def boat_in(b):
     ctx = await phone(b); pg = await tab(ctx); await told(pg); ports = await pg.evaluate("[...document.querySelector('#port').options].map(o => [o.value, o.textContent])"); i, n = ports[3]
     r = await put(pg, "setting", [{"id": "port", "v": n}, {"id": "speed", "v": 27.5}, {"id": "screen", "v": "night"}]); await pg.wait_for_timeout(300)
@@ -168,7 +189,7 @@ async def emptied(b):
 
 async def run():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (reading, lists_in, meanwhile, tracks_in, full_phone, full_to_the_last, catches_in, boat_in, bring_in, emptied)
+        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (reading, lists_in, meanwhile, tracks_in, full_phone, full_to_the_last, catches_in, boat_in, bring_in, emptied, slowly, cut_short)
         res = []
         for i in range(0, len(parts), 3): res += await asyncio.gather(*(f(b) for f in parts[i:i + 3]), return_exceptions=True)
         for f, r in zip(parts, res): check(f"{f.__name__}_ran", r is None, repr(r))

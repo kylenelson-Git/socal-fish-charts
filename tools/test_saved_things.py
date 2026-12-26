@@ -60,6 +60,9 @@ names = lambda l: [x["name"] for x in l]
 async def row(pg, name, b, k="mark"):   # a button in the list, on the row with that name
     await pg.evaluate("([k, n, b]) => { const li = [...document.querySelectorAll(`#${k}List li`)].find(x => x.textContent.includes(n)); li.querySelector(`button[data-${b}]`).click(); }", [k, name, b]); await pg.wait_for_timeout(120)
 async def undo(pg): await pg.evaluate("document.querySelector('#toast .undo').click()"); await pg.wait_for_timeout(250)
+async def log_it(pg):   # a new catch where the map was tapped, in the whole form (a tap on a fish would save it: test_fast_catch.py, and test_way_in.py for what that tells)
+    await pg.evaluate("document.querySelector('#logIt').click()"); await pg.wait_for_timeout(900); await pg.evaluate("document.querySelector('#lfMore').click()"); await pg.wait_for_timeout(900)
+    await pg.evaluate("document.querySelector('#lfSpecies .lfgrp:not([data-g=recent]) button[data-s=Yellowtail]').click()"); await pg.wait_for_timeout(100)
 async def drop(pg, name, lat):   # a new spot, the way the map does it
     await pg.evaluate("a => { sfcT.short.open({ lat: a, lon: -117.31 }); }", lat); await pg.wait_for_timeout(250)
     await pg.evaluate("document.querySelector('#readout .types button[data-type=fish]').click()"); await pg.wait_for_timeout(120)
@@ -113,7 +116,7 @@ async def catches(b):
     e = [x for x in await pg.evaluate("sfcT.DB.all()") if x["id"] == "c1"][0]; t = await told(pg); check("a_new_photo_on_an_old_catch", t == [["photo", e["photo"], "add", "person"], ["catch", "c1", "change", "person"], ["photo", "pone1", "delete", "person"]] and e["photo"] != "pone1", (t, e["photo"]))
     await pg.evaluate("sfcT.v036.edit('c1')"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#lfDelete').click(); document.querySelector('#lfDelete').click()"); await done()
     t = await told(pg); check("a_deleted_catch", t == [["catch", "c1", "delete", "person"], ["photo", e["photo"], "delete", "person"]], t)
-    await pg.evaluate("sfcT.short.open({ lat: 32.65, lon: -117.31 })"); await pg.wait_for_timeout(250); await pg.evaluate("document.querySelector('#logIt').click()"); await pg.wait_for_timeout(300)
+    await pg.evaluate("sfcT.short.open({ lat: 32.65, lon: -117.31 })"); await pg.wait_for_timeout(250); await log_it(pg)
     await pg.evaluate("document.querySelector('#lfSave').click()"); await done(); t = await told(pg); new = t[0][1] if t else None; check("a_new_catch", t == [["catch", new, "add", "person"]] and bool(new), t)
     await undo(pg); await pg.wait_for_timeout(300); t = await told(pg); check("undo_right_after_logging_is_a_delete", t == [["catch", new, "delete", "person"]], t)
     await pg.evaluate("sfcT.DB.put = sfcT.DB.mend = () => Promise.reject(new Error('full')); 0"); await pg.evaluate("sfcT.v036.edit('c2')"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#lfSave').click()"); await pg.wait_for_timeout(600)
@@ -203,8 +206,8 @@ async def twice(b):   # never two of the same
 
 async def rows(b):   # the lists on screen are old: a tap still acts on the row that was tapped
     ctx = await phone(b, [A, B, C], [R, R2], [K]); pg = await tab(ctx)
-    await pg.evaluate("sfcT.map.setView([32.6, -117.35], 11, { animate: false }); 0"); await pg.evaluate("sfcT.short.open({ lat: 32.65, lon: -117.31 })"); await pg.wait_for_timeout(250); await pg.evaluate("document.querySelector('#logIt').click()"); await pg.wait_for_timeout(300)
-    await pg.evaluate("document.querySelector('#lfWays button[data-way=spots]').click()"); await pg.wait_for_timeout(200)
+    await pg.evaluate("sfcT.map.setView([32.6, -117.35], 11, { animate: false }); 0"); await pg.evaluate("sfcT.short.open({ lat: 32.65, lon: -117.31 })"); await pg.wait_for_timeout(250); await log_it(pg)
+    await pg.evaluate("document.querySelector('#lfMove').hidden || document.querySelector('#lfMove').click()"); await pg.wait_for_timeout(200); await pg.evaluate("document.querySelector('#lfWays button[data-way=spots]').click()"); await pg.wait_for_timeout(200)
     got = await pg.evaluate("""() => { const li = [...document.querySelectorAll('#markList li')], mine = [...document.querySelectorAll('#lfMineL button')].find(x => x.textContent.includes('Coral')), go = li[1].querySelector('[data-del]'), rt = document.querySelectorAll('#routeList li')[1].querySelector('[data-rdel]');
       li[0].querySelector('[data-del]').click(); document.querySelectorAll('#routeList li')[0].querySelector('[data-rdel]').click();
       const keep = document.querySelector('#markList'), old = document.createElement('li'); keep.append(li[1]); go.click(); document.querySelector('#routeList').append(rt.closest('li')); rt.click(); mine.click();

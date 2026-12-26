@@ -28,13 +28,13 @@ BAYS = {'Mission Bay': ('Mission Bay Channel', 'Quivira Basin', 'Mariners Basin'
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(kelp_pts, pics=True):
+        async def page(kelp_pts, pics=True, marks=None):
             ctx = await b.new_context(viewport={'width': 390, 'height': 844}, timezone_id='America/Los_Angeles'); pg = await ctx.new_page(); pg.errs = []
             pg.on("pageerror", lambda e: pg.errs.append(str(e))); await pg.clock.set_fixed_time(datetime.datetime(2026, 12, 9, 20, 0, tzinfo=datetime.timezone.utc))
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             await pg.route("**/data/kelp.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(kelp(kelp_pts))))
             await pg.route("**/tiles/kelp/14/**", lambda r: r.fulfill(status=200, content_type='image/png', body=kelp_png(kelp_pts)) if pics else r.fulfill(status=404, body=''))
-            await pg.add_init_script("localStorage.setItem('sfc.test', '1')")
+            await pg.add_init_script("localStorage.setItem('sfc.test', '1');" + (f"localStorage.setItem('sfc.marks', {json.dumps(json.dumps(marks))});" if marks else ''))
             await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
             pg.ports = dict((t, v) for v, t in await pg.eval_on_selector_all("#port option", "o => o.map(x => [x.value, x.textContent])"))
             await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300); await pg.evaluate("sfcT.plan.fix({ t: 66, chl: 0.5, cur: { u: 0.1, v: 0.1 }, wx: {} })")
@@ -108,7 +108,38 @@ async def main():
         await pg.evaluate("sfcT.plan.fix({ t: 66, chl: 0.5, cur: { u: 0.1, v: 0.1 }, wx: {} })")
         A1, ta1 = await plan(pg, 'Mission Bay', 'best', '15')
         check('switch off: an open-coast plan again, with open-coast sand among its places', A1 and not A1.get('bay') and A1['pick'] == 'White seabass' and (A1.get('lead') or {}).get('kind') == 'wsb' and 'Off Mission Beach' in names(A1), (A1 and A1['pick'], names(A1)))
-        check('no page errors', not pg.errs and not pn.errs, (pg.errs + pn.errs)[:2])
+        # Kyle, Dec 25, 2026: "Don't recommend halibut fishing inside Dana point harbor." No plan names a place inside the breakwaters for halibut: not the approved
+        # list's Dana Cove, not a backup, not the user's own mark. A mark just outside the wall is still used, and so is the harbor for other fish.
+        gf = await pg.evaluate("fetch('data/grounds.json').then(r => r.json()).then(g => g.grounds.find(x => x.n === 'Dana Cove').fish)")
+        check('Dana Cove is not on the list for halibut', gf == ['Spotted bay bass'], gf)
+        ins = await pg.evaluate("([a, b]) => [a, b].map(l => l.map(q => sfcT.plan.noHalibut ? sfcT.plan.noHalibut(...q) : null))", [[[33.4623, -117.7048], [33.4576, -117.7], [33.4555, -117.692], [33.4578, -117.6925]], [[33.4552, -117.7], [33.4575, -117.706], [33.4575, -117.689], [33.4540, -117.6935], [33.4365, -117.6805], [32.7684, -117.2395]]])
+        check('inside Dana Point Harbor is its breakwaters: the cove, the channel and the entrance are in, the water outside the walls and other harbors are not', ins == [[True] * 4, [False] * 6], ins)
+        HM, OM = 'Sand by the island', 'Sand off the wall'
+        pd = await page([], marks=[{'name': HM, 'lat': 33.4576, 'lon': -117.7, 'type': 'pin'}, {'name': OM, 'lat': 33.4552, 'lon': -117.7, 'type': 'pin'}])
+        hal = lambda P: [s['n'] for s in (P or {}).get('spots', []) if P['pick'] == 'Halibut'] + [x['n'] for x in (P or {}).get('backups', []) if x.get('n') and x.get('fish') == 'Halibut']
+        got = {}
+        for fish, rng in (('Halibut', '5'), ('Halibut', '15'), ('Halibut', '40'), ('best', '5'), ('best', '15'), ('Calico bass', '15'), ('Yellowtail', '15')):
+            P, t = await plan(pd, 'Dana Point Harbor', fish, rng); got[fish, rng] = P
+            check(f'halibut from Dana Point ({fish}, {rng} nm): nothing inside the harbor', P and not {'Dana Cove', HM} & set(hal(P)), P and (P['pick'], hal(P)))
+        P = got['Halibut', '15']; check('the open-coast sand and a mark outside the wall are still offered', P and {'Doheny and Capistrano Beach flats', OM} & set(hal(P)) == {'Doheny and Capistrano Beach flats', OM}, hal(P))
+        wind = lambda P: next(((x.get('fish'), x.get('n')) for x in (P or {}).get('backups', []) if x['k'] == 'wind'), None)
+        for fish, rng, off in (('Halibut', '15', False), ('Yellowtail', '15', False), ('Bluefin tuna', '40', True)):   # pn: no saved marks
+            await plan_form(pn); await pn.set_checked('#planOffshore', off); P, t = await plan(pn, 'Dana Point Harbor', fish, rng)
+            check(f'if the wind comes up on a {fish} plan, the harbor is still the sheltered backup, for spotted bay bass', P and wind(P) == ('Spotted bay bass', 'Dana Cove') and 'spotted bay bass at Dana Cove' in t and 'Dana Cove' not in hal(P), P and (P['pick'], P['backups']))
+        await plan_form(pn); await pn.set_checked('#planOffshore', False)
+        await plan_form(pd); await pd.check('#planBay'); P, t = await plan(pd, 'Dana Point Harbor', 'Halibut', '15')
+        check('Stay in the bay with halibut from Dana Point: no place, and it says why and what to do', P and not P['spots'] and 'doesn’t suggest halibut inside Dana Point Harbor' in t and 'Try a longer run' not in t and 'Drift slowly' not in t, (names(P), t[:400]))
+        sh = await pd.evaluate("async () => { let t = ''; Object.defineProperty(navigator, 'share', { configurable: true, value: async x => { t = x.text; } }); document.querySelector('#planShare').click(); await Promise.resolve(); return t; }")
+        check('and a shared copy of that plan says why too, with no way to fish it', 'doesn’t suggest halibut inside Dana Point Harbor' in sh and 'How:' not in sh, sh[-600:])
+        P, t = await plan(pd, 'Dana Point Harbor', 'best', '15')
+        check('Stay in the bay, best bet, from Dana Point: another fish, never halibut', P and P['pick'] != 'Halibut' and P['spots'] and not hal(P), P and (P['pick'], names(P)))
+        P, t = await plan(pd, 'Dana Point Harbor', 'Spotted bay bass', '15')
+        check('Spotted bay bass still use Dana Cove', 'Dana Cove' in names(P), names(P))
+        P, t = await plan(pd, 'Mission Bay', 'Halibut', '15')
+        check('Mission Bay keeps its halibut places', P and P['spots'] and all(s['n'] in BAYS['Mission Bay'] for s in P['spots']), names(P))
+        await plan_form(pd); await pd.uncheck('#planBay'); P, t = await plan(pd, 'Oceanside Harbor', 'Halibut', '40')
+        check('nor from another harbor', P and P['spots'] and not {'Dana Cove', HM} & set(hal(P)), names(P))
+        check('no page errors', not pg.errs and not pn.errs and not pd.errs, (pg.errs + pn.errs + pd.errs)[:2])
         await b.close()
     print('ALL PASS' if not fails else 'FAIL ' + ' | '.join(fails)); sys.exit(1 if fails else 0)
 asyncio.run(main())
