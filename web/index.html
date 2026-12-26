@@ -86,6 +86,7 @@
   <button type="button" role="tab" data-mode="wind" aria-label="Wind: wind and seas forecast"><i class="ic ic-wind" aria-hidden="true"></i><span>Wind</span></button>
 </div>
 <div id="legend" tabindex="0" hidden></div>
+<div id="aheadNote" hidden></div>
 </div>
   <button id="recPill" class="recpill" type="button" hidden aria-label="Track recording. Tap twice to stop."></button>
 <div id="tipStrip" role="status" hidden><span class="tiptext"></span><button type="button" id="tipNext">Next</button><button type="button" id="tipClose" aria-label="Close the tips">×</button></div>
@@ -176,6 +177,7 @@
   <div id="credits"><span id="crSrc"></span><span class="nfn">not for navigation</span><button type="button" id="crAll" aria-haspopup="dialog" aria-expanded="false" aria-controls="credCard" aria-label="All credits">All credits</button></div>
 </div>
 <section id="credCard" role="dialog" aria-label="Map credits" hidden></section>
+<section id="sureCard" role="dialog" aria-label="How sure is the prediction?" hidden></section>
 
 <section id="navbar" hidden aria-live="polite" aria-label="Navigation">
   <div class="navtop"><span class="navarrow"><i class="ic ic-go" aria-hidden="true"></i></span><strong id="navName"></strong><button type="button" id="navFull" aria-label="Full map: hide Go To, keep the course line"><span><i aria-hidden="true">▴</i> Full map</span></button><button type="button" id="navDashBtn" aria-expanded="false" aria-controls="navDash">Dash ▾</button><button type="button" id="navEnd">End</button></div>

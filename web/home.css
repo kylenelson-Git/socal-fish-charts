@@ -533,7 +533,7 @@ html[data-sd]:not([data-sd="nv"]) #tools button.catchbtn svg { fill: var(--sd-ac
 html[data-sd]:not([data-sd="nv"]) #tools button.buddies { color: var(--sd-good); }
 html[data-sd]:not([data-sd="nv"]) #readout { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); }
 html[data-sd]:not([data-sd="nv"]) #readout .btn.go { background: var(--sd-accent); color: var(--sd-accent-ink); }
-html[data-sd]:not([data-sd="nv"]) :is(#optPanel, #credCard) { border-color: var(--sd-line); }
+html[data-sd]:not([data-sd="nv"]) :is(#optPanel, #credCard, #sureCard) { border-color: var(--sd-line); }
 html[data-sd]:not([data-sd="nv"]) #credits { border-top: var(--sd-edge) solid var(--sd-line); }
 html[data-sd]:not([data-sd="nv"]) .leg { background: var(--sd-top); color: var(--sd-top-ink); }
 /* a note */
@@ -580,7 +580,7 @@ html[data-sd]:not([data-sd="nv"]) .nokeep.warn { background: var(--sd-danger); c
    app.css's red sheet is as before.) Every Night vision rule after this line belongs to this block. */
 html[data-sd="nv"].red body > #nightRed { display: none; }   /* (.red: outranks app.css's .night.red #nightRed) */
 html[data-sd="nv"] :is(#top button, #top::before, #tipStrip) { background: var(--pg-page); }
-html[data-sd="nv"] :is(#top, #modes, #recPill, #tipStrip, #tools, #lowLeft, #low, #optPanel, #credCard, #sheet, #readout, #toast, #navbar, #ndAct, #navAsk, #navBack, #anchorBar, #routebar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
+html[data-sd="nv"] :is(#top, #modes, #recPill, #tipStrip, #tools, #lowLeft, #low, #optPanel, #credCard, #sureCard, #sheet, #readout, #toast, #navbar, #ndAct, #navAsk, #navBack, #anchorBar, #routebar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
 /* the legend: its panel and words red by their own colors; its color scale, swatches and current words keep the map's real colors */
 html[data-sd="nv"] #views { background: var(--sd-panel); border: 1px solid var(--sd-line); box-shadow: none; }
 /* the views inside Layers, while Go To runs: the filter goes on the panel's other parts, so the color scale still matches the map and the views aren't dimmed twice */
@@ -933,5 +933,5 @@ html[data-sd="nv"] #warnChip { --hadvisory-bg:var(--sd-raised); --hadvisory-ink:
 #home #warnChip.multiple .advisory{background:var(--hadvisory-bg);color:var(--hadvisory-ink);border-left:5px solid var(--hadvisory-edge)}
 #home #warnChip.multiple .warning{background:var(--hwarning-bg);color:var(--hwarning-ink);border-left:5px solid var(--hwarning-edge)}
 /* Night vision: the strip under the key keeps to red like the words around it, and a picked half carries a line so it isn't told by shade alone */
-html[data-sd="nv"] #legend .dnote { background: var(--sd-panel); color: var(--sd-ink); border-top-color: var(--sd-line); }
+html[data-sd="nv"] :is(#legend, #aheadNote) .dnote { background: var(--sd-panel); color: var(--sd-ink); border-top-color: var(--sd-line); }
 html[data-sd="nv"] :is(#dayBar .seg, #wxView) button.on { box-shadow: inset 0 0 0 1.5px currentColor; }
