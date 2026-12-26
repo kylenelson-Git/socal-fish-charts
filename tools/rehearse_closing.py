@@ -74,9 +74,10 @@ def value(text, ctx, state):
         elif t in ("&&", "||", "!"): out.append({"&&": " and ", "||": " or ", "!": " not "}[t])
         elif t in ("always", "failure", "cancelled", "success"): out.append(f"S[{t!r}]"); m = re.compile(r"\s*\(\s*\)").match(text, i); i = m.end()
         elif t == "toJSON": out.append("J")
+        elif t == "hashFiles": out.append("F")
         elif re.match(r"[A-Za-z_]", t): out.append(repr({"true": True, "false": False}[t]) if t in ("true", "false") else f"V({t!r})")
         else: out.append(t)
-    return eval("".join(out), {"S": state, "J": json.dumps, "V": lambda n: look(ctx, n)})  # noqa: S307 (this repository's own build files)
+    return eval("".join(out), {"S": state, "J": json.dumps, "F": lambda pat: "x" if list(Path(ctx["_work"]).glob(pat)) else "", "V": lambda n: look(ctx, n)})  # noqa: S307 (this repository's own build files)
 as_text = lambda v: "true" if v is True else "false" if v is False else json.dumps(v) if isinstance(v, (dict, list)) else str(v)
 def fill(s, ctx, state): return re.sub(r"\$\{\{(.*?)\}\}", lambda m: as_text(value(m[1], ctx, state)), s, flags=re.S) if isinstance(s, str) else as_text(s)
 def holds(cond, ctx, state):
@@ -110,7 +111,7 @@ def job(wf, name, j, ctx, run):
     e = j.get("environment"); e = e.get("name") if isinstance(e, dict) else e
     ctx = {**ctx, "secrets": Miss(W.secrets.get(e, {})), "steps": {}, "runner": {"temp": str(temp)}, "job": {}}; ctx["github"]["token"] = "made-up"
     state = {"always": True, "failure": False, "cancelled": False, "success": True}; log = W.logs.setdefault(run, OUT / "logs" / f"{run}.txt"); log.parent.mkdir(exist_ok=True)
-    jobenv = {k: fill(v, ctx, state) for k, v in (j.get("env") or {}).items()}; ctx["env"] = dict(jobenv); saves = []
+    jobenv = {k: fill(v, ctx, state) for k, v in (j.get("env") or {}).items()}; ctx["env"] = dict(jobenv); ctx["_work"] = str(cwd); saves = []; soft = lambda x: value(fill(x, ctx, state), ctx, state) in (True, "true") if isinstance(x, str) else bool(x)
     outside = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "PYTHONUSERBASE", "PLAYWRIGHT_BROWSERS_PATH", "NODE_PATH")}
     basic = {**outside, "PATH": f"{OUT / 'bin'}:{outside['PATH']}", "PYTHONPATH": str(OUT / "py"), "SSL_CERT_FILE": str(OUT / "ca.pem"), "CURL_CA_BUNDLE": str(OUT / "ca.pem"), "RUNNER_TEMP": str(temp), "GITHUB_ACTIONS": "true", "OMP_NUM_THREADS": "1",
              **{k: f"http://127.0.0.1:{PORT}" for k in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")}, "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
@@ -135,7 +136,7 @@ def job(wf, name, j, ctx, run):
             if pick:
                 for i, (_, p) in enumerate(spec(w["path"], temp, cwd)):
                     if (pick[2] / str(i)).exists(): copy(pick[2] / str(i), p)
-            outs = {"cache-matched-key": pick[0] if pick else "", "cache-hit": "true" if pick and pick[0] == w["key"] else ""}
+            outs = {**({"cache-matched-key": pick[0] if pick else ""} if u.endswith("restore") else {}), "cache-hit": "true" if pick and pick[0] == w["key"] else ""}
             if u == "actions/cache" and not outs["cache-hit"]: saves.append((w["key"], w["path"]))
         elif u == "actions/cache/save": store_cache(w["key"], w["path"], temp, cwd)
         elif u in ("actions/upload-artifact", "actions/upload-pages-artifact"):
@@ -170,10 +171,12 @@ def job(wf, name, j, ctx, run):
         ctx["steps"][sid] = {"outputs": outs, "outcome": "failure" if rc else "success"}
         if rc:
             with open(log, "a") as o: o.write(f"##[error]Process completed with exit code {rc}.\n")
-            if not st.get("continue-on-error"): state.update(failure=True, success=False)
+            if not soft(st.get("continue-on-error")): state.update(failure=True, success=False)
     if state["success"]:
         for k, p in saves: store_cache(k, p, temp, cwd)
-    return {"result": "success" if state["success"] or j.get("continue-on-error") else "failure", "outputs": {k: fill(v, ctx, state) for k, v in (j.get("outputs") or {}).items()}, "steps": ctx["steps"], "work": cwd, "temp": temp, "failed": not state["success"]}
+    for d in ("web", "maps", "last", "opened", "feeds", "site"): shutil.rmtree(temp / d, ignore_errors=True)
+    shutil.rmtree(cwd, ignore_errors=True)   # (a machine is gone when its job ends; what its steps said stays, for leaks())
+    return {"result": "success" if state["success"] or soft(j.get("continue-on-error")) else "failure", "outputs": {k: fill(v, ctx, state) for k, v in (j.get("outputs") or {}).items()}, "steps": ctx["steps"], "failed": not state["success"]}
 def store_cache(key, path, temp, cwd):
     sp = spec(path, temp, cwd)
     if not any(p.exists() for _, p in sp) or any(c[0] == key for c in W.caches): return
@@ -202,46 +205,50 @@ def build(lane="full", **k): NOW[0] = utc(); return workflow("daily", inputs={"l
 
 # ---------- the same build files for a run on GitHub that publishes nothing (plans/closing-rehearsal.md) ----------
 BRANCH = "rehearsal/closing"
-def on_github(name, d):
-    """A planned build file, turned into the rehearsal's: closed, its own storage and keys (environments rehearsal-read and rehearsal-copy), nothing deployed, no timer,
-    no data source reached (tools/rehearsal_helper.py proxy), and the satellite maps of the last ordinary build. Every other step is the planned one, word for word."""
-    words = lambda x: {k: words(v) for k, v in x.items()} if isinstance(x, dict) else [words(v) for v in x] if isinstance(x, list) else x.replace("vars.SFC_PUBLIC_DATA", "'0'").replace("vars.SFC_PRIVATE_COPY", "'1'") if isinstance(x, str) else x
-    d = words(d); on = d.pop(True, None) or d.pop("on"); jobs = d["jobs"]
-    d["permissions"] = {"contents": "read"}; d["concurrency"] = {"group": f"closing-rehearsal-{name}", "cancel-in-progress": False}; d["name"] = f"REHEARSAL {name}: publishes nothing"
-    inputs = dict((on.get("workflow_dispatch") or {}).get("inputs") or {})
-    if name == "daily": inputs["maps"] = {"description": "The satellite maps: the last ordinary build's, or none (as when the sources are down)", "type": "choice", "options": ["recorded", "none"], "default": "recorded"}
-    for j in jobs.values():
-        e = j.get("environment"); j.pop("permissions", None)
-        if e: e["name"] = {"private-read": "rehearsal-read", "private-copy": "rehearsal-copy"}.get(e["name"], e["name"])
+def on_github(tree):
+    """The planned build files, turned into the rehearsal's one: closed, its own storage and keys (environments rehearsal-read and rehearsal-copy), nothing deployed, no timer,
+    no data source reached (tools/rehearsal_helper.py proxy), and the satellite maps of the last ordinary build. Every other step is the planned one, word for word.
+    It takes the place of private-fill.yml on its branch. Never daily.yml's: the outside data timer waits while any run of that file, on any branch, is on its way."""
+    def words(x):
+        if isinstance(x, dict): return {k: words(v) for k, v in x.items()}
+        if isinstance(x, list): return [words(v) for v in x]
+        if not isinstance(x, str): return x
+        for a, b in (("vars.SFC_PUBLIC_DATA", "'0'"), ("vars.SFC_PRIVATE_COPY", "'1'"), ("secrets.EARTHDATA_USERNAME", "''"), ("secrets.EARTHDATA_PASSWORD", "''")): x = x.replace(a, b)
+        return x
+    raw = {n: yaml.safe_load((tree / ".github/workflows" / f"{n}.yml").read_text())["jobs"] for n in ("private-fill", "daily", "accuracy")}
+    fill_, daily, log = raw["private-fill"], {k: v for k, v in words(raw["daily"]).items() if k in ("build", "private")}, words(raw["accuracy"])
     shut = {"name": "Nothing outside is asked (what it installs from, GitHub and the rehearsal's storage are let through)", "run":
             'nohup python3 tools/rehearsal_helper.py proxy 8899 "$RUNNER_TEMP/refused.txt" > /dev/null 2>&1 &\nsleep 2\n'
             'for v in HTTPS_PROXY https_proxy HTTP_PROXY http_proxy; do echo "$v=http://127.0.0.1:8899" >> "$GITHUB_ENV"; done\nfor v in NO_PROXY no_proxy; do echo "$v=127.0.0.1,localhost" >> "$GITHUB_ENV"; done\n'}
     told = {"name": "Which addresses were refused", "if": "always()", "run": 'sort "$RUNNER_TEMP/refused.txt" 2>/dev/null | uniq -c || true'}
-    if name == "daily":
-        jobs["fresh"] = {"runs-on": "ubuntu-latest", "outputs": {k: "${{ steps.pick.outputs.%s }}" % k for k in ("go", "ref", "gate")}, "steps": [{"id": "pick", "run": 'printf "go=true\\nref=%s\\ngate=skip\\n" "${{ github.sha }}" >> "$GITHUB_OUTPUT"\n'}]}
-        jobs["gate"] = {"needs": "fresh", "if": "github.event_name == 'never'", "runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}
-        for k in [k for k in jobs if k not in ("fresh", "gate", "build", "private")]: jobs.pop(k)
-        b = jobs["build"]["steps"]; at = next(i for i, s_ in enumerate(b) if s_.get("uses", "").startswith("actions/setup-python")); b.insert(at + 1, shut)
-        hit = [i for i, s_ in enumerate(b) if "python3 fetch.py" in s_.get("run", "")]; assert len(hit) == 1, "one step runs fetch.py"
-        b[hit[0]]["run"] = b[hit[0]]["run"].replace("python3 fetch.py", 'python3 fetch.py --local "$RUNNER_TEMP/maps"')
-        b.insert(hit[0], {"name": "The maps of the last ordinary build", "run": 'mkdir -p "$RUNNER_TEMP/maps"\nif [ "${{ inputs.maps }}" != none ]; then cp pipeline/in/m_*.csv "$RUNNER_TEMP/maps/"; ls -l "$RUNNER_TEMP/maps"; fi\n'})
-        pages = next(s_ for s_ in b if s_.get("id") == "pages"); pages.pop("env", None); pages.update(name="Nothing is deployed from here", run='echo "on=false" >> "$GITHUB_OUTPUT"')
-        b += [told]
-        jobs["look"] = {"needs": "build", "runs-on": "ubuntu-latest", "timeout-minutes": 5, "steps": [{"uses": "actions/checkout@v5"}, {"uses": "actions/download-artifact@v5", "with": {"name": "${{ needs.build.outputs.site }}", "path": "${{ runner.temp }}/site"}},
-                        {"name": "Nothing paid would be public", "run": 'python3 tools/rehearsal_helper.py look "$RUNNER_TEMP/site/artifact.tar"'}]}
-    elif name == "accuracy":
-        b = jobs["log"]["steps"]; b.insert(1, shut); b += [told]
-    elif name == "private-fill":
-        b = jobs["fill"]["steps"]; env = next(s_ for s_ in b if s_.get("name") == "Fill it")["env"]
-        for s_ in b: s_["if"] = s_["if"].replace("'0' != '0'", "true") if "if" in s_ else None; s_["if"] is None and s_.pop("if")   # (it is filled as it will be weeks before the day: the files are still public)
-        b.append({"name": "The last build before the day, as the public site has it", "env": dict(env), "run": 'python3 tools/rehearsal_helper.py site web\ncp -r "$RUNNER_TEMP/fill/past/past" web/data/past\npython3 tools/private_copy.py save web --expect "$(python3 tools/live_check.py manifest web/data)"\n'})
-    return {"name": d.pop("name"), "on": {"workflow_dispatch": {"inputs": inputs} if inputs else {}}, **d}
+    b = daily["build"]["steps"]; at = next(i for i, x in enumerate(b) if x.get("uses", "").startswith("actions/setup-python")); b.insert(at + 1, shut)
+    hit = [i for i, x in enumerate(b) if "python3 fetch.py" in x.get("run", "")]; assert len(hit) == 1, "one step runs fetch.py"
+    b[hit[0]]["run"] = b[hit[0]]["run"].replace("python3 fetch.py", 'python3 fetch.py --local "$RUNNER_TEMP/maps"')
+    b.insert(hit[0], {"name": "The maps of the last ordinary build", "run": 'mkdir -p "$RUNNER_TEMP/maps"\nif [ "${{ inputs.maps }}" != none ]; then cp pipeline/in/m_*.csv "$RUNNER_TEMP/maps/"; fi\n'})
+    pages = next(x for x in b if x.get("id") == "pages"); pages.pop("env", None); pages.update(name="Nothing is deployed from here", run='echo "on=false" >> "$GITHUB_OUTPUT"'); b += [told]
+    log["log"]["steps"].insert(1, shut); log["log"]["steps"] += [told]
+    # filled as it will be weeks before the day, while the files are still public; and the last build, once from our own site
+    f = fill_["fill"]["steps"]; env = next(x for x in f if x.get("name") == "Fill it")["env"]
+    for x in f: x.pop("if", None)
+    f.append({"name": "The last build before the day, as the public site has it", "env": dict(env), "run": 'python3 tools/rehearsal_helper.py site web\ncp -r "$RUNNER_TEMP/fill/past/past" web/data/past\npython3 tools/private_copy.py save web --expect "$(python3 tools/live_check.py manifest web/data)"\n'})
+    jobs = {**fill_,
+            "fresh": {"if": "inputs.what == 'build'", "runs-on": "ubuntu-latest", "outputs": {k: "${{ steps.pick.outputs.%s }}" % k for k in ("go", "ref", "gate")}, "steps": [{"id": "pick", "run": 'printf "go=true\\nref=%s\\ngate=skip\\n" "${{ github.sha }}" >> "$GITHUB_OUTPUT"\n'}]},
+            "gate": {"needs": "fresh", "if": "github.event_name == 'never'", "runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}, **daily,
+            "look": {"needs": "build", "runs-on": "ubuntu-latest", "timeout-minutes": 5, "steps": [{"uses": "actions/checkout@v5"}, {"uses": "actions/download-artifact@v5", "with": {"name": "${{ needs.build.outputs.site }}", "path": "${{ runner.temp }}/site"}},
+                     {"name": "Nothing paid would be public", "run": 'python3 tools/rehearsal_helper.py look "$RUNNER_TEMP/site/artifact.tar"'}]}, **log}
+    jobs["fill"]["if"] = "inputs.what == 'fill'"; jobs["log"]["if"] = "inputs.what == 'accuracy'"
+    for j in jobs.values():
+        j.pop("permissions", None); e = j.get("environment")
+        if e: e["name"] = {"private-read": "rehearsal-read", "private-copy": "rehearsal-copy"}[e["name"]]
+    choice = lambda d, *o: {"description": d, "type": "choice", "options": list(o), "default": o[0]}
+    return {"name": "REHEARSAL of the closing day: publishes nothing", "on": {"workflow_dispatch": {"inputs": {"what": choice("fill first, once; then builds and the accuracy log", "fill", "build", "accuracy"), "lane": choice("What a build makes", "full", "hourly", "quick"),
+            "maps": choice("The satellite maps: the last ordinary build's, or none (as when the sources are down)", "recorded", "none"), "asked": {"description": "Leave empty", "default": ""}}}},
+            "permissions": {"contents": "read"}, "concurrency": {"group": "closing-rehearsal", "cancel-in-progress": False}, "jobs": jobs}
 def write_branch(to, tree):
-    for name in ("daily", "accuracy", "private-fill"):
-        d = on_github(name, yaml.safe_load((tree / ".github/workflows" / f"{name}.yml").read_text())); f = to / ".github/workflows" / f"{name}.yml"
-        f.write_text("# Written by tools/rehearse_closing.py branch, for the branch " + BRANCH + " only: never merged. plans/closing-rehearsal.md\n" + yaml.safe_dump(d, sort_keys=False, width=1000, allow_unicode=True).replace("\n'on':", "\non:"))
-    for f in (to / ".github/workflows").glob("*.yml"):
-        if f.stem not in ("daily", "accuracy", "private-fill"): f.unlink()   # (nothing else can be started from that branch by mistake)
+    d = on_github(tree); f = to / ".github/workflows" / "private-fill.yml"
+    text = "# Written by tools/rehearse_closing.py branch, for the branch " + BRANCH + " only: never merged. plans/closing-rehearsal.md\n" + yaml.safe_dump(d, sort_keys=False, width=1000, allow_unicode=True).replace("\n'on':", "\non:")
+    for x in (to / ".github/workflows").glob("*"): x.unlink()   # (nothing else can be started from that branch by mistake)
+    f.write_text(text)
 
 # ---------- what must hold ----------
 load = lambda n: json.loads((SITE / "data" / n).read_bytes())
@@ -249,6 +256,8 @@ said = lambda r: W.logs[r["_run"]].read_text(errors="replace")
 def private(): return json.loads(S.items["now.json"][0])
 def private_file(n): e = private()["files"].get(f"data/{n}"); return json.loads(S.items["f/" + e[0]][0]) if e else None
 PAID = sealed.BUILT | {"past"}
+# All that a closed run may write in its public log, line by line, besides its warnings: files, bytes, times, versions, addresses refused.
+EXPECTED = re.compile(r"^(Sealed: |Opened: |Kept \((past|accuracy|kelp)\): |Private copy|Taken out before publishing: |\(\d+ lines in all; |The live site serves |Closed: |carry: |stamp: |lane |Live data built |The paid app's copy |\d+ files would be published|0\.25\.0$|SMOKE PASS|\s+\d+ [\w.-]+$|total \d+$|-rw)")
 def leaks(r, since, site=True):
     """Everything of one closed run that anyone can open: the site, the run's build copies, the caches made since, the branches, the log."""
     out = [f"site data/{p.name}" for p in (SITE / "data").iterdir() if p.name in PAID or p.name not in sealed.PUBLIC] + (["site tiles/kelp"] if (SITE / "tiles" / "kelp").exists() else []) if site else []
@@ -262,6 +271,7 @@ def leaks(r, since, site=True):
         if not key.startswith("ocr-"): out += [f"cache {key}: {f.name}" for f in d.rglob("*") if f.is_file() and not f.read_bytes().startswith(sealed.MAGIC)]
     hidden = {x.strip() for m in OUT.glob(f"machines/{r['_run']}-*/temp/said/build.txt") for x in m.read_text(errors="replace").splitlines() if re.search(r"\d", x) and len(x.strip()) > 20 and not x.startswith("::")}
     lines = said(r).splitlines(); rest = "\n".join(x for x in lines if not x.startswith("::")); out += [f"log: {x[:90]}" for x in hidden if x in rest]   # (a warning may be public: it says what is missing ...
+    out += [f"log, a line nobody expected: {x[:160]}" for x in lines if re.search(r"\d", x) and not x.startswith(("::", "##[")) and not EXPECTED.search(x)]
     return out + [f"log, a reading: {x[:200]}" for x in lines if re.search(r"\d ?(°|degrees|kn\b|knots|ft\b|cm/s)", x)], len(hidden)                    # ... but never a reading)
 branch = lambda b: subprocess.run(["git", "rev-parse", b], cwd=ORIGIN, capture_output=True, text=True).stdout.strip()
 def later_than(a, b): return a and b and a.replace("Z", "") >= b.replace("Z", "")
@@ -284,8 +294,10 @@ def setting():
     orphan("past-days", {"past/index.json": json.dumps({"v": 1, "built": iso(T - dt.timedelta(hours=20)), "have": [[day(4), day(2)]], "curFrom": day(4), "last": {}}).encode(), **{f"past/{day(n)[:4]}/{day(n)}.json.gz": pack({"d": n}) for n in (4, 3, 2)}})
     orphan("accuracy-log", {"README.md": b"made up\n", "accuracy/summary.json": json.dumps({"v": 1, "built": iso(T - dt.timedelta(hours=3)), "runs": 0, "w": {}}).encode()})
     k = OUT / "caches" / "k"; (k / "1" / "14" / "2700").mkdir(parents=True); (k / "0").write_text(json.dumps({"v": 1, "built": iso(T - dt.timedelta(days=3)), "z": 14, "tiles": {}})); (k / "1" / "14" / "2700" / "6513.png").write_bytes(PNG); W.caches.append(("kelp-1-1", ["web/data/kelp.json", "web/tiles/kelp"], k))
+    k = OUT / "caches" / "b"; (k / "0").mkdir(parents=True); (k / "0" / "made-up.json").write_text('{"46999": [[1, 61.2]]}'); W.caches.append(("buoys-1-1", ["pipeline/buoys"], k))
     (OUT / "kelp.py").write_text(f"""import datetime as dt, json, os
 os.makedirs("web/tiles/kelp/14/2700", exist_ok=True); open("web/tiles/kelp/14/2700/6514.png", "wb").write({PNG!r})
+print("  11S 2026-12-20 made-up square: 1.84 km2 of canopy, 12 looks"); print("Kelp: 41.7 km2 in 1 square, newest look 2026-12-20")   # (as the real one does)
 json.dump({{"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "z": 14, "tiles": {{}}}}, open("web/data/kelp.json", "w"))
 """)
     # the site as it is before: the recorded day of Dec 11, 2026, moved to now
@@ -340,6 +352,8 @@ def scene_open():
     r = build("hourly"); check("O6. an hourly build after that: the same as today, from the public site", r["deploy"]["result"] == "success" and "The public files are open." in said(r) and same_build(), said(r)[-1500:])
     before, n = branch("accuracy-log"), lines_branch(); r = workflow("accuracy"); check("O7. the accuracy log: a new run on its branch, as today, and kept privately too", branch("accuracy-log") != before and lines_kept() == lines_branch() == n + 1 and r["keep"]["result"] == "success", (r["log"]["result"], r.get("keep"), said(r)[-1800:]))
     r = workflow("kelp"); check("O8. new kelp: in the cache, as today, and kept privately too", W.caches[-1][0].startswith("kelp-") and "data/kelp.json" in kept_files("kelp") and r["keep"]["result"] == "success" and any("6514" in x for x in kept_files("kelp")), (r["kelp"]["result"], r["keep"]["result"], said(r)[-900:]))
+    S.fault = lambda m, k, b: 503 if m == "PUT" and k.startswith("k/accuracy") else None; r = workflow("accuracy", event="schedule"); S.fault = None   # (by the timer: the daily check asks outside addresses)
+    check("O9. a run of the log that can't be kept privately: on its branch as today, and the run isn't red", lines_branch() == lines_kept() + 1 and r["log"]["result"] == r["keep"]["result"] == "success", (lines_branch(), lines_kept(), r["log"], r["keep"], said(r)[-700:]))
 def same_build(): return private()["built"][:16] == load("stamps.json")["built"][:16]
 def lines_of(files): return sum(b.count(b"\n") for p, b in files.items() if p.endswith(".jsonl"))
 def kept_files(n): e = json.loads(S.items[f"k/{n}.json"][0])["pack"]; t = tarfile.open(fileobj=io.BytesIO(gzip.decompress(S.items[f"k/{n}/{e[0]}"][0]))); return {m.name: t.extractfile(m).read() for m in t.getmembers()}
@@ -354,29 +368,32 @@ def scene_github():
     global TREE, W
     was = (TREE, W, dict(S.items)); b = OUT / "branch"; shutil.copytree(TREE, b, ignore=shutil.ignore_patterns(".git", "tiles")); write_branch(b, was[0]); S.items.clear(); n = len(W.caches)
     W = World(); W.n, W.caches, W.made = was[1].n + 100, list(was[1].caches), was[1].made + 100; W.secrets = {"rehearsal-read": World.secrets["private-read"], "rehearsal-copy": World.secrets["private-copy"]}; TREE = b; site_ = sorted((str(p.relative_to(SITE)), p.stat().st_mtime) for p in SITE.rglob("*")); tips = [branch(x) for x in ("accuracy-log", "past-days")]
-    alone = [f.name for f in (b / ".github/workflows").glob("*") if not set((d := yaml.safe_load(f.read_text())).get("on") or d.get(True)) == {"workflow_dispatch"} or re.search(r"private-read|private-copy\b.*deployment|deploy-pages|pages: write|contents: write|id-token", json.dumps(d))]
+    alone = [f.name for f in (b / ".github/workflows").glob("*") if not set((d := yaml.safe_load(f.read_text())).get("on") or d.get(True)) == {"workflow_dispatch"} or re.search(r'"private-(read|copy)"|deploy-pages|"write"|id-token|secrets\.(?!PRIVATE_)|git push(?! -q origin HEAD:accuracy-log)', json.dumps(d))]
+    alone += [] if [f.name for f in (b / ".github/workflows").glob("*")] == ["private-fill.yml"] else ["other build files"]
     check("G1. the branch's build files start by hand only, and can't deploy, write to the repository or reach the real keys", not alone and "github-pages" not in str([j.get("environment") for f in (b / ".github/workflows").glob("*.yml") for j in yaml.safe_load(f.read_text())["jobs"].values()]), alone)
     try:
-        r = workflow("private-fill"); check("G2. the rehearsal's storage is filled: the kept files, and the last build before the day", r["fill"]["result"] == "success" and "now.json" in S.items and all(f"k/{x}.json" in S.items for x in ("past", "accuracy", "kelp")), said(r)[-1200:])
-        before = private_file("app.json")["built"]; seen = len(asked); r = build(); bad, hid = leaks(r, n, False)
+        go = lambda what, **k: workflow("private-fill", inputs={"what": what, "lane": "full", "maps": "recorded", "asked": "", **k}); r = go("fill"); check("G2. the rehearsal's storage is filled: the kept files, and the last build before the day", r["fill"]["result"] == "success" and "now.json" in S.items and all(f"k/{x}.json" in S.items for x in ("past", "accuracy", "kelp")), said(r)[-1200:])
+        before = private_file("app.json")["built"]; r = go("build"); bad, hid = leaks(r, n, False)
         check("G3. a full closed build: whole, saved in the rehearsal's storage, with a new chart", r["build"]["result"] == r["private"]["result"] == "success" and private_file("app.json")["built"] > before, (before, {k: v["result"] for k, v in r.items() if isinstance(v, dict)}, said(r)[-1500:]))
         check("G4. ... and nothing paid in what it would publish, its build copies, caches or log", not bad and hid > 20 and r["look"]["result"] == "success", (bad[:9], hid, r["look"]["result"]))
-        at = private_file("app.json")["built"]; r = workflow("daily", inputs={"lane": "full", "asked": "", "why": "", "maps": "none"}); bad, _ = leaks(r, n, False); check("G5. a build without the satellite maps: the private last good chart goes on", r["private"]["result"] == "success" and private_file("app.json")["built"] == at and not bad, (bad[:9], said(r)[-900:]))
-        k = lines_kept(); r = workflow("accuracy"); bad, _ = leaks(r, n, False); check("G6. an accuracy run: one more, kept in the rehearsal's storage", lines_kept() == k + 1 and not bad, (k, lines_kept(), bad[:9], said(r)[-900:]))
+        at = private_file("app.json")["built"]; r = go("build", maps="none"); bad, _ = leaks(r, n, False); check("G5. a build without the satellite maps: the private last good chart goes on", r["private"]["result"] == "success" and private_file("app.json")["built"] == at and not bad, (bad[:9], said(r)[-900:]))
+        k = lines_kept(); r = go("accuracy"); bad, _ = leaks(r, n, False); check("G6. an accuracy run: one more, kept in the rehearsal's storage", lines_kept() == k + 1 and not bad, (k, lines_kept(), bad[:9], said(r)[-900:]))
         check("G7. ... and the site, the branches and the real storage are as they were", site_ == sorted((str(p.relative_to(SITE)), p.stat().st_mtime) for p in SITE.rglob("*")) and tips == [branch(x) for x in ("accuracy-log", "past-days")])
     finally: TREE, W = was[0], was[1]; W.n += 200; W.made += 200; S.items.clear(); S.items.update(was[2])
 def scene_day():
     global SINCE, TIPS
     r = build("hourly", turn=("build", {"SFC_PUBLIC_DATA": "0"}))
-    check("D0. the switch is turned while a build is on its way: that run ends red, because the old address still has the data", r["deploy"]["result"] == "failure" and "still" in said(r)[-1500:], (r["deploy"]["result"], said(r)[-900:]))
+    late = r; check("D0. the switch is turned while a build is on its way: that build isn't published, and its run says why", r["deploy"]["result"] == "failure" and "deployment" in r["deploy"]["steps"] and r["deploy"]["steps"]["deployment"]["outcome"] == "skipped" and "closed after this build" in said(r), (r["deploy"]["result"], said(r)[-900:]))
     chart = load("app.json")["built"]; SINCE, TIPS = len(W.caches), [branch(b) for b in ("accuracy-log", "past-days")]
     r = build("quick"); closed_ok("D0b. ... and the timer's next small build, before the one by hand, closes it", r, SINCE); check("D0c. ... with the chart carried on privately", private_file("app.json")["built"] == chart)
     before = private(); asked.clear(); r = build(smoke=True)
     hid = closed_ok("D1. the day, one full build by hand", r, SINCE); check("D2. ... the readings the steps wrote are in the sealed file (so D1 looked for something)", hid > 20, hid)
-    check("D3. ... a new chart, privately", private_file("app.json")["built"] > chart and private()["built"] > before["built"], (chart, private_file("app.json")["built"], before["built"], private()["built"]))
+    check("D3. ... a new chart, privately", private_file("app.json")["built"] > chart and private()["run"] != before["run"], (chart, private_file("app.json")["built"], before["built"], private()["built"]))
     e = json.loads(S.items["f/" + private()["rest"][0]][0]); check("D4. ... with the past days, the scores and kelp", "data/past/index.json" in e and any(k.startswith("tiles/kelp") for k in e) and private_file("accuracy.json"), list(e)[:5])
     check("D5. ... the free part is all there, and the app itself opens (tools/smoke.py)", sealed.PUBLIC - {"chart.json", "tides.json"} ==   # (those two come with the free app's January releases)
            {p.name for p in (SITE / "data").iterdir()} and "SMOKE PASS" in said(r), sorted(p.name for p in (SITE / "data").iterdir()))
+    needs = {k: late[k] for k in ("fresh", "build", "gate")}; again = workflow("daily", inputs={"lane": "hourly", "asked": "", "why": ""}, run=late["_run"], attempt="2", only=("deploy",), needs=needs)
+    check("D7. the refused run's last job is started again: still not published", again["deploy"]["result"] == "failure" and not [p.name for p in (SITE / "data").iterdir() if p.name in PAID], again["deploy"]["result"])
     check("D6. ... the caches went on, sealed", any(c[0].startswith("sealed-feeds-") for c in W.caches[SINCE:]) and not any(re.match("(feeds|buoys|kelp)-", c[0]) for c in W.caches[SINCE:]), [c[0] for c in W.caches])
     [W.caches.remove(c) for c in list(W.caches) if re.match("(feeds|buoys|kelp)-", c[0])]   # step 7: the old caches are deleted by hand
 def scene_closed():
@@ -393,7 +410,7 @@ def scene_closed():
     check("C6. ... and nothing it read is in a public place", not bad, bad[:12])
     r = workflow("data-timer-check"); check("C7. the timer's guard still reads the public time file", r["check"]["result"] == "success", said(r)[-500:])
     W.vars["SFC_DATA_ALERTS"] = "1"; w = workflow("data-timer-check"); W.vars.pop("SFC_DATA_ALERTS"); sees = re.findall(r"(?m)^(ok|STOPPED|\?) +(.+)$", said(w))
-    check("C8. closed, the watcher looks at the private copy and sees every source there", sum(a == "ok" for a, _ in sees) >= 10 and not any(a == "STOPPED" for a, _ in sees), sees)
+    check("C8. closed, the watcher looks at the private copy and sees every source there", sum(a == "ok" for a, _ in sees) >= 10 and not any(a == "STOPPED" and "ocean model" not in b for a, b in sees), sees)   # (that grid has no last copy of its own: its source refuses here, open or closed)
 CLOSED_LOOK = {f"{PATH}data/{n}" for n in sealed.BUILT}   # (live_check.py closed asks for each, to see that it's a 404; it asks with HEAD, which isn't counted)
 def scene_trouble():
     since = len(W.caches); maps_ = OUT / "src.away"; was = private_file("app.json")["built"]; SRC.rename(maps_); SRC.mkdir(); r = build(); shutil.rmtree(SRC); maps_.rename(SRC)
@@ -405,14 +422,15 @@ def scene_trouble():
     r = build("quick"); check("T5. ... the next quick build saves again, and doesn't make a full build look overdue", same_build() and load("stamps.json")["lanes"]["full"] == full, (load("stamps.json"), full))
     r = build("hourly", skip=("private",)); needs = {k: r[k] for k in ("fresh", "build", "gate")}; again = workflow("daily", inputs={"lane": "hourly", "asked": "", "why": ""}, run=r["_run"], attempt="2", only=("private",), needs=needs)
     check("T6. only the saving job is run again: it finds the first try's sealed data", again["private"]["steps"]["save"]["outcome"] == "success" and same_build(), (again["private"], said(again)[-600:]))
+    n = private()["run"]; W.vars.pop("SFC_PRIVATE_COPY"); r = build("quick"); W.vars["SFC_PRIVATE_COPY"] = "1"; check("T8. closed, but the private storage isn't switched on: the build stops and says so, and all stays as it was", r["build"]["result"] == "failure" and r["deploy"]["result"] == "skipped" and private()["run"] == n and "saved nowhere" in said(r), (r["build"]["result"], said(r)[-500:]))
     kept = list(W.caches); W.caches[:] = [c for c in kept if c[0].startswith("ocr-")]; r = build("quick"); closed_ok("T7. every cache is gone (GitHub deletes them now and then), the quick build", r, len(W.caches)); W.caches[:] = kept + W.caches
 def scene_back():
-    n, k = lines_kept(), json.loads(S.items["k/past.json"][0])["files"]; W.vars.pop("SFC_PUBLIC_DATA"); quick = build("quick")
+    last = private_file("accuracy.json")["built"]; n, k = lines_kept(), json.loads(S.items["k/past.json"][0])["files"]; W.vars.pop("SFC_PUBLIC_DATA"); quick = build("quick")
     check("B1. the way back, a quick build comes first: everything it carries is there again", quick["deploy"]["result"] == "success" and load("app.json")["built"] == private_file("app.json")["built"], said(quick)[-1500:])
     t0 = time.time(); r = build(smoke=True); check("B2. one full build by hand: every paid file is public again, a new chart, the private copy goes on", r["deploy"]["result"] == "success" and same_build() and {"app.json", "wind.json", "currents.json", "now.json", "kelp.json", "accuracy.json", "past"} <= {p.name for p in (SITE / "data").iterdir()} and (SITE / "tiles/kelp").exists(), said(r)[-1500:])
-    check("B3. ... past days, scores and kelp are not older than on the closed days", {p for p in k} <= {str(p.relative_to(SITE / "data")) for p in (SITE / "data/past").rglob("*") if p.is_file()} and load("accuracy.json")["runs"] >= n - 1, (load("accuracy.json").get("runs"), n))
+    check("B3. ... past days, scores and kelp are not older than on the closed days", {p for p in k} <= {str(p.relative_to(SITE / "data")) for p in (SITE / "data/past").rglob("*") if p.is_file()} and load("accuracy.json")["built"] >= last, (load("accuracy.json"), last))
     check("B4. ... and the open caches start again from the sealed ones", any(c[0].startswith(f"feeds-{r['_run']}") for c in W.caches), [c[0] for c in W.caches])
-    r2 = workflow("accuracy"); check("B5. the accuracy log's branch catches up with the private one and goes on", lines_branch() == lines_kept() == n + 1, (lines_branch(), lines_kept(), n, said(r2)[-900:]))
+    r2 = workflow("accuracy"); check("B5. the accuracy log's branch catches up with the private one and goes on, with the run that was on the branch alone (O9)", lines_branch() == lines_kept() == n + 2, (lines_branch(), lines_kept(), n, said(r2)[-900:]))
     r3 = build("hourly"); check("B6. the next hourly build is an ordinary one", "The public files are open." in said(r3) and r3["deploy"]["result"] == "success", said(r3)[-600:])
     print(f"     (the full build took {r['_s']} s here, with nothing to download; on GitHub add its waiting, its installing and the sources)")
 

@@ -289,12 +289,19 @@ def all_there(old, new):
 
 def together(a, b):
     """Two copies of one month's log, each with runs the other lacks, as one: every run once, by its time. None when that can't be told."""
-    runs = {}
-    for line in a.splitlines() + b.splitlines():
-        try: at = json.loads(line)["at"]
-        except (ValueError, KeyError, TypeError): return None
-        if not when(at) or runs.setdefault(at, line) != line: return None
-    out = b"".join(runs[t] + b"\n" for t in sorted(runs, key=when)); return out if all_there(a, out) and all_there(b, out) else None
+    both = [{}, {}]
+    for runs, text in zip(both, (a, b)):
+        for line in text.splitlines():
+            try: at = json.loads(line)["at"]
+            except (ValueError, KeyError, TypeError): return None
+            if not when(at): return None
+            runs.setdefault(at, []).append(line)
+    out = []
+    for at in sorted({*both[0], *both[1]}, key=when):   # (two runs in one minute: fine when one copy has all that the other has)
+        x, y = sorted((runs.get(at, []) for runs in both), key=len)
+        if not all_there(b"\n".join(x), b"\n".join(y)): return None
+        out += y
+    out = b"".join(line + b"\n" for line in out); return out if all_there(a, out) and all_there(b, out) else None
 
 
 def gather(name, folder):
