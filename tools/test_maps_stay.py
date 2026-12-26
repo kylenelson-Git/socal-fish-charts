@@ -4,6 +4,7 @@ import contextlib
 import datetime as dt
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -107,6 +108,64 @@ class ShoreCells(unittest.TestCase):
 
     def test_cloud_percentage_over_water(self):
         self.assertEqual([d["clear"] for d in self.days], [50, None])
+
+
+class ChartLabel(unittest.TestCase):
+    def test_label_follows_map(self):
+        from playwright.sync_api import sync_playwright, expect
+
+        base = "https://charts.invalid/"
+        fixtures = ROOT / "tools/fixtures/data-2026-12-11"
+        baja = json.loads((fixtures / "baja.json").read_text())
+        baja["t"]["day"] = "2026-12-03"
+
+        def serve(route):
+            url = route.request.url
+            if not url.startswith(base):
+                return route.abort()
+            name = url[len(base):].split("?")[0] or "index.html"
+            if name == "data/baja.json":
+                return route.fulfill(json=baja)
+            path = fixtures / name[5:] if name.startswith("data/") else ROOT / "web" / name
+            if path.is_file():
+                return route.fulfill(path=path)
+            return route.fulfill(status=404, body="")
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+            page = browser.new_page(viewport={"width": 320, "height": 568}, is_mobile=True, has_touch=True,
+                                    timezone_id="America/Los_Angeles", service_workers="block")
+            page.context.route("**/*", serve)
+            page.clock.install(time=dt.datetime(2026, 12, 11, 20, tzinfo=dt.timezone.utc))
+            page.add_init_script("""localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1');
+                localStorage.setItem('sfc.ver', '"9.9.9"');
+                localStorage.setItem('sfc.state', JSON.stringify({port: 2, mode: 'temps'}));""")
+            page.goto(base)
+            page.wait_for_selector("body[data-ready='1']", timeout=60000)
+            page.evaluate("document.querySelector('#mapTile').click()")
+            stamp = page.locator("#stamp")
+            expect(stamp).to_contain_text("Temps Dec 9", timeout=20000)
+            page.evaluate("void sfcT.map.setView([26, -114], 8, {animate:false})")
+            page.evaluate("sfcT.loadBaja().then(() => true)")
+            self.assertEqual(page.evaluate("sfcT.BT.day"), "2026-12-03")
+            expect(stamp).to_contain_text("Warnings not checked", timeout=20000)
+            for text in (stamp.inner_text(), stamp.get_attribute("aria-label")):
+                self.assertIn("Baja", text)
+                self.assertIn("Dec 3", text)
+                self.assertIn("8 days old", text)
+                self.assertNotIn("Dec 9", text)
+            self.assertTrue(stamp.evaluate("e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight"))
+            page.evaluate("document.querySelector('[data-src=sat]').click()")
+            expect(stamp).to_contain_text("Satellite map", timeout=20000)
+            expect(stamp).to_contain_text("Dec 9")
+            page.evaluate("document.querySelector('[data-src=best]').click()")
+            expect(stamp).to_contain_text("Baja")
+            page.evaluate("void sfcT.map.setView([33, -118], 8, {animate:false})")
+            expect(stamp).to_contain_text("Temps Dec 9")
+            expect(stamp).not_to_contain_text("Baja")
+            page.evaluate("void sfcT.map.setView([26, -114], 8, {animate:false})")
+            expect(stamp).to_contain_text("Baja")
+            browser.close()
 
 
 if __name__ == "__main__":
