@@ -111,7 +111,7 @@ async def main():
         check("temps_line_leads_with_the_blend_and_no_breaks", not B['warn'] and re.match(r"NASA’s gap-free blend \(Dec 10, 1 day old\), no sharp map or breaks", B['note'].strip()), B['note'])
         check("with_the_panel_closed_the_label_in_sight_has_the_warning_sign_and_says_blend", B['fold'] and 'blend' in B['fold'], B['fold'])
         check("legend_says_blend_no_sharp_map", 'blend, no sharp map' in B['legend'], B['legend'])
-        check("control_legend_plain", 'blend' not in N['legend'] and 'sharp' not in N['legend'], N['legend'])
+        check("control_legend_plain", 'blend' not in N['legend'] and 'sharp map' not in N['legend'], N['legend'])   # (the key names sharp breaks now)
         check("latest_satellite_says_no_sharp_days_this_build", 'No sharp satellite days in this build' in B['toast'], B['toast'])
         check("today_facts_say_the_sharp_map_is_not_in_this_build", re.search(r"Sharp satellite\s*not in this build", B['facts']), B['facts'][:400])
         check("control_today_facts_show_the_sharp_days", re.search(r"Sharp satellite\s*Dec 4.Dec 9", N['facts']), N['facts'][:400])
