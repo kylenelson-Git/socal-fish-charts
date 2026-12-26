@@ -682,8 +682,10 @@
    "lon": -118.3957,
    "out": 270,
    "tide": [
-    "9410660",
-    "Los Angeles Outer Harbor"
+    "9410738",
+    "King Harbor",
+    33.8467,
+    -118.398
    ],
    "z": [
     "PZZ655",
