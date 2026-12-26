@@ -330,7 +330,7 @@ async def main():
             for n, a in (("a_hole_in_the_survey", [True, False, True]), ("an_old_copys_hole", [True, True, False]), ("an_old_copys_hole_filled", [True, True, True])):
                 await pg.evaluate(f"a => ({GRID})(...a)", a); r = await pick({"d": [900, 1200]}); judge(n, r, lambda q: q["d"] is not None and 900 <= q["d"] <= 1200 and not q["bad"], lambda q: True, both=n[-6:] != "filled")
             await pg.evaluate(f"({GRID})(null)"); await at(pg, OFFSHORE, 9)
-            r = await pick({"c": ["blue", "green"]}); judge("color", r, lambda q: q["c"] is not None and (q["c"] < .12 or .25 <= q["c"] < .6), lambda q: q["c"] is None or all(abs(q["c"] / e - 1) > .03 for e in (.12, .25, .6)))
+            r = await pick({"c": ["blue", "green"]}); judge("color", r, lambda q: q["c"] is not None and (q["c"] < .12 or .25 <= q["c"] < .6), lambda q: q["c"] is None or all(abs(q["c"] / e - 1) > 1e-6 for e in (.12, .25, .6)))
             L = await pg.evaluate("sfcT.maps.breaks().map(l => ({ p: l.p, g: l.g }))")
             def nm(q):
                 best = 99; k = M.cos(M.radians(q["a"]))
@@ -343,6 +343,11 @@ async def main():
             r = await pick({"t": [lo, hi], "d": [600, 1e5], "b": True}); [q.update(nm=nm(q)) for q in r]; judge("all_of_them", r, lambda q: q["d"] is not None and lo <= q["t"] <= hi and q["d"] >= 600 and not q["bad"] and q["nm"] <= 3, lambda q: q["t"] is not None and abs(q["nm"] - 3) > .12)
             await pg.evaluate("sfcT.layers.day(2)"); await pg.wait_for_timeout(300); r = await pick({"t": [lo, hi]}); judge("past_day_temperature", r, lambda q: lo <= q["t"] <= hi, lambda q: q["t"] is not None, both=False)
             await pg.evaluate("sfcT.maps.pick(null)"); await pg.evaluate("sfcT.maps.redraw()"); await pg.wait_for_timeout(300); await until(pg, "sfcT.maps.settled()"); r = await pg.evaluate("sfcT.maps.matched()"); check("match_cleared_the_color_is_back", not any(q["gray"] for q in r), len(r)); await close(ctx, pg, "match")
+        async def match_quick():   # a drag isn't held up: a new tile's picks are worked out in blocks first, and every pixel follows by itself, with and without a bottom picture
+            for pic in ("mid", None):
+                ctx, pg = await page(pic=pic); await at(pg, OFFSHORE, 10); T = [round(await pg.evaluate("sfcT.maps.matched().map(q => q.t).sort((a, b) => a - b)[%s]" % i), 1) for i in (80, 160)]; await pg.evaluate("t => sfcT.maps.pick({ t })", T); await pg.wait_for_timeout(200); await until(pg, "sfcT.maps.settled()")
+                n = await pg.evaluate("() => { const M = sfcT.map; M.setView(M.unproject(M.project(M.getCenter()).add([380, 0])), M.getZoom(), { animate: false }); return sfcT.maps.quick(); }"); check(f"a_new_tile_is_quick_first_{pic}", n[0] > 0 and n[1] > 0, n)
+                await pg.wait_for_timeout(300); await until(pg, "sfcT.maps.settled()"); n = await pg.evaluate("sfcT.maps.quick()"); r = await pg.evaluate("sfcT.maps.matched()"); bad = [q for q in r if q["t"] is not None and (q["gray"] == (T[0] <= q["t"] <= T[1]))]; check(f"then_every_pixel_is_done_{pic}", n[0] == 0 and len(r) > 150 and not bad, [n, len(r), bad[:3]]); await close(ctx, pg, f"match_quick_{pic}")
         async def match_goto():   # while Go To runs, the card and the panel stay clear of its numbers and buttons, and a tap on Close only closes (GPT's review of Dec 26, 2026)
             GPS = "(() => { let ok = null, last = null; const g = { watchPosition(a) { ok = a; if (last) setTimeout(() => ok && ok(last)); return 7; }, clearWatch() { ok = null; }, getCurrentPosition(a) { if (last) setTimeout(() => a(last)); } }; Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => g }); window.__fix = (lat, lon) => { last = { coords: { latitude: lat, longitude: lon, accuracy: 6, speed: 5, heading: 170 }, timestamp: Date.now() }; if (ok) ok(last); }; })()"
             HIT = "s => { const e = typeof s === 'string' ? document.querySelector(s) : s, b = e && e.getBoundingClientRect(); if (!b || !b.width || getComputedStyle(e).visibility === 'hidden') return null; const h = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2); return !!h && (e === h || e.contains(h)); }"
@@ -393,7 +398,7 @@ async def main():
             for l, s in LOOKS.items():
                 ctx, pg = await page(state=s, pic="slopes"); await at(pg, OFFSHORE, 9); n = await pg.evaluate("sfcT.maps.pairs().length"); await pg.screenshot(path=f"{OUT}/look-{l}.png")
                 check(f"look_{l}", n >= 1, n); await close(ctx, pg, f"look_{l}")
-        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, mislead, agree, pipes, credits, backup, match, match_panel, match_goto, looks):
+        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, mislead, agree, pipes, credits, backup, match, match_quick, match_panel, match_goto, looks):
             if only and f.__name__ not in only.split(','): continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, f"{type(e).__name__}: {str(e)[:300]}")
