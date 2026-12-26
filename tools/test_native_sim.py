@@ -11,6 +11,7 @@ from what it kept, and after iOS "clears website storage" the spots and log come
 import asyncio, base64, io, json, sys, tempfile
 from pathlib import Path
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 from PIL import Image
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -101,7 +102,7 @@ async def run():
             await route.fulfill(status=200, body=body, headers={"Content-Type": ct, "Access-Control-Allow-Origin": "*"})
         await ctx.route(lambda u: ("gis.charttools.noaa.gov" in u or "gis.ngdc.noaa.gov" in u) and "/identify" not in u, tiles)
 
-        pg = await ctx.new_page(); pg.set_default_timeout(25000)
+        pg = await ctx.new_page(); patient.limit(pg, 25000)
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
         pg.on("console", lambda m: errs.append(m.type + ": " + m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text else None)
         pg.on("request", lambda r: reqs.append(r.url))
@@ -161,7 +162,7 @@ async def run():
         # 3. restore a backup: marks + a catch with a photo, then the app writes its saved copy
         bk = Path(tempfile.mkdtemp()) / "backup.json"; bk.write_text(json.dumps(BACKUP))
         await pg.evaluate("document.querySelector('#btnSet').click()"); await pg.wait_for_timeout(300)
-        async with pg.expect_file_chooser() as fc:
+        async with pg.expect_file_chooser(timeout=25000) as fc:
             await pg.click("#setRestore")
         await (await fc.value).set_files(str(bk))
         t = await toast_until("Restored"); out["restore_toast"] = t

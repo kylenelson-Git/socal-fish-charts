@@ -2,7 +2,7 @@
    and Settings, open as full pages in the Home look (Round 8 board D), made of cards a thumb can tap; each card shows today's
    numbers and opens, in place, the detail the app already has (the same boxes, moved, never changed). A bar along the bottom of
    Home and the pages (board A) moves between sections; the map keeps its own look, with a Home button and a chat bubble in its top bar.
-   Its own piece (Bennett's rule): home.js starts it (window.sfcPagesStart) and asks it to draw a section; each part has its own
+   Its own piece: home.js starts it (window.sfcPagesStart) and asks it to draw a section; each part has its own
    switch in app.js (CFG.pages: frame, plan, trip), and a part switched off is exactly as in v0.29.1. A mistake in here takes the
    pages out (everything moved goes back) and Home shows that section the old way. Only finished sections are pages: Log book,
    Groups and Settings open as before until their slices are built. Tests: tools/test_pages.py. */
@@ -18,7 +18,7 @@ window.sfcPagesStart = (A, H) => {
   const DARK = ':where(html:not([data-sd="day"]):not([data-sd="sun"]) #hpage)', DARK_ID = 'html:not([data-sd="day"]):not([data-sd="sun"]) #hpage';
   if (!ON.frame && !ON.plan) return null;
 
-  // ---------- Bennett's rule: everything changed outside this file is put back by uninstall() ----------
+  // ---------- the own-piece rule: everything changed outside this file is put back by uninstall() ----------
   let dead = false;
   const undo = [];
   function uninstall() {
@@ -161,7 +161,7 @@ window.sfcPagesStart = (A, H) => {
   // controls are the old card's own elements, moved, so every handler in app.js and home.js keeps working and saves at once; app.js's
   // setOpen() still fills them in and its setClose() still says where to go back to (home.js, 'setClosed'). The emptied card is kept out of
   // sight while the page is in (body.hseton). Its own switch (CFG.pages.settings, needs frame): off is the old card exactly as before. Its own
-  // undo (Bennett's rule): a mistake in here puts every part back in the old card in its order and takes only this page out; the other
+  // undo (the own-piece rule): a mistake in here puts every part back in the old card in its order and takes only this page out; the other
   // pages go on, and Settings opens the old way. Tests: tools/test_settings_page.py.
   function buildSettings() {
     const sundo = []; let gone = false;
@@ -295,7 +295,7 @@ window.sfcPagesStart = (A, H) => {
   // while the page is up (a step in the phone's history, so the back swipe returns to the list), and goes back to its own place under
   // <body> when the page hides, so a card opened from the map still shows there. No groups and no friends: one card says what a group is,
   // with New group, Add a friend and Join a group. Its own switch (CFG.pages.groups, needs frame): off is the old sheet exactly. Its own
-  // undo (Bennett's rule): a mistake in here puts every part back in #crewSec in its order and takes only this page out. Tests:
+  // undo (the own-piece rule): a mistake in here puts every part back in #crewSec in its order and takes only this page out. Tests:
   // tools/test_groups_page.py.
   function buildGroups() {
     const gundo = []; let gone = false;
@@ -412,6 +412,7 @@ window.sfcPagesStart = (A, H) => {
     const on = force != null ? force : !open[k]; open[k] = on;
     c.classList.toggle('open', on); c.querySelector('.hcbtn').setAttribute('aria-expanded', String(on)); c.querySelector('.hcbody').hidden = !on;
     if (on) drawNone(k);
+    if (on && k === 'wind') A.freshWind(true);   // "Tap to load a new one" does, when it's an hour old (W1)
   }
   function drawNone(k) {   // a card opened on a part that has nothing to show right now says so, in its words
     const body = cardsWere && cardsWere[k]; if (!body) return;
@@ -512,13 +513,14 @@ window.sfcPagesStart = (A, H) => {
     const c = A.landHead();
     if (!c) { setCard('counts', line('', state() === 'loading' ? 'Loading…' : A.noSea('landings') || 'Counts didn’t load'), ''); return; }
     if (c.off) { setCard('counts', line('', 'Counts are off in Layers'), ''); return; }
+    if (c.pausedOnly) { setCard('counts', line('', 'Fish counts are paused'), ''); return; }   // the switch is off, and there were no last counts to keep
     if (c.none) { setCard('counts', line('', 'No landing near this harbor'), ''); return; }
     const recent = c.day === 'Today' || c.day === 'Yesterday';
-    setCard('counts', (c.top && c.topN && window.sfcFish ? `<span class="hcline">${window.sfcFish.img(c.topN, 40, 'hcart')}${esc(c.top)}</span>` : line('', c.top || 'No fish counted yet')) + `<span class="hcsub${recent ? '' : ' old'}">${esc(c.n)}, ${esc(c.day)}, ${c.boats} boat${c.boats === 1 ? '' : 's'}</span>`, '');
+    setCard('counts', (c.top && c.topN && window.sfcFish ? `<span class="hcline">${window.sfcFish.img(c.topN, 40, 'hcart')}${esc(c.top)}</span>` : line('', c.top || 'No fish counted yet')) + `<span class="hcsub${recent ? '' : ' old'}">${esc(c.n)}, ${esc(c.day)}, ${c.boats} boat${c.boats === 1 ? '' : 's'}</span>` + (c.paused ? `<span class="hcsub">${esc(c.paused)}</span>` : ''), '');   // the fish counts switch is off: the last counts, and one line
   }
   function drawOffline() {
-    const rec = store.get('boat', null), p = H.port(), ok = !!(rec && p && rec.port === p.n);
-    setCard('offline', ok ? line('', 'Map saved') + `<span class="hcsub">${esc(A.whenTxt(rec.at))}, ${rec.nm} nm</span>` : `<span class="hcline old">Map not saved</span><span class="hcsub">Save it on Wi-Fi before a trip</span>`, '');
+    const rec = store.get('boat', null), p = H.port(), ok = !!(rec && p && rec.port === p.n), part = ok && rec.failed > rec.n * .1;   // (app.js: partSaved)
+    setCard('offline', part ? `<span class="hcline old">Map partly saved</span><span class="hcsub">${(rec.n - rec.failed).toLocaleString('en-US')} of ${rec.n.toLocaleString('en-US')} map tiles, ${esc(A.whenTxt(rec.at))}</span>` : ok ? line('', 'Map saved') + `<span class="hcsub">${esc(A.whenTxt(rec.at))}, ${rec.nm} nm</span>` : `<span class="hcline old">Map not saved</span><span class="hcsub">Save it on Wi-Fi before a trip</span>`, '');
   }
   function drawChart() {
     if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : A.noSea() || BAD), ''); return; }

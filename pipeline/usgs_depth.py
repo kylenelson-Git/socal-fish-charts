@@ -9,6 +9,11 @@ Bank). So each spot takes whichever model has more fine detail there, with a gra
 mosaic wherever the USGS model has no data (Mexico). Where a tile borders one that isn't built (deeper water, Mexico), the blend
 fades to NOAA's mosaic at the edge, so it meets the NOAA tiles the app uses there without a step.
 
+Two of the models in NOAA's mosaic count from high water (Ventura to Palos Verdes and the northern islands), so NOAA's side is
+brought to low water before the blend, exactly as the app does with NOAA's own tiles; and at two spots where the USGS model is
+wrong the blend is NOAA's alone. Both lists, with the evidence, are in depth_places.json (Dec 24, 2026). --fix builds again only
+the squares those touch, and marks them in usgs.json (a fifth number), which gives them a new address in the app.
+
 Source: USGS CoNED Topobathymetric Model for the Southern Coast of California and the Channel Islands, 1930-2014 (1 m, NAVD88;
 doi:10.5066/P9UZIYI8), read in pieces straight from NOAA's public copy (Digital Coast, dataset 8658, on AWS): about 140 GB in
 all, and only the parts under the tiles are read. NOAA's side is the same depth mosaic the app uses everywhere else.
@@ -19,7 +24,8 @@ that map tile, 258 x 258 (one extra sample on each side, as NOAA's tiles come), 
 its left; a row's first sample minus the first of the row above; 16-bit wrap-around). Land above 2 m is stored as 2 m: the app
 only needs to know it's land, and it keeps the tiles small (about 10 KB each).
 
-Run (resumable; about an hour on a 2-core machine):   python3 pipeline/usgs_depth.py [--workers 2] [--only x,y,...] [--limit N]
+Run (resumable; about an hour on a 2-core machine):   python3 pipeline/usgs_depth.py [--workers 2] [--only x,y;x,y;...] [--limit N]
+     after a change to depth_places.json (raise REV first):        python3 pipeline/usgs_depth.py --fix
 """
 import argparse, concurrent.futures as cf, datetime as dt, io, json, math, multiprocessing as mp, os, struct, sys, threading, time, urllib.parse, urllib.request, zlib
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
@@ -39,6 +45,9 @@ MARG = 48                             # canvas margin in zoom-16 pixels: room fo
 CAN = 1024 + 2 * MARG                 # canvas side: one zoom-14 tile at zoom-16 resolution, plus margins
 REGION = (32.50, -120.35, 34.15, -117.05)   # south, west, north, east: the map's bounds (to 34.1 N), U.S. side
 DEPTH_M = -122.0                      # build where any water is shallower than this (400 ft)
+PLACES = json.load(open(os.path.join(HERE, "depth_places.json"))); TIDE = PLACES["tide"]
+REV = 1                               # raise it by one each time --fix builds squares again: the app asks for them under a new address
+PAUSE = 4.0                           # seconds between requests to NOAA with --fix, one at a time
 FADE = 64                             # canvas pixels (about 128 m) over which the blend fades to NOAA at an unbuilt neighbor
 
 
@@ -199,6 +208,44 @@ def candidates():
     return out
 
 
+# ---------- where NOAA's depths need help (depth_places.json; web/depth.js does the same to NOAA's tiles) ----------
+def in_any(boxes, lat, lon):
+    m = np.zeros(np.shape(lat), bool)
+    for s, w, n, e in boxes: m |= (lat >= s) & (lat <= n) & (lon >= w) & (lon <= e)
+    return m
+
+
+def high_water(lat, lon): return in_any(TIDE["in"], lat, lon) & ~in_any(TIDE["notIn"], lat, lon)
+
+
+def low_water(z, lat, lon):
+    """NOAA's elevations (meters) measured from low water: where a model counts from high water, water is shallower by the tide,
+    never by so much that it turns to land (a quarter meter at least). Land and missing data stay as they are."""
+    up = TIDE["quarterMeters"] / 4
+    with np.errstate(invalid="ignore"): return np.where(high_water(lat, lon) & (z < 0), np.minimum(-.25, z + up), z)
+
+
+def wet(q, before):
+    """Quarter-meters, after the correction and before it: what was water stays water (at least a quarter of a meter), also where the blend crosses zero."""
+    return np.where((before < 0) & (q >= 0), -1, q)
+
+
+def noaa_only(lat, lon):
+    """The USGS model's share allowed at each spot: 0 in the places it is wrong, back to 1 over the same 128 m as at an unbuilt neighbor."""
+    k = np.ones(np.shape(lat))
+    for p in PLACES["noaaInstead"]["places"]:
+        s, w, n, e = p["box"]; c = 111120 * np.cos(np.radians((s + n) / 2))
+        dy = np.maximum(np.maximum(s - lat, lat - n), 0) * 111120; dx = np.maximum(np.maximum(w - lon, lon - e), 0) * c
+        k = np.minimum(k, np.clip(np.hypot(dx, dy) / 128, 0, 1))
+    return k
+
+
+def near_fix(x, y):   # does either list touch this zoom-14 square, its one-sample edge or the fade around it?
+    s, w, n, e = tile_ll(14, x, y); m = .0015   # about 160 m
+    la, lo = np.meshgrid(np.linspace(s - m, n + m, 81), np.linspace(w - m, e + m, 81), indexing="ij")
+    return bool(high_water(la, lo).any() or (noaa_only(la, lo) < 1).any())
+
+
 # ---------- one zoom-14 tile ----------
 def rough(z, px):   # fine detail (meters): what's left after a ~8 m blur, averaged over ~12 m
     hp = z - gaussian_filter(z, 4 / px); return np.sqrt(gaussian_filter(hp * hp, 6 / px))
@@ -251,6 +298,27 @@ def usgs_canvas(mx, my):
     return np.where(cnt > 0, np.nansum(S, 0) / np.maximum(cnt, 1), np.nan).astype(np.float32)
 
 
+def noaa_square(x, y, bb):   # NOAA's side of one square: from the blocks fetch_noaa() saved, or asked for alone
+    f = os.path.join(WORK, "noaa", f"{x // BLOCK}_{y // BLOCK}.npy")
+    if not os.path.exists(f): return noaa_grid(bb, CAN // 2, CAN // 2)
+    i, j = (x % BLOCK) * 512, (y % BLOCK) * 512; return np.array(np.load(f, mmap_mode="r")[j:j + CAN // 2, i:i + CAN // 2])
+
+
+BLOCK = 4   # squares on a side in one request with --fix: a sixteenth of the requests, the same pixels
+def fetch_noaa(squares):
+    """NOAA's mosaic under these squares, 16 to a request, one at a time with a pause. Kept in WORK, so a run that stops asks for nothing twice."""
+    d = os.path.join(WORK, "noaa"); os.makedirs(d, exist_ok=True); want = sorted({(x // BLOCK, y // BLOCK) for x, y in squares}); n = 0
+    side = BLOCK * 512 + MARG
+    for bx, by in want:
+        f = os.path.join(d, f"{bx}_{by}.npy")
+        if os.path.exists(f): continue
+        if n: time.sleep(PAUSE)
+        gx, gy = bx * BLOCK * 1024 - MARG, by * BLOCK * 1024 - MARG; w = 2 * side * P16
+        g = noaa_grid((-WORLD / 2 + gx * P16, WORLD / 2 - gy * P16 - w, -WORLD / 2 + gx * P16 + w, WORLD / 2 - gy * P16), side, side, tries=2); n += 1
+        with open(f + ".tmp", "wb") as fh: np.save(fh, g)
+        os.replace(f + ".tmp", f); print(f"NOAA block {bx},{by} ({n} requests this run, {len(want)} blocks in all)", flush=True)
+
+
 def build(x14, y14, built):
     t0 = time.time()
     gx0, gy0 = x14 * 1024 - MARG, y14 * 1024 - MARG
@@ -259,15 +327,20 @@ def build(x14, y14, built):
     lat_c = float(np.degrees(2 * math.atan(math.exp(my_1[CAN // 2] / R_EARTH)) - math.pi / 2)); px = P16 * math.cos(math.radians(lat_c))   # ground meters per pixel
     # NOAA's mosaic at zoom-15 resolution (its own data is 10-30 m), spread to the canvas by bilinear interpolation
     bb = (-WORLD / 2 + gx0 * P16, WORLD / 2 - (gy0 + CAN) * P16, -WORLD / 2 + (gx0 + CAN) * P16, WORLD / 2 - gy0 * P16)
-    nq = noaa_grid(bb, CAN // 2, CAN // 2)
+    nq = noaa_square(x14, y14, bb)
+    qx = -WORLD / 2 + (gx0 + 2 * np.arange(CAN // 2) + 1) * P16; qy = WORLD / 2 - (gy0 + 2 * np.arange(CAN // 2) + 1) * P16
+    n0 = nq; nq = low_water(nq, *merc2ll(*np.meshgrid(qx, qy))).astype(np.float32)
     f = np.clip((np.arange(CAN) - .5) / 2, 0, CAN // 2 - 1.001); k = f.astype(int); t = f - k
-    N = (nq[k][:, k] * (1 - t)[None, :] + nq[k][:, k + 1] * t[None, :]) * (1 - t)[:, None] + (nq[k + 1][:, k] * (1 - t)[None, :] + nq[k + 1][:, k + 1] * t[None, :]) * t[:, None]
+    spread = lambda q: (q[k][:, k] * (1 - t)[None, :] + q[k][:, k + 1] * t[None, :]) * (1 - t)[:, None] + (q[k + 1][:, k] * (1 - t)[None, :] + q[k + 1][:, k + 1] * t[None, :]) * t[:, None]
+    N = spread(nq); same = np.array_equal(nq, n0, equal_nan=True); N0 = N if same else spread(n0)
     U = usgs_canvas(MX, MY)
     okU, okN = np.isfinite(U), np.isfinite(N)
     # whichever model has more fine detail at each spot, handed off gradually
-    Rn = rough(np.where(okN, N, 0), px); Ru = rough(np.where(okU, U, np.where(okN, N, 0)), px)
+    Rn = rough(np.where(okN, N0, 0), px); Ru = rough(np.where(okU, U, np.where(okN, N0, 0)), px)   # by NOAA's own numbers: the correction moves no hand-off
     w = 1 / (1 + np.exp(-3 * np.log((Ru + 2e-4) / (Rn + 2e-4)))); w = np.where(okU, w, 0.0)
     w = gaussian_filter(w, 20 / px); w = np.where(okU, w, 0.0)
+    if any(b[0] < np.degrees(2 * np.arctan(np.exp(my_1[0] / R_EARTH)) - math.pi / 2) + .002 and b[2] > np.degrees(2 * np.arctan(np.exp(my_1[-1] / R_EARTH)) - math.pi / 2) - .002
+           and b[1] < np.degrees(mx_1[-1] / R_EARTH) + .002 and b[3] > np.degrees(mx_1[0] / R_EARTH) - .002 for b in (p["box"] for p in PLACES["noaaInstead"]["places"])): w = w * noaa_only(*merc2ll(MX, MY))
     # fade to NOAA toward any neighbor that isn't built, so the edge meets NOAA's own tiles
     which = (np.floor((np.arange(CAN) - MARG) / 1024)).astype(int)   # -1, 0, 1: neighbor column/row each canvas pixel falls in
     unb = np.zeros((CAN, CAN), bool)
@@ -275,12 +348,14 @@ def build(x14, y14, built):
         for dx in (-1, 0, 1):
             if (dx or dy) and (x14 + dx, y14 + dy) not in built: unb |= (which[:, None] == dy) & (which[None, :] == dx)
     if unb.any(): w *= np.clip(distance_transform_edt(~unb) / FADE, 0, 1)
-    E = np.where(okN, np.where(okU, w * U + (1 - w) * N, N), np.where(okU, U, np.nan))
+    blend = lambda M: np.where(okN, np.where(okU, w * U + (1 - w) * M, M), np.where(okU, U, np.nan))
+    E = blend(N); E0 = E if same else blend(N0)   # E0: as if NOAA's were left alone, to keep its water water
     if not np.isfinite(E[MARG:-MARG, MARG:-MARG]).any(): return None
     res = {"x": x14, "y": y14, "kids": 0, "z14": False}
 
-    def write(z, x, y, g):
+    def write(z, x, y, g, g0):
         q = np.where(np.isfinite(g), np.clip(np.round(g * 4), -32767, 8), -32768).astype(np.int32)   # land above 2 m stored as 2 m
+        q = wet(q, np.round(g0 * 4))
         d = np.empty_like(q); d[:, 1:] = q[:, 1:] - q[:, :-1]; d[:, 0] = q[:, 0] - np.r_[0, q[:-1, 0]]
         raw = ((d + 32768) % 65536 - 32768).astype("<i2").tobytes()
         dd = os.path.join(OUT, str(z), str(x)); os.makedirs(dd, exist_ok=True)
@@ -293,11 +368,11 @@ def build(x14, y14, built):
         for cy in (0, 1):
             for cx in (0, 1):
                 a0y, a0x = MARG + cy * 512 - 2, MARG + cx * 512 - 2
-                g = np.nanmean(E[a0y:a0y + 516, a0x:a0x + 516].reshape(258, 2, 258, 2), axis=(1, 3))
+                g, g0 = (np.nanmean(e[a0y:a0y + 516, a0x:a0x + 516].reshape(258, 2, 258, 2), axis=(1, 3)) for e in (E, E0))
                 if not np.isfinite(g).any(): continue   # nothing there at all (all land is still written: NOAA's tile next door may call some of it water)
-                write(15, 2 * x14 + cx, 2 * y14 + cy, g); res["kids"] |= 1 << (cy * 2 + cx)
+                write(15, 2 * x14 + cx, 2 * y14 + cy, g, g0); res["kids"] |= 1 << (cy * 2 + cx)
         if res["kids"]:
-            a0 = MARG - 4; write(14, x14, y14, np.nanmean(E[a0:a0 + 1032, a0:a0 + 1032].reshape(258, 4, 258, 4), axis=(1, 3))); res["z14"] = True
+            a0 = MARG - 4; write(14, x14, y14, *(np.nanmean(e[a0:a0 + 1032, a0:a0 + 1032].reshape(258, 4, 258, 4), axis=(1, 3)) for e in (E, E0))); res["z14"] = True
     inner = (slice(MARG, -MARG), slice(MARG, -MARG)); water = (E[inner] < -.5)
     res.update(water=round(float(water.mean()), 3), usgs=round(float((w[inner][water] > .5).mean()), 3) if water.any() else 0,
                diff_ft=round(float(np.nanmedian(np.abs((U - N)[inner][water & okU[inner] & okN[inner]])) * 3.28084), 2) if (water & okU[inner]).any() else None,
@@ -315,24 +390,26 @@ def work(chunk):
         except Exception as e:  # noqa: BLE001
             r = {"x": x, "y": y, "error": f"{type(e).__name__}: {e}"[:300]}
         if r is None: r = {"x": x, "y": y, "kids": 0, "z14": False, "empty": True}
+        r["rev"] = REV
         with open(os.path.join(WORK, f"done.{os.getpid()}.jsonl"), "a") as fh: fh.write(json.dumps(r) + "\n")
         out.append(r)
     return out
 
 
-def load_done():
+def load_done(rev=None):   # rev: only the squares built with this REV (a work folder can hold an earlier run's)
     done = {}
     for fn in os.listdir(WORK):
         if fn.startswith("done.") and fn.endswith(".jsonl"):
             for line in open(os.path.join(WORK, fn)):
                 try: r = json.loads(line)
                 except ValueError: continue
-                if "error" not in r: done[(r["x"], r["y"])] = r
+                if "error" not in r and (rev is None or r.get("rev") == rev): done[(r["x"], r["y"])] = r
     return done
 
 
 def write_index(done):
-    rows = sorted([r["x"], r["y"], r["kids"], 1 if r["z14"] else 0] for r in done.values() if r.get("kids"))
+    was = {tuple(r[:2]): r[4:] for r in json.load(open(INDEX))["tiles"]} if os.path.exists(INDEX) else {}   # a square keeps its fifth number, or phones would go back to its old address
+    rows = sorted([r["x"], r["y"], r["kids"], 1 if r["z14"] else 0] + ([r["rev"]] if r.get("rev") else was.get((r["x"], r["y"]), [])) for r in done.values() if r.get("kids"))
     us = [r["usgs"] for r in done.values() if r.get("kids") and r.get("water")]
     out = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"),
            "src": "USGS CoNED Topobathymetric Model, Southern California and the Channel Islands (1 m), blended with NOAA NCEI's depth mosaic",
@@ -341,27 +418,47 @@ def write_index(done):
     json.dump(out, open(INDEX, "w"), separators=(",", ":")); return out
 
 
+def fix(workers, limit=0):
+    """Build again only the squares depth_places.json touches; the rest of the list and every other file stay as they are."""
+    ix = json.load(open(INDEX)); have = [tuple(r[:2]) for r in ix["tiles"]]; json.dump(have, open(os.path.join(WORK, "candidates.json"), "w"))
+    todo = [c for c in have if near_fix(*c)]; print(f"{len(todo)} of {len(have)} squares to build again", flush=True); done = load_done(REV); left = [c for c in todo if c not in done]
+    left.sort(key=by_usgs_tile); left = left[:limit] if limit else left; fetch_noaa(left); run(left, workers)
+    done = load_done(REV); miss = [c for c in todo if c not in done]
+    if miss: print(f"{len(miss)} left: run it again", flush=True); return
+    want = set(todo)
+    for r in ix["tiles"]:
+        d = done.get(tuple(r[:2])) if tuple(r[:2]) in want else None
+        if d: assert [d["kids"], int(d["z14"])] == r[2:4], ("a square changed shape", r, d); r[4:] = [REV]
+    ix["fixed"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"); json.dump(ix, open(INDEX + ".tmp", "w"), separators=(",", ":")); os.replace(INDEX + ".tmp", INDEX); print("index marked", flush=True)
+
+
+def by_usgs_tile(c):   # neighbors together, so the USGS blocks they share are read once: by USGS tile, then row, then column
+    s, w, n, e = tile_ll(14, *c); la, lo = (s + n) / 2, (w + e) / 2
+    return (next((k for k, (_, (bw, bs, be, bn)) in enumerate(TILES["tiles"]) if bw <= lo <= be and bs <= la <= bn), 999), c[1], c[0])
+
+
+def run(todo, workers):
+    print(f"{len(todo)} left", flush=True)
+    chunks = [todo[i:i + 12] for i in range(0, len(todo), 12)]; t0 = time.time(); n = 0
+    with mp.Pool(workers) as pool:
+        for res in pool.imap_unordered(work, chunks):
+            n += len(res); errs = [r for r in res if "error" in r]
+            print(f"{n}/{len(todo)} in {time.time() - t0:.0f}s" + (f"; errors: {errs[:2]}" if errs else ""), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--workers", type=int, default=2); ap.add_argument("--only", default=""); ap.add_argument("--limit", type=int, default=0)
-    ap.add_argument("--index-only", action="store_true"); a = ap.parse_args()
+    ap.add_argument("--index-only", action="store_true"); ap.add_argument("--fix", action="store_true"); a = ap.parse_args()
     os.makedirs(WORK, exist_ok=True); cpath = os.path.join(WORK, "candidates.json")
+    if a.fix: return fix(a.workers, a.limit)
     if not os.path.exists(cpath): json.dump(candidates(), open(cpath, "w"))
     cand = [tuple(c) for c in json.load(open(cpath))]; print(f"{len(cand)} zoom-14 tiles to build", flush=True)
     if a.index_only: print(write_index(load_done())["stats"]); return
     done = load_done(); todo = [c for c in cand if c not in done]
     if a.only: want = {tuple(map(int, s.split(","))) for s in a.only.split(";")}; todo = [c for c in todo if c in want]
-    # neighbors together, so the USGS blocks they share are read once: by USGS tile, then row, then column
-    def key(c):
-        s, w, n, e = tile_ll(14, *c); la, lo = (s + n) / 2, (w + e) / 2
-        f = next((k for k, (_, (bw, bs, be, bn)) in enumerate(TILES["tiles"]) if bw <= lo <= be and bs <= la <= bn), 999); return (f, c[1], c[0])
-    todo.sort(key=key)
+    todo.sort(key=by_usgs_tile)
     if a.limit: todo = todo[:a.limit]
-    print(f"{len(todo)} left", flush=True)
-    chunks = [todo[i:i + 12] for i in range(0, len(todo), 12)]; t0 = time.time(); n = 0
-    with mp.Pool(a.workers) as pool:
-        for res in pool.imap_unordered(work, chunks):
-            n += len(res); errs = [r for r in res if "error" in r]
-            print(f"{n}/{len(todo)} in {time.time() - t0:.0f}s" + (f"; errors: {errs[:2]}" if errs else ""), flush=True)
+    run(todo, a.workers)
     st = write_index(load_done()); print("index:", st["stats"], flush=True)
 
 

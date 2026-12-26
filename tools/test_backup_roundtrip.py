@@ -6,6 +6,7 @@ mark, route, track and catch (with its photo and conditions) came across, and th
 import asyncio, base64, io, json, sys, tempfile
 from pathlib import Path
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 from PIL import Image
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"

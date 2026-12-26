@@ -87,7 +87,7 @@ async def backups(b):
     ctx, pg = await page(b); await restore(pg, backup(marks=own)); m = await saved(pg); check("the_files_own_id_is_kept", ids(m) == ["mzzzzzz9"], m)
     await restore(pg, backup(marks=own)); check("twice_adds_nothing", await saved(pg) == m, await saved(pg))
     await restore(pg, backup(marks=[dict(OLD[1], id="mzzzzzz9")])); check("one_already_here_by_id_is_skipped", await saved(pg) == m, await saved(pg))
-    await restore(pg, backup(marks=[dict(OLD[0], id="maaaaaa1", name="Other")])); check("one_already_here_by_position_is_skipped", await saved(pg) == m, await saved(pg)); await ctx.close()
+    await restore(pg, backup(marks=[dict(OLD[0], id="maaaaaa1")])); check("one_already_here_by_position_and_name_is_skipped", await saved(pg) == m, await saved(pg)); await restore(pg, backup(marks=[dict(OLD[0], id="maaaaaa1", name="Other")])); check("another_spot_at_the_same_place_comes_in", ids(await saved(pg)) == ["mzzzzzz9", "maaaaaa1"], await saved(pg)); await ctx.close()
     bad = [dict(OLD[0], id="<img src=x onerror=boom()>"), dict(OLD[1], id=7), dict(OLD[2], id="m" + "9" * 300), dict(OLD[3], id="msame001"), {"name": "Fifth", "lat": 32.5, "lon": -117.5, "type": "pin", "t": "", "id": "msame001"}, dict(OLD[0], id="__proto__", lat=32.51)]
     ctx, pg = await page(b); await restore(pg, backup(marks=bad)); m = await saved(pg); check("a_bad_or_repeated_id_loses_no_spot", len(m) == 6 and good(m) and ids(m)[3] == "msame001", m); await ctx.close()
 

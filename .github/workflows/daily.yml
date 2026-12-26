@@ -49,7 +49,7 @@ jobs:
   fresh:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5   # 3 until Dec 24: past this nothing is built, so it leaves room for the pick's own 2 minutes
     outputs:
       go: ${{ steps.age.outputs.go }}
       ref: ${{ steps.pick.outputs.ref }}
@@ -73,13 +73,14 @@ jobs:
           echo "Live data built $built, $age minutes ago."
           if [ "$age" -ge "$MAX_AGE_MIN" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; else echo "go=false" >> "$GITHUB_OUTPUT"; fi
       # Which commit to build (tools/gated_commit.py): a push uses its own commit. Every other run uses main's newest commit if its
-      # push run passed (that run included the test gate); if that run failed or is still going, the newest commit whose push run
-      # passed; if it was cancelled or is missing, the newest commit with the gate run on it here, unless an earlier data run already
+      # push run passed (that run included the test gate); if that run failed or is still going, the newest other commit that
+      # passed it, in its push run or in a data run; if it was cancelled or is missing, the newest commit with the gate run on it here, unless an earlier data run already
       # passed the gate on it. Nothing found, or GitHub's answer unreadable: the newest commit, and the build runs the gate itself.
       # The log and the run's summary page say which commit and why.
       - id: pick
         if: steps.age.outputs.go == 'true'
         continue-on-error: true
+        timeout-minutes: 2   # a GitHub that answers a byte at a time: the build goes on with the commit that started the run and runs the gate
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/gated_commit.py
@@ -125,12 +126,20 @@ jobs:
       # Each feed's last good download and its status (pipeline/in) ride from run to run, so a feed that won't download
       # today falls back to its own last good copy instead of a different product (fetch.py). A new copy is saved every run.
       - name: Last good copies of the NOAA feeds
-        if: env.SFC_LANE != 'quick'   # (the quick lane's now.py keeps nothing between runs)
+        if: env.SFC_LANE != 'quick'   # (the quick lane's now.py keeps only the buoys, below)
         uses: actions/cache@v5
         with:
           path: pipeline/in
           key: feeds-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: feeds-
+      # The buoys' recent readings (pipeline/ndbc_all.py, under a megabyte), so a run reads NDBC's 3 newest files, not one for each of 43 stations.
+      # Every lane keeps it. Without it a run just reads more.
+      - name: Buoy readings from the runs before
+        uses: actions/cache@v5
+        with:
+          path: pipeline/buoys
+          key: buoys-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: buoys-
       # NASA's PACE water color, an afternoon fill for the water-color map, runs only when SFC_PACE (above) is "1". The Earthdata
       # login reaches pace.py alone, as environment variables. It never fails the build: one log line, and the granules it has
       # already read (pipeline/in/pace, carried by the cache step above) stay in use.
@@ -163,9 +172,12 @@ jobs:
         env:
           SFC_BLEND_FALLBACK: ${{ vars.SFC_BLEND_FALLBACK || '0' }}
           SFC_N21_AWS: ${{ vars.SFC_N21_AWS || '1' }}   # NOAA-21's water color from NOAA's archive on Amazon (pipeline/n21_aws.py). "0": the old copy again, and no NOAA-21-alone map
-          SFC_L3S_NASA: ${{ vars.SFC_L3S_NASA || '0' }}   # "1": NASA's copy of the sharp map when NOAA's server fails (pipeline/l3s_nasa.py). The login is handed over only then, and only to fetch.py
-          EARTHDATA_USERNAME: ${{ vars.SFC_L3S_NASA == '1' && secrets.EARTHDATA_USERNAME || '' }}
-          EARTHDATA_PASSWORD: ${{ vars.SFC_L3S_NASA == '1' && secrets.EARTHDATA_PASSWORD || '' }}
+          SFC_L3S_NASA: ${{ vars.SFC_L3S_NASA || '0' }}   # "1": NASA's copy of the sharp map, asked first (SFC_NASA_FIRST below) (pipeline/l3s_nasa.py). The login is handed over only then, and only to fetch.py
+          SFC_NDBC_ONLY: ${{ vars.SFC_NDBC_ONLY || '1' }}   # currents and buoys from NOAA's buoy center only (pipeline/polite.py). "0": its West Coast servers first again
+          SFC_MUR_NASA: ${{ vars.SFC_MUR_NASA || '0' }}   # "1": NASA's own copy of the gap-free blend, asked first (SFC_NASA_FIRST below) (pipeline/mur_nasa.py), with the same login
+          SFC_NASA_FIRST: ${{ vars.SFC_NASA_FIRST || '1' }}   # each of those two maps, with its switch on, is asked at NASA first and at NOAA only when NASA fails or is late. "0": NOAA first again
+          EARTHDATA_USERNAME: ${{ (vars.SFC_L3S_NASA == '1' || vars.SFC_MUR_NASA == '1') && secrets.EARTHDATA_USERNAME || '' }}
+          EARTHDATA_PASSWORD: ${{ (vars.SFC_L3S_NASA == '1' || vars.SFC_MUR_NASA == '1') && secrets.EARTHDATA_PASSWORD || '' }}
         run: |
           set +e
           rm -f /tmp/sfc-dead-hosts.txt   # servers found dead this run (fetch.py, currents.py and now.py skip them)
@@ -188,6 +200,14 @@ jobs:
       - name: Surface currents, buoy readings, the wind map, live bait, the landings' fish counts, Baja and hurricanes
         if: env.SFC_LANE != 'quick'
         working-directory: pipeline
+        # The fish counts switch (pipeline/landings.py, plans/fishcount-switch.md) is the repository variable SFC_FISH_COUNTS (Settings >
+        # Secrets and variables > Actions > Variables), so it needs no release. Not set: on, the landings' counts are read from the Fish
+        # Reports Network. "0" pauses them from the next hourly build: no request to those sites; the last counts stay up with their date,
+        # marked paused. One place for the beta, the iPhone app and the paid app, which all read this site's data/landings.json. Only this
+        # step gets it: the test gate runs in the same job, on counts that are on.
+        env:
+          SFC_FISH_COUNTS: ${{ vars.SFC_FISH_COUNTS || '1' }}
+          SFC_NDBC_ONLY: ${{ vars.SFC_NDBC_ONLY || '1' }}   # buoys and currents from NOAA's buoy center only (pipeline/polite.py)
         run: |
           timeout 420 python3 currents.py || echo "::warning::No current data this run"
           timeout 300 python3 model_currents.py || echo "::warning::No model currents for the outer waters this run"
@@ -204,6 +224,8 @@ jobs:
       - name: Buoy readings only (the outside data timer's quick lane)
         if: env.SFC_LANE == 'quick'
         working-directory: pipeline
+        env:
+          SFC_NDBC_ONLY: ${{ vars.SFC_NDBC_ONLY || '1' }}
         run: |
           timeout 420 python3 now.py || echo "::warning::No buoy readings this run"
           python3 polite.py --end || echo "::warning::No NOAA request count this run"

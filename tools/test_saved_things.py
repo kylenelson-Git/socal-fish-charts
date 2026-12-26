@@ -63,7 +63,7 @@ async def undo(pg): await pg.evaluate("document.querySelector('#toast .undo').cl
 async def drop(pg, name, lat):   # a new spot, the way the map does it
     await pg.evaluate("a => { sfcT.short.open({ lat: a, lon: -117.31 }); }", lat); await pg.wait_for_timeout(250)
     await pg.evaluate("document.querySelector('#readout .types button[data-type=fish]').click()"); await pg.wait_for_timeout(120)
-    await pg.evaluate("document.querySelector(`#markList li[data-id=\"${__told.at(-1).id}\"] [data-ed]`).click()")
+    await pg.evaluate("document.querySelector('#markList li:last-child [data-ed]').click()")
     await pg.evaluate("n => { const li = document.querySelector('#markList li input').closest('li'); li.querySelector('input').value = n; li.querySelector('[data-ok]').click(); }", name); await pg.wait_for_timeout(120)
 async def edit(pg, name, to=None, icon=None):
     await row(pg, name, "ed"); await finish(pg, to, icon)
@@ -116,7 +116,7 @@ async def catches(b):
     await pg.evaluate("sfcT.short.open({ lat: 32.65, lon: -117.31 })"); await pg.wait_for_timeout(250); await pg.evaluate("document.querySelector('#logIt').click()"); await pg.wait_for_timeout(300)
     await pg.evaluate("document.querySelector('#lfSave').click()"); await done(); t = await told(pg); new = t[0][1] if t else None; check("a_new_catch", t == [["catch", new, "add", "person"]] and bool(new), t)
     await undo(pg); await pg.wait_for_timeout(300); t = await told(pg); check("undo_right_after_logging_is_a_delete", t == [["catch", new, "delete", "person"]], t)
-    await pg.evaluate("sfcT.DB.put = () => Promise.reject(new Error('full')); 0"); await pg.evaluate("sfcT.v036.edit('c2')"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#lfSave').click()"); await pg.wait_for_timeout(600)
+    await pg.evaluate("sfcT.DB.put = sfcT.DB.mend = () => Promise.reject(new Error('full')); 0"); await pg.evaluate("sfcT.v036.edit('c2')"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#lfSave').click()"); await pg.wait_for_timeout(600)
     check("a_catch_that_didnt_save_tells_nothing", await told(pg) == [] and not await pg.evaluate("document.querySelector('#logForm').hidden"))
     await ctx.close()
     # what the app works out by itself: an older catch with no moon or light saved

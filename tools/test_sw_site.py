@@ -55,7 +55,7 @@ class Site:   # one site: `say` changes answers, path -> (status, type, body, he
         if p == "/other/app.js": return 200, "text/javascript", f"window.__other = '{s.build}';".encode(), {}
         if p.startswith("/api/") or p == "/switches.json" or p.startswith("/data/other/"): return 200, "application/json", json.dumps({"n": len(s.asked)}).encode(), {}
         if p == "/sw.js":
-            t = free(p)[2].decode().replace(LINE, f"const SITE = {json.dumps({'build': s.build, 'files': EXTRA, 'skip': SKIP})};"); t = t.replace(SUMS, "const SUMS = " + json.dumps({f: hashlib.sha256(s.usual("/" + f)[2]).hexdigest() for f in ("app.js", "home.js", "app.css")}) + ";") if s.sums else t; r = 200, "text/javascript", t.encode(), {}
+            t = free(p)[2].decode().replace('CALM = 8000', 'CALM = 1500').replace(LINE, f"const SITE = {json.dumps({'build': s.build, 'files': EXTRA, 'skip': SKIP})};"); t = t.replace(SUMS, "const SUMS = " + json.dumps({f: hashlib.sha256(s.usual("/" + f)[2]).hexdigest() for f in ("app.js", "home.js", "app.css")}) + ";") if s.sums else t; r = 200, "text/javascript", t.encode(), {}
             if s.after: s.build, s.after = s.after, None
             return r
         if p in ("/", "/privacy", "/licenses"): return (*free(p if p == "/" else p + ".html"), {})
@@ -67,6 +67,7 @@ class Site:   # one site: `say` changes answers, path -> (status, type, body, he
         x = s.say.get(p); return x(s.usual(p)) if callable(x) else x or s.usual(p)
 
 GET = """async p => { try { const r = await fetch(p, { cache: 'no-cache' }), t = await r.text(); return { st: r.status, saved: r.headers.get('X-SFC-Saved'), set: (/set (b\\d)/.exec(t) || [])[1] || null, n: t.length, head: t.slice(0, 60), js: (() => { try { return JSON.parse(t); } catch (e) { return null; } })() }; } catch (e) { return { st: 0 }; } }"""
+INUSE = """async () => { let best = null; for (const k of await caches.keys()) if (k.startsWith('sfc-shell-')) { const c = await caches.open(k), m = await c.match('/sfc-set.json'), n = m && (await m.json()).n; if (m && (!best || n > best.n)) best = { n, k, l: (await c.keys()).map(r => new URL(r.url).pathname) }; } return best; }"""   # the set in use: the marked one with the highest number
 KEPT = "async () => { const o = {}; for (const k of await caches.keys()) o[k] = (await (await caches.open(k)).keys()).map(r => new URL(r.url).pathname); return o; }"
 REG = """async () => { await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }); await Promise.race([navigator.serviceWorker.ready, new Promise(f => setTimeout(f, 20000))]); for (let i = 0; i < 100 && !navigator.serviceWorker.controller; i++) await new Promise(f => setTimeout(f, 100)); return !!navigator.serviceWorker.controller; }"""
 UPD = """async () => { const r = await navigator.serviceWorker.getRegistration(), was = r.active; try { await r.update(); } catch (e) { return 'no'; } const w = r.installing || r.waiting; if (!w) return r.active === was ? 'none' : 'activated';
@@ -76,7 +77,7 @@ BLANK = "blank"   # a page with nothing on it: the worker alone is tested
 async def start(b, site):
     ctx = await b.new_context(); pg = await ctx.new_page(); pg.set_default_timeout(60000)
     await pg.goto(site.url + BLANK); ok = await pg.evaluate(REG); return ctx, pg, ok
-shell = lambda k: next((x for x in k if x.startswith("sfc-shell-")), "")
+shell = lambda k: next((x for x in k if x.startswith("sfc-shell-") and "/sfc-set.json" in k[x]), "")   # a set without its mark is never in use
 
 async def pages(b):
     s = Site(); s.say["/data/app.json"] = (401, "application/json", b'{"error":"signin"}', {}); s.say["/data/usgs.json"] = (402, "application/json", b'{"error":"plan"}', {})
@@ -103,23 +104,27 @@ async def first_install(b):   # an app that opens offline without its spots or a
     s = Site(); s.say["/data/app.json"] = (503, "text/plain", b"x", {}); ctx = await b.new_context(); pg = await ctx.new_page(); await pg.goto(s.url + BLANK); r = await pg.evaluate(INST); check("nor_with_todays_file_failed", r == "redundant", r); await ctx.close(); s.srv.shutdown()
     s = Site(); ctx = await b.new_context(); pg = await ctx.new_page(); await pg.goto(s.url + BLANK); await pg.evaluate("caches.open('another-app').then(c => c.put('/data/zones.json', new Response('{\"theirs\":1}')))"); s.say["/data/zones.json"] = (500, "text/plain", b"x", {})
     r = await pg.evaluate(INST); check("another_apps_copy_doesnt_count", r == "redundant", r); await ctx.close(); s.srv.shutdown()
-    def slow(x): time.sleep(33); return x
+    wait = [25]   # (30 seconds with nothing at all arriving is a download that has stopped)
+    def slow(x): time.sleep(wait[0]); return x
     s = Site(); s.say["/data/zones.json"] = slow; ctx = await b.new_context(); pg = await ctx.new_page(); await pg.goto(s.url + BLANK); r = await pg.evaluate(INST); k = await pg.evaluate(KEPT); check("a_slow_one_is_waited_for", r == "activated" and "/data/zones.json" in k[shell(k)], r)
-    s.build = "b2"; t = time.time(); r = await pg.evaluate(UPD); t = time.time() - t; check("an_update_doesnt_wait_past_30_seconds", r == "activated" and t < 33, [r, t]); s.down = True; r = await pg.evaluate(GET, "/data/zones.json"); check("it_keeps_the_copy_it_had", r["st"] == 200 and r["js"], r["st"]); await ctx.close(); s.srv.shutdown()
+    s.build = "b2"; wait[0] = 36; t = time.time(); r = await pg.evaluate(UPD); t = time.time() - t; check("an_update_doesnt_wait_past_30_seconds", r == "activated" and t < 35, [r, t]); s.down = True; r = await pg.evaluate(GET, "/data/zones.json"); check("it_keeps_the_copy_it_had", r["st"] == 200 and r["js"], r["st"]); await ctx.close(); s.srv.shutdown()
 
-async def wiped(b):   # another app at this address, or the phone itself, threw this version's files away: they come back while there is signal
-    s = Site(); s.sums = True; ctx, pg, _ = await start(b, s); before = await pg.evaluate(KEPT); name = shell(before); wipe = "k => caches.delete(k)"
-    async def whole(n=60):
+async def wiped(b):   # another app at this address, or the phone itself, threw this version's files away: they come back whole at the next opening with signal
+    s = Site(); s.sums = True; ctx, pg, _ = await start(b, s); before = await pg.evaluate(INUSE); name, want = before["k"], set(before["l"]); wipe = "async () => { for (const k of await caches.keys()) if (k.startsWith('sfc-shell-')) await caches.delete(k); }"
+    async def whole(n=120):
+        k = None
         for _ in range(n):
-            k = await pg.evaluate(KEPT)
-            if set(k.get(name, [])) == set(before[name]): return True
+            k = await pg.evaluate(INUSE)
+            if k and want <= set(k["l"]): return True
             await pg.wait_for_timeout(250)
-        return sorted(set(before[name]) - set(k.get(name, [])))[:4]
-    await pg.evaluate(wipe, name); r = await pg.evaluate(GET, "/app.js"); w = await whole(); check("a_wiped_set_comes_back_whole", r["st"] == 200 and w is True, w); s.down = True; r = [(await pg.evaluate(GET, p))["st"] for p in ("/", "/app.js", "/home.js", "/data/mpa.json")]; check("and_opens_with_no_signal", r == [200] * 4, r); s.down = False
-    await pg.evaluate("n => caches.open(n).then(c => c.delete('/home.js'))", name); await pg.evaluate(GET, "/home.js"); w = await whole(); check("so_does_one_file", w is True, w)
-    await pg.evaluate(wipe, name); s.down = True; r = await pg.evaluate(GET, "/app.js"); s.down = False; await pg.wait_for_timeout(300); check("with_no_signal_it_just_fails", r["st"] == 0, r); s.asked.clear(); await asyncio.gather(*[pg.evaluate(GET, p) for p in ("/app.js", "/home.js", "/app.css", "/boot.js")]); w = await whole(); n = s.asked.count("/fish.js"); check("and_the_next_time_it_works_once_for_all", w is True and n == 1, [w, n])
-    await pg.evaluate(wipe, name); s.build = "b2"; await pg.evaluate(GET, "/app.js"); await pg.wait_for_timeout(2500); k = await pg.evaluate(KEPT); check("never_the_next_versions_files_under_this_name", "/app.js" not in k.get(name, []) and "/home.js" not in k.get(name, []), k.get(name, [])[:5])
-    r = await pg.evaluate(UPD); k = await pg.evaluate(KEPT); check("and_the_next_version_comes_as_always", r == "activated" and shell(k).endswith("-b2") and "/app.js" in k[shell(k)], r); await ctx.close(); s.srv.shutdown()
+        return sorted(want - set(k["l"] if k else []))[:4]
+    opened = lambda: pg.goto(s.url + BLANK)
+    await pg.evaluate(wipe); r = await pg.evaluate(GET, "/app.js"); check("meanwhile_the_site_answers", r["st"] == 200, r); await opened(); w = await whole(); check("a_wiped_set_comes_back_whole", w is True, w)
+    await opened(); s.down = True; r = [(await pg.evaluate(GET, p))["st"] for p in ("/", "/app.js", "/home.js", "/data/mpa.json")]; check("and_opens_with_no_signal", r == [200] * 4, r); s.down = False
+    await pg.evaluate("async () => { for (const k of await caches.keys()) if (k.startsWith('sfc-shell-')) await (await caches.open(k)).delete('/home.js'); }"); await opened(); await pg.evaluate(GET, "/home.js"); await opened(); w = await whole(); check("so_does_one_file", w is True, w)
+    await pg.evaluate(wipe); await opened(); s.down = True; r = await pg.evaluate(GET, "/app.js"); check("with_no_signal_it_just_fails", r["st"] == 0, r); await pg.wait_for_timeout(2500); s.down = False; s.asked.clear(); await opened(); await asyncio.gather(*[pg.evaluate(GET, p) for p in ("/app.js", "/home.js", "/app.css", "/boot.js")]); w = await whole(); n = s.asked.count("/fish.js"); check("and_the_next_time_it_works_once_for_all", w is True and n == 1, [w, n])
+    await pg.evaluate(wipe); s.build = "b2"; await pg.evaluate(GET, "/app.js"); await opened(); await pg.wait_for_timeout(4000); k = await pg.evaluate(KEPT); check("never_the_next_versions_files_under_this_name", not [x for x in k if x.startswith(name) and "/app.js" in k[x]], list(k))
+    r = await pg.evaluate(UPD); k = await pg.evaluate(KEPT); check("and_the_next_version_comes_as_always", r in ("activated", "none") and shell(k).endswith("-b2") and "/app.js" in k[shell(k)], [r, list(k)]); await ctx.close(); s.srv.shutdown()
 
 async def right_files(b):   # a delivery server that still hands out one old file under the new number
     s = Site(); s.sums = True; ctx, pg, ok = await start(b, s); sets = lambda: pg.evaluate(f"async () => Promise.all(['/app.js', '/home.js'].map(async p => (await ({GET})(p)).set))"); check("the_right_files_install", ok and await sets() == ["b1", "b1"], ok)
@@ -172,7 +177,7 @@ async def one_set(b):
 async def this_app(b):   # with its own settings: the same files as always, one set, nothing new asked but the worker itself once more
     s = Site(plain=True); sw = free("sw.js")[2].decode(); check("the_marked_line_is_there_once", sw.count(LINE) == 1, sw.count(LINE)); ctx, pg, ok = await start(b, s); k = await pg.evaluate(KEPT)
     ns = {}; files = [f for x in re.findall(r"const (?:FISH|FILES) = \[(.*?)\]", sw, re.S) for f in re.findall(r"'([^']+)'", x)]; want = {("/" + f).replace("/./", "/") for f in files}
-    check("the_same_set_as_always", ok and re.fullmatch(r"sfc-shell-v\d+", shell(k)) and set(k[shell(k)]) == want, [shell(k), sorted(set(k.get(shell(k), [])) ^ want)[:8]])
+    check("the_same_set_as_always", ok and re.fullmatch(r"sfc-shell-v\d+", shell(k)) and set(k[shell(k)]) == want | {"/sfc-set.json"}, [shell(k), sorted(set(k.get(shell(k), [])) ^ want)[:8]])
     asked = [p for p in s.asked if p not in ("/blank", "/favicon.ico")]; twice = {p for p in asked if asked.count(p) > 1}; check("each_file_asked_once", twice <= {"/sw.js"} and set(asked) - {"/sw.js"} <= want, [twice, sorted(set(asked) - want)[:6]])
     r = await pg.evaluate("async () => { for (const k of ['sfc-tiles2', 'sfc-keep', 'sfc-keep-all']) await (await caches.open(k)).put('/tiles/rock/' + k, new Response(k)); }"); s.down = True
     check("rock_tiles_saved_for_the_boat_still_open", [(await pg.evaluate(GET, f"/tiles/rock/{k}"))["head"] for k in ("sfc-tiles2", "sfc-keep", "sfc-keep-all")] == ["sfc-tiles2", "sfc-keep", "sfc-keep-all"], ""); s.down = False

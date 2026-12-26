@@ -58,7 +58,7 @@ async def undo(pg): await pg.evaluate("document.querySelector('#toast .undo').cl
 async def drop(pg, name, lat):   # a new spot, the way the map does it
     await pg.evaluate("a => { sfcT.short.open({ lat: a, lon: -117.31 }); }", lat); await pg.wait_for_timeout(250)
     await pg.evaluate("document.querySelector('#readout .types button[data-type=fish]').click()"); await pg.wait_for_timeout(120)
-    await pg.evaluate("document.querySelector(`#markList li[data-id=\"${__told.at(-1).id}\"] [data-ed]`).click()")
+    await pg.evaluate("document.querySelector('#markList li:last-child [data-ed]').click()")
     await pg.evaluate("n => { const li = document.querySelector('#markList li input').closest('li'); li.querySelector('input').value = n; li.querySelector('[data-ok]').click(); }", name); await pg.wait_for_timeout(120)
 async def edit(pg, name, to=None, icon=None):
     await row(pg, name, "ed"); await finish(pg, to, icon)

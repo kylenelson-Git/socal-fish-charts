@@ -16,16 +16,16 @@
    Start a group from friends: the new group's invite goes inside each picked friend's chat, as a message whose words are the invite
    and its link (what a phone from before v0.30 shows) with the invite itself alongside (g), which this version shows with a Join
    button, also in the iPhone app (where chat isn't shown) on the friend's card and row.
-   Its own piece (Bennett's rule): CFG.friends = false in app.js and none of this runs. Tests: tools/test_friends.py. */
+   Its own piece: CFG.friends = false in app.js and none of this runs. Tests: tools/test_friends.py. */
 window.sfcFriendsStart = A => {
   'use strict';
-  const { $, esc, store, NATIVE, toast, copy, b64u, unb64u, cleanStr, CREW_ID, CREW_KEY, fmtWkd } = A;
+  const { $, esc, store, NATIVE, toast, copy, b64u, unb64u, cleanStr, fmtWkd } = A;
   const emo = h => (window.sfcIc ? window.sfcIc.emo(h) : h);   // a message's emoji as the app's icons (app.js)
   const MAX = 100, ENDED_DAYS = 14, DAY = 864e5;
   const NOSIG = 'Adding a friend needs a signal. Try again when you have one.', NOTREADY = 'Friends isn’t ready yet. Try again in a few minutes.';
   const SLOW = 'Couldn’t reach the server. Try again in a moment.';   // the health check got no answer within 8 s (a weak signal)
   const USED = 'This friend link was already used. Ask for a new one.', EXPIRED = 'This friend link expired. Ask for a new one.';
-  const PRIV = 'Only your two phones can read it: everything is scrambled on the phone with a key that’s only in the friend link, so our server can’t read it (it sees when things are sent and how big they are). Spots and hot bites go after 30 days, messages after 14.';
+  const PRIV = 'Only your two phones can read it: everything is scrambled on the phone with a key that’s only in the friend link, so our server can’t read it (it sees when things are sent and how big they are). It also sees each phone’s notification address (which could link one phone across its groups), which of you sent each message, the day each phone last checked in, who is sharing their live location and when, and that the two of you are friends. Spots and hot bites go after 30 days, messages after 14, and a friendship with no activity for 6 months is deleted.';
   const sec = $('#friendSec'), list = $('#friendList'), add = $('#friendAdd');
   if (!sec || !list || !add) return null;
   sec.hidden = false;
@@ -49,7 +49,7 @@ window.sfcFriendsStart = A => {
   const linkOf = c => `${site()}#friend=${b64u(JSON.stringify({ v: 2, i: c.i, k: c.k, j: c.j, f: A.crewMe() || 'A friend' }))}`;
   function fromLink(h) {   // "#friend=…" -> { i, k, j, f }, or null
     const m = /#friend=([\w-]+)/.exec(h || ''); if (!m) return null;
-    try { const d = JSON.parse(unb64u(m[1])); if (CREW_ID.test(d.i) && CREW_KEY.test(d.k) && CREW_KEY.test(d.j || '')) return { i: d.i, k: d.k, j: d.j, f: cleanStr(d.f, 30).trim() || 'Someone' }; } catch (e) { /* damaged */ }
+    try { const d = JSON.parse(unb64u(m[1])); if (A.keysOk(d) && d.j) return { i: d.i, k: d.k, j: d.j, f: cleanStr(d.f, 30).trim() || 'Someone' }; } catch (e) { /* damaged */ }
     return null;
   }
   function share(c) {   // the phone's share menu, as for a group's invite; copied when there's none (or it wouldn't open)
@@ -75,8 +75,8 @@ window.sfcFriendsStart = A => {
       <span class="frbtns"><button type="button" class="btn" data-fkeep>Keep</button><button type="button" class="btn ghost frrm" data-fdrop>Remove</button>${NATIVE ? '' : '<button type="button" class="btn ghost" data-fchat><i class="ic ic-chat" aria-hidden="true"></i> Chat</button>'}</span></div></li>`;
     const ps = A.crewPosts(c.i), nw = ps.filter(p => p.ts > (mark[c.i] || 0) && !A.crewMine(p.id)).length, cn = A.chatNew(c), inv = invites(c);
     const lm = NATIVE ? null : lastOf(c);   // the newest message, how long ago first (so a long one is cut at its end)
-    const last = lm ? `<small class="cwlast"><i class="ic ic-chat" aria-hidden="true"></i> ${esc(A.crewAgo(lm.ts))} · ${esc(lm.by)}: ${emo(esc(lm.g ? `📨 invite to “${lm.g.n}”` : lm.x))}</small>` : '';
-    return `<li data-f="${esc(c.i)}" class="frow"><button type="button" class="cwrow" data-fopen aria-label="${esc(c.n)}, your friend"><span><i class="ic ic-user" aria-hidden="true"></i> <b class="frname">${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}${cn ? ` <em class="cwnew"><i class="ic ic-chat" aria-hidden="true"></i> ${cn}</em>` : ''}</span>
+    const last = lm ? `<small class="cwlast"><i class="ic ic-chat" aria-hidden="true"></i> ${esc(A.crewAgo(lm.ts))} · ${esc(A.crewWho(c, lm))}: ${emo(esc(lm.g ? `📨 invite to “${lm.g.n}”` : lm.x))}</small>` : '';
+    return `<li data-f="${esc(c.i)}" class="frow"><button type="button" class="cwrow" data-fopen aria-label="${esc(c.n)}, your friend"><span><i class="ic ic-user" aria-hidden="true"></i> <b class="frname">${esc(c.n)}</b>${A.twinMark(c) ? `<small>${esc(A.twinMark(c))}</small>` : ''}${nw ? ` <em class="cwnew">${nw} new</em>` : ''}${cn ? ` <em class="cwnew"><i class="ic ic-chat" aria-hidden="true"></i> ${cn}</em>` : ''}</span>
       ${c.ls ? `<small class="frlost"><i class="ic ic-alert" aria-hidden="true"></i> Can’t reach ${esc(c.n)} right now. If that lasts ${A.GONE_DAYS} days, it’s taken as ended.</small>` : ''}<small>${ps.length ? `${ps.length} spot${ps.length === 1 ? '' : 's'} or hot bite${ps.length === 1 ? '' : 's'}, newest ${esc(A.crewAgo(ps[0].ts))}` : `Friends since ${esc(A.crewAgo(c.at))}`}</small>${last}</button>
       ${NATIVE ? '' : `<button type="button" class="btn ghost cwgo" data-fchat aria-label="Chat with ${esc(c.n)}"><i class="ic ic-chat" aria-hidden="true"></i> Chat</button>`}
       ${inv.map(m => `<div class="frinv" data-m="${esc(m.id)}"><span><i class="ic ic-mail" aria-hidden="true"></i> ${esc(c.n)} invited you to <b>“${esc(m.g.n)}”</b></span><button type="button" class="btn" data-fjoin>Join</button></div>`).join('')}</li>`;
@@ -134,7 +134,7 @@ window.sfcFriendsStart = A => {
     ask(d);
   }
   function ask(d) {
-    const dbl = pals().some(c => !c.gone && c.n && c.n.toLowerCase() === d.f.toLowerCase()); A.crewView = null;
+    const dbl = pals().some(c => !c.gone && c.n && A.nameSame(c.n, d.f)); A.crewView = null;
     const safari = !!A.iosTab();   // an iPhone's browser tab (Safari, Chrome…): its storage isn't the Home Screen app's or the App Store app's, and the link works once
     A.crewCard(`${A.cwHead('<i class="ic ic-friends" aria-hidden="true"></i> Friend request')}<p class="frask"><b>${esc(d.f)}</b> wants to be friends on Saltwater Dashboard</p>
       <p>Friends can chat${NATIVE ? ' (on the website)' : ''}, send each other spots and hot bites, and share where they are, just the two of you. ${PRIV}</p>
@@ -242,7 +242,7 @@ window.sfcFriendsStart = A => {
     const how = await Promise.race([A.crewLeave(c), new Promise(r => setTimeout(() => r('slow'), 8000))]);
     if (how === 'sent') toast(`Removed ${nm}. Your friendship and chat are over; they keep what you already sent them.`, 5500); else later();
   }
-  function join(m) { if (A.crewMe()) A.crewJoinGo(m.g); else A.crewJoinCard(m.g); }
+  function join(m) { if (A.crewMe() && !A.crewHas(m.g)) A.crewJoinGo(m.g); else A.crewJoinCard(m.g); }
 
   // ---------- ended by the other phone (or a link that expired): app.js's crewGone hands it here ----------
   function gone(c) {
@@ -264,7 +264,7 @@ window.sfcFriendsStart = A => {
   // ---------- Start a group from friends (the New group card) ----------
   function pickHtml() {
     const ok = pals().filter(palSure); if (!ok.length) return '';
-    return `<p class="lf">Add friends</p><div class="chips" id="cwFriends" role="group" aria-label="Add friends">${ok.map(c => `<button type="button" data-f="${esc(c.i)}" aria-pressed="false">${esc(c.n)}</button>`).join('')}</div>
+    return `<p class="lf">Add friends</p><div class="chips" id="cwFriends" role="group" aria-label="Add friends">${ok.map(c => `<button type="button" data-f="${esc(c.i)}" aria-pressed="false">${esc(c.n + A.twinMark(c))}</button>`).join('')}</div>
       <p class="fine">Each friend you pick gets the group’s invite in your chat with them, with a Join button.</p>`;
   }
   function pickWire(el) {
@@ -274,10 +274,10 @@ window.sfcFriendsStart = A => {
   const picked = el => { const box = el.querySelector('#cwFriends'); return box ? [...box.querySelectorAll('button.on')].map(b => find(b.dataset.f)).filter(Boolean) : []; };
   async function pickSend(to, g) {   // the friends picked: each gets the invite in your chat with them. True when it went to someone (then no share menu)
     if (!to.length) return false;
-    const inv = { i: g.i, k: g.k, ...(g.j ? { j: g.j } : {}), n: g.n }, x = `Join my code group “${g.n}” on Saltwater Dashboard: ${A.crewLink(g)}`, sent = [], failed = [];
-    for (const c of to) { try { await A.chatSend(c, x, inv); sent.push(c.n); } catch (e) { failed.push(c.n); } }
+    const inv = { i: g.i, k: g.k, ...(g.j ? { j: g.j } : {}), n: g.n }, x = `Join my code group “${g.n}” on Saltwater Dashboard: ${A.crewLink(g)}`, sent = [], failed = [], left = [];
+    for (const c of to) { try { await A.chatSend(c, x, inv); sent.push(c.n); } catch (e) { (e.left ? left : failed).push(c.n); } }
     const and = l => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : l[0]);
-    toast(`${sent.length ? `Sent the invite to ${and(sent)}: they join when they tap Join.` : ''}${failed.length ? ` Couldn’t reach ${and(failed)}: use 📨 Invite someone below when you have signal.` : ''}`.trim(), 6500);
+    toast(`${sent.length ? `Sent the invite to ${and(sent)}: they join when they tap Join.` : ''}${failed.length ? ` Couldn’t reach ${and(failed)}: use 📨 Invite someone below when you have signal.` : ''}${left.length ? ` No longer on this phone: ${and(left)}. Nothing was sent there.` : ''}`.trim(), 6500);
     A.renderCrews();
     return sent.length > 0;
   }

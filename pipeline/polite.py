@@ -23,6 +23,11 @@ UA = "SaltwaterDashboard/1.0 (+https://kylenelson-git.github.io/socal-fish-chart
 PROVIDERS = ("noaa.gov", "weather.gov", "nasa.gov")   # the hosts that get UA and are counted (and their subdomains)
 LOG = os.environ.get("SFC_REQ_LOG", "/tmp/sfc-requests.log")
 
+# Dec 24, 2026 (the spec's "Currents and buoys from NOAA's buoy center only"): coastwatch.pfeg.noaa.gov's robots.txt bars programs from
+# its data downloads; the buoy center's doesn't, and it serves the same radar maps and buoys. "1" (daily.yml's default): currents.py,
+# forecast_currents.py, now.py and fetch.py's buoys never ask the West Coast servers. "0" or not set: those first, as before.
+ndbc_only = lambda: os.environ.get("SFC_NDBC_ONLY", "").strip() not in ("", "0")
+
 CW, PFEG, UPWELL = "coastwatch.noaa.gov", "coastwatch.pfeg.noaa.gov", "upwell.pfeg.noaa.gov"
 NDFD, NDBC_DODS, COOPS, NHC = "digital.weather.gov", "dods.ndbc.noaa.gov", "opendap.co-ops.nos.noaa.gov", "www.nhc.noaa.gov"
 # The most one healthy build asks each host, a cold cache included, plus about 10%: end() warns above it, nothing more.
@@ -30,7 +35,7 @@ NDFD, NDBC_DODS, COOPS, NHC = "digital.weather.gov", "dods.ndbc.noaa.gov", "open
 # an earlier version of this branch (tools/fixtures/noaa/build-requests-2026-12-13T0824Z.log; its fetch.py lines are not used:
 # fetch.py's count comes from running its code against fake servers). A build that finds a dataset gone (the first build
 # of an outage asks every address form, as main does) can go over: that is what the warning is for.
-BUDGET_BUILD = {CW: 9, PFEG: 50, UPWELL: 3, NDFD: 39, NDBC_DODS: 9, COOPS: 80, NHC: 2}
+BUDGET_BUILD = {CW: 9, PFEG: 50, UPWELL: 3, NDFD: 39, NDBC_DODS: 14 if ndbc_only() else 9, COOPS: 80, NHC: 2}
 
 
 def is_provider(host):
