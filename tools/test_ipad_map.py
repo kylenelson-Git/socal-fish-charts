@@ -16,7 +16,7 @@ GPS = """(() => { let ok = null, last = null; const g = { watchPosition(a) { ok 
   Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => g });
   window.__fix = (lat, lon, speed = 5, heading = 170) => { last = { coords: { latitude: lat, longitude: lon, accuracy: 6, speed, heading }, timestamp: Date.now() }; if (ok) ok(last); }; })();"""
 SEE = """(() => { const vis = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden', box = s => { const e = document.querySelector(s); if (!vis(e)) return null; const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); };
-  const o = { W: innerWidth, H: innerHeight, over: document.documentElement.scrollWidth > innerWidth }; for (const [k, s] of Object.entries({ home: '#brandHome', stamp: '#stamp', views: '#views', low: '#low', row: '#waterBtns', opt: '#optPanel', cred: '#credCard', read: '#readout', route: '#routebar', nav: '#navbar', dash: '#navDash', full: '#navFull', catch: '#ndCatch', spot: '#ndSpot', back: '#navBack', sheet: '#sheet', shut: '#sheetClose', rec: '#recPill', saved: '#savedCard', anchor: '#anchorBar', wx: '#wxBar', ask: '#navAsk', mark: '.leaflet-marks-pane .placepin' })) o[k] = box(s);
+  const o = { W: innerWidth, H: innerHeight, over: document.documentElement.scrollWidth > innerWidth }; for (const [k, s] of Object.entries({ home: '#brandHome', stamp: '#stamp', views: '#views', low: '#low', row: '#waterBtns', opt: '#optPanel', cred: '#credCard', read: '#readout', route: '#routebar', nav: '#navbar', dash: '#navDash', full: '#navFull', catch: '#ndCatch', spot: '#ndSpot', back: '#navBack', sheet: '#sheet', shut: '#sheetClose', rec: '#recPill', saved: '#savedCard', anchor: '#anchorBar', wx: '#wxBar', ask: '#navAsk', shelf: '#wbShelf', days: '#fcRow', tray: '#views #botBar', mark: '.leaflet-marks-pane .placepin' })) o[k] = box(s);
   o.tools = [...document.querySelectorAll('#tools button')].filter(vis).map(e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); });
   o.small = [...document.querySelectorAll('button, a, select, input:not([type=checkbox])')].filter(e => vis(e) && !e.closest('.leaflet-container, #home, #hpage, #hset, #hgrp, #hlog, #ports, .fine')).map(e => { const b = e.getBoundingClientRect(); return [e.id || e.innerText.trim().slice(0, 20) || e.className, Math.round(b.width), Math.round(b.height)]; });
   o.font = s => 0; const f = s => { const e = document.querySelector(s); return vis(e) ? parseFloat(getComputedStyle(e).fontSize) : 0; }; o.num = f('.nd b'); o.steer = f('.nd-steer .nd-t'); o.scroll = (e => vis(e) ? e.scrollHeight - e.clientHeight : 0)(document.querySelector('#navDash'));
@@ -65,6 +65,18 @@ async def main():
                 await press(pg, "#btnLayers"); s = await see(pg, f"layers_{k}"); check(f"2_{k}_layers_at_the_left_edge", edge(s["opt"]) and s["opt"][3] <= s["low"][1] + 1, s["opt"]); check(f"2_{k}_layers_covers_nothing", not clash(s), clash(s)); await press(pg, "#btnLayers")
                 await press(pg, "#crAll"); s = await see(pg); check(f"2_{k}_credits_at_the_left_edge", edge(s["cred"]), s["cred"]); await press(pg, "#crAll")
                 check(f"2_{k}_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_bars():   # the forecast's hours and days, and Bottom's tray: from the left edge, clear of the rest, and moved over with the list open
+            for k, vp in {**ALL, **SAFARI}.items():
+                w = vp[0] >= 900; ctx, pg = await page(vp, under="relief", mode="gray"); keys = ("home", "stamp", "views", "low", "row", "shelf", "days", "read", "back", "sheet")
+                for beside in ((False, True) if w else (False,)):
+                    n = f"2_{k}{'_list' if beside else ''}"; x = lambda s: s["sheet"][2] if beside else 0
+                    if beside: await list_open(pg)
+                    await press(pg, "#btnFc"); s = await see(pg, f"fc_{n}", 700); parts = [s["days"], s["row"]]; check(f"{n}_forecast_at_the_edge", all(parts) and all(x(s) <= b[0] <= x(s) + 24 for b in parts), [parts, s["sheet"]]); check(f"{n}_forecast_covers_nothing", not clash(s, keys), clash(s, keys))
+                    await press(pg, "#btnFc"); await press(pg, "#modes button.on"); s = await see(pg, f"tray_{n}", 500); t = s["tray"]
+                    if not t: await press(pg, "#modes button.on"); s = await see(pg, f"tray_{n}", 500); t = s["tray"]
+                    check(f"{n}_bottom_tray_whole_and_clear", bool(t) and t[0] >= x(s) and t[2] <= vp[0] and t[3] <= s["low"][1] and not hit(t, s["row"]) and not [b for b in s["tools"] if hit(t, b)], [t, s["row"], s["tools"]]); await press(pg, "#modes button.on")
+                check(f"2_{k}_bars_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_list():   # the side list open: all of it moves over, and a tap on the list's own button brings it back
             for k, vp in {**WIDE, **SAFARI}.items():
@@ -142,11 +154,11 @@ async def main():
                 if vp[0] >= 900: await end(pg); s = await see(pg); check(f"5_{vp[0]}x{vp[1]}_the_views_as_they_were", bool(s["views"]) and s["views"][0] == 392, s["views"])
                 await ctx.close()
 
-        parts = [s_edge, s_list, s_spot, s_goto, s_more, s_turn, s_saved, s_looks, s_phones]
+        parts = [s_edge, s_bars, s_list, s_spot, s_goto, s_more, s_turn, s_saved, s_looks, s_phones]
         async def one(f):
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
-        if not ONLY: parts = parts[3:5] if os.environ.get("IPAD_PART") == "2" else parts[:3] + parts[5:]   # in two files, each well under the 300 seconds one may take: test_ipad_map2.py runs Go To's parts
+        if not ONLY: parts = parts[4:6] if os.environ.get("IPAD_PART") == "2" else parts[:4] + parts[6:]   # in two files, each well under the 300 seconds one may take: test_ipad_map2.py runs Go To's parts
         for f in parts:
             if not ONLY or f.__name__ in ONLY: await one(f)
         await br.close()
