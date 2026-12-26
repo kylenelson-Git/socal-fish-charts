@@ -2984,11 +2984,18 @@ $('#plotGpx').onclick = () => plotterSend('gpx'); $('#plotKml').onclick = () => 
 const boatUsers = new Set();
 let boatM = null, boatAcc = null, boatPrev = null, userMoved = 0;
 let boatAt = null;   // { ll, acc, t, sure, bad }: the position the boat is drawn at. t: when the phone measured it; not sure: only where the boat was last seen, shown until the GPS answers; bad: 'off' (location was turned off since), 'lost' (the GPS stopped answering since) or 'clock' (the phone's clock was set back since)
-const fixTime = p => { const at = Date.now(); return p.timestamp > at - 346e8 && p.timestamp < at ? p.timestamp : at; };   // when the phone measured a position, which can be well before it's handed over (a stamp over a year old or still to come is a phone's fault, not a time)
+// A phone whose clock is fast makes every position look old, because the satellites stamp them. A really old one keeps its stamp: only when a second, newer stamp (2.5 seconds or more) is just as late is it the clock, and that much is added
+let gpsLag = 0, lagOf = null;
+function lagLearn(stamp, at) {
+  const lag = at - stamp, was = lagOf; if (was && was.stamp === stamp) return; if (lag < gpsLag - 1500) gpsLag = 0;   // (nothing is measured after it's handed over: the clock was put right, or that wasn't it)
+  if (!was || Math.abs(lag - was.lag) > 1500 || stamp < was.stamp) { lagOf = { stamp, lag }; return; }
+  if (stamp - was.stamp >= 2500) { gpsLag = lag > 45e3 ? Math.min(lag, was.lag) : 0; lagOf = { stamp, lag }; }
+}
+const fixTime = p => { const at = Date.now(), t = p.timestamp; if (!(t > at - 346e8 && t < at)) return at; lagLearn(t, at); return Math.min(at, t + gpsLag); };   // when the phone measured a position, which can be well before it's handed over (a stamp over a year old or still to come is a phone's fault, not a time)
 const boatAhead = f => f.bad === 'clock' || f.t > Date.now() + 1000;   // measured "later than now", or before the phone's clock was set back: nothing can be told from its time
 let clockOff = Date.now() - performance.now();
 function clockCheck() {   // the phone's clock against the time the app has been open, which nobody can set: when the clock falls behind it, no age from before can be trusted
-  const o = Date.now() - performance.now(); if (o < clockOff - 1000) for (const f of [boatAt, meC && meC.f]) if (f) f.bad = f.bad || 'clock'; clockOff = o;
+  const o = Date.now() - performance.now(); if (o < clockOff - 1000) for (const f of [boatAt, meC && meC.f]) if (f) f.bad = f.bad || 'clock'; if (o < clockOff - 1000) { gpsLag = 0; lagOf = null; } clockOff = o;
 }
 map.on('dragstart', () => { userMoved = Date.now(); });
 function boatFix(who, ll, acc, sog = null, cog = null, follow = false, t = Date.now(), sure = true) {   // sog in knots, cog in degrees true; either may be unknown
@@ -8317,7 +8324,7 @@ async function saveOver(f, e) {
     if (any(FISH) && !x.obs !== !e.obs) for (const k of FISH) put.add(k);   // (a fish in one and a conditions report in the other: never half of each)
     for (const k of put) if (e[k] === undefined) delete y[k]; else y[k] = e[k];
     if (put.has('seen')) { const s0 = b.seen || {}, s1 = e.seen || {}, s = sanitizeSeen({ ...x.seen, ...Object.fromEntries(Object.keys({ ...s0, ...s1 }).filter(k => s0[k] !== s1[k]).map(k => [k, s1[k]])) }); if (s) y.seen = s; else delete y.seen; }
-    if (!any(['t', 'lat', 'lon'])) y.cond = unread(x.cond) && e.cond && e.lat != null && sameWhere(x, e) ? e.cond : x.cond || e.cond;   // (tapped a moment ago, its readings still to come: the form's own; without a place yet, the tap goes on looking for one)
+    if (!any(['t', 'lat', 'lon'])) y.cond = unread(x.cond) && wetHere && e.cond && e.lat != null && sameWhere(x, e) ? e.cond : x.cond || e.cond;   // (tapped a moment ago, its readings still to come: the form's own; without a place or the app's data yet, the tap goes on looking)
     else if (['t', 'lat', 'lon'].every(k => put.has(k) || x[k] === f.entry[k])) y.cond = e.cond;
     else { const ll = posOf(y), when = Date.parse(y.t), mo = moon(new Date(when)); y.cond = condOf(x, ll, when, { live: false, ...(ll ? { sun: sunPhase(ll.lat, ll.lng, when) } : {}), moon: { name: mo.name, lit: Math.round(mo.lit * 100) } }); }   // moved in one copy and re-timed in the other: neither's readings belong to it, and the Log book fills in what it can
     return y; });
@@ -8374,18 +8381,20 @@ function logHere(e) {   // the form opens at once; GPS fills in the place when i
 const GPS_LATE = 60e3, SAVED_MS = 20e3;   // a position from more than a minute before or after the tap isn't where that fish was caught
 let saved = null, savedT = 0, cardQuiet = null, cardFrom = null;   // the catch on the card: { e, kept, at, near, look: GPS's first try is on, miss: it gave up, done, n: how many so far }; cardFrom: what had the keyboard before
 const longAgo = f => f.src === 'gps' && !!f.ll && Math.abs(Date.now() - f.fixAt) > GPS_LATE;   // (a form open a while: the boat may have moved)
+const gpsAgain = () => nap(3000).then(() => soon(gpsFix(9000, 0).catch(() => null), 9500));   // an old position came: once more, a moment later, for a new one. Its stamp also tells an old position from a fast clock (fixTime)
 function gpsNear(first, when) {   // a position measured within a minute of the tap. one: the first try; all: with a second one, when the first ran out of time instead of being refused
-  const t0 = performance.now(), asked = first.asked ?? t0, ok = p => (fixLL(p) && Math.abs(fixTime(p) - when) <= GPS_LATE ? p : null), one = first.then(ok); one.asked = asked;   // (by when the phone measured it, not when it was handed over)
+  const t0 = performance.now(), asked = first.asked ?? t0, ok = p => (fixLL(p) && Math.abs(fixTime(p) - when) <= GPS_LATE ? p : null), old = p => !!fixLL(p) && when - fixTime(p) > GPS_LATE, one = first.then(p => ok(p) || (old(p) ? gpsAgain().then(ok) : null)); one.asked = asked;   // (by when the phone measured it, not when it was handed over)
   return { one, all: one.then(p => { const now = performance.now(), left = GPS_LATE - (now - t0); return p || now - asked < 3000 || left < 2000 ? p : askGps(left).then(ok); }) };
 }
+const moveUp = f => { if (f.src === 'gps' && f.ll && lastFix && lastFix.t > f.fixAt && Date.now() - lastFix.t <= GPS_LATE) Object.assign(f, { ll: lastFix.ll, fixAt: lastFix.t, acc: null }); };   // under way with Go To or a track on, the boat has moved since the form opened: 50 seconds at 20 knots is 1,700 ft
 function details() {   // from the fast form to the whole one, with the time it is now
   const f = form; if (!f || !f.fast) return;
-  const old = longAgo(f); if (old) f.ll = null;
-  f.fast = false; hush(f); quickOff(); $('#lfTime').value = toLocalInput(Date.now()); formUI(); f.start = formNow(f); $('#logForm .lf-body').scrollTop = 0; if (old) findMe(); refreshCond();
+  moveUp(f); const old = longAgo(f); if (old) f.ll = null;
+  f.fast = false; hush(f); quickOff(); $('#lfTime').value = toLocalInput(Date.now()); formUI(); f.start = formNow(f); $('#logForm .lf-body').scrollTop = 0; if (old) findMe(); else drawWhere(); refreshCond();
 }
 async function fastSave(species, kept) {
   const f = form; if (!f || !f.fast || f.saving || typedLeft(f)) return;
-  f.saving = {}; const old = longAgo(f);
+  f.saving = {}; moveUp(f); const old = longAgo(f);
   if (!await fastAdd(species, kept, { ll: old ? null : f.ll, src: f.src, acc: f.src === 'gps' ? f.acc : null, fix: f.finding || (old || f.src === 'gps' && !f.ll ? askGps() : null) }, () => { if (form === f) { $('#logForm').hidden = true; form = null; } })) f.saving = null;
 }
 async function fastAdd(species, how, at, stored, n = 1) {   // at: { ll, src, acc, fix: GPS still to answer }; stored: called the moment it's on the phone; n: how many One more makes
@@ -8407,8 +8416,10 @@ async function pendMend(e, put) {   // into the catch as it is on the phone now,
   let did = null; await DB.mend(e.id, x => { if (!x.cond || !x.cond.pend || x.t !== e.t) return null; did = typeof put === 'function' ? put(x) : put; return Object.assign(x, did); });
   if (did) { Object.assign(e, did); await loadCatches(); } return !!did;
 }
+let wetHere = false, wetGo, wetIn = new Promise(r => { wetGo = r; });   // the data at the start has come (15 seconds at most after the chart), or the start failed
 async function pendRead(e) {   // the readings for the place it has, and pend is over; what was filled in from past records meanwhile stays
-  const when = Date.parse(e.t), ll = posOf(e), read = { e: null, ll, when }; let c, late = true; try { c = await captureConditions(ll, when, read); } catch (err) { console.error(err); late = false; c = await captureConditions(null, when); }
+  const when = Date.parse(e.t), ll = posOf(e), read = { e: null, ll, when }; await soon(wetIn, 45000); if (!D) return true;   // (a fish tapped in the first seconds on a weak signal lost its water for good. No data at all: it's read when some comes, by pendFinish)
+  let c, late = true; try { c = await captureConditions(ll, when, read); } catch (err) { console.error(err); late = false; c = await captureConditions(null, when); }
   const open = read.open, did = await pendMend(e, x => { const { pend, ...had } = x.cond; return { cond: unread(x.cond) ? c : { ...c, ...had } }; });
   if (did && late && open && !lates.has(e.id)) addLater({ ...e, cond: c }, Object.assign(read, { job: Promise.resolve(c) }), false);   // (a depth or tide still on its way on a weak signal is added when it arrives)
   return did;
@@ -8450,10 +8461,10 @@ function savedOff(quiet = false) {   // quiet: what comes up from under it doesn
   if (had) { const b = [$('#btnCatch'), cardFrom].find(x => x && x.isConnected && x !== document.body && x.checkVisibility()); if (b) b.focus({ preventScroll: true }); } }   // (the keyboard isn't left on a card that's gone)
 document.addEventListener('click', e => { const q = cardQuiet; if (saved ? touchedAt(e) < saved.quiet : q && e.detail && touchedAt(e) < q.t && Math.hypot(e.clientX - q.x, e.clientY - q.y) < 48) { e.stopPropagation(); e.preventDefault(); } }, true);   // (anywhere: the form is gone at once, so the second half of a double tap on a fish would land on the map under it; once the card is gone, only a second tap in the same place)
 $('#svClose').onclick = () => savedOff(true);
-$('#svMore').onclick = async () => {   // another of the same fish: a catch of its own, where the boat is now (a place chosen by hand stays)
+$('#svMore').onclick = async () => {   // another of the same fish: a catch of its own, where the boat is now (a place chosen by hand stays, for 5 minutes: after that the boat may be anywhere)
   const s = saved; if (!s || s.busy) return; s.busy = true; clearTimeout(savedT);
-  const gpsWay = s.e.src === 'gps' || s.e.src === 'none', fresh = gpsWay && lastFix && Math.abs(Date.now() - lastFix.t) < 30000;
-  const at = !gpsWay ? { ll: posOf(s.e), src: s.e.src } : fresh ? { ll: lastFix.ll, src: 'gps', acc: null } : { ll: null, src: 'gps', fix: s.look ? s.near.one : askGps() };
+  const since = s.at.since || Date.parse(s.e.t), gpsWay = s.e.src === 'gps' || s.e.src === 'none' || Math.abs(Date.now() - since) > 3e5, fresh = gpsWay && lastFix && Math.abs(Date.now() - lastFix.t) < 30000;
+  const at = !gpsWay ? { ll: posOf(s.e), src: s.e.src, since } : fresh ? { ll: lastFix.ll, src: 'gps', acc: null } : { ll: null, src: 'gps', fix: s.look ? s.near.one : askGps() };
   if (!await fastAdd(s.e.species, s.kept, at, () => {}, s.n + 1)) { s.busy = false; if (s.done) savedTimer(); }
 };
 $('#svDetails').onclick = () => { const s = saved, x = s && catches.find(c => c.id === s.e.id); if (x) openForm(posOf(x), 'edit', x); };
@@ -9839,9 +9850,11 @@ async function saveSpotHere(from, cross = S.cross) {   // cross: the map's middl
   else if (lastFix && Math.abs(Date.now() - lastFix.t) < 5000) { ll = lastFix.ll; how = 'your GPS position'; }   // (older, the boat has moved on: the phone is asked again. SP5)
   else {
     toast('Getting your position…', 0); spotLook = true;
-    const p = await soon(gpsFix(9000, 5000).catch(() => null), 12000), ago = lastFix ? Math.round((Date.now() - lastFix.t) / 1000) : NaN; spotLook = false; $('#toast').hidden = true;
+    let p = await soon(gpsFix(9000, 5000).catch(() => null), 12000); if (p && Date.now() - fixTime(p) > GPS_LATE) p = await gpsAgain() || p;   // (a phone may hand over one from minutes ago)
+    const ago = lastFix ? Math.round((Date.now() - lastFix.t) / 1000) : NaN; spotLook = false; $('#toast').hidden = true;
     if (placing || form || !$('#spotForm').hidden) return;   // (something else was opened while it looked)
-    if (p) { ll = L.latLng(p.coords.latitude, p.coords.longitude); if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) }; how = `your GPS position${roughBy(p.coords.accuracy)}`; }
+    const old = p ? Date.now() - fixTime(p) : 0;
+    if (p && (old <= GPS_LATE || !(ago < 45))) { ll = L.latLng(p.coords.latitude, p.coords.longitude); if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) }; how = `your ${old > GPS_LATE ? `position ${meAgo(fixTime(p))}` : 'GPS position'}${roughBy(p.coords.accuracy)}`; }
     else if (ago >= 0 && ago < 45) { ll = lastFix.ll; how = `your GPS position ${ago} seconds ago`; }
     else {   // Kyle, Dec 22: without GPS a spot is placed first; the middle of the map is never saved as a place by itself
       placeOnMap({ from: null, say: 'No GPS. Put the pin on your spot', snaps: false, done: at => openSpotForm(at, 'the pin you placed') }); return;
@@ -11883,11 +11896,11 @@ async function load() {
     $('#planPort').innerHTML = opts; $('#planPort').value = S.port; planPortUI();
     $('#port').value = $('#port2').value = S.port;
     buildLines(); buildMarkers(); buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
-    const wet = [loadTides(), loadCurrents(), loadNow()]; loadForecast(); loadAlerts(); loadCatches(); soon(Promise.allSettled(wet), 15000).then(pendFinish); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
+    const wet = [loadTides(), loadCurrents(), loadNow()]; loadForecast(); loadAlerts(); loadCatches(); wetGo(wetIn = soon(Promise.allSettled(wet), 15000)); wetIn.then(() => { wetHere = true; pendFinish(); }); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
   } catch (e) {
     console.error(e); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
-    loadBad = true;
+    loadBad = true; wetGo();
     toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
     try { renderAlerts(); } catch (err) { console.error(err); $('#stamp').textContent = 'Couldn’t load today’s data'; }   // a saved warning at once, then what's new
     homeHook('ready'); loadAlerts(); loadStorms(); if (mfAsked) loadMarine();

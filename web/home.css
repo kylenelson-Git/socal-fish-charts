@@ -57,7 +57,7 @@ html[data-sd] .hchamf:focus-visible, html[data-sd] .htile:focus-visible { outlin
 #portBtn .hanchor { stroke: var(--horange-ink); stroke-width: 2.2; } #portBtn .hchev { stroke: var(--hink3); stroke-width: 2.4; }
 
 .htile { display: block; text-decoration: none; text-align: left; --c: 14px; }
-.htile.hbig { --c: 26px; --hpic-h: 118px; height: calc(var(--hpic-h) + 144px); clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)),
+.htile.hbig { --c: 26px; --hpic-h: 118px; height: auto; min-height: calc(var(--hpic-h) + 144px); clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)),
   calc(100% - var(--c)) 100%, var(--c) 100%, 0 calc(100% - var(--c)), 0 var(--c)); }
 .htile.hbig > .hinner { position: relative; flex-direction: column; overflow: hidden; }
 #homePic { display: block; width: 100%; height: var(--hpic-h); background: var(--hpic-bg); }
@@ -89,25 +89,24 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 .hretry:focus-visible { outline: 3px solid var(--hfocus); outline-offset: 2px; }
 .hretry:disabled { opacity: .7; cursor: default; }
 .hcells .hfail { color: var(--hink); }
-.hbelow { display: flex; flex-direction: column; gap: 12px; flex: 1; padding: 12px 18px 16px; border-top: 1px solid var(--hline); }
+.hbelow { display: flex; flex-direction: column; gap: 12px; flex: 1; padding: 12px 18px 3px; border-top: 1px solid var(--hline); }   /* (3: at normal letters the tile is as tall as it was when its height was fixed, and the five tiles stay on one screen) */
 .htrow { display: flex; align-items: center; gap: 10px; }
 .htrow .hnum { font-family: var(--hhead); font-size: 34px; font-weight: 700; line-height: 1; color: var(--hnumc); }
 .htrow .htname { font-family: var(--hhead); font-size: 25px; font-weight: 700; letter-spacing: .04em; line-height: 1; text-transform: uppercase; }
 .htrow .htsub { margin-left: auto; font-family: var(--hhead); font-size: 12.5px; font-weight: 600; letter-spacing: .1em; color: var(--hink3); text-transform: uppercase; white-space: nowrap; }
 .htrow svg { fill: none; stroke: var(--hink3); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-.hcells { display: grid; grid-template-columns: auto 1px auto 1px auto 1px auto; justify-content: space-between; column-gap: 6px; }
+.hcells { display: grid; grid-template-columns: minmax(min-content, auto) 1px minmax(min-content, auto) 1px minmax(min-content, auto) 1px minmax(min-content, auto); justify-content: space-between; column-gap: 6px; }
 .hcells .hrule { background: var(--hrule); }
 .hcells .hcell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .hcells .hlab { font-family: var(--hhead); font-size: 11px; font-weight: 600; letter-spacing: .12em; line-height: 1.2; color: var(--hink3); text-transform: uppercase; }
-.hcells .hval { font-family: var(--hhead); font-size: 18px; font-weight: 700; letter-spacing: .02em; line-height: 1.15; white-space: nowrap; }
-.hcells .hsub { font-size: 12px; font-weight: 500; line-height: 1.25; color: var(--hink3); white-space: nowrap; }
+.hcells .hval { font-family: var(--hhead); font-size: 18px; font-weight: 700; letter-spacing: .02em; line-height: 1.15; }
+.hcells .hsub { font-size: 12px; font-weight: 500; line-height: 1.25; color: var(--hink3); }   /* (with a phone's larger letters both wrap in their own column, and the tile grows: they ran into each other, and the tide's time was cut off) */
 .hcells .hsub.old { color: var(--horange-ink); }
 .hcells .hwait { grid-column: 1 / -1; font-size: 14px; color: var(--hink2); }
 /* v0.36: a warning's own wind range leads the Wind cell; the reading goes to a second small line */
 .hcells .hwarnc .hval { font-size: 15px; white-space: normal; } .hcells .hrange, .hcells .hgust { white-space: nowrap; } .hcells .hgust { font-size: 12px; font-weight: 700; }
 .hcells .hwarnc .hsub:not(.hsub2) { color: var(--horange-ink); font-weight: 600; }
-.htile.hbig:has(.hwarnc) { height: auto; min-height: calc(var(--hpic-h) + 144px); }   /* the warning's lines never clipped: the tile grows by them */
-@media (max-width: 380px) { .hcells { grid-template-columns: minmax(0, auto) 1px minmax(0, auto) 1px minmax(0, auto) 1px minmax(0, auto); } .hcells .hval { white-space: normal; overflow-wrap: break-word; } .hcells .hval { font-size: 16px; } .hcells .hlab { letter-spacing: .08em; } .htrow .htsub { font-size: 11px; letter-spacing: .06em; } }
+@media (max-width: 380px) { .hcells .hval { overflow-wrap: break-word; } .hcells .hval { font-size: 16px; } .hcells .hlab { letter-spacing: .08em; } .htrow .htsub { font-size: 11px; letter-spacing: .06em; } }
 
 /* the next days (Kyle, Dec 23): a table, and one button the size of the box behind it, so a tap anywhere opens Plan and a screen reader still reads cells */
 #nextDays[hidden] { display: none; }
@@ -354,7 +353,7 @@ body.pgframe button.pname .phome { display: grid; place-items: center; width: 42
   color: var(--pg-topbar-ink); }
 body.pgframe button.pname .phome svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .phome { display: none; }
-#hchat { position: relative; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 22px; background: none; color: var(--pg-topbar-ink); padding: 0; cursor: pointer; }
+#hchat { position: relative; flex: none; width: 44px; height: 44px; display: grid; place-items: center; box-sizing: border-box; border: 1px solid var(--pg-topbar-line); border-radius: 10px; background: var(--navy); color: var(--pg-topbar-ink); padding: 0; cursor: pointer; }   /* (the Home button's plate: without it the pale mark was lost on the pale map) */
 #hchat[hidden] { display: none; }
 #hchat svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
 #hchat .hbadge { top: 2px; right: 0; }

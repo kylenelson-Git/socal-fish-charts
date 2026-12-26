@@ -418,7 +418,7 @@ textarea.txt { min-height: 64px; resize: vertical; }
   #sheet { left: calc(10px + var(--safe-l)); right: auto; top: calc(62px + var(--safe-t)); bottom: 28px; width: 370px; height: auto; max-height: none; border-radius: 16px; transform: none !important; }
   #sheet[data-state="half"] .panel { padding-bottom: 18px; }
   #sheet[data-state="closed"] { bottom: auto; } #sheet[data-state="closed"] .panel { display: none; }   /* a closed side panel is just its tabs, not an empty white box */
-  #sheetClose { display: none; }
+  #sheetClose svg { display: none; } #sheetClose::before { content: '×'; font-size: 24px; line-height: 1; } .tabs { padding-right: 52px; }   /* at the side it had no way to close */
   #logForm, #fbForm { left: auto; right: calc(10px + var(--safe-r)); top: calc(62px + var(--safe-t)); bottom: 10px; width: 420px; border-radius: 16px; }
   #grab { display: none; }
   #topLeft { left: calc(392px + var(--safe-l)); }
@@ -699,6 +699,12 @@ body.navigating.routing #optPanel { --bar: calc(var(--rbh, 130px) + 14px); } bod
 .plantrip button b { font-size: 15px; font-weight: 700; } .plantrip button small { font-size: 11.5px; color: var(--sub); }
 .plantrip button.on { background: #1d6fe0; border-color: #1d6fe0; color: #fff; } .plantrip button.on small { color: #e6f0ff; }
 #planTripNote { margin: 0 0 6px; }
+#planForm .planpick select { min-height: 44px; }
+@media (max-height: 700px) {   /* a small phone: the whole form and Make my plan above the bottom bar. The line about the distance stands beside Offshore instead of under it */
+  #hpage #p-trip #planBox { padding-top: 0; } #planForm .planhead { margin-top: -6px; } #planForm .planhead h2 { margin: 0; } #planForm .plandays { margin: 0 -2px 4px; }
+  #planForm .plantrip { margin: 4px 0; } #planForm .planpick:not(#planBoat) { margin: 0 0 4px; } #planBox .trip-water { margin: 0; } #planForm #planBoat { margin-top: 2px; } #planForm #planGo { margin: 6px 0 0; }
+  #planForm:not(:has(#waterNote:not([hidden]))) .trip-water { float: left; margin-right: 14px; } #planForm:not(:has(#waterNote:not([hidden]))) #planTripNote { display: flex; align-items: center; min-height: 44px; margin: 0; line-height: 1.3; } #fishBubble, #planBoat { clear: both; }
+}
 .planpick .spd { display: inline-flex; align-items: center; gap: 5px; font-size: 15px; font-weight: 600; color: var(--ink); }
 .planpick input[type=number] { font: inherit; font-size: 15px; width: 58px; padding: 8px 6px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); min-height: 42px; text-align: center; -moz-appearance: textfield; }
 .planpick input[type=number]::-webkit-inner-spin-button, .planpick input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -1335,3 +1341,12 @@ body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 
 .svrow { display: flex; align-items: center; gap: 10px; } .svrow p { flex: 1; min-width: 0; } .svrow .btn { flex: none; min-width: 76px; min-height: 44px; padding: 0 12px; font-size: 16px; font-weight: 700; }   /* Undo stays at the left and above the bottom row: the map has Log a catch and Save spot at the right, Go To’s big screen has them along the bottom, and a second tap there from habit took the fish away */
 .svbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; } .svbtns .btn { min-width: 0; min-height: 56px; padding: 0 4px; font-size: 16px; font-weight: 700; }
 #logForm.fast #lfPos { min-height: 64px; }   /* (room for its longest words, so the fish stay put when GPS answers or gives up) */
+@media (max-height: 480px) and (min-width: 480px) {   /* held sideways: the place on one line, what a tap does beside the title, and the last fish again beside Add details, so the fish are there as the form opens */
+  #logForm.fast { left: var(--safe-l); right: var(--safe-r); bottom: 0; top: calc(40px + var(--safe-t)); width: auto; } #logForm.fast .lf-head { padding: 4px 14px; } #logForm.fast .lf-foot { padding: 4px 14px calc(4px + var(--safe-b)); }
+  #logForm.fast #lfHint { position: absolute; top: 5px; left: 168px; right: 60px; margin: 0; min-height: 36px; display: flex; align-items: center; font-size: 16px; } #logForm.fast #lfHint[hidden] { display: none; }
+  #logForm.fast .lfwhere { display: grid; grid-template-columns: auto 1fr auto; align-items: center; column-gap: 12px; margin-top: 6px; padding: 3px 6px 3px 12px; } #logForm.fast .lfwtop { display: contents; } #logForm.fast #lfMove { grid-area: 1 / 3; } #logForm.fast #lfPos { grid-area: 1 / 2; min-height: 44px; display: flex; flex-wrap: wrap; align-content: center; column-gap: 10px; line-height: 1.25; } #logForm.fast .lfwhere > :is(.lfways, #lfMine, #lfType) { grid-column: 1 / -1; margin-bottom: 6px; }
+  #logForm.fast #lfSpecies .lfgh { margin: 4px 0 2px; }
+  #logForm.fast .lfquick { position: absolute; left: 14px; bottom: calc(4px + var(--safe-b)); width: calc(50% - 19px); height: 48px; min-height: 0; margin: 0; padding: 0 10px; font-size: 15px; line-height: 1.15; } #logForm.fast:has(#lfQuick:not([hidden])) .lf-foot { padding-left: calc(50% + 5px); }
+  #logForm.fast:has(#lfQuick:not([hidden])) .lfgrp[data-g="recent"]:has(button:only-child) { display: none; }   /* (the only fish so far is on the button below already) */
+}
+@media (max-height: 330px) and (min-width: 480px) { #logForm.fast { top: calc(4px + var(--safe-t)); } }
