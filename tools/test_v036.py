@@ -303,7 +303,7 @@ async def main():
             for vp in ((390, 844), (320, 640)):
                 ctx, pg, errs, outside = await page(log=LOG, extra=" localStorage.setItem('sfc.logSpecies', JSON.stringify(['Opaleye']));"
                                                     " localStorage.setItem('sfc.logLast', JSON.stringify({ species: 'Yellowtail', kept: 'kept', bait: 'Sardine', method: 'Drift', unit: 'lb' }));", vp=vp)
-                await pg.evaluate("document.querySelector('#btnCatch').click()"); await pg.wait_for_timeout(1500); fast = await pg.evaluate(PICKER); await pg.evaluate("document.querySelector('#lfMore').click()"); await pg.wait_for_timeout(700)
+                await pg.evaluate("document.querySelector('#btnCatch').click()"); await pg.wait_for_timeout(1500); fast = await pg.evaluate(PICKER); await pg.evaluate("document.querySelector('#lfMore').click()"); await pg.wait_for_timeout(1200)   # (the form takes no tap until 0.6 seconds after the screen has drawn it)
                 pk = await pg.evaluate(PICKER)   # (since Dec 23 the form opens on the fish alone, big; the picker with a chosen fish is behind Add details first)
                 check(f"picker_fast_form_has_the_same_fish_all_44px_at_{vp[0]}", [(g["head"], g["fish"]) for g in fast["groups"]] == [(g["head"], g["fish"]) for g in pk["groups"]] and not fast["small"] and not fast["on"], [fast["small"][:6], fast["on"]])
                 heads = [g["head"] for g in pk["groups"]]
@@ -379,10 +379,10 @@ async def main():
                     check("one_tap_undo_removes_it", len(await pg.evaluate(READ_DB)) == 1)
                     # a change in the form hides the button; Save saves what's on screen
                     await pg.evaluate("document.querySelector('#btnCatch').click()"); await pg.wait_for_timeout(1500)
-                    await pg.evaluate("document.querySelector('#lfMore').click()"); await pg.wait_for_timeout(700); await pg.evaluate("document.querySelector('#lfStep [data-d=\"1\"]').click()"); await pg.wait_for_timeout(200)
+                    await pg.evaluate("document.querySelector('#lfMore').click()"); await pg.wait_for_timeout(1200); await pg.evaluate("document.querySelector('#lfStep [data-d=\"1\"]').click()"); await pg.wait_for_timeout(200)
                     hid1 = await pg.evaluate("(b => b.hidden || b.offsetParent === null)(document.querySelector('#lfQuick'))")
                     await pg.evaluate("document.querySelector('#lfClose').click()"); await pg.evaluate("document.querySelector('#btnCatch').click()"); await pg.wait_for_timeout(1500)
-                    await pg.evaluate("document.querySelector('#lfMore').click()"); await pg.wait_for_timeout(700); await pg.fill('#lfNotes', 'x'); await pg.wait_for_timeout(200)
+                    await pg.evaluate("document.querySelector('#lfMore').click()"); await pg.wait_for_timeout(1200); await pg.fill('#lfNotes', 'x'); await pg.wait_for_timeout(200)
                     hid2 = await pg.evaluate("(b => b.hidden || b.offsetParent === null)(document.querySelector('#lfQuick'))")
                     await pg.evaluate("document.querySelector('#lfClose').click()"); await pg.evaluate("document.querySelector('#btnCatch').click()"); await pg.wait_for_timeout(1500)
                     await pg.evaluate("document.querySelector('#lfSpecies button[data-obs]').click()"); await pg.wait_for_timeout(200)
