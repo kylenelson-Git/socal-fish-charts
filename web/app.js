@@ -4513,7 +4513,7 @@ var windOkAt = 0;
 const forecastKey = port => { const p = harborPoint(3, port); return p && `fc.${p.lat},${p.lng}`; };
 const forecastCopy = key => fcLast?.key === key ? fcLast.data : store.get(key, null);
 const gridChecks = new Map();
-async function forecastGrid(p, still) {   // the harbor's forecast page; its saved address is looked up again when it's over 30 days old, not found or has no wind in it, at most once an hour
+async function forecastGrid(p, still, take) {   // the harbor's forecast page; its saved address is looked up again when it's over 30 days old, not found or has no wind in it, at most once an hour
   const pos = `${p.lat},${p.lng}`, key = 'fcgrid.' + pos, date = 'fcgridAt.' + pos, check = 'fcgridCheck.' + pos;
   const valid = u => typeof u === 'string' && u.startsWith('https://api.weather.gov/gridpoints/');
   const saved = store.get(key), at = store.get(date), now = Date.now();
@@ -4529,6 +4529,7 @@ async function forecastGrid(p, still) {   // the harbor's forecast page; its sav
     const pt = await getJSON('https://api.weather.gov/points/' + pos, NWS_H);
     const url = pt?.properties?.forecastGridData;
     if (!still() || !valid(url)) return null;
+    if (!take(key)) return store.get(key) || url;   // a newer request's address came first
     if (store.set(key, url)) store.set(date, Date.now());
     return url;
   }
@@ -4573,7 +4574,7 @@ async function loadForecast(force, port = SP.ports[S.port]) {
   if (cached && !force && Date.now() - cached.at < 3600e3) { if (here()) renderForecast(cached, nwsPaused()); return; }   // (a request that is out draws its own answer)
   return weatherAsk(key, async ({ still, take, last }) => {
     try {
-      const pr = await forecastGrid(p, still);
+      const pr = await forecastGrid(p, still, take);
       const ser = k => ((pr[k] && pr[k].values) || []).map(v => { const [a, b] = v.validTime.split('/'); return [Date.parse(a), isoDur(b), v.value]; });
       const data = { at: Date.now(), updated: pr.updateTime, wind: ser('windSpeed'), gust: ser('windGust'), dir: ser('windDirection'), wave: ser('waveHeight'), per: ser('wavePeriod'), swell: ser('primarySwellHeight'), swellDir: ser('primarySwellDirection') };
       if (data.wind.some(([t, duration, speed]) => Number.isFinite(t) && duration > 0 && Number.isFinite(speed))) return take() ? publish(data) : undefined;
@@ -6641,7 +6642,7 @@ function weatherAsk(key, ask) {
   const old = weatherRequests.get(key);
   if (old && stillAsking(old.at)) return old.promise;
   const request = { at: Date.now(), n: ++weatherN }, last = () => weatherRequests.get(key) === request;
-  const still = () => !(weatherIn.get(key) > request.n), take = () => still() && !!weatherIn.set(key, request.n);
+  const still = (of = key) => !(weatherIn.get(of) > request.n), take = (of = key) => still(of) && !!weatherIn.set(of, request.n);
   request.promise = new Promise((resolve, reject) => { request.resolve = resolve; request.reject = reject; });
   weatherRequests.set(key, request);
   if (old) old.resolve(request.promise);
@@ -6668,15 +6669,18 @@ function pauseNws(r) {
     if (copy) renderForecast(copy, true);
   }
 }
-async function getJSON(u, o) {
-  const nws = u.startsWith('https://api.weather.gov/');
-  if (nws && !u.startsWith('https://api.weather.gov/alerts/') && nwsPaused()) throw new Error('Waiting for NWS');
-  const r = await fetch(u, o);
-  if (!r.ok) {
-    if (nws && (r.status === 403 || r.status === 429)) pauseNws(r);
-    const error = new Error('HTTP ' + r.status); error.status = r.status; throw error;
-  }
-  return r.json();
+async function getJSON(u, o) {   // given up after a minute, so nothing waits for good. Warnings aren't: a late answer counts, and they are asked for again meanwhile
+  const nws = u.startsWith('https://api.weather.gov/'), warnings = u.startsWith('https://api.weather.gov/alerts/');
+  if (nws && !warnings && nwsPaused()) throw new Error('Waiting for NWS');
+  const stop = new AbortController(), timer = warnings ? 0 : setTimeout(() => stop.abort(), 60e3);
+  try {
+    const r = await fetch(u, { ...o, signal: stop.signal });
+    if (!r.ok) {
+      if (nws && (r.status === 403 || r.status === 429)) pauseNws(r);
+      const error = new Error('HTTP ' + r.status); error.status = r.status; throw error;
+    }
+    return await r.json();
+  } finally { clearTimeout(timer); }
 }
 const MZ = {   // NWS marine forecast zones that cover the app
   PZZ740: 'Inside 10 nm, San Mateo Point to Mexico', PZZ745: '10 to 60 nm off San Diego County, incl. San Clemente Island',

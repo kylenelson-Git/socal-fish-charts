@@ -73,7 +73,9 @@ window.fetch = async (input, opts) => {
   } else if (key === 'wind') {
     body = {data:[{t:iso().slice(0,16).replace('T',' '),s:String(net.wind),d:'45'}]};
   } else throw new TypeError('No local table');
-  if (net.hold.includes(key)) await new Promise(resolve => net.held.push(resolve));
+  if (net.hold.includes(key)) await new Promise((resolve, reject) => {
+    net.held.push(resolve); opts?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+  });
   if (!status) throw new TypeError('Offline');
   return new Response(JSON.stringify(body), {status,headers});
 };
@@ -484,6 +486,42 @@ async def weak(ctx):   # a signal so weak that every answer takes longer than th
     await expect(pg, "and Refresh ends with what came", "/warnings, forecasts|warnings and forecasts/i.test(text('toast')) && /checked just now/i.test(text('toast'))")
 
 
+async def late_address(ctx):   # two lookups out at once, and the first one's answer comes after the second's
+    pg = await ready(ctx)
+    await pg.evaluate("w.loadMarine()")
+    await pg.evaluate("window.addr='fcgrid.'+pos;for(const k of [addr,'fcgridAt.'+pos])localStorage.removeItem('sfc.'+k);net.calls=[];net.hold=['points','gridpoints'];net.grid='OLD';void w.loadForecast(true)")
+    await until(pg, "net.count('/points/')===1")
+    await move(pg, 16000)
+    await pg.evaluate("net.grid='NEW';void w.loadForecast(true)")
+    await until(pg, "net.held.length===2")
+    await pg.evaluate("net.held.pop()()")
+    await until(pg, "read(addr)?.includes('/NEW/')")
+    await pg.evaluate("net.first(1)")
+    await pg.wait_for_timeout(200)
+    await expect(pg, "a late old address never replaces a newer one", "read(addr).includes('/NEW/') && !net.count('/gridpoints/OLD/')")
+
+
+async def stuck(ctx):   # requests that never answer
+    pg = await ready(ctx)
+    await pg.evaluate("w.loadMarine()")
+    await pg.evaluate("net.calls=[];net.hold=['stations'];tap()")
+    await until(pg, "net.count('/stations/')===7")
+    await pg.clock.run_for(50000)
+    await expect(pg, "a slow airport is waited for", "!!w.busy")
+    await pg.clock.run_for(11000)
+    await until(pg, "!w.busy")
+    await pg.evaluate("net.release();net.hold=['gridpoints'];tap()")
+    await until(pg, "!!w.busy && net.held.length")
+    await pg.evaluate("w.setPort(1);net.release();net.hold=[]")
+    await until(pg, "!w.busy")
+    await pg.evaluate("w.setPort(2);net.hold=['gridpoints'];tap()")
+    await until(pg, "!!w.busy && net.held.length")
+    await pg.evaluate("net.hold=[];w.setPort(1)")
+    await pg.clock.run_for(61000)
+    await until(pg, "!w.busy")
+    await expect(pg, "Refresh ends after a minute though the harbor was changed under it", "!w.busy && !document.querySelector('[data-refresh].spin')")
+
+
 async def words(ctx):
     pg = await ready(ctx)
     await pg.evaluate("net.status.gridpoints=500;w.loadForecast(true)")
@@ -498,7 +536,7 @@ async def main():
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
         for scenario, *args in [(sharing,), (timing,), (warnings,), (retry, 403), (retry, 429),
-                                (paused,), (limits,), (clocks,), (addresses,), (age,), (normal,), (weak,), (words,)]:
+                                (paused,), (limits,), (clocks,), (addresses,), (age,), (normal,), (weak,), (late_address,), (stuck,), (words,)]:
             ctx = await browser.new_context(service_workers="block", timezone_id="America/Los_Angeles",
                                             viewport={"width": 390, "height": 844}, is_mobile=True)
             await ctx.route("**/*", route)
