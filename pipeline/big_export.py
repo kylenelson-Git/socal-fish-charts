@@ -60,8 +60,8 @@ out["fused"] = T(best); out["fused15"] = T15(best); out["isoFused"] = cont(bm, l
 BLEND_ONLY = bool(rep["best"].get("blendOnly"))   # no sharp map this build (big_model.py, SFC_BLEND_FALLBACK): no breaks are drawn
 # The breaks stand only on water the sharp map saw on the day the chart is from (Dec 26, 2026), as each day's own breaks do (brkSharp below).
 # Under cloud the chart is the blend plus the nearest clear water's correction, which jumps where the nearest patch changes: smooth water
-# got a steep edge there, and a break nobody saw. The temperatures are unchanged. Gaps up to 4 cells wide
-# (a single lost pixel makes 3) count as seen, or each lost pixel on a steep slope would get a ring of its own. tools/test_break_clouds.py.
+# got a steep edge there, and a break nobody saw. The temperatures are unchanged. Gaps up to 4 cells across
+# (one or two lost pixels; a little more on a diagonal) count as seen, or each lost pixel on a steep slope would get a ring of its own. tools/test_break_clouds.py.
 seen = np.zeros(sea.shape, bool) if BLEND_ONLY else ~np.isnan(SC[dd["sdays"].index(rep["best"]["fromSharp"])])
 seen = binary_closing(np.pad(seen, 5), np.ones((5, 5)))[5:-5, 5:-5]
 gK = np.where(OFF, np.nan_to_num(grad(np.where(seen, bm, np.nan), 1.0)), 0) if seen.any() else np.zeros(sea.shape)
