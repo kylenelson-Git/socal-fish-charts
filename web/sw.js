@@ -204,7 +204,7 @@ async function pushNote(d) {
     let by = clip((ms && mid && ms[mid]) || (pal ? g.n : ''), 40);
     if (!by) { by = clip(m.by, 30) || 'Someone'; if (ms && mid) by = `${Object.values(ms).some(n => nameSame(n, by)) ? 'Someone' : by} (new in the group)`; }
     if (bite) { const c = Math.round(+m.c) || 0; out.body = `${by}: ${clip(m.sp, 40) || 'Fish'}${c > 0 ? ' ×' + c : ''}${clip(m.note, 120) ? ' · ' + clip(m.note, 120) : ''}`; }
-    else out.body = `${by}: ${m.g && typeof m.g === 'object' ? `📨 Invite to “${clip(m.g.n, 40) || 'a code group'}”` : clip(m.x, 240)}`;   // v0.30: a group invite from a friend reads as one, never its link (the group's key)
+    else out.body = `${by}: ${m.g && typeof m.g === 'object' ? `📨 Invite to “${clip(m.g.n, 40) || 'a code group'}”` : clip(m.a && typeof m.x === 'string' ? m.x.replace(/ \(Not showing\?.*$/, '') : m.x, 240)}`;   // v0.30: a group invite from a friend reads as one, never its link (the group's key)
   } catch (err) { /* not this group's key: the plain line stays */ }
   return out;
 }
