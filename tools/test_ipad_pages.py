@@ -1,7 +1,7 @@
 """Plan, Settings, Groups and the Log book on an iPad (spec: "iPad layout: the requirement", parts 4 and 5; Kyle approved the pictures Dec 25, 2026).
 On its side, Today's cards and the cards in Settings stand in two columns, and Trip plan, Groups and the Log book are one larger column. Upright, a page is as wide as
 the screen with larger words: 10% on the mini, 20% on the 11-inch, 40% on the 13-inch. The Log book's backup reminder lines up with its page. Phones keep what they had.
-Invented names and catches only.
+Invented names and catches only. One file may take five minutes, so test_ipad_pages2, 3 and 4 run this one's other parts.
     python3 tools/run_gate.py --only test_ipad_pages.py   (one part: python3 tools/test_ipad_pages.py URL s_today)"""
 import asyncio, base64, datetime, json, os, sys
 from playwright.async_api import async_playwright
@@ -196,7 +196,8 @@ async def main():
                     if w == "settings": check(f"{n}_settings_in_one_column", len({x["at"][0] for x in s["sets"]}) == 1, s["sets"])
                 await ctx.close()
 
-        parts = [s_today, s_full, s_trip, s_settings, s_groups, s_log, s_back, s_looks, s_data, s_turn, s_phones]
+        shares = {"1": [s_today, s_full, s_back, s_turn], "2": [s_trip, s_settings, s_groups], "3": [s_log, s_phones], "4": [s_looks, s_data]}
+        parts = sum(shares.values(), []) if ONLY else shares[os.environ.get("IPAD_PART", "1")]
         async def one(f):
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
