@@ -55,10 +55,15 @@ OFF = sea & (ds > 0.6)
 lvq = lambda f: [x / 4 for x in range(int(np.ceil(np.nanmin(f[sea]) * 4)), int(np.floor(np.nanmax(f[sea]) * 4)) + 1)]
 lvh = lambda f: [x / 2 for x in range(int(np.ceil(np.nanmin(f[sea]) * 2)), int(np.floor(np.nanmax(f[sea]) * 2)) + 1)]
 out = {"bbox": [LON0, LAT0, LON1, LAT1], "res": RES, "nx": NX, "ny": NY}
-bm = np.where(sea, best, np.nan); gB = grad(bm, 1.0); gBm = np.where(OFF, np.nan_to_num(gB), 0)
+bm = np.where(sea, best, np.nan); gB = grad(bm, 1.0)
 out["fused"] = T(best); out["fused15"] = T15(best); out["isoFused"] = cont(bm, lvq(best)); out["grad"] = g8(gB)
 BLEND_ONLY = bool(rep["best"].get("blendOnly"))   # no sharp map this build (big_model.py, SFC_BLEND_FALLBACK): no breaks are drawn
-out["brk"] = [] if BLEND_ONLY else longlines(cont(gBm, [0.22], 5)[0]["lines"])
+# The breaks stand only on water the sharp map saw on the day the chart is from (Dec 26, 2026), as each day's own breaks do (brkSharp below).
+# Under cloud the chart is the blend plus the nearest clear water's correction, which jumps where the nearest patch changes: smooth water
+# got a steep edge there, and a break nobody saw. The temperatures are unchanged. tools/test_break_clouds.py.
+seen = np.zeros(sea.shape, bool) if BLEND_ONLY else ~np.isnan(SC[dd["sdays"].index(rep["best"]["fromSharp"])])
+gK = np.where(OFF, np.nan_to_num(grad(np.where(seen, bm, np.nan), 1.0)), 0) if seen.any() else np.zeros(sea.shape)
+out["brk"] = longlines(cont(gK, [0.22], 5)[0]["lines"]) if seen.any() else []
 nS = len(dd["sdays"]); gS = [np.where(np.isnan(g), 0, g) for g in (grad(SC[k], 1.0) for k in range(nS))]
 cntS = sum(((g >= 0.22) & OFF).astype(int) for g in gS) if nS else np.zeros(sea.shape, int)
 out["sdays"] = dd["sdays"]; out["scube"] = [T(SC[k]) for k in range(nS)]; out["scube16"] = [T16(SC[k]) for k in range(nS)]
@@ -124,5 +129,5 @@ with open("site/data.json", "w") as f:
     f.write("[\n" + ",\n".join(json.dumps({"k": k, "v": out[k]}, separators=(",", ":")) for k in order) + "\n]\n")
 print("data.json bytes", os.path.getsize("site/data.json"))
 for k in ("edge", "coolest", "warmest", "bands", "weekChange", "range"): print(k, out[k])
-print("sharp repeat cells", int(m.sum()), "| blend repeat cells", int(((cnt >= REP_B) & OFF).sum()), "| best break cells", int((gBm >= 0.22).sum()), "| brk lines", len(out["brk"]), "steadyS", len(out["steadyS"]))
+print("sharp repeat cells", int(m.sum()), "| blend repeat cells", int(((cnt >= REP_B) & OFF).sum()), "| best break cells", int((gK >= 0.22).sum()), "| brk lines", len(out["brk"]), "steadyS", len(out["steadyS"]))
 np.save("b_cntS.npy", cntS); np.save("b_gB.npy", gB)
