@@ -8,7 +8,7 @@ html[data-sd="night"][data-sd] body :is(.card, #toast, #sheet, #logForm, #fbForm
 html[data-sd="nv"] { --wc-edge: #B23000; --wc-ochre: #E05A00; }   /* (raw: most of the frame goes through the red filter, home.css) */
 
 /* a panel or a button that stands free on the map: a 2-point edge. Where today's edge is 1 point, the padding gives the other back */
-html[data-sd][data-sd] body :is(#top button.pname, #hchat, .stamp, #views, #tools button, #ndAct button, .wb, #wbShelf, #difDays, #recPill, #tipStrip, #toast, #routebar, #anchorBar, #credCard, .card, #logForm, #fbForm) { border: 2px solid var(--wc-edge); border-radius: var(--wc-r); box-shadow: none; }
+html[data-sd][data-sd] body :is(#top button.pname, #hchat, .stamp, #views, #tools button, #ndAct button, .wb, #btnFc, #fcNow, #fcRow button, #wbShelf, #difDays, #recPill, #tipStrip, #toast, #routebar, #anchorBar, #credCard, .card, #logForm, #fbForm) { border: 2px solid var(--wc-edge); border-radius: var(--wc-r); box-shadow: none; }
 html[data-sd][data-sd] body #navBack { border-radius: var(--wc-r); }   /* (the way back to Go To keeps the course line's color on its edge) */
 html[data-sd="nv"][data-sd] body #views#views { border-color: #D41900; }   /* (its key keeps real colors, so the panel isn't filtered) */
 html[data-sd][data-sd] body button.pname .phome { width: 40px; height: 40px; }
@@ -22,9 +22,14 @@ html[data-sd]:not([data-sd="sun"]) body #toast { padding: 9px 13px; } html[data-
 html[data-sd][data-sd] body #difDays { padding: 0 8.5px 0 6.5px; } @media (max-height: 480px) { html[data-sd][data-sd] body #difDays { padding: 0 4.5px; } }
 html[data-sd][data-sd] body .leaflet-control-zoom { border-radius: var(--wc-r); box-shadow: 0 0 0 2px var(--wc-edge); }
 html[data-sd][data-sd] body #recPill b { border-radius: 5px; }
-html[data-sd][data-sd] body .wbday { border-left-color: var(--wc-edge) !important; } html[data-sd][data-sd] body #waterBtns#waterBtns .wb { border-width: 1px; position: relative; } html[data-sd][data-sd] body .wb::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 1px var(--wc-edge); border-radius: 8px; pointer-events: none; }   /* (half of the edge lies over the button: at larger text sizes these are full) */
-html[data-sd][data-sd] body .wbon { width: 62px; } @media (max-width: 359px) { html[data-sd][data-sd] body .wbon { width: 57px; } }
-@media (max-height: 480px) { html[data-sd][data-sd] body #wbShelf .hr { border: 2px solid var(--wc-edge); border-radius: var(--wc-r); } }
+html[data-sd][data-sd] body #waterBtns#waterBtns .wb { border-width: 0; } html[data-sd][data-sd] body .wb::after { box-shadow: inset 0 0 0 2px var(--wc-edge); border-radius: 8px; }
+html[data-sd][data-sd] body .wbday[aria-expanded=true] { box-shadow: inset 0 0 0 2px var(--wc-ochre); }
+/* the views' long thin row, and Bottom's tray hanging from it */
+@media (min-height: 481px) { html[data-sd][data-sd] body #topLeft > #views #legend.mini { padding: 0 8px 1px; } html[data-sd][data-sd] body #topLeft > #views .keystrip i { height: 8px; } html[data-sd][data-sd] body #topLeft > #views #modes { padding: 1px 1px 0; } }
+html[data-sd][data-sd] body #views #botBar { left: -2px; right: -2px; border: 2px solid var(--wc-edge); border-radius: 0 0 var(--wc-r) var(--wc-r); } html[data-sd="nv"][data-sd] body #views #botBar { --panel: #0A0200; --sd-sel: var(--navy); }
+html[data-sd][data-sd] body #views #botBar .optrow button { border: 0; border-radius: var(--wc-r2); box-shadow: inset 0 0 0 1.5px var(--wc-edge); } html[data-sd][data-sd] body #views #botBar #botOpts button.on { box-shadow: inset 0 0 0 1.5px var(--wc-edge), inset 0 -4px 0 var(--wc-ochre); }
+html[data-sd][data-sd] body #views #botBar #botStyle button { border: 1.5px solid var(--wc-edge); box-shadow: none; } html[data-sd][data-sd] body #views #botBar #botStyle button.on { box-shadow: 0 0 0 2px var(--wc-ochre); }
+@media (forced-colors: active) { html[data-sd][data-sd] body #views #botBar #botOpts button:not(:focus-visible) { outline: 1px solid; outline-offset: -1px; } }
 
 /* a control inside a panel: a thinner edge, drawn inside it so it takes no room */
 html[data-sd][data-sd] body :is(#optPanel .optrow button, #opTools button, #readout .btn, #routebar .btn, #anchorBar .btn, #wbShelf button, .card .btn, #logForm .btn, #fbForm .btn) { border: 0; border-radius: var(--wc-r2); box-shadow: inset 0 0 0 1.5px var(--wc-edge); }
@@ -34,7 +39,7 @@ html[data-sd][data-sd] body #wbShelf .days button.on { box-shadow: inset 0 0 0 1
 html[data-sd][data-sd] body #wbShelf .fu button { border: 2px dashed var(--wc-edge); box-shadow: none; } html[data-sd][data-sd] body #wbShelf .days.fu button.on, html[data-sd][data-sd] body #wbShelf .fu button.on { border: 0; box-shadow: inset 0 0 0 1.5px var(--wc-edge), inset 0 -4px 0 #111D22; }
 html[data-sd][data-sd] body :is(#dayBar .seg, #wxView) { position: relative; border-radius: var(--wc-r2); } html[data-sd][data-sd] body :is(#dayBar .seg button, #wxView button) { border-radius: var(--wc-r2); }
 html[data-sd][data-sd] body :is(#dayBar .seg, #wxView)::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 1.5px var(--wc-edge); border-radius: var(--wc-r2); pointer-events: none; }
-html[data-sd][data-sd] body :is(#readout, #routebar, .lf-head) .x { border-radius: var(--wc-r2); } html[data-sd][data-sd] body :is(#navEnd, #navDashBtn, #opLive) { border-radius: var(--wc-r2); }
+html[data-sd][data-sd] body :is(#readout, #routebar, .lf-head) .x { border-radius: var(--wc-r2); } html[data-sd][data-sd] body :is(#navEnd, #navDashBtn, #opLive, #navAsk button) { border-radius: var(--wc-r2); }
 html[data-sd][data-sd] body :is(#readout, .card) :is(.mparow, .mxrow, .nokeep) { border-radius: var(--wc-r2); }
 
 /* what is on: ink, with an ochre bar under it */
@@ -45,6 +50,7 @@ html[data-sd][data-sd] body :is(#optPanel .optrow button.on, #opTools button.on,
 /* the color key: a ruler, inked at its edges with a tick in the middle */
 html[data-sd][data-sd] body .keystrip i { box-sizing: border-box; position: relative; height: 10px; border: 1.5px solid var(--wc-edge); border-radius: 0; } html[data-sd][data-sd] body .keystrip i::before { content: ''; position: absolute; left: 50%; top: -4px; height: 4px; border-left: 2px solid var(--wc-edge); }
 html[data-sd][data-sd] body #legend .bar { border-radius: 0; box-shadow: 0 0 0 1.5px var(--wc-edge); } html[data-sd][data-sd] body #legend .lg i { border-radius: 0; }
+#legend .lg.brkk.brkk i { border-color: #111D22; background: #FAF6EE; }
 #legend .lg i.hatch { background: repeating-linear-gradient(135deg, #d61f45 0 1.5px, rgba(214, 31, 69, .17) 1.5px 5px) !important; border-color: #d61f45 !important; }
 
 /* the panels along the bottom: a thick and a thin ink line on top, straight sides */

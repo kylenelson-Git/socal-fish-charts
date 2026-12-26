@@ -130,7 +130,7 @@ async def run():
         # the dashboard switch decides how Go to opens
         await go_to(pg); nav = await pg.evaluate("({ dash: !document.querySelector('#navDash').hidden, nums: !document.querySelector('#navNums').hidden })")
         check("dashboard_switch_respected", nav == {"dash": False, "nums": True}, nav)
-        await pg.click("#navEnd"); await pg.wait_for_timeout(300)
+        await pg.click("#navEnd"); await pg.wait_for_timeout(600); await pg.click("#navAskDo"); await pg.wait_for_timeout(300)
         # they survive a reload, and the other doors work
         await ready(pg); await pg.click("#btnLayers"); await pg.click("#btnSet"); await pg.wait_for_timeout(300)
         s3 = await pg.evaluate("({ night: document.documentElement.classList.contains('night'), chip: document.querySelector('#screenMode button.on').dataset.screen, cvd: document.querySelector('#lCvd').checked, kn: document.querySelector('#setKn').value, port: document.querySelector('#port').value, dash: document.querySelector('#setDash').checked })")

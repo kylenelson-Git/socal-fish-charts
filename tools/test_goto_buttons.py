@@ -112,7 +112,7 @@ async def main():
             await pg.evaluate("document.querySelector('#fbForm').hidden = false"); s = await st(pg); check("3_aside_for_a_form", not s["shown"], s["shown"]); await pg.evaluate("document.querySelector('#fbForm').hidden = true"); s = await st(pg); check("3_and_back", both(s), s["shown"])
             await pg.evaluate("window.__gpsErr(2)"); await pg.clock.fast_forward(60000); await press(pg, '#ndSpot', 1200) if both(s) else None; s = await st(pg); check("3_aside_for_placing_the_pin", "placing" in s["cls"] and not s["shown"], [s["cls"], s["shown"]]); await press(pg, '#plCancel') if "placing" in s["cls"] else None; await fix(pg, *A); s = await st(pg); check("3_back_after_the_pin", both(s), s["shown"])
             await pg.evaluate("location.hash = 'settings'"); await pg.wait_for_timeout(700); r = await pg.evaluate("(() => { const e = document.querySelector('#ndAct'); return !!e && (!!e.closest('[inert]') || !e.checkVisibility()); })()"); check("3_a_page_puts_them_out_of_reach", r); await pg.evaluate("location.hash = 'map'"); await pg.wait_for_timeout(700)
-            await press(pg, '#ndCatch', 800) if await see(pg, '#ndCatch') else None; f = await see(pg, '#logForm'); await pg.evaluate("document.querySelector('#navEnd').click()"); s = await st(pg); check("3_go_to_ended_under_the_form", f and await see(pg, '#logForm') and not s["shown"] and "navdash" not in s["cls"])
+            await press(pg, '#ndCatch', 800) if await see(pg, '#ndCatch') else None; f = await see(pg, '#logForm'); await pg.evaluate("document.querySelector('#navEnd').click()"); await pg.wait_for_timeout(600); await pg.evaluate("document.querySelector('#navAskDo').click()"); s = await st(pg); check("3_go_to_ended_under_the_form", f and await see(pg, '#logForm') and not s["shown"] and "navdash" not in s["cls"])
             await pg.evaluate("document.querySelector('#lfClose').click()"); s = await st(pg); check("3_then_the_plain_map", not s["shown"] and not s["nav"] and await see(pg, '#btnCatch') and await see(pg, '#btnSpot'), s["shown"]); check("3_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_sizes(vp):   # every screen, with whatever else Go To's screen can hold
@@ -125,7 +125,9 @@ async def main():
 
         async def s_wind(vp):   # above the wind's hours (which the lowest screens leave out under the big screen, as before)
             for wide in (False, True):
-                n = f"5_{vp[0]}x{vp[1]}{'_wide_letters' if wide else ''}"; ctx, pg = await page(vp, wind=True, wide=wide); s = await st(pg, 700); await shot(pg, n + "_wind"); check(f"{n}_the_hours_show", s["wx"] == (vp[1] > 360), s["wx"]); fits(f"{n}_wind", s)
+                n = f"5_{vp[0]}x{vp[1]}{'_wide_letters' if wide else ''}"; ctx, pg = await page(vp, wind=True, wide=wide)
+                await pg.evaluate("(() => { const e = document.querySelector('#wxSlider'); e.value = 12; e.dispatchEvent(new Event('input', { bubbles: true })); })()")   # under the big screen the hours show when the map isn't at now (the rest is folded behind the Forecast button, Kyle, Dec 25)
+                s = await st(pg, 700); await shot(pg, n + "_wind"); check(f"{n}_the_hours_show", s["wx"] == (vp[1] > 360), s["wx"]); fits(f"{n}_wind", s)
                 if vp[1] > 360: r = await pg.evaluate("(() => { const e = document.querySelector('#wxPlay'), b = e.getBoundingClientRect(), h = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!h && e.contains(h); })()"); check(f"{n}_the_hours_in_reach", r)
                 await pg.evaluate("document.querySelector('#btnTrack').click()"); await pg.wait_for_timeout(500); await quiet(pg); s = await st(pg); await shot(pg, n + "_wind_recording"); fits(f"{n}_wind_recording", s); check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
 

@@ -86,11 +86,12 @@ EMOJI_LEFT = """(([sel, re, allow]) => { const R = new RegExp(re, 'u'), out = []
 # a button's icon: the element, its mask, its color against the button's own text color and fill, and the button's size and name
 BTN = """(([sel, re]) => { const b = document.querySelector(sel); if (!b) return null; const R = new RegExp(re, 'u'); const ic = b.querySelector('.ic');
   const af = getComputedStyle(b, '::after'), grow = af.content !== 'none' && af.position === 'absolute' ? Math.max(0, -parseFloat(af.top) || 0) : 0;   // a button's full-size tap area (::after, inset below 0)
+  const be = getComputedStyle(b, '::before'), tall = be.content !== 'none' && be.position === 'absolute' ? Math.max(0, -parseFloat(be.top) || 0) + Math.max(0, -parseFloat(be.bottom) || 0) : 0;   // the thin bar of views: its buttons' tap reaches past them, up and down (measured for real in test_map_bars.py)
   const holder = (ic || b.querySelector('svg') || b).parentElement || b;   // the icon's ink comes from what holds it (a tab's icon holder, a tile's top line, the button)
   const cs = getComputedStyle(holder), r = b.getBoundingClientRect(), ics = ic && getComputedStyle(ic);
   let fill = null; for (let e = ic || b.querySelector('svg'); e && e !== b.parentElement; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (e !== ic && !/rgba\\(.*, 0\\)$/.test(c) && c !== 'transparent') { fill = c; break; } }
   const text = [...b.querySelectorAll('*'), b].filter(e => !e.closest('[aria-hidden=true]') || e === b).map(e => [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('')).join('').trim();
-  return { cls: ic ? ic.className : null, mask: ics ? (ics.webkitMaskImage || ics.maskImage) : null, icColor: ics ? ics.backgroundColor : null, color: cs.color, fill, w: r.width + 2 * grow, h: r.height + 2 * grow,
+  return { cls: ic ? ic.className : null, mask: ics ? (ics.webkitMaskImage || ics.maskImage) : null, icColor: ics ? ics.backgroundColor : null, color: cs.color, fill, w: r.width + 2 * grow, h: r.height + Math.max(2 * grow, tall),
     label: b.getAttribute('aria-label') || text, emoji: R.test(b.textContent), on: b.classList.contains('on'), iw: ic ? ic.getBoundingClientRect().width : 0, hidden: ic ? ic.getAttribute('aria-hidden') : null }; })"""
 NVPIX = """(async b64 => { const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
   const x = c.getContext('2d'); x.drawImage(img, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0, worst = null, maxR = 0;
