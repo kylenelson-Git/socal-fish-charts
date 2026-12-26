@@ -56,6 +56,9 @@ CONTRAST = """(() => { const rgb = s => s.match(/[\\d.]+/g).map(Number), lum = c
 # the water layer's own colors at a place: [r, g, b, alpha] of a small square around it
 PAINT = """([la, lo]) => { const m = sfcT.map, p = m.latLngToContainerPoint([la, lo]), r0 = m.getContainer().getBoundingClientRect(), out = []; for (const c of m.getPane('water').querySelectorAll('canvas')) { const r = c.getBoundingClientRect(), x = p.x + r0.left - r.left, y = p.y + r0.top - r.top; if (x < 12 || y < 12 || x > r.width - 12 || y > r.height - 12) continue; const k = c.width / r.width, d = c.getContext('2d').getImageData((x - 12) * k, (y - 12) * k, 24 * k, 24 * k).data; for (let i = 0; i < d.length; i += 4) out.push([d[i], d[i + 1], d[i + 2], d[i + 3]].join()); } return [...new Set(out)]; }"""
 
+# buttons at the lower left that can be seen but not pressed: another thing lies over a corner or the middle
+ONTOP = """(() => [...document.querySelectorAll('#lowLeft button')].filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden').filter(e => { const r = e.getBoundingClientRect(), x = [r.left + 5, (r.left + r.right) / 2, r.right - 5], y = [r.top + 5, (r.top + r.bottom) / 2, r.bottom - 5]; return x.some(a => y.some(b => { const t = document.elementFromPoint(a, b); return !t || !(e === t || e.contains(t)); })); }).map(e => e.id || e.innerText.replace(/\\s+/g, ' ')))()"""
+
 async def until(pg, js, timeout=9000):
     for _ in range(timeout // 100):
         if await pg.evaluate(f"() => !!({js})"): return
@@ -365,19 +368,26 @@ async def main():
         async def sizes(k):
             vp = SIZES[k]; ctx, pg, errs = await page(vp, state={"cur": "now", "cross": True}, data=book(held=[2, 9])); await look(pg, AT); s = await pick(pg, DAYS[1], "pm"); await pg.screenshot(path=f"{OUT}/{k}-shelf.png")
             check(f"{k}_shelf_fits", not clashes(s) and not s["cut"] and not s["over"] and len(s["ahead"]) == 3 and len(s["parts"]) == 2, [clashes(s), s["cut"], s["over"]])
+            on = await pg.evaluate(ONTOP); check(f"{k}_no_button_under_another", not on, on)
             check(f"{k}_every_button_48", all(x["b"][3] - x["b"][1] >= 48 and x["b"][2] - x["b"][0] >= 48 for x in s["days"] + s["parts"]), s["parts"])
-            await pg.click("#tempsDay"); s = await st(pg, 400); await pg.screenshot(path=f"{OUT}/{k}-map.png"); check(f"{k}_map_fits", not clashes(s) and not s["cut"] and not s["shelf"] and "±1.5 to 2°F" in s["note"], [clashes(s), s["cut"], s["note"]])
+            await pg.keyboard.press("Escape"); s = await st(pg, 400); await pg.screenshot(path=f"{OUT}/{k}-map.png"); check(f"{k}_map_fits", not clashes(s) and not s["cut"] and not s["shelf"] and "±1.5 to 2°F" in s["note"], [clashes(s), s["cut"], s["note"]])
             tap = await pg.evaluate("(() => { const r = document.querySelector('#aheadNote u').getBoundingClientRect(), a = [];  for (let y = r.top - 30; y < r.bottom + 40; y++) { const e = document.elementFromPoint((r.left + r.right) / 2, y); if (e && e.closest('#aheadNote button')) a.push(y); } return a.length; })()"); check(f"{k}_the_miss_is_easy_to_tap", tap >= 43, tap)
             await pg.click("#aheadNote button"); s = await st(pg); await pg.screenshot(path=f"{OUT}/{k}-sure.png"); check(f"{k}_how_sure_fits", s["sureBox"] and not clashes(s) and not s["cut"], [clashes(s), s["cut"], s["sureBox"]]); await pg.keyboard.press("Escape")
             await look(pg, GAP); s = await st(pg); await pg.screenshot(path=f"{OUT}/{k}-gap.png"); check(f"{k}_gap_fits", not clashes(s) and not s["cut"], [clashes(s), s["cut"]])
             await pg.evaluate("sfcT.short.tap(32.95, -117.75)"); s = await st(pg); await pg.screenshot(path=f"{OUT}/{k}-tap.png"); check(f"{k}_tap_fits", not s["cut"] and not s["over"] and "°F" in s["nums"], [s["cut"], s["nums"]]); await close(ctx, k, errs)
+
+        async def hour_sizes(k):   # the slider's shelf with both predictions named above it
+            ctx, pg, errs = await page(SIZES[k], state={"cur": "now", "cross": True}, data=book(held=[2, 9])); await look(pg, AT); await pg.evaluate("sfcT.hourBars.on(true)"); await pick(pg, DAYS[1], "pm"); await pg.keyboard.press("Escape"); await pg.click("#curDay"); await until(pg, "!/Loading/.test(document.querySelector('#wbShelf').innerText)"); s = await st(pg, 500); await pg.screenshot(path=f"{OUT}/{k}-hours.png")
+            check(f"{k}_hours_fit", s["shelf"] and not clashes(s) and not s["cut"] and not s["over"] and "Predicted surface" in s["note"], [clashes(s), s["cut"], s["over"], s["note"]])
+            on = await pg.evaluate(ONTOP); check(f"{k}_hours_no_button_under_another", not on, on)
+            low = await pg.evaluate(CONTRAST); check(f"{k}_hours_readable", not low, low); await close(ctx, f"hours_{k}", errs)
 
         async def looks(k):
             ctx, pg, errs = await page(state={**LOOKS[k], "cur": "now", "cross": True}, data=book(held=[2, 9])); await look(pg, GAP); await pick(pg, DAYS[1], "pm"); await pg.screenshot(path=f"{OUT}/look-{k}.png"); low = await pg.evaluate(CONTRAST); check(f"{k}_readable", not low, low)
             await pg.click("#aheadNote button"); await pg.wait_for_timeout(300); await pg.screenshot(path=f"{OUT}/look-{k}-sure.png"); low = await pg.evaluate(CONTRAST); check(f"{k}_how_sure_readable", not low, low); await pg.keyboard.press("Escape"); await pg.evaluate("sfcT.short.tap(32.95, -117.75)"); await pg.wait_for_timeout(300); low = await pg.evaluate(CONTRAST); check(f"{k}_tap_readable", not low, low); await close(ctx, f"look_{k}", errs)
 
         jobs = {"hidden": hidden, "shelf": shelf, "shown": shown, "gaps": gaps, "names": names, "scale": scale, "missing": missing, "damaged": damaged, "ranges": ranges, "passing": passing, "offline": offline, "renewed": renewed, "going": going, "together": together, "hours": hours, "folded": folded, "sure": sure,
-                **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}}
+                **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, **{f"hour_{k}": (lambda k=k: hour_sizes(k)) for k in SIZES}, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}}
         gate = asyncio.Semaphore(3)
         async def run(n, f):
             async with gate:
