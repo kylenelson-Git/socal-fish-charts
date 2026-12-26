@@ -196,6 +196,11 @@ async def two_open(b):   # port and speed changed in one tab stay changed when a
     check("and_nobody_tells_it_as_new", [await told(x) for x in (one, two, three)] == [[], [], []])
     K2, K3 = dict(K, id="k2", start=K["start"] + 9e6), dict(K, id="k3", start=K["start"] + 18e6); await put(one, "track", [K, K2, K3]); t = await one.evaluate("Promise.all([sfcDoor.put('track', [], { remove: ['k1', 'k2'] }), sfcDoor.put('track', [], { remove: ['k2'] })]).then(() => sfcT.tracksNow.map(t => t.id))"); check("two_removes_at_once_take_only_their_own", t == ["k3"], t); await ctx.close()
 
+async def odd_boat(b):   # a port number from a longer harbor list is put right and stays right; a new speed in one tab leaves the other one's trip plan and port alone
+    ctx = await phone(b, port=40); await ctx.add_init_script("localStorage.setItem('sfc.portSet', '1')"); pg = await tab(ctx); await pg.evaluate("document.querySelector('#lFm').click()"); await pg.wait_for_timeout(300); r = await pg.evaluate("[document.querySelector('#port').value, JSON.parse(localStorage.getItem('sfc.state')).port]"); check("a_port_that_isnt_there_is_put_right", r == ["0", 0], r); await ctx.close()
+    ctx = await phone(b); await ctx.add_init_script("localStorage.setItem('sfc.portSet', '1')"); one, two = await tab(ctx), await tab(ctx); n = []; two.on("request", lambda r: n.append(r.url) if "tidesandcurrents" in r.url or "weather.gov" in r.url else None); await two.evaluate("window.__sel = document.querySelector('#planPort').value; const o = document.querySelector('#toast'); o.textContent = ''; 0")
+    await put(one, "setting", [{"id": "speed", "v": 27}]); await two.wait_for_timeout(700); check("a_new_speed_asks_for_no_new_tides", [x["v"] for x in await lst(two, "setting")][-1] == 27 and n == [], n); await ctx.close()
+
 async def boat_in(b):
     ctx = await phone(b); pg = await tab(ctx); await told(pg); ports = await pg.evaluate("[...document.querySelector('#port').options].map(o => [o.value, o.textContent])"); i, n = ports[3]
     r = await put(pg, "setting", [{"id": "port", "v": n}, {"id": "speed", "v": 27.5}, {"id": "screen", "v": "night"}]); await pg.wait_for_timeout(300)
@@ -223,7 +228,7 @@ async def emptied(b):
 
 async def run():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (reading, lists_in, meanwhile, tracks_in, full_phone, full_to_the_last, catches_in, boat_in, bring_in, emptied, slowly, cut_short, place_later, no_time, harbors_later, two_open)
+        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (reading, lists_in, meanwhile, tracks_in, full_phone, full_to_the_last, catches_in, boat_in, bring_in, emptied, slowly, cut_short, place_later, no_time, harbors_later, two_open, odd_boat)
         res = []
         for i in range(0, len(parts), 3): res += await asyncio.gather(*(f(b) for f in parts[i:i + 3]), return_exceptions=True)
         for f, r in zip(parts, res): check(f"{f.__name__}_ran", r is None, repr(r))

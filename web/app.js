@@ -136,8 +136,8 @@ const door = (() => { const subs = {}, oops = e => console.error('connection poi
     tell: (name, x, bad = () => {}) => [...subs[name] || []].map(f => call(f, x, bad)) }; })();   // which listeners managed; bad: one failed a moment later
 // With another site's script on its way, or not there at all, what was saved waits in a list on the phone until it listens (a delete can't be found out later)
 const saidLater = () => listOf(store.get('unheard', [])).filter(x => Array.isArray(x) && x.length === 4);
-door.late.saved = f => { const l = saidLater(); if (!l.length) return; store.set('unheard', null); for (const [kind, id, act, by] of l) door.call(f, { kind, id, act, by }, () => {}); };
-const said = (kind, id, act, by = 'person') => { if (!door.tell('saved', { kind, id, act, by }).length && SITE.edition) store.set('unheard', [...saidLater(), [kind, id, act, by]].slice(-5000)); };   // act: add, change, delete or restore; by: person, app or sync
+const sayLater = door.late.saved = () => { const l = saidLater(); let n = 0; for (const [kind, id, act, by] of l) { if (!door.tell('saved', { kind, id, act, by }).includes(true)) break; n++; } if (n) store.set('unheard', n < l.length ? l.slice(n) : null); };   // one that failed waits, with those after it
+const said = (kind, id, act, by = 'person') => { if (!door.tell('saved', { kind, id, act, by }).includes(true) && SITE.edition) store.set('unheard', [...saidLater(), [kind, id, act, by]].slice(-5000)); };   // act: add, change, delete or restore; by: person, app or sync
 window.sfcDoor = { v: 1, on: door.on, site: SITE, gate: null };
 // "Is this included?" This app always says yes. Another site's gate can say why not: sign in, not in the plan, or no signal for too long. No answer, an
 // odd one or a mistake is a yes. Warnings, protected areas and the person's own things never ask
@@ -668,9 +668,9 @@ const S = Object.assign({ screen: 'auto', nightRed: false, cvd: false, mode: 'te
 if (S.tracks === undefined) S.tracks = S.marks !== false;   // tracks were part of My spots, routes and tracks: off there starts off here
 let harborsIn = false, boatShow = false; const boatWas = { port: S.port, speed: S.speed };   // home port and cruising speed as last saved: the two settings a person's devices share
 function boatJoin() {   // another copy of the app changed one of the two: taken in here, never undone by this copy's next save
-  const s = store.get('state', null); let any = false; if (!s) return;
-  for (const [k, ok] of [['port', v => Number.isInteger(v) && v >= 0], ['speed', v => v >= 1 && v <= 99]]) if (typeof s[k] === 'number' && ok(s[k]) && s[k] !== boatWas[k] && S[k] === boatWas[k]) { S[k] = boatWas[k] = s[k]; any = k; }
-  if (any && harborsIn) setTimeout(() => { const p = S.port; boatShow = true; try { S.port = -1; setPort(p); setSpeed(S.speed); } finally { S.port = p; boatShow = false; } }, 0);   // the screens that show them; nothing is saved by that (an answer to another copy's save could undo its next one)
+  const s = store.get('state', null); const took = []; if (!s) return;
+  for (const [k, ok] of [['port', v => Number.isInteger(v) && v >= 0 && (!harborsIn || v < SP.ports.length)], ['speed', v => v >= 1 && v <= 99]]) if (typeof s[k] === 'number' && ok(s[k]) && s[k] !== boatWas[k] && S[k] === boatWas[k]) { S[k] = boatWas[k] = s[k]; took.push(k); }
+  if (took.length && harborsIn) setTimeout(() => { const p = S.port; boatShow = true; try { if (took.includes('port')) { S.port = -1; setPort(p); } if (took.includes('speed') && !setSpeed(S.speed)) planTripUI(); } finally { S.port = p; boatShow = false; } }, 0);   // the screens that show them; nothing is saved by that (an answer to another copy's save could undo its next one)
 }
 const save = () => { if (boatShow) return true; boatJoin(); const ok = store.set('state', S); if (ok) for (const k of ['port', 'speed']) if (boatWas[k] !== S[k]) { boatWas[k] = S[k]; said('setting', k, 'change'); } return ok; };
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }
@@ -2943,7 +2943,7 @@ $('#recPill').onclick = () => {
 
 // ---------- my marks, routes and tracks ----------
 let marks = keptOpen('marks', { get: () => marks, show: () => { keptRows(drawMarks); if (form && !$('#lfMineL').hidden) drawMine(); if (BOT && btOn()) btSoon(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } } });
-window.addEventListener('storage', e => { if (!e.key || kept[e.key.slice(4)] || e.key === 'sfc.tracksAt' || e.key === 'sfc.emptied') keptCheck(); else if (e.key === 'sfc.state') boatJoin(); else if (e.key.startsWith('sfc.gone.')) setTimeout(keptCheck, 300); }); window.addEventListener('pageshow', keptCheck); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keptCheck(); });
+window.addEventListener('storage', e => { if (!e.key || kept[e.key.slice(4)] || e.key === 'sfc.tracksAt' || e.key === 'sfc.emptied') keptCheck(); else if (e.key === 'sfc.state') boatJoin(); else if (e.key === 'sfc.unheard') sayLater(); else if (e.key.startsWith('sfc.gone.')) setTimeout(keptCheck, 300); }); window.addEventListener('pageshow', keptCheck); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keptCheck(); });
 const rowOf = new WeakMap();   // a row in the lists below -> its spot or route: a tap acts on that one, wherever it is in the list by now
 function keptRows(draw) {   // draws the list again after another copy changed it, but keeps each row where a name is being typed
   const ul = $('#markList'), rows = [...ul.children], open = rows.filter(li => li.querySelector('input')), a = document.activeElement, on = open.some(li => li.contains(a)), sel = on && a.tagName === 'INPUT' ? [a.selectionStart, a.selectionEnd] : null; rowsHeld = true; try { draw(); } finally { rowsHeld = false; } if (S.hide) { rowsIdle(); return; }
