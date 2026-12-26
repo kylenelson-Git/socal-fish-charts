@@ -211,8 +211,10 @@ window.sfcPagesStart = (A, H) => {
         if (k.id === 'setGroup') { cur = { els: [k] }; secs.push(cur); continue; }
         if (cur) cur.els.push(k); else { cur = { els: [k] }; secs.push(cur); }
       }
+      let col = null; const side = () => { col = document.createElement('div'); col.className = 'hsetcol'; cards.appendChild(col); }; side();   // two halves: side by side on an iPad on its side, one list everywhere else (home.css)
       for (const sec of secs) {
-        const c = document.createElement('div'), inner = document.createElement('div'); c.className = 'hsetcard'; c.appendChild(inner); cards.appendChild(c);
+        if (sec.els[0].id === 'setGroup') side();
+        const c = document.createElement('div'), inner = document.createElement('div'); c.className = 'hsetcard'; c.appendChild(inner); col.appendChild(c);
         for (const k of sec.els) inner.appendChild(k);
         if (sec.els[0].id === 'setGroup') c.classList.add('hsetgrp');
       }

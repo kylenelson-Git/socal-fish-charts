@@ -620,7 +620,7 @@ body.hbarup #hset { padding-bottom: calc(92px + var(--safe-b, 0px)); }
   background: var(--pg-panel); color: var(--pg-ink); font: 700 15px/1.1 var(--pg-head); letter-spacing: .05em; text-transform: uppercase; cursor: pointer;
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
 #hset svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-#hset .hsetcards { display: grid; gap: 14px; }
+#hset .hsetcards { display: grid; gap: 14px; } #hset .hsetcol { display: contents; }
 #hset .hsetcard { min-width: 0; padding: 1px; background: var(--pg-line); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); }
 #hset .hsetcard > div { min-width: 0; padding: 14px 16px 16px; background: var(--pg-panel); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); }
 #hset .hsetcard:has(#setGroup[hidden]) { display: none; }   /* Groups only when Groups is on (app.js's setOpen shows #setGroup then) */
@@ -938,16 +938,17 @@ html[data-sd="nv"] :is(#dayBar .seg, #wxView) button.on { box-shadow: inset 0 0 
 /* ---------- iPads: Plan, Settings and Groups (Kyle, Dec 25, 2026) ----------
    Larger words on the page's own scale (--pz). Upright, a page is as wide as the screen; on its side, Today's cards and Settings stand in two columns, and Trip plan,
    Spots and Groups are one larger column. 601 points of height: no phone gets any of it, the largest held sideways included. (Never a vh inside: iPhones and iPads don't scale it.) */
-@media (min-width: 700px) and (min-height: 601px) { :is(#hpage, #hset, #hgrp) { --pz: 1.1; } :is(#hpage, #hset, #hgrp) > *, #hgrp > #crewCard { zoom: var(--pz); max-width: none; } }
+@media (min-width: 700px) and (min-height: 601px) { :is(#hpage, #hset, #hgrp) { --pz: 1.1; } :is(#hpage, #hset, #hgrp) > *, #hgrp > #crewCard { zoom: var(--pz); max-width: none; } #hgrp > #crewCard { width: auto; }   /* (over the map a card is 420 wide on a computer) */
+  #hpage .hcard > .hcbtn { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; }   /* each card's words at its top */
+  #hpage #mfZone button, #hgrp #crewCard .cwb .btn, #hgrp #crewCard .chback { min-height: 44px; } #hgrp #crewCard .chb .linkbtn { position: relative; } #hgrp #crewCard .chb .linkbtn::after { content: ''; position: absolute; inset: -13px -6px; } }
 @media (min-width: 800px) and (min-height: 601px) { :is(#hpage, #hset, #hgrp) { --pz: 1.2; } }
 @media (min-width: 1000px) and (min-height: 601px) { :is(#hpage, #hset, #hgrp) { --pz: 1.4; } }
 @media (min-width: 900px) and (min-height: 601px) and (orientation: landscape) {
   :is(#hpage, #hset, #hgrp) { --pz: 1.1; } #hpage > *, #hset > * { max-width: 1040px; } #hpage:not(:has([data-pt="today"].on)) > *, #hgrp > *, #hgrp > #crewCard { max-width: 680px; }
-  /* Today: two cards side by side, the small ones four in a row, each card's words at its top; an open card keeps its place, and the ones beside it their own height */
+  /* Today: two cards side by side, the small ones four in a row; an open card keeps its place, and the ones beside it their own height */
   #hpage .hcards { grid-template-columns: repeat(4, minmax(0, 1fr)); } #hpage .hcard, #hpage .hcard.half.open { grid-column: span 2; } #hpage .hcard.half:not(.open) { grid-column: span 1; }
-  #hpage .hcard > .hcbtn { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; } #hpage .hcards:has(.hcard.open) { align-items: start; }
+  #hpage .hcards:has(.hcard.open) { align-items: start; }
   /* Settings: the screen, the boat and Go To at the left; Groups, the data and About at the right */
-  #hset .hsetcards { display: block; columns: 2; column-gap: 14px; } #hset .hsetcard { break-inside: avoid; margin-bottom: 14px; }
-  #hset .hsetcard:has(#setGroup), #hset .hsetcard:has(#setGroup[hidden]) + .hsetcard { break-before: column; }
+  #hset .hsetcards { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } #hset .hsetcol { display: grid; gap: 14px; }
 }
 @media (min-width: 1300px) and (min-height: 601px) and (orientation: landscape) { :is(#hpage, #hset, #hgrp) { --pz: 1.25; } }
