@@ -57,6 +57,7 @@ class H(http.server.BaseHTTPRequestHandler):
         f = S.fault(m, key, body) if S.fault else None
         if f == "corrupt": body = body[:-1] + b"?"
         elif f == "lie" and m == "PUT": S.items[key] = (b"lost", NOW[0]); return self.say(200, ETag='"%s"' % hashlib.md5(body).hexdigest())
+        elif f == "half": self.send_response(200); self.send_header("Content-Length", str(len(S.items[key][0]))); self.end_headers(); self.wfile.write(S.items[key][0][:len(S.items[key][0]) // 2]); self.close_connection = True; return
         elif f == "drop": self.close_connection = True; return
         elif isinstance(f, tuple): return self.say(*f[:2], **(f[2] if len(f) > 2 else {}))
         elif f: return self.say(f, b"<Error><Code>MadeUp</Code></Error>")
@@ -157,6 +158,7 @@ refused("D13. a link in place of a file", {}, tweak=lambda d: ((d / "data/wind.j
 fresh(); d = build(**{"data/past/2026/2026 01 03.json.gz": gzip.compress(b"{}")}); rc, out = save(d)
 check("D14. a file whose name is new here is left out and named; the rest is saved", rc == 0 and "2026 01 03" in out and "::warning::" in out and same(lambda: len(held()) == 8), out)
 fresh(); d = build(**{"data/Usgs.v2.json": b"{}"}); rc, out = save(d); check("D14b. a new kind of name in the data folder doesn't stop the saves", rc == 0 and same(lambda: held() == of(d)), out)
+fresh(); d = build(**{"data/a b.json": b"{}", "data/caf\u00e9.json": b"{}"}); rc, out = save(d); check("D14d. nor does a name with a space or an accent: it's left out and named", rc == 0 and "a b.json" in out and same(lambda: len(held()) == 8), out)
 check("D14c. every data file in the repository has a name it takes", all(PC.NAMES.fullmatch(f"data/{p.name}") for p in (ROOT / "web" / "data").iterdir() if p.is_file()))
 fresh(); rc, out = save(Path(tempfile.mkdtemp())); check("D15. an empty folder", rc == 1 and not S.items, out)
 fresh(); d = build(); e = {"PRIVATE_SECRET": ""}; rc, out = save(d, env=e); check("D16. no key saved: says so, touches nothing", rc == 1 and not S.seen and "PRIVATE_SECRET" in out, out)
@@ -203,6 +205,11 @@ fresh(); one = build(); save(one); two = build(iso(later(60)), **{"data/wind.jso
 def reply_lost(m, k, b):   # the list is written, and every answer to it is lost
     if (m, k) == ("PUT", "now.json"): S.items[k] = (b, NOW[0]); lost.append(1); return "drop"
 S.fault = reply_lost; rc, out = save(two, now=later(60)); check("E16. the list is in place though its answer never came: that is a save", rc == 0 and len(lost) == PC.TRIES and same(lambda: held() == of(two)), out)
+def reply_late(m, k, b):   # the same, and the time runs out over it
+    if (m, k) == ("PUT", "now.json"): S.items[k] = (b, NOW[0]); clock[0] += dt.timedelta(seconds=PC.LIMIT_S); return "drop"
+fresh(); clock = [later(0)]; S.fault = reply_late; d = build()
+with contextlib.redirect_stdout(io.StringIO()) as o: rc = PC.main(["x", "save", str(d), "--expect", json.dumps(sizes(d))], {"PRIVATE_URL": URL, "PRIVATE_KEY_ID": KEY, "PRIVATE_SECRET": SECRET}, now=lambda: clock[0], pause=lambda s: None)
+check("E16b. ... also when its time ran out meanwhile", rc == 0 and same(lambda: held() == of(d)), o.getvalue())
 broken("E17. no such storage: a 404 isn't taken for a yes", lambda m, k, b: 404)
 broken("E17b. nor on the list alone", lambda m, k, b: 404 if (m, k) == ("PUT", "now.json") else None)
 broken("E18. a listing that says there is more, but not where", lambda m, k, b: (200, b"<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>") if m == "GET" and not k else None)
@@ -285,6 +292,11 @@ fresh(); S.items["log.json"] = (b"{oops", NOW[0]); rc, out = save(build()); chec
 fresh(); S.items["log.json"] = (json.dumps({"v": 1, "saves": [{"saved": iso(later(-60 * i)), "built": iso(later(-60 * i)), "run": "1", "files": 8, "whole": True} for i in range(3000, 0, -1)]}).encode(), NOW[0]); save(build())
 check("I6. the record doesn't grow without end", len(json.loads(S.items["log.json"][0])["saves"]) <= 1500)
 
+fresh(); [save(build(iso(later(60 * i))), now=later(60 * i)) for i in range(3)]; S.fault = first(1, "half", lambda m, k: (m, k) == ("GET", "log.json")); save(build(iso(later(180))), now=later(180))
+check("I7. an answer cut in half doesn't start the record again", len(json.loads(S.items["log.json"][0])["saves"]) == 4, S.items["log.json"][0][-300:])
+S.fault = first(1, (200, b""), lambda m, k: (m, k) == ("GET", "log.json")); save(build(iso(later(240))), now=later(240)); S.fault = None
+check("I8. nor does an empty one", len(json.loads(S.items["log.json"][0])["saves"]) == 5)
+
 # ---------- J ----------
 yml = (ROOT / ".github" / "workflows" / "daily.yml").read_text(); on = "\n  private:\n" in yml
 job = yml[yml.index("\n  private:\n"):yml.index("\n  deploy:\n")] if on else (ROOT / "plans" / "private-copy-job.yml").read_text()
@@ -296,7 +308,8 @@ check("J2. it can't fail or hold up the run", re.search(r"^    continue-on-error
 check("J3. the key reaches one step, which runs our tool alone, on a machine where nothing was installed", len(keyed) == 1 and "run: python3 tools/private_copy.py save" in keyed[0] and not re.search(r"\b(pip|npm|npx|apt|apt-get)\b|setup-", job), keyed)
 check("J4. its secrets belong to main only, and it may write nothing on GitHub", "name: private-copy" in job and re.search(r"permissions:\n      contents: read\n    [a-z]", job) and "persist-credentials: false" in job, job)
 limits = [int(x) for x in re.findall(r"timeout-minutes: (\d+)", job)]
-check("J4b. the save is stopped as a failed step, which counts, before the job is cut off, which doesn't; and the tool stops itself before that", len(limits) == 2 and PC.LIMIT_S / 60 < limits[1] < limits[0] and "timeout-minutes" in keyed[0], (limits, PC.LIMIT_S))
+check("J4b. the save is stopped as a failed step, which counts, before the job is cut off, which doesn't; and the tool stops itself before that", PC.LIMIT_S / 60 < int(re.search(r"timeout-minutes: (\d+)", keyed[0]).group(1)) < limits[0], (limits, PC.LIMIT_S))
+check("J4c. nor can another step use up the job's time: each has a limit of its own", all("timeout-minutes" in s for s in steps[1:] if "uses:" in s or "tar -xf" in s) and sum(limits[1:]) <= limits[0], limits)
 check("J5. it isn't started by anyone else's copy of the repository", not re.search(r"^  pull_request", yml, re.M))
 check("J6. the build's own count goes with it", "DATA: ${{ needs.build.outputs.data }}" in job and '--expect "$DATA"' in job)
 sys.path.insert(0, str(ROOT / "pipeline")); import watch  # noqa: E402

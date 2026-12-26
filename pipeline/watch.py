@@ -445,7 +445,10 @@ def main(argv=sys.argv[1:], env=os.environ):
     if cmd == "trial": return trial(api, repo, owner, now)
     read = lambda t: {**fetch(lanes.live_base(env), now=t), "saves": saves(api, repo)}
     def again(): time.sleep(AGAIN_S); t = dt.datetime.now(dt.timezone.utc); return t, read(t)
-    return tell(now, read(now), api, repo, owner, again)
+    files = read(now); code = tell(now, files, api, repo, owner, again)
+    # saving is on and nobody could see it stop: a red run, which GitHub emails, once a day
+    if env.get("SFC_PRIVATE_COPY") == "1" and files["saves"] is None and now.hour == lanes.ALERT_HOUR_UTC: print("::error::Whether the private copy is being saved can't be seen (above). Tell Claude today."); return 1
+    return code
 
 
 if __name__ == "__main__":

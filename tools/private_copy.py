@@ -25,7 +25,7 @@ NAMES = re.compile(r"data/[A-Za-z0-9._-]+\.json|data/past/index\.json|data/past/
 CORE = ("data/app.json", "data/now.json")   # a build without its chart or its buoys isn't one
 OURS = re.compile(r"f/[0-9a-f]{64}")
 ADDRESS = re.compile(r"https://[a-z0-9]+(\.[a-z]+)?\.r2\.cloudflarestorage\.com/[a-z0-9][a-z0-9-]+/?|http://127\.0\.0\.1:\d+/[a-z]+")   # (the second: the tests' made-up storage)
-TRIES, WAITS, TIMEOUT_S, LIMIT_S, AT_ONCE = 3, (3, 10), 45, 360, 8   # (LIMIT_S: under the step's own limit in daily.yml, so a save that hangs ends here, with a reason)
+TRIES, WAITS, TIMEOUT_S, LIMIT_S, LAST_S, AT_ONCE = 3, (3, 10), 45, 360, 60, 8   # (LIMIT_S: under the step's own limit in daily.yml, so a save that hangs ends here, with a reason)
 PNG_END = b"\0\0\0\0IEND\xaeB`\x82"
 YOUNG_H, FUTURE_MIN, KEEP_LOG = 3, 20, 1500
 
@@ -74,7 +74,7 @@ class Storage:
                         parts.append(part)
                         if self.now() > self.end: raise late
                     got = b"".join(parts)
-                    if long and len(got) != int(long): why = "an answer cut off in the middle"; continue
+                    if long and len(got) != int(long) or method == "GET" and not got: why = "an answer cut off in the middle"; continue
             except NotSaved: raise
             except urllib.error.HTTPError as e:
                 if e.code == 404 and method == "GET" and key: return 404, b"", ""
@@ -129,9 +129,10 @@ def collect(site, expect):
             for n in sorted(files) + [d for d in dirs if os.path.islink(os.path.join(folder, d))]:
                 full = os.path.join(folder, n); path = os.path.relpath(full, site).replace(os.sep, "/")
                 if os.path.islink(full): raise NotSaved(f"{path!r} is a link, not a file")
-                if not NAMES.fullmatch(path): other.append(path); continue
+                if not NAMES.fullmatch(path): other.append((path, os.path.getsize(full))); continue
                 with open(full, "rb") as f: out[path] = f.read()
     mine = {p[5:]: len(b) for p, b in out.items() if re.fullmatch(r"data/[^/]+", p)}
+    mine.update({p[5:]: n for p, n in other if re.fullmatch(r"data/[^/]+\.json", p)})   # (the build counted these too)
     if mine != expect:
         n = sorted(k for k in {*mine, *expect} if mine.get(k) != expect.get(k))[0]
         raise NotSaved(f"{n!r} is {mine.get(n, 'not here')} and the build counted {expect.get(n, 'none')} (bytes)")
@@ -143,7 +144,7 @@ def collect(site, expect):
             else: ok = isinstance(json.loads(gzip.decompress(b) if p.endswith(".gz") else b), (dict, list))
         except (ValueError, OSError, EOFError, __import__("zlib").error): ok = False
         if not ok: raise NotSaved(f"{p} isn't whole")
-    if other: print(f"::warning::Private copy: left out, because their names are new here (tools/private_copy.py, NAMES): {', '.join(map(repr, sorted(other)[:5]))}")
+    if other: print(f"::warning::Private copy: left out, because their names are new here (tools/private_copy.py, NAMES): {', '.join(repr(p) for p, _ in sorted(other)[:5])}")
     return out
 
 
@@ -195,6 +196,7 @@ def save(site, expect, store, env, now):
     old = named(store, raw) if raw is not None else set()
     try: store.put("now.json", top)
     except NotSaved:   # perhaps only the answer was lost: what the storage holds now decides
+        store.end = max(store.end, store.now() + dt.timedelta(seconds=LAST_S))   # (also when the time ran out over it)
         try: there = store.get("now.json") == top
         except NotSaved: there = False
         if not there: raise

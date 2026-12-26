@@ -20,7 +20,8 @@ State: built and tested here with made-up storage. **Not connected**: nothing ru
 1. `daily.yml`: the job in `plans/private-copy-job.yml`, just before `deploy:`.
 2. `daily.yml`, build job: take out `if: steps.pages.outputs.on == 'true'` from the step with `id: manifest` and from the `actions/upload-pages-artifact`
    step. Without this, closing the free app's site would also stop the private copy. The deploy job still asks for `pages == 'true'`.
-3. `data-timer-check.yml`, job `watch`: `actions: read` under its permissions, to see whether the last saves worked.
+3. `data-timer-check.yml`, job `watch`: `actions: read` under its permissions, to see whether the last saves worked, and
+   `SFC_PRIVATE_COPY: ${{ vars.SFC_PRIVATE_COPY }}` beside `CMD`: while saving is on and the builds can't be read, the check ends red once a day.
 4. `tools/suites.json`: `test_private_copy.py` in the gate list.
 5. `tools/test_gated_commit.py` pins the workflow word for word in two places, and both change with it, staying exact: the list of jobs gets
    `private`, and the two `if` lines of change 2 leave its copy of the upload steps. Tried on Dec 26 in a scratch copy: nothing else there fails.

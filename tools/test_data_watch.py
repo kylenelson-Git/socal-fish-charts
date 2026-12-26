@@ -482,6 +482,16 @@ try:
     with contextlib.redirect_stdout(io.StringIO()): rc = watch.main(['tell'], {'GITHUB_TOKEN': 't', 'GITHUB_REPOSITORY': 'o/r'})
 finally: watch.fetch, watch.github, watch.time.sleep = fetched, held_, slept
 check('J13. the run itself asks for the saves, and says it', rc == 0 and len(sent) == 1 and 'private copy' in sent[0]['title'], sent)
+def quiet(hour, on):
+    watch.fetch, watch.github, real = (lambda base, now=None, **k: good(now)), (lambda token, **k: lambda m, path, b=None: refuses() if '/actions/' in path else []), watch.dt
+    class At(dt.datetime):
+        @classmethod
+        def now(cls, tz=None): return dt.datetime(2026, 12, 24, hour, 20, tzinfo=dt.timezone.utc)
+    watch.dt = type('D', (), {**{k: getattr(dt, k) for k in ('timedelta', 'timezone', 'date', 'time')}, 'datetime': At})
+    try:
+        with contextlib.redirect_stdout(io.StringIO()): return watch.main(['tell'], {'GITHUB_TOKEN': 't', 'GITHUB_REPOSITORY': 'o/r', **({'SFC_PRIVATE_COPY': '1'} if on else {})})
+    finally: watch.fetch, watch.github, watch.dt = fetched, held_, real
+check('J15. saving is on and the builds can\'t be read: the run fails once a day, so GitHub\'s own email says it; off, never', (quiet(15, True), quiet(18, True), quiet(3, True), quiet(15, False)) == (1, 0, 0, 0), (quiet(15, True), quiet(18, True), quiet(3, True), quiet(15, False)))
 o = io.StringIO()
 with contextlib.redirect_stdout(o): watch.saves(refuses, 'o/r')
 check('J14. a list of builds it may not read is a warning in the log, not silence', '::warning::' in o.getvalue(), o.getvalue())

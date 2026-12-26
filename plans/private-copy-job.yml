@@ -7,7 +7,7 @@
     needs: [fresh, build, gate]
     if: ${{ vars.SFC_PRIVATE_COPY == '1' && !cancelled() && needs.build.result == 'success' && (needs.gate.result == 'success' || (needs.gate.result == 'skipped' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     continue-on-error: true
     permissions:
       contents: read
@@ -22,19 +22,22 @@
           BUILT: ${{ needs.build.outputs.code }}
         run: '[ -n "$TESTED" ] && [ "$TESTED" = "$BUILT" ] || { echo "::warning::Private copy: not saved, the build is not what the gate tested"; exit 1; }'
       - uses: actions/checkout@v5
+        timeout-minutes: 2   # (each step has a limit under the job's own: a step cut off has failed, which watch.py counts; a job cut off is "cancelled", which it doesn't)
         with:
           ref: ${{ needs.fresh.outputs.ref || github.sha }}
           persist-credentials: false
           sparse-checkout: tools/private_copy.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v5
+        timeout-minutes: 2
         with:
           name: ${{ needs.build.outputs.site }}
           path: ${{ runner.temp }}/site
       - run: mkdir "$RUNNER_TEMP/web" && tar -xf "$RUNNER_TEMP/site/artifact.tar" -C "$RUNNER_TEMP/web" --no-same-owner
+        timeout-minutes: 1
       - name: Save it
         id: save
-        timeout-minutes: 8   # a step cut off here has failed, which watch.py counts; a job cut off above is "cancelled", which it doesn't
+        timeout-minutes: 8
         continue-on-error: true
         env:
           DATA: ${{ needs.build.outputs.data }}
