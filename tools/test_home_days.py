@@ -118,7 +118,11 @@ async def main():
             for u in down: await pg.route(u, lambda r: r.abort())
             await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000)
             if ready: await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
-            await pg.wait_for_timeout(wait); return ctx, pg
+            await pg.wait_for_timeout(wait)
+            for _ in range(80 if ready and not isinstance(grid, asyncio.Event) and not isinstance(wind, asyncio.Event) else 0):   # a slow machine is still loading then: up to 8 s more, and an app that loads for good still fails
+                if "Loading…" not in str((await read(pg)).get("text", "")): break
+                await pg.wait_for_timeout(100)
+            return ctx, pg
         read = lambda pg: pg.evaluate(READ)
         async def until(pg, f, ms=6000):   # f: what Home says, right yet?
             for _ in range(ms // 150):

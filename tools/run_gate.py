@@ -23,6 +23,9 @@ can't start, a test file in no list, a listed file that's missing, or a fixture 
                     less one); without either, one at a time. Each file gets its own run of this script: its own blocked network, copy
                     of the site and test server. Files in "alone" there run after the others with nothing beside them, and files in
                     "first" (the longest) start first, so the run doesn't end waiting for one of them.
+  --part K/N        part K of the list split in N, so N machines can share it (tests.yml); --part-result FILE leaves what happened for:
+  --join FILE       add the parts up (FILE: GitHub's {"p1": "<part 1's result>", ...}). Only this says whether the gate passed: every listed
+                    file must be in the parts exactly once, passed, on this commit and in this attempt (plans/tests-in-parts.md)
 Needs: Python 3.10+, libfaketime (apt-get install faketime) and, to block the network, root or passwordless sudo.
 """
 import argparse, datetime as dt, hashlib, json, os, pwd, re, shutil, signal, socket, subprocess, sys, tempfile, time, urllib.request
@@ -103,6 +106,41 @@ def check_fixture(s):
     except Exception:
         errs.append('fixture: MANIFEST.json needs clock_utc, the moment the gate starts its clock at')
     return errs, man
+
+
+def file_times():
+    """About how many seconds each file takes on GitHub (tools/gate_times.json). It only balances the parts: a missing or wrong time never changes which files run."""
+    try:
+        return dict(json.load(open(os.path.join(TOOLS, 'gate_times.json')))['secs'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def split_files(files, n, at_once, secs, alone=()):
+    """The files in n parts, each file in exactly one and the longest first: every file goes to the part that would start it soonest.
+    Depends only on what is given, never on the machine, so every machine finds the same parts."""
+    def known(f):
+        return isinstance(secs.get(f), (int, float)) and not isinstance(secs[f], bool) and secs[f] > 0
+    times = sorted(secs[f] for f in files if known(f))
+    usual = times[len(times) // 2] if times else 60
+    parts, busy = [[] for _ in range(n)], [[0] * at_once for _ in range(n)]
+    for f in sorted(files, key=lambda f: (-(secs[f] if known(f) else usual), f)):
+        k = min(range(n), key=lambda k: (min(busy[k]), sum(busy[k]), k))
+        t = secs[f] if known(f) else usual
+        if f in alone:
+            busy[k] = [max(busy[k]) + t] * at_once
+        else:
+            busy[k][busy[k].index(min(busy[k]))] += t
+        parts[k].append(f)
+    return parts
+
+
+def commit():
+    """The commit checked out here, '' if git doesn't say."""
+    try:
+        return subprocess.run(['git', '-C', ROOT, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return ''
 
 
 def clock(man):
@@ -485,7 +523,7 @@ def run_many(files, s, jobs, a, minidir):
                                     verdict, why, secs, text, bad = 'failed', f'its run couldn\'t be made ({e!r})', 0, '', False
                                 print(f'::group::{f}{note}')
                                 show(f, verdict, why, secs, text)
-                                results.append((f, verdict, why))
+                                results.append((f, verdict, why, secs))
                                 broken = broken or bad      # the rest would fail the same way: start no more, but hear out the ones going
                     except BaseException:
                         sweep(top)
@@ -496,20 +534,90 @@ def run_many(files, s, jobs, a, minidir):
         shutil.rmtree(top, ignore_errors=True)
 
 
+def join_parts(path, s, man):
+    """Add up what the parts of a split gate said (--join). A pass needs every listed file in them exactly once and passed; anything else, or
+    anything unreadable, is a failure. Returns the exit code."""
+    listed, here, attempt = s['lists']['gate'], commit(), os.environ.get('GITHUB_RUN_ATTEMPT', '')
+    wrong, parts, ran = [], {}, []
+    try:
+        answers = json.load(open(path))
+        if not isinstance(answers, dict):
+            raise ValueError('not a list of parts')
+    except (OSError, ValueError) as e:
+        answers = {}
+        wrong.append(f'the parts\' answers can\'t be read ({e})')
+    if not here:
+        wrong.append('git doesn\'t say which commit this is, so the parts can\'t be checked against it')
+    for name, text in sorted(answers.items()):
+        try:
+            x = json.loads(text)
+            k, of, took = int(x['part']), int(x['of']), float(x['took'])
+            rows = [(str(f), verdict, float(secs)) for f, verdict, secs in x['results']]
+            if not all(0 <= secs < 1e6 for secs in [took] + [r[2] for r in rows]):      # NaN too
+                raise ValueError('a time that makes no sense')
+            bad = ([f'it ran on commit {str(x["commit"])[:7] or "(unknown)"}, not {here[:7]}'] if x['commit'] != here else []) + \
+                  ([f'it is from attempt {x["attempt"]}, not {attempt}: use "Re-run all jobs", never only the failed ones'] if x['attempt'] != attempt else []) + \
+                  ([f'it ran the list {x["lists"]}, not the gate'] if x['lists'] != ['gate'] else []) + \
+                  (['it ran with the network on'] if x['network'] != 'off' else []) + \
+                  ([f'its build was "{x["build"]}"'] if x['build'] != 'as written' else [])
+        except (ValueError, KeyError, TypeError) as e:
+            wrong.append(f'{name}: its answer can\'t be read ({type(e).__name__})')
+            continue
+        wrong += [f'part {k} of {of}: {b}' for b in bad]
+        if k in parts:
+            wrong.append(f'part {k} of {of} answered twice')
+        parts[k] = (of, took)
+        ran += rows
+    ofs = sorted({of for of, _ in parts.values()})
+    if len(ofs) > 1:
+        wrong.append(f'the parts don\'t agree on the split: some are of {" and some of ".join(map(str, ofs))}')
+    for k in range(1, (ofs[-1] if ofs else 0) + 1):
+        if k not in parts:
+            wrong.append(f'part {k} of {ofs[-1]} gave no answer')
+    if not parts:
+        wrong.append('no part gave an answer')
+    count = {}
+    for f, verdict, secs in ran:
+        count.setdefault(f, []).append(verdict)
+        print(f'{verdict} in {secs:.0f} s: {f}')
+    for f in listed:
+        said = count.get(f, [])
+        if not said:
+            wrong.append(f'{f} never ran')
+        elif len(said) > 1:
+            wrong.append(f'{f} ran {len(said)} times')
+        wrong += [f'{f} {v if v in ("failed", "skipped") else f"has no verdict I know ({v!r})"}' for v in said if v != 'passed']
+    wrong += [f'{f} is not in the list, but a part ran it' for f in count if f not in listed]
+    n = {v: sum(1 for _, x, _ in ran if x == v) for v in ('passed', 'failed', 'skipped')}
+    mins, secs = divmod(int(max([took for _, took in parts.values()] or [0])), 60)
+    print(f'GATE SUMMARY: {n["passed"]} passed, {n["failed"]} failed, {len(s["lists"].get("known_bugs", []))} known bugs, '
+          f'{n["skipped"]} skipped, {len(s["lists"].get("unsorted", []))} unsorted, of {len(listed)} in the list, in {mins} min {secs} s on '
+          f'{len(parts)} machines (the slowest). Lists: gate. Data: {os.path.basename(s["fixture"])}, clock {clock(man):%Y-%m-%d %H:%M} UTC. '
+          f'Commit: {here[:7]}. {"NOT A PASS: " + str(len(wrong)) + " wrong" if wrong else "Every listed file ran once and passed"}.', flush=True)
+    for w in wrong:
+        print(f'::error::{w}', flush=True)
+    return 1 if wrong else 0
+
+
 def finish(results, files, s, a, names, pin, minidir, took, at_once=''):
     """The summary line, what didn't pass, and the exit code."""
     missed = len(files) * a.repeat - sum(1 for r in results if r[0] in files)
     if missed > 0:      # never a pass with a file unaccounted for
-        results.append((f'({missed} more)', 'failed', 'never ran'))
+        results.append((f'({missed} more)', 'failed', 'never ran', 0))
+    if a.part:
+        with open(a.part_result, 'w') as f:
+            json.dump({'part': a.part[0], 'of': a.part[1], 'commit': commit(), 'attempt': os.environ.get('GITHUB_RUN_ATTEMPT', ''), 'lists': names, 'network': 'on' if a.allow_network else 'off',
+                       'build': 'minified' if minidir else 'as written', 'took': round(took), 'results': [[f, v, round(t)] for f, v, _, t in results]}, f)
     n = {v: sum(1 for r in results if r[1] == v) for v in ('passed', 'failed', 'skipped')}
     mins, secs = divmod(int(took), 60)
-    print(f'GATE SUMMARY: {n["passed"]} passed, {n["failed"]} failed, {len(s["lists"].get("known_bugs", []))} known bugs, '
+    title = 'GATE SUMMARY' if not a.part else f'GATE PART {a.part[0]} OF {a.part[1]}'      # a part is never the gate: --join says whether that passed
+    print(f'{title}: {n["passed"]} passed, {n["failed"]} failed, {len(s["lists"].get("known_bugs", []))} known bugs, '
           f'{n["skipped"]} skipped, {len(s["lists"].get("unsorted", []))} unsorted, in {mins} min {secs} s{at_once}. '
           f'Lists: {", ".join(names) if not a.only else "only " + ", ".join(a.only)}. '
           f'Data: {os.path.basename(s["fixture"])}, clock {pin:%Y-%m-%d %H:%M} UTC. '
           f'Network: {"ON (not a gate run)" if a.allow_network else "off"}. '
           f'Build: {"minified" if minidir else "as written"}.', flush=True)
-    for f, v, why in results:
+    for f, v, why, _ in results:
         if v != 'passed':
             print(f'  {v.upper()}: {f} ({why})')
     sys.exit(1 if n['failed'] or not results else 0)
@@ -527,11 +635,25 @@ def main():
     ap.add_argument('--minified-dir', help=argparse.SUPPRESS)   # the inner re-run's: the minified copy the first run already made
     ap.add_argument('--jobs', type=int)
     ap.add_argument('--result', help=argparse.SUPPRESS)   # where one file's own run (--jobs) leaves what happened
+    ap.add_argument('--part')
+    ap.add_argument('--part-result')
+    ap.add_argument('--join')
     ap.add_argument('--check-lists', action='store_true')
     ap.add_argument('--check-fixture', action='store_true')
     a = ap.parse_args()
     if a.jobs is not None and a.jobs < 1:
         ap.error('--jobs needs 1 or more')
+    if bool(a.part) != bool(a.part_result):
+        ap.error('--part and --part-result go together')
+    if a.part:
+        m = re.fullmatch(r'([1-9]\d?)/([1-9]\d?)', a.part)
+        if not m or int(m[1]) > int(m[2]):
+            ap.error('--part is K/N, such as 2/5')
+        if a.only or a.lists or a.repeat != 1 or a.allow_network or a.join:
+            ap.error('--part is part of one whole gate run: not with --only, --list, --repeat, --allow-network or --join')
+        a.part = (int(m[1]), int(m[2]))
+        if os.path.exists(a.part_result):      # an older answer must not stand in for this run's
+            os.remove(a.part_result)
     s = load_suites()
 
     errs = check_lists(s)
@@ -548,9 +670,16 @@ def main():
     if errs or ferrs:
         print('SETUP FAILED: nothing was run.\n  ' + '\n  '.join(errs + ferrs), flush=True)
         sys.exit(2)
+    if a.join:
+        sys.exit(join_parts(a.join, s, man))
 
     names = a.lists or ['gate']
     files = a.only or [f for n in names if n not in ('known_bugs', 'unsorted') for f in s['lists'].get(n, [])]
+    if a.part:
+        if a.part[1] > len(files):
+            print(f'SETUP FAILED: {a.part[1]} parts for {len(files)} files: a part would have nothing to run.', flush=True)
+            sys.exit(2)
+        files = split_files(files, a.part[1], max(1, s.get('jobs', {}).get('gate', 1)), file_times(), s.get('alone', []))[a.part[0] - 1]
     jobs = a.jobs or (min([s.get('jobs', {}).get(n, 1) for n in names] + [max(1, (os.cpu_count() or 1) - 1)]) if not a.only else 1)
     many = jobs > 1 and len(files) > 1 and not a.result
     minidir, argv = None, sys.argv[1:]
@@ -606,11 +735,11 @@ def main():
                 print(f'::group::{f}' + (f' (run {rnd + 1} of {a.repeat})' if a.repeat > 1 else ''), flush=True)
                 verdict, why, secs, text = run_one(f, s, farm, url, env)
                 show(f, verdict, why, secs, text)
-                results.append((f, verdict, why))
+                results.append((f, verdict, why, secs))
                 dead = server.poll() is not None
                 if dead:
                     print('::error::the local test server stopped during the run', flush=True)
-                    results.append(('(local test server)', 'failed', 'stopped'))
+                    results.append(('(local test server)', 'failed', 'stopped', 0))
                     verdict, why = 'failed', 'the local test server stopped during the run'
                 if a.result:
                     json.dump({'verdict': verdict, 'why': why, 'secs': secs, 'text': text}, open(a.result, 'w'))
