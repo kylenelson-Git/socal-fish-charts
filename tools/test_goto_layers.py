@@ -80,7 +80,7 @@ async def main():
             ctx, pg, errs = await page(); await press(pg, "#btnLayers"); await press(pg, "#modes [data-mode=wind]", 900); await press(pg, "#optClose"); s = await press(pg, "#btnFc"); await shot(pg, "390-wind")   # the hours are folded behind the Forecast button (Kyle, Dec 25; test_map_bars.py)
             check("wind_says_its_hour", s["wx"] and "now" in s["wxText"] and steering(s), [s["wx"], s["wxText"]]); check("wind_hours_clear_of_go_to", s["wx"] and s["wx"][1] > s["nav"][3], [s["wx"], s["nav"]])
             await pg.evaluate("(() => { const e = document.querySelector('#wxSlider'); e.value = 6; e.dispatchEvent(new Event('input', { bubbles: true })); })()"); t = await st(pg); check("wind_hours_move", t["wxText"] != s["wxText"] and "in " in t["wxText"], [s["wxText"], t["wxText"]])
-            s = await press(pg, "#navEnd"); check("wind_hours_stay_after_end", s["wx"] and s["views"] and s["on"] == "wind"); await close(ctx, "wind", errs)
+            await press(pg, "#navEnd", 600); s = await press(pg, "#navAskDo"); check("wind_hours_stay_after_end", s["wx"] and s["views"] and s["on"] == "wind"); await close(ctx, "wind", errs)
         async def dash():   # the big dash: Layers is there, makes room for itself, and gives the dash back
             ctx, pg, errs = await page(navDash=True); s = await st(pg); await shot(pg, "390-dash")
             check("big_dash_keeps_one_button", s["dash"] and s["tools"] == ["btnLayers"], [s["dash"], s["tools"]]); lb = s["layersBtn"]; check("big_dash_button_is_clear", lb and lb[2] - lb[0] >= 44 and lb[3] - lb[1] >= 44 and lb[1] > s["nav"][3] and not hit(lb, s["full"]) and lb[3] <= s["low"][1], [lb, s["nav"], s["full"], s["low"]])
@@ -94,7 +94,7 @@ async def main():
             await press(pg, "#btnLayers"); s = await press(pg, "#navFull"); check("full_map_with_layers_open", s["first"] and not s["inPanel"] and s["views"] == plain["views"], [plain["views"], s["views"]]); s = await press(pg, "#navBack")
             check("go_to_back_with_layers_open", s["inPanel"] == bool(s["opt"]) and bool(s["views"]) == bool(s["opt"]), [s["inPanel"], s["opt"], s["views"]])
             if not s["opt"]: await press(pg, "#btnLayers")
-            s = await press(pg, "#navEnd"); check("end_with_layers_open", s["first"] and not s["nav"] and s["views"] == plain["views"], [plain["views"], s["views"]])
+            await press(pg, "#navEnd", 600); s = await press(pg, "#navAskDo"); check("end_with_layers_open", s["first"] and not s["nav"] and s["views"] == plain["views"], [plain["views"], s["views"]])
             if s["opt"]: s = await press(pg, "#optClose")
             s = await press(pg, "#btnLayers"); check("without_go_to_layers_is_as_before", s["first"] and not s["inPanel"] and s["views"], [s["inPanel"], s["views"]]); s = await press(pg, "#modes [data-mode=chart]"); check("without_go_to_a_new_view_closes_layers", s["on"] == "chart" and not s["opt"], s["opt"]); s = await press(pg, "#modes [data-mode=chart]"); check("without_go_to_the_view_that_is_on_opens_layers", bool(s["opt"]))
             await press(pg, "#optClose"); await go(pg); await press(pg, "#btnLayers"); await pg.evaluate("sfcT.map.fire('dragstart')"); s = await st(pg); check("moving_the_map_puts_it_away", not s["opt"] and s["first"] and not s["views"], [s["opt"], s["first"]])

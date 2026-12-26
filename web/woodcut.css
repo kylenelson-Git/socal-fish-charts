@@ -39,7 +39,7 @@ html[data-sd][data-sd] body #wbShelf .days button.on { box-shadow: inset 0 0 0 1
 html[data-sd][data-sd] body #wbShelf .fu button { border: 2px dashed var(--wc-edge); box-shadow: none; } html[data-sd][data-sd] body #wbShelf .days.fu button.on, html[data-sd][data-sd] body #wbShelf .fu button.on { border: 0; box-shadow: inset 0 0 0 1.5px var(--wc-edge), inset 0 -4px 0 #111D22; }
 html[data-sd][data-sd] body :is(#dayBar .seg, #wxView) { position: relative; border-radius: var(--wc-r2); } html[data-sd][data-sd] body :is(#dayBar .seg button, #wxView button) { border-radius: var(--wc-r2); }
 html[data-sd][data-sd] body :is(#dayBar .seg, #wxView)::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 1.5px var(--wc-edge); border-radius: var(--wc-r2); pointer-events: none; }
-html[data-sd][data-sd] body :is(#readout, #routebar, .lf-head) .x { border-radius: var(--wc-r2); } html[data-sd][data-sd] body :is(#navEnd, #navDashBtn, #opLive) { border-radius: var(--wc-r2); }
+html[data-sd][data-sd] body :is(#readout, #routebar, .lf-head) .x { border-radius: var(--wc-r2); } html[data-sd][data-sd] body :is(#navEnd, #navDashBtn, #opLive, #navAsk button) { border-radius: var(--wc-r2); }
 html[data-sd][data-sd] body :is(#readout, .card) :is(.mparow, .mxrow, .nokeep) { border-radius: var(--wc-r2); }
 
 /* what is on: ink, with an ochre bar under it */

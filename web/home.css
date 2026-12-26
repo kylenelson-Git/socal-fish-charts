@@ -560,9 +560,10 @@ html[data-sd]:not([data-sd="nv"]) .tc-curve { fill: var(--sd-tide-fill); stroke:
 html[data-sd]:not([data-sd="nv"]) .tc-night { fill: var(--sd-tide-night); }
 /* the badges on the map (a catch count, a buoy, a measured distance, the crosshair's reading, a group's mark) and the bars over it: the
    look's dark ink in place of v0.34.0's navy. What they sit on, the map's own colors, never changes. */
-html[data-sd]:not([data-sd="nv"]) :is(.landicon .lml, .buoytag, .stk, .cwm span, #hud, #navbar, #dayPlay, #wxPlay) { background: var(--sd-top); color: var(--sd-top-ink); }
+html[data-sd]:not([data-sd="nv"]) :is(.landicon .lml, .buoytag, .stk, .cwm span, #hud, #navbar, #navAsk, #dayPlay, #wxPlay) { background: var(--sd-top); color: var(--sd-top-ink); }
 html[data-sd]:not([data-sd="nv"]) #hud { border-top: 1px solid var(--sd-top-line); }
 html[data-sd]:not([data-sd="nv"]) .wxm { background: var(--sd-page); color: var(--sd-ink); border-color: var(--sd-line); }
+html[data-sd]:not([data-sd="nv"]) #navAskNo { background: var(--sd-top-ink); color: var(--sd-top); }
 html[data-sd]:not([data-sd="nv"]) #navEnd { background: var(--sd-page); color: var(--sd-ink); }
 html[data-sd]:not([data-sd="nv"]) body.homeon button.pname:focus-visible { outline-color: var(--sd-top-accent); }
 /* the phone's own checkboxes, radios and sliders on the map's panels: ink, not the browser's blue */
@@ -580,7 +581,7 @@ html[data-sd]:not([data-sd="nv"]) .nokeep.warn { background: var(--sd-danger); c
    app.css's red sheet is as before.) Every Night vision rule after this line belongs to this block. */
 html[data-sd="nv"].red body > #nightRed { display: none; }   /* (.red: outranks app.css's .night.red #nightRed) */
 html[data-sd="nv"] :is(#top button, #top::before, #tipStrip) { background: var(--pg-page); }
-html[data-sd="nv"] :is(#top, #modes, #recPill, #tipStrip, #tools, #lowLeft, #low, #optPanel, #credCard, #sheet, #readout, #toast, #navbar, #ndAct, #navBack, #anchorBar, #routebar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
+html[data-sd="nv"] :is(#top, #modes, #recPill, #tipStrip, #tools, #lowLeft, #low, #optPanel, #credCard, #sheet, #readout, #toast, #navbar, #ndAct, #navAsk, #navBack, #anchorBar, #routebar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
 /* the legend: its panel and words red by their own colors; its color scale, swatches and current words keep the map's real colors */
 html[data-sd="nv"] #views { background: var(--sd-panel); border: 1px solid var(--sd-line); box-shadow: none; }
 /* the views inside Layers, while Go To runs: the filter goes on the panel's other parts, so the color scale still matches the map and the views aren't dimmed twice */
