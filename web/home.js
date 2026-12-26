@@ -560,8 +560,8 @@ window.sfcHomeStart = A => {
     const wd = A.NOW && young('windKn', 'windT'); let w = null;
     if (wd && wd.o) {
       const kn = Math.round(wd.o.windKn), dir = fromDir(wd.o.windDir), old = wd.h > OLD_H;
-      w = { value: kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`, sub: old ? ageWords(wd.h) : windWord(kn), old, two: `Station ${kn < 1 ? 'calm' : `${dir ? dir + ' ' : ''}${kn} KN`}`,   // (fixes-data: the word goes with the rounded number shown)
-        words: kn < 1 ? 'calm wind' : `${windWord(kn).toLowerCase()} ${dir ? dir + ' ' : ''}wind ${knots(kn)}` };
+      w = { value: kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`, sub: old ? ageWords(wd.h) : windWord(kn), old, two: `Station ${kn < 1 ? 'calm' : `${dir ? dir + ' ' : ''}${kn} KN`}${old ? `, ${ageWords(wd.h)}` : ''}`,   // (fixes-data: the word goes with the rounded number shown)
+        words: (kn < 1 ? 'calm wind' : `${windWord(kn).toLowerCase()} ${dir ? dir + ' ' : ''}wind ${knots(kn)}`) + (old ? `, ${ageSaid(wd.h)}` : '') };
     } else { const f = fcWind(); if (f) { const kn = Math.round(f.kn), dir = fromDir(f.dir), v = kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`;
       const old = f.h > A.FC_SAY_H, aged = old ? `, ${ageWords(f.h)}` : '';
       w = { value: v, sub: old ? `${f.grid ? 'Wind map' : 'Forecast'}${aged}` : f.grid ? 'Forecast, wind map' : 'Forecast', old, two: `Forecast ${kn < 1 ? 'calm' : v}${aged}`, words: `${kn < 1 ? 'forecast wind calm' : `forecast wind ${dir ? dirLong(dir) + ' ' : ''}${knots(kn)}`}${old ? `, ${ageSaid(f.h)}` : ''}` }; } }
@@ -576,13 +576,13 @@ window.sfcHomeStart = A => {
     if (wv && wv.o) {
       const old = wv.h > OLD_H;
       cells.push({ label: 'Waves', value: `${wv.o.waveFt.toFixed(1)} FT`, sub: old ? ageWords(wv.h) : wv.o.waveS ? `${Math.round(wv.o.waveS)} s period` : 'Height', old });
-      words.push(`waves ${wv.o.waveFt.toFixed(1)} feet${wv.o.waveS ? ` at ${Math.round(wv.o.waveS)} seconds` : ''}`);
+      words.push(`waves ${wv.o.waveFt.toFixed(1)} feet${wv.o.waveS ? ` at ${Math.round(wv.o.waveS)} seconds` : ''}${old ? `, ${ageSaid(wv.h)}` : ''}`);
     } else none('Waves', why(wv));
     const wt = A.NOW && young('waterF', 'waterT'), sat = !(wt && wt.o) && A.temp ? A.temp(hp.lat, hp.lng) : null;
     if (wt && wt.o) {
       const old = wt.h > OLD_H;
       cells.push({ label: 'Water', value: `${wt.o.waterF.toFixed(1)}°`, sub: old ? ageWords(wt.h) : 'Surface', old });
-      words.push(`water ${wt.o.waterF.toFixed(1)} degrees`);
+      words.push(`water ${wt.o.waterF.toFixed(1)} degrees${old ? `, ${ageSaid(wt.h)}` : ''}`);
     } else if (sat != null && Number.isFinite(sat)) {   // no buoy near: the temperature map at the same point, and its day
       const day = A.tempsDay();
       const blend = !!(A.tempsBlend && A.tempsBlend());

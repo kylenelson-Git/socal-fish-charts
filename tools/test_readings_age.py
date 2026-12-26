@@ -63,11 +63,11 @@ async def main():
 
         async def s_station():   # 3
             f = Phone([station(FIX, 8, 8, 8)]); f.gale = True; await f.open(b); await f.until("!!document.querySelector('#line .hsub2')"); w = await f.pg.evaluate(F.CELL, 'Wind'); said = (await f.words()).lower()
-            check("3_under_a_gale_the_old_reading_keeps_its_age", w['sub'] == ['Gale Warning', 'Station S 6 KN, 8 h old'], w)
+            check("3_under_a_gale_the_old_reading_keeps_its_age", w['sub'] == ['Gale warning', 'Station S 6 KN, 8 h old'], w)
             check("3_its_age_is_spoken", 'gale warning' in said and 'light s wind 6 knots, 8 hours old' in said, said); check("3_and_the_waves_and_the_waters", 'waves 3.2 feet at 12 seconds, 8 hours old' in said and 'water 61.4 degrees, 8 hours old' in said, said)
             await f.go('plan'); s = (await f.pg.evaluate("document.querySelector('[data-card=now] .hcbtn').getAttribute('aria-label')")).lower(); check("3_plans_now_card_says_the_same", s.count('8 hours old') == 3, s); await f.ctx.close()
             f = Phone([station(FIX, 1, 1, 1)]); f.gale = True; await f.open(b); await f.until("!!document.querySelector('#line .hsub2')"); w = await f.pg.evaluate(F.CELL, 'Wind'); said = await f.words()
-            check("3_a_reading_of_an_hour_ago_has_no_age", w['sub'] == ['Gale Warning', 'Station S 6 KN'] and ' old' not in said, [w, said]); await f.ctx.close()
+            check("3_a_reading_of_an_hour_ago_has_no_age", w['sub'] == ['Gale warning', 'Station S 6 KN'] and ' old' not in said, [w, said]); await f.ctx.close()
             f = await Phone([station(FIX, 5, 5, 5)]).open(b); w = await f.pg.evaluate(F.CELL, 'Wind'); said = await f.words(); check("3_with_no_warning_it_is_spoken_too", w == {'val': 'S 6 KN', 'sub': ['5 h old'], 'old': True} and said.count('5 hours old') == 3, [w, said]); await f.ctx.close()
 
         async def s_fit():   # 3: 320 px up, in every case with a long line
