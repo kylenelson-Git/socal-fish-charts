@@ -156,7 +156,8 @@ async def manual(a):
         assert abs(s["goal"][key] - s["nav"][key]) < 1e-6
     await a.dp("back")
     assert (await a.read())["mode"] == "live"
-    assert (await a.reload())["mode"] == "live"
+    back = await a.reload()
+    assert back["mode"] == "live" and back["nav"]["name"] == "Start pass 2"
 
 
 async def engine(a):
@@ -206,6 +207,9 @@ async def quota(a):
     s = await a.read()
     assert s["stage"] == "drift" and not s["saved"]
     assert "not saved" in (await a.words("#readout")).lower()
+    await a.dp("x")
+    assert "not saved" in " ".join((await a.words("#driftBack")).lower().split())
+    await a.press("#driftBack")
     await a.page.evaluate("localStorage.removeItem('fixture.fill')")
     recovered = await a.checkpoint()
     assert "not saved" not in (await a.words("#readout")).lower()
