@@ -20,7 +20,7 @@ SEE = """(() => { const vis = e => !!e && e.getClientRects().length > 0 && getCo
   o.tools = [...document.querySelectorAll('#tools button')].filter(vis).map(e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); });
   o.small = [...document.querySelectorAll('button, a, select, input:not([type=checkbox])')].filter(e => vis(e) && !e.closest('.leaflet-container, #home, #hpage, #hset, #hgrp, #hlog, #ports, .fine')).map(e => { const b = e.getBoundingClientRect(); return [e.id || e.innerText.trim().slice(0, 20) || e.className, Math.round(b.width), Math.round(b.height)]; });
   o.font = s => 0; const f = s => { const e = document.querySelector(s); return vis(e) ? parseFloat(getComputedStyle(e).fontSize) : 0; }; o.num = f('.nd b'); o.steer = f('.nd-steer .nd-t'); o.scroll = (e => vis(e) ? e.scrollHeight - e.clientHeight : 0)(document.querySelector('#navDash'));
-  o.cut = [...document.querySelectorAll('.nd b, .nd i, .nd small')].filter(e => vis(e) && e.scrollWidth > e.clientWidth + 1).map(e => e.innerText); delete o.font; return o; })()"""
+  o.cut = [...document.querySelectorAll('.nd b, .nd i, .nd small')].filter(e => vis(e) && (r => { r.selectNodeContents(e); return r.getBoundingClientRect().width > e.getBoundingClientRect().width + .01; })(document.createRange())).map(e => e.innerText); delete o.font; return o; })()"""
 ENDS = "([a, t]) => { const m = sfcT.map, r = m.getContainer().getBoundingClientRect(); return [a, t].map(p => { const q = m.latLngToContainerPoint(p); return [Math.round(q.x + r.left), Math.round(q.y + r.top)]; }); }"
 fails, passes = [], 0
 def check(name, ok, info=None):
