@@ -1,0 +1,100 @@
+# Closing the public data files (plans/closing-public-files.md): the steps as planned. Nothing here runs: this folder isn't .github/workflows.
+# CLOSED below stands for  vars.SFC_PUBLIC_DATA == '0'.  While that variable isn't "0", every line marked "closed" is skipped and the builds are as before.
+# Two keys of our private storage: a read-only one (environment private-read: PRIVATE_COPY_URL, PRIVATE_READ_KEY_ID, PRIVATE_READ_SECRET) for the machines
+# that install things, and the one that may write (environment private-copy, part 2; it gets PRIVATE_READ_SECRET too, to open what was sealed with it).
+daily:
+  fresh:   # its checkout also takes pipeline/lanes.py
+    - name: How old the last build is (closed; from the public time file)
+      if: vars.SFC_PUBLIC_DATA == '0'
+      run: python3 pipeline/lanes.py age
+  build:   # environment private-read, deployment false
+    # right after the checkout, before anything is installed: the key is gone from the machine's environment by then
+    - name: The last copy, from our private storage
+      # also when the public files are back but not there yet, so the first build after the way back has something to fall back on
+      if: vars.SFC_PRIVATE_COPY == '1'
+      timeout-minutes: 8
+      env:
+        CLOSED: ${{ vars.SFC_PUBLIC_DATA == '0' && '1' || '' }}
+        LIVE: https://kylenelson-git.github.io/socal-fish-charts/data/app.json
+        PRIVATE_URL: ${{ secrets.PRIVATE_COPY_URL }}
+        PRIVATE_KEY_ID: ${{ secrets.PRIVATE_READ_KEY_ID }}
+        PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
+      run: |
+        if [ -z "$CLOSED" ] && curl -sf -m 30 -o /dev/null "$LIVE"; then echo "The public files are there."; exit 0; fi
+        echo "SFC_LIVE_BASE=file://$RUNNER_TEMP/last/" >> "$GITHUB_ENV"
+        python3 tools/private_copy.py pull "$RUNNER_TEMP/last" || true   # no folder then: each script says it has nothing to fall back on
+        for n in past accuracy kelp; do python3 tools/private_copy.py kept $n "$RUNNER_TEMP/kept-$n" || true; done
+    # the steps "The accuracy log's scores", "This season's kelp" and "The past-day files" take those folders when they're there, else what they take now;
+    # the fallback of "Build the water data" asks  curl "${SFC_LIVE_BASE:-<the live site>}data/app.json"  (curl reads file: too)
+    # ... everything else as it is, up to the smoke test and the step with id: manifest (it counts every data file, as the private job needs). Then:
+    - name: Seal the data for the machine that saves it (closed)
+      if: vars.SFC_PUBLIC_DATA == '0'
+      env:
+        PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
+      run: python3 tools/sealed.py seal "$RUNNER_TEMP/sealed.bin" web data tiles/kelp
+    - name: Hand it over (closed)
+      if: vars.SFC_PUBLIC_DATA == '0'
+      uses: actions/upload-artifact@v4
+      with:
+        name: sealed-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/sealed.bin
+        if-no-files-found: error
+        retention-days: 1
+    - name: Only what is free goes out (closed)
+      if: vars.SFC_PUBLIC_DATA == '0'
+      run: python3 tools/sealed.py public web
+    # a second count, id: shown, of what is left, for the deploy's own check; then actions/upload-pages-artifact as now
+    - name: No finished file in the cache (closed)
+      if: always() && vars.SFC_PUBLIC_DATA == '0'
+      run: python3 tools/sealed.py cache pipeline/in
+  private:   # part 2's job (plans/private-copy-job.yml), with an output  saved: steps.save.outcome
+    - name: Take the sealed data (closed; else the site, as in part 2)
+      if: vars.SFC_PUBLIC_DATA == '0'
+      timeout-minutes: 2
+      uses: actions/download-artifact@v5
+      with:
+        name: sealed-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/sealed
+    - name: Open it (closed)
+      if: vars.SFC_PUBLIC_DATA == '0'
+      timeout-minutes: 1
+      env:
+        PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
+      run: python3 tools/sealed.py open "$RUNNER_TEMP/sealed/sealed.bin" "$RUNNER_TEMP/web"
+  deploy:   # needs private too:  && (vars.SFC_PUBLIC_DATA != '0' || needs.private.outputs.saved == 'success')
+    # so the public time file never says "built" for data the paid app didn't get, and the timer starts another build
+    - name: Nothing paid is open at the old address (closed)
+      if: vars.SFC_PUBLIC_DATA == '0'
+      run: python3 tools/live_check.py closed "${{ steps.deployment.outputs.page_url }}" --wait 120
+data-timer-check:
+  watch:   # environment private-read; nothing is installed here
+    - env:
+        SFC_LAST: private
+        SFC_LIVE_BASE: file:///tmp/last/
+        PRIVATE_URL: ${{ secrets.PRIVATE_COPY_URL }}
+        PRIVATE_KEY_ID: ${{ secrets.PRIVATE_READ_KEY_ID }}
+        PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
+      run: python3 pipeline/watch.py "$CMD"
+accuracy-and-kelp:   # the same shape for accuracy.yml, kelp.yml and whatever makes the past days by then: two jobs each
+  work:   # environment private-read
+    - name: What is kept so far, before anything is installed
+      env:
+        PRIVATE_URL: ${{ secrets.PRIVATE_COPY_URL }}
+        PRIVATE_KEY_ID: ${{ secrets.PRIVATE_READ_KEY_ID }}
+        PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
+      run: |
+        python3 tools/private_copy.py kept accuracy /tmp/log    # exit 1 stops the job: a log that can't be read is never started again
+        cp -r web /tmp/site && python3 tools/private_copy.py pull /tmp/last && cp /tmp/last/data/*.json /tmp/site/data/   # accuracy.yml: the app on this machine, with the last copy
+    # accuracy.yml:  python3 -m http.server 8080 -b 127.0.0.1 -d /tmp/site &   and   accuracy_log.py collect http://127.0.0.1:8080/ ,  audit_live.py --quick http://127.0.0.1:8080/
+    - name: Seal it for the machine that saves it
+      env:
+        PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
+      run: python3 tools/sealed.py seal "$RUNNER_TEMP/sealed.bin" /tmp/log accuracy
+    # upload-artifact as above
+  keep:   # environment private-copy; nothing is installed here
+    - name: Keep it
+      env:
+        PRIVATE_URL: ${{ secrets.PRIVATE_COPY_URL }}
+        PRIVATE_KEY_ID: ${{ secrets.PRIVATE_COPY_KEY_ID }}
+        PRIVATE_SECRET: ${{ secrets.PRIVATE_COPY_SECRET }}
+      run: python3 tools/private_copy.py keep accuracy "$RUNNER_TEMP/opened"
