@@ -329,6 +329,9 @@ async def main():
             await at(pg, OFFSHORE, 10)
             for n, a in (("a_hole_in_the_survey", [True, False, True]), ("an_old_copys_hole", [True, True, False]), ("an_old_copys_hole_filled", [True, True, True])):
                 await pg.evaluate(f"a => ({GRID})(...a)", a); r = await pick({"d": [900, 1200]}); judge(n, r, lambda q: q["d"] is not None and 900 <= q["d"] <= 1200 and not q["bad"], lambda q: True, both=n[-6:] != "filled")
+            # a newer survey tile takes the place of a kept one, with a hole in it, after the map was drawn (depth.js swap says so with its own event): the water follows with nothing touched
+            await pg.evaluate(f"({GRID})(false, false, false)"); r = await pick({"d": [900, 1200]}); await pg.evaluate(f"({GRID.replace('depth-in', 'depth-new')})(true, false, false)"); await pg.wait_for_timeout(600); await until(pg, "sfcT.maps.settled()"); r2 = await pg.evaluate("sfcT.maps.matched()")
+            check("match_follows_a_newer_survey", all(q["m"] for q in r if not q["bad"]) and any(q["d"] is None for q in r2) and not [q for q in r2 if q["d"] is None and (q["m"] or not q["gray"])], [len(r), len(r2), sum(1 for q in r2 if q["d"] is None and q["m"])])
             await pg.evaluate(f"({GRID})(null)"); await at(pg, OFFSHORE, 9)
             r = await pick({"c": ["blue", "green"]}); judge("color", r, lambda q: q["c"] is not None and (q["c"] < .12 or .25 <= q["c"] < .6), lambda q: q["c"] is None or all(abs(q["c"] / e - 1) > 1e-6 for e in (.12, .25, .6)))
             L = await pg.evaluate("sfcT.maps.breaks().map(l => ({ p: l.p, g: l.g }))")
@@ -341,6 +344,10 @@ async def main():
                 return best
             r = await pick({"b": True}); [q.update(nm=nm(q)) for q in r]; judge("near_a_break", r, lambda q: q["nm"] <= 3, lambda q: abs(q["nm"] - 3) > .12)
             r = await pick({"t": [lo, hi], "d": [600, 1e5], "b": True}); [q.update(nm=nm(q)) for q in r]; judge("all_of_them", r, lambda q: q["d"] is not None and lo <= q["t"] <= hi and q["d"] >= 600 and not q["bad"] and q["nm"] <= 3, lambda q: q["t"] is not None and abs(q["nm"] - 3) > .12)
+            # south of the chart's own edge the breaks are Baja's, and count the same
+            await pg.evaluate("sfcT.maps.pick(null)"); await at(pg, (30.25, -117.3), 9); await pg.wait_for_timeout(1500); await until(pg, "sfcT.maps.settled() && sfcT.maps.breaks().some(l => l.p.some(p => p[0] < 30.1))"); L = await pg.evaluate("sfcT.maps.breaks().map(l => ({ p: l.p, g: l.g }))"); r = await pick({"b": True}); [q.update(nm=nm(q)) for q in r]
+            for n, w in (("south_of_the_chart", lambda q: q["a"] < 30.28), ("north_of_its_edge", lambda q: q["a"] > 30.32)): judge(f"near_a_break_{n}", [q for q in r if w(q)], lambda q: q["nm"] <= 3, lambda q: abs(q["nm"] - 3) > .12)
+            await at(pg, OFFSHORE, 9)
             await pg.evaluate("sfcT.layers.day(2)"); await pg.wait_for_timeout(300); r = await pick({"t": [lo, hi]}); judge("past_day_temperature", r, lambda q: lo <= q["t"] <= hi, lambda q: q["t"] is not None, both=False)
             await pg.evaluate("sfcT.maps.pick(null)"); await pg.evaluate("sfcT.maps.redraw()"); await pg.wait_for_timeout(300); await until(pg, "sfcT.maps.settled()"); r = await pg.evaluate("sfcT.maps.matched()"); check("match_cleared_the_color_is_back", not any(q["gray"] for q in r), len(r)); await close(ctx, pg, "match")
         async def match_quick():   # a drag isn't held up: a new tile's picks are worked out in blocks first, and every pixel follows by itself, with and without a bottom picture
