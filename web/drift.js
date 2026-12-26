@@ -81,10 +81,58 @@ const HOOK = new Set(['Kashtayit SMCA', 'Arrow Point to Lion Head Point SMCA', '
 const shut = a => !!a.noTake || !HOOK.has(a.name);
 const within = (a, p) => a.rings.reduce((c, r) => inside(r, p) ? !c : c, false);   // (as app.js: a hole stays open)
 const boxes = new WeakMap(), boxOf = a => { let b = boxes.get(a); if (!b) { const y = a.rings.flat().map(q => q[0]), x = a.rings.flat().map(q => q[1]); boxes.set(a, b = [Math.min(...y), Math.min(...x), Math.max(...y), Math.max(...x)]); } return b; };
-function enters(pts, areas) {   // the first closed area the line gets into: { name, t (min), area }; looks every 60 ft or closer between samples
+// Signed area of two vectors. Treat cancellation at floating-point precision as a touch.
+function cross(ax, ay, bx, by) {
+  const l = ax * by, r = ay * bx;
+  return Math.abs(l - r) <= 4 * Number.EPSILON * (Math.abs(l) + Math.abs(r)) ? 0 : l - r;
+}
+
+// Earliest fraction of p -> q touching any rim, including a hole's rim. No sampling.
+// For collinear overlap, project onto the longer axis. Rings need not repeat the first vertex.
+function contact(p, q, area) {
+  const x = p.lon, y = p.lat, dx = q.lon - x, dy = q.lat - y;
+  const west = Math.min(x, q.lon), east = Math.max(x, q.lon), south = Math.min(y, q.lat), north = Math.max(y, q.lat);
+  const box = boxOf(area);
+  if (east < box[1] || west > box[3] || north < box[0] || south > box[2]) return Infinity;
+  let first = Infinity;
+  for (const ring of area.rings) for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[j], b = ring[i];
+    if (Math.max(a[1], b[1]) < west || Math.min(a[1], b[1]) > east ||
+        Math.max(a[0], b[0]) < south || Math.min(a[0], b[0]) > north) continue;
+    const ex = b[1] - a[1], ey = b[0] - a[0];
+    const start = cross(ex, ey, x - a[1], y - a[0]), end = cross(ex, ey, q.lon - a[1], q.lat - a[0]);
+    if (start * end > 0) continue;
+    const u = cross(dx, dy, a[1] - x, a[0] - y), v = cross(dx, dy, b[1] - x, b[0] - y);
+    if (u * v > 0) continue;
+    if (start !== end) first = Math.min(first, start / (start - end));
+    else if (!dx && !dy) return 0;   // point on the edge
+    else {
+      const along = Math.abs(dx) >= Math.abs(dy) ? r => (r[1] - x) / dx : r => (r[0] - y) / dy;
+      first = Math.min(first, Math.max(0, Math.min(along(a), along(b))));
+    }
+  }
+  return first;
+}
+
+function enters(pts, areas) {
+  if (!pts.length) return null;
   const la = pts.map(p => p.lat), lo = pts.map(p => p.lon), b = [Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)]; areas = areas.filter(a => { const c = shut(a) && boxOf(a); return c && c[0] <= b[2] && c[2] >= b[0] && c[1] <= b[3] && c[3] >= b[1]; });
-  if (areas.length) for (let i = 0; i < pts.length; i++) { const p = pts[Math.max(0, i - 1)], q = pts[i], [x, y] = xy(p, q), n = Math.max(1, Math.ceil(Math.hypot(x, y) / 18));
-    for (let k = 1; k <= n; k++) { const f = k / n, s = { lat: p.lat + (q.lat - p.lat) * f, lon: p.lon + (q.lon - p.lon) * f }; for (const a of areas) if (within(a, s)) return { name: a.name, t: p.t + (q.t - p.t) * f, area: a }; } }
+  if (!areas.length) return null;
+  const start = pts[0];
+  for (const area of areas) {
+    if (!inBox(boxOf(area), start)) continue;
+    const boundary = contact(start, start, area) === 0;
+    if (boundary || within(area, start)) return { name: area.name, t: start.t, area, boundary, atStart: true };
+  }
+  for (let i = 1; i < pts.length; i++) {
+    const p = pts[i - 1], q = pts[i];
+    let first = Infinity, hit = null;
+    for (const area of areas) {
+      const f = contact(p, q, area);
+      if (f < first) { first = f; hit = area; }
+    }
+    if (hit) return { name: hit.name, t: p.t + first * (q.t - p.t), area: hit, atStart: false };
+  }
   return null;
 }
 const offer = (p, harbors = []) => barred(p) ? 'none' : harbors.some(h => inBox(h, p)) ? 'boat' : 'full';   // boat: no radar in there, so only the boat's own drift
@@ -121,14 +169,36 @@ function attach(A) {
   const tidy = a => { for (let i = 1; i < a.length - 1; i++) if (a[i - 1].r === a[i + 1].r) a[i].r = a[i - 1].r; return a; };   // one odd point isn't a stretch
   // closed water and other lines the drift crosses: { red: said first, in red; note: said after }
   function crosses(a, word, edges) {
-    const red = [], note = [], areas = A.areas(), at = t => t < .5 ? `${word === 'Next pass' ? 'The next pass starts' : word === 'live' ? 'The boat is' : 'This drift starts'} inside` : `${word === 'live' ? 'The boat enters' : word === 'Next pass' ? 'The next pass enters' : 'This drift enters'}`, when = t => t < .5 ? '' : ` ${word === 'live' ? 'in' : 'at'} about ${Math.round(t)} min`;
+    const red = [], note = [], areas = A.areas();
+    const subject = word === 'live' ? 'The boat' : word === 'Next pass' ? 'The next pass' : 'This drift';
+    const timing = t => t < 1 ? 'in less than a minute' : `${word === 'live' ? 'in' : 'at'} about ${Math.round(t)} min`;
+    const warning = (name, t, atStart, boundary = false) => atStart
+      ? `${subject} ${word === 'live' ? 'is' : 'starts'} ${boundary ? 'on the boundary of' : 'inside'} ${name}`
+      : `${subject} enters ${name} ${timing(t)}`;
     if (!areas) red.push({ t: -1, txt: 'The reserve map hasn’t loaded, so this line isn’t checked against the reserves.' });
-    else for (const x of areas.filter(shut)) { const hit = enters(a, [x]); if (hit) red.push({ t: hit.t, txt: `${at(hit.t)} ${esc(x.full || x.name)}${when(hit.t)}: ${esc(x.rule.replace(/\.$/, ''))}.`, area: x }); }
-    if (areas) for (const x of areas.filter(q => !shut(q))) { const p = a.find(q => within(x, q)); if (p) note.push(`${at(p.t)} ${esc(x.full || x.name)}${when(p.t)}: ${esc(x.rule.replace(/\.$/, ''))}.`); }
-    if (areas && edges) for (const x of areas.filter(shut)) if (!red.some(q => q.area === x) && (enters(edges.left, [x]) || enters(edges.right, [x]))) note.push(`It could also drift into ${esc(x.full || x.name)}: ${esc(x.rule.replace(/\.$/, ''))}.`);
-    const g = a.find(q => A.gea(ll(q))); if (g) { const txt = `${at(g.t)} a Groundfish Exclusion Area${when(g.t)}: closed to rockfish, lingcod, sculpin and other groundfish all year. No fishing there for anything else with groundfish aboard.`; if (A.groundfish()) red.push({ t: g.t, txt, gea: true }); else note.push(txt); }
+    else for (const x of areas) {
+      const describe = (t, atStart, boundary) => `${warning(esc(x.full || x.name), t, atStart, boundary)}: ${esc(x.rule.replace(/\.$/, ''))}.`;
+      if (!shut(x)) {
+        const p = a.find(q => within(x, q));
+        if (p) note.push(describe(p.t, p === a[0]));
+        continue;
+      }
+      const hit = enters(a, [x]);
+      if (hit) {
+        red.push({ ...hit, txt: describe(hit.t, hit.atStart, hit.boundary) });
+      } else if (edges) {
+        const left = enters(edges.left, [x]), right = enters(edges.right, [x]);
+        const edge = !left || (right && right.t < left.t) ? right : left;
+        if (edge) {
+          const name = esc(x.full || x.name), rule = esc(x.rule.replace(/\.$/, ''));
+          note.push(edge.atStart ? `The fan already touches ${name}: ${rule}.`
+            : `It could also drift into ${name} ${timing(edge.t)}: ${rule}.`);
+        }
+      }
+    }
+    const g = a.find(q => A.gea(ll(q))); if (g) { const txt = `${warning('a Groundfish Exclusion Area', g.t, g === a[0])}: closed to rockfish, lingcod, sculpin and other groundfish all year. No fishing there for anything else with groundfish aboard.`; if (A.groundfish()) red.push({ t: g.t, txt, gea: true }); else note.push(txt); }
     const m = a.find(q => A.mexico(ll(q))); if (m) note.push(`${m.t < .5 ? 'Mexican waters' : `Mexican waters from about ${Math.round(m.t)} min`}: ${A.MEXICO}`);
-    red.sort((p, q) => p.t - q.t); return { red, note, shut: red.some(x => x.area && x.t < .5), bad: p => red.some(x => x.gea ? A.gea(ll(p)) : x.area && within(x.area, p)) };
+    red.sort((p, q) => p.t - q.t); return { red, note, shut: red.some(x => x.area && x.atStart), bad: p => red.some(x => x.gea ? A.gea(ll(p)) : x.area && within(x.area, p)) };
   }
   const edgesOf = (from, v, t, kind) => { const f = fan(from, v, t, kind), put = l => l.map((p, i) => ({ ...p, t: t * i / 20 })); return { left: put(f.left), right: put(f.right) }; };
   const doubtSay = a => !a.length || a.some(p => p.wait) || !a.some(p => p.doubt) ? '' : a.every(p => p.doubt) ? 'NOAA’s depth sources disagree here, so no depths are shown.' : 'Depths are uncertain in the gray part: NOAA’s sources disagree there.';
