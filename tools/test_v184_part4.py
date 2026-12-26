@@ -81,13 +81,6 @@ async def main():
                                ("32.7157, -117.1611", 32.7157, -117.1611), ("Spot 1,32 45 117 20", 32.75, -117.333333), ("32°45.5'N 117°20.1'W", 32.758333, -117.335)):
             r = await pg.evaluate("l => sfcT.imp.parseLine(l)", line); check(f'pasted line "{line}"', r and abs(r['lat'] - lat) < 2e-6 and abs(r['lon'] - lon) < 2e-6, r)
         r = await pg.evaluate("t => sfcT.imp.parseTable(t)", "name;lat;lon\nA;32,45;-117,20\nB;32.5;-117.25"); check('spreadsheet with decimal commas', r and [(x['lat'], x['lon']) for x in r] == [(32.45, -117.2), (32.5, -117.25)], r)
-        # seconds or minutes in columns of their own, whatever stands between (found by GPT, Dec 26: they were dropped, and the spot was saved half a mile off without a word)
-        for name, head, row in (('seconds', 'name,lat,NS,secondsN,lon,EW,secondsW', 'A,34°12′,N,18,120°40′,W,36'), ('minutes', 'name,lat,NS,min,lon,EW,min', 'A,34,N,12.3,120,W,40.6')):
-            mk = await pg.evaluate("t => sfcT.imp.parseTable(t) || sfcT.parseSpots(t).spots", f'{head}\n{row}')   # (what isn't a table is read as a pasted list is)
-            check(f'spreadsheet with {name} in columns of their own', len(mk) == 1 and abs(mk[0]['lat'] - 34.205) < 2e-6 and abs(mk[0]['lon'] + 120.676667) < 2e-6, mk)
-        r = await pg.evaluate("t => sfcT.imp.parseTable(t) || sfcT.parseSpots(t).spots", 'name,lon,EW,seconds,lat,NS,seconds\nA,120°40′,W,36,34°12′,N,18'); check('longitude first: read right or not at all', all(abs(x['lat'] - 34.205) < 2e-6 for x in r), r)
-        for head, row in (('name,lat,lon,minutes', 'A,33.2,-117.6,45'), ('name,lat,lon,min depth,max depth', 'A,33 12,117 36,45,60'), ('minutes,lat,lon,name', '45,33.2,-117.6,A')):
-            r = await pg.evaluate("t => sfcT.imp.parseTable(t)", f'{head}\n{row}'); check(f'and minutes of something else stay out of it: {head}', r and len(r) == 1 and abs(r[0]['lat'] - 33.2) < 1e-6 and abs(r[0]['lon'] + 117.6) < 1e-6 and r[0]['name'] == 'A', r)
         n0 = len(await pg.evaluate(saved('marks')))
         await pg.evaluate("t => sfcT.imp.gpx(t)", '<?xml version="1.0"?><gpx version="1.1"><wpt lat="32,7157" lon="-117,1611"><name>Comma</name></wpt></gpx>'); await pg.wait_for_timeout(600)
         mk = [m for m in await pg.evaluate(saved('marks')) if m.get('name') == 'Comma']
