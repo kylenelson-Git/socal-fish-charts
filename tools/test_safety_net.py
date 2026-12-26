@@ -5,7 +5,7 @@ a file in no list, a missing file, a file in two lists, a hang, a crash, a print
 the pinned data, the blocked network and a damaged fixture must all come out right. Then it checks the real
 repository's lists and pinned data.        python3 tools/test_safety_net.py
 """
-import difflib, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile
+import difflib, hashlib, json, os, random, re, shutil, socket, subprocess, sys, tempfile
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 RUNNER = os.path.join(ROOT, 'tools', 'run_gate.py')
@@ -13,13 +13,28 @@ fails, made = [], []
 
 
 def check(name, ok, info=''):
-    print(('PASS ' if ok else 'FAIL ') + name + ('' if ok else '\n     ' + str(info)[-1500:]))
+    print(('PASS ' if ok else 'FAIL ') + name + ('' if ok else '\n     ' + str(info)[-1500:].replace('\n', '\n     ')))   # (five spaces: the gate shows a failure's detail lines)
     if not ok:
         fails.append(name)
 
 
-def free_port():
-    s = socket.socket(); s.bind(('127.0.0.1', 0)); p = s.getsockname()[1]; s.close(); return p
+def free_port(n=30):
+    """The first of `n` free ports in a row: inside a gate run each file of a run gets the next one. They are below the range the machine hands
+    out to whoever connects (from 32768 on Linux). From inside it, one was sometimes taken before its test server started, and that run
+    stopped: 4 of 896 here, and once on GitHub (Dec 26)."""
+    top = max(20000, int(open('/proc/sys/net/ipv4/ip_local_port_range').read().split()[0])) if os.path.exists('/proc/sys/net/ipv4/ip_local_port_range') else 32768
+    for _ in range(200):
+        first = random.randrange(10000, top - n)
+        held = []
+        try:
+            for p in range(first, first + n):
+                held.append(socket.socket()); held[-1].bind(('127.0.0.1', p))
+            return first
+        except OSError:
+            continue
+        finally:
+            for s in held: s.close()
+    raise RuntimeError('no free ports')
 
 
 OK = "print('ALL PASS')\n"
