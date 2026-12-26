@@ -204,6 +204,7 @@ def reply_lost(m, k, b):   # the list is written, and every answer to it is lost
     if (m, k) == ("PUT", "now.json"): S.items[k] = (b, NOW[0]); lost.append(1); return "drop"
 S.fault = reply_lost; rc, out = save(two, now=later(60)); check("E16. the list is in place though its answer never came: that is a save", rc == 0 and len(lost) == PC.TRIES and same(lambda: held() == of(two)), out)
 broken("E17. no such storage: a 404 isn't taken for a yes", lambda m, k, b: 404)
+broken("E17b. nor on the list alone", lambda m, k, b: 404 if (m, k) == ("PUT", "now.json") else None)
 broken("E18. a listing that says there is more, but not where", lambda m, k, b: (200, b"<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>") if m == "GET" and not k else None)
 fresh(); t = [later(0)]; S.fault = lambda m, k, b: 503
 def slow2(s): t[0] += dt.timedelta(seconds=PC.LIMIT_S + 1)
