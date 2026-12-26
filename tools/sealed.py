@@ -16,9 +16,10 @@ SHA-256 mark over all of it (HMAC), looked at before anything is opened. Python'
 """
 import hashlib, hmac, io, os, shutil, subprocess, sys, tarfile
 
-# Free for everyone, and the same every day (charts, places, rules), but for the time file: it says when each build ran, and holds no ocean data.
+# Free for everyone, and the same every day (charts, places, rules), but for the tide file (highs and lows, free by the requirement; new once a week) and the time file: that
+# one says when each build ran, and holds no ocean data.
 # A file that isn't here isn't published. So a new one has to be decided on (test D1).
-PUBLIC = {"blocks.json", "bottom.json", "chart.json", "grounds.json", "mpa.json", "pipes.json", "places.json", "rock.json", "spots.json", "stamps.json", "structure.json", "usgs.json", "zones.json"}
+PUBLIC = {"blocks.json", "bottom.json", "chart.json", "grounds.json", "mpa.json", "pipes.json", "places.json", "rock.json", "spots.json", "stamps.json", "structure.json", "tides.json", "usgs.json", "zones.json"}
 BUILT = {f"{n}.json" for n in ("app", "currents", "curfc", "pastcur", "now", "history", "wind", "bait", "landings", "kelp", "baja", "storms", "accuracy", "status")}   # what the jobs make: closed
 MAGIC = b"SEALED1\n"
 

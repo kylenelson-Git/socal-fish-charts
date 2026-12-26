@@ -2,7 +2,7 @@
 
 Requirement: "Ocean data only for people who paid", part 3 (criteria 17 to 21; Kyle's yes to the plan, Dec 25, 2026). The day is the day the free app ends; it isn't set.
 Tools: `tools/private_copy.py` (`pull`, `keep`, `kept`), `tools/sealed.py`, `tools/live_check.py closed`, `pipeline/lanes.py` (`SFC_LIVE_BASE`, `age`), `pipeline/watch.py`
-(`SFC_LAST`). Tests: `tools/test_closing.py`, `tools/test_data_watch.py` (K). Planned steps: `plans/closing-jobs.yml`. Needs part 2 (`plans/private-copy.md`) on and proven first.
+(`SFC_LAST`). Tests: `tools/test_closing.py`, `tools/test_data_watch.py` (K). The rehearsal: `plans/closing-rehearsal.md`, `tools/rehearse_closing.py`. The build files as they would be: `plans/closing-workflows.patch`. Needs part 2 (`plans/private-copy.md`) on and proven first.
 
 State, Dec 26, 2026: the pieces are built and tested with made-up storage. **Nothing calls them.** No workflow or setting is changed, no key exists.
 
@@ -54,14 +54,14 @@ What was public before the day stays public: anyone may have it already. The pro
 1. **Merge the pieces** (a normal release). Nothing changes. Back: revert the pull request.
 2. **A read-only key** (Kyle): for the same storage, "Object Read only". GitHub environment `private-read`, only `main`: `PRIVATE_COPY_URL`, `PRIVATE_READ_KEY_ID`,
    `PRIVATE_READ_SECRET`; the last one also in `private-copy`. Back: delete the key.
-3. **Fill what is kept**, weeks before: past days, the accuracy log and kelp, once each, by a run that reads today's branches and cache and calls `keep`: from the past-days branch the
-   folder `past`, from the accuracy-log branch the folder `accuracy` (not its README or `.git`: refused), kelp as `data/kelp.json` and `tiles/kelp`. The branches stay. It must be done before 7: a job
-   that finds nothing kept once the files are closed stops, so that a log is never started again by itself. Back: nothing to undo, nobody reads it yet.
-4. **The workflow steps** of `plans/closing-jobs.yml`, with the switch not set (a release, with the tests that pin `daily.yml`). Back: revert.
+3. **The build files** of `plans/closing-workflows.patch`, with the switch not set (a release, with the tests that pin `daily.yml`; the patch goes with it). Back: revert.
+4. **Fill what is kept**, weeks before: "Fill the private storage (once, by hand)", with `SFC_PRIVATE_COPY` on: past days, the accuracy log and kelp from today's branches and cache. They stay. It must be done
+   before 7: a job that finds nothing kept once the files are closed stops, so that a log is never started again by itself. Back: nothing to undo, nobody reads it yet.
 5. **Our hourly backup** reads the private storage first and the site second. Weeks before the day, so that no hour depends on it. Back: take the storage's connection out.
-6. **Rehearsal** (criterion 18): a full build on a branch of its own, closed, publishing nowhere, with a storage and a read-only key made for it (the real environment lets only `main` in): recorded inputs, the public address unreachable, one source failing. Its log and its build
-   copy are read for anything paid. Then a day with both: closed steps running, files still public. Back: nothing changed.
-7. **The day** (Kyle): the free app's own ending goes out first, then `SFC_PUBLIC_DATA` = `0`, then one full build by hand. `live_check.py closed` must pass. When that build and the next
+6. **Rehearsal** (criterion 18): `plans/closing-rehearsal.md`. First here, then on GitHub on a branch of its own that publishes nothing, with a storage and keys made for it, then a day with both: storage on,
+   files still public. The paid sign-in gets a check of its own: on the real address a test account signs in and sees that hour's data, a signed-out phone doesn't. Back: nothing changed.
+7. **The day** (Kyle). A few days ahead the thread that records the buoy 46054 forecast hears the date: its recorder reads `now.json` first. The free app's own ending goes out first. Then, with no build running,
+   `SFC_PUBLIC_DATA` = `0` and one full build by hand. (Turned while a build is on its way, that run ends red and the next one closes the files.) The paid files, `now.json` among them, are then gone from the address (a 404), never left up unchanged or in a new form. `live_check.py closed` must pass. When that build and the next
    have kept their caches sealed, the old `feeds-`, `buoys-` and `kelp-` are deleted (not before: 20 days of our own forecasts can't be fetched again). A phone without an account looks at the old address, and the paid app is opened. Back: below.
 8. **30 days later**: remove the branches or leave them (Kyle). Back: a private copy of both is kept first.
 
@@ -80,11 +80,11 @@ caught up. If the old `feeds-` and `buoys-` caches are still there (step 7 not f
 
 ## Not proven yet
 
-- Nothing ran on GitHub or against real storage. A full build with recorded satellite inputs is step 6: the tests here run
-  five scripts with their source refusing, both small builds, the publish checks and the time file, not the main work of `wind.py`, `currents.py` or `baja.py`.
+- Nothing ran on GitHub or against real storage. Every step of the planned build files ran here, with stand-ins for both and made-up maps (`plans/closing-rehearsal.md`); the main work of `wind.py`,
+  `currents.py` and `baja.py` didn't, because their sources refuse there.
 - `live_check.py closed` looks at every data file and the list of past days. It can't list kelp squares: `sealed.py public` takes that folder out, and `kelp.json`, which names them, is looked at.
 - A package installed for the build could, if it were hostile, read the read-only key when the data is sealed: it could read the paid data, never change it.
-- "Under an hour" for the way back is worked out from today's build times, not measured.
+- "Under an hour" for the way back is worked out from today's build times, not measured: the rehearsal on GitHub measures it.
 - The accuracy check reads the app on GitHub's machine instead of signing in to the paid app with a test account, as the requirement has it. No password then sits on GitHub; it doesn't
   test the paid app's sign-in. That is a change to the requirement and is asked separately.
 - If GitHub says its free builds can't serve a paid service, building in a private repository closes build copies, caches, logs and branches at once, for money. Most of this then isn't needed.

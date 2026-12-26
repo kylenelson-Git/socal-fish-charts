@@ -131,6 +131,7 @@ p = run("import lanes\nlanes.get = lambda u, **k: (None, b'')\nlanes.main(['age'
 
 # ---------- D ----------
 committed = {p.name for p in (ROOT / "web" / "data").glob("*.json") if subprocess.run(["git", "ls-files", "--error-unmatch", str(p)], cwd=ROOT, capture_output=True).returncode == 0} if (ROOT / ".git").exists() else None
+check("D1b. the tide file is free too: a phone without it would ask NOAA itself, 26 requests a day", "tides.json" in sealed.PUBLIC and "tides.json" not in sealed.BUILT)
 if committed: check("D1. every committed data file is decided on: the list, or paid (the day's chart)", committed - {"app.json"} <= sealed.PUBLIC, sorted(committed - {"app.json"} - sealed.PUBLIC))
 LIVE = {"app", "currents", "curfc", "pastcur", "now", "history", "wind", "bait", "landings", "kelp", "baja", "storms", "accuracy", "status"}   # what the jobs build (scb's server/data.ts, LIVE, and the feeds' status)
 check("D2. nothing the jobs build is on it but the time file", not {f"{n}.json" for n in LIVE} & sealed.PUBLIC and "stamps.json" in sealed.PUBLIC, sealed.PUBLIC)
@@ -235,26 +236,17 @@ Quiet.send_head_ = Quiet.send_head; Quiet.send_head = lambda self: (self.send_er
 check("G2b. an answer that is neither yes nor no isn't taken for closed", rc == 1 and "wind.json" in out, out)
 (w / "data" / "stamps.json").unlink(); rc, out = looked(); check("G3. an address that answers nothing isn't proof: the time file must be there", rc == 1 and "stamps.json" in out, out)
 
-# ---------- H: the planned steps ----------
-plan = (ROOT / "plans" / "closing-jobs.yml").read_text(); jobs_ = {}; top = job = None
-for line in plan.splitlines():
-    if m := re.match(r"([a-z-]+):\s*(#.*)?$", line): top = m[1]
-    elif m := re.match(r"  ([a-z]+):\s*(#.*)?$", line): job = f"{top}/{m[1]}"; jobs_[job] = ""
-    elif job: jobs_[job] += line + "\n"
-for name, text in jobs_.items():
-    runs = set(re.findall(r"python3 ((?:tools|pipeline)/\w+\.py)", re.sub(r"#.*", "", text))); files = re.search(r"# checkout: (.+)", text)
-    if not files: check(f"H1. {name}: says which files its checkout brings", False, text[:200]); continue
-    if files[1].startswith("everything"): continue
-    t = Path(tempfile.mkdtemp(prefix="sparse-", dir=TMP)); bring = files[1].split(", ")
-    for f in bring: (t / f).parent.mkdir(exist_ok=True); shutil.copy2(ROOT / f, t / f)
-    bad = [r for r in runs if r not in bring or "ModuleNotFoundError" in subprocess.run([sys.executable, "-I", "-c", f"import runpy, sys; sys.path.insert(0, {str((t / r).parent)!r}); sys.argv = ['x', {'closed' if 'live_check' in r else 'nothing'!r}, 'http://127.0.0.1:9/', '--wait', '0']; runpy.run_path({str(t / r)!r}, run_name='__main__')"], capture_output=True, text=True, cwd=t, env={"PATH": os.environ["PATH"], **({"SFC_LAST": "private", "SFC_LIVE_BASE": "file:///nowhere/"} if "watch" in r else {})}, timeout=60).stderr]
-    check(f"H1. {name}: the files its checkout brings are all it runs", runs and not bad, (runs, bad))
-steps = [x for t in jobs_.values() for x in re.split(r"\n(?=    - )", "\n" + t) if x.lstrip().startswith("- ")]
-bare = [x[:120] for x in steps if not re.search(r"SFC_PUBLIC_DATA|SFC_PRIVATE_COPY", re.sub(r"(?m)#.*$", "", x))]; check("H2. every planned step hangs on a switch", len(steps) > 12 and not bare, bare)
-gives = [x for x in steps if re.search(r"uses: actions/(cache/save|cache@|upload)", x)]; code = re.sub(r"(?m)#(?!   \[).*$", "", plan); check("H5. a step's script never reads the switch from a variable nobody sets", not re.search(r"\$\{?SFC_(PUBLIC|PRIVATE)", code), re.findall(r".*\$\{?SFC_(?:PUBLIC|PRIVATE).*", code))
-check("H6. no '&&' chain hides a failed pull or read (bash -e goes on after one)", not re.search(r"private_copy\.py (pull|kept)[^\n|]*&&", code), re.findall(r".*private_copy\.py (?:pull|kept).*&&.*", code))
+# ---------- H: the planned build files ----------
+# plans/closing-workflows.patch until it is applied (its new lines), the build files themselves after that. tools/rehearse_closing.py runs every step of them: also what each
+# small checkout brings, and that nothing new runs while nothing is switched on.
+patch = ROOT / "plans" / "closing-workflows.patch"; WF = ("daily", "accuracy", "kelp", "data-timer-check", "private-fill")
+plan = "\n".join(l[1:] for l in patch.read_text().splitlines() if l.startswith("+") and not l.startswith("+++")) if patch.exists() else "\n".join((ROOT / ".github" / "workflows" / f"{n}.yml").read_text() for n in WF)
+code = re.sub(r"(?m)(^|\s)#(?!   \[).*$", "", plan); steps = [x for x in re.split(r"\n(?=      - )", "\n" + code) if x.lstrip().startswith("- ")]
+check("H1. the planned steps are there", len(steps) > 25 and all(x in code for x in ("private_copy.py save", "private_copy.py pull", "private_copy.py keep", "sealed.py seal", "sealed.py public", "live_check.py closed")), len(steps))
+gives = [x for x in steps if re.search(r"uses: actions/(cache/save|cache@|upload)", x) and re.search(r"SFC_PUBLIC_DATA == '0'", x)]
 check("H3. nothing unsealed is cached or handed over while closed", len(gives) >= 2 and all(re.search(r"\.bin", x) and not re.search(r"(?m)^\s*(path: )?(pipeline|web|/tmp)", x) for x in gives), gives)
-try: import yaml
-except ImportError: yaml = None   # (not on every machine; the coordinator's own tests read the real workflows)
-if yaml: check("H4. it reads as a workflow file does", same(lambda: set(yaml.safe_load(plan)) == {"daily", "data-timer-check", "accuracy"}))
+unset = re.sub(r"\$\{\{.*?\}\}", "", code); check("H5. a step's script never reads the switch from a variable nobody sets", not re.search(r"\$\{?SFC_(PUBLIC_DATA|PRIVATE_COPY)", unset), re.findall(r".*\$\{?SFC_(?:PUBLIC_DATA|PRIVATE_COPY).*", unset))
+check("H6. no '&&' chain hides a failed pull or read (bash -e goes on after one)", not re.search(r"private_copy\.py (pull|kept)[^\n|]*&&", code), re.findall(r".*private_copy\.py (?:pull|kept).*&&.*", code))
+seals = re.findall(r"(?m)^.*sealed\.py seal .*&& mv.*$", code); check("H7. a build with no caches to seal isn't stopped by that (GitHub drops them now and then; found by the rehearsal)", not [x for x in seals if not x.lstrip().startswith("if ")], seals)
+keys_ = [x for x in steps if "PRIVATE_COPY_SECRET" in x and re.search(r"pip install|npx|playwright", x)]; check("H8. the key that may write is never in a step that installs", not keys_, keys_)
 done()

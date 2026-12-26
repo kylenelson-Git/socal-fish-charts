@@ -142,7 +142,7 @@ index 87f2e18c..8858a56e 100644
 +          PRIVATE_SECRET: ${{ secrets.PRIVATE_COPY_SECRET }}
 +        run: python3 tools/private_copy.py keep accuracy "$RUNNER_TEMP/opened"
 diff --git a/.github/workflows/daily.yml b/.github/workflows/daily.yml
-index cc7028d8..42ebce0a 100644
+index cc7028d8..9c58e5b8 100644
 --- a/.github/workflows/daily.yml
 +++ b/.github/workflows/daily.yml
 @@ -60,7 +60,9 @@ jobs:
@@ -409,7 +409,7 @@ index cc7028d8..42ebce0a 100644
          if: steps.code.outcome == 'failure' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'
          run: |
            sudo apt-get install -y -q faketime iproute2 iptables > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -q faketime iproute2 iptables > /dev/null; }   # the gate's pinned clock and blocked network
-@@ -424,13 +514,113 @@ jobs:
+@@ -424,13 +514,115 @@ jobs:
        # Dec 13, 2026: Pages once served three data files as 200 with 0 bytes for 71 minutes after a good deploy. The byte count of
        # every data file goes to the deploy job, which checks the live site against it (tools/live_check.py).
        - id: manifest
@@ -426,7 +426,9 @@ index cc7028d8..42ebce0a 100644
 +        run: |
 +          python3 tools/sealed.py seal "$RUNNER_TEMP/sealed.bin" web data tiles/kelp
 +          python3 tools/sealed.py seal "$RUNNER_TEMP/said.bin" "$RUNNER_TEMP" said || true
-+          python3 tools/sealed.py seal "$RUNNER_TEMP/feeds-new.bin" pipeline in buoys && mv "$RUNNER_TEMP/feeds-new.bin" "$RUNNER_TEMP/feeds.bin"
++          if [ -d pipeline/in ] || [ -d pipeline/buoys ]; then   # neither is there when GitHub has dropped the caches and this build made none: nothing to keep, and no reason to stop
++            if python3 tools/sealed.py seal "$RUNNER_TEMP/feeds-new.bin" pipeline in buoys; then mv "$RUNNER_TEMP/feeds-new.bin" "$RUNNER_TEMP/feeds.bin"; fi
++          fi
 +      - name: Keep the caches, sealed
 +        if: vars.SFC_PUBLIC_DATA == '0' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'   # as above: what a refused commit wrote must not reach the next run
 +        uses: actions/cache/save@v5
@@ -526,7 +528,7 @@ index cc7028d8..42ebce0a 100644
    deploy:
      needs: [fresh, build, gate]
      timeout-minutes: 15
-@@ -457,12 +647,14 @@ jobs:
+@@ -457,12 +649,14 @@ jobs:
        # requests to our own site only). If not: publish the same bundle once more, check again, and fail the run naming the files.
        - uses: actions/checkout@v5
          with:
@@ -543,7 +545,7 @@ index cc7028d8..42ebce0a 100644
          run: python3 tools/live_check.py check "${{ steps.deployment.outputs.page_url }}" "$DATA" --wait 90
        - if: steps.live.outcome == 'failure'
          uses: actions/deploy-pages@v5
-@@ -470,5 +662,8 @@ jobs:
+@@ -470,5 +664,8 @@ jobs:
            artifact_name: ${{ needs.build.outputs.site }}
        - if: steps.live.outcome == 'failure'
          env:
@@ -656,3 +658,56 @@ index ca40849c..b55f8230 100644
 +          PRIVATE_KEY_ID: ${{ secrets.PRIVATE_COPY_KEY_ID }}
 +          PRIVATE_SECRET: ${{ secrets.PRIVATE_COPY_SECRET }}
 +        run: python3 tools/private_copy.py keep kelp "$RUNNER_TEMP/opened"
+diff --git a/.github/workflows/private-fill.yml b/.github/workflows/private-fill.yml
+new file mode 100644
+index 00000000..912c09b3
+--- /dev/null
++++ b/.github/workflows/private-fill.yml
+@@ -0,0 +1,47 @@
++# Once, weeks before the day, by hand: puts the past days, the accuracy log and this season's kelp, as the public branches and the build cache have them now, in our
++# private storage (plans/closing-public-files.md, step 3). The branches and the cache stay as they are. Running it again is harmless: what is kept never loses a
++# file or a line (tools/private_copy.py refuses), and it asks no data source. Nothing is installed on this machine, so the storage's key is on it alone.
++name: Fill the private storage (once, by hand)
++on:
++  workflow_dispatch: {}
++permissions:
++  contents: read
++concurrency:
++  group: private-fill
++  cancel-in-progress: false
++jobs:
++  fill:
++    if: vars.SFC_PRIVATE_COPY == '1'
++    runs-on: ubuntu-latest
++    timeout-minutes: 30
++    environment:
++      name: private-copy   # holds the key; only main may use it (Settings > Environments)
++      deployment: false
++    steps:
++      - uses: actions/checkout@v5
++      - name: This season's kelp, from the cache
++        if: vars.SFC_PUBLIC_DATA != '0'
++        uses: actions/cache/restore@v5
++        with:
++          path: |
++            web/data/kelp.json
++            web/tiles/kelp
++          key: kelp-none
++          restore-keys: kelp-
++      - name: Fill it
++        env:
++          PRIVATE_URL: ${{ secrets.PRIVATE_COPY_URL }}
++          PRIVATE_KEY_ID: ${{ secrets.PRIVATE_COPY_KEY_ID }}
++          PRIVATE_SECRET: ${{ secrets.PRIVATE_COPY_SECRET }}
++        run: |
++          bad=0; F="$RUNNER_TEMP/fill"; mkdir -p "$F/past" "$F/accuracy" "$F/kelp/data" "$F/kelp/tiles"
++          for one in "past past-days" "accuracy accuracy-log"; do
++            set -- $one
++            if timeout 300 git fetch -q --depth=1 origin "$2" && git archive FETCH_HEAD "$1" > "$F/$1.tar" && tar -xf "$F/$1.tar" -C "$F/$1"; then
++              python3 tools/private_copy.py keep "$1" "$F/$1" || bad=1
++            else echo "::warning::The branch $2 can't be read: $1 isn't filled"; bad=1; fi
++          done
++          if [ -f web/data/kelp.json ] && [ -d web/tiles/kelp ]; then
++            cp web/data/kelp.json "$F/kelp/data/" && cp -r web/tiles/kelp "$F/kelp/tiles/" && python3 tools/private_copy.py keep kelp "$F/kelp" || bad=1
++          else echo "::warning::There is no kelp in the cache: it comes with the next weekly run"; fi
++          exit $bad

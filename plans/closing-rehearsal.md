@@ -1,0 +1,70 @@
+# The rehearsal of the day the public files close, and of the way back
+
+Requirement: "Ocean data only for people who paid", part 3, criteria 18, 19 and 21. The plan it rehearses is `plans/closing-public-files.md`; the build files as they would be are
+`plans/closing-workflows.patch` (not applied). There are three rehearsals, each nearer to the real thing. Only the first has run.
+
+| | Where | What is real | What isn't |
+|---|---|---|---|
+| 1. Here | one machine, no account | every step of the planned build files, in GitHub's order, with GitHub's conditions, caches, build copies, branches and logs; the whole chart; the app opening in a browser | the maps are made up; GitHub and the storage are stand-ins; all other sources refuse |
+| 2. On GitHub, publishing nowhere | the branch `rehearsal/closing` of this repository | GitHub's machines, caches and logs; Cloudflare's storage; the last ordinary build's maps | nothing is deployed; the other sources refuse, so wind, currents and counts go on with their last copies |
+| 3. A day with both | the live app, files still public | everything, with the private storage switched on | the files don't close |
+
+## 1. Here: `python3 tools/rehearse_closing.py`
+
+About 12 minutes. It applies the patch to a copy of the repository and runs the build files' own steps. Nothing outside the machine is asked: a proxy knows one address, a copy of the public
+site, and refuses and lists all others. Scenes, in order:
+
+| Scene | What happens | A pass is |
+|---|---|---|
+| off (A) | today's build files and the planned ones side by side, nothing switched on | the same steps run, the same files are published, nothing goes to the private storage |
+| open (O) | private storage on, files public; the storage is filled once | all as today, and each build, the past days, the accuracy log and kelp are kept privately too |
+| github (G) | rehearsal 2's own build files | they can start by hand only, can't deploy, write to the repository or reach the real keys; their three runs pass |
+| day (D) | the switch is turned while a build is on its way; a small build comes first; then the full one by hand | from the first build that starts closed: no paid file on the site, in a build copy, in a cache or on a branch, and no reading in a log; a new chart, privately, with past days, scores and kelp; the app opens |
+| closed (C) | hourly and quick builds, kelp, the accuracy log, the watcher | the same, and what a build doesn't make is carried on from the private copy |
+| trouble (T) | the satellite maps can't be had; the storage is out; reading works and saving doesn't; the saving job alone is run again; GitHub has deleted every cache | the last good chart goes on, nothing paid gets out, the last private copy stays whole, the next build catches up |
+| back (B) | the switch is taken away; a quick build, a full one, the accuracy log | every paid file is public again, none older than on the closed days, and the log's branch catches up |
+
+## 2. On GitHub
+
+`python3 tools/rehearse_closing.py branch FOLDER` writes the build files for it. They are the planned ones with these differences: closed is written in, not read from the repository's variable; the
+keys come from environments of the rehearsal's own; there is no timer and no deploy; a small proxy refuses every address but GitHub, the package sites and the storage, the public site and
+all data sources among them; the satellite maps are the last ordinary build's, from GitHub's cache. A job at the end looks at what would have been published.
+
+It needs the release with the planned build files on `main` first (step 4 of the plan), so that what is rehearsed is what will run.
+
+Runs, all by hand on the branch, about an hour in all with nobody waiting:
+1. "Fill the private storage": past days, the accuracy log and kelp from their branches and cache, and the public files once from our own site.
+2. The daily build, `full`. 3. The same, `quick`. 4. The same, `full` with `maps` = `none`. 5. The accuracy log.
+
+A pass is all of these:
+- Every run is green, and its list of refused addresses names no address that a step couldn't do without.
+- The job "look" finds no paid file. The build copy `github-pages-N` is downloaded and opened by hand once: the same.
+- All five logs are read line by line, signed out, for a temperature, a current, a count or a key. There is none.
+- The rehearsal's storage holds each build whole within 2 hours of its start: its time is that build's, run 4 has run 2's chart, and nothing kept has fewer files or lines than before.
+- The caches made on the branch are all `sealed-`. The public site, the branches `past-days` and `accuracy-log` and the real storage have not changed.
+- How long run 2 took from start to its last job is written down. The way back is the same full build plus the deploy, about 2 minutes; the two together must stay well under an hour (criterion 21).
+
+One thing stops it at once: a paid reading in a log or a build copy. While the free app is up that gives away nothing new, which is why it is rehearsed before the day.
+
+### What Kyle approves for it
+
+1. A storage of its own in Cloudflare, `saltwater-closing-rehearsal`, with two keys that open only it: one that reads, one that reads and writes. Free at this size.
+2. Two GitHub environments, `rehearsal-read` and `rehearsal-copy`, that only the branch `rehearsal/closing` may use, with those keys. Kyle puts them in; about 15 minutes with the steps written out.
+3. The five runs on that branch. They ask no data source anything.
+4. Afterwards: the storage, both keys, both environments and the branch are deleted.
+
+## 3. A day with both
+
+After 2 has passed: `SFC_PRIVATE_COPY` = `1` on the live app, files still public, as part 2 asks for anyway (7 days of saves before anyone is charged). A pass: the seven days part 2 asks for, our hourly
+backup reading the private storage with no hour missed, and `Fill the private storage` run once.
+
+## Separate, before the day
+
+The paid sign-in is not in any of these. It gets a check of its own (criterion 22 as suggested): on the real address a test account signs in and sees that hour's data, and a signed-out phone doesn't.
+
+## Not covered by any rehearsal
+
+- The main work of `wind.py`, `currents.py` and `baja.py` in closed form: their sources refuse in 1 and 2. In 3 they run for real, open. Closed changes only where their last copy is read and where their
+  words go; `tools/test_closing.py` covers that.
+- The real switch, and the real deploy after it. The day has its own checks (`live_check.py closed`, a phone, the paid app), and the way back.
+- How the app looks at the old address once the data is gone: that is the free app's own ending, another job.
