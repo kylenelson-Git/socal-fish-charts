@@ -135,7 +135,11 @@ async def main():
                 else: full(n, s)
                 e = await pg.evaluate(f"{END}('#hgrp')"); check(f"{n}_the_end_clears_the_bar", e[0] <= e[1], e)
                 await press(pg, "#hgrp .cwrow", 700); s = await see(pg, "groups", f"grp_{k}_one"); sound(f"{n}_one_group", s); await press(pg, "#cwChat", 900); s = await see(pg, "groups", f"chat_{k}"); sound(f"{n}_chat", s); w = await pg.evaluate("(b => b.right - b.left)(document.querySelector('#crewCard').getBoundingClientRect())"); check(f"{n}_a_chat_as_wide_as_its_page", w >= (740 if k in WIDE else vp[0] - 40), w); c = await pg.evaluate("(() => { const b = q => { const e = document.querySelector(q); if (!e || !e.checkVisibility()) return null; const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }; return [b('#hgrp .chsend'), b('#hgrp .chsend input, #hgrp .chsend textarea'), b('#hbar')]; })()")
-                check(f"{n}_the_words_to_send_are_in_reach", bool(c[0] and c[1]) and c[0][0] >= 0 and c[0][2] <= vp[0] and c[1][3] <= (c[2][1] if c[2] else vp[1]) + 1, c); check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
+                check(f"{n}_the_words_to_send_are_in_reach", bool(c[0] and c[1]) and c[0][0] >= 0 and c[0][2] <= vp[0] and c[1][3] <= (c[2][1] if c[2] else vp[1]) + 1, c); 
+                if vp[0] >= 900:   # Log a catch beside the chat: the chat makes room, and has its place back after
+                    B = "(q => { const b = document.querySelector(q).getBoundingClientRect(); return [b.left, b.right].map(Math.round); })"; was = await pg.evaluate(f"{B}('#crewCard')"); await press(pg, "#btnCatch", 900); f, c = await pg.evaluate(f"[{B}('#logForm'), {B}('#crewCard')]"); await see(pg, "groups", f"chat_{k}_log")
+                    check(f"{n}_a_chat_stands_beside_the_log_form", f[1] - f[0] > 300 and c[1] <= f[0] and c[0] >= 0 and c[1] - c[0] >= 420, [f, c]); await press(pg, "#logForm .lf-head .x", 500); check(f"{n}_and_after_it_as_before", await pg.evaluate(f"{B}('#crewCard')") == was, was)
+                check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_log():
             for k, vp in ALL.items():
