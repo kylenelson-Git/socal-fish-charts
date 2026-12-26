@@ -15,7 +15,8 @@ newest that
   - saw at least MIN_SHARE of the chart's water with top-quality readings (all others are left out), 46 to 82 F;
   - reads within MAX_OFF_F of the buoys near its own time (the middle difference of at least MIN_BUOYS), from the buoy readings fetch.py
     and now.py already download: no request of its own;
-  - is under MAX_AGE_H old, and from a later day than the newest full-day map in app.json.
+  - contains only observations under MAX_AGE_H old from one Pacific date later than the newest full-day map in app.json.
+Age and coverage are checked again on each build. The published time is the median observation time of the displayed cells.
 With none, or with the switch off, the file says {"pass": null}: the app then has no such choice, and an older copy saved on a phone
 can't stand in for it. NASA failing keeps the pass in hand until it is too old. Nothing here can fail the build.
 
@@ -64,8 +65,34 @@ def catalog(now, http, clock):
     return sorted(out, key=lambda e: e["t"], reverse=True)
 
 
+def box_url(url):
+    """Request the L3U time offsets on the same slice as the temperatures."""
+    offsets = f";/sst_dtime[0:1:0][{N.I0}:1:{N.I1}][{N.J0}:1:{N.J1}]"
+    return N.box_url(url) + urllib.parse.quote(offsets, safe="")
+
+
+def time_offsets(f, s):
+    """GHRSST offsets are seconds relative to the file's time coordinate. Mask before unpacking."""
+    if "sst_dtime" not in f:
+        # A plain single-time grid can have just the scalar coordinate. Never infer
+        # zero offsets for a tagged product or a grid that declares an offset field.
+        if getattr(f, "attrs", {}) or any("sst_dtime" in str(N._one(s, k, "")) for k in ("coordinates", "ancillary_variables")):
+            raise N.NasaError("missing observation times")
+        return 0.
+    d = f["sst_dtime"]
+    units = str(N._one(d, "units", "")).strip().lower()
+    a = np.asarray(d[...], float)
+    if units not in ("s", "second", "seconds") or a.shape not in (WATER.shape, (1, *WATER.shape)):
+        raise N.NasaError("unexpected observation time units or grid")
+    a = a.reshape(WATER.shape)
+    for key in ("_FillValue", "missing_value"):
+        missing = N._one(d, key)
+        if missing is not None: a[a == missing] = np.nan
+    return a * float(N._one(d, "scale_factor", 1)) + float(N._one(d, "add_offset", 0))
+
+
 def read_pass(path, t):
-    """A pass's box -> F, north row first, NaN where the satellite had no top-quality reading of the chart's water. Anything not as the
+    """A pass's box -> F and UTC epoch seconds, north row first, NaN where the satellite had no top-quality reading of the chart's water. Anything not as the
     contract says is an error, never a guess."""
     import h5py
     try:
@@ -74,7 +101,8 @@ def read_pass(path, t):
             s, q = f["sea_surface_temperature"], f["quality_level"]
             unit, scale, off, fill = str(N._one(s, "units", "")).lower(), N._one(s, "scale_factor"), N._one(s, "add_offset"), N._one(s, "_FillValue")
             tunit, raw, ql = str(N._one(f["time"], "units", "")), np.asarray(s[...]), np.asarray(q[...]).astype(int)
-    except N.TimesUp: raise
+            offsets = time_offsets(f, s)
+    except (N.TimesUp, N.NasaError): raise
     except Exception as e:  # noqa: BLE001 - h5py raises OSError, KeyError, ValueError on a damaged or different file
         raise N.Damaged(f"unreadable file ({type(e).__name__})") from None
     if unit != "kelvin" or None in (scale, off, fill) or not np.issubdtype(raw.dtype, np.integer): raise N.NasaError(f"temperature isn't packed kelvin (units {unit!r})")
@@ -82,13 +110,16 @@ def read_pass(path, t):
     if len(la) != len(LAT) or len(lo) != len(LON) or raw.size != n or ql.size != n: raise N.NasaError(f"wrong size {raw.shape}")
     if np.abs(la - LAT).max() > 0.002 or np.abs(lo - LON).max() > 0.002: raise N.NasaError("the grid isn't where it should be")
     if not tunit.startswith("seconds since 1981-01-01") or len(tm) != 1: raise N.NasaError(f"unexpected time ({tunit!r})")
-    if abs((dt.datetime(1981, 1, 1, tzinfo=UTC) + dt.timedelta(seconds=tm[0]) - t).total_seconds()) > 20 * 60: raise N.NasaError("the file is for another time")
+    ref = dt.datetime(1981, 1, 1, tzinfo=UTC).timestamp() + tm[0]
+    if not np.isfinite(ref) or abs(ref - t.timestamp()) > 20 * 60: raise N.NasaError("the file is for another time")
     raw, ql = raw.reshape(WATER.shape), ql.reshape(WATER.shape)
     if ql.max() > 5: raise N.NasaError(f"unknown quality level {ql.max()}")
     v = np.where((raw != fill) & (ql == 5) & WATER, F(raw * float(scale) + float(off) - 273.15), np.nan); seen = np.isfinite(v)
     odd = seen & ((v < F_MIN) | (v > F_MAX))
     if odd.sum() > ODD_SHARE * seen.sum(): raise N.NasaError(f"temperatures out of range ({np.nanmin(v):.0f} to {np.nanmax(v):.0f} F)")
-    v[odd] = np.nan; return v
+    observed = ref + offsets
+    v[odd | ~np.isfinite(observed)] = np.nan
+    return v, observed
 
 
 share_of = lambda v: float(np.isfinite(v).sum() / WATER.sum())
@@ -136,7 +167,7 @@ def collect(folder, st, now, env, http, budget):
             http, clock = http or pace.default_http(), pace.Clock(budget)
             def wanted(e):
                 x = st.get(e["name"])
-                return x is None or x["updated"] != e["updated"] or 0 < x.get("tries", 0) < MAX_TRIES or (x.get("kept") and not os.path.exists(os.path.join(folder, e["name"] + ".npz")))
+                return x is None or x["updated"] != e["updated"] or 0 < x.get("tries", 0) < MAX_TRIES or (x.get("kept") and (not x.get("timed") or not os.path.exists(os.path.join(folder, e["name"] + ".npz"))))
             todo = [e for e in catalog(now, http, clock) if wanted(e)][:MAX_NEW]
             if not todo: return
             N.ensure_h5py(clock); tok = pace.get_token(user, pw, http, clock)
@@ -145,15 +176,17 @@ def collect(folder, st, now, env, http, budget):
                 for e in todo:
                     p, x = os.path.join(tmp, "p.nc4"), {"updated": e["updated"]}; keep = os.path.join(folder, e["name"] + ".npz"); old = st.get(e["name"], {})
                     try:
-                        try: pace.download(N.box_url(e["url"]), p, tok, http, clock, N.MAX_BYTES)
+                        try: pace.download(box_url(e["url"]), p, tok, http, clock, N.MAX_BYTES)
                         except IncompleteRead: raise N.Damaged("cut off before its end") from None
                         except pace.PaceError as err:   # 401 and 403: our login. 408 and 429: slow down. Any other 4xx is about this one file
                             if re.match(r"NASA answered HTTP 4(?!01|03|08|29)", str(err)): raise N.Damaged(f"listed, but {err}") from None
                             raise
-                        v = read_pass(p, e["t"]); x["share"] = round(share_of(v), 4)
-                        if share_of(v) >= SCRAP: np.savez_compressed(keep, f=np.round(v, 2).astype("f4")); x["kept"] = True
+                        v, observed = read_pass(p, e["t"]); x["share"] = round(share_of(v), 4)
+                        if share_of(v) >= SCRAP:
+                            np.savez_compressed(keep, f=np.round(v, 2).astype("f4"), observed=observed)
+                            x.update(kept=True, timed=True)
                         print(f"daypass: {stamp(e['t'])} saw {100 * x['share']:.0f}% of the water")
-                    except N.Damaged as err: x["tries"] = (old.get("tries", 0) if old.get("updated") == e["updated"] else 0) + 1; x["why"] = str(err); x.update({k: old[k] for k in ("kept", "share", "off") if old.get("kept") and os.path.exists(keep) and k in old}); print(f"daypass: {stamp(e['t'])} {err}")   # (a good copy in hand stands)
+                    except N.Damaged as err: x["tries"] = (old.get("tries", 0) if old.get("updated") == e["updated"] else 0) + 1; x["why"] = str(err); x.update({k: old[k] for k in ("kept", "share", "off", "timed") if old.get("kept") and os.path.exists(keep) and k in old}); print(f"daypass: {stamp(e['t'])} {err}")   # (a good copy in hand stands)
                     except pace.PaceError as err:   # a server error on this one: the others may do, and it is asked for again next build
                         gone += 1
                         if not str(err).startswith("NASA answered HTTP 5") or gone >= MAX_GONE: raise
@@ -181,33 +214,77 @@ def crossings(names):
     return out
 
 
+def pacific_days(now, last_full):
+    """Local midnights can be 23 or 25 hours apart. Measure age in UTC."""
+    cutoff = now.timestamp() - MAX_AGE_H * 3600
+    day = now.astimezone(PT).date()
+    while day.isoformat() > last_full:
+        start = dt.datetime.combine(day, dt.time.min, PT)
+        yield day.isoformat(), start.timestamp(), (start + dt.timedelta(days=1)).timestamp()
+        if start.timestamp() <= cutoff: break
+        day -= dt.timedelta(days=1)
+
+
+def checked_parts(files, st, rows, day, start, end, cutoff, now):
+    """Check each piece against its own buoys. Reuse evidence only for the same time slice."""
+    parts = {}
+    for name, (v, times) in files.items():
+        keep = np.isfinite(v) & (times > cutoff) & (times <= now) & (times >= start) & (times < end)
+        if not keep.any(): continue
+        values = np.where(keep, v, np.nan)
+        used = np.broadcast_to(times, v.shape)[keep]
+        t = dt.datetime.fromtimestamp(float(np.median(used)), UTC)
+        # For a fixed file each selection is a contiguous interval of observation times.
+        key = [float(used.min()), float(used.max())]
+        cache = st[name].setdefault("off", {})
+        previous = cache.get(day, {})
+        off = previous["values"].copy() if previous.get("range") == key else {}
+        off.update(against_buoys(values, t, rows))
+        cache[day] = {"range": key, "values": off}
+        if off and abs(statistics.median(off.values())) > MAX_OFF_F:
+            print(f"daypass: {stamp(t)} left out: {statistics.median(off.values()):+.1f} F from the {len(off)} buoys")
+            continue
+        parts[name] = values, times, off
+    return parts
+
+
 def choose(folder, st, now, rows, last_full):
-    """The newest kept pass that passes every check, as the app reads it, or None. A pass checked against the buoys once stays checked."""
+    """Newest qualifying crossing, considering each Pacific date separately."""
+    cutoff = now.timestamp() - MAX_AGE_H * 3600
     for names in crossings(k for k, x in st.items() if x.get("kept")):
-        parts = {}
+        files = {}
         for name in names:
             kept = os.path.join(folder, name + ".npz")
             try:
-                with np.load(kept) as z: v = z["f"].astype(float)
-                if v.shape != WATER.shape: raise ValueError("size")
-                off = st[name]["off"] = {**st[name].get("off", {}), **against_buoys(v, pass_time(name), rows)}   # (kept with the file it is about: another posting starts over)
-                if off and abs(statistics.median(off.values())) > MAX_OFF_F: print(f"daypass: {stamp(pass_time(name))} left out: {statistics.median(off.values()):+.1f} F from the {len(off)} buoys"); continue   # each half by its own buoys, so a good one can't hide a bad one
-                parts[name] = v
+                with np.load(kept) as z:
+                    v, times = z["f"].astype(float), z["observed"].astype(float)
+                if v.shape != WATER.shape or times.shape not in ((), WATER.shape): raise ValueError("size")
+                files[name] = v, times
             except Exception as e:  # noqa: BLE001 - a damaged copy: fetched again next build
                 print(f"daypass: the kept copy of {stamp(pass_time(name))} can't be read ({type(e).__name__})")
                 if os.path.exists(kept): os.remove(kept)
-        if not parts: continue
-        main = max(parts, key=lambda k: share_of(parts[k])); v, t = parts[main], pass_time(main)   # its time: the part that saw the most
-        for name in parts: v = np.where(np.isnan(v), parts[name], v)
-        day = t.astimezone(PT).date().isoformat()
-        if share_of(v) < MIN_SHARE or day <= last_full or now - t >= dt.timedelta(hours=MAX_AGE_H): continue
-        off = {k: d for name in parts for k, d in st[name]["off"].items()} | st[main]["off"]
-        if len(off) < MIN_BUOYS: print(f"daypass: {stamp(t)} waits: only {len(off)} buoys to check it with"); continue
-        mid = round(statistics.median(off.values()), 2)
-        if abs(mid) > MAX_OFF_F: continue
-        q = np.where(np.isnan(v), 255, np.clip(np.rint((v - 45) / 0.16), 0, 254)).astype("u1")[::-1]   # big_export.py's T16, south row first
-        return {"sat": SAT, "t": stamp(t), "day": day, "seen": round(100 * share_of(v)), "buoys": {"n": len(off), "mid": mid}, "credit": CREDIT,
-                "grid": {"lat0": round(float(LAT[-1]), 4), "lon0": round(float(LON[0]), 4), "res": N.STEP, "nx": len(LON), "ny": len(LAT)}, "t16": "t16:" + base64.b64encode(q.tobytes()).decode()}
+        # Single-time grids have no finer timing evidence. Retire their crossing as a unit.
+        if any(times.ndim == 0 and times <= cutoff for _, times in files.values()): continue
+        for day, start, end in pacific_days(now, last_full):
+            parts = checked_parts(files, st, rows, day, start, end, cutoff, now.timestamp())
+            if not parts: continue
+            main = max(parts, key=lambda k: share_of(parts[k][0]))
+            v, times, primary = parts[main]
+            off = {}
+            for values, observed, checks in parts.values():
+                holes = np.isnan(v)
+                times = np.where(holes, observed, times)
+                v = np.where(holes, values, v)
+                off.update(checks)
+            if share_of(v) < MIN_SHARE: continue
+            t = dt.datetime.fromtimestamp(float(np.median(times[np.isfinite(v)])), UTC)
+            off.update(primary)
+            if len(off) < MIN_BUOYS: print(f"daypass: {stamp(t)} waits: only {len(off)} buoys to check it with"); continue
+            mid = round(statistics.median(off.values()), 2)
+            if abs(mid) > MAX_OFF_F: continue
+            q = np.where(np.isnan(v), 255, np.clip(np.rint((v - 45) / 0.16), 0, 254)).astype("u1")[::-1]   # big_export.py's T16, south row first
+            return {"sat": SAT, "t": stamp(t), "day": day, "seen": round(100 * share_of(v)), "buoys": {"n": len(off), "mid": mid}, "credit": CREDIT,
+                    "grid": {"lat0": round(float(LAT[-1]), 4), "lon0": round(float(LON[0]), 4), "res": N.STEP, "nx": len(LON), "ny": len(LAT)}, "t16": "t16:" + base64.b64encode(q.tobytes()).decode()}
     return None
 
 
