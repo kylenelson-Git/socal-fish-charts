@@ -8,12 +8,14 @@ blank: nothing is filled in, and nothing here is a forecast.
   {"v": 1, "built", "step": 3, "newest": epoch hour, "src",
    "grids": [{"name", "lat0", "lon0", "dlat", "dlon", "nx", "ny", "h": [epoch hours], "u": ["i8:..."], "v": ["i8:..."]}]}
 
+First it puts newer radar on the Now map when this run's own read of it failed (freshen(), plans/radar-late-reading.md).
+
 Kept to DAYS Pacific days back, so a phone can line the currents up with a satellite map that is a few days old.
 """
 import datetime as dt, json, os, sys
 from zoneinfo import ZoneInfo
-import numpy as np
-import currents, forecast_currents as fc
+import numpy as np, pandas as pd
+import currents, forecast_currents as fc, polite
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IN, OUT = fc.IN, os.path.join(HERE, "..", "web", "data", "pastcur.json")
@@ -55,8 +57,43 @@ def record(ds):
     return int(z["h0"]), lat, lon, un(z["u"]), un(z["v"])
 
 
+def freshen(now_h):
+    """plans/radar-late-reading.md: a radar grid of currents.json whose own read failed this run ("reused", or left out) is made again from the
+    record when that holds a newer covered hour. No request to NOAA. A grid read fresh this run stays even if older: quality control may have
+    taken its newest hour back. The same sums as a download (currents.grid), and check.py judges the result as a fresh grid."""
+    path = os.path.join(os.path.dirname(OUT), "currents.json")
+    if not os.path.exists(path): return
+    d = json.load(open(path)); radar = {g["name"]: g for g in d["grids"] if not g.get("model")}; made = 0
+    for name, ds, _, _ in fc.GRIDS:
+        old = radar.get(name)
+        if old and not old.get("reused"): continue
+        try:
+            h0, lat, lon, U, V = record(ds); n = min(25, len(U)); h0 += len(U) - n; U, V = U[-n:], V[-n:]   # the hours a download asks for
+            T, J, I = (x.ravel() for x in np.meshgrid(np.arange(n), np.arange(len(lat)), np.arange(len(lon)), indexing="ij"))
+            times = np.array([dt.datetime.fromtimestamp((h0 + k) * H, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") for k in range(n)])
+            g = currents.grid(name, pd.DataFrame({"time": times[T], "latitude": lat[J], "longitude": lon[I], "water_u": U.ravel() / 100, "water_v": V.ravel() / 100}))
+            end = lambda x: int(dt.datetime.fromisoformat(x["nowEnd"].replace("Z", "+00:00")).timestamp() // H)
+            if not 0 <= now_h - end(g) <= currents.KEEP_MAX_AGE_H or (old and end(g) <= end(old)): continue
+            if polite.ndbc_only(): g["src"] = "dods.ndbc.noaa.gov"
+            radar[name] = g; made += 1
+            print(f"currents: {name} made again from the forecast's record: {old['nowEnd'] if old else 'no grid'} is now {g['nowEnd']} (its own read failed this run)")
+        except Exception as e:  # noqa: BLE001   (one grid failing doesn't cost the other)
+            print(f"currents: {name} not made again from the record ({e})")
+    if not made: return
+    d["grids"] = [radar[name] for name, *_ in fc.GRIDS if name in radar] + [g for g in d["grids"] if g.get("model")]
+    d["source"] = "NOAA/Scripps HF radar (IOOS HFRNet)" + (" via NOAA NDBC THREDDS" if polite.ndbc_only() else "")
+    tmp = path + ".new"
+    try:
+        with open(tmp, "w") as f: json.dump(d, f, separators=(",", ":"))
+        os.replace(tmp, path)   # whole or not at all
+    finally:
+        if os.path.exists(tmp): os.remove(tmp)
+
+
 def main(now_h=None):
     now_h = now_h or int(dt.datetime.now(dt.timezone.utc).timestamp() // H); grids, newest = [], []
+    try: freshen(now_h)
+    except Exception as e: print(f"::warning::Currents: the readings stay as they were ({e})")  # noqa: BLE001
     for name, ds, _, _ in fc.GRIDS:
         try:
             got = maps(name, *record(ds), now_h)
