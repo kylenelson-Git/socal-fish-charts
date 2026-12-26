@@ -287,6 +287,7 @@ body:is(.routing, .placing) .boat.leaflet-interactive { pointer-events: none; } 
 /* on its side or on a computer there is room beside the label: a recording stands there, clear of the panels */
 @media (max-height: 480px), (min-width: 900px) { #recPill { position: fixed; top: calc(8px + var(--safe-t)); right: calc(8px + var(--safe-r)); max-width: 284px; } body.tracking #stamp { max-width: calc(100vw - 360px - var(--safe-l) - var(--safe-r)); } }
 @media (max-height: 480px) { #recPill { top: calc(2px + var(--safe-t)); } }
+@media (max-width: 375px) and (min-height: 481px) { body:not(.spot-open):has(#navBack:not([hidden])) #recPill { max-width: calc(100vw - 72px - var(--safe-l) - var(--safe-r)); min-height: 44px; white-space: normal; line-height: 16px; } }   /* a long recording takes two lines and leaves the way back to Go To its place beside it, clear of the round buttons */
 @media (max-height: 480px) and (max-width: 640px) { body.tracking #stamp .sl ~ .ic { display: none; } }   /* the words need the bell's room there */
 @media (min-width: 900px) { #recPill { right: calc(66px + var(--safe-r)); } body.tracking #stamp { max-width: 460px; } }
 body.navigating #topLeft { z-index: 965; }
