@@ -4426,7 +4426,7 @@ function moon(date) {   // mean lunar phase: good to about half a day
   return { lit, name, toFull, toNew };
 }
 let tideData = null, tideErr = '', tideFor = '', tideRequest = 0, harborTideCached = false;
-const tideStation = () => { const port = SP.ports[S.port]; if (!port) return null; return 'tide' in port ? port.tide : (CFG.tides[port.n] || null); };   // spots.json "tide" (null: none near)
+const tideStation = () => { const port = SP.ports[S.port]; if (!port) return null; return 'tide' in port ? port.tide : (CFG.tides[port.n] || null); };   // spots.json "tide": [id, name, optional lat and lon] or null
 // Every saved table for this station that joins up with the one covering today, as one list (the harbor's own, and the ones the plan and the log keep, which are in UTC):
 // { data (as tideData), to: the last day it covers whole }, or null when none covers today. A day's prediction doesn't change, so a table is good for every day in it (requirement W5)
 function tideRun(id) {
@@ -4522,7 +4522,10 @@ function renderTides() {
   const upcoming = ev.filter(e => e.x >= nowMin - 120).slice(0, 6);
   const dayName = e => { const k = dayIdx(e.t); return k === 0 ? 'today' : k === 1 ? 'tomorrow' : WEEKDAY[new Date(Date.parse(e.t.slice(0, 10)) + 43200000).getUTCDay()]; };
   $('#tideList').innerHTML = upcoming.map(e => `<li class="${e.x < nowMin ? 'past' : ''}"><b>${e.h ? 'High' : 'Low'}</b> ${e.v.toFixed(1)} ft · ${clock12(e.t.slice(11, 16))} <small>${dayName(e)}</small></li>`).join('');
-  $('#tideNote').textContent = (harborTideCached ? 'Saved · ' : '') + `NOAA tide predictions for ${st[1]} (station ${st[0]}), feet above mean lower low water. Shading marks first and last light. Times are Pacific.`;
+  const station = st.length === 4 ? st : TIDE_ST.find(s => s[0] === st[0]);
+  const distance = station ? nmBetween([port.lat, port.lon], [station[2], station[3]]) : 0;
+  const away = distance > 5 ? ` · ${distance.toFixed(2)} nm away` : '';
+  $('#tideNote').textContent = (harborTideCached ? 'Saved · ' : '') + `NOAA tide predictions for ${st[1]} (station ${st[0]}${away}), feet above mean lower low water. Shading marks first and last light. Times are Pacific.`;
 }
 setInterval(() => { if (!$('#p-today').hidden) renderTides(); }, 300000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && tideDue()) loadTides(); });
