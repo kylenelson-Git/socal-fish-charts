@@ -115,7 +115,7 @@ async def main():
                     check(f"age_{h}_the_tapped_place_says_how_far", t.startswith("Now, estimated · ") and f"{way} {said}" in t and "Not measured." in t, t[:330])
                     check(f"age_{h}_then_the_last_reading", f"Last radar reading here: {said}, " in t and (f"{h} hour{'' if h == 1 else 's'} old" if h else "this hour") in t, t[:430])
                 else:
-                    await pg.evaluate("sfcT.nowEst.on(false)"); check("past_18_hours_the_map_is_as_today", a == await drawn(pg) and not k["est"] and "stimated" not in ky and "stimated" not in t and "No radar reading here." in t, [k, ky, t[:200]])
+                    a = await drawn(pg); await pg.evaluate("sfcT.nowEst.on(false)"); check("past_18_hours_the_map_is_as_today", a == await drawn(pg) and not k["est"] and "stimated" not in ky and "stimated" not in t and "No radar reading here." in t, [k, ky, t[:200]])
                 await close(ctx, f"age_{h}", errs)
 
         async def turn():
