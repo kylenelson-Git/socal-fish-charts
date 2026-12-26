@@ -84,6 +84,12 @@ async def main():
             await pg.tap('#ndSpot'); await pg.wait_for_timeout(500); t = await pg.evaluate("document.querySelector('#sfPos').textContent"); s = await st(pg); check("1_save_spot_opens_its_card_at_the_boat", await see(pg, '#spotForm') and "33° 26.670′ N" in t and "GPS" in t, t); check("1_they_step_aside_for_a_card", not s["shown"], s["shown"])
             await pg.tap('#sfClose'); s = await st(pg); check("1_back_from_the_spot_card", both(s) and "navdash" in s["cls"], s["shown"]); check("1_no_errors", not pg.errs, pg.errs); await ctx.close()
 
+        async def s_habit():   # Undo never lies where Log catch or Save spot was: a second tap from habit took the fish away (second bug hunt, Dec 25)
+            for vp in ((320, 568), (375, 667), (390, 844), (430, 932), (568, 320), (844, 390)):
+                ctx, pg = await page(vp); s = await st(pg); await pg.tap('#ndCatch'); await drawn(pg); await pg.tap('#lfSpecies .lfgrp:not([data-g=recent]) button[data-s="Yellowtail"]'); await until(pg, "document.querySelector('#logForm').hidden && !document.querySelector('#savedCard').hidden"); await drawn(pg)
+                hit = await pg.evaluate("rs => rs.map(r => [.05, .25, .5, .75, .95].flatMap(x => [.1, .5, .9].map(y => document.elementFromPoint(r[0] + (r[2] - r[0]) * x, r[1] + (r[3] - r[1]) * y))).filter(e => e && e.closest('#svUndo')).length)", s["boxes"])
+                check(f"2_undo_is_not_where_the_two_buttons_were_{vp[0]}", both(s) and await see(pg, '#svUndo') and hit == [0, 0], [hit, s["boxes"], await pg.evaluate("[...document.querySelectorAll('#savedCard .svbtns button')].map(b => { const r = b.getBoundingClientRect(); return [b.id, r.left, r.top, r.right, r.bottom]; })")]); await ctx.close()
+
         async def s_double():   # the second half of a double tap saves nothing
             for vp in ((390, 844), (320, 568), (568, 320)):
                 ctx, pg = await page(vp); s = await st(pg); n = f"2_{vp[0]}"
@@ -208,7 +214,7 @@ async def main():
             ctx, pg = await page(); w = await pg.evaluate("(document.querySelector('#ndAct') || document.body).innerText"); check("8_no_words_about_going", 'Log catch' in w and not re.search(r'\b(go|no-go|safe)\b', w, re.I), w[:200])
             h = await pg.evaluate("[...document.querySelectorAll('#ndAct button')].map(b => [b.type, b.getAttribute('aria-label') || b.innerText.replace(/\\s+/g, ' ').trim()])"); check("8_said_aloud_as_written", h == [["button", "Log catch"], ["button", "Save spot"]], h); await ctx.close()
 
-        jobs = [(f.__name__, f, ()) for f in (s_do, s_double, s_when, s_safe, s_more, s_low, s_target, s_follow, s_looks, s_review)] + [(f.__name__, f, (vp,)) for f in (s_sizes, s_wind, s_anchor) for vp in SIZES]; sem = asyncio.Semaphore(3)
+        jobs = [(f.__name__, f, ()) for f in (s_do, s_habit, s_double, s_when, s_safe, s_more, s_low, s_target, s_follow, s_looks, s_review)] + [(f.__name__, f, (vp,)) for f in (s_sizes, s_wind, s_anchor) for vp in SIZES]; sem = asyncio.Semaphore(3)
         async def run(name, f, a):
             if ONLY and name not in ONLY: return
             async with sem:

@@ -97,7 +97,7 @@ async def main():
             check("2_the_old_catch_is_untouched", (await logs(pg))["old"] == before["old"])
             check("2_the_map_shows_both", await pg.evaluate("document.querySelectorAll('#map .ck').length") == 2)
             btn = await pg.evaluate("[...document.querySelectorAll('#savedCard button')].map(b => [b.innerText.trim() || b.getAttribute('aria-label'), Math.round(b.getBoundingClientRect().height)])")
-            check("2_the_cards_buttons", [x[0] for x in btn if x[0] not in ('×', 'Close')] == ['One more', 'Details', 'Undo'] and all(x[1] >= 44 for x in btn), btn)
+            check("2_the_cards_buttons", [x[0] for x in btn if x[0] not in ('×', 'Close')] == ['Undo', 'One more', 'Details'] and all(x[1] >= 44 for x in btn), btn)
             check("2_no_words_about_going", not re.search(r'\b(go|no-go|safe)\b', t, re.I), t)
             shown = await pg.evaluate("performance.now()"); await pg.wait_for_timeout(16000); still = await see(pg, '#savedCard'); gone = await until(pg, "document.querySelector('#savedCard').hidden", 9000)
             check("2_the_card_stays_about_20_seconds", still and gone); check("2_no_errors", not pg.errs, pg.errs); await ctx.close()
@@ -110,6 +110,29 @@ async def main():
             await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(1500); check("3_a_late_position_doesnt_bring_it_back", await logs(pg) == before)
             await new(pg); await tapped(pg, "Halibut"); await pg.evaluate("__geo.go(33.29, -118.27)"); await filled(pg); await calm(pg); await pg.tap('#svUndo'); await pg.wait_for_timeout(400)
             check("3_undo_after_its_readings_too", await logs(pg) == before); check("3_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_habit():   # Undo is never where Log a catch or Save spot was: a second tap from habit took the fish away (second bug hunt, Dec 25)
+            mid = "s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }"
+            under = """r => [.05, .25, .5, .75, .95].flatMap(x => [.1, .5, .9].map(y => document.elementFromPoint(r[0] + (r[2] - r[0]) * x, r[1] + (r[3] - r[1]) * y))).filter(e => e && e.closest('#svUndo')).length"""
+            for vp in ((320, 568), (360, 640), (375, 667), (390, 844), (412, 915), (430, 932), (844, 390), (768, 1024)):
+                ctx, pg = await page(vp=vp); log, spot = await pg.evaluate(mid, '#btnCatch'), await pg.evaluate(mid, '#btnSpot'); await new(pg); await tapped(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await filled(pg); await calm(pg)
+                hit = [await pg.evaluate(under, r) for r in (log, spot)]; await pg.touchscreen.tap((log[0] + log[2]) / 2, (log[1] + log[3]) / 2); await pg.wait_for_timeout(700)
+                check(f"3_a_tap_where_log_a_catch_was_removes_nothing_{vp[0]}x{vp[1]}", hit == [0, 0] and len(await logs(pg)) == 1, [hit, len(await logs(pg)), await T(pg, '#toast')]); await ctx.close()
+
+        async def s_back():   # a fish taken away by mistake comes back whole
+            ctx, pg = await page(log=[entry("old")], last={"species": "Yellowtail", "kept": "kept", "bait": "Sardine", "method": "Fly-line", "unit": "lb"}); await new(pg); await tapped(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await filled(pg)
+            strip = lambda l: sorted(json.dumps({k: v for k, v in e.items() if k != 'id'}, sort_keys=True) for e in l.values()); was = strip(await logs(pg))
+            await calm(pg); await pg.tap('#svUndo'); await until(pg, "document.querySelector('#toast .undo')", 3000); gone = len(await logs(pg)); ok = await see(pg, '#toast .undo')
+            if ok: await pg.tap('#toast .undo'); await pg.wait_for_timeout(800)
+            check("3_the_removed_note_puts_it_back", ok and gone == 1 and strip(await logs(pg)) == was and 'is back' in await T(pg, '#toast'), [ok, gone, await logs(pg), await T(pg, '#toast')])
+            await pg.wait_for_timeout(1500); check("3_once_and_on_the_map", len(await logs(pg)) == 2 and await pg.evaluate("document.querySelectorAll('#map .ck').length") == 2); await ctx.close()
+            ctx, pg = await page(); await new(pg); await tapped(pg); await calm(pg); await pg.tap('#svUndo'); ok = await until(pg, "document.querySelector('#toast .undo')", 3000)   # before GPS answered: it's still looked for
+            if ok: await pg.tap('#toast .undo'); await pg.wait_for_timeout(500); await pg.evaluate("__geo.go(33.29, -118.27)");
+            for _ in range(90):
+                l = list((await logs(pg)).values())
+                if l and "pend" not in l[0]["cond"]: break
+                await pg.wait_for_timeout(100)
+            check("3_back_before_its_readings_it_still_gets_them", ok and len(l) == 1 and near(l[0], SEA) and "sst" in l[0]["cond"] and "pend" not in l[0]["cond"], l); check("3_back_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_more():
             ctx, pg = await page(); await new(pg); await tapped(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await filled(pg)
@@ -293,7 +316,7 @@ async def main():
                     if vp[0] == 390 and look != 'nv': check(f"12_one_more_stands_out_{look}", main.get('One more') != main.get('Details'), main)
                     await ctx.close()
 
-        for f in (s_form, s_tap, s_undo, s_more, s_double, s_gps, s_details, s_keep, s_fail, s_place, s_ways, s_review, s_review2, s_review3, s_spot_after, s_looks):
+        for f in (s_form, s_tap, s_undo, s_habit, s_back, s_more, s_double, s_gps, s_details, s_keep, s_fail, s_place, s_ways, s_review, s_review2, s_review3, s_spot_after, s_looks):
             if ONLY and f.__name__ not in ONLY: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:400])
