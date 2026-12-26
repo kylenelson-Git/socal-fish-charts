@@ -164,6 +164,23 @@ class SpotFormats(unittest.TestCase):
         """)
         self.assertEqual(result, {'spots': [{'name': 'Sample edge', 'lat': 33.03, 'lon': -118.34}], 'left': 2})
 
+    def test_save_spot_retries_and_names_a_stale_gps_fix(self):
+        save = source_block(self.source, 'async function saveSpotHere(', 'const spotCard =')
+        rough = source_block(self.source, 'const roughBy =', '\n')
+        result = js_value(f"""
+            let spotLook = false, spotFrom, how;
+            const S = {{ cross: false }}, L = {{ latLng: (lat, lng) => ({{ lat, lng }}) }},
+                toast = () => {{}}, $ = () => ({{ hidden: true }}), placing = false, form = false, navTo = false,
+                calls = [], stale = {{coords: {{latitude: 2, longitude: 3, accuracy: 5000}}, timestamp: Date.now() - 30000}},
+                gpsFix = async () => {{ calls.push('get'); return stale; }}, gpsAgain = async () => {{ calls.push('retry'); return null; }},
+                fixTime = p => p.timestamp, GPS_LATE = 60000, lastFix = {{ t: stale.timestamp }},
+                soon = value => value, meAgo = () => '30 seconds ago', openSpotForm = (_, label) => {{ how = label; }};
+            {rough}
+            {save}
+            saveSpotHere().then(() => console.log(JSON.stringify({{calls, how}})));
+        """)
+        self.assertEqual(result, {'calls': ['get', 'retry'], 'how': 'your position 30 seconds ago, within about 2.7 nm'})
+
     def test_spreadsheet_import_removes_invalid_control_characters(self):
         table = 'Name,Latitude,Longitude,Note\nSample\x0bmark,33.0678,-118.9895,All\x0bok'
         result = js_value(self.table + f'console.log(JSON.stringify(parseTable({json.dumps(table)})));')

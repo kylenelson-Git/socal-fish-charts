@@ -10167,17 +10167,17 @@ let spotLook = false, spotFrom = null;   // a GPS look is on; what had the keybo
 const keyBack = from => { if (from && from.isConnected && from !== document.body && from.checkVisibility()) from.focus({ preventScroll: true }); };
 async function saveSpotHere(from, cross = S.cross) {   // cross: the map's middle, when the crosshair marks it (never from Go To's own button: that one is where the boat is)
   if (spotLook) return;
-  let ll, how; spotFrom = from;
+  const freshMs = 5000; let ll, how; spotFrom = from;
   if (cross) { ll = map.getCenter(); how = 'at the crosshair'; }
-  else if (lastFix && Math.abs(Date.now() - lastFix.t) < 5000) { ll = lastFix.ll; how = 'your GPS position'; }   // (older, the boat has moved on: the phone is asked again. SP5)
+  else if (lastFix && Math.abs(Date.now() - lastFix.t) < freshMs) { ll = lastFix.ll; how = 'your GPS position'; }   // (older, the boat has moved on: the phone is asked again.)
   else {
     toast('Getting your position…', 0); spotLook = true;
-    let p = await soon(gpsFix(9000, 5000).catch(() => null), 12000); if (p && Date.now() - fixTime(p) > GPS_LATE) p = await gpsAgain() || p;   // (a phone may hand over one from minutes ago)
+    let p = await soon(gpsFix(9000, freshMs).catch(() => null), 12000); if (p && Date.now() - fixTime(p) > freshMs) p = await gpsAgain() || p;   // (a phone may give back an older position)
     const ago = lastFix ? Math.round((Date.now() - lastFix.t) / 1000) : NaN; spotLook = false; $('#toast').hidden = true;
     if (placing || form || !$('#spotForm').hidden) return;   // (something else was opened while it looked)
     const old = p ? Date.now() - fixTime(p) : 0;
     const newer = !lastFix || !(ago >= 0) || !p || fixTime(p) >= lastFix.t;
-    if (p && (old <= GPS_LATE || (!(ago < 45) && newer))) { ll = L.latLng(p.coords.latitude, p.coords.longitude); if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) }; how = `your ${old > GPS_LATE ? `position ${meAgo(fixTime(p))}` : 'GPS position'}${roughBy(p.coords.accuracy)}`; }
+    if (p && (old <= GPS_LATE || (!(ago < 45) && newer))) { ll = L.latLng(p.coords.latitude, p.coords.longitude); if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) }; how = `your ${old > freshMs ? `position ${meAgo(fixTime(p))}` : 'GPS position'}${roughBy(p.coords.accuracy)}`; }
     else if (ago >= 0 && (ago < 45 || !newer)) { ll = lastFix.ll; how = ago < 100 ? `your GPS position ${ago} seconds ago` : `your position ${meAgo(lastFix.t)}`; }
     else {   // Kyle, Dec 22: without GPS a spot is placed first; the middle of the map is never saved as a place by itself
       placeOnMap({ from: null, say: 'No GPS. Put the pin on your spot', snaps: false, done: at => openSpotForm(at, 'the pin you placed') }); return;
