@@ -421,7 +421,7 @@ def check_storms(d, live=False):
     return p
 
 
-def history_with_live_chart():
+def history_with_live_chart(refused=False):
     """The past-day maps (history.json) belong to the chart they were built with. When the live site's app.json goes out again (the
     build failed, or the gate refused its chart), so does the live site's history.json. One that can't be had, can't be read or is
     from another build is left out, with one warning: the app then says the past days aren't available. Never fails the build."""
@@ -430,8 +430,8 @@ def history_with_live_chart():
         with open(os.path.join(DATA, "app.json")) as src: built = json.load(src)["built"]
         try:
             with open(path) as src: own = json.load(src)
-            if own["built"] == built and isinstance(own["days"], list) and own["days"]: print("history.json: already from the build of the chart that goes out"); return
-        except Exception: pass  # noqa: BLE001  (none, or not usable: the live site's then)
+            if not refused and own["built"] == built and isinstance(own["days"], list) and own["days"]: print("history.json: already from the build of the chart that goes out"); return
+        except Exception: pass  # noqa: BLE001  (none, or not usable: the live site's then; a refused build's own never count, even from the same minute)
         old = live_copy("history.json")
         d = json.loads(old) if old is not None else None
         if d is None: why = "no copy on the live site to go with it"
@@ -500,7 +500,7 @@ def main():
             if name == "app.json": live_chart = True; open("gate_kept_app", "w").write("1")   # heads.py then says the chart isn't from this run
         elif required: stop = True; warn(f"{name}: no good copy on the live site either. Nothing is published this run: the live site keeps what it has")   # v0.18.4: was "publishing the new one anyway"
         else: os.remove(path); warn(f"{name}: left out of this update; the app hides it until a good copy arrives")
-    if live_chart and not dry and not stop and os.environ.get("SFC_LANE") not in ("quick", "hourly"): history_with_live_chart()   # (those lanes took both files from the live site already: lanes.py)
+    if live_chart and not dry and not stop and os.environ.get("SFC_LANE") not in ("quick", "hourly"): history_with_live_chart(refused=os.path.exists("gate_kept_app"))   # (those lanes took both files from the live site already: lanes.py)
     print(f"publish checks done: {failed} file(s) failed")
     if stop: sys.exit(1)   # fails the build before the deploy step
 
