@@ -97,7 +97,7 @@ async def main():
         check("the_clock_moved_as_asked", all(abs(st[h]['now'] - (FIX.timestamp() * 1000 + h * 3600000)) < 120000 for h in st), {h: st[h]['now'] for h in st})
         # Delay the first harbor until after the second has saved a real zero.
         # Use the normal harbor selector. Nothing leaves the offline fixture.
-        await pg.evaluate("""() => {
+        await pg.evaluate("""async () => {
           const normal = window.fetch;
           window.tideWait = {};
           window.fetch = (url, ...args) => {
@@ -114,6 +114,7 @@ async def main():
             const sel=document.querySelector('#port'); sel.value=p; sel.dispatchEvent(new Event('change',{bubbles:true}));
           };
           changeHarbor(2);
+          await new Promise(ok => setTimeout(ok, 300));   // its request is on the way (one passed over before that is never made)
           changeHarbor(3);
         }""")
         await asyncio.sleep(.2)

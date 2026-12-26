@@ -11,6 +11,7 @@ The test gate (`tools/run_gate.py`) serves these files in place of `web/data/`, 
   `places.json` was replaced on Dec 22 with the 14 canyon names added (a new `canyons` list beside the same towns and piers; the same file as committed).
   `chart.json` was added on Dec 26 (tools/chart_file.py: the grid, coastline, depth lines and rough depths of `app.json`, which are the same every day; the same file as committed).
   `pastcur.json` was added on Dec 22 with the Currents button: past_currents.py run on NOAA's own radar maps for Dec 1 to 11, up to the same hour as `currents.json` (17:00 UTC). It is made by the build, not committed.
+  `tides.json` is left out on purpose: with no tide file the app asks NOAA, as the tests' stand-ins expect. tools/test_tide_book.py serves its own.
 - **From:** the live site, copied in one go on Dec 11, 2026 at 21:41 UTC. Every file is from the 19:35 to 19:42 UTC build.
 - **Size:** 8.1 MB. `history.json` stays whole, because the app always shows its six days.
 - **Refresh:** only on purpose, in the same commit as a change to a data file's format, never automatically.

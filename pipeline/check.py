@@ -421,12 +421,25 @@ def check_storms(d, live=False):
     return p
 
 
+def check_tides(d, live=False, now=None):
+    """The highs and lows (tides.py): every table whole, and still reaching past today."""
+    import tides
+    if d.get("v") != 1 or not isinstance(d.get("st"), dict) or not d["st"]: return ["not the format the app reads"]
+    p, soon = [], tides.minutes((now or dt.datetime.now(dt.timezone.utc)) + dt.timedelta(days=1))
+    for s, x in d["st"].items():
+        try: tides.events(x)
+        except Exception as e: p.append(f"{s}: {e}"); continue  # noqa: BLE001
+        if x[1] < soon: p.append(f"{s}: ran out")
+    return p
+
+
 def main():
     dry = "--dry" in sys.argv; failed = 0; stop = False
     for name, fn, required in (("app.json", check_app, True), ("currents.json", check_currents, False), ("now.json", check_now, False),
                                ("wind.json", check_wind, False), ("bait.json", check_bait, False),
                                ("landings.json", check_landings, False), ("curfc.json", check_curfc, False), ("pastcur.json", check_pastcur, False),
-                               ("baja.json", check_baja, False), ("storms.json", check_storms, False)):
+                               ("baja.json", check_baja, False), ("storms.json", check_storms, False),
+                               ("tides.json", check_tides, False)):
         path = os.path.join(DATA, name)
         if not os.path.exists(path) and name == "wind.json" and not dry:   # the wind map is not left out for want of a run that finished
             got = restore_wind(path)

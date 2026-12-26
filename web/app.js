@@ -4291,6 +4291,41 @@ function moon(date) {   // mean lunar phase: good to about half a day
   const toFull = ((.5 - p + 1) % 1) * syn, toNew = ((1 - p) % 1) * syn;
   return { lit, name, toFull, toNew };
 }
+// The tide file (data/tides.json, made by pipeline/tides.py): every station's highs and lows from 2 days back to 120 days ahead, the same file for everyone.
+// A prediction doesn't change, so the copy on the phone is good for every day in it, with no signal too. It is asked for at most once a day, and it is the
+// app's own: no other site's gate or plan is asked about it. A file that is missing, damaged, slow or nearly used up is passed over, and NOAA is asked as before
+const BOOK = 'data/tides.json', BOOK_AGAIN = 20 * 36e5, BOOK_RETRY = 6e5, BOOK_WAIT = 5000, BOOK_LEFT = 7 * 864e5;
+let tideBook = null, bookKept = null, bookGet = null, bookFrom = 0, bookTried = 0;
+function readBook(j) {   // { built, st: Map(station: { from, to, ev: [[ms, feet, high or not]] }) }, or null when anything in it can't be right
+  try { if (j.v !== 1 || !Number.isFinite(Date.parse(j.built))) return null; const st = new Map();
+    for (const [id, [a, b, first, d]] of Object.entries(j.st)) { let t = a; const ev = []; if (![a, b].every(Number.isInteger) || !(first === 0 || first === 1) || !Array.isArray(d) || !d.length || d.length % 2) return null;
+      for (let i = 0; i < d.length; i += 2) { if (!Number.isInteger(d[i]) || !Number.isInteger(d[i + 1]) || d[i] < (i ? 1 : 0) || d[i] > 1800 || d[i + 1] < -1e4 || d[i + 1] > 3e4) return null; t += d[i]; ev.push([t * 6e4, d[i + 1] / 1000, i / 2 % 2 === first ? 0 : 1]); }
+      if (b < t || b - t > 1800) return null; st.set(id, { from: a * 6e4, to: b * 6e4, ev }); }
+    return st.size ? { built: Date.parse(j.built), to: Math.min(...[...st.values()].map(x => x.to)), st } : null; } catch (e) { return null; }
+}
+async function bookAsk() {   // the newer one from the site. It goes on after the wait below is over, and serves the next time
+  const ctl = new AbortController(), stop = setTimeout(() => ctl.abort(), 9e4);
+  try { const r = await fetch(BOOK, { cache: 'no-cache', signal: ctl.signal }); if (!r.ok) throw new Error(`HTTP ${r.status}`); const text = await r.text(), b = readBook(JSON.parse(text)); if (!b) throw new Error('not a tide file');
+    if (tideBook && b.built < tideBook.built) return;   // an old copy on its way
+    tideBook = b; if (r.headers.get('X-SFC-Saved') == null) store.set('bookAt', Date.now());
+    if ('caches' in window) await (await caches.open('sfc-data')).put(new URL(BOOK, location).href, new Response(text, { headers: { 'Content-Type': 'application/json' } }));   // (sw.js keeps the day's data there. It isn't in charge yet the first time the app opens)
+  } catch (e) { console.warn('tides.json', e.message); } finally { clearTimeout(stop); }
+}
+async function bookReady() {   // the copy on the phone first; the site's when there is none or a day has gone by. Nobody waits over 5 seconds for it, or at all while the copy here will do
+  await (bookKept || (bookKept = (async () => { try { const r = 'caches' in window && await (await caches.open('sfc-data')).match(BOOK, { ignoreSearch: true }); if (r) tideBook = readBook(await r.json()); } catch (e) { /* none kept */ } })()));
+  const now = Date.now(), age = now - store.get('bookAt', 0), will = () => tideBook && tideBook.to > now + BOOK_LEFT;
+  if (!bookGet && navigator.onLine !== false && (!tideBook || age < 0 || age > BOOK_AGAIN) && Math.abs(now - bookTried) > BOOK_RETRY) { bookFrom = bookTried = now; bookGet = bookAsk().finally(() => { bookGet = null; }); }
+  if (bookGet && !will()) await Promise.race([bookGet, new Promise(ok => setTimeout(ok, Math.max(0, bookFrom + BOOK_WAIT - now)))]);
+}
+// a station's highs and lows from a to b (ms). last: NOAA couldn't be reached either, so a file with under 7 days left will do, and as much of the time as it has
+function bookTides(id, a, b, last) {
+  const t = tideBook && tideBook.st.get(id); if (!t || t.from > a || (last ? t.to < Date.now() : t.to < b || t.to < Date.now() + BOOK_LEFT)) return null;
+  const ev = t.ev.filter(e => e[0] >= a && e[0] <= b); return ev.length > 1 ? ev : null;
+}
+function bookDays(id, day, last) {   // four Pacific days from `day`, as tideData. The hours are the clock's own on the days it changes, as in NOAA's list
+  const a = Date.parse(day) + 7 * 36e5, ev = bookTides(id, a, a + 97 * 36e5, last), end = dayFrom(day, 3);
+  return ev && ev.map(e => { const d = new Date(e[0]), p = laParts(d); return { t: `${laDay(d)} ${String(+p.hour % 24).padStart(2, '0')}:${p.minute}`, v: e[1], h: !!e[2] }; }).filter(q => q.t.slice(0, 10) >= day && q.t.slice(0, 10) <= end);
+}
 let tideData = null, tideErr = '', tideFor = '', tideRequest = 0, harborTideCached = false;
 const tideStation = () => { const port = SP.ports[S.port]; if (!port) return null; return 'tide' in port ? port.tide : (CFG.tides[port.n] || null); };   // spots.json "tide" (null: none near)
 // Every saved table for this station that joins up with the one covering today, as one list (the harbor's own, and the ones the plan and the log keep, which are in UTC):
@@ -4313,7 +4348,8 @@ function tideRun(id) {
   if (!run || run.from > today || run.to < today) return null;
   run.data.sort((a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 : 0); return run;
 }
-const tideDays = id => { const run = tideRun(id), n = run ? Math.round((Date.parse(run.to) - Date.parse(laDay(new Date()))) / 864e5) : -1; return n < 0 ? '' : n < 1 ? 'today' : n < 2 ? 'today and tomorrow' : 'today and the next 2 days'; };
+const tideDays = id => { const b = tideBook && tideBook.st.get(id); if (b && b.to > Date.now() + 4 * 864e5) return `through ${fmtWkd.format(b.to - 864e5)}, ${fmtMonDay.format(b.to - 864e5)}`;   // its last whole day
+  const run = tideRun(id), n = run ? Math.round((Date.parse(run.to) - Date.parse(laDay(new Date()))) / 864e5) : -1; return n < 0 ? '' : n < 1 ? 'today' : n < 2 ? 'today and tomorrow' : 'today and the next 2 days'; };
 let tideGot = '', tideOut = false;   // the table asked for that is in, and whether one is on its way
 const tideDue = () => !!tideFor && !tideFor.endsWith(laDay(new Date(Date.now() - 864e5)).replace(/-/g, ''));   // the harbor's table isn't today's: the whole date, not the day of the month (a month asleep)
 async function loadTides() {
@@ -4328,10 +4364,11 @@ async function loadTides() {
   }
   let data = store.get(key, null);
   if (!Array.isArray(data) || !data.length || data.some(q => !q || typeof q.h !== 'boolean' || !Number.isFinite(q.v) || typeof q.t !== 'string')) data=null;
-  let fromCache = !!data;
+  let fromCache = !!data; const book = bookReady(), day = `${y.year}-${y.month}-${y.day}`;   // (asked for when the day's table is here already too: the file is for the days to come)
   if (!data) {
-    try { tideOut = true;
-      const url = `${CFG.tideApi}?product=predictions&application=SoCalFishCharts&begin_date=${begin}&range=96&datum=MLLW&station=${st[0]}&time_zone=lst_ldt&units=english&interval=hilo&format=json`;
+    try { tideOut = true; await book; if (request !== tideRequest || tideFor !== key) return;
+      data = bookDays(st[0], day);
+      if (!data) { const url = `${CFG.tideApi}?product=predictions&application=SoCalFishCharts&begin_date=${begin}&range=96&datum=MLLW&station=${st[0]}&time_zone=lst_ldt&units=english&interval=hilo&format=json`;
       const response = await fetch(url);
       if (!response.ok) throw new Error('prediction service unavailable');
       const j = await response.json();
@@ -4341,11 +4378,11 @@ async function loadTides() {
       data = j.predictions.filter(q=>q && ['H','L'].includes(q.type) && typeof q.t==='string' &&
         (typeof q.v==='number'||(typeof q.v==='string'&&q.v.trim())) && Number.isFinite(+q.v))
         .map(q => ({ t: q.t, v: +q.v, h: q.type === 'H' }));
-      if (!data.length) {data=null; throw new Error('no valid predictions');}
+      if (!data.length) {data=null; throw new Error('no valid predictions');} }
       for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith('sfc.tide.') && k !== 'sfc.' + key) localStorage.removeItem(k); }
       store.set(key, data);
       tideGot = key;
-    } catch (e) { if (request !== tideRequest) return; const run = tideRun(st[0]); if (run) { data = run.data; fromCache = true; } else tideErr = navigator.onLine === false ? 'offline' : String(e.message || e); }
+    } catch (e) { if (request !== tideRequest) return; const run = tideRun(st[0]); if (run) { data = run.data; fromCache = true; } else if ((data = bookDays(st[0], day, true))) fromCache = true; else tideErr = navigator.onLine === false ? 'offline' : String(e.message || e); }
     finally { if (request === tideRequest) tideOut = false; }
   } else { tideGot = key; tideOut = false; }
   if (request !== tideRequest || tideFor !== key) return;
@@ -7493,29 +7530,31 @@ const TIDE_ST = [['9410580', 'Newport Bay Entrance', 33.6033, -117.883], ['TWC04
   ['TWC0389', 'Puerto Peñasco', 31.3, -113.55], ['9507601', 'Guaymas', 27.9217, -110.9083], ['TWC0387', 'Topolobampo', 25.6, -109.05]];
 const nearestTide = (lat, lon) => { let b = null; for (const s of TIDE_ST) { const d = map.distance([lat, lon], [s[2], s[3]]); if (!b || d < b.d) b = { id: s[0], name: s[1], d }; } return b; };
 const tideMem = {}, tideBusy = {};
-async function tideEvents(id, when) {   // hi/lo events [utc ms, ft, isHigh] from the day before `when` through about 3 days after
+const tideSpan = begin => { const a = Date.UTC(+begin.slice(0, 4), +begin.slice(4, 6) - 1, +begin.slice(6)); return [a, a + 96 * 36e5]; };
+async function tideEvents(id, when, noBook) {   // hi/lo events [utc ms, ft, isHigh] from the day before `when` through about 3 days after
   const p = laParts(new Date(when - 864e5)), begin = `${p.year}${p.month}${p.day}`, key = `tg.${id}.${begin}`;
   if (tideMem[key]) return tideMem[key];
   if (tideBusy[key]) return tideBusy[key];   // already on its way: share that one download
-  return (tideBusy[key] = tideLoad(id, when, begin, key).finally(() => { delete tideBusy[key]; }));
+  return (tideBusy[key] = tideLoad(id, when, begin, key, noBook).finally(() => { delete tideBusy[key]; }));
 }
 // data manners (Kyle, Dec 13: "Don't want to bug them if we don't have to"): requests counted per host this visit (sfcT.net), and a 403 or 429 from
 // NOAA's tide service pauses the requests that can wait (the tables saved ahead, the Log book's fill-in) for a day
 const NET = {}, netCount = u => { try { const h = new URL(u).host; NET[h] = (NET[h] || 0) + 1; } catch (e) { /* not a URL */ } };
 const TIDE_PAUSE_MS = 864e5, tidePaused = () => Date.now() < store.get('tgPause', 0);
-async function tideLoad(id, when, begin, key) {
+async function tideLoad(id, when, begin, key, noBook) {
   let ev = store.get(key, null);
   if (!ev) {
-    let j;
+    await bookReady(); ev = noBook ? null : bookTides(id, ...tideSpan(begin)); let j;
     const url = `${CFG.tideApi}?product=predictions&application=SoCalFishCharts&begin_date=${begin}&range=96&datum=MLLW&station=${id}&time_zone=gmt&units=english&interval=hilo&format=json`;
-    try { netCount(url); j = await fetch(url).then(r => { if (!r.ok) { const er = new Error(`tide predictions: HTTP ${r.status}`); er.status = r.status; if (r.status === 403 || r.status === 429) store.set('tgPause', Date.now() + TIDE_PAUSE_MS); throw er; } return r.json(); }); }
+    if (!ev) try { netCount(url); j = await fetch(url).then(r => { if (!r.ok) { const er = new Error(`tide predictions: HTTP ${r.status}`); er.status = r.status; if (r.status === 403 || r.status === 429) store.set('tgPause', Date.now() + TIDE_PAUSE_MS); throw er; } return r.json(); }); }
     catch (e) {   // no signal offshore (or the service said no): any saved table for this station that covers the time will do (each covers 4 days)
       for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (!k || !k.startsWith(`sfc.tg.${id}.`)) continue;
         const c = store.get(k.slice(4), null); if (c && c.length > 1 && c[0][0] <= when && when <= c[c.length - 1][0]) return (tideMem[key] = c); }
+      const c = bookTides(id, ...tideSpan(begin), true); if (c && c[0][0] <= when && when <= c[c.length - 1][0]) return c;
       throw e;
     }
-    if (!j.predictions) throw new Error('no tide predictions');
-    ev = j.predictions.map(q => [Date.UTC(+q.t.slice(0, 4), +q.t.slice(5, 7) - 1, +q.t.slice(8, 10), +q.t.slice(11, 13), +q.t.slice(14, 16)), +q.v, q.type === 'H' ? 1 : 0]);
+    if (!ev && !j.predictions) throw new Error('no tide predictions');
+    if (!ev) ev = j.predictions.map(q => [Date.UTC(+q.t.slice(0, 4), +q.t.slice(5, 7) - 1, +q.t.slice(8, 10), +q.t.slice(11, 13), +q.t.slice(14, 16)), +q.v, q.type === 'H' ? 1 : 0]);
     const ks = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('sfc.tg.')) ks.push(k); }
     ks.sort((a, b) => a.slice(-8).localeCompare(b.slice(-8))); while (ks.length > 45) localStorage.removeItem(ks.shift());   // about 3 days of every station
     store.set(key, ev);
@@ -7524,9 +7563,9 @@ async function tideLoad(id, when, begin, key) {
 }
 async function tideAt(lat, lon, when) {
   const st = nearestTide(lat, lon); if (!st || st.d > 75 * 1852) return null;   // (another coast's tide would be wrong, not rough)
-  // privacy: if this station's table isn't saved yet, load every station's table at once, so no request points at where you are
+  // privacy: if this station's table isn't saved yet, nor in the tide file (the same for everyone), load every station's table at once, so no request points at where you are
   const p = laParts(new Date(when - 864e5)), key = `tg.${st.id}.${p.year}${p.month}${p.day}`;
-  if (!tideMem[key] && !store.get(key, null)) await Promise.all(TIDE_ST.map(s => tideEvents(s[0], when).catch(() => null)));
+  if (!tideMem[key] && !store.get(key, null)) { await bookReady(); if (!bookTides(st.id, ...tideSpan(key.slice(-8)))) await Promise.all(TIDE_ST.map(s => tideEvents(s[0], when, true).catch(() => null))); }
   return tideFrom(st, await tideEvents(st.id, when), when);
 }
 function tideFrom(st, ev, when) {   // the tide at `when` from a station's hi/lo table
@@ -7550,7 +7589,7 @@ const tideText = td => !td ? '—' : `${tideWord(td)}, ${fmtHrs(td.sinceMin)} af
 const MOON_ICON = { 'New moon': '🌑', 'Waxing crescent': '🌒', 'First quarter': '🌓', 'Waxing gibbous': '🌔', 'Full moon': '🌕', 'Waning gibbous': '🌖', 'Last quarter': '🌗', 'Waning crescent': '🌘' };
 // save the day's tide tables for every station while there's signal, so catches logged offshore still get their tide
 function tidePrefetch() {
-  const today = laDay(new Date()); if (navigator.onLine === false || store.get('tgDay', '') === today || tidePaused()) return;
+  const today = laDay(new Date()); if (navigator.onLine === false || store.get('tgDay', '') === today || (tidePaused() && !tideBook)) return;
   let left = TIDE_ST.length, ok = 0;
   TIDE_ST.forEach((st, i) => setTimeout(() => tideEvents(st[0], Date.now()).then(() => ok++, () => {}).finally(() => { if (!--left && ok === TIDE_ST.length) store.set('tgDay', today); }), 300 * i));
 }
@@ -12345,7 +12384,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => (
   tellAt: (la, lo) => crewTellCard(L.latLng(la, lo)),
   chat: { open: i => crewChatOpen(i || crews[0].i), list: i => crewChat(i || crews[0].i), kept: i => crewKept(i || crews[0].i), sync: full => crewPoll(full), tick: () => chatTick(), pushCheck, pushBook, out: () => groupsOut(), into: d => groupsIn(d), get crews() { return crews; } },
   temp: (la, lo) => (temp ? temp(la, lo) : null), get C() { return C; }, get D() { return D; }, get NOW() { return NOW; }, ver: VERSION, accOpen: () => accOpen(), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
-  get STORMS() { return STORMS; }, loadStorms, stormHits, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
+  get STORMS() { return STORMS; }, loadStorms, stormHits, tides: { get data() { return tideData; }, events: tideEvents, boat: renderBoat }, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
   imp: { parseLine, parseTable, gpx: text => importGpx(new File([text], 'x.gpx', { type: 'application/gpx+xml' })), restore: text => restoreFile(new File([text], 'b.json', { type: 'application/json' })) },
   plan: { pinOff: id => pinsOff.get(id)?.k || '', routeTap: id => { startMeasure(); pinRoute(SP.spots.find(s => s.id === id)); const n = rpts.length; stopMeasure(); return n; }, geaAt: (lat, lon) => inGroundfishArea(L.latLng(lat, lon)), waterAt: (lat, lon) => fishingWater({ll:L.latLng(lat, lon)}), chartWater: id => { const spot = visibleSpots().find(s => s.id === id); return spot && fishingWater({spot, ll:L.latLng(spot.lat, spot.lon)}); }, stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), noHalibut, zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), look: () => tempsLook(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { departure: lastPlan.port.n, offshore: lastPlan.searchOffshore, baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep, rough: c.roughFt })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },

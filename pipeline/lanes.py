@@ -18,7 +18,7 @@ LANES = ("quick", "hourly", "full")
 # Switch-on (after the dry run, Kyle's token in Cloudflare and the WCOFS cache): True here, and daily.yml's timer hourly. The guard
 # then also speaks up when the timer never started a build at all. Before that it speaks only once the timer has started one.
 TIMER_ON = False
-CARRY = {"quick": ["app.json", "history.json", "status.json", "currents.json", "curfc.json", "pastcur.json", "wind.json", "bait.json", "landings.json", "baja.json", "storms.json"],
+CARRY = {"quick": ["app.json", "history.json", "status.json", "currents.json", "curfc.json", "pastcur.json", "wind.json", "bait.json", "landings.json", "baja.json", "storms.json", "tides.json"],
          "hourly": ["app.json", "history.json", "status.json", "baja.json"],
          "full": []}
 REQUIRED = {"app.json"}          # without the chart the app has nothing to show: such a run publishes nothing

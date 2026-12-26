@@ -1,0 +1,130 @@
+"""The tide file on the phone (data/tides.json, made by pipeline/tides.py; the requirement: "The tide file", Dec 25, 2026). The highs and lows are NOAA's own
+for December 24 to April 24 (tools/fixtures/noaa-tides/book-2026-12-24.json.gz), and the times on the clock-change days are checked against NOAA's own Pacific list.
+- with the file, nothing about tides is asked of NOAA: opening, Refresh, a catch, a plan for a later day, Save for offline
+- with no signal, tides work for every day the file covers
+- the file missing, damaged, slow or ending within 7 days: NOAA is asked, as before
+
+    python3 tools/run_gate.py --only test_tide_book.py
+"""
+import asyncio, contextlib, datetime as dt, gzip, io, json, os, re, sys, tempfile, zoneinfo
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [os.path.join(ROOT, "pipeline"), os.path.join(ROOT, "tools")]
+import tides
+from fresh import fresh_data
+from playwright.async_api import async_playwright
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"; SHOTS = os.environ.get("TIDE_SHOTS")
+BOOK = json.load(gzip.open(os.path.join(ROOT, "tools/fixtures/noaa-tides/book-2026-12-24.json.gz"))); LA = zoneinfo.ZoneInfo("America/Los_Angeles"); UTC = dt.timezone.utc
+fails, errs = [], []
+def check(name, ok, detail=""):
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {str(detail)[:700]}"), flush=True)
+    if not ok: fails.append(name)
+at = lambda *a: dt.datetime(*a, tzinfo=UTC)
+NOW = at(2026, 12, 26, 18)   # 10 AM Pacific, a Saturday
+def built(now=at(2026, 12, 26, 7), move=0):   # the real builder's file; move: the same tides that many days later
+    f = os.path.join(tempfile.mkdtemp(), "tides.json")
+    def ask(u):
+        st = re.search(r"station=(\w+)", u)[1]
+        return json.dumps({"predictions": [{"t": (dt.datetime.strptime(t, "%Y-%m-%d %H:%M") + dt.timedelta(days=move)).strftime("%Y-%m-%d %H:%M"), "v": v, "type": k} for t, v, k in BOOK["gmt"][st]]}).encode()
+    with contextlib.redirect_stdout(io.StringIO()): tides.main(now=now + dt.timedelta(days=move), ask=ask, live=lambda: None, sleep=lambda s: None, out=f, kept=f + ".kept")
+    return open(f).read()
+FILE = built()
+def pacific(st, day0, days=4, move=0):   # [[day and time in Pacific, feet, high]] from the raw tables, by Python's own clock rules
+    o = []
+    for t, v, k in BOOK["gmt"][st]:
+        d = (dt.datetime.strptime(t, "%Y-%m-%d %H:%M") + dt.timedelta(days=move)).replace(tzinfo=UTC).astimezone(LA)
+        if day0 <= d.date() < day0 + dt.timedelta(days=days): o.append([d.strftime("%Y-%m-%d %H:%M"), float(v), k == "H"])
+    return o
+async def phone(b, file=FILE, noaa=True, port=0, keep=None, extra=""):
+    ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2 if SHOTS else 1, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
+    ctx.file, ctx.noaa, ctx.asked, ctx.files = file, noaa, [], []
+    st = {"sfc.state": {"mode": "gray", "cur": "off", "port": port}, "sfc.ver": "9.9.9", "sfc.tipsSeen": 1, "sfc.portSet": 1}
+    await ctx.add_init_script("if (!localStorage.getItem('seeded')) { localStorage.setItem('seeded', '1'); localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); for (const [k, v] of Object.entries(%s)) localStorage.setItem(k, JSON.stringify(v)); }" % json.dumps(st) + extra)
+    await fresh_data(ctx)
+    async def own(route):
+        ctx.files.append(route.request.url); f = ctx.file
+        if f == "never": return   # it never answers
+        if f is None: await route.abort()
+        elif isinstance(f, int): await route.fulfill(status=f, body="no")
+        else: await route.fulfill(content_type="application/json", body=f)
+    async def noaa_(route):
+        q = dict(x.split("=", 1) for x in route.request.url.split("?")[1].split("&")); ctx.asked.append(q["station"])
+        if not ctx.noaa: await route.abort(); return
+        d0 = dt.datetime.strptime(q["begin_date"], "%Y%m%d")   # not the file's heights, so which one is on the screen shows
+        await route.fulfill(headers={"Access-Control-Allow-Origin": "*"}, json={"predictions": [{"t": (d0 + dt.timedelta(days=d, hours=h)).strftime("%Y-%m-%d %H:%M"), "v": str(v), "type": k} for d in range(4) for h, v, k in ((2.2, 9.9, "H"), (8.1, 8.8, "L"), (13.6, 9.9, "H"), (20.6, 8.8, "L"))]})
+    await ctx.route("**/data/tides.json*", own); await ctx.route("https://api.tidesandcurrents.noaa.gov/**", noaa_); await ctx.route("https://api.weather.gov/**", lambda r: r.abort())
+    return ctx
+async def tab(ctx, now=NOW, wait=1200):
+    pg = await ctx.new_page(); pg.set_default_timeout(8000); pg.on("pageerror", lambda e: errs.append(str(e)[:300])); await pg.clock.set_system_time(now)
+    await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(wait); return pg
+LIST = "(sfcT.tides.data || []).map(q => [q.t, q.v, q.h])"
+def same(got, want): return len(got) >= len(want) > 5 and [x for x in got if want[0][0] <= x[0] <= want[-1][0]] == want
+NOAA_S = "(sfcT.tides.data || []).some(q => q.v > 8)"
+
+async def the_file(b):
+    ctx = await phone(b); pg = await tab(ctx); got = await pg.evaluate(LIST); want = pacific("TWC0419", dt.date(2026, 12, 25))
+    check("the_files_highs_and_lows_in_pacific_time", got == want, [got[:3], want[:3]])
+    await pg.evaluate("document.querySelector('#p-today').hidden = false; sfcDoor.open('today')"); note = await pg.evaluate("document.querySelector('#tideNote').textContent")
+    check("the_words_stay_noaas", "NOAA tide predictions for San Clemente (station TWC0419), feet above mean lower low water" in note, note)
+    ev = await pg.evaluate("(async () => { const a = await sfcT.tides.events('9410230', Date.now()), b = await sfcT.tides.events('TWC0403', Date.now() + 60 * 864e5); return [a, b]; })()")
+    raw = lambda st, d0: [[int(dt.datetime.strptime(t, "%Y-%m-%d %H:%M").replace(tzinfo=UTC).timestamp() * 1000), float(v), int(k == "H")] for t, v, k in BOOK["gmt"][st] if d0 <= dt.datetime.strptime(t, "%Y-%m-%d %H:%M") <= d0 + dt.timedelta(hours=96)]
+    check("a_catch_and_a_plan_60_days_on", ev[0] == raw("9410230", dt.datetime(2026, 12, 25)) and ev[1] == raw("TWC0403", dt.datetime(2027, 2, 23)), [ev[0][:2], ev[1][:2]])
+    td = await pg.evaluate("sfcT.num.tideAt(33.2, -117.6, Date.now())"); check("the_tide_at_a_catch", td and td["id"] == "TWC0419" and td["next"]["ft"] in [x[1] for x in want], td)
+    await pg.evaluate("sfcT.refresh()"); await pg.wait_for_timeout(1500)
+    await pg.evaluate("Promise.all(['9410580', 'TWC0397', '9410988'].flatMap(s => [0, 2].map(d => sfcT.tides.events(s, Date.now() + d * 864e5))))")   # as Save for offline asks
+    await pg.wait_for_timeout(12500); check("nothing_asked_of_noaa", not ctx.asked, ctx.asked[:5]); check("one_request_to_our_site_and_it_names_nothing", ctx.files == [BASE + "data/tides.json"], ctx.files)
+    boat = await pg.evaluate("(sfcT.tides.boat(), document.querySelector('#boatList').innerText)"); check("ready_for_the_boat_says_how_far", "Tides at San Clemente, through Fri, Apr 23" in boat, [x for x in boat.split("\n") if "ide" in x])
+    if SHOTS: await pg.evaluate("document.querySelector('#boatList').scrollIntoView({ block: 'center' })"); await pg.wait_for_timeout(500); await pg.screenshot(path=f"{SHOTS}/boat.png")
+    await pg.close(); pg = await tab(ctx, NOW + dt.timedelta(hours=5)); check("the_same_day_isnt_asked_for_again", len(ctx.files) == 1 and not ctx.asked, ctx.files); await pg.close()
+    pg = await tab(ctx, NOW + dt.timedelta(days=1, hours=2)); check("the_next_day_is", len(ctx.files) == 2 and not ctx.asked, ctx.files); await pg.close()
+    # weeks later, no signal
+    ctx.file, ctx.noaa = None, False
+    for d in (30, 80, 117):
+        t = NOW + dt.timedelta(days=d); pg = await tab(ctx, t); got = await pg.evaluate(LIST); want = pacific("TWC0419", (t.astimezone(LA) - dt.timedelta(days=1)).date())
+        check(f"no_signal_{d}_days_on", same(got, want), [got[:2], want[:2]])
+        if d == 80: td = await pg.evaluate("sfcT.num.tideAt(34.02, -119.7, Date.now())"); check("a_catch_there_too", td and td["id"] == "9410971", td)
+        await pg.close()
+    pg = await tab(ctx, NOW + dt.timedelta(days=130)); t = await pg.evaluate("[document.querySelector('#tideNote').textContent, sfcT.tides.data]"); check("past_its_end_nothing_is_made_up", not t[1] and "San Clemente (station" not in t[0], t); await ctx.close()
+
+async def clocks(b):   # both clock-change days. In March the list is NOAA's own Pacific one; in November the same tides 238 days on, by Python's clock rules
+    ctx = await phone(b, noaa=False); own = [[t, float(v), k == "H"] for t, v, k in BOOK["lst_ldt_96h_from_20270313"]]
+    for h in (6, 13, 23): pg = await tab(ctx, at(2027, 3, 14, h)); got = await pg.evaluate(LIST); check(f"the_march_change_at_{h}z", same(got, own) if h != 6 else [x for x in got if x[0] >= own[0][0]][:6] == own[:6], [got, own]); await pg.close()
+    await ctx.close(); ctx = await phone(b, file=built(move=238), noaa=False)
+    for h in (6, 9, 20): pg = await tab(ctx, at(2027, 11, 7, h)); got = await pg.evaluate(LIST); want = pacific("TWC0419", (at(2027, 11, 7, h).astimezone(LA) - dt.timedelta(days=1)).date(), move=238); check(f"the_november_change_at_{h}z", same(got, want), [got, want]); await pg.close()
+    await ctx.close()
+
+async def instead(b):   # the file can't be used: NOAA is asked, as before
+    j = json.loads(FILE); cut, high, text = (json.loads(FILE) for _ in range(3)); cut["st"]["TWC0419"][3] = cut["st"]["TWC0419"][3][:-9]; high["st"]["TWC0419"][3][1] = 99000; text["st"]["TWC0419"][3][4] = "x"
+    j["st"].pop("TWC0419"); end = json.loads(FILE); x = end["st"]["TWC0419"]; t, n = x[0], 0
+    while t + x[3][n] <= x[0] + 8 * 1440: t += x[3][n]; n += 2
+    end["st"]["TWC0419"] = [x[0], x[0] + 8 * 1440, x[2], x[3][:n]]; tides.events(end["st"]["TWC0419"])   # whole, and it ends on January 1, 6 days on
+    cases = {"missing": 404, "a_web_page": "<html>sign in</html>", "cut_short": FILE[:4000], "another_format": json.dumps(dict(json.loads(FILE), v=2)), "a_table_cut_short": json.dumps(cut), "a_height_that_cant_be": json.dumps(high), "words_for_numbers": json.dumps(text), "without_our_station": json.dumps(j), "ending_within_7_days": json.dumps(end), "slow": "never"}
+    async def one(why, f):
+        async with gate:
+            ctx = await phone(b, file=f); pg = await tab(ctx, wait=2000)
+            for _ in range(20):
+                if await pg.evaluate(NOAA_S): break
+                await pg.wait_for_timeout(400)
+            check(f"{why}_asks_noaa", await pg.evaluate(NOAA_S) and "TWC0419" in ctx.asked, [ctx.asked[:3], await pg.evaluate(LIST)]); await ctx.close()
+    gate = asyncio.Semaphore(3); await asyncio.gather(*(one(*c) for c in cases.items()))
+    ctx = await phone(b, file=json.dumps(end), noaa=False); pg = await tab(ctx, wait=2000); got = await pg.evaluate(LIST); want = pacific("TWC0419", dt.date(2026, 12, 25)); check("ending_within_7_days_and_noaa_down_still_shows", same(got, want), got[:3]); await ctx.close()
+    # a damaged newer one never takes a good one's place
+    ctx = await phone(b, noaa=False); pg = await tab(ctx); await pg.close(); ctx.file = json.dumps(cut); pg = await tab(ctx, NOW + dt.timedelta(days=2)); await pg.close(); ctx.file = None
+    pg = await tab(ctx, NOW + dt.timedelta(days=40)); got = await pg.evaluate(LIST); check("a_damaged_newer_file_never_replaces_a_good_one", same(got, pacific("TWC0419", dt.date(2027, 2, 3))), got[:3]); await ctx.close()
+
+async def signed_out(b):   # another site's gate says no to the ocean data: tides go on
+    ctx = await phone(b)
+    async def page(route):
+        r = await route.fetch(); t = (await r.text()).replace("<meta name=\"sfc-site\" content='{}'>", "<meta name=\"sfc-site\" content='{\"edition\":\"other\"}'>").replace("<!-- site scripts -->", '<script src="other/app.js"></script>'); await route.fulfill(response=r, body=t)
+    await ctx.route(re.compile(r"/index\.html$"), page); await ctx.route("**/other/app.js", lambda r: r.fulfill(content_type="text/javascript", body="sfcDoor.gate = () => 'signin';"))
+    pg = await tab(ctx); check("tides_without_a_subscription", same(await pg.evaluate(LIST), pacific("TWC0419", dt.date(2026, 12, 25))) and not ctx.asked and "Sign in" in await pg.evaluate("document.querySelector('#stamp').innerText"), ctx.asked[:3]); await ctx.close()
+
+async def main():
+    sw = open(os.path.join(ROOT, "web/sw.js"), encoding="utf-8").read(); check("kept_by_the_offline_code_with_the_days_data", re.search(r"\\/data\\/\([a-z|]*\btides\b[a-z|]*\)\\\.json", sw) is not None)
+    check("not_among_the_files_an_update_waits_for", "data/tides.json" not in re.search(r"const FILES = \[(.*?)\];", sw, re.S)[1])
+    async with async_playwright() as p:
+        b = await p.chromium.launch(args=["--no-sandbox"])
+        async def part(f):
+            try: await f(b)
+            except Exception as e: check(f.__name__, False, repr(e))
+        await asyncio.gather(*(part(f) for f in (the_file, clocks, instead, signed_out))); await b.close()
+    check("no_errors", not errs, errs[:4]); print("FAILS", fails or "none"); sys.exit(1 if fails else 0)
+asyncio.run(main())

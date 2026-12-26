@@ -56,7 +56,7 @@ for env, want_lane in (({}, 'full'), ({'SFC_LANE': 'full'}, 'full'), ({'SFC_LANE
                        ({'SFC_LANE': 'Quick'}, 'full'), ({'SFC_LANE': 'quick '}, 'full'), ({'SFC_LANE': 'everything'}, 'full')):
     check(f'C. SFC_LANE={env.get("SFC_LANE")!r} means {want_lane}', lanes.lane(env) == want_lane, lanes.lane(env))
 check('C. what each lane takes from the live site: quick everything but now.json, hourly the chart and Baja, full nothing',
-      set(lanes.CARRY['quick']) == {'app.json', 'history.json', 'status.json', 'currents.json', 'curfc.json', 'pastcur.json', 'wind.json', 'bait.json', 'landings.json', 'baja.json', 'storms.json'}
+      set(lanes.CARRY['quick']) == {'app.json', 'history.json', 'status.json', 'currents.json', 'curfc.json', 'pastcur.json', 'wind.json', 'bait.json', 'landings.json', 'baja.json', 'storms.json', 'tides.json'}
       and set(lanes.CARRY['hourly']) == {'app.json', 'history.json', 'status.json', 'baja.json'} and lanes.CARRY['full'] == [] and lanes.REQUIRED == {'app.json'})
 
 # ---- D. carry, against a local live site
@@ -75,7 +75,9 @@ BASE = f'http://127.0.0.1:{srv.server_address[1]}/'
 quick_get = lambda u: lanes.get(u, tries=1, timeout=10)
 def live_site(names):
     shutil.rmtree(os.path.join(SITE, 'data')); os.makedirs(os.path.join(SITE, 'data'))
-    for n in names: shutil.copy2(os.path.join(FIX, n), os.path.join(SITE, 'data', n))
+    for n in names:
+        if n == 'tides.json': open(os.path.join(SITE, 'data', n), 'w').write('{"v":1,"st":{}}'); continue   # (not in the pinned data, on purpose: its README)
+        shutil.copy2(os.path.join(FIX, n), os.path.join(SITE, 'data', n))
 def run_carry(lane_, data):
     log = io.StringIO()
     with contextlib.redirect_stdout(log): code = lanes.carry(lane_, BASE, data, getter=quick_get)
@@ -87,7 +89,7 @@ for lane_ in ('quick', 'hourly'):
     code, log = run_carry(lane_, d)
     got = sorted(os.listdir(d))
     check(f'D. {lane_}: every file it doesn\'t rebuild, byte for byte from the live site, and nothing else', code == 0 and got == sorted(lanes.CARRY[lane_])
-          and all(open(os.path.join(d, n), 'rb').read() == open(os.path.join(FIX, n), 'rb').read() for n in got), (code, got, log))
+          and all(open(os.path.join(d, n), 'rb').read() == open(os.path.join(SITE, 'data', n), 'rb').read() for n in got), (code, got, log))
 d = os.path.join(TMP, 'carry-full'); os.makedirs(d)
 check('D. full takes nothing from the live site', run_carry('full', d)[0] == 0 and os.listdir(d) == [])
 live_site([n for n in GEN if n != 'storms.json'])

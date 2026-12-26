@@ -200,6 +200,7 @@ pipeline/             NOAA download + temperature/chlorophyll model + currents (
   now.py              latest buoy readings, with range, spike, stuck-sensor and neighbor checks
   wind.py             NWS gridded forecast (NDFD) of wind, gusts, seas, rain chance and fog on a 1/8° grid, 5 days, packed one character per value
   bait.py             the bait barges' report (Everingham Bros. Bait Co.'s published sheet) into bait.json
+  tides.py            NOAA's high and low tides for the app's 25 stations, 2 days back to 120 days ahead, into tides.json: asked for once a week, a station that fails keeps its last good table (tools/test_tide_file.py, test_tide_book.py)
   landings.py         the landings' party-boat dock totals (Fish Reports Network) into landings.json; checks robots.txt, a page or two a run
   model_currents.py   NOAA WCOFS surface currents for the outer waters, regridded and scored against the radar, added to currents.json
   ndbc.py             the buoys, straight from NDBC's own files
@@ -264,6 +265,7 @@ cd pipeline && python3 currents.py         # optional: fetch currents into web/d
 cd pipeline && python3 now.py              # optional: fetch buoy readings into web/data/now.json
 cd pipeline && python3 wind.py             # optional: the wind map's forecast into web/data/wind.json (16 NWS requests, about 20 s)
 cd pipeline && python3 bait.py             # optional: the bait barges' report into web/data/bait.json
+cd pipeline && python3 tides.py            # optional: four months of tides into web/data/tides.json (25 NOAA requests, a second apart; without the file the app asks NOAA itself)
 cd pipeline && python3 landings.py         # optional: the landings' fish counts into web/data/landings.json (--probe: what the reader sees)
 cd pipeline && python3 check.py --dry      # run the publish checks on web/data
 ```
@@ -523,7 +525,8 @@ one local build run from a sandbox (not GitHub) on Dec 13, 08:24-08:34Z, with an
 "anything new?" listing requests, and are not used; the other scripts asked what main's code asks, the request count not
 depending on that version), and ASSUMED the same on both sides,
 because their code is main's plus the user agent and the count; goes.py is simulated over Dec 12's build times. The phones' own
-calls (api.weather.gov, tidesandcurrents.noaa.gov, the chart tiles) are not counted: they grow with the number of users.
+calls (api.weather.gov, tidesandcurrents.noaa.gov, the chart tiles) are not counted: they grow with the number of users. tides.py came later and isn't in
+the table: 25 requests a week to api.tidesandcurrents.noaa.gov, in place of about 26 a day from every phone.
 
 | Host | main | this branch (default) | this branch, holds on |
 |---|---|---|---|
