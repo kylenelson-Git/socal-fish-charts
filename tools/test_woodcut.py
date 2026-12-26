@@ -189,9 +189,9 @@ async def main():
         async def breaks():   # one cream line in a navy channel, on every color the temperature map can take, in both color sets
             for cvd in (False, True):
                 ctx, pg, errs = await page((390, 844), {"cvd": cvd, "breaks": True}); n = "breaks_colorblind" if cvd else "breaks"; await at(pg, OPEN, 9)
-                l = await pg.evaluate("sfcT.wood.breaks()"); out, inn = [x for x in l if x["weight"] > 3], [x for x in l if x["weight"] <= 3]
-                check(f"{n}_a_cream_line_in_a_navy_channel", out and len(out) == len(inn) and {x["color"].lower() for x in inn} == {"#faf6ee"} and {x["color"].lower() for x in out} == {"#111d22"} and all(x["opacity"] in (0, 1) for x in l) and any(x["opacity"] == 1 for x in l), l[:4])
-                check(f"{n}_every_channel_is_drawn_before_any_line", [x["weight"] > 3 for x in l] == sorted([x["weight"] > 3 for x in l], reverse=True), len(l))
+                l = await pg.evaluate("sfcT.wood.breaks()"); out, inn = [x for x in l if x["color"].lower() == "#111d22"], [x for x in l if x["color"].lower() != "#111d22"]
+                check(f"{n}_a_cream_line_in_a_navy_channel", out and len(out) == len(inn) and all(abs(a["weight"] - b_["weight"] - 3) < .01 for a, b_ in zip(out, inn)) and {x["color"].lower() for x in inn} == {"#faf6ee"} and {x["color"].lower() for x in out} == {"#111d22"} and all(x["opacity"] in (0, 1) for x in l) and any(x["opacity"] == 1 for x in l), l[:4])
+                check(f"{n}_every_channel_is_drawn_before_any_line", l == out + inn, len(l))
                 key = await pg.evaluate("getComputedStyle(document.querySelector('.keystrip i')).backgroundImage"); stops = [[int(v) for v in m] for m in re.findall(r"rgb\((\d+), (\d+), (\d+)\)", key)]
                 every = [[a + (b_ - a) * t / 20 for a, b_ in zip(x, y)] for x, y in zip(stops, stops[1:]) for t in range(21)]; worst = min((max(ratio(CREAM, c), ratio(NAVY, c)), c) for c in every) if every else (0, None)
                 old = min(ratio((255, 61, 154), c) for c in every) if every else 0

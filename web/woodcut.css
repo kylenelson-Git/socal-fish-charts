@@ -50,6 +50,7 @@ html[data-sd][data-sd] body :is(#optPanel .optrow button.on, #opTools button.on,
 /* the color key: a ruler, inked at its edges with a tick in the middle */
 html[data-sd][data-sd] body .keystrip i { box-sizing: border-box; position: relative; height: 10px; border: 1.5px solid var(--wc-edge); border-radius: 0; } html[data-sd][data-sd] body .keystrip i::before { content: ''; position: absolute; left: 50%; top: -4px; height: 4px; border-left: 2px solid var(--wc-edge); }
 html[data-sd][data-sd] body #legend .bar { border-radius: 0; box-shadow: 0 0 0 1.5px var(--wc-edge); } html[data-sd][data-sd] body #legend .lg i { border-radius: 0; }
+#legend .lg.brkk.brkk i { border-color: #111D22; background: #FAF6EE; }
 #legend .lg i.hatch { background: repeating-linear-gradient(135deg, #d61f45 0 1.5px, rgba(214, 31, 69, .17) 1.5px 5px) !important; border-color: #d61f45 !important; }
 
 /* the panels along the bottom: a thick and a thin ink line on top, straight sides */
