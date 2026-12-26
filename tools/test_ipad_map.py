@@ -141,6 +141,7 @@ async def main():
         async def one(f):
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
+        if not ONLY: parts = parts[3:5] if os.environ.get("IPAD_PART") == "2" else parts[:3] + parts[5:]   # in two files, each well under the 300 seconds one may take: test_ipad_map2.py runs Go To's parts
         for f in parts:
             if not ONLY or f.__name__ in ONLY: await one(f)
         await br.close()
