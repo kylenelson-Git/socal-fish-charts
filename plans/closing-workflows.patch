@@ -1,0 +1,658 @@
+diff --git a/.github/workflows/accuracy.yml b/.github/workflows/accuracy.yml
+index 87f2e18c..8858a56e 100644
+--- a/.github/workflows/accuracy.yml
++++ b/.github/workflows/accuracy.yml
+@@ -24,9 +24,15 @@ jobs:
+   log:
+     runs-on: ubuntu-latest
+     timeout-minutes: 25
++    outputs:
++      sealed: ${{ steps.seal.outputs.name }}
++    environment:
++      name: private-read   # holds the read-only key of our private storage; only main may use it (Settings > Environments). plans/closing-public-files.md
++      deployment: false
+     steps:
+       - uses: actions/checkout@v5
+       - name: The log so far (the accuracy-log branch)
++        if: vars.SFC_PUBLIC_DATA != '0'
+         run: |
+           git config --global user.name "github-actions[bot]"; git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+           if git fetch -q --depth=1 origin accuracy-log; then
+@@ -38,6 +44,35 @@ jobs:
+               "accuracy/state.json remembers the day of the last alert email. Nothing about any user is in here." > README.md
+           fi
+           ls /tmp/log/accuracy/log 2>/dev/null | tail -3 || true
++      # Our private storage keeps the log too. While the files are public the branch goes on as it is, unless the private one is ahead (after the files were closed for a
++      # while). Closed: the private one alone, and a log that can't be read or was never filled stops the run: it is never started again by itself.
++      - name: The log so far (our private storage)
++        if: vars.SFC_PRIVATE_COPY == '1'
++        env:
++          PRIVATE_URL: ${{ secrets.PRIVATE_COPY_URL }}
++          PRIVATE_KEY_ID: ${{ secrets.PRIVATE_READ_KEY_ID }}
++          PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
++        run: |
++          rc=0; python3 tools/private_copy.py kept accuracy "$RUNNER_TEMP/kept" || rc=$?
++          if [ "${{ vars.SFC_PUBLIC_DATA }}" = 0 ]; then
++            [ "$rc" = 0 ] || exit 1
++            mkdir -p /tmp/log; cp -r "$RUNNER_TEMP/kept/accuracy" /tmp/log/; exit 0
++          fi
++          mkdir -p "$RUNNER_TEMP/open"; [ ! -f /tmp/log/accuracy/summary.json ] || cp -r /tmp/log/accuracy "$RUNNER_TEMP/open/"
++          rc=0; python3 tools/private_copy.py later accuracy "$RUNNER_TEMP/on" "$RUNNER_TEMP/kept" "$RUNNER_TEMP/open" || rc=$?
++          if [ "$rc" = 0 ]; then rm -rf /tmp/log/accuracy; cp -r "$RUNNER_TEMP/on/accuracy" /tmp/log/; else echo "The branch's own log goes on."; fi
++      - name: The app on this machine, with the last copy (the paid data is closed)
++        if: vars.SFC_PUBLIC_DATA == '0'
++        env:
++          PRIVATE_URL: ${{ secrets.PRIVATE_COPY_URL }}
++          PRIVATE_KEY_ID: ${{ secrets.PRIVATE_READ_KEY_ID }}
++          PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
++        run: |
++          python3 tools/private_copy.py pull /tmp/last   # none: the run stops here, and nothing old is logged as today's
++          cp -r web /tmp/site; cp /tmp/last/data/*.json /tmp/site/data/
++          python3 tools/private_copy.py kept past /tmp/past || true   # the daily check looks at the past days too
++          [ ! -d /tmp/past/past ] || cp -r /tmp/past/past /tmp/site/data/
++          mkdir -p "$RUNNER_TEMP/said"
+       - name: Install the browser
+         run: |
+           pip install --quiet playwright==1.63.0
+@@ -45,26 +80,83 @@ jobs:
+       - name: Save what the app shows now
+         id: collect
+         continue-on-error: true   # a missed run is fine; a day of them emails (the scorer's "hasn't saved a run" check)
+-        run: python3 tools/accuracy_log.py collect "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/" /tmp/log/accuracy
++        run: |
++          APP="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/"
++          if [ "${{ vars.SFC_PUBLIC_DATA }}" = 0 ]; then   # the app on this machine, and its readings not in a public log
++            exec >> "$RUNNER_TEMP/said/build.txt" 2>&1; python3 -m http.server 8080 -b 127.0.0.1 -d /tmp/site > /dev/null 2>&1 & trap "kill $!" EXIT; sleep 2; APP=http://127.0.0.1:8080/
++          fi
++          python3 tools/accuracy_log.py collect "$APP" /tmp/log/accuracy
+       - name: Score what has come due
+         id: score
+         continue-on-error: true
+         run: |
++          [ "${{ vars.SFC_PUBLIC_DATA }}" != 0 ] || exec >> "$RUNNER_TEMP/said/build.txt" 2>&1
+           python3 -m pip install --quiet numpy==2.5.3   # daily.yml's pin; the scorer loads pipeline/coastdir.py for matched current rows
+           rc=0; python3 tools/accuracy_log.py score /tmp/log/accuracy || rc=$?
+           if [ "$rc" = 3 ]; then echo "alert=1" >> "$GITHUB_OUTPUT"; elif [ "$rc" != 0 ]; then exit "$rc"; fi
+       - name: Keep it (push to accuracy-log)
+-        if: always()
++        if: always() && vars.SFC_PUBLIC_DATA != '0'
+         run: |
+           cd /tmp/log && git add -A . && if git diff --cached --quiet; then echo "Nothing new to keep."; exit 0; fi
+           git commit -qm "Accuracy log $(date -u +%Y-%m-%dT%H:%MZ)"
+           for i in 1 2 3; do git push -q origin HEAD:accuracy-log && exit 0; sleep 10; done; exit 1
++      - name: Seal it for the job that keeps it
++        id: seal
++        if: always() && vars.SFC_PRIVATE_COPY == '1'
++        env:
++          PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
++        run: python3 tools/sealed.py seal "$RUNNER_TEMP/sealed.bin" /tmp/log accuracy && echo "name=sealed-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
++      - uses: actions/upload-artifact@v4
++        if: always() && steps.seal.outputs.name != ''
++        with:
++          name: ${{ steps.seal.outputs.name }}
++          path: ${{ runner.temp }}/sealed.bin
++          retention-days: 1
+       - name: The daily check (the live data against outside measurements)
+         if: always() && (github.event.schedule == '41 15 * * *' || github.event_name == 'workflow_dispatch')
+-        run: python3 tools/audit_live.py --quick
++        run: |
++          if [ "${{ vars.SFC_PUBLIC_DATA }}" != 0 ]; then python3 tools/audit_live.py --quick; exit; fi
++          python3 -m http.server 8080 -b 127.0.0.1 -d /tmp/site > /dev/null 2>&1 & trap "kill $!" EXIT; sleep 2
++          python3 tools/audit_live.py --quick http://127.0.0.1:8080/ >> "$RUNNER_TEMP/said/build.txt" 2>&1
++      - name: What this run said (the warnings only)
++        if: always() && vars.SFC_PUBLIC_DATA == '0'
++        run: python3 tools/sealed.py said "$RUNNER_TEMP/said/build.txt"
+       - name: Email Kyle when something slipped (a failed run)
+         if: always()
+         run: |
+           if [ "${{ steps.collect.outcome }}" = failure ]; then echo "::warning::This run couldn't read the live app; the log emails if that lasts a day."; fi
+           if [ "${{ steps.score.outputs.alert }}" = 1 ]; then echo "::error::An accuracy measure slipped past its limit over the last 7 days: the reasons are under 'Score what has come due'."; exit 1; fi
+           if [ "${{ steps.score.outcome }}" = failure ]; then echo "::error::The accuracy scorer failed: see 'Score what has come due'."; exit 1; fi
++  # What this run added, kept in our private storage as well (tools/private_copy.py), on a machine where nothing is installed. It never fails the run.
++  keep:
++    needs: log
++    if: always() && vars.SFC_PRIVATE_COPY == '1' && needs.log.outputs.sealed != ''   # also after a run that is red on purpose, for the email
++    runs-on: ubuntu-latest
++    timeout-minutes: 15
++    permissions:
++      contents: read
++    environment:
++      name: private-copy
++      deployment: false
++    steps:
++      - uses: actions/checkout@v5
++        with:
++          persist-credentials: false
++          sparse-checkout: |
++            tools/private_copy.py
++            tools/sealed.py
++          sparse-checkout-cone-mode: false
++      - uses: actions/download-artifact@v5
++        with:
++          name: ${{ needs.log.outputs.sealed }}
++          path: ${{ runner.temp }}/sealed
++      - name: Open it
++        env:
++          PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
++        run: python3 tools/sealed.py open "$RUNNER_TEMP/sealed/sealed.bin" "$RUNNER_TEMP/opened"
++      - name: Keep it
++        env:
++          PRIVATE_URL: ${{ secrets.PRIVATE_COPY_URL }}
++          PRIVATE_KEY_ID: ${{ secrets.PRIVATE_COPY_KEY_ID }}
++          PRIVATE_SECRET: ${{ secrets.PRIVATE_COPY_SECRET }}
++        run: python3 tools/private_copy.py keep accuracy "$RUNNER_TEMP/opened"
+diff --git a/.github/workflows/daily.yml b/.github/workflows/daily.yml
+index cc7028d8..42ebce0a 100644
+--- a/.github/workflows/daily.yml
++++ b/.github/workflows/daily.yml
+@@ -60,7 +60,9 @@ jobs:
+       - uses: actions/checkout@v5
+         continue-on-error: true
+         with:
+-          sparse-checkout: tools/gated_commit.py
++          sparse-checkout: |
++            tools/gated_commit.py
++            pipeline/lanes.py
+           sparse-checkout-cone-mode: false
+       - id: age
+         env:
+@@ -70,6 +72,8 @@ jobs:
+           owner="${GITHUB_REPOSITORY_OWNER,,}"; repo="${GITHUB_REPOSITORY#*/}"
+           built=$(curl -sf -m 30 "https://${owner}.github.io/${repo}/data/now.json" | python3 -c "import json,sys; print(json.load(sys.stdin).get('built',''))" 2>/dev/null || true)
+           age=$(python3 -c "import datetime as d,sys; s=sys.argv[1]; print(int((d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(s.replace('Z','+00:00'))).total_seconds()//60))" "$built" 2>/dev/null || echo 9999)
++          # the paid data is closed: now.json isn't public any more, and the time file, which is, says when the last build ran
++          if [ "${{ vars.SFC_PUBLIC_DATA }}" = 0 ]; then built="as the time file says"; age=$(python3 pipeline/lanes.py age 2>/dev/null || echo 9999); fi
+           echo "Live data built $built, $age minutes ago."
+           if [ "$age" -ge "$MAX_AGE_MIN" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; else echo "go=false" >> "$GITHUB_OUTPUT"; fi
+       # Which commit to build (tools/gated_commit.py): a push uses its own commit. Every other run uses main's newest commit if its
+@@ -159,6 +163,9 @@ jobs:
+     # 90, not 60 (Kyle, Dec 15): five push runs on Dec 15 took 54 to 60 minutes, one with 20 seconds to spare.
+     # 180, not 120 (Dec 23): the push runs for 0.36.54 and 0.36.56 took about 86 minutes, and 0.36.57 to 0.36.62 add test files. A run cut off here publishes nothing.
+     timeout-minutes: 180
++    environment:
++      name: private-read   # holds the read-only key of our private storage; only main may use it (Settings > Environments). plans/closing-public-files.md
++      deployment: false
+     # The switch for NASA's PACE water color (pipeline/pace.py, the spec's "NASA PACE water color: the data contract"): "0" is
+     # off, and with it off the build is byte for byte what it was before PACE. "1" turns it on, only with Kyle's OK.
+     env:
+@@ -172,6 +179,8 @@ jobs:
+       data: ${{ steps.manifest.outputs.data }}
+       code: ${{ steps.shipped.outputs.code }}
+       site: github-pages-${{ github.run_attempt }}   # the upload's name, as the deploy job asks for it: that job alone can be a later attempt
++      shown: ${{ steps.shown.outputs.data }}         # the count of what is published, when that is less than what was built
++      sealed: sealed-${{ github.run_attempt }}
+     steps:
+       # The commit the "fresh" job picked (empty: the commit that started this run).
+       - id: code
+@@ -187,6 +196,24 @@ jobs:
+       - uses: actions/setup-python@v6
+         with:
+           python-version: "3.13"
++      # The last build from our private storage, before anything is installed here (tools/private_copy.py, plans/closing-public-files.md): what every script falls back on
++      # once the public files are closed, or not there again yet. Only a 404 says they aren't there: a site that is slow or out changes nothing. A storage
++      # that hangs or refuses ends in no folder, and each script then says it has nothing to fall back on.
++      - name: The last copy, from our private storage
++        if: vars.SFC_PRIVATE_COPY == '1'
++        continue-on-error: true
++        timeout-minutes: 9
++        env:
++          CLOSED: ${{ vars.SFC_PUBLIC_DATA == '0' && '1' || '' }}
++          PRIVATE_URL: ${{ secrets.PRIVATE_COPY_URL }}
++          PRIVATE_KEY_ID: ${{ secrets.PRIVATE_READ_KEY_ID }}
++          PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
++        run: |
++          for n in past accuracy kelp; do timeout 80 python3 tools/private_copy.py kept $n "$RUNNER_TEMP/kept-$n" || true; done
++          code=000; [ -n "$CLOSED" ] || code=$(curl -s --retry 3 --retry-all-errors -m 30 -o /dev/null -w '%{http_code}' "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/data/app.json" || true)
++          if [ -z "$CLOSED" ] && [ "$code" != 404 ]; then echo "The public files are open."; exit 0; fi
++          echo "SFC_LIVE_BASE=file://$RUNNER_TEMP/last/" >> "$GITHUB_ENV"
++          timeout 200 python3 tools/private_copy.py pull "$RUNNER_TEMP/last" || true
+       - name: Install (pinned versions)
+         run: |
+           pip install numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2
+@@ -196,14 +223,16 @@ jobs:
+       # A run whose gate is on other machines (a push, or a pick that isn't "skip") only reads them: this job can end well while the gate fails,
+       # and what a refused commit wrote must not reach the next hourly run.
+       - name: Last good copies of the NOAA feeds
+-        if: env.SFC_LANE != 'quick' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'   # (the quick lane's now.py keeps only the buoys, below)
++        id: feeds
++        if: vars.SFC_PUBLIC_DATA != '0' && env.SFC_LANE != 'quick' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'   # (the quick lane's now.py keeps only the buoys, below)
+         uses: actions/cache@v5
+         with:
+           path: pipeline/in
+           key: feeds-${{ github.run_id }}-${{ github.run_attempt }}
+           restore-keys: feeds-
+       - name: Last good copies of the NOAA feeds (a run with the gate reads them and saves none)
+-        if: env.SFC_LANE != 'quick' && (github.event_name == 'push' || needs.fresh.outputs.gate != 'skip')
++        id: feedsread
++        if: vars.SFC_PUBLIC_DATA != '0' && env.SFC_LANE != 'quick' && (github.event_name == 'push' || needs.fresh.outputs.gate != 'skip')
+         uses: actions/cache/restore@v5
+         with:
+           path: pipeline/in
+@@ -212,19 +241,52 @@ jobs:
+       # The buoys' recent readings (pipeline/ndbc_all.py, under a megabyte), so a run reads NDBC's 3 newest files, not one for each of 43 stations.
+       # Every lane keeps it. Without it a run just reads more.
+       - name: Buoy readings from the runs before
+-        if: github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'
++        if: vars.SFC_PUBLIC_DATA != '0' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'
+         uses: actions/cache@v5
+         with:
+           path: pipeline/buoys
+           key: buoys-${{ github.run_id }}-${{ github.run_attempt }}
+           restore-keys: buoys-
+       - name: Buoy readings from the runs before (a run with the gate reads them and saves none)
+-        if: github.event_name == 'push' || needs.fresh.outputs.gate != 'skip'
++        if: vars.SFC_PUBLIC_DATA != '0' && (github.event_name == 'push' || needs.fresh.outputs.gate != 'skip')
+         uses: actions/cache/restore@v5
+         with:
+           path: pipeline/buoys
+           key: buoys-${{ github.run_id }}-${{ github.run_attempt }}
+           restore-keys: buoys-
++      # The paid data is closed: the same two folders go from run to run sealed, because anyone who opens a pull request can read a public repository's caches.
++      # Also read by the first full or hourly build after the files are public again, when there is no open cache yet.
++      - name: Last good copies, sealed
++        id: sealedfeeds
++        if: vars.SFC_PUBLIC_DATA == '0' || (vars.SFC_PRIVATE_COPY == '1' && env.SFC_LANE != 'quick' && steps.feeds.outputs.cache-matched-key == '' && steps.feedsread.outputs.cache-matched-key == '')
++        uses: actions/cache/restore@v5
++        with:
++          path: ${{ runner.temp }}/feeds.bin
++          key: sealed-feeds-${{ github.run_id }}-${{ github.run_attempt }}
++          restore-keys: sealed-feeds-
++      - name: Open them
++        if: vars.SFC_PRIVATE_COPY == '1'
++        continue-on-error: true
++        env:
++          PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
++        run: |
++          [ -f "$RUNNER_TEMP/feeds.bin" ] || exit 0
++          python3 tools/sealed.py open "$RUNNER_TEMP/feeds.bin" "$RUNNER_TEMP/feeds"
++          for d in in buoys; do if [ -d "$RUNNER_TEMP/feeds/$d" ] && [ ! -e "pipeline/$d" ]; then mv "$RUNNER_TEMP/feeds/$d" "pipeline/$d"; fi; done   # never over one just read: that one is newer
++      - name: Last good copies from before the day (the first closed build only)
++        if: vars.SFC_PUBLIC_DATA == '0' && steps.sealedfeeds.outputs.cache-matched-key == ''
++        uses: actions/cache/restore@v5
++        with:
++          path: pipeline/in
++          key: feeds-none
++          restore-keys: feeds-
++      - name: Buoy readings from before the day (the first closed build only)
++        if: vars.SFC_PUBLIC_DATA == '0' && steps.sealedfeeds.outputs.cache-matched-key == ''
++        uses: actions/cache/restore@v5
++        with:
++          path: pipeline/buoys
++          key: buoys-none
++          restore-keys: buoys-
+       # NASA's PACE water color, an afternoon fill for the water-color map, runs only when SFC_PACE (above) is "1". The Earthdata
+       # login reaches pace.py alone, as environment variables. It never fails the build: one log line, and the granules it has
+       # already read (pipeline/in/pace, carried by the cache step above) stay in use.
+@@ -235,6 +297,7 @@ jobs:
+           EARTHDATA_USERNAME: ${{ secrets.EARTHDATA_USERNAME }}
+           EARTHDATA_PASSWORD: ${{ secrets.EARTHDATA_PASSWORD }}
+         run: |
++          [ "${{ vars.SFC_PUBLIC_DATA }}" != 0 ] || { mkdir -p "$RUNNER_TEMP/said"; exec >> "$RUNNER_TEMP/said/build.txt" 2>&1; }   # the paid data is closed: readings don't go in a public log
+           pip install --quiet h5py==3.16.0 || echo "::warning::h5py didn't install, so PACE keeps its last good copy"
+           timeout 300 python3 pace.py || echo "::warning::No new PACE water color this run"
+       # The outside data timer's quick and hourly lanes rebuild part of the data: the rest goes out exactly as the live site has it.
+@@ -245,6 +308,7 @@ jobs:
+         env:
+           WHY: ${{ inputs.why }}
+         run: |
++          [ "${{ vars.SFC_PUBLIC_DATA }}" != 0 ] || { mkdir -p "$RUNNER_TEMP/said"; exec >> "$RUNNER_TEMP/said/build.txt" 2>&1; }   # the paid data is closed: readings don't go in a public log
+           echo "Lane: $SFC_LANE (the outside data timer's tick $SFC_ASKED: $WHY)"
+           python3 lanes.py carry
+       - name: Build the water data
+@@ -264,6 +328,7 @@ jobs:
+           EARTHDATA_USERNAME: ${{ (vars.SFC_L3S_NASA == '1' || vars.SFC_MUR_NASA == '1') && secrets.EARTHDATA_USERNAME || '' }}
+           EARTHDATA_PASSWORD: ${{ (vars.SFC_L3S_NASA == '1' || vars.SFC_MUR_NASA == '1') && secrets.EARTHDATA_PASSWORD || '' }}
+         run: |
++          [ "${{ vars.SFC_PUBLIC_DATA }}" != 0 ] || { mkdir -p "$RUNNER_TEMP/said"; exec >> "$RUNNER_TEMP/said/build.txt" 2>&1; }   # the paid data is closed: readings don't go in a public log
+           set +e
+           rm -f /tmp/sfc-dead-hosts.txt   # servers found dead this run (fetch.py, currents.py and now.py skip them)
+           timeout 900 python3 fetch.py \
+@@ -276,7 +341,7 @@ jobs:
+           if [ $status -ne 0 ]; then
+             echo "::warning::Data build failed (exit $status). Reusing the live copy."
+             owner="${GITHUB_REPOSITORY_OWNER,,}"; repo="${GITHUB_REPOSITORY#*/}"
+-            curl -sf --retry 2 "https://${owner}.github.io/${repo}/data/app.json" -o /tmp/app.json \
++            curl -sf --retry 2 "${SFC_LIVE_BASE:-https://${owner}.github.io/${repo}/}data/app.json" -o /tmp/app.json \
+               && python3 -c "import json; json.load(open('/tmp/app.json'))" && cp /tmp/app.json ../web/data/app.json \
+               || echo "::warning::Live copy unavailable too; publishing the committed copy."
+           fi
+@@ -294,6 +359,7 @@ jobs:
+           SFC_FISH_COUNTS: ${{ vars.SFC_FISH_COUNTS || '1' }}
+           SFC_NDBC_ONLY: ${{ vars.SFC_NDBC_ONLY || '1' }}   # buoys and currents from NOAA's buoy center only (pipeline/polite.py)
+         run: |
++          [ "${{ vars.SFC_PUBLIC_DATA }}" != 0 ] || { mkdir -p "$RUNNER_TEMP/said"; exec >> "$RUNNER_TEMP/said/build.txt" 2>&1; }   # the paid data is closed: readings don't go in a public log
+           timeout 420 python3 currents.py || echo "::warning::No current data this run"
+           timeout 300 python3 model_currents.py || echo "::warning::No model currents for the outer waters this run"
+           timeout 240 python3 model_depth.py || echo "::warning::No model currents below the surface this run"
+@@ -312,29 +378,39 @@ jobs:
+         env:
+           SFC_NDBC_ONLY: ${{ vars.SFC_NDBC_ONLY || '1' }}
+         run: |
++          [ "${{ vars.SFC_PUBLIC_DATA }}" != 0 ] || { mkdir -p "$RUNNER_TEMP/said"; exec >> "$RUNNER_TEMP/said/build.txt" 2>&1; }   # the paid data is closed: readings don't go in a public log
+           timeout 420 python3 now.py || echo "::warning::No buoy readings this run"
+           python3 polite.py --end || echo "::warning::No NOAA request count this run"
+       - name: Publish gate (sanity checks; keeps the last good data if anything looks wrong)
+         working-directory: pipeline
+-        run: python3 check.py
++        run: |
++          [ "${{ vars.SFC_PUBLIC_DATA }}" != 0 ] || { mkdir -p "$RUNNER_TEMP/said"; exec >> "$RUNNER_TEMP/said/build.txt" 2>&1; }   # the paid data is closed: readings don't go in a public log
++          python3 check.py
+       # After the gate, so the lines survive when the gate swaps in the live chart: which layers are last good copies, any
+       # dataset NOAA has stopped listing, and "couldn't be built" when the chart on the site is not from this run.
+       - name: Heads up lines for the app
+         if: env.SFC_LANE == 'full'   # (quick and hourly runs keep the chart's own lines and time, with the chart)
+         working-directory: pipeline
+         run: |
++          [ "${{ vars.SFC_PUBLIC_DATA }}" != 0 ] || { mkdir -p "$RUNNER_TEMP/said"; exec >> "$RUNNER_TEMP/said/build.txt" 2>&1; }   # the paid data is closed: readings don't go in a public log
+           if [ -f build_failed ] || [ -f gate_kept_app ]; then flag=--failed; else flag=; fi
+           python3 heads.py $flag || echo "::warning::Couldn't write the heads-up lines"
+       # data/stamps.json: what the outside data timer reads to decide what is due (when each lane last ran, the satellite days the
+       # chart was built from, the newest time in each data file). Every lane writes it; it never fails the run.
+       - name: The stamp file for the outside data timer
+         working-directory: pipeline
+-        run: python3 lanes.py stamp || echo "::warning::No stamp file this run"
++        run: |
++          [ "${{ vars.SFC_PUBLIC_DATA }}" != 0 ] || { mkdir -p "$RUNNER_TEMP/said"; exec >> "$RUNNER_TEMP/said/build.txt" 2>&1; }   # the paid data is closed: readings don't go in a public log
++          python3 lanes.py stamp || echo "::warning::No stamp file this run"
+       # v0.24.0: the accuracy log's scores (accuracy.yml keeps the log on its own branch, accuracy-log) go out with the data for
+       # ⚙️ › How accurate is SCB?  None yet, or an unreadable copy: the file is left out and the app says the log isn't available.
+       - name: The accuracy log's scores
+         run: |
+-          if git fetch -q --depth=1 origin accuracy-log 2>/dev/null && git show FETCH_HEAD:accuracy/summary.json > /tmp/accuracy.json 2>/dev/null \
++          [ "${{ vars.SFC_PUBLIC_DATA }}" != 0 ] || { mkdir -p "$RUNNER_TEMP/said"; exec >> "$RUNNER_TEMP/said/build.txt" 2>&1; }   # the paid data is closed: readings don't go in a public log
++          # Our private storage keeps the log too. While the files are public, whichever was built last goes on (private_copy.py later); closed, the private one alone.
++          if [ "${{ vars.SFC_PUBLIC_DATA }}" != 0 ] && git fetch -q --depth=1 origin accuracy-log 2>/dev/null; then mkdir -p "$RUNNER_TEMP/open-accuracy" && git archive FETCH_HEAD accuracy 2>/dev/null | tar -x -C "$RUNNER_TEMP/open-accuracy" || true; fi
++          A="$RUNNER_TEMP/open-accuracy"; if [ -d "$RUNNER_TEMP/kept-accuracy" ] && python3 tools/private_copy.py later accuracy "$RUNNER_TEMP/on-accuracy" "$RUNNER_TEMP/kept-accuracy" "$A"; then A="$RUNNER_TEMP/on-accuracy"; fi
++          if cp "$A/accuracy/summary.json" /tmp/accuracy.json 2>/dev/null \
+              && python3 -c "import json; d = json.load(open('/tmp/accuracy.json')); assert d['v'] == 1 and isinstance(d['w'], dict)"; then
+             cp /tmp/accuracy.json web/data/accuracy.json
+             python3 -c "import json; d = json.load(open('web/data/accuracy.json')); print('Accuracy scores:', d['runs'], 'runs, built', d['built'])"
+@@ -343,6 +419,7 @@ jobs:
+       # This season's kelp canopy (pipeline/kelp.py), built once a week by kelp.yml and kept in the Actions cache: the newest copy
+       # goes out with the site. If there isn't one yet, the app simply shows no satellite kelp.
+       - name: This season's kelp (from the weekly kelp run)
++        if: vars.SFC_PUBLIC_DATA != '0'
+         uses: actions/cache/restore@v5
+         with:
+           path: |
+@@ -350,12 +427,23 @@ jobs:
+             web/tiles/kelp
+           key: kelp-latest
+           restore-keys: kelp-
++      - name: This season's kelp (our private storage's, when that is the newer one or the files are closed)
++        if: vars.SFC_PRIVATE_COPY == '1'
++        run: |
++          mkdir -p "$RUNNER_TEMP/open-kelp/data" "$RUNNER_TEMP/open-kelp/tiles"
++          if [ -f web/data/kelp.json ]; then cp web/data/kelp.json "$RUNNER_TEMP/open-kelp/data/"; [ ! -d web/tiles/kelp ] || cp -r web/tiles/kelp "$RUNNER_TEMP/open-kelp/tiles/"; else rm -rf "$RUNNER_TEMP/open-kelp"; fi
++          if [ -d "$RUNNER_TEMP/kept-kelp" ] && python3 tools/private_copy.py later kelp "$RUNNER_TEMP/on-kelp" "$RUNNER_TEMP/kept-kelp" "$RUNNER_TEMP/open-kelp"; then
++            rm -rf web/tiles/kelp; cp "$RUNNER_TEMP/on-kelp/data/kelp.json" web/data/; [ ! -d "$RUNNER_TEMP/on-kelp/tiles/kelp" ] || cp -r "$RUNNER_TEMP/on-kelp/tiles/kelp" web/tiles/
++          fi
+       # The past-day files for the Log book's "Fill in past catches" (past.yml keeps them on their own branch, past-days). None, or a
+       # failed copy: the folder is left out, and the app leaves catches as they are and looks again another day.
+       - name: The past-day files
+         run: |
++          [ "${{ vars.SFC_PUBLIC_DATA }}" != 0 ] || { mkdir -p "$RUNNER_TEMP/said"; exec >> "$RUNNER_TEMP/said/build.txt" 2>&1; }   # the paid data is closed: readings don't go in a public log
+           rm -rf web/data/past
+-          if timeout 120 git fetch -q --depth=1 origin past-days 2>/dev/null && git archive FETCH_HEAD past | tar -x -C web/data \
++          if [ "${{ vars.SFC_PUBLIC_DATA }}" != 0 ] && timeout 120 git fetch -q --depth=1 origin past-days 2>/dev/null; then mkdir -p "$RUNNER_TEMP/open-past" && git archive FETCH_HEAD past | tar -x -C "$RUNNER_TEMP/open-past" || true; fi
++          P="$RUNNER_TEMP/open-past"; if [ -d "$RUNNER_TEMP/kept-past" ] && python3 tools/private_copy.py later past "$RUNNER_TEMP/on-past" "$RUNNER_TEMP/kept-past" "$P"; then P="$RUNNER_TEMP/on-past"; fi
++          if cp -r "$P/past" web/data/past 2>/dev/null \
+              && python3 -c "import json; d = json.load(open('web/data/past/index.json')); assert d['v'] == 1 and d['have']; print('Past-day files:', d['have'], 'radar from', d['curFrom'])"; then :
+           else rm -rf web/data/past; echo "::warning::No past-day files this run."; fi
+       # "Add spots from a screenshot" reads the picture on the phone with Tesseract (WebAssembly). Its 15 MB of files are hosted
+@@ -399,6 +487,8 @@ jobs:
+       # Since Dec 2026 the gate runs on machines of its own (jobs "part" and "gate" above). Here it runs only when they were left out because the
+       # picked commit had passed, but that commit couldn't be fetched, so this build is of another one: the whole gate then runs on this machine.
+       - name: The test gate before a code deploy
++        env:
++          SFC_LIVE_BASE: ""   # the tests look at the live site's address, not at the last copy
+         if: steps.code.outcome == 'failure' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'
+         run: |
+           sudo apt-get install -y -q faketime iproute2 iptables > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -q faketime iproute2 iptables > /dev/null; }   # the gate's pinned clock and blocked network
+@@ -424,13 +514,113 @@ jobs:
+       # Dec 13, 2026: Pages once served three data files as 200 with 0 bytes for 71 minutes after a good deploy. The byte count of
+       # every data file goes to the deploy job, which checks the live site against it (tools/live_check.py).
+       - id: manifest
+-        if: steps.pages.outputs.on == 'true'
+         run: echo "data=$(python3 tools/live_check.py manifest web/data)" >> "$GITHUB_OUTPUT"
+-      - if: steps.pages.outputs.on == 'true'
+-        uses: actions/upload-pages-artifact@v5
++      # The paid data is closed (the repository variable SFC_PUBLIC_DATA is "0"): anyone signed in to GitHub can download what one job hands the next, so the data goes
++      # sealed to the job that saves it, the caches go on sealed, and what is published keeps only what is free (tools/sealed.py, plans/closing-public-files.md).
++      - name: Seal the data for the job that saves it, and the caches
++        if: vars.SFC_PUBLIC_DATA == '0'
++        env:
++          PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
++        run: |
++          python3 tools/sealed.py seal "$RUNNER_TEMP/sealed.bin" web data tiles/kelp
++          python3 tools/sealed.py seal "$RUNNER_TEMP/said.bin" "$RUNNER_TEMP" said || true
++          python3 tools/sealed.py seal "$RUNNER_TEMP/feeds-new.bin" pipeline in buoys && mv "$RUNNER_TEMP/feeds-new.bin" "$RUNNER_TEMP/feeds.bin"
++      - name: Keep the caches, sealed
++        if: vars.SFC_PUBLIC_DATA == '0' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'   # as above: what a refused commit wrote must not reach the next run
++        uses: actions/cache/save@v5
++        with:
++          path: ${{ runner.temp }}/feeds.bin
++          key: sealed-feeds-${{ github.run_id }}-${{ github.run_attempt }}
++      - name: Hand the sealed data over
++        if: vars.SFC_PUBLIC_DATA == '0'
++        uses: actions/upload-artifact@v4
++        with:
++          name: sealed-${{ github.run_attempt }}
++          path: |
++            ${{ runner.temp }}/sealed.bin
++            ${{ runner.temp }}/said.bin
++          if-no-files-found: error
++          retention-days: 1
++      - name: Only what is free goes out
++        if: vars.SFC_PUBLIC_DATA == '0'
++        run: python3 tools/sealed.py public web
++      - id: shown
++        if: vars.SFC_PUBLIC_DATA == '0'
++        run: echo "data=$(python3 tools/live_check.py manifest web/data)" >> "$GITHUB_OUTPUT"
++      - name: What the build said (the warnings only)
++        if: always() && vars.SFC_PUBLIC_DATA == '0'
++        run: python3 tools/sealed.py said "$RUNNER_TEMP/said/build.txt"
++      - uses: actions/upload-pages-artifact@v5
+         with:
+           name: github-pages-${{ github.run_attempt }}   # each attempt's own: with two of one name in a run, the deploy step stops ("Re-run all jobs" after a red gate)
+           path: web
++  # The paid app's private copy of the data (tools/private_copy.py, plans/private-copy.md), saved beside the deploy and under the same conditions: the
++  # build is done and the gate passed. On a machine of its own, so nothing that was installed for the build ever runs where the storage's key is. Off
++  # unless the repository variable SFC_PRIVATE_COPY is "1". It never holds up or fails the run: the free app goes out as it always has. When two saves in
++  # a row fail, pipeline/watch.py says so (it looks for this job and its step "Saved whole" by name).
++  private:
++    name: Private copy
++    needs: [fresh, build, gate]
++    if: ${{ vars.SFC_PRIVATE_COPY == '1' && !cancelled() && needs.build.result == 'success' && (needs.gate.result == 'success' || (needs.gate.result == 'skipped' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip')) }}
++    runs-on: ubuntu-latest
++    timeout-minutes: 15
++    continue-on-error: true
++    permissions:
++      contents: read
++    environment:
++      name: private-copy   # holds the key; only main may use it (Settings > Environments)
++      deployment: false
++    steps:
++      - name: What goes in is what was tested
++        if: needs.gate.result == 'success'
++        env:
++          TESTED: ${{ needs.gate.outputs.code }}
++          BUILT: ${{ needs.build.outputs.code }}
++        run: '[ -n "$TESTED" ] && [ "$TESTED" = "$BUILT" ] || { echo "::warning::Private copy: not saved, the build is not what the gate tested"; exit 1; }'
++      - uses: actions/checkout@v5
++        timeout-minutes: 2   # (each step has a limit under the job's own: a step cut off has failed, which watch.py counts; a job cut off is "cancelled", which it doesn't)
++        with:
++          ref: ${{ needs.fresh.outputs.ref || github.sha }}
++          persist-credentials: false
++          sparse-checkout: |
++            tools/private_copy.py
++            tools/sealed.py
++          sparse-checkout-cone-mode: false
++      - uses: actions/download-artifact@v5
++        if: vars.SFC_PUBLIC_DATA != '0'
++        timeout-minutes: 2
++        with:
++          name: ${{ needs.build.outputs.site }}
++          path: ${{ runner.temp }}/site
++      - run: mkdir "$RUNNER_TEMP/web" && tar -xf "$RUNNER_TEMP/site/artifact.tar" -C "$RUNNER_TEMP/web" --no-same-owner
++        if: vars.SFC_PUBLIC_DATA != '0'
++        timeout-minutes: 1
++      # The paid data is closed: what is published has none of it, so it comes sealed (tools/sealed.py)
++      - uses: actions/download-artifact@v5
++        if: vars.SFC_PUBLIC_DATA == '0'
++        timeout-minutes: 2
++        with:
++          name: ${{ needs.build.outputs.sealed }}
++          path: ${{ runner.temp }}/sealed
++      - name: Open the sealed data
++        if: vars.SFC_PUBLIC_DATA == '0'
++        timeout-minutes: 1
++        env:
++          PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
++        run: python3 tools/sealed.py open "$RUNNER_TEMP/sealed/sealed.bin" "$RUNNER_TEMP/web"
++      - name: Save it
++        id: save
++        timeout-minutes: 8
++        continue-on-error: true
++        env:
++          DATA: ${{ needs.build.outputs.data }}
++          PRIVATE_URL: ${{ secrets.PRIVATE_COPY_URL }}
++          PRIVATE_KEY_ID: ${{ secrets.PRIVATE_COPY_KEY_ID }}
++          PRIVATE_SECRET: ${{ secrets.PRIVATE_COPY_SECRET }}
++        run: python3 tools/private_copy.py save "$RUNNER_TEMP/web" --expect "$DATA"
++      - name: Saved whole
++        if: steps.save.outcome == 'success'
++        run: echo "The paid app's copy is this build."
+   deploy:
+     needs: [fresh, build, gate]
+     timeout-minutes: 15
+@@ -457,12 +647,14 @@ jobs:
+       # requests to our own site only). If not: publish the same bundle once more, check again, and fail the run naming the files.
+       - uses: actions/checkout@v5
+         with:
+-          sparse-checkout: tools/live_check.py
++          sparse-checkout: |
++            tools/live_check.py
++            tools/sealed.py
+           sparse-checkout-cone-mode: false
+       - id: live
+         continue-on-error: true
+         env:
+-          DATA: ${{ needs.build.outputs.data }}
++          DATA: ${{ vars.SFC_PUBLIC_DATA == '0' && needs.build.outputs.shown || needs.build.outputs.data }}
+         run: python3 tools/live_check.py check "${{ steps.deployment.outputs.page_url }}" "$DATA" --wait 90
+       - if: steps.live.outcome == 'failure'
+         uses: actions/deploy-pages@v5
+@@ -470,5 +662,8 @@ jobs:
+           artifact_name: ${{ needs.build.outputs.site }}
+       - if: steps.live.outcome == 'failure'
+         env:
+-          DATA: ${{ needs.build.outputs.data }}
++          DATA: ${{ vars.SFC_PUBLIC_DATA == '0' && needs.build.outputs.shown || needs.build.outputs.data }}
+         run: sleep 20 && python3 tools/live_check.py check "${{ steps.deployment.outputs.page_url }}" "$DATA" --wait 120 --final
++      - name: Nothing paid is open at the old address
++        if: vars.SFC_PUBLIC_DATA == '0'
++        run: python3 tools/live_check.py closed "${{ steps.deployment.outputs.page_url }}" --wait 120
+diff --git a/.github/workflows/data-timer-check.yml b/.github/workflows/data-timer-check.yml
+index 770c1447..51f2e5f0 100644
+--- a/.github/workflows/data-timer-check.yml
++++ b/.github/workflows/data-timer-check.yml
+@@ -40,14 +40,26 @@ jobs:
+     permissions:
+       contents: read
+       issues: write   # to open and close its own messages, nothing else
++      actions: read   # to see whether the last private copies were saved
++    environment:
++      name: private-read   # holds the read-only key of our private storage; only main may use it (Settings > Environments). plans/closing-public-files.md
++      deployment: false
+     steps:
+       - uses: actions/checkout@v5
+         with:
+           sparse-checkout: |
+             pipeline/lanes.py
+             pipeline/watch.py
++            tools/private_copy.py
+           sparse-checkout-cone-mode: false
+       - env:
+           GITHUB_TOKEN: ${{ github.token }}
+           CMD: ${{ github.event_name == 'workflow_dispatch' && inputs.trial && 'trial' || 'tell' }}
++          SFC_PRIVATE_COPY: ${{ vars.SFC_PRIVATE_COPY }}
++          # The paid data is closed: it looks at the last copy in our private storage. Else these five are empty, and it looks at the site
++          SFC_LAST: ${{ vars.SFC_PUBLIC_DATA == '0' && 'private' || '' }}
++          SFC_LIVE_BASE: ${{ vars.SFC_PUBLIC_DATA == '0' && 'file:///tmp/last/' || '' }}
++          PRIVATE_URL: ${{ vars.SFC_PUBLIC_DATA == '0' && secrets.PRIVATE_COPY_URL || '' }}
++          PRIVATE_KEY_ID: ${{ vars.SFC_PUBLIC_DATA == '0' && secrets.PRIVATE_READ_KEY_ID || '' }}
++          PRIVATE_SECRET: ${{ vars.SFC_PUBLIC_DATA == '0' && secrets.PRIVATE_READ_SECRET || '' }}
+         run: python3 pipeline/watch.py "$CMD"
+diff --git a/.github/workflows/kelp.yml b/.github/workflows/kelp.yml
+index ca40849c..b55f8230 100644
+--- a/.github/workflows/kelp.yml
++++ b/.github/workflows/kelp.yml
+@@ -22,6 +22,11 @@ jobs:
+   kelp:
+     runs-on: ubuntu-latest
+     timeout-minutes: 100
++    outputs:
++      sealed: ${{ steps.seal.outputs.name }}
++    environment:
++      name: private-read   # holds the read-only key of our private storage; only main may use it (Settings > Environments). plans/closing-public-files.md
++      deployment: false
+     steps:
+       - uses: actions/checkout@v5
+       - uses: actions/setup-python@v6
+@@ -32,9 +37,55 @@ jobs:
+       - name: Find the kelp canopy (about 120 days of clear looks along the coast)
+         run: timeout 5400 python3 pipeline/kelp.py
+       - name: Keep it for the daily deploy
++        if: vars.SFC_PUBLIC_DATA != '0'
+         uses: actions/cache/save@v5
+         with:
+           path: |
+             web/data/kelp.json
+             web/tiles/kelp
+           key: kelp-${{ github.run_id }}-${{ github.run_attempt }}
++      - name: Seal it for the job that keeps it
++        id: seal
++        if: vars.SFC_PRIVATE_COPY == '1'
++        env:
++          PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
++        run: python3 tools/sealed.py seal "$RUNNER_TEMP/sealed.bin" web data/kelp.json tiles/kelp && echo "name=sealed-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
++      - uses: actions/upload-artifact@v4
++        if: steps.seal.outputs.name != ''
++        with:
++          name: ${{ steps.seal.outputs.name }}
++          path: ${{ runner.temp }}/sealed.bin
++          retention-days: 1
++  # What this run added, kept in our private storage as well (tools/private_copy.py), on a machine where nothing is installed. It never fails the run.
++  keep:
++    needs: kelp
++    if: always() && vars.SFC_PRIVATE_COPY == '1' && needs.kelp.outputs.sealed != ''   # also after a run that is red on purpose, for the email
++    runs-on: ubuntu-latest
++    timeout-minutes: 15
++    permissions:
++      contents: read
++    environment:
++      name: private-copy
++      deployment: false
++    steps:
++      - uses: actions/checkout@v5
++        with:
++          persist-credentials: false
++          sparse-checkout: |
++            tools/private_copy.py
++            tools/sealed.py
++          sparse-checkout-cone-mode: false
++      - uses: actions/download-artifact@v5
++        with:
++          name: ${{ needs.kelp.outputs.sealed }}
++          path: ${{ runner.temp }}/sealed
++      - name: Open it
++        env:
++          PRIVATE_SECRET: ${{ secrets.PRIVATE_READ_SECRET }}
++        run: python3 tools/sealed.py open "$RUNNER_TEMP/sealed/sealed.bin" "$RUNNER_TEMP/opened"
++      - name: Keep it
++        env:
++          PRIVATE_URL: ${{ secrets.PRIVATE_COPY_URL }}
++          PRIVATE_KEY_ID: ${{ secrets.PRIVATE_COPY_KEY_ID }}
++          PRIVATE_SECRET: ${{ secrets.PRIVATE_COPY_SECRET }}
++        run: python3 tools/private_copy.py keep kelp "$RUNNER_TEMP/opened"
