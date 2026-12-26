@@ -94,13 +94,14 @@ class RuleWording(unittest.TestCase):
                 areaRules = point => point.areas || [], inGroundfishArea = point => point.groundfish, inMexico = point => point.mexico;
             {hud}
             const answers = [];
-            for (at of [{{areas: [{{name: 'Fixture reserve', noTake: true}}]}}, {{groundfish: true}}, {{}}]) {{
+            for (at of [{{areas: [{{name: 'Fixture reserve', noTake: true}}, {{name: 'Fixture access closure', type: 'special closure', rule: 'no entry'}}]}}, {{groundfish: true}}, {{}}]) {{
                 hud(); answers.push(hudEl.innerHTML);
             }}
             at = {{mexico: true}}; S.mode = 'wind'; hud(); answers.push(hudEl.innerHTML);
             console.log(JSON.stringify(answers));
         """)
         self.assertIn('Fixture reserve: no fishing', rendered[0])
+        self.assertIn('Fixture access closure: no entry', rendered[0])
         self.assertIn('Groundfish Exclusion Area', rendered[1])
         self.assertNotIn('Groundfish Exclusion Area', rendered[2])
         self.assertIn('Mexican waters', rendered[3])

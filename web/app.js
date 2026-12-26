@@ -2746,7 +2746,7 @@ function hud() {
     const cur = inBay ? 'Bay: tide sets the flow' : cd ? `<i class="cw">Current </i>${esc(curShort(cd))}${cd.word !== 'Slack' && cd.way !== 'none' ? ` to ${cd.comp}` : ''}${at}` : at ? `No current reading${at}` : '';
     const w = S.mode === 'wind' ? wxHud(ll) : null, dTxt = depthDoubt(ll, ft) ? 'depth uncertain' : ft === undefined ? '…' : ft == null ? '—' : ft <= 0 ? 'land' : `${Math.round(ft).toLocaleString('en-US')} ft`, line = a => a.filter(Boolean).map(x => `<span>${x}</span>`).join(' ');
     const deg = t != null ? `${t.toFixed(1)}°F${day}` : '', where = [esc(gpsC(ll)), farOf(ll)];
-    const areas = [...areaRules(ll).map(a => `${a.name}: ${a.noTake ? 'no fishing' : 'limited fishing'}`),
+    const areas = [...areaRules(ll).map(a => `${a.name}: ${/closure/i.test(a.type) ? a.rule : a.noTake ? 'no fishing' : 'limited fishing'}`),
       inGroundfishArea(ll) ? 'Groundfish Exclusion Area' : '', inMexico(ll) ? 'Mexican waters' : ''].filter(Boolean).join(' · ');
     hudEl.classList.toggle('wx', !!w);
     const html = (w ? `<div class="d">${line([w.big])}</div>${w.sub ? `<div class="s">${line([w.sub])}</div>` : ''}<div class="s m">${line([dTxt, deg, cur])}</div><div class="s m">${line(where)}</div>`   // Wind view: the forecast you picked leads
