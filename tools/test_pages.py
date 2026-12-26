@@ -511,6 +511,9 @@ async def main():
         check("dec14_whats_new_never_says_no_go", re.search(r"no[- ]go\b", src, re.I) is None, re.findall(r".{40}no[- ]go.{20}", src, re.I))
         priv = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'privacy.html')).read()
         check("dec14_4_the_privacy_page_names_web3forms_and_what_it_carries", re.search(r"Ideas and bugs", priv) is not None and "Web3Forms" in priv, "")
+        fb = re.search(r"The 💬 feedback form sends([^.]*)\.", priv); said = re.search(r"Sent with it: ([^`]*)`", src)   # what fbContext and fbSend put in a message, in both places
+        check("dec26_what_goes_with_feedback_is_all_named", fb and said and all(w in fb.group(1) for w in ("kind of message", "app version", "phone type", "screen size", "browser", "which screen", "how old its data is", "offline", "the time")) and all(w in said.group(1) for w in ("app version", "your phone", "screen size", "which screen", "how old its data is", "offline", "the time")), [fb and fb.group(0), said and said.group(0)])
+        check("dec26_the_privacy_page_on_tides_keys_and_backups", "the tide station and the dates" in priv and "asks for every station at once" in priv and "kept on each member's phone and in their backups" in priv and "tap Settings, then Back up everything" in priv and "Mine tab" not in priv, "")
         # (review of the fix) a refresh that fails right after a good read; an advisory starting past 12 hours; Mexican waters
         ctx, pg, errs = await page(state={"port": 3}, extra=seed(alerts={"at": MS - 5 * 60000, "list": []}), aborts=("https://api.weather.gov/alerts/active*",))
         await tap(pg, '#tiles [data-go=plan]', 900); w = await pg.evaluate(WARN)

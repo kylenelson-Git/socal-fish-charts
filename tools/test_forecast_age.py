@@ -67,6 +67,7 @@ async def main():
             await f.wake(FIX + 9 * H); d = await f.screens(); check("1_9_h_without_signal_no_wind_is_shown_as_now", d['wind']['val'] == '—' and d['wind']['sub'] == ['Over 18 h old'] and not re.search(KN, d['card']) and 'saved forecast is 19 hours old. Tap to load a new one' in d['card'], d)
             await f.tap('.hpgtabs [data-pt="trip"]'); await f.pg.wait_for_timeout(400); r = await f.look(); t = await f.home(); check("1_the_plan_says_the_issue_times_age", 'forecast is 19 hours old' in r['top'] and '9 hours' not in r['top'].replace('19 hours', '') and 'best bet' not in (r['all'] + t).lower() and r['again'] == 1, [r, t])
             r, t = await f.trip(); check("1_made_again_without_signal_it_says_both", 'forecast is 19 hours old and couldn’t be updated' in r['top'] and 'best bet' not in (r['all'] + t).lower(), [r['top'], t]); check("1_no_errors_offline", not f.errs, f.errs); await f.ctx.close()
+            f = await Phone(age=1).open(b); await f.screens(); f.signal = False; await f.wake(FIX + 13 * H); d = await f.screens(); check("1_13_h_without_signal_home_says_why_too", d['wind']['val'] == '—' and d['wind']['sub'] == ['Over 12 h old'] and 'saved forecast is over 12 hours old' in d['card'], d); await f.ctx.close()
             # the Weather Service comes back with a newer download of the same late forecast: still old. Then with a new one: current again
             f = await Phone(age=17).open(b); await f.wake(FIX + 2 * H); d = await f.screens(); check("1_downloaded_again_it_is_no_younger", d['wind']['sub'] == ['Over 18 h old'] and 'newest forecast is 19 hours old' in d['card'], d)
             f.issued = FIX + 3 * H; await f.wake(FIX + 4 * H); d = await f.screens(); check("1_a_new_one_is_the_wind_again", d['wind']['sub'] == ['Forecast'] and re.search(KN, d['card']) and ' old' not in d['card'], d); await f.ctx.close()
@@ -78,6 +79,7 @@ async def main():
             for name, issued in (('5_h_ahead', FIX + 5 * H), ('30_h_ahead', FIX + 30 * H), ('no_time', None), ('not_a_time', 'soon')):
                 f = await Phone(issued=issued).open(b); d = await f.screens(); check(f"2_{name}_isnt_the_wind_now", d['wind']['val'] == '—' and 'forecast wind' not in d['said'].lower() and not re.search(KN, d['card']) and not re.search(r"\d (kn|ft)", d['near']), d)
                 check(f"2_{name}_no_wrong_reason", d['wind']['sub'] == ['Age unknown'] and 'load' not in d['card'].lower(), d); r, t = await f.trip(); check(f"2_{name}_no_best_bet", 'best bet' not in (r['all'] + t).lower() and 'of unknown age' in r['top'] and not re.search(r"NaN|Infinity|null", r['all'] + t + d['card']), [r, t]); await f.ctx.close()
+            f = await Phone(issued=FIX + 2 * H).open(b); await f.screens(); await f.tap('[data-card="wind"] .hcbtn'); await f.until("document.querySelectorAll('#fcStrip .fw').length > 10"); s = await f.text('#fcNote'); check("2_a_time_that_cant_be_right_isnt_printed", 'of unknown age' in s and 'issued' not in s, s); await f.ctx.close()
             f = await Phone(issued=FIX + .7 * H).open(b); d = await f.screens(); r, t = await f.trip(); check("2_under_an_hour_ahead_is_a_clock_a_little_off", d['wind']['val'] == 'WNW 6 KN' and d['wind']['sub'] == ['Forecast'] and 'best bet' in r['title'], [d, r['title']]); await f.ctx.close()
 
         async def s_full():   # 5
@@ -87,7 +89,10 @@ async def main():
             r, t = await f.trip(); check("5_and_the_trip_plan", 'wind to 28 kn' in r['top'] and 'best bet' not in (r['title'] + t).lower(), [r['top'], t])
             await f.pg.evaluate("() => { const s = document.querySelector('#planPort'), o = [...s.options].find(o => /Santa Barbara/.test(o.textContent)); s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); }"); r, t = await f.trip()
             check("5_a_trip_from_another_port_has_its_own", 'wind to 28 kn' in r['top'], r['top']); d = await f.screens(); check("5_and_home_still_has_the_newest", d['wind']['val'] == 'WNW 28 KN' and '28 kn' in d['near'] and 'Strongest: 28 kn' in d['card'], d)
-            await f.pg.evaluate("sfcT.layers.tick()"); await f.wake(FIX + 4.9 * H, 800); s = await f.pg.evaluate("[...document.querySelectorAll('#fcStrip .fw')].slice(1).map(e => e.textContent.trim())"); check("5_and_the_strip_after_the_hour_turns", s and set(s) == {'28'}, s); check("5_no_errors", not f.errs, f.errs); await f.ctx.close()
+            await f.pg.clock.set_system_time(FIX + 4.9 * H); await f.pg.evaluate("sfcT.layers.tick()"); await f.pg.wait_for_timeout(500); s = await f.pg.evaluate("[...document.querySelectorAll('#fcStrip .fw')].slice(1).map(e => e.textContent.trim())"); check("5_and_the_strip_after_the_hour_turns", s and set(s) == {'28'}, s); check("5_no_errors", not f.errs, f.errs)
+            # another open copy could save a newer one since: that one counts, also without a signal
+            f.signal = False; await f.pg.evaluate("(() => { const k = Object.keys(localStorage).find(k => k.startsWith('sfc.fc.')), d = JSON.parse(localStorage.getItem(k)); d.at = Date.now() - 6e4; d.updated = new Date(Date.now() - 36e5).toISOString(); d.wind = d.wind.map(([a, b]) => [a, b, 15 * 1.852]); for (const x of Object.keys(localStorage).filter(k => k.startsWith('sfc.fc.'))) localStorage[x] = JSON.stringify(d); })()")
+            await f.wake(FIX + 5 * H); d = await f.screens(); check("5_a_newer_one_saved_by_another_copy_counts", d['wind']['val'].endswith('15 KN') and '15 kn' in d['card'], d); await f.ctx.close()
 
         async def s_bars():   # 6
             for h in (14, 15, 16):

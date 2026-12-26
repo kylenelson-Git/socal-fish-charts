@@ -1509,7 +1509,7 @@ const gridGeometry = g => Number.isSafeInteger(g.nx) && g.nx > 0 && Number.isSaf
   g.dlat > 0 && g.dlon > 0 && Math.abs(g.lat0) <= 90 && Math.abs(g.lon0) <= 180;
 function gridIssue(g, which = 'now', now = Date.now()) {
   if (!g) return 'missing';
-  if (g.model) return which !== 'forecast' && now - (which === 'day' ? g.dayMs : g.end) > MODEL_OLD_H * 36e5 ? 'stale' : '';   // 12 hours after its own last hour
+  if (g.model) return which !== 'forecast' && !(now - (which === 'day' ? g.dayMs : g.end) <= MODEL_OLD_H * 36e5) ? 'stale' : '';   // 12 hours after its own last hour
   if (!Number.isFinite(now)) return 'clock unverified';
   const forecast = which === 'forecast', day = which === 'day', file = forecast ? FC : C;
   const t = forecast ? g.t0h * 36e5 : day ? g.dayMs : g.end;
@@ -2495,6 +2495,9 @@ function rdInSight() {   // move the map only when the tapped spot is under a pa
   r.addEventListener('touchstart', e => { const t = e.touches[0]; y0 = e.touches.length === 1 && r.classList.contains('brief') && r.scrollTop + r.clientHeight >= r.scrollHeight - 2 ? t.clientY : null; x0 = t.clientX; }, { passive: true });
   r.addEventListener('touchend', e => { const t = e.changedTouches[0], up = y0 == null ? 0 : y0 - t.clientY; y0 = null; if (up > 28 && up > Math.abs(t.clientX - x0) * 1.5) rdAll(true); }, { passive: true });
 }
+// Past the coastal forecast zones the Weather Service's feed has no warnings to ask for, and the panel says so (never a word when the zones' shapes aren't here, on land, or near the coast)
+const farOut = ll => !rdLand && zoneAt(ll) === null && !inMexico(ll) && !bayAt(ll.lat, ll.lng) && (landDist(ll) || {}).main > 20;
+const farRow = ll => { const on = farOut(ll); return `<div id="rdZone" class="mxrow"${on ? '' : ' hidden'}>${on ? '<i class="ic ic-alert" aria-hidden="true"></i> <strong>No warnings here</strong><span class="fine">: this is past the coastal forecast zones, so this app can’t check it for warnings. Check NOAA’s offshore forecast.</span>' : ''}</div>`; };
 function showReadout(ll, spot = null, buoy = null) {
   const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
   const pinOff = spot?.id && areaIssue(ll, areaFish());   // a built-in spot that's closed or unconfirmed gets no directions
@@ -2513,7 +2516,7 @@ function showReadout(ll, spot = null, buoy = null) {
     ${rdNote(spot)}
     ${(() => { const x = STORMS.length ? stormConeAt(ll) : null; return x ? `<div class="mxrow storm"><i class="ic ic-storm" aria-hidden="true"></i> <strong>Inside ${esc(stormTitle(x))}’s forecast cone</strong><span class="fine">: NHC expects its center to pass within this area in the next 5 days. Plan › Today has the advisory.</span></div>` : ''; })()}
     ${inMexico(ll) ? '<div class="mxrow"><i class="ic ic-flag" aria-hidden="true"></i> <strong>Mexican waters</strong><span class="fine">: each person needs a Mexican fishing permit (CONAPESCA). ' + MX_PAPERS + ' Mexican rules apply, not California’s.</span></div>' : ''}
-    ${areaRow(ll, spot)}
+    ${farRow(ll)}${areaRow(ll, spot)}
     ${(() => { if (!MPAS) { loadMpa(true); return '<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
       const a = mpaAt(ll), all = a && !a.noTake ? areasAt(ll) : [a];   // the closure around Anacapa and the conservation area under it each have a rule: both show
       return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '<i class="ic ic-ban" aria-hidden="true"></i>' : '<i class="ic ic-alert" aria-hidden="true"></i>'} ${all.map(x => `Inside <strong>${esc(x.name)}</strong>: ${esc(x.rule)}${x.rule.endsWith('.') ? '' : '.'}`).join('<br>')} These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</div>` : ''; })()}
@@ -2554,10 +2557,11 @@ function showReadout(ll, spot = null, buoy = null) {
   function onLand() {
     const w = $('#rdWater'), cu = $('#rdCur'), co = $('#rdColor'); if (!w) return;
     w.innerHTML = t != null ? `<span class="big">${t.toFixed(1)}°F</span> <span class="mut">nearest water (this spot is on land)</span>` : '<span class="mut">on land</span>';
-    const dp = $('#rdDeep'); rdLand = rdSure = true; rdFresh(); if (dp) dp.textContent = 'On land';
+    const dp = $('#rdDeep'), far = $('#rdZone'); rdLand = rdSure = true; rdFresh(); if (far) far.hidden = true; if (dp) dp.textContent = 'On land';
     if (cu) cu.innerHTML = '<span class="mut">on land</span>'; if (co) co.innerHTML = '<span class="mut">on land</span>';
   }
   if (ftNow != null && ftNow <= 0) onLand();
+  if (!ZONES) loadZones().then(() => { const z = $('#rdZone'); if (z && mine()) z.outerHTML = farRow(ll); });
   const mine = () => !!rdArgs && rdArgs[0] === ll && !r.hidden;   // a slow answer for the last tap never lands on this one
   const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false; const no = depthDoubt(ll, ft); el.innerHTML = no ? DOUBT_SAY : `<strong>${ftText(ft)}</strong> <span class="fine">${DEPTH_FROM[depthFrom(ll)]}</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = no ? 'Depth uncertain' : rdDeep(ft); if (ft != null) { rdLand = rdSure = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
   rdDepthAgain = () => show(depthAt(ll));
@@ -4383,7 +4387,7 @@ const isoDur = s => { const m = /P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(
 var fcTried = '', windTried = false;   // Home's next days: the harbor whose forecast was last tried, and whether the wind map was: before that it's loading, after it (with nothing to show) there is no forecast
 var fcOkAt = 0, windOkAt = 0;   // fixes-data: when the forecast and the wind map last loaded (Refresh says only what it reached; var: read before this line runs is 0, not an error)
 // A forecast that couldn't be saved (the phone's storage is full) stays here by its key, so every screen reads the same newest one, whichever port was asked for last
-const fcMem = {}, fcSaved = key => fcMem[key] || store.get(key, null);
+const fcMem = {}, fcSaved = key => { const m = fcMem[key], s = store.get(key, null); return m && !(s && s.at > m.at) ? m : s; };   // (another open copy may have saved a newer one since)
 // How old a saved forecast is, for every screen: from when the Weather Service issued it, never from the download (Mexico's copy: from its wind map's own time).
 // No time, or one over an hour ahead, is not known, and that never counts as fresh. FC_SAY_H: older than this it says its age; FC_GONE_H: older than this it isn't the wind now
 const FC_SAY_H = 12, FC_GONE_H = 18, fcTime = t => t > 0 && t - Date.now() <= 36e5 ? t : 0;
@@ -4450,7 +4454,7 @@ function renderForecast(f, stale) {
       <div class="fg">${g != null ? `g${Math.round(g / 1.852)}` : '&nbsp;'}</div><div class="fv">${w != null ? (w * 3.28084).toFixed(0) + '′' : '–'}</div><div class="fp">${per != null ? Math.round(per) + 's' : ''}</div></div>`);
   }
   $('#fcStrip').innerHTML = `<div class="fc keycol"><div class="fd">&nbsp;</div><div class="ft">&nbsp;</div><div class="fw">kn</div><div class="fg">gust</div><div class="fv">seas</div><div class="fp">period</div></div>${cols.join('')}`;
-  const up = f.updated && Number.isFinite(issuedMs(f.updated, f.src === 'grid' ? null : f.at)) ? fmtStamp.format(new Date(issuedMs(f.updated, f.src === 'grid' ? null : f.at))) : '';
+  const up = f.updated && (f.src === 'grid' || fcMade(f)) && Number.isFinite(issuedMs(f.updated, f.src === 'grid' ? null : f.at)) ? fmtStamp.format(new Date(issuedMs(f.updated, f.src === 'grid' ? null : f.at))) : '';
   $('#fcNote').innerHTML = (cols.length ? '' : 'The forecast saved on this phone has ended. A new one needs a connection. ') + (fcMadeH(f) > FC_SAY_H ? `This forecast is ${hrsOld(fcMadeH(f))}. ` : '') + (f.src === 'grid'
     ? `Forecast for 3 nm off ${esc(port.n)} from the wind map: the National Hurricane Center’s offshore forecast (the NWS has no point forecast for Mexican waters), wave period from NOAA’s WaveWatch III${up ? `, built ${esc(up)}` : ''}${stale ? ' (saved copy)' : ''}.`
     : `NWS forecast for 3 nm off ${esc(port.n)}${up ? `, issued ${esc(up)}` : ''}${stale ? ' (saved copy; no connection)' : ''}.`)
@@ -8349,11 +8353,12 @@ async function saveForm(quick) {
     const late = f.read && f.read.when === when && (f.job || (f.cond && f.read.left)) ? f.read : null, reading = !!f.job;   // some are still being read
     if (!late && (f.job || !f.cond)) f.cond = await condFor(f.entry, f.ll, when); if (form !== f || f.saving !== turn) return;
     if (replaces(f)) { askFirst(f); return; } if (ahead(f, when)) { askDate(f, when); return; }   // (the fish or the date was changed while it waited)
-    let e = entryOf(f, when); const pic = f.newPhoto || (f.again && f.pic), old = f.again ? null : f.entry; if (late && reading) e.cond = condSoFar(late); const cond = e.cond;
+    let e = entryOf(f, when); const pic = f.newPhoto || (f.again && f.pic), old = f.again ? null : f.entry; if (late && reading) e.cond = condSoFar(late);
+    const soonYet = !wetHere && hasPos(e) && Math.abs(Date.now() - when) < 6 * 36e5; if (soonYet) e.cond = { ...e.cond, pend: true }; const cond = e.cond;   // (saved before the app's data is in: its water is read when it comes, by pendFinish)
     f.writing = true;   // from here it's being saved: nothing starts it a second time
     if (pic) { const pid = 'p' + newId(); await DB.putPhoto(pid, pic); e.photo = pid; }
     if (old) { const pid = e.photo; e = await saveOver(f, e); if (!e) { if (pic) DB.delPhoto(pid).catch(() => {}); if (form === f) askGone(f); return; } } else await DB.put(e);
-    const id = e.id, was = lates.get(id), seen = e.seen; if (late && e.cond === cond) addLater(e, late, reading); else if (was) { if (sameWhere(was, e)) was.write(); else lates.delete(id); }
+    const id = e.id, was = lates.get(id), seen = e.seen; if (soonYet) wetIn.then(() => { if (wetHere) pendFinish(); }); else if (late && e.cond === cond) addLater(e, late, reading); else if (was) { if (sameWhere(was, e)) was.write(); else lates.delete(id); }
     remember('logBaits', e.bait); remember('logMethods', e.method);
     if (!f.obs) { if (!SPECIES.includes(e.species)) remember('logSpecies', e.species); store.set('logLast', { species: e.species, kept: e.kept, bait: e.bait, method: e.method, unit: f.unit }); }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -8418,11 +8423,12 @@ async function pendMend(e, put) {   // into the catch as it is on the phone now,
   let did = null; await DB.mend(e.id, x => { if (!x.cond || !x.cond.pend || x.t !== e.t) return null; did = typeof put === 'function' ? put(x) : put; return Object.assign(x, did); });
   if (did) { Object.assign(e, did); await loadCatches(); } return !!did;
 }
-let wetHere = false, wetGo, wetIn = new Promise(r => { wetGo = r; });   // the data at the start has come (15 seconds at most after the chart), or the start failed
+let wetHere = false, wetGo, wetIn = new Promise(r => { wetGo = r; });   // the chart and the first currents and buoys are in (45 seconds at most after the chart; a late tide has its own way in: addLater), or the start failed
 async function pendRead(e) {   // the readings for the place it has, and pend is over; what was filled in from past records meanwhile stays
-  const when = Date.parse(e.t), ll = posOf(e), read = { e: null, ll, when }; await soon(wetIn, 45000); if (!D) return true;   // (a fish tapped in the first seconds on a weak signal lost its water for good. No data at all: it's read when some comes, by pendFinish)
-  let c, late = true; try { c = await captureConditions(ll, when, read); } catch (err) { console.error(err); late = false; c = await captureConditions(null, when); }
-  const open = read.open, did = await pendMend(e, x => { const { pend, ...had } = x.cond; return { cond: unread(x.cond) ? c : { ...c, ...had } }; });
+  await soon(wetIn, 45000); if (!wetHere) return true;   // (a fish tapped in the first seconds on a weak signal lost its water for good. Nothing yet: it's read when it comes, by pendFinish)
+  const x = (await DB.all()).find(x => x.id === e.id); if (!x || !x.cond || !x.cond.pend) return false; for (const k of ['t', 'lat', 'lon', 'src']) e[k] = x[k];   // (its place or time may have been changed by hand meanwhile)
+  const when = Date.parse(e.t), ll = posOf(e), read = { e: null, ll, when }; let c, late = true; try { c = await captureConditions(ll, when, read); } catch (err) { console.error(err); late = false; c = await captureConditions(null, when); }
+  const open = read.open, did = await pendMend(e, x => { if (!sameWhere(x, e)) return null; const { pend, ...had } = x.cond; return { cond: unread(x.cond) ? c : { ...c, ...had } }; });
   if (did && late && open && !lates.has(e.id)) addLater({ ...e, cond: c }, Object.assign(read, { job: Promise.resolve(c) }), false);   // (a depth or tide still on its way on a weak signal is added when it arrives)
   return did;
 }
@@ -8432,7 +8438,7 @@ async function fastFill(s, when, listed) {   // the place, stored the moment GPS
   try {
     if (near) { let p = await near.one; s.look = false;
       if (!p) { s.miss = true; filling.set(e.id, null); redraw(); if (saved === s) savedTimer(); p = await near.all; }   // (it keeps looking, but nobody has to wait for it: the card goes and the forms open as without GPS)
-      const ll = fixLL(p); if (ll) { s.miss = false; s.acc = p.coords.accuracy; if (s.acc < 100) lastFix = { ll, t: fixTime(p) }; await pendMend(e, placeAs(ll, 'gps')); redraw(); } }
+      const ll = fixLL(p); if (ll) { s.miss = false; s.acc = p.coords.accuracy; if (s.acc < 100) lastFix = { ll, t: fixTime(p) }; await pendMend(e, x => hasPos(x) ? null : placeAs(ll, 'gps')); redraw(); } }
     if (!await pendRead(e)) { await loadCatches(); const x = catches.find(c => c.id === e.id); if (x) Object.assign(e, x); }   // (finished in another tab)
   } catch (err) { console.error(err); s.bad = true; s.look = false; }
   s.done = true; if (saved === s && !$('#savedCard').hidden) { savedDraw(); savedTimer(); }
@@ -8441,7 +8447,7 @@ async function pendFinish() {   // at the start: catches the app was closed on b
   let left = []; try { left = (await DB.all()).filter(e => e.cond && e.cond.pend && !filling.has(e.id)); } catch (err) { return; }
   for (const e of left) {
     const when = Date.parse(e.t), late = GPS_LATE - Math.abs(Date.now() - when); filling.set(e.id, null);
-    try { if (!hasPos(e) && late > 2000) { const p = await gpsNear(askGps(late), when).one; if (p) await pendMend(e, placeAs(fixLL(p), 'gps')); } await pendRead(e); } catch (err) { console.warn('readings', err); }   // (opened again within the minute: its position can still be had)
+    try { if (!hasPos(e) && late > 2000) { const p = await gpsNear(askGps(late), when).one; if (p) await pendMend(e, x => hasPos(x) ? null : placeAs(fixLL(p), 'gps')); } await pendRead(e); } catch (err) { console.warn('readings', err); }   // (opened again within the minute: its position can still be had)
     filling.delete(e.id);
   }
 }
@@ -8474,7 +8480,8 @@ $('#svUndo').onclick = async () => {
   const s = saved; if (!s || s.busy) return; s.busy = true;
   try { const was = (await DB.all()).find(e => e.id === s.e.id); await DB.del(s.e.id); if (JSON.stringify(store.get('logLast', {})) === s.mine) store.set('logLast', s.last); if (saved === s) savedOff(true); await loadCatches();   // (a fish tapped by mistake isn't offered next)
     const msg = `Removed that ${spLow(s.e.species)}`; if (!was) { toast(msg); return; }
-    toastUndo(msg, async () => { try { await DB.put({ ...was, id: 'c' + newId() }); await loadCatches(); toast(`Your ${spLow(was.species)} is back`); pendFinish(); } catch (err) { console.error(err); toast('Couldn’t put it back on this phone.', 5000); } });   // (a new id: a deleted one never comes back; pendFinish: its place and readings, if they were still on their way)
+    const back = async () => { try { await DB.put({ ...was, id: 'c' + newId() }); } catch (err) { console.error(err); toastUndo('Couldn’t put it back on this phone. Tap Undo to try again.', back, 20000); return; } await loadCatches(); toast(`Your ${spLow(was.species)} is back`); pendFinish(); };
+    toastUndo(msg, back);   // (a new id: a deleted one never comes back; pendFinish: its place and readings, if they were still on their way)
   } catch (err) { s.busy = false; toast('Couldn’t undo that on this phone.'); }
 };
 $('#btnCatch').onclick = $('#ndCatch').onclick = logHere;
@@ -9856,8 +9863,9 @@ async function saveSpotHere(from, cross = S.cross) {   // cross: the map's middl
     const ago = lastFix ? Math.round((Date.now() - lastFix.t) / 1000) : NaN; spotLook = false; $('#toast').hidden = true;
     if (placing || form || !$('#spotForm').hidden) return;   // (something else was opened while it looked)
     const old = p ? Date.now() - fixTime(p) : 0;
-    if (p && (old <= GPS_LATE || !(ago < 45))) { ll = L.latLng(p.coords.latitude, p.coords.longitude); if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) }; how = `your ${old > GPS_LATE ? `position ${meAgo(fixTime(p))}` : 'GPS position'}${roughBy(p.coords.accuracy)}`; }
-    else if (ago >= 0 && ago < 45) { ll = lastFix.ll; how = `your GPS position ${ago} seconds ago`; }
+    const newer = !lastFix || !(ago >= 0) || !p || fixTime(p) >= lastFix.t;
+    if (p && (old <= GPS_LATE || (!(ago < 45) && newer))) { ll = L.latLng(p.coords.latitude, p.coords.longitude); if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) }; how = `your ${old > GPS_LATE ? `position ${meAgo(fixTime(p))}` : 'GPS position'}${roughBy(p.coords.accuracy)}`; }
+    else if (ago >= 0 && (ago < 45 || !newer)) { ll = lastFix.ll; how = ago < 100 ? `your GPS position ${ago} seconds ago` : `your position ${meAgo(lastFix.t)}`; }
     else {   // Kyle, Dec 22: without GPS a spot is placed first; the middle of the map is never saved as a place by itself
       placeOnMap({ from: null, say: 'No GPS. Put the pin on your spot', snaps: false, done: at => openSpotForm(at, 'the pin you placed') }); return;
     }
@@ -11898,7 +11906,7 @@ async function load() {
     $('#planPort').innerHTML = opts; $('#planPort').value = S.port; planPortUI();
     $('#port').value = $('#port2').value = S.port;
     buildLines(); buildMarkers(); buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
-    const wet = [loadTides(), loadCurrents(), loadNow()]; loadForecast(); loadAlerts(); loadCatches(); wetGo(wetIn = soon(Promise.allSettled(wet), 15000)); wetIn.then(() => { wetHere = true; pendFinish(); }); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
+    const wet = [loadCurrents(), loadNow()]; loadTides(); loadForecast(); loadAlerts(); loadCatches(); wetGo(wetIn = soon(Promise.allSettled(wet), 45000)); wetIn.then(() => { wetHere = true; pendFinish(); }); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
   } catch (e) {
     console.error(e); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
@@ -12036,7 +12044,7 @@ function fbContext() {
 }
 function fbInfo() {
   const waiting = store.get('fbQueue', []).length;
-  $('#fbInfo').innerHTML = esc(`Sent with it: app version ${VERSION}, your phone (${fbDevice()}) and which screen you were on`
+  $('#fbInfo').innerHTML = esc(`Sent with it: app version ${VERSION}, your phone (${fbDevice()}), its screen size, which screen you were on, how old its data is, whether you’re offline and the time`
       + '. Never your position, where your map is, your spots or your catches.')
     + (CFG.feedbackKey ? '' : '<br>Send opens your share menu: text or email it to whoever sent you the app.')
     + (waiting ? `<br>${waiting} earlier message${waiting > 1 ? 's are' : ' is'} waiting for a connection.` : '');

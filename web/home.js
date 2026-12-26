@@ -550,7 +550,7 @@ window.sfcHomeStart = A => {
     const kmh = at(f.wind); if (kmh == null || !Number.isFinite(+kmh)) return null;
     return { kn: kmh / 1.852, dir: at(f.dir), grid: f.src === 'grid', h: A.fcMadeH(f) };
   }
-  const fcWhy = () => { const key = fcKey(), f = key ? A.fcSaved(key) : null, h = f && Array.isArray(f.wind) ? A.fcMadeH(f) : 0; return h === Infinity ? 'Age unknown' : h > 18 ? 'Over 18 h old' : ''; };   // no station near, and why its forecast isn't shown
+  const fcWhy = () => { const key = fcKey(), f = key ? A.fcSaved(key) : null, h = f && Array.isArray(f.wind) ? A.fcMadeH(f) : 0; return h === Infinity ? 'Age unknown' : h > 18 ? 'Over 18 h old' : h && A.fcKept(f) ? 'Over 12 h old' : ''; };   // no station near, and why its forecast isn't shown
   const why = r => (!A.NOW ? 'Didn’t load' : r && r.stale ? 'Over 12 h old' : 'None nearby');   // short: a cell is a quarter of a phone
   function lineCells(home=false) {
     const p = port(), hp = harborPoint(); if (!p || !hp) return null;

@@ -37,6 +37,7 @@ async def main():
             if gate is not None:
                 async def held(r):
                     try:
+                        if gate.get('only') and not any(x in r.request.url for x in gate['only']): await r.continue_(); return
                         if gate.get('bad'): await r.abort(); return
                         await gate['open'].wait(); await r.continue_()
                     except Exception: pass   # (the page was closed meanwhile)
@@ -78,6 +79,26 @@ async def main():
             await new(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await tapped(pg); await until(pg, "!/Finding/.test(document.querySelector('#svLine').textContent)"); await pg.tap('#svDetails'); await until(pg, "!document.querySelector('#logForm').hidden"); await calm(pg)
             await pg.fill('#lfNotes', 'on the drift'); await pg.tap('#lfSave'); await until(pg, "document.querySelector('#logForm').hidden"); gate['open'].set(); e = await last(pg, lambda e: full(e), 25000)
             check("2_a_note_saved_meanwhile_keeps_the_readings_coming", full(e) and e["notes"] == 'on the drift' and near(e, SEA), e); check("2_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_form():   # the whole form, saved before the data is in
+            async def note(pg, ll): await pg.evaluate("document.querySelector('#lfMove').click()"); await pg.evaluate("document.querySelector('#lfWays [data-way=type]').click()"); await pg.fill('#lfLL', ll); await pg.evaluate("document.querySelector('#lfLLUse').click()")
+            save = lambda pg: pg.evaluate("document.querySelector('#lfSave').click()"); shut = lambda pg: until(pg, "document.querySelector('#logForm').hidden")
+            gate = {'open': asyncio.Event()}; ctx, pg = await page(gate, ready=False); await new(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.tap('#lfMore'); await calm(pg); await pg.evaluate("s => document.querySelector(s).click()", fish("Yellowtail")); await save(pg); await shut(pg)
+            gate['open'].set(); e = await last(pg, full, 25000); check("8_a_catch_from_the_whole_form_gets_its_readings_too", full(e) and near(e, SEA), e); check("8_no_errors", not pg.errs, pg.errs); await ctx.close()
+            # tapped, then its place set by hand while GPS and the data are still on their way: the place by hand stays, with its own water
+            gate = {'open': asyncio.Event()}; ctx, pg = await page(gate, ready=False); await new(pg); await tapped(pg); await pg.evaluate("document.querySelector('#svDetails').click()"); await until(pg, "!document.querySelector('#logForm').hidden"); await calm(pg); await note(pg, '33.50, -118.20'); await save(pg); await shut(pg)
+            await pg.evaluate("__geo.wait() && __geo.go(33.29, -118.27)"); await pg.wait_for_timeout(500); gate['open'].set(); e = await last(pg, full, 25000)
+            check("8_a_place_set_by_hand_meanwhile_stays", near(e, (33.5, -118.2)) and e["src"] == 'typed', e); check("8_and_has_that_places_readings", full(e) and e["cond"]["port"]["nm"] < 25, e["cond"]); await ctx.close()
+            # GPS answered first, then the place was corrected
+            gate = {'open': asyncio.Event()}; ctx, pg = await page(gate, ready=False); await new(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await tapped(pg); await pg.evaluate("document.querySelector('#svDetails').click()"); await until(pg, "!document.querySelector('#logForm').hidden"); await calm(pg); await note(pg, '33.50, -118.20'); await save(pg); await shut(pg)
+            gate['open'].set(); e = await last(pg, full, 25000); check("8_a_place_corrected_meanwhile_too", full(e) and near(e, (33.5, -118.2)) and e["cond"]["port"]["nm"] < 25, e); await ctx.close()
+            # saved with no position on purpose: none is put in
+            gate = {'open': asyncio.Event()}; ctx, pg = await page(gate, ready=False); await new(pg); await pg.evaluate("__geo.no()"); await pg.tap('#lfMore'); await calm(pg); await pg.evaluate("s => document.querySelector(s).click()", fish("Yellowtail")); await save(pg); await shut(pg); n = await pg.evaluate("__geo.n")
+            gate['open'].set(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(2500); e = (await logs(pg))[0]; check("8_saved_without_a_place_none_is_put_in", e["lat"] is None and "pend" not in e["cond"] and await pg.evaluate("__geo.n") == n, e); await ctx.close()
+
+        async def s_slow():   # the chart is here, the buoys and currents take 22 seconds more
+            gate = {'open': asyncio.Event(), 'only': ('currents', 'now.json')}; ctx, pg = await page(gate, ready=False); await new(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await tapped(pg); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(22000)
+            e = (await logs(pg))[0]; check("9_it_goes_on_waiting", e["cond"].get("pend") is True, e); gate['open'].set(); e = await last(pg, full, 25000); check("9_buoys_and_currents_22_seconds_late_are_in", full(e), e); await ctx.close()
 
         async def s_fail():   # the data didn't come at all: the readings wait for the next try, they're not given up for good
             gate = {'open': asyncio.Event(), 'bad': True}; ctx, pg = await page(gate, ready=False)
@@ -129,9 +150,13 @@ async def main():
                 await until(pg, "document.querySelector('#sfPos').checkVisibility()", 14000); t = await T(pg, '#sfPos'); await ctx.close(); return t, n
             t, n = await spot([600, 606, 606]); check("7_an_old_position_is_asked_again_and_says_its_age", n == 2 and 'your GPS position' not in t and '10 minutes ago' in t and "33° 17.400′ N" in t, [t, n])
             t, n = await spot([600, 0]); check("7_a_new_one_is_your_gps_position", n == 2 and t.endswith('your GPS position'), [t, n]); t, n = await spot([600, None]); check("7_no_second_answer_says_the_age", '10 minutes ago' in t and 'your GPS position' not in t, [t, n])
+            ctx, pg = await page(); await pg.evaluate("sfcT.short.fix(33.40, -118.40, 50000)"); await pg.tap('#btnSpot')   # known 50 seconds ago, and the phone hands over one from 10 minutes ago
+            for i in range(2):
+                if await until(pg, "__geo.wait() > 0", 8000): await pg.evaluate("__geo.go(33.30, -118.20, 600)"); await pg.wait_for_timeout(200)
+            await until(pg, "document.querySelector('#sfPos').checkVisibility()", 14000); t = await T(pg, '#sfPos'); check("7_the_newest_known_place_is_taken", "33° 24.000′ N" in t and 'seconds ago' in t, t); await ctx.close()
             t, n = await spot([3]); check("7_a_fresh_one_is_as_before", n == 1 and t.endswith('your GPS position'), [t, n]); t, n = await spot([120, 120]); check("7_a_fast_clock_is_no_age", n == 2 and t.endswith('your GPS position'), [t, n])
 
-        for f in (s_weak, s_weak_details, s_fail, s_run, s_clock, s_more, s_spot):
+        for f in (s_weak, s_weak_details, s_form, s_slow, s_fail, s_run, s_clock, s_more, s_spot):
             if ONLY and f.__name__ not in ONLY: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:400])

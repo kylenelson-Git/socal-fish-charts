@@ -132,8 +132,15 @@ async def main():
             for name, live, shown in (('2_hours_ahead', FIX + 2 * H, False), ('an_hour_ago', FIX - 1 * H, True)):
                 f = Phone([]); f.live = live; await f.open(b, port=2); await f.go('plan'); await f.pg.wait_for_timeout(300); await f.pg.evaluate("sfcHome('show', 'plan')"); ok = await f.until("/Live wind/.test(document.querySelector('#liveWind').textContent)", 4000); check(f"8_a_live_station_{name}", ok == shown, await f.pg.evaluate("document.querySelector('#liveWind').textContent.slice(0, 300)")); await f.ctx.close()
 
+        async def s_zones():   # past the coastal forecast zones there are no warnings to check, and the map's panel says so
+            f = await Phone().open(b); await f.go('map'); say = lambda a, o: f.pg.evaluate("async ([a, o]) => { sfcT.num.tap(a, o); await new Promise(r => setTimeout(r, 700)); const z = document.querySelector('#rdZone'), t = z && z.checkVisibility() ? z.innerText.replace(/\\s+/g, ' ').trim() : ''; return t; }", [a, o])
+            for name, at, on in (('tanner', (32.697, -119.130), True), ('butterfly', (32.3567, -118.2583), True), ('south_of_san_clemente_island', (32.5037, -118.6811), True), ('dana_point', (33.42, -117.75), False), ('catalina', (33.29, -118.27), False), ('mexico', (32.30, -117.55), False), ('san_diego_bay', (32.62, -117.12), False), ('on_san_clemente_island', (32.90, -118.48), False)):
+                t = await say(*at); check(f"9_{name}", ('No warnings here: this is past the coastal forecast zones' in t and 'offshore forecast' in t) if on else t == '', t)
+                if name == 'tanner': await shot(f, '9-readings-tanner')
+            check("9_no_errors", not f.errs, f.errs); await f.ctx.close()
+
         only = sys.argv[2:]
-        for name, job in (('station', s_station), ('fit', s_fit), ('model', s_model), ('hour', s_hour), ('marine', s_marine), ('future', s_future)):
+        for name, job in (('station', s_station), ('fit', s_fit), ('model', s_model), ('hour', s_hour), ('marine', s_marine), ('future', s_future), ('zones', s_zones)):
             if only and name not in only: continue
             try: await job()
             except Exception as e: check(f"{name}_ran_to_the_end", False, repr(e))

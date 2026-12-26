@@ -126,6 +126,10 @@ async def main():
             if ok: await pg.tap('#toast .undo'); await pg.wait_for_timeout(800)
             check("3_the_removed_note_puts_it_back", ok and gone == 1 and strip(await logs(pg)) == was and 'is back' in await T(pg, '#toast'), [ok, gone, await logs(pg), await T(pg, '#toast')])
             await pg.wait_for_timeout(1500); check("3_once_and_on_the_map", len(await logs(pg)) == 2 and await pg.evaluate("document.querySelectorAll('#map .ck').length") == 2); await ctx.close()
+            ctx, pg = await page(); await new(pg); await tapped(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await filled(pg); was = strip(await logs(pg)); await calm(pg); await pg.tap('#svUndo'); await until(pg, "document.querySelector('#toast .undo')", 3000)   # the phone refuses to save it at first: it can be tried again
+            await pg.evaluate("(() => { const p = IDBObjectStore.prototype.put; window.__full = true; IDBObjectStore.prototype.put = function (...a) { if (window.__full) throw new DOMException('full', 'QuotaExceededError'); return p.apply(this, a); }; })()"); await pg.tap('#toast .undo'); await pg.wait_for_timeout(800); t = await T(pg, '#toast'); ok = await see(pg, '#toast .undo'); await pg.evaluate("window.__full = false")
+            if ok: await pg.tap('#toast .undo'); await pg.wait_for_timeout(800)
+            check("3_not_put_back_it_can_be_tried_again", ok and 'Couldn’t put it back' in t and strip(await logs(pg)) == was, [ok, t, await logs(pg)]); await ctx.close()
             ctx, pg = await page(); await new(pg); await tapped(pg); await calm(pg); await pg.tap('#svUndo'); ok = await until(pg, "document.querySelector('#toast .undo')", 3000)   # before GPS answered: it's still looked for
             if ok: await pg.tap('#toast .undo'); await pg.wait_for_timeout(500); await pg.evaluate("__geo.go(33.29, -118.27)");
             for _ in range(90):
