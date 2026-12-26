@@ -421,8 +421,28 @@ def check_storms(d, live=False):
     return p
 
 
+def history_with_live_chart():
+    """The past-day maps (history.json) belong to the chart they were built with. When the live site's app.json goes out again (the
+    build failed, or the gate refused its chart), so does the live site's history.json. One that can't be had, can't be read or is
+    from another build is left out, with one warning: the app then says the past days aren't available. Never fails the build."""
+    path, why = os.path.join(DATA, "history.json"), None
+    try:
+        old = live_copy("history.json")
+        with open(os.path.join(DATA, "app.json")) as src: built = json.load(src)["built"]
+        d = json.loads(old) if old is not None else None
+        if d is None: why = "no copy on the live site to go with it"
+        elif not isinstance(d.get("days"), list) or not d["days"]: why = "the live copy has no days in it"
+        elif d.get("built") != built: why = f"the live copy is from another build ({d.get('built')})"
+        else:
+            with open(path, "wb") as out: out.write(old)
+    except Exception as e: why = f"no usable live copy ({type(e).__name__})"  # noqa: BLE001
+    if not why: print("history.json: the live site's copy, to go with its chart"); return
+    if os.path.exists(path): os.remove(path)   # the refused build's own, or half a file
+    warn(f"history.json: {why}: left out of this update; the app goes without the past days until a good build")
+
+
 def main():
-    dry = "--dry" in sys.argv; failed = 0; stop = False
+    dry = "--dry" in sys.argv; failed = 0; stop = False; live_chart = os.path.exists("build_failed")   # (daily.yml's mark: app.json is already the live one)
     for name, fn, required in (("app.json", check_app, True), ("currents.json", check_currents, False), ("now.json", check_now, False),
                                ("wind.json", check_wind, False), ("bait.json", check_bait, False),
                                ("landings.json", check_landings, False), ("curfc.json", check_curfc, False), ("pastcur.json", check_pastcur, False),
@@ -473,9 +493,10 @@ def main():
         if old_ok:
             with open(path, "wb") as out: out.write(old)
             warn(f"{name}: kept the last good copy from the live site")
-            if name == "app.json": open("gate_kept_app", "w").write("1")   # heads.py then says the chart isn't from this run
+            if name == "app.json": live_chart = True; open("gate_kept_app", "w").write("1")   # heads.py then says the chart isn't from this run
         elif required: stop = True; warn(f"{name}: no good copy on the live site either. Nothing is published this run: the live site keeps what it has")   # v0.18.4: was "publishing the new one anyway"
         else: os.remove(path); warn(f"{name}: left out of this update; the app hides it until a good copy arrives")
+    if live_chart and not dry and not stop and os.environ.get("SFC_LANE") not in ("quick", "hourly"): history_with_live_chart()   # (those lanes took both files from the live site already: lanes.py)
     print(f"publish checks done: {failed} file(s) failed")
     if stop: sys.exit(1)   # fails the build before the deploy step
 
