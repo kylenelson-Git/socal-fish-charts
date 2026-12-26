@@ -336,7 +336,7 @@ function attach(A) {
         if (ours() && far(s.at, D.nav).ft < 1500) { A.stopNav(); if (card.hidden && document.body.dataset.sec === 'map' && !document.querySelector('body > :is(.card, #logForm, #fbForm):not([hidden])')) { raise(); return; } } }
       if (s.st === 'drift' && D.was !== 'drift' && !A.held()) frameSoon(); D.was = s.st;
       if (D.mode === 'next' && last && last[0].t === D.used) { D.pass = last; if (D.nextHand && s.st === 'engine') D.nextHand = false; } }
-    if (D.watch && now() - (D.kept || 0) > 9000) {
+    if (D.watch && D.watch.seen && now() - (D.kept || 0) > 9000) {
       // An End in another tab can reach storage before its event reaches this timer.
       if (D.stored && !A.kept()) { close(false); return; }
       D.kept = now();
