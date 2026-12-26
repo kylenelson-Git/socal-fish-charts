@@ -121,3 +121,14 @@ html[data-sd="nv"] #hlog .hlpast { color: var(--pg-ink); }   /* small print: Red
 /* Night vision: what the user typed can hold emoji, which phones draw in full color; through the red filter, as slice 1's rows (home.css) */
 html[data-sd="nv"] #hlog :is(.hldtitle, .hldsub, .hlogcond dd, .hldmore dd, .hlsmv, .hlsmrow li, .hlphead, .hlpr .hlprl) { filter: url(#sdnv); }
 @media (max-width: 360px) { #hlog .hlogtabs button { font-size: 14px; letter-spacing: .03em; } #hlog h1 { font-size: 30px; } #hlog .hldet { padding-left: 0; } #hlog .hlogph { width: 52px; height: 52px; } #hlog .hldhero { width: 100%; height: 150px; } #hlog .hlpr { grid-template-columns: minmax(80px, 7em) 1fr auto; } }
+
+/* ---------- iPads (Kyle, Dec 25, 2026): the Log book ----------
+   Larger words on the page's own scale: upright as wide as the screen, on its side one larger column (home.css has the other pages). 601 points of height: no phone gets any of it. */
+@media (min-width: 700px) and (min-height: 601px) {
+  #hlog { --pz: 1.1; } #hlog > * { zoom: var(--pz); max-width: none; }
+  #hlog .hlogdue { margin-left: auto; margin-right: auto; }   /* the reminder lines up with the page */
+}
+@media (min-width: 800px) and (min-height: 601px) { #hlog { --pz: 1.2; } }
+@media (min-width: 1000px) and (min-height: 601px) { #hlog { --pz: 1.4; } }
+@media (min-width: 900px) and (min-height: 601px) and (orientation: landscape) { #hlog { --pz: 1.1; } #hlog > * { max-width: 680px; } }
+@media (min-width: 1300px) and (min-height: 601px) and (orientation: landscape) { #hlog { --pz: 1.25; } }
