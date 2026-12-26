@@ -310,7 +310,7 @@ async def main():
             for k, want in (("blank", True), (None, True), ("slopes", False)):
                 ctx, pg = await page(pic=k, state={"mode": "gray", "tone": "relief"}); await at(pg, OFFSHORE, 8); await pg.wait_for_timeout(1200); n = await pg.evaluate("document.querySelectorAll('.coarseDepth').length"); check(f"the_backup_bottom_shows_{k}", bool(n) == want, n); await close(ctx, pg, f"backup_{k}")
         async def match():   # water that matches (Kyle, Dec 25, 2026): what fits every pick keeps its color, the rest turns gray, and no reading never fits
-            ctx, pg = await page(files={"app": gappy}); check("match_is_off_in_the_app", "match: false," in await pg.evaluate("fetch('app.js').then(r => r.text())")); await at(pg, OFFSHORE, 9)
+            ctx, pg = await page(files={"app": gappy}); check("match_is_off_in_the_app", re.search(r"\bmatch: ?(false|!1),", await pg.evaluate("fetch('app.js').then(r => r.text())")) is not None); await at(pg, OFFSHORE, 9)
             async def pick(q, z=None):
                 await pg.evaluate("q => sfcT.maps.pick(q)", q); await pg.wait_for_timeout(200); await until(pg, "sfcT.maps.settled()"); await pg.wait_for_timeout(200); return await pg.evaluate("sfcT.maps.matched()")
             def judge(n, r, fits, sure, both=True):   # fits: does it match by its own numbers; sure: far enough from the edge of a pick that rounding can't matter
