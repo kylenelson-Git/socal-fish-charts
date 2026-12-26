@@ -4509,43 +4509,89 @@ function qcLine() {   // what the automatic checks threw out in this update
 // ---------- NWS wind and wave forecast for a point just off the harbor (api.weather.gov) ----------
 const isoDur = s => { const m = /P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(s || '') || []; return ((+m[1] || 0) * 24 + (+m[2] || 0)) * 3600e3 + (+m[3] || 0) * 6e4; };
 var fcTried = '', fcLast = null, windTried = false;   // Home's next days: the harbor whose forecast was last tried, and whether the wind map was: before that it's loading, after it (with nothing to show) there is no forecast
-var fcOkAt = 0, windOkAt = 0;   // fixes-data: when the forecast and the wind map last loaded (Refresh says only what it reached; var: read before this line runs is 0, not an error)
+var windOkAt = 0;
+const forecastKey = port => { const p = harborPoint(3, port); return p && `fc.${p.lat},${p.lng}`; };
+const forecastCopy = key => fcLast?.key === key ? fcLast.data : store.get(key, null);
+const gridChecks = new Map();
+async function forecastGrid(p, current) {
+  const pos = `${p.lat},${p.lng}`, key = 'fcgrid.' + pos, date = 'fcgridAt.' + pos, check = 'fcgridCheck.' + pos;
+  const valid = u => typeof u === 'string' && u.startsWith('https://api.weather.gov/gridpoints/');
+  const saved = store.get(key), at = store.get(date), now = Date.now();
+  let grid = valid(saved) ? saved : null, looked = false;
+  async function lookup() {
+    if (looked || !current() || nwsPaused()) return null;
+    looked = true;
+    if (grid) {
+      const last = gridChecks.get(pos) ?? store.get(check);
+      if (Number.isFinite(last) && now >= last && now - last < 3600e3) return null;
+      gridChecks.set(pos, now); store.set(check, now);
+    }
+    const pt = await getJSON('https://api.weather.gov/points/' + pos, NWS_H);
+    const url = pt?.properties?.forecastGridData;
+    if (!current() || !valid(url)) return null;
+    if (store.set(key, url)) store.set(date, Date.now());
+    return url;
+  }
+  if (!grid || !Number.isFinite(at) || at > now || now - at > 30 * 864e5) {
+    grid = await lookup().catch(() => null) || grid;
+  }
+  while (grid && current()) {
+    try {
+      const pr = (await getJSON(grid, NWS_H))?.properties;
+      if (Array.isArray(pr?.windSpeed?.values) && pr.windSpeed.values.some(v => Number.isFinite(v?.value))) return pr;
+    } catch (e) {
+      if (!(e.status >= 400 && e.status < 500) || e.status === 403 || e.status === 429) throw e;
+    }
+    const next = await lookup();
+    if (!next || next === grid) break;
+    grid = next;
+  }
+  throw new Error('No wind forecast');
+}
 async function loadForecast(force, port = SP.ports[S.port]) {
   const p = harborPoint(3, port); if (!port || !p) return;
-  // Trip-only requests may populate their own cache, never Today's forecast or its freshness indicator.
+  const key = forecastKey(port), cached = forecastCopy(key), here = () => key === forecastKey(SP.ports[S.port]);
+  // Trip-only requests populate their own cache. A new harbor list can have the same positions.
   const publish = data => {
-    store.set(key, data); fcLast = { key, data };   // (Home reads this one first: with the phone's storage full the saved copy stays old)
-    if (port !== SP.ports[S.port]) { if (lastPlan && lastPlan.port === port) planNewer(); return; }
-    fcTried = key; fcOkAt = Date.now(); renderForecast(data); planDaysUI(); planNewer();
+    store.set(key, data);
+    if (!here()) { if (lastPlan && forecastKey(lastPlan.port) === key) planNewer(); return data; }
+    fcLast = { key, data };   // Home also has this copy when storage is full
+    fcTried = key; renderForecast(data); planDaysUI(); planNewer();
+    return data;
   };
-  const key = `fc.${p.lat},${p.lng}`, cached = store.get(key, null);
   if (port.mx) {   // (made: when the wind map itself was built, so the Plan can tell how old this copy is, v0.18.4) no NWS point forecast in Mexico: the wind map's copy for the same spot (the NHC's offshore grids), saved where the plan looks
     const g = wxAsForecast(p);
     // fixes-data (Dec 14): saved with the wind map's own build time as both at and made (never Date.now()), so Home, the Plans page and the
     // Plan all see how old this copy really is; a wind map with no build time counts as old
     const made = W && Date.parse(W.built) || 0;
-    if (g) { const data = { at: made, made, src: 'grid', updated: W.built, ...g }; publish(data); }
-    else if (port !== SP.ports[S.port]) return;
+    if (g) { const data = publish({ at: made, made, src: 'grid', updated: W.built, ...g }); if (here()) renderMarine(); return data; }
+    else if (!here()) return;
     else if (cached && cached.src === 'grid') renderForecast(cached, true);
     else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = W ? 'The wind map has no forecast for this harbor right now.' : 'Loading the wind map…'; }
-    if (port === SP.ports[S.port]) renderMarine(); return;
+    if (here()) renderMarine(); return;
   }
-  if (cached && !force && Date.now() - cached.at < 3600e3) { if (port === SP.ports[S.port]) renderForecast(cached); return; }   // (Refresh always forces, so this never counts as checked)
-  try {
-    let grid = store.get(`fcgrid.${p.lat},${p.lng}`, null);
-    const H = { headers: { Accept: 'application/geo+json' } };
-    if (!grid) { const pt = await fetch(`https://api.weather.gov/points/${p.lat},${p.lng}`, H).then(r => r.json()); grid = pt.properties.forecastGridData; store.set(`fcgrid.${p.lat},${p.lng}`, grid); }
-    const pr = (await fetch(grid, H).then(r => r.json())).properties;
-    const ser = k => ((pr[k] && pr[k].values) || []).map(v => { const [a, b] = v.validTime.split('/'); return [Date.parse(a), isoDur(b), v.value]; });
-    const data = { at: Date.now(), updated: pr.updateTime, wind: ser('windSpeed'), gust: ser('windGust'), dir: ser('windDirection'), wave: ser('waveHeight'), per: ser('wavePeriod'), swell: ser('primarySwellHeight'), swellDir: ser('primarySwellDirection') };
-    publish(data);
-  } catch (e) { if (port !== SP.ports[S.port]) return; fcTried = key; homeHook('draw'); if (cached) renderForecast(cached, true); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; } }
+  if (!weatherRequests.has(key) && cached && !force && !nwsPaused() && Date.now() - cached.at < 3600e3) {
+    if (here()) renderForecast(cached); return;
+  }
+  return weatherAsk(key, async current => {
+    try {
+      const pr = await forecastGrid(p, current);
+      if (!current()) return;
+      const ser = k => ((pr[k] && pr[k].values) || []).map(v => { const [a, b] = v.validTime.split('/'); return [Date.parse(a), isoDur(b), v.value]; });
+      const data = { at: Date.now(), updated: pr.updateTime, wind: ser('windSpeed'), gust: ser('windGust'), dir: ser('windDirection'), wave: ser('waveHeight'), per: ser('wavePeriod'), swell: ser('primarySwellHeight'), swellDir: ser('primarySwellDirection') };
+      if (data.wind.some(([t, duration, speed]) => Number.isFinite(t) && duration > 0 && Number.isFinite(speed))) return publish(data);
+    } catch (e) { /* use the saved forecast */ }
+    if (!current() || !here()) return;
+    fcTried = key; homeHook('draw');
+    if (cached) renderForecast(cached, true);
+    else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; }
+  });
 }
 // the harbor's wind forecast and the marine text again, unless they're under an hour old: on return, every half hour on screen, and when the Wind card is opened (requirement W1)
-let windAsk = null, fcStale = false;
+let fcStale = false;
 function freshWind(card) {
   const port = SP.ports[S.port], from = !card && lastPlan && Date.now() < lastPlan.fresh?.end && lastPlan.port !== port ? lastPlan.port : null; if (!port) return Promise.resolve();   // from: an open plan's own harbor, when it isn't Home's
-  return windAsk || (windAsk = Promise.all([card && port.mx ? loadWind().then(() => loadForecast()) : loadForecast(), mfAsked ? loadMarine(false, 3600e3) : null, from ? loadForecast(false, from) : null]).catch(() => { /* what's saved stays */ }).finally(() => { windAsk = null; }));
+  return Promise.all([card && port.mx ? loadWind().then(() => loadForecast()) : loadForecast(), mfAsked ? loadMarine(false, 3600e3) : null, from ? loadForecast(false, from) : null]).catch(() => { /* what's saved stays */ });
 }
 function renderForecast(f, stale) {
   const port = SP.ports[S.port]; if (!port) return; fcStale = !!stale;
@@ -5212,8 +5258,8 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
 }
 async function planForecast(port) {   // the same NWS forecast the Today tab shows; fetched again if it's over 3 hours old
   const p = harborPoint(3, port); if (!p) return null;
-  const key = `fc.${p.lat},${p.lng}`; let f = store.get(key, null);
-  if (!f || Date.now() - f.at > 3 * 3600e3) { await loadForecast(true, port); f = store.get(key, null); }
+  const key = `fc.${p.lat},${p.lng}`; let f = forecastCopy(key);
+  if (weatherRequests.has(key) || !f || Date.now() - f.at > 3 * 3600e3) f = await loadForecast(true, port) || forecastCopy(key);
   return f;
 }
 // a range in the planner's words: "6–9", and one number when its two ends are the same ("wind 8 kn", never "8–8 kn")
@@ -6590,7 +6636,49 @@ $('#planDays').addEventListener('change', e => { if (e.target.id === 'planDate' 
 
 // ---------- live weather: NWS marine warnings, the NWS marine forecast and live wind (api.weather.gov, NOAA CO-OPS) ----------
 const NWS_H = { headers: { Accept: 'application/geo+json' } };
-const getJSON = (u, o) => fetch(u, o).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
+// A stuck request's callers follow its replacement, even if the first request never answers.
+const weatherRequests = new Map();
+const stillAsking = at => Date.now() >= at && Date.now() - at < 15000;
+function weatherAsk(key, ask) {
+  const old = weatherRequests.get(key);
+  if (old && stillAsking(old.at)) return old.promise;
+  const request = { at: Date.now() }, current = () => weatherRequests.get(key) === request;
+  request.promise = new Promise((resolve, reject) => { request.resolve = resolve; request.reject = reject; });
+  weatherRequests.set(key, request);
+  if (old) old.resolve(request.promise);
+  ask(current).finally(() => { if (current()) weatherRequests.delete(key); }).then(request.resolve, request.reject);
+  return request.promise;
+}
+
+let nwsUntil = 0;
+function nwsPauseEnd() {
+  const now = Date.now(), valid = t => Number.isFinite(t) && t > now && t - now <= 3600e3 ? t : 0;
+  return nwsUntil = Math.max(valid(nwsUntil), valid(store.get('nwsPause')));
+}
+const nwsPaused = () => nwsPauseEnd() > 0;
+function pauseNws(r) {
+  const now = Date.now(), after = r.headers.get('Retry-After')?.trim();
+  let ms = r.status === 403 ? 3600e3 : 600e3;
+  if (/^\d+$/.test(after)) ms = Number(after) * 1000;
+  else if (after && /[a-z]/i.test(after) && Number.isFinite(Date.parse(after))) ms = Date.parse(after) - now;
+  nwsUntil = Math.max(nwsPauseEnd(), now + Math.max(0, Math.min(ms, 3600e3)));
+  store.set('nwsPause', nwsUntil);
+  if (nwsUntil > now && !homeMx()) {
+    if (mfAsked) renderMarine();
+    const key = forecastKey(SP.ports[S.port]), copy = key && forecastCopy(key);
+    if (copy) renderForecast(copy, true);
+  }
+}
+async function getJSON(u, o) {
+  const nws = u.startsWith('https://api.weather.gov/');
+  if (nws && !u.startsWith('https://api.weather.gov/alerts/') && nwsPaused()) throw new Error('Waiting for NWS');
+  const r = await fetch(u, o);
+  if (!r.ok) {
+    if (nws && (r.status === 403 || r.status === 429)) pauseNws(r);
+    const error = new Error('HTTP ' + r.status); error.status = r.status; throw error;
+  }
+  return r.json();
+}
 const MZ = {   // NWS marine forecast zones that cover the app
   PZZ740: 'Inside 10 nm, San Mateo Point to Mexico', PZZ745: '10 to 60 nm off San Diego County, incl. San Clemente Island',
   PZZ655: 'Inner waters, Point Mugu to San Mateo Point, incl. Catalina', PZZ676: 'Outer waters, Santa Cruz Island to San Clemente Island, to 60 nm',
@@ -6626,7 +6714,18 @@ try {
     alertSeen=Safety.seenFrom(sv.seen,ALERTS,now);
   }
 } catch(e) {}
-async function loadAlerts() {
+let alertRetryAt = 0, alertRetryTimer = 0;
+function retryAlerts() {
+  if (alertRetryAt && Date.now() >= alertRetryAt && document.visibilityState === 'visible') loadAlerts();
+}
+function loadAlerts(manual = false) {
+  if (homeMx()) return Promise.resolve(false);
+  const retry = !!alertRetryAt && !manual;
+  if (retry && (Date.now() < alertRetryAt || document.visibilityState !== 'visible')) return Promise.resolve(false);
+  clearTimeout(alertRetryTimer); alertRetryAt = 0;
+  return weatherAsk('alerts', () => checkAlerts(retry));
+}
+async function checkAlerts(retry) {
   const request=++alertRequest, started=Date.now(); alertsAsked=started; alertsBusy=true;
   // no answer in 15 seconds: it isn't given up on, but until it comes the screens say warnings weren't checked
   const slow=setTimeout(()=>{ if(!alertsTried) { alertsLate=true; renderAlerts(); } },15000);
@@ -6652,10 +6751,15 @@ async function loadAlerts() {
   } catch(e) {
     if(request!==alertRequest)return;
     alertsFailed=true;
+    if (!retry && (e.status===403 || e.status===429)) {
+      alertRetryAt = Date.now() + 60000;
+      alertRetryTimer = setTimeout(retryAlerts, 60000);
+    }
   } finally { clearTimeout(slow); if(request===alertRequest)alertsBusy=false; }
   alertsTried=true;
   renderAlerts();
   refreshPlanWarnings();
+  return !alertsFailed && !partialAlerts && !alertDamage;
 }
 const mineAlert = a => !a.zones.length || a.zones.some(z => portZones().includes(z));
 // Keep the imminent event and one other distinct event on Home, even if
@@ -6863,15 +6967,22 @@ const MF = {}; let mfPick = 0, mfAsked = false;
 const issuedMs = (v, ref) => { const t = Date.parse(v), now = ref === undefined ? Date.now() : ref; return now != null && Number.isFinite(now) && Number.isFinite(t) && t - now >= 36e5 && t - 12 * 36e5 <= now && /T(1[2-9]|2\d):/.test(String(v)) ? t - 12 * 36e5 : t; };
 async function loadMarine(force, keep = 30 * 60e3) {
   mfAsked = true;
-  await Promise.all(portZones().map(async z => {
-    const c = store.get(`mf.${z}`, null);
-    if (c && !force && Date.now() - c.at < keep) { MF[z] = c; return; }
-    try {
-      const p = (await getJSON(`https://api.weather.gov/zones/coastal/${z}/forecast`, NWS_H)).properties || {};
-      if (!(p.periods || []).length) throw new Error('no periods');
-      MF[z] = { at: Date.now(), updated: p.updated, periods: p.periods.slice(0, 6).map(x => [String(x.name || ''), String(x.detailedForecast || '')]) };
-      store.set(`mf.${z}`, MF[z]);
-    } catch (e) { if (c) MF[z] = { ...c, stale: true }; }
+  await Promise.all(portZones().map(z => {
+    const key = 'mf.' + z, c = MF[z] || store.get(key, null);
+    if (!weatherRequests.has(key) && c && !force && Date.now() - c.at < keep) {
+      MF[z] = nwsPaused() ? { ...c, stale: true } : c; return;
+    }
+    return weatherAsk(key, async current => {
+      if (c) MF[z] = c;
+      renderMarine();
+      try {
+        const p = (await getJSON('https://api.weather.gov/zones/coastal/' + z + '/forecast', NWS_H)).properties || {};
+        if (!current()) return;
+        if (!p.periods?.length) throw new Error('no periods');
+        MF[z] = { at: Date.now(), updated: p.updated, periods: p.periods.slice(0, 6).map(x => [String(x.name || ''), String(x.detailedForecast || '')]) };
+        store.set(key, MF[z]);
+      } catch (e) { if (current() && c) MF[z] = { ...c, stale: true }; }
+    }).then(renderMarine);
   }));
   renderMarine();
 }
@@ -6881,10 +6992,13 @@ function renderMarine() {
   if (watersLost()) { el.innerHTML = `<p class="fine">${loadBad ? 'The NWS marine forecast needs the list of harbors, and it didn’t load.' : 'Loading the NWS marine forecast…'}</p>`; return; }
   if (!zones.length) { el.innerHTML = '<p class="fine">The NWS writes no zone forecast for Mexican waters. The wind and seas above are the National Hurricane Center’s offshore forecast.</p>'; return; }
   $$('#mfZone button').forEach(b => b.classList.toggle('on', +b.dataset.z === mfPick));
-  if (!f) { el.innerHTML = `<p class="fine">${navigator.onLine === false ? 'The NWS marine forecast needs a connection.' : 'Loading the NWS marine forecast…'}</p>`; return; }
+  if (!f) {
+    el.innerHTML = '<p class="fine">' + (weatherRequests.has('mf.' + z) && !nwsPaused() ? 'Loading the NWS marine forecast…' : 'Couldn’t load the NWS marine forecast right now.') + '</p>';
+    return;
+  }
   el.innerHTML = f.periods.slice(0, 4).map(([n, t]) => { const [main, wave] = t.split(/Wave Detail:/i);
     return `<p><b>${esc(n)}:</b> ${esc(main.trim())}${wave ? `<br><span class="fine">Wave detail: ${esc(wave.trim())}</span>` : ''}</p>`; }).join('')
-    + `<p class="fine">${esc(MZ[z])} (${z}), issued ${f.updated && Number.isFinite(issuedMs(f.updated, f.at)) ? esc(fmtStamp.format(new Date(issuedMs(f.updated, f.at)))) : '—'}${f.stale ? ' · saved copy, no connection' : ''}. <a href="https://forecast.weather.gov/shmrn.php?mz=${z.toLowerCase()}" target="_blank" rel="noopener noreferrer">Full forecast</a></p>`;
+    + `<p class="fine">${esc(MZ[z])} (${z}), issued ${f.updated && Number.isFinite(issuedMs(f.updated, f.at)) ? esc(fmtStamp.format(new Date(issuedMs(f.updated, f.at)))) : '—'}${f.stale || nwsPaused() ? (navigator.onLine === false ? ' · saved copy, no connection' : ' · saved copy, couldn’t check just now') : ''}. <a href="https://forecast.weather.gov/shmrn.php?mz=${z.toLowerCase()}" target="_blank" rel="noopener noreferrer">Full forecast</a></p>`;
 }
 $('#mfZone').onclick = e => { const b = e.target.closest('button[data-z]'); if (!b) return; mfPick = +b.dataset.z; renderMarine(); };
 
@@ -6894,11 +7008,12 @@ const LIVE_ST = [['KNZY', 'North Island, Point Loma', 32.6908, -117.2089, 'nws']
   ['9410840', 'Santa Monica Pier', 34.0083, -118.5, 'nos'], ['KAVX', 'Catalina airport, 1,580 ft up', 33.4042, -118.4146, 'nws'],
   ['KNUC', 'San Clemente Island', 33.0218, -118.5827, 'nws'], ['KNSI', 'San Nicolas Island', 33.2338, -119.4559, 'nws'],
   ['9411340', 'Santa Barbara harbor', 34.4046, -119.6925, 'nos'], ['KSBA', 'Santa Barbara airport', 34.4261, -119.8436, 'nws'], ['KOXR', 'Oxnard airport', 34.2006, -119.2031, 'nws']];   // v0.18.2: up the coast
-let LIVE = [], liveAt = 0, liveBusy = null;
+let LIVE = [], liveAt = 0;
 const val = o => o && o.value != null && !/^[XQB]$/.test(o.qualityControl || '') ? o.value : null;   // skip readings NWS quality control rejected or questioned
 async function liveObs([id, name, lat, lon, src]) {
   try {
     if (src === 'nws') {
+      if (homeMx()) return null;
       const p = (await getJSON(`https://api.weather.gov/stations/${id}/observations/latest`, NWS_H)).properties, kmh = val(p.windSpeed);
       if (kmh == null) return null;
       return { id, name, lat, lon, live: true, t: Date.parse(p.timestamp), kn: kmh / 1.852, dir: val(p.windDirection), gust: val(p.windGust) != null ? val(p.windGust) / 1.852 : null,
@@ -6910,14 +7025,19 @@ async function liveObs([id, name, lat, lon, src]) {
   } catch (e) { return null; }
 }
 function loadLive(force) {
-  if (liveBusy) return liveBusy;
-  if (!force && LIVE.length && Date.now() - liveAt < 10 * 60e3) return Promise.resolve();
-  liveBusy = Promise.all(LIVE_ST.map(liveObs)).then(got => {
+  if (!weatherRequests.has('live') && !force && LIVE.length && Date.now() - liveAt < 10 * 60e3) return Promise.resolve();
+  return weatherAsk('live', async current => {
+    const got = await Promise.all(LIVE_ST.map(liveObs));
+    if (!current()) return;
     const ok = got.filter(o => o && Number.isFinite(o.t) && Number.isFinite(o.kn) && o.kn >= 0 && o.kn <= 80 && Date.now() - o.t < 4 * 3600e3);
     for (const o of ok) if (o.gust != null && (o.gust < o.kn || o.gust > 100)) o.gust = null;
-    if (ok.length) { LIVE = ok; liveAt = Date.now(); }
-  }).finally(() => { liveBusy = null; renderNow(); drawWx(); });
-  return liveBusy;
+    if (ok.length) liveAt = Date.now();
+    if (nwsPaused()) {
+      for (const o of LIVE) if (o.id.startsWith('K') && Date.now() - o.t < 4 * 3600e3 && !ok.some(x => x.id === o.id)) ok.push(o);
+      LIVE = ok;
+    } else if (ok.length) LIVE = ok;
+    renderNow(); drawWx();
+  });
 }
 const wcls = kn => kn == null ? '' : kn < 10 ? 'w0' : kn < 15 ? 'w1' : kn < 20 ? 'w2' : 'w3';
 const windArrow = d => d == null ? '' : `<svg viewBox="0 0 12 12" style="transform:rotate(${(d + 180) % 360}deg)" aria-hidden="true"><path d="M6 1v9M2.6 4.4 6 1l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
@@ -12081,11 +12201,12 @@ async function pullWhole(u, opt) {
     return new Response(new Blob(got), { status: r.status, headers: r.headers });
   } finally { clearTimeout(t); }
 }
-async function load() {
+async function load(refresh = false) {
+  let forecast;
   const harbors = pullWhole('data/spots.json').then(r => r.json());
   harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); renderAlerts(); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
   if (!D) try { renderAlerts(); } catch (e) { console.error(e); }   // a warning saved on the phone leads from the start
-  const slow = setTimeout(() => { if (!D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
+  const slow = setTimeout(() => { if (!refresh && !D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
   try {
     const [a, b] = await Promise.all([sea('app', { cache: 'no-cache' }).then(chartFrom).catch(e => { if (e.no) return null; throw e; }), harbors]);
     D = a; if (D) setChart(D); else if (!CH) await soon(chartAlone(), 4000); SP = b;   // (4 seconds at most: a later one is drawn when it comes)
@@ -12100,23 +12221,29 @@ async function load() {
     $('#planPort').innerHTML = opts; $('#planPort').value = S.port; planPortUI();
     $('#port').value = $('#port2').value = S.port;
     if (CH) buildLines(); buildMarkers(); if (D) buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); if (D) renderToday(); else paintStamp(); planFormUI(); computeRange(); apply(); water.redraw(); drawBorder();
-    const wet = [loadTides(), loadCurrents(), loadNow()]; loadForecast(); loadAlerts(); loadCatches(); soon(Promise.allSettled(wet), 15000).then(pendFinish); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
+    const wet = [loadTides(), loadCurrents(), loadNow()]; forecast = loadForecast(refresh); if (!refresh) loadAlerts(); loadCatches(); soon(Promise.allSettled(wet), 15000).then(pendFinish); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
   } catch (e) {
     console.error(e); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
     loadBad = true;
     toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
     try { renderAlerts(); } catch (err) { console.error(err); $('#stamp').textContent = 'Couldn’t load today’s data'; }   // a saved warning at once, then what's new
-    homeHook('ready'); loadAlerts(); loadStorms(); if (mfAsked) loadMarine();
+    homeHook('ready'); if (!refresh) loadAlerts(); loadStorms(); if (mfAsked) loadMarine();
   } finally { clearTimeout(slow); }
   if (NATIVE) mirrorHome();
   planInit();
   setTimeout(() => { bkLast(); bkNudge(); }, 9000);   // after the log has loaded
+  if (refresh) return forecast;
 }
 // fresh data while the app stays open (NOAA data is rebuilt every 2 hours)
 let lastRefresh = Date.now();
 async function refreshData(all) {   // all: Refresh, which asks for the forecasts and tides itself
-  if (!D) { await load(); return { fresh: !!D, ok: !!D || !!noSea() }; }   // v0.18.4: the first load failed: try it again (this used to answer "Up to date")
+  const warnings = all && loadAlerts(true);
+  if (!D) {
+    const forecast = await load(all);
+    return { fresh: !!D, ok: !!D || !!noSea(), warnings: await warnings, forecast };
+  }   // v0.18.4: the first load failed: try it again (this used to answer "Up to date")
+  const forecast = all && loadForecast(true);
   lastRefresh = Date.now(); let fresh = false, ok = true;
   try {
     const r = await sea('app', { cache: 'no-cache' });
@@ -12131,34 +12258,44 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
     }
     loadBad = false; dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again
   } catch (e) { ok = !!e.no; /* offline: keep what we have */ }
-  await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
-  return { fresh, ok };
+  await Promise.all([loadNow(), loadCurrents(), warnings || loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
+  return { fresh, ok, warnings: await warnings, forecast: await forecast };
 }
 // ↻ Refresh: everything new, right now. Home-screen apps have no reload button, and boats come back into signal after hours away.
 // Gets the newest temps, buoys, currents, warnings, forecasts and live wind, sends saved feedback, and installs a newer app if there is one.
-let refreshing = null;
+let refreshing = null, refreshStarted = 0, refreshPort;
 function refreshAll() {
-  if (refreshing) return refreshing;
+  const key = forecastKey(SP.ports[S.port]);
+  if (refreshing && key === refreshPort && stillAsking(refreshStarted)) {
+    const pending = ['alerts', key, ...portZones().map(z => 'mf.' + z)].map(k => weatherRequests.get(k));
+    if (pending.every(r => !r || stillAsking(r.at))) return refreshing;
+  }
+  refreshStarted = Date.now(); refreshPort = key;
   const btns = $$('[data-refresh]'); btns.forEach(b => b.classList.add('spin'));
-  refreshing = (async () => {
+  const run = (async () => {
     if (navigator.onLine === false) { toast('No signal. Showing what’s saved on your phone.', 4000); return; }
     toast('Refreshing…', 0); const t0 = Date.now();
-    const [{ fresh, ok }, newApp] = await Promise.all([refreshData(true), swCheck(), loadMarine(true), loadLive(true), loadForecast(true), loadTides()]);
+    const [{ fresh, ok, warnings, forecast }, newApp] = await Promise.all([refreshData(true), swCheck(), loadMarine(true), loadLive(true), loadTides()]);
+    if (refreshing !== run) return;
     if (noSea()) { toast(`${noSea()}. No newer ocean data was loaded.`, 6000); fbFlush(); tidePrefetch(); crewPoll(true); return; }
     if (!ok) { toast('Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.', 5000); return; }
     fbFlush(); tidePrefetch(); crewPoll(true);
     if (newApp) { toast('Getting the newest version of the app…', 6000); return; }   // it reloads itself when ready
     // fixes-data (Dec 14): the build names its day when it isn't today's, and only what loaded this time is "checked just now"
-    // (loadAlerts, loadForecast and loadWind keep what they had when they fail, so each records when it last got through)
+    // A shared check can have started before the tap. Only count the answers this Refresh received.
     const bt = D ? new Date(D.built.replace(/(T\d\d:\d\d)Z$/, '$1:00Z')) : null, cur = curWhen();
     const built = bt && Number.isFinite(+bt) ? (laDay(bt) !== laDay(new Date()) ? wkd(+bt) + ' ' : '') + fmtClock.format(bt) : '';
     const did = [], miss = [], and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
-    (alertsAt >= t0 && !alertsFailed ? did : miss).push('warnings'); (fcOkAt >= t0 ? did : miss).push('forecasts'); (windOkAt >= t0 ? did : miss).push('wind');
+    (warnings ? did : miss).push('warnings');
+    (forecast && forecast === fcLast?.data && fcLast.key === forecastKey(SP.ports[S.port]) ? did : miss).push('forecasts');
+    (windOkAt >= t0 ? did : miss).push('wind');
     const chk = (did.length ? ` ${and(did).replace(/^./, x => x.toUpperCase())} checked just now.` : '') + (miss.length ? ` Couldn’t check ${and(miss)} just now.` : '');
     toast(`${fresh ? 'Updated ✓ New temps' : 'Temps'} from the ${built} update${fresh ? '' : ' (new ones about every hour)'}`
       + `${cur ? `. Radar grids · ${cur}` : ''}.${chk}`, 7000);
-  })().catch(() => toast('Couldn’t refresh everything. Try again in a minute.', 4000)).finally(() => { refreshing = null; btns.forEach(b => b.classList.remove('spin')); });
-  return refreshing;
+  })().catch(() => { if (refreshing === run) toast('Couldn’t refresh everything. Try again in a minute.', 4000); }).finally(() => {
+    if (refreshing === run) { refreshing = null; btns.forEach(b => b.classList.remove('spin')); }
+  });
+  refreshing = run; return run;
 }
 $$('[data-refresh]').forEach(b => b.onclick = () => refreshAll());
 // warnings every 10 minutes; live wind too when it's on screen
@@ -12170,7 +12307,7 @@ function hourTurn() {
   const now = Date.now(), old = NOW ? NOW.stations.reduce((n, s) => n + ['windT', 'waveT', 'waterT'].filter(k => s[k] && obsAgeH(s[k]) > 12).length, 0) : 0, gone = LIVE.filter(o => now - o.t > OBS_OLD_MS).length;
   const sig = [Math.floor(now / 36e5), old, gone].join(' '), day = laDay(new Date(now)); if (sig === hourWas) return; hourWas = sig;
   renderNow(); if (wxLiveOn()) drawWx(); if (S.mode === 'wind') wxUI();
-  const p = harborPoint(3), f = p && store.get(`fc.${p.lat},${p.lng}`, null); if (f) renderForecast(f, fcStale);
+  const p = harborPoint(3), f = p && forecastCopy(`fc.${p.lat},${p.lng}`); if (f) renderForecast(f, fcStale || nwsPaused());
   if (day === hourDay) return; hourDay = day;
   if (!$('#p-today').hidden) renderBoat();
   if (tideDue()) loadTides();
@@ -12206,7 +12343,7 @@ for (const e of ['online', 'offline']) window.addEventListener(e, () => refreshR
 // still no chart: warnings at least, when the signal or the app comes back. One at a time: a check that failed is tried again 5 seconds after it went out, one with no answer after 15
 let askTimer = 0;
 function askAgain() {
-  clearTimeout(askTimer); if (D || !alertsAsked || document.visibilityState !== 'visible') return;
+  clearTimeout(askTimer); if (alertRetryAt) { retryAlerts(); return; } if (D || !alertsAsked || document.visibilityState !== 'visible') return;
   const open = alertsBusy || alertsFailed, wait = alertsAsked + (alertsBusy ? 15e3 : alertsFailed ? 5e3 : 60e3) - Date.now();
   if (wait <= 0) loadAlerts(); else if (open) askTimer = setTimeout(askAgain, wait);
 }
