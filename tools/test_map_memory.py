@@ -60,14 +60,15 @@ async def main():
         for kind in ('svg', 'canvas'):
             await see(*OPEN)
             r = await pg.evaluate("""async kind => { const m = sfcT.map, c = m.getCenter(), R = L[kind]({ pane: 'lines', padding: .2 }), wait = ms => new Promise(r => setTimeout(r, ms)), out = [];
-              const far = L.polyline([[30, -121], [30.1, -121]], { renderer: R }).addTo(m), a = R._container, on = () => { const b = a.getBoundingClientRect(); return b.width > 100 && (kind === 'svg' || a.width > 100); };
-              const ink = () => kind === 'svg' ? !!a.querySelector('path[d]:not([d="M0 0"])') : !!a.width && a.getContext('2d').getImageData(0, 0, a.width, a.height).data.some(v => v);
+              const far = L.polyline([[30, -121], [30.1, -121]], { renderer: R }).addTo(m), on = () => { const a = R._container, b = a.getBoundingClientRect(); return b.width > 100 && (kind === 'svg' || a.width > 100); };
+              const ink = () => { const a = R._container; return kind === 'svg' ? !!a.querySelector('path[d]:not([d="M0 0"])') : !!a.width && a.getContext('2d').getImageData(0, 0, a.width, a.height).data.some(v => v); };
               await wait(250); out.push(on()); const l = L.polyline([[c.lat, c.lng], [c.lat + .002, c.lng + .002]], { renderer: R }).addTo(m); await wait(250); out.push(on() && ink());
               l.setLatLngs([[30, -121], [30.1, -121]]); await wait(250); out.push(on()); l.setLatLngs([[c.lat, c.lng], [c.lat + .002, c.lng + .002]]); await wait(250); out.push(on() && ink());
               m.panBy([2000, 0], { animate: false }); await wait(250); out.push(on()); m.panBy([-2000, 0], { animate: false }); await wait(250); out.push(on() && ink());
               m.setZoom(m.getZoom() - 1, { animate: true }); await wait(900); out.push(on() && ink());
-              l.remove(); await wait(250); out.push(on()); far.remove(); R.remove(); return out; }""", kind)
-            check(f'{kind}_rests_and_wakes', r == [False, True, False, True, False, True, True, False], r)
+              m.touchZoom._zooming = true; m.panBy([2000, 0], { animate: false }); l.setLatLngs([[c.lat, c.lng], [c.lat + .002, c.lng + .002]]); m.panBy([-2000, 0], { animate: false }); m.touchZoom._zooming = false; await wait(250); out.push(on() && ink());
+              l.remove(); await wait(250); out.push(on()); m.removeLayer(R); far.setStyle({ color: 'red' }); far.setLatLngs([[30, -121], [30.2, -121]]); m.addLayer(R); l.addTo(m); await wait(250); out.push(on() && ink()); l.remove(); far.remove(); R.remove(); return out; }""", kind)
+            check(f'{kind}_rests_and_wakes', r == [False, True, False, True, False, True, True, True, False, True], r)
         w = {}
         for _ in range(30):
             await pg.wait_for_timeout(200); w = await pg.evaluate("() => __w")

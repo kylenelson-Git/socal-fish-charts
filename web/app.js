@@ -340,23 +340,26 @@ const cssRamp = lut => `linear-gradient(90deg, ${[0, 32, 64, 96, 128, 160, 192, 
 // on an iPhone, and a map has six to ten (Dec 26: the map crashed on an iPhone). One with nothing on this part of the map rests: it takes no room until something
 // belongs on it again.
 { const onSheet = l => (l._parts ? l._parts.length > 0 : l._empty ? !l._empty() : true), blank = r => { for (const k in r._layers) if (onSheet(r._layers[k])) return false; return true; };
+  const wake = r => { if (r._container) r._container.style.display = ''; };
   const later = r => { if (!r._restT) r._restT = setTimeout(() => { r._restT = 0; if (r._map && r._container) r._rest(); }); };
-  const base = L.Renderer.prototype, vg = { add: L.SVG.prototype._addPath, up: L.SVG.prototype._updatePath, cut: L.SVG.prototype._removePath }, cv = { ask: L.Canvas.prototype._requestRedraw, draw: L.Canvas.prototype._redraw, size: L.Canvas.prototype._update };
+  const base = L.Renderer.prototype, vg = { add: L.SVG.prototype._addPath, up: L.SVG.prototype._updatePath, cut: L.SVG.prototype._removePath }, cv = { ask: L.Canvas.prototype._requestRedraw, draw: L.Canvas.prototype._redraw, size: L.Canvas.prototype._update, on: L.Canvas.prototype.onAdd };
   L.SVG.include({
     _rest() { const d = blank(this) ? 'none' : ''; if (this._container.style.display !== d) this._container.style.display = d; },
     _updatePaths() { base._updatePaths.call(this); this._rest(); },
     _reset() { base._reset.call(this); this._rest(); },   // (a jump: the shapes find their new places only after the sheet has)
-    _addPath(l) { vg.add.call(this, l); if (onSheet(l)) this._container.style.display = ''; else later(this); },
-    _updatePath(l) { vg.up.call(this, l); if (onSheet(l)) this._container.style.display = ''; else later(this); },
+    _addPath(l) { vg.add.call(this, l); if (onSheet(l)) wake(this); else later(this); },
+    _updatePath(l) { vg.up.call(this, l); if (onSheet(l)) wake(this); else later(this); },
     _removePath(l) { vg.cut.call(this, l); later(this); },
   });
+  const pinched = m => !!(m._animatingZoom || (m.touchZoom && m.touchZoom._zooming));   // (every sheet is sized again when the zoom ends)
   L.Canvas.include({
+    onAdd() { this._resting = false; cv.on.call(this); },
     _rest() { if (!this._resting && blank(this)) { this._resting = true; const c = this._container; c.style.display = 'none'; c.width = c.height = 0; } },
     _updatePaths() {   // (the sheet has just been given its size)
       if (this._postponeUpdatePaths) return; this._redrawBounds = null; for (const k in this._layers) this._layers[k]._update();
       this._resting = false; this._rest(); if (!this._resting) { this._container.style.display = ''; cv.draw.call(this); }
     },
-    _requestRedraw(l) { if (this._resting && this._map && onSheet(l)) cv.size.call(this); cv.ask.call(this, l); },   // (during a zoom it waits for the zoom's end, which sizes every sheet)
+    _requestRedraw(l) { if (this._resting && this._map && !pinched(this._map) && onSheet(l)) cv.size.call(this); cv.ask.call(this, l); },
     _redraw() { if (this._resting) { this._redrawRequest = null; this._redrawBounds = null; return; } cv.draw.call(this); later(this); },
   }); }
 const map = L.map('map', { zoomControl: false, minZoom: 6, maxZoom: 17, bounceAtZoomLimits: false, maxBounds: CFG.bounds, maxBoundsViscosity: .7, worldCopyJump: false })
