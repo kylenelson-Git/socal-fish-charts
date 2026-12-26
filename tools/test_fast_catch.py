@@ -126,10 +126,6 @@ async def main():
             if ok: await pg.tap('#toast .undo'); await pg.wait_for_timeout(800)
             check("3_the_removed_note_puts_it_back", ok and gone == 1 and strip(await logs(pg)) == was and 'is back' in await T(pg, '#toast'), [ok, gone, await logs(pg), await T(pg, '#toast')])
             await pg.wait_for_timeout(1500); check("3_once_and_on_the_map", len(await logs(pg)) == 2 and await pg.evaluate("document.querySelectorAll('#map .ck').length") == 2); await ctx.close()
-            ctx, pg = await page(); await new(pg); await tapped(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await filled(pg); was = strip(await logs(pg)); await calm(pg); await pg.tap('#svUndo'); await until(pg, "document.querySelector('#toast .undo')", 3000)   # the phone refuses to save it at first: it can be tried again
-            await pg.evaluate("(() => { const p = IDBObjectStore.prototype.put; window.__full = true; IDBObjectStore.prototype.put = function (...a) { if (window.__full) throw new DOMException('full', 'QuotaExceededError'); return p.apply(this, a); }; })()"); await pg.tap('#toast .undo'); await pg.wait_for_timeout(800); t = await T(pg, '#toast'); ok = await see(pg, '#toast .undo'); await pg.evaluate("window.__full = false")
-            if ok: await pg.tap('#toast .undo'); await pg.wait_for_timeout(800)
-            check("3_not_put_back_it_can_be_tried_again", ok and 'Couldn’t put it back' in t and strip(await logs(pg)) == was, [ok, t, await logs(pg)]); await ctx.close()
             ctx, pg = await page(); await new(pg); await tapped(pg); await calm(pg); await pg.tap('#svUndo'); ok = await until(pg, "document.querySelector('#toast .undo')", 3000)   # before GPS answered: it's still looked for
             if ok: await pg.tap('#toast .undo'); await pg.wait_for_timeout(500); await pg.evaluate("__geo.go(33.29, -118.27)");
             for _ in range(90):
@@ -137,6 +133,21 @@ async def main():
                 if l and "pend" not in l[0]["cond"]: break
                 await pg.wait_for_timeout(100)
             check("3_back_before_its_readings_it_still_gets_them", ok and len(l) == 1 and near(l[0], SEA) and "sst" in l[0]["cond"] and "pend" not in l[0]["cond"], l); check("3_back_no_errors", not pg.errs, pg.errs); await ctx.close()
+            # a tide still on its way when it's taken away and put back: it gets it all the same
+            ctx, pg = await page(last={"species": "Halibut", "kept": "released", "bait": "Sardine", "method": "Drift", "unit": "lb"}); gate = asyncio.Event(); t0 = FIX.replace(hour=0, minute=0) - datetime.timedelta(days=1)
+            async def tide(r): await gate.wait(); await r.fulfill(status=200, headers={"Access-Control-Allow-Origin": "*"}, json={"predictions": [{"t": (t0 + datetime.timedelta(hours=6 * i)).strftime("%Y-%m-%d %H:%M"), "v": "5.0" if i % 2 else "1.0", "type": "H" if i % 2 else "L"} for i in range(17)]})
+            await pg.route(lambda u: 'product=predictions' in u, tide); await pg.evaluate("for (const k of Object.keys(localStorage)) if (k.startsWith('sfc.tg.')) localStorage.removeItem(k)")
+            LAST = "localStorage.getItem('sfc.logLast')"; await new(pg); await tapped(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await filled(pg); await calm(pg); l0, mine = list((await logs(pg)).values()), await pg.evaluate(LAST); await pg.tap('#svUndo'); await until(pg, "document.querySelector('#toast .undo')", 3000)
+            # no room just then: it says so, and can be tried again
+            await pg.evaluate("window.__full = true"); await pg.tap('#toast .undo'); await until(pg, "/Couldn/.test(document.querySelector('#toast').textContent)", 3000); t, again = await T(pg, '#toast'), await see(pg, '#toast .undo'); await pg.evaluate("window.__full = false")
+            if again: await pg.tap('#toast .undo'); await pg.wait_for_timeout(600)
+            back, last = list((await logs(pg)).values()), await pg.evaluate(LAST); gate.set()
+            for _ in range(120):
+                l = list((await logs(pg)).values())
+                if l and "tide" in l[0]["cond"]: break
+                await pg.wait_for_timeout(100)
+            check("3_no_room_to_put_it_back_can_be_tried_again", again and 'put it back' in t and len(back) == 1, [again, t, len(back)]); check("3_back_its_the_last_fish_again", last == mine and 'Yellowtail' in last, [last, mine])
+            check("3_back_a_late_tide_still_arrives", "tide" not in l0[0]["cond"] and len(l) == 1 and "tide" in l[0]["cond"] and "sst" in l[0]["cond"] and "pend" not in l[0]["cond"], [sorted(l0[0]["cond"]), [sorted(x["cond"]) for x in l]]); check("3_back_late_no_errors", not [x for x in pg.errs if 'uota' not in x], pg.errs); await ctx.close()
 
         async def s_more():
             ctx, pg = await page(); await new(pg); await tapped(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await filled(pg)

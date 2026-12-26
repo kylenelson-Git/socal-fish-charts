@@ -87,7 +87,7 @@ window.sfcHomeStart = A => {
       $('#home').hidden = s !== 'home';
       if (s !== 'home') under(false);   // leaving Home: lift its hiding before a page puts its own
       if (s !== 'home') { closePicker(); if (styleMenu && !styleMenu.hidden) styleOpen(false, false); }
-      if (from === 'groups' && s !== 'groups') { const c = $('#crewCard'), x = c.querySelector('[data-cx]'); if (!c.hidden && x) x.click(); }   // leaving Groups closes its chat
+      { const c = $('#crewCard'), x = c.querySelector('[data-cx]'); if (((from === 'groups' && s !== 'groups') || (s === 'home' && c.dataset.kind === 'chat')) && !c.hidden && x) x.click(); }   // leaving Groups closes its chat, and Home one that's over the map (from an invite link): it would lie under Home, where nobody reads it and a share would go out with its Stop out of sight. An unanswered invite stays
       if (s !== 'settings' && !$('#setCard').hidden) setClose();
       let paged = false; try { paged = !!(PG && PG.show(s, lastTab[s], from)); } catch (e) { console.error(e); paged = false; }   // a section that is a page draws itself (pages.js); a mistake there leaves the old way
       if (paged) { /* the page, or the old panel for a part that isn't a page yet */ }

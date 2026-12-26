@@ -1,8 +1,8 @@
 // One tick of the outside data timer: read, decide, maybe start one build, and return the one line that says what happened.
-// At most 5 requests: the stamp file, GitHub's run list, the two NOAA listings (at :00 and :30 only), one dispatch.
+// At most 3 requests: the stamp file, GitHub's run list, one dispatch. Never NOAA or NASA (README.md, "What it asks").
 import {
-  STAMPS_URL, UA, REPO, WORKFLOW, GITHUB_API, API_VERSION, LISTINGS, FULL_GAP_MIN, STALE_MIN,
-  listingUrl, readStamp, dueLane, ages, parseListing, newerDays, busyRun, minutes,
+  STAMPS_URL, UA, REPO, WORKFLOW, GITHUB_API, API_VERSION, STALE_MIN,
+  readStamp, dueLane, ages, busyRun, minutes,
 } from './decide.js';
 
 const MIN = 60e3;
@@ -40,7 +40,7 @@ function githubProblem(r, what, now) {
  * Returns the tick's one line.
  */
 export async function tick({ now, scheduled, token, fetch: fetchFn, timeouts = {} }) {
-  const T = { stamp: 10e3, noaa: 15e3, github: 10e3, ...timeouts };
+  const T = { stamp: 10e3, github: 10e3, ...timeouts };
   const tickMs = Math.floor((scheduled ?? now) / (10 * MIN)) * 10 * MIN;
   const minute = new Date(tickMs).getUTCMinutes();
   const dry = !token;
@@ -62,40 +62,22 @@ export async function tick({ now, scheduled, token, fetch: fetchFn, timeouts = {
     const last = stamp.built ?? Math.max(...Object.values(stamp.lanes).filter(t => t != null));
     if (now - last >= STALE_MIN * MIN) { const m = Math.floor((now - last) / MIN); notes.push(`no build has published for ${Math.floor(m / 60)} h ${m % 60} min`); }
   }
-  const listingTick = stamp.ok && minute % 30 === 0 && lane !== 'full';
 
   // 2. is a build already queued or running? (GitHub keeps one waiting run and drops older ones)
-  if (!dry && (lane || listingTick)) {
+  if (!dry && lane) {
     const r = await ask(fetchFn, RUNS, { headers: gh }, T.github);
     asked.push(`github runs ${said(r)}`);
     if (!r.ok) return line(`not started: ${githubProblem(r, 'the run list', now)}`);
     let busy;
     try { busy = busyRun(r.text); } catch { return line('not started: GitHub\'s run list was unreadable; the next tick decides again'); }
-    if (busy) return line(`waiting: run ${busy.id} is ${busy.status}` + (lane ? `; ${lane} due (${[...due, ...notes].join(', ')})` : ''));
-  }
-
-  // 3. has NOAA posted a newer satellite day? (at :00 and :30 only: one small listing request per host)
-  if (listingTick) {
-    const hosts = Object.keys(LISTINGS);
-    const got = await Promise.all(hosts.map(h => ask(fetchFn, listingUrl(h, LISTINGS[h]), { headers: { 'User-Agent': UA } }, T.noaa)));
-    const listing = {};
-    hosts.forEach((h, i) => { asked.push(`${h} ${said(got[i])}`); if (got[i].ok) Object.assign(listing, parseListing(got[i].text, LISTINGS[h])); });
-    const newer = newerDays(listing, stamp);
-    if (newer.length) {
-      const what = newer.map(n => `${n.id} ${minutes(n.theirs)}`).join(', ');
-      const fullAge = stamp.lanes.full == null ? null : (now - stamp.lanes.full) / MIN;
-      if (fullAge == null || fullAge >= FULL_GAP_MIN) {
-        lane = 'full';
-        notes.unshift(`NOAA posted ${newer.map(n => `${n.id} ${minutes(n.theirs)} (the site has ${minutes(n.ours)})`).join(', ')}`);
-      } else notes.push(`NOAA posted ${what}: a full build once the last one is ${FULL_GAP_MIN} min old`);
-    }
+    if (busy) return line(`waiting: run ${busy.id} is ${busy.status}; ${lane} due (${[...due, ...notes].join(', ')})`);
   }
 
   const why = [due.join(', '), ...notes].filter(Boolean).join('; ');
   if (!lane) return line(`nothing due: ${stamp.ok ? ages(stamp, now) : ''}${notes.length ? '; ' + notes.join('; ') : ''}`);
   if (dry) return line(`would start ${lane}: ${why}`);
 
-  // 4. start it
+  // 3. start it
   const body = JSON.stringify({ ref: 'main', inputs: { lane, asked: minutes(tickMs), why: why.slice(0, 200) } });
   const r = await ask(fetchFn, DISPATCH, { method: 'POST', headers: { ...gh, 'Content-Type': 'application/json' }, body }, T.github);
   asked.push(`dispatch ${said(r)}`);

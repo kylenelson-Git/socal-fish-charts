@@ -1,6 +1,7 @@
 {"_about": "About how many seconds each gate file takes on GitHub (the slowest of six runs, Dec 25, 2026). Only used to share the files evenly between machines (tools/run_gate.py --part): a file that is missing here counts as a usual one, and nothing here decides what runs. To refresh: the last job of a Tests run prints every file with its time.",
  "secs": {
   "test_groups_privacy.py": 1024,
+  "test_chat_share.py": 700,
   "test_goto_hide.py": 481,
   "test_top_label.py": 352,
   "test_home.py": 348,
