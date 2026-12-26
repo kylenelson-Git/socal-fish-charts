@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.82';
+const VERSION = '0.36.83';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -3671,7 +3671,12 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.82', ['A wind forecast says how old it is once it’s over 12 hours old, and after 18 hours it no longer shows as the wind now.',
+  const NEWS = [['0.36.83', ['With Go To’s big panel or a route up, a button on the map names the time when the map isn’t showing now. Tap Show now to go back.',
+      'A place you tap while Go To runs keeps its name and Close button in sight, also with the phone held sideways.',
+      'Refresh asks again if your phone slept before the last answer came.',
+      'A spreadsheet of spots with seconds in their own columns now lands in the right place.',
+      'Plan’s Spots list now shows the note for places in Mexican waters and protected areas.']],
+    ['0.36.82', ['A wind forecast says how old it is once it’s over 12 hours old, and after 18 hours it no longer shows as the wind now.',
       'A fish logged in the first seconds on a weak signal still gets its temperature, current, wind and tide.',
       'Rules from January 1: what a diver’s boat may carry while rockfish, lingcod and sheephead are closed to boats. Also new words for giant sea bass and salmon.',
       'Temperature break lines are now drawn only where the satellite saw the water. Under clouds the chart fills in the temperature, and some lines there weren’t real.',
