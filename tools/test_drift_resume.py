@@ -40,7 +40,7 @@ class Map(DriftPage):
             const d = sfcT.drift.D, w = d?.watch;
             return {saved: JSON.parse(localStorage.getItem('sfc.drift')),
                     nav: JSON.parse(localStorage.getItem('sfc.navTo')),
-                    now: Date.now(), points: w?.now, stage: w?.state(Date.now()).st,
+                    now: Date.now(), kept: d?.kept, points: w?.now, stage: w?.state(Date.now()).st,
                     watches: gpsWatches(), mode: d?.mode, offset: d?.over,
                     goal: d?.goal?.from, first: d?.first};
         }""")
@@ -117,6 +117,22 @@ async def ages(a):
             assert ("Under you now" in nums) == current, (ms, nums)
             assert ("Your real drift" in nums) == current
             assert s["stage"] == ("drift" if current else "lost")
+
+
+async def clock_recovery(a):
+    await a.series()
+    saved = (await a.checkpoint())["saved"]
+    for delta in (-120, 1):
+        time = datetime.fromtimestamp(saved["seen"] / 1000 + delta, timezone.utc)
+        await a.page.clock.set_fixed_time(time)
+        if delta < 0:
+            await a.reload()
+        else:
+            await a.page.evaluate("sfcT.drift.api().show()")
+        assert "Under you now" not in await a.words("#dpN"), delta
+    await a.fix(advance_position(O, .6, 90, 211), .6, 90)
+    await a.tick()
+    assert "Under you now" in await a.words("#dpN")
 
 
 async def manual(a):
@@ -201,6 +217,12 @@ async def quota(a):
 async def undo(a, delay=0):
     await a.series()
     before = await a.checkpoint()
+    for _ in range(13):
+        if before["now"] - before["kept"] <= 1000:
+            break
+        await a.page.clock.run_for(1000)
+        before = await a.read()
+    assert before["now"] - before["kept"] <= 1000
     await a.dp("end")
     assert (await a.read())["saved"] is None
     await a.press("#toast .undo")
@@ -252,7 +274,7 @@ async def folded(a):
     assert await a.words("#dpR") == warning
 
 
-CASES = (first_guess, ages, manual, engine, tabs, quota, undo, delayed, sparse, dense, folded)
+CASES = (first_guess, ages, clock_recovery, manual, engine, tabs, quota, undo, delayed, sparse, dense, folded)
 
 
 async def run(base, cases):
