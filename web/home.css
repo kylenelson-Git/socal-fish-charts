@@ -981,5 +981,11 @@ html[data-sd="nv"] :is(#dayBar .seg, #wxView) button.on { box-shadow: inset 0 0 
   #hset .hsetcards { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } #hset .hsetcol { display: grid; gap: 14px; }
 }
 @media (min-width: 1300px) and (min-height: 601px) and (orientation: landscape) { :is(#hpage, #hset, #hgrp) { --pz: 1.25; } }
-/* Log a catch or a report stands beside a group's chat, never over it */
-@media (min-width: 900px) and (min-height: 601px) { body:has(> :is(#logForm, #fbForm):not([hidden])) > #hgrp { padding-right: calc(446px + var(--safe-r, 0px)); } }
+/* Keep the form beside Groups above the compact landscape layout. */
+@media (min-width: 700px) and (min-height: 481px) {
+  /* The form's width plus its 10px outer inset and a 16px gutter. */
+  body:has(> :is(#logForm, #fbForm):not([hidden])) > #hgrp { padding-right: calc(var(--side-form-width) + 26px + var(--safe-r)); }
+  body:has(> #hgrp:not([hidden])) > :is(#logForm, #fbForm) {
+    left: auto; right: calc(10px + var(--safe-r)); top: calc(62px + var(--safe-t)); bottom: 10px; width: var(--side-form-width); border-radius: 16px;
+  }
+}
