@@ -701,7 +701,7 @@ body.navigating.routing #optPanel { --bar: calc(var(--rbh, 130px) + 14px); } bod
 #planTripNote { margin: 0 0 6px; }
 #planForm .planpick select { min-height: 44px; }
 @media (max-height: 700px) {   /* a small phone: the whole form and Make my plan above the bottom bar. The line about the distance stands beside Offshore instead of under it */
-  #hpage #p-trip .planbox { padding-top: 0; margin-top: 0; } #planForm .planhead { margin-top: 0; } #planForm .planhead h2 { margin: 0; } #planForm .plandays { margin: 0 -2px 4px; }
+  #hpage #p-trip #planBox { padding-top: 0; } #planForm .planhead { margin-top: -6px; } #planForm .planhead h2 { margin: 0; } #planForm .plandays { margin: 0 -2px 4px; }
   #planForm .plantrip { margin: 4px 0; } #planForm .planpick:not(#planBoat) { margin: 0 0 4px; } #planBox .trip-water { margin: 0; } #planForm #planBoat { margin-top: 2px; } #planForm #planGo { margin: 6px 0 0; }
   #planForm:not(:has(#waterNote:not([hidden]))) .trip-water { float: left; margin-right: 14px; } #planForm:not(:has(#waterNote:not([hidden]))) #planTripNote { display: flex; align-items: center; min-height: 44px; margin: 0; line-height: 1.3; } #fishBubble, #planBoat { clear: both; }
 }
