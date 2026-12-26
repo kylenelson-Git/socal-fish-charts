@@ -413,7 +413,7 @@ class Bottom3D(unittest.TestCase):
           const m = await B.gather({lat,lon,nm,z,get});
           const blank = m.d.reduce((n,ft) => n + Number(Number.isNaN(ft)), 0);
           return {calls, concurrency, rejected, oversizeCalls, missing:m.missing, blank,
-            size:[m.w,m.h], east:m.lon1, a:m.d[0], b:m.d[m.d.length-1],
+            size:[m.w,m.h], east:m.lon1, firstBlank:Number.isNaN(m.d[0]), b:m.d[m.d.length-1],
             wrong:m.d.some(ft => Number.isFinite(ft) && Math.abs(ft-65.6168)>1e-4)};
         }""")
         self.assertTrue(out["rejected"])
@@ -426,7 +426,7 @@ class Bottom3D(unittest.TestCase):
         self.assertLessEqual(out["concurrency"], 12)
         self.assertEqual(out["missing"], 1)
         self.assertGreater(out["blank"], 0)
-        self.assertIsNone(out["a"])
+        self.assertTrue(out["firstBlank"])
         self.assertAlmostEqual(out["b"], 65.6168, places=4)
         self.assertFalse(out["wrong"])
         print("EXPLICIT_GATHER", json.dumps(out), flush=True)
@@ -471,10 +471,12 @@ class Bottom3D(unittest.TestCase):
           const checks = [];
           const verify = (l, place, [x,y,d]) => {
             const want = project(o,l,x,y,d), at = v.at(x,y);
-            const hit = at.out || at.hidden ? null : v.pick(want.x,want.y);
+            const error = hit => hit ? Math.hypot(hit.x-x,hit.y-y) : null;
+            const visible = !at.out && !at.hidden;
             return {place,turn:l.turn,tilt:l.tilt,out:at.out,hidden:at.hidden,
               error:Math.hypot(at.x-want.x,at.y-want.y),
-              pickError:hit ? Math.hypot(hit.x-x,hit.y-y) : null};
+              pickError:visible ? error(v.pick(at.x,at.y)) : null,
+              analyticPickError:visible ? error(v.pick(want.x,want.y)) : null};
           };
           for (const turn of [30,147,267]) for (const tilt of [17,34,71]) {
             const l = v.look({turn,tilt});
@@ -497,6 +499,8 @@ class Bottom3D(unittest.TestCase):
                 if not check["hidden"]:
                     self.assertIsNotNone(check["pickError"])
                     self.assertLessEqual(check["pickError"], 1)
+                    self.assertIsNotNone(check["analyticPickError"])
+                    self.assertLessEqual(check["analyticPickError"], 1)
         self.assertFalse(out["exposed"]["hidden"])
         self.assertTrue(any(c["place"] == "peak" and not c["hidden"] for c in out["checks"]))
 

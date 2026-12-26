@@ -4,7 +4,7 @@
 'use strict';
 
 const FT = 3.28084, R = 6378137, RAD = Math.PI / 180, TILE = 256, PADDED = 258;
-const MAX_TILES = 12, MAX_QUADS = 65000, MAX_VERTICES = 65535, NODATA = -32768;
+const AUTO_TILES = 12, GATHER_EDGE = 2048, MAX_QUADS = 65000, MAX_VERTICES = 65535, NODATA = -32768;
 const DEFAULT_STRETCH = 6, BACK = [17 / 255, 29 / 255, 34 / 255];
 const ATTRS = { alpha: false, antialias: false };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -16,7 +16,7 @@ function can() {
     const gl = document.createElement('canvas').getContext('webgl', ATTRS);
     if (!gl) return false;
     release = gl.getExtension('WEBGL_lose_context');
-    return !!release && gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 2048;
+    return !!release && gl.getParameter(gl.MAX_TEXTURE_SIZE) >= GATHER_EDGE;
   } catch (_) {
     return false;
   } finally {
@@ -48,7 +48,7 @@ async function gather({ get, lat, lon, nm, z }) {
   }
 
   let tx, ty, n, world;
-  const minZoom = z ?? 9;
+  const explicit = z != null, minZoom = z ?? 9;
   for (let zoom = z ?? 13; zoom >= minZoom; zoom--) {
     z = zoom;
     world = 2 ** z;
@@ -56,11 +56,16 @@ async function gather({ get, lat, lon, nm, z }) {
     tx = axis(cx * n, half * n, Infinity);
     ty = axis(cy * n, half * n, n);
     const count = Math.min(world, tx[3] - tx[2] + 1) * (ty[3] - ty[2] + 1);
-    if (count <= MAX_TILES) break;
+    if (explicit || count <= AUTO_TILES) break;
     if (z === minZoom) throw new RangeError('Extent requires more than 12 depth tiles');
   }
   const [x0, x1, left, right] = tx, [y0, y1, top, bottom] = ty;
-  const w = x1 - x0 + 1, h = y1 - y0 + 1, d = new Float32Array(w * h).fill(NaN);
+  const w = x1 - x0 + 1, h = y1 - y0 + 1;
+  // A gathered grid fits any supported texture and uses at most 16 MiB for depths.
+  if (!Number.isSafeInteger(x0) || !Number.isSafeInteger(x1) || w > GATHER_EDGE || h > GATHER_EDGE) {
+    throw new RangeError('Depth extent exceeds a 2048 × 2048 sample grid');
+  }
+  const d = new Float32Array(w * h).fill(NaN);
   const tiles = new Map();
   for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
     const east = wrap(x, world), key = east + ',' + y;
@@ -68,7 +73,7 @@ async function gather({ get, lat, lon, nm, z }) {
     tiles.get(key).cols.push(x);
   }
   let missing = 0;
-  await Promise.all(Array.from(tiles.values(), async ({ east, y, cols }) => {
+  async function load({ east, y, cols }) {
     let tile;
     try {
       tile = await get(z, east, y);
@@ -89,7 +94,13 @@ async function gather({ get, lat, lon, nm, z }) {
         }
       }
     }
-  }));
+  }
+  // An explicit zoom can span more tiles. Limit simultaneous loads separately
+  // from the automatic zoom's limit on the total number of tiles.
+  const jobs = Array.from(tiles.values());
+  for (let i = 0; i < jobs.length; i += AUTO_TILES) {
+    await Promise.all(jobs.slice(i, i + AUTO_TILES).map(load));
+  }
   if (missing === tiles.size) throw new Error('No depth tiles available');
 
   const latAt = j => Math.atan(Math.sinh(Math.PI * (1 - 2 * (j + .5) / n))) / RAD;
@@ -181,8 +192,49 @@ function skin(o) {
   return image;
 }
 
-// Keep the native grid when it fits. Otherwise use evenly spaced native
-// vertices, including the first and last sample, with 16-bit WebGL 1 indices.
+// Within each nominal line's half-spacing, keep the strongest native bend.
+// The same number of ordered rows and columns, with fixed ends, keeps the
+// quads nearly even. A bend uses the four immediate neighbors, all on the
+// repaired surface, so a missing or untrusted depth cannot supply a slope.
+function retainRelief(xs, ys, d, validity, w, h) {
+  function axis(slots, n) {
+    const nearest = new Int32Array(n), strength = new Float64Array(slots.length);
+    const nominal = slots.slice();
+    for (let k = 0, i = 0; i < n; i++) {
+      if (k + 1 < nominal.length && 2 * i > nominal[k] + nominal[k + 1]) k++;
+      nearest[i] = k;
+    }
+    return { slots, nominal, nearest, strength, last: slots.length - 1 };
+  }
+
+  function retain({ slots, nominal, nearest, strength, last }, sample, score) {
+    const k = nearest[sample];
+    if (k > 0 && k < last && (score > strength[k] ||
+        (score === strength[k] && Math.abs(sample - nominal[k]) < Math.abs(slots[k] - nominal[k])))) {
+      slots[k] = sample;
+      strength[k] = score;
+    }
+  }
+
+  const xAxis = xs.length < w ? axis(xs, w) : null, yAxis = ys.length < h ? axis(ys, h) : null;
+  const landCap = -50 * FT;
+  for (let y = 1; y < h - 1; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) {
+    if (!(validity[i] || validity[i - 1] || validity[i - w] || validity[i - w - 1])) continue;
+    const a = d[i - 1], b = d[i + 1], c = d[i - w], e = d[i + w];
+    if (!Number.isFinite(a + b + c + e)) continue;
+    const center = Math.max(landCap, d[i]);
+    const across = Math.abs(center - (Math.max(landCap, a) + Math.max(landCap, b)) * .5);
+    const along = Math.abs(center - (Math.max(landCap, c) + Math.max(landCap, e)) * .5);
+    const score = Math.max(across, along);
+    if (score > 0) {
+      if (xAxis) retain(xAxis, x, score);
+      if (yAxis) retain(yAxis, y, score);
+    }
+  }
+}
+
+// Keep the native grid when it fits. Otherwise start with evenly spaced
+// native vertices and let local relief choose their positions within that grid.
 function mesh({ w, h, stretch = DEFAULT_STRETCH }, d) {
   const nx = w - 1, ny = h - 1;
   let cols = nx, rows = ny;
@@ -197,14 +249,17 @@ function mesh({ w, h, stretch = DEFAULT_STRETCH }, d) {
   const axis = (n, count) => Int32Array.from({ length: count + 1 }, (_, i) => Math.round(i * n / count));
   const xs = axis(nx, cols), ys = axis(ny, rows), stride = cols + 1;
   const vertices = new Float32Array(stride * (rows + 1) * 3);
+  const levels = new Float64Array(stride * (rows + 1));
   const indices = new Uint16Array(cols * rows * 6);
   const validity = new Uint8Array(w * h);
   for (let y = 0; y < ny; y++) for (let x = 0, i = y * w; x < nx; x++, i++) {
     validity[i] = Number.isFinite(d[i]) && Number.isFinite(d[i + 1]) &&
       Number.isFinite(d[i + w]) && Number.isFinite(d[i + w + 1]) ? 255 : 0;
   }
+  if (cols < nx || rows < ny) retainRelief(xs, ys, d, validity, w, h);
 
-  const rx = Math.ceil(nx / cols), ry = Math.ceil(ny / rows);
+  const spacing = a => a.reduce((max, v, i) => i ? Math.max(max, v - a[i - 1]) : max, 1);
+  const rx = spacing(xs), ry = spacing(ys);
   const heightAt = (x, y) => {
     let feet = d[y * w + x];
     if (!Number.isFinite(feet) && (rx > 1 || ry > 1)) {
@@ -224,7 +279,9 @@ function mesh({ w, h, stretch = DEFAULT_STRETCH }, d) {
   for (let j = 0, i = 0; j <= rows; j++) for (let k = 0; k <= cols; k++, i += 3) {
     vertices[i] = xs[k];
     vertices[i + 1] = ys[j];
-    const z = vertices[i + 2] = heightAt(xs[k], ys[j]);
+    // Project and pick at the same native height without rounding an isolated tip.
+    const z = levels[j * stride + k] = heightAt(xs[k], ys[j]);
+    vertices[i + 2] = z;
     limit = Math.max(limit, Math.abs(z));
   }
   for (let j = 0, i = 0; j < rows; j++) for (let k = 0; k < cols; k++, i += 6) {
@@ -243,7 +300,7 @@ function mesh({ w, h, stretch = DEFAULT_STRETCH }, d) {
     map[n] = samples.length - 2;
     return v => map[clamp(Math.floor(v), 0, n)];
   };
-  return { xs, ys, stride, vertices, indices, validity, limit, col: lookup(nx, xs), row: lookup(ny, ys) };
+  return { xs, ys, stride, vertices, levels, indices, validity, limit, col: lookup(nx, xs), row: lookup(ny, ys) };
 }
 
 function graphics(gl, terrain, w, h, image) {
@@ -368,7 +425,7 @@ function view(canvas, o) {
   if (!release) throw new Error('WebGL context release is unavailable');
   let gpu, terrain;
   try {
-    if (Math.max(w, h, 2048) > gl.getParameter(gl.MAX_TEXTURE_SIZE)) {
+    if (Math.max(w, h, GATHER_EDGE) > gl.getParameter(gl.MAX_TEXTURE_SIZE)) {
       throw new RangeError('Depth grid exceeds the texture limit');
     }
     terrain = mesh(o, ground(o).d);
@@ -457,9 +514,8 @@ function view(canvas, o) {
   }
 
   function heights(i, j) {
-    const k = (j * terrain.stride + i) * 3 + 2, row = terrain.stride * 3;
-    const a = terrain.vertices;
-    return [a[k], a[k + 3], a[k + row], a[k + row + 3]];
+    const { stride, levels } = terrain, k = j * stride + i;
+    return [levels[k], levels[k + 1], levels[k + stride], levels[k + stride + 1]];
   }
 
   function elevation(x, y) {
