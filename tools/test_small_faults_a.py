@@ -74,7 +74,8 @@ class SpotFormats(unittest.TestCase):
         cls.source = (WEB / 'app.js').read_text(encoding='utf-8')
         cls.bounds = source_block(cls.source, 'const inBox =', '\n')
         cls.spot_line = cls.bounds + '\n' + source_block(cls.source, 'const LATR =', '// Lists copied from another app')
-        cls.table = cls.bounds + '\n' + source_block(cls.source, 'const plainDeg =', 'async function unzipKml')
+        cls.gpx = source_block(cls.source, 'function download(', 'const fileSafe =')
+        cls.table = cls.gpx + '\n' + cls.bounds + '\n' + source_block(cls.source, 'const plainDeg =', 'async function unzipKml')
 
     def test_copied_names_that_are_numbers(self):
         names = js_value(self.spot_line + """
@@ -87,6 +88,27 @@ class SpotFormats(unittest.TestCase):
         html = (WEB / 'index.html').read_text(encoding='utf-8')
         guidance = source_block(html, '<p class="fine" id="siIos"', '</p>')
         self.assertIn('Log book › My spots › Add spots', guidance)
+
+    def test_spreadsheets_read_dashed_minutes_and_waypoint_names(self):
+        table = 'Waypoint Name,Latitude,Longitude\nSample edge,33-01.800N,118-20.400W\nReversed,118.34,33.03\nEast pointing,33.08,118.38E'
+        result = js_value(self.table + f"""
+            const spots = parseTable({json.dumps(table)});
+            console.log(JSON.stringify({{spots, left: spots.left}}));
+        """)
+        self.assertEqual(result, {'spots': [{'name': 'Sample edge', 'lat': 33.03, 'lon': -118.34}], 'left': 2})
+
+    def test_spreadsheet_import_removes_invalid_control_characters(self):
+        table = 'Name,Latitude,Longitude,Note\nSample\x0bmark,33.0678,-118.9895,All\x0bok'
+        result = js_value(self.table + f'console.log(JSON.stringify(parseTable({json.dumps(table)})));')
+        self.assertEqual(result[0]['name'], 'Samplemark')
+        self.assertEqual(result[0]['note'], 'Allok')
+
+    def test_gpx_output_keeps_xml_readable(self):
+        waypoint = '<wpt lat="33.0678" lon="-118.9895"><name>Sample\x0bmark 🌊</name><desc>A\nB</desc></wpt>'
+        xml = js_value(self.gpx + f'console.log(JSON.stringify(gpxWrap({json.dumps(waypoint)})));')
+        root = ET.fromstring(xml)
+        self.assertEqual(root.findtext('.//{*}name'), 'Samplemark 🌊')
+        self.assertEqual(root.findtext('.//{*}desc'), 'A\nB')
 
 if __name__ == '__main__':
     unittest.main(argv=[arg for arg in sys.argv if not arg.startswith(('http://', 'https://'))])

@@ -245,7 +245,8 @@ function download(name, text, type) {   // resolves true once the file is saved 
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   return Promise.resolve(true);
 }
-const gpxWrap = body => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Saltwater Dashboard" xmlns="http://www.topografix.com/GPX/1/1">\n${body}\n</gpx>\n`;
+const xmlFileText = s => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu, '');   // XML 1.0 permits tabs, newlines and carriage returns
+const gpxWrap = body => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Saltwater Dashboard" xmlns="http://www.topografix.com/GPX/1/1">\n${xmlFileText(body)}\n</gpx>\n`;
 const fileSafe = s => String(s).replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'export';
 
 // ---------- Pacific time helpers ----------
@@ -3103,7 +3104,8 @@ function plotterFile(kind) {
   if (kind === 'kml') {
     const pt = m => `  <Placemark><name>${esc(m.name || 'Spot')}</name><description>${esc(markDesc(m) || (TYPES[m.type] || TYPES.pin)[1])}</description><Point><coordinates>${m.lon},${m.lat},0</coordinates></Point></Placemark>`;
     const line = (name, pts) => `  <Placemark><name>${esc(name || 'Line')}</name><LineString><tessellate>1</tessellate><coordinates>${pts.map(p => `${p[1]},${p[0]},0`).join(' ')}</coordinates></LineString></Placemark>`;
-    return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>My fishing spots</name>\n${[...marks.map(pt), ...routes.map(r => line(r.name, r.pts)), ...tracks.map(t => line(t.name, t.pts))].join('\n')}\n</Document>\n</kml>\n`;
+    const body = [...marks.map(pt), ...routes.map(r => line(r.name, r.pts)), ...tracks.map(t => line(t.name, t.pts))].join('\n');
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>My fishing spots</name>\n${xmlFileText(body)}\n</Document>\n</kml>\n`;
   }
   return gpxWrap([   // GPX wants waypoints, then routes, then tracks
     ...marks.map(m => `  <wpt lat="${m.lat}" lon="${m.lon}"><time>${m.t}</time><name>${esc(m.name)}</name>${markDesc(m) ? `<desc>${esc(markDesc(m))}</desc>` : ''}<sym>${SYM[m.type] || SYM.pin}</sym><type>${esc((TYPES[m.type] || TYPES.pin)[1])}</type></wpt>`),
@@ -9114,7 +9116,7 @@ function sanitizeCond(c) {   // keep only plain numbers and short strings from a
 const samePath = (a, b) => a.length === b.length && a.every((p, i) => p[0] === b[i][0] && p[1] === b[i][1]);   // the same points in the same order
 async function importGpx(file) {
   if (file.size > 20e6) { note('That file is too big (20 MB max).'); return; }
-  const doc = new DOMParser().parseFromString(await file.text(), 'application/xml');
+  const doc = new DOMParser().parseFromString(xmlFileText(await file.text()), 'application/xml');
   if (doc.querySelector('parsererror') || !doc.getElementsByTagName('gpx').length) { note('That doesn’t look like a GPX file.'); return; }
   const num = v => { const x = plainDeg(/^\s*-?\d+,\d+\s*$/.test(v || '') ? String(v).replace(',', '.') : v); return Number.isFinite(x) ? x : null; },   // v0.18.4: "32,7157" used to read as 32
   txt = (el, tag) => { const n = el.getElementsByTagName(tag)[0]; return n ? n.textContent.trim().slice(0, 80) : ''; };
@@ -10349,7 +10351,7 @@ function parseTable(text) {   // CSV (or tab-separated) with a header row naming
   out.left = 0; if (rows.length > 5001) out.of = rows.length - 1;
   for (const { c, cont, la: a, lo: o } of list) { const la = a ? a.v : NaN, lo = o ? o.v : NaN;
     if (!a || !o || !inBox(la, lo) || (a.whole && o.whole) || (o.bare && east) || (a.bare && south)) { if (c.some(x => x) && !(cont && !a && !o)) out.left++; continue; }   // (a longitude with no minus and no letter is west, as every one here is; only one that says east isn't)
-    const note = iD >= 0 ? (c[iD] || '').slice(0, 300) : ''; out.push({ name: iN >= 0 ? (c[iN] || '').slice(0, 60) : '', lat: +la.toFixed(6), lon: +lo.toFixed(6), ...(note ? { note } : {}) }); }
+    const note = iD >= 0 ? xmlFileText(c[iD]).slice(0, 300) : ''; out.push({ name: iN >= 0 ? xmlFileText(c[iN]).slice(0, 60) : '', lat: +la.toFixed(6), lon: +lo.toFixed(6), ...(note ? { note } : {}) }); }
   return out;
 }
 async function unzipKml(buf) {   // KMZ is a zipped KML: find the first .kml inside and unpack it with the browser's own unzipper
@@ -10370,7 +10372,7 @@ async function unzipKml(buf) {   // KMZ is a zipped KML: find the first .kml ins
   return null;
 }
 function parseKml(text) {
-  const doc = new DOMParser().parseFromString(text, 'application/xml'), out = []; out.left = 0;
+  const doc = new DOMParser().parseFromString(xmlFileText(text), 'application/xml'), out = []; out.left = 0;
   for (const pm of doc.getElementsByTagName('Placemark')) {
     const pt = pm.getElementsByTagName('Point')[0], c = pt && pt.getElementsByTagName('coordinates')[0]; if (!c) continue;
     const at = c.textContent.trim().split(/\s*,\s*|\s+/).map(plainDeg), sure = (at.length === 2 || at.length === 3) && !(at[2] && at.every(Number.isInteger)), lo = sure ? at[0] : NaN, la = sure ? at[1] : NaN, nm = pm.getElementsByTagName('name')[0], ds = pm.getElementsByTagName('description')[0];
