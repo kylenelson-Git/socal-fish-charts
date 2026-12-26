@@ -150,7 +150,10 @@ const seaNo = {}, NO_SEA = { signin: 'Sign in to see ocean data', plan: 'Ocean d
 const siteHere = SITE.edition ? Promise.race([new Promise(r => document.addEventListener('DOMContentLoaded', r)), new Promise(r => setTimeout(r, 3000))]) : null;   // its gate is set by then; 3 s at most, so a script that never comes doesn't hold up the data
 const noSea = (f = 'app') => NO_SEA[seaNo[f]] || '', orNo = (f, words) => noSea(f) ? noSea(f) + '.' : words;
 async function sea(f, o, path = `data/${f}.json`) {
-  let a = can(f), r = null; if (a === true) { r = await (f === 'app' ? pullWhole : fetch)(path, o); if (siteHere) await siteHere; a = r.status === 401 ? 'signin' : r.status === 402 ? 'plan' : can(f); }   // (asked again: the gate may have come while the file did)
+  let a = can(f), r = null; if (a === true) {
+    try { r = await (f === 'app' ? pullWhole : fetch)(path, o); } catch (e) { if (siteHere) await siteHere; a = can(f); if (a === true) throw e; }   // no signal: the file fails at once, and the gate may only come after it
+    if (r) { if (siteHere) await siteHere; a = r.status === 401 ? 'signin' : r.status === 402 ? 'plan' : can(f); }   // (asked again: the gate may have come while the file did)
+  }
   seaNo[f] = a === true ? null : a; if (a !== true) throw Object.assign(new Error(NO_SEA[a]), { no: a }); return r;
 }
 // The place for another site's card, above the first one in Settings, and that site's own pages (home.js and pages.js show them). When nobody draws there

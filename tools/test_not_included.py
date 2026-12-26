@@ -168,6 +168,16 @@ async def the_refresh_button(b):   # another site draws on these two names: ever
         await pg.wait_for_timeout(250)
     check("the_refresh_button_spins_while_it_runs", len(a) >= 1 and not any(a) and all(m) and not any(z), [a, m, z]); await ctx.close()
 
+async def the_answer_comes_late(b):   # with no signal the day's file fails at once, before another site's script has said who may see it: its answer still counts
+    for why in ("signin", "plan", "signal"):
+        ctx = await phone(b, gate="d.gate = () => '%s'" % why)
+        for f in ("app", "wind", "currents", "history"): await ctx.route(f"**/data/{f}.json*", lambda r: r.abort())
+        async def late(route): await asyncio.sleep(.8); await route.fulfill(content_type="text/javascript", body=PLUG % ("d.gate = () => '%s'" % why))
+        await ctx.route("**/other/app.js", late); pg = await tab(ctx); await pg.wait_for_timeout(600)
+        t = await pg.evaluate("[document.querySelector('#home').innerText, document.querySelector('#stamp').innerText]"); check(f"late_{why}_says_why", SAY[why] in t[0] and SAY[why] in t[1] and not wrong(t[0]), t); await pg.evaluate("sfcDoor.open('map')"); g = await pg.evaluate(LINES); check(f"late_{why}_the_chart_stays", g[0] > 50, g); await ctx.close()
+    ctx = await phone(b); await ctx.route("**/data/app.json*", lambda r: r.abort()); pg = await ctx.new_page(); await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_timeout(2500)
+    t = await pg.evaluate("[document.querySelector('#stamp').textContent, document.querySelector('#homeRetry').textContent]"); check("included_and_failed_is_still_a_fault", t == ["Couldn’t load today’s data", "Try again"], t); await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(args=["--no-sandbox"]); gate = asyncio.Semaphore(2)
@@ -175,7 +185,7 @@ async def main():
             async with gate:
                 try: await f(b)
                 except Exception as e: check(f.__name__, False, repr(e))
-        await asyncio.gather(*(part(f) for f in (signin, plan, signal, storms_go_on, a_fault, the_shipped_file, the_chart_stays, the_chart_comes_late_or_never, the_refresh_button))); await b.close()
+        await asyncio.gather(*(part(f) for f in (signin, plan, signal, storms_go_on, a_fault, the_shipped_file, the_chart_stays, the_chart_comes_late_or_never, the_refresh_button, the_answer_comes_late))); await b.close()
     check("no_errors", not errs, errs[:4])
     for k, v in sorted(out.items(), key=lambda x: x[1] != "PASS"): print(k, v)
     print("FAILS", fails or "none"); sys.exit(1 if fails else 0)
