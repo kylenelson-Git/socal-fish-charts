@@ -109,14 +109,16 @@
   </button>
 </div>
 
-<!-- water temperature and currents: each button's left half turns it on or off, its right half picks the day -->
+<!-- water temperature and currents on or off, and one button for every forecast: folded until it's tapped, it carries the time whenever the map shows any time but now -->
 <div id="lowLeft">
   <div id="scaleNm" aria-hidden="true"></div>
   <div id="difDays" role="status" hidden><i class="ic ic-alert" aria-hidden="true"></i> Different days</div>
   <div id="wbShelf" role="dialog" aria-label="Pick a day" hidden></div>
+  <div id="fcRow" role="group" aria-label="Days and forecasts" hidden><button type="button" class="wbday" id="tempsDay" aria-haspopup="dialog" aria-expanded="false" aria-controls="wbShelf" hidden></button><button type="button" class="wbday" id="curDay" aria-haspopup="dialog" aria-expanded="false" aria-controls="wbShelf" hidden></button><button type="button" id="fcWind" hidden><i class="ic ic-wind" aria-hidden="true"></i>Wind and seas</button><button type="button" id="fcCur" hidden>Currents</button><p id="fcNone" hidden>The wind forecast isn’t loaded yet.</p></div>
   <div id="waterBtns" role="group" aria-label="Water temperature and currents">
-    <div class="wb" id="wbT"><button type="button" class="wbon" id="btnTemps" aria-pressed="false"><i class="ic ic-temps" aria-hidden="true"></i><b>Temps</b> <small>OFF</small></button><button type="button" class="wbday" id="tempsDay" aria-haspopup="dialog" aria-expanded="false" aria-controls="wbShelf" hidden></button></div>
-    <div class="wb" id="wbC"><button type="button" class="wbon" id="btnCur" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 8.5c2.2-2.6 4.3-2.6 6.5 0s4.3 2.6 6.5 0h4.5M17 5.5l3 3-3 3M2.5 16.5c2.2-2.6 4.3-2.6 6.5 0s4.3 2.6 6.5 0h4.5M17 13.5l3 3-3 3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><b>Currents</b> <small>OFF</small></button><button type="button" class="wbday" id="curDay" aria-haspopup="dialog" aria-expanded="false" aria-controls="wbShelf" hidden></button></div>
+    <div class="wb" id="wbT"><button type="button" class="wbon" id="btnTemps" aria-pressed="false"><i class="ic ic-temps" aria-hidden="true"></i><b>Temps</b></button></div>
+    <div class="wb" id="wbC"><button type="button" class="wbon" id="btnCur" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 8.5c2.2-2.6 4.3-2.6 6.5 0s4.3 2.6 6.5 0h4.5M17 5.5l3 3-3 3M2.5 16.5c2.2-2.6 4.3-2.6 6.5 0s4.3 2.6 6.5 0h4.5M17 13.5l3 3-3 3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><b>Currents</b></button></div>
+    <button type="button" id="btnFc" aria-expanded="false" aria-controls="fcRow wxBar"><b>Now ▴</b> <span>Forecast</span></button><button type="button" id="fcNow" aria-label="Back to now" hidden>Now</button>
   </div>
 </div>
 
@@ -138,11 +140,11 @@
     <p id="tbNote" role="button" tabindex="0" aria-label="Where this map comes from. Tap to read it all."></p>
   </div>
   <div id="botBar" hidden>
-    <div class="optrow scrolls" id="botStyle" role="group" aria-label="Bottom map style">
-    <button type="button" data-tone="relief">Relief</button><button type="button" data-tone="color">Blue</button><button type="button" data-tone="bands">Depth colors</button><button type="button" data-tone="sharp">Sharp</button><button type="button" data-tone="gray">Gray</button>
+    <h6>How the bottom is drawn</h6><div class="optrow scrolls" id="botStyle" role="group" aria-label="Bottom map style">
+    <button type="button" data-tone="relief"><i class="bpic" aria-hidden="true"></i>Relief</button><button type="button" data-tone="color"><i class="bpic" aria-hidden="true"></i>Blue</button><button type="button" data-tone="bands"><i class="bpic" aria-hidden="true"></i>Depth<span class="blg"> color</span>s</button><button type="button" data-tone="sharp"><i class="bpic" aria-hidden="true"></i>Sharp</button><button type="button" data-tone="gray"><i class="bpic" aria-hidden="true"></i>Gray</button>
   </div>
-    <div class="optrow scrolls" id="botOpts" role="group" aria-label="Show on the bottom map">
-    <button type="button" data-opt="lBtype"><i class="ic ic-shell" aria-hidden="true"></i> Bottom type</button><button type="button" data-opt="lFit" id="obFit"><i class="ic ic-palette" aria-hidden="true"></i> Fit colors</button><button type="button" data-opt="dShallow" id="obShallow">Shallow: under 10 ft</button><button type="button" data-opt="dBand" id="obBand">Depth band</button><button type="button" data-opt="lHigh">▲ High spots</button><button type="button" data-opt="lSteep">Steep edges</button><button type="button" data-opt="dHard">Rocky bottom</button><button type="button" data-opt="lStruct"><i class="ic ic-spot" aria-hidden="true"></i> Wrecks and reefs</button>
+    <h6>Show on it</h6><div class="optrow scrolls" id="botOpts" role="group" aria-label="Show on the bottom map">
+    <button type="button" data-opt="lBtype"><i class="ic ic-shell" aria-hidden="true"></i> Bottom type</button><button type="button" data-opt="lFit" id="obFit"><i class="ic ic-palette" aria-hidden="true"></i> Fit colors</button><button type="button" data-opt="dShallow" id="obShallow"><span class="blg">Shallow: under </span><span class="bsh">Under </span><b>10 ft</b></button><button type="button" data-opt="dBand" id="obBand"><span class="blg">Highlight </span><b></b></button><button type="button" data-opt="lHigh"><span class="blg">▲ </span>High spots</button><button type="button" data-opt="lSteep">Steep edges</button><button type="button" data-opt="dHard">Rocky bottom</button><button type="button" data-opt="lStruct"><i class="ic ic-spot" aria-hidden="true"></i> Wrecks<span class="blg"> and</span><span class="bsh">,</span> reefs</button>
   </div>
   </div>
   <div id="windBar" hidden><div id="wxView" role="tablist" aria-label="What the wind map shows">
@@ -183,6 +185,8 @@
 </section>
 <!-- on Go To's big screen, where the map's own buttons are away: the same two, large -->
 <div id="ndAct" role="group" aria-label="Log catch, Save spot"><button type="button" id="ndCatch" class="catchbtn"><i class="ic ic-catch" aria-hidden="true"></i><span>Log catch</span></button><button type="button" id="ndSpot"><i class="ic ic-mark" aria-hidden="true"></i><span>Save spot</span></button></div>
+<!-- End asks first (Kyle, Dec 25): a wrong tap on a moving boat never drops the course -->
+<div id="navAsk" role="alertdialog" aria-labelledby="navAskQ" hidden><strong id="navAskQ"></strong><button type="button" id="navAskDo"></button><button type="button" id="navAskNo"></button></div>
 <!-- Go To, hidden for a full map: the way back, with the distance left or what's wrong with the GPS -->
 <button type="button" id="navBack" hidden><i class="ic ic-go" aria-hidden="true"></i><b></b></button>
 <span id="navSaid" role="status"></span>

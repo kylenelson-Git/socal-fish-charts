@@ -495,7 +495,7 @@ window.sfcChatShareStart = B => {
     B.savedOff(); B.crewChatOpen(p.id); out.timer = setInterval(tick, 200); B.toEnd(); const st = $('#shStop'); if (st) st.focus({ preventScroll: true });
   }
   const here = o => B.chatOn() && B.chatView === o.id;
-  const OVER = '.card, #home, #ports, #hpage, #hlog, #hset, #hgrp, #sheet, #logForm, #fbForm, #anAlarm';
+  const OVER = '.card, #home, #ports, #hpage, #hlog, #hset, #hgrp, #sheet, #logForm, #fbForm, #anAlarm, #navAsk';
   const covered = () => { const card = $('#crewCard'), b = $('#chShare'); if (card.closest('[inert]')) return true; if (!b) return false;   // a page, a form or another card (a landing's, What's new) over the middle of Stop (Log a catch on a wide screen stands to the right, over its end at most). What makes the card inert covers it too
     const r = b.getBoundingClientRect(), e = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2); return !!e && !card.contains(e) && !!e.closest(OVER) && !e.contains(card); };
   const away = o => (document.visibilityState === 'hidden' ? 'hidden' : !here(o) || covered() ? 'left' : navigator.onLine === false ? 'signal' : null);
