@@ -83,6 +83,7 @@ window.sfcLogPage = (A, H, K) => {
     <div class="hlogcard" id="hlogEmpty" hidden><div>
       <i class="ic ic-rod icart" aria-hidden="true"></i>
       <h2>Your log is empty</h2>
+      <p data-nb-summary hidden></p>
       <p>Log a catch on the water and the app saves the spot and that moment’s water temperature, tide, moon, wind and depth. Back home, find any catch here and see what your fish came on.</p>
       <button type="button" class="hlogcta" data-act="new">${svg(IC.plus, 22)}<span>Log a catch</span></button>
       ${SW.logPatterns && SW.logDays ? '<button type="button" class="hlogbtn wide" data-act="nobite">No bites today</button>' : ''}
@@ -243,7 +244,14 @@ window.sfcLogPage = (A, H, K) => {
     }
     msg.hidden = true;
     if (!built) build();
-    if (!built.n) { empty.hidden = false; main.hidden = true; drawMs = performance.now() - t0; return; }
+    if (!built.n) {
+      const n = SW.logPatterns && SW.logDays ? noBiteDayCount(LG.catches || []) : 0;
+      empty.querySelector('h2').textContent = n ? 'No catches yet' : 'Your log is empty';
+      const summary = empty.querySelector('[data-nb-summary]');
+      summary.hidden = !n;
+      summary.textContent = n ? noBiteSummary(n) + (n === 1 ? ' See it in Patterns.' : ' See them in Patterns.') : '';
+      empty.hidden = false; main.hidden = true; drawMs = performance.now() - t0; return;
+    }
     empty.hidden = true; main.hidden = false;
     let nE = 0, nT = 0, shown = 0; const html = [];
     for (const t of built.trips) {
@@ -332,16 +340,17 @@ window.sfcLogPage = (A, H, K) => {
       setView('list'); if (on) history.back(); return;
     }
     const t = new Date(e.t), info = built && built.info.get(e.id), spot = (info && info.spot) || (e.cond && e.cond.spot && e.cond.spot.n) || '';
-    const at0 = LG.hasPos(e), kept = e.obs ? 'conditions only' : e.kept === 'released' ? 'released' : e.kept === 'both' ? 'some released' : 'kept';
+    const noBite = SW.logPatterns && SW.logDays && e.obs && e.after;
+    const at0 = LG.hasPos(e), kept = e.obs ? (noBite ? '' : 'conditions only') : e.kept === 'released' ? 'released' : e.kept === 'both' ? 'some released' : 'kept';
     const sub = [fDayY(t), fTime.format(t), spot || (at0 ? '' : 'No position'), kept].filter(Boolean).map(esc).join(' · ');
     const hero = e.photo ? `<span class="hldhero hlogph" data-pid="${esc(e.photo)}" aria-hidden="true">${svg(IC.fish, 56)}</span>`
       : `<span class="hldhero hlogph none${FA ? ' art' : ''}">${FA ? FA.img(e.species, 240) : svg(IC.fish, 56)}</span>`;
     const c = e.cond, fl = (c && c.filled) || {}, saved = c ? Object.keys(c).filter(k => !['live', 'pend', 'filled', 'past', 'was', 'from', 'held'].includes(k) && !fl[k]) : [];
     const why = !at0 ? `<p class="hlogsub">${NOPOS(e)}</p>` : c && c.pend ? '<p class="hlogsub">Its readings are still coming. They’re added when the app has its data.</p>' : !c || (!saved.length && !c.was && !Object.values(PAST).some(k => c[k])) ? `<p class="hlogsub">No conditions were saved with this catch.${Object.keys(fl).length ? ' What is shown was worked out later from its time and place.' : ''}</p>${lateHtml(e)}`
       : lateHtml(e);
-    const more = [at0 ? ['Place', LG.gps(e)] : null, e.seen && LG.seenText ? ['You saw', LG.seenText(e.seen)] : null, e.size && e.size.v ? ['Size', sizeTxt(e)] : null, e.bait ? ['Bait', e.bait] : null,
+    const more = [noBite ? ['After', e.after === '*' ? 'Anything that bites' : e.after] : null, at0 ? ['Place', LG.gps(e)] : null, e.seen && LG.seenText ? ['You saw', LG.seenText(e.seen)] : null, e.size && e.size.v ? ['Size', sizeTxt(e)] : null, e.bait ? ['Bait', e.bait] : null,
       e.method ? ['How', e.method] : null, e.notes ? ['Notes', e.notes] : null].filter(Boolean);
-    box.innerHTML = `${back}${hero}<h2 class="hldtitle" tabindex="-1" data-focus>${esc(e.species)}${e.count > 1 ? ' ×' + e.count : ''}</h2><p class="hldsub">${sub}</p>
+    box.innerHTML = `${back}${hero}<h2 class="hldtitle" tabindex="-1" data-focus>${noBite ? 'No bites' : esc(e.species)}${e.count > 1 ? ' ×' + e.count : ''}</h2><p class="hldsub">${sub}</p>
       <div class="hlogcard"><div><h3 class="hlsec">That day’s conditions</h3><dl class="hlogdl hlogcond">${condTable(e).map(([a, b, src, none]) => `<dt>${esc(a)}</dt><dd${none ? ' class="none"' : ''}>${esc(b)}${srcHtml(src)}</dd>`).join('')}</dl>${why}</div></div>
       ${more.length ? `<dl class="hlogdl hldmore">${more.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(noEmoji(b))}</dd>`).join('')}</dl>` : ''}
       <div class="hlogacts${at0 ? ' three' : ''}">${at0 ? '' : '<button type="button" class="hlogcta" data-act="edit">Set the place</button>'}${at0 ? `<button type="button" class="hlogbtn" data-act="edit">Edit</button><button type="button" class="hlogbtn" data-act="chart">On chart</button><button type="button" class="hlogbtn" data-act="route">${svg(IC.route, 18)}<span>Route</span></button>` : ''}</div>`;
@@ -489,6 +498,9 @@ window.sfcLogPage = (A, H, K) => {
   // two sets of days are "different" from MIN_DAYS of each when a group is at least 5 days in 10 more common with the fish. These are counts of the angler's own log with
   // a fixed bar: nothing here is a score or a forecast. Time of day, season, depth and bait mostly say when and how someone fishes, so they are only ever counted.
   const MIN_DAYS = 10;
+  const isReport = e => e && e.obs && typeof e.t === 'string' && Number.isFinite(Date.parse(e.t));
+  const noBiteDayCount = es => new Set(es.filter(e => isReport(e) && e.after).map(dayOf)).size;
+  const noBiteSummary = n => `${plural(n, 'no-bite day')} saved.`;
   const fHour = new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: TZ }), dayOf = e => fKey.format(new Date(e.t)), sameFish = v => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
   const obj = v => v && typeof v === 'object' ? v : {}, SEEN_CUR = { uphill: 'uphill', downhill: 'downhill', slack: 'slack', cross: 'slack' };   // what the angler saw wins over the app's reading
   const seenF = e => typeof obj(e.seen).f === 'number', seenC = e => !!SEEN_CUR[obj(e.seen).cur];
@@ -524,43 +536,73 @@ window.sfcLogPage = (A, H, K) => {
     const all = patFish === '*', key = sameFish(patFish), es = all ? fishEs : fishEs.filter(e => sameFish(e.species) === key), name = all ? 'fish' : key, Name = cap(name);
     const days = new Set(es.map(dayOf)), N = days.size, fish = es.reduce((a, e) => a + fishOf(e), 0);
     // no-bite days: only reports that say what they were after ("Anything that bites" counts under All fish alone), and a day that brought the fish is a day with the fish
-    const reports = (LG.catches || []).filter(e => e && e.obs && typeof e.t === 'string' && Number.isFinite(Date.parse(e.t))), nb = reports.filter(e => e.after && (all || sameFish(e.after) === key) && !days.has(dayOf(e))), M = new Set(nb.map(dayOf)).size;
+    const reports = (LG.catches || []).filter(isReport), nb = reports.filter(e => e.after && (all || sameFish(e.after) === key) && !days.has(dayOf(e))), M = new Set(nb.map(dayOf)).size;
     const V = {}; for (const k of Object.keys(DAYS)) V[k] = votes(es, k);
     const S = {}; for (const k of ['current', 'water', 'moon']) S[k] = votes(nb, k);
     const baits = new Map(); for (const e of es) if (e.bait) { const k = sameFish(e.bait); if (!baits.has(k)) baits.set(k, String(e.bait).trim()); }
     const groups = k => DAYS[k][2] || V[k].keys.map(b => [b, baits.get(b) || b]), label = (k, g, i = 1) => groups(k).find(x => x[0] === g)[i];
     const plain = ks => `<dl class="hlogdl hlpd">${ks.filter(k => V[k].n).map(k => `<dt>${DAYS[k][0]}</dt><dd>${V[k].top ? `${esc(label(k, V[k].top[0]))}, ${V[k].top[1]} of ${plural(V[k].n, 'day')}` : 'spread out'}</dd>`).join('')}</dl>`;
     const less = (k, n, of, words, then) => n ? `${DAYS[k][0]} is saved on ${n} of these ${of} ${words}${then}.` : `${DAYS[k][0]} isn’t saved on any of these ${of} ${words}.`;
-    const late = ks => { const a = ks.filter(k => V[k].late).map(k => `${DAYS[k][0].toLowerCase()} on ${plural(V[k].late, 'day')}`); return a.length ? `<p class="hlogsub">Filled in later from past records: ${a.join(', ')}.</p>` : ''; };
+    const late = (vs, prefix) => {
+      const a = ['water', 'current'].filter(k => vs[k].late).map(k => `${DAYS[k][0].toLowerCase()} on ${plural(vs[k].late, 'day')}`);
+      return a.length ? `<p class="hlogsub">${prefix}: ${a.join(', ')}.</p>` : '';
+    };
+    const fishLate = late(V, 'Filled in later from past records');
     const more = `<button type="button" class="hlogbtn wide" data-pm aria-expanded="${allOpen}">${allOpen ? 'Hide the counts' : 'See all the counts'}</button>`;
     let cards;
     if (N < MIN_DAYS) {
+      const savedNoBiteDays = noBiteDayCount(reports);
       cards = dayCard('early', `${secH(N ? `${N} ${name} ${N === 1 ? 'day' : 'days'} so far` : `No ${name} days yet`)}<p class="hlphead">Too early to call</p><p>${N ? `${fish} ${esc(name)} on ${plural(N, 'day')}. ` : ''}The app points out a pattern after ${MIN_DAYS} days, because fewer than that often match by luck.</p>
-        ${N ? secH('Your counts so far') + plain(['water', 'current', 'tide', 'time', 'season', 'depth']) + late(['water', 'current']) : ''}${more}`);
+        ${savedNoBiteDays ? `<p>${noBiteSummary(savedNoBiteDays)}</p>` : ''}
+        ${N ? secH('Your counts so far') + plain(['water', 'current', 'tide', 'time', 'season', 'depth']) + fishLate : ''}${more}`);
     } else if (M < MIN_DAYS) {
       const ks = ['water', 'current', 'tide', 'moon'], ok = ks.filter(k => V[k].n >= MIN_DAYS), hit = ok.filter(k => 4 * V[k].max >= 3 * V[k].n), no = ok.filter(k => !hit.includes(k));
       const notes = ks.filter(k => V[k].n < N).map(k => less(k, V[k].n, N, 'days', ok.includes(k) ? '' : ', too few to call'));
       cards = dayCard('shared', `${secH(`What your ${name} days shared`)}${hit.map(k => `<p class="hlphead">${esc(label(k, V[k].top[0], 2))}</p><div class="hlprs hlpb">${dayBar(`${Name} days`, V[k].top[1], V[k].n, true)}</div>`).join('') || '<p class="hlphead">Nothing stands out yet</p>'}
-          ${no.length ? `<p>No clear pattern in the ${list3(no.map(k => DAYS[k][0].toLowerCase()), 'or')}.</p>` : ''}${notes.length ? `<p class="hlogsub">${notes.join(' ')}</p>` : ''}${late(['water', 'current'])}
+          ${no.length ? `<p>No clear pattern in the ${list3(no.map(k => DAYS[k][0].toLowerCase()), 'or')}.</p>` : ''}${notes.length ? `<p class="hlogsub">${notes.join(' ')}</p>` : ''}${fishLate}
           <p class="hlogsub">${fish} fish on ${N} days. A day counts once, so one hot day can’t look like a rule.</p>`)
         + dayCard('nobite', `${secH('Were your no-bite days any different?')}<p>The app can’t tell yet. These may just be the days you go. Log ${MIN_DAYS} no-bite days and it compares them.${M ? ` You have ${M} so far.` : ''}</p><button type="button" class="hlogbtn wide" data-pn>Log a no-bite day</button>`)
         + dayCard('where', `${secH('When and where you caught them')}${plain(['time', 'season', 'depth', 'bait'])}${more}`);
     } else {
-      const yes = [], no = [], spread = [], notes = [], two = (k, g) => `<p class="hlphead">${esc(label(k, g, 2))}</p><div class="hlprs hlpb">${dayBar(`${Name} days`, V[k].of(g), V[k].n, true)}${dayBar('No-bite days', S[k].of(g), S[k].n, false)}</div>`;
+      const yes = [], reverse = [], no = [], spread = [], notes = [], partial = [];
+      let compared = false;
+      const two = (k, g, reverseGap = false) => `<p class="hlphead${reverseGap ? ' hlpcompare' : ''}">${esc(label(k, g, 2))}</p><div class="hlprs hlpb">${dayBar(`${Name} days`, V[k].of(g), V[k].n, !reverseGap)}${dayBar('No-bite days', S[k].of(g), S[k].n, false)}</div>`;
       for (const k of ['current', 'water', 'moon']) {
-        const v = V[k], o = S[k]; if (v.n < MIN_DAYS) { notes.push(less(k, v.n, N, `${name} days`, ', too few to compare')); continue; } if (o.n < MIN_DAYS) { notes.push(less(k, o.n, M, 'no-bite days', ', too few to compare')); continue; }
-        const gs = groups(k).map(x => x[0]), gap = g => v.of(g) * o.n - o.of(g) * v.n, wide = gs.reduce((a, g) => gap(g) > gap(a) ? g : a);   // (whole numbers, so exactly 5 in 10 is 5 in 10)
+        const v = V[k], o = S[k];
+        if (v.n < MIN_DAYS || o.n < MIN_DAYS) {
+          if (v.n < MIN_DAYS) notes.push(less(k, v.n, N, `${name} days`, ', too few to compare'));
+          if (o.n < MIN_DAYS) notes.push(less(k, o.n, M, 'no-bite days', ', too few to compare'));
+          continue;
+        }
+        compared = true;
+        if (v.n < N) partial.push(less(k, v.n, N, `${name} days`, ''));
+        if (o.n < M) partial.push(less(k, o.n, M, 'no-bite days', ''));
+        const gs = groups(k).map(x => x[0]);
+        const gap = g => v.of(g) * o.n - o.of(g) * v.n;   // (whole numbers, so exactly 5 in 10 is 5 in 10)
+        const wide = gs.reduce((a, g) => gap(g) > gap(a) ? g : a);
         if (2 * gap(wide) >= v.n * o.n) { yes.push(two(k, wide)); continue; }
-        const big = g => Math.max(v.of(g) / v.n, o.of(g) / o.n), most = gs.reduce((a, g) => big(g) > big(a) ? g : a); if (big(most) < .5) spread.push(`${DAYS[k][0]}: spread out on both.`); else no.push(two(k, most));
+        const back = gs.reduce((a, g) => gap(g) < gap(a) ? g : a);
+        if (-2 * gap(back) >= v.n * o.n) { reverse.push(two(k, back, true)); continue; }
+        const big = g => Math.max(v.of(g) / v.n, o.of(g) / o.n), most = gs.reduce((a, g) => big(g) > big(a) ? g : a);
+        if (big(most) < .5) spread.push(`${DAYS[k][0]}: spread out on both.`); else no.push(two(k, most));
       }
-      cards = dayCard('different', `${secH('Different on your no-bite days')}${yes.join('') || `<p class="hlphead">Nothing stands out yet</p><p>Nothing here was at least 5 days in 10 more common on your ${esc(name)} days.</p>`}<p class="hlogsub">${N} ${esc(name)} days against ${M} no-bite days. It’s what happened in your log, not a forecast.</p>${late(['water', 'current'])}`)
-        + (no.length || spread.length || notes.length ? dayCard('alike', `${secH(no.length || spread.length ? 'No clear difference' : 'Not compared')}${no.join('')}${spread.length ? `<p>${spread.join(' ')}</p>` : ''}${notes.length ? `<p class="hlogsub">${esc(notes.join(' '))}</p>` : ''}`) : '')
+      const comparison = yes.length ? yes.join('') : compared
+        ? `<p class="hlphead">Nothing stands out yet</p><p>Nothing here was at least 5 days in 10 more common on your ${esc(name)} days.</p>`
+        : '<p class="hlphead">Nothing to compare yet</p><p>Too few of these days have a reading saved.</p>';
+      const luck = yes.length && (N < 15 || M < 15) ? '<p class="hlogsub">With this few days, a gap like this can still be luck.</p>' : '';
+      const alike = no.length || spread.length ? `${secH('No clear difference')}${no.join('')}${spread.length ? `<p>${spread.join(' ')}</p>` : ''}` : '';
+      const moreCommon = reverse.length ? `<h4 class="hlsec hlpreverse">More common on your no-bite days</h4>${reverse.join('')}` : '';
+      const notCompared = notes.length ? `${alike || moreCommon ? '' : secH('Not compared')}<p class="hlogsub">${esc(notes.join(' '))}</p>` : '';
+      cards = dayCard('different', `${secH(yes.length ? 'Different on your no-bite days' : 'Your no-bite days compared')}${comparison}
+          <p class="hlogsub">${N} ${esc(name)} days against ${M} no-bite days. It’s what happened in your log, not a forecast.</p>
+          ${partial.length ? `<p class="hlogsub">${esc(partial.join(' '))}</p>` : ''}${fishLate}${late(S, 'On your no-bite days')}${luck}`)
+        + (alike || moreCommon || notCompared ? dayCard('alike', alike + moreCommon + notCompared) : '')
         + dayCard('where', `${secH('When and where you caught them')}${plain(['tide', 'time', 'season', 'depth', 'bait'])}${more}`);
     }
     box.innerHTML = `<div class="hlogchips hlpchips" role="group" aria-label="Fish">${[...order.map(x => x.name), ...(order.length ? ['*'] : [])].map(k => `<button type="button" class="hlogchip" data-pf="${esc(k)}" aria-pressed="${k === '*' ? all : !all && sameFish(k) === key}">${(k === '*' ? all : !all && sameFish(k) === key) ? svg(IC.check, 18) : ''}${esc(k === '*' ? 'All fish' : k)}</button>`).join('')}</div>${cards}${allOpen ? allCounts() : ''}<p class="hlognote">Counted from your own log on this phone. Nothing is sent anywhere.</p>`;
     function allCounts() {   // every condition with every group, in days, nothing pointed out; then sizes as before, and the reports themselves
       const rows = (k, v) => `<div class="hlprs">${groups(k).map(([g, l]) => dayBar(l, v.of(g), v.n, false)).join('')}</div>`;
-      const one = k => dayCard(k, `${secH(DAYS[k][0])}${V[k].n ? `<p>${V[k].n < N ? `Saved on ${V[k].n} of your ${N} ${esc(name)} days.` : `On your ${N === 1 ? `${esc(name)} day` : `${N} ${esc(name)} days`}.`}</p>${rows(k, V[k])}` : '<p>Not saved on any of these days.</p>'}${S[k] && S[k].n >= MIN_DAYS && N ? `<p class="hlpnb">On your ${S[k].n} no-bite days.</p>${rows(k, S[k])}` : ''}`);
+      const one = k => dayCard(k, `${secH(DAYS[k][0])}${V[k].n ? `<p>${V[k].n < N ? `Saved on ${V[k].n} of your ${N} ${esc(name)} days.` : `On your ${N === 1 ? `${esc(name)} day` : `${N} ${esc(name)} days`}.`}</p>${rows(k, V[k])}` : '<p>Not saved on any of these days.</p>'}${S[k] && S[k].n >= MIN_DAYS && N ? `<p class="hlpnb">${S[k].n < M ? `Saved on ${S[k].n} of your ${M} no-bite days.` : `On your ${M} no-bite days.`}</p>${rows(k, S[k])}` : ''}`);
       const shown = nbAll ? reports : reports.slice(0, 20);
       return `<div data-pall>${N ? ['water', 'current', 'moon', 'tide', 'time', 'season', 'light', 'depth', 'bait'].map(one).join('') + sizeCard(es, name) : ''}
         ${reports.length ? dayCard('nbdays', `${secH('Your no-bite days')}<ul class="hlnb">${shown.map(e => `<li><span><b>${esc(fDayY(e.t))}</b><small>${e.after ? esc(e.after === '*' ? 'Anything that bites' : e.after) : 'No fish picked, so it isn’t counted'}</small></span><button type="button" class="hlogbtn" data-ne="${esc(e.id)}" aria-label="Edit ${esc(fDayY(e.t))}">Edit</button></li>`).join('')}</ul>${shown.length < reports.length ? `<button type="button" class="hlogbtn wide" data-nall>Show all ${reports.length}</button>` : ''}`) : ''}</div>`;

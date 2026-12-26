@@ -8480,7 +8480,7 @@ $('#lfMore').onclick = () => { details(); $('#lfTitle').focus({ preventScroll: t
 $('#lfOther').addEventListener('input', e => { if (!form) return; form.other = true; form.species = canonSpecies(e.target.value); formUI(); });
 for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']])
   $(id).onclick = e => { const b = e.target.closest('button[data-v]'); if (!b || !form) return; form.seen[k] = form.seen[k] === b.dataset.v ? null : b.dataset.v; formUI(); };
-$('#lfKept').onclick = e => { const b = e.target.closest('button[data-k]'); if (!b) return; form.kept = b.dataset.k; formUI(); };
+$('#lfKept').onclick = e => { const b = e.target.closest('button[data-k]'); if (!b) return; form.kept = b.dataset.k; form.keptPicked = true; formUI(); };
 $('#lfUnit').onclick = e => { const b = e.target.closest('button[data-u]'); if (!b) return; form.unit = b.dataset.u; formUI(); };
 $('#lfStep').onclick = e => { const b = e.target.closest('button[data-d]'); if (!b) return; form.count = Math.max(1, Math.min(999, form.count + +b.dataset.d)); formUI(); };
 $('#lfTime').addEventListener('change', () => { if (form) refreshCond(); });
@@ -8516,23 +8516,32 @@ const FORM_TEXT = ['#lfSize', '#lfBait', '#lfMethod', '#lfNotes', '#lfSeenF', '#
 const formNow = f => ({ fish: fishOf(f), after: f.after, count: f.count, kept: f.kept, unit: f.unit, cur: f.seen.cur, str: f.seen.str, color: f.seen.color, ...Object.fromEntries(FORM_TEXT.map(id => [id, $(id).value])) });
 function newInstead() {   // from the Edit form to a new catch, now and here. What was changed in the form comes along, with the fish it shows; nothing else of the saved one does, and that one stays as it was
   const f = form; if (!f || !f.entry || f.writing) return;
-  const now = formNow(f), did = new Set(Object.keys(now).filter(k => now[k] !== f.start[k])), moved = f.src !== 'edit' && !!f.ll && !longAgo(f), other = $('#lfOther').value, thumb = $('#lfThumb').src, any = did.size > 0 || f.other || moved || !!f.photoJob;
+  const fromNoBite = f.nb && (f.entry.after || (f.obs && f.after));
+  const now = formNow(f), did = new Set(Object.keys(now).filter(k => now[k] !== f.start[k]));
+  const moved = f.src !== 'edit' && !!f.ll && !longAgo(f), other = $('#lfOther').value, thumb = $('#lfThumb').src;
+  if (fromNoBite) did.delete('after');
+  const any = did.size > 0 || f.other || moved || !!f.photoJob;
   logHere(); const n = form; hush(n);
   if (any) {
     details();   // (what comes along has to show)
-    quickOff(); n.obs = f.obs; n.species = f.other ? f.species : f.species || n.species;
+    quickOff();
+    if (!fromNoBite) { n.obs = f.obs; n.species = f.other ? f.species : f.species || n.species; }
     for (const k of ['count', 'kept', 'unit']) if (did.has(k) && f[k] != null) n[k] = f[k];
     if (!n.obs && NO_KEEP[n.species]) n.kept = 'released';
     for (const k of ['cur', 'str', 'color']) if (did.has(k)) n.seen[k] = f.seen[k];
     for (const id of FORM_TEXT) if (did.has(id)) $(id).value = now[id];
     if (did.has('#lfSize')) n.unit = f.unit;
-    if (f.other || !n.obs && !$$('#lfSpecies button[data-s]').some(b => b.dataset.s === n.species)) { n.other = true; $('#lfOther').hidden = false; $('#lfOther').value = f.other ? other : n.species; }   // (a typed fish with no button of its own)
-    if (f.nb && f.obs && f.after) { startNoBite(n); n.after = f.after; drawAfter(); }
-    else if (f.photoJob) { n.photoJob = f.photoJob; n.photoBusy = f.photoBusy; n.newPhoto = f.newPhoto; if (f.newPhoto) { $('#lfThumb').src = thumb; $('#lfThumb').hidden = false; } }
+    if (!fromNoBite && (f.other || !n.obs && !$$('#lfSpecies button[data-s]').some(b => b.dataset.s === n.species))) { n.other = true; $('#lfOther').hidden = false; $('#lfOther').value = f.other ? other : n.species; }   // (a typed fish with no button of its own)
+    if (f.photoJob) { n.photoJob = f.photoJob; n.photoBusy = f.photoBusy; n.newPhoto = f.newPhoto; if (f.newPhoto) { $('#lfThumb').src = thumb; $('#lfThumb').hidden = false; } }
     if (moved) { setPlace(f.ll, f.src, f.place, f.acc); n.fixAt = f.fixAt; } else if (did.has('#lfTime')) refreshCond();
     if (now['#lfLL']) { n.ways = true; n.way = 'type'; $('#lfLL').value = now['#lfLL']; drawWhere(); readTyped(); }
-    formUI();
   }
+  if (fromNoBite) {
+    n.species = null;
+    quickOff();
+    for (const id of ['#lfBait', '#lfMethod']) if (!did.has(id)) $(id).value = '';
+  }
+  if (any || fromNoBite) formUI();
   $('#lfTitle').focus({ preventScroll: true });
 }
 $('#lfNew').onclick = newInstead;
@@ -8594,6 +8603,16 @@ async function saveOver(f, e) {
     const y = out = { ...x }, put = new Set(set); old = x.photo;
     if (any(['lat', 'lon'])) for (const k of WHERE) put.add(k);
     if (b.obs && e.obs && !x.obs) put.delete('after');   // An open report can still update the catch's notes, time and place.
+    else if (b.obs && !e.obs && !x.obs) {
+      // Two conversions of one report can share edits to the details of the same fish.
+      if (spLow(canonSpecies(x.species)) !== spLow(canonSpecies(e.species))) {
+        for (const k of FISH) put.add(k);
+      } else {
+        put.delete('species');
+        if (e.count === f.start.count) put.delete('count');
+        if (!f.keptPicked) put.delete('kept');
+      }
+    }
     else if (any(FISH) && !x.obs !== !e.obs) for (const k of FISH) put.add(k);   // (a fish in one and a conditions report in the other: never half of each)
     for (const k of put) if (e[k] === undefined) delete y[k]; else y[k] = e[k];
     if (put.has('seen')) { const s0 = b.seen || {}, s1 = e.seen || {}, s = sanitizeSeen({ ...x.seen, ...Object.fromEntries(Object.keys({ ...s0, ...s1 }).filter(k => s0[k] !== s1[k]).map(k => [k, s1[k]])) }); if (s) y.seen = s; else delete y.seen; }
