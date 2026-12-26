@@ -4,7 +4,8 @@
 'use strict';
 
 const FT = 3.28084, R = 6378137, RAD = Math.PI / 180, TILE = 256, PADDED = 258;
-const AUTO_TILES = 12, GATHER_EDGE = 2048, MAX_QUADS = 65000, MAX_VERTICES = 65535, NODATA = -32768;
+const AUTO_TILES = 16, TILE_BATCH = 12, GATHER_EDGE = 2048;
+const MAX_QUADS = 65000, MAX_VERTICES = 65535, NODATA = -32768;
 const DEFAULT_STRETCH = 6, BACK = [17 / 255, 29 / 255, 34 / 255];
 const ATTRS = { alpha: false, antialias: false };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -57,7 +58,7 @@ async function gather({ get, lat, lon, nm, z }) {
     ty = axis(cy * n, half * n, n);
     const count = Math.min(world, tx[3] - tx[2] + 1) * (ty[3] - ty[2] + 1);
     if (explicit || count <= AUTO_TILES) break;
-    if (z === minZoom) throw new RangeError('Extent requires more than 12 depth tiles');
+    if (z === minZoom) throw new RangeError('Extent requires more than 16 depth tiles');
   }
   const [x0, x1, left, right] = tx, [y0, y1, top, bottom] = ty;
   const w = x1 - x0 + 1, h = y1 - y0 + 1;
@@ -98,8 +99,8 @@ async function gather({ get, lat, lon, nm, z }) {
   // An explicit zoom can span more tiles. Limit simultaneous loads separately
   // from the automatic zoom's limit on the total number of tiles.
   const jobs = Array.from(tiles.values());
-  for (let i = 0; i < jobs.length; i += AUTO_TILES) {
-    await Promise.all(jobs.slice(i, i + AUTO_TILES).map(load));
+  for (let i = 0; i < jobs.length; i += TILE_BATCH) {
+    await Promise.all(jobs.slice(i, i + TILE_BATCH).map(load));
   }
   if (missing === tiles.size) throw new Error('No depth tiles available');
 
@@ -115,10 +116,39 @@ function checkGrid({ d, w, h, mx, my, stretch = DEFAULT_STRETCH }) {
       !Number.isFinite(stretch) || stretch < 0) throw new RangeError('Invalid terrain grid');
 }
 
+// Judge each sample against the original depths. A near neighbor or one on
+// each side rules out a needle without scanning the rest of the window.
+function withoutNeedles(d, w, h, limit) {
+  let clean = d;
+  for (let y = 0; y < h; y++) {
+    const top = Math.max(0, y - 1), bottom = Math.min(h - 1, y + 1);
+    sample: for (let x = 0, i = y * w; x < w; x++, i++) {
+      const z = d[i];
+      if (!Number.isFinite(z)) continue;
+      const left = Math.max(0, x - 1), right = Math.min(w - 1, x + 1);
+      let lo = Infinity, hi = -Infinity, count = 0;
+      for (let j = top; j <= bottom; j++) for (let k = j * w + left; k <= j * w + right; k++) {
+        const v = d[k];
+        if (k === i || !Number.isFinite(v)) continue;
+        lo = Math.min(lo, v);
+        hi = Math.max(hi, v);
+        if (lo - z <= limit && z - hi <= limit) continue sample;
+        count++;
+      }
+      if (count < 3) continue;
+      if (clean === d) clean = d.slice();
+      clean[i] = z < lo ? lo : hi;
+    }
+  }
+  return clean;
+}
+
 // Inclusive boxes [west, north, east, south] in sample coordinates. Blend the
-// opposing spans with weights that retain all four measured edges. Missing
-// samples stay missing, and interior readings never become edge controls.
-function ground({ d, w, h, doubt }) {
+// opposing spans with weights that retain all measured edges. A span clipped
+// by the model can carry its remaining end across. Missing samples stay missing,
+// and interior readings never become edge controls.
+function ground({ d: raw, w, h, mx, doubt }) {
+  const d = withoutNeedles(raw, w, h, mx * FT);
   if (!doubt || !doubt.length) return { d, striped: null };
   const depths = Float32Array.from(d), striped = new Uint8Array(d.length);
   const boxes = doubt.map(([x0, y0, x1, y1]) =>
@@ -139,6 +169,7 @@ function ground({ d, w, h, doubt }) {
     if (x < 0 || x >= w || y < 0 || y >= h || striped[y * w + x] === 2) return NaN;
     return d[y * w + x];
   };
+  const span = (a, b, t, clippedA, clippedB) => clippedA ? b : clippedB ? a : a * (1 - t) + b * t;
   for (const [a, b, c, e] of boxes) {
     for (let y = Math.max(0, b); y <= Math.min(h - 1, e); y++) {
       const ty = (y - b) / (e - b), horizontal = ty * (1 - ty);
@@ -149,7 +180,8 @@ function ground({ d, w, h, doubt }) {
             x === a || x === c || y === b || y === e) continue;
         const tx = (x - a) / (c - a), vertical = tx * (1 - tx);
         const top = edge(x, b), bottom = edge(x, e);
-        const across = left * (1 - tx) + right * tx, down = top * (1 - ty) + bottom * ty;
+        const across = span(left, right, tx, a < 0, c >= w);
+        const down = span(top, bottom, ty, b < 0, e >= h);
         if (Number.isFinite(across) && Number.isFinite(down)) {
           depths[i] = (horizontal * across + vertical * down) / (horizontal + vertical);
         } else if (Number.isFinite(across) || Number.isFinite(down)) {
@@ -192,49 +224,8 @@ function skin(o) {
   return image;
 }
 
-// Within each nominal line's half-spacing, keep the strongest native bend.
-// The same number of ordered rows and columns, with fixed ends, keeps the
-// quads nearly even. A bend uses the four immediate neighbors, all on the
-// repaired surface, so a missing or untrusted depth cannot supply a slope.
-function retainRelief(xs, ys, d, validity, w, h) {
-  function axis(slots, n) {
-    const nearest = new Int32Array(n), strength = new Float64Array(slots.length);
-    const nominal = slots.slice();
-    for (let k = 0, i = 0; i < n; i++) {
-      if (k + 1 < nominal.length && 2 * i > nominal[k] + nominal[k + 1]) k++;
-      nearest[i] = k;
-    }
-    return { slots, nominal, nearest, strength, last: slots.length - 1 };
-  }
-
-  function retain({ slots, nominal, nearest, strength, last }, sample, score) {
-    const k = nearest[sample];
-    if (k > 0 && k < last && (score > strength[k] ||
-        (score === strength[k] && Math.abs(sample - nominal[k]) < Math.abs(slots[k] - nominal[k])))) {
-      slots[k] = sample;
-      strength[k] = score;
-    }
-  }
-
-  const xAxis = xs.length < w ? axis(xs, w) : null, yAxis = ys.length < h ? axis(ys, h) : null;
-  const landCap = -50 * FT;
-  for (let y = 1; y < h - 1; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) {
-    if (!(validity[i] || validity[i - 1] || validity[i - w] || validity[i - w - 1])) continue;
-    const a = d[i - 1], b = d[i + 1], c = d[i - w], e = d[i + w];
-    if (!Number.isFinite(a + b + c + e)) continue;
-    const center = Math.max(landCap, d[i]);
-    const across = Math.abs(center - (Math.max(landCap, a) + Math.max(landCap, b)) * .5);
-    const along = Math.abs(center - (Math.max(landCap, c) + Math.max(landCap, e)) * .5);
-    const score = Math.max(across, along);
-    if (score > 0) {
-      if (xAxis) retain(xAxis, x, score);
-      if (yAxis) retain(yAxis, y, score);
-    }
-  }
-}
-
-// Keep the native grid when it fits. Otherwise start with evenly spaced
-// native vertices and let local relief choose their positions within that grid.
+// Keep the native grid when it fits. Otherwise use evenly spaced native
+// vertices including both ends of each axis.
 function mesh({ w, h, stretch = DEFAULT_STRETCH }, d) {
   const nx = w - 1, ny = h - 1;
   let cols = nx, rows = ny;
@@ -256,10 +247,7 @@ function mesh({ w, h, stretch = DEFAULT_STRETCH }, d) {
     validity[i] = Number.isFinite(d[i]) && Number.isFinite(d[i + 1]) &&
       Number.isFinite(d[i + w]) && Number.isFinite(d[i + w + 1]) ? 255 : 0;
   }
-  if (cols < nx || rows < ny) retainRelief(xs, ys, d, validity, w, h);
-
-  const spacing = a => a.reduce((max, v, i) => i ? Math.max(max, v - a[i - 1]) : max, 1);
-  const rx = spacing(xs), ry = spacing(ys);
+  const rx = Math.ceil(nx / cols), ry = Math.ceil(ny / rows);
   const heightAt = (x, y) => {
     let feet = d[y * w + x];
     if (!Number.isFinite(feet) && (rx > 1 || ry > 1)) {
@@ -279,7 +267,7 @@ function mesh({ w, h, stretch = DEFAULT_STRETCH }, d) {
   for (let j = 0, i = 0; j <= rows; j++) for (let k = 0; k <= cols; k++, i += 3) {
     vertices[i] = xs[k];
     vertices[i + 1] = ys[j];
-    // Project and pick at the same native height without rounding an isolated tip.
+    // Project and pick at the same native height with full CPU precision.
     const z = levels[j * stride + k] = heightAt(xs[k], ys[j]);
     vertices[i + 2] = z;
     limit = Math.max(limit, Math.abs(z));
@@ -409,6 +397,7 @@ function graphics(gl, terrain, w, h, image) {
   }
 }
 
+// After free() this canvas's context is lost. Reopening needs a fresh canvas.
 function view(canvas, o) {
   checkGrid(o);
   const { w, h, mx, my } = o, maxX = w - 1, maxY = h - 1;
