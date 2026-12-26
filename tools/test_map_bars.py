@@ -202,8 +202,22 @@ async def main():
             for pick, word in ((".days:not(.fu) button", "earlier"), (".fu button", "forecast")):
                 ctx, pg = await page((375, 667), cur="now"); await press(pg, "#btnFc"); await press(pg, "#curDay", 1500); await pg.evaluate("s => document.querySelector('#wbShelf ' + s).click()", pick); await pg.wait_for_timeout(1500); s = await press(pg, "#btnFc"); t = await pg.evaluate("document.querySelector('#btnFc').getAttribute('aria-label')"); check(f"9_the_button_says_{word}_aloud", s["fcAway"] and f", {word}." in t, t); await ctx.close()
 
+        async def s_third():   # found by two testers, Dec 25: water color of days ago under "Now", and the days under Go To's panel on the smallest phone held sideways
+            said = "document.querySelector('#btnFc').getAttribute('aria-label')"
+            for vp in ((320, 568), (390, 844), (844, 390)):
+                ctx, pg = await page(vp, ov="chl"); s = await st(pg, 900); t = await pg.evaluate(said); await shot(pg, f"{vp[0]}-color-day"); check(f"10_{vp[0]}_older_water_color_is_not_called_now", s["fc"] == "Color Dec 7 ▴ Latest" and not s["now"] and not s["fcAway"] and "water color of Dec 7" in t and "now" not in t, [s["fc"], t])
+                check(f"10_{vp[0]}_and_the_row_still_fits", all(x["ok"] and not x["cut"] for x in s["row"]) and not clash(s), [s["row"], clash(s)]); await ctx.close()
+            ctx, pg = await page(); t = await pg.evaluate(said); check("10_temperatures_of_an_older_day_are_said_with_their_day", "temperatures of Dec 9" in t and "shows now" not in t, t); await ctx.close()
+            ctx, pg = await page(mode="gray", temps=False); t = await pg.evaluate(said); check("10_nothing_on_is_still_now", "shows now." in t, t); await ctx.close()
+            for vp in ((568, 320), (640, 360), (667, 375), (736, 414), (844, 390)):
+                for n, kw in (("temps_and_currents", dict(cur="now")), ("wind_with_both", dict(cur="now", mode="wind", wxTemps=True, wxCur=True)), ("wind_with_no_forecast", dict(cur="now", mode="wind", wxTemps=True, wxCur=True, files={"wind": None}))):
+                    ctx, pg = await page(vp, navDash=False, **kw); await pg.evaluate("a => window.__fix(...a)", A); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", T); await pg.wait_for_timeout(700); await pg.click('#goIt'); await pg.wait_for_timeout(300); await pg.evaluate("a => { document.querySelector('#toast').hidden = true; window.__fix(...a); }", A); await st(pg, 600)
+                    s = await press(pg, "#btnFc", 700); await shot(pg, f"{vp[0]}-goto-days-{n}"); under = [x["t"] for x in s["days"] if hit(x["b"], s["nav"])]
+                    check(f"10_{vp[0]}_{n}_the_days_are_clear_under_go_to", len(s["days"]) == 2 and not under and all(x["ok"] for x in s["days"]) and not any(hit(x["b"], y["b"]) for x in s["days"] for y in s["tools"] + s["row"]) and not clash(s), [under, s["nav"], [(x["t"], x["b"], x["ok"]) for x in s["days"]], [(x["id"], x["b"]) for x in s["tools"] + s["row"]], clash(s)])
+                    s = await press(pg, "#btnFc", 500); check(f"10_{vp[0]}_{n}_and_the_round_buttons_come_back", len(s["tools"]) > 0, [x["id"] for x in s["tools"]]); await ctx.close()
+
         only = sys.argv[2:]
-        for f in (s_views, s_fold, s_wind, s_other_times, s_still_named, s_tray, s_review, s_second):
+        for f in (s_views, s_fold, s_wind, s_other_times, s_still_named, s_tray, s_review, s_second, s_third):
             if only and f.__name__ not in only: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
