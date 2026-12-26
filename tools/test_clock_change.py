@@ -58,5 +58,58 @@ class CatchClock(unittest.TestCase):
                              f"2027-03-14T{utc}:30:00.000Z")
 
 
+    def test_minute_edit_in_repeated_hour(self):
+        for hh in ("08", "09"):
+            time = f"2027-11-07T{hh}:30:27Z"
+            self.assertEqual(self.sample(time, "2027-11-07T01:31", edit=True),
+                             f"2027-11-07T{hh}:31:00.000Z")
+
+
+class TideClock(unittest.TestCase):
+    def displays(self, tide_hour, now_hour):
+        # A high near the clock change and the following low, from a UTC table.
+        home = (WEB / "home.js").read_text()
+        code = "\n".join([
+            part("const TZ =", "// ---------- packed grids"),
+            part("const fmtWkd =", "\n"),
+            part("const PAST_STEP =", "\n"),
+            part("function sunTimes(", "const tideStation ="),
+            part("function tideRun(", "const tideDays ="),
+            part("function renderTides(", "setInterval(() => { if (!$('#p-today')"),
+            part("function upcomingTide(", "function nextMorning(", home),
+            f"const now0 = Date.parse('2027-11-07T{now_hour}Z'), high = Date.parse('2027-11-07T{tide_hour}Z');",
+            """
+            const NativeDate = Date;
+            global.Date = class extends NativeDate {
+              constructor(...xs) { super(...(xs.length ? xs : [now0])); }
+              static now() { return now0; }
+            };
+            const rows = Array.from({length: 16}, (_, i) => [high + (i-5)*6*3600000, i%2 ? 5 : 1, i%2]);
+            const localStorage = {length:1, key:()=>'sfc.tg.mock.20271106'}, store={get:()=>rows};
+            const SP={ports:[{n:'Test harbor',lat:33,lon:-118}]}, S={port:0}, tideStation=()=>['mock','Test harbor'];
+            const els={}, $=s=>els[s]??={}, esc=String;
+            tideData = tideRun('mock').data;
+            const A={tideData};
+            renderTides();
+            console.log(JSON.stringify([nextTide(), $('#tideList').innerHTML.split('</li>')[0]]));
+            """
+        ])
+        return run_js(code, "Asia/Tokyo")
+
+    def test_first_high_already_passed(self):
+        word, item = self.displays("08:30", "09:15")
+        self.assertEqual(word, "Low 1.0 ft 6:30 AM")
+        self.assertIn('class="past"', item)
+
+    def test_second_high_still_ahead(self):
+        word, item = self.displays("09:30", "08:45")
+        self.assertEqual(word, "High 5.0 ft 1:30 AM")
+        self.assertNotIn('class="past"', item)
+
+    def test_ordinary_order(self):
+        self.assertEqual(self.displays("08:30", "08:15")[0], "High 5.0 ft 1:30 AM")
+        self.assertEqual(self.displays("08:30", "09:35")[0], "Low 1.0 ft 6:30 AM")
+
+
 if __name__ == "__main__":
     unittest.main()
