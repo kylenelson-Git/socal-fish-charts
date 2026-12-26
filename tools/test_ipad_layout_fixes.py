@@ -102,6 +102,76 @@ async def resize(page, width, height):
     await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
 
 
+async def tap_chat_target(page, selector, edge=False):
+    point = await page.evaluate("""([selector, edge]) => {
+        const button = document.querySelector(selector), box = button.getBoundingClientRect();
+        const x = Math.round(edge ? box.right - 3 : (box.left + box.right) / 2);
+        const y = Math.round((box.top + box.bottom) / 2);
+        const hit = document.elementFromPoint(x, y);
+        window.chatTap = null;
+        document.addEventListener('click', event => {
+            // Sample the genuine touch click without sending or dismissing either draft.
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            window.chatTap = {
+                hit: button.contains(event.target),
+                touch: event.isTrusted && event.sourceCapabilities?.firesTouchEvents,
+                target: event.target.closest('[id]')?.id
+            };
+        }, {capture: true, once: true});
+        return {x, y, hit: button.contains(hit), target: hit?.closest('[id]')?.id};
+    }""", [selector, edge])
+    await page.touchscreen.tap(point["x"], point["y"])
+    await page.wait_for_function("window.chatTap !== null")
+    tap = await page.evaluate("window.chatTap")
+    return point["hit"] and tap["hit"] and tap["touch"], {"point": point, "tap": tap}
+
+
+async def catch_chat_insets(page, notes, message):
+    symmetric = (47, 47, 0, 22)
+    clear = (0, 0, 0, 0)
+    cases = [
+        ("900x600-zero", 900, 600, clear, True),
+        ("900x600-mixed", 900, 600, (14, 47, 24, 22), True),
+        ("900x600-symmetric", 900, 600, symmetric, True),
+        ("900x599-symmetric", 900, 599, symmetric, True),
+        ("900x601-symmetric", 900, 601, symmetric, True),
+        ("700x481-symmetric", 700, 481, symmetric, True),
+        ("699x481-overlay", 699, 481, symmetric, False),
+        ("700x480-overlay", 700, 480, symmetric, False),
+        ("700x481-zero", 700, 481, clear, True),
+    ]
+    for name, width, height, insets, parallel in cases:
+        await resize(page, width, height)
+        await page.evaluate("""insets => {
+            ['l', 'r', 't', 'b'].forEach((side, i) =>
+                document.documentElement.style.setProperty('--safe-' + side, insets[i] + 'px'));
+        }""", insets)
+        await page.wait_for_timeout(180)
+        geometry = await page.evaluate("""() => {
+            const groups = document.querySelector('#hgrp');
+            const card = document.querySelector('#crewCard').getBoundingClientRect();
+            const form = document.querySelector('#logForm').getBoundingClientRect();
+            return {gap: form.left - card.right, overflow: groups.scrollWidth - groups.clientWidth,
+                    form: [form.left, form.right], card: [card.left, card.right]};
+        }""")
+        if parallel:
+            fits = geometry["gap"] >= 15.9 and geometry["overflow"] <= 1
+        else:
+            left, right = geometry["form"]
+            fits = geometry["gap"] < 0 and left == insets[0] and right == width - insets[1]
+        await check(page, f"insets-{name}-layout", fits, geometry, screenshot=bool(insets[0]))
+        if parallel:
+            send, send_details = await tap_chat_target(page, "#chGo", edge=True)
+            close, close_details = await tap_chat_target(page, "#crewCard .chhead [data-cx]")
+            await check(page, f"insets-{name}-send-edge-touch", send, send_details)
+            await check(page, f"insets-{name}-chat-close-touch", close, close_details)
+        await check(page, f"insets-{name}-exact-drafts",
+                    await notes.input_value() == CATCH_DRAFT
+                    and await message.input_value() == CHAT_DRAFT)
+    await resize(page, 900, 601)
+
+
 async def catch_and_chat(browser):
     page, errors, writes = await open_app(browser, 1366, 920, "map")
     try:
@@ -127,6 +197,7 @@ async def catch_and_chat(browser):
                         await notes.input_value() == CATCH_DRAFT
                         and await message.input_value() == CHAT_DRAFT)
 
+        await catch_chat_insets(page, notes, message)
         before = await page.locator("#crewCard").bounding_box()
         await page.locator("#lfClose").tap()
         await notes.wait_for(state="hidden")
