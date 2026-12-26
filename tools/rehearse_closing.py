@@ -60,11 +60,19 @@ def serve(h): s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h); s.daemon
 
 # ---------- GitHub's expressions ----------
 TOKEN = re.compile(r"\s*('(?:[^']|'')*'|&&|\|\||==|!=|!|[(),]|[A-Za-z_][\w.-]*|\d+|<=|>=|<|>)")
+class Nil(str):
+    """A name nobody set. GitHub reads it as nothing, not as an empty text, and nothing equals '0' and '' (both count as the number 0): its own code for these conditions, @actions/expressions 0.3.62, says so."""
+    def __eq__(self, o):
+        if isinstance(o, Nil) or not isinstance(o, str): return not o
+        try: return float(o.strip() or 0) == 0
+        except ValueError: return False
+    def __ne__(self, o): return not self == o
+    __hash__ = str.__hash__
 class Miss(dict):
-    def __missing__(self, k): return ""
+    def __missing__(self, k): return Nil()
 def look(ctx, name):
     v = ctx
-    for k in name.split("."): v = v.get(k, "") if isinstance(v, dict) else ""
+    for k in name.split("."): v = v.get(k, Nil()) if isinstance(v, dict) else Nil()
     return v
 def value(text, ctx, state):
     out, i, text = [], 0, text.strip()
@@ -158,7 +166,7 @@ def job(wf, name, j, ctx, run):
         elif u: raise SystemExit(f"{wf}: no stand-in for {u}")
         else:
             files = {k: temp / f"_{k}" for k in ("GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_STEP_SUMMARY")}; [f.write_text("") for f in files.values()]
-            sh = fill(st["run"], ctx, state).replace("python3 fetch.py", f"python3 fetch.py --local {SRC}").replace('APP="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/"', f'APP="http://127.0.0.1:{PLAIN}{PATH}"')
+            sh = re.sub(r"python3 fetch\.py(?! --local)", f"python3 fetch.py --local {SRC}", fill(st["run"], ctx, state)).replace('APP="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/"', f'APP="http://127.0.0.1:{PLAIN}{PATH}"')
             if "rehearsal_helper.py proxy" in sh: sh = "true"   # (nothing outside is reached here either way)
             sh = re.sub(r"--wait (\d+)", lambda m: f"--wait {int(m[1]) // 20}", sh)
             if name == "fresh" and "gated_commit.py" in sh: sh = f'echo "ref={SHA}" >> "$GITHUB_OUTPUT"; echo "gate=skip" >> "$GITHUB_OUTPUT"'
@@ -226,6 +234,7 @@ def on_github(tree):
     b[hit[0]]["run"] = b[hit[0]]["run"].replace("python3 fetch.py", 'python3 fetch.py --local "$RUNNER_TEMP/maps"')
     b.insert(hit[0], {"name": "The maps of the last ordinary build", "run": 'mkdir -p "$RUNNER_TEMP/maps"\nif [ "${{ inputs.maps }}" != none ]; then cp pipeline/in/m_*.csv "$RUNNER_TEMP/maps/"; fi\n'})
     pages = next(x for x in b if x.get("id") == "pages"); pages.pop("env", None); pages.update(name="Nothing is deployed from here", run='echo "on=false" >> "$GITHUB_OUTPUT"'); b += [told]
+    n = len(log["log"]["steps"]); log["log"]["steps"] = [x for x in log["log"]["steps"] if not x.get("name", "").startswith("The daily check")]; assert len(log["log"]["steps"]) == n - 1   # (it compares with outside sources, which refuse here)
     log["log"]["steps"].insert(1, shut); log["log"]["steps"] += [told]
     # filled as it will be weeks before the day, while the files are still public; and the last build, once from our own site
     f = fill_["fill"]["steps"]; env = next(x for x in f if x.get("name") == "Fill it")["env"]
@@ -376,8 +385,8 @@ def scene_github():
         before = private_file("app.json")["built"]; r = go("build"); bad, hid = leaks(r, n, False)
         check("G3. a full closed build: whole, saved in the rehearsal's storage, with a new chart", r["build"]["result"] == r["private"]["result"] == "success" and private_file("app.json")["built"] > before, (before, {k: v["result"] for k, v in r.items() if isinstance(v, dict)}, said(r)[-1500:]))
         check("G4. ... and nothing paid in what it would publish, its build copies, caches or log", not bad and hid > 20 and r["look"]["result"] == "success", (bad[:9], hid, r["look"]["result"]))
-        at = private_file("app.json")["built"]; r = go("build", maps="none"); bad, _ = leaks(r, n, False); check("G5. a build without the satellite maps: the private last good chart goes on", r["private"]["result"] == "success" and private_file("app.json")["built"] == at and not bad, (bad[:9], said(r)[-900:]))
-        k = lines_kept(); r = go("accuracy"); bad, _ = leaks(r, n, False); check("G6. an accuracy run: one more, kept in the rehearsal's storage", lines_kept() == k + 1 and not bad, (k, lines_kept(), bad[:9], said(r)[-900:]))
+        at = private_file("app.json")["built"]; r = go("build", maps="none"); bad, _ = leaks(r, n, False); check("G5. a build without the satellite maps: the private last good chart goes on", r["private"]["result"] == "success" and private_file("app.json")["built"] == at and "Reusing the live copy" in said(r) and not bad, (bad[:9], said(r)[-900:]))
+        k = lines_kept(); r = go("accuracy"); bad, _ = leaks(r, n, False); check("G6. an accuracy run: one more, kept in the rehearsal's storage", lines_kept() == k + 1 and not bad and not r["log"].get("failed") and r["log"]["result"] == r["keep"]["result"] == "success", (k, lines_kept(), r["log"]["result"], bad[:9], said(r)[-900:]))
         check("G7. ... and the site, the branches and the real storage are as they were", site_ == sorted((str(p.relative_to(SITE)), p.stat().st_mtime) for p in SITE.rglob("*")) and tips == [branch(x) for x in ("accuracy-log", "past-days")])
     finally: TREE, W = was[0], was[1]; W.n += 200; W.made += 200; S.items.clear(); S.items.update(was[2])
 def scene_day():

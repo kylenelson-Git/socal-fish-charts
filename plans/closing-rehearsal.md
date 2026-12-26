@@ -35,7 +35,7 @@ It needs the release with the planned build files on `main` first (step 4 of the
 
 Runs, all by hand on the branch, about an hour in all with nobody waiting:
 1. `what` = `fill`: past days, the accuracy log and kelp from their branches and cache, and the public files once from our own site.
-2. `build`, `full`. 3. `build`, `quick`. 4. `build`, `full`, with `maps` = `none`. 5. `accuracy`.
+2. `build`, `full`. 3. `build`, `quick`. 4. `build`, `full`, with `maps` = `none`. 5. `accuracy` (without its daily check, which compares with outside sources).
 
 A pass is all of these:
 - Every run is green, and its list of refused addresses names no address that a step couldn't do without.
@@ -69,5 +69,12 @@ The paid sign-in is not in any of these. It gets a check of its own (criterion 2
   words go; `tools/test_closing.py` covers that.
 - The real switch, and the real deploy after it. The day has its own checks (`live_check.py closed`, a phone, the paid app), and the way back.
 - How the app looks at the old address once the data is gone: that is the free app's own ending, another job.
-- Whether a GitHub job sees a variable that changed after its run started. The plan doesn't lean on it: no build is running when the switch is turned.
+- Whether a GitHub job, or a job started again, sees a variable that changed after its run started. The plan doesn't lean on it: no build is running when the switch is turned, and no run from before that is started again.
+- The switch not set, on GitHub: rehearsal 2 has closed written in. Rehearsal 1 reads a missing setting by GitHub's own rule (every condition of the planned files was compared with GitHub's code for them, 111 of them, Dec 26), and
+  the first build after step 3 of the plan is looked at: `Closed, but no private storage to save in` must be skipped, and the paid files still be there.
 - A merge's own run with the test gate in it. Nothing is merged on the day.
+
+## Last runs of rehearsal 1 (Dec 26, 2026)
+
+Every scene has passed. After the last changes to the planned build files (how a setting nobody made is read) the scenes off, open, github, day and back ran again; closed and trouble last ran just before them, and those
+changes alter nothing once the switch is `0`. The whole is run once more when the patch is applied for real.

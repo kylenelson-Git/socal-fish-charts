@@ -253,7 +253,9 @@ patch = ROOT / "plans" / "closing-workflows.patch"; T = new("wf"); shutil.copytr
 fits = not patch.exists() or subprocess.run(["git", "apply", str(patch)], cwd=T, capture_output=True, env={**os.environ, "GIT_CEILING_DIRECTORIES": str(TMP)}).returncode == 0
 if not fits: print("NOTE plans/closing-workflows.patch no longer fits the build files: write it anew before it is used (H isn't judged)")
 else:
-    bare = lambda x: re.sub(r"\n\s*(?=\n)", "", re.sub(r"(?m)(^|\s)#(?!   \[).*$", "", x)).rstrip(); WF = {n: bare((T / ".github/workflows" / f"{n}.yml").read_text()) for n in ("daily", "accuracy", "kelp", "past", "data-timer-check", "private-fill")}; jobs_, steps = {}, []
+    unset = [(f.name, i + 1) for f in sorted((T / ".github/workflows").glob("*.yml")) for i, x in enumerate(f.read_text().splitlines()) if re.search(r"(?<!\()vars\.\w+ *[!=]= *'0'|'0' *[!=]= *vars\.", x)]
+    check("H14. a setting nobody made is never compared with '0' as it is: GitHub counts both as the number 0, and the files would close by themselves", not unset, unset[:6])
+    bare = lambda x: re.sub(r"\n\s*(?=\n)", "", re.sub(r"(?m)(^|\s)#(?!   \[).*$", "", x)).rstrip().replace("(vars.SFC_PUBLIC_DATA || '1')", "vars.SFC_PUBLIC_DATA"); WF = {n: bare((T / ".github/workflows" / f"{n}.yml").read_text()) for n in ("daily", "accuracy", "kelp", "past", "data-timer-check", "private-fill")}; jobs_, steps = {}, []
     for n, text in WF.items():
         for part in re.split(r"\n(?=  [a-z_]+:\s*\n)", text.split("\njobs:", 1)[1]):
             if not part.strip(): continue

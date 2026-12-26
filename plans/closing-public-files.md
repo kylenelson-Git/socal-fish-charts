@@ -12,6 +12,9 @@ The repository variable `SFC_PUBLIC_DATA`: `0` closes the files. Not set, or any
 storage, then publishes the app's address with only what is free for everyone (names, coastline, depth, protected areas, rules) and the time file `data/stamps.json`, which says
 when each build ran and holds no ocean data.
 
+In the build files it is always read as `(vars.SFC_PUBLIC_DATA || '1')`. GitHub takes a setting nobody made for nothing at all, and nothing equals `'0'` there (both count as the number 0), so read as it
+is, the files would have closed by themselves with the release of step 3. Checked with GitHub's own code for these conditions (`@actions/expressions` 0.3.62); `tools/test_closing.py` H14 keeps it so.
+
 What other jobs add to over time (past days, the accuracy log, kelp) is kept in the private storage too, from the release that has the steps, whenever `SFC_PRIVATE_COPY` is `1`. While the
 files are public the branches and the cache go on as now, and a build takes whichever was built last (`private_copy.py later`). After the way back that is the private one, until the branches have caught up.
 
