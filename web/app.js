@@ -4,7 +4,7 @@
 'use strict';
 const VERSION = '0.36.78';
 const CFG = {
-  paywall: false,                 // turn on when subscriptions go live
+  paywall: false,                 // turn on when paid passes go live
   showPrivateSpots: false,        // private marks never ship in the public app
   planBait: true,                 // the Trip plan's one bait-stop line: live squid when this harbor's barge lists it, else mackerel structure on the run (Kyle, Dec 12). false = no line
   rankGrounds: true,              // the Trip plan's known grounds: the owner's order, moved by the day only for a clear reason (water under the fish's range, a rougher forecast, a moderate or strong break within 2 nm), said in words (Kyle, Dec 12). false = his order, as in v0.32.1
@@ -146,7 +146,7 @@ const can = f => { const g = window.sfcDoor.gate; if (typeof g !== 'function' ||
   try { const a = g(f); return ['signin', 'plan', 'signal'].includes(a) ? a : true; } catch (e) { console.error('connection point', e); return true; } };
 // The day's ocean data (data/*.json, rebuilt all day). Another site's server or gate can say no to a file: then why is said in the same few words
 // everywhere, never as missing or old, and a kept copy isn't shown either. Everything else in the app goes on
-const seaNo = {}, NO_SEA = { signin: 'Sign in to see ocean data', plan: 'Ocean data isn’t included', signal: 'Connect to check your subscription' };
+const seaNo = {}, NO_SEA = { signin: 'Sign in to see ocean data', plan: 'Ocean data isn’t included', signal: 'Connect to check your pass' };
 const siteHere = SITE.edition ? Promise.race([new Promise(r => document.addEventListener('DOMContentLoaded', r)), new Promise(r => setTimeout(r, 3000))]) : null;   // its gate is set by then; 3 s at most, so a script that never comes doesn't hold up the data
 const noSea = (f = 'app') => NO_SEA[seaNo[f]] || '', orNo = (f, words) => noSea(f) ? noSea(f) + '.' : words;
 async function sea(f, o, path = `data/${f}.json`) {
@@ -3428,7 +3428,7 @@ $('#wholeDel').onclick = async () => {
   try { if ('caches' in window) await caches.delete(KEEP_ALL); } catch (e) { /* nothing to remove */ }
   store.set('wholeMap', null); renderBoat(); toast('The saved whole map is removed. Your harbor area from Ready for the boat stays.', 4000);
 };
-const sayNo = f => ({ signin: 'sign in to see it', plan: 'not included', signal: 'connect to check your subscription' })[seaNo[f]] || 'not loaded';
+const sayNo = f => ({ signin: 'sign in to see it', plan: 'not included', signal: 'connect to check your pass' })[seaNo[f]] || 'not loaded';
 function renderBoat() {
   const box = $('#boatList'); if (!box) return;
   const rec = store.get('boat', null), port = SP.ports[S.port], st = tideStation(), look = tempsLook();

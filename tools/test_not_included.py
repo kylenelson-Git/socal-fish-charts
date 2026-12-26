@@ -1,5 +1,5 @@
 """Ocean data the other site's server won't give, or its script says isn't included (Dec 23, 2026: criteria 13 to 15). All names and positions here are made up.
-- the screen says why in the same few words everywhere: sign in, not included, or connect to check the subscription. Never missing, never old
+- the screen says why in the same few words everywhere: sign in, not included, or connect to check the pass. Never missing, never old
 - the person's own spots, catches and backup, the weather warnings, the no-fishing areas, tides and the charts go on as before
 - a kept copy isn't shown when the answer is no, and the next yes brings the day's data in without a restart
 - a server fault is still said as one, in the words the free app always used
@@ -21,7 +21,7 @@ MARK = {"id": "m0000000a", "name": "Alpha", "lat": 33.21, "lon": -117.55, "type"
 CATCH = {"id": "c1", "v": 1, "t": "2026-11-30T15:20:00.000Z", "lat": 33.20111, "lon": -117.50222, "src": "gps", "species": "Calico bass", "count": 1, "kept": "released", "size": None, "bait": "", "method": "", "notes": "", "photo": None, "cond": {}}
 OCEAN = re.compile(r"/data/(app|currents|curfc|pastcur|now|history|wind|bait|landings|kelp|baja)\.json|/data/past/")
 ANY = {"Access-Control-Allow-Origin": "*"}
-SAY = {"signin": "Sign in to see ocean data", "plan": "Ocean data isn’t included", "signal": "Connect to check your subscription"}
+SAY = {"signin": "Sign in to see ocean data", "plan": "Ocean data isn’t included", "signal": "Connect to check your pass"}
 PLUG = """(() => { const d = window.sfcDoor; window.__open = []; d.on('settings', e => { e.top.innerHTML = '<div class="hsetcard"><div><h2>Account</h2><p>Stand-in</p></div></div>'; });
   d.on('page', e => { __open.push(e.name); e.root.innerHTML = '<div class="hsetcard"><div><h2>Stand-in</h2></div></div>'; }); %s; d.pages(['account', 'subscribe']); })();"""
 async def phone(b, status=None, gate="", site=True):
