@@ -4,6 +4,7 @@ A small server here passes on the app's files: privacy.html is sent on to privac
 - a new version comes as one set or not at all; nothing in the set changes after that; a data file that fails never holds it back
 - a file that isn't the one this version was made with is refused, and a first install waits for every file the app needs
 - a refused data file (401, 402) reaches the app as refused, and the last good copy is neither shown nor lost
+- a slow download that keeps coming gets through; an install cut short and sent out again with other files is never a mix
 - a page in place of a data file, or half a file, is never kept; path starts the site names are never kept or answered here
 
     python3 tools/run_gate.py --only test_sw_site.py
@@ -16,7 +17,7 @@ def check(name, ok, detail=""):
     out[name] = "PASS" if ok else f"FAIL {str(detail)[:700]}"
     if not ok: fails.append(name)
 LINE, SUMS = "const SITE = { build: '', files: [], skip: [] };", "const SUMS = {};"
-EXTRA = ["signin", "terms", "licenses.html", "other/app.js"]
+EXTRA = ["signin", "terms", "help/", "licenses.html", "other/app.js"]
 SKIP = ["/api/", "/switches.json", "/data/other/"]
 POLICY = "default-src 'self'; frame-ancestors 'none'"
 
@@ -27,7 +28,7 @@ def free(path):
 
 class Site:   # one site: `say` changes answers, path -> (status, type, body, headers) or a function of the usual one
     def __init__(s, plain=False):
-        s.build, s.say, s.asked, s.down, s.plain, s.after, s.sums = "b1", {}, [], False, plain, None, False
+        s.build, s.say, s.asked, s.down, s.plain, s.after, s.sums, s.rev, s.slow, s.swap, s.n = "b1", {}, [], False, plain, None, False, "", None, [], 0
         site = s
         class H(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -40,7 +41,10 @@ class Site:   # one site: `say` changes answers, path -> (status, type, body, he
                 self.send_response(st)
                 for k, v in {"Content-Type": ty, "Content-Length": str(len(body)), "Cache-Control": "no-cache", **hd}.items(): self.send_header(k, v)
                 self.end_headers()
-                try: self.wfile.write(body)
+                try:
+                    bit = site.slow(p) if site.slow else None   # (how big each piece is and how long until the next)
+                    if not bit: self.wfile.write(body); return
+                    for i in range(0, len(body), bit[0]): self.wfile.write(body[i:i + bit[0]]); self.wfile.flush(); time.sleep(bit[1])
                 except OSError: pass
         class S(http.server.ThreadingHTTPServer):
             daemon_threads = True
@@ -49,18 +53,21 @@ class Site:   # one site: `say` changes answers, path -> (status, type, body, he
     def usual(s, p):
         if s.plain: return (*free(p), {})
         if p.endswith("/index.html"): return 308, "text/plain", b"", {"Location": "/"}
+        if p == "/help/": return 200, "text/html; charset=utf-8", b"<!doctype html><title>help</title>", {}
         if p.endswith(".html"): return 308, "text/plain", b"", {"Location": p[:-5]}
         pol = {"Content-Security-Policy": POLICY}
         if p in ("/signin", "/terms"): return 200, "text/html; charset=utf-8", f"<!doctype html><title>{p[1:]}</title><h1>{p[1:]} {s.build}</h1>".encode(), pol
         if p == "/other/app.js": return 200, "text/javascript", f"window.__other = '{s.build}';".encode(), {}
         if p.startswith("/api/") or p == "/switches.json" or p.startswith("/data/other/"): return 200, "application/json", json.dumps({"n": len(s.asked)}).encode(), {}
         if p == "/sw.js":
-            t = free(p)[2].decode().replace('CALM = 8000', 'CALM = 1500').replace(LINE, f"const SITE = {json.dumps({'build': s.build, 'files': EXTRA, 'skip': SKIP})};"); t = t.replace(SUMS, "const SUMS = " + json.dumps({f: hashlib.sha256(s.usual("/" + f)[2]).hexdigest() for f in ("app.js", "home.js", "app.css")}) + ";") if s.sums else t; r = 200, "text/javascript", t.encode(), {}
+            t = free(p)[2].decode().replace('CALM = 8000', 'CALM = 1500').replace(LINE, f"const SITE = {json.dumps({'build': s.build, 'files': EXTRA, 'skip': SKIP})};");
+            for x, y in s.swap: assert t.count(x) == 1, x; t = t.replace(x, y)
+            t = t.replace(SUMS, "const SUMS = " + json.dumps({f: hashlib.sha256(s.usual("/" + f)[2]).hexdigest() for f in ("app.js", "home.js", "app.css")}) + ";") if s.sums else t; r = 200, "text/javascript", t.encode(), {}
             if s.after: s.build, s.after = s.after, None
             return r
         if p in ("/", "/privacy", "/licenses"): return (*free(p if p == "/" else p + ".html"), {})
         st, ty, body = free(p)
-        if p in ("/app.js", "/home.js"): body += f"\n/* set {s.build} */".encode()
+        if p in ("/app.js", "/home.js"): body += f"\n/* set {s.build} {s.rev}*/".encode()
         return st, ty, body, {}
     def answer(s, p):
         if p == "/blank": return 200, "text/html", b"<!doctype html><title>blank</title>", {}
@@ -85,7 +92,7 @@ async def pages(b):
     k = await pg.evaluate(KEPT); check("the_set_is_named_from_the_build", shell(k).endswith("-b1"), list(k))
     kept = k[shell(k)]; check("the_sites_own_files_are_in_it", {"/signin", "/terms", "/licenses.html", "/other/app.js", "/app.js", "/data/mpa.json"} <= set(kept), kept[-20:]); check("and_no_refused_one", not {"/data/app.json", "/data/usgs.json"} & set(kept), "")
     s.down = True
-    for a, want in (("", "Saltwater"), ("index.html", "Saltwater"), ("?pay=done", "Saltwater"), ("privacy.html", "rivacy"), ("privacy", "rivacy"), ("licenses.html", "icenses"), ("licenses", "icenses"), ("signin", "signin"), ("signin.html", "signin"), ("terms", "terms")):
+    for a, want in (("", "Saltwater"), ("index.html", "Saltwater"), ("?pay=done", "Saltwater"), ("privacy.html", "rivacy"), ("privacy", "rivacy"), ("licenses.html", "icenses"), ("licenses", "icenses"), ("signin", "signin"), ("signin.html", "signin"), ("terms", "terms"), ("help/", "help")):
         p2 = await ctx.new_page(); t = ""
         try: r = await p2.goto(s.url + a, wait_until="domcontentloaded", timeout=15000); t = await p2.title(); h = r.headers.get("content-security-policy")
         except Exception as e: t, h = repr(e)[:160], None
@@ -138,7 +145,7 @@ async def the_sums_line(b):   # tools/app_sums.py writes the line when the app i
     check("every_code_file_and_page_has_one", r.returncode == 0 and want and set(sums) == want, [r.returncode, r.stderr[-200:], sorted(set(sums) ^ want)[:6]]); check("each_is_right", sums and all(hashlib.sha256(open(os.path.join(w, f), "rb").read()).hexdigest() == h for f, h in sums.items()))
     check("nothing_else_changes", bool(m) and a.replace(m.group(0), SUMS) == src); run(); check("a_second_run_changes_nothing", read() == a and bool(m))
     run("--no-pages"); m = re.search(r"^const SUMS = (.*);$", read(), re.M); check("pages_can_be_left_out", set(json.loads(m.group(1))) == {f for f in want if not f.endswith(".html")} if a != src else False)
-    os.makedirs(os.path.join(w, "other")); open(os.path.join(w, "other/app.js"), "w").write("1"); open(os.path.join(w, "sw.js"), "w").write(a.replace(LINE, 'const SITE = {"build": "x", "files": ["signin", "other/app.js"], "skip": ["/api/"]};')); run(); m = re.search(r"^const SUMS = (.*);$", read(), re.M); check("a_sites_own_code_has_one_too", set(json.loads(m.group(1))) == want | {"other/app.js"} if a != src else False)
+    os.makedirs(os.path.join(w, "other")); open(os.path.join(w, "signin.html"), "w").write("<!doctype html>"); open(os.path.join(w, "other/app.js"), "w").write("1"); open(os.path.join(w, "sw.js"), "w").write(a.replace(LINE, 'const SITE = {"build": "x", "files": ["signin", "other/app.js"], "skip": ["/api/"]};')); run(); m = re.search(r"^const SUMS = (.*);$", read(), re.M); check("a_sites_own_code_has_one_too", set(json.loads(m.group(1))) == want | {"other/app.js", "signin"} if a != src else False); run("--no-pages"); m = re.search(r"^const SUMS = (.*);$", read(), re.M); check("and_its_pages_too_unless_left_out", "signin" not in json.loads(m.group(1))); run()
     with open(os.path.join(w, "home.js"), "a") as f: f.write("\n// x")
     run(); check("a_changed_file_gets_its_new_sum", read() != a); os.remove(os.path.join(w, "home.js")); check("a_missing_file_is_an_error", run().returncode != 0); shutil.rmtree(d)
 
@@ -149,6 +156,7 @@ async def never_kept(b):
     k = await pg.evaluate(KEPT); check("and_none_is_kept", not [p for v in k.values() for p in v if p.startswith(tuple(SKIP))], k.keys()); s.down = True
     check("nor_answered_with_no_signal", [(await pg.evaluate(GET, p))["st"] for p in ("/api/me", "/switches.json", "/data/other/x.json")] == [0, 0, 0]); s.down = False
     await pg.evaluate("caches.open('sfc-push').then(c => c.put('/push.json', new Response('{\"k\":\"secret\"}')))"); check("the_notifications_keys_are_never_an_answer", (await pg.evaluate(GET, "/push.json"))["st"] == 404)
+    s.say["/receipt"] = (200, "text/html", b"<!doctype html>Ann", {"Cache-Control": "private, no-store"}); a = await pg.evaluate(GET, "/receipt"); await pg.wait_for_timeout(300); s.down = True; check("nor_a_page_marked_private", "Ann" in a["head"] and (await pg.evaluate(GET, "/receipt"))["st"] == 0); s.down = False
     s.say["/nope.json"] = (200, "text/html", b"<!doctype html>home", {}); s.say["/nope.js"] = (200, "text/html", b"<!doctype html>home", {}); [await pg.evaluate(GET, p) for p in ("/nope.json", "/nope.js")]; await pg.wait_for_timeout(300)
     check("a_page_in_place_of_a_file_isnt_kept", not [p for v in (await pg.evaluate(KEPT)).values() for p in v if "nope" in p]); await ctx.close(); s.srv.shutdown()
 
@@ -162,6 +170,7 @@ async def refused(b):
     s.say[A] = (200, "application/json", b'{"built": "2026', {}); await pg.evaluate(GET, A); await pg.wait_for_timeout(300); s.down = True; r = await pg.evaluate(GET, A); check("half_a_file_isnt_kept", r["js"] and r["n"] == size, r["n"]); s.down = False
     s.say[A] = (200, "application/json", b'{"old": 1}', {"X-SFC-Saved": "1"}); r = await pg.evaluate(GET, A); await pg.wait_for_timeout(300); s.down = True; r2 = await pg.evaluate(GET, A)
     check("the_servers_old_copy_is_passed_on_as_old", r["js"] == {"old": 1} and r["saved"] == "1", r); check("and_doesnt_replace_a_newer_one", r2["n"] == size, r2["n"]); s.down = False
+    s.say[A] = (200, "application/json", b'{"built": "2099-01-01T10:00Z", "old": 2}', {"X-SFC-Saved": "1"}); await pg.evaluate(GET, A); await pg.wait_for_timeout(300); s.down = True; r = await pg.evaluate(GET, A); check("unless_it_is_the_newer_one", r["js"] and r["js"].get("old") == 2, r["n"]); s.down = False
     W = "/data/kelp.json"; s.say[W] = (200, "text/html", b"<!doctype html>home", {}); r = await pg.evaluate(GET, W); check("a_page_for_data_with_no_copy_is_a_failure", r["st"] == 0, r); await ctx.close(); s.srv.shutdown()
 
 async def one_set(b):
@@ -174,11 +183,29 @@ async def one_set(b):
     s.build, s.after = "b4", "b5"; r = await pg.evaluate(UPD); check("a_site_that_changed_meanwhile_isnt_mixed", r in ("redundant", "no") and await sets() == ["b2", "b2"], [r, await sets()]); r = await pg.evaluate(UPD); check("and_the_next_check_gets_it", r == "activated" and await sets() == ["b5", "b5"], [r, await sets()])
     await ctx.close(); s.srv.shutdown()
 
+async def weak_signal(b):   # (3 seconds stand in for the 30) the day's data trickles in, or stops halfway, for longer than that: the files after it still arrive
+    FAST = [("STALL = 30000", "STALL = 3000")]
+    for name, slow in (("slow_data", lambda p: (len(free(p)[2]) // 12 + 1, .5) if p.startswith("/data/") and p != "/data/app.json" else None), ("data_that_stops", lambda p: (len(free(p)[2]) // 2 + 1, 9) if p.startswith("/data/") else None)):
+        s = Site(); s.swap = FAST; ctx, pg, ok = await start(b, s); s.build, s.slow = "b2", slow; r = await pg.evaluate(UPD); check(f"{name}_doesnt_stop_an_update", ok and r == "activated", r); await ctx.close(); s.slow = None; s.srv.shutdown()
+
+async def sent_again(b):   # an install cut short, then the same version sent out again with other files
+    s = Site(); s.sums = True; s.say["/pages.js"] = (500, "text/plain", b"x", {}); ctx = await b.new_context(); pg = await ctx.new_page(); pg.set_default_timeout(60000); await pg.goto(s.url + BLANK); r = await pg.evaluate(INST); s.say.clear(); s.rev = "again"; r2 = await pg.evaluate(INST)
+    s.down = True; t = await pg.evaluate("async () => Promise.all(['/app.js', '/home.js'].map(async p => (await (await fetch(p)).text()).endsWith('again*/')))"); check("an_install_cut_short_is_never_a_mix", r == "redundant" and r2 == "activated" and t == [True, True], [r, r2, t]); await ctx.close(); s.srv.shutdown()
+
+async def pages_that_vary(b):   # a delivery server that writes something of its own into pages: the set isn't fetched anew at every opening
+    s = Site(); s.swap = [("RECHECK = 15 * 60000", "RECHECK = 1000")]
+    def vary(x): s.n += 1; return x[0], x[1], x[2] + f"<!-- {s.n} -->".encode(), x[3]
+    s.say["/"] = vary; ctx, pg, ok = await start(b, s); n = []
+    for _ in range(4): await pg.wait_for_timeout(1200); s.asked.clear(); await pg.goto(s.url + BLANK); await pg.wait_for_timeout(5000); n.append(s.asked.count("/fish.js"))
+    k = await pg.evaluate(INUSE); check("pages_that_vary_dont_bring_the_set_again_and_again", ok and n[2:] == [0, 0] and k and k["n"] <= 2, [n, k and k["n"]]); await ctx.close(); s.srv.shutdown()
+
 async def this_app(b):   # with its own settings: the same files as always, one set, nothing new asked but the worker itself once more
     s = Site(plain=True); sw = free("sw.js")[2].decode(); check("the_marked_line_is_there_once", sw.count(LINE) == 1, sw.count(LINE)); ctx, pg, ok = await start(b, s); k = await pg.evaluate(KEPT)
     ns = {}; files = [f for x in re.findall(r"const (?:FISH|FILES) = \[(.*?)\]", sw, re.S) for f in re.findall(r"'([^']+)'", x)]; want = {("/" + f).replace("/./", "/") for f in files}
     check("the_same_set_as_always", ok and re.fullmatch(r"sfc-shell-v\d+", shell(k)) and set(k[shell(k)]) == want | {"/sfc-set.json"}, [shell(k), sorted(set(k.get(shell(k), [])) ^ want)[:8]])
     asked = [p for p in s.asked if p not in ("/blank", "/favicon.ico")]; twice = {p for p in asked if asked.count(p) > 1}; check("each_file_asked_once", twice <= {"/sw.js"} and set(asked) - {"/sw.js"} <= want, [twice, sorted(set(asked) - want)[:6]])
+    num = re.search(r"'sfc-shell-v\d+'", sw).group(0); s.say["/sw.js"] = (200, "text/javascript", sw.replace(num, "'sfc-shell-v9999'").encode(), {}); s.say["/data/mpa.json"] = (503, "text/plain", b"busy", {}); r = await pg.evaluate(UPD); check("here_a_release_waits_for_its_data_files", r == "redundant", r)
+    s.say.clear()
     r = await pg.evaluate("async () => { for (const k of ['sfc-tiles2', 'sfc-keep', 'sfc-keep-all']) await (await caches.open(k)).put('/tiles/rock/' + k, new Response(k)); }"); s.down = True
     check("rock_tiles_saved_for_the_boat_still_open", [(await pg.evaluate(GET, f"/tiles/rock/{k}"))["head"] for k in ("sfc-tiles2", "sfc-keep", "sfc-keep-all")] == ["sfc-tiles2", "sfc-keep", "sfc-keep-all"], ""); s.down = False
     s.down = True; p2 = await ctx.new_page(); errs = []; p2.on("pageerror", lambda e: errs.append(str(e))); await p2.goto(s.url + "index.html#map", wait_until="domcontentloaded")
@@ -192,7 +219,7 @@ async def main():
         async def part(f):
             try: await f(b)
             except Exception as e: check(f.__name__, False, repr(e))
-        for f in (pages, first_install, wiped, right_files, the_sums_line, never_kept, refused, one_set, this_app): await part(f)
+        for f in (pages, first_install, wiped, right_files, the_sums_line, never_kept, refused, one_set, weak_signal, sent_again, pages_that_vary, this_app): await part(f)
         await b.close()
     for k, v in sorted(out.items(), key=lambda x: x[1] != "PASS"): print(k, v)
     print("FAILS", fails or "none"); sys.exit(1 if fails else 0)

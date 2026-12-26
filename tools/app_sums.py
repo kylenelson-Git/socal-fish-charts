@@ -15,11 +15,13 @@ web = Path(args[0])
 sw = web / "sw.js"; text = sw.read_text(encoding="utf-8")
 lists = re.findall(r"const (?:FISH|FILES) = \[(.*?)\]", text, re.S)
 own = re.findall(r"""^const SITE = \{.*?files"?: \[(.*?)\]""", text, flags=re.M)   # another site's own files
-files = sorted({f for x in lists + own for f in re.findall(r"""['"]([^'"]+)['"]""", x) if f.endswith(kinds)})
+listed = [f for x in lists + own for f in re.findall(r"""['"]([^'"]+)['"]""", x)]
+disk = lambda f: f if (web / f).is_file() or not re.search(r"(^|/)[^/.]+$", f) else f + ".html"   # a page listed as it is served: signin is signin.html
+files = sorted({f for f in listed if disk(f).endswith(kinds)})
 if len(lists) != 2 or not files: sys.exit(f"{sw}: no lists of files found")
-missing = [f for f in files if not (web / f).is_file()]
+missing = [f for f in files if not (web / disk(f)).is_file()]
 if missing: sys.exit(f"{sw} lists files that aren't there: {', '.join(missing)}")
-line = "const SUMS = " + json.dumps({f: hashlib.sha256((web / f).read_bytes()).hexdigest() for f in files}) + ";"
+line = "const SUMS = " + json.dumps({f: hashlib.sha256((web / disk(f)).read_bytes()).hexdigest() for f in files}) + ";"
 new, n = re.subn(r"^const SUMS = \{.*\};$", lambda m: line, text, flags=re.M)
 if n != 1: sys.exit(f"{sw} has {n} SUMS lines, not one")
 sw.write_text(new, encoding="utf-8"); print(f"{len(files)} files summed in {sw}")

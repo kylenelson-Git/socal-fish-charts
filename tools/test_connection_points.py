@@ -166,6 +166,15 @@ async def groups_in_files(b):
     ctx = await phone(b, SITE); pg = await tab(ctx); r = await pg.evaluate(IN, FILE); check("other_site_leaves_a_free_files_groups_out", r[:2] == [0, 2] and "left out" in r[2] and "invite link" in r[2], r); t = json.loads(await pg.evaluate("sfcT.links.backup()")); check("its_own_backup_says_where_from", t.get("from") == "other", t.keys())
     r = await pg.evaluate(IN, json.dumps(dict(json.loads(FILE), **{"from": "other"}))); check("and_brings_its_groups_back", r[0] == 1 and "came back too" in r[2], r); await ctx.close()
 
+DEL = "[...document.querySelectorAll('#markList li')].find(x => x.textContent.includes('Alpha')).querySelector('[data-del]').click()"
+LISTEN = "window.__told = []; sfcDoor.on('saved', x => __told.push([x.kind, x.id, x.act, x.by])); 0"
+async def told_later(b):   # the other site's script didn't come: what was saved and deleted meanwhile is told once it listens, also after a restart
+    ctx = await phone(b, SITE, "missing"); pg = await tab(ctx); await go(pg, "document.querySelector('.tabs [data-tab=marks]').click()"); await go(pg, DEL); await go(pg, "sfcDoor.put('mark', [{ id: 'm0000000b', name: 'Bravo', lat: 33.3, lon: -117.6, type: 'pin', t: '' }])")
+    await pg.close(); pg = await tab(ctx); await go(pg, LISTEN); t = await pg.evaluate("__told"); check("a_delete_nobody_heard_is_told_later", t == [["mark", MARK["id"], "delete", "person"]], t)
+    await go(pg, "window.__told2 = []; sfcDoor.on('saved', x => __told2.push(x))"); await pg.close(); pg = await tab(ctx); await go(pg, LISTEN); check("and_only_once", await pg.evaluate("__told") == [], await pg.evaluate("__told")); await ctx.close()
+    ctx = await phone(b, SITE, "missing"); pg = await tab(ctx); await go(pg, "document.querySelector('.tabs [data-tab=marks]').click()"); await go(pg, DEL); await go(pg, "sfcDoor.clear()", 700); await go(pg, LISTEN); check("nothing_of_a_phone_that_was_emptied", await pg.evaluate("__told") == [], await pg.evaluate("__told")); await ctx.close()
+    ctx = await phone(b); pg = await tab(ctx); await go(pg, "document.querySelector('.tabs [data-tab=marks]').click()"); await go(pg, DEL); check("this_app_keeps_no_such_list", not await pg.evaluate("Object.keys(localStorage).some(k => /unheard/.test(k))")); await ctx.close()
+
 async def main():
     the_lines()
     async with async_playwright() as p:
@@ -174,7 +183,7 @@ async def main():
             async with gate:
                 try: await f(b)
                 except Exception as e: check(f.__name__, False, repr(e))
-        await asyncio.gather(*(part(f) for f in (nothing_plugged_in, differs, where_things_are_kept, plugged_in, straight_in, broken, the_question, groups_in_files))); await b.close()
+        await asyncio.gather(*(part(f) for f in (nothing_plugged_in, differs, where_things_are_kept, plugged_in, straight_in, broken, the_question, groups_in_files, told_later))); await b.close()
     check("no_errors", not errs, errs[:4])
     for k, v in sorted(out.items(), key=lambda x: x[1] != "PASS"): print(k, v)
     print("FAILS", fails or "none"); sys.exit(1 if fails else 0)

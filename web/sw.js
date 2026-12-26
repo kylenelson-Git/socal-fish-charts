@@ -34,17 +34,17 @@ async function readAll(r, alive) {   // the whole answer; alive() at every piece
 const plain = (r, b) => { const h = new Headers(r.headers); h.delete('Content-Encoding'); h.delete('Content-Length'); return new Response(b, { status: r.status, statusText: r.statusText, headers: h }); };
 function good(path, r, b) {   // what came is what was asked for: not a login page in a file's place, and data that can be read
   if (/^text\/html\b/i.test(r.headers.get('Content-Type') || '') && !/(\/|\.html|\/[^/.]+)$/.test(path)) return false;
-  if (/(\/|\/index\.html)$/.test(path) && !text(b).includes('app.js')) return false;   // the app's own page names its scripts, a login page doesn't
+  if ([at('./').pathname, at('index.html').pathname].includes(path) && !text(b).includes('app.js')) return false;   // the app's own page names its scripts, a login page doesn't
   if (path.endsWith('.json')) try { JSON.parse(new TextDecoder().decode(b)); } catch (e) { return false; }
   return b.length > 0;
 }
 const right = async (f, b) => { const want = SUMS[f === './' ? 'index.html' : f]; return !want || [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map(x => x.toString(16).padStart(2, '0')).join('') === want; };   // an old file under the new number is refused; the next opening asks again
 const refused = e => e.status === 401 || e.status === 402;   // another site's server: not for this phone, or not in the plan
-function getter(cache) {   // whole files, or an error; nothing at all arriving for 30 seconds ends every request of this getter
-  const a = new AbortController(); let t = 0; const alive = () => { clearTimeout(t); t = setTimeout(() => a.abort(), STALL); }; alive();
+function getter(cache, wait = STALL, beside = () => {}) {   // whole files, or an error; nothing at all arriving for 30 seconds ends every request of this getter. beside: another getter's, which these pieces keep going too
+  const a = new AbortController(); let t = 0; const alive = () => { clearTimeout(t); t = setTimeout(() => a.abort(), wait); beside(); }; alive();
   const get = async f => { const r = await fetch(new Request(f, { cache }), { signal: a.signal }); alive(); if (!r.ok) throw Object.assign(new Error(`${f}: ${r.status}`), { status: r.status }); const b = await readAll(r, alive); if (!good(at(f).pathname, r, b) || !await right(f, b)) throw new Error(`${f}: not the file`); return { f, r, b }; };
   const size = async f => { const r = await fetch(new Request(f, { method: 'HEAD', cache: 'no-store' }), { signal: a.signal }); alive(); return r.ok && !r.headers.get('Content-Encoding') ? +r.headers.get('Content-Length') || 0 : 0; };   // a picture's size, without the picture
-  return { get, size, stop: () => { clearTimeout(t); a.abort(); } };
+  return { get, size, alive, stop: () => { clearTimeout(t); a.abort(); } };
 }
 const text = b => new TextDecoder().decode(b), siteIsOurs = async get => { const js = text((await get('sw.js')).b); return new RegExp(/^sfc-shell-v\d+/.exec(SHELL)[0] + '(?![\\w-])').test(js) && js.includes(SITE.build); };
 function ownVersion(b) {   // an app.js from another release, as the content network may still hand out just after a deploy
@@ -57,16 +57,16 @@ async function newSet(cur) {   // every file fresh from the server (cache: 'relo
   const k = cur ? (cur.k === SHELL ? SPARE : SHELL) : !await caches.has(SHELL) || await isPart(SHELL) ? SHELL : SPARE;   // never one that may be in use
   let c = await caches.open(k), drop = false; const part = await c.match(PART).then(r => r && r.json()).catch(() => null), age = part ? Date.now() - part.at : -1;
   if (age < 0 || age > 864e5) { await caches.delete(k); c = await caches.open(k); await setMark(c, { at: Date.now() }, PART); }
-  const { get, size, stop } = getter('reload'), before = (await caches.keys()).filter(n => n !== k && /^sfc-shell-v/.test(n)), big = ['app.js', ...FILES.filter(f => !PIC.test(f) && f !== 'app.js')], pics = FILES.filter(f => PIC.test(f));
+  const { get, size, alive, stop } = getter('reload'), before = (await caches.keys()).filter(n => n !== k && /^sfc-shell-v/.test(n)), big = ['app.js', ...FILES.filter(f => !PIC.test(f) && f !== 'app.js')], pics = FILES.filter(f => PIC.test(f));
   const put = (f, r, b) => c.put(at(f).href, plain(r, b)).catch(e => { drop = true; throw e; });   // a full phone: what was gathered goes, what is in use stays
   const old = async f => { for (const n of before) { const r = await (await caches.open(n)).match(at(f).href); if (r) return { r, b: await bytes(r) }; } return null; };
-  const dataFile = async f => {   // one that fails, stalls or is refused never holds back an update: the copy from before stays. With none (a first install) only a refused one is left out, and the app says so
-    const o = await old(f); if (!o) return get(f).catch(e => { if (refused(e)) return null; throw e; });
-    const own = getter('reload'); try { return await own.get(f); } catch (e) { return o; } finally { own.stop(); }
+  const dataFile = async f => {   // on another site one that fails, stalls or is refused never holds back an update: the copy from before stays. With none (a first install) only a refused one is left out, and the app says so. Here a release has all its files, or waits
+    const o = SITE.build && await old(f); if (!o) return get(f).catch(e => { if (refused(e)) return null; throw e; });
+    const own = getter('reload', STALL * 5 / 6, alive); try { return await own.get(f); } catch (e) { return o; } finally { own.stop(); alive(); }   // (it gives up before the others would)
   };
   const work = async todo => {
     for (let f; (f = todo.shift());) {
-      if (await c.match(at(f).href)) continue;
+      const had = await c.match(at(f).href); if (had && await right(f, await bytes(had))) continue;   // (here since a try that was cut short: still the right one?)
       if (f === 'data/app.json') { const r = await (await caches.open(DATA)).match(at(f).href, { ignoreSearch: true }); if (r) { await put(f, r, await bytes(r)); continue; } }   // (each opening asks for the day's chart anyway)
       if (PIC.test(f)) { const o = await old(f); if (o && o.b.length === await size(f)) { await put(f, o.r, o.b); continue; } }   // a picture or font of the same size is the same one: not fetched again
       const x = await (isData(f) ? dataFile(f) : get(f)); if (x) await put(f, x.r, x.b);
@@ -94,14 +94,14 @@ const recheck = () => checking || (checking = (async () => {
   try {
     if (!await siteIsOurs(get)) return;   // another release is out: its own install brings a whole set
     if (!cur) return await newSet(null);   // the phone cleared the files
-    const c = await caches.open(cur.k), got = []; let same = true;   // (a picture is compared by its size)
-    for (const f of CODE) { if (coming()) return; const x = await get(f), hit = await c.match(at(f).href), h = hit && await bytes(hit); got.push(x); if (!h || h.length !== x.b.length || h.some((v, i) => v !== x.b[i])) same = false; }
-    const rest = FILES.filter(f => !CODE.includes(f)), look = async () => { for (let f; (f = rest.shift());) { const hit = await c.match(at(f).href), n = hit && PIC.test(f) ? await size(f) : 0; if (!hit || (n && n !== (await bytes(hit)).length)) { const x = await get(f).catch(e => { if (isData(f) && refused(e)) return null; throw e; }); if (x) { got.push(x); same = false; } } } };
+    const c = await caches.open(cur.k), got = []; let same = true, pages = true;   // (a picture is compared by its size). pages: only pages differ
+    for (const f of CODE) { if (coming()) return; const x = await get(f), hit = await c.match(at(f).href), h = hit && await bytes(hit); got.push(x); if (!h || h.length !== x.b.length || h.some((v, i) => v !== x.b[i])) { same = false; if (f !== './' && !/(\.html|(^|\/)[^/.]+)$/.test(f)) pages = false; } }
+    const rest = FILES.filter(f => !CODE.includes(f)), look = async () => { for (let f; (f = rest.shift());) { const hit = await c.match(at(f).href), n = hit && PIC.test(f) ? await size(f) : 0; if (!hit || (n && n !== (await bytes(hit)).length)) { const x = await get(f).catch(e => { if (isData(f) && refused(e)) return null; throw e; }); if (x) { got.push(x); same = pages = false; } } } };
     await Promise.all(Array.from({ length: 6 }, look));
-    if (same) return await setMark(c, { n: cur.n, at: cur.at, ok: 1 });
+    if (same || (pages && cur.re)) return await setMark(c, { n: cur.n, at: cur.at, ok: 1 });   // re: this set came from here, and a page that still isn't the same is one the server writes anew each time
     ownVersion(got.find(x => x.f === 'app.js').b); if (!await siteIsOurs(get)) return;
     const k = cur.k === SHELL ? SPARE : SHELL; await caches.delete(k);
-    try { const n = await caches.open(k); for (const x of got) await n.put(at(x.f).href, plain(x.r, x.b)); await copyRest(n, cur); await setMark(n, { n: cur.n + 1, at: Date.now(), ok: 0 }); } catch (e) { await caches.delete(k); }
+    try { const n = await caches.open(k); for (const x of got) await n.put(at(x.f).href, plain(x.r, x.b)); await copyRest(n, cur); await setMark(n, { n: cur.n + 1, at: Date.now(), ok: 0, re: 1 }); } catch (e) { await caches.delete(k); }
   } finally { stop(); }
 })().catch(() => {}).finally(() => { checking = null; }));
 // v0.23.1: a page's request is answered from every cache but the notifications' one, so the group keys in it are never served
@@ -168,7 +168,7 @@ self.addEventListener('fetch', e => {
       if (!r.ok) return await last() || r;   // a server hiccup (404/500 during a deploy) never replaces the last good copy
       alive(); const b = await readAll(r, alive);
       if (!good(u.pathname, r, b)) throw new Error('not the data');   // a login page, or an answer cut short: never kept
-      const cp = plain(r, b), old = r.headers.get('X-SFC-Saved') != null; e.waitUntil(caches.open(DATA).then(async c => { if (!old || !await c.match(req, { ignoreSearch: true })) await c.put(req, cp); }).catch(() => {})); return plain(r, b);   // (one the server itself calls old doesn't replace a newer one)
+      const cp = plain(r, b), old = r.headers.get('X-SFC-Saved') != null; e.waitUntil(caches.open(DATA).then(async c => { const had = old && await c.match(req, { ignoreSearch: true }), day = async x => { try { return Date.parse((await x.json()).built) || 0; } catch (e) { return 0; } }; if (!had || await day(plain(r, b)) > await day(had)) await c.put(req, cp); }).catch(() => {})); return plain(r, b);   // (one the server itself calls old doesn't replace a newer one)
     }).catch(() => last().then(hit => hit || Response.error(), () => Response.error())).then(r => { clearTimeout(t); t = -1; done(r); });
     e.waitUntil(net);
     e.respondWith(answer);
@@ -185,7 +185,7 @@ self.addEventListener('fetch', e => {
     return;
   }
   e.respondWith(shellHit(req).then(hit => {
-    const net = fetch(req).then(r => { if (r.ok) { const cp = r.clone(); e.waitUntil(readAll(cp, () => {}).then(async b => { if (good(u.pathname, r, b)) { const cur = await using(); if (cur) await (await caches.open(cur.k)).put(req, plain(r, b)); } }).catch(() => {})); } return r; }).catch(() => hit || Response.error());
+    const net = fetch(req).then(r => { if (r.ok && !/\b(no-store|private)\b/i.test(r.headers.get('Cache-Control') || '')) { const cp = r.clone(); e.waitUntil(readAll(cp, () => {}).then(async b => { if (good(u.pathname, r, b)) { const cur = await using(); if (cur) await (await caches.open(cur.k)).put(req, plain(r, b)); } }).catch(() => {})); } return r; }).catch(() => hit || Response.error());
     if (hit) e.waitUntil(net); return hit || net;
   }));
 });

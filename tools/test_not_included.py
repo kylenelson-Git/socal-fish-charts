@@ -95,10 +95,13 @@ async def signin(b):
     ctx.status = None; await pg.evaluate("sfcT.refresh()"); await pg.wait_for_timeout(1500); t = await pg.evaluate("[document.querySelector('#stamp').innerText, sfcT.temp(33.2, -117.6), !!sfcT.W, !!sfcT.C]"); check("signed_in_again_the_data_comes_in", SAY["signin"] not in t[0] and t[1] and t[2] and t[3], t)
     await go(pg, "document.querySelector('#brandHome').click()", 500); t = await pg.evaluate("document.querySelector('#home').innerText"); check("and_home_shows_it", SAY["signin"] not in t and "°" in t and await pg.evaluate("document.querySelector('#homeRetry').hidden"), t)
     # and no longer, while it's open: what's on screen stays, and Refresh says why there's nothing newer
-    ctx.status = 401; await go(pg, "sfcDoor.open('map')"); await go(pg, "document.querySelector('[data-refresh]').click()", 1500); t = await pg.evaluate("[document.querySelector('#toast').innerText, sfcT.temp(33.2, -117.6)]"); check("refresh_says_why", SAY["signin"] in t[0] and "Couldn’t reach" not in t[0] and t[1], t); await ctx.close()
+    ctx.status = 401; await go(pg, "sfcDoor.open('map')"); await go(pg, "document.querySelector('[data-refresh]').click()", 1500); t = await pg.evaluate("[document.querySelector('#toast').innerText, sfcT.temp(33.2, -117.6)]"); check("refresh_says_why", SAY["signin"] in t[0] and "No newer ocean data" in t[0] and "Couldn’t reach" not in t[0] and t[1], t); await ctx.close()
 async def plan(b): ctx, pg = await refused(b, "plan", status=402); await ctx.close()
 async def signal(b):
     ctx, pg = await refused(b, "signal", gate="d.gate = () => 'signal'"); check("a_kept_copy_isnt_shown", await pg.evaluate("[sfcT.temp(33.2, -117.6), sfcT.W, sfcT.C, sfcT.NOW]") == [None] * 4, ""); check("and_is_hardly_asked_for", len(ctx.asked) <= 1, ctx.asked); await ctx.close()
+async def storms_go_on(b):   # tropical storms are warnings: read again while the app is open, whatever the day's data says
+    ctx = await phone(b, status=402); pg = await ctx.new_page(); pg.set_default_timeout(8000); n = []; pg.on("request", lambda r: n.append(1) if "data/storms.json" in r.url else None); await pg.clock.install(); await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.clock.run_for(3000)
+    first = len(n); await pg.clock.fast_forward(31 * 60000); await pg.clock.run_for(2000); check("storms_are_read_again", first >= 1 and len(n) > first, (first, len(n))); await ctx.close()
 async def a_fault(b):
     ctx = await phone(b, status=503, site=False); pg = await ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e))); await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_timeout(2500)
     t = await pg.evaluate("[document.querySelector('#stamp').textContent, document.querySelector('#home').innerText, document.querySelector('#homeRetry').textContent]"); check("a_server_fault_is_said_as_before", t[0] == "Couldn’t load today’s data" and "Couldn’t load today’s data. The map still works." in t[1] and t[2] == "Try again", t); await ctx.close()
@@ -110,7 +113,7 @@ async def main():
             async with gate:
                 try: await f(b)
                 except Exception as e: check(f.__name__, False, repr(e))
-        await asyncio.gather(*(part(f) for f in (signin, plan, signal, a_fault))); await b.close()
+        await asyncio.gather(*(part(f) for f in (signin, plan, signal, storms_go_on, a_fault))); await b.close()
     check("no_errors", not errs, errs[:4])
     for k, v in sorted(out.items(), key=lambda x: x[1] != "PASS"): print(k, v)
     print("FAILS", fails or "none"); sys.exit(1 if fails else 0)

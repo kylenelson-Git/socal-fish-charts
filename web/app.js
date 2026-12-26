@@ -134,7 +134,10 @@ const door = (() => { const subs = {}, oops = e => console.error('connection poi
   const late = {};   // what a listener that comes late is still told: that the app is ready, and Settings when it's open
   return { late, call, on: (name, f) => { const l = subs[name] = subs[name] || new Set(); l.add(f); if (late[name]) late[name](f); return () => { l.delete(f); }; },
     tell: (name, x, bad = () => {}) => [...subs[name] || []].map(f => call(f, x, bad)) }; })();   // which listeners managed; bad: one failed a moment later
-const said = (kind, id, act, by = 'person') => door.tell('saved', { kind, id, act, by });   // act: add, change, delete or restore; by: person, app or sync
+// With another site's script on its way, or not there at all, what was saved waits in a list on the phone until it listens (a delete can't be found out later)
+const saidLater = () => listOf(store.get('unheard', [])).filter(x => Array.isArray(x) && x.length === 4);
+door.late.saved = f => { const l = saidLater(); if (!l.length) return; store.set('unheard', null); for (const [kind, id, act, by] of l) door.call(f, { kind, id, act, by }, () => {}); };
+const said = (kind, id, act, by = 'person') => { if (!door.tell('saved', { kind, id, act, by }).length && SITE.edition) store.set('unheard', [...saidLater(), [kind, id, act, by]].slice(-5000)); };   // act: add, change, delete or restore; by: person, app or sync
 window.sfcDoor = { v: 1, on: door.on, site: SITE, gate: null };
 // "Is this included?" This app always says yes. Another site's gate can say why not: sign in, not in the plan, or no signal for too long. No answer, an
 // odd one or a mistake is a yes. Warnings, protected areas and the person's own things never ask
@@ -232,7 +235,7 @@ function keptJoin(k, v) {   // v, this copy's list, takes in what's stored now: 
   return same && !out.length && !at.heal ? null : out;
 }
 const keptCheck = () => { for (const k in kept) { const at = kept[k], out = keptJoin(k, at.get()); if (at.heal) keep(k, at.get(), null, true); if (out) at.show(out); }
-  if (tracksSeen !== newsOf()) { tracksSeen = newsOf(); tracksFresh(); } };   // another copy may have saved: this one shows it too, and puts an old list right
+  if (tracksSeen !== newsOf()) { tracksSeen = newsOf(); tracksFresh(); } boatJoin(); };   // another copy may have saved: this one shows it too, and puts an old list right
 function bareOf(k, v) {   // the list with the ids from before left off, as it is stored: on a full phone they'd make a list longer that just lost a spot (they are worked out again, the same)
   const l = listIn(keptRaw(k)) || [], ids = keptIds(k, l), bare = new Map(l.map((x, i) => [ids[i], x]).filter(([id, x]) => x.id !== id && keptBase(id) === id));
   return v.map(x => bare.has(x.id) && keptTxt({ ...bare.get(x.id), id: x.id }) === keptTxt(x) ? { ...x, id: undefined } : x);
@@ -663,8 +666,13 @@ const S = Object.assign({ screen: 'auto', nightRed: false, cvd: false, mode: 'te
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
   dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
 if (S.tracks === undefined) S.tracks = S.marks !== false;   // tracks were part of My spots, routes and tracks: off there starts off here
-let boatWas = null;   // home port and cruising speed as last saved: the two settings a person's devices share (set in load)
-const save = () => { const ok = store.set('state', S); if (ok && boatWas) for (const k of ['port', 'speed']) if (boatWas[k] !== S[k]) { boatWas[k] = S[k]; said('setting', k, 'change'); } return ok; };
+let harborsIn = false, boatShow = false; const boatWas = { port: S.port, speed: S.speed };   // home port and cruising speed as last saved: the two settings a person's devices share
+function boatJoin() {   // another copy of the app changed one of the two: taken in here, never undone by this copy's next save
+  const s = store.get('state', null); let any = false; if (!s) return;
+  for (const [k, ok] of [['port', v => Number.isInteger(v) && v >= 0], ['speed', v => v >= 1 && v <= 99]]) if (typeof s[k] === 'number' && ok(s[k]) && s[k] !== boatWas[k] && S[k] === boatWas[k]) { S[k] = boatWas[k] = s[k]; any = k; }
+  if (any && harborsIn) setTimeout(() => { const p = S.port; boatShow = true; try { S.port = -1; setPort(p); setSpeed(S.speed); } finally { S.port = p; boatShow = false; } }, 0);   // the screens that show them; nothing is saved by that (an answer to another copy's save could undo its next one)
+}
+const save = () => { if (boatShow) return true; boatJoin(); const ok = store.set('state', S); if (ok) for (const k of ['port', 'speed']) if (boatWas[k] !== S[k]) { boatWas[k] = S[k]; said('setting', k, 'change'); } return ok; };
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }
 if (S.tone === 'dark') { S.tone = 'gray'; save(); }   // v0.15.3: Dark gray is gone (Settings › Night darkens the whole app)   // v0.7: gray was only ever the default; dark was a choice, so it stays
 const verLess = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
@@ -2935,7 +2943,7 @@ $('#recPill').onclick = () => {
 
 // ---------- my marks, routes and tracks ----------
 let marks = keptOpen('marks', { get: () => marks, show: () => { keptRows(drawMarks); if (form && !$('#lfMineL').hidden) drawMine(); if (BOT && btOn()) btSoon(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } } });
-window.addEventListener('storage', e => { if (!e.key || kept[e.key.slice(4)] || e.key === 'sfc.tracksAt' || e.key === 'sfc.emptied') keptCheck(); else if (e.key.startsWith('sfc.gone.')) setTimeout(keptCheck, 300); }); window.addEventListener('pageshow', keptCheck); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keptCheck(); });
+window.addEventListener('storage', e => { if (!e.key || kept[e.key.slice(4)] || e.key === 'sfc.tracksAt' || e.key === 'sfc.emptied') keptCheck(); else if (e.key === 'sfc.state') boatJoin(); else if (e.key.startsWith('sfc.gone.')) setTimeout(keptCheck, 300); }); window.addEventListener('pageshow', keptCheck); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keptCheck(); });
 const rowOf = new WeakMap();   // a row in the lists below -> its spot or route: a tap acts on that one, wherever it is in the list by now
 function keptRows(draw) {   // draws the list again after another copy changed it, but keeps each row where a name is being typed
   const ul = $('#markList'), rows = [...ul.children], open = rows.filter(li => li.querySelector('input')), a = document.activeElement, on = open.some(li => li.contains(a)), sel = on && a.tagName === 'INPUT' ? [a.selectionStart, a.selectionEnd] : null; rowsHeld = true; try { draw(); } finally { rowsHeld = false; } if (S.hide) { rowsIdle(); return; }
@@ -8469,7 +8477,7 @@ const placeAs = (ll, src) => ({ lat: ll ? +ll.lat.toFixed(6) : null, lon: ll ? +
 const filling = new Map();   // catches whose place or readings are on their way, each with GPS's first try: the app doesn't restart for an update meanwhile
 async function pendMend(e, put) {   // into the catch as it is on the phone now, unless it was edited or taken back; true = it's stored
   let did = null; await DB.mend(e.id, x => { if (!x.cond || !x.cond.pend || x.t !== e.t) return null; did = typeof put === 'function' ? put(x) : put; return Object.assign(x, did); });
-  if (did) { Object.assign(e, did); said('catch', e.id, 'change', 'app'); await loadCatches(); } return !!did;
+  if (did) { Object.assign(e, did); said('catch', e.id, 'change', 'lat' in did ? 'person' : 'app'); await loadCatches(); } return !!did;   // (where the phone was at the tap is the person's own, as in the whole form; readings are the app's)
 }
 async function pendRead(e) {   // the readings for the place it has, and pend is over; what was filled in from past records meanwhile stays
   const when = Date.parse(e.t), ll = posOf(e), read = { e: null, ll, when }; let c, late = true; try { c = await captureConditions(ll, when, read); } catch (err) { console.error(err); late = false; c = await captureConditions(null, when); }
@@ -8864,7 +8872,7 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
   if (SITE.edition && d.from !== SITE.edition) groups = false;   // another edition's file: its fishing groups stay out
   const okL = own || await logSettled(); if (!okL && !logIn && !logGave) return no(`⚠️ Nothing was restored. ${LOG_PART}. Try again in a few minutes.`, 9000);   // (what's in the file would win over newer notes and photos)
   await tracksFresh(); keptCheck(); const offT = [], had = new Set(marks.map(x => x.id)), fresh = new Set(), of = k => Array.isArray(d[k]) ? d[k] : [];
-  for (const x of of('marks')) { const m = cleanOf.mark(x); if (!m) { failed.mark++; continue; } if (had.has(m.id) || marks.some(o => sameSpot(o, m))) { same.mark++; continue; }
+  for (const x of of('marks')) { const m = cleanOf.mark(x); if (!m) { failed.mark++; continue; } if ((m.t && had.has(m.id)) || marks.some(o => sameSpot(o, m))) { same.mark++; continue; }
     m.name = m.name || `Mark ${marks.length + 1}`; marks.push(m); fresh.add(m); added.mark++; }
   for (const [k, kind, list] of [['routes', 'route', routes], ['tracks', 'track', tracks]]) for (const x of of(k)) {
     if (x && typeof x.id === 'string' && list.some(o => o.id === x.id)) { same[kind]++; continue; } const o = cleanOf[kind](x); if (!o) { failed[kind]++; continue; } if (kind === 'track') { trackIn(o); if (x.off === true) offT.push(o.id); } else list.push(o); fresh.add(o); added[kind]++; }
@@ -8908,7 +8916,7 @@ const listsOf = { mark: ['marks', () => marks], route: ['routes', () => routes] 
 // cond.pend, on a catch whose place and readings are still coming, is this phone's own: another one never finishes it, so nothing outside is told of it
 const noPend = e => { if (!e || !e.cond || !('pend' in e.cond)) return e; const { pend, ...cond } = e.cond; return { ...e, cond }; };
 const savedTrack = id => tracks.find(t => t.id === id) || null;
-const boatNow = () => [{ id: 'port', v: (SP.ports[S.port] || {}).n ?? null }, { id: 'speed', v: S.speed }];
+const boatNow = () => [...(SP.ports[S.port] && store.get('portSet', 0) ? [{ id: 'port', v: SP.ports[S.port].n }] : []), { id: 'speed', v: S.speed }];   // a port nobody picked is nobody's setting
 const beingEdited = kind => kind === 'mark' ? rowsNow(true) : new Set(kind === 'catch' && form && form.entry ? [form.entry.id] : []);
 async function savedList(kind) {
   if (listsOf[kind]) { keptCheck(); return structuredClone(listsOf[kind][1]()); }
@@ -8918,7 +8926,8 @@ async function savedList(kind) {
 async function wayIn(kind, entries, { remove = [], was = {} } = {}) {
   const out = { done: [], refused: [], waiting: [], changed: [], full: false }, add = new Map(), busy = beingEdited(kind), refuse = (e, why) => out.refused.push({ id: e && typeof e.id === 'string' ? e.id : null, why });
   for (const e of Array.isArray(entries) ? entries : []) {
-    if (kind === 'setting') { const v = e && e.v, i = e && e.id === 'port' ? SP.ports.findIndex(p => p.n === v) : -1; if (i >= 0 || (e && e.id === 'speed' && okNum(v, 1, 99))) add.set(e.id, { id: e.id, v, i }); else refuse(e, 'not a setting this phone knows'); continue; }
+    if (kind === 'setting') { if (e && e.id === 'port' && !SP.ports.length) { out.waiting.push('port'); continue; }   // the harbors aren't in yet: 'idle' says when
+      const v = e && e.id === 'speed' && typeof e.v === 'number' ? Math.round(e.v * 10) / 10 : e && e.v, i = e && e.id === 'port' ? SP.ports.findIndex(p => p.n === v) : -1; if (i >= 0 || (e && e.id === 'speed' && okNum(v, 1, 99))) add.set(e.id, { id: e.id, v, i }); else refuse(e, 'not a setting this phone knows'); continue; }
     const c = cleanOf[kind] ? cleanOf[kind](e) : null;
     if (!c) refuse(e, `not a ${kind} this app can read`); else if (!c.id || c.id !== e.id) refuse(e, 'no usable id'); else { if (!c.name && kind === 'mark') c.name = 'Mark'; add.set(c.id, c); }
   }
@@ -8937,7 +8946,7 @@ async function wayIn(kind, entries, { remove = [], was = {} } = {}) {
     for (const id of gone) { const t = savedTrack(id); if (may(id, t) && t) drop.push(t); }
     for (const c of set) trackIn(c); if (set.length) await tracksPut(set, { quiet: true });
     for (const c of set) if (isUnsaved(c.id)) { trackOff(c); if (back.get(c.id)) trackIn(back.get(c.id)); undone(c.id); }
-    for (const t of drop) { tracks.splice(tracks.indexOf(t), 1); try { await trackDrop(t); } catch (e) { trackIn(t); undone(t.id); } }
+    for (const t of drop) { const i = tracks.indexOf(t); if (i >= 0) tracks.splice(i, 1); try { await trackDrop(t); } catch (e) { trackIn(t); undone(t.id); } }
     drawSaved(); renderMine();
   } else if (kind === 'catch') {
     if (add.size + gone.size) try { await DB.step([...add.keys(), ...gone], (id, cur) => { if (!may(id, noPend(cur))) return undefined; const x = noPend(add.get(id)); if (!x) return null; return cur && cur.cond && cur.cond.pend && sameWhere(cur, x) ? { ...x, cond: { ...x.cond, pend: true } } : x; }, () => { out.done = []; out.waiting = []; out.changed = []; }); await loadCatches(); }
@@ -8946,12 +8955,12 @@ async function wayIn(kind, entries, { remove = [], was = {} } = {}) {
   else if (kind === 'setting') for (const [id, x] of add) {
     if (!may(id, boatNow().find(q => q.id === id))) continue; const v = id === 'port' ? x.i : x.v;
     if (!store.set('state', { ...S, [id]: v })) { out.full = true; out.done = out.done.filter(q => q !== id); continue; }
-    if (boatWas) boatWas[id] = v; if (id === 'port') { if (S.port !== v) setPort(v); } else if (!setSpeed(v)) { S.speed = v; save(); planTripUI(); } if (boatWas) boatWas[id] = S[id];
+    boatWas[id] = v; if (id === 'port') { store.set('portSet', 1); if (S.port !== v) setPort(v); } else if (!setSpeed(v)) { S.speed = v; save(); planTripUI(); } boatWas[id] = S[id];
   }
   return out;
 }
 async function emptyPhone() {   // Remove from this phone: the person's own things, here only. Never told as deletes
-  if (form) formShut(); savedOff(true); let ok = true;
+  if (form) formShut(); savedOff(true); store.set('unheard', null); let ok = true;
   for (const [k] of Object.values(listsOf)) localStorage.removeItem(`sfc.${k}`);   // (room first, on a full phone)
   store.set('emptied', `${Date.now()}.${Math.random().toString(36).slice(2, 8)}`); for (const q of Object.keys(localStorage)) if (/^sfc\.gone\.(marks|routes|tracks)\./.test(q)) localStorage.removeItem(q);   // the other tabs empty their lists too, and no note of a deleted spot stays (groups aren't touched here, nor what says one was left)
   for (const [k, get] of Object.values(listsOf)) { if (!store.set(k, [])) { ok = false; continue; } get().length = 0; Object.assign(kept[k], { raw: keptRaw(k), objs: [], gone: new Set(), heal: false, era: keptRaw('emptied'), told: new Map() }); }
@@ -8971,7 +8980,9 @@ Object.assign(window.sfcDoor, { can, toast: text => toast(String(text), 5000), i
 function sanitizeCond(c) {   // keep only plain numbers and short strings from a backup file
   const walk = (v, depth) => { if (depth > 3) return undefined; if (typeof v === 'number') return Number.isFinite(v) ? v : undefined; if (typeof v === 'boolean') return v; if (typeof v === 'string') return v.slice(0, 120);
     if (v && typeof v === 'object' && !Array.isArray(v)) { const o = {}; for (const [k, x] of Object.entries(v).slice(0, 40)) { const y = walk(x, depth + 1); if (y !== undefined) o[k.slice(0, 20)] = y; } return o; } return undefined; };
-  const o = walk(c, 0); return o && typeof o === 'object' ? o : {};
+  const o = walk(c, 0); if (!o || typeof o !== 'object') return {};
+  for (const [k, n] of Object.entries({ sst: 'f', buoy: 'f', cur: 'kn', waves: 'ft', chl: 'mg', spot: 'nm', port: 'nm' })) if (k in o && !(o[k] && (typeof o[k][n] === 'number' || (k === 'cur' && o[k].word === 'Slack')))) delete o[k];   // a reading without its number is none: drawing it stopped the whole list
+  return o;
 }
 const samePath = (a, b) => a.length === b.length && a.every((p, i) => p[0] === b[i][0] && p[1] === b[i][1]);   // the same points in the same order
 async function importGpx(file) {
@@ -12022,7 +12033,7 @@ async function load() {
     D = a; SP = b; if (D) { G = D.grid; creditWater();
     temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1); }
     if (!D) { /* not included: the person's own things, the charts, tides and warnings go on without it */ } else if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
-    if (S.port >= SP.ports.length) S.port = 0; boatWas = { port: S.port, speed: S.speed };
+    const first = !harborsIn; harborsIn = true; if (S.port >= SP.ports.length) S.port = boatWas.port = 0; if (first) door.tell('idle', { kind: 'setting', id: 'port' });
     keepWaters(); loadBad = false;
     mapToPort();
     // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
@@ -12075,7 +12086,7 @@ function refreshAll() {
     if (navigator.onLine === false) { toast('No signal. Showing what’s saved on your phone.', 4000); return; }
     toast('Refreshing…', 0); const t0 = Date.now();
     const [{ fresh, ok }, newApp] = await Promise.all([refreshData(true), swCheck(), loadMarine(true), loadLive(true), loadForecast(true), loadTides()]);
-    if (noSea()) { toast(`${noSea()}. Nothing newer was loaded.`, 6000); return; }
+    if (noSea()) { toast(`${noSea()}. No newer ocean data was loaded.`, 6000); fbFlush(); tidePrefetch(); crewPoll(true); return; }
     if (!ok) { toast('Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.', 5000); return; }
     fbFlush(); tidePrefetch(); crewPoll(true);
     if (newApp) { toast('Getting the newest version of the app…', 6000); return; }   // it reloads itself when ready
@@ -12145,8 +12156,9 @@ window.addEventListener('online', askAgain); document.addEventListener('visibili
 setInterval(refreshRadarAge, 30000);
 document.addEventListener('visibilitychange', refreshRadarAge);
 setInterval(() => { if (document.visibilityState !== 'visible') return; loadAlerts(); if (wxLiveOn() || !$('#p-today').hidden) loadLive(true); }, 10 * 60000);
-setInterval(() => { if (document.visibilityState === 'visible' && D) refreshData(); }, 30 * 60000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && D && Date.now() - lastRefresh > 20 * 60000) refreshData(); });
+const refreshSoon = () => { if (document.visibilityState !== 'visible') return; if (D) refreshData(); else if (noSea()) { lastRefresh = Date.now(); loadStorms(); } };   // (without the day's data storms are still warnings: they are read again all the same)
+setInterval(refreshSoon, 30 * 60000);
+document.addEventListener('visibilitychange', () => { if (Date.now() - lastRefresh > 20 * 60000) refreshSoon(); });
 tracksReady = tracksLoad().catch(e => { console.error(e); tracksFail = true; tracksOpen = true; });   // saved tracks, and one that was recording when the app closed
 // ---------- feedback: ideas and bug reports, straight to the developer ----------
 // Sent through Web3Forms (CFG.feedbackKey). With no key, Send hands the message to the phone's share menu instead.

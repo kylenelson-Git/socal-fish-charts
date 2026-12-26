@@ -77,7 +77,7 @@ async def reading(b):
     ctx = await phone(b, [A, B], [R], [K]); pg = await tab(ctx); await pg.evaluate("e => sfcT.DB.put(e)", catch("c1", "pone1")); check("lists", [await lst(pg, k) for k in ("mark", "route", "track")] == [[A, B], [R], [K]] and [x["id"] for x in await lst(pg, "catch")] == ["c1"], await lst(pg, "mark"))
     check("one", await got(pg, "mark", B["id"]) == B and await got(pg, "catch", "c1") == catch("c1", "pone1") and await got(pg, "mark", "mnothere0") is None and await got(pg, "catch", "nope") is None)
     await pg.evaluate("async () => { const l = await sfcDoor.list('mark'); l[0].name = 'Changed outside'; l.length = 0; const m = await sfcDoor.get('track', 'k1'); m.pts.length = 0; }"); check("they_are_copies", await lst(pg, "mark") == [A, B] and await got(pg, "track", "k1") == K)
-    s = await lst(pg, "setting"); check("the_two_boat_settings", [x["id"] for x in s] == ["port", "speed"] and isinstance(s[0]["v"], str) and s[1]["v"] == 20, s)
+    await pg.evaluate("localStorage.setItem('sfc.portSet', '1')"); s = await lst(pg, "setting"); check("the_two_boat_settings", [x["id"] for x in s] == ["port", "speed"] and isinstance(s[0]["v"], str) and s[1]["v"] == 20, s)
     r = await pg.evaluate("""async () => { const c = document.createElement('canvas'); c.width = c.height = 9; const p = await new Promise(r => c.toBlob(r, 'image/jpeg')); const ok = await sfcDoor.putPhoto('pone1', p), bad = await sfcDoor.putPhoto('../x', p), no = await sfcDoor.putPhoto('ptwo2', 'text'), b = await sfcDoor.photo('pone1');
       return [ok, bad, no, b instanceof Blob && b.size === p.size, await sfcDoor.photo('pnone'), await sfcDoor.count(), await sfcDoor.list('photo')]; }""")
     check("photos_and_counts", r == [True, False, False, True, None, {"mark": 2, "route": 1, "track": 1, "catch": 1, "photo": 1}, [{"id": "pone1"}]], r); check("reading_and_photos_tell_nothing", await told(pg) == [], ""); await ctx.close()
@@ -162,6 +162,40 @@ async def cut_short(b):   # a catch the app was closed on before its readings ca
     i = t[0][1] if t else ""; check("one_tap_is_told_once_and_its_readings_as_the_apps", t == [["catch", i, "add", "person"], ["catch", i, "change", "app"]], t); await pg.wait_for_timeout(900)
     await pg.evaluate("document.querySelector('#svUndo').click()"); await pg.wait_for_timeout(500); t = await told(pg); check("its_undo_is_a_delete", t == [["catch", i, "delete", "person"]], t); await ctx.close()
 
+async def place_later(b):   # GPS answers after the catch was saved: its place is the person's own, the readings are the app's
+    ctx = await phone(b); await ctx.add_init_script("(() => { const w = []; window.__gps = (a, b) => { for (const ok of w.splice(0)) ok({ coords: { latitude: a, longitude: b, accuracy: 10, speed: null, heading: null }, timestamp: Date.now() }); }; Object.defineProperty(navigator, 'geolocation', { configurable: true, get: () => ({ getCurrentPosition: ok => { w.push(ok); }, watchPosition: () => 1, clearWatch: () => {} }) }); })();")
+    pg = await tab(ctx); await told(pg); await pg.evaluate("document.querySelector('#btnCatch').click()"); await pg.wait_for_timeout(900); await pg.evaluate("document.querySelector('#lfSpecies .lfgrp:not([data-g=recent]) button[data-s=Yellowtail]').click()"); await pg.wait_for_timeout(700)
+    t = await told(pg); await pg.evaluate("__gps(33.29, -118.27)")
+    for _ in range(80):
+        t += await told(pg)
+        if len(t) > 2: break
+        await pg.wait_for_timeout(150)
+    e = (await lst(pg, "catch"))[0]; check("a_place_that_comes_later_is_the_persons_and_the_readings_the_apps", [x[2:] for x in t] == [["add", "person"], ["change", "person"], ["change", "app"]] and e["lat"] == 33.29 and e["src"] == "gps", (t, e)); await ctx.close()
+
+async def no_time(b):   # spots with no saved time at one position, from two phones: the id alone can't tell them apart
+    old = [{k: v for k, v in dict(x, t="").items() if k != "id"} for x in (dict(A, name="Reef"), dict(A, name="Kelp"))]
+    ctx = await phone(b, [old[0]]); pg = await tab(ctx); ids = [x["id"] for x in await saved(pg)]; other = dict(old[1], id=ids[0])
+    await pg.evaluate("t => sfcT.imp.restore(t)", backup(marks=[other])); await pg.wait_for_timeout(300); m = await saved(pg); check("another_name_at_that_place_comes_in", names(m) == ["Reef", "Kelp"] and len({x["id"] for x in m}) == 2 and m[0]["id"] == ids[0], m)
+    await pg.evaluate("t => sfcT.imp.restore(t)", backup(marks=[other])); await pg.wait_for_timeout(300); check("but_only_once", names(await saved(pg)) == ["Reef", "Kelp"], names(await saved(pg)))
+    r = await put(pg, "catch", [catch("c9", cond={"sst": {"src": "l4"}, "cur": {"word": "Slow"}, "waves": {"at": "x"}, "moon": {"name": "Full moon", "lit": 99}})]); c = (await got(pg, "catch", "c9"))["cond"]
+    await pg.evaluate("document.querySelector('.tabs [data-tab=log]').click()"); await pg.wait_for_timeout(600); check("a_reading_without_its_number_is_left_out", r["done"] == ["c9"] and c == {"moon": {"name": "Full moon", "lit": 99}} and "Calico bass" in await pg.evaluate("document.querySelector('#logList').innerText"), c); await ctx.close()
+
+async def harbors_later(b):   # the harbor list comes after the paid parts are ready: nobody hears of a port that nobody picked, or that isn't known yet
+    ctx = await phone(b); gate = asyncio.Event()
+    async def hold(route): await gate.wait(); await route.fallback()
+    await ctx.route("**/data/spots.json*", hold); pg = await ctx.new_page(); pg.set_default_timeout(8000); pg.on("pageerror", lambda e: errs.append(str(e))); await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_function("window.sfcDoor && sfcDoor.v"); await pg.wait_for_timeout(500)
+    await pg.evaluate("window.__idle = []; sfcDoor.on('idle', x => __idle.push([x.kind, x.id])); 0"); r = await put(pg, "setting", [{"id": "port", "v": "Ventura Harbor"}, {"id": "speed", "v": 23}]); l = await lst(pg, "setting"); check("before_the_harbors_a_port_waits", r["waiting"] == ["port"] and r["done"] == ["speed"] and r["refused"] == [] and l == [{"id": "speed", "v": 23}], (r, l))
+    gate.set(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(400); check("and_the_paid_parts_hear_when_to_ask_again", ["setting", "port"] in await pg.evaluate("__idle"), await pg.evaluate("__idle"))
+    check("a_port_nobody_picked_isnt_listed", await lst(pg, "setting") == [{"id": "speed", "v": 23}], await lst(pg, "setting")); n = await pg.evaluate("document.querySelector('#port').options[3].textContent"); r = await put(pg, "setting", [{"id": "port", "v": n}, {"id": "speed", "v": 24.26}])
+    check("one_put_in_is", sorted(r["done"]) == ["port", "speed"] and await lst(pg, "setting") == [{"id": "port", "v": n}, {"id": "speed", "v": 24.3}] and await pg.evaluate("localStorage.getItem('sfc.portSet')") == "1", (r, await lst(pg, "setting"))); await ctx.close()
+
+async def two_open(b):   # port and speed changed in one tab stay changed when another one saves a switch
+    ctx = await phone(b); await ctx.add_init_script("localStorage.setItem('sfc.portSet', '1')"); one = await tab(ctx); two = await tab(ctx, deaf=True); three = await tab(ctx); n = await one.evaluate("document.querySelector('#port').options[3].textContent"); [await told(x) for x in (one, two, three)]
+    r = await put(one, "setting", [{"id": "port", "v": n}, {"id": "speed", "v": 31}]); await three.wait_for_timeout(500); check("another_tab_takes_them_in", [x["v"] for x in await lst(three, "setting")] == [n, 31] and await three.evaluate("document.querySelector('#port').selectedOptions[0].textContent") == n, (r, await lst(three, "setting")))
+    await two.evaluate("document.querySelector('#lFm').click()"); await two.wait_for_timeout(400); s = await two.evaluate("JSON.parse(localStorage.getItem('sfc.state'))"); check("one_that_heard_nothing_doesnt_undo_them", s["speed"] == 31 and [x["v"] for x in await lst(two, "setting")] == [n, 31] and [x["v"] for x in await lst(one, "setting")] == [n, 31], (s["speed"], await lst(two, "setting")))
+    check("and_nobody_tells_it_as_new", [await told(x) for x in (one, two, three)] == [[], [], []])
+    K2, K3 = dict(K, id="k2", start=K["start"] + 9e6), dict(K, id="k3", start=K["start"] + 18e6); await put(one, "track", [K, K2, K3]); t = await one.evaluate("Promise.all([sfcDoor.put('track', [], { remove: ['k1', 'k2'] }), sfcDoor.put('track', [], { remove: ['k2'] })]).then(() => sfcT.tracksNow.map(t => t.id))"); check("two_removes_at_once_take_only_their_own", t == ["k3"], t); await ctx.close()
+
 async def boat_in(b):
     ctx = await phone(b); pg = await tab(ctx); await told(pg); ports = await pg.evaluate("[...document.querySelector('#port').options].map(o => [o.value, o.textContent])"); i, n = ports[3]
     r = await put(pg, "setting", [{"id": "port", "v": n}, {"id": "speed", "v": 27.5}, {"id": "screen", "v": "night"}]); await pg.wait_for_timeout(300)
@@ -189,7 +223,7 @@ async def emptied(b):
 
 async def run():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (reading, lists_in, meanwhile, tracks_in, full_phone, full_to_the_last, catches_in, boat_in, bring_in, emptied, slowly, cut_short)
+        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (reading, lists_in, meanwhile, tracks_in, full_phone, full_to_the_last, catches_in, boat_in, bring_in, emptied, slowly, cut_short, place_later, no_time, harbors_later, two_open)
         res = []
         for i in range(0, len(parts), 3): res += await asyncio.gather(*(f(b) for f in parts[i:i + 3]), return_exceptions=True)
         for f, r in zip(parts, res): check(f"{f.__name__}_ran", r is None, repr(r))
