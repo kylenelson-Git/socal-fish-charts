@@ -115,7 +115,7 @@ def cur(d, name, t, la, lo):
     n, c = int(m.sum()), int(m[:k].sum()); u, v = i8(g['u']), i8(g['v']); assert len(u) == n * d['nh']
     return None if u[h * n + c] == -128 else (u[h * n + c] / 100, v[h * n + c] / 100)
 
-wanted = lambda n: str(n) in os.environ.get('SFC_PARTS', '12345678')
+wanted = lambda n: str(n) in os.environ.get('SFC_PARTS', '123456789')
 NAMES = {'Santa Monica Basin - 33NM WSW of Santa Monica, CA': 'Santa Monica Basin', 'TANNER BANK - 121 NM West of San Diego, CA': 'Tanner Bank', 'WEST SANTA BARBARA  38 NM West of Santa Barbara, CA': 'West Santa Barbara',
          'Point Loma South, CA (191)': 'Point Loma South', '9410665 - Los Angeles Pier J, CA': 'Los Angeles Pier J', '9410692 - Los Angeles Pier S': 'Los Angeles Pier S', 'La Jolla, CA (073)': 'La Jolla'}   # as NOAA writes them (Dec 11, 2026)
 if wanted(1): got = {k: P.short(k) for k in NAMES}; check('a_station_has_its_plain_name', got == NAMES, got)
@@ -330,6 +330,95 @@ try:
         b, o = audit((2027, 3, 8), on_ix, **on); check('8c 9 days old is still fine', not b, b)
         b, o = audit((2027, 3, 9), on_ix, **{**on, 'sst': '2027-03-08'}); check('8c 10 days old is not', one(b, 'cur2', 'cur6', 'obs') and 'sst' not in b[0], b)
         b, o = audit((2027, 3, 1), on_ix, **{**on, 'cur6': None}); check('8c nor is a kind that never came', one(b, 'cur6 none'), b)
+
+    # ---------- 9. from the hourly build's own copies, asking nobody (Dec 26, 2026) ----------
+    if wanted(9):
+        import ndbc_all as N, mur_nasa as M
+        DAY = dt.timedelta(days=1); ST = [['46025', 'Santa Monica Basin - 33NM WSW of Santa Monica, CA', 33.755, -119.045], ['46232', 'Point Loma South, CA (191)', 32.53, -117.431], ['46086', 'San Clemente Basin', 32.499, -118.052], ['SDBC1', '9410170 - San Diego, CA', 32.71, -117.17]]
+        def copies(now, sst=6, step=.02, hh=9, buoys=9, radar=48, hole=None, sst_to=None, scale=1, blank=0):
+            """in/ and buoys/ as the hourly build leaves them at `now` (seconds): the build's own store code, the record's and the map's own layouts."""
+            d = tempfile.mkdtemp(dir=TMP); top = now // H; t0 = (now // 86400) * 86400; last = sst_to or dt.datetime.fromtimestamp(now - 33 * H, UTC).date()
+            la, lo = (np.round(np.arange(a, b + 1e-6, step), 4) for a, b in ((30.3, 34.5), (-120.6, -115.8))); O, A = np.meshgrid(lo, la)
+            with open(f'{d}/m_mur.csv', 'w') as f:
+                f.write(M.HEADER)
+                for x in (last - DAY * k for k in range(sst - 1, -1, -1)):
+                    if x == hole: continue
+                    t = secs(f'{x}T09:00:00Z'); v = temp(t, A, O); v[O > -116.4] = np.nan; T = f'{x}T{hh:02d}:00:00Z'
+                    f.write(''.join(f'{T},{A[i, j]:.2f},{O[i, j]:.2f},{"NaN" if np.isnan(v[i, j]) else format(v[i, j], ".3f")}\n' for i in range(len(la)) for j in range(len(lo))))
+            for ds, gs, (a0, a1), (o0, o1) in (('ucsdHfrW2', .1, (32.4, 33.62), (-118.7, -117.05)), ('ucsdHfrW6', .25, (30.3, 34.5), (-120.6, -115.8))):
+                la, lo = np.round(np.arange(a0, a1 + 1e-6, gs), 4), np.round(np.arange(o0, o1 + 1e-6, gs), 4); hrs = np.arange(top - radar * 24, top - 1); T, A, O = np.meshgrid(hrs * H, la, lo, indexing='ij')
+                q = [np.where(O > -117.3, -128, np.clip(np.rint(x * 100 * scale), -127, 127)).astype('int8') for x in uv(T, A, O)]
+                for x in q: x[len(x) - blank:] = -128
+                np.savez_compressed(f'{d}/hfr_{ds}.npz', h0=top - radar * 24, lat=la.astype('f4'), lon=lo.astype('f4'), u=q[0].reshape(len(hrs), -1), v=q[1].reshape(len(hrs), -1))
+            N.STORE = f'{d}/store.json.gz'; s = {**N.empty(), 'list': {'at': now, 'st': ST}, 'from': top - 24 * 20, 'wfrom': top - 45 * 24, 'sure': top - 22}
+            for t in range((now - 45 * 86400) // 600 * 600, now, 600):
+                h = t // H % 24; m = t % H // 60; R = {'46025': ['270', f'{2 + h * .25}', f'{3 + h * .25}', *([f'{1 + h * .05}', '14', '200'] if m == 50 else [None] * 3), None, f'{18 + h * .1}']}
+                R['46086'] = R['46025']
+                if m == 0: R['46232'] = [None, None, None, '1.3', '15', '190', None, '20.0']; R['SDBC1'] = ['270', '3', '4', None, None, None, None, '15']
+                for k, v in R.items(): s['rows'].setdefault(k, {})[t // 60] = v
+            N.save(s, now); return d      # (its own trimming: 9 days, 46 for the wind stations, of which 46086 and 46025 are two)
+        def kept(root, today, d, log=None):
+            b = io.StringIO()
+            with contextlib.redirect_stdout(b): P.update(root, today, kept=P.Kept(d, d))
+            return b.getvalue()
+        NOW = secs('2026-10-12T14:23:00Z'); T = D(2026, 10, 12); at = secs('2026-10-08T14:00:00Z'); reset(); d0 = copies(NOW); r = new(D(2026, 7, 1)); log = kept(r, T, d0); d = day(r, D(2026, 10, 8))
+        check('9a the days are made from the copies without one request', d and all(d.get(p) for p in P.PARTS) and not REQ, (log, d and list(d), REQ[:2]))
+        reset(); r2 = new(D(2026, 10, 1)); run(r2, T); e = day(r2, D(2026, 10, 8))
+        for la, lo in ((33.4, -118.0), (30.3, -120.6), (34.5, -117.0)): check(f'9b the temperature at {la}, {lo} is what the server gives', abs(sst(d, la, lo) - sst(e, la, lo)) <= .11 and sst(d, la, lo) > 40, (sst(d, la, lo), sst(e, la, lo)))
+        for n, la, lo in (('2 km', 33.4, -118.0), ('6 km', 31.3, -118.35)):
+            g, w = cur(d, n, at, la, lo), uv(at, la, lo); check(f'9b {n} radar: that hour and place', g and max(abs(g[0] - w[0]), abs(g[1] - w[1])) <= .0051, (g, w))
+        A, B = ({q[0]: q for q in x['obs']} for x in (d, e)); check('9b buoys: the same readings, names and places', A['46025'][1:] == B['46025'][1:] and A['46232'][1:] == B['46232'][1:], (A['46025'][:5], B['46025'][:5]))
+        check('9b harbor stations left out', 'SDBC1' not in A and '46086' in A, list(A))
+        # what each copy reaches, and nothing beyond it
+        has = lambda p: [x for x in (D(2026, 8, 1) + DAY * k for k in range(75)) if (day(r, x) or {}).get(p)]; P_ = {p: has(p) for p in P.PARTS}; ix = index(r)
+        check('9c temperature: the days in the copy, through two days back', (P_['sst'][0], P_['sst'][-1]) == (D(2026, 10, 6), D(2026, 10, 10)), P_['sst'])
+        check('9c buoys: 9 days, not what only the four wind stations have', (P_['obs'][0], P_['obs'][-1]) == (D(2026, 10, 4), D(2026, 10, 10)), P_['obs'])
+        check('9c radar, both maps: 48 days', P_['cur2'] == P_['cur6'] and (P_['cur2'][0], P_['cur2'][-1]) == (D(2026, 8, 26), D(2026, 10, 10)), (P_['cur2'][:1], P_['cur6'][:1]))
+        check('9c the list says so', ix['last'] == {p: '2026-10-10' for p in P.PARTS} and ix['have'] == [['2026-08-26', '2026-10-10']] and 'hard' not in ix, ix)
+        x = day(r, D(2026, 9, 1)); check('9c what a copy no longer reaches is still to come, never "no record"', 'sst' not in x and 'obs' not in x and {'sst', 'obs'} <= set(x['pend']), x.get('pend'))
+        x = day(r, D(2026, 10, 7)); check('9c a day five days back is finished', 'pend' not in x and 'pend' in day(r, D(2026, 10, 8)), x.get('pend'))
+        n = {f: open(os.path.join(a, f), 'rb').read() for a, _, fs in os.walk(r) for f in fs if f.endswith('.gz')}; kept(r, T, d0); check('9c a second run changes nothing', n == {f: open(os.path.join(a, f), 'rb').read() for a, _, fs in os.walk(r) for f in fs if f.endswith('.gz')})
+        # day after day, with the files the server made before
+        reset(); r = new(D(2026, 10, 1)); run(r, D(2026, 10, 9)); old = day(r, D(2026, 10, 3)); REQ.clear()
+        for k in range(13, 19): kept(r, D(2026, 10, k), copies(secs(f'2026-10-{k}T14:23:00Z'), radar=20))
+        x = [day(r, D(2026, 10, k)) for k in range(1, 17)]; check('9d a pause of some days, then the copies: every date whole, nothing asked', all(all(y.get(p) for p in P.PARTS) for y in x) and not REQ, [(y['day'], y.get('pend')) for y in x if not all(y.get(p) for p in P.PARTS)])
+        check('9d and settled five days on, but for the two whose finished temperature map the copy had let go', index(r)['pend'] == [f'2026-10-{k:02d}' for k in (5, 6, 14, 15, 16)] and x[4]['pend'] == ['sst'] and x[2] == old, index(r)['pend'])
+        # copies that aren't what they should be
+        def without(name, **k):
+            d = copies(NOW, **k)
+            if name: name(d)
+            r = new(D(2026, 10, 1)); log = kept(r, T, d); x = day(r, D(2026, 10, 8)) or {}; return {p for p in P.PARTS if x.get(p)}, log, r
+        cut = lambda f: lambda d: open(f'{d}/{f}', 'r+b').truncate(os.path.getsize(f'{d}/{f}') // 2); gone = lambda f: lambda d: os.remove(f'{d}/{f}'); ALL = set(P.PARTS)
+        def edit(f, a, b):
+            def go(d): x = open(f'{d}/{f}').read(); assert a in x; open(f'{d}/{f}', 'w').write(x.replace(a, b, 1))
+            return go
+        for name, how, k, lost in (('no temperature copy', gone('m_mur.csv'), {}, {'sst'}), ('half a temperature copy', cut('m_mur.csv'), {}, {'sst'}), ('temperatures in kelvin', edit('m_mur.csv', 'degree_C', 'kelvin'), {}, {'sst'}), ('another map (a 0.05 degree grid)', None, {'step': .05}, {'sst'}),
+                                   ('another map (another hour)', None, {'hh': 12}, {'sst'}), ('no radar record', gone('hfr_ucsdHfrW6.npz'), {}, {'cur6'}), ('half a radar record', cut('hfr_ucsdHfrW2.npz'), {}, {'cur2'}), ('no buoys', gone('store.json.gz'), {}, {'obs'}), ('half the buoy store', cut('store.json.gz'), {}, {'obs'})):
+            got, log, _ = without(how, **k); check(f'9e {name}: only that part is missing, said, and nobody is asked', got == ALL - lost and '::warning::' in log and not REQ, (got, log[-300:]))
+        def halfgrid(d): x = open(f'{d}/m_mur.csv').read().split('\n'); open(f'{d}/m_mur.csv', 'w').write('\n'.join(x[:9000] + x[9100:]))
+        got, log, _ = without(halfgrid); check('9e a temperature copy with rows missing is not used', 'sst' not in got, log[-300:])
+        def moved(d): os.rename(f'{d}/m_mur.csv', f'{d}/m_mur.last')
+        got, log, _ = without(moved); check('9e the last good copy serves when the build was cut off', got == ALL, log[-300:])
+        def nofrom(d):
+            with gzip.open(f'{d}/store.json.gz', 'rt') as f: s = json.load(f)
+            s['from'] = secs('2026-10-08T12:00:00Z') // H
+            with gzip.open(f'{d}/store.json.gz', 'wt') as f: json.dump(s, f)
+        got, log, r = without(nofrom); check('9e a buoy store whose history starts later: no half days', 'obs' not in got and (day(r, D(2026, 10, 9)) or {}).get('obs') and not (day(r, D(2026, 10, 7)) or {}).get('obs'), log[-300:])
+        got, log, r = without(None, hole=D(2026, 10, 8)); check('9e a map missing between two others: still to come', 'sst' not in got and 'sst' in day(r, D(2026, 10, 8))['pend'] and day(r, D(2026, 10, 9)).get('sst'), log[-300:])
+        # an old copy never finishes a day
+        d = copies(secs('2026-10-10T19:00:00Z')); r = new(D(2026, 10, 1)); kept(r, D(2026, 10, 15), d); x = day(r, D(2026, 10, 10)); check('9f copies that stopped at noon: that day stays open', x and {'obs', 'cur2', 'cur6'} <= set(x['pend']), x and x.get('pend'))
+        kept(r, D(2026, 10, 16), copies(secs('2026-10-16T14:23:00Z'))); x = day(r, D(2026, 10, 10)); check('9f and is whole once they run again', 'pend' not in x and x['cur2']['got'] == 26 and len({q[0]: q for q in x['obs']}['46025'][4]) == 26, x.get('pend'))
+        d = copies(NOW, blank=60); r = new(D(2026, 10, 1)); kept(r, T, d); x = day(r, D(2026, 10, 10)); check('9f a radar record whose last hours are blank does not count as a look', x and 'cur2' not in x and 'cur2' not in x.get('asked', {}) and 'cur2' in x['pend'], x and (x.get('asked'), x.get('pend')))
+        # a stop is reported before the copies run out; a damaged file older than they reach is left alone
+        r = new(D(2026, 10, 1)); kept(r, T, d0); s_ = lambda n: P.stale(r, T + DAY * n, P.KEPT_STALE); check('9g two days without a run: nothing to say', s_(2) == [], s_(2)); check('9g three: the temperature, while its copy still has the days', len(s_(3)) == 1 and 'sst' in s_(3)[0], s_(3))
+        p = os.path.join(r, '2026', '2026-10-08.json.gz'); good = open(p, 'rb').read(); open(p, 'wb').write(good[:900]); kept(r, T, d0); check('9g a damaged file the copies still cover is made again', open(p, 'rb').read() == good)
+        p = os.path.join(r, '2026', '2026-10-05.json.gz'); open(p, 'wb').write(b'x'); log = kept(r, T, d0); check('9g an older one is reported and left', open(p, 'rb').read() == b'x' and '::error::' in log and index(r)['damaged'] == ['2026-10-05'], log[-300:])
+        # the script as the workflow runs it, and the workflow
+        import subprocess; r = new(); q = subprocess.run([sys.executable, '-c', "import sys, socket, runpy\ndef no(*a, **k): raise SystemExit('ASKED')\nsocket.socket.connect = no; socket.create_connection = no; socket.getaddrinfo = no\nsys.argv = sys.argv[1:]; sys.path.insert(0, 'pipeline'); runpy.run_path(sys.argv[0], run_name='__main__')", 'pipeline/past_days.py', r, '--kept', d0, d0, '--today', '2026-10-12'], cwd=ROOT, capture_output=True, text=True)
+        check('9h the script reads the copies by default and connects to nothing', q.returncode in (0, 3) and 'ASKED' not in q.stdout + q.stderr and '0 requests' in q.stdout and all(day(r, D(2026, 10, 8)).get(p) for p in P.PARTS), (q.returncode, q.stdout[-300:], q.stderr[-300:]))
+        wf, daily_ = (open(os.path.join(ROOT, '.github', 'workflows', f)).read() for f in ('past.yml', 'daily.yml')); part = lambda y: sorted(set(re.findall(r'uses: actions/cache(?:/restore)?@(v\d+)\n\s+with:\n\s+path: (pipeline/\S+)\n\s+key: \S.*\n\s+restore-keys: (\S+)', y)))
+        check('9h the workflow restores the very paths the hourly build saves', part(wf) == [x for x in part(daily_) if x[1] in ('pipeline/in', 'pipeline/buoys')] and len(part(wf)) == 2, (part(wf), part(daily_)))
+        check('9h and never writes to that cache, nor asks the server', not re.search(r'actions/cache(/save)?@', wf) and '--server' not in wf and re.search(r'python3 past_days\.py /tmp/past/past \|\|', wf))
 
 finally: shutil.rmtree(TMP, ignore_errors=True)
 print(f"{'FAILED: ' + ', '.join(fails) if fails else 'all passed'}"); sys.exit(1 if fails else 0)
