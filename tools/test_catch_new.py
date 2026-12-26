@@ -182,7 +182,7 @@ async def main():
             r = await started("obs"); check("6_a_new_catch_from_a_conditions_report_is_a_catch", r["title"] == 'Log a catch' and r["fast"] and r["n"] == '1', r); check("6_the_keyboard_isnt_lost", r["at"] == 'lfTitle', r)
             r = await started("bsb", lambda: pg.fill('#lfNotes', 'another')); check("6_a_protected_fish_starts_released", r["fish"] == 'Black sea bass' and r["kept"] == 'released', r)
             r = await started("rel", lambda: fish(pg, 'Halibut'), ask=True); check("6_the_old_ones_released_doesnt_come_along", r["fish"] == 'Halibut' and r["kept"] == 'kept', r)
-            up = lambda: tap(pg, '#lfStep [data-d="1"]'); r = await started("obs", lambda: fish(pg, 'Yellowtail'), up, up, up, ask=True); check("6_a_count_that_was_set_comes_along", r["fish"] == 'Yellowtail' and r["n"] == '3', r)
+            up = lambda: tap(pg, '#lfStep [data-d="1"]'); r = await started("obs", lambda: fish(pg, 'Yellowtail'), up, up, up, ask=True); check("6_a_count_that_was_set_comes_along", r["fish"] == 'Yellowtail' and r["n"] == '4', r)   # (a report given its fish starts at 1)
             r = await started("rel", lambda: tap(pg, '#lfUnit [data-u=in]')); check("6_the_unit_that_was_set_comes_along", r["unit"] == 'in', r)
             await started("rel", lambda: tap(pg, '#lfSpecies [data-other]')); await pg.tap('#lfSave'); await pg.wait_for_timeout(400); check("6_other_left_empty_is_never_saved_as_some_fish", await logs(pg) == before, await logs(pg))
             await edit(pg, "bare"); check("6_a_catch_with_no_fish_name_still_opens", await T(pg, '#lfTitle') == 'Edit catch' and 'your fish from' in await T(pg, '#lfOld'), await T(pg, '#lfOld'))
