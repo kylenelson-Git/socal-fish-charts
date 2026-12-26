@@ -1,9 +1,10 @@
-"""Regression checks for waypoint, navigation and fishing-rule displays."""
+"""Regression checks for the free app's waypoints, navigation and rule wording."""
 import json
 import pathlib
 import subprocess
 import sys
 import unittest
+import xml.etree.ElementTree as ET
 
 
 WEB = pathlib.Path(__file__).resolve().parents[1] / 'web'
@@ -48,6 +49,23 @@ class TripPlanNotes(unittest.TestCase):
             ' (inside Known area: limited fishing)',
         ])
 
+
+class RuleWording(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = (WEB / 'app.js').read_text(encoding='utf-8')
+
+    def test_giant_sea_bass_release(self):
+        self.assertEqual(self.source.count('One caught by accident must be put back right away, where it was caught.'), 2)
+
+    def test_groundfish_boat_gear(self):
+        self.assertIn('While it’s closed to boats, a boat used to dive for them or carry them may have no fishing gear aboard except spearfishing gear, and must have a descending device ready to use.', self.source)
+
+    def test_sheephead_closed_boat_gear(self):
+        self.assertIn('While it’s closed to boats, a boat used to dive for them or carry them may have no fishing gear aboard except spearfishing gear.', self.source)
+
+    def test_sheephead_open_and_winter_boat_gear(self):
+        self.assertIn('Shore anglers and divers: year-round, but in Jan and Feb a boat used to dive for them or carry them may have no fishing gear aboard except spearfishing gear.', self.source)
 
 if __name__ == '__main__':
     unittest.main(argv=[arg for arg in sys.argv if not arg.startswith(('http://', 'https://'))])
