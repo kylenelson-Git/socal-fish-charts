@@ -4419,11 +4419,40 @@ function sunTimes(day, lat, lon) {   // standard solar formulas; returns UTC Dat
   }
   return out;
 }
-function moon(date) {   // mean lunar phase: good to about half a day
-  const syn = 29.530588853, p = ((((date - Date.UTC(2000, 0, 6, 18, 14)) / 864e5) / syn) % 1 + 1) % 1, lit = (1 - Math.cos(2 * Math.PI * p)) / 2;
+function moon(date) {
+  const rad = Math.PI / 180, sin = a => Math.sin(a * rad);
+  const days = (date - Date.UTC(2000, 0, 1, 12)) / 864e5 + .0008;   // J2000, with an approximate UTC to TT offset
+  function position(day) {
+    // Main periodic terms from Meeus, Astronomical Algorithms, chapters 25 and 47.
+    const T = day / 36525, D = 297.8501921 + 445267.1114034 * T - .0018819 * T ** 2;
+    const M = 357.5291092 + 35999.0502909 * T, A = 134.9633964 + 477198.8675055 * T + .0087414 * T ** 2;
+    const F = 93.272095 + 483202.0175233 * T - .0036539 * T ** 2;
+    const sun = (1.914602 - .004817 * T) * sin(M) + .019993 * sin(2 * M) + .000289 * sin(3 * M);
+    const lunar = 6.288774 * sin(A) + 1.274027 * sin(2 * D - A) + .658314 * sin(2 * D)
+      + .213618 * sin(2 * A) - .185116 * sin(M) - .114332 * sin(2 * F)
+      + .058793 * sin(2 * D - 2 * A) + .057066 * sin(2 * D - M - A) + .053322 * sin(2 * D + A)
+      + .045758 * sin(2 * D - M) - .040923 * sin(M - A) - .03472 * sin(D) - .030383 * sin(M + A)
+      + .015327 * sin(2 * D - 2 * F) - .012528 * sin(A + 2 * F) + .01098 * sin(A - 2 * F)
+      + .010675 * sin(4 * D - A) + .010034 * sin(3 * A) + .008548 * sin(4 * D - 2 * A)
+      - .007888 * sin(2 * D + M - A) - .006766 * sin(2 * D + M);
+    const lat = 5.128122 * sin(F) + .280602 * sin(A + F) + .277693 * sin(A - F)
+      + .173237 * sin(2 * D - F) + .055413 * sin(2 * D - A + F) + .046271 * sin(2 * D - A - F);
+    return [D - 360 + lunar - sun, lat];   // unwrapped lunar minus solar longitude, and lunar latitude
+  }
+  const [angle, lat] = position(days), p = ((angle % 360 + 360) % 360) / 360;
+  const cosElong = Math.cos(angle * rad) * Math.cos(lat * rad), distanceRatio = .00257;
+  const lit = (1 + (distanceRatio - cosElong) / Math.sqrt(1 - 2 * distanceRatio * cosElong + distanceRatio ** 2)) / 2;
   const name = p < .033 || p > .967 ? 'New moon' : p < .216 ? 'Waxing crescent' : p < .283 ? 'First quarter' : p < .467 ? 'Waxing gibbous' : p < .533 ? 'Full moon' : p < .716 ? 'Waning gibbous' : p < .783 ? 'Last quarter' : 'Waning crescent';
-  const toFull = ((.5 - p + 1) % 1) * syn, toNew = ((1 - p) % 1) * syn;
-  return { lit, name, toFull, toNew };
+  const lastNew = Math.floor(angle / 360) * 360, lastFull = Math.floor((angle - 180) / 360) * 360 + 180;
+  const meanDaysPerDegree = 29.530588853 / 360;
+  const until = target => {
+    let t = days + (target - angle) * meanDaysPerDegree;
+    for (let i = 0; i < 6; i++) t += (target - position(t)[0]) * meanDaysPerDegree;
+    return t - days;
+  };
+  const toNew = until(lastNew + 360), toFull = until(lastFull + 360), before = position(days - 3)[0];
+  const near = toNew <= 3 || before <= lastNew ? 'new' : toFull <= 3 || before <= lastFull ? 'full' : '';
+  return { lit, name, toFull, toNew, near };
 }
 let tideData = null, tideErr = '', tideFor = '', tideRequest = 0, harborTideCached = false;
 const tideStation = () => { const port = SP.ports[S.port]; if (!port) return null; return 'tide' in port ? port.tide : (CFG.tides[port.n] || null); };   // spots.json "tide" (null: none near)
@@ -6468,7 +6497,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   if (P.tides.day.length) when.push(`Tides at ${esc(P.st.name)}: ${P.tides.day.map(e => `${e[2] ? 'high' : 'low'} ${e[1].toFixed(1)} ft ${tm(e[0])}`).join(' · ')}.`);
   else when.push(noTides);
   when.push(`Moon: ${esc(P.mo.name)}, ${Math.round(P.mo.lit * 100)}% lit.`);
-  { const syn = 29.530588853, near = Math.min(P.mo.toNew, syn - P.mo.toNew) <= 3 ? 'new' : Math.min(P.mo.toFull, syn - P.mo.toFull) <= 3 ? 'full' : '';   // v0.20.1 (Kyle, Dec 9): the moon as advice only. He's "pretty sure", so it doesn't change the pick
+  { const { near } = P.mo;
     if (P.pick === 'Halibut' && near) when.push(`🌙 Near the ${near} moon, so the tides run bigger: halibut usually bite better on them.`);
     else if (P.pick === 'Bluefin tuna' && near === 'full') when.push('🌙 Near the full moon bluefin can be slow by day. The night bite on jigs is usually the better one.'); }
   const bb = P.ahead <= 1 ? baitFor(P.port) : null; if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
