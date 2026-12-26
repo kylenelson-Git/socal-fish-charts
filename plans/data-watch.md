@@ -50,6 +50,7 @@ These are the words in `watch.py`; change them there first.
 | The landings' fish counts | 24 hours | 168 hours | The last fish counts, each with its date. | Nothing today. If this is still open in two days, ask Claude to check whether the count sites changed their pages. |
 | The Baja temperature map | 72 hours | no set time | An older map south of Ensenada, with its date. | Nothing today. The map comes from NASA, or from NOAA's stand-in. If this is still open in two days, ask Claude to check both. |
 | This season's kelp map | 240 hours | no set time | Kelp as it was seen in the last weekly build. | Nothing urgent. Ask Claude to run "Kelp canopy (weekly)" again. |
+| The paid app's private copy of the data | 2 saves in a row that failed | no set time | In the free app, nothing changes. The paid app shows the last copy that was saved, with its real times. | Tell Claude today: "the private copy isn't being saved". If its storage key was changed or deleted in Cloudflare, it needs a new one (plans/private-copy.md). Never paste the key in a chat. |
 
 It also speaks when:
 

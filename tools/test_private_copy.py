@@ -9,6 +9,7 @@
   G. a re-run of an older build doesn't replace a newer copy
   H. the key: never printed, never sent, no other address accepted
   I. the record of saves, and what it says about the last 7 days (criterion 16)
+  J. the job in daily.yml (before it's connected: the planned one, plans/private-copy-job.yml)
 Made-up files and a made-up storage on this machine: no network.        python3 tools/test_private_copy.py
 """
 import contextlib, datetime as dt, gzip, hashlib, http.server, io, json, os, re, shutil, sys, tempfile, threading, urllib.parse
@@ -246,6 +247,21 @@ fresh(); rc, out = save(build()); check("I4. before 7 days have passed it doesn'
 fresh(); S.items["log.json"] = (b"{oops", NOW[0]); rc, out = save(build()); check("I5. a record that can't be read starts again", rc == 0 and len(json.loads(S.items["log.json"][0])["saves"]) == 1, out)
 fresh(); S.items["log.json"] = (json.dumps({"v": 1, "saves": [{"saved": iso(later(-60 * i)), "built": iso(later(-60 * i)), "run": "1", "files": 8, "whole": True} for i in range(3000, 0, -1)]}).encode(), NOW[0]); save(build())
 check("I6. the record doesn't grow without end", len(json.loads(S.items["log.json"][0])["saves"]) <= 1500)
+
+# ---------- J ----------
+yml = (ROOT / ".github" / "workflows" / "daily.yml").read_text(); on = "\n  private:\n" in yml
+job = yml[yml.index("\n  private:\n"):yml.index("\n  deploy:\n")] if on else (ROOT / "plans" / "private-copy-job.yml").read_text()
+print("     (the job is in daily.yml)" if on else "     (not connected yet: the job as it is planned, plans/private-copy-job.yml)")
+dep = re.search(r"needs\.build\.outputs\.pages == 'true' && (\(.*\)) \}\}", yml[yml.index("\n  deploy:\n"):]).group(1)
+steps = re.split(r"\n      - ", job); keyed = [s for s in steps if "secrets." in s]
+check("J1. only while the switch is 1, and only when the build and the gate passed, as the deploy asks", "vars.SFC_PRIVATE_COPY == '1' && !cancelled() && needs.build.result == 'success' && " + dep in job, dep)
+check("J2. it can't fail or hold up the run", re.search(r"^    continue-on-error: true", job, re.M) and re.search(r"^    timeout-minutes: \d+", job, re.M) and "private" not in yml[yml.index("\n  deploy:\n"):].split("\n")[2], job)
+check("J3. the key reaches one step, which runs our tool alone, on a machine where nothing was installed", len(keyed) == 1 and "run: python3 tools/private_copy.py save" in keyed[0] and not re.search(r"\b(pip|npm|npx|apt|apt-get)\b|setup-", job), keyed)
+check("J4. its secrets belong to main only, and it may write nothing on GitHub", "name: private-copy" in job and re.search(r"permissions:\n      contents: read\n    [a-z]", job) and "persist-credentials: false" in job, job)
+check("J5. it isn't started by anyone else's copy of the repository", not re.search(r"^  pull_request", yml, re.M))
+check("J6. the build's own count goes with it", "DATA: ${{ needs.build.outputs.data }}" in job and '--expect "$DATA"' in job)
+sys.path.insert(0, str(ROOT / "pipeline")); import watch  # noqa: E402
+check("J7. watch.py looks for this job and this step by name", f"name: {watch.SAVE_JOB}\n" in job and re.search(rf"name: {watch.SAVED}\n        if: steps\.save\.outcome == 'success'", job))
 
 print("ALL PASS" if not fails else f"FAILS: {fails}")
 sys.exit(1 if fails else 0)

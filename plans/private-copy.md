@@ -1,0 +1,47 @@
+# The paid app's private copy of the hourly data
+
+Requirement: "Ocean data only for people who paid", part 2 (criteria 12 to 16; Kyle's yes, Dec 25, 2026). Tool: `tools/private_copy.py`.
+Message when it stops: `pipeline/watch.py`, source "copy". The reading side is the paid app's server, in its own repository.
+
+State: built and tested here with made-up storage. **Not connected**: nothing runs it, there is no storage and no key.
+
+## How it works
+
+- After a build has passed the checks that guard the free app's own files, a job of its own takes the finished site's data files, checks them again
+  (the byte counts the build wrote down, readable JSON, unbroken past days and pictures) and saves them in private storage.
+- Every file goes in under its fingerprint. The one file that says which files make up the present build is replaced last, in one step, after the
+  storage itself has confirmed every checksum. A save that breaks off anywhere leaves the last whole copy in use.
+- An older build never replaces a newer one. Files no longer named by this list or the one before go once they're 3 hours old.
+- It asks nothing of NOAA, NASA or anyone else, and nothing of our own site.
+- The free app doesn't depend on it: a failed save changes nothing there.
+
+## Connecting it (changes for the release, each in a workflow)
+
+1. `daily.yml`: the job in `plans/private-copy-job.yml`, just before `deploy:`.
+2. `daily.yml`, build job: take out `if: steps.pages.outputs.on == 'true'` from the step with `id: manifest` and from the `actions/upload-pages-artifact`
+   step. Without this, closing the free app's site would also stop the private copy. The deploy job still asks for `pages == 'true'`.
+3. `data-timer-check.yml`, job `watch`: `actions: read` under its permissions, to see whether the last saves worked.
+4. `tools/suites.json`: `test_private_copy.py` in the gate list.
+5. `tools/test_gated_commit.py` pins the workflow word for word in two places, and both change with it, staying exact: the list of jobs gets
+   `private`, and the two `if` lines of change 2 leave its copy of the upload steps. Tried on Dec 26 in a scratch copy: nothing else there fails.
+
+## Switching it on (Kyle)
+
+1. Cloudflare: a storage (R2 bucket) named `saltwater-dashboard-data`, with no public address: no r2.dev address, no domain of its own.
+2. Cloudflare: an R2 key for that one storage only, "Object Read & Write".
+3. GitHub, this repository, Settings, Environments: `private-copy`, "Deployment branches": only `main`. In it, three secrets: `PRIVATE_COPY_URL`
+   (`https://<account>.r2.cloudflarestorage.com/saltwater-dashboard-data`), `PRIVATE_COPY_KEY_ID`, `PRIVATE_COPY_SECRET`. Never in a chat.
+4. The repository variable `SFC_PRIVATE_COPY` = `1`. Undo: `0`. The storage then keeps its last copy.
+
+## Before anyone is charged
+
+- 7 days of saves. Each run's log ends with what the last 7 days were like: how many saves, and the longest time between two. Over 2 hours is named;
+  then look whether the free app's data was newer in between.
+- One failure on purpose (a wrong key for two builds), to see the message arrive.
+
+## Limits
+
+- While the free app is open, its public files hold the same data. Part 3 closes them.
+- When the free app's site is off, builds started by the outside timer stop (they take the rest of the data from that site); GitHub's own timer still
+  starts full builds. Part 3 moves those reads to the private copy.
+- `watch.py` looks back a few hours of builds. Builds that didn't try to save say nothing either way.

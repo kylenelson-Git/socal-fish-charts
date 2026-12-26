@@ -1,7 +1,8 @@
 """Tells Kyle when ocean data stops (Dec 23, 2026; requirement in the spec, "Tell Kyle when ocean data stops"; plans/data-watch.md).
 
 Run about every 3 hours by .github/workflows/data-timer-check.yml, only while the repository variable SFC_DATA_ALERTS is "1".
-It reads five small files the live site already publishes (stamps, status, currents, now, kelp), and asks nothing of NOAA or anyone else.
+It reads five small files the live site already publishes (stamps, status, currents, now, kelp) and GitHub's list of our own builds (did they
+save the paid app's private copy?), and asks nothing of NOAA or anyone else.
 A problem that is still there at a second look, 75 minutes later, becomes one GitHub issue, assigned to the repository's owner, which
 GitHub emails. It is closed, one more email, once the source has worked for 24 hours. Nothing is said in between.
 
@@ -27,6 +28,8 @@ FULL = ("list", "chart", "sharp", "blend", "tuning", "color", "baja")   # only f
 WAITS = (20, 60, 240)        # seconds between tries for the stamp file
 FILES = ("status", "currents", "now", "kelp")
 FEW = 5                      # stations with a fresh reading, for waves, wind and water each (21, 18 and 24 on an ordinary evening)
+SAVE_JOB, SAVED = "Private copy", "Saved whole"   # daily.yml's job, and the step in it that runs only after a save that worked
+BUILDS, TRIES = 40, 20       # how far back to look for it: several hours of builds
 STOPS_ALL = " Ten days after its newest satellite day, no build can publish at all, live buoys and wind included."
 BOT = "github-actions[bot]"
 MARK = re.compile(r"<!-- data-watch v1 (\{.*\}) -->")
@@ -119,6 +122,10 @@ SOURCES = {
         now="Kelp as it was seen in the last weekly build.",
         then="It stays as it is.",
         do="Nothing urgent. Ask Claude to run \"Kelp canopy (weekly)\" again."),
+    "copy": dict(name="The paid app's private copy of the data", limit=2, gone=None, since="not saved since", what="It hasn't been saved",
+        now="In the free app, nothing changes. The paid app shows the last copy that was saved, with its real times.",
+        then="The paid app's readings keep getting older until a build saves a new copy.",
+        do="Tell Claude today: \"the private copy isn't being saved\". If its storage key was changed or deleted in Cloudflare, it needs a new one (plans/private-copy.md). Never paste the key in a chat."),
 }
 
 
@@ -147,6 +154,20 @@ def fetch(base, getter=lanes.get, now=None, pause=time.sleep):
         out["stamps"] = one("stamps")
         if lanes.read_stamps(json.dumps(out["stamps"]), now): return {**out, **{n: one(n) for n in FILES}}
     return out
+
+
+def saves(api, repo):
+    """The last tries at saving the paid app's private copy, newest first, up to the newest that worked: [{"ok", "at"}]. None: can't be read.
+    From GitHub's own list of this repository's builds (daily.yml's job SAVE_JOB). A build without that job, or cut off, isn't a try."""
+    try:
+        out = []
+        for r in api("GET", f"/repos/{repo}/actions/workflows/daily.yml/runs?branch=main&status=completed&per_page={BUILDS}")["workflow_runs"][:BUILDS]:
+            for j in api("GET", f"/repos/{repo}/actions/runs/{int(r['id'])}/jobs?per_page=50")["jobs"]:
+                if j.get("name") != SAVE_JOB or j.get("conclusion") in (None, "skipped", "cancelled"): continue
+                out.append({"ok": any(s.get("name") == SAVED and s.get("conclusion") == "success" for s in j.get("steps") or []), "at": j.get("completed_at")})
+            if out and out[-1]["ok"] or len(out) >= TRIES: break
+        return out
+    except Exception: return None  # noqa: BLE001
 
 
 def assess(now, files):
@@ -232,6 +253,11 @@ def assess(now, files):
 
     kelp = files.get("kelp")
     if isinstance(kelp, dict): judge("kelp", when(kelp.get("built")))
+
+    # the paid app's private copy: out once two tries in a row have failed, since the last that worked (or the oldest failure seen)
+    tried = files.get("saves") or []
+    if tried and tried[0]["ok"]: ok.add("copy")
+    elif len(tried) > 1 and not tried[1]["ok"]: bad["copy"] = when(tried[-1]["at"])
     return bad, ok, how
 
 
@@ -417,8 +443,9 @@ def main(argv=sys.argv[1:], env=os.environ):
         return 0
     repo = env["GITHUB_REPOSITORY"]; api, owner = github(env["GITHUB_TOKEN"]), repo.split("/")[0]
     if cmd == "trial": return trial(api, repo, owner, now)
-    def again(): time.sleep(AGAIN_S); t = dt.datetime.now(dt.timezone.utc); return t, fetch(lanes.live_base(env), now=t)
-    return tell(now, fetch(lanes.live_base(env), now=now), api, repo, owner, again)
+    read = lambda t: {**fetch(lanes.live_base(env), now=t), "saves": saves(api, repo)}
+    def again(): time.sleep(AGAIN_S); t = dt.datetime.now(dt.timezone.utc); return t, read(t)
+    return tell(now, read(now), api, repo, owner, again)
 
 
 if __name__ == "__main__":

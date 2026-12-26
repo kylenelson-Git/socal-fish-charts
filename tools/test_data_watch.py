@@ -8,6 +8,7 @@
   F. only the check's own issues are believed
   G. the words: what stopped, what people see, what happens next and when, what to do; Pacific times; nothing but our own words
   H. the run against a fake GitHub: what is sent, and what fails the run
+  J. the paid app's private copy: a message once saving it has failed twice in a row ("Ocean data only for people who paid", criterion 15)
   I. the workflow: off unless the switch is 1, no new schedule, the timer check as it was when off
 No network: the site and GitHub are fakes. python3 tools/test_data_watch.py
 """
@@ -42,7 +43,8 @@ def good(now=NOW):
                                        {'name': 'model 50 ft', 'model': True, 'depthFt': 50, 'run': run, 'nowEnd': a(3)}]},
         'now': {'v': 1, 'built': a(.6), 'stations': [{'id': str(i), **({'waveT': a(1.5)} if i < 21 else {}), **({'windT': a(1)} if i > 5 else {}), 'waterT': a(1)} for i in range(24)]
                 + [{'id': 'dead', 'waveT': a(90), 'windT': a(90), 'waterT': a(90)}]},
-        'kelp': {'v': 1, 'built': a(64)}}
+        'kelp': {'v': 1, 'built': a(64)},
+        'saves': [{'ok': True, 'at': a(.1)}]}   # the private copy's last saves, newest first (GitHub's own list of runs)
 
 def bad(f, now=NOW): return set(watch.assess(now, f)[0])
 def two(now, f): return watch.assess(now, f)[:2]
@@ -414,7 +416,7 @@ def getter(url, **kw):
 files = watch.fetch('https://example.test/app/', getter, NOW)
 check('H6b. one short try each, so a site that hangs can\'t use up the run', all(k == {'tries': 1, 'timeout': 20} for k in how_asked), how_asked)
 check('H6. it reads five files from our own site and nothing else', sorted(re.search(r'/data/(\w+)\.json', u).group(1) for u in asked) == ['currents', 'kelp', 'now', 'stamps', 'status'] and all(u.startswith('https://example.test/app/data/') for u in asked), asked)
-check('H7. and they come through whole', files == good(), files)
+check('H7. and they come through whole', {**files, 'saves': None} == {**good(), 'saves': None}, files)
 gone = []
 files = watch.fetch('https://example.test/app/', lambda u, **kw: (gone.append(u), (None, b''))[1], NOW, pause=lambda s: None)
 check('H7b. no stamp file: the others aren\'t asked for', all(v is None for v in files.values()) and len(gone) == 4 and all('stamps' in u for u in gone), gone)
@@ -433,6 +435,45 @@ with contextlib.redirect_stdout(io.StringIO()): rc = watch.trial(hub, 'kylenelso
 check('H10. the trial message: one test issue, opened and closed, clearly a test', rc == 0 and [m[0] for m in hub.mail] == ['new', 'over'] and 'test' in hub.issues[0]['title'].lower(), hub.mail)
 turn(hub, later(3), good(later(3)))
 check('H11. the check leaves it alone afterwards', len(hub.mail) == 2, hub.mail)
+
+# ---- J
+def runs(*kinds, extra=None):
+    """A fake GitHub with these builds, newest first: saved, failed, broke (before the save), cut (cancelled), off (skipped), none (no such job)."""
+    asked = []
+    step = lambda name, c: {'name': name, 'conclusion': c}
+    def job(kind, i):
+        at = (NOW - dt.timedelta(minutes=40 * i + 5)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        steps = [step('Set up job', 'success'), step('Save it', 'success'), step(watch.SAVED, 'success' if kind == 'saved' else 'skipped')]
+        return {'name': watch.SAVE_JOB, 'completed_at': at, 'conclusion': {'saved': 'success', 'failed': 'success', 'broke': 'failure', 'cut': 'cancelled', 'off': 'skipped'}[kind], 'steps': steps if kind != 'off' else []}
+    def api(method, path, body=None):
+        asked.append((method, path)); assert method == 'GET', method
+        if '/workflows/daily.yml/runs' in path: return {'workflow_runs': [{'id': 100 + i} for i in range(len(kinds))]} if extra is None else extra
+        i = int(re.search(r'/runs/(\d+)/jobs', path).group(1)) - 100
+        return {'jobs': [{'name': 'build', 'conclusion': 'success', 'steps': []}] + ([job(kinds[i], i)] if kinds[i] != 'none' else [])}
+    api.asked = asked; return api
+def after(*kinds, **k):
+    f = good(); f['saves'] = watch.saves(runs(*kinds, **k), 'o/r'); return watch.assess(NOW, f)
+b, ok, _ = after('saved', 'failed', 'failed')
+check('J1. the newest save worked: nothing to say', b == {} and 'copy' in ok, b)
+b, ok, _ = after('failed', 'saved')
+check('J2. one failed save isn\'t said, and isn\'t counted as working', b == {} and 'copy' not in ok, (b, ok))
+b, ok, how = after('failed', 'broke', 'saved', 'saved')
+check('J3. two in a row are, with the time of the last good one', set(b) == {'copy'} and b['copy'] == NOW - dt.timedelta(minutes=85), b)
+b, ok, _ = after('none', 'failed', 'cut', 'off', 'none', 'failed', 'saved')
+check('J4. builds that didn\'t try, or were cut off, don\'t count either way', set(b) == {'copy'}, b)
+b, ok, _ = after('failed', 'failed', 'failed')
+check('J5. no good one in sight: since the oldest try that failed', b.get('copy') == NOW - dt.timedelta(minutes=85), b)
+b, ok, _ = after('none', 'none', 'off')
+check('J6. not switched on: nothing is said, and it isn\'t called working', b == {} and 'copy' not in ok, (b, ok))
+check('J7. an answer that makes no sense changes nothing', after('failed', 'failed', extra={'message': 'no'})[0] == {} and after('failed', extra=[])[0] == {})
+def refuses(*a): raise OSError('403')
+f = good(); f['saves'] = watch.saves(refuses, 'o/r'); check('J8. nor does GitHub not answering, or not allowing it', watch.assess(NOW, f)[0] == {} and f['saves'] is None, f['saves'])
+a = runs('saved', 'saved', 'saved', 'saved'); watch.saves(a, 'o/r'); check('J9. it stops asking once it knows', len(a.asked) == 2, a.asked)
+a = runs(*['none'] * 60); watch.saves(a, 'o/r'); check('J10. and never asks much', len(a.asked) <= 41 and 'branch=main' in a.asked[0][1], len(a.asked))
+b, ok, how = after('failed', 'failed', 'saved'); t, w_ = watch.title(['copy'], b, how), watch.words(['copy'], b, NOW, how)
+check('J11. the words: what stopped, what people see, what to do, and never a key', 'private copy' in t and 'not saved since' in t and 'free app' in w_ and 'Never paste the key' in w_ and 'None' not in w_, t + w_)
+hub = Hub(); f = good(later(0)); f['saves'] = [{'ok': False, 'at': ago(.5)}, {'ok': False, 'at': ago(1.5)}, {'ok': True, 'at': ago(2.5)}]; turn(hub, NOW, f)
+check('J12. one message, as for any stopped source', [m[0] for m in hub.mail] == ['new'], hub.mail)
 
 # ---- I
 w = open(os.path.join(ROOT, '.github', 'workflows', 'data-timer-check.yml')).read()
