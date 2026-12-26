@@ -26,7 +26,7 @@ was off from Dec 24 until this change. That way stays behind `past_days.py --ser
   still give every part of its date in full; else it is reported and left.
 - The radar record is not corrected after its hours are read (the build asks again for the last 5 hours only), so after a full first look the second
   one only fills in empty hours. Dates from the first source keep that source's readings.
-- A date whose finished temperature map the copy let go before it was looked at keeps its first map and stays in `pend` (Dec 20, 2026). So do the buoys of Mar 11 to
+- A date whose finished temperature map the copy let go before it was looked at keeps its first map and stays in `pend`. So do the buoys of Mar 11 to
   Apr 10, 2023, which the copies never reach.
 - The temperature map is the live chart's box (30.3 to 34.5 N, 120.6 to 115.8 W); dates to Dec 22, 2026 reach a little farther south and east,
   and there a finished map goes over the part it covers. The Harvest buoy
