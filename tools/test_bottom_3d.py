@@ -1,0 +1,737 @@
+"""Offline Chromium checks for the standalone WebGL 1 terrain renderer.
+
+Run with python tools/test_bottom_3d.py. BOTTOM3D_SHOTS can name an output directory.
+"""
+import contextlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import struct
+from threading import Thread
+import unittest
+from urllib.parse import urlsplit
+
+from playwright.sync_api import sync_playwright
+
+SOURCE = Path(__file__).resolve().parents[1] / "web" / "bottom3d.js"
+PAGE = b"""<!doctype html><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<style>html,body{margin:0;background:#111d22} canvas{display:block;width:100vw;height:100vh}</style>
+<canvas></canvas><script src="/bottom3d.js"></script>"""
+CSP = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'"
+
+HELPERS = r"""() => {
+  window.B = window.SFCBottom3D;
+  window.c = document.querySelector('canvas');
+  window.frames = 0;
+  window.ready = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  window.grid = (w, h, fn = () => 200, opt = {}) => {
+    const d = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) d[x + y * w] = fn(x, y);
+    return {d, w, h, mx: 100, my: 100, stretch: 6,
+      color: () => [100, 150, 200], land: [110, 120, 90], ...opt};
+  };
+  window.start = o => {
+    window.v = B.view(c, {...o, skin: B.skin(o), onmove: () => frames++});
+    return v.look();
+  };
+  window.rgb = (gl, p) => {
+    const a = new Uint8Array(4);
+    gl.readPixels(Math.floor(p.x * devicePixelRatio),
+      gl.drawingBufferHeight - 1 - Math.floor(p.y * devicePixelRatio),
+      1, 1, gl.RGBA, gl.UNSIGNED_BYTE, a);
+    return Array.from(a.slice(0, 3));
+  };
+  window.inFrame = fn => new Promise((resolve, reject) => {
+    requestAnimationFrame(() => {
+      try { resolve(fn(c.getContext('webgl'))); } catch (err) { reject(err); }
+    });
+  });
+  // Independently project metric coordinates with a pinhole camera and a level target.
+  window.project = (o, l, x, y, feet) => {
+    const a = l.turn * Math.PI / 180, t = l.tilt * Math.PI / 180;
+    const width = c.clientWidth, height = c.clientHeight;
+    const f = height * 1850 / 1900;
+    const dist = .61 * Math.max((o.w - 1) * o.mx, (o.h - 1) * o.my) / l.zoom;
+    const east = (x - l.x) * o.mx, north = (l.y - y) * o.my;
+    const up = -feet / 3.28084 * o.stretch;
+    const forward = east * Math.sin(a) + north * Math.cos(a);
+    const side = east * Math.cos(a) - north * Math.sin(a);
+    const depth = dist + forward * Math.cos(t) - up * Math.sin(t);
+    return {x: width / 2 + f * side / depth,
+      y: height * .4 - f * (forward * Math.sin(t) + up * Math.cos(t)) / depth};
+  };
+  window.deepFixture = () => {
+    const gauss = (t, q) => Math.exp(-((t / q) ** 2));
+    const depths = [0,30,60,120,240,480,900,1500,2600,4200];
+    const colors = [[205,60,50],[236,120,60],[246,190,80],[236,226,110],[140,205,110],
+      [80,190,170],[70,150,205],[60,110,185],[45,75,150],[30,45,105]];
+    const palette = (_, __, ft) => {
+      let i = 1;
+      while (i < depths.length - 1 && ft > depths[i]) i++;
+      const t = Math.min(1, Math.max(0, (ft - depths[i-1]) / (depths[i] - depths[i-1])));
+      return colors[i].map((v, j) => colors[i-1][j] * (1 - t) + v * t);
+    };
+    return grid(768, 768, (i, j) => {
+      const x = i / 767, y = j / 767;
+      const shore = .72 - .15 * y + .055 * Math.sin(7 * y) + .07 * gauss(y - .43, .095);
+      const inland = x - shore;
+      if (inland > 0) {
+        const hills = .36 + .15 * Math.sin(91 * x + 40 * y) * Math.cos(72 * y - 19 * x)
+          + .12 * Math.sin(196 * x - 154 * y) * Math.sin(118 * y + 27 * x);
+        return -155 * (1 - Math.exp(-inland * 51)) * hills;
+      }
+      const sea = -inland, canyonAxis = .25 + .68 * sea + .035 * Math.sin(23 * sea);
+      const channel = gauss(y - canyonAxis, .023 + .04 * sea) * 1590
+        * Math.min(1, sea * 13) * Math.exp(-sea * 1.7);
+      const bankAxis = .64 + .55 * (x - .38) ** 2 + .18 * (x - .38);
+      const bank = gauss(y - bankAxis, .064) * gauss(x - .35, .205) * 2230;
+      const gullies = gauss(y - bankAxis - .065, .069) * gauss(x - .34, .24)
+        * (130 * Math.sin(242 * x + 69 * y) + 65 * Math.sin(374 * x - 37 * y));
+      const ripples = (15 * Math.sin(97 * x + 216 * y)
+        + 22 * Math.sin(219 * (x + .13 * Math.sin(15 * y)))) * Math.min(1, sea * 25);
+      return Math.max(12, 4400 * (1 - Math.exp(-4.5 * sea)) + channel - bank + gullies + ripples);
+    }, {mx: 88, my: 88, color: palette, land: [112,122,92]});
+  };
+}"""
+
+# Check the WebGL call boundary without requiring renderer internals in the public API.
+TRACK = r"""() => {
+  const notes = window.notes = {contexts: [], adds: new Map(), draws: [], uploads: [],
+    lost: 0, created: 0, deleted: 0, scheduled: 0, texts: 0};
+  const get = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+    const gl = get.call(this, type, ...args);
+    if (gl && !notes.contexts.includes(gl)) notes.contexts.push(gl);
+    return gl;
+  };
+  const add = EventTarget.prototype.addEventListener, del = EventTarget.prototype.removeEventListener;
+  const id = (type, opt) => type + ' ' + (typeof opt === 'boolean' ? opt : !!opt?.capture);
+  EventTarget.prototype.addEventListener = function (type, fn, opt) {
+    if (fn) {
+      if (!notes.adds.has(this)) notes.adds.set(this, new Map());
+      const byType = notes.adds.get(this), key = id(type, opt);
+      if (!byType.has(key)) byType.set(key, new Set());
+      byType.get(key).add(fn);
+    }
+    return add.call(this, type, fn, opt);
+  };
+  EventTarget.prototype.removeEventListener = function (type, fn, opt) {
+    notes.adds.get(this)?.get(id(type, opt))?.delete(fn);
+    return del.call(this, type, fn, opt);
+  };
+  const gp = WebGLRenderingContext.prototype;
+  const wrap = (name, count) => {
+    const fn = gp[name];
+    gp[name] = function (...args) { count(args); return fn.apply(this, args); };
+  };
+  const ext = gp.getExtension;
+  gp.getExtension = function (name) {
+    const e = ext.call(this, name);
+    if (e && name === 'WEBGL_lose_context' && !e.tracked) {
+      const lose = e.loseContext;
+      e.loseContext = function () { notes.lost++; return lose.call(this); };
+      e.tracked = true;
+    }
+    return e;
+  };
+  for (const kind of ['Buffer', 'Texture', 'Program', 'Shader']) {
+    wrap('create' + kind, () => notes.created++);
+    wrap('delete' + kind, () => notes.deleted++);
+  }
+  wrap('drawElements', ([kind, n]) => notes.draws.push(kind === 4 ? n / 3 : Infinity));
+  wrap('drawArrays', ([kind, , n]) => notes.draws.push(kind === 4 ? n / 3 : Infinity));
+  wrap('texImage2D', a => notes.uploads.push(a.length === 9 ?
+    [a[3], a[4], a[8]?.length] : [a[5]?.width, a[5]?.height, a[5]?.data?.length]));
+  const raf = window.requestAnimationFrame;
+  window.requestAnimationFrame = fn => { notes.scheduled++; return raf.call(window, fn); };
+  const text = CanvasRenderingContext2D.prototype.fillText;
+  CanvasRenderingContext2D.prototype.fillText = function (...args) {
+    notes.texts++; return text.apply(this, args);
+  };
+}"""
+
+
+@contextlib.contextmanager
+def loopback():
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_CONNECT(self):
+            self.send_error(403)
+
+        def do_GET(self):
+            if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+                self.send_error(403)
+                return
+            if self.path == "/":
+                code, data, mime = 200, PAGE, "text/html"
+            elif self.path == "/bottom3d.js" and SOURCE.is_file():
+                code, data, mime = 200, SOURCE.read_bytes(), "text/javascript"
+            else:
+                code, data, mime = 404, b"", "text/plain"
+            self.send_response(code)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Security-Policy", CSP)
+            self.end_headers()
+            self.wfile.write(data)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+class Bottom3D(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        stack = contextlib.ExitStack()
+        cls.addClassCleanup(stack.close)
+        cls.base = stack.enter_context(loopback())
+        pw = stack.enter_context(sync_playwright())
+        cls.browser = pw.chromium.launch(args=[
+            "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+            "--disable-background-networking", "--disable-quic",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+            "--proxy-server=" + cls.base,
+        ])
+        stack.callback(cls.browser.close)
+
+    def setUp(self):
+        self.page, self.ctx, self.denied, self.errors = self.open_page()
+
+    def open_page(self, w=390, h=633, dpr=1):
+        ctx = self.browser.new_context(
+            viewport={"width": w, "height": h}, device_scale_factor=dpr,
+            has_touch=True, service_workers="block")
+        self.addCleanup(ctx.close)
+        wanted = urlsplit(self.base)
+        denied, errors = [], []
+
+        def route(r):
+            u = urlsplit(r.request.url)
+            if (u.scheme, u.netloc, u.path, u.query, r.request.method) in {
+                (wanted.scheme, wanted.netloc, "/", "", "GET"),
+                (wanted.scheme, wanted.netloc, "/bottom3d.js", "", "GET"),
+            }:
+                r.continue_()
+            else:
+                denied.append(r.request.url)
+                r.abort("blockedbyclient")
+
+        ctx.route("**/*", route)
+        ctx.route_web_socket("**/*", lambda ws: ws.close(code=1008, reason="No socket access"))
+        ctx.on("weberror", lambda error: errors.append(str(error.error)))
+        page = ctx.new_page()
+        page.set_default_timeout(5000)
+        page.goto(self.base + "/", wait_until="load")
+        page.evaluate(HELPERS)
+        return page, ctx, denied, errors
+
+    def js(self, expr, arg=None):
+        return self.page.evaluate(expr, arg)
+
+    def tearDown(self):
+        if self._testMethodName != "test_network_guard":
+            self.assertEqual(self.denied, [])
+        self.assertEqual(self.errors, [])
+
+    def test_network_guard(self):
+        probe = self.ctx.new_page()
+        for url in ("http://offline-probe.invalid/", "https://offline-probe.invalid/",
+                    "http://127.0.0.1:1/", self.base + "/unexpected-data"):
+            with self.subTest(url=url), self.assertRaisesRegex(Exception, "ERR_BLOCKED_BY_CLIENT"):
+                probe.goto(url, timeout=2500)
+        self.assertEqual(len(self.denied), 4)
+
+    def test_can_and_context_release(self):
+        actual = self.js("""() => {
+          const create = document.createElement.bind(document);
+          const canvas = create('canvas');
+          const gl = canvas.getContext('webgl');
+          if (!gl) throw Error('Chromium WebGL setup failed');
+          gl.getExtension('WEBGL_lose_context').loseContext();
+          document.createElement = () => canvas;
+          const native = HTMLCanvasElement.prototype.getContext;
+          const actual = B.can();
+          const cases = [1024, 2047, 2048, 4096, null, 'throw'].map(limit => {
+            let calls = 0, losses = 0;
+            canvas.getContext = type => {
+              if (type !== 'webgl' && type !== 'experimental-webgl') throw Error(type);
+              calls++;
+              if (limit === 'throw') throw Error('disabled');
+              if (limit === null) return null;
+              return {MAX_TEXTURE_SIZE: 3379, getParameter: key => key === 3379 && limit,
+                getExtension: name => name === 'WEBGL_lose_context' ?
+                  {loseContext: () => losses++} : null};
+            };
+            return [B.can(), losses, calls > 0];
+          });
+          canvas.getContext = native.bind(canvas);
+          document.createElement = create;
+          const supported = B.can();
+          return {actual, cases, supported};
+        }""")
+        self.assertFalse(actual["actual"])
+        self.assertTrue(actual["supported"])
+        self.assertEqual(actual["cases"], [[False, 1, True], [False, 1, True],
+            [True, 1, True], [True, 1, True], [False, 0, True], [False, 0, True]])
+
+    def test_gather_native_samples_and_coordinates(self):
+        info = self.js("""async () => {
+          const z = 12, n = 256 * 2 ** z, R = 6378137;
+          const lat = 17, lon = 360 * 200 / 4096 - 180, nm = 14;
+          const asked = [];
+          const value = (gx, gy) => ((3 * gx + 5 * gy) % 509) - 254;
+          const m = await B.gather({lat, lon, nm, z, get: async (zz, xx, yy) => {
+            asked.push([zz, xx, yy]);
+            const g = new Int16Array(258 * 258).fill(31000);
+            for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+              g[(y+1)*258+x+1] = value(xx*256+x, yy*256+y);
+            }
+            return g;
+          }});
+          const fx = l => (l+180)/360*n;
+          const fy = a => (1-Math.asinh(Math.tan(a*Math.PI/180))/Math.PI)/2*n;
+          const x0 = Math.round(fx(m.lon0)-.5), y0 = Math.round(fy(m.lat1)-.5);
+          let worst = 0;
+          for (let y=0; y<m.h; y++) for (let x=0; x<m.w; x++)
+            worst = Math.max(worst, Math.abs(m.d[y*m.w+x] + value(x+x0,y+y0)*3.28084/4));
+          return {asked, missing:m.missing, worst, w:m.w,h:m.h, mx:m.mx,my:m.my,
+            meters: 2*Math.PI*R*Math.cos(lat*Math.PI/180)/n, typed:m.d instanceof Float32Array,
+            edges: [fx(m.lon0)-x0, fy(m.lat1)-y0, fx(m.lon1)-x0-m.w+1, fy(m.lat0)-y0-m.h+1],
+            center: [Math.abs(fx(lon)-x0-m.w/2+.0), Math.abs(fy(lat)-y0-m.h/2+.0)],
+            span: [(fx(m.lon1)-fx(m.lon0))*m.mx, (fy(m.lat0)-fy(m.lat1))*m.my]};
+        }""")
+        self.assertEqual(info["missing"], 0)
+        self.assertTrue(info["typed"])
+        self.assertLess(info["worst"], 0.0001)
+        self.assertEqual(len({tuple(k) for k in info["asked"]}), len(info["asked"]))
+        self.assertEqual({t[0] for t in info["asked"]}, {12})
+        for pitch in ("mx", "my"):
+            self.assertAlmostEqual(info[pitch], info["meters"], places=5)
+        for edge in info["edges"]:
+            self.assertAlmostEqual(edge, .5, places=6)
+        self.assertTrue(all(e <= .51 for e in info["center"]), info)
+        self.assertTrue(all(abs(s - 14 * 1852) <= 2 * info["mx"] for s in info["span"]), info)
+
+    def test_gather_auto_limit_partial_and_all_failed(self):
+        results = self.js("""async () => {
+          const go = async (nm, fail, extra = {}) => {
+            const calls = [];
+            try {
+              const m = await B.gather({lat: 3, lon: 179.97, nm, ...extra, get: async (z,x,y) => {
+                calls.push([z,x,y]);
+                if (fail === 'all' || (fail === 'some' && calls.length === 1)) throw Error('tile');
+                if (fail === 'some' && calls.length === 2) return new Int16Array(3);
+                const a = new Int16Array(258 * 258).fill(-40);
+                if (fail === 'nodata') a.fill(-32768);
+                return a;
+              }});
+              const empty = m.d.reduce((n,e) => n + Number(Number.isNaN(e)),0);
+              return {calls, missing:m.missing, empty, total:m.d.length, lon:[m.lon0,m.lon1],
+                bad: m.d.some(e => Number.isFinite(e) && Math.abs(e - 32.8084) > .0001)};
+            } catch(e) { return {calls, failure:e.message}; }
+          };
+          return {small:await go(.8), big:await go(120),
+            partial:await go(16,'some'), all:await go(16,'all'),
+            nodata:await go(1,'nodata'), impossible:await go(1000),
+            explicit:await go(.1,'',{z:14}), over:await go(100,'',{z:13})};
+        }""")
+        for k, z in (("small", 13), ("big", 9), ("partial", 11), ("explicit", 14)):
+            with self.subTest(k=k):
+                item = results[k]
+                self.assertLessEqual(len(item["calls"]), 12, item)
+                self.assertEqual({t[0] for t in item["calls"]}, {z}, item)
+                self.assertEqual(len({tuple(t) for t in item["calls"]}), len(item["calls"]))
+                self.assertFalse(item["bad"])
+        self.assertIn(0, {t[1] for t in results["partial"]["calls"]})
+        self.assertGreater(results["partial"]["lon"][1], 180)
+        item = results["partial"]
+        self.assertEqual(item["missing"], 2)
+        self.assertTrue(0 < item["empty"] < item["total"], item)
+        self.assertTrue(results["all"]["calls"] and results["all"]["failure"])
+        self.assertEqual(results["nodata"]["missing"], 0)
+        self.assertEqual(results["nodata"]["empty"], results["nodata"]["total"])
+        for k in ("impossible", "over"):
+            self.assertTrue(results[k]["failure"])
+            self.assertEqual(results[k]["calls"], [])
+
+    def test_projection_peak_plain_and_canyon_at_nine_angles(self):
+        out = self.js("""() => {
+          const places = [[21,20,90],[30,24,510],[38,29,1190]];
+          const o = grid(61, 51, (x,y) => x === 21 && y === 20 ? 90 :
+            x === 38 && y === 29 ? 1190 : 510, {mx: 170, my: 125, stretch: 7});
+          const startLook = start(o);
+          const checks = [];
+          for (const turn of [30,147,267]) for (const tilt of [17,34,71]) {
+            const l = v.look({turn,tilt});
+            for (const [x,y,d] of places) {
+              const p = project(o,l,x,y,d), actual = v.at(x,y);
+              checks.push({turn, tilt, x, err:Math.hypot(p.x-actual.x,p.y-actual.y), out:actual.out});
+            }
+          }
+          const outside = v.at(-1,12);
+          return {startLook, checks, outside};
+        }""")
+        self.assertEqual(out["startLook"], dict(turn=30, tilt=34, zoom=1, x=30, y=25))
+        for c in out["checks"]:
+            with self.subTest(c=c):
+                self.assertFalse(c["out"])
+                self.assertLessEqual(c["err"], 2)
+        self.assertTrue(out["outside"]["out"])
+
+    def test_gap_exact_four_native_cells_pixels_and_pick(self):
+        out = self.js("""async () => {
+          const o = grid(21,21,(x,y) => x === 10 && y === 10 ? NaN : 100);
+          start(o);
+          const l = v.look({tilt:85,turn:0,zoom:2});
+          const missing = [], sound = [];
+          for (let y=8;y<12;y++) for (let x=8;x<12;x++)
+            (x>=9&&x<=10&&y>=9&&y<=10 ? missing : sound).push(project(o,l,x+.5,y+.5,100));
+          const pixels = await inFrame(gl => [...missing,...sound].map(p=>rgb(gl,p)));
+          return {empty:missing.map(p=>v.pick(p.x,p.y)), full:sound.map(p=>v.pick(p.x,p.y)),
+            pixels, alpha:B.skin(o).data[(10*21+10)*4+3], absent:v.at(10,10).out};
+        }""")
+        self.assertEqual(out["empty"], [None] * 4)
+        self.assertTrue(all(out["full"]))
+        self.assertEqual(out["pixels"][:4], [[17, 29, 34]] * 4)
+        self.assertTrue(all(p != [17, 29, 34] for p in out["pixels"][4:]))
+        self.assertEqual(out["alpha"], 0)
+        self.assertTrue(out["absent"])
+
+    def test_gap_subsampled_and_no_light_across_gap(self):
+        out = self.js("""async () => {
+          const o = grid(768,768,(x,y) => x===387&&y===382 ? NaN : 100, {mx:20,my:20});
+          const l = (start(o), v.look({tilt:85,turn:0,zoom:8,x:386.5,y:381.5}));
+          const pts = [[386.5,381.5],[385.5,381.5],[388.5,382.5],[387.5,383.5]];
+          const pixels = pts.map(([x,y]) => project(o,l,x,y,100));
+          const hit = pixels.map(p => v.pick(p.x,p.y));
+          const image = await inFrame(gl => pixels.map(p=>rgb(gl,p)));
+          const a = B.skin(grid(9,9,(x,y)=>x===4 ? NaN : x>4 ? 1000 : 100)).data;
+          return {hit, image, neighbor:Array.from(a.slice(4*(4*9+3),4*(4*9+3)+4)),
+            flat:Array.from(a.slice(4*(4*9+2),4*(4*9+2)+4))};
+        }""")
+        self.assertIsNone(out["hit"][0])
+        self.assertTrue(all(out["hit"][1:]))
+        self.assertEqual(out["image"][0], [17, 29, 34])
+        self.assertTrue(all(p != [17, 29, 34] for p in out["image"][1:]))
+        self.assertEqual(out["neighbor"], out["flat"])
+
+    def test_doubt_preserves_edges_ignores_cliff_and_keeps_gap(self):
+        out = self.js("""async () => {
+          const plane = (x,y) => 230 + 4*x + 7*y;
+          const f = (x,y) => x===16 && y===16 ? NaN :
+            x>8&&x<24&&y>8&&y<24 ? (x%2 ? 9800 : -1800) : plane(x,y);
+          const o = grid(35,35,f,{doubt:[[8,8,24,24]]}), l = start(o);
+          const pts = [[8,12],[24,12],[12,8],[12,24],[13.4,12.8],[18,17.5]];
+          const offsets = pts.map(([x,y]) => {
+            const p=v.at(x,y), q=project(o,l,x,y,plane(x,y));
+            return Math.hypot(p.x-q.x,p.y-q.y);
+          });
+          const p = v.at(16,16), image = B.skin(o), stripes = [];
+          for (let x=9;x<23;x++) stripes.push(Array.from(image.data.slice(4*(12*35+x),4*(12*35+x)+4)));
+          const other=B.skin({...o, d:grid(35,35,(x,y)=>x===16&&y===16?NaN:plane(x,y)).d});
+          const same = image.data.every((a,i) => a===other.data[i]);
+          return {offsets, p, stripes, same};
+        }""")
+        self.assertLess(max(out["offsets"]), .05, out)
+        self.assertTrue(out["p"]["out"])
+        self.assertTrue(out["same"])
+        stripes = out["stripes"]
+        self.assertTrue(all(r == g == b and a == 255 for r, g, b, a in stripes))
+        self.assertGreaterEqual(len({p[0] for p in stripes}), 2)
+
+    def test_land_cap_callback_and_light_direction(self):
+        out = self.js("""async () => {
+          const o = grid(41,41,()=>-1500,{land:[90,122,80],color:()=>[12,2,220]});
+          const l = start(o);
+          const at = v.at(20,20), cap = project(o,l,20,20,-50*3.28084);
+          const drawn = await inFrame(gl=>rgb(gl,at));
+          const shade = (dx,dy) => {
+            const z=grid(11,11,(x,y)=>600+dx*x+dy*y,{color:()=>[130,130,130]});
+            return B.skin(z).data[4*(5*11+5)];
+          };
+          return {at,cap, drawn, flat:shade(0,0), nw:shade(-40,-40), se:shade(40,40)};
+        }""")
+        self.assertAlmostEqual(out["at"]["y"], out["cap"]["y"], delta=.05)
+        self.assertEqual(out["drawn"], [87, 117, 77])
+        self.assertEqual(out["flat"], round(130 * (.42 + .86 * .63)))
+        self.assertGreater(out["nw"], out["flat"])
+        self.assertLess(out["se"], out["flat"])
+
+    def test_pick_roundtrip_hidden_and_out(self):
+        out = self.js("""() => {
+          const o = grid(81,81,(x,y)=>y>=47&&y<=52 ? 30 : 730,{mx:55,my:55});
+          start(o);
+          const errors=[], hidden=[], outside=[];
+          for (const turn of [0,32,180]) for (const tilt of [15,36,78]) {
+            v.look({turn,tilt});
+            for (let y=15;y<=65;y+=5) for (let x=22;x<=57;x+=6) {
+              const p=v.at(x+.17,y+.27);
+              if (p.out) {outside.push(p); continue;}
+              const q=v.pick(p.x,p.y);
+              if (p.hidden) hidden.push(q && Math.hypot(q.x-x-.17,q.y-y-.27) > 1);
+              else errors.push(q ? Math.hypot(q.x-x-.17,q.y-y-.27) : 1e6);
+            }
+          }
+          return {visible:errors.length, worst:Math.max(...errors),
+            hidden:hidden.length,bad:hidden.filter(x=>!x).length,
+            offscreen:v.pick(-1,200), outside:outside.length};
+        }""")
+        self.assertGreater(out["visible"], 100)
+        self.assertLessEqual(out["worst"], 1, out)
+        self.assertGreater(out["hidden"], 0)
+        self.assertEqual(out["bad"], 0)
+        self.assertIsNone(out["offscreen"])
+
+    def test_mouse_wheel_keyboard_and_look_limits(self):
+        initial = self.js("() => start(grid(41,31))")
+        self.page.mouse.move(195, 275)
+        self.page.mouse.down()
+        self.page.mouse.move(255, 315, steps=3)
+        self.page.mouse.up()
+        drag = self.js("() => v.look()")
+        self.assertNotEqual(initial["turn"], drag["turn"])
+        self.assertNotEqual(initial["tilt"], drag["tilt"])
+        self.page.mouse.wheel(0, -250)
+        self.page.wait_for_function(f"v.look().zoom > {drag['zoom']}")
+        self.page.locator("canvas").focus()
+        for key, name in (("ArrowLeft", "turn"), ("ArrowUp", "tilt"),
+                          ("+", "zoom"), ("ArrowRight", "turn"),
+                          ("ArrowDown", "tilt"), ("-", "zoom")):
+            before = self.js("() => v.look()")
+            self.page.keyboard.press(key)
+            self.assertNotEqual(self.js("() => v.look()")[name], before[name], key)
+        hi = self.js("() => v.look({tilt:120,zoom:30,x:-100,y:1000})")
+        lo = self.js("() => v.look({tilt:-20,zoom:.2,x:1000,y:-100})")
+        self.assertEqual([hi[k] for k in ("tilt","zoom","x","y")], [85,8,0,30])
+        self.assertEqual([lo[k] for k in ("tilt","zoom","x","y")], [12,1,40,0])
+
+    def test_touch_pinch_pan_rebase_and_cancel(self):
+        self.js("() => start(grid(81,81))")
+        cdp = self.ctx.new_cdp_session(self.page)
+
+        def touch(kind, *coords):
+            cdp.send("Input.dispatchTouchEvent", {
+                "type": kind, "touchPoints": [dict(x=x, y=y, id=i) for i, x, y in coords]})
+            return self.js("() => v.look()")
+
+        initial = self.js("() => v.look()")
+        self.assertEqual(touch("touchStart", (1,140,220)), initial)
+        drag = touch("touchMove", (1,161,265))
+        self.assertNotEqual(drag["tilt"], initial["tilt"])
+        self.assertNotEqual(drag["turn"], initial["turn"])
+        self.assertEqual(touch("touchStart", (1,161,265), (2,211,265)), drag)
+        pinch = touch("touchMove", (1,129,265), (2,259,265))
+        self.assertGreater(pinch["zoom"], drag["zoom"])
+        self.assertNotEqual(pinch["x"], drag["x"])
+        pan = touch("touchMove", (1,138,295), (2,268,295))
+        self.assertAlmostEqual(pan["zoom"], pinch["zoom"], delta=.015)
+        self.assertNotEqual(pan["y"], pinch["y"])
+        self.assertEqual(touch("touchEnd", (1,138,295)), pan)
+        after = touch("touchMove", (1,155,296))
+        self.assertNotEqual(after["turn"], pan["turn"])
+        self.assertEqual(after["zoom"], pan["zoom"])
+        self.assertEqual(touch("touchCancel"), after)
+        self.assertEqual(touch("touchStart", (3,335,328)), after)
+        touch("touchEnd")
+
+    def test_draw_only_on_change_and_swap_skin_without_geometry(self):
+        self.js(TRACK)
+        out = self.js("""async () => {
+          const o=grid(51,51);
+          start(o);
+          const initial=await inFrame(gl=>rgb(gl,v.at(25,25)));
+          await ready();
+          const count=()=>[frames,notes.draws.length,notes.scheduled];
+          const a=count();
+          await new Promise(r=>setTimeout(r,120));
+          const idle=count();
+          const l=v.look();
+          v.look(l); v.size();
+          await new Promise(r=>setTimeout(r,80));
+          const unchanged=count();
+          v.look({turn:59}); v.look({turn:60}); v.look({tilt:55});
+          await ready();
+          const moved=count();
+          const before=v.at(25,25);
+          v.skin(B.skin({...o,color:()=>[22,30,40]}));
+          const changed=await inFrame(gl=>rgb(gl,v.at(25,25)));
+          const color=count();
+          return {initial,changed,a,idle,unchanged,moved,color,before,after:v.at(25,25),
+            text:document.body.innerText.trim(), canvas:document.querySelectorAll('canvas').length,
+            canvasText:c.textContent, textDraws:notes.texts};
+        }""")
+        self.assertEqual(out["a"][:2], [1, 1])
+        self.assertEqual(out["idle"], out["a"])
+        self.assertEqual(out["unchanged"], out["a"])
+        self.assertEqual(out["moved"][:2], [2, 2])
+        self.assertEqual(out["color"][:2], [3, 3])
+        self.assertNotEqual(out["initial"], out["changed"])
+        self.assertEqual(out["before"], out["after"])
+        self.assertEqual([out["text"], out["canvas"], out["canvasText"], out["textDraws"]],
+                         ["", 1, "", 0])
+
+    def test_context_restore_with_same_look_and_pixels(self):
+        out = self.js("""async () => {
+          const o=grid(81,81,(x,y)=>x*2+y*3+290);
+          start(o);
+          v.look({turn:178,tilt:62,zoom:1.8,x:37,y:39});
+          v.skin(B.skin({...o,color:()=>[230,60,100]}));
+          const at=v.at(37,39);
+          const pixel=await inFrame(gl=>rgb(gl,at)), controls=v.look();
+          const gl=c.getContext('webgl'), ext=gl.getExtension('WEBGL_lose_context');
+          const event = name => new Promise(resolve=>c.addEventListener(name,resolve,{once:true}));
+          const lost=event('webglcontextlost');
+          ext.loseContext();
+          const cancelled=(await lost).defaultPrevented;
+          const count=frames;
+          await ready();
+          const stopped=frames===count;
+          // The testing extension requires the simulator to declare the device available again.
+          const restored=event('webglcontextrestored');
+          ext.restoreContext();
+          await restored;
+          const nextPixel=await inFrame(gl=>rgb(gl,at));
+          return {at, pixel, nextPixel, controls, after:v.look(),
+            frameAfter:frames-count, cancelled, stopped, contextLost:gl.isContextLost()};
+        }""")
+        self.assertTrue(out["cancelled"] and out["stopped"])
+        self.assertFalse(out["contextLost"])
+        self.assertEqual(out["frameAfter"], 1)
+        self.assertEqual(out["after"], out["controls"])
+        self.assertEqual(out["pixel"], out["nextPixel"])
+        self.assertNotEqual(out["pixel"], [17, 29, 34])
+
+    def test_free_thirty_resources_listeners_and_pending_draw(self):
+        self.js(TRACK)
+        out = self.js("""async () => {
+          const o=grid(12,12), s=B.skin(o);
+          const held=[];
+          for (let i=0;i<30;i++) {
+            const canvas=document.createElement('canvas');
+            canvas.style.width='200px';canvas.style.height='150px';
+            document.body.append(canvas);
+            const instance=B.view(canvas,{...o,skin:s,onmove:()=>frames++});
+            held.push(canvas);
+            if (i%2) await ready();
+            instance.free(); instance.free();
+            instance.look({turn:90});
+            await ready();
+            canvas.remove();
+          }
+          const active=[...notes.adds.values()].reduce((n,m)=>n+[...m.values()].reduce((n,s)=>n+s.size,0),0);
+          return {active,frames,contexts:notes.contexts.length,
+            live:notes.contexts.filter(gl=>!gl.isContextLost()).length, lost:notes.lost,
+            created:notes.created,deleted:notes.deleted,
+            style:held.every(c=>c.style.touchAction===''&&!c.hasAttribute('tabindex'))};
+        }""")
+        self.assertEqual(out["frames"], 15)
+        self.assertEqual(out["active"], 0, out)
+        self.assertEqual(out["contexts"], 30)
+        self.assertEqual(out["lost"], 30)
+        self.assertEqual(out["live"], 0)
+        self.assertEqual(out["created"], out["deleted"])
+        self.assertGreater(out["created"], 0)
+        self.assertTrue(out["style"])
+
+    def test_small_and_wide_at_dpr_three_and_resize(self):
+        page, _, denied, errors = self.open_page(320, 400, 3)
+        page.evaluate("() => start(grid(65,65))")
+        for w, h in ((320,400),(844,300)):
+            with self.subTest(w=w, h=h):
+                page.set_viewport_size({"width":w, "height":h})
+                out = page.evaluate("""async () => {
+                  v.size();
+                  return inFrame(gl=>{
+                    const at=v.at(32,32), hit=v.pick(at.x,at.y);
+                    return {pixels:rgb(gl,at), size:[c.width,c.height],at,hit,
+                      error:gl.getError()};
+                  });
+                }""")
+                self.assertEqual(out["size"], [w*3,h*3])
+                self.assertNotEqual(out["pixels"], [17,29,34])
+                self.assertFalse(out["at"]["out"] or out["at"]["hidden"])
+                self.assertAlmostEqual(out["hit"]["x"],32,delta=.01)
+                self.assertAlmostEqual(out["hit"]["y"],32,delta=.01)
+                self.assertEqual(out["error"], 0)
+        self.assertEqual(denied + errors, [])
+
+    def test_mesh_budget_and_full_resolution_texture(self):
+        self.js(TRACK)
+        out = self.js("""async () => {
+          const o=deepFixture();
+          const original=o.color;
+          let count=0;
+          o.color=(...args)=>{count++;return original(...args);};
+          start(o);
+          await ready();
+          const gl=c.getContext('webgl');
+          return {count, triangles:notes.draws.reduce((a,b)=>a+b,0), uploads:notes.uploads,
+            error:gl.getError()};
+        }""")
+        self.assertEqual(out["error"], 0)
+        self.assertGreater(out["triangles"], 100000)
+        self.assertLessEqual(out["triangles"], 130000)
+        self.assertEqual(out["triangles"] % 2, 0)
+        self.assertIn([768,768,768*768*4], out["uploads"])
+        # On this fixture, at least one third of the samples are above water.
+        self.assertGreater(out["count"], 250000)
+
+    def test_performance_and_three_synthetic_views(self):
+        cdp = self.ctx.new_cdp_session(self.page)
+        cdp.send("Emulation.setCPUThrottlingRate", {"rate": 4})
+        result = self.js("""async () => {
+          const fixture=deepFixture(), entry=[];
+          const request=window.requestAnimationFrame;
+          window.requestAnimationFrame=fn=>request.call(window,t=>{
+            const begin=performance.now(); fn(t); entry.push(performance.now()-begin);
+          });
+          const first = await new Promise(resolve=>{
+            const begin=performance.now();
+            const surface=B.skin(fixture);
+            window.v=B.view(c,{...fixture,skin:surface,onmove:()=>{
+              const gl=c.getContext('webgl');
+              const color=rgb(gl,v.at(385,385));
+              resolve({ms:performance.now()-begin,color});
+            }});
+          });
+          const times=[];
+          for(let i=0;i<36;i++) {
+            v.look({turn:32+i*7});
+            await new Promise(r=>request.call(window,r));
+            times.push(entry.at(-1));
+          }
+          v.look({turn:30,tilt:34,zoom:1,x:383.5,y:383.5});
+          return {first, times};
+        }""")
+        print("PERF_4X", json.dumps(result), flush=True)
+        await_frame = "() => ready()"
+        self.js(await_frame)
+        shots = os.environ.get("BOTTOM3D_SHOTS")
+        for name, look in (("opening", {}), ("south", {"turn":180}),
+                           ("zoomed", {"turn":30,"zoom":2.35,"x":365,"y":463})):
+            self.js("l => { v.look(l); return ready(); }", look)
+            path = None
+            if shots:
+                Path(shots).mkdir(parents=True, exist_ok=True)
+                path = str(Path(shots) / f"{name}.png")
+            png = self.page.screenshot(path=path, animations="disabled")
+            self.assertEqual(struct.unpack(">II", png[16:24]), (390,633))
+        self.assertNotEqual(result["first"]["color"],[17,29,34])
+        self.assertLess(result["first"]["ms"],1000,result["first"])
+        self.assertLess(max(result["times"]),6,result["times"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+
