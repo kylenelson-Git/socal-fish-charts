@@ -8201,10 +8201,10 @@ const laInputMs = v => { const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(v
   for (let k = 0; k < 2; k++) { const p = laParts(new Date(t)); t += want - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute); } return t; };
 function openForm(ll, src, entry = null, finding = false, fast = false) {   // ll null: no position (yet); finding: GPS has been asked (true, or its answer still to come); fast: a tap on a fish saves it
   if (placing) placing.end(); savedOff(); if (entry && !finding && entry.cond && entry.cond.pend) finding = filling.get(entry.id) || false;   // (its first position may still be on its way; a place set by hand since is never looked for again)
-  const last = store.get('logLast', {});
+  const last = store.get('logLast', {}), report = daysOn() && !!(entry && entry.obs);
   form = { ll, src, entry, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
-    obs: !!(entry && entry.obs), nb: daysOn() && !!(entry && entry.obs), after: (entry && entry.obs && entry.after) || null, seen: entry && entry.seen ? { ...entry.seen } : {},
-    count: entry ? entry.count : 1, kept: entry ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb'),
+    obs: !!(entry && entry.obs), nb: report, after: (entry && entry.obs && entry.after) || null, seen: entry && entry.seen ? { ...entry.seen } : {},
+    count: entry && !report ? entry.count : 1, kept: entry && !report ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb'),
     fast: fast && !entry, fixAt: src === 'gps' && ll && lastFix ? lastFix.t : 0, acc: null };
   // v0.36: Recent (the last five different fish logged, newest first), then Kyle's groups, then "Your fish" (typed ones), Other… and No fish
   const recent = []; for (const e of catches) if (!e.obs && e.species && !recent.includes(e.species)) { recent.push(e.species); if (recent.length >= LOG_RECENT) break; }
@@ -8237,8 +8237,11 @@ function openForm(ll, src, entry = null, finding = false, fast = false) {   // l
 }
 // ---------- a day with no bites (Kyle, Dec 25, 2026, from the pictures) ----------
 // Saved as a conditions report (e.obs) with the one thing it lacked: what they were after. Nothing is picked for them. A saved report opened again can be given its fish too (form.nb).
+function startNoBite(f) {   // New reports show only the target, place, time, observations and notes.
+  f.obs = f.nb = true; quickOff(); $('#lfBait').value = $('#lfMethod').value = '';
+}
 function noBites(ll, src, finding) {
-  openForm(ll, src, null, finding); const f = form; f.obs = f.nb = true; quickOff(); formUI(); f.start = formNow(f); drawWhere();
+  openForm(ll, src, null, finding); const f = form; startNoBite(f); formUI(); f.start = formNow(f); drawWhere();
 }
 function noBiteHere(e) {   // as Log a catch: the form opens at once, and GPS fills in the place
   cardFrom = (e && e.currentTarget) || document.activeElement; if (lastFix && Math.abs(Date.now() - lastFix.t) < 30000) noBites(lastFix.ll, 'gps', false); else noBites(null, 'gps', true);
@@ -8250,11 +8253,20 @@ function drawAfter() {   // the fish they log or were after lately, newest first
   $('#lfAfter').innerHTML = own.map(s => `<button type="button" data-a="${esc(s)}">${fishImg(s, 30, 'lfart')}${esc(s)}</button>`).join('') + `<button type="button" data-a="${ANY_FISH}">Anything that bites</button><button type="button" class="other" data-other="1">Another fish</button>`;
   $('#lfAfterOther').value = ''; $('#lfAfterOther').hidden = true; $('#lfAfterList').innerHTML = SPECIES.map(s => `<option value="${esc(s)}">`).join('');
 }
+function targetReady(f) {
+  if (!f.obs || !f.nb || f.after || (f.entry && !f.entry.after && !f.afterOther)) return true;
+  toast(f.afterOther ? 'Type what you were after, or tap one of the buttons.' : 'Tap what you were after first.');
+  (f.afterOther ? $('#lfAfterOther') : $('#lfAfter button')).focus(); return false;
+}
+function targetChanged(f) {
+  if (f.saving && !f.writing) { stopSave(); targetReady(f); }
+  else formUI();
+}
 $('#lfAfter').onclick = e => {
   const b = e.target.closest('button'), f = form, inp = $('#lfAfterOther'); if (!b || !f) return; const other = !!b.dataset.other;
-  f.after = other ? canonSpecies(inp.value) || null : b.dataset.a; f.afterOther = other; inp.hidden = !other; formUI(); if (other) inp.focus();
+  f.after = other ? canonSpecies(inp.value) || null : b.dataset.a; f.afterOther = other; inp.hidden = !other; targetChanged(f); if (other) inp.focus();
 };
-$('#lfAfterOther').addEventListener('input', e => { if (!form) return; form.after = canonSpecies(e.target.value) || null; form.afterOther = true; formUI(); });
+$('#lfAfterOther').addEventListener('input', e => { if (!form) return; form.after = canonSpecies(e.target.value) || null; form.afterOther = true; targetChanged(form); });
 // ---------- where a catch was (Kyle, Dec 22: "Either use location, input cordinates, use existing spots, or drag and drop a pin on the map") ----------
 // The same for a new catch and a saved one. Everything here stays on the phone, like the rest of the log.
 const PLACE_FROM = { gps: 'your GPS position', edit: 'saved position', spot: 'the spot (from Spot match)', tap: 'the spot you tapped', mark: 'from My spots', typed: 'coordinates you typed', pin: 'the pin you placed' };
@@ -8508,14 +8520,15 @@ function newInstead() {   // from the Edit form to a new catch, now and here. Wh
   logHere(); const n = form; hush(n);
   if (any) {
     details();   // (what comes along has to show)
-    quickOff(); n.obs = f.obs; if (f.nb && f.obs && f.after) { n.nb = true; n.after = f.after; drawAfter(); } n.species = f.other ? f.species : f.species || n.species;
+    quickOff(); n.obs = f.obs; n.species = f.other ? f.species : f.species || n.species;
     for (const k of ['count', 'kept', 'unit']) if (did.has(k) && f[k] != null) n[k] = f[k];
     if (!n.obs && NO_KEEP[n.species]) n.kept = 'released';
     for (const k of ['cur', 'str', 'color']) if (did.has(k)) n.seen[k] = f.seen[k];
     for (const id of FORM_TEXT) if (did.has(id)) $(id).value = now[id];
     if (did.has('#lfSize')) n.unit = f.unit;
     if (f.other || !n.obs && !$$('#lfSpecies button[data-s]').some(b => b.dataset.s === n.species)) { n.other = true; $('#lfOther').hidden = false; $('#lfOther').value = f.other ? other : n.species; }   // (a typed fish with no button of its own)
-    if (f.photoJob) { n.photoJob = f.photoJob; n.photoBusy = f.photoBusy; n.newPhoto = f.newPhoto; if (f.newPhoto) { $('#lfThumb').src = thumb; $('#lfThumb').hidden = false; } }
+    if (f.nb && f.obs && f.after) { startNoBite(n); n.after = f.after; drawAfter(); }
+    else if (f.photoJob) { n.photoJob = f.photoJob; n.photoBusy = f.photoBusy; n.newPhoto = f.newPhoto; if (f.newPhoto) { $('#lfThumb').src = thumb; $('#lfThumb').hidden = false; } }
     if (moved) { setPlace(f.ll, f.src, f.place, f.acc); n.fixAt = f.fixAt; } else if (did.has('#lfTime')) refreshCond();
     if (now['#lfLL']) { n.ways = true; n.way = 'type'; $('#lfLL').value = now['#lfLL']; drawWhere(); readTyped(); }
     formUI();
@@ -8580,7 +8593,8 @@ async function saveOver(f, e) {
   await DB.mend(e.id, x => {
     const y = out = { ...x }, put = new Set(set); old = x.photo;
     if (any(['lat', 'lon'])) for (const k of WHERE) put.add(k);
-    if (any(FISH) && !x.obs !== !e.obs) for (const k of FISH) put.add(k);   // (a fish in one and a conditions report in the other: never half of each)
+    if (b.obs && e.obs && !x.obs) put.delete('after');   // An open report can still update the catch's notes, time and place.
+    else if (any(FISH) && !x.obs !== !e.obs) for (const k of FISH) put.add(k);   // (a fish in one and a conditions report in the other: never half of each)
     for (const k of put) if (e[k] === undefined) delete y[k]; else y[k] = e[k];
     if (put.has('seen')) { const s0 = b.seen || {}, s1 = e.seen || {}, s = sanitizeSeen({ ...x.seen, ...Object.fromEntries(Object.keys({ ...s0, ...s1 }).filter(k => s0[k] !== s1[k]).map(k => [k, s1[k]])) }); if (s) y.seen = s; else delete y.seen; }
     if (!any(['t', 'lat', 'lon'])) y.cond = unread(x.cond) && wetHere && e.cond && e.lat != null && sameWhere(x, e) ? e.cond : x.cond || e.cond;   // (tapped a moment ago, its readings still to come: the form's own; without a place or the app's data yet, the tap goes on looking)
@@ -8593,19 +8607,24 @@ async function saveOver(f, e) {
 async function saveForm(quick) {
   const f = form; if (!f || f.saving) return;   // (saving: a second tap)
   if (!f.obs && !f.species) { toast('Type the fish under “Other…”, or tap one of the buttons.'); $('#lfOther').hidden = false; $('#lfOther').focus(); return; }
-  if (f.obs && f.nb && !f.after && (!f.entry || f.entry.after || f.afterOther)) { toast(f.afterOther ? 'Type what you were after, or tap one of the buttons.' : 'Tap what you were after first.'); (f.afterOther ? $('#lfAfterOther') : $('#lfAfter button')).focus(); return; }
+  if (!targetReady(f)) return;
   if (!Number.isFinite(formWhen(f))) { toast('Enter the date and time first.'); $('#lfTime').focus(); return; }
   if (typedLeft(f)) return;
   if (replaces(f)) { askFirst(f); return; } if (ahead(f, formWhen(f))) { askDate(f, formWhen(f)); return; }
   $('#lfSave').disabled = true; const turn = f.saving = {}, asked = !!f.finding; let t0 = performance.now(); const left = () => t0 + SAVE_WAIT - performance.now();
+  const stillSaving = () => {
+    if (form !== f || f.saving !== turn) return false;
+    if (targetReady(f)) return true;
+    stopSave(); return false;
+  };
   try {
     // GPS still looking, or the place or time just changed: wait for it, so a catch is never saved with another place's water. Closing the form meanwhile saves nothing.
     // The readings are only waited for a moment: the rest of them are added to the saved catch (addLater).
-    while (f.finding || (f.job && left() > 0) || f.photoBusy) { const gps = f.finding, job = !gps && left() > 0 && f.job; $('#lfSave').textContent = gps ? 'Finding your position…' : job ? 'Reading the conditions…' : 'Getting the photo ready…'; await (gps || (job ? Promise.race([job, nap(left())]) : f.photoBusy)); await null; if (gps) t0 = performance.now(); if (form !== f || f.saving !== turn) return; }
+    while (f.finding || (f.job && left() > 0) || f.photoBusy) { const gps = f.finding, job = !gps && left() > 0 && f.job; $('#lfSave').textContent = gps ? 'Finding your position…' : job ? 'Reading the conditions…' : 'Getting the photo ready…'; await (gps || (job ? Promise.race([job, nap(left())]) : f.photoBusy)); await null; if (gps) t0 = performance.now(); if (!stillSaving()) return; }
     if (asked && f.gpsMiss && !f.auto && (f.entry || f.ll)) { stopSave(); toast('GPS isn’t available, so the place hasn’t changed. Save again to keep it.', 5000); return; }   // they asked for a new place: the old one is never saved without a word
     const when = formWhen(f); if (!Number.isFinite(when)) { stopSave(); toast('Enter the date and time first.'); return; }   // (cleared while it waited)
     const late = f.read && f.read.when === when && (f.job || (f.cond && f.read.left)) ? f.read : null, reading = !!f.job;   // some are still being read
-    if (!late && (f.job || !f.cond)) f.cond = await condFor(f.entry, f.ll, when); if (form !== f || f.saving !== turn) return;
+    if (!late && (f.job || !f.cond)) f.cond = await condFor(f.entry, f.ll, when); if (!stillSaving()) return;
     if (replaces(f)) { askFirst(f); return; } if (ahead(f, when)) { askDate(f, when); return; }   // (the fish or the date was changed while it waited)
     let e = entryOf(f, when); const pic = f.newPhoto || (f.again && f.pic), old = f.again ? null : f.entry; if (late && reading) e.cond = condSoFar(late);
     const soonYet = !wetHere && hasPos(e) && Math.abs(Date.now() - when) < 6 * 36e5; if (soonYet) e.cond = { ...e.cond, pend: true }; const cond = e.cond;   // (saved before the app's data is in: its water is read when it comes, by pendFinish)
@@ -8621,7 +8640,8 @@ async function saveForm(quick) {
     const c = e.cond || {};
     const msg = e.obs ? `${old ? `Changed ${oldName(e)}` : e.after ? `Saved your no-bite day, after ${afterText(e.after)}` : 'Saved your conditions report'}${seen ? ' · ' + seenText(seen) : ''}`
       : `${old ? `Changed ${oldName(e)}` : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}`}${c.sst ? ` · ${sstTxt(c)}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}${hasPos(e) ? '' : ' · no position yet'}${late ? ' · still reading the conditions' : ''}`;
-    if (old) toast(msg, 4000);
+    if (old && old.obs && f.obs && f.after && !e.obs) toast("That report is a catch now, so what you were after wasn't saved.", 5000);
+    else if (old) toast(msg, 4000);
     else toastUndo(msg, async () => { try { await DB.del(e.id); if (e.photo) DB.delPhoto(e.photo).catch(() => {}); await loadCatches(); toast(e.after ? 'Removed that no-bite day' : e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } });   // v0.36: a new entry can be taken back
   } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#lfSave').disabled = false; f.writing = false; if (form === f) { f.saving = null; formUI(); } }
 }
