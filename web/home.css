@@ -435,6 +435,10 @@ body.hbarup #hpage { padding-bottom: calc(92px + var(--safe-b, 0px)); }   /* the
 
 /* Trip plan: your plan on top, then the planner's own controls and result */
 #hpage #p-trip .planbox { padding-top: 4px; }
+#hpage #spotsNote { font-size: 15px; line-height: 1.35; margin: 0 2px 10px; }
+#hpage #spotList li { border-bottom: 0; border-top: 1.25px solid var(--pg-line); }
+#hpage #spotList .spn, #hpage #spotList .v { font-family: var(--pg-head); letter-spacing: .02em; }
+#hpage #spotList .spgo { background: var(--pg-accent); border-color: var(--pg-line); color: var(--pg-on-accent); }
 #hpage .plandays button.on, #hpage .plantrip button.on, #hpage .plandays .later.on { background: var(--pg-accent); border-color: var(--pg-accent); color: var(--pg-on-accent); }
 #hpage .plantrip button.on small { color: var(--pg-on-accent); }
 #hpage .btn:not(.ghost) { background: var(--pg-accent); border-color: var(--pg-accent); color: var(--pg-on-accent); font-family: var(--pg-head); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }

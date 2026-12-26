@@ -99,7 +99,7 @@
     "test_map_start.py",
     "test_message_place.py",
     "test_live_review.py",
-    "test_fast_catch.py", "test_forecast_age.py", "test_readings_age.py", "test_catch_first_seconds.py", "test_small_screens2.py", "test_goto_buttons.py", "test_goto_end.py", "test_home_days.py", "test_words_buttons.py", "test_catch_new.py",
+    "test_fast_catch.py", "test_forecast_age.py", "test_readings_age.py", "test_catch_first_seconds.py", "test_small_screens2.py", "test_goto_buttons.py", "test_goto_end.py", "test_home_days.py", "test_words_buttons.py", "test_catch_new.py", "test_spots_page.py",
     "test_catch_place.py",
     "test_past_catches.py",
     "test_v088.py",

@@ -716,7 +716,19 @@ body.navigating.routing #optPanel { --bar: calc(var(--rbh, 130px) + 14px); } bod
 #planBoat > summary { font-size: 16px; } #planBoatNow span { white-space: nowrap; }
 #planForm div.planpick > label:first-child { flex: 1 1 9em; min-width: 0; }
 .planskip li { margin: 8px 0; } .planskip b { font-weight: 700; }
-#spotList .spot-off .t { opacity: .75; } #spotList .spot-off small b { font-weight: 700; }
+/* Plan's Spots (Dec 23): the row is one big button that shows the spot on the map, Go to stands beside it */
+#spotList li { align-items: stretch; padding: 0; }
+#spotList .sprow { flex: 1 1 0; min-width: 0; min-height: 64px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; align-items: center; gap: 0 10px; padding: 11px 2px; border: 0; border-radius: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+#spotList .spa { min-width: 0; } #spotList .spa > *, #spotList .spnote { display: block; overflow-wrap: break-word; }
+#spotList .spn { font-weight: 700; font-size: 20px; line-height: 1.15; margin-bottom: 2px; }
+#spotList .spl { font-size: 15px; line-height: 1.35; }
+#spotList .spnote { grid-column: 1 / -1; margin-top: 3px; color: var(--sub); }
+#spotList .v { font-size: 24px; font-weight: 700; }
+#spotList .spgo { flex: none; align-self: center; width: 64px; min-height: 60px; padding: 0; display: grid; place-items: center; align-content: center; gap: 2px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--navy); color: #fff; cursor: pointer; }
+#spotList .spgo .ic { font-size: 22px; } #spotList .spgo span { font-size: 13.5px; font-weight: 700; line-height: 1.1; }
+#spotList .sprow::after, #spotList .spgo::after { content: none; }
+#spotList .spot-off .spn, #spotList .spot-off .v { color: var(--sub); font-weight: 600; } #spotList .spot-off .sprow { border-left: 3px dashed var(--line); padding-left: 10px; } #spotList .spot-off .v { margin-right: 74px; }
+@media (max-width: 340px) { #spotList .spn { font-size: 18px; } #spotList .v { font-size: 20px; } #spotList .spgo { width: 58px; } #spotList .spot-off .v { margin-right: 68px; } #spotList .sprow { gap: 0 6px; } }
 .area-off { font-size: 16px; }
 .mk-off { filter: grayscale(1); opacity: .7; }
 .drift-why { margin: 5px 0; line-height: 1.4; }

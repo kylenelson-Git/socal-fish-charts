@@ -1,0 +1,161 @@
+"""Plan's Spots as a page (requirement: the spec's "Six interface improvements", part 6; approved by Kyle from the pictures, Dec 23, 2026, 7:00 PM).
+The list opens like Today and Trip plan, with the bottom bar. Each row has the name, distance, run time, depth, current and water temperature;
+a tap on it shows the spot on the map, and Back returns to the same place in the list. What must never happen: a place in Mexican waters or a
+protected area named without its note, a closed place offered as one to go to, or a run time for a speed the boat no longer has.
+Distances, run times, the border and the areas are worked out here again, in Python, from the pinned data.
+    python3 tools/run_gate.py --only test_spots_page.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_spots_page.py)"""
+import asyncio, datetime, json, math, os, re, sys, urllib.request
+from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
+BASE = next((a for a in sys.argv[1:] if a.startswith("http")), "http://127.0.0.1:8796/")
+SHOTS = os.environ.get("SPOTS_SHOTS")
+FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment
+SP = json.load(urllib.request.urlopen(BASE + "data/spots.json")); AREAS = json.load(urllib.request.urlopen(BASE + "data/mpa.json"))["areas"]
+SPOTS = [s for s in SP["spots"] if not s.get("private")]; PI = {p["n"]: i for i, p in enumerate(SP["ports"])}
+fails, passes = [], 0
+def check(name, ok, info=None):
+    global passes
+    if ok: passes += 1; print(f"PASS {name}", flush=True)
+    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
+
+def nm(a, b):
+    p, q = map(math.radians, (a[0], b[0])); d = math.sin((q - p) / 2) ** 2 + math.cos(p) * math.cos(q) * math.sin(math.radians(b[1] - a[1]) / 2) ** 2
+    return 2 * 6371000 * math.asin(math.sqrt(d)) / 1852
+def run(d, kn): m = max(1, math.floor(d / kn * 60 + .5)); return f"{m} min" if m < 60 else f"{m // 60} h" + (f" {m % 60} min" if m % 60 else "")
+def mexico(la, lo):
+    b = SP["boundary"]; merc = lambda y: math.log(math.tan(math.pi / 4 + math.radians(y) / 2))
+    if lo >= b[0][1]: return la < b[0][0]
+    for (a1, o1), (a2, o2) in zip(b, b[1:]):
+        if o2 <= lo <= o1: return merc(la) < merc(a1) + (lo - o1) / (o2 - o1) * (merc(a2) - merc(a1))
+    return la < b[-1][0]
+def inside(ring, la, lo):
+    hit = False
+    for (a1, o1), (a2, o2) in zip(ring, ring[1:] + ring[:1]):
+        if (a1 > la) != (a2 > la) and lo < (o2 - o1) * (la - a1) / (a2 - a1) + o1: hit = not hit
+    return hit
+def areas(s): return [a for a in AREAS if any(inside(r, s["lat"], s["lon"]) for r in a["rings"])]
+
+ROWS = """(() => { const w = e => (e ? e.innerText : '').replace(/\\s+/g, ' ').trim(), sz = e => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
+  return [...document.querySelectorAll('#spotList li')].map(li => { const show = li.querySelector('button[data-spot]'), go = li.querySelector('button[data-nav]');
+    return { id: show && show.dataset.spot, name: w(li.querySelector('.spn')), text: w(li), note: w(li.querySelector('.spnote')), temp: w(li.querySelector('.v')), off: li.classList.contains('spot-off'),
+      show: show && sz(show), go: go && sz(go), goSays: go && (go.getAttribute('aria-label') || w(go)) }; }); })()"""
+ST = """(() => { const p = document.querySelector('#hpage'), b = document.querySelector('#hbar'), l = document.querySelector('#p-spots');
+  return { sec: document.body.dataset.sec, page: !!p && !p.hidden, bar: !!b && !b.hidden, on: p ? [...p.querySelectorAll('.hpgtabs [aria-pressed=true]')].map(x => x.dataset.pt) : [], list: !!l && l.checkVisibility(), inPage: !!l && !!l.closest('#hpage'),
+    sheet: document.querySelector('#sheet').dataset.state, card: !document.querySelector('#readout').hidden, top: p ? Math.round(p.scrollTop) : 0, note: document.querySelector('#spotsNote').innerText.replace(/\\s+/g, ' ') }; })()"""
+# every word on the page: its size, and its contrast against what's behind it; and nothing past the sides or on top of something else
+LOOK = """(() => { const lum = c => { const [r, g, b] = c.slice(0, 3).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }, num = c => c.match(/[\\d.]+/g).map(Number);
+  const back = e => { for (; e; e = e.parentElement) { const c = num(getComputedStyle(e).backgroundColor); if (c.length < 4 || c[3] > .98) return c; } return [255, 255, 255]; };
+  const dim = e => { let o = 1; for (; e; e = e.parentElement) o *= +getComputedStyle(e).opacity; return o; };
+  const out = { small: new Set(), pale: new Set(), cut: new Set() }, t = document.createTreeWalker(document.querySelector('#p-spots'), NodeFilter.SHOW_TEXT); let n;
+  while ((n = t.nextNode())) { const e = n.parentElement; if (!n.data.trim() || !e.checkVisibility()) continue; const s = getComputedStyle(e), size = parseFloat(s.fontSize), bg = back(e), o = dim(e), fg = num(s.color).slice(0, 3).map((v, i) => v * o + bg[i] * (1 - o));
+    const a = lum(fg), b = lum(bg), k = (Math.max(a, b) + .05) / (Math.min(a, b) + .05), said = n.data.trim().slice(0, 30);
+    if (size < (e.closest('[data-nav]') ? 13 : 15)) out.small.add(said + ' ' + size); if (k < 4.5) out.pale.add(said + ' ' + k.toFixed(2));
+    const g = document.createRange(); g.selectNodeContents(n); for (const r of g.getClientRects()) if (r.right > innerWidth - 6 || r.left < 6) out.cut.add(said); }
+  const rows = [...document.querySelectorAll('#spotList li')]; for (const li of rows) { const v = li.querySelector('.v').getBoundingClientRect(), a = li.querySelector('.spa').getBoundingClientRect(), g = li.querySelector('[data-nav]'); if (a.right > v.left + 1 || (g && v.right > g.getBoundingClientRect().left + 1)) out.cut.add('over: ' + li.innerText.slice(0, 20)); }
+  return { small: [...out.small].slice(0, 8), pale: [...out.pale].slice(0, 8), cut: [...out.cut].slice(0, 8), wide: document.querySelector('#hpage').scrollWidth - document.querySelector('#hpage').clientWidth }; })()"""
+
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+
+        async def app(port="Long Beach", vp=(390, 844), look="day", down=(), swap=None, more=None):
+            ctx = await b.new_context(viewport={"width": vp[0], "height": vp[1]}, device_scale_factor=2 if SHOTS else 1, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
+            put = {"state": {"port": PI[port], "screen": "night" if look == "nv" else look, "nightRed": look == "nv", **(more or {})}, "ver": "9.9.9", "tipsSeen": 1, "portSet": 1, "lastBackup": int(FIX.timestamp() * 1000)}
+            await ctx.add_init_script("if (!localStorage.getItem('sfc.test')) { localStorage.setItem('sfc.test', '1'); " + "".join(f"localStorage.setItem('sfc.{k}', {json.dumps(json.dumps(v))});" for k, v in put.items()) + " }")
+            pg = await ctx.new_page(); patient.limit(pg, 9000); pg.errs = []; pg.on("pageerror", lambda e: pg.errs.append(str(e)[:300]))
+            await pg.clock.set_system_time(FIX)
+            await pg.route(lambda u: not u.startswith(BASE), lambda r: r.abort()); await pg.route("**/sw.js", lambda r: r.abort())
+            for f in down: await pg.route(f"**/data/{f}*", lambda r: r.abort())
+            if swap:
+                async def js(r): t = await (await r.fetch()).text(); n = re.sub(swap[0], swap[1], t); assert n != t, "the switch wasn't found"; await r.fulfill(body=n, content_type="text/javascript")
+                await pg.route("**/app.js", js)
+            await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await patient.until(pg, "document.body.dataset.ready === '1'", 30000); await pg.wait_for_timeout(500)
+            return pg
+        async def spots(pg):
+            await pg.evaluate("document.querySelector('#tiles [data-go=plan]').click()"); await pg.wait_for_timeout(500); await pg.tap("#hpage [data-pt=spots]"); await pg.wait_for_timeout(600); return await pg.evaluate(ST)
+        async def rows(pg): return {r["name"]: r for r in await pg.evaluate(ROWS)}
+
+        # ---- 1. a page, like Today and Trip plan
+        pg = await app(); s = await spots(pg)
+        check("1_spots_opens_as_a_page_with_the_bar", s["page"] and s["bar"] and s["list"] and s["inPage"] and s["on"] == ["spots"] and s["sheet"] == "closed" and s["sec"] == "plan", s)
+        await patient.until(pg, "document.querySelectorAll('#spotList .spnote').length > 5", 9000)   # the protected areas are in
+        R = await rows(pg); home = SP["ports"][PI["Long Beach"]]; far = {x["n"]: nm((home["lat"], home["lon"]), (x["lat"], x["lon"])) for x in SPOTS}
+        check("1_every_spot_once_nearest_first", list(R) == sorted(far, key=far.get), list(R)[:8])
+        bad = [(n, r["text"]) for n, r in R.items() if f"{far[n]:.1f} nm" not in r["text"] or run(far[n], 20) not in r["text"]]
+        check("2_distance_and_run_time_at_20_knots", R and not bad, bad[:4])
+        bad = [(x["n"], x["dep"], R.get(x["n"], {}).get("text")) for x in SPOTS if x.get("dep") and x["n"] in ("14 Mile Bank", "Eagle Reef", "The 286") and x["dep"] not in R.get(x["n"], {}).get("text", "")]
+        check("2_depth_of_the_top_as_the_map_says_it", R and not bad, bad)
+        check("2_water_temperature_and_current", re.fullmatch(r"\d\d\.\d°", R.get("14 Mile Bank", {}).get("temp", "")) and re.search(r"current (slack|\S.* \d\.\d kn)", R["14 Mile Bank"]["text"], re.I), R.get("14 Mile Bank"))
+        check("2_the_line_on_top_says_harbor_day_and_speed", all(w in s["note"] for w in ("46 spots", "Long Beach", "Dec 9", "20 kn", "straight line")), s["note"])
+
+        # ---- 3. notes: Mexican waters, protected areas, closed
+        mx = [x["n"] for x in SPOTS if mexico(x["lat"], x["lon"])]
+        bad = [n for n in mx if "Mexican waters: fishing permit for each person" not in R.get(n, {}).get("note", "")]
+        check("3_every_place_in_mexican_waters_carries_its_note", len(mx) >= 5 and not bad, [mx, bad])
+        check("3_and_no_other_place_does", [n for n in R if n not in mx and "Mexican" in R[n]["text"]] == [], mx)
+        prot = {x["n"]: areas(x) for x in SPOTS if areas(x)}
+        bad = [(n, [a["name"] for a in l], R.get(n, {}).get("note")) for n, l in prot.items() if not any(f"nside {a['name']}: {a['rule']}" in R.get(n, {}).get("note", "") for a in l)]
+        check("3_every_place_in_a_protected_area_says_which_and_its_rule", prot and not bad, bad[:3])
+        shut = {n: r for n, r in R.items() if r["off"]}
+        check("3_closed_and_unconfirmed_say_the_word_and_why", shut and all(re.match(r"(Closed|Unconfirmed) · .{15,}", r["note"]) for r in shut.values()), {n: r["note"] for n, r in shut.items()})
+        check("3_and_offer_no_go_to", shut and not any(r["go"] for r in shut.values()) and all(r["go"] for n, r in R.items() if n not in shut), list(shut))
+
+        # ---- 4. big enough, and what each button says
+        bad = [(n, r["go"], r["show"]) for n, r in R.items() if (r["go"] and min(r["go"]) < 56) or not r["show"] or r["show"][1] < 56]
+        check("4_go_to_is_56_or_more_and_so_is_the_row", R and not bad, bad[:4])
+        check("4_go_to_names_its_place", R and all(r["goSays"] == f"Go to {n}" for n, r in R.items() if r["go"]), [r["goSays"] for r in R.values()][:3])
+
+        # ---- 5. a tap on the row: the map, and Back to the same place in the list
+        await pg.evaluate("document.querySelector('#spotList [data-spot=\"%s\"]')?.scrollIntoView({ block: 'center' })" % R["The 302"]["id"]); await pg.wait_for_timeout(200); at = (await pg.evaluate(ST))["top"]
+        await pg.tap(f"#spotList [data-spot=\"{R['The 302']['id']}\"] .spn"); await pg.wait_for_timeout(900); s = await pg.evaluate(ST)
+        c = await pg.evaluate("(() => { const c = sfcT.mapNow.getCenter(); return [c.lat, c.lng, document.querySelector('#readout').innerText.includes('The 302')]; })()")
+        check("5_a_tap_on_the_row_shows_the_spot_on_the_map", s["sec"] == "map" and not s["page"] and s["card"] and c[2] and nm(c[:2], (32.4437, -117.59074)) < 3, [s, c])
+        await pg.go_back(); await pg.wait_for_timeout(700); s = await pg.evaluate(ST)
+        check("5_back_is_the_list_where_it_was", s["page"] and s["on"] == ["spots"] and at > 300 and abs(s["top"] - at) < 3, [at, s])
+        await pg.evaluate("document.querySelector('#hpage [data-pt=today]').click()"); await pg.wait_for_timeout(500); s = await pg.evaluate(ST)
+        check("5_another_tab_starts_at_its_top", s["on"] == ["today"] and s["top"] == 0, s)
+        await pg.evaluate("document.querySelector('#hpage [data-pt=spots]').click()"); await pg.wait_for_timeout(500); s = await pg.evaluate(ST)
+        check("5_and_so_does_spots_opened_fresh", s["on"] == ["spots"] and s["top"] == 0, s)
+
+        # ---- 6. Go to
+        await pg.tap("#spotList [data-nav]"); await pg.wait_for_timeout(900); s = await pg.evaluate(ST); to = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.navTo') || 'null')"); first = next(x for x in SPOTS if x["n"] == next(iter(R)))
+        check("6_go_to_starts_on_the_map", s["sec"] == "map" and not s["page"] and to and abs(to["lat"] - first["lat"]) < 1e-4 and await pg.evaluate("document.body.classList.contains('navigating')"), [s, to])
+        await pg.go_back(); await pg.wait_for_timeout(600); s = await pg.evaluate(ST); check("6_and_back_is_the_list", s["page"] and s["on"] == ["spots"], s)
+
+        # ---- 7. the boat's speed and the harbor
+        await pg.evaluate("(() => { const e = document.querySelector('#setKn'); e.value = 30; e.dispatchEvent(new Event('change', { bubbles: true })); })()"); await pg.wait_for_timeout(300); R = await rows(pg); s = await pg.evaluate(ST)
+        bad = [(n, r["text"]) for n, r in R.items() if run(far[n], 30) not in r["text"]]
+        check("7_a_new_speed_in_settings_changes_every_run_time", "30 kn" in s["note"] and not bad, [s["note"], bad[:2]])
+        await pg.evaluate("(() => { const e = document.querySelector('#rbSpeed'); e.value = 12; e.dispatchEvent(new Event('change', { bubbles: true })); })()"); await pg.wait_for_timeout(300); s = await pg.evaluate(ST); R = await rows(pg)
+        check("7_and_so_does_the_route_tools", "12 kn" in s["note"] and run(far["The 302"], 12) in R["The 302"]["text"], [s["note"], R["The 302"]["text"]])
+        await pg.evaluate("(() => { const e = document.querySelector('#port'); e.value = '%d'; e.dispatchEvent(new Event('change', { bubbles: true })); })()" % PI["Oceanside Harbor"]); await pg.wait_for_timeout(700); s = await pg.evaluate(ST); R = await rows(pg)
+        h = SP["ports"][PI["Oceanside Harbor"]]; near = min(SPOTS, key=lambda x: nm((h["lat"], h["lon"]), (x["lat"], x["lon"])))["n"]
+        check("7_another_harbor_sorts_again", "Oceanside Harbor" in s["note"] and next(iter(R)) == near, [s["note"], near, list(R)[:2]])
+        bay = R.get("South Bay flats") or next((r for n, r in R.items() if "Fiesta" in n or "South Bay" in n), None)
+        check("7_a_place_inside_a_bay_says_the_way_is_longer", bay and "by water it’s farther" in bay["text"] and "Bay: tide sets the flow" in bay["text"], bay)
+        check("no_page_errors", not pg.errs, pg.errs); await pg.context.close()
+
+        # ---- 8. what didn't load is said
+        pg = await app(down=("mpa.json",)); s = await spots(pg)
+        check("8_without_the_reserve_map_the_list_says_it_isnt_checked", s["list"] and "reserve map hasn’t loaded" in s["note"], s); check("8_no_page_errors", not pg.errs, pg.errs); await pg.context.close()
+        pg = await app(down=("currents.json", "now.json")); s = await spots(pg); R = await rows(pg)
+        check("8_without_currents_the_rest_stands", s["list"] and len(R) == len(SPOTS) and not any(re.search("undefined|NaN|null", r["text"]) for r in R.values()), [s, list(R.values())[:1]]); check("8_no_page_errors_either", not pg.errs, pg.errs); await pg.context.close()
+
+        # ---- 9. every look, every size
+        for look, vp in (("day", (390, 844)), ("sun", (390, 844)), ("night", (390, 844)), ("nv", (390, 844)), ("day", (320, 568)), ("night", (375, 667)), ("day", (844, 390)), ("day", (820, 1180))):
+            pg = await app(vp=vp, look=look); s = await spots(pg); await patient.until(pg, "document.querySelectorAll('#spotList .spnote').length > 5", 9000); r = await pg.evaluate(LOOK)
+            check(f"9_words_big_clear_and_whole_{look}_{vp[0]}x{vp[1]}", s["list"] and s["inPage"] and not r["small"] and not r["pale"] and not r["cut"] and r["wide"] <= 0, r)
+            if SHOTS:
+                await pg.screenshot(path=f"{SHOTS}/{look}-{vp[0]}.png"); await pg.evaluate("(document.querySelector('#spotList .spot-off') || document.querySelector('#spotList li')).scrollIntoView({ block: 'center' })"); await pg.wait_for_timeout(200); await pg.screenshot(path=f"{SHOTS}/{look}-{vp[0]}-notes.png")
+            await pg.context.close()
+
+        # ---- 10. its own switch: off is the panel over the map, with the same rows
+        pg = await app(swap=(r"(pages:\s*\{[^}]*?spots:\s*)(?:true|!0)", r"\1false")); s = await spots(pg); R = await rows(pg)
+        check("10_switched_off_it_is_the_panel_over_the_map", not s["page"] and s["list"] and not s["inPage"] and s["sheet"] == "full" and len(R) == len(SPOTS), s)
+        await pg.evaluate("document.querySelector('#spotList [data-spot]').click()"); await pg.wait_for_timeout(700); s = await pg.evaluate(ST); check("10_and_a_row_still_shows_on_the_map", s["sec"] == "map" and s["card"] and s["sheet"] == "closed", s)
+        check("10_no_page_errors", not pg.errs, pg.errs); await pg.context.close(); await b.close()
+
+asyncio.run(main())
+print(f"{passes} passed, {len(fails)} failed" + (": " + ", ".join(fails) if fails else ""))
+sys.exit(1 if fails else 0)
