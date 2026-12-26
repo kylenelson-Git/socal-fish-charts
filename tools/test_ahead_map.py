@@ -310,6 +310,37 @@ async def main():
             ctx, pg, errs = await page(); await pick(pg, DAYS[1], "pm"); await pg.click("#btnCur"); s = await st(pg, 700); check("currents_turned_on_join_the_day", s["cDay"].startswith("Sun 2 PM") and not s["dif"], [s["cDay"], s["dif"]]); await close(ctx, "join", errs)
             ctx, pg, errs = await page(state={"mode": "gray", "cur": "now"}); await pg.click("#curDay"); await until(pg, "!/Loading/.test(document.querySelector('#wbShelf').innerText)"); await pg.click("#wbShelf .fu button:has-text('Sun')"); await pg.wait_for_timeout(300); await pg.click("#btnTemps"); s = await st(pg, 700); check("temps_turned_on_join_the_day", s["tDay"].startswith("Sun noon–4") and not s["dif"], [s["tDay"], s["cDay"], s["dif"]]); await close(ctx, "join2", errs)
 
+        async def hours():   # the slider over a day's hours moves both maps (spec: "Current forecast, hour by hour"): the morning map before 10 AM, the afternoon one from 10 AM, each named by its own hours
+            async def cur_shelf(pg):
+                if await pg.evaluate("document.querySelector('#wbShelf').hidden || document.querySelector('#wbShelf').dataset.of !== 'cur'"): await pg.click("#curDay")
+                await until(pg, "!/Loading/.test(document.querySelector('#wbShelf').innerText)")
+            async def ready(day=None, **k):
+                ctx, pg, errs = await page(**{"state": {"cur": "now"}, **k}); await pg.evaluate("sfcT.hourBars.on(true)"); await cur_shelf(pg)
+                if day: await pg.click(f"#wbShelf .fu button:has-text('{day}')"); await pg.wait_for_timeout(400)
+                return ctx, pg, errs
+            slide = "h => { const e = document.querySelector('#hrSlide'); e.value = h; e.dispatchEvent(new Event('input', { bubbles: true })); }"
+            both = "() => [sfcT.ahead.on_screen(), document.querySelector('#tempsDay').innerText.replace(/\\s+/g, ' ').trim(), document.querySelector('#curDay').innerText.replace(/\\s+/g, ' ').trim()]"
+            ctx, pg, errs = await ready("Sun"); got = []
+            for h in range(24): await pg.evaluate(slide, h); got.append(await pg.evaluate(both))
+            name = lambda h: f"{h % 12 or 12} {'AM' if h < 12 else 'PM'}"
+            check("hours_each_brings_its_map", all(g[0] == ["2026-12-13", "am" if h < 10 else "pm"] and g[1].startswith("Sun before 8" if h < 10 else "Sun noon–4") and g[2].startswith(f"Sun {name(h)}") for h, g in enumerate(got)), got)
+            await pg.evaluate(slide, 9); await pg.click("#wbShelf [data-hr='1']"); a = await st(pg); await pg.click("#wbShelf [data-hr='-1']"); b = await st(pg)
+            check("hours_the_steps_cross_over_and_back", a["tDay"].startswith("Sun noon–4") and "Sun 10 AM" in a["cDay"] and b["tDay"].startswith("Sun before 8") and "Sun 9 AM" in b["cDay"], [a["tDay"], a["cDay"], b["tDay"], b["cDay"]])
+            await pg.focus("#hrSlide"); await pg.keyboard.press("ArrowRight"); s = await st(pg); check("hours_from_the_keyboard_and_it_keeps_its_place", s["tDay"].startswith("Sun noon–4") and await pg.evaluate("document.activeElement.id") == "hrSlide", s["tDay"])
+            await pg.evaluate(slide, 21); s = await st(pg); check("hours_the_map_says_its_own_never_the_sliders", s["note"].startswith("Predicted surface, Sun noon–4 PM") and "9 PM" not in s["note"].split("Current")[0] and "Current forecast, Sun 9 PM" in s["notes"] and s["stamp"] == "Predicted from Thu Dec 10" and not s["dif"], [s["notes"], s["stamp"], s["dif"]])
+            await pg.wait_for_timeout(700); n = await pg.evaluate("([f, hs]) => { const g = SFCWater.paint; let n = 0; SFCWater.paint = o => (n++, g(o)); for (const h of hs) (eval(f))(h); const same = n; (eval(f))(5); SFCWater.paint = g; return [same, n - same]; }", [slide, list(range(11, 21))]); check("hours_the_same_map_isnt_painted_again", n[0] == 0 and n[1] > 0, n)
+            await pg.evaluate(slide, 16); await pg.click("#tempsDay"); await until(pg, "!/Loading/.test(document.querySelector('#wbShelf').innerText)"); await pg.click("#wbShelf [data-ahead='2026-12-12']"); s = await st(pg); check("hours_another_day_from_temps_keeps_the_hour", s["tDay"].startswith("Sat noon–4") and "Sat 4 PM" in s["cDay"], [s["tDay"], s["cDay"]])
+            await pg.click("#wbShelf [data-part=am]"); s = await st(pg); check("hours_the_other_time_of_day_moves_it", s["tDay"].startswith("Sat before 8") and "Sat 5 AM" in s["cDay"], [s["tDay"], s["cDay"]]); await close(ctx, "hours", errs)
+            ctx, pg, errs = await ready("Sun", data=book([m for m in FULL if not (m["day"] == DAYS[1] and m["part"] == "pm")])); await pg.evaluate(slide, 5); await pg.evaluate(slide, 15); s = await st(pg)
+            check("hours_a_missing_afternoon_leaves_the_morning_map_under_its_own_name", s["tDay"].startswith("Sun before 8") and "Predicted, Sun before 8 AM" in s["notes"] and "Sun 3 PM" in s["cDay"], [s["tDay"], s["notes"], s["cDay"]]); await close(ctx, "hours_part", errs)
+            ctx, pg, errs = await ready("Sun", data=book([m for m in FULL if m["day"] != DAYS[1]])); await pg.evaluate(slide, 5); await pg.evaluate(slide, 15); s = await st(pg); check("hours_a_day_with_no_maps_never_borrows_anothers", await pg.evaluate("sfcT.ahead.on_screen()") is None and s["tDay"].startswith("Latest") and s["dif"], [s["tDay"], s["dif"]]); await close(ctx, "hours_none", errs)
+            ctx, pg, errs = await ready(data=book([one("2026-12-11", 0, True)] + FULL[:4])); before = await st(pg); await pg.evaluate(slide, 15); a = await st(pg); await pg.evaluate(slide, 12); b = await st(pg, 600)
+            check("hours_later_today_and_back_to_now", a["tDay"].startswith("Fri noon–4") and "3 PM" in a["cDay"] and b["tDay"] == before["tDay"] and b["stamp"] == before["stamp"] and b["cDay"].startswith("Now") and not b["note"], [a["tDay"], a["cDay"], b["tDay"], b["stamp"], b["note"]]); await close(ctx, "hours_today", errs)
+            ctx, pg, errs = await ready("Sun", state={"mode": "gray", "cur": "now"}); await pg.evaluate(slide, 5); s = await st(pg); check("hours_temperatures_that_are_off_stay_off", await pg.evaluate("sfcT.ahead.on_screen()") is None and not s["note"] and not s["tDay"], [s["note"], s["tDay"]]); await close(ctx, "hours_off", errs)
+            ctx, pg, errs = await ready("Sun", state={"mode": "temps", "ov": "chl", "cur": "now"}); await pg.evaluate(slide, 5); s = await st(pg); check("hours_water_color_isnt_moved", await pg.evaluate("sfcT.ahead.on_screen()") is None and not s["note"], s["note"]); await close(ctx, "hours_color", errs)
+            ctx, pg, errs = await ready("Sun"); await pg.evaluate(slide, 5); await pg.evaluate("sfcT.ahead.nav(32.95, -117.75)"); await pg.wait_for_timeout(500); await pg.evaluate("sfcT.ahead.cur('2026-12-13', 5)"); await pg.evaluate("([f]) => { if (document.querySelector('#hrSlide')) (eval(f))(15); }", [slide]); check("hours_none_under_go_tos_panel", await pg.evaluate("sfcT.ahead.on_screen()") is None); await close(ctx, "hours_nav", errs)
+            ctx, pg, errs = await ready("Sun", on=False); await pg.evaluate(slide, 5); await pg.evaluate(slide, 15); s = await st(pg); check("hours_nothing_moves_while_predictions_are_off", s["tDay"].startswith("Latest") and "redict" not in s["notes"] and "Sun 3 PM" in s["cDay"], [s["tDay"], s["notes"]]); await close(ctx, "hours_shipped", errs)
+
         async def folded():   # the Forecast button that folds the day buttons away (map bars, 0.36.81) names a predicted map's time, and its Now brings today's back
             fc = "[document.querySelector('#btnFc').innerText.replace(/\\s+/g, ' ').trim(), document.querySelector('#btnFc').getAttribute('aria-label'), !document.querySelector('#fcNow').hidden]"
             for k in ("320", "390"):
@@ -345,7 +376,7 @@ async def main():
             ctx, pg, errs = await page(state={**LOOKS[k], "cur": "now", "cross": True}, data=book(held=[2, 9])); await look(pg, GAP); await pick(pg, DAYS[1], "pm"); await pg.screenshot(path=f"{OUT}/look-{k}.png"); low = await pg.evaluate(CONTRAST); check(f"{k}_readable", not low, low)
             await pg.click("#aheadNote button"); await pg.wait_for_timeout(300); await pg.screenshot(path=f"{OUT}/look-{k}-sure.png"); low = await pg.evaluate(CONTRAST); check(f"{k}_how_sure_readable", not low, low); await pg.keyboard.press("Escape"); await pg.evaluate("sfcT.short.tap(32.95, -117.75)"); await pg.wait_for_timeout(300); low = await pg.evaluate(CONTRAST); check(f"{k}_tap_readable", not low, low); await close(ctx, f"look_{k}", errs)
 
-        jobs = {"hidden": hidden, "shelf": shelf, "shown": shown, "gaps": gaps, "names": names, "scale": scale, "missing": missing, "damaged": damaged, "ranges": ranges, "passing": passing, "offline": offline, "renewed": renewed, "going": going, "together": together, "folded": folded, "sure": sure,
+        jobs = {"hidden": hidden, "shelf": shelf, "shown": shown, "gaps": gaps, "names": names, "scale": scale, "missing": missing, "damaged": damaged, "ranges": ranges, "passing": passing, "offline": offline, "renewed": renewed, "going": going, "together": together, "hours": hours, "folded": folded, "sure": sure,
                 **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}}
         gate = asyncio.Semaphore(3)
         async def run(n, f):

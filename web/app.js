@@ -4398,7 +4398,7 @@ const curNext = () => { const today = laDay(new Date()); return [1, 2, 3].map(n 
 async function pickDay(of, iso, part) {   // iso: null for Latest or Now; part: a predicted day's time of day
   const me = ++dayPick, late = () => me !== dayPick, cur = curShown() !== 'off', temps = tempsOn() && S.ov === 'temp', chart = (tempsLook() || {}).day;
   if (of === 'temps' && part) {
-    if (!setAhead(iso, part)) return; if (cur) curPickDay(aheadOn(aSel) ? null : iso, part === 'am' ? 5 : 14);
+    if (!setAhead(iso, part)) return; const h = curSel ? hourOf(curSel.t) : -1; if (cur) curPickDay(aheadOn(aSel) ? null : iso, h >= 0 && (h < 10) === (part === 'am') ? h : part === 'am' ? 5 : 14);   // an hour that already goes with that map stays
   } else if (of === 'temps') {
     const h = iso ? HIST || await loadHist() : null, k = h ? h.days.findIndex(d => d.day === iso) : -1; if (late() || (iso && k < 0)) return;
     await setDay(iso ? k : null); if (late()) return;
@@ -4473,7 +4473,13 @@ function hourSlide(hs, i) {
   return `<div class="hr slide"><button type="button" data-hr="-1" aria-label="Earlier hour"${i > 0 ? '' : ' disabled'}>‹</button><div class="hrmid"><span class="hrname" role="status">${esc(hourName())}</span><input type="range" id="hrSlide" min="0" max="${n}" step="1" value="${slot[Math.max(0, i)]}" aria-label="Hour of the day" aria-valuetext="${esc(hourSays())}" style="--a:${slot[0] ? x(slot[0]) : '0%'};--b:${slot[slot.length - 1] < n ? x(slot[slot.length - 1]) : '100%'}"><div class="hrmarks" aria-hidden="true">${mark(0, '12 AM')}${mark(6, '6')}${mark(12, 'Noon')}${mark(18, '6')}${mark(23, '11 PM')}</div></div><button type="button" data-hr="1" aria-label="Later hour"${i >= 0 && i < hs.length - 1 ? '' : ' disabled'}>›</button></div>`;
 }
 function hourGo(t) {   // the arrows, the strip and the button go to that hour of the day shown; null: Now
-  if (!t || !curSel || laDay(new Date(t)) !== curDayNow()) dayPick++; curSel = t ? { k: t > Date.now() ? 'fc' : 'past', t } : null; if (t) S.curDepth = 0; apply(); hud(); refreshTappedCurrent();
+  if (!t || !curSel || laDay(new Date(t)) !== curDayNow()) dayPick++; curSel = t ? { k: t > Date.now() ? 'fc' : 'past', t } : null; if (t) S.curDepth = 0; hourTemps(t); apply(); hud(); refreshTappedCurrent();
+}
+// The predicted temperatures go along: the morning map before 10 AM, the afternoon one from 10 AM, or the one that day has, always under its own hours' name.
+// A day with neither leaves the temperatures as they were, and Now is today's map.
+function hourTemps(t) {
+  if (!tempsOn() || S.ov !== 'temp') return; const day = t && laDay(new Date(t)), q = t && t > Date.now() ? aheadPart(day, hourOf(t)) : null;
+  if (q) { if (!aSel || aSel.day !== day || aSel.part !== q) setAhead(day, q); } else if (!t && aSel) setDay(null);
 }
 $('#wbShelf').addEventListener('input', e => {   // the shelf isn't drawn again under the finger: only what the hour changes
   const el = e.target; if (el.id !== 'hrSlide') return; const [hs] = hourRow(); if (hs.length < 2) return;
