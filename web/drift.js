@@ -311,7 +311,7 @@ function attach(A) {
   }
   const AHEAD = 15, STEP = 250;
   function nextPass() {
-    const W = D.watch, p = D.pass, v = way(p), len = (p[p.length - 1].t - p[0].t) / 6e4, min = Math.max(5, Math.min(60, Math.round(len))), M = { title: `Next pass`, a: [], red: [], notes: [], nums: '' }, all = [...W.passes, ...(W.passes.includes(p) ? [] : [p])], off = D.over, hereNow = W.now[W.now.length - 1], st = W.state(now()).st, mine = hereNow && st !== 'engine' ? crosses([sample({ lat: hereNow.lat, lon: hereNow.lon, t: 0 })], st === 'lost' || st === 'rough' ? 'last' : 'live').red.filter(q => q.area) : []; M.red = mine;   // the boat's own place stays said while another line is looked at
+    const W = D.watch, p = D.pass, v = way(p), len = (p[p.length - 1].t - p[0].t) / 6e4, min = Math.max(5, Math.min(60, Math.round(len))), M = { title: `Next pass`, a: [], red: [], notes: [], nums: '' }, all = [...W.passes, ...(W.passes.includes(p) ? [] : [p])], off = D.over, hereNow = W.now[W.now.length - 1], st = W.state(now()).st, mine = hereNow && st !== 'engine' ? crosses([sample({ lat: hereNow.lat, lon: hereNow.lon, t: 0 })], st === 'lost' || st === 'rough' ? 'last' : 'live').red.filter(q => q.area) : []; M.red = mine; M.lastClosed = mine.length > 0 && (st === 'lost' || st === 'rough');   // the boat's own place stays said while another line is looked at
     all.forEach((q, i) => drawPass(q, i + 1, i === all.length - 1)); const s = !sure(v, 'boat') ? null : D.routeOver === off && ours() ? D.nav : next(p, v, off), run = s && line(s, v, min), fine = !!s && run.a.length > 1;
     const ways = [['left', off < 0 ? 'Farther left' : 'Left'], ['same', 'Same line'], ['right', off > 0 ? 'Farther right' : 'Right']].map(([k, t]) => btn(k, t, k === (off < 0 ? 'left' : off > 0 ? 'right' : 'same') ? 'on' : '', Math.abs(off) >= 2000 && t.startsWith('Farther'))).join('');
     M.row = ways; M.row2 = btn('go-pass', 'Go to start', 'go', !fine) + btn('back', D.nextHand ? 'Back' : 'End drift'); const moved = off ? `${Math.abs(off).toLocaleString('en-US')} ft ${off < 0 ? 'left' : 'right'}` : 'Same line';
@@ -345,7 +345,22 @@ function attach(A) {
     }
     const M = D.mode === 'plan' ? plan() : D.mode === 'live' ? live(s) : nextPass(); map.getPane('drift').style.opacity = map.getPane('driftTag').style.opacity = M.dim ? .45 : ''; D.said = M;
     if (D.unsaved) M.warn = 'Drift not saved on this device. Reloading may lose progress.' + (M.warn ? ' ' + M.warn : '');
-    tab.hidden = up(); if (!tab.hidden) { const shut = !M.dim && M.red.some(x => x.area || x.gea), t = shut ? 'Closed' : D.mode === 'plan' ? (nearStart() ? 'Start' : 'Drift') : M.dim ? 'No GPS' : s.st === 'drift' && D.mode === 'live' ? `${Math.floor(s.min)} min` : 'Drift'; if (tab.lastChild.textContent !== t) tab.lastChild.textContent = t; tab.classList.toggle('bad', !!M.dim); tab.classList.toggle('shut', shut); tab.setAttribute('aria-label', `Show the drift card${M.dim ? '. No GPS' : shut ? '. The line enters closed water' : ''}`); }
+    tab.hidden = up();
+    if (!tab.hidden) {
+      const last = M.lastClosed || (M.dim && M.red.some(x => x.area && x.atStart));
+      const shut = last || (!M.dim && M.red.some(x => x.area || x.gea));
+      const t = last ? 'Last fix\nClosed\nNo GPS' : shut ? 'Closed' : M.dim ? 'No GPS' : D.unsaved ? 'Not\nsaved'
+        : D.mode === 'plan' ? (nearStart() ? 'Start' : 'Drift') : s.st === 'drift' && D.mode === 'live' ? `${Math.floor(s.min)} min` : 'Drift';
+      if (tab.lastChild.textContent !== t) {
+        tab.lastChild.textContent = t;
+        tab.firstElementChild.style.display = t.includes('\n') ? 'none' : '';
+        tab.lastChild.style.whiteSpace = 'pre-line';
+        tab.lastChild.style.lineHeight = last ? '12px' : '';
+      }
+      tab.classList.toggle('bad', !shut && !!(M.dim || D.unsaved)); tab.classList.toggle('shut', !!shut);
+      const cue = last ? '. No GPS. Last position in closed water' : M.dim ? '. No GPS' : shut ? '. The line enters closed water' : '';
+      tab.setAttribute('aria-label', `Show the drift card${cue}${D.unsaved ? '. Drift not saved' : ''}`);
+    }
     if (!up()) { tagGuess(); return; }
     if (!card.querySelector('.dpc')) { put = {}; card.innerHTML = '<div class="dpc" aria-live="off"><div class="pos"><b id="dpT"></b><span id="dpSeg" role="group" aria-label="Minutes"></span><button class="x" type="button" data-dp="x" aria-label="Close">×</button></div><div id="dpN" class="nums"></div><div id="dpR"></div><canvas id="dpC" role="img"></canvas><p id="dpS"></p><p id="dpW" class="warn" aria-live="polite"></p><div id="dpO"></div><div id="dpA"><div class="row" id="dpB"></div><div class="row" id="dpB2"></div></div><p id="dpF" class="fine"></p></div>'; }
     set('#dpT', M.title); set('#dpSeg', M.seg ? [15, 30, 60].map(m => `<button type="button" data-dp="m${m}" aria-label="${m} minutes" aria-pressed="${D.min === m}">${m}${D.min === m ? '<i>min</i>' : ''}</button>`).join('') : ''); set('#dpN', M.nums || '');
