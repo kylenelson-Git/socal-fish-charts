@@ -5,7 +5,6 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from mimetypes import guess_type
 from pathlib import Path
-import struct
 import unittest
 from urllib.parse import urlsplit
 
@@ -35,12 +34,12 @@ def fixtures():
     times = [(BASE + timedelta(hours=3 * i)).isoformat() for i in range(-1, 33)]
 
     def packed(value):
-        return "i16:" + base64.b64encode(struct.pack("<h", value) * cells).decode()
+        return base64.b64encode(bytes([value]) * cells).decode()
 
     return {
         "/data/app.json": {
             "built": built, "grid": grid, "range": [50, 75],
-            "temp": packed(6400), "depth": packed(190),
+            "temp": "t8:" + packed(90), "depth": "q8:" + packed(62),
             "contFm": [], "iso": [], "brk": [], "land": [], "buoys": [],
             "rings": [], "sdays": [], "days": [BASE.date().isoformat()],
             "headline": {"h1": "Test chart", "lede": "", "buoyEnd": ""},
