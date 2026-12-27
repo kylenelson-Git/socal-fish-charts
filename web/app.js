@@ -8392,8 +8392,12 @@ function condOf(e, ll, when, c) {   // the readings c, just taken for this place
 function formWhen(f) {
   // The same Pacific minute occurs twice in fall. Keep the original instant while the box is unchanged.
   const v = $('#lfTime').value;
-  if (Number.isFinite(f.timeAt) && v === toLocalInput(f.timeAt)) return f.timeAt;
+  const initial = Number.isFinite(f.timeAt) ? toLocalInput(f.timeAt) : '';
+  if (initial && v === initial) return f.timeAt;
   const t = laInputMs(v);
+  // Minute edits within the second 1 AM hour stay on the same side of the clock change.
+  if (initial && v.slice(0, 13) === initial.slice(0, 13) && Number.isFinite(t) &&
+      toLocalInput(f.timeAt - 36e5) === initial && toLocalInput(t + 36e5) === v) return t + 36e5;
   return Number.isFinite(t) && toLocalInput(t) === v ? t : NaN;   // no matching minute during the spring jump
 }
 const myMarkNear = ll => { let b = null; for (const m of marks) { const d = nmBetween(ll, L.latLng(m.lat, m.lon)); if (d <= .25 && (!b || d < b.d)) b = { name: m.name, d }; } return b; };   // My spots only, never friends'
