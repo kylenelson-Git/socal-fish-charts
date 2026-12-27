@@ -126,7 +126,54 @@ async function refresh(r, manual = true) {
   pending.shift()(r);
   return job;
 }
+async function changedChart(before, after, signal = true) {
+  await openChart(3);
+  D.stats = before;
+  const job = refreshAll();
+  pending.shift()(Response.json({...chart(4), built: new Date().toISOString(), stats: after}));
+  if (!signal) await refresh(Response.json({...chart(5), built: new Date(now + 1000).toISOString(), stats: before}), false);
+  finish();
+  await job;
+  assert.match(message, /Chart updated/);
+  assert.doesNotMatch(message, /New temps|about every hour/);
+  assert.match(message, /Couldn’t check warnings, forecasts and wind/);
+}
 const cases = {
+  async unchangedObservations() {
+    const day = {fromSharp: '2028-12-29'};
+    await changedChart(day, day);
+    assert.match(message, /7 days old/);
+  },
+  async intentionalReissue() {
+    await changedChart({fromSharp: '2029-01-05'}, {fromSharp: '2029-01-01'});
+    assert.match(message, /4 days old/);
+    assert.equal(D.stats.fromSharp, '2029-01-01');
+  },
+  async blendOnly() {
+    await changedChart({fromSharp: '2029-01-05'}, {src: 'blend', blendDay: '2029-01-03'});
+    assert.match(message, /blend.*2 days old/i);
+  },
+  async noObservationDate() {
+    await changedChart(undefined, undefined);
+    assert.match(message, /age unknown/i);
+  },
+  async impossibleObservationDay() {
+    await changedChart({}, {fromSharp: '2028-11-31'});
+    assert.match(message, /age unknown/i);
+  },
+  async futureObservationDay() {
+    await changedChart({}, {fromSharp: '2029-01-06'});
+    assert.match(message, /age unknown/i);
+  },
+  async sameDayAgain() {
+    const same = {fromSharp: '2029-01-05'};
+    await changedChart(same, same);
+    assert.match(message, /today/i);
+  },
+  async finalChartWins() {
+    await changedChart({fromSharp: '2028-12-29'}, {fromSharp: '2029-01-05'}, false);
+    assert.match(message, /7 days old/);
+  },
   async savedFallbackMessage() {
     await openChart(2, true);
     const job = refreshAll();
@@ -212,8 +259,9 @@ const cases = {
     await openChart(3);
     assert.equal(tempsLook().days, 0);
     assert.equal(chartNewest(), true);
+    D.stats = {fromSharp: '2029-01-01'};
     const job = refreshAll();
-    pending.shift()(Response.json({...chart(4), built: new Date().toISOString()}));
+    pending.shift()(Response.json({...chart(4), built: new Date().toISOString(), stats: {fromSharp: '2029-01-02'}}));
     finish();
     await job;
     assert.equal(todayTemp()(1, 2), 75);
