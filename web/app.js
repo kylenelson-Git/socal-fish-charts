@@ -12486,6 +12486,19 @@ function useChart(chart) {
   if (!D.chl && S.ov === 'chl') S.ov = 'temp';
   creditWater(); copyYears();
 }
+function updateChart(chart) {
+  let fresh = false;
+  const ok = !chart.saved;
+  if (ok) chartOkAt = Date.now();
+  if (chart.data.built !== D.built && (ok || Date.parse(chart.data.built) > Date.parse(D.built))) {
+    if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
+    useChart(chart);
+    buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); fresh = true;
+    { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
+  }
+  loadBad = false; dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again
+  return { fresh, ok };
+}
 async function load() {
   let checked = false;
   const harbors = pullWhole('data/spots.json').then(r => r.json());
@@ -12494,7 +12507,10 @@ async function load() {
   const slow = setTimeout(() => { if (!D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
   try {
     const [a, b] = await Promise.all([pullWhole('data/app.json', { cache: 'no-cache' }).then(chartFrom), harbors]);
-    if (D) return false;   // a concurrent load has already opened the chart
+    if (D) {   // Startup and Refresh overlapped. Update the chart without starting the app twice.
+      if (Date.parse(a.data.built) < Date.parse(D.built)) return { fresh: false, ok: false };
+      return updateChart(a);
+    }
     SP = b; useChart(a);
     checked = !a.saved; if (checked) chartOkAt = Date.now();
     if (S.port >= SP.ports.length) S.port = 0;
@@ -12518,24 +12534,16 @@ async function load() {
   if (NATIVE) mirrorHome();
   planInit();
   setTimeout(() => { bkLast(); bkNudge(); }, 9000);   // after the log has loaded
-  return checked;
+  return { fresh: checked, ok: checked };
 }
 // fresh data while the app stays open (NOAA data is rebuilt every 2 hours)
 let lastRefresh = Date.now();
 async function refreshData(all) {   // all: Refresh, which asks for the forecasts and tides itself
-  if (!D) { const checked = !!(await load()); return { fresh: checked, ok: checked }; }   // v0.18.4: the first load failed: try it again (this used to answer "Up to date")
+  if (!D) return (await load()) || { fresh: false, ok: false };   // v0.18.4: the first load failed: try it again (this used to answer "Up to date")
   lastRefresh = Date.now(); let fresh = false, ok = true;
   try {
     const chart = await chartFrom(await fetch('data/app.json', { cache: 'no-cache' }));
-    ok = !chart.saved;
-    if (ok) chartOkAt = Date.now();
-    if (chart.data.built !== D.built && (ok || Date.parse(chart.data.built) > Date.parse(D.built))) {
-      if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
-      useChart(chart);
-      buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); fresh = true;
-      { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
-    }
-    loadBad = false; dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again
+    ({ fresh, ok } = updateChart(chart));
   } catch (e) { ok = false; /* offline: keep what we have */ }
   await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
   return { fresh, ok };
