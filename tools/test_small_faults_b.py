@@ -20,6 +20,7 @@ def local_only(route):
         marker = "window.sfcT = {"
         assert source.count(marker) == 1
         source = source.replace(marker, marker + """
+            tripWindows: Safety.windows, planAdvisories,
             windDays(T) {
                 W = {T, t:T.map(t => new Date(t).toISOString()), built:new Date(T[0]).toISOString()};
                 S.mode = 'wind';
@@ -100,6 +101,24 @@ class Phone(unittest.TestCase):
         self.assertIn("old forecast", p.inner_text("#wxLabel").lower())
         self.assertIn("Dec 11", days.inner_text())
         self.assertIn("Dec 12", days.inner_text())
+
+    def test_trip_hours_on_older_phones(self):
+        result = self.p.evaluate("""() => {
+            const hour = 3600000, sun = {rise:6 * hour, set:17 * hour};
+            const departure = 5 * hour, back = 14 * hour, now = hour;
+            const legs = [{from:departure, to:back, zone:'PZZ655'}];
+            const at = Array.prototype.at, hasOwn = Object.hasOwn;
+            try {
+                Array.prototype.at = Object.hasOwn = undefined;
+                const trip = sfcT.tripWindows(sun, departure, back, now);
+                const list = sfcT.planAdvisories(sun, [], false, departure, now, {...trip, legs});
+                return [trip.ranges, list.routeMissing];
+            } finally {
+                Array.prototype.at = at;
+                Object.hasOwn = hasOwn;
+            }
+        }""")
+        self.assertEqual(result, [[[4 * 3600000, 17 * 3600000]], False])
 
 
 if __name__ == "__main__":

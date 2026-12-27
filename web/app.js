@@ -1279,7 +1279,7 @@ const Safety = (() => {
     else if (interval(departure,sun?.set)) add(departure-H,sun.set);
     const ranges = [];
     for (const [a,b] of spans.sort((p,q)=>p[0]-q[0])) {
-      const prior = ranges.at(-1);
+      const prior = ranges[ranges.length - 1];
       if (!prior || a > prior[1]) ranges.push([a,b]);
       else prior[1] = Math.max(prior[1],b);
     }
@@ -5647,8 +5647,8 @@ function planAdvisories(sun,spots,bayOnly,start,now=Date.now(),travel) {
   const strong=new Set([...direct,...z,...(plan.open||[]).map(ll=>planZone(ll,z)).filter(k=>k!=='bay'&&k!=='unknown')]);
   const strongPlan=plan.day?{...plan,...plan.day}:plan;
   const mine=new Set([...z,...direct]), legs=Array.isArray(plan.legs)?plan.legs:[];
-  const routeMissing=!bayOnly&&(!plan.trip||!legs.length||legs[0]?.from!==plan.departure||legs.at(-1)?.to!==plan.back||
-    legs.some((l,i)=>!l?.zone||!Object.hasOwn(MZ,l.zone)||!Number.isFinite(l.from)||!Number.isFinite(l.to)||l.to<=l.from||
+  const routeMissing=!bayOnly&&(!plan.trip||!legs.length||legs[0]?.from!==plan.departure||legs[legs.length - 1]?.to!==plan.back||
+    legs.some((l,i)=>!l?.zone||!Object.prototype.hasOwnProperty.call(MZ,l.zone)||!Number.isFinite(l.from)||!Number.isFinite(l.to)||l.to<=l.from||
       (i>0&&l.from!==legs[i-1]?.to)));
   const scope={zones:mine,direct,legs,routeMissing,unknown:!ZONES||zs.includes('unknown')||!z.length};
   const list=[],seen=new Set();
