@@ -658,10 +658,11 @@ function copyYears() {
   const c = colorLook(), y = s => +(/^20\d\d/.exec(s || '') || [0])[0], now = (D && y(D.built)) || new Date().getFullYear();
   for (const [id, n] of [['#cyear', c && c.year], ['#cyear2', KELP && y(KELP.to)]]) { const el = $(id); if (el) el.textContent = n || now; }
 }
-// the newest water color look's age by the temperatures' own rule (tempsLook). Its days come without a year ("Dec 19"): the last one that isn't ahead of today
+// Resolve a yearless color day against the build, allowing one day ahead of Pacific time as before.
 function colorLook() {
   const d = D && D.chl && D.chl.days && D.chl.days[D.chl.days.length - 1], m = /^(\w{3}) (\d+)$/.exec(d || ''), k = m ? MON.indexOf(m[1]) : -1; if (k < 0) return null;
-  const y = +laParts(new Date()).year, iso = n => `${n}-${String(k + 1).padStart(2, '0')}-${m[2].padStart(2, '0')}`, year = daysSince(iso(y)) < -1 ? y - 1 : y, days = daysSince(iso(year));
+  const end = dayFrom(laDay(new Date(D.built)), 1), md = `${String(k + 1).padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  const year = +end.slice(0, 4) - (md > end.slice(5) ? 1 : 0), days = daysSince(`${year}-${md}`);
   return { year, days: Math.max(0, days), old: days >= 2, late: days >= 3 };
 }
 const chlDay = i => D.chl.days[i] + (D.chl.est && D.chl.est[i] ? ` (${D.chl.est[i]}, estimated calibration)` : '');
@@ -12211,7 +12212,7 @@ async function load() {
   const slow = setTimeout(() => { if (!D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
   try {
     const [a, b] = await Promise.all([pullWhole('data/app.json', { cache: 'no-cache' }).then(chartFrom), harbors]);
-    if (D) return false;   // a concurrent load has already opened the chart
+    if (D) return updateChart(a);   // a concurrent load has already opened the chart
     SP = b; useChart(a);
     checked = !a.saved; if (checked) chartOkAt = Date.now();
     if (S.port >= SP.ports.length) S.port = 0;
@@ -12226,7 +12227,7 @@ async function load() {
     const wet = [loadCurrents(), loadNow()]; loadTides(); loadForecast(); loadAlerts(); loadCatches(); wetGo(wetIn = soon(Promise.allSettled(wet), 45000)); farAgain(); wetIn.then(() => { wetHere = true; if (form && !form.fast) refreshCond(); pendFinish(); }); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
   } catch (e) {
-    console.error(e); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
+    console.error(e); if (document.body.dataset.ready === '1') return { fresh: false, ok: false };   // another try got through meanwhile
     loadBad = true; wetGo();
     toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
     try { renderAlerts(); } catch (err) { console.error(err); $('#stamp').textContent = 'Couldn’t load today’s data'; }   // a saved warning at once, then what's new
@@ -12235,27 +12236,33 @@ async function load() {
   if (NATIVE) mirrorHome();
   planInit();
   setTimeout(() => { bkLast(); bkNudge(); }, 9000);   // after the log has loaded
-  return checked;
+  return { fresh: checked, ok: checked };
+}
+function updateChart(chart) {
+  const delta = Date.parse(chart.data.built) - Date.parse(D.built);
+  if (delta < 0) return { fresh: false, ok: false, older: !chart.saved };
+  const ok = !chart.saved;
+  if (ok) chartOkAt = Date.now();
+  else if (delta > 0) chartOkAt = 0;   // the previous check was for a different build
+  if (delta > 0) {
+    if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
+    useChart(chart);
+    buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend();
+    { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
+  }
+  loadBad = false; dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again
+  return { fresh: delta > 0, ok };
 }
 // fresh data while the app stays open (NOAA data is rebuilt every 2 hours)
 let lastRefresh = Date.now();
 async function refreshData(all) {   // all: Refresh, which asks for the forecasts and tides itself
-  if (!D) { const checked = !!(await load()); return { fresh: checked, ok: checked }; }   // v0.18.4: the first load failed: try it again (this used to answer "Up to date")
-  lastRefresh = Date.now(); let fresh = false, ok = true;
+  if (!D) return load();
+  lastRefresh = Date.now(); let result = { fresh: false, ok: false };
   try {
-    const chart = await chartFrom(await fetch('data/app.json', { cache: 'no-cache' }));
-    ok = !chart.saved;
-    if (ok) chartOkAt = Date.now();
-    if (chart.data.built !== D.built && (ok || Date.parse(chart.data.built) > Date.parse(D.built))) {
-      if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
-      useChart(chart);
-      buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); fresh = true;
-      { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
-    }
-    loadBad = false; dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again
-  } catch (e) { ok = false; /* offline: keep what we have */ }
+    result = updateChart(await chartFrom(await fetch('data/app.json', { cache: 'no-cache' })));
+  } catch (e) { /* offline: keep what we have */ }
   await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
-  return { fresh, ok };
+  return result;
 }
 // ↻ Refresh: everything new, right now. Home-screen apps have no reload button, and boats come back into signal after hours away.
 // Gets the newest temps, buoys, currents, warnings, forecasts and live wind, sends saved feedback, and installs a newer app if there is one.
@@ -12266,7 +12273,8 @@ function refreshAll() {
   refreshing = (async () => {
     if (navigator.onLine === false) { toast('No signal. Showing what’s saved on your phone.', 4000); return; }
     toast('Refreshing…', 0); const t0 = Date.now();
-    const [{ fresh, ok }, newApp] = await Promise.all([refreshData(true), swCheck(), loadMarine(true), loadLive(true), loadForecast(true), loadTides()]);
+    const [{ fresh, ok, older }, newApp] = await Promise.all([refreshData(true), swCheck(), loadMarine(true), loadLive(true), loadForecast(true), loadTides()]);
+    if (older) { toast('The server sent an older chart. Keeping the newer one on this phone.', 5000); return; }
     if (!ok) { toast('Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.', 5000); return; }
     fbFlush(); tidePrefetch(); crewPoll(true);
     if (newApp) { toast('Getting the newest version of the app…', 6000); return; }   // it reloads itself when ready
