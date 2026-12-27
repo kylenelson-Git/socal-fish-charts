@@ -858,6 +858,47 @@ class Bottom3D(unittest.TestCase):
         self.assertIsNone(out["offscreen"])
         print("PICK", json.dumps(out), flush=True)
 
+    def test_close_view_zoom_floor(self):
+        floor = 3 * 10.34 / 40
+        result = self.js("""floor => {
+          const o = grid(41,41,()=>200,{minZoom:floor});
+          const initial = start(o), low = v.look({zoom:.1});
+          const p = v.at(20.75,21.25), hit = v.pick(p.x,p.y);
+          const expected = project(o,{...low,zoom:floor},20.75,21.25,200);
+          // The same ground offset on the wide grid at the transition.
+          const wide = project({...o,mx:100*40/10.34,my:100*40/10.34},
+              {...low,zoom:3},20+.75*10.34/40,20+1.25*10.34/40,200);
+          const high = v.look({zoom:12}).zoom;
+          v.look({zoom:1});
+          c.dispatchEvent(new WheelEvent('wheel',{deltaY:500}));
+          const wheel = v.look().zoom;
+          v.look({zoom:.8});
+          c.dispatchEvent(new KeyboardEvent('keydown',{key:'-'}));
+          return {initial,low,high,p,hit,expected,wide,wheel,key:v.look().zoom};
+        }""", floor)
+        self.assertEqual((result["initial"]["zoom"], result["high"]), (1, 8))
+        for zoom in (result["low"]["zoom"], result["wheel"], result["key"]):
+            self.assertAlmostEqual(zoom, floor)
+        for axis, value in (("x", 20.75), ("y", 21.25)):
+            self.assertAlmostEqual(result["p"][axis], result["expected"][axis], delta=.01)
+            self.assertAlmostEqual(result["p"][axis], result["wide"][axis], delta=.01)
+            self.assertAlmostEqual(result["hit"][axis], value, delta=.01)
+        self.js("() => v.look({zoom:1})")
+        cdp = self.ctx.new_cdp_session(self.page)
+        for kind, span in (("touchStart", 72), ("touchMove", 27), ("touchEnd", 0)):
+            cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
+                dict(x=195 + i * span, y=230, id=i+2) for i in (-1, 1) if span]})
+            self.js("() => ready()")
+        self.assertAlmostEqual(self.js("() => v.look().zoom"), floor)
+
+    def test_invalid_zoom_floors_use_default(self):
+        bounds = self.js("""() => [0,-1,1.1,NaN,Infinity,'0.6',null,1].map(minZoom=>{
+          if (window.v) {v.free(); c.replaceWith(c=c.cloneNode());}
+          start(grid(9,9,()=>200,{minZoom}));
+          return v.look({zoom:0}).zoom;
+        })""")
+        self.assertEqual(bounds, [1] * 8)
+
     def test_mouse_wheel_keyboard_and_look_limits(self):
         initial = self.js("() => start(grid(41,31))")
         self.page.mouse.move(195, 275)
