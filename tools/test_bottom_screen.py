@@ -12,6 +12,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+from statistics import median
 import re
 from threading import Thread
 from urllib.parse import urlsplit
@@ -414,6 +415,340 @@ async def resources(browser, base):
         }"""), "each visit must create and remove its own canvas"
 
 
+LAYER_FIXTURE = """
+() => {
+    const lat0 = 68, lat1 = 70, lon0 = -121, lon1 = -119, w = 9, h = 9;
+    const d = new Float32Array(w * h).fill(300);
+    d[4 * w + 4] = NaN;
+    const grid = {d, w, h, lat0, lat1, lon0, lon1, mx: 10000, my: 10000, missing: 1};
+    const mercator = lat => Math.asinh(Math.tan(lat * Math.PI / 180));
+    const north = mercator(lat1), south = mercator(lat0);
+    const toSample = (_, {lat, lng}) => ({
+        x: (lng - lon0) * (w - 1) / (lon1 - lon0),
+        y: (north - mercator(lat)) * (h - 1) / (north - south),
+    });
+    const toLatLng = (_, x, y) => ({
+        lat: Math.atan(Math.sinh(north - (north - south) * y / (h - 1))) * 180 / Math.PI,
+        lng: lon0 + (lon1 - lon0) * x / (w - 1),
+    });
+    const paintSamples = [];
+    const terrain = {skin(options) {
+        paintSamples.push([options.color(1, 1, 300), options.color(2, 1, 300)]);
+        return new ImageData(w, h);
+    }};
+    const first = toLatLng(grid, 1, 1);
+    const names = [
+        {name: "Paper Bank", latlng: first},
+        {name: "Paper Point", latlng: toLatLng(grid, 3, 2)},
+        {name: "Hidden Canyon", latlng: toLatLng(grid, 5, 3)},
+        {name: "Outside Town", latlng: toLatLng(grid, 6, 3)},
+        {name: "South Town", note: "Invented Mexico note", latlng: toLatLng(grid, 2, 6)},
+    ];
+    const area = {name: "Paper reserve", rule: "Test reserve rule", noTake: true,
+        rings: [[[69, -121], [69.6, -121], [69.6, -120], [69, -120]]]};
+    const data = {
+        doubt: [[68.3, -120.8, 68.9, -120.1]], names, border: [],
+        depth: {color: () => [10, 80, 150], range: [120, 900], ramp: "blue"},
+        temp: {color: v => [v, 110, 205], range: [58, 72], ramp: "red",
+            day: "Dec 25", credit: "Test thermal sensors",
+            sample: ({lng}) => lng < -120.6 ? 61 : null},
+        areas: [area],
+        mpaAt: ({lat, lng}) => lat > 69 && lng < -120.5 ? area : null,
+        inMexico: ({lat}) => lat < 69,
+        mexicoNote: "Invented Mexico note",
+        depthText: (feet, uncertain) => uncertain ? "Depth uncertain" : "Depth " + feet + " ft",
+    };
+    window.layerFixture = {
+        grid, data, paintSamples,
+        create() {
+            return window.SFCBottomLayer.create({
+                terrain, data, signal: new AbortController().signal, toSample, toLatLng,
+            });
+        },
+    };
+}
+"""
+
+
+@asynccontextmanager
+async def test_layer(browser, base):
+    context = await browser.new_context(service_workers="block", viewport={"width": 390, "height": 844})
+    try:
+        page = await context.new_page()
+        origin = urlsplit(base).netloc
+        shell = base + "_bottom_layer_test"
+
+        async def local(route):
+            url = urlsplit(route.request.url)
+            if route.request.url == shell:
+                await route.fulfill(content_type="text/html", body="<html><body></body></html>")
+            elif url.scheme == "http" and url.netloc == origin:
+                await route.continue_()
+            else:
+                await route.abort()
+
+        await page.route("**/*", local)
+        await page.goto(shell, timeout=60000)
+        await page.evaluate(LAYER_FIXTURE)
+        loaded = await page.evaluate("""url => new Promise(resolve => {
+            const script = document.createElement('script');
+            script.src = url;
+            script.onload = () => resolve(typeof window.SFCBottomLayer?.create === 'function');
+            script.onerror = () => resolve(false);
+            document.head.appendChild(script);
+        })""", base + "bottomlayer.js")
+        assert loaded, "the local bottom layer has no callable create interface"
+        yield page
+    finally:
+        await context.close()
+
+
+async def doubt_mask(browser, base):
+    async with test_layer(browser, base) as page:
+        result = await page.evaluate("""() => {
+            const fixture = layerFixture;
+            const layer = fixture.create();
+            const partial = layer.prepare(fixture.grid);
+            fixture.data.doubt = [[67.9, -121.1, 70.1, -118.9]];
+            const all = fixture.create().prepare(fixture.grid);
+            return {doubt: partial.doubt, partial: partial.allUncertain, all: all.allUncertain};
+        }""")
+        assert not result["partial"] and result["all"], result
+        assert len(result["doubt"]) == 1, result
+        x0, y0, x1, y1 = result["doubt"][0]
+        assert abs(x0 - .8) < .01 and abs(x1 - 3.6) < .01, result
+        # Derived independently from the inverse Gudermannian at the fixture latitudes.
+        assert abs(y0 - 4.4907) < .03 and abs(y1 - 6.8466) < .03, result
+
+
+async def layer_colors(browser, base):
+    async with test_layer(browser, base) as page:
+        result = await page.evaluate("""() => {
+            const {paintSamples, grid, create} = layerFixture;
+            const layer = create();
+            const prepared = layer.prepare(grid);
+            const depth = layer.paint(grid, prepared, 'depth').key;
+            const temp = layer.paint(grid, prepared, 'temp').key;
+            return {paintSamples, depth, temp};
+        }""")
+        assert result["paintSamples"] == [[[10, 80, 150], [10, 80, 150]],
+                                           [[61, 110, 205], [150, 150, 150]]], result
+        assert "900" in result["depth"]["high"] and "ft" in str(result["depth"]), result
+        assert "Dec 25" in result["temp"]["title"], result
+        assert "58" in result["temp"]["low"] and "72" in result["temp"]["high"], result
+
+
+LAYER_VIEW = """
+() => {
+    const {grid, create} = layerFixture;
+    const layer = create();
+    const prepared = layer.prepare(grid);
+    const stage = document.createElement('div');
+    const canvas = document.createElement('canvas');
+    const overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const labels = document.createElement('div');
+    stage.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#12202a';
+    overlay.setAttribute('width', '390'); overlay.setAttribute('height', '844');
+    labels.style.cssText = overlay.style.cssText = 'position:absolute;inset:0';
+    stage.append(canvas, overlay, labels);
+    document.body.append(stage);
+    let offset = 0, point;
+    const view = {
+        at: (x, y) => ({x: 36 + x * 42 + offset, y: 160 + y * 72,
+            hidden: x > 4.5 && x < 5.5, out: x > 5.5}),
+        pick: () => point,
+    };
+    const mounted = layer.mount({canvas, view, grid, prepared, overlay, labels});
+    const draw = () => mounted.render({width: 390, height: 844, avoid: []});
+    draw();
+    window.layerView = {
+        names() {
+            return [...labels.querySelectorAll('.b3dLabel')].map(name => ({
+                text: name.textContent, transform: name.style.transform,
+            }));
+        },
+        turn() { offset = 20; draw(); },
+        pick(x, y) { point = {x, y}; return mounted.pick(70, 250); },
+    };
+}
+"""
+
+
+async def projected_names(browser, base):
+    async with test_layer(browser, base) as page:
+        await page.evaluate(LAYER_VIEW)
+        result = await page.evaluate("""() => {
+            const before = layerView.names();
+            layerView.turn();
+            return {before, after: layerView.names()};
+        }""")
+        before = result["before"]
+        assert 2 <= len(before) <= 8, result
+        names = {a["text"]: a["transform"] for a in before}
+        assert "Paper Bank" in names and "Paper Point" in names, names
+        assert not any("Hidden" in name or "Outside" in name for name in names), names
+        assert all("Invented Mexico note" in name for name in names if "South Town" in name), names
+        after = {a["text"]: a["transform"] for a in result["after"]}
+        assert names["Paper Point"] and names["Paper Point"] != after["Paper Point"], result
+
+
+async def area_pick(browser, base):
+    async with test_layer(browser, base) as page:
+        await page.evaluate(LAYER_VIEW)
+        results = await page.evaluate("""() =>
+            [layerView.pick(1, 1), layerView.pick(2, 7), layerView.pick(3, 1)]
+        """)
+        protected, mexico, depth = results
+        assert protected["title"] == "Paper reserve" and protected["text"] == "Test reserve rule", results
+        assert "Invented Mexico note" in (mexico["title"] + " " + mexico["text"]), results
+        assert "Depth 300 ft" in (depth["title"] + " " + depth["text"]), results
+
+
+TIMING_FIXTURE = """
+async () => {
+    const actual = window.SFCBottom3D;
+    const screen = window.SFCBottomScreen;
+    if (typeof screen?.open !== 'function' || typeof window.SFCBottomLayer?.create !== 'function')
+        return {unmeasured: 'The complete screen and layer are needed for timing.'};
+
+    const viewSize = 193;
+    const d = new Float32Array(viewSize * viewSize);
+    for (let row = 0; row < viewSize; row++)
+        for (let col = 0; col < viewSize; col++)
+            d[row * viewSize + col] = 300 + row * 3 + 30 * Math.sin(col / 12);
+    const grid = {d, w: viewSize, h: viewSize, lat0: 32.34, lat1: 33.0,
+        lon0: -119.0, lon1: -118.22, mx: 74080, my: 74080, missing: 0};
+    const frame = window.requestAnimationFrame.bind(window);
+    const originalFrame = window.requestAnimationFrame;
+    let depthReady, firstFrame, settleFirst, finishTurn, view, lookTime = 0;
+    let draws = 0, turning = false;
+    const costs = [];
+    const first = new Promise(resolve => { settleFirst = resolve; });
+    const turns = new Promise(resolve => { finishTurn = resolve; });
+    const boxes = (lat, lng) => [[[lat, lng], [lat + .07, lng], [lat + .07, lng + .08],
+        [lat, lng + .08], [lat, lng]]];
+    const data = {
+        getDepth() {}, doubt: [],
+        depth: {color: feet => [25, 100 + Math.round(feet / 30), 160],
+            range: [300, 900], ramp: "linear-gradient(to right, #32add0, #2366ae)"},
+        temp: null,
+        names: [[32.81, -118.77], [32.80, -118.53], [32.73, -118.49], [32.70, -118.72],
+            [32.63, -118.47], [32.64, -118.80], [32.57, -118.56], [32.54, -118.68]]
+            .map(([lat, lng], index) => ({latlng: {lat, lng}, name: "Test " + (index + 1),
+                note: lat < 32.58 ? "Test boundary note" : undefined})),
+        areas: [
+            {name: "Test reserve A", rule: "Test rule A", noTake: true, rings: boxes(32.69, -118.64)},
+            {name: "Test reserve B", rule: "Test rule B", noTake: false, rings: boxes(32.58, -118.55)},
+        ],
+        border: [[32.58, -118.95], [32.58, -118.26]],
+        inMexico: point => point.lat < 32.58, mexicoNote: "Test boundary note",
+        mpaAt: () => null, depthText: () => "Depth 300 ft", loadAreas: async () => [],
+    };
+    function advance() {
+        const start = performance.now();
+        view.look({turn: 30 + (costs.length + 1) * .75});
+        lookTime = performance.now() - start;
+    }
+    function contentReady() {
+        const hint = document.querySelector('#b3dAreaHint');
+        const terrain = document.querySelector('#b3dCanvas');
+        const names = [...document.querySelectorAll('#b3dLabels .b3dLabel')]
+            .filter(label => !label.hidden && label.getClientRects().length);
+        return hint && !hint.hidden && hint.getClientRects().length &&
+            terrain?.getClientRects().length && names.length >= 2;
+    }
+    window.requestAnimationFrame = callback => frame(timestamp => {
+        const before = draws;
+        const started = performance.now();
+        callback(timestamp);
+        const cost = performance.now() - started;
+        if (draws === before) return;
+        if (turning) {
+            costs.push(cost + lookTime);
+            if (costs.length === 36) {
+                turning = false;
+                finishTurn();
+            } else {
+                advance();
+            }
+        } else if (firstFrame === undefined && contentReady()) {
+            // The next frame boundary follows the first complete paint opportunity.
+            firstFrame = null;
+            frame(() => {
+                firstFrame = performance.now() - depthReady;
+                settleFirst();
+            });
+        }
+    });
+    window.SFCBottom3D = {
+        ...actual,
+        gather: async () => {
+            depthReady = performance.now();
+            return grid;
+        },
+        view(canvas, options) {
+            view = actual.view(canvas, {...options, onmove: () => {
+                options.onmove();
+                draws++;
+            }});
+            return view;
+        },
+    };
+    const timeLimit = new Promise(resolve => setTimeout(() => resolve(false), 12000));
+    try {
+        screen.open({
+            latlng: {lat: 32.67, lng: -118.61}, name: "Trial Bank",
+            returnFocus: document.querySelector('#markIt'),
+            host: {openCredits() {}, showGoTo() {}, formatPosition: () => "Trial Bank"},
+            data,
+        });
+        if (!await Promise.race([first.then(() => true), timeLimit]))
+            return {unmeasured: 'No complete terrain, name and area frame was observed.'};
+        turning = true;
+        advance();
+        if (!await Promise.race([turns.then(() => true), timeLimit]))
+            return {unmeasured: 'Fewer than 36 turning frames were observed.'};
+        const overlayStillInView = contentReady();
+        if (!overlayStillInView)
+            return {unmeasured: 'The name or area overlay moved out of view during the turn.'};
+        return {first: firstFrame, costs};
+    } finally {
+        screen.close('app');
+        window.requestAnimationFrame = originalFrame;
+        window.SFCBottom3D = actual;
+    }
+}
+"""
+
+
+async def render_budget(browser, base):
+    trials = []
+    for trial in range(1, 4):
+        async with app(browser, base) as (page, _):
+            await tap_place(page)
+            await page.add_style_tag(url=base + "bottomscreen.css")
+            for name in ("bottom3d.js", "bottomscreen.js"):
+                await page.add_script_tag(url=base + name)
+            assert await page.evaluate("typeof window.SFCBottomScreen?.open === 'function'"), (
+                "first picture and turn budget unmeasured: screen open is unavailable"
+            )
+            await page.add_script_tag(url=base + "bottomlayer.js")
+            cdp = await page.context.new_cdp_session(page)
+            try:
+                await cdp.send("Emulation.setCPUThrottlingRate", {"rate": 4})
+                result = await page.evaluate(TIMING_FIXTURE)
+            finally:
+                await cdp.send("Emulation.setCPUThrottlingRate", {"rate": 1})
+            assert "unmeasured" not in result, result
+            assert len(result["costs"]) == 36, result
+            first, turning = result["first"], median(result["costs"])
+            trials.append((first, turning))
+            print(f"3-D 4× trial {trial}: first picture {first:.1f} ms, "
+                  f"middle of 36 turns {turning:.2f} ms ({browser.version})", flush=True)
+    assert min(first for first, _ in trials) < 1500, trials
+    assert min(turning for _, turning in trials) < 12, trials
+
+
 TESTS = {
     "01-shipped-off": shipped_off,
     "01-readout-entry": readout_entry,
@@ -422,11 +757,16 @@ TESTS = {
     "03-dialog-and-history": dialog_and_history,
     "04-camera-and-wide-grid": width_and_loading,
     "05-partial-depth": partial_depth,
+    "06-mercator-doubt-mask": doubt_mask,
+    "07-map-color-sampling": layer_colors,
+    "08-projected-public-names": projected_names,
+    "09-area-mexico-depth-tap": area_pick,
     "10-width-and-credits": credits,
     "11-north-reduced-motion": north_reduced_motion,
     "12-app-transition": app_transition,
     "13-readable-contrast": contrast,
     "14-disposal": resources,
+    "15-render-budget": render_budget,
 }
 
 
