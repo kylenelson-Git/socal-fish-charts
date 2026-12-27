@@ -73,3 +73,25 @@ api.fine(grid, 8);
 console.log('Horizontal edge decisions', hits.edge);
 assert.equal(hits.edge, 8 * W);
 """)
+    check(r"""
+const api = water(src);
+const colors = Uint8ClampedArray.from({length: 768}, (_, i) => i % 251);
+let reads = 0;
+const lut = new Proxy(colors, {get(a, i) {
+  if (typeof i === 'string' && /^\d+$/.test(i)) reads++;
+  return a[i];
+}});
+const v = Float32Array.from(grid.v, (t, i) => i % 37 ? t / 100 : NaN);
+const backing = new Uint8ClampedArray(size * 4 + 8).fill(14);
+const out = backing.subarray(4, -4);
+const args = {v, W, lo: 56.2, hi: 58.5, lut, out};
+assert.equal(api.paint(args), out);
+console.log('Flat palette reads', reads);
+assert.equal(reads, colors.length);
+// An all-inclusive band exercises the general path with the same opacity.
+const reference = api.paint({...args, lut: colors, band: [-Infinity, Infinity],
+                             out: new Uint8ClampedArray(out.length).fill(14)});
+assert.deepEqual(out, reference);
+assert(backing.subarray(0, 4).every(t => t === 14));
+assert(backing.subarray(-4).every(t => t === 14));
+""")

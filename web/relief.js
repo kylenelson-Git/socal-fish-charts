@@ -254,6 +254,25 @@ const level = (l, dim) => Math.round(dim * Math.tanh(l / dim)), SOFT = {};   // 
 // o: { v (sheet's numbers, for every pixel, or one for each 2×2 of them), W, lo, hi, lut (256 colors), band ([from, to] or null: the rest is dimmed), light, dim (the darkest and the brightest it may get), sea (or null), out }: the tile's RGBA
 function paint(o) {
   const { v, W, lo, hi, lut, band, light, sea } = o, n = W * W, px = o.out, sp = hi - lo || 1, two = v.length < n, w = W >> 1, dim = o.dim || 100, soft = SOFT[dim] || (SOFT[dim] = Int8Array.from({ length: 161 }, (_, i) => level(i - 100, dim)));
+  // On a flat tile each palette entry always paints the same four bytes.
+  // Use the same byte order for both views and leave masked RGB values alone.
+  if (!band && !light && !sea && v.length === n && n > 256 && lut.length === 768 &&
+      px instanceof Uint8ClampedArray && !(px.byteOffset % 4) && px.length >= n * 4 &&
+      Number.isFinite(lo) && Number.isFinite(hi)) {
+    const palette = new Uint32Array(256), bytes = new Uint8ClampedArray(palette.buffer);
+    const pixels = new Uint32Array(px.buffer, px.byteOffset, n);
+    for (let j = 0; j < 256; j++) {
+      for (let c = 0; c < 3; c++) bytes[4 * j + c] = LIT[25600 + lut[3 * j + c]];
+      bytes[4 * j + 3] = 255;
+    }
+    for (let i = 0; i < n; i++) {
+      const t = v[i];
+      if (t !== t) { px[i * 4 + 3] = 0; continue; }
+      const k = Math.round((t - lo) / sp * 255);
+      pixels[i] = palette[k < 0 ? 0 : k > 255 ? 255 : k];
+    }
+    return px;
+  }
   for (let i = 0, p = 0; i < n; i++, p += 4) { const t = v[two ? ((i / W | 0) >> 1) * w + (i % W >> 1) : i]; if (t !== t) { px[p + 3] = 0; continue; }
     let a = 255; if (sea) { const x = i % W; if (x && x < W - 1 && i >= W && i < n - W) { a = sea[i - W - 1] + sea[i - W] + sea[i - W + 1] + sea[i - 1] + sea[i] + sea[i + 1] + sea[i + W - 1] + sea[i + W] + sea[i + W + 1]; a = a === 9 ? 255 : a * 255 / 9 | 0; } else a = sea[i] ? 255 : 0; if (!a) { px[p + 3] = 0; continue; } }
     let k = Math.round((t - lo) / sp * 255); k = (k < 0 ? 0 : k > 255 ? 255 : k) * 3; const L = light ? (soft[light[i] + 100] + 100) * 256 : 25600;
