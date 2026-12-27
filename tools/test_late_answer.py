@@ -153,6 +153,10 @@ const cases = {
     await changedChart({fromSharp: '2029-01-05'}, {src: 'blend', blendDay: '2029-01-03'});
     assert.match(message, /blend.*2 days old/i);
   },
+  async blendWithSharpMetadata() {
+    await changedChart({}, {src: 'blend', blendDay: '2028-12-31', fromSharp: '2029-01-05'});
+    assert.match(message, /blend.*5 days old/i);
+  },
   async noObservationDate() {
     await changedChart(undefined, undefined);
     assert.match(message, /age unknown/i);
