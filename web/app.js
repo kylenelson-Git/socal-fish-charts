@@ -713,12 +713,12 @@ function fitSync() {   // refit; the depth tiles redraw only when the rounded ra
 const fitSoon = () => { clearTimeout(fitT); fitT = setTimeout(fitSync, 260); };
 const chartOpNow = () => reliefOn() ? (S.chartOpR || 0) : S.chartOp;   // Relief hides the chart unless it's turned up; the other styles keep their own setting
 let D = null, temp = null, chlNow = null, chlAge = null, depth = null, SP = { spots: [], ports: [] };
-// CH: the chart itself, the same every day: grid, coastline (land, rings), fathom lines and rough depths. It comes with the day's data (D). When that is refused
+// CH: the chart itself, the same every day: grid, coastline (land, rings), fathom lines and rough depths. It comes with the day's data (D). While the day is unavailable
 // it comes from data/chart.json, a file of the app's own (tools/chart_file.py), so the names, the coastline and the depth lines stay. No temperatures are in it
 let CH = null, chartAsk = null;
 const setChart = c => { CH = c; G = c.grid; depth = sampler(unpack(c.depth), 1, -1); };
 const chartAlone = () => chartAsk || (chartAsk = pullWhole('data/chart.json').then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }).then(c => {
-  if (CH) return; setChart(c); if (harborsIn) { buildLines(); buildMarkers(); detailCheck(); rdFresh(); } }).catch(e => console.warn('chart.json', e)).finally(() => { chartAsk = null; }));   // (late: what's on the map already is drawn again with it)
+  if (CH) return; setChart(c); buildLines(); if (harborsIn) buildMarkers(); detailCheck(); redrawChartReadout(); }).catch(e => console.warn('chart.json', e)).finally(() => { chartAsk = null; }));   // (late: what's on the map already is drawn again with it)
 // a water-color day's label: "Dec 13", or "Dec 13 (Aqua, estimated calibration)" when that day is mostly from a satellite on its usual match (chl.est, big_chl.py, Dec 15, 2026)
 // the newest water color look's age by the temperatures' own rule (tempsLook). Its days come without a year ("Dec 19"): the last one that isn't ahead of today
 function colorLook() {
@@ -2607,7 +2607,7 @@ function showReadout(ll, spot = null, buoy = null) {
     ${S.mode === 'wind' ? wxReadout(ll) : ''}
     <dl>
       <dt>Depth</dt><dd id="rdDepth">${depthHtml}</dd>
-      <dt>Water</dt><dd id="rdWater"><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span>${t != null ? ` <span class="rdday">${esc(tapDay(ll))}</span>` : ''} <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : bajaTempHere(ll.lat, ll.lng) ? `${esc(bajaSrc())} for ${esc(lab(BT.day))}; no buoy this far south to check it${Math.abs(bajaTieAt(ll.lat, ll.lng)) >= .3 ? `; eased ${bajaTieAt(ll.lat, ll.lng) > 0 ? 'up' : 'down'} ${Math.abs(bajaTieAt(ll.lat, ll.lng)).toFixed(1)}°F to meet the buoy-tuned chart at the border` : ''}` : tempsBlend() ? `NASA’s blend tuned to the buoys through ${esc(D.headline.buoyEnd)}; no sharp map today, so it’s smoother than usual` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span></dd>
+      <dt>Water</dt><dd id="rdWater"><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span>${t != null ? ` <span class="rdday">${esc(tapDay(ll))}</span>` : ''} <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : bajaTempHere(ll.lat, ll.lng) ? `${esc(bajaSrc())} for ${esc(lab(BT.day))}; no buoy this far south to check it${Math.abs(bajaTieAt(ll.lat, ll.lng)) >= .3 ? `; eased ${bajaTieAt(ll.lat, ll.lng) > 0 ? 'up' : 'down'} ${Math.abs(bajaTieAt(ll.lat, ll.lng)).toFixed(1)}°F to meet the buoy-tuned chart at the border` : ''}` : tempsBlend() ? `NASA’s blend tuned to the buoys through ${esc(D.headline.buoyEnd)}; no sharp map today, so it’s smoother than usual` : D ? `best guess, buoys through ${esc(D.headline.buoyEnd)}` : ''}</span></dd>
       <dt>Current</dt><dd id="rdCur">${currentAtTap(ll)}</dd>
       ${C && C.D && C.D.length ? (() => { const rows = C.D.map(g => { const d = curDesc(curAtDepth(ll.lat, ll.lng, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean);
         return rows.length ? `<dt class="xr">Below</dt><dd id="rdCurDeep" class="xr">${esc(rows.join(' · '))}<br><span class="fine">NOAA’s ocean model, not measured. ${esc(deepNote().split('. ')[1] || '')}</span></dd>` : ''; })() : ''}
@@ -12209,6 +12209,17 @@ async function pullWhole(u, opt) {
     return new Response(new Blob(got), { status: r.status, headers: r.headers });
   } finally { clearTimeout(t); }
 }
+function setHarbors(b) {
+  SP = b;
+  const first = !harborsIn; harborsIn = true; if (S.port >= SP.ports.length) S.port = boatWas.port = 0; if (first) door.tell('idle', { kind: 'setting', id: 'port' });
+  keepWaters();
+  mapToPort();
+  // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
+  const opts = SP.ports.map((p, i) => i).sort((a, b) => SP.ports[b].lat - SP.ports[a].lat).map(i => `<option value="${i}">${esc(SP.ports[i].n)}</option>`).join('');
+  $('#port').innerHTML = opts; $('#port2').innerHTML = opts;
+  $('#planPort').innerHTML = opts; $('#planPort').value = S.port; planPortUI();
+  $('#port').value = $('#port2').value = S.port;
+}
 async function load(refresh = false) {
   let forecast, fresh = false;
   const harbors = pullWhole('data/spots.json').then(r => r.json());
@@ -12220,23 +12231,23 @@ async function load(refresh = false) {
       fresh = r.headers.get('X-SFC-Saved') == null;
       return chartFrom(r);
     }).catch(e => { if (e.no) return null; throw e; }), harbors]);
-    D = a; if (D) setChart(D); else if (!CH) await soon(chartAlone(), 4000); SP = b;   // (4 seconds at most: a later one is drawn when it comes)
+    D = a; if (D) setChart(D); else if (!CH) await soon(chartAlone(), 4000);   // (4 seconds at most: a later one is drawn when it comes)
     if (D) { creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); }
     if (!D) { /* not included: the person's own things, the charts, tides and warnings go on without it */ } else if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
-    const first = !harborsIn; harborsIn = true; if (S.port >= SP.ports.length) S.port = boatWas.port = 0; if (first) door.tell('idle', { kind: 'setting', id: 'port' });
-    keepWaters(); loadBad = false;
-    mapToPort();
-    // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
-    const opts = SP.ports.map((p, i) => i).sort((a, b) => SP.ports[b].lat - SP.ports[a].lat).map(i => `<option value="${i}">${esc(SP.ports[i].n)}</option>`).join('');
-    $('#port').innerHTML = opts; $('#port2').innerHTML = opts;
-    $('#planPort').innerHTML = opts; $('#planPort').value = S.port; planPortUI();
-    $('#port').value = $('#port2').value = S.port;
+    loadBad = false; setHarbors(b);
     if (CH) buildLines(); buildMarkers(); if (D) buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); if (D) renderToday(); else paintStamp(); planFormUI(); computeRange(); apply(); water.redraw(); drawBorder(); redrawChartReadout();
     const wet = [loadTides(), loadCurrents(), loadNow()]; forecast = loadForecast(refresh); if (!refresh) loadAlerts(); loadCatches(); soon(Promise.allSettled(wet), 15000).then(pendFinish); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
   } catch (e) {
     console.error(e); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
     loadBad = true;
+    if (!CH) chartAlone();
+    // The harbor list and the chart can arrive in either order. Neither holds up the warning.
+    harbors.then(b => {
+      if (D || harborsIn) return;
+      setHarbors(b); buildMarkers(); renderSpots(); drawBorder(); loadPlaces(); redrawChartReadout();
+      homeHook('ready');
+    }).catch(err => console.warn('spots.json', err));
     toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
     try { renderAlerts(); } catch (err) { console.error(err); $('#stamp').textContent = 'Couldn’t load today’s data'; }   // a saved warning at once, then what's new
     homeHook('ready'); if (!refresh) loadAlerts(); loadStorms(); if (mfAsked) loadMarine();

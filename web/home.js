@@ -642,8 +642,8 @@ window.sfcHomeStart = A => {
     const el = $('#line'), l = dataReady && portSet() ? lineCells(true) : null;
     const no = dataReady && A.noSea ? A.noSea() : '';   // today's ocean data isn't included: the picture's place says why, and the button leads to where that changes
     if (no) { const b = retryBtn(); b.hidden = false; if (!retrying) b.textContent = { signin: 'Sign in', plan: 'See plans' }[A.seaNo.app] || 'Open Account'; }
-    else if (failed && !dataReady) { retryBtn().hidden = false; if (!retrying) retryBtn().textContent = 'Try again'; } else if ($('#homeRetry')) $('#homeRetry').hidden = true;
-    if (failed && !dataReady) { el.innerHTML = '<span class="hwait hfail">Couldn’t load today’s data. The map still works.</span>'; el.setAttribute('aria-label', ''); return; }
+    else if (failed) { retryBtn().hidden = false; if (!retrying) retryBtn().textContent = 'Try again'; } else if ($('#homeRetry')) $('#homeRetry').hidden = true;
+    if (failed && !no) { el.innerHTML = '<span class="hwait hfail">Couldn’t load today’s data. The map still works.</span>'; el.setAttribute('aria-label', ''); return; }
     if (!l) { el.innerHTML = `<span class="hwait">${dataReady ? (portSet() ? 'No harbor picked' : 'Pick your home port to see the wind, waves, water and next tide.') : 'Loading today’s readings…'}</span>`; el.setAttribute('aria-label', ''); return; }
     el.setAttribute('aria-label', l.sentence);
     el.innerHTML = l.cells.map(c => `<span class="hcell${c.warn ? ' hwarnc' : ''}"><span class="hlab">${esc(c.label)}</span><b class="hval">${c.gust ? `<span class="hrange">${esc(c.value)}</span> <small class="hgust">${esc(c.gust)}</small>` : esc(c.value)}</b><span class="hsub${c.old ? ' old' : ''}">${esc(c.sub)}</span>${c.sub2 ? `<span class="hsub hsub2">${esc(c.sub2)}</span>` : ''}</span>`)
