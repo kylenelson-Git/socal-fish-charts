@@ -94,11 +94,24 @@ def moon_results(days, phases, midnights, phone_zone):
     source = (Path(__file__).resolve().parents[1] / 'web/app.js').read_text(encoding='utf-8')
     # Run the production calculation and the Plan's moon rendering in isolation.
     # The rest of the app's weather, tide and map inputs are unnecessary here.
-    moon = re.search(r'^function moon\(date\).*?^}', source, re.M | re.S).group()
-    helpers = '\n'.join(re.findall(r'^const (?:esc|TZ|partsFmt|laParts|laDay|dayNoon) = .*$', source, re.M))
-    plan_day = re.search(r'^  const day = dayNoon\(planDay\),.*$', source, re.M).group()
-    plan_moon = re.search(r'dayStr: planDay,.*?\bmo: (.*?), pick,', source).group(1)
-    plan_output = source.split('  when.push(`Moon:', 1)[1].split('  const bb =', 1)[0]
+    def between(left, right):
+        start = source.index(left)
+        return source[start:source.index(right, start)]
+
+    # The web build can join consecutive declarations and rename shadowed locals.
+    moon = between('function moon(date)', 'let tideData')
+    if 'const dayNoon =' in source:
+        helpers = '\n'.join(re.findall(r'^const (?:esc|TZ|partsFmt|laParts|laDay|dayNoon) = .*$', source, re.M))
+    else:
+        helpers = 'const ' + ','.join(between(start, end) for start, end in (
+            ('esc=', ',icon='), ('TZ=', ',fmtClock='), ('partsFmt=', ',laMin='),
+            ('dayNoon=', ',dayWk='),
+        )) + ';'
+    plan_day = 'const ' + re.search(r'\bday\s*=\s*dayNoon\(planDay\).*?isToday\s*=\s*ahead\d*\s*===\s*0', source).group() + ';'
+    plan_moon = re.search(r'dayStr:\s*planDay,.*?\bmo:\s*(.*?),\s*pick,', source).group(1)
+    plan_output = between('when.push(`Moon:', 'const bb')
+    tide_row = between('function renderTides()', 'moonTxt')
+    tide_moon = re.search(r'\bmo\s*=\s*(.*?)[,;]\s*(?:const )?$', tide_row).group(1)
     script = f"""
 {helpers}
 {moon}
@@ -114,14 +127,29 @@ function estimate(iso, kind) {{
     name: at(event).name
   }};
 }}
-function plan(iso, pick) {{
-  const today = laDay(new Date(iso)), planDay = today;
+function plan(iso, pick, selected) {{
+  const now = Date.parse(iso), today = laDay(new Date(now)), planDay = selected || today;
 {plan_day}
-  const P = {{ mo: {plan_moon}, pick }}, when = [];
-  when.push(`Moon:{plan_output}
+  const P = {{ mo: {plan_moon}, pick, day, isToday }}, when = [];
+  {plan_output}
   return {{ day: planDay, when }};
 }}
+// Compare both display paths to an independently chosen instant, including
+// Pacific date changes and the two occurrences of the repeated fall hour.
+const checks = [];
+for (const iso of [...midnights, '2041-01-08T08:00:00Z', '2027-03-14T09:59:59Z',
+                   '2027-03-14T10:00:00Z', '2027-11-07T08:30:00Z', '2027-11-07T09:30:00Z']) {{
+  const now = new Date(iso), today = laDay(now), tide = {tide_moon};
+  for (const date of [today, '2027-01-01', '2041-07-04']) {{
+    const expected = moon(date === today ? now : new Date(date + 'T20:00:00Z'));
+    const actual = plan(iso, 'Halibut', date).when[0];
+    const label = m => `Moon: ${{m.name}}, ${{Math.round(m.lit * 100)}}% lit.`;
+    const ok = actual === label(expected) && (date !== today || actual === label(tide));
+    checks.push(ok ? null : `${{iso}} for ${{date}} expected ${{label(expected)}} got ${{actual}}`);
+  }}
+}}
 console.log(JSON.stringify({{
+  checks,
   lit: days.map(iso => moon(new Date(iso)).lit * 100),
   phases: phases.map(([iso, kind]) => estimate(iso, kind)),
   plans: midnights.map(iso => [plan(iso, 'Halibut'), plan(iso, 'Bluefin tuna')])
@@ -185,6 +213,10 @@ def main():
                 plan_errors.append(f'{iso} {pick} Plan {got}')
     print(f'Plan across Pacific midnight — {2 * len(MIDNIGHTS) - len(plan_errors)}/{2 * len(MIDNIGHTS)} passed')
     failures.extend(plan_errors)
+    checks = pacific['checks']
+    assert len(checks) == 3 * (len(MIDNIGHTS) + 5)
+    print(f"Moon on today's and selected dates — {checks.count(None)}/{len(checks)} passed")
+    failures.extend(error for error in checks if error)
     if pacific != tokyo:
         failures.append('The readings differ between Pacific and Tokyo device clocks')
 
