@@ -14,9 +14,9 @@
 }
 #b3dCanvas { touch-action: none; }
 #b3dScreen #toast { position: static; grid-column: 1 / -1; max-width: 100%; }
-#b3dOverlay, #b3dLabels, #b3dPin { pointer-events: none; }
-.night.red #b3dStage canvas { filter: brightness(.55); }
-.night.red.autonight #b3dStage canvas { filter: brightness(.7); }
+#b3dOverlay, #b3dOverlay *, #b3dLabels, #b3dPin { pointer-events: none; }
+.night.red :is(#b3dCanvas, #b3dOverlay) { filter: brightness(.55); }
+.night.red.autonight :is(#b3dCanvas, #b3dOverlay) { filter: brightness(.7); }
 #b3dPin {
   position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%;
   background: #fc3f89; border: 2px solid #fff; box-shadow: 0 0 0 1.5px #101b24;

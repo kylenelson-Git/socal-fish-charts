@@ -12,7 +12,7 @@
 // #b3dScreen is the modal dialog, named by #b3dTitle. Header: #b3dBack,
 // #b3dTitle, #b3dPlace and #b3dGoTo. Controls: #b3dDepth, #b3dTemp,
 // #b3dNorth and its #b3dNeedle. #b3dTempReason explains a disabled mode.
-// #b3dStage holds #b3dCanvas, #b3dOverlay (area and border drawing),
+// #b3dStage holds #b3dCanvas, #b3dOverlay (pointer-transparent SVG in CSS pixels),
 // #b3dLabels (repeated .b3dLabel elements and .b3dLeader lines), and #b3dPin.
 // Key: #b3dKey, #b3dKeyTitle, #b3dKeyRamp, #b3dKeyLow, #b3dKeyHigh.
 // Lines: #b3dStatus (loading and depth availability), #b3dRetry (button),
@@ -163,7 +163,7 @@ function screenElement() {
   root.setAttribute('aria-labelledby', 'b3dTitle');
   root.innerHTML = `
     <div id="b3dStage">
-      <canvas id="b3dOverlay" aria-hidden="true"></canvas>
+      <svg id="b3dOverlay" aria-hidden="true"></svg>
       <div id="b3dLabels"></div>
       <span id="b3dPin" hidden></span>
     </div>
@@ -340,10 +340,12 @@ function open({latlng, name, returnFocus, host, data}) {
   }
 
   function layout() {
-    if (signal.aborted || !view) return;
+    if (signal.aborted) return;
     const bounds = stage.getBoundingClientRect();
     width = bounds.width;
     height = bounds.height;
+    overlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    if (!view) return;
     avoid = [];
     for (const node of root.querySelectorAll('.b3dBar, .b3dControls, #b3dKey, #b3dTempReason, #b3dWarning, #toast, .b3dBottom, #credCard')) {
       const box = node.getBoundingClientRect();
@@ -352,9 +354,6 @@ function open({latlng, name, returnFocus, host, data}) {
         top: box.top - bounds.top, bottom: box.bottom - bounds.top
       });
     }
-    const pw = Math.round(width * devicePixelRatio), ph = Math.round(height * devicePixelRatio);
-    if (overlay.width !== pw) overlay.width = pw;
-    if (overlay.height !== ph) overlay.height = ph;
     view.size();
     render();
   }
@@ -505,6 +504,7 @@ function open({latlng, name, returnFocus, host, data}) {
       attributes: true, attributeFilter: ['hidden', 'class']});
   }
   syncApp();
+  layout();
   resize.observe(stage);
   resize.observe(find('.b3dTop'));
   resize.observe(find('.b3dBottom'));
