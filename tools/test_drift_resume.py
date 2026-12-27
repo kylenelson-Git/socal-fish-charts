@@ -73,6 +73,25 @@ class Map(DriftPage):
         return s
 
 
+class ToolbarMap(Map):
+    async def route(self, route):
+        url = route.request.url.split("?")[0]
+        if url == self.base + "data/app.json":
+            return await route.fulfill(json={
+                "built": "2026-12-11T19:00:00Z", "days": ["2026-12-09"], "sdays": [],
+                "stats": {"fromSharp": "2026-12-09"}, "range": [60, 75], "buoys": [],
+                "headline": {"h1": "Fixture", "lede": "", "buoyEnd": "Dec 11"},
+                "grid": {"lat0": 33, "lon0": -119, "res": 1, "nx": 2, "ny": 2},
+                "temp": "t8:RkZGRg==", "depth": "q8:LS0tLQ==", "land": [], "rings": [], "contFm": [],
+            })
+        if url == self.base + "data/spots.json":
+            return await route.fulfill(json={"ports": [{"n": "Fixture Harbor", "lat": 33.5,
+                                                       "lon": -118.5}], "spots": []})
+        if url.startswith((self.base + "data/", self.base + "tiles/")) and url != self.base + "data/mpa.json":
+            return await route.fulfill(status=404)
+        await super().route(route)
+
+
 async def first_guess(a):
     await a.start()
     await a.fix(O, .6, 90)
@@ -297,6 +316,31 @@ async def folded(a):
         assert all(word in label.lower() for word in ("last", "closed", "no gps")), label
     assert await button.evaluate("e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight")
     await a.press("#driftBack")
+    assert await a.words("#dpR") == warning
+
+
+async def folded_toolbar(a):
+    await a.series()
+    await a.tick(68)
+    warning = await a.words("#dpR")
+    assert "was inside Box at its last position" in warning
+    await a.dp("x")
+    page = a.page
+    button = page.locator("#driftBack")
+    wind = page.locator("#modes [data-mode=wind]")
+    assert " ".join((await a.words("#driftBack")).split()) == "Last fix Closed No GPS"
+    assert "Last position in closed water" in await button.get_attribute("aria-label")
+    assert await button.evaluate("e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight")
+    assert await page.evaluate("[innerWidth, innerHeight, devicePixelRatio]") == [390, 844, 2]
+    drift, bar, target = [await el.bounding_box() for el in (button, page.locator("#views"), wind)]
+    assert min(drift["width"], drift["height"]) >= 44
+
+    # Tap the exposed row coordinates so an overlay can’t be scrolled out of the way by the harness.
+    right = min(target["x"] + target["width"], bar["x"] + bar["width"])
+    await page.touchscreen.tap((target["x"] + right) / 2, target["y"] + target["height"] / 2)
+    assert await wind.get_attribute("aria-selected") == "true", "Wind tap did not reach the map toolbar"
+    assert drift["y"] >= bar["y"] + bar["height"], (drift, bar)
+    await button.tap()
     assert await a.words("#dpR") == warning
 
 
@@ -545,7 +589,7 @@ async def legacy_quota_clock(a):
     await assert_new_clock_fix(a, old)
 
 
-CASES = (first_guess, ages, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded,
+CASES = (first_guess, ages, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded, folded_toolbar,
          expiry_other_tab, expiry_renewed, stale_undo, stale_undo_before_fix, stale_checkpoint, stale_end_undo, clock_second_reload, quota_undo, quota_clock,
          stale_clock_undo, reloaded_clock_undo, equal_clock_checkpoint, legacy_quota_clock)
 
@@ -557,15 +601,16 @@ async def run(base, cases):
         print("Chromium", browser.version)
         for case in cases:
             ctx = await browser.new_context(service_workers="block", is_mobile=True, has_touch=True,
+                                            device_scale_factor=2 if case == folded_toolbar else 1,
                                             reduced_motion="reduce", timezone_id="America/Los_Angeles")
             await ctx.route("**/*", lambda r: r.abort())
             await ctx.route_web_socket("**/*", lambda ws: ws.close())
             page = await ctx.new_page()
             page.set_default_timeout(7000)
-            a = Map(page, base)
+            a = (ToolbarMap if case == folded_toolbar else Map)(page, base)
             if case == first_guess:
                 a.areas = [area("Channel", .00108, .00129)]
-            elif case == folded:
+            elif case in (folded, folded_toolbar):
                 a.areas = [area("Box", -.0016, .0016)]
             try:
                 await a.open(chart_only=True)
