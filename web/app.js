@@ -2649,9 +2649,9 @@ const farOut = ll => {   // the zones' shapes have rough holes around the island
   return [[0, 0], [.017, 0], [-.017, 0], [0, .02], [0, -.02], [.012, .014], [.012, -.014], [-.012, .014], [-.012, -.014]].every(([a, b]) => zoneAt(L.latLng(ll.lat + a, ll.lng + b)) === null); };
 const farRow = ll => { const on = farOut(ll); return `<div id="rdZone" class="mxrow"${on ? '' : ' hidden'}>${on ? '<i class="ic ic-alert" aria-hidden="true"></i> <strong>Warnings not checked here</strong><span class="fine">: this is past the coastal forecast zones, and the app has no warnings for it. Check NOAA’s offshore forecast.</span>' : ''}</div>`; };
 const farAgain = () => { const z = $('#rdZone'); if (z && rdArgs && !$('#readout').hidden) z.outerHTML = farRow(rdArgs[0]); };   // the zones or the chart came in after the panel opened
-function showReadout(ll, spot = null, buoy = null) {
-  const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
-  const pinOff = spot?.id && areaIssue(ll, areaFish());   // a built-in spot that's closed or unconfirmed gets no directions
+function showReadout(ll, spot = null, buoy = null, fromSpots = false) {
+  const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0; baitClose(); rdArgs = [ll, spot, buoy, fromSpots];   // same: an open panel drawn again (another fish picked), so the map stays put
+  const pinOff = spot?.id && ((fromSpots && !MPAS) || areaIssue(ll, areaFish()));   // a built-in spot that's closed or unconfirmed gets no directions
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
   const t = tempBy(ll), [c] = paintedAt(chlNow, 'chl', ll);
@@ -2667,7 +2667,7 @@ function showReadout(ll, spot = null, buoy = null) {
     ${inMexico(ll) ? '<div class="mxrow"><i class="ic ic-flag" aria-hidden="true"></i> <strong>Mexican waters</strong><span class="fine">: each person needs a Mexican fishing permit (CONAPESCA). ' + MX_PAPERS + ' Mexican rules apply, not California’s.</span></div>' : ''}
     ${farRow(ll)}${areaRow(ll, spot)}
     ${(() => { if (!MPAS) { loadMpa(true); return '<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
-      const a = mpaAt(ll), all = a && !a.noTake ? areasAt(ll) : [a];   // the closure around Anacapa and the conservation area under it each have a rule: both show
+      const a = mpaAt(ll), all = fromSpots ? areaRules(ll) : a && !a.noTake ? areasAt(ll) : [a];   // the closure around Anacapa and the conservation area under it each have a rule: both show
       return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '<i class="ic ic-ban" aria-hidden="true"></i>' : '<i class="ic ic-alert" aria-hidden="true"></i>'} ${all.map(x => `Inside <strong>${esc(x.name)}</strong>: ${esc(x.rule)}${x.rule.endsWith('.') ? '' : '.'}`).join('<br>')} These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</div>` : ''; })()}
     <div id="rdOld">${rdOldHtml = rdOldNote(ll, t)}</div>
     <div class="sh" id="rdNums">${rdHtml = rdNums(ll, t)}</div>
@@ -4391,27 +4391,47 @@ $('#port2').onchange = e => setPort(e.target.value);
 /* Plan's Spots (spec: "Six interface improvements", part 6; Kyle, Dec 23): a row is one big button that shows the spot on the map, and Go to beside it.
    A place in Mexican waters or a protected area never stands here without its note, and a closed or unconfirmed one says why and leaves Go to out.
    Run times are the straight line at the boat's own speed; a place inside a bay is farther by water, and says so. Tests: tools/test_spots_page.py */
-function spotNote(ll, off) {   // plain text: the word and the reason, the area and its rule, Mexican waters
-  const a = MPAS ? mpaAt(ll) : null, area = a ? `${off ? 'inside' : 'Inside'} ${a.name}: ${a.rule}` : '';
-  return [off ? `${off.word} · ${area || off.why.replace(/\.$/, '')}` : area, inMexico(ll) ? MX_PERMIT : ''].filter(Boolean).map(t => t + '.');
+const areaRules = ll => {
+  const all = areasAt(ll), no = all.find(a => a.noTake);
+  return no ? [no, ...all.filter(a => a !== no && (!a.type || /closure/i.test(a.type)))] : all;
+};
+function spotNote(ll, off) {
+  const notes = areaRules(ll).map(a => `Inside ${a.name}: ${a.rule}`);
+  if (inGroundfishArea(ll)) {
+    if (off && GEA_TARGETS.has(areaFish())) notes.unshift(off.why);
+    else notes.push(geaCaution);
+  }
+  if (off) notes[0] = `${off.word} · ${notes[0] || off.why}`;
+  if (inMexico(ll)) notes.push(MX_PERMIT);
+  return notes.map(t => /[.!?]$/.test(t) ? t : t + '.');
+}
+function spotWater(s, t, tt) {   // today's two maps meet in the strip blended by withBaja
+  if (t == null || !BT || s.lat > BT.top) return '';
+  const main = tt.chart(s.lat, s.lon) != null;
+  if (main && (s.lat >= G.lat0 + SEAM || BT.f(s.lat, s.lon) == null)) return '';
+  const date = day => day ? lab(day) : 'date unknown';
+  return main && s.lat > G.lat0 ? `Water: chart ${date(tempsLook()?.day)} and Baja ${date(BT.day)}` : `Water: Baja ${date(BT.day)}`;
 }
 function renderSpots() {
+  const focused = document.activeElement?.closest('#spotList button');
   const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
   const tt = todayTemp(), rows = visibleSpots().map(s => ({ s, ll: L.latLng(s.lat, s.lon), t: tt ? tt(s.lat, s.lon) : null })).map(r => ({ ...r, d: pp ? nmBetween(pp, r.ll) : 0 })).sort((a, b) => a.d - b.d);
-  const cur = s => { if (bayAt(s.lat, s.lon)) return 'Bay: tide sets the flow'; if (!C) return ''; const cd = curDesc(curAt(s.lat, s.lon, 'now')); return cd ? `Current ${curShort(cd)}` : ''; };   // Dec 15 review: the radar reads the ocean, not a bay
+  const cur = s => { if (bayAt(s.lat, s.lon)) return 'Bay: tide sets the flow'; if (!C && !BC) return ''; const cd = curDesc(curAt(s.lat, s.lon, 'now')); return cd ? `Current ${curShort(cd)}` : ''; };   // Dec 15 review: the radar reads the ocean, not a bay
   $('#spotList').innerHTML = rows.map(({ s, ll, d, t }) => { const o = areaIssue(ll, areaFish()), dep = spotDep(s), far = bayAt(s.lat, s.lon) ? ' · by water it’s farther' : '';
-    const lines = [pp ? `${d.toFixed(1)} nm · ${runTxt(d)}${far}${dep ? ` · ${dep}` : ''}` : dep, cur(s)].filter(Boolean);
-    return `<li${o ? ' class="spot-off"' : ''}><button type="button" class="sprow" data-spot="${esc(s.id)}"><span class="spa"><b class="spn">${esc(s.n)}</b>${lines.map(l => `<span class="spl">${esc(l)}</span>`).join('')}</span><span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span>${spotNote(ll, o).map(n => `<span class="spl spnote">${esc(n)}</span>`).join('')}</button>${o ? '' : `<button type="button" class="spgo" data-nav="${esc(s.id)}" aria-label="Go to ${esc(s.n)}"><i class="ic ic-go" aria-hidden="true"></i><span>Go to</span></button>`}</li>`; }).join('');
+    const lines = [pp ? `${d.toFixed(1)} nm · ${runTxt(d)}${far}${dep ? ` · ${dep}` : ''}` : dep, cur(s), spotWater(s, t, tt)].filter(Boolean);
+    return `<li${o ? ' class="spot-off"' : ''}><button type="button" class="sprow" id="spot-view-${esc(s.id)}" data-spot="${esc(s.id)}"><span class="spa"><b class="spn">${esc(s.n)}</b>${lines.map(l => `<span class="spl">${esc(l)}</span>`).join('')}</span><span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span>${spotNote(ll, o).map(n => `<span class="spl spnote">${esc(n)}</span>`).join('')}</button>${o || !MPAS ? '' : `<button type="button" class="spgo" id="spot-go-${esc(s.id)}" data-nav="${esc(s.id)}" aria-label="Go to ${esc(s.n)}"><i class="ic ic-go" aria-hidden="true"></i><span>Go to</span></button>`}</li>`; }).join('');
   spotsNote(rows.length);
+  if (focused) (document.getElementById(focused.id) || document.getElementById('spot-view-' + focused.dataset.nav))?.focus();
 }
 function spotsNote(n = visibleSpots().length) {
   const port = SP.ports[S.port], t = tempsLook();
-  $('#spotsNote').textContent = port ? `${n} spots, nearest first from ${port.n}. Tap one to see it on the map.${t ? ` Temperatures are from ${t.words}.` : ''} Run times are at ${S.speed || 20} kn in a straight line.${MPAS ? '' : ' The reserve map hasn’t loaded, so these aren’t checked against the no-fishing areas.'}` : '';
+  $('#spotsNote').textContent = port ? `${n} spots, nearest first from ${port.n}. Tap one to see it on the map.${t ? ` ${BT ? 'Main chart temperatures' : 'Temperatures'} are from ${t.words}.` : ''} Run times are at ${S.speed || 20} kn in a straight line.${MPAS ? '' : ' The reserve map hasn’t loaded, so these aren’t checked against the no-fishing areas.'}` : '';
 }
 $('#spotList').addEventListener('click', e => { const n = e.target.closest('button[data-nav]'), b = n || e.target.closest('button[data-spot]'), s = b && SP.spots.find(x => x.id === (n ? n.dataset.nav : b.dataset.spot)); if (!s) return;
+  if (n && (!MPAS || areaIssue(L.latLng(s.lat, s.lon), areaFish()))) { renderSpots(); return; }
   homeHook('show', 'map');   // a step of its own, so Back returns to the list
   if (n) { startNav(L.latLng(s.lat, s.lon), s.s); return; }
-  map.setView([s.lat, s.lon], Math.max(map.getZoom(), 12)); showReadout(L.latLng(s.lat, s.lon), s); sheet(false); });
+  map.setView([s.lat, s.lon], Math.max(map.getZoom(), 12)); showReadout(L.latLng(s.lat, s.lon), s, null, true); sheet(false); });
 
 // ---------- today: tides, sun and moon ----------
 function sunTimes(day, lat, lon) {   // standard solar formulas; returns UTC Dates for civil dawn, sunrise, sunset, civil dusk
@@ -9182,7 +9202,7 @@ function loadBaja(force = false) {
   return bjP;
 }
 function bajaRedraw() {   // everything Baja adds to: temps, lines, the color scale, current arrows, the wind map's coastline
-  wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); }
+  wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); renderSpots(); }
   if (map.hasLayer(curL)) curL.redraw(); else if (curShown() !== 'off') apply();   // (with no radar file, the arrows' layer waits for Baja's)
   if (S.mode === 'wind' && W) windL.repaint(); legend();
 }
