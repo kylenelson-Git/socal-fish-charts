@@ -790,6 +790,7 @@ function open({latlng, name, returnFocus, host, data}) {
   syncApp();
   layout();
   resize.observe(stage);
+  if (toast) resize.observe(toast);
   resize.observe(find('.b3dTop'));
   resize.observe(find('.b3dBottom'));
   if (data.areas == null) requestAreas();

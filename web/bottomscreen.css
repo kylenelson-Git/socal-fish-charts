@@ -71,12 +71,27 @@
 @media (max-width: 359px) {
   #b3dTitle { font-size: 15px; }
   .b3dBar { flex-wrap: wrap; gap: 3px; }
+  .b3dBar:has(#b3dGoTo:not([hidden])) {
+    display: grid; grid-template-columns: auto 1fr auto; padding-block: 3px; text-align: center;
+  }
+  #b3dBack { grid-area: 1 / 1 / 3 / 2; }
+  #b3dGoTo { grid-area: 1 / 3 / 3 / 4; }
+  .b3dBar:has(#b3dGoTo:not([hidden])) #b3dPlace { text-align: center; text-wrap: balance; }
   #b3dPlace { min-width: 100px; }
   #b3dScale, .b3dFoot { font-size: 12px; }
 }
+/* Keep the projected place visible between notices on short screens. */
+@media (min-height: 481px) and (max-height: 730px) {
+  #b3dScreen #toast { position: fixed; top: calc(40dvh + 32px); max-width: calc(100% - 16px); }
+}
 @media (max-height: 480px) {
-  .b3dTop { grid-template-columns: 1fr 1fr; align-items: center; }
-  .b3dBar, #b3dWarning { grid-column: 1 / -1; }
+  .b3dTop { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; }
+  .b3dBar { grid-column: 1 / -1; }
+  #b3dWarning, #b3dTempReason { grid-column: 1; margin-right: 16px; align-self: start; }
+  #b3dScreen #toast {
+    grid-column: 2; grid-row: 3; align-self: start; margin: 0 0 0 16px;
+    max-width: calc(100% - 16px); padding: 5px 8px; font-size: 13px; line-height: 16px;
+  }
   #b3dKey { grid-column: 2; grid-row: 2; }
   .b3dNotes { display: flex; flex-wrap: wrap; justify-content: center; }
 }
