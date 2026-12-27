@@ -234,13 +234,43 @@ const lab = s => `${MON[+s.slice(5, 7) - 1]} ${+s.slice(8, 10)}`;
 const dmStr = (v, pos, neg, sp = ' ') => { const a = Math.abs(v); let d = Math.floor(a), m = +((a - d) * 60).toFixed(3); if (m >= 60) { d++; m = 0; }   // v0.18.4: 59.9996′ carries into the degree, never "60.000′"
   return `${d}°${sp}${m.toFixed(3).padStart(6, '0')}′${sp}${v >= 0 ? pos : neg}`; };
 const gps = ll => `${dmStr(ll.lat, 'N', 'S')} · ${dmStr(ll.lng, 'E', 'W')}`;
-// Shared entrance for a tapped place or the map center. source is 'readout'
-// or 'menu' (the same #botBar button in Bottom and Layers). On land the menu
-// uses the nearest water within 20 nm. Gate on CFG.bottom3d, load bottom3d.js,
-// bottomscreen.js, bottomscreen.css and bottomlayer.js on demand, then hand
-// off to SFCBottomScreen.open. A failed resource can be retried. Cache the
-// first SFCBottom3D.can() result for the visit and hide both buttons if false.
-function openBottom3D(latlng, name, source) {}
+const bottomFiles = {};
+async function openBottom3D(latlng, name, source) {
+  const menu = source === 'menu', id = menu ? 'b3dMenu' : 'b3dReadout', button = $('#' + id);
+  if (!CFG.bottom3d || !button || button.disabled) return;
+  const current = () => button.getClientRects().length && !button.closest('[inert]');
+  button.disabled = true; $('#' + id + 'Retry')?.parentElement.remove();
+  try {
+    await Promise.all(['bottomscreen.js', 'bottomscreen.css', 'bottom3d.js', 'bottomlayer.js'].map(file =>
+      bottomFiles[file] ??= new Promise((resolve, reject) => {
+        const css = file.endsWith('.css'), el = document.createElement(css ? 'link' : 'script');
+        if (css) { el.rel = 'stylesheet'; el.href = file; } else el.src = file;
+        el.onload = resolve;
+        el.onerror = () => { delete bottomFiles[file]; el.remove(); reject(new Error(file)); };
+        document.head.append(el);
+      })));
+    if (!current()) return;
+    const host = { formatPosition: gps, openCredits: () => credShow(true), showGoTo: () => navHide(false) };
+    const selected = temp, data = {
+      getDepth: DL.get, doubt: FALSE_BOTTOM.slice(0, DL.DOUBT.length + 2).map(([s, n, w, e]) => [s, w, n, e]),
+      depthText: (ft, uncertain) => uncertain ? 'Depth uncertain' : rdDeep(ft),
+      inMexico, mexicoNote: MX_PERMIT, border: SP.boundary || [], mpaAt, areas: MPAS?.areas ?? null,
+      loadAreas: async () => { if (!MPAS) await loadMpa(true); return MPAS?.areas ?? null; },
+      names: {towns: PLACES?.towns, canyons: PLACES?.canyons, spots: SP.spots.filter(s => !s.private)},
+      depth: {lut: FLUT, fit: RFIT, stops: RELIEF_RAMP, ticks: RELIEF_TICKS},
+      temp: selected && {sample: ll => paintedAt(selected, 'temp', ll)[0], lut: SST, range, ramp: cssRamp(SST),
+        day: dayIdx != null ? lab(HIST.days[dayIdx].day) : tempsLook()?.day,
+        credit: [D?.sharpVia, 'NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP'].filter(Boolean).join(', ')}
+    };
+    const returnFocus = menu ? $('#modes [data-mode=gray]') : button;
+    if (SFCBottomScreen.open({latlng, name, returnFocus, host, data}) && menu) optShow(false);
+  } catch {
+    if (!current()) return;
+    (menu ? button : button.parentElement).insertAdjacentHTML('afterend', `<div><span role="status" id="${id}Status">Couldn't open the 3-D view.</span>
+      <button type="button" class="btn" id="${id}Retry">Try again</button></div>`);
+    $('#' + id + 'Retry').onclick = () => button.click();
+  } finally { button.disabled = false; }
+}
 const gpsC = ll => `${dmStr(ll.lat, 'N', 'S', '')} ${dmStr(ll.lng, 'E', 'W', '')}`;
 const nmBetween = (a, b) => map.distance(a, b) / 1852;
 const bearing = (a, b) => { const r = Math.PI / 180, y = Math.sin((b.lng - a.lng) * r) * Math.cos(b.lat * r), x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lng - a.lng) * r); return (Math.atan2(y, x) / r + 360) % 360; };
@@ -2696,10 +2726,11 @@ function showReadout(ll, spot = null, buoy = null) {
     <div class="row">${pinOff ? '' : '<button class="btn go" type="button" id="goIt"><i class="ic ic-go" aria-hidden="true"></i> Go to</button>'}<button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button>${pinOff ? '' : '<button class="btn ghost xb" type="button" id="routeIt">Route here</button>'}${crewApi() ? `<button class="btn ghost xb" type="button" id="crewIt"><i class="ic ic-groups" aria-hidden="true"></i> ${TELL}</button>` : ''}<button class="btn ghost xb" type="button" id="logIt"><i class="ic ic-fishing" aria-hidden="true"></i> Log catch</button><button class="btn ghost xb" type="button" id="obsIt"><i class="ic ic-eye" aria-hidden="true"></i> Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${emo(v[0])}</button>`).join('')}</div>`;
   if (CFG.bottom3d) {
-    r.querySelector('#markIt').insertAdjacentHTML('afterend', '<button type="button" class="btn" id="b3dReadout" aria-disabled="true">3-D</button>');
+    r.querySelector('#markIt').insertAdjacentHTML('afterend', '<button type="button" class="btn" id="b3dReadout">3-D</button>');
     const entry = r.querySelector('#b3dReadout');
     entry.classList.toggle('xb', innerWidth < 360);
-    entry.hidden = rdLand || (ftNow == null && placeOnLand(ll));
+    entry.onclick = () => openBottom3D(ll, spot && !spot.private ? spot.n : buoy ? 'Buoy ' + buoy.id : '', 'readout');
+    entry.hidden = $('#b3dMenu').hidden || rdLand || (ftNow == null && placeOnLand(ll));
   }
   meC = null; r.classList.remove('me'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
   r.querySelector('#rdMore').onclick = r.querySelector('#rdName').onclick = () => rdAll(r.classList.contains('brief'));
@@ -2725,7 +2756,7 @@ function showReadout(ll, spot = null, buoy = null) {
   if (!ZONES) loadZones().then(farAgain);
   const mine = () => !!rdArgs && rdArgs[0] === ll && !r.hidden;   // a slow answer for the last tap never lands on this one
   const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false;
-    if (CFG.bottom3d && ft != null) r.querySelector('#b3dReadout').hidden = ft <= 0;
+    if (CFG.bottom3d && ft != null) r.querySelector('#b3dReadout').hidden = $('#b3dMenu').hidden || ft <= 0;
     const no = depthDoubt(ll, ft); el.innerHTML = no ? DOUBT_SAY : `<strong>${ftText(ft)}</strong> <span class="fine">${DEPTH_FROM[depthFrom(ll)]}</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = no ? 'Depth uncertain' : rdDeep(ft); if (ft != null) { rdLand = rdSure = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
   const zNow = () => (depthTile(ll) || { k: [0] }).k[0]; rdDepthZ = zNow(); rdDepthAgain = () => { const ok = show(depthAt(ll)); if (mine()) rdDepthZ = zNow(); return ok; };
   if (ftNow === undefined) {
@@ -3927,13 +3958,9 @@ function optsUI() {
 }
 if (CFG.bottom3d) {
   const menu = document.createElement('button');
-  menu.type = 'button';
-  menu.id = 'b3dMenu';
-  menu.className = 'btn big';
-  menu.textContent = 'See the bottom in 3-D ›';
-  menu.setAttribute('aria-disabled', 'true');
-  // Both entrances are visible before the screen stylesheet loads.
+  Object.assign(menu, {type: 'button', id: 'b3dMenu', className: 'btn big', textContent: 'See the bottom in 3-D ›'});
   menu.style.cssText = 'background:var(--sd-accent, #b84927);color:var(--sd-accent-ink, white);border:1.5px solid var(--wc-edge, var(--ink));border-radius:var(--wc-r2, 7px)';
+  menu.onclick = () => openBottom3D(map.getCenter(), '', 'menu');
   $('#botBar').prepend(menu);
   addEventListener('resize', () => $('#b3dReadout')?.classList.toggle('xb', innerWidth < 360));
 }

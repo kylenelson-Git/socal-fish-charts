@@ -1,1 +1,82 @@
-/* Bottom in 3-D screen selectors are defined in bottomscreen.js. */
+#b3dScreen {
+  --paper: var(--sd-panel, #faf6ee);
+  --ink3d: var(--sd-ink, #111d22);
+  --edge: 1.5px solid var(--wc-edge, var(--ink3d));
+  --curve: var(--wc-r2, 8px);
+  position: fixed; inset: 0; z-index: 2400; overflow: hidden;
+  background: #071b29; color: var(--ink3d); font: 600 14px/1.3 system-ui, sans-serif;
+  display: flex; flex-direction: column; justify-content: space-between;
+  padding: calc(var(--safe-t, 0px) + 8px) max(env(safe-area-inset-right), 8px)
+           calc(var(--safe-b, 0px) + 6px) max(env(safe-area-inset-left), 8px);
+}
+#b3dStage, #b3dCanvas, #b3dOverlay, #b3dLabels {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+}
+#b3dCanvas { touch-action: none; }
+#b3dScreen #toast { position: static; grid-column: 1 / -1; max-width: 100%; }
+#b3dOverlay, #b3dLabels, #b3dPin { pointer-events: none; }
+.night.red #b3dStage canvas { filter: brightness(.55); }
+.night.red.autonight #b3dStage canvas { filter: brightness(.7); }
+#b3dPin {
+  position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%;
+  background: #fc3f89; border: 2px solid #fff; box-shadow: 0 0 0 1.5px #101b24;
+}
+#b3dLabels > * { position: absolute; left: 0; top: 0; }
+#b3dLabels .b3dLabel {
+  font: 600 13px/16px system-ui, sans-serif; background: var(--paper); color: var(--ink3d);
+  border: 1px solid var(--ink3d); border-radius: 4px; padding: 3px 6px;
+}
+#b3dLabels .b3dLeader { width: 12px; height: 2px; background: var(--paper); transform-origin: left; }
+
+.b3dTop, .b3dBottom {
+  position: relative; pointer-events: none; display: grid; gap: 6px;
+  margin-inline: auto; width: min(100%, 680px);
+}
+.b3dBar, .b3dFoot, #b3dKey, #b3dScreen button {
+  background: var(--paper); color: var(--ink3d); border: var(--edge); border-radius: var(--curve);
+}
+.b3dBar, .b3dControls, .b3dFoot, #b3dKey { display: flex; align-items: center; gap: 6px; }
+.b3dBar { padding-right: 10px; }
+#b3dTitle { font-size: 17px; white-space: nowrap; }
+#b3dPlace { flex: 1; text-align: right; overflow-wrap: anywhere; font-size: 13px; }
+#b3dScreen button {
+  min-width: 44px; min-height: 44px; padding: 4px 13px; cursor: pointer;
+  pointer-events: auto; font: 750 15px/1.2 system-ui, sans-serif;
+}
+#b3dScreen button:focus-visible { outline: 3px solid #167cb7; outline-offset: -4px; }
+#b3dScreen button:disabled { cursor: default; opacity: .8; }
+#b3dScreen button[aria-pressed="true"] { background: #ffc952; color: #111d22; }
+#b3dScreen #b3dBack { font: bold 36px/1 Arial, sans-serif; padding: 0 0 4px; border: 0; }
+#b3dScreen #b3dNorth {
+  width: 52px; height: 52px; padding: 0 0 27px; margin-left: auto; position: relative;
+  font-size: 13px; border-radius: 50%; border-color: currentColor;
+}
+#b3dNeedle {
+  position: absolute; left: calc(50% - 6px); top: 16px; width: 12px; height: 28px;
+  background: linear-gradient(#ea285e 50%, var(--ink3d) 50%);
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+#b3dKey { padding: 5px 9px; font-size: 13px; flex-wrap: wrap; }
+#b3dKeyRamp { flex: 1; min-width: 42px; height: 12px; border: 1px solid var(--ink3d); }
+.b3dNotes { display: grid; justify-items: center; gap: 3px; text-align: center; }
+.b3dNotes > div, #b3dWarning, #b3dTempReason {
+  color: #fff; background: #0b202e; border: 1px solid #738997; border-radius: 5px; padding: 4px 8px;
+}
+#b3dScale { font-size: 13px; font-weight: 750; }
+.b3dFoot { justify-content: space-between; padding-left: 9px; font-size: 13px; }
+#b3dScreen #b3dCredits {
+  flex: none; font-size: 13px; padding: 4px 9px; border: none; text-decoration: underline;
+}
+#b3dTempCredit { font-weight: 500; }
+@media (max-width: 359px) {
+  #b3dTitle { font-size: 15px; }
+  .b3dBar { flex-wrap: wrap; gap: 3px; }
+  #b3dPlace { min-width: 100px; }
+  #b3dScale, .b3dFoot { font-size: 12px; }
+}
+@media (max-height: 480px) {
+  .b3dTop { grid-template-columns: 1fr 1fr; align-items: center; }
+  .b3dBar, #b3dWarning { grid-column: 1 / -1; }
+  #b3dKey { grid-column: 2; grid-row: 2; }
+  .b3dNotes { display: flex; flex-wrap: wrap; justify-content: center; }
+}
