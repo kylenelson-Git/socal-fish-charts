@@ -10041,7 +10041,7 @@ function loadHist() {
 const todayTemp = () => NOWD ? NOWD.temp : temp;   // the catch log and spot list always use today's best guess
 async function setDay(k) {   // k = index into HIST.days, or null for today's best guess
   if (!D) return;
-  if (!NOWD) NOWD = { temp, brk: D.brk, iso: D.iso };
+  if (!NOWD) NOWD = { temp, brk: D.brk, iso: D.iso, chart: { ...D } };   // preserve omitted fields for chart checks
   if (k != null) { const h = HIST || await loadHist(); if (!h || !h.days[k]) { toast('The 6-day history isn’t available right now.'); k = null; } }
   dayIdx = k;
   if (k == null) { temp = NOWD.temp; D.brk = NOWD.brk; D.iso = NOWD.iso; }
@@ -12207,22 +12207,32 @@ function useChart(chart) {
   if (!D.chl && S.ov === 'chl') S.ov = 'temp';
   creditWater(); copyYears();
 }
-const harborLoads = new Set();
+// Overlapping loads share the first usable harbor list, even if its own chart failed.
+let harborWave;
 async function load() {
   let checked = false;
-  const harbors = pullWhole('data/spots.json').then(async r => {
+  if (!harborWave?.loads) harborWave = { loads: 0, pending: 0 };
+  const wave = harborWave;
+  wave.loads++;
+  if (!wave.pending && !wave.harbors) wave.ready = new Promise(resolve => { wave.finish = resolve; });
+  wave.pending++;
+  pullWhole('data/spots.json').then(async r => {
     const b = await r.json();
     if (!r.ok || !Array.isArray(b?.ports) || !b.ports.length || !Array.isArray(b.spots)) throw new Error('Incomplete harbors');
     return b;
-  });
-  harborLoads.add(harbors);
-  harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); renderAlerts(); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
+  }).catch(() => null).then(b => {
+    wave.pending--;
+    if (wave !== harborWave || wave.harbors || (!b && wave.pending)) return;
+    wave.harbors = b;
+    wave.finish(b);   // null only when every harbor request failed
+    if (b && !SP.ports.length) { keepWaters(b.ports[S.port]); renderAlerts(); if (mfAsked) loadMarine(); }
+  }).catch(() => { /* the waters kept on the phone, or none */ });
   if (!D) try { renderAlerts(); } catch (e) { console.error(e); }   // a warning saved on the phone leads from the start
   const slow = setTimeout(() => { if (!D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
   try {
     const a = await chartFrom(await pullWhole('data/app.json', { cache: 'no-cache' }));
-    // Either startup request can supply the harbor list. Keep the chart independent once the map is ready.
-    const b = D ? SP : await harbors.catch(() => D ? SP : Promise.any(harborLoads));
+    const b = await wave.ready;
+    if (!b) throw new Error('Harbors unavailable');
     if (D) return updateChart(a);   // a concurrent load has already opened the chart
     SP = b; useChart(a);
     checked = !a.saved; if (checked) chartOkAt = Date.now();
@@ -12238,12 +12248,16 @@ async function load() {
     const wet = [loadCurrents(), loadNow()]; loadTides(); loadForecast(); loadAlerts(); loadCatches(); wetGo(wetIn = soon(Promise.allSettled(wet), 45000)); farAgain(); wetIn.then(() => { wetHere = true; if (form && !form.fast) refreshCond(); pendFinish(); }); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
   } catch (e) {
-    console.error(e); if (document.body.dataset.ready === '1') return { fresh: false, ok: false };   // another try got through meanwhile
+    console.error(e);
+    if (document.body.dataset.ready === '1' || wave.loads > 1) {   // another try succeeded or is still pending
+      if (!D && !alertsAsked) loadAlerts();
+      return { fresh: false, ok: false };
+    }
     loadBad = true; wetGo();
     toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
     try { renderAlerts(); } catch (err) { console.error(err); $('#stamp').textContent = 'Couldn’t load today’s data'; }   // a saved warning at once, then what's new
     homeHook('ready'); loadAlerts(); loadStorms(); if (mfAsked) loadMarine();
-  } finally { harborLoads.delete(harbors); clearTimeout(slow); }
+  } finally { wave.loads--; clearTimeout(slow); }
   if (NATIVE) mirrorHome();
   planInit();
   setTimeout(() => { bkLast(); bkNudge(); }, 9000);   // after the log has loaded
@@ -12255,7 +12269,7 @@ function updateChart(chart) {
   const previousDay = tempsDay(), ok = !chart.saved;
   if (ok && delta === 0) {
     // A selected history day temporarily replaces two fields on the displayed chart.
-    const current = NOWD ? { ...D, brk: NOWD.brk, iso: NOWD.iso } : D;
+    const current = NOWD ? NOWD.chart : D;
     // Compare encoded grids directly, without making another serialized copy of the whole chart.
     const same = (a, b) => a === b || (a && b && typeof a === 'object' && typeof b === 'object' &&
       Array.isArray(a) === Array.isArray(b) && Object.keys(a).length === Object.keys(b).length &&
