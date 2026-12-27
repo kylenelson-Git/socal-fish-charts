@@ -2833,11 +2833,13 @@ function routeDraw() {
   routeLinesDraw();
 }
 const routeNm = pts => { let d = 0; for (let i = 1; i < pts.length; i++) d += nmBetween(pts[i - 1], pts[i]); return d; };
+const routeStartsAt = point => rpts.length > 0 && nmBetween(rpts[0], point) <= .01;
 function routeBar() {
   if (naming) return;
   const n = rpts.length, d = routeNm(rpts);
   const total = n < 2 ? (n ? 'Tap the next point' : 'Tap the chart to add points') : `${d.toFixed(1)} nm · ${fmtHM(d / S.speed)} · ${n - 1} leg${n > 2 ? 's' : ''}`;
-  $('#rbTotal').textContent = total + (routePort ? ` · Trip departure ${routePort.n}` : '');
+  const fromTripPort = routePort && routeStartsAt(L.latLng(routePort.lat, routePort.lon));
+  $('#rbTotal').textContent = total + (fromTripPort ? ` · Trip departure ${routePort.n}` : '');
   $('#rbSave').textContent = 'Save';
 }
 let nameOut = 0;   // when the keyboard was put away from a route's name: the tap on the chart that did it isn't a point (NAV-4)
@@ -2854,7 +2856,7 @@ $('#btnRuler').onclick = () => { optShow(false); if (measuring) routeClose(); el
 $('#rbClose').onclick = routeClose;
 $('#rbUndo').onclick = () => { if (naming) { naming = false; routeBar(); return; } rpts.pop(); routeDraw(); };
 $('#rbHarbor').onclick = () => { const port = routePort || SP.ports[S.port]; if (!port) return; const pp = L.latLng(port.lat, port.lon);
-  if (!rpts.length || nmBetween(rpts[0], pp) > .01) { rpts.unshift(pp); routeDraw(); } toast(`Route starts at ${port.n}`); };
+  if (!routeStartsAt(pp)) { rpts.unshift(pp); routeDraw(); } toast(`Route starts at ${port.n}`); };
 $('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; save(); if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); } } e.target.value = S.speed; routeBar(); planTripUI(); };
 $('#rbSave').onclick = () => {
   if (rpts.length < 2) { toast('Add at least two points first.'); return; }
