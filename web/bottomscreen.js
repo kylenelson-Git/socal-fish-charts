@@ -88,7 +88,7 @@
 // Use view.look() ({turn,tilt,zoom,x,y}) to keep the orientation and center
 // across grids. Keep the wide grid for return past the finer view's edge.
 // Serialize finer loads and ignore results after close. Each
-// terrain.view(canvas, {...grid, stretch:6, doubt, skin:image, onmove}) uses
+// terrain.view(canvas, {...grid, stretch:6, minZoom, doubt, skin:image, onmove}) uses
 // a fresh canvas with the same ID. On swap or close, free the mounted layer
 // before view.free() and remove the canvas. Cancel screen listeners and
 // timers on close. Context restoration uses the renderer's current view.
@@ -291,7 +291,8 @@ function open({latlng, name, returnFocus, host, data}) {
   const toastHome = document.createComment('Map notice');
   let wide, grid, prepared, canvas, view, mounted, anchor;
   let last, settle, loadingFine, tap, revision = 0, mode = 'depth';
-  let canRefine = true, outward = false;
+  const refineZoom = 3;
+  let minZoom = 1, canRefine = true, outward = false;
   const pointers = new Map(), pick = find('#b3dPick');
   let width, height, avoid = [], frame = 0;
   let closing = false, creditCard, creditHome;
@@ -487,7 +488,7 @@ function open({latlng, name, returnFocus, host, data}) {
 
   function scheduleFine() {
     cancelFine();
-    if (!view || grid !== wide || !canRefine || pointers.size || view.look().zoom <= 3) return;
+    if (!view || grid !== wide || !canRefine || pointers.size || view.look().zoom <= refineZoom) return;
     const token = revision;
     settle = setTimeout(() => refine(token), 500);
   }
@@ -499,7 +500,8 @@ function open({latlng, name, returnFocus, host, data}) {
       clearPick();
       if (next.zoom > last.zoom) canRefine = true;
       const edge = next.x <= 0 || next.y <= 0 || next.x >= grid.w - 1 || next.y >= grid.h - 1;
-      if (grid !== wide && next.zoom <= 1 && (edge || next.zoom < last.zoom)) outward = true;
+      const zoomedOut = next.zoom <= minZoom && next.zoom < last.zoom;
+      if (grid !== wide && ((edge && next.zoom <= 1) || zoomedOut)) outward = true;
       last = next;
       if (outward && !pointers.size) return widen();
       scheduleFine();
@@ -542,7 +544,9 @@ function open({latlng, name, returnFocus, host, data}) {
     canvas.id = 'b3dCanvas';
     stage.prepend(canvas);
     anchor = toSample(grid, latlng);
-    view = terrain.view(canvas, {...grid, stretch: 6, doubt: prepared.doubt, skin: paint.image, onmove: moved});
+    // Match the wide view's camera distance at the refinement threshold.
+    minZoom = grid === wide ? 1 : refineZoom * span(grid) / span(wide);
+    view = terrain.view(canvas, {...grid, stretch: 6, minZoom, doubt: prepared.doubt, skin: paint.image, onmove: moved});
     if (saved) aim(saved);
     last = view.look();
     const result = layer.mount({canvas, view, grid, prepared, overlay, labels});
@@ -717,7 +721,7 @@ function open({latlng, name, returnFocus, host, data}) {
         canRefine = true;
         scheduleFine();
       }
-    } else if (grid !== wide && view.look().zoom <= 1) {
+    } else if (grid !== wide && view.look().zoom <= minZoom) {
       outward = true;
       widen();
     }
