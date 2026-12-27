@@ -103,6 +103,18 @@ def capture(page, anchor, path):
     assert struct.unpack(">II", png[16:24]) == (780, 1688)
 
 
+def isolate_web_sockets(context, traffic):
+    def discard_message(_message):
+        traffic["webSocketMessagesDropped"] += 1
+
+    def intercept_socket(socket):
+        # Let Playwright finish opening the local mock without connecting to a server.
+        traffic["webSocketsIntercepted"] += 1
+        socket.on_message(discard_message)
+
+    context.route_web_socket("**/*", intercept_socket)
+
+
 def run_case(browser, key, spec, proof_dir):
     a_nm, b_nm, bay_fish, wind_name, expected_copy = spec
     data = fixture(a_nm, b_nm, bay_fish)
@@ -127,7 +139,7 @@ def run_case(browser, key, spec, proof_dir):
                                   accept_downloads=False, timezone_id="America/Los_Angeles")
     try:
         context.route("**/*", deliver)
-        context.route_web_socket("**/*", lambda socket: socket.close())
+        isolate_web_sockets(context, traffic)
         context.add_init_script("localStorage.setItem('sfc.test', '1')")
         page = context.new_page()
         errors = []
