@@ -135,6 +135,103 @@ async def harbor_pair(page, requests, manual_first, fail_early, ports):
     assert await page.evaluate("sfcT.plan.look().day") == "2026-07-17"
 
 
+async def shared_harbor(page, requests, manual_live, order, ports):
+    await show_today(page)
+    await page.locator("[data-refresh]:visible").click()
+    charts = [await asyncio.wait_for(requests.get(), 5) for _ in range(2)]
+    harbors = [await asyncio.wait_for(ports.get(), 5) for _ in range(2)]
+    if manual_live:
+        charts.reverse()
+        harbors.reverse()
+    port_data = {"ports": [PORT], "spots": []}
+    if order == "pending":
+        # The earlier chart must become usable before its own harbor settles.
+        async with page.expect_event("requestfinished", lambda r: r == charts[0].request):
+            await deliver(charts[0], *LIVE)
+        await page.evaluate("new Promise(requestAnimationFrame)")
+        await harbors[1].fulfill(json=port_data)
+        await deliver(charts[1], *SAVED)
+    else:
+        if order == "port-first":
+            await harbors[1].fulfill(json=port_data)
+        if order != "failure-last":
+            async with page.expect_console_message(lambda m: "Chart HTTP 503" in m.text):
+                await charts[1].fulfill(status=503)
+        await deliver(charts[0], *LIVE)
+        await harbors[0].abort()
+        if order != "port-first":
+            await harbors[1].fulfill(json=port_data)
+        if order == "failure-last":
+            await page.wait_for_selector('body[data-ready="1"]', timeout=2000)
+            await charts[1].fulfill(status=503)
+    try:
+        await expect(page.locator("#buoyTable")).to_contain_text("71.0°", timeout=1500)
+        await page.locator("[data-refresh].spin").wait_for(state="detached", timeout=2000)
+    finally:
+        if order == "pending":
+            await harbors[0].fulfill(json={"ports": [dict(PORT, n="Other", z=[])], "spots": []})
+    await expect(page.locator("#stamp")).to_contain_text("Gale warning", ignore_case=True)
+    await expect(page.locator("#port option:checked")).to_have_text(PORT["n"])
+    assert await page.evaluate("sfcT.temp(33,-118) === 71 && sfcT.D.built") == NEW["built"]
+    assert not await page.evaluate("sfcT.plan.look().unchecked")
+    await open_card(page, "chart")
+    await page.locator("#buoyTable").scroll_into_view_if_needed()
+
+
+async def harbor_retry(page, requests, ports):
+    await deliver(await asyncio.wait_for(requests.get(), 5), *SAVED)
+    await (await asyncio.wait_for(ports.get(), 5)).abort()
+    await expect(page.locator("#toast")).to_contain_text("Couldn’t load")
+    assert await page.evaluate("sfcT.D === null")
+    await page.locator("[data-refresh]").evaluate("b => b.click()")
+    await deliver(await asyncio.wait_for(requests.get(), 5), *LIVE)
+    await (await asyncio.wait_for(ports.get(), 5)).fulfill(json={"ports": [PORT], "spots": []})
+    await page.wait_for_selector('body[data-ready="1"]')
+    await expect(page.locator("#stamp")).to_contain_text("Gale warning", ignore_case=True)
+    assert await page.evaluate("sfcT.temp(33,-118)") == 71
+
+
+async def late_retry(page, requests, ports):
+    # A chart is already waiting when the second load joins.
+    first = await asyncio.wait_for(requests.get(), 5)
+    outstanding = await asyncio.wait_for(ports.get(), 5)
+    await deliver(first, *LIVE)
+    await show_today(page)
+    await page.locator("[data-refresh]:visible").click()
+    second = await asyncio.wait_for(requests.get(), 5)
+    await (await asyncio.wait_for(ports.get(), 5)).fulfill(json={"ports": [PORT], "spots": []})
+    await deliver(second, *SAVED)
+    try:
+        await expect(page.locator("#buoyTable")).to_contain_text("71.0°", timeout=1500)
+    finally:
+        await outstanding.abort()
+    await expect(page.locator("#stamp")).to_contain_text("Gale warning", ignore_case=True)
+
+
+async def history_check(page, requests, explicit_iso, changed):
+    data = dict(OLD, iso=[]) if explicit_iso else OLD
+    history = {"days": [{"day": "2026-07-13", "t": EARLIER["temp"]}]}
+    await page.route(ORIGIN + "/data/history.json", lambda route: route.fulfill(json=history))
+    await deliver(await asyncio.wait_for(requests.get(), 5), data, True)
+    await page.wait_for_selector('body[data-ready="1"]')
+    await show_map(page)
+    readings = []
+    for index, expected in [(0, 64), (None, 65)]:
+        if index is None:
+            await page.clock.set_fixed_time(dt.datetime.fromisoformat("2026-07-17T22:16+00:00"))
+        await page.evaluate("i => sfcT.layers.day(i)", index)
+        assert await page.evaluate("sfcT.temp(33,-118)") == expected
+        assert await page.evaluate("sfcT.plan.look().unchecked")
+        await page.locator("[data-refresh]").evaluate("b => b.click()")
+        reply = dict(data, temp=NEW["temp"]) if changed else data
+        await deliver(await asyncio.wait_for(requests.get(), 5), reply, False)
+        await page.locator("[data-refresh].spin").wait_for(state="detached")
+        assert await page.evaluate("sfcT.temp(33,-118)") == expected
+        message = await page.locator("#toast").inner_text()
+        readings.append((await page.evaluate("sfcT.plan.look().unchecked"), "differ" in message))
+    assert readings == [(changed, changed)] * 2, readings
+
+
 async def delayed_notice(page, requests):
     startup = await asyncio.wait_for(requests.get(), 5)
     held = asyncio.Queue()
@@ -255,13 +352,26 @@ CASES = [
     ("color-detail", NOW, color_detail, 2025, "07-17", "Jul 17", 365),
     ("color-detail-january", "2027-01-01T09:00Z", color_detail, 2026, "01-01", "Jan 1", 365, True),
     ("color-detail-leap", "2025-03-01T08:10Z", color_detail, 2024, "02-29", "Feb 29", 366),
+    ("pending-startup", NOW, shared_harbor, False, "pending"),
+    ("pending-manual", NOW, shared_harbor, True, "pending"),
+    ("split-startup", NOW, shared_harbor, False, "port-first"),
+    ("split-manual", NOW, shared_harbor, True, "port-first"),
+    ("late-port-startup", NOW, shared_harbor, False, "late-port"),
+    ("late-port-manual", NOW, shared_harbor, True, "late-port"),
+    ("split-control-startup", NOW, shared_harbor, False, "failure-last"),
+    ("split-control-manual", NOW, shared_harbor, True, "failure-last"),
+    ("port-retry", NOW, harbor_retry),
+    ("late-retry", NOW, late_retry),
+    ("history-no-iso", NOW, history_check, False, False),
+    ("history-empty-iso", NOW, history_check, True, False),
+    ("history-changed", NOW, history_check, False, True),
 ]
 
 
 async def run(browser, now, test, *args):
     requests = asyncio.Queue()
     errors = []
-    ports = asyncio.Queue() if test is harbor_pair else None
+    ports = asyncio.Queue() if test in (harbor_pair, shared_harbor, harbor_retry, late_retry) else None
 
     async def intercept(route):
         url = route.request.url
