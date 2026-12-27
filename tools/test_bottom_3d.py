@@ -538,6 +538,49 @@ class Bottom3D(unittest.TestCase):
             self.assertFalse(p["out"], p)
             self.assertLess(p["error"], .05, p)
 
+    def test_doubt_carries_a_known_end_to_the_edge_of_a_missing_tile(self):
+        out = self.js("""async () => {
+          const lat = Math.atan(Math.sinh(Math.PI * 2 * 128 / 131072)) * 180 / Math.PI;
+          const tile = new Int16Array(258 * 258).fill(-400);
+          // A no-data sample in the loaded tile is separate from the absent tile.
+          tile[141 * 258 + 247] = -32768;
+          const g = await B.gather({lat, lon:0, nm:20, z:9, get:async (_, x) => {
+            if (x === 256) throw Error('Missing tile');
+            return tile;
+          }});
+          const seam = g.d.findIndex(Number.isNaN), x = seam - 10, y = Math.floor(g.h / 2);
+          const o = {...g, stretch:6, color:() => [100,150,200],
+            doubt:[[seam - 20, -5, seam, g.h + 5]]};
+          const paint = B.skin(o);
+          const alpha = (x, y) => paint.data[4 * (y * g.w + x) + 3];
+          const blank = g.d.reduce((n, ft, i) => n + (Number.isFinite(ft) && !paint.data[4 * i + 3]), 0);
+          start(o);
+          const look = v.look({x, y, turn:0, tilt:85});
+          const ft = g.d[y * g.w + x], expected = project(o, look, x, y, ft);
+          const actual = v.at(x, y), gap = project(o, look, x + .5, y + 12.5, ft);
+          const drawn = await inFrame(gl => [rgb(gl, expected), rgb(gl, gap)]);
+          const hit = v.pick(expected.x, expected.y);
+          return {missing:g.missing, blank, outsideAlpha:alpha(seam - 22, y),
+            missingAlpha:alpha(seam + 2, y), holeAlpha:alpha(x, y + 12),
+            hole:v.at(x, y + 12).out, holePick:v.pick(gap.x, gap.y), drawn,
+            out:actual.out, error:Math.hypot(actual.x - expected.x, actual.y - expected.y),
+            pickError:hit ? Math.hypot(hit.x - x, hit.y - y) : null};
+        }""")
+        self.assertEqual(out["missing"], 1)
+        self.assertEqual(out["outsideAlpha"], 255)
+        self.assertEqual(out["missingAlpha"], 0)
+        self.assertEqual(out["holeAlpha"], 0)
+        self.assertTrue(out["hole"])
+        self.assertIsNone(out["holePick"])
+        self.assertEqual(out["drawn"][1], [17, 29, 34])
+        self.assertEqual(out["blank"], 0, out)
+        self.assertFalse(out["out"], out)
+        self.assertLess(out["error"], .05)
+        self.assertEqual(len(set(out["drawn"][0])), 1)
+        self.assertIn(out["drawn"][0][0], range(96, 148))
+        self.assertIsNotNone(out["pickError"])
+        self.assertLess(out["pickError"], .05)
+
     def test_projection_peak_plain_and_canyon_at_nine_angles(self):
         out = self.js("""() => {
           const places = [[21,20,90],[30,24,510],[38,29,1190]];
