@@ -29,6 +29,18 @@ FLAG_OFF = re.compile(r"(\bbottom3d\s*:\s*)(?:false|!1)(?=\s*[,}])")
 STATE = {"mode": "gray", "cur": "off", "cross": False, "port": 0}
 
 
+def trial_reserve(letter, no_take, lat, lng):
+    return {"name": f"Test reserve {letter}", "rule": f"Test rule {letter}", "noTake": no_take,
+            "rings": [[[lat, lng], [lat + .07, lng], [lat + .07, lng + .08],
+                       [lat, lng + .08], [lat, lng]]]}
+
+
+# Both views load the same invented areas. Keep the normal warnings and the
+# drawing's label collision checks in effect throughout the measured turn.
+TRIAL_AREAS = [trial_reserve("A", True, 32.69, -118.64),
+               trial_reserve("B", False, 32.58, -118.55)]
+
+
 class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *_args):
         pass
@@ -93,6 +105,8 @@ async def app(browser, base, *, enabled=False, viewport=(390, 844)):
                     "ports": [{"n": "Test Harbor", "lat": LAND[0], "lon": LAND[1]}],
                     "boundary": [[32.25, -119.5], [32.25, -117.2]],
                 })
+            elif url.path.endswith("/data/mpa.json"):
+                await route.fulfill(json={"areas": TRIAL_AREAS})
             elif "/data/" in url.path:
                 await route.fulfill(status=404, body="")
             else:
@@ -769,28 +783,28 @@ DRAWING_FIXTURE = """
             d[row * viewSize + col] = 300 + row * 3 + 30 * Math.sin(col / 12);
     const grid = {d, w: viewSize, h: viewSize, lat0: 32.34, lat1: 33.0,
         lon0: -119.0, lon1: -118.22, mx: spacing, my: spacing, missing: 0};
-    const boxes = (lat, lng) => [[[lat, lng], [lat + .07, lng], [lat + .07, lng + .08],
-        [lat, lng + .08], [lat, lng]]];
+    const areas = __TRIAL_AREAS__;
     const data = {
         getDepth() {}, doubt: [],
         depth: {color: feet => [25, 100 + Math.round(feet / 30), 160],
             range: [300, 900], ramp: "linear-gradient(to right, #32add0, #2366ae)"},
         temp: null,
         names: [[32.81, -118.77], [32.80, -118.53], [32.73, -118.49], [32.70, -118.72],
-            [32.63, -118.47], [32.64, -118.80], [32.57, -118.56], [32.54, -118.68]]
+            [32.63, -118.47], [32.64, -118.80], [32.57, -118.56], [32.54, -118.68],
+            [32.69, -118.66], [32.65, -118.56], [32.64, -118.64], [32.70, -118.58],
+            [32.61, -118.59], [32.73, -118.63], [32.67, -118.61]]
             .map(([lat, lng], index) => ({latlng: {lat, lng}, name: "Test " + (index + 1),
                 note: lat < 32.58 ? "Test boundary note" : undefined})),
-        areas: [
-            {name: "Test reserve A", rule: "Test rule A", noTake: true, rings: boxes(32.69, -118.64)},
-            {name: "Test reserve B", rule: "Test rule B", noTake: false, rings: boxes(32.58, -118.55)},
-        ],
+        areas,
         border: [[32.58, -118.95], [32.58, -118.26]],
         inMexico: point => point.lat < 32.58, mexicoNote: "Test boundary note",
-        mpaAt: () => null, depthText: () => "Depth 300 ft", loadAreas: async () => [],
+        mpaAt: ({lat, lng}) => areas.find(({rings: [[lo, , hi]]}) =>
+            lo[0] <= lat && lat <= hi[0] && lo[1] <= lng && lng <= hi[1]) ?? null,
+        depthText: () => "Depth 300 ft", loadAreas: async () => areas,
     };
     window.bottomDrawingFixture = {grid, data};
 }
-"""
+""".replace("__TRIAL_AREAS__", json.dumps(TRIAL_AREAS))
 
 
 TIMING_FIXTURE = """
@@ -804,7 +818,7 @@ async () => {
     const frame = window.requestAnimationFrame.bind(window);
     const originalFrame = window.requestAnimationFrame;
     let depthReady, firstFrame, settleFirst, finishTurn, view, lookTime = 0;
-    let draws = 0, turning = false;
+    let draws = 0, turning = false, stayedVisible = true;
     const costs = [];
     const first = new Promise(resolve => { settleFirst = resolve; });
     const turns = new Promise(resolve => { finishTurn = resolve; });
@@ -828,6 +842,7 @@ async () => {
         const cost = performance.now() - started;
         if (draws === before) return;
         if (turning) {
+            if (!contentReady()) stayedVisible = false;
             costs.push(cost + lookTime);
             if (costs.length === 36) {
                 turning = false;
@@ -873,7 +888,7 @@ async () => {
         if (!await Promise.race([turns.then(() => true), timeLimit]))
             return {unmeasured: 'Fewer than 36 turning frames were observed.'};
         const overlayStillInView = contentReady();
-        if (!overlayStillInView)
+        if (!stayedVisible || !overlayStillInView)
             return {unmeasured: 'The name or area overlay moved out of view during the turn.'};
         return {first: firstFrame, costs};
     } finally {
