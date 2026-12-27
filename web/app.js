@@ -4,6 +4,7 @@
 'use strict';
 const VERSION = '0.36.82';
 const CFG = {
+  bottom3d: false,
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
   planBait: true,                 // the Trip plan's one bait-stop line: live squid when this harbor's barge lists it, else mackerel structure on the run (Kyle, Dec 12). false = no line
@@ -233,6 +234,13 @@ const lab = s => `${MON[+s.slice(5, 7) - 1]} ${+s.slice(8, 10)}`;
 const dmStr = (v, pos, neg, sp = ' ') => { const a = Math.abs(v); let d = Math.floor(a), m = +((a - d) * 60).toFixed(3); if (m >= 60) { d++; m = 0; }   // v0.18.4: 59.9996′ carries into the degree, never "60.000′"
   return `${d}°${sp}${m.toFixed(3).padStart(6, '0')}′${sp}${v >= 0 ? pos : neg}`; };
 const gps = ll => `${dmStr(ll.lat, 'N', 'S')} · ${dmStr(ll.lng, 'E', 'W')}`;
+// Shared entrance for a tapped place or the map center. source is 'readout'
+// or 'menu' (the same #botBar button in Bottom and Layers). On land the menu
+// uses the nearest water within 20 nm. Gate on CFG.bottom3d, load bottom3d.js,
+// bottomscreen.js, bottomscreen.css and bottomlayer.js on demand, then hand
+// off to SFCBottomScreen.open. A failed resource can be retried. Cache the
+// first SFCBottom3D.can() result for the visit and hide both buttons if false.
+function openBottom3D(latlng, name, source) {}
 const gpsC = ll => `${dmStr(ll.lat, 'N', 'S', '')} ${dmStr(ll.lng, 'E', 'W', '')}`;
 const nmBetween = (a, b) => map.distance(a, b) / 1852;
 const bearing = (a, b) => { const r = Math.PI / 180, y = Math.sin((b.lng - a.lng) * r) * Math.cos(b.lat * r), x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lng - a.lng) * r); return (Math.atan2(y, x) / r + 360) % 360; };
