@@ -505,11 +505,12 @@ window.sfcLogPage = (A, H, K) => {
   const fHour = new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: TZ }), dayOf = e => fKey.format(new Date(e.t)), sameFish = v => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
   const obj = v => v && typeof v === 'object' ? v : {}, SEEN_CUR = { uphill: 'uphill', downhill: 'downhill', slack: 'slack', cross: 'slack' };   // what the angler saw wins over the app's reading
   const seenF = e => typeof obj(e.seen).f === 'number', seenC = e => !!SEEN_CUR[obj(e.seen).cur];
+  const otherDay = e => { const t = obj(obj(e.cond).sst); return !seenF(e) && t.day && t.day !== dayOf(e) && waterB(t.f) != null; };
   const timeB = e => { const h = parseInt(fHour.format(new Date(e.t)), 10) % 24; return h < 6 ? 'early' : h < 10 ? 'am' : h < 14 ? 'mid' : 'pm'; };
   const seasonB = e => { const m = +dayOf(e).slice(5, 7); return m === 12 || m < 3 ? 'winter' : m < 6 ? 'spring' : m < 9 ? 'summer' : 'fall'; };
   const cond0 = k => CONDS.find(c => c[0] === k)[3];
   const DAYS = {   // heading, its group for one entry (null: not saved), the groups in order [key, in the counts, pointed out]
-    water: ['Water', e => waterB(seenF(e) ? e.seen.f : obj(obj(e.cond).sst).f), [['lt63', 'Under 63°F', 'Water under 63°F'], ['63-66', '63 to 66°F', 'Water 63 to 66°F'], ['66-69', '66 to 69°F', 'Water 66 to 69°F'], ['69+', '69°F and up', 'Water 69°F and up']]],
+    water: ['Water', e => otherDay(e) ? null : waterB(seenF(e) ? e.seen.f : obj(obj(e.cond).sst).f), [['lt63', 'Under 63°F', 'Water under 63°F'], ['63-66', '63 to 66°F', 'Water 63 to 66°F'], ['66-69', '66 to 69°F', 'Water 66 to 69°F'], ['69+', '69°F and up', 'Water 69°F and up']]],
     current: ['Current', e => seenC(e) ? SEEN_CUR[e.seen.cur] : curB(obj(obj(e.cond).cur).word), [['uphill', 'Uphill', 'Uphill current'], ['downhill', 'Downhill', 'Downhill current'], ['slack', 'Slack or sideways', 'Slack or sideways current']]],
     tide: ['Tide', cond0('tide'), [['incoming', 'Incoming', 'Incoming tide'], ['outgoing', 'Outgoing', 'Outgoing tide'], ['slack-high', 'Slack (high)', 'Slack tide (high)'], ['slack-low', 'Slack (low)', 'Slack tide (low)']]],
     moon: ['Moon', cond0('moon'), [['new', 'New moon', 'New moon'], ['crescent', 'Crescent', 'Crescent moon'], ['half', 'Half moon', 'Half moon'], ['gibbous', 'Gibbous', 'Gibbous moon'], ['full', 'Full moon', 'Full moon']]],
@@ -548,14 +549,15 @@ window.sfcLogPage = (A, H, K) => {
       const a = ['water', 'current'].filter(k => vs[k].late).map(k => `${DAYS[k][0].toLowerCase()} on ${plural(vs[k].late, 'day')}`);
       return a.length ? `<p class="hlogsub">${prefix}: ${a.join(', ')}.</p>` : '';
     };
-    const fishLate = late(V, 'Filled in later from past records');
+    const skipped = es.some(otherDay) || (M >= MIN_DAYS && nb.some(otherDay));
+    const fishLate = late(V, 'Filled in later from past records') + (skipped ? '<p class="hlogsub">Water temperatures from charts for a different day are left out.</p>' : '');
     if (!N && !reports.length) allOpen = false;
     const more = N || reports.length ? `<button type="button" class="hlogbtn wide" data-pm aria-expanded="${allOpen}">${allOpen ? 'Hide the counts' : 'See all the counts'}</button>` : '';
     let cards;
     if (N < MIN_DAYS) {
       const savedNoBiteDays = noBiteDayCount(reports);
       cards = dayCard('early', `${secH(N ? `${N} ${name} ${N === 1 ? 'day' : 'days'} so far` : `No ${name} days yet`)}<p class="hlphead">Too early to call</p><p>${N ? `${fish} ${esc(name)} on ${plural(N, 'day')}. ` : ''}The app points out a pattern after ${MIN_DAYS} days, because fewer than that often match by luck.</p>
-        ${savedNoBiteDays ? `<p>${noBiteSummary(savedNoBiteDays)}</p>` : ''}
+        ${savedNoBiteDays ? `<p>Across all targets, ${noBiteSummary(savedNoBiteDays)}${N ? ` ${M} ${M === 1 ? 'counts' : 'count'} for ${all ? 'all fish' : esc(name)}.` : ''}</p>` : ''}
         ${N ? secH('Your counts so far') + plain(['water', 'current', 'tide', 'time', 'season', 'depth']) + fishLate : ''}${more}`);
     } else if (M < MIN_DAYS) {
       const ks = ['water', 'current', 'tide', 'moon'], ok = ks.filter(k => V[k].n >= MIN_DAYS), hit = ok.filter(k => 4 * V[k].max >= 3 * V[k].n), no = ok.filter(k => !hit.includes(k));

@@ -7739,7 +7739,7 @@ const DB = (() => {
     (mine = open()).then(db => { if (over) return; tx = db.transaction(name, mode); const rq = fn(tx.objectStore(name)); tx.oncomplete = () => end(res, rq ? rq.result : undefined); tx.onerror = tx.onabort = () => end(rej, tx.error || new Error('not saved')); })
       .catch(e => { try { if (tx) tx.abort(); } catch (e2) { /* it had finished */ } end(rej, e); }); }).catch(e => { if (dbp === mine) dbp = null; throw e; }); };
   const run = (name, mode, fn) => once(name, mode, fn).catch(e => { if (e.message === 'no answer') throw e; return once(name, mode, fn); });   // one more try on a fresh connection, as the tracks have: iPhones drop it now and then
-  return { all: () => run('log', 'readonly', s => s.getAll()).then(l => (kept = l)), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
+  return { get: id => run('log', 'readonly', s => s.get(id)), all: () => run('log', 'readonly', s => s.getAll()).then(l => (kept = l)), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
     mend: (id, fn) => run('log', 'readwrite', s => { const q = s.get(id); q.onsuccess = () => { const e = q.result && fn(q.result); if (e) s.put(e); }; }),   // read and written in one step, so an edit made meanwhile is never undone; fn returns the changed entry, or nothing
     add: list => run('log', 'readwrite', s => { for (const e of list) { const q = s.get(e.id); q.onsuccess = () => { if (!q.result && !logGone.has(e.id)) s.put(e); }; } }),   // only the ones that aren't there
     cut: () => dbp ? dbp.then(db => db.close()) : null,   // (tests only: a connection that dropped)
@@ -8205,7 +8205,7 @@ function openForm(ll, src, entry = null, finding = false, fast = false, back = d
   const last = store.get('logLast', {}), report = daysOn() && !!(entry && entry.obs);
   form = { ll, src, entry, back, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
     obs: !!(entry && entry.obs), nb: report, after: (entry && entry.obs && entry.after) || null, seen: entry && entry.seen ? { ...entry.seen } : {},
-    count: entry && !report ? logCount(entry.count) : 1, kept: entry && !report ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb'),
+    count: entry && !entry.obs ? logCount(entry.count) : 1, kept: entry && !entry.obs ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb'),
     fast: fast && !entry, fixAt: src === 'gps' && ll && lastFix ? lastFix.t : 0, acc: null };
   // v0.36: Recent (the last five different fish logged, newest first), then Kyle's groups, then "Your fish" (typed ones), Other… and No fish
   const recent = []; for (const e of catches) if (!e.obs && e.species && !recent.includes(e.species)) { recent.push(e.species); if (recent.length >= LOG_RECENT) break; }
@@ -8262,9 +8262,10 @@ function drawAfter() {   // the fish they log or were after lately, newest first
   $('#lfAfter').innerHTML = own.map(s => `<button type="button" data-a="${esc(s)}">${fishImg(s, 30, 'lfart')}<span>${esc(s)}</span></button>`).join('') + `<button type="button" data-a="${ANY_FISH}">Anything that bites</button><button type="button" class="other" data-other="1">Another fish</button>`;
   $('#lfAfterOther').value = ''; $('#lfAfterOther').hidden = true; $('#lfAfterList').innerHTML = SPECIES.map(s => `<option value="${esc(s)}">`).join('');
 }
+const targetHelp = 'Type what you were after, or tap one of the buttons.';
 function targetReady(f) {
   if (!f.obs || !f.nb || f.after || (f.entry && !f.entry.after && !f.afterOther)) return true;
-  toast(f.afterOther ? 'Type what you were after, or tap one of the buttons.' : 'Tap what you were after first.');
+  toast(f.afterOther ? targetHelp : 'Tap what you were after first.', 6000);
   (f.afterOther ? $('#lfAfterOther') : $('#lfAfter button')).focus(); return false;
 }
 function targetChanged(f) {
@@ -8454,8 +8455,9 @@ function formUI() {
   for (const el of [$('#lfStep').closest('.lf-row'), $('#lfSize').closest('.lf-row')]) el.hidden = !!form.obs;   // no fish: no count, kept or size
   // a no-bite day: the question instead of the fish. A plain report opened to be changed shows both, so it can be given what they were after or still turned into the catch it was
   const nb = !!form.nb && form.obs, plain = nb && !!form.entry && !form.entry.after, off = nb && !plain;
-  $('#lfAfterBox').hidden = !nb; $('#lfAfterNote').hidden = !!form.entry && !plain;
-  $('#lfAfterNote').textContent = plain ? 'Pick one to count this as a no-bite day in Patterns.' : 'Saved with the time, water, current and moon. It stays on this phone.';
+  const needsFish = form.afterOther && !form.after;
+  $('#lfAfterBox').hidden = !nb; $('#lfAfterNote').hidden = !!form.entry && !plain && !needsFish;
+  $('#lfAfterNote').textContent = needsFish ? targetHelp : plain ? 'Pick one to count this as a no-bite day in Patterns.' : 'Saved with the time, water, current and moon. It stays on this phone.';
   $$('#lfAfter button').forEach(b => { const on = b.dataset.other ? !!form.afterOther : !form.afterOther && b.dataset.a === form.after; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
   $('#lfSpecies').hidden = off; if (off) { $('#lfSpH').hidden = true; $('#lfOther').hidden = true; }
   for (const id of ['#lfBait', '#lfMethod', '#lfPhoto']) $(id).closest('label').hidden = off;
@@ -8518,9 +8520,19 @@ $('#lfClose').onclick = () => {
 const oldName = e => `your ${e.obs ? (e.after ? 'no-bite day' : 'conditions report') : spLow(e.species || 'fish')} from ${fmtStamp.format(new Date(e.t))}`;
 const fishOf = f => f.obs ? 'obs' : `fish ${f.species || ''}`;
 const replaces = f => !!f.entry && fishOf(f) !== fishOf(f.entry) && f.sure !== fishOf(f);   // a different fish over a saved catch, and not the one they agreed to: a second catch, or a mistake put right?
-function askFirst(f) {
+async function askFirst(f, current) {
   const at = document.activeElement; if (at && at.blur) at.blur();   // (an iPhone leaves a text box in use while Save is tapped: its change is counted before the question, not after)
-  stopSave(); f.ask = true; hush(f); $('#lfAskT').textContent = `This would replace ${oldName(f.entry)} with ${f.obs ? 'a conditions report' : spLow(f.species)}.`; formUI(); $('#lfAskNew').focus({ preventScroll: true });
+  f.writing = false; stopSave();
+  if (!current) {
+    current = await DB.get(f.entry.id).catch(() => f.entry);
+    if (form !== f || f.ask || !replaces(f)) return;
+    if (!current) { askGone(f); return; }
+  }
+  f.askEntry = current; f.ask = true; hush(f);
+  const name = oldName(current) + (current.after ? `, after ${afterText(current.after)}` : '');
+  $('#lfAskT').textContent = fishOf(current) === fishOf(f) ? `Someone changed ${name} in another window. Use your changes?`
+    : `This would replace ${name} with ${f.obs ? 'a conditions report' : spLow(f.species)}.`;
+  formUI(); $('#lfAskNew').focus({ preventScroll: true });
 }
 // A date still to come (last year's trip with this year's date in January): asked about once, never refused. A saved catch that already has it isn't asked about again.
 const ahead = (f, when) => when > Date.now() + 36e5 && f.sureT !== when && !(f.entry && when === Date.parse(f.entry.t));
@@ -8575,7 +8587,7 @@ function newInstead() {   // from the Edit form to a new catch, now and here. Wh
 }
 $('#lfNew').onclick = newInstead;
 $('#lfAskNew').onclick = () => { if (form && form.ask === 'gone') { form.ask = false; form.again = true; hush(form); formUI(); saveForm(false); return; } if (!form || form.ask !== 'date') { newInstead(); return; } form.ask = false; hush(form); formUI(); $('#lfTime').scrollIntoView({ block: 'center' }); $('#lfTime').focus({ preventScroll: true }); };
-$('#lfAskOld').onclick = () => { if (!form || !form.ask) return; if (form.ask === 'gone') { $('#lfClose').onclick(); loadCatches(); return; } if (form.ask === 'date') { form.ask = false; form.sureT = form.askT; hush(form); formUI(); saveForm(false); return; } form.ask = false; form.sure = fishOf(form); hush(form); formUI(); saveForm(false); };
+$('#lfAskOld').onclick = () => { if (!form || !form.ask) return; if (form.ask === 'gone') { $('#lfClose').onclick(); loadCatches(); return; } if (form.ask === 'date') { form.ask = false; form.sureT = form.askT; hush(form); formUI(); saveForm(false); return; } form.ask = false; form.sure = fishOf(form); form.sureEntry = form.askEntry; hush(form); formUI(); saveForm(false); };
 $('#lfPhoto').addEventListener('change', async e => {
   const file = e.target.files && e.target.files[0]; if (!file || !form) return;
   if (file.size > 40e6) { toast('That photo is too big.'); return; }
@@ -8628,8 +8640,10 @@ function entryOf(f, when) {   // the catch as the form shows it
 async function saveOver(f, e) {
   const b = f.base, differ = (x, y) => JSON.stringify(x || null) !== JSON.stringify(y || null), set = Object.keys({ ...b, ...e }).filter(k => k !== 'cond' && differ(e[k], b[k])), any = l => l.some(k => set.includes(k));
   const WHERE = ['lat', 'lon', 'src'], FISH = ['species', 'count', 'kept', 'size', 'obs', 'after']; let out = null, old = null;
+  const prior = f.sure === fishOf(e) && f.sureEntry || f.entry;
+  f.askEntry = null;
   await DB.mend(e.id, x => {
-    const y = out = { ...x }, put = new Set(set); old = x.photo;
+    const y = { ...x }, put = new Set(set); old = x.photo;
     if (any(['lat', 'lon'])) for (const k of WHERE) put.add(k);
     if (b.obs && e.obs && !x.obs) put.delete('after');   // An open report can still update the catch's notes, time and place.
     else if (b.obs && !e.obs && !x.obs) {
@@ -8642,13 +8656,17 @@ async function saveOver(f, e) {
         if (!f.keptPicked) put.delete('kept');
       }
     }
-    else if (any(FISH) && !x.obs !== !e.obs) for (const k of FISH) put.add(k);   // (a fish in one and a conditions report in the other: never half of each)
+    else if (any(FISH) && (!x.obs !== !e.obs || (fishOf(x) !== fishOf(b) && fishOf(x) !== fishOf(e)))) for (const k of FISH) put.add(k);   // (a fish in one and a conditions report in the other: never half of each)
     for (const k of put) if (e[k] === undefined) delete y[k]; else y[k] = e[k];
     if (put.has('seen')) { const s0 = b.seen || {}, s1 = e.seen || {}, s = sanitizeSeen({ ...x.seen, ...Object.fromEntries(Object.keys({ ...s0, ...s1 }).filter(k => s0[k] !== s1[k]).map(k => [k, s1[k]])) }); if (s) y.seen = s; else delete y.seen; }
+    // Check the fields this save would replace in the same transaction as the write. Separate edits still combine.
+    const overlap = (k, before, now, next) => differ(before[k], now[k]) && differ(now[k], next[k]);
+    const conflict = k => k === 'seen' ? Object.keys({ ...prior.seen, ...x.seen }).some(s => overlap(s, prior.seen || {}, x.seen || {}, y.seen || {})) : overlap(k, prior, x, y);
+    if ([...put].some(conflict)) { f.askEntry = x; return null; }
     if (!any(['t', 'lat', 'lon'])) y.cond = unread(x.cond) && wetHere && e.cond && e.lat != null && sameWhere(x, e) ? e.cond : x.cond || e.cond;   // (tapped a moment ago, its readings still to come: the form's own; without a place or the app's data yet, the tap goes on looking)
     else if (['t', 'lat', 'lon'].every(k => put.has(k) || x[k] === f.entry[k])) y.cond = e.cond;
     else { const ll = posOf(y), when = Date.parse(y.t), mo = moon(new Date(when)); y.cond = condOf(x, ll, when, { live: false, ...(ll ? { sun: sunPhase(ll.lat, ll.lng, when) } : {}), moon: { name: mo.name, lit: Math.round(mo.lit * 100) } }); }   // moved in one copy and re-timed in the other: neither's readings belong to it, and the Log book fills in what it can
-    return y; });
+    return out = y; });
   if (out) for (const p of new Set([f.photo, old])) if (p && p !== out.photo) DB.delPhoto(p).catch(() => {});   // (the old photo goes only once the catch is saved with the new one)
   return out;
 }
@@ -8678,7 +8696,7 @@ async function saveForm(quick) {
     const soonYet = !wetHere && hasPos(e) && Math.abs(Date.now() - when) < 6 * 36e5; if (soonYet) e.cond = { ...e.cond, pend: true }; const cond = e.cond;   // (saved before the app's data is in: its water is read when it comes, by pendFinish)
     f.writing = true;   // from here it's being saved: nothing starts it a second time
     if (pic) { const pid = 'p' + newId(); await DB.putPhoto(pid, pic); e.photo = pid; }
-    if (old) { const pid = e.photo; e = await saveOver(f, e); if (!e) { if (pic) DB.delPhoto(pid).catch(() => {}); if (form === f) askGone(f); return; } } else await DB.put(e);
+    if (old) { const pid = e.photo; e = await saveOver(f, e); if (!e) { if (pic) DB.delPhoto(pid).catch(() => {}); if (form === f) { if (f.askEntry) askFirst(f, f.askEntry); else askGone(f); } return; } } else await DB.put(e);
     const id = e.id, was = lates.get(id), seen = e.seen; if (soonYet) wetIn.then(() => { if (wetHere) pendFinish(); }); else if (late && e.cond === cond) addLater(e, late, reading); else if (was) { if (sameWhere(was, e)) was.write(); else lates.delete(id); }
     remember('logBaits', e.bait); remember('logMethods', e.method);
     if (e.after && e.after !== ANY_FISH && !SPECIES.includes(e.after)) remember('logSpecies', e.after);   // (typed the same way next time, here and on a catch)
