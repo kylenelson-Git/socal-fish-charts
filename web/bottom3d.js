@@ -426,6 +426,8 @@ function view(canvas, o) {
     throw error;
   }
 
+  // The close grid can open below 1x to keep the same ground scale as the wide view.
+  const minZoom = Number.isFinite(o.minZoom) && o.minZoom > 0 && o.minZoom <= 1 ? o.minZoom : 1;
   const state = { turn: 30, tilt: 34, zoom: 1, x: maxX / 2, y: maxY / 2 };
   const points = new Map(), listeners = [];
   let width = 0, height = 0, frame = 0, disposed = false, dirtySkin = false;
@@ -470,7 +472,7 @@ function view(canvas, o) {
     if (disposed) return { ...state };
     const turn = Number.isFinite(next.turn) ? wrap(next.turn, 360) : state.turn;
     const tilt = Number.isFinite(next.tilt) ? clamp(next.tilt, 12, 85) : state.tilt;
-    const zoom = Number.isFinite(next.zoom) ? clamp(next.zoom, 1, 8) : state.zoom;
+    const zoom = Number.isFinite(next.zoom) ? clamp(next.zoom, minZoom, 8) : state.zoom;
     const x = Number.isFinite(next.x) ? clamp(next.x, 0, maxX) : state.x;
     const y = Number.isFinite(next.y) ? clamp(next.y, 0, maxY) : state.y;
     if (turn !== state.turn || tilt !== state.tilt || zoom !== state.zoom || x !== state.x || y !== state.y) {
