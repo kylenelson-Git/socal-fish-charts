@@ -796,6 +796,42 @@ class Bottom3D(unittest.TestCase):
         self.assertGreater(out["nw"], out["flat"])
         self.assertLess(out["se"], out["flat"])
 
+    def test_pick_roundtrip_on_edges_and_corners(self):
+        out = self.js("""() => {
+          const o = grid(65,65,() => 200);
+          start(o);
+          const groups = {
+            edge:[[0,32],[64,32],[32,0],[32,64]],
+            corner:[[0,0],[64,0],[0,64],[64,64]],
+            inner:[[1,32],[63,32],[32,1],[32,63]],
+          };
+          const results = {};
+          for (const [name, points] of Object.entries(groups)) {
+            const result = results[name] = {checked:0, missed:0, outsideHits:0};
+            for (const zoom of [1,2,4]) for (const tilt of [12,34,62,85]) {
+              for (let turn = 0; turn < 360; turn += 5) for (const [x,y] of points) {
+                const look = v.look({x,y,turn,tilt,zoom}), p = v.at(x,y);
+                const hit = p.out || p.hidden ? null : v.pick(p.x,p.y);
+                result.checked++;
+                if (!hit || Math.hypot(hit.x - x, hit.y - y) > .01) result.missed++;
+                if (name !== 'inner') {
+                  const outside = x === 0 || x === 64 ?
+                    project(o, look, x === 0 ? -.1 : 64.1, y, 200) :
+                    project(o, look, x, y === 0 ? -.1 : 64.1, 200);
+                  if (v.pick(outside.x, outside.y)) result.outsideHits++;
+                }
+              }
+            }
+          }
+          return results;
+        }""")
+        print("BOUNDARY_PICK", json.dumps(out), flush=True)
+        for name, result in out.items():
+            with self.subTest(name=name):
+                self.assertEqual(result["checked"], 3456)
+                self.assertEqual(result["outsideHits"], 0)
+                self.assertEqual(result["missed"], 0, result)
+
     def test_pick_roundtrip_hidden_and_out(self):
         out = self.js("""() => {
           const o = grid(81,81,(x,y)=>y>=47&&y<=52 ? 30 : 730,{mx:55,my:55});
