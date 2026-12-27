@@ -4531,13 +4531,17 @@ function tideRun(id) {
     for (let i = 0; i < localStorage.length; i++) { const m = /^sfc\.((tide|tg)\.(.+)\.(\d{4})(\d\d)(\d\d))$/.exec(localStorage.key(i) || ''); if (!m || m[3] !== id) continue;
       const c = store.get(m[1], null), from = `${m[4]}-${m[5]}-${m[6]}`, own = m[2] === 'tide'; if (!Array.isArray(c) || !c.length || !Number.isFinite(Date.parse(from))) continue;
       const data = own ? c.filter(q => q && typeof q.h === 'boolean' && Number.isFinite(q.v) && typeof q.t === 'string')
-        : c.filter(q => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map(q => { const d = new Date(q[0]), p = laParts(d); return { t: `${laDay(d)} ${String(+p.hour % 24).padStart(2, '0')}:${p.minute}`, v: q[1], h: !!q[2] }; });
+        : c.filter(q => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map(q => { const d = new Date(q[0]), p = laParts(d); return { t: `${laDay(d)} ${String(+p.hour % 24).padStart(2, '0')}:${p.minute}`, v: q[1], h: !!q[2], utc: q[0] }; });
       if (data.length) sets.push({ from, to: dayFrom(from, own ? 3 : 2), data }); }
   } catch (e) { return null; }
   for (const x of sets.sort((a, b) => a.from < b.from ? -1 : a.from > b.from ? 1 : 0)) {
     if (!run || x.from > dayFrom(run.to, 1)) { if (run && run.to >= today) break; run = { from: x.from, to: x.to, data: x.data.slice() }; continue; }
     const at = q => Date.parse(`${q.t.replace(' ', 'T')}Z`);
-    for (const q of x.data) if (!run.data.some(o => o.h === q.h && Math.abs(at(o) - at(q)) < 30 * 6e4)) run.data.push(q);
+    for (const q of x.data) {
+      const i = run.data.findIndex(o => o.h === q.h && Math.abs(at(o) - at(q)) < 30 * 6e4);
+      if (i < 0) run.data.push(q);
+      else if (Number.isFinite(q.utc) && at(run.data[i]) === at(q)) run.data[i] = { ...run.data[i], utc: q.utc };
+    }
     if (x.to > run.to) run.to = x.to;
   }
   if (!run || run.from > today || run.to < today) return null;
@@ -4580,7 +4584,12 @@ async function loadTides() {
   } else { tideGot = key; tideOut = false; }
   if (request !== tideRequest || tideFor !== key) return;
   harborTideCached = fromCache;
-  tideData = data; renderTides(); homeHook('draw'); if (!$('#p-today').hidden) renderBoat();   // (its list says the days the tides cover)
+  // A harbor row has Pacific text only. Carry over the instant of an exact matching event at this station.
+  tideData = data && data.map(q => {
+    const match = tideData && tideData.find(o => o.h === q.h && o.t.slice(0, 16) === q.t.slice(0, 16) && Number.isFinite(o.utc));
+    return match ? { ...q, utc: match.utc } : q;
+  });
+  renderTides(); homeHook('draw'); if (!$('#p-today').hidden) renderBoat();   // (its list says the days the tides cover)
 }
 function renderTides() {
   const port = SP.ports[S.port], st = tideStation(); if (!port) return;
@@ -4615,13 +4624,15 @@ function renderTides() {
   }
   svg += `<line class="tc-now" x1="${X(nowMin).toFixed(1)}" x2="${X(nowMin).toFixed(1)}" y1="2" y2="${H - bot}"/></svg>`;
   $('#tideChart').innerHTML = svg;
-  const upcoming = ev.filter(e => e.x >= nowMin - 120).slice(0, 6);
+  // Plan and Log tables retain the instant, even when two Pacific hours read alike.
+  const away = e => Number.isFinite(e.utc) ? Math.floor(e.utc / 60000) - Math.floor(+now / 60000) : e.x - nowMin;
+  const upcoming = ev.filter(e => away(e) >= -120).slice(0, 6);
   const dayName = e => { const k = dayIdx(e.t); return k === 0 ? 'today' : k === 1 ? 'tomorrow' : WEEKDAY[new Date(Date.parse(e.t.slice(0, 10)) + 43200000).getUTCDay()]; };
-  $('#tideList').innerHTML = upcoming.map(e => `<li class="${e.x < nowMin ? 'past' : ''}"><b>${e.h ? 'High' : 'Low'}</b> ${e.v.toFixed(1)} ft · ${clock12(e.t.slice(11, 16))} <small>${dayName(e)}</small></li>`).join('');
+  $('#tideList').innerHTML = upcoming.map(e => `<li class="${away(e) < 0 ? 'past' : ''}"><b>${e.h ? 'High' : 'Low'}</b> ${e.v.toFixed(1)} ft · ${clock12(e.t.slice(11, 16))} <small>${dayName(e)}</small></li>`).join('');
   const station = st.length === 4 ? st : TIDE_ST.find(s => s[0] === st[0]);
   const distance = station ? nmBetween([port.lat, port.lon], [station[2], station[3]]) : 0;
-  const away = distance > 5 ? ` · ${distance.toFixed(2)} nm away` : '';
-  $('#tideNote').textContent = (harborTideCached ? 'Saved · ' : '') + `NOAA tide predictions for ${st[1]} (station ${st[0]}${away}), feet above mean lower low water. Shading marks first and last light. Times are Pacific.`;
+  const distanceNote = distance > 5 ? ` · ${distance.toFixed(2)} nm away` : '';
+  $('#tideNote').textContent = (harborTideCached ? 'Saved · ' : '') + `NOAA tide predictions for ${st[1]} (station ${st[0]}${distanceNote}), feet above mean lower low water. Shading marks first and last light. Times are Pacific.`;
 }
 setInterval(() => { if (!$('#p-today').hidden) renderTides(); }, 300000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && tideDue()) loadTides(); });
@@ -8329,7 +8340,7 @@ function openForm(ll, src, entry = null, finding = false, fast = false) {   // l
   $('#methodList').innerHTML = [...new Set([...store.get('logMethods', []), ...METHODS])].map(b => `<option value="${esc(b)}">`).join('');
   const lure = entry || ((last.baitOf || last.species) === form.species ? last : {}); $('#lfBait').value = lure.bait || ''; $('#lfMethod').value = lure.method || '';   // (the last bait comes back with the fish it was for)
   $('#lfSize').value = entry && entry.size ? entry.size.v : ''; $('#lfNotes').value = entry ? (entry.notes || '') : '';
-  $('#lfTime').value = toLocalInput(entry ? Date.parse(entry.t) : Date.now());
+  form.timeAt = entry ? Date.parse(entry.t) : Math.floor(Date.now() / 60000) * 60000; $('#lfTime').value = toLocalInput(form.timeAt);
   $('#lfPhoto').value = ''; $('#lfLL').value = ''; $('#lfThumb').hidden = true; $('#lfSeenF').value = form.seen.f != null ? form.seen.f : '';
   const mine = form; if (form.photo) DB.photo(form.photo).then(b => { mine.pic = b; if (b && form === mine) { $('#lfThumb').src = URL.createObjectURL(b); $('#lfThumb').hidden = false; } }).catch(() => {});
   $('#lfOld').hidden = !entry; if (entry) $('#lfOldT').textContent = `Changing ${oldName(entry)}.`;
@@ -8502,8 +8513,16 @@ function condOf(e, ll, when, c) {   // the readings c, just taken for this place
   if (c.live && late(first) <= NEAR_MS) for (const k of ['waves', 'wind', 'buoy']) if (first.r[k] && c[k] && first.r[k].at === c[k].at) c[k] = { ...first.r[k], nm: c[k].nm };   // the same buoy: its reading from then, not from now
   return Object.assign(c, aside(first));   // the ones it came with are never lost, and never counted here
 }
-function formWhen(f) {   // the time box, in ms; NaN = not a time. A saved catch whose box wasn't touched keeps its exact moment
-  const v = $('#lfTime').value; return f.entry && v && v === toLocalInput(Date.parse(f.entry.t)) ? Date.parse(f.entry.t) : laInputMs(v);
+function formWhen(f) {
+  // The same Pacific minute occurs twice in fall. Keep the original instant while the box is unchanged.
+  const v = $('#lfTime').value;
+  const initial = Number.isFinite(f.timeAt) ? toLocalInput(f.timeAt) : '';
+  if (initial && v === initial) return f.timeAt;
+  const t = laInputMs(v);
+  // Minute edits within the second 1 AM hour stay on the same side of the clock change.
+  if (initial && v.slice(0, 13) === initial.slice(0, 13) && Number.isFinite(t) &&
+      toLocalInput(f.timeAt - 36e5) === initial && toLocalInput(t + 36e5) === v) return t + 36e5;
+  return Number.isFinite(t) && toLocalInput(t) === v ? t : NaN;   // no matching minute during the spring jump
 }
 const myMarkNear = ll => { let b = null; for (const m of marks) { const d = nmBetween(ll, L.latLng(m.lat, m.lon)); if (d <= .25 && (!b || d < b.d)) b = { name: m.name, d }; } return b; };   // My spots only, never friends'
 const quickOff = () => { if (form && form.quick) { form.quick = false; $('#lfQuick').hidden = true; } };
@@ -8674,7 +8693,7 @@ async function saveOver(f, e) {
 async function saveForm(quick) {
   const f = form; if (!f || f.saving) return;   // (saving: a second tap)
   if (!f.obs && !f.species) { toast('Type the fish under “Other…”, or tap one of the buttons.'); $('#lfOther').hidden = false; $('#lfOther').focus(); return; }
-  if (!Number.isFinite(formWhen(f))) { toast('Enter the date and time first.'); $('#lfTime').focus(); return; }
+  if (!Number.isFinite(formWhen(f))) { toast($('#lfTime').value ? 'That time doesn’t exist on this Pacific date. Choose another time.' : 'Enter the date and time first.'); $('#lfTime').focus(); return; }
   if (typedLeft(f)) return;
   if (replaces(f)) { askFirst(f); return; } if (ahead(f, formWhen(f))) { askDate(f, formWhen(f)); return; }
   $('#lfSave').disabled = true; const turn = f.saving = {}, asked = !!f.finding; let t0 = performance.now(); const left = () => t0 + SAVE_WAIT - performance.now();
@@ -8731,7 +8750,7 @@ const moveUp = f => { if (f.src === 'gps' && f.ll && lastFix && lastFix.t > f.fi
 function details() {   // from the fast form to the whole one, with the time it is now
   const f = form; if (!f || !f.fast) return;
   moveUp(f); const old = longAgo(f); if (old) f.ll = null;
-  f.fast = false; hush(f); quickOff(); $('#lfTime').value = toLocalInput(Date.now()); formUI(); f.start = formNow(f); $('#logForm .lf-body').scrollTop = 0; if (old) findMe(); else drawWhere(); refreshCond();
+  f.fast = false; hush(f); quickOff(); f.timeAt = Math.floor(Date.now() / 60000) * 60000; $('#lfTime').value = toLocalInput(f.timeAt); formUI(); f.start = formNow(f); $('#logForm .lf-body').scrollTop = 0; if (old) findMe(); else drawWhere(); refreshCond();
 }
 async function fastSave(species, kept) {
   const f = form; if (!f || !f.fast || f.saving || typedLeft(f)) return;
