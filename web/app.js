@@ -10492,9 +10492,23 @@ function parseTable(text, bad = null) {   // CSV (or tab-separated) with a heade
   const axis = s => /^(?:lat|latitude|latitud|y)$/.test(s) ? 0 : /^(?:lon|long|lng|longitude|longitud|x)$/.test(s) ? 1 : -1;
   const side = s => /^(?:n|north|norte)$/.test(s) ? 0 : /^(?:w|o|west|oeste)$/.test(s) ? 1 : -1;
   const unit = k => {
-    const m = /^(.*?)(?:arc)?(minutes?|minutos?|mins?|seconds?|segundos?|secs?|segs?)(?:de|of)?(.*)$/.exec(k);
+    const m = /^(.*?)(?:arc)?(minutes?|minutos?|mins?|seconds?|segundos?|secs?|segs?)(?:de(?!c)|of)?(.*)$/.exec(k);
+    if (!m) return null;
+    // Whole labels only: Lat_N_Sec, N Latitude Seconds, Segundos de longitud oeste.
+    const decimal = /^(?:dec|decimal)$/, ambiguous = /^(?:ns|sn|ew|we|eo|oe|d)$/;
+    for (const i of [1, 3]) {
+      const t = m[i]; if (axis(t) >= 0) continue;
+      const a = /^(latitude?|lat|longitude?|long?|lng|[xy])(.+)$/.exec(t);
+      const b = /^(.+?)(latitude?|lat|longitude?|long?|lng|[xy])$/.exec(t);
+      const name = a?.[1] || b?.[2], tag = a?.[2] || b?.[1];
+      if (!name) continue;
+      if (side(tag) === axis(name) || decimal.test(tag)) m[i] = name;
+      else if (side(tag) >= 0 || ambiguous.test(tag) || /^(?:s|south|sur|e|east|este)$/.test(tag)) unsure = true;
+    }
+    if (axis(m[1]) >= 0 && decimal.test(m[3])) m[3] = '';
+    if (axis(m[1]) >= 0 && ambiguous.test(m[3])) unsure = true;
     const label = t => !t || axis(t) >= 0 || side(t) >= 0 || /^(?:s|south|sur|e|east|este)$/.test(t);
-    return m && label(m[1]) && label(m[3]) ? m : null;
+    return label(m[1]) && label(m[3]) ? m : null;
   };
   const coords = [{}, {}];
   let last = -1, unsure = false;
@@ -10538,7 +10552,7 @@ function parseTable(text, bad = null) {   // CSV (or tab-separated) with a heade
   const iN0 = col(/^(name|nombre|title|waypoint|label|spot|mark)$/), iN = iN0 < 0 ? col(/name/) : iN0, iD = col(/^(desc|description|notes?|comments?|notas?)$/), iT = col(/^type$/), out = [];
   const own = rows[0].trim() === plotterCsvHeader;
   const textOf = v => xmlFileText(own ? (v || '').replace(/^'(?=[=+\-@\t\r'])/, '') : v);
-  const flip = (i, re) => new RegExp(`\\((?:[^)]*[^a-z)])?(?:${re})\\)`).test(head[i]);
+  const flip = (i, re) => new RegExp(`[(\\[](?:[^)\\]]*[^a-z)\\]])?(?:${re})\\s*[)\\]]`).test(head[i]);
   const read = (c, { deg, dir, min, sec }, index) => {
     const lon = index === 1, h = dir ?? (deg + 1), letter = (c[h] || '').toLowerCase();
     const v = cellDeg(c[deg].replace(/grados?/gi, '°').replace(/minutos?/gi, 'min').replace(/segundos?/gi, 'sec')
