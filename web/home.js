@@ -552,22 +552,23 @@ window.sfcHomeStart = A => {
   }
   const fcWhy = () => { const key = fcKey(), f = key ? A.fcSaved(key) : null, h = f && Array.isArray(f.wind) ? A.fcMadeH(f) : 0; return h === Infinity ? 'Age unknown' : h > 18 ? 'Over 18 h old' : h && A.fcKept(f) ? 'Over 12 h old' : ''; };   // no station near, and why its forecast isn't shown
   const why = r => (!A.NOW ? 'Didn’t load' : r && r.stale ? 'Over 12 h old' : 'None nearby');   // short: a cell is a quarter of a phone
-  const obsWhy = r => A.NOW ? why(r) : navigator.onLine === false ? 'No signal' : A.nowFailed ? 'Didn’t load' : 'Loading…';
-  const obsAge = (h, old) => old || navigator.onLine === false ? (h < 1 ? `${Math.max(0, Math.floor(h * 60))} min old` : ageWords(h)) : '';
+  const obsAge = (h, old, saved) => old || saved ? (h < 1 ? `${Math.max(0, Math.floor(h * 60))} min old` : ageWords(h)) : '';
   const obsAgeSaid = age => age ? `, ${age.replace(' h ', ' hours ').replace(' min ', ' minutes ')}` : '';
   function lineCells(home=false) {
     const p = port(), hp = harborPoint(); if (!p || !hp) return null;
     const cells = [], words = [], none = (label, sub) => cells.push({ label, value: '—', sub, old: true });
+    const offline = home && navigator.onLine === false, saved = home && (offline || A.nowSaved);
     const noObs = (label, r, forecastWhy) => {
-      const status = obsWhy(r), sub = (status === 'None nearby' && forecastWhy?.()) || status;
+      const status = !home || A.NOW ? why(r) : offline ? 'No signal' : A.nowFailed ? 'Didn’t load' : 'Loading…';
+      const sub = (status === 'None nearby' && forecastWhy?.()) || status;
       none(label, sub);
-      words.push(`${label.toLowerCase()}, ${sub.toLowerCase()}`);
+      if (home) words.push(`${label.toLowerCase()}, ${sub.toLowerCase()}`);
     };
     // Wind: the nearest station; else (v0.36, Kyle Dec 13, 11:59 AM) the saved forecast for this hour, labeled; and when a warning or
     // advisory for the inshore zone is in effect now, its own wind range leads and the reading moves to a second line
     const wd = A.NOW && young('windKn', 'windT'); let w = null;
     if (wd && wd.o) {
-      const kn = Math.round(wd.o.windKn), dir = fromDir(wd.o.windDir), old = wd.h > OLD_H, age = obsAge(wd.h, old);
+      const kn = Math.round(wd.o.windKn), dir = fromDir(wd.o.windDir), old = wd.h > OLD_H, age = obsAge(wd.h, old, saved);
       w = { value: kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`, sub: age || windWord(kn), old, two: `Station ${kn < 1 ? 'calm' : `${dir ? dir + ' ' : ''}${kn} KN`}${age ? `, ${age}` : ''}`,   // (fixes-data: the word goes with the rounded number shown)
         words: (kn < 1 ? 'calm wind' : `${windWord(kn).toLowerCase()} ${dir ? dir + ' ' : ''}wind ${knots(kn)}`) + obsAgeSaid(age) };
     } else { const f = fcWind(); if (f) { const kn = Math.round(f.kn), dir = fromDir(f.dir), v = kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`;
@@ -582,7 +583,7 @@ window.sfcHomeStart = A => {
     else noObs('Wind', wd, fcWhy);
     const wv = A.NOW && young('waveFt', 'waveT');
     if (wv && wv.o) {
-      const old = wv.h > OLD_H, age = obsAge(wv.h, old);
+      const old = wv.h > OLD_H, age = obsAge(wv.h, old, saved);
       cells.push({ label: 'Waves', value: `${wv.o.waveFt.toFixed(1)} FT`, sub: age || (wv.o.waveS ? `${Math.round(wv.o.waveS)} s period` : 'Height'), old });
       words.push(`waves ${wv.o.waveFt.toFixed(1)} feet${wv.o.waveS ? ` at ${Math.round(wv.o.waveS)} seconds` : ''}${obsAgeSaid(age)}`);
     } else noObs('Waves', wv);

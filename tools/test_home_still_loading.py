@@ -49,9 +49,9 @@ function setup() {
   chip.querySelector = () => title;
   const document = { createElement: make };
   const port = () => harbor, portSet = () => true, todayTemp = () => null;
-  const dataReady = true, failed = false, fcKey = () => null, upcomingTide = () => null;
+  const dataReady = true, failed = false, fcKey = () => null, upcomingTide = () => null, curAt = () => null;
   const stormHits = () => [], stormTitle = () => '';
-  let warning = false, forecast = null;
+  let warning = false;
   const when = () => '';
   const harborWindAlert = () => warning ? {
     dir: 'NW', lo: 25, hi: 35, gust: 40, event: 'Gale Warning',
@@ -66,7 +66,7 @@ function setup() {
   /* LOADER */
   const A = {
     /* BRIDGE */
-    fcNow: () => !!forecast, fcMadeH: () => 1, FC_SAY_H: 12,
+    fcNow: () => false,
     areaBanners: () => warning ? [{ warn: true, title: 'Gale Warning', detail: 'Sample waters' }] : [],
   };
   /* CELLS */
@@ -94,10 +94,7 @@ function setup() {
   return {
     loadNow, cell, draw() { drawLine(); drawAlert(); }, fetches, navigator, response, reading,
     warn() { warning = true; homeHook('draw'); },
-    forecast() {
-      forecast = { wind: [[Date.now() - 36e5, 2 * 36e5, 14.816]] };
-      A.fcSaved = () => forecast;
-    },
+    planConditions: () => lineCells().cells.slice(0, 2).map(c => c.sub),
     accessible: () => line.attrs['aria-label'],
     warning: () => chip.hidden ? '' : chip.attrs['aria-label'],
   };
@@ -194,6 +191,27 @@ test('a warning leads even while the buoy request is pending', async () => {
   await pending;
   assert.match(app.cell(WIND).html, /Station NW 12 KN, 4 h old/);
   assert.match(app.warning(), /Gale Warning/);
+});
+
+test('Plan keeps its existing words while Home shows loading and offline ages', async () => {
+  const app = setup(), pending = app.loadNow();
+  status(app, 'Loading…');
+  assert.deepEqual(app.planConditions(), ['Didn’t load', 'Didn’t load']);
+  app.navigator.onLine = false;
+  app.response(0, [app.reading(0.5)], true);
+  await pending;
+  for (const label of [WIND, WAVES]) assert.match(app.cell(label).sub, /^3[01] min old$/);
+  assert.deepEqual(app.planConditions(), ['Moderate', '8 s period']);
+});
+
+test('worker fallback shows the age even with the connection still reported online', async () => {
+  const app = setup(), pending = app.loadNow();
+  assert.equal(app.navigator.onLine, true);
+  app.response(0, [app.reading(0.5)], true);
+  await pending;
+  for (const label of [WIND, WAVES]) assert.match(app.cell(label).sub, /^3[01] min old$/);
+  assert.match(app.accessible(), /minutes old/);
+  assert.deepEqual(app.planConditions(), ['Moderate', '8 s period']);
 });
 
 test('a completed request with no station says None nearby', async () => {
