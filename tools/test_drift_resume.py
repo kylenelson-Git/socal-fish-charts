@@ -467,10 +467,11 @@ async def clock_tabs(a):
 
 
 async def assert_new_clock_fix(a, old):
+    current = (await a.read())["now"]
     await a.page.clock.set_fixed_time(clock_at(old["seen"]))
     await a.fix(O, .6, 90)
     assert (await a.read())["stage"] == "lost"
-    await a.page.clock.set_fixed_time(clock_at(old["seen"] + 14000))
+    await a.page.clock.set_fixed_time(clock_at(current + 14000))
     await a.fix(advance_position(O, .6, 90, 211), .6, 90)
     fresh = (await a.checkpoint())["saved"]
     assert fresh["seen"] > old["seen"] and fresh["ahead"] == 0
