@@ -12260,9 +12260,13 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
   lastRefresh = Date.now(); let fresh = false, ok = true;
   try {
     const r = await fetch('data/app.json', { cache: 'no-cache' });
-    if (r.headers.get('X-SFC-Saved') != null) ok = false;   // the offline copy answered (no signal, or too slow): don't call it up to date
-    const a = await chartFrom(r);
-    if (a && D && a.built !== D.built) {
+    const a = r.ok ? await r.json() : null;
+    // Another refresh may have installed a newer chart while this one was downloading.
+    const built = Date.parse(a?.built), shown = Date.parse(D.built);
+    const usable = Number.isFinite(built) && (!Number.isFinite(shown) || built >= shown);
+    ok = usable && r.headers.get('X-SFC-Saved') == null;
+    if (ok) chartOkAt = Date.now();
+    if (usable && built !== shown) {
       if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
       D = a; G = D.grid; creditWater(); copyYears(); temp = withBaja(chartTemp(D)); depth = sampler(unpack(D.depth), 1, -1);
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
