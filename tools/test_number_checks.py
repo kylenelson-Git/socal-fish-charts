@@ -44,6 +44,7 @@ def production():
         block('async function importGpx(', 'const IOS ='),
         block('function sunTimes(', 'let tideData ='),
         block('let tideData =', 'const tideStation ='),
+        block('const TIDE_ST =', 'const nearestTide ='),
         block('async function loadTides(', 'setInterval('),
     ])
 
