@@ -65,8 +65,19 @@ def fixtures(omit):
 
 
 @contextmanager
-def chart(browser, omit=()):
+def chart(browser, omit=(), *, gap=""):
     responses = fixtures(omit)
+    if gap:
+        wind = responses["data/wind.json"]
+        cells = wind["nx"] * wind["ny"]
+        # At Now, only the northern half has wave directions. At 4 PM entire fields drop out.
+        half = cells // 2
+        wind["q"][0] = "!" * half + wind["q"][0][half:]
+        for field in gap:
+            wind[field][1] = "!" * cells
+        wind["s"][1] = "#" * cells  # calm
+        wind["g"][1] = "$" * cells  # 1 kn
+
     context = browser.new_context(
         offline=True, service_workers="block", is_mobile=True, has_touch=True,
         viewport=VIEWPORT, device_scale_factor=2, timezone_id="America/Los_Angeles",
@@ -149,6 +160,12 @@ def main():
         failure = f"missing {missing}, unexpected {unexpected} in {text!r}" if missing or unexpected else ""
         outcomes.append((label, failure))
 
+    def check_seas(label, page, omit):
+        optional = {"q": ("arrows", "waves are heading"), "p": ("seconds",)}
+        required = [word for field, words in optional.items() if field not in omit for word in words]
+        forbidden = [word for field, words in optional.items() if field in omit for word in words]
+        check(label, key_text(page, True), ("water temp", "seas", "feet", *required), ("wind", *forbidden))
+
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         with chart(browser) as page:
@@ -163,12 +180,27 @@ def main():
             with chart(browser, omit) as page:
                 select_layer(page, "Seas")
                 page.locator("#btnTemps").tap()
-                optional = {"q": ("arrows", "waves are heading"), "p": ("seconds",)}
-                required = [word for field, words in optional.items() if field not in omit for word in words]
-                forbidden = [word for field, words in optional.items() if field in omit for word in words]
                 label = ", ".join({"p": "period", "q": "direction"}[field] for field in omit)
-                check(f"Seas, Temps on, missing {label}", key_text(page, True),
-                      ("water temp", "seas", "feet", *required), ("wind", *forbidden))
+                check_seas(f"Seas, Temps on, missing {label}", page, omit)
+
+        for gap in ("p", "q", "pq"):
+            with chart(browser, gap=gap) as page:
+                page.locator("#btnTemps").tap()
+                if gap == "pq":
+                    for layer, speed in (("Wind", "wind speed"), ("Gusts", "gust speed")):
+                        select_layer(page, layer)
+                        check(f"{layer}, speed and calm marks", key_text(page, True),
+                              ("white arrows", "downwind", "length", speed, "dots", "calm", "light"))
+
+                select_layer(page, "Seas")
+                page.locator("#btnFc").tap()
+                slider = page.locator("#wxSlider")
+                slider.press("Home")
+                expect(slider).to_have_value("0")
+                check_seas(f"Seas, partial direction before gap {gap}", page, "")
+                slider.press("End")
+                expect(slider).to_have_value("1")
+                check_seas(f"Seas, frame gap {gap}", page, gap)
         browser.close()
 
     for label, failure in outcomes:
