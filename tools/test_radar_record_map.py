@@ -3,10 +3,13 @@ import datetime as dt
 import json
 import os
 from pathlib import Path
+import re
+import struct
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import unquote
 
 import numpy as np
 
@@ -22,6 +25,19 @@ LAT, LON = Y + DY * np.arange(NY), X + DX * np.arange(NX)
 
 def stamp(hour):
     return dt.datetime.fromtimestamp(hour * fc.H, dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+
+
+def dap2(*fields):
+    header, body = [], bytearray()
+    for name, values in fields:
+        kind, wire = {"float32": ("Float32", ">f4"), "float64": ("Float64", ">f8"),
+                      "int32": ("Int32", ">i4")}[values.dtype.name]
+        dims = (name,) if values.ndim == 1 else ("time", "lat", "lon")
+        shape = "".join(f"[{dim} = {size}]" for dim, size in zip(dims, values.shape))
+        header.append(f"{kind} {name}{shape};")
+        body.extend(struct.pack(">II", values.size, values.size))
+        body.extend(values.astype(wire).tobytes())
+    return ("Dataset {\n" + "\n".join(header) + "\n} fixture;\nData:\n").encode() + body
 
 
 class Radar(unittest.TestCase):
@@ -82,6 +98,63 @@ class Radar(unittest.TestCase):
         _, _, _, u, _ = self.save()
         self.assertAlmostEqual(u[-1, 0], 64, places=4)
         self.unchanged()
+
+    def test_binary_time_precision(self):
+        end, now = 500007, 500012
+        original = json.loads(self.original)
+        original["built"] = stamp(now)
+        old = original["grids"][0]
+        for field, age in (("nowStart", 10), ("nowEnd", 8), ("dayStart", 32), ("dayEnd", 8)):
+            old[field] = stamp(now - age)
+        original = json.dumps(original).encode()
+        tail = np.arange(end - 2, end + 1)
+        # At this epoch Float32 rounds these three exact hours up by 48, 32 and 16 seconds.
+        for hours in (tail, np.r_[np.arange(end - 31, end - 9), tail]):
+            for dtype, offsets in (("float32", [48, 32, 16]), ("float64", [48, 32, 16]),
+                                   ("int32", [48, 32, 16]), ("float64", [0, 0, 0]), ("int32", [0, 0, 0])):
+                with self.subTest(rows=len(hours), dtype=dtype, offsets=offsets):
+                    self.path.write_bytes(original)
+                    self.seed(end)
+                    seconds = hours * fc.H
+                    seconds[-3:] += offsets
+                    seconds = seconds.astype(dtype)
+                    np.testing.assert_array_equal(seconds[-3:].astype("int64") - tail * fc.H, offsets)
+                    u = np.broadcast_to(np.array([200, 440, 710], "int32")[:, None, None], (3, NY, NX))
+                    v = np.zeros_like(u)
+                    axes = (("lat", LAT), ("lon", LON))
+
+                    def get(url, *_):
+                        if url.endswith(".das"):
+                            return b"\n u {\n Float64 scale_factor 0.001;\n Int32 _FillValue -32768;\n }"
+                        if url.endswith("?lat,lon,time"):
+                            return dap2(*axes, ("time", seconds))
+                        spans = re.findall(r"\[(\d+):1:(\d+)\]", unquote(url))
+                        self.assertEqual(spans[:3], [(str(len(hours) - 3), str(len(hours) - 1)),
+                                                     ("0", str(NY - 1)), ("0", str(NX - 1))])
+                        self.assertEqual(spans[:3], spans[3:])
+                        selected = (("time", seconds[-3:]), *axes)
+                        return dap2(("u", u), *selected, ("v", v), *selected)
+
+                    with patch.object(check, "NOW", dt.datetime.fromtimestamp(now * fc.H + 52, dt.timezone.utc)), \
+                         patch.object(fc.time, "time", return_value=now * fc.H + 45), patch.object(fc, "get", side_effect=get) as mocked:
+                        _, _, _, east, north = fc.record(DS, LA, LO, now)
+                        self.assertEqual(mocked.call_count, 3)
+                        np.testing.assert_allclose(east[-3:, 0], [20, 44, 71])
+                        np.testing.assert_array_equal(north[-3:, 0], 0)
+                        with np.load(self.cache) as z:
+                            np.testing.assert_array_equal(z["u"][-3:, 0], [20, 44, 71])
+                            marked = z.get("got", np.array([])).tolist()
+                        past.freshen(now)
+                        data = json.loads(self.path.read_bytes())
+                        self.assertEqual(check.check_currents(data), [])
+                        if any(offsets):
+                            self.assertEqual((marked, self.path.read_bytes() == original), ([], True))
+                        else:
+                            self.assertEqual(marked, tail.tolist())
+                            grid = data["grids"][0]
+                            self.assertEqual((grid["nowStart"], grid["nowEnd"], grid["nowHours"]),
+                                             (stamp(end - 2), stamp(end), 3))
+                            self.assertEqual(grid["nu"], currents.pack(np.full((NY, NX), .45)))
 
     def test_speed(self):
         self.u[-1] = 1204

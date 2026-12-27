@@ -223,7 +223,8 @@ def record(ds, la, lo, now_h):
         seconds, east, north = raw
         for k in np.flatnonzero(m):
             h = int(hrs[k])
-            if seconds[k] != h * H or h in held: off_hour.add(h)
+            # A NumPy Float32 comparison can round the exact hour to the sample's precision.
+            if float(seconds[k]) != h * H or h in held: off_hour.add(h)
             held.add(h)
             if h >= hi - 24:
                 recent[h] = np.stack((east[k], north[k])).reshape(2, -1)
