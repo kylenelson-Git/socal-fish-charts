@@ -301,7 +301,7 @@ function open({latlng, name, returnFocus, host, data}) {
 
   function dismiss(reason) {
     if (active !== session) return;
-    if (reason !== 'popstate' && history.state?.bottom3d) {
+    if ((reason === 'app' || reason === 'back') && history.state?.bottom3d) {
       if (!closing) history.back();
       closing = true;
       if (reason === 'back') return;
@@ -318,7 +318,7 @@ function open({latlng, name, returnFocus, host, data}) {
     if (toast) toastHome.replaceWith(toast);
     root.remove();
     for (const node of held) node.inert = false;
-    if (reason === 'app') return;
+    if (reason === 'app' || reason === 'route') return;
     // Wait for the browser to finish restoring focus to the map fragment.
     requestAnimationFrame(() => {
       if (active || location.href !== originURL) return;
@@ -368,6 +368,7 @@ function open({latlng, name, returnFocus, host, data}) {
 
   function syncApp() {
     if (signal.aborted) return;
+    if (document.body.dataset.sec !== section) return dismiss('route');
     if (creditCard) {
       if (creditCard.hidden) restoreCredits();
       else {
@@ -761,7 +762,7 @@ function open({latlng, name, returnFocus, host, data}) {
     }
   };
 
-  const originURL = location.href;
+  const originURL = location.href, section = document.body.dataset.sec;
   history.pushState({...history.state, bottom3d: true}, '', originURL);
   active = session;
   for (const node of document.body.children) {
@@ -776,7 +777,12 @@ function open({latlng, name, returnFocus, host, data}) {
   }
   back.focus({preventScroll: true});
   window.addEventListener('keydown', keydown, {capture: true, signal});
-  window.addEventListener('popstate', () => dismiss('popstate'), {capture: true, signal});
+  window.addEventListener('popstate', () => dismiss(location.href === originURL ? 'popstate' : 'route'), {capture: true, signal});
+  // Release the map before another section takes ownership of its inert state.
+  window.navigation?.addEventListener('currententrychange', event => {
+    if (event.navigationType === 'push' || location.href !== originURL) dismiss('route');
+  }, {signal});
+  appChanges.observe(document.body, {attributes: true, attributeFilter: ['data-sec']});
   for (const node of document.querySelectorAll('#stamp, #navbar, #navBack')) {
     appChanges.observe(node, {childList: true, subtree: true, characterData: true,
       attributes: true, attributeFilter: ['hidden', 'class']});

@@ -245,9 +245,8 @@ async function openBottom3D(latlng, name, source) {
       bottomFiles[file] ??= new Promise((resolve, reject) => {
         const css = file.endsWith('.css'), el = document.createElement(css ? 'link' : 'script');
         if (css) { el.rel = 'stylesheet'; el.href = file; } else el.src = file;
-        el.onload = resolve;
         el.onerror = () => { delete bottomFiles[file]; el.remove(); reject(new Error(file)); };
-        document.head.append(el);
+        el.onload = resolve; document.head.append(el);
       })));
     if (!current()) return;
     const host = { formatPosition: gps, openCredits: () => credShow(true), showGoTo: () => navHide(false) };
@@ -2727,8 +2726,7 @@ function showReadout(ll, spot = null, buoy = null) {
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${emo(v[0])}</button>`).join('')}</div>`;
   if (CFG.bottom3d) {
     r.querySelector('#markIt').insertAdjacentHTML('afterend', '<button type="button" class="btn" id="b3dReadout">3-D</button>');
-    const entry = r.querySelector('#b3dReadout');
-    entry.classList.toggle('xb', innerWidth < 360);
+    const entry = r.querySelector('#b3dReadout'); entry.classList.toggle('xb', innerWidth < 360);
     entry.onclick = () => openBottom3D(ll, spot && !spot.private ? spot.n : buoy ? 'Buoy ' + buoy.id : '', 'readout');
     entry.hidden = $('#b3dMenu').hidden || rdLand || (ftNow == null && placeOnLand(ll));
   }
@@ -3957,11 +3955,13 @@ function optsUI() {
   { const n = nightNow(), b = $('#btnNight'); b.classList.toggle('on', n); b.setAttribute('aria-pressed', n); }
 }
 if (CFG.bottom3d) {
-  const menu = document.createElement('button');
-  Object.assign(menu, {type: 'button', id: 'b3dMenu', className: 'btn big', textContent: 'See the bottom in 3-D ›'});
+  const nav = window.navigation;   // Skip closed dialogs in either direction.
+  (nav || window).addEventListener(nav ? 'currententrychange' : 'popstate', e => {
+    if (history.state?.bottom3d && (!nav || e.navigationType === 'traverse')) history.go(nav?.canGoForward && nav.currentEntry.index > e.from.index ? 1 : -1);
+  });
+  const menu = Object.assign(document.createElement('button'), {type: 'button', id: 'b3dMenu', className: 'btn big', textContent: 'See the bottom in 3-D ›'});
   menu.style.cssText = 'background:var(--sd-accent, #b84927);color:var(--sd-accent-ink, white);border:1.5px solid var(--wc-edge, var(--ink));border-radius:var(--wc-r2, 7px)';
-  menu.onclick = () => openBottom3D(map.getCenter(), '', 'menu');
-  $('#botBar').prepend(menu);
+  $('#botBar').prepend(menu); menu.onclick = () => openBottom3D(map.getCenter(), '', 'menu');
   addEventListener('resize', () => $('#b3dReadout')?.classList.toggle('xb', innerWidth < 360));
 }
 $('#botBar').addEventListener('click', e => { const b = e.target.closest('button[data-tone], button[data-opt]'); if (!trayOn || S.mode !== 'temps' || !b) return; const only = b.dataset.opt && $('#' + b.dataset.opt).checked; dayPick++; tempsSet(false); if (only) { e.stopPropagation(); apply(); water.redraw(); hud(); } }, true);   // picked over the temperatures: they step aside, or the choice wouldn't show (the Temps button brings them back). A switch that was on under them is only shown, never turned off unseen
