@@ -83,6 +83,72 @@ class Phone(unittest.TestCase):
         self.assertNotIn("Conditions only", p.inner_text("#hlogPat"))
         self.assertIn("You have 2 bonito, from 1 trip", p.inner_text("#hlogPat"))
 
+    def test_unnamed_report(self):
+        self.check_fish_trips(1.028, 1.014, None, [["a"], ["b"], ["c"]])
+
+    def test_named_report(self):
+        self.check_fish_trips(1.014, 1.028, "Reef", [["a", "b"], ["c"]])
+
+    def test_spot_label_matching_entry_id(self):
+        self.check_fish_trips(1.028, 1.014, "a", [["a"], ["b"], ["c"]])
+
+    def check_fish_trips(self, second, observation, spot, groups):
+        p = self.p
+        cond = dict(sst={"f": 64}, live=True, tide={"rising": True},
+                    moon={"name": "Full", "lit": 100}, sun="day", past={"wind": True, "waves": True, "cur": True})
+        fish = [dict(id=k, v=1, t=f"2026-12-{day}T{hour}:00:00.000Z", lat=lat,
+                     lon=1.01, count=n, species="Testfish", cond=cond)
+                for k, day, hour, lat, n in [("a", 11, 21, 1, 2), ("b", 11, 19, second, 2),
+                                             ("c", 10, 21, 1, 1)]]
+        report = dict(id="r", v=1, t="2026-12-11T23:00:00.000Z", lat=observation,
+                      lon=1.01, count=0, species="Conditions only", obs=True, notes="Glassy",
+                      cond=dict(cond, spot={"n": spot}) if spot else cond)
+
+        def add(entries):
+            p.evaluate("""async rows => {
+                for (const row of rows) await sfcT.DB.put(row);
+                await sfcT.loadCatches();
+            }""", entries)
+
+        def trips():
+            return p.locator("#hlogList .hltrip").evaluate_all("""sections => sections.map(
+                s => Array.from(s.querySelectorAll('[data-id]'), b => b.dataset.id))""")
+
+        add(fish)
+        p.locator("#tiles [data-go=log]").click()
+        p.locator("#hlogList [data-id=a]").wait_for()
+        for mixed in (False, True):
+            if mixed:
+                add([report])
+                self.assertIn("4 entries", p.inner_text("#hlogCount"))
+                p.fill("#hlogQ", spot or "glassy")
+                p.locator("#hlogClear").wait_for()
+                with self.subTest(view="search"):
+                    self.assertEqual(trips(), [["r"]])
+                p.click("#hlogClear")
+            else:
+                self.assertEqual(p.inner_text("#hlogCount"), f"3 catches on {len(groups)} trips")
+            p.click("#hlogFilt")
+            p.click("#hlogPanel [data-fk=fish] [data-fv=Testfish]")
+            p.click("#hlogFilt")
+            with self.subTest(mixed=mixed, view="filter"):
+                self.assertEqual(trips(), groups)
+                self.assertIn(f"on {len(groups)} trips", p.inner_text("#hlogCount"))
+                self.assertEqual(p.locator(".hlthead span").all_inner_texts(),
+                                 ["2 fish", "2 fish", "1 fish"] if len(groups) == 3 else ["4 fish", "1 fish"])
+            p.click("#hlogClear")
+            p.click("#hlogTabs [data-lt=patterns]")
+            pattern = p.inner_text("#hlogPat")
+            with self.subTest(mixed=mixed, view="patterns"):
+                if mixed:
+                    self.assertEqual(pattern, original)
+                else:
+                    original = pattern
+                    self.assertIn("5 of your 5 testfish" if len(groups) == 3
+                                  else "5 testfish, from 2 trips", pattern)
+            p.click("#hlogTabs [data-lt=catches]")
+            self.assertEqual(p.evaluate("() => sfcT.DB.all()"), fish + ([report] if mixed else []))
+
     def test_wind_days_after_wake(self):
         p = self.p
         p.locator("#mapTile").first.click()

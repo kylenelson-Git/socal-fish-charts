@@ -95,29 +95,37 @@ window.sfcLogPage = (A, H, K) => {
   let built = null;   // { trips, info: Map(id -> { trip, spot, hay }) } for the catches as they were
   function build() {
     const es = (LG.catches || []).filter(e => e && typeof e.t === 'string');
-    const byKey = new Map(), loose = [], info = new Map();
+    const byKey = new Map(), info = new Map();
     const dayOf = e => fKey.format(new Date(e.t));
-    for (const e of es) {
-      const sp = e.cond && e.cond.spot && e.cond.spot.n;
-      if (!sp) { loose.push(e); continue; }
-      const k = dayOf(e) + '|' + sp;
-      if (!byKey.has(k)) byKey.set(k, { key: k, day: dayOf(e), spot: sp, es: [] });
-      byKey.get(k).es.push(e);
+    function group(entries) {
+      const loose = [];
+      for (const e of entries) {
+        const sp = e.cond && e.cond.spot && e.cond.spot.n;
+        if (!sp) { loose.push(e); continue; }
+        const k = dayOf(e) + '|' + sp;
+        if (!byKey.has(k)) byKey.set(k, { key: k, day: dayOf(e), spot: sp, es: [] });
+        byKey.get(k).es.push(e);
+      }
+      for (const e of loose) {
+        const d = dayOf(e);
+        let t = [...byKey.values()].find(t => t.day === d && t.es.some(o => LG.hasPos(o) !== LG.hasPos(e) ? false : !LG.hasPos(e) || Math.abs(o.lat - e.lat) < 1 / 60 && Math.abs(o.lon - e.lon) < 1 / 50));
+        if (!t) { t = { key: d + '#' + e.id, day: d, spot: null, es: [] }; byKey.set(t.key, t); }
+        t.es.push(e);
+      }
+      const trips = [...byKey.values()];
+      for (const t of trips) {
+        t.es.sort((a, b) => b.t.localeCompare(a.t)); t.newest = t.es[0].t;
+      }
+      return trips.sort((a, b) => b.newest.localeCompare(a.newest));
     }
-    for (const e of loose) {
-      const d = dayOf(e);
-      let t = [...byKey.values()].find(t => t.day === d && t.es.some(o => LG.hasPos(o) !== LG.hasPos(e) ? false : !LG.hasPos(e) || Math.abs(o.lat - e.lat) < 1 / 60 && Math.abs(o.lon - e.lon) < 1 / 50));
-      if (!t) { t = { key: d + '|' + e.id, day: d, spot: null, es: [] }; byKey.set(t.key, t); }
-      t.es.push(e);
-    }
-    const trips = [...byKey.values()];
+    // Keep the catch order for Patterns before attaching conditions reports to the log.
+    const fishTrips = group(es.filter(e => !e.obs)), fishEs = fishTrips.flatMap(t => t.es);
+    const reports = es.filter(e => e.obs), trips = reports.length ? group(reports) : fishTrips;
     for (const t of trips) {
-      t.es.sort((a, b) => b.t.localeCompare(a.t)); t.newest = t.es[0].t;
       t.fish = t.es.reduce((s, e) => s + (e.obs ? 0 : e.count || 1), 0); t.cond = tripCond(t.es);
       for (const e of t.es) info.set(e.id, { trip: t, spot: t.spot, hay: [e.species, t.spot, LG.hasPos(e) ? '' : 'no position', e.bait, e.method, e.notes].filter(Boolean).join(' ').toLowerCase() });
     }
-    trips.sort((a, b) => b.newest.localeCompare(a.newest));
-    built = { trips, info, n: es.length, reports: es.some(e => e.obs) };
+    built = { trips, info, fishEs, n: es.length, reports: reports.length > 0 };
   }
   function tripCond(es) {   // only what was saved: a missing reading is left out, never filled in
     const out = [], c = es.map(e => e.cond).filter(Boolean);
@@ -459,7 +467,7 @@ window.sfcLogPage = (A, H, K) => {
   function drawPat() {
     const box = $('#hlogPat'); if (blocked(box)) return;
     if (!built) build();
-    const fishEs = built.trips.flatMap(t => t.es).filter(e => !e.obs);
+    const { fishEs } = built;
     const tally = new Map(); for (const e of fishEs) tally.set(e.species, (tally.get(e.species) || 0) + fishOf(e));
     const kinds = [...tally].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(x => x[0]);
     if (patFish == null || (patFish !== '*' && !tally.has(patFish))) patFish = kinds[0] || '*';
