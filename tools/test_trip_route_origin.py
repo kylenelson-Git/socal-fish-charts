@@ -140,6 +140,20 @@ def run(context, home, departure, check, errors, proof):
             .filter(layer => layer.getElement?.()?.querySelector('.rpt'))
             .map(layer => { const {lat, lng} = layer.getLatLng(); return [lat, lng]; })""")
 
+    def edited_route(action):
+        page.mouse.click(280, 505)
+        edited = points()
+        check(f"{action} draws a replacement leg", len(edited), 2)
+        check(f"{action} moves start off harbor", edited[0] != want[0], True)
+        total = p("#rbTotal").inner_text()
+        check(f"{action} total ends at leg count", total.split(" · ")[2:], ["1 leg"])
+        if proof:
+            expect(p("#toast")).to_be_hidden()
+        capture(f"{action}-draft")
+        p("#rbHarbor").click()
+        check(f"{action} restores harbor before edited leg", points(), want[:1] + edited)
+        check(f"{action} restores departure label", expected_port in p("#rbTotal").inner_text(), True)
+
     open_plan()
     if alternate:
         p("#planPort").select_option(label=expected_port)
@@ -182,8 +196,25 @@ def run(context, home, departure, check, errors, proof):
         check("reopened draft retains origin", points(), want)
         p("#rbUndo").click()
         p("#rbUndo").click()
+        check("empty draft hides departure", expected_port in p("#rbTotal").inner_text(), False)
         p("#rbHarbor").click()
         check("emptied draft still uses its trip harbor", points(), want[:1])
+
+        # Zoom out to bring the synthetic harbor inside the chart's pan limits.
+        page.evaluate("""port => {
+            sfcT.map.setZoom(8, {animate: false});
+            sfcT.map.panTo(port, {animate: false});
+        }""", want[0])
+        p("#rbUndo").click()
+        page.mouse.click(95, 315)
+        edited_route("removed")
+        p("#rbUndo").click()
+        p("#rbUndo").click()
+        # Grab the edge of the 30px handle clear of the nearby chart pins.
+        p("#map .rpt").locator("..").drag_to(
+            p("#map"), source_position={"x": 27, "y": 15}, target_position={"x": 110, "y": 365})
+        check("drag immediately hides departure", expected_port in p("#rbTotal").inner_text(), False)
+        edited_route("dragged")
         p("#rbClose").click()
         page.evaluate("point => sfcT.short.tap(...point)", list(STOPS[stop]))
         check("unrelated readout uses fresh boat", p("#rdFar").inner_text(), "8.4 nm from the boat")
