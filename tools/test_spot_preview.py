@@ -35,7 +35,10 @@ CHART = {
 }
 DATA = {
     "/data/app.json": CHART,
-    "/data/spots.json": {"spots": [], "ports": []},
+    "/data/spots.json": {
+        "spots": [],
+        "ports": [{"n": "Test Harbor", "lat": 33.25, "lon": -119.50, "out": 270, "z": []}],
+    },
     "/data/pipes.json": {"pipes": []},
     "/data/structure.json": {"items": []},
 }
@@ -99,6 +102,7 @@ class SpotPreviewTest(unittest.TestCase):
                 localStorage.setItem('sfc.test', '1');
                 localStorage.setItem('sfc.ver', '"9.9.9"');
                 localStorage.setItem('sfc.tipsSeen', '1');
+                localStorage.setItem('sfc.portSet', '1');
                 sessionStorage.setItem('sfc.view', '[32.765,-118.215,9]');
                 window.positionCalls = {{ get: 0, watch: 0 }};
                 Object.defineProperty(navigator, 'geolocation', {{ value: {{
@@ -115,9 +119,13 @@ class SpotPreviewTest(unittest.TestCase):
         self.addCleanup(lambda: self.assertEqual(errors, []))
         page.clock.set_fixed_time(datetime.fromisoformat(CHART["built"]))
         page.goto(f"{ORIGIN}/index.html", wait_until="domcontentloaded")
+        page.locator("body[data-ready='1']").wait_for(state="attached")
         page.wait_for_function("window.sfcHomeUp && document.body.dataset.ready === '1'")
         self.assertTrue(page.evaluate("""async () => !navigator.onLine &&
             (await navigator.serviceWorker.getRegistrations()).length === 0"""))
+        page.evaluate("document.fonts.ready")
+        # Allow the initial Home redraw and its 300 ms tap retargeting window to finish.
+        page.wait_for_timeout(450)
         page.locator("#tiles [data-go=log]").tap()
         page.get_by_role("button", name="My spots", exact=True).tap()
         expect(page.locator("#hlogSpots")).to_be_visible()
