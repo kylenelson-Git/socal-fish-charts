@@ -1,0 +1,74 @@
+"""Phone regressions using the local app shell and invented data only."""
+import unittest
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import sync_playwright
+
+
+WEB = Path(__file__).resolve().parents[1] / "web"
+ORIGIN = "http://127.0.0.1:8796"
+
+
+def local_only(route):
+    url = urlsplit(route.request.url)
+    if url.netloc != urlsplit(ORIGIN).netloc or url.scheme != "http":
+        return route.abort()
+    path = WEB / (url.path.lstrip("/") or "index.html")
+    if path.suffix in (".html", ".js", ".css", ".woff2") and path.is_file():
+        return route.fulfill(path=path)
+    route.fulfill(status=404, body="")
+
+
+class Phone(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pw = sync_playwright().start()
+        cls.addClassCleanup(pw.stop)
+        cls.browser = pw.chromium.launch()
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        ctx = self.browser.new_context(viewport={"width": 390, "height": 844},
+                                       device_scale_factor=2, is_mobile=True,
+                                       service_workers="block", timezone_id="America/Los_Angeles")
+        self.addCleanup(ctx.close)
+        ctx.route("**/*", local_only)
+        ctx.add_init_script("localStorage.setItem('sfc.test', '1')")
+        self.p = ctx.new_page()
+        self.p.set_default_timeout(5000)
+        self.p.goto(ORIGIN)
+        self.p.wait_for_function("!!window.sfcT")
+
+    def test_conditions_in_log(self):
+        p = self.p
+        p.evaluate("""async () => {
+            await sfcT.DB.put({id:'report', t:new Date().toISOString(), obs:true,
+                species:'Conditions only', count:0, notes:'Glassy', lat:null, lon:null});
+            await sfcT.loadCatches();
+        }""")
+        p.locator("#tiles [data-go=log]").click()
+        p.locator("#hlog").wait_for()
+        self.assertFalse(p.locator("#hlogEmpty").is_visible(), p.inner_text("#hlogEmpty h2"))
+        self.assertIn("Conditions only", p.inner_text("#hlogList"))
+        self.assertIn("0 fish", p.inner_text("#hlogList"))
+        self.assertIn("1 entry", p.inner_text("#hlogCount"))
+        p.evaluate("""async () => {
+            await sfcT.DB.put({id:'catch', t:new Date().toISOString(),
+                species:'Bonito', count:2, lat:null, lon:null});
+            await sfcT.loadCatches();
+        }""")
+        self.assertIn("2 fish", p.inner_text("#hlogList"))
+        self.assertIn("2 entries", p.inner_text("#hlogCount"))
+        p.fill("#hlogQ", "glassy")
+        p.locator("#hlogList [data-id=catch]").wait_for(state="detached")
+        p.locator("#hlogList [data-id=report]").click()
+        self.assertIn("Glassy", p.inner_text("#hlogDetail"))
+        p.locator("#hlogDetail [data-act=back]").click()
+        p.locator("#hlogTabs [data-lt=patterns]").click()
+        self.assertNotIn("Conditions only", p.inner_text("#hlogPat"))
+        self.assertIn("You have 2 bonito, from 1 trip", p.inner_text("#hlogPat"))
+
+
+if __name__ == "__main__":
+    unittest.main()

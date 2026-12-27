@@ -94,7 +94,7 @@ window.sfcLogPage = (A, H, K) => {
   // ---------- trips: a day at a spot; a catch with no spot name joins a trip that day within about a mile, else stands alone ----------
   let built = null;   // { trips, info: Map(id -> { trip, spot, hay }) } for the catches as they were
   function build() {
-    const es = (LG.catches || []).filter(e => e && !e.obs && typeof e.t === 'string');
+    const es = (LG.catches || []).filter(e => e && typeof e.t === 'string');
     const byKey = new Map(), loose = [], info = new Map();
     const dayOf = e => fKey.format(new Date(e.t));
     for (const e of es) {
@@ -113,11 +113,11 @@ window.sfcLogPage = (A, H, K) => {
     const trips = [...byKey.values()];
     for (const t of trips) {
       t.es.sort((a, b) => b.t.localeCompare(a.t)); t.newest = t.es[0].t;
-      t.fish = t.es.reduce((s, e) => s + (e.count || 1), 0); t.cond = tripCond(t.es);
+      t.fish = t.es.reduce((s, e) => s + (e.obs ? 0 : e.count || 1), 0); t.cond = tripCond(t.es);
       for (const e of t.es) info.set(e.id, { trip: t, spot: t.spot, hay: [e.species, t.spot, LG.hasPos(e) ? '' : 'no position', e.bait, e.method, e.notes].filter(Boolean).join(' ').toLowerCase() });
     }
     trips.sort((a, b) => b.newest.localeCompare(a.newest));
-    built = { trips, info, n: es.length };
+    built = { trips, info, n: es.length, reports: es.some(e => e.obs) };
   }
   function tripCond(es) {   // only what was saved: a missing reading is left out, never filled in
     const out = [], c = es.map(e => e.cond).filter(Boolean);
@@ -161,7 +161,7 @@ window.sfcLogPage = (A, H, K) => {
     const chip = (k, v, label, on) => `<button type="button" class="hlogchip" data-fv="${esc(v)}" aria-pressed="${on}">${on ? svg(IC.check, 18) : ''}${esc(label)}</button>`;
     const group = (k, title, items) => items.length ? `<div class="hloggroup" data-fk="${k}" role="group" aria-label="${esc(title)}"><h3>${esc(title)}</h3><div class="hlogchips">${items.join('')}</div></div>` : '';
     const set = k => F[k];
-    panel.innerHTML = group('fish', 'Fish', tally(e => e.species).slice(0, 12).map(([v, n]) => chip('fish', v, `${v} ${n}`, set('fish').has(v))))
+    panel.innerHTML = group('fish', 'Fish', tally(e => !e.obs && e.species).slice(0, 12).map(([v, n]) => chip('fish', v, `${v} ${n}`, set('fish').has(v))))
       + group('spot', 'Spot', tally((e, t) => t.spot).slice(0, 12).map(([v, n]) => chip('spot', v, `${v} ${n}`, set('spot').has(v))))
       + group('when', 'When', WHEN.map(([v, l]) => chip('when', v, l, F.when === v)))
       + group('water', 'Water temperature', WATER.map(([v, l]) => chip('water', v, l, F.water.has(v))))
@@ -253,7 +253,7 @@ window.sfcLogPage = (A, H, K) => {
     }
     const filtered = !!q || nOn() > 0;
     list.innerHTML = html.join('') || '<p class="hlognone">No catches match. Clear all to see every catch.</p>';
-    $('#hlogCount').textContent = `${plural(nE, 'catch', 'catches')} on ${plural(nT, 'trip')}${filtered ? ` (of ${built.n})` : ''}`;
+    $('#hlogCount').textContent = `${built.reports ? plural(nE, 'entry', 'entries') : plural(nE, 'catch', 'catches')} on ${plural(nT, 'trip')}${filtered ? ` (of ${built.n})` : ''}`;
     $('#hlogClear').hidden = !filtered;
     const more = $('#hlogMore'); more.hidden = nT <= limit; more.textContent = `Show ${Math.min(40, nT - limit)} more trips`;
     if (io) for (const s of list.querySelectorAll('.hlogph[data-pid]')) io.observe(s); else for (const s of list.querySelectorAll('.hlogph[data-pid]')) loadPhoto(s);
@@ -459,7 +459,7 @@ window.sfcLogPage = (A, H, K) => {
   function drawPat() {
     const box = $('#hlogPat'); if (blocked(box)) return;
     if (!built) build();
-    const fishEs = built.trips.flatMap(t => t.es);   // (catches only: build() leaves out the conditions-only entries)
+    const fishEs = built.trips.flatMap(t => t.es).filter(e => !e.obs);
     const tally = new Map(); for (const e of fishEs) tally.set(e.species, (tally.get(e.species) || 0) + fishOf(e));
     const kinds = [...tally].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(x => x[0]);
     if (patFish == null || (patFish !== '*' && !tally.has(patFish))) patFish = kinds[0] || '*';
