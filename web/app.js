@@ -7882,7 +7882,7 @@ async function mirrorNow() {
     }
     if (!logLost) for (const f of have) if (!need.has(f)) SFCN.remove(`${MIRROR_PH}/${f}`).catch(() => {});
     const n = marks.length + routes.length + mineT.length + log.length;
-    if (mirrorLast >= 3 && n < mirrorLast / 2) await SFCN.remove(MIRROR + '.prev').catch(() => {}).then(() => SFCN.rename(MIRROR, MIRROR + '.prev')).catch(() => {});   // big drop: keep the previous copy too
+    if (mirrorLast >= 3 && n < mirrorLast / 2) await SFCN.write(MIRROR + '.prev', await SFCN.read(MIRROR));   // big drop: keep the previous copy too
     await SFCN.write(MIRROR, JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks: tracksOut(mineT), log, ...groupsOut() }));
     mirrorLast = n; store.set('mirrorT', Date.now()); if (!logLost) { if (store.get('logDb', 0) !== 1) store.set('logDb', 1); if (off.length) { for (const id of off) logGone.delete(id); idsSet('logGone', l => { for (const id of off) l.delete(id); }); } }
   } catch (e) { console.warn('saved copy', e); mirrorSoon(30000); }
