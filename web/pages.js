@@ -98,7 +98,7 @@ window.sfcPagesStart = (A, H) => {
   const owns = s => (s === 'plan' && ON.plan && !!page) || (s === 'log' && !!LOG) || (s === 'settings' && !!SET) || (s === 'groups' && !!GRP);
   const covers = () => (!!page && !page.hidden) || !!(LOG && LOG.covers()) || !!(SET && SET.covers()) || !!(GRP && GRP.covers());
   const open = {};   // which cards are open, for this visit
-  const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'lowLeft', 'low', 'optPanel', 'credCard', 'routebar', 'navbar', 'ndAct', 'navBack', 'anchorBar', 'cross'];   // the map, out of reach while a page covers it
+  const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'lowLeft', 'low', 'optPanel', 'credCard', 'routebar', 'navbar', 'ndAct', 'navAsk', 'navBack', 'anchorBar', 'cross'];   // the map, out of reach while a page covers it
   if (ON.plan) buildPlan();
   function buildPlan() {
     const pt = $('#p-today'); if (!pt) return;
@@ -466,19 +466,22 @@ window.sfcPagesStart = (A, H) => {
   }
   function drawWind() {
     const st = state(); if (st !== 'ok') { setCard('wind', line('', WAIT[st]), ''); return; }
-    const key = H.fcKey(), f = key ? store.get(key, null) : null, now = Date.now();
-    const fresh = f && Array.isArray(f.wind) && now - (f.made || f.at || 0) < 12 * 36e5;   // (fixes-data: Mexico's copy is as old as the wind map it came from)
-    if (!fresh) { setCard('wind', line('', f && Array.isArray(f.wind) ? 'The saved forecast is over 12 hours old. Tap to load a new one.' : 'Forecast not loaded yet. Tap to load it.'), ''); return; }
+    const key = H.fcKey(), f = key ? A.fcSaved(key) : null, now = Date.now(), h = A.fcMadeH(f), age = Number.isFinite(h) ? H.ageSaid(h) : '';   // (app.js: by when it was issued; Mexico's copy by its wind map)
+    if (!A.fcNow(f)) {
+      setCard('wind', line('', !f || !Array.isArray(f.wind) ? 'Forecast not loaded yet. Tap to load it.' : !age ? 'The forecast doesn’t say when it was made, so it isn’t shown here.' : A.fcNewest(f) ? `The newest forecast is ${age}.` : `The saved forecast is ${A.fcKept(f) ? 'over 12 hours old' : age}. Tap to load a new one.`), ''); return;
+    }
     const m = H.nextMorning(), at = (ser, t) => { for (const v of ser || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
     const bars = []; let hi = null;
-    for (let i = 0, t = Math.ceil(now / 36e5) * 36e5; i < 16; i++, t += 3 * 36e5) { const w = at(f.wind, t); const kn = w == null ? null : w / 1.852; bars.push(kn); if (kn != null && (hi == null || kn > hi.kn)) hi = { kn, t }; }
+    for (let i = 0, t = Math.ceil(now / 36e5) * 36e5; i < 16; i++, t += 3 * 36e5) {
+      let kn = null; for (const v of f.wind) if (v[2] != null && v[0] < t + 3 * 36e5 && v[0] + v[1] > t && (kn == null || v[2] / 1.852 > kn)) { kn = v[2] / 1.852; if (hi == null || kn > hi.kn) hi = { kn, t: Math.max(v[0], t) }; }   // each bar is the strongest of its 3 hours
+      bars.push(kn); }
     const top = Math.max(20, ...bars.filter(x => x != null));
     const hrs = t => `${fmtWkd.format(t)} ${fmtClock.format(t)}`;
     const t0 = Math.ceil(now / 36e5) * 36e5;
     const chart = `<span class="hcbars" aria-hidden="true">${bars.map(kn => `<i class="${kn != null && Math.round(kn) >= 15 ? 'hi' : ''}" style="height:${kn == null ? 2 : Math.max(6, Math.round(kn / top * 100))}%"></i>`).join('')}</span>
       <span class="hcaxis" aria-hidden="true"><span>Now</span><span>${esc(hrs(t0 + 24 * 36e5))}</span><span>${esc(hrs(t0 + 45 * 36e5))}</span></span>`;
     const [big, ...rest] = (m || '').split(': ');
-    setCard('wind', (m ? line(big, rest.join(': ')) : line('', 'No morning wind in the forecast yet')) + chart
+    setCard('wind', (m ? line(big, rest.join(': ')) : line('', 'No morning wind in the forecast yet')) + (h > A.FC_SAY_H ? `<span class="hcsub old">Forecast, ${esc(H.ageWords(h))}</span>` : '') + chart
       + (hi ? `<span class="hcnote">Strongest: ${Math.round(hi.kn)} kn, ${esc(hrs(hi.t))}. Orange bars: 15 kn or more.</span>` : ''), '');
   }
   function drawTides() {
