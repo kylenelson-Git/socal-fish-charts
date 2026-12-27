@@ -19,6 +19,92 @@ def js_value(script):
 
 
 class TripPlanNotes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        source = (WEB / 'app.js').read_text(encoding='utf-8')
+
+        def block(start, end='\n'):
+            return source_block(source, start, end)
+
+        cls.outputs = js_value(f"""
+            {block('const esc =')}
+            {block('const MX_PERMIT')}
+            {block('const inRing =', 'function bottomAt(')}
+            {block('const areaRules =')}
+            {block('const reserveNote =', 'const KG_BRK_NM =')}
+            {block('function areaIssue(', 'const areaFish =')}
+            {block('function skippedPlaces(', 'function planSpots(')}
+            {block('function stopGapLines(', 'function planVerdict(')}
+            {block('function planNotice(', 'function shareEditMessage(')}
+            const box = east => [[[0,0],[0,east],[3,east],[3,0],[0,0]]];
+            const MPAS = {{areas: [
+                {{name:'Reef', rule:'line only', rings:box(4)}},
+                {{name:'Gate', type:'Special Closure', rule:'no entry', rings:box(4)}},
+                {{name:'Bank', noTake:true, rule:'no fishing', rings:box(2)}}
+            ]}};
+            const L = {{latLng: (lat, lng) => ({{lat, lng}})}}, inMexico = ll => ll.lat === 1,
+                GEA_TARGETS = new Set(), nmBetween = () => 1, FARNSWORTH = [0,0], marks = [],
+                visibleSpots = () => [{{n:'Amber', lat:1, lon:1}}], MPA_KNOWN = {{}};
+            function skipped() {{
+                const h = [], P = {{skipped:skippedPlaces({{range:2, name:'Test'}})}};
+                {block('const leftIn = s =>', '{ const lines = [P.spots.length')}
+                return h.join('');
+            }}
+            const alertsTried = false, alertsAt = 0, alertsFailed = false, partialAlerts = false,
+                alertDamage = false, radarSignature = () => undefined, bb = null, look = null,
+                HOW = {{}}, fmtStamp = {{format: () => 'noon'}};
+            const first = {{n:'Quartz', ll:L.latLng(4,5)}}, later = {{n:'Opal', ll:L.latLng(1,3)}},
+                rough = {{...later, wx:{{rough:true, hi:22, seas:6, per:9}}}};
+            function share(...stops) {{
+                const leadLines = [], advsOut = [], hidden = stops.some(s => s.mine);
+                const P = {{spots:[first,...stops], pick:'Test', port:{{n:'Azure'}}, from:Date.now(),
+                    speed:15, tides:{{}}, travel:{{ranges:[], issues:[]}}, coverage:[], harborWx:{{}}}};
+                {block('const placeNotes = P.season', 'if (NATIVE) SFCN.share')}
+                return text;
+            }}
+            console.log(JSON.stringify({{
+                skipped: skipped(),
+                caution: laterSpotCautions({{spots:[first,rough]}}, false),
+                rough: share(rough), gap: share({{...later,fcGap:true}}),
+                both: share({{...rough,fcGap:true}}),
+                separate: share(rough, {{...later,n:'Pearl'}}),
+                hidden: share({{...rough, mine:true, fcGap:true}}),
+                mixed: share({{...later, fcGap:true}}, {{...rough, n:'Private', mine:true}})
+            }}));
+        """)
+
+    def test_skipped_summary_and_detail(self):
+        for section in self.outputs['skipped'].split('</summary>'):
+            with self.subTest(section=section):
+                for text in ('Amber', 'Closed', 'Bank', 'Bank: no fishing', 'Gate', 'Gate: no entry',
+                             'Mexican waters: fishing permit for each person'):
+                    self.assertEqual(section.count(text), 1, text)
+                self.assertNotIn('Reef', section)
+
+    def test_rough_stop_caution(self):
+        line, = self.outputs['caution']
+        for text in ('Opal', 'Mexican waters', 'Reef: line only', 'Gate: no entry',
+                     'wind to 22 kn, seas to 6 ft at 9 s'):
+            self.assertEqual(line.count(text), 1, line)
+
+    def test_shared_warnings(self):
+        for case in ('rough', 'gap', 'both', 'separate', 'mixed'):
+            with self.subTest(case=case):
+                text = self.outputs[case]
+                for rule in ('Reef: line only', 'Gate: no entry', 'Mexican waters: fishing permit'):
+                    self.assertEqual(text.count(rule), 2 if case == 'separate' else 1, text)
+                if case in ('rough', 'both', 'separate'):
+                    self.assertIn('Rough conditions at Opal', text)
+                    self.assertIn('wind to 22 kn, seas to 6 ft at 9 s', text)
+                if case in ('gap', 'both'):
+                    self.assertIn('No wind or seas forecast at Opal', text)
+                self.assertNotIn('Private', text)
+
+    def test_shared_saved_stop(self):
+        text = self.outputs['hidden']
+        self.assertIn('Rough conditions at Spot 2 (name hidden)', text)
+        self.assertNotRegex(text, 'Opal|Gate|Reef|Mexican waters|22 kn|No wind or seas forecast')
+
     def test_overlap_uses_the_same_applicable_rules_as_the_spots_list(self):
         source = (WEB / 'app.js').read_text(encoding='utf-8')
         rules = source_block(source, 'const areaRules =', '\n')
