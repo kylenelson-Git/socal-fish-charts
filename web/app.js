@@ -4725,6 +4725,7 @@ function freshWind(card) {
   const port = SP.ports[S.port], from = !card && lastPlan && Date.now() < lastPlan.fresh?.end && lastPlan.port !== port ? lastPlan.port : null; if (!port) return Promise.resolve();   // from: an open plan's own harbor, when it isn't Home's
   return windAsk || (windAsk = Promise.all([card && port.mx ? loadWind().then(() => loadForecast()) : loadForecast(), mfAsked ? loadMarine(false, 3600e3) : null, from ? loadForecast(false, from) : null]).catch(() => { /* what's saved stays */ }).finally(() => { windAsk = null; }));
 }
+let fcClockDue = () => false;
 function renderForecast(f, stale) {
   const port = SP.ports[S.port]; if (!port) return; fcStale = !!stale;
   homeHook('draw');
@@ -4735,7 +4736,7 @@ function renderForecast(f, stale) {
   let lastDay = '';
   for (let t = t0; t < t0 + span; t += step) {
     const [kmh, g, d, w, per] = readings(t);
-    if (kmh == null && w == null) continue;
+    if (kmh == null && g == null && w == null) continue;
     const p = laParts(new Date(t)), h = +p.hour, date = `${p.year}-${p.month}-${p.day}`;
     const lab = `${(h % 12) || 12}${h < 12 ? 'a' : 'p'}`, day = date !== lastDay ? fmtWkd.format(t) : '';
     lastDay = date;
@@ -4744,7 +4745,9 @@ function renderForecast(f, stale) {
       <div class="fw ${cls}">${d != null ? `<svg viewBox="0 0 12 12" style="transform:rotate(${(d + 180) % 360}deg)"><path d="M6 1v9M2.6 4.4 6 1l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>` : ''}${kmh != null ? knots(kmh) : '–'}</div>
       <div class="fg">${g != null ? `g${knots(g)}` : '&nbsp;'}</div><div class="fv">${w != null ? feet(w) + '′' : '–'}</div><div class="fp">${per != null ? Math.round(per) + 's' : ''}</div></div>`);
   }
-  $('#fcStrip').innerHTML = cols.length ? `<div class="fc keycol"><div class="fd">&nbsp;</div><div class="ft">&nbsp;</div><div class="fw">kn</div><div class="fg">gust</div><div class="fv">seas</div><div class="fp">period</div></div>${cols.join('')}` : '';
+  const strip = $('#fcStrip'), left = strip.scrollLeft;
+  strip.innerHTML = cols.length ? `<div class="fc keycol"><div class="fd">&nbsp;</div><div class="ft">&nbsp;</div><div class="fw">kn</div><div class="fg">gust</div><div class="fv">seas</div><div class="fp">period</div></div>${cols.join('')}` : '';
+  if (left) strip.scrollLeft = left;
 
   // Read each series at the same instant. Split at every change so a range never combines values from different times.
   const edges = [...new Set(series.flatMap(s => s.flatMap(([start, dur]) =>
@@ -4752,30 +4755,36 @@ function renderForecast(f, stale) {
   const intervals = [];
   for (let i = 1; i < edges.length; i++) {
     const start = edges[i - 1], end = edges[i], values = readings(start);
-    if (values[0] == null && values[3] == null) continue;
+    if (values[0] == null && values[1] == null && values[3] == null) continue;
     const prev = intervals[intervals.length - 1];
     if (prev && prev.end === start && values.every((v, j) => v === prev.values[j])) prev.end = end;
     else intervals.push({ start, end, values });
   }
   const describe = ([kmh, g, d, w, per]) => [
     kmh != null && `${knots(kmh)} kn${d != null ? ` from ${fromDir(d)}` : ''}`,
-    g != null && `gusts ${knots(g)} kn`, w != null && `seas ${feet(w)} ft`, per != null && `${Math.round(per)} s`,
+    g != null && `gusts ${knots(g)} kn`, w != null && `seas ${feet(w)} ft`,
+    per != null && `${w == null ? 'wave period ' : ''}${Math.round(per)} s`,
   ].filter(Boolean).join(' · ');
   const zonedClock = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
   const clock = (t, day) => `${day ? fmtWkd.format(t) + ' ' : ''}${zonedClock.format(t)}`;
   const active = intervals.find(({ start, end }) => start <= now && now < end);
+  // The visible clock can cross a range, a freshness limit, or the instant just after a sample within one hour.
+  const next = active?.end ?? intervals.find(({ start }) => start > now)?.start ?? Infinity;
+  const ageLabel = age => age > FC_SAY_H ? `This forecast is ${hrsOld(age)}.<br>` : '';
+  const current = fcNow(f), age = ageLabel(fcMadeH(f));
+  fcClockDue = t => port === SP.ports[S.port] && (t < now || t >= next || Math.ceil(t / step) * step !== t0
+    || fcNow(f) !== current || ageLabel(fcMadeH(f)) !== age);
   const missed = intervals.filter(({ start, end }) => start > now && start < now + span && Math.ceil(start / step) * step >= Math.min(end, t0 + span));
   const status = !intervals.length ? 'No wind or seas values in the saved forecast. '
     : intervals[intervals.length - 1].end <= now ? 'The forecast saved on this phone has ended. A new one needs a connection. '
     : !active ? 'No saved forecast for now.<br>'
-    : now < t0 && fcNow(f) ? `<strong>Now (forecast)</strong> · ${esc(describe(active.values))} · until ${esc(clock(active.end, laDay(now) !== laDay(active.end)))}<br>` : '';
+    : now < t0 && current ? `<strong>Now (forecast)</strong> · ${esc(describe(active.values))} · until ${esc(clock(active.end, laDay(now) !== laDay(active.end)))}<br>` : '';
   const between = missed.length ? '<strong>Between 3-hour samples</strong><br>' + missed.map(({ start, end, values }) => {
     const stop = Math.min(end, now + span);
     return `${esc(clock(start, true))}–${esc(clock(stop, laDay(start) !== laDay(stop)))} · ${esc(describe(values))}<br>`;
   }).join('') : '';
-  const age = fcMadeH(f);
   const up = f.updated && fcMade(f) && Number.isFinite(issuedMs(f.updated, f.src === 'grid' ? null : f.at)) ? fmtStamp.format(new Date(issuedMs(f.updated, f.src === 'grid' ? null : f.at))) : '';
-  $('#fcNote').innerHTML = (age > FC_SAY_H ? `This forecast is ${hrsOld(age)}.<br>` : '') + status + between + (f.src === 'grid'
+  $('#fcNote').innerHTML = age + status + between + (f.src === 'grid'
     ? `Forecast for 3 nm off ${esc(port.n)} from the wind map: the National Hurricane Center’s offshore forecast (the NWS has no point forecast for Mexican waters), wave period from NOAA’s WaveWatch III${up ? `, built ${esc(up)}` : ''}${stale ? ' (saved copy)' : ''}.`
     : `NWS forecast for 3 nm off ${esc(port.n)}${up ? `, issued ${esc(up)}` : ''}${stale ? ' (saved copy; no connection)' : ''}.`)
     + ' Arrows point where the wind blows; colors go green under 10 kn, gold 10–15, orange 15–20, red 20+.';
@@ -12344,9 +12353,15 @@ let hourWas = '', hourDay = '';
 function hourTurn() {
   if (wxTurn()) wxUI();
   const now = Date.now(), old = NOW ? NOW.stations.reduce((n, s) => n + ['windT', 'waveT', 'waterT'].filter(k => s[k] && obsAgeH(s[k]) > 12).length, 0) : 0, gone = LIVE.filter(o => now - o.t > OBS_OLD_MS).length;
-  const sig = [Math.floor(now / 36e5), old, gone].join(' '), day = laDay(new Date(now)); if (sig === hourWas) return; hourWas = sig;
+  const sig = [Math.floor(now / 36e5), old, gone].join(' '), day = laDay(new Date(now));
+  if (sig !== hourWas || fcClockDue(now)) {
+    const p = harborPoint(3), f = p && fcSaved(`fc.${p.lat},${p.lng}`);
+    if (f) renderForecast(f, fcStale);
+  }
+  if (sig === hourWas) return;
+  hourWas = sig;
   renderNow(); if (wxLiveOn()) drawWx(); if (S.mode === 'wind') wxUI();
-  const p = harborPoint(3), f = p && fcSaved(`fc.${p.lat},${p.lng}`); if (f) renderForecast(f, fcStale); if (mfAsked) renderMarine();
+  if (mfAsked) renderMarine();
   if (day === hourDay) return; hourDay = day;
   if (!$('#p-today').hidden) renderBoat();
   if (tideDue()) loadTides();
