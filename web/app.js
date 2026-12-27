@@ -4349,7 +4349,7 @@ const setPort = v => {
 // other too, when the other has it.
 var PAST = null, pastP = null, shelfOf = null, shelfSays = '', dayPick = 0, wxTempsWas = false, pastBad = false;   // (var: apply() can run before this line does)
 const PAST_STEP = 3, dayWord = iso => WEEKDAY[new Date(`${iso}T12:00:00Z`).getUTCDay()], dayFrom = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
-const hourOf = t => +laParts(new Date(t)).hour % 24, hourTxt = t => { const h = hourOf(t); return `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`; };
+const hourOf = t => +laParts(new Date(t)).hour % 24, hourTxt = t => { const h = hourOf(t); return hbName({ h, again: CFG.hourBars && h === 1 && hourOf(t - 36e5) === h }); };
 // Past currents (data/pastcur.json, pipeline/past_currents.py): what the coastal radar measured, every third hour of the last days. Fetched when a past day is
 // asked for. Anything not exactly as expected leaves the past days out; an hour with no radar stays blank and is never filled from the forecast.
 function setPast(j) {
@@ -4383,7 +4383,8 @@ const curDayNow = () => curSel ? laDay(new Date(curSel.t)) : null, curHour = () 
 function curPickDay(iso, hour) {   // iso: a day, or null for now; hour: the one wanted, else it keeps the hour that was showing, else the one nearest 2 PM. False when that day has nothing
   if (!iso) { curSel = null; return true; }
   const hs = curHours(iso); if (!hs.length) return false;
-  const want = hour ?? (curSel ? hourOf(curSel.t) : 14), t = hs.reduce((a, b) => Math.abs(hourOf(b) - want) < Math.abs(hourOf(a) - want) ? b : a);
+  const want = hour ?? (curSel ? hourOf(curSel.t) : 14);
+  const t = CFG.hourBars && curSel && hs.includes(curSel.t) && hourOf(curSel.t) === want ? curSel.t : hs.reduce((a, b) => Math.abs(hourOf(b) - want) < Math.abs(hourOf(a) - want) ? b : a);
   curSel = { k: iso < laDay(new Date()) ? 'past' : 'fc', t }; S.curDepth = 0; return true;   // (nothing keeps or forecasts the water below)
 }
 function curTick() { if (curSel && ((curSel.k === 'fc' && curSel.t <= Date.now()) || (curSel.k === 'past' && !PAST))) { curSel = null; apply(); shelfUI(); } }   // the hour has come: the radar has it now
@@ -4457,8 +4458,14 @@ function shelfUI() {
     html = row(chl ? 'Water color' : 'From satellites', [...back.map(d => btn(d, dayWord(d), d === at)), btn('', 'Latest', !at && !aSel)]) + (chl ? '' : aheadRow());
   } else {
     const at = curDayNow(), nw = curNowIs(), dep = curDepthOn(), [hs, i] = hourRow();   // from Now, later goes through the rest of today
-    html = row(dep ? `Days before: radar. ${deepOld() ? `The ${dep} ft model is over 12 hours old` : `${nw.word}: ${dep} ft model`}` : 'Measured by radar', [...curBack().map(d => btn(d, dayWord(d), d === at)), btn('', nw.word, !at, nw.two)]) + row('Forecast', curNext().map(d => btn(d, dayWord(d), d === at)), 'fu')
-      + (hs.length > 1 ? CFG.hourBars && !(curSel && curSel.k === 'past') ? hourSlide(hs, i) : `<div class="hr"><button type="button" data-hr="-1" aria-label="Earlier hour"${i > 0 ? '' : ' disabled'}>‹</button><span role="status">${at ? hourTxt(curSel.t) : curShown() === 'day' ? '24 h avg' : nw.word}</span><button type="button" data-hr="1" aria-label="Later hour"${i >= 0 && i < hs.length - 1 ? '' : ' disabled'}>›</button></div>` : '');
+    html = row(dep ? `Days before: radar. ${deepOld() ? `The ${dep} ft model is over 12 hours old` : `${nw.word}: ${dep} ft model`}` : 'Measured by radar', [...curBack().map(d => btn(d, dayWord(d), d === at)), btn('', nw.word, !at, nw.two)]) + row('Forecast', curNext().map(d => btn(d, dayWord(d), d === at)), 'fu');
+    if (CFG.hourBars && hs.length > 1 && !(curSel && curSel.k === 'past')) {
+      // A fresh map or a clock tick can leave the days and hours unchanged. Keep the range under the finger.
+      const rows = JSON.stringify([html, hs, shelfSays]), slider = $('#hrSlide');
+      if (slider && el.hourRows === rows && slider.getAttribute('aria-valuetext') === hourSays()) return;
+      el.hourRows = rows;
+    }
+    html += (hs.length > 1 ? CFG.hourBars && !(curSel && curSel.k === 'past') ? hourSlide(hs, i) : `<div class="hr"><button type="button" data-hr="-1" aria-label="Earlier hour"${i > 0 ? '' : ' disabled'}>‹</button><span role="status">${at ? hourTxt(curSel.t) : curShown() === 'day' ? '24 h avg' : nw.word}</span><button type="button" data-hr="1" aria-label="Later hour"${i >= 0 && i < hs.length - 1 ? '' : ' disabled'}>›</button></div>` : '');
   }
   html += shelfSays ? `<p role="status">${esc(shelfSays)}</p>` : '';
   const f = el.contains(document.activeElement) ? document.activeElement : null, key = f && (f.id ? `#${f.id}` : f.dataset.hr ? `[data-hr="${f.dataset.hr}"]` : f.dataset.ahead ? `[data-ahead="${f.dataset.ahead}"]` : f.dataset.part ? `[data-part="${f.dataset.part}"]` : `[data-day="${f.dataset.day}"]`); el.innerHTML = html; if (key) { let b = el.querySelector(key); if (b && b.disabled) b = el.querySelector('[data-hr]:not(:disabled)'); if (b) b.focus({ preventScroll: true }); }
@@ -4514,7 +4521,7 @@ let fcOpen = false;
 function fcShown() {
   const at = (t, sub) => ({ txt: wxWhen(t), sub: sub || (t < Date.now() ? 'Earlier' : 'Forecast'), hot: true, back: !sub }), cur = curShown() !== 'off', temps = tempsOn() && S.ov === 'temp', back = temps && (aSel || (dayIdx != null && HIST));
   if (S.mode === 'wind' && W) { const t = W.T[wxFrame()]; if (W.T[W.t.length - 1] < Date.now()) return { ...at(t, 'Old forecast'), back: !!(back || (cur && curSel)) }; if (wxF != null && wxFrame() !== wxNowIdx()) return at(t); }
-  if (cur && curSel) return at(curSel.t);
+  if (cur && curSel) return CFG.hourBars && curSel.k === 'fc' ? { ...at(curSel.t), txt: curHour() } : at(curSel.t);
   if (back && aSel) return { txt: `${dayWord(aSel.day)} ${A_PART[aSel.part].button}`, sub: 'Predicted', hot: true, back: true };
   if (back) return { txt: lab(HIST.days[dayIdx].day), sub: 'Earlier', hot: true, back: true };
   if (S.mode === 'wind' && W && Date.now() - Date.parse(W.built) > FC_SAY_H * 36e5) return { txt: `From ${fmtWkd.format(Date.parse(W.built))}`, sub: 'Forecast' };   // over 12 hours old: today's wind, as it was forecast then
@@ -4528,7 +4535,7 @@ function fcUI() {
   const b = $('#btnFc'), at = fcShown(), t = !$('#tempsDay').hidden, c = !$('#curDay').hidden, wind = S.mode === 'wind', none = !t && !c && !wind, old = tempsOld();
   b.classList.toggle('away', !!at && !!at.hot && !fcOpen); b.setAttribute('aria-expanded', fcOpen); $('#fcNow').hidden = !at || !at.back || fcOpen;
   let two = fcOpen ? ['Close ▾', 'Forecast'] : [`${at ? at.txt : 'Now'} ▴`, at ? at.sub : 'Forecast'];
-  const m = !fcOpen && at && at.hot && fcSmall && fcSmall.matches && at.txt.match(/^(.+?),? (\d+ [AP]M)$/); if (m) two = at.sub === 'Old forecast' ? [`${m[1]} ▴`, at.sub] : [m[1], `${m[2]} ▴`];   // the smallest phones: the day over the hour, so Now fits beside it
+  const m = !fcOpen && at && at.hot && fcSmall && fcSmall.matches && at.txt.match(/^(.+?),? (\d+ [AP]M(?: again)?)$/); if (m) two = at.sub === 'Old forecast' ? [`${m[1]} ▴`, at.sub] : [m[1], `${m[2]} ▴`];   // the smallest phones: the day over the hour, so Now fits beside it
   b.firstElementChild.textContent = two[0]; b.lastElementChild.textContent = two[1];
   b.setAttribute('aria-label', fcOpen ? 'Close the forecast' : `The map shows ${!at ? (old ? (c || wind ? 'now, with ' : '') + `temperatures of ${lab(old)}` : 'now') : at.sub === 'Latest' ? `water color of ${lab(old)}, the latest` : at.sub === 'Currents' ? `currents: ${at.txt}` : at.sub === 'Old forecast' ? `an old forecast, ${at.txt}` : at.txt.startsWith('From ') ? `the wind forecast ${at.txt.replace('From', 'from')}` : `${at.txt}, ${at.sub.toLowerCase()}`}. Open the forecast and other days`);
   $('#fcWind').hidden = $('#fcCur').hidden = !none; $('#fcNone').hidden = !wind || !!W; $('#fcRow').hidden = !fcOpen || !(t || c || none || !W);
@@ -10390,7 +10397,12 @@ function aheadBack() {   // today's map again, and the currents with it when the
   if (!CFG.ahead.map) return; if (aSel) { if (curSel && curDayNow() === aSel.day) curSel = null; setDay(null); hud(); } shelfUI();
 }
 function aheadUse(a) {   // a newer file: the map on screen is updated in place, or left when it's no longer there
-  const was = aSel; AHEAD = a; if (was && !setAhead(was.day, was.part)) aheadBack(); aheadTick(true);
+  const was = aSel; AHEAD = a;
+  const day = CFG.hourBars && curSel && curSel.k === 'fc' && curShown() !== 'off' && tempsOn() && S.ov === 'temp' && curDayNow();
+  const part = day && aheadPart(day, hourOf(curSel.t));
+  if (part) setAhead(day, part);
+  else if (was && !setAhead(was.day, was.part)) aheadBack();
+  aheadTick(true);
 }
 function aheadTick(fresh) {   // the hours of a predicted map have passed, or a new file came
   if (aSel && aSel.end <= Date.now()) { aheadBack(); toast('Those hours have passed, so this is the latest map again.', 4000); }
