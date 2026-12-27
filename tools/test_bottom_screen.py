@@ -194,28 +194,38 @@ async def first_asset_failure(browser, base):
 
 SCREEN_FIXTURE = """
 () => {
-    const calls = {gathers: [], views: [], skins: 0, credits: 0, frees: 0, picks: 0};
+    const calls = {gathers: [], views: [], timeline: [], reusedCanvases: 0,
+        skins: 0, credits: 0, frees: 0, picks: 0};
+    const seenCanvases = new WeakSet();
+    const wideAssets = {};
     const depths = () => {};
     let release;
     const pending = new Promise(resolve => { release = resolve; });
+    const widthNm = ({w, mx}) => Math.round((w - 1) * mx / 1852);
     const terrain = {
         can: () => true,
         gather: async query => {
             calls.gathers.push({nm: query.nm, usesDepth: query.get === depths});
             await pending;
             const meters = query.nm * 1852;
+            const lonRadius = query.nm / 120 / Math.cos(query.lat * Math.PI / 180);
+            const latRadius = query.nm / 120;
             return {d: Float32Array.of(100, 300, 900, 300, 300, 900, 300, 900, 100),
-                w: 3, h: 3, lat0: 32.4, lat1: 32.9, lon0: -118.9, lon1: -118.3,
-                mx: meters, my: meters, missing: 1};
+                w: 3, h: 3, lat0: query.lat - latRadius, lat1: query.lat + latRadius,
+                lon0: query.lon - lonRadius, lon1: query.lon + lonRadius,
+                mx: meters / 2, my: meters / 2, missing: 1};
         },
         skin: () => new ImageData(3, 3),
         view(canvas, options) {
             const state = {turn: 30, tilt: 34, zoom: 1, x: 1, y: 1};
+            const width = widthNm(options);
             const draw = canvas.getContext("2d");
             draw.fillStyle = "#26789c";
             draw.fillRect(0, 0, canvas.width, canvas.height);
-            calls.views.push({canvas, stretch: options.stretch, state});
-            return {
+            if (seenCanvases.has(canvas)) calls.reusedCanvases++;
+            seenCanvases.add(canvas);
+            calls.timeline.push(["view", width]);
+            const view = {
                 look(next) {
                     if (next) {
                         Object.assign(state, next);
@@ -224,30 +234,52 @@ SCREEN_FIXTURE = """
                     return {...state};
                 },
                 at: () => ({x: canvas.clientWidth / 2, y: canvas.clientHeight / 2}),
-                pick: () => ({x: 1, y: 1}), size: () => options.onmove(),
+                pick: () => ({x: state.x, y: state.y}), size: () => options.onmove(),
                 skin: () => { calls.skins++; },
-                free: () => { calls.frees++; },
+                free() { calls.frees++; calls.timeline.push(["free", width]); },
             };
+            calls.views.push({canvas: new WeakRef(canvas), view: new WeakRef(view),
+                stretch: options.stretch, state, width, depths: Array.from(options.d)});
+            if (width === 40 && !wideAssets.view) {
+                wideAssets.view = new WeakRef(view);
+                wideAssets.canvas = new WeakRef(canvas);
+            }
+            return view;
         },
     };
     window.SFCBottom3D = terrain;
     window.SFCBottomLayer = {create: () => ({
-        prepare: () => ({doubt: [], allUncertain: false}),
-        paint: (grid, prepared, mode) => ({
-            image: new ImageData(3, 3),
-            key: mode === 'temp'
+        prepare(grid) {
+            const prepared = {doubt: [], allUncertain: false};
+            if (widthNm(grid) === 40 && !wideAssets.prepared)
+                wideAssets.prepared = new WeakRef(prepared);
+            return prepared;
+        },
+        paint(grid, prepared, mode) {
+            const image = new ImageData(3, 3);
+            if (widthNm(grid) === 40 && !wideAssets.image) wideAssets.image = new WeakRef(image);
+            return {image, key: mode === 'temp'
                 ? {title: 'Water temp, Dec 25', low: '58', high: '72 °F', ramp: 'blue'}
-                : {title: 'Depth', low: '100', high: '900 ft', ramp: 'blue'},
-        }),
-        mount: () => ({
-            render: () => ({uncertainVisible: false, areasVisible: false}),
-            pick: () => { calls.picks++; return {title: "Test reserve", text: "Test rule"}; },
-            free() {},
-        }),
+                : {title: 'Depth', low: '100', high: '900 ft', ramp: 'blue'}};
+        },
+        mount({grid}) {
+            const width = widthNm(grid);
+            calls.timeline.push(["mount", width]);
+            const mounted = {
+                render: () => ({uncertainVisible: false, areasVisible: false}),
+                pick: () => { calls.picks++; return {title: "Test reserve", text: "Test rule"}; },
+                free() { calls.timeline.push(["unmount", width]); },
+            };
+            if (width === 40 && !wideAssets.layer) wideAssets.layer = new WeakRef(mounted);
+            return mounted;
+        },
         setAreas() {}, free() {},
     })};
     window.testBottom = {
         calls, release,
+        look: next => calls.views.at(-1).view.deref().look(next),
+        retainedWideAssets: () => Object.keys(wideAssets)
+            .filter(name => wideAssets[name].deref()),
         open(name = "Trial Bank") {
             const api = window.SFCBottomScreen;
             if (typeof api?.open !== 'function') return false;
@@ -410,9 +442,71 @@ async def resources(browser, base):
             await expect(page.locator("#b3dCanvas")).to_have_count(0)
             assert await page.evaluate("testBottom.calls.frees") == visit + 1
         assert await page.evaluate("""() => {
-            const canvases = testBottom.calls.views.map(view => view.canvas);
-            return new Set(canvases).size === 20 && canvases.every(canvas => !canvas.isConnected);
+            const {reusedCanvases, views} = testBottom.calls;
+            return !reusedCanvases && views.length === 20 &&
+                views.every(({canvas}) => !canvas.deref()?.isConnected);
         }"""), "each visit must create and remove its own canvas"
+
+
+async def svg_overlay(page):
+    await expect(page.locator("#b3dScreen svg#b3dOverlay")).to_have_count(1)
+    extra = await page.locator("#b3dScreen").evaluate("""screen => {
+        const terrain = screen.querySelector('#b3dCanvas');
+        const size = terrain.getBoundingClientRect();
+        return [...screen.querySelectorAll('canvas')].filter(canvas => {
+            if (canvas === terrain) return false;
+            const rect = canvas.getBoundingClientRect();
+            return (rect.width >= size.width - 1 && rect.height >= size.height - 1) ||
+                (canvas.width >= size.width - 1 && canvas.height >= size.height - 1);
+        }).map(canvas => ({id: canvas.id, width: canvas.width, height: canvas.height}));
+    }""")
+    assert not extra, f"second terrain-sized canvas: {extra}"
+
+
+async def swap_resources(browser, base):
+    async with test_screen(browser, base) as page:
+        await page.evaluate("testBottom.release()")
+        await expect(page.locator("#b3dCanvas")).to_be_visible()
+        await expect(page.locator("#b3dScale")).to_contain_text("40 nm")
+        await svg_overlay(page)
+        await page.evaluate("testBottom.look({zoom: 4, turn: 72, tilt: 46, x: 0.75, y: 1.25})")
+        await expect(page.locator("#b3dScale")).to_contain_text("10 nm")
+        await svg_overlay(page)
+        timeline = await page.evaluate("testBottom.calls.timeline")
+        assert timeline.count(["free", 40]) == timeline.count(["unmount", 40]) == 1, timeline
+        fine_view = timeline.index(["view", 10])
+        assert timeline.index(["free", 40]) < fine_view, timeline
+        assert timeline.index(["unmount", 40]) < fine_view, timeline
+        fine = await page.evaluate("testBottom.look()")
+        assert (fine["turn"], fine["tilt"]) == (72, 46), fine
+
+        # A detached canvas can still own a drawing. Allow the close view to
+        # finish painting, then check reachability without holding wide assets.
+        await page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        cdp = await page.context.new_cdp_session(page)
+        try:
+            await cdp.send("HeapProfiler.collectGarbage")
+        finally:
+            await cdp.detach()
+        retained = await page.evaluate("testBottom.retainedWideAssets()")
+        assert not retained, f"wide drawing assets kept while close view drawn: {retained}"
+
+        await page.evaluate("testBottom.look({zoom: 1, x: 0, y: 0})")
+        await expect(page.locator("#b3dScale")).to_contain_text("40 nm")
+        await svg_overlay(page)
+        result = await page.evaluate("""() => {
+            const {gathers, views, reusedCanvases, timeline} = testBottom.calls;
+            return {requests: gathers.map(({nm}) => nm), widths: views.map(({width}) => width),
+                sameDepths: JSON.stringify(views[0].depths) === JSON.stringify(views.at(-1).depths),
+                reusedCanvases, timeline};
+        }""")
+        assert result["requests"] == [40, 10], result
+        assert result["widths"] == [40, 10, 40] and result["sameDepths"], result
+        assert not result["reusedCanvases"], result
+        timeline = result["timeline"]
+        wide_again = len(timeline) - 1 - timeline[::-1].index(["view", 40])
+        assert timeline.index(["free", 10]) < wide_again, result
+        assert timeline.index(["unmount", 10]) < wide_again, result
 
 
 LAYER_FIXTURE = """
@@ -545,11 +639,11 @@ LAYER_VIEW = """
     const prepared = layer.prepare(grid);
     const stage = document.createElement('div');
     const canvas = document.createElement('canvas');
-    const overlay = document.createElement('canvas');
+    const overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     const labels = document.createElement('div');
     stage.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#12202a';
-    overlay.width = 390;
-    overlay.height = 844;
+    overlay.setAttribute('width', '390');
+    overlay.setAttribute('height', '844');
     labels.style.cssText = 'position:absolute;inset:0';
     overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none';
     stage.append(canvas, overlay, labels);
@@ -665,27 +759,16 @@ async def overlapping_area_pick(browser, base):
             assert gap is None or "Test map depth:" not in (gap["title"] + " " + gap["text"]), result
 
 
-TIMING_FIXTURE = """
-async () => {
-    const actual = window.SFCBottom3D;
-    const screen = window.SFCBottomScreen;
-    if (typeof screen?.open !== 'function' || typeof window.SFCBottomLayer?.create !== 'function')
-        return {unmeasured: 'The complete screen and layer are needed for timing.'};
-
+DRAWING_FIXTURE = """
+() => {
     const viewSize = 193;
+    const spacing = 74080 / (viewSize - 1);
     const d = new Float32Array(viewSize * viewSize);
     for (let row = 0; row < viewSize; row++)
         for (let col = 0; col < viewSize; col++)
             d[row * viewSize + col] = 300 + row * 3 + 30 * Math.sin(col / 12);
     const grid = {d, w: viewSize, h: viewSize, lat0: 32.34, lat1: 33.0,
-        lon0: -119.0, lon1: -118.22, mx: 74080, my: 74080, missing: 0};
-    const frame = window.requestAnimationFrame.bind(window);
-    const originalFrame = window.requestAnimationFrame;
-    let depthReady, firstFrame, settleFirst, finishTurn, view, lookTime = 0;
-    let draws = 0, turning = false;
-    const costs = [];
-    const first = new Promise(resolve => { settleFirst = resolve; });
-    const turns = new Promise(resolve => { finishTurn = resolve; });
+        lon0: -119.0, lon1: -118.22, mx: spacing, my: spacing, missing: 0};
     const boxes = (lat, lng) => [[[lat, lng], [lat + .07, lng], [lat + .07, lng + .08],
         [lat, lng + .08], [lat, lng]]];
     const data = {
@@ -705,6 +788,26 @@ async () => {
         inMexico: point => point.lat < 32.58, mexicoNote: "Test boundary note",
         mpaAt: () => null, depthText: () => "Depth 300 ft", loadAreas: async () => [],
     };
+    window.bottomDrawingFixture = {grid, data};
+}
+"""
+
+
+TIMING_FIXTURE = """
+async () => {
+    const actual = window.SFCBottom3D;
+    const screen = window.SFCBottomScreen;
+    if (typeof screen?.open !== 'function' || typeof window.SFCBottomLayer?.create !== 'function')
+        return {unmeasured: 'The complete screen and layer are needed for timing.'};
+
+    const {grid, data} = window.bottomDrawingFixture;
+    const frame = window.requestAnimationFrame.bind(window);
+    const originalFrame = window.requestAnimationFrame;
+    let depthReady, firstFrame, settleFirst, finishTurn, view, lookTime = 0;
+    let draws = 0, turning = false;
+    const costs = [];
+    const first = new Promise(resolve => { settleFirst = resolve; });
+    const turns = new Promise(resolve => { finishTurn = resolve; });
     function advance() {
         const start = performance.now();
         view.look({turn: 30 + (costs.length + 1) * .75});
@@ -794,6 +897,7 @@ async def render_budget(browser, base):
                 "first picture and turn budget unmeasured: screen open is unavailable"
             )
             await page.add_script_tag(url=base + "bottomlayer.js")
+            await page.evaluate(DRAWING_FIXTURE)
             cdp = await page.context.new_cdp_session(page)
             try:
                 await cdp.send("Emulation.setCPUThrottlingRate", {"rate": 4})
@@ -808,6 +912,82 @@ async def render_budget(browser, base):
                   f"middle of 36 turns {turning:.2f} ms ({browser.version})", flush=True)
     assert min(first for first, _ in trials) < 1500, trials
     assert min(turning for _, turning in trials) < 12, trials
+
+
+async def memory_snapshot(cdp, browser_cdp, stage):
+    await cdp.send("HeapProfiler.collectGarbage")
+    result = await cdp.send("Runtime.getHeapUsage")
+    usage = [f"page JS heap {result['usedSize'] / 2**20:.2f} MiB"]
+    if "backingStorageSize" in result:
+        usage.append(f"page backing storage {result['backingStorageSize'] / 2**20:.2f} MiB")
+    processes = (await browser_cdp.send("SystemInfo.getProcessInfo"))["processInfo"]
+    for kind in ("renderer", "GPU"):
+        pss = []
+        for process in processes:
+            if process["type"].lower() != kind.lower():
+                continue
+            try:
+                totals = Path(f"/proc/{process['id']}/smaps_rollup").read_text()
+                proportional = re.search(r"^Pss:\s+(\d+) kB$", totals, re.M)
+                if proportional is None:
+                    raise ValueError("Pss absent")
+                pss.append(int(proportional[1]))
+            except (OSError, ValueError):
+                pss = []
+                break
+        usage.append(f"{kind} process PSS {sum(pss) / 1024:.2f} MiB" if pss else f"{kind} process PSS unavailable")
+    print(f"3-D memory, {stage}: {', '.join(usage)}", flush=True)
+
+
+async def drawing_memory(browser, base):
+    print("3-D memory: local Chromium with invented depths after forced GC. "
+          "Process PSS includes browser overhead and excludes dedicated GPU memory. "
+          "These readings do not measure native iPhone Safari memory.", flush=True)
+    async with app(browser, base) as (page, _):
+        await tap_place(page)
+        cdp = await page.context.new_cdp_session(page)
+        browser_cdp = await browser.new_browser_cdp_session()
+        try:
+            await memory_snapshot(cdp, browser_cdp, "map alone")
+            await page.add_style_tag(url=base + "bottomscreen.css")
+            for name in ("bottom3d.js", "bottomscreen.js", "bottomlayer.js"):
+                await page.add_script_tag(url=base + name)
+            await page.evaluate(DRAWING_FIXTURE)
+            await page.evaluate("""() => {
+                const {grid, data} = window.bottomDrawingFixture;
+                delete window.bottomDrawingFixture;
+                const terrain = window.SFCBottom3D;
+                const originalGather = terrain.gather;
+                terrain.gather = async () => {
+                    terrain.gather = originalGather;
+                    return grid;
+                };
+                window.SFCBottomScreen.open({
+                    latlng: {lat: 32.67, lng: -118.61}, name: "Trial Bank",
+                    returnFocus: document.querySelector('#markIt'),
+                    host: {openCredits() {}, showGoTo() {}, formatPosition: () => "Trial Bank"},
+                    data,
+                });
+            }""")
+            await expect(page.locator("#b3dCanvas")).to_be_visible()
+            await expect(page.locator("#b3dLabels .b3dLabel").first).to_be_visible()
+            await expect(page.locator("#b3dAreaHint")).to_be_visible()
+            await svg_overlay(page)
+            await page.locator("#b3dCanvas").evaluate("""canvas => {
+                const gl = canvas.getContext('webgl');
+                if (!gl || gl.isContextLost()) throw new Error('No live terrain WebGL context');
+                canvas.addEventListener('webglcontextlost', () => {
+                    window.testBottomContextLost = true;
+                }, {once: true});
+            }""")
+            await memory_snapshot(cdp, browser_cdp, "3-D open")
+            await page.locator("#b3dBack").click()
+            await expect(page.locator("#b3dCanvas")).to_have_count(0)
+            await page.wait_for_function("window.testBottomContextLost === true")
+            await memory_snapshot(cdp, browser_cdp, "after closing")
+        finally:
+            await browser_cdp.detach()
+            await cdp.detach()
 
 
 TESTS = {
@@ -828,6 +1008,8 @@ TESTS = {
     "12-app-transition": app_transition,
     "13-readable-contrast": contrast,
     "14-disposal": resources,
+    "14-one-drawing-and-svg-overlay": swap_resources,
+    "14-memory": drawing_memory,
     "15-render-budget": render_budget,
 }
 
