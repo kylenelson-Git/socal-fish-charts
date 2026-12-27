@@ -116,20 +116,20 @@ function checkGrid({ d, w, h, mx, my, stretch = DEFAULT_STRETCH }) {
       !Number.isFinite(stretch) || stretch < 0) throw new RangeError('Invalid terrain grid');
 }
 
-// Judge each sample against the original depths. A near neighbor or one on
-// each side rules out a needle without scanning the rest of the window.
-function withoutNeedles(d, w, h, limit) {
+// Judge each sample against the original, trusted depths. A near neighbor or
+// one on each side rules out a needle without scanning the rest of the window.
+function withoutNeedles(d, w, h, limit, striped) {
   let clean = d;
   for (let y = 0; y < h; y++) {
     const top = Math.max(0, y - 1), bottom = Math.min(h - 1, y + 1);
     sample: for (let x = 0, i = y * w; x < w; x++, i++) {
       const z = d[i];
-      if (!Number.isFinite(z)) continue;
+      if (!Number.isFinite(z) || striped?.[i] === 2) continue;
       const left = Math.max(0, x - 1), right = Math.min(w - 1, x + 1);
       let lo = Infinity, hi = -Infinity, count = 0;
       for (let j = top; j <= bottom; j++) for (let k = j * w + left; k <= j * w + right; k++) {
         const v = d[k];
-        if (k === i || !Number.isFinite(v)) continue;
+        if (k === i || !Number.isFinite(v) || striped?.[k] === 2) continue;
         lo = Math.min(lo, v);
         hi = Math.max(hi, v);
         if (lo - z <= limit && z - hi <= limit) continue sample;
@@ -148,9 +148,8 @@ function withoutNeedles(d, w, h, limit) {
 // an absent end can carry its remaining end across. Missing samples stay missing,
 // and interior readings never become edge controls.
 function ground({ d: raw, w, h, mx, doubt }) {
-  const d = withoutNeedles(raw, w, h, mx * FT);
-  if (!doubt || !doubt.length) return { d, striped: null };
-  const depths = Float32Array.from(d), striped = new Uint8Array(d.length);
+  if (!doubt || !doubt.length) return { d: withoutNeedles(raw, w, h, mx * FT), striped: null };
+  const striped = new Uint8Array(raw.length);
   const boxes = doubt.map(([x0, y0, x1, y1]) =>
     [Math.floor(x0), Math.floor(y0), Math.ceil(x1), Math.ceil(y1)])
     .filter(([a, b, c, e]) => Number.isFinite(a + b + c + e) && a < c && b < e);
@@ -158,13 +157,13 @@ function ground({ d: raw, w, h, mx, doubt }) {
     for (let y = Math.max(0, b); y <= Math.min(h - 1, e); y++) {
       for (let x = Math.max(0, a); x <= Math.min(w - 1, c); x++) {
         const i = y * w + x;
-        if (x !== a && x !== c && y !== b && y !== e) {
-          striped[i] = 2;
-          depths[i] = NaN;
-        } else if (!striped[i]) striped[i] = 1;
+        if (x !== a && x !== c && y !== b && y !== e) striped[i] = 2;
+        else if (!striped[i]) striped[i] = 1;
       }
     }
   }
+  const d = withoutNeedles(raw, w, h, mx * FT, striped), depths = Float32Array.from(d);
+  for (let i = 0; i < depths.length; i++) if (striped[i] === 2) depths[i] = NaN;
   const edge = (x, y) => {
     if (x < 0 || x >= w || y < 0 || y >= h) return null;
     const i = y * w + x;
