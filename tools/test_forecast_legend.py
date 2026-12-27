@@ -5,7 +5,6 @@ from contextlib import contextmanager
 from datetime import datetime
 import mimetypes
 from pathlib import Path
-import struct
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -40,7 +39,7 @@ def fixtures(omit):
     cells = grid["nx"] * grid["ny"]
 
     def packed(value):
-        return "i16:" + base64.b64encode(struct.pack("<h", value) * cells).decode()
+        return base64.b64encode(bytes([value]) * cells).decode()
 
     # The encoded fields give 12 kn wind, 19 kn gusts, 6 ft at 9 s, and 60% rain.
     symbols = "".join(chr(code) for code in range(35, 127) if code != 92)
@@ -53,8 +52,8 @@ def fixtures(omit):
     }
     return {
         "data/app.json": {
-            "built": ISSUED, "grid": grid, "range": [50, 78], "temp": packed(6900),
-            "depth": packed(180), "contFm": [], "iso": [], "brk": [], "rings": [],
+            "built": ISSUED, "grid": grid, "range": [50, 78], "temp": "t8:" + packed(140),
+            "depth": "q8:" + packed(60), "contFm": [], "iso": [], "brk": [], "rings": [],
             "sdays": [], "buoys": [], "land": [], "stats": {"src": "blend", "blendDay": "2026-12-27"},
             "days": ["2026-12-27"], "headline": {"h1": "Example chart", "lede": "", "buoyEnd": ""},
         },
