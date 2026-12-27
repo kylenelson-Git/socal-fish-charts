@@ -4458,6 +4458,13 @@ function moon(date) {
 function moonForDay(date, now) {
   return moon(date === laDay(now) ? now : dayNoon(date));
 }
+function tideMoonText(mo) {
+  return `${mo.name}, ${Math.round(mo.lit * 100)}% lit${mo.toFull < 7 && mo.toFull > .5 ? ` · full in ${Math.round(mo.toFull)} day${Math.round(mo.toFull) === 1 ? '' : 's'}` : mo.toNew < 7 && mo.toNew > .5 ? ` · new in ${Math.round(mo.toNew)} day${Math.round(mo.toNew) === 1 ? '' : 's'}` : ''}`;
+}
+function planMoonText(date, now) {
+  const m = moonForDay(date, now);
+  return `Moon: ${m.name}, ${Math.round(m.lit * 100)}% lit.`;
+}
 let tideData = null, tideErr = '', tideFor = '', tideRequest = 0, harborTideCached = false;
 const tideStation = () => { const port = SP.ports[S.port]; if (!port) return null; return 'tide' in port ? port.tide : (CFG.tides[port.n] || null); };   // spots.json "tide" (null: none near)
 // Every saved table for this station that joins up with the one covering today, as one list (the harbor's own, and the ones the plan and the log keep, which are in UTC):
@@ -4524,9 +4531,12 @@ function renderTides() {
   const now = new Date(), today = laDay(now), nowMin = laMin(now);
   const noon = d => { const p = laParts(d); return new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 20)); };
   const sun = sunTimes(noon(now), port.lat, port.lon), mo = moonForDay(today, now);
-  const moonTxt = `${mo.name}, ${Math.round(mo.lit * 100)}% lit${mo.toFull < 7 && mo.toFull > .5 ? ` · full in ${Math.round(mo.toFull)} day${Math.round(mo.toFull) === 1 ? '' : 's'}` : mo.toNew < 7 && mo.toNew > .5 ? ` · new in ${Math.round(mo.toNew)} day${Math.round(mo.toNew) === 1 ? '' : 's'}` : ''}`;
+  // Refresh just the visible reading, without rebuilding the trip or its warnings.
+  const planMoon = $('#planMoon');
+  if (planMoon?.dataset.day) planMoon.textContent = planMoonText(planMoon.dataset.day, now);
+  const moonTxt = tideMoonText(mo);
   $('#sunFacts').innerHTML = [['First light', fmtClock.format(sun.dawn)], ['Sunrise', fmtClock.format(sun.rise)], ['Sunset', fmtClock.format(sun.set)], ['Last light', fmtClock.format(sun.dusk)], ['Moon', moonTxt]]
-    .map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
+    .map(([a, b]) => `<dt>${esc(a)}</dt><dd${a === 'Moon' ? ' id="tideMoon"' : ''}>${esc(b)}</dd>`).join('');
   if (!st) { $('#tideChart').innerHTML = ''; $('#tideList').innerHTML = ''; $('#tideNote').textContent = `NOAA has no tide prediction station near ${port.n}.`; return; }
   if (!tideData) {
     $('#tideChart').innerHTML = ''; $('#tideList').innerHTML = '';
@@ -6145,7 +6155,7 @@ async function makePlan(id) {
   const currentNote = firstStop ? `First spot · ${signal?.fc ? forecastLabel(signal) : signal ? observationLabel(signal) : 'No current used here.'}` : '';
   // Leave time for the run home. A tide window is not a route or a guarantee of arrival.
   const fishUntil = entry && travel.trip ? Math.min(sun.dusk, back - radius / speed * 36e5) : sun.dusk;
-  renderPlan({ hasMark, entry, gea, season, skipped, searchOffshore, travel, conflictingPeriods, fresh, coverage, miss, baitLine, all, port, harborWx, currentNote, speed, radarState: radarSignature(), day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, fleetNote: fleetStatus(evidence, bayOnly), bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moonForDay(planDay, new Date(now)), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, Math.max(sun.dawn, from), fishUntil, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null) });
+  renderPlan({ hasMark, entry, gea, season, skipped, searchOffshore, travel, conflictingPeriods, fresh, coverage, miss, baitLine, all, port, harborWx, currentNote, speed, radarState: radarSignature(), day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, fleetNote: fleetStatus(evidence, bayOnly), bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, Math.max(sun.dawn, from), fishUntil, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null) });
 }
 // v0.32.2 (Kyle, Dec 12: "Bait stop line only to fish for mackerel or live squid if it's around"; CFG.planBait): one line, two cases, else none.
 // Live squid: only when this harbor's own barge lists it in Everingham Bros.' report (the day's or the next day's plan, a report under 3 days old).
@@ -6500,9 +6510,12 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   if (P.tides.best) when.push(`Moving water ${span(tm(P.tides.best.from), tm(P.tides.best.to))} (${P.tides.best.word}, ${P.tides.best.swing.toFixed(1)} ft swing)${pt && pt.tide.length && pt.tide[0][0] === P.tides.best.word ? ', your best tide for these' : ''}.`);
   if (P.tides.day.length) when.push(`Tides at ${esc(P.st.name)}: ${P.tides.day.map(e => `${e[2] ? 'high' : 'low'} ${e[1].toFixed(1)} ft ${tm(e[0])}`).join(' · ')}.`);
   else when.push(noTides);
-  when.push(`Moon: ${esc(P.mo.name)}, ${Math.round(P.mo.lit * 100)}% lit.`);
+  // A plan or a warning can redraw before the next Tides refresh.
+  const tideMoon = $('#tideMoon'), moonAt = new Date();
+  if (tideMoon) tideMoon.textContent = tideMoonText(moon(moonAt));
+  when.push(`<span id="planMoon" data-day="${esc(P.dayStr)}">${esc(planMoonText(P.dayStr, moonAt))}</span>`);
   // Keep the fishing advice tied to the selected day, even as today's displayed phase changes.
-  { const { near } = P.isToday ? moon(P.day) : P.mo;
+  { const { near } = P.mo;
     if (P.pick === 'Halibut' && near) when.push(`🌙 Near the ${near} moon, so the tides run bigger: halibut usually bite better on them.`);
     else if (P.pick === 'Bluefin tuna' && near === 'full') when.push('🌙 Near the full moon bluefin can be slow by day. The night bite on jigs is usually the better one.'); }
   const bb = P.ahead <= 1 ? baitFor(P.port) : null; if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);

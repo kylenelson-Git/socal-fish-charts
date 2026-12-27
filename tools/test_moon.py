@@ -109,9 +109,9 @@ def moon_results(days, phases, midnights, phone_zone):
         )) + ';'
     plan_day = 'const ' + re.search(r'\bday\s*=\s*dayNoon\(planDay\).*?isToday\s*=\s*ahead\d*\s*===\s*0', source).group() + ';'
     plan_moon = re.search(r'dayStr:\s*planDay,.*?\bmo:\s*(.*?),\s*pick,', source).group(1)
-    plan_output = between('when.push(`Moon:', 'const bb')
-    tide_row = between('function renderTides()', 'moonTxt')
-    tide_moon = re.search(r'\bmo\s*=\s*(.*?)[,;]\s*(?:const )?$', tide_row).group(1)
+    output_start = next(mark for mark in ('const tideMoon', 'when.push(`<span id="planMoon"', 'when.push(`Moon:') if mark in source)
+    plan_output = between(output_start, 'const bb')
+    tide_row = between('function renderTides()', 'setInterval(')
     script = f"""
 {helpers}
 {moon}
@@ -127,29 +127,71 @@ function estimate(iso, kind) {{
     name: at(event).name
   }};
 }}
-function plan(iso, pick, selected) {{
-  const now = Date.parse(iso), today = laDay(new Date(now)), planDay = selected || today;
-{plan_day}
-  const P = {{ mo: {plan_moon}, pick, day, isToday }}, when = [];
+// Exercise the real Tides rendering path, including its refresh of an open plan.
+let clock;
+const Date = class extends globalThis.Date {{
+  constructor(...args) {{ super(...(args.length ? args : [clock])); }}
+  static now() {{ return clock; }}
+}};
+const S = {{port:0}}, SP = {{ports:[{{n:'Sample'}}]}}, tideStation = () => null;
+const sunTimes = () => ({{}}), fmtClock = {{format: () => ''}}, laMin = () => 0;
+const facts = {{}}, row = {{dataset:{{}}}}, cell = {{}};
+const $ = id => id === '#sunFacts' ? facts : id === '#tideMoon' ? (cell.present ? cell : null) : id === '#planMoon' ? (row.dataset.day ? row : null) : {{}};
+{tide_row}
+function draw(P) {{
+  const when = [];
   {plan_output}
-  return {{ day: planDay, when }};
+  const html = when[0], tag = html.match(/data-day="([^"]+)"/);
+  row.dataset.day = tag?.[1];
+  when[0] = row.textContent = html.replace(/<[^>]+>/g, '');
+  return when;
 }}
-// Compare both display paths to an independently chosen instant, including
-// Pacific date changes and the two occurrences of the repeated fall hour.
+function plan(iso, pick, selected) {{
+  clock = Date.parse(iso);
+  const now = clock, today = laDay(new Date(now)), planDay = selected || today;
+{plan_day}
+  const P = {{ mo: {plan_moon}, pick, day, dayStr: planDay, isToday }};
+  return {{ day: planDay, when: draw(P), P }};
+}}
+function refresh(iso) {{
+  clock = Date.parse(iso);
+  renderTides();
+  const tag = facts.innerHTML.match(/<dt>Moon<[/]dt><dd([^>]*)>([^<]+)/);
+  cell.present = tag[1].includes('id="tideMoon"');
+  cell.textContent = tag[2];
+  return 'Moon: ' + cell.textContent.split(' · ')[0] + '.';
+}}
 const checks = [];
 for (const iso of [...midnights, '2041-01-08T08:00:00Z', '2027-03-14T09:59:59Z',
                    '2027-03-14T10:00:00Z', '2027-11-07T08:30:00Z', '2027-11-07T09:30:00Z']) {{
-  const now = new Date(iso), today = laDay(now), tide = {tide_moon};
+  const now = new Date(iso), today = laDay(now), tide = refresh(iso);
   for (const date of [today, '2027-01-01', '2041-07-04']) {{
     const expected = moon(date === today ? now : new Date(date + 'T20:00:00Z'));
     const actual = plan(iso, 'Halibut', date).when[0];
     const label = m => `Moon: ${{m.name}}, ${{Math.round(m.lit * 100)}}% lit.`;
-    const ok = actual === label(expected) && (date !== today || actual === label(tide));
+    const ok = actual === label(expected) && (date !== today || actual === tide);
     checks.push(ok ? null : `${{iso}} for ${{date}} expected ${{label(expected)}} got ${{actual}}`);
   }}
 }}
+const retained = [];
+for (const [start, end, date] of [
+  ['2027-01-06T07:59:59Z', '2027-01-06T08:00:00Z', '2027-01-06'],
+  ['2027-01-06T18:00:00Z', '2027-01-06T18:01:00Z', '2027-01-06'],
+  ['2027-01-06T18:00:00Z', '2027-01-06T18:01:00Z', '2027-01-07'],
+]) {{
+  const p = plan(start, 'Halibut', date), tide = refresh(end);
+  const expected = date === laDay(new Date(clock)) ? tide : p.when[0];
+  const refreshed = row.textContent, redrawn = draw(p.P)[0];
+  retained.push(refreshed === expected && redrawn === expected ? null
+    : `${{end}} retained ${{date}} expected ${{expected}} got ${{refreshed}} / ${{redrawn}}`);
+}}
+// A warning can redraw a plan before the next five-minute Tides update.
+refresh('2027-01-06T18:00:00Z');
+const changed = plan('2027-01-06T18:01:00Z', 'Halibut').when[0];
+retained.push(changed === 'Moon: New moon, 1% lit.' && cell.textContent.split(' · ')[0] === 'New moon, 1% lit'
+  ? null : `Plan first: ${{changed}}, Tides: ${{cell.textContent}}`);
 console.log(JSON.stringify({{
-  checks,
+  checks, retained,
   lit: days.map(iso => moon(new Date(iso)).lit * 100),
   phases: phases.map(([iso, kind]) => estimate(iso, kind)),
   plans: midnights.map(iso => [plan(iso, 'Halibut'), plan(iso, 'Bluefin tuna')])
@@ -217,6 +259,10 @@ def main():
     assert len(checks) == 3 * (len(MIDNIGHTS) + 5)
     print(f"Moon on today's and selected dates — {checks.count(None)}/{len(checks)} passed")
     failures.extend(error for error in checks if error)
+    retained = pacific['retained']
+    assert len(retained) == 4
+    print(f"Plan kept open across a date or phase change — {retained.count(None)}/4 passed")
+    failures.extend(error for error in retained if error)
     if pacific != tokyo:
         failures.append('The readings differ between Pacific and Tokyo device clocks')
 
