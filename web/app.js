@@ -12205,13 +12205,16 @@ async function pullWhole(u, opt) {
   } finally { clearTimeout(t); }
 }
 async function load(refresh = false) {
-  let forecast;
+  let forecast, fresh = false;
   const harbors = pullWhole('data/spots.json').then(r => r.json());
   harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); renderAlerts(); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
   if (!D) try { renderAlerts(); } catch (e) { console.error(e); }   // a warning saved on the phone leads from the start
   const slow = setTimeout(() => { if (!refresh && !D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
   try {
-    const [a, b] = await Promise.all([sea('app', { cache: 'no-cache' }).then(chartFrom).catch(e => { if (e.no) return null; throw e; }), harbors]);
+    const [a, b] = await Promise.all([sea('app', { cache: 'no-cache' }).then(r => {
+      fresh = r.headers.get('X-SFC-Saved') == null;
+      return chartFrom(r);
+    }).catch(e => { if (e.no) return null; throw e; }), harbors]);
     D = a; if (D) setChart(D); else if (!CH) await soon(chartAlone(), 4000); SP = b;   // (4 seconds at most: a later one is drawn when it comes)
     if (D) { creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); }
     if (!D) { /* not included: the person's own things, the charts, tides and warnings go on without it */ } else if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
@@ -12236,15 +12239,15 @@ async function load(refresh = false) {
   if (NATIVE) mirrorHome();
   planInit();
   setTimeout(() => { bkLast(); bkNudge(); }, 9000);   // after the log has loaded
-  if (refresh) return forecast;
+  return { fresh: !!D && fresh, forecast: refresh ? await forecast : undefined };
 }
 // fresh data while the app stays open (NOAA data is rebuilt every 2 hours)
 let lastRefresh = Date.now();
 async function refreshData(all) {   // all: Refresh, which asks for the forecasts and tides itself
   const warnings = all && loadAlerts(true);
   if (!D) {
-    const forecast = await load(all);
-    return { fresh: !!D, ok: !!D || !!noSea(), warnings: await warnings, forecast };
+    const { forecast, fresh = false } = await load(all) || {};
+    return { fresh, ok: fresh || !!noSea(), warnings: await warnings, forecast };
   }   // v0.18.4: the first load failed: try it again (this used to answer "Up to date")
   const forecast = all && loadForecast(true);
   lastRefresh = Date.now(); let fresh = false, ok = true;
