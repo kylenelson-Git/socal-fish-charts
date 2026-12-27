@@ -186,3 +186,40 @@ test('a read in one tab survives consolidation of a legacy query by another tab'
   assert.ok([older.built, newer.built].includes((await offline).built));
   assert.deepEqual(await reopen(), newer);
 });
+
+test('the canonical copy wins while other old keys are still being removed', async () => {
+  const { worker, seed, caches, reopen } = phone(), { get } = worker();
+  await seed(data, path + '?first', older);
+  await seed(data, path + '?second', { ...older, built: '2026-04-01T11:00Z' });
+  const store = await caches.open(data), match = store.match.bind(store), remove = store.delete.bind(store);
+  let start, finish, deleted, release;
+  const started = new Promise(resolve => start = resolve);
+  const resume = new Promise(resolve => finish = resolve);
+  const removed = new Promise(resolve => deleted = resolve);
+  const cleanup = new Promise(resolve => release = resolve);
+  store.match = async (...args) => {
+    const r = await match(...args);
+    if (r && url(args[0]).endsWith('?first')) {
+      store.match = match;
+      start();
+      await resume;
+    }
+    return r;
+  };
+  store.delete = async q => {
+    const result = await remove(q);
+    deleted();
+    await cleanup;
+    return result;
+  };
+  const offline = get(null, '', 'a');
+  await started;
+  const other = get(newer, '', 'b');
+  await removed;
+  finish();
+  let shown;
+  try { shown = await offline; } finally { release(); }
+  await other;
+  assert.deepEqual(shown, newer);
+  assert.deepEqual(await reopen(), newer);
+});
