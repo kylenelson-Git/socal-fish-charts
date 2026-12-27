@@ -154,7 +154,7 @@ class SpotFormats(unittest.TestCase):
         self.assertEqual(names, ['43', '182', 'Example spot'])
 
     def test_paste_preview_keeps_labelled_numbers_only(self):
-        parser = self.bounds + '\n' + source_block(self.source, 'const LATR =', 'const plainDeg =')
+        parser = self.table + '\n' + source_block(self.source, 'const LATR =', 'const plainDeg =')
         names = js_value(parser + """
             const lines = ['43: 33.04560, -118.98760', '182: 33.05670, -118.98830',
                            '182 33.05670, -118.98830', '3: Example spot 33.06780, -118.98950'];

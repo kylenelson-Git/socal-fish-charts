@@ -35,6 +35,7 @@ def production():
     return '\n'.join([
         *helpers,
         block('const dmStr =', 'function download('),
+        block('const xmlFileText =', 'const gpxWrap ='),
         block('const TZ =', 'function unpack('),
         block('const navVmg =', "$('#navEnd').onclick"),
         block('const LATR =', 'async function unzipKml('),

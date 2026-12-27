@@ -21,6 +21,7 @@ def production():
     return '\n'.join([
         *re.findall(r'^const (?:inBox|nOf|esc) = .*$', src, re.M),
         block('const dmStr =', 'function download('),
+        block('const xmlFileText =', 'const gpxWrap ='),
         block('const LATR =', 'async function unzipKml('),
         block('const BTAGS =', 'const markDesc ='),
         block('function spotPlan(', 'function asRoom('),
