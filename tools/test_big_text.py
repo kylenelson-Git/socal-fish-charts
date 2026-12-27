@@ -143,6 +143,34 @@ async def run(browser, name, width, height, arrival):
             prefix = f'{label} {factor * 100}% '
             for selector in selectors:
                 check(prefix + selector, await page.evaluate(MEASURE, selector))
+            if label == 'Plan':
+                check(prefix + 'selected harbor', await page.locator('#port2').evaluate("""e => {
+                  const ctx = document.createElement('canvas').getContext('2d');
+                  const style = getComputedStyle(e);
+                  ctx.font = [style.fontWeight, style.fontSize, style.fontFamily].join(' ');
+                  const text = e.selectedOptions[0]?.text || '';
+                  const available = e.clientWidth - parseFloat(style.paddingLeft) -
+                    Math.max(18, parseFloat(style.paddingRight));
+                  return text && ctx.measureText(text).width <= available + 1 ? [] : ['harbor name clipped'];
+                }"""))
+            if label == 'Map':
+                check(prefix + 'map footer and key', await page.evaluate("""() => {
+                  const misses = [];
+                  for (const css of ['#credits .nfn', '#crAll', '#legend .keystrip']) {
+                    const e = document.querySelector(css);
+                    if (!e?.getClientRects().length) {
+                      if (!css.includes('legend')) misses.push(css + ' missing');
+                      continue;
+                    }
+                    const bounds = e.closest('#credits, #legend').getBoundingClientRect();
+                    const range = document.createRange();
+                    range.selectNodeContents(e);
+                    const text = range.getBoundingClientRect();
+                    if (text.bottom > Math.min(innerHeight, bounds.bottom) + 1 ||
+                        text.top < Math.max(0, bounds.top) - 1) misses.push(css + ' clipped vertically');
+                  }
+                  return misses;
+                }"""))
             unnamed = page.get_by_role('button', name='', exact=True)
             check(prefix + 'button names', await unnamed.evaluate_all(
                 "els => els.map(e => e.id || e.outerHTML.slice(0, 60))"))
@@ -193,7 +221,7 @@ async def run(browser, name, width, height, arrival):
         check(f'new {arrival} advisory', [] if announced else ['no live or focused advisory'])
         if arrival != 'Home':
             return len(failures)
-        await screen('Home', '#portBtn .hpn', '.htrow .htsub', '#warnChip')
+        await screen('Home', '#portBtn .hpn', '.htrow .htsub', '#warnChip', '#ageChip, #picScale')
         await page.locator('#styleBtn').click()
         await screen('Screen style', '#styleMenuTitle')
         await page.locator('#styleBtn').click()
@@ -202,13 +230,13 @@ async def run(browser, name, width, height, arrival):
         await page.locator('#portsClose').click()
         await page.locator('#mapTile').click()
         await page.locator('#stamp .sl small').wait_for()
-        await screen('Map', '#stamp .sl b, #stamp .sl small', '#modes [data-mode]')
+        await screen('Map', '#stamp .sl b, #stamp .sl small', '#modes [data-mode]', '#waterBtns button')
         await page.locator('#btnFc').click()
         await screen('Forecast', '#btnFc')
         await page.locator('#btnFc').click()
         await page.locator('#btnLayers').click()
         await page.locator('#optClose').wait_for()
-        await screen('Layers', '#ovPick button', '#srcPick button')
+        await screen('Layers', '#ovPick button', '#srcPick button', '#opTools button')
         await page.locator('#optClose').click()
         await section('plan')
         await page.locator('[data-pt=trip]').first.wait_for()
