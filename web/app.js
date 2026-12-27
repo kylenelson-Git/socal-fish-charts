@@ -12251,9 +12251,10 @@ async function load(refresh = false, automatic = false) {
       fresh = r.headers.get('X-SFC-Saved') == null;
       return chartFrom(r);
     }).catch(e => { if (e.no) return null; throw e; }), harbors]);
-    if (D) return;   // a manual refresh brought the day in first
+    // First loads can overlap. A newer live day can replace a saved one in either arrival order.
+    if (D && (!a || !fresh || Date.parse(a.built) < Date.parse(D.built))) return;
     D = a; if (D) setChart(D); else if (!CH) await soon(chartAlone(), 4000);   // (4 seconds at most: a later one is drawn when it comes)
-    if (D) { creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); }
+    if (D) { creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); chlNow = chlAge = null; }
     if (!D) { /* not included: the person's own things, the charts, tides and warnings go on without it */ } else if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     loadBad = false; dayStep = 0; lastRefresh = Date.now(); setHarbors(b);
     if (CH) buildLines(); buildMarkers(); if (D) buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); if (D) renderToday(); else paintStamp(); planFormUI(); computeRange(); apply(); water.redraw(); drawBorder(); redrawChartReadout();
