@@ -288,9 +288,9 @@ function sampler(arr, scale, floor = -9000, grid = null) {   // grid: the chart'
 }
 // The chart's own temperatures. Taps, the crosshair and the Trip plan read the wide-range copy (0.15°F steps); the colors are painted from the finer one
 // (0.1°F) unless the water is outside what that one can hold.
-function chartTemp(a) {
-  const f = sampler(unpack(a.temp15 || a.temp), 100); if (!a.temp15 || !a.temp) return f;
-  const v = unpack(a.temp); if (v.length === f.raw.v.length && !v.some(t => t === 5500 || t === 8040)) f.raw = { v, scale: 100, floor: -9000, half: v.half, grid: null };
+function chartTemp(wide, fine) {
+  const f = sampler(wide || fine, 100);
+  if (wide && fine && !fine.some(t => t === 5500 || t === 8040)) f.raw = { ...f.raw, v: fine, half: fine.half };
   return f;
 }
 // Baja to Cabo (data/baja.json, pipeline/baja.py; loaded the first time the map goes south of Ensenada): BT = NASA's satellite
@@ -2172,7 +2172,7 @@ const bandCss = () => `linear-gradient(90deg, ${DSHADE.map((b, i) => `rgb(${b[1]
 function legend() {
   const el = $('#legend'), parts = []; let strip = null;   // strip: the folded key in one thin row { name, lo, hi, css, note }, or { name, html }
   if (S.mode === 'wind' && W && !tempsOn()) { const V = WXV[S.wxv] || WXV.wind, t = V.ticks; parts.push(wxLegend()); strip = { name: { s: 'Wind', g: 'Gusts', w: 'Seas', r: 'Rain' }[V.k], lo: t[0][1], hi: t[t.length - 1][1] + ({ w: ' ft', r: '' }[V.k] ?? ' kn'), css: V.css }; }
-  if (D && D.chl && tempsOn() && S.ov === 'chl') { const [a, b] = D.chl.range; strip = { name: 'Water color', lo: 'clear', hi: 'green', css: cssRamp(CHL) }; parts.push(`<div class="sc"><div class="lt">Water color, mg/m³ chlorophyll</div><div class="bar" style="background:${cssRamp(CHL)}"></div><div class="ends"><span>${(10 ** a).toFixed(2)} clear</span><span>${(10 ** b).toFixed(1)} green</span></div></div>`); }
+  if (D && D.chl && tempsOn() && S.ov === 'chl') { const [a, b] = D.chl.range, c = colorLook(); strip = { name: 'Water color', note: c ? daysOld(c.days) : 'Age unknown', lo: 'clear', hi: 'green', css: cssRamp(CHL) }; parts.push(`<div class="sc"><div class="lt">Water color, mg/m³ chlorophyll · ${strip.note}</div><div class="bar" style="background:${cssRamp(CHL)}"></div><div class="ends"><span>${(10 ** a).toFixed(2)} clear</span><span>${(10 ** b).toFixed(1)} green</span></div></div>`); }
   else if (D && tempsOn() && S.ov === 'temp') { strip = { name: 'Water temp', lo: range[0].toFixed(1), hi: `${range[1].toFixed(1)}°F`, css: cssRamp(SST) }; parts.push(`<div class="sc"><div class="lt">Water temp, °F${tempsBlend() && dayIdx == null ? ' · blend, no sharp map' : ''}${dayIdx != null && HIST ? ` · <b>${lab(HIST.days[dayIdx].day)}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${range[0].toFixed(1)}</span><span>${range[1].toFixed(1)}</span></div></div>`); }
   if (D && tempsOn() && S.ov === 'temp' && S.tBand) parts.push(`<div class="lg"><i style="background:#fff;border-color:#0b2239"></i>bright = ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°F</div>`);
   if (S.breaks && tempsOn() && S.ov === 'temp' && brkAll.length) { const z = map.getZoom(), wait = z <= 8 ? 'moderate and weak' : z === 9 ? 'weak' : '', on = brkAll.filter(l => brkShows(l, z)), some = w => on.some(l => l.g.some((g, i) => i < l.p.length - 1 && brkInk(g) === w));   // (a sharp break can have thinner stretches: every width on the map is in the key)
@@ -4667,6 +4667,20 @@ function renderTides() {
 setInterval(() => { if (!$('#p-today').hidden) renderTides(); }, 300000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && tideDue()) loadTides(); });
 
+function buoyReading(b) {
+  if (b.f == null) return '—';
+  const t = Date.parse(b.t), value = b.f.toFixed(1) + '°';
+  if (!Number.isFinite(t)) return value + '<br><span class="fine">Time unknown</span>';
+  return `${value}<br><span class="fine">${fmtMonDay.format(t)}, ${fmtClock.format(t)} PT<br><span data-buoy-time="${t}"></span></span>`;
+}
+function buoyAges() {
+  const now = Date.now();
+  for (const el of $$('#buoyTable [data-buoy-time]')) {
+    const minutes = Math.floor((now - Number(el.dataset.buoyTime)) / 60000);
+    const age = minutes < 0 ? 'Age unknown' : minutes < 1 ? 'Just now' : minutes < 60 ? `${minutes} min old` : `${Math.floor(minutes / 60)} h old`;
+    if (el.textContent !== age) el.textContent = age;
+  }
+}
 function renderToday() {
   const h = D.headline, st = D.stats;
   $('#h1').textContent = h.h1;
@@ -4677,7 +4691,9 @@ function renderToday() {
     ['Satellite blend', `${lab(D.days[0])}–${lab(D.days[D.days.length - 1])}`],
     ['Water color', D.chl ? `newest clear view per spot: ${D.chl.days.map((_, i) => chlDay(i)).join(', ')}` : 'not in today’s build'],
   ].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
-  $('#buoyTable tbody').innerHTML = D.buoys.map(b => `<tr><td>${esc(b.name.split(/[-,(]/)[0].trim())}<br><span class="fine">${esc(b.id)}${b.used ? '' : ' · not used'}</span></td><td class="n">${b.f != null ? b.f.toFixed(1) + '°' : '—'}</td><td class="n">${b.f24 != null ? b.f24.toFixed(1) + '°' : '—'}</td></tr>`).join('');
+  $('#buoyTable th:nth-child(2)').textContent = 'Reading';
+  $('#buoyTable tbody').innerHTML = D.buoys.map(b => `<tr><td>${esc(b.name.split(/[-,(]/)[0].trim())}<br><span class="fine">${esc(b.id)}${b.used ? '' : ' · not used'}</span></td><td class="n">${buoyReading(b)}</td><td class="n">${b.f24 != null ? b.f24.toFixed(1) + '°' : '—'}</td></tr>`).join('');
+  buoyAges();
   const m = h.buoyEnd.match(/^(\w+) \w+ \d+, (.+?) PST$/);
   stampTxt = `buoys ${m && !wkOld(Date.parse(D.built)) ? m[1] + ' ' + m[2] : h.buoyEnd.replace(/ PST$/, '')}`; paintStamp();
 }
@@ -4865,7 +4881,7 @@ const HOW = {
   "Wahoo": "Troll fast, 12–16 knots, with wire leaders: they cut monofilament. On the stop, a sardine or mackerel on a short wire trace, or a fast-cranked jig.",
   "Swordfish": "Deep-drop squid or mackerel baits near the bottom by day, or drift baits under lights at night."
 };
-const wsbOne = d => { const m = d.getUTCMonth() + 1, x = d.getUTCDate(); return (m === 3 && x >= 15) || m === 4 || m === 5 || (m === 6 && x <= 15); };
+const wsbOne = d => { const { month, day } = laParts(d), m = +month, x = +day; return (m === 3 && x >= 15) || m === 4 || m === 5 || (m === 6 && x <= 15); };
 const wsbRule = (d = new Date(), home = d) => `CDFW: ${wsbOne(d) ? '1 white seabass a day from Mar 15 through Jun 15 south of Point Conception (3 the rest of the year)'
   : '3 white seabass (only 1 from Mar 15 through Jun 15 south of Point Conception)'}; ${minSize(home, 28, '20½')} Open all year.${noAlt(home)}`;
 const FISH = {
@@ -7027,7 +7043,6 @@ function harborWindAlert() {   // { event, dir, lo, hi, gust } or null: only fro
 // chartOkAt: when the site itself last answered with its newest chart. A copy kept on the phone (sw.js marks it) doesn't count, so the phone
 // can't tell whether a newer one is out: only then is "Update with a signal" any help.
 let chartOkAt = 0;
-const chartFrom = r => r.json().then(j => { if (r.ok && r.headers.get('X-SFC-Saved') == null) chartOkAt = Date.now(); return j; });   // (only a whole chart counts)
 const chartNewest = () => chartOkAt > 0 && Date.now() - chartOkAt < 3 * 36e5 && navigator.onLine !== false;
 const daysSince = day => Math.round((Date.parse(`${laDay(new Date())}T12:00:00Z`) - Date.parse(`${day}T12:00:00Z`)) / 864e5);   // day: "2026-12-19"
 const daysOld = n => (n < 1 ? 'today' : `${nOf(n, 'day')} old`);
@@ -12415,16 +12430,52 @@ async function pullWhole(u, opt) {
     return new Response(new Blob(got), { status: r.status, headers: r.headers });
   } finally { clearTimeout(t); }
 }
+// Prepare the whole chart before switching the map or its selected day to it.
+// Both the initial load and subsequent checks use the same grid and samplers.
+async function chartFrom(r) {
+  if (!r.ok) throw new Error(`Chart HTTP ${r.status}`);
+  const data = await r.json(), g = data?.grid, c = data?.chl;
+  if (!g || !Number.isInteger(g.nx) || !Number.isInteger(g.ny) || g.nx < 2 || g.ny < 2 ||
+      ![g.lat0, g.lon0, g.res].every(Number.isFinite) || g.res <= 0 ||
+      g.lat0 < -90 || g.lat0 + (g.ny - 1) * g.res > 90 || g.lon0 < -180 || g.lon0 + (g.nx - 1) * g.res > 180 ||
+      g.lat0 + g.res === g.lat0 || g.lon0 + g.res === g.lon0) throw new Error('Invalid chart grid');
+  const range = a => Array.isArray(a) && a.length === 2 && a.every(Number.isFinite);
+  if (typeof data.built !== 'string' || !Number.isFinite(Date.parse(data.built)) || !range(data.range) ||
+      ![data.days, data.sdays, data.buoys, data.contFm, data.land, data.rings].every(Array.isArray) || !data.days.length ||
+      typeof data.headline?.buoyEnd !== 'string' || (c != null && (!range(c.range) || !Array.isArray(c.days))))
+    throw new Error('Incomplete chart');
+  const read = (s, kind) => {
+    if (typeof s !== 'string' || !s.startsWith(kind + ':')) throw new Error('Invalid chart encoding');
+    const v = unpack(s);
+    if (v.length !== g.nx * g.ny) throw new Error('Invalid chart size');
+    return v;
+  };
+  const fine = data.temp == null ? null : read(data.temp, 't8');
+  const wide = data.temp15 == null ? null : read(data.temp15, 't15');
+  if (!(wide || fine) || [wide, fine].some(v => v && !v.some(t => t > -9000))) throw new Error('No chart temperatures');
+  return {
+    data, saved: r.headers.has('X-SFC-Saved'), temp: withBaja(chartTemp(wide, fine)),
+    depth: sampler(read(data.depth, 'q8'), 1, -1),
+    chlNow: c ? sampler(read(c.now, 'c8'), 1000) : null, chlAge: c ? read(c.age, 'i8') : null
+  };
+}
+function useChart(chart) {
+  ({ data: D, temp, depth, chlNow, chlAge } = chart);
+  G = D.grid;
+  if (!D.chl && S.ov === 'chl') S.ov = 'temp';
+  creditWater(); copyYears();
+}
 async function load() {
+  let checked = false;
   const harbors = pullWhole('data/spots.json').then(r => r.json());
   harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); renderAlerts(); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
   if (!D) try { renderAlerts(); } catch (e) { console.error(e); }   // a warning saved on the phone leads from the start
   const slow = setTimeout(() => { if (!D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
   try {
     const [a, b] = await Promise.all([pullWhole('data/app.json', { cache: 'no-cache' }).then(chartFrom), harbors]);
-    D = a; SP = b; G = D.grid; creditWater(); copyYears();
-    temp = withBaja(chartTemp(D)); depth = sampler(unpack(D.depth), 1, -1);
-    if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
+    if (D) return false;   // a concurrent load has already opened the chart
+    SP = b; useChart(a);
+    checked = !a.saved; if (checked) chartOkAt = Date.now();
     if (S.port >= SP.ports.length) S.port = 0;
     keepWaters(); loadBad = false;
     if (!measuring) mapToPort();
@@ -12446,20 +12497,20 @@ async function load() {
   if (NATIVE) mirrorHome();
   planInit();
   setTimeout(() => { bkLast(); bkNudge(); }, 9000);   // after the log has loaded
+  return checked;
 }
 // fresh data while the app stays open (NOAA data is rebuilt every 2 hours)
 let lastRefresh = Date.now();
 async function refreshData(all) {   // all: Refresh, which asks for the forecasts and tides itself
-  if (!D) { await load(); return { fresh: !!D, ok: !!D }; }   // v0.18.4: the first load failed: try it again (this used to answer "Up to date")
+  if (!D) { const checked = !!(await load()); return { fresh: checked, ok: checked }; }   // v0.18.4: the first load failed: try it again (this used to answer "Up to date")
   lastRefresh = Date.now(); let fresh = false, ok = true;
   try {
-    const r = await fetch('data/app.json', { cache: 'no-cache' });
-    if (r.headers.get('X-SFC-Saved') != null) ok = false;   // the offline copy answered (no signal, or too slow): don't call it up to date
-    const a = await chartFrom(r);
-    if (a && D && a.built !== D.built) {
+    const chart = await chartFrom(await fetch('data/app.json', { cache: 'no-cache' }));
+    ok = !chart.saved;
+    if (ok) chartOkAt = Date.now();
+    if (chart.data.built !== D.built && (ok || Date.parse(chart.data.built) > Date.parse(D.built))) {
       if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
-      D = a; G = D.grid; creditWater(); copyYears(); temp = withBaja(chartTemp(D)); depth = sampler(unpack(D.depth), 1, -1);
-      chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
+      useChart(chart);
       buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); fresh = true;
       { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
     }
@@ -12517,7 +12568,7 @@ function refreshRadarAge() {
   if (document.hidden) return;
   hourTurn();
   if (!D) { if (loadBad || alertsAsked) { stormsExpire(); renderAlerts(); } return; }   // the warnings still start and end
-  curTick();
+  buoyAges(); curTick();
   const signature = radarSignature() + (curSel ? curSel.t : '');
   if (signature !== displayedRadar) {
     displayedRadar = signature;
@@ -12526,7 +12577,7 @@ function refreshRadarAge() {
     wbUI(); shelfUI(); legend();
   }
   const look = tempsLook(), said = look ? look.words + look.why + (colorLook() || {}).days : '';   // midnight, or a signal lost or back: every screen says the new age at once
-  if (said !== displayedLook) { displayedLook = said; paintStamp(); dayUI(); spotsNote(); }
+  if (said !== displayedLook) { displayedLook = said; paintStamp(); dayUI(); spotsNote(); if (S.ov === 'chl') legend(); }
   if (stormsExpire()) renderAlerts();
   if (laDay(new Date()) !== shelfDay) { shelfDay = laDay(new Date()); shelfUI(); wbUI(); }   // midnight: an open row of days starts from the new day
   refreshPlanWarnings();
