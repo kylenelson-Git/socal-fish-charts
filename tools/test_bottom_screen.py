@@ -604,6 +604,63 @@ async def area_pick(browser, base):
         assert "Depth 300 ft" in (depth["title"] + " " + depth["text"]), results
 
 
+
+async def overlapping_area_pick(browser, base):
+    for first_no_take in (False, True):
+        async with test_layer(browser, base) as page:
+            notices = await page.evaluate("""firstNoTake => {
+                const {grid, data} = layerFixture;
+                const rectangle = (south, west, north, east) => [
+                    [south, west], [north, west], [north, east], [south, east], [south, west],
+                ];
+                const noEntry = {
+                    name: "Paper Inlet",
+                    rule: "No entry permitted inside the marked boundary.",
+                    noTake: false,
+                    rings: [rectangle(69.35, -120.8, 69.7, -120.28)],
+                };
+                const noTake = {
+                    name: "Paper Shoal",
+                    rule: "Taking marine life is prohibited inside the reserve.",
+                    noTake: true,
+                    rings: [rectangle(69.45, -120.7, 69.8, -120.35)],
+                };
+                data.areas = firstNoTake ? [noTake, noEntry] : [noEntry, noTake];
+                // The map's singular helper still returns its preferred match.
+                data.mpaAt = ({lat, lng}) => data.areas.find(({rings: [ring]}) =>
+                    ring[0][0] <= lat && lat <= ring[1][0] &&
+                    ring[0][1] <= lng && lng <= ring[2][1]
+                ) ?? null;
+                data.inMexico = () => false;
+                data.depthText = feet => Number.isFinite(feet)
+                    ? "Test map depth: " + feet + " ft."
+                    : "Test map has no depth reading.";
+                grid.d[4 * grid.w + 3] = 100;
+                grid.d[4 * grid.w + 5] = 900;
+                return data.areas.map(({name, rule}) => [name, rule]);
+            }""", first_no_take)
+            await page.evaluate(LAYER_VIEW)
+            result = await page.evaluate("""() => ({
+                overlap: layerView.pick(2, 2),
+                west: layerView.pick(3, 4),
+                gap: layerView.pick(4, 4),
+                east: layerView.pick(5, 4),
+                gapIsMissing: Number.isNaN(layerFixture.grid.d[4 * layerFixture.grid.w + 4]),
+            })""")
+            assert result["overlap"], result
+            overlap_text = " ".join(result["overlap"][part] for part in ("title", "text"))
+            for name, rule in notices:
+                assert overlap_text.count(name) == 1, (name, result)
+                assert overlap_text.count(rule) == 1, (rule, result)
+            for side, feet in (("west", 100), ("east", 900)):
+                pick = result[side]
+                assert pick and f"Test map depth: {feet} ft." in (pick["title"] + " " + pick["text"]), result
+            assert result["gapIsMissing"], result
+            gap = result["gap"]
+            assert gap is None or "Test map has no depth reading." in (gap["title"] + " " + gap["text"]), result
+            assert gap is None or "Test map depth:" not in (gap["title"] + " " + gap["text"]), result
+
+
 TIMING_FIXTURE = """
 async () => {
     const actual = window.SFCBottom3D;
@@ -761,6 +818,7 @@ TESTS = {
     "07-map-color-sampling": layer_colors,
     "08-projected-public-names": projected_names,
     "09-area-mexico-depth-tap": area_pick,
+    "09-overlapping-area-notices": overlapping_area_pick,
     "10-width-and-credits": credits,
     "11-north-reduced-motion": north_reduced_motion,
     "12-app-transition": app_transition,
