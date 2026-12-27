@@ -486,8 +486,8 @@ window.sfcPagesStart = (A, H) => {
   }
   function drawTides() {
     const st = state(); if (st === 'loading' || st === 'noport') { setCard('tides', line('', WAIT[st]), ''); return; }
-    const t = H.nextTide();
-    setCard('tides', t ? line('Next', t) : line('', Array.isArray(A.tideData) ? 'No more tides in the saved predictions' : 'Tides didn’t load'), '');
+    const t = H.nextTide(), station = t && A.tideStation()?.[1];
+    setCard('tides', t ? line('Next', station ? `${t} · ${station}` : t) : line('', Array.isArray(A.tideData) ? 'No more tides in the saved predictions' : 'Tides didn’t load'), '');
   }
   function drawBait() {
     const b = A.baitHead();

@@ -124,7 +124,8 @@ window.sfcLogPage = (A, H, K) => {
     const w = c.filter(x => x.sst && typeof x.sst.f === 'number' && isFinite(x.sst.f)), f = w.map(x => x.sst.f), about = w.some(x => x.sst.src === 'mur');   // about: filled in from the satellite map, whole degrees
     if (f.length) { const lo = Math.min(...f), hi = Math.max(...f); if (about) out.push(`Water about ${Math.round(lo) === Math.round(hi) ? '' : Math.round(lo) + '–'}${Math.round(hi)}°F`); else out.push(`Water ${hi - lo >= 0.05 ? `${lo.toFixed(1)}–${hi.toFixed(1)}` : lo.toFixed(1)}°F`); }
     const tw = [...new Set(es.filter(e => e.cond && e.cond.tide).map(e => STAGE_WORD[stage(e.cond.tide, e.t)]))];
-    if (tw.length) out.push(`${tw.join(' and ')} tide`);
+    const stations = [...new Set(c.map(x => x.tide?.station).filter(Boolean))];
+    if (tw.length) out.push(`${tw.join(' and ')} tide${stations.length ? ' at ' + stations.join(' and ') : ''}`);
     const m = c.find(x => x.moon && x.moon.name);
     if (m) out.push(`${m.moon.name.toLowerCase()}, ${m.moon.lit}% lit`);
     return out.length ? out.join(' · ') : 'No conditions saved';

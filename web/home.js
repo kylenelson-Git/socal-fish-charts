@@ -592,10 +592,10 @@ window.sfcHomeStart = A => {
     if(home){
       const t=upcomingTide();
       if(t){
-        const when=(t.weekday?t.weekday+' ':'')+t.clock;
-        cells.push({label:'Tide',value:t.kind.toUpperCase(),sub:t.height,sub2:when});
+        const when=(t.weekday?t.weekday+' ':'')+t.clock, station=A.tideStation()?.[1];
+        cells.push({label:'Tide',value:t.kind.toUpperCase(),sub:t.height,sub2:station ? when+' · '+station : when});
         const spokenHeight=t.height.replace(/^-/, 'minus ').replace(/ ft$/, ' feet');
-        words.push((A.tideSaved?'saved prediction, ':'prediction, ')+'next tide '+t.kind.toLowerCase()+', '+spokenHeight+' at '+when+' Pacific time');
+        words.push((A.tideSaved?'saved prediction, ':'prediction, ')+'next tide '+t.kind.toLowerCase()+', '+spokenHeight+' at '+when+' Pacific time'+(station ? ' at '+station : ''));
       }else{
         none('Tide','No data');
         words.push('next tide unavailable');

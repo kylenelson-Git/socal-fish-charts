@@ -3617,7 +3617,7 @@ $('#boatGo').onclick = async () => {
   try {
     btn.textContent = 'Getting the latest data…';
     await Promise.all([refreshData().catch(() => {}), loadWind().catch(() => {}), loadBait().catch(() => {}), loadLandings().catch(() => {}), loadTides().catch(() => {}),
-      ...TIDE_ST.map(t => tideEvents(t[0], Date.now()).catch(() => null)), ...TIDE_ST.map(t => tideEvents(t[0], Date.now() + 2 * 864e5).catch(() => null))]);
+      ...tideStations().map(t => tideEvents(t[0], Date.now()).catch(() => null)), ...tideStations().map(t => tideEvents(t[0], Date.now() + 2 * 864e5).catch(() => null))]);
     const { done, failed } = await saveTiles(P.jobs, (d, n) => { btn.textContent = `Saving the map… ${Math.round(d / n * 100)}%`; });
     btn.textContent = 'Finishing…'; await keepTiles(P.jobs.map(j => j[0])).catch(() => {});
     const kept = await tilesKept(P.jobs.map(j => j[0])), miss = kept == null ? failed : done - kept, lost = miss - failed;   // lost: came through, but the phone didn't keep it
@@ -4426,7 +4426,7 @@ function moon(date) {   // mean lunar phase: good to about half a day
   return { lit, name, toFull, toNew };
 }
 let tideData = null, tideErr = '', tideFor = '', tideRequest = 0, harborTideCached = false;
-const tideStation = () => { const port = SP.ports[S.port]; if (!port) return null; return 'tide' in port ? port.tide : (CFG.tides[port.n] || null); };   // spots.json "tide": [id, name, optional lat and lon] or null
+const tideStation = (port = SP.ports[S.port]) => { if (!port) return null; return 'tide' in port ? port.tide : (CFG.tides[port.n] || null); };   // spots.json "tide": [id, name, optional lat and lon] or null
 // Every saved table for this station that joins up with the one covering today, as one list (the harbor's own, and the ones the plan and the log keep, which are in UTC):
 // { data (as tideData), to: the last day it covers whole }, or null when none covers today. A day's prediction doesn't change, so a table is good for every day in it (requirement W5)
 function tideRun(id) {
@@ -5919,8 +5919,8 @@ async function makePlan(id) {
   const f = await planForecast(port);
   if (!W || !(Date.now() - Date.parse(W.built) < 3 * 36e5) && !(Date.now() - windOkAt < 6e5)) await Promise.race([loadWind(), new Promise(done => setTimeout(done, 8000))]);   // every stop's forecast: asked for again when it's missing or over 3 hours old, as the harbor's is, but not within 10 minutes of a check that reached it
   if(id!==planRevision || port!==departurePort())return;
-  const st = nearestTide(port.lat, port.lon); let ev = [];
-  try { ev = await tideEvents(st.id, +day); } catch (e) { /* no tide table saved yet */ }
+  const st = nearestTide(port.lat, port.lon, tideStation(port)); let ev = [];
+  try { if (st) ev = await tideEvents(st.id, +day); } catch (e) { /* no tide table saved yet */ }
   if(id!==planRevision || port!==departurePort())return;
   const harbor = L.latLng(port.lat, port.lon), tNow = planFix && planFix.t != null ? (la, lo) => { const o = (planFix.tAt || []).find(z => nmBetween(L.latLng(z[0], z[1]), L.latLng(la, lo)) <= z[2]); return o ? o[3] : planFix.t; } : (NOWD && NOWD.temp) || temp, brk = (NOWD && NOWD.brk) || D.brk;
   // water color for the rules (mg/m³ or null): tests pin it (chl everywhere, chlAt by place, noChl for none); the color-break lines are the pipeline's (data/app.json chl.cbrk)
@@ -6468,7 +6468,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   if (P.spots.length && !P.isToday && P.spots[0].overLand) when.push(`${esc(P.spots[0].n)} is inside the bay: allow for the run through the channel, which is longer than the straight line.`);
   else if (canSuggestStart) when.push(`A ${laDay(new Date(P.from)) === P.dayStr ? tm(P.from) : fmtStamp.format(P.from)} start reaches ${inMexico(P.spots[0].ll) || (MPAS && mpaAt(P.spots[0].ll)) ? 'your first stop' : esc(P.spots[0].n)} at first light (${runTxt(P.spots[0].nm, P.speed)} at ${P.speed} kn).`);
   if (P.tides.best) when.push(`Moving water ${span(tm(P.tides.best.from), tm(P.tides.best.to))} (${P.tides.best.word}, ${P.tides.best.swing.toFixed(1)} ft swing)${pt && pt.tide.length && pt.tide[0][0] === P.tides.best.word ? ', your best tide for these' : ''}.`);
-  if (P.tides.day.length) when.push(`Tides at ${esc(P.st.name)}: ${P.tides.day.map(e => `${e[2] ? 'high' : 'low'} ${e[1].toFixed(1)} ft ${tm(e[0])}`).join(' · ')}.`);
+  if (P.tides.day.length) when.push(`Tides at ${esc(P.st.name)}${P.st.d > 5 * 1852 ? ` · ${(P.st.d / 1852).toFixed(2)} nm away` : ''}: ${P.tides.day.map(e => `${e[2] ? 'high' : 'low'} ${e[1].toFixed(1)} ft ${tm(e[0])}`).join(' · ')}.`);
   else when.push(noTides);
   when.push(`Moon: ${esc(P.mo.name)}, ${Math.round(P.mo.lit * 100)}% lit.`);
   { const syn = 29.530588853, near = Math.min(P.mo.toNew, syn - P.mo.toNew) <= 3 ? 'new' : Math.min(P.mo.toFull, syn - P.mo.toFull) <= 3 ? 'full' : '';   // v0.20.1 (Kyle, Dec 9): the moon as advice only. He's "pretty sure", so it doesn't change the pick
@@ -7653,7 +7653,22 @@ const TIDE_ST = [['9410580', 'Newport Bay Entrance', 33.6033, -117.883], ['TWC04
   // Baja (v0.16): NOAA's prediction stations down there. None at Cabo, Cedros or Turtle Bay: a catch over 75 nm from every station gets no tide
   ['TWC0401', 'Isla Guadalupe', 28.8833, -116.3], ['TWC0399', 'San Carlos, Bahía Magdalena', 24.7833, -112.1167], ['TWC0397', 'La Paz', 24.167, -110.35],
   ['TWC0389', 'Puerto Peñasco', 31.3, -113.55], ['9507601', 'Guaymas', 27.9217, -110.9083], ['TWC0387', 'Topolobampo', 25.6, -109.05]];
-const nearestTide = (lat, lon) => { let b = null; for (const s of TIDE_ST) { const d = map.distance([lat, lon], [s[2], s[3]]); if (!b || d < b.d) b = { id: s[0], name: s[1], d }; } return b; };
+// A harbor can supply a station with coordinates (King Harbor at Redondo).
+// Include it in the same all-station downloads as the rest, once per station.
+function tideStations() {
+  const stations = TIDE_ST.slice();
+  for (const { tide } of SP.ports) if (tide?.length === 4 && !stations.some(s => s[0] === tide[0])) stations.push(tide);
+  return stations;
+}
+const nearestTide = (lat, lon, mapped) => {
+  let b = null;
+  for (const s of tideStations()) {
+    if (mapped && mapped[0] !== s[0]) continue;
+    const d = map.distance([lat, lon], [s[2], s[3]]);
+    if (!b || d < b.d) b = { id: s[0], name: s[1], d };
+  }
+  return b;
+};
 const tideMem = {}, tideBusy = {};
 async function tideEvents(id, when) {   // hi/lo events [utc ms, ft, isHigh] from the day before `when` through about 3 days after
   const p = laParts(new Date(when - 864e5)), begin = `${p.year}${p.month}${p.day}`, key = `tg.${id}.${begin}`;
@@ -7688,7 +7703,7 @@ async function tideAt(lat, lon, when) {
   const st = nearestTide(lat, lon); if (!st || st.d > 75 * 1852) return null;   // (another coast's tide would be wrong, not rough)
   // privacy: if this station's table isn't saved yet, load every station's table at once, so no request points at where you are
   const p = laParts(new Date(when - 864e5)), key = `tg.${st.id}.${p.year}${p.month}${p.day}`;
-  if (!tideMem[key] && !store.get(key, null)) await Promise.all(TIDE_ST.map(s => tideEvents(s[0], when).catch(() => null)));
+  if (!tideMem[key] && !store.get(key, null)) await Promise.all(tideStations().map(s => tideEvents(s[0], when).catch(() => null)));
   return tideFrom(st, await tideEvents(st.id, when), when);
 }
 function tideFrom(st, ev, when) {   // the tide at `when` from a station's hi/lo table
@@ -7713,8 +7728,8 @@ const MOON_ICON = { 'New moon': '🌑', 'Waxing crescent': '🌒', 'First quarte
 // save the day's tide tables for every station while there's signal, so catches logged offshore still get their tide
 function tidePrefetch() {
   const today = laDay(new Date()); if (navigator.onLine === false || store.get('tgDay', '') === today || tidePaused()) return;
-  let left = TIDE_ST.length, ok = 0;
-  TIDE_ST.forEach((st, i) => setTimeout(() => tideEvents(st[0], Date.now()).then(() => ok++, () => {}).finally(() => { if (!--left && ok === TIDE_ST.length) store.set('tgDay', today); }), 300 * i));
+  const stations = tideStations(); let left = stations.length, ok = 0;
+  stations.forEach((st, i) => setTimeout(() => tideEvents(st[0], Date.now()).then(() => ok++, () => {}).finally(() => { if (!--left && ok === stations.length) store.set('tgDay', today); }), 300 * i));
 }
 function sunPhase(lat, lon, when) {
   const d = new Date(when), p = laParts(d), s = sunTimes(new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 20)), lat, lon), t = +d, mn = x => Math.round(x / 6e4);
@@ -7986,7 +8001,7 @@ async function tideFillOld() {
   const got = new Map(); let stop = false;
   for (const w of wins) {
     const evs = {};
-    for (const s of TIDE_ST) { try { evs[s[0]] = await tideEvents(s[0], w.when); } catch (err) { stop = true; break; } }
+    for (const s of tideStations()) { try { evs[s[0]] = await tideEvents(s[0], w.when); } catch (err) { stop = true; break; } }
     for (const x of w.es) { const ev = evs[x.st.id], td = ev ? tideFrom(x.st, ev, x.when) : null; if (td) got.set(x.id, { td, at: x.at }); }
     if (stop) break;
   }
@@ -12476,7 +12491,7 @@ apply(); load();
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
     harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, get windTried() { return windTried; },
-    NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
+    NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, tideStation, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
     get alertsAt() { return alertsAt; }, get alertsTried() { return alertsDue(); }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
