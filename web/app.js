@@ -3912,7 +3912,7 @@ $('#grab').onclick = () => { if (!swallowClick) sheet(); };
 $('#sheetClose').onclick = () => setSheet('closed');
 $('#stamp').onclick = () => { tab('today'); sheet(true); };
 let grpMark = null;   // Groups tab: what counted as seen when the tab was opened (its "new" marks stay while it's open)
-const tab = name => { $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); $$('.panel').forEach(p => { p.hidden = p.id !== 'p-' + name; });
+const tab = name => { $$('.tabs button').forEach(b => { const on = b.dataset.tab === name; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); $$('.panel').forEach(p => { p.hidden = p.id !== 'p-' + name; });
   if (name === 'today') { planDaysUI(); renderBoat(); anchorCard(); renderTides(); renderNow(); loadForecast(); loadMarine(); loadLive(); renderAlerts(); } if (name === 'log') renderLog();
   if (name === 'groups') grpTab(); else grpMark = null; homeHook('tab', name); };
 $$('.tabs button').forEach(b => b.onclick = () => { if (swallowClick) return; tab(b.dataset.tab); sheet(true); });
@@ -3948,6 +3948,9 @@ $('#botStyle').onclick = e => { const b = e.target.closest('button[data-tone]');
   else if (S.tone === 'bands') toast(map.getZoom() < 9 ? 'Depth colors: zoom in a little to see them.' : 'Depth colors: each depth range has its own color. The key has the numbers.', 3200, 'under'); };
 for (const id of ['botOpts', 'tempOpts']) $('#' + id).onclick = e => { const b = e.target.closest('button[data-opt]'); if (!b) return;
   const c = $('#' + b.dataset.opt); c.checked = !c.checked; c.dispatchEvent(new Event('change', { bubbles: true })); optsUI(); };
+$('#tbNote').addEventListener('keydown', e => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!e.repeat) e.currentTarget.click(); }
+});
 $('#tbNote').onclick = () => { const n = $('#tbNote'), w = n.classList.contains('warn');   // a heads-up opens in full on the first tap and Today (where it's spelled out) on the next; an upwelling outlook opens Today
   if (n.classList.contains('upw') || (w && n.classList.contains('open'))) { n.classList.remove('open'); n.setAttribute('aria-expanded', 'false'); optShow(false); tab('today'); sheet(true); }
   else n.setAttribute('aria-expanded', String(n.classList.toggle('open'))); };
@@ -7030,6 +7033,14 @@ function renderAlerts() {
   const mx = homeMx();
   if (mx) $('#alertBox').insertAdjacentHTML('afterbegin', '<div class="al adv mxline"><strong><i class="ic ic-flag" aria-hidden="true"></i> Mexican waters</strong><br>Each person needs a Mexican fishing permit. ' + MX_PAPERS + '</div>');
   $('#alertBox').hidden = !list.length && !STORMS.length && !mx && !unchecked && !stormsState;
+  // Keep a single announcement across pages, even if the warning card is folded.
+  const live = $('#marineSaid');
+  if (live) {
+    const words = [...$('#alertBox').querySelectorAll('.al:not(.mxline)')].map(row =>
+      [row.querySelector('strong'), row.querySelector('.when')].filter(Boolean)
+        .map(el => el.textContent.trim()).join(' ')).filter(Boolean).join('. ');
+    if (live.textContent !== words) live.textContent = words;
+  }
   paintStamp();
 }
 
@@ -10103,8 +10114,8 @@ function dayUI() {
   const bar = $('#dayBar'), show = !!D && tempsOn() && S.ov !== 'none';
   bar.hidden = !show; if ((!show || $('#optPanel').hidden) && playT) { clearInterval(playT); playT = null; } if (!show) return;
   const chl = S.ov === 'chl', sat = !chl && dayIdx != null && HIST;
-  $$('#ovPick button').forEach(b => b.classList.toggle('on', b.dataset.ov === S.ov));
-  $$('#srcPick button').forEach(b => b.classList.toggle('on', b.dataset.src === (sat ? 'sat' : 'best')));
+  $$('#ovPick button').forEach(b => { const on = b.dataset.ov === S.ov; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $$('#srcPick button').forEach(b => { const on = b.dataset.src === (sat ? 'sat' : 'best'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#tbSrc').hidden = chl; $('#tbDays').hidden = !sat; 
   const st = D.stats || {}, h = D.headline || {}; let warn = false;
   if (chl) {

@@ -385,7 +385,8 @@ body.hbarup #hpage { padding-bottom: calc(92px + var(--safe-b, 0px)); }   /* the
 #hpage #planJump { display: none; }   /* the cards are the way around the page */
 #hpage .todayhead { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
 #hpage .todayhead h2 { margin: 0; font: 600 13px/1.2 var(--pg-head); letter-spacing: .12em; text-transform: uppercase; color: var(--pg-ink-3); }
-#hpage .todayhead select { min-height: 44px; }
+#hpage .todayhead { flex-wrap: wrap; }
+#hpage .todayhead select { flex: 1 0 10em; min-width: 0; max-width: 100%; min-height: 44px; }
 #hpage .refresh { width: 44px; height: 44px; }
 #hpage .curbox, #hpage .tidebox { border-bottom: 0; }
 #hpage a { color: var(--pg-link); }
@@ -935,3 +936,16 @@ html[data-sd="nv"] #warnChip { --hadvisory-bg:var(--sd-raised); --hadvisory-ink:
 /* Night vision: the strip under the key keeps to red like the words around it, and a picked half carries a line so it isn't told by shade alone */
 html[data-sd="nv"] #legend .dnote { background: var(--sd-panel); color: var(--sd-ink); border-top-color: var(--sd-line); }
 html[data-sd="nv"] :is(#dayBar .seg, #wxView) button.on { box-shadow: inset 0 0 0 1.5px currentColor; }
+
+/* Keep each heading and action together when space runs out. */
+.hhead, .htrow, .hpgtabs { flex-wrap: wrap; }
+#portBtn { min-width: min(100%, 7em); max-width: 100%; }
+.htrow .htsub { white-space: normal; overflow-wrap: anywhere; }
+.hpgtabs button { min-width: min-content; }
+#hbar .hbt { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.hchip, .hscale { height: auto; min-height: 2em; }
+.hchip { min-height: max(30px, 1.4em); }
+.htile.hbig { --hpic-h: max(118px, 7em); }
+#hbar button { flex-basis: min-content; }
+
+@media (max-width: 340px) { .htile.hbig { --hpic-h: max(150px, 7em); } }

@@ -74,11 +74,11 @@
   <button id="stamp" class="stamp" type="button" aria-label="Today's conditions">Loading today's data…</button>
 </header>
 
-<div id="map" aria-label="Chart"></div>
+<div id="map" role="region" aria-label="Chart"></div>
 
 <!-- under the top label: the views with their color key in one panel, then a running recording, then one small tip at a time -->
 <div id="topLeft">
-<div id="views">
+<div id="views" role="region" aria-label="Map controls">
 <div id="modes" role="tablist" aria-label="Map view">
   <button type="button" role="tab" data-mode="chart" aria-label="Chart: NOAA nautical chart"><i class="ic ic-chart" aria-hidden="true"></i><span>Chart</span></button>
   <button type="button" role="tab" data-mode="gray" class="on" aria-label="Bottom: seafloor relief"><i class="ic ic-bottom" aria-hidden="true"></i><span>Bottom</span></button>
@@ -129,9 +129,9 @@
 <section id="optPanel" role="dialog" aria-label="Layers and tools" tabindex="-1" hidden>
   <div class="ophead"><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">Beta: send an idea or report a bug</button><button type="button" id="opLive" hidden>Live location</button><button type="button" class="opx" id="optClose" aria-label="Close">×</button></div>
   <div id="dayBar" hidden>
-    <div class="segs"><div id="ovPick" class="seg" role="tablist" aria-label="Water map">
+    <div class="segs"><div id="ovPick" class="seg" role="group" aria-label="Water map">
       <button type="button" data-ov="temp" class="on"><i class="ic ic-temps" aria-hidden="true"></i>Temperature</button><button type="button" data-ov="chl"><i class="ic ic-water" aria-hidden="true"></i>Water color</button>
-    </div><div class="seg" id="tbSrc"><div id="srcPick" role="tablist" aria-label="Which temperature map">
+    </div><div class="seg" id="tbSrc"><div id="srcPick" role="group" aria-label="Which temperature map">
       <button type="button" data-src="best" class="on">Best guess</button><button type="button" data-src="sat">Satellite</button>
     </div></div></div>
     <div class="tbrow" id="tbDays" hidden>
@@ -175,7 +175,7 @@
   </div>
   </div>
   <div id="hud" hidden></div>
-  <div id="credits"><span id="crSrc"></span><span class="nfn">not for navigation</span><button type="button" id="crAll" aria-haspopup="dialog" aria-expanded="false" aria-controls="credCard" aria-label="All credits">All credits</button></div>
+  <div id="credits" role="region" aria-label="Map sources"><span id="crSrc"></span><span class="nfn">not for navigation</span><button type="button" id="crAll" aria-haspopup="dialog" aria-expanded="false" aria-controls="credCard" aria-label="All credits">All credits</button></div>
 </div>
 <section id="credCard" role="dialog" aria-label="Map credits" hidden></section>
 
@@ -191,6 +191,7 @@
 <div id="navAsk" role="alertdialog" aria-labelledby="navAskQ" hidden><strong id="navAskQ"></strong><button type="button" id="navAskDo"></button><button type="button" id="navAskNo"></button></div>
 <!-- Go To, hidden for a full map: the way back, with the distance left or what's wrong with the GPS -->
 <button type="button" id="navBack" hidden><i class="ic ic-go" aria-hidden="true"></i><b></b></button>
+<span id="marineSaid" role="status" aria-atomic="true"></span>
 <span id="navSaid" role="status"></span>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 
@@ -217,7 +218,7 @@
 <section id="sheet" aria-label="Panel" data-state="closed">
   <button type="button" id="grab" aria-label="Drag to resize the panel, or tap to open or close it"><span></span></button>
   <button type="button" id="sheetClose" aria-label="Close the panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-  <nav class="tabs" role="tablist">
+  <nav class="tabs" aria-label="Map tools">
     <button type="button" data-tab="layers" class="on">Layers</button>
     <button type="button" data-tab="today">Today</button>
     <button type="button" data-tab="spots">Spots</button>

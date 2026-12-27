@@ -132,7 +132,7 @@ window.sfcHomeStart = A => {
   undo.push(() => { bandMo.disconnect(); de.style.backgroundColor = ''; });
   // While Home is up, the map and everything else under it is out of reach of the keyboard and screen readers (notes, the
   // what's-new card and the night-red tint stay: they show over Home). Only while Home really shows: never anything out of reach otherwise.
-  const OVER = new Set(['home', 'ports', 'toast', 'newsCard', 'nightRed', 'hbar', 'hpage', 'logForm', 'savedCard']);   // (hbar and hpage are hidden on Home by the page router; savedCard: Undo for the fish just tapped; logForm: a catch being logged or edited stays on top, so Back never leaves it half typed behind Home)
+  const OVER = new Set(['home', 'ports', 'toast', 'marineSaid', 'newsCard', 'nightRed', 'hbar', 'hpage', 'logForm', 'savedCard']);   // (hbar and hpage are hidden on Home by the page router; savedCard: Undo for the fish just tapped; logForm: a catch being logged or edited stays on top, so Back never leaves it half typed behind Home)
   // Dec 14 review, item 5: aria-hidden as well as inert, so no screen reader or reading tool can reach the map behind Home
   // (only on elements that didn't already carry their own aria-hidden, and only those are given it back)
   const atHide = (el, on) => { if (on) { if (!el.hasAttribute('aria-hidden')) { el.setAttribute('aria-hidden', 'true'); el.dataset.atHid = '1'; } } else if (el.dataset.atHid) { el.removeAttribute('aria-hidden'); delete el.dataset.atHid; } };
@@ -779,7 +779,7 @@ window.sfcHomeStart = A => {
     const placed = [], clear = (x, y, w, h) => x >= 0 && y >= 0 && x + w <= W && y + h <= H && !hitsDot(x, y, w, h) && !placed.some(b => x < b[0] + b[2] + 6 && b[0] < x + w + 6 && y < b[1] + b[3] + 4 && b[1] < y + h + 4);
     const PLACES = [
       ['#ageChip', (w, h) => [[W - 8 - w, H - 8 - h], [W - 22 - w, 16], [W - 22 - w, 52], [W - 22 - w, H - 14 - h], [22, 16], [22, 52], [22, H - 14 - h]]],
-      ['#picScale', (w, h) => [[8, H - 10 - h], [8, H - 44 - h], [W - 12 - w, H - 10 - h], [(W - w) / 2, H - 10 - h], [22, 88], [W - 22 - w, 88]]],
+      ['#picScale', (w, h) => [[8, H - 10 - h], [8, H - 44 - h], [W - 12 - w, H - 10 - h], [(W - w) / 2, H - 10 - h], [22, 88], [W - 22 - w, 88], [8, 8], [W - 8 - w, 8]]],
     ];
     for (const [sel, places] of PLACES) {
       const el = $(sel); if (el.hidden) continue;
