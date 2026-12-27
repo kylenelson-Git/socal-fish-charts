@@ -70,5 +70,55 @@ const MOON_ICON = {}, ROW_KEY = {}, filledText = noop;
     subprocess.run(['node'], input=COMMON + production + cases, text=True, check=True)
 
 
+def check_startup():
+    production = block('async function chartFrom', '// ↻ Refresh')
+    cases = """
+const $ = () => ({}), esc = String, document = {body:{dataset:{}}}, water = {redraw:noop};
+const NATIVE = false, mfAsked = false, measuring = false, setTimeout = noop, clearTimeout = noop;
+const loadBlocks = async () => null, wxLiveOn = noop, bajaWanted = noop;
+let loadBad = false, wetIn, wetHere, form, chartOkAt, playT, HIST, histP, PAST, pastP, pastBad;
+let curSel, dayPick = 0, shelfOf, starts, draws;
+const planInit = () => starts++, buildLines = () => draws++;
+for (const name of [
+  'keepWaters renderAlerts loadAlerts mapToPort planPortUI buildMarkers buildBuoyTags drawMarks',
+  'drawSaved renderSpots renderToday computeRange apply drawBorder loadCurrents loadNow loadTides',
+  'loadForecast loadCatches wetGo farAgain pendFinish loadWind loadBait loadLandings loadStorms',
+  'loadMpa loadStruct loadPipes drawBlocks loadPlaces loadRock loadUsgs homeHook toast',
+  'legend shelf dayUI spotsNote'
+].join(' ').split(' ')) global[name] = noop;
+const requests = [];
+const pullWhole = async file => file.includes('spots') ? Response.json({ports:[{n:'Test'}]}) :
+  new Promise(resolve => requests.push(resolve));
+const old = {...data, built:'2027-05-20T10:00Z', temp:pack(80)};
+const latest = {...data, temp:pack(180)};
+const saved = body => Response.json(body, {headers:{'X-SFC-Saved':'1'}});
+(async () => {
+  for (const refreshFirst of [false, true]) {
+    for (const order of ['saved first', 'live first', 'same build']) {
+      D = null; SP = {ports:[]}; chartOkAt = starts = draws = requests.length = 0;
+      document.body.dataset = {};
+      const calls = [load(), refreshData(true)];
+      const first = Number(refreshFirst), second = 1 - first;
+      const cached = saved(order === 'same build' ? latest : old), live = Response.json(latest);
+      requests[first](order === 'live first' ? live : cached);
+      await calls[first];
+      assert.equal(!!chartOkAt, order === 'live first');
+      requests[second](order === 'live first' ? cached : live);
+      await calls[second];
+      assert.equal(D.built, latest.built, order);
+      assert.equal(temp(31.44, -119.6), 73, order);
+      assert.ok(chartOkAt);
+      assert.equal(starts, 1);
+      assert.equal(draws, order === 'saved first' ? 2 : 1);
+      if (refreshFirst === (order === 'live first')) assert.equal((await calls[1]).ok, true);
+    }
+  }
+  console.log('Concurrent chart loads: 6/6');
+})();
+"""
+    subprocess.run(['node'], input=COMMON + production + cases, text=True, check=True)
+
+
 if __name__ == '__main__':
     check_catches()
+    check_startup()
