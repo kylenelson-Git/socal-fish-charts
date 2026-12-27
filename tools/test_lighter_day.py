@@ -41,3 +41,15 @@ assert(result.light.some(v => v !== 0));
 console.log('Horizontal positions', hits.column);
 assert.equal(hits.column, W);
 """)
+    check(r"""
+// Each of the four corners should be read once on a fully covered tile.
+const api = water(src), f = api.fine(grid, 0);
+let reads = 0;
+const v = new Proxy(grid.v, {get(a, i) { reads++; return a[i]; }});
+const coord = Array.from({length: W}, (_, i) => i);
+const out = api.sheet(f, {...grid, v}, {lat0: 0, lon0: 0, res: 1},
+                      coord, coord, new Float32Array(size));
+assert(out.every((t, i) => t === Math.fround(grid.v[i] / grid.scale)));
+console.log('Grid reads', reads);
+assert.equal(reads, 4 * size);
+""")

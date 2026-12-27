@@ -172,10 +172,11 @@ function sheet(F, o, g, la, lo, out, reach = 0, coast = null) {
     const cos = Math.cos(la[y] * Math.PI / 180) * 60 * g.res, mid = 60 * g.res;
     for (let x = 0; x < W; x++) { const i = I[x]; if (i < 0) { out[r + x] = NaN; continue; }
       const tx = T[x], wa = (1 - tx) * (1 - ty), wb = tx * (1 - ty), wc = (1 - tx) * ty, wd = tx * ty, A = b + i, B = c + i;
-      if ((src[A] > floor ? wa : 0) + (src[A + 1] > floor ? wb : 0) + (src[B] > floor ? wc : 0) + (src[B + 1] > floor ? wd : 0) <= .35) {
+      const gw = (src[A] > floor ? wa : 0) + (src[A + 1] > floor ? wb : 0) + (src[B] > floor ? wc : 0) + (src[B + 1] > floor ? wd : 0);
+      if (gw <= .35) {
         const n = ty < .5 ? (tx < .5 ? A : A + 1) : (tx < .5 ? B : B + 1); if (!reach || !coast || !coast[n] || far[n] * (cos + mid) / 2 > reach) { out[r + x] = NaN; continue; } }
       if (coast && coast[ty < .5 ? (tx < .5 ? A : A + 1) : (tx < .5 ? B : B + 1)] * (cos + mid) / 2 > reach) { out[r + x] = NaN; continue; }
-      const k = x * 4, s = K[k] * C[i ? i - 1 : 0] + K[k + 1] * C[i] + K[k + 2] * C[i + 1] + K[k + 3] * C[i + 2 < nx ? i + 2 : nx - 1], gw = (src[A] > floor ? wa : 0) + (src[A + 1] > floor ? wb : 0) + (src[B] > floor ? wc : 0) + (src[B + 1] > floor ? wd : 0),
+      const k = x * 4, s = K[k] * C[i ? i - 1 : 0] + K[k + 1] * C[i] + K[k + 2] * C[i + 1] + K[k + 3] * C[i + 2 < nx ? i + 2 : nx - 1],
         p = gw > .35 && gw < .9999 ? ((src[A] > floor ? raw[A] * wa : 0) + (src[A + 1] > floor ? raw[A + 1] * wb : 0) + (src[B] > floor ? raw[B] * wc : 0) + (src[B + 1] > floor ? raw[B + 1] * wd : 0)) / gw : R[i] * (1 - tx) + R[i + 1] * tx;   // beside a gap: the real readings alone, as the app's own reading does
       out[r + x] = (s < p - half ? p - half : s > p + half ? p + half : s) / scale; } }
   return out;
