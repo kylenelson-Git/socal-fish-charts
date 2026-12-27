@@ -4553,6 +4553,7 @@ async function loadTides() {
   harborTideCached = fromCache;
   tideData = data; renderTides(); homeHook('draw'); if (!$('#p-today').hidden) renderBoat();   // (its list says the days the tides cover)
 }
+let tideLabelResize;
 function renderTides() {
   const port = SP.ports[S.port], st = tideStation(); if (!port) return;
   const now = new Date(), today = laDay(now), nowMin = laMin(now);
@@ -4581,11 +4582,65 @@ function renderTides() {
   svg += `<line class="tc-axis" x1="0" x2="${W}" y1="${H - bot}" y2="${H - bot}"/>`;
   for (const [m, t] of [[360, '6 AM'], [720, 'Noon'], [1080, '6 PM']]) svg += `<text class="tc-txt" x="${X(m)}" y="${H - 6}" text-anchor="middle">${t}</text>`;
   for (const e of ev) if (e.x >= 0 && e.x <= 1440) {
-    const x = Math.min(W - 26, Math.max(26, X(e.x))), y = Y(e.v);
-    svg += `<circle cx="${X(e.x).toFixed(1)}" cy="${y.toFixed(1)}" r="2.6" fill="#1d6fe0"/><text class="tc-lbl" x="${x.toFixed(1)}" y="${(e.h ? y - 6 : Math.min(H - bot - 3, y + 13)).toFixed(1)}" text-anchor="middle">${e.v.toFixed(1)}′ ${clock12(e.t.slice(11, 16)).replace(':00', '').replace(' ', '')}</text>`;
+    const x = X(e.x).toFixed(1), y = Y(e.v);
+    svg += `<circle cx="${x}" cy="${y.toFixed(1)}" r="2.6" fill="#1d6fe0"/><text class="tc-lbl"${e.h ? '' : ' data-low'} x="${x}" y="${(e.h ? y - 6 : Math.min(H - bot - 3, y + 13)).toFixed(1)}" text-anchor="middle">${e.v.toFixed(1)}′ ${clock12(e.t.slice(11, 16)).replace(':00', '').replace(' ', '')}</text>`;
   }
   svg += `<line class="tc-now" x1="${X(nowMin).toFixed(1)}" x2="${X(nowMin).toFixed(1)}" y1="2" y2="${H - bot}"/></svg>`;
-  $('#tideChart').innerHTML = svg;
+  const chart = $('#tideChart');
+  chart.innerHTML = svg;
+  const curve = pts.map(([m, h]) => [X(m), Y(h)]);
+  const fitLabels = () => {
+    if (!chart.clientWidth) return;
+    const labels = [...chart.querySelectorAll('.tc-lbl:not([data-low])'), ...chart.querySelectorAll('.tc-lbl[data-low]')];
+    const placed = [];
+    for (const label of labels) {
+      const box = label.getBBox();
+      const marker = label.previousElementSibling;
+      const cx = marker.cx.baseVal.value, cy = marker.cy.baseVal.value, r = marker.r.baseVal.value;
+      const left = box.x - label.x.baseVal.getItem(0).value;
+      const ascent = label.y.baseVal.getItem(0).value - box.y, descent = box.height - ascent;
+      const minX = 1 - left, maxX = W - 1 - left - box.width;
+      let x = Math.min(maxX, Math.max(minX, cx));
+      const below = cy + Math.max(13, r + ascent + .5);
+      const above = cy - Math.max(6, r + descent + .5);
+      let y = Math.max(ascent + .25, above);
+      if (label.hasAttribute('data-low')) {
+        const bottom = H - bot - descent - 1;
+        if (below <= bottom) y = below;
+        else {
+          // A low near the axis can use the space above the curve in its valley.
+          const step = X(10);
+          const near = (px, labelX) => px >= labelX + left - step && px <= labelX + left + box.width + step;
+          const clear = (labelX, baseline) => placed.every(b => labelX + left >= b.right || labelX + left + box.width <= b.left
+            || baseline - ascent >= b.bottom || baseline + descent <= b.top);
+          const nearby = curve.filter(([px]) => near(px, x));
+          const over = Math.min(y, ...nearby.map(([, py]) => py - descent - 2));
+          if (over >= ascent && clear(x, over)) y = over;
+          else if (x === minX || x === maxX) {
+            // If a neighboring label occupies that space, tuck an edge low under the slope.
+            const fromLeft = x === minX, edge = fromLeft ? 0 : W;
+            const deep = curve.filter(([, py]) => py > bottom - ascent - 2);
+            const inset = Math.max(0, ...deep.filter(([px]) => near(px, x)).map(([px]) => Math.abs(px - edge))) + step;
+            const inside = fromLeft ? Math.min(maxX, x + inset) : Math.max(minX, x - inset);
+            if (clear(inside, bottom) && !deep.some(([px]) => near(px, inside))) {
+              x = inside;
+              y = bottom;
+            }
+          }
+        }
+      }
+      label.setAttribute('x', x);
+      label.setAttribute('y', y);
+      placed.push({ left: x + left, right: x + left + box.width, top: y - ascent, bottom: y + descent });
+    }
+  };
+  fitLabels();
+  if (window.ResizeObserver) {
+    // A chart drawn in a hidden panel can be measured once the panel opens.
+    if (tideLabelResize) tideLabelResize.disconnect();
+    tideLabelResize = new ResizeObserver(fitLabels);
+    tideLabelResize.observe(chart);
+  }
   const upcoming = ev.filter(e => e.x >= nowMin - 120).slice(0, 6);
   const dayName = e => { const k = dayIdx(e.t); return k === 0 ? 'today' : k === 1 ? 'tomorrow' : WEEKDAY[new Date(Date.parse(e.t.slice(0, 10)) + 43200000).getUTCDay()]; };
   $('#tideList').innerHTML = upcoming.map(e => `<li class="${e.x < nowMin ? 'past' : ''}"><b>${e.h ? 'High' : 'Low'}</b> ${e.v.toFixed(1)} ft · ${clock12(e.t.slice(11, 16))} <small>${dayName(e)}</small></li>`).join('');
