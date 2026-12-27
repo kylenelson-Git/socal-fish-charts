@@ -6,15 +6,13 @@ from pathlib import Path
 WEB = Path(__file__).resolve().parents[1] / "web"
 SETUP = r"""
 const assert = require("node:assert/strict");
-const code = require("node:fs").readFileSync("relief.js", "utf8");
+const src = require("node:fs").readFileSync("relief.js", "utf8");
 const self = {}, hits = {edge: 0, column: 0};
-const begin = code.indexOf("(() => {", code.indexOf("Drawing only:"));
-assert(begin > 0);
 function water(source) {
   Function("self", "hits", source)(self, hits);
   return self.SFCWater;
 }
-const src = code.slice(begin);
+
 const W = 64, size = W * W;
 const grid = {nx: W, ny: W, floor: -9000, half: 5, scale: 100,
               v: Int16Array.from({length: size}, (_, i) => 5600 + i % 314)};
@@ -29,9 +27,9 @@ def check(body):
 if __name__ == "__main__":
     check(r"""
 // Count the clamp used to find a relief column, wherever the loop places it.
-const column = 'Math.max(0, Math.min(m - 1.001, (x + .5) / B - .5))';
-assert(src.includes(column));
-const api = water(src.replace(column, '(hits.column++, ' + column + ')'));
+const column = /Math\.max\(0,\s*Math\.min\(m\s*-\s*1\.001,\s*\(x\s*\+\s*\.5\)\s*\/\s*B\s*-\s*\.5\)\)/g;
+assert.equal(src.match(column)?.length, 1);
+const api = water(src.replace(column, '(hits.column++, $&)'));
 const tile = Uint8ClampedArray.from({length: size * 4}, (_, i) =>
   [84, 130 + ((i >> 2) % 13), 190, 255][i % 4]);
 const result = api.reading(tile, W, false);
@@ -56,12 +54,14 @@ assert.equal(reads, 4 * size);
     check(r"""
 // Count edge decisions in the horizontal pass. Check the result against a
 // clamped 3-tap filter, including rows with just one or two values.
-let horizontal = src.slice(src.indexOf('function fine('), src.indexOf('// ---------- painting a tile'));
-horizontal = horizontal.replaceAll('v[x ?', 'v[(hits.edge++, x) ?')
-  .replaceAll('v[x < nx - 1 ?', 'v[(hits.edge++, x < nx - 1) ?')
-  .replaceAll('if (nx === 1)', 'if ((hits.edge++, nx === 1))');
-const api = water(src.slice(0, src.indexOf('function fine(')) + horizontal +
-                  src.slice(src.indexOf('// ---------- painting a tile')));
+const start = src.indexOf('function fine(');
+const end = src.indexOf('function sheet(', start);
+assert(start >= 0 && end > start);
+const horizontal = src.slice(start, end)
+  .replace(/v\[x\s*\?/g, 'v[(hits.edge++, x) ?')
+  .replace(/v\[x\s*<\s*nx\s*-\s*1\s*\?/g, 'v[(hits.edge++, x < nx - 1) ?')
+  .replace(/if\s*\(nx\s*===\s*1\)/g, 'if ((hits.edge++, nx === 1))');
+const api = water(src.slice(0, start) + horizontal + src.slice(end));
 for (const nx of [1, 2, 3, 17, W]) {
   const v = Int16Array.from({length: nx}, (_, i) => 10 + i % 7);
   const row = api.fine({...grid, nx, ny: 1, v}, 1).v;
