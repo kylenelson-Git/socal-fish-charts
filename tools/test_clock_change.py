@@ -66,7 +66,7 @@ class CatchClock(unittest.TestCase):
 
 
 class TideClock(unittest.TestCase):
-    def displays(self, tide_hour, now_hour):
+    def displays(self, tide_hour, now_hour, mixed=False, reopen=False):
         # A high near the clock change and the following low, from a UTC table.
         home = (WEB / "home.js").read_text()
         code = "\n".join([
@@ -74,10 +74,11 @@ class TideClock(unittest.TestCase):
             part("const fmtWkd =", "\n"),
             part("const PAST_STEP =", "\n"),
             part("function sunTimes(", "const tideStation ="),
-            part("function tideRun(", "const tideDays ="),
+            part("function tideRun(", "function renderTides("),
             part("function renderTides(", "setInterval(() => { if (!$('#p-today')"),
             part("function upcomingTide(", "function nextMorning(", home),
             f"const now0 = Date.parse('2027-11-07T{now_hour}Z'), high = Date.parse('2027-11-07T{tide_hour}Z');",
+            f"const mixed = {json.dumps(mixed)}, reopen = {json.dumps(reopen)};",
             """
             const NativeDate = Date;
             global.Date = class extends NativeDate {
@@ -85,13 +86,21 @@ class TideClock(unittest.TestCase):
               static now() { return now0; }
             };
             const rows = Array.from({length: 16}, (_, i) => [high + (i-5)*6*3600000, i%2 ? 5 : 1, i%2]);
-            const localStorage = {length:1, key:()=>'sfc.tg.mock.20271106'}, store={get:()=>rows};
+            const keys = ['sfc.tg.mock.20271106'];
+            if (mixed) keys.unshift('sfc.tide.mock.20271105');
+            const harbor = [{t:'2027-11-07 01:30',v:5,h:true}, {t:'2027-11-07 06:30',v:1,h:false}];
+            const localStorage = {length:keys.length, key:i=>keys[i]};
+            const store = {get:k=>k.startsWith('tg.') ? rows : harbor};
+            const homeHook = () => {}, renderBoat = () => {};
             const SP={ports:[{n:'Test harbor',lat:33,lon:-118}]}, S={port:0}, tideStation=()=>['mock','Test harbor'];
             const els={}, $=s=>els[s]??={}, esc=String;
-            tideData = tideRun('mock').data;
-            const A={tideData};
+            let A; (async () => {
+            if (reopen) await loadTides();
+            else tideData = tideRun('mock').data;
+            A={tideData};
             renderTides();
             console.log(JSON.stringify([nextTide(), $('#tideList').innerHTML.split('</li>')[0]]));
+            })();
             """
         ])
         return run_js(code, "Asia/Tokyo")
@@ -105,6 +114,16 @@ class TideClock(unittest.TestCase):
         word, item = self.displays("09:30", "08:45")
         self.assertEqual(word, "High 5.0 ft 1:30 AM")
         self.assertNotIn('class="past"', item)
+
+    def test_overlapping_tables(self):
+        for reopen in (False, True):
+            with self.subTest(reopen=reopen):
+                name, row = self.displays("08:30", "09:15", mixed=True, reopen=reopen)
+                self.assertEqual(name, "Low 1.0 ft 6:30 AM")
+                self.assertIn('class="past"', row)
+                name, row = self.displays("09:30", "08:45", mixed=True, reopen=reopen)
+                self.assertEqual(name, "High 5.0 ft 1:30 AM")
+                self.assertNotIn('class="past"', row)
 
     def test_ordinary_order(self):
         self.assertEqual(self.displays("08:30", "08:15")[0], "High 5.0 ft 1:30 AM")
