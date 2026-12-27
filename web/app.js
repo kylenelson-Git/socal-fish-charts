@@ -12220,9 +12220,21 @@ function setHarbors(b) {
   $('#planPort').innerHTML = opts; $('#planPort').value = S.port; planPortUI();
   $('#port').value = $('#port2').value = S.port;
 }
-async function load(refresh = false) {
-  let forecast, fresh = false;
-  const harbors = pullWhole('data/spots.json').then(r => r.json());
+// Wait from the end of each attempt. Coming back to the map can spend one overdue retry.
+const dayDelays = [30000, 120000, 600000];
+let dayStep = 0, dayDue = 0, dayTimer = 0, dayRetry = null;
+function retryDay() {
+  clearTimeout(dayTimer);
+  if (!dayDue || D || noSea() || document.visibilityState !== 'visible') return;
+  const wait = dayDue - Date.now();
+  if (wait > 0) dayTimer = setTimeout(retryDay, wait);
+  else dayRetry = load(false, true).finally(() => { dayRetry = null; });
+}
+document.addEventListener('visibilitychange', retryDay);
+async function load(refresh = false, automatic = false) {
+  clearTimeout(dayTimer); dayDue = 0;
+  let forecast, fresh = false, retry = false;
+  const harbors = automatic && harborsIn ? Promise.resolve(SP) : pullWhole('data/spots.json').then(r => r.json());
   harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); renderAlerts(); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
   if (!D) try { renderAlerts(); } catch (e) { console.error(e); }   // a warning saved on the phone leads from the start
   const slow = setTimeout(() => { if (!refresh && !D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
@@ -12231,15 +12243,17 @@ async function load(refresh = false) {
       fresh = r.headers.get('X-SFC-Saved') == null;
       return chartFrom(r);
     }).catch(e => { if (e.no) return null; throw e; }), harbors]);
+    if (D) return;   // a manual refresh brought the day in first
     D = a; if (D) setChart(D); else if (!CH) await soon(chartAlone(), 4000);   // (4 seconds at most: a later one is drawn when it comes)
     if (D) { creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); }
     if (!D) { /* not included: the person's own things, the charts, tides and warnings go on without it */ } else if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
-    loadBad = false; setHarbors(b);
+    loadBad = false; dayStep = 0; lastRefresh = Date.now(); setHarbors(b);
     if (CH) buildLines(); buildMarkers(); if (D) buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); if (D) renderToday(); else paintStamp(); planFormUI(); computeRange(); apply(); water.redraw(); drawBorder(); redrawChartReadout();
     const wet = [loadTides(), loadCurrents(), loadNow()]; forecast = loadForecast(refresh); if (!refresh) loadAlerts(); loadCatches(); soon(Promise.allSettled(wet), 15000).then(pendFinish); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
   } catch (e) {
     console.error(e); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
+    retry = !D && !noSea();
     loadBad = true;
     if (!CH) chartAlone();
     // The harbor list and the chart can arrive in either order. Neither holds up the warning.
@@ -12248,10 +12262,17 @@ async function load(refresh = false) {
       setHarbors(b); buildMarkers(); renderSpots(); drawBorder(); loadPlaces(); redrawChartReadout();
       homeHook('ready');
     }).catch(err => console.warn('spots.json', err));
+    if (automatic) return;   // keep the current screen and the independent warning checks
     toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
     try { renderAlerts(); } catch (err) { console.error(err); $('#stamp').textContent = 'Couldn’t load today’s data'; }   // a saved warning at once, then what's new
     homeHook('ready'); if (!refresh) loadAlerts(); loadStorms(); if (mfAsked) loadMarine();
-  } finally { clearTimeout(slow); }
+  } finally {
+    clearTimeout(slow);
+    if (retry) {
+      dayDue = Date.now() + dayDelays[Math.min(dayStep++, dayDelays.length - 1)];
+      retryDay();
+    }
+  }
   if (NATIVE) mirrorHome();
   planInit();
   setTimeout(() => { bkLast(); bkNudge(); }, 9000);   // after the log has loaded
@@ -12262,7 +12283,7 @@ let lastRefresh = Date.now();
 async function refreshData(all) {   // all: Refresh, which asks for the forecasts and tides itself
   const warnings = all && loadAlerts(true);
   if (!D) {
-    const { forecast, fresh = false } = await load(all) || {};
+    const { forecast, fresh = false } = await (dayRetry || load(all)) || {};
     return { fresh, ok: fresh || !!noSea(), warnings: await warnings, forecast };
   }   // v0.18.4: the first load failed: try it again (this used to answer "Up to date")
   const forecast = all && loadForecast(true);
