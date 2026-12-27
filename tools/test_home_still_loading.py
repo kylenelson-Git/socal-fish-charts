@@ -217,6 +217,18 @@ test('worker fallback shows the age even with the connection still reported onli
   assert.deepEqual(app.planConditions(), ['Moderate', '8 s period']);
 });
 
+for (const [minutes, spoken] of [[1, '1 minute'], [11, '11 minutes'], [60, '1 hour'], [120, '2 hours']]) {
+  test(`saved wind and waves say ${spoken} old under a warning`, async t => {
+    t.mock.method(Date, 'now', () => Date.UTC(2026, 5, 15, 12, 0, 10));
+    const app = setup();
+    app.warn();
+    const pending = app.loadNow();
+    app.response(0, [app.reading(minutes / 60)], true);
+    await pending;
+    assert.equal(app.accessible().split(`${spoken} old`).length - 1, 2, app.accessible());
+  });
+}
+
 test('a completed request with no station says None nearby', async () => {
   const app = setup(), pending = app.loadNow();
   app.response(0, []);

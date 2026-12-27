@@ -553,7 +553,11 @@ window.sfcHomeStart = A => {
   const fcWhy = () => { const key = fcKey(), f = key ? A.fcSaved(key) : null, h = f && Array.isArray(f.wind) ? A.fcMadeH(f) : 0; return h === Infinity ? 'Age unknown' : h > 18 ? 'Over 18 h old' : h && A.fcKept(f) ? 'Over 12 h old' : ''; };   // no station near, and why its forecast isn't shown
   const why = r => (!A.NOW ? 'Didn’t load' : r && r.stale ? 'Over 12 h old' : 'None nearby');   // short: a cell is a quarter of a phone
   const obsAge = (h, old, saved) => old || saved ? (h < 1 ? `${Math.max(0, Math.floor(h * 60))} min old` : ageWords(h)) : '';
-  const obsAgeSaid = age => age ? `, ${age.replace(' h ', ' hours ').replace(' min ', ' minutes ')}` : '';
+  const obsAgeSaid = age => {
+    if (!age) return '';
+    const one = age.startsWith('1 ');
+    return ', ' + age.replace(' h ', one ? ' hour ' : ' hours ').replace(' min ', one ? ' minute ' : ' minutes ');
+  };
   function lineCells(home=false) {
     const p = port(), hp = harborPoint(); if (!p || !hp) return null;
     const cells = [], words = [], none = (label, sub) => cells.push({ label, value: '—', sub, old: true });
