@@ -520,9 +520,22 @@ async def part_sent(b):
     # and with the app open, what waited more than an hour goes with a check
     ctx.hook = lambda m, u, d: "down" if m == "POST" and u.endswith("/chat") else None; await chat_open(); await pg.fill("#chText", "never went"); await pg.click("#chGo"); await pg.wait_for_timeout(700); ctx.hook = None; k1 = await pg.evaluate(tries); await pg.evaluate(later, 61); await poll(pg, 900); k2 = await pg.evaluate(tries); check("sent_nothing_waits_past_an_hour_with_the_app_open", len(k1) >= 1 and k2 == {}, [k1, k2])
     # what waits for an answer (words, a position) isn't kept past an hour, nor when you leave the group
-    old = {f"p|{g['i']}|{{broken": [{"del": "x" * 32, "at": now_ms()}], f"c|{g['i']}||old words": [{"del": "y" * 32, "at": now_ms() - 2 * 3600e3}], f"c|{'Q' * 22}||left words": [{"del": "z" * 32, "at": now_ms()}]}
-    await pg.evaluate("v => localStorage.setItem('sfc.sendTok', JSON.stringify(v))", old); await again(pg); k = await pg.evaluate("Object.keys(JSON.parse(localStorage.getItem('sfc.sendTok') || '{}')).length"); pat.post({"t": "spot", "n": "Reef three", "by": "Pat", "la": 33.4, "lo": -117.7}); me.post({"t": "spot", "n": "Reef four", "by": "Mo", "la": 33.4, "lo": -117.7}); await poll(pg, 1200); f = await pg.evaluate(txt("#grpFeed"))
-    check("sent_nothing_old_is_kept_and_a_broken_one_stops_nothing", k == 1 and "Reef three" in f and "Reef four" in f, [k, f[:300]])
+    broken = f"p|{g['i']}|{{broken"
+    old = {broken: [{"del": "x" * 32, "at": now_ms()}], f"c|{g['i']}||old words": [{"del": "y" * 32, "at": now_ms() - 2 * 3600e3}], f"c|{'Q' * 22}||left words": [{"del": "z" * 32, "at": now_ms()}]}
+    await pg.evaluate("v => localStorage.setItem('sfc.sendTok', JSON.stringify(v))", old)
+    # Stage both posts before reload so a poll started on startup can see them too.
+    reef_three = pat.post({"t": "spot", "n": "Reef three", "by": "Pat", "la": 33.4, "lo": -117.7})
+    reef_four = me.post({"t": "spot", "n": "Reef four", "by": "Mo", "la": 33.4, "lo": -117.7})
+    posts_url = f"{API}/v1/crews/{g['i']}/posts?"
+    async with pg.expect_response(lambda r: r.url.startswith(posts_url) and r.request.method == "GET" and r.ok):
+        await pg.reload(wait_until="domcontentloaded")
+        await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+        k = await pg.evaluate(f"Object.keys({tries})")
+        await pg.evaluate("void sfcT.crew.poll()")
+    for post in (reef_three, reef_four):
+        await pg.locator(f'#grpFeed li[data-g="{g["i"]}"][data-p="{post["id"]}"]').wait_for(state="visible")
+    f = await pg.evaluate(txt("#grpFeed"))
+    check("sent_nothing_old_is_kept_and_a_broken_one_stops_nothing", k == [broken] and "Reef three" in f and "Reef four" in f, [k, f[:300]])
     await open_group(pg, g); await pg.click("#cwLeave"); await pg.click("#cwLeave"); await pg.wait_for_timeout(800); k = await pg.evaluate("localStorage.getItem('sfc.sendTok')"); check("sent_nothing_is_kept_of_a_group_you_left", k is None, k)
     check("sent_no_page_errors", not pg.errs, pg.errs); await ctx.close()
 
