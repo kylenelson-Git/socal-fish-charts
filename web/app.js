@@ -12298,12 +12298,26 @@ async function refreshData(all, check) {   // all: Refresh, which asks for the f
 // Gets the newest temps, buoys, currents, warnings, forecasts and live wind, sends saved feedback, and installs a newer app if there is one.
 let refreshing = null;
 const NOW_MS = 5 * 6e4;   // what "checked just now" may be old
+// A newer build can carry the same readings. Never substitute its time for a missing observation day.
+function readingDay() {
+  const day = tempsBlend() ? D.stats.blendDay : tempsDay();
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const t = Date.parse(day);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === day && daysSince(day) >= 0 ? day : null;
+}
+function chartMessage(fresh, before, built) {
+  const day = readingDay(), age = day ? daysOld(daysSince(day)) : 'age unknown';
+  const updated = fresh ? 'Chart updated' : 'Chart';
+  if (fresh && before && day && day > before && !tempsBlend() && daysSince(day) === 0)
+    return `Updated ✓ New temps today · chart built ${built}`;
+  return `${updated} · ${tempsBlend() ? 'Temperature blend' : 'Temps'} ${age} · chart built ${built}`;
+}
 function refreshAll() {
   if (refreshing) return refreshing;
   const btns = $$('[data-refresh]'); btns.forEach(b => b.classList.add('spin'));
   const run = async again => {   // again: once more, when the phone slept before the last answer came
     if (navigator.onLine === false) { toast('No signal. Showing what’s saved on your phone.', 4000); return; }
-    toast('Refreshing…', 0); const t0 = Date.now(), check = {};
+    toast('Refreshing…', 0); const t0 = Date.now(), check = {}, before = readingDay();
     const [{ fresh, ok }, newApp] = await Promise.all([refreshData(true, check), swCheck(), loadMarine(true), loadLive(true), loadForecast(true), loadTides()]);
     if (Date.now() - t0 > NOW_MS && !again) return run(true);   // hours can lie between the first answer and this one: asked for again, so "just now" is true
     if (!ok && !check.live) { toast('Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.', 5000); return; }
@@ -12318,7 +12332,7 @@ function refreshAll() {
     const since = Math.max(t0, Date.now() - NOW_MS);   // (and asleep twice, only what has just come)
     (alertsAt >= since && !alertsFailed ? did : miss).push('warnings'); ((SP.ports[S.port]?.mx ? wxAsForecast(harborPoint(3)) && windOkAt : fcOkAt) >= since ? did : miss).push('forecasts'); (windOkAt >= since ? did : miss).push('wind');
     const chk = (did.length ? ` ${and(did).replace(/^./, x => x.toUpperCase())} checked just now.` : '') + (miss.length ? ` Couldn’t check ${and(miss)} just now.` : '');
-    toast(`${fresh ? 'Updated ✓ New temps' : 'Temps'} from the ${built} update${fresh ? '' : ' (new ones about every hour)'}`
+    toast(chartMessage(fresh, before, built)
       + `${cur ? `. Radar grids · ${cur}` : ''}.${chk}`, 7000);
   };
   refreshing = run().catch(() => toast('Couldn’t refresh everything. Try again in a minute.', 4000)).finally(() => { refreshing = null; btns.forEach(b => b.classList.remove('spin')); });
