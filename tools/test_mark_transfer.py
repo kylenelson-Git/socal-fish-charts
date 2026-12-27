@@ -34,7 +34,13 @@ def open_page(browser):
 
 PIN = dict(name="Rock", lat=33.1, lon=-118.2, type="pin", t="2026-03-01T00:00:00.000Z", id="mpin0001")
 HAZARD = dict(PIN, type="hazard", t="2026-03-02T00:00:00.000Z", id="mhazard1", note="Shallow")
-OLD = {k: v for k, v in PIN.items() if k != "id"}
+
+
+def legacy(mark):
+    return {k: v for k, v in mark.items() if k != "id"}
+
+
+OLD, OLD_HAZARD = legacy(PIN), legacy(HAZARD)
 
 
 def saved(page):
@@ -91,6 +97,17 @@ class MarkTransfer(unittest.TestCase):
         for mark in existing:
             self.page.evaluate("m => sfcT.as.mark(m)", mark)
         self.assertEqual(saved(self.page), list(existing))
+        if any("id" not in m for m in expected):
+            # Legacy ids must match those assigned when saving the same spots locally.
+            src = open_page(self.browser)
+            self.addCleanup(src.close)
+            for mark in expected:
+                src.evaluate("m => sfcT.as.mark(m)", mark)
+            ids = [m["id"] for m in saved(src)]
+            self.assertEqual(len(set(ids)), len(expected))
+            for mark_id in ids:
+                self.assertRegex(mark_id, r"^m[0-9a-z]{6,20}$")
+            expected = [{"id": i, **m} for m, i in zip(expected, ids)]
         self.transfer(json.dumps({"app": "socal-fish-charts", "v": 1, "marks": incoming}), expected)
 
     def test_existing_spot(self):
@@ -108,6 +125,9 @@ class MarkTransfer(unittest.TestCase):
 
     def test_existing_id_after_edit(self):
         self.check_marks([dict(PIN, name="Old", lon=-118.1)], [PIN], [PIN])
+
+    def test_existing_id_without_incoming_time(self):
+        self.check_marks([dict(PIN, t="", lon=-118.1)], [PIN], [PIN])
 
     def test_same_time(self):
         self.check_marks([PIN, dict(HAZARD, t=PIN["t"])], [PIN])
@@ -130,18 +150,34 @@ class MarkTransfer(unittest.TestCase):
         self.check_marks([PIN, dict(HAZARD, name="")], [PIN])
 
     def test_invalid_id(self):
-        self.check_marks([PIN, dict(HAZARD, id="bad")], [PIN])
+        self.check_marks([PIN, dict(HAZARD, id="bad")], [PIN, OLD_HAZARD])
 
     def test_legacy_after_identified(self):
-        self.check_marks([HAZARD, OLD], [HAZARD])
+        self.check_marks([HAZARD, OLD], [HAZARD, OLD])
 
     def test_legacy_first(self):
-        src = open_page(self.browser)
-        self.addCleanup(src.close)
-        src.evaluate("m => sfcT.as.mark(m)", OLD)
-        migrated = saved(src)
-        self.assertRegex(migrated[0]["id"], r"^m[0-9a-z]{6,20}$")
-        self.check_marks([OLD, dict(OLD, t=HAZARD["t"]), HAZARD], migrated)
+        self.check_marks([OLD, HAZARD], [OLD, HAZARD])
+
+    def test_legacy_pin_first(self):
+        self.check_marks([OLD, OLD_HAZARD], [OLD, OLD_HAZARD])
+
+    def test_legacy_hazard_first(self):
+        self.check_marks([OLD_HAZARD, OLD], [OLD_HAZARD, OLD])
+
+    def test_legacy_existing_target(self):
+        self.check_marks([OLD_HAZARD, OLD], [PIN, OLD_HAZARD], [PIN])
+
+    def test_mixed_duplicate(self):
+        self.check_marks([OLD, OLD_HAZARD, HAZARD], [OLD, OLD_HAZARD])
+
+    def test_legacy_same_time(self):
+        self.check_marks([OLD, OLD, dict(OLD_HAZARD, t=OLD["t"])], [OLD])
+
+    def test_legacy_without_time(self):
+        self.check_marks([dict(OLD, t=""), OLD_HAZARD], [dict(OLD, t="")])
+
+    def test_legacy_missing_time_after_identified(self):
+        self.check_marks([HAZARD, dict(OLD, t="")], [HAZARD])
 
     def test_different_name(self):
         other = dict(HAZARD, name="Shoal")
@@ -152,10 +188,7 @@ class MarkTransfer(unittest.TestCase):
 
     def test_reused_id_at_another_position(self):
         other = dict(OLD, lat=33.2, t="")
-        src = open_page(self.browser)
-        self.addCleanup(src.close)
-        src.evaluate("m => sfcT.as.mark(m)", other)
-        self.check_marks([PIN, dict(other, id=PIN["id"])], [PIN, *saved(src)])
+        self.check_marks([PIN, dict(other, id=PIN["id"])], [PIN, other])
 
 
 if __name__ == "__main__":
