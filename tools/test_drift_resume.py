@@ -172,6 +172,7 @@ async def engine(a):
 async def second_tab(a):
     p = await a.page.context.new_page()
     b = Map(p, a.base)
+    b.areas = a.areas
     await p.route("**/*", b.route)
     await p.add_init_script(GPS)
     await p.goto(a.base + "index.html#map", wait_until="domcontentloaded")
@@ -442,8 +443,110 @@ async def quota_clock(a):
     assert await a.page.evaluate("localStorage.getItem('fixture.marker')") == "kept"
 
 
+def clock_at(ms):
+    return datetime.fromtimestamp(ms / 1000, timezone.utc)
+
+
+async def clock_tabs(a):
+    a.areas = [area("Box", -.0016, .0016)]
+    await a.series()
+    old = (await a.checkpoint())["saved"]
+    assert old["ahead"] == 0 and len(old["now"]) == 22
+    b = await second_tab(a)
+    await b.press("#driftBack")
+    assert "Under you now" in await b.words("#dpN")
+    await a.page.clock.set_system_time(clock_at(old["seen"] - 120000))
+    flagged = await a.reload()
+    assert flagged["saved"]["ahead"] == 1 and flagged["points"] == old["now"]
+    assert "was inside Box" in await a.words("#dpR")
+    # Set the wall time without running B's pending checkpoint or drawing the card again.
+    await a.page.clock.set_system_time(clock_at(old["seen"] + 1100))
+    before = await b.read()
+    assert before["now"] == old["seen"] + 1100 and before["saved"] == flagged["saved"]
+    return b, old
+
+
+async def assert_new_clock_fix(a, old):
+    await a.page.clock.set_fixed_time(clock_at(old["seen"]))
+    await a.fix(O, .6, 90)
+    assert (await a.read())["stage"] == "lost"
+    await a.page.clock.set_fixed_time(clock_at(old["seen"] + 14000))
+    await a.fix(advance_position(O, .6, 90, 211), .6, 90)
+    fresh = (await a.checkpoint())["saved"]
+    assert fresh["seen"] > old["seen"] and fresh["ahead"] == 0
+    await a.reload()
+    assert "Under you now" in await a.words("#dpN")
+
+
+async def stale_clock_undo(a, reload_b=False):
+    b, old = await clock_tabs(a)
+    if reload_b:
+        await b.reload()
+        assert "clock changed" in await b.words("#dpW")
+    else:
+        assert "Under you now" in await b.words("#dpN")
+    await b.dp("end")
+    assert (await b.read())["saved"] is None
+    assert (await a.read())["watches"] == 0
+    await b.press("#toast .undo")
+    undone = await b.read()
+    reloaded = await b.reload()
+    assert reloaded["watches"] == 1 and reloaded["now"] == undone["now"]
+    k = reloaded["saved"]
+    assert k == undone["saved"] and k["owner"] != old["owner"]
+    assert k["seen"] == old["seen"] and k["now"] == old["now"]
+    assert k["ahead"] == 1, "Undo cleared the clock flag without a new fix"
+    assert "Under you now" not in await b.words("#dpN")
+    assert "was inside Box" in await b.words("#dpR")
+    await assert_new_clock_fix(b, old)
+
+
+async def reloaded_clock_undo(a):
+    await stale_clock_undo(a, reload_b=True)
+
+
+async def equal_clock_checkpoint(a):
+    b, old = await clock_tabs(a)
+    flagged = (await a.read())["saved"]
+    # Checkpoint from the tab that saw the rollback, then from its stale sibling.
+    for writer in (a, b):
+        k = (await writer.checkpoint())["saved"]
+        assert k["ahead"] == 1 and k["seen"] == old["seen"] and k["now"] == old["now"]
+        assert k["owner"] == flagged["owner"]
+    await b.reload()
+    assert "Under you now" not in await b.words("#dpN")
+    await assert_new_clock_fix(b, old)
+
+
+async def legacy_quota_clock(a):
+    await a.series()
+    old = (await a.checkpoint())["saved"]
+    # Load the pre-metadata schema with the same app-written synthetic track.
+    del old["owner"], old["ahead"]
+    await a.page.evaluate("""k => {
+        localStorage.removeItem('sfc.driftOwner');
+        localStorage.setItem('sfc.drift', JSON.stringify(k));
+    }""", old)
+    assert (await a.reload())["points"] == old["now"]
+    assert "Under you now" in await a.words("#dpN")
+    await fill_storage(a)
+    filler = await a.page.evaluate("localStorage.getItem('fixture.fill').length")
+    for offset in (-120000, 1100):
+        await a.page.clock.set_fixed_time(clock_at(old["seen"] + offset))
+        s = await a.reload()
+        assert s["watches"] == 1 and s["points"] == old["now"]
+        assert s["saved"]["seen"] == old["seen"]
+        assert "Under you now" not in await a.words("#dpN"), offset
+        assert "Waiting for a new GPS position" in await a.words("#dpW")
+    assert await a.page.evaluate("localStorage.getItem('fixture.fill').length") == filler
+    assert await a.page.evaluate("localStorage.getItem('fixture.marker')") == "kept"
+    await a.page.evaluate("localStorage.removeItem('fixture.fill')")
+    await assert_new_clock_fix(a, old)
+
+
 CASES = (first_guess, ages, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded,
-         expiry_other_tab, expiry_renewed, stale_undo, stale_undo_before_fix, stale_checkpoint, stale_end_undo, clock_second_reload, quota_undo, quota_clock)
+         expiry_other_tab, expiry_renewed, stale_undo, stale_undo_before_fix, stale_checkpoint, stale_end_undo, clock_second_reload, quota_undo, quota_clock,
+         stale_clock_undo, reloaded_clock_undo, equal_clock_checkpoint, legacy_quota_clock)
 
 
 async def run(base, cases):
