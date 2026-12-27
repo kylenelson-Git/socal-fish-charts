@@ -20,7 +20,7 @@ def local_only(route):
         marker = "window.sfcT = {"
         assert source.count(marker) == 1
         source = source.replace(marker, marker + """
-            tripWindows: Safety.windows, planAdvisories,
+            tripWindows: Safety.windows, planAdvisories, planTides,
             windDays(T) {
                 W = {T, t:T.map(t => new Date(t).toISOString()), built:new Date(T[0]).toISOString()};
                 S.mode = 'wind';
@@ -119,6 +119,19 @@ class Phone(unittest.TestCase):
             }
         }""")
         self.assertEqual(result, [[[4 * 3600000, 17 * 3600000]], False])
+
+    def test_return_leaves_no_daylight(self):
+        result = self.p.evaluate("""() => {
+            const hour = 3600000, turns = [[6 * hour, 3, true], [12 * hour, 1, false]];
+            const plan = end => sfcT.planTides(turns, 6 * hour, end * hour);
+            return [plan(5.5), plan(6), plan(10)];
+        }""")
+        for trip in result[:2]:
+            self.assertEqual(trip["none"], "light", trip)
+            self.assertEqual(trip["day"], [])
+            self.assertIsNone(trip["best"])
+        self.assertEqual(len(result[2]["day"]), 1)
+        self.assertEqual(result[2]["best"]["word"], "outgoing")
 
 
 if __name__ == "__main__":
