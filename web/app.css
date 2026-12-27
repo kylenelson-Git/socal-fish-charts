@@ -493,7 +493,7 @@ textarea.txt { min-height: 64px; resize: vertical; }
 #tools button.spotbtn { background: #1d6fe0; color: #fff; }
 .card { position: fixed; z-index: 1160; left: calc(10px + var(--safe-l)); right: calc(10px + var(--safe-r)); bottom: calc(10px + var(--safe-b)); max-width: 460px; margin: 0 auto; background: var(--panel); color: var(--ink);
   border-radius: 16px; box-shadow: 0 10px 40px rgba(5, 20, 40, .45); padding: 12px 14px 14px; max-height: 80dvh; overflow: auto; }
-html.iosicon #spotForm { max-height: min(80dvh, calc(100dvh - var(--safe-content-top) - 10px - var(--safe-b))); }
+html.iosicon #spotForm, html.iosicon #addSpots:not(.has) { max-height: min(80dvh, calc(100dvh - var(--safe-content-top) - 10px - var(--safe-b))); }
 .card .lf-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; } .card .lf-head strong { font-size: 17px; }
 .card .lf-head .x { margin-left: auto; width: 40px; height: 40px; border: 0; border-radius: 20px; background: var(--chip); font-size: 22px; line-height: 1; color: var(--ink); }
 .card input[type=text], .card textarea { width: 100%; font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); margin: 6px 0; }
@@ -1133,7 +1133,11 @@ html[data-sd="nv"] :is(.nd, .nd-steer) { background: rgba(255, 255, 255, .035); 
 :where(html.night) .asbusy { background: #132a45; color: #cfe3ff; } :where(html.night) .aswarn { background: #3d3210; color: #ffe9a8; } :where(html.night) .aslist li.doubt small:not(.ashad) { color: #ffb86b; }
 #addSpots.has { max-height: 64dvh; padding-bottom: 0; } #addSpots.has #asIntro { display: none; } #addSpots.has textarea { min-height: 62px; height: 62px; } #addSpots.has .asadd { position: sticky; bottom: 0; z-index: 1; margin: 0; padding: 8px 0 12px; background: var(--panel); } #addSpots.kb .aspick { display: none; }
 @media (max-height: 600px) { #addSpots.has { max-height: 54dvh; } }
-@media (max-height: 520px) { #addSpots.has { max-height: calc(100dvh - 20px); } }
+@media (max-height: 520px) {
+  #addSpots.has { max-height: calc(100dvh - 20px); }
+  /* Leave the original compact height when the status bar disappears on rotation. */
+  html.iosicon #addSpots.has { max-height: min(100dvh - 20px, 100dvh - 10px - var(--safe-content-top) - min(var(--safe-b), var(--safe-content-top))); }
+}
 #addSpots.has .aswarn { font-size: 13px; padding: 7px 10px; }
 :where(html.night) .asstrip { background: #000; } :where(html.night) .asstrip canvas { filter: invert(1) brightness(.88); }
 html[data-sd="nv"] .aslist li.doubt::before { color: #000; }   /* (Night vision turns white and orange into the same red) */
