@@ -81,6 +81,43 @@ class TripPlanNotes(unittest.TestCase):
                     self.assertEqual(section.count(text), 1, text)
                 self.assertNotIn('Reef', section)
 
+    def test_skipped_visible_rules_after_toggle_and_redraw(self):
+        source = (WEB / 'app.js').read_text(encoding='utf-8')
+        restore = source_block(source, 'const openRows = sameplan', 'if (held) {')
+        states = js_value(f"""
+            const h = [{json.dumps(self.outputs['skipped'])}], emo = html => html;
+            let row, hint, detail;
+            const out = {{
+                contains: () => false,
+                set innerHTML(html) {{
+                    const [summary, body] = html.split('</summary>');
+                    hint = {{hidden:false, html:summary}};
+                    detail = body;
+                    row = {{open:false, dataset:{{row:'skipped'}},
+                        querySelector: selector => selector === 'summary > span' ? hint : null}};
+                }}
+            }};
+            const document = {{}}, $ = () => out, $$ = selector => selector.endsWith('[open]') && !row.open ? [] : [row];
+            function render(sameplan) {{
+                {restore}
+            }}
+            const visible = () => (hint.hidden ? '' : hint.html) + (row.open ? detail : '');
+            const toggle = () => {{ row.open = !row.open; row.ontoggle?.(); }};
+            render(false);
+            const closed = visible();
+            toggle();
+            const opened = visible();
+            render(true);
+            const restored = visible();
+            toggle();
+            console.log(JSON.stringify({{closed, opened, restored, folded:visible()}}));
+        """)
+        for state, html in states.items():
+            with self.subTest(state=state):
+                self.assertEqual('data-plan-skip' in html, state in ('opened', 'restored'))
+                for text in ('Bank: no fishing', 'Gate: no entry', 'Mexican waters', 'Amber'):
+                    self.assertEqual(html.count(text), 1, text)
+
     def test_rough_stop_caution(self):
         line, = self.outputs['caution']
         for text in ('Opal', 'Mexican waters', 'Reef: line only', 'Gate: no entry',
