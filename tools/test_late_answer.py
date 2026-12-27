@@ -127,6 +127,24 @@ async function refresh(r, manual = true) {
   return job;
 }
 const cases = {
+  async savedFallbackMessage() {
+    await openChart(2, true);
+    const job = refreshAll();
+    pending.shift()(reply(2, true));
+    finish();
+    await job;
+    assert.equal(temp(1, 2), 65);
+    assert.equal(message, 'Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.');
+  },
+  async connectionFailureMessage() {
+    await openChart(2);
+    const job = refreshAll();
+    pending.shift()(Promise.reject(new TypeError('No connection')));
+    finish();
+    await job;
+    assert.equal(temp(1, 2), 65);
+    assert.equal(message, 'Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.');
+  },
   async newerStartupAfterDayPick() {
     const slow = load(), fast = refreshData(true);
     pending[1](reply(3));
@@ -167,7 +185,7 @@ const cases = {
     await job;
     assert.equal(temp(1, 2), 70);
     assert.equal(chartNewest(), false);
-    assert.doesNotMatch(message, /Updated|New temps|checked just now/);
+    assert.doesNotMatch(message, /reach the server|Updated|New temps|checked just now/);
     assert.match(message, /saved|confirm/i);
   },
   async olderLiveReply() {
