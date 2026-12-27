@@ -299,11 +299,50 @@ async def check_phone(browser, origin, results, size, look, sideways, standalone
         await context.close()
 
 
+async def check_spot_list(browser, origin, results, look):
+    """Check both layouts of the import form, including a short viewport after resize."""
+    context, page, cdp, errors = await open_phone(browser, origin, look, (320, 568), True)
+    try:
+        await page.locator("#mineAdd").evaluate("button => button.onclick()")
+        for state in ("blank", "filled"):
+            if state == "filled":
+                rows = [f"Fixture {i} {33 + i * .015:.4f} -117.8193" for i in range(5)]
+                await page.locator("#asText").fill("\n".join(rows), force=True)
+                await page.locator("#addSpots.has").wait_for()
+            for height in (568, 509, 400):
+                await page.set_viewport_size({"width": 320, "height": height})
+                for top in INSETS:
+                    bottom = 34 if top else 0
+                    await cdp.send("Emulation.setSafeAreaInsetsOverride",
+                                   {"insets": {"top": top, "right": 0, "bottom": bottom, "left": 0}})
+                    await page.evaluate("dispatchEvent(new Event('resize'))")
+                    card = page.locator("#addSpots")
+                    await card.evaluate("el => el.scrollTop = 0")
+                    row = await page.evaluate(READ, ["#addSpots .lf-head", "#asClose"])
+                    issues = []
+                    if row["inset"] != [top, 0, bottom, 0] or row["size"] != [320, height]:
+                        issues.append("incorrect test size or inset")
+                    for item in row["items"]:
+                        if item.get("missing") or not item["hit"] or item["box"][1] < (top + BLUR if top else 0) - 1:
+                            issues.append(f"{item['selector']} outside usable area or covered")
+                    await card.evaluate("el => el.scrollTop = el.scrollHeight")
+                    button = (await page.evaluate(READ, ["#asAdd"]))["items"][0]
+                    if button.get("missing") or not button["hit"] or button["box"][3] > height - bottom + 1:
+                        issues.append("Add button unreachable after scrolling")
+                    results.check(f"{look}/320x{height}/icon/{top}/Add spots {state}", issues)
+        results.check(f"{look}/Add spots/page errors", errors)
+    finally:
+        await context.close()
+
+
 async def main(args, origin):
     results = Results()
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=args.chromium)
         try:
+            if not args.smoke:
+                for look in LOOKS:
+                    await check_spot_list(browser, origin, results, look)
             if args.smoke:
                 await check_phone(browser, origin, results, PHONES[-1], "day", False, True, (0, 59), args.shots)
             else:
