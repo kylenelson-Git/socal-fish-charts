@@ -44,7 +44,7 @@ def fixture(blend=True, history=True):
             "temp": packed("t8", 140),  # 69.0°F
             "depth": packed("q8", 60),
             "chl": {
-                "now": packed("c8", 120), "age": packed("u8", 1),
+                "now": packed("c8", 120), "age": packed("i8", 1),
                 "range": [-1, 1], "days": ["Dec 26"],
             },
             "contFm": [], "iso": [], "brk": [], "rings": [], "sdays": [], "buoys": [],
@@ -57,6 +57,7 @@ def fixture(blend=True, history=True):
             "spots": [],
         },
         "data/mpa.json": {"areas": []},
+        "data/pipes.json": {"pipes": []},
         "data/history.json": {
             "days": [
                 {"day": day, "t": packed("t8", value), "clear": 72}
@@ -117,6 +118,11 @@ class TemperatureDayPicker(unittest.TestCase):
 
         context.route("**/*", intercept)
         context.route_web_socket("**/*", close_socket)
+        context.add_init_script("""
+            navigator.geolocation.watchPosition = () => 1;
+            navigator.geolocation.clearWatch = () => {};
+            navigator.geolocation.getCurrentPosition = () => {};
+        """)
         errors = []
         self.addCleanup(self.assertEqual, errors, [])
         try:
@@ -228,6 +234,54 @@ class TemperatureDayPicker(unittest.TestCase):
 
     def test_blend_switches_sources_in_landscape(self):
         self.check_blend_source_switch((844, 390))
+
+    def test_blend_during_compact_navigation(self):
+        with self.chart((568, 320)) as page:
+            page.locator("#btnLayers").tap()
+            page.locator('#srcPick [data-src="sat"]').tap()
+            expect(page.locator("#dayLabel")).to_contain_text("Dec 26")
+            page.locator("#optClose").tap()
+            page.touchscreen.tap(284, 160)
+            expect(page.locator("#rdNums .nm b").first).to_have_text("61.0°F")
+            page.locator("#goIt").tap()
+            dash = page.locator("#navDashBtn")
+            expect(dash).to_have_attribute("aria-expanded", "true")
+            dash.tap()
+            expect(page.locator("#navDash")).to_be_hidden()
+            nav = page.locator("body.navigating #navbar")
+            expect(nav).to_be_visible()
+
+            shelf = self.open_picker(page)
+            latest = self.assert_buttons(
+                shelf, ["Tue Dec 22", "Wed Dec 23", "Sat Dec 26", "Latest Dec 24"], "Sat Dec 26",
+            )
+            expect(page.locator("#toast")).to_be_hidden(timeout=8000)
+            cue = "From satellites · Latest = chart blend"
+            with self.subTest("visible heading"):
+                self.assertIn(cue, " ".join(shelf.inner_text().split()))
+            with self.subTest("accessible heading"):
+                self.assertIn(cue, shelf.aria_snapshot())
+            with self.subTest("picker and navigation fit"):
+                self.assert_picker_fits(shelf)
+                bar = nav.bounding_box()
+                self.assertGreaterEqual(shelf.bounding_box()["y"], bar["y"] + bar["height"])
+                for button in shelf.get_by_role("button").all():
+                    box = button.bounding_box()
+                    self.assertGreaterEqual(min(box["width"], box["height"]), 44)
+                    button.tap(trial=True)
+                for selector in ("#navFull", "#navDashBtn", "#navEnd"):
+                    page.locator(selector).tap(trial=True)
+
+            screenshot = os.environ.get("TEMPS_COMPACT_SCREENSHOT")
+            if screenshot:
+                page.screenshot(path=screenshot, scale="device")
+            latest.tap()
+            expect(shelf).to_be_hidden()
+            expect(page.locator("#tempsDay")).to_have_attribute(
+                "aria-label", "Water temperature: Latest, Dec 24. Pick another day.",
+            )
+            expect(nav).to_be_visible()
+            expect(dash).to_have_attribute("aria-expanded", "false")
 
     def test_blend_with_no_satellite_days(self):
         with self.chart(history=False) as page:
