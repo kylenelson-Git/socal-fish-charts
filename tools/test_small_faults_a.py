@@ -1,6 +1,7 @@
 """Regression checks for waypoint, navigation and fishing-rule displays."""
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import unittest
@@ -9,9 +10,21 @@ import unittest
 WEB = pathlib.Path(__file__).resolve().parents[1] / 'web'
 
 
-def source_block(source, start, end):
+def source_block(source, start, *ends):
+    # Some delimiters are rewritten by esbuild. Only search after this block.
     first = source.index(start)
-    return source[first:source.index(end, first)]
+    stops = [source.find(end, first) for end in ends]
+    if not any(stop >= 0 for stop in stops):
+        raise ValueError(f"Missing end of {start!r}: expected one of {ends}")
+    return source[first:min(stop for stop in stops if stop >= 0)]
+
+
+def declarations(source, name, following):
+    # esbuild joins adjacent const declarations with commas. Keep the actual
+    # initializers from the build being tested, with a standalone terminator.
+    if f'const {name} =' in source:
+        return source_block(source, f'const {name} =', f'const {following} =')
+    return 'const ' + source_block(source, f'{name}=', f',{following}=') + ';'
 
 
 def js_value(script):
@@ -23,16 +36,18 @@ class TripPlanNotes(unittest.TestCase):
     def setUpClass(cls):
         source = (WEB / 'app.js').read_text(encoding='utf-8')
 
-        def block(start, end='\n'):
-            return source_block(source, start, end)
+        def block(start, *ends):
+            return source_block(source, start, *ends)
 
+        # The share handler's local hidden variable may be renamed by esbuild.
+        hidden = re.search(r'const hidden\d*\s*=\s*P\.hasMark\b', source).group()
         cls.outputs = js_value(f"""
-            {block('const esc =')}
-            {block('const MX_PERMIT')}
-            {block('const inRing =', 'function bottomAt(')}
-            {block('const areaRules =')}
-            {block('const reserveNote =', 'const KG_BRK_NM =')}
-            {block('function areaIssue(', 'const areaFish =')}
+            {declarations(source, 'esc', 'icon')}
+            {declarations(source, 'MX_PERMIT', 'LINE50')}
+            {block('const inRing', 'function bottomAt(')}
+            {declarations(source, 'areaRules', 'spotNote')}
+            {declarations(source, 'reserveNote', 'KG_BRK_NM')}
+            {block('function areaIssue(', 'const areaFish')}
             {block('function skippedPlaces(', 'function planSpots(')}
             {block('function stopGapLines(', 'function planVerdict(')}
             {block('function planNotice(', 'function shareEditMessage(')}
@@ -47,7 +62,7 @@ class TripPlanNotes(unittest.TestCase):
                 visibleSpots = () => [{{n:'Amber', lat:1, lon:1}}], MPA_KNOWN = {{}};
             function skipped() {{
                 const h = [], P = {{skipped:skippedPlaces({{range:2, name:'Test'}})}};
-                {block('const leftIn = s =>', '{ const lines = [P.spots.length')}
+                {block('const leftIn', '{ const lines = [P.spots.length', '{const lines=[P.spots.length')}
                 return h.join('');
             }}
             const alertsTried = false, alertsAt = 0, alertsFailed = false, partialAlerts = false,
@@ -56,10 +71,11 @@ class TripPlanNotes(unittest.TestCase):
             const first = {{n:'Quartz', ll:L.latLng(4,5)}}, later = {{n:'Opal', ll:L.latLng(1,3)}},
                 rough = {{...later, wx:{{rough:true, hi:22, seas:6, per:9}}}};
             function share(...stops) {{
-                const leadLines = [], advsOut = [], hidden = stops.some(s => s.mine);
-                const P = {{spots:[first,...stops], pick:'Test', port:{{n:'Azure'}}, from:Date.now(),
+                const leadLines = [], advsOut = [];
+                const P = {{spots:[first,...stops], hasMark:stops.some(s => s.mine), pick:'Test', port:{{n:'Azure'}}, from:Date.now(),
                     speed:15, tides:{{}}, travel:{{ranges:[], issues:[]}}, coverage:[], harborWx:{{}}}};
-                {block('const placeNotes = P.season', 'if (NATIVE) SFCN.share')}
+                {hidden};
+                {block('const placeNotes', 'if (NATIVE) SFCN.share', 'NATIVE?SFCN.share')}
                 return text;
             }}
             console.log(JSON.stringify({{
@@ -83,7 +99,7 @@ class TripPlanNotes(unittest.TestCase):
 
     def test_skipped_visible_rules_after_toggle_and_redraw(self):
         source = (WEB / 'app.js').read_text(encoding='utf-8')
-        restore = source_block(source, 'const openRows = sameplan', 'if (held) {')
+        restore = source_block(source, 'const openRows', 'if (held) {', 'if(held){')
         states = js_value(f"""
             const h = [{json.dumps(self.outputs['skipped'])}], emo = html => html;
             let row, hint, detail;
@@ -144,8 +160,8 @@ class TripPlanNotes(unittest.TestCase):
 
     def test_overlap_uses_the_same_applicable_rules_as_the_spots_list(self):
         source = (WEB / 'app.js').read_text(encoding='utf-8')
-        rules = source_block(source, 'const areaRules =', '\n')
-        notes = source_block(source, 'const reserveNote =', 'const KG_BRK_NM =')
+        rules = declarations(source, 'areaRules', 'spotNote')
+        notes = declarations(source, 'reserveNote', 'KG_BRK_NM')
         rendered = js_value(f"""
             let MPAS = true;
             const MX_NOTE = ' (Mexican waters)', MPA_KNOWN = {{'Known area': 'limited fishing'}},
