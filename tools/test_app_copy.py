@@ -165,5 +165,14 @@ async def main():
             await until(five); await f.pg.wait_for_timeout(3500); log, ph = await look(f); check("a_photo_that_cant_be_read_isnt_dropped", len(log) == 5 and f.files.get(pic) == data and 'Reef' in await spots(f), [len(log), ph, list(f.files)])
             await closed(f, wipe=False); f.bad.clear(); await start(f); ok = await until(lambda: back(f), 8); log, ph = await look(f); check("and_comes_back_once_it_can", ok and len(ph) == 1 and log == f.was and await until(lambda: ready(f, 5)) and await spots(f) == ['Reef'], [[e["photo"] for e in log], ph, await spots(f)]); check("photo_no_errors", not f.errs, f.errs); await f.ctx.close()
         await asyncio.gather(groups(), early('backup'), early('restore')); await asyncio.gather(unreadable(), photo_later()); await b.close()
+
+        # A large drop saves the previous copy, but a failed write must leave it at the normal path too.
+        b = await p.chromium.launch()
+        f = await phone(); was = f.files[COPY]; f.bad.add(('writeFile', COPY))
+        async with f.pg.expect_console_message(lambda m: m.text.startswith('saved copy') and "can't" in m.text, timeout=15000):
+            await f.pg.evaluate("Promise.all(['c2', 'c3', 'c4', 'c5'].map(id => sfcT.DB.del(id)))")
+        check("a_rejected_write_keeps_the_normal_copy", f.files.get(COPY) == was, list(f.files))
+        check("the_previous_copy_has_the_original_contents", f.files.get(COPY + '.prev') == was, list(f.files))
+        await f.ctx.close(); await b.close()
     print(f"\n{passes} passed, {len(fails)} failed" + (': ' + ', '.join(fails) if fails else '')); sys.exit(1 if fails else 0)
 asyncio.run(main())
