@@ -53,3 +53,23 @@ assert(out.every((t, i) => t === Math.fround(grid.v[i] / grid.scale)));
 console.log('Grid reads', reads);
 assert.equal(reads, 4 * size);
 """)
+    check(r"""
+// Count edge decisions in the horizontal pass. Check the result against a
+// clamped 3-tap filter, including rows with just one or two values.
+let horizontal = src.slice(src.indexOf('function fine('), src.indexOf('// ---------- painting a tile'));
+horizontal = horizontal.replaceAll('v[x ?', 'v[(hits.edge++, x) ?')
+  .replaceAll('v[x < nx - 1 ?', 'v[(hits.edge++, x < nx - 1) ?')
+  .replaceAll('if (nx === 1)', 'if ((hits.edge++, nx === 1))');
+const api = water(src.slice(0, src.indexOf('function fine(')) + horizontal +
+                  src.slice(src.indexOf('// ---------- painting a tile')));
+for (const nx of [1, 2, 3, 17, W]) {
+  const v = Int16Array.from({length: nx}, (_, i) => 10 + i % 7);
+  const row = api.fine({...grid, nx, ny: 1, v}, 1).v;
+  assert(row.every((t, i) => t ===
+    (v[Math.max(0, i - 1)] + 2 * v[i] + v[Math.min(nx - 1, i + 1)]) / 4));
+}
+hits.edge = 0;
+api.fine(grid, 8);
+console.log('Horizontal edge decisions', hits.edge);
+assert.equal(hits.edge, 8 * W);
+""")

@@ -151,7 +151,13 @@ function fine(o, rounds = 24) {
   const raw = new Float32Array(n); for (let i = 0; i < n; i++) raw[i] = v[i] = from[i] >= 0 ? src[from[i]] : 0;
   const t = new Float32Array(n);
   for (let k = 0; k < rounds; k++) {
-    for (let y = 0; y < ny; y++) { const r = y * nx; for (let x = 0; x < nx; x++) { const i = r + x; t[i] = (v[x ? i - 1 : i] + 2 * v[i] + v[x < nx - 1 ? i + 1 : i]) * .25; } }
+    for (let y = 0; y < ny; y++) {
+      const r = y * nx, end = r + nx - 1;
+      if (nx === 1) { t[r] = v[r]; continue; }
+      t[r] = (v[r] + 2 * v[r] + v[r + 1]) * .25;
+      for (let i = r + 1; i < end; i++) t[i] = (v[i - 1] + 2 * v[i] + v[i + 1]) * .25;
+      t[end] = (v[end - 1] + 2 * v[end] + v[end]) * .25;
+    }
     for (let y = 0; y < ny; y++) { const r = y * nx, a = y ? r - nx : r, b = y < ny - 1 ? r + nx : r; for (let x = 0; x < nx; x++) { const i = r + x, s = (t[a + x] + 2 * t[i] + t[b + x]) * .25, q = raw[i]; v[i] = s < q - half ? q - half : s > q + half ? q + half : s; } }
   }
   return { v, far, raw };
