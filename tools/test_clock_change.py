@@ -74,6 +74,7 @@ class TideClock(unittest.TestCase):
             part("const fmtWkd =", "\n"),
             part("const PAST_STEP =", "\n"),
             part("function sunTimes(", "const tideStation ="),
+            part("const TIDE_ST =", "const nearestTide ="),
             part("function tideRun(", "function renderTides("),
             part("function renderTides(", "setInterval(() => { if (!$('#p-today')"),
             part("function upcomingTide(", "function nextMorning(", home),
