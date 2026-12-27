@@ -162,3 +162,27 @@ test('an undated legacy entry cannot hide a later dated query', async () => {
   await worker().get(older);
   assert.deepEqual(await reopen(), newer);
 });
+
+test('a read in one tab survives consolidation of a legacy query by another tab', async () => {
+  const { worker, seed, caches, reopen } = phone(), { get } = worker();
+  await seed(data, path + '?old', older);
+  const store = await caches.open(data), match = store.match.bind(store);
+  let start, finish;
+  const started = new Promise(resolve => start = resolve);
+  const resume = new Promise(resolve => finish = resolve);
+  store.match = async (...args) => {
+    const r = await match(...args);
+    if (r && url(args[0]).endsWith('?old')) {
+      store.match = match;
+      start();
+      await resume;
+    }
+    return r;
+  };
+  const offline = get(null, '', 'a');
+  await started;
+  await get(newer, '', 'b');
+  finish();
+  assert.ok([older.built, newer.built].includes((await offline).built));
+  assert.deepEqual(await reopen(), newer);
+});
