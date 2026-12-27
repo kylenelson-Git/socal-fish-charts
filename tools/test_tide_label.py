@@ -123,6 +123,18 @@ def run(screenshot):
         outcomes.append(condition)
         print(f"PASS {name}" if condition else f"FAIL {name} {detail}", flush=True)
 
+    def wait_for_chart_resize(page, width):
+        # Two animation frames can finish before the browser delivers a size change.
+        page.wait_for_function("""width => {
+          const size = window.observedChartSize;
+          const bounds = document.querySelector('#tideChart svg').getBoundingClientRect();
+          return size && size.viewport === width && innerWidth === width
+            && bounds.width > 0 && bounds.height > 0 && Math.abs(size.width - bounds.width) < 0.5;
+        }""", arg=width, timeout=3000)
+        # Stale coordinates can still fit after a resize. Check for a fresh layout separately.
+        updated_at = page.evaluate("window.labelLayoutWidth")
+        check(f"labels laid out at {width}px viewport", updated_at == width, updated_at)
+
     def inspect(page, name, size, case):
         width, height, scale = size
         events = CASES[case]
@@ -184,6 +196,15 @@ def run(screenshot):
                   document.querySelector('#p-today').hidden = true;
                   window.showTides(events);
                   window.hiddenChart = document.querySelector('#tideChart svg');
+                  // Observe the chart after the renderer, independently of label placement.
+                  new ResizeObserver(([entry]) => {
+                    window.observedChartSize = {viewport: innerWidth, width: entry.contentRect.width};
+                  }).observe(document.querySelector('#tideChart'));
+                  new MutationObserver(records => {
+                    if (records.some(record => record.target.matches('.tc-lbl'))) {
+                      window.labelLayoutWidth = innerWidth;
+                    }
+                  }).observe(hiddenChart, {subtree: true, attributeFilter: ['x', 'y']});
                 }""", fixture(CASES["midnight"]))
                 width, height, scale = PHONES[-1]
                 page.set_viewport_size({"width": width, "height": height})
@@ -191,7 +212,7 @@ def run(screenshot):
                   document.documentElement.style.webkitTextSizeAdjust = scale;
                   document.querySelector('#p-today').hidden = false;
                 }""", f"{scale}%")
-                page.evaluate(PAINT)
+                wait_for_chart_resize(page, width)
                 check("reveal and resize keep the original SVG",
                       page.evaluate("hiddenChart === document.querySelector('#tideChart svg')"))
                 inspect(page, "revealed and resized 320x568 200% midnight", PHONES[-1], "midnight")
@@ -199,7 +220,7 @@ def run(screenshot):
                 page.set_viewport_size({"width": width, "height": height})
                 page.evaluate("(scale) => document.documentElement.style.webkitTextSizeAdjust = scale",
                               f"{scale}%")
-                page.evaluate(PAINT)
+                wait_for_chart_resize(page, width)
                 check("resize while visible keeps the original SVG",
                       page.evaluate("hiddenChart === document.querySelector('#tideChart svg')"))
                 inspect(page, "resized while visible 390x844 155% midnight", PHONES[1], "midnight")
