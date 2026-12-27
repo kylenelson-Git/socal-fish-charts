@@ -173,6 +173,22 @@ async def exercise(context, picture):
     assert (row["bait"], row["notes"], row["seen"]) == ("Squid", "After lunch", {"cur": "uphill", "color": "blue"}), row
     print("PASS separate changes including separate observations")
 
+    for species_first in (True, False):
+        await pair(a, b)
+        await a.locator('#lfSpecies [data-s="Dorado"]').first.click()
+        for _ in range(2):
+            await b.click('#lfStep [data-d="1"]')
+        if not species_first:
+            assert not await save(b)
+        assert await save(a) and "replace" in await a.inner_text("#lfAskT")
+        await settle(a)
+        assert not await save(a, "#lfAskOld")
+        if species_first:
+            assert not await save(b), "Changing the count should leave the new species alone"
+        row = await a.evaluate(LOG)
+        assert (row["species"], row["count"]) == ("Dorado", 4), row
+    print("PASS a species correction and a count change combine in either order")
+
     await pair(a, b)
     await a.click("#lfSeenCur [data-v=uphill]")
     await b.click("#lfSeenCur [data-v=downhill]")
