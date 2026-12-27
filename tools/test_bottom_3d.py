@@ -502,6 +502,40 @@ class Bottom3D(unittest.TestCase):
         self.assertLess(result["doubtfulError"], .001)
         self.assertTrue(result["sameSkin"])
 
+    def test_doubt_edge_needles_use_only_trusted_neighbors(self):
+        out = self.js("""() => {
+          const x = 20, y = 32;
+          return [
+            {interior:320, trusted:5, feet:320},
+            {interior:700, trusted:5, feet:320},
+            {interior:320, trusted:2, feet:700},
+          ].map(({interior, trusted, feet}) => {
+            const o = grid(65, 65, (i, j) => {
+              if (j === y && i === x) return 700;
+              if (trusted === 2 && i === x - 1 && Math.abs(j - y) <= 1) return NaN;
+              if (i === x + 1 && j === y) return interior;
+              return 320;
+            }, {mx:32, my:32, doubt:[[20,20,44,44]]});
+            start(o);
+            const look = v.look({x, y, turn:0, tilt:85});
+            const error = (i, j, ft) => {
+              const actual = v.at(i, j), expected = project(o, look, i, j, ft);
+              return actual.out ? null : Math.hypot(actual.x - expected.x, actual.y - expected.y);
+            };
+            const edgeError = error(x, y, feet);
+            const insideError = trusted === 5 ? error(x + 5, y, 320) : 0;
+            v.free();
+            c.replaceWith(c = c.cloneNode());
+            return {interior, trusted, feet, edgeError, insideError};
+          });
+        }""")
+        for row in out:
+            with self.subTest(interior=row["interior"], trusted=row["trusted"]):
+                self.assertIsNotNone(row["edgeError"], row)
+                self.assertLess(row["edgeError"], .05, row)
+                self.assertIsNotNone(row["insideError"], row)
+                self.assertLess(row["insideError"], .05, row)
+
     def test_doubt_clipped_at_model_corner_uses_known_ends(self):
         out = self.js("""() => {
           const depth=(x,y)=>450+2*(x-150)+4*(y-150), edge=150, end=260;
