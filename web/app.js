@@ -4728,21 +4728,54 @@ function freshWind(card) {
 function renderForecast(f, stale) {
   const port = SP.ports[S.port]; if (!port) return; fcStale = !!stale;
   homeHook('draw');
-  const at = (s, t) => { for (const v of s || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };   // (the wind map's copy has no swell series)
-  const t0 = Math.ceil(Date.now() / 10800e3) * 10800e3, cols = [];
-  for (let t = t0; t < t0 + 48 * 3600e3; t += 10800e3) {
-    const kmh = at(f.wind, t), g = at(f.gust, t), d = at(f.dir, t), w = at(f.wave, t), sw = at(f.swell, t), per = at(f.per, t);
+  const series = [f.wind, f.gust, f.dir, f.wave, f.per].map(s => s || []);
+  const readings = t => series.map(s => s.find(([start, dur]) => start <= t && t < start + dur)?.[2] ?? null);
+  const now = Date.now(), step = 10800e3, span = 48 * 3600e3, t0 = Math.ceil(now / step) * step, cols = [];
+  const knots = v => Math.round(v / 1.852), feet = v => (v * 3.28084).toFixed(0);
+  let lastDay = '';
+  for (let t = t0; t < t0 + span; t += step) {
+    const [kmh, g, d, w, per] = readings(t);
     if (kmh == null && w == null) continue;
-    const kn = kmh == null ? null : kmh / 1.852, p = laParts(new Date(t)), h = +p.hour;
-    const lab = `${(h % 12) || 12}${h < 12 ? 'a' : 'p'}`, day = h < 3 || !cols.length ? WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()] : '';   // (the first one too, whatever its hour)
-    const cls = kn == null ? '' : kn < 10 ? 'w0' : kn < 15 ? 'w1' : kn < 20 ? 'w2' : 'w3';
+    const p = laParts(new Date(t)), h = +p.hour, date = `${p.year}-${p.month}-${p.day}`;
+    const lab = `${(h % 12) || 12}${h < 12 ? 'a' : 'p'}`, day = date !== lastDay ? fmtWkd.format(t) : '';
+    lastDay = date;
+    const cls = wcls(kmh == null ? null : kmh / 1.852);
     cols.push(`<div class="fc ${day && cols.length ? 'day' : ''}"><div class="fd">${day || '&nbsp;'}</div><div class="ft">${lab}</div>
-      <div class="fw ${cls}">${d != null ? `<svg viewBox="0 0 12 12" style="transform:rotate(${(d + 180) % 360}deg)"><path d="M6 1v9M2.6 4.4 6 1l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>` : ''}${kn != null ? Math.round(kn) : '–'}</div>
-      <div class="fg">${g != null ? `g${Math.round(g / 1.852)}` : '&nbsp;'}</div><div class="fv">${w != null ? (w * 3.28084).toFixed(0) + '′' : '–'}</div><div class="fp">${per != null ? Math.round(per) + 's' : ''}</div></div>`);
+      <div class="fw ${cls}">${d != null ? `<svg viewBox="0 0 12 12" style="transform:rotate(${(d + 180) % 360}deg)"><path d="M6 1v9M2.6 4.4 6 1l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>` : ''}${kmh != null ? knots(kmh) : '–'}</div>
+      <div class="fg">${g != null ? `g${knots(g)}` : '&nbsp;'}</div><div class="fv">${w != null ? feet(w) + '′' : '–'}</div><div class="fp">${per != null ? Math.round(per) + 's' : ''}</div></div>`);
   }
-  $('#fcStrip').innerHTML = `<div class="fc keycol"><div class="fd">&nbsp;</div><div class="ft">&nbsp;</div><div class="fw">kn</div><div class="fg">gust</div><div class="fv">seas</div><div class="fp">period</div></div>${cols.join('')}`;
+  $('#fcStrip').innerHTML = cols.length ? `<div class="fc keycol"><div class="fd">&nbsp;</div><div class="ft">&nbsp;</div><div class="fw">kn</div><div class="fg">gust</div><div class="fv">seas</div><div class="fp">period</div></div>${cols.join('')}` : '';
+
+  // Read each series at the same instant. Split at every change so a range never combines values from different times.
+  const edges = [...new Set(series.flatMap(s => s.flatMap(([start, dur]) =>
+    dur > 0 && Number.isFinite(start) && Number.isFinite(start + dur) ? [start, start + dur] : [])))].sort((a, b) => a - b);
+  const intervals = [];
+  for (let i = 1; i < edges.length; i++) {
+    const start = edges[i - 1], end = edges[i], values = readings(start);
+    if (values[0] == null && values[3] == null) continue;
+    const prev = intervals[intervals.length - 1];
+    if (prev && prev.end === start && values.every((v, j) => v === prev.values[j])) prev.end = end;
+    else intervals.push({ start, end, values });
+  }
+  const describe = ([kmh, g, d, w, per]) => [
+    kmh != null && `${knots(kmh)} kn${d != null ? ` from ${fromDir(d)}` : ''}`,
+    g != null && `gusts ${knots(g)} kn`, w != null && `seas ${feet(w)} ft`, per != null && `${Math.round(per)} s`,
+  ].filter(Boolean).join(' · ');
+  const zonedClock = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+  const clock = (t, day) => `${day ? fmtWkd.format(t) + ' ' : ''}${zonedClock.format(t)}`;
+  const active = intervals.find(({ start, end }) => start <= now && now < end);
+  const missed = intervals.filter(({ start, end }) => start > now && start < now + span && Math.ceil(start / step) * step >= Math.min(end, t0 + span));
+  const status = !intervals.length ? 'No wind or seas values in the saved forecast. '
+    : intervals[intervals.length - 1].end <= now ? 'The forecast saved on this phone has ended. A new one needs a connection. '
+    : !active ? 'No saved forecast for now.<br>'
+    : now < t0 && fcNow(f) ? `<strong>Now (forecast)</strong> · ${esc(describe(active.values))} · until ${esc(clock(active.end, laDay(now) !== laDay(active.end)))}<br>` : '';
+  const between = missed.length ? '<strong>Between 3-hour samples</strong><br>' + missed.map(({ start, end, values }) => {
+    const stop = Math.min(end, now + span);
+    return `${esc(clock(start, true))}–${esc(clock(stop, laDay(start) !== laDay(stop)))} · ${esc(describe(values))}<br>`;
+  }).join('') : '';
+  const age = fcMadeH(f);
   const up = f.updated && fcMade(f) && Number.isFinite(issuedMs(f.updated, f.src === 'grid' ? null : f.at)) ? fmtStamp.format(new Date(issuedMs(f.updated, f.src === 'grid' ? null : f.at))) : '';
-  $('#fcNote').innerHTML = (cols.length ? '' : 'The forecast saved on this phone has ended. A new one needs a connection. ') + (fcMadeH(f) > FC_SAY_H ? `This forecast is ${hrsOld(fcMadeH(f))}. ` : '') + (f.src === 'grid'
+  $('#fcNote').innerHTML = (age > FC_SAY_H ? `This forecast is ${hrsOld(age)}.<br>` : '') + status + between + (f.src === 'grid'
     ? `Forecast for 3 nm off ${esc(port.n)} from the wind map: the National Hurricane Center’s offshore forecast (the NWS has no point forecast for Mexican waters), wave period from NOAA’s WaveWatch III${up ? `, built ${esc(up)}` : ''}${stale ? ' (saved copy)' : ''}.`
     : `NWS forecast for 3 nm off ${esc(port.n)}${up ? `, issued ${esc(up)}` : ''}${stale ? ' (saved copy; no connection)' : ''}.`)
     + ' Arrows point where the wind blows; colors go green under 10 kn, gold 10–15, orange 15–20, red 20+.';
