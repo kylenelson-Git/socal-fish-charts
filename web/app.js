@@ -6459,7 +6459,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   if (priorityAlert) h.push('<details class="planrow planning-details" data-row="details"><summary><b>Planning details</b> <span>times, places, backups</span></summary>');
   const noTides = P.tides.none === 'light' ? (P.entry ? 'No daylight fishing time with this return time.' : 'No daylight fishing time left on this day.') : P.tides.none === 'turn' ? 'No high or low tide in this plan’s daylight hours.' : navigator.onLine === false ? 'The tide table for that day isn’t on this phone yet. It needs a connection once.' : 'NOAA’s tide service didn’t answer just now. Make the plan again in a little while for the tides.';
   const timeCells = [
-    [P.isToday ? 'From now' : P.spots[0] && !P.spots[0].inBay ? 'Calc. start' : 'Check from', P.from],
+    [P.isToday ? 'Plan start' : P.spots[0] && !P.spots[0].inBay ? 'Calc. start' : 'Check from', P.from],
     ['First light', P.sun.dawn], ['Sunset', P.sun.set], [P.travel.estimated ? 'Est. return' : 'Return', P.travel.estimated && !P.travel.trip ? null : P.travel.back]
   ];
   h.push('<div class="tripTimes" aria-label="Pacific time"><div>' + timeCells.map(([label, t], i) => {
