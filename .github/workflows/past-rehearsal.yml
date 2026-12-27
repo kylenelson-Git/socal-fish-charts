@@ -74,8 +74,3 @@ jobs:
       - name: The files from Dec 19 on
         run: |
           cd /tmp/a/past && tar -cf /tmp/new.tar index.json $(ls 2026/2026-12-19* 2026/2026-12-2* 2026/2026-12-3* 2>/dev/null) && ls -la /tmp/new.tar && sha256sum /tmp/new.tar && echo "BEGIN64" && base64 -w 3000 /tmp/new.tar && echo "END64"
-      - uses: actions/upload-artifact@v5
-        with:
-          name: past-days-rehearsal
-          path: /tmp/a/past
-          retention-days: 14
