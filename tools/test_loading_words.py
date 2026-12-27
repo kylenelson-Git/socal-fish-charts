@@ -165,7 +165,9 @@ function setup() {
   return {
     loadNow, loadTides, loadForecast, loadWind, cell, row, draw, navigator, reply, reading, fetches,
     tideReply, readyGrid, point, savedPoint, windMap, runTimers,
-    tideSaved() { store.set('tide.test1.20261225', [tide]); },
+    tideSaved(begin = '20261225', time = tide.t) {
+      store.set('tide.test1.' + begin, [{ ...tide, t: time }]);
+    },
     select(port) { S.port = port; draw(); },
     setSatellite(value) { sat = value; draw(); },
     warn() { warning = true; draw(); },
@@ -396,6 +398,106 @@ test('Next days uses the wind request for a harbor with no separate point foreca
   httpError(app, 0);
   await out;
   wide(app, 'near', 'Didn’t load');
+});
+
+test('Water empty prior response during unresolved retry', async () => {
+  const app = setup();
+  const start = app.loadNow();
+  app.reply(0, { stations: [] }, { saved: true });
+  await start;
+  const retry = app.loadNow();
+  try { assert.equal(app.cell('Water').sub, 'Loading…'); }
+  finally { httpError(app, 1); await retry; }
+});
+
+test('Water empty saved response followed by exhausted retry', async () => {
+  const app = setup();
+  const start = app.loadNow();
+  app.reply(0, { stations: [] }, { saved: true });
+  await start;
+  const retry = app.loadNow();
+  httpError(app, 1);
+  await retry;
+  assert.equal(app.cell('Water').sub, 'Didn’t load');
+});
+
+test('Tide non-covering saved run still reports request error', async () => {
+  const app = setup();
+  app.tideSaved('20261224', '2026-12-26 09:00');
+  const ask = app.loadTides();
+  assert.equal(app.cell('Tide').sub, 'Loading…');
+  httpError(app, 0);
+  await ask;
+  assert.equal(app.cell('Tide').sub, 'Didn’t load');
+});
+
+test('Next days expired forecast provides no row coverage offline', async () => {
+  const app = setup();
+  app.navigator.onLine = false;
+  app.savedPoint(60);
+  await app.loadForecast();
+  wide(app, 'near', 'No signal');
+});
+
+test('Next days expired forecast while actual point request pending', async () => {
+  const app = setup();
+  app.savedPoint(60);
+  app.readyGrid();
+  const ask = app.loadForecast(true);
+  try { wide(app, 'near', 'Loading…'); }
+  finally { httpError(app, 0); await ask; }
+});
+
+test('Next days overlapping new point request and mature failure stays loading', async () => {
+  const app = setup();
+  app.readyGrid();
+  const first = app.loadForecast(true), second = app.loadForecast(true);
+  httpError(app, 0);
+  await first;
+  wide(app, 'near', 'Loading…');
+  app.reply(1, app.point(1));
+  await second;
+  assert.match(app.row('near'), /12 knots/);
+  assert.doesNotMatch(app.row('near'), /Saved|Loading|Didn’t load/);
+});
+
+test('Water age is restored for a locally held reading when reconnecting does not update it', async () => {
+  const app = setup();
+  const start = app.loadNow();
+  app.reply(0, { stations: [app.reading(0.5)] });
+  await start;
+  assert.equal(app.cell('Water').sub, 'Surface');
+  app.navigator.onLine = false;
+  app.draw();
+  assert.equal(app.cell('Water').sub, '30 min old');
+  const offline = app.loadNow();
+  app.fetches[1].reject(new TypeError('offline'));
+  await offline;
+  app.navigator.onLine = true;
+  const retry = app.loadNow();
+  httpError(app, 2);
+  await retry;
+  assert.equal(app.cell('Water').sub, '30 min old');
+});
+
+test('Point forecast served with saved header keeps age while online', async () => {
+  const app = setup();
+  app.readyGrid();
+  const ask = app.loadForecast(true);
+  app.reply(0, app.point(0.5), { saved: true });
+  await ask;
+  assert.match(app.row('near'), /Saved.{0,10}30 min old/);
+});
+
+test('Weather retry still pending preserves age of service-worker wind fallback', async () => {
+  const app = setup();
+  const first = app.loadWind();
+  app.reply(0, app.windMap(0.5), { saved: true });
+  await first;
+  const second = app.loadWind();
+  try { assert.match(app.row('out'), /Saved.{0,10}30 min old/); }
+  finally { httpError(app, 1); await second; }
+  assert.match(app.row('out'), /Saved.{0,10}30 min old/);
 });
 """
 
