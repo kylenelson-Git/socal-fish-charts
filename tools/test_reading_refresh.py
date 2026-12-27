@@ -232,6 +232,29 @@ async def history_check(page, requests, explicit_iso, changed):
     assert readings == [(changed, changed)] * 2, readings
 
 
+async def manual_error(page, requests, before_startup):
+    startup = await asyncio.wait_for(requests.get(), 5)
+    await show_today(page)
+    await page.locator("[data-refresh]:visible").click()
+    manual = await asyncio.wait_for(requests.get(), 5)
+    ready = page.locator('body[data-ready="1"]')
+    if not before_startup:
+        await deliver(startup, EARLIER, False)
+        await expect(ready).to_be_attached()
+    await manual.fulfill(status=503)
+    await page.locator("[data-refresh].spin").wait_for(state="detached")
+    notice = page.locator("#toast")
+    first = await notice.inner_text()
+    if before_startup:
+        assert await page.evaluate("sfcT.D === null")
+        await deliver(startup, EARLIER, False)
+        await expect(ready).to_be_attached()
+    value, look = await page.evaluate("() => [sfcT.temp(33,-118), sfcT.plan.look()]")
+    assert value == 64 and look["days"] == 4 and not look["unchecked"], look
+    await expect(notice).to_be_visible()
+    assert first == await notice.inner_text() == "Couldn’t complete this refresh. Try again in a minute.", first
+
+
 async def delayed_notice(page, requests):
     startup = await asyncio.wait_for(requests.get(), 5)
     held = asyncio.Queue()
@@ -343,6 +366,8 @@ CASES = [
     ("manual-port", NOW, harbor_pair, True, False),
     ("startup-port-early", NOW, harbor_pair, False, True),
     ("manual-port-early", NOW, harbor_pair, True, True),
+    ("manual-error-before-startup", NOW, manual_error, True),
+    ("manual-error-after-startup", NOW, manual_error, False),
     ("delayed-notice", "2026-07-20T19:15Z", delayed_notice),
     ("earlier-observation", NOW, observation, False),
     ("equal-time-grid", NOW, observation, True),
