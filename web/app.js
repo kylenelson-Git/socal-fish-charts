@@ -12209,6 +12209,14 @@ async function pullWhole(u, opt) {
     return new Response(new Blob(got), { status: r.status, headers: r.headers });
   } finally { clearTimeout(t); }
 }
+async function loadHarbors() {
+  const r = await pullWhole('data/spots.json');
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const b = await r.json();
+  if (!Array.isArray(b?.ports) || !b.ports.length || !Array.isArray(b.spots) ||
+      !b.ports.every(p => p?.n && Number.isFinite(p.lat) && Number.isFinite(p.lon))) throw new Error('Incomplete harbor list');
+  return b;
+}
 function setHarbors(b) {
   SP = b;
   const first = !harborsIn; harborsIn = true; if (S.port >= SP.ports.length) S.port = boatWas.port = 0; if (first) door.tell('idle', { kind: 'setting', id: 'port' });
@@ -12234,7 +12242,7 @@ document.addEventListener('visibilitychange', retryDay);
 async function load(refresh = false, automatic = false) {
   clearTimeout(dayTimer); dayDue = 0;
   let forecast, fresh = false, retry = false;
-  const harbors = automatic && harborsIn ? Promise.resolve(SP) : pullWhole('data/spots.json').then(r => r.json());
+  const harbors = automatic && harborsIn ? Promise.resolve(SP) : loadHarbors();
   harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); renderAlerts(); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
   if (!D) try { renderAlerts(); } catch (e) { console.error(e); }   // a warning saved on the phone leads from the start
   const slow = setTimeout(() => { if (!refresh && !D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
@@ -12327,7 +12335,7 @@ function refreshAll() {
     const bt = D ? new Date(D.built.replace(/(T\d\d:\d\d)Z$/, '$1:00Z')) : null, cur = curWhen();
     const built = bt && Number.isFinite(+bt) ? (laDay(bt) !== laDay(new Date()) ? wkd(+bt) + ' ' : '') + fmtClock.format(bt) : '';
     const did = [], miss = [], and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
-    (warnings ? did : miss).push('warnings');
+    (warnings && !watersLost() ? did : miss).push('warnings');
     (forecast && forecast === fcLast?.data && fcLast.key === forecastKey(SP.ports[S.port]) ? did : miss).push('forecasts');
     (windOkAt >= t0 ? did : miss).push('wind');
     const chk = (did.length ? ` ${and(did).replace(/^./, x => x.toUpperCase())} checked just now.` : '') + (miss.length ? ` Couldn’t check ${and(miss)} just now.` : '');
