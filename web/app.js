@@ -716,7 +716,12 @@ let D = null, temp = null, chlNow = null, chlAge = null, depth = null, SP = { sp
 // CH: the chart itself, the same every day: grid, coastline (land, rings), fathom lines and rough depths. It comes with the day's data (D). While the day is unavailable
 // it comes from data/chart.json, a file of the app's own (tools/chart_file.py), so the names, the coastline and the depth lines stay. No temperatures are in it
 let CH = null, chartAsk = null;
-const setChart = c => { CH = c; G = c.grid; depth = sampler(unpack(c.depth), 1, -1); };
+const hasChart = c => c?.grid && c.depth && Array.isArray(c.contFm);
+const setChart = c => {
+  if (!hasChart(c)) throw new Error('Incomplete chart');
+  const sample = sampler(unpack(c.depth), 1, -1);
+  CH = c; G = c.grid; depth = sample;
+};
 const chartAlone = () => chartAsk || (chartAsk = pullWhole('data/chart.json').then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }).then(c => {
   if (CH) return; setChart(c); buildLines(); if (harborsIn) buildMarkers(); detailCheck(); redrawChartReadout(); }).catch(e => console.warn('chart.json', e)).finally(() => { chartAsk = null; }));   // (late: what's on the map already is drawn again with it)
 // a water-color day's label: "Dec 13", or "Dec 13 (Aqua, estimated calibration)" when that day is mostly from a satellite on its usual match (chl.est, big_chl.py, Dec 15, 2026)
@@ -6882,7 +6887,13 @@ function harborWindAlert() {   // { event, dir, lo, hi, gust } or null: only fro
 // chartOkAt: when the site itself last answered with its newest chart. A copy kept on the phone (sw.js marks it) doesn't count, so the phone
 // can't tell whether a newer one is out: only then is "Update with a signal" any help.
 let chartOkAt = 0;
-const chartFrom = async r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json().then(j => { if (r.ok && r.headers.get('X-SFC-Saved') == null) chartOkAt = Date.now(); return j; }); };   // (only a whole chart counts)
+const chartFrom = async r => {
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const day = await r.json();
+  if (!hasChart(day) || !day.built || !(day.temp15 || day.temp)) throw new Error('Incomplete day');
+  if (r.headers.get('X-SFC-Saved') == null) chartOkAt = Date.now();
+  return day;
+};
 const chartNewest = () => chartOkAt > 0 && Date.now() - chartOkAt < 3 * 36e5 && navigator.onLine !== false;
 const daysSince = day => Math.round((Date.parse(`${laDay(new Date())}T12:00:00Z`) - Date.parse(`${day}T12:00:00Z`)) / 864e5);   // day: "2026-12-19"
 const daysOld = n => (n < 1 ? 'today' : `${nOf(n, 'day')} old`);
@@ -12253,8 +12264,8 @@ async function load(refresh = false, automatic = false) {
     }).catch(e => { if (e.no) return null; throw e; }), harbors]);
     // First loads can overlap. A newer live day can replace a saved one in either arrival order.
     if (D && (!a || !fresh || Date.parse(a.built) < Date.parse(D.built))) return;
-    D = a; if (D) setChart(D); else if (!CH) await soon(chartAlone(), 4000);   // (4 seconds at most: a later one is drawn when it comes)
-    if (D) { creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); chlNow = chlAge = null; }
+    if (a) { setChart(a); D = a; creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); chlNow = chlAge = null; }
+    else if (!CH) await soon(chartAlone(), 4000);   // (4 seconds at most: a later one is drawn when it comes)
     if (!D) { /* not included: the person's own things, the charts, tides and warnings go on without it */ } else if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     loadBad = false; dayStep = 0; lastRefresh = Date.now(); setHarbors(b);
     if (CH) buildLines(); buildMarkers(); if (D) buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); if (D) renderToday(); else paintStamp(); planFormUI(); computeRange(); apply(); water.redraw(); drawBorder(); redrawChartReadout();
@@ -12303,7 +12314,7 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
     const a = await chartFrom(r);
     if (a && D && a.built !== D.built) {
       if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
-      D = a; setChart(D); creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100));
+      setChart(a); D = a; creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100));
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
       buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); redrawChartReadout(); fresh = true;
       { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
