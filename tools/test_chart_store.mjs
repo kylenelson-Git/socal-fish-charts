@@ -154,3 +154,11 @@ test('rollback republishes earlier readings with a new build time', async () => 
   await get(newer);
   assert.deepEqual(await reopen(), rollback);
 });
+
+test('an undated legacy entry cannot hide a later dated query', async () => {
+  const { worker, seed, reopen } = phone();
+  await seed(data, path, { day: '2026-04-25' });
+  await seed(data, path + '?later', newer);
+  await worker().get(older);
+  assert.deepEqual(await reopen(), newer);
+});
