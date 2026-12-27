@@ -12,6 +12,20 @@ WEB = Path(__file__).resolve().parents[1] / "web"
 ORIGIN = "http://127.0.0.1:17820"
 START = datetime.fromisoformat("2026-12-27T04:50:00-08:00")
 HARBOR = "Thimblewake"
+SHELL_ASSETS = {
+    "index.html", "boot.js", "app.js", "app.css", "woodcut.css",
+    "depth.js", "relief.js", "native.js", "pages.js",
+    "fish.js", "fish.css", "friends.js", "friends.css",
+    "home.js", "home.css", "logpage.js", "logpage.css",
+    "vendor/leaflet.js", "vendor/leaflet.css",
+    "fonts/barlow-latin-500-normal.woff2", "fonts/barlow-latin-600-normal.woff2",
+    "fonts/oswald-latin-600-normal.woff2", "fonts/oswald-latin-700-normal.woff2",
+    "icons/apple-touch-icon.png",
+    *(f"icons/ui/{name}-96.webp" for name in (
+        "bait", "bottom", "catch", "chart", "fishing", "groups", "layers", "locate",
+        "mark", "satellite", "settings", "spot", "temps", "tripplan", "wind",
+    )),
+}
 FIXTURES = {
     "data/app.json": {
         "built": START.isoformat(),
@@ -55,13 +69,15 @@ def respond(route):
         route.abort("blockedbyclient")
         return
     path = url.path.lstrip("/") or "index.html"
-    asset = (WEB / path).resolve()
     if path in FIXTURES:
         route.fulfill(json=FIXTURES[path])
-    elif asset.is_relative_to(WEB) and asset.is_file() and path != "sw.js":
-        route.fulfill(path=asset, content_type=mimetypes.guess_type(path)[0])
-    else:
-        route.fulfill(status=404, body="Missing fixture")
+        return
+    if path in SHELL_ASSETS:
+        asset = WEB / path
+        if asset.resolve() == asset and asset.is_file():
+            route.fulfill(path=asset, content_type=mimetypes.guess_type(path)[0])
+            return
+    route.fulfill(status=404, body="Missing fixture")
 
 
 def check_trip(context, typed, screenshot):
