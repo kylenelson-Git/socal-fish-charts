@@ -301,10 +301,12 @@ let BJ = null, BT = null, BC = null, bjP = null;
 // History days stay the chart's own (Baja has today only).
 const SEAM = .15;
 function withBaja(f) {
-  const both = (lat, lon) => {
+  const both = (lat, lon, source) => {
     const a = f(lat, lon); if (!BT || lat > BT.top || (a != null && lat >= G.lat0 + SEAM)) return a;
-    const b = BT.f(lat, lon); if (b == null) return a; if (a == null) return b;
-    const w = (lat - G.lat0) / SEAM; return w <= 0 ? b : w >= 1 ? a : a * w + b * (1 - w);
+    const b = BT.f(lat, lon); if (b == null) return a;
+    const w = a == null ? 0 : (lat - G.lat0) / SEAM;
+    if (source && w < 1) { source.baja = true; source.mixed = w > 0; }
+    return w <= 0 ? b : w >= 1 ? a : a * w + b * (1 - w);
   };
   both.chart = f; return both;
 }
@@ -8045,7 +8047,12 @@ async function captureConditions(ll, when, read = {}) {   // read.raw: the readi
   const blocks = loadBlocks().catch(() => {}).then(() => { const bk = blockAt(ll); return bk ? { block: bk.id } : {}; });
   c.sun = sunPhase(ll.lat, ll.lng, when); const mo = moon(new Date(when)); c.moon = { name: mo.name, lit: Math.round(mo.lit * 100) };
   if (live) {   // satellite, radar and buoy readings only describe "now", so they're saved for catches logged within 6 hours
-    const tt = todayTemp(), t = tt ? tt(ll.lat, ll.lng) : null; if (t != null) c.sst = { f: +t.toFixed(1), day: tempsDay(), ...(tempsBlend() ? { src: 'blend' } : {}) };   // src: a chart without the sharp map (review, Dec 13)
+    const tt = todayTemp(), source = {}, t = tt ? tt(ll.lat, ll.lng, source) : null;
+    if (t != null) {
+      // A reading blended across two chart days has no single day to show.
+      const day = source.baja ? (source.mixed && BT.day !== tempsDay() ? null : BT.day || null) : tempsDay();
+      c.sst = { f: +t.toFixed(1), day, ...(!source.baja && tempsBlend() ? { src: 'blend' } : {}) };
+    }
     const ch = chlNow ? chlNow(ll.lat, ll.lng) : null; if (ch != null) c.chl = { mg: +(10 ** ch).toFixed(2) };
     const c0 = (C || BC) && !bayAt(ll.lat, ll.lng) ? curAt(ll.lat, ll.lng, 'now') : null, cn = curDesc(c0); if (cn) { const cg = curGrid(c0); c.cur = { kn: +cn.kn.toFixed(2), dir: Math.round(cn.dir), word: cn.word, comp: cn.comp, at: cn.baja || !C ? new Date(Math.round(Date.now() / 36e5) * 36e5).toISOString().slice(0, 16) + 'Z' : (cg || C.G[0]).nowEnd }; if (cn.model) c.cur.model = true; if (cn.baja) c.cur.src = 'navy'; }   // (fixes-data: at, the hour of the grid it came from)
     const wv = nearestObs(ll, 'waveFt', 35, 'waveT'); if (wv) c.waves = { ft: wv.waveFt, s: wv.waveS, dir: wv.waveDir, at: wv.name, nm: +wv.nm.toFixed(0) };
