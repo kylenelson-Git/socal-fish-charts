@@ -764,6 +764,8 @@ function open({latlng, name, returnFocus, host, data}) {
 
   const originURL = location.href, section = document.body.dataset.sec;
   history.pushState({...history.state, bottom3d: true}, '', originURL);
+  // Without entry indices, remember whether this step later has a destination beyond it.
+  if (!window.navigation) history.replaceState({...history.state, bottom3d: {end: history.length}}, '');
   active = session;
   for (const node of document.body.children) {
     if (node.inert || node.matches('script, style, link, #anAlarm, #navAsk, #credCard, #toast')) continue;

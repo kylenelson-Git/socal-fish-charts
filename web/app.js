@@ -236,8 +236,7 @@ const dmStr = (v, pos, neg, sp = ' ') => { const a = Math.abs(v); let d = Math.f
 const gps = ll => `${dmStr(ll.lat, 'N', 'S')} · ${dmStr(ll.lng, 'E', 'W')}`;
 const bottomFiles = {};
 async function openBottom3D(latlng, name, source) {
-  const menu = source === 'menu', id = menu ? 'b3dMenu' : 'b3dReadout', button = $('#' + id);
-  if (!CFG.bottom3d || !button || button.disabled) return;
+  const menu = source === 'menu', id = menu ? 'b3dMenu' : 'b3dReadout', button = $('#' + id); if (!CFG.bottom3d || !button || button.disabled) return;
   const current = () => button.getClientRects().length && !button.closest('[inert]');
   button.disabled = true; $('#' + id + 'Retry')?.parentElement.remove();
   try {
@@ -245,8 +244,7 @@ async function openBottom3D(latlng, name, source) {
       bottomFiles[file] ??= new Promise((resolve, reject) => {
         const css = file.endsWith('.css'), el = document.createElement(css ? 'link' : 'script');
         if (css) { el.rel = 'stylesheet'; el.href = file; } else el.src = file;
-        el.onerror = () => { delete bottomFiles[file]; el.remove(); reject(new Error(file)); };
-        el.onload = resolve; document.head.append(el);
+        el.onerror = () => { delete bottomFiles[file]; el.remove(); reject(new Error(file)); }; el.onload = resolve; document.head.append(el);
       })));
     if (!current()) return;
     const host = { formatPosition: gps, openCredits: () => credShow(true), showGoTo: () => navHide(false) };
@@ -258,9 +256,7 @@ async function openBottom3D(latlng, name, source) {
       names: {towns: PLACES?.towns, canyons: PLACES?.canyons, spots: SP.spots.filter(s => !s.private)},
       depth: {lut: FLUT, fit: RFIT, stops: RELIEF_RAMP, ticks: RELIEF_TICKS},
       temp: selected && {sample: ll => paintedAt(selected, 'temp', ll)[0], lut: SST, range, ramp: cssRamp(SST),
-        day: dayIdx != null ? lab(HIST.days[dayIdx].day) : tempsLook()?.day,
-        credit: [D?.sharpVia, 'NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP'].filter(Boolean).join(', ')}
-    };
+        day: dayIdx != null ? lab(HIST.days[dayIdx].day) : tempsLook()?.day, credit: [D?.sharpVia, 'NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP'].filter(Boolean).join(', ')} };
     if (SFCBottomScreen.open({latlng, name, returnFocus, host, data}) && menu) optShow(false);
   } catch (error) {
     if (['bottomlayer.js', 'bottom3d.js'].includes(error?.message)) delete bottomFiles[error.message];
@@ -3926,6 +3922,7 @@ $('#sheetClose').onclick = () => setSheet('closed');
 $('#stamp').onclick = () => { tab('today'); sheet(true); };
 let grpMark = null;   // Groups tab: what counted as seen when the tab was opened (its "new" marks stay while it's open)
 const tab = name => { $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); $$('.panel').forEach(p => { p.hidden = p.id !== 'p-' + name; });
+  if (CFG.bottom3d && !history.state?.bottom3d) window.SFCBottomScreen?.close('route');
   if (name === 'today') { planDaysUI(); renderBoat(); anchorCard(); renderTides(); renderNow(); loadForecast(); loadMarine(); loadLive(); renderAlerts(); } if (name === 'log') renderLog();
   if (name === 'groups') grpTab(); else grpMark = null; homeHook('tab', name); };
 $$('.tabs button').forEach(b => b.onclick = () => { if (swallowClick) return; tab(b.dataset.tab); sheet(true); });
@@ -3957,7 +3954,10 @@ function optsUI() {
 if (CFG.bottom3d) {
   const nav = window.navigation;   // Skip closed dialogs in either direction.
   (nav || window).addEventListener(nav ? 'currententrychange' : 'popstate', e => {
-    if (history.state?.bottom3d && (!nav || e.navigationType === 'traverse')) history.go(nav?.canGoForward && nav.currentEntry.index > e.from.index ? 1 : -1);
+    const step = history.state?.bottom3d; if (!step || (nav && e.navigationType !== 'traverse')) return;
+    const forward = nav ? nav.canGoForward && nav.currentEntry.index > e.from.index : step.forward;
+    if (!nav && step.end < history.length) history.replaceState({...history.state, bottom3d: {...step, forward: !forward}}, '');
+    history.go(forward ? 1 : -1);
   });
   const menu = Object.assign(document.createElement('button'), {type: 'button', id: 'b3dMenu', className: 'btn big', textContent: 'See the bottom in 3-D ›'});
   menu.style.cssText = 'background:var(--sd-accent, #b84927);color:var(--sd-accent-ink, white);border:1.5px solid var(--wc-edge, var(--ink));border-radius:var(--wc-r2, 7px)';
