@@ -245,6 +245,9 @@ function download(name, text, type) {   // resolves true once the file is saved 
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   return Promise.resolve(true);
 }
+const xmlFileText = s => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu, '');   // XML 1.0 permits tabs, newlines and carriage returns
+const xmlFileField = s => esc(xmlFileText(s));
+const plotterCsvHeader = '"Name",Latitude,Longitude,Position,Type,Note,Saved';   // the quoted first heading identifies files with reversible spreadsheet escapes
 const gpxWrap = body => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Saltwater Dashboard" xmlns="http://www.topografix.com/GPX/1/1">\n${body}\n</gpx>\n`;
 const fileSafe = s => String(s).replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'export';
 
@@ -421,7 +424,7 @@ function scaleNm() {   // a thin line of nautical miles, true at the middle of t
   el.textContent = `${n} nm`; el.style.width = `${(n / nm * 100).toFixed(1)}px`;
 }
 map.whenReady(scaleNm); map.on('zoomend moveend resize', scaleNm);
-for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['doubt', 385], ['wind', 390], ['cur', 400], ['lines', 420], ['pipes', 425], ['tags', 428], ['places', 430], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;   // Dec 14 review, item 8: the buoy temperature tags, bait barges and landing marks ('tags') sit just under the town names; the user's own marks, boat and pins stay on top
+for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['doubt', 385], ['wind', 390], ['cur', 400], ['lines', 420], ['pipes', 425], ['spotDots', 427], ['tags', 428], ['places', 430], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;   // Dec 14 review, item 8: the buoy temperature tags, bait barges and landing marks ('tags') sit just under the town names; the user's own marks, boat and pins stay on top
 for (const n of ['water', 'depth', 'doubt', 'cur']) map.getPane(n).style.pointerEvents = 'none';
 
 // NOAA's services render each tile on request: we ask for the tile's exact Web Mercator box, at the screen's pixel density.
@@ -2057,8 +2060,8 @@ function buildLines() {
     for (const g of BT.iso || []) for (const line of g.lines) for (const seg of south(line)) iso.addLayer(L.polyline(ll(seg), { renderer: canvasR, color: '#fff', weight: Number.isInteger(g.f) ? 1.4 : .8, opacity: .75, interactive: false }));
   }
   for (const g of D.contFm) for (const line of g.lines) {
-    const fifty = g.label === 50;
-    fm.addLayer(L.polyline(ll(line), { renderer: canvasR, color: fifty && S.preset === 'rockfish' ? '#ffb020' : '#13283f', weight: fifty && S.preset === 'rockfish' ? 2.6 : 1, opacity: fifty && S.preset === 'rockfish' ? .95 : .55, dashArray: g.label >= 500 ? '4 4' : null, interactive: false }));
+    const fifty = g.label === 50 && ['rockfish', 'vermilion', 'bocaccio', 'lingcod'].includes(S.preset);
+    fm.addLayer(L.polyline(ll(line), { renderer: canvasR, color: fifty ? '#ffb020' : '#13283f', weight: fifty ? 2.6 : 1, opacity: fifty ? .95 : .55, dashArray: g.label >= 500 ? '4 4' : null, interactive: false }));
   }
   drawBreaks(); lineRules(true);
 }
@@ -2113,7 +2116,7 @@ let mkZ = null;
 const markZ = () => { const z = map.getZoom(); return z >= 13 ? 2 : z >= 11 ? 1 : z >= 10 ? 0 : z >= 8 ? -2 : -3; };
 const spotR = z => (z >= 10 ? 6 : z >= 8 ? 5 : 4);   // a spot's dot: smaller while the whole coast is in view, and as easy to tap (map 'click')
 const pinsOff = new Map(); let pinSig = '';   // the built-in spots drawn gray, and the fish and reserve map they were drawn for
-const pinState = () => `${areaFish()}|${!!MPAS}|${planDay || ''}`;
+const pinState = () => `${areaFish()}|${groundfishLayerFish()}|${!!MPAS}|${planDay || ''}`;
 let rdArgs = null;   // what the open spot card shows
 function pinsForFish() {
   if (!SP || !D || pinSig === pinState()) return;
@@ -2121,14 +2124,14 @@ function pinsForFish() {
   if (rdArgs && !$('#readout').hidden) showReadout(...rdArgs);   // an open spot card answers for the fish picked now, not the one before
 }
 function pinRoute(s) {   // a gray pin is never a stop on a route
-  const ll = L.latLng(s.lat, s.lon), off = areaIssue(ll, areaFish());
+  const ll = L.latLng(s.lat, s.lon), off = areaIssue(ll, mapAreaFish(ll));
   if (off) toast(`${s.s}: ${off.word.toLowerCase()}, so it isn’t added to the route. ${off.why}`, 6000); else addRoutePt(ll);
 }
 function buildMarkers() {
   pinSig = pinState(); pinsOff.clear();
   mkZ = markZ(); spotsL.clearLayers();
   for (const s of visibleSpots()) {
-    const off = areaIssue(L.latLng(s.lat, s.lon), areaFish());   // closed or unconfirmed: gray, dashed, and the word itself, never the color alone
+    const ll = L.latLng(s.lat, s.lon), off = areaIssue(ll, mapAreaFish(ll));   // closed or unconfirmed: gray, dashed, and the word itself, never the color alone
     const m = L.circleMarker([s.lat, s.lon], off ? { pane: 'marks', radius: spotR(map.getZoom()), color: '#4a525c', weight: 2, dashArray: '3 2', fillColor: '#b4bac1', fillOpacity: .9 }
       : { pane: 'marks', radius: spotR(map.getZoom()), color: '#0b2239', weight: 2, fillColor: '#ffb020', fillOpacity: 1 });
     if (off) pinsOff.set(s.id, off);
@@ -2207,6 +2210,7 @@ function legend() {
   if (S.mpa && !wx && MPAS) { const v = map.getBounds(), seen = nt => MPAS.areas.some(a => a.bb && !!a.noTake === nt && v.intersects(a.bb));   // each color only when it's on screen
     if (shut = seen(true)) parts.push('<div class="lg"><i class="hatch" style="background:rgba(214,31,69,.35);border-color:#d61f45"></i>red: no fishing</div>');
     if (seen(false)) parts.push('<div class="lg"><i style="background:rgba(123,47,247,.25);border:1px dashed #7b2ff7"></i>purple: limited fishing</div>'); }
+  if (map.hasLayer(geaL) && geaL.getLayers().some(a => map.getBounds().intersects(a.getBounds()))) parts.push('<div class="lg"><i style="background:rgba(123,47,247,.12);border:1px dashed #7b2ff7"></i>Groundfish Exclusion Area</div>');
   if (S.wind && S.mode !== 'wind') parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
   if (S.mode === 'wind' && W && tempsOn()) parts.push(`<div class="lg">White arrows: wind, NWS forecast${wxAge()}</div>`);
   if (curShown() !== 'off' && curPastOn()) parts.push(`<div class="lg cur">Current <b>measured</b> ${esc(fcDay(curPastOn()))}, 3-hour average: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn</div>`);
@@ -2291,7 +2295,7 @@ function apply() {
   rockL.setOpacity(rockOp()); btSync(); if (!reliefOn() || !S.rfit) { if (RFIT) fitSync(); } else fitSoon();
   const wantWx = S.mode === 'wind';
   if (wantWx && !map.hasLayer(windL)) windL.addTo(map); if (!wantWx && map.hasLayer(windL)) { map.removeLayer(windL); wxStop(); } if (wantWx && wxTempsWas !== !!S.wxTemps) { wxTempsWas = !!S.wxTemps; windL.repaint(); }
-  for (const [layer, on] of [[baitL, S.bait && !wx], [countsL, S.counts !== false && !wx], [breaks, S.breaks && tempsOn() && S.ov === 'temp'], [iso, S.iso && tempsOn() && S.ov === 'temp'], [fm, S.fm && S.mode !== 'chart' && !wx], [spotsL, S.spots && !wx], [buoysL, tagsOn()], [wxL, wxLiveOn()], [structL, S.struct && !wx], [pipeL, pipesWanted()], [mpaL, S.mpa && !wx], [blockL, S.blocks && !wx], [highL, S.high && S.mode !== 'temps' && !wx], [marksL, S.marks && !S.hide], [savedL, S.marks && !S.hide], [tracksL, S.tracks && !S.hide], [catchesL, S.catches && !S.hide]]) {
+  for (const [layer, on] of [[baitL, S.bait && !wx], [countsL, S.counts !== false && !wx], [breaks, S.breaks && tempsOn() && S.ov === 'temp'], [iso, S.iso && tempsOn() && S.ov === 'temp'], [fm, S.fm && S.mode !== 'chart' && !wx], [spotsL, S.spots && !wx], [buoysL, tagsOn()], [wxL, wxLiveOn()], [structL, S.struct && !wx], [pipeL, pipesWanted()], [mpaL, S.mpa && !wx], [geaL, geaLayerVisible()], [blockL, S.blocks && !wx], [highL, S.high && S.mode !== 'temps' && !wx], [marksL, S.marks && !S.hide], [savedL, S.marks && !S.hide], [tracksL, S.tracks && !S.hide], [catchesL, S.catches && !S.hide]]) {
     if (on && !map.hasLayer(layer)) layer.addTo(map); if (!on && map.hasLayer(layer)) map.removeLayer(layer);
   }
   lineRules();
@@ -2333,8 +2337,8 @@ const rockRule = d => inSeason2026(d)
   : gfNext(d);
 // Sheephead, 14 CCR 28.26: closed to boats Jan 1 through the last day of February every year; 2 fish, 12 in. Not tied to a year.
 const sheepClosed = (d = new Date()) => +laParts(d).month <= 2;
-const SHEEP_CLOSED = 'California’s boat-based sheephead season is closed Jan 1 through the last day of February. It reopens Mar 1. Shore anglers and divers can fish year-round. Shore anglers may use no boat or kayak to catch or carry them. While it’s closed to boats, a diver’s boat may carry no fishing gear except spearfishing gear.';
-const sheepRule = d => sheepClosed(d) ? `CDFW: ${SHEEP_CLOSED} 2 fish, 12 in minimum.` : 'CDFW: 2 fish, 12 in minimum. Open to boat anglers Mar 1 through Dec 31. Shore anglers and divers: year-round, but in Jan and Feb a diver’s boat may carry no fishing gear except spearfishing gear.';
+const SHEEP_CLOSED = 'California’s boat-based sheephead season is closed Jan 1 through the last day of February. It reopens Mar 1. Shore anglers and divers can fish year-round. Shore anglers may use no boat or kayak to catch or carry them. While it’s closed to boats, a boat used to dive for them or carry them may have no fishing gear aboard except spearfishing gear.';
+const sheepRule = d => sheepClosed(d) ? `CDFW: ${SHEEP_CLOSED} 2 fish, 12 in minimum.` : 'CDFW: 2 fish, 12 in minimum. Open to boat anglers Mar 1 through Dec 31. Shore anglers and divers: year-round, but in Jan and Feb a boat used to dive for them or carry them may have no fishing gear aboard except spearfishing gear.';
 const CHECK = 'Limits change: check CDFW before keeping fish.';
 // Southern Management Area, Oct 1–Dec 31, 2026: shelf rockfish and lingcod only seaward of the 50 fm line, nearshore closed (CDFW groundfish summary).
 const shelfMin = after => inSeason2026() ? 300 : after;   // where the deep-reef presets start: the 50 fm rule while it's in force, the fish's own depth after
@@ -2343,7 +2347,7 @@ const shelfMin = after => inSeason2026() ? 300 : after;   // where the deep-reef
 // when this was written, so the text says to check. Bag numbers are the ones in both the federal rule and CDFW's summary.
 const gfClosed = (d = new Date()) => !inSeason2026(d) && +laParts(d).month <= 3;
 // 14 CCR 27.20(b)(1)(C) and (D), 28.55(b)(1) and, for sheephead, 28.26(a): the shore and dive exceptions and their limits, read Dec 25, 2026
-const GF_CLOSED = 'In California, boat-based fishing for rockfish, cabezon, greenlings and lingcod is closed Jan 1 through Mar 31 south of Point Conception. It reopens Apr 1. Shore anglers and spear divers can fish year-round, outside Groundfish Exclusion Areas. Shore anglers may use no boat or kayak to catch or carry them. While it’s closed to boats, a diver’s boat may carry no fishing gear except spearfishing gear, and must carry a descending device. Bronzespotted rockfish, cowcod, quillback and yelloweye can never be kept in California. For cabezon and greenlings, federal rules changed Jan 1, 2027 and California’s may follow: check CDFW.';
+const GF_CLOSED = 'In California, boat-based fishing for rockfish, cabezon, greenlings and lingcod is closed Jan 1 through Mar 31 south of Point Conception. It reopens Apr 1. Shore anglers and spear divers can fish year-round, outside Groundfish Exclusion Areas. Shore anglers may use no boat or kayak to catch or carry them. While it’s closed to boats, a boat used to dive for them or carry them may have no fishing gear aboard except spearfishing gear, and must have a descending device ready to use. Bronzespotted rockfish, cowcod, quillback and yelloweye can never be kept in California. For cabezon and greenlings, federal rules changed Jan 1, 2027 and California’s may follow: check CDFW.';
 const GF_OPEN = 'The boat season for rockfish and lingcod opened Apr 1. This year’s depth limits aren’t in the app: check CDFW’s groundfish page before the trip. Bag: 10 rockfish, cabezon and greenlings in total, with no more than 2 vermilion, 2 canary and 1 copper; 2 lingcod, 22 in minimum.';
 // Checked twice Dec 22, 2026: rockfish and lingcod are closed to boats Jan 1 to Mar 31, 2027 under NOAA's final rule (FR 2026-24262) and the state rule in force
 // (14 CCR 27.45), and both open them at all depths Apr 1 to Jun 30. The federal rule opens cabezon and greenlings on Jan 1; the state's still closes them, and its
@@ -2378,7 +2382,7 @@ const sandbassRule = (d, home = d) => `CDFW: no more than 4 barred sand bass wit
 const barracudaRule = (d, home = d) => `CDFW: 10 barracuda within the 20-fish general bag; ${minSize(home, 28, 17)}${noAlt(home)}`;
 const bonitoRule = (d, home = d) => `CDFW: 10 bonito; 24 in fork length ${sizes2027(home) ? '' : '(or 5 lb) '}minimum, except up to 5 smaller may be kept.${sizes2027(home) ? ' No 5 lb option from Jan 1, 2027.' : ''}`;
 const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
-  bsb: 'CDFW: take is prohibited. Fishing for black (giant) sea bass isn’t allowed in California. One caught by accident must be put back in the water right away.',
+  bsb: 'CDFW: take is prohibited. Fishing for black (giant) sea bass isn’t allowed in California. One caught by accident must be put back right away, where it was caught.',
   coho: 'CDFW: coho (silver) salmon may not be taken or kept anywhere in California. Release them.',
   bonefish: 'CDFW has no bonefish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
   striper: 'CDFW, south of Point Conception: 2 striped bass, no minimum size (18 in minimum north of it), open all year.',
@@ -2397,7 +2401,7 @@ const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
   trigger: 'CDFW has no triggerfish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
   opah: 'CDFW has no opah rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
 };
-const NO_KEEP = { 'Black sea bass': 'Fishing for black (giant) sea bass isn’t allowed in California. One caught by accident must be put back in the water right away.', 'Coho salmon': 'Coho (silver) salmon can’t be kept anywhere in California: release them.' };
+const NO_KEEP = { 'Black sea bass': 'Fishing for black (giant) sea bass isn’t allowed in California. One caught by accident must be put back right away, where it was caught.', 'Coho salmon': 'Coho (silver) salmon can’t be kept anywhere in California: release them.' };
 // lobster season: 6 PM on the Friday before the first Wednesday in October, through the first Wednesday after March 15
 const lobsterRule = () => {   // v0.18.4: in Pacific time whatever zone the phone is set to (both ends of the season fall in daylight time, UTC-7)
   const now = new Date(), md = d => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: TZ }).format(d);
@@ -2491,7 +2495,7 @@ function setPreset(p) {
   if (p === 'rocks') { loadStruct(); loadMpa(); if (map.getZoom() < 13) toast('Orange is rock. Near shore it’s the state’s seafloor map; zoom in close for the bottom texture farther out.', 4500); }
   if (D) buildLines();
   const shut = shutToday(p); if (shut) toast(shut, 9000); else if (PRESETS[p].dBand && map.getZoom() < 11) toast('Zoom in on a reef, bank or kelp line to read the bottom.');
-  apply(); if (D) { computeRange(); water.redraw(); legend(); }
+  apply(); pinsForFish(); if (D) { computeRange(); water.redraw(); legend(); }
 }
 
 // ---------- tap readout ----------
@@ -2677,7 +2681,7 @@ const farRow = ll => { const on = farOut(ll); return `<div id="rdZone" class="mx
 const farAgain = () => { const z = $('#rdZone'); if (z && rdArgs && !$('#readout').hidden) z.outerHTML = farRow(rdArgs[0]); };   // the zones or the chart came in after the panel opened
 function showReadout(ll, spot = null, buoy = null) {
   const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
-  const pinOff = spot?.id && areaIssue(ll, areaFish());   // a built-in spot that's closed or unconfirmed gets no directions
+  const pinOff = spot?.id && areaIssue(ll, mapAreaFish(ll));   // a built-in spot that's closed or unconfirmed gets no directions
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
   const t = tempBy(ll), [c] = paintedAt(chlNow, 'chl', ll);
@@ -2768,9 +2772,11 @@ function hud() {
     const cur = inBay ? 'Bay: tide sets the flow' : cd ? `<i class="cw">Current </i>${esc(curShort(cd))}${cd.word !== 'Slack' && cd.way !== 'none' ? ` to ${cd.comp}` : ''}${at}` : at ? `No current reading${at}` : '';
     const w = S.mode === 'wind' ? wxHud(ll) : null, dTxt = depthDoubt(ll, ft) ? 'depth uncertain' : ft === undefined ? '…' : ft == null ? '—' : ft <= 0 ? 'land' : `${Math.round(ft).toLocaleString('en-US')} ft`, line = a => a.filter(Boolean).map(x => `<span>${x}</span>`).join(' ');
     const deg = t != null ? `${t.toFixed(1)}°F${day}` : '', where = [esc(gpsC(ll)), farOf(ll)];
+    const areas = [...areaRules(ll).map(a => `${a.name}: ${/closure/i.test(a.type) ? a.rule : a.noTake ? 'no fishing' : 'limited fishing'}`),
+      inGroundfishArea(ll) ? 'Groundfish Exclusion Area' : '', inMexico(ll) ? 'Mexican waters' : ''].filter(Boolean).join(' · ');
     hudEl.classList.toggle('wx', !!w);
-    const html = w ? `<div class="d">${line([w.big])}</div>${w.sub ? `<div class="s">${line([w.sub])}</div>` : ''}<div class="s m">${line([dTxt, deg, cur])}</div><div class="s m">${line(where)}</div>`   // Wind view: the forecast you picked leads
-      : `<div class="d">${line([dTxt, deg, cur])}</div><div class="s">${line(where)}</div>`;
+    const html = (w ? `<div class="d">${line([w.big])}</div>${w.sub ? `<div class="s">${line([w.sub])}</div>` : ''}<div class="s m">${line([dTxt, deg, cur])}</div><div class="s m">${line(where)}</div>`   // Wind view: the forecast you picked leads
+      : `<div class="d">${line([dTxt, deg, cur])}</div><div class="s">${line(where)}</div>`) + (areas ? `<div class="s">${esc(areas)}</div>` : '');
     if (html !== hudHtml) hudEl.innerHTML = `<div class="hudt">${hudHtml = html}</div><button type="button" id="hudOff" aria-label="Turn the crosshair off">×</button>`;
     if (ft === undefined) { clearTimeout(hudT); hudT = setTimeout(() => fetchDepth(map.getCenter()).then(() => hud(), () => {}), 350); }
   });
@@ -2814,6 +2820,23 @@ const legLabel = (a, b) => L.marker(L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng
 let measuring = false, rpts = [], naming = false;
 const routeLines = L.layerGroup().addTo(map), routePts = L.layerGroup().addTo(map);
 let routes = keptOpen('routes', { get: () => routes, show: () => { drawSaved(); keptRows(renderMine); } });
+const routeDraftKey = 'sfc.routeDraft';
+function saveRouteDraft() {
+  try {
+    if (measuring && rpts.length) sessionStorage.setItem(routeDraftKey, JSON.stringify({ points: rpts.map(p => [p.lat, p.lng]), name: naming ? $('#rbName')?.value : undefined }));
+    else sessionStorage.removeItem(routeDraftKey);
+  } catch (e) { /* the ruler still works if this browser cannot keep a draft */ }
+}
+function restoreRouteDraft() {
+  let draft; try { draft = JSON.parse(sessionStorage.getItem(routeDraftKey)); } catch (e) { return; }
+  const points = draft?.points;
+  if (!Array.isArray(points) || !points.length || !points.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180)) return;
+  homeHook('show', 'map'); startMeasure(points.map(([lat, lng]) => L.latLng(lat, lng))); fitTo(points);
+  if (points.length > 1 && typeof draft.name === 'string') routeName(draft.name, false);
+}
+window.addEventListener('load', () => {
+  if (!navTo && !measuring && (!location.hash || location.hash === '#map') && performance.getEntriesByType('navigation')[0]?.type === 'reload') restoreRouteDraft();
+}, { once: true });
 function routeLinesDraw() {
   routeLines.clearLayers();
   if (rpts.length > 1) { routeLines.addLayer(L.polyline(rpts, { pane: 'trk', color: '#fff', weight: 6, opacity: .9, interactive: false }));
@@ -2826,10 +2849,11 @@ function routeDraw() {
   rpts.forEach((p, i) => {
     const m = L.marker(p, { pane: 'marks', draggable: true, autoPan: true, icon: L.divIcon({ className: '', html: '<div class="rpt"></div>', iconSize: [30, 30], iconAnchor: [15, 15] }) });
     m.on('drag', e => { rpts[i] = e.target.getLatLng(); routeLinesDraw(); });
+    m.on('dragend', saveRouteDraft);
     m.on('click', e => L.DomEvent.stopPropagation(e));
     routePts.addLayer(m);
   });
-  routeLinesDraw();
+  routeLinesDraw(); saveRouteDraft();
 }
 const routeNm = pts => { let d = 0; for (let i = 1; i < pts.length; i++) d += nmBetween(pts[i - 1], pts[i]); return d; };
 function routeBar() {
@@ -2840,8 +2864,8 @@ function routeBar() {
 }
 let nameOut = 0;   // when the keyboard was put away from a route's name: the tap on the chart that did it isn't a point (NAV-4)
 function addRoutePt(ll) { const inp = $('#rbName'); if (inp && (document.activeElement === inp || Date.now() - nameOut < 700)) { inp.blur(); return; } rpts.push(L.latLng(ll.lat, ll.lng)); routeDraw(); }
-function startMeasure() {
-  measuring = true; naming = false; rpts = []; routeDraw();
+function startMeasure(points = []) {
+  measuring = true; naming = false; rpts = points; routeDraw();
   $('#routebar').hidden = false; $('#btnRuler').classList.add('on'); $('#readout').hidden = true; $('#rbSpeed').value = S.speed;
 }
 function stopMeasure() { measuring = false; naming = false; rpts = []; routeDraw(); $('#routebar').hidden = true; $('#btnRuler').classList.remove('on'); }
@@ -2850,14 +2874,18 @@ function routeClose() { const was = rpts; stopMeasure(); routeBack(was); }
 function routeBack(was) { if (was.length > 1) toastUndo('Closed without saving the route.', () => { const now = rpts; startMeasure(); rpts = was; routeDraw(); routeBack(now); }); }
 $('#btnRuler').onclick = () => { optShow(false); if (measuring) routeClose(); else startMeasure(); };
 $('#rbClose').onclick = routeClose;
-$('#rbUndo').onclick = () => { if (naming) { naming = false; routeBar(); return; } rpts.pop(); routeDraw(); };
+$('#rbUndo').onclick = () => { if (naming) { naming = false; routeBar(); saveRouteDraft(); return; } rpts.pop(); routeDraw(); };
 $('#rbHarbor').onclick = () => { const port = SP.ports[S.port]; if (!port) return; const pp = L.latLng(port.lat, port.lon);
   if (!rpts.length || nmBetween(rpts[0], pp) > .01) { rpts.unshift(pp); routeDraw(); } toast(`Route starts at ${port.n}`); };
 $('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; save(); if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); } } e.target.value = S.speed; routeBar(); planTripUI(); };
+function routeName(name, focus = true) {
+  naming = true; $('#rbTotal').innerHTML = `<input type="text" id="rbName" value="${esc(name)}" aria-label="Route name" style="flex:1;min-height:36px;font-size:16px;padding:0 8px;border-radius:8px;border:1px solid var(--line)">`;
+  $('#rbSave').textContent = 'Save route'; const inp = $('#rbName'); inp.onblur = () => { nameOut = Date.now(); }; inp.oninput = saveRouteDraft;
+  if (focus) { inp.focus(); inp.select(); } saveRouteDraft();
+}
 $('#rbSave').onclick = () => {
   if (rpts.length < 2) { toast('Add at least two points first.'); return; }
-  if (!naming) { naming = true; $('#rbTotal').innerHTML = `<input type="text" id="rbName" value="${esc(`Route ${routes.length + 1}`)}" aria-label="Route name" style="flex:1;min-height:36px;font-size:16px;padding:0 8px;border-radius:8px;border:1px solid var(--line)">`;
-    $('#rbSave').textContent = 'Save route'; const inp = $('#rbName'); inp.onblur = () => { nameOut = Date.now(); }; inp.focus(); inp.select(); return; }
+  if (!naming) { routeName(`Route ${routes.length + 1}`); return; }
   const name = ($('#rbName').value || '').trim() || `Route ${routes.length + 1}`, id = newId();
   routes.push({ id, name, pts: rpts.map(p => [+p.lat.toFixed(6), +p.lng.toFixed(6)]), t: new Date().toISOString() });
   keep('routes', routes); shown.routes.add(id); stopMeasure(); renderMine(); drawSaved(); if (!keepFailed) toast(`Saved ${name}`);
@@ -3046,13 +3074,14 @@ function keptRows(draw) {   // draws the list again after another copy changed i
   for (const li of open) { const m = rowOf.get(li), same = [...ul.children].find(x => x !== li && rowOf.get(x) === m); if (same) same.replaceWith(li); else ul.insertBefore(li, ul.children[rows.indexOf(li)] || null); }   // (its spot was deleted there: Save says so)
   if (on) { a.focus({ preventScroll: true }); if (sel) a.setSelectionRange(...sel); }
 }
-const marksCanvas = L.canvas({ pane: 'marks', padding: .2 });
+// Many saved spots share one interactive canvas below the individually tappable map markers.
+const marksCanvas = L.canvas({ pane: 'spotDots', padding: .2 });
 function drawMarks() {
   marksL.clearLayers();
   const many = marks.length > 250;
   marks.forEach(m => {
     const ty = TYPES[m.type] ? m.type : 'pin';
-    const off = ty === 'hazard' ? null : areaIssue(L.latLng(m.lat, m.lon), areaFish());   // a hazard is a hazard whatever the fishing rule: it keeps its red
+    const ll = L.latLng(m.lat, m.lon), off = ty === 'hazard' ? null : areaIssue(ll, mapAreaFish(ll));   // a hazard is a hazard whatever the fishing rule: it keeps its red
     const mk = many ? L.circleMarker([m.lat, m.lon], { renderer: marksCanvas, radius: 5, color: '#fff', weight: 1.5, fillColor: ty === 'hazard' ? '#d61f45' : off ? '#b4bac1' : '#1d6fe0', fillOpacity: 1 })
       : L.marker([m.lat, m.lon], { pane: 'marks', icon: L.divIcon({ className: '', html: `<div class="mk ${ty}${off ? ' mk-off' : ''}">${TYPES[ty][0]}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) });
     const bt = btagTxt(m);
@@ -3102,7 +3131,7 @@ $('#p-marks').addEventListener('click', e => {
     li.textContent = ''; keep('marks', marks); keptRows(drawMarks); if (BOT && btOn()) btSoon(); }   // (a name half typed in another row stays: SP3)
   if (ds.rshow) { const r = routes[ri]; if (shown.routes.has(r.id)) shown.routes.delete(r.id); else { shown.routes.add(r.id); fitTo(r.pts); sheet(false); } drawSaved(); renderMine(); }
   if (ds.rgpx) { const r = routes[ri];
-    download(`${fileSafe(r.name)}.gpx`, gpxWrap(`  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`), 'application/gpx+xml'); }
+    download(`${fileSafe(r.name)}.gpx`, gpxWrap(`  <rte><name>${xmlFileField(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${xmlFileField(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`), 'application/gpx+xml'); }
   if (ds.rdel) { const at = ri, gone = routes.splice(at, 1)[0], was = shown.routes.delete(gone.id); keep('routes', routes, gone); drawSaved(); renderMine();
     toastUndo(`Deleted ${gone.name}`, () => { routes.splice(Math.min(at, routes.length), 0, gone); if (was) shown.routes.add(gone.id); keep('routes', routes); drawSaved(); renderMine(); toast(`${gone.name} is back`); }); }
   const trk = tracks.find(x => x.id === (ds.tgo || ds.tshow || ds.tgpx || ds.tdel));
@@ -3111,7 +3140,7 @@ $('#p-marks').addEventListener('click', e => {
     if (go ? was : true) if (!trackHide([trk.id], !go)) toast('⚠️ Hidden for now only: this phone’s storage for the app is full.', 6000);
     drawSaved(); renderMine(); if (go) { fitTo(trk.pts.map(p => [p[0], p[1]])); sheet(false); } }
   if (trk && ds.tgpx) { const t = trk;
-    download(`${fileSafe(t.name)}.gpx`, gpxWrap(`  <trk><name>${esc(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`), 'application/gpx+xml'); }
+    download(`${fileSafe(t.name)}.gpx`, gpxWrap(`  <trk><name>${xmlFileField(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`), 'application/gpx+xml'); }
   if (trk && ds.tdel) { const was = hidden.has(trk.id), redo = () => { gone.delete(trk.id); if (was) trackHide([trk.id], true); trackIn(trk); drawSaved(); renderMine(); }; tracks.splice(tracks.indexOf(trk), 1); drawSaved(); renderMine();
     trackDrop(trk).catch(() => { if (!gone.has(trk.id)) return; redo(); tracksPut([trk]); toast(`⚠️ Couldn’t delete ${trk.name}. Close the app, open it again and try once more.`, 7000); });
     toastUndo(`Deleted ${trk.name}`, async () => { redo(); if (await tracksPut([trk])) toast(`${trk.name} is back`); }); }
@@ -3122,19 +3151,20 @@ $('#p-marks').addEventListener('click', e => {
 // apps. On a phone the share sheet takes the file (AirDrop, Files, a card reader); elsewhere it downloads. Nothing is uploaded.
 function plotterFile(kind) {
   if (kind === 'csv') {   // spots only, one row each, for Excel, Numbers or Google Sheets
-    const q = v => { v = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v;   // v0.18.4: a name like =HYPERLINK(...) stays text in Excel
+    const q = v => { v = String(v == null ? '' : v); if (/^[=+\-@\t\r']/.test(v)) v = "'" + v;   // Excel reads these as text; escape a leading apostrophe too so it comes back whole
       return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
-    return '\ufeff' + ['Name,Latitude,Longitude,Position,Type,Note,Saved'].concat(marks.map(m => [q(m.name || 'Spot'), m.lat.toFixed(6), m.lon.toFixed(6), q(gpsC(L.latLng(m.lat, m.lon))), q((TYPES[m.type] || TYPES.pin)[1]), q(markDesc(m)), q((m.t || '').slice(0, 10))].join(','))).join('\r\n') + '\r\n';
+    return '\ufeff' + [plotterCsvHeader].concat(marks.map(m => [q(m.name || 'Spot'), m.lat.toFixed(6), m.lon.toFixed(6), q(gpsC(L.latLng(m.lat, m.lon))), q((TYPES[m.type] || TYPES.pin)[1]), q(markDesc(m)), q((m.t || '').slice(0, 10))].join(','))).join('\r\n') + '\r\n';
   }
   if (kind === 'kml') {
-    const pt = m => `  <Placemark><name>${esc(m.name || 'Spot')}</name><description>${esc(markDesc(m) || (TYPES[m.type] || TYPES.pin)[1])}</description><Point><coordinates>${m.lon},${m.lat},0</coordinates></Point></Placemark>`;
-    const line = (name, pts) => `  <Placemark><name>${esc(name || 'Line')}</name><LineString><tessellate>1</tessellate><coordinates>${pts.map(p => `${p[1]},${p[0]},0`).join(' ')}</coordinates></LineString></Placemark>`;
-    return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>My fishing spots</name>\n${[...marks.map(pt), ...routes.map(r => line(r.name, r.pts)), ...tracks.map(t => line(t.name, t.pts))].join('\n')}\n</Document>\n</kml>\n`;
+    const pt = m => `  <Placemark><name>${xmlFileField(m.name || 'Spot')}</name><description>${xmlFileField(markDesc(m) || (TYPES[m.type] || TYPES.pin)[1])}</description><ExtendedData><Data name="spotType"><value>${TYPES[m.type] ? m.type : 'pin'}</value></Data></ExtendedData><Point><coordinates>${m.lon},${m.lat},0</coordinates></Point></Placemark>`;
+    const line = (name, pts) => `  <Placemark><name>${xmlFileField(name || 'Line')}</name><LineString><tessellate>1</tessellate><coordinates>${pts.map(p => `${p[1]},${p[0]},0`).join(' ')}</coordinates></LineString></Placemark>`;
+    const body = [...marks.map(pt), ...routes.map(r => line(r.name, r.pts)), ...tracks.map(t => line(t.name, t.pts))].join('\n');
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>My fishing spots</name>\n${body}\n</Document>\n</kml>\n`;
   }
   return gpxWrap([   // GPX wants waypoints, then routes, then tracks
-    ...marks.map(m => `  <wpt lat="${m.lat}" lon="${m.lon}"><time>${m.t}</time><name>${esc(m.name)}</name>${markDesc(m) ? `<desc>${esc(markDesc(m))}</desc>` : ''}<sym>${SYM[m.type] || SYM.pin}</sym><type>${esc((TYPES[m.type] || TYPES.pin)[1])}</type></wpt>`),
-    ...routes.map(r => `  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`),
-    ...tracks.map(t => `  <trk><name>${esc(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`),
+    ...marks.map(m => `  <wpt lat="${m.lat}" lon="${m.lon}"><time>${m.t}</time><name>${xmlFileField(m.name)}</name>${markDesc(m) ? `<desc>${xmlFileField(markDesc(m))}</desc>` : ''}<sym>${SYM[m.type] || SYM.pin}</sym><type>${esc((TYPES[m.type] || TYPES.pin)[1])}</type></wpt>`),
+    ...routes.map(r => `  <rte><name>${xmlFileField(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${xmlFileField(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`),
+    ...tracks.map(t => `  <trk><name>${xmlFileField(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`),
   ].join('\n'));
 }
 function plotterUI() {
@@ -5097,9 +5127,10 @@ const BRK_FLOOR = .22, BRK_MOD = .33, BRK_STRONG = .5;
 const brkWord = g => g >= BRK_STRONG ? 'sharp' : g >= BRK_MOD ? 'moderate' : 'weak';
 const brkF = g => g >= BRK_STRONG ? 1 : g >= BRK_MOD ? .75 : .5;   // how much a break near a place adds
 const BANK_NM = 3;   // "near a named bank": within 3 nm of a public named bank or a known ground (artificial reefs and bay spots aren't banks)
-// a place's notes in a plan line, plain text (the line is escaped where it's shown): Mexican waters, and the reserve it's inside
-const reserveNote = s => !MPAS && s.kg?.mpa ? ` (inside ${s.kg.mpa}: ${MPA_KNOWN[s.kg.mpa] || 'limited take: check the CDFW rules for what’s allowed'})` : placeNote(s.ll);   // a known ground names its own reserve, so the note survives a missing map
-const placeNote = ll => `${inMexico(ll) ? MX_NOTE : ''}${(a => a ? ` (inside ${a.name}: ${a.rule})` : '')(MPAS ? mpaAt(ll) : null)}`;
+// A place's notes are plain text; the caller escapes them when displaying HTML.
+const reserveNote = s => !MPAS && s.kg?.mpa ? ` (inside ${s.kg.mpa}: ${MPA_KNOWN[s.kg.mpa] || 'limited take: check the CDFW rules for what’s allowed'})` : planPlaceNote(s.ll);   // a known ground names its own reserve, so the note survives a missing map
+const placeNote = (ll, areas = [MPAS ? mpaAt(ll) : null].filter(Boolean)) => `${inMexico(ll) ? MX_NOTE : ''}${areas.map(a => ` (inside ${a.name}: ${a.rule})`).join('')}`;
+const planPlaceNote = ll => placeNote(ll, areaRules(ll));
 const KG_BRK_NM = 2, KG_WX_KN = 8, KG_WX_FT = 2;   // known grounds: a moderate or strong break within 2 nm moves one up; a forecast 8 kn windier (top of the range) or seas 2 ft higher than the calmest of the others moves one down (Kyle, Dec 13: was 5 kn or 1 ft)
 const BK5 = [1, 4, 6, 4, 1];
 function gradAt(temp, la, lo) {   // °F a nm at a point, on the map smoothed like the pipeline's; null where the map runs out
@@ -5179,6 +5210,7 @@ const GEA_RINGS = [
   [[32, 42.00, 118, 0.05], [32, 42.00, 117, 50.00], [32, 36.70, 117, 50.00], [32, 36.18, 117, 50.27], [32, 36.18, 118, 0.05]], // 43-Fathom Spot
   [[32, 27.39, 119, 37.00], [32, 27.39, 119, 31.60], [32, 20.00, 119, 31.60], [32, 20.00, 119, 37.00]], // Northeast Bank
 ].map(r => r.map(([n, m, w, t]) => [n + m / 60, -w - t / 60]));
+const geaL = L.layerGroup(GEA_RINGS.map(ring => L.polygon(ring, { renderer: canvasR, interactive: false, color: '#7b2ff7', weight: 1.8, dashArray: '2 4', fillOpacity: .12 })));
 function inGroundfishArea(ll) {
   const { lat, lng } = ll;
   if (lat < 32 || lat > 34 || lng < -120 || lng > -117) return false;
@@ -5283,8 +5315,11 @@ function areaIssue(ll, fish) {
   return null;
 }
 const areaFish = () => { const v = $('#planFish')?.value; return v && v !== 'best' ? v : lastPlan?.pick || ''; };   // the fish the pins answer for
+const groundfishLayerFish = () => { const fish = PRESET_SP[S.preset]; return GEA_TARGETS.has(fish) ? fish : ''; };
+const geaLayerVisible = () => S.mpa && S.mode !== 'wind' && !!groundfishLayerFish();
+const mapAreaFish = ll => (inGroundfishArea(ll) && groundfishLayerFish()) || areaFish();
 function areaRow(ll, spot) {   // a tapped place: closed or unconfirmed first, else the groundfish warning that goes with an open one
-  const fish = areaFish(), issue = areaIssue(ll, fish);
+  const fish = mapAreaFish(ll), issue = areaIssue(ll, fish);
   if (issue && (spot?.id || spot?.mine || inGroundfishArea(ll))) return `<div class="mparow nt area-off"><i class="ic ic-ban" aria-hidden="true"></i> <strong>${issue.word}${GEA_TARGETS.has(fish) && inGroundfishArea(ll) ? ` for ${esc(fish.toLowerCase())}` : ''}</strong>. ${esc(issue.why)} The Plan leaves it out. <a href="${inGroundfishArea(ll) ? CDFW_GEA : CDFW_MPA}" target="_blank" rel="noopener noreferrer">Check CDFW</a>.</div>`;
   const season = spot?.id && fish && seasonIssue(fish, dayNoon(planDay || dayAdd(laDay(new Date()), 1)));   // the day being planned
   if (season) return `<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> <strong>${esc(fish)}</strong>. ${esc(season.txt)}</div>`;
@@ -5411,7 +5446,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
       const refs = knownSpots(x).map(g => ({ n: g.n, ll: L.latLng(g.lat, g.lon), w: x.wxAt ? x.wxAt(g) : null })).filter(r => r.w);   // all his grounds for this fish, whatever the range, so the range never reorders them
       for (const q of k0) {
         const w = x.wxAt ? x.wxAt(q) : null, others = refs.filter(r => r.n !== q.n), down = [], told = new Set();
-        const nmd = r => { const t = told.has(r.n) ? '' : placeNote(r.ll); told.add(r.n); return r.n + t; };   // Dec 15: the calmer place it is compared to carries its Mexico or reserve note, once
+        const nmd = r => { const t = told.has(r.n) ? '' : planPlaceNote(r.ll); told.add(r.n); return r.n + t; };   // Dec 15: the calmer place it is compared to carries its Mexico or reserve note, once
         if (w && others.length) {
           const cw = others.reduce((m, r) => r.w.hi < m.w.hi ? r : m), dk = w.hi - cw.w.hi;
           if (dk >= KG_WX_KN) down.push(`forecast ${Math.round(dk)} kn windier than ${nmd(cw)}`);
@@ -6532,7 +6567,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   const top = P.harborWx || {};
   const reasons = x => x.why.filter(s => !/Mexican waters|^inside /.test(s)).map(s => s.replaceAll(x.n, () => 'it'));   // its note stands beside its name, so its reasons don't name it again
   const placeHtml = (x, i) => {
-    const w = x.wx, notesAt = [inGroundfishArea(x.ll) ? 'Groundfish Exclusion Area' : '', reserveNote(x).trim().replace(/^\(/, '').replace(/\)$/, '').replace(') (', ' · ')].filter(Boolean);
+    const w = x.wx, notesAt = [inGroundfishArea(x.ll) ? 'Groundfish Exclusion Area' : '', reserveNote(x).trim().replace(/^\(/, '').replace(/\)$/, '').replace(/\) \(/g, ' · ')].filter(Boolean);
     const worse = w && (w.rough || !P.harborWx || Math.round(w.hi) > (top.hi ?? -1) || (w.seas != null && Math.round(w.seas) > (top.ft ?? -1)));   // higher than the box at the top says: bold
     return `<li><div class="planplace"><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span></div>` +
       notesAt.map(n => `<div class="plannote">${alertIc} ${esc(n[0].toUpperCase() + n.slice(1))}</div>`).join('') +   // right under the name, before anything good about the place
@@ -6555,7 +6590,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   h.push('<div class="planrows">');
   { let body = '';
     if (P.backups && P.backups.length) {   // v0.19.0: one line each; a backup is always a different place
-      const pl = s => `${s.fish !== P.pick ? `${s.fish.toLowerCase()} at ` : ''}${s.n}, ${s.nm.toFixed(1)} nm from the harbor${s.t != null ? `, ${s.t.toFixed(1)}°F` : ''}${inMexico(s.ll) ? MX_NOTE : ''}${(a => a ? ` (inside ${a.name}: ${a.rule})` : '')(MPAS ? mpaAt(s.ll) : null)}`, B = Object.fromEntries(P.backups.map(b => [b.k, b.s])), main = P.spots[0];
+      const pl = s => `${s.fish !== P.pick ? `${s.fish.toLowerCase()} at ` : ''}${s.n}, ${s.nm.toFixed(1)} nm from the harbor${s.t != null ? `, ${s.t.toFixed(1)}°F` : ''}${planPlaceNote(s.ll)}`, B = Object.fromEntries(P.backups.map(b => [b.k, b.s])), main = P.spots[0];
       // v0.20.0 (Kyle, Dec 9): one line plus why, from what the app knows: how much closer, whether it's the same fish, how far from the first spot
       // Dec 14 review, item 7 (Kyle: tap a place to open it on the map): the place's name is a button, like the Where list's
       const plH = (s, k) => { const t = pl(s), pre = s.fish !== P.pick ? `${s.fish.toLowerCase()} at ` : ''; return `${esc(pre)}<button type="button" class="planspot" data-plan-bk="${k}">${esc(s.n)}</button>${esc(t.slice(pre.length + s.n.length))}`; };
@@ -9460,7 +9495,7 @@ async function loadMpa(quiet) {   // quiet: a try nobody asked for, or whose own
   let said = false, d = null; const miss = () => { if (MPAS || said) return; said = true; if (!quiet || !mpaMiss) mpaMiss++; legend(); mpaSay(); }, late = setTimeout(miss, 12000);
   try { d = await fetch('data/mpa.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); if (!d || !Array.isArray(d.areas)) d = null; } catch (e) { d = null; }
   clearTimeout(late); if (MPAS) return; if (!d) { miss(); return; } MPAS = d;
-  for (const a of MPAS.areas) a.bb = L.latLngBounds(a.rings.flat()); drawMpa(); legend(); pinsForFish();
+  for (const a of MPAS.areas) a.bb = L.latLngBounds(a.rings.flat()); drawMpa(); legend(); pinsForFish(); hud();
   if (lastPlan?.noMpa) planRun(); }   // a plan made before the reserves could be checked is made again
 function drawPipes(z, b, view) {   // v0.25.0
   const mid = map.latLngToContainerPoint(view.getCenter()), placed = [], words = [];
@@ -10128,11 +10163,11 @@ function navDash(msg) {
   const dep = navDepthFt(from), tt = todayTemp(), wt = tt ? tt(from.lat, from.lng) : null, cd = C ? curDesc(curAt(from.lat, from.lng, 'now')) : null;
   E.steer.className = `nd-steer ${navNear(nm) || rel == null ? 'idle' : Math.abs(rel) < 5 ? 'ok' : Math.abs(rel) < 30 ? 'near' : 'off'}`;
   if (rel != null) { E.rot += ((rel - E.rot + 540) % 360) - 180; E.arrow.style.transform = `rotate(${Math.round(E.rot)}deg)`; }   // the short way round, never a spin through 360
-  set(E.big, here ? 'You’re there' : rough ? 'Rough GPS' : rel == null ? `Steer ${brg3(brg)}°` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
+  set(E.big, here ? 'You’re there' : rough ? 'Rough GPS' : rel == null ? `Steer ${brg3(brg)}°T` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
   set(E.sub, navNear(nm) || rel != null ? '' : moving ? 'waiting for your course' : 'get moving to see left or right');
   const [tv, tu] = here ? ['Here', ''] : away ? ['—', rough ? '' : 'not closing'] : hmTile(hrs), eta = here || away ? null : fmtClock.format(new Date(Date.now() + hrs * 3600e3));
-  tiles([[moving && navFix.cog != null ? `${brg3(navFix.cog)}°` : '—', moving ? 'your course' : 'not moving'],
-    [`${brg3(brg)}°`, 'steer for this'],
+  tiles([[moving && navFix.cog != null ? `${brg3(navFix.cog)}°T` : '—', moving ? 'your course' : 'not moving'],
+    [`${brg3(brg)}°T`, 'steer for this'],
     [navFix.sog != null ? navFix.sog.toFixed(1) : '—', 'kn'],
     [nm < 10 ? nm.toFixed(2) : nm.toFixed(1), 'nm'],
     [tv, moving || !tu ? tu : `${tu} at ${S.speed} kn`],
@@ -10224,17 +10259,17 @@ let spotLook = false, spotFrom = null;   // a GPS look is on; what had the keybo
 const keyBack = from => { if (from && from.isConnected && from !== document.body && from.checkVisibility()) from.focus({ preventScroll: true }); };
 async function saveSpotHere(from, cross = S.cross) {   // cross: the map's middle, when the crosshair marks it (never from Go To's own button: that one is where the boat is)
   if (spotLook) return;
-  let ll, how; spotFrom = from;
+  const freshMs = 5000; let ll, how; spotFrom = from;
   if (cross) { ll = map.getCenter(); how = 'at the crosshair'; }
-  else if (lastFix && Math.abs(Date.now() - lastFix.t) < 5000) { ll = lastFix.ll; how = 'your GPS position'; }   // (older, the boat has moved on: the phone is asked again. SP5)
+  else if (lastFix && Math.abs(Date.now() - lastFix.t) < freshMs) { ll = lastFix.ll; how = 'your GPS position'; }   // (older, the boat has moved on: the phone is asked again.)
   else {
     toast('Getting your position…', 0); spotLook = true;
-    let p = await soon(gpsFix(9000, 5000).catch(() => null), 12000); if (p && Date.now() - fixTime(p) > GPS_LATE) p = await gpsAgain() || p;   // (a phone may hand over one from minutes ago)
+    let p = await soon(gpsFix(9000, freshMs).catch(() => null), 12000); if (p && Date.now() - fixTime(p) > freshMs) p = await gpsAgain() || p;   // (a phone may give back an older position)
     const ago = lastFix ? Math.round((Date.now() - lastFix.t) / 1000) : NaN; spotLook = false; $('#toast').hidden = true;
     if (placing || form || !$('#spotForm').hidden) return;   // (something else was opened while it looked)
     const old = p ? Date.now() - fixTime(p) : 0;
     const newer = !lastFix || !(ago >= 0) || !p || fixTime(p) >= lastFix.t;
-    if (p && (old <= GPS_LATE || (!(ago < 45) && newer))) { ll = L.latLng(p.coords.latitude, p.coords.longitude); if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) }; how = `your ${old > GPS_LATE ? `position ${meAgo(fixTime(p))}` : 'GPS position'}${roughBy(p.coords.accuracy)}`; }
+    if (p && (old <= GPS_LATE || (!(ago < 45) && newer))) { ll = L.latLng(p.coords.latitude, p.coords.longitude); if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) }; how = `your ${old > freshMs ? `position ${meAgo(fixTime(p))}` : 'GPS position'}${roughBy(p.coords.accuracy)}`; }
     else if (ago >= 0 && (ago < 45 || !newer)) { ll = lastFix.ll; how = ago < 100 ? `your GPS position ${ago} seconds ago` : `your position ${meAgo(lastFix.t)}`; }
     else {   // Kyle, Dec 22: without GPS a spot is placed first; the middle of the map is never saved as a place by itself
       placeOnMap({ from: null, say: 'No GPS. Put the pin on your spot', snaps: false, done: at => openSpotForm(at, 'the pin you placed') }); return;
@@ -10326,10 +10361,11 @@ function parseLine(line, asIs = false, from = 0, deep = 0) {   // from: skip tha
     const pin = line.slice(j0).match(/^[^@]*?!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/), inLink = (pin ? /(?:https?:\/\/|www\.|\b(?:[\w-]{1,63}\.){1,3}[a-z]{2,3}\/)(?:(?!https?:).)*$/i : /(?:https?:\/\/|www\.|goo\.gl\/|\bgoogle\.[a-z.]{2,6}\/)\S*[@=/]-?$/i).exec(line.slice(0, i0));   // (a map link's own position: the rest of the link isn't a name. pin: Google Maps gives the middle of the map first, then the pin)
     if (pin) { lat = +pin[1]; lon = Math.abs(pin[2]); }
     const pre = line.slice(0, inLink ? inLink.index : i0).replace(/(^|[^A-Za-z])[NW][\s°º˚′’'″”"]*$/i, '$1'), post = line.slice(j0).replace(/^[\s°º˚′’'″”"]*[NSEW](?![A-Za-z])/i, '');   // hemisphere letters
-    const name = tidyName((pre + ' ' + (pin ? line.slice(j0 + pin[0].length).replace(/^\S*/, '') : inLink ? post.replace(/^\S*/, '') : post)).replace(/[°º˚′’'″”"]/g, ' '), !!pre.trim()).slice(0, 60);
+    const copiedName = used === 2 && !post.trim() && /^\s*(\d+):\s*$/.exec(pre)?.[1];   // the link’s Copy button writes a name, a colon, and two decimal coordinates
+    const name = (copiedName || tidyName((pre + ' ' + (pin ? line.slice(j0 + pin[0].length).replace(/^\S*/, '') : inLink ? post.replace(/^\S*/, '') : post)).replace(/[°º˚′’'″”"]/g, ' '), !!pre.trim())).slice(0, 60);
     const first = LATR(a[0].v), la = a[first ? 0 : half], lo = a[first ? half : 0], laEnd = line.slice(a[first ? half - 1 : used - 1].j), loEnd = line.slice(a[first ? used - 1 : half - 1].j);
     const abroad = (la.neg && !lo.neg) || (first ? /^[\s°º˚′’'″”"]*S(?:outh)?(?![A-Za-z])/i : /^[\s°º˚′’'″”"]*S(?:outh)?\s*(?:[.,;)]|$)/i).test(laEnd) || /^[\s°º˚′’'″”"]*E(?:ast)?\s*(?:[.,;)]|-\s|$)/i.test(loEnd) || (first && /(?:^|[^A-Za-z])E\s*$/i.test(line.slice(a[half - 1].j, lo.i))) || (first && /(?:^|[^A-Za-z])S\s*$/i.test(line.slice(0, i0)) && /(?:^|[^A-Za-z])[EW]\s*$/i.test(line.slice(a[half - 1].j, lo.i)));   // (south or east as written: not this coast)
-    const r = { name, lat: +lat.toFixed(6), lon: -+lon.toFixed(6), f: used, d: used === 2 ? la.d : 9, ld: used === 2 ? lo.d : 9, first, weak: sure < 2, says: !first && used > 2 && isW(a, 0, half - 1) && isN(a, half, used - 1) };
+    const r = { name, ...(copiedName ? { numericName: true } : {}), lat: +lat.toFixed(6), lon: -+lon.toFixed(6), f: used, d: used === 2 ? la.d : 9, ld: used === 2 ? lo.d : 9, first, weak: sure < 2, says: !first && used > 2 && isW(a, 0, half - 1) && isN(a, half, used - 1) };
     r.two = abroad || odd; let n = used === 2 || !first || /^([.):\]]\s|\t)/.test(line.slice(a[0].j)) ? k + 1 : k + used;   // (an overlap counts for decimal degrees and longitude first, or when the first number may be a list number)
     for (let left = 8; !from && !r.two && left-- && n < nums.length;) { const o = parseLine(line, true, n); if (!o) break; r.two = !pin && otherWay(r, o) && !(used === 2 && first && o.k === k + 1 && (o.d < la.d || (o.d === la.d && UNIT.test(line.slice(nums[k + 2].j))))); n = o.k + (o.f === 2 ? 1 : o.f); }   // (latitude, longitude, then a number with fewer decimals, or as many and a unit: a depth)
     r.k = k; return r;   // this coast is north and west (f: how many numbers it was written with)
@@ -10383,7 +10419,7 @@ function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, l
     if (!r && /^\D*1[0-2]\d\.\d\d(?!\d)\D+\d\d\.\d\d\s*m$/.test(L)) { r = parseLine(raw = L.replace(/\s*m$/, '')); two = true; }   // ("-117.37, 32.76 m", with no latitude above it to go with: perhaps not a depth)
     if (!r && L.search(WEB) >= 0 && LINK_LABEL.test(tidyName(L)) && !/\d\.\d{3,}\D+\d+\.\d{3,}/.test(L)) continue;   // only a web address, with no position in it: the name above it still counts
     if (r && inBox(r.lat, r.lon)) {
-      let name = nameLike(r.name); if (!name && pend) { name = pend; const same = t => { const q = parseLine(ocrFix(t)); return !!q && q.lat === r.lat && q.lon === r.lon && (!q.two || r.two); }, [a, b] = [`${pend}, ${raw}`, `${raw} ${pend}`]; raw = same(a) || !same(b) ? a : b; }   // (the comma keeps a name ending in N or W from being read as a hemisphere; a name ending in numbers can change how the position reads, so then it goes after)
+      let name = r.numericName ? r.name : nameLike(r.name); if (!name && pend) { name = pend; const same = t => { const q = parseLine(ocrFix(t)); return !!q && q.lat === r.lat && q.lon === r.lon && (!q.two || r.two); }, [a, b] = [`${pend}, ${raw}`, `${raw} ${pend}`]; raw = same(a) || !same(b) ? a : b; }   // (the comma keeps a name ending in N or W from being read as a hemisphere; a name ending in numbers can change how the position reads, so then it goes after)
       spots.push({ name: name.slice(0, 60), lat: r.lat, lon: r.lon, c: c ?? null, raw, at, f: r.f, two: two || joined }); pend = '';
     } else { const nm = r || posLike(sq(L)) ? '' : nameLike(tidyName(L)); if (nm) pend = nm; else { pend = ''; if (/\d{2}/.test(L)) bad.push(L); } }
   }
@@ -10402,8 +10438,10 @@ function parseSpots(text) {
 }
 // A position in a file is read whole or not at all: "33-17.400" is never cut short to 33, and one that isn't certain is left out and counted, never guessed.
 const plainDeg = v => typeof v === 'number' ? v : /^\s*[-+]?\d+(?:\.\d*)?(?:e[-+]?\d+)?\s*$/i.test(v || '') ? +v : NaN;
+const fileSpotType = v => { const label = String(v ?? '').trim().toLowerCase(); return Object.keys(TYPES).find(k => label === k || label === TYPES[k][1].toLowerCase()); };
 function cellDeg(v, isLon) {   // one latitude or longitude in a table: { v: degrees, bare: no sign and no letter, whole: whole degrees only }; null: not certain, or south or east
-  let t = String(v == null ? '' : v).trim().replace(/[\u2212\u2013\u2014]/g, '-').replace(/[º˚*]/g, '°').replace(/[’‘`´′]/g, '\'').replace(/[”“″]|''/g, '"').replace(/([a-z])[a-z]*\.?/gi, (w, a) => /^(?:n(?:orth)?|s(?:outh)?|e(?:ast)?|w(?:est)?)\.?$/i.test(w) ? a.toUpperCase() : /^deg(?:rees?)?\.?$/i.test(w) ? '°' : /^min(?:utes?)?\.?$/i.test(w) ? '\'' : /^sec(?:onds?)?\.?$/i.test(w) ? '"' : w);
+  const raw = String(v ?? ''); if (xmlFileText(raw) !== raw) return null;
+  let t = raw.trim().replace(/[\u2212\u2013\u2014]/g, '-').replace(/[º˚*]/g, '°').replace(/[’‘`´′]/g, '\'').replace(/[”“″]|''/g, '"').replace(/([a-z])[a-z]*\.?/gi, (w, a) => /^(?:n(?:orth)?|s(?:outh)?|e(?:ast)?|w(?:est)?)\.?$/i.test(w) ? a.toUpperCase() : /^deg(?:rees?)?\.?$/i.test(w) ? '°' : /^min(?:utes?)?\.?$/i.test(w) ? '\'' : /^sec(?:onds?)?\.?$/i.test(w) ? '"' : w);
   if (!t.includes('.') && (t.match(/,/g) || []).length === 1) t = t.replace(/(\d),(?=\d)/, '$1.');   // v0.18.4: a decimal comma, not degrees and minutes
   const m = /^([NSEW])?\s*([-+])?\s*(\d{1,3}(?:\.\d+)?)(?:(?:\s*[°:]\s*-?\s*|\s*-\s*|\s+)(\d{1,2}(?:\.\d+)?)(?:(?:\s*[':]\s*-?\s*|\s*-\s*|\s+)(\d{1,2}(?:\.\d+)?))?)?\s*[°'"]?\s*([NSEW])?$/.exec(t); if (!m || (m[1] && m[6])) return null;   // (a dash between the numbers only parts them)
   const [, h1, sign, d, mi, se, h2] = m, h = h1 || h2, dot = x => x.includes('.'); if (h && h !== (isLon ? 'W' : 'N')) return null;
@@ -10482,7 +10520,9 @@ function parseTable(text, bad = null) {   // CSV (or tab-separated) with a heade
     last = which;
   }
   if (coords.some(x => x.deg == null)) return null;
-  const iN0 = col(/^(name|nombre|title|waypoint|label|spot|mark)$/), iN = iN0 < 0 ? col(/name/) : iN0, iD = col(/^(desc|description|notes?|comments?|notas?)$/), out = [];
+  const iN0 = col(/^(name|nombre|title|waypoint|label|spot|mark)$/), iN = iN0 < 0 ? col(/name/) : iN0, iD = col(/^(desc|description|notes?|comments?|notas?)$/), iT = col(/^type$/), out = [];
+  const own = rows[0].trim() === plotterCsvHeader;
+  const textOf = v => xmlFileText(own ? (v || '').replace(/^'(?=[=+\-@\t\r'])/, '') : v);
   const flip = (i, re) => new RegExp(`\\((?:[^)]*[^a-z)])?(?:${re})\\)`).test(head[i]);
   const read = (c, { deg, dir, min, sec }, index) => {
     const lon = index === 1, h = dir ?? (deg + 1), letter = (c[h] || '').toLowerCase();
@@ -10519,8 +10559,8 @@ function parseTable(text, bad = null) {   // CSV (or tab-separated) with a heade
     if (c.length !== head.length) { omit(at); continue; }
     const a = read(c, coords[0], 0), o = read(c, coords[1], 1);
     if (!a || !o || !inBox(a.v, o.v) || (a.whole && o.whole)) { omit(at); continue; }
-    const note = iD >= 0 ? c[iD].slice(0, 300) : '';
-    out.push({ name: iN >= 0 ? c[iN].slice(0, 60) : '', lat: +a.v.toFixed(6), lon: +o.v.toFixed(6), ...(note ? { note } : {}),
+    const note = textOf(c[iD]).slice(0, 300), type = fileSpotType(c[iT]);
+    out.push({ name: textOf(c[iN]).slice(0, 60), lat: +a.v.toFixed(6), lon: +o.v.toFixed(6), ...(note ? { note } : {}), ...(type ? { type } : {}),
       ...(unsure || a.two || o.two ? { two: true } : {}), ...(bad ? { at, f: 2, raw: rows[at] } : {}) });
   }
   return out;
@@ -10544,11 +10584,15 @@ async function unzipKml(buf) {   // KMZ is a zipped KML: find the first .kml ins
 }
 function parseKml(text) {
   const doc = new DOMParser().parseFromString(text, 'application/xml'), out = []; out.left = 0;
+  if (doc.querySelector('parsererror')) return null;
+  out.lines = doc.getElementsByTagName('LineString').length;
   for (const pm of doc.getElementsByTagName('Placemark')) {
     const pt = pm.getElementsByTagName('Point')[0], c = pt && pt.getElementsByTagName('coordinates')[0]; if (!c) continue;
     const at = c.textContent.trim().split(/\s*,\s*|\s+/).map(plainDeg), sure = (at.length === 2 || at.length === 3) && !(at[2] && at.every(Number.isInteger)), lo = sure ? at[0] : NaN, la = sure ? at[1] : NaN, nm = pm.getElementsByTagName('name')[0], ds = pm.getElementsByTagName('description')[0];
     const note = ds ? ds.textContent.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) : '';
-    if (Number.isFinite(la) && Number.isFinite(lo) && inBox(la, lo)) out.push({ name: nm ? nm.textContent.trim().slice(0, 60) : '', lat: +la.toFixed(6), lon: +lo.toFixed(6), ...(note ? { note } : {}) }); else out.left++;   // (sure: "-118,27,33,29" has commas for decimal points, and would land 380 miles south)
+    const typeData = [...pm.getElementsByTagName('Data')].find(d => d.getAttribute('name') === 'spotType');
+    const type = fileSpotType(typeData?.getElementsByTagName('value')[0]?.textContent);
+    if (Number.isFinite(la) && Number.isFinite(lo) && inBox(la, lo)) out.push({ name: nm ? nm.textContent.trim().slice(0, 60) : '', lat: +la.toFixed(6), lon: +lo.toFixed(6), ...(note ? { note } : {}), ...(type ? { type } : {}) }); else out.left++;   // (sure: "-118,27,33,29" has commas for decimal points, and would land 380 miles south)
   }
   return out;
 }
@@ -10574,7 +10618,8 @@ function addSpots(list, from, left = list.left || 0, what = 'place') {   // skip
   }
   keep('marks', marks); drawMarks();
   if (n) fitTo(list.map(x => [x.lat, x.lon]));
-  note(`${n ? `Added ${ofTxt(n, list.of)}${from ? ` from ${from}` : ''}${dup ? ` (${dup} already saved)` : ''}.` : dup ? 'You already have those spots.' : left ? 'No spots added.' : 'No spots found.'}${leftTxt(left, what)}${n && list.of ? SPLIT : ''}`, left || list.of ? 8000 : 4500);
+  const lines = list.lines ? ' KML lines weren’t added. Use GPX to bring back routes and tracks.' : '';
+  note(`${n ? `Added ${ofTxt(n, list.of)}${from ? ` from ${from}` : ''}${dup ? ` (${dup} already saved)` : ''}.` : dup ? 'You already have those spots.' : left ? 'No spots added.' : 'No spots found.'}${leftTxt(left, what)}${n && list.of ? SPLIT : ''}${lines}`, left || list.of || lines ? 8000 : 4500);
   return n;
 }
 const ofTxt = (n, of) => of ? `${n.toLocaleString('en-US')} of ${of.toLocaleString('en-US')} spots` : nOf(n, 'spot', 'spots'), SPLIT = ' One file can add 5,000 at a time: split it to add the rest.';
@@ -10992,6 +11037,7 @@ async function importAny(file) {
   const kml = /<kml[\s>]/i.test(text), geo = !kml && /^\s*\{/.test(text) ? parseGeo(text) : null, table = !kml && !geo ? parseTable(text) : null;
   if (!kml && !geo && !table && !/-?\d{1,3}[.°]\d*/.test(text)) { note(`${file.name} isn’t a file of spots this app reads (GPX, KML, KMZ, CSV or Google Maps saved places).`, 6000); return; }
   const plain = kml || geo || table ? null : parseSpots(text), list = kml ? parseKml(text) : geo || table || plain.spots;
+  if (!list) { note('That doesn’t look like a KML file.'); return; }
   if (list.some(x => x.two)) { asLater.push(text.trim()); return; }
   if (addSpots(list, file.name.slice(0, 40), ...(plain ? [plain.bad.length, 'line'] : []))) { asShut(); sheet(false); }
 }
@@ -12381,7 +12427,7 @@ async function load() {
     if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     if (S.port >= SP.ports.length) S.port = 0;
     keepWaters(); loadBad = false;
-    mapToPort();
+    if (!measuring) mapToPort();
     // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
     const opts = SP.ports.map((p, i) => i).sort((a, b) => SP.ports[b].lat - SP.ports[a].lat).map(i => `<option value="${i}">${esc(SP.ports[i].n)}</option>`).join('');
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts;

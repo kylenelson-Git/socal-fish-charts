@@ -17,7 +17,8 @@ window.sfcLogPage = (A, H, K) => {
   const SW = Object.assign({ logDetail: false, logIO: false, logPatterns: false, logSpots: false, logFill: false, logPast: false }, (A.CFG && A.CFG.pages) || {});
   const TZ = 'America/Los_Angeles';
   const fDay = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: TZ });
-  const fYear = new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: TZ }), fDayY = x => { const d = new Date(x), y = fYear.format(d); return fDay.format(d) + (y === fYear.format(new Date()) ? '' : ', ' + y); };   // another year's catch says which
+  const fYear = new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: TZ }), fWithYear = (format, x) => { const d = new Date(x), y = fYear.format(d); return format.format(d) + (y === fYear.format(new Date()) ? '' : ', ' + y); };
+  const fDayY = x => fWithYear(fDay, x);   // another year's catch says which
   const fKey = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: TZ });
   const fTime = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: TZ });
   // Lucide icons (lucide-static 1.91.0, ISC; the notice is in licenses.html and vendor/LUCIDE-LICENSE.txt), drawn in the text color
@@ -368,7 +369,7 @@ window.sfcLogPage = (A, H, K) => {
   });
 
   // ---------- slice 3: Bring in, save out ----------
-  const fMonth = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: TZ });
+  const fMonth = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: TZ }), fMonthY = x => fWithYear(fMonth, x);
   const armed = { csv: 0, share: 0 }; let armT = 0;
   K.undo.push(() => clearTimeout(armT));
   function ioRow(k, icon, title, line) {
@@ -515,7 +516,7 @@ window.sfcLogPage = (A, H, K) => {
     stat.sort((a, b) => b.last.localeCompare(a.last) || String(b.m.t || '').localeCompare(String(a.m.t || '')));
     const q = spotQ.trim().toLowerCase(), shown = q ? stat.filter(x => String(x.m.name || '').toLowerCase().includes(q)) : stat;
     const rows = shown.map(x => { const nm = esc(x.m.name || 'Spot'), saved = Date.parse(x.m.t);
-      return `<div class="hlspot"><span class="hlspi" aria-hidden="true">${svg(IC.pin, 22)}</span><span class="hlt"><b>${nm}</b><small>${x.n ? `${x.n} fish · last ${esc(fMonth.format(new Date(x.last)))}` : `No catches yet${isFinite(saved) ? ` · saved ${esc(fMonth.format(new Date(saved)))}` : ''}`}</small></span>
+      return `<div class="hlspot"><span class="hlspi" aria-hidden="true">${svg(IC.pin, 22)}</span><span class="hlt"><b>${nm}</b><small>${x.n ? `${x.n} fish · last ${esc(fMonthY(x.last))}` : `No catches yet${isFinite(saved) ? ` · saved ${esc(fMonthY(saved))}` : ''}`}</small></span>
         <button type="button" class="hlogbtn" data-go="${x.i}" aria-label="Show ${nm} on the map">Go</button></div>`; }).join('') || '<p class="hlognone">No spot has that name.</p>';
     const keep = document.activeElement && document.activeElement.id === 'hlogSpQ';
     box.innerHTML = `${acts}${ms.length > 8 ? `<label class="hlogq">${svg(IC.search, 20)}<input id="hlogSpQ" type="search" autocomplete="off" enterkeyhint="search" placeholder="Search your ${ms.length} spots" aria-label="Search your spots" value="${esc(spotQ)}"></label>` : ''}
