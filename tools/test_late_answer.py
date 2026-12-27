@@ -19,8 +19,11 @@ source = (
     section("function unpack(", "const inChartGrid")
     + section("const TZ = 'America/Los_Angeles'", "const laMin")
     + section("const tempsBlend =", "const tempsLabel =")
-    + section("let chartOkAt", "function headsList(")
-    + section("async function pullWhole(", "let refreshing")
+    + section("const fmtWkd =", "const curWhen =")
+    + section("const under = (at, ms)", "\n") + "\n"
+    + section("let chartOkAt", "function renderHeads(")
+    + section("let HIST =", "$('#ovPick').onclick")
+    + section("async function pullWhole(", "\n$$('[data-refresh]')")
 )
 
 test = r"""
@@ -32,13 +35,19 @@ for (const name of [
   'pendFinish', 'bajaWanted', 'wxLiveOn', 'loadMpa', 'loadStruct', 'loadPipes',
   'drawBlocks', 'loadPlaces', 'loadRock', 'loadUsgs', 'homeHook', 'planInit', 'freshWind',
   'creditWater', 'copyYears', 'buildLines', 'buildMarkers', 'buildBuoyTags', 'renderSpots',
-  'renderToday', 'computeRange', 'apply', 'legend', 'shelf', 'dayUI', 'spotsNote',
+  'renderToday', 'computeRange', 'legend', 'spotsNote', 'paintStamp', 'rdFresh', 'upNow',
+  'bajaView', 'loadMarine', 'loadLive', 'fbFlush', 'tidePrefetch', 'crewPoll', 'curWhen',
   'loadNow', 'loadCurrents', 'loadAlerts', 'loadWind', 'loadBait', 'loadLandings', 'loadStorms'
 ]) globalThis[name] = noop;
-let D, temp, depth, chlNow, chlAge, playT, NOWD, dayIdx, HIST, histP, PAST, pastP, pastBad,
-    curSel, dayPick, shelfOf, loadBad, now;
+let D, temp, depth, chlNow, chlAge, PAST, pastP, pastBad, curSel, dayPick, shelfOf,
+    loadBad, now, tbBaja, message, finish, shelfDay;
 const navigator = {onLine: true, serviceWorker: {controller: {}}};
-const document = {body: {dataset: {}}}, $ = () => ({}), esc = String;
+const document = {body: {dataset: {}}}, boxes = {}, $$ = () => [], esc = String;
+const $ = id => boxes[id] ??= {classList: {toggle: noop, remove: noop}, setAttribute: noop};
+const setIc = (e, text) => e.textContent = text, tempsOn = () => true, apply = () => dayUI();
+const shelf = of => { shelfOf = of; if (of) shelfDay = tempsLook().day; };
+const toast = text => message = text, swCheck = () => new Promise(resolve => finish = resolve);
+const alertsAt = 0, alertsFailed = false, windOkAt = 0, fcOkAt = 0;
 const NATIVE = false, mfAsked = false, tideFor = null, form = null;
 const loadBlocks = async () => {}, soon = p => p, lab = String, nOf = n => n + ' days';
 const setTimeout = noop, clearTimeout = noop;
@@ -49,7 +58,7 @@ globalThis.Date = class extends Date {
 };
 const pending = [];
 const fetch = url => new Promise(resolve => {
-  assert.ok(['data/app.json', 'data/spots.json'].includes(url));
+  assert.ok(['data/app.json', 'data/spots.json', 'data/history.json'].includes(url));
   pending.push(resolve);
 });
 const built = n => `2029-01-0${n}T00:00Z`;
@@ -94,8 +103,10 @@ const startTime = Date.parse('2029-01-05T20:00Z');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function reset() {
   D = temp = null;
+  dayIdx = NOWD = HIST = histP = shelfOf = shelfDay = message = finish = null;
   SP = {ports: [], spots: []};
   S.port = 0;
+  S.ov = 'temp';
   now = startTime;
   navigator.onLine = true;
   document.body.dataset = {};
@@ -116,6 +127,80 @@ async function refresh(r, manual = true) {
   return job;
 }
 const cases = {
+  async newerStartupAfterDayPick() {
+    const slow = load(), fast = refreshData(true);
+    pending[1](reply(3));
+    await tick();
+    pending[2](ports());
+    pending[3](reply(2, true));
+    await fast;
+    const latePorts = pending[0];
+    pending.length = 0;
+    const history = loadHist();
+    pending.shift()(Response.json({days: [{day: '2028-12-30', t: chart(1).temp}]}));
+    await history;
+    await setDay(0);
+    shelf('temps');
+    assert.equal(temp(1, 2), 60);
+    assert.equal(todayTemp()(1, 2), 65);
+    assert.match($('#tbNote').textContent, /2028-12-30/);
+    latePorts(ports());
+    await slow;
+    assert.equal(temp(1, 2), 70);
+    assert.equal(todayTemp()(1, 2), 70);
+    assert.equal(dayIdx, null);
+    assert.equal(HIST, null);
+    assert.equal(NOWD, null);
+    assert.equal(shelfDay, '2029-01-02');
+    assert.match($('#tbNote').textContent, /2029-01-02/);
+    await setDay(null);
+    assert.equal(temp(1, 2), 70);
+  },
+  async savedDuringManualRefresh() {
+    await openChart(1, true);
+    const job = refreshAll();
+    pending.shift()(reply(2));
+    await tick();
+    assert.equal(temp(1, 2), 65);
+    await refresh(reply(3, true), false);
+    finish();
+    await job;
+    assert.equal(temp(1, 2), 70);
+    assert.equal(chartNewest(), false);
+    assert.doesNotMatch(message, /Updated|New temps|checked just now/);
+    assert.match(message, /saved|confirm/i);
+  },
+  async olderLiveReply() {
+    await openChart(3, true);
+    const job = refreshAll();
+    pending.shift()(reply(2));
+    finish();
+    await job;
+    assert.equal(temp(1, 2), 70);
+    assert.doesNotMatch(message, /reach the server|Updated|New temps/);
+    assert.match(message, /saved|confirm/i);
+  },
+  async clockSetBack() {
+    await openChart(2);
+    assert.equal(chartNewest(), true);
+    now -= 36e5;
+    assert.equal(chartNewest(), false);
+    await refresh(reply(2));
+    assert.equal(chartNewest(), true);
+    assert.equal(chartOkAt, now);
+  },
+  async sameDayStartAndUpdate() {
+    now = Date.parse('2029-01-03T01:00Z');
+    await openChart(3);
+    assert.equal(tempsLook().days, 0);
+    assert.equal(chartNewest(), true);
+    const job = refreshAll();
+    pending.shift()(Response.json({...chart(4), built: new Date().toISOString()}));
+    finish();
+    await job;
+    assert.equal(todayTemp()(1, 2), 75);
+    assert.match(message, /Updated.*New temps/);
+  },
   async savedStart() {
     await openChart(2, true);
     assert.equal(temp(1, 2), 65);
