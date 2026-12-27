@@ -110,7 +110,9 @@ const saved = body => Response.json(body, {headers:{'X-SFC-Saved':'1'}});
       assert.ok(chartOkAt);
       assert.equal(starts, 1);
       assert.equal(draws, order === 'saved first' ? 2 : 1);
-      if (refreshFirst === (order === 'live first')) assert.equal((await calls[1]).ok, true);
+      if (refreshFirst === (order === 'live first')) {
+        assert.deepEqual(await calls[1], {ok:true, fresh:order !== 'same build'});
+      }
     }
   }
   console.log('Concurrent chart loads: 6/6');
