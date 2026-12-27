@@ -164,6 +164,33 @@ def more_tables():
     yield header.replace('lat', 'lat (South)') + row, 'Test', 'omit'
     yield header.replace('secondsN', 'sec N [arcsec]') + row.replace('N,27', 'N,60'), 'Test', 'omit'
 
+    # Separate degrees, minutes and fractional seconds. A direction may sit on
+    # either side of an axis, with or without punctuation.
+    pos = 29 + 11/60 + 30.5/3600, -(115 + 22/60 + 36.5/3600)
+    for north, west in [
+        ('Lat_N_Sec', 'Lon_W_Sec'), ('lat (N) sec', 'lon (W) sec'),
+        ('Lat (N) Seconds', 'Lon (W) Seconds'), ('Lat N Sec', 'Lon W Sec'),
+        ('N Latitude Seconds', 'W Longitude Seconds'),
+        ('Latitude (N) seconds', 'Longitude (W) seconds'),
+        ('Latitude (N) Seconds (″)', 'Longitude (W) Seconds (″)'),
+        ('Segundos de latitud norte', 'Segundos de longitud oeste'),
+        ('lat decimal seconds', 'lon decimal seconds'), ('lat dec sec', 'lon dec sec'),
+        ('lat sec decimal', 'lon sec decimal'), ('LatSecN.', 'LonSecW.'),
+    ]:
+        yield f'Name,lat,lat min,{north},lon,lon min,{west}\nTest,29,11,30.5,115,22,36.5', 'Test', pos
+    for north, west in [
+        ('Lat seconds N/S', 'Lon seconds E/W'), ('lat sec N/S', 'lon sec E/W'),
+        ('LatSec_N/S', 'LonSec_E/W'), ('lat.sec.d', 'lon.sec.d'),
+        ('lat (South) seconds', 'lon (East) seconds'), ('lat_W_sec', 'lon_N_sec'),
+        ('LatSec (DD)', 'LonSec (DD)'),
+    ]:
+        yield f'Name,lat,lat min,{north},lon,lon min,{west}\nTest,29,11,30.5,115,22,36.5', 'Test', 'check'
+    for heading in ['lat [South],lon', 'lat,lon [East]', 'lat [S],lon', 'lat,lon [E]',
+                    'latitud [sur],longitud', 'latitud,longitud [este]']:
+        yield f'Name,{heading}\nTest,29.111,115.222', 'Test', 'omit'
+    yield 'Name,lat [N],lon [W],Sector,Minimum depth\nTest,29.111,115.222,4,9', 'Test', (29.111, -115.222)
+    yield 'Name,lat,lat min,Lat_N_Sec,lon,lon min,Lon_W_Sec\nTest,29,11,60,115,22,36.5', 'Test', 'omit'
+
 
 def correct(r, name, want):
     if want == 'omit':
