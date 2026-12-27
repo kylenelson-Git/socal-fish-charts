@@ -4,6 +4,9 @@
  "timeout_s": 300,
  "lists": {
   "gate": [
+    "test_home_still_loading.py",
+    "test_maps_stay.py",
+    "test_small_faults_a.py",
    "test_now_clean.py",
    "test_pipeline_fixes.py",
    "test_past_currents.py",
