@@ -54,6 +54,11 @@ async def main():
         for _ in range(600):   # a plain poll
             if await pg.evaluate("document.body.dataset.ready === '1' && document.querySelectorAll('#line .hcell').length >= 4 && !document.querySelector('#ageChip').hidden"): break
             await asyncio.sleep(0.1)
+        # the buoys (data/now.json) and the tide come after the page is up, on a slow machine seconds after: until their cells are filled, 20 s at most. The checks decide
+        # (20 s is under the line's minute, so an app that doesn't redraw when they come still fails)
+        for _ in range(200):
+            if await pg.evaluate("(v => ['Wind', 'Waves', 'Tide'].every(k => v[k] && v[k] !== '—'))(Object.fromEntries([...document.querySelectorAll('#line .hcell')].map(c => [c.querySelector('.hlab').textContent, c.querySelector('.hval').textContent])))"): break
+            await asyncio.sleep(0.1)
         await asyncio.sleep(1)
         st = {0: await pg.evaluate(READ)}
         check("home_is_up_on_point_loma_with_its_four_cells", st[0]['cur'] == 'home' and set(st[0]['cells']) == {'Wind', 'Waves', 'Water', 'Tide'}, st[0])
