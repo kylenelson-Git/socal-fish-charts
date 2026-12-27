@@ -144,8 +144,8 @@ function withoutNeedles(d, w, h, limit) {
 }
 
 // Inclusive boxes [west, north, east, south] in sample coordinates. Blend the
-// opposing spans with weights that retain all measured edges. A span clipped
-// by the model can carry its remaining end across. Missing samples stay missing,
+// opposing spans with weights that retain all measured edges. A span with
+// an absent end can carry its remaining end across. Missing samples stay missing,
 // and interior readings never become edge controls.
 function ground({ d: raw, w, h, mx, doubt }) {
   const d = withoutNeedles(raw, w, h, mx * FT);
@@ -166,10 +166,13 @@ function ground({ d: raw, w, h, mx, doubt }) {
     }
   }
   const edge = (x, y) => {
-    if (x < 0 || x >= w || y < 0 || y >= h || striped[y * w + x] === 2) return NaN;
-    return d[y * w + x];
+    if (x < 0 || x >= w || y < 0 || y >= h) return null;
+    const i = y * w + x;
+    // An end inside another box cannot support a span in either direction.
+    if (striped[i] === 2) return NaN;
+    return Number.isFinite(d[i]) ? d[i] : null;
   };
-  const span = (a, b, t, clippedA, clippedB) => clippedA ? b : clippedB ? a : a * (1 - t) + b * t;
+  const span = (a, b, t) => a === null ? b : b === null ? a : a * (1 - t) + b * t;
   for (const [a, b, c, e] of boxes) {
     for (let y = Math.max(0, b); y <= Math.min(h - 1, e); y++) {
       const ty = (y - b) / (e - b), horizontal = ty * (1 - ty);
@@ -180,8 +183,8 @@ function ground({ d: raw, w, h, mx, doubt }) {
             x === a || x === c || y === b || y === e) continue;
         const tx = (x - a) / (c - a), vertical = tx * (1 - tx);
         const top = edge(x, b), bottom = edge(x, e);
-        const across = span(left, right, tx, a < 0, c >= w);
-        const down = span(top, bottom, ty, b < 0, e >= h);
+        const across = span(left, right, tx);
+        const down = span(top, bottom, ty);
         if (Number.isFinite(across) && Number.isFinite(down)) {
           depths[i] = (horizontal * across + vertical * down) / (horizontal + vertical);
         } else if (Number.isFinite(across) || Number.isFinite(down)) {
