@@ -12307,12 +12307,12 @@ function refreshAll() {
   const btns = $$('[data-refresh]'); btns.forEach(b => b.classList.add('spin'));
   refreshing = (async () => {
     if (navigator.onLine === false) { toast('No signal. Showing what’s saved on your phone.', 4000); return; }
-    toast('Refreshing…', 0); const t0 = Date.now();
+    toast('Refreshing…', 0); const t0 = Date.now(), duringStartup = !D && harborWave?.loads > 0;
     const [{ fresh, ok, older, conflict, data, previousDay }, newApp] = await Promise.all([refreshData(true), swCheck(), loadMarine(true), loadLive(true), loadForecast(true), loadTides()]);
     if (conflict) { toast('The charts differ despite the same update time. Keeping the chart on this phone.', 5000); return; }
     if (ok && data !== D) { toast('The chart changed during refresh. Showing the latest chart saved on this phone.', 5000); return; }
     if (older) { toast('The server sent an older chart. Keeping the newer one on this phone.', 5000); return; }
-    if (!ok) { toast('Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.', 5000); return; }
+    if (!ok) { toast(duringStartup ? 'Couldn’t complete this refresh. Try again in a minute.' : 'Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.', 5000); return; }
     fbFlush(); tidePrefetch(); crewPoll(true);
     if (newApp) { toast('Getting the newest version of the app…', 6000); return; }   // it reloads itself when ready
     // fixes-data (Dec 14): the build names its day when it isn't today's, and only what loaded this time is "checked just now"
