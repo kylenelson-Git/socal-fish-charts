@@ -432,6 +432,13 @@ function attach(A) {
       // Change only the clock flag. Current checkpoints reserve its byte even at full quota.
       const marked = { ...k, ahead: 1 };
       D.unsaved = !A.keep(marked);
+      if (D.unsaved && k.ahead === undefined && (k.run === false || k.more === false)) {
+        // Old checkpoints wrote both booleans. Missing fields already read as false.
+        // The omitted default leaves room for the clock flag even at quota.
+        if (k.run === false) delete marked.run;
+        if (k.more === false) delete marked.more;
+        D.unsaved = !A.keep(marked);
+      }
       if (!changed && !D.unsaved) D.saved = JSON.stringify(marked);
       return;
     }
@@ -473,6 +480,9 @@ function attach(A) {
       if (own && (k.seen > was.watch.seen || !knowsLastFix(was.watch, k))) {
         const savedWatch = Watch.from(k);
         if (savedWatch) was = { ...restoredCard(k, savedWatch), watch: savedWatch };
+      } else if (own && k.ahead === 1 && k.seen === was.watch.seen && k.now?.[k.now.length - 1]?.t === k.seen) {
+        // The same position stays historical even when this tab never saw the rollback.
+        was.watch.ahead = k.seen;
       }
       // A legacy record has no marker slot. Ending it can free that slot in a full store.
       if (!A.keepOwner(marker) && !(own && A.keep(null) && A.keepOwner(marker))) {
