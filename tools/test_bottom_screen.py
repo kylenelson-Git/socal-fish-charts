@@ -545,15 +545,19 @@ LAYER_VIEW = """
     const prepared = layer.prepare(grid);
     const stage = document.createElement('div');
     const canvas = document.createElement('canvas');
-    const overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const overlay = document.createElement('canvas');
     const labels = document.createElement('div');
     stage.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#12202a';
-    overlay.setAttribute('width', '390'); overlay.setAttribute('height', '844');
-    labels.style.cssText = overlay.style.cssText = 'position:absolute;inset:0';
+    overlay.width = 390;
+    overlay.height = 844;
+    labels.style.cssText = 'position:absolute;inset:0';
+    overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none';
     stage.append(canvas, overlay, labels);
     document.body.append(stage);
     let offset = 0, point;
+    const pose = {turn: 30, tilt: 34, zoom: 1, x: (grid.w - 1) / 2, y: (grid.h - 1) / 2};
     const view = {
+        look: () => ({...pose}),
         at: (x, y) => ({x: 36 + x * 42 + offset, y: 160 + y * 72,
             hidden: x > 4.5 && x < 5.5, out: x > 5.5}),
         pick: () => point,
@@ -567,7 +571,7 @@ LAYER_VIEW = """
                 text: name.textContent, transform: name.style.transform,
             }));
         },
-        turn() { offset = 20; draw(); },
+        turn() { offset = 20; pose.turn = 60; draw(); },
         pick(x, y) { point = {x, y}; return mounted.pick(70, 250); },
     };
 }
