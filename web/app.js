@@ -3110,7 +3110,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // by: 'boat' or 'map', f: the water's °F then, cu: { kn, dir } the current then, s: [{ t, lat, lon }] each time it was seen again }
 const PD_STOP = 48, PD_STEP = 18e5, PD_BRIDGE = 6;   // hours until it stops guessing; the path's step (ms); how long a hole in the radar is bridged (hours)
 // how far off the middle can be, in nautical miles, by the hours since it was seen: carried on the forecast alone, and on measured current up to the last few hours
-const PD_FC = [[0, .4], [3, 1.1], [4, 1.23], [6, 1.9], [12, 3.7], [24, 6.7], [36, 9.8], [48, 13.1]], PD_MEAS = [[0, .4], [6, 1.8], [12, 3.1], [24, 5.3], [36, 7.3], [48, 9.2]];
+// The card rounds to 3 hours until 3½. Round the measured radius there up to 1.22 nm for the forecast.
+const PD_FC = [[0, .4], [3, 1.1], [3.5, 1.22], [4, 1.23], [6, 1.9], [12, 3.7], [24, 6.7], [36, 9.8], [48, 13.1]], PD_MEAS = [[0, .4], [6, 1.8], [12, 3.1], [24, 5.3], [36, 7.3], [48, 9.2]];
 let paddies = keptOpen('paddies', { get: () => paddies, show: () => pdDraw() });
 let pdSel = null, pdPast = null, pdPastT = 0, pdPastN = -Infinity, pdSig = null;   // pdSel: the open card, { id, more, put }; pdPast: the measured hours the marks go by (a new build empties PAST, these stay until newer ones are here)
 const pdRuns = new Map(), pdShapes = new Map(), paddyL = L.layerGroup(), pdInk = L.svg({ pane: 'paddy', padding: .3 });
