@@ -124,19 +124,25 @@ async def exercise(context, picture):
     assert not await save(a)
     before = await a.evaluate(LOG)
     assert before["notes"] == "At sunrise"
-    # Retry the absent layer so its real warning is showing during the question.
-    await b.dispatch_event("#lMpa", "change")
+    # Trigger a fresh warning immediately before Save. Check it while visible,
+    # before the other measurements and the wait for the double-tap guard.
+    async with b.expect_response("**/data/mpa.json*") as retry:
+        await b.dispatch_event("#lMpa", "change")
+    assert (await retry.value).status == 404
     await b.wait_for_function("() => !document.querySelector('#toast').hidden && document.querySelector('#toast').innerText.includes('MPAs')")
     asked = await save(b)
     stored = await a.evaluate(LOG)
     assert asked and stored == before, f"Second save asked={asked}, stored notes={stored['notes']!r}"
+    assert await b.is_visible("#toast") and "MPAs" in await b.inner_text("#toast")
+    await visible_question(b)
+    if picture:
+        path = Path(picture)
+        await b.screenshot(path=path.with_stem(path.stem + "-notice"))
     assert await b.input_value("#lfNotes") == "After lunch"
     question = await b.inner_text("#lfAskT")
     assert "?" in question and len(question.split()) < 15, question
     assert len((await b.inner_text("#lfAsk")).split()) < 15
     await settle(b)
-    assert await b.is_visible("#toast") and "MPAs" in await b.inner_text("#toast")
-    await visible_question(b)
     await b.click("#lfClose")
     await b.wait_for_selector("#logForm", state="hidden")
     assert await b.evaluate(LOG) == before
