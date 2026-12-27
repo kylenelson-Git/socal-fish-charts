@@ -59,7 +59,9 @@ async def main():
         # one shape added to a resting sheet shows at once, moved off it rests again, moved back it returns, taken away it rests
         for kind in ('svg', 'canvas'):
             await see(*OPEN)
-            r = await pg.evaluate("""async kind => { const m = sfcT.map, c = m.getCenter(), R = L[kind]({ pane: 'lines', padding: .2 }), wait = ms => new Promise(r => setTimeout(r, ms)), out = [];
+            r = await pg.evaluate("""async kind => { const m = sfcT.map, c = m.getCenter(), R = L[kind]({ pane: 'lines', padding: .2 }), out = [];
+              // after the time asked for, until the redraw and the rest that were already on their way have run (a slow machine is late with both), 5 s at most
+              const nap = ms => new Promise(r => setTimeout(r, ms)), wait = async ms => { await nap(ms); for (let i = 0; i < 100 && (R._redrawRequest || R._restT); i++) await nap(50); };
               const far = L.polyline([[30, -121], [30.1, -121]], { renderer: R }).addTo(m), on = () => { const a = R._container, b = a.getBoundingClientRect(); return b.width > 100 && (kind === 'svg' || a.width > 100); };
               const ink = () => { const a = R._container; return kind === 'svg' ? !!a.querySelector('path[d]:not([d="M0 0"])') : !!a.width && a.getContext('2d').getImageData(0, 0, a.width, a.height).data.some(v => v); };
               await wait(250); out.push(on()); const l = L.polyline([[c.lat, c.lng], [c.lat + .002, c.lng + .002]], { renderer: R }).addTo(m); await wait(250); out.push(on() && ink());
