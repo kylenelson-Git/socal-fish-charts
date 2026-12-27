@@ -2,7 +2,7 @@
    CFG.pages.log off none of it applies. Every color comes from the --pg-* tokens in home.css (the color styles redefine those
    only); tools/test_logbook.py fails on a raw color here. */
 #hlog { position: fixed; inset: 0; z-index: 1100; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; background: var(--pg-page); color: var(--pg-ink);
-  padding: calc(12px + var(--safe-t, 0px)) calc(16px + var(--safe-r, 0px)) calc(28px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
+  padding: calc(12px + var(--safe-content-top, 0px)) calc(16px + var(--safe-r, 0px)) calc(28px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
   font-family: 'Barlow', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-weight: 500; }
 #hlog[hidden], #hlog [hidden] { display: none !important; }
 body.hbarup #hlog { padding-bottom: calc(92px + var(--safe-b, 0px)); }

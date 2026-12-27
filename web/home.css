@@ -31,7 +31,7 @@
 /* ---------- Home ---------- */
 #home { position: fixed; inset: 0; z-index: 5000; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
   background: var(--hbg); color: var(--hink);
-  padding: calc(12px + var(--safe-t, 0px)) calc(16px + var(--safe-r, 0px)) calc(24px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
+  padding: calc(12px + var(--safe-content-top, 0px)) calc(16px + var(--safe-r, 0px)) calc(24px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
   display: flex; flex-direction: column; gap: 14px; }
 #home > * { flex-shrink: 0; max-width: 640px; width: 100%; margin: 0 auto; }
 .hhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
@@ -155,7 +155,7 @@ html[data-sd] .hhead { justify-content: flex-start; } html[data-sd] .hhead #port
 .hstyle .hin { align-items: center; justify-content: center; }
 .hstyle svg, .hsmenu svg { flex: none; fill: none; stroke: var(--hink); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .hstyle svg .fill, .hsmenu svg .fill { fill: var(--hink); }
-.hsmenu { position: absolute; z-index: 20; top: calc(64px + var(--safe-t, 0px)); right: calc(16px + var(--safe-r, 0px)); left: auto; width: min(380px, calc(100% - 32px - var(--safe-l, 0px) - var(--safe-r, 0px)));
+.hsmenu { position: absolute; z-index: 20; top: calc(64px + var(--safe-content-top, 0px)); right: calc(16px + var(--safe-r, 0px)); left: auto; width: min(380px, calc(100% - 32px - var(--safe-l, 0px) - var(--safe-r, 0px)));
   margin: 0; padding: 8px 0; background: var(--hraised); color: var(--hink); border: var(--hedge) solid var(--hline); box-shadow: var(--hmenu-shadow); }
 .hsmenu[hidden] { display: none; }
 #home > .hsmenu { max-width: none; margin: 0; width: min(380px, calc(100% - 32px - var(--safe-l, 0px) - var(--safe-r, 0px))); }
@@ -205,7 +205,7 @@ html[data-sd] #hlog .hlogtabs button.on { text-decoration: underline 3px; text-u
 
 /* ---------- the port picker: the one-time question on a new phone, and the port button's ---------- */
 #ports { position: fixed; inset: 0; z-index: 5100; overflow-y: auto; overscroll-behavior: contain; background: var(--hbg); color: var(--hink);
-  padding: calc(16px + var(--safe-t, 0px)) calc(16px + var(--safe-r, 0px)) calc(24px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px)); }
+  padding: calc(16px + var(--safe-content-top, 0px)) calc(16px + var(--safe-r, 0px)) calc(24px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px)); }
 #ports > * { max-width: 640px; margin-left: auto; margin-right: auto; }
 #ports .hphead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 #ports h2 { outline: none; margin: 0; font-family: var(--hhead); font-size: 24px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
@@ -360,7 +360,7 @@ body.pgframe button.pname .phome svg { fill: none; stroke: currentColor; stroke-
 
 /* the page: Home's look, the section's own title, its tabs, then its cards */
 #hpage { position: fixed; inset: 0; z-index: 1100; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; background: var(--pg-page); color: var(--pg-ink);
-  padding: calc(12px + var(--safe-t, 0px)) calc(16px + var(--safe-r, 0px)) calc(28px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
+  padding: calc(12px + var(--safe-content-top, 0px)) calc(16px + var(--safe-r, 0px)) calc(28px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
   font-family: 'Barlow', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-weight: 500;
   /* the old panel's own colors, turned to the page's: its parts draw with these (app.css) */
   --ink: var(--pg-ink); --sub: var(--pg-ink-2); --line: var(--pg-line); --panel: var(--pg-panel); --chip: var(--pg-chip); }
@@ -608,7 +608,7 @@ html[data-sd="nv"] :is(#sheet, .card, #logForm, #fbForm) input[type=radio]:check
    CFG.pages.settings off none of it applies. Colors: the --pg-* tokens only (tools/test_pages.py fails on a raw color here). */
 body.hseton > #setCard { display: none !important; }   /* (its parts are on the page; app.js still opens and closes it, which is how home.js knows where to go back to) */
 #hset { position: fixed; inset: 0; z-index: 1100; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; background: var(--pg-page); color: var(--pg-ink);
-  padding: calc(12px + var(--safe-t, 0px)) calc(16px + var(--safe-r, 0px)) calc(28px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
+  padding: calc(12px + var(--safe-content-top, 0px)) calc(16px + var(--safe-r, 0px)) calc(28px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
   font-family: 'Barlow', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-weight: 500; }
 #hset[hidden], #hset [hidden] { display: none !important; }
 body.hbarup #hset { padding-bottom: calc(92px + var(--safe-b, 0px)); }
@@ -690,7 +690,7 @@ html[data-sd="nv"] body:has(> #hset:not([hidden])) { will-change: transform; }
    keeps app.css's own look for its style (as today), out of its fixed spot over the map. Every rule is under #hgrp (or body.hgrpon, which
    pages.js sets only while the page is in), so with CFG.pages.groups off none of it applies. Colors: the --pg-* tokens only. */
 #hgrp { position: fixed; inset: 0; z-index: 1100; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; background: var(--pg-page); color: var(--pg-ink);
-  padding: calc(12px + var(--safe-t, 0px)) calc(16px + var(--safe-r, 0px)) calc(28px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
+  padding: calc(12px + var(--safe-content-top, 0px)) calc(16px + var(--safe-r, 0px)) calc(28px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
   font-family: 'Barlow', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-weight: 500; }
 #hgrp[hidden], #hgrp [hidden] { display: none !important; }
 body.hbarup #hgrp { padding-bottom: calc(92px + var(--safe-b, 0px)); }
