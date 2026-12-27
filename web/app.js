@@ -251,7 +251,7 @@ async function openBottom3D(latlng, name, source) {
       })));
     if (!current()) return;
     const host = { formatPosition: gps, openCredits: () => credShow(true), showGoTo: () => navHide(false) };
-    const selected = temp, data = {
+    const selected = temp, returnFocus = menu ? $('#modes [data-mode=gray]') : button, data = {
       getDepth: DL.get, doubt: FALSE_BOTTOM.slice(0, DL.DOUBT.length + 2).map(([s, n, w, e]) => [s, w, n, e]),
       depthText: (ft, uncertain) => uncertain ? 'Depth uncertain' : rdDeep(ft),
       inMexico, mexicoNote: MX_PERMIT, border: SP.boundary || [], mpaAt, areas: MPAS?.areas ?? null,
@@ -262,9 +262,9 @@ async function openBottom3D(latlng, name, source) {
         day: dayIdx != null ? lab(HIST.days[dayIdx].day) : tempsLook()?.day,
         credit: [D?.sharpVia, 'NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP'].filter(Boolean).join(', ')}
     };
-    const returnFocus = menu ? $('#modes [data-mode=gray]') : button;
     if (SFCBottomScreen.open({latlng, name, returnFocus, host, data}) && menu) optShow(false);
-  } catch {
+  } catch (error) {
+    if (['bottomlayer.js', 'bottom3d.js'].includes(error?.message)) delete bottomFiles[error.message];
     if (!current()) return;
     (menu ? button : button.parentElement).insertAdjacentHTML('afterend', `<div><span role="status" id="${id}Status">Couldn't open the 3-D view.</span>
       <button type="button" class="btn" id="${id}Retry">Try again</button></div>`);

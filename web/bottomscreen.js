@@ -155,6 +155,51 @@ function mapData(data) {
   return result;
 }
 
+function soundCell({d, w, h}, x, y) {
+  for (let j = Math.max(0, y - 1); j <= Math.min(y, h - 2); j++) {
+    for (let i = Math.max(0, x - 1); i <= Math.min(x, w - 2); i++) {
+      const k = j * w + i;
+      if (Number.isFinite(d[k]) && Number.isFinite(d[k + 1]) &&
+          Number.isFinite(d[k + w]) && Number.isFinite(d[k + w + 1])) return true;
+    }
+  }
+  return false;
+}
+
+// Compare great-circle distances using their half-angle sines. Only native
+// water samples supported by at least one complete cell can be destinations.
+const radians = Math.PI / 180, radius = 20 * 1852 / 6371000;
+function nearestWater(grid, center, doubt) {
+  const {d, w, h, lon0, lon1} = grid;
+  const cos = Math.cos(center.lat * radians);
+  const east = Float64Array.from({length: w}, (_, x) =>
+    Math.sin((lon0 + (lon1 - lon0) * x / (w - 1) - center.lng) * radians / 2) ** 2);
+  let best = Math.sin(radius / 2) ** 2, point;
+  for (let y = 0; y < h; y++) {
+    const {lat} = toLatLng(grid, 0, y);
+    const north = Math.sin((lat - center.lat) * radians / 2) ** 2;
+    if (north > best) continue;
+    const weight = cos * Math.cos(lat * radians);
+    for (let x = 0; x < w; x++) {
+      if (!(d[y * w + x] > 0)) continue;
+      const distance = north + weight * east[x];
+      if (distance > best || !soundCell(grid, x, y)) continue;
+      if (doubt.some(([l, t, r, b]) => x >= l && x <= r && y >= t && y <= b)) continue;
+      best = distance;
+      point = toLatLng(grid, x, y);
+    }
+  }
+  return point;
+}
+
+function span(grid) {
+  return Math.max((grid.w - 1) * grid.mx, (grid.h - 1) * grid.my);
+}
+
+function hasGaps(grid) {
+  return grid.missing > 0 || grid.d.includes(NaN);
+}
+
 function screenElement() {
   const root = document.createElement('section');
   root.id = 'b3dScreen';
@@ -207,7 +252,8 @@ function screenElement() {
 function open({latlng, name, returnFocus, host, data}) {
   if (active) return false;
   const terrain = window.SFCBottom3D;
-  if (!terrain || !window.SFCBottomLayer?.create) throw new Error('Terrain unavailable');
+  if (!['can', 'gather', 'skin', 'view'].every(key => typeof terrain?.[key] === 'function'))
+    throw new Error('bottom3d.js');
   capable ??= terrain.can();
   if (!capable) {
     const menu = document.getElementById('b3dMenu');
@@ -226,19 +272,27 @@ function open({latlng, name, returnFocus, host, data}) {
   }
 
   data = mapData(data);
+  const controller = new AbortController();
+  const {signal} = controller;
+  const layer = window.SFCBottomLayer?.create?.({terrain, data, signal, toSample, toLatLng});
+  if (!['prepare', 'paint', 'mount', 'setAreas', 'free'].every(key => typeof layer?.[key] === 'function')) {
+    controller.abort();
+    if (typeof layer?.free === 'function') layer.free();
+    throw new Error('bottomlayer.js');
+  }
   const root = screenElement();
   const find = selector => root.querySelector(selector);
   const stage = find('#b3dStage'), overlay = find('#b3dOverlay'), labels = find('#b3dLabels');
   const pin = find('#b3dPin'), status = find('#b3dStatus'), retry = find('#b3dRetry');
   const depth = find('#b3dDepth'), temp = find('#b3dTemp'), north = find('#b3dNorth');
   const back = find('#b3dBack'), credits = find('#b3dCredits'), goTo = find('#b3dGoTo');
-  const controller = new AbortController();
-  const {signal} = controller;
-  const layer = window.SFCBottomLayer.create({terrain, data, signal, toSample, toLatLng});
   const held = [];
   const toast = document.getElementById('toast');
   const toastHome = document.createComment('Map notice');
-  let grid, prepared, canvas, view, mounted, anchor;
+  let wide, grid, prepared, canvas, view, mounted, anchor;
+  let last, settle, loadingFine, tap, revision = 0, mode = 'depth';
+  let canRefine = true, outward = false;
+  const pointers = new Map(), pick = find('#b3dPick');
   let width, height, avoid = [], frame = 0;
   let closing = false, creditCard, creditHome;
   const resize = new ResizeObserver(layout);
@@ -259,6 +313,7 @@ function open({latlng, name, returnFocus, host, data}) {
     cancelAnimationFrame(frame);
     restoreCredits();
     releaseView();
+    wide = null;
     layer.free();
     if (toast) toastHome.replaceWith(toast);
     root.remove();
@@ -275,10 +330,18 @@ function open({latlng, name, returnFocus, host, data}) {
   }
 
   function releaseView() {
+    cancelFine();
+    cancelAnimationFrame(frame);
+    pointers.clear();
+    tap = null;
+    outward = false;
+    clearPick();
     mounted?.free();
     view?.free();
     canvas?.remove();
-    mounted = view = canvas = null;
+    mounted = view = canvas = grid = prepared = last = null;
+    overlay.replaceChildren();
+    labels.replaceChildren();
     pin.hidden = true;
   }
 
@@ -387,7 +450,8 @@ function open({latlng, name, returnFocus, host, data}) {
     credit.hidden = !thermal;
   }
 
-  function recolor(mode) {
+  function recolor(next) {
+    mode = next;
     if (!view || (mode === 'temp' ? temp : depth).getAttribute('aria-pressed') === 'true') return;
     const paint = layer.paint(grid, prepared, mode);
     view.skin(paint.image);
@@ -411,37 +475,203 @@ function open({latlng, name, returnFocus, host, data}) {
     frame = requestAnimationFrame(turn);
   }
 
+  function clearPick() {
+    pick.hidden = true;
+  }
+
+  function cancelFine() {
+    clearTimeout(settle);
+    revision++;
+  }
+
+  function scheduleFine() {
+    cancelFine();
+    if (!view || grid !== wide || !canRefine || pointers.size || view.look().zoom <= 3) return;
+    const token = revision;
+    settle = setTimeout(() => refine(token), 500);
+  }
+
+  function moved() {
+    if (!mounted || signal.aborted) return;
+    const next = view.look();
+    if (last && ['turn', 'tilt', 'zoom', 'x', 'y'].some(key => next[key] !== last[key])) {
+      clearPick();
+      if (next.zoom > last.zoom) canRefine = true;
+      const edge = next.x <= 0 || next.y <= 0 || next.x >= grid.w - 1 || next.y >= grid.h - 1;
+      if (grid !== wide && next.zoom <= 1 && (edge || next.zoom < last.zoom)) outward = true;
+      last = next;
+      if (outward && !pointers.size) return widen();
+      scheduleFine();
+    }
+    render();
+  }
+
+  function camera() {
+    const {x, y, turn, tilt, zoom} = view.look();
+    const hit = view.pick(width / 2, height / 2);
+    return {turn, tilt, target: toLatLng(grid, x, y), distance: span(grid) / zoom,
+      middle: hit && toLatLng(grid, hit.x, hit.y)};
+  }
+
+  function aim(saved) {
+    const {turn, tilt, target, distance, middle} = saved;
+    const zoom = span(grid) / distance;
+    view.look({turn, tilt, zoom, ...toSample(grid, target)});
+    // The screen midpoint is below the optical axis. Keep its ground point
+    // stable when a change in resolution or the minimum zoom shifts it.
+    if (!middle) return;
+    const goal = toSample(grid, middle);
+    for (let i = 0; i < 3; i++) {
+      const hit = view.pick(width / 2, height / 2);
+      if (!hit) break;
+      const dx = goal.x - hit.x, dy = goal.y - hit.y;
+      if (Math.hypot(dx, dy) < .01) break;
+      const {x, y} = view.look();
+      view.look({x: x + dx, y: y + dy});
+    }
+  }
+
+  function mountGrid(next, prep, saved) {
+    const focused = canvas && document.activeElement === canvas;
+    releaseView();
+    grid = next;
+    prepared = prep;
+    const paint = layer.paint(grid, prepared, mode);
+    canvas = document.createElement('canvas');
+    canvas.id = 'b3dCanvas';
+    stage.prepend(canvas);
+    anchor = toSample(grid, latlng);
+    view = terrain.view(canvas, {...grid, stretch: 6, doubt: prepared.doubt, skin: paint.image, onmove: moved});
+    if (saved) aim(saved);
+    last = view.look();
+    const result = layer.mount({canvas, view, grid, prepared, overlay, labels});
+    if (!['render', 'pick', 'free'].every(key => typeof result?.[key] === 'function')) {
+      if (typeof result?.free === 'function') result.free();
+      throw new Error('Invalid terrain overlay');
+    }
+    mounted = result;
+    layout();
+    if (focused) canvas.focus({preventScroll: true});
+    showKey(paint.key, mode);
+    const scale = find('#b3dScale');
+    scale.textContent = `Heights stretched 6 times · about ${grid === wide ? 40 : 10} nm across`;
+    scale.hidden = false;
+    status.hidden = !hasGaps(grid);
+    status.textContent = status.hidden ? '' : 'Some depths are missing.';
+  }
+
+  function failed() {
+    releaseView();
+    wide = null;
+    status.hidden = false;
+    status.textContent = "Couldn't open the 3-D view.";
+    retry.hidden = false;
+    find('#b3dScale').hidden = find('#b3dKey').hidden = true;
+    depth.disabled = temp.disabled = north.disabled = true;
+  }
+
+  function restoreWide(saved) {
+    canRefine = false;
+    try { mountGrid(wide, layer.prepare(wide), saved); }
+    catch { failed(); }
+  }
+
+  function widen() {
+    if (view && grid !== wide && !pointers.size) restoreWide(camera());
+  }
+
+  async function refine(token) {
+    if (loadingFine) await loadingFine.catch(() => {});
+    if (signal.aborted || token !== revision || !view || grid !== wide) return;
+    const saved = camera();
+    const {lat, lng} = saved.target;
+    let next, prep;
+    try {
+      loadingFine = terrain.gather({get: data.getDepth, lat, lon: lng, nm: 10});
+      next = await loadingFine;
+      if (signal.aborted || token !== revision || !next.d.some(Number.isFinite)) return;
+      prep = layer.prepare(next);
+      if (prep.allUncertain) {
+        status.hidden = false;
+        status.textContent = 'Depth uncertain throughout the closer view.';
+        return;
+      }
+    } catch {
+      return;
+    } finally {
+      loadingFine = null;
+    }
+    try { mountGrid(next, prep, saved); }
+    catch { restoreWide(saved); }
+  }
+
+  async function gather(center, nm = 40, z) {
+    const result = await terrain.gather({get: data.getDepth, lat: center.lat, lon: center.lng, nm, z});
+    if (signal.aborted || !result.d.some(Number.isFinite)) throw new Error('No depths');
+    return result;
+  }
+
+  async function menuWater(initial) {
+    const {x, y} = toSample(initial, latlng);
+    const feet = initial.d[Math.round(y) * initial.w + Math.round(x)];
+    if (!(feet <= 0)) return latlng;
+    let point = nearestWater(initial, latlng, layer.prepare(initial).doubt);
+    // The outer sample centers can fall just inside the 20 nm circle.
+    // Extend the search on the same sample lattice if the edge can matter.
+    const edge = Math.min(x, y, initial.w - 1 - x, initial.h - 1 - y) - 2;
+    if (point) {
+      const pos = toSample(initial, point);
+      if (Math.hypot(pos.x - x, pos.y - y) < edge * .98) return point;
+    }
+    const lat = Math.abs(latlng.lat);
+    const meters = 6378137 * Math.cos(lat * radians);
+    const reach = meters * (mercator(lat + radius / radians) - mercator(lat));
+    const z = Math.round(Math.log2(2 * Math.PI * meters / (256 * initial.mx)));
+    const extended = await gather(latlng, 2 * (reach + 2 * initial.mx) / 1852, z);
+    point = nearestWater(extended, latlng, layer.prepare(extended).doubt);
+    if (!point && hasGaps(extended)) throw new Error('Incomplete depths');
+    return point;
+  }
+
   async function load() {
     status.hidden = false;
     retry.hidden = true;
     status.textContent = 'Loading the bottom…';
     depth.disabled = temp.disabled = north.disabled = true;
     try {
-      grid = await terrain.gather({get: data.getDepth, lat: latlng.lat, lon: latlng.lng, nm: 40});
-      if (signal.aborted) return;
-      if (!grid.d.some(Number.isFinite)) throw new Error('Empty depth grid');
+      wide = await gather(latlng);
+      if (returnFocus?.matches('[data-mode="gray"]')) {
+        const point = await menuWater(wide);
+        if (signal.aborted) return;
+        if (!point) {
+          wide = null;
+          status.textContent = 'Move the map over the water first.';
+          return;
+        }
+        if (point !== latlng) {
+          const partial = hasGaps(wide);
+          wide = await gather(point);
+          if (partial) wide.missing ||= 1;
+          latlng = point;
+          find('#b3dPlace').textContent = host.formatPosition(point);
+        }
+      }
     } catch {
       if (signal.aborted) return;
+      wide = null;
       status.textContent = navigator.onLine ? 'No depths here right now.' : 'No depths saved for this place.';
       retry.hidden = false;
       return;
     }
 
     try {
-      prepared = layer.prepare(grid);
-      if (prepared.allUncertain) {
+      const prep = layer.prepare(wide);
+      if (prep.allUncertain) {
+        wide = null;
         status.textContent = 'Depth uncertain throughout this view.';
         return;
       }
-      const paint = layer.paint(grid, prepared, 'depth');
-      canvas = document.createElement('canvas');
-      canvas.id = 'b3dCanvas';
-      stage.prepend(canvas);
-      anchor = toSample(grid, latlng);
-      view = terrain.view(canvas, {...grid, stretch: 6, doubt: prepared.doubt, skin: paint.image, onmove: render});
-      mounted = layer.mount({canvas, view, grid, prepared, overlay, labels});
-      layout();
-      showKey(paint.key, 'depth');
+      mountGrid(wide, prep);
       depth.disabled = north.disabled = false;
       temp.disabled = !data.temp;
       if (!data.temp) {
@@ -449,16 +679,7 @@ function open({latlng, name, returnFocus, host, data}) {
         reason.textContent = "The water temperature map hasn't loaded.";
         reason.hidden = false;
       }
-      const scale = find('#b3dScale');
-      scale.textContent = 'Heights stretched 6 times · about 40 nm across';
-      scale.hidden = false;
-      status.hidden = !grid.missing && !grid.d.some(Number.isNaN);
-      status.textContent = status.hidden ? '' : 'Some depths are missing.';
-    } catch {
-      releaseView();
-      status.textContent = "Couldn't open the 3-D view.";
-      retry.hidden = false;
-    }
+    } catch { failed(); }
   }
 
   async function requestAreas() {
@@ -481,7 +702,64 @@ function open({latlng, name, returnFocus, host, data}) {
   depth.onclick = () => recolor('depth');
   temp.onclick = () => recolor('temp');
   north.onclick = faceNorth;
-  stage.onpointerdown = () => cancelAnimationFrame(frame);
+  // Observe gestures after the terrain handles its own capture and camera.
+  function pinchSpan() {
+    const [a, b] = pointers.values();
+    return b && Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  }
+
+  function zoomIntent(out) {
+    if (!view) return;
+    if (!out) {
+      outward = false;
+      if (!canRefine) {
+        canRefine = true;
+        scheduleFine();
+      }
+    } else if (grid !== wide && view.look().zoom <= 1) {
+      outward = true;
+      widen();
+    }
+  }
+
+  stage.onwheel = event => {
+    if (event.target === canvas && event.deltaY) zoomIntent(event.deltaY > 0);
+  };
+  stage.onkeydown = event => {
+    if (event.target === canvas && event.defaultPrevented && ['-', '+', '='].includes(event.key))
+      zoomIntent(event.key === '-');
+  };
+  stage.onpointerdown = event => {
+    if (event.target !== canvas || event.button !== 0) return;
+    cancelAnimationFrame(frame);
+    cancelFine();
+    pointers.set(event.pointerId, event);
+    tap = pointers.size === 1 ? event : null;
+  };
+  stage.onpointermove = event => {
+    if (!pointers.has(event.pointerId)) return;
+    const before = pinchSpan();
+    pointers.set(event.pointerId, event);
+    if (before && before !== pinchSpan()) zoomIntent(pinchSpan() < before);
+    if (tap && Math.hypot(event.clientX - tap.clientX, event.clientY - tap.clientY) > 6) tap = null;
+  };
+  stage.onpointerup = stage.onpointercancel = stage.onlostpointercapture = event => {
+    if (!pointers.delete(event.pointerId)) return;
+    const start = tap;
+    tap = null;
+    if (pointers.size) return;
+    if (outward) return widen();
+    scheduleFine();
+    if (!start || event.type !== 'pointerup' || event.timeStamp - start.timeStamp >= 450 ||
+        Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 6) return;
+    const box = canvas.getBoundingClientRect();
+    const hit = mounted.pick(event.clientX - box.left, event.clientY - box.top);
+    pick.hidden = !hit;
+    if (hit) {
+      find('#b3dPickTitle').textContent = hit.title;
+      find('#b3dPickText').textContent = hit.text;
+    }
+  };
 
   const originURL = location.href;
   history.pushState({...history.state, bottom3d: true}, '', originURL);
