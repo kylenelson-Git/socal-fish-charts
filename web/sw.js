@@ -25,10 +25,10 @@ async function readAll(r, alive) {   // the whole answer; alive() at every piece
   const b = new Uint8Array(n); n = 0; for (const v of got) { b.set(v, n); n += v.length; } return b;
 }
 const plain = (r, b) => { const h = new Headers(r.headers); h.delete('Content-Encoding'); h.delete('Content-Length'); return new Response(b, { status: r.status, statusText: r.statusText, headers: h }); };
-function good(path, r, b) {   // what came is what was asked for: not a login page in a file's place, and data that can be read
+function good(path, r, b, chart) {   // what came is what was asked for: not a login page in a file's place, and data that can be read
   if (/^text\/html\b/i.test(r.headers.get('Content-Type') || '') && !/(\/|\.html|\/[^/.]+)$/.test(path)) return false;
   if (/(\/|\/index\.html)$/.test(path) && !text(b).includes('app.js')) return false;   // the app's own page names its scripts, a login page doesn't
-  if (path.endsWith('.json')) try { JSON.parse(new TextDecoder().decode(b)); } catch (e) { return false; }
+  if (path.endsWith('.json')) try { const j = JSON.parse(text(b)); if (chart) chart.built = Date.parse(j?.built); } catch (e) { return false; }
   return b.length > 0;
 }
 function getter(cache) {   // whole files, or an error; nothing at all arriving for 30 seconds ends every request of this getter
@@ -54,7 +54,7 @@ async function newSet(cur) {   // every file fresh from the server (cache: 'relo
   const work = async todo => {
     for (let f; (f = todo.shift());) {
       if (await c.match(at(f).href)) continue;
-      if (f === 'data/app.json') { const r = await (await caches.open(DATA)).match(at(f).href, { ignoreSearch: true }); if (r) { await put(f, r, await bytes(r)); continue; } }   // (each opening asks for the day's chart anyway)
+      if (f === 'data/app.json') { const r = await lastChart(at(f).href); if (r) { await put(f, r, await bytes(r)); continue; } }   // (each opening asks for the day's chart anyway)
       if (PIC.test(f)) { const o = await old(f); if (o && o.b.length === await size(f)) { await put(f, o.r, o.b); continue; } }   // a picture or font of the same size is the same one: not fetched again
       const x = await get(f); await put(f, x.r, x.b);
     }
@@ -95,12 +95,64 @@ const recheck = () => checking || (checking = (async () => {
 async function shellHit(req) { const cur = await using(), ks = await caches.keys(); for (const k of cur ? [cur.k, ...ks.filter(k => k !== cur.k)] : ks) if (k !== PUSH) { const hit = await (await caches.open(k)).match(req, { ignoreSearch: true }); if (hit) return hit; } return undefined; }   // v0.23: each code group's key and name, left here by the page while notifications are on, so a push can say who wrote what
 const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov', 'basemap.nationalmap.gov'];   // not Esri's imagery: its terms allow offline use only through Esri's own packages, so its tiles are never kept
 
+// Older versions saved each query separately. Look at all of them and at the chart saved with the app.
+async function storedChart(req) {
+  let best;
+  const ks = await caches.keys();
+  for (const k of [DATA, ...ks.filter(k => k.startsWith('sfc-shell-v'))]) {
+    if (!ks.includes(k)) continue;
+    const c = await caches.open(k);
+    let pick;
+    // Read one body at a time. Keep just the winning key, not a clone of every chart.
+    for (const q of await c.keys(req, { ignoreSearch: true })) {
+      const r = await c.match(q); if (!r) continue;
+      let built;
+      try { built = Date.parse((await r.json())?.built); }
+      catch (e) { if (e.name === 'SyntaxError') continue; throw e; }
+      if (!pick || built > pick.built || (!Number.isFinite(pick.built) && Number.isFinite(built))) pick = { k, c, q, built };
+    }
+    // A single undated data file still takes precedence over the copy from install.
+    if (pick && (!best || pick.built > best.built)) best = pick;
+  }
+  return best;
+}
+async function lastChart(key) {
+  const best = await storedChart(key);
+  if (!best) return;
+  // Another tab may have folded the older query into the canonical URL while we checked the shell.
+  return await best.c.match(best.q) || (await caches.open(DATA)).match(key);
+}
+async function putChart(key, r) {
+  const c = await caches.open(DATA);
+  await c.put(key, r);   // only after this succeeds can we drop the old copies
+  for (const q of await c.keys(key, { ignoreSearch: true })) if (q.url !== key) await c.delete(q);
+}
+// All tabs share one worker. Serialize the comparison AND write, never the downloads.
+// To roll back, publish the earlier readings again with a later build time.
+let chartWrites = Promise.resolve();
+function saveChart(key, r, built) {
+  return chartWrites = chartWrites.then(async () => {
+    if (built < (await storedChart(key))?.built) return;
+    await putChart(key, r);
+  }).catch(() => {});   // a full phone still gets the network answer and can try again next time
+}
+
 // install: the whole set, or nothing (the browser asks again at the next opening, and the version before stays in use, whole)
 self.addEventListener('install', e => e.waitUntil(using().then(newSet).then(() => { usingP = null; takeOver(); return self.skipWaiting(); })));
 // Chrome now and then forgets the request when the install ends while the page is still busy loading: the new worker then waits although nothing holds it. So it is made again a few times.
 function takeOver() { for (const s of [1, 2, 4, 8, 15]) setTimeout(() => { if (self.registration.waiting) self.skipWaiting().catch(() => {}); }, s * 1000); }
 self.addEventListener('activate', e => e.waitUntil(Promise.all([caches.keys(), using()])   // drops old caches, including v0.1's opaque tile cache
-  .then(([ks, cur]) => Promise.all(ks.filter(k => ![...(cur ? [cur.k] : [SHELL, SPARE]), DATA, TILES, KEEP, KEEP_ALL, OCR, PUSH].includes(k)).map(k => caches.delete(k))))
+  .then(async ([ks, cur]) => {
+    const drop = ks.filter(k => ![...(cur ? [cur.k] : [SHELL, SPARE]), DATA, TILES, KEEP, KEEP_ALL, OCR, PUSH].includes(k));
+    if (drop.some(k => k.startsWith('sfc-shell-v'))) {
+      const key = at('data/app.json').href, best = await storedChart(key);
+      if (best && drop.includes(best.k)) {
+        try { await putChart(key, await best.c.match(best.q)); }
+        catch (e) { drop.splice(drop.indexOf(best.k), 1); }   // if full, keep the set with the chart
+      }
+    }
+    return Promise.all(drop.map(k => caches.delete(k)));
+  })
   // v0.6.7 loads relief as JPEG: the old PNG relief tiles (about 10x bigger) will never be asked for again
   .then(() => caches.open(TILES)).then(c => c.keys().then(ks => Promise.all(ks.filter(r => r.url.includes('DEM_global_mosaic_hillshade') && r.url.includes('format=png')).map(r => c.delete(r)))))
   .catch(() => {})
@@ -142,7 +194,8 @@ self.addEventListener('fetch', e => {
     // v0.18.4: the last good copy comes from the data cache first (the copy saved at install can be older), and a network that
     // hasn't answered in 9 seconds (a weak signal offshore) gives way to it, as in the iPhone app; the answer, if it ever comes,
     // still updates the saved copy for next time. With no saved copy there's nothing to fall back on, so it keeps waiting.
-    const last = () => caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true })).then(saved);
+    const chart = u.pathname.endsWith('/data/app.json') && { key: u.origin + u.pathname };
+    const last = () => chart ? chartWrites.then(() => lastChart(chart.key)).then(saved) : caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true })).then(saved);
     // O2: the answer counts once all of it is here. The 9 seconds start over with every piece that arrives, so a slow download gets through and one that stops doesn't.
     // Once one file has given way, the others asked for in the next minute wait 3 seconds: the day's chart is asked for first, and the rest after it.
     let done, t = 0; const answer = new Promise(ok => { done = ok; });
@@ -151,8 +204,8 @@ self.addEventListener('fetch', e => {
     const net = fetch(req).then(async r => {
       if (!r.ok) return await last() || r;   // a server hiccup (404/500 during a deploy) never replaces the last good copy
       alive(); const b = await readAll(r, alive);
-      if (!good(u.pathname, r, b)) throw new Error('not the data');   // a login page, or an answer cut short: never kept
-      const cp = plain(r, b); e.waitUntil(caches.open(DATA).then(c => c.put(req, cp)).catch(() => {})); return plain(r, b);
+      if (!good(u.pathname, r, b, chart)) throw new Error('not the data');   // a login page, or an answer cut short: never kept
+      const cp = plain(r, b); e.waitUntil(chart ? saveChart(chart.key, cp, chart.built) : caches.open(DATA).then(c => c.put(req, cp)).catch(() => {})); return plain(r, b);
     }).catch(() => last().then(hit => hit || Response.error(), () => Response.error())).then(r => { clearTimeout(t); t = -1; done(r); });
     e.waitUntil(net);
     e.respondWith(answer);
