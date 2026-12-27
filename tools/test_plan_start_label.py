@@ -1,0 +1,172 @@
+"""Offline browser regression. Run with Python and Playwright Chromium installed."""
+
+import argparse
+import mimetypes
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+WEB = Path(__file__).resolve().parents[1] / "web"
+ORIGIN = "http://127.0.0.1:17820"
+START = datetime.fromisoformat("2026-12-27T04:50:00-08:00")
+HARBOR = "Thimblewake"
+FIXTURES = {
+    "data/app.json": {
+        "built": START.isoformat(),
+        "asof": START.isoformat(),
+        "grid": {"lat0": 33, "lon0": -119, "res": 0.1, "nx": 2, "ny": 2},
+        "temp": "t8:ZGRkZA==",
+        "depth": "u8:FBQUFA==",
+        "land": [[-118.93, 33], [-118.9, 33], [-118.9, 33.1], [-118.93, 33.1]],
+        "rings": [],
+        "range": [64, 66],
+        "contFm": [],
+        "brk": [],
+        "buoys": [],
+        "headline": {"h1": "Synthetic chart", "lede": "", "buoyEnd": "Dec 27"},
+        "stats": {"src": "blend", "blendDay": "Dec 27"},
+        "days": ["Dec 27"],
+        "sdays": [],
+    },
+    "data/spots.json": {
+        "ports": [{"n": HARBOR, "lat": 33.05, "lon": -118.95, "tide": None, "z": []}],
+        "spots": [],
+    },
+    "data/grounds.json": {
+        "known": [{
+            "n": "Lantern Sand",
+            "lat": 33.05,
+            "lon": -118.98,
+            "conf": "confirmed",
+            "for": {HARBOR: ["Halibut"]},
+        }],
+    },
+    "data/blocks.json": [],
+    "data/mpa.json": {"areas": []},
+    "data/zones.json": {"zones": []},
+}
+
+
+def respond(route):
+    url = urlsplit(route.request.url)
+    if f"{url.scheme}://{url.netloc}" != ORIGIN or route.request.method != "GET":
+        route.abort("blockedbyclient")
+        return
+    path = url.path.lstrip("/") or "index.html"
+    asset = (WEB / path).resolve()
+    if path in FIXTURES:
+        route.fulfill(json=FIXTURES[path])
+    elif asset.is_relative_to(WEB) and asset.is_file() and path != "sw.js":
+        route.fulfill(path=asset, content_type=mimetypes.guess_type(path)[0])
+    else:
+        route.fulfill(status=404, body="Missing fixture")
+
+
+def check_trip(context, typed, screenshot):
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.clock.install(time=START - timedelta(seconds=5))
+    page.clock.pause_at(START)
+    page.goto(ORIGIN, wait_until="domcontentloaded")
+    expect(page.locator("body")).to_have_attribute("data-ready", "1")
+    assert page.evaluate("navigator.onLine") is False
+
+    page.locator("#portList").get_by_role("button", name=HARBOR).click()
+    tile = page.locator('#tiles [data-go="plan"]')
+    tile.click()
+    page.locator('[data-pt="trip"]').click()
+    page.locator("#planFish").select_option("Halibut")
+    form = page.locator("#planForm")
+    back = page.locator("#backTime")
+    if typed:
+        page.locator("#planBoat summary").click()
+        back.fill("09:00")
+        back.press("Tab")
+    page.locator("#planDays").get_by_role("button", name="Today", exact=True).click()
+    row = page.locator(".tripTimes")
+    labels = row.locator("span")
+    times = row.locator("b")
+    expect(times.first).to_have_text("4:50 AM")
+    page.locator("#planGo").click()
+    expect(form).to_be_hidden()
+    expect(times.first).to_have_text("4:50 AM")
+    expect(times.last).to_have_text("9:00 AM" if typed else "5:02 PM")
+    expect(labels.nth(1)).to_have_text("First light")
+    expect(labels.nth(2)).to_have_text("Sunset")
+    expect(labels.last).to_have_text("Return" if typed else "Est. return")
+    initial = times.all_text_contents()
+    observed = [labels.first.inner_text()]
+
+    page.go_back(wait_until="commit")
+    expect(page.locator("#home")).to_be_visible()
+    page.clock.fast_forward(15 * 60 * 1000)
+    now = datetime.fromtimestamp(page.evaluate("Date.now()") / 1000, timezone.utc)
+    assert now == START + timedelta(minutes=15), now
+    tile.click()
+    expect(row).to_be_visible()
+    expect(times).to_have_text(initial)
+    observed.append(labels.first.inner_text())
+    if screenshot and not typed:
+        row.evaluate("(el) => el.scrollIntoView({block: 'center', behavior: 'instant'})")
+        expect(row).to_be_in_viewport(ratio=1)
+        page.screenshot(path=screenshot, scale="device")
+
+    page.locator("#planChange").click()
+    expect(form).to_be_visible()
+    expect(back).to_have_value("09:00" if typed else "")
+    page.locator("#planGo").click()
+    expect(form).to_be_hidden()
+    rebuilt = ["5:05 AM", *initial[1:]]
+    expect(times).to_have_text(rebuilt)
+    observed.append(labels.first.inner_text())
+
+    page.clock.run_for(550)
+    page.locator("#planChange").click()
+    page.locator('#planDays button[data-day="2026-12-28"]').click()
+    expect(labels.first).to_have_text("Calc. start")
+    if not page.locator("#planBay").is_visible():
+        page.locator("#planBoat summary").click()
+    page.locator("#planBay").check()
+    expect(labels.first).to_have_text("Check from")
+    assert not errors, errors
+    assert not context.service_workers
+
+    mode = "Typed return" if typed else "Estimated return"
+    print(f"{mode}: built 4:50 AM, held 4:50 AM at 5:05 AM, rebuilt 5:05 AM; "
+          f"return {initial[-1]}; later-day labels Calc. start / Check from; "
+          f"Today labels {observed}", flush=True)
+    return observed
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--screenshot", type=Path)
+    args = parser.parse_args()
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(args=[
+            "--disable-background-networking", "--disable-quic",
+            "--host-resolver-rules=MAP * ~NOTFOUND",
+            "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>",
+        ])
+        results = []
+        for typed in (False, True):
+            with browser.new_context(
+                offline=True, service_workers="block",
+                timezone_id="America/Los_Angeles", locale="en-US",
+                viewport={"width": 390, "height": 844}, device_scale_factor=2,
+                is_mobile=True, has_touch=True,
+            ) as context:
+                context.set_default_timeout(5000)
+                context.route("**/*", respond)
+                context.route_web_socket("**/*", lambda socket: socket.close())
+                results.append(check_trip(context, typed, args.screenshot))
+    expected = ["Plan start"] * 3
+    assert results == [expected, expected], f"Expected Today labels {expected} in both trips, got {results}"
+    print("PASS: Today shows Plan start for built, held and rebuilt trips.")
+
+
+if __name__ == "__main__":
+    main()
