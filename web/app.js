@@ -8881,7 +8881,14 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
   if (SITE.edition && d.from !== SITE.edition) groups = false;   // another edition's file: its fishing groups stay out
   const okL = own || await logSettled(); if (!okL && !logIn && !logGave) return no(`⚠️ Nothing was restored. ${LOG_PART}. Try again in a few minutes.`, 9000);   // (what's in the file would win over newer notes and photos)
   await tracksFresh(); keptCheck(); const offT = [], had = new Set(marks.map(x => x.id)), fresh = new Set(), of = k => Array.isArray(d[k]) ? d[k] : [];
-  for (const x of of('marks')) { const m = cleanOf.mark(x); if (!m) { failed.mark++; continue; } if ((m.t && had.has(m.id)) || marks.some(o => sameSpot(o, m))) { same.mark++; continue; }
+  // Even before ids, two spots could share a name and position but have different saved times.
+  const duplicateMark = (o, m) => {
+    if (!sameSpot(o, m)) return false;
+    if (!m.name || (m.id && m.id === o.id)) return true;
+    const a = Date.parse(cleanStr(o.t, 40)), b = Date.parse(m.t);
+    return !Number.isFinite(a) || !Number.isFinite(b) || a === b;
+  };
+  for (const x of of('marks')) { const m = cleanOf.mark(x); if (!m) { failed.mark++; continue; } if ((m.id && had.has(m.id)) || marks.some(o => duplicateMark(o, m))) { same.mark++; continue; }
     m.name = m.name || `Mark ${marks.length + 1}`; marks.push(m); fresh.add(m); added.mark++; }
   for (const [k, kind, list] of [['routes', 'route', routes], ['tracks', 'track', tracks]]) for (const x of of(k)) {
     if (x && typeof x.id === 'string' && list.some(o => o.id === x.id)) { same[kind]++; continue; } const o = cleanOf[kind](x); if (!o) { failed[kind]++; continue; } if (kind === 'track') { trackIn(o); if (x.off === true) offT.push(o.id); } else list.push(o); fresh.add(o); added[kind]++; }
