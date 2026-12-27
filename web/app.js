@@ -4435,7 +4435,7 @@ function tideRun(id) {
     for (let i = 0; i < localStorage.length; i++) { const m = /^sfc\.((tide|tg)\.(.+)\.(\d{4})(\d\d)(\d\d))$/.exec(localStorage.key(i) || ''); if (!m || m[3] !== id) continue;
       const c = store.get(m[1], null), from = `${m[4]}-${m[5]}-${m[6]}`, own = m[2] === 'tide'; if (!Array.isArray(c) || !c.length || !Number.isFinite(Date.parse(from))) continue;
       const data = own ? c.filter(q => q && typeof q.h === 'boolean' && Number.isFinite(q.v) && typeof q.t === 'string')
-        : c.filter(q => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map(q => { const d = new Date(q[0]), p = laParts(d); return { t: `${laDay(d)} ${String(+p.hour % 24).padStart(2, '0')}:${p.minute}`, v: q[1], h: !!q[2] }; });
+        : c.filter(q => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map(q => { const d = new Date(q[0]), p = laParts(d); return { t: `${laDay(d)} ${String(+p.hour % 24).padStart(2, '0')}:${p.minute}`, v: q[1], h: !!q[2], utc: q[0] }; });
       if (data.length) sets.push({ from, to: dayFrom(from, own ? 3 : 2), data }); }
   } catch (e) { return null; }
   for (const x of sets.sort((a, b) => a.from < b.from ? -1 : a.from > b.from ? 1 : 0)) {
@@ -4519,9 +4519,11 @@ function renderTides() {
   }
   svg += `<line class="tc-now" x1="${X(nowMin).toFixed(1)}" x2="${X(nowMin).toFixed(1)}" y1="2" y2="${H - bot}"/></svg>`;
   $('#tideChart').innerHTML = svg;
-  const upcoming = ev.filter(e => e.x >= nowMin - 120).slice(0, 6);
+  // Plan and Log tables retain the instant, even when two Pacific hours read alike.
+  const away = e => Number.isFinite(e.utc) ? Math.floor(e.utc / 60000) - Math.floor(+now / 60000) : e.x - nowMin;
+  const upcoming = ev.filter(e => away(e) >= -120).slice(0, 6);
   const dayName = e => { const k = dayIdx(e.t); return k === 0 ? 'today' : k === 1 ? 'tomorrow' : WEEKDAY[new Date(Date.parse(e.t.slice(0, 10)) + 43200000).getUTCDay()]; };
-  $('#tideList').innerHTML = upcoming.map(e => `<li class="${e.x < nowMin ? 'past' : ''}"><b>${e.h ? 'High' : 'Low'}</b> ${e.v.toFixed(1)} ft · ${clock12(e.t.slice(11, 16))} <small>${dayName(e)}</small></li>`).join('');
+  $('#tideList').innerHTML = upcoming.map(e => `<li class="${away(e) < 0 ? 'past' : ''}"><b>${e.h ? 'High' : 'Low'}</b> ${e.v.toFixed(1)} ft · ${clock12(e.t.slice(11, 16))} <small>${dayName(e)}</small></li>`).join('');
   $('#tideNote').textContent = (harborTideCached ? 'Saved · ' : '') + `NOAA tide predictions for ${st[1]} (station ${st[0]}), feet above mean lower low water. Shading marks first and last light. Times are Pacific.`;
 }
 setInterval(() => { if (!$('#p-today').hidden) renderTides(); }, 300000);
