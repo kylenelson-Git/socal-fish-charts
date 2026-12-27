@@ -11,6 +11,7 @@ import json
 import math
 import mimetypes
 from pathlib import Path
+import re
 import unittest
 from urllib.parse import urlsplit
 
@@ -202,6 +203,48 @@ class PaddyMarksTest(unittest.TestCase):
         self.assertEqual(measured["m"], 3)
         self.assertEqual(forecast["f"], 3)
         self.assertGreaterEqual(forecast["r"], measured["r"])
+
+    def test_search_area_throughout_the_displayed_three_hours(self):
+        minute = 60_000
+        ages = {m * minute for m in range(149, 242)}
+        for boundary in (150, 180, 210, 240):
+            ages.update((boundary * minute - 1, boundary * minute + 1))
+
+        samples = {}
+        for source, field in (("measured", "m"), ("forecast", "f")):
+            with self.phone(measured=source == "measured") as page:
+                previous = None
+                for age in sorted(ages):
+                    page.clock.set_system_time((NOW - 3 * HOUR + age) / 1000)
+                    self.open_card(page)
+                    state = self.where(page)
+                    self.assertAlmostEqual(state["age"], age / HOUR, places=9)
+                    self.assertAlmostEqual(state[field], age / HOUR, places=9)
+                    label = page.locator("#pdNums b").last.inner_text()
+                    hours = (age + HOUR // 2) // HOUR
+                    self.assertEqual(label, f"{hours} hours")
+                    description = page.locator("#pdSay").inner_text()
+                    across = re.search(r"([0-9.]+) nm across", description)
+                    self.assertIsNotNone(across, description)
+                    diameter = float(across.group(1))
+                    radius = state["r"]
+                    if source == "forecast" and age == 4 * HOUR:
+                        self.assertAlmostEqual(radius, 1.23)
+                    if previous:
+                        last_age, last_radius = previous
+                        self.assertGreaterEqual(radius, last_radius)
+                        # A millisecond on either side of a boundary must not produce a step.
+                        self.assertLessEqual(radius - last_radius, (age - last_age) / HOUR)
+                    previous = age, radius
+                    if source == "measured":
+                        samples[age] = radius, diameter
+                    elif 150 * minute <= age <= 210 * minute:
+                        with self.subTest(age_ms=age):
+                            measured_radius, measured_diameter = samples[age]
+                            self.assertGreaterEqual(radius, measured_radius)
+                            self.assertGreaterEqual(diameter, measured_diameter)
+                    if SHOTS and age in (181 * minute, 200 * minute, 209 * minute):
+                        page.screenshot(path=SHOTS / f"area-{age // minute}m-{source}.png")
 
     def test_card_labels_the_estimated_search_area_without_odds(self):
         with self.phone() as page:
