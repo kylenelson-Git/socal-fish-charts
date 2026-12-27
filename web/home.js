@@ -499,18 +499,34 @@ window.sfcHomeStart = A => {
   }
   function drawDays() {
     const box = $('#nextDays'), p = port(), mx = p ? !!p.mx : A.homeMx; box.hidden = !portSet(); if (box.hidden) return;
-    const now = Date.now(), S3 = halfDays(now), key = p && fcKey(), nf = key ? A.fcSaved(key) : null, rows = [];
-    // each row's own time: when the Weather Service made its forecast (never when the phone fetched it), when the wind map was put together from it (said as the wind map's time; its wbuilt is only the waves')
-    rows.push({ k: 'near', name: 'Near port', f: nf, made: A.fcMade(nf), tried: failed || !!nf || (mx ? A.windTried : !!key && A.fcTried === key) });
-    const at = p ? OUT20[p.n] : null, W = A.W;
-    if (at || (!p && !mx)) { const f = at && W ? A.wxAsForecast({ lat: at[0], lng: at[1] }, S3[0].a, S3[2].b) : null; rows.push({ k: 'out', name: '20 nm out', f: f && { ...f, src: 'grid' }, made: W ? Date.parse(W.built) : 0, tried: failed || A.windTried }); }
+    const now = Date.now(), S3 = halfDays(now), key = p && fcKey(), nf = key ? A.fcSaved(key) : null;
+    const offline = navigator.onLine === false, W = A.W, wind = A.homeWind, point = A.homeFcState(key);
+    // The age comes from the forecast's issue time or the wind map's build time, never from the download.
+    const windMade = W ? Date.parse(W.built) : 0, windSaved = offline || wind.saved || wind.failed;
+    const nearMade = A.fcMade(nf), nearSaved = offline || (mx ? windSaved || nearMade !== windMade : point?.failed || point?.checked !== nf?.at);
+    const rows = [{ k: 'near', name: 'Near port', f: nf, made: nearMade, saved: nearSaved, state: mx ? wind : point }];
+    const at = p ? OUT20[p.n] : null;
+    if (at || (!p && !mx)) {
+      const f = at && W ? A.wxAsForecast({ lat: at[0], lng: at[1] }, S3[0].a, S3[2].b) : null;
+      rows.push({ k: 'out', name: '20 nm out', f: f && { ...f, src: 'grid' }, made: windMade, saved: windSaved, state: wind });
+    }
     let made = Infinity, by = '';
     const body = rows.map(r => {
-      const has = r.f && Array.isArray(r.f.wind) && r.made > 0, h = (now - r.made) / 36e5, wide = t => `<td colspan="3" class="hdno">${t}</td>`;
-      const cells = has && h <= 48 ? S3.map(s => dayCell(r.f, s)) : null;
-      if (cells && cells.some(Boolean)) if (r.made < made) { made = r.made; by = r.f.src === 'grid' ? 'Wind map' : 'Forecast'; }
-      return `<tr data-row="${r.k}"><th scope="row">${r.name}${cells && h > 12 ? ` <small>${ageWords(h)}</small>` : ''}</th>${cells ? cells.map(c => (c ? `<td aria-label="${esc(c.said)}">${c.html}</td>` : '<td class="hdno">No forecast</td>')).join('')
-        : wide(has ? `The last forecast is ${ageWords(h)}` : r.tried ? 'No forecast' : 'Loading…')}</tr>`;
+      const h = Math.max(0, (now - r.made) / 36e5), haveIssue = r.made > 0;
+      const cells = r.f && haveIssue && h <= 48 ? S3.map(s => dayCell(r.f, s)) : null, showsNumbers = cells?.some(Boolean);
+      const age = obsAge(h, true, false);
+      const pending = r.state?.pending || !(r.state?.tried || r.f);
+      const empty = offline ? 'No signal' : failed ? 'Didn’t load' : pending ? 'Loading…' : r.state?.failed ? 'Didn’t load' : 'No forecast';
+      let note = '', contents;
+      if (showsNumbers) {
+        if (r.made < made) { made = r.made; by = r.f.src === 'grid' ? 'Wind map' : 'Forecast'; }
+        note = r.saved ? ` <small>Saved · ${age}</small>` : h > 12 ? ` <small>${age}</small>` : '';
+        contents = cells.map(c => c ? `<td aria-label="${esc(c.said)}">${c.html}</td>` : `<td class="hdno">${empty}</td>`).join('');
+      } else {
+        const status = empty === 'No forecast' && r.f && haveIssue && h > 48 ? `The last forecast is ${age}` : empty;
+        contents = `<td colspan="3" class="hdno">${status}</td>`;
+      }
+      return `<tr data-row="${r.k}"><th scope="row">${r.name}${note}</th>${contents}</tr>`;
     }).join('');
     const html = `<colgroup><col><col><col><col></colgroup><thead><tr><td></td>${S3.map(s => `<th scope="col" aria-label="${s.day}, ${s.said}"><b>${s.day.slice(0, 3)}</b> ${s.hours}</th>`).join('')}</tr></thead><tbody>${body}</tbody>`;
     box.querySelector('.hdmade').textContent = made < Infinity ? `${by}, ${when(made).replace(/:00(?=\s)/, '')}` : '';   // the older of the times behind the numbers shown
@@ -558,8 +574,8 @@ window.sfcHomeStart = A => {
     const p = port(), hp = harborPoint(); if (!p || !hp) return null;
     const cells = [], words = [], none = (label, sub) => cells.push({ label, value: '—', sub, old: true });
     const offline = home && navigator.onLine === false, saved = home && (offline || A.nowSaved);
-    const noObs = (label, r, forecastWhy) => {
-      const status = !home || A.NOW ? why(r) : offline ? 'No signal' : A.nowFailed ? 'Didn’t load' : 'Loading…';
+    const noObs = (label, r, forecastWhy, missing) => {
+      const status = missing || (!home || A.NOW ? why(r) : offline ? 'No signal' : A.nowFailed ? 'Didn’t load' : 'Loading…');
       const sub = (status === 'None nearby' && forecastWhy?.()) || status;
       none(label, sub);
       if (home) words.push(`${label.toLowerCase()}, ${sub.toLowerCase()}`);
@@ -590,26 +606,32 @@ window.sfcHomeStart = A => {
     const wt = A.NOW && young('waterF', 'waterT'), sat = !(wt && wt.o) && A.temp ? A.temp(hp.lat, hp.lng) : null;
     if (wt && wt.o) {
       const old = wt.h > OLD_H;
-      cells.push({ label: 'Water', value: `${wt.o.waterF.toFixed(1)}°`, sub: old ? ageWords(wt.h) : 'Surface', old });
-      words.push(`water ${wt.o.waterF.toFixed(1)} degrees${old ? `, ${ageSaid(wt.h)}` : ''}`);
+      const kept = saved || (home && A.nowLastFailed), age = obsAge(wt.h, old, kept);
+      cells.push({ label: 'Water', value: `${wt.o.waterF.toFixed(1)}°`, sub: age || 'Surface', old: old || kept });
+      words.push(`water ${wt.o.waterF.toFixed(1)} degrees${obsAgeSaid(age)}`);
     } else if (sat != null && Number.isFinite(sat)) {   // no buoy near: the temperature map at the same point, and its day
       const day = A.tempsDay();
       const blend = !!(A.tempsBlend && A.tempsBlend());
       cells.push({ label: 'Water', value: `${sat.toFixed(1)}°`, sub: day ? `${blend ? 'Blend' : 'Satellite'}, ${A.lab(day)}` : 'Satellite map', old: tempsOld() });
       words.push(`water ${sat.toFixed(1)} degrees on the ${blend ? 'satellite blend' : 'satellite map'}${day ? ` of ${A.lab(day)}` : ''}`);
-    } else none('Water', why(wt));
-    if(home){
-      const t=upcomingTide();
-      if(t){
-        const when=(t.weekday?t.weekday+' ':'')+t.clock;
-        cells.push({label:'Tide',value:t.kind.toUpperCase(),sub:t.height,sub2:when});
-        const spokenHeight=t.height.replace(/^-/, 'minus ').replace(/ ft$/, ' feet');
-        words.push((A.tideSaved?'saved prediction, ':'prediction, ')+'next tide '+t.kind.toLowerCase()+', '+spokenHeight+' at '+when+' Pacific time');
-      }else{
-        none('Tide','No data');
-        words.push('next tide unavailable');
+    } else {
+      const missing = home && !wt?.stale && (offline ? 'No signal' : A.nowPending ? 'Loading…' : A.nowLastFailed ? 'Didn’t load' : '');
+      noObs('Water', wt, null, missing);
+    }
+    if (home) {
+      const t = upcomingTide();
+      if (t) {
+        const when = (t.weekday ? t.weekday + ' ' : '') + t.clock, kept = offline || A.tideSaved;
+        cells.push({ label: 'Tide', value: t.kind.toUpperCase(), sub: t.height, sub2: kept ? `${when} · Saved` : when });
+        const spokenHeight = t.height.replace(/^-/, 'minus ').replace(/ ft$/, ' feet');
+        words.push(`${kept ? 'saved prediction' : 'prediction'}, next tide ${t.kind.toLowerCase()}, ${spokenHeight} at ${when} Pacific time`);
+      } else {
+        const tide = A.homeTideStatus?.();
+        const sub = !A.tideStation?.() ? 'No data' : offline ? 'No signal' : tide === 'pending' ? 'Loading…' : tide === 'failed' ? 'Didn’t load' : 'No data';
+        none('Tide', sub);
+        words.push(`next tide, ${sub.toLowerCase()}`);
       }
-    }else{
+    } else {
       const c = curAt(hp.lat, hp.lng), d = c ? curDesc(c) : null;
       if (d) {
         const bound = d.word === 'Slack' ? (d.kn === 0 ? 'No direction' : 'Under 0.1 kn') : `Toward ${d.comp}`;   // (v0.36: the way the water moves; north and south were wrong where the coast runs east-west)

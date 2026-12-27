@@ -4516,6 +4516,12 @@ function tideRun(id) {
 }
 const tideDays = id => { const run = tideRun(id), n = run ? Math.round((Date.parse(run.to) - Date.parse(laDay(new Date()))) / 864e5) : -1; return n < 0 ? '' : n < 1 ? 'today' : n < 2 ? 'today and tomorrow' : 'today and the next 2 days'; };
 let tideGot = '', tideOut = false;   // the table asked for that is in, and whether one is on its way
+function homeTideStatus() {
+  const station = tideStation();
+  if (!station) return 'none';
+  if (!tideFor.startsWith(`tide.${station[0]}.`) || tideOut) return 'pending';
+  return tideErr ? 'failed' : 'none';
+}
 const tideDue = () => !!tideFor && !tideFor.endsWith(laDay(new Date(Date.now() - 864e5)).replace(/-/g, ''));   // the harbor's table isn't today's: the whole date, not the day of the month (a month asleep)
 async function loadTides() {
   const request = ++tideRequest;
@@ -4525,13 +4531,13 @@ async function loadTides() {
   tideErr = '';
   if (tideFor !== key) {
     const run = tideRun(st[0]); tideFor = key; tideData = run ? run.data : null; harborTideCached = !!run;   // what's saved shows at once, while the new table is on its way
-    renderTides(); homeHook('draw');
+    renderTides();
   }
   let data = store.get(key, null);
   if (!Array.isArray(data) || !data.length || data.some(q => !q || typeof q.h !== 'boolean' || !Number.isFinite(q.v) || typeof q.t !== 'string')) data=null;
   let fromCache = !!data;
   if (!data) {
-    try { tideOut = true;
+    try { tideOut = true; homeHook('draw');
       const url = `${CFG.tideApi}?product=predictions&application=SoCalFishCharts&begin_date=${begin}&range=96&datum=MLLW&station=${st[0]}&time_zone=lst_ldt&units=english&interval=hilo&format=json`;
       const response = await fetch(url);
       if (!response.ok) throw new Error('prediction service unavailable');
@@ -4546,8 +4552,11 @@ async function loadTides() {
       for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith('sfc.tide.') && k !== 'sfc.' + key) localStorage.removeItem(k); }
       store.set(key, data);
       tideGot = key;
-    } catch (e) { if (request !== tideRequest) return; const run = tideRun(st[0]); if (run) { data = run.data; fromCache = true; } else tideErr = navigator.onLine === false ? 'offline' : String(e.message || e); }
-    finally { if (request === tideRequest) tideOut = false; }
+    } catch (e) {
+      if (request !== tideRequest) return;
+      tideErr = navigator.onLine === false ? 'offline' : String(e.message || e);
+      const run = tideRun(st[0]); if (run) { data = run.data; fromCache = true; }
+    } finally { if (request === tideRequest) tideOut = false; }
   } else { tideGot = key; tideOut = false; }
   if (request !== tideRequest || tideFor !== key) return;
   harborTideCached = fromCache;
@@ -4615,7 +4624,7 @@ const tempsDay = () => (D && D.stats && (D.stats.fromSharp || (tempsBlend() && D
 const tempsLabel = () => { const t = tempsLook(); return t ? `Temps ${lab(t.day)}${tempsBlend() ? ' · blend' : ''}${t.aged ? ` · ${daysOld(t.days)}` : ''}` : null; };   // the age joins once it's old (tempsLook)
 
 // ---------- latest buoy and shore readings (data/now.json, rebuilt every 2 hours with quality checks) ----------
-let NOW = null, nowPending = 0, nowTried = false, nowSaved = false;
+let NOW = null, nowPending = 0, nowTried = false, nowSaved = false, nowLastFailed = false;
 function nearestObs(ll, key, maxNm = 35, tkey = '') {   // tkey: the reading's time, when one over 12 hours old doesn't count
   if (!NOW) return null; let best = null;
   for (const s of NOW.stations) { if (s[key] == null || obsAhead(s[OBS_T[key]]) || (tkey && !(obsAgeH(s[tkey]) <= 12))) continue; const nm = nmBetween(ll, L.latLng(s.lat, s.lon)); if (nm <= maxNm && (!best || nm < best.nm)) best = { ...s, nm }; }
@@ -4638,8 +4647,9 @@ async function loadNow() {
     const r = await fetch('data/now.json', { cache: 'no-cache' });
     if (!r.ok) throw new Error(r.status);
     const data = await r.json();
-    if (Array.isArray(data?.stations)) { NOW = data; nowSaved = r.headers.get('X-SFC-Saved') != null; }
-  } catch (e) { /* the last ones stay, with their age as it is now */ }
+    if (!Array.isArray(data?.stations)) throw new Error('no station list');
+    NOW = data; nowSaved = r.headers.get('X-SFC-Saved') != null; nowLastFailed = false;
+  } catch (e) { nowLastFailed = true; }   // the last readings stay, but Home's Water shows their age
   finally { nowPending--; nowTried = true; }
   renderNow();
 }
@@ -4678,7 +4688,8 @@ function qcLine() {   // what the automatic checks threw out in this update
 
 // ---------- NWS wind and wave forecast for a point just off the harbor (api.weather.gov) ----------
 const isoDur = s => { const m = /P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(s || '') || []; return ((+m[1] || 0) * 24 + (+m[2] || 0)) * 3600e3 + (+m[3] || 0) * 6e4; };
-var fcTried = '', windTried = false;   // Home's next days: the harbor whose forecast was last tried, and whether the wind map was: before that it's loading, after it (with nothing to show) there is no forecast
+// Home's rows follow the request for their own source, including retries and responses served from storage.
+const homeFc = new Map(), homeWind = { pending: 0, tried: false, failed: false, saved: false };
 var fcOkAt = 0, windOkAt = 0;   // fixes-data: when the forecast and the wind map last loaded (Refresh says only what it reached; var: read before this line runs is 0, not an error)
 // A forecast that couldn't be saved (the phone's storage is full) stays here by its key, so every screen reads the same newest one, whichever port was asked for last
 const fcMem = {}, fcSaved = key => { const m = fcMem[key], s = store.get(key, null); return m && !(s && s.at > m.at) ? m : s; };   // (another open copy may have saved a newer one since)
@@ -4698,7 +4709,7 @@ async function loadForecast(force, port = SP.ports[S.port]) {
   const publish = data => {
     if (store.set(key, data)) delete fcMem[key]; else fcMem[key] = data;
     if (port !== SP.ports[S.port]) { if (lastPlan && lastPlan.port === port) planNewer(); return; }
-    fcTried = key; fcOkAt = port.mx ? windOkAt : Date.now();   // (Mexico's comes from the wind map: checked when that was)
+    fcOkAt = port.mx ? windOkAt : Date.now();   // (Mexico's comes from the wind map: checked when that was)
     renderForecast(data); planDaysUI(); planNewer();
   };
   const key = `fc.${p.lat},${p.lng}`, cached = fcSaved(key), turned = port === SP.ports[S.port] && fcOn !== key; if (turned) fcOn = key;
@@ -4715,6 +4726,10 @@ async function loadForecast(force, port = SP.ports[S.port]) {
   }
   if (cached && !force && under(cached.at, 3600e3)) { if (port === SP.ports[S.port]) renderForecast(cached); return; }   // (Refresh always forces, so this never counts as checked)
   if (turned) { if (cached) renderForecast(cached); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Loading the NWS forecast…'; } }   // never the last harbor's wind while this one's is on its way
+  const state = homeFc.get(key) || { pending: 0, tried: false, failed: false, checked: 0 };
+  homeFc.set(key, state);
+  state.pending++;
+  if (port === SP.ports[S.port]) homeHook('draw');
   const ctl = new AbortController(), give = setTimeout(() => ctl.abort(), 20e3);   // no whole answer in 20 s: the same as none
   try {
     const gk = `fcgrid.${p.lat},${p.lng}`; let grid = store.get(gk, null), ans = null;
@@ -4724,8 +4739,20 @@ async function loadForecast(force, port = SP.ports[S.port]) {
     const pr = (await ans.json()).properties;
     const ser = k => ((pr[k] && pr[k].values) || []).map(v => { const [a, b] = v.validTime.split('/'); return [Date.parse(a), isoDur(b), v.value]; });
     const data = { at: Date.now(), updated: pr.updateTime, wind: ser('windSpeed'), gust: ser('windGust'), dir: ser('windDirection'), wave: ser('waveHeight'), per: ser('wavePeriod'), swell: ser('primarySwellHeight'), swellDir: ser('primarySwellDirection') };
+    state.failed = !ans.ok;
+    state.checked = ans.ok && ans.headers.get('X-SFC-Saved') == null ? data.at : 0;
     publish(data);
-  } catch (e) { if (port !== SP.ports[S.port]) return; fcTried = key; homeHook('draw'); if (cached) renderForecast(cached, true); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; } } finally { clearTimeout(give); }
+  } catch (e) {
+    state.failed = true;
+    if (port !== SP.ports[S.port]) return;
+    if (cached) renderForecast(cached, true);
+    else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; }
+  } finally {
+    clearTimeout(give);
+    state.pending--;
+    state.tried = true;
+    if (port === SP.ports[S.port]) homeHook('draw');
+  }
 }
 // the harbor's wind forecast and the marine text again, unless they're under an hour old: on return, every half hour on screen, and when the Wind card is opened (requirement W1)
 let windAsk = null, fcStale = false;
@@ -7345,26 +7372,41 @@ const windL = new WindLayer({ pane: 'wind', maxZoom: 17, tileSize: 256, attribut
 // iPhones count a canvas's memory until it's garbage-collected, and past a cap new canvases come up blank: whole squares of a
 // layer go missing. Emptying each tile's canvas as Leaflet drops it gives that memory back right away.
 for (const lyr of [water, depthL, curL, windL, satL, landL, relief]) lyr.on('tileunload', e => { const t = e.tile; if (t && t.getContext) t.width = t.height = 0; });
-async function loadWind() {   // nobody waits over 20 s for it: Home then says there's none. One that's still arriving is used when it's here
-  return Promise.race([loadWindNow(), new Promise(ok => setTimeout(() => { if (!windTried) { windTried = true; homeHook('draw'); } ok(!!W); }, 20e3))]);
+async function loadWind() {   // callers can continue after 20 s, while a late forecast can still arrive
+  return Promise.race([loadWindNow(), new Promise(ok => setTimeout(() => ok(!!W), 20e3))]);
 }
 async function loadWindNow() {   // true when there's a forecast to show
-  let w;
-  let saved = false;
-  try { w = await fetch('data/wind.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); saved = r.headers.get('X-SFC-Saved') != null; return r.json(); }); } catch (e) { return !!W; }
-  finally { windTried = true; homeHook('draw'); }   // Home's next days: 20 nm out (it draws a moment later, once W below is in, or says there is none)
-  if (w && w.t && w.t.length && w.s && !saved) windOkAt = Date.now();   // (fixes-data: reached, new or the same build; the phone's saved copy isn't a check)
-  if (!w || !w.t || !w.t.length || !w.s || (W && W.built === w.built)) return !!W;
-  const wetOf = s => { const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a[i] = c < 128 && WCH[c] !== 255 ? 1 : 0; } return a; };   // where the NWS forecasts waves, before any reach is added
-  const want = wxF == null || !W ? null : wxWant ?? W.T[Math.min(wxF, W.T.length - 1)];
-  w.cache = {}; w.T = w.t.map(s => Date.parse(s)); W = w; W.wet = wetOf(w.w[0]);
-  const F = w.far; if (F && !(Array.isArray(F.t) && F.t.length && Array.isArray(F.s) && Array.isArray(F.w) && F.w[0] && F.w[0].length === F.nx * F.ny)) delete w.far;   // Baja's grid (wind.py "far"), if whole
-  else if (F) { F.cache = {}; F.T = F.t.map(s => Date.parse(s)); F.wet = wetOf(F.w[0]); }
-  wxAtNow = null; wxMasks.clear(); if (want != null) wxF = W.T.reduce((b, t, i) => (Math.abs(t - want) < Math.abs(W.T[b] - want) ? i : b), 0);   // the same hour of the clock, not the same place in the list
-  if (S.mode === 'wind') { if (wxF === wxNowIdx()) setWxF(wxF); windL.repaint(); wxUI(); legend(); hud(); }
-  planDaysUI(); planNewer(); upUI(); if (tempsOn() && D) dayUI(); rdFresh();
-  if (SP.ports[S.port] && SP.ports[S.port].mx) loadForecast(true);   // Mexico's forecast strip comes from this map
-  return true;
+  homeWind.pending++;
+  homeHook('draw');
+  try {
+    let w, saved;
+    try {
+      const r = await fetch('data/wind.json', { cache: 'no-cache' });
+      if (!r.ok) throw new Error(r.status);
+      saved = r.headers.get('X-SFC-Saved') != null;
+      w = await r.json();
+    } catch (e) { homeWind.failed = true; return !!W; }
+    const valid = !!(Array.isArray(w?.t) && w.t.length && w.s && typeof w.w?.[0] === 'string');
+    homeWind.failed = !valid;
+    if (!valid) return !!W;
+    homeWind.saved = saved;
+    if (!saved) windOkAt = Date.now();
+    if (W && W.built === w.built) return !!W;
+    const wetOf = s => { const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a[i] = c < 128 && WCH[c] !== 255 ? 1 : 0; } return a; };   // where the NWS forecasts waves, before any reach is added
+    const want = wxF == null || !W ? null : wxWant ?? W.T[Math.min(wxF, W.T.length - 1)];
+    w.cache = {}; w.T = w.t.map(s => Date.parse(s)); W = w; W.wet = wetOf(w.w[0]);
+    const F = w.far; if (F && !(Array.isArray(F.t) && F.t.length && Array.isArray(F.s) && Array.isArray(F.w) && F.w[0] && F.w[0].length === F.nx * F.ny)) delete w.far;   // Baja's grid (wind.py "far"), if whole
+    else if (F) { F.cache = {}; F.T = F.t.map(s => Date.parse(s)); F.wet = wetOf(F.w[0]); }
+    wxAtNow = null; wxMasks.clear(); if (want != null) wxF = W.T.reduce((b, t, i) => (Math.abs(t - want) < Math.abs(W.T[b] - want) ? i : b), 0);   // the same hour of the clock, not the same place in the list
+    if (S.mode === 'wind') { if (wxF === wxNowIdx()) setWxF(wxF); windL.repaint(); wxUI(); legend(); hud(); }
+    planDaysUI(); planNewer(); upUI(); if (tempsOn() && D) dayUI(); rdFresh();
+    if (SP.ports[S.port] && SP.ports[S.port].mx) loadForecast(true);   // Mexico's forecast strip comes from this map
+    return true;
+  } finally {
+    homeWind.pending--;
+    homeWind.tried = true;
+    homeHook('draw');
+  }
 }
 // ---------- upwelling outlook (wind.json "up", from pipeline/wind.py) ----------
 // NW wind along this coast pushes the surface water offshore and colder water comes up near the beach. Two years of buoys showed
@@ -12552,9 +12594,9 @@ apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
-    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, get windTried() { return windTried; },
-    NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
-    get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get nowFailed() { return nowTried && !nowPending && !NOW; }, get nowSaved() { return nowSaved; }, get C() { return C; }, get temp() { return todayTemp(); },
+    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, homeFcState: key => homeFc.get(key), homeWind, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H,
+    NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; }, homeTideStatus, tideStation,
+    get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get nowFailed() { return nowTried && !nowPending && !NOW; }, get nowSaved() { return nowSaved; }, get nowPending() { return nowPending > 0; }, get nowLastFailed() { return nowLastFailed; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
     get alertsAt() { return alertsAt; }, get alertsTried() { return alertsDue(); }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
     // the Log book page (logpage.js, v0.33.0): the catch log read-only, and the app's own ways to log, edit, show and restore
