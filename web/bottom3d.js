@@ -525,22 +525,24 @@ function view(canvas, o) {
     const ox = state.x - s * cosT * distance / mx, dx = (s * pitch + c * u) / mx;
     const oy = state.y + c * cosT * distance / my, dy = (s * u - c * pitch) / my;
     const oz = distance * sinT, dz = v * cosT - sinT;
-    const stepX = Math.sign(dx), stepY = Math.sign(dy);
-    let start = near, end = far;
-    if (dx) {
-      start = Math.max(start, ((dx > 0 ? 0 : maxX) - ox) / dx);
-      end = Math.min(end, ((dx > 0 ? maxX : 0) - ox) / dx);
-    } else if (ox < 0 || ox > maxX) return null;
-    if (dy) {
-      start = Math.max(start, ((dy > 0 ? 0 : maxY) - oy) / dy);
-      end = Math.min(end, ((dy > 0 ? maxY : 0) - oy) / dy);
-    } else if (oy < 0 || oy > maxY) return null;
     const { xs, ys } = terrain, eps = 1e-7;
+    // Ignore sub-epsilon drift along an edge when stepping between cells.
+    const stepX = Math.abs(dx * far) > eps ? Math.sign(dx) : 0;
+    const stepY = Math.abs(dy * far) > eps ? Math.sign(dy) : 0;
+    let start = near, end = far;
+    if (stepX) {
+      start = Math.max(start, ((stepX > 0 ? 0 : maxX) - ox) / dx);
+      end = Math.min(end, ((stepX > 0 ? maxX : 0) - ox) / dx);
+    } else if (ox < -eps || ox > maxX + eps) return null;
+    if (stepY) {
+      start = Math.max(start, ((stepY > 0 ? 0 : maxY) - oy) / dy);
+      end = Math.min(end, ((stepY > 0 ? maxY : 0) - oy) / dy);
+    } else if (oy < -eps || oy > maxY + eps) return null;
     let i = terrain.col(ox + dx * start), j = terrain.row(oy + dy * start);
-    while (start <= end && i >= 0 && j >= 0 && i + 1 < xs.length && j + 1 < ys.length) {
+    while (start <= end + eps && i >= 0 && j >= 0 && i + 1 < xs.length && j + 1 < ys.length) {
       const ax = xs[i], ay = ys[j], wx = xs[i + 1] - ax, wy = ys[j + 1] - ay;
-      const ex = dx ? (xs[i + (dx > 0 ? 1 : 0)] - ox) / dx : Infinity;
-      const ey = dy ? (ys[j + (dy > 0 ? 1 : 0)] - oy) / dy : Infinity;
+      const ex = stepX ? (xs[i + (stepX > 0 ? 1 : 0)] - ox) / dx : Infinity;
+      const ey = stepY ? (ys[j + (stepY > 0 ? 1 : 0)] - oy) / dy : Infinity;
       const stop = Math.min(ex, ey, end), [z0, z1, z2, z3] = heights(i, j);
       let hit = null;
       for (let tri = 0; tri < 2; tri++) {
