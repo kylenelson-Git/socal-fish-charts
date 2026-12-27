@@ -6789,7 +6789,7 @@ async function loadAlerts() {
     if(started>now)throw new Error('Clock changed during warning check');
     // An older copy adds nothing to a full list we already have: that one stands, with its own check time.
     if(older && alertsAt && !alertsFailed && !partialAlerts && !alertDamage) { alertsTried=true; renderAlerts(); refreshPlanWarnings(); return; }
-    const result=Safety.reconcile(j?.features,ALERTS,now,z=>Object.hasOwn(MZ,z),{history:alertHistory,complete,started,current});
+    const result=Safety.reconcile(j?.features,ALERTS,now,z=>Object.prototype.hasOwnProperty.call(MZ,z),{history:alertHistory,complete,started,current});
     alertApplied=request;
     alertSeen=seen;
     alertHistory=result.history;

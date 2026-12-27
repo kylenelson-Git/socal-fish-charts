@@ -21,6 +21,11 @@ def local_only(route):
         assert source.count(marker) == 1
         source = source.replace(marker, marker + """
             tripWindows: Safety.windows, planAdvisories, planTides,
+            warnUnchecked,
+            loadAlerts() {
+                homeWaters = {port:S.port, z:['PZZ655']};
+                return loadAlerts();
+            },
             windDays(T) {
                 W = {T, t:T.map(t => new Date(t).toISOString()), built:new Date(T[0]).toISOString()};
                 S.mode = 'wind';
@@ -185,6 +190,41 @@ class Phone(unittest.TestCase):
             }
         }""")
         self.assertEqual(result, [[[4 * 3600000, 17 * 3600000]], False])
+
+    def test_alert_list(self):
+        self.check_alert_list(False)
+
+    def test_alert_list_on_older_phones(self):
+        self.check_alert_list(True)
+
+    def check_alert_list(self, legacy):
+        results = self.p.evaluate("""async legacy => {
+            const now = Date.now(), hour = 3600000;
+            const iso = h => new Date(now + h * hour).toISOString();
+            const properties = {id:'sample', event:'Gale Warning', geocode:{UGC:['PZZ655']},
+                status:'Actual', messageType:'Alert', severity:'Severe', certainty:'Likely',
+                urgency:'Expected', sent:iso(-1), onset:iso(-1), expires:iso(6), ends:iso(8)};
+            const hasOwn = Object.hasOwn, fetch = window.fetch;
+            const results = [];
+            try {
+                if (legacy) Object.hasOwn = undefined;
+                for (const features of [[], [{properties}]]) {
+                    window.fetch = async () => new Response(JSON.stringify({
+                        type:'FeatureCollection', updated:iso(0), features
+                    }));
+                    await sfcT.loadAlerts();
+                    const sun = {rise:now, set:now + 6 * hour};
+                    const plan = sfcT.planAdvisories(sun, [], false, now, now);
+                    results.push([sfcT.warnUnchecked(), plan.map(a => [a.event, a.zones])]);
+                }
+                return results;
+            } finally {
+                Object.hasOwn = hasOwn;
+                window.fetch = fetch;
+            }
+        }""", legacy)
+        self.assertEqual(results[0], [False, []])
+        self.assertEqual(results[1], [False, [["Gale Warning", ["PZZ655"]]]])
 
     def test_return_leaves_no_daylight(self):
         result = self.p.evaluate("""() => {
