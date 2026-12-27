@@ -7375,14 +7375,14 @@ function wxUI() {
   $('#wxNow').disabled = $('#wxNow').hidden = f === now && !others.some(x => x.back);   // only there when there's somewhere to go back to
   $$('#wxView button').forEach(b => b.classList.toggle('on', b.dataset.v === S.wxv));
   if (!show) return;   // folded: the hour's own words above are still kept right
-  const wpx = $('#wxDays').clientWidth;
-  if (W.daysFor !== `${W.built}|${wpx}` && wpx) {   // day names under the slider at each day's first frame: full where there's room, else two letters
+  const wpx = $('#wxDays').clientWidth, daysFor = `${W.built}|${wpx}|${W.T.filter(wkOld).length}`;
+  if (W.daysFor !== daysFor && wpx) {   // day names under the slider at each day's first frame: full where there's room, else two letters
     const st = []; let last = '';
     W.T.forEach((t, i) => { const p = laParts(new Date(t)); if (p.day !== last) { last = p.day; st.push({ x: i / (n - 1) * wpx, d: wkOld(t) ? fmtMonDay.format(t) : WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()] }); } });
     if (st.length > 1 && st[1].x - st[0].x < 20) st.shift();   // a sliver of today: start with tomorrow
     $('#wxDays').innerHTML = st.map((o, k) => { const room = (k + 1 < st.length ? st[k + 1].x : wpx) - o.x;
       return / /.test(o.d) && room < 44 ? '' : room >= 30 ? `<span style="left:${o.x.toFixed(0)}px">${o.d}</span>` : room >= 19 ? `<span style="left:${o.x.toFixed(0)}px">${o.d.slice(0, 2)}</span>` : ''; }).join('');
-    W.daysFor = `${W.built}|${wpx}`;
+    W.daysFor = daysFor;
   }
 }
 function wxLegend() {

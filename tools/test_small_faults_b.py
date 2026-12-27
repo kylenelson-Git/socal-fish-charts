@@ -15,6 +15,19 @@ def local_only(route):
     if url.netloc != urlsplit(ORIGIN).netloc or url.scheme != "http":
         return route.abort()
     path = WEB / (url.path.lstrip("/") or "index.html")
+    if path == WEB / "app.js":
+        source = path.read_text(encoding="utf-8")
+        marker = "window.sfcT = {"
+        assert source.count(marker) == 1
+        source = source.replace(marker, marker + """
+            windDays(T) {
+                W = {T, t:T.map(t => new Date(t).toISOString()), built:new Date(T[0]).toISOString()};
+                S.mode = 'wind';
+                fcOpen = true;
+                wxUI();
+            },
+        """)
+        return route.fulfill(body=source, content_type="application/javascript")
     if path.suffix in (".html", ".js", ".css", ".woff2") and path.is_file():
         return route.fulfill(path=path)
     route.fulfill(status=404, body="")
@@ -68,6 +81,25 @@ class Phone(unittest.TestCase):
         p.locator("#hlogTabs [data-lt=patterns]").click()
         self.assertNotIn("Conditions only", p.inner_text("#hlogPat"))
         self.assertIn("You have 2 bonito, from 1 trip", p.inner_text("#hlogPat"))
+
+    def test_wind_days_after_wake(self):
+        p = self.p
+        p.locator("#mapTile").first.click()
+        p.evaluate("""() => {
+            const start = Date.parse('2026-12-11T08:00Z');
+            Date.now = () => start + 3 * 864e5 + 36e5;
+            sfcT.windDays(Array.from({length:25}, (_, i) => start + i * 3 * 36e5));
+        }""")
+        days = p.locator("#wxDays")
+        days.wait_for()
+        self.assertIn("Fri", days.inner_text())
+        p.evaluate("""() => {
+            Date.now = () => Date.parse('2027-01-04T14:00Z');
+            sfcT.layers.tick();
+        }""")
+        self.assertIn("old forecast", p.inner_text("#wxLabel").lower())
+        self.assertIn("Dec 11", days.inner_text())
+        self.assertIn("Dec 12", days.inner_text())
 
 
 if __name__ == "__main__":
