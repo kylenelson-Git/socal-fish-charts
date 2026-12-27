@@ -146,7 +146,8 @@ async def delayed_notice(page, requests):
     await page.wait_for_selector('body[data-ready="1"]')
     assert await page.evaluate("sfcT.temp(33, -118)") == 65
     await deliver(startup, NEW, True)
-    await page.wait_for_function("sfcT.temp(33, -118) === 71")
+    await expect(page.locator("#buoyTable")).to_contain_text("71.0°")
+    assert await page.evaluate("sfcT.temp(33, -118)") == 71
     assert await page.evaluate("sfcT.plan.look().unchecked")
     await wind.abort()
     await page.locator("[data-refresh].spin").wait_for(state="detached")
@@ -183,7 +184,8 @@ async def equal_heads(page, requests, manual_first):
     heads = page.locator("#headsBox")
     await expect(heads).to_contain_text("couldn’t check for a newer chart")
     await deliver(second, OLD, False)
-    await page.wait_for_function("!sfcT.plan.look().unchecked")
+    await expect(heads).not_to_contain_text("couldn’t check for a newer chart", timeout=1000)
+    assert not await page.evaluate("sfcT.plan.look().unchecked")
     text = await heads.text_content()
     assert "couldn’t check" not in text and "3 days old" in text, text
 
