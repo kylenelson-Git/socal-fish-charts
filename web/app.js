@@ -4285,10 +4285,12 @@ function shelfUI() {
   const el = $('#wbShelf'), of = shelfOf; el.hidden = !of; $('#tempsDay').setAttribute('aria-expanded', of === 'temps'); $('#curDay').setAttribute('aria-expanded', of === 'cur'); if (!of) return;
   el.dataset.of = of; el.setAttribute('aria-label', of === 'temps' ? 'Pick the day for water temperature' : 'Pick the day and hour for currents');
   const btn = (iso, name, on, two) => `<button type="button" data-day="${iso || ''}" class="${on ? 'on' : ''}" aria-pressed="${on}">${name}<small>${esc(two || lab(iso || tempsDayLatest()))}</small></button>`, row = (h, b, x = '') => b.length ? `<h6>${h}</h6><div class="days ${x}">${b.join('')}</div>` : '';
+  const blend = of === 'temps' && S.ov !== 'chl' && tempsBlend();
+  el.classList.toggle('chart-blend', blend);
   let html;
   if (of === 'temps') {
     const chl = S.ov === 'chl', at = chl || dayIdx == null ? null : HIST.days[dayIdx].day, back = chl ? [] : tempsBack().map(d => d.day); if (at && !back.includes(at)) { back.push(at); back.sort(); }   // (the satellite's own newest day, picked in the options panel)
-    const heading = chl ? 'Water color' : !tempsBlend() ? 'From satellites'
+    const heading = chl ? 'Water color' : !blend ? 'From satellites'
       : back.length ? 'From satellites · Latest = chart blend' : 'Latest = chart blend';
     html = row(heading, [...back.map(d => btn(d, dayWord(d), d === at)), btn('', 'Latest', !at)]);
   } else {
