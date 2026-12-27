@@ -29,9 +29,20 @@ def day(n):
                 temp="t8:" + base64.b64encode(bytes([100 if n == 10 else 120] * 25)).decode())
 
 
+def gale():
+    def at(hours):
+        return (NOW + dt.timedelta(hours=hours)).isoformat()
+    return dict(properties=dict(id="sample-gale", event="Gale Warning", headline="Sample gale",
+                                geocode={"UGC": PORT["z"]}, sent=at(-2), onset=at(-1), ends=at(6),
+                                expires=at(6), status="Actual", messageType="Alert", severity="Moderate",
+                                certainty="Likely", urgency="Expected", references=[]))
+
+
 class Phone:
     def __init__(self, browser, answer):
-        self.answer = answer
+        self.harbors = answer if isinstance(answer, str) and answer.startswith("ports_") else None
+        self.answer = 503 if self.harbors else answer
+        self.spots = 0
         self.calls = self.charts = 0
         self.errors = []
         self.held = []
@@ -56,7 +67,8 @@ class Phone:
         if not url.startswith(BASE):
             if urlsplit(url).path == "/alerts/active":
                 return route.fulfill(headers={"Access-Control-Allow-Origin": "*"},
-                                     json=dict(type="FeatureCollection", updated=NOW.isoformat(), features=[]))
+                                     json=dict(type="FeatureCollection", updated=NOW.isoformat(),
+                                               features=[gale()] if self.harbors else []))
             return route.abort()
         name = urlsplit(url).path[1:]
         if name == "data/app.json":
@@ -66,14 +78,26 @@ class Phone:
                 return
             if self.answer == "offline":
                 return route.abort()
-            if self.answer in (503, "slow_chart"):
+            if self.answer in ("null", "empty_day"):
+                return route.fulfill(content_type="application/json", body="null" if self.answer == "null" else "{}")
+            if self.answer in (503, "slow_chart", "empty_chart"):
                 return route.fulfill(status=503, body="")
             headers = {"X-SFC-Saved": "1"} if self.answer == "saved" else {}
             return route.fulfill(headers=headers, json=day(10 if self.answer == 10 else 11))
         if name == "data/spots.json":
+            self.spots += 1
+            if self.harbors and self.spots <= (2 if self.harbors == "ports_late" else 1):
+                if self.harbors == "ports_error":
+                    return route.fulfill(status=503, json={"error": "unavailable"})
+                if self.harbors == "ports_wrong":
+                    return route.fulfill(status=503, json=dict(ports=[dict(PORT, z=["PZZ650"])], spots=[]))
+                status = 503 if self.harbors == "ports_503" else 200
+                return route.fulfill(status=status, json=dict(ports=[], spots=[]))
             return route.fulfill(json=dict(ports=[PORT], spots=[]))
         if name == "data/chart.json":
             self.charts += 1
+            if self.answer == "empty_chart" and self.charts == 1:
+                return route.fulfill(json={})
             if self.answer == "slow_chart":
                 self.held.append(route)
                 return
@@ -81,7 +105,7 @@ class Phone:
         if name == "data/mpa.json":
             return route.fulfill(json=dict(areas=[]))
         file = WEB / name
-        if file.parent in (WEB, WEB / "vendor", WEB / "fonts") and file.is_file():
+        if file.parent in (WEB, WEB / "vendor", WEB / "fonts", WEB / "icons" / "ui") and file.is_file():
             return route.fulfill(path=file)
         return route.fulfill(status=404, body="")
 
@@ -223,21 +247,107 @@ def manual(f):
     assert f.calls == 2 and f.p.evaluate("!!sfcT.D")
 
 
+def harbor_recovery(f):
+    f.answer = 11
+    f.advance(30000)
+    f.p.clock.run_for(500)
+    home = f.p.inner_text("#warnChip")
+    stamp_before = f.p.text_content("#stamp")
+    retry = f.p.is_visible("#homeRetry")
+    f.shot(f.harbors + "-home")
+    if retry:
+        f.p.evaluate("document.querySelector('#homeRetry').click()")
+        f.settle()
+    f.show_map()
+    msg = f.refresh()
+    stamp = f.p.text_content("#stamp")
+    port = f.p.text_content("#port")
+    f.shot(f.harbors + "-map")
+    detail = (f.spots, port, retry, home, stamp, msg)
+    assert f.spots == 2 and port == PORT["n"] and not retry, detail
+    assert "gale warning" in home.lower() and "gale warning" in stamp_before.lower(), detail
+    assert "gale warning" in stamp.lower(), detail
+    assert "Warnings checked just now" in msg, detail
+
+
+def late_harbors(f):
+    f.answer = 11
+    f.show_map()
+    msg = f.refresh()
+    assert "Warnings checked just now" not in msg, msg
+    f.visible(False)
+    f.advance(150000)
+    assert f.calls == 2 and f.spots == 2
+    f.visible(True)
+    assert f.spots == 3 and "gale warning" in f.p.text_content("#stamp").lower()
+
+
+def overlap(f, saved_first):
+    source = "startup" if f.held else "retry"
+    if not f.held:
+        f.answer = "hang"
+        f.p.evaluate("document.querySelector('#homeRetry').click()")
+        f.settle()
+    f.show_map()
+    f.p.evaluate("document.querySelector('[data-refresh]').click()")
+    f.settle()
+    assert len(f.held) == 2, f.calls
+    saved, live = f.held
+    for route in ([saved, live] if saved_first else [live, saved]):
+        f.held.remove(route)
+        if route is saved:
+            route.fulfill(headers={"X-SFC-Saved": "1"}, json=day(10))
+        else:
+            route.fulfill(json=day(11))
+        f.settle()
+    f.p.wait_for_selector("[data-refresh].spin", state="detached")
+    stamp, msg = f.p.text_content("#stamp"), f.p.inner_text("#toast")
+    f.shot(source + ("-saved-first" if saved_first else "-live-first"))
+    assert "Dec 11" in stamp and "Updated" in msg, (source, stamp, msg)
+    assert f.p.evaluate("sfcT.temp(33.2, -117.82)") == 67
+
+
+def saved_first(f):
+    overlap(f, True)
+
+
+def live_first(f):
+    overlap(f, False)
+
+
+def blank_day(f):
+    f.answer = 11
+    f.advance(30000)
+    stamp = f.p.text_content("#stamp")
+    assert f.calls == 2 and "Dec 11" in stamp, (f.calls, stamp)
+
+
+def blank_chart(f):
+    f.advance(30000)
+    lines = f.p.evaluate("sfcT.layers.fixed().getLayers().length")
+    assert f.charts == 2 and lines == 1 and not f.p.evaluate("!!sfcT.D"), (f.charts, lines)
+
+
 def main():
     cases = [(first_refresh, 503), (fresh_refresh, "offline"), (open_card, 10),
              (chart, 503), (late_chart, "slow_chart"), (schedule, 503), (background, "offline"), (timeout, "hang"), (manual, 503)]
+    cases += [(harbor_recovery, x) for x in ("ports_empty", "ports_503", "ports_error", "ports_wrong")]
+    cases += [(late_harbors, "ports_late")]
+    cases += [(test, start) for test in (saved_first, live_first) for start in ("hang", 503)]
+    cases += [(blank_day, "null"), (blank_day, "empty_day"), (blank_chart, "empty_chart")]
     failures = []
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         for test, answer in cases:
             f = Phone(browser, answer)
+            name = f"{test.__name__} ({answer})"
             try:
                 test(f)
                 assert not f.errors, f.errors
-                print("PASS", test.__name__)
+                print("PASS", name)
             except Exception as e:
-                print("FAIL", test.__name__, ascii(e), f.errors)
-                failures.append(test.__name__)
+                print("FAIL", name, ascii(e), f.errors)
+                failures.append(name)
             finally:
                 for route in f.held:
                     route.abort()
