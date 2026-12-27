@@ -8479,7 +8479,7 @@ function formUI() {
   $('#lfAsk').hidden = !form.ask; $('#lfSave').hidden = !!form.ask || !!form.fast; $('#lfDelete').hidden = !form.entry || !!form.ask;
   for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']]) $$(id + ' button').forEach(b => b.classList.toggle('on', form.seen[k] === b.dataset.v));
   $$('#lfKept button').forEach(b => b.classList.toggle('on', b.dataset.k === form.kept));
-  const nk = !form.obs && NO_KEEP[form.species], nkEl = $('#lfNoKeep');   // the two that can't be kept say so, louder if marked kept
+  const nk = !form.obs && NO_KEEP[form.ask === 'conflict' && form.protectedFish || form.species], nkEl = $('#lfNoKeep');   // the two that can't be kept say so, louder if marked kept
   nkEl.hidden = !nk; if (nk) { setIc(nkEl, (form.kept === 'released' ? '🚫 ' : '⚠️ ') + nk); nkEl.classList.toggle('warn', form.kept !== 'released'); }
   $$('#lfUnit button').forEach(b => b.classList.toggle('on', b.dataset.u === form.unit));
   $('#lfCount').textContent = form.count;
@@ -8531,10 +8531,12 @@ function askGone(f) {   // deleted in another open copy while this form was open
   const at = document.activeElement; if (at && at.blur) at.blur(); f.writing = false; stopSave(); f.ask = 'gone'; hush(f);
   $('#lfAskT').textContent = `This ${f.entry.obs ? 'report' : 'catch'} was deleted in another window.`; formUI(); $('#lfAskNew').focus({ preventScroll: true });
 }
-function askConflict(f, current) {
+function askConflict(f, current, protectedFish) {
   const at = document.activeElement; if (at && at.blur) at.blur();
-  f.writing = false; stopSave(); f.ask = 'conflict'; f.conflict = current; hush(f);
-  $('#lfAskT').textContent = `Another window changed this ${current.obs ? 'report' : 'catch'}. Use your edits?`;
+  f.writing = false; stopSave(); f.ask = 'conflict'; f.conflict = current; f.protectedFish = protectedFish; hush(f);
+  $('#lfAskT').textContent = protectedFish
+    ? `Now ${spLow(protectedFish)}. Mark ${f.kept === 'both' ? 'some ' : ''}as kept?`
+    : `Another window changed this ${current.obs ? 'report' : 'catch'}. Use your edits?`;
   formUI(); $('#lfAskNew').focus({ preventScroll: true });
 }
 const askOff = () => { if (form && form.ask) { form.ask = false; formUI(); } };   // any other change in the form: the question is asked again at the next Save
@@ -8636,19 +8638,25 @@ function entryOf(f, when) {   // the catch as the form shows it
 async function saveOver(f, e, prior = f.entry) {
   const b = f.base, differ = (x, y) => JSON.stringify(x ?? null) !== JSON.stringify(y ?? null), set = Object.keys({ ...b, ...e }).filter(k => k !== 'cond' && differ(e[k], b[k])), any = l => l.some(k => set.includes(k));
   const WHERE = ['lat', 'lon', 'src'], FISH = ['species', 'count', 'kept', 'size', 'obs'];
-  let saved;
+  let saved, protectedFish;
   const current = await DB.mend(e.id, x => {
-    saved = null;
+    saved = null; protectedFish = null;
     const y = { ...x }, put = new Set(set);
     if (any(['lat', 'lon'])) for (const k of WHERE) put.add(k);
-    if (any(FISH) && fishOf(x) !== fishOf(e) && (x.obs || e.obs || fishOf(x) !== fishOf(b))) {
-      for (const k of FISH) put.add(k);   // never half catch and half report, or silently change another fish
+    if (any(FISH) && !!x.obs !== !!e.obs) {
+      for (const k of FISH) put.add(k);   // never half catch and half report. Within a catch, species and count are separate edits.
     } else if (b.obs && !x.obs && !e.obs) {
       if (!f.count) put.delete('count');   // both turned a report into the same fish: defaults aren't edits
       if (!f.kept) put.delete('kept');
     }
+    if (put.has('species') && NO_KEEP[e.species]) put.add('kept');   // use the choice shown for this fish
     for (const k of put) if (e[k] === undefined) delete y[k]; else y[k] = e[k];
     if (put.has('seen')) { const s0 = b.seen || {}, s1 = e.seen || {}, s = sanitizeSeen({ ...x.seen, ...Object.fromEntries(Object.keys({ ...s0, ...s1 }).filter(k => s0[k] !== s1[k]).map(k => [k, s1[k]])) }); if (s) y.seen = s; else delete y.seen; }
+    // A different fish is now on file. Confirm before applying a kept choice made for the old one.
+    if (put.has('kept') && !put.has('species') && NO_KEEP[x.species] && x.species !== e.species &&
+        y.kept !== 'released' && y.kept !== x.kept && (x.species !== prior.species || x.kept !== prior.kept)) {
+      protectedFish = x.species; return null;
+    }
     if (!y.obs) { delete y.after; if (x.obs) put.add('after'); }   // only a report can say what they were after
     const overlap = (key, before, now, next) => differ(before[key], now[key]) && differ(now[key], next[key]);
     for (const k of put) {
@@ -8664,7 +8672,7 @@ async function saveOver(f, e, prior = f.entry) {
     return saved = y; });
   if (!current) return {};   // deleted, including between attempts on a dropped connection
   if (saved) for (const p of new Set([f.photo, current.photo])) if (p && p !== saved.photo) DB.delPhoto(p).catch(() => {});
-  return { saved, current };
+  return { saved, current, protectedFish };
 }
 async function saveForm(quick, approved) {
   const f = form; if (!f || f.saving) return;   // (saving: a second tap)
@@ -8691,7 +8699,7 @@ async function saveForm(quick, approved) {
       const result = await saveOver(f, e, approved);
       if (!result.saved) {
         if (pendingPhoto) DB.delPhoto(pendingPhoto).catch(() => {});
-        if (form === f) { if (result.current) askConflict(f, result.current); else askGone(f); }
+        if (form === f) { if (result.current) askConflict(f, result.current, result.protectedFish); else askGone(f); }
         return;
       }
       e = result.saved;
