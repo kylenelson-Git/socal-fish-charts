@@ -29,6 +29,7 @@ DATA = {
         "stats": {"fromSharp": DAY, "buoyEnd": NOW, "w": 0, "loo": 0, "looMax": 0, "nbuoy": 0},
         "headline": {"h1": "Fixture chart", "lede": "Invented data", "buoyEnd": NOW},
     },
+    "mpa": {"areas": []},
     "now": {"stations": [], "built": NOW, "asof": NOW},
     "storms": {"storms": [], "built": NOW, "asof": NOW},
 }
@@ -62,8 +63,10 @@ async def serve(route):
     await route.fulfill(status=404)
 
 
-async def open_page(context, errors, standalone=False):
+async def open_page(context, errors, standalone=False, missing_map=False):
     page = await context.new_page()
+    if missing_map:
+        await page.route("**/data/mpa.json*", lambda route: route.fulfill(status=404))
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.set_default_timeout(10000)
     await page.add_init_script("Object.defineProperty(navigator, 'standalone', {value: %s});" %
@@ -98,16 +101,32 @@ async def settle(page):
     await page.evaluate("new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 750)))")
 
 
+async def visible_question(page):
+    for selector in ("#lfAskT", "#lfAskNew", "#lfAskOld"):
+        box = await page.locator(selector).bounding_box()
+        assert box and 0 <= box["x"] <= 390 - box["width"] and 0 <= box["y"] <= 844 - box["height"], box
+        assert await page.locator(selector).evaluate("""el => {
+            const r = el.getBoundingClientRect();
+            const toast = document.querySelector('#toast').getBoundingClientRect();
+            // Toasts allow taps through them, so also check the text isn't visibly covered.
+            const clear = toast.bottom <= r.top || toast.top >= r.bottom || toast.right <= r.left || toast.left >= r.right;
+            return clear && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        }"""), f"Covered control: {selector}"
+
+
 async def exercise(context, picture):
     errors = []
     a = await open_page(context, errors)
-    b = await open_page(context, errors)
+    b = await open_page(context, errors, missing_map=True)
     await pair(a, b)
     await a.fill("#lfNotes", "At sunrise")
     await b.fill("#lfNotes", "After lunch")
     assert not await save(a)
     before = await a.evaluate(LOG)
     assert before["notes"] == "At sunrise"
+    # Retry the absent layer so its real warning is showing during the question.
+    await b.dispatch_event("#lMpa", "change")
+    await b.wait_for_function("() => !document.querySelector('#toast').hidden && document.querySelector('#toast').innerText.includes('MPAs')")
     asked = await save(b)
     stored = await a.evaluate(LOG)
     assert asked and stored == before, f"Second save asked={asked}, stored notes={stored['notes']!r}"
@@ -115,15 +134,27 @@ async def exercise(context, picture):
     question = await b.inner_text("#lfAskT")
     assert "?" in question and len(question.split()) < 15, question
     assert len((await b.inner_text("#lfAsk")).split()) < 15
-    for selector in ("#lfAskT", "#lfAskNew", "#lfAskOld"):
-        box = await b.locator(selector).bounding_box()
-        assert box and 0 <= box["x"] <= 390 - box["width"] and 0 <= box["y"] <= 844 - box["height"], box
     await settle(b)
-    if picture:
-        await b.screenshot(path=picture)
+    assert await b.is_visible("#toast") and "MPAs" in await b.inner_text("#toast")
+    await visible_question(b)
     await b.click("#lfClose")
     await b.wait_for_selector("#logForm", state="hidden")
     assert await b.evaluate(LOG) == before
+    print("PASS map notice leaves the question and answers visible")
+
+    await pair(a, b)
+    await b.fill("#lfNotes", "At sunrise")
+    await a.fill("#lfNotes", "After lunch")
+    assert not await save(b) and await save(a)
+    await settle(a)
+    await a.locator("#lfNotes").evaluate("el => el.scrollIntoView({block: 'center'})")
+    await a.evaluate("document.fonts.ready")
+    await visible_question(a)
+    if picture:
+        await a.screenshot(path=picture)
+    await a.click("#lfClose")
+    await a.wait_for_selector("#logForm", state="hidden")
+    assert await a.evaluate(LOG) == before
     print("PASS conflicting notes, 390px question and closing unanswered")
 
     await pair(a, b)
@@ -235,7 +266,7 @@ async def main(options):
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=options.chromium, args=["--disable-background-networking"])
         try:
-            context = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True,
+            context = await browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True,
                                                 has_touch=True, service_workers="block", reduced_motion="reduce",
                                                 timezone_id="America/Los_Angeles")
             await context.route("**/*", serve)
