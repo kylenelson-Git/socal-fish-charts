@@ -247,7 +247,7 @@ async function openBottom3D(latlng, name, source) {
         el.onerror = () => { delete bottomFiles[file]; el.remove(); reject(new Error(file)); }; el.onload = resolve; document.head.append(el);
       })));
     if (!current()) return;
-    const host = { formatPosition: gps, openCredits: () => credShow(true), showGoTo: () => navHide(false) };
+    const host = { formatPosition: gps, openCredits: () => credShow(true), showGoTo: () => navHide(false), positionStatus: navDoubt };
     const selected = temp, returnFocus = menu ? $('#modes [data-mode=gray]') : button, data = {
       getDepth: DL.get, doubt: FALSE_BOTTOM.slice(0, DL.DOUBT.length + 2).map(([s, n, w, e]) => [s, w, n, e]),
       depthText: (ft, uncertain) => uncertain ? 'Depth uncertain' : rdDeep(ft),

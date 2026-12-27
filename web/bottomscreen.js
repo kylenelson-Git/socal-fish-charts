@@ -26,7 +26,8 @@
 // latlng is {lat, lng} in degrees, name is optional (host.formatPosition
 // formats the fallback), and returnFocus is the readout button or Bottom.
 // host.openCredits(button), host.showGoTo(), and host.formatPosition(latlng)
-// use the app's existing UI. The screen owns history, focus, inert state,
+// use the app's existing UI. Optional host.positionStatus() returns the
+// current {short, aloud} caution or null. The screen owns history, focus, inert state,
 // warning and Go To placement, and one active renderer. Back, Escape and
 // phone Back close it, as do app transitions via close('app'). Remove the
 // screen's history entry, restore the map and return focus on normal Back.
@@ -217,7 +218,7 @@ function screenElement() {
         <button type="button" id="b3dBack" aria-label="Back">‹</button>
         <strong id="b3dTitle">Bottom in 3-D</strong>
         <span id="b3dPlace"></span>
-        <button type="button" id="b3dGoTo" hidden>Go To</button>
+        <button type="button" id="b3dGoTo" hidden aria-live="polite" aria-atomic="true">Go To<small></small></button>
       </div>
       <div class="b3dControls">
         <button type="button" id="b3dDepth" aria-pressed="true">Depth</button>
@@ -381,6 +382,11 @@ function open({latlng, name, returnFocus, host, data}) {
       }
     }
     goTo.hidden = !document.querySelector('#navbar:not([hidden]), #navBack:not([hidden])');
+    const position = goTo.hidden ? null : host.positionStatus?.();
+    const detail = goTo.querySelector('small'), short = position?.short || '';
+    const label = position?.aloud ? 'Go To. ' + position.aloud : 'Go To';
+    if (detail.textContent !== short) detail.textContent = short;
+    if (goTo.getAttribute('aria-label') !== label) goTo.setAttribute('aria-label', label);
     const warning = find('#b3dWarning');
     const words = [...document.querySelectorAll('#stamp .sl b')].map(el => el.textContent).join(' · ');
     if (warning.textContent !== words) warning.textContent = words;
