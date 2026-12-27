@@ -264,6 +264,110 @@ def main(screenshot):
             cols[0][:3] == ["Fri", "11p", "8"] and "National Hurricane Center" in note
             and "WaveWatch III" in note, (cols, note)
         ))
+        minute = timedelta(minutes=1)
+        ten = PEAK + 10 * HOUR
+        opened = ten + 4 * minute
+        brief = forecast(
+            (ten, ten + 10 * minute, (9, None, 270, 2, 9)),
+            (ten + 10 * minute, ten + 20 * minute, (31, 41, None, 7, 5)),
+            (ten + 40 * minute, ten + 50 * HOUR, (15, None, None, 4, None)),
+            saved=opened, issued=opened,
+        )
+
+        def advance(page, at, wake=False):
+            page.clock.set_fixed_time(at)
+            if wake:
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            else:
+                page.evaluate("sfcT.layers.tick()")
+            return page.locator("#fcNote").inner_text()
+
+        for wake in (False, True):
+            context, page, errors = open_card(browser, opened, brief)
+            try:
+                note = advance(page, opened)
+                check("initial interval ends at 10:10", has_now(note, "9 kn") and has_now(note, "10:10 AM"), note)
+                requests = []
+                page.on("request", lambda req: requests.append(urlsplit(req.url).path))
+                strip = page.locator("#fcStrip")
+                strip.evaluate("el => el.scrollLeft = 130")
+                before = page.evaluate(COLUMNS)
+                note = advance(page, ten + 12 * minute, wake)
+                event = "visibility return" if wake else "clock tick"
+                check(f"10:12 {event} shows only the new interval as current",
+                      has_now(note, "31 kn") and has_now(note, "10:20 AM") and "9 kn" not in note, note)
+                if not wake:
+                    note = advance(page, ten + 21 * minute)
+                    check("10:21 gap clears current conditions without ending the forecast",
+                          not now_line.search(note) and "No saved forecast for now" in note and ended not in note, note)
+                    note = advance(page, ten + 40 * minute)
+                    check("the first instant after a gap shows the next interval", has_now(note, "15 kn"), note)
+                    page.evaluate("""() => {
+                        window.forecastNote = document.querySelector('#fcNote').firstChild;
+                        window.forecastColumn = document.querySelector('#fcStrip .fc:not(.keycol)');
+                    }""")
+                    advance(page, ten + 41 * minute)
+                    check("a tick inside the same interval keeps the existing display", page.evaluate("""() =>
+                        window.forecastNote.isConnected && window.forecastColumn.isConnected"""))
+                check(f"{event} keeps the scheduled samples and horizontal position",
+                      before == page.evaluate(COLUMNS) and strip.evaluate("el => el.scrollLeft") == 130)
+                check(f"{event} needs no forecast requests",
+                      not any(path.startswith(("/points/", "/gridpoints/", "/zones/coastal/")) for path in requests), requests)
+                check(f"no page errors on {event}", not errors, errors)
+            finally:
+                context.close()
+
+        cutoff = ten + 7 * minute
+        for hours, saved, issued in (
+            (18, opened, cutoff - 18 * HOUR),
+            (12, cutoff - 12 * HOUR, cutoff - 12 * HOUR),
+        ):
+            aged = forecast((ten, ten + 6 * HOUR, low), saved=saved, issued=issued)
+            context, page, errors = open_card(browser, opened, aged)
+            try:
+                before = advance(page, cutoff - MS)
+                exact = advance(page, cutoff)
+                after = advance(page, cutoff + MS)
+                check(f"current forecast respects the exact {hours}-hour boundary",
+                      has_now(before, "8 kn") and has_now(exact, "8 kn") == (hours == 18), (before, exact))
+                check(f"past {hours} hours only timed columns remain with age disclosed",
+                      not now_line.search(after) and f"{hours} hours old" in after
+                      and page.evaluate(COLUMNS)[0][:3] == ["Sat", "11a", "8"], after)
+                check(f"no errors at {hours} hours", not errors, errors)
+            finally:
+                context.close()
+
+        gust = (None, 38, None, None, None)
+        gust_tail = forecast((ten - HOUR, ten, low), (ten, ten + 15 * minute, gust), saved=ten, issued=ten)
+        read(opened, gust_tail, lambda cols, note: check(
+            "a current gust outlasts the wind and seas without borrowing their values",
+            not cols and has_now(note, "gusts 38 kn") and not has_now(note, "ft")
+            and not has_now(note, "from") and now_line.search(note)[0].count("kn") == 1 and ended not in note, note
+        ))
+        read(opened, forecast((ten + 15 * minute, ten + 25 * minute, gust), saved=ten, issued=ten),
+             lambda cols, note: check("future gust between samples is timed without wind or waves",
+                                     not cols and not now_line.search(note) and ended not in note
+                                     and re.search(r"10:15 AM.*10:25 AM.*gusts 38 kn", note), note))
+        read(opened, forecast((ten, ten + HOUR, (12, None, None, None, 8)), saved=ten, issued=ten),
+             lambda _, note: check("period without wave height is labeled",
+                                   has_now(note, "12 kn") and has_now(note, "period 8 s") and not has_now(note, "ft"), note))
+
+        slot = ten + HOUR
+        gust_slot = forecast((slot, slot + 15 * minute, gust), saved=opened, issued=opened)
+        context, page, errors = open_card(browser, slot, gust_slot)
+        try:
+            exact = advance(page, slot)
+            cols = page.evaluate(COLUMNS)
+            check("exact scheduled gust has no invented wind, waves or duplicate Now",
+                  cols == [["Sat", "11a", "–", "g38", "–", ""]] and not now_line.search(exact), (cols, exact))
+            note = advance(page, slot + MS)
+            check("just past the sample the gust moves to Now",
+                  not page.evaluate(COLUMNS) and has_now(note, "gusts 38 kn") and ended not in note, note)
+            note = advance(page, slot + 15 * minute)
+            check("gust ends exactly at its own boundary", ended in note and not now_line.search(note), note)
+            check("no errors as the gust ends", not errors, errors)
+        finally:
+            context.close()
         browser.close()
 
     passed = sum(results)
