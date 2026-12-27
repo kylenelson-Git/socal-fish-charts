@@ -224,8 +224,14 @@ function readLight(px, W, gray) {
   const B = 8, m = W / B, flat = new Float32Array(m * m);   // the depth's color changes slowly, so it is read over blocks (the picture is a JPEG, and single pixels are off a little)
   for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) { let r = 0, g = 0, b = 0, c = 0; for (let v = 0; v < B; v++) for (let u = 0; u < B; u++) { const i = (y * B + v) * W + x * B + u; if (sea[i]) { r += px[i * 4]; g += px[i * 4 + 1]; b += px[i * 4 + 2]; c++; } }
     flat[y * m + x] = c > 3 && g ? flatOf(r / c, g / c, b / c) : 0; }
+  // Every row uses the same horizontal position. Keep the fraction at JS precision.
+  const column = new Int32Array(W), weight = new Float64Array(W);
+  for (let x = 0; x < W; x++) {
+    const fx = Math.max(0, Math.min(m - 1.001, (x + .5) / B - .5));
+    column[x] = fx | 0; weight[x] = fx - column[x];
+  }
   for (let y = 0; y < W; y++) { const fy = Math.max(0, Math.min(m - 1.001, (y + .5) / B - .5)), j = fy | 0, ty = fy - j; for (let x = 0; x < W; x++) { const i = y * W + x; if (!sea[i]) continue;
-    const fx = Math.max(0, Math.min(m - 1.001, (x + .5) / B - .5)), q = fx | 0, tx = fx - q, k = j * m + q, a = flat[k], b = flat[k + 1], c = flat[k + m], d = flat[k + m + 1], wa = a ? (1 - tx) * (1 - ty) : 0, wb = b ? tx * (1 - ty) : 0, wc = c ? (1 - tx) * ty : 0, wd = d ? tx * ty : 0, s = wa + wb + wc + wd; if (!(s > .01)) continue;
+    const q = column[x], tx = weight[x], k = j * m + q, a = flat[k], b = flat[k + 1], c = flat[k + m], d = flat[k + m + 1], wa = a ? (1 - tx) * (1 - ty) : 0, wb = b ? tx * (1 - ty) : 0, wc = c ? (1 - tx) * ty : 0, wd = d ? tx * ty : 0, s = wa + wb + wc + wd; if (!(s > .01)) continue;
     const e = px[i * 4 + 1] * s / (a * wa + b * wb + c * wc + d * wd) - 1; light[i] = e < -1 ? -100 : e > .6 ? 60 : e * 100; } }
   return { sea, light };
 }
