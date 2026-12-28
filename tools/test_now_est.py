@@ -113,7 +113,7 @@ async def main():
                     check(f"age_{h}_the_key_names_the_radars_hour", f"Current estimated for now from radar at {said}:" in ky and "Dashed: not measured" in ky and "stale" not in ky, ky)
                     way = "Estimated from the coastal radar’s" if h == 0 else f"Carried forward {h} hour{'' if h == 1 else 's'} from the coastal radar at"
                     check(f"age_{h}_the_tapped_place_says_how_far", t.startswith("Now, estimated · ") and f"{way} {said}" in t and "Not measured." in t, t[:330])
-                    check(f"age_{h}_then_the_last_reading", f"Last radar reading here: {said}, " in t and (f"{h} hour{'' if h == 1 else 's'} old" if h else "this hour") in t, t[:430])
+                    check(f"age_{h}_then_the_last_reading", f"Last radar average here, the 3 hours to {said}: " in t and (f"{h} hour{'' if h == 1 else 's'} old" if h else "this hour") in t, t[:430])
                 else:
                     a = await drawn(pg); await pg.evaluate("sfcT.nowEst.on(false)"); check("past_18_hours_the_map_is_as_today", a == await drawn(pg) and not k["est"] and "stimated" not in ky and "stimated" not in t and "No radar reading here." in t, [k, ky, t[:200]])
                 await close(ctx, f"age_{h}", errs)
@@ -137,7 +137,7 @@ async def main():
             ctx, pg, errs = await page({"curfc": fc(-20, only="6 km")}); k = await key(pg); o = await tap(pg, FAR); d = kinds(await drawn(pg))
             check("a_good_reading_stands_where_nothing_is_carried", o.startswith("Observed current") and d["read"] > 5 and d["est"] > 5, [o[:200], d]); check("and_the_key_says_which_is_which", "Solid: measured at 9 AM" in k and "Dashed: not measured" in k, k); await close(ctx, "solid", errs)
             ctx, pg, errs = await page({"curfc": fc(-14), "currents": radar(-14)}); k = await key(pg)   # 7 PM the evening before
-            check("a_radar_hour_of_another_day_names_the_day", "from radar at Thu 7 PM:" in k, k); t = await tap(pg, NEAR); check("in_the_tapped_place_too", "Carried forward 17 hours from the coastal radar at Thu 7 PM" in t and "Last radar reading here: Thu 7 PM" in t, t[:400]); await close(ctx, "day", errs)
+            check("a_radar_hour_of_another_day_names_the_day", "from radar at Thu 7 PM:" in k, k); t = await tap(pg, NEAR); check("in_the_tapped_place_too", "Carried forward 17 hours from the coastal radar at Thu 7 PM" in t and "Last radar average here, the 3 hours to Thu 7 PM" in t, t[:400]); await close(ctx, "day", errs)
 
         async def silent():   # a place whose own radar went quiet while the rest of the grid reports
             ctx, pg, errs = await page({"curfc": quiet(5)}); t = await tap(pg, NEAR); check("a_quiet_place_is_still_carried_and_says_when_it_was_heard", t.startswith("Now, estimated · ") and "Carried forward 8 hours. The coastal radar last heard this spot at 4 AM. Not measured." in t, t[:400])
@@ -235,6 +235,20 @@ async def main():
             for lag, says in ((1, True), (2, True), (3, False), (12, False)):
                 ctx, pg, errs = await page({"curfc": fc(-lag)}); k = kinds(await drawn(pg)); t = await tap(pg, NEAR); check(f"{lag}_hours_behind_the_reading_it_is_{'carried' if says else 'left out'}", (k["est"] > 60 and t.startswith("Now, est")) if says else (not k["est"] and k["read"] > 60 and t.startswith("Observed") and "estimated for now" not in await key(pg)), [k, t[:200]]); await close(ctx, f"newer_{lag}", errs)
 
+        async def across():   # the other radar's newer reading isn't covered either: the 2 km radar and both forecasts 8 hours behind, the 6 km radar just read
+            both = lambda d: radar(-8, only="2 km")(d)
+            ctx, pg, errs = await page({"curfc": fc(-8), "currents": both}); a = await drawn(pg); e = [x for x in a if x["kind"] == "est"]
+            has = "l => l.map(x => { const c = sfcT.curAt(x.lat, x.lon, 'now', 0); return !!c && c.g === '6 km'; })"; bad = await pg.evaluate(has, e); n6 = sum(await pg.evaluate(has, [x for x in a if x["kind"] == "read"]))
+            check("no_estimate_covers_the_other_radars_newer_reading", n6 > 40 and not any(bad), [len(e), sum(bad), n6]); t = await tap(pg, NEAR); check("a_tap_there_gives_the_reading", t.startswith("Observed") and "6 km radar" in t, t[:300]); await close(ctx, "across", errs)
+
+        async def edges():   # close in, the key still says it; a dot is a dot for the tap too
+            for z in (14, 16):
+                ctx, pg, errs = await page(view=(NEAR, z)); k = await key(pg); check(f"zoom_{z}_the_key_still_says_estimated", "estimated for now" in k, k); await close(ctx, f"close_{z}", errs)
+            ctx, pg, errs = await page(view=((33.0, -118.3), 10)); e = [x for x in await drawn(pg) if x["kind"] == "est"]
+            d = await pg.evaluate("([l, t]) => l.map(x => { const f = sfcT.fcAt(x.lat, x.lon, t); return [Math.hypot(x.u, x.v) * 1.94384 < .1, Math.hypot(f.u, f.v) * 1.94384 < .1]; })", [e, NOON * 3600000]); check("a_slack_dot_is_slack_when_tapped", any(x[0] for x in d) and all(x[0] == x[1] for x in d), [sum(x[0] for x in d), sum(x[0] != x[1] for x in d)]); await close(ctx, "dots", errs)
+            ctx, pg, errs = await page({"curfc": fc(NOON - 17 - T0), "currents": None}); box = "document.querySelector('#curBox').hidden ? '' : document.querySelector('#curNow').textContent"; was = await pg.evaluate(box); await pg.clock.fast_forward(2 * 3600000); await pg.wait_for_timeout(400)
+            now = await pg.evaluate(box); check("without_the_readings_file_the_estimate_ends_in_the_current_box_too", "Estimated for now" in was and "stimated" not in now, [was[:200], now[:200]]); await close(ctx, "ends", errs)
+
         async def words():   # what else is said about it
             part = lambda d: {**d, "grids": [{**g, "ago": base64.b64encode(bytes(5 if (k % g["nx"]) % 2 == 0 and (k // g["nx"]) % 2 == 0 else 0 for k in range(g["nx"] * g["ny"]))).decode()} for g in d["grids"]]}
             ctx, pg, errs = await page({"curfc": part}); t = await tap(pg, NEAR); check("one_quiet_neighbor_doesnt_make_the_place_quiet", "Carried forward 3 hours from the coastal radar at 9 AM" in t and "last heard" not in t, t[:300]); await close(ctx, "neighbor", errs)
@@ -257,7 +271,7 @@ async def main():
                 await pg.click("#wbShelf [data-day='read']"); await pg.wait_for_timeout(200); await shelf(pg); check(f"{size}_the_measured_map_is_named_there", await pg.evaluate(nm) == "Radar" and not kinds(await drawn(pg))["est"], await pg.evaluate(nm))
                 await pg.click("#wbShelf .hr button[data-hr='1']"); await pg.wait_for_timeout(200); await pg.click("#wbShelf .hr button[data-hr='-1']"); await pg.wait_for_timeout(200); check(f"{size}_from_it_the_slider_goes_on_to_now", kinds(await drawn(pg))["est"] > 5, kinds(await drawn(pg))); await close(ctx, f"{size}_slider", errs)
 
-        jobs = {f.__name__: f for f in (off, arrows, ages, turn, two, silent, refused, others, measured, agree, cards, newer, words, slider, looks)}
+        jobs = {f.__name__: f for f in (off, arrows, ages, turn, two, silent, refused, others, measured, agree, cards, newer, across, edges, words, slider, looks)}
         for name, f in jobs.items():
             if only and not any(name.startswith(x) for x in only): continue
             try: await f()

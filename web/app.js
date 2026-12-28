@@ -1729,9 +1729,9 @@ function estFrom(c) {   // how far it was carried, and from what
   return `${c.lead ? `Carried forward ${nOf(c.lead, 'hour')} from the coastal radar at ${at}` : `Estimated from the coastal radar’s ${at} hour`}. Not measured.`;
 }
 function lastRead(lat, lon) {   // the radar's last reading at a place, however old, by its own hour
-  let best = null; for (const g of C?.G || []) { if (g.model || !/^($|stale|reused|held)/.test(gridIssue(g))) continue; const c = gridSample(g, 'now', lat, lon); if (c && (!best || g.end > best.end)) best = { ...c, end: g.end, lat, lon }; }
+  let best = null; for (const g of C?.G || []) { if (g.model || !/^($|stale|reused|held)/.test(gridIssue(g))) continue; const c = gridSample(g, 'now', lat, lon); if (c && (!best || g.end > best.end)) best = { ...c, end: g.end, hours: g.nowHours, lat, lon }; }
   if (!best) return 'No radar reading here in the last hours.'; const d = curDesc(best), h = nowHour() - best.end / 36e5;
-  return `Last radar reading here: ${hourSaid(best.end)}, ${d.word === 'Slack' ? 'slack, under 0.1 kn' : `${d.word.toLowerCase()} ${d.kn.toFixed(1)} kn${d.way === 'none' ? '' : ` toward ${d.comp}`}`}, ${h ? `${nOf(h, 'hour')} old` : 'this hour'}.`;
+  return `${best.hours > 1 ? `Last radar average here, the ${best.hours} hours to` : 'Last radar reading here:'} ${hourSaid(best.end)}: ${d.word === 'Slack' ? 'slack, under 0.1 kn' : `${d.word.toLowerCase()} ${d.kn.toFixed(1)} kn${d.way === 'none' ? '' : ` toward ${d.comp}`}`}, ${h ? `${nOf(h, 'hour')} old` : 'this hour'}.`;
 }
 function curAtC(lat,lon,which='now',reach=2) {
   if(!C)return null;
@@ -1871,6 +1871,8 @@ const estCell = (g, k, L, cs) => { const q = g.ago ? g.ago[k] : 0; return q > QU
 function silentAt(g, x, y) {   // hours since the radar last read here, as of its start hour: a reading needs the same share of the cells around as the map does (Safety.direct)
   if (!g.ago) return 0; for (let h = 0; h <= QUIET_H; h++) if (Safety.direct(g, x, y, k => g.P[k * 26] !== -128 && g.ago[k] <= h ? [0, 0] : null)) return h; return QUIET_H;
 }
+// the other radar's good readings over 2 hours newer than this grid's start hour: where one of them reads, this grid isn't carried over it
+const newerReads = g => (C?.G || []).filter(r => !r.model && r.name !== g.name && !gridIssue(r) && r.end - g.t0h * 36e5 > EST_BEHIND_H * 36e5);
 const estAt = (lat, lon) => estOf().length ? fcAt(lat, lon, nowHour() * 36e5, true) : null;
 function fcAt(lat,lon,tMs,est=false) {
   const th=tMs/36e5, now=Date.now(), cs=FC && fcCs(th), fallbacks=[];
@@ -1879,6 +1881,7 @@ function fcAt(lat,lon,tMs,est=false) {
   for (const g of grids) {
     const x=(lon-g.lon0)/g.dlon, y=(lat-g.lat0)/g.dlat;
     if(x < -3 || y < -3 || x>g.nx+2 || y>g.ny+2)continue;
+    if(est && newerReads(g).some(r=>gridSample(r,'now',lat,lon)))continue;
     const origin=g.t0h*36e5,lead=(tMs-origin)/36e5;
     let last=0;
     const cell=est?k=>{last=g.ago?g.ago[k]:0;return estCell(g,k,lead,cs);}:k=>fcCell(g,k,lead,cs), B=FC.box||[];
@@ -2045,10 +2048,10 @@ const estGrids = () => { const g = estOf(), m = g.length ? fcGrids(nowHour() * 3
 function fcGrids(tMs, est) {
   const now = Date.now(), key = tMs / 36e5;
   const active = est || FC.G.filter(g => forecastCovers(g, key * 36e5, now)), cell = est ? estCell : fcCell;
-  const signature = (est ? 'now ' : '') + key + '/' + active.map(g => g.name).join('/');
+  const signature = (est ? 'now ' : '') + key + '/' + active.map(g => g.name + (est ? newerReads(g).map(r => '<' + r.name + r.end).join('') : '')).join('/');
   let m = FC.memo.get(signature); if (m) return m; m = {}; const cs = fcCs(key);
-  for (const g of active) { const L = key - g.t0h, n = g.nx * g.ny, NU = new Int8Array(n).fill(-128), NV = new Int8Array(n).fill(-128);
-    let any = false; if (L >= 0 && L <= FC.hours) for (let k = 0; k < n; k++) { const c = cell(g, k, L, cs); if (c) { any = true; NU[k] = Math.max(-127, Math.min(127, Math.round(c[0]))); NV[k] = Math.max(-127, Math.min(127, Math.round(c[1]))); } }
+  for (const g of active) { const L = key - g.t0h, n = g.nx * g.ny, NU = new (est ? Float32Array : Int8Array)(n).fill(-128), NV = new (est ? Float32Array : Int8Array)(n).fill(-128), newer = est ? newerReads(g) : [], whole = est ? x => x : Math.round;   // (an estimate isn't rounded: near 0.1 kn the arrow and the tap would differ)
+    let any = false; if (L >= 0 && L <= FC.hours) for (let k = 0; k < n; k++) { const c = cell(g, k, L, cs); if (c && !newer.some(r => gridSample(r, 'now', g.lat0 + Math.floor(k / g.nx) * g.dlat, g.lon0 + (k % g.nx) * g.dlon))) { any = true; NU[k] = Math.max(-127, Math.min(127, whole(c[0]))); NV[k] = Math.max(-127, Math.min(127, whole(c[1]))); } }
     if (any || !est) m[g.name] = { name: g.name, lat0: g.lat0, lon0: g.lon0, dlat: g.dlat, dlon: g.dlon, nx: g.nx, ny: g.ny, NU, NV, DU: NU, DV: NV }; }
   if (FC.memo.size > 5) FC.memo.clear(); FC.memo.set(signature, m); return m;
 }
@@ -2183,7 +2186,8 @@ async function loadCurrentsNow() {
   renderCurrent(); renderSpots(); renderNow(); if (!$('#p-log').hidden) renderSpotMatch();
 }
 function renderCurrent() {
-  const port = SP.ports[S.port]; if (!curThere() || !port) return; if (!C) $('#curBox').hidden = false;   // (carried to now without the readings' file)
+  const port = SP.ports[S.port]; if (CFG.nowEst && !curThere()) $('#curBox').hidden = true;   // (the estimate has ended and there are no readings)
+  if (!curThere() || !port) return; if (!C) $('#curBox').hidden = false;   // (carried to now without the readings' file)
   const hp = harborPoint(1.5), lat = hp.lat, lon = hp.lng;   // a mile and a half outside the harbor, toward open water
   $('#curNote').textContent = `HF radar grids · ${gridSummary()}. Times refer to each grid, not every point. The app refreshes it every hour. Check the time shown for delays. Uphill means up the coast toward Point Conception. Downhill means toward Mexico.`
     + (!gridIssue(curModel()) ? ` Hollow arrows outside radar coverage are NOAA ocean model estimates. ${modelNote('now')}` : '');
@@ -4538,8 +4542,8 @@ const estShown = () => curShown() === 'now' && !curSel && !curRead && !curDepthO
 const RADAR_WATER = { '2 km': 'near shore', '6 km': 'offshore' };
 const byRadar = a => { const h = [...new Set(a.map(x => x[1]))]; return a.length > 1 && h.length === 1 ? hourSaid(h[0]) : a.map(([n, t]) => `${hourSaid(t)} ${RADAR_WATER[n]}`).join(', '); };   // [[radar, hour]]
 const readGrids = () => RADAR_NAMES.map(n => C?.G.find(g => g.name === n)).filter(g => g && !gridIssue(g)), readHours = (a = readGrids()) => byRadar(a.map(g => [g.name, g.end]));
-function estInView(E) {   // the grids with a carried place on the screen, or null: the key claims nothing the map doesn't show
-  if (!E) return null; const v = map.getBounds(), out = {}; for (const g of Object.values(E)) for (let k = 0; k < g.nx * g.ny; k++) if (g.NU[k] !== -128 && v.contains([g.lat0 + Math.floor(k / g.nx) * g.dlat, g.lon0 + (k % g.nx) * g.dlon])) { out[g.name] = g; break; }
+function estInView(E) {   // the grids with a carried place on the screen, or within one cell of it close in, or null: the key claims nothing the map doesn't show
+  if (!E) return null; const v = map.getBounds(), out = {}, near = (g, b) => map.getZoom() < 13 ? b : L.latLngBounds([b.getSouth() - g.dlat, b.getWest() - g.dlon], [b.getNorth() + g.dlat, b.getEast() + g.dlon]); for (const g of Object.values(E)) for (let k = 0; k < g.nx * g.ny; k++) if (g.NU[k] !== -128 && near(g, v).contains([g.lat0 + Math.floor(k / g.nx) * g.dlat, g.lon0 + (k % g.nx) * g.dlon])) { out[g.name] = g; break; }
   return Object.keys(out).length ? out : null;
 }
 const estHours = E => byRadar(RADAR_NAMES.filter(n => E[n]).map(n => [n, FC.G.find(g => g.name === n).t0h * 36e5]));
