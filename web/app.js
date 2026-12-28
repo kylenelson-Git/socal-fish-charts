@@ -249,7 +249,7 @@ async function openBottom3D(latlng, name, source) {
     if (!current()) return;
     const host = { formatPosition: gps, openCredits: () => credShow(true), showGoTo: () => navHide(false), positionStatus: navDoubt };
     const selected = temp, returnFocus = menu ? $('#modes [data-mode=gray]') : button, data = {
-      getDepth: DL.get, doubt: FALSE_BOTTOM.slice(0, DL.DOUBT.length + 2).map(([s, n, w, e]) => [s, w, n, e]),
+      getDepth: DL.get, doubt: [...DL.DOUBT, ...FALSE_BOTTOM.slice(0, 2).map(([s, n, w, e]) => [s, w, n, e])],
       depthText: (ft, uncertain) => uncertain ? 'Depth uncertain' : rdDeep(ft),
       inMexico, mexicoNote: MX_PERMIT, border: SP.boundary || [], mpaAt, areas: MPAS?.areas ?? null,
       loadAreas: async () => { if (!MPAS) await loadMpa(true); return MPAS?.areas ?? null; },
