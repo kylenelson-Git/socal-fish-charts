@@ -235,6 +235,15 @@ async def spot_updates(app, spots, rows):
     check("16_no_page_errors", not pg.errs, pg.errs)
     await pg.context.close()
 
+    pg = await app(port=next(iter(PI)), routes=fixtures)
+    await spots(pg)
+    await pg.tap("#spotList [data-spot=double]")
+    await pg.locator("#readout").wait_for(state="visible")
+    words = await pg.locator("#readout").inner_text()
+    check("16b_each_reserve_named_once", words.count("Test Reserve") == words.count("Test Refuge") == 1 and
+          all(s in words for s in ["Closed", "No fishing", "Entry prohibited", "Check CDFW"]), words)
+    await pg.context.close()
+
 
 async def main():
     async with async_playwright() as p:

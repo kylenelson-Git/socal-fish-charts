@@ -2780,6 +2780,7 @@ const farRow = ll => { const on = farOut(ll); return `<div id="rdZone" class="mx
 const farAgain = () => { const z = $('#rdZone'); if (z && rdArgs && !$('#readout').hidden) z.outerHTML = farRow(rdArgs[0]); };   // the zones or the chart came in after the panel opened
 function showReadout(ll, spot = null, buoy = null) {
   const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
+  const rules = areaRules(ll);
   const shut = () => !!spot?.id && (!MPAS || !!areaIssue(ll, areaFish())), pinOff = shut();   // a built-in spot that's closed or unconfirmed gets no directions
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
@@ -2794,9 +2795,9 @@ function showReadout(ll, spot = null, buoy = null) {
     ${rdNote(spot)}
     ${(() => { const x = STORMS.length ? stormConeAt(ll) : null; return x ? `<div class="mxrow storm"><i class="ic ic-storm" aria-hidden="true"></i> <strong>Inside ${esc(stormTitle(x))}’s forecast cone</strong><span class="fine">: NHC expects its center to pass within this area in the next 5 days. Plan › Today has the advisory.</span></div>` : ''; })()}
     ${inMexico(ll) ? '<div class="mxrow"><i class="ic ic-flag" aria-hidden="true"></i> <strong>Mexican waters</strong><span class="fine">: each person needs a Mexican fishing permit (CONAPESCA). ' + MX_PAPERS + ' Mexican rules apply, not California’s.</span></div>' : ''}
-    ${farRow(ll)}${areaRow(ll, spot)}
+    ${farRow(ll)}${areaRow(ll, spot, rules[0])}
     ${(() => { if (!MPAS) { loadMpa(true); return '<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
-      const all = areaRules(ll), a = all[0];   // the closure around Anacapa and the area under it each have a rule: both show
+      const all = rules, a = all[0];   // the closure around Anacapa and the area under it each have a rule: both show
       return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '<i class="ic ic-ban" aria-hidden="true"></i>' : '<i class="ic ic-alert" aria-hidden="true"></i>'} ${all.map(x => `Inside <strong>${esc(x.name)}</strong>: ${esc(x.rule)}${x.rule.endsWith('.') ? '' : '.'}`).join('<br>')} These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</div>` : ''; })()}
     <div id="rdOld">${rdOldHtml = rdOldNote(ll, t)}</div>
     <div class="sh" id="rdNums">${rdHtml = rdNums(ll, t)}</div>
@@ -5530,23 +5531,24 @@ function areaIssueAt(ll, fish, plan = null) {
   if (GEA_TARGETS.has(fish) && inGroundfishArea(ll))
     return { k: 'closed', word: 'Closed', why: 'Closed to rockfish, lingcod, sculpin and other groundfish all year (Groundfish Exclusion Area, since Jan 1, 2024).' + overlap };
   const a = plan ? plan.area : MPAS ? mpaAt(ll) : null;
-  if (a?.noTake) return { k: 'closed', word: 'Closed', why: overlap || `No fishing: inside ${a.name}.` };
+  if (a?.noTake) return { k: 'closed', word: 'Closed', why: overlap || (plan?.namedBelow ? "No fishing." : `No fishing: inside ${a.name}.`) };
   const far = nmBetween(ll, L.latLng(FARNSWORTH[0], FARNSWORTH[1]));
   if (a ? a.name === 'Farnsworth Offshore SMCA' : !MPAS && far < .1) {
-    if (NO_KEEP[fish]) return { k: 'closed', word: 'Closed', why: `${overlap || 'Inside Farnsworth Offshore SMCA, a state conservation area.'} ${NO_KEEP[fish]}` };
+    const where = overlap || (plan?.namedBelow ? 'Inside a state conservation area.' : 'Inside Farnsworth Offshore SMCA, a state conservation area.');
+    if (NO_KEEP[fish]) return { k: 'closed', word: 'Closed', why: `${where} ${NO_KEEP[fish]}` };
     const shut = fish && fish !== 'White seabass' && !PELAGIC.test(fish);
-    return { k: shut ? 'closed' : 'unconfirmed', word: shut ? 'Closed' : 'Unconfirmed', why: `${overlap || 'Inside Farnsworth Offshore SMCA, a state conservation area.'} ${NO_SPEAR.test(fish) ? `${fish} can’t be taken by spear here, only by hook and line${/salmon/i.test(fish) ? ' in an open season' : ''}, and this app doesn’t know how you fish.`
+    return { k: shut ? 'closed' : 'unconfirmed', word: shut ? 'Closed' : 'Unconfirmed', why: `${where} ${NO_SPEAR.test(fish) ? `${fish} can’t be taken by spear here, only by hook and line${/salmon/i.test(fish) ? ' in an open season' : ''}, and this app doesn’t know how you fish.`
       : `${shut ? `${fish} can’t be taken here: only` : 'It depends on how you fish, which this app doesn’t know: only'} open-water fish like yellowtail and tuna (hook and line or spear), white seabass (spear only) and market squid (dip net) are allowed.`}` };
   }
   // Without the reserve map, still hold back the one built-in spot known to sit in a limited-take reserve.
   if (a && MPA_KNOWN[a.name]) return null;   // allowed by the methods the plan covers
   if (a || (!MPAS && far < 2))
-    return { k: 'unconfirmed', word: 'Unconfirmed', why: `${overlap || `Inside ${a ? a.name : 'a Farnsworth conservation area'}, ${!a || /MCA/.test(a.name) ? 'a conservation area with limited take' : 'a protected area with its own limits'}.`} What you can keep depends on the fish and how you fish, and this app doesn’t know your method.` };
+    return { k: 'unconfirmed', word: 'Unconfirmed', why: `${overlap || `Inside ${plan?.namedBelow ? '' : `${a ? a.name : 'a Farnsworth conservation area'}, `}${!a || /MCA/.test(a.name) ? 'a conservation area with limited take' : 'a protected area with its own limits'}.`} What you can keep depends on the fish and how you fish, and this app doesn’t know your method.` };
   return null;
 }
 const areaFish = () => { const v = $('#planFish')?.value; return v && v !== 'best' ? v : lastPlan?.pick || ''; };   // the fish the pins answer for
-function areaRow(ll, spot) {   // a tapped place: closed or unconfirmed first, else the groundfish warning that goes with an open one
-  const fish = areaFish(), issue = areaIssue(ll, fish);
+function areaRow(ll, spot, area) {   // a tapped place: closed or unconfirmed first, else the groundfish warning that goes with an open one
+  const fish = areaFish(), issue = areaIssueAt(ll, fish, { area, namedBelow: !!area });
   if (issue && (spot?.id || spot?.mine || inGroundfishArea(ll))) return `<div class="mparow nt area-off"><i class="ic ic-ban" aria-hidden="true"></i> <strong>${issue.word}${GEA_TARGETS.has(fish) && inGroundfishArea(ll) ? ` for ${esc(fish.toLowerCase())}` : ''}</strong>. ${esc(issue.why)} The Plan leaves it out. <a href="${inGroundfishArea(ll) ? CDFW_GEA : CDFW_MPA}" target="_blank" rel="noopener noreferrer">Check CDFW</a>.</div>`;
   const season = spot?.id && fish && seasonIssue(fish, dayNoon(planDay || dayAdd(laDay(new Date()), 1)));   // the day being planned
   if (season) return `<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> <strong>${esc(fish)}</strong>. ${esc(season.txt)}</div>`;
