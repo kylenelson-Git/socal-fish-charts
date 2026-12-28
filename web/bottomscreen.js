@@ -80,8 +80,9 @@
 // render returns {uncertainVisible, areasVisible} for the screen's lines.
 // The screen qualifies gestures and calls mounted.pick(x, y) only for a tap,
 // in canvas-local CSS pixels. The layer uses view.pick(x,y) -> {x,y} or null
-// and returns {title,text} (plain strings) or null. It checks map areas and
-// the Mexico note, then the picked grid depth or uncertainty. The screen
+// and returns {title,text} (plain strings) or null. A rule or Mexico notice
+// also carries depth (the map reading or uncertainty) and protectedArea for
+// a reserve. Read the depth first, then every applicable note. The screen
 // owns the pick result, mode buttons and aria-pressed, key, north and back.
 // Mode changes update the key and call view.skin(image) on the current view.
 //
@@ -150,7 +151,7 @@ function mapData(data) {
   for (const [name, lat, lng] of names.towns || []) add(name, lat, lng);
   for (const c of names.canyons || []) add(c.n, c.lat, c.lon, c.note);
   for (const spot of names.spots) {
-    if (!spot.private && /\b(banks?|point|pt|canyon)\b/i.test(spot.n)) add(spot.n, spot.lat, spot.lon);
+    if (!spot.private) add(spot.n, spot.lat, spot.lon);
   }
   result.names = places;
   return result;
@@ -239,7 +240,10 @@ function screenElement() {
         <div id="b3dUncertain" hidden>Gray stripes: depth uncertain</div>
         <div id="b3dAreaStatus" hidden>Protected areas aren't shown: the list hasn't loaded.</div>
         <div id="b3dAreaHint" hidden><strong>Protected areas here.</strong> Tap a red or purple area for its rule.</div>
-        <div id="b3dPick" role="status" hidden><strong id="b3dPickTitle"></strong> <span id="b3dPickText"></span></div>
+        <div id="b3dPick" role="status" hidden>
+          <strong id="b3dPickTitle"></strong> <span id="b3dPickText"></span>
+          <span id="b3dBoundary" hidden>These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="https://wildlife.ca.gov/OceanSportfishMap" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</span>
+        </div>
         <div id="b3dScale" hidden></div>
       </div>
       <div class="b3dFoot">
@@ -291,7 +295,7 @@ function open({latlng, name, returnFocus, host, data}) {
   const toast = document.getElementById('toast');
   const toastHome = document.createComment('Map notice');
   let wide, grid, prepared, canvas, view, mounted, anchor;
-  let last, settle, loadingFine, tap, revision = 0, mode = 'depth';
+  let last, settle, scaleTimer, loadingFine, tap, revision = 0, mode = 'depth';
   const refineZoom = 3;
   let minZoom = 1, canRefine = true, outward = false;
   const pointers = new Map(), pick = find('#b3dPick');
@@ -332,6 +336,7 @@ function open({latlng, name, returnFocus, host, data}) {
   }
 
   function releaseView() {
+    clearTimeout(scaleTimer);
     cancelFine();
     cancelAnimationFrame(frame);
     pointers.clear();
@@ -350,6 +355,7 @@ function open({latlng, name, returnFocus, host, data}) {
   function restoreCredits() {
     if (!creditCard) return;
     if (!creditCard.hidden) creditCard.querySelector('.opx')?.click();
+    creditCard.querySelector('#b3dWaterSource')?.remove();
     creditCard.querySelector('.opx')?.removeAttribute('id');
     creditHome.replaceWith(creditCard);
     creditCard = creditHome = null;
@@ -374,6 +380,15 @@ function open({latlng, name, returnFocus, host, data}) {
     if (creditCard) {
       if (creditCard.hidden) restoreCredits();
       else {
+        // The app rebuilds its credits when the underlying map changes. Its
+        // active layers may not include the water temperature shown here.
+        const list = creditCard.querySelector('ul'), full = data.temp?.credit;
+        if (mode === 'temp' && full && list && !list.textContent.includes(full)) {
+          const item = document.createElement('li');
+          item.id = 'b3dWaterSource';
+          item.textContent = full;
+          list.append(item);
+        }
         const button = creditCard.querySelector('.opx');
         if (button && !button.id) {
           button.id = 'b3dCreditsClose';
@@ -454,7 +469,9 @@ function open({latlng, name, returnFocus, host, data}) {
     find('#b3dKeyRamp').style.background = key.ramp;
     find('#b3dKey').hidden = false;
     const credit = find('#b3dTempCredit');
-    credit.textContent = thermal ? data.temp.credit : '';
+    const full = thermal ? data.temp.credit : '';
+    credit.textContent = full?.endsWith('NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP')
+      ? 'NOAA, NASA and buoys' : full;
     credit.hidden = !thermal;
   }
 
@@ -499,8 +516,29 @@ function open({latlng, name, returnFocus, host, data}) {
     settle = setTimeout(() => refine(token), 500);
   }
 
+  // The grid size stays fixed while the camera moves. Measure the horizontal
+  // distance between terrain hits on the middle row, inset for clipped edges.
+  function showSpan() {
+    if (!view || signal.aborted) return;
+    const scale = find('#b3dScale');
+    const edge = sign => {
+      for (let i = 0; i < 8; ++i) {
+        const x = width / 2 + sign * (width - 1) * (8 - i) / 16;
+        const hit = view.pick(x, height / 2);
+        if (hit) return hit;
+      }
+    };
+    const a = edge(-1), b = edge(1);
+    const miles = a && b && Math.hypot((b.x - a.x) * grid.mx, (b.y - a.y) * grid.my) / 1852;
+    const label = miles >= 10 ? Math.round(miles) : Math.round(miles * 10) / 10;
+    scale.textContent = 'Heights stretched 6 times' + (label > 0 ? ` · about ${label} nm across` : '');
+    scale.hidden = false;
+  }
+
   function moved() {
     if (!mounted || signal.aborted) return;
+    clearTimeout(scaleTimer);
+    scaleTimer = setTimeout(showSpan, 180);
     const next = view.look();
     if (last && ['turn', 'tilt', 'zoom', 'x', 'y'].some(key => next[key] !== last[key])) {
       clearPick();
@@ -564,9 +602,7 @@ function open({latlng, name, returnFocus, host, data}) {
     layout();
     if (focused) canvas.focus({preventScroll: true});
     showKey(paint.key, mode);
-    const scale = find('#b3dScale');
-    scale.textContent = `Heights stretched 6 times · about ${grid === wide ? 40 : 10} nm across`;
-    scale.hidden = false;
+    showSpan();
     status.hidden = !hasGaps(grid);
     status.textContent = status.hidden ? '' : 'Some depths are missing.';
   }
@@ -767,8 +803,10 @@ function open({latlng, name, returnFocus, host, data}) {
     const hit = mounted.pick(event.clientX - box.left, event.clientY - box.top);
     pick.hidden = !hit;
     if (hit) {
-      find('#b3dPickTitle').textContent = hit.title;
-      find('#b3dPickText').textContent = hit.text;
+      find('#b3dPickTitle').textContent = hit.depth || hit.title;
+      find('#b3dPickText').textContent = hit.depth ? [hit.title, hit.text].filter(Boolean).join(' · ') : hit.text;
+      find('#b3dBoundary').hidden = !hit.protectedArea;
+      pick.scrollTop = 0;
     }
   };
 
