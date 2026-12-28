@@ -136,7 +136,7 @@ function mapData(data) {
   const top = fit && fit.hi < 1500 ? 900 : 4800;
   const percent = ft => Math.log1p(ft / 10) * 100 / Math.log1p(top / 10);
   const gradient = stops.map(([ft, r, g, b]) => `rgb(${r},${g},${b}) ${percent(ft)}%`);
-  const result = {...data, depth: {
+  const result = {...data, get doubt() { return data.doubt; }, depth: {   // (doubt grows while a depth tile can't be had: read again, not copied)
     color: palette(depth.lut, 0, 6000),
     range: fit ? [fit.lo, fit.hi] : [ticks[1], ticks[ticks.length - 1]],
     ramp: `linear-gradient(90deg, ${gradient.join(',')})`
