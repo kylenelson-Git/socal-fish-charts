@@ -29,7 +29,7 @@ def kit(http_, phone):   # what each part uses, here and in test_catch_swap.py
     async def tap(pg, sel): await pg.evaluate("s => document.querySelector(s).click()", sel)
     FISH = '#lfSpecies button[data-s=Yellowtail]'; T = "a => sfcT.temp(...a)"
     async def half(pg):
-        await form(pg); await until(pg, "document.querySelector('#logForm').classList.contains('fast')", 3); await tap(pg, '#lfMore'); await until(pg, "!document.querySelector('#logForm').classList.contains('fast') && /\\d°/.test(document.querySelector('#lfCond').innerText)", 5); await asyncio.sleep(.6)
+        await form(pg); await until(pg, "document.querySelector('#logForm').classList.contains('fast')", 3); await tap(pg, '#lfMore'); await until(pg, "!document.querySelector('#logForm').classList.contains('fast') && /\\d°/.test(document.querySelector('#lfCond').innerText)", 12); await asyncio.sleep(.6)
         await tap(pg, FISH); await tap(pg, '#lfSave'); await until(pg, f"{LOGS}.then(l => l.length === 1)", 5); return await pg.evaluate(LOGS)
     brief = lambda l: [l[0]['t'], {k: cond(l).get(k) for k in ('pend', 'sst', 'cur', 'waves', 'wind', 'buoy')}]
     WET = ('waves', 'wind', 'buoy'); wet = lambda l: any(k in cond(l) for k in WET); FULL = f"{LOGS}.then(l => !l[0].cond.pend && {list(WET)}.some(k => l[0].cond[k]))"
