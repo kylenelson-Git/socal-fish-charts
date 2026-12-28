@@ -642,7 +642,10 @@ const S = Object.assign({ screen: 'auto', nightRed: false, cvd: false, mode: 'te
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
   dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
 if (S.tracks === undefined) S.tracks = S.marks !== false;   // tracks were part of My spots, routes and tracks: off there starts off here
-const save = () => store.set('state', S);
+// Hide my stuff belongs to every open window: one that was open, or asleep, takes up what another set, and never writes its own older choice over it
+let hideWas = !!S.hide;   // as last read or written here
+function hideRead() { const h = (store.get('state', null) || {}).hide; if (typeof h !== 'boolean' || h === hideWas || !!S.hide !== hideWas) return false; S.hide = hideWas = h; return true; }
+const save = () => { if (hideRead()) setTimeout(hideShow, 0); store.set('state', S); hideWas = !!S.hide; };
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }
 if (S.tone === 'dark') { S.tone = 'gray'; save(); }   // v0.15.3: Dark gray is gone (Settings › Night darkens the whole app)   // v0.7: gray was only ever the default; dark was a choice, so it stays
 const verLess = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
@@ -7879,6 +7882,7 @@ const DB = (() => {
   const run = (name, mode, fn) => once(name, mode, fn).catch(e => { if (e.message === 'no answer') throw e; return once(name, mode, fn); });   // one more try on a fresh connection, as the tracks have: iPhones drop it now and then
   return { all: () => run('log', 'readonly', s => s.getAll()).then(l => (kept = l)), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
     mend: (id, fn) => run('log', 'readwrite', s => { const q = s.get(id); q.onsuccess = () => { const e = q.result && fn(q.result); if (e) s.put(e); }; return q; }),   // read and written in one step. Return the row read on the attempt that committed, even if fn declined the write.
+    drop: (id, ok) => run('log', 'readwrite', s => { const q = s.get(id); q.onsuccess = () => { if (q.result && ok(q.result)) s.delete(id); }; return q; }),   // looked at and deleted in one step, only if ok says it may be. Returns the row it found
     add: list => run('log', 'readwrite', s => { for (const e of list) { const q = s.get(e.id); q.onsuccess = () => { if (!q.result && !logGone.has(e.id)) s.put(e); }; } }),   // only the ones that aren't there
     cut: () => dbp ? dbp.then(db => db.close()) : null,   // (tests only: a connection that dropped)
     photo: id => run('photos', 'readonly', s => s.get(id)), putPhoto: (id, b) => run('photos', 'readwrite', s => s.put(b, id)), delPhoto: id => run('photos', 'readwrite', s => s.delete(id)) };
@@ -7982,7 +7986,8 @@ async function mirrorCheck() {   // at start-up, before anything is written over
 if (NATIVE) {   // anything that changes marks, routes, tracks or the log schedules a fresh copy
   const set0 = store.set; store.set = (k, v) => { const ok = set0.call(store, k, v); if (k === 'marks' || k === 'routes' || k === 'crews') mirrorSoon(); return ok; };
   const del0 = DB.del; DB.del = id => { logGone.add(id); idsSet('logGone', l => l.add(id)); return del0(id); };
-  for (const k of ['put', 'mend', 'del', 'putPhoto', 'delPhoto']) { const f = DB[k]; DB[k] = (...a) => f(...a).then(r => { mirrorSoon(); return r; }); }
+  const drop0 = DB.drop; DB.drop = async (id, ok) => { logGone.add(id); idsSet('logGone', l => l.add(id)); const row = await drop0(id, ok); if (row && !ok(row)) { logGone.delete(id); idsSet('logGone', l => l.delete(id)); } return row; };
+  for (const k of ['put', 'mend', 'del', 'drop', 'putPhoto', 'delPhoto']) { const f = DB[k]; DB[k] = (...a) => f(...a).then(r => { mirrorSoon(); return r; }); }
   document.addEventListener('visibilitychange', () => { if (document.hidden && mirrorT) mirrorNow(); });   // leaving the app: write now
 }
 const SPECIES = ['Yellowtail', 'Calico bass', 'Sand bass', 'Spotted bay bass', 'White seabass', 'Halibut', 'Sheephead', 'Rockfish', 'Vermilion rockfish', 'Bocaccio', 'Lingcod',
@@ -8606,8 +8611,8 @@ function formUI() {
   if (daysOn()) $('#logForm').setAttribute('aria-label', $('#lfTitle').textContent);
   $('#lfSave').textContent = form.entry ? 'Save changes' : off ? 'Save no-bite day' : form.obs ? 'Save conditions' : 'Save catch';
   $('#lfAskOld').textContent = form.ask === 'date' ? 'Save it anyway' : form.ask === 'gone' ? 'Leave it deleted' : 'Change the old one'; $('#lfAskNew').textContent = form.ask === 'date' ? 'Change the date' : form.ask === 'gone' ? 'Save it again' : 'Log it as a new catch';
-  if (form.ask === 'conflict') {
-    $('#lfAskOld').textContent = 'Use my edits';
+  if (form.ask === 'conflict' || form.ask === 'drop') {
+    $('#lfAskOld').textContent = form.ask === 'drop' ? 'Delete it' : 'Use my edits';
     $('#lfAskNew').textContent = form.conflict.obs ? 'Keep saved report' : 'Keep saved catch';
   }
   $('#lfAsk').hidden = !form.ask; $('#lfSave').hidden = !!form.ask || !!form.fast; $('#lfDelete').hidden = !form.entry || !!form.ask;
@@ -8681,9 +8686,16 @@ function askGone(f) {   // deleted in another open copy while this form was open
 function askConflict(f, current, protectedFish) {
   const at = document.activeElement; if (at && at.blur) at.blur();
   f.writing = false; stopSave(); f.ask = 'conflict'; f.conflict = current; f.protectedFish = protectedFish; hush(f);
-  $('#lfAskT').textContent = protectedFish
-    ? `Now ${spLow(protectedFish)}. Mark ${f.kept === 'both' ? 'some ' : ''}as kept?`
-    : `Another window changed this ${current.obs ? 'report' : 'catch'}. Use your edits?`;
+  conflictSay(f); formUI(); $('#lfAskNew').focus({ preventScroll: true });
+}
+function conflictSay(f) {
+  $('#lfAskT').textContent = f.protectedFish
+    ? `Now ${S.hide ? 'a different fish' : spLow(f.protectedFish)}. Mark ${f.kept === 'both' ? 'some ' : ''}as kept?`
+    : `Another window changed this ${f.conflict.obs ? 'report' : 'catch'}. Use your edits?`;
+}
+function askDrop(f, current) {   // Delete, on an entry another window changed since this form opened
+  const at = document.activeElement; if (at && at.blur) at.blur();
+  f.ask = 'drop'; f.conflict = current; hush(f); $('#lfAskT').textContent = `Another window changed this ${current.obs ? 'report' : 'catch'}. Delete it?`;
   formUI(); $('#lfAskNew').focus({ preventScroll: true });
 }
 const askOff = () => { if (form && form.ask) { form.ask = false; formUI(); } };   // any other change in the form: the question is asked again at the next Save
@@ -8729,10 +8741,11 @@ function newInstead() {   // from the Edit form to a new catch, now and here. Wh
 }
 $('#lfNew').onclick = newInstead;
 $('#lfAskNew').onclick = () => {
-  if (form && form.ask === 'conflict') { $('#lfClose').onclick(); loadCatches(); return; }
+  if (form && (form.ask === 'conflict' || form.ask === 'drop')) { $('#lfClose').onclick(); loadCatches(); return; }
   if (form && form.ask === 'gone') { form.ask = false; form.again = true; hush(form); formUI(); saveForm(false); return; } if (!form || form.ask !== 'date') { newInstead(); return; } form.ask = false; hush(form); formUI(); $('#lfTime').scrollIntoView({ block: 'center' }); $('#lfTime').focus({ preventScroll: true }); };
 $('#lfAskOld').onclick = () => {
   if (!form || !form.ask) return;
+  if (form.ask === 'drop') { form.ask = false; hush(form); formUI(); dropEntry(form, form.conflict); return; }
   if (form.ask === 'conflict') {
     form.ask = false; hush(form); formUI(); saveForm(false, form.conflict); return;
   }
@@ -8764,6 +8777,12 @@ $('#lfSave').onclick = () => saveForm(false);
 const SAVE_WAIT = 1500, lates = new Map(), nap = ms => new Promise(res => setTimeout(res, ms)), copyOf = c => JSON.parse(JSON.stringify(c || {}));
 const condSoFar = d => { try { return condOf(d.e, d.ll, d.when, copyOf(d.raw)); } catch (err) { console.error(err); return { live: false }; } };
 const sameWhere = (a, b) => a.t === b.t && a.lat === b.lat && a.lon === b.lon;
+// Is what's stored still what this window knows? Undo and Delete ask it, so a change made in another window is never lost without a word. The readings, and a place
+// GPS found after it was saved, are the app's own doing and don't count.
+const flat = v => v && typeof v === 'object' ? JSON.stringify(Object.entries(v).filter(x => x[1] != null).sort((a, b) => a[0] < b[0] ? -1 : 1)) : v || null;
+const sameEntry = (known, now) => ['t', 'species', 'count', 'kept', 'size', 'bait', 'method', 'notes', 'photo', 'obs', 'after', 'seen'].every(k => flat(known[k]) === flat(now[k]))
+  && ((known.lat === now.lat && known.lon === now.lon) || (known.lat == null && now.src === 'gps'));
+const changedSay = now => toast(`Another window changed that ${now.obs ? now.after ? 'no-bite day' : 'report' : 'catch'}, so it’s still in your log.`, 6000);
 function addLater(e, d, reading) {   // reading: the form was still waiting for some; false: it had given up on the slowest, which may arrive yet
   const first = Object.keys(e.cond || {}), mine = { t: e.t, lat: e.lat, lon: e.lon, cond: null }; lates.set(e.id, mine);
   mine.write = async () => { if (!mine.cond || lates.get(e.id) !== mine) return;
@@ -8873,7 +8892,7 @@ async function saveForm(quick, approved) {
       : `${old ? `Changed ${oldName(e)}` : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}`}${c.sst ? ` · ${sstTxt(c)}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}${hasPos(e) ? '' : ' · no position yet'}${late ? ' · still reading the conditions' : ''}`;
     if (old && old.obs && f.obs && f.after && !e.obs) toast('That report is a catch now, so what you were after wasn’t saved.', 5000);
     else if (old) toast(msg, 4000);
-    else toastUndo(msg, async () => { try { await DB.del(e.id); if (e.photo) DB.delPhoto(e.photo).catch(() => {}); await loadCatches(); toast(e.after ? 'Removed that no-bite day' : e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } });   // v0.36: a new entry can be taken back
+    else { const mine = { ...e }; toastUndo(msg, async () => { try { const now = await DB.drop(mine.id, x => sameEntry(mine, x)); if (now && !sameEntry(mine, now)) { await loadCatches(); changedSay(now); return; } if (e.photo) DB.delPhoto(e.photo).catch(() => {}); await loadCatches(); toast(e.after ? 'Removed that no-bite day' : e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } }); }   // v0.36: a new entry can be taken back
   } catch (err) {
     if (pendingPhoto) DB.delPhoto(pendingPhoto).catch(() => {});
     console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#lfSave').disabled = false; f.writing = false; if (form === f) { f.saving = null; formUI(); } }
@@ -8881,13 +8900,17 @@ async function saveForm(quick, approved) {
 $('#lfDelete').onclick = async () => {
   const f = form; if (!f || !f.entry) return;
   if ($('#lfDelete').dataset.armed !== '1') { $('#lfDelete').dataset.armed = '1'; $('#lfDelete').textContent = 'Tap again to delete'; setTimeout(() => { $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; }, 3000); return; }
-  const now = (await DB.all().catch(() => [])).find(x => x.id === f.entry.id); try { await DB.del(f.entry.id); } catch (err) { console.error(err); toast(`Couldn’t delete that ${f.entry.obs ? 'report' : 'catch'} on this phone. It’s still in your log. Try again.`, 5000); return; }
-  for (const p of new Set([f.entry.photo, now && now.photo])) if (p) DB.delPhoto(p).catch(() => {});   // (another open copy may have given it a new one)
   $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete';
+  await dropEntry(f, f.entry);
+};
+async function dropEntry(f, known) {   // known: the version this window opened, or the one the person has said may go
+  let now; try { now = await DB.drop(f.entry.id, x => sameEntry(known, x)); } catch (err) { console.error(err); toast(`Couldn’t delete that ${f.entry.obs ? 'report' : 'catch'} on this phone. It’s still in your log. Try again.`, 5000); return; }
+  if (now && !sameEntry(known, now)) { if (form === f) askDrop(f, now); return; }
+  for (const p of new Set([f.entry.photo, known.photo, now && now.photo])) if (p) DB.delPhoto(p).catch(() => {});
   const closed = closeLogForm(f); await loadCatches();
   if (closed && daysOn()) returnLogFocus(f);
   toast('Deleted');
-};
+}
 function gpsFix(timeout = 9000, maximumAge = 20000) { return new Promise((res, rej) => { if (!('geolocation' in navigator)) { rej(new Error('no gps')); return; } navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, maximumAge, timeout }); }); }
 function logHere(e, back) {   // the form opens at once; GPS fills in the place when it answers (Kyle, Dec 22: without GPS the catch still saves, as No position)
   const from = e ? e.currentTarget : document.activeElement; if (!from.closest('#savedCard')) cardFrom = from;   // (One more: still the button that opened the first)
@@ -8924,7 +8947,7 @@ async function fastAdd(species, how, at, stored, n = 1) {   // at: { ll, src, ac
   if (!SPECIES.includes(species)) remember('logSpecies', species);
   const mine = { ...last, species, kept, baitOf: same ? species : last.baitOf || last.species }; store.set('logLast', mine);   // (the last bait stays with the fish it was for)
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  const near = at.fix ? gpsNear(at.fix, when) : null, s = saved = { e, kept, at, near, look: !!near, done: false, quiet: Infinity, n, last, mine: JSON.stringify(mine) };
+  const near = at.fix ? gpsNear(at.fix, when) : null, s = saved = { e, first: { ...e }, kept, at, near, look: !!near, done: false, quiet: Infinity, n, last, mine: JSON.stringify(mine) };
   filling.set(e.id, near && near.one); stored(); savedShow();   // (the card first: reading the whole log back can take a moment)
   fastFill(s, when, loadCatches()).finally(() => filling.delete(e.id)); return true;
 }
@@ -8989,7 +9012,9 @@ $('#svMore').onclick = async () => {   // another of the same fish: a catch of i
 $('#svDetails').onclick = () => { const s = saved, x = s && catches.find(c => c.id === s.e.id); if (x) openForm(posOf(x), 'edit', x, false, false, cardFrom); };
 $('#svUndo').onclick = async () => {
   const s = saved; if (!s || s.busy) return; s.busy = true;
-  try { const was = (await DB.all()).find(e => e.id === s.e.id); await DB.del(s.e.id); if (JSON.stringify(store.get('logLast', {})) === s.mine) store.set('logLast', s.last); if (saved === s) savedOff(true); await loadCatches();   // (a fish tapped by mistake isn't offered next)
+  try { const was = await DB.drop(s.e.id, x => sameEntry(s.first, x));
+    if (was && !sameEntry(s.first, was)) { if (saved === s) savedOff(true); await loadCatches(); changedSay(was); return; }
+    if (JSON.stringify(store.get('logLast', {})) === s.mine) store.set('logLast', s.last); if (saved === s) savedOff(true); await loadCatches();   // (a fish tapped by mistake isn't offered next)
     const msg = `Removed that ${spLow(s.e.species)}`; if (!was) { toast(msg); return; }
     if (lates.has(was.id)) was.cond = { ...was.cond, pend: true };   // (a tide or depth still on its way would go to the old id: read again)
     const put = async () => {
@@ -9424,7 +9449,10 @@ async function importMany(files) {   // pictures go to the reader together, afte
 $('#navImport').onclick = $('#otherImport').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
 $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLast));
 // privacy screen: hide every personal layer and list (for screenshots or handing someone the phone)
-function setHide(v) { S.hide = v; apply(); renderMine(); renderLog(); asFresh(); planInit(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } if (navTo) navHud(); planHide(v); if (!$('#plotBox').hidden) plotterUI(); if (v && rdArgs && rdArgs[1] && rdArgs[1].mine && !$('#readout').hidden) { $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } } toast(v ? 'Your spots, routes, tracks and catches are hidden. The Log book has Show my stuff.' : 'Showing your stuff again.'); }
+function setHide(v) { S.hide = v; hideShow(); toast(v ? 'Your spots, routes, tracks and catches are hidden. The Log book has Show my stuff.' : 'Showing your stuff again.'); }
+function hideShow() { const v = !!S.hide; apply(); renderMine(); renderLog(); asFresh(); planInit(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } if (navTo) navHud(); planHide(v); if (!$('#plotBox').hidden) plotterUI(); if (v && rdArgs && rdArgs[1] && rdArgs[1].mine && !$('#readout').hidden) { $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } } if (form && form.ask === 'conflict') conflictSay(form); }
+const hideCheck = () => { if (hideRead()) hideShow(); };
+window.addEventListener('storage', e => { if (!e.key || e.key === 'sfc.state') hideCheck(); }); window.addEventListener('pageshow', hideCheck); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') hideCheck(); });
 $('#hideBtn').onclick = () => setHide(!S.hide); $('#hideBtn2').onclick = () => setHide(!S.hide);
 
 // ---------- the U.S.–Mexico line (NOAA, treaty boundary) and Mexican waters ----------
