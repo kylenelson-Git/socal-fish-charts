@@ -9607,9 +9607,10 @@ async function emptyPhone() {   // Remove from this phone: the person's own thin
   return ok;
 }
 let emptyEra = keptRaw('emptied');
-function underWayOff(now) {   // what's under way or half done holds places and names too: a running Go To, the anchor watch, a share with no answer yet, feedback being written. The other tabs come here as well
+function underWayOff(now) {   // what's under way or half done holds places and names too: a running Go To, the anchor watch, a share with no answer yet, feedback being written, a Trip Plan. The other tabs come here as well
   const era = keptRaw('emptied'); if (era === emptyEra && now !== true) return; emptyEra = era;
   if (navTo) stopNav(); if (anchor) anStop(); for (const k of ['navTo', 'anchor', 'shareTries', 'shareOut', 'fbWho', 'fbDraft']) store.set(k, null); $('#fbWho').value = $('#fbText').value = '';
+  if (lastPlan || planStatus) invalidateTripPlan('Your spots and catches were removed from this phone. Make a new plan.');   // (it can name them)
 }
 window.addEventListener('storage', e => { if (!e.key || e.key === 'sfc.emptied') underWayOff(); }); window.addEventListener('pageshow', underWayOff); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') underWayOff(); });
 Object.assign(window.sfcDoor, { can, toast: text => toast(String(text), 5000), icon: name => /^[a-z]{1,20}$/.test(name) ? `<i class="ic ic-${name}" aria-hidden="true"></i>` : '',
