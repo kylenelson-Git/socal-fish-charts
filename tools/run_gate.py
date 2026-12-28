@@ -182,8 +182,11 @@ def sums_too(workflow=None):
     """Does the deploy fill in the offline code's checksums (tools/app_sums.py) after minifying? Then the gate does the same, so what it tests is
     what goes out: the deploy publishes nothing else (code_mark). daily.yml alone decides, for both."""
     if workflow is None:
-        with open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')) as f:
-            workflow = f.read()
+        try:
+            with open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')) as f:
+                workflow = f.read()
+        except FileNotFoundError:   # a copy of the app without a deploy (the gate's own tests make some)
+            return False
     return re.search(r'^(?! *#).*python3 tools/app_sums\.py web\b', workflow, re.M) is not None
 
 
