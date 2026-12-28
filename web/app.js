@@ -3834,8 +3834,9 @@ function locSteps() {   // the steps for this phone and the way the app was open
 }
 function locHelp(what) {
   locWhat = what || ''; const P = locSteps(), el = $('#locCard'), why = LOC_WHY[locWhat];
+  const uses = CFG.anchorWatch ? 'navigate to a spot, record a track and watch your anchor' : 'navigate to a spot and record a track';
   el.innerHTML = `<div class="lf-head"><strong><i class="ic ic-mark" aria-hidden="true"></i> Turn on location</strong><button class="x" type="button" data-lx aria-label="Close">×</button></div>
-    <p class="why">${why ? `Your ${P.dev} is blocking location for Saltwater Dashboard, so it can’t ${why}.` : 'Saltwater Dashboard needs your location to show the boat, navigate to a spot, record a track and watch your anchor.'} ${P.lead || ''} Here’s how to turn it on:</p>
+    <p class="why">${why ? `Your ${P.dev} is blocking location for Saltwater Dashboard, so it can’t ${why}.` : `Saltwater Dashboard needs your location to show the boat, ${uses}.`} ${P.lead || ''} Here’s how to turn it on:</p>
     <ol class="steps">${P.steps.map(x => `<li>${x}</li>`).join('')}</ol>${P.warn ? `<p class="locwarn">${P.warn}</p>` : ''}
     <p class="locstill" id="locStill" hidden></p>
     <div class="row"><button type="button" class="btn big" id="locTry">Try again</button></div>
@@ -4453,7 +4454,13 @@ $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) retur
 // The extras are the Layers checkboxes by another door: a tap flips the checkbox and lets its own handler do the work.
 function botUI() { $('#botBar').hidden = !trayOn && S.mode !== 'gray'; $('#windBar').hidden = S.mode !== 'wind'; const now = [measuring, !$('#readout').hidden], was = botUI.was || []; botUI.was = now; if (now.some((on, i) => on && !was[i])) { optShow(false); shelf(null); } }   // only as a route or a spot opens: Layers works while a route is up
 function optsUI() {
-  $$('.optrow button[data-opt]').forEach(b => { const on = !!$('#' + b.dataset.opt).checked; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $$('.optrow button[data-opt]').forEach(b => {
+    const input = $('#' + b.dataset.opt);
+    // The two temperature line layers aren't drawn on water color. Keep the choices for the return to Temps.
+    if (input.id === 'lBreaks' || input.id === 'lIso') b.hidden = input.disabled = S.ov === 'chl';
+    const on = input.checked && !input.disabled;
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+  });
   $$('#botStyle button[data-tone]').forEach(b => { const on = b.dataset.tone === S.tone; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#obBand b').textContent = `${Math.min(S.dMin, S.dMax)}–${Math.max(S.dMin, S.dMax)} ft`; $('#botStyle').classList.toggle('cvd', !!S.cvd);
   $('#obFit').hidden = S.tone !== 'relief'; $('#obShallow b').textContent = `${S.dShallowFt} ft`;
@@ -5298,8 +5305,15 @@ const southLook = () => {
   const days = Math.max(0, daysSince(BT.day)), unsure = !!(tempsLook() || {}).unchecked;
   return { days, late: days >= 3 || unsure, words: `${lab(BT.day)}, ${daysOld(days)}`, label: `Baja temps ${lab(BT.day)}${days >= 2 || (unsure && days > 0) ? ` · ${daysOld(days)}` : ''}` };
 };
-let stSouth = '';   // what paintStamp last wrote for Baja
-const southSaid = t => t ? `${t.label}|${t.late}` : '';
+function waterStamp() {
+  if (!tempsOn() || S.ov !== 'chl') return southLook();
+  const look = colorLook(), days = D && D.chl && D.chl.days;
+  if (!look) return { label: 'Water color', color: true };
+  const period = days.length > 1 ? days[0] + '–' + days[days.length - 1] : days[0];
+  return { color: true, late: look.late, label: `Water color ${period}${look.old ? ` · ${daysOld(look.days)}` : ''}` };
+}
+let stampLayer = '';
+const layerSaid = t => t ? `${t.label}|${t.late}` : '';
 const tempsLabel = () => { const t = tempsLook(); return t ? `Temps ${lab(t.day)}${tempsBlend() ? ' · blend' : ''}${t.aged ? ` · ${daysOld(t.days)}` : ''}` : null; };   // the age joins once it's old (tempsLook)
 
 // ---------- latest buoy and shore readings (data/now.json, rebuilt every 2 hours with quality checks) ----------
@@ -7285,7 +7299,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   // The shorter plan (Kyle picked version A, Dec 22, 2026; spec "A shorter Trip Plan"). On screen without a tap: warnings, the season, the conditions, what couldn't
   // be checked, the times, the places with their own notes and forecast, and the rules lines. Everything else is in a row that opens on a tap. Nothing is left out.
   const isTimeNote = n => /^(Marine alert window|Estimated return|Planned return)/.test(n);
-  const timedNote = 'Times are for checking conditions only. No departure is recommended.';
+  const timedNote = 'Times are for checking conditions only.';
   const row = (key, label, hint, body) => body ? `<details class="planrow" data-row="${key}"><summary><b>${label}</b> <span>${hint}</span></summary><div class="planrowin">${body}</div></details>` : '';
   const alertIc = '<i class="ic ic-alert" aria-hidden="true"></i>';
   // What couldn't be checked, one line each, in one box. Forecast gaps over the same hours are named together.
@@ -8012,12 +8026,12 @@ const alertsDue = () => alertsTried || loadBad || navigator.onLine === false || 
 const warnUnchecked = () => alertsDue() && !homeMx() && (watersLost() || !alertsCurrent(Date.now()));
 function paintStamp() {
   // a storm near the harbor or what's on screen outranks the harbor's advisories; a warning for the harbor itself comes first, with the storm on its own line under it
-  const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, south = southLook(), t = south || tempsLook(), old = !hit && !hs && !!t && t.late;
-  stSouth = southSaid(south);
+  const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, layer = waterStamp(), t = layer || tempsLook(), old = !hit && !hs && !!t && t.late;
+  stampLayer = layerSaid(layer);
   const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), past = dayIdx != null && HIST ? HIST.days[dayIdx].day : null, heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
-  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = bad || (past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), age = !map ? [] : past || bad ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
-  const ageSaid = bad ? `${bad.replace('…', '')}.` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `${south ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
+  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = bad || (past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : layer ? layer.label : tempsLabel()), age = !map ? [] : past || bad ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
+  const ageSaid = bad ? `${bad.replace('…', '')}.` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : layer && layer.color ? `${layer.label}.` : t && t.late ? `${layer ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past));
   const named = hs && `${near.length > 1 ? `${near.length} storms: ` : ''}${stormTitle(hs)}`, stormsSay = near.map(x => `${stormLine(x)}. `).join('');
   if (hit) { const end = labelEnd(hit), whole = hit.label.replace(/:00(?= [AP]M)/g, ''), i = hs ? whole.indexOf(sentence(hit.event)) : 0;
@@ -8028,7 +8042,7 @@ function paintStamp() {
   else if (bad) { stampSay(el, '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions.`); }
   else if (past) { stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions. ${heads}`.trim()); }   // the label names what the map comes from
   else if (old) { stampSay(el, 'alert', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions for why. ${heads}`.trim()); }
-  else { if (map && stampTxt) stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `Today’s conditions. ${ageSaid}${stampTxt ? ` Newest ${stampTxt}.` : ''} ${heads}`.trim()); }
+  else { if (map && (stampTxt || layer)) stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `Today’s conditions. ${ageSaid}${stampTxt ? ` Newest ${stampTxt}.` : ''} ${heads}`.trim()); }
   renderHeads(); homeHook('draw');
 }
 function renderAlerts() {
@@ -11417,7 +11431,7 @@ async function setDay(k) {   // k = index into HIST.days, or null for today's be
 // the Temps bar: temperature or water color, and for temperature, today's best guess or what the satellite saw on a day
 // (the newest first), with a line saying where the map comes from
 function dayUI() {
-  if (D && southSaid(southLook()) !== stSouth) paintStamp();   // the label at the top follows the map across the border, and a newer Baja map, too
+  if (D && layerSaid(waterStamp()) !== stampLayer) paintStamp();   // follow Water color and Baja as the view changes
   const bar = $('#dayBar'), show = !!D && tempsOn() && S.ov !== 'none';
   bar.hidden = !show; if ((!show || $('#optPanel').hidden) && playT) { clearInterval(playT); playT = null; } if (!show) return;
   const chl = S.ov === 'chl', sat = !chl && dayIdx != null && HIST;
