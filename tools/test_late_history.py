@@ -135,6 +135,38 @@ def main():
             page.close()
             if result['settled'] != before or before != result['after'] or not result['same']:
                 failures.append(kind)
+        # Weak signal: Refresh is tapped before the first chart is in, so two asks for it are out. The days are asked for once the first answers.
+        page = browser.new_page(service_workers='block', timezone_id='America/Los_Angeles')
+        held, days = [], []
+        def slow(route):
+            name = urlsplit(route.request.url).path.split('/')[-1]
+            if name == 'app.json': held.append(route)
+            elif name in ('history.json', 'pastcur.json'): days.append((route, name))
+            else: serve(route)
+        page.route('**/*', slow)
+        page.clock.set_fixed_time(DAY)
+        page.add_init_script("""
+            localStorage.setItem('sfc.test','1');
+            localStorage.setItem('sfc.portSet','1');
+            localStorage.setItem('sfc.ver','"9.9.9"');
+            localStorage.setItem('sfc.state',JSON.stringify({mode:'temps', ov:'temp', cur:'off', port:0}));
+        """)
+        page.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
+        page.wait_for_function('window.historyTrial')
+        page.evaluate('() => { historyTrial.refreshData(true); }')
+        page.wait_for_timeout(500)
+        assert len(held) == 2, len(held)
+        held[0].fulfill(json=chart())
+        page.locator('body[data-ready="1"]').wait_for()
+        page.evaluate('() => { historyTrial.shelf("temps"); historyTrial.loadPast(); }')
+        page.wait_for_timeout(300)
+        held[1].fulfill(json=chart())
+        page.wait_for_timeout(700)
+        for route, name in days: route.fulfill(json=payload(True)[name])
+        page.wait_for_timeout(500)
+        got = page.evaluate('async () => [historyTrial.sample().note, !!await historyTrial.loadHist(), !!await historyTrial.loadPast()]')
+        print('two first charts', got, flush=True)
+        if got != ['', True, True]: failures.append('two first charts')
         browser.close()
     assert not failures, failures
 
