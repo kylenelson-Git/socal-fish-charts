@@ -50,8 +50,12 @@ GPS = """(() => {
 UPDATE = """(() => {
     const worker = new EventTarget();
     worker.controller = {};
+    const listen = worker.addEventListener.bind(worker);
+    worker.addEventListener = (type, ...rest) => {
+        if (type === 'controllerchange') window.updateRegistered = true;
+        listen(type, ...rest);
+    };
     worker.register = async () => {
-        window.updateRegistered = true;
         return {update: async () => {}};
     };
     Object.defineProperty(Navigator.prototype, 'serviceWorker', {get: () => worker});

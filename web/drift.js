@@ -487,7 +487,7 @@ function attach(A) {
   function raise() { if (!D) return; A.clear(); card.classList.remove('brief', 'me'); card.classList.add('dp'); card.hidden = false; card.scrollTop = 0; put = {}; card.innerHTML = ''; A.aside(); show(); }
   function begin(o, w) { close(); D = o; if (w) watch(w); tick = setInterval(show, 3000); frameSoon(); raise(); }
   let turned = 0;   // when the buttons last changed under the finger: a double tap must not end the drift
-  const go = (g, name) => { D.going = true; card.hidden = true; A.startNav(ll(g.from), name); D.nav = g.from; if (D.mode === 'next') { D.routeOver = D.over; D.kept = 0; } D.navMin = D.mode === 'plan' ? D.min : 0; show(); };
+  const go = (g, name) => { D.going = true; card.hidden = true; tab.hidden = false; A.startNav(ll(g.from), name); D.nav = g.from; if (D.mode === 'next') { D.routeOver = D.over; D.kept = 0; } D.navMin = D.mode === 'plan' ? D.min : 0; show(); };
   const ours = () => D.nav && A.navIs(D.nav);
   function end(said) {
     let was = D;

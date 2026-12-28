@@ -268,6 +268,24 @@ async def main():
             every = {**SIZES, 'side_mid': (667, 375), '375': (375, 667), '360': (360, 640), 'pad': (768, 1024)}; todo = [(k, v, r) for k, v in every.items() for r in (False, True)] + [('320', SIZES['320'], True, True), ('side_small', SIZES['side_small'], True, True)]
             for i in range(0, len(todo), 4): await asyncio.gather(*[one(*x) for x in todo[i:i + 4]])
 
+        async def s_frame():   # Go To's first look at a trip shows the boat and the spot, neither under the folded Drift button
+            seen = "(() => { const d = document.querySelector('#driftBack'), b = d.getBoundingClientRect(), m = sfcT.map.getContainer().getBoundingClientRect(), t = JSON.parse(localStorage.getItem('sfc.navTo')); let boat; sfcT.map.eachLayer(l => { if (l.options.icon?.options.className === 'boat') boat = l.getLatLng(); }); return d.checkVisibility() && [boat, [t.lat, t.lon]].map(p => { const q = sfcT.map.latLngToContainerPoint(p), x = q.x + m.left, y = q.y + m.top; return Math.round(Math.max(b.left - x, x - b.right, b.top - y, y - b.bottom)); }); })()"
+            async def one(k, vp):
+                ctx, pg = await page(vp); at, s = await drifting(pg); await press(pg, '[data-dp=x]'); got = {}
+                for deg in range(0, 360, 45):
+                    for nm in (.7, 4):
+                        to = [at[0] + nm / 60 * math.cos(math.radians(deg)), at[1] + nm / 50 * math.sin(math.radians(deg))]
+                        await pg.evaluate("([a, o]) => { sfcT.short.tap(a, o); document.querySelector('#goIt').click(); }", to); await pg.wait_for_timeout(250); got[f"{deg}/{nm}"] = await pg.evaluate(seen)
+                        if got[f"{deg}/{nm}"] and min(got[f"{deg}/{nm}"]) < 9: await pg.screenshot(path=f"{OUT}/24_{k}_{deg}_{nm}.png")
+                check(f"24_{k}_boat_and_spot_clear_of_the_button", all(v and min(v) >= 9 for v in got.values()), {a: v for a, v in got.items() if not v or min(v) < 9}); await ctx.close()
+            async def own(k, vp):   # the same for the planner's own trip to a start, where the button only appears as the trip begins
+                got = {}
+                for deg in (0, 90, 180, 270):
+                    ctx, pg = await page(vp); await plan(pg); f = await pg.evaluate("sfcT.drift.D.plan.from"); await pg.evaluate("a => sfcT.short.fix(...a, 0)", [f['lat'] + math.cos(math.radians(deg)) / 60, f['lon'] + math.sin(math.radians(deg)) / 50])
+                    await press(pg, '[data-dp=go-start]', 400); await pg.evaluate("a => window.__fix(...a)", [f['lat'] + math.cos(math.radians(deg)) / 60, f['lon'] + math.sin(math.radians(deg)) / 50, .1, 112, 6]); await pg.wait_for_timeout(300); got[deg] = await pg.evaluate(seen); await ctx.close()
+                check(f"24_{k}_own_trip_too", all(v and min(v) >= 9 for v in got.values()), got)
+            await asyncio.gather(*[one(k, v) for k, v in SIZES.items()]); await asyncio.gather(own('320', SIZES['320']), own('side_small', SIZES['side_small']))
+
         async def s_words():   # conditions only, and nothing sent
             ctx, pg = await page(); sent = []; pg.on('request', lambda r: sent.append(r.url)); at, s = await drifting(pg); text = s['text']; at = await boat(pg, at, 7, 290, 1); text += (await st(pg))['text']; bad = [u for u in sent if not re.search(r'/tiles/|gis\.ngdc|/data/|weather\.gov|noaa|arcgis|\.png|\.webp|\.woff2', u)]; check("13_nothing_about_the_drift_is_sent", not bad and not any(re.search(r'33\.69\d', u) for u in sent), bad[:5])
             src = await pg.evaluate("fetch('drift.js').then(r => r.text())"); check("13_never_go_no_go_or_safe", not re.search(r'\b(safe|safely|no-go|good to go|hot ?spot|best bite)\b', re.sub(r'search-and-rescue', '', src), re.I) and 'safe' not in text.lower()); await ctx.close()
