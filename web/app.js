@@ -3513,10 +3513,24 @@ $('#btnLocate').onclick = () => {
 
 // ---------- offline: save the tiles for this view (cached by the service worker) ----------
 const TILE_KB = { relief: 30, chart: 180, depth: 28, sat: 25, rock: 3, usgs: 11 };   // typical tile sizes, measured Dec 2026 (relief JPEG, chart PNG, depth LERC (61% of the old TIFF's 45), USGS photo JPEG)
-async function saveTiles(jobs, progress, stop) {   // fetch each tile through the service worker (or the iPhone app), four at a time; stop.now ends it early
-  let done = 0, failed = 0; const queue = jobs.slice();
+async function saveTiles(jobs, progress, stop, keep) {   // fetch each tile through the service worker (or the iPhone app), four at a time; stop.now ends it early
+  let done = 0, failed = 0, writing = Promise.resolve(); const queue = jobs.slice();
   // sfcPin: in the iPhone app these tiles are kept ahead of ones you just scrolled past (the website ignores it)
-  const worker = async () => { while (queue.length && !(stop && stop.now)) { const [u] = queue.shift(); try { const r = await fetch(u, { mode: 'cors', sfcPin: true }); if (!r.ok) failed++; } catch (e) { failed++; } done++; if (done % 20 === 0 && progress) progress(done, jobs.length); } };
+  const worker = async () => {
+    while (queue.length && !(stop && stop.now)) {
+      const [u] = queue.shift();
+      try {
+        const r = await fetch(u, { mode: 'cors', sfcPin: true });
+        if (!r.ok) failed++;
+        else if (keep) {
+          // Four downloads, one writer. Count storage failures separately from lost signal by reading the cache back.
+          writing = writing.then(() => keep.put(u, r)).catch(() => {});
+          await writing;
+        }
+      } catch (e) { failed++; }
+      done++; if (done % 20 === 0 && progress) progress(done, jobs.length);
+    }
+  };
   await Promise.all([worker(), worker(), worker(), worker()]);
   return { done, failed };
 }
@@ -3540,29 +3554,49 @@ function boatJobs(b, z) {   // the tiles every view needs over bounds b at zoom 
 }
 const boatRange = () => Math.max(10, S.planRange || 15);
 const boatArea = (port, nm) => L.latLng(port.lat, port.lon).toBounds(nm * 2 * 1852);
-function boatPlan() {
-  const port = SP.ports[S.port]; if (!port) return null;
-  const nm = boatRange(), area = boatArea(port, nm);
-  let jobs = [], zTop = 7;
-  for (let z = 8; z <= 12; z++) { const j = boatJobs(area, z); if (jobs.length + j.length > 1200) break; jobs = jobs.concat(j); zTop = z; }
+// Web updates keep the entire old footprint, including close-ups not recorded in rec.z.
+const nextBoatRange = (port, rec) => !NATIVE && rec && port && rec.port === port.n ? Math.max(boatRange(), rec.nm || 0) : boatRange();
+const tileKey = u => new URL(u, location.href).href;
+const boatKeys = async keep => new Set((await keep.keys()).map(req => req.url));
+function boatPlan(port, rec, old) {
+  const nm = nextBoatRange(port, rec), area = boatArea(port, nm);
+  const same = !NATIVE && rec && rec.port === port.n;
+  const plan = new Map(), jobs = [];
+  let zTop = 7, total = 0;
+  const level = z => {
+    const tiles = boatJobs(area, z), added = new Map();
+    for (const j of tiles) {
+      const key = NATIVE ? j[0] : tileKey(j[0]);
+      if (!plan.has(key)) added.set(key, j);
+    }
+    const missing = [...added].filter(([u]) => !old.has(u));
+    // Only add complete levels. The iPhone app still uses its original per-area budget.
+    if ((NATIVE ? total + tiles.length : jobs.length + missing.length) > 1200) return false;
+    total += tiles.length;
+    for (const [u, j] of added) plan.set(u, j);
+    for (const [, j] of missing) jobs.push(j);
+    return true;
+  };
+  for (let z = 8; z <= 12 && level(z); z++) zTop = z;
   const near = [...ownMarks().map(m => L.latLng(m.lat, m.lon)), ...(!S.hide && lastPlan && lastPlan.spots ? lastPlan.spots.map(x => x.ll) : [])].filter(ll => area.contains(ll)).slice(0, 30);
-  if (zTop === 12 && near.length) { const j = boatJobs(area, 13); if (jobs.length + j.length <= 1200) jobs = jobs.concat(j); }   // v0.18.4: close-ups for the whole area or none, so no download is centred on a mark
-  const seen = new Set(); jobs = jobs.filter(j => !seen.has(j[0]) && seen.add(j[0]));
-  return { port, nm, zTop, near: near.length, jobs };
-}
-async function keepTiles(urls) {   // website: move the boat's tiles out of reach of the everyday cache's trimming
-  if (NATIVE || !('caches' in window)) return;
-  await new Promise(r => setTimeout(r, 1500));   // the service worker stores each tile just after handing it over
-  const tiles = await caches.open(TILE_CACHE), keep = await caches.open(KEEP), want = new Set(urls);
-  let full = false;   // a full phone: what is on it already is still moved, nothing more is fetched
-  for (const req of await keep.keys()) if (!want.has(req.url)) { const r = await keep.match(req); if (r) await tiles.put(req, r).catch(() => {}); await keep.delete(req); }   // the last trip's area goes back to the everyday cache
-  for (const u of urls) {
-    if (await keep.match(u)) continue;
-    let r = await tiles.match(u);
-    if (!r && full) continue;
-    if (!r) { try { r = await fetch(u, { mode: 'cors' }); } catch (e) { r = null; } if (!r || !r.ok) continue; }
-    try { await keep.put(u, r); await tiles.delete(u); } catch (e) { full = true; }
+  if (zTop === 12 && near.length) level(13);   // the whole area or none, never centred on a mark
+  // The card estimates everything saved. The Wi-Fi prompt estimates just this download.
+  if (same) for (const u of old) if (!plan.has(u)) {
+    const type = u.startsWith(CFG.chart) ? 'chart' : u.includes('/tiles/rock/') ? 'rock'
+      : /format=(lerc|tiff)|\/tiles\/usgs\//.test(u) ? 'depth' : 'relief';
+    plan.set(u, [u, type]);
   }
+  return { port, nm, zTop, near: near.length, jobs, want: new Set(plan.keys()), mb: jobsMB([...plan.values()]) };
+}
+// Only tidy the everyday cache and retire a previous harbor AFTER the new map and its record are safe.
+async function finishBoatTiles(keep, old, want) {
+  const tiles = await caches.open(TILE_CACHE);
+  for (const u of old) if (!want.has(u)) {
+    const r = await keep.match(u);
+    if (r) await tiles.put(u, r).catch(() => {});
+    await keep.delete(u);
+  }
+  for (const u of want) if (!old.has(u)) await tiles.delete(u);
 }
 // O3: how many of these map tiles really are in the copies nothing trims, whatever the downloads said. null: this phone can't tell
 async function tilesKept(urls) {
@@ -3699,8 +3733,9 @@ function renderBoat() {
   offer.textContent = suggest ? `The whole map includes ${outside === 1 ? 'this spot' : 'these spots'}. It’s a big download (a couple hundred MB). Use Wi-Fi.` : '';
   $('#wholeGo').hidden = !wholeStop && (whole || beyond > 0);
   $('#wholeInfo').hidden = suggest || $('#wholeGo').hidden;
+  const nm = nextBoatRange(port, rec);
   $('#boatRange').hidden = !changed;
-  $('#boatRange').textContent = changed ? `The next save will cover ${boatRange()} nm around ${port.n}.` : '';
+  $('#boatRange').textContent = changed ? `The next save will cover ${nm} nm around ${port.n}.` : '';
   const items = [
     [part || unknown ? 'old' : mapOk, unknown ? 'Couldn’t verify the map on this phone. Try Save for offline again.' : part ? `Map around ${esc(port.n)}: only ${fmtN(Math.max(0, rec.n - rec.failed))} of ${fmtN(rec.n)} tiles saved (${esc(whenTxt(rec.at))}${partSaved(rec) ? '' : `; ${fmtN(rec.failed)} missing`}). Tap Save for offline to finish` : mapOk ? `Map around ${esc(port.n)} out to ${rec.nm} nm (saved ${esc(whenTxt(rec.at))})` : `Map around ${esc(port ? port.n : 'your harbor')}: not saved yet`],
     [!look ? false : look.late ? 'old' : true, look ? `Water temperatures from ${esc(look.words)}${look.why ? `. ${esc(look.why)}` : ''}` : `Water chart: ${sayNo('app')}`],
@@ -3714,7 +3749,7 @@ function renderBoat() {
     : `Whole map: ${Math.floor(wm.n / wm.of * 100)}% saved${beyond ? '' : ' (tap Save the whole map to finish)'}`]);
   $('#wholeDel').hidden = !wm;
   box.innerHTML = items.map(([ok, t]) => `<li class="${ok === 'old' ? 'old' : ok ? 'ok' : 'no'}">${ok === 'old' ? '<i class="ic ic-alert" aria-hidden="true"></i>' : ok ? '<i class="ic ic-ok" aria-hidden="true"></i>' : '<i class="ic ic-todo" aria-hidden="true"></i>'} ${t}</li>`).join('');
-  if (!$('#boatGo').disabled) $('#boatGo').textContent = mapOk && !part ? 'Update' : 'Save for offline';
+  if (!$('#boatGo').disabled) $('#boatGo').textContent = mapOk && !part ? (changed && !NATIVE ? `Update · ${nm} nm` : 'Update') : 'Save for offline';
 }
 // ---------- anchor watch ----------
 // Drop anchor here marks the boat's spot; the GPS then watches the boat, and two fixes in a row outside the circle sound an alarm
@@ -3813,34 +3848,69 @@ $('#boatGo').onclick = async () => {
   const btn = $('#boatGo'); if (btn.disabled) return;
   if (!offlineReady()) { toast('Offline saving starts working after the app is installed or reloaded once.', 4000); return; }
   if (navigator.onLine === false) { toast('No connection right now. Save for offline while you still have signal.', 4000); return; }
-  const P = boatPlan(); if (!P) return;
-  const mb = jobsMB(P.jobs);
+  const port = SP.ports[S.port]; if (!port) return;
+  const label = btn.textContent;
+  btn.disabled = true;
+  try {
+    if (!NATIVE && navigator.locks) {
+      await navigator.locks.request(KEEP, { ifAvailable: true }, lock => lock ? saveBoat(btn, port) : toast('A map is already being saved.', 4000));
+    } else await saveBoat(btn, port);
+  } catch (e) {
+    toast('Couldn’t save the map. Check your connection and free space, then try again.', 6000);
+  } finally { btn.disabled = false; btn.textContent = label; refreshBoatCoverage(); }
+};
+async function saveBoat(btn, port) {
+  const prior = NATIVE ? null : localStorage.getItem('sfc.boat');
+  const keep = NATIVE ? null : await caches.open(KEEP), old = keep ? await boatKeys(keep) : new Set();
+  const P = boatPlan(port, JSON.parse(prior), old);
+  if (P.zTop < 8) { toast('Couldn’t save that much map. Try a shorter distance.', 6000); return; }
+  const mb = P.jobs.length ? jobsMB(P.jobs) : 0;
   if (mb > 120 && btn.dataset.armed !== '1') {
     btn.dataset.armed = '1'; clearTimeout(btn.armT); btn.armT = setTimeout(() => { btn.dataset.armed = ''; }, 8000);
     toast(`That’s about ${mb} MB of map. Wi-Fi is best. Tap again to start.`, 7000); return;
   }
-  btn.dataset.armed = ''; btn.disabled = true; const label = btn.textContent;
+  btn.dataset.armed = '';
+  let committed = false;
   try {
     btn.textContent = 'Getting the latest data…';
     await Promise.all([refreshData().catch(() => {}), loadWind().catch(() => {}), loadBait().catch(() => {}), loadLandings().catch(() => {}), loadTides().catch(() => {}),
       ...TIDE_ST.map(t => tideEvents(t[0], Date.now()).catch(() => null)), ...TIDE_ST.map(t => tideEvents(t[0], Date.now() + 2 * 864e5).catch(() => null))]);
-    const { done, failed } = await saveTiles(P.jobs, (d, n) => { btn.textContent = `Saving the map… ${Math.round(d / n * 100)}%`; });
-    btn.textContent = 'Finishing…'; await keepTiles(P.jobs.map(j => j[0])).catch(() => {});
-    const kept = await tilesKept(P.jobs.map(j => j[0]));
+    const { failed } = await saveTiles(P.jobs, (d, n) => { btn.textContent = `Saving the map… ${Math.round(d / n * 100)}%`; }, null, keep);
+    btn.textContent = 'Finishing…';
+    // A whole-map copy can be removed independently. Verify the harbor cache itself.
+    const done = P.want.size;
+    let kept = null;
+    if (NATIVE) kept = await tilesKept([...P.want]);
+    else if (await caches.has(KEEP).catch(() => false)) {
+      const keys = await boatKeys(await caches.open(KEEP));
+      kept = [...P.want].filter(u => keys.has(u)).length;
+    }
+    if (keep && localStorage.getItem('sfc.boat') !== prior) throw new Error('Map changed');
     if (kept == null) {
-      store.set('boat', { port: P.port.n, unverified: true });
+      if (!prior) store.set('boat', { port: P.port.n, unverified: true });
       toast('Couldn’t verify the map on this phone. Try Save for offline again.', 6000);
       return;
     }
     const miss = done - kept, lost = miss - failed;   // lost: came through, but the phone didn't keep it
-    const rec = { at: Date.now(), port: P.port.n, center: { lat: P.port.lat, lon: P.port.lon }, nm: P.nm, mb, z: P.zTop, near: P.near, n: done, failed: miss }; store.set('boat', rec);
+    if (prior && (miss || failed)) {
+      toast(failed ? 'Map not updated. Try again with a better signal.' : 'Map not updated. Free up some space, then try again.', 6000);
+      return;
+    }
+    const rec = { at: Date.now(), port: P.port.n, center: { lat: P.port.lat, lon: P.port.lon }, nm: P.nm, mb: P.mb, z: P.zTop, near: P.near, n: done, failed: miss };
+    if (!store.set('boat', rec) && keep) { toast('Map not updated. Free up some space, then try again.', 6000); return; }
+    committed = true;
+    if (keep) await finishBoatTiles(keep, old, P.want).catch(() => {});
     const { count } = boatStatus(P.port, rec);
     const result = miss ? `· ${fmtN(miss)} map ${miss === 1 ? 'tile' : 'tiles'} missing` : 'saved';
     toast(lost > done * .02 ? `This phone is full: only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Free up some space, then save again.`
       : partSaved(rec) ? `Only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Try again with a better signal.`
       : `Offline: ${P.nm} nm around ${P.port.n} ${result}.${count ? ' ' + count : ''}`, partSaved(rec) ? 9000 : 5000);
-  } finally { btn.disabled = false; btn.textContent = label; refreshBoatCoverage(); }
-};
+  } finally {
+    if (keep && prior && !committed && navigator.locks && localStorage.getItem('sfc.boat') === prior) {
+      for (const [u] of P.jobs) await keep.delete(u).catch(() => {});
+    }
+  }
+}
 // O5: something half filled in, on any form or card: a text box on screen with the cursor or typed text in it, or choices made on a card or the trip plan that is still open
 const TYPED = 'textarea, input:not([type]), input[type=text], input[type=search], input[type=url], input[type=tel], input[type=email]', onScreen = el => el.isConnected && !el.closest('[inert]') && el.getClientRects().length > 0;
 let chosen = [];   // [the card, what was at its top then: another page of the same card starts over]
@@ -5218,6 +5288,7 @@ function planTripUI() {
   $$('#planTrip button').forEach(b => { const on = b.dataset.trip === S.planTrip; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#planTripNote').textContent = `${S.planTrip ? `${TRIPS[S.planTrip][1]}: s` : 'S'}pots up to ${nm} nm from the harbor, about ${runTxt(nm)} each way at ${S.speed || 20} kn.`;
   showSpeed(S.speed || 20);
+  if (planReady && $('#boatList')) renderBoat();
 }
 function showSpeed(kn) {
   $('#planSpeed').value = kn;
@@ -7098,7 +7169,7 @@ $('#planPort').onchange = () => {
   if (rerun) planRun();
 };
 $('#planTrip').onclick = e => { const b = e.target.closest('button[data-trip]'); if (!b) return; S.planTrip = b.dataset.trip; $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); planTripUI(); planRun(); };
-$('#planRange').addEventListener('change', () => { S.planTrip = null; S.planRange = +$('#planRange').value; save(); planTripUI(); refreshBoatCoverage(); if (lastPlan || planStatus === 'Working it out…') planRun(); });
+$('#planRange').addEventListener('change', () => { S.planTrip = null; S.planRange = +$('#planRange').value; save(); planTripUI(); if (lastPlan || planStatus === 'Working it out…') planRun(); });
 $('#planFish').addEventListener('change', () => { moreDrifts = false; planFishArt(); changeWater(); pinsForFish(); });
 function planFishArt() { const el = $('#planFishArt'), v = $('#planFish').value; if (el) el.innerHTML = v && v !== 'best' ? fishImg(v, 34, 'pfart') : ''; }   // v0.35.0: the chosen fish's drawing by the picker
 if ($('#planBay')) $('#planBay').addEventListener('change', e => { S.planBay = e.target.checked; save(); changeWater(); });   // v0.21.0: keep the plan inside this harbor's bay
