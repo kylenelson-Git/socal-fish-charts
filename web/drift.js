@@ -405,7 +405,7 @@ function attach(A) {
     D.watch = w; D.off = false; A.wakeOn(); if (!('geolocation' in navigator)) { D.off = true; return; }
     gps = navigator.geolocation.watchPosition(p => { if (!D || !D.watch) return; const c = p.coords, t = A.fixTime(p), l = L.latLng(c.latitude, c.longitude); D.off = false; D.acc = c.accuracy;
       // The clock was set back, and this position is from before that, handed over again: not where the boat is now. New ones follow each other, even when their stamps run ahead of the phone's clock.
-      const old = D.watch.seen > now() + 5000 && p.timestamp > now() + 1000 && p.timestamp <= D.watch.seen + 5000 && !(p.timestamp > D.stamp); D.stamp = p.timestamp; if (old) { again(); return; }
+      const old = D.watch.seen > now() + 5000 && p.timestamp > now() + 1000 && p.timestamp <= D.watch.seen + 5000 && !(p.timestamp > D.stamp && p.timestamp - D.stamp < now() - D.heard + 2000); D.stamp = p.timestamp; D.heard = now(); if (old) { again(); return; }
       if (c.accuracy < 100) A.seen(l, t);
       if (c.accuracy <= 300) A.boatFix('drift', l, c.accuracy, c.speed != null && c.speed >= 0 ? c.speed / KN : null, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, false, t);
       const f = { lat: c.latitude, lon: c.longitude, t, acc: c.accuracy };
@@ -432,6 +432,8 @@ function attach(A) {
   // A time still to come is from before the clock was set back: any copy made since then is newer.
   const before = (k, w) => k.seen > now() && w.seen <= now();
   const newer = (k, w) => k.seen > w.seen ? !before(k, w) : before(w, k) && !knowsLastFix(w, k);
+  // Its times then belong to a pass before this one, unless both hold the same pass.
+  const apart = (k, w) => before(k, w) && !!w.now.length && !k.now.some(p => p.t === w.now[0].t && p.lat === w.now[0].lat && p.lon === w.now[0].lon);
   function knowsLastFix(w, k) {
     const last = k.now?.[k.now.length - 1];
     if (!last) return true;
@@ -464,7 +466,7 @@ function attach(A) {
     if (changed) {
       if (newer(k, w)) return;
       if (k.seen === w.seen) { if (k.ahead === 1) w.ahead = w.seen; return; }
-      if (!knowsLastFix(w, k)) { const other = Watch.from(k); if (other) w.join(other, before(k, w)); }   // this watch goes on from there, with what it missed
+      if (!knowsLastFix(w, k)) { const other = Watch.from(k); if (other) w.join(other, apart(k, w)); }   // this watch goes on from there, with what it missed
     }
     if (!sameRun && Math.abs(now() - w.seen) >= KEEP * 1000) return;
     const copy = { ...w.copy(), first: D.first, nav: D.nav, min: D.min,
@@ -497,7 +499,7 @@ function attach(A) {
       // A tab ending a shared watch can still be behind the saved history.
       if (own && (newer(k, was.watch) || !knowsLastFix(was.watch, k))) {
         const savedWatch = Watch.from(k);
-        if (savedWatch && !newer(k, was.watch) && k.seen !== was.watch.seen) was.watch.join(savedWatch, before(k, was.watch));
+        if (savedWatch && !newer(k, was.watch) && k.seen !== was.watch.seen) was.watch.join(savedWatch, apart(k, was.watch));
         else if (savedWatch) was = { ...restoredCard(k, savedWatch), watch: savedWatch };
       } else if (own && k.ahead === 1 && k.seen === was.watch.seen && k.now?.[k.now.length - 1]?.t === k.seen) {
         // The same position stays historical even when this tab never saw the rollback.

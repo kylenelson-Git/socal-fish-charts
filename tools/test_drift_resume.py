@@ -726,6 +726,9 @@ async def clock_back_cached(a):
     drawn = await a.page.evaluate(boat)
     await a.page.evaluate("""k => giveBoat({ coords: { latitude: k.lat, longitude: k.lon, accuracy: 6, speed: .3, heading: 90 }, timestamp: k.t })""", before["points"][0])
     assert await a.page.evaluate(boat) == drawn == [old["lat"], old["lon"]]
+    await a.page.evaluate("""k => giveBoat({ coords: { latitude: k.lat, longitude: k.lon, accuracy: 6, speed: .3, heading: 90 }, timestamp: k.t })""", old)
+    await a.tick()
+    assert (await a.read())["stage"] == "lost"
     await a.fix(advance_position(O, .6, 90, 240), .6, 90)
     await a.tick()
     assert (await a.read())["stage"] == "wait"
@@ -816,12 +819,35 @@ async def clock_back_other_tab_goes_on(a):
     assert (await a.read())["points"] == theirs["now"]
 
 
+async def clock_back_into_gap(a):
+    # The other tab saved a minute more than this one got, and the clock is set back to a time in that minute: it is still one pass,
+    # saved as one, and Undo has all of it.
+    await a.series()
+    await a.checkpoint()
+    await a.tick(60)
+    more = [dict(zip(("lat", "lon"), advance_position(O, .6, 90, t))) for t in range(220, 281, 10)]
+    theirs = await a.page.evaluate("""more => {
+        const k = JSON.parse(localStorage.getItem('sfc.drift')), last = k.seen;
+        more.forEach((p, i) => k.now.push({ ...p, t: last + (i + 1) * 10000 }));
+        k.seen = last + more.length * 10000; localStorage.setItem('sfc.drift', JSON.stringify(k)); return k;
+    }""", more)
+    await a.page.clock.set_system_time(clock_at(theirs["seen"] - 5000))
+    await a.tick(1)
+    await a.dp("end")
+    await a.press("#toast .undo")
+    s = await a.read()
+    assert s["points"] == theirs["now"] and not (await a.page.evaluate("sfcT.drift.D.watch.passes.length")), len(s["points"])
+    await a.tick(13)
+    assert (await a.reload())["points"] == theirs["now"]
+
+
 CASES = (first_guess, ages, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded, folded_toolbar,
          expiry_other_tab, expiry_renewed, stale_undo, stale_undo_before_fix, stale_checkpoint, stale_end_undo, clock_second_reload, quota_undo, quota_clock,
          stale_clock_undo, reloaded_clock_undo, equal_clock_checkpoint, legacy_quota_clock,
          second_tab_closed, clock_back, clock_back_little, end_refused, cleared, folded_ahead,
          clock_back_after_other_tab, clock_back_cached, ended_while_emptied,
-         begun_while_full, clock_back_stamps_ahead, clock_back_other_tab_goes_on)
+         begun_while_full, clock_back_stamps_ahead, clock_back_other_tab_goes_on,
+         clock_back_into_gap)
 
 
 async def run(base, cases):
