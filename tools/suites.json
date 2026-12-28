@@ -72,7 +72,7 @@
     "test_plan_grounds.py",
     "test_plan_followups.py",
     "test_logbook.py",
-    "test_logbook2.py", "test_hide_stuff.py", "test_start_line.py",
+    "test_logbook2.py", "test_hide_stuff.py", "test_start_line.py", "test_restore_spots.py", "test_first_minutes.py",
     "test_plan_words.py",
     "test_friends.py",
     "test_blend_fallback.py",

@@ -124,6 +124,13 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('sfc.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { if (v == null) localStorage.removeItem('sfc.' + k); else localStorage.setItem('sfc.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
 };
+// Has a home port been picked? A pick that couldn't be stored holds until the app closes, or Home would ask again every time it opens (Dec 28)
+let portPicked = false;
+const portSet = () => portPicked || !!store.get('portSet', 0);
+const portKeep = () => { portPicked = true; store.set('portSet', 1);   // then, once the new port is in the settings: are both stored? (A save that failed over another setting doesn't count: the port can be there from before)
+  setTimeout(() => { save(); if ((store.get('state', null) || {}).port === S.port && store.get('portSet', 0)) return;
+    try { localStorage.removeItem('sfc.portSet'); } catch (e) { /* private mode */ }   // "picked" without the port itself would open on another harbor and not ask
+    toast('⚠️ This phone couldn’t save your port: its storage for the app may be full. The app will ask again the next time you open it.', 9000); }, 60); };
 // v0.18.4: marks, routes and tracks are the user's own data: a failed save is said out loud, and nothing is ever dropped to make room
 let keepFailed = false;
 // (deleting a track only helps while the small store holds some: since Dec 23 they live in their own database)
@@ -450,7 +457,7 @@ try { const v = JSON.parse(sessionStorage.getItem('sfc.view')); if (Array.isArra
 map.on('movestart', () => { if (!mapPlacing) mapSeen = true; });
 map.on('moveend', () => { if (!mapSeen) return; const c = map.getCenter(); try { sessionStorage.setItem('sfc.view', JSON.stringify([+c.lat.toFixed(5), +c.lng.toFixed(5), map.getZoom()])); } catch (e) { /* private mode */ } });
 function mapToPort() {
-  if (mapSeen || !SP.ports[S.port] || !store.get('portSet', 0)) return;
+  if (mapSeen || !SP.ports[S.port] || !portSet()) return;
   if (mapPlacing) { map.once('zoomend', () => setTimeout(mapToPort, 0)); return; }   // (Leaflet takes no new view while Satellite's zoom runs)
   mapPlacing = true; try { map.setView(harborPoint(12), baseView() === 'sat' ? Math.max(10, CFG.start.z) : CFG.start.z, { animate: false }); } finally { mapPlacing = false; }
 }
@@ -3219,8 +3226,8 @@ $('#p-marks').addEventListener('click', e => {
   if (ds.go) { const m = marks[mi]; startNav(L.latLng(m.lat, m.lon), m.name); }
   if (ds.share) { const m = marks[mi]; shareSpots([m], m.name); }
   if (ds.del) { const at = mi, gone = marks.splice(at, 1)[0]; keep('marks', marks, gone); keptRows(drawMarks);
-    const same = () => marks.filter(m => sameSpot(m, gone)).length, left = same();   // (it may be back already: a backup restored in another open copy)
-    toastUndo(`Deleted ${gone.name}`, () => { keptCheck(); if (same() <= left) { marks.splice(Math.min(at, marks.length), 0, gone); keep('marks', marks); } keptRows(drawMarks); toast(`${gone.name} is back`); }); }
+    const rest = marks.filter(m => m.lat === gone.lat && m.lon === gone.lon).map(m => ({ ...m })), isBack = () => !spotsNotIn(marks, [...rest, gone]).includes(gone);   // (it may be back already: a backup restored in another open copy)
+    toastUndo(`Deleted ${gone.name}`, () => { keptCheck(); if (!isBack()) { marks.splice(Math.min(at, marks.length), 0, gone); keep('marks', marks); } keptRows(drawMarks); toast(`${gone.name} is back`); }); }
   if (ds.ed) { const i = mi, li = b.closest('li'); li.dataset.had = JSON.stringify([marks[i].type || 'pin', btagList(marks[i].bot)]);
     li.innerHTML = `<input type="text" value="${esc(marks[i].name)}" aria-label="Name"><select aria-label="Icon">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${(marks[i].type || 'pin') === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select><button type="button" data-ok="${i}">Save</button>
       <div class="chips btags sm" role="group" aria-label="What's on the bottom here">${Object.entries(BTAGS).map(([k, v]) => { const on = btagList(marks[i].bot).includes(k); return `<button type="button" data-bt="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}">${v}</button>`; }).join('')}</div>`;
@@ -9528,7 +9535,22 @@ function bkNudge() {   // once a week while a backup is due: a short note at the
 }
 const okNum = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 const cleanStr = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
-const sameSpot = (x, m) => x.lat === m.lat && x.lon === m.lon && (!cleanStr(m.name, 80) || x.name === cleanStr(m.name, 80) || (!!m.t && x.t === m.t));   // two spots can sit at one position with different names (saved seconds apart); the same one renamed since the backup was saved at the same moment
+// The spots of a list that aren't among these: each saved spot stands for one in the list at most, so a reef and a hazard under one name are two (Dec 28).
+// The same one: alike in moment, name and icon; else the same permanent id, also when it was moved since; else saved at the same moment, whatever it's called by now; else the same name, and the same icon unless one side lacks the time or the icon.
+function spotsNotIn(have, list) {
+  const at = m => `${m.lat},${m.lon}`, here = new Map(), icon = m => TYPES[m.type] ? m.type : 'pin', name = m => cleanStr(m.name, 80), t = m => cleanStr(m.t, 40), named = (x, m) => x.name === name(m), like = (x, m) => icon(x) === icon(m), time = (x, m) => !!t(m) && t(x) === t(m);
+  const ids = new Map(), take = x => { const l = here.get(at(x)), i = l.indexOf(x); if (i >= 0) l.splice(i, 1); return i >= 0; };
+  for (const x of have) { const k = at(x); if (here.has(k)) here.get(k).push(x); else here.set(k, [x]); if (x.id) ids.set(x.id, x); }
+  for (const same of [(x, m) => named(x, m) && like(x, m) && t(x) === t(m), null, (x, m) => named(x, m) && time(x, m), time, (x, m) => named(x, m) && like(x, m), (x, m) => named(x, m) && (!t(m) || !t(x) || !m.type || !x.type)])   // the surest match first, for all of them
+    list = list.filter(m => { const x = same ? (here.get(at(m)) || []).find(x => same(x, m)) : t(m) ? ids.get(m.id) : null; return !x || !take(x); });
+  return list;
+}
+function spotsMissing(list) {   // the spots of a backup that aren't on the phone
+  const at = m => `${m.lat},${m.lon}`, name = m => cleanStr(m.name, 80), seen = new Set();
+  const left = spotsNotIn(marks, list.filter(m => { if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180)) return false; const k = JSON.stringify([at(m), name(m), TYPES[m.type] ? m.type : 'pin', cleanStr(m.t, 40)]); return !seen.has(k) && !!seen.add(k); }));   // (one written twice counts once)
+  const full = new Set([...marks, ...left.filter(name)].map(at));
+  return left.filter(m => name(m) || !full.has(at(m)) && !!full.add(at(m)));   // one with no name (never this app's own) only where nothing else is
+}
 // One spot, route, track or catch from outside (a backup file, or the person's other phone): only what the app knows, within its limits, or null
 const cleanOf = {
   mark: m => { if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180)) return null; const note = cleanStr(m.note, 300), tags = btagList(m.bot);   // notes and bottom tags come back too
@@ -9554,9 +9576,9 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
   if (!d || d.app !== 'socal-fish-charts') return no('That isn’t a Saltwater Dashboard backup file.');   // the id inside stays the old one, so old backups still restore
   if (SITE.edition && d.from !== SITE.edition) groups = false;   // another edition's file: its fishing groups stay out
   const okL = own || await logSettled(); if (!okL && !logIn && !logGave) return no(`⚠️ Nothing was restored. ${LOG_PART}. Try again in a few minutes.`, 9000);   // (what's in the file would win over newer notes and photos)
-  await tracksFresh(); keptCheck(); const offT = [], had = new Set(marks.map(x => x.id)), fresh = new Set(), of = k => Array.isArray(d[k]) ? d[k] : [];
-  for (const x of of('marks')) { const m = cleanOf.mark(x); if (!m) { failed.mark++; continue; } if ((m.t && had.has(m.id)) || marks.some(o => sameSpot(o, m))) { same.mark++; continue; }
-    m.name = m.name || `Mark ${marks.length + 1}`; marks.push(m); fresh.add(m); added.mark++; }
+  await tracksFresh(); keptCheck(); const offT = [], fresh = new Set(), of = k => Array.isArray(d[k]) ? d[k] : [];
+  const good = of('marks').filter(cleanOf.mark), miss = spotsMissing(good); failed.mark = of('marks').length - good.length; same.mark = good.length - miss.length;
+  for (const m of miss.map(cleanOf.mark)) { m.name = m.name || `Mark ${marks.length + 1}`; marks.push(m); fresh.add(m); added.mark++; }
   for (const [k, kind, list] of [['routes', 'route', routes], ['tracks', 'track', tracks]]) for (const x of of(k)) {
     if (x && typeof x.id === 'string' && list.some(o => o.id === x.id)) { same[kind]++; continue; } const o = cleanOf[kind](x); if (!o) { failed[kind]++; continue; } if (kind === 'track') { trackIn(o); if (x.off === true) offT.push(o.id); } else list.push(o); fresh.add(o); added[kind]++; }
   // v0.18.4: spots, routes and tracks are saved before the catches go in. They used to be saved after, so one catch or photo that wouldn't store
@@ -13225,7 +13247,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => (
 apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
-  window.sfcHomeStart({ $, $$, esc, store, CFG, SITE, PAGES, noSea, seaNo, drawTop, drawPage: (name, root) => drawnBy('page', root, { name, root }), leftPage: name => door.tell('left', { name }), VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
+  window.sfcHomeStart({ $, $$, esc, store, CFG, SITE, PAGES, noSea, seaNo, drawTop, drawPage: (name, root) => drawnBy('page', root, { name, root }), leftPage: name => door.tell('left', { name }), VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, portSet, portKeep, toast, mapToPort, screenApply, crewApi, grpNew,
     harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, get windTried() { return windTried; },
     NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get nowFailed() { return nowTried && !nowPending && !NOW; }, get nowSaved() { return nowSaved; }, get C() { return C; }, get temp() { return todayTemp(); },

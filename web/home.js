@@ -23,7 +23,7 @@ window.addEventListener('error', () => {
 window.sfcHomeStart = A => {
   'use strict';
   // what Home uses of app.js: its helpers and functions as they are, and its changing data through getters (A.S, A.SP, ...)
-  const { $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, screenApply, crewApi, grpNew,
+  const { $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, portSet, portKeep, toast, screenApply, crewApi, grpNew,
     harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, screenPick, screenChoice, screenTheme, sdPlan } = A;
   const convos = () => (A.talks ? A.talks() : A.crews);   // v0.30: the groups and accepted friends (a friend link still waiting isn't one; Friends off: groups only)
@@ -61,8 +61,7 @@ window.sfcHomeStart = A => {
 
   // ---------- the home port: asked once, on a phone that never ran the app; phones from before v0.29 keep theirs ----------
   if (store.get('portSet', null) == null && VER_BEFORE && verLess(VER_BEFORE, '0.29.0')) store.set('portSet', 1);
-  const portSet = () => !!store.get('portSet', 0);
-  for (const s of ['#port', '#port2']) listen($(s), 'change', () => store.set('portSet', 1));   // Settings or Plan picks it too
+  for (const s of ['#port', '#port2']) listen($(s), 'change', portKeep);   // Settings or Plan picks it too
   let dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length), failed = false;   // failed: today's data didn't load (app.js said 'ready' without it)
   const port = () => (dataReady ? A.SP.ports[A.S.port] || null : null);
 
@@ -476,7 +475,7 @@ window.sfcHomeStart = A => {
     lastTab.plan = 'today';
     if (cur === 'plan') tab('today'); else go('plan');
   });
-  onClick($('#portBtn'), () => { if (dataReady) pickPort(false); });   // (no harbors to pick from until their list is in)
+  onClick($('#portBtn'), () => { if (dataReady) pickPort(false); else toast(failed ? 'The harbors haven’t loaded, so there’s no list to pick from yet. Tap Try again when you have a signal.' : 'The harbors are still loading. Try again in a moment.', 5000); });   // (no harbors to pick from until their list is in)
 
   // ---------- the next days (Kyle, Dec 23): wind and seas for the next three half-days not yet started, near port and 20 nm out ----------
   // Near port: the forecast Plan's card shows. 20 nm out: the wind map at a point fixed for each harbor, each checked to be 20 nm from the harbor,
@@ -896,7 +895,7 @@ window.sfcHomeStart = A => {
     closeOpen = finish;
     list.onclick = guard(e => {
       const b = e.target.closest('button[data-i]'); if (!b) return;
-      store.set('portSet', 1); picked++; finish();
+      portKeep(); picked++; finish();
       if (+b.dataset.i !== A.S.port) setPort(b.dataset.i); else { if (A.mapToPort) A.mapToPort(); draw(); }   // setPort tells everything (and Home, through homeHook)
     });
     $('#portsClose').onclick = guard(finish);
