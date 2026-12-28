@@ -374,6 +374,17 @@ async def main():
                     check(f"goto_the_panel_stays_clear_{n}", r["apart"] and r["in"] and r["tall"] >= 90 and r["wide"] >= 280, r); check(f"goto_all_of_the_panel_in_reach_{n}", not r["no"], r["no"])
                     x = await pg.evaluate("(() => { const b = document.querySelector('#mqP .opx').getBoundingClientRect(); return [(b.left + b.right) / 2, (b.top + b.bottom) / 2]; })()"); await pg.touchscreen.tap(*x); await pg.wait_for_timeout(300)
                     r = await pg.evaluate(f"[document.querySelector('#mqP').hidden, !!document.querySelector('#navAsk:not([hidden])'), {nav}, document.body.classList.contains('navdash')]"); check(f"goto_close_only_closes_{n}", r == [True, False, True, dash], r); await close(ctx, pg, f"match_goto_{n}")
+        async def match_drift():   # with a drift on (0.36.94), the button that brings its card back and the picks' card never share a place, on the map or in Go To
+            GPS = "(() => { let ok = null, last = null; const g = { watchPosition(a) { ok = a; if (last) setTimeout(() => ok && ok(last)); return 7; }, clearWatch() { ok = null; }, getCurrentPosition(a) { if (last) setTimeout(() => a(last)); } }; Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => g }); window.__fix = (lat, lon) => { last = { coords: { latitude: lat, longitude: lon, accuracy: 6, speed: .3, heading: 180 }, timestamp: Date.now() }; if (ok) ok(last); }; })();"
+            for vp in ((320, 568), (375, 667), (390, 844), (430, 932), (844, 390)):
+                n = f"{vp[0]}x{vp[1]}"; ctx, pg = await page(vp=vp, init=GPS, state={"port": 2}); await at(pg, (33.44, -117.72), 11); await pg.evaluate("() => { sfcT.drift.set({ cur: { u: 0, v: -.3, sp: .3 }, wind: { kn: 5, dir: 270 } }); sfcT.short.tap(33.44, -117.72); }"); await until(pg, "document.querySelector('#driftIt')")
+                await pg.evaluate("document.querySelector('#driftIt').click()"); await until(pg, "document.querySelector('[data-dp=go-live]')"); await pg.evaluate("() => { document.querySelector('[data-dp=go-live]').click(); __fix(33.44, -117.72); document.querySelector('#readout .x').click(); }")
+                for go in (False, True):
+                    if go: await pg.evaluate("() => { sfcT.maps.pick(null); sfcT.short.tap(33.2, -117.8); document.querySelector('#goIt').click(); }")
+                    await pg.evaluate("sfcT.maps.pick({ t: [60, 64.5], d: [600, 3600], b: true, c: ['blue', 'mix'] })"); await pg.wait_for_timeout(700)
+                    r = await pg.evaluate("() => ['#mqCard', '#driftBack'].map(q => { const e = document.querySelector(q), b = e.getBoundingClientRect(); return e.getClientRects().length ? [b.left, b.top, b.right, b.bottom].map(Math.round) : null; })")
+                    a, b = r; check(f"the_picks_leave_the_drift_its_button_{n}{'_goto' if go else ''}", bool(a and b) and (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]) and a[2] - a[0] >= 150 and a[2] <= vp[0], r)
+                await close(ctx, pg, f"match_drift_{n}")
         async def match_banks():   # zoomed far out the depths are the rough chart's, NOAA's own: where NOAA is wrong nothing fits, also at the banks our sonar tiles have right by now (a tap there says Uncertain until its own tile comes in)
             ctx, pg = await page(); await until(pg, "SFCDepth.banks().length === 7"); shown = 0
             for name, ll in (("osborn", [33.37, -119.05]), ("209", [33.09, -117.87]), ("60_mile", [32.05, -118.25])):
@@ -422,7 +433,7 @@ async def main():
             for l, s in LOOKS.items():
                 ctx, pg = await page(state=s, pic="slopes"); await at(pg, OFFSHORE, 9); n = await pg.evaluate("sfcT.maps.pairs().length"); await pg.screenshot(path=f"{OUT}/look-{l}.png")
                 check(f"look_{l}", n >= 1, n); await close(ctx, pg, f"look_{l}")
-        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, mislead, agree, pipes, credits, backup, match, match_quick, match_banks, match_panel, match_goto, looks):
+        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, mislead, agree, pipes, credits, backup, match, match_quick, match_banks, match_panel, match_goto, match_drift, looks):
             if only and f.__name__ not in only.split(','): continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, f"{type(e).__name__}: {str(e)[:300]}")

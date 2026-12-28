@@ -67,8 +67,8 @@ async def main():
             check(f"{k}_head_position_depth_and_distance", "32°" in s["head"] and "ft" in s["sub"] and "nm from port" in s["sub"], [s["head"], s["sub"]])
             check(f"{k}_water_with_its_date_wind_and_seas_with_seconds", "Water est., Dec 9" in s["nums"] and "°F" in s["nums"] and "Wind" in s["nums"] and " kn" in s["nums"] and "Seas" in s["nums"] and " ft at " in s["nums"] and " s" in s["nums"], s["nums"])
             check(f"{k}_says_the_age_and_that_its_a_forecast", "2 days old" in s["when"] and "forecast" in s["when"].lower() and "Fri" in s["when"], s["when"])
-            roomy = k in ("375", "390", "430")   # 3-D joins the three where there's room for it (spec: Better maps than the rivals, part 5), and waits under More where there isn't
-            check(f"{k}_only_the_three_buttons_and_3d_with_room", [x["id"] for x in s["btn"] if x["id"] not in ("rdName", "")] == ["goIt", "markIt", *(["b3dReadout"] if roomy else []), "rdMore"], s["btn"])
+            roomy = k in ("375", "390", "430")   # 3-D joins the four where there's room for it (spec: Better maps than the rivals, part 5), and waits under More where there isn't
+            check(f"{k}_only_the_four_buttons_and_3d_with_room", [x["id"] for x in s["btn"] if x["id"] not in ("rdName", "")] == ["goIt", "markIt", *(["b3dReadout"] if roomy else []), "driftIt", "rdMore"], s["btn"])
             check(f"{k}_touch_areas_44", all(x["b"][3] - x["b"][1] >= 44 and x["b"][2] - x["b"][0] >= 44 for x in s["btn"]), s["btn"])
             check(f"{k}_nothing_cut_or_scrolling", not s["cut"] and not s["wide"] and not s["scrolls"], {x: s[x] for x in ("cut", "wide", "scrolls", "panel")})
             check(f"{k}_top_label_stays_and_nothing_overlaps", s["top"] and not any(hit(s["panel"], s[x]) for x in ("top", "modes", "legend")), {x: s[x] for x in ("panel", "top", "modes", "legend")})
