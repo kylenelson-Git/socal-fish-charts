@@ -534,6 +534,7 @@ async def plan_waits(ctx):   # Make my plan with the forecast answers held up: a
         await pg.clock.run_for(1500)
         await expect(pg, "for 20 seconds, then the saved one does" + name, "plan && plan.at===wasAt && plan.wind.length>0")
         await pg.evaluate("net.release()")
+        await until(pg, "fc().at>wasAt")   # (after the address comes one more request: on a slow machine the first look came before its answer)
         await expect(pg, "and the late answer is kept" + name, f"fc().at>wasAt && fc().wind[0][2]==={wind}*1.852")
 
 
