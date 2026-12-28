@@ -188,14 +188,13 @@ function attach(A) {
   }
   const tidy = a => { for (let i = 1; i < a.length - 1; i++) if (a[i - 1].r === a[i + 1].r) a[i].r = a[i - 1].r; return a; };   // one odd point isn't a stretch
   // closed water and other lines the drift crosses: { red: said first, in red; note: said after }
-  function crosses(a, word, edges) {   // word: 'plan', 'live', 'Next pass', or 'last' for a boat the GPS has lost
-    const red = [], note = [], areas = A.areas(), last = word === 'last', boat = word === 'live' || last;
-    const subject = last ? 'The boat’s last line' : boat ? 'The boat' : word === 'Next pass' ? 'The next pass' : 'This drift';
+  function crosses(a, word, edges) {   // word: 'plan', 'live', 'Next pass', 'last' for a boat the GPS has lost, or the line's own name, for the first guess. also: what of note the line itself meets, by name
+    const red = [], note = [], also = [], areas = A.areas(), last = word === 'last', boat = word === 'live' || last;
+    const subject = last ? 'The boat’s last line' : boat ? 'The boat' : word === 'Next pass' ? 'The next pass' : word === 'plan' ? 'This drift' : word;
     const timing = t => t < 1 ? 'in less than a minute' : `${word === 'live' ? 'in' : 'at'} about ${Math.round(t)} min`;
     const warning = (name, t, atStart, boundary = false) => atStart
       ? `${boat ? 'The boat' : subject} ${last ? 'was' : boat ? 'is' : 'starts'} ${boundary ? 'on the boundary of' : 'inside'} ${name}${last ? ' at its last position' : ''}`
       : `${subject} enters ${name} ${timing(t)}`;
-    const where = q => q.atStart ? `starts ${q.boundary ? 'on the boundary of' : 'inside'}` : 'enters';
     const fanHit = l => {   // the fan's nearer edge, or an area lying whole between its edges and the line
       if (!edges) return null; const left = enters(edges.left, l, true), right = enters(edges.right, l, true), rim = [...edges.left, ...edges.right.slice().reverse()].map(p => [p.lat, p.lon]);
       return left && right ? (right.t < left.t ? right : left) : left || right || (l.some(x => x.rings.flat().some(q => inside(rim, { lat: q[0], lon: q[1] }))) ? { t: null } : null);
@@ -204,14 +203,14 @@ function attach(A) {
     if (!areas) red.push({ t: -1, txt: 'The reserve map hasn’t loaded, so this line isn’t checked against the reserves.' });
     else for (const x of areas) {
       const name = esc(x.full || x.name), rule = `${esc(x.rule.replace(/\.$/, ''))}.`, hit = enters(a, [x], true);
-      if (hit) { const txt = `${warning(name, hit.t, hit.atStart, hit.boundary)}: ${rule}`; if (shut(x)) red.push({ ...hit, txt, tell: `${where(hit)} ${name}${hit.atStart ? '' : ` ${timing(hit.t)}`}: ${rule}` }); else note.push(txt); continue; }
+      if (hit) { const txt = `${warning(name, hit.t, hit.atStart, hit.boundary)}: ${rule}`; if (shut(x)) red.push({ ...hit, txt }); else { note.push(txt); also.push({ name, txt }); } continue; }
       const edge = shut(x) && fanHit([x]); if (edge) note.push(could(edge, name, rule));
     }
     const G = 'a Groundfish Exclusion Area', rule = 'closed to rockfish, lingcod, sculpin and other groundfish all year. No fishing there for anything else with groundfish aboard.', g = enters(a, A.geas, true), edge = !g && fanHit(A.geas);
-    if (g) { const txt = `${warning(G, g.t, g.atStart, g.boundary)}: ${rule}`; if (A.groundfish()) red.push({ ...g, txt, gea: true, tell: `${where(g)} ${G}${g.atStart ? '' : ` ${timing(g.t)}`}: ${rule}` }); else note.push(txt); } else if (edge) note.push(could(edge, G, rule));
+    if (g) { const txt = `${warning(G, g.t, g.atStart, g.boundary)}: ${rule}`; if (A.groundfish()) red.push({ ...g, txt, gea: true }); else { note.push(txt); also.push({ name: G, txt }); } } else if (edge) note.push(could(edge, G, rule));
     const mex = l => l && l.find(q => A.mexico(ll(q))), m = mex(a), e = !m && edges && [mex(edges.left), mex(edges.right)].filter(Boolean).sort((p, q) => p.t - q.t)[0];
-    if (m) note.push(`${m.t < .5 ? 'Mexican waters' : `Mexican waters from about ${Math.round(m.t)} min`}: ${A.MEXICO}`); else if (e) note.push(`It could also drift into Mexican waters ${timing(e.t)}: ${A.MEXICO}`);
-    red.sort((p, q) => p.t - q.t); return { red, note, shut: red.some(x => x.area && x.atStart), bad: p => red.some(x => x.gea ? A.gea(ll(p)) : x.area && within(x.area, p)) };
+    if (m) { note.push(`${m.t < .5 ? 'Mexican waters' : `Mexican waters from about ${Math.round(m.t)} min`}: ${A.MEXICO}`); also.push({ name: 'Mexican waters', txt: `${subject} ${m.t < .5 ? 'starts in Mexican waters' : `reaches Mexican waters ${timing(m.t)}`}: ${A.MEXICO}` }); } else if (e) note.push(`It could also drift into Mexican waters ${timing(e.t)}: ${A.MEXICO}`);
+    red.sort((p, q) => p.t - q.t); return { red, note, also, shut: red.some(x => x.area && x.atStart), bad: p => red.some(x => x.gea ? A.gea(ll(p)) : x.area && within(x.area, p)) };
   }
   const edgesOf = (from, v, t, kind) => { const f = fan(from, v, t, kind), put = l => l.map((p, i) => ({ ...p, t: t * i / 20 })); return { left: put(f.left), right: put(f.right) }; };
   const doubtSay = a => !a.length || a.some(p => p.wait) || !a.some(p => p.doubt) ? '' : a.every(p => p.doubt) ? 'NOAA’s depth sources disagree here, so no depths are shown.' : 'Depths are uncertain in the gray part: NOAA’s sources disagree there.';
@@ -290,7 +289,7 @@ function attach(A) {
   const spotDot = p => L.circleMarker(ll(p), shape({ radius: 8, color: nv() ? '#000' : '#fff', weight: 3, fillColor: nv() ? '#ff5a4a' : '#ff00c8', fillOpacity: 1 }));
   function live(s) {
     const W = D.watch, here = W.now[W.now.length - 1], n = W.passes.length + (W.more ? 0 : 1), M = { title: `Drifting${n > 1 ? `, pass ${n}` : ''}`, a: [], red: [], notes: [], nums: '' }, dim = s.st === 'lost' || s.st === 'rough', word = dim ? 'last' : 'live';
-    W.passes.forEach((p, i) => drawPass(p, i + 1, i === W.passes.length - 1)); drawGuess(); D.endAt = null; if (s.st === 'wait') D.last = null; if (W.now.length) drawPass(W.now); M.row = btn('go-next', 'Set up next pass', '', !(s.st === 'drift' || (dim && ripe(W.now)) || W.passes.length)) + btn('end', 'End drift');
+    W.passes.forEach((p, i) => drawPass(p, i + 1, i === W.passes.length - 1)); drawGuess(); D.endAt = null; if (s.st === 'wait' || s.st === 'engine') D.last = null; if (W.now.length) drawPass(W.now); M.row = btn('go-next', 'Set up next pass', '', !(s.st === 'drift' || (dim && ripe(W.now)) || W.passes.length)) + btn('end', 'End drift');
     if (s.st === 'drift') D.last = { at: { lat: s.at.lat, lon: s.at.lon }, v: s.v, min: s.min, end: sure(s.v, 'boat') ? move(s.at, s.v, AHEAD * 60) : s.at };
     if (s.st === 'drift' || (dim && D.last)) {
       const { at, v, min } = D.last; M.title += ` · ${Math.floor(min)} min`; const u = here ? sample({ ...at, t: 0 }) : null, name = r => r ? 'rock' : 'sand';
@@ -298,7 +297,7 @@ function attach(A) {
       const mine = num(v.kn < .1 ? 'Under 0.1 kn' : sure(v, 'boat') ? kn(v) : `${v.kn.toFixed(1)} kn`, dim ? 'Your last drift' : 'Your real drift') + under;
       if (barred(at) || !sure(v, 'boat')) { M.nums = mine; const x = crosses(u ? [u] : [], word); M.red = x.red; M.notes = x.note; M.warn = barred(at) ? 'No drift line inside Dana Point Harbor.' : 'The boat is barely moving, so the way it drifts can’t be called yet.'; }
       else {
-      const run = line(at, v, AHEAD), t = run.stop ? run.t : AHEAD, a = tidy(run.a), x = crosses(a, word, edgesOf(at, v, t, 'boat')), rs = runs(a.length ? a : [u]); M.red = x.red; M.notes = x.note; if (run.stop) M.red.push({ txt: STOPS[run.stop](run.t) });
+      const run = line(at, v, AHEAD), t = run.stop ? run.t : AHEAD, a = tidy(run.a), x = crosses(a.length || !u ? a : [u], word, edgesOf(at, v, t, 'boat')), rs = runs(a.length ? a : [u]); M.red = x.red; M.notes = x.note; if (run.stop) M.red.push({ txt: STOPS[run.stop](run.t) });
       if (a.length > 1) { drawLine(at, v, t, 'boat', a, x, 5); D.endAt = { p: a[a.length - 1], at: past(v) }; tag(D.endAt.p, `${Math.round(t)} min`, '', D.endAt.at); }
       const back = thin(W.now).filter(q => W.seen - q.t <= 48e4).slice(0, -1).map(q => sample({ lat: q.lat, lon: q.lon, t: (q.t - W.seen) / 6e4 })); M.a = tidy([...(dim ? [] : back), ...a]); M.boat = 0;
       M.nums = mine + (dim ? '' : rs[0].k === 'unmapped' ? num('Depth only', 'rock isn’t mapped') : num(rs[1] ? `${cap(name(rs[0].k === 'rock'))} for ${Math.max(1, Math.round(rs[0].b))} min` : cap(name(rs[0].k === 'rock')), rs[1] ? `then ${rs[1].k === 'unmapped' ? 'not mapped' : name(rs[1].k === 'rock')}` : `next ${Math.round(t)} min`));
@@ -315,11 +314,12 @@ function attach(A) {
     return M;
   }
   function guessSay(M) {   // The first guess is on the map as long as this card is. It's a straight line, checked each time against the areas loaded by then. Once the boat has a line of its own the guess comes after it, not in red
-    const g = D.first; if (!g) return; const own = !!D.endAt, name = own ? 'The first guess, the thin line,' : 'The first guess';
-    for (const q of crosses([{ ...g.from, t: 0 }, { ...g.to, t: g.min }], 'guess').red) {
-      if (q.area ? M.red.some(x => x.area === q.area) : M.red.some(x => x.txt === q.txt)) continue;
-      if (!q.area) M.red.push(q); else if (own) M.notes.push(`${name} ${q.tell}`); else M.red.push({ ...q, atStart: false, txt: `${name} ${q.tell}` });
+    const g = D.first; if (!g) return; const own = !!D.endAt, x = crosses([{ ...g.from, t: 0 }, { ...g.to, t: g.min }], own ? 'The first guess, the thin line,' : 'The first guess');
+    for (const q of x.red) {
+      if (q.area ? M.red.some(y => y.area === q.area) : M.red.some(y => y.txt === q.txt)) continue;
+      if (own && q.area) M.notes.push(q.txt); else M.red.push({ ...q, atStart: false });
     }
+    for (const q of x.also) if (!M.notes.some(t => t.includes(q.name))) M.notes.push(q.txt);
   }
   const AHEAD = 15, STEP = 250;
   function nextPass() {
