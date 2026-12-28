@@ -190,7 +190,7 @@ def assess(now, files):
     f = files.get("landings"); f = f if isinstance(f, dict) and f else None
     if feeds and f and f.get("paused") is True: bad.pop("counts", None); ok.discard("counts")
     elif f is None and bad.get("counts"): del bad["counts"]   # (its age alone can't tell a pause from a stop)
-    elif "counts" in ok or (feeds and f and f.get("held") is True):   # held: on again after a pause with no site read yet. Its file can be old or new; only the counts' days tell
+    elif "counts" in ok or ("landings" in feeds and f and (f.get("held") is True or (refusing(f) and f.get("trips")))):   # held: on again after a pause with no site read yet. Then, and while both refuse, the file can be old or new (they're asked less and less); only the counts' days tell
         held = "held" if f and f.get("held") is True else ""; bad.pop("counts", None); ok.discard("counts")
         ends = [t for x in part(f, "trips", list) if isinstance(x, dict) for t in [day_end(x.get("d"))] if t and t <= now + dt.timedelta(hours=25)]   # (today's has yet to end)
         srcs = [x for x in part(f, "srcs", list) if isinstance(x, dict)]
@@ -390,10 +390,19 @@ def loud(start, new, bad, how):
     return 15 <= start.hour < 18 or any(just(k) for k in new)
 
 
+def refusing(f):
+    """The fish count sites of landings.json when each one is marked as not read; [] otherwise."""
+    srcs = f.get("srcs") if isinstance(f, dict) else None
+    srcs = [x for x in srcs if isinstance(x, dict)] if isinstance(srcs, list) else []
+    return srcs if srcs and all(x.get("stale") is True for x in srcs) else []
+
+
 def newer(key, bad, before, files, how={}):
     """Whether a build that makes this source has run since the first look: one failed build isn't a stopped source. A source that is only
-    old needs none, its age says it. The fish count sites are read at most every 2 hours: both refusing once isn't enough, a later read must too."""
+    old needs none, its age says it. The fish count sites are read at most every 2 hours: both refusing once isn't enough, a later read must too
+    (the file says since when each refuses and when it was last asked, or a later file says it for them)."""
     if key in how and how[key][0] == "refused":
+        if (s := refusing((files or {}).get("landings"))) and all(when(x.get("since")) and when(x.get("tried")) and when(x["tried"]) > when(x["since"]) for x in s): return True
         a, b = (when(((f or {}).get("landings") or {}).get("built")) for f in (before, files))
         return bool(a and b and b > a)
     if bad[key] is not None or key == "site": return True

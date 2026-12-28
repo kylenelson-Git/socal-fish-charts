@@ -303,7 +303,8 @@ def check_landings(d, live=False):
     if off or (held and live): return bad   # the fish counts switch is off (landings.py), or was: the last counts, kept as they were, however old
     newest = max((x.get("d", "") for x in t), default="")
     if newest and not held and dt.date.fromisoformat(newest) < dt.date.today() - dt.timedelta(days=21 if live else 10): bad.append(f"newest count {newest}")
-    if hours_old(d["built"]) > (24 * 7 if live else 3): bad.append(f"built {d['built']}")
+    srcs = d.get("srcs") or []; rare = held or (srcs and all(x.get("stale") for x in srcs))   # both sites refuse: asked once a day at the least (landings.py), and the file waits with them
+    if hours_old(d["built"]) > (24 * 7 if live else 26 if rare else 3): bad.append(f"built {d['built']}")
     return bad
 
 

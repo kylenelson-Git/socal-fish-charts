@@ -37,7 +37,7 @@ class Resp(io.BytesIO):
     def __exit__(self, *a): self.close()
 
 
-def run(env, live, argv=(), misses=0, last=None):
+def run(env, live, argv=(), misses=0, last=None, asked_before=None, now=None):
     """landings.main() with SFC_FISH_COUNTS=env (None: not set) and `live` as the copy on our live site (None: none);
     the live copy fails to load `misses` times first. `last`: the copy an earlier paused run kept (landings.LAST), None for none. run.last is that file afterwards.
     Returns (every URL asked for, the written file or None, the log, the exit code)."""
@@ -58,6 +58,8 @@ def run(env, live, argv=(), misses=0, last=None):
     landings.time.sleep = lambda s: None
     landings.LAST = os.path.join(tmp, 'landings_last.json')
     if last is not None: json.dump(last, open(landings.LAST, 'w'))
+    kept = os.path.join(tmp, 'landings_asked.json')   # when each site was last asked, from run to run in the actions cache
+    if asked_before is not None: open(kept, 'w').write(asked_before)
     landings._robots.clear(); landings._last.clear(); sys.argv = ['landings.py', *argv]
     old_env = {k: os.environ.get(k) for k in ('SFC_FISH_COUNTS', 'GITHUB_REPOSITORY')}
     os.environ['GITHUB_REPOSITORY'] = 'someone/socal-fish-charts'
@@ -77,6 +79,7 @@ def run(env, live, argv=(), misses=0, last=None):
             else: os.environ[k] = v
     body = json.load(open(out, encoding='utf-8')) if os.path.exists(out) else None
     run.last = json.load(open(landings.LAST, encoding='utf-8')) if os.path.exists(landings.LAST) else None
+    run.asked = open(kept).read() if os.path.exists(kept) else None
     landings.LAST = saved[7]
     return asked, body, log.getvalue(), code
 
@@ -236,9 +239,10 @@ def weeks(live, says, hours=24 * 40, last=None):
     return out
 live = paused_for(12); got = weeks(live, lambda h: False)
 check('forty days of refusals after the switch: the counts never leave, never say paused, and their dates never move', all(b and b['trips'] == live['trips'] and 'paused' not in b and b['held'] is True for b in got.values()), {h: less(b) for h, b in got.items() if not b or b['trips'] != live['trips'] or 'paused' in b})
-check('and each build says when it last asked the sites', len({b['built'] for b in got.values()}) == len(got), [b['built'] for b in got.values()][:4])
+when = gate.dt.datetime.fromisoformat
+check('and each file\'s own time is when the sites were last asked, a day ago at most', all(abs((when(b['built']) - when(x['tried'])).total_seconds()) < 5 for b in got.values() for x in b['srcs']) and len({b['built'] for b in got.values()}) >= 36, [(b['built'], b['srcs']) for b in got.values()][:4])
 before = dict(got[0], built=(gate.NOW - gate.dt.timedelta(hours=3)).isoformat(timespec='seconds'))
-asked, body, log, code = run('1', before); check('the sites answer again: new counts, and nothing marks them any more', any(t['d'] == '2026-12-14' for t in body['trips']) and 'held' not in body and 'paused' not in body, (less(body), log))
+asked, body, log, code = run('1', before, asked_before='{}'); check('the sites answer again: new counts, and nothing marks them any more', any(t['d'] == '2026-12-14' for t in body['trips']) and 'held' not in body and 'paused' not in body, (less(body), log))
 asked, body, log, code = run('0', got[0]); check('paused again before a site answered: paused, with the same counts', body['paused'] is True and 'held' not in body and body['trips'] == live['trips'], (less(body), log))
 young = dict(got[0], built=throttle.dt.datetime.now(throttle.dt.timezone.utc).isoformat(timespec='seconds'))
 for nm, f in (('', young), (' with no counts in it', dict(young, trips=[]))): asked, body, log, code = run('1', f); check(f'waiting for a site, a copy made minutes ago{nm}: the 2-hour pace holds', site(asked) == [] and body == f, (asked, log))
@@ -249,6 +253,60 @@ check('on again while our own site and both count sites are out: the copy kept f
 live = paused_for(12); body, code, log = publish(live, live); check('still paused after 12 days: the paused copy goes out as before', code == 0 and body == live, (code, log))
 live = {k: v for k, v in paused_for(12).items() if k != 'paused'}; live['built'] = (gate.NOW - gate.dt.timedelta(days=2)).isoformat(timespec='seconds'); body, code, log = publish(live, refused(live))
 check('never paused, 12 days without a count: the live copy is kept as before', code == 0 and body == live, (code, log))
+
+# ---- a site that refuses is asked less and less: after 2 hours, then as long again as it has refused, at most once a day (Dec 28, 2026; it was every hour once the counts were over 10 days old)
+UTC = gate.dt.timezone.utc; hours = lambda n: gate.dt.timedelta(hours=n)
+def hourly(live, says, span, start=0, step=1, cache=True):
+    """One build every `step` hours, each one's output the next one's live copy and cache. says(site, h): what the site does at hour h: 'ok', 'no' (refuses) or 'bad' (answers, with a row check.py refuses).
+    ({site: [the hours it was asked]}, {hour: the file on the live site})"""
+    real, day, was, t0, now0 = gate.dt.datetime, gate.dt.date, landings.read_source, gate.dt.datetime.now(UTC).replace(microsecond=0), gate.NOW
+    asks, files, last, kept = {'sd': [], 'sc': []}, {}, None, None
+    def site(src, old, today):
+        asks[src['id']].append(h); s = says(src['id'], h)
+        if s == 'no': raise RuntimeError('test: HTTP 403')
+        d = today.isoformat(); return [(d, [{'d': d, 'land': 'H&M Landing' if src['id'] == 'sd' else 'Dana Wharf', 'lurl': '', 'city': '', 'b': 'A boat', 't': '1/2 Day', 'a': 700 if s == 'bad' else 20, 'f': {'Calico Bass': (3, 0)}}])]
+    for h in range(start, start + span, step):
+        class Then(real):
+            @classmethod
+            def now(cls, tz=None): t = t0 + hours(h); return t.astimezone(tz) if tz else t.replace(tzinfo=None)
+        class Day(day):
+            @classmethod
+            def today(cls): return (t0 + hours(h)).date()
+        gate.dt.datetime, gate.dt.date, gate.NOW, landings.read_source = Then, Day, t0 + hours(h), site
+        try:
+            new = run('1', live, last=last, asked_before=kept)[1]; last = run.last or last; kept = run.asked if cache else None
+            live = publish(live, new)[0] if new is not None else None
+        finally: gate.dt.datetime, gate.dt.date, gate.NOW, landings.read_source = real, day, now0, was
+        files[h] = live
+    return asks, files
+def running(n):   # counts never paused, the newest from n days ago, in a file made two hours ago
+    d = paused_for(n); del d['paused']; d['built'] = (gate.NOW - hours(2)).isoformat(timespec='seconds'); return d
+LESS = [0, 2, 4, 8, 16, 32, 56, 80, 104]
+for what, live in (('a day old', running(1)), ('12 days old', running(12)), ('on again after a 12-day pause', paused_for(12)), ('on again with no counts at all', copy.deepcopy(empty)), ('no longer in the app', None)):
+    asks, files = hourly(live, lambda s, h: 'no', 120)
+    check(f'both sites refuse, counts {what}: each is asked less and less, then once a day', asks == {'sd': LESS, 'sc': LESS}, asks)
+    if live and live['trips']: check(f'both sites refuse, counts {what}: the counts stay as they were all the while', all(b and b['trips'] == live['trips'] and 'paused' not in b for b in files.values()), [h for h, b in files.items() if not b or b['trips'] != live['trips']])
+asks, files = hourly(running(1), lambda s, h: 'no' if s == 'sc' else 'ok', 60)
+check('one site refuses: it alone is asked less, the other every 2 hours', asks['sc'] == [0, 2, 4, 8, 16, 32, 56] and asks['sd'] == list(range(0, 60, 2)), asks)
+check('and its last counts stay beside the new ones, marked as not read', all({t['d'] for t in b['trips']} and [bool(x.get('stale')) for x in b['srcs']] == [False, True] for b in files.values()), [b['srcs'] for b in files.values()][:2])
+asks, files = hourly(running(1), lambda s, h: 'no' if h < 30 else 'ok', 60)
+check('the sites answer again: seen at the next try, then every 2 hours as before', all(a[:6] == [0, 2, 4, 8, 16, 32] and a[6:] == list(range(34, 60, 2)) for a in asks.values()) and not any(x.get('stale') or 'since' in x for x in files[33]['srcs']), asks)
+asks, files = hourly(running(1), lambda s, h: 'no' if h < 3 or h >= 20 else 'ok', 40)
+check('and a new refusal later starts again at 2 hours', all(a[:3] == [0, 2, 4] and a[-5:] == [20, 22, 24, 28, 36] for a in asks.values()), asks)
+asks, files = hourly(paused_for(12), lambda s, h: 'bad', 30)
+check('the sites answer but check.py refuses the new file: asked every 2 hours, not every hour', asks['sd'] == list(range(0, 30, 2)), asks)
+asks, files = hourly(running(1), lambda s, h: 'no', 60, cache=False)
+check('the cache is lost every time: the file itself says when they were asked', asks == {'sd': [0, 2, 4, 8, 16, 32, 56], 'sc': [0, 2, 4, 8, 16, 32, 56]}, asks)
+for what, junk in (('not JSON', '{'), ('a list', '[]'), ('odd entries', '{"sd": 5, "sc": {"since": "x", "tried": 9}}'), ('a time ahead of the clock', json.dumps({i: {'since': '2090-01-01T00:00:00+00:00', 'tried': '2090-01-02T00:00:00+00:00'} for i in ('sd', 'sc')}))):
+    asked, body, log, code = run('1', running(1), asked_before=junk); check(f'the kept times are {what}: the sites are read as usual', len(site(asked)) > 2 and code in (0, None) and any(t['d'] == '2026-12-14' for t in body['trips']), (asked, code, log))
+recent = json.dumps({i: {'since': (gate.NOW - hours(9)).isoformat(), 'tried': (gate.NOW - hours(1)).isoformat()} for i in ('sd', 'sc')})
+kept = running(1)
+for what, junk in (('a web page', b'<html>502</html>'), ('a list', b'[]'), ('without counts', b'{"v":1}')):
+    was = landings.live_copy; landings.live_copy = lambda *a: junk
+    try: asked, body, log, code = run('1', None, asked_before=recent, last=kept)
+    finally: landings.live_copy = was
+    check(f'both sites refuse and our own copy comes back as {what}: it never goes out, the sites aren\'t asked, the kept counts do', site(asked) == [] and body is not None and body['trips'] == kept['trips'], (asked, body and less(body), log, code))
+asked, body, log, code = run('0', running(1), asked_before='{}'); check('paused: still no request, whatever was kept', site(asked) == [], asked)
 
 print(f"\n{'ALL PASS' if not fails else f'{len(fails)} FAILED: ' + ', '.join(fails)}")
 sys.exit(1 if fails else 0)

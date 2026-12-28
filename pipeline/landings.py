@@ -317,15 +317,59 @@ def read_source(src, old, today):
     return days
 
 
+# When each site was last asked ("tried") and, while it refuses, since when ("since"): kept in the actions cache beside LAST, and for a site
+# that refuses also in the published file. A site that refuses, or can't be read for any other reason, is asked again after 2 hours, then
+# after as long again as it has been refusing, and at most once a day (plans/fishcount-switch.md).
+RETRY_MIN, RETRY_MAX, SLACK = dt.timedelta(hours=2), dt.timedelta(hours=24), dt.timedelta(minutes=10)   # (the builds land a few minutes either side of the hour)
+
+
+def asked_file(): return os.path.join(os.path.dirname(LAST), "landings_asked.json")
+
+
+def load_asked(old):
+    try:
+        with open(asked_file()) as f: d = json.load(f)
+        if isinstance(d, dict): return d
+    except (OSError, ValueError): pass
+    if not isinstance(old, dict): return {}
+    return {s["id"]: {k: s[k] for k in ("since", "tried")} for s in old.get("srcs") or [] if isinstance(s, dict) and s.get("stale") and all(k in s for k in ("id", "since", "tried"))}   # no cache this run
+
+
+def save_asked(asked):
+    try:
+        os.makedirs(os.path.dirname(LAST) or ".", exist_ok=True)
+        with open(asked_file(), "w") as f: json.dump(asked, f)
+    except OSError as e: print(f"landings: when the count sites were asked couldn't be kept ({e})")
+
+
+def past(s, now):
+    try: return dt.datetime.fromisoformat(s) <= now
+    except (TypeError, ValueError): return False
+
+
+def next_try(e, now):
+    """When a site may be asked again, or None: now. e: its entry above."""
+    try:
+        tried = dt.datetime.fromisoformat(e["tried"]); refusing = tried - dt.datetime.fromisoformat(e.get("since") or e["tried"])
+        t = tried + min(max(refusing, RETRY_MIN), RETRY_MAX) - SLACK
+        return t if tried <= now < t else None
+    except (KeyError, TypeError, ValueError, AttributeError): return None
+
+
 def build(old):
-    today = dt.datetime.now(TZ).date()
+    today = dt.datetime.now(TZ).date(); now = dt.datetime.now(dt.timezone.utc); stamp = now.isoformat(timespec="seconds"); asked = load_asked(old)
     lands, raw, have, srcs, errs = {}, [], {}, [], []
     for src in SOURCES:
-        try: days = read_source(src, old, today)
+        e0 = asked.get(src["id"]); e0 = e0 if isinstance(e0, dict) else {}; wait = next_try(e0, now) if e0.get("since") else None
+        try:
+            if wait: raise ValueError(f"not asked: it has refused since {e0['since']}, and is asked again about {wait:%b %d %H:%M}Z")
+            days = read_source(src, old, today)
+            asked[src["id"]] = {"tried": stamp}; save_asked(asked)
         except Exception as e:  # noqa: BLE001
+            if not wait: asked[src["id"]] = {"since": e0["since"] if past(e0.get("since"), now) else stamp, "tried": stamp}; save_asked(asked)
             errs.append(f"{src['name']}: {e}")
             prev = old_rows(old, src["id"])          # this site's last good days, marked as old in the app
-            if prev: raw += [{**t, "src": src["id"]} for t in prev]; have[src["id"]] = old.get("have", {}).get(src["id"], []); srcs.append({**src, "stale": True})
+            if prev: raw += [{**t, "src": src["id"]} for t in prev]; have[src["id"]] = old.get("have", {}).get(src["id"], []); srcs.append({**src, "stale": True, **asked[src["id"]]})
             continue
         have[src["id"]] = [d for d, _ in days]; srcs.append(src)
         for d, rows in days:
@@ -349,7 +393,7 @@ def build(old):
     used = {l["port"] for l in lands.values() if l["port"]}
     res = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
            "source": "Fish Reports Network", "note": "Dock totals as the landings report them.",
-           "srcs": [{"id": s["id"], "name": s["name"], "url": s["base"] + PAGE, **({"stale": True} if s.get("stale") else {})} for s in srcs],
+           "srcs": [{"id": s["id"], "name": s["name"], "url": s["base"] + PAGE, **{k: s[k] for k in ("stale", "since", "tried") if k in s}} for s in srcs],
            "ports": [{"id": k, **v} for k, v in PORTS.items() if k in used],
            "landings": sorted(lands.values(), key=lambda l: (l["port"] or "zz", l["n"])), "trips": trips_out, "have": have}
     return res, errs
@@ -402,6 +446,12 @@ def is_paused(raw): return marked(raw, "paused")
 # It goes out however old they are, each with its date and without the paused line (check.py). With no file at all, a phone would go back to
 # the copy it saved, which says paused. The first read that works drops the mark, and the ordinary age limits hold again.
 def is_held(raw): return marked(raw, "held")
+
+
+def counts_file(raw):
+    try: d = json.loads(raw)
+    except (TypeError, ValueError): return False
+    return isinstance(d, dict) and (bool(d.get("trips")) or d.get("paused") is True or d.get("held") is True)
 
 
 def last_kept():
@@ -458,11 +508,18 @@ def main():
         if "--probe" in sys.argv: print("landings: fish counts are paused (SFC_FISH_COUNTS is 0); --probe reads nothing"); return
         paused(); return
     if "--probe" in sys.argv: probe(); return
-    old_raw = live_copy() or last_kept(); old = {}
+    old_raw, old = live_copy(), {}
+    if not counts_file(old_raw): old_raw = last_kept() or old_raw   # our own site didn't answer, or not with the counts
     waiting = is_paused(old_raw) or is_held(old_raw)
-    if old_raw and not is_paused(old_raw) and throttle.reuse(old_raw, "built" if waiting else "trips", OUT, "landings"): return     # at most one fetch every 2 hours (throttle.py); a paused copy is never reused once the counts are on again
+    if is_held(old_raw) and throttle.reuse(old_raw, "built", OUT, "landings"): return     # (it may hold no trips)
+    if old_raw and not is_paused(old_raw) and throttle.reuse(old_raw, "trips", OUT, "landings"): return     # at most one fetch every 2 hours (throttle.py); a paused copy is never reused once the counts are on again
     try: old = json.loads(old_raw) if old_raw else {}
     except ValueError: old = {}
+    if counts_file(old_raw) and not is_paused(old_raw):
+        asked, now = load_asked(old), dt.datetime.now(dt.timezone.utc); due = [next_try(asked.get(s["id"]), now) for s in SOURCES]
+        if all(due):   # each site was asked too recently, however old the copy is
+            with open(OUT, "wb") as f: f.write(old_raw)
+            print(f"landings: the count sites aren't asked this run; the copy goes out as it is (next try about {min(due):%b %d %H:%M}Z)"); return
     if waiting: after_pause(old)
     try: res, errs = build(old)
     except Exception as e:  # noqa: BLE001

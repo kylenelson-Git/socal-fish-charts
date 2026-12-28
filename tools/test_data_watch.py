@@ -130,6 +130,15 @@ for built in (1, 300):
     check(f'B. and it doesn\'t say they will leave the app (file {built} hours old)', 'until a site answers' in w and 'leave the app' not in w, w)
 f = fish(days=12, held=True); got = watch.assess(NOW, f); w = watch.words(['counts'], got[0], NOW, got[2])
 check('B. a site answers but its new file is refused: it doesn\'t say to wait for an answer, and points at the pages', 'At least one count site answers' in w and 'until a site answers' not in w and 'until a new file passes' in w and 'changed their pages' in w, w)
+# the longer the sites refuse, the less often they're asked (landings.py): the file then says when it began and when they were last asked
+def rare(now, first, last, built=1, **kw):
+    f = fish(now, stale=BOTH, built=built, **kw); f['stamps']['feeds']['landings'] = ago(built, now)
+    for x in f['landings']['srcs']: x.update(since=(now - dt.timedelta(hours=first)).isoformat(timespec='seconds'), tried=(now - dt.timedelta(hours=last)).isoformat(timespec='seconds'))
+    return f
+f = rare(NOW, 60, 25, 25, days=3); got = watch.assess(NOW, f); check('B. both refuse and the file is 25 hours old, between two daily tries: still from the newest counts\' day', got[0] == watch.assess(NOW, fish(days=3, stale=BOTH))[0] and got[2]['counts'][0] == 'refused', got)
+how_ = {'counts': ('refused', '')}
+check('B. two reads have failed already: no need to wait for a third', watch.newer('counts', {'counts': NOW}, f, f, how_))
+f = rare(NOW, 2, 2, 2, days=3); check('B. only one read has failed: wait for another', not watch.newer('counts', {'counts': NOW}, f, f, how_))
 f = fish(days=0, stale=BOTH, held=True); check('B. on again within a day, the sites refused once: quiet, and not called working', bad(f) == set() and 'counts' not in watch.assess(NOW, f)[1], bad(f))
 f = fish(held=True); f['landings'].update(trips=[], srcs=[]); check('B. on again with no counts at all: missing', watch.assess(NOW, f)[0] == {'counts': None}, watch.assess(NOW, f)[0])
 f = good(); f['stamps']['feeds']['baja'] = day_ago(100)
