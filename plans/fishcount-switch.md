@@ -64,7 +64,6 @@ only this pipeline reads the count sites. Any later app must read that file too 
 
 ## What the app shows when paused, everywhere counts show
 
-
 - One line: "Fish counts are paused. Showing the last report from Dec 14." (the date of the
   counts beside it; where counts from different days stand together, "Each count here shows its own date.")
 - Map pins: the last counts, with the date ("· Dec 14") on the pin; the landing's card shows the counts with the paused line.
