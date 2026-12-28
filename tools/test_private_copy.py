@@ -3,6 +3,7 @@
   A. the signature on each request: Amazon's own published examples (R2 speaks the same language)
   B. a first save: every data file of the build is in the storage byte for byte, the list of them written last; nothing else of the site
   C. the next saves: only what changed is sent
+  C4 on. past days, kelp and the accuracy scores that a build couldn't read: the last ones saved go on, and the list says since when
   D. a build that isn't whole is not saved, and the storage isn't touched
   E. storage that fails: the last good copy stays whole, whatever goes wrong and whenever
   F. old files go once neither this list nor the last names them; nothing else is ever deleted
@@ -54,6 +55,28 @@ fresh(); save(build()); a = build(iso(later(60)), **{"data/wind.json": b'{"t":[4
 check("C1. the next build: only its changed files are sent", rc == 0 and len([k for k in S.puts() if k.startswith("f/")]) == 3 and same(lambda: held() == of(a)), S.puts())
 gone = build(iso(later(120)), **{"data/past/index.json": None, "data/past/2026/2026-01-01.json.gz": None, "data/past/2026/2026-01-02.json.gz": None}); rc, out = save(gone, now=later(120))
 check("C2. what the build leaves out, as the free app then does, is left out", rc == 0 and same(lambda: held() == of(gone)), out)
+
+# GPT's job 61, point 3: these three come to the build from a storage or a branch it may fail to read for an hour. The paid app then keeps the last ones.
+CARRY = ("--carry", "past,kelp,accuracy"); PAST = {"data/past/index.json": None, "data/past/2026/2026-01-01.json.gz": None, "data/past/2026/2026-01-02.json.gz": None}
+KELP = {"data/kelp.json": b'{"built":"2027-01-30T10:00Z"}'}; SCORES = {"data/accuracy.json": b'{"v":1,"w":{}}'}; GONE = {**PAST, "tiles/kelp/14/2700/6513.png": None}
+now_json = lambda: json.loads(S.items["now.json"][0])
+fresh(); a = build(**KELP, **SCORES); save(a, more=CARRY); b = build(iso(later(60)), **GONE, **{"data/wind.json": b'{"t":[4]}'}); rc, out = save(b, now=later(60), more=CARRY)
+check("C4. a build that couldn't read its past days, kelp and scores: the last ones go on beside its new files", rc == 0 and same(lambda: held() == {**of(a), **of(b)}) and same(lambda: now_json()["built"][:16] + "Z" == iso(later(60))), out)
+check("C4b. ... the run says so, and the list says since when", "::warning::" in out and all(w in out for w in ("past days", "kelp", "accuracy")) and same(lambda: {k: v[:16] for k, v in now_json()["carried"].items()} == dict.fromkeys(("past", "kelp", "accuracy"), "2027-02-01T13:00")), (out, S.items.get("now.json")))
+for i in range(2, 9): rc, out = save(build(iso(later(60 * i)), **GONE, **{"data/wind.json": b'{"t":[%d]}' % i}), now=later(60 * i), more=CARRY)
+check("C5. for hours on end: still there (old files are cleared away meanwhile), and the first time stays", rc == 0 and same(lambda: {k: v for k, v in held().items() if k in {**GONE, **KELP, **SCORES}} == {k: v for k, v in of(a).items() if k in {**GONE, **KELP, **SCORES}}) and same(lambda: now_json()["carried"]["past"][:16] == "2027-02-01T13:00"), out)
+c = build(iso(later(600)), **KELP, **SCORES, **{"data/past/2026/2026-01-02.json.gz": None}); rc, out = save(c, now=later(600), more=CARRY)
+check("C6. the next build that has them: its own, also a day fewer, and nothing is said to be carried", rc == 0 and same(lambda: held() == of(c) and not now_json().get("carried")) and "::warning::" not in out, out)
+fresh(); a = build(**KELP); save(a, more=CARRY); b = build(iso(later(60)), **{"tiles/kelp/14/2700/6513.png": None, "tiles/kelp/14/2700/6514.png": PNG}); rc, out = save(b, now=later(60), more=CARRY)
+check("C7. kelp squares without the file that names them: the last week's whole set, not a mix", rc == 0 and same(lambda: {k for k in held() if "kelp" in k} == {k for k in of(a) if "kelp" in k}), out)
+fresh(); rc, out = save(build(**GONE), more=CARRY); check("C8. a first save without them: saved, there is nothing to carry", rc == 0 and same(lambda: not now_json().get("carried")), out)
+fresh(); save(build(), more=CARRY); was = S.items["now.json"][0]; long = "f/" + json.loads(was)["rest"][0]; S.fault = lambda m, k, b: 500 if (m, k) == ("GET", long) else None
+rc, out = save(build(iso(later(60)), **GONE), now=later(60), more=CARRY); S.fault = None
+check("C9. the last list can't be read just now: not saved, the last whole copy stays, and it's said", rc == 1 and S.items["now.json"][0] == was and "::warning::" in out, out)
+for what, broke in (("the last list is gone for good", lambda: S.items.pop(long)), ("a past day it names is gone for good", lambda: S.items.pop("f/" + hashlib.sha256(gzip.compress(b'{"d":2}', mtime=0)).hexdigest()))):
+    fresh(); save(build(), more=CARRY); broke(); b = build(iso(later(60)), **GONE); rc, out = save(b, now=later(60), more=CARRY)
+    check(f"C10. {what}: the new build is saved without the past days, never a list that names a missing file, and never no save again", rc == 0 and same(lambda: not [k for k in held() if "past" in k]) and "::warning::" in out, out)
+fresh(); d = build(); rc, out = save(d, more=("--carry", "wind")); check("C11. only those three can be carried", rc == 2 and not S.items, (rc, out[-200:]))
 
 # ---------- D ----------
 def refused(name, over, expect=None, tweak=None):
@@ -231,6 +254,7 @@ check("J4b. the save is stopped as a failed step, which counts, before the job i
 check("J4c. nor can another step use up the job's time: each has a limit of its own", all("timeout-minutes" in s for s in steps[1:] if "uses:" in s or "tar -xf" in s) and sum(limits[1:]) <= limits[0], limits)
 check("J5. it isn't started by anyone else's copy of the repository", not re.search(r"^  pull_request", yml, re.M))
 check("J6. the build's own count goes with it", "DATA: ${{ needs.build.outputs.data }}" in job and '--expect "$DATA"' in job)
+check("J6b. past days, kelp and scores the build couldn't read go on from the last copy", '--expect "$DATA" --carry past,kelp,accuracy' in job)
 sys.path.insert(0, str(ROOT / "pipeline")); import watch  # noqa: E402
 check("J7. watch.py looks for this job and this step by name", f"name: {watch.SAVE_JOB}\n" in job and re.search(rf"name: {watch.SAVED}\n        if: steps\.save\.outcome == 'success'", job))
 

@@ -64,12 +64,12 @@ def build(built=None, **over):
     return d
 MINE = re.compile(r"^(data/|tiles/kelp/)")
 sizes = lambda d: {p.name: p.stat().st_size for p in (d / "data").glob("*.json")}
-def save(d, expect=None, url=None, env=None, now=None):
+def save(d, expect=None, url=None, env=None, now=None, more=()):
     if now: NOW[0] = now
     S.seen.clear(); out = io.StringIO()
     e = {"PRIVATE_URL": url or URL, "PRIVATE_KEY_ID": KEY, "PRIVATE_SECRET": SECRET, "GITHUB_RUN_ID": "77", "GITHUB_SHA": "c" * 40, **(env or {})}
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-        rc = PC.main(["private_copy.py", "save", str(d), "--expect", json.dumps(sizes(d) if expect is None else expect)], e, now=lambda: NOW[0], pause=lambda s: None)
+        rc = PC.main(["private_copy.py", "save", str(d), "--expect", json.dumps(sizes(d) if expect is None else expect), *more], e, now=lambda: NOW[0], pause=lambda s: None)
     return rc, out.getvalue()
 def held(items=None):
     """{path: bytes} as the server would read it: the list, the longer list it names, then each file."""

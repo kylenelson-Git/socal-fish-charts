@@ -2,9 +2,11 @@
 """Saves a finished build's data files in our private storage, for the paid app (requirement "Ocean data only for people who paid",
 part 2; plans/private-copy.md). The storage is a Cloudflare R2 bucket without any public address.
 
-  python3 tools/private_copy.py save SITE --expect MANIFEST_JSON
+  python3 tools/private_copy.py save SITE --expect MANIFEST_JSON [--carry past,kelp,accuracy]
       SITE: the site's folder as the build handed it over. MANIFEST_JSON: the build's own count, {file: bytes} (tools/live_check.py manifest).
       Reads PRIVATE_URL (https://<account>.r2.cloudflarestorage.com/<bucket>), PRIVATE_KEY_ID and PRIVATE_SECRET, and GITHUB_RUN_ID, GITHUB_SHA.
+      --carry: these come to a build from a storage or a branch that it may fail to read for an hour. One that the build doesn't have goes on from the last
+      list, with a ::warning:: line, and the new list says since when ("carried"). When the last list can't be read just then, nothing is saved.
       Exit 0: saved, or the storage already holds a newer build. Exit 1 with a ::warning:: line: not saved, and the last copy is as it was.
 
   python3 tools/private_copy.py pull FOLDER [--only stamps,now]
@@ -39,6 +41,8 @@ OURS = re.compile(r"f/[0-9a-f]{64}")
 ADDRESS = re.compile(r"https://[a-z0-9]+(\.[a-z]+)?\.r2\.cloudflarestorage\.com/[a-z0-9][a-z0-9-]+/?|http://127\.0\.0\.1:\d+/[a-z]+")   # (the second: the tests' made-up storage)
 TRIES, WAITS, TIMEOUT_S, LIMIT_S, LAST_S, AT_ONCE = 3, (3, 10), 45, 360, 60, 8   # (LIMIT_S: under the step's own limit in daily.yml, so a save that hangs ends here, with a reason)
 PNG_END = b"\0\0\0\0IEND\xaeB`\x82"
+# (what the build only passes on: the file without which there is none of it, everything that belongs to it, its name in the log)
+CARRY = {"past": ("data/past/index.json", r"data/past/.*", "past days"), "kelp": ("data/kelp.json", r"data/kelp\.json|tiles/kelp/.*", "kelp"), "accuracy": ("data/accuracy.json", r"data/accuracy\.json", "accuracy scores")}
 YOUNG_H, FUTURE_MIN, KEEP_LOG = 3, 20, 1500
 KEPT, KEPT_DAYS = {"past": "past/index.json", "accuracy": "accuracy/summary.json", "kelp": "data/kelp.json"}, 3   # (each older version stays 3 days; the last two always)
 
@@ -190,7 +194,30 @@ def named(store, raw):
     except (NotSaved, ValueError, KeyError, TypeError, IndexError, AttributeError): return None
 
 
-def save(site, expect, store, env, now):
+def carry(names, files, raw, store, have, now):
+    """What this build doesn't have of `names`, from the list saved last: ({path: [fingerprint, bytes]}, {name: since when}). Takes what is left of such a set
+    out of `files`, so that two weeks are never mixed. NotSaved when the storage doesn't answer; a list or a file that is gone for good is only left out."""
+    out, since, gone = {}, {}, [n for n in names if CARRY[n][0] not in files]
+    if not gone or raw is None: return out, since
+    last = before = None
+    try: d = json.loads(raw); long = "f/" + d["rest"][0]
+    except (KeyError, TypeError, IndexError, ValueError): long = None
+    long = long and store.get(long)   # (it doesn't answer: NotSaved)
+    if long:
+        try: last = {**as_list(raw, "the last list")["files"], **as_list(b'{"v":1,"files":%s}' % long, "the last list")["files"]}; before = d.get("carried")
+        except NotSaved: pass
+    for n in gone:
+        first, mine, word = CARRY[n]; old = {p: e for p, e in (last or {}).items() if re.fullmatch(mine, p)}
+        if last is None or first not in old and old: print(f"::warning::Private copy: this build has no {word}, and the last list can't be read, so the paid app has none until a build has them."); continue
+        if not old: continue
+        if any((have.get("f/" + h) or (0, -1))[1] != size for h, size in old.values()): print(f"::warning::Private copy: this build has no {word}, and the last ones aren't in the storage whole, so the paid app has none until a build has them."); continue
+        for p in [p for p in files if re.fullmatch(mine, p)]: del files[p]
+        out.update(old); since[n] = (before.get(n) if isinstance(before, dict) else None) or iso(now())
+        print(f"::warning::Private copy: this build has no {word}; the last ones saved go on (since {since[n]}).")
+    return out, since
+
+
+def save(site, expect, store, env, now, names=()):
     files = collect(site, expect); t = built(files)
     if t > now() + dt.timedelta(minutes=FUTURE_MIN): raise NotSaved("the build says it was made in the future")
     raw = store.get("now.json"); before = None
@@ -199,18 +226,20 @@ def save(site, expect, store, env, now):
         except (ValueError, KeyError, TypeError): pass
     if before and t < before and before <= now() + dt.timedelta(minutes=FUTURE_MIN):
         print(f"Private copy: the storage already holds a newer build ({iso(before)}; this one is from {iso(t)}), so it stays."); return
-    short = lambda p: re.fullmatch(r"data/[^/]+", p); entry = lambda b: [name_of(b), len(b)]
-    rest = pack({p: entry(b) for p, b in files.items() if not short(p)})
+    have = store.names(); on, since = carry(names, files, raw, store, have, now)
+    short = lambda p: re.fullmatch(r"data/[^/]+", p); entry = lambda b: [name_of(b), len(b)]; every = {**{p: entry(b) for p, b in files.items()}, **on}
+    rest = pack({p: e for p, e in every.items() if not short(p)})
     top = pack({"v": 1, "built": iso(t), "saved": iso(now()), "run": env.get("GITHUB_RUN_ID", ""), "commit": env.get("GITHUB_SHA", ""),
-                "files": {p: entry(b) for p, b in files.items() if short(p)}, "rest": entry(rest)})
+                "files": {p: e for p, e in every.items() if short(p)}, "rest": entry(rest), **({"carried": since} if since else {})})
     want = {"f/" + name_of(b): b for b in [*files.values(), rest]}; sums = {k: (hashlib.md5(b).hexdigest(), len(b)) for k, b in want.items()}
     missing = lambda have: [k for k in want if (have.get(k) or ())[:2] != sums[k]]
-    todo = missing(store.names())
+    todo = missing(have)
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         try: list(pool.map(lambda k: store.put(k, want[k]), todo))
         except BaseException: pool.shutdown(cancel_futures=True); raise
     have = store.names()   # what the storage itself says it holds, before anything points at it
     if missing(have): raise NotSaved(f"{len(missing(have))} files aren't in the storage as they were sent")
+    if any("f/" + h not in have for h, _ in on.values()): raise NotSaved("a file of the last build went away meanwhile")
     old = named(store, raw) if raw is not None else set()
     try: store.put("now.json", top)
     except NotSaved:   # perhaps only the answer was lost: what the storage holds now decides
@@ -219,7 +248,7 @@ def save(site, expect, store, env, now):
         except NotSaved: there = False
         if not there: raise
     print(f"Private copy: the build of {iso(t)} is saved whole: {len(files)} files, {len(todo)} of them new, {sum(len(want[k]) for k in todo):,} bytes sent.")
-    try: tidy(store, have, None if old is None else old | set(want), now)
+    try: tidy(store, have, None if old is None else old | set(want) | {"f/" + h for h, _ in on.values()}, now)
     except NotSaved as e: print(f"Private copy: old files stay until the next save ({e}).")
     try: print(note(store, {"saved": iso(now()), "built": iso(t), "run": env.get("GITHUB_RUN_ID", ""), "files": len(files), "whole": True}, now()))
     except NotSaved as e: print(f"::warning::Private copy: saved, but its line in the record isn't ({e}).")
@@ -272,7 +301,7 @@ def pull(folder, only, store):
     os.makedirs(os.path.join(part, "data"))
     for p, b in got.items():
         with open(os.path.join(part, p), "wb") as f: f.write(b)
-    with open(os.path.join(part, "whole.json"), "w") as f: json.dump({"built": d.get("built"), "saved": d.get("saved")}, f)
+    with open(os.path.join(part, "whole.json"), "w") as f: json.dump({"built": d.get("built"), "saved": d.get("saved"), "carried": d.get("carried") or {}}, f)
     os.rename(part, folder); print(f"Private copy: {len(got)} files read, of the build of {d.get('built')}.")
 
 
@@ -382,7 +411,7 @@ def kept(name, folder, store):
 
 def main(argv, env=os.environ, now=lambda: dt.datetime.now(dt.timezone.utc), pause=time.sleep):
     cmd, a = (argv[1] if len(argv) > 1 else ""), argv[2:]
-    if not (cmd == "save" and len(a) == 3 and a[1] == "--expect" or cmd == "pull" and (len(a) == 1 or len(a) == 3 and a[1] == "--only") or cmd in ("keep", "kept") and len(a) == 2 and a[0] in KEPT or cmd == "later" and len(a) == 4 and a[0] in KEPT): print(__doc__); return 2
+    if not (cmd == "save" and len(a) in (3, 5) and a[1] == "--expect" and (len(a) == 3 or a[3] == "--carry" and set(a[4].split(",")) <= set(CARRY)) or cmd == "pull" and (len(a) == 1 or len(a) == 3 and a[1] == "--only") or cmd in ("keep", "kept") and len(a) == 2 and a[0] in KEPT or cmd == "later" and len(a) == 4 and a[0] in KEPT): print(__doc__); return 2
     try:
         if cmd == "later": return later(*a)
         got = {k: (env.get(k) or "").strip() for k in ("PRIVATE_URL", "PRIVATE_KEY_ID", "PRIVATE_SECRET")}
@@ -396,7 +425,7 @@ def main(argv, env=os.environ, now=lambda: dt.datetime.now(dt.timezone.utc), pau
         if cmd == "kept": return kept(a[0], a[1], store)
         try: expect = json.loads(a[2])
         except ValueError: expect = None
-        save(a[0], expect, store, env, now); return 0
+        save(a[0], expect, store, env, now, a[4].split(",") if a[4:] else ()); return 0
     except NotSaved as e: why = str(e)
     except Exception as e: why = f"something in the tool itself broke ({type(e).__name__})"  # noqa: BLE001
     print(f"::warning::Private copy: not saved, {why}. The paid app keeps the last whole copy." if cmd == "save" else f"::warning::Private copy ({cmd}): {why}."); return 1

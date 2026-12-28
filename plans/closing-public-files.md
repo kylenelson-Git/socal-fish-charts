@@ -64,12 +64,16 @@ What was public before the day stays public: anyone may have it already. The pro
 5. **Our hourly backup** reads the private storage first and the site second. Weeks before the day, so that no hour depends on it. Back: take the storage's connection out.
 6. **Rehearsal** (criterion 18): `plans/closing-rehearsal.md`. First here, then on GitHub on a branch of its own that publishes nothing, with a storage and keys made for it, then a day with both: storage on,
    files still public. The paid sign-in gets a check of its own: on the real address a test account signs in and sees that hour's data, a signed-out phone doesn't. Back: nothing changed.
-7. **The day** (Kyle). A few days ahead the thread that records the buoy 46054 forecast hears the date: its recorder reads `now.json` first. The free app's own ending goes out first. Nothing is merged that day.
+7. **The day** (Kyle). Not before the paid app's own gate is ticked, line by line (the paid app's repository, `docs/closing-public-files.md`): a phone with a real pass sees each feed from the private copy, on both of its sites.
+   Two more things it waits for, each with an owner: the successor of `past.yml` keeps its days privately and has made one new day by itself (thread "Fill in past catches"; without it the dates after the day never come), and
+   the free app's last screen tells people how to take their spots and catches along (the free app's ending). A few days ahead the thread that records the buoy 46054 forecast hears the date: its recorder reads `now.json` first. The free app's own ending goes out first. Nothing is merged that day.
    "Fill the private storage" runs once more, so that nothing kept is behind its branch. Then, with no build running, `SFC_PUBLIC_DATA` = `0` and one full build by hand. Look that it started: GitHub keeps
    one waiting run and drops an older one, so the timer can push it out; then start it again, though any build closes the files. (Turned while a build is on its way, that build isn't published.)
    **From then on no run from before that day is started again** ("Re-run"): one from before step 3 has none of these steps and would put the files back. The paid files, `now.json` among them, are then gone from the address (a 404), never left up unchanged or in a new form. `live_check.py closed` must pass. The plain address can still give an old copy for about 10 minutes (GitHub Pages lets copies live that long). When that build and the next
    have kept their caches sealed, the old `feeds-`, `buoys-` and `kelp-` are deleted (not before: 20 days of our own forecasts can't be fetched again). A phone without an account looks at the old address, and the paid app is opened. Back: below.
 8. **30 days later**: remove the branches or leave them (Kyle). Back: a private copy of both is kept first.
+
+**The way back repairs the free app and our jobs, not the paid app.** Once real money is taken, the paid app never reads the public files again. When it has no data, the repairs are in its own repository, same page.
 
 **The way back on the day (criterion 21):** set `SFC_PUBLIC_DATA` to anything but `0` and start one full build by hand. A full build publishes in under an hour when no test gate runs with it; a merge's own run, with the gate, can take 90 minutes and holds the others up, so nothing is
 merged then, and one on its way is cancelled first. That first
@@ -82,7 +86,10 @@ caught up. If the old `feeds-` and `buoys-` caches are still there (step 7 not f
 - A run of the accuracy log whose private save failed isn't lost: after the way back, the two logs are joined by the runs' times.
 - While the files are open, a storage that is out or a missing key turns no run red but the watcher's; closed, a log or kelp that isn't kept does.
 - The deploy doesn't wait for the private save, so a storage that is out never makes builds repeat (each one asks NOAA again). When builds ran is read from the public time file, also then, so
-  the timer doesn't start the full build again and again; what wasn't saved comes with the next one (hourly files within the hour, the chart within 3 hours). Two failed saves in a row: `watch.py` says so.
+  the timer doesn't start the full build again and again; what wasn't saved comes with the next one (hourly files within the hour, the chart within 3 hours). Two failed saves in a row: `watch.py` says so. It also looks at
+  the copy's own age, from 3 hours on, because a save that was skipped or cut off isn't a failed one. How old each feed in it is, is judged one by one, as on the site today.
+- Past days, kelp or accuracy scores that a build couldn't read (the storage refused for a moment): the save goes on with the last ones (`private_copy.py save --carry`), says so in the log and in the list (`carried`). When the last list can't be
+  read either, nothing is saved, so the last whole copy stays. After a day of it the watcher ends red.
 - The key that may write is only on a machine where nothing is installed. The machine that builds has the read-only key, in three steps, two of them before anything is installed.
 - A copy is whole (every fingerprint checked) or isn't used. An old copy never passes for the last one.
 - A file nobody has decided on isn't published.

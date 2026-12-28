@@ -44,7 +44,7 @@
           PRIVATE_URL: ${{ secrets.PRIVATE_COPY_URL }}
           PRIVATE_KEY_ID: ${{ secrets.PRIVATE_COPY_KEY_ID }}
           PRIVATE_SECRET: ${{ secrets.PRIVATE_COPY_SECRET }}
-        run: python3 tools/private_copy.py save "$RUNNER_TEMP/web" --expect "$DATA"
+        run: python3 tools/private_copy.py save "$RUNNER_TEMP/web" --expect "$DATA" --carry past,kelp,accuracy
       - name: Saved whole
         if: steps.save.outcome == 'success'
         run: echo "The paid app's copy is this build."

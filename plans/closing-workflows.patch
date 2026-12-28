@@ -528,7 +528,7 @@ index cc7028d8..f443b44f 100644
 +          PRIVATE_URL: ${{ secrets.PRIVATE_COPY_URL }}
 +          PRIVATE_KEY_ID: ${{ secrets.PRIVATE_COPY_KEY_ID }}
 +          PRIVATE_SECRET: ${{ secrets.PRIVATE_COPY_SECRET }}
-+        run: python3 tools/private_copy.py save "$RUNNER_TEMP/web" --expect "$DATA"
++        run: python3 tools/private_copy.py save "$RUNNER_TEMP/web" --expect "$DATA" --carry past,kelp,accuracy
 +      - name: Saved whole
 +        if: steps.save.outcome == 'success'
 +        run: echo "The paid app's copy is this build."
@@ -578,7 +578,7 @@ diff --git a/.github/workflows/data-timer-check.yml b/.github/workflows/data-tim
 index 770c1447..ca6faa90 100644
 --- a/.github/workflows/data-timer-check.yml
 +++ b/.github/workflows/data-timer-check.yml
-@@ -40,14 +40,26 @@ jobs:
+@@ -40,14 +40,27 @@ jobs:
      permissions:
        contents: read
        issues: write   # to open and close its own messages, nothing else
@@ -598,12 +598,13 @@ index 770c1447..ca6faa90 100644
            GITHUB_TOKEN: ${{ github.token }}
            CMD: ${{ github.event_name == 'workflow_dispatch' && inputs.trial && 'trial' || 'tell' }}
 +          SFC_PRIVATE_COPY: ${{ vars.SFC_PRIVATE_COPY }}
-+          # The paid data is closed: it looks at the last copy in our private storage. Else these five are empty, and it looks at the site
++          # The paid data is closed: it looks at the last copy in our private storage. Else the first two are empty, and it looks at the site;
++          # the key is then for one thing, how old the private copy is
 +          SFC_LAST: ${{ (vars.SFC_PUBLIC_DATA || '1') == '0' && 'private' || '' }}
 +          SFC_LIVE_BASE: ${{ (vars.SFC_PUBLIC_DATA || '1') == '0' && 'file:///tmp/last/' || '' }}
-+          PRIVATE_URL: ${{ (vars.SFC_PUBLIC_DATA || '1') == '0' && secrets.PRIVATE_COPY_URL || '' }}
-+          PRIVATE_KEY_ID: ${{ (vars.SFC_PUBLIC_DATA || '1') == '0' && secrets.PRIVATE_READ_KEY_ID || '' }}
-+          PRIVATE_SECRET: ${{ (vars.SFC_PUBLIC_DATA || '1') == '0' && secrets.PRIVATE_READ_SECRET || '' }}
++          PRIVATE_URL: ${{ (vars.SFC_PRIVATE_COPY == '1' || (vars.SFC_PUBLIC_DATA || '1') == '0') && secrets.PRIVATE_COPY_URL || '' }}
++          PRIVATE_KEY_ID: ${{ (vars.SFC_PRIVATE_COPY == '1' || (vars.SFC_PUBLIC_DATA || '1') == '0') && secrets.PRIVATE_READ_KEY_ID || '' }}
++          PRIVATE_SECRET: ${{ (vars.SFC_PRIVATE_COPY == '1' || (vars.SFC_PUBLIC_DATA || '1') == '0') && secrets.PRIVATE_READ_SECRET || '' }}
          run: python3 pipeline/watch.py "$CMD"
 diff --git a/.github/workflows/kelp.yml b/.github/workflows/kelp.yml
 index ca40849c..7239d9e1 100644

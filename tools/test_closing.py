@@ -289,4 +289,7 @@ else:
     soft = [n for n in ("accuracy/keep", "kelp/keep") if "continue-on-error: ${{ vars.SFC_PUBLIC_DATA != '0' }}" not in jobs_[n][0]] + [n for n in ("accuracy/log", "kelp/kelp") if not any("sealed.py seal" in x and "continue-on-error: ${{ vars.SFC_PUBLIC_DATA != '0' }}" in x for x in jobs_[n][1])]
     check("H12. while the files are open, a storage that is out or a missing key never turns the accuracy or the kelp run red; closed it does", not soft, soft)
     both = [x for _, _, x in steps if "SFC_PUBLIC_DATA == '0' && vars.SFC_PRIVATE_COPY != '1'" in x and "exit 1" in x]; check("H13. closed without the private storage is a mistake: the build stops and says so", len(both) >= 1)
+    check("H15. past days, kelp and scores a build couldn't read go on from the last private copy", re.search(r"private_copy\.py save \S+ --expect \S+ --carry past,kelp,accuracy\n", text + "\n") is not None, re.findall(r".*private_copy\.py save.*", text))
+    w = WF["data-timer-check"].partition("\n  watch:\n")[2]; keyed = re.findall(r"PRIVATE_(?:URL|KEY_ID|SECRET): \$\{\{ \(vars\.SFC_PRIVATE_COPY == '1' \|\| vars\.SFC_PUBLIC_DATA == '0'\) && secrets\.PRIVATE_(?:COPY_URL|READ_KEY_ID|READ_SECRET) \|\| '' \}\}", w)
+    check("H16. how old the private copy is can be seen as soon as it is saved, not only from the day the files close; with the read-only key", len(keyed) == 3 and "PRIVATE_COPY_SECRET" not in w and "tools/private_copy.py" in w, w[-900:])
 done()

@@ -433,6 +433,11 @@ def scene_trouble():
     check("T6. only the saving job is run again: it finds the first try's sealed data", again["private"]["steps"]["save"]["outcome"] == "success" and same_build(), (again["private"], said(again)[-600:]))
     n = private()["run"]; W.vars.pop("SFC_PRIVATE_COPY"); r = build("quick"); W.vars["SFC_PRIVATE_COPY"] = "1"; check("T8. closed, but the private storage isn't switched on: the build stops and says so, and all stays as it was", r["build"]["result"] == "failure" and r["deploy"]["result"] == "skipped" and private()["run"] == n and "saved nowhere" in said(r), (r["build"]["result"], said(r)[-500:]))
     kept = list(W.caches); W.caches[:] = [c for c in kept if c[0].startswith("ocr-")]; r = build("quick"); closed_ok("T7. every cache is gone (GitHub deletes them now and then), the quick build", r, len(W.caches)); W.caches[:] = kept + W.caches
+    # GPT's job 61, point 3: what is kept can't be read for one build, and everything else works
+    def three(): e = json.loads(S.items["f/" + private()["rest"][0]][0]); return {k: v for k, v in {**private()["files"], **e}.items() if k.startswith(("data/past/", "tiles/kelp/")) or k in ("data/kelp.json", "data/accuracy.json")}
+    had = three(); S.fault = lambda m, k, b: 503 if m == "GET" and k.startswith("k/") else None; r = build("quick"); S.fault = None
+    check("T9. closed, the past days, kelp and scores can't be read for one build: the paid copy goes on with the last ones beside the new readings, and says so", len(had) >= 4 and three() == had and set(private().get("carried") or {}) == {"past", "kelp", "accuracy"} and private_file("stamps.json")["built"] == load("stamps.json")["built"] and "the last ones saved go on" in said(r), (len(had), len(three()), private().get("carried"), said(r)[-700:]))
+    build("quick"); check("T10. ... the next build has its own again", not private().get("carried") and set(three()) >= set(had), private().get("carried"))
 def scene_back():
     last = private_file("accuracy.json")["built"]; n, k = lines_kept(), json.loads(S.items["k/past.json"][0])["files"]; W.vars.pop("SFC_PUBLIC_DATA"); quick = build("quick")
     check("B1. the way back, a quick build comes first: everything it carries is there again", quick["deploy"]["result"] == "success" and load("app.json")["built"] == private_file("app.json")["built"], said(quick)[-1500:])

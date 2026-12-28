@@ -15,7 +15,7 @@ has worked again ("ok"), and whether that has lasted 24 hours ("done"). Only iss
 The issues are public, like the files: every word in them is written here, and only times come from the data.
 Tested by tools/test_data_watch.py.
 """
-import datetime as dt, json, os, re, subprocess, sys, time, urllib.parse, urllib.request
+import datetime as dt, json, os, re, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 from zoneinfo import ZoneInfo
 
 import lanes
@@ -30,6 +30,7 @@ WAITS = (20, 60, 240)        # seconds between tries for the stamp file
 FILES = ("status", "currents", "now", "kelp")
 FEW = 5                      # stations with a fresh reading, for waves, wind and water each (21, 18 and 24 on an ordinary evening)
 SAVE_JOB, SAVED = "Private copy", "Saved whole"   # daily.yml's job, and the step in it that runs only after a save that worked
+KEPT = {"past": "the past days", "kelp": "kelp", "accuracy": "the accuracy scores"}
 BUILDS, TRIES = 40, 20       # how far back to look for it: several hours of builds
 STOPS_ALL = " Ten days after its newest satellite day, no build can publish at all, live buoys and wind included."
 BOT = "github-actions[bot]"
@@ -123,7 +124,7 @@ SOURCES = {
         now="Kelp as it was seen in the last weekly build.",
         then="It stays as it is.",
         do="Nothing urgent. Ask Claude to run \"Kelp canopy (weekly)\" again."),
-    "copy": dict(name="The paid app's private copy of the data", limit=2, gone=None, since="not saved since", what="It hasn't been saved",
+    "copy": dict(name="The paid app's private copy of the data", limit=3, gone=None, since="not saved since", what="It hasn't been saved",
         now="In the free app, nothing changes. The paid app shows the last copy that was saved, with its real times.",
         then="The paid app's readings keep getting older until a build saves a new copy.",
         do="Tell Claude today: \"the private copy isn't being saved\". If its storage key was changed or deleted in Cloudflare, it needs a new one (plans/private-copy.md). Never paste the key in a chat."),
@@ -166,6 +167,23 @@ def last_copy(env):
     return base
 
 
+def copied(env):
+    """What our private storage itself says of the copy in it (the saver's own words: "saved", and "carried", what it goes on with from an older build).
+    None: not asked (saving is off, or this run has no key). {}: asked, and it can't be read."""
+    closed = env.get("SFC_LAST") == "private"
+    if not closed and not (env.get("SFC_PRIVATE_COPY") == "1" and env.get("PRIVATE_SECRET")): return None
+    with tempfile.TemporaryDirectory() as t:
+        if closed: folder = urllib.request.url2pathname(urllib.parse.urlsplit(lanes.live_base(env)).path)   # (last_copy has just filled it)
+        else:
+            folder = os.path.join(t, "copy")
+            try: subprocess.run([sys.executable, os.path.join(HERE, "..", "tools", "private_copy.py"), "pull", folder, "--only", "stamps"], env=dict(env), timeout=600)
+            except (OSError, subprocess.SubprocessError) as e: print(f"::warning::The private copy couldn't be looked at ({type(e).__name__})")
+        try:
+            with open(os.path.join(folder, "whole.json")) as f: d = json.load(f)
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError): return {}
+
+
 def saves(api, repo):
     """The last tries at saving the paid app's private copy, newest first, up to the newest that worked: [{"ok", "at"}]. None: can't be read.
     From GitHub's own list of this repository's builds (daily.yml's job SAVE_JOB). A build without that job, or cut off, isn't a try."""
@@ -192,9 +210,18 @@ def assess(now, files):
         if (ref - t).total_seconds() / 3600 > (limit or SOURCES[key]["limit"]): bad[key] = t; ok.discard(key)
         else: ok.add(key)
 
+    # the paid app's private copy: out when it's old, by its own word (or, not asked, by the last save that worked: builds that never try to save aren't
+    # failures), or once two tries in a row have failed, since the last that worked (or the oldest failure seen)
+    copy, tried = files.get("copy"), files.get("saves") or []
+    held = when(copy.get("saved")) if isinstance(copy, dict) else None
+    judge("copy", held or next((when(x["at"]) for x in tried if x["ok"]), None))
+    if tried and not tried[0]["ok"]:
+        ok.discard("copy")
+        if len(tried) > 1 and not tried[1]["ok"]: bad["copy"] = held or when(tried[-1]["at"])
+
     stamps = lanes.read_stamps(json.dumps(files.get("stamps")), now)
     built = when((stamps or {}).get("built"))
-    if built is None: return {"site": None}, set(), {}
+    if built is None: return {"site": None, **bad}, set(), {}
     judge("site", built)
     if "site" in bad: return bad, set(), {}
     judge("timer", when(stamps.get("timer")))
@@ -264,10 +291,6 @@ def assess(now, files):
     kelp = files.get("kelp")
     if isinstance(kelp, dict): judge("kelp", when(kelp.get("built")))
 
-    # the paid app's private copy: out once two tries in a row have failed, since the last that worked (or the oldest failure seen)
-    tried = files.get("saves") or []
-    if tried and tried[0]["ok"]: ok.add("copy")
-    elif len(tried) > 1 and not tried[1]["ok"]: bad["copy"] = when(tried[-1]["at"])
     return bad, ok, how
 
 
@@ -453,11 +476,15 @@ def main(argv=sys.argv[1:], env=os.environ):
         return 0
     repo = env["GITHUB_REPOSITORY"]; api, owner = github(env["GITHUB_TOKEN"]), repo.split("/")[0]
     if cmd == "trial": return trial(api, repo, owner, now)
-    read = lambda t: {**fetch(last_copy(env), now=t), "saves": saves(api, repo)}
+    read = lambda t: {**fetch(last_copy(env), now=t), "saves": saves(api, repo), "copy": copied(env)}
     def again(): time.sleep(AGAIN_S); t = dt.datetime.now(dt.timezone.utc); return t, read(t)
     files = read(now); code = tell(now, files, api, repo, owner, again)
     # saving is on and nobody could see it stop: a red run, which GitHub emails, once a day
     if env.get("SFC_PRIVATE_COPY") == "1" and files["saves"] is None and now.hour == lanes.ALERT_HOUR_UTC: print("::error::Whether the private copy is being saved can't be seen (above). Tell Claude today."); return 1
+    if now.hour == lanes.ALERT_HOUR_UTC and files["copy"] == {}: print("::error::The paid app's private copy can't be read, so its age isn't known. Tell Claude today."); return 1
+    # a build that couldn't read its past days, kelp or accuracy scores goes on with the last ones; for an hour that is fine, for a day somebody has to look
+    carried = (files["copy"] or {}).get("carried"); long = [k for k, t in (carried if isinstance(carried, dict) else {}).items() if k in KEPT and (when(t) or now) < now - dt.timedelta(hours=24)]
+    if now.hour == lanes.ALERT_HOUR_UTC and long: print(f"::error::For more than a day no build could read this, so the paid app goes on with an older copy: {', '.join(KEPT[k] for k in long)}. Tell Claude today."); return 1
     return code
 
 
