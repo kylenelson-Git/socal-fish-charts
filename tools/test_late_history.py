@@ -102,7 +102,9 @@ def payload(fresh):
     grid = dict(name='2 km', lat0=32, lon0=-119, dlat=.5, dlon=.5, nx=5, ny=5,
                 h=[int(DAY.timestamp() // 3600) - 24], u=[packed('i8', 40 if fresh else 10)],
                 v=[packed('i8', 20)])
-    return {'history.json': dict(days=[dict(day=day, t=packed('t8', 120 if fresh else 50))]),
+    # the newer file has an older day first: a late answer that picks by place in the list lands on the wrong day
+    days = ([dict(day='2026-12-22', t=packed('t8', 30))] if fresh else []) + [dict(day=day, t=packed('t8', 120 if fresh else 50))]
+    return {'history.json': dict(days=days),
             'pastcur.json': dict(v=1, step=3, grids=[grid]),
             'app.json': dict(chart(), built='2026-12-25T20:01:00Z')}
 
