@@ -274,8 +274,8 @@ const keep = (k, v, gone, quiet, { restored, hush } = {}) => { const at = kept[k
     for (const [id, x] of now) if (back.has(id) || !was.has(id)) said(kind, id, restored || back.has(id) ? 'restore' : 'add'); else if (was.get(id) !== x) said(kind, id, 'change');
     for (const [id] of cut) if (!now.has(id)) said(kind, id, 'delete'); }
   return ok; };
-// Bait barges: Kyle's printmaker bait boat (Dec 14, his Gemini drawing; spec: Bait barge marks: the requirement), a one-ink icon in the look's ink
-const BAIT_ICON = '<i class="ic ic-bait" aria-hidden="true"></i>';
+// Bait barges: Kyle's bait boat (Dec 28, his color drawing with the cream cut away; spec: Bait barge marks: the requirement), shown in its own wide shape
+const BAIT_ICON = '<img class="baitboat" src="icons/bait-boat.webp" width="192" height="106" alt="" draggable="false">';   // Dec 28: Kyle's color drawing, cut out, in its own wide shape
 for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON;
 // v0.18.4: a spot, route or track deleted with one tap can be taken back for a few seconds
 const toastUndo = (msg, undo, ms = 7000) => { toast(msg, ms); const t = $('#toast'), b = document.createElement('button'); b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
@@ -4277,8 +4277,8 @@ function fitLabels() {
   if (names && z >= 9) part(() => canyonNames(z).forEach(word));
   if (z >= 11) for (const s of spots) if (!s.m.sfcOff && !inDoubt(s) && near(s.p)) spotName(s);
   if (z >= 11) { townsN.filter(x => x.r !== 1).sort((x, y) => x.r - y.r).forEach(x => part(() => word(x))); if (names) (PLACES.piers || []).filter(p => p && Number.isFinite(p[1]) && Number.isFinite(p[2])).map(p => ({ n: p[0], ll: L.latLng(p[1], p[2]), r: 1.5, k: 'pier' })).forEach(x => part(() => word(x))); }
-  // 9. the bait boats: the drawing, or with no room a small mark that still opens
-  barges.forEach(({ x, q }, i) => { const big = place([[q.x - 17, q.y - 17]], 34, 34, `t${i}`); add(baitL, L.latLng(x.lat, x.lon), `baiticon${big ? '' : ' far'}`, `<div class="bm">${big ? BAIT_ICON : ''}</div>`, { pane: 'tags', size: 34, shape: [big ? [-17, -17, 34, 34] : [-6, -6, 12, 12]], title: x.name, tap: () => baitOpen(x) }); });
+  // 9. the bait boats: the drawing, or with no room a small mark that still opens (Dec 28: the drawing is wide, a 54 by 32 slot kept clear of labels)
+  barges.forEach(({ x, q }, i) => { const big = place([[q.x - 27, q.y - 16]], 54, 32, `t${i}`); add(baitL, L.latLng(x.lat, x.lon), `baiticon${big ? '' : ' far'}`, `<div class="bm">${big ? BAIT_ICON : ''}</div>`, { pane: 'tags', size: big ? [54, 32] : 34, shape: [big ? [-27, -16, 54, 32] : [-6, -6, 12, 12]], title: x.name, tap: () => baitOpen(x) }); });
   // 10. last, the warm and the cool side of the sharpest breaks on the screen, where both fit clear of everything: four breaks zoomed out, six close in
   if (map.hasLayer(breaks) && D && temp) part(() => { let n = 0; const most = z <= 8 ? 4 : 6, w = 42, h = 21, seen = p => { const q = at(p[0], p[1]); return q.x > 24 && q.x < W - 24 && q.y > 14 && q.y < H - 14; }, had = [];
     for (const l of brkAll) { if (n >= most || l.max < BRK_MOD) break; if (!brkShows(l, z)) continue;
@@ -4292,7 +4292,7 @@ function fitLabels() {
   labBusy = true; const seen = new Set();
   for (const o of out) {
     let k = `${L.stamp(o.layer)}|${o.ll.lat}|${o.ll.lng}`; while (seen.has(k)) k += '+'; seen.add(k);
-    const sig = `${o.cls}|${o.title || ''}|${o.html}`, icon = () => L.divIcon({ className: o.cls, html: o.html, iconSize: o.size ? [o.size, o.size] : [0, 0], iconAnchor: o.size ? [o.size / 2, o.size / 2] : [0, 0] }); let m = labOn.get(k);
+    const sig = `${o.cls}|${o.title || ''}|${o.html}`, wh = o.size ? [].concat(o.size, o.size).slice(0, 2) : [0, 0], icon = () => L.divIcon({ className: o.cls, html: o.html, iconSize: wh, iconAnchor: [wh[0] / 2, wh[1] / 2] }); let m = labOn.get(k);
     if (!m) { m = L.marker(o.ll, { pane: o.pane, keyboard: o.layer === countsL || o.layer === buoysL, autoPanOnFocus: false, interactive: !!o.tap, title: o.title || '', zIndexOffset: o.z || 0, icon: icon() }); labOn.set(k, m);
       if (o.tap) m.on('click', e => { L.DomEvent.stopPropagation(e); labTap(m, e.originalEvent); }).on('keypress', e => { const v = e.originalEvent; if (v && (v.key === 'Enter' || v.key === ' ')) { v.preventDefault(); m.lab.tap(); } });
       m.lab = o; o.layer.addLayer(m); }
