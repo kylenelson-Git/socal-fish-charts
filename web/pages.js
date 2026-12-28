@@ -329,6 +329,7 @@ window.sfcPagesStart = (A, H) => {
       nb.className = 'hgrpbtn'; nb.innerHTML = '<i class="ic ic-plus" aria-hidden="true"></i><span>New group</span>';
       // the cards, in layout A's order; each takes today's parts (moved), with a title where today's part had none of its own
       const cards = $('#hgrpCards'), byId = id => kids.find(k => k.id === id), join = [];
+      if (byId('endGrp')) cards.before(byId('endGrp'));   // when groups stop in the free app: above the cards
       let how = null;
       for (const k of kids) { if (k.classList.contains('grphow')) how = k; }
       const hJoin = kids.find(k => k.tagName === 'H2' && /Join a group/.test(k.textContent)), paste = kids.find(k => k.classList.contains('cwpaste')), priv = kids.find(k => k.tagName === 'P' && k.classList.contains('fine'));

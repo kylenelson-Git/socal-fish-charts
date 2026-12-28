@@ -133,7 +133,7 @@ window.sfcHomeStart = A => {
   undo.push(() => { bandMo.disconnect(); de.style.backgroundColor = ''; });
   // While Home is up, the map and everything else under it is out of reach of the keyboard and screen readers (notes, the
   // what's-new card and the night-red tint stay: they show over Home). Only while Home really shows: never anything out of reach otherwise.
-  const OVER = new Set(['home', 'ports', 'toast', 'newsCard', 'nightRed', 'hbar', 'hpage', 'logForm', 'savedCard']);   // (hbar and hpage are hidden on Home by the page router; savedCard: Undo for the fish just tapped; logForm: a catch being logged or edited stays on top, so Back never leaves it half typed behind Home)
+  const OVER = new Set(['home', 'ports', 'toast', 'newsCard', 'nightRed', 'hbar', 'hpage', 'logForm', 'savedCard', 'endS']);   // (hbar and hpage are hidden on Home by the page router; savedCard: Undo for the fish just tapped; logForm: a catch being logged or edited stays on top, so Back never leaves it half typed behind Home)
   // Dec 14 review, item 5: aria-hidden as well as inert, so no screen reader or reading tool can reach the map behind Home
   // (only on elements that didn't already carry their own aria-hidden, and only those are given it back)
   const atHide = (el, on) => { if (on) { if (!el.hasAttribute('aria-hidden')) { el.setAttribute('aria-hidden', 'true'); el.dataset.atHid = '1'; } } else if (el.dataset.atHid) { el.removeAttribute('aria-hidden'); delete el.dataset.atHid; } };
@@ -217,6 +217,7 @@ window.sfcHomeStart = A => {
       if (v === 'settings') { if (cur !== 'settings') go('settings'); else if (onPage()) { step(null); if (PG && PG.step) PG.step('settings', null, null); } }
       else if (v === 'map') go('map'); else if (PAGES.has(v)) openPage(v); return;
     }
+    if (k === 'under') { under(); return; }   // the free app's last screen is gone: what's under Home is out of reach again
     if (k === 'title') { if (PG && PG.title) PG.title(v); return; }
     if (k === 'reveal') { if (PG) PG.reveal(v); return; }   // app.js is about to scroll to a part of Plan (All bait reports): a page opens that part's card first
     if (k === 'screen') { paintStyle(); drawSoon(); return; }   // the Screen setting or the hour changed the style (v0.34.0): the switch, and the picture's colors
@@ -250,7 +251,7 @@ window.sfcHomeStart = A => {
   const ONMAP = el => el.matches('#readout, #navbar, #anAlarm');   // what only shows on the map (cards show over a section's page)
   const net = new MutationObserver(guard(recs => {
     const page = !!(PG && PG.covers());
-    if (routing || (cur !== 'home' && !page) || (cur === 'home' && $('#home').hidden)) return;
+    if (routing || document.body.classList.contains('endup') || (cur !== 'home' && !page) || (cur === 'home' && $('#home').hidden)) return;
     const el = recs.map(r => r.target).find(t => !t.hidden && (page ? ONMAP(t) : NET(t))); if (!el) return;
     if (page) { go('map'); return; }   // a place shown from a page: the map, where it is
     go(el.id === 'crewCard' && tileOn('groups') ? 'groups' : el.id === 'setCard' ? 'settings' : 'map');
@@ -654,7 +655,7 @@ window.sfcHomeStart = A => {
   function drawLine() {
     const el = $('#line'), l = dataReady && portSet() ? lineCells(true) : null;
     const no = dataReady && A.noSea ? A.noSea() : '';   // today's ocean data isn't included: the picture's place says why, and the button leads to where that changes
-    if (no) { const b = retryBtn(); b.hidden = false; if (!retrying) b.textContent = { signin: 'Sign in', plan: 'See plans' }[A.seaNo.app] || 'Open Account'; }
+    if (no) { const b = retryBtn(); b.hidden = false; if (!retrying) b.textContent = A.ended() ? 'The new app' : { signin: 'Sign in', plan: 'See plans' }[A.seaNo.app] || 'Open Account'; }
     else if (failed) { retryBtn().hidden = false; if (!retrying) retryBtn().textContent = 'Try again'; } else if ($('#homeRetry')) $('#homeRetry').hidden = true;
     if (failed && !no) { el.innerHTML = '<span class="hwait hfail">Couldn’t load today’s data. The map still works.</span>'; el.setAttribute('aria-label', ''); return; }
     if (!l) { el.innerHTML = `<span class="hwait">${dataReady ? (portSet() ? 'No harbor picked' : 'Pick your home port to see the wind, waves, water and next tide.') : 'Loading today’s readings…'}</span>`; el.setAttribute('aria-label', ''); return; }
@@ -670,7 +671,7 @@ window.sfcHomeStart = A => {
     b = document.createElement('button'); b.type = 'button'; b.id = 'homeRetry'; b.className = 'hretry'; b.textContent = 'Try again'; b.hidden = true;
     $('#mapTile').after(b); undo.push(() => b.remove());
     onClick(b, () => {
-      if (dataReady && A.noSea && A.noSea()) { const p = A.seaNo.app === 'plan' ? 'subscribe' : 'account'; if (PAGES.has(p)) openPage(p); else go('settings'); return; }
+      if (dataReady && A.noSea && A.noSea()) { if (A.ended()) { A.endShow(); return; } const p = A.seaNo.app === 'plan' ? 'subscribe' : 'account'; if (PAGES.has(p)) openPage(p); else go('settings'); return; }
       if (retrying) return; retrying = true; b.disabled = true; b.textContent = 'Trying…';
       const done = () => { retrying = false; b.disabled = false; b.textContent = 'Try again'; if (!dead) { dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length); failed = !dataReady || !A.D; if (cur === 'home') { if (fingerOn()) drawSoon(); else drawStill(); askIfNoPort(); } } };
       Promise.resolve().then(() => A.refreshData()).then(done, done);

@@ -6,6 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://gis.charttools.noaa.gov https://gis.ngdc.noaa.gov https://basemap.nationalmap.gov https://ibasemaps-api.arcgis.com; connect-src 'self' https://gis.ngdc.noaa.gov https://gis.charttools.noaa.gov https://basemap.nationalmap.gov https://ibasemaps-api.arcgis.com https://api.tidesandcurrents.noaa.gov https://api.weather.gov https://api.web3forms.com https://kylenelson-git.github.io https://scb-api.socalbight.workers.dev; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="sfc-site" content='{}'>
+<meta name="sfc-end" content='{}'>
 <meta name="theme-color" content="#0A0B0C">
 <meta name="description" content="Southern California and northern Baja fishing charts: NOAA charts, gray bottom relief, depth highlighting, fine contours, currents, tides, forecasts, a catch log and buoy-tuned water temperatures updated daily.">
 <title>Saltwater Dashboard</title>
@@ -42,6 +43,7 @@
     <button type="button" data-sd-pick="night" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg><span class="hsmw"><b>Night</b><span class="hsmd">Dark page, light type</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
     <button type="button" data-sd-pick="nv" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3" class="fill"/></svg><span class="hsmw"><b>Night vision</b><span class="hsmd">Red menus, the map’s real colors</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
   </div>
+  <section id="endCard" class="endcard" aria-label="The free app’s last day" hidden></section>
   <div class="homeChart">
   <a id="mapTile" class="htile hbig" href="#map">
     <span class="hinner">
@@ -193,6 +195,7 @@
 <!-- Go To, hidden for a full map: the way back, with the distance left or what's wrong with the GPS -->
 <button type="button" id="navBack" hidden><i class="ic ic-go" aria-hidden="true"></i><b></b></button>
 <span id="navSaid" role="status"></span>
+<section id="endS" role="dialog" aria-modal="true" aria-labelledby="endH" hidden></section>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 
 <article id="readout" hidden aria-live="polite"></article>
@@ -572,6 +575,7 @@
 
   <div class="panel" id="p-groups" hidden>
     <section id="crewSec" hidden>
+      <p id="endGrp" class="endgrp" hidden></p>
       <div id="friendSec" hidden>
         <div class="row grphead"><h2><i class="ic ic-friends" aria-hidden="true"></i> Friends</h2><button type="button" class="btn" id="friendAdd">＋ Add a friend</button></div>
         <ul class="list" id="friendList"></ul>

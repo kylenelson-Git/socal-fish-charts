@@ -143,14 +143,36 @@ const door = (() => { const subs = {}, oops = e => console.error('connection poi
   return { late, call, on: (name, f) => { const l = subs[name] = subs[name] || new Set(); l.add(f); if (late[name]) late[name](f); return () => { l.delete(f); }; },
     tell: (name, x, bad = () => {}) => [...subs[name] || []].map(f => call(f, x, bad)) }; })();   // which listeners managed; bad: one failed a moment later
 // With another site's script on its way, or not there at all, what was saved waits in a list on the phone until it listens (a delete can't be found out later)
+// The last whole backup: when, what was in it, and whether something of the person's own has changed since (old)
+let bkWhat = store.get('bkWhat', null), bkChanges = 0;
+if (!bkWhat || !Number.isFinite(bkWhat.t) || !bkWhat.n || typeof bkWhat.n !== 'object') bkWhat = null;
+const bkOld = (kind, act, by) => { if (kind === 'setting' || (by === 'app' && act === 'change')) return; bkChanges++; if (bkWhat && !bkWhat.old) store.set('bkWhat', bkWhat = { ...bkWhat, old: true }); if (END) setTimeout(endDraw); };   // (readings the app fills in by itself aren't news)
 const saidLater = () => listOf(store.get('unheard', [])).filter(x => Array.isArray(x) && x.length === 4);
 const sayLater = door.late.saved = () => { const l = saidLater(); let n = 0; for (const [kind, id, act, by] of l) { if (!door.tell('saved', { kind, id, act, by }).includes(true)) break; n++; } if (n) store.set('unheard', n < l.length ? l.slice(n) : null); };   // one that failed waits, with those after it
-const said = (kind, id, act, by = 'person') => { if (!door.tell('saved', { kind, id, act, by }).includes(true) && SITE.edition) store.set('unheard', [...saidLater(), [kind, id, act, by]].slice(-5000)); };   // act: add, change, delete or restore; by: person, app or sync
+const said = (kind, id, act, by = 'person') => { bkOld(kind, act, by); if (!door.tell('saved', { kind, id, act, by }).includes(true) && SITE.edition) store.set('unheard', [...saidLater(), [kind, id, act, by]].slice(-5000)); };   // act: add, change, delete or restore; by: person, app or sync
 window.sfcDoor = { v: 1, on: door.on, site: SITE, gate: null };
-// "Is this included?" This app always says yes. Another site's gate can say why not: sign in, not in the plan, or no signal for too long. No answer, an
+// The free app's last day (requirement: "The free app's last screen", Kyle, Dec 28): one line of index.html, sfc-end: {"last":"2027-04-01"}. {} (as now): none is set, and nothing
+// below shows or asks anything. "over": true says it has ended, whatever any clock says. The last day runs until 4 AM Pacific the next morning; groups and chat stop END_GROUPS days later.
+const END = (() => { if (SITE.edition) return null; let j = null; try { j = JSON.parse(document.querySelector('meta[name="sfc-end"]').content); } catch (e) { /* none */ }
+  return j && /^20\d\d-\d\d-\d\d$/.test(j.last) && !isNaN(Date.parse(j.last)) ? { last: j.last, over: j.over === true } : null; })();
+const END_APP = 'https://saltwaterdashboard.com/', END_DAYS = 30, END_GROUPS = 30, END_KNOWN = 45 * 864e5;
+// The day comes from our own site: each opening asks it for the time and keeps the answer beside the phone's own time then (s, p). Without a signal the phone's clock, set right by
+// that difference, counts for 45 days; a clock that has jumped since, or a phone that never reached the site, ends nothing
+let endClock = NATIVE ? { s: Date.now(), p: Date.now() } : store.get('endClock', null), endFirst = null, endKept = false;   // endKept: ocean data was left out because of it
+if (!endClock || !Number.isFinite(endClock.s) || !Number.isFinite(endClock.p)) endClock = null;
+const endNow = () => { const p = Date.now(), k = endClock; if (!k) return p; for (const t of [p - (k.p - k.s), p]) if (t >= k.s - 6e4 && t <= k.s + END_KNOWN) return t; return k.s; };
+const endDay = t => laDay(new Date(t - 4 * 36e5)), dayNo = d => Math.floor(Date.parse(d + 'T12:00:00Z') / 864e5);
+const endLeft = () => dayNo(END.last) - dayNo(endDay(endNow()));   // days to go: 0 on the last day, below 0 once it's over
+const ended = () => !!END && (END.over || (!!endClock && endLeft() < 0)), crewStop = () => ended() && endLeft() < -END_GROUPS;
+async function endAsk() {   // only the answer's time is read (HEAD: nothing is sent back, and sw.js leaves it alone, so it's never a kept copy's)
+  if (NATIVE) return;
+  try { const r = await fetch('data/stamps.json', { method: 'HEAD', cache: 'no-store' }), s = r.ok ? Date.parse(r.headers.get('Date')) : NaN; if (s > 1.79e12 && s < 4.1e12) store.set('endClock', endClock = { s, p: Date.now() }); } catch (e) { /* no signal: what's known stays */ }
+}
+if (END) endFirst = endAsk();
+// "Is this included?" This app always says yes, until its last day is over. Another site's gate can say why not: sign in, not in the plan, or no signal for too long. No answer, an
 // odd one or a mistake is a yes. Warnings, protected areas and the person's own things never ask
 const ALWAYS = new Set(['alerts', 'storms', 'mpa', 'zones', 'backup', 'marks', 'routes', 'tracks', 'catches', 'log']);
-const can = f => { const g = window.sfcDoor.gate; if (typeof g !== 'function' || ALWAYS.has(f)) return true;
+const can = f => { if (!ALWAYS.has(f) && ended()) { endKept = true; return 'plan'; } const g = window.sfcDoor.gate; if (typeof g !== 'function' || ALWAYS.has(f)) return true;
   try { const a = g(f); return ['signin', 'plan', 'signal'].includes(a) ? a : true; } catch (e) { console.error('connection point', e); return true; } };
 // The day's ocean data (data/*.json, rebuilt all day). Another site's server or gate can say no to a file: then why is said in the same few words
 // everywhere, never as missing or old, and a kept copy isn't shown either. Everything else in the app goes on
@@ -158,6 +180,7 @@ const seaNo = {}, NO_SEA = { signin: 'Sign in to see ocean data', plan: 'Ocean d
 const siteHere = SITE.edition ? Promise.race([new Promise(r => document.addEventListener('DOMContentLoaded', r)), new Promise(r => setTimeout(r, 3000))]) : null;   // its gate is set by then; 3 s at most, so a script that never comes doesn't hold up the data
 const noSea = (f = 'app') => NO_SEA[seaNo[f]] || '', orNo = (f, words) => noSea(f) ? noSea(f) + '.' : words;
 async function sea(f, o, path = `data/${f}.json`, ask = () => (f === 'app' ? pullWhole : fetch)(path, o)) {
+  if (END && !endClock) await soon(endFirst, 4000);   // (a first visit: has the free app ended?)
   let a = can(f), r = null; if (a === true) {
     try { r = await ask(); } catch (e) { if (siteHere) await siteHere; a = can(f); if (a === true) throw e; }   // no signal: the file fails at once, and the gate may only come after it
     if (r) { if (siteHere) await siteHere; a = r.status === 401 ? 'signin' : r.status === 402 ? 'plan' : can(f); }   // (asked again: the gate may have come while the file did)
@@ -8678,7 +8701,7 @@ function pastDone() {
 }
 const pastOk = () => store.set('pastDone', {});
 let logFailed = false; const logSubs = [], waterSubs = [];   // logFailed: the log couldn't be read (storage blocked); logSubs: the Log book page (logpage.js), told of every change; waterSubs: the same, told of a newer chart
-async function loadCatches() { try { catches = (await DB.all()).sort((a, b) => b.t.localeCompare(a.t)); logFailed = false; } catch (e) { catches = []; logFailed = true; } drawCatches(); renderLog(); planInit();
+async function loadCatches() { try { catches = (await DB.all()).sort((a, b) => b.t.localeCompare(a.t)); logFailed = false; logRead = true; } catch (e) { catches = []; logFailed = true; } endDraw(); drawCatches(); renderLog(); planInit();
   for (const f of logSubs) try { f(); } catch (e) { console.error(e); } }   // the plan's fish list puts the fisherman's own fish first
 // Another open copy of the app may have saved or deleted catches: they're read again when this one is back on screen, and before an edit form opens
 async function logCheck() { const l = await DB.all().catch(() => null); if (l && (logFailed || JSON.stringify(l.sort((a, b) => b.t.localeCompare(a.t))) !== JSON.stringify(catches))) await loadCatches(); }
@@ -9486,20 +9509,21 @@ const dataToBlob = s => { const c = s.indexOf(','), type = (/^data:([^;,]+)/.exe
 const nOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;   // "1 route", "2 routes"
 const backupText = (log, photos) => JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(tracks), log, photos, ...groupsOut() });
 async function backupAll() {
-  toast('Building your backup…', 0);
+  toast('Building your backup…', 0); endSay(''); const change = bkChanges;
   let log; const photos = {}; await tracksReady; if (tracksFail) await (tracksReady = tracksLoad());
   const okT = await tracksNow() || NATIVE, okL = await logSettled();   // (the iPhone app has only the one copy open)
-  const part = [tracksFail || !okT || (NATIVE && (!(await mirrorFill()) || fillGave)) ? 'Some of your saved tracks couldn’t be opened and aren’t in it.' : '', okL ? '' : `${LOG_PART}, so some catches or photos aren’t in it.`].filter(Boolean).join(' ');   // everything else is backed up, and it says so
-  try { log = await DB.all(); } catch (e) { toast('⚠️ Couldn’t read your catch log, so no backup was made. ' + (unsaved.size ? 'Keep the app open and try once more.' : 'Close the app, open it again and try once more.'), 9000); return; }   // v0.18.4: never a "saved" backup that's missing the log
-  for (const e of log) if (e.photo) { const b = await DB.photo(e.photo).catch(() => null); if (b) photos[e.photo] = await blobToData(b); }
+  let part = [tracksFail || !okT || (NATIVE && (!(await mirrorFill()) || fillGave)) ? 'Some of your saved tracks couldn’t be opened and aren’t in it.' : '', okL ? '' : `${LOG_PART}, so some catches or photos aren’t in it.`].filter(Boolean).join(' ');   // everything else is backed up, and it says so
+  try { log = await DB.all(); } catch (e) { const no = 'Couldn’t read your catch log, so no backup was made. ' + (unsaved.size ? 'Keep the app open and try once more.' : 'Close the app, open it again and try once more.'); toast('⚠️ ' + no, 9000); endSay(no); return; }   // v0.18.4: never a "saved" backup that's missing the log
+  let noPic = 0; for (const e of log) if (e.photo) try { const b = await DB.photo(e.photo); if (b) photos[e.photo] = await blobToData(b); } catch (err) { noPic++; }
+  if (noPic) part = [part, `${nOf(noPic, 'photo')} couldn’t be read and ${noPic === 1 ? 'isn’t' : 'aren’t'} in it.`].filter(Boolean).join(' ');
   const name = `saltwater-dashboard-backup-${laDay(new Date())}.json`, text = backupText(log, photos);
-  const counts = `${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(tracks.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}`;
+  const counts = `${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(tracks.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}`, what = { change, n: { mark: marks.length, catch: log.length, route: routes.length, track: tracks.length } };
   $('#toast').hidden = true;
   if (!NATIVE) {   // phones: the share menu (Save to Files for iCloud Drive or Google Drive, the Drive app, AirDrop) needs a fresh tap
     const file = new File([text], name, { type: 'application/json' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { bkOpen('ready', { file, counts, part }); return; }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { bkOpen('ready', { file, counts, part, what }); return; }
   }
-  if (await download(name, text, 'application/json')) bkDone(counts, part);
+  if (await download(name, text, 'application/json')) bkDone(counts, part, what);
 }
 // ---------- backups to Google Drive, iCloud Drive or Files (the phone's share menu), or a download on a computer ----------
 const BK_DAYS = NATIVE ? 30 : 14;   // the iPhone app also keeps its own saved copy, so it reminds less often
@@ -9514,18 +9538,19 @@ function bkLast() {   // in Mine: when the last backup was, and a button when on
   const b = $('#bkNow'); if (b) b.onclick = backupAll;
 }
 const LOG_PART = 'Your catch log isn’t all back yet from the copy saved inside the app', BK_PART = 'Keep your older backups.';
-function bkDone(counts, part) { if (part) { toast(`⚠️ Backup saved (${counts}). ${part} ${BK_PART}`, 12000); return; } store.set('lastBackup', Date.now()); bkLast(); toast(`Backup saved (${counts}). Keep it somewhere private: it has your exact spots.`, 6000); }
+function bkDone(counts, part, what) { if (part) { toast(`⚠️ Backup saved (${counts}). ${part} ${BK_PART}`, 12000); endSay(`The last file isn’t complete. ${part} Try once more.`); return; }
+  store.set('lastBackup', Date.now()); store.set('bkWhat', bkWhat = { t: Date.now(), n: what.n, ...(what.change === bkChanges ? {} : { old: true }) }); endDraw(); bkLast(); toast(`Backup saved (${counts}). Keep it somewhere private: it has your exact spots.`, 6000); }
 function bkOpen(mode, o = {}) {   // the backup is ready: a fresh tap opens the share menu
   bkState = { mode, ...o };
   setIc($('#bkTitle'), '💾 Your backup is ready');
-  $('#bkInfo').textContent = `${o.part ? `${o.part} ${BK_PART} ` : ''}${o.counts} · ${o.file.size < 1048576 ? Math.max(1, Math.round(o.file.size / 1024)) + ' KB' : (o.file.size / 1048576).toFixed(1) + ' MB'}. In the share menu, pick Save to Files (then iCloud Drive or Google Drive) or the Drive app. On a new phone or computer, open it with Settings › Restore a backup.`;
-  $('#bkCard').hidden = false;
+  $('#bkInfo').textContent = `${o.part ? `${o.part} ${BK_PART} ` : ''}${o.counts} · ${o.file.size < 1048576 ? Math.max(1, Math.round(o.file.size / 1024)) + ' KB' : (o.file.size / 1048576).toFixed(1) + ' MB'}. In the share menu, pick Save to Files (then iCloud Drive or Google Drive) or the Drive app. ${endUp ? 'In the new app, open it with Account › Bring in my free app data.' : 'On a new phone or computer, open it with Settings › Restore a backup.'}`;
+  const card = $('#bkCard'); card.hidden = false; if (endUp) { card.inert = false; card.removeAttribute('aria-hidden'); delete card.dataset.atHid; }   // (over the last screen)
 }
 function bkClose() { $('#bkCard').hidden = true; bkState = null; }
 $('#bkClose').onclick = bkClose;
 $('#bkShare').onclick = async () => {
   const st = bkState; if (!st) return;
-  try { await navigator.share({ files: [st.file], title: st.file.name }); bkClose(); bkDone(st.counts, st.part); }
+  try { await navigator.share({ files: [st.file], title: st.file.name }); bkClose(); bkDone(st.counts, st.part, st.what); }
   catch (e) {
     if (e && e.name === 'AbortError') return;   // the share menu was closed without saving: keep the card
     toast('The share menu didn’t open, so it’s downloading instead.', 4000); $('#bkDown').onclick();
@@ -9533,13 +9558,69 @@ $('#bkShare').onclick = async () => {
 };
 $('#bkDown').onclick = async () => {
   const st = bkState; if (!st) return;
-  bkClose(); if (await download(st.file.name, await st.file.text(), st.file.type)) bkDone(st.counts, st.part);
+  bkClose(); if (await download(st.file.name, await st.file.text(), st.file.type)) bkDone(st.counts, st.part, st.what);
 };
 function bkNudge() {   // once a week while a backup is due: a short note at the top, nothing that covers the map
   bkLast();
   if (!bkDue() || Date.now() - store.get('bkNudge', 0) < 7 * 864e5) return;
   store.set('bkNudge', Date.now());
   toast(`💾 Time for a backup (last one: ${agoTxt(store.get('lastBackup', 0))}). Settings › Back up everything saves it to Google Drive or Files.`, 7000);
+}
+// ---------- the free app's last day: the card on Home, and the screen with the three steps (END, above) ----------
+let endUp = '', endSeen = false, endTrouble = '', endWait = 0, endOpening = true, endFrom = null, logRead = false; const endHeld = [];   // endUp: 'over' or 'how' while it shows; endOpening: the app was just opened or came back on screen
+const fmtLong = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }), endDate = (more = 0) => fmtLong.format(new Date((dayNo(END.last) + more) * 864e5));
+const endSay = t => { endTrouble = t; endDraw(); };
+const endNone = () => logRead && !logFailed && !logLost && tracksOpen && !tracksFail && !(marks.length + routes.length + tracks.length + catches.length);   // sure that nothing is saved here
+const endGroups = () => crewStop() ? `Groups and chat here stopped on ${endDate(END_GROUPS)}.` : ended() ? `Groups and chat here work until ${endDate(END_GROUPS)}.` : `Groups and chat here stop on ${endDate(END_GROUPS)}.`;
+function endDraw() {
+  if (!END) return; const over = ended(), left = endLeft(), away = store.get('endAway', null), since = away ? dayNo(endDay(endNow())) - dayNo(away) : -1, here = !!endClock || END.over;
+  const none = endNone(), card = $('#endCard'), show = here && !over && left <= END_DAYS && !(since >= 0 && since < (left <= 7 ? 1 : 7)); card.hidden = !show;
+  if (show) { const html = `<h2>The free app ends ${left ? endDate() : 'today'}</h2><p>${none ? 'After that, the new app takes over.' : 'Your spots and catches are on this phone only. A backup takes them to the new app.'}</p><div><button type="button" class="endgo" data-end="how">How it works</button><button type="button" class="endgo g" data-end="not">Not now</button></div>`; if (card.dataset.h !== html) card.innerHTML = card.dataset.h = html; }
+  const grp = $('#endGrp'); grp.hidden = !(here && (over || left <= END_DAYS));
+  if (!grp.hidden) { const t = `${endGroups()} ${over ? 'Rejoin your group in the new app with its invite link.' : 'Start your group in the new app and send its invite link before then.'}`; if (grp.dataset.t !== t) { grp.dataset.t = t; grp.innerHTML = `${esc(t)} <button type="button" class="btn small" data-end="how">How it works</button>`; } }
+  if (!endUp) return;
+  const b = bkWhat, day = b && (laDay(new Date(b.t)) === laDay(new Date()) ? 'today' : fmtMDay.format(b.t)), n = b && [['mark', 'spot'], ['catch', 'catch', 'catches'], ['route', 'route'], ['track', 'track']].filter(([k]) => b.n[k] > 0).map(([k, ...w]) => nOf(b.n[k], ...w).replace(' ', '\u00a0')).join(', ');
+  const done = !!b && !b.old && !endTrouble, how = endUp === 'how' && !over, btn = (act, t, g) => `<button type="button" class="endgo${g ? ' g' : ''}" data-end="${act}">${t}</button>`, app = g => `<a class="endgo${g ? ' g' : ''}" data-end="app" href="${END_APP}" target="_blank" rel="noopener">Open the new app</a>`;
+  const step = (i, t, x) => `<li><b aria-hidden="true">${i}</b><div><strong>${t}</strong><span>${x}</span></div></li>`;
+  const one = endTrouble ? `<span class="endbad">${esc(endTrouble)}</span>` : done ? `✓ Saved ${day}, ${fmtClock.format(b.t)}${n ? `: ${n}` : ''}.` : b ? `Something here has changed since your backup of ${day}. Save a new one, and keep it private: it has your exact spots.` : 'One file with your exact spots, so keep it private.';
+  const s = $('#endS'), at = s.scrollTop, on = s.contains(document.activeElement) ? document.activeElement.dataset.end || 'title' : '';
+  s.innerHTML = `<div class="hname" aria-hidden="true"><i class="hbar"></i><span class="hfull"><b>SALTWATER</b><small>DASHBOARD</small></span></div>
+    <h1 id="endH" tabindex="-1">The free app ${how ? `ends ${left ? endDate() : 'today'}` : 'has ended'}</h1>
+    ${none ? `<p>You have no spots or catches saved here, so there’s nothing to move.</p>${app()}${btn('file', 'I have a backup file', true)}<p class="endfine">Its charts, tides, weather warnings and your own spots work without a pass. ${endGroups()}</p>`
+      : `<p>Your spots, catches, routes and tracks are ${how ? 'on this phone only' : 'still on this phone'}. Three steps bring them to the new app.</p>
+    <ol>${step(1, 'Save a backup here', one)}${step(2, 'Open the new app', 'saltwaterdashboard.com. Add it to your Home Screen, open it there and sign in.')}${step(3, 'Bring your things in', 'In Account, tap Bring in my free app data and pick the file.')}</ol>
+    ${done ? app() + btn('backup', 'Back up again', true) : btn('backup', 'Back up everything') + app(true)}
+    <p class="endfine">Groups, settings and saved maps don’t move. ${endGroups()} ${how ? 'Start your group in the new app and send its invite link before then.' : 'Rejoin a group with its invite link.'} We don’t delete anything on this phone.</p>`}
+    <button type="button" class="endlink" data-end="close">${how ? 'Back to the app' : none ? 'Open the old app here' : 'See my spots and log here'}</button>`;
+  s.scrollTop = at; if (on) { const e = s.querySelector(`[data-end="${on}"]`); (e || $('#endH')).focus({ preventScroll: true }); }
+}
+function endShow(kind) {
+  const was = endUp; endUp = kind; document.body.classList.add('endup'); $('#endS').hidden = false; endDraw(); if (was) return;
+  endFrom = document.activeElement; for (const el of document.body.children) if (!['endS', 'toast', 'bkCard', 'nightRed'].includes(el.id) && el.tagName !== 'SCRIPT' && !el.inert) { el.inert = true; endHeld.push(el); }
+  $('#endS').scrollTop = 0; $('#endH').focus({ preventScroll: true });
+}
+function endHide() {
+  if (!endUp) return; endUp = ''; endTrouble = ''; document.body.classList.remove('endup'); $('#endS').hidden = true; if (bkState) bkClose(); while (endHeld.length) endHeld.pop().inert = false; homeHook('under');
+  const f = endFrom; endFrom = null; if (f && f.isConnected && f !== document.body) f.focus({ preventScroll: true }); endDraw();
+}
+// What the screen never covers: a Go To, a track or the anchor watch that is on, and whatever is open on the screen (a catch being written, a card, a question)
+const endBusy = () => !!(navTo || rec || anchor) || document.body.classList.contains('placing') || $$('section.card, #logForm, #fbForm, #navAsk, #anAlarm').some(e => e.id !== 'newsCard' && !e.hidden && e.checkVisibility());
+async function endCheck() {
+  if (!END) return; endDraw(); if (!ended()) { if (endUp === 'over') endHide(); if (endKept) { endKept = false; load({ automatic: true }); } return; }   // (the phone's clock was wrong after all)
+  if (endUp === 'how') { endUp = 'over'; endDraw(); } if (endSeen || endUp || !(endOpening || endWait)) return;
+  await soon(tracksReady, 4000);   // (one that was recording when the app closed goes on)
+  if (endSeen || endUp || !ended()) return; clearTimeout(endWait); endWait = 0;
+  if (endBusy()) endWait = setTimeout(endCheck, 3000); else endShow('over');
+}
+let endAsked = Date.now();
+if (END) {
+  const act = e => { const b = e.target.closest('[data-end]'); if (!b) return; const k = b.dataset.end;
+    if (k === 'how') endShow('how'); else if (k === 'not') { store.set('endAway', endDay(endNow())); endDraw(); if (!$('#endCard').hidden) $('#endCard').hidden = true; } else if (k === 'close') { if (endUp === 'over') endSeen = true; endHide(); }
+    else if (k === 'backup') backupAll().catch(err => { console.error(err); $('#toast').hidden = true; endSay('The backup couldn’t be made. Close the app, open it again and try once more.'); }); else if (k === 'file') pickFile('.json,application/json', f => restoreFile(f)); };
+  for (const id of ['#endS', '#endCard', '#endGrp']) $(id).addEventListener('click', act);
+  $('#endS').addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); $('#endS [data-end=close]').click(); } });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; endOpening = true; endCheck();
+    if (Date.now() - endAsked > 36e5) { endAsked = Date.now(); endAsk().then(endCheck); } setTimeout(() => { endOpening = false; }, 15000); });
 }
 const okNum = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 const cleanStr = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
@@ -9613,7 +9694,7 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
     try { await DB.put(entry); added.catch++; if (entry.photo) { added.photo++; said('photo', entry.photo, 'restore'); } said('catch', entry.id, 'restore'); } catch (err) { bad++; full(err); } }
   failed.catch += bad; failed.photo += noPhoto;
   const ng = sum.groups = groups ? groupsIn(d) : of('groups').filter(keysOk).length;   // (left out: how many the file had)
-  drawMarks(); drawSaved(); renderMine(); await loadCatches();
+  drawMarks(); drawSaved(); renderMine(); await loadCatches();   // (which also draws the last screen again)
   const short = bad || noPhoto ? ` ⚠️ ${[bad ? nOf(bad, 'catch', 'catches') : '', noPhoto ? nOf(noPhoto, 'photo') : ''].filter(Boolean).join(' and ')} couldn’t be saved. This phone’s storage may be full: free some space and restore the same file again. What’s already here is skipped.` : '';
   const old = okL || !logGave ? '' : ' ⚠️ The copy of your catch log saved inside the app couldn’t be read, so newer changes may be missing.';
   if (lost && !quiet) toast(`⚠️ ${left.join(', ') || 'Your spots'} couldn’t be brought back: this phone’s storage for the app is full. Free some space and restore the same file again. What’s already here is skipped.`, 12000);
@@ -11560,6 +11641,8 @@ async function crewKeys(c) {
   return rt;
 }
 async function crewFetch(path, opt = {}) {
+  if (crewStop() && opt.method !== 'DELETE' && opt.body !== '{"stop":true}') {   // 30 days after the free app's last day. Leaving, deleting and stopping a shared location still go
+    if (opt.method === 'POST') setTimeout(() => toast(`${endGroups()} Rejoin your group in the new app.`, 7000), 50); throw new Error('groups have stopped here'); }
   const r = await fetch(crewApi() + path, { ...opt, headers: { 'Content-Type': 'application/json', ...(opt.headers || {}) } });
   let j = null; try { j = await r.json(); } catch (e) { /* no body */ }
   if (!r.ok) { const e = new Error((j && j.error) || 'HTTP ' + r.status); e.status = r.status;
@@ -12168,6 +12251,7 @@ function drawCrew() {
 let crewNext = false;   // a whole check asked for while a lighter one is out: it comes right after
 async function crewPoll(full = false) {   // full: every post, so deleted ones go (see crewFull); 'back': the app came back on screen
   leaveRetry().catch(() => {}); liveStopsSend(); if (sendTok.size) sendKeep();
+  if (crewStop()) { if (liveOn()) liveStop(); if (store.get('pushOn', false)) pushTurnOff(true).catch(() => {}); return; }
   if (crewBusy && full && crewBusy !== 'full') crewNext = true;
   if (crewBusy || !crewApi() || !crewsOn().length || !navigator.onLine) return; crewBusy = full ? 'full' : true; const fresh = [], freshChat = [];
   try {
@@ -12721,10 +12805,10 @@ async function pushTurnOn() {
     toast(failed.length ? `🔔 Notifications on. ${failed.length === 1 ? `“${failed[0].n}” finds` : `${failed.length} groups find`} out when you have signal.` : crews.length ? '🔔 Notifications on: new messages and hot bites from your groups.' : '🔔 Notifications on. Join or restore your groups and they’ll come from them.', 5500); return true; }
   catch (e) { store.set('pushOn', false); toast('Couldn’t turn on notifications right now. Check your signal and try again.', 5000); return false; }
 }
-async function pushTurnOff() {
+async function pushTurnOff(quiet) {
   store.set('pushOn', false);
   try { await pushSync(null); const reg = await swReg(), sub = await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (e) { /* offline: each group drops it when the push service says it's gone */ }
-  await pushBook(); toast('🔕 Notifications off on this phone.');
+  await pushBook(); if (!quiet) toast('🔕 Notifications off on this phone.');
 }
 async function pushMute(c, mute) {
   const m = store.get('pushMute', {}); if (mute) m[c.i] = 1; else delete m[c.i]; store.set('pushMute', m);
@@ -12845,7 +12929,7 @@ function loadOthers(refresh) {
 }
 // The chart kept on this phone (sw.js), when it's under a day old: the age up to which a chart that can't be checked is not marked old (tempsLook)
 async function chartSaved() {
-  if (NATIVE || SITE.edition || !('caches' in window)) return null;   // (another site can say no to the day's data, and then a kept copy isn't shown either: its answer comes first there)
+  if (NATIVE || SITE.edition || ended() || !('caches' in window)) return null;   // (another site can say no to the day's data, and then a kept copy isn't shown either: its answer comes first there)
   try {   // (the copy from the last visit first; after a first visit there's only the one saved with the app)
     const u = new URL('data/app.json', document.baseURI).href, r = await caches.match(u, { cacheName: 'sfc-data', ignoreSearch: true }) || await caches.match(u, { ignoreSearch: true }), j = r && await r.json();
     const age = j ? Date.now() - Date.parse(j.built) : NaN;
@@ -13253,9 +13337,10 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => (
   num: { formTime: ms => toLocalInput(ms), formMs: v => laInputMs(v), curDesc, ftText, sunTimes, inRing, inSeason2026, season: (name, iso) => seasonIssue(name, new Date(iso)), fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), cond: (la, lo) => captureConditions(L.latLng(la, lo), Date.now()), tip: k => tipText(k), accHtml: A => accHtml(A, false), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
+if (END) { endCheck(); endFirst.then(endCheck).finally(() => { endOpening = false; }); if (window.sfcT) window.sfcT.end = { ask: () => endAsk().then(endCheck), left: () => endLeft() }; }
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
-  window.sfcHomeStart({ $, $$, esc, store, CFG, SITE, PAGES, noSea, seaNo, drawTop, drawPage: (name, root) => drawnBy('page', root, { name, root }), leftPage: name => door.tell('left', { name }), VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, portSet, portKeep, toast, mapToPort, screenApply, crewApi, grpNew,
+  window.sfcHomeStart({ $, $$, esc, store, CFG, SITE, PAGES, noSea, seaNo, ended, endShow: () => endShow('over'), drawTop, drawPage: (name, root) => drawnBy('page', root, { name, root }), leftPage: name => door.tell('left', { name }), VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, portSet, portKeep, toast, mapToPort, screenApply, crewApi, grpNew,
     harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, get windTried() { return windTried; },
     NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get nowFailed() { return nowTried && !nowPending && !NOW; }, get nowSaved() { return nowSaved; }, get C() { return C; }, get temp() { return todayTemp(); },
