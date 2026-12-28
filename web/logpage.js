@@ -18,7 +18,7 @@ window.sfcLogPage = (A, H, K) => {
   const SW = Object.assign({ logDetail: false, logIO: false, logPatterns: false, logSpots: false, logFill: false, logPast: false, logDays: false }, (A.CFG && A.CFG.pages) || {});
   const TZ = 'America/Los_Angeles';
   const fDay = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: TZ });
-  const fYear = new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: TZ }), fDayY = x => { const d = new Date(x), y = fYear.format(d); return fDay.format(d) + (y === fYear.format(new Date()) ? '' : ', ' + y); };   // another year's catch says which
+  const fYear = new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: TZ }), withYear = (f, x) => { const d = new Date(x), y = fYear.format(d); return f.format(d) + (y === fYear.format(new Date()) ? '' : ', ' + y); }, fDayY = x => withYear(fDay, x);   // another year's catch says which
   const fKey = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: TZ });
   const fTime = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: TZ });
   // Lucide icons (lucide-static 1.91.0, ISC; the notice is in licenses.html and vendor/LUCIDE-LICENSE.txt), drawn in the text color
@@ -274,6 +274,12 @@ window.sfcLogPage = (A, H, K) => {
   K.undo.push(() => clearTimeout(waitT));
   LG.on(guard(() => { built = null; logHeard = true; if (waitDetail && takeWait()) return; if (mode === 'page') redraw2(); }));
 
+  // left open past midnight, or opened again the next day: "This year", "Last 30 days" and the years on dates are now's at once (a catch's details and Bring in, save out stay still: someone may be in the middle of them)
+  let drawnDay = '';
+  const newDay = guard(() => { if (mode === 'page' && view !== 'detail' && view !== 'io' && document.visibilityState === 'visible' && drawnDay !== fKey.format(new Date())) redraw2(); });
+  const dayT = setInterval(newDay, 60e3); document.addEventListener('visibilitychange', newDay);
+  K.undo.push(() => { clearInterval(dayT); document.removeEventListener('visibilitychange', newDay); });
+
   // ---------- v0.36.0: the page's views (list; a catch's details and Bring in, save out over it; Patterns; My spots) ----------
   let view = 'list', listY = 0, detailId = null;
   const VIEWS = { detail: '#hlogDetail', io: '#hlogIO', pat: '#hlogPat', spots: '#hlogSpots' };
@@ -311,6 +317,7 @@ window.sfcLogPage = (A, H, K) => {
     return true;
   }
   function redraw2() {
+    drawnDay = fKey.format(new Date());
     if (view === 'list') { draw(); return; }
     drawDue();
     if (view === 'detail') drawDetail(); else if (view === 'io') drawIO(); else if (view === 'pat') drawPat(); else if (view === 'spots') drawSpots();
@@ -369,7 +376,7 @@ window.sfcLogPage = (A, H, K) => {
   });
 
   // ---------- slice 3: Bring in, save out ----------
-  const fMonth = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: TZ });
+  const fMon = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: TZ }), fMonth = x => withYear(fMon, x);
   const armed = { csv: 0, share: 0 }; let armT = 0;
   K.undo.push(() => clearTimeout(armT));
   function ioRow(k, icon, title, line) {
@@ -382,7 +389,7 @@ window.sfcLogPage = (A, H, K) => {
     const shLine = armed.share ? `Tap again to make the file. Anyone you send it to will see all ${LG.hidden ? 'your spots' : plural(mk, 'spot')}, with your routes and tracks.` : 'Your spots, routes and tracks as a GPX file, for a chartplotter or another app.';
     $('#hlogIO').innerHTML = `${back}<h2 class="hlogbig" tabindex="-1" data-focus>Bring in, save out</h2>
       <div class="hlogcard hlogbk${due ? ' due' : ''}"><div><h3 class="hlsec">Backup</h3>
-        <p class="hlbklast">${last ? `Last backup: ${esc(fMonth.format(new Date(last)))}, ${esc(LG.lastBackup())}` : 'No backup yet'}</p>
+        <p class="hlbklast">${last ? `Last backup: ${esc(fMonth(last))}, ${esc(LG.lastBackup())}` : 'No backup yet'}</p>
         ${due ? '<p class="hlbkdue">Time for a backup.</p>' : ''}
         <p>${LG.hidden ? 'A backup holds everything, also what’s hidden.' : `A backup now holds ${plural(es.length, 'catch', 'catches')} with ${plural(ph, 'photo')}, ${plural(mk, 'spot')}, ${plural(LG.nRoutes || 0, 'route')} and ${plural(LG.nTracks || 0, 'track')}.`}</p>
         <div class="hlio"><button type="button" class="hlogcta" data-io="backup">${svg(IC.save, 22)}<span>Back up everything</span></button>
@@ -676,7 +683,7 @@ window.sfcLogPage = (A, H, K) => {
     stat.sort((a, b) => b.last.localeCompare(a.last) || String(b.m.t || '').localeCompare(String(a.m.t || '')));
     const q = spotQ.trim().toLowerCase(), shown = q ? stat.filter(x => String(x.m.name || '').toLowerCase().includes(q)) : stat;
     const rows = shown.map(x => { const nm = esc(x.m.name || 'Spot'), saved = Date.parse(x.m.t);
-      return `<div class="hlspot"><span class="hlspi" aria-hidden="true">${svg(IC.pin, 22)}</span><span class="hlt"><b>${nm}</b><small>${x.n ? `${x.n} fish · last ${esc(fMonth.format(new Date(x.last)))}` : `No catches yet${isFinite(saved) ? ` · saved ${esc(fMonth.format(new Date(saved)))}` : ''}`}</small></span>
+      return `<div class="hlspot"><span class="hlspi" aria-hidden="true">${svg(IC.pin, 22)}</span><span class="hlt"><b>${nm}</b><small>${x.n ? `${x.n} fish · last ${esc(fMonth(x.last))}` : `No catches yet${isFinite(saved) ? ` · saved ${esc(fMonth(saved))}` : ''}`}</small></span>
         <button type="button" class="hlogbtn" data-go="${x.i}" aria-label="Show ${nm} on the map">Go</button></div>`; }).join('') || '<p class="hlognone">No spot has that name.</p>';
     const keep = document.activeElement && document.activeElement.id === 'hlogSpQ';
     box.innerHTML = `${acts}${ms.length > 8 ? `<label class="hlogq">${svg(IC.search, 20)}<input id="hlogSpQ" type="search" autocomplete="off" enterkeyhint="search" placeholder="Search your ${ms.length} spots" aria-label="Search your spots" value="${esc(spotQ)}"></label>` : ''}

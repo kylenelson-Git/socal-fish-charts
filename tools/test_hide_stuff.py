@@ -147,16 +147,19 @@ async def main():
         # a plan that stands only on your own spots (inside a harbor's bay): with nothing left to plan it is put away, and it comes back; a change made while hidden wins
         async def no_cove(r):   # the app's own place there is left out
             j = await (await r.fetch()).json(); k = "spots" if "spots" in j else "grounds"; j[k] = [x for x in j[k] if "Dana Cove" not in json.dumps(x)]; await r.fulfill(json=j)
-        for tag in ("alone", "changed"):
+        for tag in ("alone", "changed", "midnight"):
             ctx, pg = await page(hide=False, marks=[{**EDGE, "lat": BAYSPOT[0], "lon": BAYSPOT[1]}], log=[], port=0)
             for f in ("spots", "grounds"): await pg.route(f"**/data/{f}.json", no_cove)
             await restart(pg); await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(300); await pg.select_option("#port2", label=BAYSPOT[2]); await pg.evaluate("document.querySelector('.tabs [data-tab=trip]').click()"); await pg.wait_for_timeout(500)
-            await plan_form(pg); await pg.select_option("#planFish", BAYSPOT[3]); await pg.evaluate("document.querySelector('#planBay').checked || document.querySelector('#planBay').click()"); await pg.click("#planDays [data-day='2026-12-11']"); n = await pg.evaluate(stamp); await pg.click("#planGo"); await pg.wait_for_timeout(6000)
+            await plan_form(pg); await pg.select_option("#planFish", BAYSPOT[3]); await pg.evaluate("document.querySelector('#planBay').checked || document.querySelector('#planBay').click()"); await pg.click("#planDays [data-day='2026-12-11']")
+            if tag == "midnight": await pg.fill("#backTime", "04:00")   # a trip that comes back after midnight
+            await pg.click("#planGo"); await pg.wait_for_timeout(6000)
             p0 = await pg.evaluate(places); x = await pg.evaluate(mid); check(f"9_{tag}_the_plan_stands_on_your_spot", EDGE["name"] in p0 and "," not in p0, [p0, x[:500]])
             await hide(pg); await pg.wait_for_timeout(5000); x = await pg.evaluate(mid); check(f"9_{tag}_hidden_it_says_where_it_went", EDGE["name"] not in x and "Without your own spots there’s no plan for this trip. Show my stuff in the Log book brings it back." in x, x[:500])
             if tag == "changed": await plan_form(pg); await pg.click("#planDays [data-day='2026-12-12']"); await pg.wait_for_timeout(5000)
+            if tag == "midnight": await pg.clock.set_system_time(FIX / 1000 + 13 * 3600); await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); await pg.wait_for_timeout(1500)
             await hide(pg); await pg.wait_for_timeout(3000); x, p2 = await pg.evaluate(mid), await pg.evaluate(places)
-            if tag == "alone": check("9_alone_shown_again_it_is_back", p2 == p0 and "Fri Dec 11" in x and "Without your own spots" not in x, [p2, x[:500]])
+            if tag != "changed": check(f"9_{tag}_shown_again_it_is_back", p2 == p0 and "Fri Dec 11" in x and "Without your own spots" not in x, [p2, x[:500]])
             else: check("9_changed_the_old_days_plan_does_not_come_back", "Fri Dec 11" not in x and await pg.evaluate("document.querySelector('#planDays .on').dataset.day") == "2026-12-12", x[:500])
             check(f"9_{tag}_no_errors", not pg.errs, pg.errs); await ctx.close()
 

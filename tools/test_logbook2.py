@@ -150,7 +150,7 @@ def check(name, ok, info=None):
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(log=LOG, photo=True, vp=(390, 844), patch=None, extra=None, marks=MARKS, screen="day", wait=900):
+        async def page(log=LOG, photo=True, vp=(390, 844), patch=None, extra=None, marks=MARKS, screen="day", wait=900, at=None):
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles', accept_downloads=True)
             st0 = {"port": 2, "screen": screen, "nightRed": False}
             await ctx.add_init_script("try { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.state', " + json.dumps(json.dumps(st0)) + "); localStorage.setItem('sfc.portSet', '1');"
@@ -158,7 +158,7 @@ async def main():
                                       " if (!localStorage.getItem('sfc.marks')) localStorage.setItem('sfc.marks', " + json.dumps(json.dumps(marks)) + "); } catch (e) {}" + (extra or ""))
             pg = await ctx.new_page(); errs, outside = [], []
             pg.on('pageerror', lambda e: errs.append(str(e)[:200]))
-            await pg.clock.set_system_time(FIX)
+            await (pg.clock.install(time=at) if at else pg.clock.set_system_time(FIX))
             await pg.route("**/sw.js", lambda r: r.abort())
             def gate(r):
                 u = r.request.url
@@ -623,6 +623,31 @@ async def main():
         check("320_px_wide_with_large_text_nothing_runs_off_in_details_backup_patterns_or_my_spots", not (o1 or o2 or o3 or o4), {"detail": o1, "backup": o2, "patterns": o3, "spots": o4})
         check("no_page_errors_320", not errs, errs)
         await ctx.close()
+
+        # ======== New Year: a page left open past midnight, and dates of another year ========
+        def ny(i, when, m): return {**raw(i, when, None), "lat": MARKS[m]["lat"], "lon": MARKS[m]["lon"]}
+        L25, L26, D31 = ny(1, datetime.datetime(2026, 1, 1, 9, 0, tzinfo=LA), 0), ny(2, datetime.datetime(2026, 12, 20, 9, 0, tzinfo=LA), 1), ny(3, datetime.datetime(2026, 12, 31, 14, 0, tzinfo=LA), 1)
+        J2 = ny(4, datetime.datetime(2027, 1, 2, 9, 0, tzinfo=LA), 2)
+        listed = "(() => [...document.querySelectorAll('#hlogList .hlrow')].map(r => r.dataset.id))()"
+        for how in ("open", "asleep"):   # open: the page's own minute; asleep: the phone's clock moved on and no timer ran
+            ctx, pg, errs, _ = await page(log=[L25, L26, D31], photo=False, at=datetime.datetime(2026, 12, 31, 23, 58, 30, tzinfo=LA))
+            await openlog(pg); await tap(pg, '#hlogFilt', 400); await tap(pg, '#hlogPanel [data-fk=when] [data-fv=season]', 500)
+            ids = await pg.evaluate(listed); check(f"new_year_{how}_this_year_has_every_2026_catch_before_midnight", len(ids) == 3, ids)
+            if how == "open": await pg.clock.fast_forward(180000)
+            else:
+                await pg.clock.pause_at(datetime.datetime(2026, 12, 31, 23, 59, 40, tzinfo=LA)); await pg.clock.set_system_time(datetime.datetime(2027, 1, 1, 7, 0, tzinfo=LA)); await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            await pg.wait_for_timeout(400); ids = await pg.evaluate(listed); t = await txt(pg, '#hlogList')
+            check(f"new_year_{how}_this_year_is_the_new_year_with_nothing_tapped", not ids and "No catches match" in t, [ids, t[:200]])
+            await pg.evaluate("document.querySelector('#hlogPanel [data-fk=when] [data-fv=season]').click()"); await pg.wait_for_timeout(300); ids = await pg.evaluate(listed); check(f"new_year_{how}_they_are_all_still_there", len(ids) == 3, ids)
+            check(f"new_year_{how}_no_page_errors", not errs, errs); await ctx.close()
+        ctx, pg, errs, _ = await page(log=[L25, L26, D31, J2], photo=False, at=datetime.datetime(2027, 1, 4, 8, 0, tzinfo=LA))
+        await openlog(pg); await tap(pg, '.hlogtabs [data-lt=spots]', 900)
+        rows = await pg.evaluate("[...document.querySelectorAll('#hlogSpots .hlspot')].map(e => e.innerText.replace(/\\s+/g, ' '))"); one = lambda n: next((r for r in rows if r.startswith(n)), "")
+        check("my_spots_says_the_year_of_a_last_catch_from_another_year", "last Jan 1, 2026" in one("Gull Rock") and "last Dec 31, 2026" in one("Tin Can Reef"), rows)
+        check("my_spots_leaves_this_year_out", re.search(r"last Jan 2(?!,)", one("Mile 9 Kelp")), rows)
+        check("a_spot_saved_in_another_year_says_so_too", "saved Oct 5, 2026" in one("Rock Pile 3"), rows); await shot(pg, "spots-new-year")
+        await tap(pg, '.hlogtabs [data-lt=catches]', 500); await tap(pg, '#hlogBackup', 600); t = await txt(pg, '#hlogIO'); check("so_does_the_last_backup", re.search(r"Last backup: Dec \d+, 2026,", t), t[:300])
+        check("new_year_spots_no_page_errors", not errs, errs); await ctx.close()
 
         # ======== the colors still come from the --pg-* tokens only ========
         css = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'logpage.css')).read()
