@@ -1,6 +1,7 @@
 """The bottom in 3-D on the app's real depth lists (spec: "Better maps than the rivals", parts 5 and 6): every "Depth uncertain" place reaches the 3-D view,
 also one that comes back while the view is open because a ship sonar tile couldn't be had. Run it on its own: python3 tools/test_bottom_join.py"""
 import json, sys
+from datetime import timedelta
 from pathlib import Path
 import test_bottom_screen as T
 
@@ -88,6 +89,42 @@ async def says_whose(browser, base):
             await page.locator("#b3dBack").click(); await until(page, "!document.querySelector('#b3dCanvas')")
 
 
+async def names_age_and_back(browser, base):
+    """The angler's own mark isn't named over the 3-D view, a spot of ours is; old temperatures say their age while they're shown; and a page loaded again
+    with the view open takes one Back, not two, to leave."""
+    async with T.app(browser, base, enabled=True) as (page, _):
+        await page.route("**/data/spots.json*", lambda r: r.fulfill(json={"spots": [{"id": "trial", "n": "Trial Preset", "s": "Trial Preset", "lat": 32.60, "lon": -118.61}],
+            "ports": [{"n": "Test Harbor", "lat": T.LAND[0], "lon": T.LAND[1]}], "boundary": [[32.25, -119.5], [32.25, -117.2]]}))
+        await page.reload(wait_until="domcontentloaded"); await until(page, "document.body.dataset.ready === '1'", 60000)
+        await page.evaluate("() => { SFCDepth.get = async () => new Int16Array(258 * 258).fill(-2000); }")
+        await T.tap_place(page); await page.locator("#markIt").click(); await page.locator("#sfName").fill("My Own Rock"); await page.locator("#sfSave").click()
+        await until(page, "document.querySelector('#spotForm').hidden")
+        titles = {}
+        for name, at in (("own", [32.67, -118.61]), ("ours", [32.60, -118.61])):
+            await page.evaluate("p => { document.querySelector('#readout .x')?.click(); sfcT.map.setView(p, 12, {animate: false}); }", at)
+            await until(page, OPEN_AT % json.dumps(at)); await until(page, "document.querySelector('#b3dReadout')")
+            head = await page.evaluate("document.querySelector('#rdName').textContent"); assert ("My Own Rock" if name == "own" else "Trial Preset") in head, (name, head)
+            await page.evaluate("document.querySelector('#b3dReadout').hidden = false"); await page.locator("#b3dReadout").click(); await until(page, "document.querySelector('#b3dCanvas')")
+            titles[name] = await page.evaluate("document.querySelector('#b3dPlace').textContent")
+            seen = await page.evaluate("[...document.querySelectorAll('#b3dScreen *')].filter(e => !e.closest('#toast') && [...e.childNodes].some(n => n.nodeType === 3 && n.data.includes('My Own Rock'))).map(e => e.outerHTML.slice(0, 200))")
+            assert not seen, (name, seen)   # (the app's own "Saved" note may still be up)
+            if name == "own": await page.locator("#b3dBack").click(); await until(page, "!document.querySelector('#b3dCanvas')")
+        assert "My Own" not in titles["own"] and "N" in titles["own"] and titles["ours"] == "Trial Preset", titles
+        # the chart is from today: nothing to say; five days old: said over the temperatures, not over the depths
+        warn = "[!document.querySelector('#b3dWarning').hidden, document.querySelector('#b3dWarning').textContent]"
+        await page.locator("#b3dTemp").click(); await page.wait_for_timeout(300); fresh = await page.evaluate(warn)
+        await page.clock.set_fixed_time(T.DAY + timedelta(days=5)); await page.locator("#b3dDepth").click(); await page.wait_for_timeout(300); depths = await page.evaluate(warn)
+        await page.locator("#b3dTemp").click(); await page.wait_for_timeout(300); old = await page.evaluate(warn)
+        assert "days old" not in fresh[1] and "days old" not in depths[1] and old[0] and "5 days old" in old[1], (fresh, depths, old)
+        await page.reload(wait_until="domcontentloaded"); await until(page, "document.body.dataset.ready === '1'", 60000)
+        await until(page, "!history.state?.bottom3d"); assert await page.evaluate("!document.querySelector('#b3dScreen') && location.hash") == "#map"
+
+
+# Taps the pin at a place, as a finger would: the marker's own click.
+OPEN_AT = """(() => { const [la, lo] = %s; let hit = null; sfcT.map.eachLayer(l => { const p = l.getLatLng?.(); if (p && l.options.interactive !== false && l.listens?.('click') && Math.abs(p.lat - la) < 1e-6 && Math.abs(p.lng - lo) < 1e-6) hit = l; });
+  if (hit) { hit.fire('click', {latlng: hit.getLatLng()}); return !document.querySelector('#readout').hidden; } return false; })()"""
+
+
 if __name__ == "__main__":
     sys.argv += [] if len(sys.argv) > 1 else ["--web-dir", str(Path(__file__).resolve().parent.parent / "web")]
-    raise SystemExit(T.main({"every-uncertain-place": every_uncertain_place, "offshore-colors": offshore_colors, "gray-stays": gray_stays, "says-whose": says_whose}))
+    raise SystemExit(T.main({"every-uncertain-place": every_uncertain_place, "offshore-colors": offshore_colors, "gray-stays": gray_stays, "says-whose": says_whose, "names-age-and-back": names_age_and_back}))
