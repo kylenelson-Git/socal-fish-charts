@@ -1,0 +1,325 @@
+"""Exercise Go To confirmation and Undo with an offline chart and synthetic GPS.
+
+Run with python tools/test_more_goto_end.py using Playwright's Chromium.
+"""
+
+import asyncio
+import base64
+import json
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.async_api import async_playwright
+
+ORIGIN = 'https://navigation.invalid/'
+NOW = datetime(2026, 12, 11, 20, 15, tzinfo=timezone.utc)
+POSITION = (33.4445, -117.699)
+DESTINATION = (33.4115, -117.692)
+REPLACEMENT = (33.38, -117.72)
+REEF = 'Example Reef'
+
+SHELL = '''
+index.html boot.js app.js app.css home.js home.css fish.js fish.css
+logpage.js logpage.css friends.js friends.css pages.js native.js
+vendor/leaflet.js vendor/leaflet.css depth.js depthwork.js relief.js woodcut.css
+'''.split()
+CONTENT_TYPES = {
+    '.css': 'text/css', '.html': 'text/html',
+    '.js': 'application/javascript', '.json': 'application/json',
+}
+BROWSER_ARGS = [
+    '--disable-background-networking', '--disable-component-update',
+    '--disable-sync', '--disable-quic', '--dns-prefetch-disable',
+    '--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server',
+    '--disable-features=PreconnectToSearch,MediaRouter',
+    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+]
+GPS = """
+(() => {
+    const watches = new Map();
+    let id = 0;
+    let last;
+    const gps = {
+        watchPosition(callback) {
+            const key = ++id;
+            watches.set(key, callback);
+            if (last) setTimeout(() => watches.get(key)?.(last), 0);
+            return key;
+        },
+        clearWatch(key) { watches.delete(key); },
+        getCurrentPosition(callback, error) {
+            setTimeout(() => last ? callback(last) : error?.({ code: 2 }), 0);
+        },
+    };
+    Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => gps });
+    window.testLocationWatches = () => [...watches.keys()];
+    window.testPosition = ([latitude, longitude]) => {
+        last = {
+            coords: { latitude, longitude, accuracy: 6, heading: 170, speed: 5 },
+            timestamp: Date.now(),
+        };
+        for (const callback of watches.values()) callback(last);
+    };
+    for (const key of ['WebSocket', 'WebTransport', 'RTCPeerConnection',
+                       'webkitRTCPeerConnection', 'EventSource']) {
+        Object.defineProperty(window, key, { value: undefined });
+    }
+})();
+"""
+
+
+def offline_assets(web):
+    assets = {name: (web / name).read_bytes() for name in SHELL}
+    built = NOW.replace(minute=0)
+    day = built.date().isoformat()
+    grid = dict(lat0=31, lon0=-120, res=.25, nx=21, ny=21)
+    points = grid['nx'] * grid['ny']
+
+    def packed(encoding, value):
+        return encoding + ':' + base64.b64encode(bytes([value]) * points).decode('ascii')
+
+    chart = dict(
+        built=built.isoformat(), grid=grid, temp=packed('t8', 113),
+        depth=packed('u8', 64), range=[65, 68],
+        land=[[-116, 34], [-116, 35], [-115, 35], [-115, 34]],
+        rings=[], iso=[], contFm=[], brk=[], buoys=[],
+        headline=dict(h1='Example chart', lede='Synthetic conditions', buoyEnd='12:00'),
+        stats=dict(fromSharp=day), days=[day], sdays=[day], heads=[],
+    )
+    wind = dict(**grid, built=built.isoformat(),
+                t=[(built + timedelta(hours=hour)).isoformat() for hour in range(48)])
+    for key, value in zip('sgwrdxpq', [7, 9, 3, 0, 40, 0, 10, 40]):
+        wind[key] = [chr(35 + value) * points] * len(wind['t'])
+    ports = [dict(n=f'Example Port {i}', lat=33.5 + i * .01, lon=-117.61)
+             for i in range(3)]
+    data = dict(app=chart, wind=wind, spots=dict(spots=[], ports=ports, boundary=[]),
+                mpa=dict(areas=[]), blocks=dict(blocks=[]),
+                structure=dict(items=[]), pipes=dict(pipes=[]))
+    assets.update({f'data/{name}.json': json.dumps(value).encode('utf8')
+                   for name, value in data.items()})
+    return assets
+
+
+async def advance(page, milliseconds):
+    await page.clock.run_for(milliseconds)
+    await asyncio.sleep(.025)
+
+
+@asynccontextmanager
+async def chart_page(browser, assets, page_errors):
+    async def serve(route):
+        request = route.request
+        path = urlsplit(request.url).path.lstrip('/')
+        if request.method == 'GET' and request.url.startswith(ORIGIN) and path in assets:
+            await route.fulfill(body=assets[path], content_type=CONTENT_TYPES[Path(path).suffix])
+        else:
+            await route.abort()
+
+    async def deny_socket(socket):
+        await socket.close()
+
+    context = await browser.new_context(
+        viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True,
+        timezone_id='America/Los_Angeles', reduced_motion='reduce',
+        offline=True, service_workers='block', permissions=[], accept_downloads=False,
+    )
+    try:
+        await context.route('**/*', serve)
+        await context.route_web_socket('**/*', deny_socket)
+        state = {
+            'sfc.test': '1', 'sfc.portSet': '1', 'sfc.tipsSeen': '1',
+            'sfc.state': json.dumps({'port': 2, 'mode': 'temps', 'navDash': True}),
+        }
+        await context.add_init_script(GPS + f"""
+            for (const [key, value] of Object.entries({json.dumps(state)})) {{
+                localStorage.setItem(key, value);
+            }}
+        """)
+        page = await context.new_page()
+        page.set_default_timeout(6000)
+        page.on('pageerror', lambda error: page_errors.append(str(error)))
+        await page.clock.install(time=NOW)
+        await page.clock.pause_at(NOW + timedelta(minutes=1))
+        await page.goto(ORIGIN + 'index.html#map', wait_until='domcontentloaded')
+        for _ in range(80):
+            if await page.evaluate("document.body.dataset.ready === '1' && !!window.sfcT?.layers?.ready()"):
+                break
+            await advance(page, 100)
+        else:
+            raise RuntimeError('The synthetic chart did not load')
+        await advance(page, 400)
+        await page.evaluate('window.testPosition', POSITION)
+        yield page
+    finally:
+        await context.close()
+
+
+async def click(page, selector):
+    await page.locator(selector).evaluate('(element) => element.click()')
+
+
+async def go_to(page, destination, name=None):
+    if name:
+        await page.evaluate(
+            'spot => window.sfcT.short.open(spot)',
+            dict(lat=destination[0], lon=destination[1], s=name, n=name, id='example-reef'),
+        )
+    else:
+        await page.evaluate(
+            'point => void sfcT.map.fire("click", { latlng: L.latLng(point) })',
+            destination,
+        )
+    await advance(page, 700)
+    await click(page, '#goIt')
+
+
+async def confirm_end(page, check):
+    await go_to(page, DESTINATION)
+    ask = page.locator('#navAsk')
+    await click(page, '#navEnd')
+    dialog = page.get_by_role('alertdialog', name='End navigation?', exact=True)
+    check('end_dialog_has_an_accessible_question', await dialog.count() == 1)
+
+    await advance(page, 600)
+    await click(page, '#navAskQ')
+    check('tapping_the_question_keeps_it_open', await ask.is_visible())
+
+    await click(page, '#navEnd')
+    await page.evaluate("""() => {
+        window.testEscapes = 0;
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape') window.testEscapes++;
+        });
+    }""")
+    await page.keyboard.press('Escape')
+    check('escape_stays_with_the_open_prompt',
+          await ask.is_hidden() and await page.evaluate('window.testEscapes') == 0)
+
+    await click(page, '#navEnd')
+    await page.evaluate("window.testEscapes = 0; location.hash = '#log'")
+    await advance(page, 700)
+    if not await ask.evaluate('(element) => !element.hidden && element.inert'):
+        raise RuntimeError('The Log book did not cover the confirmation prompt')
+    await page.keyboard.press('Escape')
+    delivered = await page.evaluate('window.testEscapes')
+    await page.evaluate("location.hash = '#map'")
+    await advance(page, 700)
+    check('a_covered_prompt_leaves_escape_to_the_page',
+          delivered == 1 and await ask.is_visible())
+
+
+async def end_cleanup(page, check):
+    earlier_watches = set(await page.evaluate('window.testLocationWatches()'))
+    await go_to(page, DESTINATION)
+    course_watches = set(await page.evaluate('window.testLocationWatches()')) - earlier_watches
+    has_marker = await page.evaluate("""point => {
+        sfcT.map.eachLayer(layer => {
+            if (layer instanceof L.CircleMarker && layer.options.pane === 'marks'
+                && layer.getLatLng().equals(point)) window.testDestinationMarker = layer;
+        });
+        return !!window.testDestinationMarker;
+    }""", DESTINATION)
+    if not course_watches or not has_marker:
+        raise RuntimeError('The course did not start a location watch and place a marker')
+    await click(page, '#navEnd')
+    await advance(page, 600)
+    await click(page, '#navAskDo')
+    check('ending_removes_the_destination_marker',
+          await page.evaluate('!sfcT.map.hasLayer(window.testDestinationMarker)'))
+    remaining = await page.evaluate('window.testLocationWatches()')
+    check('ending_releases_the_course_location_watch', course_watches.isdisjoint(remaining))
+
+
+async def undo_change(page, check):
+    await go_to(page, DESTINATION, REEF)
+    if await page.locator('#navName').text_content() != REEF:
+        raise RuntimeError('The named destination was not selected')
+    await go_to(page, REPLACEMENT)
+    check('changing_course_focuses_ok', await page.evaluate('document.activeElement.id') == 'navAskNo')
+    await advance(page, 1100)
+    await click(page, '#navAskDo')
+    check('undo_restores_the_destination_name', await page.locator('#navName').text_content() == REEF)
+
+    await go_to(page, REPLACEMENT)
+    await advance(page, 9000)
+    check('undo_is_still_available_after_nine_seconds',
+          await page.locator('#navAskDo').is_visible())
+
+
+async def change_latitude(page, check):
+    async def destination():
+        return await page.evaluate("""() => {
+            const course = JSON.parse(localStorage.getItem('sfc.navTo'));
+            return course && [course.lat, course.lon];
+        }""")
+
+    await go_to(page, DESTINATION)
+    north_south = (REPLACEMENT[0], DESTINATION[1])
+    await go_to(page, north_south)
+    undo = page.locator('#navAskDo')
+    offered = await undo.is_visible() and await undo.text_content() == 'Undo'
+    changed = await destination()
+    await advance(page, 1100)
+    await click(page, '#navAskDo')
+    check('latitude_only_change_offers_undo',
+          offered and changed == list(north_south) and await destination() == list(DESTINATION))
+
+
+async def touch_undo(page, check):
+    await go_to(page, DESTINATION, REEF)
+    await go_to(page, REPLACEMENT)
+    await advance(page, 1100)
+    name = page.locator('#navName')
+    undo = page.get_by_role('button', name='Undo', exact=True)
+    bounds = await undo.bounding_box()
+    if not bounds or await name.text_content() == REEF:
+        raise RuntimeError('Expected a different destination with Undo available')
+    # Tap the screen at the button center so the browser chooses the hit target.
+    await page.touchscreen.tap(bounds['x'] + bounds['width'] / 2,
+                               bounds['y'] + bounds['height'] / 2)
+    check('touching_undo_restores_the_named_destination',
+          await name.text_content() == REEF and await page.locator('#navAsk').is_hidden())
+
+
+async def change_from_full_map(page, check):
+    await go_to(page, DESTINATION)
+    await click(page, '#navFull')
+    check('full_map_hides_steering_and_shows_back',
+          await page.locator('#navbar').is_hidden() and await page.locator('#navBack').is_visible())
+    await go_to(page, (DESTINATION[0], REPLACEMENT[1]))
+    undo = page.locator('#navAskDo')
+    check('changing_one_coordinate_offers_undo',
+          await undo.is_visible() and await undo.text_content() == 'Undo')
+    check('a_new_course_shows_the_steering_panel',
+          await page.locator('#navbar').is_visible() and await page.locator('#navBack').is_hidden())
+
+
+async def main():
+    assets = offline_assets(Path(__file__).resolve().parents[1] / 'web')
+    results, page_errors = [], []
+
+    def check(name, condition):
+        results.append(bool(condition))
+        print(f"{'PASS' if condition else 'FAIL'} {name}", flush=True)
+
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(args=BROWSER_ARGS)
+        try:
+            for scenario in (confirm_end, end_cleanup, undo_change, change_from_full_map,
+                             change_latitude, touch_undo):
+                async with chart_page(browser, assets, page_errors) as page:
+                    await scenario(page, check)
+        finally:
+            await browser.close()
+    check('no_page_errors', not page_errors)
+    for error in page_errors:
+        print(error)
+    failed = results.count(False)
+    print(f'{results.count(True)} passed, {failed} failed')
+    return int(bool(failed))
+
+
+if __name__ == '__main__':
+    raise SystemExit(asyncio.run(main()))
