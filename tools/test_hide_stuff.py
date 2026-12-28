@@ -109,6 +109,12 @@ async def main():
             if on: check("8_hidden_the_form_starts_fresh_and_names_no_catch", x["recent"] == [] and x["yours"] == [] and x["on"] == "Calico bass" and x["bait"] == "" and x["all"] > 20, x)
             else: check("8_the_form_offers_your_fish_when_they_show", x["recent"] == ["Yellowtail"] and x["yours"] == ["Moonfish"] and x["on"] == "Yellowtail" and x["bait"] == "Sardine", x)
             check(f"8_no_errors_{on}", not pg.errs, pg.errs); await ctx.close()
+        # and a fish saved with one tap: it takes the last bait and method along only while your catches show
+        ROWS = "async () => { const db = await new Promise((ok, no) => { const r = indexedDB.open('sfc'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }), all = await new Promise((ok, no) => { const r = db.transaction('log').objectStore('log').getAll(); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); db.close(); return all.map(e => [e.id, e.species, e.bait, e.method]); }"
+        for on in (False, True):
+            ctx, pg = await page(hide=on, extra=LAST); await openlog(pg); had = [r[0] for r in await pg.evaluate(ROWS)]; await pg.evaluate("document.querySelector('#hlogNew').click()"); await pg.wait_for_selector("#lfMore:visible"); await pg.wait_for_timeout(1500)
+            await pg.locator('#lfSpecies [data-s="Yellowtail"]').first.click(); await pg.wait_for_selector("#svUndo:visible"); await pg.wait_for_timeout(1000); x = [r[1:] for r in await pg.evaluate(ROWS) if r[0] not in had]
+            check(f"8_one_tap_{'while_hidden_brings_no_earlier_bait' if on else 'brings_the_last_bait_while_your_catches_show'}", x == [["Yellowtail", "", ""] if on else ["Yellowtail", "Sardine", "Drift"]], x); await ctx.close()
 
         # Trip Plan: your spots, your catches and your pattern
         ctx, pg = await page(hide=False, marks=[EDGE], log=CALICO, port=0); made = "document.querySelector('#planOut').textContent.replace(/\\s+/g, ' ')"; stamp = "sfcT.plan.stamp()"
@@ -195,9 +201,9 @@ async def main():
         # the older lists, behind Routes, tracks and more
         ctx, pg = await page(); x = await pg.evaluate("['#markList', '#routeList', '#trackList', '#logList'].map(s => document.querySelector(s).textContent)"); check("13_the_older_lists_say_nothing_was_deleted", all("Hidden. Nothing was deleted." in t and "Show my stuff" in t for t in x), x); await ctx.close()
 
-        # Trip Plan's warning times: the app never says "safe" (Kyle), and the margin is an hour
+        # Trip Plan's warning times: the app never says "safe" (Kyle), and "within your margin" sounded like good news (Kyle agreed to these words Dec 28)
         src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "app.js")).read()
-        check("7_the_trip_plan_says_1_hour_margin", "safety margin" not in src and src.count("Within your 1-hour margin") == 2, src.count("Within your 1-hour margin"))
+        n = [src.count(w) for w in ("Less than 1 hour from your trip · ", "Less than 1 hour from this part of your trip · ", "Within your 1-hour margin")]; check("7_the_trip_plan_says_how_near_a_warning_is", "safety margin" not in src and n == [1, 1, 0], n)
         await b.close()
     print(f"\n{passes} passed, {len(fails)} failed" + (f": {', '.join(fails)}" if fails else ""), flush=True); sys.exit(1 if fails else 0)
 

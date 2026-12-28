@@ -28,10 +28,10 @@ SHOTS = os.getenv("AREA_SHOTS")
 NOW = dt.datetime(2026, 12, 11, 20, 15, tzinfo=dt.timezone.utc)
 GENERIC = "limited take: check the CDFW rules for what's allowed"
 
-SPEAR = "limited take: white seabass and pelagic fish by spear only; no hook and line"
+SPEAR = "limited take: white seabass and pelagic fish other than salmon and swordfish, by spear only; no hook and line"
 LOBSTER = "limited take: lobster and pelagic fish only; no calico or sand bass, bottom fish or white seabass"
-OFFSHORE = "limited take: pelagic fish by hook and line or spear, white seabass by spear only, squid by dip net; no calico or sand bass, no bottom fish"
-HOOK = "limited take: fish by hook and line or spear, plus lobster and urchin; nothing else may be taken"
+OFFSHORE = "limited take: pelagic fish by hook and line or spear (no salmon or swordfish by spear), white seabass by spear only, market squid by dip net; no calico or sand bass, no bottom fish"
+HOOK = "limited take: fish by hook and line or spear (no salmon or swordfish by spear), plus lobster and urchin; nothing else may be taken"
 CLOSURE = "Anacapa Island Special Closure"
 LINES = {
     CLOSURE: "special closure: no entry Jan 1–Oct 31 on the north side of West Anacapa, from Portuguese Rock to Frenchy’s Cove, out to 120 ft of water (brown pelicans); no nets or traps in water under 20 ft around the island; check the CDFW rules",
@@ -42,24 +42,24 @@ LINES = {
     "Anacapa Island SMCA": LOBSTER,
     "Anacapa Island FMCA": LOBSTER,
     "Point Dume SMCA": SPEAR,
-    "Abalone Cove SMCA": "limited take: white seabass and pelagic fish by spear only, squid by dip net; no hook and line",
+    "Abalone Cove SMCA": "limited take: white seabass and pelagic fish other than salmon and swordfish, by spear only; market squid by dip net; no hook and line",
     "Arrow Point to Lion Head Point SMCA": "limited take: normal fishing rules, but no lobster, squid or other invertebrates",
     "Blue Cavern Offshore SMCA": OFFSHORE,
     "Lover's Cove SMCA": "limited take: hook and line from the Cabrillo Mole only; no fishing from boats",
-    "Farnsworth Onshore SMCA": "limited take: white seabass and pelagic fish by spear only; marlin, tuna and dorado by trolling; squid by dip net; no other hook and line",
+    "Farnsworth Onshore SMCA": "limited take: white seabass and pelagic fish other than salmon and swordfish, by spear only; marlin, tuna and dorado by trolling; market squid by dip net; no other hook and line",
     "Farnsworth Offshore SMCA": OFFSHORE,
-    "Cat Harbor SMCA": "limited take: fish by hook and line or spear, squid by hook and line, plus lobster and urchin; nothing else may be taken",
+    "Cat Harbor SMCA": "limited take: fish by hook and line or spear (no salmon or swordfish by spear), market squid by hook and line, plus lobster and urchin; nothing else may be taken",
     "Bolsa Bay SMCA": "limited take: finfish by hook and line from shore in marked areas only; no boats, swimming, wading or diving; closed 8 p.m. to 6 a.m.",
     "Upper Newport Bay SMCA": "limited take: fish by hook and line from shore only; no fishing from boats",
     "Crystal Cove SMCA": HOOK,
     "Dana Point SMCA": HOOK,
-    "Swami's SMCA": "limited take: hook and line from shore only; white seabass and pelagic fish by spear; no hook and line from boats",
+    "Swami's SMCA": "limited take: hook and line from shore only; white seabass and pelagic fish other than salmon and swordfish by spear; no hook and line from boats",
     "San Dieguito Lagoon SMCA": "limited take: finfish by hook and line from shore only; no boats, swimming, wading or diving; closed 8 p.m. to 5 a.m.; the reserve’s shoreline is currently closed to the public",
     "San Diego-Scripps Coastal SMCA": "limited take: only anchovy, sardine, Pacific mackerel and jack mackerel, by hook and line",
     "South La Jolla SMCA": "limited take: pelagic fish by hook and line only; no calico or sand bass, bottom fish or white seabass, no spearfishing",
     "Tijuana River Mouth SMCA": "limited take: only anchovy, sardine, Pacific mackerel and jack mackerel, by hand-held dip net; no hook and line",
 }
-FARNSWORTH = "NOAA’s depth grid reads 18 fm on top, but its chart shows 57 ft a fifth of a mile away, and the pinnacles can come shallower still. Inside Farnsworth Offshore SMCA: pelagic fish such as yellowtail and tuna by hook and line or spear, white seabass by spear only, no calico or sand bass, no bottom fish."
+FARNSWORTH = "NOAA’s depth grid reads 18 fm on top, but its chart shows 57 ft a fifth of a mile away, and the pinnacles can come shallower still. Inside Farnsworth Offshore SMCA: pelagic fish such as yellowtail and tuna by hook and line or spear (no salmon or swordfish by spear), white seabass by spear only, market squid by dip net, no calico or sand bass, no bottom fish."
 CORONADO = "Canyon edges in Mexican waters: each person needs a Mexican fishing permit. Check Mexico’s boat and entry paperwork before you cross."
 # The reserve file and the spots before this change (v0.36.47), everything but the wording
 SHAPES = "4c4c757f1e483cdce72190088584df6b02217288498844b48f99713627893c14"

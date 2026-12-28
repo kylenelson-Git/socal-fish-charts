@@ -250,7 +250,7 @@ def allowed(url):
             req = urllib.request.Request(f"https://{host}/robots.txt", headers={"User-Agent": UA})
             with urllib.request.urlopen(req, timeout=30) as r: rp.parse(r.read().decode("utf-8", "replace").splitlines())
         except urllib.error.HTTPError as e:
-            if e.code in (401, 403): rp.disallow_all = True
+            if e.code in (401, 403, 429) or e.code >= 500: rp.disallow_all = True   # refused, or too busy or broken to say: its pages aren't asked for either
             else: rp.allow_all = True        # no robots.txt: no rules
         except Exception as e:  # noqa: BLE001 - can't read the rules: don't read the site this run
             print(f"landings: {host} robots.txt unreadable ({e}); skipping it this run"); rp.disallow_all = True
@@ -317,15 +317,72 @@ def read_source(src, old, today):
     return days
 
 
+# When each site was last asked ("tried") and, while it refuses, since when ("since"): kept in the actions cache beside LAST, and for a site
+# that refuses also in the published file. A site that refuses, or can't be read for any other reason, is asked again after 2 hours, then
+# after as long again as it has been refusing, and at most once a day (plans/fishcount-switch.md).
+RETRY_MIN, RETRY_MAX, SLACK = dt.timedelta(hours=2), dt.timedelta(hours=24), dt.timedelta(minutes=10)   # (the builds land a few minutes either side of the hour)
+
+
+def asked_file(): return os.path.join(os.path.dirname(LAST), "landings_asked.json")
+
+
+def load_asked(old):
+    """Each site's entry: the later of the cache's and the published file's. A push run reads the cache and doesn't save it, so the file can
+    know of a later try, or that the site has answered since."""
+    try:
+        with open(asked_file()) as f: d = json.load(f)
+    except (OSError, ValueError): d = None
+    d = {k: v for k, v in d.items() if isinstance(v, dict)} if isinstance(d, dict) else {}
+    if not isinstance(old, dict): return d
+    for s in old.get("srcs") or []:
+        if not isinstance(s, dict) or not s.get("id"): continue
+        e = {k: s[k] for k in ("since", "tried") if k in s} if s.get("stale") else {"tried": old.get("built")}   # not marked stale: read when the file was made
+        if later(e.get("tried"), (d.get(s["id"]) or {}).get("tried")): d[s["id"]] = e
+    return d
+
+
+def later(a, b):
+    """Whether a is a time that can be right, and after b (or b isn't one)."""
+    now = dt.datetime.now(dt.timezone.utc)
+    if not past(a, now): return False
+    return not past(b, now) or dt.datetime.fromisoformat(a) > dt.datetime.fromisoformat(b)
+
+
+def save_asked(asked):
+    try:
+        os.makedirs(os.path.dirname(LAST) or ".", exist_ok=True)
+        with open(asked_file(), "w") as f: json.dump(asked, f)
+    except OSError as e: print(f"landings: when the count sites were asked couldn't be kept ({e})")
+
+
+def past(s, now):
+    try: return dt.datetime.fromisoformat(s) <= now
+    except (TypeError, ValueError): return False
+
+
+def next_try(e, now):
+    """When a site may be asked again, or None: now. e: its entry above."""
+    try:
+        tried = dt.datetime.fromisoformat(e["tried"]); refusing = tried - dt.datetime.fromisoformat(e.get("since") or e["tried"])
+        t = tried + min(max(refusing, RETRY_MIN), RETRY_MAX) - SLACK
+        return t if tried <= now < t else None
+    except (KeyError, TypeError, ValueError, AttributeError): return None
+
+
 def build(old):
-    today = dt.datetime.now(TZ).date()
+    today = dt.datetime.now(TZ).date(); now = dt.datetime.now(dt.timezone.utc); stamp = now.isoformat(timespec="seconds"); asked = load_asked(old)
     lands, raw, have, srcs, errs = {}, [], {}, [], []
     for src in SOURCES:
-        try: days = read_source(src, old, today)
+        e0 = asked.get(src["id"]); e0 = e0 if isinstance(e0, dict) else {}; wait = next_try(e0, now) if e0.get("since") else None
+        try:
+            if wait: raise ValueError(f"not asked: it has refused since {e0['since']}, and is asked again about {wait:%b %d %H:%M}Z")
+            asked[src["id"]] = {"since": e0["since"] if past(e0.get("since"), now) else stamp, "tried": stamp}; save_asked(asked)   # before the reading: a run cut off here has asked too
+            days = read_source(src, old, today)
+            asked[src["id"]] = {"tried": stamp}; save_asked(asked)
         except Exception as e:  # noqa: BLE001
             errs.append(f"{src['name']}: {e}")
             prev = old_rows(old, src["id"])          # this site's last good days, marked as old in the app
-            if prev: raw += [{**t, "src": src["id"]} for t in prev]; have[src["id"]] = old.get("have", {}).get(src["id"], []); srcs.append({**src, "stale": True})
+            if prev: raw += [{**t, "src": src["id"]} for t in prev]; have[src["id"]] = old.get("have", {}).get(src["id"], []); srcs.append({**src, "stale": True, **asked[src["id"]]})
             continue
         have[src["id"]] = [d for d, _ in days]; srcs.append(src)
         for d, rows in days:
@@ -349,7 +406,7 @@ def build(old):
     used = {l["port"] for l in lands.values() if l["port"]}
     res = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
            "source": "Fish Reports Network", "note": "Dock totals as the landings report them.",
-           "srcs": [{"id": s["id"], "name": s["name"], "url": s["base"] + PAGE, **({"stale": True} if s.get("stale") else {})} for s in srcs],
+           "srcs": [{"id": s["id"], "name": s["name"], "url": s["base"] + PAGE, **{k: s[k] for k in ("stale", "since", "tried") if k in s}} for s in srcs],
            "ports": [{"id": k, **v} for k, v in PORTS.items() if k in used],
            "landings": sorted(lands.values(), key=lambda l: (l["port"] or "zz", l["n"])), "trips": trips_out, "have": have}
     return res, errs
@@ -390,9 +447,30 @@ def counts_on():
     return os.environ.get("SFC_FISH_COUNTS", "1").strip() != "0"
 
 
-def is_paused(raw):
-    try: return json.loads(raw).get("paused") is True
+def marked(raw, key):
+    try: return json.loads(raw).get(key) is True
     except Exception: return False  # noqa: BLE001
+
+
+def is_paused(raw): return marked(raw, "paused")
+
+
+# "held": the counts are on again after a pause and neither site has answered yet, so the file still holds the counts from before the pause.
+# It goes out however old they are, each with its date and without the paused line (check.py). With no file at all, a phone would go back to
+# the copy it saved, which says paused. The first read that works drops the mark, and the ordinary age limits hold again.
+def is_held(raw): return marked(raw, "held")
+
+
+def counts_file(raw):
+    try: d = json.loads(raw)
+    except (TypeError, ValueError): return False
+    return isinstance(d, dict) and (bool(d.get("trips")) or d.get("paused") is True or d.get("held") is True)
+
+
+def last_kept():
+    try:
+        with open(LAST, "rb") as f: return f.read()
+    except OSError: return None
 
 
 def paused():
@@ -410,14 +488,12 @@ def paused():
         old = good(live_copy(20))
         if old: break
     if not (old and old.get("trips")):
-        try:
-            with open(LAST, "rb") as f: kept = good(f.read())
-        except OSError: kept = None
+        kept = good(last_kept())
         if kept and kept.get("trips"): old = kept; print("landings: no counts on the live site; the copy kept by an earlier paused run goes out")
     if old is None:
         old = {"v": 1, "srcs": [], "ports": [], "landings": [], "trips": []}
         print("::warning::landings: fish counts are paused (SFC_FISH_COUNTS is 0), and there's no last copy to carry; an empty file marked paused goes out")
-    old["paused"] = True
+    old["paused"] = True; old.pop("held", None)
     with open(OUT, "w") as f: json.dump(old, f, separators=(",", ":"))
     keep(old)
     newest = max((t.get("d", "") for t in old["trips"]), default="none")
@@ -445,18 +521,34 @@ def main():
         if "--probe" in sys.argv: print("landings: fish counts are paused (SFC_FISH_COUNTS is 0); --probe reads nothing"); return
         paused(); return
     if "--probe" in sys.argv: probe(); return
-    old_raw = live_copy(); old = {}
+    old_raw, old = live_copy(), {}
+    if not counts_file(old_raw): old_raw = last_kept() or old_raw   # our own site didn't answer, or not with the counts
+    waiting = is_paused(old_raw) or is_held(old_raw)
+    if is_held(old_raw) and throttle.reuse(old_raw, "built", OUT, "landings"): return     # (it may hold no trips)
     if old_raw and not is_paused(old_raw) and throttle.reuse(old_raw, "trips", OUT, "landings"): return     # at most one fetch every 2 hours (throttle.py); a paused copy is never reused once the counts are on again
     try: old = json.loads(old_raw) if old_raw else {}
     except ValueError: old = {}
-    if old_raw and is_paused(old_raw): after_pause(old)
+    if counts_file(old_raw) and not is_paused(old_raw):
+        asked, now = load_asked(old), dt.datetime.now(dt.timezone.utc); due = [next_try(asked.get(s["id"]), now) for s in SOURCES]
+        if all(due):   # each site was asked too recently, however old the copy is
+            with open(OUT, "wb") as f: f.write(old_raw)
+            print(f"landings: the count sites aren't asked this run; the copy goes out as it is (next try about {min(due):%b %d %H:%M}Z)"); return
+    if counts_file(old_raw):   # first the last counts, so a run cut off while a site hangs leaves them; with no file they'd leave the app
+        last = json.loads(old_raw)
+        if last.pop("paused", None) is True: last["held"] = True
+        with open(OUT, "w") as f: json.dump(last, f, separators=(",", ":"))
+    if waiting: after_pause(old)
     try: res, errs = build(old)
     except Exception as e:  # noqa: BLE001
         print(f"landings: counts unavailable ({e})")
-        if old_raw and is_paused(old_raw): old = json.loads(old_raw); old.pop("paused", None); json.dump(old, open(OUT, "w"), separators=(",", ":")); print("landings: kept the last copy from the live site, no longer marked paused (the app shows each count's date)"); return
+        if waiting:
+            old.pop("paused", None); old.update(held=True, built=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
+            with open(OUT, "w") as f: json.dump(old, f, separators=(",", ":"))
+            print("landings: kept the counts from before the pause, no longer marked paused (the app shows each count's date)"); return
         if old_raw: open(OUT, "wb").write(old_raw); print("landings: kept the last copy from the live site (the app shows each count's date)"); return
         sys.exit(1)
     for e in errs: print(f"::warning::landings: {e}")
+    if waiting and all(s.get("stale") for s in res["srcs"]): res["held"] = True
     json.dump(res, open(OUT, "w"), separators=(",", ":"))
     keep(res)
     by = {}
