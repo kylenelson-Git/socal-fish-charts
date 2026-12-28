@@ -17,7 +17,7 @@ window.sfcLogPage = (A, H, K) => {
   const SW = Object.assign({ logDetail: false, logIO: false, logPatterns: false, logSpots: false, logFill: false, logPast: false }, (A.CFG && A.CFG.pages) || {});
   const TZ = 'America/Los_Angeles';
   const fDay = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: TZ });
-  const fYear = new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: TZ }), fDayY = x => { const d = new Date(x), y = fYear.format(d); return fDay.format(d) + (y === fYear.format(new Date()) ? '' : ', ' + y); };   // another year's catch says which
+  const fYear = new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: TZ }), withYear = (f, x) => { const d = new Date(x), y = fYear.format(d); return f.format(d) + (y === fYear.format(new Date()) ? '' : ', ' + y); }, fDayY = x => withYear(fDay, x);   // another year's catch says which
   const fKey = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: TZ });
   const fTime = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: TZ });
   // Lucide icons (lucide-static 1.91.0, ISC; the notice is in licenses.html and vendor/LUCIDE-LICENSE.txt), drawn in the text color
@@ -85,7 +85,7 @@ window.sfcLogPage = (A, H, K) => {
       <button type="button" class="hlogcta" data-act="new">${svg(IC.plus, 22)}<span>Log a catch</span></button>
       <button type="button" class="hlogbtn wide" data-act="restore">${svg(IC.restore, 20)}<span>Restore a backup</span></button>
       <p class="hlogsub">New phone? Restore the backup file from your old one.</p></div></div>
-    <p class="hlogmsg" id="hlogMsg" role="status" hidden></p>
+    <div id="hlogMsg" hidden></div>
     <div id="hlogDetail" class="hlogview" hidden></div><div id="hlogIO" class="hlogview" hidden></div>
     <div id="hlogPat" class="hlogview" hidden></div><div id="hlogSpots" class="hlogview" hidden></div>
     <p class="hlognote" id="hlogNote">Your log stays on this phone. Nobody else can see it, not even the developer.</p>`;
@@ -234,8 +234,7 @@ window.sfcLogPage = (A, H, K) => {
     const msg = $('#hlogMsg'), empty = $('#hlogEmpty'), main = $('#hlogMain');
     if (LG.failed || LG.hidden) {
       msg.hidden = false; empty.hidden = true; main.hidden = true;
-      msg.textContent = LG.failed ? 'Can’t read your catch log on this phone: the browser is blocking its storage (private browsing, or the phone is out of space). Nothing was changed. Close the app and open it again; if this stays, check the phone’s storage.'
-        : 'Your log is hidden because Hide my stuff is on. Turn it off in My spots to see your catches.';
+      msg.innerHTML = said(LG.failed ? 'Can’t read your catch log on this phone: the browser is blocking its storage (private browsing, or the phone is out of space). Nothing was changed. Close the app and open it again; if this stays, check the phone’s storage.' : HID);
       drawMs = performance.now() - t0; return;
     }
     msg.hidden = true;
@@ -263,6 +262,12 @@ window.sfcLogPage = (A, H, K) => {
   let logHeard = (LG.catches || []).length > 0 || !!LG.failed, waitDetail = null, waitT = 0;   // fixes-nav: a reload on a catch's details waits for the log to load
   K.undo.push(() => clearTimeout(waitT));
   LG.on(guard(() => { built = null; logHeard = true; if (waitDetail && takeWait()) return; if (mode === 'page') redraw2(); }));
+
+  // left open past midnight, or opened again the next day: "This year", "Last 30 days" and the years on dates are now's at once (a catch's details and Bring in, save out stay still: someone may be in the middle of them)
+  let drawnDay = '';
+  const newDay = guard(() => { if (mode === 'page' && view !== 'detail' && view !== 'io' && document.visibilityState === 'visible' && drawnDay !== fKey.format(new Date())) redraw2(); });
+  const dayT = setInterval(newDay, 60e3); document.addEventListener('visibilitychange', newDay);
+  K.undo.push(() => { clearInterval(dayT); document.removeEventListener('visibilitychange', newDay); });
 
   // ---------- v0.36.0: the page's views (list; a catch's details and Bring in, save out over it; Patterns; My spots) ----------
   let view = 'list', listY = 0, detailId = null;
@@ -301,13 +306,18 @@ window.sfcLogPage = (A, H, K) => {
     return true;
   }
   function redraw2() {
+    drawnDay = fKey.format(new Date());
     if (view === 'list') { draw(); return; }
     drawDue();
     if (view === 'detail') drawDetail(); else if (view === 'io') drawIO(); else if (view === 'pat') drawPat(); else if (view === 'spots') drawSpots();
   }
+  // Hide my stuff is kept through a restart, so every place that says things are hidden has the button that shows them again (a tester's fault, Dec 27: My spots left out the only way to it)
+  const HID = 'Hide my stuff is on, so your spots, routes, tracks and catches don’t show. Nothing was deleted.';
+  const said = t => `<p class="hlogmsg" role="status">${t}</p>${LG.hidden ? '<button type="button" class="hlogcta hlshow" data-act="show">Show my stuff</button>' : ''}`;
+  el.addEventListener('click', guard(ev => { if (!ev.target.closest('[data-act="show"]')) return; LG.show(); built = null; redraw2(); const t = [el.querySelector('.hlogtabs .on'), el.querySelector('.hlogback'), el.querySelector('#hlogDetail .hlogback')].find(b => b && b.getClientRects().length); if (t) t.focus({ preventScroll: true }); }));
   const blocked = box => {   // the log can't be read, or Hide my stuff is on: Patterns and My spots say so (Bring in, save out still works)
     if (!(LG.failed || LG.hidden)) return false;
-    box.innerHTML = `<p class="hlogmsg" role="status">${LG.failed ? 'Can’t read your catch log on this phone: the browser is blocking its storage. Nothing was changed. Restore a backup from Backup if your log is gone.' : 'Hidden because Hide my stuff is on. Turn it off in the map’s My spots to see your log.'}</p>`;
+    box.innerHTML = said(LG.failed ? 'Can’t read your catch log on this phone: the browser is blocking its storage. Nothing was changed. Restore a backup from Backup if your log is gone.' : HID);
     return true;
   };
   const back = `<button type="button" class="hlogback" data-act="back">${svg(IC.left, 20)}<span>Log book</span></button>`;
@@ -328,6 +338,7 @@ window.sfcLogPage = (A, H, K) => {
       const st = history.state, on = !!(H.step && st && st.sfc === 'log' && st.sub === 'detail');
       setView('list'); if (on) history.back(); return;
     }
+    if (LG.hidden) { box.innerHTML = back + said(HID); return; }
     const t = new Date(e.t), info = built && built.info.get(e.id), spot = (info && info.spot) || (e.cond && e.cond.spot && e.cond.spot.n) || '';
     const at0 = LG.hasPos(e), kept = e.obs ? 'conditions only' : e.kept === 'released' ? 'released' : e.kept === 'both' ? 'some released' : 'kept';
     const sub = [fDayY(t), fTime.format(t), spot || (at0 ? '' : 'No position'), kept].filter(Boolean).map(esc).join(' · ');
@@ -353,7 +364,7 @@ window.sfcLogPage = (A, H, K) => {
   });
 
   // ---------- slice 3: Bring in, save out ----------
-  const fMonth = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: TZ });
+  const fMon = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: TZ }), fMonth = x => withYear(fMon, x);
   const armed = { csv: 0, share: 0 }; let armT = 0;
   K.undo.push(() => clearTimeout(armT));
   function ioRow(k, icon, title, line) {
@@ -362,13 +373,13 @@ window.sfcLogPage = (A, H, K) => {
   function drawIO() {
     const es = LG.catches || [], ph = es.filter(e => e.photo).length, mk = (LG.marks || []).length, last = LG.lastBackupAt ? LG.lastBackupAt() : 0;
     let due = false; try { due = !!(LG.backupDue && LG.backupDue()); } catch (e) { due = false; }
-    const csvLine = armed.csv ? `Tap again to export. The file has the exact spot of ${es.length > 1 ? `all ${es.length} catches` : 'your catch'}: anyone you send it to can see them.` : 'Every catch and its conditions, for Excel, Numbers or Google Sheets.';
-    const shLine = armed.share ? `Tap again to make the file. Anyone you send it to will see all ${plural(mk, 'spot')}, with your routes and tracks.` : 'Your spots, routes and tracks as a GPX file, for a chartplotter or another app.';
+    const csvLine = armed.csv ? `Tap again to export. The file has the exact spot of ${LG.hidden ? 'every catch, also while they’re hidden' : es.length > 1 ? `all ${es.length} catches` : 'your catch'}: anyone you send it to can see them.` : 'Every catch and its conditions, for Excel, Numbers or Google Sheets.';
+    const shLine = armed.share ? `Tap again to make the file. Anyone you send it to will see all ${LG.hidden ? 'your spots' : plural(mk, 'spot')}, with your routes and tracks.` : 'Your spots, routes and tracks as a GPX file, for a chartplotter or another app.';
     $('#hlogIO').innerHTML = `${back}<h2 class="hlogbig" tabindex="-1" data-focus>Bring in, save out</h2>
       <div class="hlogcard hlogbk${due ? ' due' : ''}"><div><h3 class="hlsec">Backup</h3>
-        <p class="hlbklast">${last ? `Last backup: ${esc(fMonth.format(new Date(last)))}, ${esc(LG.lastBackup())}` : 'No backup yet'}</p>
+        <p class="hlbklast">${last ? `Last backup: ${esc(fMonth(last))}, ${esc(LG.lastBackup())}` : 'No backup yet'}</p>
         ${due ? '<p class="hlbkdue">Time for a backup.</p>' : ''}
-        <p>A backup now holds ${plural(es.length, 'catch', 'catches')} with ${plural(ph, 'photo')}, ${plural(mk, 'spot')}, ${plural(LG.nRoutes || 0, 'route')} and ${plural(LG.nTracks || 0, 'track')}.</p>
+        <p>${LG.hidden ? 'A backup holds everything, also what’s hidden.' : `A backup now holds ${plural(es.length, 'catch', 'catches')} with ${plural(ph, 'photo')}, ${plural(mk, 'spot')}, ${plural(LG.nRoutes || 0, 'route')} and ${plural(LG.nTracks || 0, 'track')}.`}</p>
         <div class="hlio"><button type="button" class="hlogcta" data-io="backup">${svg(IC.save, 22)}<span>Back up everything</span></button>
         <p class="hlogsub">One file with everything, photos too. Save it to Files or Google Drive.</p></div></div></div>
       <h3 class="hlsec">Bring in</h3>
@@ -500,7 +511,7 @@ window.sfcLogPage = (A, H, K) => {
     stat.sort((a, b) => b.last.localeCompare(a.last) || String(b.m.t || '').localeCompare(String(a.m.t || '')));
     const q = spotQ.trim().toLowerCase(), shown = q ? stat.filter(x => String(x.m.name || '').toLowerCase().includes(q)) : stat;
     const rows = shown.map(x => { const nm = esc(x.m.name || 'Spot'), saved = Date.parse(x.m.t);
-      return `<div class="hlspot"><span class="hlspi" aria-hidden="true">${svg(IC.pin, 22)}</span><span class="hlt"><b>${nm}</b><small>${x.n ? `${x.n} fish · last ${esc(fMonth.format(new Date(x.last)))}` : `No catches yet${isFinite(saved) ? ` · saved ${esc(fMonth.format(new Date(saved)))}` : ''}`}</small></span>
+      return `<div class="hlspot"><span class="hlspi" aria-hidden="true">${svg(IC.pin, 22)}</span><span class="hlt"><b>${nm}</b><small>${x.n ? `${x.n} fish · last ${esc(fMonth(x.last))}` : `No catches yet${isFinite(saved) ? ` · saved ${esc(fMonth(saved))}` : ''}`}</small></span>
         <button type="button" class="hlogbtn" data-go="${x.i}" aria-label="Show ${nm} on the map">Go</button></div>`; }).join('') || '<p class="hlognone">No spot has that name.</p>';
     const keep = document.activeElement && document.activeElement.id === 'hlogSpQ';
     box.innerHTML = `${acts}${ms.length > 8 ? `<label class="hlogq">${svg(IC.search, 20)}<input id="hlogSpQ" type="search" autocomplete="off" enterkeyhint="search" placeholder="Search your ${ms.length} spots" aria-label="Search your spots" value="${esc(spotQ)}"></label>` : ''}
