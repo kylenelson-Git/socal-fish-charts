@@ -19,6 +19,8 @@ CASES = [   # what's on the phone, what's in the file, what's there after it
     ("an_empty_phone_gets_both", [], [REEF, HAZARD], [REEF, HAZARD]),
     ("in_either_order", [], [HAZARD, REEF], [REEF, HAZARD]),
     ("the_one_that_is_missing_comes_back", [REEF], [REEF, HAZARD], [REEF, HAZARD]),
+    ("undated_hazard_beside_dated_reef", [REEF], [no(HAZARD, "t")], [REEF, {**HAZARD, "t": ""}]),
+    ("undated_reef_matches_dated_reef", [REEF], [no(REEF, "t")], [REEF]),
     ("also_when_the_file_holds_only_that_one", [REEF], [HAZARD], [REEF, HAZARD]),
     ("both_there_already", [REEF, HAZARD], [HAZARD, REEF], [REEF, HAZARD]),
     ("renamed_since", [{**REEF, "name": "Cormorant"}], [REEF], [{**REEF, "name": "Cormorant"}]),
