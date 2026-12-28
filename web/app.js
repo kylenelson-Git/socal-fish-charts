@@ -8306,14 +8306,14 @@ const laInputMs = v => { const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(v
   for (let k = 0; k < 2; k++) { const p = laParts(new Date(t)); t += want - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute); } return t; };
 function openForm(ll, src, entry = null, finding = false, fast = false) {   // ll null: no position (yet); finding: GPS has been asked (true, or its answer still to come); fast: a tap on a fish saves it
   if (placing) placing.end(); savedOff(); if (entry && !finding && entry.cond && entry.cond.pend) finding = filling.get(entry.id) || false;   // (its first position may still be on its way; a place set by hand since is never looked for again)
-  const last = store.get('logLast', {});
+  const last = S.hide && !entry ? { unit: store.get('logLast', {}).unit } : store.get('logLast', {});   // Hide my stuff: a new form says nothing about the last catch
   form = { ll, src, entry, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
     obs: !!(entry && entry.obs), seen: entry && entry.seen ? { ...entry.seen } : {},
     count: entry ? entry.count : 1, kept: entry ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb'),
     fast: fast && !entry, fixAt: src === 'gps' && ll && lastFix ? lastFix.t : 0, acc: null };
   // v0.36: Recent (the last five different fish logged, newest first), then Kyle's groups, then "Your fish" (typed ones), Other… and No fish
-  const recent = []; for (const e of catches) if (!e.obs && e.species && !recent.includes(e.species)) { recent.push(e.species); if (recent.length >= LOG_RECENT) break; }
-  const grouped = new Set(LOG_GROUPS.flatMap(g => g[2])), yours = [...new Set(store.get('logSpecies', []))].filter(x => x && !grouped.has(x));
+  const recent = []; for (const e of ownLog()) if (!e.obs && e.species && !recent.includes(e.species)) { recent.push(e.species); if (recent.length >= LOG_RECENT) break; }
+  const grouped = new Set(LOG_GROUPS.flatMap(g => g[2])), yours = S.hide ? [] : [...new Set(store.get('logSpecies', []))].filter(x => x && !grouped.has(x));
   if (form.species && !grouped.has(form.species) && !yours.includes(form.species)) yours.push(form.species);   // an old catch's own name stays
   const chip = s => `<button type="button" data-s="${esc(s)}">${fishImg(s, 30, 'lfart')}${esc(s)}</button>`;
   const grp = (k, h, list) => list.length ? `<div class="lfgrp" data-g="${k}" role="group" aria-label="${esc(h)}"><div class="lfgh">${esc(h)}</div><div class="chips small">${list.map(chip).join('')}</div></div>` : '';

@@ -100,6 +100,15 @@ async def main():
             ctx, pg = await page(hide=on, at=at); await openlog(pg); await pg.evaluate("document.querySelector('#hlogNew').click()"); await pg.wait_for_selector("#lfPos:visible"); await pg.wait_for_timeout(2500); x = await words(pg, "#lfPos")
             check(f"8_the_forms_place_{'does_not_name' if on else 'names'}_the_spot_it_is_at", "32°" in x and ("At " + NAMES[0] in x) is not on and (not on or NAMES[0] not in x), x); await ctx.close()
 
+        # the catch form's fish: "Recent", the fish it starts on, its bait and the names you typed yourself all come from your catches
+        LAST = "localStorage.setItem('sfc.logLast', JSON.stringify({ species: 'Yellowtail', kept: 'released', bait: 'Sardine', method: 'Drift', unit: 'lb' })); localStorage.setItem('sfc.logSpecies', JSON.stringify(['Moonfish']));"
+        FISH = "(() => { const g = k => [...document.querySelectorAll(`#lfSpecies [data-g=${k}] [data-s]`)].map(b => b.dataset.s), on = document.querySelector('#lfSpecies .on'); return { recent: g('recent'), yours: g('yours'), on: on ? on.dataset.s : '', bait: document.querySelector('#lfBait').value, all: document.querySelectorAll('#lfSpecies [data-s]').length }; })()"
+        for on in (False, True):
+            ctx, pg = await page(hide=on, extra=LAST); await openlog(pg); await pg.evaluate("document.querySelector('#hlogNew').click()"); await pg.wait_for_selector("#lfMore:visible"); await pg.wait_for_timeout(1500); await tap(pg, "#lfMore", 1200); x = await pg.evaluate(FISH); await pg.screenshot(path=f"{OUT}/fish-{on}.png")
+            if on: check("8_hidden_the_form_starts_fresh_and_names_no_catch", x["recent"] == [] and x["yours"] == [] and x["on"] == "Calico bass" and x["bait"] == "" and x["all"] > 20, x)
+            else: check("8_the_form_offers_your_fish_when_they_show", x["recent"] == ["Yellowtail"] and x["yours"] == ["Moonfish"] and x["on"] == "Yellowtail" and x["bait"] == "Sardine", x)
+            check(f"8_no_errors_{on}", not pg.errs, pg.errs); await ctx.close()
+
         # Trip Plan: your spots, your catches and your pattern
         ctx, pg = await page(hide=False, marks=[EDGE], log=CALICO, port=0); made = "document.querySelector('#planOut').textContent.replace(/\\s+/g, ' ')"; stamp = "sfcT.plan.stamp()"
         await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(300); await pg.select_option("#port2", label="Point Loma"); await pg.evaluate("document.querySelector('.tabs [data-tab=trip]').click()"); await pg.wait_for_timeout(500)
