@@ -599,8 +599,9 @@ async def main():
             ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=extra, aborts=[f"**/data/{f}"], ready=False, wait=0)
             await pg.wait_for_selector('#line .hfail', timeout=60000); await pg.wait_for_timeout(400)
             h = await pg.evaluate("({ line: document.querySelector('#line .hfail').textContent, again: (b => !!b && !b.hidden && b.offsetHeight >= 44)(document.querySelector('#homeRetry')), port: document.querySelector('#portBtn .hpn').textContent })")
-            await pg.click('#portBtn'); await pg.wait_for_timeout(300); picker = await pg.evaluate("!document.querySelector('#ports').hidden")
-            check(f"if_{f.replace('.', '_')}_doesnt_load_home_says_so_plainly", h["line"] == "Couldn’t load today’s data. The map still works." and h["again"] and h["port"] == want and not picker, {"h": h, "picker": picker})
+            await pg.click('#portBtn'); await pg.wait_for_timeout(300); picker = await pg.evaluate("document.querySelector('#ports').hidden ? 0 : document.querySelectorAll('#portList button').length")   # never an empty list: the harbors' own file came, or nothing opens
+            check(f"if_{f.replace('.', '_')}_doesnt_load_home_says_so_plainly", h["line"] == "Couldn’t load today’s data. The map still works." and h["again"] and h["port"] == want and (picker > 5 if f == "app.json" else picker == 0), {"h": h, "picker": picker})
+            if picker: await pg.click('#portsClose'); await pg.wait_for_timeout(300)
             await pg.unroute(f"**/data/{f}"); await pg.click('#homeRetry')
             await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(800)
             h2 = await pg.evaluate("({ cells: document.querySelectorAll('#line .hcell').length, port: document.querySelector('#portBtn .hpn').textContent, kept: JSON.parse(localStorage.getItem('sfc.homePortName')) })")

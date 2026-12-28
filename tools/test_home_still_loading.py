@@ -64,6 +64,7 @@ function setup() {
     assert.equal(path, 'data/now.json');
     return new Promise((resolve, reject) => fetches.push({ resolve, reject }));
   };
+  const sea = (name, opt) => fetch(`data/${name}.json`, opt);   // (app.js: the ocean data, wherever this site keeps it)
   const homeHook = kind => { if (kind === 'draw') { drawLine(); drawAlert(); } };
 
   /* LOADER */

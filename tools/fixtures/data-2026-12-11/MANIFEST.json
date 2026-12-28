@@ -36,6 +36,10 @@
    "bytes": 989084,
    "sha256": "f021944444136b5af2c52d54fe89cf7238cb7fa78b30b8defd2214b4702962c3"
   },
+  "chart.json": {
+   "bytes": 485300,
+   "sha256": "d4185159ce9d77735ac735a17c4ebbab97b9be3c15fc788b9e03ed0fc2b55404"
+  },
   "curfc.json": {
    "bytes": 486698,
    "sha256": "ffe597321c8cc6840cef516d9ceba1d6adecfe372cb7eeb85ea8f45c459d9b63"

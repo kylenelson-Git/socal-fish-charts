@@ -207,6 +207,7 @@ window.sfcPagesStart = (A, H) => {
       const cards = $('#hsetCards'), secs = []; let cur = null;
       for (const k of kids) {
         if (k === head) continue;
+        if (k.id === 'setTop') { cards.appendChild(k); continue; }   // another site's card: first, with cards of its own (app.js)
         if (k.tagName === 'H2') { cur = { els: [k] }; secs.push(cur); continue; }
         if (k.id === 'setGroup') { cur = { els: [k] }; secs.push(cur); continue; }
         if (cur) cur.els.push(k); else { cur = { els: [k] }; secs.push(cur); }
@@ -252,10 +253,25 @@ window.sfcPagesStart = (A, H) => {
       }));
       for (const [c] of OVER) overMo.observe(c, { attributes: true, attributeFilter: ['hidden'] });
       sundo.push(() => overMo.disconnect());
-      const step = sg(sub => {
+      // ---------- another site's own page (app.js, PAGES: none here): in place of the cards, under the same title bar and Back ----------
+      const h1 = $('#hsetTitle'), word = h1.lastChild; let pg = null, pgName = null, listAt = 0;
+      const title = t => { if (pg) word.nodeValue = t; };
+      const closePage = again => {
+        if (!pg) return; const n = pgName; pg.remove(); pg = pgName = null; word.nodeValue = 'Settings'; el.classList.remove('hsetsub'); A.leftPage(n);
+        if (again) { A.drawTop(); el.scrollTop = listAt; h1.focus({ preventScroll: true }); }
+      };
+      const openPage = name => {
+        if (!A.PAGES.has(name)) { closePage(true); return !!A.SITE.edition; }   // (its script may still come: home.js, 'pages')
+        if (pgName === name) return true;
+        if (!pg) listAt = el.scrollTop; closePage(false); closeOver();
+        pg = document.createElement('div'); pg.id = 'hsetPage'; pg.dataset.page = pgName = name; cards.appendChild(pg); el.classList.add('hsetsub'); el.scrollTop = 0;
+        title(name[0].toUpperCase() + name.slice(1)); A.drawPage(name, pg); h1.focus({ preventScroll: true }); return true;
+      };
+      sundo.push(() => closePage(false));
+      const step = sg((sub, id) => {
         if (sub === 'card') return !!over();
-        if (closing) { closing = false; if (over()) { H.step('card'); return true; } return !sub; }   // another card opened before the step back landed: it stays, with a step of its own
-        closeOver(); return !sub; });
+        if (closing) { closing = false; if (over()) { H.step('card'); return true; } return sub === 'page' ? openPage(id) : (closePage(true), !sub); }   // another card opened before the step back landed: it stays, with a step of its own
+        closeOver(); if (sub === 'page') return openPage(id); closePage(true); return !sub; });
       window.sfcSetUp = () => !gone && !el.hidden; sundo.push(() => { window.sfcSetUp = null; });
       // ---------- showing (pages.js's show asks, inside home.js's router) ----------
       const show = sg(from => {
@@ -266,9 +282,9 @@ window.sfcPagesStart = (A, H) => {
         setTimeout(sg(() => { up = !!over(); if (up && !el.hidden && !onStep()) H.step('card'); }), 0);   // a card that was open before (What's new after an update) gets its step too, once the router is done
         return true;
       });
-      const hide = sg(() => { if (!el.hidden) { el.hidden = true; closing = false; setUnder(false); closeOver(); } });   // (hidden first: a card closed by leaving takes no step back)
+      const hide = sg(() => { if (!el.hidden) { el.hidden = true; closing = false; setUnder(false); closeOver(); closePage(false); } });   // (hidden first: a card closed by leaving takes no step back)
       if (window.sfcT) window.sfcT.setpage = { uninstall: () => off(new Error('test: the Settings page taken out')), get up() { return !gone && !el.hidden; } };
-      return { show, hide, step, covers: () => !gone && !el.hidden, el, off };
+      return { show, hide, step, title: sg(title), covers: () => !gone && !el.hidden, el, off };
     } catch (e) { off(e); return null; }
   }
   // ---------- the Groups page (spec: "Groups and Settings pages: the requirement", Groups 1 to 4 and 8 to 12; Kyle Dec 14, 9:52 AM; layout A, 11:46 AM) ----------
@@ -401,7 +417,7 @@ window.sfcPagesStart = (A, H) => {
   function drawNone(k) {   // a card opened on a part that has nothing to show right now says so, in its words
     const body = cardsWere && cardsWere[k]; if (!body) return;
     const none = body.querySelector('.hcnone'), any = [...body.children].some(el => el !== none && !el.hidden);
-    none.hidden = any; if (!any) none.textContent = body.closest('.hcard').querySelector('.hcsum').textContent || 'Nothing to show right now.';
+    none.hidden = any; if (!any) none.textContent = (k === 'now' && A.noSea()) || body.closest('.hcard').querySelector('.hcsum').textContent || 'Nothing to show right now.';
   }
   // the old panel's colors for a dark page: app.css's Night rules, read from the page's own stylesheet and applied under the page
   // (same order and weight as the originals), so every part keeps its contrast without a second copy of app.css to keep in step
@@ -498,14 +514,14 @@ window.sfcPagesStart = (A, H) => {
   }
   function drawBait() {
     const b = A.baitHead();
-    if (!b) { setCard('bait', line('', state() === 'loading' ? 'Loading…' : 'Bait report didn’t load'), ''); return; }
+    if (!b) { setCard('bait', line('', state() === 'loading' ? 'Loading…' : A.noSea('bait') || 'Bait report didn’t load'), ''); return; }
     if (b.none) { setCard('bait', line('', 'No bait report near this harbor'), ''); return; }
     const old = b.at != null && Date.now() - b.at > 18 * 36e5;
     setCard('bait', line('', b.txt[0].toUpperCase() + b.txt.slice(1)) + `<span class="hcsub${old ? ' old' : ''}">${esc(b.name)}, as of ${esc(b.when)}</span>`, '');
   }
   function drawCounts() {
     const c = A.landHead();
-    if (!c) { setCard('counts', line('', state() === 'loading' ? 'Loading…' : 'Counts didn’t load'), ''); return; }
+    if (!c) { setCard('counts', line('', state() === 'loading' ? 'Loading…' : A.noSea('landings') || 'Counts didn’t load'), ''); return; }
     if (c.off) { setCard('counts', line('', 'Counts are off in Layers'), ''); return; }
     if (c.pausedOnly) { setCard('counts', line('', 'Fish counts are paused'), ''); return; }   // the switch is off, and there were no last counts to keep
     if (c.none) { setCard('counts', line('', 'No landing near this harbor'), ''); return; }
@@ -517,7 +533,7 @@ window.sfcPagesStart = (A, H) => {
     setCard('offline', part ? `<span class="hcline old">Map partly saved</span><span class="hcsub">${(rec.n - rec.failed).toLocaleString('en-US')} of ${rec.n.toLocaleString('en-US')} map tiles, ${esc(A.whenTxt(rec.at))}</span>` : ok ? line('', 'Map saved') + `<span class="hcsub">${esc(A.whenTxt(rec.at))}, ${rec.nm} nm</span>` : `<span class="hcline old">Map not saved</span><span class="hcsub">Save it on Wi-Fi before a trip</span>`, '');
   }
   function drawChart() {
-    if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : BAD), ''); return; }
+    if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : A.noSea() || BAD), ''); return; }
     const t = A.tempsLook();
     setCard('chart', line('', t ? `Temps ${A.lab(t.day)}${A.tempsBlend() ? ' · blend' : ''}` : 'Temperatures') + `<span class="hcsub${t && t.stale ? ' old' : ''}">${t ? A.daysOld(t.days).replace(/^t/, 'T') : 'Buoys and satellites'}</span>`, '');
   }
@@ -577,8 +593,8 @@ window.sfcPagesStart = (A, H) => {
   });
 
   if (window.sfcT) window.sfcT.pages = { get mode() { return mode; }, draw, toggle: (k, on) => toggle(k, on), uninstall: () => fail(new Error('test: pages taken out')), on: ON };
-  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) return LOG.step(sub, id); if (s === 'groups' && GRP) return GRP.step(sub, id); if (s === 'settings' && SET) return SET.step(sub); return !sub; });   // a back or forward step inside the Log book page (home.js); false: that step's screen can't be shown
-  return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode, step };
+  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) return LOG.step(sub, id); if (s === 'groups' && GRP) return GRP.step(sub, id); if (s === 'settings' && SET) return SET.step(sub, id); return !sub; });   // a back or forward step inside the Log book page (home.js); false: that step's screen can't be shown
+  return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode, step, title: t => { if (SET) SET.title(t); } };
 
   } catch (e) { uninstall(); throw e; }   // (home.js logs it and goes on without pages)
 };
