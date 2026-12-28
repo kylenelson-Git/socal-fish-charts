@@ -130,8 +130,12 @@ async def main():
                 if f(d): return d
                 await pg.wait_for_timeout(150)
             return await read(pg)
-        async def clock(pg, t): await pg.clock.set_system_time(t); await pg.evaluate("window.sfcHome('draw')"); await pg.wait_for_timeout(250); return await read(pg)
-        async def harbor(pg, n, ms=450): await pg.evaluate("i => { const s = document.querySelector('#port'); s.value = i; s.dispatchEvent(new Event('change', { bubbles: true })); }", str(PI[n])); await pg.wait_for_timeout(ms); return await until(pg, lambda d: 'Loading' not in str(d))
+        async def drawn(pg, ms, name=None):   # the page's own timer, so a redraw asked for before it has been done, however slow the machine; with a harbor's name, until Home says it
+            for _ in range(60):
+                if await pg.evaluate("([ms, n]) => new Promise(ok => setTimeout(() => ok(!n || document.querySelector('#portBtn .hpn').textContent === n), ms))", [ms, name]): return
+                ms = 100
+        async def clock(pg, t): await pg.clock.set_system_time(t); await pg.evaluate("window.sfcHome('draw')"); await drawn(pg, 250); return await read(pg)
+        async def harbor(pg, n, ms=450): await pg.evaluate("i => { const s = document.querySelector('#port'); s.value = i; s.dispatchEvent(new Event('change', { bubbles: true })); }", str(PI[n])); await drawn(pg, ms, n); return await until(pg, lambda d: 'Loading' not in str(d))   # (Home draws the harbor's name and its numbers together: until the name is there, a slow machine still shows the last harbor)
         near_lat = lambda n: round(PORTS[PI[n]]["lat"] + 3 / 60 * math.cos(math.radians(PORTS[PI[n]].get("out", 240))), 4)
         cells = lambda d, k: d[k]["cells"] if d.get(k) else None
 

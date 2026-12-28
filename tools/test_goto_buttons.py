@@ -84,6 +84,12 @@ async def main():
             await pg.tap('#ndSpot'); await pg.wait_for_timeout(500); t = await pg.evaluate("document.querySelector('#sfPos').textContent"); s = await st(pg); check("1_save_spot_opens_its_card_at_the_boat", await see(pg, '#spotForm') and "33° 26.670′ N" in t and "GPS" in t, t); check("1_they_step_aside_for_a_card", not s["shown"], s["shown"])
             await pg.tap('#sfClose'); s = await st(pg); check("1_back_from_the_spot_card", both(s) and "navdash" in s["cls"], s["shown"]); check("1_no_errors", not pg.errs, pg.errs); await ctx.close()
 
+        async def s_habit():   # Undo never lies where Log catch or Save spot was: a second tap from habit took the fish away (second bug hunt, Dec 25)
+            for vp in ((320, 568), (375, 667), (390, 844), (430, 932), (568, 320), (844, 390)):
+                ctx, pg = await page(vp); s = await st(pg); await pg.tap('#ndCatch'); await drawn(pg); await pg.tap('#lfSpecies .lfgrp:not([data-g=recent]) button[data-s="Yellowtail"]'); await until(pg, "document.querySelector('#logForm').hidden && !document.querySelector('#savedCard').hidden"); await drawn(pg)
+                hit = await pg.evaluate("rs => rs.map(r => [.05, .25, .5, .75, .95].flatMap(x => [.1, .5, .9].map(y => document.elementFromPoint(r[0] + (r[2] - r[0]) * x, r[1] + (r[3] - r[1]) * y))).filter(e => e && e.closest('#svUndo')).length)", s["boxes"])
+                check(f"2_undo_is_not_where_the_two_buttons_were_{vp[0]}", both(s) and await see(pg, '#svUndo') and hit == [0, 0], [hit, s["boxes"], await pg.evaluate("[...document.querySelectorAll('#savedCard .svbtns button')].map(b => { const r = b.getBoundingClientRect(); return [b.id, r.left, r.top, r.right, r.bottom]; })")]); await ctx.close()
+
         async def s_double():   # the second half of a double tap saves nothing
             for vp in ((390, 844), (320, 568), (568, 320)):
                 ctx, pg = await page(vp); s = await st(pg); n = f"2_{vp[0]}"
@@ -106,7 +112,7 @@ async def main():
             await pg.evaluate("document.querySelector('#fbForm').hidden = false"); s = await st(pg); check("3_aside_for_a_form", not s["shown"], s["shown"]); await pg.evaluate("document.querySelector('#fbForm').hidden = true"); s = await st(pg); check("3_and_back", both(s), s["shown"])
             await pg.evaluate("window.__gpsErr(2)"); await pg.clock.fast_forward(60000); await press(pg, '#ndSpot', 1200) if both(s) else None; s = await st(pg); check("3_aside_for_placing_the_pin", "placing" in s["cls"] and not s["shown"], [s["cls"], s["shown"]]); await press(pg, '#plCancel') if "placing" in s["cls"] else None; await fix(pg, *A); s = await st(pg); check("3_back_after_the_pin", both(s), s["shown"])
             await pg.evaluate("location.hash = 'settings'"); await pg.wait_for_timeout(700); r = await pg.evaluate("(() => { const e = document.querySelector('#ndAct'); return !!e && (!!e.closest('[inert]') || !e.checkVisibility()); })()"); check("3_a_page_puts_them_out_of_reach", r); await pg.evaluate("location.hash = 'map'"); await pg.wait_for_timeout(700)
-            await press(pg, '#ndCatch', 800) if await see(pg, '#ndCatch') else None; f = await see(pg, '#logForm'); await pg.evaluate("document.querySelector('#navEnd').click()"); s = await st(pg); check("3_go_to_ended_under_the_form", f and await see(pg, '#logForm') and not s["shown"] and "navdash" not in s["cls"])
+            await press(pg, '#ndCatch', 800) if await see(pg, '#ndCatch') else None; f = await see(pg, '#logForm'); await pg.evaluate("document.querySelector('#navEnd').click()"); await pg.wait_for_timeout(600); await pg.evaluate("document.querySelector('#navAskDo').click()"); s = await st(pg); check("3_go_to_ended_under_the_form", f and await see(pg, '#logForm') and not s["shown"] and "navdash" not in s["cls"])
             await pg.evaluate("document.querySelector('#lfClose').click()"); s = await st(pg); check("3_then_the_plain_map", not s["shown"] and not s["nav"] and await see(pg, '#btnCatch') and await see(pg, '#btnSpot'), s["shown"]); check("3_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_sizes(vp):   # every screen, with whatever else Go To's screen can hold
@@ -119,7 +125,9 @@ async def main():
 
         async def s_wind(vp):   # above the wind's hours (which the lowest screens leave out under the big screen, as before)
             for wide in (False, True):
-                n = f"5_{vp[0]}x{vp[1]}{'_wide_letters' if wide else ''}"; ctx, pg = await page(vp, wind=True, wide=wide); s = await st(pg, 700); await shot(pg, n + "_wind"); check(f"{n}_the_hours_show", s["wx"] == (vp[1] > 360), s["wx"]); fits(f"{n}_wind", s)
+                n = f"5_{vp[0]}x{vp[1]}{'_wide_letters' if wide else ''}"; ctx, pg = await page(vp, wind=True, wide=wide)
+                await pg.evaluate("(() => { const e = document.querySelector('#wxSlider'); e.value = 12; e.dispatchEvent(new Event('input', { bubbles: true })); })()")   # under the big screen the hours show when the map isn't at now (the rest is folded behind the Forecast button, Kyle, Dec 25)
+                s = await st(pg, 700); await shot(pg, n + "_wind"); check(f"{n}_the_hours_show", s["wx"] == (vp[1] > 360), s["wx"]); fits(f"{n}_wind", s)
                 if vp[1] > 360: r = await pg.evaluate("(() => { const e = document.querySelector('#wxPlay'), b = e.getBoundingClientRect(), h = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!h && e.contains(h); })()"); check(f"{n}_the_hours_in_reach", r)
                 await pg.evaluate("document.querySelector('#btnTrack').click()"); await pg.wait_for_timeout(500); await quiet(pg); s = await st(pg); await shot(pg, n + "_wind_recording"); fits(f"{n}_wind_recording", s); check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
@@ -208,7 +216,7 @@ async def main():
             ctx, pg = await page(); w = await pg.evaluate("(document.querySelector('#ndAct') || document.body).innerText"); check("8_no_words_about_going", 'Log catch' in w and not re.search(r'\b(go|no-go|safe)\b', w, re.I), w[:200])
             h = await pg.evaluate("[...document.querySelectorAll('#ndAct button')].map(b => [b.type, b.getAttribute('aria-label') || b.innerText.replace(/\\s+/g, ' ').trim()])"); check("8_said_aloud_as_written", h == [["button", "Log catch"], ["button", "Save spot"]], h); await ctx.close()
 
-        jobs = [(f.__name__, f, ()) for f in (s_do, s_double, s_when, s_safe, s_more, s_low, s_target, s_follow, s_looks, s_review)] + [(f.__name__, f, (vp,)) for f in (s_sizes, s_wind, s_anchor) for vp in SIZES]; sem = asyncio.Semaphore(3)
+        jobs = [(f.__name__, f, ()) for f in (s_do, s_habit, s_double, s_when, s_safe, s_more, s_low, s_target, s_follow, s_looks, s_review)] + [(f.__name__, f, (vp,)) for f in (s_sizes, s_wind, s_anchor) for vp in SIZES]; sem = asyncio.Semaphore(3)
         async def run(name, f, a):
             if ONLY and name not in ONLY: return
             async with sem:

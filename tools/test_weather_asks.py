@@ -86,7 +86,7 @@ window.fetch = async (input, opts) => {
 HOOK = """wx:{load,loadForecast,loadMarine,loadAlerts,loadLive,planForecast,freshWind,
     refreshAll,setPort,renderMarine,portZones,store,get ports(){return SP.ports},
     get live(){return LIVE},get at(){return alertsAt},get tried(){return alertsTried},
-    get failed(){return alertsFailed},get last(){return fcLast},get busy(){return refreshing}},"""
+    get failed(){return alertsFailed},get last(){return fcOkAt?{key:fcTried}:null},get busy(){return refreshing}},"""
 
 
 async def route(r):

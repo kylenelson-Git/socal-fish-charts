@@ -16,7 +16,7 @@ setInterval(async () => {   // alarms that are due
   try { for (const [id, { st }] of env.CREW.objs) if (st.alarm != null && st.alarm <= Date.now()) await env.CREW.get(id).alarm().catch(() => {}); } finally { busy = false; }
 }, 200);
 const send = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   try {
     if (req.url.startsWith('/__clock')) { skew += (+new URL(req.url, 'http://x').searchParams.get('days') || 0) * 864e5; send(res, 200, { skewDays: skew / 864e5 }); return; }
     if (req.url === '/__dump') {
@@ -31,4 +31,8 @@ http.createServer(async (req, res) => {
     const r = await worker.fetch(new Request('https://api.local' + req.url, { method: req.method, headers, body: ['GET', 'HEAD', 'OPTIONS', 'DELETE'].includes(req.method) ? undefined : Buffer.concat(chunks) }), env);
     res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(Buffer.from(await r.arrayBuffer()));
   } catch (e) { res.writeHead(500); res.end(String(e)); }
-}).listen(port, '127.0.0.1', () => console.log(`group server on http://127.0.0.1:${port}`));
+});
+// Node closes a connection that was idle for 5 seconds. A test's next call could go out on it at that very moment: ECONNRESET, no answer for the page, and the
+// test waited until its time ran out (test_v230_chat.py, Dec 26, 2026). Here connections stay open until the server stops.
+server.keepAliveTimeout = 0;
+server.listen(port, '127.0.0.1', () => console.log(`group server on http://127.0.0.1:${port}`));

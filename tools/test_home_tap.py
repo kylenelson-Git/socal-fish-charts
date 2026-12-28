@@ -115,7 +115,8 @@ async def main():
                 await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(900)
                 tags = await pg.evaluate("[...document.querySelectorAll('.lml')].map(e => e.innerText.replace(/\\s+/g, ' ').trim()).filter(t => / · (Sun|Mon|Tue|Wed|Thu|Fri|Sat|Dec \\d+)$/.test(t))")
                 bare = [t for t in tags if not t[-1].isdigit()]; check(f"7_fish_counts_on_the_map_{days}_days_on", len(tags) > 0 and (len(bare) == 0 if old else len(bare) == len(tags)), tags)
-                await pg.evaluate("document.querySelector('#modes [data-mode=wind]').click()"); await pg.wait_for_timeout(1200)
+                await pg.evaluate("document.querySelector('#modes [data-mode=wind]').click()"); await pg.wait_for_timeout(1200); fold = await pg.evaluate("document.querySelector('#btnFc').innerText.replace(/\\s+/g, ' ')"); check(f"7_the_folded_wind_{days}_days_on", ("Wed Dec 16" in fold and "Old forecast" in fold) if old else fold.startswith("From Fri") and "Now" not in fold, fold)
+                await pg.evaluate("document.querySelector('#btnFc').click()"); await pg.wait_for_timeout(400)   # the wind's hours are folded behind the Forecast button
                 lab = await pg.evaluate("document.querySelector('#wxLabel').innerText"); ds = await pg.evaluate("[...document.querySelectorAll('#wxDays span')].map(e => e.innerText)"); fits = await pg.evaluate("(() => { const e = document.querySelector('#wxLabel'); return e.scrollWidth <= e.clientWidth; })()")
                 check(f"7_the_wind_view_{days}_days_on", (lab == "Wed Dec 16, 11 AM · old forecast" and len(ds) > 0 and all(d.startswith("Dec ") for d in ds)) if old else (lab.startswith("Mon ") and "Tue" in ds and "Dec" not in lab), [lab, ds]); check(f"7_the_wind_bars_words_fit_{days}_days_on", fits, lab)
                 if old: await pg.screenshot(path=SHOTS + "readings-w7-wind.png") if SHOTS else None

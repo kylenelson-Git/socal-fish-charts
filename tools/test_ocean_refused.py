@@ -282,6 +282,24 @@ def joined(f):
     assert asked and "Forecasts checked" in msg.replace("Warnings and forecasts", "Forecasts"), (asked, msg)
 
 
+def catch_waits(f):
+    """A catch saved while the day was missing keeps waiting, and gets that day's water when a retry brings it."""
+    read = "sfcT.DB.all().then(l => l.find(e => e.id === 'c-sample').cond)"
+    f.p.evaluate("""t => sfcT.DB.put({id: 'c-sample', t, species: 'Calico bass', lat: 33.2, lon: -117.82, src: 'gps',
+      cond: {pend: true}})""", (NOW - dt.timedelta(minutes=5)).isoformat())
+    f.p.reload()
+    f.settle()
+    f.advance(20000)
+    waiting = f.p.evaluate(read)
+    f.answer = 11
+    f.advance(10000)
+    f.p.clock.run_for(50000)
+    f.settle()
+    got = f.p.evaluate(read)
+    assert f.p.evaluate("!!sfcT.D") and waiting == {"pend": True}, waiting
+    assert "pend" not in got and got["sst"]["f"] == 67, got
+
+
 def harbor_recovery(f):
     f.answer = 11
     f.advance(30000)
@@ -367,7 +385,7 @@ def main():
     cases = [(first_refresh, 503), (fresh_refresh, "offline"), (open_card, 10),
              (chart, 503), (late_chart, "slow_chart"), (schedule, 503), (background, "offline"), (timeout, "hang"), (manual, 503)]
     cases += [(harbor_recovery, x) for x in ("ports_empty", "ports_503", "ports_error", "ports_wrong")]
-    cases += [(late_harbors, "ports_late"), (choices, "two_ports"), (joined, "two_ports")]
+    cases += [(late_harbors, "ports_late"), (choices, "two_ports"), (joined, "two_ports"), (catch_waits, 503)]
     cases += [(test, start) for test in (saved_first, live_first) for start in ("hang", 503)]
     cases += [(blank_day, "null"), (blank_day, "empty_day"), (blank_chart, "empty_chart")]
     failures = []

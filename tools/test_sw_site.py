@@ -140,7 +140,8 @@ async def right_files(b):   # a delivery server that still hands out one old fil
 
 async def the_sums_line(b):   # tools/app_sums.py writes the line when the app is sent out
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); d = tempfile.mkdtemp(); w = os.path.join(d, "web"); shutil.copytree(os.path.join(root, "web"), w, ignore=shutil.ignore_patterns("tiles", "data", "ocr")); run = lambda *more: subprocess.run([sys.executable, os.path.join(root, "tools/app_sums.py"), w, *more], capture_output=True, text=True); read = lambda: open(os.path.join(w, "sw.js"), encoding="utf-8").read()
-    src = read(); check("the_sums_line_is_there_once_and_empty", src.count("\n" + SUMS + "\n") == 1, src.count(SUMS)); r = run(); a = read(); m = re.search(r"^const SUMS = (\{.+\});$", a, re.M); sums = json.loads(m.group(1)) if m else {}
+    src = read(); there = len(re.findall(r"^const SUMS = \{.*\};$", src, re.M)); src = re.sub(r"^const SUMS = \{.*\};$", SUMS, src, flags=re.M); check("the_sums_line_is_there_once", there == 1, there); open(os.path.join(w, "sw.js"), "w", encoding="utf-8").write(src)   # (filled in already when the gate tests the packed code as it goes out)
+    r = run(); a = read(); m = re.search(r"^const SUMS = (\{.+\});$", a, re.M); sums = json.loads(m.group(1)) if m else {}
     files = [f for x in re.findall(r"const (?:FISH|FILES) = \[(.*?)\]", src, re.S) for f in re.findall(r"'([^']+)'", x)]; want = {f for f in files if f.endswith((".js", ".css", ".html"))}
     check("every_code_file_and_page_has_one", r.returncode == 0 and want and set(sums) == want, [r.returncode, r.stderr[-200:], sorted(set(sums) ^ want)[:6]]); check("each_is_right", sums and all(hashlib.sha256(open(os.path.join(w, f), "rb").read()).hexdigest() == h for f, h in sums.items()))
     check("nothing_else_changes", bool(m) and a.replace(m.group(0), SUMS) == src); run(); check("a_second_run_changes_nothing", read() == a and bool(m))

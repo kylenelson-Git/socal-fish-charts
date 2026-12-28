@@ -21,7 +21,7 @@ iso = lambda t: t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00")
 
 class Net:
     """a made-up Weather Service and tide service; .up False: no signal at all (the app's own data files don't come either)"""
-    def __init__(s): s.now, s.up, s.nws, s.tides, s.kn, s.wind, s.calls = FIX, True, True, True, lambda t: 6, None, []
+    def __init__(s): s.now, s.up, s.nws, s.tides, s.kn, s.wind, s.calls, s.hold = FIX, True, True, True, lambda t: 6, None, [], None
     def n(s, part): return sum(part in u for u in s.calls)
     async def h(s, r):
         u = r.request.url
@@ -33,6 +33,7 @@ class Net:
             J = lambda j: r.fulfill(json=j, headers={"Access-Control-Allow-Origin": "*"})
             nws, tide = "api.weather.gov" in u, "product=predictions" in u
             if nws or tide: s.calls.append(u)
+            if s.hold and s.hold[0] in u: await s.hold[1].wait()   # an answer still on its way
             if not s.up or (nws and not s.nws) or (tide and not s.tides) or not (nws or tide): return await r.abort()
             if "/alerts/active" in u: return await J({"type": "FeatureCollection", "updated": iso(s.now), "features": []})
             if "/points/" in u: return await J({"properties": {"forecastGridData": "https://api.weather.gov/gridpoints/SGX/1,1"}})
@@ -110,7 +111,7 @@ async def main(more=False):   # more: the two parts test_wake_month.py runs
               for (let i = 0; i < d.length; i += 4 * 97) if (d[i + 3] > 120 && d[i + 3] < 220) { if (d[i + 1] > d[i] && d[i + 1] > d[i + 2]) o.calm++; else if (d[i] > d[i + 1] + 40) o.gale++; } } return o; }"""
             look = lambda: pg.evaluate("document.querySelector('#wxLabel').innerText"); a, px = await look(), await pg.evaluate(PX); check("4_at_first_calm_and_now", "Fri" in a and "now" in a and px["calm"] > 50 and px["gale"] == 0, [a, px])
             all_new = lambda px: px["gale"] > 50 and px["calm"] == 0
-            net.up = False; await later(pg, net, LA(12, 5, 30)); a, px = await look(), await pg.evaluate(PX); check("4_left_open_the_colors_and_the_label_move_on_together", a == "Sat 5 AM · now" and all_new(px), [a, px])
+            net.up = False; await later(pg, net, LA(12, 5, 30)); a, px = await look(), await pg.evaluate(PX); check("4_left_open_the_colors_and_the_label_move_on_together", a == "Sat 5 AM · forecast from Fri" and all_new(px), [a, px])
             await shot(pg, "readings-w4-wind.png"); await ctx.close()
             net.up = True; ctx = await phone(net); pg = await opened(ctx, net, LA(11, 13)); await go(pg, "map"); await pg.wait_for_timeout(700); await pg.evaluate("document.querySelector('#modes [data-mode=wind]').click()"); await pg.wait_for_timeout(1500)
             net.up = False; await pg.clock.set_system_time(LA(12, 5, 30)); await pg.touchscreen.tap(120, 430); await pg.wait_for_timeout(700)   # tapped before the half-minute check
@@ -148,7 +149,7 @@ async def main(more=False):   # more: the two parts test_wake_month.py runs
             net.up = False; await later(pg, net, FIX + H(9.5)); check("6_still_there_11_hours_later", await pg.evaluate(TAGS) == n, await pg.evaluate(TAGS))
             await go(pg, "plan"); await pg.wait_for_timeout(400); facts = await pg.evaluate("document.querySelector('#nowFacts').innerText"); check("6_and_on_plan_with_their_age", "Waves" in facts and "h old" in facts, facts)
             await later(pg, net, FIX + H(17)); facts = await pg.evaluate("document.querySelector('#nowFacts').innerText"); qc = await pg.evaluate("document.querySelector('#qcNote').innerText"); check("6_18_hours_old_isnt_plans_conditions_now", facts.strip() == "" and "over 12 hours old" in qc, [facts, qc[:120]])
-            await go(pg, "map"); await pg.wait_for_timeout(500); check("6_or_the_wind_views", await pg.evaluate(TAGS) == 0, await pg.evaluate(TAGS)); check("6_where_the_forecast_still_shows", "now" in await pg.evaluate("document.querySelector('#wxLabel').innerText") and await pg.evaluate("document.querySelectorAll('.leaflet-wind-pane canvas').length") > 0)
+            await go(pg, "map"); await pg.wait_for_timeout(500); check("6_or_the_wind_views", await pg.evaluate(TAGS) == 0, await pg.evaluate(TAGS)); check("6_where_the_forecast_still_shows", "forecast from Fri" in await pg.evaluate("document.querySelector('#wxLabel').innerText") and await pg.evaluate("document.querySelectorAll('.leaflet-wind-pane canvas').length") > 0)
             await shot(pg, "readings-w6-wind.png"); await go(pg, "home"); await pg.wait_for_timeout(400); w = await pg.evaluate(CELL, "Waves"); check("6_or_homes", "Over 12 h old" in w, w); check("6_no_errors", not pg.errs, pg.errs); await ctx.close()
             net = Net(); net.nws = False; ctx = await phone(net, 3); pg = await opened(ctx, net, FIX); await go(pg, "plan"); await pg.wait_for_timeout(400); net.up = False; await wake(pg, net, FIX + H(24)); facts = await pg.evaluate("document.querySelector('#nowFacts').innerText")
             check("6_woken_a_day_later_with_no_signal", facts.strip() == "", facts); await ctx.close()
@@ -180,11 +181,43 @@ async def main(more=False):   # more: the two parts test_wake_month.py runs
             net = Net(); net.files = []; ports = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "data-2026-12-11", "spots.json")))["ports"]; ctx = await phone(net, next(i for i, q in enumerate(ports) if q.get("mx"))); pg = await opened(ctx, net, FIX)
             pg.on("request", lambda r: net.files.append(r.url)); await go(pg, "plan"); await pg.wait_for_timeout(500); await wake(pg, net, FIX + H(20)); say = await card(pg, "wind"); now = await pg.evaluate(STRIP); net.files.clear()
             await pg.evaluate("document.querySelector('[data-card=wind] .hcbtn').click()"); await pg.wait_for_timeout(900)
-            check("1_in_ensenada_the_tap_asks_for_the_wind_map_again", "Tap to load a new one" in say and sum("data/wind.json" in u for u in net.files) == 1 and net.n("/gridpoints/") + net.n("/zones/") == 0, [say, net.files]); check("1_and_its_strip_starts_from_now", now and now[0][:2] == ["Sat", "10a"], now[:2])
+            check("1_in_ensenada_the_tap_asks_for_the_wind_map_again", "The newest forecast is 21 hours old." in say and sum("data/wind.json" in u for u in net.files) == 1 and net.n("/gridpoints/") + net.n("/zones/") == 0, [say, net.files]); check("1_and_its_strip_starts_from_now", now and now[0][:2] == ["Sat", "10a"], now[:2])
             check("5_ensenadas_tides_are_there", len(await pg.evaluate(TIDES)) > 3, await pg.evaluate(BOAT)); check("1_no_errors_in_ensenada", not pg.errs, pg.errs); await ctx.close()
 
+        async def s_refresh():   # found by GPT, Dec 26: Refresh tapped, the phone asleep before the last answer, awake two days later: "Forecasts checked just now" about the older ones
+            TOAST = "document.querySelector('#toast').innerText.replace(/\\s+/g, ' ')"
+            async def told(pg):
+                for _ in range(40):
+                    t = await pg.evaluate(TOAST)
+                    if "update" in t or "Couldn" in t: return t
+                    await pg.wait_for_timeout(250)
+                return t
+            for name, held, asked in (("the_forecast", "/alerts/active", ("/gridpoints/",)), ("the_warnings", "/gridpoints/", ("/alerts/active",))):
+                net = Net(); ctx = await phone(net); pg = await opened(ctx, net, LA(11, 13)); net.hold = (held, asyncio.Event()); net.calls.clear()
+                await pg.evaluate("document.querySelector('[data-refresh]').click()"); await pg.wait_for_timeout(1500); check(f"7_{name}_came_and_the_rest_is_on_its_way", all(net.n(a) for a in asked) and "Refreshing" in await pg.evaluate(TOAST), [net.calls, await pg.evaluate(TOAST)])
+                net.now = LA(13, 9); await pg.clock.set_system_time(net.now); net.calls.clear(); ev, net.hold = net.hold[1], None; ev.set(); t = await told(pg)
+                check(f"7_{name}_is_asked_for_again_after_a_long_sleep", all(net.n(a) == 1 for a in asked) and "arnings, forecasts and wind checked just now" in t, [net.calls, t]); check(f"7_{name}_no_errors", not pg.errs, pg.errs); await ctx.close()
+            # the same with the signal gone by then: nothing is called checked just now
+            net = Net(); ctx = await phone(net); pg = await opened(ctx, net, LA(11, 13)); net.hold = ("/alerts/active", asyncio.Event()); await pg.evaluate("document.querySelector('[data-refresh]').click()"); await pg.wait_for_timeout(1500)
+            net.now = LA(13, 9); await pg.clock.set_system_time(net.now); net.up = False; net.hold[1].set(); t = await told(pg); check("7_with_no_signal_by_then_nothing_is_called_checked", "checked just now" not in t and "Couldn’t" in t, t); await ctx.close()
+            # a harbor in Mexico: its forecast is the wind map's, so it was checked only if that came
+            ports = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "data-2026-12-11", "spots.json")))["ports"]
+            for up in (True, False):
+                net = Net(); ctx = await phone(net, next(i for i, q in enumerate(ports) if q.get("mx"))); pg = await opened(ctx, net, LA(11, 13)); net.now = LA(11, 13, 12); await pg.clock.set_system_time(net.now)
+                if not up: await pg.route("**/data/wind.json*", lambda r: r.abort())
+                await pg.evaluate("document.querySelector('[data-refresh]').click()"); t = await told(pg); check(f"7_mexico_{'with' if up else 'without'}_the_wind_map", ("forecasts and wind checked just now" in t) if up else ("check forecasts and wind just now" in t and not re.search("[Ff]orecasts[^.]*checked", t)), t); await ctx.close()
+            # and a new wind map that doesn't reach the harbor is no check of its forecast (a full map first, then only its northern part)
+            net = Net(); ctx = await phone(net, next(i for i, q in enumerate(ports) if q.get("mx"))); pg = await opened(ctx, net, LA(11, 13)); net.now = LA(11, 13, 12); await pg.clock.set_system_time(net.now)
+            async def north(r):
+                d = await (await r.fetch()).json(); d["lat0"] += 6; d["built"] = "2026-12-11T21:10:00+00:00"; d.pop("far", None); await r.fulfill(json=d)
+            await pg.route("**/data/wind.json*", north); await pg.evaluate("document.querySelector('[data-refresh]').click()"); t = await told(pg)
+            check("7_mexico_with_a_wind_map_that_doesnt_reach_it", "wind checked just now" in t and "check forecasts just now" in t and not re.search("orecasts[^.]*checked", t), t); await ctx.close()
+            # a refresh that is only slow asks once
+            net = Net(); ctx = await phone(net); pg = await opened(ctx, net, LA(11, 13)); net.hold = ("/alerts/active", asyncio.Event()); net.calls.clear(); await pg.evaluate("document.querySelector('[data-refresh]').click()"); await pg.wait_for_timeout(1500)
+            net.now = LA(11, 13, 1); await pg.clock.set_system_time(net.now); net.hold[1].set(); t = await told(pg); check("7_a_slow_refresh_asks_once", net.n("/gridpoints/") == 1 and net.n("/alerts/active") == 1 and "arnings, forecasts and wind checked just now" in t, [net.calls, t]); await ctx.close()
+
         ran = set(sys.argv[2:])
-        for f in ((s_month, s_catch) if more else (s_wind, s_view, s_tides, s_buoys, s_mexico)):
+        for f in ((s_month, s_catch) if more else (s_wind, s_view, s_tides, s_buoys, s_mexico, s_refresh)):
             if ran and f.__name__ not in ran: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])

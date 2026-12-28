@@ -319,7 +319,18 @@ baja_ok = (bsrc.count('threading.Thread') == 1 and 'def timed(' in bsrc and bsrc
 check(f'3f. no script that asks ERDDAP ({", ".join(erd_scripts)}) runs ERDDAP requests side by side', erd_scripts and pools == ['baja.py'] and baja_ok, pools)
 check('3g. daily.yml: one run at a time (concurrency group, never cancelled midway), and no step sends a script to the background',
       re.search(r'\nconcurrency:\n  group: pages\n  cancel-in-progress: false\n', yml_) and not re.search(r'python3 [^\n]*[^&]&\s*$', yml_, re.M)
-      and not re.search(r'^\s+needs: \[', yml_, re.M))
+      and set(re.findall(r'^    needs: \[(.+)\]', yml_, re.M)) == {'fresh, part', 'fresh, build, gate'})
+# The test gate's jobs run beside the build (Dec 25, 2026), so more than one job at a time is fine as long as the build job alone runs the data scripts.
+jobs_, job_ = {}, None
+for x in yml_[yml_.index('\njobs:\n') + 7:].splitlines():   # any name YAML allows for a job, not only a plain word
+    m = re.match(r'  ([^\s#][^:]*):', x)
+    if m: job_ = m[1]
+    jobs_[job_] = jobs_.get(job_, '') + x + '\n'
+code_ = {n: re.sub(r'(^|\s)#.*', '', j) for n, j in jobs_.items()}
+scripts_ = [f for f in os.listdir(os.path.join(ROOT, 'pipeline')) if f.endswith('.py')]
+asks = {n for n, j in code_.items() if 'pipeline' in j or any(re.search(rf'(?<![\w/]){re.escape(f)}\b', j) for f in scripts_) or re.search(r'https?://(?!\$\{owner\}\.github\.io/)|\bcurl\b(?! -sf -m 30 "https://\$\{owner\})|\bwget\b', j)}
+check('3h. daily.yml: only the build job runs the data scripts or names a data server, so the jobs beside it ask nobody for data',
+      set(jobs_) == {'fresh', 'part', 'gate', 'build', 'deploy'} and asks == {'build'}, (sorted(jobs_), sorted(asks)))
 readme = open(os.path.join(ROOT, 'README.md')).read(); contract = readme.split('## NOAA requests: the contract')[1].split('\n## ')[0]
 flat = ' '.join(contract.split())
 missing = [(h, ds) for h, ds, _ in ASK if f'{h} `{ds}`' not in flat]

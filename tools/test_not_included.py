@@ -70,6 +70,7 @@ async def refused(b, why, **k):
     await go(pg, "document.querySelector('#rdClose') && document.querySelector('#rdClose').click()")
     for name, js in (("wind", "document.querySelector('[data-mode=wind]').click()"), ("currents", "document.querySelector('#btnCur').click()"), ("temps", "document.querySelector('#btnTemps').click()")):
         await go(pg, "document.querySelector('#toast').hidden = true"); await go(pg, js, 700); t = await pg.evaluate("document.querySelector('#toast').hidden ? '' : document.querySelector('#toast').innerText"); check(n(f"{name}_says_why"), say in t and not wrong(t), t)
+    await go(pg, "document.querySelector('[data-mode=wind]').click()"); await go(pg, "document.querySelector('#btnFc').click()"); t = await pg.evaluate("[document.querySelector('#fcNone').checkVisibility(), document.querySelector('#fcRow').innerText, sfcT.S.mode]"); check(n("the_forecast_button_says_why"), t[0] and say in t[1] and not wrong(t[1]), t); await go(pg, "document.querySelector('#btnFc').click()")
     await shot(pg, f"{why}-4-wind"); await go(pg, "document.querySelector('[data-mode=gray]') && document.querySelector('[data-mode=gray]').click()")
     # every screen, read as a person would
     for h in ("plan", "log", "groups", "settings"):
