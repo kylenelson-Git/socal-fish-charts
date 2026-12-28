@@ -11011,12 +11011,43 @@ function tableField(label) {
   return { axis: axis ?? dir, part: part || (axis != null ? 'deg' : 'dir') };
 }
 function parseTable(text, bad = null) {   // CSV (or tab-separated) with a header row naming the latitude and longitude columns; null if it isn't one
-  const rows = String(text).replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim()); if (rows.length < 2) return null;
-  const sep = (rows[0].match(/\t/g) || []).length ? '\t' : (rows[0].match(/;/g) || []).length > (rows[0].match(/,/g) || []).length ? ';' : ',';
-  let torn = false;   // the row just cut ended inside quotes: a note with a line break in it
-  const cut = l => { const out = []; let cur = '', q = false; for (let i = 0; i < l.length; i++) { const ch = l[i]; if (q) { if (ch === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; } else if (ch === '"' && !cur.trim()) q = true; else if (ch === sep) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); torn = q; return out.map(x => x.trim()); };
-  const names = cut(rows[0]), fields = names.map(tableField);
-  if (names.length < 2 || !fields.some(Boolean) || (!fields.some(f => f?.part === 'deg') && parseLine(rows[0]))) return null;
+  const rows = String(text).replace(/^﻿/, '').split(/\r?\n/), header = rows.findIndex(l => l.trim());
+  if (header < 0 || !rows.slice(header + 1).some(l => l.trim())) return null;
+  const head = rows[header], sep = head.includes('\t') ? '\t' : (head.match(/;/g) || []).length > (head.match(/,/g) || []).length ? ';' : ',';
+  // Only commit to a continuation once the quoted field closes. On a broken
+  // quote the caller can retry the next physical line as a new spot.
+  function cut(start) {
+    const cells = [];
+    let cur = '', quoted = false;
+    for (let end = start; end < rows.length; end++) {
+      const line = rows[end];
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (quoted) {
+          if (ch !== '"') cur += ch;
+          else if (line[i + 1] === '"') { cur += '"'; i++; }
+          else {
+            quoted = false;
+            // A quote opening the next row's name cannot close this note.
+            if (end > start) {
+              while (line[i + 1] !== sep && /[ \t]/.test(line[i + 1] || '')) i++;
+              if (i + 1 < line.length && line[i + 1] !== sep) return null;
+            }
+          }
+        } else if (ch === '"' && !cur.trim()) quoted = true;
+        else if (ch === sep) { cells.push(cur.trim()); cur = ''; }
+        else cur += ch;
+      }
+      if (!quoted) { cells.push(cur.trim()); return { cells, end }; }
+      if (start === header) return null;
+      cur += '\n';
+    }
+    return null;
+  }
+  const names = cut(header)?.cells;
+  if (!names || names.length < 2) return null;
+  const fields = names.map(tableField);
+  if (!fields.some(Boolean) || (!fields.some(f => f?.part === 'deg') && parseLine(head))) return null;
   const warning = (i, h = names[i]) => `Couldn’t read column ${i + 1} “${h}”. All spots left out.`;
   const stop = (i, h) => Object.assign([], { problem: warning(i, h) });
   const coords = [{}, {}];
@@ -11054,15 +11085,20 @@ function parseTable(text, bad = null) {   // CSV (or tab-separated) with a heade
     if (se) v.v += sign * se / 3600;
     return v;
   };
-  out.left = 0; if (rows.length > 5001) out.of = rows.length - 1;
+  out.left = 0;
+  let count = 0;
   const omit = at => { out.left++; if (bad) bad.push(rows[at]); };
-  if (bad && out.of) for (let at = 5001; at < rows.length; at++) omit(at);
-  for (let at = 1; at < Math.min(rows.length, 5001); at++) {
-    const cont = torn, c = cut(rows[at]);
-    if (cont) { torn = !torn; continue; }
+  for (let next = header + 1; next < rows.length;) {
+    const at = next++;
+    if (!rows[at].trim()) continue;
+    const record = cut(at);
+    if (!record) { count++; omit(at); continue; }
+    const { cells: c, end } = record;
+    next = end + 1;
     if (!c.some(Boolean)) continue;
+    if (++count > 5000) { if (bad) omit(at); continue; }
     // A second header could change column order halfway through the file.
-    if (!/\d/.test(rows[at])) {
+    if (!c.some(cell => /\d/.test(cell))) {
       const i = c.findIndex(h => tableField(h)?.part === 'deg');
       if (i >= 0) return stop(i, c[i]);
     }
@@ -11073,8 +11109,9 @@ function parseTable(text, bad = null) {   // CSV (or tab-separated) with a heade
     if (conflict != null) out.problem ||= warning(conflict);
     const note = (c[iD] || '').slice(0, 300);
     out.push({ name: (c[iN] || '').slice(0, 60), lat: +a.v.toFixed(6), lon: +o.v.toFixed(6), ...(note ? { note } : {}),
-      ...(conflict != null ? { two: true } : {}), ...(bad ? { at, f: 2, raw: rows[at] } : {}) });
+      ...(conflict != null ? { two: true } : {}), ...(bad ? { at, f: 2, raw: rows.slice(at, next).join('\n') } : {}) });
   }
+  if (count > 5000) out.of = count;
   return out;
 }
 async function unzipKml(buf) {   // KMZ is a zipped KML: find the first .kml inside and unpack it with the browser's own unzipper

@@ -305,6 +305,33 @@ def main():
             if not correct(page.evaluate('result()'), name, want):
                 failures['chooser'] += 1
         print(f"chooser: {5-failures['chooser']}/5")
+        # A physical newline inside a quoted note is part of the same spot.
+        for kind in ['csv', 'paste']:
+            for sep in [',', ';', '\t']:
+                for middle in (True, False):
+                    def row(name, lat, lon, note):
+                        cells = [name, lat, lon]
+                        cells.insert(1 if middle else 3, note)
+                        return sep.join(cells)
+                    header = row('Name', 'Latitude', 'Longitude', 'Notes')
+                    rest = [row(f'S{i}', f'33.{30+i}', f'-118.{30+i}', 'plain') for i in range(10)]
+                    first = row('A', '33.29', '-118.27', '"line one\r\n\r\n""quoted""' + sep + 'text\r\nline three"')
+                    data = '\r\n'.join([header, first, *rest])
+                    r = page.evaluate('x => read(x)', [kind, data])
+                    assert [m['name'] for m in r['saved']] == ['A'] + [f'S{i}' for i in range(10)], (kind, r)
+                    assert r['saved'][0]['note'] == 'line one\n\n"quoted"' + sep + 'text\nline three', r
+                    assert [(m['lat'], m['lon']) for m in r['saved']] == [(33.29, -118.27)] + [
+                        (float(f'33.{30+i}'), -float(f'118.{30+i}')) for i in range(10)], r
+                    broken = row('Broken', '33.20', '-118.20', '"never closed')
+                    for tail in [rest, [row('"S0"', '33.30', '-118.30', '"valid"'), *rest[1:]]]:
+                        r = page.evaluate('x => read(x)', [kind, '\n'.join([header, broken, *tail])])
+                        assert [m['name'] for m in r['saved']] == [f'S{i}' for i in range(10)], (kind, r)
+                        said = page.evaluate('result().messages.at(-1)')
+                        unit = 'place' if kind == 'csv' else 'line'
+                        assert f'1 {unit} was left out' in said, said
+                        if kind == 'paste':
+                            assert 'Found 10 spots; 1 line' in r['found'], r['found']
+        print('quoted notes and recovery: 36/36')
         # A list with whole degrees and minutes in the first row has no header.
         for first in ['28 6 N, 113 12 W', '28° 6′ N; 113° 12′ W', '28 06 00 N,113 12 00 W']:
             r = page.evaluate("t => read(['paste', t])", first + '\nOther 31.2, -114.8')
