@@ -158,9 +158,9 @@ except subprocess.TimeoutExpired: say = "still there after 25 s"
 check("no time limit rings while the readers are being started: all read, and the build exits", say[:2] == (0, "0"), say)
 # a file that crashes the reader itself
 # time: all of it for a first read, a minute once recent passes are in hand
-ends = []; w_ = N.cf.as_completed; N.cf.as_completed = lambda jobs, timeout=None: ends.append(timeout) or w_(jobs, timeout)
-STORE.clear(); STORE.update(keep); run("top", 140); STORE[key(NOW - dt.timedelta(hours=20))] = made(0.2); run("top", 140); STORE[key(NOW - dt.timedelta(hours=16))] = made(0.2); run("top", 140); N.cf.as_completed = w_
-check("the first read has the whole budget, a top-up a minute", ends[0] and ends[0] > 100 and ends[-1] <= N.TOPUP_S, ends)
+ends = []; w_ = N.finished; N.finished = lambda jobs, stop: ends.append(stop - time.monotonic()) or w_(jobs, stop)
+STORE.clear(); STORE.update(keep); run("top", 140); STORE[key(NOW - dt.timedelta(hours=20))] = made(0.2); run("top", 140); STORE[key(NOW - dt.timedelta(hours=16))] = made(0.2); run("top", 140); N.finished = w_
+check("the first read has the whole budget, a top-up a minute", ends[0] > 100 and ends[-1] <= N.TOPUP_S, ends)
 STORE.clear(); STORE.update(keep); bad_ = key(D1 + dt.timedelta(minutes=5)); STORE[bad_] = b"x" * 100; r_ = N.read_file
 N.read_file = lambda f: os.kill(os.getpid(), 11) if f.raw.size == 100 else r_(f); d_ = []
 for n in range(5):   # one more good file each build

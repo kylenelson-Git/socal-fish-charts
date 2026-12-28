@@ -158,6 +158,16 @@ def write_csv(dest, maps):
             ts = f"{t:%Y-%m-%dT%H:%M:%SZ}"
             for la, row in zip(LATS, m): f.writelines(f"{ts},0.0,{la},{lo},{'NaN' if v != v else format(v, '.5g')}\n" for lo, v in zip(LONS, row.tolist()))
 
+def finished(jobs, stop):
+    """The pool's jobs as they finish, until `stop` (time.monotonic); then TimesUp. No alarm (l3s_nasa.wall) around a pool: one that rings while it
+    starts a reader leaves Python waiting for that reader for good. And it looks 20 times a second: under the gate's shifted clock a lock's own time limit never comes."""
+    import l3s_nasa
+    left = list(jobs)
+    while left:
+        done = [j for j in left if j.done()]; yield from done; out = set(done); left = [j for j in left if j not in out]
+        if left and time.monotonic() >= stop: raise l3s_nasa.TimesUp("time ran out")
+        if left and not done: time.sleep(0.05)
+
 def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=None):
     """Brings the kept passes up to date and writes `dest`. -> {"new": files read, "left": files still to read, "bad": [...]}. Raises when the
     archive can't be listed or nothing usable is in hand: `dest` is then not written."""
@@ -188,7 +198,7 @@ def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=None):
             start = {listed[s][0]: s for s in names}; ex = cf.ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork"))
             try:
                 jobs = [ex.submit(read_one, (*listed[s], host, os.path.join(folder, s))) for s in names]
-                for j in cf.as_completed(jobs, timeout=max(0, stop - time.monotonic())):   # the hard end. No alarm (l3s_nasa.wall) around the pool: one that rings while it starts a reader leaves Python waiting for that reader for good
+                for j in finished(jobs, stop):
                     key, sees, err, net = j.result(); s = start[key]
                     if err:
                         bad.append(f"{s}: {err}"); row += 1; failed.add(s)
@@ -197,7 +207,6 @@ def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=None):
                         continue
                     if sees: os.replace(os.path.join(folder, s + ".part.npy"), os.path.join(folder, s + ".npy"))
                     files[s] = {"key": key, "sees": sees}; new += 1
-            except TimeoutError: raise l3s_nasa.TimesUp("time ran out") from None
             except cf.process.BrokenProcessPool:
                 down = [s for s in names if os.path.exists(os.path.join(folder, s + ".open"))]
                 for s in down: os.remove(os.path.join(folder, s + ".open"))
