@@ -212,6 +212,29 @@ async def spot_updates(app, spots, rows):
     check("15_no_page_errors", not pg.errs, pg.errs)
     await pg.context.close()
 
+    # After moving off course, asking for the same destination keeps the first start.
+    places.append(point("Fictional bank", 32.861, -117.402))
+    pg = await app(port=next(iter(PI)), vp=(320, 568), more={"navDash": True}, routes=fixtures)
+    await pg.context.grant_permissions(["geolocation"])
+    await pg.context.set_geolocation({"latitude": 32.8, "longitude": -117.38, "accuracy": 5})
+    await spots(pg)
+    target = pg.locator('#spotList [data-nav="Fictional bank"]')
+    await target.tap()
+    course = "JSON.parse(localStorage.getItem('sfc.navTo'))"
+    await patient.until(pg, f"{course}?.from?.[0] === 32.8", 9000)
+    await pg.context.set_geolocation({"latitude": 32.83, "longitude": -117.373, "accuracy": 5})
+    offset = "[...document.querySelectorAll('#navDash .nd')].find(d => d.querySelector('small').textContent.startsWith('OFF '))?.querySelector('b').textContent"
+    await patient.until(pg, f"Number({offset}) > 0", 9000)
+    before = await pg.evaluate(offset)
+    await pg.go_back()
+    await target.tap()
+    await patient.until(pg, "document.body.dataset.sec === 'map'", 9000)
+    saved = await pg.evaluate(course)
+    check("16_same_course_keeps_start_and_offset", saved["from"] == [32.8, -117.38] and
+          float(before) > 0 and await pg.evaluate(offset) == before, [saved, before])
+    check("16_no_page_errors", not pg.errs, pg.errs)
+    await pg.context.close()
+
 
 async def main():
     async with async_playwright() as p:

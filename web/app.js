@@ -10488,8 +10488,13 @@ function navRetry() { if (!navTo) return; if (navWatch != null) { navigator.geol
 const navSay = () => S.hide && marks.some(m => nmBetween(L.latLng(m.lat, m.lon), L.latLng(navTo.lat, navTo.lon)) < .005) ? 'Your spot' : navTo.name;   // Hide my stuff: guidance to a saved spot goes on, without its name
 const navFromOk = f => Array.isArray(f) && okNum(f[0], -90, 90) && okNum(f[1], -180, 180);
 function startNav(ll, name, hid = false, back = false, open = null) {   // hid: this trip's panel was hidden for a full map when the app closed; back: Undo brings the course before this one back; open: the course as saved, when the app opens again: it keeps its start, or says that a new one is used (again)
-  const was = navTo; ll = L.latLng(ll); navTo = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}), ...(open && navFromOk(open.from) ? { from: open.from } : {}), ...(open && (open.again || !navFromOk(open.from)) ? { again: true } : {}) }; store.set('navTo', navTo); navArrived = false;
-  const again = !!was && was.lat === navTo.lat && was.lon === navTo.lon, undo = again && !back && $('#navAsk').classList.contains('undo') ? askDo : null;
+  const was = navTo; ll = L.latLng(ll);
+  const lat = +ll.lat.toFixed(6), lon = +ll.lng.toFixed(6), again = !!was && was.lat === lat && was.lon === lon;
+  const prior = open || (again && !back ? was : null);   // choosing the same target again keeps the original line, including any restart warning
+  navTo = { lat, lon, name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}),
+    ...(navFromOk(prior?.from) ? { from: prior.from } : {}), ...(prior?.again || (open && !navFromOk(open.from)) ? { again: true } : {}) };
+  store.set('navTo', navTo); navArrived = false;
+  const undo = again && !back && $('#navAsk').classList.contains('undo') ? askDo : null;
   $('#readout').hidden = true; rdAside(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false); optShow(false);   // (rdAside now, not a moment later: the course below is framed around the buttons it brings back)
   navShow();
   if (navTarget) map.removeLayer(navTarget);
