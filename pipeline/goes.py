@@ -78,7 +78,7 @@ def prune(now, folder, keep=KEEP_DAYS):
 
 
 def drop_amazon(folder, status, refetch):
-    """SFC_GOES_AWS=0, or a comparison that said no: Amazon's looks leave the map at once. refetch: the old source is asked again for the days
+    """SFC_GOES_AWS=0, or no comparison that passed: Amazon's looks leave the map at once. refetch: the old source is asked again for the days
     Amazon's rules closed over its copy."""
     for fn in os.listdir(folder):
         if re.fullmatch(r"goes_\d{4}-\d{2}-\d{2}\.amazon\.nc", fn): os.remove(os.path.join(folder, fn))
@@ -106,21 +106,22 @@ def fetch_days(now=None, folder="in", getter=download, dead=None, budget=BUDGET_
     except (OSError, ValueError): status = {}
     days = sharp_days(l3s); rep = {"days": days, "got": [], "failed": [], "kept": []}
     t0 = time.time()
-    aws = os.environ.get("SFC_GOES_AWS", "0").strip() == "1"; hold = None; ok = None
+    aws = os.environ.get("SFC_GOES_AWS", "0").strip() == "1"; hold = None; ok = None; ask_old = None
     if aws:
         try:
             import goes_aws
             old = [d for d in days if status.get(d, {}).get("final") and status[d].get("src") != "Amazon" and os.path.exists(os.path.join(folder, f"goes_{d}.nc"))]
             ok, why = goes_aws.prove_days(folder, old, now, budget)
+            if ok is None: ask_old = goes_aws.old_wanted(folder, old, [d for d in days if final(d, now) and d not in old])
         except Exception as e: ok, why = None, f"{type(e).__name__}: {e}"[:200]  # noqa: BLE001
         rep["proof"] = why; print(f"GOES-West on Amazon beside the old source: {'used' if ok else 'NOT used'}, {why}")
         if not ok: hold = "Amazon's looks aren't used: see the comparison"; print("::warning::GOES-West's looks on Amazon weren't used, so new days get no cloud gap fill (goes_aws.py)")
-    if not aws or ok is False: drop_amazon(folder, status, refetch=not aws)
+    if not ok: drop_amazon(folder, status, refetch=not aws)
     for d in (days[::-1] if aws else days):   # (Amazon: newest first, so a slow day costs the oldest)
         path = os.path.join(folder, f"goes_{d}.nc")
         if status.get(d, {}).get("final") and (os.path.exists(path) or aws and status[d].get("hours") == 0): rep["kept"].append(d); continue
         left = budget - (time.time() - t0)
-        if aws:
+        if aws and d != ask_old:
             if hold or left < goes_aws.MIN_S: rep["failed"].append([d, hold or "skipped: time budget used up"]); continue
             try: got = goes_aws.day(d, path, now, min(FILE_S, left), have=status.get(d), final_h=FINAL_H)
             except Exception as e: rep["failed"].append([d, f"Amazon: {str(e)[:160] or type(e).__name__}"]); continue  # noqa: BLE001

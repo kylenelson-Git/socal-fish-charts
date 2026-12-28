@@ -585,7 +585,7 @@ and NASA's files read piece by piece if its cutting service is ever off limits. 
 does, the release steps and what still asks that server: plans/leave-west-coast.md. Test: tools/test_leave_west_coast.py.
 
 `SFC_GOES_AWS`: GOES-West's hourly looks for the cloud gaps from NOAA's own files on Amazon (`pipeline/goes_aws.py`, called by goes.py), the parts over
-our chart only. The first build with it on sets one day beside the old source's and leaves Amazon out if they disagree. Test: tools/test_goes_aws.py.
+our chart only. The first build with it on sets one day beside the old source's and uses Amazon only if they agree. Test: tools/test_goes_aws.py.
 
 ## When NOAA's sharp map is gone: the blend fallback (SFC_BLEND_FALLBACK)
 
