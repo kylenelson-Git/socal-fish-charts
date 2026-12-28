@@ -3383,8 +3383,10 @@ function boatUnder(x, y) {   // what a tap there would reach without the boat on
 function boatTaps() {   // (while a place or a route is being chosen, app.css lets every touch through the boat: to the map, or to a point that's being dragged)
   const el = boatM.getElement(); el.setAttribute('aria-label', 'Your boat. Copy its position'); L.DomEvent.on(el, 'keydown', e => { if (e.key === 'Enter' || e.key === ' ') { L.DomEvent.stop(e); if (placing || measuring) map.fire('click', { latlng: boatM.getLatLng() }); else boatTap(); } });
   boatM.on('contextmenu', e => { L.DomEvent.stopPropagation(e); map.fire('contextmenu', { latlng: boatM.getLatLng(), originalEvent: e.originalEvent }); });
+  let down = null; el.addEventListener('pointerdown', e => { down = e; });
   boatM.on('click', e => {
-    L.DomEvent.stopPropagation(e); const o = e.originalEvent, b = el.getBoundingClientRect(), far = o && Number.isFinite(o.clientX) && (o.clientX || o.clientY) ? Math.hypot(o.clientX - b.left - b.width / 2, o.clientY - b.top - b.height / 2) : 0;
+    L.DomEvent.stopPropagation(e); const c = e.originalEvent, o = down && c && c.detail && c.timeStamp - down.timeStamp < 1000 && Math.hypot(c.clientX - down.clientX, c.clientY - down.clientY) < 24 ? down : c,   // where the finger was: Chrome moves a click beside the boat onto it, and a small mark there lost its tap
+      b = el.getBoundingClientRect(), far = o && Number.isFinite(o.clientX) && (o.clientX || o.clientY) ? Math.hypot(o.clientX - b.left - b.width / 2, o.clientY - b.top - b.height / 2) : 0;
     if (far > 15) { const u = boatUnder(o.clientX, o.clientY); if (u && u.mark(o) <= Math.max(0, far - 14)) { u.tap(o); return; } }   // a mark beside the boat keeps its own taps, up to halfway between the two drawings
     boatTap();
   });
