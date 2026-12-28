@@ -76,7 +76,10 @@ async def main():
         async def at(pg, ll, z): await pg.evaluate("([a, o, z]) => { sfcT.map.setView([a, o], z, { animate: false }); }", [*ll, z]); await pg.wait_for_timeout(400)
         async def shot(pg, n): d = await pg.screenshot(path=f"{OUT}/{n}.png"); return Image.open(io.BytesIO(d)).convert('RGB')
         async def both(pg):   # the same screen with the woodcut sheet and without it
-            new = await pg.evaluate(READ, [FREE, FLUSH, INNER]); had = await pg.evaluate(OFF, False); await pg.wait_for_timeout(150); old = await pg.evaluate(READ, [FREE, FLUSH, INNER]); await pg.evaluate(OFF, True); await pg.wait_for_timeout(150)
+            for _ in range(8):   # a message that came or went between the two looks (they do so by themselves): look again
+                new = await pg.evaluate(READ, [FREE, FLUSH, INNER]); had = await pg.evaluate(OFF, False); await pg.wait_for_timeout(150); old = await pg.evaluate(READ, [FREE, FLUSH, INNER]); await pg.evaluate(OFF, True); await pg.wait_for_timeout(150)
+                if [k for k in old["parts"] if k.startswith("#toast")] == [k for k in new["parts"] if k.startswith("#toast")]: break
+                await pg.wait_for_timeout(1000)
             return new, old, had
         async def screen(pg, n, look, taller=4):
             await shot(pg, n); new, old, had = await both(pg); paper = {"day": (250, 246, 238), "sun": (255, 255, 255), "night": (22, 34, 42), "nv": (14, 2, 0)}[look]
