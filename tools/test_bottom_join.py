@@ -75,12 +75,16 @@ async def gray_stays(browser, base):
 async def says_whose(browser, base):
     """Which places have a close survey, by the app's real lists; whose depths a view holds, in its line and in All credits; and nobody's own mark by name."""
     async with T.app(browser, base, enabled=True) as (page, _):
-        await page.evaluate("j => { SFCDepth.setUsgs(j); SFCDepth.get = async () => new Int16Array(258 * 258).fill(-2000); }", json.loads((Path(__file__).resolve().parent.parent / "web" / "data" / "usgs.json").read_text()))
+        await page.evaluate("j => { SFCDepth.setUsgs(j); window.realGet = SFCDepth.get; SFCDepth.get = async () => new Int16Array(258 * 258).fill(-2000); }", json.loads((Path(__file__).resolve().parent.parent / "web" / "data" / "usgs.json").read_text()))
         r = await page.evaluate("[[33.35, -119.036], [32.655, -117.972], [32.0999, -118.206], [33.3443, -117.6361], [33.10, -118.60]].map(p => SFCDepth.surveyAt(...p))")
         assert r == ["sonar", "sonar", None, "usgs", None], r
         # inside our own tiles, but NOAA's depths: at the edge of the 209 and the 60 Mile, and where the USGS model is wrong, west of Farnsworth
         r = await page.evaluate("[[33.0646, -117.9049], [31.9951, -118.2540], [33.34, -118.55], [33.35, -118.56]].map(p => [!!SFCDepth.usgsOf(14, ...((la, lo) => [Math.floor((lo + 180) / 360 * 16384), Math.floor((1 - Math.asinh(Math.tan(la * Math.PI / 180)) / Math.PI) / 2 * 16384)])(...p)), SFCDepth.surveyAt(...p)])")
         assert r == [[True, None], [True, None], [True, None], [True, "usgs"]], r
+        # which loaded squares hold ship sonar, by the app's own reader: one of our tiles at the 209 that came in, one that didn't, and one of our tiles elsewhere
+        tile = "(async (la, lo) => { const z = 13, n = 2 ** z, x = Math.floor((lo + 180) / 360 * n), y = Math.floor((1 - Math.asinh(Math.tan(la * Math.PI / 180)) / Math.PI) / 2 * n); await realGet(z, x, y).catch(() => 0); return [!!SFCDepth.usgsOf(z, x, y), SFCDepth.isUsgs(z, x, y), SFCDepth.isSonar(z, x, y)]; })"
+        came = await page.evaluate(tile + "(33.0953, -117.8724)"); await page.route("**/tiles/usgs/**", lambda r: r.abort()); lost = await page.evaluate(tile + "(32.9030, -117.8840)"); await page.unroute("**/tiles/usgs/**")
+        assert came == [True, True, True] and lost == [True, False, False], (came, lost)
         for name, at, short, full in (("the 209", [33.0953, -117.8724], "NOAA and ship sonar", "Ship sonar: NOAA NCEI archive, cleaned by us"), ("the 209, none of our tiles came in", [33.0953, -117.8724], "NOAA depths", "Depths: NOAA"), ("far from the banks", [33.6, -120.3], "NOAA depths", "Depths: NOAA")):
             await page.evaluate("on => { SFCDepth.isSonar = () => on; }", "came in" not in name)
             await page.evaluate("""p => { window.SFCBottomScreen?.close?.('app'); sfcT.map.setView(p, 10, {animate: false}); sfcT.short.tap(...p); }""", at)

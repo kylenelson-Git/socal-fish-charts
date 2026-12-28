@@ -388,7 +388,7 @@ const isUsgs = (z, x, y) => SRC.has(z + '/' + x + '/' + y);   // this cached gri
 function sonarAt(z, x, y, la, lo) {
   return isUsgs(z, x, y) && sonarOf(z, x, y) ? sonarHere(la, lo) : null;
 }
-const isSonar = (z, x, y) => isUsgs(z, x, y) && !!sonarOf(z, x, y);   // this cached grid is one of our tiles with ship sonar, and really came in
+const isSonar = (z, x, y) => isUsgs(z, x, y) && !isOld(z, x, y) && !!sonarOf(z, x, y);   // this cached grid is one of our tiles with ship sonar, and really came in
 function sonarHere(la, lo) {
   const i = BANKS.findIndex(b => la >= b[1] && la <= b[3] && lo >= b[2] && lo <= b[4]); if (i < 0) return null;
   const W = sonarWhere(i), n = N * 1024, c = Math.floor((lo + 180) / 360 * n), r = Math.floor((1 - Math.asinh(Math.tan(la * Math.PI / 180)) / Math.PI) / 2 * n), k = W && c >= W.c && r >= W.r && c < W.c + W.cols && r < W.r + W.rows ? W.of[(r - W.r) * W.cols + c - W.c] : 'b';
