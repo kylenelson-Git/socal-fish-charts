@@ -484,6 +484,11 @@ textarea.txt { min-height: 64px; resize: vertical; }
 .cvd .w2, .cvd .wxm .w2, .cvd #legend .lg.cur b.w2 { color: #b52d7d; } .cvd .w3, .cvd .wxm .w3, .cvd #legend .lg.cur b.w3 { color: #5b1fa6; }
 @media (prefers-color-scheme: dark) { .cvd:where(:not(.day):not(.sun)) .w0 { color: #f4d03f; } .cvd:where(:not(.day):not(.sun)) .w1 { color: #fca636; } .cvd:where(:not(.day):not(.sun)) .w2 { color: #f27bb5; } .cvd:where(:not(.day):not(.sun)) .w3 { color: #b48cff; } } .cvd:where(.night) .w0 { color: #f4d03f; } .cvd:where(.night) .w1 { color: #fca636; } .cvd:where(.night) .w2 { color: #f27bb5; } .cvd:where(.night) .w3 { color: #b48cff; }
 .cvd #hud .w0 { color: #f4d03f; } .cvd #hud .w1 { color: #fca636; } .cvd #hud .w2 { color: #f27bb5; } .cvd #hud .w3 { color: #b48cff; }
+/* a wind marker's inks on the looks' own boxes (home.css): a step darker on cream, the crosshair's light ones on Night's dark box */
+html[data-sd="day"] .wxm .w2 { color: #b0480c; } html[data-sd="day"].cvd .wxm .w1 { color: #b04a00; } html[data-sd="day"].cvd .wxm .w2 { color: #b52d7d; }
+html[data-sd="night"] .wxm .w0 { color: #3fd39a; } html[data-sd="night"] .wxm .w1 { color: #f2c94c; } html[data-sd="night"] .wxm .w2 { color: #ff9a4d; } html[data-sd="night"] .wxm .w3 { color: #ff6b81; }
+html[data-sd="night"].cvd .wxm .w0 { color: #f4d03f; } html[data-sd="night"].cvd .wxm .w1 { color: #fca636; } html[data-sd="night"].cvd .wxm .w2 { color: #f27bb5; } html[data-sd="night"].cvd .wxm .w3 { color: #b48cff; }
+html[data-sd="night"] .wxm i { color: #7db5ff; }
 
 /* v0.4 spots */
 #tools button.spotbtn { background: #1d6fe0; color: #fff; }
