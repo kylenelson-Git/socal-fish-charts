@@ -278,9 +278,18 @@ const keep = (k, v, gone, quiet, { restored, hush } = {}) => { const at = kept[k
 const BAIT_ICON = '<i class="ic ic-bait" aria-hidden="true"></i>';
 for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON;
 // v0.18.4: a spot, route or track deleted with one tap can be taken back for a few seconds
+// A catch card or Undo button can disappear before its write finishes.
+let pendingWrites = 0, resumeUpdate = null;
+async function holdUpdate(write) {
+  pendingWrites++;
+  try { return await write(); } finally { pendingWrites--; if (resumeUpdate) resumeUpdate(); }
+}
 const toastUndo = (msg, undo, ms = 7000) => { toast(msg, ms); const t = $('#toast'), b = document.createElement('button'); b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
-  b.onclick = () => { t.hidden = true; clearTimeout(toast.h); undo(); }; t.append(' ', b); };
-const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); setIc(t, msg); t.classList.toggle('under', where === 'under'); t.hidden = false; clearTimeout(toast.h); if (ms) toast.h = setTimeout(() => { t.hidden = true; }, ms); toastSpot(t); };
+  b.onclick = () => { t.hidden = true; clearTimeout(toast.h); return holdUpdate(undo); }; t.append(' ', b); };
+const toast = (msg, ms = 2600, kind = '') => {
+  const t = $('#toast'); setIc(t, msg); t.classList.toggle('under', kind === 'under'); t.classList.toggle('saveError', kind === 'saveError');
+  t.hidden = false; clearTimeout(toast.h); if (ms) toast.h = setTimeout(() => { t.hidden = true; }, ms); toastSpot(t);
+};
 // 0.36.53: on Home, the section pages, the forms and the cards over them, a note takes the lowest place where it covers no title and no button; on the map it goes under the views, clear of the label and its warning.
 // With no free place it takes the one that covers least, a title or a close button counting most
 const toastSpot = t => {
@@ -3070,7 +3079,9 @@ async function tracksPut(list, { act, quiet: hush } = {}) {
     const was = tails().filter(x => l.some(t => t.start === x.start)); for (const t of l) tailDrop(t.start);   // their own pieces may be what fills the store
     if (store.set('tracks', next)) return safe(); for (const x of was) store.set(`tail.${x.start}.${x.from || 0}`, x); };
   const all = [...unsaved]; await lot(all); if (all.length > 1) for (const t of all) if (unsaved.has(t)) await lot([t]);   // together, then each alone: a big one that won't fit mustn't hold back the rest
-  const ok = !(list.length ? list : all).some(t => unsaved.has(t)); if (!ok && !hush) keepSay(); if (tracksFail) renderMine(); return ok;   // (its note depends on what's still unsaved)
+  const ok = !(list.length ? list : all).some(t => unsaved.has(t)); if (!ok && !hush) keepSay(); if (tracksFail) renderMine();
+  if (!unsaved.size && resumeUpdate) resumeUpdate();   // a later save or return to the app can finish a failed restore
+  return ok;
 }
 const goneEnd = id => { if (!dbLost) idsSet('tracksGone', l => l.delete(id)); };   // (kept while tracks are still to come back from the iPhone app's copy: this one mustn't)
 async function trackDrop(t) {   // it's gone from here at once; an id the database couldn't let go yet waits in tracksGone, and is never shown again
@@ -3079,6 +3090,7 @@ async function trackDrop(t) {   // it's gone from here at once; an id the databa
   idsSet('tracksGone', l => l.add(t.id)); goneSet('tracks', t.id, String(Date.now())); const noted = listOf(store.get('tracksGone', [])).includes(t.id);
   try { await TDB.del(t); goneEnd(t.id); } catch (e) { if (!noted) throw e; }
   tracksNews();
+  if (!unsaved.size && resumeUpdate) resumeUpdate();
 }
 // Another tab with the app open: a small note says that the tracks changed, and it reads them again (keptCheck)
 const newsOf = () => `${keptRaw('emptied')}|${keptRaw('tracksEmptied')}|${keptRaw('tracksAt')}`; let tracksSeen = newsOf();
@@ -3870,10 +3882,30 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   let swOn = null; const swStart = () => swOn || (swOn = navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; return r.update().catch(() => {}); }).catch(() => { swOn = null; }));
   swGo = swStart; chartDone.then(() => (hadController ? setTimeout(swStart, 4000) : swStart())); setTimeout(swStart, 15000); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') swStart(); });
   const busy = () => rec || measuring || placing || !$('#logForm').hidden || !$('#savedCard').hidden || filling.size || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden || inHand();
+  // An unsaved track may be the only copy. Wait for tracksPut or trackDrop without polling.
+  const mustWait = () => pendingWrites || unsaved.size || $('#toast:not([hidden]) .undo, #toast.saveError:not([hidden]), #savedCard:not([hidden]), #navAsk.undo:not([hidden])');
+  const reload = () => { reloaded = true; location.reload(); };
+  function deferUpdate() {
+    // Follow the current button, including a replacement with its own lifetime.
+    let retry;
+    const watch = new MutationObserver(resume);
+    function resume() {
+      clearTimeout(retry);
+      if (reloaded || mustWait()) return;
+      // An Undo may have reopened a route or left a catch still being filled in.
+      if (busy()) { retry = setTimeout(resume, 500); return; }
+      watch.disconnect(); resumeUpdate = null; reload();
+    }
+    resumeUpdate = resume;
+    for (const el of [$('#toast'), $('#savedCard'), $('#navAsk')])
+      watch.observe(el, { childList: true, attributeFilter: ['hidden', 'class'] });
+  }
   navigator.serviceWorker.addEventListener('controllerchange', () => {   // a new version took over: load it now unless you're in the middle of something
     if (!hadController) { if (!kept) { kept = true; firstSave(); } return; }   // (the first visit: nothing to reload, but its data was fetched before the worker could keep it)
-    if (reloaded) return;
-    if (!busy()) { reloaded = true; location.reload(); } else toast('App updated. The new version loads next time you open it.', 6000);
+    if (reloaded || resumeUpdate) return;
+    if (mustWait()) deferUpdate();
+    else if (!busy()) reload();
+    else toast('App updated. The new version loads next time you open it.', 6000);
   });
   // home-screen apps can sit in the background for days without a fresh start, so check for a new version whenever the app comes back
   const check = () => { if (swReg && document.visibilityState === 'visible') swReg.update().catch(() => {}); };
@@ -9232,7 +9264,7 @@ async function saveForm(quick) {
     const msg = e.obs ? `${old ? `Changed ${oldName(e)}` : 'Saved your conditions report'}${seen ? ' · ' + seenText(seen) : ''}`
       : `${old ? `Changed ${oldName(e)}` : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}`}${c.sst ? ` · ${sstTxt(c)}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}${hasPos(e) ? '' : ' · no position yet'}${late ? ' · still reading the conditions' : ''}`;
     if (old) toast(msg, 4000);
-    else toastUndo(msg, async () => { try { await DB.del(e.id); said('catch', e.id, 'delete'); if (e.photo) dropPhoto(e.photo); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } });   // v0.36: a new entry can be taken back
+    else toastUndo(msg, async () => { try { await DB.del(e.id); said('catch', e.id, 'delete'); if (e.photo) await dropPhoto(e.photo); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.', 5000, 'saveError'); } });   // v0.36: a new entry can be taken back
   } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#lfSave').disabled = false; f.writing = false; if (form === f) { f.saving = null; formUI(); } }
 }
 const dropPhoto = id => DB.delPhoto(id).then(() => said('photo', id, 'delete'), () => {});
@@ -9270,19 +9302,19 @@ async function fastSave(species, kept) {
   f.saving = {}; moveUp(f); const old = longAgo(f);
   if (!await fastAdd(species, kept, { ll: old ? null : f.ll, src: f.src, acc: f.src === 'gps' ? f.acc : null, fix: f.finding || (old || f.src === 'gps' && !f.ll ? askGps() : null) }, () => { if (form === f) formShut(); })) f.saving = null;
 }
-async function fastAdd(species, how, at, stored, n = 1) {   // at: { ll, src, acc, fix: GPS still to answer }; stored: called the moment it's on the phone; n: how many One more makes
+const fastAdd = (species, how, at, stored, n = 1) => holdUpdate(async () => {   // One more can outlive the card, even before the new catch reaches filling
   const when = Date.now(), last = store.get('logLast', {}), same = (last.baitOf || last.species) === species, kept = NO_KEEP[species] ? 'released' : how;
   const e = { id: 'c' + newId(), v: 1, t: new Date(when).toISOString(), ...placeAs(at.ll, at.src), species, count: 1, kept, size: null,
     bait: (same && last.bait) || '', method: (same && last.method) || '', notes: '', photo: null, cond: { live: true, pend: true } };
   const slow = setTimeout(() => toast('Still saving. This phone’s storage isn’t answering.', 8000), 6000);
-  try { await DB.put(e); } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); return false; } finally { clearTimeout(slow); }
+  try { await DB.put(e); } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000, 'saveError'); return false; } finally { clearTimeout(slow); }
   said('catch', e.id, 'add'); if (!SPECIES.includes(species)) remember('logSpecies', species);
   const mine = { ...last, species, kept, baitOf: same ? species : last.baitOf || last.species }; store.set('logLast', mine);   // (the last bait stays with the fish it was for)
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   const near = at.fix ? gpsNear(at.fix, when) : null, s = saved = { e, kept, at, near, look: !!near, done: false, quiet: Infinity, n, last, mine: JSON.stringify(mine) };
   filling.set(e.id, near && near.one); stored(); savedShow();   // (the card first: reading the whole log back can take a moment)
   fastFill(s, when, loadCatches()).finally(() => filling.delete(e.id)); return true;
-}
+});
 const placeAs = (ll, src) => ({ lat: ll ? +ll.lat.toFixed(6) : null, lon: ll ? +ll.lng.toFixed(6) : null, src: ll ? src : 'none' });
 const filling = new Map();   // catches whose place or readings are on their way, each with GPS's first try: the app doesn't restart for an update meanwhile
 async function pendMend(e, put) {   // into the catch as it is on the phone now, unless it was edited or taken back (or put() gives nothing); true = it's stored
@@ -9346,7 +9378,7 @@ $('#svMore').onclick = async () => {   // another of the same fish: a catch of i
   if (!await fastAdd(s.e.species, s.kept, at, () => {}, s.n + 1)) { s.busy = false; if (s.done) savedTimer(); }
 };
 $('#svDetails').onclick = () => { const s = saved, x = s && catches.find(c => c.id === s.e.id); if (x) openForm(posOf(x), 'edit', x); };
-$('#svUndo').onclick = async () => {
+$('#svUndo').onclick = () => holdUpdate(async () => {
   const s = saved; if (!s || s.busy) return; s.busy = true;
   try { const was = (await DB.all()).find(e => e.id === s.e.id); await DB.del(s.e.id); said('catch', s.e.id, 'delete'); if (JSON.stringify(store.get('logLast', {})) === s.mine) store.set('logLast', s.last); if (saved === s) savedOff(true); await loadCatches();   // (a fish tapped by mistake isn't offered next)
     const msg = `Removed that ${spLow(s.e.species)}`; if (!was) { toast(msg); return; }
@@ -9354,10 +9386,10 @@ $('#svUndo').onclick = async () => {
     const put = async () => {
       const back = { ...was, id: 'c' + newId() };
       try { await DB.put(back); said('catch', back.id, 'add'); } catch (err) { console.error(err); toastUndo('Couldn’t put it back on this phone. Free some space and try again.', put, 15000); return; }   // (only when it wasn't saved: a second try after that would make two)
-      if (JSON.stringify(store.get('logLast', {})) === JSON.stringify(s.last)) store.set('logLast', JSON.parse(s.mine)); await loadCatches(); toast(`Your ${spLow(was.species)} is back`); pendFinish(); };
+      if (JSON.stringify(store.get('logLast', {})) === JSON.stringify(s.last)) store.set('logLast', JSON.parse(s.mine)); await loadCatches(); toast(`Your ${spLow(was.species)} is back`); await pendFinish(); };
     toastUndo(msg, put);   // (a new id: a deleted one never comes back; pendFinish: its place and readings, if they were still on their way)
   } catch (err) { s.busy = false; toast('Couldn’t undo that on this phone.'); }
-};
+});
 $('#btnCatch').onclick = $('#ndCatch').onclick = logHere;
 // --- log tab ---
 const moonBucket = lit => lit < 15 ? 'new' : lit < 45 ? 'crescent' : lit < 75 ? 'half' : lit < 95 ? 'gibbous' : 'full';
