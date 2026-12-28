@@ -1,9 +1,9 @@
 # Leaving NOAA's West Coast server (coastwatch.pfeg.noaa.gov, upwell.pfeg.noaa.gov)
 
-The requirement is in the spec: "Stop asking NOAA's West Coast server: the requirement" (Dec 27, 2026). Built Dec 28, 2026, everything off.
+The requirement is in the spec: "Stop asking NOAA's West Coast server: the requirement" (Dec 27, 2026). Built Dec 28, 2026. The code alone changes nothing: daily.yml turns the switches on (Kyle's yes, Dec 27, 2026).
 Its robots.txt bars programs from the downloads we make there, and it often refuses GitHub's machines (403).
 
-| Switch | Unset (today) | At the release | What it does |
+| Switch | Unset | In daily.yml | What it does |
 |---|---|---|---|
 | `SFC_BAJA_NASA` | off | `1` | Baja's temperature map comes from NASA: fetch.py leaves it in `in/baja_mur.npz` (baja_nasa.py), baja.py draws from it. NOAA's Geo-Polar stands in only when that copy was downloaded over 48 hours ago or its day is over 74 hours old |
 | `SFC_AQUA` | `1`, asked | `0` | Aqua's water color isn't asked for |
@@ -12,7 +12,7 @@ Its robots.txt bars programs from the downloads we make there, and it often refu
 | `SFC_GOES_AWS` | off | `1` | GOES-West's hourly looks for the cloud gaps come from NOAA's files on Amazon (goes_aws.py), never from this server |
 
 ## The release
-1. `.github/workflows/daily.yml`, step "Build the water data", with the other switches:
+1. In `.github/workflows/daily.yml` (done), step "Build the water data", with the other switches:
 
        SFC_BAJA_NASA: ${{ vars.SFC_BAJA_NASA || '1' }}
        SFC_AQUA: ${{ vars.SFC_AQUA || '0' }}
@@ -20,7 +20,7 @@ Its robots.txt bars programs from the downloads we make there, and it often refu
        SFC_NASA_WAY: ${{ vars.SFC_NASA_WAY || 'service' }}
        SFC_GOES_AWS: ${{ vars.SFC_GOES_AWS || '1' }}
 
-   The step that runs baja.py needs the `SFC_BAJA_NASA` line, the "Heads up" step (heads.py) the `SFC_AQUA` line. Undo: the repository variable with
+   The step that runs baja.py has the `SFC_BAJA_NASA` line, the "Heads up" step (heads.py) the `SFC_AQUA` line. Undo: the repository variable with
    the other value; the next full build follows.
 2. Before `SFC_NASA_WAY` becomes `files`: `python3 nasa_files.py --probe DIR` once where the login is. It gets the blend's newest day both ways and
    says whether every cell is the same, with requests, MB and seconds. It has never run against NASA's real archive.

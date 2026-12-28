@@ -578,10 +578,10 @@ Where a page is about another service than the one we call, applying it is our i
 | CO-OPS ([data API](https://tidesandcurrents.noaa.gov/api/)) | about the tides and currents API: `application` "provides an 'identifier' in automated activity / error logs" | the phones still send `application=SoCalFishCharts` (a web change). opendap.co-ops.nos.noaa.gov is a different service: Not verified |
 | NDBC ([realtime access](https://www.ndbc.noaa.gov/faq/rt_data_access.shtml)) | "We ask that you limit your retrievals to a minimal level." | NDBC's files are read once a run by now.py and fetch.py, 6 at a time, with the overall limit (E); a missing file isn't asked twice |
 
-## Leaving NOAA's West Coast server (built Dec 28, 2026, switched off)
+## Leaving NOAA's West Coast server (built Dec 28, 2026, switched on by daily.yml)
 
 `SFC_BAJA_NASA`, `SFC_AQUA`, `SFC_MUR_QUIET` and `SFC_NASA_WAY`: Baja's temperatures from NASA, no Aqua water color, no needless question about the blend,
-and NASA's files read piece by piece if its cutting service is ever off limits. None is set in daily.yml, so the builds work as before. What each
+and NASA's files read piece by piece if its cutting service is ever off limits. daily.yml turns the first three on; a repository variable of the same name undoes one. What each
 does, the release steps and what still asks that server: plans/leave-west-coast.md. Test: tools/test_leave_west_coast.py.
 
 `SFC_GOES_AWS`: GOES-West's hourly looks for the cloud gaps from NOAA's own files on Amazon (`pipeline/goes_aws.py`, called by goes.py), the parts over
