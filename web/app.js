@@ -4870,7 +4870,7 @@ const FISH = {
 // in the same order; a group with no fish here (Bait: no Trip plan rules for bait) is left out
 const planGroups = () => LOG_GROUPS.map(([, name, list]) => [name, list]);
 let planCurT = 0;   // Forecast target for a later trip. Each ranked spot keeps its own source.
-let lastPlan = null, planDay = null, planWx = null, planDaysSig = '';   // planDay: 'YYYY-MM-DD' in San Diego time (tomorrow until picked); planWx: a time the wind map should open at next
+let lastPlan = null, planHeld = null, planDay = null, planWx = null, planDaysSig = '';   // planDay: 'YYYY-MM-DD' in San Diego time (tomorrow until picked); planWx: a time the wind map should open at next
 const dayAdd = (s, n) => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10) + n, 12)).toISOString().slice(0, 10);
 const dayNoon = s => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10), 20));   // around noon in San Diego
 const dayWk = s => WEEKDAY[dayNoon(s).getUTCDay()];
@@ -4888,7 +4888,8 @@ function planFcEnd() {   // how far the NWS wind forecast on this phone reaches 
 function planDaysUI() {   // "Plan for": today, each day the forecast reaches, and a calendar for anything later
   const box = $('#planDays'); if (!box) return;
   const today = laDay(new Date());
-  const underway = planDay < today && lastPlan?.dayStr === planDay && Math.max(lastPlan.travel.back, laInputMs(dayAdd(planDay, 1) + 'T03:00')) > Date.now();   // a trip that runs past midnight: its plan stays until its return, and until 3 AM for a boat out later than planned
+  const trip = lastPlan || planHeld?.P;   // (planHeld: put away by Hide my stuff, and waiting for Show my stuff)
+  const underway = planDay < today && trip?.dayStr === planDay && Math.max(trip.travel.back, laInputMs(dayAdd(planDay, 1) + 'T03:00')) > Date.now();   // a trip that runs past midnight: its plan stays until its return, and until 3 AM for a boat out later than planned
   if (!planDay || (planDay < today && !underway)) {
     const rolled = !!planDay;
     planDay = dayAdd(today, 1);
@@ -5986,7 +5987,6 @@ function invalidateTripPlan(message) {
 }
 // Hide my stuff with a plan up: it's made again without the person's spots and catches, and Show my stuff puts the first one back as it was, if nothing else changed
 // it in between. A trip that began yesterday can't be planned again, so its plan is only put away.
-let planHeld = null;
 const planOver = P => P.dayStr < laDay(new Date()) && Math.max(P.travel.back, laInputMs(dayAdd(P.dayStr, 1) + 'T03:00')) <= Date.now();   // planDaysUI's rule
 const planSig = () => JSON.stringify([S.port, planDay, S.planTrip, ...['#planFish', '#planRange', '#planSpeed', '#backTime'].map(id => $(id).value), ...['#planBay', '#planSmall', '#planOffshore'].map(id => !!$(id) && $(id).checked)]);   // everything a plan is asked with
 function planHide(on) {
