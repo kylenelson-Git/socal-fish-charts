@@ -1,6 +1,9 @@
 """Local calendar checks using the app's own JavaScript and invented dates."""
 import json
 import os
+import re
+import sys
+from urllib.parse import urlsplit
 from pathlib import Path
 import subprocess
 import unittest
@@ -19,19 +22,27 @@ def run_js(code, zone):
         ["node", "-"], text=True, input=code, env=dict(os.environ, TZ=zone)))
 
 
+def bindings(start, end):
+    # The release build combines adjacent declarations with commas.
+    begin = re.search(r'\b' + start + r'\s*=', APP).start()
+    stop = re.search(r'(?:,\s*|;\s*(?://[^\n]*\s*)*const\s+)' + end + r'\s*=', APP[begin:]).start()
+    return "const " + APP[begin:begin + stop] + ";"
+
+
 class CatchClock(unittest.TestCase):
     def sample(self, instant, typed="", edit=False, details=False, zone="Asia/Tokyo"):
-        init = part("function details()", "async function fastSave") if details else part("function openForm(", "  $('#lfPhoto').value")
-        # Run the actual time field initializer, including any saved reference instant.
-        line = next(line for line in init.splitlines() if "$('#lfTime').value =" in line)
+        init = part("function details()", "async function fastSave") if details else part("function openForm(", "function formWhen(")
+        # Run the initializer and the field assignment from this build, up
+        # to the end of toLocalInput, with either statement separator.
+        line = re.search(r"""(?:form|f)\.timeAt\s*=.*?\$\(["']#lfTime["']\)\.value\s*=\s*toLocalInput\((?:form|f)\.timeAt\)""", init, re.S)[0]
         code = "\n".join([
-            part("const TZ =", "const WEEKDAY"),
-            part("const pad2 =", "function openForm("),
+            bindings("TZ", "WEEKDAY"),
+            part("const pad2", "function openForm("),
             part("function formWhen(", "const myMarkNear"),
             "const box = {}, $ = () => box, form = {}, f = form, hush = () => {}, quickOff = () => {};",
             f"const instant = {json.dumps(instant)}, entry = {str(edit).lower()} ? {{t: instant}} : null;",
             "Date.now = () => Date.parse(instant); f.entry = entry;",
-            line.split("formUI();")[0],
+            line + ";",
             f"if ({json.dumps(typed)}) box.value = {json.dumps(typed)};",
             "const t = formWhen(f); console.log(JSON.stringify(Number.isFinite(t) ? new Date(t).toISOString() : null));"
         ])
@@ -70,12 +81,12 @@ class TideClock(unittest.TestCase):
         # A high near the clock change and the following low, from a UTC table.
         home = (WEB / "home.js").read_text()
         code = "\n".join([
-            part("const TZ =", "// ---------- packed grids"),
-            part("const fmtWkd =", "\n"),
-            part("const PAST_STEP =", "\n"),
-            part("function sunTimes(", "const tideStation ="),
+            "const " + part('TZ="America/Los_Angeles"', "function unpack(") if 'TZ="America/Los_Angeles"' in APP else part("const TZ =", "function unpack("),
+            bindings("fmtWkd", "wkOld"),
+            bindings("PAST_STEP", "hourOf"),
+            part("function sunTimes(", "const tideStation"),
             part("function tideRun(", "function renderTides("),
-            part("function renderTides(", "setInterval(() => { if (!$('#p-today')"),
+            part("function renderTides(", "setInterval("),
             part("function upcomingTide(", "function nextMorning(", home),
             f"const now0 = Date.parse('2027-11-07T{now_hour}Z'), high = Date.parse('2027-11-07T{tide_hour}Z');",
             f"const mixed = {json.dumps(mixed)}, reopen = {json.dumps(reopen)}, later = {json.dumps(later)};",
@@ -143,4 +154,7 @@ class TideClock(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    # The local gate supplies its loopback URL before any unittest selectors.
+    if len(sys.argv) > 1 and urlsplit(sys.argv[1]).hostname in ('localhost', '127.0.0.1', '::1'):
+        del sys.argv[1]
     unittest.main()

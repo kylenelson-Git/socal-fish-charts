@@ -11021,6 +11021,12 @@ function parseTable(text, bad = null) {   // CSV (or tab-separated) with a heade
     let cur = '', quoted = false;
     for (let end = start; end < rows.length; end++) {
       const line = rows[end];
+      // A broken quote can run into the next spot just where its own
+      // quoted note starts with a newline. Give that spot its own row.
+      if (quoted && line.endsWith(sep + '"') && iD > lastPosition) {
+        const next = line.slice(0, -1).split(sep).map(v => v.trim());
+        if (next.length === iD + 1 && position(next)) return null;
+      }
       for (let i = 0; i < line.length; i++) {
         const ch = line[i];
         if (quoted) {
@@ -11035,16 +11041,16 @@ function parseTable(text, bad = null) {   // CSV (or tab-separated) with a heade
             }
           }
         } else if (ch === '"' && !cur.trim()) quoted = true;
-        else if (ch === sep) { cells.push(cur.trim()); cur = ''; }
+        else if (ch === sep) { cells.push(cur); cur = ''; }
         else cur += ch;
       }
-      if (!quoted) { cells.push(cur.trim()); return { cells, end }; }
+      if (!quoted) { cells.push(cur); return { cells, end }; }
       if (start === header) return null;
       cur += '\n';
     }
     return null;
   }
-  const names = cut(header)?.cells;
+  const names = cut(header)?.cells.map(v => v.trim());
   if (!names || names.length < 2) return null;
   const fields = names.map(tableField);
   if (!fields.some(Boolean) || (!fields.some(f => f?.part === 'deg') && parseLine(head))) return null;
@@ -11085,6 +11091,12 @@ function parseTable(text, bad = null) {   // CSV (or tab-separated) with a heade
     if (se) v.v += sign * se / 3600;
     return v;
   };
+  const lastPosition = Math.max(...coords.flatMap(c => Object.values(c)));
+  const position = c => {
+    if (c.length <= lastPosition) return null;
+    const a = read(c, coords[0], 0), o = read(c, coords[1], 1);
+    return a && o && inBox(a.v, o.v) && !(a.whole && o.whole) ? [a, o] : null;
+  };
   out.left = 0;
   let count = 0;
   const omit = at => { out.left++; if (bad) bad.push(rows[at]); };
@@ -11093,7 +11105,8 @@ function parseTable(text, bad = null) {   // CSV (or tab-separated) with a heade
     if (!rows[at].trim()) continue;
     const record = cut(at);
     if (!record) { count++; omit(at); continue; }
-    const { cells: c, end } = record;
+    const { cells, end } = record;
+    const c = cells.map(v => v.trim());
     next = end + 1;
     if (!c.some(Boolean)) continue;
     if (++count > 5000) { if (bad) omit(at); continue; }
@@ -11102,9 +11115,17 @@ function parseTable(text, bad = null) {   // CSV (or tab-separated) with a heade
       const i = c.findIndex(h => tableField(h)?.part === 'deg');
       if (i >= 0) return stop(i, c[i]);
     }
-    if (c.length !== names.length) { omit(at); continue; }
-    const a = read(c, coords[0], 0), o = read(c, coords[1], 1);
-    if (!a || !o || !inBox(a.v, o.v) || (a.whole && o.whole)) { omit(at); continue; }
+    // Missing final cells are fine once both positions are complete.
+    // A bare separator can only be repaired in a final, trailing note.
+    while (c.length > names.length && !c[c.length - 1]) c.pop();
+    if (c.length > names.length) {
+      if (iD !== names.length - 1 || iD <= lastPosition || iD <= iN) { omit(at); continue; }
+      c[iD] = cells.slice(iD, c.length).join(sep).trim();
+      c.length = names.length;
+    }
+    const pair = position(c);
+    if (!pair) { omit(at); continue; }
+    const [a, o] = pair;
     const conflict = a.conflict ?? o.conflict;
     if (conflict != null) out.problem ||= warning(conflict);
     const note = (c[iD] || '').slice(0, 300);

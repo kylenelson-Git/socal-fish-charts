@@ -15,19 +15,28 @@ def production():
     src = (WEB / 'app.js').read_text(encoding='utf-8')
 
     def block(first, after):
-        start = src.index('\n' + first)
-        return src[start:src.index('\n' + after, start + 1)]
+        start = src.index(first)
+        return src[start:src.index(after, start + 1)]
 
+    # esbuild keeps the names but combines adjacent declarations, switches
+    # quote styles and drops comments. Slice at the next named declaration.
+    def binding(first, after):
+        start = re.search(r'\b' + first + r'\s*=', src).start()
+        stop = re.search(r'(?:,\s*|;\s*(?://[^\n]*\s*)*const\s+)' + after + r'\s*=', src[start:]).start()
+        return 'const ' + src[start:start + stop] + ';'
+
+    picker = re.search(r"""\$\(["']#asFile["']\)\.onclick\s*=.*?pickFile\(IMPORT_TYPES,\s*importMany,\s*(?:true|!0)\)""", src)[0]
     return '\n'.join([
-        *re.findall(r'^const (?:inBox|nOf|esc) = .*$', src, re.M),
-        block('const dmStr =', 'function download('),
-        block('const LATR =', 'async function unzipKml('),
-        block('const BTAGS =', 'const markDesc ='),
+        block('const inBox', ';') + ';',
+        binding('nOf', 'backupText'), binding('esc', 'icon'),
+        'const ' + block('dmStr=', 'function download(') if 'dmStr=' in src else block('const dmStr =', 'function download('),
+        block('const LATR', 'async function unzipKml('),
+        'const ' + block('BTAGS=', 'const markDesc') if 'BTAGS=' in src else block('const BTAGS =', 'const markDesc'),
         block('function spotPlan(', 'function asRoom('),
-        block('async function importGpx(', "$('#navImport').onclick"),
-        block('function asForget(', '// ---------- spots from a screenshot'),
-        block('let asRun =', 'async function readShots('),
-        block('async function importAny(', 'if (marks.length < 5)'),
+        block('async function importGpx(', '$("#navImport").onclick' if '$("#navImport").onclick' in src else "$('#navImport').onclick"),
+        block('function asForget(', 'const OCR_BASE'),
+        block('let asRun', 'async function readShots('),
+        block('async function importAny(', picker), picker + ';',
     ])
 
 
@@ -305,6 +314,37 @@ def main():
             if not correct(page.evaluate('result()'), name, want):
                 failures['chooser'] += 1
         print(f"chooser: {5-failures['chooser']}/5")
+        # Missing or extra separators after a complete position cannot move it.
+        # Before the position they can, so skip and count only that row.
+        for kind in ['csv', 'paste']:
+            for sep in [',', ';', '\t']:
+                header = 'Name,Latitude,Longitude,Notes'
+                cases = [
+                    (header, 'A,33.3,-117.9', [('A', '')]),
+                    (header, 'A,33.3,-117.9,Good reef, 60 ft', [('A', 'Good reef' + sep + ' 60 ft')]),
+                    (header, 'A,33.3,-117.9,ok,', [('A', 'ok')]),
+                    (header, 'A,33.3,-117.9,ok,,', [('A', 'ok')]),
+                    ('Notes,Name,Latitude,Longitude', 'fine,A,33.3,-117.9,', [('A', 'fine')]),
+                    ('Name,Notes,Latitude,Longitude', 'A,bad,33.3,-117.9,42', []),
+                    (header, 'Lost,33.3,-117.9,"unfinished\nEast,33.7,-118.5,"\nstart"', [('East', 'start')]),
+                ]
+                for head, first, wanted in cases:
+                    tail = {'Name':'South', 'Latitude':'32.1', 'Longitude':'-117.7', 'Notes':'ok'}
+                    text = head.replace(',', sep) + '\n' + first.replace(',', sep) + '\n' + sep.join(tail[h] for h in head.split(','))
+                    r = page.evaluate('x => read(x)', [kind, text])
+                    rows = [(m['name'], m.get('note', '')) for m in r['saved']]
+                    expected = wanted + [('South', 'ok')]
+                    partial = not wanted or wanted[0][0] == 'East'
+                    unit = 'place' if kind == 'csv' else 'line'
+                    notice = f'1 {unit} was left out'
+                    message = page.evaluate('result().messages.at(-1)') or ''
+                    if rows != expected or partial != (notice in message):
+                        print('FAIL uneven', kind, repr(sep), repr(first), rows, message)
+                        failures['uneven'] += 1
+                    elif wanted:
+                        expected_pos = (33.7, -118.5) if partial else (33.3, -117.9)
+                        assert (r['saved'][0]['lat'], r['saved'][0]['lon']) == expected_pos
+        print(f"uneven rows: {42-failures['uneven']}/42")
         # A physical newline inside a quoted note is part of the same spot.
         for kind in ['csv', 'paste']:
             for sep in [',', ';', '\t']:

@@ -56,9 +56,20 @@ FITS = """roots => roots.length === 1 && roots.every(root => {
 
 
 async def fits(locator):
-    await locator.wait_for(state="visible")
-    await locator.page.evaluate("document.fonts.ready.then(() => true)")
-    return await locator.evaluate_all(FITS)
+    # The Log book replaces its rows as readings arrive. Wait for one
+    # attached row across a paint, never retry a failed size assertion.
+    for _ in range(8):
+        await locator.wait_for(state="visible")
+        result = await locator.evaluate_all("""async roots => {
+            await document.fonts.ready;
+            await new Promise(requestAnimationFrame);
+            if (!roots.length || roots.some(r => !r.isConnected)) return null;
+            return (""" + FITS + """)(roots);
+        }""")
+        if result is not None:
+            return result
+    raise AssertionError("Log book kept replacing the row during layout")
+
 
 
 async def run():
@@ -92,7 +103,9 @@ async def run():
         before = await pg.evaluate(DB, SAVED)
         await pg.reload(wait_until="domcontentloaded")
         await pg.wait_for_selector('body[data-ready="1"]')
-        await pg.click('#tiles [data-go=log]')
+        # Chart readiness and the Log book's IndexedDB read finish independently.
+        await pg.wait_for_function("n => window.sfcT?.catches.length === n", arg=len(SAVED))
+        await pg.locator('#tiles [data-go=log]').click()
         trip = pg.locator('.hltrip').filter(has=pg.locator('[data-id="old"]')).first.locator('.hltcond')
         line = await trip.inner_text()
         check('mixed trip keeps individual chart dates', all(w in line for w in
@@ -124,9 +137,12 @@ async def run():
             await route.fulfill(response=response, body=source)
 
         await pg.route("**/app.js", old_panel)
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded")
+        # Force a document load even if the URL only changed by its hash during editing.
+        await pg.goto(BASE + "index.html?panel=old", wait_until="domcontentloaded")
         await pg.wait_for_selector('body[data-ready="1"]')
-        await pg.click('#tiles [data-go=log]')
+        # Chart readiness and the Log book's IndexedDB read finish independently.
+        await pg.wait_for_function("n => window.sfcT?.catches.length === n", arg=len(SAVED))
+        await pg.locator('#tiles [data-go=log]').click()
         await pg.click('.tabs [data-tab=log]')
         row = pg.locator('#logList [data-open=old]')
         check('list', '71.0°F, chart of Dec 9' in await row.inner_text())
