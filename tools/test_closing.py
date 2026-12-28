@@ -67,6 +67,7 @@ others = [p.name for p in (ROOT / "pipeline").glob("*.py") if p.name != "lanes.p
 last = TMP / "last"; shutil.rmtree(last, ignore_errors=True); (last / "data").mkdir(parents=True)
 for f in FIX.glob("*.json"):
     if f.name != "MANIFEST.json": shutil.copy2(f, last / "data" / f.name)
+(last / "data" / "tides.json").write_text('{"v":1,"st":{}}')   # (the weekly tide file isn't in the pinned data, on purpose: its README)
 (last / "whole.json").write_text("{}"); LAST = last.as_uri() + "/"
 g = lambda n: lanes.get(f"{LAST}data/{n}?t=123", tries=1)
 check("B4. a file of that folder answers as the live site would", g("wind.json") == (200, (FIX / "wind.json").read_bytes()), g("wind.json")[0])
@@ -87,7 +88,7 @@ with __import__("concurrent.futures").futures.ThreadPoolExecutor(3) as pool:
         jobs[n] = (pool.submit(run, code, LAST), pool.submit(run, code, None))
 for n, (a, b) in jobs.items():
     a, b = a.result(), b.result(); name = NAMES[n] or "app.json"
-    check(f"B7. {n}.py reads its last copy in the folder, and asks nobody", f"GOT {len(json.loads((FIX / name).read_bytes()))}" in a.stdout and "ASKED" not in a.stderr, a.stdout[-300:] + a.stderr[-600:])
+    check(f"B7. {n}.py reads its last copy in the folder, and asks nobody", f"GOT {len(json.loads((last / 'data' / name).read_bytes()))}" in a.stdout and "ASKED" not in a.stderr, a.stdout[-300:] + a.stderr[-600:])
     check(f"B8. ... and without the setting asks someone.github.io", "someone.github.io" in b.stderr, b.stderr[-600:])
 
 # ---------- C ----------

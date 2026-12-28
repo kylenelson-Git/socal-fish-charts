@@ -17,16 +17,21 @@ State: built and tested here with made-up storage. **Not connected**: nothing ru
   To take one of the three out of the app on purpose, take its name out of `--carry` in the same change; else the last one stays.
 - The free app doesn't depend on it: a failed save changes nothing there.
 
-## Connecting it (changes for the release, each in a workflow)
+## Connecting it (changes for the release, two of them in workflows)
+
+All of it as one ready patch, made and tested on Dec 28 on this branch joined with the paid app's connection points (0733d13a): the project's folder
+`one-app/handover/private-copy-release.patch`. The connection points have to be in main first. What it holds:
 
 1. `daily.yml`: the job in `plans/private-copy-job.yml`, just before `deploy:`.
-2. `daily.yml`, build job: take out `if: steps.pages.outputs.on == 'true'` from the step with `id: manifest` and from the `actions/upload-pages-artifact`
+2. `daily.yml`, build job: `if: steps.pages.outputs.on == 'true'` goes out of the step with `id: manifest` and of the `actions/upload-pages-artifact`
    step. Without this, closing the free app's site would also stop the private copy. The deploy job still asks for `pages == 'true'`.
 3. `data-timer-check.yml`, job `watch`: `actions: read` under its permissions, to see whether the last saves worked, and
    `SFC_PRIVATE_COPY: ${{ vars.SFC_PRIVATE_COPY }}` beside `CMD`: while saving is on and the builds can't be read, the check ends red once a day.
-4. `tools/suites.json`: `test_private_copy.py` in the gate list.
-5. `tools/test_gated_commit.py` pins the workflow word for word in two places, and both change with it, staying exact: the list of jobs gets
-   `private`, and the two `if` lines of change 2 leave its copy of the upload steps. Tried on Dec 26 in a scratch copy: nothing else there fails.
+4. `tools/suites.json`: `test_private_copy.py` and `test_closing.py` in the gate list. A test file in no list stops the whole run.
+5. `tools/test_gated_commit.py` pins the workflow word for word in two places, and `tools/test_polite_fetch.py` the list of jobs. They change with it, staying exact.
+6. `pipeline/tides.py` (new with the connection points): its last copy from `lanes.live_base()`, like every other script, and `tools/test_closing.py` looks at it too.
+
+`plans/closing-workflows.patch` no longer fits the build files (0.36.86 and the connection points changed them). It is for the free app's last day only: write it anew once both releases are in main.
 
 ## Switching it on (Kyle)
 
