@@ -49,6 +49,10 @@ async def main():
         ctx, pg = await phone(); await ready(pg); at = await pg.evaluate("document.querySelector(`#portList button[data-i='${sfcT.S.port}']`).firstChild.textContent"); await pg.evaluate("document.querySelector(`#portList button[data-i='${sfcT.S.port}']`).click()"); await pg.wait_for_timeout(500); s = await look(pg)
         check("the_same_harbor_is_kept_without_a_warning", not s["asks"] and s["port"] == at and "couldn’t save" not in s["said"], [at, s]); await pg.reload(wait_until="domcontentloaded"); await ready(pg); s = await look(pg); check("the_same_harbor_isnt_asked_again", not s["asks"] and s["port"] == at, s); await ctx.close()
 
+        # a pick that didn't fit, then there's room again and another setting is saved: the port is saved with it, and it isn't asked for at the next opening
+        ctx, pg = await phone("(window.__full ?? true) && k === 'sfc.state'"); await ready(pg); s = await pick(pg, 3); name = s["port"]; warned = "couldn’t save" in s["said"]; await pg.evaluate("window.__full = false; sfcT.home.go('map'); document.querySelector('#btnNight').click()"); await pg.wait_for_timeout(500)
+        kept = await pg.evaluate("[JSON.parse(localStorage.getItem('sfc.state') || '{}').port === sfcT.S.port, !!localStorage.getItem('sfc.portSet')]"); check("room_again_the_port_is_saved_and_counts_as_picked", warned and kept == [True, True], [warned, kept, name]); await ctx.close()
+
         # 2. no signal at the first opening, on the small phone too
         for vp in ((390, 844), (320, 568)):
             down = [True]

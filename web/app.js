@@ -724,7 +724,8 @@ function boatJoin() {   // another copy of the app changed one of the two: taken
   for (const [k, ok] of [['port', v => Number.isInteger(v) && v >= 0 && (!harborsIn || v < SP.ports.length)], ['speed', v => v >= 1 && v <= 99]]) if (typeof s[k] === 'number' && ok(s[k]) && s[k] !== boatWas[k] && S[k] === boatWas[k]) { S[k] = boatWas[k] = s[k]; took.push(k); }
   if (took.length && harborsIn) setTimeout(() => { const p = S.port; boatShow = true; try { if (took.includes('port')) { S.port = -1; setPort(p); } if (took.includes('speed') && !setSpeed(S.speed)) planTripUI(); } finally { S.port = p; boatShow = false; } }, 0);   // the screens that show them; nothing is saved by that (an answer to another copy's save could undo its next one)
 }
-const save = () => { if (boatShow) return true; boatJoin(); const ok = store.set('state', S); if (ok) for (const k of ['port', 'speed']) if (boatWas[k] !== S[k]) { boatWas[k] = S[k]; said('setting', k, 'change'); } return ok; };
+const save = () => { if (boatShow) return true; boatJoin(); const ok = store.set('state', S); if (ok && portPicked && !store.get('portSet', 0)) store.set('portSet', 1);   // (there's room again after a pick that didn't fit: it's stored with this)
+  if (ok) for (const k of ['port', 'speed']) if (boatWas[k] !== S[k]) { boatWas[k] = S[k]; said('setting', k, 'change'); } return ok; };
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }
 if (S.tone === 'dark') { S.tone = 'gray'; save(); }   // v0.15.3: Dark gray is gone (Settings › Night darkens the whole app)   // v0.7: gray was only ever the default; dark was a choice, so it stays
 const verLess = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
@@ -12882,9 +12883,9 @@ async function load({ refresh = false, automatic = false, again = null } = {}) {
     dayStep = 0; document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (dayStep: only once it's drawn. mfAsked: asked for before the harbor was known)
     if (kept) chartCheck(ask, n); else { chartIn(); if (c && c.saved) { chartDue = true; chartLater(n, 0); } }
   } catch (e) {
-    console.error(e); if (mine && (drew || !D)) chartAsking = chartDue = false; if (mine && document.body.dataset.ready !== '1') { clearTimeout(slow); noChart(base); return load({ refresh, automatic, again: ask }); }
-    chartIn(); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
-    if (drew) noChart(base);   // (a chart that couldn't be drawn is no chart: the site is asked again below)
+    console.error(e); if (mine && (drew || !D)) chartAsking = chartDue = false; if (mine && document.body.dataset.ready !== '1') { clearTimeout(slow); noChart(drew ? base : CH); return load({ refresh, automatic, again: ask }); }
+    chartIn(); if (drew) noChart(base);   // (a chart that couldn't be drawn is no chart: the site is asked again below)
+    else if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
     retry = !D && !noSea();
     loadBad = true; wetGo();
     if (!CH) chartAlone();

@@ -41,5 +41,13 @@ async def main():
         # 4. the site's chart can't be drawn: the second try after the first wait, the third only after the longer one
         reset(); c = await ctx_(http_, sw='block'); pg = await c.new_page(); await waits(pg, 1000, 20000, 20000); SWAP['data/app.json'] = json.dumps(bad).encode(); await pg.goto(http_, wait_until='commit'); again = await until(pg, "/Couldn’t load today/.test((document.querySelector('#toast') || {}).textContent)", 20)
         await asyncio.sleep(9); n = len(asked('data/app.json')); check('4 a chart that can’t be drawn is asked for less and less often', again and n == 2, [again, n]); await c.close()
+        # 5. nothing but the plain chart is up (depths, coastline); a day's chart is on the phone by now, but the harbors don't come: a Refresh leaves what's up as it is
+        deep = "sfcT.num.depthM(33.2, -117.6)"; reset(); c = await ctx_(http_, sw='block'); pg = await c.new_page(); OFF.add('data/app.json'); await pg.goto(http_, wait_until='commit'); had = await until(pg, f"!!window.sfcT && {deep} != null", 20) and await until(pg, "/Couldn’t load today/.test(document.querySelector('#toast').textContent)", 20)
+        await pg.evaluate(KEEP, chart(old).decode()); OFF.update({'data/spots.json', 'data/chart.json'}); before = await pg.evaluate(deep); await pg.evaluate(TAP); await asyncio.sleep(4); after = await pg.evaluate(deep); check('5 the depths stay when a Refresh gets nowhere', had and before is not None and after == before, [had, before, after]); await c.close()
+        # 6. the day's data was refused at first; then it's allowed, but its chart can't be drawn: not called new, and asked for again
+        reset(); c = await ctx_(http_, sw='block'); pg = await c.new_page(); await waits(pg, 3000, 3000, 3000); no = [True]
+        async def refuse(r): await (r.fulfill(status=402, body='') if no[0] else r.fallback())
+        await pg.route('**/data/app.json', refuse); await pg.goto(http_, wait_until='commit'); up = await until(pg, ready, 20); await asyncio.sleep(1); no[0] = False; SWAP['data/app.json'] = json.dumps(bad).encode(); await pg.evaluate(TAP); told = await until(pg, "/Couldn’t|Updated/.test(document.querySelector('#toast').textContent)", 20); words = await pg.evaluate("document.querySelector('#toast').textContent"); half = await pg.evaluate("!!sfcT.D")
+        SWAP['data/app.json'] = chart(new); check('6a a chart that can’t be drawn isn’t called new', up and told and 'Updated' not in words and not half, [up, told, words, half]); check('6b the next one comes by itself', await until(pg, built(new), 12)); await c.close()
     done()
 if __name__ == '__main__': asyncio.run(main())
