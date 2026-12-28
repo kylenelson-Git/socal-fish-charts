@@ -5988,18 +5988,26 @@ function invalidateTripPlan(message) {
 // it in between. A trip that began yesterday can't be planned again, so its plan is only put away.
 let planHeld = null;
 const planOver = P => P.dayStr < laDay(new Date()) && Math.max(P.travel.back, laInputMs(dayAdd(P.dayStr, 1) + 'T03:00')) <= Date.now();   // planDaysUI's rule
+const planSig = () => JSON.stringify([S.port, planDay, S.planTrip, ...['#planFish', '#planRange', '#planSpeed', '#backTime'].map(id => $(id).value), ...['#planBay', '#planSmall', '#planOffshore'].map(id => !!$(id) && $(id).checked)]);   // everything a plan is asked with
 function planHide(on) {
   const held = planHeld, up = lastPlan || planStatus === 'Working it out…'; planHeld = null;
-  if (!on && held && held.rev === planRevision && !planOver(held.P)) {
+  const same = !on && held && held.rev === planRevision && held.sig === planSig();
+  if (same && !planOver(held.P)) {
     ++planRevision; planDay = held.P.dayStr; if (planForm === 'setup') planForm = held.form;
     renderPlan(held.P); planDaysUI(); refreshPlanWarnings(); homeHook('draw'); return;
   }
-  if (!on && held && held.rev === planRevision && !up) { invalidateTripPlan('Trip date changed. Check the selected day and make a new plan before sharing.'); return; }   // put away, and over since
+  if (same && !up) { invalidateTripPlan('Trip date changed. Check the selected day and make a new plan before sharing.'); return; }   // put away, and over since
   if (!up || !(marks.length + catches.length)) return;
   const P = on ? lastPlan : null, form = planForm;
   if (P && P.dayStr < laDay(new Date())) { lastPlan = null; planDaysUI(); invalidateTripPlan('Your plan for this trip is hidden with your spots and catches. Show my stuff in the Log book brings it back.'); homeHook('draw'); }
-  else planRun();
-  if (P) planHeld = { P, form, rev: planRevision };
+  else {
+    const run = planRun(), id = planRevision;
+    if (P) run.then(() => {   // nothing left to plan without the person's own spots: that ended the new plan, not a change of theirs, so the first one still waits
+      if (planHeld !== h || lastPlan || planStatus === 'Working it out…' || planRevision !== id + 1 || h.sig !== planSig()) return;
+      h.rev = planRevision; showPlanStatus('Without your own spots there’s no plan for this trip. Show my stuff in the Log book brings it back.');
+    });
+  }
+  const h = planHeld = P && { P, form, rev: planRevision, sig: planSig() };
 }
 async function makePlan(id) {
   const port = departurePort(); if (!port || !D) {

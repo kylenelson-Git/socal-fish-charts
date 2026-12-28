@@ -16,6 +16,7 @@ LOG = [{"id": "k1", "v": 1, "t": "2026-12-09T15:10:00Z", "lat": 32.861, "lon": -
 EDGE = {"id": "m3", "name": "Old Kelp Edge", "lat": 32.69123, "lon": -117.26789, "type": "kelp", "t": "2026-09-03T15:00:00Z"}   # invented, off Point Loma: what Trip Plan offers for calico bass
 CALICO = [{"id": f"c{i}", "v": 1, "t": f"2026-11-{10 + i}T15:00:00Z", "lat": 32.6912 + i * .0002, "lon": -117.2671, "species": "Calico bass", "count": 2, "kept": "released", "bait": "Swimbait",
            "cond": {"sst": {"f": 58 + i}, "cur": {"word": "Downhill"}, "tide": {"rising": True, "ft": 3.1}, "sun": {"phase": "dawn"}}} for i in range(1, 5)]
+BAYSPOT = (33.4600, -117.6985, "Dana Point Harbor", "best")   # inside a harbor with one place of the app's own, which the test leaves out
 SEED = """async es => { const db = await new Promise((res, rej) => { const r = indexedDB.open('sfc', 1);
   r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains('log')) d.createObjectStore('log', { keyPath: 'id' }); if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos'); };
   r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -141,6 +142,22 @@ async def main():
             check(f"9_{tag}_shown_again_the_same_plan_is_back", p2 == p0 and t2 == t0 and "Fri Dec 11" in x and "is hidden with" not in x, [p2, t2, x[:500]]); 
             if tag == "past_midnight":   # hidden until after its return: it's over, and that's what it says
                 await hide(pg); await pg.clock.set_system_time(FIX / 1000 + 18 * 3600); await hide(pg); await pg.wait_for_timeout(500); x = await pg.evaluate(mid); check("9_past_midnight_shown_after_its_return_it_is_over", "Trip date changed" in x and "is hidden with" not in x and not await pg.evaluate(places), x[:300])
+            check(f"9_{tag}_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        # a plan that stands only on your own spots (inside a harbor's bay): with nothing left to plan it is put away, and it comes back; a change made while hidden wins
+        async def no_cove(r):   # the app's own place there is left out
+            j = await (await r.fetch()).json(); k = "spots" if "spots" in j else "grounds"; j[k] = [x for x in j[k] if "Dana Cove" not in json.dumps(x)]; await r.fulfill(json=j)
+        for tag in ("alone", "changed"):
+            ctx, pg = await page(hide=False, marks=[{**EDGE, "lat": BAYSPOT[0], "lon": BAYSPOT[1]}], log=[], port=0)
+            for f in ("spots", "grounds"): await pg.route(f"**/data/{f}.json", no_cove)
+            await restart(pg); await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(300); await pg.select_option("#port2", label=BAYSPOT[2]); await pg.evaluate("document.querySelector('.tabs [data-tab=trip]').click()"); await pg.wait_for_timeout(500)
+            await plan_form(pg); await pg.select_option("#planFish", BAYSPOT[3]); await pg.evaluate("document.querySelector('#planBay').checked || document.querySelector('#planBay').click()"); await pg.click("#planDays [data-day='2026-12-11']"); n = await pg.evaluate(stamp); await pg.click("#planGo"); await pg.wait_for_timeout(6000)
+            p0 = await pg.evaluate(places); x = await pg.evaluate(mid); check(f"9_{tag}_the_plan_stands_on_your_spot", EDGE["name"] in p0 and "," not in p0, [p0, x[:500]])
+            await hide(pg); await pg.wait_for_timeout(5000); x = await pg.evaluate(mid); check(f"9_{tag}_hidden_it_says_where_it_went", EDGE["name"] not in x and "Without your own spots there’s no plan for this trip. Show my stuff in the Log book brings it back." in x, x[:500])
+            if tag == "changed": await plan_form(pg); await pg.click("#planDays [data-day='2026-12-12']"); await pg.wait_for_timeout(5000)
+            await hide(pg); await pg.wait_for_timeout(3000); x, p2 = await pg.evaluate(mid), await pg.evaluate(places)
+            if tag == "alone": check("9_alone_shown_again_it_is_back", p2 == p0 and "Fri Dec 11" in x and "Without your own spots" not in x, [p2, x[:500]])
+            else: check("9_changed_the_old_days_plan_does_not_come_back", "Fri Dec 11" not in x and await pg.evaluate("document.querySelector('#planDays .on').dataset.day") == "2026-12-12", x[:500])
             check(f"9_{tag}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         # an open card of a saved spot goes with the spots; one of any other place stays
