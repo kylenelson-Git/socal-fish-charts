@@ -96,6 +96,12 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 .htrow .htsub { margin-left: auto; font-family: var(--hhead); font-size: 12.5px; font-weight: 600; letter-spacing: .1em; color: var(--hink3); text-transform: uppercase; white-space: nowrap; }
 .htrow svg { fill: none; stroke: var(--hink3); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .hcells { display: grid; grid-template-columns: minmax(min-content, auto) 1px minmax(min-content, auto) 1px minmax(min-content, auto) 1px minmax(min-content, auto); justify-content: space-between; column-gap: 6px; }
+/* Keep all four readings inside the tile when phone text grows. */
+.homeChart { container-type: inline-size; }
+@container (width < 10lh) {
+  #home .hcells { grid-template-columns: 1fr 1fr; row-gap: 12px; }
+  #home .hcells .hrule { display: none; }
+}
 .hcells .hrule { background: var(--hrule); }
 .hcells .hcell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .hcells .hlab { font-family: var(--hhead); font-size: 11px; font-weight: 600; letter-spacing: .12em; line-height: 1.2; color: var(--hink3); text-transform: uppercase; }
@@ -375,6 +381,10 @@ body.hbarup #hpage { padding-bottom: calc(92px + var(--safe-b, 0px)); }   /* the
 .hpgbtn svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .hpgtabs { display: flex; gap: 0; margin: 12px auto 14px; padding: 4px; background: var(--pg-panel); border: 1px solid var(--pg-line); }
 .hpgtabs button { flex: 1 1 0; min-height: 48px; padding: 0 4px; border: 0; background: none; color: var(--pg-ink); font: 700 16px/1 var(--pg-head); letter-spacing: .06em; text-transform: uppercase; cursor: pointer; white-space: nowrap; }
+.hpgtabs { container-type: inline-size; }
+@container (width < 10lh) {
+  .hpgtabs button { white-space: normal; line-height: 1.15; padding-block: 4px; }
+}
 .hpgtabs button.on { background: var(--pg-accent); color: var(--pg-on-accent); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
 @media (max-width: 360px) { .hpgtabs button { font-size: 14px; letter-spacing: .03em; } #hpgTitle { font-size: 30px; } }
 
