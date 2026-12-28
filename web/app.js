@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.88';
+const VERSION = '0.36.89';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -3723,7 +3723,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.88', ['Go To keeps its start line when the app closes and opens again, so OFF LINE stays right.', 'After New Year the Log book starts the new year by itself, and dates from last year show their year.', 'After a Refresh, a past day’s temperature map always carries the right day.', 'Protected-area rules now say salmon and swordfish can’t be speared, and that squid means market squid. At Farnsworth Bank, coho salmon and giant sea bass read Closed.']],
+  const NEWS = [['0.36.89', ['Over Baja, the label at the top now shows the date of the Baja temperature map.', 'Dana Point, Crystal Cove and Cat Harbor now say that salmon and swordfish can’t be speared there.']],
+    ['0.36.88', ['Go To keeps its start line when the app closes and opens again, so OFF LINE stays right.', 'After New Year the Log book starts the new year by itself, and dates from last year show their year.', 'After a Refresh, a past day’s temperature map always carries the right day.', 'Protected-area rules now say salmon and swordfish can’t be speared, and that squid means market squid. At Farnsworth Bank, coho salmon and giant sea bass read Closed.']],
     ['0.36.87', ['With Hide my stuff on, the Log book now has a Show my stuff button. Hiding never deletes anything.', 'While your things are hidden, Trip Plan leaves them out, and Go To keeps guiding you without the spot’s name.', 'Our terms of use changed on December 28: warnings, lost phones, what the friends server keeps, testers’ age and the end of the free version. Read them in Settings.', 'Depths at Osborn Bank are marked uncertain, because ship sonar shows NOAA’s depths there are wrong. A false hole just west of the 43 is gone.']],
     ['0.36.86', ['On the Currents map, the crosshair shows the same 24-hour average as the arrows.', 'The strongest wind on Plan includes the rest of this hour.']],
     ['0.36.85', ['Trip Plan shows all the rules where protected areas overlap.', 'Past water temperatures now stop at the shoreline.', 'Home shows when wind and waves are loading and how old saved readings are.']],
@@ -4658,6 +4659,14 @@ function renderToday() {
 // without NOAA's sharp map (pipeline SFC_BLEND_FALLBACK: stats.src 'blend') has no sharp day: the blend's day, and it says "blend"
 const tempsBlend = () => !!(D && D.stats && D.stats.src === 'blend');
 const tempsDay = () => (D && D.stats && (D.stats.fromSharp || (tempsBlend() && D.stats.blendDay))) || null;
+// Baja's own map on screen: its day and age for the label at the top, by the chart's rules (tempsLook), or null (Dec 26, 2026: the label kept the chart's day down there)
+const southLook = () => {
+  if (dayIdx != null || !tempsOn() || S.ov !== 'temp' || !bajaView()) return null;
+  const days = Math.max(0, daysSince(BT.day)), unsure = !!(tempsLook() || {}).unchecked;
+  return { days, late: days >= 3 || unsure, words: `${lab(BT.day)}, ${daysOld(days)}`, label: `Baja temps ${lab(BT.day)}${days >= 2 || (unsure && days > 0) ? ` · ${daysOld(days)}` : ''}` };
+};
+let stSouth = '';   // what paintStamp last wrote for Baja
+const southSaid = t => t ? `${t.label}|${t.late}` : '';
 const tempsLabel = () => { const t = tempsLook(); return t ? `Temps ${lab(t.day)}${tempsBlend() ? ' · blend' : ''}${t.aged ? ` · ${daysOld(t.days)}` : ''}` : null; };   // the age joins once it's old (tempsLook)
 
 // ---------- latest buoy and shore readings (data/now.json, rebuilt every 2 hours with quality checks) ----------
@@ -7103,11 +7112,12 @@ const alertsDue = () => alertsTried || loadBad || (alertsLate && !homeMx());   /
 const warnUnchecked = () => alertsDue() && !(homeMx() && !SP.ports.length) && (watersLost() || alertDamage || partialAlerts || alertsFailed || Date.now() - alertsAt > 30 * 60e3);   // v0.18.4: "no warnings" and "couldn't check" must not look the same
 function paintStamp() {
   // a storm near the harbor or what's on screen outranks the harbor's advisories; a warning for the harbor itself comes first, with the storm on its own line under it
-  const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, t = tempsLook(), old = !hit && !hs && !!t && t.late;
+  const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, south = southLook(), t = south || tempsLook(), old = !hit && !hs && !!t && t.late;
+  stSouth = southSaid(south);
   const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), past = dayIdx != null && HIST ? HIST.days[dayIdx].day : null, heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
-  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : 'Loading today’s data…', map = bad || (past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : tempsLabel()), age = !map ? [] : past || bad ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
-  const ageSaid = bad ? `${bad.replace('…', '')}.` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `Water temperatures are from ${t.words}.` : map ? `${map}.` : '';
+  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : 'Loading today’s data…', map = bad || (past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), age = !map ? [] : past || bad ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
+  const ageSaid = bad ? `${bad.replace('…', '')}.` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `${south ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past));
   const named = hs && `${near.length > 1 ? `${near.length} storms: ` : ''}${stormTitle(hs)}`, stormsSay = near.map(x => `${stormLine(x)}. `).join('');
   if (hit) { const end = labelEnd(hit), whole = hit.label.replace(/:00(?= [AP]M)/g, ''), i = hs ? whole.indexOf(sentence(hit.event)) : 0;
@@ -9465,7 +9475,7 @@ function stormsHtml() {   // Today: each storm near the app's waters, with NHC's
 // Areas whose rule for boat anglers is simple enough to say, read on CDFW's page and in 14 CCR 632(b) (Dec 22, 2026: "The recreational take of finfish
 // by hook and line or by spearfishing ... is allowed"). Kyle, Dec 22: say it plainly, and leave tidepool rules out. These are the areas a plan may
 // stop in; the words are only for a reserve map that hasn't loaded. Once it has, the area's own rule in data/mpa.json is shown.
-const HOOK_OK = 'a state conservation area where hook-and-line fishing and spearfishing for fish are allowed';
+const HOOK_OK = 'a state conservation area where fish may be taken by hook and line or spear (no salmon or swordfish by spear)';
 const MPA_KNOWN = { 'Dana Point SMCA': HOOK_OK, 'Crystal Cove SMCA': HOOK_OK, 'Cat Harbor SMCA': HOOK_OK };
 let STRUCT = null, MPAS = null;   // MPAS stays null until the reserve map has loaded (v0.18.4: a failed load is never "no reserves")
 // v0.25.0 (Kyle's request, Dec 11, 2026): pipes on NOAA's charts (data/pipes.json, pipeline/static_layers.py): sewer outfalls,
@@ -10241,6 +10251,7 @@ async function setDay(k) {   // k = index into HIST.days, or null for today's be
 // the Temps bar: temperature or water color, and for temperature, today's best guess or what the satellite saw on a day
 // (the newest first), with a line saying where the map comes from
 function dayUI() {
+  if (D && southSaid(southLook()) !== stSouth) paintStamp();   // the label at the top follows the map across the border, and a newer Baja map, too
   const bar = $('#dayBar'), show = !!D && tempsOn() && S.ov !== 'none';
   bar.hidden = !show; if ((!show || $('#optPanel').hidden) && playT) { clearInterval(playT); playT = null; } if (!show) return;
   const chl = S.ov === 'chl', sat = !chl && dayIdx != null && HIST;
