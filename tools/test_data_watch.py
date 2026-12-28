@@ -106,10 +106,16 @@ pt = lambda d, h, m=0: dt.datetime(2026, 12, d, h, m, tzinfo=watch.LA).astimezon
 # the night it was missed: both sites refused from Sat Dec 26, 7:30 PM, while each build stamped the file as new
 for t, days, want in ((pt(26, 21), 0, False), (pt(27, 23), 1, False), (pt(28, 1), 2, True), (pt(29, 9), 3, True)):
     got = watch.assess(t, fish(t, days=days, stale=BOTH)); check(f'B. fish counts, both sites refusing: {"speaks" if want else "quiet"} on {watch.say(t)}', set(got[0]) == ({'counts'} if want else set()), got[0])
-    if want: check('B. and it counts from the end of the newest day with counts', got[0]['counts'] == pt(26, 23, 59) and got[2]['counts'][0] == 'refused' and 'counts' not in got[1], got)
+    if want: check('B. and it counts from the end of the newest day with counts', got[0].get('counts') == pt(26, 23, 59) and got[2].get('counts', ('',))[0] == 'refused' and 'counts' not in got[1], got)
+    else: check('B. and before that it isn\'t called working either, so an open message can\'t close as fixed while they refuse', 'counts' not in got[1], got[1])
 f = fish(days=2, stale=('sd',)); check('B. fish counts: one site refusing while the other works is quiet', bad(f) == set(), bad(f))
 f = fish(days=3); check('B. fish counts: both sites answer and boats stayed in for two days: quiet', bad(f) == set() and 'counts' in two(NOW, f)[1], bad(f))
-f = fish(days=6); got = watch.assess(NOW, f); check('B. fish counts: both sites answer but nothing is newer than six days: speaks', set(got[0]) == {'counts'} and got[2]['counts'][0] == 'stalled', got)
+# 96 hours past the end of the 20th falls at 11:59 PM on the 24th
+for t, want in ((pt(24, 23, 30), False), (pt(25, 0, 30), True)): check(f'B. fish counts, sites answer, newest from Dec 20: {"speaks" if want else "quiet"} on {watch.say(t)}', bad(fish(t, days=4 if not want else 5), t) == ({'counts'} if want else set()), bad(fish(t, days=4 if not want else 5), t))
+for y, m, d in ((2027, 3, 14), (2027, 11, 7)):   # the clocks change that day
+    t = dt.datetime(y, m, d + 3, 12, tzinfo=watch.LA).astimezone(dt.timezone.utc); got = watch.assess(t, fish(t, days=3, stale=BOTH))[0]
+    check(f'B. fish counts: the right day when the clocks change ({m}/{d})', 'counts' in got and watch.say(got['counts']).endswith(f' {d}, 11:59 PM'), got)
+f = fish(days=6); got = watch.assess(NOW, f); check('B. fish counts: both sites answer but nothing is newer than six days: speaks', set(got[0]) == {'counts'} and got[2].get('counts', ('',))[0] == 'stalled', got)
 for kw in (dict(days=9, stale=BOTH), dict(days=9, built=200), dict(days=0, built=30)):
     f = fish(paused=True, **kw); f['stamps']['feeds']['landings'] = ago(kw.get('built', 1)); b, ok = two(NOW, f)
     check(f'B. fish counts paused on purpose: quiet, and not called working either ({kw})', b == {} and 'counts' not in ok, (b, 'counts' in ok))
@@ -391,6 +397,10 @@ for kw, word in ((dict(days=2, stale=BOTH), 'Neither count site could be read'),
     check(f'G12c. fish counts, {how["counts"][0]}: which day the newest counts are from, and no made-up clock time or date they run out', word in b_ and f'from {day}' in b_ and t_.endswith(day) and '11:59' not in b_ and 'If nothing new comes by' not in b_ and 'ran out' not in b_, (t_, b_))
 hub = Hub(); t0, t1 = pt(28, 1), pt(28, 2, 15); rc, out = turn(hub, t0, fish(t0, days=2, stale=BOTH), lambda: (t1, fish(t1, days=2, stale=BOTH)))
 check('G12d. from the check to the message: one issue about the counts', rc == 0 and [m[0] for m in hub.mail] == ['new'] and 'fish counts' in hub.issues[0]['title'], (rc, hub.mail))
+once = Hub(); same = counts(t0, days=2, stale=BOTH); looks = iter([1.25, 2.5, 3.75])   # one failed read, still published at each look
+def again_same(): t = t0 + dt.timedelta(hours=next(looks)); return t, {**good(t), 'landings': same}
+rc, out = turn(once, t0, fish(t0, days=2, stale=BOTH), again_same)
+check('G12f. one failed read seen twice is one failure: nothing is said until another read has failed', rc == 0 and once.mail == [], (rc, once.mail))
 t2 = pt(28, 5); turn(hub, t2, fish(t2, days=2, paused=True), lambda: (t2, fish(t2, days=2, paused=True)))
 check('G12e. paused after the message: nothing more is said, and it isn\'t called working again', len(hub.mail) == 1 and 'Working again' not in hub.issues[0]['body'], hub.mail)
 f = good(); few(f, 'waveT', 2); b, ok, how = watch.assess(NOW, f)

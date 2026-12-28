@@ -131,10 +131,10 @@ def when(s):
     return lanes.when(s)
 
 
-def midnight(day):
-    """The start of a day (YYYY-MM-DD) in San Diego, or None."""
-    try: return dt.datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=LA).astimezone(dt.timezone.utc)
-    except (TypeError, ValueError): return None
+def day_end(day):
+    """11:59 PM in San Diego on a day (YYYY-MM-DD), or None."""
+    try: return dt.datetime.strptime(day, "%Y-%m-%d").replace(hour=23, minute=59, tzinfo=LA).astimezone(dt.timezone.utc)
+    except (TypeError, ValueError, OverflowError): return None
 
 
 def fetch(base, getter=lanes.get, now=None, pause=time.sleep):
@@ -192,11 +192,12 @@ def assess(now, files):
     elif f is None and bad.get("counts"): del bad["counts"]   # (its age alone can't tell a pause from a stop)
     elif "counts" in ok:
         ok.discard("counts")
-        ends = [t + dt.timedelta(hours=23, minutes=59) for x in part(f, "trips", list) if isinstance(x, dict) for t in [midnight(x.get("d"))] if t and t <= now]
+        ends = [t for x in part(f, "trips", list) if isinstance(x, dict) for t in [day_end(x.get("d"))] if t and t <= now + dt.timedelta(hours=25)]   # (today's has yet to end)
         srcs = [x for x in part(f, "srcs", list) if isinstance(x, dict)]
         if ends and srcs:
             refused = all(x.get("stale") is True for x in srcs)
             judge("counts", min(max(ends), now), limit=None if refused else OLD["counts"])
+            if refused: ok.discard("counts")   # not out for long enough to say so, but not working
             if "counts" in bad: how["counts"] = "refused" if refused else "stalled", ""
 
     # the buoys and stations: when the file was built, then the fifth newest reading of each kind, so a few live ones can't stand in for all
@@ -265,7 +266,7 @@ STALLED = {   # it downloads, but holds nothing new: what people see, what happe
     "blend": ("The chart, with its cloudy areas filled from that older map.", "It stays this way until something newer arrives. The Baja map uses this one too, and can leave the map.", LATER),
     "tuning": ("A chart tuned to those older readings.", "It stays this way until newer readings arrive.", SOURCES["tuning"]["do"]),
     "color": ("The color map from that day, with its date.", "It stays on that day until something newer arrives.", LATER),
-    "counts": (SOURCES["counts"]["now"], "They stay until newer ones arrive. After about two weeks without any, the fish counts leave the app.", SOURCES["counts"]["do"])}
+    "counts": (SOURCES["counts"]["now"], "They stay until newer ones arrive. After about two and a half weeks without any, the fish counts leave the app.", SOURCES["counts"]["do"])}
 
 
 def say(t):   # "Tue Dec 22, 5:15 PM", San Diego time
@@ -387,9 +388,12 @@ def loud(start, new, bad, how):
     return 15 <= start.hour < 18 or any(just(k) for k in new)
 
 
-def newer(key, bad, before, files):
+def newer(key, bad, before, files, how={}):
     """Whether a build that makes this source has run since the first look: one failed build isn't a stopped source. A source that is only
-    old needs none, its age says it."""
+    old needs none, its age says it. The fish count sites are read at most every 2 hours: both refusing once isn't enough, a later read must too."""
+    if key in how and how[key][0] == "refused":
+        a, b = (when(((f or {}).get("landings") or {}).get("built")) for f in (before, files))
+        return bool(a and b and b > a)
     if bad[key] is not None or key == "site": return True
     lane = ("full",) if key in FULL else ("full", "hourly", "quick") if key == "buoys" else ("full", "hourly")
     a, b = (max((t for n in lane for t in [when((((f or {}).get("stamps") or {}).get("lanes") or {}).get(n))] if t), default=None) for f in (before, files))
@@ -409,7 +413,7 @@ def tell(now, files, api, repo, owner, again=None):
             print(f"New: {', '.join(new)}. Another look in {AGAIN_S // 60} minutes, before anything is said."); seen = set(new)
             now, files = again(); bad, ok, how = assess(now, files); report(now, bad, ok)
             changes, new = plan(now, bad, ok, read(), how); new = [k for k in new if k in seen]
-            wait = [k for k in new if not newer(k, bad, first, files)]
+            wait = [k for k in new if not newer(k, bad, first, files, how)]
             if len(wait) < len(new): break   # what is sure is said now; the rest starts again at the next check
         if wait: print(f"No build has tried again yet: {', '.join(wait)}. Left for the next check."); new = [k for k in new if k not in wait]
         if new:

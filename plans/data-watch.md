@@ -82,7 +82,11 @@ already open about them stays open until the counts are back and have worked for
 - The issues are public, like the repository. They hold only times from the app's public data files and the words above.
 - It runs on GitHub, about every 3 hours (up to 3.7 hours apart in December). If GitHub Actions itself is down, nothing is sent.
 - If GitHub refuses the message, the run fails when the problem starts and once or twice a day after that, and GitHub's own email about it goes out.
-- Fish counts: if no boat fished for a whole day and both sites also fail at both looks, a message can go out early.
+- Fish counts: both sites must fail at two reads, about 2 hours apart. If no boat fished for a whole day before that, the message can go out within hours of the first failure.
+  Otherwise it takes 1 to 2 days, since it counts from the end of the newest day with counts.
+- Fish counts paused for over 10 days, then switched on while both sites refuse: the publish check (`pipeline/check.py`) puts the paused copy back, so the app goes on
+  saying "paused" and nothing is said here. Known, not fixed: it needs a change to the publish check.
+- Paused with no counts to carry, and our own site failing to give the file at two looks: it could say the counts are missing.
 - It reads its newest 100 issues. After 100 newer ones by GitHub Actions it could repeat a message. Nothing else here writes issues.
 - Not watched: a kelp file or the deeper ocean model currents going missing while the rest is fine, one of the two fish count sites stopping while the other works, live weather warnings and tides (each phone asks for those itself), the Navy's Baja currents, wave period and direction on their
   own, NOAA-20, NOAA-21 and Aqua water color (they fill in for Sentinel-3), and whether NASA's stand-in for the sharp map is ready.
