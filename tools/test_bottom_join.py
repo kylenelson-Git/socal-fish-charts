@@ -138,11 +138,12 @@ async def old_copies(browser, base):
     at = [33.395, -117.993]; n = 2 ** 14; x, y = int((at[1] + 180) / 360 * n), int((1 - math.asinh(math.tan(math.radians(at[0]))) / math.pi) / 2 * n)
     body = base64.b64encode(b"SFD1" + zlib.compress(struct.pack("<h", -2000) + bytes(2 * (258 * 258 - 1)))).decode()   # (kept as steps from the number before: the same depth everywhere)
     old = [f"tiles/usgs/{z}/{a}/{b}.bin" for z, s in ((14, 1), (15, 2)) for a in range(s * (x - 2), s * (x + 3)) for b in range(s * (y - 2), s * (y + 3))]
+    async def watched(r): f = await r.fetch(); await r.fulfill(response=f, body=await f.text() + WATCH)
     for blocked in (True, False):
         async with T.app(browser, base, enabled=True) as (page, _):
             await page.evaluate("""([list, b, urls]) => { SFCDepth.setUsgs(list); const real = SFCDepth.get; SFCDepth.get = (z, x, y) => z >= 14 ? real(z, x, y) : Promise.resolve(new Int16Array(258 * 258).fill(-2000));
                 const u8 = Uint8Array.from(atob(b), c => c.charCodeAt(0)); return caches.open('sfc-tiles2').then(c => Promise.all(urls.map(u => c.put(new URL(u, document.baseURI).href, new Response(u8))))); }""", [json.loads((WEB / "data" / "usgs.json").read_text()), body, old])
-            await page.route("**/bottom3d.js", lambda r: r.fulfill(body=(WEB / "bottom3d.js").read_text() + WATCH, content_type="text/javascript"))
+            await page.route("**/bottom3d.js", watched)
             if blocked: await page.route(re.compile(r"/tiles/usgs/1[45]/"), lambda r: r.abort())
             r = await page.evaluate("async t => { const g = await SFCDepth.get(...t); return [g[5000] === -2000, SFCDepth.surveyAt(...%s), SFCDepth.isUsgs(...t), SFCDepth.isOld(...t), SFCDepth.isSonar(...t)]; }" % at, [14, x, y])
             assert r == [blocked, "sonar", True, blocked, not blocked], (blocked, r)
@@ -150,6 +151,9 @@ async def old_copies(browser, base):
             await page.locator("#b3dReadout").click(); await until(page, "window.trial?.n === 1"); await page.evaluate("trial.look({zoom: 4})"); await until(page, "trial.n === 2"); await page.wait_for_timeout(300)
             await page.evaluate("trial.look({zoom: 6})"); await until(page, "trial.close"); await page.wait_for_timeout(500)
             r = await page.evaluate("[trial.close, trial.n, document.querySelector('#b3dSource').textContent.includes('ship sonar')]"); assert r == (["DETAIL_LOAD", 2, False] if blocked else ["shown", 3, True]), (blocked, r)
+            if blocked:   # the signal comes back: the new copies take the old ones' place, and the next small zoom opens the closer look
+                await page.unroute(re.compile(r"/tiles/usgs/1[45]/")); await page.evaluate("() => { trial.close = ''; dispatchEvent(new Event('online')); }"); await until(page, f"!SFCDepth.isOld(14, {x}, {y})"); await page.wait_for_timeout(1500)
+                await page.evaluate("trial.look({zoom: 6.5})"); await until(page, "trial.close"); await page.wait_for_timeout(500); r = await page.evaluate("[trial.close, trial.n, document.querySelector('#b3dSource').textContent.includes('ship sonar')]"); assert r == ["shown", 3, True], r
 
 
 async def names_age_and_back(browser, base):

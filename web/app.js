@@ -2613,7 +2613,7 @@ function shutToday(p) {
   return `⚠️ ${n}: ${s.k !== 'closed' ? s.txt : `${NO_KEEP[n] ? '' : 'closed today. '}${s.txt.match(/^.*?\.(?= |$)/)[0]}`}`;
 }
 function setPreset(p) {
-  Object.assign(S, PRESETS[p], { preset: p });
+  S.mq = null; Object.assign(S, PRESETS[p], { preset: p });   // a view is a whole look of its own: the picks of the last one go with it (water that matches)
   if (p === 'rocks') { loadStruct(); loadMpa(); if (map.getZoom() < 13) toast('Orange is rock. Near shore it’s the state’s seafloor map; zoom in close for the bottom texture farther out.', 4500); }
   if (D) buildLines();
   const shut = shutToday(p); if (shut) toast(shut, 9000); else if (PRESETS[p].dBand && map.getZoom() < 11) toast('Zoom in on a reef, bank or kelp line to read the bottom.');

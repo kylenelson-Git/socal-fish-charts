@@ -769,7 +769,7 @@ function open({latlng, name, returnFocus, host, data}) {
       const dl = window.SFCDepth, relief = window.SFCRelief;
       loadingFine = withUncertain(get => terrain.gatherDetail({
         lat: center.lat, lon: center.lng, get, surveyAt: dl?.surveyAt,
-        // a saved copy from before the ship sonar has none of it: no closer look until the new one is here
+        // an older saved copy may hold none of the ship sonar that belongs here: no closer look until the new one has come
         usgsOf: dl?.usgsOf, isUsgs: (...tile) => dl.isUsgs(...tile) && !(dl.isOld?.(...tile) && dl.sonarTile?.(...tile)), dequant: relief?.dequant, signal: read.signal
       }));
       const next = await loadingFine;
