@@ -892,6 +892,12 @@ async def main():
             same('d1_leaves_saved_notes_in_place', (await logs(pg))['catch']['notes'], 'Edited there')
             await done(ctx, pg, 'd1_notes')
 
+        async def run(f, *a):
+            k = "_".join([f.__name__, *a])
+            if PARTS and k not in PARTS and f.__name__ not in PARTS: return
+            try: await f(*a)
+            except Exception as x: check(f"{k}_ran_to_its_end", False, [str(x)[:300], [t.lineno for t in __import__('traceback').extract_tb(x.__traceback__) if 'test_catch' in t.filename]])
+        todo = [(s_picture,), (s_early,), (s_one,), (s_quarter,), (s_vote,), (s_readings,), (s_names,), (s_against,), (s_which,), (s_form,), (s_form2,), (s_nogps,), (s_edit,), (s_all,), (s_backup,), *((s_look, k) for k in LOOKS), (s_narrow,), (s_off,), (s_gaps,), (s_gaps2,), (s_report_fields,), (s_target_wait,), (s_report_copies,), (s_report_count,), (s_report_photo,), (s_b_comparison,), (s_b_coverage,), (s_b_empty,), (s_b_markers,), (s_b_new_catch,), (s_b_two_conversions,), (s_c_list,), (s_c_counts,), (s_c_long,), (s_c_legacy,), (s_c_reading_counts,)]
         todo.extend([(s_d_copies,), (s_d_off,), (s_d_charts,), (s_d_early,), (s_d_target,), (s_d_notes,)])
         q = asyncio.Semaphore(3)
         async def turn(j):

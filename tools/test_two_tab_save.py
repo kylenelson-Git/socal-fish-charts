@@ -225,9 +225,16 @@ async def exercise(context, picture):
     await b.click("#lfClose")
     print("PASS another write just before the save transaction")
 
-    await pair(a, b, dict(CATCH, obs=True, species="Conditions only", count=0, kept=None, after="Dorado"))
+    # A plain report opened in both; then another copy gives it what they were after (a no-bite day's own form has no list of fish).
+    report = dict(CATCH, obs=True, species="Conditions only", count=0, kept=None)
+    await pair(a, b, report)
+    await b.evaluate(LOG, dict(report, after="Dorado"))
     await a.locator('#lfSpecies [data-s="Dorado"]').first.click()
     assert await save(a) and "replace" in await a.inner_text("#lfAskT")
+    await settle(a)
+    await a.click("#lfAskOld")
+    await a.wait_for_function("() => document.querySelector('#lfAskT').innerText.includes('Another window')")
+    assert (await b.evaluate(LOG))["after"] == "Dorado"
     await settle(a)
     assert not await save(a, "#lfAskOld")
     row = await b.evaluate(LOG)
