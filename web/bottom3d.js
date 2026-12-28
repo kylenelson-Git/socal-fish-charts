@@ -27,7 +27,7 @@ function can() {
 
 // Tile coordinates are for native sample centers. lon0/lon1 stay on the same
 // unwrapped longitude axis at the date line, while get() takes wrapped tiles.
-async function gather({ get, lat, lon, nm, z }) {
+function depthPlan({ get, lat, lon, nm, z }) {
   if (typeof get !== 'function' || !Number.isFinite(lat) || !Number.isFinite(lon) ||
       !Number.isFinite(nm) || nm <= 0 || Math.abs(lat) >= 85.05112878 ||
       (z != null && (!Number.isInteger(z) || z < 0 || z > 22))) {
@@ -66,23 +66,13 @@ async function gather({ get, lat, lon, nm, z }) {
   if (!Number.isSafeInteger(x0) || !Number.isSafeInteger(x1) || w > GATHER_EDGE || h > GATHER_EDGE) {
     throw new RangeError('Depth extent exceeds a 2048 × 2048 sample grid');
   }
-  const d = new Float32Array(w * h).fill(NaN);
   const tiles = new Map();
   for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
     const east = wrap(x, world), key = east + ',' + y;
     if (!tiles.has(key)) tiles.set(key, { east, y, cols: [] });
     tiles.get(key).cols.push(x);
   }
-  let missing = 0;
-  async function load({ east, y, cols }) {
-    let tile;
-    try {
-      tile = await get(z, east, y);
-      if (!(tile instanceof Int16Array) || tile.length !== PADDED * PADDED) throw new TypeError('Invalid depth tile');
-    } catch (_) {
-      missing++;
-      return;
-    }
+  function copy({ y, cols }, tile, d, smooth, stored) {
     for (const x of cols) {
       const gx = x * TILE, gy = y * TILE;
       const xa = Math.max(gx, x0), xb = Math.min(gx + TILE - 1, x1);
@@ -90,24 +80,111 @@ async function gather({ get, lat, lon, nm, z }) {
       for (let j = ya; j <= yb; j++) {
         const src = (j - gy + 1) * PADDED - gx + 1, dst = (j - y0) * w - x0;
         for (let i = xa; i <= xb; i++) {
-          const q = tile[src + i];
-          if (q !== NODATA) d[dst + i] = -q * FT / 4;
+          const k = src + i, q = tile[k];
+          if (q === NODATA) continue;
+          const v = smooth ? smooth[k] : q;
+          if (stored) {
+            // Half a stored step is 0.125 m. Gaps stay gaps and land stays land.
+            if (!(Math.abs(v - q) <= (q < 0 ? .5 : 0))) throw new Error('Invalid relief sample');
+            stored[dst + i] = -q * FT / 4;
+          }
+          d[dst + i] = -v * FT / 4;
         }
       }
     }
   }
+  const latAt = j => Math.atan(Math.sinh(Math.PI * (1 - 2 * (j + .5) / n))) / RAD;
+  const lonAt = i => (i + .5) / n * 360 - 180;
+  const grid = { w, h, lat0: latAt(y1), lat1: latAt(y0), lon0: lonAt(x0), lon1: lonAt(x1),
+    mx: circumference / n, my: circumference / n, missing: 0 };
+  return { grid, z, jobs: Array.from(tiles.values()), copy,
+    centerX: wrap(Math.floor(cx * world), world), centerY: Math.floor(cy * world) };
+}
+
+const validTile = tile => tile instanceof Int16Array && tile.length === PADDED * PADDED;
+
+async function gather(options) {
+  const { grid, z, jobs, copy } = depthPlan(options);
+  const { get } = options;
+  grid.d = new Float32Array(grid.w * grid.h).fill(NaN);
+  async function load(job) {
+    let tile;
+    try {
+      tile = await get(z, job.east, job.y);
+      if (!validTile(tile)) throw new TypeError('Invalid depth tile');
+    } catch (_) {
+      grid.missing++;
+      return;
+    }
+    copy(job, tile, grid.d);
+  }
   // An explicit zoom can span more tiles. Limit simultaneous loads separately
   // from the automatic zoom's limit on the total number of tiles.
-  const jobs = Array.from(tiles.values());
   for (let i = 0; i < jobs.length; i += TILE_BATCH) {
     await Promise.all(jobs.slice(i, i + TILE_BATCH).map(load));
   }
-  if (missing === tiles.size) throw new Error('No depth tiles available');
+  if (grid.missing === jobs.length) throw new Error('No depth tiles available');
+  return grid;
+}
 
-  const latAt = j => Math.atan(Math.sinh(Math.PI * (1 - 2 * (j + .5) / n))) / RAD;
-  const lonAt = i => (i + .5) / n * 360 - 180;
-  return { d, w, h, lat0: latAt(y1), lat1: latAt(y0), lon0: lonAt(x0), lon1: lonAt(x1),
-    mx: circumference / n, my: circumference / n, missing };
+// A closer look is all or nothing. Keep the original samples for readings and
+// use only the six-pass relief result for the surface, including ordinary tiles.
+async function gatherDetail({ lat, lon, get, usgsOf, isUsgs, dequant, signal }) {
+  const unavailable = () => Object.assign(new Error('No close survey here'), { code: 'NO_SURVEY' });
+  const failed = () => Object.assign(new Error('Close survey load failed'), { code: 'DETAIL_LOAD' });
+  if (signal?.aborted) throw failed();
+  let plan;
+  try {
+    plan = depthPlan({ lat, lon, get, z: 15, nm: 1.5 });
+  } catch (_) {
+    throw unavailable();
+  }
+  const { grid, z, jobs, copy, centerX, centerY } = plan;
+  if (jobs.length > 25) throw unavailable();
+  let covered = 0, center = false;
+  for (const job of jobs) {
+    job.own = !!usgsOf(z, job.east, job.y);
+    if (job.own) {
+      covered++;
+      if (job.east === centerX && job.y === centerY) center = true;
+    }
+  }
+  if (!center || covered * 3 < jobs.length * 2) throw unavailable();
+
+  grid.detail = true;
+  grid.d = new Float32Array(grid.w * grid.h).fill(NaN);
+  grid.stored = new Float32Array(grid.d.length).fill(NaN);
+  async function load({ east, y, own }) {
+    const tile = await get(z, east, y);
+    // The ordinary depth reader can silently substitute NOAA. Check the
+    // cached source as soon as get resolves, before waiting for other tiles.
+    if (signal?.aborted || !validTile(tile) || (own && !isUsgs(z, east, y)) ||
+        !tile.some(q => q !== NODATA)) throw failed();
+    return tile;
+  }
+
+  for (let i = 0; i < jobs.length; i += 4) {
+    const batch = jobs.slice(i, i + 4);
+    // Reads are shared with the map. Drain all four even on failure so a
+    // replacement look never adds its own requests to a canceled batch.
+    const results = await Promise.allSettled(batch.map(load));
+    if (signal?.aborted || results.some(r => r.status === 'rejected')) throw failed();
+    for (let j = 0; j < batch.length; j++) {
+      // Cached tiles can all resolve in one turn. Allow input between blurs.
+      if (i || j) await new Promise(resolve => setTimeout(resolve, 0));
+      if (signal?.aborted) throw failed();
+      const tile = results[j].value;
+      try {
+        const smooth = dequant(tile, 6);
+        if (smooth.length !== tile.length) throw new Error('Invalid relief tile');
+        copy(batch[j], tile, grid.d, smooth, grid.stored);
+      } catch (_) {
+        throw failed();
+      }
+      if (signal?.aborted) throw failed();
+    }
+  }
+  return grid;
 }
 
 function checkGrid({ d, w, h, mx, my, stretch = DEFAULT_STRETCH }) {
@@ -728,5 +805,5 @@ function view(canvas, o) {
   } };
 }
 
-window.SFCBottom3D = { can, gather, skin, view };
+window.SFCBottom3D = { can, gather, gatherDetail, skin, view };
 })();
