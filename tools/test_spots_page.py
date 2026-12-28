@@ -244,6 +244,15 @@ async def spot_updates(app, spots, rows):
           all(s in words for s in ["Closed", "No fishing", "Entry prohibited", "Check CDFW"]), words)
     await pg.context.close()
 
+    pg = await app(port=next(iter(PI)), routes={**fixtures, "mpa": lambda r: r.fulfill(json={"areas": []})})
+    s = await spots(pg)
+    check("17_empty_map_is_not_clearance", "reserve map hasn’t loaded" in s["note"] and
+          not await pg.locator("#spotList [data-nav]").count(), s)
+    await pg.tap("#spotList [data-spot=open13]")
+    await pg.locator("#readout").wait_for(state="visible")
+    check("17_empty_map_blocks_directions", not await pg.locator("#readout #goIt, #readout #routeIt").count())
+    await pg.context.close()
+
 
 async def main():
     async with async_playwright() as p:
