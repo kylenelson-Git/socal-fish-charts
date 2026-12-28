@@ -1,6 +1,6 @@
 """Any hour of a forecast day for the map's current arrows: the slider in the Currents shelf (spec: "Current forecast, hour by hour", approved by
 Kyle Dec 25, 2026). Built switched off with the place's bars (CFG.hourBars in web/app.js). Nothing new is downloaded.
-    python3 tools/run_gate.py --only test_hour_slider.py        (ONLY=turn,shownow runs those parts)"""
+    python3 tools/run_gate.py --only test_hour_slider.py        (ONLY=turn,shownow runs those parts; changes has its own file, test_hour_changes.py)"""
 import asyncio, base64, datetime, json, os, sys
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -310,7 +310,7 @@ async def main():
         only = [x for x in os.environ.get('ONLY', '').split(',') if x]
         for f in [jobs_[x] for x in only] if only else []: await f()
         if only: await b.close(); return
-        await asyncio.gather(off(), hours(), today()); await asyncio.gather(keys(), place(), without()); await clocks(); await repeated(); await joined(); await nav(); await turn(); await shownow(); await course(); await changes(); await keyclear()
+        await asyncio.gather(off(), hours(), today()); await asyncio.gather(keys(), place(), without()); await clocks(); await repeated(); await joined(); await nav(); await turn(); await shownow(); await course(); await keyclear()
         jobs = [(z, k) for z in SIZES for k in LOOKS if k == "day" or z in ("320", "390")]
         for i in range(0, len(jobs), 3): await asyncio.gather(*[fits(*j) for j in jobs[i:i + 3]])
         await b.close()
