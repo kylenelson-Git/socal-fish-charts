@@ -87,6 +87,12 @@ def drop_amazon(folder, status, refetch):
             if os.path.exists(os.path.join(folder, f"goes_{d}.nc")): os.remove(os.path.join(folder, f"goes_{d}.nc"))
             del status[d]
         elif refetch and v.get("tried"): del status[d]   # (its file stays until the new one is here)
+    for fn in os.listdir(folder):   # the list of days can be lost or damaged: the file says itself whose it is
+        if re.fullmatch(r"goes_\d{4}-\d{2}-\d{2}\.nc", fn) and fn[5:15] not in status:
+            try:
+                import goes_aws
+                if goes_aws.is_mine(os.path.join(folder, fn)): os.remove(os.path.join(folder, fn))
+            except Exception as e: print(f"     GOES-West: {fn} couldn't be checked ({type(e).__name__})")  # noqa: BLE001
 
 
 def fetch_days(now=None, folder="in", getter=download, dead=None, budget=BUDGET_S):

@@ -398,7 +398,7 @@ def baja_map(status, report, env):
     except Exception as e:  # noqa: BLE001
         report["baja_nasa_error"] = str(e)[-300:]; print(f"FAIL Baja's map (NASA): {str(e)[-300:]}")
     json.dump(status, open(STATUS, "w"), indent=1)
-AGAIN_H, LAST_H = 12, 24   # quiet: with a late map in hand NOAA is asked for the same day again after this many hours, but every build in the map's last hours of use
+AGAIN_H, LAST_H = 6, 24   # quiet: with a late map in hand NOAA is asked for the same day again after this many hours, but every build in the map's last hours of use
 def noaa_can_wait(st, best, fresh, src):
     """Quiet (SFC_MUR_QUIET=1): was NOAA asked lately with this same newest day in hand? `best`: the map we'd use without it. `fresh`: just checked with NASA (else its 72 hours run)."""
     was = st.get("asked_noaa") or {}; ago = hours_since(was.get("at"))
@@ -435,7 +435,8 @@ def nasa_first(name, urls, status, report, env):
         late = bool(mine) and l3s_nasa.too_old(mine["last"], NOW, src.LATE_H)
         if late: print(f"     {name}: NASA's newest day is {mine['last'][:10]}, later than usual; asking NOAA too")
         short = bool(mine) and mine["times"] < SHORT_N
-        if short and mine is hand and not late and name == "m_mur" and quiet_on(): short = False   # asked about when it came; the same few days again are no reason to ask every build
+        was = st.get("asked_noaa") or {}
+        if short and mine is hand and not late and name == "m_mur" and quiet_on() and was.get("answered") and mine["last"][:10] in was["days"]: short = False   # NOAA had nothing better for these same days
         if short: print(f"     {name}: NASA gave only {mine['times']} days; asking NOAA too")
         if not mine and name == "m_mur" and quiet_on():
             if hand and not l3s_nasa.too_old(hand["last"], NOW, src.LATE_H):   # as fresh as this map ever is: kept, and its 72 hours still count from its download (settle(): held)
@@ -450,7 +451,8 @@ def nasa_first(name, urls, status, report, env):
             if not mine and quiet: print(f"     {name}: {why}, and no copy in hand is fresh enough; NOAA's West Coast server is the last resort")
             get(name, urls, report, known_gone=bool(st.get("unknownSince")), end=feed_end(name))
         r = report.get(name) or {}
-        if ask and quiet: st["asked_noaa"] = {"at": iso(), "days": sorted({m["last"][:10] for m in (mine, hand, r if r.get("ok") else None) if m})}   # whichever of them stays in hand
+        sent = r.get("ok") or any(not re.search("no time left|time budget|skipped", str(e.get("curl", "")) if isinstance(e, dict) else str(e)) for e in r.get("errors") or [])   # else no request went out
+        if ask and quiet and sent: st["asked_noaa"] = {"at": iso(), "answered": bool(r.get("ok")), "days": sorted({m["last"][:10] for m in (mine, hand, r if r.get("ok") else None) if m})}   # whichever of them stays in hand
         if mine and not (r.get("ok") and beats(r, mine, src.ENOUGH)):
             os.replace(part, f"in/{name}.csv")
             report[name] = {"ok": True, "via": "NASA", "nasa_first": True, "url": f"NASA PO.DAAC {src.SHORT_NAME}", "unknown": False, "errors": [], **mine}; print(f"OK   {name} (NASA): {mine}")

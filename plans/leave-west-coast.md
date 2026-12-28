@@ -7,7 +7,7 @@ Its robots.txt bars programs from the downloads we make there, and it often refu
 |---|---|---|---|
 | `SFC_BAJA_NASA` | off | `1` | Baja's temperature map comes from NASA: fetch.py leaves it in `in/baja_mur.npz` (baja_nasa.py), baja.py draws from it. NOAA's Geo-Polar stands in only when that copy was downloaded over 48 hours ago or its day is over 74 hours old |
 | `SFC_AQUA` | `1`, asked | `0` | Aqua's water color isn't asked for |
-| `SFC_MUR_QUIET` | off | `1` | The main blend: NOAA isn't asked while the copy in hand is under 54 hours old. Past that it is the last resort: asked once for a newest day, again after 12 hours, and every build once the copy has 24 hours of use left. The same goes for NASA's map when it is late or short |
+| `SFC_MUR_QUIET` | off | `1` | The main blend: NOAA isn't asked while the copy in hand is under 54 hours old. Past that it is the last resort: asked once for a newest day, again after 6 hours (`AGAIN_H` in fetch.py), and every build once the copy has 24 hours of use left. The same goes for NASA's map when it is late or short |
 | `SFC_NASA_WAY` | `service` | `service`, or `files` if NASA says no | `files`: the boxes are cut out of NASA's archive files over byte ranges (nasa_files.py) for all three maps, and its cutting service isn't used |
 | `SFC_GOES_AWS` | off | `1` | GOES-West's hourly looks for the cloud gaps come from NOAA's files on Amazon (goes_aws.py), never from this server |
 
@@ -26,7 +26,7 @@ Its robots.txt bars programs from the downloads we make there, and it often refu
    says whether every cell is the same, with requests, MB and seconds. It has never run against NASA's real archive.
 3. After it: the build log's "NOAA requests this build" line shows no coastwatch.pfeg.noaa.gov from baja.py, and none from fetch.py.
    The first build says "GOES-West on Amazon beside the old source: used" with the middle difference (`middle_C`, limit 0.4) and the share of the old
-   looks also seen (`seen`, at least 0.4, counted over every hour the old source had; a day with hours lost on the way decides nothing). "NOT used" with `same: False`: Amazon's looks leave the map by themselves; set the variable SFC_GOES_AWS to 0 (the old source again) and look into it. 0 also takes Amazon's saved days out at once.
+   looks also seen (`seen`, at least 0.4, counted over every hour the old source had; a day that lost so many hours on the way that this can't be judged is tried again; a "no" takes every old day in hand). "NOT used" with `same: False`: Amazon's looks leave the map by themselves; set the variable SFC_GOES_AWS to 0 (the old source again) and look into it. 0 also takes Amazon's saved days out at once. Taking the code back without setting it to 0 first leaves them in: set it to 0, let one build run, then go back.
    The answer is kept (in/goes_aws.json) and not asked again; after a fix, raise `PROOF` in goes_aws.py to have it decided anew.
 4. `web/licenses.html` still credits Aqua: leave it while saved days may show it.
 5. May or June: with Aqua off, look at the water color under the marine layer. Bring Aqua back if over 2% of the water has no reading or its average age passes 4 days.

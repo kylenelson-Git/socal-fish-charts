@@ -65,7 +65,7 @@ def catalog(now, http, clock, src):
     try:
         for it in json.loads(body)["items"]:
             u = it["umm"]; m = src.NAME.fullmatch(u["GranuleUR"])
-            links = [r["URL"] for r in u.get("RelatedUrls") or [] if isinstance(r, dict) and isinstance(r.get("URL"), str)]   # (one without an address isn't ours, and spoils nothing)
+            links = [r["URL"] for r in (u.get("RelatedUrls") if isinstance(u.get("RelatedUrls"), list) else []) if isinstance(r, dict) and isinstance(r.get("URL"), str)]   # (one without an address isn't ours, and spoils nothing)
             url = next((x for x in links if x.startswith("https://opendap.earthdata.nasa.gov/") and x.endswith(u["GranuleUR"])), None)
             whole = next((x for x in links if re.fullmatch(r"https://archive\.podaac\.earthdata\.nasa\.gov/\S+", x) and x.endswith("/" + u["GranuleUR"] + ".nc")), None)
             if not m or not (whole if nasa_files.on() else url): continue

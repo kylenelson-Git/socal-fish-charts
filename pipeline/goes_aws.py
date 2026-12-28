@@ -118,15 +118,24 @@ def load(path):
         c[at] = s[np.ix_(oi, oj)]; g[at] = q[np.ix_(oi, oj)] == 5; out[dt.datetime.fromtimestamp(float(t), dt.timezone.utc).hour] = (c, g & np.isfinite(c))
     return out
 
-def save(path, day, hours):
+MINE = b"NOAA's archive on Amazon (goes_aws.py)"
+def save(path, day, hours, mine=False):
+    """mine: the file says it is Amazon's, for is_mine()."""
     from scipy.io import netcdf_file
     t0 = dt.datetime.fromisoformat(day + "T00:00:00+00:00").timestamp(); hs = sorted(hours); f = netcdf_file(path + ".part", "w")
+    if mine: f.source = MINE
     for name, v, kind in (("time", [t0 + 3600 * h for h in hs], "f8"), ("latitude", LATS, "f4"), ("longitude", LONS, "f4")):
         f.createDimension(name, len(v)); x = f.createVariable(name, kind, (name,)); x[:] = v
     f.variables["time"].units = "seconds since 1970-01-01T00:00:00Z"
     x = f.createVariable("sea_surface_temperature", "f4", ("time", "latitude", "longitude")); x[:] = np.stack([hours[h][0] for h in hs]); x.units = "degree_C"
     x = f.createVariable("quality_level", "i1", ("time", "latitude", "longitude")); x[:] = np.stack([np.where(hours[h][1], 5, 0) for h in hs])
     f.close(); os.replace(path + ".part", path)
+
+def is_mine(path):
+    """Does this file say it was written from Amazon's pictures? (goes.py, when its list of days is lost)"""
+    from scipy.io import netcdf_file
+    try: f = netcdf_file(path, "r", mmap=False); got = getattr(f, "source", b""); f.close(); return got == MINE
+    except Exception: return False  # noqa: BLE001 - not a file of this module's
 
 def jumps(hours, ended=True):
     """The hours that call far more of the ocean good than their neighbors (on a day still going, not before a later hour is in): a cloud mask lost over part of the chart."""
@@ -183,11 +192,11 @@ def day(d, path, now, budget, have=None, host=None, final_h=6):
         try: n = len(load(path))
         except Exception: n = 0  # noqa: BLE001
         if n > len(hours):
-            if hours and not final: save(aside, d, hours)
+            if hours and not final: save(aside, d, hours, True)
             elif os.path.exists(aside): os.remove(aside)
             return {"hours": n, "final": final, "tried": True, "refused": refused, "bad": bad[:4] + [f"the old source's {n} hours stay, Amazon has {len(hours)}"]}
     if os.path.exists(aside): os.remove(aside)
-    if hours and (todo or odd or not mine): save(path, d, hours)
+    if hours and (todo or odd or not mine): save(path, d, hours, True)
     elif not hours and os.path.exists(path): os.remove(path)
     return {"src": "Amazon", "hours": len(hours), "refused": refused, "bad": bad[:4], "final": final}
 
@@ -214,7 +223,7 @@ def prove_days(folder, old_days, now, budget, host=None):
     if not whole: said = {"v": PROOF, "days": {}}
     if said.get("same") is not None: return said["same"], said["days"]
     for d in [d for d in reversed(old_days) if d not in said["days"]]:
-        if got == TRIES: break
+        if got == TRIES: held = held or "more old days to look at"; break   # a no takes every one of them
         if end - time.monotonic() < MIN_S: held = held or "no time left"; break
         with tempfile.TemporaryDirectory() as tmp:
             new = os.path.join(tmp, "new.nc")
@@ -222,8 +231,9 @@ def prove_days(folder, old_days, now, budget, host=None):
                 load(os.path.join(folder, f"goes_{d}.nc"))   # an unreadable one is known before Amazon's day is fetched for it
                 came = day(d, new, now, end - time.monotonic(), host=host)
                 if not came["hours"]: raise GoesError(f"no picture of {d}")
-                if not came["final"]: raise GoesError(f"only {came['hours']} hours of {d} came")   # some were lost on the way: no day to judge by
-                said["days"][d] = prove(os.path.join(folder, f"goes_{d}.nc"), new); got += 1
+                got += 1; says = prove(os.path.join(folder, f"goes_{d}.nc"), new)
+                if not came["final"] and not says["same"] and "middle_C" not in says: raise GoesError(f"only {came['hours']} hours of {d} came")   # some were lost on the way, and the rest are too few to judge by
+                said["days"][d] = says
             except Exception as e: held = str(e)[:120] or type(e).__name__; continue  # noqa: BLE001
         if said["days"][d]["same"]: break
     seen = [x["same"] for x in said["days"].values() if x["same"] is not None]
