@@ -227,7 +227,7 @@ SCREEN_FIXTURE = """
             return {d: Float32Array.of(100, 300, 900, 300, 300, 900, 300, 900, 100),
                 w: 3, h: 3, lat0: query.lat - latRadius, lat1: query.lat + latRadius,
                 lon0: query.lon - lonRadius, lon1: query.lon + lonRadius,
-                mx: meters / 2, my: meters / 2, missing: 1};
+                mx: meters / 2, my: meters / 2, missing: calls.reserve ? 0 : 1};
         },
         skin: () => new ImageData(3, 3),
         view(canvas, options) {
@@ -248,7 +248,15 @@ SCREEN_FIXTURE = """
                     return {...state};
                 },
                 at: () => ({x: canvas.clientWidth / 2, y: canvas.clientHeight / 2}),
-                pick: () => ({x: state.x, y: state.y}), size: () => options.onmove(),
+                pick: (px, py) => {
+                    if (py !== canvas.clientHeight / 2 || px === canvas.clientWidth / 2)
+                        return {x: state.x, y: state.y};
+                    // Outermost visible points on a flat test profile. Keep a
+                    // half-pixel inset on both edges of the half-open viewport.
+                    const dx = (px / canvas.clientWidth - .5) * 2 / state.zoom;
+                    return {x: 1 + dx, y: 1};
+                },
+                size: () => options.onmove(),
                 skin: () => { calls.skins++; },
                 free() { calls.frees++; calls.timeline.push(["free", width]); },
             };
@@ -262,7 +270,8 @@ SCREEN_FIXTURE = """
         },
     };
     window.SFCBottom3D = terrain;
-    window.SFCBottomLayer = {create: () => ({
+    window.SFCBottomLayer = {create: ({data}) => ({
+        names: calls.names = data.names.map(p => p.name),
         prepare(grid) {
             const prepared = {doubt: [], allUncertain: false};
             if (widthNm(grid) === 40 && !wideAssets.prepared)
@@ -280,8 +289,8 @@ SCREEN_FIXTURE = """
             const width = widthNm(grid);
             calls.timeline.push(["mount", width]);
             const mounted = {
-                render: () => ({uncertainVisible: false, areasVisible: false}),
-                pick: () => { calls.picks++; return {title: "Test reserve", text: "Test rule"}; },
+                render: () => ({uncertainVisible: false, areasVisible: !!calls.reserve}),
+                pick: () => { calls.picks++; return calls.hit || {title: "Test reserve", text: "Test rule"}; },
                 free() { calls.timeline.push(["unmount", width]); },
             };
             if (width === 40 && !wideAssets.layer) wideAssets.layer = new WeakRef(mounted);
@@ -294,7 +303,7 @@ SCREEN_FIXTURE = """
         look: next => calls.views.at(-1).view.deref().look(next),
         retainedWideAssets: () => Object.keys(wideAssets)
             .filter(name => wideAssets[name].deref()),
-        open(name = "Trial Bank") {
+        open(name = "Trial Bank", credit = "Test thermal sensors", mapNames = null) {
             const api = window.SFCBottomScreen;
             if (typeof api?.open !== 'function') return false;
             const returnFocus = document.querySelector("#markIt");
@@ -302,16 +311,21 @@ SCREEN_FIXTURE = """
             api.open({
                 latlng: {lat: 32.67, lng: -118.61}, name, returnFocus,
                 host: {
-                    openCredits: () => { calls.credits++; },
+                    openCredits: () => {
+                        calls.credits++;
+                        if (calls.reserve) document.querySelector("#credits").click();
+                    },
                     showGoTo() {},
-                    formatPosition: () => "32.670 N, 118.610 W",
+                    formatPosition: () => "32° 40.200′ N · 118° 36.600′ W",
+                    positionStatus: () => ({short: "GPS 12 min old", aloud: "The last GPS position is 12 minutes old"}),
                 },
                 data: {
                     getDepth: depths, doubt: [],
-                    depth: {range: [100, 900], ramp: "blue", color: () => [20, 125, 150]},
-                    temp: {range: [58, 72], ramp: "blue", day: "Dec 25", credit: "Test thermal sensors",
+                    depth: mapNames ? {lut: [0, 100, 200], ticks: [0, 100, 900], stops: [[100, 0, 100, 200]]}
+                        : {range: [100, 900], ramp: "blue", color: () => [20, 125, 150]},
+                    temp: {lut: [0, 100, 200], range: [58, 72], ramp: "blue", day: "Dec 25", credit,
                         color: () => [245, 90, 30], sample: () => 65},
-                    names: [], border: [], inMexico: () => false, mexicoNote: "",
+                    names: mapNames || [], border: [], inMexico: () => false, mexicoNote: "",
                     areas: [], mpaAt: () => null, depthText: () => "Depth 300 ft",
                     loadAreas: async () => [],
                 },
@@ -377,6 +391,11 @@ async def width_and_loading(browser, base):
         assert setup == [[{"nm": 40, "usesDepth": True}],
                          [[6, {"turn": 30, "tilt": 34, "zoom": 1, "x": 1, "y": 1}]]], setup
 
+        await page.evaluate("testBottom.look({zoom: 2})")
+        await expect(page.locator("#b3dScale")).to_contain_text("20 nm")
+        await page.evaluate("testBottom.look({zoom: 2.5})")
+        await expect(page.locator("#b3dScale")).to_contain_text("16 nm")
+        assert await page.evaluate("testBottom.calls.gathers.length") == 1
 
 async def partial_depth(browser, base):
     async with test_screen(browser, base) as page:
@@ -397,6 +416,68 @@ async def credits(browser, base):
         await expect(page.locator("#b3dTempCredit")).to_contain_text("Test thermal sensors")
         await expect(page.locator("#b3dTemp")).to_have_attribute("aria-pressed", "true")
         assert await page.evaluate("testBottom.calls.skins") == 1
+
+        await page.locator("#b3dBack").click()
+        await expect(page.locator("#b3dScreen")).to_be_hidden()
+        full = "Trial satellite, NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP"
+        await page.evaluate("c => { testBottom.calls.reserve = true; testBottom.open('', c); }", full)
+        await expect(page.locator("#b3dAreaHint")).to_be_visible()
+        await page.locator("#b3dTemp").click()
+        failures = []
+        for width, height in [(390, 844), (375, 812), (320, 568), (844, 390), (667, 375), (568, 320)]:
+            await page.set_viewport_size({"width": width, "height": height})
+            for nav in [False, True]:
+                await page.evaluate("on => { document.querySelector('#navbar').hidden = !on; }", nav)
+                await expect(page.locator("#b3dGoTo")).to_be_visible(visible=nav)
+                layout = await page.evaluate("""() => {
+                    const measure = id => {
+                        const el = document.getElementById(id), rect = el.getBoundingClientRect();
+                        const style = getComputedStyle(el);
+                        const lines = Math.round((el.clientHeight - parseFloat(style.paddingTop) -
+                            parseFloat(style.paddingBottom)) / parseFloat(style.lineHeight));
+                        return {lines, top: rect.top, bottom: rect.bottom, text: el.innerText,
+                            fits: rect.left >= 0 && rect.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1};
+                    };
+                    return ['b3dPlace', 'b3dAreaHint', 'b3dScale', 'b3dTempCredit', 'b3dGoTo'].map(measure);
+                }""")
+                place, hint, scale, source, goto = layout
+                if place["text"] != "32° 40.200′ N · 118° 36.600′ W" or place["lines"] != 1 or not place["fits"]:
+                    failures.append((width, nav, "position", place))
+                if nav and not goto["fits"]:
+                    failures.append((width, nav, "Go To", goto))
+                if nav:
+                    continue
+                if width >= 390 and (hint["lines"] != 1 or not hint["fits"]):
+                    failures.append((width, "area hint", hint))
+                if source["text"] != "NOAA, NASA and buoys" or source["lines"] != 1 or not source["fits"]:
+                    failures.append((width, "temperature source", source))
+                if width > height and (scale["lines"] != 1 or not scale["fits"] or
+                                       min(hint["bottom"], scale["bottom"]) <= max(hint["top"], scale["top"])):
+                    failures.append((width, "sideways notes", hint, scale))
+
+        await page.set_viewport_size({"width": 390, "height": 844})
+        await page.locator("#b3dCredits").click()
+        await expect(page.locator("#b3dCreditsClose")).to_be_visible()
+        if full not in await page.locator("#credCard").inner_text():
+            failures.append("full water temperature credit missing")
+        await page.locator("#b3dCreditsClose").click()
+        await expect(page.locator("#credCard")).to_be_hidden()
+        for hit in [
+            dict(title="Paper reserve", text="Test reserve rule", depth="Depth 300 ft", protectedArea=True),
+            dict(title="Invented Mexico note", text="", depth="Depth uncertain"),
+        ]:
+            await page.evaluate("hit => { testBottom.calls.hit = hit; }", hit)
+            await page.touchscreen.tap(195, 330)
+            line = await page.locator("#b3dPick").inner_text()
+            if not line.startswith(hit["depth"]) or hit["title"] not in line or hit["text"] not in line:
+                failures.append(("depth before note", line))
+            caution = "These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check CDFW’s map."
+            if (caution in " ".join(line.split())) != bool(hit.get("protectedArea")):
+                failures.append(("boundary caution", line))
+            if hit.get("protectedArea") and not await page.locator(
+                    '#b3dPick a[href="https://wildlife.ca.gov/OceanSportfishMap"]').is_visible():
+                failures.append("missing CDFW map link")
+        assert not failures, failures
 
 
 async def north_reduced_motion(browser, base):
@@ -484,7 +565,15 @@ async def swap_resources(browser, base):
         await expect(page.locator("#b3dScale")).to_contain_text("40 nm")
         await svg_overlay(page)
         await page.evaluate("testBottom.look({zoom: 4, turn: 72, tilt: 46, x: 0.75, y: 1.25})")
+        # The same scale can appear before and after the automatic grid swap.
+        for _ in range(100):
+            if await page.evaluate("testBottom.calls.views.length === 2"):
+                break
+            await asyncio.sleep(.05)
+        assert await page.evaluate("testBottom.calls.views.length") == 2
         await expect(page.locator("#b3dScale")).to_contain_text("10 nm")
+        await page.evaluate("testBottom.look({zoom: 5})")
+        await expect(page.locator("#b3dScale")).to_contain_text("2 nm")
         await svg_overlay(page)
         timeline = await page.evaluate("testBottom.calls.timeline")
         assert timeline.count(["free", 40]) == timeline.count(["unmount", 40]) == 1, timeline
@@ -506,6 +595,9 @@ async def swap_resources(browser, base):
         assert not retained, f"wide drawing assets kept while close view drawn: {retained}"
 
         await page.evaluate("testBottom.look({zoom: 1, x: 0, y: 0})")
+        assert await page.evaluate("testBottom.calls.views.length") == 3
+        await expect(page.locator("#b3dScale")).to_contain_text("10 nm")
+        await page.evaluate("testBottom.look({zoom: 1})")
         await expect(page.locator("#b3dScale")).to_contain_text("40 nm")
         await svg_overlay(page)
         result = await page.evaluate("""() => {
@@ -687,6 +779,17 @@ LAYER_VIEW = """
 
 
 async def projected_names(browser, base):
+    async with test_screen(browser, base) as page:
+        await page.evaluate("SFCBottomScreen.close('app')")
+        names = await page.evaluate("""() => {
+            testBottom.open('Trial Bank', undefined, {spots: [
+                {n: 'Paper Bank', lat: 32.7, lon: -118.6},
+                {n: 'Kite Ledge', lat: 32.68, lon: -118.6},
+                {n: 'Private Bank', lat: 32.7, lon: -118.6, private: true}
+            ]});
+            return testBottom.calls.names;
+        }""")
+        assert names == ['Paper Bank', 'Kite Ledge'], names
     async with test_layer(browser, base) as page:
         await page.evaluate(LAYER_VIEW)
         result = await page.evaluate("""() => {
@@ -714,6 +817,10 @@ async def area_pick(browser, base):
         assert protected["title"] == "Paper reserve" and protected["text"] == "Test reserve rule", results
         assert "Invented Mexico note" in (mexico["title"] + " " + mexico["text"]), results
         assert "Depth 300 ft" in (depth["title"] + " " + depth["text"]), results
+        assert protected.get("depth") == "Depth 300 ft" and protected.get("protectedArea"), results
+        assert mexico.get("depth") == "Depth 300 ft" and not mexico.get("protectedArea"), results
+        doubtful = await page.evaluate("layerView.pick(2, 6)")
+        assert doubtful["depth"] == "Depth uncertain" and "Invented Mexico note" in doubtful["title"], doubtful
 
 
 
