@@ -537,7 +537,7 @@ window.sfcLogPage = (A, H, K) => {
     }), guard(() => { const box = $('#hlogSm'); if (box && my === smSeq) box.innerHTML = '<h3 class="hlsec">Spot match</h3><p class="hlogsub">Spot match couldn’t be worked out right now.</p>'; }));
   }
   let spT = 0; K.undo.push(() => clearTimeout(spT));
-  $('#hlogSpots').addEventListener('input', guard(ev => { if (ev.target.id !== 'hlogSpQ') return; clearTimeout(spT); spT = setTimeout(guard(() => { spotQ = $('#hlogSpQ').value; drawSpots(); }), 150); }));
+  $('#hlogSpots').addEventListener('input', guard(ev => { if (ev.target.id !== 'hlogSpQ') return; spotQ = ev.target.value; clearTimeout(spT); spT = setTimeout(guard(() => drawSpots()), 150); }));
   $('#hlogSpots').onclick = guard(ev => {
     const b = ev.target.closest('[data-sa], [data-go], [data-smshow], [data-smnone]'); if (!b) return; const d = b.dataset;
     if (d.sa === 'save') { H.go('map'); setTimeout(guard(() => LG.saveSpot()), 60); }

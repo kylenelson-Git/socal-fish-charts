@@ -22,18 +22,20 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
 
-        async def pick(pg, at): await pg.evaluate(f"sfcT.map.setView([{at[0]}, {at[1]}], 12); sfcT.map.fire('click', {{ latlng: L.latLng({at[0]}, {at[1]}) }}); 0"); await pg.wait_for_timeout(1500); await pg.click("#goIt"); await pg.wait_for_timeout(2500)
+        async def stamp(pg):   # the position again, measured now: the browser hands one over with the moment it was set, where a real GPS measures every second
+            if pg.gps: await pg.context.set_geolocation({"latitude": pg.gps[0], "longitude": pg.gps[1], "accuracy": 5}); await pg.wait_for_timeout(200)
+        async def pick(pg, at): await stamp(pg); await pg.evaluate(f"sfcT.map.setView([{at[0]}, {at[1]}], 12); sfcT.map.fire('click', {{ latlng: L.latLng({at[0]}, {at[1]}) }}); 0"); await pg.wait_for_timeout(1500); await pg.click("#goIt"); await pg.wait_for_timeout(2500)
 
         async def opened(at, nav=None, vp=(390, 844), gps=True):
             ctx = await b.new_context(viewport={"width": vp[0], "height": vp[1]}, device_scale_factor=1, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles", service_workers="block", permissions=["geolocation"] if gps else [], geolocation={"latitude": at[0], "longitude": at[1], "accuracy": 5})
             seed = {"sfc.test": "1", "sfc.state": json.dumps({"port": 11, "screen": "day", "navDash": True}), "sfc.portSet": "1", "sfc.tipsSeen": "1", "sfc.ver": '"9.9.9"', "sfc.lastBackup": str(FIX * 1000), **({"sfc.navTo": json.dumps(nav)} if nav else {})}
             await ctx.add_init_script(f"try {{ if (!localStorage.getItem('sfc.test')) for (const [k, v] of Object.entries({json.dumps(seed)})) localStorage.setItem(k, v); }} catch (e) {{}}")
-            pg = await ctx.new_page(); pg.errs = []; patient.limit(pg, 8000); pg.on("pageerror", lambda e: pg.errs.append(str(e)[:200])); await pg.clock.set_system_time(FIX)
-            await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort()); await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await ready(pg); return ctx, pg
+            pg = await ctx.new_page(); pg.errs = []; pg.gps = at if gps else None; patient.limit(pg, 8000); pg.on("pageerror", lambda e: pg.errs.append(str(e)[:200])); await pg.clock.set_system_time(FIX)
+            await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort()); await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await ready(pg); await stamp(pg); return ctx, pg
 
         async def ready(pg): await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(2500)
-        async def again(pg): await pg.reload(wait_until="domcontentloaded"); await ready(pg)
-        async def sail(ctx, pg, at): await ctx.set_geolocation({"latitude": at[0], "longitude": at[1], "accuracy": 5}); await pg.wait_for_timeout(2500)
+        async def again(pg): await pg.reload(wait_until="domcontentloaded"); await ready(pg); await stamp(pg)
+        async def sail(ctx, pg, at): pg.gps = at; await ctx.set_geolocation({"latitude": at[0], "longitude": at[1], "accuracy": 5}); await pg.wait_for_timeout(2500)
         saved = "JSON.parse(localStorage.getItem('sfc.navTo'))"; near = lambda a, b: a is not None and abs(a[0] - b[0]) < 1e-4 and abs(a[1] - b[1]) < 1e-4
         course = {"lat": SPOT[0], "lon": SPOT[1], "name": "Gull Rock"}
 
@@ -57,6 +59,31 @@ async def main():
         ctx, pg = await opened(OFF, course, gps=False); await pick(pg, (32.90, -117.42)); n = await pg.evaluate(saved); check("4_another_course_has_no_such_mark", not n.get("again") and n["lat"] != SPOT[0], n)
         await pg.get_by_text("Undo", exact=True).first.click(); await pg.wait_for_timeout(800); n = await pg.evaluate(saved); check("4_undone_it_is_back_with_its_mark", n["lat"] == SPOT[0] and n.get("again") is True and not n.get("from"), n)
         await ctx.grant_permissions(["geolocation"]); await ctx.set_geolocation({"latitude": OFF[0], "longitude": OFF[1], "accuracy": 5}); await again(pg); t = await pg.evaluate(TILE); check("4_and_never_says_on_it", "on it" not in t[1] and SAID in t[2], t); check("4_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        # a new course starts where the boat is now, not where it was seen up to two minutes ago (Dec 28: 0.66 nm at 20 knots). None but a 5 second old one counts without a new look
+        OLD = (32.78, -117.40)
+        async def go(pg, at=SPOT): await stamp(pg); await pg.evaluate(f"sfcT.map.setView([{at[0]}, {at[1]}], 12, {{ animate: false }}); sfcT.map.fire('click', {{ latlng: L.latLng({at[0]}, {at[1]}) }}); document.querySelector('#goIt').click()"); await pg.wait_for_timeout(300)
+        seen = lambda pg, s: pg.evaluate(f"sfcT.short.fix({OLD[0]}, {OLD[1]}, {s * 1000})")
+        ctx, pg = await opened(START); await seen(pg, 100); await go(pg); await pg.wait_for_timeout(2500); n = await pg.evaluate(saved); check("5_the_line_starts_at_the_boat_not_where_it_was_seen", near(n.get("from"), START), n)
+        await sail(ctx, pg, OFF); t = await pg.evaluate(TILE); check("5_and_off_line_counts_from_there", t[:2] == t0[:2] and t[3] == "OFF LINE", [t0, t]); check("5_no_errors", not pg.errs, pg.errs); await ctx.close()
+        for s, ok in ((100, False), (2, True)):
+            ctx, pg = await opened(START, gps=False); await seen(pg, s); await go(pg); n = await pg.evaluate(saved); check(f"5_no_answer_yet_and_seen_{s}_seconds_ago", near(n.get("from"), OLD) if ok else not n.get("from"), n); await ctx.close()
+
+        # a phone that first hands over a position it kept, then one from now; and one whose clock is 30 seconds fast, so every position looks that old
+        for tag, first, late, want in (("a_kept_position_comes_first", 100, 0, START), ("a_kept_position_of_20_seconds_ago", 20, 0, START), ("a_fast_clock", 30, 30, START), ("only_one_position_comes_20_seconds_late", 20, None, OLD)):
+            ctx, pg = await opened(START); await pg.evaluate("([ll, old, first, late]) => { let k = 0; const at = (p, ago) => ({ timestamp: Date.now() - ago * 1000, coords: { latitude: p[0], longitude: p[1], accuracy: 5, speed: null, heading: null } }); navigator.geolocation.watchPosition = ok => { setTimeout(() => ok(at(old, first)), 200); return late === null ? 1 : setInterval(() => ok(at(ll, late)), 1000); }; }", [list(START), list(OLD), first, late])
+            await go(pg); n0 = await pg.evaluate(saved); await pg.wait_for_timeout(200); n1 = await pg.evaluate(saved); await pg.wait_for_timeout(2500); n = await pg.evaluate(saved); check(f"6_{tag}_the_line_starts_at_the_{'boat' if late is not None else 'only_place_known'}", near(n.get("from"), want), [n0, n1, n]); check(f"6_{tag}_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        # in the first moment after opening, before the saved course is back: another course is picked, or none is wanted any more
+        ctx, pg = await opened(START, {**course, "from": list(START)}); await pg.reload(wait_until="commit"); 
+        for _ in range(1500):
+            try: up = await pg.evaluate("!!(window.sfcT && sfcT.map && sfcT.short)")
+            except Exception: up = False   # (the page is still changing over)
+            if up: break
+            await asyncio.sleep(.01)
+        early = await pg.evaluate("document.querySelector('#navbar').hidden")
+        await pg.evaluate("window.__shut = 0; new MutationObserver(() => { if (document.querySelector('#navAsk').hidden) window.__shut++; }).observe(document.querySelector('#navAsk'), { attributes: true })"); await go(pg, (32.90, -117.42)); await pg.wait_for_timeout(1800)
+        n = await pg.evaluate(saved); up = await pg.evaluate("[document.querySelector('#navAsk').hidden, window.__shut]"); check("7_it_was_picked_before_the_saved_one_was_back", early); check("7_another_course_at_once_keeps_its_undo", up == [False, 0] and abs(n["lat"] - 32.90) < 1e-4, [up, n]); check("7_and_isnt_called_a_reopened_one", not n.get("again"), n); check("7_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         # the words fit, also on the small phone and held sideways
         for vp in ((320, 568), (390, 844), (844, 390)):
