@@ -42,26 +42,26 @@ def trip(d, l, b, t, a, f): return {"d": d, "l": l, "b": b, "t": t, "a": a, "f":
 TRIPS = [
     # Mission Bay (Seaforth): calico bass, the harbor's headline. Rates by day: Fri 0.2, Sat 0.4, Sun none (a gap), Mon 0.1,
     # Tue under 10 anglers (no rate), Wed 0.3 (a boat with no anglers posted is left out of the rate), Thu 0.6
-    trip(day(6), "sf", "Dolphin", "1/2 Day AM", 20, [["Calico bass", 4, 0, ""]]),
-    trip(day(5), "sf", "Dolphin", "1/2 Day AM", 25, [["Calico bass", 10, 0, ""]]),
-    trip(day(3), "sf", "Dolphin", "1/2 Day AM", 20, [["Calico bass", 2, 0, ""]]),
-    trip(day(2), "sf", "Dolphin", "1/2 Day AM", 8, [["Calico bass", 6, 0, ""]]),
-    trip(day(1), "sf", "Dolphin", "1/2 Day AM", 30, [["Calico bass", 9, 0, ""]]),
-    trip(day(1), "sf", "Mystery", "1/2 Day PM", 0, [["Calico bass", 5, 0, ""]]),
-    trip(day(0), "sf", "Dolphin", "1/2 Day AM", 20, [["Calico bass", 8, 40, ""], ["Bonito", 4, 0, ""]]),
-    trip(day(0), "sf", "New Seaforth", "1/2 Day PM", 30, [["Calico bass", 22, 0, ""], ["Sand bass", 0, 12, ""]]),
+    trip(day(6), "sf", "Sample 09", "1/2 Day AM", 20, [["Calico bass", 4, 0, ""]]),
+    trip(day(5), "sf", "Sample 09", "1/2 Day AM", 25, [["Calico bass", 10, 0, ""]]),
+    trip(day(3), "sf", "Sample 09", "1/2 Day AM", 20, [["Calico bass", 2, 0, ""]]),
+    trip(day(2), "sf", "Sample 09", "1/2 Day AM", 8, [["Calico bass", 6, 0, ""]]),
+    trip(day(1), "sf", "Sample 09", "1/2 Day AM", 30, [["Calico bass", 9, 0, ""]]),
+    trip(day(1), "sf", "Sample 10", "1/2 Day PM", 0, [["Calico bass", 5, 0, ""]]),
+    trip(day(0), "sf", "Sample 09", "1/2 Day AM", 20, [["Calico bass", 8, 40, ""], ["Bonito", 4, 0, ""]]),
+    trip(day(0), "sf", "Sample 03", "1/2 Day PM", 30, [["Calico bass", 22, 0, ""], ["Sand bass", 0, 12, ""]]),
     # Point Loma (H&M): only two days with counts: bars, no trend line
-    trip(day(1), "hm", "Producer", "3/4 Day", 15, [["Yellowtail", 3, 0, ""]]),
-    trip(day(0), "hm", "Producer", "3/4 Day", 12, [["Yellowtail", 6, 0, ""]]),
+    trip(day(1), "hm", "Sample 06", "3/4 Day", 15, [["Yellowtail", 3, 0, ""]]),
+    trip(day(0), "hm", "Sample 06", "3/4 Day", 12, [["Yellowtail", 6, 0, ""]]),
     # Dec 14 follow-ups (Kyle, 7:40 AM: "Per-angler rates split by trip length"): a half-day boat the same day, 2 yellowtail and 15 calico for 30 anglers.
     # The harbor's rows: each fish's rate per trip length; the trend: the trip length that caught the most of the headline fish (3/4 day: 6 against 2)
-    trip(day(0), "hm", "Daily Double", "1/2 Day AM", 30, [["Yellowtail", 2, 0, ""], ["Calico bass", 15, 0, ""]]),
+    trip(day(0), "hm", "Sample 02", "1/2 Day AM", 30, [["Yellowtail", 2, 0, ""], ["Calico bass", 15, 0, ""]]),
     # Oceanside: no anglers posted: the count alone
-    trip(day(0), "osc", "Sea Star", "1/2 Day AM", 0, [["Halibut", 5, 0, ""]]),
+    trip(day(0), "osc", "Sample 07", "1/2 Day AM", 0, [["Halibut", 5, 0, ""]]),
     # Dana Point (SoCal site, marked stale: its last check couldn't reach the site): three days, all old copies
-    trip(day(2), "dw", "Clemente", "1/2 Day AM", 20, [["Calico bass", 6, 0, ""]]),
-    trip(day(1), "dw", "Clemente", "1/2 Day AM", 20, [["Calico bass", 4, 0, ""]]),
-    trip(day(0), "dw", "Clemente", "1/2 Day AM", 20, [["Calico bass", 8, 0, ""]]),
+    trip(day(2), "dw", "Sample 04", "1/2 Day AM", 20, [["Calico bass", 6, 0, ""]]),
+    trip(day(1), "dw", "Sample 04", "1/2 Day AM", 20, [["Calico bass", 4, 0, ""]]),
+    trip(day(0), "dw", "Sample 04", "1/2 Day AM", 20, [["Calico bass", 8, 0, ""]]),
 ]
 WEEK = {"v": 1, "built": "2026-12-11T19:42:09+00:00", "source": "Fish Reports Network", "note": "Dock totals as the landings report them.",
   "srcs": [{"id": "sd", "name": "SanDiegoFishReports.com", "url": SD + "/dock_totals/boats.php"}, {"id": "sc", "name": "SoCalFishReports.com", "url": SC + "/dock_totals/boats.php", "stale": True}],
@@ -210,8 +210,8 @@ async def main():
                 check(f"{screen}_counts_card_no_rates_no_trend", gone and "per angler" not in card.lower() and "last 7 days" not in card.lower(), card[:900])
                 if screen == "day":
                     check("counts_card_harbor_rows_raw_counts_only", rows[:3] == ["30 calico bass (+40 released)", "4 bonito", "12 sand bass released"], rows)
-                    check("counts_card_each_boat_raw_counts_only", any(re.search(r"^Dolphin .*20 anglers.* 8 calico bass \(\+40 released\) 4 bonito$", x) for x in boats)
-                          and any(re.search(r"^New Seaforth .*30 anglers.* 22 calico bass 12 sand bass released$", x) for x in boats), boats)
+                    check("counts_card_each_boat_raw_counts_only", any(re.search(r"^Sample 09 .*20 anglers.* 8 calico bass \(\+40 released\) 4 bonito$", x) for x in boats)
+                          and any(re.search(r"^Sample 03 .*30 anglers.* 22 calico bass 12 sand bass released$", x) for x in boats), boats)
                     # the day chips stay: every report day of the 7 days of landings data (Sun, day(4), has no boats in the fixture)
                     chips = await pg.evaluate("[...document.querySelectorAll('#ldDays [data-d]')].map(b => b.dataset.d)")
                     check("counts_card_day_chips_stay_every_report_day", chips == [day(i) for i in (0, 1, 2, 3, 5, 6)], chips)
@@ -230,7 +230,7 @@ async def main():
                     await pg.evaluate("sfcT.landOpen('pl')"); await pg.wait_for_timeout(300)
                     pl = await pg.evaluate("(() => ({ trend: !!document.querySelector('#landCard .ldtrend'), rows: [...document.querySelectorAll('#landCard .ldsum .cntrow')].map(e => e.textContent.replace(/\\s+/g, ' ').trim()), boats: [...document.querySelectorAll('#landCard .ldboats li')].map(e => e.innerText.replace(/\\s+/g, ' ').trim()) }))()")
                     check("counts_no_rate_split_by_trip_length", not pl["trend"] and pl["rows"][:2] == ["8 yellowtail", "15 calico bass"], pl)
-                    check("counts_each_boat_raw_counts_only", any(re.search(r"^Daily Double .*30 anglers.* 2 yellowtail 15 calico bass$", x) for x in pl["boats"]), pl["boats"])
+                    check("counts_each_boat_raw_counts_only", any(re.search(r"^Sample 02 .*30 anglers.* 2 yellowtail 15 calico bass$", x) for x in pl["boats"]), pl["boats"])
                     # Oceanside: no anglers posted: the count alone, no rate, no trend values
                     await pg.evaluate("sfcT.landOpen('os')"); await pg.wait_for_timeout(300)
                     os_ = await pg.evaluate("({ rows: [...document.querySelectorAll('#landCard .ldsum .cntrow')].map(e => e.textContent.replace(/\\s+/g, ' ').trim()), card: document.querySelector('#landCard').innerText })")
@@ -269,7 +269,7 @@ async def main():
             def fake_get(url): fetched.append(url); return url
             def fake_dated(root, base, fallback=None):
                 m = re.search(r"date=(\d{4}-\d{2}-\d{2})", root); d = m[1] if m else MAIN[0]
-                return d, [{"d": d, "land": "Seaforth Sportfishing", "lurl": "", "city": "San Diego", "b": "Dolphin", "t": "1/2 Day AM", "a": 20, "f": {"Calico bass": [4, 0, ""]}}]
+                return d, [{"d": d, "land": "Seaforth Sportfishing", "lurl": "", "city": "San Diego", "b": "Sample 09", "t": "1/2 Day AM", "a": 20, "f": {"Calico bass": [4, 0, ""]}}]
             def fake_prev(root):   # each page links only the day before it
                 m = re.search(r"date=(\d{4}-\d{2}-\d{2})", root); d = datetime.date.fromisoformat(m[1] if m else MAIN[0])
                 return [(d - datetime.timedelta(days=1)).isoformat()]
@@ -277,14 +277,14 @@ async def main():
             lp.get, lp.tree, lp.dated, lp.prev_dates = fake_get, (lambda h: h), fake_dated, fake_prev
             try:
                 old = {"have": {"sd": ["2026-12-09", "2026-12-08", "2026-12-07"]}, "landings": [{"id": "sf", "n": "Seaforth Sportfishing", "src": "sd", "city": "San Diego"}],
-                       "trips": [{"d": d, "l": "sf", "b": "Dolphin", "t": "1/2 Day AM", "a": 20, "f": [["Calico bass", 2, 0, ""]]} for d in ("2026-12-09", "2026-12-08", "2026-12-07")]}
+                       "trips": [{"d": d, "l": "sf", "b": "Sample 09", "t": "1/2 Day AM", "a": 20, "f": [["Calico bass", 2, 0, ""]]} for d in ("2026-12-09", "2026-12-08", "2026-12-07")]}
                 got = lp.read_source(lp.SOURCES[0], old, datetime.date(2026, 12, 11))
                 days_got = [d for d, _ in got]
                 want_fetch = [lp.SOURCES[0]["base"] + lp.PAGE] + [lp.SOURCES[0]["base"] + lp.PAGE + f"?date=2026-12-0{d}" for d in (6, 5, 4)]
                 check("landings_py_first_week_reads_four_extra_pages_once", days_got == [f"2026-12-{d:02d}" for d in (10, 9, 8, 7, 6, 5, 4)] and fetched == want_fetch, {"days": days_got, "fetched": fetched})
                 check("landings_py_reuses_the_live_copy_days", all(r[0]["f"]["Calico bass"][0] == 2 for d, r in got if d in ("2026-12-09", "2026-12-08", "2026-12-07")), [(d, r[:1]) for d, r in got])
                 fetched.clear(); MAIN[0] = "2026-12-11"
-                old7 = {**old, "have": {"sd": [f"2026-12-{d:02d}" for d in (10, 9, 8, 7, 6, 5, 4)]}, "trips": [{"d": f"2026-12-{d:02d}", "l": "sf", "b": "Dolphin", "t": "1/2 Day AM", "a": 20, "f": [["Calico bass", 2, 0, ""]]} for d in (10, 9, 8, 7, 6, 5, 4)]}
+                old7 = {**old, "have": {"sd": [f"2026-12-{d:02d}" for d in (10, 9, 8, 7, 6, 5, 4)]}, "trips": [{"d": f"2026-12-{d:02d}", "l": "sf", "b": "Sample 09", "t": "1/2 Day AM", "a": 20, "f": [["Calico bass", 2, 0, ""]]} for d in (10, 9, 8, 7, 6, 5, 4)]}
                 got = lp.read_source(lp.SOURCES[0], old7, datetime.date(2026, 12, 12))   # the next day, early: the page shows yesterday's counts; the rest are final
                 check("landings_py_after_that_same_reads_as_today", [d for d, _ in got] == [f"2026-12-{d:02d}" for d in (11, 10, 9, 8, 7, 6, 5)] and fetched == [lp.SOURCES[0]["base"] + lp.PAGE], {"days": [d for d, _ in got], "fetched": fetched})
             finally:

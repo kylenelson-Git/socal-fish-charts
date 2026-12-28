@@ -26,9 +26,15 @@ def check(name, ok, info=''):
 
 COUNT_HOSTS = re.compile(r'(sandiegofishreports|socalfishreports|fishreports|sportfishingreport|976-tuna)\.', re.I)
 OLD = json.load(open(os.path.join(ROOT, 'tools', 'fixtures', 'data-2026-12-11', 'landings.json'), encoding='utf-8'))
+# Keep the public test fleet invented, and retain the cases used by the planner and map.
+sample = OLD["trips"]
+check("all 42 trips use sample boats", len(sample) == 42 and all(re.fullmatch(r"Sample Vessel [0-9]{2}", row["b"]) for row in sample))
+check("multiple landings, a missing trip day and both offshore and inshore species",
+      len({r["l"] for r in sample}) > 1 and any(len({r["d"] for r in sample if r["l"] == l["id"]}) == 2 for l in OLD["landings"])
+      and {"Yellowfin tuna", "White seabass"}.issubset({f[0] for r in sample for f in r["f"]}))
 OLD['built'] = '2026-12-01T19:42:09+00:00'     # two weeks old: a pause outlasts every age limit
 PAGE = ('<html><head><title>Fish Counts for December 14, 2026</title></head><body><h1>Fish Counts for December 14, 2026</h1><table>'
-        '<tr><td><a href="/charter_boats/x">Daily Double</a> <a href="/landings/hm">H&amp;M Landing</a> San Diego, CA</td>'
+        '<tr><td><a href="/charter_boats/x">Sample 02</a> <a href="/landings/hm">H&amp;M Landing</a> San Diego, CA</td>'
         '<td>1/2 Day AM 30 Anglers</td><td>12 Calico Bass, 40 Calico Bass Released</td></tr></table></body></html>')
 
 
