@@ -721,6 +721,11 @@ async def clock_back_cached(a):
     await a.page.evaluate("""k => giveBoat({ coords: { latitude: k.lat, longitude: k.lon, accuracy: 6, speed: .3, heading: 90 }, timestamp: k.t })""", old)
     await a.tick()
     assert "clock changed" in await a.words("#dpW") and (await a.read())["stage"] == "lost"
+    # An older one yet doesn't move the boat on the map either.
+    boat = "() => { let at; sfcT.map.eachLayer(l => { if (l.options.icon?.options.className === 'boat') at = l.getLatLng(); }); return [at.lat, at.lng]; }"
+    drawn = await a.page.evaluate(boat)
+    await a.page.evaluate("""k => giveBoat({ coords: { latitude: k.lat, longitude: k.lon, accuracy: 6, speed: .3, heading: 90 }, timestamp: k.t })""", before["points"][0])
+    assert await a.page.evaluate(boat) == drawn == [old["lat"], old["lon"]]
     await a.fix(advance_position(O, .6, 90, 240), .6, 90)
     await a.tick()
     assert (await a.read())["stage"] == "wait"
@@ -741,11 +746,82 @@ async def ended_while_emptied(a):
     assert s["watches"] == 0 and s["saved"] is None
 
 
+BLOCK = "() => { window.realSet = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new Error('full'); }; }"
+UNBLOCK = "() => { Storage.prototype.setItem = window.realSet; }"
+
+
+async def begun_while_full(a):
+    # Nothing could be written just as Undo, or a new drift's Start, was tapped: once it can be again, the drift is saved.
+    await a.series()
+    await a.checkpoint()
+    await a.dp("end")
+    await a.page.evaluate(BLOCK)
+    await a.press("#toast .undo")
+    await a.tick(13)
+    assert "not saved" in (await a.words("#dpW")).lower()
+    await a.page.evaluate(UNBLOCK)
+    s = await a.checkpoint()
+    assert "not saved" not in (await a.words("#dpW")).lower()
+    assert (await a.reload())["points"] == s["points"]
+    await a.dp("end")
+    await a.page.evaluate(BLOCK)
+    await a.start()
+    await a.fix(O, .6, 90)
+    await a.tick(13)
+    await a.page.evaluate(UNBLOCK)
+    s = await a.checkpoint()
+    assert "not saved" not in (await a.words("#dpW")).lower()
+    assert (await a.reload())["points"] == s["points"]
+
+
+async def clock_back_stamps_ahead(a):
+    # A phone whose GPS stamps run two seconds ahead of its own clock: after the clock is set back, the boat is followed again
+    # from the second position on, and a closed area it drifts into is said.
+    async def give(t):
+        lat, lon = advance_position(O, .6, 90, t)
+        await a.page.evaluate("""([latitude, longitude]) => giveBoat({ coords: { latitude, longitude, accuracy: 6, speed: .3, heading: 90 },
+            timestamp: Date.now() + 2000 })""", [lat, lon])
+    await a.start()
+    for t in range(0, 211, 10):
+        await give(t)
+        await a.tick(10)
+    assert (await a.read())["stage"] == "drift" and "inside Ahead" not in await a.words("#dpR")
+    now = (await a.read())["now"]
+    await a.page.clock.set_system_time(clock_at(now - 1200000))
+    await a.tick()
+    for t in range(230, 471, 10):
+        await give(t)
+        await a.tick(10)
+        assert t < 240 or (await a.read())["stage"] in ("wait", "drift"), (t, await a.read())
+    assert "inside Ahead" in await a.words("#dpR"), await a.words("#dpR")
+
+
+async def clock_back_other_tab_goes_on(a):
+    # Two tabs, the clock set back, and only the other one got positions since: this one leaves that newer copy alone, and End and
+    # Undo here bring it back. (What the other tab saves is written straight in, as in other_tab_saved.)
+    await a.series()
+    before = await a.checkpoint()
+    await a.page.clock.set_system_time(clock_at(before["now"] - 300000))
+    await a.tick()
+    theirs = await a.page.evaluate("""([lat, lon]) => {
+        const k = JSON.parse(localStorage.getItem('sfc.drift')), t = Date.now();
+        k.passes.push(k.now); k.now = [0, 1, 2, 3].map(i => ({ lat, lon: lon + i * 1e-5, t: t - 40000 + i * 10000 }));
+        k.seen = t - 10000; k.ahead = 0; localStorage.setItem('sfc.drift', JSON.stringify(k)); return k;
+    }""", list(advance_position(O, .6, 90, 260)))
+    await a.tick(13)
+    await a.tick(13)
+    assert (await a.read())["saved"] == theirs
+    await a.dp("end")
+    await a.press("#toast .undo")
+    assert (await a.read())["points"] == theirs["now"]
+
+
 CASES = (first_guess, ages, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded, folded_toolbar,
          expiry_other_tab, expiry_renewed, stale_undo, stale_undo_before_fix, stale_checkpoint, stale_end_undo, clock_second_reload, quota_undo, quota_clock,
          stale_clock_undo, reloaded_clock_undo, equal_clock_checkpoint, legacy_quota_clock,
          second_tab_closed, clock_back, clock_back_little, end_refused, cleared, folded_ahead,
-         clock_back_after_other_tab, clock_back_cached, ended_while_emptied)
+         clock_back_after_other_tab, clock_back_cached, ended_while_emptied,
+         begun_while_full, clock_back_stamps_ahead, clock_back_other_tab_goes_on)
 
 
 async def run(base, cases):
@@ -766,6 +842,8 @@ async def run(base, cases):
                 a.areas = [area("Channel", .00108, .00129)]
             elif case == folded_ahead:
                 a.areas = [area("Ahead", .0022, .0026)]
+            elif case == clock_back_stamps_ahead:
+                a.areas = [area("Ahead", .0009, .0030)]
             elif case in (folded, folded_toolbar):
                 a.areas = [area("Box", -.0016, .0016)]
             try:

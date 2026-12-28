@@ -50,8 +50,8 @@ class Watch {
   }
   behind(f, t) { return !!this.seen && t < this.seen - 5000 && f.t <= this.seen; }   // t: the phone's clock now. It was set back while the boat drifted on
   again() { this.end(); this.late = []; this.run = false; this.seen = this.roughAt = 0; }   // the times before and after don't go together: what was seen is a pass of its own
-  join(k) {   // k: another watch of this same drift (a second tab's). Its positions that this one missed are taken in, each into the pass it belongs to
-    const mine = [...this.passes, this.now].filter(p => p.length), inside = (p, t) => p[0].t <= t && t <= p[p.length - 1].t;
+  join(k, before) {   // k: another watch of this same drift (a second tab's). Its positions that this one missed are taken in, each into the pass it belongs to. before: its times are from before the phone's clock was set back, so they say nothing about the pass now
+    const mine = [...this.passes, ...(before ? [] : [this.now])].filter(p => p.length), inside = (p, t) => p[0].t <= t && t <= p[p.length - 1].t;
     for (const p of [...k.passes, k.now]) { if (!p.length) continue; const meet = mine.filter(q => q[0].t <= p[p.length - 1].t && q[q.length - 1].t >= p[0].t);
       if (!meet.length) { if (ripe(p)) { const i = this.passes.findIndex(q => q[0].t > p[0].t); if (i < 0) { this.passes.push(p); this.more = false; } else this.passes.splice(i, 0, p); } continue; }
       for (const f of p) { const q = meet.find(m => inside(m, f.t)) || (meet.length === 1 && meet[0]); if (q && !q.some(g => g.t === f.t)) { q.push(f); q.sort((a, b) => a.t - b.t); } } }
@@ -403,10 +403,13 @@ function attach(A) {
   // ----- the boat -----
   function watch(w = new Watch()) {
     D.watch = w; D.off = false; A.wakeOn(); if (!('geolocation' in navigator)) { D.off = true; return; }
-    gps = navigator.geolocation.watchPosition(p => { if (!D || !D.watch) return; const c = p.coords, t = A.fixTime(p), l = L.latLng(c.latitude, c.longitude); D.off = false; D.acc = c.accuracy; if (c.accuracy < 100) A.seen(l, t);
+    gps = navigator.geolocation.watchPosition(p => { if (!D || !D.watch) return; const c = p.coords, t = A.fixTime(p), l = L.latLng(c.latitude, c.longitude); D.off = false; D.acc = c.accuracy;
+      // The clock was set back, and this position is from before that, handed over again: not where the boat is now. New ones follow each other, even when their stamps run ahead of the phone's clock.
+      const old = D.watch.seen > now() + 5000 && p.timestamp > now() + 1000 && p.timestamp <= D.watch.seen + 5000 && !(p.timestamp > D.stamp); D.stamp = p.timestamp; if (old) { again(); return; }
+      if (c.accuracy < 100) A.seen(l, t);
       if (c.accuracy <= 300) A.boatFix('drift', l, c.accuracy, c.speed != null && c.speed >= 0 ? c.speed / KN : null, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, false, t);
-      const f = { lat: c.latitude, lon: c.longitude, t, acc: c.accuracy }; const old = p.timestamp > now() + 1000 && p.timestamp <= D.watch.seen + 5000;   // a position from before the clock was set back, handed over again
-      if (c.accuracy <= ROUGH && !old && D.watch.behind(f, now())) { D.watch.again(); D.kept = 0; }
+      const f = { lat: c.latitude, lon: c.longitude, t, acc: c.accuracy };
+      if (c.accuracy <= ROUGH && D.watch.behind(f, now())) { D.watch.again(); D.kept = 0; }
       D.watch.fix(f); if (up()) again(900);   // (put away, it looks every 3 seconds)
     }, e => { if (!D) return; if (e.code === 1) { D.off = true; A.boatTrouble('off'); A.locHelp('drift'); } else A.boatTrouble('lost'); again(); }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
   }
@@ -426,7 +429,9 @@ function attach(A) {
     d.owner = A.owner(); d.claim = '+' + ownerId(); d.kept = 0;
     d.unsaved = !claim(d);
   }
-  const newer = (k, w) => k.seen > w.seen && (k.seen <= now() || w.seen > now());   // a time still to come is from before the clock was set back
+  // A time still to come is from before the clock was set back: any copy made since then is newer.
+  const before = (k, w) => k.seen > now() && w.seen <= now();
+  const newer = (k, w) => k.seen > w.seen ? !before(k, w) : before(w, k) && !knowsLastFix(w, k);
   function knowsLastFix(w, k) {
     const last = k.now?.[k.now.length - 1];
     if (!last) return true;
@@ -438,7 +443,6 @@ function attach(A) {
     if (!w.seen) return;
     D.kept = now();
     if (D.owner && D.claim === D.owner && A.owner() !== null) D.claim = null;
-    if (ended(A.owner(), D.owner)) return;   // (the next look closes it)
     if (D.owner && !D.claim && A.owner() === null) D.claim = D.owner;   // the phone's store was emptied
     if ((A.owner() !== D.owner && D.claim !== D.owner) || (D.claim && !claim(D))) { D.unsaved = true; return; }
     const k = A.kept(), sameRun = belongs(k, D.owner);
@@ -460,7 +464,7 @@ function attach(A) {
     if (changed) {
       if (newer(k, w)) return;
       if (k.seen === w.seen) { if (k.ahead === 1) w.ahead = w.seen; return; }
-      if (!knowsLastFix(w, k)) { const other = Watch.from(k); if (other) w.join(other); }   // this watch goes on from there, with what it missed
+      if (!knowsLastFix(w, k)) { const other = Watch.from(k); if (other) w.join(other, before(k, w)); }   // this watch goes on from there, with what it missed
     }
     if (!sameRun && Math.abs(now() - w.seen) >= KEEP * 1000) return;
     const copy = { ...w.copy(), first: D.first, nav: D.nav, min: D.min,
@@ -493,7 +497,7 @@ function attach(A) {
       // A tab ending a shared watch can still be behind the saved history.
       if (own && (newer(k, was.watch) || !knowsLastFix(was.watch, k))) {
         const savedWatch = Watch.from(k);
-        if (savedWatch && !newer(k, was.watch) && k.seen !== was.watch.seen) was.watch.join(savedWatch);
+        if (savedWatch && !newer(k, was.watch) && k.seen !== was.watch.seen) was.watch.join(savedWatch, before(k, was.watch));
         else if (savedWatch) was = { ...restoredCard(k, savedWatch), watch: savedWatch };
       } else if (own && k.ahead === 1 && k.seen === was.watch.seen && k.now?.[k.now.length - 1]?.t === k.seen) {
         // The same position stays historical even when this tab never saw the rollback.

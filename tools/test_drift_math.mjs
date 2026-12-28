@@ -123,7 +123,14 @@ const seen = (from, to, step = 10) => { const o = []; for (let t = from; t <= to
 { const w = watched([seen(0, 300)], seen(600, 800, 20)); w.join(watched([seen(0, 300)], seen(600, 750, 10)));
   check('a second watch’s positions are taken in once, in order', w.passes.length === 1 && w.passes[0].length === 31 && times(w.now).every((t, i, a) => !i || t > a[i - 1]) && w.now.length === 19, [w.passes.map(p => p.length), times(w.now)]);
   const g = watched([seen(0, 300)], seen(1200, 1500), true); g.join(watched([seen(0, 300)], seen(500, 900))); g.end();
-  check('a pass only the other one saw stays a pass of its own', g.passes.length === 3 && g.passes.map(p => p[0].t / 1000).join() === '0,500,1200', g.passes.map(times)); }
+  check('a pass only the other one saw stays a pass of its own', g.passes.length === 3 && g.passes.map(p => p[0].t / 1000).join() === '0,500,1200', g.passes.map(times));
+  const o = watched([seen(0, 300), seen(1000, 1300)], seen(1600, 1900)); o.join(watched([seen(0, 300)], seen(500, 800)));
+  check('and takes its place in time among the others', o.passes.map(p => p[0].t / 1000).join() === '0,500,1000', o.passes.map(times));
+  // the phone's clock was set back a minute: the other one's times are from before it, and only look as if they were these minutes
+  const b = watched([], seen(45, 85)); b.join(watched([], seen(0, 100)), true);
+  check('positions from before the clock was set back never join the pass after it', b.now.length === 5 && !b.passes.length, times(b.now));
+  const c = watched([seen(0, 300)], seen(245, 285)); c.join(watched([], seen(0, 310)), true);
+  check('but they do join the pass they belong to', c.now.length === 5 && c.passes.length === 1 && c.passes[0].length === 32, [times(c.now), c.passes.map(times)]); }
 
 // Kyle, Dec 25: "Don’t recommend halibut fishing inside Dana point harbor"
 const DANA = [[33.4583, -117.6907], [33.4600, -117.6950], [33.4610, -117.7000], [33.4615, -117.7050]];
