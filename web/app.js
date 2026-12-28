@@ -2386,6 +2386,7 @@ function apply() {
   rockL.setOpacity(rockOp()); btSync(); if (!reliefOn() || !S.rfit) { if (RFIT) fitSync(); } else fitSoon();
   const wantWx = S.mode === 'wind';
   if (wantWx && !map.hasLayer(windL)) windL.addTo(map); if (!wantWx && map.hasLayer(windL)) { map.removeLayer(windL); wxStop(); } if (wantWx && wxTempsWas !== !!S.wxTemps) { wxTempsWas = !!S.wxTemps; windL.repaint(); }
+  if (map.hasLayer(marksL) !== !!(S.marks && !S.hide) || map.hasLayer(catchesL) !== !!(S.catches && !S.hide)) drawCatches();
   for (const [layer, on] of [[baitL, S.bait && !wx], [countsL, S.counts !== false && !wx], [breaks, S.breaks && tempsOn() && S.ov === 'temp'], [iso, S.iso && tempsOn() && S.ov === 'temp'], [fm, S.fm && S.mode !== 'chart' && !wx], [spotsL, S.spots && !wx], [buoysL, tagsOn()], [wxL, wxLiveOn()], [structL, S.struct && !wx], [pipeL, pipesWanted()], [mpaL, S.mpa && !wx], [blockL, S.blocks && !wx], [highL, S.high && S.mode !== 'temps' && !wx], [marksL, S.marks && !S.hide], [savedL, S.marks && !S.hide], [tracksL, S.tracks && !S.hide], [catchesL, S.catches && !S.hide]]) {
     if (on && !map.hasLayer(layer)) layer.addTo(map); if (!on && map.hasLayer(layer)) map.removeLayer(layer);
   }
@@ -2817,6 +2818,7 @@ function showReadout(ll, spot = null, buoy = null) {
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${emo(v[0])}</button>`).join('')}</div>`;
   meC = null; r.classList.remove('me'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
   r.querySelector('#rdMore').onclick = r.querySelector('#rdName').onclick = () => rdAll(r.classList.contains('brief'));
+  if (spot?.mine && spot.mark) markActions(r, spot.mark);
   if (all) { const held = rdHeld; rdHeld = true; rdAll(true); rdHeld = held; r.scrollTop = down; }   // someone reading keeps their place
   if (!same) { rdHeld = false; rdTries = 2; rdWatch = Date.now() + 1500; rdInSight(); }
   const close = () => { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } };
@@ -3180,20 +3182,31 @@ function tipsPlace() {
   for (const [t] of all) if (!kept.has(t)) kept.set(t, t._container.offsetHeight);
   for (const [t, at] of all) { t._container.classList.add('leaflet-tooltip-right'); L.DomUtil.setPosition(t._container, at.subtract(L.point(0, kept.get(t) / 2, true)).add(t.options.offset).add(t._getAnchor())); }
 }
+function tapMark(m, e) {
+  L.DomEvent.stopPropagation(e);
+  const ll = L.latLng(m.lat, m.lon);
+  if (measuring) { addRoutePt(ll); return; }
+  showReadout(ll, { ...markSpot(m), mark: m });
+}
+// Both forms save six decimal places. Match the saved point, never a name or a nearby pixel.
+const logPoint = p => `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`, pinAt = new Map(), atMark = new Map();
 function drawMarks() {
-  marksL.clearLayers();
+  marksL.clearLayers(); pinAt.clear();
   const many = marks.length > 250;
-  marks.forEach(m => {
+  // At the same point the hazard draws last, on canvas too, and owns the badge.
+  const ordered = marks.filter(m => m.type !== 'hazard').concat(marks.filter(m => m.type === 'hazard'));
+  ordered.forEach(m => {
+    pinAt.set(logPoint(m), m);
     const ty = TYPES[m.type] ? m.type : 'pin';
     const off = ty === 'hazard' ? null : areaIssue(L.latLng(m.lat, m.lon), areaFish());   // a hazard is a hazard whatever the fishing rule: it keeps its red
     const mk = many ? L.circleMarker([m.lat, m.lon], { renderer: marksCanvas, radius: 5, color: '#fff', weight: 1.5, fillColor: ty === 'hazard' ? '#d61f45' : off ? '#b4bac1' : '#1d6fe0', fillOpacity: 1 })
-      : L.marker([m.lat, m.lon], { pane: 'marks', icon: L.divIcon({ className: '', html: `<div class="mk ${ty}${off ? ' mk-off' : ''}">${TYPES[ty][0]}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) });
+      : L.marker([m.lat, m.lon], { pane: 'marks', zIndexOffset: ty === 'hazard' ? 32 : 0, icon: L.divIcon({ className: '', html: `<div class="mk ${ty}${off ? ' mk-off' : ''}">${TYPES[ty][0]}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) });
     const bt = btagTxt(m);
     mk.bindTooltip(new NameTip({ className: 'lbl', direction: 'right', offset: [many ? 6 : 14, 0], permanent: !many && marks.length <= 60 }, mk).setContent(esc(m.name) + (off ? ` · ${off.word}` : '') + (bt ? ` <span class="btt">${esc(bt)}</span>` : '')));
-    mk.on('click', e => { L.DomEvent.stopPropagation(e); if (measuring) { addRoutePt(L.latLng(m.lat, m.lon)); return; } showReadout(L.latLng(m.lat, m.lon), markSpot(m)); });
+    mk.on('click', e => tapMark(m, e));
     marksL.addLayer(mk);
   });
-  renderMine(); asFresh(); refreshBoatCoverage();
+  drawCatches(); renderMine(); asFresh(); refreshBoatCoverage();
 }
 // Hide my stuff: what may name, count or use a saved spot or a catch asks these two, so Trip Plan, the catch form and Go To's name keep to it as well as the lists
 function ownMarks() { return S.hide ? [] : marks; }
@@ -8734,16 +8747,84 @@ async function editCatch(id) {
 }
 // Fish caught close together: the boat, drawn on top, lets taps through to what's under it
 const onBoat = o => { const el = boatM && boatM.getElement(); if (!el || !o || !(o.clientX || o.clientY)) return false; const b = el.getBoundingClientRect(); return Math.hypot(o.clientX - b.left - b.width / 2, o.clientY - b.top - b.height / 2) <= 20; };   // (a catch right under the boat reaches 20 px from its middle)
+function markActions(r, m) {
+  const entries = atMark.get(logPoint(m));
+  if (!entries) return;
+  const fish = entries.filter(e => !e.obs).length, obs = entries.length - fish;
+  const label = [fish && nOf(fish, 'catch', 'catches'), obs && nOf(obs, 'report')].filter(Boolean).join(' · ');
+  r.querySelector('#markIt').classList.add('xb');
+  r.querySelector('#goIt').insertAdjacentHTML('afterend', '<button class="btn ghost" type="button" id="shareMark"><i class="ic ic-share" aria-hidden="true"></i> Share</button>');
+  r.querySelector('#shareMark').onclick = () => shareSpots([m], m.name);
+  r.querySelector('#rdNums').insertAdjacentHTML('beforebegin', `<button type="button" id="rdHere"><i class="ic ic-${fish ? 'catch' : 'eye'}" aria-hidden="true"></i>${label} here</button>`);
+  const b = r.querySelector('#rdHere');
+  if (entries.length === 1) { b.onclick = () => showEntry(entries[0].id); return; }
+  b.setAttribute('aria-expanded', 'false');
+  b.setAttribute('aria-controls', 'rdEntries');
+  b.insertAdjacentHTML('afterend', '<div id="rdEntries" hidden></div>');
+  const list = b.nextElementSibling;
+  b.onclick = () => {
+    if (!list.childElementCount) for (const e of entries) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.innerHTML = `<b>${e.obs ? 'Conditions' : esc(e.species)}${e.count > 1 ? ' ×' + Number(e.count) : ''}</b><small>${fmtStampY.format(new Date(e.t))}</small>`;
+      row.onclick = () => showEntry(e.id);
+      list.append(row);
+    }
+    list.hidden = !list.hidden;
+    b.setAttribute('aria-expanded', String(!list.hidden));
+  };
+}
+// A second pin can cover the fish. Try the other corners at this zoom, without moving either pin.
+function placeCatchBadges() {
+  if (!atMark.size || pinAt.size < 2 || marks.length > 250 || !map.hasLayer(catchesL)) return;
+  const pins = Array.from(pinAt.values(), m => map.latLngToLayerPoint([m.lat, m.lon]));
+  catchesL.eachLayer(b => {
+    const el = b.getElement();
+    if (!el?.classList.contains('catchBadge')) return;
+    const p = map.latLngToLayerPoint(b.getLatLng()), anchor = b.options.icon.options.iconAnchor;
+    const near = pins.filter(q => !q.equals(p) && q.distanceTo(p) < 48);
+    const clear = ([x, y]) => near.every(q => Math.hypot(q.x - p.x + x - 11.5, q.y - p.y + y - 11.5) > 24);
+    const [x, y] = [anchor, [1, -5], [1, 28], [23, 28]].find(clear) || anchor;
+    el.style.marginLeft = -x + 'px'; el.style.marginTop = -y + 'px';
+  });
+}
+map.on('zoomend', placeCatchBadges);
+catchesL.on('add', placeCatchBadges);
 function drawCatches() {
-  catchesL.clearLayers();
-  for (const e of catches) {
+  const r = $('#readout'), mark = !r.hidden && rdArgs?.[1]?.mine && rdArgs[1].mark;
+  const previous = mark && atMark.get(logPoint(mark));
+  catchesL.clearLayers(); atMark.clear();
+  for (const e of S.catches ? ownLog() : []) {
     if (!hasPos(e)) continue;
+    const key = logPoint(e);
+    if (S.marks && pinAt.has(key)) {
+      if (!atMark.has(key)) atMark.set(key, []);
+      atMark.get(key).push(e);
+      continue;
+    }
     const m = L.marker([e.lat, e.lon], { pane: 'marks', icon: L.divIcon({ className: '', html: `<div class="ck">${e.obs ? '👁' : '🎣'}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] }) });
     m.bindTooltip(esc(e.obs ? `Conditions${e.seen && e.seen.cur ? ': current ' + SEEN_CUR[e.seen.cur] : ''}` : `${e.species}${e.count > 1 ? ' ×' + e.count : ''}`), { className: 'lbl', direction: 'right', offset: [12, 0] });
     m.on('click', ev => { L.DomEvent.stopPropagation(ev); if (measuring) { addRoutePt(L.latLng(e.lat, e.lon)); return; }
       if (onBoat(ev.originalEvent)) { map.fire('click', { latlng: boatM.getLatLng(), originalEvent: ev.originalEvent }); return; }   // the boat is on it: a tap there is about where the boat is now, never the old catch
       showEntry(e.id); });
     catchesL.addLayer(m);
+  }
+  // Decoration only. Leaflet must hit the pin, canvas dot or water beneath it, including while measuring.
+  for (const [key, entries] of atMark) {
+    const m = pinAt.get(key), fish = entries.some(e => !e.obs), many = marks.length > 250;
+    // Dots draw over the fish. For regular pins, draw just above the matching icon, below the boat.
+    const zIndexOffset = many ? -10000 : m.type === 'hazard' ? 33 : 1;
+    const icon = L.divIcon({ className: 'catchBadge', html: `<i class="ic ic-${fish ? 'catch' : 'eye'}" aria-hidden="true"></i>`,
+      iconSize: [23, 23], iconAnchor: m.type === 'hazard' || many ? [25, 0] : [22, 4] });
+    L.marker([m.lat, m.lon], { pane: 'marks', icon, keyboard: false, interactive: false, zIndexOffset }).addTo(catchesL);
+  }
+  placeCatchBadges();
+  if (mark) {
+    const [ll, spot] = rdArgs, current = atMark.get(logPoint(mark));
+    if (!S.marks || S.hide || !marks.includes(mark) || mark.lat !== ll.lat || mark.lon !== ll.lng) r.querySelector('.x').click();
+    else if (previous?.length !== current?.length || current?.some((e, i) => e !== previous[i]) || spot.n !== mark.name || spot.hazard !== (mark.type === 'hazard')) {
+      showReadout(ll, { ...markSpot(mark), mark });
+    }
   }
 }
 // --- form ---
