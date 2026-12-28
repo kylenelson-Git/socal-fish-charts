@@ -1,4 +1,4 @@
-"""Ship sonar at eight banks, on the phone (spec: "Better maps than the rivals", part 6): one bottom at every zoom, where a number comes from, the places
+"""Ship sonar at seven banks, on the phone (spec: "Better maps than the rivals", part 6): one bottom at every zoom, where a number comes from, the places
 that stay uncertain, and what a phone shows when the sonar isn't there (no signal, a missing file, an old saved copy). NOAA's depth server here is a
 pretend one: 20 m everywhere, so any 66 ft (61 where a model counts from high water, as at Osborn) at a bank is NOAA's. The builder and the tiles: test_ship_sonar.py.
     python3 tools/run_gate.py --only test_ship_sonar_app.py"""
@@ -61,7 +61,7 @@ async def main():
 
         # ---------- one bottom at every zoom, from our own tiles ----------
         ctx, pg = await page(state={"cross": True})
-        for n, at in (("Osborn's top", TOP), ("Osborn's slope", SLOPE), ("the 60 Mile", TEN), ("the 209", (33.0953, -117.8724)), ("the 9 Mile", (32.6343, -117.4350))):
+        for n, at in (("Osborn's top", TOP), ("Osborn's slope", SLOPE), ("the 60 Mile", TEN), ("the 209", (33.0953, -117.8724))):
             r = {z: await pg.evaluate(AT, [*at, z]) for z in range(9, 17)}; w = {z: own(z, *at) for z in range(9, 15)}; check(f"every_zoom_reads_our_tiles {n}", all(v["own"] for v in r.values()) and all(abs(r[z]["ft"] - w[z]) < 1 for z in w), [r, w])
             check(f"closest_zooms_are_the_same_bottom {n}", all(abs(r[z]["ft"] - r[14]["ft"]) < max(4, .01 * r[14]["ft"]) for z in (15, 16)), r); check(f"and_so_is_farther_out {n}", all(abs(r[z]["ft"] - r[14]["ft"]) < .12 * r[14]["ft"] for z in (12, 13)), r)
         r = {z: await pg.evaluate(AT, [33.10, -118.60, z]) for z in (9, 12, 14, 16)}; check("noaas_everywhere_else", all(abs(v["ft"] - 65.6) < .1 for v in r.values()), r)

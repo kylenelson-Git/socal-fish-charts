@@ -1,4 +1,4 @@
-"""Ship sonar at eight banks: the builder (pipeline/ship_sonar.py) on made-up sonar whose right answer is known, and the tiles it made (spec: "Better
+"""Ship sonar at seven banks: the builder (pipeline/ship_sonar.py) on made-up sonar whose right answer is known, and the tiles it made (spec: "Better
 maps than the rivals", part 6). No browser, no network; the app's side is in test_ship_sonar_app.py.
     python3 tools/run_gate.py --only test_ship_sonar.py"""
 import json, math, os, re, struct, sys, tempfile, zlib
@@ -94,7 +94,7 @@ t = np.zeros((258, 258)); S.lay(t, 256 * 7 + 200, 256 * 3 - 5, np.ones((400, 20)
 # ---------- the shipped tiles ----------
 IX = json.load(open(os.path.join(ROOT, "web", "data", "usgs.json"))); so = IX["sonar"]; tiles = {int(z): {tuple(c) for c in l} for z, l in so["tiles"].items()}; path = lambda z, x, y: os.path.join(ROOT, "web", "tiles", "usgs", str(z), str(x), f"{y}.bin"); memo = {}
 def tile(z, x, y): k = (z, x, y); memo[k] = memo[k] if k in memo else S.decode(open(path(*k), "rb").read()); return memo[k]
-check("eight_banks_each_with_its_years", len(so["banks"]) == 8 and all(len(b) == 7 and 2000 <= b[5] <= b[6] <= 2026 for b in so["banks"]) and "NCEI" in so["src"] and "10.7289/V56T0JNC" in so["src"], so["banks"]); check("zooms_9_to_14", sorted(tiles) == list(range(9, 15)))
+check("seven_banks_each_with_its_years", sorted(b[0] for b in so["banks"]) == ["14 Mile", "181", "182", "209", "43", "60 Mile", "Osborn"] and all(len(b) == 7 and 2000 <= b[5] <= b[6] <= 2026 for b in so["banks"]) and "NCEI" in so["src"] and "10.7289/V56T0JNC" in so["src"], so["banks"]); check("zooms_9_to_14", sorted(tiles) == list(range(9, 15)))
 usgs = {(r[0], r[1]) for r in IX["tiles"]}; there = {z: {(int(x), int(f[:-4])) for x in os.listdir(os.path.join(ROOT, "web", "tiles", "usgs", str(z))) for f in os.listdir(os.path.join(ROOT, "web", "tiles", "usgs", str(z), x))} for z in range(9, 15)}
 for z in range(9, 15): check(f"every_listed_tile_is_there_and_no_other z{z}", there[z] == tiles[z] | (usgs if z == 14 else set()), [len(there[z]), len(tiles[z])])
 for z in range(10, 15): check(f"wider_ones_hold_the_closer_ones z{z}", {(x // 2, y // 2) for x, y in tiles[z]} <= tiles[z - 1], z)
@@ -103,19 +103,21 @@ edge = [(z, x, y, int(np.abs(tile(z, x, y)[:, 256:258] - tile(z, x + 1, y)[:, 0:
 def feet(la, lo, z):
     n = 2 ** z; X = (lo + 180) / 360 * n; Y = (1 - math.asinh(math.tan(math.radians(la))) / math.pi) / 2 * n; g = tile(z, int(X), int(Y)); gx, gy = (X % 1) * 256 + .5, (Y % 1) * 256 + .5; i, j = int(gx), int(gy); fx, fy = gx - i, gy - j
     return -((g[j, i] * (1 - fx) + g[j, i + 1] * fx) * (1 - fy) + (g[j + 1, i] * (1 - fx) + g[j + 1, i + 1] * fx) * fy) / 4 * 3.28084
-C = json.load(open(os.path.join(ROOT, "tools", "fixtures", "chart-soundings-banks.json")))["soundings"]; near = lambda la, lo: [feet(la + i * .00025, lo + j * .0003, 14) for i in (-3, -2, -1, 0, 1, 2, 3) for j in (-3, -2, -1, 0, 1, 2, 3)]
-miss = [(b, la, lo, ft, round(feet(la, lo, 14)), max(0, min(near(la, lo)) - ft, ft - max(near(la, lo)))) for b, la, lo, ft in C]; good = [m[5] <= .05 * m[3] + 10 for m in miss]; check("nine_of_ten_charted_depths_agree", len(miss) >= 120 and np.mean(good) >= .9, [len(miss), np.mean(good), [m for m, k in zip(miss, good) if not k]])
+C = json.load(open(os.path.join(ROOT, "tools", "fixtures", "chart-soundings-banks.json")))["soundings"]; C = [c for c in C if c[0] != "9 Mile"];   # (NOAA's own survey stays there)
+near = lambda la, lo: [feet(la + i * .00025, lo + j * .0003, 14) for i in (-3, -2, -1, 0, 1, 2, 3) for j in (-3, -2, -1, 0, 1, 2, 3)]
+miss = [(b, la, lo, ft, round(feet(la, lo, 14)), max(0, min(near(la, lo)) - ft, ft - max(near(la, lo)))) for b, la, lo, ft in C]; good = [m[5] <= .05 * m[3] + 10 for m in miss]; check("nine_of_ten_charted_depths_agree", len(miss) >= 108 and np.mean(good) >= .9, [len(miss), np.mean(good), [m for m, k in zip(miss, good) if not k]])
 os_ = [abs(m[4] - m[3]) for m in miss if m[0] == "Osborn"]; check("osborn_to_a_few_feet", len(os_) >= 25 and np.median(os_) <= 10, [len(os_), np.median(os_)])   # NOAA's mosaic: 103 ft
 for z in range(9, 14): r = [abs(feet(la, lo, z) - feet(la, lo, 14)) / ft for b, la, lo, ft in C]; check(f"the_same_bottom_from_farther_out z{z}", np.median(r) < {9: .03, 10: .02}.get(z, .01), [np.median(r), max(r)])
 f15 = [(la, lo) for b, la, lo, ft in C if os.path.exists(path(15, *(int(v) for v in ((lo + 180) / 360 * 2 ** 15, (1 - math.asinh(math.tan(math.radians(la))) / math.pi) / 2 * 2 ** 15))))]; r = [abs(feet(la, lo, 15) - feet(la, lo, 14)) for la, lo in f15]; check("and_in_the_close_ups_we_had_there", len(r) >= 3 and max(r) < 8, [len(r), max(r, default=None)])
 PL = json.load(open(os.path.join(ROOT, "pipeline", "depth_places.json"))); box_ok = all(p["why"] for p in PL["uncertain"]["places"]); check("open_places_say_why", box_ok)
 
 # ---------- what the list says about them ----------
+check("the_9_mile_keeps_noaas_survey", not any(b[1] <= 32.634 <= b[3] and b[2] <= -117.43 <= b[4] for b in so["banks"]) and not os.path.exists(path(14, 2847, 6619)))
 def rests(la, lo):   # as the app reads it: sonar, between, or NOAA's
     i = next((i for i, b in enumerate(so["banks"]) if b[1] <= la <= b[3] and b[2] <= lo <= b[4]), None); n = 256 * 1024
     if i is None: return None
     c0, r0, cols, rows, t = so["where"][i]; c, r = int((lo + 180) / 360 * n) - c0, int((1 - math.asinh(math.tan(math.radians(la))) / math.pi) / 2 * n) - r0; return "".join(k * int(m, 36) for m, k in re.findall(r"([0-9a-z]+)\.([sbn])", t))[r * cols + c]
-check("each_bank_says_where_its_sonar_is", len(so["where"]) == 8 and all(sum(int(m, 36) for m, k in re.findall(r"([0-9a-z]+)\.([sbn])", t)) == cols * rows for _, _, cols, rows, t in so["where"]) and sum(len(w[4]) for w in so["where"]) < 20000, [w[:4] for w in so["where"]])
+check("each_bank_says_where_its_sonar_is", len(so["where"]) == 7 and all(sum(int(m, 36) for m, k in re.findall(r"([0-9a-z]+)\.([sbn])", t)) == cols * rows for _, _, cols, rows, t in so["where"]) and sum(len(w[4]) for w in so["where"]) < 20000, [w[:4] for w in so["where"]])
 check("sonar_on_osborns_top_and_none_in_the_60_miles_far_corner", rests(33.35, -119.036) == "s" and rests(32.104, -118.206) == "n", [rests(33.35, -119.036), rests(32.104, -118.206)])
 check("every_new_tile_has_a_version_in_its_address", so["v"] >= 3 and all(len(r) > 4 and r[4] == so["v"] for r in IX["tiles"] if (r[0], r[1]) in tiles[14]), so.get("v"))
 # building the USGS close-ups again must not lose any of it

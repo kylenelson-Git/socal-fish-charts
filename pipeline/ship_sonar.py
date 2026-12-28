@@ -1,4 +1,4 @@
-"""Ship sonar at eight offshore banks: the raw soundings of research ships, cleaned, brought to low water and joined with NOAA's
+"""Ship sonar at seven offshore banks: the raw soundings of research ships, cleaned, brought to low water and joined with NOAA's
 depth mosaic, as the app's own depth tiles for zoom 9 to 14 (the app enlarges zoom 14 for closer views). Spec: "Better maps than
 the rivals", part 6. Built once and committed; no schedule, and phones never ask for the raw files.
 
@@ -19,7 +19,7 @@ How a bank is made
  5. edges    beside the sonar, NOAA's depths are lifted or lowered to meet it, fading out over 150 m or more, so no ledge is drawn that
              isn't there.
 
-Run:  python3 pipeline/ship_sonar.py read [bank ...]     fetches what isn't here yet (about 3 GB for all eight) and reads it
+Run:  python3 pipeline/ship_sonar.py read [bank ...]     fetches what isn't here yet (about 2.5 GB for all seven) and reads it
       python3 pipeline/ship_sonar.py build [bank ...]    makes the banks, a few seconds each
       python3 pipeline/ship_sonar.py check bank          builds the bank without each of its five biggest surveys and compares
       python3 pipeline/ship_sonar.py places [bank ...]   prints what is left uncertain, for pipeline/depth_places.json
@@ -42,7 +42,6 @@ PLACES = json.load(open(os.path.join(HERE, "depth_places.json")))
 WAS = "456c21d5"                      # the last commit whose close-ups hold no ship sonar: the tiles are always joined to those
 REV = 3                               # the fifth number of a square whose close-up had an address before
 Z = 14; NP = 256 * 2 ** Z; Q = 5      # squares of one zoom-14 pixel; blocks of 5 of them, about 40 m
-LEAVE_OUT = {"9 Mile": {"SR1803"}}    # 60 to 100 ft deeper than three other cruises near 32.651, -117.421 (Dec 28, 2026)
 OPEN = {"182": [[32.7101, -117.7250, 32.7122, -117.7238]], "Osborn": [[33.4200, -119.1715, 33.4215, -119.1697], [33.4198, -119.1465, 33.4210, -119.1450]]}   # left open by hand: sonar that was thinned out, or lies past the frame, says otherwise
 WRONG_M, WRONG_SHARE, AGREE = 18.288, .2, .05; SQUARE, STEEP = 8.05, 1.73   # meters on a side at 33 N
 
@@ -50,9 +49,10 @@ WRONG_M, WRONG_SHARE, AGREE = 18.288, .2, .05; SQUARE, STEEP = 8.05, 1.73   # me
 def around(lat, lon, m=2900): dy, dx = m / 110900, m / (111320 * math.cos(math.radians(lat))); return (lat - dy, lon - dx, lat + dy, lon + dx)
 
 
+# Not the 9 Mile: read and tried on Dec 28, 2026. NOAA's survey is good there (two cruises beat it by 5% on 0.06 square km in all), and the edges of single passes drew a 30 ft ridge that isn't there.
 BANKS = {   # name: (south, west, north, east), the tide station
     "209": (around(33.09529, -117.87244), "9410230"), "181": (around(32.90343, -117.88443), "9410230"), "182": (around(32.69005, -117.70775), "9410230"),
-    "14 Mile": (around(33.40089, -118.00555), "9410660"), "9 Mile": (around(32.63427, -117.42855), "9410230"), "43": (around(32.6546, -117.97207), "9410230"),
+    "14 Mile": (around(33.40089, -118.00555), "9410660"), "43": (around(32.6546, -117.97207), "9410230"),
     "60 Mile": ((32.000, -118.302, 32.108, -118.200), "9410230"), "Osborn": ((33.317, -119.206, 33.418, -118.956), "9410660")}
 
 
@@ -317,7 +317,7 @@ def listed_boxes(): return [p["box"] for p in PLACES["noaaWrong"]["places"]] if 
 
 
 def build(bank):
-    x0, y0, W, H = grid(BANKS[bank][0]); J = join([f for f in load(bank) if f["survey"] not in LEAVE_OUT.get(bank, ())], W, H, say=print); D, T, passes = margin(J["D"], J["T"], J["passes"]); x0, y0, W, H = wide(bank); B = noaa(bank); la, lo = lonlat(x0, y0, W, H); X, w, use, doubt, n = finish(D, T, passes, B, la, lo, listed_boxes())
+    x0, y0, W, H = grid(BANKS[bank][0]); J = join(load(bank), W, H, say=print); D, T, passes = margin(J["D"], J["T"], J["passes"]); x0, y0, W, H = wide(bank); B = noaa(bank); la, lo = lonlat(x0, y0, W, H); X, w, use, doubt, n = finish(D, T, passes, B, la, lo, listed_boxes())
     for s, ww, no, e in OPEN.get(bank, ()): doubt |= ((la >= s) & (la <= no))[:, None] & ((lo >= ww) & (lo <= e))[None]
     share = (X - B)[use] / B[use]
     rec = {"files": len(J["files"]), "surveys": len(J["surveys"]), "years": [min(J["years"]), max(J["years"])], "sonar": round(float(use.mean()), 3), "uncertain": round(float(doubt.mean()), 4), "againstNOAA": round(float(np.median(share)), 4),

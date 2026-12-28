@@ -5,7 +5,7 @@
    Near shore in U.S. waters (to about 400 ft), zoom 14 and closer use the app's own tiles instead (tiles/usgs, listed in
    data/usgs.json): the USGS 1 m Southern California survey model blended with NOAA's mosaic (pipeline/usgs_depth.py),
    the same 258×258 grid, about 10 KB each. Zoom 16 is made from the zoom-15 tile. Any problem with one: NOAA's tile instead.
-   At eight offshore banks the app's own tiles, from zoom 9 to 14, hold ship sonar joined with NOAA's mosaic (pipeline/ship_sonar.py; closer in, enlarged).
+   At seven offshore banks the app's own tiles, from zoom 9 to 14, hold ship sonar joined with NOAA's mosaic (pipeline/ship_sonar.py; closer in, enlarged).
    Two of NOAA's models count from high water, so their depths are brought to low water here, as every tile is read; and some
    places are listed where NOAA's sources disagree, so no screen shows a number there. The evidence for both is in
    pipeline/depth_places.json (tools/test_depth_places.py keeps the two the same). */
@@ -43,13 +43,12 @@ const UNSURE = [[32.383, -117.33, 32.452, -117.25], [33.189, -119.524, 33.205, -
 const NOAA_WRONG = [[32.045, -118.292, 32.1, -118.236], [32.008, -118.226, 32.022, -118.21], [33.34, -119.083, 33.386, -118.995],
   [33.373, -119.119, 33.395, -119.083], [33.323, -118.983, 33.339, -118.963], [33.386, -119.061, 33.409, -119.015],
   [33.398, -119.199, 33.41, -119.168], [32.918, -117.8953, 32.9209, -117.8918], [32.9152, -117.889, 32.9165, -117.8873],
-  [32.9023, -117.8871, 32.9029, -117.8865], [32.6225, -117.4031, 32.6231, -117.4027], [32.6723, -117.9914, 32.674, -117.9895],
-  [32.647, -117.976, 32.6672, -117.9744], [32.6629, -117.9594, 32.6639, -117.9584], [32.0498, -118.2351, 32.0503, -118.2346],
-  [32.0366, -118.2515, 32.045, -118.2451], [32.0144, -118.228, 32.0181, -118.226], [32.0073, -118.2131, 32.0081, -118.2123],
-  [33.4122, -119.1726, 33.4169, -119.1709], [33.4105, -119.1637, 33.4152, -119.1518], [33.404, -119.14, 33.4047, -119.1389],
-  [33.3944, -119.1195, 33.3958, -119.1069], [33.3869, -118.989, 33.3881, -118.987], [33.385, -119.145, 33.3857, -119.1439],
-  [33.3794, -119.1202, 33.3806, -119.119], [33.3468, -118.995, 33.3471, -118.9948], [33.3406, -118.9913, 33.3449, -118.9846],
-  [33.3366, -118.9837, 33.3403, -118.9756]];   // no depth of NOAA's: the app's own tiles hold ship sonar there
+  [32.9023, -117.8871, 32.9029, -117.8865], [32.6723, -117.9914, 32.674, -117.9895], [32.647, -117.976, 32.6672, -117.9744],
+  [32.6629, -117.9594, 32.6639, -117.9584], [32.0498, -118.2351, 32.0503, -118.2346], [32.0366, -118.2515, 32.045, -118.2451],
+  [32.0144, -118.228, 32.0181, -118.226], [32.0073, -118.2131, 32.0081, -118.2123], [33.4122, -119.1726, 33.4169, -119.1709],
+  [33.4105, -119.1637, 33.4152, -119.1518], [33.404, -119.14, 33.4047, -119.1389], [33.3944, -119.1195, 33.3958, -119.1069],
+  [33.3869, -118.989, 33.3881, -118.987], [33.385, -119.145, 33.3857, -119.1439], [33.3794, -119.1202, 33.3806, -119.119],
+  [33.3468, -118.995, 33.3471, -118.9948], [33.3406, -118.9913, 33.3449, -118.9846], [33.3366, -118.9837, 33.3403, -118.9756]];   // no depth of NOAA's: the app's own tiles hold ship sonar there
 const inAny = (boxes, la, lo) => boxes.some(b => la >= b[0] && la <= b[2] && lo >= b[1] && lo <= b[3]);
 const highWater = (la, lo) => inAny(HIGH_IN, la, lo) && !inAny(HIGH_NOT, la, lo);
 // The places no screen gives a depth for now, a list that changes in place: UNSURE, and each of NOAA_WRONG until the list of the app's own tiles is in,
