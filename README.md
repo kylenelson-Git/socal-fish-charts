@@ -451,7 +451,7 @@ by `tools/test_polite_fetch.py` with fake servers, no network):
   time left, and one still hanging is left behind without keeping the script alive. The margins come from the work that follows,
   measured on Dec 13 (sandbox, real file sizes): fetch.py's fallback ends 10 s before 900 s (settling every feed on its last
   good copy and writing took at most 2.8 s); now.py's 2 s before 420 s (its quality checks and now.json took 0.2 s). In fetch.py
-  GOES runs after the fallback: it now gets the smaller of its 150 s and what is left less 3 s, so a late fallback no longer
+  GOES runs after the fallback: it now gets the smaller of its 150 s and what is left less 10 s, so a late fallback no longer
   ends with the build killed inside GOES (on main it could be, and then the whole chart build was lost). Either limit can stop something
   main would have finished only inside its own margin (10 s, 2 s, 3 s) before the hard limit, and only when main's build would
   then have finished with less than that to spare.

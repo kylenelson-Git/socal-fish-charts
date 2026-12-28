@@ -283,7 +283,7 @@ def get(name, urls, report, known_gone=False, end=None):
 # Measured Dec 13, 2026 (sandbox, real file sizes, every feed on its last good copy): the settling and writing take at most 2.8 s;
 # the writing after GOES well under 0.1 s.
 NDBC_MARGIN_S = 10   # the NDBC fallback ends this long before the hard limit (the 2.8 s measured, with room for a slower runner)
-GOES_END_S = 3       # GOES ends this long before the hard limit (its own files and the report after it)
+GOES_END_S = 10      # GOES ends this long before the hard limit (its own files and the report after it)
 elapsed_s = lambda: time.monotonic() - T_START
 # With the buoys read before the water color (SFC_NDBC_ONLY), the feeds share what is left: a download is not started after these, and one
 # that is running ends at most about 35 s later (curl's own second try). The chart needs the buoys; without a water color it keeps the last good copy.

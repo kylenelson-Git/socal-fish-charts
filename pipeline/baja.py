@@ -63,18 +63,19 @@ KX = lambda lat: 60 * math.cos(math.radians(lat))   # nautical miles per degree 
 
 IN = os.path.join(HERE, "in", "baja_mur.npz")   # NASA's own copy of MUR's newest day, left there by fetch.py (baja_nasa.py)
 NASA_ON = lambda: os.environ.get("SFC_BAJA_NASA", "0").strip() == "1"
+clock = lambda: dt.datetime.now(dt.timezone.utc)
 GEO_S = 60                    # seconds for Geo-Polar while a copy is in hand: temps_part has 150 in all, and the copy must still be drawn
-OLD_DAY_H = 84                # hours since the map's own day, 09:00 UTC: later than NASA has it even when it runs a day behind
+OLD_DAY_H, GONE_H = 74, 75    # hours since the map's own day, 09:00 UTC: past the first (NASA over a day behind) Geo-Polar may replace it, past the second check.py refuses it
 STAND_IN_H, KEEP_H = 48, 72   # hours since NASA's copy was downloaded: from the first on Geo-Polar may replace it, past the second it isn't shown
 
 def nasa_copy():
-    """(lat, lon, F, source, day), and whether it is fresh: under STAND_IN_H since its download and OLD_DAY_H since its day. (None, False) without one."""
+    """(lat, lon, F, source, day), and whether it is fresh: under STAND_IN_H since its download and OLD_DAY_H since its day. (None, False) without one we may show."""
     import baja_nasa
     c = baja_nasa.load(IN)
     if not c: return None, False
-    now = dt.datetime.now(dt.timezone.utc); day_h = (now - dt.datetime.fromisoformat(c["day"] + "T09:00:00+00:00")).total_seconds() / H
+    now = clock(); day_h = (now - dt.datetime.fromisoformat(c["day"] + "T09:00:00+00:00")).total_seconds() / H
     age = (now - dt.datetime.strptime(c["got"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc)).total_seconds() / H
-    return ((c["lat"], c["lon"], c["F"], "NASA JPL MUR SST", c["day"]), age <= STAND_IN_H and day_h <= OLD_DAY_H) if age <= KEEP_H else (None, False)
+    return ((c["lat"], c["lon"], c["F"], "NASA JPL MUR SST", c["day"]), age <= STAND_IN_H and day_h <= OLD_DAY_H) if age <= KEEP_H and day_h <= GONE_H else (None, False)
 
 def sst_nasa():
     """With SFC_BAJA_NASA=1: the copy fetch.py left here. NOAA's Geo-Polar only when that is missing or getting old, and only for a newer day. Never the West Coast server."""
@@ -147,6 +148,7 @@ def lines_of(lon, lat, field, levels, km=5.0, eps=0.006):
 
 
 TIE_DEG = 1.5   # how far south of the main chart the easing reaches (about 90 nm)
+TIE_MAX = 6.0   # F: a chart further from MUR than this along the edge is broken (they run 1 to 2 F apart), so Baja stays as it is
 
 
 def tie_to_chart(lat, lon, F):
@@ -176,6 +178,7 @@ def tie_to_chart(lat, lon, F):
     if ok.sum() < 10: print("temps: too little overlap with the main chart to tie to"); return F, None
     k = np.ones(11); sm = np.convolve(np.where(ok, off, 0), k, "same") / np.maximum(np.convolve(ok.astype(float), k, "same"), 1e-9)
     sm = np.where(np.convolve(ok.astype(float), k, "same") > 0, sm, np.nan)
+    if np.nanmax(np.abs(sm)) > TIE_MAX: print(f"temps: the main chart runs {np.nanmin(sm):+.1f} to {np.nanmax(sm):+.1f} F against MUR along its edge, too far apart to be right: not tied"); return F, None
     taper = np.clip(1 - (g["lat0"] - lat) / TIE_DEG, 0, 1)
     F2 = F + np.where(np.isfinite(sm), sm, 0)[None, :] * taper[:, None]
     print(f"temps: tied to the main chart ({a['built']}): it runs {np.nanmean(off):+.2f} F against MUR along its edge (columns {np.nanmin(sm):+.2f} to {np.nanmax(sm):+.2f}), eased over {TIE_DEG} deg")
@@ -331,7 +334,7 @@ def timed(fn, secs):
 
 
 def main():
-    now = dt.datetime.now(dt.timezone.utc); out = {"v": 1, "built": now.strftime("%Y-%m-%dT%H:%MZ"), "box": list(BOX)}
+    now = clock(); out = {"v": 1, "built": now.strftime("%Y-%m-%dT%H:%MZ"), "box": list(BOX)}
     old = live() or {}; force = os.environ.get("BAJA_FORCE") == "1"
     ot, oc = old.get("t"), old.get("c")
     # Both sources change once a day, so a young enough live copy is used as is (fewer requests to NASA's and the Navy's

@@ -202,6 +202,8 @@ T = "2026-12-26"; fill(T, range(10), made(clouds=-116.2)); fill(T, range(10, 12)
 for n in (10, 11, 12):
     more = {k: STORE.pop(k) for k in [key(T, h) for h in range(n, 24)] if k in STORE}; r = run(q, have=r, day=T); STORE.update(more)
 check("5h a sky that clears today keeps its newest hour until there's a later one to judge it by", r["hours"] == 12 and not r["refused"], r)
+q = TMP / "v2.nc"; more = {k: STORE.pop(k) for k in (key(T, 11), key(T, 12), key(T, 13)) if k in STORE}; fill(T, (13,), made(clouds=-120.0)); r = run(q, day=T); check("5h2 nor is a clearing judged while the hours after it aren't in", r["hours"] == 12 and not r["refused"], r); STORE.update(more)
+gone = {k: STORE.pop(k) for k in list(STORE) if "/357/" in k or "/358/" in k}; fill("2026-12-22"); d = folder(["2026-12-22", "2026-12-23"] + days, old=["2026-12-22", "2026-12-23", "2026-12-24"]); rep, out, st = build(d); STORE.update(gone); check("5h3 two old days Amazon doesn't have: a third decides", st.get(D, {}).get("src") == "Amazon", out)
 d = folder(days, old=days[:1]); st0 = json.loads((d / "goes_status.json").read_text()); st0[days[0]]["src"] = "Amazon"; (d / "goes_status.json").write_text(json.dumps(st0)); rep, out, st = build(d); check("5i Amazon's own day is never the one compared with", "no old day" in out, out)
 seen = []; real = A.day; A.day = lambda d_, *a, **k: seen.append(d_) or real(d_, *a, **k); build(folder(["2026-12-23"] + days)); check("5j newest day first", seen == sorted(seen, reverse=True) and len(seen) == 3, seen)
 caps = []; A.day = lambda d_, p_, n_, b_, **k: caps.append(b_) or 1 / 0; build(folder(days, old=days[:1])); A.day = real; check("5k the comparison gets at most PROVE_S", caps and caps[0] <= A.PROVE_S, caps)

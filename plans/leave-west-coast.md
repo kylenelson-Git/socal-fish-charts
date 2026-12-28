@@ -5,7 +5,7 @@ Its robots.txt bars programs from the downloads we make there, and it often refu
 
 | Switch | Unset (today) | At the release | What it does |
 |---|---|---|---|
-| `SFC_BAJA_NASA` | off | `1` | Baja's temperature map comes from NASA: fetch.py leaves it in `in/baja_mur.npz` (baja_nasa.py), baja.py draws from it. NOAA's Geo-Polar stands in only when that copy was downloaded over 48 hours ago or its day is over 84 hours old |
+| `SFC_BAJA_NASA` | off | `1` | Baja's temperature map comes from NASA: fetch.py leaves it in `in/baja_mur.npz` (baja_nasa.py), baja.py draws from it. NOAA's Geo-Polar stands in only when that copy was downloaded over 48 hours ago or its day is over 74 hours old |
 | `SFC_AQUA` | `1`, asked | `0` | Aqua's water color isn't asked for |
 | `SFC_MUR_QUIET` | off | `1` | The main blend: NOAA isn't asked while the copy in hand is under 54 hours old. Past that it is the last resort |
 | `SFC_NASA_WAY` | `service` | `service`, or `files` if NASA says no | `files`: the boxes are cut out of NASA's archive files over byte ranges (nasa_files.py) for all three maps, and its cutting service isn't used |

@@ -121,10 +121,10 @@ def save(path, day, hours):
     f.close(); os.replace(path + ".part", path)
 
 def jumps(hours, ended=True):
-    """The hours that call far more of the ocean good than their neighbors (today's newest hour waits for a later one): a cloud mask lost over part of the chart."""
+    """The hours that call far more of the ocean good than their neighbors (on a day still going, not before a later hour is in): a cloud mask lost over part of the chart."""
     share = {h: (g & SEA).sum() / max((np.isfinite(c) & SEA).sum(), 1) for h, (c, g) in hours.items()}
     beside = {h: [share[k[0]] for k in ([k for k in (h + s, h + 2 * s) if k in share] for s in (-1, 1)) if k] for h in hours}   # the next hour each way, or the one after when it is missing
-    return [h for h in hours if beside[h] and (ended or h < max(hours)) and share[h] > max(beside[h]) + JUMP]
+    return [h for h in hours if beside[h] and (ended or h + 1 in share or h + 2 in share) and share[h] > max(beside[h]) + JUMP]
 
 def day(d, path, now, budget, have=None, host=None, final_h=6):
     """Brings one day's file up to date. have: its record from the last build ({"src": "Amazon", "hours", "refused", ...}) or None.
@@ -193,18 +193,19 @@ def prove_days(folder, old_days, now, budget, host=None):
     """May Amazon's looks be used? Sets them beside the old source's on its closed days still in hand, once: the answer is kept in
     goes_aws.json. -> (True or False, why). One day that agrees is enough; "no" takes every day that could be compared."""
     import time
-    p = os.path.join(folder, "goes_aws.json"); end = time.monotonic() + min(budget, PROVE_S); held = ""
+    p = os.path.join(folder, "goes_aws.json"); end = time.monotonic() + min(budget, PROVE_S); held, got = "", 0
     try: said = json.load(open(p)); whole = said["v"] == PROOF and all(x["same"] in (True, False, None) for x in said["days"].values())
     except (OSError, ValueError, KeyError, TypeError, AttributeError): whole = False
     if not whole: said = {"v": PROOF, "days": {}}
     if said.get("same") is not None: return said["same"], said["days"]
-    for d in [d for d in reversed(old_days) if d not in said["days"]][:TRIES]:
+    for d in [d for d in reversed(old_days) if d not in said["days"]]:
+        if got == TRIES: break
         if end - time.monotonic() < MIN_S: held = held or "no time left"; break
         with tempfile.TemporaryDirectory() as tmp:
             new = os.path.join(tmp, "new.nc")
             try:
                 if not day(d, new, now, end - time.monotonic(), host=host)["hours"]: raise GoesError(f"no picture of {d}")
-                said["days"][d] = prove(os.path.join(folder, f"goes_{d}.nc"), new)
+                said["days"][d] = prove(os.path.join(folder, f"goes_{d}.nc"), new); got += 1
             except Exception as e: held = str(e)[:120] or type(e).__name__; continue  # noqa: BLE001
         if said["days"][d]["same"]: break
     seen = [x["same"] for x in said["days"].values() if x["same"] is not None]
