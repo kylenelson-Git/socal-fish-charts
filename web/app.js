@@ -12367,6 +12367,7 @@ async function load(again) {   // again: the site's answer, waited for after all
   } catch (e) {
     console.error(e); if (mine && (drew || !D)) chartAsking = chartDue = false; if (mine && document.body.dataset.ready !== '1') { clearTimeout(slow); D = null; return load(ask); }
     chartIn(); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
+    if (drew) D = null;   // it couldn't be drawn: Refresh starts over
     loadBad = true; wetGo();
     toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
     try { renderAlerts(); } catch (err) { console.error(err); $('#stamp').textContent = 'Couldn’t load today’s data'; }   // a saved warning at once, then what's new
@@ -12398,7 +12399,8 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
     const t0 = Date.now(); await load(); while (D && (chartAsking && !chartHeld)) await new Promise(ok => setTimeout(ok, 200));
     const ok = !!D && chartOkAt >= t0; return { fresh: ok, ok };
   }
-  lastRefresh = Date.now(); chartN++; const { fresh, ok } = await chartAsk().then(chartFrom).then(chartNew).catch(() => ({ fresh: false, ok: false }));   // (offline: keep what we have)
+  lastRefresh = Date.now(); const n = ++chartN, { fresh, ok } = await chartAsk().then(chartFrom).then(chartNew).catch(() => ({ fresh: false, ok: false }));   // (offline: keep what we have)
+  if (!ok) chartLater(n, 0);   // (this one's number stopped the asking again that was under way)
   if (!chartHeld) chartAsked();
   await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
   return { fresh, ok };

@@ -41,7 +41,7 @@ async def main():
         old, new, cond, f, go, form, tap, FISH, T, half, brief, wet, FULL = kit(http_, phone)
         # 1. saved with the older chart's water, put right when the newest came, and then the tide arrives
         c, pg, gate = await go(6); HALF['data/app.json'] = 6; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 3); a = await half(pg)
-        await until(pg, built(new), 15); await until(pg, f"{LOGS}.then(l => Math.abs(l[0].cond.sst.f - {f(a)} - 3) < .3)", 8); b = await pg.evaluate(LOGS); gate.set(); got = await until(pg, f"{LOGS}.then(l => !!l[0].cond.tide)", 12); await asyncio.sleep(1); z = await pg.evaluate(LOGS)
+        await until(pg, built(new), 15); await until(pg, f"{LOGS}.then(l => Math.abs(l[0].cond.sst.f - {f(a) or 0} - 3) < .3)", 8); b = await pg.evaluate(LOGS); gate.set(); got = await until(pg, f"{LOGS}.then(l => !!l[0].cond.tide)", 12); await asyncio.sleep(1); z = await pg.evaluate(LOGS)
         check('1a the temperature was put right before the tide came', f(a) is not None and abs(f(b) - f(a) - 3) < .3 and not cond(b).get('tide'), [f(a), f(b), cond(b).get('tide')])
         check('1b the late tide is added, and the temperature stays right', got and f(z) == f(b), [got, f(b), f(z)])
         check('1c nothing else changed', {k: v for k, v in cond(z).items() if k != 'tide'} == cond(b), [cond(b), cond(z)]); check('1d no errors', not pg.errs, pg.errs); await c.close()
