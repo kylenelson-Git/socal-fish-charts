@@ -23,7 +23,7 @@ groups list marked pr: 1, shown only under Friends (web/friends.js). Phones agai
 import asyncio, base64, json, re, sys, pathlib
 from urllib.parse import urlsplit
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
-from crew_dev import DevServer
+from crew_dev import DevServer, CHECK
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -103,7 +103,7 @@ async def groups(pg):   # the Groups section on screen
 async def add_friend(pg):   # the Groups page (v0.36.8): with no groups yet, its empty card carries the Add a friend button
     await pg.click("#friendAdd" if await pg.evaluate("(() => { const b = document.querySelector('#friendAdd'); return !!b && b.getClientRects().length > 0; })()") else "#hgrpAddFriend")
 async def sync(pg, ms=1800):
-    await pg.evaluate("sfcT.crew.poll()"); await pg.wait_for_timeout(ms)
+    await pg.evaluate(CHECK); await pg.wait_for_timeout(ms)
 close = "document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()"
 TOAST = "document.querySelector('#toast').hidden ? '' : document.querySelector('#toast').textContent"
 SHARED = "(window.__shared || []).slice(-1)[0] || null"

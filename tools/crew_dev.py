@@ -3,6 +3,17 @@ context's calls to the real API address sent there instead, so the app tests exe
 import json, os, pathlib, socket, subprocess, time, urllib.request
 API = "https://scb-api.socalbight.workers.dev"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+# Ask the app for a check of its groups, and get one. The app does one check at a time: asked for a second whole one meanwhile, it does nothing. Its
+# own first check starts 2.5 s after opening, so on a slow machine a test's ask could fall into it, and what the test had just posted was never
+# read (Dec 26, 2026: it stopped a deploy). An ask that did nothing is over at once, before any answer could come: ask again, for 20 s at most.
+CHECK = """(async () => {
+  for (let i = 0; i < 200; i++) {
+    let over = false; const p = sfcT.crew.poll().then(() => { over = true; });
+    await new Promise(r => setTimeout(r));
+    if (!over || !navigator.onLine || !sfcT.crew.list().length) return p;
+    await new Promise(r => setTimeout(r, 100));
+  }
+})()"""
 
 
 class DevServer:
