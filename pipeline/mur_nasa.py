@@ -34,12 +34,19 @@ I0, I1 = round((LAT0 + 89.99) / STEP), round((LAT1 + 89.99) / STEP)
 J0, J1 = round((LON0 + 179.99) / STEP), round((LON1 + 179.99) / STEP)
 NY, NX = (I1 - I0) // STRIDE + 1, (J1 - J0) // STRIDE + 1
 
-def box_url(url):
-    la, lo = f"[{I0}:{STRIDE}:{I1}]", f"[{J0}:{STRIDE}:{J1}]"
+def cut_url(url, i0, i1, j0, j1, k):
+    la, lo = f"[{i0}:{k}:{i1}]", f"[{j0}:{k}:{j1}]"
     return f"{url}.dap.nc4?dap4.ce=" + urllib.parse.quote(f"/time;/lat{la};/lon{lo};/analysed_sst[0:1:0]{la}{lo}", safe="")
 
-def read_day(path, day):
-    """A day's box -> CSV lines, as NOAA's ERDDAP writes them. Anything not as the contract says is an error, never a guess."""
+def cut_parts(i0, i1, j0, j1, k):
+    """The same cells for nasa_files.py."""
+    return [("time", None), ("lat", ((i0, i1, k),)), ("lon", ((j0, j1, k),)), ("analysed_sst", (slice(0, 1), (i0, i1, k), (j0, j1, k)))]
+
+def box_url(url): return cut_url(url, I0, I1, J0, J1, STRIDE)
+def parts(): return cut_parts(I0, I1, J0, J1, STRIDE)
+
+def read_box(path, day, glat, glon):
+    """A day's box -> degrees C on the grid glat x glon, land empty (baja_nasa.py too). Anything not as the contract says is an error, never a guess."""
     import h5py
     try:
         with h5py.File(path, "r") as f:
@@ -51,13 +58,19 @@ def read_day(path, day):
         raise Damaged(f"unreadable file ({type(e).__name__})") from None
     if unit != "kelvin" or None in (scale, off, fill): raise NasaError(f"temperature isn't packed kelvin (units {unit!r})")
     if not np.issubdtype(raw.dtype, np.integer): raise NasaError("temperature isn't packed kelvin (already unpacked)")
-    if len(la) != NY or len(lo) != NX or raw.size != NY * NX: raise NasaError(f"wrong size {len(la)} x {len(lo)}")
-    glat, glon = LAT0 + STEP * STRIDE * np.arange(NY), LON0 + STEP * STRIDE * np.arange(NX)
+    ny, nx = len(glat), len(glon)
+    if len(la) != ny or len(lo) != nx or raw.size != ny * nx: raise NasaError(f"wrong size {len(la)} x {len(lo)}")
     if not (np.abs(la - glat).max() <= 0.002 and np.abs(lo - glon).max() <= 0.002):
         raise NasaError(f"the grid isn't where it should be ({la[0]:.2f} to {la[-1]:.2f}, {lo[0]:.2f} to {lo[-1]:.2f})")
     if not tunit.startswith("seconds since 1981-01-01") or len(t) != 1: raise NasaError(f"unexpected time ({tunit!r})")
     if pace.iso(dt.datetime(1981, 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(seconds=t[0]))[:10] != day[:10]: raise NasaError("the file is for another day")
-    raw = raw.reshape(NY, NX); c = np.where(raw == fill, np.nan, raw * float(scale) + float(off) - 273.15); w = c[np.isfinite(c)]
+    raw = raw.reshape(ny, nx)
+    return np.where(raw == fill, np.nan, raw * float(scale) + float(off) - 273.15)
+
+def read_day(path, day):
+    """A day's box -> CSV lines, as NOAA's ERDDAP writes them."""
+    glat, glon = LAT0 + STEP * STRIDE * np.arange(NY), LON0 + STEP * STRIDE * np.arange(NX)
+    c = read_box(path, day, glat, glon); w = c[np.isfinite(c)]
     if w.size < MIN_WATER * c.size: raise NasaError(f"only {w.size} of {c.size} cells have a temperature")
     if not (T_MIN <= np.percentile(w, 1) and np.percentile(w, 99) <= T_MAX and MED_MIN <= np.median(w) <= MED_MAX):
         raise NasaError(f"temperatures out of range ({w.min():.1f} to {w.max():.1f} C)")

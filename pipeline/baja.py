@@ -61,12 +61,34 @@ def nc(raw):
 KX = lambda lat: 60 * math.cos(math.radians(lat))   # nautical miles per degree of longitude
 
 
-def sst():
+IN = os.path.join(HERE, "in", "baja_mur.npz")   # NASA's own copy of MUR's newest day, left there by fetch.py (baja_nasa.py)
+NASA_ON = lambda: os.environ.get("SFC_BAJA_NASA", "0").strip() == "1"
+STAND_IN_H, KEEP_H = 48, 72   # hours since NASA's copy was downloaded: from the first on Geo-Polar may replace it, past the second it isn't shown
+
+def nasa_copy():
+    """(lat, lon, F, source, day), hours since its download; or (None, None)."""
+    import baja_nasa
+    c = baja_nasa.load(IN)
+    if not c: return None, None
+    age = (dt.datetime.now(dt.timezone.utc) - dt.datetime.strptime(c["got"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc)).total_seconds() / H
+    return ((c["lat"], c["lon"], c["F"], "NASA JPL MUR SST", c["day"]), age) if age <= KEEP_H else (None, None)
+
+def sst_nasa():
+    """With SFC_BAJA_NASA=1: the copy fetch.py left here. NOAA's Geo-Polar only when that is missing or getting old, and only for a newer day. Never the West Coast server."""
+    c, age = nasa_copy()
+    if c and age <= STAND_IN_H: print(f"temps: {c[3]} from NASA for {c[4]}, downloaded {age:.0f} h ago"); return c
+    try: g = sst(mur=False)
+    except RuntimeError:
+        if not c: raise
+        g = c
+    return g if not c or g[4] > c[4] else c
+
+def sst(mur=True):
     """(lat[ny], lon[nx], F[ny, nx], source, day) on the 0.03-deg grid. MUR first, else NOAA Geo-Polar (regridded)."""
     la0, la1, lo0, lo1 = BOX
     q = lambda v, st: f"{v}[(last)][({la0}):{st}:({la1})][({lo0}):{st}:({lo1})]"
     for name, ds, var, st, srv in (("NASA JPL MUR SST", "jplMURSST41", "analysed_sst", 3, ("pfeg", "upwell")),
-                                   ("NOAA Geo-Polar blended SST", "noaacwBLENDEDsstDNDaily", "analysed_sst", 1, ("cw",))):
+                                   ("NOAA Geo-Polar blended SST", "noaacwBLENDEDsstDNDaily", "analysed_sst", 1, ("cw",)))[0 if mur else 1:]:
         for s in srv:
             try:
                 d = nc(get(f"{ERD[s]}/griddap/{ds}.nc?" + urllib.parse.quote(q(var, st), safe="[]():,"), 240))
@@ -159,7 +181,7 @@ def tie_to_chart(lat, lon, F):
 
 
 def temps_part():
-    lat, lon, F, src, day = sst()
+    lat, lon, F, src, day = sst_nasa() if NASA_ON() else sst()
     F, tie = tie_to_chart(lat, lon, F)
     sea = np.isfinite(F)
     idx = distance_transform_edt(~sea, return_distances=False, return_indices=True)   # fill the land from the nearest water, so smoothing doesn't bleed
@@ -313,7 +335,10 @@ def main():
     # Both sources change once a day, so a young enough live copy is used as is (fewer requests to NASA's and the Navy's
     # servers, and a shorter build): MUR comes out a day behind, so yesterday's map is the newest there is; the model's
     # drift is anchored to the hour it was read and reaches 72 hours ahead, so a copy under 6 hours old loses nothing.
-    if not force and ot and str(ot.get("src", "")).startswith("NASA JPL MUR") and ot.get("day", "") >= (now - dt.timedelta(days=1)).strftime("%Y-%m-%d"):   # (a stand-in map is replaced as soon as MUR answers)
+    # With SFC_BAJA_NASA=1 the map is made again from the file in hand every build (no request, and it meets this build's chart); the live
+    # copy, the stand-in's included, stays only when it is young and there is no file, or an older one.
+    c = nasa_copy()[0] if NASA_ON() else None; mine = c[4] if c else ""
+    if not force and ot and (str(ot.get("src", "")).startswith("NASA JPL MUR") or (NASA_ON() and not c)) and ot.get("day", "") > ("" if not c else mine) and ot.get("day", "") >= (now - dt.timedelta(days=1)).strftime("%Y-%m-%d"):   # (a stand-in map is replaced as soon as MUR answers)
         out["t"] = ot; print(f"Baja temps: the live copy ({ot['day']}) is the newest MUR day")
     if not force and oc and now.timestamp() / H - oc.get("h0", 0) < 6:
         out["c"] = oc; print("Baja currents: the live copy is under 6 hours old")
