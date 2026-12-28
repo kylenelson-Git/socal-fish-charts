@@ -2216,7 +2216,8 @@ function pinsForFish() {
   buildMarkers(); drawMarks(); renderSpots();
   if (rdArgs && !$('#readout').hidden) showReadout(...rdArgs);   // an open spot card answers for the fish picked now, not the one before
 }
-function pinRoute(s) {   // a gray pin is never a stop on a route
+function pinRoute(s) {   // a gray or unchecked pin is never a stop on a route
+  if (!MPAS) { toast('The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.', 6000); loadMpa(true); return; }
   const ll = L.latLng(s.lat, s.lon), off = areaIssue(ll, areaFish());
   if (off) toast(`${s.s}: ${off.word.toLowerCase()}, so it isn’t added to the route. ${off.why}`, 6000); else addRoutePt(ll);
 }
@@ -2688,8 +2689,8 @@ function rdDist() { const el = $('#rdFar'); if (el && rdArgs) el.textContent = f
 let rdLand = false, rdSure = false, rdNear = false, rdHtml = '', rdOldHtml = '', rdWatHtml = '', rdColHtml = '', rdDepthZ = 0;
 function redrawChartReadout() {
   if (!rdArgs || $('#readout').hidden) return;
-  const [ll, spot, buoy, list] = rdArgs;
-  showReadout(ll, spot, buoy && D ? D.buoys.find(b => b.id === buoy.id) : buoy, list);
+  const [ll, spot, buoy] = rdArgs;
+  showReadout(ll, spot, buoy && D ? D.buoys.find(b => b.id === buoy.id) : buoy);
 }
 function rdFresh() {   // the three numbers again: the forecast arrived, or its hour moved on
   const el = $('#rdNums'), ll = rdArgs && rdArgs[0]; if (!el || !ll || $('#readout').hidden) return;
@@ -2777,9 +2778,9 @@ const farOut = ll => {   // the zones' shapes have rough holes around the island
   return [[0, 0], [.017, 0], [-.017, 0], [0, .02], [0, -.02], [.012, .014], [.012, -.014], [-.012, .014], [-.012, -.014]].every(([a, b]) => zoneAt(L.latLng(ll.lat + a, ll.lng + b)) === null); };
 const farRow = ll => { const on = farOut(ll); return `<div id="rdZone" class="mxrow"${on ? '' : ' hidden'}>${on ? '<i class="ic ic-alert" aria-hidden="true"></i> <strong>Warnings not checked here</strong><span class="fine">: this is past the coastal forecast zones, and the app has no warnings for it. Check NOAA’s offshore forecast.</span>' : ''}</div>`; };
 const farAgain = () => { const z = $('#rdZone'); if (z && rdArgs && !$('#readout').hidden) z.outerHTML = farRow(rdArgs[0]); };   // the zones or the chart came in after the panel opened
-function showReadout(ll, spot = null, buoy = null, fromSpots = false) {
-  const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0; baitClose(); rdArgs = [ll, spot, buoy, fromSpots];   // same: an open panel drawn again (another fish picked), so the map stays put
-  const shut = () => !!spot?.id && ((fromSpots && !MPAS) || !!areaIssue(ll, areaFish())), pinOff = shut();   // a built-in spot that's closed or unconfirmed gets no directions
+function showReadout(ll, spot = null, buoy = null) {
+  const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
+  const shut = () => !!spot?.id && (!MPAS || !!areaIssue(ll, areaFish())), pinOff = shut();   // a built-in spot that's closed or unconfirmed gets no directions
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
   const t = tempBy(ll), [c] = paintedAt(chlNow, 'chl', ll);
@@ -4659,7 +4660,7 @@ $('#spotList').addEventListener('click', e => { const n = e.target.closest('butt
   if (n && (!MPAS || areaIssue(L.latLng(s.lat, s.lon), areaFish()))) { renderSpots(); return; }
   homeHook('show', 'map');   // a step of its own, so Back returns to the list
   if (n) { startNav(L.latLng(s.lat, s.lon), s.s); return; }
-  map.setView([s.lat, s.lon], Math.max(map.getZoom(), 12)); showReadout(L.latLng(s.lat, s.lon), s, null, true); sheet(false); });
+  map.setView([s.lat, s.lon], Math.max(map.getZoom(), 12)); showReadout(L.latLng(s.lat, s.lon), s); sheet(false); });
 
 // ---------- today: tides, sun and moon ----------
 function sunTimes(day, lat, lon) {   // standard solar formulas; returns UTC Dates for civil dawn, sunrise, sunset, civil dusk
@@ -12986,7 +12987,7 @@ function chartNew(c) {   // the site's answer (or the saved copy the phone gave 
     daysDrop(); const n = waterN; if (chartWater(a) !== chartWater(was)) waterN++;
     try { chartDraw(a); } catch (e) { chartOkAt = okWas; chartDue = dueWas; waterN = n; S.ov = ovWas; ovBack = backWas; chartDraw(was); shelfAgain(); dayUI(); throw e; }   // it couldn't be drawn: the one that was up stays
     shelfAgain();
-    if (rdArgs && !$('#readout').hidden) { const [ll, spot, b, list] = rdArgs; showReadout(ll, spot, b && (D.buoys.find(y => y.id === b.id) || b), list); }   // an open spot card answers for the chart that's up
+    if (rdArgs && !$('#readout').hidden) { const [ll, spot, b] = rdArgs; showReadout(ll, spot, b && (D.buoys.find(y => y.id === b.id) || b)); }   // an open spot card answers for the chart that's up
     if (!$('#p-log').hidden) renderSpotMatch(); for (const f of waterSubs) try { f(); } catch (e) { console.error(e); }
     refreshPlanWarnings();   // a plan says it was ranked on the water before
     if (form && !form.saving) refreshCond(); if (early.length) { readAgain(); setTimeout(readAgain, 15000); }   // (and once more, for a form that was being saved just now)

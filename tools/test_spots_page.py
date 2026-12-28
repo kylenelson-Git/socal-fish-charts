@@ -174,6 +174,44 @@ async def spot_updates(app, spots, rows):
     check("11_a_chart_that_comes_late_gives_an_unchecked_spot_no_directions", no_chart and "open13" in (await p2.locator("#rdName").inner_text()) and not await p2.locator("#readout #goIt,#readout #routeIt").count(), [no_chart, came, await p2.locator("#readout").inner_text()])
     await p2.context.close()
 
+    # The map pin and list must agree before a reserve check is possible.
+    async def pin(page, key):
+        spot = next(s for s in places if s["id"] == key)
+        await page.evaluate("at => {sfcT.map.setView(at, 13, {animate:false})}", [spot["lat"], spot["lon"]])
+        await page.wait_for_timeout(650)
+        x, y = await page.evaluate("""at => {
+            const m = sfcT.map, p = m.latLngToContainerPoint(at), b = m.getContainer().getBoundingClientRect();
+            return [p.x + b.left, p.y + b.top];
+        }""", [spot["lat"], spot["lon"]])
+        await page.touchscreen.tap(x, y)
+        await page.locator("#readout #rdName").filter(has_text=key).wait_for(state="visible")
+        return await page.locator("#readout #goIt, #readout #routeIt").count()
+
+    ready.clear()
+    pg = await app(port=next(iter(PI)), vp=(320, 568), more={"spots": True}, routes=fixtures)
+    await pg.tap("#mapTile")
+    await pg.wait_for_timeout(500)
+    check("15_no_directions_on_unchecked_pin", await pin(pg, "double") == 0 and
+          "reserve map hasn’t loaded" in await pg.locator("#readout").inner_text())
+    await pg.locator("#readout .x").tap()
+    check("15_no_route_stop_on_unchecked_pin", await pg.evaluate("sfcT.plan.routeTap('double')") == 0)
+    for name, spot in [("place", "null"), ("own_mark", "sfcT.short.mark({name:'My reef', type:'reef'})")]:
+        await pg.evaluate(f"sfcT.short.tap(33.57, -118.26, {spot})")
+        check("15_unchanged_" + name, await pg.locator("#readout #goIt, #readout #routeIt").count() == 2)
+        await pg.locator("#readout .x").tap()
+    check("15_pin_no_errors", not pg.errs, pg.errs)
+    await pg.context.close()
+
+    pg = await app(port=next(iter(PI)), vp=(320, 568), more={"spots": True}, routes=fixtures)
+    await pg.tap("#mapTile")
+    await pg.wait_for_timeout(500)
+    check("15_open_pin_also_waits", await pin(pg, "open13") == 0)
+    ready.set()
+    await pg.locator("#readout #goIt").wait_for(state="attached")
+    check("15_open_pin_gets_both_directions_when_checked", await pg.locator("#readout #routeIt").count() == 1)
+    check("15_no_page_errors", not pg.errs, pg.errs)
+    await pg.context.close()
+
 
 async def main():
     async with async_playwright() as p:
