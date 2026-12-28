@@ -25,12 +25,14 @@ const HIGH_NOT = [[32.62, -118.90, 33.85, -117.45], [32.45, -117.83, 33.60, -117
 const HIGH_Q = 6;
 const DOUBT = [[32.383, -117.33, 32.452, -117.25], [32.045, -118.292, 32.10, -118.236], [32.008, -118.226, 32.022, -118.21], [33.189, -119.524, 33.205, -119.476],
   [33.236, -119.649, 33.251, -119.625], [33.200, -119.29, 33.221, -119.274], [33.245, -119.322, 33.259, -119.299], [33.942, -120.398, 33.969, -120.378],
-  [33.982, -118.816, 33.996, -118.794], [34.114, -120.452, 34.127, -120.431]];
+  [33.982, -118.816, 33.996, -118.794], [34.114, -120.452, 34.127, -120.431],
+  [33.340, -119.083, 33.386, -118.995], [33.373, -119.119, 33.395, -119.083], [33.323, -118.983, 33.339, -118.963], [33.386, -119.061, 33.409, -119.015],
+  [33.398, -119.199, 33.410, -119.168]];   // the last five: Osborn Bank, from ship sonar (Dec 28, 2026)
 const inAny = (boxes, la, lo) => boxes.some(b => la >= b[0] && la <= b[2] && lo >= b[1] && lo <= b[3]);
 const highWater = (la, lo) => inAny(HIGH_IN, la, lo) && !inAny(HIGH_NOT, la, lo);
 const doubt = (la, lo) => inAny(DOUBT, la, lo);
-// Where the app's own close-ups hold NOAA's depths, because the USGS model is wrong there (The 43, and west of Farnsworth).
-const NOAA_ONLY = [[32.65, -117.981, 32.659, -117.958], [33.328, -118.564, 33.344, -118.544]];
+// Where the app's own close-ups hold NOAA's depths, because the USGS model is wrong there (The 43, just west of it, and west of Farnsworth).
+const NOAA_ONLY = [[32.65, -117.981, 32.659, -117.958], [32.653, -117.994, 32.6595, -117.981], [33.328, -118.564, 33.344, -118.544]];
 const noaaOnly = (la, lo) => inAny(NOAA_ONLY, la, lo);
 const toLow = q => (q < 0 ? Math.min(-1, q + HIGH_Q) : q);   // quarter-meters, up from the sea: water stays water (never under 1 ft), land stays put
 const lowWaterFt = (ft, la, lo) => (ft > 0 && highWater(la, lo) ? Math.max(FT / SCALE, ft - HIGH_Q * FT / SCALE) : ft);   // the same, for a depth in feet
