@@ -688,10 +688,64 @@ async def folded_ahead(a):
     assert "No GPS" in await a.words("#dpW"), await a.words("#dpW")
 
 
+async def clock_back_after_other_tab(a):
+    # The other tab saved last, then the clock is set back: this tab's new positions are saved over that copy, and Undo keeps them.
+    await a.series()
+    await a.checkpoint()
+    b = await second_tab(a)
+    await b.tick(5)
+    await b.fix(advance_position(O, .6, 90, 220), .6, 90)
+    await b.tick(13)
+    theirs = (await b.read())["saved"]["seen"]
+    await b.page.close()
+    await a.page.clock.set_system_time(clock_at(theirs - 600000 + 60000))
+    await a.tick()
+    for t in range(230, 291, 10):
+        await a.fix(advance_position(O, .6, 90, t), .6, 90)
+        await a.tick(10)
+    s = await a.checkpoint()
+    assert s["saved"]["seen"] < theirs and len(s["saved"]["now"]) >= 6, len(s["saved"]["now"])
+    await a.dp("end")
+    await a.press("#toast .undo")
+    assert (await a.read())["points"] == s["points"]
+    assert (await a.reload())["points"] == s["saved"]["now"]
+
+
+async def clock_back_cached(a):
+    # The phone hands over its last position again just after the clock was set back: that is not where the boat is now.
+    await a.series()
+    before = await a.checkpoint()
+    await a.page.clock.set_system_time(clock_at(before["now"] - 300000))
+    await a.tick()
+    old = before["points"][-1]
+    await a.page.evaluate("""k => giveBoat({ coords: { latitude: k.lat, longitude: k.lon, accuracy: 6, speed: .3, heading: 90 }, timestamp: k.t })""", old)
+    await a.tick()
+    assert "clock changed" in await a.words("#dpW") and (await a.read())["stage"] == "lost"
+    await a.fix(advance_position(O, .6, 90, 240), .6, 90)
+    await a.tick()
+    assert (await a.read())["stage"] == "wait"
+
+
+async def ended_while_emptied(a):
+    # The store was emptied while nothing could be written, and the drift was ended in another tab: it doesn't take itself back.
+    await a.series()
+    await a.checkpoint()
+    owner = await a.page.evaluate("JSON.parse(localStorage.getItem('sfc.driftOwner'))")
+    await a.page.evaluate("""() => { localStorage.removeItem('sfc.drift'); localStorage.removeItem('sfc.driftOwner');
+        window.realSet = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new Error('full'); }; }""")
+    await a.tick(13)
+    await a.page.evaluate("o => { Storage.prototype.setItem = window.realSet; localStorage.setItem('sfc.driftOwner', JSON.stringify('-' + o.slice(1))); }", owner)
+    await a.tick(13)
+    await a.tick()
+    s = await a.read()
+    assert s["watches"] == 0 and s["saved"] is None
+
+
 CASES = (first_guess, ages, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded, folded_toolbar,
          expiry_other_tab, expiry_renewed, stale_undo, stale_undo_before_fix, stale_checkpoint, stale_end_undo, clock_second_reload, quota_undo, quota_clock,
          stale_clock_undo, reloaded_clock_undo, equal_clock_checkpoint, legacy_quota_clock,
-         second_tab_closed, clock_back, clock_back_little, end_refused, cleared, folded_ahead)
+         second_tab_closed, clock_back, clock_back_little, end_refused, cleared, folded_ahead,
+         clock_back_after_other_tab, clock_back_cached, ended_while_emptied)
 
 
 async def run(base, cases):

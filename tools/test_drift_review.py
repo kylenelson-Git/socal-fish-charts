@@ -43,6 +43,7 @@ GPS = """(() => {
                 timestamp: Date.now()};
         for (const {ok} of watchers.values()) ok(last);
     };
+    window.giveBoat = p => { for (const {ok} of watchers.values()) ok(p); };
     window.gpsWatches = () => watchers.size;
 })();"""
 
