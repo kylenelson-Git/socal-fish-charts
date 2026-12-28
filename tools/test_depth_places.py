@@ -20,7 +20,7 @@ check("app_high_water_boxes_match", js_list("HIGH_IN") == T["in"], js_list("HIGH
 check("app_not_boxes_match", js_list("HIGH_NOT") == T["notIn"], js_list("HIGH_NOT"))
 m = re.search(r"\bHIGH_Q\s*=\s*(\d+)", JS); check("app_shift_matches", bool(m) and int(m.group(1)) == T["quarterMeters"], m and m.group(1))
 places = P["uncertain"]["places"]; check("app_uncertain_places_match", js_list("DOUBT") == [p["box"] for p in places], js_list("DOUBT"))
-check("app_noaa_instead_places_match", js_list("NOAA_ONLY") == [p["box"] for p in P["noaaInstead"]["places"]], js_list("NOAA_ONLY")); check("ten_places", len(places) == 10, len(places))
+check("app_noaa_instead_places_match", js_list("NOAA_ONLY") == [p["box"] for p in P["noaaInstead"]["places"]], js_list("NOAA_ONLY")); check("sixteen_places", len(places) == 16, len(places))
 for p in places: check(f"list_rule {p['name']}", p["wrong"] >= p["readings"] / 5 and p["readings"] >= 9 and p["why"], p)
 for p in places + P["noaaInstead"]["places"]: s, w, n, e = p["box"]; check(f"box_is_a_box {p['name']}", 30 < s < n < 35 and -121 < w < e < -116, p["box"])
 

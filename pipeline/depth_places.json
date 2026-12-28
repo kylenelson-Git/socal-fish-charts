@@ -19,7 +19,13 @@
    {"name": "San Nicolas Island, east, inner", "box": [33.245, -119.322, 33.259, -119.299], "readings": 9, "wrong": 4, "why": "Chart soundings: about 390 ft where the mosaic says about 700. Few readings."},
    {"name": "Santa Rosa Island, west", "box": [33.942, -120.398, 33.969, -120.378], "readings": 13, "wrong": 7, "why": "Chart soundings: about 470 ft where the mosaic says about 610. Few readings."},
    {"name": "Point Dume", "box": [33.982, -118.816, 33.996, -118.794], "readings": 26, "wrong": 8, "why": "Chart soundings: about 550 ft where the mosaic says about 720."},
-   {"name": "San Miguel Island, west", "box": [34.114, -120.452, 34.127, -120.431], "readings": 16, "wrong": 8, "why": "Chart soundings: about 70 ft where the mosaic says about 170."}
+   {"name": "San Miguel Island, west", "box": [34.114, -120.452, 34.127, -120.431], "readings": 16, "wrong": 8, "why": "Chart soundings: about 70 ft where the mosaic says about 170."},
+   {"name": "Osborn Bank", "box": [33.34, -119.083, 33.386, -118.995], "readings": 4083, "wrong": 1544, "why": "Sonar from four ships: a broad top, about 320 ft where the mosaic says about 560. The mosaic's separate peaks aren't there."},
+   {"name": "Osborn Bank, northwest", "box": [33.373, -119.119, 33.395, -119.083], "readings": 768, "wrong": 464, "why": "Sonar: about 630 ft where the mosaic says about 1,070."},
+   {"name": "Osborn Bank, southeast", "box": [33.323, -118.983, 33.339, -118.963], "readings": 320, "wrong": 175, "why": "Sonar: about 1,940 ft where the mosaic says about 2,450."},
+   {"name": "Osborn Bank, north", "box": [33.386, -119.061, 33.409, -119.015], "readings": 1111, "wrong": 312, "why": "Sonar: off by up to about 490 ft, some of it too deep and some too shallow."},
+   {"name": "West of Osborn Bank", "box": [33.398, -119.199, 33.41, -119.168], "readings": 360, "wrong": 124, "why": "Sonar: about 1,350 ft where the mosaic says about 1,620."},
+   {"name": "West of the 43", "box": [32.6535, -117.993, 32.6585, -117.981], "readings": 58, "wrong": 30, "why": "A false hole: 2017 sonar (one ship) has about 710 ft where the mosaic says about 1,160."}
   ]
  },
  "noaaInstead": {
