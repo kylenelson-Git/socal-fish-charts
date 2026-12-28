@@ -66,14 +66,14 @@ class TripPlanNotes(unittest.TestCase):
                 return h.join('');
             }}
             const alertsTried = false, alertsAt = 0, alertsFailed = false, partialAlerts = false,
-                alertDamage = false, radarSignature = () => undefined, bb = null, look = null,
+                alertDamage = false, waterN = 0, radarSignature = () => undefined, bb = null, look = null,
                 HOW = {{}}, fmtStamp = {{format: () => 'noon'}};
             const first = {{n:'Quartz', ll:L.latLng(4,5)}}, later = {{n:'Opal', ll:L.latLng(1,3)}},
                 rough = {{...later, wx:{{rough:true, hi:22, seas:6, per:9}}}};
             function share(...stops) {{
                 const leadLines = [], advsOut = [];
                 const P = {{spots:[first,...stops], hasMark:stops.some(s => s.mine), pick:'Test', port:{{n:'Azure'}}, from:Date.now(),
-                    speed:15, tides:{{}}, travel:{{ranges:[], issues:[]}}, coverage:[], harborWx:{{}}}};
+                    speed:15, tides:{{}}, travel:{{ranges:[], issues:[]}}, coverage:[], harborWx:{{}}, waterAt:{{n:waterN}}}};
                 {hidden};
                 {block('const placeNotes', 'if (NATIVE) SFCN.share', 'NATIVE?SFCN.share')}
                 return text;

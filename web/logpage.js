@@ -261,6 +261,7 @@ window.sfcLogPage = (A, H, K) => {
   }
   let logHeard = (LG.catches || []).length > 0 || !!LG.failed, waitDetail = null, waitT = 0;   // fixes-nav: a reload on a catch's details waits for the log to load
   K.undo.push(() => clearTimeout(waitT));
+  LG.onWater(guard(() => { if (mode === 'page' && view === 'spots') drawSm(); }));   // a newer chart: the spot match says how it is right now
   LG.on(guard(() => { built = null; logHeard = true; if (waitDetail && takeWait()) return; if (mode === 'page') redraw2(); }));
 
   // left open past midnight, or opened again the next day: "This year", "Last 30 days" and the years on dates are now's at once (a catch's details and Bring in, save out stay still: someone may be in the middle of them)

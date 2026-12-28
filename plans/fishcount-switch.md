@@ -44,12 +44,27 @@ only this pipeline reads the count sites. Any later app must read that file too 
   Without this, a pause longer than 3 hours would drop the counts from the site.
 - Turning it back on: the next run reads the sites as before (a paused copy is never reused by the 2-hour pace). The day the pause began
   and the day before it are read again, since they may be half counted. If the sites can't be read then, the last
-  counts stay up without the paused line while the newest is 10 days old or less. Older than that, or if there is nothing to
-  build from, the paused copy and its line stay until
-  the first good read, because check.py refuses counts that old from a running feed, and each hourly run tries the sites once more.
+  counts stay up without the paused line, each with its date, however old, until a site answers (the file carries `"held": true`;
+  `plans/old-chart.md`). check.py never puts a copy marked paused back while the switch is on (Dec 28, 2026; before, it did after 10 days,
+  and "paused" stayed for good). The sites are tried again as below.
 - A phone still holding an app from before this release shows the last counts with their date but no paused line.
 
-What the app shows when paused, everywhere counts show:
+## How often a site is asked (Dec 28, 2026)
+
+- A site that answers is read at most every 2 hours, as before.
+- A site that refuses, or can't be read for any other reason, is asked again after 2 hours, then after as long again as it has been
+  refusing, and at most once a day: about 0, 2, 4, 8, 16 and 32 hours after the first refusal, then every 24. Before, a site that
+  refused was asked every 2 hours, and every hour once the counts were over 10 days old. No request of any kind is made in between,
+  robots.txt included. Each site has its own pace.
+- A site whose robots.txt answers 401, 403, 429 or 500 and up counts as refusing, and its pages aren't asked for.
+- The first read that works ends it. Switching the counts off and on doesn't.
+- When each site was last asked is kept in the actions cache (`in/landings_asked.json`), and for a site that refuses also in
+  `landings.json` (`since` and `tried`, times only). The later of the
+  two counts, because a push run reads the cache and doesn't save it. A try is noted before the reading, so a run that is cut off counts too, if it saves the cache.
+- Cost: once a site has refused for days, it can be up to a day after it answers again before the app has its counts.
+- Between tries the last file goes out as it is, for up to a day (`check.py` allows 26 hours when both sites refuse).
+
+## What the app shows when paused, everywhere counts show
 
 - One line: "Fish counts are paused. Showing the last report from Dec 14." (the date of the
   counts beside it; where counts from different days stand together, "Each count here shows its own date.")
