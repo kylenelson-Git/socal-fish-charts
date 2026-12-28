@@ -71,7 +71,7 @@ async def open_page(context, errors, standalone=False, missing_map=False, days=T
             body, n = re.subn(r"(pages:\s*\{[^}]*?logDays:\s*)(?:true|!0)", r"\1false", (WEB / "app.js").read_text(), count=1)
             assert n == 1, "logDays isn't in app.js"
             await route.fulfill(body=body, content_type="text/javascript")
-        await page.route("**/app.js*", off)
+        await page.route(re.compile(r"/app\.js(\?|$)"), off)
     if missing_map:
         await page.route("**/data/mpa.json*", lambda route: route.fulfill(status=404))
     page.on("pageerror", lambda e: errors.append(str(e)))
