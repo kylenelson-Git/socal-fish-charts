@@ -120,7 +120,7 @@ async def main():
         async def s_turn():
             for a, b in (("11", "11_side"), ("13_side", "13")):
                 ctx, pg = await page(ALL[a])
-                for k in (b, a): await pg.set_viewport_size({"width": ALL[k][0], "height": ALL[k][1]}); s = await see(pg, f"turned_{a}_{k}", 700); check(f"3_turned_{a}_to_{k}_fits", s["scroll"] <= 0, s["scroll"]); sound(f"turned_{a}_to_{k}", s); shape(f"turned_{a}_to_{k}", s, ALL[k][0] > ALL[k][1])
+                for k in (b, a): await pg.set_viewport_size({"width": ALL[k][0], "height": ALL[k][1]}); await pg.wait_for_timeout(400); await patient.until(pg, "(p => p.width === p.clientWidth && p.height === p.clientHeight)(document.querySelector('#homePic'))", 5000); s = await see(pg, f"turned_{a}_{k}"); check(f"3_turned_{a}_to_{k}_fits", s["scroll"] <= 0, s["scroll"]); sound(f"turned_{a}_to_{k}", s); shape(f"turned_{a}_to_{k}", s, ALL[k][0] > ALL[k][1])
                 was = s["canvas"]; await pg.wait_for_timeout(1500); s = await see(pg); check(f"3_{a}_the_picture_keeps_its_size", s["canvas"] == was, [was, s["canvas"]]); await ctx.close()
 
         LIST = """(() => { const r = e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); }, p = document.querySelector('#ports'); return { W: innerWidth, H: innerHeight, open: !p.hidden, over: p.scrollWidth > p.clientWidth, scroll: p.scrollHeight - p.clientHeight, head: r(p.querySelector('.hphead')), intro: r(document.querySelector('#portsIntro')), shut: r(document.querySelector('#portsClose')),
