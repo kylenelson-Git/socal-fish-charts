@@ -428,6 +428,7 @@ def nasa_first(name, urls, status, report, env):
         late = bool(mine) and l3s_nasa.too_old(mine["last"], NOW, src.LATE_H)
         if late: print(f"     {name}: NASA's newest day is {mine['last'][:10]}, later than usual; asking NOAA too")
         short = bool(mine) and mine["times"] < SHORT_N
+        if short and mine is hand and not late and name == "m_mur" and quiet_on(): short = False   # asked about when it came; the same few days again are no reason to ask every build
         if short: print(f"     {name}: NASA gave only {mine['times']} days; asking NOAA too")
         if not mine and name == "m_mur" and quiet_on():
             if hand and not l3s_nasa.too_old(hand["last"], NOW, src.LATE_H):   # as fresh as this map ever is: kept, and its 72 hours still count from its download (settle(): held)

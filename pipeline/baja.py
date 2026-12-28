@@ -63,25 +63,27 @@ KX = lambda lat: 60 * math.cos(math.radians(lat))   # nautical miles per degree 
 
 IN = os.path.join(HERE, "in", "baja_mur.npz")   # NASA's own copy of MUR's newest day, left there by fetch.py (baja_nasa.py)
 NASA_ON = lambda: os.environ.get("SFC_BAJA_NASA", "0").strip() == "1"
+GEO_S = 60                    # seconds for Geo-Polar while a copy is in hand: temps_part has 150 in all, and the copy must still be drawn
+OLD_DAY_H = 84                # hours since the map's own day, 09:00 UTC: later than NASA has it even when it runs a day behind
 STAND_IN_H, KEEP_H = 48, 72   # hours since NASA's copy was downloaded: from the first on Geo-Polar may replace it, past the second it isn't shown
 
 def nasa_copy():
-    """(lat, lon, F, source, day), hours since its download; or (None, None)."""
+    """(lat, lon, F, source, day), and whether it is fresh: under STAND_IN_H since its download and OLD_DAY_H since its day. (None, False) without one."""
     import baja_nasa
     c = baja_nasa.load(IN)
-    if not c: return None, None
-    age = (dt.datetime.now(dt.timezone.utc) - dt.datetime.strptime(c["got"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc)).total_seconds() / H
-    return ((c["lat"], c["lon"], c["F"], "NASA JPL MUR SST", c["day"]), age) if age <= KEEP_H else (None, None)
+    if not c: return None, False
+    now = dt.datetime.now(dt.timezone.utc); day_h = (now - dt.datetime.fromisoformat(c["day"] + "T09:00:00+00:00")).total_seconds() / H
+    age = (now - dt.datetime.strptime(c["got"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc)).total_seconds() / H
+    return ((c["lat"], c["lon"], c["F"], "NASA JPL MUR SST", c["day"]), age <= STAND_IN_H and day_h <= OLD_DAY_H) if age <= KEEP_H else (None, False)
 
 def sst_nasa():
     """With SFC_BAJA_NASA=1: the copy fetch.py left here. NOAA's Geo-Polar only when that is missing or getting old, and only for a newer day. Never the West Coast server."""
-    c, age = nasa_copy()
-    if c and age <= STAND_IN_H: print(f"temps: {c[3]} from NASA for {c[4]}, downloaded {age:.0f} h ago"); return c
-    try: g = sst(mur=False)
-    except RuntimeError:
-        if not c: raise
-        g = c
-    return g if not c or g[4] > c[4] else c
+    c, fresh = nasa_copy()
+    if fresh: print(f"temps: {c[3]} from NASA for {c[4]}"); return c
+    if not c: return sst(mur=False)
+    try: g = timed(lambda: sst(mur=False), GEO_S)
+    except Exception as e: print(f"temps: the stand-in didn't come ({str(e)[:120]}); NASA's copy for {c[4]} stays"); return c  # noqa: BLE001
+    return g if g[4] > c[4] else c
 
 def sst(mur=True):
     """(lat[ny], lon[nx], F[ny, nx], source, day) on the 0.03-deg grid. MUR first, else NOAA Geo-Polar (regridded)."""
@@ -336,9 +338,9 @@ def main():
     # servers, and a shorter build): MUR comes out a day behind, so yesterday's map is the newest there is; the model's
     # drift is anchored to the hour it was read and reaches 72 hours ahead, so a copy under 6 hours old loses nothing.
     # With SFC_BAJA_NASA=1 the map is made again from the file in hand every build (no request, and it meets this build's chart); the live
-    # copy, the stand-in's included, stays only when it is young and there is no file, or an older one.
-    c = nasa_copy()[0] if NASA_ON() else None; mine = c[4] if c else ""
-    if not force and ot and (str(ot.get("src", "")).startswith("NASA JPL MUR") or (NASA_ON() and not c)) and ot.get("day", "") > ("" if not c else mine) and ot.get("day", "") >= (now - dt.timedelta(days=1)).strftime("%Y-%m-%d"):   # (a stand-in map is replaced as soon as MUR answers)
+    # copy stays only when it is young and newer than the file, or there is no file; the stand-in's, only while no fresh file could replace it.
+    c, fresh = nasa_copy() if NASA_ON() else (None, False); mine = c[4] if c else ""
+    if not force and ot and (str(ot.get("src", "")).startswith("NASA JPL MUR") or (NASA_ON() and not fresh)) and ot.get("day", "") > mine and ot.get("day", "") >= (now - dt.timedelta(days=1)).strftime("%Y-%m-%d"):   # (a stand-in map is replaced as soon as MUR answers)
         out["t"] = ot; print(f"Baja temps: the live copy ({ot['day']}) is the newest MUR day")
     if not force and oc and now.timestamp() / H - oc.get("h0", 0) < 6:
         out["c"] = oc; print("Baja currents: the live copy is under 6 hours old")

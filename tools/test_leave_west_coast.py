@@ -116,6 +116,7 @@ P = dict(l3s.parts()); check("2e", list(P) == ["time", "lat", "lon", "sea_surfac
 
 print("== 3. Baja's map: fetch.py's half")
 def bj(a, keep=False, on="1", way="service", **kw):
+    l3s.listed.clear()   # (each run here stands for a build of its own)
     if not keep: shutil.rmtree("in", ignore_errors=True)
     with env(SFC_BAJA_NASA=on, SFC_NASA_WAY=way): return go(a, keep=keep, **kw)
 have = lambda: BN.load("in/baja_mur.npz")
@@ -137,6 +138,41 @@ r = bj(Archive(), login=False, blend=1); check("3i no login: said, and the build
 real = fetch.elapsed_s; fetch.elapsed_s = lambda: 880.0; a = Archive(); r = bj(a, mur="0", blend=1); fetch.elapsed_s = real
 check("3j a build that is nearly out of time leaves Baja for the next", have() is None and a.n_("opendap") == 0 and r.code == 0, r.rep.get("baja_nasa_error"))
 
+r = bj(Archive(listed=range(7, 14)), mur="0", blend=1); check("3k NASA's newest day is over 132 hours old: not taken", have() is None and "hours old" in r.rep.get("baja_nasa_error", ""), r.rep.get("baja_nasa_error"))
+class Slow(Archive):
+    def __call__(s, req, timeout):
+        if "opendap" in req.full_url: s.log.append(("opendap", req.full_url, {})); time.sleep(20)
+        return super().__call__(req, timeout)
+b0, m0 = BN.BUDGET_S, BN.MIN_S; BN.BUDGET_S, BN.MIN_S = 6, 5; t0 = time.monotonic(); r = bj(Slow(), mur="0", blend=1); BN.BUDGET_S, BN.MIN_S = b0, m0
+check("3l a NASA that hangs is given up on in time", time.monotonic() - t0 < 14 and "timed out" in r.rep.get("baja_nasa_error", "") and r.code == 0, (time.monotonic() - t0, r.rep.get("baja_nasa_error")))
+class Leaky(Archive):
+    def __call__(s, req, timeout):
+        if "opendap" in req.full_url or "archive." in req.full_url: raise urllib.error.URLError(f"tok123 {PW} {SIGNED}")
+        return super().__call__(req, timeout)
+for way in ("service", "files"):
+    r = bj(Leaky(), way=way, mur="0", blend=1); said = r.out + json.dumps(r.rep) + json.dumps(r.st)
+    check(f"3m {way}: an error that carries the login or a signed address is not repeated", r.rep.get("baja_nasa_error") and not any(x in said for x in ("SECRETSIG", "tok123", PW)), r.rep.get("baja_nasa_error"))
+cap = NF.MOST_ASKS; NF.MOST_ASKS = 3; NF.capped = False; a = Archive(); r = bj(a, way="files", copy=2, blend=1); NF.MOST_ASKS = cap; NF.capped = False
+check("3n files that need too many pieces: one file tried, the rest and Baja left alone", a.n_("archive") + a.n_("cloudfront") <= 3 and "requests for one file" in r.rep.get("mur_nasa_error", "") + r.out and "baja_nasa_error" in r.rep and r.b["ok"], (a.n_("archive") + a.n_("cloudfront"), r.rep.get("mur_nasa_error"), r.rep.get("baja_nasa_error")))
+o = dict(M.__dict__)
+with contextlib.redirect_stdout(io.StringIO()), env(SFC_NASA_WAY="files"):
+    try: l3s.get_box(M, {"file": ARCH.format(day(1)[:10].replace("-", "")), "day": day(1)}, "c.nc", "tok123", Archive(mode="short"), pace.Clock(60)); e = None
+    except Exception as x: e = x  # noqa: BLE001
+check("3o a file that came broken counts as damaged, so it is asked for again next build", isinstance(e, l3s.Damaged), repr(e))
+
+print("== 3p. the sharp map out of a whole file")
+def l3s_world(path):
+    with h5py.File(path, "w") as f:
+        f["lat"] = (89.99 - .02 * np.arange(9000)).astype("f4"); f["lon"] = (-179.99 + .02 * np.arange(18000)).astype("f4")
+        f["time"] = np.array([(dt.datetime.fromisoformat(sd.replace("Z", "+00:00")) - dt.datetime(1981, 1, 1, tzinfo=dt.timezone.utc)).total_seconds()], "i4"); f["time"].attrs["units"] = "seconds since 1981-01-01 00:00:00 UTC"
+        box = np.s_[0, l3s.I0:l3s.I1 + 1, l3s.J0:l3s.J1 + 1]; ny, nx = l3s.I1 - l3s.I0 + 1, l3s.J1 - l3s.J0 + 1
+        s = f.create_dataset("sea_surface_temperature", (1, 9000, 18000), "i2", chunks=(1, 1125, 1125), compression="gzip", fillvalue=-32768); s.attrs.update(units="kelvin", scale_factor=np.array([.01]), add_offset=np.array([273.15]), _FillValue=np.array([-32768], "i2"))
+        s[box] = 1500 + np.arange(ny)[:, None] + np.arange(nx)[None, :] % 7
+        q_ = f.create_dataset("quality_level", (1, 9000, 18000), "i1", chunks=(1, 1125, 1125), compression="gzip"); q_[box] = 5
+sd = S["day"](1); l3s_world("l3s.nc"); a = Archive(); a.d = sd; a.file = lambda d: "l3s.nc"
+e, _ = cut(a, "l.nc", l3s.parts()); row = l3s.read_day("l.nc", sd)[0].strip().split(",") if not e else []
+check("3p its first cell is the box's northwest corner, with its temperature and quality", row[1:] == [f"{l3s.N_:.2f}", f"{l3s.W_:.2f}", "15.00", "5"], (e, row))
+
 print("== 4. Baja's map: baja.py's half")
 NOW = dt.datetime.now(dt.timezone.utc); lat, lon = np.round(21.9 + .03 * np.arange(336), 4), np.round(-118.8 + .03 * np.arange(331), 4)
 baja.IN = os.path.abspath("in/baja_mur.npz"); baja.OUT = os.path.abspath("baja.json"); baja.APP = "none"; baja.currents_part = lambda *a: {"h0": 1}; baja.os._exit = lambda c: (_ for _ in ()).throw(SystemExit(c))
@@ -145,7 +181,7 @@ def nc3(day_, f=70.):   # NOAA's Geo-Polar, as its server sends it
     p = "gp.nc"; o = netcdf_file(p, "w"); la, lo = np.arange(21.875, 32, .05), np.arange(-118.825, -108.8, .05)
     for n, v in (("time", [dt.datetime.fromisoformat(day_ + "T12:00+00:00").timestamp()]), ("latitude", la), ("longitude", lo)): o.createDimension(n, len(v)); x = o.createVariable(n, "f8", (n,)); x[:] = v
     x = o.createVariable("analysed_sst", "f4", ("time", "latitude", "longitude")); x[:] = (f - 32) / 1.8; x.units = "degree_C"; o.close(); return open(p, "rb").read()
-def bp(file_day=None, got_h=5, live=None, geo=None, on="1", f=75.):
+def bp(file_day=None, got_h=5, live=None, geo=None, on="1", f=75., hang=False):
     """baja.py's main(): the file in hand `file_day` days old, saved got_h hours ago; the live copy (src, days old); Geo-Polar's newest day."""
     shutil.rmtree("in", ignore_errors=True); os.mkdir("in"); d = lambda n: (NOW - dt.timedelta(days=n)).strftime("%Y-%m-%d"); asked = []
     if file_day is not None:
@@ -153,6 +189,7 @@ def bp(file_day=None, got_h=5, live=None, geo=None, on="1", f=75.):
     baja.live = lambda: {"t": {"src": live[0], "day": d(live[1]), "mark": "live"}, "c": {"h0": NOW.timestamp() / 3600}} if live else None
     def get(u, *a, **k):
         asked.append(urllib.parse.urlsplit(u).hostname)
+        if hang: time.sleep(12)
         if "Geo" in u or "BLENDED" in u:
             if geo is not None: return nc3(d(geo))
         raise OSError("refused")
@@ -176,6 +213,11 @@ t, asked, _ = bp(5, got_h=73); check("4h past 72 hours: no map rather than an ol
 t, asked, _ = bp(None, live=(GP, 1)); check("4i the stand-in is asked once a day, not every build", t.get("mark") == "live" and asked == [], asked)
 t, asked, _ = bp(1, live=(GP, 1)); check("4j NASA's map is back: it replaces the stand-in", t.get("src") == MUR and "mark" not in t, t.get("src"))
 t, asked, _ = bp(None, geo=1); check("4k nothing at all in hand: the stand-in, never the West Coast server", t.get("src") == GP and set(asked) == {"coastwatch.noaa.gov"}, asked)
+g0 = baja.GEO_S; baja.GEO_S = 1; t0 = time.monotonic(); t, asked, _ = bp(4, got_h=60, hang=True); baja.GEO_S = g0
+check("4n the stand-in's server hangs: it is given up on, and the copy still shows", t.get("src") == MUR and t["day"] == d(4) and time.monotonic() - t0 < 8 and g0 <= 75, (t.get("src"), time.monotonic() - t0))
+t, asked, _ = bp(3, got_h=50, live=(GP, 1), geo=1); check("4o an aging copy, yesterday's stand-in on the live site: it stays, not asked every build", t.get("mark") == "live" and asked == [], asked)
+t, asked, _ = bp(6, got_h=5, geo=1); check("4p a copy downloaded just now but days old: the stand-in may replace it", t.get("src") == GP and t["day"] == d(1), (t.get("src"), asked))
+t, asked, _ = bp(2, got_h=30); check("4q a usual two-day-old copy: nobody asked", t.get("src") == MUR and asked == [], asked)
 shutil.rmtree("in"); os.mkdir("in"); open("in/baja_mur.npz", "wb").write(b"junk"); check("4l a damaged file counts as none", BN.load("in/baja_mur.npz") is None)
 t, asked, _ = bp(1, on="0"); check("4m switched off: the West Coast server first, as today", asked[:2] == ["coastwatch.pfeg.noaa.gov", "upwell.pfeg.noaa.gov"], asked)
 
@@ -187,10 +229,15 @@ def aq(v, blend=1, prior=True):
     s = json.load(open("in/status.json")); s["v_AQ"] = {"good": fetch.iso(fetch.NOW), "box": F["BOX"], "fails": 0} if prior else {}; json.dump(s, open("in/status.json", "w"))
     with env(**({"SFC_AQUA": v} if v else {})): return go(Archive(), blend=blend, keep=True)
 r = aq("0"); check("5a SFC_AQUA=0: not asked, its old copy gone, nothing on record as failing", "v_AQ" not in r.rep and not os.path.exists("in/v_AQ.csv") and not os.path.exists("in/v_AQ.last") and "v_AQ" not in r.st and r.code == 0, (r.rep.get("v_AQ"), os.listdir("in"), r.st.get("v_AQ")))
-import heads; check("5b the health file has no line for it", "v_AQ" not in heads.feeds_now({"SFC_AQUA": "0"}) and "v_AQ" in heads.feeds_now({}))
+import heads; os.makedirs("../web/data", exist_ok=True); json.dump({"heads": []}, open("../web/data/app.json", "w"))
+with env(SFC_AQUA="0"), contextlib.redirect_stdout(io.StringIO()): heads.main()
+check("5d ... in the file itself", "v_AQ" not in (fd := json.load(open("../web/data/status.json"))["feeds"]) and "v_N20" in fd, fd)
+check("5b the health file has no line for it", "v_AQ" not in heads.feeds_now({"SFC_AQUA": "0"}) and "v_AQ" in heads.feeds_now({}))
 r = aq(None); check("5c not set: asked, as today", r.rep["v_AQ"]["ok"] and os.path.exists("in/v_AQ.csv"), r.rep.get("v_AQ"))
 
 print("== 6. the blend: NOAA isn't asked when there is nothing to gain")
+def run_kept(nasa):
+    with env(SFC_MUR_QUIET="1"): return go(nasa, keep=True, blend=None)
 def q(on, nasa, **kw):
     with env(SFC_MUR_QUIET=on): return go(nasa, **kw)
 r = q("1", Archive(listed=range(3, 10)), copy=1, blend=1); check("6a NOAA's copy in hand, NASA answers with nothing newer: nobody else asked, the copy stands, no line in the app", "m_mur" not in r.asked and r.b["ok"] and not r.b.get("stale") and r.b["last"] == day(1) and r.head == [] and not r.st["m_mur"].get("fails"), (r.asked, r.b, r.head))
@@ -198,6 +245,7 @@ r = q("1", Both(blend=range(1, 8), bad={"cmr.earthdata.nasa.gov": 503}), copy=1,
 r = q("1", Both(bad={"cmr.earthdata.nasa.gov": 503}), copy=3, blend=1); check("6c the copy is late (over 54 hours): the West Coast server is the last resort, and the log says so", "m_mur" in r.asked and r.b["last"] == day(1) and "last resort" in r.out, (r.asked, r.out[-400:]))
 r = q("1", Both(bad={"cmr.earthdata.nasa.gov": 503}), blend=1); check("6d no copy at all: the same", "m_mur" in r.asked and r.b["ok"], r.asked)
 r = q("1", Both(bad={"cmr.earthdata.nasa.gov": 503}), copy=1, via="NASA", blend=1); check("6e NASA's own copy in hand stays NASA's", "m_mur" not in r.asked and r.b.get("via") == "NASA" and r.st["m_mur"].get("via") == "NASA", (r.asked, r.b))
+four = lambda: Both(blend=range(1, 5)); r = q("1", four(), blend=None); r = run_kept(four()); check("6h NASA has four days only and they are in hand: NOAA isn't asked again every build", "m_mur" not in r.asked and r.b["ok"] and r.b["last"] == day(1), (r.asked, r.b))
 r = q("0", Archive(listed=range(3, 10)), copy=1, blend=1); check("6f switched off: NOAA is asked, as today", "m_mur" in r.asked, r.asked)
 r = q("1", Both(bad={"cmr.earthdata.nasa.gov": 503}), scopy=1, copy=1, blend=1, sharp=1); check("6g the copy's 72 hours count from when it was downloaded, not from this build", r.st["m_mur"]["good"] < fetch.iso(fetch.NOW), r.st["m_mur"])
 

@@ -88,6 +88,7 @@ def parts():
 def get_box(src, d, dest, token, http, clock):
     """Day d's box: from NASA's cutting service, or (SFC_NASA_WAY=files) out of the file in its archive."""
     if not nasa_files.on(): pace.download(src.box_url(d["url"]), dest, token, http, clock, src.MAX_BYTES); return
+    if nasa_files.capped: raise NasaError(f"over {nasa_files.MOST_ASKS} requests for one file earlier in this build; not tried again")
     try: n = nasa_files.cut(d["file"], dest, src.parts(), token, http, clock, src.MAX_BYTES)
     except nasa_files.Changed as e: raise Damaged(str(e)) from None
     print(f"     {src.FEED} (NASA) {d['day'][:10]}: {n['requests']} pieces, {n['bytes'] / 1e6:.1f} MB")
@@ -148,7 +149,7 @@ def days_csv(days, dest, token, http, clock, refused, need, src):
                 lines.append(src.read_day(p, d["day"])); got.append(d)
             except Exception as e:  # noqa: BLE001
                 say = why(e, token); print(f"     {src.FEED} (NASA) {d['day'][:10]}: {say[:160]}")
-                if any(x in say for x in ("login refused", "timed out", "file over")): break
+                if any(x in say for x in ("login refused", "timed out", "file over", "requests for one file")): break
                 if isinstance(e, Damaged): damaged += 1
                 elif isinstance(e, NasaError): refused[d["day"]] = d["updated"]
                 need = need - {d["day"]}
