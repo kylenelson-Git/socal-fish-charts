@@ -215,7 +215,7 @@ def prove(old, new):
 
 def prove_days(folder, old_days, now, budget, host=None):
     """May Amazon's looks be used? Sets them beside the old source's on its closed days still in hand, once: the answer is kept in
-    goes_aws.json. -> (True, False, or None while it can't be said; why). Only True lets them into the map. One day that agrees is enough; "no" takes every day that could be compared."""
+    goes_aws.json. -> (True, False, or None while it can't be said; why). Only True lets them into the map. One day that agrees is enough; "no" takes every day that could be compared, and at least two."""
     import time
     p = os.path.join(folder, "goes_aws.json"); end = time.monotonic() + min(budget, PROVE_S); held, got = "", 0
     try: said = json.load(open(p)); whole = said["v"] == PROOF and all(x["same"] in (True, False, None) for x in said["days"].values())
@@ -237,14 +237,14 @@ def prove_days(folder, old_days, now, budget, host=None):
             except Exception as e: held = str(e)[:120] or type(e).__name__; continue  # noqa: BLE001
         if said["days"][d]["same"]: break
     seen = [x["same"] for x in said["days"].values() if x["same"] is not None]
-    if any(seen) or seen and not held: said["same"] = any(seen)
+    if any(seen) or len(seen) > 1 and not held: said["same"] = any(seen)
     with open(p + ".part", "w") as f: json.dump(said, f)
     os.replace(p + ".part", p)
     if held and not said.get("same"): return None, f"couldn't be compared with the old source yet ({held})"
     return said.get("same"), said["days"] or "no old day to compare it with"
 
 def old_wanted(folder, old_days, closed):
-    """The day the old source is asked for while nothing has passed the comparison and no old day is left to compare: the newest closed one not
+    """The day the old source is asked for while nothing has passed the comparison and no old day is left to compare (a lone "no" isn't final): the newest closed one not
     compared yet, or None. Without it a lost cache would keep Amazon's looks off the map for good."""
     try: done = set(json.load(open(os.path.join(folder, "goes_aws.json")))["days"])
     except (OSError, ValueError, KeyError, TypeError): done = set()

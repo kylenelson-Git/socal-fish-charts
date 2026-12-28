@@ -102,7 +102,7 @@ def fetch_days(now=None, folder="in", getter=download, dead=None, budget=BUDGET_
     l3s = os.path.join(folder, "m_l3s.csv")
     if not os.path.exists(l3s): return {"skipped": "no polar map days (in/m_l3s.csv)"}
     sp = os.path.join(folder, "goes_status.json")
-    try: status = json.load(open(sp))
+    try: status = json.load(open(sp)); status = status if isinstance(status, dict) else {}
     except (OSError, ValueError): status = {}
     days = sharp_days(l3s); rep = {"days": days, "got": [], "failed": [], "kept": []}
     t0 = time.time()
@@ -111,6 +111,7 @@ def fetch_days(now=None, folder="in", getter=download, dead=None, budget=BUDGET_
         try:
             import goes_aws
             old = [d for d in days if status.get(d, {}).get("final") and status[d].get("src") != "Amazon" and os.path.exists(os.path.join(folder, f"goes_{d}.nc"))]
+            for d in [d for d in old if goes_aws.is_mine(os.path.join(folder, f"goes_{d}.nc"))]: old.remove(d); status[d]["src"] = "Amazon"   # the file says so itself
             ok, why = goes_aws.prove_days(folder, old, now, budget)
             if ok is None: ask_old = goes_aws.old_wanted(folder, old, [d for d in days if final(d, now) and d not in old])
         except Exception as e: ok, why = None, f"{type(e).__name__}: {e}"[:200]  # noqa: BLE001
