@@ -1480,7 +1480,7 @@ const Safety = (() => {
     const early=ends<=departure, gap=early?departure-ends:onset-back;
     if(gap>=H)return 'Outside your trip hours · '+(early?'Ends ':'Starts ')+Math.floor(gap/60000)+' min '+(early?'before departure':'after return');
     const amount=gap===0?'':(gap<60000?'<1':String(Math.floor(gap/60000)))+' min ';
-    return 'Within your 1-hour margin · '+(early?
+    return 'Less than 1 hour from your trip · '+(early?
       (amount?'Ends '+amount+'before departure':'Ends at departure'):
       (amount?'Starts '+amount+'after return':'Starts at return'));
   }
@@ -6077,7 +6077,7 @@ function routeTiming(route) {
   return route.hits.map(hit=>{
     if(!hit.margin)return 'During your trip · Zone and time match · '+hit.label+' · '+fmtClock.format(hit.from)+' to '+fmtClock.format(hit.to)+' PT';
     const amount=hit.gap===0?'':(hit.gap<60000?'<1':Math.floor(hit.gap/60000))+' min ';
-    return 'Within your 1-hour margin · '+(hit.before?'Ends ':'Starts ')+amount+
+    return 'Less than 1 hour from this part of your trip · '+(hit.before?'Ends ':'Starts ')+amount+
       (hit.gap===0?'at the '+(hit.before?'start':'end')+' of ':hit.before?'before ':'after ')+'your '+hit.label;
   }).join('. ');
 }

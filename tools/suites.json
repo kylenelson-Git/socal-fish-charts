@@ -221,6 +221,8 @@
  },
  "bugs": {},
  "args": {
+  "test_wind_peak.py": "none",
+  "test_forecast_interval.py": "none",
   "smoke.py": "web",
   "test_v184_weak_signal.py": "web",
     "test_open_fast.py": "web",

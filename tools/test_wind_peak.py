@@ -4,6 +4,7 @@ Run python -B tools/test_wind_peak.py with Playwright and Chromium installed.
 An optional --screenshot PATH saves the open wind card at phone size.
 """
 
+import os
 import argparse
 import json
 from datetime import datetime, timedelta, timezone
@@ -56,7 +57,7 @@ def serve(route):
     if url.path == "/data/spots.json":
         return route.fulfill(json={"ports": [PORT], "spots": []})
     name = url.path.lstrip("/")
-    file = (WEB / name).resolve()
+    file = Path(os.path.abspath(WEB / name))   # (not resolve(): the gate's app files are links to the checkout)
     if (file.is_relative_to(WEB) and name != "sw.js"
         and not name.startswith(("data/", "tiles/"))
         and file.suffix in {".html", ".js", ".css", ".woff", ".woff2", ".svg", ".png", ".ico"}
