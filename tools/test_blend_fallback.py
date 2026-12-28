@@ -18,7 +18,8 @@ map with a front the blend smooths over, and 12 buoys that read the sharp water)
   4  Switch off = the scripts without this change: the reference copies in tools/fixtures/blend-ref (the seven scripts as they
      were before the fallback, MANIFEST.json says from which commit; vendored so this runs in CI's one-commit checkout too) on
      input (a) make the same app.json, history.json and heads as this branch with the switch off, and stop the same way on (d).
-     The one difference meant to be there (Dec 26, 2026): no breaks where the sharp map saw nothing (4c, tools/test_break_clouds.py).
+     Two intentional differences: history masks land on both scales and counts clear water over water only (tools/test_maps_stay.py),
+     and no breaks where the sharp map saw nothing (4c, tools/test_break_clouds.py).
   5  The switch and its notes (review, Dec 13): daily.yml reads it from the repository variable SFC_BLEND_FALLBACK, off when
      not set; fetch.py's log lines: a ::warning:: on every blend build, a ::notice:: and a run-summary line when the fallback
      starts and when it ends, a ::warning:: when the switch is off and a blend chart could have been built, and when the
@@ -26,7 +27,7 @@ map with a front the blend smooths over, and 12 buoys that read the sharp water)
 
     python3 tools/test_blend_fallback.py            (about 3 minutes; the gate: python3 tools/run_gate.py --only test_blend_fallback.py)
 """
-import contextlib, datetime as dt, importlib, io, json, os, shutil, subprocess, sys, tempfile
+import base64, contextlib, datetime as dt, importlib, io, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 import numpy as np
@@ -157,7 +158,35 @@ def build(d, src, switch, code_dir=PIPE):
 def same(a, b):   # two charts alike but for when they were built
     strip = lambda x: {k: v for k, v in x.items() if k not in ("built", "asof")}
     return strip(a) == strip(b)
-old_days = lambda a: [{k: v for k, v in d.items() if k != "t16"} for d in a]   # history days but for the t16 maps added Dec 15, 2026 (the old t8 "t" is kept as it was)
+def same_history(before, after, grid):
+    # The old export filled land with blend temperatures. Correct only the reference, using the fixed coastline and
+    # the reference's sharp and blend maps for the clear percentage (pipeline/make_app_data.py, tools/test_maps_stay.py).
+    sea = np.load(PIPE / "b_sea.npy")
+    if sea.dtype != bool or sea.shape != (grid["ny"], grid["nx"]) or not sea.any() or sea.all(): return False
+    with open(work / "m" / "pipeline" / "site" / "data.json") as f:
+        ref = {r["k"]: r["v"] for r in json.load(f)}
+    if sea.shape != (ref["ny"], ref["nx"]): return False
+    sea = sea.ravel()
+    def cells(s, tag):
+        if not s.startswith(tag + ":"): raise ValueError(f"expected a {tag} map")
+        a = np.frombuffer(base64.b64decode(s.split(":", 1)[1], validate=True), "u1")
+        if a.size != sea.size: raise ValueError(f"wrong {tag} map size")
+        return a
+    if not np.array_equal(cells(ref["sea"], "u8"), sea): return False
+    if [d[:10] for d in ref["sdays"]] != DAYS or [d["day"] for d in before["days"]] != DAYS: return False
+    if len(after["days"]) != len(DAYS): return False
+    blend_days = [d[:10] for d in ref["days"]]
+    expected = []
+    for i, (old, new) in enumerate(zip(before["days"], after["days"])):
+        water = sea & (cells(ref["cube"][blend_days.index(old["day"])], "t8") != 255)
+        clear = round(100 * int((water & (cells(ref["scube"][i], "t8") != 255)).sum()) / max(1, int(water.sum())))
+        t = cells(old["t"], "t8").copy()
+        t[~sea] = 255
+        # t16 wasn't in the reference. Both scales must leave precisely the same pixels blank.
+        if not np.array_equal(cells(new["t16"], "t16") == 255, t == 255): return False
+        expected.append(dict(old, t="t8:" + base64.b64encode(t).decode(), clear=clear, t16=new["t16"]))
+    return dict(before, built=after["built"], days=expected) == after
+
 
 A = build(folder("a"), SRC, "0")
 check("2a_sharp_map_there_switch_off_builds", A["status"] == 0 and A["gate"] == 0 and A["app"]["sdays"] == DAYS and A["app"]["stats"].get("fromSharp") and A["app"]["brk"]
@@ -230,8 +259,9 @@ for f in os.listdir(PIPE):   # the reference versions of the scripts this change
 for f in SCRIPTS: shutil.copy(REF / f, mp / f)
 M = build(folder("m"), SRC, "0", code_dir=mp)
 no_brk = lambda a: {k: v for k, v in a.items() if k != "brk"}   # the breaks under cloud came out on purpose Dec 26, 2026 (tools/test_break_clouds.py): compared on their own in 4c
-check("4a_switch_off_makes_the_reference_chart", M["status"] == 0 and same(no_brk(M["app"]), no_brk(A["app"])) and M["hist"]["days"] == old_days(A["hist"]["days"]),
-      [k for k in set(M["app"]) | set(A["app"]) if M["app"].get(k) != A["app"].get(k)] if M["status"] == 0 else M["log"][-1:])
+history_ok = M["status"] == 0 and same_history(M["hist"], A["hist"], M["app"]["grid"])
+check("4a_switch_off_makes_the_reference_chart", history_ok and same(no_brk(M["app"]), no_brk(A["app"])),
+      {"history matches": history_ok, "chart differences": [k for k in set(M["app"]) | set(A["app"]) if k not in ("brk", "built", "asof") and M["app"].get(k) != A["app"].get(k)]} if M["status"] == 0 else M["log"][-1:])
 # 4c: in water well inside the sharp map's box the breaks are the reference's, both ways; outside the box the reference drew some and this draws none
 def on_lines(brk):   # points every 0.002 degrees along the lines
     return np.array([(y0 + t * (y1 - y0), x0 + t * (x1 - x0)) for l in brk for (x0, y0), (x1, y1) in zip(l[:-1], l[1:])

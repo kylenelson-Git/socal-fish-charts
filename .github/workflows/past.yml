@@ -1,15 +1,12 @@
 # The past-day files behind the Log book's "Fill in past catches" (pipeline/past_days.py; plans/past-days.md). Once a day: the newest finished
 # date's temperature map, shore radar, buoys and shore stations, one small file a date, kept on their own branch, past-days. daily.yml
-# copies that branch into the site as data/past/. About 4 requests to NOAA's server a day; at most 12 a run while older dates fill in.
-# A red run (GitHub emails it) means one kind has had no new date for over a week, or a file is damaged: the run's log says which. The
-# radar's server drops a day after about 91, so a long stop loses days for good. No keys needed.
+# copies that branch into the site as data/past/. Since Dec 26, 2026 it asks NOAA and NASA for nothing: it reads the copies the hourly build
+# keeps in the Actions cache (6 days of temperature maps, 9 of buoys, 48 of radar) and never writes to that cache.
+# A red run (GitHub emails it) means one kind has had no new date for some days, or a file is damaged: the run's log says which. The
+# temperature copy is only 6 days long, so a longer stop leaves dates without a temperature. No keys needed.
 name: Past-day files
 on:
   workflow_dispatch:
-    inputs:
-      max_requests:
-        description: "Most requests to NOAA's server in this run (3 seconds apart)"
-        default: "12"
   schedule:
     - cron: "23 14 * * *"   # 14:23 UTC (6:23 AM Pacific, 7:23 in summer)
 
@@ -23,7 +20,7 @@ concurrency:
 jobs:
   days:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -41,14 +38,25 @@ jobs:
             printf '%s\n' "# Past-day files" "" "Written once a day by .github/workflows/past.yml (pipeline/past_days.py on main): one Pacific date a file, NOAA's and" \
               "NASA's measurements for the whole area, published as the app's data/past/. Nothing about any user is in here." > README.md
           fi
-      - name: Fetch what is new
+      # The newest copies the hourly build saved (daily.yml's two cache steps: the same paths, or GitHub finds nothing). Read only.
+      - name: The hourly build's copies of the temperature maps and the radar
+        uses: actions/cache/restore@v5
+        with:
+          path: pipeline/in
+          key: feeds-none
+          restore-keys: feeds-
+      - name: The hourly build's buoy readings
+        uses: actions/cache/restore@v5
+        with:
+          path: pipeline/buoys
+          key: buoys-none
+          restore-keys: buoys-
+      - name: Make what is new
         id: fetch
         working-directory: pipeline
-        env:
-          MAX: ${{ inputs.max_requests || '12' }}
         run: |
           pip install --quiet numpy==2.5.3 scipy==1.18.1 pandas==3.0.5   # daily.yml's pins
-          rc=0; python3 past_days.py /tmp/past/past --max-requests "$MAX" || rc=$?
+          rc=0; python3 past_days.py /tmp/past/past || rc=$?
           if [ "$rc" = 3 ]; then echo "late=1" >> "$GITHUB_OUTPUT"; elif [ "$rc" != 0 ]; then exit "$rc"; fi
       - name: Keep it (push to past-days)
         if: always()
@@ -58,4 +66,4 @@ jobs:
           for i in 1 2 3; do git push -q origin HEAD:past-days && exit 0; sleep 10; done; exit 1
       - name: Email Kyle when a kind of data has stopped or a file is damaged (a failed run)
         if: steps.fetch.outputs.late == '1'
-        run: echo "::error::A kind of past-day data has stopped, or a file is damaged. The lines are under 'Fetch what is new'."; exit 1
+        run: echo "::error::A kind of past-day data has stopped, or a file is damaged. The lines are under 'Make what is new'."; exit 1
