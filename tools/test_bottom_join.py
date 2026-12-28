@@ -97,6 +97,34 @@ async def says_whose(browser, base):
             await page.locator("#b3dBack").click(); await until(page, "!document.querySelector('#b3dCanvas')")
 
 
+async def missing_and_closed(browser, base):
+    """The closer look says when depths are missing, beside its own line; and a view that's closed asks for no more depths."""
+    async with T.app(browser, base) as (page, _):
+        await T.tap_place(page)
+        await page.add_style_tag(url=base + "bottomscreen.css")
+        for name in ("bottom3d.js", "bottomscreen.js", "bottomlayer.js"): await page.add_script_tag(url=base + name)
+        await page.evaluate(T.DRAWING_FIXTURE)
+        await page.evaluate("""() => {
+            const {data} = bottomDrawingFixture, terrain = SFCBottom3D, real = terrain.view, D = SFCDepth; delete window.bottomDrawingFixture;
+            const t = window.trial = {n: 0, asked: 0, slow: false, hole: false, waiting: []};
+            D.usgsOf = () => 'own'; D.isUsgs = () => true; D.surveyAt = () => 'usgs';
+            data.getDepth = async z => { t.asked++; if (t.slow) await new Promise(r => t.waiting.push(r)); const a = new Int16Array(258 * 258).fill(-2000); if (t.hole && z === 15) a.fill(-32768, 0, 258 * 258 / 2); return a; };
+            Object.defineProperty(data, 'doubt', {get: () => [], configurable: true, enumerable: true});
+            terrain.view = (canvas, o) => { const v = real(canvas, o); t.look = v.look; t.n++; return v; };
+            t.open = (lat = 32.67, lng = -118.61) => SFCBottomScreen.open({latlng: {lat, lng}, name: 'Trial Bank', returnFocus: document.querySelector('#markIt'), host: {openCredits() {}, showGoTo() {}, formatPosition: () => ''}, data}); }""")
+        says = "document.querySelector('#b3dStatus').textContent"
+        for hole, words in ((False, "Smooth can mean no close survey"), (True, "Some depths are missing. Smooth can mean no close survey")):
+            await page.evaluate("h => { trial.hole = h; trial.n = 0; trial.open(); }", hole); await until(page, "trial.n === 1")
+            await page.evaluate("trial.look({zoom: 4})"); await until(page, "trial.n === 2")
+            await page.wait_for_timeout(300); await page.evaluate("trial.look({zoom: 6})"); await until(page, says + ".includes('Smooth')"); assert await page.evaluate(says) == words, (hole, await page.evaluate(says))
+            await page.locator("#b3dBack").click(); await until(page, "!document.querySelector('#b3dCanvas')")
+        await page.evaluate("trial.slow = true; trial.asked = 0; trial.open(32.8368, -118.8211)"); await until(page, "trial.waiting.length"); await page.wait_for_timeout(200); first = await page.evaluate("trial.asked")
+        await page.locator("#b3dBack").click(); await until(page, "!document.querySelector('#b3dScreen')")
+        for _ in range(5): await page.evaluate("trial.waiting.splice(0).forEach(r => r())"); await page.wait_for_timeout(60)
+        assert await page.evaluate("trial.asked") == first, (first, await page.evaluate("trial.asked"))
+        assert first == 12, first   # (of 16, at a corner of four tiles: the rest wait their turn, and must not be asked for now)
+
+
 async def names_age_and_back(browser, base):
     """The angler's own mark isn't named over the 3-D view, a spot of ours is; old temperatures say their age while they're shown; and a page loaded again
     with the view open takes one Back, not two, to leave."""
@@ -135,4 +163,4 @@ OPEN_AT = """(() => { const [la, lo] = %s; let hit = null; sfcT.map.eachLayer(l 
 
 if __name__ == "__main__":
     sys.argv += [] if len(sys.argv) > 1 else ["--web-dir", str(Path(__file__).resolve().parent.parent / "web")]
-    raise SystemExit(T.main({"every-uncertain-place": every_uncertain_place, "offshore-colors": offshore_colors, "gray-stays": gray_stays, "says-whose": says_whose, "names-age-and-back": names_age_and_back}))
+    raise SystemExit(T.main({"every-uncertain-place": every_uncertain_place, "offshore-colors": offshore_colors, "gray-stays": gray_stays, "says-whose": says_whose, "missing-and-closed": missing_and_closed, "names-age-and-back": names_age_and_back}))

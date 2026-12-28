@@ -705,7 +705,7 @@ function open({latlng, name, returnFocus, host, data}) {
     showSpan();
     find('#b3dSource').textContent = sources().short + ' · not for navigation';
     status.hidden = !grid.detail && !hasGaps(grid);
-    status.textContent = grid.detail ? 'Smooth can mean no close survey' : status.hidden ? '' : 'Some depths are missing.';
+    status.textContent = [hasGaps(grid) && 'Some depths are missing.', grid.detail && 'Smooth can mean no close survey'].filter(Boolean).join(' ');
   }
 
   function failed() {
@@ -726,6 +726,7 @@ function open({latlng, name, returnFocus, host, data}) {
     const seen = new Map(), note = () => { for (const box of data.doubt || []) seen.set(box.join(), box); };
     note();
     const next = await read(async (...tile) => {
+      if (signal.aborted) throw new Error('Closed');   // no more requests for a view that's gone
       try {
         const depths = await data.getDepth(...tile);
         sonar ||= !!window.SFCDepth?.isSonar?.(...tile);
@@ -870,6 +871,7 @@ function open({latlng, name, returnFocus, host, data}) {
       return;
     }
 
+    if (signal.aborted) return;
     try {
       const prep = layer.prepare(wide);
       if (prep.allUncertain) {
