@@ -48,13 +48,17 @@ class Watch {
     if (kn > ENGINE + (this.run ? 0 : SLACK) && (this.run || l.every(q => pace(l.filter(p => p !== q)) > ENGINE + SLACK))) { if (!this.run) { const t = l[0].t; this.now = this.now.filter(p => p.t <= t); this.end(); this.run = true; } this.now = [f]; }
     else if (this.run) { this.run = false; this.now = [f]; }
   }
-  copy() { return { now: thin(this.now), passes: this.passes.map(thin), seen: this.seen, run: this.run, more: this.more }; }   // what a reload needs: a position every 10 seconds
+  copy() {   // Keep the six positions a measured pass needs, even at uneven intervals.
+    const now = thin(this.now);
+    return { now: now.length < 6 && ripe(this.now) ? this.now.slice() : now, passes: this.passes.map(thin), seen: this.seen, run: this.run, more: this.more };
+  }
   static from(k) {   // null unless every part of it is what copy() wrote
     const good = a => Array.isArray(a) && a.every(p => p && [p.lat, p.lon, p.t].every(ok)); if (!k || !ok(k.seen) || !good(k.now) || !Array.isArray(k.passes) || !k.passes.every(p => good(p) && p.length > 1) || (k.seen && !k.now.length)) return null;
-    const w = new Watch(); w.now = k.now; w.passes = k.passes; w.seen = k.seen; w.run = !!k.run; w.more = !!k.more; return w;
+    const w = new Watch(); w.now = k.now; w.passes = k.passes; w.seen = k.seen; w.run = !!k.run; w.more = !!k.more; if (k.ahead === 1) w.ahead = w.seen; return w;
   }
   state(t) {
     if (!this.seen) return { st: this.roughAt ? 'rough' : 'wait', min: 0, passes: this.passes };
+    if (t < this.seen || this.ahead === this.seen) return { st: 'lost', min: 0, future: true };
     if (t - this.seen > OLD * 1000) return { st: this.roughAt > this.seen && t - this.roughAt <= OLD * 1000 ? 'rough' : 'lost', min: 0 };
     const p = this.now, min = (p[p.length - 1].t - p[0].t) / 6e4; if (this.run) return { st: 'engine', min: 0 };
     if (min * 60 < NEED || p.length < 6) return { st: 'wait', min };
@@ -293,8 +297,13 @@ function attach(A) {
       const no = doubtSay(M.a); if (no) M.notes.push(no); M.fine = seasonSay(M, a); }
     }
     if ((dim && !D.last) || s.st === 'wait') { const x = here ? crosses([sample({ lat: here.lat, lon: here.lon, t: 0 })], word) : null; if (x) { M.red = x.red; M.notes = x.note; }   // no line of its own yet: where the boat is, and what the first guess enters
-      const g = D.first; if (g && !W.passes.length && (!here || far(here, g.from).ft < 600)) for (const q of g.red || []) if (q.area && !q.atStart) M.red.push({ ...q, txt: `The first guess enters ${q.tell}` }); }
-    if (dim) { M.warn = D.off ? `Location is off, so the app can’t see the boat. ${A.locBtn('drift')}` : s.st === 'rough' ? `The GPS is rough${D.acc ? ` (±${Math.round(D.acc)} m)` : ''}, so the line has stopped moving. It starts watching again when the GPS is better.` : `Lost the boat: no GPS for over a minute${D.last ? ', so the line has stopped moving' : ''}. It starts watching again by itself. Keep the app open and the screen on.`; M.dim = true; }
+      const g = D.first; if (g && !W.passes.length && (!here || far(here, g.from).ft < 600)) {
+        // A restored guess is a straight segment. Check it against today's areas without sampling depths or displaying stored text.
+        const red = g.red || crosses([{ ...g.from, t: 0 }, { ...g.to, t: g.min }], 'plan').red;
+        for (const q of red) if (q.area && !q.atStart) M.red.push({ ...q, txt: `The first guess enters ${q.tell}` });
+      }
+    }
+    if (dim) { M.warn = s.future ? 'The phone’s clock changed. Waiting for a new GPS position.' : D.off ? `Location is off, so the app can’t see the boat. ${A.locBtn('drift')}` : s.st === 'rough' ? `The GPS is rough${D.acc ? ` (±${Math.round(D.acc)} m)` : ''}, so the line has stopped moving. It starts watching again when the GPS is better.` : `Lost the boat: no GPS for over a minute${D.last ? ', so the line has stopped moving' : ''}. It starts watching again by itself. Keep the app open and the screen on.`; M.dim = true; }
     else if (s.st === 'engine') M.warn = 'Under way. The watch starts over when the boat is back under 2.5 knots.';
     else if (s.st === 'wait') { const left = Math.max(1, Math.ceil(NEED / 60 - s.min)); if (here) { const u = sample({ lat: here.lat, lon: here.lon, t: 0 }); if (u.d > 0) M.nums = num(`${Math.round(u.d).toLocaleString('en-US')} ft${u.r == null ? '' : u.r ? ' · rock' : ' · sand'}`, 'Under you now'); }
       M.warn = D.off ? `Location is off, so the app can’t see the boat. ${A.locBtn('drift')}` : !W.seen ? 'Waiting for GPS…' : `Watching the boat. Stay in neutral ${left} more minute${left === 1 ? '' : 's'} and the line comes from your real drift.`; }
@@ -302,13 +311,13 @@ function attach(A) {
   }
   const AHEAD = 15, STEP = 250;
   function nextPass() {
-    const W = D.watch, p = D.pass, v = way(p), len = (p[p.length - 1].t - p[0].t) / 6e4, min = Math.max(5, Math.min(60, Math.round(len))), M = { title: `Next pass`, a: [], red: [], notes: [], nums: '' }, all = [...W.passes, ...(W.passes.includes(p) ? [] : [p])], off = D.over, hereNow = W.now[W.now.length - 1], st = W.state(now()).st, mine = hereNow && st !== 'engine' ? crosses([sample({ lat: hereNow.lat, lon: hereNow.lon, t: 0 })], st === 'lost' || st === 'rough' ? 'last' : 'live').red.filter(q => q.area) : []; M.red = mine;   // the boat's own place stays said while another line is looked at
-    all.forEach((q, i) => drawPass(q, i + 1, i === all.length - 1)); const s = sure(v, 'boat') ? next(p, v, off) : null, run = s && line(s, v, min), fine = !!s && run.a.length > 1;
+    const W = D.watch, p = D.pass, v = way(p), len = (p[p.length - 1].t - p[0].t) / 6e4, min = Math.max(5, Math.min(60, Math.round(len))), M = { title: `Next pass`, a: [], red: [], notes: [], nums: '' }, all = [...W.passes, ...(W.passes.includes(p) ? [] : [p])], off = D.over, hereNow = W.now[W.now.length - 1], st = W.state(now()).st, mine = hereNow && st !== 'engine' ? crosses([sample({ lat: hereNow.lat, lon: hereNow.lon, t: 0 })], st === 'lost' || st === 'rough' ? 'last' : 'live').red.filter(q => q.area) : []; M.red = mine; M.lastClosed = mine.length > 0 && (st === 'lost' || st === 'rough');   // the boat's own place stays said while another line is looked at
+    all.forEach((q, i) => drawPass(q, i + 1, i === all.length - 1)); const s = !sure(v, 'boat') ? null : D.routeOver === off && ours() ? D.nav : next(p, v, off), run = s && line(s, v, min), fine = !!s && run.a.length > 1;
     const ways = [['left', off < 0 ? 'Farther left' : 'Left'], ['same', 'Same line'], ['right', off > 0 ? 'Farther right' : 'Right']].map(([k, t]) => btn(k, t, k === (off < 0 ? 'left' : off > 0 ? 'right' : 'same') ? 'on' : '', Math.abs(off) >= 2000 && t.startsWith('Farther'))).join('');
     M.row = ways; M.row2 = btn('go-pass', 'Go to start', 'go', !fine) + btn('back', D.nextHand ? 'Back' : 'End drift'); const moved = off ? `${Math.abs(off).toLocaleString('en-US')} ft ${off < 0 ? 'left' : 'right'}` : 'Same line';
     if (!sure(v, 'boat')) { D.goal = null; M.warn = 'The last pass barely moved, so there’s no line to set up from it.'; return M; }
     if (!fine) { D.goal = null; M.nums = num(moved, off ? 'of your last pass' : 'as your last pass'); M.warn = `That start would be ${!s || run.stop === 'harbor' ? 'inside Dana Point Harbor' : 'on land'}.`; return M; }
-    const t = run.stop ? run.t : min, a = tidy(run.a), x = crosses(a, 'Next pass', edgesOf(s, v, t, 'boat')), here = W.now[W.now.length - 1], fresh = here && now() - here.t < OLD * 1000, d = fresh ? far(here, s) : null, rock = runs(a).filter(q => q.k === 'rock').reduce((n, q) => n + q.b - q.a, 0), mapped = a.some(q => q.r != null);
+    const t = run.stop ? run.t : min, a = tidy(run.a), x = crosses(a, 'Next pass', edgesOf(s, v, t, 'boat')), here = W.now[W.now.length - 1], fresh = here && st !== 'lost' && now() - here.t < OLD * 1000, d = fresh ? far(here, s) : null, rock = runs(a).filter(q => q.k === 'rock').reduce((n, q) => n + q.b - q.a, 0), mapped = a.some(q => q.r != null);
     D.goal = { from: s, v, min: t, to: a[a.length - 1], n: all.length + 1, red: x.red }; drawLine(s, v, t, 'boat', a, x, min > 20 ? 10 : 5); G.addLayer(dot(s)); if (!x.shut) tag(s, `Start pass ${all.length + 1}`, 'st', beside(v)); else M.row2 = btn('go-pass', 'Go to start', '', true) + btn('back', D.nextHand ? 'Back' : 'End drift'); tag(D.goal.to, `${Math.round(t)} min`, '', past(v));
     M.a = a; M.red = [...mine, ...x.red]; M.notes = x.note; if (run.stop) M.red.push({ txt: STOPS[run.stop](run.t) });
     M.nums = num(d ? `${ft(d.ft)} ${comp(d.to)}` : '—', 'Start, from boat') + num(moved, off ? 'of your last pass' : 'as your last pass') + (mapped ? num(`${Math.round(rock)} of ${Math.round(t)} min`, 'over rock') : num('Depth only', 'rock isn’t mapped'));
@@ -319,17 +328,37 @@ function attach(A) {
   // ----- putting it on the screen: the parts stay, only their words change, so a button under a finger is still that button -----
   function set(id, html) { const e = card.querySelector(id); if (put[id] !== html) { put[id] = html; e.innerHTML = html; e.hidden = !html; } }
   function show() {
-    soon = 0; if (!D) return; if (D.mode === 'plan' && D.going && up() && !ours()) D.going = false;   // the trip to the start is over: its card closes like any other
+    soon = 0; if (!D) return;
+    if (D.watch && !D.claim && ended(A.owner(), D.owner)) { close(); return; } if (D.mode === 'plan' && D.going && up() && !ours()) D.going = false;   // the trip to the start is over: its card closes like any other
+    if (D.watch?.seen > now() && D.watch.ahead !== D.watch.seen) {
+      D.watch.ahead = D.watch.seen; D.kept = 0;
+    }
     G.clearLayers(); const s = D.watch ? D.watch.state(now()) : null;
     if (s) { const W = D.watch, last = W.passes[W.passes.length - 1];
       if (D.mode === 'live' && s.st === 'engine' && last && last[0].t !== D.used) { D.mode = 'next'; D.pass = last; D.used = last[0].t; D.over = 0; D.nextHand = false; D.last = null; D.first = null; frameSoon(); }   // the engine ended the drift: the next pass sets itself up
-      else if (D.mode === 'next' && s.st === 'drift' && W.now[0].t !== D.used) { D.mode = 'live'; if (D.goal) D.first = D.goal; frameSoon();   // drifting again: the line comes back by itself, and the trip to its start is over
+      else if (D.mode === 'next' && s.st === 'drift' && W.now[0].t !== D.used) { D.mode = 'live'; D.routeOver = null; if (D.goal) D.first = D.goal; frameSoon();   // drifting again: the line comes back by itself, and the trip to its start is over
         if (ours() && far(s.at, D.nav).ft < 1500) { A.stopNav(); if (card.hidden && document.body.dataset.sec === 'map' && !document.querySelector('body > :is(.card, #logForm, #fbForm):not([hidden])')) { raise(); return; } } }
       if (s.st === 'drift' && D.was !== 'drift' && !A.held()) frameSoon(); D.was = s.st;
       if (D.mode === 'next' && last && last[0].t === D.used) { D.pass = last; if (D.nextHand && s.st === 'engine') D.nextHand = false; } }
-    if (D.watch && now() - (D.kept || 0) > 9000) { D.kept = now(); A.keep({ ...D.watch.copy(), first: D.first, nav: D.nav, min: D.min }); }   // on this phone only, so a reload goes on with it
+    if (D.watch && now() - (D.kept || 0) > 9000) checkpoint();
     const M = D.mode === 'plan' ? plan() : D.mode === 'live' ? live(s) : nextPass(); map.getPane('drift').style.opacity = map.getPane('driftTag').style.opacity = M.dim ? .45 : ''; D.said = M;
-    tab.hidden = up(); if (!tab.hidden) { const shut = !M.dim && M.red.some(x => x.area || x.gea), t = shut ? 'Closed' : D.mode === 'plan' ? (nearStart() ? 'Start' : 'Drift') : M.dim ? 'No GPS' : s.st === 'drift' && D.mode === 'live' ? `${Math.floor(s.min)} min` : 'Drift'; if (tab.lastChild.textContent !== t) tab.lastChild.textContent = t; tab.classList.toggle('bad', !!M.dim); tab.classList.toggle('shut', shut); tab.setAttribute('aria-label', `Show the drift card${M.dim ? '. No GPS' : shut ? '. The line enters closed water' : ''}`); }
+    if (D.unsaved) M.warn = 'Drift not saved on this device. Reloading may lose progress.' + (M.warn ? ' ' + M.warn : '');
+    tab.hidden = up();
+    if (!tab.hidden) {
+      const last = M.lastClosed || (M.dim && M.red.some(x => x.area && x.atStart));
+      const shut = last || (!M.dim && M.red.some(x => x.area || x.gea));
+      const t = last ? 'Last fix\nClosed\nNo GPS' : shut ? 'Closed' : M.dim ? 'No GPS' : D.unsaved ? 'Not\nsaved'
+        : D.mode === 'plan' ? (nearStart() ? 'Start' : 'Drift') : s.st === 'drift' && D.mode === 'live' ? `${Math.floor(s.min)} min` : 'Drift';
+      if (tab.lastChild.textContent !== t) {
+        tab.lastChild.textContent = t;
+        tab.firstElementChild.style.display = t.includes('\n') ? 'none' : '';
+        tab.lastChild.style.whiteSpace = 'pre-line';
+        tab.lastChild.style.lineHeight = last ? '12px' : '';
+      }
+      tab.classList.toggle('bad', !shut && !!(M.dim || D.unsaved)); tab.classList.toggle('shut', !!shut);
+      const cue = last ? '. No GPS. Last position in closed water' : M.dim ? '. No GPS' : shut ? '. The line enters closed water' : '';
+      tab.setAttribute('aria-label', `Show the drift card${cue}${D.unsaved ? '. Drift not saved' : ''}`);
+    }
     if (!up()) { tagGuess(); return; }
     if (!card.querySelector('.dpc')) { put = {}; card.innerHTML = '<div class="dpc" aria-live="off"><div class="pos"><b id="dpT"></b><span id="dpSeg" role="group" aria-label="Minutes"></span><button class="x" type="button" data-dp="x" aria-label="Close">×</button></div><div id="dpN" class="nums"></div><div id="dpR"></div><canvas id="dpC" role="img"></canvas><p id="dpS"></p><p id="dpW" class="warn" aria-live="polite"></p><div id="dpO"></div><div id="dpA"><div class="row" id="dpB"></div><div class="row" id="dpB2"></div></div><p id="dpF" class="fine"></p></div>'; }
     set('#dpT', M.title); set('#dpSeg', M.seg ? [15, 30, 60].map(m => `<button type="button" data-dp="m${m}" aria-label="${m} minutes" aria-pressed="${D.min === m}">${m}${D.min === m ? '<i>min</i>' : ''}</button>`).join('') : ''); set('#dpN', M.nums || '');
@@ -363,28 +392,119 @@ function attach(A) {
   }
 
   // ----- the boat -----
-  function watch() {
-    D.watch = new Watch(); D.off = false; A.wakeOn(); if (!('geolocation' in navigator)) { D.off = true; return; }
+  function watch(w = new Watch()) {
+    D.watch = w; D.off = false; A.wakeOn(); if (!('geolocation' in navigator)) { D.off = true; return; }
     gps = navigator.geolocation.watchPosition(p => { if (!D || !D.watch) return; const c = p.coords, t = A.fixTime(p), l = L.latLng(c.latitude, c.longitude); D.off = false; D.acc = c.accuracy; if (c.accuracy < 100) A.seen(l, t);
       if (c.accuracy <= 300) A.boatFix('drift', l, c.accuracy, c.speed != null && c.speed >= 0 ? c.speed / KN : null, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, false, t);
       D.watch.fix({ lat: c.latitude, lon: c.longitude, t, acc: c.accuracy }); if (up()) again(900);   // (put away, it looks every 3 seconds)
     }, e => { if (!D) return; if (e.code === 1) { D.off = true; A.boatTrouble('off'); A.locHelp('drift'); } else A.boatTrouble('lost'); again(); }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
   }
   const unwatch = () => { if (gps != null) navigator.geolocation.clearWatch(gps); gps = null; A.boatDone('drift'); };
-  function close() { if (!D) return; const was = D; unwatch(); if (D.watch) A.keep(null); D = null; clearInterval(tick); clearTimeout(soon); soon = 0; G.clearLayers(); tab.hidden = true; if (card.classList.contains('dp')) { card.classList.remove('dp'); card.hidden = true; } A.wakeOff(); return was; }
+  // The owner survives expiry of the checkpoint. Only an explicit End marks that owner ended.
+  // One fixed-length marker per origin, with no positions. Undo starts a fresh owner for the restored watch.
+  const ownerId = () => Array.from(crypto.getRandomValues(new Uint32Array(2)), n => n.toString(16).padStart(8, '0')).join('');
+  const endMarker = owner => owner === null ? '-legacy' : '-' + owner.slice(1);
+  const ended = (id, owner) => id === endMarker(owner);
+  const belongs = (k, owner) => k && (k.owner ?? null) === owner;
+  function claim(d) {
+    if (!A.keepOwner(d.claim)) return false;
+    d.owner = d.claim; d.claim = null; d.saved = null;
+    return true;
+  }
+  function newOwner(d) {
+    d.owner = A.owner(); d.claim = '+' + ownerId(); d.kept = 0;
+    d.unsaved = !claim(d);
+  }
+  function knowsLastFix(w, k) {
+    const last = k.now?.[k.now.length - 1];
+    if (!last) return true;
+    const has = pass => pass.some(p => p.t === last.t && p.lat === last.lat && p.lon === last.lon);
+    return has(w.now) || w.passes.some(has);
+  }
+  function checkpoint() {
+    const w = D.watch;
+    if (!w.seen) return;
+    D.kept = now();
+    if (A.owner() !== D.owner || (D.claim && !claim(D))) { D.unsaved = true; return; }
+    const k = A.kept(), sameRun = belongs(k, D.owner);
+    const changed = sameRun && JSON.stringify(k) !== D.saved;
+    if (sameRun && k.seen === w.seen && w.ahead === w.seen && k.ahead !== 1) {
+      // Change only the clock flag. Current checkpoints reserve its byte even at full quota.
+      const marked = { ...k, ahead: 1 };
+      D.unsaved = !A.keep(marked);
+      if (D.unsaved && k.ahead === undefined && (k.run === false || k.more === false)) {
+        // Old checkpoints wrote both booleans. Missing fields already read as false.
+        // The omitted default leaves room for the clock flag even at quota.
+        if (k.run === false) delete marked.run;
+        if (k.more === false) delete marked.more;
+        D.unsaved = !A.keep(marked);
+      }
+      if (!changed && !D.unsaved) D.saved = JSON.stringify(marked);
+      return;
+    }
+    if (changed) {
+      // Keep the checkpoint when this watch missed its latest fix, even if this watch has a later one.
+      if (k.seen > w.seen) return;
+      if (k.seen === w.seen) { if (k.ahead === 1) w.ahead = w.seen; return; }
+      if (!knowsLastFix(w, k)) { D.unsaved = true; return; }
+    }
+    if (!sameRun && Math.abs(now() - w.seen) >= KEEP * 1000) return;
+    const copy = { ...w.copy(), first: D.first, nav: D.nav, min: D.min,
+      owner: D.owner ?? undefined, ahead: w.ahead === w.seen ? 1 : 0 };
+    D.unsaved = !A.keep(copy);
+    if (!D.unsaved) D.saved = JSON.stringify(copy);
+  }
+  function close() {
+    if (!D) return;
+    unwatch(); D = null; clearInterval(tick); clearTimeout(soon); soon = 0; G.clearLayers(); tab.hidden = true;
+    if (card.classList.contains('dp')) { card.classList.remove('dp'); card.hidden = true; }
+    A.wakeOff();
+  }
+  addEventListener('storage', e => {
+    if (!D?.watch || D.claim || e.key !== 'sfc.driftOwner' || e.storageArea !== localStorage || e.newValue === null) return;
+    if (e.newValue === JSON.stringify(endMarker(D.owner))) close();
+  });
   function raise() { if (!D) return; A.clear(); card.classList.remove('brief', 'me'); card.classList.add('dp'); card.hidden = false; card.scrollTop = 0; put = {}; card.innerHTML = ''; A.aside(); show(); }
-  function begin(o) { close(); D = o; tick = setInterval(show, 3000); frameSoon(); raise(); }
+  function begin(o, w) { close(); D = o; if (w) watch(w); tick = setInterval(show, 3000); frameSoon(); raise(); }
   let turned = 0;   // when the buttons last changed under the finger: a double tap must not end the drift
-  const go = (g, name) => { D.going = true; card.hidden = true; A.startNav(ll(g.from), name); D.nav = g.from; D.navMin = D.mode === 'plan' ? D.min : 0; show(); };
+  const go = (g, name) => { D.going = true; card.hidden = true; A.startNav(ll(g.from), name); D.nav = g.from; if (D.mode === 'next') { D.routeOver = D.over; D.kept = 0; } D.navMin = D.mode === 'plan' ? D.min : 0; show(); };
   const ours = () => D.nav && A.navIs(D.nav);
-  const undo = (was, said) => { if (was && was.watch) A.toastUndo(said, () => { begin(was); const w = was.watch; watch(); D.watch = w; show(); }); };
+  function end(said) {
+    let was = D;
+    if (!was?.watch || A.owner() !== was.owner) { close(); return true; }
+    const k = A.kept(), own = !was.claim && belongs(k, was.owner);
+    let marker = was.owner;
+    if (!was.claim) {
+      marker = endMarker(was.owner);
+      // A tab ending a shared watch can still be behind the saved history.
+      if (own && (k.seen > was.watch.seen || !knowsLastFix(was.watch, k))) {
+        const savedWatch = Watch.from(k);
+        if (savedWatch) was = { ...restoredCard(k, savedWatch), watch: savedWatch };
+      } else if (own && k.ahead === 1 && k.seen === was.watch.seen && k.now?.[k.now.length - 1]?.t === k.seen) {
+        // The same position stays historical even when this tab never saw the rollback.
+        was.watch.ahead = k.seen;
+      }
+      // A legacy record has no marker slot. Ending it can free that slot in a full store.
+      if (!A.keepOwner(marker) && !(own && A.keep(null) && A.keepOwner(marker))) {
+        A.say('Couldn’t save End drift on this device. Try again.'); return false;
+      }
+      if (own && A.owner() === marker && belongs(A.kept(), D.owner)) A.keep(null);
+    }
+    close();
+    A.toastUndo(said, () => {
+      if (A.owner() !== marker || D?.watch) { A.say('A newer drift is already on this device.'); return; }
+      newOwner(was);
+      begin(was, was.watch);
+    });
+    return true;
+  }
   const DO = {
-    x: () => { card.hidden = true; }, end: () => undo(close(), 'Drift ended.'),
+    x: () => { card.hidden = true; }, end: () => end('Drift ended.'),
     'go-start': () => go(D.plan, 'Drift start'), 'go-pass': () => go(D.goal, `Start pass ${D.goal.n}`),
-    'go-live': () => { if (ours()) A.stopNav(); D.first = D.plan; D.mode = 'live'; D.going = false; turned = performance.now(); frameSoon(); watch(); show(); },
+    'go-live': () => { if (ours()) A.stopNav(); D.first = D.plan; D.mode = 'live'; D.going = false; turned = performance.now(); frameSoon(); newOwner(D); watch(); show(); },
     'go-next': () => { const W = D.watch, at = W.state(now()).st, cur = at === 'drift' || ((at === 'lost' || at === 'rough') && ripe(W.now)) ? W.now : W.passes[W.passes.length - 1]; if (!cur) return; turned = performance.now(); D.pass = cur; D.used = cur[0].t; D.nextHand = cur === W.now; D.over = 0; D.mode = 'next'; frameSoon(); show(); },
     left: () => { D.over = D.over < 0 ? D.over - STEP : -STEP; frameSoon(); show(); }, right: () => { D.over = D.over > 0 ? D.over + STEP : STEP; frameSoon(); show(); }, same: () => { D.over = 0; frameSoon(); show(); },
-    back: () => { if (!D.nextHand) { DO.end(); return; } D.mode = 'live'; D.used = 0; frameSoon(); show(); },
+    back: () => { if (!D.nextHand) { DO.end(); return; } D.mode = 'live'; D.used = 0; D.nav = null; D.kept = 0; frameSoon(); show(); },
   };
   for (const m of [15, 30, 60]) DO['m' + m] = () => { D.min = m; A.keepMin(m); frameSoon(); show(); };
   card.addEventListener('click', e => { const b = e.target.closest('[data-dp]'); if (b && D && !b.disabled && !((b.dataset.dp === 'end' || b.dataset.dp === 'back') && performance.now() - turned < 700)) DO[b.dataset.dp](); });
@@ -393,12 +513,28 @@ function attach(A) {
   new MutationObserver(() => { if (D) again(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-sd'] });
   addEventListener('resize', () => { if (D && up()) { frameSoon(); again(120); } }); document.addEventListener('visibilitychange', () => { if (D && document.visibilityState === 'visible') again(); });
   function resume(k) {   // the app was loaded again mid-drift: go on, unless the last position is over 10 minutes old
-    const w = k && Math.abs(now() - k.seen) < KEEP * 1000 ? Watch.from(k) : null; if (!w) { if (k) A.keep(null); return; }
+    const owner = A.owner(), expired = k && Math.abs(now() - k.seen) >= KEEP * 1000;
+    const w = !expired && Watch.from(k);
+    if (!w) { if (k && JSON.stringify(A.kept()) === JSON.stringify(k)) A.keep(null); return; }
+    if (!belongs(k, owner) || owner?.[0] === '-') return;
+    D = { ...restoredCard(k, w), owner, saved: JSON.stringify(k), kept: now() };
+    tick = setInterval(show, 3000); watch(w); show();
+  }
+  function restoredCard(k, w) {
     const line = g => g && [g.from, g.to].every(p => p && [p.lat, p.lon].every(ok)) && g.v && [g.v.u, g.v.v].every(ok) && ok(g.min) ? { from: g.from, to: g.to, v: vec(g.v.u, g.v.v), min: g.min } : null, nav = k.nav && [k.nav.lat, k.nav.lon].every(ok) ? k.nav : null;
-    D = { mode: 'live', at: w.now[w.now.length - 1], min: [15, 30, 60].includes(k.min) ? k.min : 30, over: 0, first: line(k.first), nav }; tick = setInterval(show, 3000); watch(); D.watch = w; show();
+    const d = { mode: 'live', at: w.now[w.now.length - 1], min: [15, 30, 60].includes(k.min) ? k.min : 30, over: 0, first: line(k.first), nav };
+    // Go To already keeps the exact start. Recover the side and whole steps from that pass, even if thinning shifted its heading.
+    const pass = ripe(w.now) ? w.now : w.passes[w.passes.length - 1], hand = pass === w.now;
+    if (pass && nav && A.navIs(nav, `Start pass ${w.passes.length + (hand ? 2 : 1)}`)) {
+      const [x, y] = xy(pass[0], nav), v = way(pass), feet = Math.hypot(x, y) * FT;
+      const over = Math.round(feet / STEP) * STEP * (x * v.v - y * v.u < 0 ? -1 : 1);
+      if (Math.abs(over) <= 2000 && Math.abs(Math.abs(over) - feet) < 1)
+        Object.assign(d, { mode: 'next', pass, used: pass[0].t, nextHand: hand, over, routeOver: over, going: true });
+    }
+    return d;
   }
   resume(A.kept());
-  return { on: () => !!(D && D.watch), offer: (la, lo) => !barred({ lat: la, lon: lo }), plan: (l, min) => { const was = D; begin({ mode: 'plan', at: pt(l), min: [15, 30, 60].includes(min) ? min : 30, over: 0 }); undo(was, 'That ended the drift you were on.'); }, retry: () => { if (D && D.watch) { const w = D.watch; unwatch(); watch(); D.watch = w; show(); } }, state: () => D, show };
+  return { on: () => !!(D && D.watch), offer: (la, lo) => !barred({ lat: la, lon: lo }), plan: (l, min) => { if (end('That ended the drift you were on.')) begin({ mode: 'plan', at: pt(l), min: [15, 30, 60].includes(min) ? min : 30, over: 0 }); }, retry: () => { if (D && D.watch) { const w = D.watch; unwatch(); watch(w); show(); } }, state: () => D, show };
 }
 
 window.SFCDrift = { guess, sure, start, move, side, fan, Watch, way, next, runs, shut, within, enters, offer, barred, DANA, attach };

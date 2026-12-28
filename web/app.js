@@ -2799,6 +2799,7 @@ function driftHarbor(p) {
 function driftOn() {   // what drift.js needs from here
   const day = () => new Date(), groundfish = () => GEA_TARGETS.has(areaFish()), ownBad = new Set(); let mpaAsk = 0;
   DRIFT = window.SFCDrift ? SFCDrift.attach({ map, esc, COMPASS, locBtn, locHelp, fixTime, boatFix, boatDone, boatTrouble, wakeOn, wakeOff, toastUndo, startNav, stopNav, navHide, depthDoubt, groundfish, gea: inGroundfishArea, geas: GEA_RINGS.map(r => ({ name: 'Groundfish Exclusion Area', noTake: true, rings: [r] })), keep: k => store.set('drift', k), kept: () => store.get('drift', null),
+    keepOwner: id => store.set('driftOwner', id), owner: () => store.get('driftOwner', null), say: msg => toast(msg),
     covered: e => { const n = $('#navbar'); if (!navTo || navTo.hid || e.hidden || !n.getClientRects().length) return false; const a = n.getBoundingClientRect(), b = e.getBoundingClientRect(); return b.height > 0 && a.bottom > b.top + 4 && a.top < b.bottom && a.right > b.left + 4 && a.left < b.right - 4; }, mexico: inMexico,
     MEXICO: 'each person needs a Mexican fishing permit (CONAPESCA). Mexican rules apply, not California’s.', aside: rdAside, held: () => Date.now() - userMoved < 20000, busy: () => !!placing || measuring, seen: (ll, t) => { lastFix = { ll, t }; }, clock: t => fmtStamp.format(t), land: p => onLand(p.lat, p.lon),
     depth: (ll, boat) => {   // { ft }, or { k, get } to load it. The app's own close-ups first, whatever the zoom. Where the boat is, NOAA is only ever asked for a wide zoom-9 tile, never one that pins it
@@ -2815,7 +2816,7 @@ function driftOn() {   // what drift.js needs from here
       const fish = areaFish(), deep = Math.max(0, ...a.map(p => p.d || 0)), name = FISH[fish] ? fish : deep >= 100 ? 'Rockfish' : ''; if (!name) return null; const s = seasonIssue(name, day()), F = FISH[name], min = F.legalMin ? F.legalMin(day()) : 0;
       return s ? { name: esc(name), closed: esc(s.short), txt: esc(s.txt) } : min && a.some(p => p.d > 0 && p.d < min) ? { name: esc(name), closed: '', txt: esc(F.rule(day())) } : null; },
     boat: () => { const l = boatAt && boatAt.sure && Date.now() - boatAt.t < 60000 ? boatAt.ll : lastFix && Date.now() - lastFix.t < 60000 ? lastFix.ll : null; return l && { lat: l.lat, lon: l.lng }; },
-    navIs: p => !!navTo && Math.abs(navTo.lat - p.lat) < 2e-6 && Math.abs(navTo.lon - p.lon) < 2e-6, keepMin: m => { S.driftMin = m; save(); }, clear: () => { meC = null; rdArgs = null; baitClose(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } } }) : null;
+    navIs: (p, name) => !!navTo && (!name || navTo.name === name) && Math.abs(navTo.lat - p.lat) < 2e-6 && Math.abs(navTo.lon - p.lon) < 2e-6, keepMin: m => { S.driftMin = m; save(); }, clear: () => { meC = null; rdArgs = null; baitClose(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } } }) : null;
 }
 
 // ---------- route and ruler ----------
