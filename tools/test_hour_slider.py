@@ -1,7 +1,7 @@
 """Any hour of a forecast day for the map's current arrows: the slider in the Currents shelf (spec: "Current forecast, hour by hour", approved by
 Kyle Dec 25, 2026). Built switched off with the place's bars (CFG.hourBars in web/app.js). Nothing new is downloaded.
     python3 tools/run_gate.py --only test_hour_slider.py"""
-import asyncio, datetime, json, os, sys
+import asyncio, base64, datetime, json, os, sys
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('SLIDER_SHOTS', '/tmp/slider-shots'); os.makedirs(OUT, exist_ok=True)
@@ -117,6 +117,55 @@ async def main():
             a, c, d = [await pg.evaluate(q, iso) for iso in ("2027-03-14", "2027-11-07", "2027-01-20")]
             check("spring_forward_has_23_hours", len(a) == 23 and a[1:3] == ["1 AM", "3 AM"], a); check("fall_back_has_25", len(c) == 25 and c[:4] == ["12 AM", "1 AM", "1 AM", "2 AM"] and c[-1] == "11 PM", c); check("any_other_day_24", len(d) == 24 and d[0] == "12 AM" and d[-1] == "11 PM", d); await close(ctx, "clocks", errs)
 
+        async def maps(pg, date, parts):
+            day = (date + datetime.timedelta(days=1)).date().isoformat()
+            def pack(x): return base64.b64encode(bytes([x]) * 400).decode()
+            data = dict(v=1, start=dict(am=str(date.date()), pm=str(date.date())), grid=dict(lat0=32.5, lon0=-119.4, res=.1, nx=20, ny=20))
+            async def serve(route): await route.fulfill(json=data)
+            await pg.route("**/data/ahead.json", serve)
+            async def update(parts, minute):
+                data.update(made=f"{date.date()}T19:{minute:02}:00Z", maps=[dict(day=day, part=p, t="t16:"+pack(90 if p=="am" else 100), w="u8:"+pack(9)) for p in parts])
+                await pg.evaluate("sfcT.ahead.on({url:'data/ahead.json', map:true})")
+            await update(parts, 30)
+            return update
+
+        async def repeated():
+            fix = datetime.datetime(2027, 11, 6, 20, 15, tzinfo=UTC)
+            def shift(d):
+                d["built"] = "2027-11-06T20:00:00Z"
+                for g in d["grids"]: g["t0h"] += (fix - FIX).days * 24
+            ctx, pg, errs = await page(fix=fix, slow=shift)
+            await maps(pg, fix, ["am", "pm"]); await pick(pg, "Sun")
+            a = await slide(pg, 1); b = await slide(pg, 2)
+            second = datetime.datetime(2027, 11, 7, 9, tzinfo=UTC).timestamp() * 1000
+            check("both_one_oclocks_have_their_own_name", a["name"] == "1 AM" and b["name"] == "1 AM again" and b["s"]["text"] == "Sun 1 AM again" and "1 AM again" in b["day"] and b["t"] == second == a["t"] + 36e5, [a["s"], b["s"], b["day"]])
+            await pg.click("#btnFc"); s = await st(pg)
+            check("folded_forecast_names_the_second_hour", "1 AM again" in s["fc"] and "1 AM again" in await pg.get_attribute("#btnFc", "aria-label"), s["fc"])
+            await pg.click("#btnFc"); await pg.click("#btnTemps"); await pg.click("#btnTemps"); await pg.click("#curDay"); s = await st(pg)
+            check("temps_rejoins_the_exact_hour", s["t"] == second and s["s"]["v"] == 2 and await pg.evaluate("sfcT.ahead.on_screen()") == ["2027-11-07","am"], [s["t"], s["s"]])
+            await close(ctx, "repeated", errs)
+
+        async def joined():
+            ctx, pg, errs = await page(state={"cross":True})
+            await pg.evaluate("void sfcT.map.setView([33.2, -118.45], 10, {animate:false})")
+            update = await maps(pg, FIX, ["am"]); await pick(pg, "Sat"); await slide(pg, 15)
+            read = "sfcT.ahead.on_screen()"
+            check("only_the_morning_is_available", await pg.evaluate(read) == ["2026-12-12", "am"])
+            await update(["am", "pm"], 31); s = await st(pg)
+            check("a_new_map_follows_the_selected_hour", at(s) == "Sat 3 PM" and await pg.evaluate(read) == ["2026-12-12", "pm"] and abs(await pg.evaluate("sfcT.temp(33.2, -118.45)") - 61) < .01, [at(s), await pg.evaluate(read)])
+            a = await slide(pg, 9); b = await slide(pg, 10)
+            check("the_slider_stays_put_when_the_map_changes", a["s"]["b"] == b["s"]["b"], [a["s"], b["s"]])
+            for change in ("tick", "new_file"):
+                s = await slide(pg, 0); await pg.evaluate("sfcT.layers.tick()")
+                x, y, r, bottom = s["s"]["b"]
+                async def move(f): await pg.mouse.move(x + 13 + (r-x-26)*f, (y+bottom)/2)
+                await move(0); await pg.mouse.down(); await move(.25)
+                if change == "tick": await pg.evaluate("sfcT.layers.tick()")
+                else: await update(["am", "pm"], 32)
+                await move(.5); await move(.81); await pg.mouse.up(); s = await st(pg)
+                check("drag_through_" + change, at(s) == "Sat 7 PM" and await pg.evaluate(read) == ["2026-12-12","pm"], [at(s), await pg.evaluate(read)])
+            await close(ctx, "joined", errs)
+
         async def fits(z, look):
             vp = SIZES[z]; ctx, pg, errs = await page(vp, state=LOOKS[look]); s = await pick(pg, "Sat"); k = f"{z}_{look}"; small = z == "low"
             check(f"{k}_fits", s["open"] and s["name"] == "2 PM" and not s["cut"] and not s["out"] and not s["clash"] and all(x["b"][3] - x["b"][1] >= 44 and x["b"][2] - x["b"][0] >= 44 for x in s["btn"]), [s["cut"], s["out"], s["clash"], s["btn"], s["shelf"]])
@@ -133,7 +182,7 @@ async def main():
                 on = await pg.evaluate("document.body.classList.contains('navigating') && !document.body.classList.contains('navdash') || document.body.className"); check(f"goto_{z}_is_on", on is True, on)
                 await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000); s = await pick(pg, "Sat"); s = await step(pg, 1)
                 check(f"goto_{z}_fits", s["open"] and s["name"] == "3 PM" and at(s) == "Sat 3 PM" and not s["cut"] and not s["out"] and bool(s["s"]) == (z == "390"), [s["name"], at(s), s["cut"], s["out"], s["s"], s["shelf"]]); await pg.screenshot(path=f"{OUT}/goto-{z}.png"); await close(ctx, f"goto_{z}", errs)
-        await asyncio.gather(off(), hours(), today()); await asyncio.gather(keys(), place(), without()); await clocks(); await nav()
+        await asyncio.gather(off(), hours(), today()); await asyncio.gather(keys(), place(), without()); await clocks(); await repeated(); await joined(); await nav()
         jobs = [(z, k) for z in SIZES for k in LOOKS if k == "day" or z in ("320", "390")]
         for i in range(0, len(jobs), 3): await asyncio.gather(*[fits(*j) for j in jobs[i:i + 3]])
         await b.close()
