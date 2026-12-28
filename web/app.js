@@ -735,9 +735,11 @@ function boatJoin() {   // another copy of the app changed one of the two: taken
   if (took.includes('speed') && harborsIn) tripKeep();   // (at once: a trip length just tapped goes by the new speed)
   if (took.length && harborsIn) setTimeout(() => { const p = S.port; boatShow = true; try { if (took.includes('port')) { S.port = -1; setPort(p); } if (took.includes('speed') && !setSpeed(S.speed)) planTripUI(); } finally { S.port = p; boatShow = false; } }, 0);   // the screens that show them; nothing is saved by that (an answer to another copy's save could undo its next one)
 }
-const save = () => {
+const save = ({ speedEdit = false } = {}) => {
   if (boatShow) return true; boatJoin(); if (hideRead()) setTimeout(hideShow, 0);
-  const was = store.get('state', {}), mine = new Set(Object.keys(S).filter(k => JSON.stringify(S[k]) !== keptS[k])); for (const g of TOGETHER) if (g.some(k => mine.has(k))) for (const k of g) mine.add(k);
+  const was = store.get('state', null) || {};
+  if (speedEdit) tripKeep(was);   // use the same snapshot for the latest trip and the write, before a calculated range can look like a local choice
+  const mine = new Set(Object.keys(S).filter(k => JSON.stringify(S[k]) !== keptS[k])); for (const g of TOGETHER) if (g.some(k => mine.has(k))) for (const k of g) mine.add(k);
   const ok = store.set('state', { ...S, ...was, ...Object.fromEntries([...mine].map(k => [k, S[k]])) }); if (!ok) return ok;   // (a full phone: what was changed is still to be written, with the next save that fits)
   if (portPicked && !store.get('portSet', 0)) store.set('portSet', 1);   // (there's room again after a pick that didn't fit: it's stored with this)
   const tapped = ['port', 'speed'].filter(k => boatWas[k] !== S[k] || !(k in keptS) && was[k] !== S[k]); keptNow();
@@ -2975,7 +2977,7 @@ $('#rbClose').onclick = routeClose;
 $('#rbUndo').onclick = () => { if (naming) { naming = false; routeBar(); return; } rpts.pop(); routeDraw(); };
 $('#rbHarbor').onclick = () => { const port = SP.ports[S.port]; if (!port) return; const pp = L.latLng(port.lat, port.lon);
   if (!rpts.length || nmBetween(rpts[0], pp) > .01) { rpts.unshift(pp); routeDraw(); } toast(`Route starts at ${port.n}`); };
-$('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; chose('speed'); tripKeep(); save(); } e.target.value = S.speed; routeBar(); planTripUI(); };
+$('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; chose('speed'); save({ speedEdit: true }); } e.target.value = S.speed; routeBar(); planTripUI(); };
 $('#rbSave').onclick = () => {
   if (rpts.length < 2) { toast('Add at least two points first.'); return; }
   if (!naming) { naming = true; $('#rbTotal').innerHTML = `<input type="text" id="rbName" value="${esc(`Route ${routes.length + 1}`)}" aria-label="Route name" style="flex:1;min-height:36px;font-size:16px;padding:0 8px;border-radius:8px;border:1px solid var(--line)">`;
@@ -5209,10 +5211,11 @@ function showSpeed(kn) {
 function setSpeed(v) {   // boat cruising speed, shared by the plan and the route tool; a picked trip length keeps its hours and changes its distance
   if (!(v >= 3 && v <= 60)) return false;
   S.speed = Math.round(v * 10) / 10; chose('speed');
-  tripKeep(); save(); planTripUI(); return true;
+  if (boatShow) tripKeep(); else save({ speedEdit: true });
+  planTripUI(); return true;
 }
-function tripKeep() {   // another boat speed: the trip picked last, here or in another window, keeps its hours
-  const o = store.get('state', null) || {}, two = ['planTrip', 'planRange'];
+function tripKeep(o = store.get('state', null) || {}) {   // another boat speed: the trip picked last, here or in another window, keeps its hours
+  const two = ['planTrip', 'planRange'];
   if (two.every(k => o[k] !== undefined && JSON.stringify(S[k]) === keptS[k])) for (const k of two) { S[k] = o[k]; keptS[k] = JSON.stringify(o[k]); }
   if (S.planTrip && TRIPS[S.planTrip]) S.planRange = tripNm(S.planTrip);
   if ([...$('#planRange').options].some(x => +x.value === S.planRange)) $('#planRange').value = String(S.planRange);

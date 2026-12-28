@@ -605,25 +605,61 @@ async def choosing(context, bad):
     await typed(b, "#lIso", "on")
     await check("Another setting leaves the fish and its depths", preset="yellowtail", dMin=150, dMax=300)
 
+    # Give the browser a chance to deliver each change before a person in the other window acts.
+    # The separate test below forces a write in the middle of the edit itself.
     await both("#planTrip [data-trip=full]")
     full = (await b.evaluate(state))["planRange"]
+    await a.wait_for_function("() => JSON.parse(localStorage.getItem('sfc.state')).planTrip === 'full'")
     await tap(a, "#planTrip [data-trip=half]")
+    await b.wait_for_function("() => JSON.parse(localStorage.getItem('sfc.state')).planTrip === 'half'")
     half = (await a.evaluate(state))["planRange"]
     assert half != full
     await tap(b, "#planTrip [data-trip=full]")
     await check("Full day tapped again is Full day, with its distance", planTrip="full", planRange=full)
     await typed(a, "#setKn", "26")
+    await b.wait_for_function("() => sfcT.S.speed === 26")
     await tap(b, "#planTrip [data-trip=half]")
     await check("A trip picked leaves the other window's boat speed", planTrip="half", speed=26)
 
     await both("#planTrip [data-trip=full]")
+    await a.wait_for_function("() => JSON.parse(localStorage.getItem('sfc.state')).planTrip === 'full'")
     await tap(a, "#planTrip [data-trip=half]")
+    await b.wait_for_function("() => JSON.parse(localStorage.getItem('sfc.state')).planTrip === 'half'")
     await typed(b, "#setKn", "40")
     near = await b.evaluate("() => [...document.querySelector('#planRange').options].map(o => +o.value).reduce((x, y) => Math.abs(y - 20) < Math.abs(x - 20) ? y : x)")
     await check("Another boat speed keeps the trip picked last, with its distance", planTrip="half", speed=40, planRange=near)
     shown = await b.evaluate("() => [document.querySelector('#planTrip .on')?.dataset.trip, +document.querySelector('#planRange').value]")
     if shown != ["half", near]:
         bad.append(["the plan shows another trip than it saved", shown])
+
+    # A second window finishes its trip choice after the first read of this speed change.
+    # Inject exactly that ordering without relying on the interval between clicks.
+    for field, trip, miles, expected in [("#setKn", "half", 10, near), ("#rbSpeed", None, 15, 15)]:
+        await typed(b, "#setKn", "20")
+        await tap(b, "#planTrip [data-trip=full]")
+        got = await b.evaluate("""([field, trip, miles]) => {
+            const read = Storage.prototype.getItem;
+            let injected = false;
+            try {
+                Storage.prototype.getItem = function (name) {
+                    const value = read.call(this, name);
+                    if (this === localStorage && name === 'sfc.state' && !injected) {
+                        injected = true;
+                        this.setItem(name, JSON.stringify({...JSON.parse(value), planTrip: trip, planRange: miles}));
+                    }
+                    return value;
+                };
+                const input = document.querySelector(field);
+                input.value = '40';
+                input.dispatchEvent(new Event('change', {bubbles: true}));
+            } finally { Storage.prototype.getItem = read; }
+            const s = JSON.parse(localStorage.getItem('sfc.state'));
+            return [injected, s.speed, s.planTrip, s.planRange, +document.querySelector('#planRange').value];
+        }""", [field, trip, miles])
+        if got != [True, 40, trip, expected, expected]:
+            bad.append(["Speed kept a stale trip instead of the final saved choice", field, got])
+        else:
+            print("PASS Speed follows the latest trip or manual distance", field)
 
     for name, sel, key, first, other in (("bottom style", "#botStyle [data-tone=%s]", "tone", "sharp", "bands"), ("contour spacing", "#dCont [data-c='%s']", "dCont", "auto", "10"),
                                          ("current", "#curMode [data-cur='%s']", "cur", "off", "now"), ("water layer", "#overlays [data-ov=%s]", "ov", "temp", "none")):
