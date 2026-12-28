@@ -9544,8 +9544,17 @@ async function emptyPhone() {   // Remove from this phone: the person's own thin
   try { await tracksReady; await TDB.wipe(rec ? rec.start : null); for (const k of ['tracks', 'tracksOff', 'tracksGone', 'trackLive', ...tailKeys().filter(k => !rec || !k.startsWith(`tail.${rec.start}.`))]) store.set(k, null);
     tracks.length = 0; for (const s of [unsaved, gone, hidden, tellAs]) s.clear(); store.set('tracksEmptied', store.get('emptied', '')); tracksEra = keptRaw('tracksEmptied'); tracksNews(); } catch (e) { console.error(e); ok = false; }
   try { await DB.empty(); } catch (e) { console.error(e); ok = false; }
-  drawMarks(); drawSaved(); await loadCatches(); return ok;
+  underWayOff(true); drawMarks(); drawSaved(); await loadCatches();
+  if (store.get('fbQueue', []).length) { await Promise.race([fbFlush(), nap(5e3)]); store.set('fbQueue', null); }   // feedback still waiting to go gets one more try: it has the person's words and address
+  try { sessionStorage.removeItem('sfc.view'); } catch (e) { /* private mode */ }
+  return ok;
 }
+let emptyEra = keptRaw('emptied');
+function underWayOff(now) {   // what's under way or half done holds places and names too: a running Go To, the anchor watch, a share with no answer yet, feedback being written. The other tabs come here as well
+  const era = keptRaw('emptied'); if (era === emptyEra && now !== true) return; emptyEra = era;
+  if (navTo) stopNav(); if (anchor) anStop(); for (const k of ['navTo', 'anchor', 'shareTries', 'shareOut', 'fbWho', 'fbDraft']) store.set(k, null); $('#fbWho').value = $('#fbText').value = '';
+}
+window.addEventListener('storage', e => { if (!e.key || e.key === 'sfc.emptied') underWayOff(); }); window.addEventListener('pageshow', underWayOff); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') underWayOff(); });
 Object.assign(window.sfcDoor, { can, toast: text => toast(String(text), 5000), icon: name => /^[a-z]{1,20}$/.test(name) ? `<i class="ic ic-${name}" aria-hidden="true"></i>` : '',
   pages: names => { for (const [n, back] of Array.isArray(names) ? names.map(n => [n]) : Object.entries(names || {})) if (typeof n === 'string' && /^[a-z]{1,20}$/.test(n)) PAGES.set(n, typeof back === 'string' ? back : 'settings'); homeHook('pages'); },
   open: name => { if (window.sfcHomeUp) homeHook('open', name); else if (name === 'map') setClose(); else if (name === 'settings' || PAGES.has(name)) setOpen(); }, title: text => homeHook('title', String(text)),
@@ -13021,7 +13030,7 @@ if (liveShare) {   // sharing when the app was last closed: carry on until the t
   else liveStop(Date.now() - liveShare.until >= LIVE_GONE);   // it ended while the app was closed: the last position comes down now, unless it's long gone
 }
 liveUI();
-if (navTo) setTimeout(() => { homeHook('show', 'map'); startNav(L.latLng(navTo.lat, navTo.lon), navTo.name, navHid()); }, 900);   // keep navigating after the app reopens
+if (navTo) setTimeout(() => { if (!navTo) return; homeHook('show', 'map'); startNav(L.latLng(navTo.lat, navTo.lon), navTo.name, navHid()); }, 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
 try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => ({ ...NET }), say: (...a) => toast(...a), sayUndo: (...a) => toastUndo(...a), get PIPES() { return PIPES; }, get pipeDrawn() { return pipeDrawn; }, get STRUCT() { return STRUCT; }, structShown: () => map.hasLayer(structL), pipesShown: () => map.hasLayer(pipeL) && pipeDrawn.length > 0, parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),

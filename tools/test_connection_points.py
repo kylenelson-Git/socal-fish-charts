@@ -8,7 +8,7 @@ All names and positions here are made up. The stand-in for the other site's scri
 
     python3 tools/run_gate.py --only test_connection_points.py
 """
-import asyncio, json, re, sys, pathlib
+import asyncio, json, re, sys, time, pathlib
 ROOT = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT)); from fresh import fresh_data
 from playwright.async_api import async_playwright
@@ -180,6 +180,28 @@ async def told_later(b):   # the other site's script didn't come: what was saved
     two = await tab(ctx); await go(pg, "__told = []"); await go(two, "document.querySelector('.tabs [data-tab=marks]').click()"); await go(two, DEL, 700); check("a_tab_beside_it_hears_what_nobody_heard_here", await pg.evaluate("__told") == [["mark", MARK["id"], "delete", "person"]] and await pg.evaluate("localStorage.getItem('sfc.unheard')") is None, await pg.evaluate("__told")); await ctx.close()
     ctx = await phone(b); pg = await tab(ctx); await go(pg, "document.querySelector('.tabs [data-tab=marks]').click()"); await go(pg, DEL); check("this_app_keeps_no_such_list", not await pg.evaluate("Object.keys(localStorage).some(k => /unheard/.test(k))")); await ctx.close()
 
+NAV = {"lat": 32.61, "lon": -117.35, "name": "Alpha", "from": [32.6, -117.3]}
+ITEM = {"k": "s", "l": [["Alpha", 32.61, -117.35, "pin"]]}
+LEFT = "() => [localStorage, sessionStorage].flatMap(s => Object.keys(s).filter(k => /Alpha|alpha@|32\\.61/.test(s.getItem(k))))"
+async def nothing_left(b):   # Remove from this phone: no place and no name of the person's own stays in the phone's storage, also not in what was under way. The fishing groups stay
+    seed = {"sfc.navTo": NAV, "sfc.anchor": {"lat": 32.61, "lon": -117.35, "r": 60, "t": 1}, "sfc.fbWho": "alpha@example.com", "sfc.fbDraft": {"text": "At Alpha, 32.61"}, "sfc.crews": [G],
+            "sfc.shareOut": {"w": "1 spot", "at": 1, "post": 1, "id": G["i"], "t": 1},
+            "sfc.shareTries": [{"id": G["i"], "j": json.dumps(ITEM), "keys": ["m0000000a"], "had": [], "at": int(time.time() * 1000)}]}
+    ctx = await phone(b, SITE, "", seed); posts = []
+    async def mail(r): posts.append(r.request.post_data or ""); await r.fulfill(status=500 if len(posts) > 1 else 200, content_type="application/json", body='{"success": true}')
+    await ctx.route(re.compile("web3forms"), mail)
+    pg = await tab(ctx); two = await tab(ctx); on = [await see(x, "#navbar") for x in (pg, two)]; check("a_go_to_is_running_in_both_tabs", on == [True, True] and "Alpha" in await pg.inner_text("#navbar"), on)
+    await pg.evaluate("q => localStorage.setItem('sfc.fbQueue', JSON.stringify(q))", [{"id": "q1", "kind": "Feedback", "message": "Alpha is 32.61", "from": "alpha@example.com"}])   # (only now: the app sends what waits by itself, 8 seconds after opening)
+    check("everything_is_there_before", {"sfc.fbDraft", "sfc.shareTries", "sfc.fbQueue", "sfc.navTo", "sfc.marks", "sfc.fbWho"} <= set(await pg.evaluate(LEFT)), await pg.evaluate(LEFT))
+    await pg.evaluate("sessionStorage.setItem('sfc.view', JSON.stringify([32.61, -117.35, 14]))"); ok = await pg.evaluate("sfcDoor.clear()"); await pg.wait_for_timeout(500)
+    left = await pg.evaluate(LEFT); check("no_place_or_name_stays_in_storage", ok is True and left == [], [ok, left]); check("the_go_to_ends_there_and_in_the_other_tab", [await see(x, "#navbar") for x in (pg, two)] == [False, False])
+    check("feedback_already_sent_off_is_tried_once_more_first", len(posts) == 1 and "Alpha is 32.61" in posts[0], posts)
+    await two.bring_to_front(); await two.wait_for_timeout(300); await pg.reload(); await pg.wait_for_selector("body[data-ready='1']"); await pg.wait_for_timeout(700)
+    t = await pg.evaluate("document.body.textContent.includes('Alpha')"); left = await pg.evaluate(LEFT); n = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews') || '[]').length")
+    check("nor_after_a_reload", not t and left == [] and not await see(pg, "#navbar"), [t, left]); check("the_groups_stay", n == 1, n)
+    await go(two, "document.querySelector('.tabs [data-tab=marks]').click()"); await go(two, "sfcDoor.put('mark', [{ id: 'm0000000b', name: 'Bravo', lat: 33.3, lon: -117.6, type: 'pin', t: '' }])"); await go(two, "document.querySelector('#markList [data-go]').click()"); await go(two, "dispatchEvent(new Event('pageshow')); document.dispatchEvent(new Event('visibilitychange'))")
+    check("a_go_to_started_later_goes_on", await see(two, "#navbar") and "Bravo" in (await two.evaluate("localStorage.getItem('sfc.navTo')") or "")); await ctx.close()
+
 async def main():
     the_lines()
     async with async_playwright() as p:
@@ -188,7 +210,7 @@ async def main():
             async with gate:
                 try: await f(b)
                 except Exception as e: check(f.__name__, False, repr(e))
-        await asyncio.gather(*(part(f) for f in (nothing_plugged_in, differs, where_things_are_kept, plugged_in, straight_in, broken, the_question, groups_in_files, told_later))); await b.close()
+        await asyncio.gather(*(part(f) for f in (nothing_plugged_in, differs, where_things_are_kept, plugged_in, straight_in, broken, the_question, groups_in_files, told_later, nothing_left))); await b.close()
     check("no_errors", not errs, errs[:4])
     for k, v in sorted(out.items(), key=lambda x: x[1] != "PASS"): print(k, v)
     print("FAILS", fails or "none"); sys.exit(1 if fails else 0)
