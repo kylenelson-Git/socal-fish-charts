@@ -31,7 +31,7 @@ GENERIC = "limited take: check the CDFW rules for what's allowed"
 SPEAR = "limited take: white seabass and pelagic fish other than salmon and swordfish, by spear only; no hook and line"
 LOBSTER = "limited take: lobster and pelagic fish only; no calico or sand bass, bottom fish or white seabass"
 OFFSHORE = "limited take: pelagic fish by hook and line or spear (no salmon or swordfish by spear), white seabass by spear only, market squid by dip net; no calico or sand bass, no bottom fish"
-HOOK = "limited take: fish by hook and line or spear, plus lobster and urchin; nothing else may be taken"
+HOOK = "limited take: fish by hook and line or spear (no salmon or swordfish by spear), plus lobster and urchin; nothing else may be taken"
 CLOSURE = "Anacapa Island Special Closure"
 LINES = {
     CLOSURE: "special closure: no entry Jan 1–Oct 31 on the north side of West Anacapa, from Portuguese Rock to Frenchy’s Cove, out to 120 ft of water (brown pelicans); no nets or traps in water under 20 ft around the island; check the CDFW rules",
@@ -48,7 +48,7 @@ LINES = {
     "Lover's Cove SMCA": "limited take: hook and line from the Cabrillo Mole only; no fishing from boats",
     "Farnsworth Onshore SMCA": "limited take: white seabass and pelagic fish other than salmon and swordfish, by spear only; marlin, tuna and dorado by trolling; market squid by dip net; no other hook and line",
     "Farnsworth Offshore SMCA": OFFSHORE,
-    "Cat Harbor SMCA": "limited take: fish by hook and line or spear, market squid by hook and line, plus lobster and urchin; nothing else may be taken",
+    "Cat Harbor SMCA": "limited take: fish by hook and line or spear (no salmon or swordfish by spear), market squid by hook and line, plus lobster and urchin; nothing else may be taken",
     "Bolsa Bay SMCA": "limited take: finfish by hook and line from shore in marked areas only; no boats, swimming, wading or diving; closed 8 p.m. to 6 a.m.",
     "Upper Newport Bay SMCA": "limited take: fish by hook and line from shore only; no fishing from boats",
     "Crystal Cove SMCA": HOOK,
