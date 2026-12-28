@@ -241,8 +241,8 @@ live = paused_for(12); got = weeks(live, lambda h: False)
 check('forty days of refusals after the switch: the counts never leave, never say paused, and their dates never move', all(b and b['trips'] == live['trips'] and 'paused' not in b and b['held'] is True for b in got.values()), {h: less(b) for h, b in got.items() if not b or b['trips'] != live['trips'] or 'paused' in b})
 when = gate.dt.datetime.fromisoformat
 check('and each file\'s own time is when the sites were last asked, a day ago at most', all(abs((when(b['built']) - when(x['tried'])).total_seconds()) < 5 for b in got.values() for x in b['srcs']) and len({b['built'] for b in got.values()}) >= 36, [(b['built'], b['srcs']) for b in got.values()][:4])
-before = dict(got[0], built=(gate.NOW - gate.dt.timedelta(hours=3)).isoformat(timespec='seconds'))
-asked, body, log, code = run('1', before, asked_before='{}'); check('the sites answer again: new counts, and nothing marks them any more', any(t['d'] == '2026-12-14' for t in body['trips']) and 'held' not in body and 'paused' not in body, (less(body), log))
+t3 = (gate.NOW - gate.dt.timedelta(hours=3)).isoformat(timespec='seconds'); before = dict(got[0], built=t3, srcs=[dict(x, since=t3, tried=t3) for x in got[0]['srcs']])   # three hours later
+asked, body, log, code = run('1', before); check('the sites answer again: new counts, and nothing marks them any more', any(t['d'] == '2026-12-14' for t in body['trips']) and 'held' not in body and 'paused' not in body, (less(body), log))
 asked, body, log, code = run('0', got[0]); check('paused again before a site answered: paused, with the same counts', body['paused'] is True and 'held' not in body and body['trips'] == live['trips'], (less(body), log))
 young = dict(got[0], built=throttle.dt.datetime.now(throttle.dt.timezone.utc).isoformat(timespec='seconds'))
 for nm, f in (('', young), (' with no counts in it', dict(young, trips=[]))): asked, body, log, code = run('1', f); check(f'waiting for a site, a copy made minutes ago{nm}: the 2-hour pace holds', site(asked) == [] and body == f, (asked, log))
@@ -256,8 +256,8 @@ check('never paused, 12 days without a count: the live copy is kept as before', 
 
 # ---- a site that refuses is asked less and less: after 2 hours, then as long again as it has refused, at most once a day (Dec 28, 2026; it was every hour once the counts were over 10 days old)
 UTC = gate.dt.timezone.utc; hours = lambda n: gate.dt.timedelta(hours=n)
-def hourly(live, says, span, start=0, step=1, cache=True):
-    """One build every `step` hours, each one's output the next one's live copy and cache. says(site, h): what the site does at hour h: 'ok', 'no' (refuses) or 'bad' (answers, with a row check.py refuses).
+def hourly(live, says, span, start=0, step=1, cache=lambda h: True):
+    """One build every `step` hours, each one's output the next one's live copy and cache. cache(h): is the actions cache saved (a push run only reads it)? says(site, h): what the site does at hour h: 'ok', 'no' (refuses) or 'bad' (answers, with a row check.py refuses).
     ({site: [the hours it was asked]}, {hour: the file on the live site})"""
     real, day, was, t0, now0 = gate.dt.datetime, gate.dt.date, landings.read_source, gate.dt.datetime.now(UTC).replace(microsecond=0), gate.NOW
     asks, files, last, kept = {'sd': [], 'sc': []}, {}, None, None
@@ -274,7 +274,7 @@ def hourly(live, says, span, start=0, step=1, cache=True):
             def today(cls): return (t0 + hours(h)).date()
         gate.dt.datetime, gate.dt.date, gate.NOW, landings.read_source = Then, Day, t0 + hours(h), site
         try:
-            new = run('1', live, last=last, asked_before=kept)[1]; last = run.last or last; kept = run.asked if cache else None
+            new = run('1', live, last=last, asked_before=kept)[1]; last, kept = (run.last or last, run.asked) if cache(h) else (last, kept)
             live = publish(live, new)[0] if new is not None else None
         finally: gate.dt.datetime, gate.dt.date, gate.NOW, landings.read_source = real, day, now0, was
         files[h] = live
@@ -295,8 +295,43 @@ asks, files = hourly(running(1), lambda s, h: 'no' if h < 3 or h >= 20 else 'ok'
 check('and a new refusal later starts again at 2 hours', all(a[:3] == [0, 2, 4] and a[-5:] == [20, 22, 24, 28, 36] for a in asks.values()), asks)
 asks, files = hourly(paused_for(12), lambda s, h: 'bad', 30)
 check('the sites answer but check.py refuses the new file: asked every 2 hours, not every hour', asks['sd'] == list(range(0, 30, 2)), asks)
-asks, files = hourly(running(1), lambda s, h: 'no', 60, cache=False)
+asks, files = hourly(running(1), lambda s, h: 'no', 60, cache=lambda h: False)
 check('the cache is lost every time: the file itself says when they were asked', asks == {'sd': [0, 2, 4, 8, 16, 32, 56], 'sc': [0, 2, 4, 8, 16, 32, 56]}, asks)
+# a push run reads the cache and doesn't save it, so the file it published can know more than the cache does
+asks, files = hourly(running(1), lambda s, h: 'no' if h < 56 else 'ok', 66, cache=lambda h: h != 56)
+check('the sites answer in a push run: every 2 hours again from there, and good counts are never held back', all(a == [0, 2, 4, 8, 16, 32, 56, 58, 60, 62, 64] for a in asks.values()) and all(b and not any(x.get('stale') for x in b['srcs']) for h, b in files.items() if h >= 56), (asks, [b and b['srcs'] for h, b in files.items() if h >= 56][:3]))
+asks, files = hourly(running(1), lambda s, h: 'no' if s == 'sc' or h < 56 else 'ok', 66, cache=lambda h: h != 56)
+check('one of them answers in a push run: each keeps its own pace', asks == {'sd': [0, 2, 4, 8, 16, 32, 56, 58, 60, 62, 64], 'sc': [0, 2, 4, 8, 16, 32, 56]}, asks)
+asks, files = hourly(running(1), lambda s, h: 'no', 100, cache=lambda h: h not in (32, 56)); check('they refuse in a push run: that try counts too', asks == {'sd': LESS[:-1], 'sc': LESS[:-1]}, asks)
+asks, files = hourly(running(1), lambda s, h: 'ok' if h < 30 else 'no', 60, cache=lambda h: h != 30); check('the first refusal is in a push run: 2 hours, then longer, from there', all(a[-5:] == [30, 32, 34, 38, 46] for a in asks.values()), asks)
+ago_ = lambda n: (gate.NOW - hours(n)).isoformat(timespec='seconds'); both = lambda a, b: json.dumps({i: {'since': ago_(a), 'tried': ago_(b)} for i in ('sd', 'sc')})
+answered = dict(running(1), built=ago_(2.5))   # published by a push run, which read both sites
+asked, body, log, code = run('1', answered, asked_before=both(60, 3)); check('the cache still says they refuse, but the published file is newer and has their counts: read as usual', len(site(asked)) > 2 and not any(x.get('stale') for x in body['srcs']), (asked, log))
+asked, body, log, code = run('1', dict(answered, built=ago_(30)), asked_before=both(60, 3)); check('the published file is older than the last try in the cache: the refusal counts', site(asked) == [], (asked, log))
+tried = copy.deepcopy(answered)
+for x in tried['srcs']: x.update(stale=True, since=ago_(60), tried=ago_(2.5))
+asked, body, log, code = run('1', tried, asked_before=both(60, 25)); check('the published file knows of a later refused try than the cache: not asked again so soon', site(asked) == [], (asked, log))
+def killed(old, before=None):   # the build step stops landings.py after 180 seconds
+    def hang(*a): raise KeyboardInterrupt
+    was = landings.read_source; landings.read_source = hang
+    try: run('1', old, asked_before=before)
+    except KeyboardInterrupt: pass
+    finally: landings.read_source = was
+folder = {}; make = tempfile.mkdtemp
+tempfile.mkdtemp = lambda *a, **k: folder.setdefault('last', make(*a, **k))
+try: killed(dict(running(1), built=ago_(10)), recent0 := json.dumps({'sd': {'since': (gate.NOW - hours(9)).isoformat(), 'tried': (gate.NOW - hours(8)).isoformat()}}))
+finally: tempfile.mkdtemp = make
+try: left = json.load(open(os.path.join(folder['last'], 'landings_asked.json')))
+except OSError: left = {}
+check('cut off while a site is being read: that try is on record, and it still says since when it refuses', left['sd']['since'] == json.loads(recent0)['sd']['since'] and abs((when(left['sd']['tried']) - gate.dt.datetime.now(UTC)).total_seconds()) < 60 and 'since' not in left.get('sc', {}), left)
+# robots.txt: none there means no rules; a site too busy or broken to give it is refusing, so its pages aren't asked for either
+for status, reads in ((404, True), (410, True), (403, False), (429, False), (500, False), (503, False)):
+    def rules(req, *a, **k): raise urllib.error.HTTPError(req.full_url, status, 'test', {}, None)
+    was, kept_ = landings.urllib.request.urlopen, landings._robots.copy(); landings._robots.clear(); landings.urllib.request.urlopen = rules
+    try:
+        with contextlib.redirect_stdout(io.StringIO()): got_ = landings.allowed('https://www.sandiegofishreports.com/dock_totals/boats.php')
+    finally: landings.urllib.request.urlopen = was; landings._robots.clear(); landings._robots.update(kept_)
+    check(f'robots.txt answers {status}: the site is {"read" if reads else "left alone this run"}', got_ is reads, got_)
 for what, junk in (('not JSON', '{'), ('a list', '[]'), ('odd entries', '{"sd": 5, "sc": {"since": "x", "tried": 9}}'), ('a time ahead of the clock', json.dumps({i: {'since': '2090-01-01T00:00:00+00:00', 'tried': '2090-01-02T00:00:00+00:00'} for i in ('sd', 'sc')}))):
     asked, body, log, code = run('1', running(1), asked_before=junk); check(f'the kept times are {what}: the sites are read as usual', len(site(asked)) > 2 and code in (0, None) and any(t['d'] == '2026-12-14' for t in body['trips']), (asked, code, log))
 recent = json.dumps({i: {'since': (gate.NOW - hours(9)).isoformat(), 'tried': (gate.NOW - hours(1)).isoformat()} for i in ('sd', 'sc')})

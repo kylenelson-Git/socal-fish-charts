@@ -250,7 +250,7 @@ def allowed(url):
             req = urllib.request.Request(f"https://{host}/robots.txt", headers={"User-Agent": UA})
             with urllib.request.urlopen(req, timeout=30) as r: rp.parse(r.read().decode("utf-8", "replace").splitlines())
         except urllib.error.HTTPError as e:
-            if e.code in (401, 403): rp.disallow_all = True
+            if e.code in (401, 403, 429) or e.code >= 500: rp.disallow_all = True   # refused, or too busy or broken to say: its pages aren't asked for either
             else: rp.allow_all = True        # no robots.txt: no rules
         except Exception as e:  # noqa: BLE001 - can't read the rules: don't read the site this run
             print(f"landings: {host} robots.txt unreadable ({e}); skipping it this run"); rp.disallow_all = True
@@ -327,12 +327,25 @@ def asked_file(): return os.path.join(os.path.dirname(LAST), "landings_asked.jso
 
 
 def load_asked(old):
+    """Each site's entry: the later of the cache's and the published file's. A push run reads the cache and doesn't save it, so the file can
+    know of a later try, or that the site has answered since."""
     try:
         with open(asked_file()) as f: d = json.load(f)
-        if isinstance(d, dict): return d
-    except (OSError, ValueError): pass
-    if not isinstance(old, dict): return {}
-    return {s["id"]: {k: s[k] for k in ("since", "tried")} for s in old.get("srcs") or [] if isinstance(s, dict) and s.get("stale") and all(k in s for k in ("id", "since", "tried"))}   # no cache this run
+    except (OSError, ValueError): d = None
+    d = {k: v for k, v in d.items() if isinstance(v, dict)} if isinstance(d, dict) else {}
+    if not isinstance(old, dict): return d
+    for s in old.get("srcs") or []:
+        if not isinstance(s, dict) or not s.get("id"): continue
+        e = {k: s[k] for k in ("since", "tried") if k in s} if s.get("stale") else {"tried": old.get("built")}   # not marked stale: read when the file was made
+        if later(e.get("tried"), (d.get(s["id"]) or {}).get("tried")): d[s["id"]] = e
+    return d
+
+
+def later(a, b):
+    """Whether a is a time that can be right, and after b (or b isn't one)."""
+    now = dt.datetime.now(dt.timezone.utc)
+    if not past(a, now): return False
+    return not past(b, now) or dt.datetime.fromisoformat(a) > dt.datetime.fromisoformat(b)
 
 
 def save_asked(asked):
@@ -363,10 +376,10 @@ def build(old):
         e0 = asked.get(src["id"]); e0 = e0 if isinstance(e0, dict) else {}; wait = next_try(e0, now) if e0.get("since") else None
         try:
             if wait: raise ValueError(f"not asked: it has refused since {e0['since']}, and is asked again about {wait:%b %d %H:%M}Z")
+            asked[src["id"]] = {"since": e0["since"] if past(e0.get("since"), now) else stamp, "tried": stamp}; save_asked(asked)   # before the reading: a run cut off here has asked too
             days = read_source(src, old, today)
             asked[src["id"]] = {"tried": stamp}; save_asked(asked)
         except Exception as e:  # noqa: BLE001
-            if not wait: asked[src["id"]] = {"since": e0["since"] if past(e0.get("since"), now) else stamp, "tried": stamp}; save_asked(asked)
             errs.append(f"{src['name']}: {e}")
             prev = old_rows(old, src["id"])          # this site's last good days, marked as old in the app
             if prev: raw += [{**t, "src": src["id"]} for t in prev]; have[src["id"]] = old.get("have", {}).get(src["id"], []); srcs.append({**src, "stale": True, **asked[src["id"]]})
