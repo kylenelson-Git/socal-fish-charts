@@ -117,7 +117,7 @@ async def main():
         sq = [[0, 0], [0, 1], [1, 1], [1, 0]]
         r = await pg.evaluate(f"(sq => [{N}.inRing(sq, .5, .5), {N}.inRing(sq, 1.5, .5), {N}.inRing(sq, .5, -.01), {N}.inRing(sq, .999, .999)])", sq); check('inRing on a square', r == [True, False, False, True], r)
         # --- seasons by date. 2026 rules end with Dec 31 Pacific time (08:00 UTC on Jan 1)
-        r = await pg.evaluate(f"['2026-12-31T20:00:00Z', '2027-01-01T07:59:00Z', '2027-01-01T08:00:01Z', '2027-01-15T20:00:00Z'].map(d => {N}.inSeason2026(new Date(d)))"); check('2026 season boundary', r == [True, True, False, False], r)
+        r = await pg.evaluate(f"['2026-12-31T20:00:00Z', '2027-01-01T07:59:59.500Z', '2027-01-01T08:00:01Z', '2027-01-15T20:00:00Z'].map(d => {N}.inSeason2026(new Date(d)))"); check('2026 season boundary', r == [True, True, False, False], r)
         # 2027: boats are closed for rockfish and lingcod Jan 1–Mar 31 (NOAA's 2027–28 rule and CDFW's standing season) and for sheephead
         # Jan 1 through February (14 CCR 28.26). Midnight Pacific is 08:00 UTC in winter and 07:00 UTC from mid-March.
         for fish, when, want in (('Rockfish', '2027-03-31T20:00:00Z', True), ('Rockfish', '2027-04-01T06:59:00Z', True), ('Rockfish', '2027-04-01T07:00:01Z', False), ('Lingcod', '2027-02-10T20:00:00Z', True),
