@@ -182,6 +182,24 @@ async def main():
             ctx, pg, errs = await page(); await pick(pg, "Sat"); await slide(pg, 16); await pg.evaluate("document.querySelector('#planCurrents').click()"); s = await st(pg, 500)
             check("so_does_trip_plans_way_to_the_currents", not s["open"] or (s["kind"] == "now" and s["name"] == "Now" and s["s"]["v"] == 12), [s["open"], s["kind"], s["name"], s["s"]]); await close(ctx, "shownow_plan", errs)
 
+        # a course running: opening the days moves the map so the boat and its target stand clear of them, and closing them puts it back
+        async def course():
+            SEE = "(() => { const L_ = sfcT.map, m = L_.getContainer().getBoundingClientRect(), at = (a, o) => { const p = L_.latLngToContainerPoint([a, o]); return [p.x + m.left, p.y + m.top]; }, over = ['#wbShelf', '#difDays', '#views', '#navbar', '#navBack', '#navFull', '#low', '#stamp', '#btnFc', '#curDay', '#tempsDay', '#btnCur', '#btnTemps'].map(q => [q, document.querySelector(q)]).filter(x => x[1] && x[1].getClientRects().length).map(x => [x[0], x[1].getBoundingClientRect()]), under = p => over.filter(([, b]) => p[0] > b.left - 8 && p[0] < b.right + 8 && p[1] > b.top - 8 && p[1] < b.bottom + 8).map(x => x[0]).concat(p[0] < 8 || p[0] > innerWidth - 8 || p[1] < 8 || p[1] > innerHeight - 8 ? ['off the screen'] : []), c = L_.getCenter(); return { boat: under(at(33.40, -117.95)), to: under(at(33.2, -118.2)), view: [+c.lat.toFixed(4), +c.lng.toFixed(4), L_.getZoom()] }; })()"
+            for vp, full in (((320, 568), True), ((375, 667), True), ((390, 844), True), ((390, 844), False), ((844, 390), True)):
+                k = f"course_{vp[0]}x{vp[1]}{'' if full else '_panel'}"; ctx, pg, errs = await page(vp, days=False); await goto(ctx, pg); await panel(pg, False)
+                if full: await pg.click("#navFull"); await pg.wait_for_timeout(400)
+                # as someone looks at a trip: the boat low on the screen, where the days will open
+                await pg.evaluate("([w, h]) => { const m = sfcT.map, z = m.getZoom(), p = m.project([33.40, -117.95], z); m.setView(m.unproject(p.subtract([w * .4, h * .62]).add([w / 2, h / 2]), z), z, { animate: false }); }", list(vp)); await pg.wait_for_timeout(300)
+                was = await pg.evaluate(SEE); await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000); await pg.wait_for_timeout(500); v = await pg.evaluate(SEE)
+                check(f"{k}_the_boat_stays_in_view", not v["boat"], [was, v]); check(f"{k}_and_never_closer_than_it_was", v["view"][2] <= was["view"][2], [was["view"], v["view"]])
+                await pick(pg, "Sat"); await slide(pg, 16); v = await pg.evaluate(SEE); check(f"{k}_and_at_an_hour_ahead", not v["boat"], v); await pg.screenshot(path=f"{OUT}/{k}.png")
+                await pg.click("#curDay"); await pg.wait_for_timeout(400); s = await pg.evaluate(SEE); check(f"{k}_the_map_goes_back_as_it_was", s["view"][2] == was["view"][2] and all(abs(a - b) < .006 for a, b in zip(s["view"][:2], was["view"][:2])), [was["view"], s["view"]])   # (two pixels: Leaflet rounds a view to whole ones)
+                # a map moved by hand meanwhile is left alone
+                await pg.click("#curDay"); await pg.wait_for_timeout(500); await pg.evaluate("void sfcT.map.panBy([60, 40], { animate: false })"); await pg.wait_for_timeout(200); a = await pg.evaluate(SEE); await pg.click("#wbShelf .hr button[data-hr='1']"); await pg.wait_for_timeout(300); await pg.click("#curDay"); await pg.wait_for_timeout(400); b2 = await pg.evaluate(SEE)
+                check(f"{k}_a_map_moved_by_hand_stays", a["view"] == b2["view"], [a["view"], b2["view"]]); await close(ctx, k, errs)
+            ctx, pg, errs = await page((320, 568), days=False); a = await pg.evaluate(SEE); await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000); await pg.wait_for_timeout(400)
+            check("no_course_no_move", (await pg.evaluate(SEE))["view"] == a["view"], a); await close(ctx, "no_course", errs)
+
         # the open key never lies over the open shelf
         async def keyclear():
             for vp, cross in (((320, 568), False), ((320, 568), True), ((320, 580), False), ((320, 580), True), ((360, 640), True), ((375, 667), True), ((390, 844), True)):
@@ -234,11 +252,11 @@ async def main():
                 on = await pg.evaluate("document.body.classList.contains('navigating') && !document.body.classList.contains('navdash') || document.body.className"); check(f"goto_{z}_is_on", on is True, on)
                 await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000); s = await pick(pg, "Sat"); s = await step(pg, 1)
                 check(f"goto_{z}_fits", s["open"] and s["name"] == "3 PM" and at(s) == "Sat 3 PM" and not s["cut"] and not s["out"] and bool(s["s"]) == (z == "390"), [s["name"], at(s), s["cut"], s["out"], s["s"], s["shelf"]]); await pg.screenshot(path=f"{OUT}/goto-{z}.png"); await close(ctx, f"goto_{z}", errs)
-        jobs_ = {f.__name__: f for f in (off, hours, today, keys, place, without, clocks, repeated, joined, nav, turn, shownow, keyclear)}
+        jobs_ = {f.__name__: f for f in (off, hours, today, keys, place, without, clocks, repeated, joined, nav, turn, shownow, course, keyclear)}
         only = [x for x in os.environ.get('ONLY', '').split(',') if x]
         for f in [jobs_[x] for x in only] if only else []: await f()
         if only: await b.close(); return
-        await asyncio.gather(off(), hours(), today()); await asyncio.gather(keys(), place(), without()); await clocks(); await repeated(); await joined(); await nav(); await turn(); await shownow(); await keyclear()
+        await asyncio.gather(off(), hours(), today()); await asyncio.gather(keys(), place(), without()); await clocks(); await repeated(); await joined(); await nav(); await turn(); await shownow(); await course(); await keyclear()
         jobs = [(z, k) for z in SIZES for k in LOOKS if k == "day" or z in ("320", "390")]
         for i in range(0, len(jobs), 3): await asyncio.gather(*[fits(*j) for j in jobs[i:i + 3]])
         await b.close()

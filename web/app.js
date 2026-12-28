@@ -4505,7 +4505,7 @@ async function pickDay(of, iso, part) {   // iso: null for Latest or Now; part: 
     if (q) setAhead(iso, q);
     else if (temps && (!iso || iso <= laDay(new Date()))) { if (!iso || iso === chart) await setDay(null); else { apply(); const h = HIST || await loadHist(); if (late()) return; const k = h ? h.days.findIndex(d => d.day === iso) : -1; if (k >= 0) await setDay(k); } if (late()) return; }
   }
-  apply(); hud(); refreshTappedCurrent(); shelfUI();
+  apply(); hud(); refreshTappedCurrent(); shelfUI(); shelfCourse();
 }
 function tempsSet(on) {
   if (S.mode === 'wind') { S.wxTemps = on; if (on && S.ov === 'none') S.ov = 'temp'; return; }
@@ -4535,6 +4535,22 @@ async function shelf(of) {   // one at a time; the days that need a file show on
   if (of === 'cur' && !PAST && !pastBad) { shelfSays = 'Loading the days before…'; shelfUI(); await loadPast(); if (shelfOf !== of) return; shelfSays = ''; }
   shelfUI(); if (of && (document.activeElement === $('#tempsDay') || document.activeElement === $('#curDay'))) ($('#wbShelf .on') || $('#wbShelf button')).focus({ preventScroll: true });
   if (!of && was && $('#wbShelf').contains(document.activeElement)) $(was === 'temps' ? '#tempsDay' : '#curDay').focus();
+  shelfCourse();
+}
+// With a course running, the currents' open days never lie on the boat: the map moves, and goes out if it must, so the boat and the target it showed stand in the open part.
+// Closing them puts it back. A map someone has moved since is left alone, and so is one that showed neither under them.
+let shelfView = null;   // { at: the view the days left, was: the one from before they moved it }
+function shelfCourse() {
+  const view = () => ({ c: map.getCenter(), z: map.getZoom() }), same = v => v.z === map.getZoom() && map.latLngToContainerPoint(v.c).distanceTo(map.latLngToContainerPoint(map.getCenter())) < 3;
+  if (!CFG.hourBars || shelfOf !== 'cur' || !navTo || !navFix) { const v = shelfView; shelfView = null; if (v && v.was && navTo && same(v.at)) map.setView(v.was.c, v.was.z, { animate: false }); return; }
+  if (!shelfView) shelfView = { at: view(), was: null }; else if (!same(shelfView.at)) return;
+  const m = map.getContainer().getBoundingClientRect(), T = L.latLng(navTo.lat, navTo.lon), on = map.getBounds();
+  const over = ['#wbShelf', ...(shelfView.was ? ['#difDays', '#views'] : [])].map(q => $(q).getBoundingClientRect()).filter(b => b.height);   // (once it has moved: the key grows by a line at an hour ahead)
+  const under = ll => { const p = map.latLngToContainerPoint(ll), x = p.x + m.left, y = p.y + m.top; return over.some(b => x > b.left - 14 && x < b.right + 14 && y > b.top - 14 && y < b.bottom + 14); };
+  if (!on.contains(navFix.ll) || !(under(navFix.ll) || (on.contains(T) && under(T)))) return;
+  const was = shelfView.was || view(), z = Math.floor(was.z), only = L.latLngBounds([navFix.ll, navFix.ll]);
+  navFrame(on.contains(T) ? L.latLngBounds([navFix.ll, T]) : only, true, z); if (map.getZoom() < z - 1) navFrame(only, true, z);   // (a long trip in a small gap: the boat, near enough to read the arrows)
+  shelfView = { at: view(), was };
 }
 // what the arrows with no hour picked are: the radar the app may use and its own day (after midnight that's still yesterday; the older one, when the two radars differ), a depth from the model, or the average
 // With CFG.nowEst: what the arrows are carried from, what the key says of them, and the last reading's own hours. Near shore is the 2 km radar's water, offshore the 6 km one's
@@ -4592,7 +4608,7 @@ function hourSlide(hs, i) {
   return `<div class="hr slide"><button type="button" data-hr="-1" aria-label="Earlier hour"${i > 0 ? '' : ' disabled'}>‹</button><div class="hrmid"><span class="hrname" role="status">${esc(hourName())}</span><input type="range" id="hrSlide" min="0" max="${n}" step="1" value="${slot[Math.max(0, i)]}" aria-label="Hour of the day" aria-valuetext="${esc(hourSays())}" style="--a:${slot[0] ? x(slot[0]) : '0%'};--b:${slot[slot.length - 1] < n ? x(slot[slot.length - 1]) : '100%'}"><div class="hrmarks" aria-hidden="true">${mark(0, '12 AM')}${mark(6, '6')}${mark(12, 'Noon')}${mark(18, '6')}${mark(23, '11 PM')}</div></div><button type="button" data-hr="1" aria-label="Later hour"${i >= 0 && i < hs.length - 1 ? '' : ' disabled'}>›</button></div>`;
 }
 function hourGo(t) {   // the arrows, the strip and the button go to that hour of the day shown; null: Now
-  if (!t || !curSel || laDay(new Date(t)) !== curDayNow()) dayPick++; curRead = null; curSel = t ? { k: t > Date.now() ? 'fc' : 'past', t } : null; if (t) S.curDepth = 0; hourTemps(t); apply(); hud(); refreshTappedCurrent();
+  if (!t || !curSel || laDay(new Date(t)) !== curDayNow()) dayPick++; curRead = null; curSel = t ? { k: t > Date.now() ? 'fc' : 'past', t } : null; if (t) S.curDepth = 0; hourTemps(t); apply(); hud(); refreshTappedCurrent(); shelfCourse();
 }
 // The predicted temperatures go along: the morning map before 10 AM, the afternoon one from 10 AM, or the one that day has, always under its own hours' name.
 // A day with neither leaves the temperatures as they were, and Now is today's map.
@@ -10317,21 +10333,21 @@ function onNavFix(p) {
 }
 // The boat and the target together, once per trip, in the open part of the map: every gap the panel, the label, the buttons and the bottom rows leave is tried,
 // and the one that shows them closest wins. Held sideways or on a small phone the big panel leaves little, and padding by its height put both off the screen.
-function navFrame(bounds, acts = true) {   // acts: clear of the two buttons as well
-  const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), over = ['#navbar', acts && '#ndAct', '#navFull', '#navBack', '#stamp', '#brandHome', '#views', '#recPill', '#wxBar', '#low'].map(q => q && $(q)).concat($$('#tools button, #lowLeft .wb, #btnFc, #fcNow, #fcRow')).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(b => b.width && b.height);
+function navFrame(bounds, acts = true, top = 13) {   // acts: clear of the two buttons as well; top: no closer than this
+  const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), over = ['#navbar', acts && '#ndAct', '#navFull', '#navBack', '#stamp', '#brandHome', '#views', '#recPill', '#wxBar', '#low', CFG.hourBars && '#wbShelf', CFG.hourBars && '#difDays'].map(q => q && $(q)).concat($$('#tools button, #lowLeft .wb, #btnFc, #fcNow, #fcRow')).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(b => b.width && b.height);
   let rooms = [{ l: m.left, t: m.top, r: m.right, b: m.bottom }];
   for (const k of over) { rooms = rooms.flatMap(o => k.left < o.r && k.right > o.l && k.top < o.b && k.bottom > o.t ? [{ ...o, b: k.top }, { ...o, t: k.bottom }, { ...o, r: k.left }, { ...o, l: k.right }].filter(x => x.r - x.l > 48 && x.b - x.t > 48) : [o]);
     rooms = rooms.filter((a, i) => !rooms.some((c, n) => n !== i && c.l <= a.l && c.t <= a.t && c.r >= a.r && c.b >= a.b && (n < i || c.l < a.l || c.t < a.t || c.r > a.r || c.b > a.b))); }
   const lim = map.options.maxBounds && L.latLngBounds(map.options.maxBounds), ends = [bounds.getSouthWest(), bounds.getNorthWest(), bounds.getNorthEast(), bounds.getSouthEast()];
-  for (const edge of [26, 14, 4]) for (let z = 13; z >= map.getMinZoom(); z--) {   // clear of the edges by the boat's own size, or by less where that's all there is
+  for (const edge of [26, 14, 4]) for (let z = top; z >= map.getMinZoom(); z--) {   // clear of the edges by the boat's own size, or by less where that's all there is
     const px = ends.map(p => map.project(p, z)), w = px[2].x - px[0].x, h = px[0].y - px[2].y, mid = L.point((px[0].x + px[2].x) / 2, (px[0].y + px[2].y) / 2), fits = [];
     for (const o of rooms) { if (w > o.r - o.l - 2 * edge || h > o.b - o.t - 2 * edge) continue;
       const want = map.unproject(mid.subtract(L.point((o.l + o.r) / 2 - m.left, (o.t + o.b) / 2 - m.top)).add(size.divideBy(2)), z), c = lim ? map._limitCenter(want, z, lim) : want, off = map.project(c, z).subtract(size.divideBy(2));   // (the map stops at its own edges: where the points really land is what counts)
       if (px.every(q => q.x - off.x >= o.l - m.left + edge - 1 && q.x - off.x <= o.r - m.left - edge + 1 && q.y - off.y >= o.t - m.top + edge - 1 && q.y - off.y <= o.b - m.top - edge + 1)) fits.push({ c, area: (o.r - o.l) * (o.b - o.t) }); }
     if (fits.length) { map.setView(fits.sort((a, b) => b.area - a.area)[0].c, z, { animate: false }); return; }
   }
-  if (acts) { navFrame(bounds, false); return; }   // a long trip on a phone: clear of the panel, though an end may lie under the buttons
-  map.fitBounds(bounds, { padding: [30, 30], maxZoom: 13, animate: false });   // no gap holds both: at least the whole screen does
+  if (acts) { navFrame(bounds, false, top); return; }   // a long trip on a phone: clear of the panel, though an end may lie under the buttons
+  map.fitBounds(bounds, { padding: [30, 30], maxZoom: top, animate: false });   // no gap holds both: at least the whole screen does
 }
 // N2 (Dec 24): under way, time to go and arrival show only while the distance is really closing. Not moving, they are what the trip would take at the cruising speed, and say so
 const navVmg = rel => rel == null ? null : navFix.sog * Math.cos(rel * Math.PI / 180);   // how fast the distance is closing, in knots; rel: how far the spot is off the boat's course
