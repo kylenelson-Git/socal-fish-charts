@@ -19,7 +19,8 @@ ORIGIN = "http://127.0.0.1:8796/"
 FIXED = datetime(2026, 12, 26, 22, 51, tzinfo=timezone.utc)
 DAY, NOW = FIXED.date().isoformat(), FIXED.isoformat()
 DATA = {
-    "spots": {"ports": [{"n": "Fixture Harbor", "lat": 33.22, "lon": -117.78, "z": ["PZZ740"]}], "spots": []},
+    "spots": {"ports": [{"n": "Fixture Harbor", "lat": 33.22, "lon": -117.78, "z": ["PZZ740"]},
+                        {"n": "Other Harbor", "lat": 33.12, "lon": -117.58, "z": ["PZZ740"]}], "spots": []},
     "app": {
         "v": 1, "built": NOW, "asof": NOW,
         "grid": {"lat0": 30, "lon0": -120, "res": 1, "nx": 7, "ny": 6},
@@ -803,7 +804,7 @@ async def hiding(context, bad):
         check("Hidden: typing a bait suggests none typed before" if hidden else "Shown again, the baits typed before are suggested", said == ([] if hidden else ["Made-up bait", "Made-up method"]), said)
         await b.locator('#lfSpecies [data-s="Halibut"]').first.click()
         await b.wait_for_selector("#svUndo:visible")
-        row = max(await b.evaluate(ALL), key=lambda x: x["t"])
+        row = [x for x in await b.evaluate(ALL) if x["species"] == "Halibut"][0]
         want = ("Halibut", "", "") if hidden else ("Halibut", "Mackerel", "Drift")
         check("One tap while hidden saves no bait from an earlier catch" if hidden else "Shown again, one tap brings the bait along", (row["species"], row["bait"], row["method"]) == want, row)
         await b.wait_for_timeout(700)
@@ -818,6 +819,92 @@ async def hiding(context, bad):
     await b.close()
 
 
+async def asleep(context, bad):
+    """Home port and boat speed when one window slept through the other's change; what another site hears about it, and about a catch taken away."""
+    errors = []
+    a = await open_page(context, errors)
+    b = await open_page(context, errors)
+    state = "() => { const s = JSON.parse(localStorage.getItem('sfc.state')); return [s.port, s.speed, !!localStorage.getItem('sfc.portSet'), sfcT.S.port, sfcT.S.speed]; }"
+    pick = "async i => { document.querySelector('#portBtn').click(); await new Promise(ok => setTimeout(ok, 300)); document.querySelector(`#portList [data-i='${i}']`).click(); await new Promise(ok => setTimeout(ok, 700)); }"
+    speed = "v => { const e = document.querySelector('#setKn'); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); }"
+
+    def check(name, ok, info=None):
+        print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {info!r}"[:600]))
+        if not ok:
+            bad.append(name)
+
+    async def heard(page):
+        return await page.evaluate("() => window.heard.splice(0)")
+
+    for page in (a, b):
+        await page.evaluate("() => { window.heard = []; sfcDoor.on('saved', x => { heard.push([x.kind, x.id, x.act]); }); if (!document.querySelector('#home').checkVisibility()) document.querySelector('.hbar [data-bar=home]')?.click(); }")
+    await a.evaluate(pick, 1)
+    await a.evaluate(speed, 26)
+    await b.wait_for_timeout(700)
+    check("Awake, the other window takes in the port and the speed", (await b.evaluate(state)) == [1, 26, True, 1, 26], await b.evaluate(state))
+    check("One word each to another site, from the window that was used", [await heard(a), await heard(b)] == [[["setting", "port", "change"], ["setting", "speed", "change"]], []])
+    await b.evaluate("window.asleep = true")
+    await a.evaluate(pick, 0)
+    await a.evaluate(speed, 32)
+    await heard(a)
+    was = await b.evaluate(state)
+    assert was[3:] == [1, 26], was
+    await b.evaluate(pick, 1)
+    said = await b.evaluate("() => { const t = document.querySelector('#toast'); return t.hidden ? '' : t.innerText; }")
+    now = await b.evaluate(state)
+    check("A port picked again after sleeping holds, without a warning", now[:4] == [1, 32, True, 1] and "couldn" not in said, [now, said])
+    check("and another site hears of it", ["setting", "port", "change"] in await heard(b))
+    await a.wait_for_timeout(700)
+    await b.evaluate("window.asleep = true")
+    await a.evaluate(speed, 40)
+    await b.evaluate("sfcT.S.speed = 32")
+    await b.evaluate(speed, 32)
+    now = await b.evaluate(state)
+    check("A speed typed again after sleeping holds", now[:2] == [1, 32] and now[4] == 32, now)
+    await b.wait_for_timeout(700)
+    check("and stays", (await b.evaluate(state))[1] == 32 and (await a.evaluate(state))[1] == 32, await a.evaluate(state))
+
+    # a no-bite day and a catch taken away again: told once each, and not at all when another window's change keeps it
+    await b.evaluate("window.asleep = false")
+    await a.evaluate("""() => new Promise(resolve => { const o = indexedDB.open('sfc'); o.onsuccess = () => {
+        const tx = o.result.transaction('log', 'readwrite'); tx.objectStore('log').clear(); tx.oncomplete = () => { o.result.close(); resolve(); }; }; })""")
+    await a.evaluate("async () => { await sfcT.catchPlace.reload(); document.querySelector('#tiles [data-go=log]').click(); }")
+    for changed in (False, True):
+        await heard(a)
+        await a.evaluate("document.querySelector('#hlogNoBite').click()")
+        await settle(a)
+        await a.evaluate("document.querySelector('#lfAfter [data-a=\"Halibut\"]').click()")
+        await a.click("#lfSave")
+        await a.wait_for_selector("#logForm", state="hidden", timeout=20000)
+        row = (await a.evaluate(ALL))[0]
+        if changed:
+            await b.evaluate(LOG, dict(row, notes="Late edit"))
+        await undo(a)
+        told = [x for x in await heard(a) if x[2] != "change"]
+        check("Undo kept back tells of no delete" if changed else "A no-bite day and its Undo are told once each",
+              told == [["catch", row["id"], "add"]] + ([] if changed else [["catch", row["id"], "delete"]]), told)
+    for changed in (True, False):
+        await a.evaluate(LOG, CATCH)
+        await edit(a)
+        await settle(a)
+        if changed:
+            await b.evaluate(LOG, dict(CATCH, notes="Late edit"))
+        await heard(a)
+        await a.evaluate("() => { const d = document.querySelector('#lfDelete'); d.click(); d.click(); }")
+        await a.wait_for_function(ANSWERED)
+        await a.wait_for_timeout(300)
+        told = await heard(a)
+        check("Delete waiting for an answer tells of nothing" if changed else "Delete is told once", told == ([] if changed else [["catch", "a1", "delete"]]), told)
+        if changed:
+            await settle(a)
+            await a.click("#lfAskNew")
+            await a.wait_for_selector("#logForm", state="hidden")
+    if errors:
+        bad.append(errors)
+    await a.close()
+    await b.close()
+
+
 async def main(options):
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=options.chromium, args=["--disable-background-networking"])
@@ -826,6 +913,7 @@ async def main(options):
                                                 has_touch=True, service_workers="block", reduced_motion="reduce",
                                                 timezone_id="America/Los_Angeles")
             await context.route("**/*", serve)
+            await context.add_init_script("addEventListener('storage', e => { if (window.asleep) e.stopImmediatePropagation(); }, true);")
             await context.add_init_script("""for (const [k,v] of Object.entries({
                 test: 1, ver: '9.9.9', portSet: 1, tipsSeen: 1, state: {port: 0, screen: 'day'},
                 marks: [{id: 'm1', name: 'Made-up Reef', lat: 33.2, lon: -117.9, type: 'reef', t: '2026-09-01T15:00:00Z'}]
@@ -835,6 +923,7 @@ async def main(options):
             await taking_away(context, bad)
             await choosing(context, bad)
             await hiding(context, bad)
+            await asleep(context, bad)
             assert not bad, bad
         finally:
             await browser.close()

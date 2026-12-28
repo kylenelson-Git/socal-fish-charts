@@ -315,7 +315,9 @@ async def main():
         ctx, pg, errs = await page(aborts=("**/data/app.json*",), ready=False, wait=6000)
         await pg.evaluate("location.hash = '#plan'"); await pg.wait_for_timeout(800)
         C = {c["k"]: c for c in await pg.evaluate(CARDS)}
-        check("when_todays_data_fails_the_page_says_so_and_still_opens", await pg.evaluate("!document.querySelector('#hpage').hidden") and "Couldn’t load today’s data" in C["now"]["sum"] and "Map not saved" in C["offline"]["sum"], {k: C[k]["sum"] for k in C})
+        check("when_todays_data_fails_the_page_says_so_and_still_opens", await pg.evaluate("!document.querySelector('#hpage').hidden") and "Couldn’t load today’s data" in C["chart"]["sum"] and "Map not saved" in C["offline"]["sum"], {k: C[k]["sum"] for k in C})
+        # only the day's water is missing: what comes from elsewhere is there, and nothing says "didn't load" that wasn't asked for
+        check("and_what_doesnt_need_it_is_there", re.search(r"WIND .*\d KN.*WATER [\d.]+°", C["now"]["sum"]) and re.search(r"\d", C["tides"]["sum"]) and all("didn’t load" not in C[k]["sum"] for k in ("tides", "bait", "counts")), {k: C[k]["sum"] for k in C})
         await ctx.close()
         ctx, pg, errs = await page(at=FIX + datetime.timedelta(hours=5), extra="")   # the same data, 5 hours later: the buoys' readings are old
         old = int((T0 + 5 * 3600 - 13 * 3600) * 1000)
