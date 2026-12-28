@@ -551,6 +551,26 @@ async def plan_takes_the_newest(ctx):   # a rougher forecast that comes while th
     await expect(pg, "a plan is finished on the newest forecast", "Math.round(w.plan.fresh.wx.hi)===33 && /33/.test(document.querySelector('#planOut').innerText)")
 
 
+async def early_refresh(ctx):   # Refresh tapped while the first chart is still coming: its forecast was checked, and it says so
+    let = asyncio.Event()
+    async def slow(r):
+        await let.wait()
+        await r.continue_()
+    await ctx.route("**/data/app.json*", slow)
+    opening = asyncio.create_task(open_page(ctx))
+    while not ctx.pages or not ctx.pages[0].url.startswith(BASE):
+        await asyncio.sleep(.05)
+    pg = ctx.pages[0]
+    await until(pg, "!!window.sfcT && !sfcT.D && !!document.querySelector('[data-refresh]').onclick")
+    await pg.evaluate("document.querySelector('[data-refresh]').click()")
+    await pg.wait_for_timeout(300)
+    let.set()
+    await opening
+    await until(pg, "!w.busy")
+    await expect(pg, "a Refresh before the chart is up says the forecast was checked", "/forecasts[^.]*checked just now/.test(text('toast')) && !/Couldn’t check[^.]*forecasts/.test(text('toast'))")
+    await expect(pg, "and the forecast was asked for twice at the most", "net.count('/gridpoints/')<=2")
+
+
 async def words(ctx):
     pg = await ready(ctx)
     await pg.evaluate("net.status.gridpoints=500;w.loadForecast(true)")
@@ -565,7 +585,7 @@ async def main():
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
         for scenario, *args in [(sharing,), (timing,), (warnings,), (retry, 403), (retry, 429),
-                                (paused,), (limits,), (clocks,), (addresses,), (age,), (normal,), (weak,), (late_address,), (stuck,), (plan_waits,), (plan_takes_the_newest,), (words,)]:
+                                (paused,), (limits,), (clocks,), (addresses,), (age,), (normal,), (weak,), (late_address,), (stuck,), (plan_waits,), (plan_takes_the_newest,), (early_refresh,), (words,)]:
             ctx = await browser.new_context(service_workers="block", timezone_id="America/Los_Angeles",
                                             viewport={"width": 390, "height": 844}, is_mobile=True)
             await ctx.route("**/*", route)

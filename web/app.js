@@ -12747,7 +12747,9 @@ function retryDay() {
 }
 document.addEventListener('visibilitychange', retryDay);
 // everything that needs the harbors but not the day's water
+let othersIn = false;
 function loadOthers(refresh) {
+  othersIn = true;
   const wet = [loadCurrents(), loadNow()], forecast = loadForecast(refresh); loadTides(); loadCatches(); farAgain();
   // a catch's readings wait for the day's water, unless it isn't included at all
   if (D || noSea()) { wetGo(wetIn = soon(Promise.allSettled(wet), 45000)); wetIn.then(() => { wetHere = true; if (form && !form.fast) refreshCond(); pendFinish(); }); }
@@ -12802,12 +12804,13 @@ async function load({ refresh = false, automatic = false, again = null } = {}) {
   } catch (e) {
     console.error(e); if (mine && (drew || !D)) chartAsking = chartDue = false; if (mine && document.body.dataset.ready !== '1') { clearTimeout(slow); D = null; return load({ refresh, automatic, again: ask }); }
     chartIn(); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
+    D = null;   // (a chart that couldn't be drawn is no chart: the site is asked again below)
     retry = !D && !noSea();
     loadBad = true; wetGo();
     if (!CH) chartAlone();
     // The harbor list and the chart can arrive in either order. Neither holds up the warning.
     harbors.then(b => {
-      if (D || harborsIn) return;
+      if (D || othersIn) return;
       setHarbors(b); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); planFormUI(); computeRange(); apply(); drawBorder(); redrawChartReadout(); loadOthers(false);
       homeHook('ready');
     }).catch(err => console.warn('spots.json', err));
@@ -12849,11 +12852,12 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
   if (!D) {   // v0.18.4: the first load failed: try it again (this used to answer "Up to date"). Only the site's own answer counts, not the chart kept on the phone
     const t0 = Date.now(), auto = dayRetry, { forecast: own } = await (auto || load({ refresh: !!all })) || {};
     while (D && chartAsking && !chartHeld) await nap(200);
-    const forecast = auto && all ? await loadForecast(true) : own, fresh = !!D && chartOkAt >= t0;   // (the retry nobody asked for doesn't wait for its forecast; a request still out is shared)
+    const forecast = all && (auto || !own) ? await loadForecast(true) : own, fresh = !!D && chartOkAt >= t0;   // (the retry nobody asked for doesn't wait for its forecast, and an opening that got through first has its own; a request still out is shared)
     return { fresh, ok: fresh || !!noSea(), warnings: await warnings, forecast };
   }
   const forecast = all && loadForecast(true);
-  lastRefresh = Date.now(); chartN++; const { fresh, ok } = await chartAsk().then(chartFrom).then(chartNew).catch(e => ({ fresh: false, ok: !!e.no }));   // (offline: keep what we have)
+  lastRefresh = Date.now(); const n = ++chartN, { fresh, ok } = await chartAsk().then(chartFrom).then(chartNew).catch(e => ({ fresh: false, ok: !!e.no }));   // (offline: keep what we have)
+  if (!ok) chartLater(n, 0);   // (this asking took the place of one that would have tried again)
   if (!chartHeld) chartAsked();
   await Promise.all([loadNow(), loadCurrents(), warnings || loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
   return { fresh, ok, warnings: await warnings, forecast: await forecast };
