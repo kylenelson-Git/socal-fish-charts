@@ -9479,21 +9479,31 @@ const dataToBlob = s => { const c = s.indexOf(','), type = (/^data:([^;,]+)/.exe
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type }); };
 const nOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;   // "1 route", "2 routes"
 const backupText = (log, photos) => JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(tracks), log, photos, ...groupsOut() });
+let bkMax = 300e6;   // the biggest file a restore takes, in bytes, so also the biggest a backup makes
 async function backupAll() {
   toast('Building your backup…', 0);
   let log; const photos = {}; await tracksReady; if (tracksFail) await (tracksReady = tracksLoad());
   const okT = await tracksNow() || NATIVE, okL = await logSettled();   // (the iPhone app has only the one copy open)
-  const part = [tracksFail || !okT || (NATIVE && (!(await mirrorFill()) || fillGave)) ? 'Some of your saved tracks couldn’t be opened and aren’t in it.' : '', okL ? '' : `${LOG_PART}, so some catches or photos aren’t in it.`].filter(Boolean).join(' ');   // everything else is backed up, and it says so
+  let part = [tracksFail || !okT || (NATIVE && (!(await mirrorFill()) || fillGave)) ? 'Some of your saved tracks couldn’t be opened and aren’t in it.' : '', okL ? '' : `${LOG_PART}, so some catches or photos aren’t in it.`].filter(Boolean).join(' ');   // everything else is backed up, and it says so
   try { log = await DB.all(); } catch (e) { toast('⚠️ Couldn’t read your catch log, so no backup was made. ' + (unsaved.size ? 'Keep the app open and try once more.' : 'Close the app, open it again and try once more.'), 9000); return; }   // v0.18.4: never a "saved" backup that's missing the log
-  for (const e of log) if (e.photo) { const b = await DB.photo(e.photo).catch(() => null); if (b) photos[e.photo] = await blobToData(b); }
+  // the newest catches' photos first: what doesn't fit in one file any more is the oldest ones', and each that's left out is counted and said
+  let room = bkMax - new Blob([backupText(log, {})]).size, unread = 0, gone = 0, over = 0; const huge = room < 0;
+  for (const e of log.filter(e => e.photo).sort((a, b) => Date.parse(b.t) - Date.parse(a.t))) if (!Object.hasOwn(photos, e.photo)) try {
+    const b = await DB.photo(e.photo); if (!b) { gone++; continue; }
+    if ((room -= Math.ceil(b.size / 3) * 4 + b.type.length + e.photo.length + 20) < 0) { over++; room = 0; continue; }   // (as text in the file, a photo takes a third more)
+    photos[e.photo] = await blobToData(b);
+  } catch (err) { unread++; }
+  const isnt = n => n === 1 ? 'isn’t' : 'aren’t', out = (n, why) => n ? `${nOf(n, 'photo')} ${why} and ${isnt(n)} in it.` : '';
+  part = [part, out(unread, 'couldn’t be read'), huge ? 'This file is too big for the app to open again: delete some old tracks, then back up once more.' : ''].filter(Boolean).join(' ');
+  const less = [out(gone, `${gone === 1 ? 'is' : 'are'} no longer on this phone`), out(over, `of your oldest catches ${over === 1 ? 'doesn’t' : 'don’t'} fit in one file`)].filter(Boolean).join(' ');   // nothing to be done about these: the backup is as good as it can be
   const name = `saltwater-dashboard-backup-${laDay(new Date())}.json`, text = backupText(log, photos);
   const counts = `${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(tracks.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}`;
   $('#toast').hidden = true;
   if (!NATIVE) {   // phones: the share menu (Save to Files for iCloud Drive or Google Drive, the Drive app, AirDrop) needs a fresh tap
     const file = new File([text], name, { type: 'application/json' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { bkOpen('ready', { file, counts, part }); return; }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { bkOpen('ready', { file, counts, part, less }); return; }
   }
-  if (await download(name, text, 'application/json')) bkDone(counts, part);
+  if (await download(name, text, 'application/json')) bkDone(counts, part, less);
 }
 // ---------- backups to Google Drive, iCloud Drive or Files (the phone's share menu), or a download on a computer ----------
 const BK_DAYS = NATIVE ? 30 : 14;   // the iPhone app also keeps its own saved copy, so it reminds less often
@@ -9508,18 +9518,22 @@ function bkLast() {   // in Mine: when the last backup was, and a button when on
   const b = $('#bkNow'); if (b) b.onclick = backupAll;
 }
 const LOG_PART = 'Your catch log isn’t all back yet from the copy saved inside the app', BK_PART = 'Keep your older backups.';
-function bkDone(counts, part) { if (part) { toast(`⚠️ Backup saved (${counts}). ${part} ${BK_PART}`, 12000); return; } store.set('lastBackup', Date.now()); bkLast(); toast(`Backup saved (${counts}). Keep it somewhere private: it has your exact spots.`, 6000); }
+function bkDone(counts, part, less = '') {   // part: something that may be there the next time, so this one doesn't count as the backup that was due; less: photos that can't be in it
+  if (!part) { store.set('lastBackup', Date.now()); bkLast(); }
+  if (part || less) { toast(`⚠️ Backup saved (${counts}). ${[part, less].filter(Boolean).join(' ')} ${BK_PART}`, 12000); return; }
+  toast(`Backup saved (${counts}). Keep it somewhere private: it has your exact spots.`, 6000);
+}
 function bkOpen(mode, o = {}) {   // the backup is ready: a fresh tap opens the share menu
   bkState = { mode, ...o };
   setIc($('#bkTitle'), '💾 Your backup is ready');
-  $('#bkInfo').textContent = `${o.part ? `${o.part} ${BK_PART} ` : ''}${o.counts} · ${o.file.size < 1048576 ? Math.max(1, Math.round(o.file.size / 1024)) + ' KB' : (o.file.size / 1048576).toFixed(1) + ' MB'}. In the share menu, pick Save to Files (then iCloud Drive or Google Drive) or the Drive app. On a new phone or computer, open it with Settings › Restore a backup.`;
+  $('#bkInfo').textContent = `${o.part || o.less ? `${[o.part, o.less].filter(Boolean).join(' ')} ${BK_PART} ` : ''}${o.counts} · ${o.file.size < 1048576 ? Math.max(1, Math.round(o.file.size / 1024)) + ' KB' : (o.file.size / 1048576).toFixed(1) + ' MB'}. In the share menu, pick Save to Files (then iCloud Drive or Google Drive) or the Drive app. On a new phone or computer, open it with Settings › Restore a backup.`;
   $('#bkCard').hidden = false;
 }
 function bkClose() { $('#bkCard').hidden = true; bkState = null; }
 $('#bkClose').onclick = bkClose;
 $('#bkShare').onclick = async () => {
   const st = bkState; if (!st) return;
-  try { await navigator.share({ files: [st.file], title: st.file.name }); bkClose(); bkDone(st.counts, st.part); }
+  try { await navigator.share({ files: [st.file], title: st.file.name }); bkClose(); bkDone(st.counts, st.part, st.less); }
   catch (e) {
     if (e && e.name === 'AbortError') return;   // the share menu was closed without saving: keep the card
     toast('The share menu didn’t open, so it’s downloading instead.', 4000); $('#bkDown').onclick();
@@ -9527,7 +9541,7 @@ $('#bkShare').onclick = async () => {
 };
 $('#bkDown').onclick = async () => {
   const st = bkState; if (!st) return;
-  bkClose(); if (await download(st.file.name, await st.file.text(), st.file.type)) bkDone(st.counts, st.part);
+  bkClose(); if (await download(st.file.name, await st.file.text(), st.file.type)) bkDone(st.counts, st.part, st.less);
 };
 function bkNudge() {   // once a week while a backup is due: a short note at the top, nothing that covers the map
   bkLast();
@@ -9573,7 +9587,7 @@ const cleanOf = {
 // What came in is counted: added, same (already here), failed (unreadable, or this phone couldn't save it). quiet: no notes of its own, and a file that isn't a backup is an error
 async function restoreFile(file, { groups = true, quiet = false, own = false } = {}) {   // own: the iPhone app's own copy
   const no = (t, ms) => { if (quiet) throw new Error(t); toast(t, ms); }, zero = () => ({ mark: 0, route: 0, track: 0, catch: 0, photo: 0 }), sum = { added: zero(), same: zero(), failed: zero(), groups: 0, full: false }, { added, same, failed } = sum;
-  if (file.size > 300e6) return no('That file is too big to be a backup.');
+  if (file.size > bkMax) return no('That file is too big to be a backup.');
   let d; try { d = JSON.parse(await file.text()); } catch (e) { return no('That isn’t a Saltwater Dashboard backup file.'); }
   if (!d || d.app !== 'socal-fish-charts') return no('That isn’t a Saltwater Dashboard backup file.');   // the id inside stays the old one, so old backups still restore
   if (SITE.edition && d.from !== SITE.edition) groups = false;   // another edition's file: its fishing groups stay out
@@ -9609,10 +9623,11 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
   const ng = sum.groups = groups ? groupsIn(d) : of('groups').filter(keysOk).length;   // (left out: how many the file had)
   drawMarks(); drawSaved(); renderMine(); await loadCatches();
   const short = bad || noPhoto ? ` ⚠️ ${[bad ? nOf(bad, 'catch', 'catches') : '', noPhoto ? nOf(noPhoto, 'photo') : ''].filter(Boolean).join(' and ')} couldn’t be saved. This phone’s storage may be full: free some space and restore the same file again. What’s already here is skipped.` : '';
+  const unsent = failed.photo - noPhoto, miss1 = unsent > 0 ? ` ⚠️ ${nOf(unsent, 'photo')} ${unsent === 1 ? 'wasn’t' : 'weren’t'} in the file, so ${unsent === 1 ? 'its catch' : 'those catches'} came back without ${unsent === 1 ? 'it' : 'them'}.` : '';
   const old = okL || !logGave ? '' : ' ⚠️ The copy of your catch log saved inside the app couldn’t be read, so newer changes may be missing.';
   if (lost && !quiet) toast(`⚠️ ${left.join(', ') || 'Your spots'} couldn’t be brought back: this phone’s storage for the app is full. Free some space and restore the same file again. What’s already here is skipped.`, 12000);
   else if (wait && !quiet) keepSay();
-  else if (!quiet) toast(`Restored ${nOf(added.mark, 'mark')}, ${nOf(added.route, 'route')}, ${nOf(added.track, 'track')} and ${nOf(added.catch, 'catch', 'catches')} (duplicates skipped).${!ng ? '' : groups ? ` ${nOf(ng, 'code group')} came back too.` : ' Groups were left out: rejoin them with the invite link.'}${old}${short}`, old || short ? 12000 : 5000);
+  else if (!quiet) toast(`Restored ${nOf(added.mark, 'mark')}, ${nOf(added.route, 'route')}, ${nOf(added.track, 'track')} and ${nOf(added.catch, 'catch', 'catches')} (duplicates skipped).${!ng ? '' : groups ? ` ${nOf(ng, 'code group')} came back too.` : ' Groups were left out: rejoin them with the invite link.'}${old}${miss1}${short}`, old || miss1 || short ? 12000 : 5000);
   return sum;
 }
 // ---------- connection points: a person's saved things, for the paid parts (the shapes are a backup file's) ----------
@@ -13235,7 +13250,7 @@ if (liveShare) {   // sharing when the app was last closed: carry on until the t
 liveUI();
 if (navTo) { const was = navTo; setTimeout(() => { if (navTo !== was) return; homeHook('show', 'map'); startNav(L.latLng(was.lat, was.lon), was.name, navHid(), false, was); }, 900); }   // keep navigating after the app reopens, unless another course was picked meanwhile
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
-try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => ({ ...NET }), say: (...a) => toast(...a), sayUndo: (...a) => toastUndo(...a), get PIPES() { return PIPES; }, get pipeDrawn() { return pipeDrawn; }, get STRUCT() { return STRUCT; }, structShown: () => map.hasLayer(structL), pipesShown: () => map.hasLayer(pipeL) && pipeDrawn.length > 0, parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
+try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { get bkMax() { return bkMax; }, set bkMax(n) { bkMax = n; }, net: () => ({ ...NET }), say: (...a) => toast(...a), sayUndo: (...a) => toastUndo(...a), get PIPES() { return PIPES; }, get pipeDrawn() { return pipeDrawn; }, get STRUCT() { return STRUCT; }, structShown: () => map.hasLayer(structL), pipesShown: () => map.hasLayer(pipeL) && pipeDrawn.length > 0, parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
   liveSend, livePoll, liveTick, liveStart: (h = 1, n = crews.length) => liveStart(crews.slice(0, n), h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
   tellAt: (la, lo) => crewTellCard(L.latLng(la, lo)),
