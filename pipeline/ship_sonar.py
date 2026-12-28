@@ -28,7 +28,8 @@ Run:  python3 pipeline/ship_sonar.py read [bank ...]     fetches what isn't here
 import concurrent.futures as cf, datetime as dt, json, math, multiprocessing as mp, os, struct, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, warnings, zlib
 import numpy as np
 from scipy.ndimage import binary_closing, binary_dilation, binary_fill_holes, binary_opening, distance_transform_edt as edt, gaussian_filter, label, map_coordinates, median_filter, uniform_filter
-import usgs_depth as U   # (also makes every request polite)
+import usgs_depth as U
+import polite; polite.install()   # our name and contact on every request to NOAA, and each is counted (README, "NOAA requests: the contract")
 from polite import UA     # NOAA's bucket on Amazon gets our name too
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
