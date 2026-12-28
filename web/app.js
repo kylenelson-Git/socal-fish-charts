@@ -7934,8 +7934,13 @@ function wxAsForecast(ll, from = -Infinity, to = Infinity) {   // the plan's fal
 let BAIT = null;
 const baitL = L.layerGroup();
 async function loadBait() {
+  const had = !!BAIT && !baitLink();
   try { BAIT = await sea('bait', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return; }
   if (baitLink()) for (const b of BAIT.barges || []) for (const k of ['bait', 'asof', 'asofIso', 'note']) delete b[k];
+  if (had && baitLink()) {   // the mark came while the app was open: an open card and a plan made with the report let go of it too
+    const open = !$('#baitCard').hidden && baitUp && (BAIT.barges || []).find(b => b.name === baitUp); if (open) baitOpen(open); else baitClose();
+    if (lastPlan || planHeld || planStatus === 'Working it out…') { planHeld = null; invalidateTripPlan('The bait report has changed. Make a new plan.'); homeHook('draw'); }
+  }
   renderBait(); drawBait();
 }
 const baitTxt = b => b.bait && b.bait.length ? b.bait.map(s => s.replace(/(\d)\s*-\s*(\d)/g, '$1–$2').replace(/\b(Sardines?|Anchov(y|ies)|Squid|Mackerel|Smelt|Queenfish|Herring)\b/gi, w => w.toLowerCase())).join(', ') : 'nothing listed';
@@ -7989,9 +7994,10 @@ function baitAsof(b) {   // { txt, old, ago }: old = from an earlier day or more
     ago: old ? (h >= 48 ? `${Math.round(h / 24)} days old. Call first` : h >= 1.5 ? `${Math.round(h)} hours old` : '') : '' };
 }
 let baitAll = false;   // "All bait reports" was tapped: the Today panel lists every barge even when none is near the home port
+let baitUp = null;   // the barge on the card
 function baitClose() { $('#baitCard').hidden = true; }
 function baitOpen(b) {
-  const el = $('#baitCard'), a = baitAsof(b), lines = (b.bait || []).filter(x => typeof x === 'string' && x.trim()).map(baitLine);
+  const el = $('#baitCard'), a = baitAsof(b), lines = (b.bait || []).filter(x => typeof x === 'string' && x.trim()).map(baitLine); baitUp = b.name;
   const miss = !lines.length && !b.asofIso && BAIT.built ? Date.parse(BAIT.built) : NaN;
   $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } $('#landCard').hidden = true; landPort = null; $('#toast').hidden = true;
   el.innerHTML = `<div class="lf-head"><strong><span class="baitsvg" aria-hidden="true">${BAIT_ICON}</span> ${esc(b.name)}</strong><button class="x" type="button" data-bx aria-label="Close bait report">×</button></div>
@@ -12030,6 +12036,7 @@ function crewMemHtml(c, ms) {   // everyone in the group; the leader gets Make l
     + (many ? '<li class="cwmany" hidden><button type="button" class="btn ghost cwrm" id="cwRmMany"></button></li>' : '');   // Dec 23: more than one ticked: out together
 }
 const MEM_CHANGED = 'Someone joined while you were looking, so nobody was removed. Check the list and try again.';
+const crewHeld = () => memTicked().length > 0 || !!$('#cwLeave[data-armed="1"]');   // members ticked, or Leave tapped once (8 seconds): a check that ends meanwhile doesn't draw the card again and take the choice away
 const memTicked = () => $$('#cwMemList [data-pick]:checked').map(x => x.closest('[data-m]'));   // the members the leader has ticked: while there are any, a check doesn't draw the card again
 function crewOpen(id, refresh = true) {
   const c = crews.find(x => x.i === id); if (!c) return;
@@ -12096,7 +12103,7 @@ function crewOpen(id, refresh = true) {
       crewOpen(id, false); renderCrews();
     };
   });
-  if (refresh) crewSync(c, true).then(() => { if (crewView === id && !$('#crewCard').hidden && !memTicked().length) crewOpen(id, false); renderCrews(); drawCrew(); }).catch(e => { if (e.status === 401) crewGone(c); });
+  if (refresh) crewSync(c, true).then(() => { if (crewView === id && !$('#crewCard').hidden && !crewHeld()) crewOpen(id, false); renderCrews(); drawCrew(); }).catch(e => { if (e.status === 401) crewGone(c); });
 }
 async function crewWipe(c, say) {   // Dec 23: deletes this phone's own posts and messages in a group (what it has the delete tokens for; the server's lists say which) -> { done, left, cant }; left: -1 when the group couldn't be read, out: the server doesn't know this phone in it
   const mine = new Map(); let done = 0, left = 0, cant = 0;
@@ -12264,7 +12271,7 @@ async function crewPoll(full = false) {   // full: every post, so deleted ones g
   if (CFG.friends) await friendsCall('synced');   // v0.30: friends' names (and a waiting link that's been accepted), from their member lists when they changed
   renderCrews(); drawCrew();
   if ([...liveCount.entries()].some(([i, k]) => k - (liveOn() && liveShare.to.includes(i) ? 1 : 0) > 0) || liveAll().length) { livePoll(); liveTimerOn(); }
-  if (crewView && !$('#crewCard').hidden && !memTicked().length) crewOpen(crewView, false);
+  if (crewView && !$('#crewCard').hidden && !crewHeld()) crewOpen(crewView, false);
   if (chatOn()) { const c = crews.find(x => x.i === chatView); if (c) { chatSeenNow(c.i); chatPaint(c); renderCrews(); } }
   crewToast(fresh, freshChat); renameSay();
   pushCheck(); if (crewNext) { crewNext = false; crewPoll(true); }
