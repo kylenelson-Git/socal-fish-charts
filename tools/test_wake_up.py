@@ -21,7 +21,7 @@ iso = lambda t: t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00")
 
 class Net:
     """a made-up Weather Service and tide service; .up False: no signal at all (the app's own data files don't come either)"""
-    def __init__(s): s.now, s.up, s.nws, s.tides, s.kn, s.wind, s.calls = FIX, True, True, True, lambda t: 6, None, []
+    def __init__(s): s.now, s.up, s.nws, s.tides, s.kn, s.wind, s.calls, s.hold = FIX, True, True, True, lambda t: 6, None, [], None
     def n(s, part): return sum(part in u for u in s.calls)
     async def h(s, r):
         u = r.request.url
@@ -33,6 +33,7 @@ class Net:
             J = lambda j: r.fulfill(json=j, headers={"Access-Control-Allow-Origin": "*"})
             nws, tide = "api.weather.gov" in u, "product=predictions" in u
             if nws or tide: s.calls.append(u)
+            if s.hold and s.hold[0] in u: await s.hold[1].wait()   # an answer still on its way
             if not s.up or (nws and not s.nws) or (tide and not s.tides) or not (nws or tide): return await r.abort()
             if "/alerts/active" in u: return await J({"type": "FeatureCollection", "updated": iso(s.now), "features": []})
             if "/points/" in u: return await J({"properties": {"forecastGridData": "https://api.weather.gov/gridpoints/SGX/1,1"}})
@@ -183,8 +184,40 @@ async def main(more=False):   # more: the two parts test_wake_month.py runs
             check("1_in_ensenada_the_tap_asks_for_the_wind_map_again", "The newest forecast is 21 hours old." in say and sum("data/wind.json" in u for u in net.files) == 1 and net.n("/gridpoints/") + net.n("/zones/") == 0, [say, net.files]); check("1_and_its_strip_starts_from_now", now and now[0][:2] == ["Sat", "10a"], now[:2])
             check("5_ensenadas_tides_are_there", len(await pg.evaluate(TIDES)) > 3, await pg.evaluate(BOAT)); check("1_no_errors_in_ensenada", not pg.errs, pg.errs); await ctx.close()
 
+        async def s_refresh():   # found by GPT, Dec 26: Refresh tapped, the phone asleep before the last answer, awake two days later: "Forecasts checked just now" about the older ones
+            TOAST = "document.querySelector('#toast').innerText.replace(/\\s+/g, ' ')"
+            async def told(pg):
+                for _ in range(40):
+                    t = await pg.evaluate(TOAST)
+                    if "update" in t or "Couldn" in t: return t
+                    await pg.wait_for_timeout(250)
+                return t
+            for name, held, asked in (("the_forecast", "/alerts/active", ("/gridpoints/",)), ("the_warnings", "/gridpoints/", ("/alerts/active",))):
+                net = Net(); ctx = await phone(net); pg = await opened(ctx, net, LA(11, 13)); net.hold = (held, asyncio.Event()); net.calls.clear()
+                await pg.evaluate("document.querySelector('[data-refresh]').click()"); await pg.wait_for_timeout(1500); check(f"7_{name}_came_and_the_rest_is_on_its_way", all(net.n(a) for a in asked) and "Refreshing" in await pg.evaluate(TOAST), [net.calls, await pg.evaluate(TOAST)])
+                net.now = LA(13, 9); await pg.clock.set_system_time(net.now); net.calls.clear(); ev, net.hold = net.hold[1], None; ev.set(); t = await told(pg)
+                check(f"7_{name}_is_asked_for_again_after_a_long_sleep", all(net.n(a) == 1 for a in asked) and "arnings, forecasts and wind checked just now" in t, [net.calls, t]); check(f"7_{name}_no_errors", not pg.errs, pg.errs); await ctx.close()
+            # the same with the signal gone by then: nothing is called checked just now
+            net = Net(); ctx = await phone(net); pg = await opened(ctx, net, LA(11, 13)); net.hold = ("/alerts/active", asyncio.Event()); await pg.evaluate("document.querySelector('[data-refresh]').click()"); await pg.wait_for_timeout(1500)
+            net.now = LA(13, 9); await pg.clock.set_system_time(net.now); net.up = False; net.hold[1].set(); t = await told(pg); check("7_with_no_signal_by_then_nothing_is_called_checked", "checked just now" not in t and "Couldn’t" in t, t); await ctx.close()
+            # a harbor in Mexico: its forecast is the wind map's, so it was checked only if that came
+            ports = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "data-2026-12-11", "spots.json")))["ports"]
+            for up in (True, False):
+                net = Net(); ctx = await phone(net, next(i for i, q in enumerate(ports) if q.get("mx"))); pg = await opened(ctx, net, LA(11, 13)); net.now = LA(11, 13, 12); await pg.clock.set_system_time(net.now)
+                if not up: await pg.route("**/data/wind.json*", lambda r: r.abort())
+                await pg.evaluate("document.querySelector('[data-refresh]').click()"); t = await told(pg); check(f"7_mexico_{'with' if up else 'without'}_the_wind_map", ("forecasts and wind checked just now" in t) if up else ("check forecasts and wind just now" in t and not re.search("[Ff]orecasts[^.]*checked", t)), t); await ctx.close()
+            # and a new wind map that doesn't reach the harbor is no check of its forecast (a full map first, then only its northern part)
+            net = Net(); ctx = await phone(net, next(i for i, q in enumerate(ports) if q.get("mx"))); pg = await opened(ctx, net, LA(11, 13)); net.now = LA(11, 13, 12); await pg.clock.set_system_time(net.now)
+            async def north(r):
+                d = await (await r.fetch()).json(); d["lat0"] += 6; d["built"] = "2026-12-11T21:10:00+00:00"; d.pop("far", None); await r.fulfill(json=d)
+            await pg.route("**/data/wind.json*", north); await pg.evaluate("document.querySelector('[data-refresh]').click()"); t = await told(pg)
+            check("7_mexico_with_a_wind_map_that_doesnt_reach_it", "wind checked just now" in t and "check forecasts just now" in t and not re.search("orecasts[^.]*checked", t), t); await ctx.close()
+            # a refresh that is only slow asks once
+            net = Net(); ctx = await phone(net); pg = await opened(ctx, net, LA(11, 13)); net.hold = ("/alerts/active", asyncio.Event()); net.calls.clear(); await pg.evaluate("document.querySelector('[data-refresh]').click()"); await pg.wait_for_timeout(1500)
+            net.now = LA(11, 13, 1); await pg.clock.set_system_time(net.now); net.hold[1].set(); t = await told(pg); check("7_a_slow_refresh_asks_once", net.n("/gridpoints/") == 1 and net.n("/alerts/active") == 1 and "arnings, forecasts and wind checked just now" in t, [net.calls, t]); await ctx.close()
+
         ran = set(sys.argv[2:])
-        for f in ((s_month, s_catch) if more else (s_wind, s_view, s_tides, s_buoys, s_mexico)):
+        for f in ((s_month, s_catch) if more else (s_wind, s_view, s_tides, s_buoys, s_mexico, s_refresh)):
             if ran and f.__name__ not in ran: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
