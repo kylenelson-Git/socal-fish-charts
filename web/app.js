@@ -2166,6 +2166,27 @@ function fitRange(vals) {
   return [lo, hi];
 }
 const bandCss = () => `linear-gradient(90deg, ${DSHADE.map((b, i) => `rgb(${b[1]},${b[2]},${b[3]}) ${i * 12.5}% ${(i + 1) * 12.5}%`).join(',')})`;
+// Cache by the primary frame's decoded heights. A new forecast supplies new arrays.
+const waveCueCache = new WeakMap();
+function waveCues(f) {
+  const heights = wF('w', f);
+  if (waveCueCache.has(heights)) return waveCueCache.get(heights);
+  const ff = farF(f);
+  const available = (g, i, field) => {
+    if (i < 0 || !g[field]?.[i]) return false;
+    const seas = wF('w', i, g);
+    return wF(field, i, g).some((value, n) => {
+      if (value === 255 || seas[n] === 255) return false;
+      // As on the map, offshore data only fills gaps in the primary wind grid.
+      const lat = g.lat0 + Math.floor(n / g.nx) * g.res, lon = g.lon0 + n % g.nx * g.res;
+      return wxGrid(lat, lon, f)?.g === g;
+    });
+  };
+  const has = field => available(W, f, field) || available(W.far, ff, field);
+  const cues = { period: has('p'), direction: has('q') };
+  waveCueCache.set(heights, cues);
+  return cues;
+}
 function legend() {
   const el = $('#legend'), parts = []; let strip = null;   // strip: the folded key in one thin row { name, lo, hi, css, note }, or { name, html }
   if (S.mode === 'wind' && W && !tempsOn()) { const V = WXV[S.wxv] || WXV.wind, t = V.ticks; parts.push(wxLegend()); strip = { name: { s: 'Wind', g: 'Gusts', w: 'Seas', r: 'Rain' }[V.k], lo: t[0][1], hi: t[t.length - 1][1] + ({ w: ' ft', r: '' }[V.k] ?? ' kn'), css: V.css }; }
@@ -2208,7 +2229,22 @@ function legend() {
     if (shut = seen(true)) parts.push('<div class="lg"><i class="hatch" style="background:rgba(214,31,69,.35);border-color:#d61f45"></i>red: no fishing</div>');
     if (seen(false)) parts.push('<div class="lg"><i style="background:rgba(123,47,247,.25);border:1px dashed #7b2ff7"></i>purple: limited fishing</div>'); }
   if (S.wind && S.mode !== 'wind') parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
-  if (S.mode === 'wind' && W && tempsOn()) parts.push(`<div class="lg">White arrows: wind, NWS forecast${wxAge()}</div>`);
+  if (wx && W && tempsOn()) {
+    const { k } = WXV[S.wxv] || WXV.wind;
+    let key;
+    if (k === 'w') {
+      const { period, direction } = waveCues(wxFrame());
+      key = 'Seas: wave height in feet';
+      if (period) key += ', with seconds between waves when shown';
+      key += '.';
+      if (direction) key += ' Arrows, when shown, point where waves are heading.';
+    } else if (k === 'r') key = 'Rain: chance of rain (%).';
+    else {
+      const speed = k === 'g' ? 'gust speed when available, otherwise wind speed' : 'wind speed';
+      key = `${k === 'g' ? 'Gusts' : 'Wind'}: white arrows show wind direction. They point downwind. Length shows ${speed}. Dots mean calm or light wind (under 1.5 kn).`;
+    }
+    parts.push(`<div class="lg">${key}</div><div class="lg">NWS forecast${wxAge()}</div>`);
+  }
   if (curShown() !== 'off' && curPastOn()) parts.push(`<div class="lg cur">Current <b>measured</b> ${esc(fcDay(curPastOn()))}, 3-hour average: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn</div>`);
   else if (curShown() !== 'off' && fcAhead()) parts.push(`<div class="lg cur">Current <b>forecast</b> for ${esc(fcDay(curSel.t))} (<b class="hollow">△</b> not measured): <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn</div>`);
   else if (deepOld()) parts.push(`<div class="lg cur" role="status">Current at ${curDepthOn()} ft: the model is over 12 hours old, so it isn’t shown</div>`);
