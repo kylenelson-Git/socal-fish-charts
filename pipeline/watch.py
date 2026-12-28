@@ -528,7 +528,7 @@ def main(argv=sys.argv[1:], env=os.environ):
     repo = env["GITHUB_REPOSITORY"]; api, owner = github(env["GITHUB_TOKEN"]), repo.split("/")[0]
     if cmd == "trial": return trial(api, repo, owner, now)
     saving = env.get("SFC_PRIVATE_COPY") == "1" or env.get("SFC_LAST") == "private"
-    read = lambda t: {**fetch(last_copy(env), now=t), "saves": saves(api, repo), "copy": copied(env), "open": open_stamps(env, t), "saving": saving}
+    read = lambda t: {**fetch(last_copy(env), now=t), "saves": saves(api, repo) if saving else [], "copy": copied(env), "open": open_stamps(env, t), "saving": saving}
     def again(): time.sleep(AGAIN_S); t = dt.datetime.now(dt.timezone.utc); return t, read(t)
     files = read(now); code = tell(now, files, api, repo, owner, again)
     # saving is on and nobody could see it stop: a red run, which GitHub emails, once a day (GitHub starts a run up to a few hours late)

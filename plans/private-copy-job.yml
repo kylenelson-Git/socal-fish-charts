@@ -1,6 +1,7 @@
   # The paid app's private copy of the data (tools/private_copy.py, plans/private-copy.md), saved beside the deploy and under the same conditions: the
   # build is done and the gate passed. On a machine of its own, so nothing that was installed for the build ever runs where the storage's key is. Off
-  # unless the repository variable SFC_PRIVATE_COPY is "1". It never holds up or fails the run: the free app goes out as it always has. When two saves in
+  # unless the repository variable SFC_PRIVATE_COPY is "1". It never holds up this build's deploy or fails the run. A save that hangs keeps the run open, up to
+  # 15 minutes, and the next build waits for that. When two saves in
   # a row fail, pipeline/watch.py says so (it looks for this job and its step "Saved whole" by name).
   private:
     name: Private copy

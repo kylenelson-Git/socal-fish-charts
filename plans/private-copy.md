@@ -15,7 +15,7 @@ State: built and tested here with made-up storage. **Not connected**: nothing ru
 - It asks nothing of NOAA, NASA or anyone else, and nothing of our own site.
 - Past days, kelp and the accuracy scores come to a build from a branch or a cache that it may fail to read for an hour. The free app then goes without; the private copy goes on with the last ones (`--carry`), and its list says since when.
   To take one of the three out of the app on purpose, take its name out of `--carry` in the same change; else the last one stays.
-- The free app doesn't depend on it: a failed save changes nothing there.
+- The free app doesn't depend on it: a failed save changes nothing there. One that hangs is cut off within 15 minutes; until then the next build waits (builds go one at a time).
 
 ## Connecting it (changes for the release, two of them in workflows)
 
@@ -39,13 +39,14 @@ All of it as one ready patch, made and tested on Dec 28 on this branch joined wi
 2. Cloudflare: an R2 key for that one storage only, "Object Read & Write".
 3. GitHub, this repository, Settings, Environments: `private-copy`, "Deployment branches": only `main`. In it, three secrets: `PRIVATE_COPY_URL`
    (`https://<account>.us.r2.cloudflarestorage.com/saltwater-ocean-data`), `PRIVATE_COPY_KEY_ID`, `PRIVATE_COPY_SECRET`. Never in a chat.
-4. The repository variable `SFC_PRIVATE_COPY` = `1`. Undo: `0`. The storage then keeps its last copy.
+4. The repository variable `SFC_PRIVATE_COPY` = `1`. Undo: `0`. The storage then keeps its last copy, and `watch.py` stops looking at the saves (a message already open is closed by hand).
+   The environment gets no "Required reviewers" and no "Wait timer": every build after it would wait for them.
 
 ## Before anyone is charged
 
 - 7 days of saves. Each run's log ends with what the last 7 days were like: how many saves, and the longest time between two. Over 2 hours is named;
   then look whether the free app's data was newer in between.
-- One failure on purpose (a wrong key for two builds), to see the message arrive.
+- One failure on purpose (an address that ends in `-wrong`, until the message arrives), then the right address again. The 7 days count from there.
 
 ## Limits
 

@@ -524,9 +524,12 @@ def hub_(method, path, body=None):
     return []
 watch.github, slept, watch.time.sleep = (lambda token, **k: hub_), watch.time.sleep, lambda s: None
 try:
-    with contextlib.redirect_stdout(io.StringIO()): rc = watch.main(['tell'], {'GITHUB_TOKEN': 't', 'GITHUB_REPOSITORY': 'o/r'})
+    with contextlib.redirect_stdout(io.StringIO()): rc = watch.main(['tell'], {'GITHUB_TOKEN': 't', 'GITHUB_REPOSITORY': 'o/r', 'SFC_PRIVATE_COPY': '1'})
+    on = list(sent); sent.clear()
+    with contextlib.redirect_stdout(io.StringIO()): off = [watch.main(['tell'], {'GITHUB_TOKEN': 't', 'GITHUB_REPOSITORY': 'o/r', **e}) for e in ({'SFC_PRIVATE_COPY': '0'}, {'SFC_PRIVATE_COPY': ''}, {})]
 finally: watch.fetch, watch.github, watch.time.sleep = fetched, held_, slept
-check('J13. the run itself asks for the saves, and says it', rc == 0 and len(sent) == 1 and 'private copy' in sent[0]['title'], sent)
+check('J13. the run itself asks for the saves, and says it', rc == 0 and len(on) == 1 and 'private copy' in on[0]['title'], on)
+check('J13b. switched off after saves that failed: nothing has stopped, so nothing is said', off == [0, 0, 0] and not sent, (off, sent))
 def quiet(hour, on):
     watch.fetch, watch.github, real = (lambda base, now=None, **k: good(now)), (lambda token, **k: lambda m, path, b=None: refuses() if '/actions/' in path else []), watch.dt
     class At(dt.datetime):
