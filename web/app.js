@@ -4,6 +4,7 @@
 'use strict';
 const VERSION = '0.36.87';
 const CFG = {
+  bottom3d: false,
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
   planBait: true,                 // the Trip plan's one bait-stop line: live squid when this harbor's barge lists it, else mackerel structure on the run (Kyle, Dec 12). false = no line
@@ -233,6 +234,38 @@ const lab = s => `${MON[+s.slice(5, 7) - 1]} ${+s.slice(8, 10)}`;
 const dmStr = (v, pos, neg, sp = ' ') => { const a = Math.abs(v); let d = Math.floor(a), m = +((a - d) * 60).toFixed(3); if (m >= 60) { d++; m = 0; }   // v0.18.4: 59.9996′ carries into the degree, never "60.000′"
   return `${d}°${sp}${m.toFixed(3).padStart(6, '0')}′${sp}${v >= 0 ? pos : neg}`; };
 const gps = ll => `${dmStr(ll.lat, 'N', 'S')} · ${dmStr(ll.lng, 'E', 'W')}`;
+const bottomFiles = {};
+async function openBottom3D(latlng, name, source) {
+  const menu = source === 'menu', id = menu ? 'b3dMenu' : 'b3dReadout', button = $('#' + id); if (!CFG.bottom3d || !button || button.disabled) return;
+  const current = () => button.getClientRects().length && !button.closest('[inert]');
+  button.disabled = true; $('#' + id + 'Retry')?.parentElement.remove();
+  try {
+    await Promise.all(['bottomscreen.js', 'bottomscreen.css', 'bottom3d.js', 'bottomlayer.js'].map(file =>
+      bottomFiles[file] ??= new Promise((resolve, reject) => {
+        const css = file.endsWith('.css'), el = document.createElement(css ? 'link' : 'script');
+        if (css) { el.rel = 'stylesheet'; el.href = file; } else el.src = file;
+        el.onerror = () => { delete bottomFiles[file]; el.remove(); reject(new Error(file)); }; el.onload = resolve; document.head.append(el);
+      })));
+    if (!current()) return;
+    const host = { formatPosition: gps, openCredits: () => credShow(true), showGoTo: () => navHide(false), positionStatus: navDoubt };
+    const selected = temp, returnFocus = menu ? $('#modes [data-mode=gray]') : button, data = {
+      getDepth: DL.get, doubt: FALSE_BOTTOM.slice(0, DL.DOUBT.length + 2).map(([s, n, w, e]) => [s, w, n, e]),
+      depthText: (ft, uncertain) => uncertain ? 'Depth uncertain' : rdDeep(ft),
+      inMexico, mexicoNote: MX_PERMIT, border: SP.boundary || [], mpaAt, areas: MPAS?.areas ?? null,
+      loadAreas: async () => { if (!MPAS) await loadMpa(true); return MPAS?.areas ?? null; },
+      names: {towns: PLACES?.towns, canyons: PLACES?.canyons, spots: SP.spots.filter(s => !s.private)},
+      depth: {lut: FLUT, fit: RFIT, stops: RELIEF_RAMP, ticks: RELIEF_TICKS},
+      temp: selected && {sample: ll => paintedAt(selected, 'temp', ll)[0], lut: SST, range, ramp: cssRamp(SST),
+        day: dayIdx != null ? lab(HIST.days[dayIdx].day) : tempsLook()?.day, credit: [D?.sharpVia, 'NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP'].filter(Boolean).join(', ')} };
+    if (SFCBottomScreen.open({latlng, name, returnFocus, host, data}) && menu) optShow(false);
+  } catch (error) {
+    if (['bottomlayer.js', 'bottom3d.js'].includes(error?.message)) delete bottomFiles[error.message];
+    if (!current()) return;
+    (menu ? button : button.parentElement).insertAdjacentHTML('afterend', `<div><span role="status" id="${id}Status">Couldn't open the 3-D view.</span>
+      <button type="button" class="btn" id="${id}Retry">Try again</button></div>`);
+    $('#' + id + 'Retry').onclick = () => button.click();
+  } finally { button.disabled = false; }
+}
 const gpsC = ll => `${dmStr(ll.lat, 'N', 'S', '')} ${dmStr(ll.lng, 'E', 'W', '')}`;
 const nmBetween = (a, b) => map.distance(a, b) / 1852;
 const bearing = (a, b) => { const r = Math.PI / 180, y = Math.sin((b.lng - a.lng) * r) * Math.cos(b.lat * r), x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lng - a.lng) * r); return (Math.atan2(y, x) / r + 360) % 360; };
@@ -2743,6 +2776,12 @@ function showReadout(ll, spot = null, buoy = null) {
     </dl>
     <div class="row">${pinOff ? '' : '<button class="btn go" type="button" id="goIt"><i class="ic ic-go" aria-hidden="true"></i> Go to</button>'}<button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button>${pinOff ? '' : '<button class="btn ghost xb" type="button" id="routeIt">Route here</button>'}${crewApi() ? `<button class="btn ghost xb" type="button" id="crewIt"><i class="ic ic-groups" aria-hidden="true"></i> ${TELL}</button>` : ''}<button class="btn ghost xb" type="button" id="logIt"><i class="ic ic-fishing" aria-hidden="true"></i> Log catch</button><button class="btn ghost xb" type="button" id="obsIt"><i class="ic ic-eye" aria-hidden="true"></i> Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${emo(v[0])}</button>`).join('')}</div>`;
+  if (CFG.bottom3d) {
+    r.querySelector('#markIt').insertAdjacentHTML('afterend', '<button type="button" class="btn" id="b3dReadout">3-D</button>');
+    const entry = r.querySelector('#b3dReadout'); entry.classList.toggle('xb', innerWidth < 360);
+    entry.onclick = () => openBottom3D(ll, spot && !spot.private ? spot.n : buoy ? 'Buoy ' + buoy.id : '', 'readout');
+    entry.hidden = $('#b3dMenu').hidden || rdLand || (ftNow == null && placeOnLand(ll));
+  }
   meC = null; r.classList.remove('me'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
   r.querySelector('#rdMore').onclick = r.querySelector('#rdName').onclick = () => rdAll(r.classList.contains('brief'));
   if (all) { const held = rdHeld; rdHeld = true; rdAll(true); rdHeld = held; r.scrollTop = down; }   // someone reading keeps their place
@@ -2766,7 +2805,9 @@ function showReadout(ll, spot = null, buoy = null) {
   if (ftNow != null && ftNow <= 0) onLand();
   if (!ZONES) loadZones().then(farAgain);
   const mine = () => !!rdArgs && rdArgs[0] === ll && !r.hidden;   // a slow answer for the last tap never lands on this one
-  const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false; const no = depthDoubt(ll, ft); el.innerHTML = no ? DOUBT_SAY : `<strong>${ftText(ft)}</strong> <span class="fine">${depthSrc(ll)}</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = no ? 'Depth uncertain' : rdDeep(ft); if (ft != null) { rdLand = rdSure = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
+  const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false;
+    if (CFG.bottom3d && ft != null) r.querySelector('#b3dReadout').hidden = $('#b3dMenu').hidden || ft <= 0;
+    const no = depthDoubt(ll, ft); el.innerHTML = no ? DOUBT_SAY : `<strong>${ftText(ft)}</strong> <span class="fine">${depthSrc(ll)}</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = no ? 'Depth uncertain' : rdDeep(ft); if (ft != null) { rdLand = rdSure = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
   const zNow = () => (depthTile(ll) || { k: [0] }).k[0]; rdDepthZ = zNow(); rdDepthAgain = () => { const ok = show(depthAt(ll)); if (mine()) rdDepthZ = zNow(); return ok; };
   if (ftNow === undefined) {
     const z = Math.max(9, Math.min(16, Math.round(map.getZoom()))); fetchDepth(ll).then(ft => { if (mine() && ft != null) rdDepthZ = z; return show(ft); }).catch(() => false).then(ok => { if (!ok && !unsure && mine()) { const el = $('#rdDepth .fine'); if (el) el.textContent = 'coarse grid (NOAA depth tiles unavailable right now)'; } });
@@ -3952,6 +3993,7 @@ $('#sheetClose').onclick = () => setSheet('closed');
 $('#stamp').onclick = () => { tab('today'); sheet(true); };
 let grpMark = null;   // Groups tab: what counted as seen when the tab was opened (its "new" marks stay while it's open)
 const tab = name => { $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); $$('.panel').forEach(p => { p.hidden = p.id !== 'p-' + name; });
+  if (CFG.bottom3d && !history.state?.bottom3d) window.SFCBottomScreen?.close('route');
   if (name === 'today') { planDaysUI(); renderBoat(); anchorCard(); renderTides(); renderNow(); loadForecast(); loadMarine(); loadLive(); renderAlerts(); } if (name === 'log') renderLog();
   if (name === 'groups') grpTab(); else grpMark = null; homeHook('tab', name); };
 $$('.tabs button').forEach(b => b.onclick = () => { if (swallowClick) return; tab(b.dataset.tab); sheet(true); });
@@ -3980,7 +4022,20 @@ function optsUI() {
   $('#obFit').hidden = S.tone !== 'relief'; $('#obShallow b').textContent = `${S.dShallowFt} ft`;
   { const n = nightNow(), b = $('#btnNight'); b.classList.toggle('on', n); b.setAttribute('aria-pressed', n); }
 }
-$('#botBar').addEventListener('click', e => { const b = e.target.closest('button'); if (!trayOn || S.mode !== 'temps' || !b) return; const only = b.dataset.opt && $('#' + b.dataset.opt).checked; dayPick++; tempsSet(false); if (only) { e.stopPropagation(); apply(); water.redraw(); hud(); } }, true);   // picked over the temperatures: they step aside, or the choice wouldn't show (the Temps button brings them back). A switch that was on under them is only shown, never turned off unseen
+if (CFG.bottom3d) {
+  const nav = window.navigation;   // Skip closed dialogs in either direction.
+  (nav || window).addEventListener(nav ? 'currententrychange' : 'popstate', e => {
+    const step = history.state?.bottom3d; if (!step || (nav && e.navigationType !== 'traverse')) return;
+    const forward = nav ? nav.canGoForward && nav.currentEntry.index > e.from.index : step.forward;
+    if (!nav && step.end < history.length) history.replaceState({...history.state, bottom3d: {...step, forward: !forward}}, '');
+    history.go(forward ? 1 : -1);
+  });
+  const menu = Object.assign(document.createElement('button'), {type: 'button', id: 'b3dMenu', className: 'btn big', textContent: 'See the bottom in 3-D ›'});
+  menu.style.cssText = 'background:var(--sd-accent, #b84927);color:var(--sd-accent-ink, white);border:1.5px solid var(--wc-edge, var(--ink));border-radius:var(--wc-r2, 7px)';
+  $('#botBar').prepend(menu); menu.onclick = () => openBottom3D(map.getCenter(), '', 'menu');
+  addEventListener('resize', () => $('#b3dReadout')?.classList.toggle('xb', innerWidth < 360));
+}
+$('#botBar').addEventListener('click', e => { const b = e.target.closest('button[data-tone], button[data-opt]'); if (!trayOn || S.mode !== 'temps' || !b) return; const only = b.dataset.opt && $('#' + b.dataset.opt).checked; dayPick++; tempsSet(false); if (only) { e.stopPropagation(); apply(); water.redraw(); hud(); } }, true);   // picked over the temperatures: they step aside, or the choice wouldn't show (the Temps button brings them back). A switch that was on under them is only shown, never turned off unseen
 $('#botStyle').onclick = e => { const b = e.target.closest('button[data-tone]'); if (!b) return; S.tone = b.dataset.tone; apply();
   if (S.tone === 'relief') toast(map.getZoom() < 9 ? 'Relief: zoom in a little for the depth colors.' : `Relief: ${S.cvd ? 'yellow shallows to blue' : 'red shallows to blue'} deep water, lit from the northwest, with the chart hidden. Slide “Chart on top” to bring it back.`, 3600, 'under');
   else if (S.tone === 'sharp') toast('Sharp: light from the northwest, relief exaggerated. Ledges, banks and canyon walls stand out.', 3200, 'under');

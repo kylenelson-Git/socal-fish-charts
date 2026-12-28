@@ -1,0 +1,975 @@
+/* Bottom in 3-D screen and layer interfaces. */
+(() => {
+'use strict';
+
+// App entrances: #b3dReadout follows #markIt in #readout .row and uses .xb
+// below 360 px. #b3dMenu is the first row of #botBar, which moves between
+// the Bottom tray and #optPanel (Layers). Use the same button in both hosts.
+// Entrance messages and retry buttons: #b3dReadoutStatus, #b3dReadoutRetry,
+// #b3dMenuStatus, #b3dMenuRetry. Loading or capability errors leave the
+// originating panel open. Close the menu only once the screen opens.
+//
+// #b3dScreen is the modal dialog, named by #b3dTitle. Header: #b3dBack,
+// #b3dTitle, #b3dPlace and #b3dGoTo. Controls: #b3dDepth, #b3dTemp,
+// #b3dNorth and its #b3dNeedle. #b3dTempReason explains a disabled mode.
+// #b3dStage holds #b3dCanvas, #b3dOverlay (pointer-transparent SVG in CSS pixels),
+// #b3dLabels (repeated .b3dLabel elements and .b3dLeader lines), and #b3dPin.
+// Key: #b3dKey, #b3dKeyTitle, #b3dKeyRamp, #b3dKeyLow, #b3dKeyHigh.
+// Lines: #b3dStatus (loading and depth availability), #b3dRetry (button),
+// #b3dUncertain, #b3dAreaHint, #b3dAreaStatus, #b3dWarning, #b3dScale,
+// #b3dSource and #b3dTempCredit. #b3dPick shows #b3dPickTitle and #b3dPickText.
+// #b3dCredits opens the shared #credCard dialog, whose close button is
+// #b3dCreditsClose while opened from the screen.
+
+// window.SFCBottomScreen.open({latlng, name, returnFocus, host, data})
+// starts one screen session after the files load and can() succeeds.
+// latlng is {lat, lng} in degrees, name is optional (host.formatPosition
+// formats the fallback), and returnFocus is the readout button or Bottom.
+// host.openCredits(button), host.showGoTo(), and host.formatPosition(latlng)
+// use the app's existing UI. Optional host.positionStatus() returns the
+// current {short, aloud} caution or null. The screen owns history, focus, inert state,
+// warning and Go To placement, and one active renderer. Back, Escape and
+// phone Back close it, as do app transitions via close('app'). Remove the
+// screen's history entry, restore the map and return focus on normal Back.
+// close(reason) is idempotent. 'back' consumes the entry, 'popstate' has
+// already consumed it, and 'app' closes before the next app action.
+
+// data uses the app's already selected map sources, with coordinates in degrees:
+// getDepth(z, x, y) is SFCDepth.get. doubt is [south, west, north, east][]
+// from SFCDepth.DOUBT plus the next two FALSE_BOTTOM boxes, normalized.
+// depth = {color(feet), range: [low, high], ramp} uses the active FLUT and
+// Relief key. temp is null or {sample(latlng), color(fahrenheit), range:
+// [low, high], ramp, day, credit}. Use tempBy's value path without its readout
+// side effect, the active SST LUT and fit, and the selected day's display label.
+// Both color functions return [r, g, b] (0–255), and ramp is CSS background.
+// names is {latlng, name, note?}[] from the public place lists and shipped
+// spots. border is [lat, lng][] from the map boundary. inMexico(latlng)
+// and mexicoNote carry the map's test and wording. areas is null when
+// unavailable, else {name, rule, noTake, rings}[], with rings of [lat, lng].
+// mpaAt(latlng) returns the preferred area or null using the map's areasAt.
+// depthText(feet, uncertain) uses the map readout wording for the grid depth.
+// loadAreas() uses the app's reserve loader and resolves to the same areas
+// shape or null. The screen requests it once if absent and uses the result
+// only for a current session. [] is a loaded list with no areas.
+
+// window.SFCBottomLayer.create({terrain, data, signal, toSample, toLatLng})
+// runs once per screen, before preparing the first gathered grid. terrain
+// is SFCBottom3D, and signal aborts on close. toSample(grid, latlng) gives
+// fractional {x, y} east and south from the first sample. toLatLng(grid, x, y)
+// reverses it. Both use linear longitude and Mercator rows from the gather
+// bounds (lat1 north, lat0 south) and keep longitude on the grid's axis.
+// The layer returns {prepare, paint, mount, setAreas, free}:
+//   prepare(grid) -> {doubt, allUncertain}. Grid is gather()'s
+//     {d,w,h,lat0,lat1,lon0,lon1,mx,my,missing}. d is feet down positive,
+//     NaN for gaps. mx/my are meters. doubt is [x0,y0,x1,y1][] in samples.
+//   paint(grid, prepared, mode) -> {image, key: {title, low, high, ramp}}.
+//     mode is 'depth' or 'temp'. key labels are display strings. The layer
+//     returns terrain.skin() ImageData using stretch 6, doubt and the map
+//     colors. Water without a temp reading uses [150,150,150] before lighting.
+//   mount({canvas, view, grid, prepared, overlay, labels}) -> {render, pick, free}.
+//     The screen calls it for each new view after paint and view creation.
+//   setAreas(areas) updates reserve geometry for the next render.
+//   free() releases the session's layer state after its mounted view is freed.
+//
+// On each terrain onmove (no arguments), call mounted.render({width, height,
+// avoid}) in canvas-local CSS pixels. avoid is [{left, top, right, bottom}]
+// for visible controls and plates, measured by the screen outside the frame
+// loop. Render updates area/border geometry and up to eight public labels
+// using view.at(sampleX, sampleY) -> {x,y,hidden,out}. Hidden or out points
+// are omitted. Labels use transforms and avoid each other and the controls.
+// render returns {uncertainVisible, areasVisible} for the screen's lines.
+// The screen qualifies gestures and calls mounted.pick(x, y) only for a tap,
+// in canvas-local CSS pixels. The layer uses view.pick(x,y) -> {x,y} or null
+// and returns {title,text} (plain strings) or null. A rule or Mexico notice
+// also carries depth (the map reading or uncertainty) and protectedArea for
+// a reserve. Read the depth first, then every applicable note. The screen
+// owns the pick result, mode buttons and aria-pressed, key, north and back.
+// Mode changes update the key and call view.skin(image) on the current view.
+//
+// Screen gathers 40 nm first, then 10 nm after zoom >3 settles for 500 ms.
+// At >5 on the 10 nm grid, wait another 500 ms and try 1.5 nm. Hold
+// both broader depth arrays for the return trip, with one live renderer.
+// Use view.look() ({turn,tilt,zoom,x,y}) to keep the orientation and center
+// across grids. Keep the wide grid for return past the finer view's edge.
+// Serialize finer loads and ignore results after close. Each
+// terrain.view(canvas, {...grid, stretch:6, minZoom, doubt, skin:image, onmove}) uses
+// a fresh canvas with the same ID. On swap or close, free the mounted layer
+// before view.free() and remove the canvas. Cancel screen listeners and
+// timers on close. Context restoration uses the renderer's current view.
+
+let active = null;
+let capable;
+
+function close(reason = 'back') {
+  active?.close(reason);
+}
+
+const mercator = lat => Math.asinh(Math.tan(lat * Math.PI / 180));
+function toSample(grid, {lat, lng}) {
+  const {lat0, lat1, lon0, lon1, w, h} = grid;
+  const lon = lng + 360 * Math.round(((lon0 + lon1) / 2 - lng) / 360);
+  const north = mercator(lat1);
+  return {
+    x: (lon - lon0) * (w - 1) / (lon1 - lon0),
+    y: (north - mercator(lat)) * (h - 1) / (north - mercator(lat0))
+  };
+}
+
+function toLatLng({lat0, lat1, lon0, lon1, w, h}, x, y) {
+  const north = mercator(lat1);
+  const row = north + (mercator(lat0) - north) * y / (h - 1);
+  return {lat: Math.atan(Math.sinh(row)) * 180 / Math.PI, lng: lon0 + (lon1 - lon0) * x / (w - 1)};
+}
+
+// Convert the map's packed palettes to reusable RGB triples once per opening.
+function palette(lut, low, high) {
+  const colors = Array.from({length: lut.length / 3}, (_, i) =>
+    [lut[i * 3], lut[i * 3 + 1], lut[i * 3 + 2]]);
+  const last = colors.length - 1;
+  return value => colors[Math.max(0, Math.min(last, Math.round((value - low) * last / (high - low))))];
+}
+
+function mapData(data) {
+  const {depth, temp, names} = data;
+  if (!depth.lut) return data;
+  const {fit, ticks, stops} = depth;
+  const top = fit && fit.hi < 1500 ? 900 : 4800;
+  const percent = ft => Math.log1p(ft / 10) * 100 / Math.log1p(top / 10);
+  const gradient = stops.map(([ft, r, g, b]) => `rgb(${r},${g},${b}) ${percent(ft)}%`);
+  const result = {...data, depth: {
+    color: palette(depth.lut, 0, 6000),
+    range: fit ? [fit.lo, fit.hi] : [ticks[1], ticks[ticks.length - 1]],
+    ramp: `linear-gradient(90deg, ${gradient.join(',')})`
+  }};
+  if (temp) {
+    const day = temp.day?.replace(/^(\d{4})-(\d{2})-(\d{2})$/, date =>
+      new Date(date + 'T00:00Z').toLocaleDateString('en-US', {month:'short', day:'numeric', timeZone:'UTC'}));
+    result.temp = {...temp, day, color: palette(temp.lut, ...temp.range)};
+  }
+  const places = [];
+  function add(name, lat, lng, note) {
+    if (name && Number.isFinite(lat) && Number.isFinite(lng)) places.push({name, latlng: {lat, lng}, note});
+  }
+  for (const [name, lat, lng] of names.towns || []) add(name, lat, lng);
+  for (const c of names.canyons || []) add(c.n, c.lat, c.lon, c.note);
+  for (const spot of names.spots) {
+    if (!spot.private) add(spot.n, spot.lat, spot.lon);
+  }
+  result.names = places;
+  return result;
+}
+
+function soundCell({d, w, h}, x, y) {
+  for (let j = Math.max(0, y - 1); j <= Math.min(y, h - 2); j++) {
+    for (let i = Math.max(0, x - 1); i <= Math.min(x, w - 2); i++) {
+      const k = j * w + i;
+      if (Number.isFinite(d[k]) && Number.isFinite(d[k + 1]) &&
+          Number.isFinite(d[k + w]) && Number.isFinite(d[k + w + 1])) return true;
+    }
+  }
+  return false;
+}
+
+// Compare great-circle distances using their half-angle sines. Only native
+// water samples supported by at least one complete cell can be destinations.
+const radians = Math.PI / 180, radius = 20 * 1852 / 6371000;
+function nearestWater(grid, center, doubt) {
+  const {d, w, h, lon0, lon1} = grid;
+  const cos = Math.cos(center.lat * radians);
+  const east = Float64Array.from({length: w}, (_, x) =>
+    Math.sin((lon0 + (lon1 - lon0) * x / (w - 1) - center.lng) * radians / 2) ** 2);
+  let best = Math.sin(radius / 2) ** 2, point;
+  for (let y = 0; y < h; y++) {
+    const {lat} = toLatLng(grid, 0, y);
+    const north = Math.sin((lat - center.lat) * radians / 2) ** 2;
+    if (north > best) continue;
+    const weight = cos * Math.cos(lat * radians);
+    for (let x = 0; x < w; x++) {
+      if (!(d[y * w + x] > 0)) continue;
+      const distance = north + weight * east[x];
+      if (distance > best || !soundCell(grid, x, y)) continue;
+      if (doubt.some(([l, t, r, b]) => x >= l && x <= r && y >= t && y <= b)) continue;
+      best = distance;
+      point = toLatLng(grid, x, y);
+    }
+  }
+  return point;
+}
+
+// Public bank names refer to two-kilometer comparison squares. Exclude
+// any detail footprint touching a square whose fine relief is unconfirmed.
+const SURVEY_HOLDS = [
+  [33.36, -119.04],   // Osborn. Coarser depths were upsampled at the mark.
+  [32.655, -117.97],  // 43. Survey coverage alone cannot confirm the isolated peaks.
+];
+function intersectsSurveyHold({lat, lng}) {
+  const reach = (1000 + .75 * 1852 + 5) / 111000;
+  return SURVEY_HOLDS.some(([y, x]) => Math.abs(y - lat) <= reach &&
+    Math.abs(x - lng) * Math.cos(lat * Math.PI / 180) <= reach);
+}
+
+function span(grid) {
+  return Math.max((grid.w - 1) * grid.mx, (grid.h - 1) * grid.my);
+}
+
+function hasGaps(grid) {
+  return grid.missing > 0 || grid.d.includes(NaN);
+}
+
+function screenElement() {
+  const root = document.createElement('section');
+  root.id = 'b3dScreen';
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-modal', 'true');
+  root.setAttribute('aria-labelledby', 'b3dTitle');
+  root.innerHTML = `
+    <div id="b3dStage">
+      <svg id="b3dOverlay" aria-hidden="true"></svg>
+      <div id="b3dLabels"></div>
+      <span id="b3dPin" hidden></span>
+    </div>
+    <div class="b3dTop">
+      <div class="b3dBar">
+        <button type="button" id="b3dBack" aria-label="Back">‹</button>
+        <strong id="b3dTitle">Bottom in 3-D</strong>
+        <span id="b3dPlace"></span>
+        <button type="button" id="b3dGoTo" hidden aria-live="polite" aria-atomic="true">Go To<small></small></button>
+      </div>
+      <div class="b3dControls">
+        <button type="button" id="b3dDepth" aria-pressed="true">Depth</button>
+        <button type="button" id="b3dTemp" aria-pressed="false" aria-describedby="b3dTempReason">Water temp</button>
+        <button type="button" id="b3dNorth" aria-label="North">N<span id="b3dNeedle"></span></button>
+      </div>
+      <div id="b3dTempReason" hidden></div>
+      <div id="b3dKey" hidden>
+        <strong id="b3dKeyTitle"></strong>
+        <span id="b3dKeyLow"></span><span id="b3dKeyRamp"></span><span id="b3dKeyHigh"></span>
+      </div>
+      <div id="b3dWarning" role="status" hidden></div>
+    </div>
+    <div class="b3dBottom">
+      <div class="b3dNotes">
+        <div id="b3dStatus" role="status">Loading the bottom…</div>
+        <button type="button" id="b3dRetry" hidden>Try again</button>
+        <div id="b3dUncertain" hidden>Gray stripes: depth uncertain</div>
+        <div id="b3dAreaStatus" hidden>Protected areas aren't shown: the list hasn't loaded.</div>
+        <div id="b3dAreaHint" hidden><strong>Protected areas here.</strong> Tap a red or purple area for its rule.</div>
+        <div id="b3dPick" role="status" hidden>
+          <strong id="b3dPickTitle"></strong> <span id="b3dPickText"></span>
+          <span id="b3dBoundary" hidden>These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="https://wildlife.ca.gov/OceanSportfishMap" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</span>
+        </div>
+        <div id="b3dScale" hidden></div>
+      </div>
+      <div class="b3dFoot">
+        <div><div id="b3dSource">NOAA depths · not for navigation</div><div id="b3dTempCredit" hidden></div></div>
+        <button type="button" id="b3dCredits">All credits</button>
+      </div>
+    </div>`;
+  return root;
+}
+
+function open({latlng, name, returnFocus, host, data}) {
+  if (active) return false;
+  const terrain = window.SFCBottom3D;
+  if (!['can', 'gather', 'skin', 'view'].every(key => typeof terrain?.[key] === 'function'))
+    throw new Error('bottom3d.js');
+  capable ??= terrain.can();
+  if (!capable) {
+    const menu = document.getElementById('b3dMenu');
+    const readout = document.getElementById('b3dReadout');
+    const entry = returnFocus === readout ? readout : menu;
+    if (entry) {
+      const status = document.createElement('div');
+      status.id = entry.id + 'Status';
+      status.setAttribute('role', 'status');
+      status.textContent = "This phone can't draw the bottom in 3-D.";
+      (entry === menu ? menu : entry.parentElement).after(status);
+    }
+    if (menu) menu.hidden = true;
+    if (readout) readout.hidden = true;
+    return false;
+  }
+
+  data = mapData(data);
+  const controller = new AbortController();
+  const {signal} = controller;
+  const layer = window.SFCBottomLayer?.create?.({terrain, data, signal, toSample, toLatLng});
+  if (!['prepare', 'paint', 'mount', 'setAreas', 'free'].every(key => typeof layer?.[key] === 'function')) {
+    controller.abort();
+    if (typeof layer?.free === 'function') layer.free();
+    throw new Error('bottomlayer.js');
+  }
+  const root = screenElement();
+  const find = selector => root.querySelector(selector);
+  const stage = find('#b3dStage'), overlay = find('#b3dOverlay'), labels = find('#b3dLabels');
+  const pin = find('#b3dPin'), status = find('#b3dStatus'), retry = find('#b3dRetry');
+  const depth = find('#b3dDepth'), temp = find('#b3dTemp'), north = find('#b3dNorth');
+  const back = find('#b3dBack'), credits = find('#b3dCredits'), goTo = find('#b3dGoTo');
+  const held = [];
+  const toast = document.getElementById('toast');
+  const toastHome = document.createComment('Map notice');
+  let wide, middleGrid, detailRead, grid, prepared, canvas, view, mounted, anchor;
+  let last, settle, scaleTimer, loadingFine, tap, revision = 0, mode = 'depth';
+  const refineZoom = 3, detailZoom = 5;
+  let minZoom = 1, canRefine = true, outward = false;
+  const pointers = new Map(), pick = find('#b3dPick');
+  let width, height, avoid = [], frame = 0;
+  let closing = false, creditCard, creditHome;
+  const resize = new ResizeObserver(layout);
+  const appChanges = new MutationObserver(syncApp);
+  const session = {close: dismiss};
+
+  function dismiss(reason) {
+    if (active !== session) return;
+    if ((reason === 'app' || reason === 'back') && history.state?.bottom3d) {
+      if (!closing) history.back();
+      closing = true;
+      if (reason === 'back') return;
+    }
+    active = null;
+    controller.abort();
+    resize.disconnect();
+    appChanges.disconnect();
+    cancelAnimationFrame(frame);
+    restoreCredits();
+    releaseView();
+    middleGrid = wide = null;
+    layer.free();
+    if (toast) toastHome.replaceWith(toast);
+    root.remove();
+    for (const node of held) node.inert = false;
+    if (reason === 'app' || reason === 'route') return;
+    // Wait for the browser to finish restoring focus to the map fragment.
+    requestAnimationFrame(() => {
+      if (active || location.href !== originURL) return;
+      const trigger = document.getElementById(returnFocus?.id) || returnFocus;
+      const fallback = trigger?.id === 'b3dReadout' ? '#rdMore' : '#btnLayers';
+      const target = trigger?.getClientRects().length ? trigger : document.querySelector(fallback);
+      target?.focus({preventScroll: true});
+    });
+  }
+
+  function releaseView() {
+    clearTimeout(scaleTimer);
+    cancelFine();
+    cancelAnimationFrame(frame);
+    pointers.clear();
+    tap = null;
+    outward = false;
+    clearPick();
+    mounted?.free();
+    view?.free();
+    canvas?.remove();
+    mounted = view = canvas = grid = prepared = last = null;
+    overlay.replaceChildren();
+    labels.replaceChildren();
+    pin.hidden = true;
+  }
+
+  function restoreCredits() {
+    if (!creditCard) return;
+    if (!creditCard.hidden) creditCard.querySelector('.opx')?.click();
+    creditCard.querySelector('#b3dWaterSource')?.remove();
+    creditCard.querySelector('.opx')?.removeAttribute('id');
+    creditHome.replaceWith(creditCard);
+    creditCard = creditHome = null;
+    credits.focus({preventScroll: true});
+  }
+
+  function showCredits() {
+    host.openCredits(credits);
+    const card = document.getElementById('credCard');
+    if (!card || card.hidden) return;
+    creditCard = card;
+    creditHome = document.createComment('Map credits');
+    card.before(creditHome);
+    root.append(card);
+    appChanges.observe(card, {childList: true, attributes: true, attributeFilter: ['hidden']});
+    syncApp();
+  }
+
+  function syncApp() {
+    if (signal.aborted) return;
+    if (document.body.dataset.sec !== section) return dismiss('route');
+    if (creditCard) {
+      if (creditCard.hidden) restoreCredits();
+      else {
+        // The app rebuilds its credits when the underlying map changes. Its
+        // active layers may not include the water temperature shown here.
+        const list = creditCard.querySelector('ul'), full = data.temp?.credit;
+        if (mode === 'temp' && full && list && !list.textContent.includes(full)) {
+          const item = document.createElement('li');
+          item.id = 'b3dWaterSource';
+          item.textContent = full;
+          list.append(item);
+        }
+        const button = creditCard.querySelector('.opx');
+        if (button && !button.id) {
+          button.id = 'b3dCreditsClose';
+          button.focus({preventScroll: true});
+        }
+      }
+    }
+    goTo.hidden = !document.querySelector('#navbar:not([hidden]), #navBack:not([hidden])');
+    const position = goTo.hidden ? null : host.positionStatus?.();
+    const detail = goTo.querySelector('small'), short = position?.short || '';
+    const label = position?.aloud ? 'Go To. ' + position.aloud : 'Go To';
+    if (detail.textContent !== short) detail.textContent = short;
+    if (goTo.getAttribute('aria-label') !== label) goTo.setAttribute('aria-label', label);
+    const warning = find('#b3dWarning');
+    const words = [...document.querySelectorAll('#stamp .sl b')].map(el => el.textContent).join(' · ');
+    if (warning.textContent !== words) warning.textContent = words;
+    warning.hidden = !words;
+  }
+
+  function keydown(event) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (creditCard) restoreCredits();
+      else dismiss('back');
+    }
+    if (event.key !== 'Tab') return;
+    const buttons = [...(creditCard || root).querySelectorAll('button:enabled, a[href], [tabindex="0"]')]
+      .filter(el => el.getClientRects().length);
+    const first = buttons[0], last = buttons[buttons.length - 1];
+    if (document.activeElement === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  }
+
+  function layout() {
+    if (signal.aborted) return;
+    const bounds = stage.getBoundingClientRect();
+    width = bounds.width;
+    height = bounds.height;
+    overlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    if (!view) return;
+    avoid = [];
+    for (const node of root.querySelectorAll('.b3dBar, .b3dControls, #b3dKey, #b3dTempReason, #b3dWarning, #toast, .b3dBottom, #credCard')) {
+      const box = node.getBoundingClientRect();
+      if (box.width && box.height) avoid.push({
+        left: box.left - bounds.left, right: box.right - bounds.left,
+        top: box.top - bounds.top, bottom: box.bottom - bounds.top
+      });
+    }
+    view.size();
+    render();
+  }
+
+  function render() {
+    if (!mounted || signal.aborted) return;
+    find('#b3dNeedle').style.transform = `rotate(${-view.look().turn}deg)`;
+    const {x, y, hidden, out} = view.at(anchor.x, anchor.y);
+    pin.hidden = !!(hidden || out);
+    if (!pin.hidden) {
+      pin.style.transform = `translate(${x}px, ${y}px)`;
+      avoid.push({left: x - 10, top: y - 10, right: x + 10, bottom: y + 10});
+    }
+    const {uncertainVisible, areasVisible} = mounted.render({width, height, avoid});
+    if (!pin.hidden) avoid.pop();
+    find('#b3dUncertain').hidden = !uncertainVisible;
+    find('#b3dAreaHint').hidden = !areasVisible;
+  }
+
+  function showKey(key, mode) {
+    const thermal = mode === 'temp';
+    depth.setAttribute('aria-pressed', String(!thermal));
+    temp.setAttribute('aria-pressed', String(thermal));
+    find('#b3dKeyTitle').textContent = key.title;
+    find('#b3dKeyLow').textContent = key.low;
+    find('#b3dKeyHigh').textContent = key.high;
+    find('#b3dKeyRamp').style.background = key.ramp;
+    find('#b3dKey').hidden = false;
+    const credit = find('#b3dTempCredit');
+    const full = thermal ? data.temp.credit : '';
+    credit.textContent = full?.endsWith('NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP')
+      ? 'NOAA, NASA and buoys' : full;
+    credit.hidden = !thermal;
+  }
+
+  function recolor(next) {
+    mode = next;
+    if (!view || (mode === 'temp' ? temp : depth).getAttribute('aria-pressed') === 'true') return;
+    const paint = layer.paint(grid, prepared, mode);
+    view.skin(paint.image);
+    showKey(paint.key, mode);
+  }
+
+  function faceNorth() {
+    if (!view) return;
+    cancelAnimationFrame(frame);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      view.look({turn: 0});
+      return;
+    }
+    const from = (view.look().turn + 180) % 360 - 180;
+    const start = performance.now();
+    function turn(now) {
+      const t = Math.min(1, (now - start) / 333);
+      view.look({turn: from * (1 - t) ** 2});
+      if (t < 1) frame = requestAnimationFrame(turn);
+    }
+    frame = requestAnimationFrame(turn);
+  }
+
+  function clearPick() {
+    pick.hidden = true;
+  }
+
+  function cancelFine() {
+    clearTimeout(settle);
+    detailRead?.abort();
+    revision++;
+  }
+
+  function scheduleFine() {
+    cancelFine();
+    if (!view || grid.detail || !canRefine || pointers.size) return;
+    if (view.look().zoom <= (grid === wide ? refineZoom : detailZoom)) return;
+    if (grid !== wide && !terrain.gatherDetail) return;
+    const token = revision;
+    settle = setTimeout(() => refine(token), 500);
+  }
+
+  // The grid size stays fixed while the camera moves. Measure the horizontal
+  // distance between terrain hits on the middle row, inset for clipped edges.
+  function showSpan() {
+    if (!view || signal.aborted) return;
+    const scale = find('#b3dScale');
+    // Even when the entire visible strip lies on one side of the middle,
+    // find its outer edges to within one CSS pixel. Never extrapolate into gaps.
+    const edge = sign => {
+      const lastPixel = Math.floor(width) - 1;
+      const sample = n => view.pick(.5 + (sign < 0 ? n : lastPixel - n), height / 2);
+      const step = Math.max(1, Math.floor(lastPixel / 48));
+      for (let i = 0; i <= lastPixel; i += step) {
+        let hit = sample(i);
+        if (!hit) continue;
+        let left = Math.max(0, i - step), right = i;
+        while (right - left > 1) {
+          const mid = (left + right) >> 1, point = sample(mid);
+          if (point) { right = mid; hit = point; }
+          else left = mid;
+        }
+        return hit;
+      }
+    };
+    const a = edge(-1), b = edge(1);
+    const miles = a && b && Math.hypot((b.x - a.x) * grid.mx, (b.y - a.y) * grid.my) / 1852;
+    const factor = miles >= 10 ? 1 : miles < 1 ? 100 : 10;
+    const label = Math.round(miles * factor) / factor;
+    scale.textContent = 'Heights stretched 6 times' + (label > 0 ? ` · about ${label} nm across` : '');
+    scale.hidden = false;
+  }
+
+  function moved() {
+    if (!mounted || signal.aborted) return;
+    clearTimeout(scaleTimer);
+    scaleTimer = setTimeout(showSpan, 180);
+    const next = view.look();
+    if (last && ['turn', 'tilt', 'zoom', 'x', 'y'].some(key => next[key] !== last[key])) {
+      clearPick();
+      if (grid === middleGrid && status.textContent === 'No close survey here') {
+        status.hidden = !hasGaps(grid);
+        status.textContent = status.hidden ? '' : 'Some depths are missing.';
+      }
+      if (next.zoom > last.zoom) canRefine = true;
+      const edge = next.x <= 0 || next.y <= 0 || next.x >= grid.w - 1 || next.y >= grid.h - 1;
+      const zoomedOut = next.zoom <= minZoom && next.zoom < last.zoom;
+      if (grid !== wide && ((edge && next.zoom <= 1) || zoomedOut)) outward = true;
+      last = next;
+      if (outward && !pointers.size) return widen();
+      scheduleFine();
+    }
+    render();
+  }
+
+  function camera() {
+    const pose = view.look();
+    const {x, y, turn, tilt, zoom} = pose;
+    const hit = view.pick(width / 2, height / 2);
+    return {turn, tilt, pose, detail: grid.detail, target: toLatLng(grid, x, y), distance: span(grid) / zoom,
+      middle: hit && toLatLng(grid, hit.x, hit.y)};
+  }
+
+  // onmove runs on the next drawing frame, after a pending read can settle.
+  function stillHere(saved) {
+    if (!view) return false;
+    const pose = view.look();
+    return ['turn', 'tilt', 'zoom', 'x', 'y'].every(k => pose[k] === saved.pose[k]);
+  }
+
+  // Terrain on either side of the optical axis may have different slopes
+  // on the two grids. Sliding by the apparent error can overshoot a ledge.
+  // Instead, search along the heading for the closest visible projection.
+  function alignMiddle(goal, turn) {
+    const angle = turn * Math.PI / 180;
+    const dx = Math.sin(angle) / grid.mx, dy = -Math.cos(angle) / grid.my;
+    const bound = (p, d, n) => Math.abs(d) < 1e-12 ? Infinity : (d > 0 ? n - 1 - p : -p) / d;
+    // Past the camera distance a projected point can be behind the eye,
+    // reversing the error sign and sending the search towards the far edge.
+    const limit = Math.min(.61 * span(grid) / view.look().zoom,
+      bound(goal.x, dx, grid.w), bound(goal.y, dy, grid.h));
+    if (!(limit > 0)) return false;
+    let best = view.look(), error = Infinity;
+    function tryOffset(offset) {
+      const state = view.look({x: goal.x + dx * offset, y: goal.y + dy * offset});
+      const pt = view.at(goal.x, goal.y);
+      const diff = pt.y - height / 2;
+      if (!pt.out && !pt.hidden && Math.abs(diff) < error) {
+        best = state;
+        error = Math.abs(diff);
+      }
+      return diff;
+    }
+    const start = Math.max(0, Math.min(limit,
+      (best.x - goal.x) * grid.mx * Math.sin(angle) - (best.y - goal.y) * grid.my * Math.cos(angle)));
+    const first = tryOffset(start);
+    let lo = first < 0 ? start : 0, hi = first < 0 ? limit : start;
+    for (let i = 0; i < 20 && error > .01; i++) {
+      const mid = (lo + hi) / 2;
+      if (tryOffset(mid) < 0) lo = mid;
+      else hi = mid;
+    }
+    view.look(best);
+    return error < 1;
+  }
+
+  function aim(saved) {
+    const {turn, tilt, target, distance, middle} = saved;
+    const zoom = span(grid) / distance;
+    view.look({turn, tilt, zoom, ...toSample(grid, target)});
+    // The screen midpoint is below the optical axis. Keep its ground point
+    // stable when a change in resolution or the minimum zoom shifts it.
+    if (!middle) return;
+    const goal = toSample(grid, middle);
+    if (grid.detail || saved.detail) {
+      if (alignMiddle(goal, turn)) return;
+      // New relief can hide the old midpoint or put the camera off the
+      // edge. Keep the wider view instead of showing a different ledge.
+      if (grid.detail) throw new Error('Center outside visible detail');
+    }
+    for (let i = 0; i < 3; i++) {
+      const hit = view.pick(width / 2, height / 2);
+      if (!hit) break;
+      const dx = goal.x - hit.x, dy = goal.y - hit.y;
+      if (Math.hypot(dx, dy) < .01) break;
+      const {x, y} = view.look();
+      view.look({x: x + dx, y: y + dy});
+    }
+  }
+
+  function mountGrid(next, prep, saved) {
+    const focused = canvas && document.activeElement === canvas;
+    releaseView();
+    grid = next;
+    prepared = prep;
+    const paint = layer.paint(grid, prepared, mode);
+    canvas = document.createElement('canvas');
+    canvas.id = 'b3dCanvas';
+    stage.prepend(canvas);
+    anchor = toSample(grid, latlng);
+    // Match the wide view's camera distance at the refinement threshold.
+    minZoom = grid === wide ? 1 : grid.detail ? detailZoom * span(grid) / span(middleGrid)
+      : refineZoom * span(grid) / span(wide);
+    view = terrain.view(canvas, {...grid, stretch: 6, centerDepth: true, minZoom, doubt: prepared.doubt, skin: paint.image, onmove: moved});
+    if (saved) aim(saved);
+    last = view.look();
+    const result = layer.mount({canvas, view, grid, prepared, overlay, labels});
+    if (!['render', 'pick', 'free'].every(key => typeof result?.[key] === 'function')) {
+      if (typeof result?.free === 'function') result.free();
+      throw new Error('Invalid terrain overlay');
+    }
+    mounted = result;
+    layout();
+    if (focused) canvas.focus({preventScroll: true});
+    showKey(paint.key, mode);
+    showSpan();
+    find('#b3dSource').textContent = grid.detail ? 'USGS and NOAA · not for navigation' : 'NOAA depths · not for navigation';
+    status.hidden = !grid.detail && !hasGaps(grid);
+    status.textContent = grid.detail ? 'Smooth can mean no close survey' : status.hidden ? '' : 'Some depths are missing.';
+  }
+
+  function failed() {
+    releaseView();
+    middleGrid = wide = null;
+    status.hidden = false;
+    status.textContent = "Couldn't open the 3-D view.";
+    retry.hidden = false;
+    find('#b3dScale').hidden = find('#b3dKey').hidden = true;
+    depth.disabled = temp.disabled = north.disabled = true;
+  }
+
+  function restoreWide(saved) {
+    canRefine = false;
+    try { mountGrid(wide, layer.prepare(wide), saved); }
+    catch { failed(); }
+  }
+
+  function restoreMiddle(saved) {
+    canRefine = false;
+    try { mountGrid(middleGrid, layer.prepare(middleGrid), saved); }
+    catch { restoreWide(saved); }
+  }
+
+  function widen() {
+    if (!view || grid === wide || pointers.size) return;
+    if (grid.detail) restoreMiddle(camera());
+    else restoreWide(camera());
+  }
+
+  async function closeSurvey(token) {
+    const saved = camera(), center = saved.middle;
+    const noSurvey = () => {
+      status.hidden = false;
+      status.textContent = 'No close survey here';
+    };
+    if (!center || intersectsSurveyHold(center)) return noSurvey();
+    const read = detailRead = new AbortController();
+    try {
+      const dl = window.SFCDepth, relief = window.SFCRelief;
+      loadingFine = terrain.gatherDetail({
+        lat: center.lat, lon: center.lng, get: data.getDepth,
+        usgsOf: dl?.usgsOf, isUsgs: dl?.isUsgs, dequant: relief?.dequant, signal: read.signal
+      });
+      const next = await loadingFine;
+      if (signal.aborted || read.signal.aborted || token !== revision || grid !== middleGrid || !stillHere(saved)) return;
+      const prep = layer.prepare(next);
+      if (prep.allUncertain) return noSurvey();
+      detailRead = null;
+      try { mountGrid(next, prep, saved); }
+      catch { restoreMiddle(saved); }
+    } catch (error) {
+      if (!signal.aborted && token === revision && stillHere(saved) && error?.code === 'NO_SURVEY') noSurvey();
+    } finally {
+      loadingFine = detailRead = null;
+    }
+  }
+
+  async function refine(token) {
+    if (loadingFine) await loadingFine.catch(() => {});
+    if (signal.aborted || token !== revision || !view || grid.detail) return;
+    if (grid === middleGrid) return closeSurvey(token);
+    const saved = camera();
+    const {lat, lng} = saved.target;
+    let next, prep;
+    try {
+      loadingFine = terrain.gather({get: data.getDepth, lat, lon: lng, nm: 10});
+      next = await loadingFine;
+      if (signal.aborted || token !== revision || !stillHere(saved) || !next.d.some(Number.isFinite)) return;
+      prep = layer.prepare(next);
+      if (prep.allUncertain) {
+        status.hidden = false;
+        status.textContent = 'Depth uncertain throughout the closer view.';
+        return;
+      }
+    } catch {
+      return;
+    } finally {
+      loadingFine = null;
+    }
+    middleGrid = next;
+    try { mountGrid(next, prep, saved); }
+    catch { restoreWide(saved); }
+  }
+
+  async function gather(center, nm = 40, z) {
+    const result = await terrain.gather({get: data.getDepth, lat: center.lat, lon: center.lng, nm, z});
+    if (signal.aborted || !result.d.some(Number.isFinite)) throw new Error('No depths');
+    return result;
+  }
+
+  async function menuWater(initial) {
+    const {x, y} = toSample(initial, latlng);
+    const feet = initial.d[Math.round(y) * initial.w + Math.round(x)];
+    if (!(feet <= 0)) return latlng;
+    let point = nearestWater(initial, latlng, layer.prepare(initial).doubt);
+    // The outer sample centers can fall just inside the 20 nm circle.
+    // Extend the search on the same sample lattice if the edge can matter.
+    const edge = Math.min(x, y, initial.w - 1 - x, initial.h - 1 - y) - 2;
+    if (point) {
+      const pos = toSample(initial, point);
+      if (Math.hypot(pos.x - x, pos.y - y) < edge * .98) return point;
+    }
+    const lat = Math.abs(latlng.lat);
+    const meters = 6378137 * Math.cos(lat * radians);
+    const reach = meters * (mercator(lat + radius / radians) - mercator(lat));
+    const z = Math.round(Math.log2(2 * Math.PI * meters / (256 * initial.mx)));
+    const extended = await gather(latlng, 2 * (reach + 2 * initial.mx) / 1852, z);
+    point = nearestWater(extended, latlng, layer.prepare(extended).doubt);
+    if (!point && hasGaps(extended)) throw new Error('Incomplete depths');
+    return point;
+  }
+
+  async function load() {
+    status.hidden = false;
+    retry.hidden = true;
+    status.textContent = 'Loading the bottom…';
+    depth.disabled = temp.disabled = north.disabled = true;
+    try {
+      wide = await gather(latlng);
+      if (returnFocus?.matches('[data-mode="gray"]')) {
+        const point = await menuWater(wide);
+        if (signal.aborted) return;
+        if (!point) {
+          middleGrid = wide = null;
+          status.textContent = 'Move the map over the water first.';
+          return;
+        }
+        if (point !== latlng) {
+          const partial = hasGaps(wide);
+          wide = await gather(point);
+          if (partial) wide.missing ||= 1;
+          latlng = point;
+          find('#b3dPlace').textContent = host.formatPosition(point);
+        }
+      }
+    } catch {
+      if (signal.aborted) return;
+      middleGrid = wide = null;
+      status.textContent = navigator.onLine ? 'No depths here right now.' : 'No depths saved for this place.';
+      retry.hidden = false;
+      return;
+    }
+
+    try {
+      const prep = layer.prepare(wide);
+      if (prep.allUncertain) {
+        middleGrid = wide = null;
+        status.textContent = 'Depth uncertain throughout this view.';
+        return;
+      }
+      mountGrid(wide, prep);
+      depth.disabled = north.disabled = false;
+      temp.disabled = !data.temp;
+      if (!data.temp) {
+        const reason = find('#b3dTempReason');
+        reason.textContent = "The water temperature map hasn't loaded.";
+        reason.hidden = false;
+      }
+    } catch { failed(); }
+  }
+
+  async function requestAreas() {
+    const note = find('#b3dAreaStatus');
+    note.hidden = false;
+    let areas;
+    try { areas = await data.loadAreas(); } catch { return; }
+    if (signal.aborted || !areas) return;
+    data.areas = areas;
+    layer.setAreas(areas);
+    note.hidden = true;
+    render();
+  }
+
+  find('#b3dPlace').textContent = name || host.formatPosition(latlng);
+  back.onclick = () => dismiss('back');
+  goTo.onclick = () => { dismiss('app'); host.showGoTo(); };
+  credits.onclick = showCredits;
+  retry.onclick = load;
+  depth.onclick = () => recolor('depth');
+  temp.onclick = () => recolor('temp');
+  north.onclick = faceNorth;
+  // Observe gestures after the terrain handles its own capture and camera.
+  function pinchSpan() {
+    const [a, b] = pointers.values();
+    return b && Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  }
+
+  function zoomIntent(out) {
+    if (!view) return;
+    if (!out) {
+      outward = false;
+      if (!canRefine) {
+        canRefine = true;
+        scheduleFine();
+      }
+    } else if (grid !== wide && view.look().zoom <= minZoom) {
+      outward = true;
+      widen();
+    }
+  }
+
+  stage.onwheel = event => {
+    if (event.target === canvas && event.deltaY) zoomIntent(event.deltaY > 0);
+  };
+  stage.onkeydown = event => {
+    if (event.target === canvas && event.defaultPrevented && ['-', '+', '='].includes(event.key))
+      zoomIntent(event.key === '-');
+  };
+  stage.onpointerdown = event => {
+    if (event.target !== canvas || event.button !== 0) return;
+    cancelAnimationFrame(frame);
+    cancelFine();
+    pointers.set(event.pointerId, event);
+    tap = pointers.size === 1 ? event : null;
+  };
+  stage.onpointermove = event => {
+    if (!pointers.has(event.pointerId)) return;
+    const before = pinchSpan();
+    pointers.set(event.pointerId, event);
+    if (before && before !== pinchSpan()) zoomIntent(pinchSpan() < before);
+    if (tap && Math.hypot(event.clientX - tap.clientX, event.clientY - tap.clientY) > 6) tap = null;
+  };
+  stage.onpointerup = stage.onpointercancel = stage.onlostpointercapture = event => {
+    if (!pointers.delete(event.pointerId)) return;
+    const start = tap;
+    tap = null;
+    if (pointers.size) return;
+    if (outward) return widen();
+    scheduleFine();
+    if (!start || event.type !== 'pointerup' || event.timeStamp - start.timeStamp >= 450 ||
+        Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 6) return;
+    const box = canvas.getBoundingClientRect();
+    const hit = mounted.pick(event.clientX - box.left, event.clientY - box.top);
+    pick.hidden = !hit;
+    if (hit) {
+      find('#b3dPickTitle').textContent = hit.depth || hit.title;
+      find('#b3dPickText').textContent = hit.depth ? [hit.title, hit.text].filter(Boolean).join(' · ') : hit.text;
+      find('#b3dBoundary').hidden = !hit.protectedArea;
+      pick.scrollTop = 0;
+    }
+  };
+
+  const originURL = location.href, section = document.body.dataset.sec;
+  history.pushState({...history.state, bottom3d: true}, '', originURL);
+  // Without entry indices, remember whether this step later has a destination beyond it.
+  if (!window.navigation) history.replaceState({...history.state, bottom3d: {end: history.length}}, '');
+  active = session;
+  for (const node of document.body.children) {
+    if (node.inert || node.matches('script, style, link, #anAlarm, #navAsk, #credCard, #toast')) continue;
+    node.inert = true;
+    held.push(node);
+  }
+  document.body.append(root);
+  if (toast) {
+    toast.before(toastHome);
+    find('.b3dTop').append(toast);
+  }
+  back.focus({preventScroll: true});
+  window.addEventListener('keydown', keydown, {capture: true, signal});
+  window.addEventListener('popstate', () => dismiss(location.href === originURL ? 'popstate' : 'route'), {capture: true, signal});
+  // Release the map before another section takes ownership of its inert state.
+  window.navigation?.addEventListener('currententrychange', event => {
+    if (event.navigationType === 'push' || location.href !== originURL) dismiss('route');
+  }, {signal});
+  appChanges.observe(document.body, {attributes: true, attributeFilter: ['data-sec']});
+  for (const node of document.querySelectorAll('#stamp, #navbar, #navBack')) {
+    appChanges.observe(node, {childList: true, subtree: true, characterData: true,
+      attributes: true, attributeFilter: ['hidden', 'class']});
+  }
+  syncApp();
+  layout();
+  resize.observe(stage);
+  if (toast) resize.observe(toast);
+  resize.observe(find('.b3dTop'));
+  resize.observe(find('.b3dBottom'));
+  if (data.areas == null) requestAreas();
+  load();
+  return true;
+}
+
+window.SFCBottomScreen = {open, close};
+})();
