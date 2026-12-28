@@ -262,6 +262,7 @@ window.sfcLogPage = (A, H, K) => {
   }
   let logHeard = (LG.catches || []).length > 0 || !!LG.failed, waitDetail = null, waitT = 0;   // fixes-nav: a reload on a catch's details waits for the log to load
   K.undo.push(() => clearTimeout(waitT));
+  LG.onWater(guard(() => { if (mode === 'page' && view === 'spots') drawSm(); }));   // a newer chart: the spot match says how it is right now
   LG.on(guard(() => { built = null; logHeard = true; if (waitDetail && takeWait()) return; if (mode === 'page') redraw2(); }));
 
   // ---------- v0.36.0: the page's views (list; a catch's details and Bring in, save out over it; Patterns; My spots) ----------

@@ -51,13 +51,17 @@ function ownVersion(b) {   // an app.js from another release, as the content net
   const js = text(b), m = /\bVERSION\s*=\s*["']([\d.]+)["']/.exec(js); if (m ? m[1] !== APP : !js.includes(APP)) throw new Error(`app.js is ${m ? m[1] : 'another version'}, not ${APP}`);
 }
 const bytes = async r => new Uint8Array(await r.arrayBuffer());
+const builtAt = b => Date.parse((/"built":\s*"([^"]+)"/.exec(new TextDecoder().decode(b.subarray(0, 300))) || [])[1]);   // when a chart was put together (near its start)
+async function newerKept(c, req, b) {   // the chart kept on this phone is newer than the one that came: a server of the content network can be minutes behind. (Never one from the future: it would stay for good)
+  const r = await c.match(req, { ignoreSearch: true }), t = r ? builtAt(await bytes(r)) : NaN; return t > builtAt(b) && t < Date.now();
+}
 async function copyRest(c, from) { const o = await caches.open(from.k); for (const q of await o.keys()) if (q.url !== MARK && !await c.match(q)) { const r = await o.match(q); if (r) await c.put(q, r); } }   // what the set in use has beside
-async function newSet(cur) {   // every file fresh from the server (cache: 'reload'), so a new version never picks up old copies from the browser's HTTP cache
+async function newSet(cur) {   // every file asked of the server (cache: 'no-cache'), so a new version never picks up old copies from the browser's HTTP cache; one the page has just downloaded is answered "not changed" and isn't sent twice
   const isPart = async k => await caches.has(k) && !!await (await caches.open(k)).match(PART);
   const k = cur ? (cur.k === SHELL ? SPARE : SHELL) : !await caches.has(SHELL) || await isPart(SHELL) ? SHELL : SPARE;   // never one that may be in use
   let c = await caches.open(k), drop = false; const part = await c.match(PART).then(r => r && r.json()).catch(() => null), age = part ? Date.now() - part.at : -1;
   if (age < 0 || age > 864e5) { await caches.delete(k); c = await caches.open(k); await setMark(c, { at: Date.now() }, PART); }
-  const { get, size, alive, stop } = getter('reload'), before = (await caches.keys()).filter(n => n !== k && /^sfc-shell-v/.test(n)), big = ['app.js', ...FILES.filter(f => !PIC.test(f) && f !== 'app.js')], pics = FILES.filter(f => PIC.test(f));
+  const { get, size, alive, stop } = getter('no-cache'), before = (await caches.keys()).filter(n => n !== k && /^sfc-shell-v/.test(n)), big = ['app.js', ...FILES.filter(f => !PIC.test(f) && f !== 'app.js')], pics = FILES.filter(f => PIC.test(f));
   const put = (f, r, b) => c.put(at(f).href, plain(r, b)).catch(e => { drop = true; throw e; });   // a full phone: what was gathered goes, what is in use stays
   const old = async f => { for (const n of before) { const r = await (await caches.open(n)).match(at(f).href); if (r) return { r, b: await bytes(r) }; } return null; };
   const dataFile = async f => {   // on another site one that fails, stalls or is refused never holds back an update: the copy from before stays. With none (a first install) only a refused one is left out, and the app says so. Here a release has all its files, or waits
@@ -159,16 +163,16 @@ self.addEventListener('fetch', e => {
     // still updates the saved copy for next time. With no saved copy there's nothing to fall back on, so it keeps waiting.
     const last = () => caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true })).then(saved);
     // O2: the answer counts once all of it is here. The 9 seconds start over with every piece that arrives, so a slow download gets through and one that stops doesn't.
-    // Once one file has given way, the others asked for in the next minute wait 3 seconds: the day's chart is asked for first, and the rest after it.
+    // Once one file has given way, the others asked for in the next minute wait 3 seconds; the day's chart always gets its 9 (the rest is asked for while it's still coming, and its next try is half a minute later).
     let done, t = 0; const answer = new Promise(ok => { done = ok; });
-    const alive = () => { clearTimeout(t); t = setTimeout(() => last().catch(() => null).then(hit => { if (hit) { stalledAt = Date.now(); done(hit); } else t = setTimeout(() => done(Response.error()), STALL - DATA_WAIT); }), Date.now() - stalledAt < 60000 ? DATA_WAIT / 3 : DATA_WAIT); };
+    const alive = () => { clearTimeout(t); t = setTimeout(() => last().catch(() => null).then(hit => { if (hit) { stalledAt = Date.now(); done(hit); } else t = setTimeout(() => done(Response.error()), STALL - DATA_WAIT); }), Date.now() - stalledAt < 60000 && !u.pathname.endsWith('/data/app.json') ? DATA_WAIT / 3 : DATA_WAIT); };
     alive();
     const net = fetch(req).then(async r => {
       if (r.status === 401 || r.status === 402) return r;   // another site's server says sign in, or not in the plan: the app says so, and the last good copy is neither shown nor lost
       if (!r.ok) return await last() || r;   // a server hiccup (404/500 during a deploy) never replaces the last good copy
       alive(); const b = await readAll(r, alive);
       if (!good(u.pathname, r, b)) throw new Error('not the data');   // a login page, or an answer cut short: never kept
-      const cp = plain(r, b), old = r.headers.get('X-SFC-Saved') != null; e.waitUntil(caches.open(DATA).then(async c => { const had = old && await c.match(req, { ignoreSearch: true }), day = async x => { try { return Date.parse((await x.json()).built) || 0; } catch (e) { return 0; } }; if (!had || await day(plain(r, b)) > await day(had)) await c.put(req, cp); }).catch(() => {})); return plain(r, b);   // (one the server itself calls old doesn't replace a newer one)
+      const cp = plain(r, b), old = r.headers.get('X-SFC-Saved') != null; e.waitUntil(caches.open(DATA).then(async c => { const had = old && await c.match(req, { ignoreSearch: true }), day = async x => { try { return Date.parse((await x.json()).built) || 0; } catch (e) { return 0; } }; if ((!had || await day(plain(r, b)) > await day(had)) && !(u.pathname.endsWith('/data/app.json') && await newerKept(c, req, b))) await c.put(req, cp); }).catch(() => {})); return plain(r, b);   // (one the server itself calls old doesn't replace a newer one)
     }).catch(() => last().then(hit => hit || Response.error(), () => Response.error())).then(r => { clearTimeout(t); t = -1; done(r); });
     e.waitUntil(net);
     e.respondWith(answer);
