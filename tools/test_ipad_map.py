@@ -19,7 +19,7 @@ SEE = """(() => { const vis = e => !!e && e.getClientRects().length > 0 && getCo
   const o = { W: innerWidth, H: innerHeight, over: document.documentElement.scrollWidth > innerWidth }; for (const [k, s] of Object.entries({ home: '#brandHome', stamp: '#stamp', views: '#views', low: '#low', row: '#waterBtns', opt: '#optPanel', cred: '#credCard', read: '#readout', route: '#routebar', nav: '#navbar', dash: '#navDash', full: '#navFull', catch: '#ndCatch', spot: '#ndSpot', back: '#navBack', sheet: '#sheet', shut: '#sheetClose', rec: '#recPill', saved: '#savedCard', anchor: '#anchorBar', wx: '#wxBar', ask: '#navAsk', shelf: '#wbShelf', days: '#fcRow', tray: '#views #botBar', at: '#mapAt', cardrow: '#readout .row', x: '#readout .x', mark: '.leaflet-marks-pane .placepin' })) o[k] = box(s);
   o.tools = [...document.querySelectorAll('#tools button')].filter(vis).map(e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); });
   o.small = [...document.querySelectorAll('button, a, select, input:not([type=checkbox])')].filter(e => vis(e) && !e.closest('.leaflet-container, #home, #hpage, #hset, #hgrp, #hlog, #ports, .fine')).map(e => { const b = e.getBoundingClientRect(); return [e.id || e.innerText.trim().slice(0, 20) || e.className, Math.round(b.width), Math.round(b.height)]; });
-  o.font = s => 0; const f = s => { const e = document.querySelector(s); return vis(e) ? parseFloat(getComputedStyle(e).fontSize) : 0; }; o.num = f('.nd b'); o.steer = f('.nd-steer .nd-t'); o.scroll = (e => vis(e) ? e.scrollHeight - e.clientHeight : 0)(document.querySelector('#navDash'));
+  o.font = s => 0; const f = s => { const e = document.querySelector(s); return vis(e) ? parseFloat(getComputedStyle(e).fontSize) : 0; }; o.num = f('.nd b'); o.steer = f('.nd-steer .nd-t'); [o.scroll, o.cardrest] = ['#navDash', '#readout'].map(q => document.querySelector(q)).map(e => vis(e) ? e.scrollHeight - e.clientHeight : 0);
   o.cut = [...document.querySelectorAll('.nd b, .nd i, .nd small')].filter(e => vis(e) && (r => { r.selectNodeContents(e); return r.getBoundingClientRect().width > e.getBoundingClientRect().width + .01; })(document.createRange())).map(e => e.innerText); delete o.font; return o; })()"""
 ENDS = "([a, t]) => { const m = sfcT.map, r = m.getContainer().getBoundingClientRect(); return [a, t].map(p => { const q = m.latLngToContainerPoint(p); return [Math.round(q.x + r.left), Math.round(q.y + r.top)]; }); }"
 fails, passes = [], 0
@@ -56,6 +56,9 @@ async def main():
         async def tap(pg, at, ms=500): await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", list(at)); await pg.wait_for_timeout(ms)
         async def end(pg): await press(pg, "#navEnd"); await pg.wait_for_timeout(700); await press(pg, "#navAskDo")   # End asks first, and takes no tap for its first half second
         async def list_open(pg): await pg.evaluate("document.querySelector('#btnLayers').click(); document.querySelector('#btnAll').click()"); await pg.wait_for_timeout(450)
+        async def top(pg, q): return await pg.evaluate("q => { const e = [...document.querySelectorAll(q)].find(e => e.checkVisibility()), b = e.getBoundingClientRect(); return e.contains(document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2)); }", q)   # nothing lies over it
+        async def water(pg, s, vp, a=(33.44, -119.9), t=(32.7, -117.4)):   # the boat or the spot off the screen, or under something that stands on the map
+            e = await pg.evaluate(ENDS, [list(a), list(t)]); return [[q, k] for q in e for k in ("nav", "catch", "spot", "stamp", "sheet") if s[k] and hit([q[0] - 9, q[1] - 9, q[0] + 9, q[1] + 9], s[k])] + [[q, "off"] for q in e if not (0 < q[0] < vp[0] and 0 < q[1] < vp[1])]
         async def goto(pg, a=A, t=T, speed=5):
             await pg.evaluate("a => __fix(...a)", [*a, speed]); await pg.wait_for_timeout(200); await tap(pg, t); await press(pg, "#goIt"); await pg.evaluate("a => __fix(...a)", [*a, speed]); await pg.wait_for_timeout(500)
 
@@ -110,13 +113,16 @@ async def main():
         async def s_more():   # Go To's other states: words that are longer, the short panel, the panel hidden, the list open, a recording, a route
             for k in ("11", "11_side", "13", "mini_side"):
                 vp = ALL[k]; ctx, pg = await page(vp); await goto(pg, (33.44, -119.9), (32.7, -117.4), 24); s = await see(pg, f"long_{k}"); check(f"1_{k}_a_long_trip_every_number_whole", not s["cut"] and not clash(s), [s["cut"], clash(s)])
-                await tap(pg, (33.1, -118.3)); s = await see(pg, f"gospot_{k}", 700); r = s["read"]; check(f"1_{k}_a_place_tapped_on_the_way", bool(r) and not clash(s) and r[3] - r[1] >= 200 and bool(s["cardrow"]) and s["cardrow"][3] <= r[3] and s["x"][1] >= r[1], [r, s["cardrow"], s["nav"], clash(s)])
+                await tap(pg, (33.1, -118.3)); s = await see(pg, f"gospot_{k}", 700); r = s["read"]; check(f"1_{k}_a_place_tapped_on_the_way", bool(r) and not clash(s) and s["cardrest"] <= 1 and bool(s["cardrow"]) and s["cardrow"][3] <= r[3] and s["x"][1] >= r[1], [r, s["cardrow"], s["cardrest"], s["nav"], clash(s)])
                 await press(pg, "#rdMore"); s = await see(pg, f"gomore_{k}", 700); r = s["read"]; check(f"1_{k}_all_of_it_too", bool(r) and not clash(s) and r[3] - r[1] >= 300 and s["x"][1] >= r[1], [r, s["nav"], clash(s)]); await press(pg, "#readout .x")
                 await letters(pg); s = await see(pg, f"wide_{k}"); check(f"1_{k}_wide_letters_every_number_whole", not s["cut"] and not clash(s), [s["cut"], clash(s)])
                 await press(pg, "#navEnd"); s = await see(pg, f"ask_{k}", 700); a = s["ask"]; check(f"1_{k}_end_asks_beside_the_course", bool(a) and (vp[0] < 900 or a[0] == s["nav"][0] and a[2] == s["nav"][2]) and not hit(a, s["nav"]) and a[2] <= vp[0] and a[3] <= vp[1], [a, s["nav"]]); await press(pg, "#navAskNo")
                 await press(pg, "#btnTrack"); s = await see(pg, f"rec_{k}"); check(f"1_{k}_a_recording_covers_nothing", bool(s["rec"]) and not clash(s), [s["rec"], clash(s)]); await press(pg, "#navDashBtn"); s = await see(pg, f"short_{k}"); check(f"1_{k}_the_short_panel_covers_nothing", bool(s["nav"]) and not s["dash"] and not clash(s), clash(s))
                 await press(pg, "#navFull"); s = await see(pg, f"hid_{k}"); check(f"1_{k}_hidden_covers_nothing", not s["nav"] and bool(s["back"]) and not clash(s), clash(s)); await press(pg, "#navBack")
-                if vp[0] >= 900: await list_open(pg); s = await see(pg, f"golist_{k}"); await press(pg, "#navEnd"); a = (await see(pg, "", 700))["ask"]; check(f"1_{k}_end_asks_beside_the_list", bool(a) and a[0] == s["nav"][0] and a[2] == s["nav"][2], [a, s["nav"]]); await press(pg, "#navAskNo"); check(f"1_{k}_beside_the_open_list", bool(s["nav"]) and s["nav"][0] >= s["sheet"][2] and not clash(s), [s["nav"], s["sheet"], clash(s)])
+                if vp[0] >= 900:
+                    await press(pg, "#navDashBtn"); await list_open(pg); s = await see(pg, f"golist_{k}"); e = [x for x in await water(pg, s, vp) if k != "mini_side" or x[1] != "nav"]; check(f"1_{k}_the_boat_and_the_spot_beside_the_open_list", not e, e)   # (133 nm in the 260 points a mini has left there: no zoom holds both)
+                    await tap(pg, (33.1, -118.3)); c = await see(pg, f"golistspot_{k}", 700); r = c["read"]; check(f"1_{k}_a_place_tapped_beside_the_list", bool(r) and c["cardrest"] <= 1 and c["cardrow"][3] <= r[3] <= vp[1] and c["x"][1] >= r[1] and await top(pg, "#readout .x") and await top(pg, "#readout .row .btn") and await top(pg, "#navEnd") and not clash({**c, "read": None}) and not hit(r, c["sheet"]), [r, c["cardrow"], c["cardrest"], c["nav"], clash(c)]); await press(pg, "#readout .x")
+                    s = await see(pg); await press(pg, "#navEnd"); a = (await see(pg, "", 700))["ask"]; check(f"1_{k}_end_asks_beside_the_list", bool(a) and a[0] == s["nav"][0] and a[2] == s["nav"][2], [a, s["nav"]]); await press(pg, "#navAskNo"); check(f"1_{k}_beside_the_open_list", bool(s["nav"]) and s["nav"][0] >= s["sheet"][2] and not clash(s), [s["nav"], s["sheet"], clash(s)])
                 check(f"1_{k}_no_errors", not pg.errs, pg.errs); await ctx.close()
                 ctx, pg = await page(vp); await press(pg, "#btnRuler"); await tap(pg, A); await tap(pg, T); s = await see(pg, f"route_{k}")
                 check(f"2_{k}_a_route_covers_nothing", bool(s["route"]) and (vp[0] < 900 or edge(s["route"])) and not clash(s), [s["route"], clash(s)]); await ctx.close()
@@ -126,13 +132,35 @@ async def main():
                 vp = UP["11"]; ctx, pg = await page(vp); key = {"spot": "read", "layers": "opt", "goto": "nav", "form": None}[what]
                 if what == "spot": await tap(pg, T)
                 elif what == "layers": await press(pg, "#btnLayers")
-                elif what == "goto": await goto(pg)
+                elif what == "goto": await goto(pg, (33.44, -119.9), (32.7, -117.4), 24)
                 else: await pg.evaluate("__fix(33.4445, -117.699)"); await press(pg, "#btnCatch"); await pg.wait_for_timeout(700)
                 for w, hh in (SIDE["11_side"], vp):
                     await pg.set_viewport_size({"width": w, "height": hh}); s = await see(pg, f"turn_{what}_{w}", 700)
+                    if what == "goto": e = await water(pg, s, (w, hh)); check(f"3_turned_to_{w}_the_boat_and_the_spot_in_open_water", not e, [e, s["nav"]])
                     if key: check(f"3_turned_to_{w}_{what}_stays", bool(s[key]) and not clash(s), [s[key], clash(s)])
                     else: f = await pg.evaluate("(e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; })(document.querySelector('#logForm'))"); check(f"3_turned_to_{w}_{what}_stays", f[2] > f[0] and f[0] >= 0 and f[2] <= w and f[3] <= hh, f)
                 await ctx.close()
+
+            ctx, pg = await page(vp); await goto(pg); c0 = await pg.evaluate("(sfcT.map.fire('dragstart'), sfcT.map.panBy([90, 60], { animate: false }), sfcT.map.getCenter())")   # moved by hand: it stays there
+            await list_open(pg) if vp[0] >= 900 else await pg.set_viewport_size({"width": 1180, "height": 820}); await pg.wait_for_timeout(700); c = await pg.evaluate("sfcT.map.getCenter()"); check("3_a_map_moved_by_hand_stays_where_it_was", abs(c["lat"] - c0["lat"]) < .002 and abs(c["lng"] - c0["lng"]) < .002, [c0, c]); await ctx.close()
+
+        async def s_at():   # what the map shows named beside Go To and beside a route: at the left edge, and moved over with the list open
+            for k in ("11_side", "13"):
+                for what in ("goto", "route"):
+                    ctx, pg = await page(ALL[k], cur="day")
+                    if what == "goto": await goto(pg)
+                    else: await press(pg, "#btnRuler"); await tap(pg, A); await tap(pg, T)
+                    s = await see(pg, f"at_{what}_{k}"); check(f"2_{k}_{what}_the_name_at_the_left_edge", edge(s["at"]) and not clash(s), [s["at"], clash(s)])
+                    await list_open(pg); s = await see(pg, f"atlist_{what}_{k}"); check(f"2_{k}_{what}_the_name_beside_the_list", bool(s["at"]) and s["at"][0] >= s["sheet"][2] and not clash(s), [s["at"], clash(s)]); await ctx.close()
+
+        async def s_narrow():   # the list open where the map beside it is narrow: the views' bar whole, and clear of the way back to a hidden Go To
+            for vp in ((900, 700), (951, 820), (981, 820), (1024, 768), (1024, 1366)):
+                n = f"2_{vp[0]}x{vp[1]}"; ctx, pg = await page(vp); await list_open(pg); s = await see(pg, f"narrow_{vp[0]}_{vp[1]}"); check(f"{n}_the_views_fit_beside_the_list", bool(s["views"]) and not clash(s), [s["views"], clash(s)])
+                cut = await pg.evaluate("[...document.querySelectorAll('#views #modes button')].filter(e => e.checkVisibility() && (e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > document.querySelector('#views').getBoundingClientRect().right + 1)).map(e => e.innerText)"); check(f"{n}_every_view_whole", not cut, cut)
+                await goto(pg); await list_open(pg); s = await see(pg, f"narrowgo_{vp[0]}_{vp[1]}"); check(f"{n}_go_to_beside_the_list", bool(s["nav"]) and bool(s["sheet"]) and not clash(s), [s["nav"], clash(s)]); e = await water(pg, s, vp, A, T); check(f"{n}_the_boat_and_the_spot_in_open_water", not e, e)
+                await press(pg, "#navFull"); s = await see(pg)
+                if not s["sheet"]: await list_open(pg)
+                s = await see(pg, f"narrowhid_{vp[0]}_{vp[1]}"); check(f"{n}_the_way_back_clear_of_the_views", bool(s["back"]) and bool(s["sheet"]) and bool(s["views"]) and not clash(s), [s["back"], s["views"], clash(s)]); await ctx.close()
 
         async def s_saved():   # a fish just saved: its card leaves the round buttons alone
             for k, vp in WIDE.items():
@@ -156,11 +184,11 @@ async def main():
                 if vp[0] >= 900: await end(pg); s = await see(pg); check(f"5_{vp[0]}x{vp[1]}_the_views_as_they_were", bool(s["views"]) and s["views"][0] == 392, s["views"])
                 await ctx.close()
 
-        parts = [s_edge, s_bars, s_list, s_spot, s_goto, s_more, s_turn, s_saved, s_looks, s_phones]
+        parts = [s_edge, s_bars, s_list, s_spot, s_goto, s_more, s_turn, s_at, s_narrow, s_saved, s_looks, s_phones]
         async def one(f):
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
-        if not ONLY: parts = {"2": [s_goto, s_more], "3": [s_spot, s_turn, s_saved, s_looks, s_phones]}.get(os.environ.get("IPAD_PART"), [s_edge, s_bars, s_list])   # three files, each well under the 300 seconds one may take: test_ipad_map2.py and test_ipad_map3.py run the rest
+        if not ONLY: parts = {"2": [s_goto, s_more], "3": [s_spot, s_turn, s_saved, s_looks, s_phones]}.get(os.environ.get("IPAD_PART"), [s_edge, s_bars, s_list, s_at, s_narrow])   # three files, each well under the 300 seconds one may take: test_ipad_map2.py and test_ipad_map3.py run the rest
         for f in parts:
             if not ONLY or f.__name__ in ONLY: await one(f)
         await br.close()

@@ -79,7 +79,7 @@ async def main():
         def sound(n, s, cut=True):
             check(f"{n}_nothing_off_the_side", s["up"] and not s["wide"] and not s["off"], [s.get("wide"), s.get("off")]); check(f"{n}_every_control_big_enough", s["up"] and not s["small"], s.get("small")); check(f"{n}_nothing_over_anything", s["up"] and not s["over"], s.get("over"))
             if cut: check(f"{n}_no_words_cut", s["up"] and not s["cut"], s.get("cut"))
-        def larger(n, k, s): check(f"{n}_words_{ZOOM[k]}_times_as_large", near(s["zoom"], ZOOM[k], .02), s["zoom"])
+        def larger(n, k, s, z=None): z = z or ZOOM[k]; check(f"{n}_words_{z}_times_as_large", near(s["zoom"], z, .02), s["zoom"])
         def full(n, s): l, r = edges(s); check(f"{n}_as_wide_as_the_screen", near(l, 16, 8) and near(r, s["W"] - 16, 8), [l, r, s["W"]])
         def centered(n, s, lo=660, hi=900): l, r = edges(s); check(f"{n}_one_larger_column_in_the_middle", lo <= r - l <= hi and near(l, s["W"] - r, 2), [l, r, s["W"]])
         def lined(n, s): c = [k for k in s["kids"]]; w = max(k[3] - k[1] for k in c); full_ones = [k for k in c if k[0] not in ("hlogBack",)]; check(f"{n}_every_part_lined_up", all(near(k[1], edges(s)[0], 2) for k in full_ones), c)
@@ -97,8 +97,9 @@ async def main():
                     await pg.evaluate("i => [...document.querySelectorAll('#hpage .hcard')].filter(e => e.checkVisibility())[i].querySelector('.hcbtn').click()", i); await pg.wait_for_timeout(200); s = await see(pg, "today", f"today_{k}_open{i}"); x = s["today"][i]; w = x["at"][2] - x["at"][0]
                     check(f"{n}_open_{i}_wide_enough_and_whole", (not x["open"]) or (w >= 340 and not s["off"] and not s["cut"] and not s["wide"] and not s["over"] and not s["small"]), [x, s["off"], s["cut"], s["over"], s["small"]])
                     if i == 3: check(f"{n}_one_open_does_open", x["open"], x)
+                    if k in WIDE and x["open"]: b = await pg.evaluate("document.querySelector('#hbar').getBoundingClientRect().top"); check(f"{n}_open_{i}_in_sight_under_its_place", x["at"][1] >= 0 and x["at"][1] + 60 <= b and x["at"][0] <= c[i]["at"][0] + 2 and x["at"][2] >= c[i]["at"][2] - 2, [x["at"], c[i]["at"], b])
                     if k in WIDE and i < 4 and x["open"]: check(f"{n}_open_{i}_stays_where_it_was", near(x["at"][0], c[i]["at"][0], 2) and near(x["at"][1], c[i]["at"][1], 2), [x["at"], c[i]["at"]])
-                    if x["open"]: await pg.evaluate("i => [...document.querySelectorAll('#hpage .hcard')].filter(e => e.checkVisibility())[i].querySelector('.hcbtn').click()", i); await pg.wait_for_timeout(120)
+                    if x["open"]: await pg.evaluate("i => [...document.querySelectorAll('#hpage .hcard')].filter(e => e.checkVisibility())[i].querySelector('.hcbtn').click()", i); await pg.evaluate("document.querySelector('#hpage').scrollTop = 0"); await pg.wait_for_timeout(120)
                 check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_full():   # a gale warning, the wind's bars and the tides on the cards, each of them opened too
@@ -107,11 +108,16 @@ async def main():
                 c = s["today"]; check(f"{n}_no_card_over_another", not [1 for i, a in enumerate(c) for b in c[i + 1:] if a["at"][0] < b["at"][2] - 1 and b["at"][0] < a["at"][2] - 1 and a["at"][1] < b["at"][3] - 1 and b["at"][1] < a["at"][3] - 1], c)
                 await pg.evaluate("document.querySelectorAll('#hpage .hcard .hcbtn').forEach(b => b.checkVisibility() && !b.disabled && b.click())"); await pg.wait_for_timeout(500); s = await see(pg, "today", f"full_{k}_open"); sound(f"{n}_all_open", s); e = await pg.evaluate(f"{END}('#hpage')"); check(f"{n}_the_end_clears_the_bar", e[0] <= e[1], e); check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
+        async def above(pg): return await pg.evaluate("[document.querySelector('#planGo').getBoundingClientRect().bottom, document.querySelector('#hbar').getBoundingClientRect().top, document.querySelector('#hpage').scrollTop]")
         async def s_trip():
+            for vp in ((1280, 650), (1440, 700), (1366, 768), (1440, 789), (1024, 768), (1080, 810)):   # laptops' windows and older iPads
+                ctx, pg = await page(vp); await go(pg, "trip"); s = await see(pg, "trip", f"trip_{vp[0]}"); b = await above(pg); check(f"4_{vp[0]}x{vp[1]}_trip_make_my_plan_above_the_bar", b[0] <= b[1] and b[2] == 0 and not s["over"] and not s["small"], [b, s["over"], s["small"]]); await ctx.close()
             for k, vp in ALL.items():
-                ctx, pg = await page(vp); await go(pg, "trip"); s = await see(pg, "trip", f"trip_{k}"); n = f"4_{k}_trip"; larger(n, k, s); sound(n, s)
+                ctx, pg = await page(vp); await go(pg, "trip"); s = await see(pg, "trip", f"trip_{k}"); n = f"4_{k}_trip"; larger(n, k, s, 1 if k == "mini_side_safari" else None);   # (that low, Make my plan above the bar comes before larger words)
+                sound(n, s)
                 if k in WIDE: centered(n, s)
                 else: full(n, s)
+                b = await above(pg); check(f"{n}_make_my_plan_above_the_bar", b[0] <= b[1] and b[2] == 0, b)
                 await press(pg, "#planGo", 2500); s = await see(pg, "trip", f"trip_{k}_made"); sound(f"{n}_made", s); e = await pg.evaluate(f"{END}('#hpage')"); check(f"{n}_the_end_clears_the_bar", e[0] <= e[1], e)
                 check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
