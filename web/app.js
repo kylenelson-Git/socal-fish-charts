@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.88';
+const VERSION = '0.36.89';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -2333,8 +2333,8 @@ const rockRule = d => inSeason2026(d)
   : gfNext(d);
 // Sheephead, 14 CCR 28.26: closed to boats Jan 1 through the last day of February every year; 2 fish, 12 in. Not tied to a year.
 const sheepClosed = (d = new Date()) => +laParts(d).month <= 2;
-const SHEEP_CLOSED = 'California’s boat-based sheephead season is closed Jan 1 through the last day of February. It reopens Mar 1. Shore anglers and divers can fish year-round. Shore anglers may use no boat or kayak to catch or carry them. While it’s closed to boats, a diver’s boat may carry no fishing gear except spearfishing gear.';
-const sheepRule = d => sheepClosed(d) ? `CDFW: ${SHEEP_CLOSED} 2 fish, 12 in minimum.` : 'CDFW: 2 fish, 12 in minimum. Open to boat anglers Mar 1 through Dec 31. Shore anglers and divers: year-round, but in Jan and Feb a diver’s boat may carry no fishing gear except spearfishing gear.';
+const SHEEP_CLOSED = 'California’s boat-based sheephead season is closed Jan 1 through the last day of February. It reopens Mar 1. Shore anglers and divers can fish year-round. Shore anglers may use no boat, kayak or other floating craft to catch or carry them. While it’s closed to boats, a boat, kayak or other craft that divers use to take or carry them may have no fishing gear aboard except spearfishing gear.';
+const sheepRule = d => sheepClosed(d) ? `CDFW: ${SHEEP_CLOSED} 2 fish, 12 in minimum.` : 'CDFW: 2 fish, 12 in minimum. Open to boat anglers Mar 1 through Dec 31. Shore anglers and divers: year-round. In Jan and Feb, shore anglers may use no boat, kayak or other floating craft to catch or carry them, and one that divers use may have no fishing gear aboard except spearfishing gear.';
 const CHECK = 'Limits change: check CDFW before keeping fish.';
 // Southern Management Area, Oct 1–Dec 31, 2026: shelf rockfish and lingcod only seaward of the 50 fm line, nearshore closed (CDFW groundfish summary).
 const shelfMin = after => inSeason2026() ? 300 : after;   // where the deep-reef presets start: the 50 fm rule while it's in force, the fish's own depth after
@@ -2343,7 +2343,7 @@ const shelfMin = after => inSeason2026() ? 300 : after;   // where the deep-reef
 // when this was written, so the text says to check. Bag numbers are the ones in both the federal rule and CDFW's summary.
 const gfClosed = (d = new Date()) => !inSeason2026(d) && +laParts(d).month <= 3;
 // 14 CCR 27.20(b)(1)(C) and (D), 28.55(b)(1) and, for sheephead, 28.26(a): the shore and dive exceptions and their limits, read Dec 25, 2026
-const GF_CLOSED = 'In California, boat-based fishing for rockfish, cabezon, greenlings and lingcod is closed Jan 1 through Mar 31 south of Point Conception. It reopens Apr 1. Shore anglers and spear divers can fish year-round, outside Groundfish Exclusion Areas. Shore anglers may use no boat or kayak to catch or carry them. While it’s closed to boats, a diver’s boat may carry no fishing gear except spearfishing gear, and must carry a descending device. Bronzespotted rockfish, cowcod, quillback and yelloweye can never be kept in California. For cabezon and greenlings, federal rules changed Jan 1, 2027 and California’s may follow: check CDFW.';
+const GF_CLOSED = 'In California, boat-based fishing for rockfish, cabezon, greenlings and lingcod is closed Jan 1 through Mar 31 south of Point Conception. It reopens Apr 1. Shore anglers and spear divers can fish year-round, outside Groundfish Exclusion Areas. Shore anglers may use no boat, kayak or other floating craft to catch or carry them. While it’s closed to boats, a boat, kayak or other craft that divers use to take or carry them may have no fishing gear aboard except spearfishing gear. Anyone taking or carrying them on a boat, kayak or other floating craft needs a descending device ready to use, all year. Bronzespotted rockfish, cowcod, quillback and yelloweye can never be kept in California. For cabezon and greenlings, federal rules changed Jan 1, 2027 and California’s may follow: check CDFW.';
 const GF_OPEN = 'The boat season for rockfish and lingcod opened Apr 1. This year’s depth limits aren’t in the app: check CDFW’s groundfish page before the trip. Bag: 10 rockfish, cabezon and greenlings in total, with no more than 2 vermilion, 2 canary and 1 copper; 2 lingcod, 22 in minimum.';
 // Checked twice Dec 22, 2026: rockfish and lingcod are closed to boats Jan 1 to Mar 31, 2027 under NOAA's final rule (FR 2026-24262) and the state rule in force
 // (14 CCR 27.45), and both open them at all depths Apr 1 to Jun 30. The federal rule opens cabezon and greenlings on Jan 1; the state's still closes them, and its
@@ -2378,7 +2378,7 @@ const sandbassRule = (d, home = d) => `CDFW: no more than 4 barred sand bass wit
 const barracudaRule = (d, home = d) => `CDFW: 10 barracuda within the 20-fish general bag; ${minSize(home, 28, 17)}${noAlt(home)}`;
 const bonitoRule = (d, home = d) => `CDFW: 10 bonito; 24 in fork length ${sizes2027(home) ? '' : '(or 5 lb) '}minimum, except up to 5 smaller may be kept.${sizes2027(home) ? ' No 5 lb option from Jan 1, 2027.' : ''}`;
 const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
-  bsb: 'CDFW: take is prohibited. Fishing for black (giant) sea bass isn’t allowed in California. One caught by accident must be put back in the water right away.',
+  bsb: 'CDFW: take is prohibited. Fishing for black (giant) sea bass isn’t allowed in California. One caught by accident must be put back right away, where it was caught.',
   coho: 'CDFW: coho (silver) salmon may not be taken or kept anywhere in California. Release them.',
   bonefish: 'CDFW has no bonefish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
   striper: 'CDFW, south of Point Conception: 2 striped bass, no minimum size (18 in minimum north of it), open all year.',
@@ -2397,7 +2397,7 @@ const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
   trigger: 'CDFW has no triggerfish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
   opah: 'CDFW has no opah rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
 };
-const NO_KEEP = { 'Black sea bass': 'Fishing for black (giant) sea bass isn’t allowed in California. One caught by accident must be put back in the water right away.', 'Coho salmon': 'Coho (silver) salmon can’t be kept anywhere in California: release them.' };
+const NO_KEEP = { 'Black sea bass': 'Fishing for black (giant) sea bass isn’t allowed in California. One caught by accident must be put back right away, where it was caught.', 'Coho salmon': 'Coho (silver) salmon can’t be kept anywhere in California: release them.' };
 // lobster season: 6 PM on the Friday before the first Wednesday in October, through the first Wednesday after March 15
 const lobsterRule = () => {   // v0.18.4: in Pacific time whatever zone the phone is set to (both ends of the season fall in daylight time, UTC-7)
   const now = new Date(), md = d => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: TZ }).format(d);
@@ -3742,7 +3742,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.88', ['Go To keeps its start line when the app closes and opens again, so OFF LINE stays right.', 'After New Year the Log book starts the new year by itself, and dates from last year show their year.', 'After a Refresh, a past day’s temperature map always carries the right day.', 'Protected-area rules now say salmon and swordfish can’t be speared, and that squid means market squid. At Farnsworth Bank, coho salmon and giant sea bass read Closed.']],
+  const NEWS = [['0.36.89', ['Over Baja, the label at the top now shows the date of the Baja temperature map.', 'Dana Point, Crystal Cove and Cat Harbor now say that salmon and swordfish can’t be speared there.']],
+    ['0.36.88', ['Go To keeps its start line when the app closes and opens again, so OFF LINE stays right.', 'After New Year the Log book starts the new year by itself, and dates from last year show their year.', 'After a Refresh, a past day’s temperature map always carries the right day.', 'Protected-area rules now say salmon and swordfish can’t be speared, and that squid means market squid. At Farnsworth Bank, coho salmon and giant sea bass read Closed.']],
     ['0.36.87', ['With Hide my stuff on, the Log book now has a Show my stuff button. Hiding never deletes anything.', 'While your things are hidden, Trip Plan leaves them out, and Go To keeps guiding you without the spot’s name.', 'Our terms of use changed on December 28: warnings, lost phones, what the friends server keeps, testers’ age and the end of the free version. Read them in Settings.', 'Depths at Osborn Bank are marked uncertain, because ship sonar shows NOAA’s depths there are wrong. A false hole just west of the 43 is gone.']],
     ['0.36.86', ['On the Currents map, the crosshair shows the same 24-hour average as the arrows.', 'The strongest wind on Plan includes the rest of this hour.']],
     ['0.36.85', ['Trip Plan shows all the rules where protected areas overlap.', 'Past water temperatures now stop at the shoreline.', 'Home shows when wind and waves are loading and how old saved readings are.']],
@@ -4675,6 +4676,14 @@ function renderToday() {
 // without NOAA's sharp map (pipeline SFC_BLEND_FALLBACK: stats.src 'blend') has no sharp day: the blend's day, and it says "blend"
 const tempsBlend = () => !!(D && D.stats && D.stats.src === 'blend');
 const tempsDay = () => (D && D.stats && (D.stats.fromSharp || (tempsBlend() && D.stats.blendDay))) || null;
+// Baja's own map on screen: its day and age for the label at the top, by the chart's rules (tempsLook), or null (Dec 26, 2026: the label kept the chart's day down there)
+const southLook = () => {
+  if (dayIdx != null || !tempsOn() || S.ov !== 'temp' || !bajaView()) return null;
+  const days = Math.max(0, daysSince(BT.day)), unsure = !!(tempsLook() || {}).unchecked;
+  return { days, late: days >= 3 || unsure, words: `${lab(BT.day)}, ${daysOld(days)}`, label: `Baja temps ${lab(BT.day)}${days >= 2 || (unsure && days > 0) ? ` · ${daysOld(days)}` : ''}` };
+};
+let stSouth = '';   // what paintStamp last wrote for Baja
+const southSaid = t => t ? `${t.label}|${t.late}` : '';
 const tempsLabel = () => { const t = tempsLook(); return t ? `Temps ${lab(t.day)}${tempsBlend() ? ' · blend' : ''}${t.aged ? ` · ${daysOld(t.days)}` : ''}` : null; };   // the age joins once it's old (tempsLook)
 
 // ---------- latest buoy and shore readings (data/now.json, rebuilt every 2 hours with quality checks) ----------
@@ -7114,11 +7123,12 @@ const alertsDue = () => alertsTried || loadBad || (alertsLate && !homeMx());   /
 const warnUnchecked = () => alertsDue() && !(homeMx() && !SP.ports.length) && (watersLost() || alertDamage || partialAlerts || alertsFailed || Date.now() - alertsAt > 30 * 60e3);   // v0.18.4: "no warnings" and "couldn't check" must not look the same
 function paintStamp() {
   // a storm near the harbor or what's on screen outranks the harbor's advisories; a warning for the harbor itself comes first, with the storm on its own line under it
-  const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, t = tempsLook(), old = !hit && !hs && !!t && t.late;
+  const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, south = southLook(), t = south || tempsLook(), old = !hit && !hs && !!t && t.late;
+  stSouth = southSaid(south);
   const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), past = dayIdx != null && HIST ? HIST.days[dayIdx].day : null, heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
-  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : 'Loading today’s data…', map = bad || (past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : tempsLabel()), age = !map ? [] : past || bad ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
-  const ageSaid = bad ? `${bad.replace('…', '')}.` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `Water temperatures are from ${t.words}.` : map ? `${map}.` : '';
+  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : 'Loading today’s data…', map = bad || (past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), age = !map ? [] : past || bad ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
+  const ageSaid = bad ? `${bad.replace('…', '')}.` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `${south ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past));
   const named = hs && `${near.length > 1 ? `${near.length} storms: ` : ''}${stormTitle(hs)}`, stormsSay = near.map(x => `${stormLine(x)}. `).join('');
   if (hit) { const end = labelEnd(hit), whole = hit.label.replace(/:00(?= [AP]M)/g, ''), i = hs ? whole.indexOf(sentence(hit.event)) : 0;
@@ -9449,7 +9459,7 @@ function stormsHtml() {   // Today: each storm near the app's waters, with NHC's
 // Areas whose rule for boat anglers is simple enough to say, read on CDFW's page and in 14 CCR 632(b) (Dec 22, 2026: "The recreational take of finfish
 // by hook and line or by spearfishing ... is allowed"). Kyle, Dec 22: say it plainly, and leave tidepool rules out. These are the areas a plan may
 // stop in; the words are only for a reserve map that hasn't loaded. Once it has, the area's own rule in data/mpa.json is shown.
-const HOOK_OK = 'a state conservation area where hook-and-line fishing and spearfishing for fish are allowed';
+const HOOK_OK = 'a state conservation area where fish may be taken by hook and line or spear (no salmon or swordfish by spear)';
 const MPA_KNOWN = { 'Dana Point SMCA': HOOK_OK, 'Crystal Cove SMCA': HOOK_OK, 'Cat Harbor SMCA': HOOK_OK };
 let STRUCT = null, MPAS = null;   // MPAS stays null until the reserve map has loaded (v0.18.4: a failed load is never "no reserves")
 // v0.25.0 (Kyle's request, Dec 11, 2026): pipes on NOAA's charts (data/pipes.json, pipeline/static_layers.py): sewer outfalls,
@@ -10227,6 +10237,7 @@ async function setDay(k) {   // k = index into HIST.days, or null for today's be
 // the Temps bar: temperature or water color, and for temperature, today's best guess or what the satellite saw on a day
 // (the newest first), with a line saying where the map comes from
 function dayUI() {
+  if (D && southSaid(southLook()) !== stSouth) paintStamp();   // the label at the top follows the map across the border, and a newer Baja map, too
   const bar = $('#dayBar'), show = !!D && tempsOn() && S.ov !== 'none';
   bar.hidden = !show; if ((!show || $('#optPanel').hidden) && playT) { clearInterval(playT); playT = null; } if (!show) return;
   const chl = S.ov === 'chl', sat = !chl && dayIdx != null && HIST;
