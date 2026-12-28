@@ -28,6 +28,7 @@ web/data/wind.json
 # the accuracy log's scores: copied from the accuracy-log branch by daily.yml (v0.24.0)
 web/data/accuracy.json
 web/data/bait.json
+web/data/tides.json
 web/data/landings.json
 # the outside data timer's stamp (pipeline/lanes.py): written by every build, published, not committed
 web/data/stamps.json
