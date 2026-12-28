@@ -192,12 +192,18 @@ class BajaPairs(unittest.TestCase):
             else:
                 self.assertNotIn("c", result.keys(), "ineligible currents must not cost the temperature map")
 
-    def check_copy(self, age, complete):
+    def test_damaged_copy_does_not_drop_temperatures(self):
+        for bad in (["damaged"], {"h0": None}, {"h0": "unknown"}):
+            with self.subTest(bad=bad):
+                self.check_copy(1, False, bad)
+
+    def check_copy(self, age, complete, damaged=None):
         u = np.zeros((5, 8), dtype=np.int8)
         v = u.copy()
         v[-1, -1] = -128
         if complete: u[-1, -1] = -128
         c = dict(nx=4, ny=2, n=5, h0=H0 - age, u=pack(u), v=pack(v))
+        if damaged is not None: c = damaged
         out = io.StringIO()
         with patch.object(baja, "live", return_value={"c": c}), \
                 patch.object(baja, "temps_part", return_value={"synthetic": True}), \

@@ -81,6 +81,9 @@ class StormCheck(unittest.TestCase):
             with self.subTest(fields=fields):
                 self.assert_fallback({"activeStorms": [{**PACIFIC, **fields}]})
 
+    def test_truncated_basin_is_not_an_empty_check(self):
+        self.assert_fallback({"activeStorms": [{"id": "e"}]})
+
     def test_expired_copy_is_not_republished(self):
         data, log, calls = self.run_feed({}, {**PREVIOUS, "built": "2027-08-15T00:00Z"})
         self.assertIsNone(data)
