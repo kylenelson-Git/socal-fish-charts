@@ -33,6 +33,23 @@
   try { rec = JSON.parse(localStorage.getItem('sfc.sd')); } catch (e) { rec = null; }
   try { apply(pick(rec, Date.now())); } catch (e) { apply('night'); }
 })();
+// Right after the first paint: the app's code, every file at once, and the day's chart (data/app.json, the biggest download) beside it. Without this the
+// browser asked for the code one file after another, each with its own wait on the signal, and for the chart only once all of it had run.
+// CODE is index.html's list of scripts (tools/test_open_fast.py compares them). app.js takes the chart's answer (chartFirst); if it got there first, it asks itself.
+// Not in the iPhone app: the code is on the phone, and native.js asks for the chart.
+(function () {
+  'use strict';
+  if (window.Capacitor || !window.requestAnimationFrame || !window.fetch) return;
+  var CODE = ['fish.js', 'home.js', 'logpage.js', 'pages.js', 'friends.js', 'native.js', 'vendor/leaflet.js', 'depth.js', 'relief.js', 'drift.js', 'app.js'];
+  requestAnimationFrame(function () { requestAnimationFrame(function () {
+    if (window.sfcChart !== undefined) return;   // app.js is already running
+    try {
+      CODE.forEach(function (f) { var l = document.createElement('link'); l.rel = 'preload'; l.as = 'script'; l.href = f; document.head.appendChild(l); });
+      var ctl = window.AbortController && new AbortController(), o = { cache: 'no-cache', priority: 'low' }; if (ctl) o.signal = ctl.signal;
+      window.sfcChart = fetch('data/app.json', o); window.sfcChart.catch(function () {}); if (ctl) window.sfcChart.stop = function () { ctl.abort(); };   // stop: app.js ends one that has gone quiet (pullWhole)
+    } catch (e) { window.sfcChart = undefined; }
+  }); });
+})();
 /* Requirement O6: a part of the app that didn't arrive. This file is the first script and needs no other, so it watches the rest: a script or a style sheet that fails is
    asked for once more by itself, and if it comes, the page opens again with it. If it doesn't, the screen says so, and a tap asks again. The page is only opened again
    once the missing file has come, so a lost signal never swaps the app for the browser's own error page, and by itself only once (sessionStorage), so it can't go round
