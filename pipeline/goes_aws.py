@@ -166,7 +166,7 @@ def day(d, path, now, budget, have=None, host=None, final_h=6):
                 """Reads them into `hours`. -> False when a file crashed the reader itself."""
                 ex = cf.ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork"))
                 try:
-                    for j in cf.as_completed([ex.submit(read_one, (h, *listed[h], host, keep(h))) for h in some]):
+                    for j in cf.as_completed([ex.submit(read_one, (h, *listed[h], host, keep(h))) for h in some], timeout=max(0, stop - time.monotonic())):   # the hard end, without an alarm around the pool (n21_aws.py)
                         h, err, net = j.result(); done.add(h)
                         if err:
                             bad.append(f"{h:02d}:00 {err}")
@@ -175,16 +175,17 @@ def day(d, path, now, budget, have=None, host=None, final_h=6):
                             continue
                         with np.load(keep(h)) as z: hours[h] = (z["c"], z["good"])
                     return True
+                except TimeoutError: raise l3s_nasa.TimesUp("time ran out") from None
                 except cf.process.BrokenProcessPool: return False
                 finally:
                     procs = list((ex._processes or {}).values()); ex.shutdown(wait=False, cancel_futures=True)
                     for p in procs: p.terminate()
                     for p in procs: p.join(1)
+            stop = max(end, time.monotonic() + 1)
             try:
-                with l3s_nasa.wall(end - time.monotonic()):
-                    if not read(todo, WORKERS):   # one of them crashed it: the rest one at a time, each in its own process, so only that one is lost
-                        for h in [h for h in todo if h not in done]:
-                            if not read([h], 1): bad.append(f"{h:02d}:00 the reader crashed"); refused[str(h)] = listed[h][0]
+                if not read(todo, WORKERS):   # one of them crashed it: the rest one at a time, each in its own process, so only that one is lost
+                    for h in [h for h in todo if h not in done]:
+                        if not read([h], 1): bad.append(f"{h:02d}:00 the reader crashed"); refused[str(h)] = listed[h][0]
             except l3s_nasa.TimesUp: bad.append("time ran out"); lost.append(-1)   # the rest next build
     odd = jumps(hours, over >= 0)
     for h in odd: del hours[h]; refused[str(h)] = listed.get(h, ("",))[0]; bad.append(f"{h:02d}:00 clouds aren't masked")

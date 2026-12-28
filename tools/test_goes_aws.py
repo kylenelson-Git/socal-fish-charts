@@ -6,7 +6,7 @@
 - a picture without a cloud mask, another satellite, other units, a cut or crashing file cost that hour alone
 - an hour in hand isn't read again; a day closes when it should; the first build compares with the old source
 usage: python3 tools/test_goes_aws.py"""
-import atexit, contextlib, datetime as dt, http.server, io, json, os, pathlib, re, shutil, sys, tempfile, threading, time, urllib.parse
+import atexit, contextlib, datetime as dt, http.server, io, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, urllib.parse
 import numpy as np, h5py
 ROOT = pathlib.Path(__file__).resolve().parent.parent; sys.path.insert(0, str(ROOT / "pipeline"))
 TMP = pathlib.Path(tempfile.mkdtemp(prefix="scb-goes-")); atexit.register(shutil.rmtree, TMP, True); os.environ.update(SFC_REQ_LOG=str(TMP / "req.log"), SFC_DEAD_FILE=str(TMP / "dead.txt"))
@@ -273,5 +273,20 @@ for old_say in (True, False):   # what the first version of the comparison saved
     d = folder(days, old=days[:1], warm=2.0 if old_say else 0.0); (d / "goes_aws.json").write_text(json.dumps({"v": 1, "days": {"2026-12-24": {"same": old_say}}, "same": old_say})); rep, out, st = build(d)
     check(f"6q an earlier version's saved {'yes' if old_say else 'no'} isn't believed: compared again", (st.get(D, {}).get("src") == "Amazon") == (not old_say) and json.loads((d / "goes_aws.json").read_text())["days"]["2026-12-24"].get("both"), (st, out))
 os.environ["SFC_GOES"] = "0"; rep, out, st = build(folder(days)); check("4l SFC_GOES=0 still turns it all off", not HITS and not pfeg and "skipped" in rep, rep); del os.environ["SFC_GOES"], os.environ["SFC_GOES_AWS"]
+# a time limit that rings while the pool starts a reader leaves one the pool never hears of, and the build waits for it for good
+early = f"""import signal, sys, datetime as dt, numpy as np, multiprocessing.context as C; sys.path.insert(0, {str(ROOT / "pipeline")!r})
+start_ = C.ForkProcess.start
+def start(self):
+    start_(self)
+    if signal.getitimer(signal.ITIMER_REAL)[0]: signal.raise_signal(signal.SIGALRM)   # a time limit is set: let it ring here
+C.ForkProcess.start = start
+import goes_aws as A
+A.listing = lambda *a: {{h: (A.PRODUCT + f"/2026/359/{{h:02d}}/OR_ABI-L2-SSTF-M6_G18_s2026359{{h:02d}}00205_e20263592359510_c20263592359580.nc", 9) for h in range(24)}}
+A.read_file = lambda f, at=None: (np.full((len(A.LATS), len(A.LONS)), 15.0, "f4"), np.ones((len(A.LATS), len(A.LONS)), bool))
+print(A.day("2026-12-25", "early.nc", dt.datetime(2026, 12, 27, tzinfo=dt.timezone.utc), 60)["hours"])
+"""
+try: r = subprocess.run([sys.executable, "-c", early], cwd=TMP, capture_output=True, text=True, timeout=25); say = (r.returncode, r.stdout.strip(), r.stderr[-300:])
+except subprocess.TimeoutExpired: say = "still there after 25 s"
+check("7 no time limit rings while the readers are being started: all read, and the build exits", say[:2] == (0, "24"), say)
 s = (ROOT / "pipeline" / "goes_aws.py").read_text(); check("4m no West Coast server in it", "pfeg" not in s and "upwell" not in s)
 print(f"\n{'ALL PASS' if not fails else str(len(fails)) + ' failed: ' + '; '.join(fails)}"); sys.exit(1 if fails else 0)

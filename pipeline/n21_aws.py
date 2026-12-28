@@ -188,7 +188,7 @@ def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=None):
             start = {listed[s][0]: s for s in names}; ex = cf.ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork"))
             try:
                 jobs = [ex.submit(read_one, (*listed[s], host, os.path.join(folder, s))) for s in names]
-                for j in cf.as_completed(jobs):
+                for j in cf.as_completed(jobs, timeout=max(0, stop - time.monotonic())):   # the hard end. No alarm (l3s_nasa.wall) around the pool: one that rings while it starts a reader leaves Python waiting for that reader for good
                     key, sees, err, net = j.result(); s = start[key]
                     if err:
                         bad.append(f"{s}: {err}"); row += 1; failed.add(s)
@@ -197,6 +197,7 @@ def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=None):
                         continue
                     if sees: os.replace(os.path.join(folder, s + ".part.npy"), os.path.join(folder, s + ".npy"))
                     files[s] = {"key": key, "sees": sees}; new += 1
+            except TimeoutError: raise l3s_nasa.TimesUp("time ran out") from None
             except cf.process.BrokenProcessPool:
                 down = [s for s in names if os.path.exists(os.path.join(folder, s + ".open"))]
                 for s in down: os.remove(os.path.join(folder, s + ".open"))
@@ -206,14 +207,13 @@ def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=None):
                 for p in procs: p.terminate()
                 for p in procs: p.join(1)
             return []
-        failed, crashed = set(), []
+        failed, crashed = set(), []; stop = max(end, time.monotonic() + 1)
         try:
-            with l3s_nasa.wall(end - time.monotonic()):   # the same hard end for the files
-                while True:
-                    down = read([s for s in todo if s not in files and s not in failed], WORKERS)
-                    for s in down:   # one of these crashed the reader: each again alone, so only that one is blamed
-                        if read([s], 1): crashed.append(s); failed.add(s); bad.append(f"{s}: the reader crashed")
-                    if not down or len(crashed) >= GIVE_UP or row >= GIVE_UP and not new or not set(todo) - set(files) - failed: break
+            while True:
+                down = read([s for s in todo if s not in files and s not in failed], WORKERS)
+                for s in down:   # one of these crashed the reader: each again alone, so only that one is blamed
+                    if read([s], 1): crashed.append(s); failed.add(s); bad.append(f"{s}: the reader crashed")
+                if not down or len(crashed) >= GIVE_UP or row >= GIVE_UP and not new or not set(todo) - set(files) - failed: break
         except l3s_nasa.TimesUp: pass   # the rest are read next build
         if new:   # (when every file crashes it, the reader is at fault)
             for s in crashed: tries[listed[s][0]] = tries.get(listed[s][0], 0) + 1
