@@ -6231,11 +6231,12 @@ async function makePlan(id) {
   let endDay = Number.isFinite(tripEnd) && laDay(new Date(tripEnd)) > planDay ? dayNoon(laDay(new Date(tripEnd))) : null;
   const lightFrom = isToday ? Math.max(sun.rise, Date.now()) : sun.rise;   // Keep candidate ranking independent of the selected run.
   planCurT = !isToday ? sun.rise + 2 * 36e5 : 0;   // currents for a later day: forecast for two hours after sunrise
-  const f = await planForecast(port);
+  let f = await planForecast(port);
   if (!W || !(Date.now() - Date.parse(W.built) < 3 * 36e5) && !(Date.now() - windOkAt < 6e5)) await Promise.race([loadWind(), new Promise(done => setTimeout(done, 8000))]);   // every stop's forecast: asked for again when it's missing or over 3 hours old, as the harbor's is, but not within 10 minutes of a check that reached it
   if(id!==planRevision || port!==departurePort())return;
   const st = nearestTide(port.lat, port.lon); let ev = [];
   try { ev = await tideEvents(st.id, +day); } catch (e) { /* no tide table saved yet */ }
+  f = fcSaved(forecastKey(port)) || f;   // (a newer one can have come in during these waits)
   if(id!==planRevision || port!==departurePort())return;
   const waterAt = { n: waterN, look: tempsLook(), blend: tempsBlend() };   // the water this plan is ranked on
   const harbor = L.latLng(port.lat, port.lon), tNow = planFix && planFix.t != null ? (la, lo) => { const o = (planFix.tAt || []).find(z => nmBetween(L.latLng(z[0], z[1]), L.latLng(la, lo)) <= z[2]); return o ? o[3] : planFix.t; } : (NOWD && NOWD.temp) || temp, brk = (NOWD && NOWD.brk) || D.brk;

@@ -72,6 +72,8 @@ window.fetch = async (input, opts) => {
     p.timestamp = iso(); p.windSpeed = {value:net.wind*1.852};
   } else if (key === 'wind') {
     body = {data:[{t:iso().slice(0,16).replace('T',' '),s:String(net.wind),d:'45'}]};
+  } else if (net.hold.includes(key)) {   // a tide table that doesn't come: held, then none
+    await new Promise(resolve => net.held.push(resolve)); throw new TypeError('No local table');
   } else throw new TypeError('No local table');
   if (net.hold.includes(key)) await new Promise((resolve, reject) => {
     net.held.push(resolve); opts?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
@@ -86,7 +88,7 @@ window.fetch = async (input, opts) => {
 HOOK = """wx:{load,loadForecast,loadMarine,loadAlerts,loadLive,planForecast,freshWind,
     refreshAll,setPort,renderMarine,portZones,store,get ports(){return SP.ports},
     get live(){return LIVE},get at(){return alertsAt},get tried(){return alertsTried},
-    get failed(){return alertsFailed},get last(){return fcOkAt?{key:fcTried}:null},get busy(){return refreshing}},"""
+    get failed(){return alertsFailed},get last(){return fcOkAt?{key:fcTried}:null},get busy(){return refreshing},get plan(){return lastPlan},run:()=>planRun()},"""
 
 
 async def route(r):
@@ -535,6 +537,20 @@ async def plan_waits(ctx):   # Make my plan with the forecast answers held up: a
         await expect(pg, "and the late answer is kept" + name, f"fc().at>wasAt && fc().wind[0][2]==={wind}*1.852")
 
 
+async def plan_takes_the_newest(ctx):   # a rougher forecast that comes while the plan is still waiting for the tides is the one the finished plan shows
+    pg = await ready(ctx)
+    await pg.evaluate("net.hold=['predictions'];net.held=[];void w.run()")
+    await until(pg, "net.held.length>0")
+    await pg.wait_for_timeout(300)
+    await expect(pg, "the plan is still waiting", "!w.plan && fc().wind[0][2]===8*1.852")
+    await move(pg, 2000)
+    await pg.evaluate("net.wind=33;w.loadForecast(true)")
+    await until(pg, "fc().wind[0][2]===33*1.852")
+    await pg.evaluate("net.release()")
+    await until(pg, "!!w.plan")
+    await expect(pg, "a plan is finished on the newest forecast", "Math.round(w.plan.fresh.wx.hi)===33 && /33/.test(document.querySelector('#planOut').innerText)")
+
+
 async def words(ctx):
     pg = await ready(ctx)
     await pg.evaluate("net.status.gridpoints=500;w.loadForecast(true)")
@@ -549,7 +565,7 @@ async def main():
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
         for scenario, *args in [(sharing,), (timing,), (warnings,), (retry, 403), (retry, 429),
-                                (paused,), (limits,), (clocks,), (addresses,), (age,), (normal,), (weak,), (late_address,), (stuck,), (plan_waits,), (words,)]:
+                                (paused,), (limits,), (clocks,), (addresses,), (age,), (normal,), (weak,), (late_address,), (stuck,), (plan_waits,), (plan_takes_the_newest,), (words,)]:
             ctx = await browser.new_context(service_workers="block", timezone_id="America/Los_Angeles",
                                             viewport={"width": 390, "height": 844}, is_mobile=True)
             await ctx.route("**/*", route)
