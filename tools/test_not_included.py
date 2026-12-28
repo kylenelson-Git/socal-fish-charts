@@ -147,13 +147,17 @@ async def the_chart_stays(b):
             t = await pg.evaluate("() => { let n = 0; const w = sfcT.map.getPane('water'); if (w) for (const c of w.querySelectorAll('canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) n += d[i] ? 1 : 0; } return [n, sfcT.temp(33.2, -117.6), !!sfcT.D, document.querySelectorAll('.buoytag').length, document.querySelector('#legend') ? document.querySelector('#legend').innerText : '']; }")
             check("no_temperature_comes_with_it", t[:4] == [0, None, False, 0] and "Water temp" not in t[4], t); check("and_the_screen_still_says_why", SAY[why] in await pg.evaluate("document.querySelector('#stamp').innerText"), "")
         if why == "signin":   # signed in now: the day's own chart takes over, once
-            ctx.status = None; await go(pg, "sfcT.refresh()", 1500); g = await pg.evaluate(LINES); t = await pg.evaluate("[!!sfcT.D, sfcT.temp(33.2, -117.6)]"); check("the_days_chart_takes_over", all(t) and g[:2] == lines[:2] and g[2]["all"] > 0 and len(n) == 1, [t, g, n])
+            ctx.status = None; await go(pg, "sfcT.refresh()", 1500); await breaks(pg); g = await pg.evaluate(LINES); t = await pg.evaluate("[!!sfcT.D, sfcT.temp(33.2, -117.6)]"); check("the_days_chart_takes_over", all(t) and g[:2] == lines[:2] and g[2]["all"] > 0 and len(n) == 1, [t, g, n])
         await ctx.close()
     await full.close()
+async def breaks(pg):   # the break lines are worked out in the background: 10 seconds at most on a busy machine
+    for _ in range(40):
+        if await pg.evaluate("sfcT.labels.lines().all"): return
+        await pg.wait_for_timeout(250)
 async def the_chart_comes_late_or_never(b):
     ctx = await phone(b, status=401); let = asyncio.Event()
     async def slow(route): await let.wait(); await route.fallback()
-    await ctx.route("**/data/chart.json", slow); pg = await tab(ctx); check("the_app_doesnt_wait_for_it", True); ctx.status = None; await go(pg, "sfcT.refresh()", 1500); a = await pg.evaluate(LINES); let.set(); await pg.wait_for_timeout(900); g = await pg.evaluate(LINES)
+    await ctx.route("**/data/chart.json", slow); pg = await tab(ctx); check("the_app_doesnt_wait_for_it", True); ctx.status = None; await go(pg, "sfcT.refresh()", 1500); await breaks(pg); a = await pg.evaluate(LINES); let.set(); await pg.wait_for_timeout(900); g = await pg.evaluate(LINES)
     check("a_late_one_never_replaces_the_days", a == g and g[2]["all"] > 0 and await pg.evaluate("!!sfcT.temp(33.2, -117.6)"), [a, g]); await ctx.close()
     ctx = await phone(b, status=402); await ctx.route("**/data/chart.json", lambda r: r.fulfill(status=404, body="no")); pg = await tab(ctx); await pg.evaluate("sfcDoor.open('map')"); t = await pg.evaluate("document.querySelector('#stamp').innerText"); check("without_it_the_app_goes_on", SAY["plan"] in t and not wrong(t), t)
     await ctx.unroute("**/data/chart.json"); await go(pg, "sfcT.refresh()", 1500); g = await pg.evaluate(LINES); check("and_refresh_tries_again", g[0] > 50, g); await ctx.close()
@@ -179,6 +183,20 @@ async def the_answer_comes_late(b):   # with no signal the day's file fails at o
     ctx = await phone(b); await ctx.route("**/data/app.json*", lambda r: r.abort()); pg = await ctx.new_page(); await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_timeout(2500)
     t = await pg.evaluate("[document.querySelector('#stamp').textContent, document.querySelector('#homeRetry').textContent]"); check("included_and_failed_is_still_a_fault", t == ["Couldn’t load today’s data", "Try again"], t); await ctx.close()
 
+KEEP = "async () => { const r = await fetch('data/app.json'), j = await r.json(); j.built = new Date(Date.now() - 36e5).toISOString(); await (await caches.open('sfc-data')).put(new URL('data/app.json', document.baseURI).href, new Response(JSON.stringify(j), { headers: { 'Content-Type': 'application/json' } })); return !!sfcT.D; }"
+async def a_kept_chart_waits(b):   # the free app shows the chart kept on the phone before the site has answered. Another site may say no, so there its answer comes first, and after a no the kept one stays away
+    for site in (False, True):
+        ctx = await phone(b, site=site); pg = await tab(ctx); ok = await pg.evaluate(KEEP); await pg.close(); let = asyncio.Event()
+        async def slow(route): await let.wait(); await route.fallback()
+        await ctx.route("**/data/app.json*", slow); pg = await ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e))); await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000)
+        up = []
+        for _ in range(16): await pg.wait_for_timeout(250); up.append(await pg.evaluate("!!(window.sfcT && sfcT.D)"))
+        if not site: check("the_free_app_shows_a_kept_chart_first", ok and up[-1], up)
+        else:
+            check("another_site_answers_first", ok and not any(up), up); ctx.status = 401; let.set(); await pg.wait_for_selector("body[data-ready='1']", timeout=20000); await pg.wait_for_timeout(700)
+            t = await pg.evaluate("[!!sfcT.D, document.querySelector('#home').innerText]"); check("and_a_kept_chart_stays_away_after_a_no", not t[0] and SAY["signin"] in t[1] and not wrong(t[1]), t)
+        let.set(); await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(args=["--no-sandbox"]); gate = asyncio.Semaphore(2)
@@ -186,7 +204,7 @@ async def main():
             async with gate:
                 try: await f(b)
                 except Exception as e: check(f.__name__, False, repr(e))
-        await asyncio.gather(*(part(f) for f in (signin, plan, signal, storms_go_on, a_fault, the_shipped_file, the_chart_stays, the_chart_comes_late_or_never, the_refresh_button, the_answer_comes_late))); await b.close()
+        await asyncio.gather(*(part(f) for f in (signin, plan, signal, storms_go_on, a_fault, the_shipped_file, the_chart_stays, the_chart_comes_late_or_never, the_refresh_button, the_answer_comes_late, a_kept_chart_waits))); await b.close()
     check("no_errors", not errs, errs[:4])
     for k, v in sorted(out.items(), key=lambda x: x[1] != "PASS"): print(k, v)
     print("FAILS", fails or "none"); sys.exit(1 if fails else 0)

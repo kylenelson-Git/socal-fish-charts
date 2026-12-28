@@ -153,7 +153,7 @@ async def sharing(ctx):
     await expect(pg, "opening Conditions shares startup", """
         net.count('/points/')===1 && net.count('/gridpoints/')===1 && net.count('/alerts/')===1 &&
         net.count('/zones/')===2 && net.count('/stations/')===7 && net.count('product=wind')===4""")
-    await pg.evaluate("window.firstPort=w.ports[2]; w.setPort(1); w.setPort(2)")
+    await pg.evaluate("window.firstPort=w.ports[2]; w.setPort(1); w.ports.forEach((p,i)=>w.ports[i]={...p}); w.setPort(2)")   # (a harbor list that came again: the same harbors, other objects)
     await pg.evaluate("w.load()")
     await expect(pg, "back at the same position with new port objects", """
         firstPort!==w.ports[2] && net.count('/points/')===2 && net.count('/gridpoints/')===2 &&
