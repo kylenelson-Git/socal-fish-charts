@@ -5257,8 +5257,9 @@ function areaIssueAt(ll, fish, plan = null) {
   if (a?.noTake) return { k: 'closed', word: 'Closed', why: overlap || `No fishing: inside ${a.name}.` };
   const far = nmBetween(ll, L.latLng(FARNSWORTH[0], FARNSWORTH[1]));
   if (a ? a.name === 'Farnsworth Offshore SMCA' : !MPAS && far < .1) {
+    if (NO_KEEP[fish]) return { k: 'closed', word: 'Closed', why: `${overlap || 'Inside Farnsworth Offshore SMCA, a state conservation area.'} ${NO_KEEP[fish]}` };
     const shut = fish && fish !== 'White seabass' && !PELAGIC.test(fish);
-    return { k: shut ? 'closed' : 'unconfirmed', word: shut ? 'Closed' : 'Unconfirmed', why: `${overlap || 'Inside Farnsworth Offshore SMCA, a state conservation area.'} ${NO_SPEAR.test(fish) ? `${fish} can’t be taken by spear here, only by hook and line in an open season, and this app doesn’t know how you fish.`
+    return { k: shut ? 'closed' : 'unconfirmed', word: shut ? 'Closed' : 'Unconfirmed', why: `${overlap || 'Inside Farnsworth Offshore SMCA, a state conservation area.'} ${NO_SPEAR.test(fish) ? `${fish} can’t be taken by spear here, only by hook and line${/salmon/i.test(fish) ? ' in an open season' : ''}, and this app doesn’t know how you fish.`
       : `${shut ? `${fish} can’t be taken here: only` : 'It depends on how you fish, which this app doesn’t know: only'} open-water fish like yellowtail and tuna (hook and line or spear), white seabass (spear only) and market squid (dip net) are allowed.`}` };
   }
   // Without the reserve map, still hold back the one built-in spot known to sit in a limited-take reserve.

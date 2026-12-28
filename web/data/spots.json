@@ -320,7 +320,7 @@
    "lat": 33.34333,
    "lon": -118.5205,
    "dep": "≈18 fm top",
-   "note": "NOAA’s depth grid reads 18 fm on top, but its chart shows 57 ft a fifth of a mile away, and the pinnacles can come shallower still. Inside Farnsworth Offshore SMCA: pelagic fish such as yellowtail and tuna by hook and line or spear, white seabass by spear only, no calico or sand bass, no bottom fish.",
+   "note": "NOAA’s depth grid reads 18 fm on top, but its chart shows 57 ft a fifth of a mile away, and the pinnacles can come shallower still. Inside Farnsworth Offshore SMCA: pelagic fish such as yellowtail and tuna by hook and line or spear (no salmon or swordfish by spear), white seabass by spear only, market squid by dip net, no calico or sand bass, no bottom fish.",
    "src": "Mark set on the top in NOAA’s depth survey",
    "approx": false,
    "private": false
