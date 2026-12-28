@@ -1,14 +1,21 @@
 """Opening with a poor signal, where the saved chart, the site's answer, the retries and Refresh meet (Dec 28, 2026).
   - a Refresh that gets no answer doesn't stop the app from asking again by itself;
-  - a saved chart that can't be drawn, with no signal: the catches and the areas are there all the same, and the site's chart comes by itself with the signal.
+  - a saved chart that can't be drawn, with no signal: the catches and the areas are there all the same, and the site's chart comes by itself with the signal;
+  - a Refresh tapped while the app is already trying again by itself, and gets the chart, doesn't say the server couldn't be reached;
+  - a chart that can't be drawn is asked for less and less often, not every 30 seconds.
     python3 tools/run_gate.py --only test_open_refresh.py        (needs: cryptography)"""
-import asyncio, datetime as dt, json, os, sys
+import asyncio, datetime as dt, json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_open_fast import HOLD, OFF, SWAP, asked, built, chart, check, done, now, phones, ready, until
+from test_open_fast import HOLD, OFF, SEEN, SWAP, asked, built, chart, check, done, now, phones, ready, reset, until
 from test_open_again import PUT
 FAST = "(() => { const later = window.setTimeout; window.setTimeout = (f, ms, ...a) => later(f, ms === 30000 ? 1500 : ms === 120000 ? 2000 : ms, ...a); })()"   # 30 seconds and 2 minutes pass faster here
 TAP = "document.querySelector('[data-refresh]').click()"
 KEEP = "async t => { const k = await caches.open('sfc-data'), u = new URL('data/app.json', document.baseURI).href; await k.put(u, new Response(t, { headers: { 'Content-Type': 'application/json' } })); }"
+
+async def waits(pg, *ms):   # the app's own waits before it tries for the first chart again, shorter here
+    async def f(r):
+        js, n = re.subn(r'\[(30000|3e4), ?(120000|12e4), ?(600000|6e5)\]', str(list(ms)), await (await r.fetch()).text()); assert n == 1, n; await r.fulfill(body=js, content_type='text/javascript')
+    await pg.route('**/app.js', f)
 
 
 async def main():
@@ -25,5 +32,14 @@ async def main():
         check('2a the catches and the protected areas are there', seen and area > 0, [seen, area]); OFF.clear(); SWAP['data/app.json'] = chart(new)
         check('2b the site’s chart comes by itself with the signal', await until(pg, built(new), 45) and await until(pg, ready, 5), await pg.evaluate("[document.body.dataset.ready, sfcT.D && sfcT.D.built]"))
         check('2c and the catches are still there', await pg.evaluate("/Yellowtail/.test(document.querySelector('#logList').textContent)")); await c.close()
+        # 3. nothing came at first; the app tries again by itself and has the chart, the harbors are still on their way, and Refresh is tapped
+        reset(); c = await ctx_(http_, sw='block'); pg = await c.new_page(); await waits(pg, 1500, 20000, 20000); OFF.update({'data/app.json', 'data/spots.json'}); await pg.goto(http_, wait_until='commit')
+        lost = await until(pg, "/Couldn’t load today/.test((document.querySelector('#toast') || {}).textContent)", 20); OFF.clear(); HOLD['data/spots.json'] = 4; SEEN.clear(); end = asyncio.get_running_loop().time() + 15
+        while not (asked('data/app.json') and asked('data/app.json')[0][2]) and asyncio.get_running_loop().time() < end: await asyncio.sleep(.05)
+        await asyncio.sleep(.7); early = await pg.evaluate("!sfcT.D"); await pg.evaluate(TAP); up = await until(pg, ready, 15); told = await until(pg, "/Couldn’t reach the server|from the .* update/.test(document.querySelector('#toast').textContent)", 30); words = await pg.evaluate("document.querySelector('#toast').textContent")
+        check('3 Refresh during the app’s own second try says what came', lost and early and up and told and 'reach the server' not in words, [lost, early, up, told, words]); await c.close()
+        # 4. the site's chart can't be drawn: the second try after the first wait, the third only after the longer one
+        reset(); c = await ctx_(http_, sw='block'); pg = await c.new_page(); await waits(pg, 1000, 20000, 20000); SWAP['data/app.json'] = json.dumps(bad).encode(); await pg.goto(http_, wait_until='commit'); again = await until(pg, "/Couldn’t load today/.test((document.querySelector('#toast') || {}).textContent)", 20)
+        await asyncio.sleep(9); n = len(asked('data/app.json')); check('4 a chart that can’t be drawn is asked for less and less often', again and n == 2, [again, n]); await c.close()
     done()
 if __name__ == '__main__': asyncio.run(main())

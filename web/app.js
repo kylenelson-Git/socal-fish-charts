@@ -12782,13 +12782,13 @@ function setHarbors(b) {
 }
 // Wait from the end of each attempt. Coming back to the map can spend one overdue retry.
 const dayDelays = [30000, 120000, 600000];
-let dayStep = 0, dayDue = 0, dayTimer = 0, dayRetry = null;
+let dayStep = 0, dayDue = 0, dayTimer = 0, dayRetry = null, dayRetryAt = 0;
 function retryDay() {
   clearTimeout(dayTimer);
   if (!dayDue || D || noSea() || document.visibilityState !== 'visible') return;
   const wait = dayDue - Date.now();
   if (wait > 0) dayTimer = setTimeout(retryDay, wait);
-  else dayRetry = load({ automatic: true }).finally(() => { dayRetry = null; });
+  else { dayRetryAt = Date.now(); dayRetry = load({ automatic: true }).finally(() => { dayRetry = null; }); }
 }
 document.addEventListener('visibilitychange', retryDay);
 // everything that needs the harbors but not the day's water
@@ -12839,12 +12839,12 @@ async function load({ refresh = false, automatic = false, again = null } = {}) {
       if (c && c.at) chartOkAt = c.at;
       if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') { S.ov = 'temp'; ovBack = kept; }   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     }
-    loadBad = false; dayStep = 0; lastRefresh = Date.now(); setHarbors(b);
+    loadBad = false; lastRefresh = Date.now(); setHarbors(b);
     labHold = true; try { if (CH) buildLines(); buildMarkers(); if (D) buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); if (D) renderToday(); else paintStamp(); planFormUI(); computeRange(); apply(); } finally { labHold = false; labelsSoon(); }   // the labels are placed once, by drawBorder, not after each of these
     if ($('#home').hidden) water.redraw(); else setTimeout(() => water.redraw());   // under Home the colors can wait until Home itself is up to date
     drawBorder(); redrawChartReadout();
     forecast = loadOthers(refresh); if (!refresh) loadAlerts(); loadStorms();
-    document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
+    dayStep = 0; document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (dayStep: only once it's drawn. mfAsked: asked for before the harbor was known)
     if (kept) chartCheck(ask, n); else { chartIn(); if (c && c.saved) { chartDue = true; chartLater(n, 0); } }
   } catch (e) {
     console.error(e); if (mine && (drew || !D)) chartAsking = chartDue = false; if (mine && document.body.dataset.ready !== '1') { clearTimeout(slow); D = null; return load({ refresh, automatic, again: ask }); }
@@ -12895,7 +12895,7 @@ async function chartCheck(ask, n, tries = 0) {   // the saved chart is up: now t
 async function refreshData(all) {   // all: Refresh, which asks for the forecasts and tides itself
   const warnings = all && loadAlerts(true);
   if (!D) {   // v0.18.4: the first load failed: try it again (this used to answer "Up to date"). Only the site's own answer counts, not the chart kept on the phone
-    const t0 = Date.now(), auto = dayRetry, { forecast: own } = await (auto || load({ refresh: !!all })) || {};
+    const auto = dayRetry, t0 = auto ? dayRetryAt : Date.now(), { forecast: own } = await (auto || load({ refresh: !!all })) || {};
     while (D && chartAsking && !chartHeld) await nap(200);
     const forecast = all && (auto || !own) ? await loadForecast(true) : own, fresh = !!D && chartOkAt >= t0;   // (the retry nobody asked for doesn't wait for its forecast, and an opening that got through first has its own; a request still out is shared)
     return { fresh, ok: fresh || !!noSea(), warnings: await warnings, forecast };
