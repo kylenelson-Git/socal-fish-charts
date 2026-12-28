@@ -8724,6 +8724,10 @@ function drawCatches() {
 }
 // --- form ---
 let form = null;
+function disarmDelete() {
+  if (form && form.deleteTimer) { clearTimeout(form.deleteTimer); form.deleteTimer = null; }
+  $('#lfDelete').textContent = 'Delete';
+}
 const logCount = n => typeof n === 'string' && n.trim() && Number.isFinite(Number(n)) ? Number(n) : n;
 const pad2 = n => String(n).padStart(2, '0');
 // v0.18.4: the catch form's time box is in Pacific time, like every other time in the app. It used to follow the phone's own zone.
@@ -8731,6 +8735,7 @@ const toLocalInput = ms => { const p = laParts(new Date(ms)); return `${p.year}-
 const laInputMs = v => { const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(v || ''); if (!m) return NaN; const want = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]); let t = want;
   for (let k = 0; k < 2; k++) { const p = laParts(new Date(t)); t += want - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute); } return t; };
 function openForm(ll, src, entry = null, finding = false, fast = false, back = document.activeElement) {   // ll null: no position (yet); finding: GPS has been asked (true, or its answer still to come); fast: a tap on a fish saves it
+  disarmDelete();
   if (placing) placing.end(); savedOff(); if (entry && !finding && entry.cond && entry.cond.pend) finding = filling.get(entry.id) || false;   // (its first position may still be on its way; a place set by hand since is never looked for again)
   const last = S.hide && !entry ? { unit: store.get('logLast', {}).unit } : store.get('logLast', {});   // Hide my stuff: a new form says nothing about the last catch
   const report = daysOn() && !!(entry && entry.obs);
@@ -9042,7 +9047,7 @@ $('#lfKept').onclick = e => { const b = e.target.closest('button[data-k]'); if (
 $('#lfUnit').onclick = e => { const b = e.target.closest('button[data-u]'); if (!b) return; form.unit = b.dataset.u; formUI(); };
 $('#lfStep').onclick = e => { const b = e.target.closest('button[data-d]'); if (!b) return; form.count = Math.max(1, Math.min(999, form.count + +b.dataset.d)); formUI(); };
 $('#lfTime').addEventListener('change', () => { if (form) refreshCond(); });
-function formShut() { const f = form; $('#logForm').hidden = true; form = null; if (f) door.tell('idle', { kind: 'catch', id: f.entry ? f.entry.id : null }); }   // (what arrived meanwhile for the open catch can go in now)
+function formShut() { const f = form; disarmDelete(); $('#logForm').hidden = true; form = null; if (f) door.tell('idle', { kind: 'catch', id: f.entry ? f.entry.id : null }); }   // (what arrived meanwhile for the open catch can go in now)
 function closeLogForm(f) {
   if (!f || form !== f) return false;
   formShut(); return true;
@@ -9297,8 +9302,14 @@ async function saveForm(quick, approved) {
 const dropPhoto = id => DB.delPhoto(id).then(() => said('photo', id, 'delete'), () => {});
 $('#lfDelete').onclick = async () => {
   const f = form; if (!f || !f.entry) return;
-  if ($('#lfDelete').dataset.armed !== '1') { $('#lfDelete').dataset.armed = '1'; $('#lfDelete').textContent = 'Tap again to delete'; setTimeout(() => { $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; }, 3000); return; }
-  $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete';
+  if (!f.deleteTimer || f.deleteId !== f.entry.id) {
+    disarmDelete();
+    f.deleteId = f.entry.id;
+    $('#lfDelete').textContent = 'Tap again to delete';
+    f.deleteTimer = setTimeout(() => { if (form === f) disarmDelete(); }, 3000);
+    return;
+  }
+  disarmDelete();
   await dropEntry(f, f.entry);
 };
 async function dropEntry(f, known) {   // known: the version this window opened, or the one the person has said may go
