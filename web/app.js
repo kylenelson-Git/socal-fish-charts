@@ -9166,14 +9166,24 @@ function bkNudge() {   // once a week while a backup is due: a short note at the
 const okNum = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 const cleanStr = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
 const sameSpot = (x, m) => x.lat === m.lat && x.lon === m.lon && (!cleanStr(m.name, 80) || x.name === cleanStr(m.name, 80) || (!!m.t && x.t === m.t));   // two spots can sit at one position with different names (saved seconds apart); the same one renamed since the backup was saved at the same moment
+// The spots of a backup that aren't on the phone. Each saved spot stands for one in the file at most, so a reef and a hazard under one name both come back (Dec 28).
+// The same one: saved at the same moment, whatever it's called by now; else the same name, and the same icon unless the file or the phone lacks the time or the icon.
+function spotsMissing(list) {
+  const at = m => `${m.lat},${m.lon}`, here = new Map(), seen = new Set(), icon = m => TYPES[m.type] ? m.type : 'pin', name = m => cleanStr(m.name, 80), time = (x, m) => !!m.t && x.t === m.t;
+  for (const x of marks) { const k = at(x); if (here.has(k)) here.get(k).push(x); else here.set(k, [x]); }
+  let left = list.filter(m => { if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180)) return false; const k = JSON.stringify([at(m), name(m), icon(m), m.t]); return !seen.has(k) && !!seen.add(k); });   // (one written twice counts once)
+  for (const same of [(x, m) => time(x, m) && x.name === name(m), time, (x, m) => x.name === name(m) && icon(x) === icon(m), (x, m) => x.name === name(m) && (!m.t || !x.t || !m.type || !x.type)])   // the surest match first, for all of them
+    left = left.filter(m => { const l = here.get(at(m)), i = l ? l.findIndex(x => same(x, m)) : -1; if (i >= 0) l.splice(i, 1); return i < 0; });
+  const full = new Set([...marks, ...left.filter(name)].map(at));
+  return left.filter(m => name(m) || !full.has(at(m)) && !!full.add(at(m)));   // one with no name (never this app's own) only where nothing else is
+}
 async function restoreFile(file, own) {   // own: the iPhone app's own copy
   if (file.size > 300e6) { toast('That file is too big to be a backup.'); return; }
   let d; try { d = JSON.parse(await file.text()); } catch (e) { toast('That isn’t a Saltwater Dashboard backup file.'); return; }
   if (!d || d.app !== 'socal-fish-charts') { toast('That isn’t a Saltwater Dashboard backup file.'); return; }   // the id inside stays the old one, so old backups still restore
   const okL = own === true || await logSettled(); if (!okL && !logIn && !logGave) { toast(`⚠️ Nothing was restored. ${LOG_PART}. Try again in a few minutes.`, 9000); return; }   // (what's in the file would win over newer notes and photos)
   await tracksReady; keptCheck(); let nm = 0, nr = 0, nt = 0, nc = 0; const newT = [], offT = [];
-  for (const m of Array.isArray(d.marks) ? d.marks : []) {
-    if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180) || marks.some(x => sameSpot(x, m))) continue;
+  for (const m of spotsMissing(Array.isArray(d.marks) ? d.marks : [])) {
     const note = cleanStr(m.note, 300), tags = btagList(m.bot);   // notes and bottom tags come back too
     marks.push({ name: cleanStr(m.name, 80) || `Mark ${marks.length + 1}`, lat: m.lat, lon: m.lon, type: TYPES[m.type] ? m.type : 'pin', t: cleanStr(m.t, 40), ...(note ? { note } : {}), ...(tags.length ? { bot: tags } : {}) }); nm++; }
   for (const r of Array.isArray(d.routes) ? d.routes : []) {
