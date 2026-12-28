@@ -116,8 +116,9 @@ async def main():
         ctx, pg = await opened(START, gps=False, hand=True); await pg.evaluate("n => localStorage.setItem('sfc.navTo', n)", json.dumps(course)); e = await early(pg); await go(pg, NEXT); await pg.wait_for_timeout(1200); await pg.click("#navAskDo"); await pg.wait_for_timeout(200); await hand(pg, OFF); n = await pg.evaluate(saved); t = await pg.evaluate(TILE)
         check("9_picked_before_it_was_back_and_undone_it_still_says_new_line", e and abs(n["lat"] - SPOT[0]) < 1e-4 and n.get("again") is True and t[3] == "OFF NEW LINE", [e, n, t]); await ctx.close()
 
-        # a position good to exactly 100 m starts no line, so the panel says why
-        ctx, pg = await opened(START, gps=False, hand=True); await go(pg); await hand(pg, START, acc=100); n = await pg.evaluate(saved); t = await pg.evaluate("document.querySelector('#navbar').innerText"); check("9_100_m_is_rough_and_says_so", not n.get("from") and "rough" in t.lower(), [n, t]); await ctx.close()
+        # a position good to exactly 100 m counts as good everywhere in Go To, so it starts the line too; a rougher one starts none, and the panel says why
+        for acc, ok in ((100, True), (101, False)):
+            ctx, pg = await opened(START, gps=False, hand=True); await go(pg); await hand(pg, START, acc=acc); n = await pg.evaluate(saved); t = (await pg.evaluate("document.querySelector('#navbar').innerText")).lower(); check(f"9_{acc}_m_{'starts_the_line' if ok else 'is_rough_and_says_so'}", near(n.get("from"), START) and "rough" not in t if ok else not n.get("from") and "rough" in t, [n, t]); await ctx.close()
 
         # the words fit, also on the small phone and held sideways
         for vp in ((320, 568), (390, 844), (844, 390)):

@@ -10534,7 +10534,7 @@ function navDoubt() {
   if (!navFix || navLost) return { short: 'No GPS', aloud: 'No GPS position', line: 'Waiting for GPS…' };
   const age = (Date.now() - navFix.t) / 60000, n = Math.floor(age), w = n >= 60 ? 'over an hour old' : `${n} minute${n === 1 ? '' : 's'} old`;
   if (age > 1) return { short: n >= 60 ? 'GPS 1+ hr old' : `GPS ${n} min old`, aloud: `The last GPS position is ${w}`, line: `The last GPS position is ${w}` };
-  if (navFix.acc >= 100) return { short: 'Rough GPS', aloud: `The GPS is rough, within ${Math.round(navFix.acc)} meters`, line: `The GPS is rough: ±${Math.round(navFix.acc)} m` };   // (as with an iPhone's Precise Location off)
+  if (navFix.acc > 100) return { short: 'Rough GPS', aloud: `The GPS is rough, within ${Math.round(navFix.acc)} meters`, line: `The GPS is rough: ±${Math.round(navFix.acc)} m` };   // (as with an iPhone's Precise Location off)
   return null;
 }
 function navSaid(t) { const e = $('#navSaid'); if (e.textContent !== t) e.textContent = t; }   // said by a screen reader, seen by no one
@@ -10560,8 +10560,8 @@ function onNavFix(p) {
   navFix = { ll, t: now, sog, cog, acc: p.coords.accuracy }; navDenied = navLost = false;
   if (p.coords.accuracy < 100) lastFix = { ll, t: now };
   const lag = Date.now() - p.timestamp, alike = !!navOld && p.timestamp >= navOld.t && Math.abs(lag - navOld.lag) <= 1500, sure = Date.now() - now < 5000 || alike && p.timestamp - navOld.t >= 2500;   // (just as late as one 2.5 seconds before or more, as in lagLearn: a phone with a fast clock)
-  if (navTo && (!navTo.from || navTo.soft && sure) && p.coords.accuracy < 100 && (sure || Date.now() - now < 45e3)) { if (sure) delete navTo.soft; else navTo.soft = true; navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; store.set('navTo', navTo); }   // the start of the line. The first positions can be ones the phone had kept: 5 to 45 seconds old, one holds only until a sure one comes; older, it doesn't count
-  if (p.coords.accuracy < 100 && !alike) navOld = { t: p.timestamp, lag };
+  if (navTo && (!navTo.from || navTo.soft && sure) && p.coords.accuracy <= 100 && (sure || Date.now() - now < 45e3)) { if (sure) delete navTo.soft; else navTo.soft = true; navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; store.set('navTo', navTo); }   // the start of the line. The first positions can be ones the phone had kept: 5 to 45 seconds old, one holds only until a sure one comes; older, it doesn't count
+  if (p.coords.accuracy <= 100 && !alike) navOld = { t: p.timestamp, lag };
   navHud();
 }
 // The boat and the target together, once per trip, in the open part of the map: every gap the panel, the label, the buttons and the bottom rows leave is tried,
