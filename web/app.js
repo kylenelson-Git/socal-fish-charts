@@ -8522,7 +8522,7 @@ function condOf(e, ll, when, c) {   // the readings c, just taken for this place
     c[k] = old[k]; if (d > .001) held[k] = { lat: +x.lat.toFixed(6), lon: +x.lon.toFixed(6) }; if (k === 'tide' && old.filled && old.filled.tide) c.filled = { tide: true };
   }
   if (Object.keys(held).length) c.held = held;
-  const stand = x => { for (const k of READ_KEYS) delete c[k]; return Object.assign(c, x.r, { live: !!old.live || real(x) }, marks0({ ...c.filled, ...x.filled }), from(x)); };   // the same water: the readings taken then stand
+  const stand = x => { for (const k of READ_KEYS) if (!old.pend || x !== own || x.r[k]) delete c[k]; return Object.assign(c, x.r, { live: !!old.live || real(x) }, marks0({ ...c.filled, ...x.filled }), from(x)); };   // the same water: the readings taken then stand (and with some of them still to come, what was read now fills in)
   if (near(own) && (real(own) || !near(was))) return Object.assign(stand(own), aside(was));
   if (near(was)) return stand(was);   // moved back
   const first = has(was) ? was : own; if (!has(first)) return c;
@@ -8796,6 +8796,7 @@ async function pendRead(e, tries = 0) {   // the readings for the place it has, 
   let moved = false; const open = read.open, did = await pendMend(e, x => { if (!sameWhere(x, e)) { moved = true; return null; } const { pend, live, ...had } = x.cond; return { cond: Object.assign(c, had, { live: c.live || (!!live && !unread(x.cond)) }) }; });   // (what it has already stays its own, also when a late tide is added: c is what that adds to)
   if (moved && tries < 3) return pendRead(e, tries + 1);   // (another open copy found it a place meanwhile: what was read here belongs to the old one)
   if (did && late && open && !lates.has(e.id)) addLater({ ...e, cond: c }, Object.assign(read, { job: Promise.resolve(c) }), false);   // (a depth or tide still on its way on a weak signal is added when it arrives)
+  if (did) readAgain();   // (a form's own reading of the phone's older chart, kept above, when the newest came while the buoys were still on their way)
   return did;
 }
 async function fastFill(s, when, listed) {   // the place, stored the moment GPS answers; then its readings
