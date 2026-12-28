@@ -709,6 +709,19 @@ async def main():
             res[name] = await pg.evaluate(OVER)
         check("no_town_name_is_under_a_buoys_temperature_chip", all(not v["over"] for v in res.values()) and sum(v["n"] for v in res.values()) > 0, res)
         await ctx.close()
+        # Dec 28 (a reader's list, W31): the words over the map in Wind view keep 4.5 to 1 in Daylight, Bright sun and Night, with the color-blind
+        # palette too: the crosshair's small "from W" was near black on its dark box in Bright sun, and Night's markers kept the day's inks
+        faint = {}
+        for sd in ("day", "sun", "night"):
+            for cvd in (False, True):
+                ctx, pg, errs = await page(state={"port": 2, "mode": "wind", "cross": True, "cvd": cvd, **PICKS[sd]})
+                await pg.evaluate("location.hash = '#map'"); await pg.wait_for_timeout(1200)
+                await pg.evaluate("(sfcT.map.setView([33.3, -118.1], 10, { animate: false }), 1)"); await pg.wait_for_selector("#hud .d small", timeout=20000); await pg.wait_for_timeout(600)
+                await pg.evaluate("""document.querySelector('.leaflet-marker-pane').insertAdjacentHTML('beforeend', [0, 1, 2, 3].map(i => `<div class="wxm"><b class="w${i}">${i * 8}</b><i>3 ft</i></div>`).join(''))""")   # one of each strength, whatever the day's wind
+                rows, _ = await contrast(pg, '#hud, .wxm')
+                faint[f"{sd}{' color-blind' if cvd else ''}"] = [(x["r"], x["el"], x["text"], x["fg"], x["bg"]) for x in rows if x["r"] < 4.5] + ([] if sum(x["bg"] is not None for x in rows) > 8 else ["nothing read"])
+                await ctx.close()
+        check("the_wind_views_words_read_against_their_backgrounds_in_every_look", not any(faint.values()), {k: v[:6] for k, v in faint.items() if v})
         await b.close()
     say(f"{passes} passed, {len(fails)} failed")
     if fails: say(f"FAILED: {fails}"); sys.exit(1)

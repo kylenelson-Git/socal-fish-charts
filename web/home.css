@@ -566,6 +566,11 @@ html[data-sd]:not([data-sd="nv"]) .tc-night { fill: var(--sd-tide-night); }
 html[data-sd]:not([data-sd="nv"]) :is(.landicon .lml, .buoytag, .stk, .cwm span, #hud, #navbar, #navAsk, #dayPlay, #wxPlay) { background: var(--sd-top); color: var(--sd-top-ink); }
 html[data-sd]:not([data-sd="nv"]) #hud { border-top: 1px solid var(--sd-top-line); }
 html[data-sd]:not([data-sd="nv"]) .wxm { background: var(--sd-page); color: var(--sd-ink); border-color: var(--sd-line); }
+/* a wind marker's inks on those pages: a step darker on cream, the crosshair's light ones on Night's dark box */
+html[data-sd="day"] .wxm .w2 { color: #b0480c; } html[data-sd="day"].cvd .wxm .w1 { color: #b04a00; } html[data-sd="day"].cvd .wxm .w2 { color: #b52d7d; }
+html[data-sd="night"] .wxm .w0 { color: #3fd39a; } html[data-sd="night"] .wxm .w1 { color: #f2c94c; } html[data-sd="night"] .wxm .w2 { color: #ff9a4d; } html[data-sd="night"] .wxm .w3 { color: #ff6b81; }
+html[data-sd="night"].cvd .wxm .w0 { color: #f4d03f; } html[data-sd="night"].cvd .wxm .w1 { color: #fca636; } html[data-sd="night"].cvd .wxm .w2 { color: #f27bb5; } html[data-sd="night"].cvd .wxm .w3 { color: #b48cff; }
+html[data-sd="night"] .wxm i { color: #7db5ff; }
 html[data-sd]:not([data-sd="nv"]) #navAskNo { background: var(--sd-top-ink); color: var(--sd-top); }
 html[data-sd]:not([data-sd="nv"]) #navEnd { background: var(--sd-page); color: var(--sd-ink); }
 html[data-sd]:not([data-sd="nv"]) body.homeon button.pname:focus-visible { outline-color: var(--sd-top-accent); }
