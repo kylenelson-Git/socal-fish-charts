@@ -311,6 +311,7 @@ jobs:
           timeout 180 python3 landings.py || echo "::warning::No landing fish counts this run"
           if [ "$SFC_LANE" = full ]; then timeout 420 python3 baja.py || echo "::warning::No Baja data this run"; fi   # after currents.py: it scores the Navy model against this run's radar (its own limits: 150 + 200 s). Baja's map and model are daily: full runs only
           timeout 150 python3 storms.py || echo "::warning::No hurricane check this run"
+          [ ! -f tides.py ] || timeout 240 python3 tides.py || echo "::warning::No tide file this run"   # high and low tides for the next four months: 25 requests to NOAA once a week, none in between
           python3 polite.py --end || echo "::warning::No NOAA request count this run"   # the count per host and per script; a warning over a host's budget (nothing is skipped)
       - name: Buoy readings only (the outside data timer's quick lane)
         if: env.SFC_LANE == 'quick'
@@ -392,6 +393,10 @@ jobs:
           if [ "$ok" = 1 ] && [ -s /tmp/min/app.js ] && [ -s /tmp/min/app.css ]; then
             wc -c web/app.js web/app.css; cp /tmp/min/*.js /tmp/min/app.css web/; wc -c web/app.js web/app.css
           else echo "::warning::Minifying didn't work this time: the code goes out as written"; fi
+      # A checksum of every code file and page goes into the offline code (web/sw.js), so a phone never keeps an old file under a new version's number.
+      # The gate's machines do the same (tools/run_gate.py, sums_too), so what goes out is still what was tested. Nothing may change those files after this
+      - name: Checksums, so a phone never keeps an old file under a new number
+        run: "[ ! -f tools/app_sums.py ] || python3 tools/app_sums.py web"
       # v0.18.4: the app as built must load with no script errors, with every outside request blocked; if not, nothing deploys
       # and the live site keeps the last good build
       - name: Smoke test the build

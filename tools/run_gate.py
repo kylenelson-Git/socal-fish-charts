@@ -178,6 +178,18 @@ def outside_reachable():
     return None
 
 
+def sums_too(workflow=None):
+    """Does the deploy fill in the offline code's checksums (tools/app_sums.py) after minifying? Then the gate does the same, so what it tests is
+    what goes out: the deploy publishes nothing else (code_mark). daily.yml alone decides, for both."""
+    if workflow is None:
+        try:
+            with open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')) as f:
+                workflow = f.read()
+        except FileNotFoundError:   # a copy of the app without a deploy (the gate's own tests make some)
+            return False
+    return re.search(r'^(?! *#).*python3 tools/app_sums\.py web\b', workflow, re.M) is not None
+
+
 def minified_web():
     """A temporary folder with minified copies of the code files, made by tools/minify_web.sh exactly as the deploy makes them.
     Done before the network namespace: npx needs the network, and inside there is none. Any problem: SETUP FAILED, exit 2."""
@@ -192,6 +204,10 @@ def minified_web():
             why = f'tools/minify_web.sh failed (exit {p.returncode}): {(p.stdout + p.stderr).strip()[-600:]}'
         elif os.path.getsize(os.path.join(d, 'app.js')) >= os.path.getsize(os.path.join(ROOT, 'web', 'app.js')):
             why = 'app.js came out no smaller than the original, so it was not minified'
+        elif sums_too():
+            p = subprocess.run([sys.executable, os.path.join(TOOLS, 'app_sums.py'), d, '--rest', os.path.join(ROOT, 'web')], capture_output=True, text=True, timeout=60)
+            if p.returncode != 0:
+                why = f'tools/app_sums.py failed (exit {p.returncode}): {(p.stdout + p.stderr).strip()[-600:]}'
     except (OSError, subprocess.TimeoutExpired) as e:
         why = f'tools/minify_web.sh could not run ({e})'
     if why:
