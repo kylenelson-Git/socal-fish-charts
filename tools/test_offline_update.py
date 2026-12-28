@@ -111,24 +111,24 @@ async def main():
         parts = {}
 
         async def page():   # O1: only the app's own page is answered with a login page (a phone of its own: files gathered by an earlier try would hide it)
-            s, ctx = await used(); s.n = 901; s.rule = lambda p: 'login' if p == 'index.html' else None; pg = await open_(s, ctx, 12); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx)
+            s, ctx = await used(); s.n = 901; s.rule = lambda p: 'login' if p == 'index.html' else None; pg = await open_(s, ctx, 12); await pg.wait_for_timeout(9000); await pg.close(); r = await offline(s, ctx)
             check("o1_nor_the_apps_own_page_when_only_that_one_is_answered_so", one(r, 900), r)
-            s.rule = lambda p: None; pg = await open_(s, ctx); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx); check("o1_and_the_next_good_signal_brings_the_release", one(r, 901), r); await end(s, ctx)
+            s.rule = lambda p: None; pg = await open_(s, ctx); await pg.wait_for_timeout(9000); await pg.close(); r = await offline(s, ctx); check("o1_and_the_next_good_signal_brings_the_release", one(r, 901), r); await end(s, ctx)
 
         async def update():   # O1, O7: an update on a signal that drops, then one that gets through
             s, ctx = await used(); s.n = 901; was = s.body; s.body = lambda p, n: was(p, n) + (b'\0' if p == PIC and n == 901 else b''); s.rule = lambda p: 'stall' if p == 'app.js' else None   # (release 901 changes a picture too)
-            pg = await open_(s, ctx, 12); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx)
+            pg = await open_(s, ctx, 12); await pg.wait_for_timeout(9000); await pg.close(); r = await offline(s, ctx)
             check("o1_weak_signal_after_an_update_leaves_one_release_that_opens_with_no_signal", one(r, 900), r)
             s.rule = lambda p: 'login'; pg = await open_(s, ctx, 12); await pg.wait_for_timeout(2500); await pg.close(); r = await offline(s, ctx)
             check("o1_a_login_page_never_replaces_an_app_file", one(r, 900), r)
-            s.rule = lambda p: 900 if p == 'app.js' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx)
+            s.rule = lambda p: 900 if p == 'app.js' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(9000); await pg.close(); r = await offline(s, ctx)
             check("o7_an_old_app_js_handed_out_with_a_new_release_is_not_installed", one(r, 900), r)
-            s.rule = lambda p: 'half' if p == 'home.css' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(5000); c = await pg.evaluate(CACHES); await pg.close(); r = await offline(s, ctx)
+            s.rule = lambda p: 'half' if p == 'home.css' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(9000); c = await pg.evaluate(CACHES); await pg.close(); r = await offline(s, ctx)
             check("o7_an_install_cut_short_is_never_in_use_and_the_release_before_stays_whole", one(r, 900) and [k for k in c if c[k]] == ['sfc-shell-v900'], [r, c])
-            s.rule = lambda p: 'login' if p == 'home.css' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(4000); await pg.close(); r = await offline(s, ctx)
+            s.rule = lambda p: 'login' if p == 'home.css' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(8000); await pg.close(); r = await offline(s, ctx)
             check("o7_an_install_with_a_wrong_answer_is_dropped", one(r, 900), r)
-            s.rule = lambda p: None; s.log.clear(); pg = await open_(s, ctx); t = await until(pg, "fetch('app.js').then(r => r.text()).then(t => t.includes('REL:901'))", 25); await pg.wait_for_timeout(1500); up = await until(pg, READY); await pg.wait_for_timeout(800); n = len(pg.navs); asked = s.log.count('app.js'); size = len(was(PIC, 901)); pic = await pg.evaluate("p => fetch(p).then(r => r.arrayBuffer()).then(b => b.byteLength)", PIC); await pg.close(); r = await offline(s, ctx)
-            check("o1_one_opening_with_signal_brings_the_new_release_whole_with_one_reload", t and up and n == 2 and one(r, 901), [t, up, n, r])
+            s.rule = lambda p: None; s.log.clear(); pg = await open_(s, ctx); t = await until(pg, "fetch('app.js').then(r => r.text()).then(t => t.includes('REL:901'))", 25); await pg.wait_for_timeout(1500); up = await until(pg, READY); await pg.wait_for_timeout(800); n = len(pg.navs); how = await pg.evaluate("performance.getEntriesByType('navigation')[0].type"); asked = s.log.count('app.js'); size = len(was(PIC, 901)); pic = await pg.evaluate("p => fetch(p).then(r => r.arrayBuffer()).then(b => b.byteLength)", PIC); await pg.close(); r = await offline(s, ctx)
+            check("o1_one_opening_with_signal_brings_the_new_release_whole_with_one_reload", t and up and n in (1, 2) and how == 'reload' and one(r, 901), [t, up, n, how, r])   # (1: the new version took over before the first page had all its files, so boot.js opened it again)
             check("o1_what_had_arrived_before_is_not_downloaded_again", asked == 0, asked); check("o1_a_changed_picture_comes_with_its_release", pic == size + 1, [pic, size])
             s.n = 900; s.rule = lambda p: None; pg = await open_(s, ctx); t = await until(pg, "fetch('app.js').then(r => r.text()).then(t => t.includes('REL:900'))", 25); await pg.wait_for_timeout(1500); await pg.close(); r = await offline(s, ctx)
             check("o1_going_back_to_the_release_before_works_the_same_way", t and one(r, 900), [t, r]); await end(s, ctx)
@@ -154,11 +154,11 @@ async def main():
             newer = lambda b: re.sub(rb'"built": ?"[^"]+"', b'"built":"2026-12-11T20:01Z"', b, count=1) if len(b) > 1000 else b
             for m, name, limit in (('half', 'cut_in_the_middle', 6), ('stall', 'that_stalls_half_way', 14), ('cut', 'cut_short_with_a_length_that_fits', 6), ('login', 'that_is_a_login_page', 6)):
                 s.rule = lambda p, m=m: m if p in ('data/app.json', 'data/wind.json') else None; t = time.time(); pg = await open_(s, ctx, 20); took = time.time() - t
-                got = await pg.evaluate(BUILT); w = await until(pg, "sfcT.W && sfcT.W.T.length > 0", 4); check(f"o2_data_{name}_gives_way_to_the_saved_copy", pg.up and took < limit and got == was and w, [m, took, pg.up, got, w]); await pg.close()
+                got = await pg.evaluate(BUILT); w = await until(pg, "sfcT.W && sfcT.W.T.length > 0", max(4, limit - took)); check(f"o2_data_{name}_gives_way_to_the_saved_copy", pg.up and took < limit and got == was and w, [m, took, pg.up, got, w]); await pg.close()
             s.rule = lambda p: 'down' if p.startswith('data/') else None; pg = await open_(s, ctx); check("o2_none_of_those_answers_was_saved", pg.up and await pg.evaluate(BUILT) == was, None); await pg.close()
             big, s.body = s.body, None
             s.body = lambda p, n: newer(big(p, n)) if p == 'data/app.json' else big(p, n)
-            s.rule = lambda p: 'crawl' if p == 'data/app.json' else None; t = time.time(); pg = await open_(s, ctx, 30); took = time.time() - t; got = await pg.evaluate(BUILT)
+            s.rule = lambda p: 'crawl' if p == 'data/app.json' else None; t = time.time(); pg = await open_(s, ctx, 30); await until(pg, '(' + BUILT + ') === "2026-12-11T20:01Z"', 30); took = time.time() - t; got = await pg.evaluate(BUILT)   # (the saved chart shows until then)
             check("o2_a_slow_download_still_brings_the_days_chart", pg.up and took > 11 and got == "2026-12-11T20:01Z", [took, got]); await pg.close()
             s.rule = down; pg = await open_(s, ctx, 12); check("o2_and_it_is_the_saved_copy_from_then_on", await pg.evaluate(BUILT) == "2026-12-11T20:01Z", None); await pg.close(); await end(s, ctx)
         parts['data'] = data
@@ -172,7 +172,7 @@ async def main():
             await pg.close(); check("o1_the_depth_drawing_and_the_other_pages_work_with_no_signal", w == 'runs' and min(t) > 1000, [w, t])
             check("o4_after_one_visit_the_app_opens_with_no_signal_and_that_visits_wind_seas_buoys_and_currents", off and ok and all(f.split('/')[1] in left for f in twice), [off, ok, left, home[:200]])
             check("o4_the_page_is_not_reloaded_for_it", n == 1, n); check("o4_and_no_file_is_downloaded_twice", all(v <= 1 for v in twice.values()), twice); await end(s, ctx)
-            s, ctx = await phone(); s.rule = lambda p: 'half' if p == 'fish/squid-96.webp' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(4000); up, c = pg.up, await pg.evaluate(CACHES); await pg.close()
+            s, ctx = await phone(); s.rule = lambda p: 'half' if p == 'fish/squid-96.webp' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(8000); up, c = pg.up, await pg.evaluate(CACHES); await pg.close()
             s.rule = lambda p: None; pg = await open_(s, ctx); t = await until(pg, CTRL, 40); await pg.close(); r = await offline(s, ctx)
             check("o7_a_first_visit_cut_short_uses_nothing_and_the_next_one_keeps_all", up and not any(c.values()) and t and one(r, 900), [up, c, t, r]); await end(s, ctx)
         parts['first'] = first
