@@ -2644,7 +2644,7 @@ function rdAll(open) {   // everything, or short again
 function rdAside() {   // the button strip steps aside while a spot is open; on small phones, and under everything, the map views too
   const r = $('#readout'), b = document.body.classList; b.toggle('spot-open', !r.hidden); b.toggle('spot-all', !r.hidden && !r.classList.contains('brief'));
 }
-new MutationObserver(() => { rdAside(); const r = $('#readout'); if (r.hidden) { meC = null; r.classList.remove('me'); } }).observe($('#readout'), { attributes: true, attributeFilter: ['hidden'] });
+new MutationObserver(() => { rdAside(); const r = $('#readout'); if (r.hidden) { meC = null; r.classList.remove('me'); navDue(); } }).observe($('#readout'), { attributes: true, attributeFilter: ['hidden'] });
 // a list or the Plan moves the map as it opens the spot, a phone turns, a note arrives: look again, unless they've since moved the map themselves
 let rdHeld = false, rdWatch = 0, rdTries = 0;
 map.on('dragstart', () => { rdHeld = true; });
@@ -2662,7 +2662,7 @@ function rdInSight() {   // move the map only when the tapped spot is under a pa
   // the nearest clear place to where it was tapped, so the map moves as little as it can
   let best = null, far = Infinity;
   for (let y = M; y <= h - M; y += 6) for (let x = M; x <= w - M; x += 12) { const d = Math.hypot(x - p.x, (y - p.y)); if (d < far && clear(x, y)) { far = d; best = [x, y]; } }
-  if (best) map.panBy([p.x - best[0], p.y - best[1]], { animate: !matchMedia('(prefers-reduced-motion: reduce)').matches, duration: .3 });
+  if (best) navPan([p.x - best[0], p.y - best[1]]); if (best) map.panBy([p.x - best[0], p.y - best[1]], { animate: !matchMedia('(prefers-reduced-motion: reduce)').matches, duration: .3 });
 }
 { let y0 = null, x0 = 0;   // a swipe up on the short panel shows everything
   const r = $('#readout');
@@ -3206,7 +3206,7 @@ function boatKeep(ll) {
   const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), p = map.latLngToContainerPoint(ll), x = p.x + m.left, y = p.y + m.top, box = q => { const e = $(q); return e && e.getClientRects().length ? e.getBoundingClientRect() : null; }, nav = box('#navbar'), act = box('#ndAct'), low = box('#low');
   if (p.x > 12 && p.x < size.x - 12 && p.y > 12 && p.y < size.y - 12 && ![nav, act, low].some(b => b && x > b.left && x < b.right && y > b.top && y < b.bottom)) return;
   const top = nav ? nav.bottom : m.top, end = Math.min(m.bottom, ...[act, low].filter(b => b && b.top > top).map(b => b.top)), mid = nav && end - top > 48 ? (nav.left + nav.right) / 2 : size.x / 2 + m.left;
-  map.panBy([p.x + m.left - mid, y - (end - top > 48 ? (top + end) / 2 : m.top + size.y / 2)], { animate: true });
+  const by = [p.x + m.left - mid, y - (end - top > 48 ? (top + end) / 2 : m.top + size.y / 2)]; navPan(by); map.panBy(by, { animate: true });
 }
 function boatDone(who) {
   boatUsers.delete(who); if (boatUsers.size) return;
@@ -8441,7 +8441,7 @@ function placeOnMap({ from, say, snaps, done, after }) {   // done(place, the sa
     if (pin) pin.setLatLng(at); show();
   };
   const end = () => {
-    if (!placing) return; placing = null; depthL.off('load', show); pin.remove(); card.hidden = true; document.body.classList.remove('placing'); map.setView(was[0], was[1], { animate: false });
+    if (!placing) return; placing = null; depthL.off('load', show); pin.remove(); card.hidden = true; document.body.classList.remove('placing'); map.setView(was[0], was[1], { animate: false }); navDue();
     removeEventListener('popstate', end); document.removeEventListener('keydown', esc1);
     if (document.body.dataset.sec === sec) for (const [el, off, hid] of held) { el.inert = off; if (hid != null) el.setAttribute('aria-hidden', hid); }
     if (after) after();
@@ -9977,6 +9977,7 @@ function navHide(hid) {
   if (!navTo) return; if (hid) navTo.hid = true; else delete navTo.hid; store.set('navTo', navTo);
   navShow(); navHud(); $(hid ? '#navBack' : '#navFull').focus({ preventScroll: true });
   const r = $('#readout'); if (!hid && !r.hidden && r.getBoundingClientRect().top < $('#navFull').getBoundingClientRect().bottom) { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } }   // a spot's card the panel would cover
+  if (!hid) navDue();
 }
 // Can the boat on the map be trusted? null when it can, else what's wrong: the button's short words, the words said aloud, and the panel's line. Both use this one check.
 function navDoubt() {
@@ -10014,12 +10015,17 @@ function onNavFix(p) {
 }
 // The boat and the target together, once per trip, in the open part of the map: every gap the panel, the label, the buttons and the bottom rows leave is tried,
 // and the one that shows them closest wins. Held sideways or on a small phone the big panel leaves little, and padding by its height put both off the screen.
-// an iPad turned over, or its side list opened or closed: Go To's panel moves, so the boat and the spot are framed again, unless the map was moved or zoomed by hand since
+// an iPad turned over, or its side list opened or closed: Go To's panel moves, so the boat and the spot are framed again, unless the map has been moved or zoomed since
 let navSeat = null;
 function navReseat() {
-  if (!navSeat || !navTo || navHid() || !navFix || !$('#readout').hidden || userMoved > navSeat.t || map.getZoom() !== navSeat.z || !matchMedia('(min-width: 700px) and (min-height: 601px)').matches) return;
-  navFrame(L.latLngBounds([navFix.ll, L.latLng(navTo.lat, navTo.lon)])); navSeat = { z: map.getZoom(), t: Date.now() };
+  if (!navSeat || !navTo || !navFix) return; if (navHid() || placing || !$('#readout').hidden) { navSeat.due = true; return; } navSeat.due = false;   // under a tapped place's card, or while Go To is hidden: once that is over (navDue)
+  if (map.getZoom() !== navSeat.z || map.project(map.getCenter()).distanceTo(map.project(navSeat.c)) > 3 || !matchMedia('(min-width: 700px) and (min-height: 601px)').matches) return;
+  const T = L.latLng(navTo.lat, navTo.lon), m = map.getContainer().getBoundingClientRect(), over = ['#navbar', '#ndAct', '#low', innerWidth >= 900 && '#sheet'].map(q => q && $(q)).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect());
+  if ([navFix.ll, T].every(q => { const p = map.latLngToContainerPoint(q), x = p.x + m.left, y = p.y + m.top; return x > m.left + 12 && x < m.right - 12 && y > m.top + 12 && y < m.bottom - 12 && !over.some(b => x > b.left - 12 && x < b.right + 12 && y > b.top - 12 && y < b.bottom + 12); })) return;   // both still in the open: nothing to do
+  navFrame(L.latLngBounds([navFix.ll, T])); navSat();
 }
+const navSat = () => { navSeat = { z: map.getZoom(), c: map.getCenter() }; }, navDue = () => { if (navSeat && navSeat.due) setTimeout(navReseat, 60); };
+function navPan(by) { const held = navSeat && map.getZoom() === navSeat.z && map.project(map.getCenter()).distanceTo(map.project(navSeat.c)) <= 3; if (held) navSeat.c = map.unproject(map.project(map.getCenter()).add(by)); }   // the app's own small moves, for the boat or a tapped place, are not the person's
 map.on('resize', () => setTimeout(navReseat, 80));
 function navFrame(bounds, acts = true) {   // acts: clear of the two buttons as well
   const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), over = ['#navbar', matchMedia('(min-width: 900px) and (min-height: 601px)').matches && '#sheet', acts && '#ndAct', '#navFull', '#navBack', '#stamp', '#brandHome', '#views', '#recPill', '#wxBar', '#low'].map(q => q && $(q)).concat($$('#tools button, #lowLeft .wb, #btnFc, #fcNow, #fcRow')).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(b => b.width && b.height);
@@ -10055,7 +10061,7 @@ function navHud(msg) {
   boatFix('nav', from, navFix.acc, navFix.sog, navFix.cog, false, navFix.t, !navFix.seen);
   if (moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
     if (navHead) navHead.setLatLngs([from, ahead]); else navHead = L.polyline([from, ahead], { pane: 'trk', color: '#e8112d', weight: 4, interactive: false }).addTo(map); }
-  if (!navFitted && !map._animatingZoom) { navFitted = true; if (!(navHid() && userMoved)) { navFrame(L.latLngBounds([from, T])); navSeat = { z: map.getZoom(), t: Date.now() }; } }   // (a map still zooming ignores a move: the next position tries again)
+  if (!navFitted && !map._animatingZoom) { navFitted = true; if (!(navHid() && userMoved)) { navFrame(L.latLngBounds([from, T])); navSat(); } }   // (a map still zooming ignores a move: the next position tries again)
   if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt()) { navArrived = true; toast(`🎯 You’re at ${navTo.name}.`, 6000); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
 $('#navEnd').onclick = () => navAsk('End navigation?', 'Yes, end', stopNav, 'Keep going'); $('#navFull').onclick = () => navHide(true); $('#navBack').onclick = () => navHide(false);

@@ -144,6 +144,24 @@ async def main():
             ctx, pg = await page(vp); await goto(pg); c0 = await pg.evaluate("(sfcT.map.fire('dragstart'), sfcT.map.panBy([90, 60], { animate: false }), sfcT.map.getCenter())")   # moved by hand: it stays there
             await list_open(pg) if vp[0] >= 900 else await pg.set_viewport_size({"width": 1180, "height": 820}); await pg.wait_for_timeout(700); c = await pg.evaluate("sfcT.map.getCenter()"); check("3_a_map_moved_by_hand_stays_where_it_was", abs(c["lat"] - c0["lat"]) < .002 and abs(c["lng"] - c0["lng"]) < .002, [c0, c]); await ctx.close()
 
+        async def s_stay():   # the map stays where the person put it; and the course comes back into sight after the iPad was turned under an open card or a hidden Go To
+            vp = SIDE["11_side"]; at = "(() => { const c = sfcT.map.getCenter(); return [c.lat, c.lng, sfcT.map.getZoom()]; })()"; same = lambda a, b: abs(a[0] - b[0]) < .001 and abs(a[1] - b[1]) < .001 and a[2] == b[2]
+            async def shift(pg, js): await pg.evaluate(f"void ({js})"); await pg.wait_for_timeout(500); return await pg.evaluate(at)
+            for how, js in (("dragged_then_recording", "sfcT.map.fire('dragstart'), sfcT.map.panBy([90, 60], { animate: false }), document.querySelector('#btnTrack').click()"), ("two_fingers", "sfcT.map.panBy([-120, 80], { animate: false })"), ("a_saved_spot_shown", "sfcT.map.setView([33.6, -117.95], sfcT.map.getZoom(), { animate: false })")):
+                ctx, pg = await page(vp); await goto(pg); a = await shift(pg, js); await list_open(pg); await pg.wait_for_timeout(500); b = await pg.evaluate(at); check(f"3_{how}_stays_when_the_list_opens", same(a, b), [a, b])
+                await press(pg, "#sheetClose"); await pg.set_viewport_size({"width": 820, "height": 1180}); await pg.wait_for_timeout(700); b = await pg.evaluate(at); check(f"3_{how}_stays_when_turned", same(a, b), [a, b]); await ctx.close()
+            for k in ("11", "11_side"):   # well along the way, both still in the open: the list changes nothing
+                near = (33.55, -118.35); ctx, pg = await page(ALL[k]); await goto(pg, (32.9, -119.2), near, 12); await pg.evaluate("a => __fix(...a)", [33.40, -118.52, 12]); await pg.wait_for_timeout(600); a = await pg.evaluate(at)
+                s = await see(pg); e = await water(pg, s, ALL[k], (33.40, -118.52), near); await list_open(pg); s = await see(pg, f"along_{k}", 700); b = await pg.evaluate(at)
+                check(f"3_{k}_along_the_way_the_list_keeps_the_scale", not e and same(a, b), [e, a, b]); await pg.evaluate("document.querySelector('#sheet').dataset.state !== 'closed' && document.querySelector('#sheetClose').click()"); await pg.wait_for_timeout(500); c = await pg.evaluate(at); check(f"3_{k}_and_so_does_closing_it", c[2] == b[2], [b, c]); await ctx.close()
+            far = ((33.44, -119.9), (32.7, -117.4))
+            for a_, b_ in (("11_side", "11"), ("11", "11_side")):
+                for what in ("card", "hidden"):
+                    ctx, pg = await page(ALL[a_]); await goto(pg, *far, 24)
+                    if what == "card": await tap(pg, (33.1, -118.3), 700)
+                    else: await press(pg, "#navFull")
+                    await pg.set_viewport_size({"width": ALL[b_][0], "height": ALL[b_][1]}); await pg.wait_for_timeout(700); await press(pg, "#readout .x" if what == "card" else "#navBack"); s = await see(pg, f"after_{what}_{b_}", 700); e = await water(pg, s, ALL[b_], *far); check(f"3_turned_to_{b_}_with_{what}_then_the_course_is_in_sight", not e and bool(s["nav"]), [e, s["nav"]]); await ctx.close()
+
         async def s_at():   # what the map shows named beside Go To and beside a route: at the left edge, and moved over with the list open
             for k in ("11_side", "13"):
                 for what in ("goto", "route"):
@@ -184,11 +202,11 @@ async def main():
                 if vp[0] >= 900: await end(pg); s = await see(pg); check(f"5_{vp[0]}x{vp[1]}_the_views_as_they_were", bool(s["views"]) and s["views"][0] == 392, s["views"])
                 await ctx.close()
 
-        parts = [s_edge, s_bars, s_list, s_spot, s_goto, s_more, s_turn, s_at, s_narrow, s_saved, s_looks, s_phones]
+        parts = [s_edge, s_bars, s_list, s_spot, s_goto, s_more, s_turn, s_stay, s_at, s_narrow, s_saved, s_looks, s_phones]
         async def one(f):
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
-        if not ONLY: parts = {"2": [s_goto, s_more], "3": [s_spot, s_turn, s_saved, s_looks, s_phones]}.get(os.environ.get("IPAD_PART"), [s_edge, s_bars, s_list, s_at, s_narrow])   # three files, each well under the 300 seconds one may take: test_ipad_map2.py and test_ipad_map3.py run the rest
+        if not ONLY: parts = {"2": [s_goto, s_more], "3": [s_spot, s_turn, s_stay, s_saved, s_looks, s_phones]}.get(os.environ.get("IPAD_PART"), [s_edge, s_bars, s_list, s_at, s_narrow])   # three files, each well under the 300 seconds one may take: test_ipad_map2.py and test_ipad_map3.py run the rest
         for f in parts:
             if not ONLY or f.__name__ in ONLY: await one(f)
         await br.close()

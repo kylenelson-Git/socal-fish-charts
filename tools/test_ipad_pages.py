@@ -110,8 +110,9 @@ async def main():
 
         async def above(pg): return await pg.evaluate("[document.querySelector('#planGo').getBoundingClientRect().bottom, document.querySelector('#hbar').getBoundingClientRect().top, document.querySelector('#hpage').scrollTop]")
         async def s_trip():
-            for vp in ((1280, 650), (1440, 700), (1366, 768), (1440, 789), (1024, 768), (1080, 810)):   # laptops' windows and older iPads
+            for vp in ((1024, 601), (1200, 620), (1280, 650), (1440, 700), (1366, 768), (1440, 789), (1024, 768), (1080, 810)):   # laptops' windows and older iPads
                 ctx, pg = await page(vp); await go(pg, "trip"); s = await see(pg, "trip", f"trip_{vp[0]}"); b = await above(pg); check(f"4_{vp[0]}x{vp[1]}_trip_make_my_plan_above_the_bar", b[0] <= b[1] and b[2] == 0 and not s["over"] and not s["small"], [b, s["over"], s["small"]]); await ctx.close()
+            ctx, pg = await page(ALL["mini_side_safari"]); await pg.evaluate("(document.documentElement.style.setProperty('--safe-b', '20px'), dispatchEvent(new Event('resize')))"); await go(pg, "trip"); await see(pg, "trip"); b = await above(pg); check("4_mini_side_safari_trip_make_my_plan_above_the_home_bar_too", b[0] <= b[1], b); await ctx.close()
             for k, vp in ALL.items():
                 ctx, pg = await page(vp); await go(pg, "trip"); s = await see(pg, "trip", f"trip_{k}"); n = f"4_{k}_trip"; larger(n, k, s, 1 if k == "mini_side_safari" else None);   # (that low, Make my plan above the bar comes before larger words)
                 sound(n, s)

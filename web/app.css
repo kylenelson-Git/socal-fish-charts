@@ -1428,10 +1428,10 @@ body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 
 }
 /* held sideways there is little room under Go To's panel: a place tapped meanwhile stands beside it, or over its lower numbers (never End) while the side list leaves no room beside */
 @media (min-width: 900px) and (min-height: 601px) and (orientation: landscape) {
-  body.homeon.navigating.spot-open:not(.side-open) #readout { left: calc(436px + var(--safe-l)); width: min(420px, calc(100vw - 510px - var(--safe-l) - var(--safe-r))); max-height: calc(100vh - 72px - var(--safe-t) - var(--low)); }
-  body.homeon.navigating.navigating.spot-open.side-open #readout { z-index: 962; max-height: calc(100vh - 210px - var(--safe-t) - var(--low)); }
+  body.homeon.navigating.spot-open:not(.side-open) #readout { left: calc(436px + var(--safe-l)); width: min(420px, calc(100vw - 510px - var(--safe-l) - var(--safe-r))); max-height: calc(100vh - 72px - var(--safe-t) - var(--low)); max-height: calc(100dvh - 72px - var(--safe-t) - var(--low)); }
+  body.homeon.navigating.navigating.spot-open.side-open #readout { z-index: 962; max-height: calc(100vh - 210px - var(--safe-t) - var(--low)); max-height: calc(100dvh - 210px - var(--safe-t) - var(--low)); }
 }
-@media (min-width: 1316px) and (min-height: 601px) and (orientation: landscape) { body.homeon.navigating.navigating.spot-open.side-open #readout { left: calc(820px + var(--safe-l)); max-height: calc(100vh - 72px - var(--safe-t) - var(--low)); } }
+@media (min-width: 1316px) and (min-height: 601px) and (orientation: landscape) { body.homeon.navigating.navigating.spot-open.side-open #readout { left: calc(820px + var(--safe-l)); max-height: calc(100vh - 72px - var(--safe-t) - var(--low)); max-height: calc(100dvh - 72px - var(--safe-t) - var(--low)); } }
 /* Go To's numbers can be read from the wheel */
 @media (min-width: 700px) and (min-height: 601px) {
   #navDash .nd { padding: 7px 2px 8px; } #navDash .nd b { font-size: 40px; letter-spacing: -1px; } #navDash .nd small { font-size: 15px; } #navDash .nd i { font-size: 15.5px; }
