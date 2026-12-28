@@ -542,11 +542,11 @@ window.sfcPagesStart = (A, H) => {
     if (!on) { while (inert.length) inert.pop().inert = false; for (const id of UNDER) { const el = document.getElementById(id); if (el && el.dataset.pgHid) { el.removeAttribute('aria-hidden'); delete el.dataset.pgHid; } } }   // Dec 14 review, item 5: aria-hidden too
   }
   undo.push(() => setUnder(false));
-  let shownSub = null, spotsTop = 0, spotsFocus;
+  let shownSub = null, spotsTop = 0, spotsFocus, spotsAt = 0;
   const keepTop = () => {
     if (!page || page.hidden || shownSub !== 'spots') return;
     spotsTop = page.scrollTop;
-    spotsFocus = document.activeElement?.closest('#spotList button')?.id;
+    const b = document.activeElement?.closest('#spotList button'); spotsFocus = b?.id; if (b) spotsAt = b.getBoundingClientRect().top;
   };
   const show = guard(function show(s, sub, from) {
     keepTop();   // (before anything hides the page: hidden, it forgets)
@@ -582,6 +582,7 @@ window.sfcPagesStart = (A, H) => {
     shownSub = sub;
     if (!was && from && from !== s) {
       const opener = backToSpots && spotsFocus && document.getElementById(spotsFocus);
+      if (opener) page.scrollTop += opener.getBoundingClientRect().top - spotsAt;   // notes that came meanwhile moved the rows: the picked one stays where it was on the screen
       (opener || $('#hpgTitle')).focus({ preventScroll: true });
     }
     return true;
