@@ -546,6 +546,15 @@ details.more summary::-webkit-details-marker { display: none; }
 .navnums small { font-size: 11px; font-weight: 700; letter-spacing: .6px; color: #b9cbe0; } .navnums b i { font-style: normal; font-size: 16px; letter-spacing: 0; }   /* the units of a time in hours, so it stays on one line */
 @media (max-width: 359px) { .navnums b { font-size: 28px; } }
 .navsub { text-align: center; font-size: 15px; color: #e6eef8; } .navsub b { color: #ffd23f; }
+/* Use the rendered line height so phone text enlargement can reflow the compact panel. */
+#navbar { container-type: inline-size; }
+@container (width < 10lh) {
+  #navbar .navtop { flex-wrap: wrap; }
+  .navtop strong { flex: 1 0 80%; white-space: normal; overflow-wrap: anywhere; line-height: 1.15; }
+  #navDashBtn { margin-left: auto; }
+  .navnums { grid-template-columns: 1fr 1fr; }
+  .navnums .nb:last-child { grid-column: 1 / -1; }
+}
 /* the navigation dashboard: big tiles for the helm, hidden with one tap */
 #navDashBtn { min-height: 38px; padding: 0 12px; border: 1.5px solid rgba(255, 255, 255, .55); border-radius: 19px; background: transparent; color: #fff; font-weight: 800; font-size: 14px; }
 .navdash { margin-top: 6px; }
@@ -1274,6 +1283,10 @@ button.beta::after { inset: -13px -8px; }
 .lfwhere .lf-pos { margin: 0; line-height: 1.4; } .lfwhere .lf-pos strong { display: block; font-size: 16px; }
 .lfways { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; } .lfways[hidden] { display: none; }
 .lfways button { min-height: 46px; padding: 0 8px; border: 1px solid var(--line); border-radius: 23px; background: var(--chip); color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; }
+.lfwhere { container-type: inline-size; }
+@container (width < 10lh) {
+  .lfways { grid-template-columns: 1fr; }
+}
 .lfways button.on { background: var(--sd-sel, var(--navy)); color: var(--sd-sel-ink, #fff); border-color: transparent; }
 #lfMine, #lfType { margin-top: 10px; } #lfType p { margin: 8px 0; line-height: 1.45; } #lfType .btn { width: 100%; min-height: 46px; } #lfType .btn:disabled { opacity: .5; }
 .lfmine { max-height: 236px; overflow-y: auto; overscroll-behavior: contain; margin-top: 6px; }
