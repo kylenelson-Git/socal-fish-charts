@@ -7911,8 +7911,13 @@ function wxAsForecast(ll, from = -Infinity, to = Infinity) {   // the plan's fal
 let BAIT = null;
 const baitL = L.layerGroup();
 async function loadBait() {
+  const had = !!BAIT && !baitLink();
   try { BAIT = await sea('bait', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return; }
   if (baitLink()) for (const b of BAIT.barges || []) for (const k of ['bait', 'asof', 'asofIso', 'note']) delete b[k];
+  if (had && baitLink()) {   // the mark came while the app was open: an open card and a plan made with the report let go of it too
+    const open = !$('#baitCard').hidden && baitUp && (BAIT.barges || []).find(b => b.name === baitUp); if (open) baitOpen(open); else baitClose();
+    if (lastPlan || planHeld || planStatus === 'Working it out…') { planHeld = null; invalidateTripPlan('The bait report has changed. Make a new plan.'); homeHook('draw'); }
+  }
   renderBait(); drawBait();
 }
 const baitTxt = b => b.bait && b.bait.length ? b.bait.map(s => s.replace(/(\d)\s*-\s*(\d)/g, '$1–$2').replace(/\b(Sardines?|Anchov(y|ies)|Squid|Mackerel|Smelt|Queenfish|Herring)\b/gi, w => w.toLowerCase())).join(', ') : 'nothing listed';
@@ -7966,9 +7971,10 @@ function baitAsof(b) {   // { txt, old, ago }: old = from an earlier day or more
     ago: old ? (h >= 48 ? `${Math.round(h / 24)} days old. Call first` : h >= 1.5 ? `${Math.round(h)} hours old` : '') : '' };
 }
 let baitAll = false;   // "All bait reports" was tapped: the Today panel lists every barge even when none is near the home port
+let baitUp = null;   // the barge on the card
 function baitClose() { $('#baitCard').hidden = true; }
 function baitOpen(b) {
-  const el = $('#baitCard'), a = baitAsof(b), lines = (b.bait || []).filter(x => typeof x === 'string' && x.trim()).map(baitLine);
+  const el = $('#baitCard'), a = baitAsof(b), lines = (b.bait || []).filter(x => typeof x === 'string' && x.trim()).map(baitLine); baitUp = b.name;
   const miss = !lines.length && !b.asofIso && BAIT.built ? Date.parse(BAIT.built) : NaN;
   $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } $('#landCard').hidden = true; landPort = null; $('#toast').hidden = true;
   el.innerHTML = `<div class="lf-head"><strong><span class="baitsvg" aria-hidden="true">${BAIT_ICON}</span> ${esc(b.name)}</strong><button class="x" type="button" data-bx aria-label="Close bait report">×</button></div>
