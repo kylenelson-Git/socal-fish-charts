@@ -402,7 +402,7 @@ AGAIN_H, LAST_H = 12, 24   # quiet: with a late map in hand NOAA is asked for th
 def noaa_can_wait(st, best, fresh, src):
     """Quiet (SFC_MUR_QUIET=1): was NOAA asked lately with this same newest day in hand? `best`: the map we'd use without it. `fresh`: just checked with NASA (else its 72 hours run)."""
     was = st.get("asked_noaa") or {}; ago = hours_since(was.get("at"))
-    if ago is None or ago >= AGAIN_H or was.get("day") != best["last"][:10]: return False
+    if ago is None or ago >= AGAIN_H or best["last"][:10] not in (was.get("days") or []): return False
     import l3s_nasa
     return not l3s_nasa.too_old(best["last"], NOW, src.MAX_DAY_H - LAST_H) and (fresh or (hours_since(st.get("good")) or 0) <= MAX_AGE_H.get("m_mur", 72) - LAST_H)
 BAJA_END_S = 20      # it ends this long before the hard limit
@@ -450,7 +450,7 @@ def nasa_first(name, urls, status, report, env):
             if not mine and quiet: print(f"     {name}: {why}, and no copy in hand is fresh enough; NOAA's West Coast server is the last resort")
             get(name, urls, report, known_gone=bool(st.get("unknownSince")), end=feed_end(name))
         r = report.get(name) or {}
-        if ask and quiet: st["asked_noaa"] = {"at": iso(), "day": max([m["last"][:10] for m in (mine, hand, r if r.get("ok") else None) if m] or [""])}
+        if ask and quiet: st["asked_noaa"] = {"at": iso(), "days": sorted({m["last"][:10] for m in (mine, hand, r if r.get("ok") else None) if m})}   # whichever of them stays in hand
         if mine and not (r.get("ok") and beats(r, mine, src.ENOUGH)):
             os.replace(part, f"in/{name}.csv")
             report[name] = {"ok": True, "via": "NASA", "nasa_first": True, "url": f"NASA PO.DAAC {src.SHORT_NAME}", "unknown": False, "errors": [], **mine}; print(f"OK   {name} (NASA): {mine}")
