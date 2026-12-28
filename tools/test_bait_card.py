@@ -164,7 +164,7 @@ async def main():
         # marks: the requirement", Dec 28 update). Dec 14 still holds: a plate in paper with an ink ring (now a wide pill, not a disc); in Night the plate is the
         # light bone, so the dark hull and its outline read on the dark map; Night vision turns the drawing red like the rest of the screen.
         HULL = "rgb(30, 45, 60)"   # the drawing's dark navy hull and outline
-        MARKS = """((hull) => { const rgb = c => { const d = document.createElement('i'); d.style.color = c; document.body.append(d); const v = getComputedStyle(d).color; d.remove(); return v; };
+        MARKS = """(([hull, bars]) => { const rgb = c => { const d = document.createElement('i'); d.style.color = c; document.body.append(d); const v = getComputedStyle(d).color; d.remove(); return v; };
           const L = v => { const n = (v.match(/[\\d.]+/g) || []).slice(0, 3).map(x => +x / 255).map(c => c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4); return .2126 * n[0] + .7152 * n[1] + .0722 * n[2]; };
           const cr = (a, b) => { const x = L(a), y = L(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
           const R = getComputedStyle(document.documentElement), page = rgb(R.getPropertyValue('--sd-page').trim()), ink = rgb(R.getPropertyValue('--sd-ink').trim());
@@ -173,7 +173,7 @@ async def main():
           const shot = el => { const r = el && el.getBoundingClientRect(); return r ? { w: r.width, h: r.height, src: el.getAttribute('src'), done: el.complete && el.naturalWidth > 0, nat: el.naturalWidth / el.naturalHeight, filt: getComputedStyle(el).filter } : null; };
           const lay = document.querySelector('#lBait + .baitsvg img.baitboat'), card = document.querySelector('#baitCard .baitsvg'), cimg = card && card.querySelector('img.baitboat');
           return { sd: document.documentElement.dataset.sd, page, ink, old: !!(bm && bm.querySelector('svg, .ic-bait')), img: shot(img),
-            bg: cs && cs.backgroundColor, ring: cs && cs.borderTopColor, ringW: cs && parseFloat(cs.borderTopWidth), box: box && [box.width, box.height], mid: box && pt && [box.left + box.width / 2 - pt.left, box.top + box.height / 2 - pt.top],
+            bg: cs && cs.backgroundColor, ring: cs && cs.borderTopColor, ringW: cs && parseFloat(cs.borderTopWidth), box: box && [box.width, box.height], mid: box && (() => { const b = sfcT.map.getContainer().getBoundingClientRect(), bar = bars.find(x => x.name === mk.title); if (!bar) return null; const p = sfcT.map.latLngToContainerPoint([bar.lat, bar.lon]); return [box.left + box.width / 2 - b.left - p.x, box.top + box.height / 2 - b.top - p.y]; })(),
             hullCr: cs ? cr(hull, cs.backgroundColor) : 0, inside: !!(ir && box && ir.left >= box.left && ir.right <= box.right && ir.top >= box.top && ir.bottom <= box.bottom),
             lay: shot(lay), card: shot(cimg), cardBox: card && [card.getBoundingClientRect().width, card.getBoundingClientRect().height], cardBg: card && getComputedStyle(card).backgroundColor,
             cardHullCr: card ? cr(hull, getComputedStyle(card).backgroundColor) : 0 }; })"""
@@ -181,7 +181,7 @@ async def main():
         for scr in ("day", "night", "sun", "nv"):
             ctx, pg, errs = await page(screen=None if scr == "nv" else scr)
             if scr == "nv": await pg.evaluate("(() => { sfcT.S.screen = 'night'; sfcT.S.nightRed = true; sfcT.screenApply(); })()")
-            await tap(pg); await pg.wait_for_timeout(500); m = await pg.evaluate(MARKS, HULL)
+            await tap(pg); await pg.wait_for_timeout(500); m = await pg.evaluate(MARKS, [HULL, json.loads(bait())["barges"]])
             check(f"{scr}_bait_mark_is_the_new_color_drawing_in_its_own_shape", m["sd"] == scr and not m["old"] and wide(m["img"]) and m["img"]["w"] >= 40 and m["inside"], m)
             check(f"{scr}_bait_mark_sits_in_a_wide_slot_centred_on_the_barge", m["box"] and m["box"][0] >= 50 and m["box"][0] > m["box"][1] * 1.5 and m["mid"] and abs(m["mid"][0]) <= 1 and abs(m["mid"][1]) <= 1, m)
             if scr == "nv":
