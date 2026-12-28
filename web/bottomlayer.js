@@ -25,17 +25,26 @@ function coversGrid(boxes, maxX, maxY) {
   return true;
 }
 
+// Offshore banks lie at the deep, dark end of the map's colors. Fit the colors
+// to the 12 nautical miles around the place where even the shallow part is deeper than this (ft).
+const OFFSHORE = 250, AROUND = 6 * 1852;
+
 // Count only water actually colored by the terrain skin. Integer-foot
 // bins cover the full signed quarter-meter tile range without sorting.
-function fitDepth(d, striped, source, key) {
+// near: only the samples within that many rows and columns of the middle. Then
+// null means there is shallow water or land there, so the map's own colors
+// already show the shape.
+function fitDepth(d, striped, source, key, near) {
   const bins = new Uint32Array(32768);
   let count = 0;
   for (let i = 0; i < d.length; i++) {
+    if (near && (Math.abs(i % near.w - near.x) > near.across || Math.abs(Math.floor(i / near.w) - near.y) > near.down)) continue;
+    if (near && d[i] <= 0) return null;
     if (!(d[i] > 0) || !Number.isFinite(d[i]) || striped?.[i]) continue;
     bins[Math.min(bins.length - 1, Math.round(d[i]))]++;
     count++;
   }
-  if (!count) return (x, y, feet) => source.color(feet);
+  if (!count) return near ? null : (x, y, feet) => source.color(feet);
   function percentile(p) {
     let rank = Math.floor((count - 1) * p), i = 0;
     while (rank >= bins[i]) rank -= bins[i++];
@@ -44,7 +53,9 @@ function fitDepth(d, striped, source, key) {
 
   // Favor the top of a bank over the drop-off beside it. Ignore isolated
   // extremes, and never stretch a flat bottom across less than 60 feet.
-  const start = percentile(.02), end = Math.min(percentile(.98), Math.max(start + 60, percentile(.72)));
+  const start = percentile(near ? .003 : .02);
+  if (near && percentile(.02) < OFFSHORE) return null;
+  const end = Math.min(percentile(.98), Math.max(start + 60, percentile(.72)));
   const step = end - start > 600 ? 100 : end - start > 200 ? 20 : 10;
   const low = Math.max(0, step * Math.round(Math.min(start, (start + end - 60) / 2) / step));
   const high = Math.max(low + 60, step * Math.round(end / step));
@@ -403,7 +414,8 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       high: temperature ? `${high.toFixed(1)}°F` : `${high.toLocaleString('en-US')} ft`,
       ramp: source.ramp,
     };
-    const fitColor = detail ? (d, striped) => fitDepth(d, striped, source, key) : null;
+    const near = { w: grid.w, x: (grid.w - 1) / 2, y: (grid.h - 1) / 2, across: AROUND / grid.mx, down: AROUND / grid.my };
+    const fitColor = temperature ? null : (d, striped) => fitDepth(d, striped, source, key, detail ? null : near) || color;
     const image = terrain.skin({ ...grid, stretch: 6, doubt: prepared.doubt, color, detail, fitColor });
     return { image, key };
   }

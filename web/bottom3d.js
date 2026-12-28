@@ -269,6 +269,22 @@ function ground({ d: raw, w, h, mx, doubt }) {
       }
     }
   }
+  // Where boxes adjoin, a square can lie in line with no trusted edge at all.
+  // Fill it from the squares beside it, a ring at a time, so no hole is left.
+  let ring = [];
+  for (let i = 0; i < depths.length; i++) if (striped[i] === 2 && Number.isFinite(d[i]) && !Number.isFinite(depths[i])) ring.push(i);
+  while (ring.length) {
+    const next = [], filled = [];
+    for (const i of ring) {
+      const x = i % w;
+      let sum = 0, count = 0;
+      for (const v of [x > 0 ? depths[i - 1] : NaN, x + 1 < w ? depths[i + 1] : NaN, depths[i - w], depths[i + w]]) if (Number.isFinite(v)) { sum += v; count++; }
+      if (count) filled.push([i, sum / count]); else next.push(i);
+    }
+    if (!filled.length) break;
+    for (const [i, v] of filled) depths[i] = v;
+    ring = next;
+  }
   return { d: depths, striped };
 }
 
@@ -294,7 +310,7 @@ function skin(o) {
   const { w, h, mx, my, land = [112, 122, 92], stretch = DEFAULT_STRETCH } = o;
   const { d, striped } = ground(o), image = new ImageData(w, h), pixels = image.data;
   const detail = o.detail === true;
-  const color = detail && o.fitColor ? o.fitColor(d, striped) : o.color;
+  const color = o.fitColor ? o.fitColor(d, striped) : o.color;
   const sx = stretch / (FT * mx), sy = stretch / (FT * my);
   for (let y = 0, i = 0, p = 0; y < h; y++) for (let x = 0; x < w; x++, i++, p += 4) {
     const feet = d[i];

@@ -814,11 +814,14 @@ class Bottom3D(unittest.TestCase):
           const original=B.skin(o);
           const changed=B.skin({...o,d:grid(25,25,(x,y)=>inDoubt(x,y)?9999:plane(x,y)).d});
           const unsupported=B.skin({...o,doubt:[[-1,-1,25,25]]});
-          return {errors, overlapGap:v.at(10,8).out,
+          // In line with no trusted edge, but not without depths: a hole would say
+          // "no depth here". Gray, and level with what surrounds it.
+          const mid=v.at(10,8), low=project(o,l,10,8,plane(20,19)), high=project(o,l,10,8,plane(4,4)), at=4*(8*25+10);
+          return {errors, overlapFilled:!mid.out && mid.y>=high.y && mid.y<=low.y, overlapGray:original.data[at+3]===255 && original.data[at]===original.data[at+2],
             independent:original.data.every((v,i)=>v===changed.data[i]),
             unsupported:unsupported.data.every(v=>v===0)};
         }""")
-        self.assertTrue(out["independent"] and out["unsupported"] and out["overlapGap"])
+        self.assertTrue(out["independent"] and out["unsupported"] and out["overlapFilled"] and out["overlapGray"], out)
         self.assertTrue(all(e is not None and e < .05 for e in out["errors"]), out)
 
     def test_land_cap_callback_and_light_direction(self):
