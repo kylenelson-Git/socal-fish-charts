@@ -469,8 +469,10 @@ async def run():
         seeded = json.dumps([g1, p1])
         octx, op, oerr = await phone(b, "Kyle", seed=f"localStorage.setItem('sfc.crews', {json.dumps(seeded)});", patch=[FRIENDS_OFF])
         await op.route("https://scb-api.socalbight.workers.dev/**", lambda r: r.abort())
+        # every message since the page opened, as TOAST reads them: this one comes while the page is still opening, and on a slow machine it can be gone again before the page is looked at
+        await op.add_init_script("window.__said = []; new MutationObserver(() => { const t = document.querySelector('#toast'); if (t && !t.hidden && t.textContent && __said[__said.length - 1] !== t.textContent) __said.push(t.textContent); }).observe(document, { attributes: true, childList: true, characterData: true, subtree: true });")
         await ready(op, L1)
-        t = await op.evaluate(TOAST); await groups(op)
+        t = " | ".join(dict.fromkeys(await op.evaluate("__said"))); await groups(op)
         off = await op.evaluate("({ sec: !!document.querySelector('#friendSec') && !document.querySelector('#friendSec').hidden, list: [...document.querySelectorAll('#crewList [data-crew]')].map(b => b.dataset.crew), stored: localStorage.getItem('sfc.crews'), card: document.querySelector('#crewCard').hidden })")
         await op.evaluate("sfcT.tellAt(33.43, -117.71)"); await op.wait_for_timeout(400)
         tell = await op.evaluate("document.querySelector('#crewCard').textContent")
