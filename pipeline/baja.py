@@ -39,6 +39,7 @@ ERD = {"pfeg": "https://coastwatch.pfeg.noaa.gov/erddap", "upwell": "https://upw
 HYCOM = "https://ncss.hycom.org/thredds/ncss/FMRC_ESPC-D-V02_uv3z/FMRC_ESPC-D-V02_uv3z_best.ncd"
 UA = {"User-Agent": polite.UA}   # Dec 15, 2026: our user agent with support@saltwaterdashboard.com, whatever the host (polite.py)
 import coastdir  # noqa: E402   (v0.36: up the coast, cell by cell; none south of the chart, 30.3 N)
+from check import baja_frame_errors
 H = 3600
 
 
@@ -209,6 +210,13 @@ def temps_part():
 
 
 # ---------- currents: the Navy's global model ----------
+def paired(u, v):
+    """A current is one sample. A missing component disqualifies both, even before averaging."""
+    if u.shape != v.shape: raise ValueError("current components use different grids")
+    ok = np.isfinite(u) & np.isfinite(v)
+    return np.where(ok, u, np.nan), np.where(ok, v, np.nan)
+
+
 def hycom(n, s, w, e, t0, t1, stride=2):
     """(hours since 1970 [nt], lat[ny], lon[nx] (-180..180), U, V [nt, ny, nx] in cm/s, NaN on land)."""
     iso = lambda t: t.strftime("%Y-%m-%dT%H:00:00Z")
@@ -220,10 +228,12 @@ def hycom(n, s, w, e, t0, t1, stride=2):
     lat = d["lat"][0].astype(float); lon = d["lon"][0].astype(float); lon = np.where(lon > 180, lon - 360, lon)
     def var(k):
         a, at = d[k]; x = a[:, 0].astype(float) if a.ndim == 4 else a.astype(float)
-        if "_FillValue" in at: x[a[:, 0] == at["_FillValue"]] = np.nan
+        if "_FillValue" in at: x[x == at["_FillValue"]] = np.nan
         x[np.abs(x) > 5] = np.nan
         return x * 100
-    return hrs, lat, lon, var("water_u"), var("water_v")
+    u, v = paired(var("water_u"), var("water_v"))
+    if u.shape != (len(hrs), len(lat), len(lon)): raise ValueError("current grid does not match its axes")
+    return hrs, lat, lon, u, v
 
 
 def drift(hrs, U, V, t):
@@ -231,11 +241,13 @@ def drift(hrs, U, V, t):
     w = np.where(np.abs(hrs - t) <= 12, np.where(np.abs(hrs - t) == 12, .5, 1.0), 0.0)
     if (w > 0).sum() < 6: return None
     k = w > 0; ww = w[k][:, None, None]
-    ok = np.isfinite(U[k]); s = (np.where(ok, U[k], 0) * ww).sum(0); n = (ok * ww).sum(0)
-    su = np.where(n >= .6 * ww.sum(), s / np.maximum(n, 1e-9), np.nan)
-    ok = np.isfinite(V[k]); s = (np.where(ok, V[k], 0) * ww).sum(0); n = (ok * ww).sum(0)
-    sv = np.where(n >= .6 * ww.sum(), s / np.maximum(n, 1e-9), np.nan)
-    return su, sv
+    u, v = U[k], V[k]
+    ok = np.isfinite(u) & np.isfinite(v)
+    weight = (ok * ww).sum(0)
+    weight[weight < .6 * ww.sum()] = np.nan
+    def mean(component):
+        return (np.where(ok, component, 0) * ww).sum(0) / weight
+    return mean(u), mean(v)
 
 
 def unpack_i8(s):
@@ -249,13 +261,14 @@ def score_vs_radar(now):
     hrs, lat, lon, U, V = hycom(33.7, 30.2, -120.4, -117.0, a - dt.timedelta(hours=3), b + dt.timedelta(hours=3), stride=1)
     k = (hrs >= a.timestamp() / H - .1) & (hrs <= b.timestamp() / H + .1)
     if k.sum() < 6: raise RuntimeError("the model doesn't cover the radar's hours")
+    u, v = paired(U[k], V[k])
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning); mu, mv = np.nanmean(U[k], 0), np.nanmean(V[k], 0)
+        warnings.simplefilter("ignore", RuntimeWarning); mu, mv = np.nanmean(u, 0), np.nanmean(v, 0)
     du, dv = unpack_i8(g["du"]).reshape(g["ny"], g["nx"]), unpack_i8(g["dv"]).reshape(g["ny"], g["nx"])
     agree = n = oa = on = 0   # (o: out past the islands, west of 118.3 W, where the model has no coast to get wrong)
     for j in range(g["ny"]):
         for i in range(g["nx"]):
-            if not np.isfinite(du[j, i]): continue
+            if not (np.isfinite(du[j, i]) and np.isfinite(dv[j, i])): continue
             la, lo = g["lat0"] + j * g["dlat"], g["lon0"] + i * g["dlon"]
             jj, ii = int(np.abs(lat - la).argmin()), int(np.abs(lon - lo).argmin())
             if abs(lat[jj] - la) > .05 or abs(lon[ii] - lo) > .05 or not np.isfinite(mu[jj, ii]): continue
@@ -287,6 +300,7 @@ def currents_part(now, old=None):
     hrs, lat, lon, U, V = hycom(la1 + 0.05, la0 - 0.05, lo0 - 0.1, lo1 + 0.1, t0 - dt.timedelta(hours=15), t0 + dt.timedelta(hours=87))
     if lat[0] > lat[-1]: lat, U, V = lat[::-1], U[:, ::-1], V[:, ::-1]
     ny2 = len(lat) // 2   # 0.08 x 0.16 deg as it comes; pairs of rows averaged to 0.16 x 0.16 (about 9 nm: plenty for open-ocean drift)
+    U, V = paired(U, V)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         lat = lat[:2 * ny2].reshape(ny2, 2).mean(1); U = np.nanmean(U[:, :2 * ny2].reshape(len(hrs), ny2, 2, -1), 2); V = np.nanmean(V[:, :2 * ny2].reshape(len(hrs), ny2, 2, -1), 2)
@@ -297,7 +311,7 @@ def currents_part(now, old=None):
         frames.append(d)
     if len(frames) < 5: raise RuntimeError(f"the model reaches only {len(frames)} frames ahead")
     q = lambda a: np.where(np.isfinite(a), np.clip(np.rint(a), -127, 127), -128).astype(np.int8)
-    u = np.stack([f[0] for f in frames]); v = np.stack([f[1] for f in frames])
+    u, v = paired(np.stack([f[0] for f in frames]), np.stack([f[1] for f in frames]))
     spd = np.hypot(u[0], v[0]) / 51.444
     c = {"src": "U.S. Navy global ocean model (ESPC-D-V02, HYCOM 1/12°), hycom.org", "lat0": round(float(lat[0]), 4), "lon0": round(float(lon[0]), 4),
          "dlat": round(float(np.diff(lat).mean()), 5), "dlon": round(float(np.diff(lon).mean()), 5), "ny": len(lat), "nx": len(lon),
@@ -337,6 +351,15 @@ def main():
     now = clock(); out = {"v": 1, "built": now.strftime("%Y-%m-%dT%H:%MZ"), "box": list(BOX)}
     old = live() or {}; force = os.environ.get("BAJA_FORCE") == "1"
     ot, oc = old.get("t"), old.get("c")
+    # Comparison history outlives the forecast. Never reuse old vectors as new samples.
+    history = oc if isinstance(oc, dict) else None
+    if oc:
+        errors = baja_frame_errors(oc)
+        if not errors and (type(oc.get("h0")) not in (int, float) or not -6 <= now.timestamp() / H - oc["h0"] <= 30):
+            errors.append("outside the chart's current age limit")
+        if errors:
+            print(f"::warning::Baja currents: ignoring unusable copy ({errors[0]})")
+            oc = None
     # Both sources change once a day, so a young enough live copy is used as is (fewer requests to NASA's and the Navy's
     # servers, and a shorter build): MUR comes out a day behind, so yesterday's map is the newest there is; the model's
     # drift is anchored to the hour it was read and reaches 72 hours ahead, so a copy under 6 hours old loses nothing.
@@ -347,12 +370,17 @@ def main():
         out["t"] = ot; print(f"Baja temps: the live copy ({ot['day']}) is the newest MUR day")
     if not force and oc and now.timestamp() / H - oc.get("h0", 0) < 6:
         out["c"] = oc; print("Baja currents: the live copy is under 6 hours old")
-    for key, part, budget, keep_h in (("t", temps_part, 150, 72), ("c", lambda: currents_part(now, oc), 200, 48)):
+    for key, part, budget, keep_h in (("t", temps_part, 150, 72), ("c", lambda: currents_part(now, history), 200, 30)):
         if key in out: continue
-        try: out[key] = timed(part, budget)
+        try:
+            result = timed(part, budget)
+            if key == "c":
+                errors = baja_frame_errors(result)
+                if errors: raise ValueError(errors[0])
+            out[key] = result
         except Exception as e:  # noqa: BLE001
             print(f"::warning::Baja {'temps' if key == 't' else 'currents'}: {str(e)[:200]}")
-            x = old.get(key)
+            x = oc if key == "c" else ot
             if x:
                 age = (now.timestamp() - (dt.datetime.fromisoformat(x["day"] + "T12:00:00+00:00").timestamp() if key == "t" else x["h0"] * H)) / H
                 if age <= keep_h: out[key] = x; print(f"Baja {key}: kept the live site's copy ({age:.0f} h old)")

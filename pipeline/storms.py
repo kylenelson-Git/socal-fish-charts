@@ -78,25 +78,38 @@ def cone(raw):
     return best[::step] + ([best[-1]] if best and (len(best) - 1) % step else [])
 
 
-def num(s):
-    m = re.match(r"\s*([\d.]+)\s*([NSEW])", str(s or ""))
-    if not m: return None
-    v = float(m.group(1)); return -v if m.group(2) in "SW" else v
+def coordinate(storm, key, limit, directions):
+    """Use the numeric position if usable, otherwise try the hemisphere label."""
+    value = storm.get(key + "Numeric")
+    if isinstance(value, (int, float, str)) and not isinstance(value, bool):
+        try:
+            n = float(value)
+            if -limit <= n <= limit: return n
+        except (ValueError, OverflowError):
+            pass
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([NSEW])\s*", str(storm.get(key) or ""), re.I)
+    if m and m[2].upper() in directions:
+        n = float(m[1])
+        if n <= limit: return -n if m[2].upper() in "SW" else n
+    raise ValueError(f"{storm['id']}: missing or invalid {key}")
 
 
 def main():
     now = dt.datetime.now(dt.timezone.utc)
     try:
         feed = json.load(open(sys.argv[1])) if len(sys.argv) > 1 else json.loads(get(FEED))
+        # Only an explicit list can report that there are no active storms.
+        active = feed.get("activeStorms")
+        if not isinstance(active, list): raise ValueError("missing or invalid activeStorms list")
         out = []
-        for s in feed.get("activeStorms") or []:
-            sid = (s.get("id") or "").lower()
+        for s in active:
+            sid = (s.get("id") or "").strip().lower()
+            if not re.match(r"[a-z]{2}", sid): raise ValueError("missing or invalid storm basin")
             if not sid.startswith(("ep", "cp")): continue
-            lat = s.get("latitudeNumeric") if s.get("latitudeNumeric") is not None else num(s.get("latitude"))
-            lon = s.get("longitudeNumeric") if s.get("longitudeNumeric") is not None else num(s.get("longitude"))
-            if lat is None or lon is None: continue
+            lat = coordinate(s, "latitude", 90, "NS")
+            lon = coordinate(s, "longitude", 180, "EW")
             cls = s.get("classification") or ""
-            st = {"id": sid, "name": s.get("name") or "", "cls": cls, "kind": NAMES.get(cls, "Tropical cyclone"), "lat": round(float(lat), 2), "lon": round(float(lon), 2),
+            st = {"id": sid, "name": s.get("name") or "", "cls": cls, "kind": NAMES.get(cls, "Tropical cyclone"), "lat": round(lat, 2), "lon": round(lon, 2),
                   "kt": int(s["intensity"]) if str(s.get("intensity") or "").isdigit() else None, "mb": int(s["pressure"]) if str(s.get("pressure") or "").isdigit() else None,
                   "dir": int(s["movementDir"]) if str(s.get("movementDir") or "").lstrip("-").isdigit() else None,
                   "mph": int(s["movementSpeed"]) if str(s.get("movementSpeed") or "").isdigit() else None,
@@ -107,7 +120,8 @@ def main():
                 try: st[name] = fn(get(u) if u.startswith("http") else open(u if os.path.isabs(u) else os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])) if len(sys.argv) > 1 else ".", os.path.basename(u)), "rb").read())
                 except Exception as e: print(f"storms: {sid} {name}: {str(e)[:120]}")  # noqa: BLE001
             out.append(st); print(f"storms: {st['kind']} {st['name']} at {st['lat']}, {st['lon']}, {st['kt']} kt, track {len(st.get('track', []))} points, cone {len(st.get('cone', []))} points")
-        json.dump({"v": 1, "built": now.strftime("%Y-%m-%dT%H:%MZ"), "src": "NOAA National Hurricane Center", "storms": out}, open(OUT, "w"), separators=(",", ":"))
+        with open(OUT, "w") as f:
+            json.dump({"v": 1, "built": now.strftime("%Y-%m-%dT%H:%MZ"), "src": "NOAA National Hurricane Center", "storms": out}, f, separators=(",", ":"))
         print(f"storms.json: {len(out)} active in the eastern and central Pacific")
     except Exception as e:  # noqa: BLE001
         print(f"::warning::storms: NHC feed unavailable ({str(e)[:160]})")
@@ -117,7 +131,9 @@ def main():
             try:
                 d = json.loads(get(f"https://{owner.lower()}.github.io/{name}/data/storms.json", 30, 1))
                 if (now - dt.datetime.fromisoformat(d["built"].replace("Z", "+00:00"))).total_seconds() < 12 * 3600:
-                    json.dump(d, open(OUT, "w"), separators=(",", ":")); print("storms: kept the live site's copy")
+                    with open(OUT, "w") as f:
+                        json.dump(d, f, separators=(",", ":"))
+                    print("storms: kept the live site's copy")
             except Exception:  # noqa: BLE001
                 pass
 

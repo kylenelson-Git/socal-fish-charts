@@ -391,10 +391,37 @@ def check_pastcur(d, live=False):
     return p
 
 
+def baja_frame_errors(c):
+    """Validate the packed currents before reuse and at the publish gate."""
+    import array
+    size_error = ["the current frames are the wrong size"]
+    if not isinstance(c, dict) or any(type(c.get(key)) is not int or c[key] <= 0 for key in ("nx", "ny", "n")):
+        return size_error
+    k = c["nx"] * c["ny"]
+    try: u, v = array.array("b", raw(c["u"], "i8:")), array.array("b", raw(c["v"], "i8:"))
+    except (KeyError, ValueError): return size_error
+    if c["n"] < 5 or len(u) != k * c["n"] or len(v) != len(u): return size_error
+    errors = []
+    for frame in range(c["n"]):
+        start = frame * k
+        speeds = []
+        for a, b in zip(u[start:start + k], v[start:start + k]):
+            if (a == -128) != (b == -128):
+                errors.append(f"current frame {frame + 1} has a cell missing one component")
+                break
+            if a != -128: speeds.append(math.hypot(a, b))
+        else:
+            if len(speeds) < .3 * k:
+                errors.append(f"current frame {frame + 1}: only {len(speeds)} of {k} cells have a current")
+            else:
+                median = sorted(speeds)[len(speeds) // 2]
+                if median > 100: errors.append(f"current frame {frame + 1}: a typical current of {median} cm/s is too strong to be real")
+    return errors
+
+
 def check_baja(d, live=False):
     """Baja to Cabo (baja.py): NASA's satellite temperatures ("t") and the Navy model's drift ("c"). Either part may be missing
     (the app shows what's there), but what's there must be whole, in a range Baja's water can have, and young enough."""
-    import array
     if d.get("v") != 1 or not isinstance(d.get("box"), list): return ["not the format the app reads"]
     t, c, p = d.get("t"), d.get("c"), []
     if not t and not c: return ["neither temperatures nor currents"]
@@ -414,14 +441,7 @@ def check_baja(d, live=False):
         if age > (96 if live else 72): p.append(f"the satellite map is from {t.get('day')}, too old")
         if not isinstance(t.get("land"), list) or len(t["land"]) < 20: p.append("no coastline")
     if c:
-        try: u, v = array.array("b", raw(c["u"], "i8:")), array.array("b", raw(c["v"], "i8:"))
-        except Exception: u = v = array.array("b")  # noqa: BLE001
-        k = c.get("nx", 0) * c.get("ny", 0)
-        if c.get("n", 0) < 5 or len(u) != k * c["n"] or len(v) != len(u): p.append("the current frames are the wrong size")
-        else:
-            sp = sorted((a * a + b * b) ** .5 for a, b in zip(u[:k], v[:k]) if a != -128 and b != -128)
-            if len(sp) < .3 * k: p.append(f"only {len(sp)} of {k} cells have a current")
-            elif sp[len(sp) // 2] > 100: p.append(f"a typical current of {sp[len(sp) // 2]} cm/s is too strong to be real")
+        p.extend(baja_frame_errors(c))
         age = NOW.timestamp() / 3600 - c.get("h0", 0)
         if not -6 <= age <= (60 if live else 30): p.append(f"the model's first frame is {age:.0f} hours old")
     return p

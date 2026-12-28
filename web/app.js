@@ -1854,7 +1854,7 @@ function bcAt(lat, lon, tMs = Date.now()) {
   const x = (lon - BC.lon0) / BC.dlon, y = (lat - BC.lat0) / BC.dlat; if (!(x >= 0 && y >= 0 && x <= BC.nx - 1 && y <= BC.ny - 1)) return null;
   const p = (tMs / 36e5 - BC.h0) / BC.step; if (p < -1 || p > BC.n - .5) return null;   // up to 6 hours before the first frame (each is a day's average)
   const f0 = Math.max(0, Math.min(BC.n - 1, Math.floor(p))), f1 = Math.min(BC.n - 1, f0 + 1), ft = Math.max(0, Math.min(1, p - f0)), nn = BC.nx * BC.ny;
-  const cell = k => { let u = 0, v = 0, w = 0; for (const [f, fw] of [[f0, 1 - ft], [f1, ft]]) { const q = f * nn + k; if (fw <= 0 || BC.U[q] === -128) continue; u += BC.U[q] * fw; v += BC.V[q] * fw; w += fw; } return w > .5 ? [u / w, v / w] : null; };
+  const cell = k => { let u = 0, v = 0, w = 0; for (const [f, fw] of [[f0, 1 - ft], [f1, ft]]) { const q = f * nn + k; if (fw <= 0 || BC.U[q] === -128 || BC.V[q] === -128) continue; u += BC.U[q] * fw; v += BC.V[q] * fw; w += fw; } return w > .5 ? [u / w, v / w] : null; };
   const i = Math.min(Math.floor(x), BC.nx - 2), j = Math.min(Math.floor(y), BC.ny - 2), fx = x - i, fy = y - j; let su = 0, sv = 0, w = 0;
   for (const [ii, jj, ww] of [[i, j, (1 - fx) * (1 - fy)], [i + 1, j, fx * (1 - fy)], [i, j + 1, (1 - fx) * fy], [i + 1, j + 1, fx * fy]]) {
     if (ww <= 0) continue; const c = cell(jj * BC.nx + ii); if (!c) continue; su += c[0] * ww; sv += c[1] * ww; w += ww; }
