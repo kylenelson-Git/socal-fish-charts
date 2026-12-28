@@ -47,13 +47,16 @@ These are the words in `watch.py`; change them there first.
 | The buoy and shore readings | 6 hours | 12 hours | Older readings, each with its time. | Tell Claude today: "the buoy readings stopped". |
 | The hurricane check | 6 hours | 12 hours | The last storm list. | Tell Claude today: "the hurricane check stopped". Between June and November, treat it as urgent. |
 | The bait report | 24 hours | 168 hours | The last bait report, with its date. | Nothing today. If this is still open in two days, ask Claude to check whether the bait site changed its page. |
-| The landings' fish counts | 24 hours | 168 hours | The last fish counts, each with its date. | Nothing today. If this is still open in two days, ask Claude to check whether the count sites changed their pages. |
+| The landings' fish counts | 24 hours | 168 hours | The last fish counts, each with its date. | Nothing today. If this is still open in two days, ask Claude to check whether the count sites changed their pages or refuse our build. |
 | The Baja temperature map | 72 hours | no set time | An older map south of Ensenada, with its date. | Nothing today. The map comes from NASA, or from NOAA's stand-in. If this is still open in two days, ask Claude to check both. |
 | This season's kelp map | 240 hours | no set time | Kelp as it was seen in the last weekly build. | Nothing urgent. Ask Claude to run "Kelp canopy (weekly)" again. |
 
 It also speaks when:
 
 - a satellite map downloads but holds nothing newer than 84 hours (temperatures) or 120 hours (water color)
+- neither fish count site could be read (each is marked `stale` in `landings.json`) for more than 24 hours past the newest day with counts. Added Dec 27,
+  2026: both sites had refused the build since the evening before, and nothing would have been said, because each build writes the file anew with the last counts in it
+- the fish count sites answer but the newest counts are over 96 hours past their day (boats can stay in for days in winter wind)
 - fewer than 5 stations have waves, wind or water temperature from the last 6 hours (about 20 have each on an ordinary day)
 - a source is missing from the app's files altogether
 
@@ -63,6 +66,9 @@ to 3 times, 75 minutes apart, then leaves it for the next check.
 
 **One cause, one message.** The site, the chart's inputs and the radar don't set off the sources that follow from them. A message that few buoys report
 is followed by one more if they all stop.
+
+**Paused on purpose is not stopped.** While the fish counts are paused (`SFC_FISH_COUNTS` is `0`), nothing is said about them. A message
+already open about them stays open until the counts are back and have worked for 24 hours; close it by hand to be done with it.
 
 ## Turning it on
 
@@ -76,6 +82,11 @@ is followed by one more if they all stop.
 - The issues are public, like the repository. They hold only times from the app's public data files and the words above.
 - It runs on GitHub, about every 3 hours (up to 3.7 hours apart in December). If GitHub Actions itself is down, nothing is sent.
 - If GitHub refuses the message, the run fails when the problem starts and once or twice a day after that, and GitHub's own email about it goes out.
+- Fish counts: both sites must fail at two reads, about 2 hours apart. If no boat fished for a whole day before that, the message can go out within hours of the first failure.
+  Otherwise it takes 1 to 2 days, since it counts from the end of the newest day with counts.
+- Fish counts paused for over 10 days, then switched on while both sites refuse: the publish check (`pipeline/check.py`) puts the paused copy back, so the app goes on
+  saying "paused" and nothing is said here. Known, not fixed: it needs a change to the publish check.
+- Paused with no counts to carry, and our own site failing to give the file at two looks: it could say the counts are missing.
 - It reads its newest 100 issues. After 100 newer ones by GitHub Actions it could repeat a message. Nothing else here writes issues.
 - Not watched: a kelp file or the deeper ocean model currents going missing while the rest is fine, one of the two fish count sites stopping while the other works, live weather warnings and tides (each phone asks for those itself), the Navy's Baja currents, wave period and direction on their
   own, NOAA-20, NOAA-21 and Aqua water color (they fill in for Sentinel-3), and whether NASA's stand-in for the sharp map is ready.

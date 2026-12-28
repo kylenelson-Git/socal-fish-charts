@@ -1,7 +1,7 @@
 """Tells Kyle when ocean data stops (Dec 23, 2026; requirement in the spec, "Tell Kyle when ocean data stops"; plans/data-watch.md).
 
 Run about every 3 hours by .github/workflows/data-timer-check.yml, only while the repository variable SFC_DATA_ALERTS is "1".
-It reads five small files the live site already publishes (stamps, status, currents, now, kelp), and asks nothing of NOAA or anyone else.
+It reads six small files the live site already publishes (stamps, status, currents, now, landings, kelp), and asks nothing of NOAA or anyone else.
 A problem that is still there at a second look, 75 minutes later, becomes one GitHub issue, assigned to the repository's owner, which
 GitHub emails. It is closed, one more email, once the source has worked for 24 hours. Nothing is said in between.
 
@@ -25,13 +25,13 @@ AGAIN_S = 75 * 60            # before the second look at a new problem: past the
 LOOKS = 3                    # more looks, at most, while a missing source waits for a newer build to try it (full builds are 3 hours apart)
 FULL = ("list", "chart", "sharp", "blend", "tuning", "color", "baja")   # only full builds make these; hourly ones make the rest
 WAITS = (20, 60, 240)        # seconds between tries for the stamp file
-FILES = ("status", "currents", "now", "kelp")
+FILES = ("status", "currents", "now", "landings", "kelp")
 FEW = 5                      # stations with a fresh reading, for waves, wind and water each (21, 18 and 24 on an ordinary evening)
 STOPS_ALL = " Ten days after its newest satellite day, no build can publish at all, live buoys and wind included."
 BOT = "github-actions[bot]"
 MARK = re.compile(r"<!-- data-watch v1 (\{.*\}) -->")
 COLOR = ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B")
-OLD = {"sharp": 84, "blend": 84, "tuning": 6, "color": 120}   # hours: the newest observation in a file that does download (heads.py's limits)
+OLD = {"sharp": 84, "blend": 84, "tuning": 6, "color": 120, "counts": 96}   # hours: the newest observation in a file that does download (heads.py's limits). Counts: from the end of the newest day with any; winter wind can keep every boat in for days
 FULL_H = 9                   # full builds run every 3 hours: past this the list of satellite downloads says nothing about now
 
 # limit: hours before the message. gone: hours until people lose it (None: no set time). now, then: what people see, and once it's gone.
@@ -110,7 +110,7 @@ SOURCES = {
     "counts": dict(name="The landings' fish counts", limit=24, gone=168,
         now="The last fish counts, each with its date.",
         then="the fish counts leave the app.",
-        do="Nothing today. If this is still open in two days, ask Claude to check whether the count sites changed their pages."),
+        do="Nothing today. If this is still open in two days, ask Claude to check whether the count sites changed their pages or refuse our build."),
     "baja": dict(name="The Baja temperature map", limit=72, gone=None, what="No new satellite day",
         now="An older map south of Ensenada, with its date.",
         then="The Baja temperatures leave the map within about a day.",
@@ -129,6 +129,12 @@ def when(s):
     if re.fullmatch(r"\d{4}-\d\d-\d\d", s): s += "T12:00Z"
     elif re.fullmatch(r"\d{4}-\d\d-\d\dT\d\dZ", s): s = s[:-1] + ":00Z"
     return lanes.when(s)
+
+
+def day_end(day):
+    """11:59 PM in San Diego on a day (YYYY-MM-DD), or None."""
+    try: return dt.datetime.strptime(day, "%Y-%m-%d").replace(hour=23, minute=59, tzinfo=LA).astimezone(dt.timezone.utc)
+    except (TypeError, ValueError, OverflowError): return None
 
 
 def fetch(base, getter=lanes.get, now=None, pause=time.sleep):
@@ -151,7 +157,8 @@ def fetch(base, getter=lanes.get, now=None, pause=time.sleep):
 
 def assess(now, files):
     """({source: out since, or None when it's missing}, {sources working}, {source: (how, detail)}). A source in neither of the first two
-    can't be judged this time. how: "stalled", it downloads but holds nothing new since then; "few", too few stations have a reading."""
+    can't be judged this time. how: "stalled", it downloads but holds nothing new since then; "few", too few stations have a reading;
+    "refused", neither fish count site could be read."""
     bad, ok, how = {}, set(), {}
     def part(d, k, kind):
         v = d.get(k) if isinstance(d, dict) else None
@@ -176,6 +183,22 @@ def assess(now, files):
             else: judge(key, when(feeds[name]))
         for key, name in (("buoys", "buoys"), ("radar2", "radar"), ("radar6", "radar"), ("model", "model")):
             if name not in feeds: bad[key] = None
+
+    # the fish counts: every build writes the file anew, even when both sites refuse it and it only repeats the last counts, so the build
+    # time says little. Each site it couldn't read is marked stale: both are, and the newest count is the last sign of life. Paused on
+    # purpose (SFC_FISH_COUNTS), or a file that can't be read here: neither stopped nor working.
+    f = files.get("landings"); f = f if isinstance(f, dict) and f else None
+    if feeds and f and f.get("paused") is True: bad.pop("counts", None); ok.discard("counts")
+    elif f is None and bad.get("counts"): del bad["counts"]   # (its age alone can't tell a pause from a stop)
+    elif "counts" in ok:
+        ok.discard("counts")
+        ends = [t for x in part(f, "trips", list) if isinstance(x, dict) for t in [day_end(x.get("d"))] if t and t <= now + dt.timedelta(hours=25)]   # (today's has yet to end)
+        srcs = [x for x in part(f, "srcs", list) if isinstance(x, dict)]
+        if ends and srcs:
+            refused = all(x.get("stale") is True for x in srcs)
+            judge("counts", min(max(ends), now), limit=None if refused else OLD["counts"])
+            if refused: ok.discard("counts")   # not out for long enough to say so, but not working
+            if "counts" in bad: how["counts"] = "refused" if refused else "stalled", ""
 
     # the buoys and stations: when the file was built, then the fifth newest reading of each kind, so a few live ones can't stand in for all
     if "buoys" in feeds: judge("buoys", when(feeds["buoys"]))
@@ -242,7 +265,8 @@ STALLED = {   # it downloads, but holds nothing new: what people see, what happe
     "sharp": ("A chart from that day, with its date.", "It stays on that day until something newer arrives. After 7 days, no new chart passes the build's own check.", LATER),
     "blend": ("The chart, with its cloudy areas filled from that older map.", "It stays this way until something newer arrives. The Baja map uses this one too, and can leave the map.", LATER),
     "tuning": ("A chart tuned to those older readings.", "It stays this way until newer readings arrive.", SOURCES["tuning"]["do"]),
-    "color": ("The color map from that day, with its date.", "It stays on that day until something newer arrives.", LATER)}
+    "color": ("The color map from that day, with its date.", "It stays on that day until something newer arrives.", LATER),
+    "counts": (SOURCES["counts"]["now"], "They stay until newer ones arrive. After about two and a half weeks without any, the fish counts leave the app.", SOURCES["counts"]["do"])}
 
 
 def say(t):   # "Tue Dec 22, 5:15 PM", San Diego time
@@ -271,6 +295,10 @@ def words(keys, bad, now, how={}):
         if kind == "few":
             stopped = f"Few buoys and stations have a reading from the last {s['limit']} hours: {detail}. On an ordinary day about 20 have each."
             sees, then = "Only the stations still reporting. The others are left out.", "It stays this way until they report again."
+        elif key == "counts" and kind:
+            day = f"{t.astimezone(LA):%a %b} {t.astimezone(LA).day}"
+            stopped = f"Neither count site could be read, and the newest counts are from {day}." if kind == "refused" else f"At least one count site answers, but the newest counts are from {day}."
+            sees, then, do = STALLED[key]
         elif kind == "stalled":
             stopped = f"The files arrive, but hold nothing newer than {say(t)} ({age})."
             sees, then, do = STALLED[key]
@@ -360,9 +388,12 @@ def loud(start, new, bad, how):
     return 15 <= start.hour < 18 or any(just(k) for k in new)
 
 
-def newer(key, bad, before, files):
+def newer(key, bad, before, files, how={}):
     """Whether a build that makes this source has run since the first look: one failed build isn't a stopped source. A source that is only
-    old needs none, its age says it."""
+    old needs none, its age says it. The fish count sites are read at most every 2 hours: both refusing once isn't enough, a later read must too."""
+    if key in how and how[key][0] == "refused":
+        a, b = (when(((f or {}).get("landings") or {}).get("built")) for f in (before, files))
+        return bool(a and b and b > a)
     if bad[key] is not None or key == "site": return True
     lane = ("full",) if key in FULL else ("full", "hourly", "quick") if key == "buoys" else ("full", "hourly")
     a, b = (max((t for n in lane for t in [when((((f or {}).get("stamps") or {}).get("lanes") or {}).get(n))] if t), default=None) for f in (before, files))
@@ -382,7 +413,7 @@ def tell(now, files, api, repo, owner, again=None):
             print(f"New: {', '.join(new)}. Another look in {AGAIN_S // 60} minutes, before anything is said."); seen = set(new)
             now, files = again(); bad, ok, how = assess(now, files); report(now, bad, ok)
             changes, new = plan(now, bad, ok, read(), how); new = [k for k in new if k in seen]
-            wait = [k for k in new if not newer(k, bad, first, files)]
+            wait = [k for k in new if not newer(k, bad, first, files, how)]
             if len(wait) < len(new): break   # what is sure is said now; the rest starts again at the next check
         if wait: print(f"No build has tried again yet: {', '.join(wait)}. Left for the next check."); new = [k for k in new if k not in wait]
         if new:

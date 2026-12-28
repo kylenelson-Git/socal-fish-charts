@@ -4,7 +4,7 @@ Each line was read on CDFW's page for the area and in 14 CCR 632(b) on Dec 22, 2
   2. the pipeline gives the same lines, and an area it doesn't know keeps "check the CDFW rules", never a blank or another area's rule
   3. a tap in each area shows its line with CDFW's link; where Anacapa's closure and its conservation area overlap, a tap shows both
   4. the trip plan and its share carry Salt Creek's line
-  5. Farnsworth Bank's and Coronado Canyon's notes
+  5. Farnsworth Bank's and Coronado Canyon's notes, and in Plan's Spots list every place's own (Mexican waters, protected areas)
   6. the longest line and the longest card fit a 320-pixel phone in all four looks
   7. without the reserve file the tap still says the spot isn't checked
 
@@ -13,6 +13,7 @@ import asyncio
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -157,7 +158,7 @@ async def open_app(b, width=390, look="day", no_mpa=False, extra=None):
         async def add(route):
             response = await route.fetch()
             data = await response.json()
-            data["areas"].append(extra)
+            data["areas"].extend(extra if isinstance(extra, list) else [extra])
             await route.fulfill(response=response, json=data)
         await pg.route("**/data/mpa.json*", add)
     state = {"port": 2, "screen": "night" if look == "nv" else look, "nightRed": look == "nv"}
@@ -198,6 +199,7 @@ async def taps(b, areas):
         rows = await tap(pg, *spot_in(areas, want))
         text = " ".join(r["text"] for r in rows)
         check(f"tap: {want[1]} still answers no fishing under the closure", f"Inside {want[1]}: no fishing of any kind." in text and rows[0]["nt"] and "limited take" not in text, text)
+        check(f"tap: and {want[0]}'s own rule shows with it", said(want[0]).strip() in text and text.index(want[1]) < text.index(want[0]), text)
     check("open water shows no protected-area row", not await tap(pg, 33.0, -117.9))
     if SHOTS:
         for name, at in (("anacapa-overlap", both), ("dana-point", (33.46, -117.72)), ("farnsworth-onshore", spot_in(areas, ["Farnsworth Onshore SMCA"]))):
@@ -232,6 +234,42 @@ async def spot_notes(b):
         check(f"{sid}: its card shows the note", r["note"] == note, r)
         if sid == "coronadocyn":
             check("the Coronado Canyon pin is south of the boundary the app draws, as its note says", r["mx"], r)
+    await pg.context.close()
+
+
+def in_mexico(la, lo, line):   # south of the treaty line, straight between its points on the map
+    merc = lambda y: math.log(math.tan(math.pi / 4 + math.radians(y) / 2))
+    if lo >= line[0][1]: return la < line[0][0]
+    for (a1, o1), (a2, o2) in zip(line, line[1:]):
+        if o2 <= lo <= o1: return merc(la) < merc(a1) + (lo - o1) / (o2 - o1) * (merc(a2) - merc(a1))
+    return la < line[-1][0]
+
+
+async def list_notes(b, areas):
+    """Plan's Spots list names no place in Mexican waters or a protected area without its note (Kyle's rule; 7 stood there bare, Dec 26)."""
+    sp = json.loads((ROOT / "web/data/spots.json").read_text()); spots = [s for s in sp["spots"] if not s.get("private")]
+    one = next(s for s in spots if s["n"] == "The 267"); la, lo = one["lat"], one["lon"]; box = [[la - .02, lo - .02], [la - .02, lo + .02], [la + .02, lo + .02], [la + .02, lo - .02]]
+    new = {"name": "Brand New SMCA", "full": "Brand New", "type": "SMCA", "noTake": False, "rule": GENERIC, "rings": [box]}
+    over = {**new, "name": "Second Special Closure", "full": "Second", "type": "SpecialClosure", "rule": "no entry from January 1 to October 31"}   # two limited areas over one spot: both rules show, as on its card
+    two = next(s for s in spots if s["n"] == "The 209"); la, lo = two["lat"], two["lon"]; box = [[la - .02, lo - .02], [la - .02, lo + .02], [la + .02, lo + .02], [la + .02, lo - .02]]
+    none, shut = {"name": "Third SMR", "full": "Third", "type": "SMR", "noTake": True, "rule": "no fishing of any kind", "rings": [box]}, {**over, "name": "Fourth Special Closure", "type": "Special Closure", "rings": [box]}   # and a no-fishing area doesn't hide the closure's no-entry rule
+    pg = await open_app(b, extra=[new, over, shut, none]); await patient.until(pg, "document.querySelector('#spotList').textContent.includes('Farnsworth')", 9000)
+    await pg.wait_for_timeout(1500)
+    rows = await pg.evaluate("Object.fromEntries([...document.querySelectorAll('#spotList li')].map(li => [li.querySelector('[data-spot]').dataset.spot, li.textContent.replace(/\\s+/g, ' ')]))")
+    mx = [s for s in spots if in_mexico(s["lat"], s["lon"], sp["boundary"])]
+    bare = [s["n"] for s in mx if "Mexican waters: fishing permit for each person; check boat and entry papers" not in rows.get(s["id"], "")]
+    check("the Spots list: every place in Mexican waters carries its note", len(mx) >= 5 and not bare, bare or len(mx))
+    check("the Spots list: and no other place does", rows and not [s["n"] for s in spots if s not in mx and "Mexican waters" in rows.get(s["id"], "")])
+    prot = [(s, a) for s in spots for a in [*areas, new, over, shut, none] if within(a, s["lat"], s["lon"])]
+    bare = [(s["n"], a["name"]) for s, a in prot if f"nside {a['name']}: {a['rule']}" not in rows.get(s["id"], "")]
+    check("the Spots list: every place in a protected area names it and its rule", len(prot) >= 5 and not bare, bare or len(prot))
+    said = "The reserve map hasn’t loaded, so these spots aren’t checked against the reserves."
+    check("the Spots list: with the reserve map there it says nothing of it", said not in await pg.evaluate("document.querySelector('#spotsNote').textContent"))
+    await pg.context.close()
+    pg = await open_app(b, no_mpa=True); await patient.until(pg, "document.querySelector('#spotList').textContent.includes('Farnsworth')", 9000); await pg.wait_for_timeout(800)
+    t = await pg.evaluate("document.querySelector('#spotsNote').textContent"); check("the Spots list: without the reserve map it says the reserves aren't checked", said in t, t)
+    await pg.unroute("**/data/mpa.json*"); await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.wait_for_timeout(1500)
+    t = await pg.evaluate("document.querySelector('#spotsNote').textContent"); check("the Spots list: and stops saying so once it has loaded", said not in t and "spots" in t, t)
     await pg.context.close()
 
 
@@ -298,7 +336,7 @@ async def main():
                     await job
                 except Exception as e:   # one broken part doesn't hide the rest
                     check(f"{job.__name__} ran to the end", False, e)
-        await asyncio.gather(*(one(j) for j in [taps(b, areas), spot_notes(b), plan(b), *(small(b, areas, look) for look in ("day", "night", "sun", "nv"))]))
+        await asyncio.gather(*(one(j) for j in [taps(b, areas), spot_notes(b), list_notes(b, areas), plan(b), *(small(b, areas, look) for look in ("day", "night", "sun", "nv"))]))
         await b.close()
     if errors:
         raise SystemExit("FAILED: " + ", ".join(errors))
