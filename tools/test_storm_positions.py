@@ -24,7 +24,7 @@ def serve(route):
     if u.path == "/data/spots.json":
         return route.fulfill(json={"ports": [dict(n="Example", lat=33, lon=-118, out=0)], "spots": []})
     path = (WEB / u.path.lstrip("/")).resolve()
-    if path.is_relative_to(WEB) and path.suffix in (".html", ".js", ".css", ".woff2", ".webp") and path.is_file():
+    if path.is_relative_to(WEB) and path.suffix in (".html", ".js", ".css", ".woff2", ".webp", ".png") and path.is_file():
         return route.fulfill(path=path, content_type="text/javascript" if path.suffix == ".js" else None)
     return route.abort()
 
@@ -42,15 +42,21 @@ def run(page):
         return page.evaluate("""() => ({names: sfcT.STORMS.map(x=>x.name), near: sfcT.stormHits().length,
             note: document.querySelector('#alertBox').textContent, tags: document.querySelectorAll('.stormtag').length})""")
 
-    a = dict(name="Coral", id="ep012027", lat=33, lon=-118, asOf=feed["built"])
+    a = dict(name="Coral", id="ep012027", lat=33, lon=-118, kt=70, asOf=feed["built"])
     b = dict(name="Dune", id="ep022027", lat=33, lon=-117.9, asOf="2027-05-02T07:30Z")
     r = load(partial=True, checked=b["asOf"], storms=[a, b])
     yield "keep a known position past 12 hours and add a new storm", sorted(r["names"]) == ["Coral", "Dune"]
     yield "both nearby storms on the map and in warnings", r["near"] == 2 and r["tags"] == 2
     yield "incomplete with last full check", "Storm check incomplete" in r["note"] and "last full check" in r["note"]
     yield "old position visibly identified", "Last known" in r["note"]
+    tags = page.locator(".stormtag").all_text_contents()
+    yield "map labels warn of incomplete data and omit stale speeds", len(tags) == 2 and all(
+        "Last known" in label and "70 kt" not in label for label in tags)
+    page.locator("[data-card=warn] .hcbtn").click()
+    yield "disclosure visible when card opens", page.locator("#alertBox").is_visible()
     if len(sys.argv) == 3 and sys.argv[1] == "--screenshot":
-        page.evaluate("""() => { const b=document.querySelector('#alertBox'); if (b.offsetHeight) b.scrollIntoView() }""")
+        page.locator("#alertBox").evaluate("b => b.scrollIntoView({block:'start'})")
+        page.wait_for_timeout(3000)
         page.screenshot(path=sys.argv[2])
     r = load(checked="2027-05-02T07:40Z", storms=[{**b, "lat": 33.4}])
     yield "partial answer cannot erase one already on screen", len(r["names"]) == 2
@@ -63,6 +69,19 @@ def run(page):
     yield "incomplete after good empty", r["names"] == ["Dune"]
     r = load(partial=False, built="2027-05-02T07:59Z", storms=[a])
     yield "complete answer replaces partial", r["names"] == ["Coral"] and "Storm check incomplete" not in r["note"]
+    old = dict(name="Coral", id=a["id"], lat=32, lon=-117, updated="2027-05-02T02:00Z")
+    load(built="2027-05-02T08:00Z", storms=[old])
+    moved = {**old, "lat": 32.5, "updated": "2027-05-02T05:00Z", "asOf": "2027-05-02T05:00Z"}
+    load(partial=True, checked="2027-05-02T08:01Z", storms=[moved])
+    yield "position report outranks earlier report even if published later", page.evaluate("sfcT.STORMS[0].lat === 32.5")
+    load(partial=False, built="2027-05-02T08:02Z", storms=[old])
+    yield "new check with an older position cannot roll it back", page.evaluate("sfcT.STORMS[0].lat === 32.5")
+    page.evaluate("sfcT.short.tap(33,-118)")
+    ring = [[32, -119], [34, -119], [34, -117], [32, -117]]
+    load(built="2027-05-02T08:03Z", storms=[{**b, "cone": ring}])
+    yield "new cone on already-open point", page.locator("#readout .mxrow.storm").count() == 1
+    load(built="2027-05-02T08:04Z", storms=[])
+    yield "withdrawn cone leaves open point", not page.locator("#readout .mxrow.storm").count()
 
 
 if __name__ == "__main__":
