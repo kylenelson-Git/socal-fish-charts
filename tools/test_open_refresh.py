@@ -49,5 +49,10 @@ async def main():
         async def refuse(r): await (r.fulfill(status=402, body='') if no[0] else r.fallback())
         await pg.route('**/data/app.json', refuse); await pg.goto(http_, wait_until='commit'); up = await until(pg, ready, 20); await asyncio.sleep(1); no[0] = False; SWAP['data/app.json'] = json.dumps(bad).encode(); await pg.evaluate(TAP); told = await until(pg, "/Couldn’t|Updated/.test(document.querySelector('#toast').textContent)", 20); words = await pg.evaluate("document.querySelector('#toast').textContent"); half = await pg.evaluate("!!sfcT.D")
         SWAP['data/app.json'] = chart(new); check('6a a chart that can’t be drawn isn’t called new', up and told and 'Updated' not in words and not half, [up, told, words, half]); check('6b the next one comes by itself', await until(pg, built(new), 12)); await c.close()
+        # 7. the same, but the app's next try gets no answer at all: it goes on asking
+        reset(); c = await ctx_(http_, sw='block'); pg = await c.new_page(); await waits(pg, 3000, 3000, 3000); no = [True]; await pg.route('**/data/app.json', refuse); await pg.goto(http_, wait_until='commit'); up = await until(pg, ready, 20); await asyncio.sleep(1); no[0] = False; SWAP['data/app.json'] = json.dumps(bad).encode(); await pg.evaluate(TAP)
+        told = await until(pg, "/Couldn’t|Updated/.test(document.querySelector('#toast').textContent)", 20); OFF.add('data/app.json'); n = len(asked('data/app.json')); end = asyncio.get_running_loop().time() + 15
+        while len(asked('data/app.json')) == n and asyncio.get_running_loop().time() < end: await asyncio.sleep(.1)
+        tried = len(asked('data/app.json')) > n; await asyncio.sleep(1.5); OFF.clear(); SWAP['data/app.json'] = chart(new); check('7 a try without an answer isn’t the last one', up and told and tried and await until(pg, built(new), 25), [up, told, tried, len(asked('data/app.json')) - n]); await c.close()
     done()
 if __name__ == '__main__': asyncio.run(main())

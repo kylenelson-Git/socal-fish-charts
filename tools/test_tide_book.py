@@ -205,9 +205,9 @@ async def signed_out(b):   # another site's gate says no to the ocean data: tide
     async def page(route):
         r = await route.fetch(); t = (await r.text()).replace("<meta name=\"sfc-site\" content='{}'>", "<meta name=\"sfc-site\" content='{\"edition\":\"other\"}'>").replace("<!-- site scripts -->", '<script src="other/app.js"></script>'); await route.fulfill(response=r, body=t)
     await ctx.route(re.compile(r"/index\.html$"), page); await ctx.route("**/other/app.js", lambda r: r.fulfill(content_type="text/javascript", body="sfcDoor.gate = () => 'signin';"))
-    for _ in range(3):   # (on a busy machine the other site's script can take over 3 seconds, and the app doesn't wait longer for it: opened again)
+    for i in range(3):   # (on a busy machine the other site's script can take over 3 seconds, and the app doesn't wait longer for it: opened again)
         pg = await tab(ctx, wait_for="(sfcT.tides.data || []).length > 0 && document.querySelector('#stamp').innerText.includes('Sign in')")
-        if "Sign in" in await pg.evaluate("document.querySelector('#stamp').innerText"): break
+        if i == 2 or "Sign in" in await pg.evaluate("document.querySelector('#stamp').innerText"): break
         await pg.close()
     got, says = await pg.evaluate(LIST), await pg.evaluate("document.querySelector('#stamp').innerText")
     check("tides_without_a_subscription", same(got, pacific("TWC0419", dt.date(2026, 12, 25))) and not ctx.asked and "Sign in" in says, [got[:2], says, ctx.asked[:3]]); await ctx.close()

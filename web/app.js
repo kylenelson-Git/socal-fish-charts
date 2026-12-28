@@ -12886,7 +12886,7 @@ async function load({ refresh = false, automatic = false, again = null } = {}) {
   } catch (e) {
     console.error(e); if (mine && (drew || !D)) chartAsking = chartDue = false; if (mine && document.body.dataset.ready !== '1') { clearTimeout(slow); noChart(drew ? base : CH); return load({ refresh, automatic, again: ask }); }
     chartIn(); if (drew) noChart(base);   // (a chart that couldn't be drawn is no chart: the site is asked again below)
-    else if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
+    else if (document.body.dataset.ready === '1' && (D || noSea())) return;   // another try got through meanwhile (without a chart and without a no, the app goes on asking)
     retry = !D && !noSea();
     loadBad = true; wetGo();
     if (!CH) chartAlone();
