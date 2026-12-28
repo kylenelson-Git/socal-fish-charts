@@ -27,7 +27,7 @@ FULL = ("list", "chart", "sharp", "blend", "tuning", "color", "baja")   # only f
 WAITS = (20, 60, 240)        # seconds between tries for the stamp file
 FILES = ("status", "currents", "now", "landings", "kelp")
 FEW = 5                      # stations with a fresh reading, for waves, wind and water each (21, 18 and 24 on an ordinary evening)
-STOPS_ALL = " Ten days after its newest satellite day, no build can publish at all, live buoys and wind included."
+REST_GOES_ON = " An old chart doesn't hold up the rest of the app's data."
 BOT = "github-actions[bot]"
 MARK = re.compile(r"<!-- data-watch v1 (\{.*\}) -->")
 COLOR = ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B")
@@ -52,7 +52,7 @@ SOURCES = {
         do="Tell Claude this week: \"status.json isn't being written\"."),
     "chart": dict(name="The temperature chart", limit=9, gone=None, since="not rebuilt since", what="It hasn't been rebuilt",
         now="The last good chart, with a line saying a new one couldn't be built.",
-        then="It stays on its last day until a full build works again." + STOPS_ALL,
+        then="It stays on its last day until a full build works again." + REST_GOES_ON,
         do="Tell Claude today: \"the temperature chart isn't building\". This one is usually ours to fix, not NOAA's."),
     "sharp": dict(name="The sharp temperature map", limit=24, gone=72, what="No new copy from NOAA, or from NASA's stand-in",
         none="NASA's smoother map, without temperature breaks, and a line saying so.",
@@ -62,12 +62,12 @@ SOURCES = {
     "blend": dict(name="NASA's gap-free temperature map", limit=24, gone=72,
         none="The last good chart. A new one can't be built without this map. The Baja map uses it too.",
         now="The last good copy, with a line saying so.",
-        then="the temperature chart can't be built, and stays on its last day. The Baja map uses this one too, and can go with it." + STOPS_ALL,
+        then="the temperature chart can't be built, and stays on its last day. The Baja map uses this one too, and can go with it." + REST_GOES_ON,
         do="Nothing today. If this is still open the day before that date, ask Claude for another source for it. The chart can't do without it."),
     "tuning": dict(name="The buoys that tune the temperature chart", limit=6, gone=24,
         none="The last good chart. A new one can't be built without these buoys.",
         now="A chart tuned to older buoy readings, with a line saying so.",
-        then="the temperature chart can't be built, and stays on its last day." + STOPS_ALL,
+        then="the temperature chart can't be built, and stays on its last day." + REST_GOES_ON,
         do="Tell Claude today: \"the chart's buoys stopped\". Two NOAA servers have them, so both are out or something changed."),
     "color": dict(name="The water color map (Sentinel-3)", limit=24, gone=72,
         none="The NOAA-21 satellite's colors, marked estimated, or no color map.",
@@ -190,15 +190,16 @@ def assess(now, files):
     f = files.get("landings"); f = f if isinstance(f, dict) and f else None
     if feeds and f and f.get("paused") is True: bad.pop("counts", None); ok.discard("counts")
     elif f is None and bad.get("counts"): del bad["counts"]   # (its age alone can't tell a pause from a stop)
-    elif "counts" in ok:
-        ok.discard("counts")
+    elif "counts" in ok or ("landings" in feeds and f and (f.get("held") is True or (refusing(f) and f.get("trips")))):   # held: on again after a pause with no site read yet. Then, and while both refuse, the file can be old or new (they're asked less and less); only the counts' days tell
+        held = "held" if f and f.get("held") is True else ""; bad.pop("counts", None); ok.discard("counts")
         ends = [t for x in part(f, "trips", list) if isinstance(x, dict) for t in [day_end(x.get("d"))] if t and t <= now + dt.timedelta(hours=25)]   # (today's has yet to end)
         srcs = [x for x in part(f, "srcs", list) if isinstance(x, dict)]
-        if ends and srcs:
+        if held and not ends: bad["counts"] = None
+        elif ends and srcs:
             refused = all(x.get("stale") is True for x in srcs)
             judge("counts", min(max(ends), now), limit=None if refused else OLD["counts"])
             if refused: ok.discard("counts")   # not out for long enough to say so, but not working
-            if "counts" in bad: how["counts"] = "refused" if refused else "stalled", ""
+            if "counts" in bad: how["counts"] = "refused" if refused else "stalled", held
 
     # the buoys and stations: when the file was built, then the fifth newest reading of each kind, so a few live ones can't stand in for all
     if "buoys" in feeds: judge("buoys", when(feeds["buoys"]))
@@ -299,6 +300,7 @@ def words(keys, bad, now, how={}):
             day = f"{t.astimezone(LA):%a %b} {t.astimezone(LA).day}"
             stopped = f"Neither count site could be read, and the newest counts are from {day}." if kind == "refused" else f"At least one count site answers, but the newest counts are from {day}."
             sees, then, do = STALLED[key]
+            if detail == "held": then = "They stay, each with its date, until " + ("a site answers." if kind == "refused" else "a new file passes the build's own check.")
         elif kind == "stalled":
             stopped = f"The files arrive, but hold nothing newer than {say(t)} ({age})."
             sees, then, do = STALLED[key]
@@ -388,10 +390,19 @@ def loud(start, new, bad, how):
     return 15 <= start.hour < 18 or any(just(k) for k in new)
 
 
+def refusing(f):
+    """The fish count sites of landings.json when each one is marked as not read; [] otherwise."""
+    srcs = f.get("srcs") if isinstance(f, dict) else None
+    srcs = [x for x in srcs if isinstance(x, dict)] if isinstance(srcs, list) else []
+    return srcs if srcs and all(x.get("stale") is True for x in srcs) else []
+
+
 def newer(key, bad, before, files, how={}):
     """Whether a build that makes this source has run since the first look: one failed build isn't a stopped source. A source that is only
-    old needs none, its age says it. The fish count sites are read at most every 2 hours: both refusing once isn't enough, a later read must too."""
+    old needs none, its age says it. The fish count sites are read at most every 2 hours: both refusing once isn't enough, a later read must too
+    (the file says since when each refuses and when it was last asked, or a later file says it for them)."""
     if key in how and how[key][0] == "refused":
+        if (s := refusing((files or {}).get("landings"))) and all(when(x.get("since")) and when(x.get("tried")) and when(x["tried"]) > when(x["since"]) for x in s): return True
         a, b = (when(((f or {}).get("landings") or {}).get("built")) for f in (before, files))
         return bool(a and b and b > a)
     if bad[key] is not None or key == "site": return True

@@ -19,13 +19,19 @@
    {"name": "San Nicolas Island, east, inner", "box": [33.245, -119.322, 33.259, -119.299], "readings": 9, "wrong": 4, "why": "Chart soundings: about 390 ft where the mosaic says about 700. Few readings."},
    {"name": "Santa Rosa Island, west", "box": [33.942, -120.398, 33.969, -120.378], "readings": 13, "wrong": 7, "why": "Chart soundings: about 470 ft where the mosaic says about 610. Few readings."},
    {"name": "Point Dume", "box": [33.982, -118.816, 33.996, -118.794], "readings": 26, "wrong": 8, "why": "Chart soundings: about 550 ft where the mosaic says about 720."},
-   {"name": "San Miguel Island, west", "box": [34.114, -120.452, 34.127, -120.431], "readings": 16, "wrong": 8, "why": "Chart soundings: about 70 ft where the mosaic says about 170."}
+   {"name": "San Miguel Island, west", "box": [34.114, -120.452, 34.127, -120.431], "readings": 16, "wrong": 8, "why": "Chart soundings: about 70 ft where the mosaic says about 170."},
+   {"name": "Osborn Bank", "box": [33.34, -119.083, 33.386, -118.995], "readings": 4083, "wrong": 1544, "why": "Sonar from three ships, mostly one (Nautilus): a broad top, about 320 ft where the mosaic says about 560. The deep gaps the mosaic shows between its peaks aren't there."},
+   {"name": "Osborn Bank, northwest", "box": [33.373, -119.119, 33.395, -119.083], "readings": 764, "wrong": 460, "why": "Sonar: about 630 ft where the mosaic says about 1,070."},
+   {"name": "Osborn Bank, southeast", "box": [33.323, -118.983, 33.339, -118.963], "readings": 320, "wrong": 175, "why": "Sonar: about 1,940 ft where the mosaic says about 2,450."},
+   {"name": "Osborn Bank, north", "box": [33.386, -119.061, 33.409, -119.015], "readings": 1111, "wrong": 312, "why": "Sonar: off by up to about 490 ft, some of it too deep and some too shallow."},
+   {"name": "West of Osborn Bank", "box": [33.398, -119.199, 33.41, -119.168], "readings": 339, "wrong": 104, "why": "Sonar from one ship: about 1,300 ft where the mosaic says about 1,610."}
   ]
  },
  "noaaInstead": {
   "why": "Here the USGS 1 m model is wrong and NOAA's mosaic is right, so the app's own close-up tiles use NOAA's depths.",
   "places": [
    {"name": "The 43", "box": [32.650, -117.981, 32.659, -117.958], "sonar": [[32.6541, -117.9706, 291], [32.6531, -117.9680, 335]], "why": "A false spire to 167 ft and a false hole to 659 ft."},
+   {"name": "West of the 43", "box": [32.653, -117.994, 32.6595, -117.981], "sonar": [[32.6560, -117.9865, 666], [32.6569, -117.9875, 704], [32.6551, -117.9875, 762]], "why": "A false hole to about 1,400 ft: 2017 sonar has about 710 ft there, and so does NOAA's mosaic."},
    {"name": "West of Farnsworth Bank", "box": [33.328, -118.564, 33.344, -118.544], "sonar": [[33.331, -118.545, 520]], "why": "A false hole to 2,850 ft."}
   ]
  }

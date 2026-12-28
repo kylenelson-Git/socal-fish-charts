@@ -1294,7 +1294,7 @@ button.beta::after { inset: -13px -8px; }
 #lfMine, #lfType { margin-top: 10px; } #lfType p { margin: 8px 0; line-height: 1.45; } #lfType .btn { width: 100%; min-height: 46px; } #lfType .btn:disabled { opacity: .5; }
 .lfmine { max-height: 236px; overflow-y: auto; overscroll-behavior: contain; margin-top: 6px; }
 .lfmine button { display: flex; width: 100%; min-height: 46px; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); font: inherit; font-size: 15px; text-align: left; }
-.lfmine button b { overflow-wrap: anywhere; } .lfmine button small { flex: none; color: var(--sub); font-size: 13px; }
+.lfmine button[data-show] { justify-content: center; border: 1px solid var(--line); border-radius: 8px; font-weight: 700; } .lfmine button b { overflow-wrap: anywhere; } .lfmine button small { flex: none; color: var(--sub); font-size: 13px; }
 /* iPhones draw this box wider than its place unless their own style for it is off */
 #lfTime { display: block; -webkit-appearance: none; appearance: none; box-sizing: border-box; min-width: 0; max-width: 100%; }
 #lfTime::-webkit-date-and-time-value { text-align: left; }

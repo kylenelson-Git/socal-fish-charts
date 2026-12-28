@@ -147,6 +147,24 @@ async def main():
         check("empty: the trip plan is made without counts and says they're paused", P and not P.get('bite') and 'Fish counts are paused.' in top, (P and P.get('biteWhy'), top[:900]))
         check("empty: no error words where counts show, and no page errors", errs == [] and not bad_words.search((pc or {}).get('sum', '')), (errs, pc))
         await ctx.close()
+        # on again while no site answers ("held", landings.py): a phone that saved the paused copy loses the paused line, and the old counts keep their date
+        ctx = await b.new_context(viewport={'width': 390, 'height': 844}, timezone_id='America/Los_Angeles'); pg = await ctx.new_page(); errs = []; now = {'file': landings(D0, True)}
+        pg.on("pageerror", lambda e: errs.append(str(e)[:300]))
+        async def counts(r): await r.fulfill(status=200, content_type='application/json', body=json.dumps(now['file']))
+        await ctx.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort()); await ctx.route("**/data/landings.json*", counts)
+        await pg.add_init_script("localStorage.setItem('sfc.test', '1');"); await pg.clock.set_fixed_time(OLD + datetime.timedelta(days=20))   # 32 days after the newest count
+        await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+        await pg.evaluate("navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => 0)"); await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
+        first = await card(pg, 'mb'); sw = await pg.evaluate("!!navigator.serviceWorker.controller")
+        held = landings(D0, False); held['held'] = True; held['srcs'][0]['stale'] = True; now['file'] = held
+        await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500); c = await card(pg, 'mb'); pc = await plan_page(pg)
+        await pg.screenshot(path=f"{OUT}/fishcount-held.png")
+        check("on again with no site answering: the phone that saved the paused copy stops saying paused, and the counts keep their date", sw and LINE in first['txt'] and 'paused' not in (c['txt'] + pc['sum'] + pc['box']).lower() and 'Tue, Dec 8' in c['txt']
+              and 'the last check couldn’t reach the site, so these may be behind' in c['txt'] and 'Dec 8' in pc['sum'], (sw, first, c, pc))
+        empty = dict(EMPTY, held=True); del empty['paused']; now['file'] = empty
+        await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500); pc = await plan_page(pg)
+        check("on again with no counts at all: nothing says paused, and no page errors", 'paused' not in (pc['sum'] + pc['box']).lower() and errs == [], (pc, errs))
+        await ctx.close()
         await b.close()
     print(f"\n{passes} passed, {len(fails)} failed" + (f": {', '.join(fails)}" if fails else ''))
     sys.exit(1 if fails else 0)
