@@ -432,8 +432,18 @@ async def farnsworth(b):
             say = ("Unconfirmed", "how you fish") if fish == "Yellowtail" else ("Closed", f"{fish} can’t be taken here")
             check(f"{fish}: the plan says Farnsworth is {say[0].lower()} and why{tag}", "Farnsworth" in r["plan"] and all(s in r["plan"] for s in say)
                   and "spear only" in r["plan"], r["plan"][-700:])
+        for fish, how in (("Swordfish", "only by hook and line, and"), ("Chinook salmon", "only by hook and line in an open season, and"), ("Coho salmon", None)):   # pelagic in 14 CCR 632(a)(3), but 28.90 lets nobody spear them, and coho is never kept
+            await pg.evaluate("f => { const e = document.querySelector('#planFish'); e.value = f; e.dispatchEvent(new Event('change', { bubbles: true })); }", fish)
+            p = await pin(pg, "farns")
+            if how:
+                check(f"{fish}: Farnsworth says hook and line only, never by spear{tag}", p["off"] == "unconfirmed" and "(hook and line or spear)" not in p["text"]
+                      and f"{fish} can’t be taken by spear here, {how}" in p["text"] and "how you fish" in p["text"], p)
+            else:
+                check(f"{fish}: Farnsworth says it can never be kept, not how to catch it{tag}", p["off"] == "closed" and "can’t be kept anywhere in California" in p["text"]
+                      and "open season" not in p["text"] and "are allowed" not in p["text"], p)
         await run(pg, choose("Yellowtail"))
         p = await pin(pg, "farns")
+        check(f"yellowtail at Farnsworth: every way that's allowed is named{tag}", "(hook and line or spear), white seabass (spear only) and market squid (dip net) are allowed" in p["text"], p)
         check(f"Farnsworth's pin is gray, says Unconfirmed and why, with no Go to or Route here{tag}", p["off"] == "unconfirmed"
               and "Unconfirmed" in p["text"] and "how you fish" in p["text"] and not (p["nav"] or p["route"] or p["go"]), p)
         if no_mpa:
@@ -502,9 +512,15 @@ async def names(b):
     await pg.select_option("#planPort", label="Dana Point Harbor")
     r = await run(pg, choose("Yellowtail", "15"))
     check("Salt Creek stays, and says plainly what's allowed there", any(s["n"] == "Salt Creek" for s in r["P"]["spots"])
-          and "inside Dana Point SMCA: limited take: fish by hook and line or spear, plus lobster and urchin; nothing else may be taken" in r["share"]
-          and "limited take: fish by hook and line or spear" in r["plan"]
+          and "inside Dana Point SMCA: limited take: fish by hook and line or spear (no salmon or swordfish by spear), plus lobster and urchin; nothing else may be taken" in r["share"]
+          and "limited take: fish by hook and line or spear (no salmon or swordfish by spear)" in r["plan"]
           and "tidepool" not in (r["plan"] + r["share"]).lower(), r["share"][:1200])
+    await pg.context.close()
+    pg = await open_app(b, APR, no_mpa=True)
+    await pg.select_option("#planPort", label="Dana Point Harbor")
+    r = await run(pg, choose("Yellowtail", "15"))
+    check("Salt Creek without the reserve map: still no salmon or swordfish by spear", any(s["n"] == "Salt Creek" for s in r["P"]["spots"])
+          and "inside Dana Point SMCA: a state conservation area where fish may be taken by hook and line or spear (no salmon or swordfish by spear)" in r["plan"], r["plan"][:1500])
     await pg.context.close()
     pg = await open_app(b, APR, only=["coronados"])
     r = await run(pg, choose("Yellowtail"))

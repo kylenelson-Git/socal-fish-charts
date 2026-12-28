@@ -30,6 +30,7 @@ def run(mod, body, kind):
     out = os.path.join(TMP, mod.__name__ + '.json')
     if os.path.exists(out): os.remove(out)
     mod.OUT, calls = out, []
+    if mod is landings: landings.LAST = os.path.join(tempfile.mkdtemp(dir=TMP), 'last.json')   # what earlier runs kept: nothing, each time
     mod.live_copy = lambda: body
     def fake(*a, **k): calls.append(1); raise Fetched('no network in this test')
     if mod is landings: landings.get = fake

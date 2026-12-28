@@ -4,7 +4,7 @@ the landings' fish counts (landings.py: Sportfishing Report / Fish Reports Netwo
 The rest of the data rebuilds every hour; these two are fetched at most once every 2 hours. When the copy already on the live site was
 built under MIN_GAP_MIN minutes ago, the build reuses it as it is (its own "built" time stays; it is never stamped as fresh) and says
 so in one log line. A copy that is missing, unreadable, without a "built" time, with a "built" time in the future (a clock that
-disagrees) or older than the gap means: fetch, as before. Nothing here can fail a build.
+disagrees) or older than the gap means: fetch, as before. (A count site that refuses is asked less often still: landings.py.) Nothing here can fail a build.
 
 When Kyle has the sites' written permission, set MIN_GAP_MIN to 0 (or remove the call in the two scripts).
 """
