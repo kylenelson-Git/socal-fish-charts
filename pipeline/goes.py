@@ -87,11 +87,11 @@ def drop_amazon(folder, status, refetch):
             if os.path.exists(os.path.join(folder, f"goes_{d}.nc")): os.remove(os.path.join(folder, f"goes_{d}.nc"))
             del status[d]
         elif refetch and v.get("tried"): del status[d]   # (its file stays until the new one is here)
-    for fn in os.listdir(folder):   # the list of days can be lost or damaged: the file says itself whose it is
-        if re.fullmatch(r"goes_\d{4}-\d{2}-\d{2}\.nc", fn) and fn[5:15] not in status:
+    for fn in os.listdir(folder):   # the list of days can be lost, damaged or wrong: the file says itself whose it is
+        if re.fullmatch(r"goes_\d{4}-\d{2}-\d{2}\.nc", fn):
             try:
                 import goes_aws
-                if goes_aws.is_mine(os.path.join(folder, fn)): os.remove(os.path.join(folder, fn))
+                if goes_aws.is_mine(os.path.join(folder, fn)): os.remove(os.path.join(folder, fn)); status.pop(fn[5:15], None)
             except Exception as e: print(f"     GOES-West: {fn} couldn't be checked ({type(e).__name__})")  # noqa: BLE001
 
 
@@ -102,7 +102,7 @@ def fetch_days(now=None, folder="in", getter=download, dead=None, budget=BUDGET_
     l3s = os.path.join(folder, "m_l3s.csv")
     if not os.path.exists(l3s): return {"skipped": "no polar map days (in/m_l3s.csv)"}
     sp = os.path.join(folder, "goes_status.json")
-    try: status = json.load(open(sp)); status = status if isinstance(status, dict) else {}
+    try: status = json.load(open(sp)); status = {d: v for d, v in status.items() if isinstance(v, dict)} if isinstance(status, dict) else {}
     except (OSError, ValueError): status = {}
     days = sharp_days(l3s); rep = {"days": days, "got": [], "failed": [], "kept": []}
     t0 = time.time()
