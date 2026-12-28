@@ -39,4 +39,3 @@ process.exitCode = Number(failures > 0);
 if __name__ == "__main__":
     raise SystemExit(subprocess.run(["node", "-"], input=source[start:end] + "\n" + checks,
                                     encoding="utf-8", timeout=20).returncode)
-

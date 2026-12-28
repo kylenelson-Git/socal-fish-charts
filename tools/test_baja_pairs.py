@@ -153,6 +153,7 @@ class BajaPairs(unittest.TestCase):
 
     def test_valid_build_replaces_older_currents(self):
         self.check_rebuild(12)
+        self.check_rebuild(33)
 
     def check_rebuild(self, age, blank_last=False, outage=False):
         # Both halves are synthetic. The temperatures alone must pass the real gate.
@@ -160,6 +161,7 @@ class BajaPairs(unittest.TestCase):
                     temp="t15:" + base64.b64encode(bytes([80, 120]) * 5000).decode())
         old = None if age is None else dict(nx=4, ny=2, n=13, h0=H0 - age, step=6,
                                             u=pack([7] * 104), v=pack([-3] * 104))
+        if old: old["qcDays"] = [{"to": "2025-12-30", "agree": .75, "n": 40}]
         data = model()
         if blank_last:
             # The last window retains 4.5/8 joint weight, the preceding one 6.5/8.
@@ -187,6 +189,7 @@ class BajaPairs(unittest.TestCase):
             current = result.get("c")
             if not (blank_last or outage):
                 self.assertEqual((current["h0"], current["n"]), (H0, 13))
+                self.assertEqual(current["qcDays"], old["qcDays"])
             elif age is not None and age <= 30:
                 self.assertEqual(current, old)
             else:
