@@ -7582,7 +7582,7 @@ function wxRow(ll) {
   if (!W) return '';
   const f = wxFrame(), p = wxPoint(ll, f); if (!p) return '';
   const fogTxt = ['', 'patchy fog', 'areas of fog', 'widespread fog'][p.fog];
-  return `<span class="wxfor">Forecast ${esc(wxWhen(W.T[f]))}:</span> ${p.kt < 1 ? '<strong>Calm</strong>' : `<b class="${wcls(p.kt)} wxbig">${windArrow(p.dir)}${Math.round(p.kt)} kn</b> from ${fromDir(p.dir)}`}${p.gust != null && p.gust > p.kt + 2 ? `, gusts ${Math.round(p.gust)}` : ''}`
+  return `<span class="wxfor">Forecast ${esc(wxWhen(W.T[f]))}:</span> ${p.kt < 1 ? '<strong>Calm</strong>' : `<b class="${wcls(p.kt)} wxbig">${windArrow(p.dir)}${Math.round(p.kt)} kn</b> from ${fromDir(p.dir)}`}${p.gust != null && p.gust > p.kt + 2 ? `, gusts ${Math.round(p.gust)}${p.kt < 1 ? ' kn' : ''}` : ''}`
     + `${p.seas != null ? ` · seas ${seasTxt(p)}` : ''}${p.rain != null && p.rain >= 20 ? ` · <i class="ic ic-rain" aria-hidden="true"></i> ${p.rain}% rain` : ''}${fogTxt ? ` · <i class="ic ic-fog" aria-hidden="true"></i> ${fogTxt}` : ''}${p.storm ? ' · <i class="ic ic-zap" aria-hidden="true"></i> thunderstorms possible' : ''}`
     + `<br><span class="fine">${p.far ? 'NWS offshore forecast (the National Hurricane Center’s, south of the border; every 15 nm)' : 'NWS forecast'} for ${esc(wxWhen(W.T[f]))}${Date.now() - Date.parse(W.built) > FC_SAY_H * 36e5 ? `, made ${fmtWkd.format(Date.parse(W.built))}` : f === wxNowIdx() && Math.abs(W.T[f] - Date.now()) < 3 * 36e5 ? ' (now)' : ''}${p.per != null ? '; wave period and direction from NOAA’s WaveWatch III model' : ''}</span>`;
 }
@@ -7590,12 +7590,12 @@ function wxHud(ll) {   // the crosshair box in Wind view: the forecast you picke
   if (!W) return null;
   const p = wxPoint(ll, wxFrame()); if (!p) return null;
   const wind = p.kt < 1 ? 'calm' : `${Math.round(p.kt)} kn from ${fromDir(p.dir)}`, gust = p.gust != null && p.gust > p.kt + 2 ? Math.round(p.gust) : null;
-  const seas = seasTxt(p, false), sp = p.seas == null ? '' : seasTxt(p).replace(/^[^ ]+ ft/, '');   // sp: " at 9 s from W"
+  const seas = seasTxt(p, false), sp = p.seas == null ? '' : seasTxt(p).replace(/^(under )?[^ ]+ ft/, '');   // sp: " at 9 s from W"
   const extra = [S.wxv !== 'rain' && p.rain != null && p.rain >= 20 ? `${p.rain}% rain` : '', p.storm ? `${icon('zap')} thunderstorms possible` : '', ['', 'patchy fog', 'fog', 'thick fog'][p.fog] || ''];
   let big, sub;
-  if (S.wxv === 'seas') { big = seas != null ? `${p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0)} ft <small>seas${sp}</small>` : '<small>No seas forecast here</small>'; sub = [`wind ${wind}${gust ? `, gusts ${gust}` : ''}`]; }
+  if (S.wxv === 'seas') { big = seas != null ? `${p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0)} ft <small>seas${sp}</small>` : '<small>No seas forecast here</small>'; sub = [`wind ${wind}${gust ? `, gusts ${gust}${p.kt < 1 ? ' kn' : ''}` : ''}`]; }
   else if (S.wxv === 'gust') { big = p.gust != null ? `${Math.round(p.gust)} kn <small>gusts</small>` : '<small>No gust forecast here</small>'; sub = [`wind ${wind}`, seas != null ? `seas ${seasTxt(p)}` : '']; }
-  else if (S.wxv === 'rain') { big = p.rain != null ? `${p.rain}% <small>chance of rain</small>` : '<small>No rain forecast here</small>'; sub = [`wind ${wind}${gust ? `, gusts ${gust}` : ''}`, seas != null ? `seas ${seasTxt(p)}` : '']; }
+  else if (S.wxv === 'rain') { big = p.rain != null ? `${p.rain}% <small>chance of rain</small>` : '<small>No rain forecast here</small>'; sub = [`wind ${wind}${gust ? `, gusts ${gust}${p.kt < 1 ? ' kn' : ''}` : ''}`, seas != null ? `seas ${seasTxt(p)}` : '']; }
   else { big = p.kt < 1 ? 'Calm' : `<span class="${wcls(p.kt)}">${windArrow(p.dir)}${Math.round(p.kt)} kn</span> <small>from ${fromDir(p.dir)}</small>`; sub = [gust ? `gusts ${gust} kn` : '', seas != null ? `seas ${seasTxt(p)}` : '']; }
   let line = [...sub, ...extra].filter(Boolean).join(' · ');
   line = line.charAt(0).toUpperCase() + line.slice(1);
