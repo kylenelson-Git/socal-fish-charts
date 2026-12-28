@@ -476,7 +476,7 @@ window.sfcHomeStart = A => {
     lastTab.plan = 'today';
     if (cur === 'plan') tab('today'); else go('plan');
   });
-  onClick($('#portBtn'), () => { if (dataReady) pickPort(false); });   // (no harbors to pick from until today's data is in)
+  onClick($('#portBtn'), () => { if (dataReady) pickPort(false); });   // (no harbors to pick from until their list is in)
 
   // ---------- the next days (Kyle, Dec 23): wind and seas for the next three half-days not yet started, near port and 20 nm out ----------
   // Near port: the forecast Plan's card shows. 20 nm out: the wind map at a point fixed for each harbor, each checked to be 20 nm from the harbor,

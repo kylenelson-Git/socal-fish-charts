@@ -156,8 +156,8 @@ async def the_chart_comes_late_or_never(b):
     check("a_late_one_never_replaces_the_days", a == g and g[2]["all"] > 0 and await pg.evaluate("!!sfcT.temp(33.2, -117.6)"), [a, g]); await ctx.close()
     ctx = await phone(b, status=402); await ctx.route("**/data/chart.json", lambda r: r.fulfill(status=404, body="no")); pg = await tab(ctx); await pg.evaluate("sfcDoor.open('map')"); t = await pg.evaluate("document.querySelector('#stamp').innerText"); check("without_it_the_app_goes_on", SAY["plan"] in t and not wrong(t), t)
     await ctx.unroute("**/data/chart.json"); await go(pg, "sfcT.refresh()", 1500); g = await pg.evaluate(LINES); check("and_refresh_tries_again", g[0] > 50, g); await ctx.close()
-    # a fault isn't a refusal: as before
-    ctx = await phone(b, status=503, site=False); n = asked(ctx); pg = await ctx.new_page(); await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_timeout(2000); check("a_fault_doesnt_ask_for_it", not n, n); await ctx.close()
+    # a fault isn't a refusal, but the chart's own names and lines come up for it too (test_ocean_refused.py has the retries)
+    ctx = await phone(b, status=503, site=False); n = asked(ctx); pg = await ctx.new_page(); await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_timeout(2000); check("a_fault_asks_for_it_once", len(n) == 1, n); await ctx.close()
 async def the_refresh_button(b):   # another site draws on these two names: every refresh button has data-refresh, and "spin" while a refresh runs
     ctx = await phone(b); pg = await tab(ctx); let = asyncio.Event()
     async def slow(route): await let.wait(); await route.fallback()

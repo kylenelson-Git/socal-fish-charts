@@ -41,7 +41,9 @@ def gale():
 class Phone:
     def __init__(self, browser, answer):
         self.harbors = answer if isinstance(answer, str) and answer.startswith("ports_") else None
-        self.answer = 503 if self.harbors else answer
+        self.two = answer == "two_ports"   # a second harbor, and a Weather Service forecast for both
+        self.answer = 503 if self.harbors or self.two else answer
+        self.points = 0
         self.spots = 0
         self.calls = self.charts = 0
         self.errors = []
@@ -69,6 +71,13 @@ class Phone:
                 return route.fulfill(headers={"Access-Control-Allow-Origin": "*"},
                                      json=dict(type="FeatureCollection", updated=NOW.isoformat(),
                                                features=[gale()] if self.harbors else []))
+            if self.two and urlsplit(url).netloc == "api.weather.gov":
+                grid = "/gridpoints/" in url
+                self.points += grid
+                wind = dict(values=[dict(validTime=NOW.strftime("%Y-%m-%dT%H:00:00+00:00") + "/P2D", value=18.5)])
+                props = dict(updateTime=NOW.isoformat(), windSpeed=wind) if grid else dict(
+                    forecastGridData="https://api.weather.gov/gridpoints/SGX/1,1")
+                return route.fulfill(headers={"Access-Control-Allow-Origin": "*"}, json=dict(properties=props))
             return route.abort()
         name = urlsplit(url).path[1:]
         if name == "data/app.json":
@@ -93,7 +102,7 @@ class Phone:
                     return route.fulfill(status=503, json=dict(ports=[dict(PORT, z=["PZZ650"])], spots=[]))
                 status = 503 if self.harbors == "ports_503" else 200
                 return route.fulfill(status=status, json=dict(ports=[], spots=[]))
-            return route.fulfill(json=dict(ports=[PORT], spots=[]))
+            return route.fulfill(json=dict(ports=[PORT] + [dict(PORT, n="Second Harbor", lat=33.4)] * self.two, spots=[]))
         if name == "data/chart.json":
             self.charts += 1
             if self.answer == "empty_chart" and self.charts == 1:
@@ -247,6 +256,32 @@ def manual(f):
     assert f.calls == 2 and f.p.evaluate("!!sfcT.D")
 
 
+def choices(f):
+    """What someone picked in Plan while the day was missing is still picked when a retry nobody asked for brings the day."""
+    pick = "['#planPort','#planFish','#planRange'].map(q => document.querySelector(q).value)"
+    f.p.evaluate("""for (const [q, v] of [['#planPort', '1'], ['#planFish', 'Halibut'], ['#planRange', '30']]) {
+      const el = document.querySelector(q); el.value = v; el.dispatchEvent(new Event('change', {bubbles: true})); }""")
+    before = f.p.evaluate(pick)
+    f.answer = 11
+    f.advance(30000)
+    after = f.p.evaluate(pick)
+    assert f.p.evaluate("!!sfcT.D") and before[:2] == ["1", "Halibut"] and before[2] and after == before, (before, after)
+
+
+def joined(f):
+    """Refresh tapped while a retry is out waits for that one. What the retry checked counts as checked."""
+    f.answer = "hang"
+    f.advance(30000)
+    f.p.evaluate("document.querySelector('[data-refresh]').click()")
+    f.settle()
+    f.held.pop().fulfill(json=day(11))
+    f.p.wait_for_selector("[data-refresh].spin", state="detached")
+    msg = f.p.inner_text("#toast")
+    asked = f.points
+    assert f.calls == 2 and "Updated" in msg, (f.calls, msg)
+    assert asked and "Forecasts checked" in msg.replace("Warnings and forecasts", "Forecasts"), (asked, msg)
+
+
 def harbor_recovery(f):
     f.answer = 11
     f.advance(30000)
@@ -332,7 +367,7 @@ def main():
     cases = [(first_refresh, 503), (fresh_refresh, "offline"), (open_card, 10),
              (chart, 503), (late_chart, "slow_chart"), (schedule, 503), (background, "offline"), (timeout, "hang"), (manual, 503)]
     cases += [(harbor_recovery, x) for x in ("ports_empty", "ports_503", "ports_error", "ports_wrong")]
-    cases += [(late_harbors, "ports_late")]
+    cases += [(late_harbors, "ports_late"), (choices, "two_ports"), (joined, "two_ports")]
     cases += [(test, start) for test in (saved_first, live_first) for start in ("hang", 503)]
     cases += [(blank_day, "null"), (blank_day, "empty_day"), (blank_chart, "empty_chart")]
     failures = []

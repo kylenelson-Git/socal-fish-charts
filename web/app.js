@@ -4789,14 +4789,16 @@ function setSpeed(v) {   // boat cruising speed, shared by the plan and the rout
   if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; }
   save(); planTripUI(); return true;
 }
-function planInit() {
+let planReady = false;
+function planInit() {   // (again after a failed load is tried again: what's picked stays picked)
+  const was = planReady ? $('#planFish').value : null; planReady = true;
   planDaysUI();
   const fish = Object.keys(FISH), mine = [...new Set(catches.filter(e => !e.obs && FISH[e.species]).map(e => e.species))];
   const opt = f => `<option value="${esc(f)}">${esc(f === 'Rockfish' ? 'Other rockfish' : f)}</option>`, seen = new Set(mine);
   const grp = planGroups().map(([name, list]) => { const l = list.filter(f => FISH[f] && !seen.has(f)); l.forEach(f => seen.add(f)); return l.length ? `<optgroup label="${esc(name)}">${l.map(opt).join('')}</optgroup>` : ''; }).join('');
   const rest = fish.filter(f => !seen.has(f));
   $('#planFish').innerHTML = `<option value="best">Best bet</option>${mine.length ? `<optgroup label="In your log">${mine.map(opt).join('')}</optgroup>` : ''}${grp}${rest.length ? `<optgroup label="More">${rest.map(opt).join('')}</optgroup>` : ''}`;
-  $('#planFish').value = FISH[S.planFish] ? S.planFish : 'best'; planFishArt();
+  $('#planFish').value = FISH[was] || was === 'best' ? was : FISH[S.planFish] ? S.planFish : 'best'; planFishArt();
   $('#planRange').value = String(S.planRange || 15); if (!$('#planRange').value) $('#planRange').value = '15';
   if ($('#planSmall')) $('#planSmall').checked = !!S.planSmall; if ($('#planBay')) $('#planBay').checked = !!S.planBay;   // (a page saved before v0.20.0 has no switch)
   planTripUI(); tripConflict();
@@ -12230,13 +12232,14 @@ async function loadHarbors() {
 }
 function setHarbors(b) {
   SP = b;
-  const first = !harborsIn; harborsIn = true; if (S.port >= SP.ports.length) S.port = boatWas.port = 0; if (first) door.tell('idle', { kind: 'setting', id: 'port' });
+  const first = !harborsIn, trip = $('#planPort').value;   // trip: the harbor picked in Plan, kept when the list comes again
+  harborsIn = true; if (S.port >= SP.ports.length) S.port = boatWas.port = 0; if (first) door.tell('idle', { kind: 'setting', id: 'port' });
   keepWaters();
   mapToPort();
   // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
   const opts = SP.ports.map((p, i) => i).sort((a, b) => SP.ports[b].lat - SP.ports[a].lat).map(i => `<option value="${i}">${esc(SP.ports[i].n)}</option>`).join('');
   $('#port').innerHTML = opts; $('#port2').innerHTML = opts;
-  $('#planPort').innerHTML = opts; $('#planPort').value = S.port; planPortUI();
+  $('#planPort').innerHTML = opts; $('#planPort').value = !first && SP.ports[trip] ? trip : S.port; planPortUI();
   $('#port').value = $('#port2').value = S.port;
 }
 // Wait from the end of each attempt. Coming back to the map can spend one overdue retry.
@@ -12250,6 +12253,11 @@ function retryDay() {
   else dayRetry = load(false, true).finally(() => { dayRetry = null; });
 }
 document.addEventListener('visibilitychange', retryDay);
+// everything that needs the harbors but not the day's water
+function loadOthers(refresh) {
+  const wet = [loadTides(), loadCurrents(), loadNow()], forecast = loadForecast(refresh); loadCatches(); soon(Promise.allSettled(wet), 15000).then(pendFinish); loadWind(); loadBait(); loadLandings(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
+  return forecast;
+}
 async function load(refresh = false, automatic = false) {
   clearTimeout(dayTimer); dayDue = 0;
   let forecast, fresh = false, retry = false;
@@ -12269,7 +12277,7 @@ async function load(refresh = false, automatic = false) {
     if (!D) { /* not included: the person's own things, the charts, tides and warnings go on without it */ } else if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     loadBad = false; dayStep = 0; lastRefresh = Date.now(); setHarbors(b);
     if (CH) buildLines(); buildMarkers(); if (D) buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); if (D) renderToday(); else paintStamp(); planFormUI(); computeRange(); apply(); water.redraw(); drawBorder(); redrawChartReadout();
-    const wet = [loadTides(), loadCurrents(), loadNow()]; forecast = loadForecast(refresh); if (!refresh) loadAlerts(); loadCatches(); soon(Promise.allSettled(wet), 15000).then(pendFinish); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
+    forecast = loadOthers(refresh); if (!refresh) loadAlerts(); loadStorms();
     document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
   } catch (e) {
     console.error(e); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
@@ -12279,7 +12287,7 @@ async function load(refresh = false, automatic = false) {
     // The harbor list and the chart can arrive in either order. Neither holds up the warning.
     harbors.then(b => {
       if (D || harborsIn) return;
-      setHarbors(b); buildMarkers(); renderSpots(); drawBorder(); loadPlaces(); redrawChartReadout();
+      setHarbors(b); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); planFormUI(); computeRange(); apply(); drawBorder(); redrawChartReadout(); loadOthers(false);
       homeHook('ready');
     }).catch(err => console.warn('spots.json', err));
     if (automatic) return;   // keep the current screen and the independent warning checks
@@ -12303,7 +12311,8 @@ let lastRefresh = Date.now();
 async function refreshData(all) {   // all: Refresh, which asks for the forecasts and tides itself
   const warnings = all && loadAlerts(true);
   if (!D) {
-    const { forecast, fresh = false } = await (dayRetry || load(all)) || {};
+    const auto = dayRetry, { forecast: own, fresh = false } = await (auto || load(all)) || {};
+    const forecast = auto && all ? await loadForecast(true) : own;   // (the retry nobody asked for doesn't wait for its forecast; a request still out is shared)
     return { fresh, ok: fresh || !!noSea(), warnings: await warnings, forecast };
   }   // v0.18.4: the first load failed: try it again (this used to answer "Up to date")
   const forecast = all && loadForecast(true);
