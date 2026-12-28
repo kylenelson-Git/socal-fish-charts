@@ -479,6 +479,9 @@ async def main():
                 await pg.click('#lfSave')
                 await pg.wait_for_timeout(900)
                 await pg.click('#lfAskOld')
+                await pg.wait_for_timeout(900)
+                check(f"a3_asks_before_a_newer_pick_is_replaced_{kept}", 'Another window' in await T(pg, '#lfAskT'), await T(pg, '#lfAskT'))
+                await pg.click('#lfAskOld')
                 await pg.wait_for_selector('#logForm', state='hidden', timeout=12000)
                 stored = await logs(pg)
                 r = stored['report']
@@ -663,7 +666,12 @@ async def main():
                 await pg.wait_for_selector('#lfAskOld')
                 await pg.wait_for_timeout(900)
                 await pg.click('#lfAskOld')
+                await pg.wait_for_function("() => document.querySelector('#logForm').hidden || /Another window/.test(document.querySelector('#lfAskT').textContent)")
+                if await pg.is_hidden('#logForm'): return False
+                await pg.wait_for_timeout(900)   # the other copy changed the same thing: asked once more
+                await pg.click('#lfAskOld')
                 await pg.wait_for_selector('#logForm', state='hidden', timeout=12000)
+                return True
             fields = ('species', 'count', 'kept', 'size', 'obs', 'after')
             for case in ('different', 'same', 'changed', 'size_only'):
                 ctx, first = await page([e(1, obs=True, cid='report'), e(2)], pat=False,
@@ -690,7 +698,7 @@ async def main():
                 if case in ('changed', 'size_only'):
                     await second.fill('#lfSize', '12')
                     await tap(second, '#lfUnit [data-u="in"]')
-                await confirm(second)
+                same(f"b_conversion_asks_only_when_something_would_be_replaced_{case}", await confirm(second), case != 'same')
                 r = (await logs(second))['report']
                 want = {'different': ['Yellowtail', 1, 'kept', None],
                         'same': ['Bonito', 3, 'released', {'v': 7, 'u': 'lb'}],
@@ -790,12 +798,101 @@ async def main():
                 await ctx.close()
 
 
-        async def run(f, *a):
-            k = "_".join([f.__name__, *a])
-            if PARTS and k not in PARTS and f.__name__ not in PARTS: return
-            try: await f(*a)
-            except Exception as x: check(f"{k}_ran_to_its_end", False, [str(x)[:300], [t.lineno for t in __import__('traceback').extract_tb(x.__traceback__) if 'test_catch' in t.filename]])
-        todo = [(s_picture,), (s_early,), (s_one,), (s_quarter,), (s_vote,), (s_readings,), (s_names,), (s_against,), (s_which,), (s_form,), (s_form2,), (s_nogps,), (s_edit,), (s_all,), (s_backup,), *((s_look, k) for k in LOOKS), (s_narrow,), (s_off,), (s_gaps,), (s_gaps2,), (s_report_fields,), (s_target_wait,), (s_report_copies,), (s_report_count,), (s_report_photo,), (s_b_comparison,), (s_b_coverage,), (s_b_empty,), (s_b_markers,), (s_b_new_catch,), (s_b_two_conversions,), (s_c_list,), (s_c_counts,), (s_c_long,), (s_c_legacy,), (s_c_reading_counts,)]
+        async def s_d_copies():   # (the question itself: tools/test_two_tab_save.py)
+            asked = "() => document.querySelector('#logForm').hidden || !document.querySelector('#lfAsk').hidden"
+            ctx, pg = await page([e(1, cid='fish')], pat=False)
+            await pg.evaluate("sfcT.v036.edit('fish')")
+            other = await ctx.new_page()
+            await other.goto(BASE + 'licenses.html')
+            newer = dict(e(1, nb='Halibut', cid='fish'), notes='Another note')
+            await other.evaluate(PUT, [newer])
+            await pg.wait_for_timeout(700)
+            await tap(pg, '#lfStep [data-d="1"]')
+            await pg.click('#lfSave')
+            await pg.wait_for_function(asked)
+            ask = await T(pg, '#lfAskT')
+            check('d1_asks_before_replacing_a_no_bite_day', 'Another window changed this report' in ask, ask)
+            same('d1_another_copy_is_unchanged_until_confirmed', (await logs(other))['fish'], newer)
+            if ask:
+                await pg.wait_for_timeout(900)  # past the double tap guard
+                latest = dict(newer, after='Bonito')
+                await other.evaluate(PUT, [latest])
+                await pg.click('#lfAskOld')
+                await pg.wait_for_timeout(500)
+                await pg.wait_for_function(asked)
+                check('d1_a_different_target_needs_its_own_answer', 'Another window' in await T(pg, '#lfAskT'), await T(pg, '#lfAskT'))
+                same('d1_the_new_target_stays', (await logs(other))['fish'], latest)
+                await pg.wait_for_timeout(900)
+                await pg.click('#lfAskOld')
+                await pg.wait_for_selector('#logForm', state='hidden')
+                r = (await logs(other))['fish']
+                same('d1_confirmed_catch_keeps_other_edits', [r.get(k) for k in ('species','count','obs','after','notes')], ['Yellowtail',2,None,None,'Another note'])
+            await done(ctx, pg, 'd1')
+
+        async def s_d_off():
+            ctx, pg = await page([e(1, nb='Bonito', cid='report'), e(2)], patch=OFF, pat=False)
+            await pg.evaluate("sfcT.v036.edit('report')")
+            await pg.fill('#lfNotes', 'First edit')
+            await save(pg)
+            same('d2_notes_keep_the_target', (await logs(pg))['report'].get('after'), 'Bonito')
+            await pg.evaluate("sfcT.v036.edit('report')")
+            await tap(pg, '#lfSpecies [data-s="Yellowtail"]')
+            same('d2_shows_one_fish', await T(pg, '#lfCount'), '1')
+            await pg.click('#lfSave')
+            await pg.wait_for_selector('#lfAskOld')
+            await pg.wait_for_timeout(900)
+            await pg.click('#lfAskOld')
+            await pg.wait_for_selector('#logForm', state='hidden')
+            r = (await logs(pg))['report']
+            same('d2_saves_one_fish', [r.get(k) for k in ('species','count','kept','obs','after','notes')], ['Yellowtail',1,'kept',None,None,'First edit'])
+            await done(ctx, pg, 'd2')
+
+        async def s_d_charts():   # the satellite chart is usually a day behind, two in the morning: those count. One from 3 or more days before (an outage) doesn't
+            day = lambda x, back: (datetime.datetime.fromisoformat(x['t'].replace('Z', '+00:00')).astimezone(LA).date() - datetime.timedelta(days=back)).isoformat()
+            fish = days(12)
+            for i, x in enumerate(fish): x['cond']['sst']['day'] = day(x, [0, 1, 2, 2, 1, 1, 1, 1, 1, 1, 3, 40][i])
+            ctx, pg = await page(fish)
+            c = await cards(pg)
+            check('d3_yesterdays_chart_counts', 'Water 63 to 66°F Yellowtail days 10 of 10' in c['shared'], c['shared'])
+            check('d3_an_old_chart_is_left_out_and_said', 'On 2 days the water chart was 3 or more days old, so that reading isn’t counted.' in c['shared'], c['shared'])
+            fish[11]['seen'] = {'f': B}
+            await pg.evaluate(PUT, fish); await pg.evaluate("window.dispatchEvent(new Event('pageshow'))"); await pg.wait_for_timeout(500)
+            c = await cards(pg)
+            check('d3_what_the_angler_saw_counts_whatever_the_chart', '10 of 11' in c['shared'] and 'On 1 day the water chart' in c['shared'], c['shared'])
+            await done(ctx, pg, 'd3')
+
+        async def s_d_early():
+            ctx, pg = await page(days(3) + [e(1, nb='Yellowtail'), e(5, nb='Yellowtail'), e(6, nb='Bonito')])
+            early = (await cards(pg))['early'].lower()
+            check('d4_says_how_many_count_for_this_fish', '3 no-bite days saved. 1 counts for yellowtail.' in early, early)
+            await done(ctx, pg, 'd4')
+
+        async def s_d_target():
+            ctx, pg = await page(days(2), pat=False)
+            await nobite(pg, at=None)
+            await tap(pg, '#lfAfter [data-a="Yellowtail"]')
+            await pg.click('#lfSave')
+            await tap(pg, '#lfAfter [data-other]')
+            await pg.evaluate("a => __geo.go(...a)", list(HERE))
+            check('d5_empty_target_help_stays_by_the_box', 'Type what you were after' in await T(pg, '#lfAfterNote'), await T(pg, '#lfAfterNote'))
+            await pg.fill('#lfAfterOther', 'Bonito')
+            check('d5_clears_help_when_filled', 'Type what you were after' not in await T(pg, '#lfAfterNote'), await T(pg, '#lfAfterNote'))
+            await done(ctx, pg, 'd5')
+
+        async def s_d_notes():
+            initial = e(1, cid='catch')
+            ctx, pg = await page([initial], pat=False)
+            await pg.evaluate("sfcT.v036.edit('catch')")
+            await pg.fill('#lfNotes', 'Edited here')
+            newer = dict(initial, notes='Edited there')
+            await pg.evaluate(PUT, [newer])
+            await pg.click('#lfSave')
+            await pg.wait_for_function("() => document.querySelector('#logForm').hidden || !document.querySelector('#lfAsk').hidden")
+            check('d1_asks_about_overlapping_notes', 'Another window' in await T(pg, '#lfAskT'), await T(pg, '#lfAskT'))
+            same('d1_leaves_saved_notes_in_place', (await logs(pg))['catch']['notes'], 'Edited there')
+            await done(ctx, pg, 'd1_notes')
+
+        todo.extend([(s_d_copies,), (s_d_off,), (s_d_charts,), (s_d_early,), (s_d_target,), (s_d_notes,)])
         q = asyncio.Semaphore(3)
         async def turn(j):
             async with q: await run(*j)
