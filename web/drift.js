@@ -195,6 +195,7 @@ function attach(A) {
     const warning = (name, t, atStart, boundary = false) => atStart
       ? `${boat ? 'The boat' : subject} ${last ? 'was' : boat ? 'is' : 'starts'} ${boundary ? 'on the boundary of' : 'inside'} ${name}${last ? ' at its last position' : ''}`
       : `${subject} enters ${name} ${timing(t)}`;
+    const where = q => q.atStart ? `starts ${q.boundary ? 'on the boundary of' : 'inside'}` : 'enters';
     const fanHit = l => {   // the fan's nearer edge, or an area lying whole between its edges and the line
       if (!edges) return null; const left = enters(edges.left, l, true), right = enters(edges.right, l, true), rim = [...edges.left, ...edges.right.slice().reverse()].map(p => [p.lat, p.lon]);
       return left && right ? (right.t < left.t ? right : left) : left || right || (l.some(x => x.rings.flat().some(q => inside(rim, { lat: q[0], lon: q[1] }))) ? { t: null } : null);
@@ -203,11 +204,11 @@ function attach(A) {
     if (!areas) red.push({ t: -1, txt: 'The reserve map hasn’t loaded, so this line isn’t checked against the reserves.' });
     else for (const x of areas) {
       const name = esc(x.full || x.name), rule = `${esc(x.rule.replace(/\.$/, ''))}.`, hit = enters(a, [x], true);
-      if (hit) { const txt = `${warning(name, hit.t, hit.atStart, hit.boundary)}: ${rule}`; if (shut(x)) red.push({ ...hit, txt, tell: `${name} ${timing(hit.t)}: ${rule}` }); else note.push(txt); continue; }
+      if (hit) { const txt = `${warning(name, hit.t, hit.atStart, hit.boundary)}: ${rule}`; if (shut(x)) red.push({ ...hit, txt, tell: `${where(hit)} ${name}${hit.atStart ? '' : ` ${timing(hit.t)}`}: ${rule}` }); else note.push(txt); continue; }
       const edge = shut(x) && fanHit([x]); if (edge) note.push(could(edge, name, rule));
     }
     const G = 'a Groundfish Exclusion Area', rule = 'closed to rockfish, lingcod, sculpin and other groundfish all year. No fishing there for anything else with groundfish aboard.', g = enters(a, A.geas, true), edge = !g && fanHit(A.geas);
-    if (g) { const txt = `${warning(G, g.t, g.atStart, g.boundary)}: ${rule}`; if (A.groundfish()) red.push({ ...g, txt, gea: true, tell: `${G} ${timing(g.t)}: ${rule}` }); else note.push(txt); } else if (edge) note.push(could(edge, G, rule));
+    if (g) { const txt = `${warning(G, g.t, g.atStart, g.boundary)}: ${rule}`; if (A.groundfish()) red.push({ ...g, txt, gea: true, tell: `${where(g)} ${G}${g.atStart ? '' : ` ${timing(g.t)}`}: ${rule}` }); else note.push(txt); } else if (edge) note.push(could(edge, G, rule));
     const mex = l => l && l.find(q => A.mexico(ll(q))), m = mex(a), e = !m && edges && [mex(edges.left), mex(edges.right)].filter(Boolean).sort((p, q) => p.t - q.t)[0];
     if (m) note.push(`${m.t < .5 ? 'Mexican waters' : `Mexican waters from about ${Math.round(m.t)} min`}: ${A.MEXICO}`); else if (e) note.push(`It could also drift into Mexican waters ${timing(e.t)}: ${A.MEXICO}`);
     red.sort((p, q) => p.t - q.t); return { red, note, shut: red.some(x => x.area && x.atStart), bad: p => red.some(x => x.gea ? A.gea(ll(p)) : x.area && within(x.area, p)) };
@@ -278,7 +279,7 @@ function attach(A) {
     if (!g) return none(`No first guess: there’s no ${!w && !c ? 'wind or current' : !w ? 'wind forecast' : 'current reading'} for this spot on the phone.`);
     if (!good) return none(`The likely drift is only ${g.kn < .1 ? 'under 0.1' : g.kn.toFixed(1)} kn, too slow to call which way.`);
     const s = start(p, g, lead), run = s && line(s, g, D.min, true); if (!s || run.t < lead) { D.plan = null; const m = none(`The start for this spot would be ${!s || run.stop === 'harbor' ? 'inside Dana Point Harbor' : run.stop === 'basin' ? 'inside a harbor, where the radar doesn’t see' : 'on land'}, so there isn’t one.`); m.nums = num(kn(g), 'Likely drift') + m.nums; return m; }
-    const say = bottomSay(run.a), t = run.stop ? run.t : D.min, a = tidy(run.a), x = crosses(a, 'plan', edgesOf(s, g, t, 'guess')), d = far(p, s); D.plan = { from: s, v: g, min: t, to: a[a.length - 1], red: x.red }; const stale = old(s);
+    const say = bottomSay(run.a), t = run.stop ? run.t : D.min, a = tidy(run.a), x = crosses(a, 'plan', edgesOf(s, g, t, 'guess')), d = far(p, s); D.plan = { from: s, v: g, min: t, to: a[a.length - 1] }; const stale = old(s);
     drawLine(s, g, t, 'guess', a, x, D.min / 3); G.addLayer(spotDot(p)); G.addLayer(dot(s)); if (!x.shut) tag(s, 'Start here', 'st', beside(g)); tag(D.plan.to, `${Math.round(t)} min`, '', past(g));
     M.a = a; M.mark = lead; M.red = x.red; M.notes = [stale, ...x.note].filter(Boolean); if (run.stop) M.red.push({ txt: STOPS[run.stop](run.t) });
     M.nums = num(`${ft(d.ft)} ${comp(d.to)}`, 'Start, from spot') + num(kn(g), 'Likely drift') + num(ft(g.kn * KN * t * 60 * FT), `in ${Math.round(t)} min`); M.say = say; M.keep = a.some(q => q.doubt || q.r == null);
@@ -305,17 +306,20 @@ function attach(A) {
       const no = doubtSay(M.a); if (no) M.notes.push(no); M.fine = seasonSay(M, a); }
     }
     if ((dim && !D.last) || s.st === 'wait') { const x = here ? crosses([sample({ lat: here.lat, lon: here.lon, t: 0 })], word) : null; if (x) { M.red = x.red; M.notes = x.note; }   // no line of its own yet: where the boat is, and what the first guess enters
-      const g = D.first; if (g && !W.passes.length && (!here || far(here, g.from).ft < 600)) {
-        // A restored guess is a straight segment. Check it against today's areas without sampling depths or displaying stored text.
-        const red = g.red || crosses([{ ...g.from, t: 0 }, { ...g.to, t: g.min }], 'plan').red;
-        for (const q of red) if (q.area && !q.atStart) M.red.push({ ...q, txt: `The first guess enters ${q.tell}` });
-      }
     }
+    guessSay(M);
     if (dim) { M.warn = s.future ? 'The phone’s clock changed. Waiting for a new GPS position.' : D.off ? `Location is off, so the app can’t see the boat. ${A.locBtn('drift')}` : s.st === 'rough' ? `The GPS is rough${D.acc ? ` (±${Math.round(D.acc)} m)` : ''}, so the line has stopped moving. It starts watching again when the GPS is better.` : `Lost the boat: no GPS for over a minute${D.last ? ', so the line has stopped moving' : ''}. It starts watching again by itself. Keep the app open and the screen on.`; M.dim = true; }
     else if (s.st === 'engine') M.warn = 'Under way. The watch starts over when the boat is back under 2.5 knots.';
     else if (s.st === 'wait') { const left = Math.max(1, Math.ceil(NEED / 60 - s.min)); if (here) { const u = sample({ lat: here.lat, lon: here.lon, t: 0 }); if (u.d > 0) M.nums = num(`${Math.round(u.d).toLocaleString('en-US')} ft${u.r == null ? '' : u.r ? ' · rock' : ' · sand'}`, 'Under you now'); }
       M.warn = D.off ? `Location is off, so the app can’t see the boat. ${A.locBtn('drift')}` : !W.seen ? 'Waiting for GPS…' : `Watching the boat. Stay in neutral ${left} more minute${left === 1 ? '' : 's'} and the line comes from your real drift.`; }
     return M;
+  }
+  function guessSay(M) {   // The first guess is on the map as long as this card is. It's a straight line, checked each time against the areas loaded by then. Once the boat has a line of its own the guess comes after it, not in red
+    const g = D.first; if (!g) return; const own = !!D.last, name = own ? 'The first guess, the thin line,' : 'The first guess';
+    for (const q of crosses([{ ...g.from, t: 0 }, { ...g.to, t: g.min }], 'guess').red) {
+      if (q.area ? M.red.some(x => x.area === q.area) : M.red.some(x => x.txt === q.txt)) continue;
+      if (!q.area) M.red.push(q); else if (own) M.notes.push(`${name} ${q.tell}`); else M.red.push({ ...q, atStart: false, txt: `${name} ${q.tell}` });
+    }
   }
   const AHEAD = 15, STEP = 250;
   function nextPass() {
@@ -326,7 +330,7 @@ function attach(A) {
     if (!sure(v, 'boat')) { D.goal = null; M.warn = 'The last pass barely moved, so there’s no line to set up from it.'; return M; }
     if (!fine) { D.goal = null; M.nums = num(moved, off ? 'of your last pass' : 'as your last pass'); M.warn = `That start would be ${!s || run.stop === 'harbor' ? 'inside Dana Point Harbor' : 'on land'}.`; return M; }
     const t = run.stop ? run.t : min, a = tidy(run.a), x = crosses(a, 'Next pass', edgesOf(s, v, t, 'boat')), here = W.now[W.now.length - 1], fresh = here && st !== 'lost' && now() - here.t < OLD * 1000, d = fresh ? far(here, s) : null, rock = runs(a).filter(q => q.k === 'rock').reduce((n, q) => n + q.b - q.a, 0), mapped = a.some(q => q.r != null);
-    D.goal = { from: s, v, min: t, to: a[a.length - 1], n: all.length + 1, red: x.red }; drawLine(s, v, t, 'boat', a, x, min > 20 ? 10 : 5); G.addLayer(dot(s)); if (!x.shut) tag(s, `Start pass ${all.length + 1}`, 'st', beside(v)); else M.row2 = btn('go-pass', 'Go to start', '', true) + btn('back', D.nextHand ? 'Back' : 'End drift'); tag(D.goal.to, `${Math.round(t)} min`, '', past(v));
+    D.goal = { from: s, v, min: t, to: a[a.length - 1], n: all.length + 1 }; drawLine(s, v, t, 'boat', a, x, min > 20 ? 10 : 5); G.addLayer(dot(s)); if (!x.shut) tag(s, `Start pass ${all.length + 1}`, 'st', beside(v)); else M.row2 = btn('go-pass', 'Go to start', '', true) + btn('back', D.nextHand ? 'Back' : 'End drift'); tag(D.goal.to, `${Math.round(t)} min`, '', past(v));
     M.a = a; M.red = [...mine, ...x.red]; M.notes = x.note; if (run.stop) M.red.push({ txt: STOPS[run.stop](run.t) });
     M.nums = num(d ? `${ft(d.ft)} ${comp(d.to)}` : '—', 'Start, from boat') + num(moved, off ? 'of your last pass' : 'as your last pass') + (mapped ? num(`${Math.round(rock)} of ${Math.round(t)} min`, 'over rock') : num('Depth only', 'rock isn’t mapped'));
     if (D.going && W.state(now()).st === 'wait' && here && far(here, s).ft < 600) M.warn = 'Watching the boat. After 3 minutes in neutral the line comes from this pass.';
@@ -431,9 +435,9 @@ function attach(A) {
   }
   // A time still to come is from before the clock was set back: any copy made since then is newer.
   const before = (k, w) => k.seen > now() && w.seen <= now();
-  const newer = (k, w) => k.seen > w.seen ? !before(k, w) : before(w, k) && !knowsLastFix(w, k);
-  // Its times then belong to a pass before this one, unless both hold the same pass.
-  const apart = (k, w) => before(k, w) && !!w.now.length && !k.now.some(p => p.t === w.now[0].t && p.lat === w.now[0].lat && p.lon === w.now[0].lon);
+  const newer = (k, w) => k.seen > w.seen ? !before(k, w) : apart(w, k) && !knowsLastFix(w, k);
+  // Its times then belong to a pass before this one, unless both hold a position of the same pass.
+  const apart = (k, w) => before(k, w) && !!w.now.length && !k.now.some(p => w.now.some(q => p.t === q.t && p.lat === q.lat && p.lon === q.lon));
   function knowsLastFix(w, k) {
     const last = k.now?.[k.now.length - 1];
     if (!last) return true;

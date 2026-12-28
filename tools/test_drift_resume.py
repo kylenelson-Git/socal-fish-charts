@@ -29,7 +29,7 @@ class Map(DriftPage):
         if not route.request.url.startswith(self.base):
             return await route.abort()
         if route.request.url.split("?")[0] == self.base + "data/mpa.json":
-            return await route.fulfill(json={"areas": self.areas})
+            return await route.fulfill(status=404) if self.areas is None else await route.fulfill(json={"areas": self.areas})
         await route.continue_()
 
     async def dp(self, key):
@@ -841,13 +841,55 @@ async def clock_back_into_gap(a):
     assert (await a.reload())["points"] == theirs["now"]
 
 
+async def rules_late(a):
+    # The drift began before the reserves had loaded. It says the lines aren't checked, and once they load the guess is checked too.
+    await a.start()
+    await a.fix(O, .6, 90)
+    await a.tick()
+    assert "isn’t checked against the reserves" in await a.words("#dpR"), await a.words("#dpR")
+    a.areas = [area("Channel", .00108, .00129)]
+    for _ in range(5):
+        await a.page.clock.run_for(11000)
+        await a.fix(O, 0, 90)
+    await a.page.wait_for_function("sfcT.drift.D.said.red.some(x => x.area)")
+    said = await a.words("#dpR")
+    assert "first guess enters Channel" in said and "isn’t checked" not in said, said
+
+
+async def rules_late_no_gps(a):
+    # The same with no position yet.
+    await a.start()
+    await a.tick()
+    assert "isn’t checked against the reserves" in await a.words("#dpR"), await a.words("#dpR")
+
+
+async def clock_back_between(a):
+    # The other tab saved one position this one missed, this one got a later one, and the clock was set back to between the two:
+    # End and Undo here keep both, and none of them is called the boat's place now.
+    await a.series()
+    await a.checkpoint()
+    theirs = await other_tab_saved(a)
+    await a.tick(1)
+    await a.page.clock.run_for(4000)
+    mine = advance_position(O, .6, 90, 233)
+    await a.fix(mine, .6, 90)
+    t = (await a.read())["points"][-1]["t"]
+    assert t > theirs["t"]
+    await a.page.clock.set_system_time(clock_at(theirs["t"] + 1500))
+    await a.dp("end")
+    await a.press("#toast .undo")
+    s = await a.read()
+    assert theirs in s["points"] and s["points"][-1]["t"] == t and len(s["points"]) == 24, len(s["points"])
+    assert s["stage"] == "lost"
+
+
 CASES = (first_guess, ages, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded, folded_toolbar,
          expiry_other_tab, expiry_renewed, stale_undo, stale_undo_before_fix, stale_checkpoint, stale_end_undo, clock_second_reload, quota_undo, quota_clock,
          stale_clock_undo, reloaded_clock_undo, equal_clock_checkpoint, legacy_quota_clock,
          second_tab_closed, clock_back, clock_back_little, end_refused, cleared, folded_ahead,
          clock_back_after_other_tab, clock_back_cached, ended_while_emptied,
          begun_while_full, clock_back_stamps_ahead, clock_back_other_tab_goes_on,
-         clock_back_into_gap)
+         clock_back_into_gap, clock_back_between, rules_late, rules_late_no_gps)
 
 
 async def run(base, cases):
@@ -866,6 +908,8 @@ async def run(base, cases):
             a = (ToolbarMap if case == folded_toolbar else Map)(page, base)
             if case == first_guess:
                 a.areas = [area("Channel", .00108, .00129)]
+            elif case in (rules_late, rules_late_no_gps):
+                a.areas = None
             elif case == folded_ahead:
                 a.areas = [area("Ahead", .0022, .0026)]
             elif case == clock_back_stamps_ahead:

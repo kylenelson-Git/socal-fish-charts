@@ -191,6 +191,20 @@ async def main():
             ctx, pg = await page(route=box_at); await plan(pg, (33.37, -118.22)); await press(pg, '[data-dp=go-live]'); await boat(pg, HAL, .3, 90, .2); await pg.clock.run_for(66000); s = await st(pg); check("21_a_young_drift_lost_says_so_too", 'Lost the boat' in s['warn'] and 'The boat was inside Box at its last position' in s['stop'], [s['warn'], s['stop']]); check("21_no_errors", not pg.errs, pg.errs); await ctx.close()
             ctx, pg = await page(route=box_at, cur={**E1, "u": .5}); s = await plan(pg, (HAL[0], HAL[1] - .003)); check("21_the_first_guess_enters", 'This drift enters Box' in s['stop'], s['stop']); s = await press(pg, '[data-dp=go-live]'); check("21_and_that_stays_until_the_boats_own_line", 'The first guess enters Box' in s['stop'], s['stop']); await ctx.close()
 
+        async def s_guess_closed():   # the dashed first guess is on the map as long as the drift: what it crosses stays said, also when the boat's own line goes another way
+            ctx, pg = await page(route=box_at, cur={**E1, "u": .5}); s = await plan(pg, (HAL[0], HAL[1] - .003)); at = (s['plan']['lat'], s['plan']['lon']); await press(pg, '[data-dp=go-live]')
+            await pg.evaluate("a => window.__fix(...a)", [*at, .3, 180, 6]); at = await boat(pg, at, .6, 180, 4); s = await st(pg)
+            check("25_the_boats_own_line_misses_it", s['title'].startswith('Drifting') and 'min' in s['title'] and not s['stop'], [s['title'], s['stop']]); check("25_the_guess_is_still_named", 'The first guess, the thin line, enters Box' in s['also'] and 'No fishing' in s['also'], s['also'])
+            await press(pg, '#readout .x'); s = await st(pg); check("25_the_button_speaks_of_the_boats_line", 'Closed' not in s['tab'], s['tab']); await press(pg, '#driftBack')
+            await pg.clock.run_for(66000); s = await st(pg); check("25_also_with_the_gps_lost", 'Lost the boat' in s['warn'] and 'enters Box' in s['also'], [s['warn'], s['also']]); check("25_no_errors", not pg.errs, pg.errs); await ctx.close()
+            for k in ('320', 'side_small'):   # and all of it can be reached on the smallest phones
+                ctx, pg = await page(SIZES[k], route=box_at, cur={**E1, "u": .5}); s = await plan(pg, (HAL[0], HAL[1] - .003)); at = (s['plan']['lat'], s['plan']['lon']); await press(pg, '[data-dp=go-live]')
+                await pg.evaluate("a => window.__fix(...a)", [*at, .3, 180, 6]); await boat(pg, at, .6, 180, 4); s = await st(pg); await pg.screenshot(path=f"{OUT}/25_{k}.png"); check(f"25_{k}_fits", clear(s) and 'enters Box' in s['also'], info(s)); await ctx.close()
+            ctx, pg = await page(route=box_at, cur={**E1, "u": .5}); s = await plan(pg, (HAL[0], HAL[1] - .003)); at = (s['plan']['lat'], s['plan']['lon']); await press(pg, '[data-dp=go-live]')
+            await boat(pg, (at[0] - .004, at[1]), .3, 180, .5); s = await st(pg); check("25_named_with_the_boat_away_from_its_start", 'The first guess enters Box' in s['stop'], s['stop']); await ctx.close()
+            ctx, pg = await page(route=box_at, cur={**E1, "u": .5}); s = await plan(pg, (HAL[0], HAL[1] + .0025)); check("25_a_start_inside", 'starts inside Box' in s['stop'], s['stop']); await press(pg, '[data-dp=go-live]')
+            await boat(pg, (HAL[0] - .004, HAL[1]), .3, 180, .5); s = await st(pg); check("25_a_guess_that_starts_inside_is_named", 'The first guess starts inside Box' in s['stop'], s['stop']); await ctx.close()
+
         async def s_unseen():   # minutes with no GPS aren't drawn as if the boat was seen there
             q = "[...document.querySelectorAll('.leaflet-drift-pane path')].filter(e => ['#ff7a1a'].includes(e.getAttribute('stroke'))).map(e => e.getAttribute('stroke-dasharray') ? 'dots' : 'line')"
             ctx, pg = await page(); at, s = await drifting(pg, minutes=4); await boat(pg, at, .6, 112, 1.2, acc=90); await pg.clock.run_for(100000); v = .6 * .514444 * 175 / 111195; at = (at[0] + v * math.cos(math.radians(112)), at[1] + v * math.sin(math.radians(112)) / math.cos(math.radians(at[0])))
