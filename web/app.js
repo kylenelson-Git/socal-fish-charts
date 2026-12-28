@@ -2765,7 +2765,11 @@ function hud() {
   hudRaf = requestAnimationFrame(() => {
     const ll = map.getCenter(), ft = depthAt(ll), t = temp ? temp(ll.lat, ll.lng) : null, day = dayIdx != null && HIST ? ` ${lab(HIST.days[dayIdx].day)}` : '';   // a day or an hour the map was moved to is named beside its number
     const inBay = !!bayAt(ll.lat, ll.lng), cd = !inBay && (C || BC) ? curDesc(curMapAt(ll.lat, ll.lng)) : null, at = curShown() !== 'off' && curSel ? ` ${curHour()}` : '';
-    const cur = inBay ? 'Bay: tide sets the flow' : cd ? `<i class="cw">Current </i>${esc(curShort(cd))}${cd.word !== 'Slack' && cd.way !== 'none' ? ` to ${cd.comp}` : ''}${at}` : at ? `No current reading${at}` : '';
+    const avg = surfaceAverage();
+    const short = cd && (avg && cd.kn === 0 ? '0.0 kn ' : '') + curShort(cd);
+    const cur = inBay ? 'Bay: tide sets the flow'
+      : cd ? `<i class="cw">Current </i>${avg ? '24 h avg ' : ''}${esc(short)}${cd.word !== 'Slack' && cd.way !== 'none' ? ` to ${cd.comp}` : ''}${at}`
+      : avg ? '24 h avg unavailable' : at ? `No current reading${at}` : '';
     const w = S.mode === 'wind' ? wxHud(ll) : null, dTxt = depthDoubt(ll, ft) ? 'depth uncertain' : ft === undefined ? '…' : ft == null ? '—' : ft <= 0 ? 'land' : `${Math.round(ft).toLocaleString('en-US')} ft`, line = a => a.filter(Boolean).map(x => `<span>${x}</span>`).join(' ');
     const deg = t != null ? `${t.toFixed(1)}°F${day}` : '', where = [esc(gpsC(ll)), farOf(ll)];
     hudEl.classList.toggle('wx', !!w);
@@ -4211,7 +4215,14 @@ function pastGrids(t) {
   if (PAST.memo.size > 8) PAST.memo.clear(); PAST.memo.set(t, m); return m;
 }
 function pastAt(lat, lon, t) { const G = pastGrids(t); for (const n of RADAR_NAMES) { const c = G[n] && gridSample(G[n], 'now', lat, lon); if (c) return { ...c, lat, lon }; } return null; }
-const curMapAt = (lat, lon) => { const on = curShown() !== 'off', p = on ? curPastOn() : null; return p ? pastAt(lat, lon, p) : on && fcAhead() ? fcAt(lat, lon, curSel.t) : curAt(lat, lon, 'now'); };   // the current at a place at the time the map's arrows show
+// The surface average applies only when the map isn't showing a specific hour or depth.
+const surfaceAverage = () => curShown() === 'day' && !curSel && !curDepthOn();
+function curMapAt(lat, lon) {
+  const on = curShown() !== 'off', past = on && curPastOn();
+  if (past) return pastAt(lat, lon, past);
+  if (on && fcAhead()) return fcAt(lat, lon, curSel.t);
+  return curAt(lat, lon, surfaceAverage() ? 'day' : 'now');
+}
 // the hours a day has: measured ones for a past day, for a day ahead 2, 5, 8, 11 AM and PM while the forecast reaches them
 function curHours(iso) {
   const today = laDay(new Date());
@@ -9267,7 +9278,7 @@ function loadBaja(force = false) {
 function bajaRedraw() {   // everything Baja adds to: temps, lines, the color scale, current arrows, the wind map's coastline
   wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); }
   if (map.hasLayer(curL)) curL.redraw(); else if (curShown() !== 'off') apply();   // (with no radar file, the arrows' layer waits for Baja's)
-  if (S.mode === 'wind' && W) windL.repaint(); legend();
+  if (S.mode === 'wind' && W) windL.repaint(); legend(); hud();
 }
 // NOAA's charts and the U.S. aerial photos stop at the border: said once, the first time the map is well into Mexico in a view that uses them
 let mxNoted = false;
@@ -12353,7 +12364,7 @@ function refreshRadarAge() {
     displayedRadar = signature;
     renderCurrent(); homeHook('draw'); renderSpots(); refreshTappedCurrent();
     if (map.hasLayer(curL)) curL.redraw();
-    wbUI(); shelfUI(); legend();
+    wbUI(); shelfUI(); legend(); hud();
   }
   const look = tempsLook(), said = look ? look.words + look.why + (colorLook() || {}).days : '';   // midnight, or a signal lost or back: every screen says the new age at once
   if (said !== displayedLook) { displayedLook = said; paintStamp(); dayUI(); spotsNote(); }
