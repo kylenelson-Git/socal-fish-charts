@@ -1,0 +1,160 @@
+"""Local calendar checks using the app's own JavaScript and invented dates."""
+import json
+import os
+import re
+import sys
+from urllib.parse import urlsplit
+from pathlib import Path
+import subprocess
+import unittest
+
+WEB = Path(__file__).resolve().parents[1] / "web"
+APP = (WEB / "app.js").read_text()
+
+
+def part(start, end, src=APP):
+    left = src.index(start)
+    return src[left:src.index(end, left)]
+
+
+def run_js(code, zone):
+    return json.loads(subprocess.check_output(
+        ["node", "-"], text=True, input=code, env=dict(os.environ, TZ=zone)))
+
+
+def bindings(start, end):
+    # The release build combines adjacent declarations with commas.
+    begin = re.search(r'\b' + start + r'\s*=', APP).start()
+    stop = re.search(r'(?:,\s*|;\s*(?://[^\n]*\s*)*const\s+)' + end + r'\s*=', APP[begin:]).start()
+    return "const " + APP[begin:begin + stop] + ";"
+
+
+class CatchClock(unittest.TestCase):
+    def sample(self, instant, typed="", edit=False, details=False, zone="Asia/Tokyo"):
+        init = part("function details()", "async function fastSave") if details else part("function openForm(", "function formWhen(")
+        # Run the initializer and the field assignment from this build, up
+        # to the end of toLocalInput, with either statement separator.
+        line = re.search(r"""(?:form|f)\.timeAt\s*=.*?\$\(["']#lfTime["']\)\.value\s*=\s*toLocalInput\((?:form|f)\.timeAt\)""", init, re.S)[0]
+        code = "\n".join([
+            bindings("TZ", "WEEKDAY"),
+            part("const pad2", "function openForm("),
+            part("function formWhen(", "const myMarkNear"),
+            "const box = {}, $ = () => box, form = {}, f = form, hush = () => {}, quickOff = () => {};",
+            f"const instant = {json.dumps(instant)}, entry = {str(edit).lower()} ? {{t: instant}} : null;",
+            "Date.now = () => Date.parse(instant); f.entry = entry;",
+            line + ";",
+            f"if ({json.dumps(typed)}) box.value = {json.dumps(typed)};",
+            "const t = formWhen(f); console.log(JSON.stringify(Number.isFinite(t) ? new Date(t).toISOString() : null));"
+        ])
+        return run_js(code, zone)
+
+    def test_repeated_hour(self):
+        for hour in ("08", "09"):
+            instant = f"2027-11-07T{hour}:30:00.000Z"
+            for zone in ("America/Los_Angeles", "Asia/Tokyo"):
+                for details in (False, True):
+                    with self.subTest(instant=instant, zone=zone, details=details):
+                        self.assertEqual(self.sample(instant, details=details, zone=zone), instant)
+
+    def test_existing_precision(self):
+        instant = "2027-11-07T09:30:27.854Z"
+        self.assertEqual(self.sample(instant, edit=True), instant)
+
+    def test_missing_hour(self):
+        self.assertIsNone(self.sample("2027-03-14T10:30Z", "2027-03-14T02:30"))
+
+    def test_explicit_changes(self):
+        for hour, utc in [("01", "09"), ("03", "10")]:
+            self.assertEqual(self.sample("2027-03-14T12:00Z", f"2027-03-14T{hour}:30"),
+                             f"2027-03-14T{utc}:30:00.000Z")
+
+
+    def test_minute_edit_in_repeated_hour(self):
+        for hh in ("08", "09"):
+            time = f"2027-11-07T{hh}:30:27Z"
+            self.assertEqual(self.sample(time, "2027-11-07T01:31", edit=True),
+                             f"2027-11-07T{hh}:31:00.000Z")
+
+
+class TideClock(unittest.TestCase):
+    def displays(self, tide_hour, now_hour, mixed=False, reopen=False, later=False):
+        # A high near the clock change and the following low, from a UTC table.
+        home = (WEB / "home.js").read_text()
+        code = "\n".join([
+            "const " + part('TZ="America/Los_Angeles"', "function unpack(") if 'TZ="America/Los_Angeles"' in APP else part("const TZ =", "function unpack("),
+            bindings("fmtWkd", "wkOld"),
+            bindings("PAST_STEP", "hourOf"),
+            part("function sunTimes(", "const tideStation"),
+            part("function tideRun(", "function renderTides("),
+            part("function renderTides(", "setInterval("),
+            part("function upcomingTide(", "function nextMorning(", home),
+            f"const now0 = Date.parse('2027-11-07T{now_hour}Z'), high = Date.parse('2027-11-07T{tide_hour}Z');",
+            f"const mixed = {json.dumps(mixed)}, reopen = {json.dumps(reopen)}, later = {json.dumps(later)};",
+            """
+            const NativeDate = Date;
+            global.Date = class extends NativeDate {
+              constructor(...xs) { super(...(xs.length ? xs : [now0])); }
+              static now() { return now0; }
+            };
+            const rows = Array.from({length: 16}, (_, i) => [high + (i-5)*6*3600000, i%2 ? 5 : 1, i%2]);
+            const keys = later ? ['sfc.tide.mock.20271106'] : ['sfc.tg.mock.20271106'];
+            if (mixed) keys.unshift('sfc.tide.mock.20271105');
+            const harbor = [{t:'2027-11-07 01:30',v:5,h:true}, {t:'2027-11-07 06:30',v:1,h:false}];
+            const localStorage = {length:keys.length, key:i=>keys[i]};
+            const store = {get:k=>k.startsWith('tg.') ? rows : harbor};
+            const homeHook = () => {}, renderBoat = () => {};
+            const SP={ports:[{n:'Test harbor',lat:33,lon:-118}]}, S={port:0}, tideStation=()=>['mock','Test harbor'];
+            const els={}, $=s=>els[s]??={}, esc=String;
+            let A; (async () => {
+            if (later) {
+              await loadTides();
+              keys.push('sfc.tg.mock.20271106');
+              localStorage.length = keys.length;
+              await loadTides();
+            } else if (reopen) await loadTides();
+            else tideData = tideRun('mock').data;
+            A={tideData};
+            renderTides();
+            console.log(JSON.stringify([nextTide(), $('#tideList').innerHTML.split('</li>')[0]]));
+            })();
+            """
+        ])
+        return run_js(code, "Asia/Tokyo")
+
+    def test_first_high_already_passed(self):
+        word, item = self.displays("08:30", "09:15")
+        self.assertEqual(word, "Low 1.0 ft 6:30 AM")
+        self.assertIn('class="past"', item)
+
+    def test_second_high_still_ahead(self):
+        word, item = self.displays("09:30", "08:45")
+        self.assertEqual(word, "High 5.0 ft 1:30 AM")
+        self.assertNotIn('class="past"', item)
+
+    def test_overlapping_tables(self):
+        for reopen in (False, True):
+            with self.subTest(reopen=reopen):
+                name, row = self.displays("08:30", "09:15", mixed=True, reopen=reopen)
+                self.assertEqual(name, "Low 1.0 ft 6:30 AM")
+                self.assertIn('class="past"', row)
+                name, row = self.displays("09:30", "08:45", mixed=True, reopen=reopen)
+                self.assertEqual(name, "High 5.0 ft 1:30 AM")
+                self.assertNotIn('class="past"', row)
+
+    def test_utc_table_arrives_after_harbor_loaded(self):
+        for high, now, past in [('08:30', '09:15', True), ('09:30', '08:45', False)]:
+            with self.subTest(high=high):
+                name, row = self.displays(high, now, later=True)
+                self.assertEqual(name, 'Low 1.0 ft 6:30 AM' if past else 'High 5.0 ft 1:30 AM')
+                self.assertEqual('class="past"' in row, past)
+
+    def test_ordinary_order(self):
+        self.assertEqual(self.displays("08:30", "08:15")[0], "High 5.0 ft 1:30 AM")
+        self.assertEqual(self.displays("08:30", "09:35")[0], "Low 1.0 ft 6:30 AM")
+
+
+if __name__ == "__main__":
+    # The local gate supplies its loopback URL before any unittest selectors.
+    if len(sys.argv) > 1 and urlsplit(sys.argv[1]).hostname in ('localhost', '127.0.0.1', '::1'):
+        del sys.argv[1]
+    unittest.main()

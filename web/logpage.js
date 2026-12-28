@@ -121,8 +121,23 @@ window.sfcLogPage = (A, H, K) => {
   }
   function tripCond(es) {   // only what was saved: a missing reading is left out, never filled in
     const out = [], c = es.map(e => e.cond).filter(Boolean);
-    const w = c.filter(x => x.sst && typeof x.sst.f === 'number' && isFinite(x.sst.f)), f = w.map(x => x.sst.f), about = w.some(x => x.sst.src === 'mur');   // about: filled in from the satellite map, whole degrees
-    if (f.length) { const lo = Math.min(...f), hi = Math.max(...f); if (about) out.push(`Water about ${Math.round(lo) === Math.round(hi) ? '' : Math.round(lo) + '–'}${Math.round(hi)}°F`); else out.push(`Water ${hi - lo >= 0.05 ? `${lo.toFixed(1)}–${hi.toFixed(1)}` : lo.toFixed(1)}°F`); }
+    // Keep each range with its own chart, even when a trip spans a chart update.
+    const water = new Map();
+    for (const e of es) {
+      const s = e.cond && e.cond.sst;
+      if (!s || !Number.isFinite(s.f)) continue;
+      const note = LG.sstChart(e.cond, Date.parse(e.t));
+      const key = note && s.src === 'mur' ? 'about' + note : note;
+      if (!water.has(key)) water.set(key, { note, lo: s.f, hi: s.f, about: false });
+      const g = water.get(key);
+      g.lo = Math.min(g.lo, s.f); g.hi = Math.max(g.hi, s.f);
+      if (s.src === 'mur') g.about = true;
+    }
+    for (const { lo, hi, about, note } of water.values()) {
+      const range = about ? `about ${Math.round(lo) === Math.round(hi) ? '' : Math.round(lo) + '–'}${Math.round(hi)}`
+        : hi - lo >= 0.05 ? `${lo.toFixed(1)}–${hi.toFixed(1)}` : lo.toFixed(1);
+      out.push(`Water ${range}°F${note}`);
+    }
     const tw = [...new Set(es.filter(e => e.cond && e.cond.tide).map(e => STAGE_WORD[stage(e.cond.tide, e.t)]))];
     if (tw.length) out.push(`${tw.join(' and ')} tide`);
     const m = c.find(x => x.moon && x.moon.name);
