@@ -4996,7 +4996,7 @@ function tripKeep() {   // another boat speed: the trip picked last, here or in 
   const o = store.get('state', null) || {}, two = ['planTrip', 'planRange'];
   if (two.every(k => o[k] !== undefined && JSON.stringify(S[k]) === keptS[k])) for (const k of two) { S[k] = o[k]; keptS[k] = JSON.stringify(o[k]); }
   if (S.planTrip && TRIPS[S.planTrip]) S.planRange = tripNm(S.planTrip);
-  if (S.planRange) $('#planRange').value = String(S.planRange);
+  if ([...$('#planRange').options].some(x => +x.value === S.planRange)) $('#planRange').value = String(S.planRange);
 }
 function planInit() {
   planDaysUI();
@@ -8436,8 +8436,8 @@ function openForm(ll, src, entry = null, finding = false, fast = false, back = d
   drawFish();
   $('#lfSpecies').scrollTop = 0;
   form.other = false; $('#lfOther').value = ''; $('#lfOther').hidden = true; drawAfter();
-  $('#lfBaitList').innerHTML = [...new Set([...store.get('logBaits', []), ...BAITS])].map(b => `<option value="${esc(b)}">`).join('');
-  $('#methodList').innerHTML = [...new Set([...store.get('logMethods', []), ...METHODS])].map(b => `<option value="${esc(b)}">`).join('');
+  $('#lfBaitList').innerHTML = [...new Set([...(S.hide ? [] : store.get('logBaits', [])), ...BAITS])].map(b => `<option value="${esc(b)}">`).join('');
+  $('#methodList').innerHTML = [...new Set([...(S.hide ? [] : store.get('logMethods', [])), ...METHODS])].map(b => `<option value="${esc(b)}">`).join('');
   const lure = entry || ((last.baitOf || last.species) === form.species ? last : {}); $('#lfBait').value = lure.bait || ''; $('#lfMethod').value = lure.method || '';   // (the last bait comes back with the fish it was for)
   $('#lfSize').value = entry && entry.size ? entry.size.v : ''; $('#lfNotes').value = entry ? (entry.notes || '') : '';
   $('#lfTime').value = toLocalInput(entry ? Date.parse(entry.t) : Date.now());
