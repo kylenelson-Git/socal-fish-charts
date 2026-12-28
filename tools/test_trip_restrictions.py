@@ -512,9 +512,15 @@ async def names(b):
     await pg.select_option("#planPort", label="Dana Point Harbor")
     r = await run(pg, choose("Yellowtail", "15"))
     check("Salt Creek stays, and says plainly what's allowed there", any(s["n"] == "Salt Creek" for s in r["P"]["spots"])
-          and "inside Dana Point SMCA: limited take: fish by hook and line or spear, plus lobster and urchin; nothing else may be taken" in r["share"]
-          and "limited take: fish by hook and line or spear" in r["plan"]
+          and "inside Dana Point SMCA: limited take: fish by hook and line or spear (no salmon or swordfish by spear), plus lobster and urchin; nothing else may be taken" in r["share"]
+          and "limited take: fish by hook and line or spear (no salmon or swordfish by spear)" in r["plan"]
           and "tidepool" not in (r["plan"] + r["share"]).lower(), r["share"][:1200])
+    await pg.context.close()
+    pg = await open_app(b, APR, no_mpa=True)
+    await pg.select_option("#planPort", label="Dana Point Harbor")
+    r = await run(pg, choose("Yellowtail", "15"))
+    check("Salt Creek without the reserve map: still no salmon or swordfish by spear", any(s["n"] == "Salt Creek" for s in r["P"]["spots"])
+          and "inside Dana Point SMCA: a state conservation area where fish may be taken by hook and line or spear (no salmon or swordfish by spear)" in r["plan"], r["plan"][:1500])
     await pg.context.close()
     pg = await open_app(b, APR, only=["coronados"])
     r = await run(pg, choose("Yellowtail"))
