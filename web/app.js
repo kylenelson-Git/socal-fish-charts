@@ -2969,7 +2969,7 @@ function showReadout(ll, spot = null, buoy = null) {
   r.querySelector('.types').onclick = e => { const b = e.target.closest('button[data-type]'); if (!b) return; if (b.dataset.type === 'bottom') openSpotForm(ll, 'where you tapped', spot ? spot.s : '', 'bottom'); else addMark(ll, spot ? spot.s : '', b.dataset.type); };
   // a tap on land: the temperature grid carries the nearest water's reading inland, and radar and color have nothing there
   function onLand() {
-    const cu = $('#rdCur'); if (!$('#rdWater')) return; if ($('#driftIt')) $('#driftIt').remove();
+    const cu = $('#rdCur'); if (!$('#rdWater')) return; if ($('#driftIt')) { $('#driftIt').remove(); b3dFit(); }
     const dp = $('#rdDeep'), far = $('#rdZone'); rdLand = rdSure = true; rdFresh(); if (far) far.hidden = true; if (dp) dp.textContent = 'On land';
     if (cu) cu.innerHTML = '<span class="mut">on land</span>';
   }

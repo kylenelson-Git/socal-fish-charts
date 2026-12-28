@@ -385,7 +385,7 @@ const usgsHere = (z, x, y) => z >= 14 && isUsgs(z, x, y) && U14.has((x >> z - 14
 // Only the app's own tile, never NOAA's in its place: for where the boat is (NOAA is asked about that with a wide tile only)
 function ownOnly(z, x, y) {
   const k = z + '/' + x + '/' + y, u = z > 15 ? null : usgsOf(z, x, y); if (cache.has(k) && SRC.has(k)) return Promise.resolve(cache.get(k)); if (!u) return Promise.reject(new Error('not one of ours'));
-  return ownTile(...u).then(r => { if (!r.fresh && !r.g.some(v => v !== NODATA)) throw new Error('empty depth tile'); if (SRC.has(k)) return cache.get(k); cache.set(k, r.g); SRC.add(k); if (r.fresh && sonarOf(z, x, y)) noSonar.set(k, Date.now()); else noSonar.delete(k); if (r.fresh) { OLD.add(k); r.fresh.then(g => swap(...u, g), () => {}); } else OLD.delete(k); doubtNow(); return r.g; });
+  return ownTile(...u).then(r => { if (!r.fresh && !r.g.some(v => v !== NODATA)) throw new Error('empty depth tile'); if (SRC.has(k)) return cache.get(k); cache.set(k, r.g); SRC.add(k); if (r.fresh && sonarOf(z, x, y)) noSonar.set(k, Date.now()); else noSonar.delete(k); if (r.fresh) { OLD.add(k); if (!renewT) renewT = setInterval(() => renew(), 30000); r.fresh.then(g => swap(...u, g), () => {}); } else OLD.delete(k); doubtNow(); return r.g; });
 }
 const isUsgs = (z, x, y) => SRC.has(z + '/' + x + '/' + y);   // this cached grid came from the app's own tiles
 // What the depth of this grid rests on here, at a bank with ship sonar: { bank: [name, south, west, north, east, first year, last year], real: the sonar itself, or
