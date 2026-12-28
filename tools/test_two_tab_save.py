@@ -794,10 +794,13 @@ async def hiding(context, bad):
     said = await b.evaluate(fish)
     check("Hidden: the fresh form that was open offers neither", said == [False, "", ""], said)
     await b.click("#lfClose")
+    await b.evaluate("localStorage.setItem('sfc.logBaits', JSON.stringify(['Made-up bait'])); localStorage.setItem('sfc.logMethods', JSON.stringify(['Made-up method']))")
     for hidden in (True, False):
         await b.evaluate(last % "Halibut")
         await b.evaluate("sfcT.fastTap(33.2001, -117.9001)")
         await settle(b)
+        said = await b.evaluate("() => [...document.querySelectorAll('#lfBaitList option, #methodList option')].map(e => e.value).filter(v => v.startsWith('Made-up'))")
+        check("Hidden: typing a bait suggests none typed before" if hidden else "Shown again, the baits typed before are suggested", said == ([] if hidden else ["Made-up bait", "Made-up method"]), said)
         await b.locator('#lfSpecies [data-s="Halibut"]').first.click()
         await b.wait_for_selector("#svUndo:visible")
         row = max(await b.evaluate(ALL), key=lambda x: x["t"])
