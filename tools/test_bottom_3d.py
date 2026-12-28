@@ -203,6 +203,10 @@ def loopback():
             thread.join()
 
 
+# The gate pins the clock with libfaketime, and Chromium hangs under it once a page slows the processor down. These pages use made-up depths and set their own day.
+REAL_CLOCK = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "FAKETIME")}
+
+
 class Bottom3D(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -210,7 +214,7 @@ class Bottom3D(unittest.TestCase):
         cls.addClassCleanup(stack.close)
         cls.base = stack.enter_context(loopback())
         pw = stack.enter_context(sync_playwright())
-        cls.browser = pw.chromium.launch(args=[
+        cls.browser = pw.chromium.launch(env=REAL_CLOCK, args=[
             "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
             "--disable-background-networking", "--disable-quic",
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",

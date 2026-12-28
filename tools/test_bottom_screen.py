@@ -21,6 +21,8 @@ from playwright.async_api import async_playwright, expect
 import patient  # Count waits in the browser's own time.
 
 
+# The gate pins the clock with libfaketime, and Chromium hangs under it once a page slows the processor down. These pages use made-up depths and set their own day.
+REAL_CLOCK = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "FAKETIME")}
 WATER = (32.67, -118.61)
 LAND = (32.67, -117.45)
 DAY = datetime(2026, 12, 25, 20, tzinfo=timezone.utc)
@@ -1152,7 +1154,7 @@ async def run(base, selected, tests):
     async with async_playwright() as playwright:
         executable = os.environ.get("CHROMIUM_EXECUTABLE")
         browser = await playwright.chromium.launch(
-            executable_path=executable,
+            executable_path=executable, env=REAL_CLOCK,
             args=["--enable-unsafe-swiftshader", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"],
         )
         try:
