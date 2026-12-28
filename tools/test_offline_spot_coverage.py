@@ -83,6 +83,7 @@ def exercise(browser):
     ctx.route("**/*", serve)
     ctx.route_web_socket("**/*", lambda w: w.close())
     seed = dict(test=1, portSet=1, tipsSeen=1, ver="9.9.9", marks=[FAR, NEAR, EDGE],
+                lastBackup=int(NOW.timestamp() * 1000),
                 state=dict(port=0, planRange=10, screen="day", speed=20, hide=False))
     ctx.add_init_script(f"({INIT})(localStorage.getItem('sfc.test') ? {{}} : {json.dumps(seed)});")
     p = ctx.new_page()
