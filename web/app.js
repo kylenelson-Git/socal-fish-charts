@@ -5310,7 +5310,9 @@ function waterStamp() {
   const look = colorLook(), days = D && D.chl && D.chl.days;
   if (!look) return { label: 'Water color', color: true };
   const period = days.length > 1 ? days[0] + '–' + days[days.length - 1] : days[0];
-  return { color: true, late: look.late, label: `Water color ${period}${look.old ? ` · ${daysOld(look.days)}` : ''}` };
+  // Like Baja, use this layer's own day and the chart's separate check status.
+  const unchecked = !!tempsLook()?.unchecked, aged = look.old || (unchecked && look.days > 0);
+  return { color: true, late: look.late || unchecked, label: `Water color ${period}${aged ? ` · ${daysOld(look.days)}` : ''}` };
 }
 let stampLayer = '';
 const layerSaid = t => t ? `${t.label}|${t.late}` : '';

@@ -1,6 +1,7 @@
 """Check the active water layer's controls and date, and generic location help, on a phone."""
 import json
 import sys
+from pathlib import Path
 from datetime import datetime, timezone
 
 from playwright.sync_api import sync_playwright
@@ -48,6 +49,24 @@ def exercise(browser):
     why = page.locator("#locCard .why").inner_text()
     print("Location", why[:156])
     yield "generic location help lists available features", "anchor" not in why.lower() and "record a track" in why
+    # Yesterday's color on a chart saved 25 hours ago. Even with no marine
+    # warning, the phone has not checked whether a newer chart is available.
+    saved = json.loads((Path(__file__).resolve().parents[1] / "web/data/app.json").read_text())
+    saved["built"] = "2026-12-10T19:15:00Z"
+    saved["chl"]["days"][-1] = "Dec 10"
+    page.route("**/data/app.json*", lambda r: r.fulfill(json=saved, headers={"X-SFC-Saved": "1"}))
+    page.add_init_script("Object.defineProperty(navigator,'onLine',{get:()=>false})")
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector("body[data-ready='1'] #btnLayers")
+    page.wait_for_function("() => sfcT.layers.ready()")
+    page.locator("#btnLayers").tap()
+    page.locator("#ovPick [data-ov=chl]").tap()
+    page.wait_for_function("() => sfcT.S.ov === 'chl'")
+    page.wait_for_timeout(400)
+    visible, spoken = stamp.inner_text(), stamp.get_attribute("aria-label")
+    print("Offline with old chart", visible, spoken)
+    yield "unchecked chart keeps the age of yesterday's color", all(
+        "Nov 29–Dec 10" in t and "1 day old" in t for t in (visible, spoken)) and "adv" in stamp.get_attribute("class").split()
     yield "no page errors", not errors
     if errors:
         print(errors)
