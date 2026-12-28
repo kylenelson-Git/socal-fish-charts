@@ -26,8 +26,8 @@ function coversGrid(boxes, maxX, maxY) {
 }
 
 // Offshore banks lie at the deep, dark end of the map's colors. Fit the colors
-// to the 12 nautical miles around the place where even the shallow part is deeper than this (ft).
-const OFFSHORE = 250, AROUND = 6 * 1852;
+// to the 8 nautical miles around the place where even the shallow part is deeper than this (ft).
+const OFFSHORE = 120, AROUND = 4 * 1852;
 
 // Count only water actually colored by the terrain skin. Integer-foot
 // bins cover the full signed quarter-meter tile range without sorting.
@@ -66,7 +66,7 @@ function fitDepth(d, striped, source, key, near) {
   const palette = Array.from({ length: 257 }, (_, i) =>
     source.color(Math.expm1(a + (b - a) * i / 256)));
   const stops = palette.map(rgb => `rgb(${rgb.join(',')})`);
-  key.low = low.toLocaleString('en-US');
+  key.low = low.toLocaleString('en-US') + (d.some((v, i) => v > 0 && v < low && !striped?.[i]) ? ' or less' : '');
   key.high = high.toLocaleString('en-US') + '+ ft';
   key.ramp = `linear-gradient(90deg, ${stops.join(',')})`;
   const scale = 256 / (high - low);
@@ -390,7 +390,7 @@ function stripesVisible(boxes, grid, view, center) {
 function create({ terrain, data, signal, toSample, toLatLng }) {
   function prepare(grid) {
     const doubt = [], maxX = grid.w - 1, maxY = grid.h - 1;
-    for (const [south, west, north, east] of data.doubt) {
+    for (const [south, west, north, east] of grid.uncertain || data.doubt) {
       const nw = toSample(grid, { lat: north, lng: west });
       const se = toSample(grid, { lat: south, lng: east });
       if (se.x < 0 || nw.x > maxX || se.y < 0 || nw.y > maxY) continue;

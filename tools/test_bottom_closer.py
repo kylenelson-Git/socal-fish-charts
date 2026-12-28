@@ -164,6 +164,7 @@ async def lifecycle(browser, base):
             const audit = window.audit = {widths:[], active:0, peak:0, lost:0};
             SFCDepth.usgsOf = (z, x, y) => [z, x, y];
             SFCDepth.isUsgs = () => true;
+            SFCDepth.surveyAt = () => 'usgs';
             // A moderate slope puts the camera's optical axis on the ledge.
             const rad = Math.PI / 180, center = Math.asinh(Math.tan(32.67 * rad));
             const radius = 6378137 * Math.cos(32.67 * rad);

@@ -248,7 +248,7 @@ async function openBottom3D(latlng, name, source) {
         el.onerror = () => { delete bottomFiles[file]; el.remove(); reject(new Error(file)); }; el.onload = resolve; document.head.append(el);
       })));
     if (!current()) return;
-    const host = { formatPosition: gps, openCredits: () => credShow(true), showGoTo: () => navHide(false), positionStatus: navDoubt };
+    const host = { formatPosition: gps, openCredits: () => credShow(true), showGoTo: () => navHide(false), positionStatus: navDoubt, oldTemps: () => dayIdx == null && tempsLook()?.late ? tempsLabel() : '' };
     const selected = temp, returnFocus = menu ? $('#modes [data-mode=gray]') : button, data = {
       getDepth: DL.get, get doubt() { return [...DL.DOUBT, ...FALSE_BOTTOM.slice(0, 2).map(([s, n, w, e]) => [s, w, n, e])]; },   // (read again for each drawing: the list grows when a sonar tile couldn't be had)
       depthText: (ft, uncertain) => uncertain ? 'Depth uncertain' : rdDeep(ft),
@@ -2838,7 +2838,7 @@ function showReadout(ll, spot = null, buoy = null) {
   if (CFG.bottom3d) {
     r.querySelector('#markIt').insertAdjacentHTML('afterend', '<button type="button" class="btn" id="b3dReadout">3-D</button>');
     const entry = r.querySelector('#b3dReadout'); entry.classList.toggle('xb', innerWidth < 360);
-    entry.onclick = () => openBottom3D(ll, spot && !spot.private ? spot.n : buoy ? 'Buoy ' + buoy.id : '', 'readout');
+    entry.onclick = () => openBottom3D(ll, spot && !spot.private && SP.spots.includes(spot) ? spot.n : buoy ? 'Buoy ' + buoy.id : '', 'readout');
     entry.hidden = $('#b3dMenu').hidden || rdLand || (ftNow == null && placeOnLand(ll));
   }
   meC = null; r.classList.remove('me'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
@@ -4082,6 +4082,7 @@ function optsUI() {
   { const n = nightNow(), b = $('#btnNight'); b.classList.toggle('on', n); b.setAttribute('aria-pressed', n); }
 }
 if (CFG.bottom3d) {
+  if (history.state?.bottom3d) history.back();   // the page was loaded again with the view open: its step goes, or the first Back would do nothing
   const nav = window.navigation;   // Skip closed dialogs in either direction.
   (nav || window).addEventListener(nav ? 'currententrychange' : 'popstate', e => {
     const step = history.state?.bottom3d; if (!step || (nav && e.navigationType !== 'traverse')) return;

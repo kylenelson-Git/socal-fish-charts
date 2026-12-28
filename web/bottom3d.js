@@ -129,7 +129,9 @@ async function gather(options) {
 
 // A closer look is all or nothing. Keep the original samples for readings and
 // use only the six-pass relief result for the surface, including ordinary tiles.
-async function gatherDetail({ lat, lon, get, usgsOf, isUsgs, dequant, signal }) {
+// surveyAt(lat, lon) says which close survey a point has, if any: our own tiles
+// also hold NOAA's coarser depths around the sonar, which must not pass for one.
+async function gatherDetail({ lat, lon, get, usgsOf, isUsgs, surveyAt, dequant, signal }) {
   const unavailable = () => Object.assign(new Error('No close survey here'), { code: 'NO_SURVEY' });
   const failed = () => Object.assign(new Error('Close survey load failed'), { code: 'DETAIL_LOAD' });
   if (signal?.aborted) throw failed();
@@ -150,6 +152,16 @@ async function gatherDetail({ lat, lon, get, usgsOf, isUsgs, dequant, signal }) 
     }
   }
   if (!center || covered * 3 < jobs.length * 2) throw unavailable();
+  if (surveyAt) {
+    const kinds = new Set(), steps = 10;
+    let found = 0;
+    for (let j = 0; j <= steps; j++) for (let i = 0; i <= steps; i++) {
+      const kind = surveyAt(grid.lat0 + (grid.lat1 - grid.lat0) * j / steps, grid.lon0 + (grid.lon1 - grid.lon0) * i / steps);
+      if (kind) { found++; kinds.add(kind); }
+    }
+    if (!surveyAt(lat, lon) || found * 3 < (steps + 1) ** 2 * 2) throw unavailable();
+    grid.surveys = kinds;
+  }
 
   grid.detail = true;
   grid.d = new Float32Array(grid.w * grid.h).fill(NaN);

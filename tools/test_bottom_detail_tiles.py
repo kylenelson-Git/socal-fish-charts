@@ -27,6 +27,12 @@ const look = overrides => B.gatherDetail({
 });
 const unavailable = {code:'NO_SURVEY'}, failed = {code:'DETAIL_LOAD'};
 
+test('our own tiles with no close survey in them do not count as one', async () => {
+  for (const surveyAt of [() => null, (la, lo) => Math.abs(la - here.lat) < 1e-5 && Math.abs(lo - here.lon) < 1e-5 ? 'sonar' : null, (la, lo) => lo < here.lon + .002 && Math.hypot(la - here.lat, lo - here.lon) > 1e-6 ? 'usgs' : null])
+    await assert.rejects(look({surveyAt}), unavailable);
+  const g = await look({surveyAt:(la, lo) => lo < here.lon ? 'usgs' : 'sonar'});
+  assert.deepEqual([...g.surveys].sort(), ['sonar', 'usgs']);
+});
 test('the center must be covered even if every other tile qualifies', async () => {
   let fetched = 0;
   const get = async () => { fetched++; return tile(); };

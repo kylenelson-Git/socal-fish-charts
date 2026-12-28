@@ -1,15 +1,22 @@
 """The bottom in 3-D on the app's real depth lists (spec: "Better maps than the rivals", parts 5 and 6): every "Depth uncertain" place reaches the 3-D view,
 also one that comes back while the view is open because a ship sonar tile couldn't be had. Run it on its own: python3 tools/test_bottom_join.py"""
-import sys
+import json, sys
 from pathlib import Path
 import test_bottom_screen as T
+
+async def until(page, js, timeout=15000):   # (looked at from here: the app's own rules forbid a page function that waits)
+    for _ in range(timeout // 100):
+        if await page.evaluate(f"() => !!({js})"): return
+        await page.wait_for_timeout(100)
+    raise TimeoutError(js)
+
 
 async def every_uncertain_place(browser, base):
     async with T.app(browser, base, enabled=True) as (page, _):
         await T.tap_place(page)
         await page.route("**/bottomlayer.js", lambda r: r.fulfill(body="window.SFCBottomLayer={create:o=>{window.got=o.data;return null}}", content_type="text/javascript"))
         await page.locator("#readout .row #b3dReadout").click()
-        await page.wait_for_function("window.got", timeout=5000)
+        await until(page, "window.got")
         r = await page.evaluate("""() => { const has = b => got.doubt.some(q => q.every((v, i) => v === b[i])), D = SFCDepth.DOUBT, first = D.length;
           const all = D.every(has), hole = has([32.33, -117.33, 32.383, -117.25]), seams = got.doubt.some(q => q[2] - q[0] < .006 && q[3] - q[1] > .4), n = got.doubt.length;
           D.push([33.30, -119.10, 33.40, -119.00]); const later = has([33.30, -119.10, 33.40, -119.00]); D.pop();
@@ -29,12 +36,58 @@ async def offshore_colors(browser, base):
           const layer = SFCBottomLayer.create({terrain: SFCBottom3D, data: {depth: {color, range: [30, 3000], ramp: 'map'}, doubt: [], temp: {sample: () => 60, color: () => [9, 9, 9], range: [55, 65], day: 'Today', ramp: 'temp'}, names: {}, border: [], areas: null},
             signal: new AbortController().signal, toSample: () => ({x: 0, y: 0}), toLatLng: () => ({lat: 0, lng: 0})});
           const bank = (x, y) => 3000 - 1500 * Math.exp(-(x * x + y * y) / 200), go = (f, mode = 'depth') => { const g = make(f), p = layer.paint(g, layer.prepare(g), mode), at = (x, y) => Array.from(p.image.data.slice(4 * ((y + 100) * w + x + 100), 4 * ((y + 100) * w + x + 100) + 3)); return {low: p.key.low, high: p.key.high, ramp: p.key.ramp.slice(0, 6), top: at(0, 0), deep: at(28, 0)}; };
-          return {deep: go(bank), coast: go((x, y) => x > 20 ? -50 : 20 + 30 * (20 - x)), far: go((x, y) => x > 60 ? 10 : bank(x, y)), temp: go(bank, 'temp')}; }""")
-        for k in ("deep", "far"): assert float(r[k]["low"].replace(",", "")) >= 1400 and r[k]["top"][0] > 3 * r[k]["top"][2] and r[k]["deep"][2] > 3 * r[k]["deep"][0], (k, r)
+          return {deep: go(bank), coast: go((x, y) => x > 20 ? -50 : 20 + 30 * (20 - x)), far: go((x, y) => x > 60 ? 10 : bank(x, y)), island: go((x, y) => y < -28 ? -30 : 2500 - 2300 * Math.exp(-(x * x + y * y) / 200)), shelf: go((x, y) => 60 + Math.abs(x) + Math.abs(y)), temp: go(bank, 'temp')}; }""")
+        for k in ("deep", "far"): assert float(r[k]["low"].replace(" or less", "").replace(",", "")) >= 1400 and r[k]["top"][0] > 3 * r[k]["top"][2] and r[k]["deep"][2] > 3 * r[k]["deep"][0], (k, r)
+        assert (r["deep"]["low"], r["deep"]["high"], r["far"]["low"]) == ("1,500", "2,800+ ft", "1,500 or less"), ("the key's own numbers", r)
+        assert r["island"]["low"] == "200" and r["island"]["top"][0] > 3 * r["island"]["top"][2], ("a bank that comes to 200 ft, six miles off an island", r)
+        assert r["shelf"]["low"] == "30", ("a shallow shelf keeps the map's colors", r)
         assert (r["coast"]["low"], r["coast"]["high"], r["coast"]["ramp"]) == ("30", "3,000 ft", "map"), r
         assert r["temp"]["low"] == "55.0" and r["temp"]["ramp"] == "temp", r
 
 
+async def gray_stays(browser, base):
+    """Depths that were NOAA's when a view was loaded stay under gray, whatever the list says later: the signal comes back and the view goes wider again (a),
+    or the list of our own tiles comes in while the depths are loading (b). A view loaded afterwards has the right depths, and no gray."""
+    for case in ("signal back", "list comes in while loading"):
+        async with T.app(browser, base) as (page, _):
+            await T.tap_place(page)
+            await page.add_style_tag(url=base + "bottomscreen.css")
+            for name in ("bottom3d.js", "bottomscreen.js", "bottomlayer.js"): await page.add_script_tag(url=base + name)
+            await page.evaluate(T.DRAWING_FIXTURE)
+            await page.evaluate("""late => {
+                const {data} = bottomDrawingFixture, terrain = SFCBottom3D, real = terrain.view, box = [32.63, -118.65, 32.71, -118.57]; delete window.bottomDrawingFixture;
+                const t = window.trial = {right: false, list: [box], seen: [], n: 0};
+                data.getDepth = async () => { const a = new Int16Array(258 * 258).fill(t.right ? -2000 : -400); if (late && ++t.n === 2) { t.right = true; t.list = []; } return a; };
+                Object.defineProperty(data, 'doubt', {get: () => t.list, configurable: true, enumerable: true});
+                terrain.view = (canvas, o) => { const v = real(canvas, o), k = Math.round(o.h / 2) * o.w + Math.round(o.w / 2); t.look = v.look; t.seen.push({nm: Math.round((o.w - 1) * o.mx / 1852), ft: Math.round(o.d[k]), gray: o.doubt.length}); return v; };
+                SFCBottomScreen.open({latlng: {lat: 32.67, lng: -118.61}, name: 'Trial Bank', returnFocus: document.querySelector('#markIt'), host: {openCredits() {}, showGoTo() {}, formatPosition: () => ''}, data}); }""", case.startswith("list"))
+            await until(page, "trial.seen.length === 1")
+            if case == "signal back":
+                await page.evaluate("trial.right = true; trial.list = []; trial.look({zoom: 4})"); await until(page, "trial.seen.length === 2")
+                await page.evaluate("trial.look({zoom: .5})"); await until(page, "trial.seen.length === 3")
+            r = await page.evaluate("trial.seen"); assert r[0]["gray"] == 1, (case, r)
+            if case == "signal back":
+                assert (r[1]["nm"], r[1]["gray"]) == (10, 0) and r[1]["ft"] > 1600, (case, r)
+                assert r[2]["nm"] == 40 and r[2]["ft"] < 400 and r[2]["gray"] == 1, (case, r)
+
+
+async def says_whose(browser, base):
+    """Which places have a close survey, by the app's real lists; whose depths a view holds, in its line and in All credits; and nobody's own mark by name."""
+    async with T.app(browser, base, enabled=True) as (page, _):
+        await page.evaluate("j => { SFCDepth.setUsgs(j); SFCDepth.get = async () => new Int16Array(258 * 258).fill(-2000); }", json.loads((Path(__file__).resolve().parent.parent / "web" / "data" / "usgs.json").read_text()))
+        r = await page.evaluate("[[33.35, -119.036], [32.655, -117.972], [32.0999, -118.206], [33.3443, -117.6361], [33.10, -118.60]].map(p => SFCDepth.surveyAt(...p))")
+        assert r == ["sonar", "sonar", None, "usgs", None], r
+        for name, at, short, full in (("the 209", [33.0953, -117.8724], "NOAA and ship sonar", "Ship sonar: NOAA NCEI archive, cleaned by us"), ("far from the banks", [33.6, -120.3], "NOAA depths", "Depths: NOAA")):
+            await page.evaluate("""p => { window.SFCBottomScreen?.close?.('app'); sfcT.map.setView(p, 10, {animate: false}); sfcT.short.tap(...p); }""", at)
+            await until(page, "document.querySelector('#b3dReadout')"); await page.evaluate("document.querySelector('#b3dReadout').hidden = false")
+            await page.locator("#b3dReadout").click(); await until(page, "document.querySelector('#b3dCanvas')")
+            assert await page.evaluate("document.querySelector('#b3dSource').textContent") == short + " · not for navigation", (name, await page.evaluate("document.querySelector('#b3dSource').textContent"))
+            assert "Arrow keys" in await page.evaluate("document.querySelector('#b3dCanvas').getAttribute('aria-label')")
+            await page.locator("#b3dCredits").click(); await until(page, f"document.querySelector('#credCard ul').textContent.includes({full!r})")
+            await page.locator("#b3dCreditsClose").click(); assert await page.evaluate("!document.querySelector('.b3dSourceLine')"), name
+            await page.locator("#b3dBack").click(); await until(page, "!document.querySelector('#b3dCanvas')")
+
+
 if __name__ == "__main__":
     sys.argv += [] if len(sys.argv) > 1 else ["--web-dir", str(Path(__file__).resolve().parent.parent / "web")]
-    raise SystemExit(T.main({"every-uncertain-place": every_uncertain_place, "offshore-colors": offshore_colors}))
+    raise SystemExit(T.main({"every-uncertain-place": every_uncertain_place, "offshore-colors": offshore_colors, "gray-stays": gray_stays, "says-whose": says_whose}))

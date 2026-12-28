@@ -369,11 +369,21 @@ function open({latlng, name, returnFocus, host, data}) {
   function restoreCredits() {
     if (!creditCard) return;
     if (!creditCard.hidden) creditCard.querySelector('.opx')?.click();
-    creditCard.querySelector('#b3dWaterSource')?.remove();
+    for (const line of creditCard.querySelectorAll('.b3dSourceLine')) line.remove();
     creditCard.querySelector('.opx')?.removeAttribute('id');
     creditHome.replaceWith(creditCard);
     creditCard = creditHome = null;
     credits.focus({preventScroll: true});
+  }
+
+  // Whose depths the loaded square holds, in few words and in full.
+  function sources() {
+    const {lat0, lat1, lon0, lon1, detail, surveys} = grid;
+    const usgs = detail && (!surveys || surveys.has('usgs'));
+    const sonar = surveys ? surveys.has('sonar') : !detail && (window.SFCDepth?.banks?.() || []).some(([, s, w, n, e]) =>
+      s < lat1 && n > lat0 && w < lon1 && e > lon0);
+    const short = sonar ? (usgs ? 'USGS, NOAA and ship sonar' : 'NOAA and ship sonar') : usgs ? 'USGS and NOAA' : 'NOAA depths';
+    return {short, full: [usgs && 'Depths: USGS and NOAA', !usgs && 'Depths: NOAA', sonar && 'Ship sonar: NOAA NCEI archive, cleaned by us'].filter(Boolean)};
   }
 
   function showCredits() {
@@ -397,10 +407,13 @@ function open({latlng, name, returnFocus, host, data}) {
         // The app rebuilds its credits when the underlying map changes. Its
         // active layers may not include the water temperature shown here.
         const list = creditCard.querySelector('ul'), full = data.temp?.credit;
-        if (mode === 'temp' && full && list && !list.textContent.includes(full)) {
+        const lines = [...(grid ? sources().full : []), mode === 'temp' && full].filter(Boolean);
+        for (const line of list ? lines : []) {
+          if (list.textContent.includes(line)) continue;
           const item = document.createElement('li');
-          item.id = 'b3dWaterSource';
-          item.textContent = full;
+          if (line === full) item.id = 'b3dWaterSource';
+          item.className = 'b3dSourceLine';
+          item.textContent = line;
           list.append(item);
         }
         const button = creditCard.querySelector('.opx');
@@ -417,7 +430,7 @@ function open({latlng, name, returnFocus, host, data}) {
     if (detail.textContent !== short) detail.textContent = short;
     if (goTo.getAttribute('aria-label') !== label) goTo.setAttribute('aria-label', label);
     const warning = find('#b3dWarning');
-    const words = [...document.querySelectorAll('#stamp .sl b')].map(el => el.textContent).join(' · ');
+    const words = [...[...document.querySelectorAll('#stamp .sl b')].map(el => el.textContent), mode === 'temp' && host.oldTemps?.()].filter(Boolean).join(' · ');
     if (warning.textContent !== words) warning.textContent = words;
     warning.hidden = !words;
   }
@@ -495,6 +508,7 @@ function open({latlng, name, returnFocus, host, data}) {
     const paint = layer.paint(grid, prepared, mode);
     view.skin(paint.image);
     showKey(paint.key, mode);
+    syncApp();
   }
 
   function faceNorth() {
@@ -669,6 +683,8 @@ function open({latlng, name, returnFocus, host, data}) {
     const paint = layer.paint(grid, prepared, mode);
     canvas = document.createElement('canvas');
     canvas.id = 'b3dCanvas';
+    canvas.setAttribute('role', 'application');
+    canvas.setAttribute('aria-label', 'The bottom in 3-D. Arrow keys turn and tilt it, plus and minus zoom.');
     stage.prepend(canvas);
     anchor = toSample(grid, latlng);
     // Match the wide view's camera distance at the refinement threshold.
@@ -687,7 +703,7 @@ function open({latlng, name, returnFocus, host, data}) {
     if (focused) canvas.focus({preventScroll: true});
     showKey(paint.key, mode);
     showSpan();
-    find('#b3dSource').textContent = grid.detail ? 'USGS and NOAA · not for navigation' : 'NOAA depths · not for navigation';
+    find('#b3dSource').textContent = sources().short + ' · not for navigation';
     status.hidden = !grid.detail && !hasGaps(grid);
     status.textContent = grid.detail ? 'Smooth can mean no close survey' : status.hidden ? '' : 'Some depths are missing.';
   }
@@ -700,6 +716,20 @@ function open({latlng, name, returnFocus, host, data}) {
     retry.hidden = false;
     find('#b3dScale').hidden = find('#b3dKey').hidden = true;
     depth.disabled = temp.disabled = north.disabled = true;
+  }
+
+  // A grid keeps the depths it was loaded with, so it keeps the uncertain places
+  // of that moment too: all that were on the list before, during and after the
+  // load. The list shrinks when a missing sonar tile comes, the grid's depths don't.
+  async function withUncertain(read) {
+    const seen = new Map(), note = () => { for (const box of data.doubt || []) seen.set(box.join(), box); };
+    note();
+    const next = await read(async (...tile) => {
+      try { return await data.getDepth(...tile); } finally { note(); }
+    });
+    note();
+    next.uncertain = [...seen.values()];
+    return next;
   }
 
   function restoreWide(saved) {
@@ -726,14 +756,14 @@ function open({latlng, name, returnFocus, host, data}) {
       status.hidden = false;
       status.textContent = 'No close survey here';
     };
-    if (!center || intersectsSurveyHold(center)) return noSurvey();
+    if (!center || (intersectsSurveyHold(center) && window.SFCDepth?.surveyAt?.(center.lat, center.lng) !== 'sonar')) return noSurvey();
     const read = detailRead = new AbortController();
     try {
       const dl = window.SFCDepth, relief = window.SFCRelief;
-      loadingFine = terrain.gatherDetail({
-        lat: center.lat, lon: center.lng, get: data.getDepth,
+      loadingFine = withUncertain(get => terrain.gatherDetail({
+        lat: center.lat, lon: center.lng, get, surveyAt: dl?.surveyAt,
         usgsOf: dl?.usgsOf, isUsgs: dl?.isUsgs, dequant: relief?.dequant, signal: read.signal
-      });
+      }));
       const next = await loadingFine;
       if (signal.aborted || read.signal.aborted || token !== revision || grid !== middleGrid || !stillHere(saved)) return;
       const prep = layer.prepare(next);
@@ -756,7 +786,7 @@ function open({latlng, name, returnFocus, host, data}) {
     const {lat, lng} = saved.target;
     let next, prep;
     try {
-      loadingFine = terrain.gather({get: data.getDepth, lat, lon: lng, nm: 10});
+      loadingFine = withUncertain(get => terrain.gather({get, lat, lon: lng, nm: 10}));
       next = await loadingFine;
       if (signal.aborted || token !== revision || !stillHere(saved) || !next.d.some(Number.isFinite)) return;
       prep = layer.prepare(next);
@@ -776,7 +806,7 @@ function open({latlng, name, returnFocus, host, data}) {
   }
 
   async function gather(center, nm = 40, z) {
-    const result = await terrain.gather({get: data.getDepth, lat: center.lat, lon: center.lng, nm, z});
+    const result = await withUncertain(get => terrain.gather({get, lat: center.lat, lon: center.lng, nm, z}));
     if (signal.aborted || !result.d.some(Number.isFinite)) throw new Error('No depths');
     return result;
   }
