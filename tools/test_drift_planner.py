@@ -36,7 +36,7 @@ async def main():
 
         async def page(vp=(390, 844), look='day', cur=E1, wind=CALM, wide=False, route=None, **state):
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=1, is_mobile=vp[0] < 1000, has_touch=True, reduced_motion='reduce', timezone_id='America/Los_Angeles', service_workers='block')
-            st = {"port": 2, "mode": "temps", "speed": 20, "navDash": True, "screen": "night" if look == "nv" else look, "nightRed": look == "nv", **state}
+            st = {"port": 2, "mode": "temps", "speed": 20, "navDash": True, "screen": "night" if look == "nv" else look, "nightRed": look == "nv", **state}; st.update({"cur": st.pop("arrows")} if "arrows" in st else {})   # arrows: the map's own switch for currents
             keep = {"sfc.test": "1", "sfc.portSet": "1", "sfc.ver": '"9.9.9"', "sfc.tipsSeen": "1", "sfc.lastBackup": str(int(FIX.timestamp() * 1000)), "sfc.state": json.dumps(st)}
             await ctx.add_init_script(GPS + f"if (!localStorage.getItem('sfc.test')) for (const [k, v] of Object.entries({json.dumps(keep)})) localStorage.setItem(k, v);")
             pg = await ctx.new_page(); pg.set_default_timeout(8000); pg.errs = []; pg.on('pageerror', lambda e: pg.errs.append(str(e)[:300])); await pg.clock.install(time=FIX)
@@ -231,6 +231,20 @@ async def main():
                 out = []; at, s = await drifting(pg); out.append(await look()); at = await boat(pg, at, 7, 290, 1); s = await press(pg, '[data-dp=same]'); out.append(await look()); s = await press(pg, '[data-dp=go-pass]', 700); out.append(await look()); m = s['mode'] if logged == 1 else 'no catch'; errs = pg.errs; await ctx.close(); return out, m, errs
             (off, m1, e1), (on, m2, e2) = await asyncio.gather(said(False), said(True)); shows = lambda o: [bool(re.search('zebra', t, re.I)) or not t.endswith('marks:0') for t in o]
             check("15_the_check_can_see_a_saved_spot", all(shows(off)) and m1 == 'next', shows(off)); check("15_nothing_of_mine_shows_while_hidden", not any(shows(on)) and m2 == 'next', shows(on)); check("15_no_errors", not e1 + e2, e1 + e2)
+
+        async def s_other_time():   # Go To's big panel up, the map at another day: the button that names the day and the Drift button stand side by side
+            boxes = "['#mapAt', '#driftBack', '#navbar', '#navbar button', '.nd-more', '#navFull', '#ndAct', '#routebar', '#low', '#stamp', '#navBack', '#tools button', '#views'].flatMap(q => [...document.querySelectorAll(q)].map(e => [q, e])).filter(([q, e]) => e.checkVisibility() && e.getClientRects().length).map(([q, e]) => { const b = e.getBoundingClientRect(), hit = [[.1, .15], [.9, .15], [.5, .5], [.1, .85], [.9, .85]].filter(([x, y]) => { const h = document.elementFromPoint(b.left + b.width * x, b.top + b.height * y); return h && (h === e || e.contains(h)); }).length; return { q, b: [b.left, b.top, b.right, b.bottom], hit, cut: e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1, t: e.innerText.replace(/\\s+/g, ' ').trim() }; })"
+            meet = lambda x, y: x[0] < y[2] - 1 and x[2] > y[0] + 1 and x[1] < y[3] - 1 and x[3] > y[1] + 1
+            async def one(k, vp, route=False, wide=False):
+                n = f"16_{k}{'_route' if route else ''}{'_wide' if wide else ''}"; ctx, pg = await page(vp, wide=wide, arrows="now")
+                for q in ('#btnFc', '#curDay'): await press(pg, q, 700)
+                await pg.evaluate("document.querySelector(\"#wbShelf [data-day='2026-12-10']\").click()"); await pg.wait_for_timeout(1000); await press(pg, '#btnFc'); await plan(pg); await press(pg, '[data-dp=go-start]', 900)
+                if route: await pg.evaluate("document.querySelector('#btnRuler').click()"); await pg.wait_for_timeout(700)
+                await pg.evaluate("a => window.__fix(...a)", [HAL[0] - .01, HAL[1], 4, 10, 6]); await pg.wait_for_timeout(400)
+                await pg.evaluate("document.querySelector('#toast').hidden = true"); await pg.wait_for_timeout(300); await pg.screenshot(path=f"{OUT}/{n}.png"); o = await pg.evaluate(boxes); by = {x['q']: x for x in o}; d, m = by.get('#driftBack'), by.get('#mapAt')
+                room = k in ('320', 'side_small', 'side_mid') and route   # (there the map goes back to now instead: 0.36.83)
+                check(f"{n}_both_are_there", bool(d) and (bool(m) and m['t'].startswith('Currents Thu') and m['t'].endswith('Show now') or room and not m), [x['q'] + ' ' + x['t'][:40] for x in o]); check(f"{n}_and_neither_covers_anything", all(x['hit'] == 5 and not x['cut'] and not [y['q'] for y in o if y is not x and not (route and k == '320' and y['q'] == '#navbar') and meet(x['b'], y['b'])] for x in (d, m) if x), [(x['q'], x['b'], x['hit'], x['cut'], [y['q'] for y in o if y is not x and not (route and k == '320' and y['q'] == '#navbar') and meet(x['b'], y['b'])]) for x in (d, m) if x]); check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
+            every = {**SIZES, 'side_mid': (667, 375), '375': (375, 667), '360': (360, 640), 'pad': (768, 1024)}; await asyncio.gather(*[one(k, v) for k, v in every.items()]); await asyncio.gather(*[one(k, v, True) for k, v in every.items()]); await asyncio.gather(one('320', SIZES['320'], wide=True), one('390', SIZES['390'], wide=True), one('side', SIZES['side'], wide=True))
 
         async def s_words():   # conditions only, and nothing sent
             ctx, pg = await page(); sent = []; pg.on('request', lambda r: sent.append(r.url)); at, s = await drifting(pg); text = s['text']; at = await boat(pg, at, 7, 290, 1); text += (await st(pg))['text']; bad = [u for u in sent if not re.search(r'/tiles/|gis\.ngdc|/data/|weather\.gov|noaa|arcgis|\.png|\.webp|\.woff2', u)]; check("13_nothing_about_the_drift_is_sent", not bad and not any(re.search(r'33\.69\d', u) for u in sent), bad[:5])
