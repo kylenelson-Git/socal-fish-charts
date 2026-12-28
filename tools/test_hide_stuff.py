@@ -127,6 +127,33 @@ async def main():
         except Exception: pass
         await pg.wait_for_timeout(800); x = await pg.evaluate(made); check("9_shown_again_the_plan_has_them_back", EDGE["name"] in x and "From your log (8 fish)" in x and "Hide my stuff" not in x, x[:600]); check("9_no_errors", not pg.errs, pg.errs); await ctx.close()
 
+        # a trip under way: its plan can't be made again (its start has gone by), so showing your stuff brings the same one back
+        for tag, later, back in (("today", 40, "20:00"), ("past_midnight", 13 * 60, "04:00")):
+            ctx, pg = await page(hide=False, marks=[EDGE], log=CALICO, port=0); await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(300); await pg.select_option("#port2", label="Point Loma"); await pg.evaluate("document.querySelector('.tabs [data-tab=trip]').click()"); await pg.wait_for_timeout(500)
+            await plan_form(pg); await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15"); await pg.click("#planDays [data-day='2026-12-11']"); await pg.fill("#backTime", back); await pg.wait_for_timeout(500)
+            n = await pg.evaluate(stamp); await pg.click("#planGo"); await plan_ready(pg, n); await pg.wait_for_timeout(800)
+            mid = "[document.querySelector('#planBox').innerText, document.querySelector('#planOut').innerText].join(' ').replace(/\\s+/g, ' ')"; places = "[...document.querySelectorAll('[data-plan-spot]')].map(e => e.textContent).join()"; start = "(e => e ? e.innerText.replace(/\\s+/g, ' ') : '')(document.querySelector('#planOut .tripTimes'))"
+            x, p0, t0 = await pg.evaluate(mid), await pg.evaluate(places), await pg.evaluate(start); check(f"9_{tag}_the_plan_has_your_spot", EDGE["name"] in p0 and "Fri Dec 11" in x and t0, [p0, t0, x[:400]])
+            await pg.clock.set_system_time(FIX / 1000 + later * 60); await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); await pg.wait_for_timeout(1500); p1 = await pg.evaluate(places); check(f"9_{tag}_still_there_later", p1 == p0, [p0, p1])
+            await hide(pg); await pg.wait_for_timeout(6000); x = await pg.evaluate(mid); await pg.screenshot(path=f"{OUT}/plan-{tag}.png"); check(f"9_{tag}_hidden_it_names_nothing", EDGE["name"] not in x and "From your log" not in x, x[:500])
+            if tag == "past_midnight": check("9_past_midnight_it_says_where_the_plan_went", "Your plan for this trip is hidden with your spots and catches. Show my stuff in the Log book brings it back." in x and "Trip date changed" not in x, x[:700])
+            await hide(pg); await pg.wait_for_timeout(3000); x, p2, t2 = await pg.evaluate(mid), await pg.evaluate(places), await pg.evaluate(start)
+            check(f"9_{tag}_shown_again_the_same_plan_is_back", p2 == p0 and t2 == t0 and "Fri Dec 11" in x and "is hidden with" not in x, [p2, t2, x[:500]]); 
+            if tag == "past_midnight":   # hidden until after its return: it's over, and that's what it says
+                await hide(pg); await pg.clock.set_system_time(FIX / 1000 + 18 * 3600); await hide(pg); await pg.wait_for_timeout(500); x = await pg.evaluate(mid); check("9_past_midnight_shown_after_its_return_it_is_over", "Trip date changed" in x and "is hidden with" not in x and not await pg.evaluate(places), x[:300])
+            check(f"9_{tag}_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        # an open card of a saved spot goes with the spots; one of any other place stays
+        ctx, pg = await page(hide=False); await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(300)
+        CARD = "(e => e.checkVisibility() ? e.innerText : '')(document.querySelector('#readout'))"; await pg.evaluate("sfcT.short.tap(32.861, -117.402, sfcT.short.mark(sfcT.marks[0]))"); await pg.wait_for_timeout(600); x = await pg.evaluate(CARD); check("14_the_card_names_the_spot", NAMES[0].lower() in x.lower(), x[:300])
+        await hide(pg); x = await pg.evaluate(CARD); check("14_hidden_its_card_is_gone", x == "", x[:300]); await pg.evaluate("sfcT.short.tap(32.80, -117.38)"); await hide(pg); await hide(pg); x = await pg.evaluate(CARD); check("14_a_card_of_open_water_stays", x != "", x[:200]); check("14_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        # hidden while the older Log tab is still working out Spot match, or with the chartplotter box open: nothing comes back, no count stays
+        ctx, pg = await page(hide=False, marks=[EDGE], log=CALICO); TAB = "document.querySelector('.tabs [data-tab=log]').click()"; await pg.evaluate(TAB); await pg.wait_for_timeout(1500); x = await pg.evaluate("document.querySelector('#logSpots').textContent"); check("15_spot_match_names_the_spot", "Spot match" in x and EDGE["name"] in x, x[:300])
+        await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.evaluate("document.querySelector('#gpxBtn').click()"); x = await pg.evaluate("document.querySelector('#plotWhat').textContent"); check("15_the_open_chartplotter_box_counts", "1 spot" in x, x)
+        await pg.evaluate("document.querySelector('#logSpots').innerHTML = ''; " + TAB + "; document.querySelector('#hideBtn').click()"); await pg.wait_for_timeout(1500); x = await pg.evaluate("[document.querySelector('#logSpots').textContent, document.querySelector('#plotWhat').textContent]")
+        check("15_hidden_while_it_loads_it_stays_empty", x[0] == "", x[0][:300]); check("15_the_open_chartplotter_box_stops_counting", x[1].startswith("One file with all your spots"), x[1]); check("15_no_errors", not pg.errs, pg.errs); await ctx.close()
+
         # Go To set to a saved spot: guidance goes on, its name doesn't show, also after a restart
         ctx, pg = await page(hide=False, at=(32.80, -117.38), extra="if (!localStorage.getItem('t.nav')) { localStorage.setItem('t.nav', '1'); localStorage.setItem('sfc.navTo', JSON.stringify({ lat: %s, lon: %s, name: %s })); }" % (*at, json.dumps(NAMES[0])))
         await pg.wait_for_timeout(1500); x = await pg.evaluate("document.querySelector('#navName').textContent"); check("10_go_to_names_the_spot_when_it_shows", x == NAMES[0], x)

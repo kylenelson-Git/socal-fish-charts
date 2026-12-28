@@ -5980,6 +5980,23 @@ function invalidateTripPlan(message) {
   showPlanStatus(message);
   if (lost && drawn($('#planOut'))) planFormFocus();
 }
+// Hide my stuff with a plan up: it's made again without the person's spots and catches, and Show my stuff puts the first one back as it was, if nothing else changed
+// it in between. A trip that began yesterday can't be planned again, so its plan is only put away.
+let planHeld = null;
+const planOver = P => P.dayStr < laDay(new Date()) && Math.max(P.travel.back, laInputMs(dayAdd(P.dayStr, 1) + 'T03:00')) <= Date.now();   // planDaysUI's rule
+function planHide(on) {
+  const held = planHeld, up = lastPlan || planStatus === 'Working it out…'; planHeld = null;
+  if (!on && held && held.rev === planRevision && !planOver(held.P)) {
+    ++planRevision; planDay = held.P.dayStr; if (planForm === 'setup') planForm = held.form;
+    renderPlan(held.P); planDaysUI(); refreshPlanWarnings(); homeHook('draw'); return;
+  }
+  if (!on && held && held.rev === planRevision && !up) { invalidateTripPlan('Trip date changed. Check the selected day and make a new plan before sharing.'); return; }   // put away, and over since
+  if (!up || !(marks.length + catches.length)) return;
+  const P = on ? lastPlan : null, form = planForm;
+  if (P && P.dayStr < laDay(new Date())) { lastPlan = null; planDaysUI(); invalidateTripPlan('Your plan for this trip is hidden with your spots and catches. Show my stuff in the Log book brings it back.'); homeHook('draw'); }
+  else planRun();
+  if (P) planHeld = { P, form, rev: planRevision };
+}
 async function makePlan(id) {
   const port = departurePort(); if (!port || !D) {
     invalidateTripPlan('Trip data unavailable. Make a new plan when the data loads.');
@@ -8978,7 +8995,7 @@ async function renderSpotMatch() {
   }
   const my = ++smSeq;
   const rows = await Promise.all(groups.map(async x => { const n = await spotNow(x.g); return { ...x, n, ...spotJudge(x.t, n) }; }));
-  if (my !== smSeq || !$('#logSpots')) return;   // a newer render won
+  if (my !== smSeq || S.hide || !$('#logSpots')) return;   // a newer render won, or it was hidden meanwhile
   const rank = { go: 0, meh: 1, unk: 2, no: 3 };
   rows.sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.score - a.score || b.t.fish - a.t.fish || b.t.last.localeCompare(a.t.last));
   box.innerHTML = `<div class="patterns smatch"><div class="lbl2"><i class="ic ic-mark" aria-hidden="true"></i> Spot match${sp ? ` for ${esc(sp)}` : ''} · your spots against right now</div>
@@ -9238,7 +9255,7 @@ async function importMany(files) {   // pictures go to the reader together, afte
 $('#navImport').onclick = $('#otherImport').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
 $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLast));
 // privacy screen: hide every personal layer and list (for screenshots or handing someone the phone)
-function setHide(v) { S.hide = v; apply(); renderMine(); renderLog(); asFresh(); planInit(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } if (navTo) navHud(); if (marks.length + catches.length && (lastPlan || planStatus === 'Working it out…')) planRun(); toast(v ? 'Your spots, routes, tracks and catches are hidden. The Log book has Show my stuff.' : 'Showing your stuff again.'); }
+function setHide(v) { S.hide = v; apply(); renderMine(); renderLog(); asFresh(); planInit(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } if (navTo) navHud(); planHide(v); if (!$('#plotBox').hidden) plotterUI(); if (v && rdArgs && rdArgs[1] && rdArgs[1].mine && !$('#readout').hidden) { $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } } toast(v ? 'Your spots, routes, tracks and catches are hidden. The Log book has Show my stuff.' : 'Showing your stuff again.'); }
 $('#hideBtn').onclick = () => setHide(!S.hide); $('#hideBtn2').onclick = () => setHide(!S.hide);
 
 // ---------- the U.S.–Mexico line (NOAA, treaty boundary) and Mexican waters ----------
