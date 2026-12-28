@@ -501,7 +501,7 @@ window.sfcLogPage = (A, H, K) => {
     const q = spotQ.trim().toLowerCase(), shown = q ? stat.filter(x => String(x.m.name || '').toLowerCase().includes(q)) : stat;
     const rows = shown.map(x => { const nm = esc(x.m.name || 'Spot'), saved = Date.parse(x.m.t);
       return `<div class="hlspot"><span class="hlspi" aria-hidden="true">${svg(IC.pin, 22)}</span><span class="hlt"><b>${nm}</b><small>${x.n ? `${x.n} fish · last ${esc(fMonth.format(new Date(x.last)))}` : `No catches yet${isFinite(saved) ? ` · saved ${esc(fMonth.format(new Date(saved)))}` : ''}`}</small></span>
-        <button type="button" class="hlogbtn" data-go="${x.i}" aria-label="Show ${nm} on the map">Go</button></div>`; }).join('') || '<p class="hlognone">No spot has that name.</p>';
+        <button type="button" class="hlogbtn" data-go="${x.i}" aria-label="Show ${nm} on the map">Map</button></div>`; }).join('') || '<p class="hlognone">No spot has that name.</p>';
     const keep = document.activeElement && document.activeElement.id === 'hlogSpQ';
     box.innerHTML = `${acts}${ms.length > 8 ? `<label class="hlogq">${svg(IC.search, 20)}<input id="hlogSpQ" type="search" autocomplete="off" enterkeyhint="search" placeholder="Search your ${ms.length} spots" aria-label="Search your spots" value="${esc(spotQ)}"></label>` : ''}
       <h3 class="hlsec">Sorted by last catch</h3><div class="hlspots">${rows}</div>
