@@ -3062,8 +3062,11 @@ function drawMarks() {
   });
   renderMine(); asFresh();
 }
+// Hide my stuff: what may name, count or use a saved spot or a catch asks these two, so Trip Plan, the catch form and Go To's name keep to it as well as the lists
+function ownMarks() { return S.hide ? [] : marks; }
+function ownLog() { return S.hide ? [] : catches; }
 function renderMine() {
-  if (S.hide) { for (const id of ['#markList', '#routeList', '#trackList']) $(id).innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Tap <strong>Show my stuff</strong> above.</span></li>'; return; }
+  if (S.hide) { for (const id of ['#markList', '#routeList', '#trackList']) $(id).innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Nothing was deleted. Tap <strong>Show my stuff</strong> above.</span></li>'; return; }
   $('#markList').innerHTML = marks.length ? marks.map((m, i) => `<li><span class="mki">${emo((TYPES[m.type] || TYPES.pin)[0])}</span><span class="t">${esc(m.name)}<small>${esc(gps(L.latLng(m.lat, m.lon)))}${btagTxt(m) ? ` · <i class="ic ic-shell" aria-hidden="true"></i> ${esc(btagTxt(m))}` : ''}${m.note ? ` · ${esc(m.note.length > 70 ? m.note.slice(0, 68) + '…' : m.note)}` : ''}</small></span>
     <button type="button" data-go="${i}">Go</button><button type="button" data-share="${i}" aria-label="Share"><i class="ic ic-share" aria-hidden="true"></i></button><button type="button" data-ed="${i}">Edit</button><button type="button" data-del="${i}" aria-label="Delete">✕</button></li>`).join('')
     : '<li><span class="t">No spots yet. Tap <strong><i class="ic ic-mark" aria-hidden="true"></i> Save a spot</strong> on the water, press and hold the chart, or paste spots with <strong>Add spots</strong>.</span></li>';
@@ -3139,7 +3142,7 @@ function plotterFile(kind) {
 }
 function plotterUI() {
   const n = marks.length, r = routes.length, t = tracks.length, any = n + r + t > 0;
-  $('#plotWhat').textContent = any ? `One file with ${[n ? nOf(n, 'spot', 'spots') : '', r ? nOf(r, 'route', 'routes') : '', t ? nOf(t, 'track', 'tracks') : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}.${tracksFail ? ' Some tracks couldn’t be opened, so they aren’t in it.' : ''}` : 'Nothing to send yet: save a spot, a route or a track first.';
+  $('#plotWhat').textContent = any ? `One file with ${S.hide ? 'all your spots, routes and tracks, also while they’re hidden' : [n ? nOf(n, 'spot', 'spots') : '', r ? nOf(r, 'route', 'routes') : '', t ? nOf(t, 'track', 'tracks') : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}.${tracksFail ? ' Some tracks couldn’t be opened, so they aren’t in it.' : ''}` : 'Nothing to send yet: save a spot, a route or a track first.';
   $('#plotGpx').disabled = $('#plotKml').disabled = !any; $('#plotCsv').disabled = !n;
 }
 $('#gpxBtn').onclick = () => { const box = $('#plotBox'); box.hidden = !box.hidden; if (!box.hidden) { plotterUI(); box.scrollIntoView({ block: 'nearest' }); } };
@@ -4924,7 +4927,7 @@ function setSpeed(v) {   // boat cruising speed, shared by the plan and the rout
 }
 function planInit() {
   planDaysUI();
-  const fish = Object.keys(FISH), mine = [...new Set(catches.filter(e => !e.obs && FISH[e.species]).map(e => e.species))];
+  const fish = Object.keys(FISH), mine = [...new Set(ownLog().filter(e => !e.obs && FISH[e.species]).map(e => e.species))];
   const opt = f => `<option value="${esc(f)}">${esc(f === 'Rockfish' ? 'Other rockfish' : f)}</option>`, seen = new Set(mine);
   const grp = planGroups().map(([name, list]) => { const l = list.filter(f => FISH[f] && !seen.has(f)); l.forEach(f => seen.add(f)); return l.length ? `<optgroup label="${esc(name)}">${l.map(opt).join('')}</optgroup>` : ''; }).join('');
   const rest = fish.filter(f => !seen.has(f));
@@ -5263,7 +5266,7 @@ function areaRow(ll, spot) {   // a tapped place: closed or unconfirmed first, e
 }
 function skippedPlaces(x) {   // named places in range that the Plan left out, nearest first, with the reason: silence would read as approval
   const seen = new Set();
-  return [...visibleSpots(), ...marks.map(m => ({ n: m.name || 'Mark', lat: m.lat, lon: m.lon, mine: true, m }))].map(s => {
+  return [...visibleSpots(), ...ownMarks().map(m => ({ n: m.name || 'Mark', lat: m.lat, lon: m.lon, mine: true, m }))].map(s => {
     const ll = L.latLng(s.lat, s.lon), nm = nmBetween(x.harbor, ll);
     if (nm > x.range || (x.bay && !planInBay(s))) return null;
     const areas = areaRules(ll), overlap = areas.length > 1 ? placeNote(ll, areas) : '';
@@ -5276,7 +5279,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
   if ((x.offshore && !F.pel) || tripSeason(x.name, x.day, x.endDay)) return [];
   const excludeGEA = GEA_TARGETS.has(x.name);
   const known = [...visibleSpots().map(sp => ({ n: sp.n, lat: sp.lat, lon: sp.lon, dep: sp.dep, txt: `${sp.n} ${sp.note || ''}`, art: /artificial reef/i.test(sp.n) || /reef coordinates/i.test(sp.src || ''), spot: sp })),
-    ...marks.map(m => ({ n: m.name || 'Mark', lat: m.lat, lon: m.lon, txt: `${m.name || ''} ${(TYPES[m.type] || TYPES.pin)[1]}`, mine: true, spot: markSpot(m) }))];
+    ...ownMarks().map(m => ({ n: m.name || 'Mark', lat: m.lat, lon: m.lon, txt: `${m.name || ''} ${(TYPES[m.type] || TYPES.pin)[1]}`, mine: true, spot: markSpot(m) }))];
   const list = known.concat(groundSpots(x.name), knownSpots(x), knownExtra(x), planCharted(known)), rules = !!CFG.planRules;
   for (const c of list) {
     if (x.name === 'Halibut' && noHalibut(c.lat, c.lon)) continue;
@@ -5526,7 +5529,7 @@ function validCountRow(t) {
 }
 function planEvidence(port, at = Date.now(), bayOnly = false) {
   const today = laDay(new Date(at));
-  const log = catches.filter(e => e && !e.obs && hasPos(e) && knownBy(e.t, at));
+  const log = ownLog().filter(e => e && !e.obs && hasPos(e) && knownBy(e.t, at));
   const evidence = { today, log, weekStart: at - 7 * 864e5, near: [], trips: [], skipped: false, paused: landPaused() };
   if (bayOnly) return evidence;
   if (!LAND || !Array.isArray(LAND.trips)) return { ...evidence, missing: true };
@@ -6511,6 +6514,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   for (const n of namedLater) h.push(`<p class="fine planmiss">${esc(n.replace(/^⚠ /, ''))}</p>`);
   if (P.spots.length) h.push(`<ol class="planspots" role="list">${P.spots.map(placeHtml).join('')}</ol>`);
   else if (!P.season) { const bk = (P.all || []).filter(q => q.bk); h.push(noHalibutBay(P) ? `<p class="fine">${NO_HALIBUT}</p>` : `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. ${bk.length ? `In range there are only backups for ${esc(P.pick.toLowerCase())} (${bk.slice(0, 3).map(q => esc(q.n)).join(', ')}): an artificial reef or open water with no structure never comes first. ` : ''}Try a longer run or another fish.</p>`); }
+  if (S.hide && marks.length + catches.length) h.push('<p class="fine">Hide my stuff is on, so your spots and catches aren’t in this plan. The Log book has Show my stuff.</p>');
   const leftIn = s => !s.overlap && s.ll && inMexico(s.ll) ? ' (🇲🇽 Mexican waters)' : '';
   const skippedNote = s => { if (s.overlap) return s.overlap; const a = /^(?:No fishing: )?inside ([^,.]+)/i.exec(s.why); return leftIn(s) + (a ? ` (inside ${a[1]})` : ''); };   // the closed row names the place, so its area goes with the name
   if (P.skipped?.length) { const some = P.skipped.slice(0, 5), more = P.skipped.length - some.length;
@@ -8485,7 +8489,7 @@ function condOf(e, ll, when, c) {   // the readings c, just taken for this place
 function formWhen(f) {   // the time box, in ms; NaN = not a time. A saved catch whose box wasn't touched keeps its exact moment
   const v = $('#lfTime').value; return f.entry && v && v === toLocalInput(Date.parse(f.entry.t)) ? Date.parse(f.entry.t) : laInputMs(v);
 }
-const myMarkNear = ll => { let b = null; for (const m of marks) { const d = nmBetween(ll, L.latLng(m.lat, m.lon)); if (d <= .25 && (!b || d < b.d)) b = { name: m.name, d }; } return b; };   // My spots only, never friends'
+const myMarkNear = ll => { let b = null; for (const m of ownMarks()) { const d = nmBetween(ll, L.latLng(m.lat, m.lon)); if (d <= .25 && (!b || d < b.d)) b = { name: m.name, d }; } return b; };   // My spots only, never friends'
 const quickOff = () => { if (form && form.quick) { form.quick = false; $('#lfQuick').hidden = true; } };
 function formUI() {
   $('#logForm').classList.toggle('fast', !!form.fast); $('#lfHint').hidden = $('#lfMore').hidden = !form.fast; $('#lfSpH').hidden = !!form.fast;
@@ -8827,7 +8831,7 @@ async function todayVsPattern(list, pt) {
   return out.length ? `<div class="tvp"><div class="lbl2">Right now at your best spot (${esc(best.cond && best.cond.spot ? best.cond.spot.n : gpsC(ll))})</div><ul>${out.join('')}</ul></div>` : '';
 }
 async function renderLog() {
-  if (S.hide) { $('#logStats').textContent = ''; $('#logFilter').innerHTML = ''; $('#logPatterns').innerHTML = ''; $('#logSpots').innerHTML = ''; $('#logList').innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Tap <strong>Show my stuff</strong> to see your log.</span></li>'; return; }
+  if (S.hide) { $('#logStats').textContent = ''; $('#logFilter').innerHTML = ''; $('#logPatterns').innerHTML = ''; $('#logSpots').innerHTML = ''; $('#logList').innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Nothing was deleted. Tap <strong>Show my stuff</strong> to see your log.</span></li>'; return; }
   const fishOnly = catches.filter(e => !e.obs), obsN = catches.length - fishOnly.length;
   const fishN = fishOnly.reduce((s, e) => s + (e.count || 1), 0), days = new Set(catches.map(e => laDay(new Date(e.t)))).size;
   const bySp = {}; for (const e of fishOnly) bySp[e.species] = (bySp[e.species] || 0) + (e.count || 1);
@@ -9221,7 +9225,7 @@ async function importMany(files) {   // pictures go to the reader together, afte
 $('#navImport').onclick = $('#otherImport').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
 $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLast));
 // privacy screen: hide every personal layer and list (for screenshots or handing someone the phone)
-function setHide(v) { S.hide = v; apply(); renderMine(); renderLog(); asFresh(); toast(v ? 'Your spots, routes, tracks and catches are hidden. The Log book has Show my stuff.' : 'Showing your stuff again.'); }
+function setHide(v) { S.hide = v; apply(); renderMine(); renderLog(); asFresh(); planInit(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } if (navTo) navHud(); if (marks.length + catches.length && (lastPlan || planStatus === 'Working it out…')) planRun(); toast(v ? 'Your spots, routes, tracks and catches are hidden. The Log book has Show my stuff.' : 'Showing your stuff again.'); }
 $('#hideBtn').onclick = () => setHide(!S.hide); $('#hideBtn2').onclick = () => setHide(!S.hide);
 
 // ---------- the U.S.–Mexico line (NOAA, treaty boundary) and Mexican waters ----------
@@ -9921,6 +9925,7 @@ function navWatchOn() {   // (a watch the phone refused is over: turning locatio
     navWatch = navigator.geolocation.watchPosition(onNavFix, e => { navDenied = e.code === 1; navLost = true; boatTrouble(navDenied ? 'off' : 'lost'); navHud(navDenied ? '' : 'Waiting for GPS…'); }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
 }
 function navRetry() { if (!navTo) return; if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } if (navDenied) { navLost = true; boatTrouble('lost'); } navDenied = false; navWatchOn(); navHud(); }
+const navSay = () => S.hide && marks.some(m => nmBetween(L.latLng(m.lat, m.lon), L.latLng(navTo.lat, navTo.lon)) < .005) ? 'Your spot' : navTo.name;   // Hide my stuff: guidance to a saved spot goes on, without its name
 function startNav(ll, name, hid = false, back = false) {   // hid: this trip's panel was hidden for a full map when the app closed; back: Undo brings the course before this one back
   const was = navTo; ll = L.latLng(ll); navTo = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}) }; store.set('navTo', navTo); navArrived = false;
   $('#readout').hidden = true; rdAside(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false); optShow(false);   // (rdAside now, not a moment later: the course below is framed around the buttons it brings back)
@@ -9934,7 +9939,7 @@ function startNav(ll, name, hid = false, back = false) {   // hid: this trip's p
   if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50, seen: true }; navTo.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)]; store.set('navTo', navTo); }
   else map.setView(T, Math.max(map.getZoom(), 11), { animate: false });   // (never gliding: a position that lands meanwhile couldn't move the map)
   navHud();
-  if (was && !back && (was.lat !== navTo.lat || was.lon !== navTo.lon)) navAsk(`Changed to ${navTo.name}`, 'Undo', () => {   // a course under way was replaced: one tap has it back, with its own start line
+  if (was && !back && (was.lat !== navTo.lat || was.lon !== navTo.lon)) navAsk(`Changed to ${navSay()}`, 'Undo', () => {   // a course under way was replaced: one tap has it back, with its own start line
     startNav([was.lat, was.lon], was.name, !!was.hid, true); if (was.from) { navTo.from = was.from; store.set('navTo', navTo); navHud(); } }, 'OK', true);
 }
 // End asks first (Kyle, Dec 25: "I don't want people to accidentally click end"), and a new Go to that took a running course's place can be undone. One card for both: it covers none of the
@@ -9980,7 +9985,7 @@ function navSaid(t) { const e = $('#navSaid'); if (e.textContent !== t) e.textCo
 function navBackSay() {   // the button's words: the distance left, or in yellow why the boat on the map can't be trusted
   if (!navHid()) return; const b = $('#navBack'), bad = navDoubt(), was = b.classList.contains('bad'), nm = navFix ? nmBetween(navFix.ll, L.latLng(navTo.lat, navTo.lon)) : 0, far = nm < 10 ? nm.toFixed(1) : String(Math.round(nm));
   const short = bad ? bad.short : nm < .1 ? 'Here' : `${far} nm`;
-  b.classList.toggle('bad', !!bad); b.classList.toggle('long', short.length > 8); b.querySelector('b').textContent = short; b.setAttribute('aria-label', `Show Go To: ${navTo.name}. ${bad ? bad.aloud : nm < .1 ? 'You’re there' : `${far} nautical miles left`}.`);
+  b.classList.toggle('bad', !!bad); b.classList.toggle('long', short.length > 8); b.querySelector('b').textContent = short; b.setAttribute('aria-label', `Show Go To: ${navSay()}. ${bad ? bad.aloud : nm < .1 ? 'You’re there' : `${far} nautical miles left`}.`);
   if (!!bad !== was) navSaid(bad ? `Go To: ${bad.aloud}.` : 'Go To: GPS is back.');   // once each way, not at every change of distance
 }
 function navAge() {   // every 5 seconds, and when the phone wakes: a position with no newer one behind it says so, in the button or in the panel
@@ -10025,7 +10030,7 @@ const navCloses = rel => rel != null && +navVmg(rel).toFixed(1) > 0;
 const navNear = nm => nm < .1, navHere = nm => navNear(nm) && navFix.acc <= 100;   // N3 (Dec 24): "you're there" only from a position good to 100 m; a rough one whose middle lands on the spot says nothing of the kind
 function navHud(msg) {
   if (!navTo) return; if (!msg) msg = (navDoubt() || {}).line; const T = L.latLng(navTo.lat, navTo.lon);
-  $('#navName').textContent = navTo.name; navDash(msg); navBackSay();
+  $('#navName').textContent = navSay(); navDash(msg); navBackSay();
   if (!navFix || navDenied) { $('#navNums').innerHTML = '<span class="nb"><b>—</b><small>BEARING</small></span><span class="nb"><b>—</b><small>NM</small></span><span class="nb"><b>—</b><small>ETA</small></span>';
     if (navDenied) $('#navSub').innerHTML = `<i class="ic ic-mark" aria-hidden="true"></i> Location is off. ${locBtn('nav')}`; else $('#navSub').textContent = msg || 'Waiting for GPS…'; return; }
   const from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed;
@@ -10038,7 +10043,7 @@ function navHud(msg) {
   if (moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
     if (navHead) navHead.setLatLngs([from, ahead]); else navHead = L.polyline([from, ahead], { pane: 'trk', color: '#e8112d', weight: 4, interactive: false }).addTo(map); }
   if (!navFitted && !map._animatingZoom) { navFitted = true; if (!(navHid() && userMoved)) navFrame(L.latLngBounds([from, T])); }   // (a map still zooming ignores a move: the next position tries again)
-  if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt()) { navArrived = true; toast(`🎯 You’re at ${navTo.name}.`, 6000); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
+  if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt()) { navArrived = true; toast(`🎯 You’re at ${navSay()}.`, 6000); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
 $('#navEnd').onclick = () => navAsk('End navigation?', 'Yes, end', stopNav, 'Keep going'); $('#navFull').onclick = () => navHide(true); $('#navBack').onclick = () => navHide(false);
 // the dashboard: big tiles for the helm (open or hidden with one tap, remembered); the thin bar is what's left when it's hidden

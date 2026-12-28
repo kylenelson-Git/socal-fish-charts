@@ -4,6 +4,7 @@ person's spots looked lost. Every spot and catch here is invented, and nothing m
     python3 tools/run_gate.py --only test_hide_stuff.py"""
 import asyncio, json, os, sys
 from playwright.async_api import async_playwright
+from plan_steps import plan_form, plan_ready
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get("HIDE_SHOTS", "/tmp/hide-shots"); os.makedirs(OUT, exist_ok=True)
@@ -12,6 +13,9 @@ NAMES = ["Gull Rock", "Tin Can Reef"]
 MARKS = [{"id": "m1", "name": NAMES[0], "lat": 32.861, "lon": -117.402, "type": "reef", "t": "2026-09-01T15:00:00Z"}, {"id": "m2", "name": NAMES[1], "lat": 32.705, "lon": -117.331, "type": "reef", "t": "2026-09-02T15:00:00Z"}]
 LOG = [{"id": "k1", "v": 1, "t": "2026-12-09T15:10:00Z", "lat": 32.861, "lon": -117.402, "src": "gps", "species": "Yellowtail", "count": 3, "kept": "kept", "size": None, "bait": "Sardine", "method": "Drift", "notes": "", "photo": None,
         "cond": {"live": True, "spot": {"n": NAMES[0], "nm": 0.2}}}]
+EDGE = {"id": "m3", "name": "Old Kelp Edge", "lat": 32.69123, "lon": -117.26789, "type": "kelp", "t": "2026-09-03T15:00:00Z"}   # invented, off Point Loma: what Trip Plan offers for calico bass
+CALICO = [{"id": f"c{i}", "v": 1, "t": f"2026-11-{10 + i}T15:00:00Z", "lat": 32.6912 + i * .0002, "lon": -117.2671, "species": "Calico bass", "count": 2, "kept": "released", "bait": "Swimbait",
+           "cond": {"sst": {"f": 58 + i}, "cur": {"word": "Downhill"}, "tide": {"rising": True, "ft": 3.1}, "sun": {"phase": "dawn"}}} for i in range(1, 5)]
 SEED = """async es => { const db = await new Promise((res, rej) => { const r = indexedDB.open('sfc', 1);
   r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains('log')) d.createObjectStore('log', { keyPath: 'id' }); if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos'); };
   r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -32,16 +36,17 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
 
-        async def page(hide=True, vp=(390, 844), extra="", **state):
-            ctx = await b.new_context(viewport={"width": vp[0], "height": vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles", service_workers="block")
-            seed = {"sfc.test": "1", "sfc.state": json.dumps({"port": 2, "screen": "day", "hide": hide, **state}), "sfc.portSet": "1", "sfc.tipsSeen": "1", "sfc.ver": '"9.9.9"', "sfc.lastBackup": str(FIX), "sfc.marks": json.dumps(MARKS)}
+        async def page(hide=True, vp=(390, 844), extra="", marks=MARKS, log=LOG, at=None, **state):
+            ctx = await b.new_context(viewport={"width": vp[0], "height": vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles", service_workers="block", bypass_csp=True)
+            seed = {"sfc.test": "1", "sfc.state": json.dumps({"port": 2, "screen": "day", "hide": hide, **state}), "sfc.portSet": "1", "sfc.tipsSeen": "1", "sfc.ver": '"9.9.9"', "sfc.lastBackup": str(FIX), "sfc.marks": json.dumps(marks)}
+            if at: await ctx.grant_permissions(["geolocation"]); await ctx.set_geolocation({"latitude": at[0], "longitude": at[1], "accuracy": 5})
             await ctx.add_init_script(f"try {{ if (!localStorage.getItem('sfc.test')) for (const [k, v] of Object.entries({json.dumps(seed)})) localStorage.setItem(k, v); }} catch (e) {{}}" + extra)
-            pg = await ctx.new_page(); pg.errs, pg.out = [], []; patient.limit(pg, 8000); pg.on("pageerror", lambda e: pg.errs.append(str(e)[:200])); await pg.clock.set_system_time(FIX)
+            pg = await ctx.new_page(); pg.errs, pg.out = [], []; patient.limit(pg, 8000); pg.on("pageerror", lambda e: pg.errs.append(str(e)[:200])); await pg.clock.set_system_time(FIX / 1000)
             def gate(r):
                 if r.request.url.startswith(BASE): return r.continue_()
                 pg.out.append(r.request.url[:200]); return r.abort()
             await pg.route("**/*", gate); await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
-            await pg.evaluate(SEED, LOG); await restart(pg); return ctx, pg
+            await pg.evaluate(SEED, log); await restart(pg); return ctx, pg
 
         async def restart(pg): await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1000)
         async def tap(pg, sel, ms=700): await pg.click(sel); await pg.wait_for_timeout(ms)
@@ -50,7 +55,7 @@ async def main():
             await tap(pg, "#tiles [data-go=log]" if await pg.is_visible("#home") else "#hbar [data-bar=log]", 900)
         async def view(pg, v): await tap(pg, f".hlogtabs [data-lt={v}]", 900)
         good = lambda x: len(x["b"]) == 1 and x["b"][0]["h"] >= 44 and x["b"][0]["on"] and not x["b"][0]["out"]
-        bare = lambda x: not any(n in x["text"] for n in NAMES) and "Yellowtail" not in x["text"]
+        bare = lambda x: not any(n.lower() in x["text"].lower() for n in [*NAMES, "Yellowtail"])
         VIEWS = {"catches": ("#hlog", "Yellowtail"), "patterns": ("#hlogPat", "Yellowtail"), "spots": ("#hlogSpots", NAMES[1])}
 
         # the way a tester does it: hide in Routes, tracks and more, restart, then look for the way back
@@ -87,6 +92,53 @@ async def main():
         # a log the phone can't read, with things hidden: My spots still has the way back
         ctx, pg = await page(extra="const _o = IDBFactory.prototype.open; IDBFactory.prototype.open = function (n, ...a) { if (n === 'sfc' && localStorage.getItem('t.nolog')) throw new Error('blocked'); return _o.call(this, n, ...a); };")
         await pg.evaluate("localStorage.setItem('t.nolog', '1')"); await restart(pg); await openlog(pg); await view(pg, "spots"); x = await pg.evaluate(LOOK, "#hlogSpots"); check("6_with_an_unreadable_log_the_button_is_there", good(x) and "Can’t read" in x["text"], x); await ctx.close()
+        # what else could name or count hidden things (GPT's review, Dec 27). Each is looked at with things showing first, so the check can't pass on an empty screen
+        async def hide(pg): await pg.evaluate("document.querySelector('#hideBtn').click()"); await pg.wait_for_timeout(700)
+        words = lambda pg, sel: pg.evaluate("s => (e => e ? e.innerText.replace(/\\s+/g, ' ') : '')(document.querySelector(s))", sel)
+        at = (MARKS[0]["lat"], MARKS[0]["lon"])
+        for on in (False, True):   # a catch logged on top of a saved spot
+            ctx, pg = await page(hide=on, at=at); await openlog(pg); await pg.evaluate("document.querySelector('#hlogNew').click()"); await pg.wait_for_selector("#lfPos:visible"); await pg.wait_for_timeout(2500); x = await words(pg, "#lfPos")
+            check(f"8_the_forms_place_{'does_not_name' if on else 'names'}_the_spot_it_is_at", "32°" in x and ("At " + NAMES[0] in x) is not on and (not on or NAMES[0] not in x), x); await ctx.close()
+
+        # Trip Plan: your spots, your catches and your pattern
+        ctx, pg = await page(hide=False, marks=[EDGE], log=CALICO, port=0); made = "document.querySelector('#planOut').textContent.replace(/\\s+/g, ' ')"; stamp = "sfcT.plan.stamp()"
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(300); await pg.select_option("#port2", label="Point Loma"); await pg.evaluate("document.querySelector('.tabs [data-tab=trip]').click()"); await pg.wait_for_timeout(500)
+        await plan_form(pg); await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15"); n = await pg.evaluate(stamp); await pg.click("#planGo"); await plan_ready(pg, n); await pg.wait_for_timeout(800)
+        own = "(() => { const g = document.querySelector('#planFish optgroup'); return g ? g.label : ''; })()"; x = await pg.evaluate(made)
+        check("9_the_plan_uses_your_spots_and_log_when_they_show", EDGE["name"] in x and "From your log (8 fish)" in x and await pg.evaluate(own) == "In your log" and "Hide my stuff" not in x, x[:600])
+        n = await pg.evaluate(stamp); await hide(pg)
+        try: await plan_ready(pg, n, 20000)
+        except Exception: pass   # (no new plan: the checks below say so)
+        await pg.wait_for_timeout(800); x = await pg.evaluate(made); await pg.screenshot(path=f"{OUT}/plan-hidden.png")
+        check("9_hidden_the_plan_is_made_again_without_them", "Calico bass" in x and EDGE["name"] not in x and "· your spot" not in x and "From your log" not in x, [x[max(0, x.find(k) - 200):x.find(k) + 200] for k in (EDGE["name"], "· your spot", "From your log") if k in x] or x[:300])
+        check("9_and_it_says_so_and_where_the_way_back_is", "Hide my stuff is on, so your spots and catches aren’t in this plan. The Log book has Show my stuff." in x, x[:900])
+        check("9_the_fish_list_does_not_say_what_you_caught", await pg.evaluate(own) != "In your log" and await pg.evaluate("document.querySelector('#planFish').value") == "Calico bass", await pg.evaluate(own))
+        n = await pg.evaluate(stamp); await hide(pg)   # the same button shows them again
+        try: await plan_ready(pg, n, 20000)
+        except Exception: pass
+        await pg.wait_for_timeout(800); x = await pg.evaluate(made); check("9_shown_again_the_plan_has_them_back", EDGE["name"] in x and "From your log (8 fish)" in x and "Hide my stuff" not in x, x[:600]); check("9_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        # Go To set to a saved spot: guidance goes on, its name doesn't show, also after a restart
+        ctx, pg = await page(hide=False, at=(32.80, -117.38), extra="if (!localStorage.getItem('t.nav')) { localStorage.setItem('t.nav', '1'); localStorage.setItem('sfc.navTo', JSON.stringify({ lat: %s, lon: %s, name: %s })); }" % (*at, json.dumps(NAMES[0])))
+        await pg.wait_for_timeout(1500); x = await pg.evaluate("document.querySelector('#navName').textContent"); check("10_go_to_names_the_spot_when_it_shows", x == NAMES[0], x)
+        bar = "[document.querySelector('#navName').textContent, document.querySelector('#navbar').innerText.replace(/\\s+/g, ' '), [...document.querySelectorAll('[aria-label^=\"Show Go To\"]')].map(e => e.getAttribute('aria-label')).join()]"
+        await hide(pg); x = await pg.evaluate(bar); check("10_hidden_go_to_says_your_spot", x[0] == "Your spot" and NAMES[0] not in " ".join(x) and "nm" in x[1].lower(), x)
+        await restart(pg); await pg.wait_for_timeout(1500); x = await pg.evaluate(bar); check("10_also_after_a_restart", x[0] == "Your spot" and NAMES[0] not in " ".join(x) and "nm" in x[1].lower(), x)
+        await hide(pg); x = await pg.evaluate(bar); check("10_shown_again_the_name_is_back", x[0] == NAMES[0], x); check("10_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        # Backup and the chartplotter file count nothing; a catch's own page doesn't open it
+        for on in (False, True):
+            ctx, pg = await page(hide=on); await openlog(pg); await pg.evaluate("document.querySelector('#hlogBackup').click()"); await pg.wait_for_timeout(900); x = await words(pg, "#hlogIO")
+            if on: check("11_hidden_backup_counts_nothing_but_holds_everything", "back up everything" in x.lower() and "A backup holds everything, also what’s hidden." in x and "1 catch" not in x and "2 spots" not in x, x)
+            else: check("11_backup_says_what_it_holds", "1 catch" in x and "2 spots" in x, x)
+            await pg.evaluate("document.querySelector('#gpxBtn').click()"); await pg.wait_for_timeout(300); x = await pg.evaluate("document.querySelector('#plotWhat').textContent"); check(f"11_the_chartplotter_file_{'does_not_count' if on else 'counts'}", ("2 spots" in x) is not on and x.startswith("One file with"), x); await ctx.close()
+        ctx, pg = await page(hide=False); await openlog(pg); await tap(pg, "#hlogMain .hlrow", 700)
+        x = await words(pg, "#hlogDetail"); check("12_a_catchs_page_shows_it", "yellowtail" in x.lower(), x[:300]); await hide(pg); x = await pg.evaluate(LOOK, "#hlogDetail"); check("12_hidden_its_page_says_so_with_the_button", good(x) and bare(x) and "Nothing was deleted" in x["text"], x)
+        await restart(pg); await pg.wait_for_timeout(1500); x = await words(pg, "#hlog"); check("12_and_after_a_restart_there", bare({"text": x}) and "Nothing was deleted" in x, x[:300]); check("12_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        # the older lists, behind Routes, tracks and more
+        ctx, pg = await page(); x = await pg.evaluate("['#markList', '#routeList', '#trackList', '#logList'].map(s => document.querySelector(s).textContent)"); check("13_the_older_lists_say_nothing_was_deleted", all("Hidden. Nothing was deleted." in t and "Show my stuff" in t for t in x), x); await ctx.close()
+
         # Trip Plan's warning times: the app never says "safe" (Kyle), and the margin is an hour
         src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "app.js")).read()
         check("7_the_trip_plan_says_1_hour_margin", "safety margin" not in src and src.count("Within your 1-hour margin") == 2, src.count("Within your 1-hour margin"))
