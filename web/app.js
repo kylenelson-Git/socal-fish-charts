@@ -650,7 +650,8 @@ keptNow();
 function hideRead() { const h = (store.get('state', null) || {}).hide; if (typeof h !== 'boolean' || h === !!S.hide || JSON.stringify(S.hide) !== keptS.hide) return false; S.hide = h; keptS.hide = JSON.stringify(h); return true; }
 const save = () => {
   if (hideRead()) setTimeout(hideShow, 0);
-  store.set('state', { ...S, ...store.get('state', {}), ...Object.fromEntries(Object.entries(S).filter(([k, v]) => JSON.stringify(v) !== keptS[k])) }); keptNow();
+  const ok = store.set('state', { ...S, ...store.get('state', {}), ...Object.fromEntries(Object.entries(S).filter(([k, v]) => JSON.stringify(v) !== keptS[k])) });
+  if (ok) keptNow(); return ok;   // (a full phone: what was changed is still to be written, with the next save that fits)
 };
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }
 if (S.tone === 'dark') { S.tone = 'gray'; save(); }   // v0.15.3: Dark gray is gone (Settings › Night darkens the whole app)   // v0.7: gray was only ever the default; dark was a choice, so it stays
