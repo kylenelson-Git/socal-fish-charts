@@ -222,21 +222,24 @@ def assess(now, files):
 
     stamps = lanes.read_stamps(json.dumps(files.get("stamps")), now)
     built = when((stamps or {}).get("built"))
-    if built is None: return {"site": None}, set(), {}
     # the paid app's private copy, by its own word, as old as its build (or, not asked, by the last save that worked: a build that never tries to save
     # isn't a failed one). It can't be newer than the last build, so an old one is only news when there has been a build since. Also out once two tries in a
     # row have failed, since the last that worked (or the oldest failure seen).
     copy, tried, closed = files.get("copy"), files.get("saves") or [], files.get("open") is not None
+    last = when((lanes.read_stamps(json.dumps(files["open"]), now) or {}).get("built")) if closed else built
+    twice = len(tried) > 1 and not tried[0]["ok"] and not tried[1]["ok"]
+    if built is None:   # (closed, builds going on and none of them saved: the storage or its key is out, not the site)
+        gone = closed and twice and last is not None and (now - last).total_seconds() / 3600 <= SOURCES["site"]["limit"]
+        return {"copy": when(tried[-1]["at"])} if gone else {"site": None}, set(), {}
     held = min((t for t in (when(copy.get("saved")), when(copy.get("built"))) if t), default=None) if isinstance(copy, dict) and when(copy.get("saved")) else None
     old = held or (next((when(x["at"]) for x in tried if x["ok"]), None) if files.get("saving") else None)
-    last = when((lanes.read_stamps(json.dumps(files["open"]), now) or {}).get("built")) if closed else built
     judge("copy", old)
     if old is None and tried and tried[0]["ok"]: ok.add("copy")
     if "copy" in bad and (last is None or last - old <= dt.timedelta(hours=1)): del bad["copy"]
     elif "copy" in bad and closed: return bad, set(), {}   # (builds go on, and all else here is read from that old copy)
     if tried and not tried[0]["ok"]:
         ok.discard("copy")
-        if len(tried) > 1 and not tried[1]["ok"]: bad["copy"] = held or when(tried[-1]["at"])
+        if twice: bad["copy"] = held or when(tried[-1]["at"])
     copy = bad.pop("copy", None) if "copy" in bad else False   # (said beside the others, not when the site itself is out)
     judge("site", built)
     if "site" in bad: return bad, set(), {}

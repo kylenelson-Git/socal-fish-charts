@@ -526,6 +526,8 @@ b, _, _ = aged({'saved': ago(6)}, stamps=was, open=good()['stamps']); check('L7b
 b, _, _ = aged({'saved': ago(6)}, stamps=was, open=was); check('L7c. closed, and no build for hours: the site', set(b) == {'site'}, b)
 b, ok, _ = aged({'saved': ago(4.4)}, stamps={**good()['stamps'], 'built': ago(4.5)}); check('L7d. builds held up for over 4 hours by a release: nothing is said of the copy, and it isn\'t called working', 'copy' not in b and 'copy' not in ok, (b, ok))
 b, _, _ = aged({'saved': ago(.2), 'built': ago(8)}); check('L7e. an old build saved only now, by hand: as old as the build', b == {'copy': NOW - dt.timedelta(hours=8)}, b)
+b, _, _ = aged({}, 'failed', 'failed', 'saved', stamps=None, open=good()['stamps']); check('L7f. closed, the storage can\'t be read and two saves have failed, while builds go on: it is the copy that stopped, not the site', b == {'copy': NOW - dt.timedelta(minutes=85)}, b)
+check('L7g. closed, nothing to read here or there, or saves that work: the site can\'t be read', all(set(aged({}, *k, stamps=None, open=o)[0]) == {'site'} for k, o in ((('failed', 'failed', 'saved'), {}), (('failed', 'failed', 'saved'), was), (('saved',), good()['stamps']))))
 b, ok, _ = aged(None, 'off', 'off', 'off', 'off', 'off', 'off', 'off', 'saved', saving=False); check('L5b. saving was switched off on purpose: no message about it', 'copy' not in b, b)
 f = good(); f['stamps']['feeds']['chart'] = ago(40); b, ok, _ = watch.assess(NOW, {**f, 'copy': {'saved': ago(.2)}})
 check('L8. a copy saved minutes ago with a chart from two days back: the chart is said, the copy isn\'t', 'chart' in b and 'copy' in ok, (b, ok))
