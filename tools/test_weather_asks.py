@@ -522,6 +522,19 @@ async def stuck(ctx):   # requests that never answer
     await expect(pg, "Refresh ends after a minute though the harbor was changed under it", "!w.busy && !document.querySelector('[data-refresh].spin')")
 
 
+async def plan_waits(ctx):   # Make my plan with the forecast answers held up: after 20 seconds it goes on with the saved one, and a late answer is still kept
+    pg = await ready(ctx)
+    for name, wind in (("", 33), (" with the address to look up again", 34)):
+        await pg.evaluate("""([gone, wind]) => { const f=fc(); f.at-=4*36e5; w.store.set(key,f); window.wasAt=f.at; if (gone) localStorage.removeItem('sfc.fcgridAt.'+pos);
+          net.hold=['gridpoints','points']; net.wind=wind; window.plan=null; void w.planForecast(w.ports[2]).then(x=>{plan=x||'none'}); }""", [bool(name), wind])
+        await pg.clock.run_for(19000)
+        await expect(pg, "a plan waits for a new forecast" + name, "plan===null")
+        await pg.clock.run_for(1500)
+        await expect(pg, "for 20 seconds, then the saved one does" + name, "plan && plan.at===wasAt && plan.wind.length>0")
+        await pg.evaluate("net.release()")
+        await expect(pg, "and the late answer is kept" + name, f"fc().at>wasAt && fc().wind[0][2]==={wind}*1.852")
+
+
 async def words(ctx):
     pg = await ready(ctx)
     await pg.evaluate("net.status.gridpoints=500;w.loadForecast(true)")
@@ -536,7 +549,7 @@ async def main():
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
         for scenario, *args in [(sharing,), (timing,), (warnings,), (retry, 403), (retry, 429),
-                                (paused,), (limits,), (clocks,), (addresses,), (age,), (normal,), (weak,), (late_address,), (stuck,), (words,)]:
+                                (paused,), (limits,), (clocks,), (addresses,), (age,), (normal,), (weak,), (late_address,), (stuck,), (plan_waits,), (words,)]:
             ctx = await browser.new_context(service_workers="block", timezone_id="America/Los_Angeles",
                                             viewport={"width": 390, "height": 844}, is_mobile=True)
             await ctx.route("**/*", route)

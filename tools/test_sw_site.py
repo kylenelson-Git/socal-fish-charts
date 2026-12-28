@@ -61,6 +61,7 @@ class Site:   # one site: `say` changes answers, path -> (status, type, body, he
         if p.startswith("/api/") or p == "/switches.json" or p.startswith("/data/other/"): return 200, "application/json", json.dumps({"n": len(s.asked)}).encode(), {}
         if p == "/sw.js":
             t = free(p)[2].decode().replace('CALM = 8000', 'CALM = 1500').replace(LINE, f"const SITE = {json.dumps({'build': s.build, 'files': EXTRA, 'skip': SKIP})};");
+            t = re.sub(r"^const SUMS = \{.*\};$", SUMS, t, flags=re.M)   # (the packed code can carry the real files' checksums; this site's own come below)
             for x, y in s.swap: assert t.count(x) == 1, x; t = t.replace(x, y)
             t = t.replace(SUMS, "const SUMS = " + json.dumps({f: hashlib.sha256(s.usual("/" + f)[2]).hexdigest() for f in ("app.js", "home.js", "app.css")}) + ";") if s.sums else t; r = 200, "text/javascript", t.encode(), {}
             if s.after: s.build, s.after = s.after, None

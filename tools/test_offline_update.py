@@ -18,6 +18,7 @@ CODE = ['index.html', 'app.css', 'app.js', 'depth.js', 'relief.js', 'depthwork.j
 def release(f, n):
     """One of the app's files as release n would have it: its own numbers, and a mark that says which release it is from."""
     t = read(f)
+    if f == 'sw.js': t = re.sub(r'^const SUMS = \{.*\};$', 'const SUMS = {};', t, flags=re.M)   # (the packed code can carry the real files' checksums; these files are marked)
     if f == 'sw.js': return re.sub(r"const APP = '[\d.]+'", f"const APP = '0.{n}.0'", re.sub(r'sfc-shell-v\d+', f'sfc-shell-v{n}', t)).replace('CALM = 8000', 'CALM = 1500').encode()   # (the check that waits for a quiet moment waits less here)
     if f == 'app.js':   # (the app registers its worker only over https; this server has none)
         t, a = re.subn(r"""(\bVERSION ?= ?["'])[\d.]+""", rf'\g<1>0.{n}.0', t, count=1); t, b = re.subn(r"""location\.protocol ?=== ?["']https:["']""", 'true', t); assert a and b, (a, b)

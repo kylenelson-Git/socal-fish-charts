@@ -5604,7 +5604,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
 async function planForecast(port) {   // the same NWS forecast the Today tab shows; fetched again if it's over 3 hours old
   const p = harborPoint(3, port); if (!p) return null;
   const key = `fc.${p.lat},${p.lng}`; let f = fcSaved(key);
-  if (!f || !under(f.at, 3 * 3600e3)) f = await loadForecast(true, port) || fcSaved(key);
+  if (!f || !under(f.at, 3 * 3600e3)) f = await Promise.race([loadForecast(true, port), nap(20e3)]) || fcSaved(key);   // (no new one in 20 s: the plan goes on with what's saved)
   return f;
 }
 // a range in the planner's words: "6–9", and one number when its two ends are the same ("wind 8 kn", never "8–8 kn")
