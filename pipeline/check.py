@@ -35,6 +35,13 @@ def grid_f(t, g, lat, lon, f0=55, step=0.1):
     return s / w if w > 0.35 else None
 
 
+def chart_day(d):
+    """(built without the sharp map, the newest satellite day the chart was built from): the sharp map's, or, in a build without it
+    (SFC_BLEND_FALLBACK), the blend's. A chart with neither has no day, and never passes."""
+    blend = d["stats"].get("src") == "blend" and not d["sdays"]
+    return blend, d["sdays"][-1] if d["sdays"] else d["stats"].get("blendDay") if blend else None
+
+
 def check_app(d, live=False):
     bad = [f"missing {k}" for k in ("built", "grid", "temp", "range", "buoys", "stats", "headline", "sdays", "days", "land") if k not in d]
     if bad: return bad
@@ -67,12 +74,11 @@ def check_app(d, live=False):
     miss = [(abs(m - b24(b)), b["id"]) for b in d["buoys"] if b.get("used") and isinstance(b24(b), (int, float)) for m in [grid_f(read[0], g, b["lat"], b["lon"], read[1], read[2])] if m is not None]
     if len(miss) < 3: bad.append(f"only {len(miss)} of the buoys sit on the published map")
     elif sum(x for x, _ in miss) / len(miss) > 1.0: bad.append(f"published map misses its buoys by {sum(x for x, _ in miss) / len(miss):.1f}°F on average (limit 1.0); worst is {max(miss)[1]} at {max(miss)[0]:.1f}°F")
-    # The newest satellite day the chart was built from: the sharp map's, or, in a build without it (SFC_BLEND_FALLBACK), the blend's.
-    # Same limits either way; a chart with neither never passes.
-    blend = d["stats"].get("src") == "blend" and not d["sdays"]
-    newest = d["sdays"][-1] if d["sdays"] else d["stats"].get("blendDay") if blend else None
+    # The newest satellite day, 7 days old at most for a new chart. The live site's own has no age limit (plans/old-chart.md): it is on the site
+    # whether or not this run publishes, and refusing it stopped the buoys, wind and everything else too. The app says its age.
+    blend, newest = chart_day(d)
     if not isinstance(newest, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", newest): bad.append("no satellite day")
-    elif hours_old(newest + "T12:00") > 24 * (10 if live else 7): bad.append(f"newest {'blend' if blend else 'satellite'} day is {newest}")
+    elif hours_old(newest + "T12:00") > 24 * 7 and not live: bad.append(f"newest {'blend' if blend else 'satellite'} day is {newest}")
     if blend and (d["stats"].get("fromSharp") or d.get("brk")): bad.append("a chart without the sharp map claims a sharp day or breaks")
     if not live and hours_old(d["built"]) > 6: bad.append(f"built {d['built']}, too old for a fresh build")
     return bad
@@ -300,6 +306,13 @@ def check_landings(d, live=False):
     return bad
 
 
+def resumed(new, old):
+    """The fish counts are on (landings.py's new file isn't marked paused) while the live copy is still a paused one."""
+    if not isinstance(new, dict) or new.get("paused") is True: return False
+    try: return json.loads(old).get("paused") is True
+    except Exception: return False  # noqa: BLE001  (no copy, or not one that can be read)
+
+
 def live_copy(name):
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" not in repo: return None
@@ -472,6 +485,11 @@ def main():
             if got: warn(f"wind.json: restored the last good copy ({got[0]}, built {got[1]})"); continue
             os.remove(path); warn("wind.json: no good copy to restore (cache copy or live site): left out of this update; the app goes without the wind forecast until a good copy arrives"); continue
         old = live_copy(name)
+        if name == "landings.json" and resumed(current, old):   # the counts are on again: "paused" is never put back
+            try: fine = not fn(current, live=True)
+            except Exception: fine = False  # noqa: BLE001
+            if fine: warn("landings.json: the fish counts are on again but have nothing new: the last counts go out with their dates, no longer marked paused"); continue
+            old = None
         if name == "currents.json":
             try: previous = json.loads(old) if old else {}
             except (ValueError, RecursionError): previous = {}
@@ -497,7 +515,10 @@ def main():
         if old_ok:
             with open(path, "wb") as out: out.write(old)
             warn(f"{name}: kept the last good copy from the live site")
-            if name == "app.json": live_chart = True; open("gate_kept_app", "w").write("1")   # heads.py then says the chart isn't from this run
+            if name == "app.json":
+                live_chart = True; open("gate_kept_app", "w").write("1")   # heads.py then says the chart isn't from this run
+                day = chart_day(json.loads(old))[1]; days = hours_old(day + "T12:00") / 24
+                if days > 10: warn(f"app.json: the chart's newest satellite day is {day}, {days:.0f} days old. It stays up with its age, and everything else in this update goes out")
         elif required: stop = True; warn(f"{name}: no good copy on the live site either. Nothing is published this run: the live site keeps what it has")   # v0.18.4: was "publishing the new one anyway"
         else: os.remove(path); warn(f"{name}: left out of this update; the app hides it until a good copy arrives")
     if live_chart and not dry and not stop and os.environ.get("SFC_LANE") not in ("quick", "hourly"): history_with_live_chart(refused=os.path.exists("gate_kept_app"))   # (those lanes took both files from the live site already: lanes.py)

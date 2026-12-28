@@ -83,4 +83,36 @@ r = gate(REFUSED, own=OWN, live_app=None); ck('no good chart at all: the build s
 for lane in ('quick', 'hourly'):   # lanes.py carried both files already, or found that the live site has no history.json
     for own in (LIVE, None):
         r = gate(raws['app.json'], own=own, lane=lane, hours=7); ck(f'{lane} lane: what lanes.py carried stays, not asked for again', r[0] == own and r[4] == raws['app.json'] and r[1:4] == (0, [], 0), short(r))
+# An old chart never stops the rest (Dec 28, 2026, plans/old-chart.md): past ten days without a new satellite day the live chart was refused, and buoys, wind and fish counts stopped with it
+FIX = os.path.join(ROOT, 'tools', 'fixtures', 'data-2026-12-11'); day = lambda n: (BUILT - dt.timedelta(days=n)).strftime('%Y-%m-%d')
+def aged(n, **more):   # a chart like the live one whose newest satellite day is n days before the update
+    move = (dt.date.fromisoformat(APP['sdays'][-1]) - dt.date.fromisoformat(day(n))).days
+    return {**APP, 'sdays': [(dt.date.fromisoformat(x) - dt.timedelta(days=move)).isoformat() for x in APP['sdays']], 'built': (BUILT - dt.timedelta(days=n - 2)).strftime('%Y-%m-%dT%H:%MZ'), **more}
+def rest(app, live_app, lane='full', failed=False, now=None):
+    """check.py's main() on an update with buoy readings beside the chart: (exit code, the chart as it goes out, the buoys as they go out or None, the log, gate_kept_app made)"""
+    said, cwd, code = io.StringIO(), os.getcwd(), 0; now = now or pack({**json.load(open(f'{FIX}/now.json')), 'built': BUILT.isoformat()})
+    with tempfile.TemporaryDirectory() as t:
+        os.makedirs(f'{t}/pipeline'); os.makedirs(f'{t}/web/data')
+        for n, b in (('app.json', app), ('now.json', now)): open(f'{t}/web/data/{n}', 'wb').write(b)
+        if failed: open(f'{t}/pipeline/build_failed', 'w').close()
+        os.chdir(f'{t}/pipeline')
+        try:
+            with patch.object(check, 'live_copy', lambda n: {'app.json': live_app}.get(n)), patch.object(check, 'NOW', BUILT), patch.object(sys, 'argv', ['check.py']), \
+                 patch.dict(os.environ, {'SFC_LANE': lane, 'GITHUB_ACTIONS': 'true'}), contextlib.redirect_stdout(said):
+                try: check.main()
+                except SystemExit as e: code = e.code
+        finally: os.chdir(cwd)
+        b = f'{t}/web/data/now.json'; return code, open(f'{t}/web/data/app.json', 'rb').read(), open(b, 'rb').read() if os.path.exists(b) else None, said.getvalue(), os.path.exists(f'{t}/pipeline/gate_kept_app'), now
+brief = lambda r: (r[0], len(r[1]), r[2] and len(r[2]), r[3][-300:])
+for n in (9, 11, 12, 40):
+    old = pack(aged(n))
+    for how, a in (('the build failed', dict(app=old, failed=True)), ('the new chart was refused', dict(app=REFUSED)), ('an hourly update', dict(app=old, lane='hourly')), ('a buoys-only update', dict(app=old, lane='quick'))):
+        r = rest(live_app=old, **a); ck(f'{how}, the live chart is {n} days old: it goes out byte for byte and the buoys with it', r[0] == 0 and r[1] == old and r[2] == r[5] and r[4], brief(r))
+        told = [l for l in r[3].splitlines() if l.startswith('::warning::') and day(n) in l and 'days old' in l]; ck(f'{how}, {n} days old: past ten days one warning names the chart\'s day', len(told) == (n > 10), told)
+for what, live in (('not to be had', None), ('cut short', pack(aged(12))[:9000]), ('a web page', b'<html>404</html>'), ('missing half its grid', pack(aged(12, temp=APP['temp'][:4003]))), ('without a satellite day', pack(aged(12, sdays=[]))),
+                   ('from an impossible day', pack(aged(12, sdays=['soon']))), ('off its buoys', pack(aged(12, stats={**APP['stats'], 'loo': 2.36})))):
+    r = rest(pack(aged(12)), live, failed=True); ck(f'the live chart is {what}: still nothing is published', r[0] == 1, brief(r))
+r = rest(pack(aged(8, built=BUILT.strftime('%Y-%m-%dT%H:%MZ'))), pack(aged(3))); ck('a new chart is still held to 7 days', r[0] == 0 and r[1] == pack(aged(3)) and r[4], brief(r))
+blend = lambda n: pack(aged(n, sdays=[], stats={**{k: v for k, v in APP['stats'].items() if k != 'fromSharp'}, 'src': 'blend', 'blendDay': day(n)}, brk=[]))
+r = rest(blend(12), blend(12), failed=True); ck('a chart from the blend alone, 12 days old: the same', r[0] == 0 and r[1] == blend(12) and r[2] == r[5], brief(r))
 print('ALL PASS' if not fails else f'FAIL {fails}'); sys.exit(1 if fails else 0)

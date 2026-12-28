@@ -582,8 +582,8 @@ Where a page is about another service than the one we call, applying it is our i
 
 The chart is built from NOAA's sharp 2 km map (ACSPO L3S), NASA's gap-free MUR blend and the buoys. When the sharp map doesn't
 download, `pipeline/fetch.py` uses its last good copy for up to 72 hours (as always). Past that, with the switch off, the build
-stops: the site keeps its last chart ("Today's chart couldn't be built"), and ten days after the newest sharp day the publish
-check stops every deploy, live buoys, wind and currents included. With the switch on, the chart is built from the blend and the
+stops: the site keeps its last chart ("Today's chart couldn't be built") with its age, for as long as it takes, while live buoys, wind
+and currents go on updating (`plans/old-chart.md`; before Dec 28, 2026, ten days stopped them too). With the switch on, the chart is built from the blend and the
 buoys alone and says so everywhere.
 
 **A sharp map that downloads but is nearly all cloud** (under 30 clear pixels in the box on the day the chart would be from, Dec 26,

@@ -27,6 +27,7 @@ CASES = (   # name, chart, the phone's saved copy?, old?, how the map's line sta
     ("two_days_with_only_the_water_color_down", chart("2026-12-09", heads=[COLOR]), False, True, "Temps Dec 9, 2 days old: satellites tuned to"),
     ("two_days_with_only_the_gap_free_blend_down", chart("2026-12-09", heads=[MISSED]), False, True, "Temps Dec 9, 2 days old: satellites tuned to"),
     ("three_days_and_the_chart_couldnt_be_built", chart("2026-12-08", built=60, heads=[FAILED]), False, True, "Temps Dec 8, 3 days old. Today’s chart couldn’t be built"),
+    ("two_weeks_and_the_chart_couldnt_be_built", chart("2026-11-27", built=12 * 24, heads=[FAILED]), False, True, "Temps Nov 27, 14 days old. Today’s chart couldn’t be built"),   # it goes out again however old (plans/old-chart.md), and says so
     ("yesterday_but_the_phone_cant_tell", chart("2026-12-10", built=30), True, True, "Temps Dec 10, 1 day old. This phone couldn’t check"))
 fails, passes = [], 0
 def check(name, ok, info=None):
@@ -64,7 +65,7 @@ async def main():
             plan = await pg.evaluate("document.querySelector('[data-card=chart] .hcsub').classList.contains('old')"); app = {"stats": {}}; change(app)
             check(f"{name}: home_the_map_and_plan_say_{'old' if old else 'not_old'}", r["old"] == line["warn"] == plan == old and not errs, [r, line, plan])
             check(f"{name}: the_maps_line_has_the_day_and_whose_map_it_is", re.sub(r"^\W+", "", line["t"]).startswith(starts), line["t"][:200])
-            check(f"{name}: the_label_at_the_top_has_the_day_and_is_yellow_from_three_days_or_when_it_cant_tell", ("days old" in top["t"]) == (old and "1 day" not in starts) and re.search(r"Dec \d+", starts)[0] in top["t"] and top["yellow"] == ("3 days" in starts or saved) and top["sign"] == bool(app["heads"] or top["yellow"]), top)
+            check(f"{name}: the_label_at_the_top_has_the_day_and_is_yellow_from_three_days_or_when_it_cant_tell", ("days old" in top["t"]) == (old and "1 day" not in starts) and re.search(r"(Nov|Dec) \d+", starts)[0] in top["t"] and top["yellow"] == bool(re.search(r"\b(3|14) days", starts) or saved) and top["sign"] == bool(app["heads"] or top["yellow"]), top)
             told = sum(h in line["t"] for h in app["heads"]); left = len(app["heads"]) - told   # what the line doesn't say itself, it counts
             check(f"{name}: the_line_counts_only_what_it_leaves_out", re.findall(r"\((\d+) more in Plan\)", line["t"]) == ([str(left)] if told and left else []), line["t"])
             check(f"{name}: plan_lists_every_feeds_trouble", all(h in r["heads"] for h in app["heads"]), r["heads"]); await ctx.close()

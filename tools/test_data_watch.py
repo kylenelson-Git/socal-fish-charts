@@ -406,7 +406,8 @@ check('G12e. paused after the message: nothing more is said, and it isn\'t calle
 f = good(); few(f, 'waveT', 2); b, ok, how = watch.assess(NOW, f)
 check('G13. few buoys: the title and the text say few, not missing', 'few' in watch.title(['buoys'], b, how) and '2 with waves' in watch.words(['buoys'], b, NOW, how) and 'missing' not in watch.title(['buoys'], b, how), (watch.title(['buoys'], b, how)))
 check('G13b. few buoys: it says one more message can follow', 'unless' in watch.words(['buoys'], b, NOW, how) and 'unless' not in watch.words(['wind'], {'wind': NOW}, NOW))
-check('G14. the ones that stop every build after ten days say so', all('Ten days' in watch.SOURCES[k]['then'] for k in ('chart', 'blend', 'tuning')))
+check('G14. an old chart stops nothing else, and the ones that hold the chart back say so', all('hold up the rest' in watch.SOURCES[k]['then'] for k in ('chart', 'blend', 'tuning'))
+      and not any(re.search(r'ten days|no build can publish', v, re.I) for s in watch.SOURCES.values() for v in s.values() if isinstance(v, str)), [watch.SOURCES[k]['then'] for k in ('chart', 'blend', 'tuning')])
 check('G7. none of the words the app avoids, no @ that GitHub would turn into a notice, no raw server text', not re.search(r'\b(no-go|go fishing|safe)\b|@|http://|erddap|404', allt, re.I), re.findall(r'\b(no-go|go fishing|safe)\b|@|http://|erddap|404', allt, re.I))
 check('G8. no old product name', not re.search(r'\bscb\b', allt, re.I))
 

@@ -44,9 +44,9 @@ only this pipeline reads the count sites. Any later app must read that file too 
   Without this, a pause longer than 3 hours would drop the counts from the site.
 - Turning it back on: the next run reads the sites as before (a paused copy is never reused by the 2-hour pace). The day the pause began
   and the day before it are read again, since they may be half counted. If the sites can't be read then, the last
-  counts stay up without the paused line while the newest is 10 days old or less. Older than that, or if there is nothing to
-  build from, the paused copy and its line stay until
-  the first good read, because check.py refuses counts that old from a running feed, and each hourly run tries the sites once more.
+  counts stay up without the paused line, each with its date, while the newest is 21 days old or less. Older than that, or if there
+  is nothing to build from, the counts leave the app until the first good read; each hourly run tries the sites once more. check.py never
+  puts a copy marked paused back while the switch is on (Dec 28, 2026; before, it did after 10 days, and "paused" stayed for good).
 - A phone still holding an app from before this release shows the last counts with their date but no paused line.
 
 What the app shows when paused, everywhere counts show:

@@ -176,5 +176,41 @@ for env in ('', 'on', ' 1 '):
 asked, body, log, code = run(' 0 ', copy.deepcopy(OLD))
 check("the variable set to ' 0 ' (a stray space): off", site(asked) == [] and body is not None and body.get('paused') is True, (asked, log))
 
+
+# ---- on again after a long pause while both sites refuse: the paused copy is never put back (Dec 28, 2026; it said "paused" for good)
+def publish(live, new):
+    """check.py's main() on an update that holds only fish counts: (the file as it goes out or None, the exit code, the log)"""
+    tmp = tempfile.mkdtemp(prefix='sfc-fishgate-'); data = os.path.join(tmp, 'web', 'data'); os.makedirs(data); os.makedirs(os.path.join(tmp, 'pipeline')); out = os.path.join(data, 'landings.json')
+    json.dump(new, open(out, 'w'))
+    if isinstance(new, str): open(out, 'w').write(new)
+    cwd, argv, lc, log, code = os.getcwd(), sys.argv, gate.live_copy, io.StringIO(), 0
+    os.chdir(os.path.join(tmp, 'pipeline')); sys.argv = ['check.py']; gate.live_copy = lambda n: json.dumps(live).encode() if n == 'landings.json' and live is not None else None
+    try:
+        with contextlib.redirect_stdout(log):
+            try: gate.main()
+            except SystemExit as e: code = e.code
+    finally: os.chdir(cwd); sys.argv = argv; gate.live_copy = lc
+    return (json.load(open(out)) if os.path.exists(out) else None), code, log.getvalue()
+def refused(old):   # the counts are on and neither site can be read: what landings.py writes from the paused live copy
+    def no(src, old, today): raise RuntimeError('test: HTTP 403')
+    was = landings.read_source; landings.read_source = no
+    try: return run('1', old)[1]
+    finally: landings.read_source = was
+def paused_for(n):   # the counts paused n days ago, on the day of their newest report
+    last = max(t['d'] for t in OLD['trips']); shift = (gate.dt.date.today() - gate.dt.timedelta(days=n)) - gate.dt.date.fromisoformat(last)
+    mv = lambda x: (gate.dt.date.fromisoformat(x) + shift).isoformat(); p = copy.deepcopy(OLD); p['paused'] = True
+    for t in p['trips']: t['d'] = mv(t['d'])
+    p['have'] = {k: [mv(x) for x in v] for k, v in p['have'].items()}; p['built'] = (gate.NOW - gate.dt.timedelta(days=n)).isoformat(timespec='seconds'); return p
+for n, stays in ((5, True), (12, True), (20, True), (23, False), (60, False)):
+    live = paused_for(n); new = refused(live); body, code, log = publish(live, new)
+    check(f'on again after {n} days, both sites refuse: never "paused" again; the last counts ' + ('stay up with their dates' if stays else 'leave the app'),
+          code == 0 and new is not None and ((body is not None and 'paused' not in body and body['trips'] == new['trips'] and all(s.get('stale') for s in body['srcs'])) if stays else body is None), (code, body and {k: body[k] for k in body if k not in ('trips', 'landings', 'ports')}, log))
+empty = {'v': 1, 'paused': True, 'srcs': [], 'ports': [], 'landings': [], 'trips': []}
+new = refused(empty); body, code, log = publish(empty, new); check('on again after an empty paused file, both sites refuse: not put back', code == 0 and body is None, (code, body, log))
+live = paused_for(12); body, code, log = publish(live, dict(refused(live), ports=[{'id': 'x', 'n': 'x', 'lat': 0, 'lon': 0}])); check('on again, and the new file is wrong in another way: neither goes out', code == 0 and body is None, (code, body, log))
+live = paused_for(12); body, code, log = publish(live, live); check('still paused after 12 days: the paused copy goes out as before', code == 0 and body == live, (code, log))
+live = {k: v for k, v in paused_for(12).items() if k != 'paused'}; live['built'] = (gate.NOW - gate.dt.timedelta(days=2)).isoformat(timespec='seconds'); body, code, log = publish(live, refused(live))
+check('never paused, 12 days without a count: the live copy is kept as before', code == 0 and body == live, (code, log))
+
 print(f"\n{'ALL PASS' if not fails else f'{len(fails)} FAILED: ' + ', '.join(fails)}")
 sys.exit(1 if fails else 0)

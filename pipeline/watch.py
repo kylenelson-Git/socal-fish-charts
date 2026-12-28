@@ -27,7 +27,7 @@ FULL = ("list", "chart", "sharp", "blend", "tuning", "color", "baja")   # only f
 WAITS = (20, 60, 240)        # seconds between tries for the stamp file
 FILES = ("status", "currents", "now", "landings", "kelp")
 FEW = 5                      # stations with a fresh reading, for waves, wind and water each (21, 18 and 24 on an ordinary evening)
-STOPS_ALL = " Ten days after its newest satellite day, no build can publish at all, live buoys and wind included."
+REST_GOES_ON = " An old chart doesn't hold up the rest of the app's data."
 BOT = "github-actions[bot]"
 MARK = re.compile(r"<!-- data-watch v1 (\{.*\}) -->")
 COLOR = ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B")
@@ -52,7 +52,7 @@ SOURCES = {
         do="Tell Claude this week: \"status.json isn't being written\"."),
     "chart": dict(name="The temperature chart", limit=9, gone=None, since="not rebuilt since", what="It hasn't been rebuilt",
         now="The last good chart, with a line saying a new one couldn't be built.",
-        then="It stays on its last day until a full build works again." + STOPS_ALL,
+        then="It stays on its last day until a full build works again." + REST_GOES_ON,
         do="Tell Claude today: \"the temperature chart isn't building\". This one is usually ours to fix, not NOAA's."),
     "sharp": dict(name="The sharp temperature map", limit=24, gone=72, what="No new copy from NOAA, or from NASA's stand-in",
         none="NASA's smoother map, without temperature breaks, and a line saying so.",
@@ -62,12 +62,12 @@ SOURCES = {
     "blend": dict(name="NASA's gap-free temperature map", limit=24, gone=72,
         none="The last good chart. A new one can't be built without this map. The Baja map uses it too.",
         now="The last good copy, with a line saying so.",
-        then="the temperature chart can't be built, and stays on its last day. The Baja map uses this one too, and can go with it." + STOPS_ALL,
+        then="the temperature chart can't be built, and stays on its last day. The Baja map uses this one too, and can go with it." + REST_GOES_ON,
         do="Nothing today. If this is still open the day before that date, ask Claude for another source for it. The chart can't do without it."),
     "tuning": dict(name="The buoys that tune the temperature chart", limit=6, gone=24,
         none="The last good chart. A new one can't be built without these buoys.",
         now="A chart tuned to older buoy readings, with a line saying so.",
-        then="the temperature chart can't be built, and stays on its last day." + STOPS_ALL,
+        then="the temperature chart can't be built, and stays on its last day." + REST_GOES_ON,
         do="Tell Claude today: \"the chart's buoys stopped\". Two NOAA servers have them, so both are out or something changed."),
     "color": dict(name="The water color map (Sentinel-3)", limit=24, gone=72,
         none="The NOAA-21 satellite's colors, marked estimated, or no color map.",
