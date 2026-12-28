@@ -3105,8 +3105,8 @@ $('#p-marks').addEventListener('click', e => {
   if (ds.go) { const m = marks[mi]; startNav(L.latLng(m.lat, m.lon), m.name); }
   if (ds.share) { const m = marks[mi]; shareSpots([m], m.name); }
   if (ds.del) { const at = mi, gone = marks.splice(at, 1)[0]; keep('marks', marks, gone); keptRows(drawMarks);
-    const same = () => marks.filter(m => sameSpot(m, gone)).length, left = same();   // (it may be back already: a backup restored in another open copy)
-    toastUndo(`Deleted ${gone.name}`, () => { keptCheck(); if (same() <= left) { marks.splice(Math.min(at, marks.length), 0, gone); keep('marks', marks); } keptRows(drawMarks); toast(`${gone.name} is back`); }); }
+    const rest = marks.filter(m => m.lat === gone.lat && m.lon === gone.lon).map(m => ({ ...m })), isBack = () => !spotsNotIn(marks, [...rest, gone]).includes(gone);   // (it may be back already: a backup restored in another open copy)
+    toastUndo(`Deleted ${gone.name}`, () => { keptCheck(); if (!isBack()) { marks.splice(Math.min(at, marks.length), 0, gone); keep('marks', marks); } keptRows(drawMarks); toast(`${gone.name} is back`); }); }
   if (ds.ed) { const i = mi, li = b.closest('li'); li.dataset.had = JSON.stringify([marks[i].type || 'pin', btagList(marks[i].bot)]);
     li.innerHTML = `<input type="text" value="${esc(marks[i].name)}" aria-label="Name"><select aria-label="Icon">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${(marks[i].type || 'pin') === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select><button type="button" data-ok="${i}">Save</button>
       <div class="chips btags sm" role="group" aria-label="What's on the bottom here">${Object.entries(BTAGS).map(([k, v]) => { const on = btagList(marks[i].bot).includes(k); return `<button type="button" data-bt="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}">${v}</button>`; }).join('')}</div>`;
@@ -9172,15 +9172,18 @@ function bkNudge() {   // once a week while a backup is due: a short note at the
 }
 const okNum = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 const cleanStr = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
-const sameSpot = (x, m) => x.lat === m.lat && x.lon === m.lon && (!cleanStr(m.name, 80) || x.name === cleanStr(m.name, 80) || (!!m.t && x.t === m.t));   // two spots can sit at one position with different names (saved seconds apart); the same one renamed since the backup was saved at the same moment
-// The spots of a backup that aren't on the phone. Each saved spot stands for one in the file at most, so a reef and a hazard under one name both come back (Dec 28).
-// The same one: saved at the same moment, whatever it's called by now; else the same name, and the same icon unless the file or the phone lacks the time or the icon.
-function spotsMissing(list) {
-  const at = m => `${m.lat},${m.lon}`, here = new Map(), seen = new Set(), icon = m => TYPES[m.type] ? m.type : 'pin', name = m => cleanStr(m.name, 80), time = (x, m) => !!m.t && x.t === m.t;
-  for (const x of marks) { const k = at(x); if (here.has(k)) here.get(k).push(x); else here.set(k, [x]); }
-  let left = list.filter(m => { if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180)) return false; const k = JSON.stringify([at(m), name(m), icon(m), m.t]); return !seen.has(k) && !!seen.add(k); });   // (one written twice counts once)
-  for (const same of [(x, m) => time(x, m) && x.name === name(m), time, (x, m) => x.name === name(m) && icon(x) === icon(m), (x, m) => x.name === name(m) && (!m.t || !x.t || !m.type || !x.type)])   // the surest match first, for all of them
-    left = left.filter(m => { const l = here.get(at(m)), i = l ? l.findIndex(x => same(x, m)) : -1; if (i >= 0) l.splice(i, 1); return i < 0; });
+// The spots of a list that aren't among these: each saved spot stands for one in the list at most, so a reef and a hazard under one name are two (Dec 28).
+// The same one: alike in moment, name and icon; else saved at the same moment, whatever it's called by now; else the same name, and the same icon unless one side lacks the time or the icon.
+function spotsNotIn(have, list) {
+  const at = m => `${m.lat},${m.lon}`, here = new Map(), icon = m => TYPES[m.type] ? m.type : 'pin', name = m => cleanStr(m.name, 80), t = m => cleanStr(m.t, 40), named = (x, m) => x.name === name(m), like = (x, m) => icon(x) === icon(m), time = (x, m) => !!t(m) && t(x) === t(m);
+  for (const x of have) { const k = at(x); if (here.has(k)) here.get(k).push(x); else here.set(k, [x]); }
+  for (const same of [(x, m) => named(x, m) && like(x, m) && t(x) === t(m), (x, m) => named(x, m) && time(x, m), time, (x, m) => named(x, m) && like(x, m), (x, m) => named(x, m) && (!t(m) || !t(x) || !m.type || !x.type)])   // the surest match first, for all of them
+    list = list.filter(m => { const l = here.get(at(m)), i = l ? l.findIndex(x => same(x, m)) : -1; if (i >= 0) l.splice(i, 1); return i < 0; });
+  return list;
+}
+function spotsMissing(list) {   // the spots of a backup that aren't on the phone
+  const at = m => `${m.lat},${m.lon}`, name = m => cleanStr(m.name, 80), seen = new Set();
+  const left = spotsNotIn(marks, list.filter(m => { if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180)) return false; const k = JSON.stringify([at(m), name(m), TYPES[m.type] ? m.type : 'pin', cleanStr(m.t, 40)]); return !seen.has(k) && !!seen.add(k); }));   // (one written twice counts once)
   const full = new Set([...marks, ...left.filter(name)].map(at));
   return left.filter(m => name(m) || !full.has(at(m)) && !!full.add(at(m)));   // one with no name (never this app's own) only where nothing else is
 }

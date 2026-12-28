@@ -26,11 +26,23 @@ CASES = [   # what's on the phone, what's in the file, what's there after it
     ("both_changed_since", [{**REEF, "name": "Cormorant", "type": "wreck"}, HAZARD], [HAZARD, REEF], [{**REEF, "name": "Cormorant", "type": "wreck"}, HAZARD]),
     ("the_reef_renamed_as_the_hazard_was_added", [{**REEF, "name": "Cormorant"}], [REEF, HAZARD], [{**REEF, "name": "Cormorant"}, HAZARD]),
     ("the_same_one_saved_again_from_a_share", [spot("Gull Rock", "reef", 40)], [REEF], [spot("Gull Rock", "reef", 40)]),
+    ("both_saved_in_one_moment_and_the_reef_again_on_the_phone", [spot("Gull Rock", "reef", 40)], [spot("Gull Rock", "reef", 5), spot("Gull Rock", "hazard", 5)], [spot("Gull Rock", "reef", 40), spot("Gull Rock", "hazard", 5)]),
+    ("the_same_with_the_hazard_first", [spot("Gull Rock", "reef", 40)], [spot("Gull Rock", "hazard", 5), spot("Gull Rock", "reef", 5)], [spot("Gull Rock", "reef", 40), spot("Gull Rock", "hazard", 5)]),
+    ("three_icons_saved_in_one_moment", [spot("Gull Rock", "wreck", 5)], [spot("Gull Rock", "reef", 5), spot("Gull Rock", "hazard", 5), spot("Gull Rock", "wreck", 5)], [spot("Gull Rock", t, 5) for t in ("reef", "hazard", "wreck")]),
     ("an_old_file_with_no_time_or_icon", [REEF], [no(REEF, "t", "type")], [REEF]),
     ("one_with_no_name", [REEF], [no(REEF, "name", "t")], [REEF]),
     ("no_name_beside_a_named_one_in_the_file", [], [no(HAZARD, "name", "note"), REEF], [REEF]),
     ("one_written_twice_in_the_file", [], [REEF, REEF], [REEF]),
     ("two_names_at_one_position_saved_in_one_moment", [], [REEF, spot("Tin Can", "reef", 1)], [REEF, spot("Tin Can", "reef", 1)]),
+]
+
+BAY, BAY_HAZARD = spot("Bay", "pin", 1), spot("Bay", "hazard", 20)
+UNDO = [   # what's on the phone (its first row is deleted), what the other window restores, what's there after Undo
+    ("beside_a_hazard_of_the_same_name", [BAY], [BAY_HAZARD], [BAY, BAY_HAZARD]),
+    ("when_it_is_back_itself", [BAY], [BAY], [BAY]),
+    ("when_it_is_back_with_a_hazard", [BAY], [BAY, BAY_HAZARD], [BAY, BAY_HAZARD]),
+    ("when_it_is_back_under_its_old_name", [{**BAY, "name": "Cove"}], [BAY], [BAY]),
+    ("of_one_of_two_alike", [BAY, BAY], [], [BAY, BAY]),
 ]
 
 
@@ -49,6 +61,13 @@ async def main():
             n = len(want) - len(have); check(f"{name}_and_the_message_counts_them", f"Restored {n} mark" in said or (n == 0 and "0 marks" in said), said)
             if any(m.get("note") for m in want): check(f"{name}_with_its_note", any(m.get("note") == HAZARD["note"] for m in got), got)
             again = await restore(file); check(f"{name}_and_nothing_is_doubled_the_second_time", key(again) == key(got), key(again))
+        # Undo in one window, a backup restored in another meanwhile: Undo asks whether the deleted spot itself is back, not one like it
+        for name, have, file, want in UNDO:
+            await pg.evaluate("m => { for (const k of Object.keys(localStorage)) if (k.startsWith('sfc.gone.')) localStorage.removeItem(k); localStorage.setItem('sfc.marks', JSON.stringify(m)); }", have)
+            await pg.reload(wait_until="domcontentloaded"); await opened(); other = await ctx.new_page(); other.on("pageerror", lambda e: errs.append(str(e)[:300])); await other.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await other.wait_for_selector("body[data-ready='1']", timeout=60000); await other.wait_for_timeout(700)
+            await pg.evaluate("document.querySelector('#markList [data-del]').click()"); await pg.wait_for_timeout(200); mid = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]')"); check(f"undo_{name}_one_is_deleted", len(mid) == len(have) - 1, key(mid))
+            await other.evaluate("async t => { await sfcT.imp.restore(t); }", json.dumps({"app": "socal-fish-charts", "v": 1, "marks": file})); await other.wait_for_timeout(200)
+            await pg.evaluate("document.querySelector('#toast .undo').click()"); await pg.wait_for_timeout(300); got = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]')"); check(f"undo_{name}", key(got) == key(want), key(got)); await other.close()
         check("no_page_errors", not errs, errs); await b.close()
     print(f"\n{passes} passed, {len(fails)} failed" + (f": {', '.join(fails)}" if fails else ""), flush=True); sys.exit(1 if fails else 0)
 
