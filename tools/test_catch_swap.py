@@ -3,11 +3,12 @@
   - correcting the time of a catch that is only half read adds what it doesn't have yet;
   - a temperature from the older chart is put right also where that chart had no water color, and one put right stays so when an edit form was open meanwhile;
   - a form looked at and closed changes no saved catch;
+  - a catch logged after the app gave up asking, or while a past day holds the newest chart back, gets the newest chart's temperature too;
   - Hide my stuff while Spot match waits for the tides: the spots stay hidden.
     python3 tools/run_gate.py --only test_catch_swap.py        (needs: cryptography)"""
 import asyncio, datetime as dt, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_open_fast import HALF, HOLD, SWAP, built, chart, check, done, phones, ready, until
+from test_open_fast import HALF, HOLD, OFF, SWAP, asked, built, chart, check, done, phones, ready, until
 from test_open_again import LOGS, PUT
 from test_open_swap import warmer
 from test_catch_late import AT, SOONER, kit
@@ -49,5 +50,15 @@ async def main():
         await pg.evaluate("(() => { const t = document.querySelector('#lfTime'), d = new Date(Date.parse(t.value + 'Z') + 6e4); t.value = d.toISOString().slice(0, 16); t.dispatchEvent(new Event('change', { bubbles: true })); })()"); await asyncio.sleep(1); early = not await pg.evaluate(built(new)); await tap(pg, '#lfClose')
         await until(pg, built(new), 15); await asyncio.sleep(3); z = [x for x in await pg.evaluate(LOGS) if x['id'] == 'made1']
         check('9 a form that was only looked at changes no saved catch', early and f([e]) is not None and f(z) == f([e]), [early, brief([e]), brief(z)]); check('9 no errors', not pg.errs, pg.errs); await c.close()
+        # 10. no signal: the app has asked three times and given up for now; a catch logged after that is put right all the same (30 seconds and 2 minutes pass faster here)
+        c, pg, gate = await go(6); gate.set(); HOLD.clear(); OFF.add('data/app.json'); await pg.add_init_script("(() => { const later = window.setTimeout; window.setTimeout = (f, ms, ...a) => later(f, ms === 30000 ? 1500 : ms === 120000 ? 2000 : ms, ...a); })()")
+        n = len(asked('data/app.json')); await pg.goto(http_, wait_until='commit'); await until(pg, ready, 5); await asyncio.sleep(9); tries = len(asked('data/app.json')) - n; a = await half(pg); await until(pg, FULL, 20); OFF.discard('data/app.json'); await pg.evaluate("document.querySelector('[data-refresh]').click()")
+        up = await until(pg, built(new), 15); await asyncio.sleep(2.5); z = await pg.evaluate(LOGS)
+        check('10 its temperature is the newest chart’s', tries >= 3 and up and f(a) is not None and abs(f(z) - f(a) - 3) < .3, [tries, up, brief(a), brief(z)]); check('10 no errors', not pg.errs, pg.errs); await c.close()
+        # 11. a past day is on the map and holds the newest chart back; a server that is behind answers a Refresh with the one that's up; then a catch is logged
+        c, pg, gate = await go(4); gate.set(); await pg.goto(http_, wait_until='commit'); await until(pg, ready, 3); await pg.evaluate('sfcT.layers.day(2)'); day = (await pg.evaluate('sfcT.chart()'))['day']; await asyncio.sleep(6)
+        SWAP['data/app.json'] = chart(old); HOLD.clear(); await pg.evaluate("document.querySelector('[data-refresh]').click()"); await until(pg, 'sfcT.chart().okAt > 0', 10); await asyncio.sleep(1); k = await pg.evaluate('sfcT.chart()'); held = await pg.evaluate(built(old))
+        check('11a the past day stays on the map', day == 2 and k['day'] == 2 and held, [day, k, held]); a = await half(pg); await until(pg, FULL, 20); await pg.evaluate('sfcT.layers.day(null)'); up = await until(pg, built(new), 6); await asyncio.sleep(2.5); z = await pg.evaluate(LOGS); k2 = await pg.evaluate('sfcT.chart()')
+        check('11b the catch gets the newest chart’s temperature', up and f(a) is not None and abs(f(z) - f(a) - 3) < .3, [up, brief(a), brief(z)]); check('11c the last check’s time doesn’t go back', k2['okAt'] >= k['okAt'] > 0, [k, k2]); check('11 no errors', not pg.errs, pg.errs); await c.close()
     done()
 if __name__ == '__main__': asyncio.run(main())

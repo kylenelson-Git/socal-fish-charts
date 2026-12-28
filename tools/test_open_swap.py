@@ -71,5 +71,25 @@ async def main():
             await r.fulfill(status=200, content_type='application/json', body=chart(new if first else mid))
         await c.route(lambda u: 'data/app.json' in u, two); await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8); await pg.evaluate("document.querySelector('[data-refresh]').click()"); a = await until(pg, built(mid), 10); gate.set()
         check('12a the newest chart is up, also when it was asked for first and came last', a and await until(pg, built(new), 6), [a, len(asks), (await pg.evaluate(SAY))['built']]); check('12b no error', not pg.errs, pg.errs); await c.close()
+        # 13. Refresh gets only the phone's copy; then the site answers what was asked at the start, with the same chart: that's checked
+        old, new = now(5), now(0.2); GONE = "navigator.serviceWorker.getRegistrations().then(l => Promise.all(l.map(r => r.unregister()))).then(() => 1)"; c, pg = await phone(http_, chart(old)); await pg.evaluate(GONE); gate, asks = asyncio.Event(), []
+        async def same(r):
+            asks.append(1); first = len(asks) == 1
+            if first: await gate.wait()
+            await r.fulfill(status=200, content_type='application/json', headers={} if first else {'X-SFC-Saved': '1'}, body=chart(old))
+        await c.route(lambda u: 'data/app.json' in u, same); await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8); await pg.evaluate("document.querySelector('[data-refresh]').click()"); await asyncio.sleep(2.5); a = (await pg.evaluate(LOOK)).get('okAt'); gate.set()
+        check('13a the site’s answer counts, also when a Refresh after it got only the phone’s copy', len(asks) == 2 and a == 0 and await until(pg, "sfcT.chart().okAt > 0", 6), [len(asks), a]); check('13b no error', not pg.errs, pg.errs); await c.close()
+
+        # 14. Refresh before anything shows starts a second opening; its harbors come late, and the newest chart is up by then
+        c, pg = await phone(http_, chart(old)); await pg.evaluate(GONE); asks, ports = [], []
+        async def once(r):
+            asks.append(1)
+            if len(asks) > 1: return await r.abort()
+            await r.fulfill(status=200, content_type='application/json', body=chart(new))
+        async def late(r):
+            ports.append(1); await asyncio.sleep(2 if len(ports) == 1 else 8); await r.continue_()
+        await c.route(lambda u: 'data/app.json' in u, once); await c.route(lambda u: 'data/spots.json' in u, late); await pg.goto(http_, wait_until='commit'); await until(pg, '!!window.sfcT && !sfcT.D', 5); await pg.evaluate("document.querySelector('[data-refresh]').click()")
+        a = await until(pg, built(new), 12); await asyncio.sleep(9); s = await pg.evaluate(SAY)
+        check('14a the newest chart stays up', len(ports) == 2 and a and s['built'] == new, [len(ports), len(asks), a, s['built']]); check('14b no error', not pg.errs, pg.errs); await c.close()
     done()
 if __name__ == '__main__': asyncio.run(main())
