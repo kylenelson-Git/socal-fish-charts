@@ -2688,8 +2688,8 @@ function rdDist() { const el = $('#rdFar'); if (el && rdArgs) el.textContent = f
 let rdLand = false, rdSure = false, rdNear = false, rdHtml = '', rdOldHtml = '', rdWatHtml = '', rdColHtml = '', rdDepthZ = 0;
 function redrawChartReadout() {
   if (!rdArgs || $('#readout').hidden) return;
-  const [ll, spot, buoy] = rdArgs;
-  showReadout(ll, spot, buoy && D ? D.buoys.find(b => b.id === buoy.id) : buoy);
+  const [ll, spot, buoy, list] = rdArgs;
+  showReadout(ll, spot, buoy && D ? D.buoys.find(b => b.id === buoy.id) : buoy, list);
 }
 function rdFresh() {   // the three numbers again: the forecast arrived, or its hour moved on
   const el = $('#rdNums'), ll = rdArgs && rdArgs[0]; if (!el || !ll || $('#readout').hidden) return;

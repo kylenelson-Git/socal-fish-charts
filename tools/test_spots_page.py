@@ -158,6 +158,21 @@ async def spot_updates(app, spots, rows):
     s = await spots(pg)
     check("14_failed_rules_keep_places_viewable_without_go_to", "reserve map hasn’t loaded" in s["note"] and len(await rows(pg)) == len(places) and not await pg.locator("#spotList [data-nav]").count(), s)
     await pg.context.close()
+    # the same when the day's chart fails at first: the late one draws the open card again
+    late = asyncio.Event()
+    async def app_late(r):
+        if late.is_set(): await r.fulfill(json=chart)
+        else: await r.fulfill(status=503, body="")
+    p2 = await app(port=next(iter(PI)), down=("baja.json", "currents.json"), routes={**fixtures, "app": app_late, "mpa": lambda r: r.abort()})
+    await spots(p2)
+    await p2.tap("#spotList [data-spot=open13]")
+    await patient.until(p2, "document.body.dataset.sec === 'map' && !document.querySelector('#readout').hidden", 9000)
+    no_chart = await p2.evaluate("!sfcT.D")
+    late.set(); await p2.evaluate("document.querySelector('[data-refresh]').click()")
+    came = await patient.until(p2, "!!sfcT.D", 15000)
+    await p2.wait_for_timeout(500)
+    check("11_a_chart_that_comes_late_gives_an_unchecked_spot_no_directions", no_chart and "open13" in (await p2.locator("#rdName").inner_text()) and not await p2.locator("#readout #goIt,#readout #routeIt").count(), [no_chart, came, await p2.locator("#readout").inner_text()])
+    await p2.context.close()
 
 
 async def main():
