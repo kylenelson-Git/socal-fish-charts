@@ -85,7 +85,7 @@ window.sfcLogPage = (A, H, K) => {
       <button type="button" class="hlogcta" data-act="new">${svg(IC.plus, 22)}<span>Log a catch</span></button>
       <button type="button" class="hlogbtn wide" data-act="restore">${svg(IC.restore, 20)}<span>Restore a backup</span></button>
       <p class="hlogsub">New phone? Restore the backup file from your old one.</p></div></div>
-    <p class="hlogmsg" id="hlogMsg" role="status" hidden></p>
+    <div id="hlogMsg" hidden></div>
     <div id="hlogDetail" class="hlogview" hidden></div><div id="hlogIO" class="hlogview" hidden></div>
     <div id="hlogPat" class="hlogview" hidden></div><div id="hlogSpots" class="hlogview" hidden></div>
     <p class="hlognote" id="hlogNote">Your log stays on this phone. Nobody else can see it, not even the developer.</p>`;
@@ -234,8 +234,7 @@ window.sfcLogPage = (A, H, K) => {
     const msg = $('#hlogMsg'), empty = $('#hlogEmpty'), main = $('#hlogMain');
     if (LG.failed || LG.hidden) {
       msg.hidden = false; empty.hidden = true; main.hidden = true;
-      msg.textContent = LG.failed ? 'Can’t read your catch log on this phone: the browser is blocking its storage (private browsing, or the phone is out of space). Nothing was changed. Close the app and open it again; if this stays, check the phone’s storage.'
-        : 'Your log is hidden because Hide my stuff is on. Turn it off in My spots to see your catches.';
+      msg.innerHTML = said(LG.failed ? 'Can’t read your catch log on this phone: the browser is blocking its storage (private browsing, or the phone is out of space). Nothing was changed. Close the app and open it again; if this stays, check the phone’s storage.' : HID);
       drawMs = performance.now() - t0; return;
     }
     msg.hidden = true;
@@ -305,9 +304,13 @@ window.sfcLogPage = (A, H, K) => {
     drawDue();
     if (view === 'detail') drawDetail(); else if (view === 'io') drawIO(); else if (view === 'pat') drawPat(); else if (view === 'spots') drawSpots();
   }
+  // Hide my stuff is kept through a restart, so every place that says things are hidden has the button that shows them again (a tester's fault, Dec 27: My spots left out the only way to it)
+  const HID = 'Hide my stuff is on, so your spots, routes, tracks and catches don’t show. Nothing was deleted.';
+  const said = t => `<p class="hlogmsg" role="status">${t}</p>${LG.hidden ? '<button type="button" class="hlogcta hlshow" data-act="show">Show my stuff</button>' : ''}`;
+  el.addEventListener('click', guard(ev => { if (!ev.target.closest('[data-act="show"]')) return; LG.show(); built = null; redraw2(); const t = el.querySelector('.hlogtabs .on'); if (t) t.focus({ preventScroll: true }); }));
   const blocked = box => {   // the log can't be read, or Hide my stuff is on: Patterns and My spots say so (Bring in, save out still works)
     if (!(LG.failed || LG.hidden)) return false;
-    box.innerHTML = `<p class="hlogmsg" role="status">${LG.failed ? 'Can’t read your catch log on this phone: the browser is blocking its storage. Nothing was changed. Restore a backup from Backup if your log is gone.' : 'Hidden because Hide my stuff is on. Turn it off in the map’s My spots to see your log.'}</p>`;
+    box.innerHTML = said(LG.failed ? 'Can’t read your catch log on this phone: the browser is blocking its storage. Nothing was changed. Restore a backup from Backup if your log is gone.' : HID);
     return true;
   };
   const back = `<button type="button" class="hlogback" data-act="back">${svg(IC.left, 20)}<span>Log book</span></button>`;
