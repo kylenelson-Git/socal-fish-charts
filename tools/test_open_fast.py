@@ -17,7 +17,7 @@ class H(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     def log_message(self, *a): pass
     def do_GET(self):
-        p = self.path.split('?')[0].lstrip('/') or 'index.html'; f = os.path.join(WEB, p); at = time.time(); row = [p, at, 0, 0]; SEEN.append(row)
+        p = self.path.split('?')[0].lstrip('/') or 'index.html'; f = os.path.join(WEB, p); at = time.time(); row = [p + (' (for the drawing worker)' if (self.headers.get('Referer') or '').endswith('depthwork.js') else ''), at, 0, 0]; SEEN.append(row)   # (depthwork.js, the background worker, loads depth.js and relief.js for itself)
         end = at + HOLD.get(p, 0)
         while time.time() < end and p in HOLD: time.sleep(.05)
         if p in OFF: self.close_connection = True; return self.connection.close()
