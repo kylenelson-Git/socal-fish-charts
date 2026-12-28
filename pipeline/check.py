@@ -447,14 +447,42 @@ def check_baja(d, live=False):
     return p
 
 
+def storm_time(stamp):
+    """An ISO instant, never an undated value or a time in the build machine's local zone."""
+    if not isinstance(stamp, str) or "T" not in stamp: return None
+    try:
+        t = dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        return t.astimezone(dt.timezone.utc) if t.tzinfo else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def storm_position(x):
+    return (isinstance(x, dict) and type(x.get("lat")) in (int, float) and type(x.get("lon")) in (int, float)
+            and -60 <= x["lat"] <= 60 and -180 <= x["lon"] <= 180)
+
+
 def check_storms(d, live=False):
-    """Active hurricanes (storms.py). An empty list is fine; a warning too old to trust is not (the app would show it)."""
+    """A partial check can carry old positions. Only the attempt has to be recent."""
     if d.get("v") != 1 or not isinstance(d.get("storms"), list): return ["not the format the app reads"]
     p = []
-    if hours_old(d.get("built") or "2000-01-01T00:00") > (12 if live else 3): p.append("too old to show")
+    partial = d.get("partial") is True
+    if partial:
+        checked = storm_time(d.get("checked"))
+        if not checked or not 0 <= (NOW - checked).total_seconds() <= 3 * 3600:
+            return ["missing, stale or future partial storm check"]
+        built = storm_time(d.get("built"))
+        if "built" not in d or (d["built"] is not None and (not built or built > checked)):
+            p.append("invalid last full storm check")
+    elif hours_old(d.get("built") or "2000-01-01T00:00") > (12 if live else 3): p.append("too old to show")
     for x in d["storms"]:
-        if not (-60 <= x.get("lat", 99) <= 60 and -180 <= x.get("lon", 999) <= 180): p.append(f"{x.get('name')}: no position")
-        if any(not (-60 <= q.get("lat", 99) <= 60 and -180 <= q.get("lon", 999) <= 180) for q in x.get("track") or []): p.append(f"{x.get('name')}: a track point off the globe")
+        if not storm_position(x):
+            p.append("storm with no valid position")
+            continue
+        if partial:
+            as_of = storm_time(x.get("asOf"))
+            if not as_of or as_of > checked: p.append(f"{x.get('name')}: invalid storm position time")
+        if any(not storm_position(q) for q in x.get("track") or []): p.append(f"{x.get('name')}: a track point off the globe")
     return p
 
 
@@ -495,6 +523,9 @@ def history_with_live_chart(refused=False):
 
 
 def main():
+    if os.path.exists(os.path.join(DATA, "storms.json.blocked")):
+        warn("Storm history unavailable. Retry the storm check before publishing; the previous storm list must be preserved.")
+        sys.exit(1)
     dry = "--dry" in sys.argv; failed = 0; stop = False; live_chart = os.path.exists("build_failed")   # (daily.yml's mark: app.json is already the live one)
     for name, fn, required in (("app.json", check_app, True), ("currents.json", check_currents, False), ("now.json", check_now, False),
                                ("wind.json", check_wind, False), ("bait.json", check_bait, False),

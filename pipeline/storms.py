@@ -6,15 +6,17 @@ map. NHC's own feed of active storms (CurrentStorms.json) gives each storm's pos
 come from the advisory's KMZ files (Google Earth files: a zipped KML), read here. Eastern and central Pacific storms only (the
 Atlantic's can't reach these waters).
 
-If NHC can't be reached, the last good file stays (from the live site) for 12 hours: a storm warning must not vanish because of
-one failed download, and must not linger long after the advisory it came from.
+Only a complete list retires a storm. A partial check adds usable reports and carries the other storms with their
+original position times, even across multiple missed checks. Only a complete check advances "built".
 
     python3 storms.py                 # writes ../web/data/storms.json (an empty list when nothing's active)
     python3 storms.py FEED.json       # a saved or made-up feed instead of NHC's (testing)
 """
 import datetime as dt, io, json, os, re, sys, time, urllib.request, zipfile
+from urllib.error import HTTPError
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import xml.etree.ElementTree as ET
+from check import storm_position, storm_time
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "data", "storms.json")
 FEED = "https://www.nhc.noaa.gov/CurrentStorms.json"
@@ -94,48 +96,160 @@ def coordinate(storm, key, limit, directions):
     raise ValueError(f"{storm['id']}: missing or invalid {key}")
 
 
-def main():
-    now = dt.datetime.now(dt.timezone.utc)
+def read_storm(s, sid):
+    lat = coordinate(s, "latitude", 60, "NS")
+    lon = coordinate(s, "longitude", 180, "EW")
+    cls = s.get("classification") if isinstance(s.get("classification"), str) else ""
+
+    def number(key):
+        text = str(s.get(key) or "")
+        if key == "movementDir": text = text.lstrip("-")
+        try: return int(s[key]) if text.isdigit() else None
+        except ValueError: return None
+
+    def link(key, field):
+        obj = s.get(key)
+        return obj.get(field) if isinstance(obj, dict) else None
+
+    st = {"id": sid, "name": s.get("name") or "", "cls": cls, "kind": NAMES.get(cls, "Tropical cyclone"),
+          "lat": round(lat, 2), "lon": round(lon, 2), "kt": number("intensity"), "mb": number("pressure"),
+          "dir": number("movementDir"), "mph": number("movementSpeed"), "updated": s.get("lastUpdate") or "",
+          "link": link("publicAdvisory", "url") or "https://www.nhc.noaa.gov/"}
+    for key, fn, name in (("forecastTrack", track, "track"), ("trackCone", cone, "cone")):
+        u = link(key, "kmzFile")
+        if not u: continue
+        try:
+            if u.startswith("http"):
+                raw = get(u)
+            else:
+                folder = os.path.dirname(os.path.abspath(sys.argv[1])) if len(sys.argv) > 1 else "."
+                with open(u if os.path.isabs(u) else os.path.join(folder, os.path.basename(u)), "rb") as f:
+                    raw = f.read()
+            st[name] = fn(raw)
+        except Exception as e: print(f"storms: {sid} {name}: {str(e)[:120]}")  # noqa: BLE001
+    return st
+
+
+def history_time(d, now):
+    """Check that this is a usable history, without applying the publishing age limit."""
+    if not isinstance(d, dict) or d.get("v") != 1 or not isinstance(d.get("storms"), list): return None
+    stamp = storm_time(d.get("checked") if d.get("partial") is True else d.get("built"))
+    if not stamp or stamp > now: return None
+    if d["storms"] and not any(storm_position(s) and isinstance(s.get("id"), str)
+                               and s["id"].strip().lower().startswith(("ep", "cp")) for s in d["storms"]):
+        return None
+    return stamp
+
+
+def previous_file(now):
+    """A missing deployment is different from a deployment whose history we couldn't read."""
+    local = None
     try:
-        feed = json.load(open(sys.argv[1])) if len(sys.argv) > 1 else json.loads(get(FEED))
-        # Only an explicit list can report that there are no active storms.
+        with open(OUT) as f: local = json.load(f)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as e:
+        print(f"storms: local history unreadable ({str(e)[:120]})")
+    local_time = history_time(local, now)
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if "/" not in repo: return local if local_time else {}
+    owner, name = repo.split("/", 1)
+    try:
+        d = json.loads(get(f"https://{owner.lower()}.github.io/{name}/data/storms.json", 30, 1))
+        remote_time = history_time(d, now)
+        if not remote_time: raise ValueError("invalid previous storms.json")
+        return local if local_time and local_time > remote_time else d
+    except Exception as e:  # noqa: BLE001  (including a response cut short while reading)
+        if isinstance(e, HTTPError) and e.code == 404: return local if local_time else {}
+        if local_time:
+            print(f"::warning::storms: history lookup failed ({str(e)[:120]}), using local storms.json")
+            return local
+        # The publish gate otherwise treats a missing optional file as safe to omit.
+        print(f"::warning::storms: previous history unavailable ({str(e)[:120]}). "
+              "Replacement blocked; restore the previous storms.json or retry the storm check.")
+        with open(f"{OUT}.blocked", "w") as f: f.write("storm history unavailable\n")
+        raise SystemExit(1) from e
+
+
+def merge_storms(current, previous, now, partial):
+    """Completeness decides membership. Report times decide which position wins."""
+    def known(*times):
+        for stamp in times:
+            t = storm_time(stamp)
+            if t and t <= now: return stamp
+        return None
+
+    built = known(previous.get("built"))
+    merged = {}
+    for old in previous.get("storms", []):
+        if not storm_position(old) or not isinstance(old.get("id"), str): continue
+        sid = old["id"].strip().lower()
+        if not sid.startswith(("ep", "cp")) or (not partial and sid not in current): continue
+        stamp = known(old.get("asOf"), old.get("updated"), built, previous.get("checked"))
+        if not stamp: continue
+        row = dict(old, id=sid, asOf=stamp)
+        if "track" in row:
+            row["track"] = [q for q in row["track"] if storm_position(q)] if isinstance(row["track"], list) else []
+        merged[sid] = row
+    for sid, row in current.items():
+        old = merged.get(sid)
+        report = known(row["updated"])
+        if old:
+            if report and storm_time(report) < storm_time(old["asOf"]): continue
+            if not report and (row["lat"], row["lon"]) == (old["lat"], old["lon"]): continue
+        merged[sid] = dict(row, asOf=report or utc_stamp(now)) if partial else row
+    return built, list(merged.values()) if partial else [merged[sid] for sid in current]
+
+
+def utc_stamp(t):
+    return t.isoformat(timespec="seconds" if t.second else "minutes").replace("+00:00", "Z")
+
+
+def main():
+    now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+    current, issues = {}, []
+    try:
+        if len(sys.argv) > 1:
+            with open(sys.argv[1]) as f: feed = json.load(f)
+        else:
+            feed = json.loads(get(FEED))
         active = feed.get("activeStorms")
         if not isinstance(active, list): raise ValueError("missing or invalid activeStorms list")
-        out = []
-        for s in active:
+        if feed.get("partial") is True or feed.get("complete") is False: issues.append("list marked incomplete")
+    except Exception as e:  # noqa: BLE001
+        active = []
+        issues.append(str(e))
+    for s in active:
+        try:
             sid = (s.get("id") or "").strip().lower()
             if not re.match(r"[a-z]{2}", sid): raise ValueError("missing or invalid storm basin")
             if not sid.startswith(("ep", "cp")): continue
-            lat = coordinate(s, "latitude", 90, "NS")
-            lon = coordinate(s, "longitude", 180, "EW")
-            cls = s.get("classification") or ""
-            st = {"id": sid, "name": s.get("name") or "", "cls": cls, "kind": NAMES.get(cls, "Tropical cyclone"), "lat": round(lat, 2), "lon": round(lon, 2),
-                  "kt": int(s["intensity"]) if str(s.get("intensity") or "").isdigit() else None, "mb": int(s["pressure"]) if str(s.get("pressure") or "").isdigit() else None,
-                  "dir": int(s["movementDir"]) if str(s.get("movementDir") or "").lstrip("-").isdigit() else None,
-                  "mph": int(s["movementSpeed"]) if str(s.get("movementSpeed") or "").isdigit() else None,
-                  "updated": s.get("lastUpdate") or "", "link": (s.get("publicAdvisory") or {}).get("url") or "https://www.nhc.noaa.gov/"}
-            for key, fn, name in (("forecastTrack", track, "track"), ("trackCone", cone, "cone")):
-                u = (s.get(key) or {}).get("kmzFile")
-                if not u: continue
-                try: st[name] = fn(get(u) if u.startswith("http") else open(u if os.path.isabs(u) else os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])) if len(sys.argv) > 1 else ".", os.path.basename(u)), "rb").read())
-                except Exception as e: print(f"storms: {sid} {name}: {str(e)[:120]}")  # noqa: BLE001
-            out.append(st); print(f"storms: {st['kind']} {st['name']} at {st['lat']}, {st['lon']}, {st['kt']} kt, track {len(st.get('track', []))} points, cone {len(st.get('cone', []))} points")
-        with open(OUT, "w") as f:
-            json.dump({"v": 1, "built": now.strftime("%Y-%m-%dT%H:%MZ"), "src": "NOAA National Hurricane Center", "storms": out}, f, separators=(",", ":"))
-        print(f"storms.json: {len(out)} active in the eastern and central Pacific")
-    except Exception as e:  # noqa: BLE001
-        print(f"::warning::storms: NHC feed unavailable ({str(e)[:160]})")
-        repo = os.environ.get("GITHUB_REPOSITORY", "")
-        if "/" in repo:
-            owner, name = repo.split("/", 1)
-            try:
-                d = json.loads(get(f"https://{owner.lower()}.github.io/{name}/data/storms.json", 30, 1))
-                if (now - dt.datetime.fromisoformat(d["built"].replace("Z", "+00:00"))).total_seconds() < 12 * 3600:
-                    with open(OUT, "w") as f:
-                        json.dump(d, f, separators=(",", ":"))
-                    print("storms: kept the live site's copy")
-            except Exception:  # noqa: BLE001
-                pass
+            st = read_storm(s, sid)
+            if any(not storm_position(q) for q in st.get("track", [])):
+                issues.append(f"{sid}: invalid track point")
+                st["track"] = [q for q in st["track"] if storm_position(q)]
+            if sid in current:
+                issues.append(f"{sid}: duplicate storm")
+                prior = storm_time(current[sid]["updated"])
+                report = storm_time(st["updated"])
+                if prior and (not report or report < prior): continue
+            current[sid] = st
+            print(f"storms: {st['kind']} {st['name']} at {st['lat']}, {st['lon']}, {st['kt']} kt, track {len(st.get('track', []))} points, cone {len(st.get('cone', []))} points")
+        except (AttributeError, TypeError, ValueError, OverflowError) as e:
+            issues.append(str(e))
+    # A confirmed empty list has no same-ID reports to compare and retires all previous storms.
+    previous = previous_file(now) if current or issues else {}
+    built, rows = merge_storms(current, previous, now, bool(issues))
+    result = {"v": 1, "built": utc_stamp(now), "src": "NOAA National Hurricane Center",
+              "storms": rows}
+    if issues:
+        result.update(partial=True, checked=utc_stamp(now), built=built)
+        print(f"::warning::storms: partial check ({issues[0][:160]}), {len(rows)} known, last full check {built or 'unknown'}")
+    with open(OUT, "w") as f:
+        json.dump(result, f, separators=(",", ":"))
+    try: os.remove(f"{OUT}.blocked")
+    except FileNotFoundError: pass
+    print(f"storms.json: {len(result['storms'])} storms in the eastern and central Pacific")
 
 
 if __name__ == "__main__":
