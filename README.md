@@ -488,7 +488,7 @@ Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks 
 | Water color gap fill, NOAA-20/21 VIIRS | fetch.py | coastwatch.noaa.gov `noaacwN20VIIRSchlaSectorUSDaily`, coastwatch.noaa.gov `noaacwN21VIIRSchlaSectorUSDaily`; with SFC_N21_AWS=1 (daily.yml's default; the repository variable SFC_N21_AWS at 0 turns it off) NOAA-21 comes from NOAA's public archive on Amazon instead (n21_aws.py: noaa-nesdis-n21-pds.s3.amazonaws.com, one listing a build and each new file once), and the coastwatch address is asked only when that fails or is over 96 h old | 72 h | last good copy. With no Sentinel-3 copy under 72 h, a NOAA-21 pass under 120 h old makes the map alone, marked "estimated calibration" |
 | Water color gap fill, Aqua MODIS | fetch.py | coastwatch.pfeg.noaa.gov `erdMWchla1day`, then upwell.pfeg.noaa.gov `erdMWchla1day` | 72 h | last good copy |
 | Buoy water temperature | fetch.py | NDBC's own files (www.ndbc.noaa.gov) (*) | 24 h | last good copy |
-| GOES-West hourly temperature | goes.py (inside fetch.py) | coastwatch.pfeg.noaa.gov `goes_west` | 8 days kept | the days on hand |
+| GOES-West hourly temperature | goes.py (inside fetch.py) | coastwatch.pfeg.noaa.gov `goes_west`; with `SFC_GOES_AWS=1` noaa-goes18 on Amazon instead | 8 days kept | the days on hand |
 | Buoy and shore readings | now.py | NDBC's own files (www.ndbc.noaa.gov) (*) | live copy | the live copy |
 | Currents now (HF radar) | currents.py | dods.ndbc.noaa.gov THREDDS `hfradar_uswc_2km`, `hfradar_uswc_6km` (*) | live copy | the live copy |
 | Current forecast | forecast_currents.py | the same radar grids and servers as currents.py; NDBC buoys | live copy | the live copy |
@@ -583,6 +583,9 @@ Where a page is about another service than the one we call, applying it is our i
 `SFC_BAJA_NASA`, `SFC_AQUA`, `SFC_MUR_QUIET` and `SFC_NASA_WAY`: Baja's temperatures from NASA, no Aqua water color, no needless question about the blend,
 and NASA's files read piece by piece if its cutting service is ever off limits. None is set in daily.yml, so the builds work as before. What each
 does, the release steps and what still asks that server: plans/leave-west-coast.md. Test: tools/test_leave_west_coast.py.
+
+`SFC_GOES_AWS`: GOES-West's hourly looks for the cloud gaps from NOAA's own files on Amazon (`pipeline/goes_aws.py`, called by goes.py), the parts over
+our chart only. The first build with it on sets one day beside the old source's and leaves Amazon out if they disagree. Test: tools/test_goes_aws.py.
 
 ## When NOAA's sharp map is gone: the blend fallback (SFC_BLEND_FALLBACK)
 
