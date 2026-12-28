@@ -2874,7 +2874,7 @@ $('#rbClose').onclick = routeClose;
 $('#rbUndo').onclick = () => { if (naming) { naming = false; routeBar(); return; } rpts.pop(); routeDraw(); };
 $('#rbHarbor').onclick = () => { const port = SP.ports[S.port]; if (!port) return; const pp = L.latLng(port.lat, port.lon);
   if (!rpts.length || nmBetween(rpts[0], pp) > .01) { rpts.unshift(pp); routeDraw(); } toast(`Route starts at ${port.n}`); };
-$('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; chose('speed'); save(); if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); } } e.target.value = S.speed; routeBar(); planTripUI(); };
+$('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; chose('speed'); tripKeep(); save(); } e.target.value = S.speed; routeBar(); planTripUI(); };
 $('#rbSave').onclick = () => {
   if (rpts.length < 2) { toast('Add at least two points first.'); return; }
   if (!naming) { naming = true; $('#rbTotal').innerHTML = `<input type="text" id="rbName" value="${esc(`Route ${routes.length + 1}`)}" aria-label="Route name" style="flex:1;min-height:36px;font-size:16px;padding:0 8px;border-radius:8px;border:1px solid var(--line)">`;
@@ -4990,8 +4990,13 @@ function showSpeed(kn) {
 function setSpeed(v) {   // boat cruising speed, shared by the plan and the route tool; a picked trip length keeps its hours and changes its distance
   if (!(v >= 3 && v <= 60)) return false;
   S.speed = Math.round(v * 10) / 10; chose('speed');
-  if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; }
-  save(); planTripUI(); return true;
+  tripKeep(); save(); planTripUI(); return true;
+}
+function tripKeep() {   // another boat speed: the trip picked last, here or in another window, keeps its hours
+  const o = store.get('state', null) || {}, two = ['planTrip', 'planRange'];
+  if (two.every(k => o[k] !== undefined && JSON.stringify(S[k]) === keptS[k])) for (const k of two) { S[k] = o[k]; keptS[k] = JSON.stringify(o[k]); }
+  if (S.planTrip && TRIPS[S.planTrip]) S.planRange = tripNm(S.planTrip);
+  if (S.planRange) $('#planRange').value = String(S.planRange);
 }
 function planInit() {
   planDaysUI();
@@ -8699,7 +8704,7 @@ function formUI() {
   $('#lfAsk').hidden = !form.ask; $('#lfSave').hidden = !!form.ask || !!form.fast; $('#lfDelete').hidden = !form.entry || !!form.ask;
   for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']]) $$(id + ' button').forEach(b => b.classList.toggle('on', form.seen[k] === b.dataset.v));
   $$('#lfKept button').forEach(b => b.classList.toggle('on', b.dataset.k === form.kept));
-  const nk = !form.obs && NO_KEEP[form.ask === 'conflict' && form.protectedFish || form.species], nkEl = $('#lfNoKeep');   // the two that can't be kept say so, louder if marked kept
+  const theirs = form.ask === 'conflict' && form.protectedFish, nk = !form.obs && (theirs && S.hide ? 'That fish can’t be kept in California: release it.' : NO_KEEP[theirs || form.species]), nkEl = $('#lfNoKeep');   // the two that can't be kept say so, louder if marked kept
   nkEl.hidden = !nk; if (nk) { setIc(nkEl, (form.kept === 'released' ? '🚫 ' : '⚠️ ') + nk); nkEl.classList.toggle('warn', form.kept !== 'released'); }
   $$('#lfUnit button').forEach(b => b.classList.toggle('on', b.dataset.u === form.unit));
   $('#lfCount').textContent = form.count;
@@ -8922,7 +8927,7 @@ async function saveOver(f, e, prior = f.entry) {
     if (!any(['t', 'lat', 'lon'])) y.cond = unread(x.cond) && wetHere && e.cond && e.lat != null && sameWhere(x, e) ? (readingsIn() ? e.cond : { ...e.cond, pend: true }) : x.cond || e.cond;   // (tapped a moment ago, its readings still to come: the form's own, and the tap adds what isn't in yet; without a place or the app's data yet, the tap goes on looking)
     else if (['t', 'lat', 'lon'].every(k => put.has(k) || x[k] === f.entry[k])) y.cond = e.cond;
     else { const ll = posOf(y), when = Date.parse(y.t), mo = moon(new Date(when)); y.cond = condOf(x, ll, when, { live: false, ...(ll ? { sun: sunPhase(ll.lat, ll.lng, when) } : {}), moon: { name: mo.name, lit: Math.round(mo.lit * 100) } }); }   // moved in one copy and re-timed in the other: neither's readings belong to it, and the Log book fills in what it can
-    if (put.has('lat') && y.cond && y.cond.found) { const { found, ...c } = y.cond; y.cond = c; }   // somebody picked this place, also when it's too small a step for new readings
+    if ((put.has('lat') || put.has('src')) && y.cond && y.cond.found) { const { found, ...c } = y.cond; y.cond = c; }   // somebody picked this place, also when it's too small a step for new readings, or the very same point
     return saved = y; });
   if (!current) return {};   // deleted, including between attempts on a dropped connection
   if (saved) for (const p of new Set([f.photo, current.photo])) if (p && p !== saved.photo) DB.delPhoto(p).catch(() => {});
@@ -9026,7 +9031,7 @@ async function fastSave(species, kept) {
 async function fastAdd(species, how, at, stored, n = 1) {   // at: { ll, src, acc, fix: GPS still to answer }; stored: called the moment it's on the phone; n: how many One more makes
   const when = Date.now(), last = store.get('logLast', {}), same = (last.baitOf || last.species) === species, kept = NO_KEEP[species] ? 'released' : how;
   const e = { id: 'c' + newId(), v: 1, t: new Date(when).toISOString(), ...placeAs(at.ll, at.src), species, count: 1, kept, size: null,
-    bait: (same && last.bait) || '', method: (same && last.method) || '', notes: '', photo: null, cond: { live: true, pend: true } };
+    bait: (same && !S.hide && last.bait) || '', method: (same && !S.hide && last.method) || '', notes: '', photo: null, cond: { live: true, pend: true } };
   const slow = setTimeout(() => toast('Still saving. This phone’s storage isn’t answering.', 8000), 6000);
   try { await DB.put(e); } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); return false; } finally { clearTimeout(slow); }
   if (!SPECIES.includes(species)) remember('logSpecies', species);
@@ -9543,6 +9548,7 @@ function setHide(v) { S.hide = v; hideShow(); toast(v ? 'Your spots, routes, tra
 function hideShow() { const v = !!S.hide; apply(); renderMine(); renderLog(); asFresh(); planInit(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } if (navTo) navHud(); planHide(v); if (!$('#plotBox').hidden) plotterUI(); if (v && rdArgs && rdArgs[1] && rdArgs[1].mine && !$('#readout').hidden) { $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } } formHide(); }
 function formHide() {   // a form that was open here when another window hid everything: what it lists or names from the log and the spots goes, what was filled in stays
   const f = form; if (!f) return;
+  if (S.hide && f.fast) { f.species = 'Calico bass'; f.kept = 'kept'; $('#lfBait').value = $('#lfMethod').value = ''; }   // (nothing picked yet: it starts as a new one does while hidden)
   drawFish(); if (f.fast) hush(f);
   if (S.hide && !f.entry) quickOff();
   const o = $('#lfAfterOther'), was = [o.value, o.hidden]; drawAfter(); [o.value, o.hidden] = was;
