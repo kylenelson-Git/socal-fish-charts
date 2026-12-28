@@ -42,6 +42,8 @@ PLACES = json.load(open(os.path.join(HERE, "depth_places.json")))
 WAS = "456c21d5"                      # the last commit whose close-ups hold no ship sonar: the tiles are always joined to those
 REV = 3                               # the fifth number of a square whose close-up had an address before
 Z = 14; NP = 256 * 2 ** Z; Q = 5      # squares of one zoom-14 pixel; blocks of 5 of them, about 40 m
+LEAVE_OUT = {"9 Mile": {"SR1803"}}    # 60 to 100 ft deeper than three other cruises near 32.651, -117.421 (Dec 28, 2026)
+OPEN = {"182": [[32.7101, -117.7250, 32.7122, -117.7238]], "Osborn": [[33.4200, -119.1715, 33.4215, -119.1697], [33.4198, -119.1465, 33.4210, -119.1450]]}   # left open by hand: sonar that was thinned out, or lies past the frame, says otherwise
 WRONG_M, WRONG_SHARE, AGREE = 18.288, .2, .05; SQUARE, STEEP = 8.05, 1.73   # meters on a side at 33 N
 
 
@@ -315,7 +317,8 @@ def listed_boxes(): return [p["box"] for p in PLACES["noaaWrong"]["places"]] if 
 
 
 def build(bank):
-    x0, y0, W, H = grid(BANKS[bank][0]); J = join(load(bank), W, H, say=print); D, T, passes = margin(J["D"], J["T"], J["passes"]); x0, y0, W, H = wide(bank); B = noaa(bank); la, lo = lonlat(x0, y0, W, H); X, w, use, doubt, n = finish(D, T, passes, B, la, lo, listed_boxes())
+    x0, y0, W, H = grid(BANKS[bank][0]); J = join([f for f in load(bank) if f["survey"] not in LEAVE_OUT.get(bank, ())], W, H, say=print); D, T, passes = margin(J["D"], J["T"], J["passes"]); x0, y0, W, H = wide(bank); B = noaa(bank); la, lo = lonlat(x0, y0, W, H); X, w, use, doubt, n = finish(D, T, passes, B, la, lo, listed_boxes())
+    for s, ww, no, e in OPEN.get(bank, ()): doubt |= ((la >= s) & (la <= no))[:, None] & ((lo >= ww) & (lo <= e))[None]
     share = (X - B)[use] / B[use]
     rec = {"files": len(J["files"]), "surveys": len(J["surveys"]), "years": [min(J["years"]), max(J["years"])], "sonar": round(float(use.mean()), 3), "uncertain": round(float(doubt.mean()), 4), "againstNOAA": round(float(np.median(share)), 4),
            "shallowestFt": round(float(X[use].min()) * 3.28084), "noaaShallowestFt": round(float(B.min()) * 3.28084), "blocks": n, "names": sorted(J["surveys"])}

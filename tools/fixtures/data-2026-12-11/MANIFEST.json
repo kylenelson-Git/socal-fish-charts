@@ -102,8 +102,8 @@
    "sha256": "6635e0facadc0c1c160d727d565c63dfcc8c74168496089ae0a20add04ebfd19"
   },
   "usgs.json": {
-   "bytes": 50234,
-   "sha256": "8b22e23cd4aa2ac391dcf985405cd361d806b22860528b226440da96c77baaa2"
+   "bytes": 50228,
+   "sha256": "3bdfd611e48e89c0df76be55929039d8d7dc68106fdab9fac529d75b9f496649"
   },
   "wind.json": {
    "bytes": 791947,
