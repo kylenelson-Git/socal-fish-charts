@@ -516,6 +516,7 @@ window.sfcPagesStart = (A, H) => {
     const b = A.baitHead();
     if (!b) { setCard('bait', line('', state() === 'loading' ? 'Loading…' : A.noSea('bait') || 'Bait report didn’t load'), ''); return; }
     if (b.none) { setCard('bait', line('', 'No bait report near this harbor'), ''); return; }
+    if (b.link) { setCard('bait', line('', 'See today’s bait in its report') + `<span class="hcsub">${esc(b.name)}</span>`, ''); return; }   // bait.json says link only
     const old = b.at != null && Date.now() - b.at > 18 * 36e5;
     setCard('bait', line('', b.txt[0].toUpperCase() + b.txt.slice(1)) + `<span class="hcsub${old ? ' old' : ''}">${esc(b.name)}, as of ${esc(b.when)}</span>`, '');
   }

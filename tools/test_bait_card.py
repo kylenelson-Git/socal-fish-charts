@@ -8,6 +8,7 @@ The deploy runs this on the minified build: nothing here depends on app.js's exa
 import asyncio, json, os, re, sys, urllib.request
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
+from plan_steps import plan_form, plan_ready
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('BAIT_SHOTS', '/tmp/bait-card'); os.makedirs(OUT, exist_ok=True)
 fails, passes = [], 0
@@ -28,6 +29,8 @@ def two_kinds(d): dana(d)["bait"] = ["5-7 inch Sardine", "3-5 inch Anchovy", "Li
 def yesterday(d): dana(d).update(asof="12/10 - 8:14a", asofIso="2026-12-10T08:14:00-08:00")      # 28 hours old, an earlier day
 def this_morning(d): dana(d).update(asof="12/11 - 5:30a", asofIso="2026-12-11T05:30:00-08:00")  # today, but 6 h 45 min old
 def none_listed(d): dana(d)["bait"] = []
+def link_only(d): d.update(linkOnly=True); two_kinds(d)      # the mark for "show the report as a link"; a report left in the file must not show
+def link_only_bare(d): d.update(linkOnly=True, barges=[{k: b[k] for k in ("id", "name", "port", "lat", "lon")} for b in d["barges"]])
 def nothing_at_all(d): dana(d).update(bait=[]); dana(d).pop("asofIso"); dana(d).pop("asof")
 STATE_PRESS = """(() => { const c = document.querySelector('#baitCard'), r = c.getBoundingClientRect(), t = document.querySelector('#top').getBoundingClientRect();
   const q = s => [...c.querySelectorAll(s)].map(x => x.innerText.replace(/\\s+/g, ' ').trim());
@@ -193,6 +196,37 @@ async def main():
         v = await pg.evaluate("(() => { const c = document.querySelector('#landCard'); return { n: " + str(n) + ", open: !c.hidden, head: (c.querySelector('.lf-head strong') || {}).innerText, x: !!c.querySelector('[data-lx]'), toast: !document.querySelector('#toast').hidden, bait: !document.querySelector('#baitCard').hidden }; })()")
         check("a_landing_pin_opens_its_own_card_with_a_close_button_and_no_note", v["n"] > 0 and v["open"] and v["x"] and not v["toast"] and not v["bait"] and "landings" in v["head"], v)
         check("no_page_errors_landing", not errs, errs); await ctx.close()
+        # ---- 8. the report as a link only ("linkOnly": true in bait.json; spec: "Credits and the bait link: the requirement"): the barges, the link and the
+        # hours stay; no word of a report and no time shows anywhere, also when the file still holds one
+        REPORT = re.compile(r"sardine|anchov|squid|inch|as of|last read|nothing listed|no bait (?:report|avail)|didn’t load", re.I)
+        PLAN_BAIT = "[...document.querySelectorAll('#planOut li')].map(l => l.textContent).filter(t => /bait (at|stop)/i.test(t)).filter(t => /barge/i.test(t))"
+        port = "n => { const s = document.querySelector('#port'), o = [...s.options].find(x => x.textContent === n); s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); }"
+        for nm, ed in (("a_report_still_in_the_file", link_only), ("only_the_barges_in_the_file", link_only_bare)):
+            ctx, pg, errs = await page(ed); await tap(pg); s = await S(pg)
+            card = await pg.evaluate("document.querySelector('#baitCard').innerText")
+            check(f"link_only_{nm}_the_card_points_to_the_barges_own_report", s["open"] and s["none"] == ["Today’s bait is in the barge’s own report"] and not s["bait"] and not REPORT.search(card.replace("Today’s bait is", "")), card)
+            check(f"link_only_{nm}_the_card_keeps_the_link_the_note_and_go_to", s["src"] and s["src"]["h"] == "https://baitbarge.com/bait-report" and s["note"].startswith("Bait can change during the day. Boat access only.")
+                  and [x["t"] for x in s["btns"] if x["a"] != "Close bait report"] == ["Go to", "All bait barges"] and (nm != "a_report_still_in_the_file" or "Open 24 hours" in s["note"]), s)
+            if nm == "a_report_still_in_the_file": await pg.screenshot(path=f"{OUT}/card-link-only.png")
+            await pg.evaluate(port, DP.replace(" bait barge", " Harbor")); await pg.click('#baitCard [data-ball]'); await pg.wait_for_timeout(900)
+            v = await pg.evaluate("""(() => ({ sum: (document.querySelector('[data-card=bait] .hcsum') || {}).innerText, list: document.querySelector('#baitList').innerText, note: document.querySelector('#baitNote').innerText,
+              link: [...document.querySelectorAll('#baitNote a')].map(a => a.getAttribute('href')), rows: document.querySelectorAll('#baitList .bait').length }))()""")
+            check(f"link_only_{nm}_plans_card_names_the_barge_and_says_where_the_report_is", v["sum"] and "See today’s bait in its report" in v["sum"] and DP in v["sum"] and not REPORT.search(v["sum"]), v)
+            check(f"link_only_{nm}_the_list_has_the_barges_and_the_link_and_no_report", v["rows"] == 3 and DP in v["list"] and not REPORT.search(v["list"]) and "https://baitbarge.com/bait-report" in v["link"] and v["note"].startswith("Today’s bait is in Everingham Bros. Bait Co.’s own report. Bait can change many times a day, and the barges are open around the clock, by boat only. Bait report ·") and not REPORT.search(v["note"]), v)
+            if nm == "a_report_still_in_the_file": await pg.screenshot(path=f"{OUT}/plan-link-only.png")
+            for harbor, want in (("Santa Barbara", "doesn’t post its bait online, and no bait barge within a run of it does"), ("Oceanside Harbor", "doesn’t post its bait online. The barges that do:")):
+                await pg.evaluate(port, harbor); await pg.evaluate("0"); await pg.wait_for_timeout(400); l = await pg.evaluate("[document.querySelector('#baitList').textContent, document.querySelector('[data-card=bait] .hcsum').textContent]")
+                check(f"link_only_{nm}_{harbor.split()[0].lower()}_reads_as_before", want in l[0] and not REPORT.search(l[0]) and l[1] == "No bait report near this harbor", l)
+            check(f"no_page_errors_link_only_{nm}", not errs, errs); await ctx.close()
+        for nm, ed, said in (("with_the_report", two_kinds, True), ("link_only", link_only, False)):   # the Trip Plan and what it shares
+            ctx, pg, errs = await page(ed); await pg.evaluate("(() => { navigator.share = async d => { window.__shared = d.text; }; })()")
+            await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(400)
+            await pg.evaluate(port, "Dana Point Harbor"); await plan_form(pg); await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15")
+            n0 = await pg.evaluate("sfcT.plan.stamp()"); await pg.click("#planGo"); await plan_ready(pg, n0); await pg.wait_for_timeout(700)
+            got = await pg.evaluate(PLAN_BAIT); await pg.click("#planShare"); await pg.wait_for_timeout(500); sh = await pg.evaluate("window.__shared || ''")
+            check(f"trip_plan_{nm}_{'names_the_bait' if said else 'has_no_line_about_the_barges_bait'}", len(got) == 2 and "Bait at the Dana Point bait barge" in got[0] and "Bait stop" in got[1] if said else not got, got)
+            check(f"shared_plan_{nm}_{'names_the_bait' if said else 'has_no_line_about_the_barges_bait'}", "Saltwater Dashboard" in sh and ("Bait (Dana Point bait barge)" in sh) == said and ("squid" in sh.lower()) == said, sh[-700:])
+            check(f"no_page_errors_trip_plan_{nm}", not errs, errs); await ctx.close()
         await b.close()
     print(f"{passes} passed, {len(fails)} failed" + (f": {fails}" if fails else "")); sys.exit(1 if fails else 0)
 asyncio.run(main())
