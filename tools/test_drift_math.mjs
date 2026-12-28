@@ -132,6 +132,26 @@ const seen = (from, to, step = 10) => { const o = []; for (let t = from; t <= to
   const c = watched([seen(0, 300)], seen(245, 285)); c.join(watched([], seen(0, 310)), true);
   check('but they do join the pass they belong to', c.now.length === 5 && c.passes.length === 1 && c.passes[0].length === 32, [times(c.now), c.passes.map(times)]); }
 
+// the fan (the likely area around a line) is a closed shape: a reserve's tip can come in through one of its two short ends. 79 places on the app's real map where one does (GPT's search, Dec 28)
+const edges = (lat, lon, deg, kn, min = 5, kind = 'boat') => { const v = { u: kn * KN * Math.sin(deg * Math.PI / 180), v: kn * KN * Math.cos(deg * Math.PI / 180) }, f = D.fan({ lat, lon }, v, min, kind), put = l => l.map((p, i) => ({ ...p, t: min * i / 20 })); return { left: put(f.left), right: put(f.right) }; };
+const covers = (e, area) => { for (let i = 0; i <= 20; i++) for (let j = 0; j <= 400; j++) { const k = j / 400, l = e.left[i], r = e.right[i]; if (D.within(area, { lat: l.lat + k * (r.lat - l.lat), lon: l.lon + k * (r.lon - l.lon) })) return true; } return false; };   // points all over the fan, not the app's way
+const cases = JSON.parse(fs.readFileSync(at('./fixtures/drift-fan-cases.json'), 'utf8')).map(([n, lat, lon, deg, kn]) => { const area = areas.find(a => a.name === n && covers(edges(lat, lon, deg, kn), a)) || areas.find(a => a.name === n), e = edges(lat, lon, deg, kn); return { n, lat, lon, real: covers(e, area), hit: J(D.fanTouch(e, [area])) }; });
+check('the 79 fans do lie over a closed area', cases.length === 79 && cases.every(c => c.real), cases.filter(c => !c.real).map(c => [c.n, c.lat, c.lon]));
+check('and each of them is noticed', cases.every(c => c.hit), [cases.filter(c => !c.hit).length, cases.filter(c => !c.hit).slice(0, 4).map(c => [c.n, c.lat, c.lon])]);
+{ const strip = (n0, n1, e0, e1) => { const y = m => HOME.lat + m / 111195, x = m => HOME.lon + m / 111195 / Math.cos(HOME.lat * Math.PI / 180); return { name: 'Strip', noTake: true, rings: [[[y(n0), x(e0)], [y(n1), x(e0)], [y(n1), x(e1)], [y(n0), x(e1)]]] }; }, e = edges(HOME.lat, HOME.lon, 90, .6);   // a 5 minute drift east, 93 m long
+  const through = J(D.fanTouch(e, [strip(3, 4, -50, 150)])), end = J(D.fanTouch(e, [strip(3, 4, 60, 150)])), whole = J(D.fanTouch(e, [strip(3, 4, 40, 50)]));
+  check('a strip through both ends touches it from the start', through && through.atStart && through.t === 0, through); check('one with a corner inside and out past the far end counts, with no minute said', end && end.t === null, end); check('one lying whole inside still counts', whole && whole.t === null, whole);
+  check('one just past either end doesn’t', !D.fanTouch(e, [strip(3, 4, 95, 150)]) && !D.fanTouch(e, [strip(3, 4, -50, -1)])); }
+
+// Mexican waters: the treaty line as the app loads it, crossed exactly and not only where a line's points happen to fall
+{ const b = JSON.parse(fs.readFileSync(at('../web/data/spots.json'), 'utf8')).boundary, mex = D.southOf(b), Y = la => Math.asinh(Math.tan(la * Math.PI / 180));
+  const south = (la, lo) => { if (lo >= b[0][1]) return la < b[0][0]; for (let k = 0; k < b.length - 1; k++) { const [a, o] = b[k], [c, w] = b[k + 1]; if (lo <= o && lo >= w) return Y(la) < Y(a) + (lo - o) / (w - o) * (Y(c) - Y(a)); } return la < b[b.length - 1][0]; };   // inMexico in app.js, written out again
+  let off = 0; for (let i = 0; i < 40000; i++) { const k = i % b.length, la = b[k][0] + rnd() * .06, lo = b[k][1] + rnd() * (i % 3 ? .06 : 1); if (D.within(mex, { lat: la, lon: lo }) !== south(la, lo) && south(la + 1e-5, lo) === south(la - 1e-5, lo)) off++; }
+  check('the area south of the line is the app’s own Mexican waters, to a meter', off === 0, off);
+  const tip = b.reduce((p, q) => q[0] > p[0] ? q : p), y = tip[0] - 2 / 111195, ends = [{ lat: y, lon: tip[1] - .001, t: 0 }, { lat: y, lon: tip[1] + .001, t: 15 }], hit = J(D.enters(ends, [mex], true));
+  check('a line over the border’s own corner, with both its points outside, is noticed', ends.every(p => !south(p.lat, p.lon)) && hit && !hit.atStart && hit.t > 7 && hit.t < 8, [ends.map(p => south(p.lat, p.lon)), hit]);
+  check('with no line loaded there is no such area', D.southOf(undefined) === null && D.southOf([]) === null); }
+
 // Kyle, Dec 25: "Don’t recommend halibut fishing inside Dana point harbor"
 const DANA = [[33.4583, -117.6907], [33.4600, -117.6950], [33.4610, -117.7000], [33.4615, -117.7050]];
 const app = fs.readFileSync(at('../web/app.js'), 'utf8').match(/DANA_WALLS\s*=\s*(\[\[.*?\]\])/);

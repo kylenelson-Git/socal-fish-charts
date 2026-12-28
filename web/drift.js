@@ -68,7 +68,10 @@ class Watch {
     if (!this.seen) return { st: this.roughAt ? 'rough' : 'wait', min: 0, passes: this.passes };
     if (t < this.seen || this.ahead === this.seen) return { st: 'lost', min: 0, future: true };
     if (t - this.seen > OLD * 1000) return { st: this.roughAt > this.seen && t - this.roughAt <= OLD * 1000 ? 'rough' : 'lost', min: 0 };
-    const p = this.now, min = (p[p.length - 1].t - p[0].t) / 6e4; if (this.run) return { st: 'engine', min: 0 };
+    return this.upTo();
+  }
+  upTo() {   // what the positions so far say, however old the last one is
+    const p = this.now; if (!p.length) return { st: 'wait', min: 0 }; const min = (p[p.length - 1].t - p[0].t) / 6e4; if (this.run) return { st: 'engine', min: 0 };
     if (min * 60 < NEED || p.length < 6) return { st: 'wait', min };
     return { st: 'drift', min, v: fit(p.filter(q => this.seen - q.t <= KEEP * 1000)), at: p[p.length - 1] };
   }
@@ -154,6 +157,20 @@ function enters(pts, areas, any = false) {   // any: areas open to a bottom drif
   }
   return null;
 }
+// Does the fan touch one of these areas, and from what minute? The fan is a closed shape: two long edges ({ left, right }, points with t) and the two short ends that join them.
+// t: 0 when it touches from the start, null when an area only has a corner inside. An area that covers the whole fan has its line inside too, which is asked first.
+function fanTouch(edges, areas) {
+  const { left, right } = edges, n = left.length - 1, first = enters([left[0], right[0]], areas, true); if (first) return { ...first, t: 0, atStart: true };
+  const l = enters(left, areas, true), r = enters(right, areas, true); if (l || r) return l && r ? (r.t < l.t ? r : l) : l || r;
+  const rim = [...left, ...right.slice().reverse()].map(p => [p.lat, p.lon]);
+  return areas.some(x => x.rings.flat().some(q => inside(rim, { lat: q[0], lon: q[1] }))) ? { t: null } : enters([left[n], right[n]], areas, true);
+}
+// Mexican waters as one area, south of the treaty line b ([lat, lon], east to west). The line is straight on the map, so it is taken in short pieces; past its ends it goes on due east and west, as inMexico in app.js has it
+function southOf(b) {
+  if (!b || !b.length) return null; const Y = d => Math.asinh(Math.tan(d * R)), ring = [[b[0][0], -100], b[0]];
+  for (let k = 1; k < b.length; k++) { const [a, o] = b[k - 1], [c, w] = b[k], n = Math.max(1, Math.ceil(Math.hypot(c - a, w - o) / .01)); for (let i = 1; i < n; i++) ring.push([Math.atan(Math.sinh(Y(a) + (Y(c) - Y(a)) * i / n)) / R, o + (w - o) * i / n]); ring.push(b[k]); }
+  const z = b[b.length - 1]; ring.push([z[0], -140], [10, -140], [10, -100]); return { name: 'Mexican waters', rings: [ring] };
+}
 const offer = (p, harbors = []) => barred(p) ? 'none' : harbors.some(h => inBox(h, p)) ? 'boat' : 'full';   // boat: no radar in there, so only the boat's own drift
 
 const way = p => fit(p.filter(q => p[p.length - 1].t - q.t <= KEEP * 1000));   // how a finished pass was moving over its last 10 minutes
@@ -187,6 +204,7 @@ function attach(A) {
     return done('');
   }
   const tidy = a => { for (let i = 1; i < a.length - 1; i++) if (a[i - 1].r === a[i + 1].r) a[i].r = a[i - 1].r; return a; };   // one odd point isn't a stretch
+  let mx = {}; const mexico = () => { const b = A.border() || null; if (mx.b !== b) mx = { b, area: southOf(b) }; return mx.area; };   // made once for the line that's loaded
   // closed water and other lines the drift crosses: { red: said first, in red; note: said after }
   function crosses(a, word, edges) {   // word: 'plan', 'live', 'Next pass', 'last' for a boat the GPS has lost, or the line's own name, for the first guess. also: what of note the line itself meets, by name
     const red = [], note = [], also = [], areas = A.areas(), last = word === 'last', boat = word === 'live' || last;
@@ -195,10 +213,7 @@ function attach(A) {
     const warning = (name, t, atStart, boundary = false) => atStart
       ? `${boat ? 'The boat' : subject} ${last ? 'was' : boat ? 'is' : 'starts'} ${boundary ? 'on the boundary of' : 'inside'} ${name}${last ? ' at its last position' : ''}`
       : `${subject} enters ${name} ${timing(t)}`;
-    const fanHit = l => {   // the fan's nearer edge, or an area lying whole between its edges and the line
-      if (!edges) return null; const left = enters(edges.left, l, true), right = enters(edges.right, l, true), rim = [...edges.left, ...edges.right.slice().reverse()].map(p => [p.lat, p.lon]);
-      return left && right ? (right.t < left.t ? right : left) : left || right || (l.some(x => x.rings.flat().some(q => inside(rim, { lat: q[0], lon: q[1] }))) ? { t: null } : null);
-    };
+    const fanHit = l => edges ? fanTouch(edges, l) : null;
     const could = (hit, name, rule) => hit.atStart ? `The fan already touches ${name}: ${rule}` : `It could also drift into ${name}${hit.t == null ? '' : ` ${timing(hit.t)}`}: ${rule}`;
     if (!areas) red.push({ t: -1, txt: 'The reserve map hasn’t loaded, so this line isn’t checked against the reserves.' });
     else for (const x of areas) {
@@ -208,8 +223,8 @@ function attach(A) {
     }
     const G = 'a Groundfish Exclusion Area', rule = 'closed to rockfish, lingcod, sculpin and other groundfish all year. No fishing there for anything else with groundfish aboard.', g = enters(a, A.geas, true), edge = !g && fanHit(A.geas);
     if (g) { const txt = `${warning(G, g.t, g.atStart, g.boundary)}: ${rule}`; if (A.groundfish()) red.push({ ...g, txt, gea: true }); else { note.push(txt); also.push({ name: G, txt }); } } else if (edge) note.push(could(edge, G, rule));
-    const mex = l => l && l.find(q => A.mexico(ll(q))), m = mex(a), e = !m && edges && [mex(edges.left), mex(edges.right)].filter(Boolean).sort((p, q) => p.t - q.t)[0];
-    if (m) { note.push(`${m.t < .5 ? 'Mexican waters' : `Mexican waters from about ${Math.round(m.t)} min`}: ${A.MEXICO}`); also.push({ name: 'Mexican waters', txt: `${m.t >= .5 ? `${subject} reaches Mexican waters ${timing(m.t)}` : last ? 'The boat was in Mexican waters at its last position' : boat ? 'The boat is in Mexican waters' : `${subject} starts in Mexican waters`}: ${A.MEXICO}` }); } else if (e) note.push(`It could also drift into Mexican waters ${timing(e.t)}: ${A.MEXICO}`);
+    const mex = mexico(), m = mex && enters(a, [mex], true), e = !m && mex && fanHit([mex]);
+    if (m) { note.push(`${m.t < .5 ? 'Mexican waters' : `Mexican waters from about ${Math.round(m.t)} min`}: ${A.MEXICO}`); also.push({ name: 'Mexican waters', txt: `${m.t >= .5 ? `${subject} reaches Mexican waters ${timing(m.t)}` : last ? 'The boat was in Mexican waters at its last position' : boat ? 'The boat is in Mexican waters' : `${subject} starts in Mexican waters`}: ${A.MEXICO}` }); } else if (e) note.push(could(e, 'Mexican waters', A.MEXICO));
     red.sort((p, q) => p.t - q.t); return { red, note, also, shut: red.some(x => x.area && x.atStart), bad: p => red.some(x => x.gea ? A.gea(ll(p)) : x.area && within(x.area, p)) };
   }
   const edgesOf = (from, v, t, kind) => { const f = fan(from, v, t, kind), put = l => l.map((p, i) => ({ ...p, t: t * i / 20 })); return { left: put(f.left), right: put(f.right) }; };
@@ -346,8 +361,9 @@ function attach(A) {
       D.watch.ahead = D.watch.seen; D.kept = 0;
     }
     G.clearLayers(); const s = D.watch ? D.watch.state(now()) : null;
-    if (s) { const W = D.watch, last = W.passes[W.passes.length - 1]; if (s.st === 'wait' || s.st === 'engine' || (D.last && s.st !== 'drift' && D.last.from !== W.now[0]?.t)) D.last = null;   // whichever card is up: that line is over, or newer positions came after it, or this is the newest one
-      if (s.st === 'drift') D.last = { at: { lat: s.at.lat, lon: s.at.lon }, v: s.v, min: s.min, from: W.now[0].t, end: sure(s.v, 'boat') ? move(s.at, s.v, AHEAD * 60) : s.at };
+    if (s) { const W = D.watch, last = W.passes[W.passes.length - 1], n = W.now[W.now.length - 1], q = s.st === 'drift' || (D.last && D.last.t !== n?.t) ? W.upTo() : null;   // whichever card is up: the line is the newest one, or over. A position can come in just before the GPS goes, with no redraw between
+      if (s.st === 'wait' || s.st === 'engine' || (q && q.st !== 'drift')) D.last = null;
+      else if (q) D.last = { at: { lat: q.at.lat, lon: q.at.lon }, v: q.v, min: q.min, t: n.t, end: sure(q.v, 'boat') ? move(q.at, q.v, AHEAD * 60) : q.at };
       if (D.mode === 'live' && s.st === 'engine' && last && last[0].t !== D.used) { D.mode = 'next'; D.pass = last; D.used = last[0].t; D.over = 0; D.nextHand = false; D.last = null; D.first = null; frameSoon(); }   // the engine ended the drift: the next pass sets itself up
       else if (D.mode === 'next' && s.st === 'drift' && W.now[0].t !== D.used) { D.mode = 'live'; D.routeOver = null; if (D.goal) D.first = D.goal; frameSoon();   // drifting again: the line comes back by itself, and the trip to its start is over
         if (ours() && far(s.at, D.nav).ft < 1500) { A.stopNav(); if (card.hidden && document.body.dataset.sec === 'map' && !document.querySelector('body > :is(.card, #logForm, #fbForm):not([hidden])')) { raise(); return; } } }
@@ -562,5 +578,5 @@ function attach(A) {
   return { on: () => !!(D && D.watch), offer: (la, lo) => !barred({ lat: la, lon: lo }), plan: (l, min) => { end('That ended the drift you were on.'); begin({ mode: 'plan', at: pt(l), min: [15, 30, 60].includes(min) ? min : 30, over: 0 }); }, retry: () => { if (D && D.watch) { const w = D.watch; unwatch(); watch(w); show(); } }, state: () => D, show };
 }
 
-window.SFCDrift = { guess, sure, start, move, side, fan, Watch, way, next, runs, shut, within, enters, offer, barred, DANA, attach };
+window.SFCDrift = { guess, sure, start, move, side, fan, Watch, way, next, runs, shut, within, enters, fanTouch, southOf, offer, barred, DANA, attach };
 })();

@@ -264,6 +264,17 @@ async def main():
             ctx, pg = await page(route=box(HAL[0] - .01, HAL[1] - .02, HAL[0] + .01, HAL[1] + .02)); await plan(pg, far); await press(pg, '[data-dp=go-live]'); await boat(pg, HAL, .6, 90, 4); await press(pg, '[data-dp=go-next]'); await press(pg, '#readout .x'); s = await st(pg); t = await pg.evaluate(label)
             check("28_the_button_with_a_next_pass", s['tab'] == 'Closed' and 'The boat is in closed water' in t, [s['tab'], t]); await ctx.close()
 
+        async def s_closed_ends():   # GPT's check, Dec 28: a closed area that comes into the fan by its two short ends, and the last position when the GPS goes just after it came in
+            box = lambda la0, lo0, la1, lo1: (lambda pg: pg.route('**/data/mpa.json', lambda r: r.fulfill(json={"areas": [{"name": "Box", "noTake": True, "rule": "No fishing", "rings": [[[la0, lo0], [la1, lo0], [la1, lo1], [la0, lo1]]]}]})))
+            far, m = (33.37, -118.22), 1 / 111195; x = m / math.cos(math.radians(HAL[0]))
+            ctx, pg = await page(route=box(HAL[0] + 3 * m, HAL[1] - .02, HAL[0] + 5 * m, HAL[1] + .02)); await plan(pg, far); await press(pg, '[data-dp=go-live]'); await boat(pg, HAL, .6, 90, 5); s = await st(pg)   # a strip beside the line, the whole length of the fan
+            check("29_a_strip_through_both_ends_of_the_boats_fan", 'The fan already touches Box' in s['also'] and 'Box' not in s['stop'], [s['stop'], s['also']]); s = await press(pg, '[data-dp=go-next]')
+            check("29_and_of_the_next_pass", s['title'] == 'Next pass' and 'The fan already touches Box' in s['also'] and 'Box' not in s['stop'], [s['title'], s['stop'], s['also']]); check("29_no_errors", not pg.errs, pg.errs); await ctx.close()
+            for n, lo0, lo1, was in (('in', 5, 2000, True), ('out', -2000, 5, False)):   # 5 m from the edge at the last redraw; 50 s with the phone asleep, one position across the edge, and asleep again
+                ctx, pg = await page(route=box(HAL[0] - .01, HAL[1] + lo0 * x, HAL[0] + .01, HAL[1] + lo1 * x)); await plan(pg, far); await press(pg, '[data-dp=go-live]'); await boat(pg, (HAL[0], HAL[1] - 75 * x), .6, 90, 4); s = await st(pg); check(f"29_{n}_before", ('The boat is inside Box' in s['stop']) != was and re.search('[34] min', s['title']), [s['title'], s['stop']])
+                await pg.clock.fast_forward(50000); await pg.evaluate("a => window.__fix(...a)", [HAL[0], HAL[1] + 14 * x, .6, 90, 6]); await pg.clock.fast_forward(90000); s = await st(pg)
+                check(f"29_{n}_goes_by_the_last_position", 'Lost the boat' in s['warn'] and ('The boat was inside Box at its last position' in s['stop']) == was, [s['title'], s['warn'], s['stop']]); await ctx.close()
+
         async def s_unseen():   # minutes with no GPS aren't drawn as if the boat was seen there
             q = "[...document.querySelectorAll('.leaflet-drift-pane path')].filter(e => ['#ff7a1a'].includes(e.getAttribute('stroke'))).map(e => e.getAttribute('stroke-dasharray') ? 'dots' : 'line')"
             ctx, pg = await page(); at, s = await drifting(pg, minutes=4); await boat(pg, at, .6, 112, 1.2, acc=90); await pg.clock.run_for(100000); v = .6 * .514444 * 175 / 111195; at = (at[0] + v * math.cos(math.radians(112)), at[1] + v * math.sin(math.radians(112)) / math.cos(math.radians(at[0])))
