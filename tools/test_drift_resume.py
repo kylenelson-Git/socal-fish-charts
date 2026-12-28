@@ -426,11 +426,12 @@ async def stale_checkpoint(a):
     await a.page.clock.run_for(5000)
     assert (await b.read())["saved"] == latest["saved"]
     # A later fix in B alone must not replace the checkpoint with a
-    # history that never contained A's latest fix.
+    # history that never contained A's latest fix: B takes that fix in first.
     await b.fix(advance_position(O, .6, 90, 245), .6, 90)
     await b.tick(13)
-    assert (await b.read())["saved"] == latest["saved"]
-    assert (await a.reload())["points"] == latest["points"]
+    both = (await b.read())["saved"]["now"]
+    assert both[:-1] == latest["saved"]["now"] and both[-1]["t"] > latest["saved"]["seen"]
+    assert (await a.reload())["points"] == both
 
 
 async def quota_undo(a):
@@ -589,9 +590,108 @@ async def legacy_quota_clock(a):
     await assert_new_clock_fix(a, old)
 
 
+async def second_tab_closed(a):
+    # The other tab got one position this one missed, and was closed: this one goes on saving, and End and Undo bring all of it back.
+    await a.series()
+    await a.checkpoint()
+    b = await second_tab(a)
+    await b.tick(5)
+    await b.fix(advance_position(O, .6, 90, 220), .6, 90)
+    await b.tick(13)
+    theirs = (await b.read())["saved"]["now"][-1]
+    await b.page.close()
+    for t in range(240, 601, 20):
+        await a.tick(20 if t > 240 else 12)
+        await a.fix(advance_position(O, .6, 90, t), .6, 90)
+    s = await a.checkpoint()
+    assert "not saved" not in (await a.words("#dpW")).lower()
+    assert theirs in s["points"] and len(s["points"]) == 42, len(s["points"])
+    assert len(s["saved"]["now"]) >= 41   # (saved every 10 seconds: two closer together are one)
+    await a.dp("end")
+    await a.press("#toast .undo")
+    assert len((await a.read())["points"]) >= 42
+    assert len((await a.reload())["points"]) >= 41
+
+
+async def clock_back(a, back=300):
+    # The clock is set back while the app is open and the GPS goes on: the watch starts over from the next position.
+    await a.series()
+    before = await a.checkpoint()
+    await a.page.clock.set_system_time(clock_at(before["now"] - back * 1000))
+    await a.tick()
+    assert "clock changed" in await a.words("#dpW")
+    for t in range(230, 441, 10):
+        await a.fix(advance_position(O, .6, 90, t), .6, 90)
+        await a.tick(10)
+        s = await a.read()
+        assert s["mode"] == "live" and s["stage"] in ("wait", "drift"), (t, s["mode"], s["stage"])
+        assert "clock changed" not in await a.words("#dpW"), t
+    assert "Your real drift" in await a.words("#dpN") and "Under you now" in await a.words("#dpN")
+    k = (await a.checkpoint())["saved"]
+    assert k["passes"][-1][0]["t"] == before["points"][0]["t"] and k["ahead"] == 0
+    assert (await a.reload())["points"] == k["now"]
+
+
+async def clock_back_little(a):
+    await clock_back(a, 120)
+
+
+async def end_refused(a):
+    # Nothing can be written or deleted any more: End still ends the drift and its GPS here, says so, and Undo has it back.
+    await a.series()
+    before = await a.checkpoint()
+    await a.page.evaluate("() => { Storage.prototype.setItem = Storage.prototype.removeItem = () => { throw new Error('blocked'); }; }")
+    await a.dp("end")
+    s = await a.read()
+    assert s["watches"] == 0 and s["mode"] is None
+    assert "come back" in await a.words("#toast")
+    await a.press("#toast .undo")
+    s = await a.read()
+    assert s["watches"] == 1 and s["points"] == before["points"]
+    await a.start((O[0] + .004, O[1]))
+    assert (await a.read())["mode"] == "live" and not (await a.read())["points"]
+
+
+async def cleared(a):
+    # The phone's store is emptied mid-drift: the next save puts the drift back, and End still offers Undo.
+    empty = "() => { for (const k of ['sfc.drift', 'sfc.driftOwner']) localStorage.removeItem(k); }"
+    await a.series()
+    before = await a.checkpoint()
+    await a.page.evaluate(empty)
+    await a.fix(advance_position(O, .6, 90, 230), .6, 90)
+    s = await a.checkpoint()
+    assert s["saved"]["now"][:-1] == before["points"] and "not saved" not in (await a.words("#dpW")).lower()
+    await a.page.evaluate(empty)
+    await a.dp("end")
+    await a.press("#toast .undo")
+    assert (await a.read())["points"] == s["points"]
+    assert (await a.reload())["points"] == s["points"]
+
+
+async def folded_ahead(a):
+    # The line was about to enter closed water when the GPS went: the folded button goes on saying both, and in Next pass that the GPS is gone.
+    await a.series()
+    await a.dp("x")
+    assert await a.words("#driftBack") == "Closed"
+    await a.tick(68)
+    label = await a.page.locator("#driftBack").get_attribute("aria-label")
+    assert (await a.words("#driftBack")).split() == ["Closed", "No", "GPS"], await a.words("#driftBack")
+    assert "closed water" in label and "No GPS" in label, label
+    assert await a.page.locator("#driftBack").evaluate("e => e.classList.contains('shut') && e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight")
+    a.areas = []
+    await a.reload()
+    await a.dp("go-next")
+    await a.tick(1)
+    await a.dp("go-pass")
+    assert await a.words("#driftBack") == "No GPS", await a.words("#driftBack")
+    await a.press("#driftBack")
+    assert "No GPS" in await a.words("#dpW"), await a.words("#dpW")
+
+
 CASES = (first_guess, ages, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded, folded_toolbar,
          expiry_other_tab, expiry_renewed, stale_undo, stale_undo_before_fix, stale_checkpoint, stale_end_undo, clock_second_reload, quota_undo, quota_clock,
-         stale_clock_undo, reloaded_clock_undo, equal_clock_checkpoint, legacy_quota_clock)
+         stale_clock_undo, reloaded_clock_undo, equal_clock_checkpoint, legacy_quota_clock,
+         second_tab_closed, clock_back, clock_back_little, end_refused, cleared, folded_ahead)
 
 
 async def run(base, cases):
@@ -610,6 +710,8 @@ async def run(base, cases):
             a = (ToolbarMap if case == folded_toolbar else Map)(page, base)
             if case == first_guess:
                 a.areas = [area("Channel", .00108, .00129)]
+            elif case == folded_ahead:
+                a.areas = [area("Ahead", .0022, .0026)]
             elif case in (folded, folded_toolbar):
                 a.areas = [area("Box", -.0016, .0016)]
             try:
