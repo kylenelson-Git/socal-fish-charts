@@ -642,10 +642,16 @@ const S = Object.assign({ screen: 'auto', nightRed: false, cvd: false, mode: 'te
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
   dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
 if (S.tracks === undefined) S.tracks = S.marks !== false;   // tracks were part of My spots, routes and tracks: off there starts off here
-// Hide my stuff belongs to every open window: one that was open, or asleep, takes up what another set, and never writes its own older choice over it
-let hideWas = !!S.hide;   // as last read or written here
-function hideRead() { const h = (store.get('state', null) || {}).hide; if (typeof h !== 'boolean' || h === hideWas || !!S.hide !== hideWas) return false; S.hide = hideWas = h; return true; }
-const save = () => { if (hideRead()) setTimeout(hideShow, 0); store.set('state', S); hideWas = !!S.hide; };
+// Two windows share these settings. Each writes only what was changed in it, so one that was open, or asleep, never puts its older ones back over another's.
+// Hide my stuff belongs to every window: one that finds it set elsewhere takes it up (hideRead)
+let keptS = {};   // each setting as last written or read here
+const keptNow = () => { keptS = Object.fromEntries(Object.entries(S).map(([k, v]) => [k, JSON.stringify(v)])); };
+keptNow();
+function hideRead() { const h = (store.get('state', null) || {}).hide; if (typeof h !== 'boolean' || h === !!S.hide || JSON.stringify(S.hide) !== keptS.hide) return false; S.hide = h; keptS.hide = JSON.stringify(h); return true; }
+const save = () => {
+  if (hideRead()) setTimeout(hideShow, 0);
+  store.set('state', { ...S, ...store.get('state', {}), ...Object.fromEntries(Object.entries(S).filter(([k, v]) => JSON.stringify(v) !== keptS[k])) }); keptNow();
+};
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }
 if (S.tone === 'dark') { S.tone = 'gray'; save(); }   // v0.15.3: Dark gray is gone (Settings › Night darkens the whole app)   // v0.7: gray was only ever the default; dark was a choice, so it stays
 const verLess = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
@@ -8490,7 +8496,7 @@ function drawWhere() {
   const under = f.finding ? (ll ? 'Finding your position…' : f.fast ? 'You can tap the fish while it looks.' : 'You can fill in the rest while it looks.')
     : f.gpsMiss ? (ll ? 'GPS isn’t available. The place hasn’t changed.' : f.fast ? 'GPS isn’t available. Tap the fish now and add the place later.' : `GPS isn’t available. Save now and add the place later. ${pastOn() ? 'Its water and wind may fill in once it has one.' : 'Water and wind are only saved if you add it within 6 hours.'}`)
     : !ll ? (f.entry ? 'Set the place to add its water, wind and tide.' : 'Save now and add the place later, or set it here.')
-    : f.src === 'gps' && placeOnLand(ll) ? `${PLACE_FROM.gps}${rough}. That’s on land: if you caught it somewhere else, change the place.` : (f.place ? `${f.place}, ` : '') + (PLACE_FROM[f.src] || 'saved position') + rough;
+    : f.src === 'gps' && placeOnLand(ll) ? `${PLACE_FROM.gps}${rough}. That’s on land: if you caught it somewhere else, change the place.` : (f.place && !(S.hide && f.src === 'mark') ? `${f.place}, ` : '') + (PLACE_FROM[f.src] || 'saved position') + rough;
   box.innerHTML = `<strong>${ll ? esc(gps(ll)) : f.finding ? 'Finding your position…' : 'No position yet'}</strong> <span class="fine">${esc(under)}</span>${mine ? `<br><span class="lfat">At ${esc(mine.name)}</span>` : ''}`;
   $('#lfMove').hidden = !!f.ways; $('#lfMove').textContent = ll ? 'Change' : 'Set the place';
   $('#lfWays').hidden = !f.ways; $$('#lfWays button').forEach(b => { const on = b.dataset.way === f.way; b.classList.toggle('on', on); if (b.dataset.way === 'spots' || b.dataset.way === 'type') b.setAttribute('aria-expanded', String(on)); });
@@ -8684,12 +8690,13 @@ $('#lfClose').onclick = () => {
   }
 };
 // ---------- a new fish never replaces a saved catch (Kyle, Dec 23, 2026) ----------
-const oldName = e => `your ${e.obs ? (e.after ? 'no-bite day' : 'conditions report') : spLow(e.species || 'fish')} from ${fmtStamp.format(new Date(e.t))}`;
+const oldName = e => S.hide ? `your saved ${e.obs ? 'report' : 'catch'}` : `your ${e.obs ? (e.after ? 'no-bite day' : 'conditions report') : spLow(e.species || 'fish')} from ${fmtStamp.format(new Date(e.t))}`;
 const fishOf = f => f.obs ? 'obs' : `fish ${f.species || ''}`;
 const replaces = f => !!f.entry && fishOf(f) !== fishOf(f.entry) && f.sure !== fishOf(f);   // a different fish over a saved catch, and not the one they agreed to: a second catch, or a mistake put right?
+const replaceSay = f => { $('#lfAskT').textContent = `This would replace ${oldName(f.entry)} with ${f.obs ? 'a conditions report' : spLow(f.species)}.`; };
 function askFirst(f) {
   const at = document.activeElement; if (at && at.blur) at.blur();   // (an iPhone leaves a text box in use while Save is tapped: its change is counted before the question, not after)
-  stopSave(); f.ask = true; hush(f); $('#lfAskT').textContent = `This would replace ${oldName(f.entry)} with ${f.obs ? 'a conditions report' : spLow(f.species)}.`; formUI(); $('#lfAskNew').focus({ preventScroll: true });
+  stopSave(); f.ask = true; hush(f); replaceSay(f); formUI(); $('#lfAskNew').focus({ preventScroll: true });
 }
 // A date still to come (last year's trip with this year's date in January): asked about once, never refused. A saved catch that already has it isn't asked about again.
 const ahead = (f, when) => when > Date.now() + 36e5 && f.sureT !== when && !(f.entry && when === Date.parse(f.entry.t));
@@ -8796,10 +8803,10 @@ const SAVE_WAIT = 1500, lates = new Map(), nap = ms => new Promise(res => setTim
 const condSoFar = d => { try { return condOf(d.e, d.ll, d.when, copyOf(d.raw)); } catch (err) { console.error(err); return { live: false }; } };
 const sameWhere = (a, b) => a.t === b.t && a.lat === b.lat && a.lon === b.lon;
 // Is what's stored still what this window knows? Undo and Delete ask it, so a change made in another window is never lost without a word. The readings, and a place
-// GPS found after it was saved, are the app's own doing and don't count.
+// the app found after it was saved (cond.found), are the app's own doing and don't count. A place somebody picks has new readings, without that mark.
 const flat = v => v && typeof v === 'object' ? JSON.stringify(Object.entries(v).filter(x => x[1] != null).sort((a, b) => a[0] < b[0] ? -1 : 1)) : v || null;
 const sameEntry = (known, now) => ['t', 'species', 'count', 'kept', 'size', 'bait', 'method', 'notes', 'photo', 'obs', 'after', 'seen'].every(k => flat(known[k]) === flat(now[k]))
-  && ((known.lat === now.lat && known.lon === now.lon) || (known.lat == null && now.src === 'gps'));
+  && ((known.lat === now.lat && known.lon === now.lon) || (known.lat == null && !!now.cond && !!now.cond.found));
 const changedSay = now => toast(`Another window changed that ${now.obs ? now.after ? 'no-bite day' : 'report' : 'catch'}, so it’s still in your log.`, 6000);
 function addLater(e, d, reading) {   // reading: the form was still waiting for some; false: it had given up on the slowest, which may arrive yet
   const first = Object.keys(e.cond || {}), mine = { t: e.t, lat: e.lat, lon: e.lon, cond: null }; lates.set(e.id, mine);
@@ -8970,6 +8977,7 @@ async function fastAdd(species, how, at, stored, n = 1) {   // at: { ll, src, ac
   fastFill(s, when, loadCatches()).finally(() => filling.delete(e.id)); return true;
 }
 const placeAs = (ll, src) => ({ lat: ll ? +ll.lat.toFixed(6) : null, lon: ll ? +ll.lng.toFixed(6) : null, src: ll ? src : 'none' });
+const placeFound = ll => x => hasPos(x) ? null : { ...placeAs(ll, 'gps'), cond: { ...x.cond, found: true } };
 const filling = new Map();   // catches whose place or readings are on their way, each with GPS's first try: the app doesn't restart for an update meanwhile
 async function pendMend(e, put) {   // into the catch as it is on the phone now, unless it was edited or taken back; true = it's stored
   let did = null; await DB.mend(e.id, x => { if (!x.cond || !x.cond.pend || x.t !== e.t) return null; did = typeof put === 'function' ? put(x) : put; return Object.assign(x, did); });
@@ -8990,7 +8998,7 @@ async function fastFill(s, when, listed) {   // the place, stored the moment GPS
   try {
     if (near) { let p = await near.one; s.look = false;
       if (!p) { s.miss = true; filling.set(e.id, null); redraw(); if (saved === s) savedTimer(); p = await near.all; }   // (it keeps looking, but nobody has to wait for it: the card goes and the forms open as without GPS)
-      const ll = fixLL(p); if (ll) { s.miss = false; s.acc = p.coords.accuracy; if (s.acc < 100) lastFix = { ll, t: fixTime(p) }; await pendMend(e, x => hasPos(x) ? null : placeAs(ll, 'gps')); redraw(); } }
+      const ll = fixLL(p); if (ll) { s.miss = false; s.acc = p.coords.accuracy; if (s.acc < 100) lastFix = { ll, t: fixTime(p) }; await pendMend(e, placeFound(ll)); redraw(); } }
     if (!await pendRead(e)) { await loadCatches(); const x = catches.find(c => c.id === e.id); if (x) Object.assign(e, x); }   // (finished in another tab)
   } catch (err) { console.error(err); s.bad = true; s.look = false; }
   s.done = true; if (saved === s && !$('#savedCard').hidden) { savedDraw(); savedTimer(); }
@@ -8999,7 +9007,7 @@ async function pendFinish() {   // at the start: catches the app was closed on b
   let left = []; try { left = (await DB.all()).filter(e => e.cond && e.cond.pend && !filling.has(e.id)); } catch (err) { return; }
   for (const e of left) {
     const when = Date.parse(e.t), late = GPS_LATE - Math.abs(Date.now() - when); filling.set(e.id, null);
-    try { if (!hasPos(e) && late > 2000) { const p = await gpsNear(askGps(late), when).one; if (p) await pendMend(e, x => hasPos(x) ? null : placeAs(fixLL(p), 'gps')); } await pendRead(e); } catch (err) { console.warn('readings', err); }   // (opened again within the minute: its position can still be had)
+    try { if (!hasPos(e) && late > 2000) { const p = await gpsNear(askGps(late), when).one; if (p) await pendMend(e, placeFound(fixLL(p))); } await pendRead(e); } catch (err) { console.warn('readings', err); }   // (opened again within the minute: its position can still be had)
     filling.delete(e.id);
   }
 }
@@ -9468,7 +9476,16 @@ $('#navImport').onclick = $('#otherImport').onclick = () => pickFile(IMPORT_TYPE
 $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLast));
 // privacy screen: hide every personal layer and list (for screenshots or handing someone the phone)
 function setHide(v) { S.hide = v; hideShow(); toast(v ? 'Your spots, routes, tracks and catches are hidden. The Log book has Show my stuff.' : 'Showing your stuff again.'); }
-function hideShow() { const v = !!S.hide; apply(); renderMine(); renderLog(); asFresh(); planInit(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } if (navTo) navHud(); planHide(v); if (!$('#plotBox').hidden) plotterUI(); if (v && rdArgs && rdArgs[1] && rdArgs[1].mine && !$('#readout').hidden) { $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } } if (form && form.ask === 'conflict') conflictSay(form); }
+function hideShow() { const v = !!S.hide; apply(); renderMine(); renderLog(); asFresh(); planInit(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } if (navTo) navHud(); planHide(v); if (!$('#plotBox').hidden) plotterUI(); if (v && rdArgs && rdArgs[1] && rdArgs[1].mine && !$('#readout').hidden) { $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } } formHide(); }
+function formHide() {   // a form that was open here when another window hid everything: what it lists or names from the log and the spots goes, what was filled in stays
+  const f = form; if (!f) return;
+  if (S.hide) for (const b of $$('#lfSpecies [data-g="recent"], #lfSpecies [data-g="yours"] button')) if (b.dataset.g || b.dataset.s !== f.species) b.remove();
+  if (S.hide && !f.entry) quickOff();
+  const o = $('#lfAfterOther'), was = [o.value, o.hidden]; drawAfter(); [o.value, o.hidden] = was;
+  if (f.entry) $('#lfOldT').textContent = `Changing ${oldName(f.entry)}.`;
+  if (f.ask === true) replaceSay(f); else if (f.ask === 'conflict') conflictSay(f);
+  drawWhere(); if (f.way === 'spots') drawMine(); formUI();
+}
 const hideCheck = () => { if (hideRead()) hideShow(); };
 window.addEventListener('storage', e => { if (!e.key || e.key === 'sfc.state') hideCheck(); }); window.addEventListener('pageshow', hideCheck); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') hideCheck(); });
 $('#hideBtn').onclick = () => setHide(!S.hide); $('#hideBtn2').onclick = () => setHide(!S.hide);
