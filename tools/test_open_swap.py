@@ -91,5 +91,13 @@ async def main():
         await c.route(lambda u: 'data/app.json' in u, once); await c.route(lambda u: 'data/spots.json' in u, late); await pg.goto(http_, wait_until='commit'); await until(pg, '!!window.sfcT && !sfcT.D', 5); await pg.evaluate("document.querySelector('[data-refresh]').click()")
         a = await until(pg, built(new), 12); await asyncio.sleep(9); s = await pg.evaluate(SAY)
         check('14a the newest chart stays up', len(ports) == 2 and a and s['built'] == new, [len(ports), len(asks), a, s['built']]); check('14b no error', not pg.errs, pg.errs); await c.close()
+        # 15. the same, where both openings get only the phone's copy, too old to show first: the site is asked again (30 seconds and 2 minutes pass faster here)
+        stale = now(30); c, pg = await phone(http_, chart(stale)); await pg.evaluate(GONE); asks, ports = [], []
+        async def copy(r):
+            asks.append(1); k = len(asks) < 3; await r.fulfill(status=200, content_type='application/json', headers={'X-SFC-Saved': '1'} if k else {}, body=chart(stale if k else new))
+        async def late2(r):
+            ports.append(1); await asyncio.sleep(2 if len(ports) == 1 else 5); await r.continue_()
+        await c.route(lambda u: 'data/app.json' in u, copy); await c.route(lambda u: 'data/spots.json' in u, late2); await pg.goto(http_, wait_until='commit'); await until(pg, '!!window.sfcT && !sfcT.D', 5); await pg.evaluate("document.querySelector('[data-refresh]').click()"); await pg.evaluate("(() => { const later = window.setTimeout; window.setTimeout = (f, ms, ...a) => later(f, ms === 30000 ? 1500 : ms === 120000 ? 2000 : ms, ...a); })()")
+        a = await until(pg, built(stale), 8); z = await until(pg, built(new), 12); check('15a the newest chart comes by itself', len(ports) == 2 and a and z, [len(ports), len(asks), a, z]); check('15b no error', not pg.errs, pg.errs); await c.close()
     done()
 if __name__ == '__main__': asyncio.run(main())

@@ -12340,14 +12340,14 @@ async function load(again) {   // again: the site's answer, waited for after all
   harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); renderAlerts(); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
   if (!D) try { renderAlerts(); } catch (e) { console.error(e); }   // a warning saved on the phone leads from the start
   const slow = setTimeout(() => { if (!D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
-  const n = ++chartN, ask = again || chartFirst(); let kept = false, mine = false, c = null; ask.catch(() => {});
+  const n = ++chartN, ask = again || chartFirst(); let kept = false, mine = false, drew = false, c = null; ask.catch(() => {});
   try {
     let a = again ? null : await chartSaved(); kept = !!a; mine = kept && !D; if (mine) chartAsking = chartDue = true;   // a saved chart shows at once, and the site's newest takes its place when it comes (below)
     if (!a) { c = await ask.then(chartFrom); a = c.j; }
     const b = await harbors;
-    if (D) { if (c) chartNew(c); if (kept) chartCheck(ask, n); return; }   // another opening got through first (Refresh was tapped before anything showed): this one's answer counts like any later one
+    if (D) { if (c) chartNew(c); if (kept) chartCheck(ask, n); else if (c.saved) chartLater(n, 0); return; }   // another opening got through first (Refresh was tapped before anything showed): this one's answer counts like any later one
     if (c && c.at) chartOkAt = c.at;
-    D = a; SP = b; G = D.grid; creditWater(); copyYears();
+    drew = true; D = a; SP = b; G = D.grid; creditWater(); copyYears();
     temp = withBaja(chartTemp(D)); depth = sampler(unpack(D.depth), 1, -1);
     if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') { S.ov = 'temp'; ovBack = kept; }   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     if (S.port >= SP.ports.length) S.port = 0;
@@ -12365,7 +12365,7 @@ async function load(again) {   // again: the site's answer, waited for after all
     document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
     if (kept) chartCheck(ask, n); else { chartIn(); if (c.saved) { chartDue = true; chartLater(n, 0); } }
   } catch (e) {
-    console.error(e); if (mine) chartAsking = chartDue = false; if (mine && document.body.dataset.ready !== '1') { clearTimeout(slow); D = null; return load(ask); }
+    console.error(e); if (mine && (drew || !D)) chartAsking = chartDue = false; if (mine && document.body.dataset.ready !== '1') { clearTimeout(slow); D = null; return load(ask); }
     chartIn(); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
     loadBad = true; wetGo();
     toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
