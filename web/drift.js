@@ -315,7 +315,7 @@ function attach(A) {
     return M;
   }
   function guessSay(M) {   // The first guess is on the map as long as this card is. It's a straight line, checked each time against the areas loaded by then. Once the boat has a line of its own the guess comes after it, not in red
-    const g = D.first; if (!g) return; const own = !!D.last, name = own ? 'The first guess, the thin line,' : 'The first guess';
+    const g = D.first; if (!g) return; const own = !!D.endAt, name = own ? 'The first guess, the thin line,' : 'The first guess';
     for (const q of crosses([{ ...g.from, t: 0 }, { ...g.to, t: g.min }], 'guess').red) {
       if (q.area ? M.red.some(x => x.area === q.area) : M.red.some(x => x.txt === q.txt)) continue;
       if (!q.area) M.red.push(q); else if (own) M.notes.push(`${name} ${q.tell}`); else M.red.push({ ...q, atStart: false, txt: `${name} ${q.tell}` });
