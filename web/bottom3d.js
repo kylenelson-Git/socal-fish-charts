@@ -116,20 +116,20 @@ function checkGrid({ d, w, h, mx, my, stretch = DEFAULT_STRETCH }) {
       !Number.isFinite(stretch) || stretch < 0) throw new RangeError('Invalid terrain grid');
 }
 
-// Judge each sample against the original depths. A near neighbor or one on
-// each side rules out a needle without scanning the rest of the window.
-function withoutNeedles(d, w, h, limit) {
+// Judge each sample against the original, trusted depths. A near neighbor or
+// one on each side rules out a needle without scanning the rest of the window.
+function withoutNeedles(d, w, h, limit, striped) {
   let clean = d;
   for (let y = 0; y < h; y++) {
     const top = Math.max(0, y - 1), bottom = Math.min(h - 1, y + 1);
     sample: for (let x = 0, i = y * w; x < w; x++, i++) {
       const z = d[i];
-      if (!Number.isFinite(z)) continue;
+      if (!Number.isFinite(z) || striped?.[i] === 2) continue;
       const left = Math.max(0, x - 1), right = Math.min(w - 1, x + 1);
       let lo = Infinity, hi = -Infinity, count = 0;
       for (let j = top; j <= bottom; j++) for (let k = j * w + left; k <= j * w + right; k++) {
         const v = d[k];
-        if (k === i || !Number.isFinite(v)) continue;
+        if (k === i || !Number.isFinite(v) || striped?.[k] === 2) continue;
         lo = Math.min(lo, v);
         hi = Math.max(hi, v);
         if (lo - z <= limit && z - hi <= limit) continue sample;
@@ -144,13 +144,12 @@ function withoutNeedles(d, w, h, limit) {
 }
 
 // Inclusive boxes [west, north, east, south] in sample coordinates. Blend the
-// opposing spans with weights that retain all measured edges. A span clipped
-// by the model can carry its remaining end across. Missing samples stay missing,
+// opposing spans with weights that retain all measured edges. A span with
+// an absent end can carry its remaining end across. Missing samples stay missing,
 // and interior readings never become edge controls.
 function ground({ d: raw, w, h, mx, doubt }) {
-  const d = withoutNeedles(raw, w, h, mx * FT);
-  if (!doubt || !doubt.length) return { d, striped: null };
-  const depths = Float32Array.from(d), striped = new Uint8Array(d.length);
+  if (!doubt || !doubt.length) return { d: withoutNeedles(raw, w, h, mx * FT), striped: null };
+  const striped = new Uint8Array(raw.length);
   const boxes = doubt.map(([x0, y0, x1, y1]) =>
     [Math.floor(x0), Math.floor(y0), Math.ceil(x1), Math.ceil(y1)])
     .filter(([a, b, c, e]) => Number.isFinite(a + b + c + e) && a < c && b < e);
@@ -158,18 +157,21 @@ function ground({ d: raw, w, h, mx, doubt }) {
     for (let y = Math.max(0, b); y <= Math.min(h - 1, e); y++) {
       for (let x = Math.max(0, a); x <= Math.min(w - 1, c); x++) {
         const i = y * w + x;
-        if (x !== a && x !== c && y !== b && y !== e) {
-          striped[i] = 2;
-          depths[i] = NaN;
-        } else if (!striped[i]) striped[i] = 1;
+        if (x !== a && x !== c && y !== b && y !== e) striped[i] = 2;
+        else if (!striped[i]) striped[i] = 1;
       }
     }
   }
+  const d = withoutNeedles(raw, w, h, mx * FT, striped), depths = Float32Array.from(d);
+  for (let i = 0; i < depths.length; i++) if (striped[i] === 2) depths[i] = NaN;
   const edge = (x, y) => {
-    if (x < 0 || x >= w || y < 0 || y >= h || striped[y * w + x] === 2) return NaN;
-    return d[y * w + x];
+    if (x < 0 || x >= w || y < 0 || y >= h) return null;
+    const i = y * w + x;
+    // An end inside another box cannot support a span in either direction.
+    if (striped[i] === 2) return NaN;
+    return Number.isFinite(d[i]) ? d[i] : null;
   };
-  const span = (a, b, t, clippedA, clippedB) => clippedA ? b : clippedB ? a : a * (1 - t) + b * t;
+  const span = (a, b, t) => a === null ? b : b === null ? a : a * (1 - t) + b * t;
   for (const [a, b, c, e] of boxes) {
     for (let y = Math.max(0, b); y <= Math.min(h - 1, e); y++) {
       const ty = (y - b) / (e - b), horizontal = ty * (1 - ty);
@@ -180,8 +182,8 @@ function ground({ d: raw, w, h, mx, doubt }) {
             x === a || x === c || y === b || y === e) continue;
         const tx = (x - a) / (c - a), vertical = tx * (1 - tx);
         const top = edge(x, b), bottom = edge(x, e);
-        const across = span(left, right, tx, a < 0, c >= w);
-        const down = span(top, bottom, ty, b < 0, e >= h);
+        const across = span(left, right, tx);
+        const down = span(top, bottom, ty);
         if (Number.isFinite(across) && Number.isFinite(down)) {
           depths[i] = (horizontal * across + vertical * down) / (horizontal + vertical);
         } else if (Number.isFinite(across) || Number.isFinite(down)) {
@@ -424,6 +426,8 @@ function view(canvas, o) {
     throw error;
   }
 
+  // The close grid can open below 1x to keep the same ground scale as the wide view.
+  const minZoom = Number.isFinite(o.minZoom) && o.minZoom > 0 && o.minZoom <= 1 ? o.minZoom : 1;
   const state = { turn: 30, tilt: 34, zoom: 1, x: maxX / 2, y: maxY / 2 };
   const points = new Map(), listeners = [];
   let width = 0, height = 0, frame = 0, disposed = false, dirtySkin = false;
@@ -482,7 +486,7 @@ function view(canvas, o) {
     if (disposed) return { ...state };
     const turn = Number.isFinite(next.turn) ? wrap(next.turn, 360) : state.turn;
     const tilt = Number.isFinite(next.tilt) ? clamp(next.tilt, 12, 85) : state.tilt;
-    const zoom = Number.isFinite(next.zoom) ? clamp(next.zoom, 1, 8) : state.zoom;
+    const zoom = Number.isFinite(next.zoom) ? clamp(next.zoom, minZoom, 8) : state.zoom;
     const x = Number.isFinite(next.x) ? clamp(next.x, 0, maxX) : state.x;
     const y = Number.isFinite(next.y) ? clamp(next.y, 0, maxY) : state.y;
     if (turn !== state.turn || tilt !== state.tilt || zoom !== state.zoom || x !== state.x || y !== state.y) {
@@ -537,22 +541,24 @@ function view(canvas, o) {
     const ox = state.x - s * cosT * distance / mx, dx = (s * pitch + c * u) / mx;
     const oy = state.y + c * cosT * distance / my, dy = (s * u - c * pitch) / my;
     const oz = datum + distance * sinT, dz = v * cosT - sinT;
-    const stepX = Math.sign(dx), stepY = Math.sign(dy);
-    let start = near, end = far;
-    if (dx) {
-      start = Math.max(start, ((dx > 0 ? 0 : maxX) - ox) / dx);
-      end = Math.min(end, ((dx > 0 ? maxX : 0) - ox) / dx);
-    } else if (ox < 0 || ox > maxX) return null;
-    if (dy) {
-      start = Math.max(start, ((dy > 0 ? 0 : maxY) - oy) / dy);
-      end = Math.min(end, ((dy > 0 ? maxY : 0) - oy) / dy);
-    } else if (oy < 0 || oy > maxY) return null;
     const { xs, ys } = terrain, eps = 1e-7;
+    // Ignore sub-epsilon drift along an edge when stepping between cells.
+    const stepX = Math.abs(dx * far) > eps ? Math.sign(dx) : 0;
+    const stepY = Math.abs(dy * far) > eps ? Math.sign(dy) : 0;
+    let start = near, end = far;
+    if (stepX) {
+      start = Math.max(start, ((stepX > 0 ? 0 : maxX) - ox) / dx);
+      end = Math.min(end, ((stepX > 0 ? maxX : 0) - ox) / dx);
+    } else if (ox < -eps || ox > maxX + eps) return null;
+    if (stepY) {
+      start = Math.max(start, ((stepY > 0 ? 0 : maxY) - oy) / dy);
+      end = Math.min(end, ((stepY > 0 ? maxY : 0) - oy) / dy);
+    } else if (oy < -eps || oy > maxY + eps) return null;
     let i = terrain.col(ox + dx * start), j = terrain.row(oy + dy * start);
-    while (start <= end && i >= 0 && j >= 0 && i + 1 < xs.length && j + 1 < ys.length) {
+    while (start <= end + eps && i >= 0 && j >= 0 && i + 1 < xs.length && j + 1 < ys.length) {
       const ax = xs[i], ay = ys[j], wx = xs[i + 1] - ax, wy = ys[j + 1] - ay;
-      const ex = dx ? (xs[i + (dx > 0 ? 1 : 0)] - ox) / dx : Infinity;
-      const ey = dy ? (ys[j + (dy > 0 ? 1 : 0)] - oy) / dy : Infinity;
+      const ex = stepX ? (xs[i + (stepX > 0 ? 1 : 0)] - ox) / dx : Infinity;
+      const ey = stepY ? (ys[j + (stepY > 0 ? 1 : 0)] - oy) / dy : Infinity;
       const stop = Math.min(ex, ey, end), [z0, z1, z2, z3] = heights(i, j);
       let hit = null;
       for (let tri = 0; tri < 2; tri++) {

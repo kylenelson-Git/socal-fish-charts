@@ -502,6 +502,40 @@ class Bottom3D(unittest.TestCase):
         self.assertLess(result["doubtfulError"], .001)
         self.assertTrue(result["sameSkin"])
 
+    def test_doubt_edge_needles_use_only_trusted_neighbors(self):
+        out = self.js("""() => {
+          const x = 20, y = 32;
+          return [
+            {interior:320, trusted:5, feet:320},
+            {interior:700, trusted:5, feet:320},
+            {interior:320, trusted:2, feet:700},
+          ].map(({interior, trusted, feet}) => {
+            const o = grid(65, 65, (i, j) => {
+              if (j === y && i === x) return 700;
+              if (trusted === 2 && i === x - 1 && Math.abs(j - y) <= 1) return NaN;
+              if (i === x + 1 && j === y) return interior;
+              return 320;
+            }, {mx:32, my:32, doubt:[[20,20,44,44]]});
+            start(o);
+            const look = v.look({x, y, turn:0, tilt:85});
+            const error = (i, j, ft) => {
+              const actual = v.at(i, j), expected = project(o, look, i, j, ft);
+              return actual.out ? null : Math.hypot(actual.x - expected.x, actual.y - expected.y);
+            };
+            const edgeError = error(x, y, feet);
+            const insideError = trusted === 5 ? error(x + 5, y, 320) : 0;
+            v.free();
+            c.replaceWith(c = c.cloneNode());
+            return {interior, trusted, feet, edgeError, insideError};
+          });
+        }""")
+        for row in out:
+            with self.subTest(interior=row["interior"], trusted=row["trusted"]):
+                self.assertIsNotNone(row["edgeError"], row)
+                self.assertLess(row["edgeError"], .05, row)
+                self.assertIsNotNone(row["insideError"], row)
+                self.assertLess(row["insideError"], .05, row)
+
     def test_doubt_clipped_at_model_corner_uses_known_ends(self):
         out = self.js("""() => {
           const depth=(x,y)=>450+2*(x-150)+4*(y-150), edge=150, end=260;
@@ -537,6 +571,49 @@ class Bottom3D(unittest.TestCase):
         for p in out["offsets"]:
             self.assertFalse(p["out"], p)
             self.assertLess(p["error"], .05, p)
+
+    def test_doubt_carries_a_known_end_to_the_edge_of_a_missing_tile(self):
+        out = self.js("""async () => {
+          const lat = Math.atan(Math.sinh(Math.PI * 2 * 128 / 131072)) * 180 / Math.PI;
+          const tile = new Int16Array(258 * 258).fill(-400);
+          // A no-data sample in the loaded tile is separate from the absent tile.
+          tile[141 * 258 + 247] = -32768;
+          const g = await B.gather({lat, lon:0, nm:20, z:9, get:async (_, x) => {
+            if (x === 256) throw Error('Missing tile');
+            return tile;
+          }});
+          const seam = g.d.findIndex(Number.isNaN), x = seam - 10, y = Math.floor(g.h / 2);
+          const o = {...g, stretch:6, color:() => [100,150,200],
+            doubt:[[seam - 20, -5, seam, g.h + 5]]};
+          const paint = B.skin(o);
+          const alpha = (x, y) => paint.data[4 * (y * g.w + x) + 3];
+          const blank = g.d.reduce((n, ft, i) => n + (Number.isFinite(ft) && !paint.data[4 * i + 3]), 0);
+          start(o);
+          const look = v.look({x, y, turn:0, tilt:85});
+          const ft = g.d[y * g.w + x], expected = project(o, look, x, y, ft);
+          const actual = v.at(x, y), gap = project(o, look, x + .5, y + 12.5, ft);
+          const drawn = await inFrame(gl => [rgb(gl, expected), rgb(gl, gap)]);
+          const hit = v.pick(expected.x, expected.y);
+          return {missing:g.missing, blank, outsideAlpha:alpha(seam - 22, y),
+            missingAlpha:alpha(seam + 2, y), holeAlpha:alpha(x, y + 12),
+            hole:v.at(x, y + 12).out, holePick:v.pick(gap.x, gap.y), drawn,
+            out:actual.out, error:Math.hypot(actual.x - expected.x, actual.y - expected.y),
+            pickError:hit ? Math.hypot(hit.x - x, hit.y - y) : null};
+        }""")
+        self.assertEqual(out["missing"], 1)
+        self.assertEqual(out["outsideAlpha"], 255)
+        self.assertEqual(out["missingAlpha"], 0)
+        self.assertEqual(out["holeAlpha"], 0)
+        self.assertTrue(out["hole"])
+        self.assertIsNone(out["holePick"])
+        self.assertEqual(out["drawn"][1], [17, 29, 34])
+        self.assertEqual(out["blank"], 0, out)
+        self.assertFalse(out["out"], out)
+        self.assertLess(out["error"], .05)
+        self.assertEqual(len(set(out["drawn"][0])), 1)
+        self.assertIn(out["drawn"][0][0], range(96, 148))
+        self.assertIsNotNone(out["pickError"])
+        self.assertLess(out["pickError"], .05)
 
     def test_deep_view_starts_over_a_gap(self):
         result = self.js("""() => {
@@ -762,6 +839,42 @@ class Bottom3D(unittest.TestCase):
         self.assertGreater(out["nw"], out["flat"])
         self.assertLess(out["se"], out["flat"])
 
+    def test_pick_roundtrip_on_edges_and_corners(self):
+        out = self.js("""() => {
+          const o = grid(65,65,() => 200);
+          start(o);
+          const groups = {
+            edge:[[0,32],[64,32],[32,0],[32,64]],
+            corner:[[0,0],[64,0],[0,64],[64,64]],
+            inner:[[1,32],[63,32],[32,1],[32,63]],
+          };
+          const results = {};
+          for (const [name, points] of Object.entries(groups)) {
+            const result = results[name] = {checked:0, missed:0, outsideHits:0};
+            for (const zoom of [1,2,4]) for (const tilt of [12,34,62,85]) {
+              for (let turn = 0; turn < 360; turn += 5) for (const [x,y] of points) {
+                const look = v.look({x,y,turn,tilt,zoom}), p = v.at(x,y);
+                const hit = p.out || p.hidden ? null : v.pick(p.x,p.y);
+                result.checked++;
+                if (!hit || Math.hypot(hit.x - x, hit.y - y) > .01) result.missed++;
+                if (name !== 'inner') {
+                  const outside = x === 0 || x === 64 ?
+                    project(o, look, x === 0 ? -.1 : 64.1, y, 200) :
+                    project(o, look, x, y === 0 ? -.1 : 64.1, 200);
+                  if (v.pick(outside.x, outside.y)) result.outsideHits++;
+                }
+              }
+            }
+          }
+          return results;
+        }""")
+        print("BOUNDARY_PICK", json.dumps(out), flush=True)
+        for name, result in out.items():
+            with self.subTest(name=name):
+                self.assertEqual(result["checked"], 3456)
+                self.assertEqual(result["outsideHits"], 0)
+                self.assertEqual(result["missed"], 0, result)
+
     def test_pick_roundtrip_hidden_and_out(self):
         out = self.js("""() => {
           const o = grid(81,81,(x,y)=>y>=47&&y<=52 ? 30 : 730,{mx:55,my:55});
@@ -787,6 +900,47 @@ class Bottom3D(unittest.TestCase):
         self.assertEqual(out["bad"], 0)
         self.assertIsNone(out["offscreen"])
         print("PICK", json.dumps(out), flush=True)
+
+    def test_close_view_zoom_floor(self):
+        floor = 3 * 10.34 / 40
+        result = self.js("""floor => {
+          const o = grid(41,41,()=>200,{minZoom:floor});
+          const initial = start(o), low = v.look({zoom:.1});
+          const p = v.at(20.75,21.25), hit = v.pick(p.x,p.y);
+          const expected = project(o,{...low,zoom:floor},20.75,21.25,200);
+          // The same ground offset on the wide grid at the transition.
+          const wide = project({...o,mx:100*40/10.34,my:100*40/10.34},
+              {...low,zoom:3},20+.75*10.34/40,20+1.25*10.34/40,200);
+          const high = v.look({zoom:12}).zoom;
+          v.look({zoom:1});
+          c.dispatchEvent(new WheelEvent('wheel',{deltaY:500}));
+          const wheel = v.look().zoom;
+          v.look({zoom:.8});
+          c.dispatchEvent(new KeyboardEvent('keydown',{key:'-'}));
+          return {initial,low,high,p,hit,expected,wide,wheel,key:v.look().zoom};
+        }""", floor)
+        self.assertEqual((result["initial"]["zoom"], result["high"]), (1, 8))
+        for zoom in (result["low"]["zoom"], result["wheel"], result["key"]):
+            self.assertAlmostEqual(zoom, floor)
+        for axis, value in (("x", 20.75), ("y", 21.25)):
+            self.assertAlmostEqual(result["p"][axis], result["expected"][axis], delta=.01)
+            self.assertAlmostEqual(result["p"][axis], result["wide"][axis], delta=.01)
+            self.assertAlmostEqual(result["hit"][axis], value, delta=.01)
+        self.js("() => v.look({zoom:1})")
+        cdp = self.ctx.new_cdp_session(self.page)
+        for kind, span in (("touchStart", 72), ("touchMove", 27), ("touchEnd", 0)):
+            cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
+                dict(x=195 + i * span, y=230, id=i+2) for i in (-1, 1) if span]})
+            self.js("() => ready()")
+        self.assertAlmostEqual(self.js("() => v.look().zoom"), floor)
+
+    def test_invalid_zoom_floors_use_default(self):
+        bounds = self.js("""() => [0,-1,1.1,NaN,Infinity,'0.6',null,1].map(minZoom=>{
+          if (window.v) {v.free(); c.replaceWith(c=c.cloneNode());}
+          start(grid(9,9,()=>200,{minZoom}));
+          return v.look({zoom:0}).zoom;
+        })""")
+        self.assertEqual(bounds, [1] * 8)
 
     def test_mouse_wheel_keyboard_and_look_limits(self):
         initial = self.js("() => start(grid(41,31))")
