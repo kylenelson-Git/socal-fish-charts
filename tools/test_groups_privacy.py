@@ -50,8 +50,8 @@ class Mem:   # (each send has a delete token of its own, as the app's do: the sa
     def box(self): return self.seal("name:" + self.g["i"], {"n": self.name})
     def make(self, mx=None):
         s, r = DEV.call("POST", "/v1/crews", {"id": self.g["i"], "auth": sha(self.inv()), "mtok": sha(self.m), "name": self.box(), **({"max": mx} if mx else {})}); assert s == 201, (s, r); self.mid = r["mid"]; return self
-    def join(self):
-        s, r = DEV.call("POST", self.path("join"), {"mtok": sha(self.m), "name": self.box()}, self.inv()); assert r.get("mid"), (s, r); self.mid = r["mid"]; return self
+    def join(self):   # (the list goes by when each joined, in milliseconds: two in the same one would stand in any order)
+        time.sleep(.003); s, r = DEV.call("POST", self.path("join"), {"mtok": sha(self.m), "name": self.box()}, self.inv()); assert r.get("mid"), (s, r); self.mid = r["mid"]; return self
     def rename(self, n): self.name = n; return DEV.call("POST", self.path("members/me/name"), {"name": self.box()}, self.m)[0]
     def kick(self, mid): j = b64u(os.urandom(32)); self.g["j"] = j; return DEV.call("POST", self.path(f"members/{mid}/remove"), {"auth": sha(self.inv()), "inv": self.seal("inv:" + self.g["i"], {"j": j})}, self.m)[0]
     def leave(self): return DEV.call("DELETE", self.path("members/me"), None, self.m)[0]
