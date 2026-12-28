@@ -13,6 +13,9 @@ the 2 km read also skips the 6 km read. The map then kept the live grid ("reused
    newest covered hour is later than the grid's own (`past_currents.freshen()`).
 2. The same sums and checks as a download: `currents.grid()` on the last 25 hours of the record, so "now", "day", the quality checks and
    the times mean what they always did. The grid isn't marked reused, and check.py judges it as a fresh one.
+   Every one of those hours needs its full reading (`map_uv`). The forecast's own record keeps whole cm/s, and an hour known only that
+   way can pass a speed check its real reading fails, so with any such hour the grid stays as it is. After an update from an older
+   record that means about the first 20 hours; a record read whole has them all at once.
 3. No request to NOAA.
 4. Never: over a grid read fresh this run (its newest hour may be earlier because quality control took one back); with a "now"
    average that holds an hour the forecast step didn't read itself this run, for the same reason (the record says which hours it read, and

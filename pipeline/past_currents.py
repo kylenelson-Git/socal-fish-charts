@@ -70,23 +70,20 @@ def readings(z, built, run):
     if got.ndim != 1 or not len(got) or got.dtype.kind not in "iu": return None
     got = got.tolist()
     if got != sorted(set(got)): return None
-    legacy = not any(k.startswith("map_") for k in z.files)
-    if legacy:
-        # Older files have only the map minute. Require a later minute and bound
-        # the save by both wall time and the end of the check clock's minute interval.
-        if not built + 60 <= at <= min(dt.datetime.now(dt.timezone.utc).timestamp(), check.NOW.timestamp() + 60): return None
-    elif not run or z["map_run"].item() != run or not built <= at <= check.NOW.timestamp():
-        return None
+    # A file from before the map's own samples has only whole cm/s: not enough (below), and it says nothing of which map it goes with.
+    if "map_run" not in z or not run or z["map_run"].item() != run or not built <= at <= check.NOW.timestamp(): return None
     h0, lat, lon, U, V = unpack(z)
     if got[0] < h0 or got[-1] >= h0 + len(U): return None
     end = got[-1] + 1
     start = max(h0, end - 25)
     U, V = (x[start - h0:end - h0].astype("float64") / 100 for x in (U, V))
-    if not legacy:
-        samples = fc.map_samples(z, len(lat) * len(lon))
-        if min(samples) < start or max(samples) >= end or not set(got).intersection(range(start, end)) <= samples.keys(): return None
-        for h, pair in samples.items():
-            U[h - start], V[h - start] = pair.reshape(2, len(lat), len(lon))
+    samples = fc.map_samples(z, len(lat) * len(lon))
+    if min(samples) < start or max(samples) >= end or not set(got).intersection(range(start, end)) <= samples.keys(): return None
+    # An hour on file only in whole cm/s can pass a speed check its real reading fails (120.4 is 120), and so count toward the day's average.
+    rough = sum(h not in samples and bool((np.isfinite(U[h - start]) | np.isfinite(V[h - start])).any()) for h in range(start, end))
+    if rough: raise RuntimeError(f"{rough} of its hours are on file only rounded")
+    for h, pair in samples.items():
+        U[h - start], V[h - start] = pair.reshape(2, len(lat), len(lon))
     return got, start, lat, lon, U, V
 
 

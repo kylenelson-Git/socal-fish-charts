@@ -1,4 +1,5 @@
 """Hourly radar record to readings map, using synthetic replies only."""
+import base64
 import datetime as dt
 import json
 import os
@@ -40,6 +41,10 @@ def dap2(*fields):
     return ("Dataset {\n" + "\n".join(header) + "\n} fixture;\nData:\n").encode() + body
 
 
+def currents_cell(packed, y, x):
+    return int(np.frombuffer(base64.b64decode(packed.split(":", 1)[1]), "i1").reshape(NY, NX)[y, x])
+
+
 class Radar(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -63,9 +68,10 @@ class Radar(unittest.TestCase):
         self.assertEqual(check.check_currents(json.loads(self.original)), [])
         self.seed(END - 24)
 
-    def seed(self, end):
+    def seed(self, end, exact=False):
         u = np.full((25, NX * NY), 36, "i1")
-        np.savez_compressed(self.cache, h0=end - 24, lat=LAT, lon=LON, u=u, v=u * 0)
+        full = dict(map_hours=np.arange(end - 24, end + 1), map_uv=np.stack((u, u * 0), 1) / 100) if exact else {}
+        np.savez_compressed(self.cache, h0=end - 24, lat=LAT, lon=LON, u=u, v=u * 0, **full)
 
     def direct(self):
         data = {"u.u": self.u.ravel(), "v.v": self.v.ravel(), "u.time": self.seconds, "u.lat": LAT, "u.lon": LON}
@@ -114,7 +120,7 @@ class Radar(unittest.TestCase):
                                    ("int32", [48, 32, 16]), ("float64", [0, 0, 0]), ("int32", [0, 0, 0])):
                 with self.subTest(rows=len(hours), dtype=dtype, offsets=offsets):
                     self.path.write_bytes(original)
-                    self.seed(end)
+                    self.seed(end, exact=True)
                     seconds = hours * fc.H
                     seconds[-3:] += offsets
                     seconds = seconds.astype(dtype)
@@ -203,6 +209,19 @@ class Radar(unittest.TestCase):
         self.save()
         self.save(warm=True)
         self.assertEqual(self.read(), self.direct())
+
+    def test_rounded_hours(self):
+        """Older hours known only to the nearest cm/s: 120.4 rounds to 120, under the limit, and gives a cell its 17th hour of 25."""
+        self.u[:8, 4, 9] = -32768
+        self.u[8, :, 6:] = 1204
+        cm = np.where(self.u == -32768, -128, np.rint(self.u / 10)).astype("i1").reshape(25, -1)
+        np.savez_compressed(self.cache, h0=END - 24, lat=LAT, lon=LON, u=cm, v=cm * 0)
+        self.save(warm=True)
+        self.unchanged()
+        self.seed(END - 24)
+        self.save()   # every hour read in full: the map a download would have made, that cell blank
+        self.assertEqual(self.read(), self.direct())
+        self.assertEqual(currents_cell(self.read()["du"], 4, 9), -128)
 
     def test_next_map(self):
         self.save()

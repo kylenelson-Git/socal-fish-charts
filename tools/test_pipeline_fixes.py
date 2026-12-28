@@ -703,6 +703,10 @@ check("13b (a place silent over a day has no forecast, one silent 13 hours still
 bad = lambda v: [p for p in CK.check_curfc({**j, "grids": [{**j["grids"][0], "ago": v}]}) if "silent" in p]
 check("13c the publish check takes it, and an older file without it", not [p for p in CK.check_curfc(j) if "silent" in p] and not [p for p in CK.check_curfc({**j, "grids": [{k: v for k, v in j["grids"][0].items() if k != "ago"}]}) if "silent" in p])
 check("13d and refuses one of the wrong size, or that can't be read", bad(base64.b64encode(b"\0" * 119).decode()) and bad(5) and bad(base64.b64encode(b"\xff" * 120).decode()))
+word = j["grids"][0]["ago"]   # Python skips a character outside the alphabet; the phone's atob() throws, and the app then has no hours at all
+check("13e nor one the phone can't read, though Python can", bad(word[:4] + "*" + word[4:]) and bad(word[:4] + "-_" + word[4:]) and bad(word + "=" * 4) and bad(word[:4] + "\u00a0" + word[4:]))
+the_p = j["grids"][0]["p"]; stray = CK.check_curfc({**j, "grids": [{**j["grids"][0], "p": the_p[:4] + "*" + the_p[4:]}]})
+check("13f the forecast's own numbers the same", any("cell data" in x for x in stray) and not any("cell data" in x for x in CK.check_curfc(j)), stray)
 
 print(f"\n{passes} passed, {len(fails)} failed")
 if fails: print("FAILED: " + "; ".join(fails)); sys.exit(1)

@@ -338,6 +338,8 @@ def check_curfc(d, live=False):
     """The current forecast: the pieces per radar cell, and its own two-week score. Too old to use is a failure for a new build
     and for the live copy alike (the app stops using a forecast 72 hours past its start)."""
     import base64, time
+    # validate: Python skips a character outside the alphabet; the phone's atob() refuses the whole text (review, Dec 27, 2026)
+    decode = lambda x: base64.b64decode(x, validate=True)
     p = []
     if d.get("v") != 1 or d.get("hours") != 72 or len(d.get("per") or []) != 5: p.append("not the format the app reads")
     age = time.time() / 3600 - (d.get("t0h") or 0)
@@ -345,11 +347,11 @@ def check_curfc(d, live=False):
     grids = d.get("grids") or []
     if not grids or sum(g.get("cells", 0) for g in grids) < 300: p.append("too few cells with a forecast")
     for g in grids:
-        try: n = len(base64.b64decode(g["p"]))
+        try: n = len(decode(g["p"]))
         except Exception: n = -1  # noqa: BLE001
         if n != g.get("nx", 0) * g.get("ny", 0) * 26: p.append(f"{g.get('name')}: the cell data is the wrong size")
         if "ago" in g:   # hours each place had been silent at the start: the app carries the current to the hour it is only where it can read them
-            try: ago = base64.b64decode(g["ago"])
+            try: ago = decode(g["ago"])
             except Exception: ago = b""  # noqa: BLE001
             if len(ago) != g.get("nx", 0) * g.get("ny", 0) or any(x > 127 for x in ago): p.append(f"{g.get('name')}: the hours each place had been silent can't be read")
         w = g.get("wind")

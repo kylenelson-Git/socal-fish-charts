@@ -99,13 +99,21 @@ with tempfile.TemporaryDirectory() as d:
     real = PC.IN, PC.OUT, time.time, check.NOW; PC.IN, PC.OUT = d, os.path.join(d, "out", "pastcur.json"); CUR = os.path.join(d, "out", "currents.json"); os.makedirs(os.path.join(d, "out"))
     time.time = lambda: NOW * 3600.0; check.NOW = dt.datetime.fromtimestamp(NOW * 3600, dt.timezone.utc)
     try:
-        def keep(ds, end, edit=None, got=(5, 0), miss=(), at=NOW * 3600 + 60, cut=0, **k):   # got: the hours a reply held this run, back from the end; at: when it was saved
+        def keep(ds, end, edit=None, got=(5, 0), miss=(), at=NOW * 3600, cut=0, **k):   # got: the hours a reply held this run, back from the end; at: when it was saved
             h0, la, lo, U, V = rows(end, ds=ds, **k); la = la[cut:]; U, V = U[:, cut:], V[:, cut:]
             if edit: edit(U, V)
             marks = {} if got is None else {"got": [end - k for k in range(got[0], got[1] - 1, -1) if k not in miss], "at": at}
+            if got is not None:   # the map's 25 hours to the newest one held, in full (go() adds which map they go with)
+                last = end - got[1]; hrs = np.arange(last - 24, last + 1); x = np.stack([U.reshape(len(U), -1), V.reshape(len(V), -1)], 1)[hrs - h0]
+                marks |= {"map_hours": hrs, "map_uv": np.where(x == -128, np.nan, x / 100.0)}
             np.savez_compressed(os.path.join(d, f"hfr_{ds}.npz"), h0=h0, lat=la, lon=lo, u=U.reshape(len(U), -1), v=V.reshape(len(V), -1), **marks)
         def go(grids, **k):   # currents.json as the readings step left it -> as it goes out
             raw = json.dumps({"v": 1, "built": stamp(NOW), "source": "NOAA/Scripps HF radar (IOOS HFRNet) via the last good copy", "coast": {"x": 1}, "grids": grids}); open(CUR, "w").write(raw)
+            for ds in CROP:
+                try:
+                    with np.load(os.path.join(d, f"hfr_{ds}.npz")) as z: kept = dict(z)
+                except Exception: continue   # (a record that can't be read, or none)
+                if "got" in kept: np.savez_compressed(os.path.join(d, f"hfr_{ds}.npz"), **{**kept, "map_run": PC.fc.map_run(CUR)})
             with contextlib.redirect_stdout(io.StringIO()) as say: PC.main(NOW)
             out = open(CUR).read(); return json.loads(out), out == raw, say.getvalue()
         near, old6 = as_read("ucsdHfrW2", NOW - 3), {**as_read("ucsdHfrW6", NOW - 8, u=5, v=5), "reused": True}
