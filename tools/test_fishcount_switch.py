@@ -85,8 +85,22 @@ def run(env, live, argv=(), misses=0, last=None, asked_before=None, now=None):
     return asked, body, log.getvalue(), code
 
 
+less_ = lambda d: {k: v if not isinstance(v, list) else len(v) for k, v in d.items()}
 site = lambda asked: [u for u in asked if COUNT_HOSTS.search(u)]
 
+# ---- off, as shipped: no counts go out (KEEP_LAST in landings.py is False), and no copy of them is kept
+check('as shipped, "off" keeps no counts up', getattr(landings, 'KEEP_LAST', None) is False)
+EMPTY = {'v': 1, 'srcs': [], 'ports': [], 'landings': [], 'trips': [], 'paused': True}
+for nm, live, last in (('the last counts are live', copy.deepcopy(OLD), None), ('they are live and marked paused, and a copy was kept', dict(copy.deepcopy(OLD), paused=True), dict(copy.deepcopy(OLD), paused=True)),
+                       ('the live file is already empty, and a copy was kept', EMPTY, copy.deepcopy(OLD)), ('our own site is out, and a copy was kept', None, copy.deepcopy(OLD))):
+    asked, body, log, code = run('0', live, last=last)
+    check(f'off, {nm}: an empty file marked paused goes out, and no request is made to anyone', body == EMPTY and asked == [] and code in (0, None) and 'no counts go out' in log, (asked, body and less_(body), log, code))
+    check(f'off, {nm}: no copy is kept for later runs', run.last is None, run.last and list(run.last))
+    check(f'off, {nm}: check.py lets it out', body is not None and gate.check_landings(body) == [] and gate.check_landings(body, live=True) == [], body and gate.check_landings(body))
+asked, body, log, code = run('1', EMPTY); check('on again from there: the sites are read', len(site(asked)) > 0 and 'paused' not in body and len(body['trips']) > 0, (asked, log))
+
+# ---- off, when the last counts may stay up (KEEP_LAST True): everything from here on
+landings.KEEP_LAST = True
 # ---- off
 asked, body, log, code = run('0', copy.deepcopy(OLD))
 check('off: zero requests to the count sites', site(asked) == [], asked)
