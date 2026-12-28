@@ -43,12 +43,18 @@ def run(page):
             note: document.querySelector('#alertBox').textContent, tags: document.querySelectorAll('.stormtag').length})""")
 
     a = dict(name="Coral", id="ep012027", lat=33, lon=-118, kt=70, asOf=feed["built"])
-    b = dict(name="Dune", id="ep022027", lat=33, lon=-117.9, asOf="2027-05-02T07:30Z")
+    b = dict(name="Dune", id="ep022027", lat=33, lon=-117.9, asOf="2027-05-02T07:30Z",
+             track=[dict(lat=33, lon=-118.2, kt=71, t="Example forecast")])
     r = load(partial=True, checked=b["asOf"], storms=[a, b])
     yield "keep a known position past 12 hours and add a new storm", sorted(r["names"]) == ["Coral", "Dune"]
     yield "both nearby storms on the map and in warnings", r["near"] == 2 and r["tags"] == 2
     yield "incomplete with last full check", "Storm check incomplete" in r["note"] and "last full check" in r["note"]
     yield "old position visibly identified", "Last known" in r["note"]
+    yield "partial track point cannot claim current winds", page.evaluate("""() => {
+        let labels = [];
+        sfcT.map.eachLayer(l => { const t=l.getTooltip?.()?.getContent(); if (String(t).includes('Example forecast')) labels.push(t); });
+        return labels.length > 0 && labels.every(t => t.includes('Last known') && !t.includes('71 kt'));
+    }""")
     tags = page.locator(".stormtag").all_text_contents()
     yield "map labels warn of incomplete data and omit stale speeds", len(tags) == 2 and all(
         "Last known" in label and "70 kt" not in label for label in tags)
@@ -69,6 +75,7 @@ def run(page):
     yield "incomplete after good empty", r["names"] == ["Dune"]
     r = load(partial=False, built="2027-05-02T07:59Z", storms=[a])
     yield "complete answer replaces partial", r["names"] == ["Coral"] and "Storm check incomplete" not in r["note"]
+    yield "no claim of geometry when neither is present", "track and cone" not in r["note"]
     old = dict(name="Coral", id=a["id"], lat=32, lon=-117, updated="2027-05-02T02:00Z")
     load(built="2027-05-02T08:00Z", storms=[old])
     moved = {**old, "lat": 32.5, "updated": "2027-05-02T05:00Z", "asOf": "2027-05-02T05:00Z"}
