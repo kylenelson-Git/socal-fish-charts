@@ -152,9 +152,11 @@ class Leaky(Archive):
 for way in ("service", "files"):
     r = bj(Leaky(), way=way, mur="0", blend=1); said = r.out + json.dumps(r.rep) + json.dumps(r.st)
     check(f"3m {way}: an error that carries the login or a signed address is not repeated", r.rep.get("baja_nasa_error") and not any(x in said for x in ("SECRETSIG", "tok123", PW)), r.rep.get("baja_nasa_error"))
-cap = NF.MOST_ASKS; NF.MOST_ASKS = 3; NF.capped = False; a = Archive(); r = bj(a, way="files", copy=2, blend=1); NF.MOST_ASKS = cap; NF.capped = False
-check("3n files that need too many pieces: one file tried, the rest and Baja left alone", a.n_("archive") + a.n_("cloudfront") <= 3 and "requests for one file" in r.rep.get("mur_nasa_error", "") + r.out and "baja_nasa_error" in r.rep and r.b["ok"], (a.n_("archive") + a.n_("cloudfront"), r.rep.get("mur_nasa_error"), r.rep.get("baja_nasa_error")))
-o = dict(M.__dict__)
+cap = NF.MOST_ASKS; NF.MOST_ASKS = 3; l3s.capped.clear(); a = Archive(); r = bj(a, way="files", copy=2, blend=1); NF.MOST_ASKS = cap; l3s.capped.clear()
+check("3n files that need too many pieces: one file tried, the rest and Baja left alone", a.n_("archive") + a.n_("cloudfront") <= 3 and "requests for one file" in r.rep.get("mur_nasa_error", "") + r.out and "baja_nasa_error" in r.rep and r.b["ok"] and not r.st["m_mur"].get("nasa_refused"), (a.n_("archive") + a.n_("cloudfront"), r.rep.get("mur_nasa_error"), r.rep.get("baja_nasa_error")))
+l3s.capped.clear(); l3s.capped.add(l3s.SHORT_NAME); r = bj(Archive(), way="files"); l3s.capped.clear()
+check("3q ... the sharp map's files needing too many: the blend and Baja still come", r.b.get("via") == "NASA" and have() is not None, (r.b, r.rep.get("baja_nasa_error")))
+b0 = BN.MIN_S; a = Archive(); fetch.elapsed_s = lambda: 865.0; r = bj(a, mur="0", blend=1); fetch.elapsed_s = real; check("3r 15 seconds left: Baja isn't started", len([h for h, *_ in a.log if "opendap" in h or "cmr" in h]) == 0 and "no time left" in r.rep.get("baja_nasa_error", ""), (a.log[:2], r.rep.get("baja_nasa_error")))
 with contextlib.redirect_stdout(io.StringIO()), env(SFC_NASA_WAY="files"):
     try: l3s.get_box(M, {"file": ARCH.format(day(1)[:10].replace("-", "")), "day": day(1)}, "c.nc", "tok123", Archive(mode="short"), pace.Clock(60)); e = None
     except Exception as x: e = x  # noqa: BLE001
@@ -245,7 +247,7 @@ r = q("1", Both(blend=range(1, 8), bad={"cmr.earthdata.nasa.gov": 503}), copy=1,
 r = q("1", Both(bad={"cmr.earthdata.nasa.gov": 503}), copy=3, blend=1); check("6c the copy is late (over 54 hours): the West Coast server is the last resort, and the log says so", "m_mur" in r.asked and r.b["last"] == day(1) and "last resort" in r.out, (r.asked, r.out[-400:]))
 r = q("1", Both(bad={"cmr.earthdata.nasa.gov": 503}), blend=1); check("6d no copy at all: the same", "m_mur" in r.asked and r.b["ok"], r.asked)
 r = q("1", Both(bad={"cmr.earthdata.nasa.gov": 503}), copy=1, via="NASA", blend=1); check("6e NASA's own copy in hand stays NASA's", "m_mur" not in r.asked and r.b.get("via") == "NASA" and r.st["m_mur"].get("via") == "NASA", (r.asked, r.b))
-four = lambda: Both(blend=range(1, 5)); r = q("1", four(), blend=None); r = run_kept(four()); check("6h NASA has four days only and they are in hand: NOAA isn't asked again every build", "m_mur" not in r.asked and r.b["ok"] and r.b["last"] == day(1), (r.asked, r.b))
+four = lambda: Both(blend=range(1, 5)); r = q("1", four(), blend=1); check("6i ... when they arrive and nothing is in hand, it is", "m_mur" in r.asked, r.asked); r = q("1", four(), blend=None); r = run_kept(four()); check("6h NASA has four days only and they are in hand: NOAA isn't asked again every build", "m_mur" not in r.asked and r.b["ok"] and r.b["last"] == day(1), (r.asked, r.b))
 r = q("0", Archive(listed=range(3, 10)), copy=1, blend=1); check("6f switched off: NOAA is asked, as today", "m_mur" in r.asked, r.asked)
 r = q("1", Both(bad={"cmr.earthdata.nasa.gov": 503}), scopy=1, copy=1, blend=1, sharp=1); check("6g the copy's 72 hours count from when it was downloaded, not from this build", r.st["m_mur"]["good"] < fetch.iso(fetch.NOW), r.st["m_mur"])
 

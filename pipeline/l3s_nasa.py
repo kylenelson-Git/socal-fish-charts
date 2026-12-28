@@ -85,11 +85,13 @@ def parts():
     b = (slice(0, 1), (I0, I1, 1), (J0, J1, 1))
     return [("time", None), ("lat", (b[1],)), ("lon", (b[2],)), ("sea_surface_temperature", b), ("quality_level", b)]
 
+capped = set()   # the maps whose files needed too many requests in this build: not tried again (Baja's are the blend's)
 def get_box(src, d, dest, token, http, clock):
     """Day d's box: from NASA's cutting service, or (SFC_NASA_WAY=files) out of the file in its archive."""
     if not nasa_files.on(): pace.download(src.box_url(d["url"]), dest, token, http, clock, src.MAX_BYTES); return
-    if nasa_files.capped: raise NasaError(f"over {nasa_files.MOST_ASKS} requests for one file earlier in this build; not tried again")
+    if src.SHORT_NAME in capped: raise NasaError(f"over {nasa_files.MOST_ASKS} requests for one file earlier in this build; not tried again")
     try: n = nasa_files.cut(d["file"], dest, src.parts(), token, http, clock, src.MAX_BYTES)
+    except nasa_files.TooMany: capped.add(src.SHORT_NAME); raise
     except nasa_files.Changed as e: raise Damaged(str(e)) from None
     print(f"     {src.FEED} (NASA) {d['day'][:10]}: {n['requests']} pieces, {n['bytes'] / 1e6:.1f} MB")
 

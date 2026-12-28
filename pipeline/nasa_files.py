@@ -17,7 +17,6 @@ from pace import PaceError
 
 BLOCK = 1 << 18      # small reads (the file's index) come in pieces of this size and are kept; larger ones (a map block) exactly
 MOST_ASKS = 80       # per file; about 10 to 20 are expected
-capped = False       # a file needed more than that: its layout isn't what we count on, so nothing more is tried in this build (l3s_nasa.get_box)
 MOST_AGAIN = 2       # new signed addresses for one file
 WAYS = ("", "service", "files")
 way = lambda: os.environ.get("SFC_NASA_WAY", "").strip()
@@ -25,6 +24,8 @@ on = lambda: way() == "files"
 def warning(): return "" if way() in WAYS else f"::warning::SFC_NASA_WAY={way()!r} was ignored: only \"files\" and \"service\" mean something, so NASA's cutting service is used"
 
 class Changed(PaceError): pass   # the file came broken: worth another try next build
+
+class TooMany(PaceError): pass   # the file isn't laid out as we count on
 
 class Web(io.RawIOBase):
     """A file at NASA's archive, readable like one on disk. `error`: what went wrong (h5py turns an error in here into its own words)."""
@@ -38,8 +39,7 @@ class Web(io.RawIOBase):
     def seek(s, n, how=0): s.pos = {0: 0, 1: s.pos, 2: s.size}[how] + n; return s.pos
     def ask(s, a, b):
         """Bytes a to b, the last one included."""
-        global capped
-        if s.asks >= MOST_ASKS: capped = True; raise PaceError(f"over {MOST_ASKS} requests for one file")
+        if s.asks >= MOST_ASKS: raise TooMany(f"over {MOST_ASKS} requests for one file")
         if s.got + b - a + 1 > s.most + BLOCK: raise PaceError(f"file over {s.most // 1_000_000} MB")
         head = {"Range": f"bytes={a}-{b}", "User-Agent": polite.UA}
         if s.at == s.link: head["Authorization"] = "Bearer " + s.token
