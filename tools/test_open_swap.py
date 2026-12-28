@@ -6,7 +6,7 @@
     python3 tools/run_gate.py --only test_open_swap.py        (needs: cryptography)"""
 import asyncio, base64, datetime as dt, json, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_open_fast import CHART, HALF, HOLD, SAY, SWAP, asked, built, chart, check, done, now, phones, ready, reset, until
+from test_open_fast import CHART, HALF, HOLD, OFF, SAY, SWAP, asked, built, chart, check, done, now, phones, ready, reset, until
 from plan_steps import plan_form
 
 
@@ -99,5 +99,14 @@ async def main():
             ports.append(1); await asyncio.sleep(2 if len(ports) == 1 else 5); await r.continue_()
         await c.route(lambda u: 'data/app.json' in u, copy); await c.route(lambda u: 'data/spots.json' in u, late2); await pg.goto(http_, wait_until='commit'); await until(pg, '!!window.sfcT && !sfcT.D', 5); await pg.evaluate("document.querySelector('[data-refresh]').click()"); await pg.evaluate("(() => { const later = window.setTimeout; window.setTimeout = (f, ms, ...a) => later(f, ms === 30000 ? 1500 : ms === 120000 ? 2000 : ms, ...a); })()")
         a = await until(pg, built(stale), 8); z = await until(pg, built(new), 12); check('15a the newest chart comes by itself', len(ports) == 2 and a and z, [len(ports), len(asks), a, z]); check('15b no error', not pg.errs, pg.errs); await c.close()
+        # 16. the saved chart is up, the site is slow, and a Refresh fails: the app still asks again by itself (30 seconds and 2 minutes pass faster here)
+        FAST = "(() => { const later = window.setTimeout; window.setTimeout = (f, ms, ...a) => later(f, ms === 30000 ? 1500 : ms === 120000 ? 2000 : ms, ...a); })()"; TAP = "document.querySelector('[data-refresh]').click()"; reset()
+        c, pg = await phone(http_, chart(old)); await pg.add_init_script(FAST); HOLD['data/app.json'] = 3; OFF.add('data/app.json'); await pg.goto(http_, wait_until='commit'); up = await until(pg, ready, 8) and await pg.evaluate(built(old)); await pg.evaluate(TAP)
+        said = await until(pg, "/Couldn’t reach the server/.test(document.querySelector('#toast').textContent)", 20); HOLD.clear(); OFF.clear(); SWAP['data/app.json'] = chart(new); check('16a the newest chart comes by itself after a Refresh that failed', up and said and await until(pg, built(new), 12), [up, said]); check('16b no error', not pg.errs, pg.errs); await c.close()
+
+        # 17. the phone's chart is whole but can't be drawn, and there's no signal: once there is, Refresh brings the site's
+        bad = json.loads(chart(old)); bad['contFm'] = [{'label': 50, 'lines': None}]; c, pg = await phone(http_, chart(old)); await pg.evaluate("t => caches.open('sfc-data').then(k => k.put(new URL('data/app.json', document.baseURI).href, new Response(t, { headers: { 'Content-Type': 'application/json' } })))", json.dumps(bad))
+        OFF.add('data/app.json'); await pg.goto(http_, wait_until='commit'); said = await until(pg, "/Couldn’t load today’s data/.test((document.querySelector('#toast') || {}).textContent)", 20); OFF.clear(); SWAP['data/app.json'] = chart(new); await pg.evaluate(TAP)
+        check('17 the site’s chart is up and the app is ready', said and await until(pg, built(new), 20) and await until(pg, ready, 5), [said, await pg.evaluate("[document.body.dataset.ready, sfcT.D && sfcT.D.built]")]); await c.close()
     done()
 if __name__ == '__main__': asyncio.run(main())
