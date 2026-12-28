@@ -10,7 +10,7 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('MAPS_SHOTS', '/tmp/maps-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Fri Dec 11, 12:15 PM Pacific
 LOOKS = {"day": {"screen": "auto"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}
-OFFSHORE, LOMA, HOLE = (32.6, -118.6), (32.68, -117.25), (32.6, -118.2)
+OFFSHORE, LOMA, HOLE = (32.6, -118.6), (32.68, -117.25), (32.6, -118.2); FAR = (32.6, -119.9)   # no ship sonar in sight, even zoomed out: there Sharp is drawn from real depths, not from this test's pictures
 fails, why, passes = [], [], 0
 def check(name, ok, info=None):
     global passes
@@ -187,7 +187,7 @@ async def main():
             ctx, pg = await page(pic="slopes"); await at(pg, OFFSHORE, 9); r = await pg.evaluate(MID); check("a_slope_shows", r["lit"] > 1500 and r["dark"] > 1500, r); check("a_slope_only_lightens_or_darkens", r["mixed"] < .01 * r["n"], r); await pg.screenshot(path=f"{OUT}/slopes.png")
             for z in (7, 8, 10, 12): await at(pg, OFFSHORE, z); r = await pg.evaluate(MID); check(f"a_slope_shows_at_{z}", r["dark"] > .2 * r["n"], r)
             other = [u for u in pg.asked if 'gis.ngdc.noaa.gov' in u and 'global_mosaic_hillshade' not in u]; twice = len(pg.asked) - len(set(pg.asked)); shade = [u for u in pg.asked if 'global_mosaic_hillshade' in u]
-            check("nothing_new_is_asked_of_noaa", not other, other[:2]); check("each_picture_once", len(shade) == len(set(shade)), [len(shade), len(set(shade))])
+            check("nothing_new_is_asked_of_noaa", not other, other[:2]); check("each_picture_once", len(shade) == len(set(shade)), [len(shade), len(set(shade)), [u[u.index("bbox"):][:110] for u in set(shade) if shade.count(u) > 1]])
             await pg.evaluate("sfcT.layers.S.under = 'chart'; sfcT.layers.apply()"); await at(pg, OFFSHORE, 9); r = await pg.evaluate(MID); check("over_the_chart_no_shading", r["p99"] <= 2, r); await close(ctx, pg, "bottom")
             ctx, pg = await page(pic=None); await at(pg, OFFSHORE, 9); r = await pg.evaluate(MID); check("no_picture_plain_color", r["n"] > 5000 and r["p99"] <= 2, r); await close(ctx, pg, "no_picture")
             ctx, pg = await page(pic="slopes", slow=1.5); await pg.evaluate("() => { sfcT.map.setView([32.6, -118.6], 10, { animate: false }); }"); await pg.wait_for_timeout(500); r = await pg.evaluate(MID); check("the_color_doesnt_wait_for_the_picture", r["n"] > 5000 and not r["dark"], r)
@@ -224,7 +224,7 @@ async def main():
             ctx, pg = await page(pic="slopes"); await at(pg, OFFSHORE, 12)   # the pictures load again while tiles wait to be painted
             await pg.evaluate("sfcT.layers.day(0)"); await pg.wait_for_timeout(800); await until(pg, "sfcT.maps.settled()")
             await pg.evaluate("() => { sfcT.layers.day(1); sfcT.maps.reliefAgain(); }"); await pg.wait_for_timeout(600); await until(pg, "sfcT.maps.settled()"); r = await pg.evaluate(MID); check("pictures_loaded_again", r["n"] > 5000 and r["dark"] > .2 * r["n"] and r["lit"] > .2 * r["n"], r)
-            await at(pg, OFFSHORE, 9); await pg.evaluate("document.querySelector('#botStyle [data-tone=sharp]').click()"); await pg.wait_for_timeout(600); await until(pg, "sfcT.maps.settled()")
+            await at(pg, FAR, 9); await pg.evaluate("document.querySelector('#botStyle [data-tone=sharp]').click()"); await pg.wait_for_timeout(600); await until(pg, "sfcT.maps.settled()")
             r = await pg.evaluate("({ ...sfcT.maps.colors(), kind: sfcT.maps.reliefKind() })"); check("a_new_bottom_style_relights", r["kind"] == "sharp" and r["n"] > 5000 and r["lit"] < .02 * r["n"] and r["dark"] > .3 * r["n"], r); await close(ctx, pg, "relief_again")
             ctx, pg = await page(pic=None)   # no pictures for a while: the background worker is still used once they're back
             for z in (9, 10, 11): await at(pg, OFFSHORE, z)

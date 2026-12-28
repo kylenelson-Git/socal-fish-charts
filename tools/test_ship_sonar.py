@@ -1,7 +1,7 @@
 """Ship sonar at eight banks: the builder (pipeline/ship_sonar.py) on made-up sonar whose right answer is known, and the tiles it made (spec: "Better
 maps than the rivals", part 6). No browser, no network; the app's side is in test_ship_sonar_app.py.
     python3 tools/run_gate.py --only test_ship_sonar.py"""
-import json, math, os, struct, sys, tempfile, zlib
+import json, math, os, re, struct, sys, tempfile, zlib
 import numpy as np
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, os.path.join(ROOT, "pipeline"))
 fails = []
@@ -48,6 +48,8 @@ F = S.load("Test"); check("no_tide_or_before_2000_is_left_out", sorted({f["surve
 J = S.join(F, W, H); out = [x[0] for x in J["out"]]; check("a_file_9_m_off_is_left_out", out == ["CC03"], J["out"]); err = J["D"] - truth; check("the_join_is_right_to_1_percent", np.nanpercentile(np.abs(err), 99) < 2.5 and abs(np.nanmedian(err)) < 1.6, [np.nanpercentile(np.abs(err), 99), np.nanmedian(err)])
 check("a_survey_is_proven_by_others", J["proof"]["AA01"][0] >= 200 and J["proof"]["AA01"][1] > .95, J["proof"]); check("each_survey_counts_once", J["T"].shape[0] == 2, J["surveys"])
 
+twin = [dict(f, survey="AA02") if f["survey"] == "AA01" else f for f in F if f["survey"] == "AA01"]; K = S.join(F + twin, W, H); check("one_cruise_under_two_names_counts_once", sorted(set(K["surveys"])) == ["AA01", "BB02"] or sorted(set(K["surveys"])) == ["AA02", "BB02"], K["surveys"])
+
 # ---------- trust and edges ----------
 def bank(D, T, passes, B, listed=()): return S.finish(D, T, passes, B, LA, LO, listed)
 H2, W2 = J["T"].shape[1:]; blk = lambda a: S.blocks(np.arange(W * H), a.ravel(), W, H); sea = truth.copy(); sea[:, 240:] = np.nan; b2 = blk(sea); two, one = np.array([b2, b2]), np.array([b2]); none, again = np.zeros((H2, W2), int), np.full((H2, W2), 2)
@@ -65,6 +67,17 @@ check("no_ledge_where_the_sonar_ends", np.abs(added).max() < .25 * 8, np.abs(add
 s_, w_, n_, e_ = LA[260], LO[260], LA[200], LO[300]; X, w, use, doubt, n = bank(sea, two, none, right, [(s_, w_, n_, e_)]); check("a_listed_place_the_sonar_misses_stays_uncertain", doubt[205:255, 265:295].all() and not doubt[:190].any(), doubt[205:255, 265:295].mean())
 isle = np.full((H, W), np.nan); isle[100:130, 100:130] = truth[100:130, 100:130]; X, w, use, doubt, n = bank(isle, two, none, right); check("a_scrap_of_sonar_is_not_used", not use.any() and np.array_equal(X, right))
 noisy = sea.copy(); noisy[200:260, 60:130] += rng.choice([-9, 9], (60, 70)); X, w, use, doubt, n = bank(noisy, two, none, right); check("a_patch_that_jumps_up_and_down_is_not_used", not use[212:248, 72:118].any(), use[212:248, 72:118].mean())
+
+split = sea.copy(); split[:, 120:] -= 40; split[:, 118:134] = np.nan; sp = blk(split); X, w, use, doubt, n = bank(split, np.array([sp, sp]), none, right); V = (X - right)[60:-60, 60:190]; check("a_gap_is_bridged_without_a_ledge", np.abs(np.diff(V, axis=1)).max() < 6 and np.abs(np.diff(V, axis=0)).max() < 2 and -30 < V[:, 65].mean() < -8, [np.abs(np.diff(V, axis=1)).max(), V[:, 65].mean()])
+edge_ = sea.copy(); edge_[:, 230:240] += 17.0 * np.arange(1, 11); sp = blk(edge_); X, w, use, doubt, n = bank(edge_, np.array([sp, sp]), none, right); check("a_wall_at_the_sonars_edge_is_a_bad_beam", np.abs(np.diff(X - right, axis=1))[60:-60, 200:].max() < 6 and not use[60:-60, 233:].any(), np.abs(np.diff(X - right, axis=1))[60:-60, 200:].max())
+b3 = blk(sea); b3[24:30, 24:30] = np.nan; odd = sea.copy(); odd[120:150, 120:150] *= 1.4; X, w, use, doubt, n = bank(odd, np.array([blk(odd), b3]), np.ones((H2, W2), int), right); check("one_pass_that_breaks_from_the_sonar_around_it_is_not_used", not use[126:144, 126:144].any() and use[60:100, 60:100].all(), use[126:144, 126:144].mean())
+dome = sea * (1 + .16 * np.clip(2.2 * np.exp(-((xx - 130) ** 2 + (yy - 140) ** 2) / 2 / 9 ** 2), 0, 1)); hill = np.hypot(xx - 130, yy - 140) < 9; b4 = blk(sea); b4[blk(hill.astype(float)) > 0] = np.nan
+for n_, k in (("one_pass_a_sixth_off_from_all_around_it_is_not_used", 1), ("two_passes_are", 2)): X, w, use, doubt, n = bank(dome, np.array([blk(dome), b4]), np.full((H2, W2), k), right); check(n_, use[hill].mean() < .01 and doubt[hill].mean() > .99 if k == 1 else use[hill].all(), [use[hill].mean(), doubt[hill].mean()])
+lift = np.where(xx < 60, sea, np.nan); far_ = right + 120; X, w, use, doubt, n = bank(lift, two, none, far_); m = ~use & S.wrong(far_, X); check("noaas_depth_moved_far_beside_the_sonar_is_uncertain", m.sum() > 500 and doubt[m].mean() > .97, [m.sum(), doubt[m].mean()])
+
+# ---------- what a depth rests on ----------
+Z = {"X": (truth + 0.), "B": truth + 10., "w": np.where(xx < 128, 1., np.where(xx < 192, .5, 0.)), "use": xx < 128, "x0": 16 * 1000, "y0": 16 * 2000}; c = S.coverage(Z); rows_ = "".join(k * int(n, 36) for n, k in re.findall(r"([0-9a-z]+)\.([sbn])", c[4]))
+check("the_grid_says_sonar_between_or_noaa", c[:2] == [1000, 2000] and len(rows_) == c[2] * c[3] and rows_[:16] == "ssssssssbbbbnnnn", [c[:4], rows_[:20]])
 
 # ---------- the boxes ----------
 m = np.zeros((400, 400), bool); m[20:300, 20:60] = True; m[260:300, 60:330] = True; m[5:9, 380:384] = True; b = S.boxes(m); c = np.zeros_like(m); [c.__setitem__((slice(r[0], r[2]), slice(r[1], r[3])), True) for r in b]; check("boxes_hold_every_square_and_little_else", (c | ~m).all() and len(b) <= 4 and (c & ~m).sum() < 9000, [b, (c & ~m).sum()])
@@ -91,5 +104,20 @@ miss = [(b, la, lo, ft, round(feet(la, lo, 14)), max(0, min(near(la, lo)) - ft, 
 os_ = [abs(m[4] - m[3]) for m in miss if m[0] == "Osborn"]; check("osborn_to_a_few_feet", len(os_) >= 25 and np.median(os_) <= 10, [len(os_), np.median(os_)])   # NOAA's mosaic: 103 ft
 for z in range(9, 14): r = [abs(feet(la, lo, z) - feet(la, lo, 14)) / ft for b, la, lo, ft in C]; check(f"the_same_bottom_from_farther_out z{z}", np.median(r) < {9: .03, 10: .02}.get(z, .01), [np.median(r), max(r)])
 f15 = [(la, lo) for b, la, lo, ft in C if os.path.exists(path(15, *(int(v) for v in ((lo + 180) / 360 * 2 ** 15, (1 - math.asinh(math.tan(math.radians(la))) / math.pi) / 2 * 2 ** 15))))]; r = [abs(feet(la, lo, 15) - feet(la, lo, 14)) for la, lo in f15]; check("and_in_the_close_ups_we_had_there", len(r) >= 3 and max(r) < 8, [len(r), max(r, default=None)])
-box_ok = all(p["why"] for p in json.load(open(os.path.join(ROOT, "pipeline", "depth_places.json")))["uncertain"]["places"]); check("open_places_say_why", box_ok)
+PL = json.load(open(os.path.join(ROOT, "pipeline", "depth_places.json"))); box_ok = all(p["why"] for p in PL["uncertain"]["places"]); check("open_places_say_why", box_ok)
+
+# ---------- what the list says about them ----------
+def rests(la, lo):   # as the app reads it: sonar, between, or NOAA's
+    i = next((i for i, b in enumerate(so["banks"]) if b[1] <= la <= b[3] and b[2] <= lo <= b[4]), None); n = 256 * 1024
+    if i is None: return None
+    c0, r0, cols, rows, t = so["where"][i]; c, r = int((lo + 180) / 360 * n) - c0, int((1 - math.asinh(math.tan(math.radians(la))) / math.pi) / 2 * n) - r0; return "".join(k * int(m, 36) for m, k in re.findall(r"([0-9a-z]+)\.([sbn])", t))[r * cols + c]
+check("each_bank_says_where_its_sonar_is", len(so["where"]) == 8 and all(sum(int(m, 36) for m, k in re.findall(r"([0-9a-z]+)\.([sbn])", t)) == cols * rows for _, _, cols, rows, t in so["where"]) and sum(len(w[4]) for w in so["where"]) < 20000, [w[:4] for w in so["where"]])
+check("sonar_on_osborns_top_and_none_in_the_60_miles_far_corner", rests(33.35, -119.036) == "s" and rests(32.104, -118.206) == "n", [rests(33.35, -119.036), rests(32.104, -118.206)])
+check("every_new_tile_has_a_version_in_its_address", so["v"] >= 3 and all(len(r) > 4 and r[4] == so["v"] for r in IX["tiles"] if (r[0], r[1]) in tiles[14]), so.get("v"))
+# building the USGS close-ups again must not lose any of it
+import usgs_depth as U
+with tempfile.TemporaryDirectory() as t:
+    was_ = U.INDEX, U.WORK, U.run, U.fetch_noaa, U.near_fix; U.INDEX, U.WORK = os.path.join(t, "usgs.json"), t; json.dump(IX, open(U.INDEX, "w")); a = next((r for r in IX["tiles"] if (r[0], r[1]) in tiles[14])); b = next((r for r in IX["tiles"] if (r[0], r[1]) not in tiles[14])); built = []
+    U.run, U.fetch_noaa, U.near_fix = lambda left, n: built.extend(left), lambda l: None, lambda x, y: True; U.fix(1, 0, {tuple(a[:2]), tuple(b[:2])}); check("a_square_with_sonar_is_never_built_over", built == [tuple(b[:2])], built)
+    U.write_index({tuple(r[:2]): {"x": r[0], "y": r[1], "kids": 15, "z14": True, "rev": 9, "usgs": .5, "water": 1} for r in (a, b)}); new = json.load(open(U.INDEX)); check("the_list_keeps_the_sonar", new.get("sonar") == so and a in new["tiles"] and [b[0], b[1], 15, 1, 9] in new["tiles"], [new.get("sonar") is None, a, b]); U.INDEX, U.WORK, U.run, U.fetch_noaa, U.near_fix = was_
 print("FAILS:", fails if fails else "none"); sys.exit(1 if fails else 0)

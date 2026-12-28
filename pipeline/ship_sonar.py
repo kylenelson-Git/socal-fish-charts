@@ -27,7 +27,7 @@ Run:  python3 pipeline/ship_sonar.py read [bank ...]     fetches what isn't here
 """
 import concurrent.futures as cf, datetime as dt, json, math, multiprocessing as mp, os, struct, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, warnings, zlib
 import numpy as np
-from scipy.ndimage import binary_closing, binary_fill_holes, binary_opening, distance_transform_edt as edt, gaussian_filter, label, map_coordinates, uniform_filter
+from scipy.ndimage import binary_closing, binary_dilation, binary_fill_holes, binary_opening, distance_transform_edt as edt, gaussian_filter, label, map_coordinates, median_filter, uniform_filter
 import usgs_depth as U   # (also makes every request polite)
 from polite import UA     # NOAA's bucket on Amazon gets our name too
 
@@ -42,7 +42,7 @@ PLACES = json.load(open(os.path.join(HERE, "depth_places.json")))
 WAS = "456c21d5"                      # the last commit whose close-ups hold no ship sonar: the tiles are always joined to those
 REV = 3                               # the fifth number of a square whose close-up had an address before
 Z = 14; NP = 256 * 2 ** Z; Q = 5      # squares of one zoom-14 pixel; blocks of 5 of them, about 40 m
-WRONG_M, WRONG_SHARE, AGREE = 18.288, .2, .05
+WRONG_M, WRONG_SHARE, AGREE = 18.288, .2, .05; SQUARE, STEEP = 8.05, 1.73   # meters on a side at 33 N
 
 
 def around(lat, lon, m=2900): dy, dx = m / 110900, m / (111320 * math.cos(math.radians(lat))); return (lat - dy, lon - dx, lat + dy, lon + dx)
@@ -74,6 +74,24 @@ def big(m, n, st=None): l, _ = label(m, st); c = np.bincount(l.ravel()); c[0] = 
 def ease(t): t = np.clip(t, 0, 1); return t * t * (3 - 2 * t)
 def wrong(noaa, sonar):
     with np.errstate(invalid="ignore"): return (np.abs(noaa - sonar) > WRONG_M) & (np.abs(noaa - sonar) > WRONG_SHARE * sonar)
+def spread(a, d):
+    """The values of a carried into its gaps: at each square a blur about as wide as the way to the nearest value (d)."""
+    m = np.isfinite(a).astype(float); v = np.where(m > 0, a, 0); t = np.clip(np.log2(np.maximum(d, .7) / .7), 0, 8.999); k = t.astype(int); t -= k; out = np.zeros(a.shape)
+    for i in range(10):
+        share = np.where(k == i, 1 - t, 0) + np.where(k == i - 1, t, 0)
+        if share.any(): g = gaussian_filter(m, .7 * 2 ** i, truncate=6); out += share * gaussian_filter(v, .7 * 2 ** i, truncate=6) / np.maximum(g, 1e-300)
+    return out
+def bridge(a, d, levels=(4, 1), rounds=250):
+    """a with its gaps filled like a skin stretched between their edges: straight across a narrow one, no step in the middle where two sides disagree."""
+    out = spread(a, d)
+    for q in levels:
+        H, W = a.shape; h, w = H // q * q, W // q * q; know = np.isfinite(a[:h, :w]).reshape(h // q, q, w // q, q).any((1, 3)); v = out[:h, :w].reshape(h // q, q, w // q, q).mean((1, 3))
+        if q > 1: n = np.isfinite(a[:h, :w]).reshape(h // q, q, w // q, q).sum((1, 3)); v = np.where(know, np.nan_to_num(a[:h, :w]).reshape(h // q, q, w // q, q).sum((1, 3)) / np.maximum(n, 1), v)
+        first = v.copy()
+        for _ in range(rounds): p = np.pad(v, 1, mode="edge"); v = np.where(know, v, (p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:]) / 4)
+        out[:h, :w] = np.where(np.isfinite(a[:h, :w]), a[:h, :w], v if q == 1 else out[:h, :w] + zoomed(v - first, q))
+    return out
+def zoomed(a, q): return map_coordinates(a, np.meshgrid((np.arange(a.shape[0] * q) + .5) / q - .5, (np.arange(a.shape[1] * q) + .5) / q - .5, indexing="ij"), order=1, mode="nearest")
 def closed(m, r): return binary_closing(np.pad(m, r + 1), disk(r))[r + 1:-r - 1, r + 1:-r - 1]
 
 
@@ -190,9 +208,23 @@ def blocks(u, z, W, H):   # 40 m middles
     W2, H2 = W // Q + 1, H // Q + 1; g, c = middles((u // W // Q) * W2 + (u % W) // Q, z, W2 * H2); g[c < 4] = np.nan; return g.reshape(H2, W2)
 
 
+def one_cruise(F, W, H):
+    """NOAA lists some lines under two cruise names. The same ship over the same 40 m in the same ten minutes is one survey: it can't back itself. A file that is there twice counts once."""
+    seen, out, name = set(), [], {}
+    def root(n):
+        while name.get(n, n) != n: n = name[n]
+        return n
+    for f in F:
+        k = (len(f["u"]), zlib.crc32(np.asarray(f["u"]).tobytes()), zlib.crc32(np.round(np.asarray(f["z"]), 1).astype(np.float32).tobytes()))
+        same = [g for g in out if len(f["pk"]) and len(g["pk"]) and root(g["survey"]) != root(f["survey"]) and len(np.intersect1d(f["pk"], g["pk"])) > .2 * min(len(f["pk"]), len(g["pk"]))]
+        for g in same: name[root(f["survey"])] = root(g["survey"])
+        if k not in seen: seen.add(k); out.append(f)
+    return [dict(f, survey=root(f["survey"])) for f in out]
+
+
 def join(F, W, H, say=None):
     """The files of a bank -> depth (NaN where there is none), soundings used, each survey's 40 m blocks, passes that agree, proof, what was left out."""
-    F = [dict(f, off=0.) for f in F]; G = [blocks(f["u"], f["z"], W, H) for f in F]; out = []
+    F = [dict(f, off=0.) for f in one_cruise(F, W, H)]; G = [blocks(f["u"], f["z"], W, H) for f in F]; out = []
     def by_survey(): d = {}; [d.setdefault(f["survey"], []).append(g) for f, g in zip(F, G)]; return {s: np.nanmedian(v, 0) for s, v in d.items()}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
@@ -223,6 +255,14 @@ def join(F, W, H, say=None):
 
 
 # ---------- 4 and 5. trust and edges ----------
+def lonely(d, one):
+    """The patches of blocks that rest on one pass and differ from the mosaic (one), and that break from the sonar around them too: by more than 8%, along most of their rim."""
+    rest = np.where(one, np.nan, d); far = edt(~np.isfinite(rest)); near = one & (far < 4); out = np.zeros_like(one)
+    if not near.any() or not np.isfinite(rest).any(): return out
+    off = np.abs(d - spread(rest, far)) > .08 * d; l, n = label(one, np.ones((3, 3))); all_, bad = (np.bincount(l[m], minlength=n + 1) for m in (near, near & off)); share = bad / np.maximum(all_, 1)
+    return (one & (share > .5)[l]) | (near & off)
+
+
 def finish(D, T, passes, B, lat, lon, listed=()):
     """D: the sonar, B: NOAA's mosaic (both meters down, one square a zoom-14 pixel) -> the depths to show, how much they count (0: NOAA's alone),
     where the sonar itself is shown, and where the depth is uncertain. listed: the places already marked "Depth uncertain"."""
@@ -233,19 +273,24 @@ def finish(D, T, passes, B, lat, lon, listed=()):
         have = np.isfinite(D); deep = soft(D, 6); sea = np.full((H, W), np.nan)
         for a, b, s in ((0, 250, .6), (250, 600, 1.), (600, 1e9, 1.7)): m = (deep >= a) & (deep < b); sea[m] = soft(D, s)[m]   # the spot one beam sees grows with depth
         m = closed(have, 2 if np.nanmedian(D) < 600 else 3); sea = np.where(m & ~np.isfinite(sea), soft(D, 2.5), sea); m &= np.isfinite(sea) & (uniform_filter(have.astype(float), 9) >= .35)
+        cliff = np.hypot(*np.gradient(np.where(m, sea, np.nan))) > STEEP * SQUARE; m &= ~binary_dilation(cliff & np.isfinite(sea))   # steeper than 60 degrees: a bad edge or beam, not a bottom
         m = big(binary_opening(m, disk(5)), 4000); sea[~m] = np.nan   # thin strips and islands under a quarter of a square km go
         H2, W2 = T.shape[1:]; mid = lambda a: np.nanmedian(np.pad(a, ((0, H2 * Q - H), (0, W2 * Q - W)), constant_values=np.nan).reshape(H2, Q, W2, Q).transpose(0, 2, 1, 3).reshape(H2, W2, -1), 2)
         d2, b2 = mid(sea), mid(B); off = big(wrong(b2, d2), 4, np.ones((3, 3))); two = (np.abs(T - d2) < AGREE * d2).sum(0) > 1; back = two | (passes > 1); back |= closed(back, 5) & (passes > 0)
-        lone = np.kron(off & ~back, np.ones((Q, Q), bool))[:H, :W]; use = m & ~lone
+        alone = lonely(d2, ~two & (passes < 2) & (np.abs(d2 - b2) > WRONG_M) & (np.abs(d2 - b2) > .1 * d2))
+        back &= ~binary_dilation(alone)   # one pass that breaks from the sonar around it and from the mosaic: often a bad outer beam
+        off |= binary_dilation(alone) & np.isfinite(d2); lone = np.kron(off & ~back, np.ones((Q, Q), bool))[:H, :W]; use = m & ~lone
         if not use.any(): return B.copy(), np.zeros((H, W)), use, np.zeros((H, W), bool), {"off": int(off.sum()), "backed": 0, "one survey": 0}
-        diff = np.where(use, sea - B, np.nan); d, ix = edt(~use, return_indices=True); at = soft(diff, 3)[tuple(ix)]; far = soft(diff, 10); at = np.nan_to_num(np.where(np.isfinite(far) & (d > 2), far, at)); at = np.where(use, at, gaussian_filter(at, 4))
-    L = np.clip(gaussian_filter(np.abs(at), 8) / (.15 * 8), 19, 100)   # 150 to 800 m: the ramp never adds more than 15 in 100
+        diff = np.where(use, sea - B, np.nan); d = edt(~use); calm = np.where(use, soft(diff, 1.5), np.nan); at = bridge(calm, d)   # one noisy edge square doesn't set the depths beside it, and has less say itself
+        t = np.clip((edt(use) - 1) / 3, 0, 1); diff = np.where(use, calm * (1 - t) + diff * t, np.nan)
+    L = np.clip(gaussian_filter(np.abs(at), 8) / (.13 * 8), 19, 110)   # 150 to 880 m: the ramp adds about 20 in 100 at its steepest
     rim = np.minimum(np.minimum(np.arange(H), np.arange(H)[::-1])[:, None], np.minimum(np.arange(W), np.arange(W)[::-1])[None])
     X = B + np.where(use, np.nan_to_num(diff), at * (1 - ease(d / L))) * ease(rim / L); w = np.where(use, 1, 1 - ease((d / L - .8) / .2)) * ease(rim / 19)
+    moved = ~use & wrong(B, X)   # beside the sonar, lifted or lowered so far that it is neither the mosaic's depth nor the sonar's
     near = (d < 25) & (np.abs(at) > WRONG_M) & (np.abs(at) > WRONG_SHARE * np.maximum(B + at, 1)); inside = np.zeros((H, W), bool)
     for s, ww, n, e in listed: inside |= ((lat >= s) & (lat <= n))[:, None] & ((lon >= ww) & (lon <= e))[None]
     edge = use & (w < 1) & wrong(w * X + (1 - w) * B, sea)   # at the frame's own rim, where NOAA's wrong depths come back in
-    doubt = big(closed(~use & (near | lone | inside) | edge, 4) & (~use | edge), 120)
+    doubt = big(closed(~use & (near | lone | inside | moved) | edge, 4) & (~use | edge), 120)
     return X, w, use, doubt, {"off": int(off.sum()), "backed": int((off & back).sum()), "one survey": int((off & back & ~two).sum())}
 
 
@@ -266,7 +311,7 @@ def build(bank):
     np.savez_compressed(work("bank", bank + ".npz"), X=X.astype(np.float32), w=w.astype(np.float32), use=use, doubt=doubt, B=B.astype(np.float32), D=J["D"].astype(np.float32), x0=x0, y0=y0, rec=json.dumps(rec)); print(bank, {k: v for k, v in rec.items() if k != "names"}, flush=True); return rec
 
 
-def boxes(m, cost=9000):
+def boxes(m, cost=4000):
     """Rectangles (first row, first column, end row, end column) that hold every marked square, as few as can be without hiding much that is good (cost: the squares one more box is worth)."""
     def tight(m, o): r, c = np.where(m.any(1))[0], np.where(m.any(0))[0]; return (o[0] + r[0], o[1] + c[0], o[0] + r[-1] + 1, o[1] + c[-1] + 1)
     area = lambda b: (b[2] - b[0]) * (b[3] - b[1])
@@ -287,10 +332,37 @@ def boxes(m, cost=9000):
     return out
 
 
-def places(banks):   # for pipeline/depth_places.json ("uncertain"): what is left uncertain on each bank, four decimals, rounded outward
+def corners(z, b):   # a box of squares -> south, west, north, east, four decimals, rounded outward
+    la = lambda y: float(np.degrees(np.arctan(np.sinh(math.pi * (1 - 2 * (y + int(z["y0"])) / NP))))); lo = lambda x: (x + int(z["x0"])) / NP * 360 - 180; down, up = lambda v: math.floor(v * 1e4) / 1e4, lambda v: math.ceil(v * 1e4) / 1e4
+    return [down(la(b[2])), down(lo(b[1])), up(la(b[0])), up(lo(b[3]))]
+
+
+def outside(m, z, listed):   # the marked squares that lie in none of the listed places
+    m = m.copy(); la, lo = lonlat(int(z["x0"]), int(z["y0"]), *m.shape[::-1])
+    for s, w, n, e in listed: m[np.ix_((la >= s) & (la <= n), (lo >= w) & (lo <= e))] = False
+    return m
+
+
+def shown(z): return z["w"].astype(float) * z["X"] + (1 - z["w"].astype(float)) * z["B"]   # the depths on the map
+
+
+def places(banks):   # for pipeline/depth_places.json: what is left uncertain on each bank, and ("noaaWrong") where only our sonar has it right
+    old = [p["box"] for p in PLACES["noaaWrong"]["places"] if not p.get("more")]
     for bank in banks:
-        z = np.load(work("bank", bank + ".npz")); x0, y0 = int(z["x0"]), int(z["y0"]); la = lambda y: float(np.degrees(np.arctan(np.sinh(math.pi * (1 - 2 * (y + y0) / NP))))); lo = lambda x: (x + x0) / NP * 360 - 180; down, up = lambda v: math.floor(v * 1e4) / 1e4, lambda v: math.ceil(v * 1e4) / 1e4
-        for a, b, c, d in sorted(boxes(z["doubt"])): print(json.dumps({"name": bank, "box": [down(la(c)), down(lo(b)), up(la(a)), up(lo(d))]}))
+        z = np.load(work("bank", bank + ".npz"))
+        for what, m in (("uncertain", z["doubt"]), ("noaaWrong", outside(mistaken(z), z, old))):
+            for b in sorted(boxes(m)) if m.any() else (): print(json.dumps({"list": what, "name": bank, "box": corners(z, b)}))
+
+
+def mistaken(z): return big(wrong(z["B"].astype(float), shown(z)) & (z["w"] > 0), 12)   # (a dozen squares: about 800 square meters)
+
+
+def coverage(z):
+    """What the depths rest on, in squares of 16 zoom-14 pixels (one zoom-10 pixel, about 130 m): "s" the sonar itself, "b" between the sonar and NOAA's mosaic, "n" the mosaic alone.
+    -> [first column, first row, columns, rows, the letters row by row, each with its run's length in front (base 36)]"""
+    x0, y0 = int(z["x0"]), int(z["y0"]); H, W = z["use"].shape; c0, r0 = x0 >> 4, y0 >> 4; cols, rows = (x0 + W - 1 >> 4) - c0 + 1, (y0 + H - 1 >> 4) - r0 + 1; cell = ((np.arange(H) + y0 >> 4) - r0)[:, None] * cols + ((np.arange(W) + x0 >> 4) - c0)
+    share = lambda m: np.bincount(cell.ravel(), m.ravel().astype(float), rows * cols) / 256; real, moved = share(z["use"] & (z["w"] >= 1)), share(np.abs(shown(z) - z["B"]) > .15)
+    a = np.where(real > .9, "s", np.where((real > 0) | (moved > .1), "b", "n")); cut = np.flatnonzero(np.r_[True, a[1:] != a[:-1], True]); return [c0, r0, cols, rows, "".join(np.base_repr(int(q - p), 36).lower() + "." + a[p] for p, q in zip(cut[:-1], cut[1:]))]
 
 
 def check(bank, most=5):
@@ -332,10 +404,9 @@ def twice(a):   # each square into four, bilinear, as the app enlarges a tile
 
 def tiles():
     P = {b: dict(np.load(work("bank", b + ".npz"))) for b in BANKS}; ix = json.load(open(U.INDEX)); sq = {tuple(r[:2]): r for r in ix["tiles"]}; made = {}; n = size = 0
-    for b, q in P.items():   # every uncertain square lies in a listed place
-        left = q["doubt"].copy(); la, lo = lonlat(int(q["x0"]), int(q["y0"]), *left.shape[::-1])
-        for s, w, no, e in [p["box"] for p in PLACES["uncertain"]["places"]]: left[np.ix_((la >= s) & (la <= no), (lo >= w) & (lo <= e))] = False
-        assert not left.any(), f"{b}: {left.sum()} uncertain squares are in no listed place"
+    for b, q in P.items():   # every uncertain square lies in a listed place, and so does every one where NOAA's mosaic is wrong
+        left = outside(q["doubt"], q, [p["box"] for p in PLACES["uncertain"]["places"]]); assert not left.any(), f"{b}: {left.sum()} uncertain squares are in no listed place"
+        left = outside(mistaken(q), q, [p["box"] for k in ("uncertain", "noaaWrong") for p in PLACES[k]["places"]]); assert not left.any(), f"{b}: NOAA's mosaic is wrong at {left.sum()} squares in no listed place"
     def write(z, x, y, elev):
         nonlocal n, size
         assert np.isfinite(elev).all(), (z, x, y); b = encode(np.round(np.minimum(elev, 2) * 4)); f = os.path.join(U.OUT, str(z), str(x), f"{y}.bin"); os.makedirs(os.path.dirname(f), exist_ok=True); open(f, "wb").write(b); n += 1; size += len(b)
@@ -363,7 +434,7 @@ def tiles():
                     write(15, x5, y5, e)
                 sq[(x, y)][4:] = [REV]
     ix["sonar"] = {"src": "Research-ship sonar from NOAA NCEI's Multibeam Bathymetry Database (doi:10.7289/V56T0JNC), cleaned and joined with NOAA's depth mosaic by Saltwater Dashboard. Not NOAA's own product.",
-                   "banks": [[b, *(round(float(v), 4) for v in BANKS[b][0]), *json.loads(str(P[b]["rec"]))["years"]] for b in BANKS], "tiles": made}
+                   "banks": [[b, *(round(float(v), 4) for v in BANKS[b][0]), *json.loads(str(P[b]["rec"]))["years"]] for b in BANKS], "v": REV, "where": [coverage(P[b]) for b in BANKS], "tiles": made}
     json.dump(ix, open(U.INDEX + ".tmp", "w"), separators=(",", ":")); os.replace(U.INDEX + ".tmp", U.INDEX); print(f"{n} tiles, {size / 1e6:.1f} MB", {k: len(v) for k, v in made.items()}, flush=True)
 
 

@@ -396,6 +396,10 @@ def work(chunk):
     return out
 
 
+def with_sonar():   # squares whose tiles hold ship sonar (ship_sonar.py): never built here, or the sonar would be lost
+    ix = json.load(open(INDEX)) if os.path.exists(INDEX) else {}; return {tuple(c) for c in ix.get("sonar", {}).get("tiles", {}).get("14", [])}
+
+
 def load_done(rev=None):   # rev: only the squares built with this REV (a work folder can hold an earlier run's)
     done = {}
     for fn in os.listdir(WORK):
@@ -408,20 +412,22 @@ def load_done(rev=None):   # rev: only the squares built with this REV (a work f
 
 
 def write_index(done):
-    was = {tuple(r[:2]): r[4:] for r in json.load(open(INDEX))["tiles"]} if os.path.exists(INDEX) else {}   # a square keeps its fifth number, or phones would go back to its old address
+    old = json.load(open(INDEX)) if os.path.exists(INDEX) else {"tiles": []}; was = {tuple(r[:2]): r[4:] for r in old["tiles"]}   # a square keeps its fifth number, or phones would go back to its old address
     rows = sorted([r["x"], r["y"], r["kids"], 1 if r["z14"] else 0] + ([r["rev"]] if r.get("rev") else was.get((r["x"], r["y"]), [])) for r in done.values() if r.get("kids"))
+    mine = with_sonar(); rows = sorted([r for r in rows if tuple(r[:2]) not in mine] + [r for r in old["tiles"] if tuple(r[:2]) in mine])   # squares joined with ship sonar stay as they are
     us = [r["usgs"] for r in done.values() if r.get("kids") and r.get("water")]
     out = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"),
            "src": "USGS CoNED Topobathymetric Model, Southern California and the Channel Islands (1 m), blended with NOAA NCEI's depth mosaic",
            "zooms": [14, 15], "tiles": rows,
            "stats": {"z14": sum(r[3] for r in rows), "z15": sum(bin(r[2]).count("1") for r in rows), "usgsShare": round(float(np.mean(us)), 3) if us else 0}}
+    if "sonar" in old: out["sonar"] = old["sonar"]
     json.dump(out, open(INDEX, "w"), separators=(",", ":")); return out
 
 
 def fix(workers, limit=0, only=()):
     """Build again only the squares depth_places.json touches (or just those of them asked for); the rest of the list and every other file stay as they are."""
     ix = json.load(open(INDEX)); have = [tuple(r[:2]) for r in ix["tiles"]]; json.dump(have, open(os.path.join(WORK, "candidates.json"), "w"))
-    todo = [c for c in have if (not only or c in only) and near_fix(*c)]; print(f"{len(todo)} of {len(have)} squares to build again", flush=True); done = load_done(REV); left = [c for c in todo if c not in done]
+    sonar = with_sonar(); todo = [c for c in have if c not in sonar and (not only or c in only) and near_fix(*c)]; print(f"{len(todo)} of {len(have)} squares to build again", flush=True); done = load_done(REV); left = [c for c in todo if c not in done]
     left.sort(key=by_usgs_tile); left = left[:limit] if limit else left; fetch_noaa(left); run(left, workers)
     done = load_done(REV); miss = [c for c in todo if c not in done]
     if miss: print(f"{len(miss)} left: run it again", flush=True); return
@@ -455,7 +461,7 @@ def main():
     if not os.path.exists(cpath): json.dump(candidates(), open(cpath, "w"))
     cand = [tuple(c) for c in json.load(open(cpath))]; print(f"{len(cand)} zoom-14 tiles to build", flush=True)
     if a.index_only: print(write_index(load_done())["stats"]); return
-    done = load_done(); todo = [c for c in cand if c not in done]
+    done = load_done(); sonar = with_sonar(); todo = [c for c in cand if c not in done and c not in sonar]
     if want: todo = [c for c in todo if c in want]
     todo.sort(key=by_usgs_tile)
     if a.limit: todo = todo[:a.limit]

@@ -10,8 +10,9 @@ SHOTS = os.environ.get("DEPTH_SHOTS", "")
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); PJ = json.load(open(os.path.join(ROOT, "pipeline", "depth_places.json"))); ALL = PJ["uncertain"]["places"] + PJ["noaaWrong"]["places"]
 # The places on a phone that can't open the app's own tiles, so without the ship sonar that settles most of Osborn Bank and the 60 Mile (Dec 28, 2026): the fifteen, and
-# the two the sonar leaves open that lie beyond them. With the sonar: test_ship_sonar_app.py.
-PLACES = [p for p in PJ["uncertain"]["places"] if not p.get("left")] + PJ["noaaWrong"]["places"] + [p for p in PJ["uncertain"]["places"] if p["name"] in ("9 Mile Bank, north end", "Osborn Bank, northwest slope")]
+# one the sonar leaves open that lies beyond them. With the sonar: test_ship_sonar_app.py.
+PLACES = [p for p in PJ["uncertain"]["places"] if not p.get("left")] + [p for p in PJ["noaaWrong"]["places"] if not p.get("more")] + [p for p in PJ["uncertain"]["places"] if p["name"] == "Osborn Bank, northwest slope"]
+ALONE = len(PJ["noaaWrong"]["places"]) + sum(not any(all(d >= -.0002 for d in (a["box"][0] - b["box"][0], a["box"][1] - b["box"][1], b["box"][2] - a["box"][2], b["box"][3] - a["box"][3])) for b in PJ["noaaWrong"]["places"]) for a in PJ["uncertain"]["places"])   # one inside another is drawn once
 OLD_PHONE = "delete window.DecompressionStream;"
 IN = {"mid-channel": (34.10, -119.50), "Santa Rosa": (33.80, -120.20), "Santa Monica Bay": (33.90, -118.75), "off Santa Barbara Island": (33.60, -119.03), "just north of 33.85": (33.852, -118.75), "just west of 118.90": (33.50, -118.902)}
 OUT = {"off La Jolla": (32.90, -117.60), "off Catalina": (33.20, -118.65), "west of San Nicolas": (33.40, -119.90), "Cortes": (32.45, -119.20), "just south of 33.85": (33.848, -118.75), "just east of 118.90": (33.50, -118.898), "just south of 33.77": (33.768, -119.80)}
@@ -126,7 +127,7 @@ async def main():
         for _ in range(80):   # no "online" from the phone: it asks again by itself, every 30 seconds
             if "66" not in await T(pg, "#rdDeep"): break
             await pg.wait_for_timeout(500)
-        d = [await T(pg, "#rdDeep"), await pg.evaluate(card)]; check("9_it_asks_again_by_itself", d[0].startswith("Depth 3") and "ship sonar (2013 to 2024) and NOAA" in d[1], d); check("no_page_errors_old_copies", not pg.errs, pg.errs); await ctx.close()
+        d = [await T(pg, "#rdDeep"), await pg.evaluate(card)]; check("9_it_asks_again_by_itself", d[0].startswith("Depth 3") and "ship sonar (2013 to 2024), cleaned by us" in d[1], d); check("no_page_errors_old_copies", not pg.errs, pg.errs); await ctx.close()
         ctx, pg = await saved("hang-new"); await see(pg, *at, 15, 4500); d = await tap(pg, *at); check("9_a_signal_that_hangs_shows_the_saved_one", d[0] == f"Depth {ft_:.0f} ft" and "older" in d[1], d); n = len(pg.asked); pg.mode = "lerc"; await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.wait_for_timeout(2500); d = await T(pg, "#rdDeep"); check("9_then_the_new_one_though_the_first_request_still_hangs", d.startswith("Depth") and f"{ft_:.0f}" not in d and len(pg.asked) > n, [d, n, len(pg.asked)]); pg.go.set(); await pg.wait_for_timeout(300); await ctx.close()
         ctx, pg = await saved("no-new"); await see(pg, *at, 15, 2500); await pg.evaluate("SFCDepth.get(14, %d, %d).then(() => 0)" % f43); pg.asked[:] = []; await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.wait_for_timeout(1200); check("9_a_dead_signal_costs_one_request_a_time", len(pg.asked) == 1, pg.asked)
         first = pg.asked[0].split("?")[0]; pg.bad = first; pg.mode = "one-bad"
@@ -151,7 +152,7 @@ async def main():
         # ---------- 6: the fifteen places on the map, a tap and the crosshair ----------
         inn = lambda x: any(q["box"][0] <= x["lat"] <= q["box"][2] and q["box"][1] <= x["lon"] <= q["box"][3] for q in ALL)
         ctx, pg = await page(state={"cross": True}, old=True); m = await pg.evaluate(MARKS); await pg.evaluate("sfcT.mapNow.fitBounds([[32.3, -120.5], [34.2, -117.2]], { animate: false }), 0"); await pg.wait_for_timeout(900); m = await pg.evaluate(MARKS)
-        check("6_fifteen_striped_places_and_two", m["paths"] == 17 and m["striped"] and m["taps"] == "none", m); check("6_no_words_when_zoomed_out", not m["labs"], m["labs"])
+        check("6_every_place_is_striped", m["paths"] == ALONE and m["striped"] and m["taps"] == "none", m); check("6_no_words_when_zoomed_out", not m["labs"], m["labs"])
         for q in PLACES:
             s, w, n, e = q["box"]; la, lo = (s + n) / 2, (w + e) / 2; await see(pg, la, lo, 12, 900); m = await pg.evaluate(MARKS); hud = await T(pg, "#hud"); d = await tap(pg, la, lo)
             check(f"6_on_the_map {q['name']}", m["onscreen"] >= 1 and any(x["t"] == "Depth uncertain" for x in m["labs"]) and not any(x["cut"] or x["over"] for x in m["labs"]), m)

@@ -22,11 +22,13 @@ m = re.search(r"\bHIGH_Q\s*=\s*(\d+)", JS); check("app_shift_matches", bool(m) a
 places = P["uncertain"]["places"]; check("app_uncertain_places_match", js_list("UNSURE") == [p["box"] for p in places], js_list("UNSURE"))
 wrong = P["noaaWrong"]["places"]; check("app_places_where_noaas_mosaic_is_wrong_match", js_list("NOAA_WRONG") == [p["box"] for p in wrong], js_list("NOAA_WRONG"))
 check("app_noaa_instead_places_match", js_list("NOAA_ONLY") == [p["box"] for p in P["noaaInstead"]["places"]], js_list("NOAA_ONLY")); read = [p for p in places if not p.get("left")]; left = [p for p in places if p.get("left")]
-check("fifteen_places", len(read) + len(wrong) == 15, [len(read), len(wrong)]); check("what_the_sonar_leaves_open", len(left) == 15, len(left))
+more, wrong = [p for p in wrong if p.get("more")], [p for p in wrong if not p.get("more")]
+check("fifteen_places", len(read) + len(wrong) == 15, [len(read), len(wrong)]); check("what_the_sonar_leaves_open", 1 <= len(left) <= 40 and 1 <= len(more) <= 25, [len(left), len(more)])
+banks = json.load(open(os.path.join(ROOT, "web", "data", "usgs.json")))["sonar"]["banks"]; at_bank = lambda p: any(b[1] - .001 <= p["box"][0] and p["box"][2] <= b[3] + .001 and b[2] - .001 <= p["box"][1] and p["box"][3] <= b[4] + .001 for b in banks); check("those_found_later_lie_on_the_sonars_banks", all(at_bank(p) for p in more + left), [p for p in more + left if not at_bank(p)])
 size = lambda ps: sum((p["box"][2] - p["box"][0]) * (p["box"][3] - p["box"][1]) for p in ps); check("the_sonar_settles_most_of_it", size(left) < .5 * size(wrong), [size(left), size(wrong)])
 for p in left: check(f"left_open_says_why {p['name']} {p['box']}", len(p["why"]) > 10 and "readings" not in p, p)
 for p in read + wrong: check(f"list_rule {p['name']}", p["wrong"] >= p["readings"] / 5 and p["readings"] >= 9 and p["why"], p)
-for p in places + wrong + P["noaaInstead"]["places"]: s, w, n, e = p["box"]; check(f"box_is_a_box {p['name']}", 30 < s < n < 35 and -121 < w < e < -116, p["box"])
+for p in places + wrong + more + P["noaaInstead"]["places"]: s, w, n, e = p["box"]; check(f"box_is_a_box {p['name']}", 30 < s < n < 35 and -121 < w < e < -116, p["box"])
 
 # ---------- the builder ----------
 import usgs_depth as U

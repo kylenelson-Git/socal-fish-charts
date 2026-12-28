@@ -505,13 +505,18 @@ function buildFlut(f) {
 // redrawn from them, so the shading shows the same reefs and ledges as the contours. Sharp (the Depth colors and Sharp maps) is
 // worked out exactly as NOAA's server draws it (same light, same exaggeration), so it meets NOAA's own tiles without a seam.
 // Blue keeps NOAA's colors and broad shading and gets the finer shading added; land stays NOAA's picture. Any problem: NOAA's.
+// NOAA's picture under our own detail, asked for as Leaflet asks for its tiles, so one that was just drawn plain isn't asked for again. (iPhone app: fetch, as above.)
+function reliefPic(url) {
+  if (NATIVE) return fetch(url, { mode: 'cors' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(b => createImageBitmap(b));
+  return new Promise((ok, no) => { const im = new Image(); im.crossOrigin = ''; im.onload = () => ok(im); im.onerror = () => no(new Error('tile')); im.src = url; });
+}
 const ReliefLayer = ExportLayer.extend({
   createTile(c, done) {
     const D = window.SFCDepth;
     if (reliefPlain || !(D && D.usgsOf(c.z, c.x, c.y)) || (c.z < 14 && reliefSig !== 'sharp' && !falseHere(c).length) || typeof createImageBitmap !== 'function') return ExportLayer.prototype.createTile.call(this, c, done);
     const s = this.getTileSize(), t = document.createElement('canvas'); t.width = s.x * DPR; t.height = s.y * DPR;
     const style = reliefSig;
-    const pic = fetch(this.getTileUrl(c), { mode: 'cors' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(b => createImageBitmap(b));
+    const pic = reliefPic(this.getTileUrl(c));
     Promise.all([pic, D.get(c.z, c.x, c.y).catch(() => null)]).then(([bm, g]) => {
       if (!t.width) { if (bm.close) bm.close(); return done(null, t); }   // Leaflet dropped this tile while it was loading
       const ctx = t.getContext('2d'); ctx.drawImage(bm, 0, 0, t.width, t.height); if (bm.close) bm.close();
@@ -554,7 +559,7 @@ function reliefDetail(ctx, W, g, c, style) {
 // Where NOAA's picture has the bottom itself wrong (Osborn Bank, the 60 Mile) and our tiles hold ship sonar, Blue is painted from them: NOAA's blues,
 // read off its pictures by depth and by light (Dec 28, 2026), fading into its own picture over the last 150 m.
 const BLUES = [[0, 97, 153, 178], [50, 97, 153, 178], [150, 89, 144, 178], [300, 80, 133, 177], [600, 74, 124, 170], [900, 65, 108, 150], [1300, 66, 104, 144], [1800, 66, 99, 133], [9999, 66, 99, 133]];   // meters
-const falseHere = c => { const n = 256 * 2 ** c.z, X = o => (o + 180) / 360 * n - c.x * 256, Y = a => (1 - Math.asinh(Math.tan(a * Math.PI / 180)) / Math.PI) / 2 * n - c.y * 256; return window.SFCDepth.NOAA_WRONG.map(([s, w, nn, e]) => [X(w), Y(nn), X(e), Y(s)]).filter(b => b[0] < 256 && b[2] > 0 && b[1] < 256 && b[3] > 0); };
+const falseHere = c => { const n = 256 * 2 ** c.z, X = o => (o + 180) / 360 * n - c.x * 256, Y = a => (1 - Math.asinh(Math.tan(a * Math.PI / 180)) / Math.PI) / 2 * n - c.y * 256; return window.SFCDepth.NOAA_WRONG.map(([s, w, nn, e]) => [X(w), Y(nn), X(e), Y(s)]).filter(b => b[0] < 256 && b[2] > 0 && b[1] < 256 && b[3] > 0 && b[2] - b[0] > 3 && b[3] - b[1] > 3); };   // (one of a few pixels wouldn't show)
 function blueOver(ctx, W, g, c, hs, pm) {
   const D = window.SFCDepth, N = D.N, boxes = falseHere(c); if (!boxes.length) return;
   const im = ctx.getImageData(0, 0, W, W), p = im.data, k = N / W, soft = Math.max(1, 150 / pm);
@@ -1261,10 +1266,11 @@ function rockJobs(b, z) {   // the rock tiles over bounds b at zoom z, for savin
 }
 // depth in feet at a point (positive down, negative on land); null = no data; undefined = that tile isn't loaded yet
 function depthFrom(ll) {   // where depthAt's number comes from: the app's own (USGS + NOAA) tiles, an older copy of one, or NOAA's
-  const t = depthTile(ll); return !t ? 'noaa' : DL.isOld(...t.k) ? 'old' : DL.sonarAt(...t.k, ll.lat, ll.lng) ? 'sonar' : DL.usgsHere(...t.k) && !DL.noaaOnly(ll.lat, ll.lng) ? 'usgs' : 'noaa';
+  const t = depthTile(ll); let s; return !t ? 'noaa' : DL.isOld(...t.k) ? 'old' : (s = DL.sonarAt(...t.k, ll.lat, ll.lng)) ? s.real ? 'sonar' : 'between' : DL.usgsHere(...t.k) && !DL.noaaOnly(ll.lat, ll.lng) ? 'usgs' : 'noaa';
 }
-const DEPTH_FROM = { usgs: 'USGS 1 m survey', noaa: 'NOAA depth survey', old: 'older saved copy' };
-const depthSrc = ll => { const k = depthFrom(ll), b = k === 'sonar' && DL.sonarAt(...depthTile(ll).k, ll.lat, ll.lng); return b ? `ship sonar (${b[5]} to ${b[6]}) and NOAA, blended by us` : DEPTH_FROM[k]; };
+const DEPTH_FROM = { usgs: 'USGS 1 m survey', noaa: 'NOAA depth survey', old: 'older saved copy', between: 'estimated between ship sonar and NOAA’s survey' };
+const depthSrc = ll => { const k = depthFrom(ll), b = k === 'sonar' && DL.sonarAt(...depthTile(ll).k, ll.lat, ll.lng).bank; return b ? `ship sonar (${b[5]} to ${b[6]}), cleaned by us` : DEPTH_FROM[k]; };
+const FOUND_IN = { usgs: 'the USGS 1 m survey', noaa: 'NOAA’s depth survey', old: 'an older saved copy of the depths', sonar: 'ship sonar', between: 'depths estimated between ship sonar and NOAA’s survey' };
 function depthAt(ll) { const t = depthTile(ll); if (t && t.ft == null && DL.isOld(...t.k)) widerDepth(ll); return t ? t.ft : undefined; }
 const widerAsked = new Set();
 function widerDepth(ll) {   // an old copy's blank and no wider tile loaded: ask for the wide zoom-9 one (as for the boat), at most every 30 seconds
@@ -4132,7 +4138,7 @@ function fitLabels() {
     add(buoysL, L.latLng(y.lat, y.lon), 'buoyd', `${on ? '' : '<i class="buoydot"></i>'}${c ? `<div class="buoytag" style="left:${Math.round(c[0] - q.x)}px;top:${Math.round(c[1] - q.y)}px;width:${Math.ceil(w)}px">${t}</div>` : ''}`, { pane: 'tags', shape: [[-5, -5, 10, 10], ...(c ? [[c[0] - q.x, c[1] - q.y, w, h]] : [])], title: `Buoy: ${t}F`, tap: () => showReadout(L.latLng(y.lat, y.lon), null, y) }); }));
   // where the depths are in doubt, in as much of the place as is on the screen (and before the names, which can wait: all but a listed spot's own name there).
   // Places that touch, or nearly, say it once between them (the 60 Mile's), so the words never crowd out the name
-  const inDoubt = ({ m }) => DL.doubt(m.getLatLng().lat, m.getLatLng().lng), said = [], meets = (a, b) => { const [p, q, r, s] = [at(a[2], a[1]), at(a[0], a[3]), at(b[2], b[1]), at(b[0], b[3])], m = 14; return p.x < s.x + m && q.x > r.x - m && p.y < s.y + m && q.y > r.y - m; };
+  const inDoubt = ({ m }) => DL.doubt(m.getLatLng().lat, m.getLatLng().lng), said = [], meets = (a, b) => { const [p, q, r, s] = [at(a[2], a[1]), at(a[0], a[3]), at(b[2], b[1]), at(b[0], b[3])], m = 36; return p.x < s.x + m && q.x > r.x - m && p.y < s.y + m && q.y > r.y - m; };
   if (z >= 11) for (const s of spots) if (!s.m.sfcOff && inDoubt(s) && near(s.p)) spotName(s);
   if (z >= 11) for (const box of DL.DOUBT) part(() => {
     const [s, w, n, e] = box; if (said.some(b => meets(b, box))) { said.push(box); return; }
@@ -9918,7 +9924,7 @@ async function findHighSpots() {
     m.bindTooltip(`${top} ft ▲${rise}`, { className: 'lbl sm', direction: 'right', offset: [8, -2], permanent: z >= 14 && i < 8 });
     m.on('click', ev => { L.DomEvent.stopPropagation(ev); if (measuring) { addRoutePt(ll); return; }
       showReadout(ll, { n: 'High spot', found: true, s: `High spot ${top} ft`, dep: `tops out at ${top} ft`,
-        note: `Rises about ${rise} ft above the bottom within ${near}. Found in NOAA’s depth survey, which can miss or soften small features: check it on your sounder.` }); });
+        note: `Rises about ${rise} ft above the bottom within ${near}. Found in ${FOUND_IN[depthFrom(ll)]}, which can miss or soften small features: check it on your sounder.` }); });
     highL.addLayer(m); p.ll = ll;
   });
   window.dispatchEvent(new CustomEvent('sfc-highspots', { detail: { z, list: found.map(p => ({ lat: p.ll.lat, lon: p.ll.lng, top: p.depthFt, rise: p.riseFt })) } }));   // for the phone tests
