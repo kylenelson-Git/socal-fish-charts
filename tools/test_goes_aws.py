@@ -242,6 +242,7 @@ d = folder(days, old=days[:1], warm=2.0); rep, out, st = build(d); p = json.load
 three = ["2026-12-22", "2026-12-23", "2026-12-24"]; fill(three[0]); d = folder(three + [D], old=three); far = folder(three, old=three[1:], warm=2.0); [(d / f"goes_{x}.nc").write_bytes((far / f"goes_{x}.nc").read_bytes()) for x in three[1:]]
 rep, out, st = build(d); check("6l two days that disagree and a third not looked at: no answer yet", "same" not in json.loads((d / "goes_aws.json").read_text()) and D not in st and "::warning" in out, out)
 rep, out, st = build(d); check("6l2 the third agrees in the next build: used", st.get(D, {}).get("src") == "Amazon", out)
+MODE["short"] = {key(x, h) for x in three[1:] for h in range(3, 24)}; d = folder(three + [D], old=three); rep, out, st = build(d); MODE["short"] = set(); check("6l3 two days that mostly didn't come don't keep a whole third from deciding", st.get(D, {}).get("src") == "Amazon", out)
 d = used(); (d / "goes_status.json").write_text("{broken"); os.environ["SFC_GOES_AWS"] = "0"; rep, out, st = build(d); os.environ["SFC_GOES_AWS"] = "1"
 check("6m switched off with its list of days unreadable: Amazon's file is known by itself, the old source's stays", not (d / f"goes_{D}.nc").exists() and (d / "goes_2026-12-24.nc").exists() and len(pfeg) == 2, (os.listdir(d), pfeg))
 os.environ["SFC_GOES"] = "0"; rep, out, st = build(folder(days)); check("4l SFC_GOES=0 still turns it all off", not HITS and not pfeg and "skipped" in rep, rep); del os.environ["SFC_GOES"], os.environ["SFC_GOES_AWS"]

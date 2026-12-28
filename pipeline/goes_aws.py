@@ -231,9 +231,9 @@ def prove_days(folder, old_days, now, budget, host=None):
                 load(os.path.join(folder, f"goes_{d}.nc"))   # an unreadable one is known before Amazon's day is fetched for it
                 came = day(d, new, now, end - time.monotonic(), host=host)
                 if not came["hours"]: raise GoesError(f"no picture of {d}")
-                got += 1; says = prove(os.path.join(folder, f"goes_{d}.nc"), new)
+                says = prove(os.path.join(folder, f"goes_{d}.nc"), new)
                 if not came["final"] and not says["same"] and "middle_C" not in says: raise GoesError(f"only {came['hours']} hours of {d} came")   # some were lost on the way, and the rest are too few to judge by
-                said["days"][d] = says
+                said["days"][d] = says; got += 1
             except Exception as e: held = str(e)[:120] or type(e).__name__; continue  # noqa: BLE001
         if said["days"][d]["same"]: break
     seen = [x["same"] for x in said["days"].values() if x["same"] is not None]
