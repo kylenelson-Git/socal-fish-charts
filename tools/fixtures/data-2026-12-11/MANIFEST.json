@@ -78,16 +78,16 @@
    "note": "Added Dec 11, 2026 with v0.25.0, replaced the same evening with v0.26.0's and v0.26.1's (outfall positions): the committed web/data/pipes.json (pipeline/static_layers.py pipes), not from the 21:41 UTC capture"
   },
   "places.json": {
-   "bytes": 4305,
-   "sha256": "16563373b5b05a3251f6e95cae3f8172d5d57e71a7571aecfa3e35c686f781fb"
+   "bytes": 4304,
+   "sha256": "2825097be93ca705fa30085f6a33d461371e8a5cc66232c4e3089631c179605b"
   },
   "rock.json": {
    "bytes": 82767,
    "sha256": "7400319d8dc141d6efcf09edb26d67d5cb71a32da05d7dbf237dd958003c3876"
   },
   "spots.json": {
-   "bytes": 17219,
-   "sha256": "833d58df18f52c3713412e092f6d01cc97acb012cc61f39aa38156ddc3086df8"
+   "bytes": 17253,
+   "sha256": "0d4fae02f90809ff8037fbe2d91ae88532232aab38487907234283e2c7e0f83e"
   },
   "status.json": {
    "bytes": 2367,
