@@ -162,8 +162,9 @@ def main():
             page.close()
             if result['settled'] != before or before != result['after'] or not result['same']:
                 failures.append(kind)
-        # The same two asks, answered with two builds, and a day picked in between: back to the newest water, its label with it
-        for built in ('2026-12-25T20:01:00Z', chart()['built']):
+        # The same two asks, and a day picked in between. A newer build: back to the newest water, its label with it. The same build again, or an older one
+        # from a server that is behind: the chart that's up stays, and so does the day, with its own label and water
+        for built, newer in (('2026-12-25T20:01:00Z', True), (chart()['built'], False), ('2026-12-25T19:59:00Z', False)):
             page, held, days = two_asks(browser)
             held[0].fulfill(json=chart())
             page.locator('body[data-ready="1"]').wait_for()
@@ -173,13 +174,14 @@ def main():
             page.wait_for_timeout(300)
             picked = page.evaluate('() => historyTrial.sample()')
             assert picked['day'] == '2026-12-23' and picked['temperature'] == 60, picked
-            held[1].fulfill(json=dict(chart(), built=built, temp=packed('t8', 140)))
+            held[1].fulfill(json=dict(chart(), built=built, temp=packed('t8', 100 if built == chart()['built'] else 140)))
             page.wait_for_timeout(700)
             now = page.evaluate('() => historyTrial.sample()')
             page.evaluate('() => historyTrial.setDay(null)')
             latest = page.evaluate('() => historyTrial.sample()')
             print('a day picked between two first charts', now, latest, flush=True)
-            if now['day'] is not None or now['label'] or now['temperature'] != latest['temperature'] or latest['temperature'] <= 67: failures.append('a day between two first charts ' + built)
+            if newer and (now['day'] is not None or now['label'] or now['temperature'] != latest['temperature'] or latest['temperature'] <= 67): failures.append('a day between two first charts ' + built)
+            if not newer and (now != picked or latest['day'] is not None or latest['temperature'] != 65): failures.append('a day between two first charts ' + built)
             page.close()
         # Weak signal: Refresh is tapped before the first chart is in, so two asks for it are out. The days are asked for once the first answers.
         page, held, days = two_asks(browser)
