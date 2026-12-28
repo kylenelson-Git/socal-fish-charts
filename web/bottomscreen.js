@@ -521,11 +521,22 @@ function open({latlng, name, returnFocus, host, data}) {
   function showSpan() {
     if (!view || signal.aborted) return;
     const scale = find('#b3dScale');
+    // Even when the entire visible strip lies on one side of the middle,
+    // find its outer edges to within one CSS pixel. Never extrapolate into gaps.
     const edge = sign => {
-      for (let i = 0; i < 8; ++i) {
-        const x = width / 2 + sign * (width - 1) * (8 - i) / 16;
-        const hit = view.pick(x, height / 2);
-        if (hit) return hit;
+      const lastPixel = Math.floor(width) - 1;
+      const sample = n => view.pick(.5 + (sign < 0 ? n : lastPixel - n), height / 2);
+      const step = Math.max(1, Math.floor(lastPixel / 48));
+      for (let i = 0; i <= lastPixel; i += step) {
+        let hit = sample(i);
+        if (!hit) continue;
+        let left = Math.max(0, i - step), right = i;
+        while (right - left > 1) {
+          const mid = (left + right) >> 1, point = sample(mid);
+          if (point) { right = mid; hit = point; }
+          else left = mid;
+        }
+        return hit;
       }
     };
     const a = edge(-1), b = edge(1);
@@ -590,7 +601,7 @@ function open({latlng, name, returnFocus, host, data}) {
     anchor = toSample(grid, latlng);
     // Match the wide view's camera distance at the refinement threshold.
     minZoom = grid === wide ? 1 : refineZoom * span(grid) / span(wide);
-    view = terrain.view(canvas, {...grid, stretch: 6, minZoom, doubt: prepared.doubt, skin: paint.image, onmove: moved});
+    view = terrain.view(canvas, {...grid, stretch: 6, centerDepth: true, minZoom, doubt: prepared.doubt, skin: paint.image, onmove: moved});
     if (saved) aim(saved);
     last = view.look();
     const result = layer.mount({canvas, view, grid, prepared, overlay, labels});

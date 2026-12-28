@@ -297,13 +297,13 @@ function graphics(gl, terrain, w, h, image) {
   const vertex = [
     'attribute vec3 point;',
     'uniform vec2 center, right, along, sineCosine, scale, depth;',
-    'uniform float distance;',
+    'uniform float distance, datum;',
     varying,
     'void main() {',
     '  vec2 q = point.xy - center;',
     '  float dir = dot(along, q);',
-    '  float z = distance + dir * sineCosine.y - point.z * sineCosine.x;',
-    '  float y = dir * sineCosine.x + point.z * sineCosine.y;',
+    '  float z = distance + dir * sineCosine.y - (point.z - datum) * sineCosine.x;',
+    '  float y = dir * sineCosine.x + (point.z - datum) * sineCosine.y;',
     '  gl_Position = vec4(dot(right, q) * scale.x, y * scale.y + .2 * z, depth.x * z + depth.y, z);',
     '  sampleXY = point.xy;',
     '}',
@@ -372,7 +372,7 @@ function graphics(gl, terrain, w, h, image) {
       gl.deleteShader(s);
     }
     gl.useProgram(program);
-    for (const name of ['center', 'right', 'along', 'sineCosine', 'scale', 'depth', 'distance', 'grid', 'paint', 'valid']) {
+    for (const name of ['center', 'right', 'along', 'sineCosine', 'scale', 'depth', 'distance', 'datum', 'grid', 'paint', 'valid']) {
       uniforms[name] = gl.getUniformLocation(program, name);
     }
     buffer(gl.ARRAY_BUFFER, terrain.vertices);
@@ -430,12 +430,25 @@ function view(canvas, o) {
   let drag = null, pinch = null;
   const span = Math.max(maxX * mx, maxY * my);
   const near = Math.max(span * .0005, .001);
-  let c, s, sinT, cosT, distance, far, f;
+  let c, s, sinT, cosT, distance, far, f, datum = 0;
+  if (o.centerDepth && !valid(state.x, state.y)) {
+    // On first opening above a gap, aim at the closest drawable cell.
+    // This only sets the camera height. The gap remains empty and unpickable.
+    let best = Infinity;
+    for (let y = 0; y < maxY; y++) for (let x = 0; x < maxX; x++) {
+      if (!terrain.validity[y * w + x]) continue;
+      const d2 = ((x + .5 - state.x) * mx) ** 2 + ((y + .5 - state.y) * my) ** 2;
+      if (d2 < best) { best = d2; datum = elevation(x + .5, y + .5); }
+    }
+  }
   function camera() {
     c = Math.cos(state.turn * RAD); s = Math.sin(state.turn * RAD);
     sinT = Math.sin(state.tilt * RAD); cosT = Math.cos(state.tilt * RAD);
     distance = .61 * span / state.zoom;
-    far = near + distance + 2 * span + terrain.limit;
+    // Move the camera's vertical origin with the terrain. A gap has no
+    // sounding, so retain the last valid origin until back over solid ground.
+    if (o.centerDepth && valid(state.x, state.y)) datum = elevation(state.x, state.y);
+    far = near + distance + 2 * span + terrain.limit + Math.abs(datum);
     f = height * 1850 / 1900;
   }
 
@@ -454,6 +467,7 @@ function view(canvas, o) {
     gl.uniform2f(u.scale, 2 * f / width, 2 * f / height);
     gl.uniform2f(u.depth, (far + near) / (far - near), -2 * far * near / (far - near));
     gl.uniform1f(u.distance, distance);
+    gl.uniform1f(u.datum, datum);
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.drawElements(gl.TRIANGLES, terrain.indices.length, gl.UNSIGNED_SHORT, 0);
@@ -522,7 +536,7 @@ function view(canvas, o) {
     const pitch = cosT + v * sinT;
     const ox = state.x - s * cosT * distance / mx, dx = (s * pitch + c * u) / mx;
     const oy = state.y + c * cosT * distance / my, dy = (s * u - c * pitch) / my;
-    const oz = distance * sinT, dz = v * cosT - sinT;
+    const oz = datum + distance * sinT, dz = v * cosT - sinT;
     const stepX = Math.sign(dx), stepY = Math.sign(dy);
     let start = near, end = far;
     if (dx) {
@@ -569,7 +583,7 @@ function view(canvas, o) {
     if (disposed || !f || !(x >= 0 && x <= maxX && y >= 0 && y <= maxY) || !valid(x, y)) {
       return { x: NaN, y: NaN, hidden: false, out: true };
     }
-    const east = (x - state.x) * mx, south = (y - state.y) * my, up = elevation(x, y);
+    const east = (x - state.x) * mx, south = (y - state.y) * my, up = elevation(x, y) - datum;
     const forward = east * s - south * c;
     const depth = distance + forward * cosT - up * sinT;
     const px = width * .5 + f * (east * c + south * s) / depth;

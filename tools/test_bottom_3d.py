@@ -538,6 +538,49 @@ class Bottom3D(unittest.TestCase):
             self.assertFalse(p["out"], p)
             self.assertLess(p["error"], .05, p)
 
+    def test_deep_view_starts_over_a_gap(self):
+        result = self.js("""() => {
+          const o = grid(65,65,(x,y) => x===32 && y===32 ? NaN : 5000,
+                         {mx:290, my:290, centerDepth:true});
+          start(o);
+          v.look({zoom:8});
+          const p=v.at(33,32);
+          return [v.at(32,32).out, Number.isNaN(o.d[32*65+32]), p.y/c.clientHeight];
+        }""")
+        self.assertEqual(result[:2], [True, True])
+        self.assertTrue(.25 <= result[2] <= .75, result)
+
+    def test_deep_bank_stays_in_view(self):
+        for nm in (40, 10):
+            for feet in (1092, 1254, 5000):
+                with self.subTest(nm=nm, feet=feet):
+                    result = self.js("""async ([nm,feet]) => {
+                        const node = c.cloneNode(false);
+                        c.replaceWith(node);
+                        window.c = node;
+                        const spacing = nm * 1852 / 64;
+                        const o = grid(65,65,(x,y) => x===12 && y===12 ? NaN : feet,
+                            {mx:spacing, my:spacing, centerDepth:true});
+                        const terrain = B.view(node,{...o,skin:B.skin(o)});
+                        try {
+                            const a=[];
+                            for(const zoom of [1,3,8]){
+                                terrain.look({zoom});
+                                const p=terrain.at(32,32), hit=terrain.pick(p.x,p.y);
+                                a.push([p.x/node.clientWidth,p.y/node.clientHeight,hit?.x,hit?.y,o.d[32*65+32]]);
+                            }
+                            terrain.look({x:12,y:12});
+                            const neighbor=terrain.at(14,14);
+                            return [a,Number.isFinite(neighbor.x+neighbor.y),terrain.at(12,12).out];
+                        } finally { terrain.free(); }
+                    }""",[nm,feet])
+                    self.assertEqual(result[1:], [True, True])
+                    for x,y,hit_x,hit_y,stored in result[0]:
+                        self.assertTrue(.25 <= x <= .75 and .25 <= y <= .75, result)
+                        self.assertAlmostEqual(hit_x,32,places=4)
+                        self.assertAlmostEqual(hit_y,32,places=4)
+                        self.assertEqual(stored,feet)
+
     def test_projection_peak_plain_and_canyon_at_nine_angles(self):
         out = self.js("""() => {
           const places = [[21,20,90],[30,24,510],[38,29,1190]];
