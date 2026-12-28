@@ -79,6 +79,8 @@ async def main():
         async def end(pg):   # scrolled down: the last tile comes into sight, whole
             s = await pg.evaluate("(() => { const h = document.querySelector('#home'); h.scrollTop = 1e5; const r = [...document.querySelectorAll('#tiles .htile, #mapTile')].map(e => e.getBoundingClientRect().bottom); return [Math.max(...r), innerHeight]; })()"); return s[0] <= s[1]
 
+        async def turn(pg, vp):   # the same opened app at another size (s_fit opens it afresh at each): opening it is half of what these tests cost
+            await pg.evaluate("document.querySelector('#home').scrollTop = 0"); await pg.set_viewport_size({"width": vp[0], "height": vp[1]}); await pg.wait_for_timeout(300); await patient.until(pg, "(p => p.width === p.clientWidth && p.height === p.clientHeight)(document.querySelector('#homePic'))", 1600)
         async def s_fit():   # no warning: the whole of Home on one screen
             for k, vp in ALL.items():
                 ctx, pg = await page(vp); s = await see(pg, f"home_{k}"); check(f"3_{k}_fits_without_scrolling", s["scroll"] <= 0 and max(b[3] for b in s["each"]) <= s["H"] and bool(s["days"]), [s["scroll"], s["each"]]); sound(k, s); shape(k, s, vp[0] > vp[1])
@@ -86,28 +88,34 @@ async def main():
                 check(f"3_{k}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_warn():   # warnings: it may scroll, and hides nothing
-            for k in ("mini", "11", "13", "mini_side", "11_side", "13_side", "mini_side_safari"):
-                for n, w in (("warned", WARN), ("unchecked", None)):
-                    ctx, pg = await page(ALL[k], warn=w); s = await see(pg, f"{n}_{k}"); check(f"3_{k}_{n}_says_it", bool(s["warn"]) and ("Gale Warning" in s["text"] if w else "check warnings" in s["text"].lower()), [s["warn"], s["text"][:200]]); sound(f"{k}_{n}", s)
-                    check(f"3_{k}_{n}_the_picture_and_the_rest_are_there", tall(s["pic"]) >= 118 and bool(s["days"]) and len(s["each"]) == 4 and s["warn"][3] <= s["chart"][1] + 1 and tall(s["below"]) >= 90, [s["pic"], s["warn"], s["chart"], s["below"]]); check(f"3_{k}_{n}_the_end_can_be_reached", await end(pg)); await ctx.close()
+            for n, w in (("warned", WARN), ("unchecked", None)):
+                ctx, pg = await page(ALL["mini"], warn=w)
+                for k in ("mini", "11", "13", "mini_side", "11_side", "13_side", "mini_side_safari"):
+                    await turn(pg, ALL[k]); s = await see(pg, f"{n}_{k}"); check(f"3_{k}_{n}_says_it", bool(s["warn"]) and ("Gale Warning" in s["text"] if w else "check warnings" in s["text"].lower()), [s["warn"], s["text"][:200]]); sound(f"{k}_{n}", s)
+                    check(f"3_{k}_{n}_the_picture_and_the_rest_are_there", tall(s["pic"]) >= 118 and bool(s["days"]) and len(s["each"]) == 4 and s["warn"][3] <= s["chart"][1] + 1 and tall(s["below"]) >= 90, [s["pic"], s["warn"], s["chart"], s["below"]]); check(f"3_{k}_{n}_the_end_can_be_reached", await end(pg))
+                await ctx.close()
 
         async def s_states():
-            for k in ("mini", "11_side", "13", "mini_side_safari"):
-                side = ALL[k][0] > ALL[k][1]
-                ctx, pg = await page(ALL[k], data="none"); s = await see(pg, f"nodata_{k}"); check(f"3_{k}_no_data_says_so", "load" in s["text"].lower(), s["text"][:300]); sound(f"{k}_no_data", s); check(f"3_{k}_no_data_end_can_be_reached", await end(pg)); await ctx.close()
-                ctx, pg = await page(ALL[k], nws=False); s = await see(pg, f"noweather_{k}"); sound(f"{k}_no_weather", s); check(f"3_{k}_no_weather_end_can_be_reached", await end(pg)); await ctx.close()
-                ctx, pg = await page(ALL[k]); await pg.evaluate("document.querySelector('#nextDays').hidden = true"); await patient.until(pg, "(p => p.width === p.clientWidth && p.height === p.clientHeight)(document.querySelector('#homePic'))", 4000); s = await see(pg, f"nodays_{k}"); check(f"3_{k}_without_the_next_days_still_whole", s["scroll"] <= 0, s["scroll"]); sound(f"{k}_no_days", s); shape(f"{k}_no_days", s, side)
-                await pg.evaluate("(() => { const n = document.querySelector('#homeNote'); n.textContent = 'A line of news about the data, long enough to need the room of a line of its own on this screen.'; n.hidden = false; document.querySelector('#nextDays').hidden = false; })()"); s = await see(pg, f"note_{k}"); check(f"3_{k}_the_note_stands_under_it_all", bool(s["note"]) and s["note"][1] >= max(b[3] for b in s["each"]) and wide(s["note"]) >= wide(s["head"]) - 2, [s["note"], s["each"]]); sound(f"{k}_note", s); await ctx.close()
+            some = ("mini", "11_side", "13", "mini_side_safari"); nodata, noweather, plain = await page(ALL["mini"], data="none"), await page(ALL["mini"], nws=False), await page(ALL["mini"])
+            for k in some:
+                side = ALL[k][0] > ALL[k][1]; pg = nodata[1]; await turn(pg, ALL[k]); s = await see(pg, f"nodata_{k}"); check(f"3_{k}_no_data_says_so", "load" in s["text"].lower(), s["text"][:300]); sound(f"{k}_no_data", s); check(f"3_{k}_no_data_end_can_be_reached", await end(pg)); pg = noweather[1]; await turn(pg, ALL[k]); s = await see(pg, f"noweather_{k}"); sound(f"{k}_no_weather", s); check(f"3_{k}_no_weather_end_can_be_reached", await end(pg)); pg = plain[1]; await turn(pg, ALL[k]); await pg.evaluate("document.querySelector('#nextDays').hidden = true"); await patient.until(pg, "(p => p.width === p.clientWidth && p.height === p.clientHeight)(document.querySelector('#homePic'))", 4000); s = await see(pg, f"nodays_{k}"); check(f"3_{k}_without_the_next_days_still_whole", s["scroll"] <= 0, s["scroll"]); sound(f"{k}_no_days", s); shape(f"{k}_no_days", s, side)
+                await pg.evaluate("(() => { const n = document.querySelector('#homeNote'); n.textContent = 'A line of news about the data, long enough to need the room of a line of its own on this screen.'; n.hidden = false; document.querySelector('#nextDays').hidden = false; })()"); s = await see(pg, f"note_{k}"); check(f"3_{k}_the_note_stands_under_it_all", bool(s["note"]) and s["note"][1] >= max(b[3] for b in s["each"]) and wide(s["note"]) >= wide(s["head"]) - 2, [s["note"], s["each"]]); sound(f"{k}_note", s); await pg.evaluate("document.querySelector('#homeNote').hidden = true")
+            for ctx, _ in (nodata, noweather, plain): await ctx.close()
 
         async def s_looks():   # four screen styles, the style menu, GitHub's wider letters, larger text, the iPad's own clock and home bar
             for look, st in LOOKS.items():
-                for k in ("11", "11_side"): ctx, pg = await page(ALL[k], **st); s = await see(pg, f"look_{look}_{k}"); check(f"3_{look}_{k}_fits", s["scroll"] <= 0, s["scroll"]); sound(f"{look}_{k}", s); shape(f"{look}_{k}", s, k == "11_side"); await ctx.close()
+                ctx, pg = await page(ALL["11"], **st)
+                for k in ("11", "11_side"): await turn(pg, ALL[k]); s = await see(pg, f"look_{look}_{k}"); check(f"3_{look}_{k}_fits", s["scroll"] <= 0, s["scroll"]); sound(f"{look}_{k}", s); shape(f"{look}_{k}", s, k == "11_side")
+                await ctx.close()
+            ctx, pg = await page(ALL["mini"], letters=True)
             for k in (*UP, *SIDE, "mini_side_safari"):
-                ctx, pg = await page(ALL[k], letters=True); s = await see(pg, f"letters_{k}"); sound(f"{k}_wide_letters", s); check(f"3_{k}_wide_letters_end_can_be_reached", await end(pg)); await ctx.close()
+                await turn(pg, ALL[k]); s = await see(pg, f"letters_{k}"); sound(f"{k}_wide_letters", s); check(f"3_{k}_wide_letters_end_can_be_reached", await end(pg))
+            await ctx.close(); (ctx, pg), (ctx2, pg2) = await page(ALL["mini"]), await page(ALL["mini"]); await pg2.evaluate("document.documentElement.style.cssText += '; -webkit-text-size-adjust: 130%; text-size-adjust: 130%'")
             for k in ("mini", "11", "13", "mini_side", "11_side", "13_side"):
-                ctx, pg = await page(ALL[k]); await pg.evaluate("document.querySelector('#styleBtn').click()"); s = await see(pg, f"menu_{k}"); check(f"3_{k}_the_style_menu_hangs_under_its_button", bool(s["menu"]) and s["menu"][1] >= s["style"][3] - 1 and s["menu"][3] <= s["H"] and abs(s["menu"][2] - s["head"][2]) <= 6, [s["menu"], s["head"], s["style"]]); await pg.evaluate("document.querySelector('#styleBtn').click()")
-                await pg.evaluate("([t, b]) => { const s = document.documentElement.style; s.setProperty('--safe-t', t + 'px'); s.setProperty('--safe-b', b + 'px'); }", [24, 20]); s = await see(pg, f"safe_{k}"); check(f"3_{k}_clear_of_the_clock_and_the_home_bar", s["head"][1] >= 24 and max(b[3] for b in s["each"]) <= s["H"] - 20 and s["chart"][3] <= s["H"] - 20 and s["scroll"] <= 0, [s["head"], s["each"], s["scroll"]]); await ctx.close()
-                ctx, pg = await page(ALL[k]); await pg.evaluate("document.documentElement.style.cssText += '; -webkit-text-size-adjust: 130%; text-size-adjust: 130%'"); s = await see(pg, f"big_{k}"); sound(f"{k}_larger_text", s); check(f"3_{k}_larger_text_end_can_be_reached", await end(pg)); await ctx.close()
+                await turn(pg, ALL[k]); await pg.evaluate("document.querySelector('#styleBtn').click()"); s = await see(pg, f"menu_{k}"); check(f"3_{k}_the_style_menu_hangs_under_its_button", bool(s["menu"]) and s["menu"][1] >= s["style"][3] - 1 and s["menu"][3] <= s["H"] and abs(s["menu"][2] - s["head"][2]) <= 6, [s["menu"], s["head"], s["style"]]); await pg.evaluate("document.querySelector('#styleBtn').click()")
+                await pg.evaluate("([t, b]) => { const s = document.documentElement.style; s.setProperty('--safe-t', t + 'px'); s.setProperty('--safe-b', b + 'px'); }", [24, 20]); s = await see(pg, f"safe_{k}"); check(f"3_{k}_clear_of_the_clock_and_the_home_bar", s["head"][1] >= 24 and max(b[3] for b in s["each"]) <= s["H"] - 20 and s["chart"][3] <= s["H"] - 20 and s["scroll"] <= 0, [s["head"], s["each"], s["scroll"]]); await pg.evaluate("for (const p of ['--safe-t', '--safe-b']) document.documentElement.style.removeProperty(p)")
+                await turn(pg2, ALL[k]); s = await see(pg2, f"big_{k}"); sound(f"{k}_larger_text", s); check(f"3_{k}_larger_text_end_can_be_reached", await end(pg2))
+            await ctx.close(); await ctx2.close()
 
         async def s_taps():   # a tap lands on what it was aimed at, at the larger size too
             for k in ("11", "11_side", "13"):
@@ -126,12 +134,15 @@ async def main():
         LIST = """(() => { const r = e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); }, p = document.querySelector('#ports'); return { W: innerWidth, H: innerHeight, open: !p.hidden, over: p.scrollWidth > p.clientWidth, scroll: p.scrollHeight - p.clientHeight, head: r(p.querySelector('.hphead')), intro: r(document.querySelector('#portsIntro')), shut: r(document.querySelector('#portsClose')),
           list: [...document.querySelectorAll('#portList button')].map(e => [e.innerText.trim(), ...r(e)]), px: parseFloat(getComputedStyle(document.querySelector('#portList button')).fontSize) * (r(document.querySelector('#portList button'))[3] - r(document.querySelector('#portList button'))[1]) / document.querySelector('#portList button').offsetHeight, cut: [...document.querySelectorAll('#portList button')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.innerText) }; })()"""
         async def s_ports():
+            plain, wider = await page(ALL["mini"]), await page(ALL["mini"], letters=True)
             for k, vp in ALL.items():
-                ctx, pg = await page(vp, letters=k in ("mini", "mini_side")); await pg.evaluate("document.querySelector('#portBtn').click()"); await pg.wait_for_timeout(300); s = await pg.evaluate(LIST); side = vp[0] > vp[1]
+                pg = (wider if k in ("mini", "mini_side") else plain)[1]; to = "DANA POINT" if "OCEANSIDE" in (await pg.evaluate("document.querySelector('#portBtn').innerText")).upper() else "OCEANSIDE"   # another harbor than the one it has, so each tap changes something
+                await turn(pg, vp); await pg.evaluate("document.querySelector('#portBtn').click()"); await pg.wait_for_timeout(300); s = await pg.evaluate(LIST); side = vp[0] > vp[1]
                 if OUT: await pg.screenshot(path=f"{OUT}/ports_{k}.png")
                 L = s["list"]; cols = sorted({b[1] for b in L}); check(f"4_{k}_harbors_in_{'two columns' if side else 'one wide column'}", len(L) >= 12 and len(cols) == (2 if side else 1) and s["head"][2] - s["head"][0] >= min(vp[0] - 60, 990) and max(b[3] for b in L) >= s["head"][2] - 3, [s["head"], L[:3]])
                 check(f"4_{k}_north_to_south_row_by_row", all((a[2], a[1]) < (b[2], b[1]) for a, b in zip(L, L[1:])), L); check(f"4_{k}_harbors_whole_and_big", not s["cut"] and not s["over"] and all(b[4] - b[2] >= 52 for b in L) and s["px"] >= (17 if vp[1] <= 700 else 18.5) and s["shut"][3] - s["shut"][1] >= 44, [s["cut"], s["px"], s["shut"]]); check(f"4_{k}_all_harbors_on_one_screen", s["scroll"] <= 0 and s["shut"][2] <= vp[0], s["scroll"])
-                b = next(x for x in L if x[0].upper().startswith("OCEANSIDE")); await pg.touchscreen.tap(b[3] - 20, b[4] - 10); await patient.until(pg, "document.querySelector('#portBtn').innerText.toUpperCase().includes('OCEANSIDE')", 4000); check(f"4_{k}_a_tap_picks_it", "OCEANSIDE" in (await pg.evaluate("document.querySelector('#portBtn').innerText")).upper()); await ctx.close()
+                b = next(x for x in L if x[0].upper().startswith(to)); await pg.touchscreen.tap(b[3] - 20, b[4] - 10); await patient.until(pg, f"document.querySelector('#portBtn').innerText.toUpperCase().includes('{to}')", 4000); check(f"4_{k}_a_tap_picks_it", to in (await pg.evaluate("document.querySelector('#portBtn').innerText")).upper())
+            for ctx, _ in (plain, wider): await ctx.close()
             ctx, pg = await page(SIDE["11_side"], port=False); s = await pg.evaluate(LIST); check("4_the_first_question_too", s["open"] and len({b[1] for b in s["list"]}) == 2, s["list"][:3]); await ctx.close()
 
         async def s_phones():   # phones, and an iPad's window beside another app: the page they have always had

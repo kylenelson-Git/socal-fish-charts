@@ -206,7 +206,7 @@ async def main():
         async def one(f):
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
-        if not ONLY: parts = {"2": [s_goto, s_more], "3": [s_spot, s_turn, s_stay, s_saved, s_looks, s_phones]}.get(os.environ.get("IPAD_PART"), [s_edge, s_bars, s_list, s_at, s_narrow])   # three files, each well under the 300 seconds one may take: test_ipad_map2.py and test_ipad_map3.py run the rest
+        if not ONLY: parts = {"2": [s_goto, s_more, s_saved, s_phones], "3": [s_spot, s_turn, s_stay, s_looks]}.get(os.environ.get("IPAD_PART"), [s_edge, s_bars, s_list, s_at, s_narrow])   # three files, each well under the 300 seconds one may take: test_ipad_map2.py and test_ipad_map3.py run the rest
         for f in parts:
             if not ONLY or f.__name__ in ONLY: await one(f)
         await br.close()

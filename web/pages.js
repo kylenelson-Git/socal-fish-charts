@@ -399,7 +399,7 @@ window.sfcPagesStart = (A, H) => {
     c.classList.toggle('open', on); c.querySelector('.hcbtn').setAttribute('aria-expanded', String(on)); c.querySelector('.hcbody').hidden = !on;
     if (on) drawNone(k);
     if (on && matchMedia('(min-width: 900px) and (min-height: 601px) and (orientation: landscape)').matches) {   // four small cards in a row: the last one opens below its row, so it is brought into view
-      const r = c.getBoundingClientRect(), low = document.getElementById('hbar').getBoundingClientRect().top; if (r.height && r.top > low - Math.min(r.height, 200)) page.scrollTop += Math.min(r.top - 12, r.bottom - low + 12);
+      const r = c.getBoundingClientRect(), low = document.getElementById('hbar').getBoundingClientRect().top; if (r.height && r.top > low - Math.min(r.height, 160)) page.scrollTop += Math.min(r.top - 12, r.bottom - low + 12);
     }
     if (on && k === 'wind') A.freshWind(true);   // "Tap to load a new one" does, when it's an hour old (W1)
   }

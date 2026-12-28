@@ -64,10 +64,11 @@ async def main():
             pg = await ctx.new_page(); pg.set_default_timeout(8000); pg.errs = []; pg.on("pageerror", lambda e: pg.errs.append(str(e)[:200])); await pg.clock.install(time=FIX + datetime.timedelta(days=late))
             await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) and not (nodata and r.request.url.split("?")[0].split("/data/")[-1] in GONE) else r.abort())
             if sky: await weather(pg)
+            if fish: await pg.goto(BASE + "licenses.html"); await pg.evaluate(SEED, [catch(i) for i in range(18)])   # the fish are there before the app opens, so it opens once
             await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
-            if fish: await pg.evaluate(SEED, [catch(i) for i in range(18)]); await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
             await pg.wait_for_timeout(700); return ctx, pg
         async def press(pg, q, ms=350): await pg.evaluate("q => { const e = document.querySelector(q); if (!e) throw new Error('nothing at ' + q); e.click(); }", q); await pg.wait_for_timeout(ms)
+        async def turn(pg, vp): await pg.set_viewport_size({"width": vp[0], "height": vp[1]}); await pg.wait_for_timeout(300)   # the same opened app at another size: opening it is half of what these tests cost, and s_today to s_log open it afresh at each
         async def go(pg, where):
             await pg.evaluate("w => { location.hash = '#' + w; }", {"today": "plan", "trip": "plan"}.get(where, where)); await pg.wait_for_timeout(600)
             if where in ("today", "trip"): await press(pg, f"#hpage [data-pt={where}]", 500)
@@ -103,16 +104,19 @@ async def main():
                 check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_full():   # a gale warning, the wind's bars and the tides on the cards, each of them opened too
+            ctx, pg = await page(ALL["mini"], sky=True); await go(pg, "today"); await pg.wait_for_timeout(1500); OPEN = "on => document.querySelectorAll('#hpage .hcard .hcbtn').forEach(b => b.checkVisibility() && !b.disabled && (b.getAttribute('aria-expanded') === 'true') !== on && b.click())"
             for k in ("mini", "11", "13", *WIDE):
-                ctx, pg = await page(ALL[k], sky=True); await go(pg, "today"); await pg.wait_for_timeout(1500); s = await see(pg, "today", f"full_{k}"); n = f"4_{k}_full"; sound(n, s); t = await pg.evaluate("document.querySelector('#hpage').innerText.toUpperCase()"); check(f"{n}_the_warning_and_the_bars_are_up", "GALE WARNING" in t and "HIGH" in t and await pg.evaluate("document.querySelectorAll('#hpage .hcbars i').length") > 9, t[:400])
+                await pg.evaluate("document.querySelector('#hpage').scrollTop = 0"); await turn(pg, ALL[k]); s = await see(pg, "today", f"full_{k}"); n = f"4_{k}_full"; sound(n, s); t = await pg.evaluate("document.querySelector('#hpage').innerText.toUpperCase()"); check(f"{n}_the_warning_and_the_bars_are_up", "GALE WARNING" in t and "HIGH" in t and await pg.evaluate("document.querySelectorAll('#hpage .hcbars i').length") > 9, t[:400])
                 c = s["today"]; check(f"{n}_no_card_over_another", not [1 for i, a in enumerate(c) for b in c[i + 1:] if a["at"][0] < b["at"][2] - 1 and b["at"][0] < a["at"][2] - 1 and a["at"][1] < b["at"][3] - 1 and b["at"][1] < a["at"][3] - 1], c)
-                await pg.evaluate("document.querySelectorAll('#hpage .hcard .hcbtn').forEach(b => b.checkVisibility() && !b.disabled && b.click())"); await pg.wait_for_timeout(500); s = await see(pg, "today", f"full_{k}_open"); sound(f"{n}_all_open", s); e = await pg.evaluate(f"{END}('#hpage')"); check(f"{n}_the_end_clears_the_bar", e[0] <= e[1], e); check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
+                await pg.evaluate(OPEN, True); await pg.wait_for_timeout(500); s = await see(pg, "today", f"full_{k}_open"); sound(f"{n}_all_open", s); e = await pg.evaluate(f"{END}('#hpage')"); check(f"{n}_the_end_clears_the_bar", e[0] <= e[1], e); await pg.evaluate(OPEN, False); check(f"{n}_no_errors", not pg.errs, pg.errs)
+            await ctx.close()
 
         async def above(pg): return await pg.evaluate("[document.querySelector('#planGo').getBoundingClientRect().bottom, document.querySelector('#hbar').getBoundingClientRect().top, document.querySelector('#hpage').scrollTop]")
         async def s_trip():
+            ctx, pg = await page((1024, 601)); await go(pg, "trip")
             for vp in ((1024, 601), (1200, 620), (1280, 650), (1440, 700), (1366, 768), (1440, 789), (1024, 768), (1080, 810)):   # laptops' windows and older iPads
-                ctx, pg = await page(vp); await go(pg, "trip"); s = await see(pg, "trip", f"trip_{vp[0]}"); b = await above(pg); check(f"4_{vp[0]}x{vp[1]}_trip_make_my_plan_above_the_bar", b[0] <= b[1] and b[2] == 0 and not s["over"] and not s["small"], [b, s["over"], s["small"]]); await ctx.close()
-            ctx, pg = await page(ALL["mini_side_safari"]); await pg.evaluate("(document.documentElement.style.setProperty('--safe-b', '20px'), dispatchEvent(new Event('resize')))"); await go(pg, "trip"); await see(pg, "trip"); b = await above(pg); check("4_mini_side_safari_trip_make_my_plan_above_the_home_bar_too", b[0] <= b[1], b); await ctx.close()
+                await turn(pg, vp); s = await see(pg, "trip", f"trip_{vp[0]}"); b = await above(pg); check(f"4_{vp[0]}x{vp[1]}_trip_make_my_plan_above_the_bar", b[0] <= b[1] and b[2] == 0 and not s["over"] and not s["small"], [b, s["over"], s["small"]])
+            await ctx.close(); ctx, pg = await page(ALL["mini_side_safari"]); await pg.evaluate("(document.documentElement.style.setProperty('--safe-b', '20px'), dispatchEvent(new Event('resize')))"); await go(pg, "trip"); await see(pg, "trip"); b = await above(pg); check("4_mini_side_safari_trip_make_my_plan_above_the_home_bar_too", b[0] <= b[1], b); await ctx.close()
             for k, vp in ALL.items():
                 ctx, pg = await page(vp); await go(pg, "trip"); s = await see(pg, "trip", f"trip_{k}"); n = f"4_{k}_trip"; larger(n, k, s, 1 if k == "mini_side_safari" else None);   # (that low, Make my plan above the bar comes before larger words)
                 sound(n, s)
@@ -168,15 +172,18 @@ async def main():
                 now = await pg.evaluate("document.querySelector('#hlog .hlrow[data-id=c0004]').getBoundingClientRect().top"); check(f"5_{k}_back_to_the_same_place_in_the_list", near(at, now, 4), [at, now]); await ctx.close()
 
         async def s_looks():   # the other three looks, wider letters, larger text, the iPad's own clock and home bar
-            for k in ("mini", "11_side", "mini_side"):
-                for look, st in LOOKS.items():
-                    ctx, pg = await page(ALL[k], fish=True, **st)
+            for look, st in LOOKS.items():
+                ctx, pg = await page(ALL["mini"], fish=True, **st)
+                for k in ("mini", "11_side", "mini_side"):
+                    await turn(pg, ALL[k])
                     for w in PAGE: await go(pg, w); s = await see(pg, w, f"{look}_{w}_{k}"); sound(f"6_{k}_{look}_{w}", s)
-                    await ctx.close()
-                for how in ("letters", "larger"):
-                    ctx, pg = await page(ALL[k], fish=True); await pg.evaluate(LETTERS if how == "letters" else "document.documentElement.style.cssText += '; -webkit-text-size-adjust: 130%; text-size-adjust: 130%'")
+                await ctx.close()
+            for how in ("letters", "larger"):
+                ctx, pg = await page(ALL["mini"], fish=True); await pg.evaluate(LETTERS if how == "letters" else "document.documentElement.style.cssText += '; -webkit-text-size-adjust: 130%; text-size-adjust: 130%'")
+                for k in ("mini", "11_side", "mini_side"):
+                    await turn(pg, ALL[k])
                     for w in PAGE: await go(pg, w); await pg.wait_for_timeout(200); s = await see(pg, w, f"{how}_{w}_{k}"); sound(f"6_{k}_{how}_{w}", s)
-                    await ctx.close()
+                await ctx.close()
             for k in ("11", "13_side"):
                 ctx, pg = await page(ALL[k]); await pg.evaluate("(() => { const s = document.documentElement.style; s.setProperty('--safe-t', '24px'); s.setProperty('--safe-b', '20px'); dispatchEvent(new Event('resize')); })()")
                 for w in PAGE: await go(pg, w); s = await see(pg, w, f"safe_{w}_{k}"); e = await pg.evaluate(f"{END}({json.dumps(PAGE[w])})"); check(f"6_{k}_{w}_clear_of_the_clock_and_the_home_bar", min(x[2] for x in s["kids"]) >= 24 and e[0] <= e[1] and s["bar"][3] - s["bar"][1] >= 80, [s["kids"], e, s["bar"]])
@@ -184,11 +191,13 @@ async def main():
 
         async def s_data():   # no data, and data nine days old
             for how, a in (("none", {"nodata": True}), ("old", {"late": 9})):
+                ctx, pg = await page(ALL["11"], fish=True, **a)
                 for k in ("11", "mini_side"):
-                    ctx, pg = await page(ALL[k], fish=True, **a)
+                    await turn(pg, ALL[k])
                     for w in PAGE:
                         await go(pg, w); s = await see(pg, w, f"{how}_{w}_{k}"); sound(f"7_{k}_{how}_{w}", s); larger(f"7_{k}_{how}_{w}", k, s)
-                    check(f"7_{k}_{how}_no_errors", not pg.errs, pg.errs); await ctx.close()
+                    check(f"7_{k}_{how}_no_errors", not pg.errs, pg.errs)
+                await ctx.close()
 
         async def s_turn():   # turned over: an open card stays open, and typed words stay
             ctx, pg = await page(UP["11"], fish=True); await go(pg, "today"); await pg.evaluate("[...document.querySelectorAll('#hpage .hcard')].filter(e => e.checkVisibility())[3].querySelector('.hcbtn').click()")
