@@ -3706,7 +3706,7 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.87', ['With Hide my stuff on, the Log book now has a Show my stuff button. Hiding never deletes anything.', 'While your things are hidden, Trip Plan leaves them out, and Go To keeps guiding you without the spot’s name.', 'Our terms of use changed on December 29: warnings, lost phones, what the friends server keeps, testers’ age and the end of the free version. Read them in Settings.']],
+  const NEWS = [['0.36.87', ['With Hide my stuff on, the Log book now has a Show my stuff button. Hiding never deletes anything.', 'While your things are hidden, Trip Plan leaves them out, and Go To keeps guiding you without the spot’s name.', 'Our terms of use changed on December 28: warnings, lost phones, what the friends server keeps, testers’ age and the end of the free version. Read them in Settings.', 'Depths at Osborn Bank are marked uncertain, because ship sonar shows NOAA’s depths there are wrong. A false hole just west of the 43 is gone.']],
     ['0.36.86', ['On the Currents map, the crosshair shows the same 24-hour average as the arrows.', 'The strongest wind on Plan includes the rest of this hour.']],
     ['0.36.85', ['Trip Plan shows all the rules where protected areas overlap.', 'Past water temperatures now stop at the shoreline.', 'Home shows when wind and waves are loading and how old saved readings are.']],
     ['0.36.84', ['The map uses less of your phone’s memory.']],
@@ -4112,10 +4112,14 @@ function fitLabels() {
   buoys.forEach(({ y, q }, i) => part(() => { const t = `${y.f24.toFixed(1)}°`, w = Math.max(38, textW(t, '600 12px') + 13), h = 22;
     const c = place([[q.x - w / 2, q.y - 11], [q.x + 7, q.y - 11], [q.x - w - 7, q.y - 11], [q.x - w / 2, q.y + 6], [q.x - w / 2, q.y - 28], [q.x + 7, q.y - 28], [q.x + 7, q.y + 6], [q.x - w - 7, q.y - 28], [q.x - w - 7, q.y + 6], ...out4(q, w, 11)], w, h, `b${i}`, q), on = c && c[1] === q.y - 11 && c[0] === q.x - w / 2;
     add(buoysL, L.latLng(y.lat, y.lon), 'buoyd', `${on ? '' : '<i class="buoydot"></i>'}${c ? `<div class="buoytag" style="left:${Math.round(c[0] - q.x)}px;top:${Math.round(c[1] - q.y)}px;width:${Math.ceil(w)}px">${t}</div>` : ''}`, { pane: 'tags', shape: [[-5, -5, 10, 10], ...(c ? [[c[0] - q.x, c[1] - q.y, w, h]] : [])], title: `Buoy: ${t}F`, tap: () => showReadout(L.latLng(y.lat, y.lon), null, y) }); }));
-  // where the depths are in doubt, in as much of the place as is on the screen (and before the names, which can wait)
-  if (z >= 11) for (const [s, w, n, e] of DL.DOUBT) part(() => {
+  // where the depths are in doubt, in as much of the place as is on the screen (and before the names, which can wait: all but a listed spot's own name there).
+  // Zoomed out, places that touch say it once between them (Osborn Bank's), so the words never crowd out the name
+  const inDoubt = ({ m }) => DL.doubt(m.getLatLng().lat, m.getLatLng().lng), said = [], meets = (a, b) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+  if (z >= 11) for (const s of spots) if (!s.m.sfcOff && inDoubt(s) && near(s.p)) spotName(s);
+  if (z >= 11) for (const box of DL.DOUBT) part(() => {
+    const [s, w, n, e] = box; if (z < 12 && said.some(b => meets(b, box))) return;
     const a = at(n, w), c = at(s, e), t = 'Depth uncertain', tw = Math.ceil(textW(t, '600 12px')) + 14, th = 20, l = Math.max(a.x, 2), r = Math.min(c.x, W - 2), u = Math.max(a.y, 2), d = Math.min(c.y, H - 2); if (r - l < 6 || d - u < 6) return;
-    const cx = (l + r) / 2, cy = (u + d) / 2, xs = [cx, l + (r - l) * .25, l + (r - l) * .75].map(x => side(x - tw / 2, tw)), ys = [cy + 6, cy - 26, cy - 10, u + (d - u) * .8 - 10, u + (d - u) * .2 - 10, d + 4, u - 24], got = place(ys.flatMap(y => xs.map(x => [x, y])), tw, th); if (!got) return;
+    const cx = (l + r) / 2, cy = (u + d) / 2, xs = [cx, l + (r - l) * .25, l + (r - l) * .75].map(x => side(x - tw / 2, tw)), ys = [cy + 6, cy - 26, cy - 10, u + (d - u) * .8 - 10, u + (d - u) * .2 - 10, d + 4, u - 24], got = place(ys.flatMap(y => xs.map(x => [x, y])), tw, th); if (!got) return; said.push(box);
     const q = at((s + n) / 2, (w + e) / 2); add(borderN, L.latLng((s + n) / 2, (w + e) / 2), 'sname dbt', `<div class="lbl" style="left:${Math.round(got[0] - q.x)}px;top:${Math.round(got[1] - q.y)}px;width:${tw}px">${t}</div>`, { pane: 'tags' }); });
   // 5. the big towns, 6. canyon names (in Mexican waters always with their note), 7. the spots' names, 8. small towns and piers
   const word = x => { const q = at(x.ll.lat, x.ll.lng); if (!near(q, 160)) return; const h = x.note ? 30 : 17, w = x.k === 'canyon' && x.note ? Math.max(placeWidth(x), textW(x.note, '650 11px')) + 2 : placeWidth(x) + 2, mid = (dy, dx = 0) => [q.x + dx - w / 2, q.y + dy - h / 2];
@@ -4126,7 +4130,7 @@ function fitLabels() {
   const townsN = names ? (PLACES.towns || []).filter(t => t && Number.isFinite(t[1]) && Number.isFinite(t[2])).map(t => ({ n: t[0], ll: L.latLng(t[1], t[2]), r: t[3], k: 'town' })).filter(x => !named.has(x.n)) : [];
   if (z >= 8) townsN.filter(x => x.r === 1).forEach(x => part(() => word(x)));
   if (names && z >= 9) part(() => canyonNames(z).forEach(word));
-  if (z >= 11) for (const s of spots) if (!s.m.sfcOff && near(s.p)) spotName(s);
+  if (z >= 11) for (const s of spots) if (!s.m.sfcOff && !inDoubt(s) && near(s.p)) spotName(s);
   if (z >= 11) { townsN.filter(x => x.r !== 1).sort((x, y) => x.r - y.r).forEach(x => part(() => word(x))); if (names) (PLACES.piers || []).filter(p => p && Number.isFinite(p[1]) && Number.isFinite(p[2])).map(p => ({ n: p[0], ll: L.latLng(p[1], p[2]), r: 1.5, k: 'pier' })).forEach(x => part(() => word(x))); }
   // 9. the bait boats: the drawing, or with no room a small mark that still opens
   barges.forEach(({ x, q }, i) => { const big = place([[q.x - 17, q.y - 17]], 34, 34, `t${i}`); add(baitL, L.latLng(x.lat, x.lon), `baiticon${big ? '' : ' far'}`, `<div class="bm">${big ? BAIT_ICON : ''}</div>`, { pane: 'tags', size: 34, shape: [big ? [-17, -17, 34, 34] : [-6, -6, 12, 12]], title: x.name, tap: () => baitOpen(x) }); });
@@ -5980,6 +5984,31 @@ function invalidateTripPlan(message) {
   lastPlan = null; if (planForm === 'folded') planForm = 'setup';
   showPlanStatus(message);
   if (lost && drawn($('#planOut'))) planFormFocus();
+}
+// Hide my stuff with a plan up: it's made again without the person's spots and catches, and Show my stuff puts the first one back as it was, if nothing else changed
+// it in between. A trip that began yesterday can't be planned again, so its plan is only put away.
+let planHeld = null;
+const planOver = P => P.dayStr < laDay(new Date()) && Math.max(P.travel.back, laInputMs(dayAdd(P.dayStr, 1) + 'T03:00')) <= Date.now();   // planDaysUI's rule
+const planSig = () => JSON.stringify([S.port, planDay, S.planTrip, ...['#planFish', '#planRange', '#planSpeed', '#backTime'].map(id => $(id).value), ...['#planBay', '#planSmall', '#planOffshore'].map(id => !!$(id) && $(id).checked)]);   // everything a plan is asked with
+function planHide(on) {
+  const held = planHeld, up = lastPlan || planStatus === 'Working it out…'; planHeld = null;
+  const same = !on && held && held.rev === planRevision && held.sig === planSig();
+  if (same && !planOver(held.P)) {
+    ++planRevision; planDay = held.P.dayStr; if (planForm === 'setup') planForm = held.form;
+    renderPlan(held.P); planDaysUI(); refreshPlanWarnings(); homeHook('draw'); return;
+  }
+  if (same && !up) { invalidateTripPlan('Trip date changed. Check the selected day and make a new plan before sharing.'); return; }   // put away, and over since
+  if (!up || !(marks.length + catches.length)) return;
+  const P = on ? lastPlan : null, form = planForm;
+  if (P && P.dayStr < laDay(new Date())) { lastPlan = null; planDaysUI(); invalidateTripPlan('Your plan for this trip is hidden with your spots and catches. Show my stuff in the Log book brings it back.'); homeHook('draw'); }
+  else {
+    const run = planRun(), id = planRevision;
+    if (P) run.then(() => {   // nothing left to plan without the person's own spots: that ended the new plan, not a change of theirs, so the first one still waits
+      if (planHeld !== h || lastPlan || planStatus === 'Working it out…' || planRevision !== id + 1 || h.sig !== planSig()) return;
+      h.rev = planRevision; showPlanStatus('Without your own spots there’s no plan for this trip. Show my stuff in the Log book brings it back.');
+    });
+  }
+  const h = planHeld = P && { P, form, rev: planRevision, sig: planSig() };
 }
 async function makePlan(id) {
   const port = departurePort(); if (!port || !D) {
@@ -8311,14 +8340,15 @@ const laInputMs = v => { const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(v
   for (let k = 0; k < 2; k++) { const p = laParts(new Date(t)); t += want - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute); } return t; };
 function openForm(ll, src, entry = null, finding = false, fast = false, back = document.activeElement) {   // ll null: no position (yet); finding: GPS has been asked (true, or its answer still to come); fast: a tap on a fish saves it
   if (placing) placing.end(); savedOff(); if (entry && !finding && entry.cond && entry.cond.pend) finding = filling.get(entry.id) || false;   // (its first position may still be on its way; a place set by hand since is never looked for again)
-  const last = store.get('logLast', {}), report = daysOn() && !!(entry && entry.obs);
+  const last = S.hide && !entry ? { unit: store.get('logLast', {}).unit } : store.get('logLast', {});   // Hide my stuff: a new form says nothing about the last catch
+  const report = daysOn() && !!(entry && entry.obs);
   form = { ll, src, entry, back, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
     obs: !!(entry && entry.obs), nb: report, after: (entry && entry.obs && entry.after) || null, seen: entry && entry.seen ? { ...entry.seen } : {},
     count: entry && !entry.obs ? logCount(entry.count) : 1, kept: entry && !entry.obs ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb'),
     fast: fast && !entry, fixAt: src === 'gps' && ll && lastFix ? lastFix.t : 0, acc: null };
   // v0.36: Recent (the last five different fish logged, newest first), then Kyle's groups, then "Your fish" (typed ones), Other… and No fish
-  const recent = []; for (const e of catches) if (!e.obs && e.species && !recent.includes(e.species)) { recent.push(e.species); if (recent.length >= LOG_RECENT) break; }
-  const grouped = new Set(LOG_GROUPS.flatMap(g => g[2])), yours = [...new Set(store.get('logSpecies', []))].filter(x => x && !grouped.has(x));
+  const recent = []; for (const e of ownLog()) if (!e.obs && e.species && !recent.includes(e.species)) { recent.push(e.species); if (recent.length >= LOG_RECENT) break; }
+  const grouped = new Set(LOG_GROUPS.flatMap(g => g[2])), yours = S.hide ? [] : [...new Set(store.get('logSpecies', []))].filter(x => x && !grouped.has(x));
   if (form.species && !grouped.has(form.species) && !yours.includes(form.species)) yours.push(form.species);   // an old catch's own name stays
   const chip = s => `<button type="button" data-s="${esc(s)}">${fishImg(s, 30, 'lfart')}${esc(s)}</button>`;
   const grp = (k, h, list) => list.length ? `<div class="lfgrp" data-g="${k}" role="group" aria-label="${esc(h)}"><div class="lfgh">${esc(h)}</div><div class="chips small">${list.map(chip).join('')}</div></div>` : '';
@@ -9128,7 +9158,7 @@ async function renderSpotMatch() {
   }
   const my = ++smSeq;
   const rows = await Promise.all(groups.map(async x => { const n = await spotNow(x.g); return { ...x, n, ...spotJudge(x.t, n) }; }));
-  if (my !== smSeq || !$('#logSpots')) return;   // a newer render won
+  if (my !== smSeq || S.hide || !$('#logSpots')) return;   // a newer render won, or it was hidden meanwhile
   const rank = { go: 0, meh: 1, unk: 2, no: 3 };
   rows.sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.score - a.score || b.t.fish - a.t.fish || b.t.last.localeCompare(a.t.last));
   box.innerHTML = `<div class="patterns smatch"><div class="lbl2"><i class="ic ic-mark" aria-hidden="true"></i> Spot match${sp ? ` for ${esc(sp)}` : ''} · your spots against right now</div>
@@ -9394,7 +9424,7 @@ async function importMany(files) {   // pictures go to the reader together, afte
 $('#navImport').onclick = $('#otherImport').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
 $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLast));
 // privacy screen: hide every personal layer and list (for screenshots or handing someone the phone)
-function setHide(v) { S.hide = v; apply(); renderMine(); renderLog(); asFresh(); planInit(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } if (navTo) navHud(); if (marks.length + catches.length && (lastPlan || planStatus === 'Working it out…')) planRun(); toast(v ? 'Your spots, routes, tracks and catches are hidden. The Log book has Show my stuff.' : 'Showing your stuff again.'); }
+function setHide(v) { S.hide = v; apply(); renderMine(); renderLog(); asFresh(); planInit(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } if (navTo) navHud(); planHide(v); if (!$('#plotBox').hidden) plotterUI(); if (v && rdArgs && rdArgs[1] && rdArgs[1].mine && !$('#readout').hidden) { $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } } toast(v ? 'Your spots, routes, tracks and catches are hidden. The Log book has Show my stuff.' : 'Showing your stuff again.'); }
 $('#hideBtn').onclick = () => setHide(!S.hide); $('#hideBtn2').onclick = () => setHide(!S.hide);
 
 // ---------- the U.S.–Mexico line (NOAA, treaty boundary) and Mexican waters ----------
