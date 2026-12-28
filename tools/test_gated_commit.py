@@ -532,6 +532,8 @@ check('the gate fills in the checksums only when the build does, and a line take
 with tempfile.TemporaryDirectory() as t:
     shutil.copytree(os.path.join(ROOT, 'web'), os.path.join(t, 'web'), ignore=shutil.ignore_patterns('data', 'tiles', 'ocr')); os.makedirs(os.path.join(t, 'tools')); os.makedirs(os.path.join(t, 'min'))
     shutil.copy2(os.path.join(ROOT, 'tools', 'app_sums.py'), os.path.join(t, 'tools'))
+    with open(os.path.join(t, 'web', 'sw.js'), encoding='utf-8') as f: sw = f.read()
+    with open(os.path.join(t, 'web', 'sw.js'), 'w', encoding='utf-8') as f: f.write(re.sub(r'^const SUMS = \{.*\};$', 'const SUMS = {};', sw, flags=re.M))   # (the gate's packed copy has them already)
     for f in run_gate.CODE_FILES: shutil.copy2(os.path.join(t, 'web', f), os.path.join(t, 'min', f))
     plain = run_gate.code_mark(os.path.join(t, 'web')); a = subprocess.run(['bash', '-ec', do], cwd=t, capture_output=True, text=True); b = subprocess.run([sys.executable, 'tools/app_sums.py', 'min', '--rest', 'web'], cwd=t, capture_output=True, text=True)
     marks = [run_gate.code_mark(os.path.join(t, d)) for d in ('web', 'min')]; check('with the checksums in, both still find one number, another than without them', a.returncode == b.returncode == 0 and marks[0] == marks[1] != plain, [a.stderr[-300:], b.stderr[-300:], marks, plain])
