@@ -296,8 +296,11 @@ async def main():
             meet = lambda x, y: x[0] < y[2] - 1 and x[2] > y[0] + 1 and x[1] < y[3] - 1 and x[3] > y[1] + 1
             async def one(k, vp, route=False, wide=False):
                 n = f"16_{k}{'_route' if route else ''}{'_wide' if wide else ''}"; ctx, pg = await page(vp, wide=wide, arrows="now")
-                for q in ('#btnFc', '#curDay'): await press(pg, q, 700)
-                await pg.wait_for_selector("#wbShelf [data-day='2026-12-10']", state="attached", timeout=30000); await pg.evaluate("document.querySelector(\"#wbShelf [data-day='2026-12-10']\").click()"); await pg.wait_for_timeout(1000); await press(pg, '#btnFc'); await plan(pg); await press(pg, '[data-dp=go-start]', 900)
+                day = "!!document.querySelector(\"#wbShelf [data-day='2026-12-10']\")"
+                for _ in range(20):   # (the days come with the currents' file, which can be late on a busy machine)
+                    if await pg.evaluate(day): break
+                    q = await pg.evaluate("document.querySelector('#curDay').checkVisibility() ? '#curDay' : '#btnFc'"); await press(pg, q, 700)
+                await pg.wait_for_selector("#wbShelf [data-day='2026-12-10']", state="attached", timeout=5000); await pg.evaluate("document.querySelector(\"#wbShelf [data-day='2026-12-10']\").click()"); await pg.wait_for_timeout(1000); await press(pg, '#btnFc'); await plan(pg); await press(pg, '[data-dp=go-start]', 900)
                 if route: await pg.evaluate("document.querySelector('#btnRuler').click()"); await pg.wait_for_timeout(700)
                 await pg.evaluate("a => window.__fix(...a)", [HAL[0] - .01, HAL[1], 4, 10, 6]); await pg.wait_for_timeout(400)
                 await pg.evaluate("document.querySelector('#toast').hidden = true"); await pg.wait_for_timeout(300); await pg.screenshot(path=f"{OUT}/{n}.png"); o = await pg.evaluate(boxes); by = {x['q']: x for x in o}; d, m = by.get('#driftBack'), by.get('#mapAt')
