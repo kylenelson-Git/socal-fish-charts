@@ -226,6 +226,24 @@ async def main():
             await plan(pg, (33.37, -118.22)); await press(pg, '[data-dp=go-live]'); at = await boat(pg, shore, .3, 90, 1); s = await st(pg); check("26_at_the_shore_while_watching", 'The boat is inside Box' in s['stop'], s['stop'])
             await boat(pg, at, .3, 90, 4); s = await st(pg); check("26_at_the_shore_with_no_water_ahead", 'min' in s['title'] and 'The boat is inside Box' in s['stop'], [s['title'], s['stop'], s['nums']]); check("26_no_errors", not pg.errs, pg.errs); await ctx.close()
 
+        async def s_closed_more():   # found by random steps: a closed or groundfish area the boat is in goes unsaid, or a fan that isn't drawn is spoken of
+            label = "document.querySelector('#driftBack').getAttribute('aria-label')"
+            box = lambda la0, lo0, la1, lo1: (lambda pg: pg.route('**/data/mpa.json', lambda r: r.fulfill(json={"areas": [{"name": "Box", "noTake": True, "rule": "No fishing", "rings": [[[la0, lo0], [la1, lo0], [la1, lo1], [la0, lo1]]]}]})))
+            far = (33.37, -118.22)   # (open water, no areas)
+            ctx, pg = await page(route=box(HAL[0] + .0008, HAL[1] - .02, HAL[0] + .02, HAL[1] + .02)); await plan(pg, far); await press(pg, '[data-dp=go-live]'); at = await boat(pg, (HAL[0], HAL[1] - .003), .6, 90, 4); await press(pg, '[data-dp=go-next]')
+            at = await boat(pg, at, .6, 0, 7); s = await st(pg); check("27_drifted_in_with_a_next_pass_up", s['title'] == 'Next pass' and 'The boat is inside Box' in s['stop'], [s['title'], s['stop']]); await pg.clock.run_for(66000); s = await press(pg, '[data-dp=back]')
+            check("27_back_has_the_boats_last_position", 'The boat was inside Box at its last position' in s['stop'], [s['title'], s['stop']]); check("27_no_errors", not pg.errs, pg.errs); await ctx.close()
+            for n, at in (('groundfish', (32.6985, -117.95)), ('mexico', (32.557, -117.30))):
+                ctx, pg = await page(); await plan(pg, far); await press(pg, '[data-dp=go-live]'); await boat(pg, at, .6, 90, 4); s = await press(pg, '[data-dp=go-next]')
+                for _ in range(7): s = await press(pg, '[data-dp=left]', 100)
+                want = 'The boat is inside a Groundfish Exclusion Area' if n == 'groundfish' else 'The boat is in Mexican waters'; check(f"27_{n}_said_with_the_next_pass_elsewhere", s['title'] == 'Next pass' and want in s['also'], [s['title'], s['also']]); await ctx.close()
+            ctx, pg = await page(route=box(HAL[0] - .01, HAL[1] - .02, HAL[0] + .01, HAL[1] + .02)); await plan(pg, far); await press(pg, '[data-dp=go-live]'); at = await boat(pg, HAL, .6, 90, .5); at = await boat(pg, at, 5, 90, 1.2); s = await st(pg)
+            check("27_motor_on_inside_is_said", 'Under way' in s['warn'] and 'The boat is inside Box' in s['stop'], [s['warn'], s['stop']]); await press(pg, '#readout .x'); s = await st(pg); t = await pg.evaluate(label); check("27_and_on_the_button", s['tab'] == 'Closed' and 'The boat is in closed water' in t and 'line' not in t, [s['tab'], t]); await ctx.close()
+            ctx, pg = await page(route=box(HAL[0] - .01, HAL[1] - .02, HAL[0] + .01, HAL[1] + .02)); await plan(pg, far); await press(pg, '[data-dp=go-live]'); at = await boat(pg, HAL, .6, 90, 4); at = await boat(pg, at, 5, 270, 1.2); s = await st(pg)
+            check("27_motor_on_inside_with_a_next_pass_up", s['title'] == 'Next pass' and 'The boat is inside Box' in s['stop'], [s['title'], s['stop']]); await ctx.close()
+            shore = (33.7089, -118.2830); ctx, pg = await page(route=box(shore[0] - .004, shore[1] - .003, shore[0] - .00005, shore[1] + .003)); await plan(pg, far); await press(pg, '[data-dp=go-live]'); await boat(pg, shore, .3, 90, 4); s = await st(pg)
+            check("27_no_fan_no_word_of_one", 'reaches land' in s['stop'] and 'fan' not in s['also'], [s['stop'], s['also']]); await ctx.close()
+
         async def s_unseen():   # minutes with no GPS aren't drawn as if the boat was seen there
             q = "[...document.querySelectorAll('.leaflet-drift-pane path')].filter(e => ['#ff7a1a'].includes(e.getAttribute('stroke'))).map(e => e.getAttribute('stroke-dasharray') ? 'dots' : 'line')"
             ctx, pg = await page(); at, s = await drifting(pg, minutes=4); await boat(pg, at, .6, 112, 1.2, acc=90); await pg.clock.run_for(100000); v = .6 * .514444 * 175 / 111195; at = (at[0] + v * math.cos(math.radians(112)), at[1] + v * math.sin(math.radians(112)) / math.cos(math.radians(at[0])))
