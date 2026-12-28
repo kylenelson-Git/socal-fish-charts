@@ -12,6 +12,9 @@ LOGS = "new Promise(r => { const o = indexedDB.open('sfc'); o.onsuccess = () => 
 PUT = """es => new Promise(r => { const o = indexedDB.open('sfc', 1); o.onupgradeneeded = () => { const d = o.result; if (!d.objectStoreNames.contains('log')) d.createObjectStore('log', { keyPath: 'id' }); if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos'); };
   o.onsuccess = () => { const tx = o.result.transaction('log', 'readwrite'); for (const e of es) tx.objectStore('log').put(e); tx.oncomplete = () => { o.result.close(); r(1); }; }; })"""
 
+async def press(pg, what):   # a tap in the first 0.6 seconds after the form has drawn isn't taken (on a busy machine that can be later than it looks): tapped again until it's gone, as a person would
+    await asyncio.sleep(.9); await pg.evaluate("async what => { for (let i = 0; i < 20; i++) { const b = document.querySelector(what); if (!b || !b.offsetParent) return; b.click(); await new Promise(ok => setTimeout(ok, 200)); } }", what)
+
 
 async def main():
     async with phones() as (http_, tls, ctx_, phone):
@@ -28,7 +31,7 @@ async def main():
         # 17. a fish tapped while the saved chart is up (3°F colder than the site's newest, which is on its way)
         T = "sfcT.temp(33.4, -118.6)"; temp = lambda e: (e.get('cond', {}).get('sst') or {}).get('f')
         c, pg = await phone(http_, chart(old)); was = await pg.evaluate(T); SWAP['data/app.json'] = chart(new, 3, **warmer()); HOLD['data/app.json'] = 6; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 5)
-        await pg.evaluate("sfcT.fastTap(33.4, -118.6)"); await asyncio.sleep(.9); await pg.evaluate("document.querySelector('#lfSpecies button[data-s=Yellowtail]').click()"); await until(pg, f"{LOGS}.then(l => l.length === 1)", 2)
+        await pg.evaluate("sfcT.fastTap(33.4, -118.6)"); await press(pg, '#lfSpecies button[data-s=Yellowtail]'); await until(pg, f"{LOGS}.then(l => l.length === 1)", 2)
         log = await pg.evaluate(LOGS); up = (await pg.evaluate(SAY))['built']; check('17a it’s on the phone at once, before the newest chart is in', up == old and len(log) == 1 and log[0]['cond'].get('pend') is True, [up, log])
         await until(pg, f"{LOGS}.then(l => l.length === 1 && !l[0].cond.pend)", 20); log = await pg.evaluate(LOGS); t = await pg.evaluate(T); check('17b its temperature is the newest chart’s', abs(t - was - 3) < .3 and temp(log[0]) is not None and abs(temp(log[0]) - t) < .06, [was, t, temp(log[0])])
         # the app was closed before that one's readings came: they're read at the next opening
@@ -40,10 +43,10 @@ async def main():
             c, pg = await phone(http_, chart(old)); SWAP['data/app.json'] = NEW; HOLD['data/app.json'] = wait
             if js: await c.add_init_script(js)
             await pg.goto(http_, wait_until='commit'); return c, pg
-        async def put(pg): await pg.evaluate("sfcT.fastTap(33.4, -118.6)"); await asyncio.sleep(.9); await pg.evaluate("document.querySelector('#lfSpecies button[data-s=Yellowtail]').click()")
-        c, pg = await go(4); await until(pg, ready, 3); await pg.evaluate("sfcT.fastTap(33.4, -118.6)"); await asyncio.sleep(.9); await pg.evaluate("document.querySelector('#lfMore').click()"); await until(pg, "/°F/.test(document.querySelector('#lfCond').innerText)", 2); a = await pg.evaluate("document.querySelector('#lfCond').innerText"); up = (await pg.evaluate(SAY))['built']
+        async def put(pg): await pg.evaluate("sfcT.fastTap(33.4, -118.6)"); await press(pg, '#lfSpecies button[data-s=Yellowtail]')
+        c, pg = await go(4); await until(pg, ready, 3); await pg.evaluate("sfcT.fastTap(33.4, -118.6)"); await press(pg, '#lfMore'); await until(pg, "/°F/.test(document.querySelector('#lfCond').innerText)", 2); a = await pg.evaluate("document.querySelector('#lfCond').innerText"); up = (await pg.evaluate(SAY))['built']
         await until(pg, built(new), 8); say = f"document.querySelector('#lfCond').innerText.includes('{was + 3:.1f}°F')"; b = await until(pg, say, 8); check('18a the whole form, open when the newest chart comes, reads it', up == old and f'{was:.1f}°F' in a and b, [up, a, await pg.evaluate("document.querySelector('#lfCond').innerText")]); await c.close()
-        c, pg = await go(7); await until(pg, ready, 3); await pg.evaluate("sfcT.fastTap(33.4, -118.6)"); await asyncio.sleep(.9); await pg.evaluate("document.querySelector('#lfMore').click()"); await asyncio.sleep(.9); await pg.evaluate("document.querySelector('#lfSpecies button[data-s=Yellowtail]').click(); document.querySelector('#lfSave').click()"); await until(pg, one, 5)
+        c, pg = await go(7); await until(pg, ready, 3); await pg.evaluate("sfcT.fastTap(33.4, -118.6)"); await press(pg, '#lfMore'); await asyncio.sleep(.9); await pg.evaluate("document.querySelector('#lfSpecies button[data-s=Yellowtail]').click(); document.querySelector('#lfSave').click()"); await until(pg, one, 5)
         log = await pg.evaluate(LOGS); up = (await pg.evaluate(SAY))['built']; f0 = temp(log[0]) if log else None; b = await until(pg, warm, 12); log = await pg.evaluate(LOGS); check('18b saved from it before that, its temperature is put right', up == old and f0 is not None and abs(f0 - was) < .06 and b and log[0]['species'] == 'Yellowtail' and log[0]['cond'].get('live') is True, [up, f0, log]); await c.close()
         c, pg = await go(90); await until(pg, ready, 8); await until(pg, 'sfcT.layers.ready()', 8); await pg.evaluate("(() => { if (sfcT.layers.S.mode === 'temps') document.querySelector('#btnTemps').click(); if (sfcT.layers.S.cur === 'off') document.querySelector('#btnCur').click(); })()")
         await pg.evaluate("async () => { const h = await fetch('data/pastcur.json').then(r => r.json()); await sfcT.chart.past(); await sfcT.chart.pick('cur', new Date(h.grids[0].h[0] * 36e5 + 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })); }"); day = await pg.evaluate(LOOK); HOLD.clear(); await asyncio.sleep(3); await put(pg); await until(pg, one, 20); log = await pg.evaluate(LOGS); up = (await pg.evaluate(SAY))['built']; f0 = temp(log[0]) if log else None
