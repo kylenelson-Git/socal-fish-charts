@@ -212,14 +212,19 @@ SCREEN_FIXTURE = """
         skins: 0, credits: 0, frees: 0, picks: 0};
     const seenCanvases = new WeakSet();
     const wideAssets = {};
-    const depths = () => {};
+    // The app's own depths: what the screen hands on must reach them and bring back their answer.
+    const depthTile = new Int16Array(4), asked = [];
+    const depths = async (...tile) => { asked.push(tile.join()); return depthTile; };
     let release;
     const pending = new Promise(resolve => { release = resolve; });
     const widthNm = ({w, mx}) => Math.round((w - 1) * mx / 1852);
     const terrain = {
         can: () => true,
         gather: async query => {
-            calls.gathers.push({nm: query.nm, usesDepth: query.get === depths});
+            const read = {nm: query.nm, usesDepth: false};
+            calls.gathers.push(read);
+            const tile = [10, 174, calls.gathers.length];
+            read.usesDepth = await query.get(...tile) === depthTile && asked.at(-1) === tile.join();
             await pending;
             const meters = query.nm * 1852;
             const lonRadius = query.nm / 120 / Math.cos(query.lat * Math.PI / 180);
