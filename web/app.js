@@ -5013,7 +5013,8 @@ function renderForecast(f, stale) {
 }
 // The open card can paint from its own snapshot without scheduling another Home redraw.
 function paintForecast({ f, now, current, hours }) {
-  const port = SP.ports[S.port], stale = fcStale;
+  // The card timer may fire before the regular tick notices a pause in another tab.
+  const port = SP.ports[S.port], stale = fcStale || (f.src !== 'grid' && nwsPaused());
   if (!port) return Infinity;
   const series = [f.wind, f.gust, f.dir, f.wave, f.per].map(s => s || []);
   const readings = t => series.map(s => s.find(([start, dur]) => start <= t && t < start + dur)?.[2] ?? null);
