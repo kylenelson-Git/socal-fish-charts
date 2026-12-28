@@ -3,7 +3,7 @@ A small server here passes on the app's files: privacy.html is sent on to privac
 - every page opens with no signal, at each address it can have
 - a new version comes as one set or not at all; nothing in the set changes after that; a data file that fails never holds it back
 - a file that isn't the one this version was made with is refused, and a first install waits for every file the app needs
-- a refused data file (401, 402) reaches the app as refused, and the last good copy is neither shown nor lost
+- a refused data file (401, 402) reaches the app as refused; the last good copy isn't lost, but none shows again until the day's data comes, also with no signal
 - a slow download that keeps coming gets through; an install cut short and sent out again with other files is never a mix
 - a page in place of a data file, or half a file, is never kept; path starts the site names are never kept or answered here
 
@@ -163,10 +163,16 @@ async def never_kept(b):
     check("a_page_in_place_of_a_file_isnt_kept", not [p for v in (await pg.evaluate(KEPT)).values() for p in v if "nope" in p]); await ctx.close(); s.srv.shutdown()
 
 async def refused(b):
-    s = Site(); ctx, pg, _ = await start(b, s); A = "/data/app.json"; good = await pg.evaluate(GET, A); await pg.wait_for_timeout(400); check("todays_file_comes", good["st"] == 200 and good["saved"] is None and good["js"], good["st"]); size = good["n"]
+    s = Site(); ctx, pg, _ = await start(b, s); A = "/data/app.json"; good = await pg.evaluate(GET, A); await pg.wait_for_timeout(400); check("todays_file_comes", good["st"] == 200 and good["saved"] is None and good["js"], good["st"]); size = good["n"]; await pg.evaluate(GET, "/data/wind.json"); await pg.wait_for_timeout(300)
     for st in (401, 402):
         s.say[A] = (st, "application/json", b'{"error":"no"}', {}); r = await pg.evaluate(GET, A); check(f"{st}_reaches_the_app", r["st"] == st and r["saved"] is None, r)
-    s.down = True; r = await pg.evaluate(GET, A); check("the_good_copy_is_still_there", r["st"] == 200 and r["saved"] == "1" and r["n"] == size, r["st"]); s.down = False
+    # after a no, a kept copy is no answer, whatever the reason the server isn't heard: until it next sends the day's data
+    W = "/data/wind.json"; no = lambda r: r["st"] == 0
+    s.down = True; r = [await pg.evaluate(GET, x) for x in (A, W)]; check("after_a_no_no_copy_shows_with_no_signal", no(r[0]) and no(r[1]), [x["st"] for x in r]); s.down = False
+    s.say[A] = (503, "application/json", b'{"error":"x"}', {}); r = await pg.evaluate(GET, A); check("a_fault_doesnt_take_the_no_back", r["st"] == 503 and r["saved"] is None, r["st"]); s.say[W] = (402, "application/json", b'{"error":"no"}', {})
+    s.say.clear(); r = await pg.evaluate(GET, A); check("then_the_data_comes", r["st"] == 200 and r["saved"] is None, r["st"]); s.down = True; r = [await pg.evaluate(GET, x) for x in (A, W)]
+    check("and_from_then_on_the_copies_show_again", [x["st"] for x in r] == [200, 200] and r[0]["saved"] == "1" and r[0]["n"] == size, [x["st"] for x in r]); s.down = False
+    s.say[W] = (402, "application/json", b'{"error":"no"}', {}); await pg.evaluate(GET, W); s.down = True; r = await pg.evaluate(GET, A); check("a_no_to_another_file_isnt_one_to_the_day", r["st"] == 200, r["st"]); s.down = False; s.say.clear()
     for name, say in (("a_fault", (502, "application/json", b'{"error":"x"}', {})), ("the_home_page_instead", (200, "text/html; charset=utf-8", b"<!doctype html><title>Home</title>", {}))):
         s.say[A] = say; r = await pg.evaluate(GET, A); await pg.wait_for_timeout(200); check(f"{name}_gives_the_marked_copy", r["st"] == 200 and r["saved"] == "1" and r["n"] == size, [r["st"], r["saved"], r["n"]])
     s.say[A] = (200, "application/json", b'{"built": "2026', {}); await pg.evaluate(GET, A); await pg.wait_for_timeout(300); s.down = True; r = await pg.evaluate(GET, A); check("half_a_file_isnt_kept", r["js"] and r["n"] == size, r["n"]); s.down = False
@@ -174,6 +180,13 @@ async def refused(b):
     check("the_servers_old_copy_is_passed_on_as_old", r["js"] == {"old": 1} and r["saved"] == "1", r); check("and_doesnt_replace_a_newer_one", r2["n"] == size, r2["n"]); s.down = False
     s.say[A] = (200, "application/json", b'{"built": "2099-01-01T10:00Z", "old": 2}', {"X-SFC-Saved": "1"}); await pg.evaluate(GET, A); await pg.wait_for_timeout(300); s.down = True; r = await pg.evaluate(GET, A); check("unless_it_is_the_newer_one", r["js"] and r["js"].get("old") == 2, r["n"]); s.down = False
     W = "/data/kelp.json"; s.say[W] = (200, "text/html", b"<!doctype html>home", {}); r = await pg.evaluate(GET, W); check("a_page_for_data_with_no_copy_is_a_failure", r["st"] == 0, r); await ctx.close(); s.srv.shutdown()
+
+async def a_slow_no(b):   # (1 second stands in for the 9) the first one comes too late to hold the copy back; the next time it's known
+    s = Site(); s.swap = [("DATA_WAIT = 9000", "DATA_WAIT = 1000")]; A = "/data/app.json"; ctx, pg, _ = await start(b, s); await pg.evaluate(GET, A); await pg.wait_for_timeout(300)
+    def late(x): time.sleep(2.5); return 402, "application/json", b'{"error":"plan"}', {}
+    s.say[A] = late; r = await pg.evaluate(GET, A); await pg.wait_for_timeout(2500); r2 = await pg.evaluate(GET, A); check("a_slow_no_is_waited_for_the_next_time", r["saved"] == "1" and r2["st"] == 402, [r["st"], r["saved"], r2["st"]])
+    def late_yes(x): time.sleep(2.5); return x
+    s.say[A] = late_yes; r = await pg.evaluate(GET, A); check("and_so_is_a_slow_yes_after_it", r["st"] == 200 and r["saved"] is None, [r["st"], r["saved"]]); s.say.clear(); await ctx.close(); s.srv.shutdown()
 
 async def one_set(b):
     s = Site(); ctx, pg, _ = await start(b, s); sets = lambda: pg.evaluate(f"async () => Promise.all(['/app.js', '/home.js'].map(async p => (await ({GET})(p)).set))")
@@ -221,7 +234,7 @@ async def main():
         async def part(f):
             try: await f(b)
             except Exception as e: check(f.__name__, False, repr(e))
-        for f in (pages, first_install, wiped, right_files, the_sums_line, never_kept, refused, one_set, weak_signal, sent_again, pages_that_vary, this_app): await part(f)
+        for f in (pages, first_install, wiped, right_files, the_sums_line, never_kept, refused, a_slow_no, one_set, weak_signal, sent_again, pages_that_vary, this_app): await part(f)
         await b.close()
     for k, v in sorted(out.items(), key=lambda x: x[1] != "PASS"): print(k, v)
     print("FAILS", fails or "none"); sys.exit(1 if fails else 0)

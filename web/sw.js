@@ -126,6 +126,7 @@ self.addEventListener('activate', e => e.waitUntil(Promise.all([caches.keys(), u
 // a copy served because the network failed is marked, so ↻ Refresh can say "no connection" instead of "up to date"
 const saved = r => { if (!r) return r; const h = new Headers(r.headers); h.set('X-SFC-Saved', '1'); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h }); };
 
+const NO = new URL('sfc-no.json', location).href;   // there while the last word on the day's data was no
 const DATA_WAIT = 9000;   // how long the data may take to start answering before the saved copy is used (the iPhone app waits the same)
 async function trim(extra = 0) {   // oldest first
   const c = await caches.open(TILES), keys = await c.keys(), n = keys.length - MAX_TILES + extra;
@@ -161,17 +162,19 @@ self.addEventListener('fetch', e => {
     // v0.18.4: the last good copy comes from the data cache first (the copy saved at install can be older), and a network that
     // hasn't answered in 9 seconds (a weak signal offshore) gives way to it, as in the iPhone app; the answer, if it ever comes,
     // still updates the saved copy for next time. With no saved copy there's nothing to fall back on, so it keeps waiting.
-    const last = () => caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true })).then(saved);
+    const last = async () => SITE.build && await caches.open(DATA).then(c => c.match(NO)) ? undefined : caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true })).then(saved);
     // O2: the answer counts once all of it is here. The 9 seconds start over with every piece that arrives, so a slow download gets through and one that stops doesn't.
     // Once one file has given way, the others asked for in the next minute wait 3 seconds; the day's chart always gets its 9 (the rest is asked for while it's still coming, and its next try is half a minute later).
     let done, t = 0; const answer = new Promise(ok => { done = ok; });
     const alive = () => { clearTimeout(t); t = setTimeout(() => last().catch(() => null).then(hit => { if (hit) { stalledAt = Date.now(); done(hit); } else t = setTimeout(() => done(Response.error()), STALL - DATA_WAIT); }), Date.now() - stalledAt < 60000 && !u.pathname.endsWith('/data/app.json') ? DATA_WAIT / 3 : DATA_WAIT); };
     alive();
     const net = fetch(req).then(async r => {
-      if (r.status === 401 || r.status === 402) return r;   // another site's server says sign in, or not in the plan: the app says so, and the last good copy is neither shown nor lost
+      const day = u.pathname.endsWith('/data/app.json'), told = no => caches.open(DATA).then(c => no ? c.put(NO, new Response('')) : c.delete(NO)).catch(() => {});
+      if (r.status === 401 || r.status === 402) { if (SITE.build && day) await told(true); return r; }   // another site's server says sign in, or not in the plan: the app says so. The last good copy isn't lost, but no copy shows from now on, also with no signal, until the day's data comes again
       if (!r.ok) return await last() || r;   // a server hiccup (404/500 during a deploy) never replaces the last good copy
       alive(); const b = await readAll(r, alive);
       if (!good(u.pathname, r, b)) throw new Error('not the data');   // a login page, or an answer cut short: never kept
+      if (SITE.build && day) await told(false);
       const cp = plain(r, b), old = r.headers.get('X-SFC-Saved') != null; e.waitUntil(caches.open(DATA).then(async c => { const had = old && await c.match(req, { ignoreSearch: true }), day = async x => { try { return Date.parse((await x.json()).built) || 0; } catch (e) { return 0; } }; if ((!had || await day(plain(r, b)) > await day(had)) && !(u.pathname.endsWith('/data/app.json') && await newerKept(c, req, b))) await c.put(req, cp); }).catch(() => {})); return plain(r, b);   // (one the server itself calls old doesn't replace a newer one)
     }).catch(() => last().then(hit => hit || Response.error(), () => Response.error())).then(r => { clearTimeout(t); t = -1; done(r); });
     e.waitUntil(net);
