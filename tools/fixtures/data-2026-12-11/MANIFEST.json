@@ -79,7 +79,7 @@
   },
   "places.json": {
    "bytes": 4305,
-   "sha256": "4e9b170f1eb2401109add6382e6f15a276c255a4bb4cbcbe412885a454a3457e"
+   "sha256": "16563373b5b05a3251f6e95cae3f8172d5d57e71a7571aecfa3e35c686f781fb"
   },
   "rock.json": {
    "bytes": 82767,
@@ -87,7 +87,7 @@
   },
   "spots.json": {
    "bytes": 17219,
-   "sha256": "6e53dfa2e8b9dfc602bcd9fe3cfe50854a5b02b889d2914f4bbe43468c0c70e3"
+   "sha256": "833d58df18f52c3713412e092f6d01cc97acb012cc61f39aa38156ddc3086df8"
   },
   "status.json": {
    "bytes": 2367,

@@ -119,7 +119,10 @@ def files():
     check("Coronado Canyon's note says it's in Mexican waters", note["coronadocyn"] == CORONADO, note["coronadocyn"])
     TIDE = {"f175": ("≈175 fm top", "≈176 fm top"), "osborn": ("≈20 fm top", "≈26 fm top")}   # Dec 24, 2026: two bank tops' depths corrected with the depth fix; everything else is as it was
     check("the two corrected bank tops", all(s["dep"] == TIDE[s["id"]][0] for s in spots if s["id"] in TIDE), [s["dep"] for s in spots if s["id"] in TIDE])
-    pins = hashlib.sha256(json.dumps([[TIDE[s["id"]][1] if k == "dep" and s["id"] in TIDE else s[k] for k in s if k != "note"] for s in spots]).encode()).hexdigest()
+    MOVED = {"coronadocyn": {"lat": (32.5163, 32.4915), "lon": (-117.3394, -117.4386)}}   # Dec 28, 2026: the pin stood 3 nm outside the canyon NOAA's chart names (tools/test_v088.py, NAMED)
+    check("the one corrected position", all(s[k] == now for s in spots for k, (now, _) in MOVED.get(s["id"], {}).items()), [s for s in spots if s["id"] in MOVED])
+    was = lambda s, k: TIDE[s["id"]][1] if k == "dep" and s["id"] in TIDE else MOVED[s["id"]][k][1] if k in MOVED.get(s["id"], {}) else s[k]
+    pins = hashlib.sha256(json.dumps([[was(s, k) for k in s if k != "note"] for s in spots]).encode()).hexdigest()
     check("no spot moved or changed besides notes", pins == PINS, pins)
 
     sys.path.insert(0, str(ROOT / "pipeline"))
