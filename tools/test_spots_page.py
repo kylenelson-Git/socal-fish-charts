@@ -231,7 +231,8 @@ async def main():
 
         # ---- 5. a tap on the row: the map, and Back to the same place in the list
         await pg.evaluate("document.querySelector('#spotList [data-spot=\"%s\"]')?.scrollIntoView({ block: 'center' })" % R["The 302"]["id"]); await pg.wait_for_timeout(200); at = (await pg.evaluate(ST))["top"]
-        await pg.tap(f"#spotList [data-spot=\"{R['The 302']['id']}\"] .spn"); await pg.wait_for_timeout(900); s = await pg.evaluate(ST)
+        await pg.tap(f"#spotList [data-spot=\"{R['The 302']['id']}\"] .spn"); await pg.wait_for_timeout(900)
+        await patient.until(pg, "!sfcT.mapNow._animatingZoom && !(sfcT.mapNow._panAnim && sfcT.mapNow._panAnim._inProgress)", 5000); s = await pg.evaluate(ST)   # (the map's own glide over: a busy machine draws it late)
         c = await pg.evaluate("(() => { const c = sfcT.mapNow.getCenter(); return [c.lat, c.lng, document.querySelector('#readout').innerText.includes('The 302')]; })()")
         check("5_a_tap_on_the_row_shows_the_spot_on_the_map", s["sec"] == "map" and not s["page"] and s["card"] and c[2] and nm(c[:2], (32.4437, -117.59074)) < 3, [s, c])
         await pg.go_back(); await pg.wait_for_timeout(700); s = await pg.evaluate(ST)
