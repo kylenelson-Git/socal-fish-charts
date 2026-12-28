@@ -38,6 +38,18 @@ def build(data):
 
 
 class BajaPairs(unittest.TestCase):
+    def test_source_rejects_broadcastable_component_shapes(self):
+        # A single row or time slice must not supply the partner for the whole grid.
+        for key, shape in (("water_u", (2, 1, 3)), ("water_v", (1, 2, 3))):
+            with self.subTest(component=key, shape=shape):
+                d = {"time": (np.array([0, 3]), {"units": "hours since 2026-01-01 00:00"}),
+                     "lat": (np.arange(2.), {}), "lon": (np.arange(3.), {}),
+                     "water_u": (np.full((2, 2, 3), .12), {}), "water_v": (np.full((2, 2, 3), -.08), {})}
+                d[key] = np.full(shape, .1), {}
+                with patch.object(baja, "get", return_value=b""), patch.object(baja, "nc", return_value=d):
+                    with self.assertRaises((ValueError, RuntimeError)):
+                        baja.hycom(1, 0, 0, 2, NOW, NOW + dt.timedelta(hours=3))
+
     def test_source_fill_range_and_zero(self):
         for depth in (True, False):
             with self.subTest(depth=depth):
@@ -128,6 +140,57 @@ class BajaPairs(unittest.TestCase):
             for complete in (True, False):
                 with self.subTest(age=age, complete=complete):
                     self.check_copy(age, complete)
+
+    def test_bad_new_last_frame_keeps_temps_and_only_eligible_currents(self):
+        for age in (12, None, 31):
+            with self.subTest(copy_hours=age):
+                self.check_rebuild(age, blank_last=True)
+
+    def test_failed_build_uses_normal_gate_current_age_limit(self):
+        for age in (30, 31):
+            with self.subTest(copy_hours=age):
+                self.check_rebuild(age, outage=True)
+
+    def test_valid_build_replaces_older_currents(self):
+        self.check_rebuild(12)
+
+    def check_rebuild(self, age, blank_last=False, outage=False):
+        # Both halves are synthetic. The temperatures alone must pass the real gate.
+        temp = dict(nx=100, ny=100, day="2025-12-31", land=[[[i, 0], [i, 1], [i + .5, 0]] for i in range(20)],
+                    temp="t15:" + base64.b64encode(bytes([80, 120]) * 5000).decode())
+        old = None if age is None else dict(nx=4, ny=2, n=13, h0=H0 - age, step=6,
+                                            u=pack([7] * 104), v=pack([-3] * 104))
+        data = model()
+        if blank_last:
+            # The last window retains 4.5/8 joint weight, the preceding one 6.5/8.
+            data[-1][data[0] > H0 + 72] = np.nan
+        out = io.StringIO()
+        with patch.object(check, "NOW", NOW), patch.object(baja, "clock", return_value=NOW), \
+                patch.object(baja, "live", return_value={"c": old} if old else None), \
+                patch.object(baja, "temps_part", return_value=temp), \
+                patch.object(baja, "hycom", return_value=data, side_effect=RuntimeError("gap") if outage else None) as read, \
+                patch.object(baja, "score_vs_radar", return_value=None), \
+                patch.object(baja, "timed", side_effect=lambda fn, secs: fn()), \
+                patch.object(baja, "open", return_value=out), patch.object(baja, "os") as os_mock:
+            os_mock.environ = {}
+            os_mock.path.getsize.return_value = 0
+            self.assertEqual(check.check_baja(dict(v=1, box=[], t=temp)), [])
+            if old:
+                self.assertEqual(check.baja_frame_errors(old), [])
+                self.assertEqual(check.check_baja(dict(v=1, box=[], c=old), live=True), [])
+                self.assertEqual(bool(check.check_baja(dict(v=1, box=[], c=old))), age > 30)
+            baja.main()
+            read.assert_called_once()
+            result = json.loads(out.getvalue())
+            self.assertEqual(result["t"], temp)
+            self.assertEqual(check.check_baja(result), [], "the build must pass the normal publish gate")
+            current = result.get("c")
+            if not (blank_last or outage):
+                self.assertEqual((current["h0"], current["n"]), (H0, 13))
+            elif age is not None and age <= 30:
+                self.assertEqual(current, old)
+            else:
+                self.assertNotIn("c", result.keys(), "ineligible currents must not cost the temperature map")
 
     def check_copy(self, age, complete):
         u = np.zeros((5, 8), dtype=np.int8)
