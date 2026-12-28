@@ -412,7 +412,10 @@ window.sfcPagesStart = (A, H) => {
     const on = force != null ? force : !open[k]; open[k] = on;
     c.classList.toggle('open', on); c.querySelector('.hcbtn').setAttribute('aria-expanded', String(on)); c.querySelector('.hcbody').hidden = !on;
     if (on) drawNone(k);
-    if (on && k === 'wind') A.freshWind(true);   // "Tap to load a new one" does, when it's an hour old (W1)
+    if (k === 'wind') {
+      drawWind();
+      if (on) A.freshWind(true);   // "Tap to load a new one" does, when it's an hour old (W1)
+    }
   }
   function drawNone(k) {   // a card opened on a part that has nothing to show right now says so, in its words
     const body = cardsWere && cardsWere[k]; if (!body) return;
@@ -480,13 +483,25 @@ window.sfcPagesStart = (A, H) => {
     const l = H.lineCells(), c = l && l.cells.find(x => x.label === 'Current');
     setCard('cur', c ? (c.value === '—' ? line('', c.sub) : line(c.value[0] + c.value.slice(1).toLowerCase(), c.sub, c.old ? 'old' : '')) : line('', 'No harbor picked'), '');   // (fixes-data: an old reading in the old style)
   }
+  const windClock = new Intl.DateTimeFormat('en-US', {
+    timeZone: fmtClock.resolvedOptions().timeZone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short'
+  });
+  let windTimer;
+  document.addEventListener('visibilitychange', drawWind);
+  undo.push(() => { clearTimeout(windTimer); document.removeEventListener('visibilitychange', drawWind); });
   function drawWind() {
+    clearTimeout(windTimer);
+    if (dead || !page || page.hidden || $('#p-today').hidden || document.hidden) return;
     const st = state(); if (st !== 'ok') { setCard('wind', line('', WAIT[st]), ''); return; }
-    const key = H.fcKey(), f = key ? A.fcSaved(key) : null, now = Date.now(), h = A.fcMadeH(f), age = Number.isFinite(h) ? H.ageSaid(h) : '';   // (app.js: by when it was issued; Mexico's copy by its wind map)
-    if (!A.fcNow(f)) {
+    const key = H.fcKey(), snapshot = A.windSnapshot(key ? A.fcSaved(key) : null);
+    const { f, now, current, hours: h, expires } = snapshot, age = Number.isFinite(h) ? H.ageSaid(h) : '';
+    const detail = open.wind && f && Array.isArray(f.wind) ? A.paintForecast(snapshot) : Infinity;
+    if (!current) {
       setCard('wind', line('', !f || !Array.isArray(f.wind) ? 'Forecast not loaded yet. Tap to load it.' : !age ? 'The forecast doesn’t say when it was made, so it isn’t shown here.' : A.fcNewest(f) ? `The newest forecast is ${age}.` : `The saved forecast is ${A.fcKept(f) ? 'over 12 hours old' : age}. Tap to load a new one.`), ''); return;
     }
-    const m = H.nextMorning(), t0 = Math.ceil(now / 36e5) * 36e5;
+    const m = H.nextMorning(f, now), t0 = Math.ceil(now / 36e5) * 36e5;
+    // At exactly h:00 the column for that hour is still valid. It moves on the next millisecond.
+    let next = Math.min(detail, expires, now === t0 ? t0 + 1 : t0);
     const bars = []; let hi = null;
     for (let i = 0, t = t0; i < 16; i++, t += 3 * 36e5) {
       const from = i === 0 ? now : t;   // extend only the first bar back to now, keeping the three-hour boundaries
@@ -494,6 +509,7 @@ window.sfcPagesStart = (A, H) => {
       for (const [start, duration, speed] of f.wind) {
         if (speed == null || !(duration > 0 && start < t + 3 * 36e5 && start + duration > from)) continue;
         const value = speed / 1.852, when = Math.max(start, from);
+        if (!i) next = Math.min(next, start + duration);
         if (kn == null || value > kn) kn = value;
         if (!hi || value > hi.kn || (value === hi.kn && when < hi.t)) hi = { kn: value, t: when };
       }
@@ -501,11 +517,19 @@ window.sfcPagesStart = (A, H) => {
     }
     const top = Math.max(20, ...bars.filter(x => x != null));
     const hrs = t => `${fmtWkd.format(t)} ${fmtClock.format(t)}`;
+    let peakTime = 'now';
+    if (hi && hi.t > now) {
+      next = Math.min(next, hi.t);
+      const t = hi.t, label = hrs(t);
+      peakTime = label === hrs(t - 36e5) || label === hrs(t + 36e5)
+        ? `${fmtWkd.format(t)} ${windClock.format(t)}` : label;
+    }
     const chart = `<span class="hcbars" aria-hidden="true">${bars.map(kn => `<i class="${kn != null && Math.round(kn) >= 15 ? 'hi' : ''}" style="height:${kn == null ? 2 : Math.max(6, Math.round(kn / top * 100))}%"></i>`).join('')}</span>
       <span class="hcaxis" aria-hidden="true"><span>Now</span><span>${esc(hrs(t0 + 24 * 36e5))}</span><span>${esc(hrs(t0 + 45 * 36e5))}</span></span>`;
     const [big, ...rest] = (m || '').split(': ');
     setCard('wind', (m ? line(big, rest.join(': ')) : line('', 'No morning wind in the forecast yet')) + (h > A.FC_SAY_H ? `<span class="hcsub old">Forecast, ${esc(H.ageWords(h))}</span>` : '') + chart
-      + (hi ? `<span class="hcnote">Strongest: ${Math.round(hi.kn)} kn, ${hi.t === now ? 'now' : esc(hrs(hi.t))}. Orange bars: 15 kn or more.</span>` : ''), '');
+      + (hi ? `<span class="hcnote">Strongest: ${Math.round(hi.kn)} kn, ${esc(peakTime)}. Orange bars: 15 kn or more.</span>` : ''), '');
+    windTimer = setTimeout(drawWind, Math.max(0, next - Date.now()));
   }
   function drawTides() {
     const st = state(); if (st === 'loading' || st === 'noport') { setCard('tides', line('', WAIT[st]), ''); return; }
@@ -557,6 +581,7 @@ window.sfcPagesStart = (A, H) => {
   }
   undo.push(() => setUnder(false));
   const show = guard(function show(s, sub, from) {
+    clearTimeout(windTimer);
     if (LOG && s !== 'log') LOG.hide();
     if (SET && s !== 'settings') SET.hide();
     if (GRP && s !== 'groups') GRP.hide();
