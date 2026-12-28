@@ -313,6 +313,34 @@ def main(screenshot):
             page.evaluate("sfcT.pages.uninstall()")
             check("disposal cancels the expiry", page.evaluate("dueAt", ms(end)), 0)
 
+        # Neither the wind speed nor the reported interval changes at these freshness limits.
+        for which, hours, grace in (("receipt", 12, 0), ("issue", 18, 1)):
+            cutoff = boundary - timedelta(hours=hours)
+            steady = forecast((minute(30), minute(90), 11, 24, 315, 3, 11))
+            steady["updated"] = cutoff.isoformat()
+            if which == "receipt":
+                steady["at"] = ms(cutoff)
+            with phone() as context:
+                page = open_today(context, steady, opened, running=True)
+                page.locator("#hch-wind").click()
+                for offset, expected in ((-1, True), (0, bool(grace)), (1, False)):
+                    note = advance(page, boundary + offset * MS)[0]
+                    detail = page.locator("#fcNote").inner_text()
+                    check(f"{which} limit {offset} ms",
+                          ["11 kn, now" in note, "Now (forecast)" in detail], [expected] * 2)
+
+        with phone() as context:
+            hour = minute(120)
+            last = hour + timedelta(hours=48)
+            horizon = forecast((hour - timedelta(minutes=1), last, 11, 24, 315, 3, 11),
+                               (last, last + timedelta(hours=1), 27, 35, 315, 4, 8))
+            page = open_today(context, horizon, hour - timedelta(seconds=13), running=True)
+            page.locator("#hch-wind").click()
+            peak("exact hour retains the scheduled endpoint", advance(page, hour), 11, "now")
+            peak("new bar enters just past the hour", advance(page, hour + MS), 27, "Mon 2:00 AM")
+            check("detail advances with the hourly horizon",
+                  "Now (forecast)" in page.locator("#fcNote").inner_text(), True)
+
         for hour, zone in ((8, "PDT"), (9, "PST")):
             at = datetime(2028, 11, 5, 8, 5, tzinfo=timezone.utc)
             start = at.replace(hour=hour, minute=25)
