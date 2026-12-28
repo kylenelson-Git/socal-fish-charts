@@ -204,6 +204,7 @@ def prove_days(folder, old_days, now, budget, host=None):
         with tempfile.TemporaryDirectory() as tmp:
             new = os.path.join(tmp, "new.nc")
             try:
+                load(os.path.join(folder, f"goes_{d}.nc"))   # an unreadable one is known before Amazon's day is fetched for it
                 if not day(d, new, now, end - time.monotonic(), host=host)["hours"]: raise GoesError(f"no picture of {d}")
                 said["days"][d] = prove(os.path.join(folder, f"goes_{d}.nc"), new); got += 1
             except Exception as e: held = str(e)[:120] or type(e).__name__; continue  # noqa: BLE001

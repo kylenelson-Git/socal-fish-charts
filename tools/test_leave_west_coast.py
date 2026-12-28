@@ -183,7 +183,7 @@ def nc3(day_, f=70.):   # NOAA's Geo-Polar, as its server sends it
     p = "gp.nc"; o = netcdf_file(p, "w"); la, lo = np.arange(21.875, 32, .05), np.arange(-118.825, -108.8, .05)
     for n, v in (("time", [dt.datetime.fromisoformat(day_ + "T12:00+00:00").timestamp()]), ("latitude", la), ("longitude", lo)): o.createDimension(n, len(v)); x = o.createVariable(n, "f8", (n,)); x[:] = v
     x = o.createVariable("analysed_sst", "f4", ("time", "latitude", "longitude")); x[:] = (f - 32) / 1.8; x.units = "degree_C"; o.close(); return open(p, "rb").read()
-def bp(file_day=None, got_h=5, live=None, geo=None, on="1", f=75., hang=False):
+def bp(file_day=None, got_h=5, live=None, geo=None, on="1", f=75.):
     """baja.py's main(): the file in hand `file_day` days old, saved got_h hours ago; the live copy (src, days old); Geo-Polar's newest day."""
     shutil.rmtree("in", ignore_errors=True); os.mkdir("in"); d = lambda n: (NOW - dt.timedelta(days=n)).strftime("%Y-%m-%d"); asked = []
     if file_day is not None:
@@ -191,7 +191,6 @@ def bp(file_day=None, got_h=5, live=None, geo=None, on="1", f=75., hang=False):
     baja.live = lambda: {"t": {"src": live[0], "day": d(live[1]), "mark": "live"}, "c": {"h0": NOW.timestamp() / 3600}} if live else None
     def get(u, *a, **k):
         asked.append(urllib.parse.urlsplit(u).hostname)
-        if hang: time.sleep(30)
         if "Geo" in u or "BLENDED" in u:
             if geo is not None: return nc3(d(geo))
         raise OSError("refused")
@@ -215,8 +214,17 @@ t, asked, _ = bp(2, got_h=73); check("4h past 72 hours: no map rather than an ol
 t, asked, _ = bp(None, live=(GP, 1)); check("4i the stand-in is asked once a day, not every build", t.get("mark") == "live" and asked == [], asked)
 t, asked, _ = bp(1, live=(GP, 1)); check("4j NASA's map is back: it replaces the stand-in", t.get("src") == MUR and "mark" not in t, t.get("src"))
 t, asked, _ = bp(None, geo=1); check("4k nothing at all in hand: the stand-in, never the West Coast server", t.get("src") == GP and set(asked) == {"coastwatch.noaa.gov"}, asked)
-g0 = baja.GEO_S; baja.GEO_S = 1; t0 = time.monotonic(); t, asked, _ = bp(2, got_h=60, hang=True); baja.GEO_S = g0
-check("4n the stand-in's server hangs: it is given up on, and the copy still shows", t.get("src") == MUR and t["day"] == d(2) and time.monotonic() - t0 < 20 and g0 <= 75, (t.get("src"), time.monotonic() - t0))
+# (The gate pins the clock with libfaketime, under which a thread's join never times out: the wait itself is measured in a process of its own without it.)
+waits, real_timed = [], baja.timed
+def no_answer(fn, secs):
+    waits.append(secs)
+    if len(waits) == 2: raise TimeoutError("no answer")   # the first is the whole part, the second Geo-Polar inside it
+    return fn()
+baja.timed = no_answer; t, asked, _ = bp(2, got_h=60); baja.timed = real_timed
+check("4n the stand-in's server hangs: it is given up on after GEO_S, and the copy still shows", t.get("src") == MUR and t["day"] == d(2) and waits[1] == baja.GEO_S <= 75, (t.get("src"), waits))
+clean = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DYLD_INSERT_LIBRARIES") and not k.startswith("FAKETIME")}; t0 = time.monotonic()
+r_ = subprocess.run([sys.executable, "-c", "import sys, time\nsys.path.insert(0, sys.argv[1])\nimport os; os.chdir(sys.argv[1])\nimport baja\nt = time.monotonic()\ntry: baja.timed(lambda: time.sleep(30), 1)\nexcept TimeoutError: print('gave up', time.monotonic() - t < 10, flush=True)\nos._exit(0)", os.path.dirname(os.path.abspath(baja.__file__))], env=clean, capture_output=True, text=True, timeout=60)
+check("4n2 and giving up really ends the wait", "gave up True" in r_.stdout, r_.stdout + r_.stderr[-300:])
 t, asked, _ = bp(2, got_h=50, live=(GP, 1), geo=1); check("4o an aging copy, yesterday's stand-in on the live site: it stays, not asked every build", t.get("mark") == "live" and asked == [], asked)
 t, asked, _ = bp(6, got_h=5, geo=1); check("4p a copy downloaded just now but days old: the stand-in may replace it", t.get("src") == GP and t["day"] == d(1), (t.get("src"), asked))
 t, asked, _ = bp(2, got_h=30); check("4q a usual two-day-old copy: nobody asked", t.get("src") == MUR and asked == [], asked)
@@ -227,13 +235,13 @@ def at(h, m, **kw):
     keep, NOW = NOW, NOW.replace(hour=h, minute=m); r = bp(3, **kw); f = json.load(open("baja.json")) if os.path.exists("baja.json") else {}; CK.NOW = NOW; too_old = [x for x in CK.check_baja({**f, "v": 1, "box": [1]}) if "too old" in x] if r[0] else []; NOW = keep
     return (*r, f, too_old)
 t, asked, _, f, bad = at(10, 30, geo=1); check("4r NASA a day behind, 73.5 hours after its day began: still fresh, nobody asked", t.get("src") == MUR and asked == [] and not bad, (t.get("src"), asked, bad))
-t, asked, _, f, bad = at(11, 30, geo=1); check("4s an hour later the stand-in is asked", t.get("src") == GP and t["day"] == d(1), (t.get("src"), asked))
-t, asked, _, f, bad = at(11, 30); check("4t and without it the copy shows, inside check.py's limit", t.get("src") == MUR and not bad, (t.get("src"), bad))
-t, asked, _, f, bad = at(12, 30); check("4u past check.py's limit: no temperatures, and Baja's currents go out all the same", not t and "c" in f and "pfeg" not in str(asked), (t.get("day"), list(f), asked))
+t, asked, _, f, bad = at(11, 15, geo=1); check("4s 45 minutes later the stand-in is asked", t.get("src") == GP and t["day"] == d(1), (t.get("src"), asked))
+t, asked, _, f, bad = at(11, 15); check("4t and without it the copy shows, inside check.py's limit", t.get("src") == MUR and not bad, (t.get("src"), bad))
+t, asked, _, f, bad = at(11, 45); check("4u within half an hour of check.py's limit: no temperatures, and Baja's currents go out all the same", not t and "c" in f and "pfeg" not in str(asked), (t.get("day"), list(f), asked))
 json.dump({"built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "grid": {"lat0": 31.7, "lon0": -118.8, "res": .03, "nx": 331, "ny": 8}, "temp": "t8:" + base64.b64encode(np.full((8, 331), 200, "u1").tobytes()).decode()}, open("chart.json", "w"))
 baja.APP = os.path.abspath("chart.json"); F0 = np.full((336, 331), 73.)
-with contextlib.redirect_stdout(io.StringIO()): near, tie = baja.tie_to_chart(lat, lon, F0); far, none = baja.tie_to_chart(lat, lon, F0 - 11)
-baja.APP = "none"; check("4v a chart 2 F apart eases Baja's edge; one 13 F apart is a broken chart and moves nothing", tie and abs(tie["off"][100] - 2) < .1 and none is None and (far == F0 - 11).all(), (tie and tie["off"][100], none and none["off"][100]))
+with contextlib.redirect_stdout(io.StringIO()): near, tie = baja.tie_to_chart(lat, lon, F0); far, none = baja.tie_to_chart(lat, lon, F0 - 3); odd = F0.copy(); odd[:, 40:44] -= 40; _, some = baja.tie_to_chart(lat, lon, odd)
+baja.APP = "none"; check("4v a chart 2 F apart eases Baja's edge; one 5 F apart is a broken chart and moves nothing; a few odd columns don't undo it", tie and abs(tie["off"][100] - 2) < .1 and none is None and (far == F0 - 3).all() and some, (tie and tie["off"][100], none and none["off"][100]))
 shutil.rmtree("in"); os.mkdir("in"); open("in/baja_mur.npz", "wb").write(b"junk"); check("4l a damaged file counts as none", BN.load("in/baja_mur.npz") is None)
 t, asked, _ = bp(1, on="0"); check("4m switched off: the West Coast server first, as today", asked[:2] == ["coastwatch.pfeg.noaa.gov", "upwell.pfeg.noaa.gov"], asked)
 
