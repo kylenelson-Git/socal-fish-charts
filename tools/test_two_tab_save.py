@@ -819,6 +819,82 @@ async def hiding(context, bad):
     await b.close()
 
 
+async def speed_drafts(context, bad):
+    """A number still being typed belongs to this window until committed."""
+    errors = []
+    a = await open_page(context, errors)
+    b = await open_page(context, errors)
+
+    async def other(kn):
+        await a.evaluate("""kn => {
+            const input = document.querySelector('#setKn');
+            input.value = kn;
+            input.dispatchEvent(new Event('change', {bubbles: true}));
+        }""", kn)
+        await b.wait_for_function("kn => sfcT.S.speed === kn", arg=kn)
+        await b.wait_for_timeout(200)
+
+    async def expect(selector, value, reason):
+        got = await b.input_value(selector)
+        print("PASS" if got == value else "FAIL", reason, got)
+        if got != value: bad.append((reason, got, value))
+
+    async def committed(kn):
+        await a.wait_for_function("kn => sfcT.S.speed === kn", arg=kn)
+        got = await b.evaluate("() => [sfcT.S.speed, JSON.parse(localStorage.getItem('sfc.state')).speed]")
+        if got != [kn, kn]: bad.append(("Saved speed disagrees with displayed speed", got, kn))
+
+    await b.evaluate("document.querySelector('#btnSet').click()")
+    await b.wait_for_selector("#setKn:visible")
+    await other(23)
+    await expect("#setKn", "23", "An open Settings field follows the saved speed")
+    await b.fill("#setKn", "28")
+    await other(24)
+    await expect("#setKn", "28", "A Settings draft survives another window's save")
+    await b.locator("#setKn").blur()
+    await committed(28)
+    await expect("#planSpeed", "28", "Committed Settings speed reaches Plan")
+    await b.close()
+
+    b = await open_page(context, errors)
+    await b.evaluate("document.querySelector('#tiles [data-go=plan]').click()")
+    await b.wait_for_selector("#hpage [data-pt=trip]")
+    await b.click("#hpage [data-pt=trip]")
+    await b.evaluate("document.querySelector('#planBoat').open = true")
+    await b.fill("#planSpeed", "31")
+    await other(25)
+    await expect("#planSpeed", "31", "Plan keeps a draft as the other window saves")
+    await b.locator("#planSpeed").blur()
+    await committed(31)
+    await expect("#planSpeed", "31", "Committing the draft sets the speed")
+    await b.fill("#planSpeed", "80")
+    await other(26)
+    await b.locator("#planSpeed").blur()
+    await expect("#planSpeed", "26", "Invalid Plan edit falls back to the latest save")
+    await other(27)
+    await expect("#planSpeed", "27", "A finished edit follows the next change")
+    await b.close()
+
+    b = await open_page(context, errors)
+    await b.click("#mapTile")
+    await b.wait_for_selector("#home", state="hidden")
+    await b.evaluate("document.querySelector('#btnRuler').click()")
+    await b.wait_for_selector("#rbSpeed:visible")
+    await other(29)
+    await expect("#rbSpeed", "29", "An open route follows the saved speed")
+    await b.click("#rbSpeed")
+    await b.fill("#rbSpeed", "32")
+    assert await b.input_value("#rbSpeed") == "32"
+    await other(30)
+    await expect("#rbSpeed", "32", "A route draft survives another window's save")
+    await b.locator("#rbSpeed").blur()
+    await committed(32)
+    await expect("#planSpeed", "32", "Committed route speed reaches Plan")
+    if errors: bad.append(errors)
+    await a.close()
+    await b.close()
+
+
 async def asleep(context, bad):
     """Home port and boat speed when one window slept through the other's change; what another site hears about it, and about a catch taken away."""
     errors = []
@@ -924,6 +1000,7 @@ async def main(options):
             await choosing(context, bad)
             await hiding(context, bad)
             await asleep(context, bad)
+            await speed_drafts(context, bad)
             assert not bad, bad
         finally:
             await browser.close()

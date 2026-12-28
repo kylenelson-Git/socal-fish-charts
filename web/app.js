@@ -5179,14 +5179,26 @@ function planBoatUI() {   // the closed row says its settings
   planPart('#planBoatNow', el => { el.innerHTML = [`${$('#planSpeed').value || S.speed || 20} kn`, t ? `back by ${+h % 12 || 12}:${m} ${+h < 12 ? 'AM' : 'PM'}` : 'return estimated', $('#planBay').checked ? 'in the bay' : '', `small boat ${$('#planSmall').checked ? 'on' : 'off'}`].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join(' · '); });
 }
 const planPortUI = () => planPart('#tripPortNote', el => { el.hidden = $('#planPort').value === '' || +$('#planPort').value === S.port; });   // said only when it's another harbor
+// A save in another window updates idle fields. Leave a number being typed here alone until change or blur.
+const speedDrafts = new WeakSet();
+for (const field of $$('#planSpeed, #setKn, #rbSpeed')) {
+  field.addEventListener('input', () => speedDrafts.add(field));
+  field.addEventListener('change', () => speedDrafts.delete(field), true);   // before the field's own save and redraw
+  field.addEventListener('blur', () => { if (speedDrafts.delete(field)) planTripUI(); });   // back to the starting value: no change event
+}
+function speedField(field, kn) {
+  if (!speedDrafts.has(field) && field.value !== String(kn)) field.value = kn;
+}
 function planTripUI() {
   const nm = +$('#planRange').value || 15; if (S.planTrip && (!TRIPS[S.planTrip] || tripNm(S.planTrip) !== nm)) S.planTrip = null;   // the distance was changed by hand, or the boat speed changed
   $$('#planTrip button').forEach(b => { const on = b.dataset.trip === S.planTrip; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#planTripNote').textContent = `${S.planTrip ? `${TRIPS[S.planTrip][1]}: s` : 'S'}pots up to ${nm} nm from the harbor, about ${runTxt(nm)} each way at ${S.speed || 20} kn.`;
+  speedField($('#setKn'), S.speed || 20);
+  if (measuring) { speedField($('#rbSpeed'), S.speed); routeBar(); }
   showSpeed(S.speed || 20);
 }
 function showSpeed(kn) {
-  $('#planSpeed').value = kn;
+  speedField($('#planSpeed'), kn);
   const range = $('#cruiseRange');
   range.value = Math.round(kn);
   range.setAttribute('aria-valuetext', kn+' knots');
