@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
+from display_assets import local_asset
+
 WEB = Path(__file__).resolve().parents[1] / "web"
 ORIGIN = "http://127.0.0.1:17820"
 START = datetime.fromisoformat("2026-12-27T04:50:00-08:00")
@@ -74,7 +76,7 @@ def respond(route):
         return
     if path in SHELL_ASSETS:
         asset = WEB / path
-        if asset.resolve() == asset and asset.is_file():
+        if local_asset(WEB, path):
             route.fulfill(path=asset, content_type=mimetypes.guess_type(path)[0])
             return
     route.fulfill(status=404, body="Missing fixture")

@@ -15,6 +15,8 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 
+from display_assets import local_asset
+
 WEB = Path(__file__).resolve().parents[1] / "web"
 HOST = "trip-route.test"
 PORTS = [(35.20, -121.68), (35.29, -121.68)]
@@ -72,10 +74,9 @@ def isolate(context, traffic):
         elif url.path in DATA:
             traffic["fixture"] += 1
             route.fulfill(json=DATA[url.path])
-        elif (asset.is_relative_to(WEB) and path.split("/")[0] in
+        elif (local_asset(WEB, path) and path.split("/")[0] in
               {asset.name, "vendor", "icons", "fonts"} and path != "sw.js"
-              and asset.suffix in {".js", ".html", ".css", ".woff2", ".png", ".webp", ".webmanifest"}
-              and asset.is_file()):
+              and asset.suffix in {".js", ".html", ".css", ".woff2", ".png", ".webp", ".webmanifest"}):
             traffic["asset"] += 1
             mime = "text/javascript" if asset.suffix == ".js" else mimetypes.guess_type(asset)[0]
             route.fulfill(body=asset.read_bytes(), content_type=mime,

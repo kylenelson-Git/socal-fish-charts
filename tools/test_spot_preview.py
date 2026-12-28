@@ -15,6 +15,8 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 
+from display_assets import local_asset
+
 WEB = Path(__file__).resolve().parents[1] / "web"
 ORIGIN = "https://spot-preview.test"
 PROOF = os.environ.get("SPOT_PREVIEW_PROOF")
@@ -69,7 +71,7 @@ def serve(route):
         name = url.path[1:]
         if name in STATIC or ART.fullmatch(name):
             asset = (WEB / name).resolve()
-            if asset.is_relative_to(WEB) and asset.is_file():
+            if local_asset(WEB, name):
                 route.fulfill(path=asset, content_type=MIME[asset.suffix])
                 return
     route.abort("internetdisconnected")
