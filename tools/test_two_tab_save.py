@@ -488,6 +488,102 @@ async def taking_away(context, bad):
             check("Undo leaves a catch whose place was picked in another window", got == [row], got)
         else:
             check("Undo takes back a catch whose place the app found", got == [], got)
+    # the app finds a one-tap catch's place, then somebody moves it a step in the form: that is a change too
+    for moved in (False, True):
+        await clear()
+        found = dict(CATCH, lat=33.2, lon=-117.9, src="gps", cond={"live": True, "sst": {"f": 64.1}, "found": True})
+        await delete(dict(CATCH, src="none"))
+        await a.evaluate(LOG, found)
+        if moved:
+            await edit(a)
+            await settle(a)
+            await a.click("#lfMove")
+            await a.click("#lfWays [data-way=type]")
+            await a.fill("#lfLL", "33.200009, -117.900000")
+            await a.click("#lfLLUse")
+            assert not await save(a)
+        row = (await rows())[0]
+        await b.evaluate(armed)
+        await b.wait_for_function(ANSWERED)
+        asks = await b.is_visible("#lfAsk")
+        if moved:
+            check("Delete asks when a found place was moved a step by hand", row["lat"] == 33.200009 and asks and await rows() == [row], [asks, row])
+            check("The readings it had stay", row["cond"].get("sst") == {"f": 64.1}, row["cond"])
+            if asks:
+                await settle(b)
+                await b.click("#lfAskNew")
+        else:
+            check("Delete isn't stopped by a place the app found", not asks and await rows() == [], [asks, await rows()])
+    if errors:
+        bad.append(errors)
+    await a.close()
+    await b.close()
+
+
+async def choosing(context, bad):
+    """What somebody taps is what the next opening shows, also when that window already showed it and another window had changed it."""
+    errors = []
+    a = await open_page(context, errors)
+    b = await open_page(context, errors)
+    state = "() => JSON.parse(localStorage.getItem('sfc.state'))"
+
+    async def tap(page, selector):
+        await page.evaluate("s => document.querySelector(s).click()", selector)
+
+    async def typed(page, selector, value):
+        await page.evaluate("([s, v]) => { const e = document.querySelector(s); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); }", [selector, value])
+
+    async def check(name, **want):
+        now = await b.evaluate(state)
+        got = {k: now.get(k) for k in want}
+        print(("PASS " if got == want else "FAIL ") + name + ("" if got == want else f": {got} not {want}"))
+        if got != want:
+            bad.append(name)
+
+    async def both(selector):   # both windows show it
+        await tap(a, selector)
+        await tap(b, selector)
+
+    await both("#screenMode [data-screen=day]")
+    await tap(a, "#screenMode [data-screen=night]")
+    await tap(b, "#screenMode [data-screen=day]")
+    await check("Day tapped again is Day", screen="day")
+    await a.evaluate("() => { const e = document.querySelector('#lRed'); e.checked = true; e.dispatchEvent(new Event('change', { bubbles: true })); }")
+    await tap(b, "#screenMode [data-screen=day]")
+    await check("and leaves the other window's Red at night", screen="day", nightRed=True)
+
+    calico = "#presets [data-preset=calico]"
+    await both(calico)
+    await tap(a, "#presets [data-preset=yellowtail]")
+    await check("The other fish's depths are saved together", preset="yellowtail", dBand=True, dMin=150, dMax=300)
+    await tap(b, calico)
+    await check("A fish tapped again has all its own depths", preset="calico", dBand=True, dMin=20, dMax=80, contrast=1.9)
+    await tap(a, "#presets [data-preset=yellowtail]")
+    await typed(b, "#dMax", "60")
+    await check("A depth typed keeps the other end this window shows", preset=None, dBand=True, dMin=20, dMax=60)
+    await tap(a, "#presets [data-preset=yellowtail]")
+    await typed(b, "#lIso", "on")
+    await check("Another setting leaves the fish and its depths", preset="yellowtail", dMin=150, dMax=300)
+
+    await both("#planTrip [data-trip=full]")
+    full = (await b.evaluate(state))["planRange"]
+    await tap(a, "#planTrip [data-trip=half]")
+    half = (await a.evaluate(state))["planRange"]
+    assert half != full
+    await tap(b, "#planTrip [data-trip=full]")
+    await check("Full day tapped again is Full day, with its distance", planTrip="full", planRange=full)
+    await typed(a, "#setKn", "26")
+    await tap(b, "#planTrip [data-trip=half]")
+    await check("A trip picked leaves the other window's boat speed", planTrip="half", speed=26)
+
+    for name, sel, key, first, other in (("bottom style", "#botStyle [data-tone=%s]", "tone", "sharp", "bands"), ("contour spacing", "#dCont [data-c='%s']", "dCont", "auto", "10"),
+                                         ("current", "#curMode [data-cur='%s']", "cur", "off", "now"), ("water layer", "#overlays [data-ov=%s]", "ov", "temp", "none")):
+        await both(sel % first)
+        await tap(a, sel % other)
+        moved = (await a.evaluate(state))[key]
+        assert moved == other, (name, moved)
+        await tap(b, sel % first)
+        await check(f"The {name} tapped again holds", **{key: first})
     if errors:
         bad.append(errors)
     await a.close()
@@ -554,7 +650,7 @@ async def hiding(context, bad):
     check("A setting changed while the phone was full is saved later", full["spots"] is not spots and (now["spots"], now["fm"]) == (spots, fm), [spots, fm, full["spots"], now["spots"], now["fm"]])
 
     # a form that was open: what it lists from the log and the spots goes, what was typed stays
-    log = [dict(CATCH, id="a1", species="Cabezon"), dict(CATCH, id="a2", obs=True, species="Conditions only", count=0, kept=None, after="Opaleye")]
+    log = [dict(CATCH, id="a3", t="2026-12-20T11:45:00.000Z", species="Sar"), dict(CATCH, id="a1", species="Cabezon"), dict(CATCH, id="a2", obs=True, species="Conditions only", count=0, kept=None, after="Opaleye")]
     for row in log:
         await a.evaluate(LOG, row)
     await b.evaluate("async () => { await sfcT.catchPlace.reload(); }")
@@ -573,20 +669,34 @@ async def hiding(context, bad):
     said = await b.evaluate(seen)
     check("Hidden: the open form lists no fish and no spots", "Cabezon" not in said and "Made-up Reef" not in said, said)
     check("What was typed is still there", await b.is_visible("#logForm") and await b.input_value("#lfNotes") == "Typed here")
+    await a.evaluate("document.querySelector('#hideBtn').click()")
+    await b.wait_for_timeout(900)
+    said = await b.evaluate(seen)
+    check("Shown again: the open form lists the fish again", "Cabezon" in said, said)
+    check("and keeps what was typed", await b.input_value("#lfNotes") == "Typed here")
+    await b.click("#lfSpecies [data-other]")
+    await b.fill("#lfOther", "Sar")
+    await a.evaluate("document.querySelector('#hideBtn').click()")
+    await b.wait_for_timeout(900)
+    await b.fill("#lfOther", "Sargo")
+    names = await b.evaluate("() => [...document.querySelectorAll('#lfSpecies button[data-s]')].map(e => e.dataset.s)")
+    check("Hidden: no button for an old fish while one is typed", "Sar" not in names and "Cabezon" not in names and await b.input_value("#lfOther") == "Sargo", names[-4:])
     await b.click("#lfClose")
     await a.evaluate("document.querySelector('#hideBtn').click()")
     await b.wait_for_timeout(900)
     await b.evaluate("document.querySelector('#hlogNoBite').click()")
     await settle(b)
     await b.evaluate("document.querySelector('#lfAfter [data-other]').click()")
-    await b.fill("#lfAfterOther", "Sargo")
+    await b.fill("#lfAfterOther", "Sar")   # (an old fish has this name too)
     chips = "() => [...document.querySelectorAll('#lfAfter button')].map(b => b.innerText.trim())"
     said = await b.evaluate(chips)
     check("The no-bite form lists them while they show", "Cabezon" in said and "Opaleye" in said, said)
     await a.evaluate("document.querySelector('#hideBtn').click()")
     await b.wait_for_timeout(900)
+    await b.fill("#lfAfterOther", "Sargo")
     said = await b.evaluate(chips)
     check("Hidden: the open no-bite form lists none of them", "Cabezon" not in said and "Opaleye" not in said and len(said) >= 5, said)
+    check("Nor the start of what was typed", "Sar" not in said, said)
     check("The fish typed there is still there", await b.is_visible("#lfAfterOther") and await b.input_value("#lfAfterOther") == "Sargo")
     await b.click("#lfClose")
     await a.evaluate("document.querySelector('#hideBtn').click()")
@@ -637,6 +747,7 @@ async def main(options):
             await exercise(context, options.picture)
             bad = []
             await taking_away(context, bad)
+            await choosing(context, bad)
             await hiding(context, bad)
             assert not bad, bad
         finally:
