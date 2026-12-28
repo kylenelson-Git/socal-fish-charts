@@ -598,7 +598,11 @@ window.sfcPagesStart = (A, H) => {
     shownSub = sub;
     if (!was && from && from !== s) {
       const opener = backToSpots && spotsFocus && document.getElementById(spotsFocus);
-      if (opener) page.scrollTop += opener.getBoundingClientRect().top - spotsAt;   // notes that came meanwhile moved the rows: the picked one stays where it was on the screen
+      if (opener) {   // keep the same position unless the window got shorter or a new note made the row taller
+        const r = opener.getBoundingClientRect(), bar = $('#hbar'), view = page.getBoundingClientRect();
+        const bottom = Math.min(view.bottom, bar && !bar.hidden ? bar.getBoundingClientRect().top : innerHeight);
+        page.scrollTop += r.top - Math.max(view.top, Math.min(spotsAt, bottom - r.height));
+      }
       (opener || $('#hpgTitle')).focus({ preventScroll: true });
     }
     return true;

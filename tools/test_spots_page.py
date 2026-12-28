@@ -253,6 +253,23 @@ async def spot_updates(app, spots, rows):
     check("17_empty_map_blocks_directions", not await pg.locator("#readout #goIt, #readout #routeIt").count())
     await pg.context.close()
 
+    # Back from the map to a shorter window: the keyboard focus still has to be visible above the bar.
+    pg = await app(port=next(iter(PI)), vp=(390, 844), routes=fixtures)
+    await spots(pg)
+    row = pg.locator("#spotList [data-spot=open13]")
+    await row.focus()
+    await row.evaluate("e => e.scrollIntoView({block:'end'})")
+    await row.press("Enter")
+    await pg.locator("#readout").wait_for(state="visible")
+    await pg.set_viewport_size({"width": 390, "height": 430})
+    await pg.go_back()
+    await row.wait_for(state="visible")
+    in_view = """e => { const r = e.getBoundingClientRect();
+        return [e === document.activeElement, r.top, r.bottom, document.querySelector('#hbar').getBoundingClientRect().top]; }"""
+    focused, top, end, limit = await row.evaluate(in_view)
+    check("18_back_keeps_focus_on_screen", focused and top >= -1 and end <= limit + 1, [focused, top, end, limit])
+    await pg.context.close()
+
 
 async def main():
     async with async_playwright() as p:
