@@ -3840,7 +3840,7 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.92', ['Baja’s temperature map now comes straight from NASA, and the looks that fill cloud gaps come from a steadier NOAA archive, so they should go missing less often.']],
+  const NEWS = [['0.36.92', ['Baja’s temperature map now comes straight from NASA, and the looks that fill cloud gaps come from a steadier NOAA archive, so they should go missing less often.', 'Coronado Canyon’s pin is now in the canyon. It stood about 5 miles too far west.']],
     ['0.36.91', ['Tide times for the months ahead are kept on your phone, so they show without a signal.', 'When today’s temperature map can’t load, tides, wind, warnings and your own spots still show, and the app tries again by itself.', 'Restoring a backup now brings back two spots that share a name and a position.', 'On a phone with full storage, the app no longer asks for your port every time you open Home.']],
     ['0.36.90', ['The app opens faster, most of all on a weak signal.', 'The last chart saved on your phone shows at once, if it’s less than a day old, and the newest one takes its place when it arrives.']],
     ['0.36.89', ['Over Baja, the label at the top now shows the date of the Baja temperature map.', 'Dana Point, Crystal Cove and Cat Harbor now say that salmon and swordfish can’t be speared there.']],
