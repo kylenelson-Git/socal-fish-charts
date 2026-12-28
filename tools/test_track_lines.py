@@ -185,7 +185,8 @@ async def main():
 
         async def tabs():   # two tabs of the website on one phone
             ctx, pg = await page(); await record(pg, 60); B = await ctx.new_page(); B.errs = []; await B.clock.install(time=FIX); await B.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort()); await B.goto(BASE); await ready(B); await drive(pg, 60, lat=33.43); await js(pg, "#btnTrack", 600); await rowbtn(B, "Hide"); s = await reopen(pg); check("hiding_in_a_second_tab_never_shortens_a_track", s["pts"] == [120] and s["lines"] == 0, [s["pts"], s["lines"]])
-            await rowbtn(pg, "Delete"); await rowbtn(B, "Show"); s = await reopen(pg); check("nor_brings_a_deleted_one_back", s["n"] == 0, s["pts"]); await close(ctx, pg, "tabs")
+            await B.evaluate("sfcT.trk.db.all = () => Promise.reject(new Error('asleep')); 0"); await rowbtn(pg, "Delete"); await rowbtn(B, "Show"); s = await reopen(pg);   # (B still shows it: it couldn't read what changed)
+            check("nor_brings_a_deleted_one_back", s["n"] == 0, s["pts"]); await close(ctx, pg, "tabs")
 
         async def rollback():   # the version before this one keeps its own recording in sfc.trackLive and knows nothing of the pieces
             ctx, pg = await page(); await record(pg, 60); check("the_older_versions_own_entry_isnt_used", await pg.evaluate("localStorage.getItem('sfc.trackLive')") is None); await pg.evaluate("t => { document.addEventListener('x', () => 0); localStorage.setItem('sfc.trackLive', JSON.stringify({ start: 1796900000000, pts: t, dist: 1 })); }", track(1, 23)["pts"]); s = await reopen(pg); check("back_and_forward_again_loses_no_recording", sorted(s["pts"]) == [23, 60], s["pts"]); await close(ctx, pg, "rollback")
