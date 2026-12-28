@@ -128,6 +128,7 @@ for way in ("service", "files"):
 a = Archive(); r = bj(a, keep=True); check("3c the next build, nothing new: no login, no download", a.n_("urs") == 0 and a.n_("opendap") == 0 and have()["day"] == day(1)[:10], [h for h, *_ in a.log])
 up = {day(1): "2026-12-25T01:00:00Z"}
 a = Archive(updated=up); bj(a, keep=True); check("3d NASA posts that day again, corrected: fetched again, Baja's one day only", have()["updated"] == up[day(1)] and a.n_("opendap") == 1, (have()["updated"], a.n_("opendap")))
+a = Archive(updated={day(1): "2026-12-20T00:00:00Z"}); bj(a, keep=True); check("3d2 NASA's list names an older posting of that day: the newer one in hand stays", have()["updated"] == up[day(1)] and a.n_("opendap") == 0, (have()["updated"], a.n_("opendap")))
 bj(Archive(listed=range(2, 9))); r = bj(Archive(bad={"opendap.earthdata.nasa.gov": 500}), keep=True); check("3e NASA fails: the copy stays, why is on record, the chart is untouched", have()["day"] == day(2)[:10] and "HTTP 500" in r.rep.get("baja_nasa_error", "") and r.code == 0, (r.rep.get("baja_nasa_error"), r.code))
 for name, kw, words in (("a cold box", {"cold_baja": True}, "out of range"), ("a quarter of the water gone", {"dry": 60}, "have a temperature")):
     bad = lambda d: kw if d == day(1) else {}

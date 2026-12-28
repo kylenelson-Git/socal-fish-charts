@@ -263,6 +263,11 @@ for odd in (None, "x", [1]):
     try: rep, out, st = build(d); ok = len(pfeg) == 2
     except Exception as e: ok = False  # noqa: BLE001
     os.environ["SFC_GOES_AWS"] = "1"; check(f"6p2 a day whose record is {odd!r} is asked for again", ok)
+def redate(p, day, hours):   # some hours of a kept file are really another day's
+    f = netcdf_file(str(p), "a", mmap=False); t = f.variables["time"]; v = np.array(t.data); v[hours] -= 23 * 86400; t[:] = v; f.close()
+STORE.clear(); [fill(x) for x in ("2026-12-23", "2026-12-24", D, "2026-12-26")]; q = TMP / "z.nc"; MODE["short"] = {key(D, 8)}; r = run(q); redate(q, D, [2, 3]); MODE["short"] = set(); r = run(q, have=r)
+check("6r hours of another date in a kept file aren't taken for this day's: read again", files() == {key(D, h) for h in (2, 3, 8)} and r["hours"] == 24, (files(), r))
+d = folder(days, old=days[:1]); redate(d / f"goes_{days[0]}.nc", days[0], list(range(24))); rep, out, st = build(d); check("6r2 nor are they compared", D not in st and not json.loads((d / "goes_aws.json").read_text())["days"].get(days[0], {}).get("same"), (st, out))
 d = used(); (d / "goes_status.json").write_text("[]"); os.environ["SFC_GOES_AWS"] = "0"; rep, out, st = build(d); os.environ["SFC_GOES_AWS"] = "1"; check("6p a list of days that isn't one: started again", not (d / f"goes_{D}.nc").exists() and len(pfeg) == 2, pfeg)
 for old_say in (True, False):   # what the first version of the comparison saved, by looser rules
     d = folder(days, old=days[:1], warm=2.0 if old_say else 0.0); (d / "goes_aws.json").write_text(json.dumps({"v": 1, "days": {"2026-12-24": {"same": old_say}}, "same": old_say})); rep, out, st = build(d)

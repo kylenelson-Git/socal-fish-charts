@@ -62,7 +62,7 @@ def update(folder, refused, env, now, budget=BUDGET_S, http=None):
             days = [d for d in listed if refused.get(d["day"]) != d["updated"]]
             if not days: raise NasaError("NASA lists no day we can use")
             d = days[-1]
-            if have and (d["day"][:10] < have["day"] or (d["day"][:10], d["updated"]) == (have["day"], have["updated"])): return f"the copy in hand ({have['day']}) is NASA's newest"
+            if have and (d["day"][:10], d["updated"]) <= (have["day"], have["updated"]): return f"the copy in hand ({have['day']}) is NASA's newest"
             if l3s_nasa.too_old(d["day"], now, mur_nasa.MAX_DAY_H): raise NasaError(f"NASA's newest day ({d['day'][:10]}) is over {mur_nasa.MAX_DAY_H} hours old")
             l3s_nasa.ensure_h5py(clock); p = os.path.join(tmp, "d.nc4")
             l3s_nasa.get_box(me, d, p, pace.get_token(user, pw, http, clock), http, clock)

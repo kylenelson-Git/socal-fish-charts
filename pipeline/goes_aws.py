@@ -108,14 +108,16 @@ def listing(day, host):
         if m and (int(m[1]), int(m[2])) == (d.year, d.timetuple().tm_yday) and int(size) > 0 and (m[3] not in best or m[4] > best[m[3]][2]): best[m[3]] = (key, int(size), m[4])
     return {int(h): (k, z) for h, (k, z, _) in sorted(best.items())}
 
-def load(path):
-    """{hour: (C, good)} of a file this module wrote, or of the old source's on the same cells."""
+def load(path, day=None):
+    """{hour: (C, good)} of a file this module wrote, or of the old source's on the same cells. day: hours of any other date are left out."""
     from scipy.io import netcdf_file
     f = netcdf_file(path, "r", mmap=False); v = {k: np.array(f.variables[k].data) for k in ("time", "latitude", "longitude", "sea_surface_temperature", "quality_level")}; f.close()
     i = np.rint((LATS[0] - v["latitude"].astype(float)) / STEP).astype(int); j = np.rint((v["longitude"].astype(float) - LONS[0]) / STEP).astype(int); oi, oj = (i >= 0) & (i < len(LATS)), (j >= 0) & (j < len(LONS)); out = {}
     for t, s, q in zip(v["time"], v["sea_surface_temperature"].astype(float), v["quality_level"]):
+        at_ = dt.datetime.fromtimestamp(float(t), dt.timezone.utc)
+        if day and at_.date().isoformat() != day: continue
         c, g = np.full((len(LATS), len(LONS)), np.nan), np.zeros((len(LATS), len(LONS)), bool); at = np.ix_(i[oi], j[oj]); s = np.where(s > -50, s, np.nan)
-        c[at] = s[np.ix_(oi, oj)]; g[at] = q[np.ix_(oi, oj)] == 5; out[dt.datetime.fromtimestamp(float(t), dt.timezone.utc).hour] = (c, g & np.isfinite(c))
+        c[at] = s[np.ix_(oi, oj)]; g[at] = q[np.ix_(oi, oj)] == 5; out[at_.hour] = (c, g & np.isfinite(c))
     return out
 
 MINE = b"NOAA's archive on Amazon (goes_aws.py)"
@@ -149,7 +151,7 @@ def day(d, path, now, budget, have=None, host=None, final_h=6):
     import time, l3s_nasa
     host = host or HOST; end = time.monotonic() + budget; was = have or {}; tried = was.get("src") == "Amazon" or bool(was.get("tried")); have = was if was.get("src") == "Amazon" else {}; mine = bool(have) and os.path.exists(path)
     aside = path[:-3] + ".amazon.nc"   # Amazon's hours of a day whose old copy stays (below), so only the missing ones are asked for
-    try: hours = load(path) if mine else load(aside) if was.get("tried") and os.path.exists(aside) else {}
+    try: hours = load(path, d) if mine else load(aside, d) if was.get("tried") and os.path.exists(aside) else {}
     except Exception: hours, mine = {}, False  # noqa: BLE001 - a damaged copy: all of it again
     refused = dict(was.get("refused") or {}); bad, lost = [], []
     with l3s_nasa.wall(min(LIST_S, budget)): listed = listing(d, host)
@@ -189,7 +191,7 @@ def day(d, path, now, budget, have=None, host=None, final_h=6):
     settled = sum(1 for h in range(24) if h in hours or h in listed and refused.get(str(h)) == listed[h][0])
     final = over >= (LOST_H if lost else LATE_H) and (not lost or tried) or over >= final_h and settled == 24   # (never on a first try that lost hours)
     if not have and os.path.exists(path):   # the old source's copy of a day still open: never swapped for one with fewer hours
-        try: n = len(load(path))
+        try: n = len(load(path, d))
         except Exception: n = 0  # noqa: BLE001
         if n > len(hours):
             if hours and not final: save(aside, d, hours, True)
@@ -200,9 +202,9 @@ def day(d, path, now, budget, have=None, host=None, final_h=6):
     elif not hours and os.path.exists(path): os.remove(path)
     return {"src": "Amazon", "hours": len(hours), "refused": refused, "bad": bad[:4], "final": final}
 
-def prove(old, new):
+def prove(old, new, day=None):
     """The two sources' looks at the same day: {"same", "middle_C", "seen", "both"}, "same" None when they share too little to say."""
-    a, b = load(old), load(new); diff, seen, both = [], 0, 0
+    a, b = load(old, day), load(new, day); diff, seen, both = [], 0, 0
     for h in sorted(a):   # every hour the old source had: one Amazon hasn't is water it didn't see
         seen += int((a[h][1] & SEA).sum())
         if h not in b: continue
@@ -231,7 +233,7 @@ def prove_days(folder, old_days, now, budget, host=None):
                 load(os.path.join(folder, f"goes_{d}.nc"))   # an unreadable one is known before Amazon's day is fetched for it
                 came = day(d, new, now, end - time.monotonic(), host=host)
                 if not came["hours"]: raise GoesError(f"no picture of {d}")
-                says = prove(os.path.join(folder, f"goes_{d}.nc"), new)
+                says = prove(os.path.join(folder, f"goes_{d}.nc"), new, d)
                 if not came["final"] and not says["same"] and "middle_C" not in says: raise GoesError(f"only {came['hours']} hours of {d} came")   # some were lost on the way, and the rest are too few to judge by
                 said["days"][d] = says; got += 1
             except Exception as e: held = str(e)[:120] or type(e).__name__; continue  # noqa: BLE001
