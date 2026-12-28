@@ -244,4 +244,4 @@ class Radar(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(argv=[a for a in sys.argv if not a.startswith(('http://', 'https://'))])   # (the runner passes the page's address)

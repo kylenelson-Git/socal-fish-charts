@@ -1,6 +1,6 @@
 """Any hour of a forecast day for the map's current arrows: the slider in the Currents shelf (spec: "Current forecast, hour by hour", approved by
 Kyle Dec 25, 2026). Built switched off with the place's bars (CFG.hourBars in web/app.js). Nothing new is downloaded.
-    python3 tools/run_gate.py --only test_hour_slider.py"""
+    python3 tools/run_gate.py --only test_hour_slider.py        (ONLY=turn,shownow runs those parts)"""
 import asyncio, base64, datetime, json, os, sys
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -51,6 +51,13 @@ async def main():
         async def step(pg, k): await pg.click(f"#wbShelf .hr button[data-hr='{k}']"); return await st(pg)
         async def slide(pg, v): await pg.evaluate("v => { const e = document.querySelector('#hrSlide'); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }", v); return await st(pg)
         async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); [await x.unroute_all(behavior="ignoreErrors") for x in ctx.pages]; await ctx.close()   # (a file still being served as the page goes isn't a fault)
+
+        MORE = "(() => { const m = [...document.querySelectorAll('#readout button')].find(e => /^More/.test(e.textContent.trim())); if (m && m.getAttribute('aria-expanded') !== 'true') m.click(); })()"
+        async def goto(ctx, pg):
+            await ctx.grant_permissions(["geolocation"], origin=BASE.rstrip("/")); await ctx.set_geolocation({"latitude": 33.40, "longitude": -117.95, "accuracy": 8})
+            await pg.evaluate("void sfcT.map.fire('click', { latlng: L.latLng(33.2, -118.2) })"); await pg.wait_for_timeout(700); await pg.click("#goIt"); await pg.wait_for_timeout(900); await pg.evaluate("document.querySelector('#toast').hidden = true")
+        async def panel(pg, big):
+            if await pg.evaluate("document.body.classList.contains('navdash')") != big: await pg.click("#navDashBtn"); await pg.wait_for_timeout(500)
 
         async def off():
             ctx, pg, errs = await page(on=False); s = await pick(pg, "Sat"); check("off_there_is_no_slider", not s["there"] and s["name"] == "2 PM", s)
@@ -143,7 +150,52 @@ async def main():
             check("folded_forecast_names_the_second_hour", "1 AM again" in s["fc"] and "1 AM again" in await pg.get_attribute("#btnFc", "aria-label"), s["fc"])
             await pg.click("#btnFc"); await pg.click("#btnTemps"); await pg.click("#btnTemps"); await pg.click("#curDay"); s = await st(pg)
             check("temps_rejoins_the_exact_hour", s["t"] == second and s["s"]["v"] == 2 and await pg.evaluate("sfcT.ahead.on_screen()") == ["2027-11-07","am"], [s["t"], s["s"]])
+            # the tapped place opens on the map's hour: Sunday picked again there keeps the second 1 AM, as the map does
+            await pg.click("#btnFc"); await pg.wait_for_timeout(300); await pg.evaluate("([a, o]) => { sfcT.map.setView([a, o], 10, { animate: false }); sfcT.short.tap(a, o); }", list(AT)); await pg.wait_for_timeout(500); await pg.evaluate(MORE); s = await st(pg, 400)
+            check("the_place_opens_at_the_second_hour", bool(s["rd"]) and s["rd"].startswith("1 AM again"), s["rd"])
+            await pg.click("#rdCur [data-hrday='2027-11-07']"); r = await st(pg); check("its_day_picked_again_stays_there", bool(r["rd"]) and r["rd"].startswith("1 AM again") and r["t"] == second, [r["rd"], r["t"]])
+            await pg.click("#rdCur [data-hrday='2027-11-08']"); r = await st(pg); check("another_day_has_one_of_them", bool(r["rd"]) and r["rd"].startswith("1 AM") and "again" not in r["rd"], r["rd"])
             await close(ctx, "repeated", errs)
+            ctx, pg, errs = await page(fix=fix, slow=shift, days=False); await goto(ctx, pg); await panel(pg, False)
+            await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000); await pick(pg, "Sun"); await slide(pg, 2); await panel(pg, True)
+            m = await pg.evaluate("(() => { const e = document.querySelector('#mapAt'), r = e.getBoundingClientRect(); return [e.hidden, e.textContent, e.getAttribute('aria-label'), e.scrollWidth <= e.clientWidth + 1 && r.left >= 0 && r.right <= innerWidth]; })()")
+            check("go_to_names_the_second_hour_on_screen_and_aloud", not m[0] and "Sun 1 AM again" in m[1] and "Sun 1 AM again" in m[2] and m[3], m); await close(ctx, "repeated_goto", errs)
+
+        # the map left open across the hour: Now moves on, and so do the thumb, its keys and a tapped place's hours
+        async def turn():
+            for m in (5, 50):   # (whether or not the radar's own age changes its words in the same minutes)
+                fix = FIX.replace(minute=m); go = (70 - m) * 60000
+                ctx, pg, errs = await page(fix=fix); s = await st(pg); check(f"turn_{m}_starts_at_noon", bool(s["s"]) and s["s"]["v"] == 12 and s["name"] == "Now", s["s"])
+                await pg.focus("#hrSlide"); await pg.clock.run_for(go); s = await st(pg, 400); check(f"the_thumb_moves_on_with_now_{m}", s["name"] == "Now" and s["s"]["v"] == 13 and s["focus"], [s["name"], s["s"], s["focus"]])
+                await pg.keyboard.press("ArrowRight"); s = await st(pg); check(f"and_the_right_arrow_is_the_next_hour_{m}", at(s) == "Fri 2 PM" and s["s"]["v"] == 14, [at(s), s["s"]]); await close(ctx, f"turn_{m}", errs)
+                ctx, pg, errs = await page(fix=fix, days=False); await pg.evaluate("([a, o]) => { sfcT.map.setView([a, o], 10, { animate: false }); sfcT.short.tap(a, o); }", list(AT)); await pg.wait_for_timeout(500); await pg.evaluate(MORE); s = await st(pg, 400)
+                check(f"a_place_opens_at_the_next_hour_{m}", bool(s["rd"]) and s["rd"].startswith("1 PM"), s["rd"])
+                await pg.clock.run_for(go); s = await st(pg, 400); check(f"and_moves_on_with_the_clock_{m}", bool(s["rd"]) and s["rd"].startswith("2 PM"), s["rd"])
+                await pg.focus("#rdCur .hrbars"); await pg.keyboard.press("ArrowRight"); s = await st(pg); check(f"its_right_arrow_skips_nothing_{m}", bool(s["rd"]) and s["rd"].startswith("3 PM"), s["rd"]); await close(ctx, f"turn_place_{m}", errs)
+
+        # Go To's big panel over an open shelf: Show now there, and the shelf that comes back says so
+        async def shownow():
+            ctx, pg, errs = await page(days=False); await goto(ctx, pg); await panel(pg, False)
+            await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000); await pick(pg, "Sat"); s = await slide(pg, 16); check("shownow_starts_ahead", at(s) == "Sat 4 PM" and s["name"] == "4 PM", [at(s), s["name"]])
+            await panel(pg, True); await pg.click("#mapAt"); await pg.wait_for_timeout(500); await panel(pg, False); s = await st(pg, 300)
+            check("show_now_reaches_the_shelf_too", s["open"] and s["kind"] == "now" and s["name"] == "Now" and bool(s["s"]) and s["s"]["v"] == 12 and s["s"]["text"] == "Now" and s["day"].startswith("Now"), [s["open"], s["kind"], s["name"], s["s"], s["day"]]); await close(ctx, "shownow", errs)
+            ctx, pg, errs = await page(); await pick(pg, "Sat"); await slide(pg, 16); await pg.evaluate("document.querySelector('#planCurrents').click()"); s = await st(pg, 500)
+            check("so_does_trip_plans_way_to_the_currents", not s["open"] or (s["kind"] == "now" and s["name"] == "Now" and s["s"]["v"] == 12), [s["open"], s["kind"], s["name"], s["s"]]); await close(ctx, "shownow_plan", errs)
+
+        # the open key never lies over the open shelf
+        async def keyclear():
+            for vp, cross in (((320, 568), False), ((320, 568), True), ((320, 580), False), ((320, 580), True), ((360, 640), True), ((375, 667), True), ((390, 844), True)):
+                ctx, pg, errs = await page(vp, state={"mode": "wind", "wxCur": True, "cross": cross}, days=False); await pg.wait_for_function("() => document.querySelector('#modes [data-mode=wind]').classList.contains('on')", timeout=9000)
+                k = f"{vp[0]}x{vp[1]}{'_crosshair' if cross else ''}"; await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000)
+                for key in ("shut", "open", "open_ahead", "shut_ahead"):
+                    if key == "open_ahead": await pg.evaluate("[...document.querySelectorAll('#wbShelf .days button')].find(e => /^Sat/.test(e.textContent)).click()"); await pg.wait_for_timeout(500)
+                    if key in ("open", "shut_ahead"): await pg.evaluate("document.querySelector('#legend').click()"); await pg.wait_for_timeout(400)
+                    hid = await pg.evaluate("[...document.querySelectorAll('#wbShelf button')].filter(e => { const r = e.getBoundingClientRect(), x = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2); return !x || x.closest('button') !== e; }).map(e => [e.textContent, (document.elementFromPoint(e.getBoundingClientRect().left + 20, e.getBoundingClientRect().top + 24) || {}).id])")
+                    check(f"key_{key}_{k}_every_button_can_be_tapped", not hid, hid)
+                    tag = await pg.evaluate("(() => { const e = document.querySelector('#difDays'), r = e.getBoundingClientRect(); return e.hidden || r.top >= document.querySelector('#legend').getBoundingClientRect().bottom - 2 || [r.top, r.bottom, document.querySelector('#legend').getBoundingClientRect().bottom]; })()")
+                    if key != "open_ahead": check(f"key_{key}_{k}_leaves_different_days_in_view", tag is True, tag)   # (the key opened over it is the reader's own choice)
+                    await pg.screenshot(path=f"{OUT}/key-{key}-{k}.png")
+                await close(ctx, f"key_{k}", errs)
 
         async def joined():
             ctx, pg, errs = await page(state={"cross":True})
@@ -182,7 +234,11 @@ async def main():
                 on = await pg.evaluate("document.body.classList.contains('navigating') && !document.body.classList.contains('navdash') || document.body.className"); check(f"goto_{z}_is_on", on is True, on)
                 await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000); s = await pick(pg, "Sat"); s = await step(pg, 1)
                 check(f"goto_{z}_fits", s["open"] and s["name"] == "3 PM" and at(s) == "Sat 3 PM" and not s["cut"] and not s["out"] and bool(s["s"]) == (z == "390"), [s["name"], at(s), s["cut"], s["out"], s["s"], s["shelf"]]); await pg.screenshot(path=f"{OUT}/goto-{z}.png"); await close(ctx, f"goto_{z}", errs)
-        await asyncio.gather(off(), hours(), today()); await asyncio.gather(keys(), place(), without()); await clocks(); await repeated(); await joined(); await nav()
+        jobs_ = {f.__name__: f for f in (off, hours, today, keys, place, without, clocks, repeated, joined, nav, turn, shownow, keyclear)}
+        only = [x for x in os.environ.get('ONLY', '').split(',') if x]
+        for f in [jobs_[x] for x in only] if only else []: await f()
+        if only: await b.close(); return
+        await asyncio.gather(off(), hours(), today()); await asyncio.gather(keys(), place(), without()); await clocks(); await repeated(); await joined(); await nav(); await turn(); await shownow(); await keyclear()
         jobs = [(z, k) for z in SIZES for k in LOOKS if k == "day" or z in ("320", "390")]
         for i in range(0, len(jobs), 3): await asyncio.gather(*[fits(*j) for j in jobs[i:i + 3]])
         await b.close()

@@ -2042,7 +2042,7 @@ document.addEventListener('keydown', e => { const bars = e.target.closest && e.t
   e.preventDefault(); hbPick(bars, s => s.on[Math.max(0, Math.min(s.on.length - 1, s.on.indexOf(s.at) + by))]); });
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-hrday]'); if (!b) return;
   const box = b.closest('.hrday'), [lat, lon] = box.dataset.at.split(',').map(Number), s = hbShown(lat, lon); if (!s) return;
-  if (s.p.h == null) { s.p.h = s.at.h; } s.p.day = b.dataset.hrday; s.p.t = 0; hbPut(box.parentElement, box.parentElement.innerHTML.replace(box.outerHTML, () => hbBox(lat, lon))); });
+  if (s.p.h == null) { s.p.h = s.at.h; } s.p.t = s.at && s.day.day === b.dataset.hrday ? s.at.t : 0; s.p.day = b.dataset.hrday; hbPut(box.parentElement, box.parentElement.innerHTML.replace(box.outerHTML, () => hbBox(lat, lon))); });
 // the whole map at one hour ahead, for the arrows (kept for the last few hours looked at)
 const estGrids = () => { const g = estOf(), m = g.length ? fcGrids(nowHour() * 36e5, g) : {}; return Object.keys(m).length ? m : null; };   // the same for this hour, or null when nothing may be carried to it
 function fcGrids(tMs, est) {
@@ -4688,7 +4688,7 @@ function mapAtRoom() {
   const still = awayLayers().filter(x => !x.back).map(x => x.k), wind = still.includes('wind'), cur = still.includes('cur');   // what even its newest can't call now
   if (cur) { if (S.mode === 'wind') S.wxCur = false; S.curLast = 'now'; S.cur = 'off'; } if (wind) S.mode = S.temps ? 'temps' : S.under || 'gray';
   if (wind || cur) say = `The ${wind && cur ? 'old wind forecast and currents are' : wind ? 'old wind forecast is' : 'older currents are'} off the map: there’s no room here to say how old ${wind && !cur ? 'it is' : 'they are'}.`;
-  if (avg || wind || cur) { dayPick++; apply(); } toast(say, 5000);
+  if (avg || wind || cur) { dayPick++; apply(); shelfUI(); } toast(say, 5000);
 }
 new MutationObserver(mapAtRoom).observe(document.body, { attributes: true, attributeFilter: ['class'] }); addEventListener('resize', mapAtRoom);
 function fcShow(on) {
@@ -4698,7 +4698,7 @@ function fcShow(on) {
 $('#btnFc').onclick = () => fcShow(!fcOpen);
 $('#fcNow').onclick = async () => {   // everything the map shows, back to now
   wxStop(); if (wxF != null && W) setWxF(wxNowIdx()); if (curSel || curRead) { curSel = curRead = null; refreshTappedCurrent(); }
-  if (dayIdx != null || aSel) await pickDay('temps', null); else { dayPick++; apply(); hud(); } $('#btnFc').focus({ preventScroll: true });
+  if (dayIdx != null || aSel) await pickDay('temps', null); else { dayPick++; apply(); hud(); } shelfUI(); $('#btnFc').focus({ preventScroll: true });
 };
 $('#fcWind').onclick = () => { $('#modes [data-mode=wind]').click(); $($('#wxBar').hidden ? '#btnFc' : '#wxPlay').focus({ preventScroll: true }); };   // (each button here goes away as it is pressed: the keyboard goes on to what it opened)
 $('#fcCur').onclick = () => { $('#btnCur').click(); $($('#curDay').hidden ? '#btnFc' : '#curDay').focus({ preventScroll: true }); };
@@ -7094,7 +7094,7 @@ $('#planCurrents').onclick = () => {
   S.curDepth = 0;
   S.cur = S.curLast = 'now';
   if (S.mode==='wind') S.wxCur=true;
-  apply(); legend();
+  apply(); legend(); shelfUI();
   toast('Currents · Tap the water for a reading. Blank areas do not mean calm.',4800,'under');
 };
 $('#planDays').addEventListener('click', e => {
@@ -7573,7 +7573,7 @@ function wxTurn() {   // true when the clock has reached the next frame
 }
 const wxFrame = () => !W ? 0 : wxF == null ? (S.mode === 'wind' && wxAtNow != null && wxAtNow < W.t.length ? wxAtNow : wxNowIdx()) : Math.min(wxF, W.t.length - 1);
 const wxLiveOn = () => S.wind || (S.mode === 'wind' && wxF == null);
-const wxWhen = t => { const p = laParts(new Date(t)), h = +p.hour % 24; return `${wkd(+t)} ${(h % 12) || 12} ${h < 12 ? 'AM' : 'PM'}`; };
+const wxWhen = t => { const p = laParts(new Date(t)), h = +p.hour % 24; return `${wkd(+t)} ${CFG.hourBars ? hourTxt(+t) : `${(h % 12) || 12} ${h < 12 ? 'AM' : 'PM'}`}`; };
 const mercLat = (py, n) => Math.atan(Math.sinh(Math.PI * (1 - 2 * py / n))) * 180 / Math.PI, mercLon = (px, n) => px / n * 360 - 180;
 function wxGrid(lat, lon, f) {   // the grid with a wind forecast here at W's frame f: { g, ff (its frame), x, y }, or null
   let [x, y] = wxXY(lat, lon); if (wxVec(f, x, y)) return { g: W, ff: f, x, y };
@@ -12814,7 +12814,7 @@ function refreshRadarAge() {
   hourTurn();
   if (!D) { if (loadBad || alertsAsked) { stormsExpire(); renderAlerts(); } return; }   // the warnings still start and end
   curTick(); aheadTick();
-  const signature = radarSignature() + (curSel ? curSel.t : '') + (estOf().length ? nowHour() : '') + !!curRead;   // carried arrows move on with the hour
+  const signature = radarSignature() + (curSel ? curSel.t : '') + (CFG.hourBars || estOf().length ? nowHour() : '') + !!curRead;   // Now's place on the slider, a tapped place's hours and carried arrows move on with the hour
   if (signature !== displayedRadar) {
     displayedRadar = signature;
     renderCurrent(); homeHook('draw'); renderSpots(); refreshTappedCurrent();
