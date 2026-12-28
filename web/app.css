@@ -1397,7 +1397,7 @@ body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 
 #logForm.fast #lfSpecies > button { flex: 1 0 100%; min-height: 52px; font-size: 16px; }
 #logForm.fast #lfSpecies .lfgh { margin: 10px 0 6px; }
 #logForm.fast .lf-foot .btn { flex: 1; min-height: 48px; }
-#savedCard strong { font-size: 20px; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; } #svT:focus { outline: none; } #svArt { display: grid; } #svArt[hidden] { display: none; }
+#savedCard strong { font-size: 20px; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; } #svT:focus { outline: none; } #svArt { display: grid; flex: none; } #svArt[hidden] { display: none; }
 #savedCard p { margin: 4px 0 0; font-size: 15.5px; line-height: 1.4; } #savedCard p[hidden] { display: none; }
 @media (max-height: 480px) and (min-width: 480px) { body.navdash #savedCard { left: auto; right: calc(10px + var(--safe-r)); width: min(460px, calc(100vw - var(--ndl) - 32px - var(--safe-l) - var(--safe-r))); } }   /* held sideways with Go To's big panel: at the right, so the steering words and the two buttons stay in sight */
 #savedCard .lf-head { padding: 0 0 8px; } #savedCard .lf-head .x { flex: none; width: 44px; height: 44px; border-radius: 22px; }

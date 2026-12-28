@@ -59,6 +59,76 @@ async def main():
         bare = lambda x: not any(n.lower() in x["text"].lower() for n in [*NAMES, "Yellowtail"])
         VIEWS = {"catches": ("#hlog", "Yellowtail"), "patterns": ("#hlogPat", "Yellowtail"), "spots": ("#hlogSpots", NAMES[1])}
 
+        # A save is still a save when hidden. The phone's user can show everything again.
+        hint = "It's hidden for now. Tap Show my stuff in the Log book."
+        warning = "Nothing was deleted. Anyone using this phone can tap Show my stuff."
+        async def words(pg, sel, phrase, tag, on):
+            node = pg.locator(sel).first
+            await node.wait_for(state="visible")
+            msg = await node.inner_text()
+            fits = await node.evaluate("""e => {
+              const r = e.getBoundingClientRect();
+              return r.left >= -1 && r.right <= innerWidth + 1 && e.scrollWidth <= e.clientWidth + 1
+                && (e.id !== 'toast' || r.top >= 0 && r.bottom <= innerHeight);
+            }""")
+            check(tag, fits and msg.count(phrase) == int(on), [msg, fits])
+            if on and sel == "#savedCard":
+                room = await pg.evaluate("""() => document.querySelector('#svArt').getBoundingClientRect().right <= document.querySelector('#svT').getBoundingClientRect().left""")
+                check(tag + "_title_clear_of_fish", room)
+            if on: await pg.screenshot(path=f"{OUT}/{tag}.png")
+
+        for width, height, scale, on in [(320, 568, 2, True), (390, 844, 1, True), (390, 844, 2, True), (320, 568, 1, False)]:
+            ctx, pg = await page(hide=on, vp=(width, height), marks=[], log=[])
+            tag = f"save_{width}_{scale}_{on}"
+            await pg.evaluate("document.querySelector('#mapTile').click()")
+            await pg.wait_for_timeout(500)
+            if scale == 2:
+                await pg.add_style_tag(content="#toast, #svNote, #svLine, .hlogmsg {font-size: 32px !important} #svT {font-size: 40px !important}")
+            async def click(sel):
+                await pg.locator(sel).first.evaluate("e => e.click()")
+            async def pick():
+                await pg.evaluate("sfcT.map.fire('click', {latlng:L.latLng(32.801,-117.38)}); 0")
+            await pick(); await click("#markIt"); await click("#sfSave")
+            await words(pg, "#toast", hint, tag + "_mark", on)
+            await pick(); await click("#routeIt"); await click("#rbSave"); await click("#rbSave")
+            await words(pg, "#toast", hint, tag + "_route", on)
+            await pg.evaluate("""() => {
+              navigator.geolocation.watchPosition = ok => { window.giveFix = ok; return 123; };
+              navigator.geolocation.clearWatch = () => {};
+              document.querySelector('#btnTrack').click();
+              for (const latitude of [32.801, 32.802]) giveFix({timestamp:Date.now(),coords:{latitude,longitude:-117.38,accuracy:5}});
+            }""")
+            await pg.wait_for_timeout(1200)
+            await click("#btnTrack")
+            await pg.locator("#toast").filter(has_text="Saved ").wait_for(state="visible")
+            await words(pg, "#toast", hint, tag + "_track", on)
+            await click("#btnCatch"); await pg.wait_for_selector("#lfMore"); await pg.wait_for_timeout(820)
+            await click('#lfSpecies [data-s="Yellowtail"]')
+            await pg.wait_for_selector("#svUndo:visible")
+            await words(pg, "#savedCard", hint, tag + "_quick", on)
+            await pg.locator("#svDetails").scroll_into_view_if_needed()
+            await pg.locator("#svDetails").click(trial=True)
+            await pg.wait_for_timeout(1100); await click("#svClose"); await pg.wait_for_selector("#savedCard", state="hidden")
+            await click("#btnCatch"); await pg.wait_for_selector("#lfMore"); await pg.wait_for_timeout(820)
+            await click("#lfMore"); await pg.wait_for_timeout(820); await click('#lfSpecies [data-s="Yellowtail"]')
+            await click("#lfSave"); await pg.wait_for_selector("#toast .undo")
+            await words(pg, "#toast", hint, tag + "_form", on)
+            if on:
+                await pg.evaluate("document.querySelector('#toast').hidden = true")
+                await openlog(pg)
+                for v, (box, _) in VIEWS.items():
+                    await view(pg, v)
+                    await words(pg, box + " .hlogmsg", warning, tag + "_" + v, True)
+                    show = pg.locator(box + " [data-act=show]")
+                    await show.scroll_into_view_if_needed()
+                    await show.click(trial=True)
+                    check(tag + "_" + v + "_no_conflict", "Nobody else can see" not in await pg.locator(box).inner_text())
+                await show.click()
+                await pg.wait_for_timeout(350)
+                check(tag + "_show", not await pg.evaluate(HIDDEN))
+            check(tag + "_no_errors", not pg.errs, pg.errs)
+            await ctx.close()
+
         # the way a tester does it: hide in Routes, tracks and more, restart, then look for the way back
         ctx, pg = await page(hide=False); await openlog(pg); await view(pg, "spots"); await tap(pg, "#hlogSpots [data-sa=more]", 900); await tap(pg, "#hideBtn"); check("1_hidden_from_routes_tracks_and_more", await pg.evaluate(HIDDEN) is True)
         await restart(pg); check("1_still_hidden_after_a_restart", await pg.evaluate(HIDDEN) is True); await openlog(pg)

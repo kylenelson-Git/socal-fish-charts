@@ -229,6 +229,7 @@ window.sfcLogPage = (A, H, K) => {
   }
   $('#hlogFill button').onclick = guard(() => { LG.pastOk(); drawFill(); });
   function draw() {
+    $('#hlogNote').hidden = LG.hidden;   // The hidden view explains who can show the log on this phone.
     drawDue(); drawFill();
     const t0 = performance.now();
     const msg = $('#hlogMsg'), empty = $('#hlogEmpty'), main = $('#hlogMain');
@@ -313,7 +314,7 @@ window.sfcLogPage = (A, H, K) => {
     if (view === 'detail') drawDetail(); else if (view === 'io') drawIO(); else if (view === 'pat') drawPat(); else if (view === 'spots') drawSpots();
   }
   // Hide my stuff is kept through a restart, so every place that says things are hidden has the button that shows them again (a tester's fault, Dec 27: My spots left out the only way to it)
-  const HID = 'Hide my stuff is on, so your spots, routes, tracks and catches don’t show. Nothing was deleted.';
+  const HID = 'Hide my stuff is on, so your spots, routes, tracks and catches don’t show. Nothing was deleted. Anyone using this phone can tap Show my stuff.';
   const said = t => `<p class="hlogmsg" role="status">${t}</p>${LG.hidden ? '<button type="button" class="hlogcta hlshow" data-act="show">Show my stuff</button>' : ''}`;
   el.addEventListener('click', guard(ev => { if (!ev.target.closest('[data-act="show"]')) return; LG.show(); built = null; redraw2(); const t = [el.querySelector('.hlogtabs .on'), el.querySelector('.hlogback'), el.querySelector('#hlogDetail .hlogback')].find(b => b && b.getClientRects().length); if (t) t.focus({ preventScroll: true }); }));
   const blocked = box => {   // the log can't be read, or Hide my stuff is on: Patterns and My spots say so (Bring in, save out still works)
