@@ -289,22 +289,22 @@ function attach(A) {
   const spotDot = p => L.circleMarker(ll(p), shape({ radius: 8, color: nv() ? '#000' : '#fff', weight: 3, fillColor: nv() ? '#ff5a4a' : '#ff00c8', fillOpacity: 1 }));
   function live(s) {
     const W = D.watch, here = W.now[W.now.length - 1], n = W.passes.length + (W.more ? 0 : 1), M = { title: `Drifting${n > 1 ? `, pass ${n}` : ''}`, a: [], red: [], notes: [], nums: '' }, dim = s.st === 'lost' || s.st === 'rough', word = dim ? 'last' : 'live';
-    W.passes.forEach((p, i) => drawPass(p, i + 1, i === W.passes.length - 1)); drawGuess(); D.endAt = null; if (s.st === 'wait' || s.st === 'engine') D.last = null; if (W.now.length) drawPass(W.now); M.row = btn('go-next', 'Set up next pass', '', !(s.st === 'drift' || (dim && ripe(W.now)) || W.passes.length)) + btn('end', 'End drift');
+    W.passes.forEach((p, i) => drawPass(p, i + 1, i === W.passes.length - 1)); drawGuess(); D.endAt = null; if (W.now.length) drawPass(W.now); M.row = btn('go-next', 'Set up next pass', '', !(s.st === 'drift' || (dim && ripe(W.now)) || W.passes.length)) + btn('end', 'End drift');
     if (s.st === 'drift') D.last = { at: { lat: s.at.lat, lon: s.at.lon }, v: s.v, min: s.min, end: sure(s.v, 'boat') ? move(s.at, s.v, AHEAD * 60) : s.at };
     if (s.st === 'drift' || (dim && D.last)) {
       const { at, v, min } = D.last; M.title += ` · ${Math.floor(min)} min`; const u = here ? sample({ ...at, t: 0 }) : null, name = r => r ? 'rock' : 'sand';
       const under = num(u && u.d > 0 ? `${Math.round(u.d).toLocaleString('en-US')} ft${u.r == null ? '' : ` · ${name(u.r)}`}` : u && u.doubt ? 'Uncertain' : '—', dim ? 'At the last position' : 'Under you now');
       const mine = num(v.kn < .1 ? 'Under 0.1 kn' : sure(v, 'boat') ? kn(v) : `${v.kn.toFixed(1)} kn`, dim ? 'Your last drift' : 'Your real drift') + under;
-      if (barred(at) || !sure(v, 'boat')) { M.nums = mine; const x = crosses(u ? [u] : [], word); M.red = x.red; M.notes = x.note; M.warn = barred(at) ? 'No drift line inside Dana Point Harbor.' : 'The boat is barely moving, so the way it drifts can’t be called yet.'; }
+      if (barred(at) || !sure(v, 'boat')) { M.nums = mine; const x = crosses(u ? [u] : [], word); M.red = x.red; M.notes = x.note; M.also = x.also; M.warn = barred(at) ? 'No drift line inside Dana Point Harbor.' : 'The boat is barely moving, so the way it drifts can’t be called yet.'; }
       else {
-      const run = line(at, v, AHEAD), t = run.stop ? run.t : AHEAD, a = tidy(run.a), x = crosses(a.length || !u ? a : [u], word, edgesOf(at, v, t, 'boat')), rs = runs(a.length ? a : [u]); M.red = x.red; M.notes = x.note; if (run.stop) M.red.push({ txt: STOPS[run.stop](run.t) });
+      const run = line(at, v, AHEAD), t = run.stop ? run.t : AHEAD, a = tidy(run.a), x = crosses(a.length || !u ? a : [u], word, edgesOf(at, v, t, 'boat')), rs = runs(a.length ? a : [u]); M.red = x.red; M.notes = x.note; M.also = x.also; if (run.stop) M.red.push({ txt: STOPS[run.stop](run.t) });
       if (a.length > 1) { drawLine(at, v, t, 'boat', a, x, 5); D.endAt = { p: a[a.length - 1], at: past(v) }; tag(D.endAt.p, `${Math.round(t)} min`, '', D.endAt.at); }
       const back = thin(W.now).filter(q => W.seen - q.t <= 48e4).slice(0, -1).map(q => sample({ lat: q.lat, lon: q.lon, t: (q.t - W.seen) / 6e4 })); M.a = tidy([...(dim ? [] : back), ...a]); M.boat = 0;
       M.nums = mine + (dim ? '' : rs[0].k === 'unmapped' ? num('Depth only', 'rock isn’t mapped') : num(rs[1] ? `${cap(name(rs[0].k === 'rock'))} for ${Math.max(1, Math.round(rs[0].b))} min` : cap(name(rs[0].k === 'rock')), rs[1] ? `then ${rs[1].k === 'unmapped' ? 'not mapped' : name(rs[1].k === 'rock')}` : `next ${Math.round(t)} min`));
       if (!dim && t >= 1) M.say = `Corrected from your boat’s last ${Math.max(3, Math.min(10, Math.floor(min)))} minutes. In ${Math.round(t)} min you’re likely within about ${ft(side('boat', t))} of this line.`;
       const no = doubtSay(M.a); if (no) M.notes.push(no); M.fine = seasonSay(M, a); }
     }
-    if ((dim && !D.last) || s.st === 'wait') { const x = here ? crosses([sample({ lat: here.lat, lon: here.lon, t: 0 })], word) : null; if (x) { M.red = x.red; M.notes = x.note; }   // no line of its own yet: where the boat is, and what the first guess enters
+    if ((dim && !D.last) || s.st === 'wait') { const x = here ? crosses([sample({ lat: here.lat, lon: here.lon, t: 0 })], word) : null; if (x) { M.red = x.red; M.notes = x.note; M.also = x.also; }   // no line of its own yet: where the boat is, and what the first guess enters
     }
     guessSay(M);
     if (dim) { M.warn = s.future ? 'The phone’s clock changed. Waiting for a new GPS position.' : D.off ? `Location is off, so the app can’t see the boat. ${A.locBtn('drift')}` : s.st === 'rough' ? `The GPS is rough${D.acc ? ` (±${Math.round(D.acc)} m)` : ''}, so the line has stopped moving. It starts watching again when the GPS is better.` : `Lost the boat: no GPS for over a minute${D.last ? ', so the line has stopped moving' : ''}. It starts watching again by itself. Keep the app open and the screen on.`; M.dim = true; }
@@ -314,12 +314,12 @@ function attach(A) {
     return M;
   }
   function guessSay(M) {   // The first guess is on the map as long as this card is. It's a straight line, checked each time against the areas loaded by then. Once the boat has a line of its own the guess comes after it, not in red
-    const g = D.first; if (!g) return; const own = !!D.endAt, x = crosses([{ ...g.from, t: 0 }, { ...g.to, t: g.min }], own ? 'The first guess, the thin line,' : 'The first guess');
+    const g = D.first; if (!g) return; const own = !!D.endAt, at = i => ({ lat: g.from.lat + (g.to.lat - g.from.lat) * i / 120, lon: g.from.lon + (g.to.lon - g.from.lon) * i / 120, t: g.min * i / 120 }), x = crosses(Array.from({ length: 121 }, (_, i) => at(i)), own ? 'The first guess, the thin line,' : 'The first guess');
     for (const q of x.red) {
       if (q.area ? M.red.some(y => y.area === q.area) : M.red.some(y => y.txt === q.txt)) continue;
       if (own && q.area) M.notes.push(q.txt); else M.red.push({ ...q, atStart: false });
     }
-    for (const q of x.also) if (!M.notes.some(t => t.includes(q.name))) M.notes.push(q.txt);
+    for (const q of x.also) if (!(M.also || []).some(y => y.name === q.name)) M.notes.push(q.txt);
   }
   const AHEAD = 15, STEP = 250;
   function nextPass() {
@@ -331,7 +331,7 @@ function attach(A) {
     if (!fine) { D.goal = null; M.nums = num(moved, off ? 'of your last pass' : 'as your last pass'); M.warn = `That start would be ${!s || run.stop === 'harbor' ? 'inside Dana Point Harbor' : 'on land'}.`; return M; }
     const t = run.stop ? run.t : min, a = tidy(run.a), x = crosses(a, 'Next pass', edgesOf(s, v, t, 'boat')), here = W.now[W.now.length - 1], fresh = here && st !== 'lost' && now() - here.t < OLD * 1000, d = fresh ? far(here, s) : null, rock = runs(a).filter(q => q.k === 'rock').reduce((n, q) => n + q.b - q.a, 0), mapped = a.some(q => q.r != null);
     D.goal = { from: s, v, min: t, to: a[a.length - 1], n: all.length + 1 }; drawLine(s, v, t, 'boat', a, x, min > 20 ? 10 : 5); G.addLayer(dot(s)); if (!x.shut) tag(s, `Start pass ${all.length + 1}`, 'st', beside(v)); else M.row2 = btn('go-pass', 'Go to start', '', true) + btn('back', D.nextHand ? 'Back' : 'End drift'); tag(D.goal.to, `${Math.round(t)} min`, '', past(v));
-    M.a = a; M.red = [...mine, ...x.red]; M.notes = x.note; if (run.stop) M.red.push({ txt: STOPS[run.stop](run.t) });
+    M.a = a; M.red = [...mine, ...x.red]; M.notes = x.note; M.also = x.also; if (run.stop) M.red.push({ txt: STOPS[run.stop](run.t) });
     M.nums = num(d ? `${ft(d.ft)} ${comp(d.to)}` : '—', 'Start, from boat') + num(moved, off ? 'of your last pass' : 'as your last pass') + (mapped ? num(`${Math.round(rock)} of ${Math.round(t)} min`, 'over rock') : num('Depth only', 'rock isn’t mapped'));
     if (D.going && W.state(now()).st === 'wait' && here && far(here, s).ft < 600) M.warn = 'Watching the boat. After 3 minutes in neutral the line comes from this pass.';
     else if (M.lost) M.warn = 'No GPS, so how far off the start is can’t be said.';
@@ -347,7 +347,7 @@ function attach(A) {
       D.watch.ahead = D.watch.seen; D.kept = 0;
     }
     G.clearLayers(); const s = D.watch ? D.watch.state(now()) : null;
-    if (s) { const W = D.watch, last = W.passes[W.passes.length - 1];
+    if (s) { const W = D.watch, last = W.passes[W.passes.length - 1]; if (s.st === 'wait' || s.st === 'engine') D.last = null;   // whichever card is up: that line is over
       if (D.mode === 'live' && s.st === 'engine' && last && last[0].t !== D.used) { D.mode = 'next'; D.pass = last; D.used = last[0].t; D.over = 0; D.nextHand = false; D.last = null; D.first = null; frameSoon(); }   // the engine ended the drift: the next pass sets itself up
       else if (D.mode === 'next' && s.st === 'drift' && W.now[0].t !== D.used) { D.mode = 'live'; D.routeOver = null; if (D.goal) D.first = D.goal; frameSoon();   // drifting again: the line comes back by itself, and the trip to its start is over
         if (ours() && far(s.at, D.nav).ft < 1500) { A.stopNav(); if (card.hidden && document.body.dataset.sec === 'map' && !document.querySelector('body > :is(.card, #logForm, #fbForm):not([hidden])')) { raise(); return; } } }
