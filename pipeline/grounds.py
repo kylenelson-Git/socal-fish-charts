@@ -35,7 +35,7 @@ G = [  # kelp: box = [lat0, lon0, lat1, lon1]
     dict(n='Off Mission Beach', k='sand', lat=32.775, lon=-117.274, fish=H, note='sand in about 70 ft'),
     dict(n='Silver Strand', k='sand', lat=32.630, lon=-117.175, fish=H, note='sand in about 60 ft'),
     dict(n='Imperial Beach flats', k='sand', lat=32.590, lon=-117.165, fish=H, note='sand in about 55 ft'),
-    dict(n='Zuñiga Shoal', k='sand', lat=32.6770, lon=-117.2253, fish=H, note='the shoal just outside the San Diego Bay entrance, about 28 ft (kept at the shoal by the owner, Dec 10)'),
+    dict(n='Zuñiga Shoal', k='sand', lat=32.6770, lon=-117.2253, fish=H, note='the shoal just outside the San Diego Bay entrance, about 28 ft'),
     dict(n='Doheny and Capistrano Beach flats', k='sand', lat=33.4365, lon=-117.6805, fish=H, note='sand in about 60 ft off Doheny State Beach'),
     dict(n='Oceanside and Carlsbad flats', k='sand', lat=33.1710, lon=-117.3870, fish=H, note='sand in about 57 ft between Oceanside and Carlsbad'),
     dict(n='Huntington Flats', k='sand', lat=33.6300, lon=-118.0160, fish=H, note='sand in about 60 ft off Huntington Beach'),
@@ -46,7 +46,7 @@ G = [  # kelp: box = [lat0, lon0, lat1, lon1]
     dict(n='Hidden Anchorage', k='bay', lat=32.7712, lon=-117.2209, fish=['Spotted bay bass']),
     dict(n='De Anza Cove', k='bay', lat=32.7953, lon=-117.2125, fish=B),
     dict(n='Americas Cup Harbor and Shelter Island', k='bay', lat=32.7214, lon=-117.2250, fish=B),
-    dict(n='Crown Cove', k='bay', lat=32.6370, lon=-117.1310, fish=B + ['Bonefish'], note='bay side of the Silver Strand, about 6 ft (moved east off the Strand, Dec 10)'),
+    dict(n='Crown Cove', k='bay', lat=32.6370, lon=-117.1310, fish=B + ['Bonefish'], note='bay side of the Silver Strand, about 6 ft'),
     dict(n='Dana Cove', k='bay', lat=33.4623, lon=-117.7048, fish=['Spotted bay bass']),
 ]
 def _off(lat, lon, brg, nm): return lat + nm * math.cos(math.radians(brg)) / 60, lon + nm * math.sin(math.radians(brg)) / (60 * math.cos(math.radians(lat)))
@@ -77,7 +77,7 @@ for g in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
     at = _mpa(g['lat'], g['lon'])
     assert (at['name'] if at else None) == g.get('mpa'), f"{g['n']}: mpa must name the limited-take area its centre is in, and only that"
     assert all(f in v for f, how in g.get('how', {}).items() if how in ('bonus', 'rare') for v in [sum(g['for'].values(), [])]) and set(g.get('how', {}).values()) <= {'bonus', 'rare'}, f"{g['n']}: how names a fish of its own, bonus or rare"
-    KNOWN.append({k: g[k] for k in ('n', 'lat', 'lon', 'r', 'for', 'conf', 'mpa', 'how', 'src') if k in g})
-json.dump({'v': 1, 'built': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'), 'source': 'Names and bay positions: USGS Geographic Names. Fish lists and the list itself: approved by the owner, Dec 9, 2026. Kelp is placed by the app from its satellite kelp map.', 'grounds': G, 'known': KNOWN},
+    KNOWN.append({k: g[k] for k in ('n', 'lat', 'lon', 'r', 'for', 'conf', 'mpa', 'how') if k in g})   # src, the working notes on how each was placed, stays in known_grounds.json: the app never shows it
+json.dump({'v': 1, 'built': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'), 'source': 'Names and bay positions: USGS Geographic Names. Kelp is placed by the app from its satellite kelp map.', 'grounds': G, 'known': KNOWN},
           open('web/data/grounds.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 print(len(G), 'grounds;', len(KNOWN), 'known grounds:', ', '.join(g['n'] for g in KNOWN))
