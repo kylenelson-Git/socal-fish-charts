@@ -117,8 +117,8 @@ const store = {
 // Has a home port been picked? A pick that couldn't be stored holds until the app closes, or Home would ask again every time it opens (Dec 28)
 let portPicked = false;
 const portSet = () => portPicked || !!store.get('portSet', 0);
-const portKeep = () => { portPicked = true; store.set('portSet', 1);   // then, once the new port is in the settings: did both fit?
-  setTimeout(() => { if (save() && store.get('portSet', 0)) return;
+const portKeep = () => { portPicked = true; store.set('portSet', 1);   // then, once the new port is in the settings: are both stored? (A save that failed over another setting doesn't count: the port can be there from before)
+  setTimeout(() => { save(); if ((store.get('state', null) || {}).port === S.port && store.get('portSet', 0)) return;
     try { localStorage.removeItem('sfc.portSet'); } catch (e) { /* private mode */ }   // "picked" without the port itself would open on another harbor and not ask
     toast('⚠️ This phone couldn’t save your port: its storage for the app may be full. The app will ask again the next time you open it.', 9000); }, 60); };
 // v0.18.4: marks, routes and tracks are the user's own data: a failed save is said out loud, and nothing is ever dropped to make room

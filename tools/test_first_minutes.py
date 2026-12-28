@@ -40,6 +40,10 @@ async def main():
             await pg.reload(wait_until="domcontentloaded"); await ready(pg); s = await look(pg); check(f"{tag}_opened_again", s["asks"] if tag != "room" else (not s["asks"] and s["port"] == name), s)
             check(f"{tag}_no_page_errors", not pg.errs, pg.errs); await ctx.close()
 
+        # a port saved earlier, then a phone too full for the other settings: picking the same port again is no news, and it isn't asked for at the next opening
+        ctx, pg = await phone(); await ready(pg); s = await pick(pg, 3); name = s["port"]; await pg.evaluate(FULL % "k === 'sfc.state'"); await pg.evaluate("document.querySelector('#toast').hidden = true; document.querySelector('#portBtn').click()"); await pg.wait_for_timeout(300); s = await pick(pg, 3)
+        check("saved_before_no_false_warning", s["port"] == name and "couldn’t save" not in s["said"], [name, s]); await pg.reload(wait_until="domcontentloaded"); await ready(pg); s = await look(pg); check("saved_before_not_asked_again", not s["asks"] and s["port"] == name, [name, s]); await ctx.close()
+
         # the harbor the app already stands on, on a new phone with room: kept, and no warning
         ctx, pg = await phone(); await ready(pg); at = await pg.evaluate("document.querySelector(`#portList button[data-i='${sfcT.S.port}']`).firstChild.textContent"); await pg.evaluate("document.querySelector(`#portList button[data-i='${sfcT.S.port}']`).click()"); await pg.wait_for_timeout(500); s = await look(pg)
         check("the_same_harbor_is_kept_without_a_warning", not s["asks"] and s["port"] == at and "couldn’t save" not in s["said"], [at, s]); await pg.reload(wait_until="domcontentloaded"); await ready(pg); s = await look(pg); check("the_same_harbor_isnt_asked_again", not s["asks"] and s["port"] == at, s); await ctx.close()
