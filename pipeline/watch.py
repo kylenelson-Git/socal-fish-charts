@@ -184,6 +184,16 @@ def copied(env):
         except (OSError, ValueError): return {}
 
 
+def open_stamps(env, now):
+    """Once the public files are closed: the time file that stays public, for when builds ran, also when one couldn't be saved. None while they are open; {}: unreadable."""
+    if env.get("SFC_LAST") != "private": return None
+    try:
+        status, raw = lanes.get(f"{lanes.live_base({**env, 'SFC_LIVE_BASE': ''})}data/stamps.json?t={int(now.timestamp())}", tries=2, timeout=20)
+        d = json.loads(raw) if status == 200 else {}
+        return d if isinstance(d, dict) else {}
+    except Exception: return {}  # noqa: BLE001
+
+
 def saves(api, repo):
     """The last tries at saving the paid app's private copy, newest first, up to the newest that worked: [{"ok", "at"}]. None: can't be read.
     From GitHub's own list of this repository's builds (daily.yml's job SAVE_JOB). A build without that job, or cut off, isn't a try."""
@@ -210,20 +220,27 @@ def assess(now, files):
         if (ref - t).total_seconds() / 3600 > (limit or SOURCES[key]["limit"]): bad[key] = t; ok.discard(key)
         else: ok.add(key)
 
-    # the paid app's private copy: out when it's old, by its own word (or, not asked, by the last save that worked: builds that never try to save aren't
-    # failures), or once two tries in a row have failed, since the last that worked (or the oldest failure seen)
-    copy, tried = files.get("copy"), files.get("saves") or []
-    held = when(copy.get("saved")) if isinstance(copy, dict) else None
-    judge("copy", held or next((when(x["at"]) for x in tried if x["ok"]), None))
+    stamps = lanes.read_stamps(json.dumps(files.get("stamps")), now)
+    built = when((stamps or {}).get("built"))
+    if built is None: return {"site": None}, set(), {}
+    # the paid app's private copy, by its own word, as old as its build (or, not asked, by the last save that worked: a build that never tries to save
+    # isn't a failed one). It can't be newer than the last build, so an old one is only news when there has been a build since. Also out once two tries in a
+    # row have failed, since the last that worked (or the oldest failure seen).
+    copy, tried, closed = files.get("copy"), files.get("saves") or [], files.get("open") is not None
+    held = min((t for t in (when(copy.get("saved")), when(copy.get("built"))) if t), default=None) if isinstance(copy, dict) and when(copy.get("saved")) else None
+    old = held or (next((when(x["at"]) for x in tried if x["ok"]), None) if files.get("saving") else None)
+    last = when((lanes.read_stamps(json.dumps(files["open"]), now) or {}).get("built")) if closed else built
+    judge("copy", old)
+    if old is None and tried and tried[0]["ok"]: ok.add("copy")
+    if "copy" in bad and (last is None or last - old <= dt.timedelta(hours=1)): del bad["copy"]
+    elif "copy" in bad and closed: return bad, set(), {}   # (builds go on, and all else here is read from that old copy)
     if tried and not tried[0]["ok"]:
         ok.discard("copy")
         if len(tried) > 1 and not tried[1]["ok"]: bad["copy"] = held or when(tried[-1]["at"])
-
-    stamps = lanes.read_stamps(json.dumps(files.get("stamps")), now)
-    built = when((stamps or {}).get("built"))
-    if built is None: return {"site": None, **bad}, set(), {}
+    copy = bad.pop("copy", None) if "copy" in bad else False   # (said beside the others, not when the site itself is out)
     judge("site", built)
     if "site" in bad: return bad, set(), {}
+    if copy is not False: bad["copy"] = copy
     judge("timer", when(stamps.get("timer")))
 
     # what each build stamps: a file it left out is missing from the app
@@ -476,15 +493,18 @@ def main(argv=sys.argv[1:], env=os.environ):
         return 0
     repo = env["GITHUB_REPOSITORY"]; api, owner = github(env["GITHUB_TOKEN"]), repo.split("/")[0]
     if cmd == "trial": return trial(api, repo, owner, now)
-    read = lambda t: {**fetch(last_copy(env), now=t), "saves": saves(api, repo), "copy": copied(env)}
+    saving = env.get("SFC_PRIVATE_COPY") == "1" or env.get("SFC_LAST") == "private"
+    read = lambda t: {**fetch(last_copy(env), now=t), "saves": saves(api, repo), "copy": copied(env), "open": open_stamps(env, t), "saving": saving}
     def again(): time.sleep(AGAIN_S); t = dt.datetime.now(dt.timezone.utc); return t, read(t)
     files = read(now); code = tell(now, files, api, repo, owner, again)
-    # saving is on and nobody could see it stop: a red run, which GitHub emails, once a day
-    if env.get("SFC_PRIVATE_COPY") == "1" and files["saves"] is None and now.hour == lanes.ALERT_HOUR_UTC: print("::error::Whether the private copy is being saved can't be seen (above). Tell Claude today."); return 1
-    if now.hour == lanes.ALERT_HOUR_UTC and files["copy"] == {}: print("::error::The paid app's private copy can't be read, so its age isn't known. Tell Claude today."); return 1
+    # saving is on and nobody could see it stop: a red run, which GitHub emails, once a day (GitHub starts a run up to a few hours late)
+    daily = lanes.ALERT_HOUR_UTC <= now.hour < lanes.ALERT_HOUR_UTC + 3
+    if env.get("SFC_PRIVATE_COPY") == "1" and files["saves"] is None and daily: print("::error::Whether the private copy is being saved can't be seen (above). Tell Claude today."); return 1
+    if daily and files["copy"] == {}: time.sleep(60); last_copy(env); files["copy"] = copied(env)   # (a storage out for a moment is no news)
+    if daily and files["copy"] == {}: print("::error::The paid app's private copy can't be read, so its age isn't known. Tell Claude today."); return 1
     # a build that couldn't read its past days, kelp or accuracy scores goes on with the last ones; for an hour that is fine, for a day somebody has to look
     carried = (files["copy"] or {}).get("carried"); long = [k for k, t in (carried if isinstance(carried, dict) else {}).items() if k in KEPT and (when(t) or now) < now - dt.timedelta(hours=24)]
-    if now.hour == lanes.ALERT_HOUR_UTC and long: print(f"::error::For more than a day no build could read this, so the paid app goes on with an older copy: {', '.join(KEPT[k] for k in long)}. Tell Claude today."); return 1
+    if daily and long: print(f"::error::For more than a day no build could read this, so the paid app goes on with an older copy: {', '.join(KEPT[k] for k in long)}. Tell Claude today."); return 1
     return code
 
 

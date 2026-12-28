@@ -87,7 +87,7 @@ caught up. If the old `feeds-` and `buoys-` caches are still there (step 7 not f
 - While the files are open, a storage that is out or a missing key turns no run red but the watcher's; closed, a log or kelp that isn't kept does.
 - The deploy doesn't wait for the private save, so a storage that is out never makes builds repeat (each one asks NOAA again). When builds ran is read from the public time file, also then, so
   the timer doesn't start the full build again and again; what wasn't saved comes with the next one (hourly files within the hour, the chart within 3 hours). Two failed saves in a row: `watch.py` says so. It also looks at
-  the copy's own age, from 3 hours on, because a save that was skipped or cut off isn't a failed one. How old each feed in it is, is judged one by one, as on the site today.
+  the copy's own age, from 3 hours on while builds go on (by the public time file), because a save that was skipped or cut off isn't a failed one. How old each feed in it is, is judged one by one, as on the site today.
 - Past days, kelp or accuracy scores that a build couldn't read (the storage refused for a moment): the save goes on with the last ones (`private_copy.py save --carry`), says so in the log and in the list (`carried`). When the last list can't be
   read either, nothing is saved, so the last whole copy stays. After a day of it the watcher ends red.
 - The key that may write is only on a machine where nothing is installed. The machine that builds has the read-only key, in three steps, two of them before anything is installed.

@@ -495,10 +495,11 @@ check('J15. saving is on and the builds can\'t be read: the run fails once a day
 ran, bases = [], []
 def private(env, code=0):
     ran.clear(); bases.clear(); real = watch.subprocess.run; watch.fetch = lambda base, now=None, **k: bases.append((base, len(ran))) or good(now); watch.github, sl = (lambda token, **k: lambda m, path, b=None: []), watch.time.sleep
+    watch.open_stamps, was_ = (lambda env, now: good(now)['stamps'] if env.get('SFC_LAST') else None), watch.open_stamps
     watch.subprocess.run, watch.time.sleep = (lambda cmd, **k: ran.append((cmd, k)) or type('R', (), {'returncode': code})()), lambda s: None
     try:
         with contextlib.redirect_stdout(io.StringIO()): return watch.main(['tell'], {'GITHUB_TOKEN': 't', 'GITHUB_REPOSITORY': 'o/r', **env})
-    finally: watch.subprocess.run, watch.fetch, watch.github, watch.time.sleep = real, fetched, held_, sl
+    finally: watch.subprocess.run, watch.fetch, watch.github, watch.time.sleep, watch.open_stamps = real, fetched, held_, sl, was_
 private({}); check('K1. as it is today: the live site is looked at, and nothing else runs', not ran and bases == [('https://o.github.io/r/', 0)], (ran, bases))
 private({'SFC_LIVE_BASE': 'file:///tmp/made-up-last/', 'SFC_LAST': 'private', 'PRIVATE_SECRET': 's'}); check('K2. once the public files are closed: our private storage is asked first, then the folder it filled is looked at', len(ran) == 1 and ran[0][0][1:4] == [os.path.join(watch.HERE, '..', 'tools', 'private_copy.py'), 'pull', '/tmp/made-up-last/'] and bases == [('file:///tmp/made-up-last/', 1)], (ran, bases))
 o = io.StringIO()
@@ -511,7 +512,7 @@ check('J12. one message, as for any stopped source', [m[0] for m in hub.mail] ==
 
 # GPT's job 61, point 2: saves that are skipped or cut off aren't failures, so the copy's own age is looked at too
 def aged(saved, *kinds, **over):
-    f = {**good(), 'copy': saved, **over, 'saves': watch.saves(runs(*kinds), 'o/r') if kinds else []}
+    f = {**good(), 'copy': saved, 'saving': True, **over, 'saves': watch.saves(runs(*kinds), 'o/r') if kinds else []}
     return watch.assess(NOW, f)
 b, ok, how = aged({'saved': ago(4)}, 'off', 'cut', 'cut', 'off')
 check('L1. builds go on and none of them saves: the copy\'s own age says it, without a failed save', b == {'copy': NOW - dt.timedelta(hours=4)} and 'copy' not in ok, (b, ok))
@@ -520,29 +521,35 @@ b, ok, _ = aged({'saved': ago(1)}, 'failed', 'saved'); check('L3. one failed sav
 b, _, _ = aged({'saved': ago(1.2)}, 'failed', 'failed', 'saved'); check('L4. two failed ones still are, since the copy that is there', b == {'copy': NOW - dt.timedelta(hours=1.2)}, b)
 b, ok, _ = aged(None, 'off', 'off', 'cut', 'off', 'off', 'off', 'saved'); check('L5. the storage isn\'t asked (no key yet): the age of the last save that worked', set(b) == {'copy'} and 'copy' not in ok, (b, ok))
 for n, c in (('nothing', {}), ('no time', {'saved': 'soon'}), ('a time to come', {'saved': ago(-9)}), ('another shape', [1])): check(f'L6. the storage says {n}: not judged by it', 'copy' not in aged(c)[0] and 'copy' not in aged(c)[1], aged(c))
-b, _, _ = aged({'saved': ago(6)}, stamps={**good()['stamps'], 'built': ago(6)}); check('L7. closed, the copy is all there is to look at: both are said when it\'s old', set(b) == {'site', 'copy'}, b)
+was = {**good()['stamps'], 'built': ago(6)}; b, _, _ = aged({'saved': ago(6)}, stamps=was); check('L7. no build for hours: the site is said, and the copy, which can\'t be newer than the last build, isn\'t', set(b) == {'site'}, b)
+b, _, _ = aged({'saved': ago(6)}, stamps=was, open=good()['stamps']); check('L7b. closed, all there is to look at is the copy: builds go on by the public time file, so it is the copy that stopped, and not the site or what is in the copy', b == {'copy': NOW - dt.timedelta(hours=6)}, b)
+b, _, _ = aged({'saved': ago(6)}, stamps=was, open=was); check('L7c. closed, and no build for hours: the site', set(b) == {'site'}, b)
+b, ok, _ = aged({'saved': ago(4.4)}, stamps={**good()['stamps'], 'built': ago(4.5)}); check('L7d. builds held up for over 4 hours by a release: nothing is said of the copy, and it isn\'t called working', 'copy' not in b and 'copy' not in ok, (b, ok))
+b, _, _ = aged({'saved': ago(.2), 'built': ago(8)}); check('L7e. an old build saved only now, by hand: as old as the build', b == {'copy': NOW - dt.timedelta(hours=8)}, b)
+b, ok, _ = aged(None, 'off', 'off', 'off', 'off', 'off', 'off', 'off', 'saved', saving=False); check('L5b. saving was switched off on purpose: no message about it', 'copy' not in b, b)
 f = good(); f['stamps']['feeds']['chart'] = ago(40); b, ok, _ = watch.assess(NOW, {**f, 'copy': {'saved': ago(.2)}})
 check('L8. a copy saved minutes ago with a chart from two days back: the chart is said, the copy isn\'t', 'chart' in b and 'copy' in ok, (b, ok))
 def looks(env, saved=None, hour=15, code=0):
     """One run with a made-up private_copy.py: (its return code, what it printed, what was asked of it)."""
-    ran.clear(); real, realrun = watch.dt, watch.subprocess.run; watch.fetch, watch.github = (lambda base, now=None, **k: good(now)), (lambda token, **k: lambda m, path, b=None: runs('saved')(m, path) if '/actions/' in path else [])
+    ran.clear(); real, realrun = watch.dt, watch.subprocess.run; watch.fetch, watch.github = (lambda base, now=None, **k: good(now)), (lambda token, **k: lambda m, path, b=None: {'jobs': [{'name': watch.SAVE_JOB, 'completed_at': f'2026-12-24T{hour - 1:02d}:50:00Z', 'conclusion': 'success', 'steps': [{'name': watch.SAVED, 'conclusion': 'success'}]}]} if path.endswith('jobs?per_page=50') else runs('saved')(m, path) if '/actions/' in path else [])
     class At(dt.datetime):
         @classmethod
         def now(cls, tz=None): return dt.datetime(2026, 12, 24, hour, 20, tzinfo=dt.timezone.utc)
     def pulls(cmd, **k):
-        ran.append(cmd)
-        if saved is not None: os.makedirs(cmd[3], exist_ok=True); open(os.path.join(cmd[3], 'whole.json'), 'w').write(json.dumps(saved))
+        ran.append(cmd); mine = saved[min(len(ran), len(saved)) - 1] if isinstance(saved, list) else saved
+        if mine is not None: os.makedirs(cmd[3], exist_ok=True); open(os.path.join(cmd[3], 'whole.json'), 'w').write(json.dumps(mine))
         return type('R', (), {'returncode': code})()
     watch.dt = type('D', (), {**{k: getattr(dt, k) for k in ('timedelta', 'timezone', 'date', 'time')}, 'datetime': At}); watch.subprocess.run, sl, watch.time.sleep = pulls, watch.time.sleep, lambda s: None; o = io.StringIO()
     try:
         with contextlib.redirect_stdout(o): return watch.main(['tell'], {'GITHUB_TOKEN': 't', 'GITHUB_REPOSITORY': 'o/r', **env}), o.getvalue(), list(ran)
     finally: watch.fetch, watch.github, watch.dt, watch.subprocess.run, watch.time.sleep = fetched, held_, real, realrun, sl
-ON = {'SFC_PRIVATE_COPY': '1', 'PRIVATE_SECRET': 's'}; NEW = {'saved': '2026-12-24T15:00:00Z'}
+ON = {'SFC_PRIVATE_COPY': '1', 'PRIVATE_SECRET': 's'}; NEW = {'saved': '2026-12-24T15:40:00Z'}
 rc, out, asked = looks(ON, NEW); check('L9. the files still public, saving on and a key there: our storage is asked for its own time', rc == 0 and len(asked) == 1 and asked[0][2] == 'pull' and asked[0][4:] == ['--only', 'stamps'] and 'ok      The paid app' in out, (rc, out, asked))
 check('L10. no key, or saving off: it isn\'t', not looks({'SFC_PRIVATE_COPY': '1'})[2] and not looks({'PRIVATE_SECRET': 's'})[2])
-rc, out, _ = looks(ON, None, code=1); check('L11. the storage can\'t be read: a red run once a day, not each time', (rc, looks(ON, None, 18, 1)[0]) == (1, 0) and '::error::' in out, (rc, out))
+rc, out, _ = looks(ON, None, code=1); check('L11. the storage can\'t be read: a red run once a day, not each time', (rc, looks(ON, None, 17, 1)[0], looks(ON, None, 18, 1)[0]) == (1, 1, 0) and 'so its age isn\'t known' in out.split('::error::')[-1], (rc, out))
+rc, out, asked = looks(ON, [None, NEW]); check('L11b. it answers at a second try: no red run', rc == 0 and len(asked) == 2 and '::error::' not in out, (rc, out, asked))
 old = {**NEW, 'carried': {'kelp': '2026-12-23T09:00:00Z', 'past': '2026-12-24T14:00:00Z'}}; rc, out, _ = looks(ON, old)
-check('L12. kelp carried from an older build for more than a day: a red run once a day that names it; for an hour, nothing', (rc, looks(ON, old, 17)[0]) == (1, 0) and 'kelp' in out.split('::error::')[-1] and 'past' not in out.split('::error::')[-1] and looks(ON, {**NEW, 'carried': {'past': '2026-12-24T14:00:00Z'}})[0] == 0, (rc, out))
+check('L12. kelp carried from an older build for more than a day: a red run once a day that names it; for an hour, nothing', (rc, looks(ON, old, 18)[0]) == (1, 0) and 'kelp' in out.split('::error::')[-1] and 'past' not in out.split('::error::')[-1] and looks(ON, {**NEW, 'carried': {'past': '2026-12-24T14:00:00Z'}})[0] == 0, (rc, out))
 
 # ---- I
 w = open(os.path.join(ROOT, '.github', 'workflows', 'data-timer-check.yml')).read()

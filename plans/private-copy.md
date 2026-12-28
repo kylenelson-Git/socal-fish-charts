@@ -14,6 +14,7 @@ State: built and tested here with made-up storage. **Not connected**: nothing ru
 - An older build never replaces a newer one. Files no longer named by this list or the one before go once they're 3 hours old.
 - It asks nothing of NOAA, NASA or anyone else, and nothing of our own site.
 - Past days, kelp and the accuracy scores come to a build from a branch or a cache that it may fail to read for an hour. The free app then goes without; the private copy goes on with the last ones (`--carry`), and its list says since when.
+  To take one of the three out of the app on purpose, take its name out of `--carry` in the same change; else the last one stays.
 - The free app doesn't depend on it: a failed save changes nothing there.
 
 ## Connecting it (changes for the release, each in a workflow)
@@ -46,5 +47,5 @@ State: built and tested here with made-up storage. **Not connected**: nothing ru
 - While the free app is open, its public files hold the same data. Part 3 closes them.
 - When the free app's site is off, builds started by the outside timer stop (they take the rest of the data from that site); GitHub's own timer still
   starts full builds. Part 3 moves those reads to the private copy.
-- `watch.py` looks back a few hours of builds, and says so when two tries in a row have failed or the last good save is over 3 hours old. Were no save at all in the last 40 builds, that way would see nothing: with the read-only
+- `watch.py` looks back a few hours of builds, and says so when two tries in a row have failed or the last good save is over 3 hours old while builds go on. Were no save at all in the last 40 builds, that way would see nothing: with the read-only
   key (step 2 of `plans/closing-public-files.md`, best made together with this one) it asks the storage itself, `python3 tools/private_copy.py pull FOLDER --only stamps`, and needs no list of builds.
