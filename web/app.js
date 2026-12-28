@@ -12778,17 +12778,17 @@ async function load({ refresh = false, automatic = false, again = null } = {}) {
   harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); renderAlerts(); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
   if (!D) try { renderAlerts(); } catch (e) { console.error(e); }   // a warning saved on the phone leads from the start
   const slow = setTimeout(() => { if (!refresh && !D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
-  const n = ++chartN, ask = again || chartFirst(); let kept = false, mine = false, c = null; ask.catch(() => {});
+  const n = ++chartN, ask = again || chartFirst(); let kept = false, mine = false, drew = false, c = null; ask.catch(() => {});
   try {
     let a = again ? null : await chartSaved(); kept = !!a; mine = kept && !D; if (mine) chartAsking = chartDue = true;   // a saved chart shows at once, and the site's newest takes its place when it comes (below)
     if (!a) try { c = await ask.then(chartFrom); a = c.j; } catch (e) { if (!e.no) throw e; }   // (not included: the person's own things, the charts, tides and warnings go on without it)
     const b = await harbors;
     if (!a && !CH) await soon(chartAlone(), 4000);   // (4 seconds at most: a later one is drawn when it comes)
     if (D) {   // another load got through first: this one's answer counts like any later one
-      const was = c && chartNew(c); if (kept) chartCheck(ask, n); return { fresh: !!was && was.fresh };
+      const was = c && chartNew(c); if (kept) chartCheck(ask, n); else if (c && c.saved) chartLater(n, 0); return { fresh: !!was && was.fresh };
     }
     if (a) {
-      setChart(a); D = a; creditWater(); copyYears(); temp = withBaja(chartTemp(D)); chlNow = chlAge = null;
+      drew = true; setChart(a); D = a; creditWater(); copyYears(); temp = withBaja(chartTemp(D)); chlNow = chlAge = null;
       if (c && c.at) chartOkAt = c.at;
       if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') { S.ov = 'temp'; ovBack = kept; }   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     }
@@ -12800,7 +12800,7 @@ async function load({ refresh = false, automatic = false, again = null } = {}) {
     document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
     if (kept) chartCheck(ask, n); else { chartIn(); if (c && c.saved) { chartDue = true; chartLater(n, 0); } }
   } catch (e) {
-    console.error(e); if (mine) chartAsking = chartDue = false; if (mine && document.body.dataset.ready !== '1') { clearTimeout(slow); D = null; return load({ refresh, automatic, again: ask }); }
+    console.error(e); if (mine && (drew || !D)) chartAsking = chartDue = false; if (mine && document.body.dataset.ready !== '1') { clearTimeout(slow); D = null; return load({ refresh, automatic, again: ask }); }
     chartIn(); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
     retry = !D && !noSea();
     loadBad = true; wetGo();

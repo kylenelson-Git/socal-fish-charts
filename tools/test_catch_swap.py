@@ -60,5 +60,12 @@ async def main():
         SWAP['data/app.json'] = chart(old); HOLD.clear(); await pg.evaluate("document.querySelector('[data-refresh]').click()"); await until(pg, 'sfcT.chart().okAt > 0', 10); await asyncio.sleep(1); k = await pg.evaluate('sfcT.chart()'); held = await pg.evaluate(built(old))
         check('11a the past day stays on the map', day == 2 and k['day'] == 2 and held, [day, k, held]); a = await half(pg); await until(pg, FULL, 20); await pg.evaluate('sfcT.layers.day(null)'); up = await until(pg, built(new), 6); await asyncio.sleep(2.5); z = await pg.evaluate(LOGS); k2 = await pg.evaluate('sfcT.chart()')
         check('11b the catch gets the newest chart’s temperature', up and f(a) is not None and abs(f(z) - f(a) - 3) < .3, [up, brief(a), brief(z)]); check('11c the last check’s time doesn’t go back', k2['okAt'] >= k['okAt'] > 0, [k, k2]); check('11 no errors', not pg.errs, pg.errs); await c.close()
+        # 12. Refresh before anything shows starts a second opening, and that one fails while the first one's chart is up
+        c, pg, gate = await go(9); gate.set(); await pg.evaluate("navigator.serviceWorker.getRegistrations().then(l => Promise.all(l.map(r => r.unregister()))).then(() => 1)"); ports = []
+        async def harbors(r):
+            ports.append(1); n = len(ports); await asyncio.sleep(1.5 if n == 1 else 3); await (r.continue_() if n == 1 else r.abort())
+        await c.route(lambda u: 'data/spots.json' in u, harbors); await pg.goto(http_, wait_until='commit'); await until(pg, '!!window.sfcT && !sfcT.D', 5); await pg.evaluate("document.querySelector('[data-refresh]').click()")
+        await until(pg, ready, 5); await asyncio.sleep(3); early = await pg.evaluate(built(old)); a = await half(pg); early = early and await pg.evaluate(built(old)); up = await until(pg, built(new), 25); await until(pg, FULL, 20); await asyncio.sleep(2.5); z = await pg.evaluate(LOGS)
+        check('12 a catch logged after that gets the newest chart’s temperature', len(ports) >= 2 and early and up and f(a) is not None and abs(f(z) - f(a) - 3) < .3, [len(ports), early, up, brief(a), brief(z)]); await c.close()
     done()
 if __name__ == '__main__': asyncio.run(main())
