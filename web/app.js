@@ -313,8 +313,9 @@ const dmStr = (v, pos, neg, sp = ' ') => { const a = Math.abs(v); let d = Math.f
 const gps = ll => `${dmStr(ll.lat, 'N', 'S')} · ${dmStr(ll.lng, 'E', 'W')}`;
 const bottomFiles = {};
 function b3dFit() {   // in the short card the 3-D button waits under More where the row has no room for it: a narrow phone, one held sideways, larger text
-  const b = $('#b3dReadout'); if (!b) return; b.classList.remove('xb');
-  b.classList.toggle('xb', innerWidth < 360 || [...b.parentElement.querySelectorAll('button')].some(e => e.scrollWidth > e.clientWidth || (e.offsetWidth && e.offsetWidth < 44)));   // (44: what a thumb needs)
+  const b = $('#b3dReadout'), row = b && b.parentElement; if (!b) return; b.classList.remove('xb'); row.classList.remove('snug');
+  const full = () => [...row.querySelectorAll('button')].some(e => e.scrollWidth > e.clientWidth || (e.offsetWidth && e.offsetWidth < 44));   // (44: what a thumb needs)
+  b.classList.toggle('xb', innerWidth < 360 || full()); row.classList.toggle('snug', full());   // still no room without it: closer together, and on two lines if it must be
 }
 async function openBottom3D(latlng, name, source) {
   const menu = source === 'menu', id = menu ? 'b3dMenu' : 'b3dReadout', button = $('#' + id); if (!CFG.bottom3d || !button || button.disabled) return;
