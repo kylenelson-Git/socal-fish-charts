@@ -42,7 +42,7 @@ async def main():
         # 9. what counts as checked: from when the site's whole answer came, and only for the chart that is up
         LOOK = "(sfcT.chart ? sfcT.chart() : {})"; T = lambda: pg.evaluate('Date.now()')
         old, new = now(3), now(0.2); c, pg = await phone(http_, chart(old)); SWAP['data/app.json'] = chart(new); HOLD['data/app.json'] = 1.5; HALF['data/app.json'] = 4; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 5); await asyncio.sleep(2.5)
-        await pg.evaluate('sfcT.layers.day(2)'); d = (await pg.evaluate(SAY))['day']; await asyncio.sleep(5.5); s = await pg.evaluate(SAY); k = await pg.evaluate(LOOK)
+        await pg.evaluate("sfcT.home.go('map')"); await until(pg, "document.querySelector('#home').hidden", 5); await pg.evaluate('sfcT.layers.day(2)'); d = (await pg.evaluate(SAY))['day']; await asyncio.sleep(5.5); s = await pg.evaluate(SAY); k = await pg.evaluate(LOOK)
         check('9a a past day picked while the chart is half here stays', bool(d) and s['day'] == d and s['built'] == old, [d, s['day'], s['built']]); check('9b and the chart that’s up isn’t called checked for an answer that waits', k.get('okAt') == 0, k); here = await T()
         await asyncio.sleep(3); await pg.evaluate('sfcT.layers.day(null)'); await until(pg, built(new), 6); k = await pg.evaluate(LOOK); check('9c once up, it counts as checked from when it came, not from when it was put up', 0 < k.get('okAt', 0) <= here, [k, here]); await c.close()
         # it stops halfway: 15 seconds, then the lines may say it couldn't be checked

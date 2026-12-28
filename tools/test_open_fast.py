@@ -144,7 +144,7 @@ async def main():
 
         # 5. a past day picked while the answer is on its way
         old, new = now(3), now(0.2); c, pg = await phone(http_, chart(old)); SWAP['data/app.json'] = chart(new); HOLD['data/app.json'] = 5; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 5)
-        await pg.evaluate('sfcT.layers.day(2)'); d = (await pg.evaluate(SAY))['day']; await asyncio.sleep(6.5); s = await pg.evaluate(SAY)
+        await pg.evaluate("sfcT.home.go('map')"); await until(pg, "document.querySelector('#home').hidden", 5); await pg.evaluate('sfcT.layers.day(2)'); d = (await pg.evaluate(SAY))['day']; await asyncio.sleep(6.5); s = await pg.evaluate(SAY)
         check('5a a past day picked meanwhile stays', bool(d) and s['day'] == d and s['built'] == old, [d, s['day'], s['built']]); await pg.evaluate('sfcT.layers.day(null)')
         check('5b back on the latest, the site’s chart takes its place', await until(pg, built(new), 6), (await pg.evaluate(SAY))['built']); await c.close()
 

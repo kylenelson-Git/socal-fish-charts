@@ -6837,6 +6837,7 @@ $('#planSpeed').addEventListener('change', e => { if (!setSpeed(parseFloat(e.tar
 const planRun = () => {
   planBoatUI();
   if (tripConflict()) { invalidateTripPlan('Choose a fishing style and target that go together.'); return; }
+  chartUp();
   const id=++planRevision;
   return makePlan(id).catch(e => { if(id!==planRevision)return; console.error(e); invalidateTripPlan('Couldn’t make the plan just now. Try again in a minute.'); }); };
 $('#planGo').onclick = () => makeAndShow();
@@ -12379,6 +12380,9 @@ function chartFirst() {   // boot.js asked right after the first paint; if that 
 }
 const chartWater = c => JSON.stringify([c.temp15 || c.temp, c.brk, c.chl && c.chl.now, c.chl && c.chl.cbrk]);   // what a plan ranks on
 var ovBack = false;   // Water color was the saved view, and the kept chart has none: back to it with a chart that has
+let chartWaits = null;   // the newest chart, here while a past day is on the map
+const chartUp = () => { const c = chartWaits; chartWaits = null; if (c && D) try { chartNew(c); } catch (e) { console.error(e); } };   // a plan is made on the newest
+const noChart = () => { D = temp = depth = chlNow = chlAge = null; };   // it couldn't be drawn
 let chartN = 0, chartSeen = 0;   // chartN: each asking has a number, and only the last one asks again; chartSeen: when the newest chart that has come was built (a past day can hold it back)
 async function load(again) {   // again: the site's answer, waited for after all because the saved chart couldn't be drawn
   const harbors = pullWhole('data/spots.json').then(r => r.json());
@@ -12390,7 +12394,7 @@ async function load(again) {   // again: the site's answer, waited for after all
     let a = again ? null : await chartSaved(); kept = !!a; mine = kept && !D; if (mine) chartAsking = chartDue = true;   // a saved chart shows at once, and the site's newest takes its place when it comes (below)
     if (!a) { c = await ask.then(chartFrom); a = c.j; }
     const b = await harbors;
-    if (D) { if (c) chartNew(c); if (kept) chartCheck(ask, n); else if (c.saved) chartLater(n, 0); return; }   // another opening got through first (Refresh was tapped before anything showed): this one's answer counts like any later one
+    if (D) { if (kept) chartCheck(ask, n); else if (chartNew(c).again) chartLater(n, 0); return; }   // another opening got through first (Refresh was tapped before anything showed): this one's answer counts like any later one
     if (c && c.at) chartOkAt = c.at;
     drew = true; D = a; SP = b; G = D.grid; creditWater(); copyYears();
     temp = withBaja(chartTemp(D)); depth = sampler(unpack(D.depth), 1, -1);
@@ -12410,9 +12414,9 @@ async function load(again) {   // again: the site's answer, waited for after all
     document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
     if (kept) chartCheck(ask, n); else { chartIn(); if (c.saved) { chartDue = true; chartLater(n, 0); } }
   } catch (e) {
-    console.error(e); if (mine && (drew || !D)) chartAsking = chartDue = false; if (mine && document.body.dataset.ready !== '1') { clearTimeout(slow); D = null; return load(ask); }
+    console.error(e); if (mine && (drew || !D)) chartAsking = chartDue = false; if (mine && document.body.dataset.ready !== '1') { clearTimeout(slow); noChart(); return load(ask); }
     chartIn(); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
-    if (drew) D = null;   // it couldn't be drawn: Refresh starts over
+    if (drew) noChart();   // Refresh starts over
     loadBad = true; wetGo();
     toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
     try { renderAlerts(); } catch (err) { console.error(err); $('#stamp').textContent = 'Couldn’t load today’s data'; }   // a saved warning at once, then what's new
@@ -12434,7 +12438,7 @@ async function chartCheck(ask, n, tries = 0) {   // the saved chart is up: now t
   const quit = setTimeout(chartAsked, 15000);   // (an answer that stops halfway is no answer)
   try {
     const c = await ask.then(chartFrom); clearTimeout(quit); chartIn(); if (c.saved || Date.parse(c.j.built) < Date.parse(D.built)) chartLater(n, tries);   // (older than the one that's up: ask again too)
-    if (c.j.built !== D.built) { chartHeld = true; const at = Date.parse(c.j.built); if (at > Date.parse(D.built)) { chartDue = true; chartSeen = Math.max(chartSeen, at); } while (at > Date.parse(D.built) && dayOpen()) await new Promise(ok => setTimeout(ok, 1000)); }   // a past day someone picked meanwhile stays until they're back on the latest
+    if (c.j.built !== D.built) { chartHeld = true; const at = Date.parse(c.j.built); if (at > Date.parse(D.built)) { chartDue = true; if (at >= chartSeen) { chartSeen = at; chartWaits = c; } } while (at > Date.parse(D.built) && dayOpen() && $('#home').hidden) await new Promise(ok => setTimeout(ok, 1000)); if (chartWaits === c) chartWaits = null; }   // a past day someone picked meanwhile stays until they're back on the latest, or on Home, or make a plan (chartUp)
     chartNew(c);
   } catch (e) { chartLater(n, tries); /* no signal: the saved one stays */ }
   clearTimeout(quit); chartHeld = false; chartAsked(true); chartIn();
@@ -12444,24 +12448,27 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
     const t0 = Date.now(); await load(); while (D && (chartAsking && !chartHeld)) await new Promise(ok => setTimeout(ok, 200));
     const ok = !!D && chartOkAt >= t0; return { fresh: ok, ok };
   }
-  lastRefresh = Date.now(); const n = ++chartN, { fresh, ok } = await chartAsk().then(chartFrom).then(chartNew).catch(() => ({ fresh: false, ok: false }));   // (offline: keep what we have)
-  if (!ok) chartLater(n, 0);   // (this one's number stopped the asking again that was under way)
+  lastRefresh = Date.now(); const n = ++chartN, { fresh, ok, again } = await chartAsk().then(chartFrom).then(chartNew).catch(() => ({ fresh: false, ok: false, again: true }));   // (offline: keep what we have)
+  if (again) chartLater(n, 0);   // (this one's number stopped the asking again that was under way)
   if (!chartHeld) chartAsked();
   await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
   return { fresh, ok };
 }
 function daysDrop() { if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; buildNo++; if (curSel && curSel.k === 'past') curSel = null; }   // a new build: back to today, history reloads on demand
 function shelfAgain() { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
-function chartNew(c) {   // the site's answer (or the saved copy the phone gave for it) takes the place of the chart that's up
-  const a = c.j, ok = !c.saved; let fresh = false;   // not ok: the offline copy answered (no signal, or too slow): don't call it up to date
-  if (Date.parse(a.built) < Date.parse(D.built)) return { fresh, ok }; if (c.at) { chartOkAt = Math.max(chartOkAt, c.at); chartDue = Date.parse(a.built) < chartSeen; }   // (older than the one that's up: a server of the content network that is minutes behind. A newer one always goes up, also when it was asked for before the one that's up)
-  if (a && D && a.built !== D.built) {
-    const was = chartWater(NOWD ? { ...D, brk: NOWD.brk } : D);   // (a past day on the map lends D its breaks)
-    daysDrop();
-    if (chartWater(a) !== was) waterN++;
-    D = a; G = D.grid; creditWater(); copyYears(); temp = withBaja(chartTemp(D)); depth = sampler(unpack(D.depth), 1, -1);
-    chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); if (ovBack && S.ov === 'temp') S.ov = 'chl'; ovBack = false; } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
-    labHold = true; try { buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); } finally { labHold = false; labelsSoon(); } fresh = true;   // (the labels once, as in load)
+function chartDraw(a) {
+  D = a; G = D.grid; creditWater(); copyYears(); temp = withBaja(chartTemp(D)); depth = sampler(unpack(D.depth), 1, -1);
+  chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); if (ovBack && S.ov === 'temp') S.ov = 'chl'; ovBack = false; } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
+  labHold = true; try { buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); } finally { labHold = false; labelsSoon(); }   // (the labels once, as in load)
+}
+function chartNew(c) {   // the site's answer (or the saved copy the phone gave for it) takes the place of the chart that's up. again: ask once more in a while
+  const a = c.j, ok = !c.saved, was = D, fresh = a.built !== was.built;   // not ok: the offline copy answered (no signal, or too slow): don't call it up to date
+  if (Date.parse(a.built) < Date.parse(was.built)) return { fresh: false, ok, again: true };   // (older than the one that's up: a server of the content network that is minutes behind. A newer one always goes up, also when it was asked for before the one that's up)
+  const okWas = chartOkAt, dueWas = chartDue; if (c.at) { chartOkAt = Math.max(chartOkAt, c.at); chartDue = Date.parse(a.built) < chartSeen; }
+  if (fresh) {
+    if (NOWD) { D.brk = NOWD.brk; D.iso = NOWD.iso; }   // (a past day on the map lends D its breaks)
+    daysDrop(); const n = waterN; if (chartWater(a) !== chartWater(was)) waterN++;
+    try { chartDraw(a); } catch (e) { chartOkAt = okWas; chartDue = dueWas; waterN = n; chartDraw(was); shelfAgain(); dayUI(); throw e; }   // it couldn't be drawn: the one that was up stays
     shelfAgain();
     if (rdArgs && !$('#readout').hidden) { const [ll, spot, b] = rdArgs; showReadout(ll, spot, b && (D.buoys.find(y => y.id === b.id) || b)); }   // an open spot card answers for the chart that's up
     if (!$('#p-log').hidden) renderSpotMatch(); for (const f of waterSubs) try { f(); } catch (e) { console.error(e); }
@@ -12469,7 +12476,7 @@ function chartNew(c) {   // the site's answer (or the saved copy the phone gave 
     if (form && !form.saving) refreshCond(); if (early.length) { readAgain(); setTimeout(readAgain, 15000); }   // (and once more, for a form that was being saved just now)
   }
   loadBad = false; dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again
-  return { fresh, ok };
+  return { fresh, ok, again: !ok };
 }
 // ↻ Refresh: everything new, right now. Home-screen apps have no reload button, and boats come back into signal after hours away.
 // Gets the newest temps, buoys, currents, warnings, forecasts and live wind, sends saved feedback, and installs a newer app if there is one.
