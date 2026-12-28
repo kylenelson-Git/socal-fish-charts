@@ -55,11 +55,95 @@ LOOK = """(() => { const lum = c => { const [r, g, b] = c.slice(0, 3).map(v => {
   return { small: [...out.small].slice(0, 8), pale: [...out.pale].slice(0, 8), cut: [...out.cut].slice(0, 8), wide: document.querySelector('#hpage').scrollWidth - document.querySelector('#hpage').clientWidth }; })()"""
 
 
+async def spot_updates(app, spots, rows):
+    from base64 import b64encode
+    def packed(tag, value, count): return tag + ":" + b64encode(bytes([value]) * count).decode()
+    def point(key, lat, lon): return {"id": key, "n": key, "s": key, "lat": lat, "lon": lon}
+    def reserve(name, rule, lat, lon, kind="Park", shut=False):
+        ring = [[lat + a, lon + b] for a, b in ((-.01, -.01), (-.01, .01), (.01, .01), (.01, -.01))]
+        return {"name": name, "rule": rule, "type": kind, "noTake": shut, "rings": [ring]}
+    places = [point("double", 33.568, -118.391), point("shelf", 33.31357, -119.8261),
+              point("bank", 33.3471, -119.8152), point("south", 29.43, -118.34), point("blend", 30.075, -118.34),
+              *[point(f"open{i}", 33.45 + i / 100, -118.24) for i in range(16)]]
+    chart = {"v": 1, "built": FIX.isoformat(), "asof": FIX.isoformat(), "days": ["2026-12-09"], "sdays": ["2026-12-09"],
+             "grid": {"lat0": 30, "lon0": -121, "res": .5, "nx": 15, "ny": 13}, "temp": packed("t8", 120, 195),
+             "depth": packed("q8", 50, 195), "range": [60, 75], "stats": {"fromSharp": "2026-12-09", "buoyEnd": FIX.isoformat()},
+             "headline": {"h1": "Test", "lede": "Test", "buoyEnd": "Test"}, "brk": [], "iso": [], "contFm": [], "land": [], "rings": [], "buoys": [], "heads": []}
+    ports = [{"n": "Test Harbor", "lat": 33.431, "lon": -118.231, "z": []}]
+    area = [reserve("Test Refuge", "Entry prohibited.", 33.568, -118.391, "Special Closure"),
+            reserve("Test Reserve", "No fishing", 33.568, -118.391, "Reserve", True),
+            reserve("Test Park", "Certain techniques only", 33.31357, -119.8261)]
+    ready = asyncio.Event()
+    async def rules(r):
+        await ready.wait()
+        await r.fulfill(json={"areas": area})
+    fixtures = {"spots": lambda r: r.fulfill(json={"ports": ports, "spots": places, "boundary": [[32, -117], [32, -120]]}),
+                "app": lambda r: r.fulfill(json=chart), "mpa": rules}
+    pg = await app(port=next(iter(PI)), down=("baja.json", "currents.json"), routes=fixtures)
+    s = await spots(pg)
+    check("11_before_rules_a_row_can_be_viewed_but_not_navigated", "reserve map hasn’t loaded" in s["note"] and not await pg.locator("#spotList [data-nav]").count(), s)
+    await pg.tap("#spotList [data-spot=double]")
+    await patient.until(pg, "document.body.dataset.sec === 'map' && !document.querySelector('#readout').hidden", 9000)
+    check("11_before_rules_the_same_spot_card_has_no_directions", "double" in (await pg.locator("#rdName").inner_text()) and not await pg.locator("#readout #goIt,#readout #routeIt").count())
+    await pg.go_back()
+    await pg.locator("#spotList").wait_for(state="visible")
+    row = pg.locator("#spotList [data-spot=open13]")
+    await row.focus()
+    ready.set()
+    await patient.until(pg, "document.querySelector('#spotsNote').textContent.indexOf('reserve map') < 0", 9000)
+    R = await rows(pg)
+    check("11_focus_stays_on_the_row_when_rules_arrive", await row.evaluate("e => e === document.activeElement"))
+    check("11_rules_enable_only_the_open_spot", R["open13"]["go"] and not R["double"]["go"] and not R["shelf"]["go"], R["double"])
+    text = R["double"]["text"]
+    check("11_each_overlapping_rule_once", text.startswith("double") and "Closed ·" in text and text.count("Test Refuge: Entry prohibited.") == text.count("Test Reserve: No fishing.") == 1 and ".." not in text, text)
+    await pg.tap("#spotList [data-spot=double]")
+    await pg.locator("#readout").wait_for(state="visible")
+    readout = await pg.locator("#readout").inner_text()
+    check("11_spot_card_keeps_both_rules", "Test Refuge" in readout and "Test Reserve" in readout and not await pg.locator("#readout #goIt").count(), readout)
+    await pg.go_back()
+    await pg.locator("#spotList").wait_for(state="visible")
+    await row.evaluate("e => e.scrollIntoView({block:'center'})")
+    top = (await pg.evaluate(ST))["top"]
+    await row.press("Enter")
+    await patient.until(pg, "document.body.dataset.sec === 'map'", 9000)
+    await pg.go_back()
+    await pg.locator("#spotList").wait_for(state="visible")
+    check("11_back_restores_focus_and_scroll", top > 300 and abs((await pg.evaluate(ST))["top"] - top) < 3 and await row.evaluate("e => e === document.activeElement"), top)
+    await pg.keyboard.press("Tab")
+    check("11_tab_continues_on_the_same_row", await pg.evaluate("document.activeElement.dataset.nav === 'open13'") and abs((await pg.evaluate(ST))["top"] - top) < 3)
+
+    for fish in ("Rockfish", "Yellowtail"):
+        await pg.tap("#hpage [data-pt=trip]")
+        await pg.select_option("#planFish", fish)
+        await pg.tap("#hpage [data-pt=spots]")
+        R = await rows(pg)
+        a, b = R["shelf"], R["bank"]
+        check(f"12_{fish}_both_groundfish_and_park_rules", not a["go"] and a["text"].count("Groundfish Exclusion Area") == 1 and "Test Park: Certain techniques only" in a["text"] and ("Closed ·" if fish == "Rockfish" else "Unconfirmed ·") in a["text"], a)
+        check(f"12_{fish}_groundfish_alone", "Groundfish Exclusion Area" in b["text"] and (not b["go"] if fish == "Rockfish" else b["go"] and "groundfish aboard" in b["text"]), b)
+
+    grid = {"lat0": 28, "lon0": -120, "nx": 8, "ny": 6}
+    baja = {"v": 1, "built": FIX.isoformat(), "t": {**grid, "res": .5, "day": "2026-12-10", "temp": packed("t8", 180, 48)},
+            "c": {**grid, "dlat": .5, "dlon": .5, "n": 2, "step": 6, "h0": int(FIX.timestamp() / 3600), "u": packed("i8", 30, 96), "v": packed("i8", 40, 96)}}
+    await pg.route("**/data/baja.json*", lambda r: r.fulfill(json=baja))
+    await pg.evaluate("sfcT.loadBaja(true)")
+    after = await rows(pg)
+    check("13_late_southern_temperature_and_current", R["south"]["temp"] == "—" and after["south"]["temp"] == "73.0°" and "1.0 kn (model)" in after["south"]["text"], after["south"])
+    check("13_each_chart_says_its_own_day", "Dec 9" in (await pg.evaluate(ST))["note"] and "Dec 10" in after["south"]["text"] and "Dec 10" not in after["open13"]["text"], after["south"])
+    check("13_blended_water_names_both_days", after["blend"]["temp"] == "70.0°" and all(d in after["blend"]["text"] for d in ("Dec 9", "Dec 10")), after["blend"])
+    check("13_no_page_errors", not pg.errs, pg.errs)
+    await pg.context.close()
+
+    pg = await app(port=next(iter(PI)), down=("mpa.json",), routes={"spots": fixtures["spots"], "app": fixtures["app"]})
+    s = await spots(pg)
+    check("14_failed_rules_keep_places_viewable_without_go_to", "reserve map hasn’t loaded" in s["note"] and len(await rows(pg)) == len(places) and not await pg.locator("#spotList [data-nav]").count(), s)
+    await pg.context.close()
+
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
 
-        async def app(port="Long Beach", vp=(390, 844), look="day", down=(), swap=None, more=None):
+        async def app(port="Long Beach", vp=(390, 844), look="day", down=(), swap=None, more=None, routes=None):
             ctx = await b.new_context(viewport={"width": vp[0], "height": vp[1]}, device_scale_factor=2 if SHOTS else 1, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
             put = {"state": {"port": PI[port], "screen": "night" if look == "nv" else look, "nightRed": look == "nv", **(more or {})}, "ver": "9.9.9", "tipsSeen": 1, "portSet": 1, "lastBackup": int(FIX.timestamp() * 1000)}
             await ctx.add_init_script("if (!localStorage.getItem('sfc.test')) { localStorage.setItem('sfc.test', '1'); " + "".join(f"localStorage.setItem('sfc.{k}', {json.dumps(json.dumps(v))});" for k, v in put.items()) + " }")
@@ -67,6 +151,7 @@ async def main():
             await pg.clock.set_system_time(FIX)
             await pg.route(lambda u: not u.startswith(BASE), lambda r: r.abort()); await pg.route("**/sw.js", lambda r: r.abort())
             for f in down: await pg.route(f"**/data/{f}*", lambda r: r.abort())
+            for f, handler in (routes or {}).items(): await pg.route(f"**/data/{f}.json*", handler)
             if swap:
                 async def js(r): t = await (await r.fetch()).text(); n = re.sub(swap[0], swap[1], t); assert n != t, "the switch wasn't found"; await r.fulfill(body=n, content_type="text/javascript")
                 await pg.route("**/app.js", js)
@@ -75,6 +160,8 @@ async def main():
         async def spots(pg):
             await pg.evaluate("document.querySelector('#tiles [data-go=plan]').click()"); await pg.wait_for_timeout(500); await pg.tap("#hpage [data-pt=spots]"); await pg.wait_for_timeout(600); return await pg.evaluate(ST)
         async def rows(pg): return {r["name"]: r for r in await pg.evaluate(ROWS)}
+
+        await spot_updates(app, spots, rows)
 
         # ---- 1. a page, like Today and Trip plan
         pg = await app(); s = await spots(pg)

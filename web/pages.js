@@ -542,8 +542,12 @@ window.sfcPagesStart = (A, H) => {
     if (!on) { while (inert.length) inert.pop().inert = false; for (const id of UNDER) { const el = document.getElementById(id); if (el && el.dataset.pgHid) { el.removeAttribute('aria-hidden'); delete el.dataset.pgHid; } } }   // Dec 14 review, item 5: aria-hidden too
   }
   undo.push(() => setUnder(false));
-  let shownSub = null, spotsTop = 0;
-  const keepTop = () => { if (page && !page.hidden && shownSub === 'spots') spotsTop = page.scrollTop; };
+  let shownSub = null, spotsTop = 0, spotsFocus;
+  const keepTop = () => {
+    if (!page || page.hidden || shownSub !== 'spots') return;
+    spotsTop = page.scrollTop;
+    spotsFocus = document.activeElement?.closest('#spotList button')?.id;
+  };
   const show = guard(function show(s, sub, from) {
     keepTop();   // (before anything hides the page: hidden, it forgets)
     if (LOG && s !== 'log') LOG.hide();
@@ -573,9 +577,13 @@ window.sfcPagesStart = (A, H) => {
     page.hidden = false; mode = 'page'; setUnder(true); showBar(!!bar);
     for (const b of page.querySelectorAll('.hpgtabs [data-pt]')) { const on = b.dataset.pt === sub; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
     draw();
-    if (sub !== shownSub || fresh) page.scrollTop = sub === 'spots' && sub === shownSub && from === 'map' ? spotsTop : 0;   // another part starts at its top; the list, back from a spot on the map, where it was
+    const backToSpots = sub === 'spots' && sub === shownSub && from === 'map';
+    if (sub !== shownSub || fresh) page.scrollTop = backToSpots ? spotsTop : 0;   // another part starts at its top; the list, back from a spot on the map, where it was
     shownSub = sub;
-    if (!was) { if (from && from !== s) $('#hpgTitle').focus({ preventScroll: true }); }   // a screen reader starts at the page's title
+    if (!was && from && from !== s) {
+      const opener = backToSpots && spotsFocus && document.getElementById(spotsFocus);
+      (opener || $('#hpgTitle')).focus({ preventScroll: true });
+    }
     return true;
   });
   undo.push(() => { if (page) page.hidden = true; showBar(false); });
