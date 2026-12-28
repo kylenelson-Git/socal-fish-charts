@@ -8,18 +8,38 @@
   "checked": "Dec 24, 2026, chart soundings. Typical miss before and after: 3 to 30 ft 6.1 to 2.5 ft (2,107 soundings), 30 to 60 ft 6.4 to 2.4 (2,318), 60 to 120 ft 5.7 to 2.9 (3,107), 120 to 300 ft 5.6 to 3.6 (6,290). More than 3 ft too deep in 30 to 60 ft: 85% to 30%."
  },
  "uncertain": {
-  "rule": "A place is listed only when at least a fifth of the independent readings in it (chart soundings and sonar) are off by both 60 ft and 20%, after the tide correction. Take one off when better data arrive.",
+  "rule": "A place is listed only when at least a fifth of the independent readings in it (chart soundings and sonar) are off by both 60 ft and 20%, after the tide correction. Take one off when better data arrive. Those with \"left\" are what the ship sonar (pipeline/ship_sonar.py) leaves open on its banks: its places command prints them, and its tiles command stops if one isn't listed.",
   "places": [
    {"name": "North Coronado", "box": [32.383, -117.33, 32.452, -117.25], "readings": 37, "wrong": 23, "why": "A false hole: the chart says 54 to 318 ft, the mosaic up to 2,890. NOAA's charted depth areas prove it down to 32.383 N; nothing on hand can check farther south."},
-   {"name": "60 Mile Bank, northwest edge", "box": [32.045, -118.292, 32.10, -118.236], "readings": 884, "wrong": 329, "why": "2016 sonar: about 470 ft where the mosaic says about 820."},
-   {"name": "60 Mile Bank, south", "box": [32.008, -118.226, 32.022, -118.21], "readings": 50, "wrong": 25, "why": "Sonar: about 510 ft where the mosaic says about 1,010."},
    {"name": "San Nicolas Island, south side", "box": [33.189, -119.524, 33.205, -119.476], "readings": 330, "wrong": 104, "why": "Sonar: about 480 ft where the mosaic says about 570, in patches."},
    {"name": "San Nicolas Island, west end", "box": [33.236, -119.649, 33.251, -119.625], "readings": 169, "wrong": 39, "why": "Sonar: about 370 ft where the mosaic says about 520, in patches. Worse zoomed out than close in."},
-   {"name": "San Nicolas Island, east, outer", "box": [33.200, -119.29, 33.221, -119.274], "readings": 9, "wrong": 5, "why": "Chart soundings: about 340 ft where the mosaic says about 470. Few readings."},
+   {"name": "San Nicolas Island, east, outer", "box": [33.2, -119.29, 33.221, -119.274], "readings": 9, "wrong": 5, "why": "Chart soundings: about 340 ft where the mosaic says about 470. Few readings."},
    {"name": "San Nicolas Island, east, inner", "box": [33.245, -119.322, 33.259, -119.299], "readings": 9, "wrong": 4, "why": "Chart soundings: about 390 ft where the mosaic says about 700. Few readings."},
    {"name": "Santa Rosa Island, west", "box": [33.942, -120.398, 33.969, -120.378], "readings": 13, "wrong": 7, "why": "Chart soundings: about 470 ft where the mosaic says about 610. Few readings."},
    {"name": "Point Dume", "box": [33.982, -118.816, 33.996, -118.794], "readings": 26, "wrong": 8, "why": "Chart soundings: about 550 ft where the mosaic says about 720."},
    {"name": "San Miguel Island, west", "box": [34.114, -120.452, 34.127, -120.431], "readings": 16, "wrong": 8, "why": "Chart soundings: about 70 ft where the mosaic says about 170."},
+   {"name": "9 Mile Bank, north end", "box": [32.6456, -117.4206, 32.6482, -117.4192], "left": true, "why": "The sonar and the mosaic disagree and only one survey crossed it once."},
+   {"name": "60 Mile Bank, west side", "box": [32.062, -118.2921, 32.1001, -118.2786], "left": true, "why": "No sonar, or one pass the mosaic disagrees with."},
+   {"name": "60 Mile Bank, west side, inner", "box": [32.062, -118.2802, 32.0801, -118.2706], "left": true, "why": "Gaps between the sonar passes."},
+   {"name": "60 Mile Bank, southwest", "box": [32.0449, -118.2921, 32.0621, -118.2652], "left": true, "why": "Gaps between the sonar passes."},
+   {"name": "60 Mile Bank, southwest, inner", "box": [32.0449, -118.2653, 32.0553, -118.2551], "left": true, "why": "Gaps between the sonar passes."},
+   {"name": "60 Mile Bank, top, east edge", "box": [32.0793, -118.2605, 32.1001, -118.2531], "left": true, "why": "The sonar ends here."},
+   {"name": "60 Mile Bank, northeast", "box": [32.0698, -118.2533, 32.1001, -118.2359], "left": true, "why": "No sonar here."},
+   {"name": "60 Mile Bank, east", "box": [32.0589, -118.2442, 32.0719, -118.2359], "left": true, "why": "No sonar here."},
+   {"name": "60 Mile Bank, south", "box": [32.009, -118.2189, 32.022, -118.2099], "left": true, "why": "No sonar here."},
+   {"name": "Osborn Bank, north, outer", "box": [33.4001, -119.061, 33.4091, -119.0457], "left": true, "why": "One sonar pass that nothing backs."},
+   {"name": "Osborn Bank, northeast, outer", "box": [33.4059, -119.0282, 33.4091, -119.0149], "left": true, "why": "The sonar ends here."},
+   {"name": "Osborn Bank, north slope", "box": [33.3955, -119.0393, 33.3966, -119.038], "left": true, "why": "A small gap in the sonar."},
+   {"name": "Osborn Bank, northwest slope", "box": [33.3761, -119.1197, 33.3802, -119.1106], "left": true, "why": "Small gaps in the sonar."},
+   {"name": "Osborn Bank, top", "box": [33.3567, -119.0424, 33.3633, -119.024], "left": true, "why": "The chart says 130 ft, one pass of sonar about 190, the mosaic about 290."},
+   {"name": "Osborn Bank, top, east", "box": [33.3542, -119.0211, 33.359, -119.0142], "left": true, "why": "A gap in the sonar."}
+  ]
+ },
+ "noaaWrong": {
+  "why": "NOAA's mosaic is wrong here and the app's own tiles hold ship sonar instead (Dec 28, 2026). Where those tiles aren't loaded (no signal, an older phone) each is a \"Depth uncertain\" place again; and any depth read from NOAA's mosaic itself (the rough chart, a listed spot's) stays uncertain there.",
+  "places": [
+   {"name": "60 Mile Bank, northwest edge", "box": [32.045, -118.292, 32.1, -118.236], "readings": 884, "wrong": 329, "why": "2016 sonar: about 470 ft where the mosaic says about 820."},
+   {"name": "60 Mile Bank, south", "box": [32.008, -118.226, 32.022, -118.21], "readings": 50, "wrong": 25, "why": "Sonar: about 510 ft where the mosaic says about 1,010."},
    {"name": "Osborn Bank", "box": [33.34, -119.083, 33.386, -118.995], "readings": 4083, "wrong": 1544, "why": "Sonar from three ships, mostly one (Nautilus): a broad top, about 320 ft where the mosaic says about 560. The deep gaps the mosaic shows between its peaks aren't there."},
    {"name": "Osborn Bank, northwest", "box": [33.373, -119.119, 33.395, -119.083], "readings": 764, "wrong": 460, "why": "Sonar: about 630 ft where the mosaic says about 1,070."},
    {"name": "Osborn Bank, southeast", "box": [33.323, -118.983, 33.339, -118.963], "readings": 320, "wrong": 175, "why": "Sonar: about 1,940 ft where the mosaic says about 2,450."},

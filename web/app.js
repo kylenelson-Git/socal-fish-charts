@@ -508,7 +508,7 @@ function buildFlut(f) {
 const ReliefLayer = ExportLayer.extend({
   createTile(c, done) {
     const D = window.SFCDepth;
-    if (reliefPlain || !(c.z >= 14 && D && D.usgsOf(c.z, c.x, c.y)) || typeof createImageBitmap !== 'function') return ExportLayer.prototype.createTile.call(this, c, done);
+    if (reliefPlain || !(D && D.usgsOf(c.z, c.x, c.y)) || (c.z < 14 && reliefSig !== 'sharp' && !falseHere(c).length) || typeof createImageBitmap !== 'function') return ExportLayer.prototype.createTile.call(this, c, done);
     const s = this.getTileSize(), t = document.createElement('canvas'); t.width = s.x * DPR; t.height = s.y * DPR;
     const style = reliefSig;
     const pic = fetch(this.getTileUrl(c), { mode: 'cors' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(b => createImageBitmap(b));
@@ -524,6 +524,7 @@ const ReliefLayer = ExportLayer.extend({
 function reliefDetail(ctx, W, g, c, style) {
   const D = window.SFCDepth, N = D.N, lat = map.unproject([(c.x + .5) * 256, (c.y + .5) * 256], c.z).lat;
   const hs = D.shade(g, pxMeters(c.z, lat)), sharp = style === 'sharp';
+  if (!sharp) blueOver(ctx, W, g, c, hs, pxMeters(c.z, lat)); if (!sharp && c.z < 14) return;   // (from farther out NOAA's picture has the fine shading already)
   let hp = null;
   if (!sharp) {   // the fine shading only: the shade minus its own average over 5 x 5 pixels (two passes; land left out)
     const S1 = new Float32Array(N * N), C1 = new Float32Array(N * N); hp = new Float32Array(N * N);
@@ -547,6 +548,21 @@ function reliefDetail(ctx, W, g, c, style) {
       if (sharp) { const gr = v * 255; p[i] = gr; p[i + 1] = gr; p[i + 2] = gr; }
       else { const f = Math.max(.45, Math.min(1.7, 1 + 1.4 * v)); p[i] = Math.min(255, p[i] * f); p[i + 1] = Math.min(255, p[i + 1] * f); p[i + 2] = Math.min(255, p[i + 2] * f); }
     }
+  }
+  ctx.putImageData(im, 0, 0);
+}
+// Where NOAA's picture has the bottom itself wrong (Osborn Bank, the 60 Mile) and our tiles hold ship sonar, Blue is painted from them: NOAA's blues,
+// read off its pictures by depth and by light (Dec 28, 2026), fading into its own picture over the last 150 m.
+const BLUES = [[0, 97, 153, 178], [50, 97, 153, 178], [150, 89, 144, 178], [300, 80, 133, 177], [600, 74, 124, 170], [900, 65, 108, 150], [1300, 66, 104, 144], [1800, 66, 99, 133], [9999, 66, 99, 133]];   // meters
+const falseHere = c => { const n = 256 * 2 ** c.z, X = o => (o + 180) / 360 * n - c.x * 256, Y = a => (1 - Math.asinh(Math.tan(a * Math.PI / 180)) / Math.PI) / 2 * n - c.y * 256; return window.SFCDepth.NOAA_WRONG.map(([s, w, nn, e]) => [X(w), Y(nn), X(e), Y(s)]).filter(b => b[0] < 256 && b[2] > 0 && b[1] < 256 && b[3] > 0); };
+function blueOver(ctx, W, g, c, hs, pm) {
+  const D = window.SFCDepth, N = D.N, boxes = falseHere(c); if (!boxes.length) return;
+  const im = ctx.getImageData(0, 0, W, W), p = im.data, k = N / W, soft = Math.max(1, 150 / pm);
+  for (let Y = 0; Y < W; Y++) for (let X = 0; X < W; X++) {
+    const x = (X + .5) * k, y = (Y + .5) * k; let a = 0; for (const b of boxes) a = Math.max(a, Math.min(1, Math.min(x - b[0], b[2] - x, y - b[1], b[3] - y) / soft + 1)); if (a <= 0) continue;   // 1 in the box, 0 from 150 m outside it
+    const h = hs[Math.min(N - 1, Math.floor(y)) * N + Math.min(N - 1, Math.floor(x))], d = D.sample(g, x, y); if (!(h === h) || d == null || d <= 0) continue;
+    const m = d / D.FT; let i = 1; while (m > BLUES[i][0]) i++; const u = BLUES[i - 1], v = BLUES[i], t = (m - u[0]) / (v[0] - u[0]), f = h < .7 ? .47 + .76 * h : 1, o = (Y * W + X) * 4;
+    for (let q = 0; q < 3; q++) p[o + q] = p[o + q] * (1 - a) + (u[q + 1] + (v[q + 1] - u[q + 1]) * t) * f * a;
   }
   ctx.putImageData(im, 0, 0);
 }
@@ -757,7 +773,7 @@ const shoreAt = c => c.z >= SHORE_Z && reliefSig !== 'sharp' && !(BT && S.ov ===
 // Where NOAA's bottom is known to be wrong its false cliffs aren't drawn into the color: [south, north, west, east, from zoom, to zoom]. The places marked
 // "Depth uncertain" (depth.js), then: the hole beside North Coronado to its end (south of 32.383 that is our judgment, not a check), Santa Cruz Island's south side
 // zoomed out, and the straight seams where two of NOAA's surveys meet. Depths and the Bottom map itself are as they were.
-const FALSE_BOTTOM = [...window.SFCDepth.DOUBT.map(([s, w, n, e]) => [s, n, w, e]), [32.33, 32.383, -117.33, -117.25], [33.925, 33.945, -119.84, -119.812, 0, 13],
+const FALSE_BOTTOM = [...window.SFCDepth.NOAA_DOUBT.map(([s, w, n, e]) => [s, n, w, e]), [32.33, 32.383, -117.33, -117.25], [33.925, 33.945, -119.84, -119.812, 0, 13],
   [33.848, 33.852, -118.9, -118.4], [32.62, 33.85, -118.9024, -118.8976], [33.768, 33.772, -120.51, -119.14], [33.77, 34.13, -119.1415, -119.1385], [33.77, 34, -120.5115, -120.5085]];
 function falseBottom(c, W) {   // those in a tile, in its pixels
   const out = [], n = W * 2 ** c.z, X = o => (o + 180) / 360 * n - c.x * W, Y = a => (1 - Math.asinh(Math.tan(a * Math.PI / 180)) / Math.PI) / 2 * n - c.y * W, soft = Math.max(10, .004 / 360 * n);
@@ -1244,9 +1260,10 @@ function rockJobs(b, z) {   // the rock tiles over bounds b at zoom z, for savin
 }
 // depth in feet at a point (positive down, negative on land); null = no data; undefined = that tile isn't loaded yet
 function depthFrom(ll) {   // where depthAt's number comes from: the app's own (USGS + NOAA) tiles, an older copy of one, or NOAA's
-  const t = depthTile(ll); return !t ? 'noaa' : DL.isOld(...t.k) ? 'old' : DL.isUsgs(...t.k) && !DL.noaaOnly(ll.lat, ll.lng) ? 'usgs' : 'noaa';
+  const t = depthTile(ll); return !t ? 'noaa' : DL.isOld(...t.k) ? 'old' : DL.sonarAt(...t.k, ll.lat, ll.lng) ? 'sonar' : DL.isUsgs(...t.k) && !DL.noaaOnly(ll.lat, ll.lng) ? 'usgs' : 'noaa';
 }
 const DEPTH_FROM = { usgs: 'USGS 1 m survey', noaa: 'NOAA depth survey', old: 'older saved copy' };
+const depthSrc = ll => { const k = depthFrom(ll), b = k === 'sonar' && DL.sonarAt(...depthTile(ll).k, ll.lat, ll.lng); return b ? `ship sonar (${b[5]} to ${b[6]}) and NOAA, blended by us` : DEPTH_FROM[k]; };
 function depthAt(ll) { const t = depthTile(ll); if (t && t.ft == null && DL.isOld(...t.k)) widerDepth(ll); return t ? t.ft : undefined; }
 const widerAsked = new Set();
 function widerDepth(ll) {   // an old copy's blank and no wider tile loaded: ask for the wide zoom-9 one (as for the boat), at most every 30 seconds
@@ -1268,16 +1285,21 @@ function fetchDepth(ll, coarse) {   // coarse (v0.18.4): for a catch or the boat
   const z = coarse ? 9 : Math.max(9, Math.min(16, Math.round(map.getZoom()))), p = map.project(ll, z), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256);
   return DL.get(z, tx, ty).then(g => DL.sample(g, p.x - tx * 256, p.y - ty * 256));
 }
-// The places where NOAA's depth sources disagree (DOUBT in depth.js): no screen gives a depth there. Land that the survey does show, an islet, is still land.
-const depthDoubt = (ll, ft) => DL.doubt(ll.lat, ll.lng) && !(ft != null && ft <= 0);
-const spotDep = s => /depth survey/i.test(s.src || '') && DL.doubt(s.lat, s.lon) ? '' : s.dep || '';   // a listed spot's depth, unless it was read from NOAA's survey in one of those places
+// The places where the depth sources disagree (DOUBT in depth.js): no screen gives a depth there. Land that the survey does show, an islet, is still land.
+// rough: the number comes from NOAA's survey itself (the rough chart, a listed spot), which is wrong in a few more places
+const depthDoubt = (ll, ft, rough) => (rough ? DL.noaaDoubt : DL.doubt)(ll.lat, ll.lng) && !(ft != null && ft <= 0);
+const spotDep = s => /depth survey/i.test(s.src || '') && DL.noaaDoubt(s.lat, s.lon) ? '' : s.dep || '';   // a listed spot's depth, unless it was read from NOAA's survey in one of those places
 const DOUBT_SAY = '<strong>Uncertain</strong> <span class="fine">NOAA’s depth sources disagree here. Use the chart and your sounder.</span>';
 { // stripes over each, above the depth colors and below every line, mark and name; fitLabels writes the words
-  const at = L.svg({ pane: 'doubt', padding: .3 });
-  for (const [s, w, n, e] of DL.DOUBT) L.rectangle([[s, w], [n, e]], { pane: 'doubt', renderer: at, interactive: false, color: '#1d2b38', weight: 1.4, dashArray: '5 4', fillColor: 'url(#doubtStripes)', fillOpacity: 1 }).addTo(map);
+  const at = L.svg({ pane: 'doubt', padding: .3 }), all = L.layerGroup().addTo(map);
+  const lay = () => { all.clearLayers(); for (const [s, w, n, e] of DL.DOUBT) all.addLayer(L.rectangle([[s, w], [n, e]], { pane: 'doubt', renderer: at, interactive: false, color: '#1d2b38', weight: 1.4, dashArray: '5 4', fillColor: 'url(#doubtStripes)', fillOpacity: 1 })); };
+  lay(); addEventListener('sfc-doubt', () => { lay(); hsSig = ''; if (rdDepthAgain) rdDepthAgain(); apply(); });   // our ship sonar came in, or is missing (no signal): the open card, the names and the high spots follow
   const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs'); defs.innerHTML = '<pattern id="doubtStripes" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="9" height="9" fill="#dfe5ea" fill-opacity=".3"/><rect width="2" height="9" fill="#0b2239" fill-opacity=".42"/></pattern>';
   const svg = map.getPane('doubt').querySelector('svg'); svg.insertBefore(defs, svg.firstChild);
 }
+const SONAR_BY = 'Ship sonar: NOAA NCEI archive, cleaned by us'; let sonarBy = false;   // credited while one of its banks is on the screen
+const sonarCredit = () => { const v = map.getBounds(), on = map.getZoom() >= 9 && DL.banks().some(b => v.intersects([[b[1], b[2]], [b[3], b[4]]])); if (on !== sonarBy) map.attributionControl[(sonarBy = on) ? 'addAttribution' : 'removeAttribution'](SONAR_BY); };
+map.on('moveend', sonarCredit); addEventListener('sfc-doubt', sonarCredit);
 const ftText = ft => ft == null ? '—' : ft <= 0 ? 'land or dry' : `${Math.round(ft)} ft · ${(ft / 6).toFixed(ft < 60 ? 1 : 0)} fm`;
 
 // ---------- surface current from NOAA/Scripps HF radar (data/currents.json, rebuilt every hour) ----------
@@ -2682,9 +2704,9 @@ function showReadout(ll, spot = null, buoy = null) {
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
   const t = tempBy(ll), [c] = paintedAt(chlNow, 'chl', ll);
   const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
-  const ftNow = depthAt(ll), dCoarse = depth ? depth(ll.lat, ll.lng) : null, ftRough = dCoarse == null ? null : DL.lowWaterFt(dCoarse * 3.28084, ll.lat, ll.lng), unsure = depthDoubt(ll, ftNow !== undefined ? ftNow : ftRough);   // the rough chart comes from the same NOAA depths
+  const ftNow = depthAt(ll), dCoarse = depth ? depth(ll.lat, ll.lng) : null, ftRough = dCoarse == null ? null : DL.lowWaterFt(dCoarse * 3.28084, ll.lat, ll.lng), unsure = depthDoubt(ll, ftNow !== undefined ? ftNow : ftRough, ftNow === undefined);   // the rough chart comes from the same NOAA depths
   rdSure = ftNow != null && ftNow <= 0; rdLand = rdSure || (ftNow === undefined && dCoarse != null && dCoarse <= 0);   // sure: the survey says land, not only the rough chart
-  const depthHtml = unsure ? DOUBT_SAY : ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">${DEPTH_FROM[depthFrom(ll)]}</span>`
+  const depthHtml = unsure ? DOUBT_SAY : ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">${depthSrc(ll)}</span>`
     : `${ftRough == null ? '—' : '≈' + ftText(ftRough)} <span class="fine">coarse grid, checking NOAA…</span>`;
   r.innerHTML = `
     <div class="pos"><button class="rdname" type="button" id="rdName" aria-expanded="false"><b class="sh${spot || buoy ? '' : ' at'}">${rdTitle(ll, spot, buoy)}</b><span class="lg">${esc(gps(ll))}</span></button><span class="rdsub sh" id="rdSub"><span id="rdDeep">${unsure ? 'Depth uncertain' : rdDeep(ftNow !== undefined ? ftNow : ftRough, ftNow === undefined)}</span><span id="rdFar" aria-live="off"></span></span><button class="x" type="button" aria-label="Close">×</button></div>
@@ -2737,7 +2759,7 @@ function showReadout(ll, spot = null, buoy = null) {
   if (ftNow != null && ftNow <= 0) onLand();
   if (!ZONES) loadZones().then(farAgain);
   const mine = () => !!rdArgs && rdArgs[0] === ll && !r.hidden;   // a slow answer for the last tap never lands on this one
-  const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false; const no = depthDoubt(ll, ft); el.innerHTML = no ? DOUBT_SAY : `<strong>${ftText(ft)}</strong> <span class="fine">${DEPTH_FROM[depthFrom(ll)]}</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = no ? 'Depth uncertain' : rdDeep(ft); if (ft != null) { rdLand = rdSure = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
+  const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false; const no = depthDoubt(ll, ft); el.innerHTML = no ? DOUBT_SAY : `<strong>${ftText(ft)}</strong> <span class="fine">${depthSrc(ll)}</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = no ? 'Depth uncertain' : rdDeep(ft); if (ft != null) { rdLand = rdSure = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
   const zNow = () => (depthTile(ll) || { k: [0] }).k[0]; rdDepthZ = zNow(); rdDepthAgain = () => { const ok = show(depthAt(ll)); if (mine()) rdDepthZ = zNow(); return ok; };
   if (ftNow === undefined) {
     const z = Math.max(9, Math.min(16, Math.round(map.getZoom()))); fetchDepth(ll).then(ft => { if (mine() && ft != null) rdDepthZ = z; return show(ft); }).catch(() => false).then(ok => { if (!ok && !unsure && mine()) { const el = $('#rdDepth .fine'); if (el) el.textContent = 'coarse grid (NOAA depth tiles unavailable right now)'; } });
@@ -4986,7 +5008,7 @@ function fishHere(F, ll, txt, mineHere) {   // does this place fit the fish's of
   if (!F.off && !F.near) return true; const d = landDist(ll); if (!d) return true;
   return !(F.off && d.main < F.off) && !(F.near && d.any > F.near);
 }
-const planFm = (c, ft) => DL.doubt(c.lat, c.lon) ? null : Math.round((c.roughFt == null && /\d/.test(c.dep || '') ? ft : DL.lowWaterFt(ft, c.lat, c.lon)) / 6);   // the number said: the rough chart's gets corrected, and none in an uncertain place
+const planFm = (c, ft) => DL.noaaDoubt(c.lat, c.lon) ? null : Math.round((c.roughFt == null && /\d/.test(c.dep || '') ? ft : DL.lowWaterFt(ft, c.lat, c.lon)) / 6);   // the number said: the rough chart's gets corrected, and none in an uncertain place
 // A charted reef with no charted depth: the plan's rules use the rough chart's number as it is (roughFt), and the words get it corrected, or none (dep).
 const planDepthFt = c => { if (c.roughFt != null) return c.roughFt; const m = /(\d[\d,]*)(?:\s*[–-]\s*[\d,]+)?\s*(fm|fathom|ft|feet)?/i.exec(c.dep || '');   // "114–116 ft", "≈279 fm", "209 fm top": fathoms are 6 ft
   if (m) return +m[1].replace(/,/g, '') * (/^f(m|athom)/i.test(m[2] || '') ? 6 : 1); const d = depth ? depth(c.lat, c.lon) : null; return d == null ? null : d * 3.28084; };
@@ -5003,7 +5025,7 @@ function planCharted(known) {
     if (r[0] === 'wreck' && (ft == null || ft < 30)) continue;   // nor a wreck in under 30 ft, or one whose depth nobody knows
     if (known.some(k => nmBetween(ll, L.latLng(k.lat, k.lon)) < .25) || out.some(k => { const d = nmBetween(ll, L.latLng(k.lat, k.lon)); return d < .5 || (r[3] && k.raw === r[3] && d < 3); })) continue;   // one entry for a reef charted in several pieces
     const kind = r[0] === 'reef' ? 'artificial reef' : 'wreck', n = r[3] ? `${r[3]}${new RegExp(kind.split(' ').pop(), 'i').test(r[3]) ? '' : ` (${kind})`}` : `Charted ${kind}`;
-    out.push({ n, lat: r[1], lon: r[2], dep: r[4] != null ? `${ft} ft` : ft == null || DL.doubt(r[1], r[2]) ? null : `${Math.round(DL.lowWaterFt(dm * 3.28084, r[1], r[2]))} ft`, roughFt: r[4] == null ? ft : null, txt: `${r[3] || ''} ${kind} ${r[0] === 'reef' ? 'reef rock' : ''}`, chart: true, art: r[0] === 'reef', raw: r[3] || '', spot: { n, s: n } });
+    out.push({ n, lat: r[1], lon: r[2], dep: r[4] != null ? `${ft} ft` : ft == null || DL.noaaDoubt(r[1], r[2]) ? null : `${Math.round(DL.lowWaterFt(dm * 3.28084, r[1], r[2]))} ft`, roughFt: r[4] == null ? ft : null, txt: `${r[3] || ''} ${kind} ${r[0] === 'reef' ? 'reef rock' : ''}`, chart: true, art: r[0] === 'reef', raw: r[3] || '', spot: { n, s: n } });
   }
   return out;
 }

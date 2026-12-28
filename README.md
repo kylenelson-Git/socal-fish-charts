@@ -181,6 +181,7 @@ web/                  the app (static files; works on any HTTPS host)
   data/rock.json      the rock tiles' list and where the state's seafloor map has data (static; pipeline/rock.py)
   data/usgs.json      the near-shore depth tiles' list (static; pipeline/usgs_depth.py)
   tiles/usgs/         near-shore depth tiles, zoom 14–15: USGS 1 m blended with NOAA (static; pipeline/usgs_depth.py)
+                      and zoom 9–14 at eight offshore banks: ship sonar joined with NOAA (static; pipeline/ship_sonar.py)
   tiles/rock/         rock (hard bottom) tiles, zoom 9–14, California's mapped waters (static; pipeline/rock.py)
   data/history.json   the last 6 days of satellite maps and breaks (every 2 hours, not committed; loaded only when a past day is opened)
   data/pastcur.json   the last days of radar currents, every third hour (every build, not committed; loaded only when a past day is opened)
@@ -639,6 +640,7 @@ lines) and `tools/test_blend_fallback_app.py` (every label above on a phone-size
 - **Charts, wrecks, rocks and bottom samples:** NOAA Office of Coast Survey (Chart Display Service, ENC Direct to GIS).
 - **Marine protected areas and fishing blocks:** California Department of Fish and Wildlife (ds582, ds3204).
 - **Relief, depth tools and tapped depths:** NOAA NCEI DEM Global Mosaic; near shore in U.S. waters, zoomed in, blended with the USGS CoNED Topobathymetric Model for the Southern Coast of California and the Channel Islands, 1930–2014 (1 m; doi:10.5066/P9UZIYI8), read from NOAA Digital Coast's public copy.
+- **Ship sonar at Osborn Bank, the 14, 60 and 9 Mile, the 43, 181, 182 and 209:** NOAA National Centers for Environmental Information. 2004: Multibeam Bathymetry Database (MBBDB), doi:10.7289/V56T0JNC, read from NOAA's public copy on Amazon (raw, free to use, not for navigation; NCEI's words, read Dec 27, 2026). Cleaned, brought to low water with CO-OPS water levels and joined with the mosaic by `pipeline/ship_sonar.py`: how, and what each bank passed, is at the top of that file. Built once, by hand; nothing asks NOAA for it on a schedule or from a phone. What it leaves open is "Depth uncertain" (`pipeline/depth_places.json`).
 - **Sea surface temperature:** NOAA CoastWatch ACSPO L3S and NASA JPL MUR. No stand-in products: when one won't download, its own last good copy is used and the app says so.
 - **Buoys:** NOAA NDBC and Scripps CDIP.
 - **Surface currents:** NOAA/Scripps HF radar (IOOS HFRNet, SCCOOS), via NOAA CoastWatch ERDDAP or NOAA NDBC's THREDDS server.
