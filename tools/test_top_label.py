@@ -105,7 +105,10 @@ async def main():
             await pg.evaluate("document.querySelector('#modes [data-mode=gray]').click()")
             s = await press(pg, "#legend"); await shot(pg, f"{k}-key-open"); check(f"{k}_open_key_neat", s["legend"][3] - s["legend"][1] > 30 and not [c for c in clashes(s) if not (isinstance(c, tuple) and "water" in c)] and s["legend"][3] <= (s["water"] or s["low"])[1], [s["legend"], s["water"], why(s)]); await press(pg, "#legend")
             s = await press(pg, "#btnLayers", 500); await shot(pg, f"{k}-layers"); check(f"{k}_layers_neat", neat(s), why(s))
-            if not side: check(f"{k}_share_with_layers", s["share"] >= (35 if small else 48 if mid else 60), s["share"])
+            if not side:
+                least = 35 if small else 48 if mid else 60; row = 100 * 52 / vp[1]   # "Water that matches" has one row of its own there (spec: Better maps than the rivals), and may cost no more than that
+                check(f"{k}_share_with_layers_and_the_match_row", s["share"] >= least - row - .5, [s["share"], least, row]); await pg.evaluate("document.querySelector('#mqOpen').style.display = 'none'"); plain = await st(pg)
+                await pg.evaluate("document.querySelector('#mqOpen').style.display = ''"); check(f"{k}_share_with_layers", plain["share"] >= least, plain["share"])
             await pg.evaluate("void sfcT.map.fire('click', { latlng: sfcT.map.getCenter() })"); await st(pg)
             await pg.evaluate("void sfcT.map.fire('click', { latlng: { lat: 32.95, lng: -117.75 } })"); s = await st(pg, 700); await shot(pg, f"{k}-spot"); check(f"{k}_spot_neat", s["read"] and neat(s), why(s))
             if not side: check(f"{k}_share_with_a_spot", s["share"] >= (55 if small else 55 if mid else 65), s["share"])

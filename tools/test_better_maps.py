@@ -374,6 +374,13 @@ async def main():
                     check(f"goto_the_panel_stays_clear_{n}", r["apart"] and r["in"] and r["tall"] >= 90 and r["wide"] >= 280, r); check(f"goto_all_of_the_panel_in_reach_{n}", not r["no"], r["no"])
                     x = await pg.evaluate("(() => { const b = document.querySelector('#mqP .opx').getBoundingClientRect(); return [(b.left + b.right) / 2, (b.top + b.bottom) / 2]; })()"); await pg.touchscreen.tap(*x); await pg.wait_for_timeout(300)
                     r = await pg.evaluate(f"[document.querySelector('#mqP').hidden, !!document.querySelector('#navAsk:not([hidden])'), {nav}, document.body.classList.contains('navdash')]"); check(f"goto_close_only_closes_{n}", r == [True, False, True, dash], r); await close(ctx, pg, f"match_goto_{n}")
+        async def match_banks():   # zoomed far out the depths are the rough chart's, NOAA's own: where NOAA is wrong nothing fits, also at the banks our sonar tiles have right by now (a tap there says Uncertain)
+            ctx, pg = await page(); await until(pg, "SFCDepth.banks().length === 7"); shown = 0
+            for name, ll in (("osborn", [33.37, -119.05]), ("209", [33.09, -117.87]), ("60_mile", [32.05, -118.25])):
+                await at(pg, ll, 8); await pg.evaluate("q => sfcT.maps.pick(q)", {"d": [10, 9000]}); await pg.wait_for_timeout(300); await until(pg, "sfcT.maps.settled()"); await pg.wait_for_timeout(200)
+                r = await pg.evaluate("""() => { const D = SFCDepth, has = (l, q) => l.some(b => q.a > b[0] && q.a < b[2] && q.o > b[1] && q.o < b[3]); return sfcT.maps.matched(5).map(q => ({ ...q, noaa: has(D.NOAA_DOUBT, q), now: has(D.DOUBT, q) })); }""")
+                bad = [q for q in r if q["noaa"]]; shown += sum(1 for q in bad if not q["now"]); check(f"match_far_out_none_where_noaa_is_wrong_{name}", not [q for q in bad if q["m"]] and sum(1 for q in r if q["m"]) > 100, [len(r), len(bad), [q for q in bad if q["m"]][:2]])
+            check("match_far_out_looked_at_our_sonar_banks", shown > 5, shown); await close(ctx, pg, "match_banks")
         async def match_panel():   # its row in Layers, its panel and the card on the map
             ctx, pg = await page()
             async def off(r): f = await r.fetch(); await r.fulfill(response=f, body=re.sub(r"\bmatch: ?(true|!0),", "match:false,", await f.text(), count=1))
@@ -407,7 +414,7 @@ async def main():
             for l, s in LOOKS.items():
                 ctx, pg = await page(state=s, pic="slopes"); await at(pg, OFFSHORE, 9); n = await pg.evaluate("sfcT.maps.pairs().length"); await pg.screenshot(path=f"{OUT}/look-{l}.png")
                 check(f"look_{l}", n >= 1, n); await close(ctx, pg, f"look_{l}")
-        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, mislead, agree, pipes, credits, backup, match, match_quick, match_panel, match_goto, looks):
+        for f in (lines, math, false_bottom, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, mislead, agree, pipes, credits, backup, match, match_quick, match_banks, match_panel, match_goto, looks):
             if only and f.__name__ not in only.split(','): continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, f"{type(e).__name__}: {str(e)[:300]}")

@@ -236,6 +236,10 @@ const dmStr = (v, pos, neg, sp = ' ') => { const a = Math.abs(v); let d = Math.f
   return `${d}°${sp}${m.toFixed(3).padStart(6, '0')}′${sp}${v >= 0 ? pos : neg}`; };
 const gps = ll => `${dmStr(ll.lat, 'N', 'S')} · ${dmStr(ll.lng, 'E', 'W')}`;
 const bottomFiles = {};
+function b3dFit() {   // in the short card the 3-D button waits under More where the row has no room for it: a narrow phone, one held sideways, larger text
+  const b = $('#b3dReadout'); if (!b) return; b.classList.remove('xb');
+  b.classList.toggle('xb', innerWidth < 360 || [...b.parentElement.querySelectorAll('button')].some(e => e.scrollWidth > e.clientWidth));
+}
 async function openBottom3D(latlng, name, source) {
   const menu = source === 'menu', id = menu ? 'b3dMenu' : 'b3dReadout', button = $('#' + id); if (!CFG.bottom3d || !button || button.disabled) return;
   const current = () => button.getClientRects().length && !button.closest('[inert]');
@@ -813,13 +817,14 @@ const mqOn = () => !!(CFG.match && S.mq && tempsOn() && (S.mq.t || S.mq.d || S.m
 let mqField = null; const mqNear = () => { if (!mqField || mqField.of !== brkAll || mqField.bt !== BT) mqField = { of: brkAll, bt: BT, all: [G, BT && BT.brk ? BT : null].filter(Boolean).map(({ lat0, lon0, nx, ny, res }) => SFCWater.nearField({ lines: brkAll, min: BRK_MOD, far: MQ_NM + res * 45, lat0, lon0, nx, ny, res })) }; return mqField.all; };
 function mqDepths(c, la, lo) {   // the feet a tap reads at each pixel (depthTile): the closest zoom's loaded tile, and past an older copy's hole a wider one; with none loaded, the rough chart's. No number in a survey's hole, where the depth is uncertain, or on land
   const n = la.length, k = 256 / n, out = new Float64Array(n * n).fill(NaN), T = []; for (let z = Math.min(16, c.z); z >= 9; z--) { const e = c.z - z, X = c.x >> e, Y = c.y >> e, g = DL.peek(z, X, Y); if (!g) continue; const s = 1 / 2 ** e; T.push([g, (c.x % 2 ** e) * 256 * s, (c.y % 2 ** e) * 256 * s, s]); if (!DL.isOld(z, X, Y)) break; }
-  const bad = DL.DOUBT.some(b => b[0] < la[0] && b[2] > la[n - 1] && b[1] < lo[n - 1] && b[3] > lo[0]), rough = T.length || !depth ? null : tapsOf(depth, la, lo);
+  const rough = T.length || !depth ? null : tapsOf(depth, la, lo), doubt = rough ? DL.noaaDoubt : DL.doubt;   // the rough chart is NOAA's survey itself, also where our own tiles have it right by now (depthDoubt)
+  const bad = (rough ? DL.NOAA_DOUBT : DL.DOUBT).some(b => b[0] < la[0] && b[2] > la[n - 1] && b[1] < lo[n - 1] && b[3] > lo[0]);
   for (let y = 0, i = 0; y < n; y++) for (let x = 0; x < n; x++, i++) { let f = null; if (rough) f = DL.lowWaterFt(rough[i] * 3.28084, la[y], lo[x]); else for (const [g, ox, oy, s] of T) if ((f = DL.sample(g, ox + (x + .5) * k * s, oy + (y + .5) * k * s)) != null) break;
-    if (f > 0 && !(bad && DL.doubt(la[y], lo[x]))) out[i] = f; }
+    if (f > 0 && !(bad && doubt(la[y], lo[x]))) out[i] = f; }
   return out;
 }
 let mqIn = 0, mqT = 0;   // depths that came in since, or took an older copy's place: a tile they fall in is looked at again
-for (const e of ['sfc-depth-in', 'sfc-depth-new']) addEventListener(e, () => { mqIn++; if (mqOn() && S.mq.d && !mqT) mqT = setTimeout(() => { mqT = 0; if (map.hasLayer(water)) water.redraw(); }, 250); });
+for (const e of ['sfc-depth-in', 'sfc-depth-new', 'sfc-doubt']) addEventListener(e, () => { mqIn++; if (mqOn() && S.mq.d && !mqT) mqT = setTimeout(() => { mqT = 0; if (map.hasLayer(water)) water.redraw(); }, 250); });
 function mqMask(t, c, v, shore, quick) {   // worked out once for a tile, until the picks, the map or its depths change
   const key = [mqSig(), S.ov, S.mq.d ? mqIn : 0, shore], w = t.mq; if (w && w.v === v && w.brk === brkAll && w.temp === temp && w.chl === chlNow && w.key.every((k, i) => k === key[i])) return w.m; if (quick) { t.mq = null; return mqRough(c, v, shore); }
   const none = new Uint8Array(65536), m = mqWork(c, v, shore, none); t.mq = { v, brk: brkAll, temp, chl: chlNow, key, m, none }; mqSoon(); return m;
@@ -2757,7 +2762,7 @@ function rdNums(ll, t) {   // three numbers, each under its name; the water's da
 }
 function rdAll(open) {   // everything, or short again
   const r = $('#readout'), m = r.querySelector('#rdMore'); if (r.hidden || !m) return;
-  r.classList.toggle('brief', !open); r.scrollTop = 0; m.textContent = open ? 'Less ▴' : 'More ▾';
+  r.classList.toggle('brief', !open); r.scrollTop = 0; m.textContent = open ? 'Less ▴' : 'More ▾'; b3dFit();
   for (const b of [m, r.querySelector('#rdName')]) b.setAttribute('aria-expanded', open);
   if (open) wxReadoutWire(r);   // the wind strip scrolls to its hour only once it shows
   rdAside(); if (!rdHeld) rdInSight();
@@ -2837,11 +2842,11 @@ function showReadout(ll, spot = null, buoy = null) {
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${emo(v[0])}</button>`).join('')}</div>`;
   if (CFG.bottom3d) {
     r.querySelector('#markIt').insertAdjacentHTML('afterend', '<button type="button" class="btn" id="b3dReadout">3-D</button>');
-    const entry = r.querySelector('#b3dReadout'); entry.classList.toggle('xb', innerWidth < 360);
+    const entry = r.querySelector('#b3dReadout');
     entry.onclick = () => openBottom3D(ll, spot && !spot.private && SP.spots.includes(spot) ? spot.n : buoy ? 'Buoy ' + buoy.id : '', 'readout');
     entry.hidden = $('#b3dMenu').hidden || rdLand || (ftNow == null && placeOnLand(ll));
   }
-  meC = null; r.classList.remove('me'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
+  meC = null; r.classList.remove('me'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; b3dFit(); rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
   r.querySelector('#rdMore').onclick = r.querySelector('#rdName').onclick = () => rdAll(r.classList.contains('brief'));
   if (all) { const held = rdHeld; rdHeld = true; rdAll(true); rdHeld = held; r.scrollTop = down; }   // someone reading keeps their place
   if (!same) { rdHeld = false; rdTries = 2; rdWatch = Date.now() + 1500; rdInSight(); }
@@ -2865,7 +2870,7 @@ function showReadout(ll, spot = null, buoy = null) {
   if (!ZONES) loadZones().then(farAgain);
   const mine = () => !!rdArgs && rdArgs[0] === ll && !r.hidden;   // a slow answer for the last tap never lands on this one
   const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false;
-    if (CFG.bottom3d && ft != null) r.querySelector('#b3dReadout').hidden = $('#b3dMenu').hidden || ft <= 0;
+    if (CFG.bottom3d && ft != null) { r.querySelector('#b3dReadout').hidden = $('#b3dMenu').hidden || ft <= 0; b3dFit(); }
     const no = depthDoubt(ll, ft); el.innerHTML = no ? DOUBT_SAY : `<strong>${ftText(ft)}</strong> <span class="fine">${depthSrc(ll)}</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = no ? 'Depth uncertain' : rdDeep(ft); if (ft != null) { rdLand = rdSure = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
   const zNow = () => (depthTile(ll) || { k: [0] }).k[0]; rdDepthZ = zNow(); rdDepthAgain = () => { const ok = show(depthAt(ll)); if (mine()) rdDepthZ = zNow(); return ok; };
   if (ftNow === undefined) {
@@ -4093,7 +4098,7 @@ if (CFG.bottom3d) {
   const menu = Object.assign(document.createElement('button'), {type: 'button', id: 'b3dMenu', className: 'btn big', textContent: 'See the bottom in 3-D ›'});
   menu.style.cssText = 'background:var(--sd-accent, #b84927);color:var(--sd-accent-ink, white);border:1.5px solid var(--wc-edge, var(--ink));border-radius:var(--wc-r2, 7px)';
   $('#botBar').prepend(menu); menu.onclick = () => openBottom3D(map.getCenter(), '', 'menu');
-  addEventListener('resize', () => $('#b3dReadout')?.classList.toggle('xb', innerWidth < 360));
+  addEventListener('resize', b3dFit);
 }
 $('#botBar').addEventListener('click', e => { const b = e.target.closest('button[data-tone], button[data-opt]'); if (!trayOn || S.mode !== 'temps' || !b) return; const only = b.dataset.opt && $('#' + b.dataset.opt).checked; dayPick++; tempsSet(false); if (only) { e.stopPropagation(); apply(); water.redraw(); hud(); } }, true);   // picked over the temperatures: they step aside, or the choice wouldn't show (the Temps button brings them back). A switch that was on under them is only shown, never turned off unseen
 $('#botStyle').onclick = e => { const b = e.target.closest('button[data-tone]'); if (!b) return; S.tone = b.dataset.tone; apply();
@@ -12863,7 +12868,7 @@ if (window.sfcT) window.sfcT.layers = { apply, detail: w => { detailStatus = w; 
 if (window.sfcT) { const tiles = () => Object.values(water._tiles || {}).filter(t => t.current && t.el.width).map(t => ({ c: t.coords, el: t.el, r: t.el.getBoundingClientRect() })), W = 256 * DPR, px = t => { const w = t.el.width, d = t.el.getContext('2d').getImageData(0, 0, w, w).data; if (w === W) return d; const o = new Uint8ClampedArray(W * W * 4); for (let y = 0, k = 0; y < W; y++) for (let x = 0; x < W; x++, k += 4) { const i = ((y * w / W | 0) * w + (x * w / W | 0)) * 4; o[k] = d[i]; o[k + 1] = d[i + 1]; o[k + 2] = d[i + 2]; o[k + 3] = d[i + 3]; } return o; };
   const la = (c, y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * (c.y * W + y + .5) / (W * 2 ** c.z)))) * 180 / Math.PI, lo = (c, x) => (c.x * W + x + .5) / (W * 2 ** c.z) * 360 - 180;
   window.sfcT.maps = { pick: q => { CFG.match = true; S.mq = q; apply(); }, count: () => mqCount(), quick: () => { const n = tiles().filter(t => !t.el.mq).length; return [n, tiles().length - n]; }, field: (a, o) => { const f = mqNear()[0], x = Math.round((o - f.lon0) / f.c), y = Math.round((a - f.lat0) / f.c); return f.d[y * f.W + x]; },
-    matched: () => { const out = []; for (const t of tiles()) { const w = waterLook(t.el, t.c, t.el.shore), p = px(t), m = w.match; for (let y = 6; y < 256; y += 20) for (let x = 6; x < 256; x += 20) { const X = Math.floor((x + .5) * W / 256), Y = Math.floor((y + .5) * W / 256), k = (Y * W + X) * 4, a = la(t.c, (y + .5) * W / 256 - .5), o = lo(t.c, (x + .5) * W / 256 - .5); if (p[k + 3] !== 255) continue; const r = [p[k], p[k + 1], p[k + 2]], ll = L.latLng(a, o), [f] = paintedAt(temp, 'temp', ll), [c] = paintedAt(chlNow, 'chl', ll), g = depthTile(ll), e = depth && depth(a, o), d = g ? g.ft : e == null ? null : DL.lowWaterFt(e * 3.28084, a, o); out.push({ a, o, m: m ? m[y * 256 + x] : 1, gray: Math.max(...r) - Math.min(...r) < 9 && Math.max(...r) < 80, t: f == null ? null : +f.toFixed(1), c: c == null ? null : 10 ** c, d: d == null ? null : Math.round(d), bad: DL.doubt(a, o) }); } } return out; },
+    matched: (step = 20) => { const out = []; for (const t of tiles()) { const w = waterLook(t.el, t.c, t.el.shore), p = px(t), m = w.match; for (let y = 6; y < 256; y += step) for (let x = 6; x < 256; x += step) { const X = Math.floor((x + .5) * W / 256), Y = Math.floor((y + .5) * W / 256), k = (Y * W + X) * 4, a = la(t.c, (y + .5) * W / 256 - .5), o = lo(t.c, (x + .5) * W / 256 - .5); if (p[k + 3] !== 255) continue; const r = [p[k], p[k + 1], p[k + 2]], ll = L.latLng(a, o), [f] = paintedAt(temp, 'temp', ll), [c] = paintedAt(chlNow, 'chl', ll), g = depthTile(ll), e = depth && depth(a, o), d = g ? g.ft : e == null ? null : DL.lowWaterFt(e * 3.28084, a, o); out.push({ a, o, m: m ? m[y * 256 + x] : 1, gray: Math.max(...r) - Math.min(...r) < 9 && Math.max(...r) < 80, t: f == null ? null : +f.toFixed(1), c: c == null ? null : 10 ** c, d: d == null ? null : Math.round(d), bad: DL.doubt(a, o) }); } } return out; },
     grays: () => [SST, CHL].map(lut => { const v = Float32Array.from({ length: 256 }, (_, i) => i), go = match => [...SFCWater.paint({ v, W: 16, lo: 0, hi: 255, lut, band: null, light: null, sea: null, match, out: new Uint8ClampedArray(1024) })]; return [go(null), go(new Uint8Array(256))]; }),
     breaks: () => brkAll, redraw: () => { computeRange(); water.redraw(); }, planG: (line, i) => { const s = breakStrength(todayTemp(), line, i); return s && s.g; }, paint: (a, b, r) => paintOf(temp, a, b, r), coastAt, mid: () => { const t = tiles()[0]; if (!t) return null; const p = px(t); let a = 0; for (let i = 3; i < p.length; i += 4) a = Math.max(a, p[i]); return a ? { a } : null; },
     settled: () => !litQ.length && !litBusy && !litDone.length && !(map.hasLayer(water) && Object.values(water._tiles).some(t => { const p = t.current && S.ov !== 'none' && bottomPic(t.coords); return p && !(t.el.lit && t.el.litBy === p); })) && !!D && (!map.hasLayer(breaks) || (!brkRun.has(D.brk) && !(BT && brkRun.has(BT.brk)))) && !(relief._tiles && map.hasLayer(relief) && Object.values(relief._tiles).some(t => t.current && !t.loaded)),

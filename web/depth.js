@@ -388,6 +388,7 @@ const isUsgs = (z, x, y) => SRC.has(z + '/' + x + '/' + y);   // this cached gri
 function sonarAt(z, x, y, la, lo) {
   return isUsgs(z, x, y) && sonarOf(z, x, y) ? sonarHere(la, lo) : null;
 }
+const isSonar = (z, x, y) => isUsgs(z, x, y) && !!sonarOf(z, x, y);   // this cached grid is one of our tiles with ship sonar, and really came in
 function sonarHere(la, lo) {
   const i = BANKS.findIndex(b => la >= b[1] && la <= b[3] && lo >= b[2] && lo <= b[4]); if (i < 0) return null;
   const W = sonarWhere(i), n = N * 1024, c = Math.floor((lo + 180) / 360 * n), r = Math.floor((1 - Math.asinh(Math.tan(la * Math.PI / 180)) / Math.PI) / 2 * n), k = W && c >= W.c && r >= W.r && c < W.c + W.cols && r < W.r + W.rows ? W.of[(r - W.r) * W.cols + c - W.c] : 'b';
@@ -395,7 +396,7 @@ function sonarHere(la, lo) {
 }
 // The close survey at a point, before its tile is loaded: 'sonar' (a ship's, at our banks), 'usgs' (their 1 m model), or null: NOAA's mosaic, or depths between it and the sonar.
 function surveyAt(la, lo) {
-  const w = 2 ** 15, x = Math.floor((lo + 180) / 360 * w), y = Math.floor((1 - Math.asinh(Math.tan(la * Math.PI / 180)) / Math.PI) / 2 * w); if (!sonarOf(15, x, y)) return U15 && U15.has(x + '/' + y) ? 'usgs' : null;
+  const w = 2 ** 15, x = Math.floor((lo + 180) / 360 * w), y = Math.floor((1 - Math.asinh(Math.tan(la * Math.PI / 180)) / Math.PI) / 2 * w); if (!sonarOf(15, x, y)) return U15 && U15.has(x + '/' + y) && !noaaOnly(la, lo) ? 'usgs' : null;
   const s = sonarHere(la, lo); return s && s.real ? 'sonar' : null;
 }
 function sonarWhere(i) {   // read once, when first asked for
@@ -556,5 +557,5 @@ function shade(g, pxM, zf = 10) {
   return out;
 }
 doubtNow();
-window.SFCDepth = { readSfd, get, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, readLerc, lzw, setUsgs, usgsOf, isUsgs, usgsHere, isOld, noaaOnly, sonarAt, surveyAt, banks: () => BANKS, doubt, DOUBT, noaaDoubt, NOAA_DOUBT, NOAA_WRONG, lowWaterFt, SCALE, FT, NODATA, N, PAD, M };
+window.SFCDepth = { readSfd, get, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, readLerc, lzw, setUsgs, usgsOf, isUsgs, isSonar, usgsHere, isOld, noaaOnly, sonarAt, surveyAt, banks: () => BANKS, doubt, DOUBT, noaaDoubt, NOAA_DOUBT, NOAA_WRONG, lowWaterFt, SCALE, FT, NODATA, N, PAD, M };
 })();

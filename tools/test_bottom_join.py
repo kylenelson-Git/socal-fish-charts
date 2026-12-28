@@ -49,19 +49,19 @@ async def offshore_colors(browser, base):
 async def gray_stays(browser, base):
     """Depths that were NOAA's when a view was loaded stay under gray, whatever the list says later: the signal comes back and the view goes wider again (a),
     or the list of our own tiles comes in while the depths are loading (b). A view loaded afterwards has the right depths, and no gray."""
-    for case in ("signal back", "list comes in while loading"):
+    for case in ("signal back", "list comes in while loading", "there and gone while loading"):
         async with T.app(browser, base) as (page, _):
             await T.tap_place(page)
             await page.add_style_tag(url=base + "bottomscreen.css")
             for name in ("bottom3d.js", "bottomscreen.js", "bottomlayer.js"): await page.add_script_tag(url=base + name)
             await page.evaluate(T.DRAWING_FIXTURE)
-            await page.evaluate("""late => {
+            await page.evaluate("""([late, gone]) => {
                 const {data} = bottomDrawingFixture, terrain = SFCBottom3D, real = terrain.view, box = [32.63, -118.65, 32.71, -118.57]; delete window.bottomDrawingFixture;
-                const t = window.trial = {right: false, list: [box], seen: [], n: 0};
-                data.getDepth = async () => { const a = new Int16Array(258 * 258).fill(t.right ? -2000 : -400); if (late && ++t.n === 2) { t.right = true; t.list = []; } return a; };
+                const t = window.trial = {right: false, list: gone ? [] : [box], seen: [], n: 0};
+                data.getDepth = async () => { const a = new Int16Array(258 * 258).fill(t.right ? -2000 : -400); if (late && ++t.n === 2) { t.right = true; t.list = []; } if (gone) { const k = ++t.n; await new Promise(r => setTimeout(r, 25 * k)); t.list = k === 2 ? [box] : []; } return a; };
                 Object.defineProperty(data, 'doubt', {get: () => t.list, configurable: true, enumerable: true});
                 terrain.view = (canvas, o) => { const v = real(canvas, o), k = Math.round(o.h / 2) * o.w + Math.round(o.w / 2); t.look = v.look; t.seen.push({nm: Math.round((o.w - 1) * o.mx / 1852), ft: Math.round(o.d[k]), gray: o.doubt.length}); return v; };
-                SFCBottomScreen.open({latlng: {lat: 32.67, lng: -118.61}, name: 'Trial Bank', returnFocus: document.querySelector('#markIt'), host: {openCredits() {}, showGoTo() {}, formatPosition: () => ''}, data}); }""", case.startswith("list"))
+                SFCBottomScreen.open({latlng: {lat: 32.67, lng: -118.61}, name: 'Trial Bank', returnFocus: document.querySelector('#markIt'), host: {openCredits() {}, showGoTo() {}, formatPosition: () => ''}, data}); }""", [case.startswith("list"), case.startswith("there")])
             await until(page, "trial.seen.length === 1")
             if case == "signal back":
                 await page.evaluate("trial.right = true; trial.list = []; trial.look({zoom: 4})"); await until(page, "trial.seen.length === 2")
@@ -78,7 +78,11 @@ async def says_whose(browser, base):
         await page.evaluate("j => { SFCDepth.setUsgs(j); SFCDepth.get = async () => new Int16Array(258 * 258).fill(-2000); }", json.loads((Path(__file__).resolve().parent.parent / "web" / "data" / "usgs.json").read_text()))
         r = await page.evaluate("[[33.35, -119.036], [32.655, -117.972], [32.0999, -118.206], [33.3443, -117.6361], [33.10, -118.60]].map(p => SFCDepth.surveyAt(...p))")
         assert r == ["sonar", "sonar", None, "usgs", None], r
-        for name, at, short, full in (("the 209", [33.0953, -117.8724], "NOAA and ship sonar", "Ship sonar: NOAA NCEI archive, cleaned by us"), ("far from the banks", [33.6, -120.3], "NOAA depths", "Depths: NOAA")):
+        # inside our own tiles, but NOAA's depths: at the edge of the 209 and the 60 Mile, and where the USGS model is wrong, west of Farnsworth
+        r = await page.evaluate("[[33.0646, -117.9049], [31.9951, -118.2540], [33.34, -118.55], [33.35, -118.56]].map(p => [!!SFCDepth.usgsOf(14, ...((la, lo) => [Math.floor((lo + 180) / 360 * 16384), Math.floor((1 - Math.asinh(Math.tan(la * Math.PI / 180)) / Math.PI) / 2 * 16384)])(...p)), SFCDepth.surveyAt(...p)])")
+        assert r == [[True, None], [True, None], [True, None], [True, "usgs"]], r
+        for name, at, short, full in (("the 209", [33.0953, -117.8724], "NOAA and ship sonar", "Ship sonar: NOAA NCEI archive, cleaned by us"), ("the 209, none of our tiles came in", [33.0953, -117.8724], "NOAA depths", "Depths: NOAA"), ("far from the banks", [33.6, -120.3], "NOAA depths", "Depths: NOAA")):
+            await page.evaluate("on => { SFCDepth.isSonar = () => on; }", "came in" not in name)
             await page.evaluate("""p => { window.SFCBottomScreen?.close?.('app'); sfcT.map.setView(p, 10, {animate: false}); sfcT.short.tap(...p); }""", at)
             await until(page, "document.querySelector('#b3dReadout')"); await page.evaluate("document.querySelector('#b3dReadout').hidden = false")
             await page.locator("#b3dReadout").click(); await until(page, "document.querySelector('#b3dCanvas')")

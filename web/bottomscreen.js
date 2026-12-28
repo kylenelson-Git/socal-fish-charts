@@ -380,7 +380,7 @@ function open({latlng, name, returnFocus, host, data}) {
   function sources() {
     const {lat0, lat1, lon0, lon1, detail, surveys} = grid;
     const usgs = detail && (!surveys || surveys.has('usgs'));
-    const sonar = surveys ? surveys.has('sonar') : !detail && (window.SFCDepth?.banks?.() || []).some(([, s, w, n, e]) =>
+    const sonar = surveys ? surveys.has('sonar') : grid.sonar && (window.SFCDepth?.banks?.() || []).some(([, s, w, n, e]) =>
       s < lat1 && n > lat0 && w < lon1 && e > lon0);
     const short = sonar ? (usgs ? 'USGS, NOAA and ship sonar' : 'NOAA and ship sonar') : usgs ? 'USGS and NOAA' : 'NOAA depths';
     return {short, full: [usgs && 'Depths: USGS and NOAA', !usgs && 'Depths: NOAA', sonar && 'Ship sonar: NOAA NCEI archive, cleaned by us'].filter(Boolean)};
@@ -722,13 +722,19 @@ function open({latlng, name, returnFocus, host, data}) {
   // of that moment too: all that were on the list before, during and after the
   // load. The list shrinks when a missing sonar tile comes, the grid's depths don't.
   async function withUncertain(read) {
+    let sonar = false;
     const seen = new Map(), note = () => { for (const box of data.doubt || []) seen.set(box.join(), box); };
     note();
     const next = await read(async (...tile) => {
-      try { return await data.getDepth(...tile); } finally { note(); }
+      try {
+        const depths = await data.getDepth(...tile);
+        sonar ||= !!window.SFCDepth?.isSonar?.(...tile);
+        return depths;
+      } finally { note(); }
     });
     note();
     next.uncertain = [...seen.values()];
+    next.sonar = sonar;   // some of our ship sonar came in: without a signal it's NOAA's depths alone
     return next;
   }
 
