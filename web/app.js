@@ -648,10 +648,14 @@ if (S.tracks === undefined) S.tracks = S.marks !== false;   // tracks were part 
 let keptS = {};   // each setting as last written or read here
 const keptNow = () => { keptS = Object.fromEntries(Object.entries(S).map(([k, v]) => [k, JSON.stringify(v)])); };
 keptNow();
+// A tap on a choice counts also when this window already showed it: another window may have saved a different one since
+const chose = (...ks) => { for (const k of ks) delete keptS[k]; };
+const TOGETHER = [['preset', 'dBand', 'dMin', 'dMax', 'tBand', 'tMin', 'tMax'], ['dShallow', 'dShallowFt'], ['mode', 'under', 'temps', 'ov'], ['cur', 'curLast'], ['planTrip', 'planRange']];   // never half of one window's and half of another's
 function hideRead() { const h = (store.get('state', null) || {}).hide; if (typeof h !== 'boolean' || h === !!S.hide || JSON.stringify(S.hide) !== keptS.hide) return false; S.hide = h; keptS.hide = JSON.stringify(h); return true; }
 const save = () => {
   if (hideRead()) setTimeout(hideShow, 0);
-  const ok = store.set('state', { ...S, ...store.get('state', {}), ...Object.fromEntries(Object.entries(S).filter(([k, v]) => JSON.stringify(v) !== keptS[k])) });
+  const mine = new Set(Object.keys(S).filter(k => JSON.stringify(S[k]) !== keptS[k])); for (const g of TOGETHER) if (g.some(k => mine.has(k))) for (const k of g) mine.add(k);
+  const ok = store.set('state', { ...S, ...store.get('state', {}), ...Object.fromEntries([...mine].map(k => [k, S[k]])) });
   if (ok) keptNow(); return ok;   // (a full phone: what was changed is still to be written, with the next save that fits)
 };
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }
@@ -2500,7 +2504,7 @@ function shutToday(p) {
 }
 function setPreset(p) {
   ovBack = false;
-  Object.assign(S, PRESETS[p], { preset: p });
+  const o = PRESETS[p]; Object.assign(S, o, { preset: p }); chose('preset', ...Object.keys(o));
   if (p === 'rocks') { loadStruct(); loadMpa(); if (map.getZoom() < 13) toast('Orange is rock. Near shore it’s the state’s seafloor map; zoom in close for the bottom texture farther out.', 4500); }
   if (D) buildLines();
   const shut = shutToday(p); if (shut) toast(shut, 9000); else if (PRESETS[p].dBand && map.getZoom() < 11) toast('Zoom in on a reef, bank or kelp line to read the bottom.');
@@ -2870,7 +2874,7 @@ $('#rbClose').onclick = routeClose;
 $('#rbUndo').onclick = () => { if (naming) { naming = false; routeBar(); return; } rpts.pop(); routeDraw(); };
 $('#rbHarbor').onclick = () => { const port = SP.ports[S.port]; if (!port) return; const pp = L.latLng(port.lat, port.lon);
   if (!rpts.length || nmBetween(rpts[0], pp) > .01) { rpts.unshift(pp); routeDraw(); } toast(`Route starts at ${port.n}`); };
-$('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; save(); if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); } } e.target.value = S.speed; routeBar(); planTripUI(); };
+$('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; chose('speed'); save(); if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); } } e.target.value = S.speed; routeBar(); planTripUI(); };
 $('#rbSave').onclick = () => {
   if (rpts.length < 2) { toast('Add at least two points first.'); return; }
   if (!naming) { naming = true; $('#rbTotal').innerHTML = `<input type="text" id="rbName" value="${esc(`Route ${routes.length + 1}`)}" aria-label="Route name" style="flex:1;min-height:36px;font-size:16px;padding:0 8px;border-radius:8px;border:1px solid var(--line)">`;
@@ -3654,7 +3658,7 @@ function anStop() {
   anAlarmOff(0); anchor = null; store.set('anchor', null); anTrail = []; anLast = null; anMax = 0;
   anDraw(); anBar(); wakeOff(); toast('Anchor watch off.', 1800);
 }
-$('#anFt').onclick = e => { const b = e.target.closest('button[data-ft]'); if (!b) return; S.anFt = +b.dataset.ft; save(); anchorCard(); };
+$('#anFt').onclick = e => { const b = e.target.closest('button[data-ft]'); if (!b) return; S.anFt = +b.dataset.ft; chose('anFt'); save(); anchorCard(); };
 $('#anGo').onclick = anStart; $('#anStop').onclick = anStop; $('#anStop2').onclick = anStop;
 $('#anOk').onclick = () => anAlarmOff(60000);   // quiet for a minute while you deal with it; still outside after that, it sounds again
 $('#anBigger').onclick = () => { if (!anchor) return; const i = AN_FT.findIndex(f => f * FT > anchor.r + 1); anchor.r = (AN_FT[i < 0 ? AN_FT.length - 1 : i]) * FT; store.set('anchor', anchor); anOut = 0; anDraw(); anBar(); toast(`Circle now ${anFt(anchor.r)}.`, 1800); };
@@ -3962,7 +3966,7 @@ const windAt = t => { if (S.mode === 'wind') wxAt(t); else { planWx = t; $('#mod
 $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) return; const v = b.dataset.mode;
   const stay = $('#optPanel').contains(b);   // picked inside Layers, while Go To runs: Layers stays open with the new view's switches
   if (v === baseView()) { if (!stay) { if (v === 'gray' && barLong()) trayShow(!trayOn); else optShow($('#optPanel').hidden, b); } return; }   // the view that's on, tapped again: its switches (Bottom's, in their own tray)
-  if (!stay) optShow(false); shelf(null); S.preset = null; if (v === 'wind') S.mode = 'wind'; else { S.under = v; S.mode = S.temps ? 'temps' : v; }   // temperature and currents stay on over the new view
+  if (!stay) optShow(false); shelf(null); S.preset = null; if (v === 'wind') S.mode = 'wind'; else { S.under = v; S.mode = S.temps ? 'temps' : v; } chose('mode');   // temperature and currents stay on over the new view
   if (S.mode === 'temps' && S.ov === 'none') S.ov = 'temp'; if (S.mode === 'wind' && !S.wxCur) curSel = null; apply(); if (D) { water.redraw(); }
   if (v === 'chart' && chartMiss) { chartMiss = false; chart.redraw(); }   // its lines under Temps may have failed before: ask again, so a chart that isn't there says so
   modeTip(v);
@@ -3972,7 +3976,7 @@ $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) retur
       loadWind().then(ok => { if (!ok && S.mode === 'wind') toast('The wind forecast isn’t available right now. Try again in a little while.', 4000); else if (ok && S.mode === 'wind') wxAt(go); }); }
     else { windL.repaint(); wxAt(go); } loadLive(); wxUI(); legend(); hud(); } };
 $('#presets').onclick = e => { const b = e.target.closest('button'); if (b) setPreset(b.dataset.preset); };
-$('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.tone = b.dataset.tone; apply(); };
+$('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.tone = b.dataset.tone; chose('tone'); apply(); };
 // ---------- each view's options bar: Bottom's map styles and one-tap extras; the same strip of extras in Temps ----------
 // The extras are the Layers checkboxes by another door: a tap flips the checkbox and lets its own handler do the work.
 function botUI() { $('#botBar').hidden = !trayOn && S.mode !== 'gray'; $('#windBar').hidden = S.mode !== 'wind'; const now = [measuring, !$('#readout').hidden], was = botUI.was || []; botUI.was = now; if (now.some((on, i) => on && !was[i])) { optShow(false); shelf(null); } }   // only as a route or a spot opens: Layers works while a route is up
@@ -3984,7 +3988,7 @@ function optsUI() {
   { const n = nightNow(), b = $('#btnNight'); b.classList.toggle('on', n); b.setAttribute('aria-pressed', n); }
 }
 $('#botBar').addEventListener('click', e => { const b = e.target.closest('button'); if (!trayOn || S.mode !== 'temps' || !b) return; const only = b.dataset.opt && $('#' + b.dataset.opt).checked; dayPick++; tempsSet(false); if (only) { e.stopPropagation(); apply(); water.redraw(); hud(); } }, true);   // picked over the temperatures: they step aside, or the choice wouldn't show (the Temps button brings them back). A switch that was on under them is only shown, never turned off unseen
-$('#botStyle').onclick = e => { const b = e.target.closest('button[data-tone]'); if (!b) return; S.tone = b.dataset.tone; apply();
+$('#botStyle').onclick = e => { const b = e.target.closest('button[data-tone]'); if (!b) return; S.tone = b.dataset.tone; chose('tone'); apply();
   if (S.tone === 'relief') toast(map.getZoom() < 9 ? 'Relief: zoom in a little for the depth colors.' : `Relief: ${S.cvd ? 'yellow shallows to blue' : 'red shallows to blue'} deep water, lit from the northwest, with the chart hidden. Slide “Chart on top” to bring it back.`, 3600, 'under');
   else if (S.tone === 'sharp') toast('Sharp: light from the northwest, relief exaggerated. Ledges, banks and canyon walls stand out.', 3200, 'under');
   else if (S.tone === 'bands') toast(map.getZoom() < 9 ? 'Depth colors: zoom in a little to see them.' : 'Depth colors: each depth range has its own color. The key has the numbers.', 3200, 'under'); };
@@ -3997,7 +4001,7 @@ new MutationObserver(() => botUI()).observe($('#readout'), { attributes: true, a
 new MutationObserver(() => { botUI(); document.body.classList.toggle('routing', !$('#routebar').hidden); }).observe($('#routebar'), { attributes: true, attributeFilter: ['hidden'] });   // the route bar needs the room the last round button takes
 function setOv(v) {
   ovBack = false;
-  S.ov = v; S.preset = null; if (S.ov === 'chl' && !(D && D.chl)) { S.ov = 'temp'; toast('No water-color data in today’s build.'); }
+  S.ov = v; S.preset = null; chose('ov'); if (S.ov === 'chl' && !(D && D.chl)) { S.ov = 'temp'; toast('No water-color data in today’s build.'); }
   if (S.ov === 'chl' && dayIdx != null) setDay(null);   // water color has no satellite days: back to today
   tempsSet(S.ov !== 'none'); apply(); if (D) { computeRange(); water.redraw(); legend(); }
 }
@@ -4213,20 +4217,20 @@ function landPart(ps) {   // a boat that stands for several landings: closer in 
 }
 onFit = labelsSoon; map.on('zoomend moveend resize', fitLabels); map.on('layeradd layerremove', e => { if (!labBusy && (e.layer instanceof L.LayerGroup || e.layer === tapMarker || (e.layer.options && e.layer.options.pane === 'marks'))) labelsSoon(); });
 $('#tBand').onchange = e => { S.tBand = e.target.checked; S.preset = null; ovBack = false; if (S.tBand && S.mode !== 'temps') { S.mode = 'temps'; if (S.ov !== 'temp') S.ov = 'temp'; } apply(); };
-for (const id of ['tMin', 'tMax']) $('#' + id).addEventListener('change', e => { const v = +e.target.value; if (Number.isFinite(v) && v >= 45 && v <= 90) S[id] = Math.round(v * 2) / 2; S.tBand = true; S.preset = null; apply(); });
+for (const id of ['tMin', 'tMax']) $('#' + id).addEventListener('change', e => { const v = +e.target.value; if (Number.isFinite(v) && v >= 45 && v <= 90) S[id] = Math.round(v * 2) / 2; S.tBand = true; S.preset = null; chose('tBand'); apply(); });
 // depth controls
 $('#dBand').onchange = e => { S.dBand = e.target.checked; S.preset = null; apply(); };
 $('#dShallow').onchange = e => { S.dShallow = e.target.checked; S.preset = null; apply(); };
 for (const [id, lo, hi] of [['dMin', 0, 5000], ['dMax', 0, 5000], ['dShallowFt', 1, 200]]) $('#' + id).addEventListener('change', e => {
   const v = Math.round(+e.target.value); if (Number.isFinite(v)) S[id] = Math.max(lo, Math.min(hi, v));
-  if (id !== 'dShallowFt') S.dBand = true; else S.dShallow = true; S.preset = null; apply(); });
-$('#dQuick').onclick = e => { const b = e.target.closest('button[data-r]'); if (!b) return; const [a, c] = b.dataset.r.split(',').map(Number); Object.assign(S, { dMin: a, dMax: c, dBand: true, preset: null }); apply();
+  if (id !== 'dShallowFt') S.dBand = true; else S.dShallow = true; S.preset = null; chose(id); apply(); });
+$('#dQuick').onclick = e => { const b = e.target.closest('button[data-r]'); if (!b) return; const [a, c] = b.dataset.r.split(',').map(Number); Object.assign(S, { dMin: a, dMax: c, dBand: true, preset: null }); chose('dBand'); apply();
   if (map.getZoom() < 11) toast('Zoom in to see the shaded depths in detail.'); };
-$('#dCont').onclick = e => { const b = e.target.closest('button[data-c]'); if (!b) return; S.dCont = b.dataset.c; S.preset = null; apply();
+$('#dCont').onclick = e => { const b = e.target.closest('button[data-c]'); if (!b) return; S.dCont = b.dataset.c; S.preset = null; chose('dCont'); apply();
   if (S.dCont === 'auto' && S.mode !== 'gray') toast('Auto contours show in Gray bottom mode. Pick a spacing to see them here.', 4000); };
 const setPort = v => {
   const changed = +v !== S.port;
-  S.port = +v; keepWaters();
+  S.port = +v; chose('port'); keepWaters();
   if (changed) { $('#planPort').value = String(S.port); planPortUI(); }
   if (changed && planRevision) invalidateTripPlan('Harbor changed. Make a new plan to check warnings for this harbor.');
   baitAll = false; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); upUI(); hud(); homeHook('port'); setTimeout(mapToPort); };   // (after the listener that notes a port was picked)
@@ -4424,7 +4428,7 @@ $('#mapAt').onclick = () => $('#fcNow').onclick();
 function mapAtRoom() {
   if ($('#mapAt').hidden || innerHeight > 600 || innerWidth >= 800 || !document.body.matches('.navdash.routing')) return;
   const avg = curShown() === 'day'; let say = avg ? 'The currents are back to now: there’s no room here to say they’re an average.' : 'The map is back to now: there’s no room here to name another time.';
-  if (awayLayers().some(x => x.back)) $('#fcNow').onclick(); if (avg) S.cur = S.curLast = 'now';
+  if (awayLayers().some(x => x.back)) $('#fcNow').onclick(); if (avg) { S.cur = S.curLast = 'now'; chose('cur'); }
   const still = awayLayers().filter(x => !x.back).map(x => x.k), wind = still.includes('wind'), cur = still.includes('cur');   // what even its newest can't call now
   if (cur) { if (S.mode === 'wind') S.wxCur = false; S.curLast = 'now'; S.cur = 'off'; } if (wind) S.mode = S.temps ? 'temps' : S.under || 'gray';
   if (wind || cur) say = `The ${wind && cur ? 'old wind forecast and currents are' : wind ? 'old wind forecast is' : 'older currents are'} off the map: there’s no room here to say how old ${wind && !cur ? 'it is' : 'they are'}.`;
@@ -4475,7 +4479,7 @@ $('#optClose').onclick = () => optShow(false);
 $('#btnAll').onclick = () => { optShow(false); tab('layers'); setSheet('half'); };
 $('#opLive').onclick = () => { optShow(false); liveCard(); };
 const nightNow = () => document.documentElement.classList.contains('night');
-$('#btnNight').onclick = () => { if (nightNow()) screenPick(S.dayPick && S.dayPick !== 'auto' || document.documentElement.classList.contains('autonight') ? (S.dayPick && S.dayPick !== 'auto' ? S.dayPick : 'day') : 'auto'); else { S.dayPick = screenChoice(); screenPick(S.nightRed ? 'nv' : 'night'); } optsUI(); };
+$('#btnNight').onclick = () => { if (nightNow()) screenPick(S.dayPick && S.dayPick !== 'auto' || document.documentElement.classList.contains('autonight') ? (S.dayPick && S.dayPick !== 'auto' ? S.dayPick : 'day') : 'auto'); else { S.dayPick = screenChoice(); chose('dayPick'); screenPick(S.nightRed ? 'nv' : 'night'); } optsUI(); };
 // ---------- the credits: one line with the main sources, always on; a tap lists every one ----------
 const creditList = () => Object.keys(map.attributionControl._attributions).filter(k => map.attributionControl._attributions[k] > 0);
 // Fitted again only when the sources or the room for them change: every move of the map asks, and measuring makes the phone lay out the whole page (up to 5 times)
@@ -4503,9 +4507,9 @@ function lowClose() { const was = trayOn || shelfOf || !$('#optPanel').hidden ||
 map.on('dragstart', () => { optShow(false); credShow(false); });
 addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (lowClose()) e.stopPropagation(); else if (fcOpen && document.activeElement && document.activeElement.closest('#lowLeft, #wxBar')) { fcShow(false); $('#btnFc').focus({ preventScroll: true }); e.stopPropagation(); } });
 $('#curDepth').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return; dayPick++; curSel = null;
-  S.curDepth = +b.dataset.depth; if (S.cur === 'off') S.cur = S.curLast || 'now'; apply(); legend();
+  S.curDepth = +b.dataset.depth; if (S.cur === 'off') S.cur = S.curLast || 'now'; chose('curDepth', 'cur'); apply(); legend();
   toast(S.curDepth ? `Current at ${S.curDepth} ft: NOAA’s ocean model (hollow arrows), not a measurement. Tap the water to compare depths.` : 'Current at the surface: HF radar where it reaches.', 4000); };
-$('#curMode').onclick = e => { const b = e.target.closest('button[data-cur]'); if (!b) return; S.cur = b.dataset.cur; if (S.cur !== 'off') S.curLast = S.cur; dayPick++; curSel = null; apply();
+$('#curMode').onclick = e => { const b = e.target.closest('button[data-cur]'); if (!b) return; S.cur = b.dataset.cur; if (S.cur !== 'off') S.curLast = S.cur; chose('cur'); dayPick++; curSel = null; apply();
   if (S.cur !== 'off' && map.getZoom() > 13) toast('Zoom out a little to see the current arrows (one every 2 km).'); };
 $('#port').onchange = e => setPort(e.target.value);
 $('#port2').onchange = e => setPort(e.target.value);
@@ -4985,7 +4989,7 @@ function showSpeed(kn) {
 }
 function setSpeed(v) {   // boat cruising speed, shared by the plan and the route tool; a picked trip length keeps its hours and changes its distance
   if (!(v >= 3 && v <= 60)) return false;
-  S.speed = Math.round(v * 10) / 10;
+  S.speed = Math.round(v * 10) / 10; chose('speed');
   if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; }
   save(); planTripUI(); return true;
 }
@@ -6786,7 +6790,7 @@ $('#applyRequest').onclick = () => {
   if (change.error || !lastPlan || planStatus) return;
   if (change.nm) {
     $('#planRange').value = String(change.nm);
-    S.planRange = change.nm; S.planTrip = null; planTripUI();
+    S.planRange = change.nm; S.planTrip = null; chose('planTrip'); planTripUI();
   }
   if (change.back) $('#backTime').value = change.back;
   if (change.more) moreDrifts = true;
@@ -6848,8 +6852,8 @@ $('#planPort').onchange = () => {
   planDaysUI();
   if (rerun) planRun();
 };
-$('#planTrip').onclick = e => { const b = e.target.closest('button[data-trip]'); if (!b) return; S.planTrip = b.dataset.trip; $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); planTripUI(); planRun(); };
-$('#planRange').addEventListener('change', () => { S.planTrip = null; S.planRange = +$('#planRange').value; save(); planTripUI(); if (lastPlan || planStatus === 'Working it out…') planRun(); });
+$('#planTrip').onclick = e => { const b = e.target.closest('button[data-trip]'); if (!b) return; S.planTrip = b.dataset.trip; chose('planTrip'); $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); planTripUI(); planRun(); };
+$('#planRange').addEventListener('change', () => { S.planTrip = null; chose('planTrip'); S.planRange = +$('#planRange').value; save(); planTripUI(); if (lastPlan || planStatus === 'Working it out…') planRun(); });
 $('#planFish').addEventListener('change', () => { moreDrifts = false; planFishArt(); changeWater(); pinsForFish(); });
 function planFishArt() { const el = $('#planFishArt'), v = $('#planFish').value; if (el) el.innerHTML = v && v !== 'best' ? fishImg(v, 34, 'pfart') : ''; }   // v0.35.0: the chosen fish's drawing by the picker
 if ($('#planBay')) $('#planBay').addEventListener('change', e => { S.planBay = e.target.checked; save(); changeWater(); });   // v0.21.0: keep the plan inside this harbor's bay
@@ -6877,7 +6881,7 @@ $('#planCurrents').onclick = () => {
   homeHook('show','map');
   curSel = null;
   S.curDepth = 0;
-  S.cur = S.curLast = 'now';
+  S.cur = S.curLast = 'now'; chose('cur', 'curDepth');
   if (S.mode==='wind') S.wxCur=true;
   apply(); legend();
   toast('Currents · Tap the water for a reading. Blank areas do not mean calm.',4800,'under');
@@ -7551,7 +7555,7 @@ function wxRainNote() {   // an empty rain map looks broken: say there's none, a
   for (let i = f + 1; i < W.t.length; i++) { const m = top(i); if (m >= 20) return `<div class="lg">No rain expected now. Next chance: ${esc(wxWhen(W.T[i]))}, up to ${Math.round(m / 10) * 10}%.</div>`; }
   return '<div class="lg">No rain over the water in the 5-day forecast.</div>';
 }
-$('#wxView').onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; S.wxv = b.dataset.v; save(); windL.repaint(); wxUI(); legend(); hud(); };
+$('#wxView').onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; S.wxv = b.dataset.v; chose('wxv'); save(); windL.repaint(); wxUI(); legend(); hud(); };
 $('#wxSlider').addEventListener('input', e => { wxStop(); setWxF(+e.target.value); });
 $('#wxNow').onclick = () => { if (document.body.matches('.navdash, .opt-open')) { $('#fcNow').onclick(); return; } wxStop(); setWxF(wxNowIdx()); };   // (where it names the other layers too, it brings them all back)
 $('#wxPlay').onclick = () => {
@@ -8424,14 +8428,7 @@ function openForm(ll, src, entry = null, finding = false, fast = false, back = d
     obs: !!(entry && entry.obs), nb: report, after: (entry && entry.obs && entry.after) || null, seen: entry && entry.seen ? { ...entry.seen } : {},
     count: entry && !entry.obs ? logCount(entry.count) : 1, kept: entry && !entry.obs ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb'),
     fast: fast && !entry, fixAt: src === 'gps' && ll && lastFix ? lastFix.t : 0, acc: null };
-  // v0.36: Recent (the last five different fish logged, newest first), then Kyle's groups, then "Your fish" (typed ones), Other… and No fish
-  const recent = []; for (const e of ownLog()) if (!e.obs && e.species && !recent.includes(e.species)) { recent.push(e.species); if (recent.length >= LOG_RECENT) break; }
-  const grouped = new Set(LOG_GROUPS.flatMap(g => g[2])), yours = S.hide ? [] : [...new Set(store.get('logSpecies', []))].filter(x => x && !grouped.has(x));
-  if (form.species && !grouped.has(form.species) && !yours.includes(form.species)) yours.push(form.species);   // an old catch's own name stays
-  const chip = s => `<button type="button" data-s="${esc(s)}">${fishImg(s, 30, 'lfart')}${esc(s)}</button>`;
-  const grp = (k, h, list) => list.length ? `<div class="lfgrp" data-g="${k}" role="group" aria-label="${esc(h)}"><div class="lfgh">${esc(h)}</div><div class="chips small">${list.map(chip).join('')}</div></div>` : '';
-  $('#lfSpecies').innerHTML = grp('recent', 'Recent', recent) + LOG_GROUPS.map(([k, h, list]) => grp(k, h, list)).join('') + grp('yours', 'Your fish', yours)
-    + '<button type="button" class="other" data-other="1">Other…</button><button type="button" class="obs" data-obs="1"><i class="ic ic-eye" aria-hidden="true"></i> No fish, just conditions</button>';
+  drawFish();
   $('#lfSpecies').scrollTop = 0;
   form.other = false; $('#lfOther').value = ''; $('#lfOther').hidden = true; drawAfter();
   $('#lfBaitList').innerHTML = [...new Set([...store.get('logBaits', []), ...BAITS])].map(b => `<option value="${esc(b)}">`).join('');
@@ -8467,11 +8464,22 @@ function noBiteHere(e, back) {   // as Log a catch: the form opens at once, and 
   if (lastFix && Math.abs(Date.now() - lastFix.t) < 30000) noBites(lastFix.ll, 'gps', false, back || cardFrom);
   else noBites(null, 'gps', true, back || cardFrom);
 }
+function drawFish() {
+  // v0.36: Recent (the last five different fish logged, newest first), then Kyle's groups, then "Your fish" (typed ones), Other… and No fish
+  const recent = []; for (const e of ownLog()) if (!e.obs && e.species && !recent.includes(e.species)) { recent.push(e.species); if (recent.length >= LOG_RECENT) break; }
+  const grouped = new Set(LOG_GROUPS.flatMap(g => g[2])), yours = S.hide ? [] : [...new Set(store.get('logSpecies', []))].filter(x => x && !grouped.has(x));
+  const old = !S.hide && form.entry && !form.entry.obs && form.entry.species;   // an old catch's own name stays, and the one that's picked. One being typed has its box
+  for (const x of [form.other ? '' : form.species, old]) if (x && !grouped.has(x) && !yours.includes(x)) yours.push(x);
+  const chip = s => `<button type="button" data-s="${esc(s)}">${fishImg(s, 30, 'lfart')}${esc(s)}</button>`;
+  const grp = (k, h, list) => list.length ? `<div class="lfgrp" data-g="${k}" role="group" aria-label="${esc(h)}"><div class="lfgh">${esc(h)}</div><div class="chips small">${list.map(chip).join('')}</div></div>` : '';
+  $('#lfSpecies').innerHTML = grp('recent', 'Recent', recent) + LOG_GROUPS.map(([k, h, list]) => grp(k, h, list)).join('') + grp('yours', 'Your fish', yours)
+    + '<button type="button" class="other" data-other="1">Other…</button><button type="button" class="obs" data-obs="1"><i class="ic ic-eye" aria-hidden="true"></i> No fish, just conditions</button>';
+}
 function drawAfter() {   // the fish they log or were after lately, newest first, then the two that are always there
   const f = form, own = []; for (const e of ownLog()) { const s = e.obs ? e.after : e.species; if (s && s !== ANY_FISH && !own.some(x => x.toLowerCase() === s.toLowerCase())) own.push(s); if (own.length >= LOG_RECENT) break; }
   const index = s => own.findIndex(x => x.toLowerCase() === s.toLowerCase());
   for (const s of AFTER_FIRST) if (own.length < LOG_RECENT && index(s) < 0) own.push(s);
-  if (f.after && f.after !== ANY_FISH) {
+  if (f.after && f.after !== ANY_FISH && !f.afterOther) {   // (one being typed has its box)
     const i = index(f.after);
     if (i < 0) own.unshift(f.after);
     else own[i] = f.after;
@@ -8852,7 +8860,7 @@ const SAVE_WAIT = 1500, lates = new Map(), nap = ms => new Promise(res => setTim
 const condSoFar = d => { try { return condOf(d.e, d.ll, d.when, copyOf(d.raw)); } catch (err) { console.error(err); return { live: false }; } };
 const sameWhere = (a, b) => a.t === b.t && a.lat === b.lat && a.lon === b.lon;
 // Is what's stored still what this window knows? Undo and Delete ask it, so a change made in another window is never lost without a word. The readings, and a place
-// the app found after it was saved (cond.found), are the app's own doing and don't count. A place somebody picks has new readings, without that mark.
+// the app found after it was saved (cond.found), are the app's own doing and don't count. A place somebody picks loses that mark (saveOver).
 const flat = v => v && typeof v === 'object' ? JSON.stringify(Object.entries(v).filter(x => x[1] != null).sort((a, b) => a[0] < b[0] ? -1 : 1)) : v || null;
 const sameEntry = (known, now) => ['t', 'species', 'count', 'kept', 'size', 'bait', 'method', 'notes', 'photo', 'obs', 'after', 'seen'].every(k => flat(known[k]) === flat(now[k]))
   && ((known.lat === now.lat && known.lon === now.lon) || (known.lat == null && !!now.cond && !!now.cond.found));
@@ -8914,6 +8922,7 @@ async function saveOver(f, e, prior = f.entry) {
     if (!any(['t', 'lat', 'lon'])) y.cond = unread(x.cond) && wetHere && e.cond && e.lat != null && sameWhere(x, e) ? (readingsIn() ? e.cond : { ...e.cond, pend: true }) : x.cond || e.cond;   // (tapped a moment ago, its readings still to come: the form's own, and the tap adds what isn't in yet; without a place or the app's data yet, the tap goes on looking)
     else if (['t', 'lat', 'lon'].every(k => put.has(k) || x[k] === f.entry[k])) y.cond = e.cond;
     else { const ll = posOf(y), when = Date.parse(y.t), mo = moon(new Date(when)); y.cond = condOf(x, ll, when, { live: false, ...(ll ? { sun: sunPhase(ll.lat, ll.lng, when) } : {}), moon: { name: mo.name, lit: Math.round(mo.lit * 100) } }); }   // moved in one copy and re-timed in the other: neither's readings belong to it, and the Log book fills in what it can
+    if (put.has('lat') && y.cond && y.cond.found) { const { found, ...c } = y.cond; y.cond = c; }   // somebody picked this place, also when it's too small a step for new readings
     return saved = y; });
   if (!current) return {};   // deleted, including between attempts on a dropped connection
   if (saved) for (const p of new Set([f.photo, current.photo])) if (p && p !== saved.photo) DB.delPhoto(p).catch(() => {});
@@ -9534,7 +9543,7 @@ function setHide(v) { S.hide = v; hideShow(); toast(v ? 'Your spots, routes, tra
 function hideShow() { const v = !!S.hide; apply(); renderMine(); renderLog(); asFresh(); planInit(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } if (navTo) navHud(); planHide(v); if (!$('#plotBox').hidden) plotterUI(); if (v && rdArgs && rdArgs[1] && rdArgs[1].mine && !$('#readout').hidden) { $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } } formHide(); }
 function formHide() {   // a form that was open here when another window hid everything: what it lists or names from the log and the spots goes, what was filled in stays
   const f = form; if (!f) return;
-  if (S.hide) for (const b of $$('#lfSpecies [data-g="recent"], #lfSpecies [data-g="yours"] button')) if (b.dataset.g || b.dataset.s !== f.species) b.remove();
+  drawFish(); if (f.fast) hush(f);
   if (S.hide && !f.entry) quickOff();
   const o = $('#lfAfterOther'), was = [o.value, o.hidden]; drawAfter(); [o.value, o.hidden] = was;
   if (f.entry) $('#lfOldT').textContent = `Changing ${oldName(f.entry)}.`;
@@ -10129,7 +10138,7 @@ function sdApply() {
 }
 // the quick switch on Home (home.js): the same setting as Settings › Screen. Auto, Day and Bright sun leave Red at night alone.
 function screenPick(v) {
-  if (v === 'nv') { S.screen = 'night'; S.nightRed = true; } else if (v === 'night') { S.screen = 'night'; S.nightRed = false; } else if (v === 'auto' || v === 'day' || v === 'sun') S.screen = v; else return;
+  if (v === 'nv') { S.screen = 'night'; S.nightRed = true; } else if (v === 'night') { S.screen = 'night'; S.nightRed = false; } else if (v === 'auto' || v === 'day' || v === 'sun') S.screen = v; else return; chose('screen'); if (S.screen === 'night') chose('nightRed');
   save(); screenApply();
 }
 const screenChoice = () => (S.screen === 'day' || S.screen === 'sun' ? S.screen : S.screen === 'night' ? (S.nightRed ? 'nv' : 'night') : 'auto');
@@ -10147,7 +10156,7 @@ function screenApply() {
   if (m === 'autonight' && !store.get('autoNightSeen', false)) { store.set('autoNightSeen', true); toast('Night screen: it’s dark out, so the app went dark. The map keeps its colors. ⚙️ Settings to change it.', 5200); }
   homeHook('screen');
 }
-$('#screenMode').onclick = e => { const b = e.target.closest('button[data-screen]'); if (!b) return; S.screen = b.dataset.screen; save(); screenApply();
+$('#screenMode').onclick = e => { const b = e.target.closest('button[data-screen]'); if (!b) return; S.screen = b.dataset.screen; chose('screen'); save(); screenApply();
   toast({ auto: CFG.stylesAutoDay === 'phone' ? 'Auto: the phone’s look by day, Night after dark.' : `Auto: Day until dark, then ${S.nightRed ? 'Night vision (Red at night is on)' : 'Night'}.`, day: 'Day: light panels, whatever the phone is set to.', sun: 'Bright sun: black text, firmer lines and stronger map colors for direct sun.', night: `Night: dark panels and a dimmed map${S.nightRed ? ', with red menus and panels' : ''}.` }[S.screen], 3600, 'under'); };
 $('#lRed').onchange = e => { S.nightRed = e.target.checked; save(); screenApply(); if (S.nightRed && !document.documentElement.classList.contains('night')) toast('Red at night: menus and panels turn red when it’s on Night (or Auto after dark). The map keeps its real colors.', 3600, 'under'); };
 screenApply(); setInterval(screenApply, 5 * 60e3); try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => screenApply()); } catch (e) { /* old Safari */ } document.addEventListener('visibilitychange', () => { if (!document.hidden) screenApply(); });
@@ -10426,7 +10435,7 @@ function navDash(msg) {
     Number.isNaN(dep) ? ['—', 'uncertain'] : [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']]);
   set(E.more, [wt != null ? `Water ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`, navTo.again ? 'Off line counts from where the app reopened' : ''].filter(Boolean).join(' · ')); navDashMore();
 }
-$('#navDashBtn').onclick = () => { S.navDash = $('#navDash').hidden; save(); optShow(false); navHud(); };   // (with Layers open the big dash is away, and Dash brings it back)
+$('#navDashBtn').onclick = () => { S.navDash = $('#navDash').hidden; chose('navDash'); save(); optShow(false); navHud(); };   // (with Layers open the big dash is away, and Dash brings it back)
 
 // ---------- temperature history: the last six days (data/history.json, loaded the first time you use the slider) ----------
 let HIST = null, histP = null, dayIdx = null, NOWD = null, playT = null;

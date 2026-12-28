@@ -654,6 +654,7 @@ async def hiding(context, bad):
     for row in log:
         await a.evaluate(LOG, row)
     await b.evaluate("async () => { await sfcT.catchPlace.reload(); }")
+    await b.evaluate("localStorage.setItem('sfc.logSpecies', JSON.stringify(['Sar']))")
     await b.evaluate("sfcT.fastTap(33.2001, -117.9001)")
     await settle(b)
     await b.click("#lfMore")
