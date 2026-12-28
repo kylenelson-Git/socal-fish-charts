@@ -154,6 +154,37 @@ def save_catch(page):
     assert [e["species"] for e in page.evaluate("sfcT.DB.all()")] == ["Yellowtail"]
 
 
+def undo_refused(page):
+    page.set_viewport_size({"width": 320, "height": 568})
+    click(page, "#btnCatch")
+    page.clock.run_for(1500)
+    click(page, "#lfMore")
+    page.clock.run_for(1500)
+    click(page, '#lfSpecies .lfgrp:not([data-g=recent]) button[data-s="Yellowtail"]')
+    click(page, "#lfSave")
+    page.wait_for_selector("#toast .undo")
+    pending(page, "Logged Yellowtail")
+    page.evaluate("""() => {
+        sfcT.DB.del = () => new Promise((resolve, reject) => {
+            window.refuseDelete = () => reject(new Error("synthetic write failure"));
+        });
+        updateApp();
+    }""")
+    page.locator("#toast .undo").tap()
+    page.clock.run_for(8200)
+    assert page.evaluate("visit === 1 && typeof refuseDelete === 'function'")
+    page.evaluate("refuseDelete()")
+    page.clock.run_for(4500)
+    assert page.evaluate("visit") == 1, "update hid the failed Undo warning"
+    assert "Couldn’t undo" in page.locator("#toast").inner_text()
+    assert page.locator("#toast").is_visible()
+    page.clock.run_for(1100)
+    updated(page)
+    page.clock.run_for(8000)
+    assert page.evaluate("visit") == 2
+    assert [e["species"] for e in page.evaluate("sfcT.DB.all()")] == ["Yellowtail"]
+
+
 def catch_deleted(page):
     save_catch(page)
     click(page, "#svUndo")
@@ -346,7 +377,7 @@ def idle(page):
 def main(screenshot):
     cases = [idle, ordinary_busy, route_expires, route_restored, spot, second,
              catch_deleted, catch_card, during_write, replaced, busy,
-             one_more_refused, one_more, track_restore, track_update_after_failure]
+             undo_refused, one_more_refused, one_more, track_restore, track_update_after_failure]
     failed = 0
     with sync_playwright() as pw, pw.chromium.launch(args=[
         "--disable-background-networking", "--disable-component-update", "--disable-quic",
