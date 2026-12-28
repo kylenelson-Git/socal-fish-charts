@@ -35,7 +35,8 @@ Known and left as they were:
 
 - Once a site has answered, the ordinary limits hold: if both then refuse for weeks, the counts leave the app about 17 days after the newest
   one. A phone last opened during the pause, and not since, then shows its saved copy, which says paused, until a site answers.
-- A run whose `landings.py` is killed at its time limit has no counts file. The next run brings the counts back.
+- A run whose `landings.py` is killed at its time limit sends the last counts out again: they're written before any site is asked. Only if our
+  own site can't be read in that run either can the counts be gone until a later run.
 - Counts that had left the app come back, with their dates, if the switch is turned off and on again.
 
 ## Not included

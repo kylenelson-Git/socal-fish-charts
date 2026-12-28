@@ -533,6 +533,10 @@ def main():
         if all(due):   # each site was asked too recently, however old the copy is
             with open(OUT, "wb") as f: f.write(old_raw)
             print(f"landings: the count sites aren't asked this run; the copy goes out as it is (next try about {min(due):%b %d %H:%M}Z)"); return
+    if counts_file(old_raw):   # first the last counts, so a run cut off while a site hangs leaves them; with no file they'd leave the app
+        last = json.loads(old_raw)
+        if last.pop("paused", None) is True: last["held"] = True
+        with open(OUT, "w") as f: json.dump(last, f, separators=(",", ":"))
     if waiting: after_pause(old)
     try: res, errs = build(old)
     except Exception as e:  # noqa: BLE001

@@ -71,6 +71,7 @@ def run(env, live, argv=(), misses=0, last=None, asked_before=None, now=None):
             try: landings.main()
             except SystemExit as e: code = e.code
             except AssertionError as e: code = f'assert: {e}'
+            except KeyboardInterrupt: code = 'cut off'   # the build step stops landings.py after 180 seconds
     finally:
         landings.urllib.request.urlopen, landings.OUT = saved[0], saved[1]
         landings._robots.clear(); landings._robots.update(saved[2]); landings._last.clear(); landings._last.update(saved[3]); sys.argv = saved[4]; landings.PAUSE, landings.time.sleep = saved[5], saved[6]
@@ -257,13 +258,14 @@ check('never paused, 12 days without a count: the live copy is kept as before', 
 # ---- a site that refuses is asked less and less: after 2 hours, then as long again as it has refused, at most once a day (Dec 28, 2026; it was every hour once the counts were over 10 days old)
 UTC = gate.dt.timezone.utc; hours = lambda n: gate.dt.timedelta(hours=n)
 def hourly(live, says, span, start=0, step=1, cache=lambda h: True):
-    """One build every `step` hours, each one's output the next one's live copy and cache. cache(h): is the actions cache saved (a push run only reads it)? says(site, h): what the site does at hour h: 'ok', 'no' (refuses) or 'bad' (answers, with a row check.py refuses).
+    """One build every `step` hours, each one's output the next one's live copy and cache. cache(h): is the actions cache saved (a push run only reads it)? says(site, h): what the site does at hour h: 'ok', 'no' (refuses), 'hang' (the run is cut off) or 'bad' (answers, with a row check.py refuses).
     ({site: [the hours it was asked]}, {hour: the file on the live site})"""
     real, day, was, t0, now0 = gate.dt.datetime, gate.dt.date, landings.read_source, gate.dt.datetime.now(UTC).replace(microsecond=0), gate.NOW
     asks, files, last, kept = {'sd': [], 'sc': []}, {}, None, None
     def site(src, old, today):
         asks[src['id']].append(h); s = says(src['id'], h)
         if s == 'no': raise RuntimeError('test: HTTP 403')
+        if s == 'hang': raise KeyboardInterrupt
         d = today.isoformat(); return [(d, [{'d': d, 'land': 'H&M Landing' if src['id'] == 'sd' else 'Dana Wharf', 'lurl': '', 'city': '', 'b': 'A boat', 't': '1/2 Day', 'a': 700 if s == 'bad' else 20, 'f': {'Calico Bass': (3, 0)}}])]
     for h in range(start, start + span, step):
         class Then(real):
@@ -324,6 +326,11 @@ finally: tempfile.mkdtemp = make
 try: left = json.load(open(os.path.join(folder['last'], 'landings_asked.json')))
 except OSError: left = {}
 check('cut off while a site is being read: that try is on record, and it still says since when it refuses', left['sd']['since'] == json.loads(recent0)['sd']['since'] and abs((when(left['sd']['tried']) - gate.dt.datetime.now(UTC)).total_seconds()) < 60 and 'since' not in left.get('sc', {}), left)
+for what, live, first in (('running counts', running(1), 4), ('counts on again after a 12-day pause', paused_for(12), 0), ('counts on again with none to carry', copy.deepcopy(empty), 0)):
+    asks, files = hourly(live, lambda s, h: 'hang' if first <= h < 12 else 'ok', 24)
+    check(f'a site hangs for hours and each run is cut off, {what}: there is a file all the while, never paused, and new counts once it answers', all(b and 'paused' not in b and b['trips'] == (files[first - 1] if first else live)['trips'] for h, b in files.items() if first <= h < 12)
+          and files[23]['trips'] and not any(x.get('stale') for x in files[23]['srcs']) and 'held' not in files[23], ([(h, less(b)) for h, b in files.items() if not b or 'paused' in b][:3], asks))
+    check(f'and it is asked less and less, {what}', [h - first for h in asks['sd'] if h >= first][:4] == [0, 2, 4, 8], asks)
 # robots.txt: none there means no rules; a site too busy or broken to give it is refusing, so its pages aren't asked for either
 for status, reads in ((404, True), (410, True), (403, False), (429, False), (500, False), (503, False)):
     def rules(req, *a, **k): raise urllib.error.HTTPError(req.full_url, status, 'test', {}, None)
