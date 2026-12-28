@@ -197,6 +197,14 @@ async def main():
                 # a map moved by hand meanwhile is left alone
                 await pg.click("#curDay"); await pg.wait_for_timeout(500); await pg.evaluate("void sfcT.map.panBy([60, 40], { animate: false })"); await pg.wait_for_timeout(200); a = await pg.evaluate(SEE); await pg.click("#wbShelf .hr button[data-hr='1']"); await pg.wait_for_timeout(300); await pg.click("#curDay"); await pg.wait_for_timeout(400); b2 = await pg.evaluate(SEE)
                 check(f"{k}_a_map_moved_by_hand_stays", a["view"] == b2["view"], [a["view"], b2["view"]]); await close(ctx, k, errs)
+            IN = SEE.replace('- 8', '- 0').replace('+ 8', '+ 0')   # (on the smallest phone the big panel leaves the boat just past its edge)
+            for vp in ((320, 568), (390, 844)):   # back to Go To's panel with the days still open: the map isn't left as they needed it, with the boat under the panel
+                k = f"course_back_{vp[0]}"; ctx, pg, errs = await page(vp, days=False); await goto(ctx, pg); await panel(pg, True); big = await pg.evaluate(IN); check(f"{k}_starts_clear_of_the_panel", not big["boat"], big)
+                await pg.click("#navFull"); await pg.wait_for_timeout(400); await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000); await pg.wait_for_timeout(500); v = await pg.evaluate(IN)
+                check(f"{k}_the_days_moved_it", v["view"] != big["view"] and not v["boat"], [big, v])
+                await pg.click("#navBack"); await pg.wait_for_timeout(500); s = await pg.evaluate(IN); check(f"{k}_the_panel_finds_the_boat_clear", not s["boat"] and s["view"][2] == big["view"][2], [big, s])
+                await panel(pg, False); await pg.wait_for_timeout(300); s = await pg.evaluate(IN); check(f"{k}_and_the_small_panel_with_the_days", not s["boat"], s); await panel(pg, True); await pg.wait_for_timeout(300); s = await pg.evaluate(IN); check(f"{k}_and_the_big_one_again", not s["boat"], s)
+                await pg.screenshot(path=f"{OUT}/{k}.png"); await close(ctx, k, errs)
             ctx, pg, errs = await page((320, 568), days=False); a = await pg.evaluate(SEE); await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000); await pg.wait_for_timeout(400)
             check("no_course_no_move", (await pg.evaluate(SEE))["view"] == a["view"], a); await close(ctx, "no_course", errs)
 

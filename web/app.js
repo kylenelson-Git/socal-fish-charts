@@ -4542,10 +4542,11 @@ async function shelf(of) {   // one at a time; the days that need a file show on
 let shelfView = null;   // { at: the view the days left, was: the one from before they moved it }
 function shelfCourse() {
   const view = () => ({ c: map.getCenter(), z: map.getZoom() }), same = v => v.z === map.getZoom() && map.latLngToContainerPoint(v.c).distanceTo(map.latLngToContainerPoint(map.getCenter())) < 3;
-  if (!CFG.hourBars || shelfOf !== 'cur' || !navTo || !navFix) { const v = shelfView; shelfView = null; if (v && v.was && navTo && same(v.at)) map.setView(v.was.c, v.was.z, { animate: false }); return; }
+  if (!CFG.hourBars || shelfOf !== 'cur' || !navTo || !navFix || !$('#wbShelf').getClientRects().length) {   // (Go To's big panel puts the days away without closing them)
+    const v = shelfView; shelfView = null; if (v && v.was && navTo && same(v.at)) map.setView(v.was.c, v.was.z, { animate: false }); return; }
   if (!shelfView) shelfView = { at: view(), was: null }; else if (!same(shelfView.at)) return;
   const m = map.getContainer().getBoundingClientRect(), T = L.latLng(navTo.lat, navTo.lon), on = map.getBounds();
-  const over = ['#wbShelf', ...(shelfView.was ? ['#difDays', '#views'] : [])].map(q => $(q).getBoundingClientRect()).filter(b => b.height);   // (once it has moved: the key grows by a line at an hour ahead)
+  const over = ['#wbShelf', ...(shelfView.was ? ['#difDays', '#views', '#navbar'] : [])].map(q => $(q).getBoundingClientRect()).filter(b => b.height);   // (once it has moved: the key grows by a line at an hour ahead, and Go To's small panel can come back)
   const under = ll => { const p = map.latLngToContainerPoint(ll), x = p.x + m.left, y = p.y + m.top; return over.some(b => x > b.left - 14 && x < b.right + 14 && y > b.top - 14 && y < b.bottom + 14); };
   if (!on.contains(navFix.ll) || !(under(navFix.ll) || (on.contains(T) && under(T)))) return;
   const was = shelfView.was || view(), z = Math.floor(was.z), only = L.latLngBounds([navFix.ll, navFix.ll]);
@@ -10294,7 +10295,7 @@ function navShow() {   // what shows: the panel, the one button that brings it b
 }
 function navHide(hid) {
   if (!navTo) return; if (hid) navTo.hid = true; else delete navTo.hid; store.set('navTo', navTo); aheadBack();
-  navShow(); navHud(); $(hid ? '#navBack' : '#navFull').focus({ preventScroll: true });
+  navShow(); navHud(); shelfCourse(); $(hid ? '#navBack' : '#navFull').focus({ preventScroll: true });
   const r = $('#readout'); if (!hid && !r.hidden && r.getBoundingClientRect().top < $('#navFull').getBoundingClientRect().bottom) { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } }   // a spot's card the panel would cover
 }
 // Can the boat on the map be trusted? null when it can, else what's wrong: the button's short words, the words said aloud, and the panel's line. Both use this one check.
@@ -10334,7 +10335,7 @@ function onNavFix(p) {
 // The boat and the target together, once per trip, in the open part of the map: every gap the panel, the label, the buttons and the bottom rows leave is tried,
 // and the one that shows them closest wins. Held sideways or on a small phone the big panel leaves little, and padding by its height put both off the screen.
 function navFrame(bounds, acts = true, top = 13) {   // acts: clear of the two buttons as well; top: no closer than this
-  const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), over = ['#navbar', acts && '#ndAct', '#navFull', '#navBack', '#stamp', '#brandHome', '#views', '#recPill', '#wxBar', '#low', CFG.hourBars && '#wbShelf', CFG.hourBars && '#difDays'].map(q => q && $(q)).concat($$('#tools button, #lowLeft .wb, #btnFc, #fcNow, #fcRow')).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(b => b.width && b.height);
+  const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), over = ['#navbar', acts && '#ndAct', '#navFull', '#navBack', '#driftBack', '#stamp', '#brandHome', '#views', '#recPill', '#wxBar', '#low', CFG.hourBars && '#wbShelf', CFG.hourBars && '#difDays'].map(q => q && $(q)).concat($$('#tools button, #lowLeft .wb, #btnFc, #fcNow, #fcRow')).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(b => b.width && b.height);
   let rooms = [{ l: m.left, t: m.top, r: m.right, b: m.bottom }];
   for (const k of over) { rooms = rooms.flatMap(o => k.left < o.r && k.right > o.l && k.top < o.b && k.bottom > o.t ? [{ ...o, b: k.top }, { ...o, t: k.bottom }, { ...o, r: k.left }, { ...o, l: k.right }].filter(x => x.r - x.l > 48 && x.b - x.t > 48) : [o]);
     rooms = rooms.filter((a, i) => !rooms.some((c, n) => n !== i && c.l <= a.l && c.t <= a.t && c.r >= a.r && c.b >= a.b && (n < i || c.l < a.l || c.t < a.t || c.r > a.r || c.b > a.b))); }
@@ -10433,7 +10434,7 @@ function navDash(msg) {
     Number.isNaN(dep) ? ['—', 'uncertain'] : [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']]);
   set(E.more, [wt != null ? `Water ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`].filter(Boolean).join(' · ')); navDashMore();
 }
-$('#navDashBtn').onclick = () => { if ($('#navDash').hidden && $('#rdAhead')) lineOpen(false); S.navDash = $('#navDash').hidden; save(); optShow(false); navHud(); };   // (with Layers open the big dash is away, and Dash brings it back)
+$('#navDashBtn').onclick = () => { if ($('#navDash').hidden && $('#rdAhead')) lineOpen(false); S.navDash = $('#navDash').hidden; save(); optShow(false); navHud(); shelfCourse(); };   // (with Layers open the big dash is away, and Dash brings it back)
 
 // ---------- temperature history: the last six days (data/history.json, loaded the first time you use the slider) ----------
 let HIST = null, histP = null, dayIdx = null, NOWD = null, playT = null;
