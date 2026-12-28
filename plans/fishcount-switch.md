@@ -46,7 +46,7 @@ only this pipeline reads the count sites. Any later app must read that file too 
   and the day before it are read again, since they may be half counted. If the sites can't be read then, the last
   counts stay up without the paused line, each with its date, however old, until a site answers (the file carries `"held": true`;
   `plans/old-chart.md`). check.py never puts a copy marked paused back while the switch is on (Dec 28, 2026; before, it did after 10 days,
-  and "paused" stayed for good). Each run that is due tries the sites once more, at most every 2 hours.
+  and "paused" stayed for good). The sites are tried again about every 2 hours.
 - A phone still holding an app from before this release shows the last counts with their date but no paused line.
 
 What the app shows when paused, everywhere counts show:

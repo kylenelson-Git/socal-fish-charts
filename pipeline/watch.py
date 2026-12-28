@@ -300,7 +300,7 @@ def words(keys, bad, now, how={}):
             day = f"{t.astimezone(LA):%a %b} {t.astimezone(LA).day}"
             stopped = f"Neither count site could be read, and the newest counts are from {day}." if kind == "refused" else f"At least one count site answers, but the newest counts are from {day}."
             sees, then, do = STALLED[key]
-            if detail == "held": then = "They stay, each with its date, until a site answers."
+            if detail == "held": then = "They stay, each with its date, until " + ("a site answers." if kind == "refused" else "a new file passes the build's own check.")
         elif kind == "stalled":
             stopped = f"The files arrive, but hold nothing newer than {say(t)} ({age})."
             sees, then, do = STALLED[key]

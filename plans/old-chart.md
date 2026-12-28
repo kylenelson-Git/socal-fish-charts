@@ -25,11 +25,19 @@ date and without the paused line, however old, as they did during the pause. Bef
 refusing left the app saying "paused" for good.
 
 - `landings.py` marks that file `"held": true`. The first read that works drops the mark, and the ordinary limits for running counts hold again.
-- A file always goes out. With none, a phone goes back to the copy it saved (`web/sw.js`, `web/native.js`), and that one says paused. With no
+- While no site has answered, a file goes out in every run that finishes. With none, a phone goes back to the copy it saved (`web/sw.js`, `web/native.js`), and that one says paused. With no
   counts to carry, an empty file that isn't marked paused does it, and the app shows no counts, as when they didn't load.
 - If the first new file fails the publish check, the last counts go out this way too.
 - The message about stopped counts goes by the newest count's day, and says they stay until a site answers.
 - If our own site doesn't answer the build, it uses the copy kept in the actions cache.
+
+Known and left as they were:
+
+- Once a site has answered, the ordinary limits hold: if both then refuse for weeks, the counts leave the app about 17 days after the newest
+  one. A phone last opened during the pause, and not since, then shows its saved copy, which says paused, until a site answers.
+- A run whose `landings.py` is killed at its time limit has no counts file. The next run brings the counts back.
+- A held copy that stands in for a new file the publish check refused keeps its old time, so the sites are asked every hour, not every 2.
+- Counts that had left the app come back, with their dates, if the switch is turned off and on again.
 
 ## Not included
 
