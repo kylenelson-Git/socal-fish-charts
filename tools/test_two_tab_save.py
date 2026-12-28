@@ -329,6 +329,10 @@ ALL = LOG.replace("log.get('a1')", "log.getAll()")
 ANSWERED = "() => document.querySelector('#logForm').hidden || !document.querySelector('#lfAsk').hidden"
 
 
+NO_FIX = """() => { const waiting = []; window.gpsNow = (latitude, longitude) => { for (const f of waiting.splice(0)) f({ coords: { latitude, longitude, accuracy: 10, speed: null, heading: null }, timestamp: Date.now() }); };
+            const g = { getCurrentPosition: ok => waiting.push(ok), watchPosition: () => 1, clearWatch: () => {} }; Object.defineProperty(navigator, 'geolocation', { configurable: true, get: () => g }); }"""   # GPS that answers when gpsNow() is called
+
+
 async def undo(page):
     await page.wait_for_function("() => [...document.querySelectorAll('#toast button')].some(b => /undo/i.test(b.innerText))")
     await page.evaluate("[...document.querySelectorAll('#toast button')].find(b => /undo/i.test(b.innerText)).click()")
@@ -463,8 +467,7 @@ async def taking_away(context, bad):
         await clear()
         await a.close()
         a = await open_page(context, errors)   # (one that knows no position yet)
-        await a.evaluate("""() => { const waiting = []; window.gpsNow = (latitude, longitude) => { for (const f of waiting.splice(0)) f({ coords: { latitude, longitude, accuracy: 10, speed: null, heading: null }, timestamp: Date.now() }); };
-            const g = { getCurrentPosition: ok => waiting.push(ok), watchPosition: () => 1, clearWatch: () => {} }; Object.defineProperty(navigator, 'geolocation', { configurable: true, get: () => g }); }""")
+        await a.evaluate(NO_FIX)
         await a.evaluate("async () => { await sfcT.catchPlace.reload(); document.querySelector('#btnCatch').click(); }")
         await settle(a)
         await a.locator('#lfSpecies [data-s="Yellowtail"]').first.click()
@@ -514,6 +517,42 @@ async def taking_away(context, bad):
                 await b.click("#lfAskNew")
         else:
             check("Delete isn't stopped by a place the app found", not asks and await rows() == [], [asks, await rows()])
+    # the very point the app found, then set by hand: only where it came from differs, and that is a change too
+    for how in ("Undo", "Delete"):
+        await clear()
+        await a.close()
+        a = await open_page(context, errors)
+        await a.evaluate(NO_FIX)
+        await a.evaluate("async () => { await sfcT.catchPlace.reload(); document.querySelector('#btnCatch').click(); }")
+        await settle(a)
+        await a.locator('#lfSpecies [data-s="Yellowtail"]').first.click()
+        await a.wait_for_selector("#svUndo:visible")
+        first = (await rows())[0]
+        assert first["lat"] is None
+        await b.evaluate(LOG, dict(first, lat=33.2, lon=-117.9, src="gps", cond={"live": True, "sst": {"f": 64.1}, "found": True}))
+        await b.evaluate("async id => { await sfcT.catchPlace.reload(); sfcT.v036.edit(id); }", first["id"])
+        await b.wait_for_selector("#logForm")
+        await settle(b)
+        await b.click("#lfMove")
+        await b.click("#lfWays [data-way=type]")
+        await b.fill("#lfLL", "33.200000, -117.900000")
+        await b.click("#lfLLUse")
+        assert not await save(b)
+        row = (await rows())[0]
+        assert (row["lat"], row["lon"], row["src"]) == (33.2, -117.9, "typed"), row
+        if how == "Undo":
+            await a.click("#svUndo")
+        else:   # a form opened on it before it had a place
+            await clear()
+            await b.evaluate(LOG, first)
+            await a.evaluate("async id => { await sfcT.catchPlace.reload(); sfcT.v036.edit(id); }", first["id"])
+            await a.wait_for_selector("#logForm")
+            await settle(a)
+            await b.evaluate(LOG, row)
+            await a.evaluate(armed)
+        await a.wait_for_timeout(900)
+        got = await rows()
+        check(f"{how} leaves a catch whose found place was set by hand to the same point", got == [row], got)
     if errors:
         bad.append(errors)
     await a.close()
@@ -575,6 +614,15 @@ async def choosing(context, bad):
     await typed(a, "#setKn", "26")
     await tap(b, "#planTrip [data-trip=half]")
     await check("A trip picked leaves the other window's boat speed", planTrip="half", speed=26)
+
+    await both("#planTrip [data-trip=full]")
+    await tap(a, "#planTrip [data-trip=half]")
+    await typed(b, "#setKn", "40")
+    near = await b.evaluate("() => [...document.querySelector('#planRange').options].map(o => +o.value).reduce((x, y) => Math.abs(y - 20) < Math.abs(x - 20) ? y : x)")
+    await check("Another boat speed keeps the trip picked last, with its distance", planTrip="half", speed=40, planRange=near)
+    shown = await b.evaluate("() => [document.querySelector('#planTrip .on')?.dataset.trip, +document.querySelector('#planRange').value]")
+    if shown != ["half", near]:
+        bad.append(["the plan shows another trip than it saved", shown])
 
     for name, sel, key, first, other in (("bottom style", "#botStyle [data-tone=%s]", "tone", "sharp", "bands"), ("contour spacing", "#dCont [data-c='%s']", "dCont", "auto", "10"),
                                          ("current", "#curMode [data-cur='%s']", "cur", "off", "now"), ("water layer", "#overlays [data-ov=%s]", "ov", "temp", "none")):
@@ -726,6 +774,40 @@ async def hiding(context, bad):
     await b.wait_for_timeout(900)
     said = await b.inner_text("#lfAsk")
     check("A question already up stops naming the other window's fish", "coho" not in said.lower() and "as kept?" in said, said)
+    said = await b.inner_text("#lfNoKeep")
+    check("nor does the line under it, which still says it can't be kept", "coho" not in said.lower() and "can’t be kept" in said, said)
+    await settle(b)
+    await b.click("#lfClose")
+    await a.evaluate("document.querySelector('#hideBtn').click()")
+    await b.wait_for_timeout(900)
+
+    # a fresh form offers the last fish and its bait; hidden, neither shows, and a fish saved with one tap doesn't take the bait along
+    last = "localStorage.setItem('sfc.logLast', JSON.stringify({ species: '%s', kept: 'kept', bait: 'Mackerel', method: 'Drift', unit: 'lb' }))"
+    fish = "() => [[...document.querySelectorAll('#lfSpecies button[data-s]')].map(e => e.dataset.s).includes('Sargo'), document.querySelector('#lfBait').value, document.querySelector('#lfMethod').value]"
+    await b.evaluate(last % "Sargo")
+    await b.evaluate("sfcT.fastTap(33.2001, -117.9001)")
+    await settle(b)
+    said = await b.evaluate(fish)
+    check("A fresh form offers the last fish and bait while they show", said == [True, "Mackerel", "Drift"], said)
+    await a.evaluate("document.querySelector('#hideBtn').click()")
+    await b.wait_for_timeout(1500)
+    said = await b.evaluate(fish)
+    check("Hidden: the fresh form that was open offers neither", said == [False, "", ""], said)
+    await b.click("#lfClose")
+    for hidden in (True, False):
+        await b.evaluate(last % "Halibut")
+        await b.evaluate("sfcT.fastTap(33.2001, -117.9001)")
+        await settle(b)
+        await b.locator('#lfSpecies [data-s="Halibut"]').first.click()
+        await b.wait_for_selector("#svUndo:visible")
+        row = max(await b.evaluate(ALL), key=lambda x: x["t"])
+        want = ("Halibut", "", "") if hidden else ("Halibut", "Mackerel", "Drift")
+        check("One tap while hidden saves no bait from an earlier catch" if hidden else "Shown again, one tap brings the bait along", (row["species"], row["bait"], row["method"]) == want, row)
+        await b.wait_for_timeout(700)
+        await b.click("#svUndo")
+        await b.wait_for_timeout(700)
+        await a.evaluate("document.querySelector('#hideBtn').click()")
+        await b.wait_for_timeout(900)
     if errors:
         bad.append(errors)
     await a.evaluate("document.querySelector('#hideBtn').click()")
