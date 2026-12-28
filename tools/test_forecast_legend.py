@@ -34,7 +34,7 @@ ASSETS.update(
 )
 
 
-def fixtures(omit):
+def fixtures(omit, *, split=False):
     grid = {"lat0": 31.25, "lon0": -123.25, "res": 0.125, "nx": 49, "ny": 34}
     cells = grid["nx"] * grid["ny"]
 
@@ -50,6 +50,14 @@ def fixtures(omit):
            for field, value in {"s": 12, "g": 19, "d": 0, "w": 12, "p": 18, "q": 68, "r": 30}.items()
            if field not in omit},
     }
+    if split:
+        # Now has overlapping wind and waves only between grid points. At 4 PM the gap is a column wider.
+        for frame, east in enumerate((25, 26)):
+            for field in "sgdwpq":
+                columns = range(east, grid["nx"]) if field in "sgd" else range(23)
+                forecast[field][frame] = "".join(
+                    value if n % grid["nx"] in columns else "!" for n, value in enumerate(forecast[field][frame])
+                )
     return {
         "data/app.json": {
             "built": ISSUED, "grid": grid, "range": [50, 78], "temp": "t8:" + packed(140),
@@ -65,8 +73,8 @@ def fixtures(omit):
 
 
 @contextmanager
-def chart(browser, omit=(), *, gap=""):
-    responses = fixtures(omit)
+def chart(browser, omit=(), *, gap="", split=False):
+    responses = fixtures(omit, split=split)
     if gap:
         wind = responses["data/wind.json"]
         cells = wind["nx"] * wind["ny"]
@@ -201,6 +209,15 @@ def main():
                 slider.press("End")
                 expect(slider).to_have_value("1")
                 check_seas(f"Seas, frame gap {gap}", page, gap)
+
+        with chart(browser, split=True) as page:
+            select_layer(page, "Seas")
+            page.locator("#btnTemps").tap()
+            check_seas("Seas, separated wind and wave forecasts", page, "pq")
+            page.locator("#btnFc").tap()
+            page.locator("#wxSlider").press("Home")
+            expect(page.locator("#wxSlider")).to_have_value("0")
+            check_seas("Seas, wave cues only between grid points", page, "")
         browser.close()
 
     for label, failure in outcomes:

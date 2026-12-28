@@ -2174,13 +2174,24 @@ function waveCues(f) {
   const ff = farF(f);
   const available = (g, i, field) => {
     if (i < 0 || !g[field]?.[i]) return false;
-    const seas = wF('w', i, g);
-    return wF(field, i, g).some((value, n) => {
-      if (value === 255 || seas[n] === 255) return false;
-      // As on the map, offshore data only fills gaps in the primary wind grid.
-      const lat = g.lat0 + Math.floor(n / g.nx) * g.res, lon = g.lon0 + n % g.nx * g.res;
-      return wxGrid(lat, lon, f)?.g === g;
-    });
+    const seas = wF('w', i, g), values = wF(field, i, g);
+    if (values.every(v => v === 255)) return false;
+    const at = (x, y) => {
+      // paintWind samples period and height by interpolation and direction at the nearest point.
+      const cue = field === 'p' ? wS(values, x, y, g) : values[Math.round(y) * g.nx + Math.round(x)];
+      if (cue == null || cue === 255 || wS(seas, x, y, g) == null) return false;
+      return wxGrid(g.lat0 + y * g.res, g.lon0 + x * g.res, f)?.g === g;
+    };
+    for (let y = 0; y < g.ny; y++) for (let x = 0; x < g.nx; x++) {
+      if (at(x, y)) return true;
+      if (x + 1 === g.nx || y + 1 === g.ny) continue;
+      // A label can fit between empty centers. Either side of the midpoint picks a different arrow.
+      // A third of the way across, both near corners and the opposite edge each clear the .3 weight cutoff.
+      for (const a of [1 / 3, 2 / 3]) for (const b of [.48, .52]) {
+        if (at(x + a, y + b) || at(x + b, y + a)) return true;
+      }
+    }
+    return false;
   };
   const has = field => available(W, f, field) || available(W.far, ff, field);
   const cues = { period: has('p'), direction: has('q') };
@@ -6701,7 +6712,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   $$('[data-plan-skip]').forEach(b => b.onclick = () => openPlanStop(P.skipped[+b.dataset.planSkip]));
   $('#planChange').onclick = openPlanForm;
   if ($('#planAgain')) $('#planAgain').onclick = () => makeAndShow();
-  if (wxOn) $('#planWxBtn').onclick = () => { setSheet('closed'); windAt(P.from); };
+  if (wxOn) $('#planWxBtn').onclick = () => { setSheet('closed'); windAt(P.isToday ? Date.now() : P.from); };
   $('#planShare').onclick = () => {
     refreshPlanWarnings();
     if (planStatus || lastPlan !== P) { toast('Plan updated. Review the latest warnings before sharing.'); return; }   // names only: no coordinates leave unless the fisherman adds them
@@ -7517,6 +7528,9 @@ function wxStop() { if (wxPlayT) { clearInterval(wxPlayT); wxPlayT = null; } }
 // Under Go To's big panel the lowest screens have no room for the hours (app.css, the same 360): the map goes back to now, so no later hour shows or plays unnamed
 const wxLow = window.matchMedia ? matchMedia('(max-height: 360px)') : null, wxNoRoom = () => !!wxLow && wxLow.matches && document.body.classList.contains('navdash');
 if (wxLow && wxLow.addEventListener) wxLow.addEventListener('change', () => wxUI());
+// A folded Go To panel has its own height cutoff for the open day picker.
+const wxShort = window.matchMedia && matchMedia('(max-height: 480px)');
+wxShort?.addEventListener?.('change', () => { if (shelfOf && navTo) wxUI(); });
 function wxUI() {
   if (wxNoRoom()) { wxStop(); if (wxF != null && W) { setWxF(wxNowIdx()); return; } }
   const away = (fcShown() || {}).hot, bar = $('#wxBar'), show = S.mode === 'wind' && !!W && !measuring && $('#readout').hidden && !(shelfOf && navTo && innerHeight <= 480) && (fcOpen || (away && document.body.matches('.navdash, .opt-open')));   // folded until it's asked for; where the Forecast button is away, another hour keeps its name; held sideways under Go To's small panel the open days need its room

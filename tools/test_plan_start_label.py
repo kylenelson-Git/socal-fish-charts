@@ -159,6 +159,48 @@ def check_trip(context, typed, screenshot):
     return observed
 
 
+def check_held_wind(context):
+    # A three-hour forecast rolls to a new "now" frame at 4:30 AM.
+    start = START.replace(hour=4, minute=25)
+    first = start.replace(hour=3, minute=0)
+    times = [(first + timedelta(hours=i * 3)).isoformat() for i in range(30)]
+    wind = {
+        "built": first.isoformat(), "t": times,
+        "lat0": 32, "lon0": -120, "res": .25, "nx": 9, "ny": 9,
+        **{k: [v * 81] * len(times) for k, v in zip("sgwd", "-3'#")},
+    }
+    context.route(ORIGIN + "/data/wind.json*", lambda route: route.fulfill(json=wind))
+    page = context.new_page()
+    page.clock.install(time=start - timedelta(seconds=5))
+    page.clock.pause_at(start)
+    page.goto(ORIGIN, wait_until="domcontentloaded")
+    expect(page.locator("body")).to_have_attribute("data-ready", "1")
+    page.locator("#portList").get_by_role("button", name=HARBOR).click()
+    page.clock.run_for(800)
+    tile = page.locator('#tiles [data-go="plan"]')
+    tile.click()
+    page.locator('[data-pt="trip"]').click()
+    page.locator("#planFish").select_option("Halibut")
+    page.locator("#planDays").get_by_role("button", name="Today", exact=True).click()
+    page.locator("#planGo").click()
+    expect(page.locator("#planForm")).to_be_hidden()
+    page.clock.run_for(600)
+    page.go_back(wait_until="commit")
+    expect(page.locator("#home")).to_be_visible()
+    page.clock.fast_forward(15 * 60 * 1000)
+    tile.click()
+    expect(page.locator(".tripTimes b").first).to_have_text("4:25 AM")
+    page.clock.run_for(600)
+    expect(page.locator("#planWxBtn")).to_contain_text("right now")
+    page.locator("#planWxBtn").click()
+    page.clock.run_for(1000)
+    if page.locator("#wxSlider").is_hidden():
+        page.locator("#btnFc").click()
+    expect(page.locator("#wxSlider")).to_have_value("1")
+    expect(page.locator("#wxLabel")).to_contain_text("6 AM")
+    expect(page.locator("#wxNow")).to_be_hidden()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--screenshot", type=Path)
@@ -170,7 +212,7 @@ def main():
             "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>",
         ])
         results = []
-        for typed in (False, True):
+        for typed in (False, True, None):
             with browser.new_context(
                 offline=True, service_workers="block",
                 timezone_id="America/Los_Angeles", locale="en-US",
@@ -180,7 +222,10 @@ def main():
                 context.set_default_timeout(5000)
                 context.route("**/*", respond)
                 context.route_web_socket("**/*", lambda socket: socket.close())
-                results.append(check_trip(context, typed, args.screenshot))
+                if typed is None:
+                    check_held_wind(context)
+                else:
+                    results.append(check_trip(context, typed, args.screenshot))
     expected = ["Plan start"] * 3
     assert results == [expected, expected], f"Expected Today labels {expected} in both trips, got {results}"
     print("PASS: Today shows Plan start for built, held and rebuilt trips.")

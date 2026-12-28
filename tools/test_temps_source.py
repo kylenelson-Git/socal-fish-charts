@@ -3,7 +3,7 @@
 import base64
 from collections import Counter
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 import mimetypes
 import os
 from pathlib import Path
@@ -85,7 +85,7 @@ class TemperatureDayPicker(unittest.TestCase):
         print(f"Intercepted requests: {dict(sorted(cls.requests.items()))}", flush=True)
 
     @contextmanager
-    def chart(self, size=(390, 844), **fixture_options):
+    def chart(self, size=(390, 844), wind=False, **fixture_options):
         screen = dict(zip(("width", "height"), size))
         context = self.browser.new_context(
             viewport=screen, screen=screen, device_scale_factor=2, is_mobile=True,
@@ -93,6 +93,12 @@ class TemperatureDayPicker(unittest.TestCase):
             offline=True, service_workers="block",
         )
         responses = fixture(**fixture_options)
+        if wind:
+            from test_forecast_days import fixtures
+            wind_data = fixtures()["/data/wind.json"]
+            wind_data["t"] = [(CLOCK + timedelta(hours=3 * i)).isoformat() for i in range(-1, 33)]
+            wind_data["built"] = CLOCK.isoformat()
+            responses["data/wind.json"] = wind_data
 
         def intercept(route):
             url = urlsplit(route.request.url)
@@ -225,6 +231,29 @@ class TemperatureDayPicker(unittest.TestCase):
             self.assertEqual(heading, "From satellites · Latest = chart blend")
             if screenshot:
                 Path(screenshot).write_bytes(proof)
+
+    def test_forecast_returns_with_open_picker(self):
+        with self.chart(wind=True) as page:
+            page.locator('#modes [data-mode="wind"]').tap()
+            temps = page.locator("#btnTemps")
+            if temps.get_attribute("aria-pressed") != "true":
+                temps.tap()
+            page.touchscreen.tap(195, 380)
+            page.locator("#goIt").tap()
+            page.locator("#navDashBtn").tap()
+            expect(page.locator("#navDash")).to_be_hidden()
+            self.open_picker(page)
+            bar = page.locator("#wxBar")
+            expect(bar).to_be_visible()
+            slider = page.locator("#wxSlider")
+            selected = slider.input_value()
+            for width, height in [(568, 320), (844, 390)]:
+                page.set_viewport_size({"width": width, "height": height})
+                expect(bar).to_be_hidden()
+            page.set_viewport_size({"width": 390, "height": 844})
+            expect(bar).to_be_visible()
+            expect(slider).to_have_value(selected)
+            expect(page.locator("#wxDays")).to_be_visible()
 
     def test_blend_switches_sources_in_portrait(self):
         self.check_blend_source_switch((390, 844), os.environ.get("TEMPS_SOURCE_SCREENSHOT"))
