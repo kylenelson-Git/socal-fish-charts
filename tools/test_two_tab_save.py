@@ -6,6 +6,7 @@ The Home Screen case sets standalone mode in one page to model shared storage.
 import argparse
 import asyncio
 import base64
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -63,8 +64,14 @@ async def serve(route):
     await route.fulfill(status=404)
 
 
-async def open_page(context, errors, standalone=False, missing_map=False):
+async def open_page(context, errors, standalone=False, missing_map=False, days=True):
     page = await context.new_page()
+    if not days:   # the Log book from before Patterns: a no-bite report's form still has the list of fish
+        async def off(route):
+            body, n = re.subn(r"(pages:\s*\{[^}]*?logDays:\s*)(?:true|!0)", r"\1false", (WEB / "app.js").read_text(), count=1)
+            assert n == 1, "logDays isn't in app.js"
+            await route.fulfill(body=body, content_type="text/javascript")
+        await page.route("**/app.js*", off)
     if missing_map:
         await page.route("**/data/mpa.json*", lambda route: route.fulfill(status=404))
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -244,6 +251,23 @@ async def exercise(context, picture):
     assert await b.evaluate(LOG) == dict(row, notes="Late edit")
     print("PASS changing a report into a catch and editing from the stale report")
 
+    # The same from a no-bite day's own list of fish (Patterns switched off), one copy still holding the old report.
+    c = await open_page(context, errors, days=False)
+    d = await open_page(context, errors, days=False)
+    await pair(c, d, dict(report, after="Dorado"))
+    await c.locator('#lfSpecies [data-s="Dorado"]').first.click()
+    assert await save(c) and "replace" in await c.inner_text("#lfAskT")
+    await settle(c)
+    assert not await save(c, "#lfAskOld")
+    row = await d.evaluate(LOG)
+    assert row["species"] == "Dorado" and row["count"] > 0 and row["kept"] and not row.get("obs") and "after" not in row, row
+    await d.fill("#lfNotes", "Late edit")
+    assert not await save(d)
+    assert await d.evaluate(LOG) == dict(row, notes="Late edit")
+    await c.close()
+    await d.close()
+    print("PASS the same with a stale no-bite day, Patterns off")
+
     await a.close()
     a = await open_page(context, errors, standalone=True)
     await pair(a, b)
@@ -291,6 +315,193 @@ async def exercise(context, picture):
     print("PASS quota failure preserves the draft and retry checks again")
 
 
+PHOTO = """add => new Promise((resolve, reject) => {
+    const o = indexedDB.open('sfc');
+    o.onerror = () => reject(o.error);
+    o.onsuccess = () => {
+        const db = o.result, tx = db.transaction('photos', add ? 'readwrite' : 'readonly'), s = tx.objectStore('photos');
+        const op = add ? s.put(new Blob([add]), add) : s.getAllKeys();
+        tx.oncomplete = () => { db.close(); resolve(op.result); };
+        tx.onabort = () => reject(tx.error);
+    };
+})"""
+ALL = LOG.replace("log.get('a1')", "log.getAll()")
+ANSWERED = "() => document.querySelector('#logForm').hidden || !document.querySelector('#lfAsk').hidden"
+
+
+async def undo(page):
+    await page.wait_for_function("() => [...document.querySelectorAll('#toast button')].some(b => /undo/i.test(b.innerText))")
+    await page.evaluate("[...document.querySelectorAll('#toast button')].find(b => /undo/i.test(b.innerText)).click()")
+    await page.wait_for_timeout(700)
+
+
+async def taking_away(context, bad):
+    """Undo and Delete look at what is stored: a change made in another window is never lost without a word."""
+    errors = []
+    a = await open_page(context, errors)
+    b = await open_page(context, errors)
+
+    async def rows():
+        return await b.evaluate(ALL)
+
+    async def clear():
+        await b.evaluate("""() => new Promise(resolve => { const o = indexedDB.open('sfc'); o.onsuccess = () => {
+            const tx = o.result.transaction(['log', 'photos'], 'readwrite'); tx.objectStore('log').clear(); tx.objectStore('photos').clear();
+            tx.oncomplete = () => { o.result.close(); resolve(); }; }; })""")
+
+    def check(name, ok, info=None):
+        print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {info!r}"[:600]))
+        if not ok:
+            bad.append(name)
+
+    async def no_bite():
+        await clear()
+        await a.evaluate("async () => { await sfcT.catchPlace.reload(); document.querySelector('#hlogNoBite').click(); }")
+        await settle(a)
+        await a.evaluate("document.querySelector('#lfAfter [data-a=\"Halibut\"]').click()")
+        await a.click("#lfSave")
+        await a.wait_for_selector("#logForm", state="hidden", timeout=20000)
+        return (await rows())[0]
+
+    await a.evaluate("document.querySelector('#tiles [data-go=log]').click()")
+    await a.wait_for_selector("#hlog")
+    row = await no_bite()
+    await undo(a)
+    check("Undo takes back a no-bite day nobody changed", await rows() == [], await rows())
+    row = await no_bite()
+    await b.evaluate(LOG, dict(row, cond=dict(row["cond"], tide={"rising": True})))
+    await undo(a)
+    check("Undo isn't stopped by readings the app added", await rows() == [], await rows())
+    row = await no_bite()
+    newer = dict(row, after="Yellowtail", notes="Late edit")
+    await b.evaluate(LOG, newer)
+    await undo(a)
+    said = await a.inner_text("#toast")
+    check("Undo leaves a no-bite day another window changed", await rows() == [newer], await rows())
+    check("Undo says why it is still there", "Another window changed" in said and "still in your log" in said, said)
+
+    # a fish saved with one tap has its own card and Undo
+    await clear()
+    await a.evaluate("async () => { await sfcT.catchPlace.reload(); sfcT.fastTap(33.2, -117.9); }")
+    await settle(a)
+    await a.locator('#lfSpecies [data-s="Yellowtail"]').first.click()
+    await a.wait_for_selector("#svUndo:visible")
+    await a.wait_for_timeout(1500)
+    row = (await rows())[0]
+    newer = dict(row, notes="Late edit")
+    await b.evaluate(LOG, newer)
+    await a.click("#svUndo")
+    await a.wait_for_timeout(700)
+    got = await rows()
+    check("The card's Undo leaves a catch another window changed", [x["notes"] for x in got] == ["Late edit"], got)
+    said = await a.inner_text("#toast")
+    check("The card's Undo says why", "Another window changed" in said, said)
+
+    # Delete from a form that still shows the old version
+    report = dict(CATCH, obs=True, species="Conditions only", count=0, kept=None, after="Dorado")
+    armed = "() => { const d = document.querySelector('#lfDelete'); d.click(); d.click(); }"
+
+    async def delete(first):
+        await clear()
+        await b.evaluate(LOG, first)
+        await edit(b)
+        await settle(b)
+
+    await delete(report)
+    await b.evaluate(armed)
+    await b.wait_for_function(ANSWERED)
+    check("Delete with nothing changed doesn't ask", await rows() == [] and not await b.is_visible("#lfAsk"), await rows())
+    await delete(report)
+    await a.evaluate(LOG, dict(report, cond={"moon": {"lit": 4}}))
+    await b.evaluate(armed)
+    await b.wait_for_function(ANSWERED)
+    check("Delete isn't stopped by readings the app added", await rows() == [], await rows())
+    await delete(report)
+    newer = dict(report, notes="Late edit", photo="p1")
+    await a.evaluate(PHOTO, "p1")
+    await a.evaluate(LOG, newer)
+    await b.evaluate(armed)
+    await b.wait_for_function(ANSWERED)
+    said = await b.inner_text("#lfAsk")
+    check("Delete asks when another window changed it", await b.is_visible("#lfAsk") and "Another window changed this report. Delete it?" in said, said)
+    check("Until answered the report and its photo stay", await rows() == [newer] and await b.evaluate(PHOTO) == ["p1"], await rows())
+    if await b.is_visible("#lfAsk"):
+        await visible_question(b)
+        await settle(b)
+        await b.click("#lfAskNew")
+        await b.wait_for_selector("#logForm", state="hidden")
+        check("Keep leaves it", await rows() == [newer] and await b.evaluate(PHOTO) == ["p1"], await rows())
+        await edit(b)
+        await settle(b)
+        newer = dict(newer, notes="Later still")
+        await a.evaluate(LOG, newer)
+        await b.evaluate(armed)
+        await b.wait_for_selector("#lfAsk:visible")
+        newest = dict(newer, notes="Newest")
+        await a.evaluate(LOG, newest)
+        await settle(b)
+        await b.click("#lfAskOld")
+        await b.wait_for_timeout(500)
+        check("Changed again while asking: it asks again", await b.is_visible("#lfAsk") and await rows() == [newest], await rows())
+        await settle(b)
+        await b.click("#lfAskOld")
+        await b.wait_for_selector("#logForm", state="hidden")
+        check("Delete it deletes it, with its photo", await rows() == [] and await b.evaluate(PHOTO) == [], await rows())
+    if errors:
+        bad.append(errors)
+    await a.close()
+    await b.close()
+
+
+async def hiding(context, bad):
+    """Hide my stuff in one window hides it in the others too, and a window that was open can't switch it off by saving its own settings."""
+    errors = []
+    a = await open_page(context, errors)
+    b = await open_page(context, errors)
+
+    def check(name, ok, info=None):
+        print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {info!r}"[:600]))
+        if not ok:
+            bad.append(name)
+
+    words = "s => { const e = document.querySelector(s); return e ? e.innerText.replace(/\\s+/g, ' ') : ''; }"
+    stored = "() => JSON.parse(localStorage.getItem('sfc.state')).hide"
+    await a.evaluate(LOG, CATCH)
+    for page in (a, b):
+        await page.evaluate("async () => { await sfcT.catchPlace.reload(); document.querySelector('#tiles [data-go=log]').click(); }")
+        await page.wait_for_selector("#hlog")
+        await page.evaluate("document.querySelector('.hlogtabs [data-lt=patterns]').click()")
+        await page.wait_for_timeout(400)
+    check("Patterns names the fish while it shows", "Yellowtail" in await b.evaluate(words, "#hlogPat"))
+    await a.evaluate("document.querySelector('#hideBtn').click()")
+    await b.wait_for_timeout(900)
+    said = await b.evaluate(words, "#hlogPat")
+    check("Hiding in one window hides Patterns in the other", "Nothing was deleted" in said and "ellowtail" not in said, said)
+    await b.evaluate("() => { const e = document.querySelector('#lBuoys'); e.checked = !e.checked; e.dispatchEvent(new Event('change', { bubbles: true })); }")
+    await b.wait_for_timeout(300)
+    check("The other window's own settings don't switch it off", await b.evaluate(stored) is True)
+    if "Nothing was deleted" in said:
+        await b.evaluate("document.querySelector('#hlogPat [data-act=show]').click()")
+        await a.wait_for_timeout(900)
+        said = await a.evaluate(words, "#hlogPat")
+        check("Showing again reaches the first window", "Yellowtail" in said and await a.evaluate(stored) is False, said)
+
+    # a question that was already up when the other window hid everything
+    await pair(a, b)
+    await a.evaluate(LOG, dict(CATCH, species="Coho salmon", kept="released", count=2))
+    await b.evaluate("document.querySelector('#lfKept [data-k=both]').click()")
+    assert await save(b) and "coho" in (await b.inner_text("#lfAskT")).lower(), await b.inner_text("#lfAskT")
+    await a.evaluate("document.querySelector('#hideBtn').click()")
+    await b.wait_for_timeout(900)
+    said = await b.inner_text("#lfAsk")
+    check("A question already up stops naming the other window's fish", "coho" not in said.lower() and "as kept?" in said, said)
+    if errors:
+        bad.append(errors)
+    await a.evaluate("document.querySelector('#hideBtn').click()")
+    await a.close()
+    await b.close()
+
+
 async def main(options):
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=options.chromium, args=["--disable-background-networking"])
@@ -303,6 +514,10 @@ async def main(options):
                 test: 1, ver: '9.9.9', portSet: 1, tipsSeen: 1, state: {port: 0, screen: 'day'}
             })) localStorage.setItem('sfc.' + k, JSON.stringify(v));""")
             await exercise(context, options.picture)
+            bad = []
+            await taking_away(context, bad)
+            await hiding(context, bad)
+            assert not bad, bad
         finally:
             await browser.close()
 
