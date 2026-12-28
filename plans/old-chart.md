@@ -20,9 +20,16 @@ currents and fish counts stopped too. The old chart stays on the site whether or
 
 ## Fish counts switched on again after a long pause
 
-Once the switch is on, a copy marked paused is never put back. The last counts go out with their dates and without the paused line until
-the newest is over 21 days old, then leave the app until a site answers. Those are the limits running counts already had. Before, a
-pause of over ten days followed by both sites refusing left the app saying "paused" for good.
+Once the switch is on, a copy marked paused is never put back. Until a site answers, the last counts go out as they were, each with its
+date and without the paused line, however old, as they did during the pause. Before, a pause of over ten days followed by both sites
+refusing left the app saying "paused" for good.
+
+- `landings.py` marks that file `"held": true`. The first read that works drops the mark, and the ordinary limits for running counts hold again.
+- A file always goes out. With none, a phone goes back to the copy it saved (`web/sw.js`, `web/native.js`), and that one says paused. With no
+  counts to carry, an empty file that isn't marked paused does it, and the app shows no counts, as when they didn't load.
+- If the first new file fails the publish check, the last counts go out this way too.
+- The message about stopped counts goes by the newest count's day, and says they stay until a site answers.
+- If our own site doesn't answer the build, it uses the copy kept in the actions cache.
 
 ## Not included
 

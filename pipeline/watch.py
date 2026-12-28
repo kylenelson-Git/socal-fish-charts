@@ -190,15 +190,16 @@ def assess(now, files):
     f = files.get("landings"); f = f if isinstance(f, dict) and f else None
     if feeds and f and f.get("paused") is True: bad.pop("counts", None); ok.discard("counts")
     elif f is None and bad.get("counts"): del bad["counts"]   # (its age alone can't tell a pause from a stop)
-    elif "counts" in ok:
-        ok.discard("counts")
+    elif "counts" in ok or (feeds and f and f.get("held") is True):   # held: on again after a pause with no site read yet. Its file can be old or new; only the counts' days tell
+        held = "held" if f and f.get("held") is True else ""; bad.pop("counts", None); ok.discard("counts")
         ends = [t for x in part(f, "trips", list) if isinstance(x, dict) for t in [day_end(x.get("d"))] if t and t <= now + dt.timedelta(hours=25)]   # (today's has yet to end)
         srcs = [x for x in part(f, "srcs", list) if isinstance(x, dict)]
-        if ends and srcs:
+        if held and not ends: bad["counts"] = None
+        elif ends and srcs:
             refused = all(x.get("stale") is True for x in srcs)
             judge("counts", min(max(ends), now), limit=None if refused else OLD["counts"])
             if refused: ok.discard("counts")   # not out for long enough to say so, but not working
-            if "counts" in bad: how["counts"] = "refused" if refused else "stalled", ""
+            if "counts" in bad: how["counts"] = "refused" if refused else "stalled", held
 
     # the buoys and stations: when the file was built, then the fifth newest reading of each kind, so a few live ones can't stand in for all
     if "buoys" in feeds: judge("buoys", when(feeds["buoys"]))
@@ -299,6 +300,7 @@ def words(keys, bad, now, how={}):
             day = f"{t.astimezone(LA):%a %b} {t.astimezone(LA).day}"
             stopped = f"Neither count site could be read, and the newest counts are from {day}." if kind == "refused" else f"At least one count site answers, but the newest counts are from {day}."
             sees, then, do = STALLED[key]
+            if detail == "held": then = "They stay, each with its date, until a site answers."
         elif kind == "stalled":
             stopped = f"The files arrive, but hold nothing newer than {say(t)} ({age})."
             sees, then, do = STALLED[key]

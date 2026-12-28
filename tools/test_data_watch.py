@@ -123,6 +123,13 @@ f = fish(paused=True); f['landings'].update(trips=[], srcs=[]); f['stamps']['fee
 check('B. paused with no counts to carry: quiet', bad(f) == set(), bad(f))
 del f['stamps']['feeds']['landings']
 check('B. paused with no counts to carry and no time in the stamp: quiet', bad(f) == set(), bad(f))
+# on again after a pause while the sites still refuse ("held", landings.py): judged by the counts' own days, however new or old the file is
+for built in (1, 300):
+    f = fish(days=12, stale=BOTH, built=built, held=True); f['stamps']['feeds']['landings'] = ago(built); got = watch.assess(NOW, f); w = watch.words(['counts'], got[0], NOW, got[2])
+    check(f'B. fish counts on again after 12 days, both sites refusing (file {built} hours old): speaks, from the newest counts\' own day', set(got[0]) == {'counts'} and got[2]['counts'][0] == 'refused' and got[0]['counts'] == watch.assess(NOW, fish(days=12, stale=BOTH))[0]['counts'], got)
+    check(f'B. and it doesn\'t say they will leave the app (file {built} hours old)', 'until a site answers' in w and 'leave the app' not in w, w)
+f = fish(days=0, stale=BOTH, held=True); check('B. on again within a day, the sites refused once: quiet, and not called working', bad(f) == set() and 'counts' not in watch.assess(NOW, f)[1], bad(f))
+f = fish(held=True); f['landings'].update(trips=[], srcs=[]); check('B. on again with no counts at all: missing', watch.assess(NOW, f)[0] == {'counts': None}, watch.assess(NOW, f)[0])
 f = good(); f['stamps']['feeds']['baja'] = day_ago(100)
 check('B. Baja: a newest day over 72 hours old speaks', bad(f) == {'baja'}, bad(f))
 f = good(); f['stamps']['feeds']['baja'] = '2026-12-21'   # noon UTC on the 21st: 63 hours

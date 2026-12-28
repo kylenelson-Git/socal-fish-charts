@@ -201,13 +201,51 @@ def paused_for(n):   # the counts paused n days ago, on the day of their newest 
     mv = lambda x: (gate.dt.date.fromisoformat(x) + shift).isoformat(); p = copy.deepcopy(OLD); p['paused'] = True
     for t in p['trips']: t['d'] = mv(t['d'])
     p['have'] = {k: [mv(x) for x in v] for k, v in p['have'].items()}; p['built'] = (gate.NOW - gate.dt.timedelta(days=n)).isoformat(timespec='seconds'); return p
-for n, stays in ((5, True), (12, True), (20, True), (23, False), (60, False)):
+# A file always goes out, never none: a phone answers a missing file with the copy it saved, and that one says paused
+less = lambda b: b and {k: b[k] for k in b if k not in ('trips', 'landings', 'ports')}
+for n in (1, 5, 12, 20, 23, 60, 200):
     live = paused_for(n); new = refused(live); body, code, log = publish(live, new)
-    check(f'on again after {n} days, both sites refuse: never "paused" again; the last counts ' + ('stay up with their dates' if stays else 'leave the app'),
-          code == 0 and new is not None and ((body is not None and 'paused' not in body and body['trips'] == new['trips'] and all(s.get('stale') for s in body['srcs'])) if stays else body is None), (code, body and {k: body[k] for k in body if k not in ('trips', 'landings', 'ports')}, log))
+    check(f'on again after {n} days, both sites refuse: the last counts stay up with their dates, never "paused" again',
+          code == 0 and body == new and 'paused' not in body and body.get('held') is True and body['trips'] == live['trips'] and all(s.get('stale') for s in body['srcs']), (code, less(body), log))
 empty = {'v': 1, 'paused': True, 'srcs': [], 'ports': [], 'landings': [], 'trips': []}
-new = refused(empty); body, code, log = publish(empty, new); check('on again after an empty paused file, both sites refuse: not put back', code == 0 and body is None, (code, body, log))
-live = paused_for(12); body, code, log = publish(live, dict(refused(live), ports=[{'id': 'x', 'n': 'x', 'lat': 0, 'lon': 0}])); check('on again, and the new file is wrong in another way: neither goes out', code == 0 and body is None, (code, body, log))
+new = refused(empty); body, code, log = publish(empty, new)
+check('on again after an empty paused file, both sites refuse: an empty file that isn\'t paused, so no phone keeps the paused one', code == 0 and body is not None and 'paused' not in body and body['held'] is True and body['trips'] == [], (code, body, log))
+bad_row = lambda b: dict(b, trips=[dict(b['trips'][0], a=700), *b['trips'][1:]])   # one boat with more anglers than check.py allows
+for n in (3, 12, 60):
+    live = paused_for(n); body, code, log = publish(live, bad_row({k: v for k, v in run('1', live)[1].items() if k != 'held'}))
+    check(f'on again after {n} days, and the first new file fails a check: the last counts go out, not paused, with their own days and time', code == 0 and body == dict({k: v for k, v in live.items() if k != 'paused'}, held=True), (code, less(body), log))
+live = bad_row(paused_for(3)); body, code, log = publish(live, dict(live, paused=False)); check('on again, and neither file passes: none goes out', code == 0 and body is None, (code, less(body), log))
+def weeks(live, says, hours=24 * 40, last=None):
+    """One hourly build after another, each one's output the next one's live copy. says(h): do the sites answer? {hour: (the file, times the sites were asked)}"""
+    out, real, was = {}, gate.dt.datetime, landings.read_source; t0 = gate.dt.datetime.now(gate.dt.timezone.utc); asked = [0]
+    def no(src, old, today): asked[0] += 1; raise RuntimeError('test: HTTP 403')
+    for h in range(0, hours, 5):
+        class Then(real):
+            @classmethod
+            def now(cls, tz=None): return (t0 + gate.dt.timedelta(hours=h)).astimezone(tz) if tz else (t0 + gate.dt.timedelta(hours=h)).replace(tzinfo=None)
+        class Day(gate.dt.date):
+            @classmethod
+            def today(cls): return (t0 + gate.dt.timedelta(hours=h)).date()
+        gate.dt.datetime, gate_now, gate.NOW, day0 = Then, gate.NOW, t0 + gate.dt.timedelta(hours=h), gate.dt.date; gate.dt.date = Day
+        landings.read_source = was if says(h) else no
+        try:
+            new = run('1', live, last=last)[1]; last = run.last or last
+            live = publish(live, new)[0] if new is not None else None
+        finally: gate.dt.datetime, gate.NOW, gate.dt.date, landings.read_source = real, gate_now, day0, was
+        out[h] = live
+    return out
+live = paused_for(12); got = weeks(live, lambda h: False)
+check('forty days of refusals after the switch: the counts never leave, never say paused, and their dates never move', all(b and b['trips'] == live['trips'] and 'paused' not in b and b['held'] is True for b in got.values()), {h: less(b) for h, b in got.items() if not b or b['trips'] != live['trips'] or 'paused' in b})
+check('and each build says when it last asked the sites', len({b['built'] for b in got.values()}) == len(got), [b['built'] for b in got.values()][:4])
+before = dict(got[0], built=(gate.NOW - gate.dt.timedelta(hours=3)).isoformat(timespec='seconds'))
+asked, body, log, code = run('1', before); check('the sites answer again: new counts, and nothing marks them any more', any(t['d'] == '2026-12-14' for t in body['trips']) and 'held' not in body and 'paused' not in body, (less(body), log))
+asked, body, log, code = run('0', got[0]); check('paused again before a site answered: paused, with the same counts', body['paused'] is True and 'held' not in body and body['trips'] == live['trips'], (less(body), log))
+young = dict(got[0], built=throttle.dt.datetime.now(throttle.dt.timezone.utc).isoformat(timespec='seconds'))
+for nm, f in (('', young), (' with no counts in it', dict(young, trips=[]))): asked, body, log, code = run('1', f); check(f'waiting for a site, a copy made minutes ago{nm}: the 2-hour pace holds', site(asked) == [] and body == f, (asked, log))
+landings_no = landings.read_source; landings.read_source = lambda *a: (_ for _ in ()).throw(RuntimeError('test: HTTP 403'))
+try: asked, body, log, code = run('1', None, last=paused_for(12))
+finally: landings.read_source = landings_no
+check('on again while our own site and both count sites are out: the copy kept from the pause goes out, not paused', body is not None and 'paused' not in body and body['held'] is True and body['trips'] == paused_for(12)['trips'], (less(body), log))
 live = paused_for(12); body, code, log = publish(live, live); check('still paused after 12 days: the paused copy goes out as before', code == 0 and body == live, (code, log))
 live = {k: v for k, v in paused_for(12).items() if k != 'paused'}; live['built'] = (gate.NOW - gate.dt.timedelta(days=2)).isoformat(timespec='seconds'); body, code, log = publish(live, refused(live))
 check('never paused, 12 days without a count: the live copy is kept as before', code == 0 and body == live, (code, log))

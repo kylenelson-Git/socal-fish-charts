@@ -390,9 +390,24 @@ def counts_on():
     return os.environ.get("SFC_FISH_COUNTS", "1").strip() != "0"
 
 
-def is_paused(raw):
-    try: return json.loads(raw).get("paused") is True
+def marked(raw, key):
+    try: return json.loads(raw).get(key) is True
     except Exception: return False  # noqa: BLE001
+
+
+def is_paused(raw): return marked(raw, "paused")
+
+
+# "held": the counts are on again after a pause and neither site has answered yet, so the file still holds the counts from before the pause.
+# It goes out however old they are, each with its date and without the paused line (check.py). With no file at all, a phone would go back to
+# the copy it saved, which says paused. The first read that works drops the mark, and the ordinary age limits hold again.
+def is_held(raw): return marked(raw, "held")
+
+
+def last_kept():
+    try:
+        with open(LAST, "rb") as f: return f.read()
+    except OSError: return None
 
 
 def paused():
@@ -410,14 +425,12 @@ def paused():
         old = good(live_copy(20))
         if old: break
     if not (old and old.get("trips")):
-        try:
-            with open(LAST, "rb") as f: kept = good(f.read())
-        except OSError: kept = None
+        kept = good(last_kept())
         if kept and kept.get("trips"): old = kept; print("landings: no counts on the live site; the copy kept by an earlier paused run goes out")
     if old is None:
         old = {"v": 1, "srcs": [], "ports": [], "landings": [], "trips": []}
         print("::warning::landings: fish counts are paused (SFC_FISH_COUNTS is 0), and there's no last copy to carry; an empty file marked paused goes out")
-    old["paused"] = True
+    old["paused"] = True; old.pop("held", None)
     with open(OUT, "w") as f: json.dump(old, f, separators=(",", ":"))
     keep(old)
     newest = max((t.get("d", "") for t in old["trips"]), default="none")
@@ -445,18 +458,23 @@ def main():
         if "--probe" in sys.argv: print("landings: fish counts are paused (SFC_FISH_COUNTS is 0); --probe reads nothing"); return
         paused(); return
     if "--probe" in sys.argv: probe(); return
-    old_raw = live_copy(); old = {}
-    if old_raw and not is_paused(old_raw) and throttle.reuse(old_raw, "trips", OUT, "landings"): return     # at most one fetch every 2 hours (throttle.py); a paused copy is never reused once the counts are on again
+    old_raw = live_copy() or last_kept(); old = {}
+    waiting = is_paused(old_raw) or is_held(old_raw)
+    if old_raw and not is_paused(old_raw) and throttle.reuse(old_raw, "built" if waiting else "trips", OUT, "landings"): return     # at most one fetch every 2 hours (throttle.py); a paused copy is never reused once the counts are on again
     try: old = json.loads(old_raw) if old_raw else {}
     except ValueError: old = {}
-    if old_raw and is_paused(old_raw): after_pause(old)
+    if waiting: after_pause(old)
     try: res, errs = build(old)
     except Exception as e:  # noqa: BLE001
         print(f"landings: counts unavailable ({e})")
-        if old_raw and is_paused(old_raw): old = json.loads(old_raw); old.pop("paused", None); json.dump(old, open(OUT, "w"), separators=(",", ":")); print("landings: kept the last copy from the live site, no longer marked paused (the app shows each count's date)"); return
+        if waiting:
+            old.pop("paused", None); old.update(held=True, built=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
+            with open(OUT, "w") as f: json.dump(old, f, separators=(",", ":"))
+            print("landings: kept the counts from before the pause, no longer marked paused (the app shows each count's date)"); return
         if old_raw: open(OUT, "wb").write(old_raw); print("landings: kept the last copy from the live site (the app shows each count's date)"); return
         sys.exit(1)
     for e in errs: print(f"::warning::landings: {e}")
+    if waiting and all(s.get("stale") for s in res["srcs"]): res["held"] = True
     json.dump(res, open(OUT, "w"), separators=(",", ":"))
     keep(res)
     by = {}
