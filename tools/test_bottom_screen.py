@@ -1018,18 +1018,10 @@ TESTS = {
     "08-projected-public-names": projected_names,
     "09-area-mexico-depth-tap": area_pick,
     "09-overlapping-area-notices": overlapping_area_pick,
-    "10-width-and-credits": credits,
-    "11-north-reduced-motion": north_reduced_motion,
-    "12-app-transition": app_transition,
-    "13-readable-contrast": contrast,
-    "14-disposal": resources,
-    "14-one-drawing-and-svg-overlay": swap_resources,
-    "14-memory": drawing_memory,
-    "15-render-budget": render_budget,
 }
 
 
-async def run(base, selected):
+async def run(base, selected, tests):
     failed = 0
     async with async_playwright() as playwright:
         executable = os.environ.get("CHROMIUM_EXECUTABLE")
@@ -1038,7 +1030,7 @@ async def run(base, selected):
             args=["--enable-unsafe-swiftshader", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"],
         )
         try:
-            for name, test in TESTS.items():
+            for name, test in tests.items():
                 if selected and name not in selected:
                     continue
                 try:
@@ -1050,15 +1042,15 @@ async def run(base, selected):
                     print(f"PASS {name}", flush=True)
         finally:
             await browser.close()
-    print(f"{len(selected or TESTS) - failed} passed, {failed} failed", flush=True)
+    print(f"{len(selected or tests) - failed} passed, {failed} failed", flush=True)
     return bool(failed)
 
 
-def main():
+def main(tests=TESTS):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base", nargs="?", default="http://127.0.0.1:8796/")
     parser.add_argument("--web-dir", type=Path)
-    parser.add_argument("--only", action="append", choices=TESTS)
+    parser.add_argument("--only", action="append", choices=tests)
     args = parser.parse_args()
     if args.web_dir:
         handler = partial(QuietHandler, directory=str(args.web_dir))
@@ -1066,14 +1058,14 @@ def main():
             worker = Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
-                return asyncio.run(run(f"http://127.0.0.1:{server.server_port}/", args.only))
+                return asyncio.run(run(f"http://127.0.0.1:{server.server_port}/", args.only, tests))
             finally:
                 server.shutdown()
                 worker.join()
     base = urlsplit(args.base)
     if base.scheme != "http" or base.hostname != "127.0.0.1":
         parser.error("use a local http://127.0.0.1 address")
-    return asyncio.run(run(args.base.rstrip("/") + "/", args.only))
+    return asyncio.run(run(args.base.rstrip("/") + "/", args.only, tests))
 
 
 if __name__ == "__main__":
