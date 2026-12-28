@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.85';
+const VERSION = '0.36.87';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -1386,7 +1386,7 @@ const Safety = (() => {
     const early=ends<=departure, gap=early?departure-ends:onset-back;
     if(gap>=H)return 'Outside your trip hours · '+(early?'Ends ':'Starts ')+Math.floor(gap/60000)+' min '+(early?'before departure':'after return');
     const amount=gap===0?'':(gap<60000?'<1':String(Math.floor(gap/60000)))+' min ';
-    return 'Within your safety margin · '+(early?
+    return 'Within your 1-hour margin · '+(early?
       (amount?'Ends '+amount+'before departure':'Ends at departure'):
       (amount?'Starts '+amount+'after return':'Starts at return'));
   }
@@ -2766,7 +2766,11 @@ function hud() {
   hudRaf = requestAnimationFrame(() => {
     const ll = map.getCenter(), ft = depthAt(ll), t = temp ? temp(ll.lat, ll.lng) : null, day = dayIdx != null && HIST ? ` ${lab(HIST.days[dayIdx].day)}` : '';   // a day or an hour the map was moved to is named beside its number
     const inBay = !!bayAt(ll.lat, ll.lng), cd = !inBay && (C || BC) ? curDesc(curMapAt(ll.lat, ll.lng)) : null, at = curShown() !== 'off' && curSel ? ` ${curHour()}` : '';
-    const cur = inBay ? 'Bay: tide sets the flow' : cd ? `<i class="cw">Current </i>${esc(curShort(cd))}${cd.word !== 'Slack' && cd.way !== 'none' ? ` to ${cd.comp}` : ''}${at}` : at ? `No current reading${at}` : '';
+    const avg = surfaceAverage();
+    const short = cd && (avg && cd.kn === 0 ? '0.0 kn ' : '') + curShort(cd);
+    const cur = inBay ? 'Bay: tide sets the flow'
+      : cd ? `<i class="cw">Current </i>${avg ? '24 h avg ' : ''}${esc(short)}${cd.word !== 'Slack' && cd.way !== 'none' ? ` to ${cd.comp}` : ''}${at}`
+      : avg ? '24 h avg unavailable' : at ? `No current reading${at}` : '';
     const w = S.mode === 'wind' ? wxHud(ll) : null, dTxt = depthDoubt(ll, ft) ? 'depth uncertain' : ft === undefined ? '…' : ft == null ? '—' : ft <= 0 ? 'land' : `${Math.round(ft).toLocaleString('en-US')} ft`, line = a => a.filter(Boolean).map(x => `<span>${x}</span>`).join(' ');
     const deg = t != null ? `${t.toFixed(1)}°F${day}` : '', where = [esc(gpsC(ll)), farOf(ll)];
     hudEl.classList.toggle('wx', !!w);
@@ -3063,8 +3067,11 @@ function drawMarks() {
   });
   renderMine(); asFresh();
 }
+// Hide my stuff: what may name, count or use a saved spot or a catch asks these two, so Trip Plan, the catch form and Go To's name keep to it as well as the lists
+function ownMarks() { return S.hide ? [] : marks; }
+function ownLog() { return S.hide ? [] : catches; }
 function renderMine() {
-  if (S.hide) { for (const id of ['#markList', '#routeList', '#trackList']) $(id).innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Tap <strong>Show my stuff</strong> above.</span></li>'; return; }
+  if (S.hide) { for (const id of ['#markList', '#routeList', '#trackList']) $(id).innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Nothing was deleted. Tap <strong>Show my stuff</strong> above.</span></li>'; return; }
   $('#markList').innerHTML = marks.length ? marks.map((m, i) => `<li><span class="mki">${emo((TYPES[m.type] || TYPES.pin)[0])}</span><span class="t">${esc(m.name)}<small>${esc(gps(L.latLng(m.lat, m.lon)))}${btagTxt(m) ? ` · <i class="ic ic-shell" aria-hidden="true"></i> ${esc(btagTxt(m))}` : ''}${m.note ? ` · ${esc(m.note.length > 70 ? m.note.slice(0, 68) + '…' : m.note)}` : ''}</small></span>
     <button type="button" data-go="${i}">Go</button><button type="button" data-share="${i}" aria-label="Share"><i class="ic ic-share" aria-hidden="true"></i></button><button type="button" data-ed="${i}">Edit</button><button type="button" data-del="${i}" aria-label="Delete">✕</button></li>`).join('')
     : '<li><span class="t">No spots yet. Tap <strong><i class="ic ic-mark" aria-hidden="true"></i> Save a spot</strong> on the water, press and hold the chart, or paste spots with <strong>Add spots</strong>.</span></li>';
@@ -3140,7 +3147,7 @@ function plotterFile(kind) {
 }
 function plotterUI() {
   const n = marks.length, r = routes.length, t = tracks.length, any = n + r + t > 0;
-  $('#plotWhat').textContent = any ? `One file with ${[n ? nOf(n, 'spot', 'spots') : '', r ? nOf(r, 'route', 'routes') : '', t ? nOf(t, 'track', 'tracks') : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}.${tracksFail ? ' Some tracks couldn’t be opened, so they aren’t in it.' : ''}` : 'Nothing to send yet: save a spot, a route or a track first.';
+  $('#plotWhat').textContent = any ? `One file with ${S.hide ? 'all your spots, routes and tracks, also while they’re hidden' : [n ? nOf(n, 'spot', 'spots') : '', r ? nOf(r, 'route', 'routes') : '', t ? nOf(t, 'track', 'tracks') : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}.${tracksFail ? ' Some tracks couldn’t be opened, so they aren’t in it.' : ''}` : 'Nothing to send yet: save a spot, a route or a track first.';
   $('#plotGpx').disabled = $('#plotKml').disabled = !any; $('#plotCsv').disabled = !n;
 }
 $('#gpxBtn').onclick = () => { const box = $('#plotBox'); box.hidden = !box.hidden; if (!box.hidden) { plotterUI(); box.scrollIntoView({ block: 'nearest' }); } };
@@ -3699,7 +3706,9 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.85', ['Trip Plan shows all the rules where protected areas overlap.', 'Past water temperatures now stop at the shoreline.', 'Home shows when wind and waves are loading and how old saved readings are.']],
+  const NEWS = [['0.36.87', ['With Hide my stuff on, the Log book now has a Show my stuff button. Hiding never deletes anything.', 'While your things are hidden, Trip Plan leaves them out, and Go To keeps guiding you without the spot’s name.', 'Our terms of use changed on December 29: warnings, lost phones, what the friends server keeps, testers’ age and the end of the free version. Read them in Settings.']],
+    ['0.36.86', ['On the Currents map, the crosshair shows the same 24-hour average as the arrows.', 'The strongest wind on Plan includes the rest of this hour.']],
+    ['0.36.85', ['Trip Plan shows all the rules where protected areas overlap.', 'Past water temperatures now stop at the shoreline.', 'Home shows when wind and waves are loading and how old saved readings are.']],
     ['0.36.84', ['The map uses less of your phone’s memory.']],
     ['0.36.83', ['With Go To’s big panel or a route up, a button on the map names the time when the map isn’t showing now. Tap Show now to go back.',
       'A place you tap while Go To runs keeps its name and Close button in sight, also with the phone held sideways.',
@@ -4212,7 +4221,14 @@ function pastGrids(t) {
   if (PAST.memo.size > 8) PAST.memo.clear(); PAST.memo.set(t, m); return m;
 }
 function pastAt(lat, lon, t) { const G = pastGrids(t); for (const n of RADAR_NAMES) { const c = G[n] && gridSample(G[n], 'now', lat, lon); if (c) return { ...c, lat, lon }; } return null; }
-const curMapAt = (lat, lon) => { const on = curShown() !== 'off', p = on ? curPastOn() : null; return p ? pastAt(lat, lon, p) : on && fcAhead() ? fcAt(lat, lon, curSel.t) : curAt(lat, lon, 'now'); };   // the current at a place at the time the map's arrows show
+// The surface average applies only when the map isn't showing a specific hour or depth.
+const surfaceAverage = () => curShown() === 'day' && !curSel && !curDepthOn();
+function curMapAt(lat, lon) {
+  const on = curShown() !== 'off', past = on && curPastOn();
+  if (past) return pastAt(lat, lon, past);
+  if (on && fcAhead()) return fcAt(lat, lon, curSel.t);
+  return curAt(lat, lon, surfaceAverage() ? 'day' : 'now');
+}
 // the hours a day has: measured ones for a past day, for a day ahead 2, 5, 8, 11 AM and PM while the forecast reaches them
 function curHours(iso) {
   const today = laDay(new Date());
@@ -4925,7 +4941,7 @@ function setSpeed(v) {   // boat cruising speed, shared by the plan and the rout
 }
 function planInit() {
   planDaysUI();
-  const fish = Object.keys(FISH), mine = [...new Set(catches.filter(e => !e.obs && FISH[e.species]).map(e => e.species))];
+  const fish = Object.keys(FISH), mine = [...new Set(ownLog().filter(e => !e.obs && FISH[e.species]).map(e => e.species))];
   const opt = f => `<option value="${esc(f)}">${esc(f === 'Rockfish' ? 'Other rockfish' : f)}</option>`, seen = new Set(mine);
   const grp = planGroups().map(([name, list]) => { const l = list.filter(f => FISH[f] && !seen.has(f)); l.forEach(f => seen.add(f)); return l.length ? `<optgroup label="${esc(name)}">${l.map(opt).join('')}</optgroup>` : ''; }).join('');
   const rest = fish.filter(f => !seen.has(f));
@@ -5264,7 +5280,7 @@ function areaRow(ll, spot) {   // a tapped place: closed or unconfirmed first, e
 }
 function skippedPlaces(x) {   // named places in range that the Plan left out, nearest first, with the reason: silence would read as approval
   const seen = new Set();
-  return [...visibleSpots(), ...marks.map(m => ({ n: m.name || 'Mark', lat: m.lat, lon: m.lon, mine: true, m }))].map(s => {
+  return [...visibleSpots(), ...ownMarks().map(m => ({ n: m.name || 'Mark', lat: m.lat, lon: m.lon, mine: true, m }))].map(s => {
     const ll = L.latLng(s.lat, s.lon), nm = nmBetween(x.harbor, ll);
     if (nm > x.range || (x.bay && !planInBay(s))) return null;
     const areas = areaRules(ll), overlap = areas.length > 1 ? placeNote(ll, areas) : '';
@@ -5277,7 +5293,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
   if ((x.offshore && !F.pel) || tripSeason(x.name, x.day, x.endDay)) return [];
   const excludeGEA = GEA_TARGETS.has(x.name);
   const known = [...visibleSpots().map(sp => ({ n: sp.n, lat: sp.lat, lon: sp.lon, dep: sp.dep, txt: `${sp.n} ${sp.note || ''}`, art: /artificial reef/i.test(sp.n) || /reef coordinates/i.test(sp.src || ''), spot: sp })),
-    ...marks.map(m => ({ n: m.name || 'Mark', lat: m.lat, lon: m.lon, txt: `${m.name || ''} ${(TYPES[m.type] || TYPES.pin)[1]}`, mine: true, spot: markSpot(m) }))];
+    ...ownMarks().map(m => ({ n: m.name || 'Mark', lat: m.lat, lon: m.lon, txt: `${m.name || ''} ${(TYPES[m.type] || TYPES.pin)[1]}`, mine: true, spot: markSpot(m) }))];
   const list = known.concat(groundSpots(x.name), knownSpots(x), knownExtra(x), planCharted(known)), rules = !!CFG.planRules;
   for (const c of list) {
     if (x.name === 'Halibut' && noHalibut(c.lat, c.lon)) continue;
@@ -5527,7 +5543,7 @@ function validCountRow(t) {
 }
 function planEvidence(port, at = Date.now(), bayOnly = false) {
   const today = laDay(new Date(at));
-  const log = catches.filter(e => e && !e.obs && hasPos(e) && knownBy(e.t, at));
+  const log = ownLog().filter(e => e && !e.obs && hasPos(e) && knownBy(e.t, at));
   const evidence = { today, log, weekStart: at - 7 * 864e5, near: [], trips: [], skipped: false, paused: landPaused() };
   if (bayOnly) return evidence;
   if (!LAND || !Array.isArray(LAND.trips)) return { ...evidence, missing: true };
@@ -5744,7 +5760,7 @@ function routeTiming(route) {
   return route.hits.map(hit=>{
     if(!hit.margin)return 'During your trip · Zone and time match · '+hit.label+' · '+fmtClock.format(hit.from)+' to '+fmtClock.format(hit.to)+' PT';
     const amount=hit.gap===0?'':(hit.gap<60000?'<1':Math.floor(hit.gap/60000))+' min ';
-    return 'Within your safety margin · '+(hit.before?'Ends ':'Starts ')+amount+
+    return 'Within your 1-hour margin · '+(hit.before?'Ends ':'Starts ')+amount+
       (hit.gap===0?'at the '+(hit.before?'start':'end')+' of ':hit.before?'before ':'after ')+'your '+hit.label;
   }).join('. ');
 }
@@ -6512,6 +6528,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   for (const n of namedLater) h.push(`<p class="fine planmiss">${esc(n.replace(/^⚠ /, ''))}</p>`);
   if (P.spots.length) h.push(`<ol class="planspots" role="list">${P.spots.map(placeHtml).join('')}</ol>`);
   else if (!P.season) { const bk = (P.all || []).filter(q => q.bk); h.push(noHalibutBay(P) ? `<p class="fine">${NO_HALIBUT}</p>` : `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. ${bk.length ? `In range there are only backups for ${esc(P.pick.toLowerCase())} (${bk.slice(0, 3).map(q => esc(q.n)).join(', ')}): an artificial reef or open water with no structure never comes first. ` : ''}Try a longer run or another fish.</p>`); }
+  if (S.hide && marks.length + catches.length) h.push('<p class="fine">Hide my stuff is on, so your spots and catches aren’t in this plan. The Log book has Show my stuff.</p>');
   const leftIn = s => !s.overlap && s.ll && inMexico(s.ll) ? ' (🇲🇽 Mexican waters)' : '';
   const skippedNote = s => { if (s.overlap) return s.overlap; const a = /^(?:No fishing: )?inside ([^,.]+)/i.exec(s.why); return leftIn(s) + (a ? ` (inside ${a[1]})` : ''); };   // the closed row names the place, so its area goes with the name
   if (P.skipped?.length) { const some = P.skipped.slice(0, 5), more = P.skipped.length - some.length;
@@ -8446,10 +8463,11 @@ function drawMine() {   // My spots, the nearest first
   $('#lfMineQ').hidden = S.hide || marks.length <= 8;
   const rows = S.hide ? [] : marks.map((m, i) => ({ m, i, d: from ? nmBetween(from, L.latLng(m.lat, m.lon)) : null })).filter(x => !q || String(x.m.name || '').toLowerCase().includes(q)).sort((a, b) => a.d - b.d);
   $('#lfMineL').innerHTML = rows.map(x => `<button type="button" data-mine="${x.i}"><b>${esc(x.m.name || 'Spot')}</b><small>${x.d == null ? '' : `${x.d < 10 ? x.d.toFixed(1) : Math.round(x.d)} nm`}</small></button>`).join('')
-    || `<p class="fine">${S.hide ? 'Your spots are hidden because Hide my stuff is on.' : marks.length ? 'No spot has that name.' : 'No saved spots yet.'}</p>`;
+    || (S.hide ? '<p class="fine">Hide my stuff is on, so your spots don’t show. Nothing was deleted.</p><button type="button" class="btn" data-show>Show my stuff</button>' : `<p class="fine">${marks.length ? 'No spot has that name.' : 'No saved spots yet.'}</p>`);
 }
 $('#lfMineQ').addEventListener('input', drawMine);
-$('#lfMineL').onclick = e => { const b = e.target.closest('button[data-mine]'), m = b && marks[+b.dataset.mine]; if (m) setPlace(L.latLng(m.lat, m.lon), 'mark', m.name || 'Spot'); };
+$('#lfMineL').onclick = e => { if (e.target.closest('[data-show]')) { setHide(false); drawMine(); const f = $('#lfMineL button'); if (f) f.focus({ preventScroll: true }); return; }
+  const b = e.target.closest('button[data-mine]'), m = b && marks[+b.dataset.mine]; if (m) setPlace(L.latLng(m.lat, m.lon), 'mark', m.name || 'Spot'); };
 function readTyped() {   // what the app read, before it's used: a slip in one digit shows up as a wrong distance
   const v = $('#lfLL').value, ll = typedPlace(v), use = $('#lfLLUse'), out = $('#lfLLRead'); let doubt = '';
   if (!v.trim()) out.textContent = 'Like 33 22.100, 118 31.200 or 33.3683, -118.5200';
@@ -8536,7 +8554,7 @@ function condOf(e, ll, when, c) {   // the readings c, just taken for this place
 function formWhen(f) {   // the time box, in ms; NaN = not a time. A saved catch whose box wasn't touched keeps its exact moment
   const v = $('#lfTime').value; return f.entry && v && v === toLocalInput(Date.parse(f.entry.t)) ? Date.parse(f.entry.t) : laInputMs(v);
 }
-const myMarkNear = ll => { let b = null; for (const m of marks) { const d = nmBetween(ll, L.latLng(m.lat, m.lon)); if (d <= .25 && (!b || d < b.d)) b = { name: m.name, d }; } return b; };   // My spots only, never friends'
+const myMarkNear = ll => { let b = null; for (const m of ownMarks()) { const d = nmBetween(ll, L.latLng(m.lat, m.lon)); if (d <= .25 && (!b || d < b.d)) b = { name: m.name, d }; } return b; };   // My spots only, never friends'
 const quickOff = () => { if (form && form.quick) { form.quick = false; $('#lfQuick').hidden = true; } };
 function formUI() {
   $('#logForm').classList.toggle('fast', !!form.fast); $('#lfHint').hidden = $('#lfMore').hidden = !form.fast; $('#lfSpH').hidden = !!form.fast;
@@ -8976,7 +8994,7 @@ async function todayVsPattern(list, pt) {
   return out.length ? `<div class="tvp"><div class="lbl2">Right now at your best spot (${esc(best.cond && best.cond.spot ? best.cond.spot.n : gpsC(ll))})</div><ul>${out.join('')}</ul></div>` : '';
 }
 async function renderLog() {
-  if (S.hide) { $('#logStats').textContent = ''; $('#logFilter').innerHTML = ''; $('#logPatterns').innerHTML = ''; $('#logSpots').innerHTML = ''; $('#logList').innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Tap <strong>Show my stuff</strong> to see your log.</span></li>'; return; }
+  if (S.hide) { $('#logStats').textContent = ''; $('#logFilter').innerHTML = ''; $('#logPatterns').innerHTML = ''; $('#logSpots').innerHTML = ''; $('#logList').innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Nothing was deleted. Tap <strong>Show my stuff</strong> to see your log.</span></li>'; return; }
   const fishOnly = catches.filter(e => !e.obs), obsN = catches.length - fishOnly.length;
   const fishN = fishOnly.reduce((s, e) => s + (e.count || 1), 0), days = new Set(catches.map(e => laDay(new Date(e.t)))).size;
   const bySp = {}; for (const e of fishOnly) bySp[e.species] = (bySp[e.species] || 0) + (e.count || 1);
@@ -9376,7 +9394,7 @@ async function importMany(files) {   // pictures go to the reader together, afte
 $('#navImport').onclick = $('#otherImport').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
 $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLast));
 // privacy screen: hide every personal layer and list (for screenshots or handing someone the phone)
-function setHide(v) { S.hide = v; apply(); renderMine(); renderLog(); asFresh(); toast(v ? 'Your marks, routes, tracks and catches are hidden.' : 'Showing your stuff again.'); }
+function setHide(v) { S.hide = v; apply(); renderMine(); renderLog(); asFresh(); planInit(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } if (navTo) navHud(); if (marks.length + catches.length && (lastPlan || planStatus === 'Working it out…')) planRun(); toast(v ? 'Your spots, routes, tracks and catches are hidden. The Log book has Show my stuff.' : 'Showing your stuff again.'); }
 $('#hideBtn').onclick = () => setHide(!S.hide); $('#hideBtn2').onclick = () => setHide(!S.hide);
 
 // ---------- the U.S.–Mexico line (NOAA, treaty boundary) and Mexican waters ----------
@@ -9423,7 +9441,7 @@ function loadBaja(force = false) {
 function bajaRedraw() {   // everything Baja adds to: temps, lines, the color scale, current arrows, the wind map's coastline
   wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); }
   if (map.hasLayer(curL)) curL.redraw(); else if (curShown() !== 'off') apply();   // (with no radar file, the arrows' layer waits for Baja's)
-  if (S.mode === 'wind' && W) windL.repaint(); legend();
+  if (S.mode === 'wind' && W) windL.repaint(); legend(); hud();
 }
 // NOAA's charts and the U.S. aerial photos stop at the border: said once, the first time the map is well into Mexico in a view that uses them
 let mxNoted = false;
@@ -10076,6 +10094,7 @@ function navWatchOn() {   // (a watch the phone refused is over: turning locatio
     navWatch = navigator.geolocation.watchPosition(onNavFix, e => { navDenied = e.code === 1; navLost = true; boatTrouble(navDenied ? 'off' : 'lost'); navHud(navDenied ? '' : 'Waiting for GPS…'); }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
 }
 function navRetry() { if (!navTo) return; if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } if (navDenied) { navLost = true; boatTrouble('lost'); } navDenied = false; navWatchOn(); navHud(); }
+const navSay = () => S.hide && marks.some(m => nmBetween(L.latLng(m.lat, m.lon), L.latLng(navTo.lat, navTo.lon)) < .005) ? 'Your spot' : navTo.name;   // Hide my stuff: guidance to a saved spot goes on, without its name
 function startNav(ll, name, hid = false, back = false) {   // hid: this trip's panel was hidden for a full map when the app closed; back: Undo brings the course before this one back
   const was = navTo; ll = L.latLng(ll); navTo = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}) }; store.set('navTo', navTo); navArrived = false;
   $('#readout').hidden = true; rdAside(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false); optShow(false);   // (rdAside now, not a moment later: the course below is framed around the buttons it brings back)
@@ -10089,7 +10108,7 @@ function startNav(ll, name, hid = false, back = false) {   // hid: this trip's p
   if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50, seen: true }; navTo.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)]; store.set('navTo', navTo); }
   else map.setView(T, Math.max(map.getZoom(), 11), { animate: false });   // (never gliding: a position that lands meanwhile couldn't move the map)
   navHud();
-  if (was && !back && (was.lat !== navTo.lat || was.lon !== navTo.lon)) navAsk(`Changed to ${navTo.name}`, 'Undo', () => {   // a course under way was replaced: one tap has it back, with its own start line
+  if (was && !back && (was.lat !== navTo.lat || was.lon !== navTo.lon)) navAsk(`Changed to ${navSay()}`, 'Undo', () => {   // a course under way was replaced: one tap has it back, with its own start line
     startNav([was.lat, was.lon], was.name, !!was.hid, true); if (was.from) { navTo.from = was.from; store.set('navTo', navTo); navHud(); } }, 'OK', true);
 }
 // End asks first (Kyle, Dec 25: "I don't want people to accidentally click end"), and a new Go to that took a running course's place can be undone. One card for both: it covers none of the
@@ -10135,7 +10154,7 @@ function navSaid(t) { const e = $('#navSaid'); if (e.textContent !== t) e.textCo
 function navBackSay() {   // the button's words: the distance left, or in yellow why the boat on the map can't be trusted
   if (!navHid()) return; const b = $('#navBack'), bad = navDoubt(), was = b.classList.contains('bad'), nm = navFix ? nmBetween(navFix.ll, L.latLng(navTo.lat, navTo.lon)) : 0, far = nm < 10 ? nm.toFixed(1) : String(Math.round(nm));
   const short = bad ? bad.short : nm < .1 ? 'Here' : `${far} nm`;
-  b.classList.toggle('bad', !!bad); b.classList.toggle('long', short.length > 8); b.querySelector('b').textContent = short; b.setAttribute('aria-label', `Show Go To: ${navTo.name}. ${bad ? bad.aloud : nm < .1 ? 'You’re there' : `${far} nautical miles left`}.`);
+  b.classList.toggle('bad', !!bad); b.classList.toggle('long', short.length > 8); b.querySelector('b').textContent = short; b.setAttribute('aria-label', `Show Go To: ${navSay()}. ${bad ? bad.aloud : nm < .1 ? 'You’re there' : `${far} nautical miles left`}.`);
   if (!!bad !== was) navSaid(bad ? `Go To: ${bad.aloud}.` : 'Go To: GPS is back.');   // once each way, not at every change of distance
 }
 function navAge() {   // every 5 seconds, and when the phone wakes: a position with no newer one behind it says so, in the button or in the panel
@@ -10180,7 +10199,7 @@ const navCloses = rel => rel != null && +navVmg(rel).toFixed(1) > 0;
 const navNear = nm => nm < .1, navHere = nm => navNear(nm) && navFix.acc <= 100;   // N3 (Dec 24): "you're there" only from a position good to 100 m; a rough one whose middle lands on the spot says nothing of the kind
 function navHud(msg) {
   if (!navTo) return; if (!msg) msg = (navDoubt() || {}).line; const T = L.latLng(navTo.lat, navTo.lon);
-  $('#navName').textContent = navTo.name; navDash(msg); navBackSay();
+  $('#navName').textContent = navSay(); navDash(msg); navBackSay();
   if (!navFix || navDenied) { $('#navNums').innerHTML = '<span class="nb"><b>—</b><small>BEARING</small></span><span class="nb"><b>—</b><small>NM</small></span><span class="nb"><b>—</b><small>ETA</small></span>';
     if (navDenied) $('#navSub').innerHTML = `<i class="ic ic-mark" aria-hidden="true"></i> Location is off. ${locBtn('nav')}`; else $('#navSub').textContent = msg || 'Waiting for GPS…'; return; }
   const from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed;
@@ -10193,7 +10212,7 @@ function navHud(msg) {
   if (moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
     if (navHead) navHead.setLatLngs([from, ahead]); else navHead = L.polyline([from, ahead], { pane: 'trk', color: '#e8112d', weight: 4, interactive: false }).addTo(map); }
   if (!navFitted && !map._animatingZoom) { navFitted = true; if (!(navHid() && userMoved)) navFrame(L.latLngBounds([from, T])); }   // (a map still zooming ignores a move: the next position tries again)
-  if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt()) { navArrived = true; toast(`🎯 You’re at ${navTo.name}.`, 6000); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
+  if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt()) { navArrived = true; toast(`🎯 You’re at ${navSay()}.`, 6000); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
 $('#navEnd').onclick = () => navAsk('End navigation?', 'Yes, end', stopNav, 'Keep going'); $('#navFull').onclick = () => navHide(true); $('#navBack').onclick = () => navHide(false);
 // the dashboard: big tiles for the helm (open or hidden with one tap, remembered); the thin bar is what's left when it's hidden
@@ -12509,7 +12528,7 @@ function refreshRadarAge() {
     displayedRadar = signature;
     renderCurrent(); homeHook('draw'); renderSpots(); refreshTappedCurrent();
     if (map.hasLayer(curL)) curL.redraw();
-    wbUI(); shelfUI(); legend();
+    wbUI(); shelfUI(); legend(); hud();
   }
   const look = tempsLook(), said = look ? look.words + look.why + (colorLook() || {}).days : '';   // midnight, or a signal lost or back: every screen says the new age at once
   if (said !== displayedLook) { displayedLook = said; paintStamp(); dayUI(); spotsNote(); }
@@ -12730,7 +12749,7 @@ if (typeof window.sfcHomeStart === 'function') try {
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
     get alertsAt() { return alertsAt; }, get alertsTried() { return alertsDue(); }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
     // the Log book page (logpage.js, v0.33.0): the catch log read-only, and the app's own ways to log, edit, show and restore
-    log: { get catches() { return catches; }, get failed() { return logFailed; }, get hidden() { return !!S.hide; }, get openEntry() { return openEntry; }, get openAsk() { return openAsk; }, on: f => logSubs.push(f),
+    log: { get catches() { return catches; }, get failed() { return logFailed; }, get hidden() { return !!S.hide; }, show: () => setHide(false), get openEntry() { return openEntry; }, get openAsk() { return openAsk; }, on: f => logSubs.push(f),
       photo: id => DB.photo(id), condRows, tideWord, moonBucket, MOON_ICON, fmtStamp, logHere, gps: e => hasPos(e) ? gps(posOf(e)) : '', hasPos,
       edit: editCatch,
       chart: id => { const x = catches.find(c => c.id === id); if (hasPos(x)) { map.setView([x.lat, x.lon], Math.max(map.getZoom(), 13)); sheet(false); } },

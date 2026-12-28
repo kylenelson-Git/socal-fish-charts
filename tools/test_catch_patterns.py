@@ -892,13 +892,28 @@ async def main():
             same('d1_leaves_saved_notes_in_place', (await logs(pg))['catch']['notes'], 'Edited there')
             await done(ctx, pg, 'd1_notes')
 
+        async def s_e_hidden():   # Hide my stuff (0.36.87): nothing here may count or name what they logged, and one tap shows it all again
+            es = spread(days(10, sp='Cabezon')) + [e(20 + i, nb='Opaleye', f=B) for i in range(3)]
+            chips = "[...document.querySelectorAll('#lfAfter button')].map(b => b.innerText.trim())"
+            for hide in (False, True):
+                ctx, pg = await page(es, hide=hide, pat=False); await pg.evaluate("document.querySelector('#hlogNoBite').click()"); await pg.evaluate("a => __geo.go(...a)", list(HERE)); await pg.wait_for_timeout(900)
+                got = await pg.evaluate(chips); check(f"e1_the_form_{'offers_no_fish_from_the_hidden_log' if hide else 'offers_the_fish_they_log'}", len(got) >= 5 and [x in got for x in ('Cabezon', 'Opaleye')] == [not hide] * 2, got)
+                if hide:
+                    await tap(pg, '#lfAfter [data-a="Yellowtail"]'); await save(pg); same("e1_it_still_saves", [x["after"] for k, x in (await logs(pg)).items() if k not in OURS], ["Yellowtail"])
+                    check("e1_and_stays_hidden", await pg.evaluate("JSON.parse(localStorage.getItem('sfc.state')).hide") is True and not re.search("cabezon|opaleye", await T(pg, '#hlog'), re.I), await T(pg, '#hlog'))
+                await done(ctx, pg, f"e1_{hide}")
+            ctx, pg = await page(es); check("e2_patterns_show", "cabezon" in (await T(pg, '#hlogPat')).lower(), None)
+            await pg.evaluate("document.querySelector('#hideBtn').click()"); await pg.wait_for_timeout(700); t = await T(pg, '#hlogPat')
+            check("e2_hidden_while_open", "Nothing was deleted" in t and not re.search(r"cabezon|opaleye|no-bite|\d+ of \d+", t, re.I), t); same("e2_no_cards", list(await cards(pg)), [])
+            await tap(pg, '#hlogPat [data-act="show"]'); await pg.wait_for_timeout(700); c = await cards(pg); check("e2_one_tap_brings_them_back", "10 of 10" in c.get("shared", "") and "You have 3 so far." not in c.get("nobite", "") and "nobite" in c, c); await done(ctx, pg, "e2")
+
         async def run(f, *a):
             k = "_".join([f.__name__, *a])
             if PARTS and k not in PARTS and f.__name__ not in PARTS: return
             try: await f(*a)
             except Exception as x: check(f"{k}_ran_to_its_end", False, [str(x)[:300], [t.lineno for t in __import__('traceback').extract_tb(x.__traceback__) if 'test_catch' in t.filename]])
         todo = [(s_picture,), (s_early,), (s_one,), (s_quarter,), (s_vote,), (s_readings,), (s_names,), (s_against,), (s_which,), (s_form,), (s_form2,), (s_nogps,), (s_edit,), (s_all,), (s_backup,), *((s_look, k) for k in LOOKS), (s_narrow,), (s_off,), (s_gaps,), (s_gaps2,), (s_report_fields,), (s_target_wait,), (s_report_copies,), (s_report_count,), (s_report_photo,), (s_b_comparison,), (s_b_coverage,), (s_b_empty,), (s_b_markers,), (s_b_new_catch,), (s_b_two_conversions,), (s_c_list,), (s_c_counts,), (s_c_long,), (s_c_legacy,), (s_c_reading_counts,)]
-        todo.extend([(s_d_copies,), (s_d_off,), (s_d_charts,), (s_d_early,), (s_d_target,), (s_d_notes,)])
+        todo.extend([(s_d_copies,), (s_d_off,), (s_d_charts,), (s_d_early,), (s_d_target,), (s_d_notes,), (s_e_hidden,)])
         q = asyncio.Semaphore(3)
         async def turn(j):
             async with q: await run(*j)
