@@ -109,6 +109,12 @@ async def main():
             if on: check("8_hidden_the_form_starts_fresh_and_names_no_catch", x["recent"] == [] and x["yours"] == [] and x["on"] == "Calico bass" and x["bait"] == "" and x["all"] > 20, x)
             else: check("8_the_form_offers_your_fish_when_they_show", x["recent"] == ["Yellowtail"] and x["yours"] == ["Moonfish"] and x["on"] == "Yellowtail" and x["bait"] == "Sardine", x)
             check(f"8_no_errors_{on}", not pg.errs, pg.errs); await ctx.close()
+        # and a fish saved with one tap: it takes the last bait and method along only while your catches show
+        ROWS = "async () => { const db = await new Promise((ok, no) => { const r = indexedDB.open('sfc'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }), all = await new Promise((ok, no) => { const r = db.transaction('log').objectStore('log').getAll(); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); db.close(); return all.map(e => [e.id, e.species, e.bait, e.method]); }"
+        for on in (False, True):
+            ctx, pg = await page(hide=on, extra=LAST); await openlog(pg); had = [r[0] for r in await pg.evaluate(ROWS)]; await pg.evaluate("document.querySelector('#hlogNew').click()"); await pg.wait_for_selector("#lfMore:visible"); await pg.wait_for_timeout(1500)
+            await pg.locator('#lfSpecies [data-s="Yellowtail"]').first.click(); await pg.wait_for_selector("#svUndo:visible"); await pg.wait_for_timeout(1000); x = [r[1:] for r in await pg.evaluate(ROWS) if r[0] not in had]
+            check(f"8_one_tap_{'while_hidden_brings_no_earlier_bait' if on else 'brings_the_last_bait_while_your_catches_show'}", x == [["Yellowtail", "", ""] if on else ["Yellowtail", "Sardine", "Drift"]], x); await ctx.close()
 
         # Trip Plan: your spots, your catches and your pattern
         ctx, pg = await page(hide=False, marks=[EDGE], log=CALICO, port=0); made = "document.querySelector('#planOut').textContent.replace(/\\s+/g, ' ')"; stamp = "sfcT.plan.stamp()"
