@@ -22,7 +22,7 @@ any phone with the group's link could be, so a check can send what this version 
 import asyncio, base64, hashlib, json, os, pathlib, re, sys, time, urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
 import patient   # waits count the page's own time
-from crew_dev import DevServer, API
+from crew_dev import DevServer, API, CHECK
 from playwright.async_api import async_playwright
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -105,7 +105,7 @@ async def until(pg, js, ms=8000):   # waits for it, then says whether it came
         await pg.wait_for_timeout(200)
     return bool(await pg.evaluate(js))
 async def offline(ctx, on=True): ctx.off = on; await ctx.set_offline(on)
-async def poll(pg, ms=600): await pg.evaluate("sfcT.crew.poll()"); await pg.wait_for_timeout(ms)
+async def poll(pg, ms=600): await pg.evaluate(CHECK); await pg.wait_for_timeout(ms)
 TOASTS = "window.__toasts"
 CARD = "(document.querySelector('#crewCard').hidden ? '' : document.querySelector('#crewCard').innerText.replace(/\\s+/g, ' ').trim())"
 CLOSE = "document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()"
@@ -535,7 +535,7 @@ async def part_tabs(b):
     g, g2 = grp("Dana boat"), grp("Tuna club"); pat, lee = Mem(g, "Pat").make(), Mem(g2, "Lee").make(); me = Mem(g, "Mo").join()
     ctx, pg = await phone(b, "Mo", [saved(g, me)]); await ready(pg); p2 = await tab(ctx); await p2.add_init_script("sessionStorage.setItem('seeded', '1')")
     await ready(p2, link(g2)); await p2.click("#cwJoin"); await p2.wait_for_timeout(1500); two = await p2.evaluate(KEPT)
-    await pg.evaluate("(() => { const n = Date.now; Date.now = () => n() + 25 * 3600e3; })()"); await pg.evaluate("sfcT.crew.poll()"); await pg.wait_for_timeout(1500); left = await pg.evaluate(KEPT)
+    await pg.evaluate("(() => { const n = Date.now; Date.now = () => n() + 25 * 3600e3; })()"); await pg.evaluate(CHECK); await pg.wait_for_timeout(1500); left = await pg.evaluate(KEPT)
     check("tabs_a_check_in_one_keeps_a_group_joined_in_the_other", two == ["Dana boat", "Tuna club"] and left == two, [two, left])
     await pg.close(); await p2.close(); await ctx.close()
     # a stop in the second copy stops the first one: nothing more goes out, and nobody sees a position
@@ -592,7 +592,7 @@ async def part_copies(b):
     v[0] = Mem(g[0], "Mo").join(); ctx, pg = await phone(b, "Mo", [saved(a, c) for a, c in zip(g, v)]); await ready(pg); p2 = await tab(ctx); await p2.add_init_script("sessionStorage.setItem('seeded', '1')"); await ready(p2); old = await tab(ctx); await old.goto(pg.url.split("index.html")[0] + "privacy.html")
     x = grp("Broken"); bad = [{**saved(x, v[0]), "k": "short"}, {**saved(grp("No id"), v[0]), "i": 7}, None]
     await old.evaluate("l => localStorage.setItem('sfc.crews', JSON.stringify(l))", [*bad, saved(g[0], v[0])]); await pg.wait_for_timeout(900)
-    r = [await x.evaluate("sfcT.crew.list().map(c => c.n).sort()") for x in (pg, p2)]; await pg.evaluate("sfcT.crew.poll()"); await p2.evaluate("sfcT.crew.poll()"); await pg.wait_for_timeout(1200); st = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews'))")
+    r = [await x.evaluate("sfcT.crew.list().map(c => c.n).sort()") for x in (pg, p2)]; await pg.evaluate(CHECK); await p2.evaluate(CHECK); await pg.wait_for_timeout(1200); st = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews'))")
     check("copies_damaged_groups_from_an_older_copy_reach_no_copy", r == [["Pat boat", "Sam boat"]] * 2 and not pg.errs and not p2.errs, [r, pg.errs, p2.errs])
     check("copies_and_the_good_ones_keep_their_keys", sorted(c["k"] for c in st if c and c.get("n") != "Broken" and c.get("i") != 7) == sorted(a["k"] for a in g), st)
     await again(pg); st = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews'))"); check("copies_the_damaged_ones_are_out_of_the_stored_list_after_an_opening", sorted((c or {}).get("n", "?") for c in st) == ["Pat boat", "Sam boat"], st); await ctx.close()
@@ -620,7 +620,7 @@ async def part_copies(b):
     ctx.hook = lambda m, u, d: 429 if u.endswith("/join") else None; await pg.evaluate("h => { location.hash = h; }", link(g[0]).split("#")[1]); await pg.wait_for_selector("#cwJoin"); await pg.click("#cwJoin"); await pg.wait_for_timeout(1200); one = (await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews'))"))[0]
     await p2.evaluate("window.__deaf = false; document.dispatchEvent(new Event('visibilitychange')); 0"); await p2.wait_for_timeout(1000); two = (await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews'))"))[0]
     check("copies_joined_again_the_old_member_id_stays_away", one["m"] != v[0].m and "mid" not in one and two["m"] == one["m"] and two.get("mid") != v[0].mid, [one, two])
-    ctx.hook = None; await pg.evaluate("sfcT.crew.poll()"); await pg.wait_for_timeout(2000); two = (await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews'))"))[0]
+    ctx.hook = None; await pg.evaluate(CHECK); await pg.wait_for_timeout(2000); two = (await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews'))"))[0]
     check("copies_and_the_join_goes_through", len(lead[0].mids()) == n0 + 1 and two["m"] == one["m"] and two.get("mid") in lead[0].mids() and not two.get("gone") and not pg.errs and not p2.errs, [n0, lead[0].mids(), two, pg.errs, p2.errs]); await ctx.close()
     # a stored row that was damaged takes nothing from a copy that has it whole, and is put right; a group left stays left when an old list with no joining time comes back
     v = [Mem(x, "Mo").join() for x in g]; ctx, pg = await phone(b, "Mo", [saved(a, c) for a, c in zip(g, v)]); await ready(pg); old = await tab(ctx); await old.goto(pg.url.split("index.html")[0] + "privacy.html"); PUT = "l => localStorage.setItem('sfc.crews', JSON.stringify(l))"

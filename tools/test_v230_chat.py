@@ -198,6 +198,13 @@ async def run():
         if rid: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps(pl)}); await kp.wait_for_timeout(1200)
         ns = await kp.evaluate(notes); chats = [n for n in ns if n["tag"] == f"chat:{gid}"]
         check("a_groups_chat_is_one_notification_that_counts", len(chats) == 1 and chats[0]["title"] == "💬 Dana Point boys · 2 new", chats)
+        # Dec 25: spots shared in the chat (friends.js, sfcChatShareStart): how many, never their names or places, nor the line for older versions
+        await bp.evaluate("sfcT.as.mark({ name: 'Test ledge', lat: 33.3, lon: -117.9, type: 'pin', t: new Date().toISOString() })"); await bp.click("#chPlus"); await bp.click("[data-sh=s]"); await bp.click("#shList [data-i]"); await bp.click("#shNext")
+        await patient.until(bp, "!document.querySelector('#shSend').disabled"); await bp.wait_for_timeout(1300); await bp.click("#shSend"); await bp.wait_for_timeout(11500)
+        got = await wait_pushes(); sp = json.loads(open_push(base64.b64decode(got[0]["body"]))) if got else {}
+        if rid and sp: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps(sp)}); await kp.wait_for_timeout(1500)
+        ns = await kp.evaluate(notes); check("shared_spots_notification_says_how_many", any(n["body"] == "Testpal: Shared 1 spot" for n in ns) and "ledge" not in json.dumps(ns), ns)
+        await bp.click("#chList li:last-child [data-cdel]"); await bp.click("#chList li:last-child [data-cdel]"); await bp.wait_for_timeout(800)
         # a hot bite buzzes; a spot doesn't; your own never
         DEV.pushes()
         await bp.evaluate(close)
@@ -219,18 +226,23 @@ async def run():
         else: check("hot_bite_buzzes", False, "sfcT.tellAt missing")
         await kp.evaluate("sfcT.chat.open()"); await kp.wait_for_timeout(700); DEV.pushes(); await say(kp, "On my way"); got = await wait_pushes(tries=8)
         check("never_your_own", not got, got)
+        async def push_tap(k):   # the button is drawn again after each answer: on a slow machine that can take longer than the waits below
+            for _ in range(100):
+                if await kp.evaluate(f"!!document.querySelector('[data-push={k}]')"): break
+                await kp.wait_for_timeout(100)
+            await kp.evaluate(f"document.querySelector('[data-push={k}]').click()")
         # mute with no signal says the group finds out later; with signal the address goes and Testpal's next message doesn't buzz
-        await DEV.offline(kctx); await kp.evaluate("document.querySelector('[data-push=mute]').click()"); await kp.wait_for_timeout(1500)
+        await DEV.offline(kctx); await push_tap('mute'); await kp.wait_for_timeout(1500)
         t = await kp.evaluate("[...document.querySelectorAll('.toast, #toast')].map(x => x.textContent).join(' | ')")
         check("mute_with_no_signal_says_so", "finds out when you have signal" in t, t)
-        await DEV.offline(kctx, False); await kp.evaluate("document.querySelector('[data-push=unmute]').click()"); await kp.wait_for_timeout(1500)
+        await DEV.offline(kctx, False); await push_tap('unmute'); await kp.wait_for_timeout(1500)
         # mute the group: the address goes; Testpal's next message doesn't buzz
-        await kp.evaluate("document.querySelector('[data-push=mute]').click()"); await kp.wait_for_timeout(1500)
+        await push_tap('mute'); await kp.wait_for_timeout(1500)
         w = [k for k in DEV.dump()[gid] if k.startswith("w:")]; ch = await kp.evaluate(CHAT)
         check("mute_takes_the_address_back", not w and "Muted" in ch["push"], {"w": w, "push": ch["push"]})
         await say(bp, "Anyone at the 14?") if await bp.evaluate("document.querySelector('#crewCard').dataset.kind === 'chat'") else (await bp.evaluate("sfcT.chat.open()"), await bp.wait_for_timeout(700), await say(bp, "Anyone at the 14?"))
         got = await wait_pushes(tries=8); check("muted_means_no_buzz", not got, got)
-        await kp.evaluate("document.querySelector('[data-push=unmute]').click()"); await kp.wait_for_timeout(1500)
+        await push_tap('unmute'); await kp.wait_for_timeout(1500)
         check("unmute_registers_again", len([k for k in DEV.dump()[gid] if k.startswith("w:")]) == 1, "")
         # words off: the notification says only that something came in
         await kp.evaluate(close); await kp.evaluate("document.querySelector('#btnSet').click()"); await kp.wait_for_timeout(400)

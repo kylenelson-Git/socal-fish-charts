@@ -25,7 +25,8 @@ can't start, a test file in no list, a listed file that's missing, or a fixture 
                     "first" (the longest) start first, so the run doesn't end waiting for one of them.
   --part K/N        part K of the list split in N, so N machines can share it (tests.yml); --part-result FILE leaves what happened for:
   --join FILE       add the parts up (FILE: GitHub's {"p1": "<part 1's result>", ...}). Only this says whether the gate passed: every listed
-                    file must be in the parts exactly once, passed, on this commit and in this attempt (plans/tests-in-parts.md)
+                    file must be in the parts exactly once, passed, on this commit and in this attempt (plans/tests-in-parts.md). With
+                    --minified the parts must have tested the minified code, and --tested FILE names what they tested (daily.yml)
 Needs: Python 3.10+, libfaketime (apt-get install faketime) and, to block the network, root or passwordless sudo.
 """
 import argparse, datetime as dt, hashlib, json, os, pwd, re, shutil, signal, socket, subprocess, sys, tempfile, time, urllib.request
@@ -44,6 +45,9 @@ FIXTURE_EXTRAS = {'MANIFEST.json', 'README.md'}
 RUN_EXTRA_S = int(os.environ.get('SCB_GATE_RUN_EXTRA_S', 180))   # with --jobs: how long a file's run may take beyond the test's own limit (a check sets it low)
 MINIFIED_MARK = '.scb-minified'   # in a folder minified_web() made: the inner run trusts --minified-dir only for a folder with it
 CODE_FILES = ['app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'pages.js', 'friends.js', 'logpage.js', 'boot.js', 'app.css']   # what tools/minify_web.sh reads (it minifies all but sw.js, home.js, pages.js, friends.js and boot.js)
+
+
+SKIPS_MINIFIED = {'test_pipeline_fixes.py'}   # reads app.js's source text, so on the minified build it says SKIP for that part, by design; anything else that skips turns a split gate red
 
 
 def load_suites():
@@ -534,11 +538,17 @@ def run_many(files, s, jobs, a, minidir):
         shutil.rmtree(top, ignore_errors=True)
 
 
-def join_parts(path, s, man):
+def code_mark(web):
+    """One number for the code files in this folder, the same as daily.yml's "shipped" step finds for the build: what is published is what was tested."""
+    lines = [f'{hashlib.sha256(open(os.path.join(web, f), "rb").read()).hexdigest()}  {f}\n' for f in CODE_FILES if os.path.isfile(os.path.join(web, f))]
+    return hashlib.sha256(''.join(lines).encode()).hexdigest()
+
+
+def join_parts(path, s, man, build, tested):
     """Add up what the parts of a split gate said (--join). A pass needs every listed file in them exactly once and passed; anything else, or
-    anything unreadable, is a failure. Returns the exit code."""
+    anything unreadable, is a failure. Returns the exit code; on a pass the commit and its code_mark go into the file `tested`, if one is named."""
     listed, here, attempt = s['lists']['gate'], commit(), os.environ.get('GITHUB_RUN_ATTEMPT', '')
-    wrong, parts, ran = [], {}, []
+    wrong, parts, ran, codes = [], {}, [], set()
     try:
         answers = json.load(open(path))
         if not isinstance(answers, dict):
@@ -559,7 +569,8 @@ def join_parts(path, s, man):
                   ([f'it is from attempt {x["attempt"]}, not {attempt}: use "Re-run all jobs", never only the failed ones'] if x['attempt'] != attempt else []) + \
                   ([f'it ran the list {x["lists"]}, not the gate'] if x['lists'] != ['gate'] else []) + \
                   (['it ran with the network on'] if x['network'] != 'off' else []) + \
-                  ([f'its build was "{x["build"]}"'] if x['build'] != 'as written' else [])
+                  ([f'its build was "{x["build"]}"'] if x['build'] != build else [])
+            codes.add(str(x['code']))
         except (ValueError, KeyError, TypeError) as e:
             wrong.append(f'{name}: its answer can\'t be read ({type(e).__name__})')
             continue
@@ -576,6 +587,8 @@ def join_parts(path, s, man):
             wrong.append(f'part {k} of {ofs[-1]} gave no answer')
     if not parts:
         wrong.append('no part gave an answer')
+    if len(codes) > 1:
+        wrong.append('the parts tested different code files')
     count = {}
     for f, verdict, secs in ran:
         count.setdefault(f, []).append(verdict)
@@ -586,16 +599,20 @@ def join_parts(path, s, man):
             wrong.append(f'{f} never ran')
         elif len(said) > 1:
             wrong.append(f'{f} ran {len(said)} times')
-        wrong += [f'{f} {v if v in ("failed", "skipped") else f"has no verdict I know ({v!r})"}' for v in said if v != 'passed']
+        wrong += [f'{f} {v if v in ("failed", "skipped") else f"has no verdict I know ({v!r})"}' for v in said
+                  if v != 'passed' and not (v == 'skipped' and build == 'minified' and f in SKIPS_MINIFIED)]
     wrong += [f'{f} is not in the list, but a part ran it' for f in count if f not in listed]
     n = {v: sum(1 for _, x, _ in ran if x == v) for v in ('passed', 'failed', 'skipped')}
     mins, secs = divmod(int(max([took for _, took in parts.values()] or [0])), 60)
     print(f'GATE SUMMARY: {n["passed"]} passed, {n["failed"]} failed, {len(s["lists"].get("known_bugs", []))} known bugs, '
           f'{n["skipped"]} skipped, {len(s["lists"].get("unsorted", []))} unsorted, of {len(listed)} in the list, in {mins} min {secs} s on '
-          f'{len(parts)} machines (the slowest). Lists: gate. Data: {os.path.basename(s["fixture"])}, clock {clock(man):%Y-%m-%d %H:%M} UTC. '
-          f'Commit: {here[:7]}. {"NOT A PASS: " + str(len(wrong)) + " wrong" if wrong else "Every listed file ran once and passed"}.', flush=True)
+          f'{len(parts)} machines (the slowest). Lists: gate. Build: {build}. Data: {os.path.basename(s["fixture"])}, clock {clock(man):%Y-%m-%d %H:%M} UTC. '
+          f'Commit: {here[:7]}. {"NOT A PASS: " + str(len(wrong)) + " wrong" if wrong else "Every listed file ran once, and none failed"}.', flush=True)
     for w in wrong:
         print(f'::error::{w}', flush=True)
+    if tested and not wrong:
+        with open(tested, 'w') as f:
+            f.write(f'{here} {codes.pop()}\n')
     return 1 if wrong else 0
 
 
@@ -607,7 +624,7 @@ def finish(results, files, s, a, names, pin, minidir, took, at_once=''):
     if a.part:
         with open(a.part_result, 'w') as f:
             json.dump({'part': a.part[0], 'of': a.part[1], 'commit': commit(), 'attempt': os.environ.get('GITHUB_RUN_ATTEMPT', ''), 'lists': names, 'network': 'on' if a.allow_network else 'off',
-                       'build': 'minified' if minidir else 'as written', 'took': round(took), 'results': [[f, v, round(t)] for f, v, _, t in results]}, f)
+                       'build': 'minified' if minidir else 'as written', 'code': a.code, 'took': round(took), 'results': [[f, v, round(t)] for f, v, _, t in results]}, f)
     n = {v: sum(1 for r in results if r[1] == v) for v in ('passed', 'failed', 'skipped')}
     mins, secs = divmod(int(took), 60)
     title = 'GATE SUMMARY' if not a.part else f'GATE PART {a.part[0]} OF {a.part[1]}'      # a part is never the gate: --join says whether that passed
@@ -638,6 +655,7 @@ def main():
     ap.add_argument('--part')
     ap.add_argument('--part-result')
     ap.add_argument('--join')
+    ap.add_argument('--tested', help=argparse.SUPPRESS)
     ap.add_argument('--check-lists', action='store_true')
     ap.add_argument('--check-fixture', action='store_true')
     a = ap.parse_args()
@@ -671,7 +689,7 @@ def main():
         print('SETUP FAILED: nothing was run.\n  ' + '\n  '.join(errs + ferrs), flush=True)
         sys.exit(2)
     if a.join:
-        sys.exit(join_parts(a.join, s, man))
+        sys.exit(join_parts(a.join, s, man, 'minified' if a.minified else 'as written', a.tested))
 
     names = a.lists or ['gate']
     files = a.only or [f for n in names if n not in ('known_bugs', 'unsorted') for f in s['lists'].get(n, [])]
@@ -697,6 +715,7 @@ def main():
         else:
             minidir = minified_web()
             argv = argv + ['--minified-dir', minidir]
+    a.code = code_mark(minidir or os.path.join(ROOT, 'web')) if a.part else ''
     if many:
         t_all = time.monotonic()
         try:
