@@ -39,7 +39,7 @@ const highWater = (la, lo) => inAny(HIGH_IN, la, lo) && !inAny(HIGH_NOT, la, lo)
 // The places no screen gives a depth for now, a list that changes in place: UNSURE, and each of NOAA_WRONG until the list of the app's own tiles is in,
 // and again while a tile there had to come from NOAA (no signal, a missing file, an older phone) or from an old saved copy. 'sfc-doubt' says it changed.
 const DOUBT = [], noSonar = new Map();   // noSonar: tiles that should hold ship sonar and don't, and when that was
-const within = (a, b) => a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3];
+const within = (a, b, e = .0002) => a[0] >= b[0] - e && a[1] >= b[1] - e && a[2] <= b[2] + e && a[3] <= b[3] + e;
 function doubtNow() {
   const back = NOAA_WRONG.filter(b => !SONAR || [...noSonar.keys()].some(k => { const [z, x, y] = k.split('/').map(Number), n = 2 ** z, lat = v => Math.atan(Math.sinh(Math.PI * (1 - 2 * v / n))) * 180 / Math.PI;
     return lat(y + 1) < b[2] && lat(y) > b[0] && x / n * 360 - 180 < b[3] && (x + 1) / n * 360 - 180 > b[1]; }));
@@ -334,12 +334,12 @@ function swap(z, x, y, g) {   // the new copy is here: in place of the old one, 
 const oldOnes = () => { const want = new Map(); for (const k of OLD) { const u = usgsOf(...k.split('/').map(Number)); if (u) want.set(u.join('/'), u); else OLD.delete(k); } return [...want.values()].reverse(); };   // the newest first
 let turn = 0;
 function renew(old) {   // one of them first, and the others only once it has come: a dead signal costs one request each time (the next one in line, so one bad file never holds up the rest)
-  if (!OLD.size) { clearInterval(renewT); renewT = 0; return; }
-  if (navigator.onLine === false) return;
-  const one = u => ask(usgsUrl(...u), old).then(g => swap(...u, g)), list = oldOnes(); if (!list.length) return;
-  one(list[turn % list.length]).then(() => { for (const u of oldOnes()) one(u).catch(() => {}); }, () => { turn++; });
+  if (!OLD.size) { clearInterval(renewT); renewT = 0; return Promise.resolve(true); }
+  if (navigator.onLine === false) return Promise.resolve(false);
+  const one = u => ask(usgsUrl(...u), old).then(g => swap(...u, g)), list = oldOnes(); if (!list.length) return Promise.resolve(true);
+  return one(list[turn % list.length]).then(() => { for (const u of oldOnes()) one(u).catch(() => {}); return true; }, () => { turn++; return false; });
 }
-let renewT = 0; if (typeof window !== 'undefined') window.addEventListener('online', () => { renew(0); sonarAgain(); });
+let renewT = 0; if (typeof window !== 'undefined') window.addEventListener('online', () => renew(0).then(ok => { if (ok) sonarAgain(); }));
 function sonarAgain() {   // the ship sonar that wasn't there: one first, and the others once it has come
   const list = [...noSonar.keys()].filter(k => !OLD.has(k)), again = k => { noSonar.set(k, 0); return get(...k.split('/').map(Number)); }; if (!list.length) return;
   again(list[0]).then(() => { if (!noSonar.has(list[0])) Promise.all(list.slice(1).map(k => again(k).catch(() => {}))).then(() => window.dispatchEvent(new Event('sfc-depth-new'))); }, () => {});
@@ -364,6 +364,7 @@ function get(z, x, y) {
     .finally(() => { if (pending.get(k) === p) pending.delete(k); });
   pending.set(k, p); return p;
 }
+const usgsHere = (z, x, y) => z >= 14 && isUsgs(z, x, y) && U14.has((x >> z - 14) + '/' + (y >> z - 14));   // ... and holds the USGS survey (our other tiles are NOAA's depths, with ship sonar at the banks)
 const isUsgs = (z, x, y) => SRC.has(z + '/' + x + '/' + y);   // this cached grid came from the app's own tiles
 const sonarAt = (z, x, y, la, lo) => (isUsgs(z, x, y) && sonarOf(z, x, y) && BANKS.find(b => la >= b[1] && la <= b[3] && lo >= b[2] && lo <= b[4])) || null;   // the bank whose ship sonar this grid holds here: [name, south, west, north, east, first year, last year]
 const isOld = (z, x, y) => OLD.has(z + '/' + x + '/' + y);   // ... from before that square was built again
@@ -520,5 +521,5 @@ function shade(g, pxM, zf = 10) {
   return out;
 }
 doubtNow();
-window.SFCDepth = { readSfd, get, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, readLerc, lzw, setUsgs, usgsOf, isUsgs, isOld, noaaOnly, sonarAt, banks: () => BANKS, doubt, DOUBT, noaaDoubt, NOAA_DOUBT, NOAA_WRONG, lowWaterFt, SCALE, FT, NODATA, N, PAD, M };
+window.SFCDepth = { readSfd, get, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, readLerc, lzw, setUsgs, usgsOf, isUsgs, usgsHere, isOld, noaaOnly, sonarAt, banks: () => BANKS, doubt, DOUBT, noaaDoubt, NOAA_DOUBT, NOAA_WRONG, lowWaterFt, SCALE, FT, NODATA, N, PAD, M };
 })();

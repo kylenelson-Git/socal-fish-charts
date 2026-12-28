@@ -773,11 +773,12 @@ const shoreAt = c => c.z >= SHORE_Z && reliefSig !== 'sharp' && !(BT && S.ov ===
 // Where NOAA's bottom is known to be wrong its false cliffs aren't drawn into the color: [south, north, west, east, from zoom, to zoom]. The places marked
 // "Depth uncertain" (depth.js), then: the hole beside North Coronado to its end (south of 32.383 that is our judgment, not a check), Santa Cruz Island's south side
 // zoomed out, and the straight seams where two of NOAA's surveys meet. Depths and the Bottom map itself are as they were.
-const FALSE_BOTTOM = [...window.SFCDepth.NOAA_DOUBT.map(([s, w, n, e]) => [s, n, w, e]), [32.33, 32.383, -117.33, -117.25], [33.925, 33.945, -119.84, -119.812, 0, 13],
+// (From zoom 9 in, where our own tiles hold ship sonar, the picture is drawn from it: only what is still in doubt is left out.)
+const FALSE_BOTTOM = [[32.33, 32.383, -117.33, -117.25], [33.925, 33.945, -119.84, -119.812, 0, 13],
   [33.848, 33.852, -118.9, -118.4], [32.62, 33.85, -118.9024, -118.8976], [33.768, 33.772, -120.51, -119.14], [33.77, 34.13, -119.1415, -119.1385], [33.77, 34, -120.5115, -120.5085]];
 function falseBottom(c, W) {   // those in a tile, in its pixels
   const out = [], n = W * 2 ** c.z, X = o => (o + 180) / 360 * n - c.x * W, Y = a => (1 - Math.asinh(Math.tan(a * Math.PI / 180)) / Math.PI) / 2 * n - c.y * W, soft = Math.max(10, .004 / 360 * n);
-  for (const [s, nn, w, e, from = 0, to = 99] of FALSE_BOTTOM) { if (c.z < from || c.z > to) continue; const b = [X(w), Y(nn), X(e), Y(s)]; if (b[0] < W + soft && b[2] > -soft && b[1] < W + soft && b[3] > -soft) out.push(b); }
+  for (const [s, nn, w, e, from = 0, to = 99] of [...(c.z < 9 ? window.SFCDepth.NOAA_DOUBT : window.SFCDepth.DOUBT).map(([s, w, n, e]) => [s, n, w, e]), ...FALSE_BOTTOM]) { if (c.z < from || c.z > to) continue; const b = [X(w), Y(nn), X(e), Y(s)]; if (b[0] < W + soft && b[2] > -soft && b[1] < W + soft && b[3] > -soft) out.push(b); }
   return { boxes: out, soft };
 }
 const sameLook = (a, b) => a && b && a.v === b.v && a.lo === b.lo && a.hi === b.hi && a.lut === b.lut && String(a.band) === String(b.band) && a.dim === b.dim;
@@ -1260,7 +1261,7 @@ function rockJobs(b, z) {   // the rock tiles over bounds b at zoom z, for savin
 }
 // depth in feet at a point (positive down, negative on land); null = no data; undefined = that tile isn't loaded yet
 function depthFrom(ll) {   // where depthAt's number comes from: the app's own (USGS + NOAA) tiles, an older copy of one, or NOAA's
-  const t = depthTile(ll); return !t ? 'noaa' : DL.isOld(...t.k) ? 'old' : DL.sonarAt(...t.k, ll.lat, ll.lng) ? 'sonar' : DL.isUsgs(...t.k) && !DL.noaaOnly(ll.lat, ll.lng) ? 'usgs' : 'noaa';
+  const t = depthTile(ll); return !t ? 'noaa' : DL.isOld(...t.k) ? 'old' : DL.sonarAt(...t.k, ll.lat, ll.lng) ? 'sonar' : DL.usgsHere(...t.k) && !DL.noaaOnly(ll.lat, ll.lng) ? 'usgs' : 'noaa';
 }
 const DEPTH_FROM = { usgs: 'USGS 1 m survey', noaa: 'NOAA depth survey', old: 'older saved copy' };
 const depthSrc = ll => { const k = depthFrom(ll), b = k === 'sonar' && DL.sonarAt(...depthTile(ll).k, ll.lat, ll.lng); return b ? `ship sonar (${b[5]} to ${b[6]}) and NOAA, blended by us` : DEPTH_FROM[k]; };
@@ -4130,12 +4131,12 @@ function fitLabels() {
     const c = place([[q.x - w / 2, q.y - 11], [q.x + 7, q.y - 11], [q.x - w - 7, q.y - 11], [q.x - w / 2, q.y + 6], [q.x - w / 2, q.y - 28], [q.x + 7, q.y - 28], [q.x + 7, q.y + 6], [q.x - w - 7, q.y - 28], [q.x - w - 7, q.y + 6], ...out4(q, w, 11)], w, h, `b${i}`, q), on = c && c[1] === q.y - 11 && c[0] === q.x - w / 2;
     add(buoysL, L.latLng(y.lat, y.lon), 'buoyd', `${on ? '' : '<i class="buoydot"></i>'}${c ? `<div class="buoytag" style="left:${Math.round(c[0] - q.x)}px;top:${Math.round(c[1] - q.y)}px;width:${Math.ceil(w)}px">${t}</div>` : ''}`, { pane: 'tags', shape: [[-5, -5, 10, 10], ...(c ? [[c[0] - q.x, c[1] - q.y, w, h]] : [])], title: `Buoy: ${t}F`, tap: () => showReadout(L.latLng(y.lat, y.lon), null, y) }); }));
   // where the depths are in doubt, in as much of the place as is on the screen (and before the names, which can wait: all but a listed spot's own name there).
-  // Zoomed out, places that touch say it once between them (Osborn Bank's), so the words never crowd out the name
-  const inDoubt = ({ m }) => DL.doubt(m.getLatLng().lat, m.getLatLng().lng), said = [], meets = (a, b) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+  // Places that touch, or nearly, say it once between them (the 60 Mile's), so the words never crowd out the name
+  const inDoubt = ({ m }) => DL.doubt(m.getLatLng().lat, m.getLatLng().lng), said = [], meets = (a, b) => { const [p, q, r, s] = [at(a[2], a[1]), at(a[0], a[3]), at(b[2], b[1]), at(b[0], b[3])], m = 14; return p.x < s.x + m && q.x > r.x - m && p.y < s.y + m && q.y > r.y - m; };
   if (z >= 11) for (const s of spots) if (!s.m.sfcOff && inDoubt(s) && near(s.p)) spotName(s);
   if (z >= 11) for (const box of DL.DOUBT) part(() => {
-    const [s, w, n, e] = box; if (z < 12 && said.some(b => meets(b, box))) return;
-    const a = at(n, w), c = at(s, e), t = 'Depth uncertain', tw = Math.ceil(textW(t, '600 12px')) + 14, th = 20, l = Math.max(a.x, 2), r = Math.min(c.x, W - 2), u = Math.max(a.y, 2), d = Math.min(c.y, H - 2); if (r - l < 6 || d - u < 6) return;
+    const [s, w, n, e] = box; if (said.some(b => meets(b, box))) { said.push(box); return; }
+    const a = at(n, w), c = at(s, e), t = 'Depth uncertain', tw = Math.ceil(textW(t, '600 12px')) + 14, th = 20, l = Math.max(a.x, 2), r = Math.min(c.x, W - 2), u = Math.max(a.y, 2), d = Math.min(c.y, H - 2); if (r - l < Math.min(6, c.x - a.x) || d - u < Math.min(6, c.y - a.y)) return;
     const cx = (l + r) / 2, cy = (u + d) / 2, xs = [cx, l + (r - l) * .25, l + (r - l) * .75].map(x => side(x - tw / 2, tw)), ys = [cy + 6, cy - 26, cy - 10, u + (d - u) * .8 - 10, u + (d - u) * .2 - 10, d + 4, u - 24], got = place(ys.flatMap(y => xs.map(x => [x, y])), tw, th); if (!got) return; said.push(box);
     const q = at((s + n) / 2, (w + e) / 2); add(borderN, L.latLng((s + n) / 2, (w + e) / 2), 'sname dbt', `<div class="lbl" style="left:${Math.round(got[0] - q.x)}px;top:${Math.round(got[1] - q.y)}px;width:${tw}px">${t}</div>`, { pane: 'tags' }); });
   // 5. the big towns, 6. canyon names (in Mexican waters always with their note), 7. the spots' names, 8. small towns and piers

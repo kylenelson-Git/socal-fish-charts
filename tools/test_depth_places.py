@@ -19,10 +19,14 @@ def js_list(name):
 check("app_high_water_boxes_match", js_list("HIGH_IN") == T["in"], js_list("HIGH_IN"))
 check("app_not_boxes_match", js_list("HIGH_NOT") == T["notIn"], js_list("HIGH_NOT"))
 m = re.search(r"\bHIGH_Q\s*=\s*(\d+)", JS); check("app_shift_matches", bool(m) and int(m.group(1)) == T["quarterMeters"], m and m.group(1))
-places = P["uncertain"]["places"]; check("app_uncertain_places_match", js_list("DOUBT") == [p["box"] for p in places], js_list("DOUBT"))
-check("app_noaa_instead_places_match", js_list("NOAA_ONLY") == [p["box"] for p in P["noaaInstead"]["places"]], js_list("NOAA_ONLY")); check("fifteen_places", len(places) == 15, len(places))
-for p in places: check(f"list_rule {p['name']}", p["wrong"] >= p["readings"] / 5 and p["readings"] >= 9 and p["why"], p)
-for p in places + P["noaaInstead"]["places"]: s, w, n, e = p["box"]; check(f"box_is_a_box {p['name']}", 30 < s < n < 35 and -121 < w < e < -116, p["box"])
+places = P["uncertain"]["places"]; check("app_uncertain_places_match", js_list("UNSURE") == [p["box"] for p in places], js_list("UNSURE"))
+wrong = P["noaaWrong"]["places"]; check("app_places_where_noaas_mosaic_is_wrong_match", js_list("NOAA_WRONG") == [p["box"] for p in wrong], js_list("NOAA_WRONG"))
+check("app_noaa_instead_places_match", js_list("NOAA_ONLY") == [p["box"] for p in P["noaaInstead"]["places"]], js_list("NOAA_ONLY")); read = [p for p in places if not p.get("left")]; left = [p for p in places if p.get("left")]
+check("fifteen_places", len(read) + len(wrong) == 15, [len(read), len(wrong)]); check("what_the_sonar_leaves_open", len(left) == 15, len(left))
+size = lambda ps: sum((p["box"][2] - p["box"][0]) * (p["box"][3] - p["box"][1]) for p in ps); check("the_sonar_settles_most_of_it", size(left) < .5 * size(wrong), [size(left), size(wrong)])
+for p in left: check(f"left_open_says_why {p['name']} {p['box']}", len(p["why"]) > 10 and "readings" not in p, p)
+for p in read + wrong: check(f"list_rule {p['name']}", p["wrong"] >= p["readings"] / 5 and p["readings"] >= 9 and p["why"], p)
+for p in places + wrong + P["noaaInstead"]["places"]: s, w, n, e = p["box"]; check(f"box_is_a_box {p['name']}", 30 < s < n < 35 and -121 < w < e < -116, p["box"])
 
 # ---------- the builder ----------
 import usgs_depth as U
@@ -65,15 +69,16 @@ for la, lo in ((33.9572, -119.9786),): check(f"shallow_water_is_not_land {la}", 
 for p in P["noaaInstead"]["places"]:
     for la, lo, sonar in p["sonar"]:
         for z in (14, 15): f = feet(la, lo, z); check(f"matches_sonar {p['name']} {la} z{z}", abs(f - sonar) <= 50, f"app {f:.0f} ft, sonar {sonar}")
-ix = json.load(open(os.path.join(ROOT, "web", "data", "usgs.json")))
+ix = json.load(open(os.path.join(ROOT, "web", "data", "usgs.json"))); sonar = {tuple(c) for c in ix["sonar"]["tiles"]["14"]}   # the squares ship sonar went into (test_ship_sonar.py)
 def touches(x, y):   # any sample of the square in the high-water area (the corners and a grid between them)
     s, w, n, e = U.tile_ll(14, x, y); la, lo = np.meshgrid(np.linspace(s, n, 65), np.linspace(w, e, 65), indexing="ij"); near = any(b[0] < n and b[2] > s and b[1] < e and b[3] > w for b in [p["box"] for p in P["noaaInstead"]["places"]])
     return bool(U.high_water(la, lo).any()) or near
 if callable(getattr(U, "high_water", None)):
     want = {(r[0], r[1]) for r in ix["tiles"] if touches(r[0], r[1])}; got = {(r[0], r[1]) for r in ix["tiles"] if len(r) > 4 and r[4]}
     check("every_square_there_is_marked_rebuilt", len(want) > 500 and want <= got, f"{len(want)} wanted, {len(got)} marked, missing {sorted(want - got)[:5]}")
-    check("only_squares_there_are_marked", got and all(U.near_fix(x, y) for x, y in got), sorted(got - want)[:5])
+    check("only_squares_there_are_marked", got and all(U.near_fix(x, y) or (x, y) in sonar for x, y in got), sorted(got - want)[:5])
 rev = {(r[0], r[1]): r[4] if len(r) > 4 else 0 for r in ix["tiles"]}; late = {c for c in rev for p in P["noaaInstead"]["places"] if p["name"] == "West of the 43" for s, w, n, e in [U.tile_ll(14, *c)] if s < p["box"][2] + .0015 and n > p["box"][0] - .0015 and w < p["box"][3] + .0015 and e > p["box"][1] - .0015}
-check("west_of_the_43_has_a_new_address", late and all(rev[c] == 2 for c in late) and all(v < 2 for c, v in rev.items() if c not in late), {str(c): rev[c] for c in late})   # built again Dec 28, 2026, after the rest
+check("west_of_the_43_has_a_new_address", late and all(rev[c] >= 2 for c in late) and all(v < 2 for c, v in rev.items() if c not in late and c not in sonar), {str(c): rev[c] for c in late})   # built again Dec 28, 2026, after the rest
+check("squares_with_ship_sonar_have_a_newer_one", len(sonar & set(rev)) >= 14 and all(rev[c] == 3 for c in sonar if c in rev), {str(c): rev[c] for c in sonar if c in rev and rev[c] != 3})
 check("same_squares_as_before", len(ix["tiles"]) == 2016 and ix["stats"]["z15"] == 8064, ix["stats"])
 print("FAILS:", fails if fails else "none"); sys.exit(1 if fails else 0)
