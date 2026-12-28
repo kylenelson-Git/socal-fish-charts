@@ -58,7 +58,7 @@ def serve(route):
         return route.abort()
     if url.path in DATA:
         return route.fulfill(json=DATA[url.path])
-    path = (WEB / (url.path.lstrip("/") or "index.html")).resolve()
+    path = Path(os.path.abspath(WEB / (url.path.lstrip("/") or "index.html")))   # (not resolve(): the gate's app files are links to the checkout)
     if not path.is_relative_to(WEB) or path.suffix not in {
         ".html", ".js", ".css", ".png", ".svg", ".woff2", ".webmanifest",
     } or not path.is_file():
