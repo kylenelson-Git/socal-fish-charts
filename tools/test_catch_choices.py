@@ -31,6 +31,10 @@ def run(page):
     def click(selector):
         page.locator(selector).first.evaluate("b => b.click()")
 
+    def ready():
+        # The app deliberately ignores taps for 600 ms after changing forms.
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 800)))")
+
     def selected(selector):
         b = page.locator(selector).first
         return b.get_attribute("aria-pressed") == "true" and b.evaluate("b => b.classList.contains('on')")
@@ -44,6 +48,7 @@ def run(page):
     page.wait_for_selector("body[data-ready='1']", state="attached")
     click("#btnCatch")
     page.wait_for_selector("#logForm.fast #lfMore", state="visible")
+    ready()
     species = page.locator("#lfSpecies")
     yellow = '#lfSpecies button[data-s="Yellowtail"]'
     for name in ("Save one Yellowtail, kept", "Save one Black sea bass, released"):
@@ -52,6 +57,8 @@ def run(page):
     yield "no repeated image names", species.locator("img").evaluate_all(
         "imgs => imgs.length > 0 && imgs.every(i => i.getAttribute('alt') === '')")
     click("#lfMore")
+    page.wait_for_selector("#logForm:not(.fast)", state="visible")
+    ready()
     yield "initial choices", matches()
     click(yellow)
     yield "details show one species name and no quick action", selected(yellow) and (
@@ -66,6 +73,21 @@ def run(page):
     yield "other replaces conditions", selected("#lfSpecies [data-other]") and matches()
     click(yellow)
     yield "species replaces other", selected(yellow) and matches()
+    click("#lfSpecies [data-obs]")
+    click("#lfSpecies .lfgh")
+    yield "heading tap leaves conditions selected", selected("#lfSpecies [data-obs]") and matches()
+    click("#lfSave")
+    page.wait_for_selector("#logForm", state="hidden")
+    rows = page.evaluate("""() => new Promise((resolve, reject) => {
+        const db = indexedDB.open('sfc');
+        db.onsuccess = () => {
+            const q = db.result.transaction('log').objectStore('log').getAll();
+            q.onsuccess = () => { db.result.close(); resolve(q.result); };
+            q.onerror = () => reject(q.error);
+        };
+        db.onerror = () => reject(db.error);
+    })""")
+    yield "heading tap cannot turn conditions into a catch", len(rows) == 1 and rows[0].get("obs") is True
 
 
 if __name__ == "__main__":
