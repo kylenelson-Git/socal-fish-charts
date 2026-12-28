@@ -20,6 +20,7 @@ def exercise(browser):
         window.requested = [];
         window.fetch = (u,o) => {
           if (o?.sfcPin) requested.push(new URL(u,location.href).href);
+          if (o?.sfcPin && window.limit === 'stall' && requested.length > 12) return new Promise(() => {});
           return getTile(u,o);
         };
         caches.open = async key => {
@@ -28,6 +29,8 @@ def exercise(browser):
             if (window.limit === 'quota' && ++window.puts > 4) throw new DOMException('Full','QuotaExceededError');
             return put(u,r);
           };
+          if (key === 'sfc-keep' && window.limit === 'cleanup')
+            c.delete = () => { throw new Error('interrupted cleanup'); };
           return c;
         };
         Storage.prototype.setItem = function(k,v) {
@@ -122,6 +125,28 @@ def exercise(browser):
     raw, grown = snapshot()
     yield "10 → 40 keeps every old close-up", (
         json.loads(raw)["nm"] == 40 and before[1] < grown and requested == grown - before[1] and len(grown) > 1200)
+    # Closing the page does not run JS cleanup. Let some new tiles reach disk first.
+    distance(10, 1)
+    p.evaluate("window.limit='stall'; requested=[]")
+    btn.tap()
+    if btn.get_attribute("data-armed") == "1":
+        btn.tap()
+    p.evaluate("""async () => { for(let i=0;i<200 && requested.length<16;i++) await new Promise(r=>setTimeout(r,20)); }""")
+    assert p.evaluate("requested.length") == 16
+    assert snapshot()[0] == raw and snapshot()[1] > grown
+    p.close()
+    p = ctx.new_page()
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.clock.set_fixed_time(NOW)
+    btn = p.locator("#boatGo")
+    open_card()
+    distance(40)
+    msg, requested = save()
+    recovered, actual = snapshot()
+    print("Close mid-replacement and update original harbor:", len(actual - grown), "extra tiles")
+    yield "interrupted second harbor adds nothing to the first", (
+        actual == grown and not requested and json.loads(recovered)["n"] == len(grown) and
+        json.loads(recovered)["mb"] == json.loads(raw)["mb"])
     distance(10, 1)
     assert btn.text_content() == "Save for offline"
     msg, requested = save()
@@ -129,6 +154,16 @@ def exercise(browser):
     yield "successful harbor change replaces previous area", (
         json.loads(raw)["port"] == other["n"] and "10 nm around Second Bay saved" in msg and
         requested == replaced - grown and len(replaced) < len(grown) and bool(grown - replaced))
+    distance(10)
+    msg, _ = save("cleanup")
+    committed, not_clean = snapshot()
+    assert json.loads(committed)["port"] == PORT["n"] and not_clean > before[1]
+    open_card()
+    distance(10)
+    msg, requested = save()
+    recovered, actual = snapshot()
+    yield "cleanup failure after commit protects only the new map on retry", (
+        not requested and actual == before[1] and json.loads(recovered)["n"] == len(actual))
     yield "no page errors", not errors
     if errors:
         print(errors)

@@ -3558,7 +3558,21 @@ const boatArea = (port, nm) => L.latLng(port.lat, port.lon).toBounds(nm * 2 * 18
 // Web updates keep the entire old footprint, including close-ups not recorded in rec.z.
 const nextBoatRange = (port, rec) => !NATIVE && rec && port && rec.port === port.n ? Math.max(boatRange(), rec.nm || 0) : boatRange();
 const tileKey = u => new URL(u, location.href).href;
-const boatKeys = async keep => new Set((await keep.keys()).map(req => req.url));
+// A closed tab cannot run finally. Keep a pending save beside the tiles until cleanup
+// finishes. The exact saved record tells the next lock holder which map is committed.
+const BOAT_PENDING = tileKey('./.sfc-boat-pending');
+const boatKeys = async keep => new Set((await keep.keys()).map(req => req.url).filter(u => u !== BOAT_PENDING));
+async function recoverBoatTiles(keep, prior) {
+  const entry = await keep.match(BOAT_PENDING);
+  if (!entry) return;
+  const pending = await entry.json();
+  if (localStorage.getItem('sfc.boat') !== prior) throw new Error('Map changed');
+  // Roll back only additions that were absent at the start, or finish retiring
+  // the previous harbor if the new map was verified and its record was written.
+  const remove = pending.prior === prior ? pending.added : pending.next === prior ? pending.retire : [];
+  for (const u of remove) await keep.delete(u);
+  await keep.delete(BOAT_PENDING);
+}
 function boatPlan(port, rec, old) {
   const nm = nextBoatRange(port, rec), area = boatArea(port, nm);
   const same = !NATIVE && rec && rec.port === port.n;
@@ -3862,7 +3876,9 @@ $('#boatGo').onclick = async () => {
 };
 async function saveBoat(btn, port) {
   const prior = NATIVE ? null : localStorage.getItem('sfc.boat');
-  const keep = NATIVE ? null : await caches.open(KEEP), old = keep ? await boatKeys(keep) : new Set();
+  const keep = NATIVE ? null : await caches.open(KEEP);
+  if (keep && navigator.locks) await recoverBoatTiles(keep, prior);
+  const old = keep ? await boatKeys(keep) : new Set();
   const P = boatPlan(port, JSON.parse(prior), old);
   if (P.zTop < 8) { toast('Couldn’t save that much map. Try a shorter distance.', 6000); return; }
   const mb = P.jobs.length ? jobsMB(P.jobs) : 0;
@@ -3871,8 +3887,10 @@ async function saveBoat(btn, port) {
     toast(`That’s about ${mb} MB of map. Wi-Fi is best. Tap again to start.`, 7000); return;
   }
   btn.dataset.armed = '';
+  const pending = keep && prior && navigator.locks ? { prior, added: P.jobs.map(([u]) => tileKey(u)) } : null;
   let committed = false;
   try {
+    if (pending && pending.added.length) await keep.put(BOAT_PENDING, new Response(JSON.stringify(pending)));
     btn.textContent = 'Getting the latest data…';
     await Promise.all([refreshData().catch(() => {}), loadWind().catch(() => {}), loadBait().catch(() => {}), loadLandings().catch(() => {}), loadTides().catch(() => {}),
       ...TIDE_ST.map(t => tideEvents(t[0], Date.now()).catch(() => null)), ...TIDE_ST.map(t => tideEvents(t[0], Date.now() + 2 * 864e5).catch(() => null))]);
@@ -3898,18 +3916,27 @@ async function saveBoat(btn, port) {
       return;
     }
     const rec = { at: Date.now(), port: P.port.n, center: { lat: P.port.lat, lon: P.port.lon }, nm: P.nm, mb: P.mb, z: P.zTop, near: P.near, n: done, failed: miss };
+    if (pending && JSON.parse(prior).port !== P.port.n) {
+      pending.next = JSON.stringify(rec);
+      pending.retire = [...old].filter(u => !P.want.has(u));
+      await keep.put(BOAT_PENDING, new Response(JSON.stringify(pending)));
+      if (localStorage.getItem('sfc.boat') !== prior) throw new Error('Map changed');
+    }
     if (!store.set('boat', rec) && keep) { toast('Map not updated. Free up some space, then try again.', 6000); return; }
     committed = true;
-    if (keep) await finishBoatTiles(keep, old, P.want).catch(() => {});
+    if (keep) {
+      try {
+        await finishBoatTiles(keep, old, P.want);
+        if (pending) await keep.delete(BOAT_PENDING);
+      } catch (e) { /* the next save can finish this cleanup */ }
+    }
     const { count } = boatStatus(P.port, rec);
     const result = miss ? `· ${fmtN(miss)} map ${miss === 1 ? 'tile' : 'tiles'} missing` : 'saved';
     toast(lost > done * .02 ? `This phone is full: only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Free up some space, then save again.`
       : partSaved(rec) ? `Only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Try again with a better signal.`
       : `Offline: ${P.nm} nm around ${P.port.n} ${result}.${count ? ' ' + count : ''}`, partSaved(rec) ? 9000 : 5000);
   } finally {
-    if (keep && prior && !committed && navigator.locks && localStorage.getItem('sfc.boat') === prior) {
-      for (const [u] of P.jobs) await keep.delete(u).catch(() => {});
-    }
+    if (pending && !committed) await recoverBoatTiles(keep, prior).catch(() => {});
   }
 }
 // O5: something half filled in, on any form or card: a text box on screen with the cursor or typed text in it, or choices made on a card or the trip plan that is still open
