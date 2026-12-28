@@ -127,7 +127,7 @@ const seen = (from, to, step = 10) => { const o = []; for (let t = from; t <= to
 
 // Kyle, Dec 25: "Don’t recommend halibut fishing inside Dana point harbor"
 const DANA = [[33.4583, -117.6907], [33.4600, -117.6950], [33.4610, -117.7000], [33.4615, -117.7050]];
-const app = fs.readFileSync(at('../web/app.js'), 'utf8').match(/DANA_WALLS = (\[\[.*?\]\])/);
+const app = fs.readFileSync(at('../web/app.js'), 'utf8').match(/DANA_WALLS\s*=\s*(\[\[.*?\]\])/);
 check('its harbor walls are the ones app.js draws', !!app && JSON.stringify(JSON.parse(app[1])) === JSON.stringify(D.DANA), [app && app[1], D.DANA]);
 check('no drift is offered inside Dana Point Harbor', DANA.every(([lat, lon]) => D.offer({ lat, lon }) === 'none'), DANA.map(([lat, lon]) => D.offer({ lat, lon })));
 check('outside its breakwater it is', D.offer({ lat: 33.445, lon: -117.70 }) === 'full' && D.offer({ lat: 33.45, lon: -117.67 }) === 'full');

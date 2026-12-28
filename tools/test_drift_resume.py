@@ -590,22 +590,27 @@ async def legacy_quota_clock(a):
     await assert_new_clock_fix(a, old)
 
 
+async def other_tab_saved(a):
+    # What a second tab leaves behind when it got one position more, saved it and was closed. (Written straight in: two real tabs
+    # saving at the same moment race on a busy machine; stale_checkpoint has the real ones.)
+    await a.tick(8)
+    return await a.page.evaluate("""([lat, lon]) => {
+        const k = JSON.parse(localStorage.getItem('sfc.drift')), p = { lat, lon, t: Date.now() };
+        k.now.push(p); k.seen = p.t; localStorage.setItem('sfc.drift', JSON.stringify(k)); return p;
+    }""", list(advance_position(O, .6, 90, 220)))
+
+
 async def second_tab_closed(a):
     # The other tab got one position this one missed, and was closed: this one goes on saving, and End and Undo bring all of it back.
     await a.series()
     await a.checkpoint()
-    b = await second_tab(a)
-    await b.tick(5)
-    await b.fix(advance_position(O, .6, 90, 220), .6, 90)
-    await b.tick(13)
-    theirs = (await b.read())["saved"]["now"][-1]
-    await b.page.close()
+    theirs = await other_tab_saved(a)
     for t in range(240, 601, 20):
         await a.tick(20 if t > 240 else 12)
         await a.fix(advance_position(O, .6, 90, t), .6, 90)
     s = await a.checkpoint()
     assert "not saved" not in (await a.words("#dpW")).lower()
-    assert theirs in s["points"] and len(s["points"]) == 42, len(s["points"])
+    assert theirs in s["points"] and len(s["points"]) == 42, [round((p["t"] - s["points"][0]["t"]) / 1000, 1) for p in s["points"]]
     assert len(s["saved"]["now"]) >= 41   # (saved every 10 seconds: two closer together are one)
     await a.dp("end")
     await a.press("#toast .undo")
@@ -692,12 +697,7 @@ async def clock_back_after_other_tab(a):
     # The other tab saved last, then the clock is set back: this tab's new positions are saved over that copy, and Undo keeps them.
     await a.series()
     await a.checkpoint()
-    b = await second_tab(a)
-    await b.tick(5)
-    await b.fix(advance_position(O, .6, 90, 220), .6, 90)
-    await b.tick(13)
-    theirs = (await b.read())["saved"]["seen"]
-    await b.page.close()
+    theirs = (await other_tab_saved(a))["t"]
     await a.page.clock.set_system_time(clock_at(theirs - 600000 + 60000))
     await a.tick()
     for t in range(230, 291, 10):

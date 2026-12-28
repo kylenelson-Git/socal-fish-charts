@@ -6,7 +6,7 @@ the same file against another checkout. The gate can supply its loopback URL.
 import argparse
 import asyncio
 from contextlib import ExitStack, contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address
 import json
@@ -221,7 +221,7 @@ class DriftPage:
         await p.set_viewport_size({"width": width, "height": 568 if width == 320 else 844})
         await p.route("**/*", self.route)
         p.on("pageerror", lambda error: self.errors.append(str(error)))
-        await p.clock.install(time=date)
+        await p.clock.install(time=date - timedelta(minutes=2))   # (it runs until the next line, which can't go back)
         await p.clock.pause_at(date)
         state = {"port": 2, "mode": "temps", "screen": "day", "speed": 20, "navDash": True}
         if chart_only:
