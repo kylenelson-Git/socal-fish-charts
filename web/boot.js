@@ -74,15 +74,29 @@
   }
   function hide() { if (box) { box.remove(); box = null; } }
   function flag(v) { try { if (v === undefined) return sessionStorage.getItem(ONCE); if (v) sessionStorage.setItem(ONCE, v); else sessionStorage.removeItem(ONCE); return sessionStorage.getItem(ONCE) === (v || null); } catch (e) { return v === undefined ? '1' : false; } }   // no storage: never by itself, only on a tap
-  function pending() { var l = doc.scripts, s = l[l.length - 1]; return s && mine(s.src) ? s.src : new URL('app.js', location.href).href; }   // still being waited for: the last script the page has got to
+  function pending() {   // the last script the parser reached, never boot.js itself
+    var l = doc.scripts, s = l[l.length - 1];
+    return s && doc.body && doc.body.contains(s) && mine(s.src) ? s : null;
+  }
   function ask(tapped) {   // the missing files once more, whole; then the page again
     if (asking) return; asking = true;
     if (!tapped && !flag('1')) { asking = false; say(TEXT, true); return; }
     if (tapped) say('Trying again\u2026');
-    var want = lost.length ? lost.slice() : [pending()], ended = false;
-    var end = function (ok) { if (ended) return; ended = true; clearTimeout(t); asking = false; if (ok) location.reload(); else if (!done || lost.length || !up()) say(TEXT, true); };
+    var script = !lost.length && pending(), want = lost.length ? lost.slice() : [script ? script.src : new URL('app.js', location.href).href];
+    var ctl = window.AbortController && new AbortController(), options = { cache: 'reload' }, ended = false;
+    if (ctl) options.signal = ctl.signal;
+    function arrived() { end(false, true); }   // the original ran while the second request was in flight
+    function end(ok, original) {
+      if (ended) return;
+      ended = true; clearTimeout(t); asking = false;
+      if (script) script.removeEventListener('load', arrived);
+      if (!ok && ctl) ctl.abort();
+      if (original || (done && !lost.length && up())) return;
+      if (ok) location.reload(); else say(TEXT, true);
+    }
+    if (!done && script) script.addEventListener('load', arrived);
     var t = setTimeout(function () { end(false); }, 30000);
-    Promise.all(want.map(function (u) { return fetch(u, { cache: 'reload' }).then(function (r) { if (!r.ok || (/^text\/html/i.test(r.headers.get('Content-Type') || ''))) throw new Error(r.status); return r.arrayBuffer(); }); })).then(function () { end(true); }, function () { end(false); });
+    Promise.all(want.map(function (u) { return fetch(u, options).then(function (r) { if (!r.ok || (/^text\/html/i.test(r.headers.get('Content-Type') || ''))) throw new Error(r.status); return r.arrayBuffer(); }); })).then(function () { end(true); }, function () { end(false); });
   }
   addEventListener('error', function (e) {
     var t = e.target; if (done || !t || !t.tagName) return;
@@ -91,10 +105,16 @@
   }, true);
   // every script of the page has run or failed: the time to say what is missing
   doc.addEventListener('DOMContentLoaded', function () {
-    done = true; clearTimeout(slow); clearTimeout(stuck);
-    if (lost.length || !up()) { if (flag()) say(TEXT, true); else ask(false); } else { flag(''); if (!asking) hide(); }
+    done = true; clearTimeout(slow); clearTimeout(retry); clearTimeout(stuck);
+    if (lost.length || !up()) {
+      if (asking) return;   // the retry is still running; it will offer a tap when it can take one
+      if (flag()) say(TEXT, true); else ask(false);
+    } else { flag(''); hide(); }
   });
-  // or one is still being waited for: say so, and after a minute offer to ask again (never by itself: what has come so far would be lost)
+  // Without a controlling worker, give a stalled script one more chance before the one-minute offer.
+  var retry = setTimeout(function () {
+    if (!done && !lost.length && !window.Capacitor && !(sw && sw.controller) && navigator.onLine !== false && !flag() && pending()) ask(false);
+  }, 30000);
   var slow = setTimeout(function () { if (!done && !box) say(WAIT); }, 20000), stuck = setTimeout(function () { if (!done && !asking) say(TEXT, true); }, 60000);
   // an update that takes over while this page's files are still coming: the page starts again, so all of them are from one release (app.js does this for a page that is up)
   try { var sw = navigator.serviceWorker; if (sw && sw.controller) sw.addEventListener('controllerchange', function () { if (!done) location.reload(); }); } catch (e) { /* no worker here */ }
