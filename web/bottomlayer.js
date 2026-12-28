@@ -147,17 +147,18 @@ function describe(point, grid, prepared, data, areas, toLatLng) {
     if (area === primary || !contains(area, location)) continue;
     if (!matches.some(m => m.name === area.name && m.rule === area.rule)) matches.push(area);
   }
+  const uncertain = feet > 0 && prepared.doubt.some(([left, top, right, bottom]) =>
+    x >= left && x <= right && y >= top && y <= bottom);
+  const depth = data.depthText(feet, uncertain);
   const mexico = data.inMexico(location);
   if (matches.length) {
     const [first, ...others] = matches;
     const lines = [first.rule, ...others.map(a => `${a.name}: ${a.rule}`)];
     if (mexico) lines.push(data.mexicoNote);
-    return { title: first.name, text: lines.join('\n') };
+    return { depth, protectedArea: true, title: first.name, text: lines.join('\n') };
   }
-  if (mexico) return { title: data.mexicoNote, text: '' };
-  const uncertain = feet > 0 && prepared.doubt.some(([left, top, right, bottom]) =>
-    x >= left && x <= right && y >= top && y <= bottom);
-  return { title: data.depthText(feet, uncertain), text: '' };
+  if (mexico) return { depth, title: data.mexicoNote, text: '' };
+  return { title: depth, text: '' };
 }
 
 // Clip in grid space first. Long lines can cross the square with both
