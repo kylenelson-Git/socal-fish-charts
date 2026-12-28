@@ -56,7 +56,7 @@ async def tab(ctx, now=NOW, wait=1200, wait_for="(sfcT.tides.data || []).length 
     pg = await ctx.new_page(); pg.set_default_timeout(8000); pg.on("pageerror", lambda e: errs.append(str(e)[:300])); await pg.clock.set_system_time(now)
     await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(wait)
     if not wait_for: return pg
-    for _ in range(40):   # a busy machine takes longer
+    for _ in range(150):   # a busy machine takes longer
         if await pg.evaluate(wait_for): break
         await pg.wait_for_timeout(200)
     return pg
@@ -205,7 +205,8 @@ async def signed_out(b):   # another site's gate says no to the ocean data: tide
     async def page(route):
         r = await route.fetch(); t = (await r.text()).replace("<meta name=\"sfc-site\" content='{}'>", "<meta name=\"sfc-site\" content='{\"edition\":\"other\"}'>").replace("<!-- site scripts -->", '<script src="other/app.js"></script>'); await route.fulfill(response=r, body=t)
     await ctx.route(re.compile(r"/index\.html$"), page); await ctx.route("**/other/app.js", lambda r: r.fulfill(content_type="text/javascript", body="sfcDoor.gate = () => 'signin';"))
-    pg = await tab(ctx); check("tides_without_a_subscription", same(await pg.evaluate(LIST), pacific("TWC0419", dt.date(2026, 12, 25))) and not ctx.asked and "Sign in" in await pg.evaluate("document.querySelector('#stamp').innerText"), ctx.asked[:3]); await ctx.close()
+    pg = await tab(ctx, wait_for="(sfcT.tides.data || []).length > 0 && document.querySelector('#stamp').innerText.includes('Sign in')"); got, says = await pg.evaluate(LIST), await pg.evaluate("document.querySelector('#stamp').innerText")
+    check("tides_without_a_subscription", same(got, pacific("TWC0419", dt.date(2026, 12, 25))) and not ctx.asked and "Sign in" in says, [got[:2], says, ctx.asked[:3]]); await ctx.close()
 
 async def main():
     sw = open(os.path.join(ROOT, "web/sw.js"), encoding="utf-8").read(); check("kept_by_the_offline_code_with_the_days_data", re.search(r"\\/data\\/\([a-z|]*\btides\b[a-z|]*\)\\\.json", sw) is not None)
