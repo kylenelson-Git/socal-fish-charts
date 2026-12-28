@@ -8360,7 +8360,7 @@ function noBiteHere(e, back) {   // as Log a catch: the form opens at once, and 
   else noBites(null, 'gps', true, back || cardFrom);
 }
 function drawAfter() {   // the fish they log or were after lately, newest first, then the two that are always there
-  const f = form, own = []; for (const e of catches) { const s = e.obs ? e.after : e.species; if (s && s !== ANY_FISH && !own.some(x => x.toLowerCase() === s.toLowerCase())) own.push(s); if (own.length >= LOG_RECENT) break; }
+  const f = form, own = []; for (const e of ownLog()) { const s = e.obs ? e.after : e.species; if (s && s !== ANY_FISH && !own.some(x => x.toLowerCase() === s.toLowerCase())) own.push(s); if (own.length >= LOG_RECENT) break; }
   const index = s => own.findIndex(x => x.toLowerCase() === s.toLowerCase());
   for (const s of AFTER_FIRST) if (own.length < LOG_RECENT && index(s) < 0) own.push(s);
   if (f.after && f.after !== ANY_FISH) {
