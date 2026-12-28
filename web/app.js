@@ -732,6 +732,7 @@ let harborsIn = false, boatShow = false; const boatWas = { port: S.port, speed: 
 function boatJoin() {   // another copy of the app changed one of the two: taken in here, never undone by this copy's next save
   const s = store.get('state', null); const took = []; if (!s) return;
   for (const [k, ok] of [['port', v => Number.isInteger(v) && v >= 0 && (!harborsIn || v < SP.ports.length)], ['speed', v => v >= 1 && v <= 99]]) if (typeof s[k] === 'number' && ok(s[k]) && s[k] !== boatWas[k] && S[k] === boatWas[k] && k in keptS) { S[k] = boatWas[k] = s[k]; keptS[k] = JSON.stringify(s[k]); took.push(k); }   // (not over one just tapped here)
+  if (took.includes('speed') && harborsIn) tripKeep();   // (at once: a trip length just tapped goes by the new speed)
   if (took.length && harborsIn) setTimeout(() => { const p = S.port; boatShow = true; try { if (took.includes('port')) { S.port = -1; setPort(p); } if (took.includes('speed') && !setSpeed(S.speed)) planTripUI(); } finally { S.port = p; boatShow = false; } }, 0);   // the screens that show them; nothing is saved by that (an answer to another copy's save could undo its next one)
 }
 const save = () => {
