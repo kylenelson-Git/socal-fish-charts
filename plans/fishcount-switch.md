@@ -60,7 +60,7 @@ only this pipeline reads the count sites. Any later app must read that file too 
 - The first read that works ends it. Switching the counts off and on doesn't.
 - When each site was last asked is kept in the actions cache (`in/landings_asked.json`), and for a site that refuses also in
   `landings.json` (`since` and `tried`, times only). The later of the
-  two counts, because a push run reads the cache and doesn't save it. A try is noted before the reading, so a run that is cut off counts too.
+  two counts, because a push run reads the cache and doesn't save it. A try is noted before the reading, so a run that is cut off counts too, if it saves the cache.
 - Cost: once a site has refused for days, it can be up to a day after it answers again before the app has its counts.
 - Between tries the last file goes out as it is, for up to a day (`check.py` allows 26 hours when both sites refuse).
 

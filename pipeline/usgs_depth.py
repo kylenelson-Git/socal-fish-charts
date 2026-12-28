@@ -10,7 +10,7 @@ mosaic wherever the USGS model has no data (Mexico). Where a tile borders one th
 fades to NOAA's mosaic at the edge, so it meets the NOAA tiles the app uses there without a step.
 
 Two of the models in NOAA's mosaic count from high water (Ventura to Palos Verdes and the northern islands), so NOAA's side is
-brought to low water before the blend, exactly as the app does with NOAA's own tiles; and at two spots where the USGS model is
+brought to low water before the blend, exactly as the app does with NOAA's own tiles; and at three spots where the USGS model is
 wrong the blend is NOAA's alone. Both lists, with the evidence, are in depth_places.json (Dec 24, 2026). --fix builds again only
 the squares those touch, and marks them in usgs.json (a fifth number), which gives them a new address in the app.
 
@@ -25,7 +25,7 @@ its left; a row's first sample minus the first of the row above; 16-bit wrap-aro
 only needs to know it's land, and it keeps the tiles small (about 10 KB each).
 
 Run (resumable; about an hour on a 2-core machine):   python3 pipeline/usgs_depth.py [--workers 2] [--only x,y;x,y;...] [--limit N]
-     after a change to depth_places.json (raise REV first):        python3 pipeline/usgs_depth.py --fix
+     after a change to depth_places.json (raise REV first):        python3 pipeline/usgs_depth.py --fix [--only x,y;x,y;...]
 """
 import argparse, concurrent.futures as cf, datetime as dt, io, json, math, multiprocessing as mp, os, struct, sys, threading, time, urllib.parse, urllib.request, zlib
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
@@ -46,7 +46,7 @@ CAN = 1024 + 2 * MARG                 # canvas side: one zoom-14 tile at zoom-16
 REGION = (32.50, -120.35, 34.15, -117.05)   # south, west, north, east: the map's bounds (to 34.1 N), U.S. side
 DEPTH_M = -122.0                      # build where any water is shallower than this (400 ft)
 PLACES = json.load(open(os.path.join(HERE, "depth_places.json"))); TIDE = PLACES["tide"]
-REV = 1                               # raise it by one each time --fix builds squares again: the app asks for them under a new address
+REV = 2                               # raise it by one each time --fix builds squares again: the app asks for them under a new address
 PAUSE = 4.0                           # seconds between requests to NOAA with --fix, one at a time
 FADE = 64                             # canvas pixels (about 128 m) over which the blend fades to NOAA at an unbuilt neighbor
 
@@ -418,10 +418,10 @@ def write_index(done):
     json.dump(out, open(INDEX, "w"), separators=(",", ":")); return out
 
 
-def fix(workers, limit=0):
-    """Build again only the squares depth_places.json touches; the rest of the list and every other file stay as they are."""
+def fix(workers, limit=0, only=()):
+    """Build again only the squares depth_places.json touches (or just those of them asked for); the rest of the list and every other file stay as they are."""
     ix = json.load(open(INDEX)); have = [tuple(r[:2]) for r in ix["tiles"]]; json.dump(have, open(os.path.join(WORK, "candidates.json"), "w"))
-    todo = [c for c in have if near_fix(*c)]; print(f"{len(todo)} of {len(have)} squares to build again", flush=True); done = load_done(REV); left = [c for c in todo if c not in done]
+    todo = [c for c in have if (not only or c in only) and near_fix(*c)]; print(f"{len(todo)} of {len(have)} squares to build again", flush=True); done = load_done(REV); left = [c for c in todo if c not in done]
     left.sort(key=by_usgs_tile); left = left[:limit] if limit else left; fetch_noaa(left); run(left, workers)
     done = load_done(REV); miss = [c for c in todo if c not in done]
     if miss: print(f"{len(miss)} left: run it again", flush=True); return
@@ -450,12 +450,13 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--workers", type=int, default=2); ap.add_argument("--only", default=""); ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--index-only", action="store_true"); ap.add_argument("--fix", action="store_true"); a = ap.parse_args()
     os.makedirs(WORK, exist_ok=True); cpath = os.path.join(WORK, "candidates.json")
-    if a.fix: return fix(a.workers, a.limit)
+    want = {tuple(map(int, s.split(","))) for s in a.only.split(";") if s}
+    if a.fix: return fix(a.workers, a.limit, want)
     if not os.path.exists(cpath): json.dump(candidates(), open(cpath, "w"))
     cand = [tuple(c) for c in json.load(open(cpath))]; print(f"{len(cand)} zoom-14 tiles to build", flush=True)
     if a.index_only: print(write_index(load_done())["stats"]); return
     done = load_done(); todo = [c for c in cand if c not in done]
-    if a.only: want = {tuple(map(int, s.split(","))) for s in a.only.split(";")}; todo = [c for c in todo if c in want]
+    if want: todo = [c for c in todo if c in want]
     todo.sort(key=by_usgs_tile)
     if a.limit: todo = todo[:a.limit]
     run(todo, a.workers)
