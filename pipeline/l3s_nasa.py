@@ -65,8 +65,9 @@ def catalog(now, http, clock, src):
     try:
         for it in json.loads(body)["items"]:
             u = it["umm"]; m = src.NAME.fullmatch(u["GranuleUR"])
-            url = next((r["URL"] for r in u.get("RelatedUrls", []) if r["URL"].startswith("https://opendap.earthdata.nasa.gov/") and r["URL"].endswith(u["GranuleUR"])), None)
-            whole = next((r["URL"] for r in u.get("RelatedUrls", []) if re.fullmatch(r"https://archive\.podaac\.earthdata\.nasa\.gov/\S+", r["URL"]) and r["URL"].endswith("/" + u["GranuleUR"] + ".nc")), None)
+            links = [r["URL"] for r in u.get("RelatedUrls") or [] if isinstance(r, dict) and isinstance(r.get("URL"), str)]   # (one without an address isn't ours, and spoils nothing)
+            url = next((x for x in links if x.startswith("https://opendap.earthdata.nasa.gov/") and x.endswith(u["GranuleUR"])), None)
+            whole = next((x for x in links if re.fullmatch(r"https://archive\.podaac\.earthdata\.nasa\.gov/\S+", x) and x.endswith("/" + u["GranuleUR"] + ".nc")), None)
             if not m or not (whole if nasa_files.on() else url): continue
             d = m.group(1); day = f"{d[:4]}-{d[4:6]}-{d[6:]}T{src.HOUR}:00:00Z"
             if day > pace.iso(now): continue
@@ -95,6 +96,10 @@ def get_box(src, d, dest, token, http, clock):
     except nasa_files.Changed as e: raise Damaged(str(e)) from None
     print(f"     {src.FEED} (NASA) {d['day'][:10]}: {n['requests']} pieces, {n['bytes'] / 1e6:.1f} MB")
 
+def in_order(ny, nx, *sets):
+    """Every (1 x) ny x nx, rows south to north or north to south first: the same count of cells the other way round isn't the same map."""
+    return all(x.shape in ((ny, nx), (1, ny, nx)) for x in sets)
+
 def _one(ds, k, default=None):
     v = ds.attrs.get(k, default)
     if isinstance(v, np.ndarray): v = v.reshape(-1)[0]
@@ -115,7 +120,7 @@ def read_day(path, day):
     if unit != "kelvin" or None in (scale, off, fill): raise NasaError(f"temperature isn't packed kelvin (units {unit!r})")
     if not np.issubdtype(raw.dtype, np.integer): raise NasaError("temperature isn't packed kelvin (already unpacked)")
     ny, nx = I1 - I0 + 1, J1 - J0 + 1
-    if len(la) != ny or len(lo) != nx or raw.size != ny * nx or ql.size != ny * nx: raise NasaError(f"wrong size {len(la)} x {len(lo)}")
+    if len(la) != ny or len(lo) != nx or not in_order(ny, nx, raw, ql): raise NasaError(f"wrong size {len(la)} x {len(lo)}")
     if np.abs(la - (N_ - STEP * np.arange(ny))).max() > 0.002 or np.abs(lo - (W_ + STEP * np.arange(nx))).max() > 0.002:
         raise NasaError(f"the grid isn't where it should be ({la[0]:.2f} to {la[-1]:.2f}, {lo[0]:.2f} to {lo[-1]:.2f})")
     if not tunit.startswith("seconds since 1981-01-01") or len(t) != 1: raise NasaError(f"unexpected time ({tunit!r})")

@@ -41,6 +41,10 @@ class GoesError(Exception): pass
 def one(a, k):
     v = np.ravel(a[k])[0]; return v.decode() if isinstance(v, bytes) else v
 
+def names(x):
+    """What a table's rows and columns are called in the file ("" when it doesn't say)."""
+    return [next(iter(a.keys()), "").strip("/") for a in x.dims]
+
 def pixels(h):
     """The row and column of the satellite pixel nearest each cell of our grid, by the file's own projection (GOES-R Product User Guide, vol. 3, 5.1.2.8)."""
     p = h["goes_imager_projection"].attrs
@@ -56,14 +60,18 @@ def pixels(h):
         out.append(k)
     return out
 
-def read_file(f):
-    """An open file -> (degrees C, good or not) on our grid. Anything not as the contract says is an error, never a guess."""
+def read_file(f, at=None):
+    """An open file -> (degrees C, good or not) on our grid. Anything not as the contract says is an error, never a guess. at: the hour it should be of, "2026-12-25T18"."""
     import h5py
     with h5py.File(f, "r") as h:
         if one(h.attrs, "platform_ID") != "G18": raise GoesError("not a GOES-18 file")
+        said = str(one(h.attrs, "time_coverage_start")) if "time_coverage_start" in h.attrs else ""
+        if not re.match(r"\d{4}-\d\d-\d\dT\d\d:", said): raise GoesError("doesn't say its own time")
+        if at and said[:13] != at: raise GoesError(f"a picture of {said[:16]}")
         s, d = h["SST"], h["DQF"]; flags = str(one(d.attrs, "flag_meanings")).split()
         if one(s.attrs, "units") != "K" or not flags or not flags[0].startswith("good"): raise GoesError("unexpected units or flags")
         if s.shape != d.shape or s.shape != (h["y"].shape[0], h["x"].shape[0]): raise GoesError(f"unexpected shape {s.shape}")
+        if any(names(x) not in (["y", "x"], ["", ""]) for x in (s, d)) or any(int(h[n][0]) != 0 or int(h[n][-1]) != h[n].shape[0] - 1 for n in "yx"): raise GoesError("rows and columns in another order")   # (the disk is square, so its shape can't tell)
         i, j = pixels(h); a, b = i.min(), j.min(); box = (slice(a, i.max() + 1), slice(b, j.max() + 1))
         raw, q = s[box][i - a, j - b], d[box][i - a, j - b]
         c = np.where(raw == one(s.attrs, "_FillValue"), np.nan, raw * float(one(s.attrs, "scale_factor")) + float(one(s.attrs, "add_offset")) - 273.15)
@@ -76,11 +84,11 @@ def read_file(f):
 def read_one(job):
     """-> (hour, the error or None, was it the connection). In a process of its own: h5py reads one file at a time in each."""
     import l3s_nasa
-    hour, key, size, host, keep = job
+    hour, key, size, host, keep = job; m = NAME.search(key); at = f"{dt.date(int(m[1]), 1, 1) + dt.timedelta(days=int(m[2]) - 1)}T{hour:02d}"
     for last in (False, True):   # a connection dropped part-way gets a second try
         f = n21_aws.Remote(host + key, size)
         try:
-            with l3s_nasa.wall(FILE_S): c, good = read_file(io.BufferedReader(f, 1 << 16))
+            with l3s_nasa.wall(FILE_S): c, good = read_file(io.BufferedReader(f, 1 << 16), at)
             try: np.savez(keep, c=c, good=good)
             except OSError as e: return hour, f"couldn't be saved ({type(e).__name__})", True   # a full disk isn't the picture's fault
             return hour, None, False
@@ -131,7 +139,8 @@ def day(d, path, now, budget, have=None, host=None, final_h=6):
     -> the new record; "hours" 0 and no file when the day has no usable picture. Only hours not in hand are read; an hour refused for what is in it isn't asked for again unless NOAA posts it again."""
     import time, l3s_nasa
     host = host or HOST; end = time.monotonic() + budget; was = have or {}; tried = was.get("src") == "Amazon" or bool(was.get("tried")); have = was if was.get("src") == "Amazon" else {}; mine = bool(have) and os.path.exists(path)
-    try: hours = load(path) if mine else {}
+    aside = path[:-3] + ".amazon.nc"   # Amazon's hours of a day whose old copy stays (below), so only the missing ones are asked for
+    try: hours = load(path) if mine else load(aside) if was.get("tried") and os.path.exists(aside) else {}
     except Exception: hours, mine = {}, False  # noqa: BLE001 - a damaged copy: all of it again
     refused = dict(was.get("refused") or {}); bad, lost = [], []
     with l3s_nasa.wall(min(LIST_S, budget)): listed = listing(d, host)
@@ -173,7 +182,11 @@ def day(d, path, now, budget, have=None, host=None, final_h=6):
     if not have and os.path.exists(path):   # the old source's copy of a day still open: never swapped for one with fewer hours
         try: n = len(load(path))
         except Exception: n = 0  # noqa: BLE001
-        if n > len(hours): return {"hours": n, "final": final, "tried": True, "refused": refused, "bad": bad[:4] + [f"the old source's {n} hours stay, Amazon has {len(hours)}"]}
+        if n > len(hours):
+            if hours and not final: save(aside, d, hours)
+            elif os.path.exists(aside): os.remove(aside)
+            return {"hours": n, "final": final, "tried": True, "refused": refused, "bad": bad[:4] + [f"the old source's {n} hours stay, Amazon has {len(hours)}"]}
+    if os.path.exists(aside): os.remove(aside)
     if hours and (todo or odd or not mine): save(path, d, hours)
     elif not hours and os.path.exists(path): os.remove(path)
     return {"src": "Amazon", "hours": len(hours), "refused": refused, "bad": bad[:4], "final": final}
@@ -181,8 +194,10 @@ def day(d, path, now, budget, have=None, host=None, final_h=6):
 def prove(old, new):
     """The two sources' looks at the same day: {"same", "middle_C", "seen", "both"}, "same" None when they share too little to say."""
     a, b = load(old), load(new); diff, seen, both = [], 0, 0
-    for h in sorted(set(a) & set(b)):
-        ok = a[h][1] & b[h][1] & SEA; seen += int((a[h][1] & SEA).sum()); both += int(ok.sum())
+    for h in sorted(a):   # every hour the old source had: one Amazon hasn't is water it didn't see
+        seen += int((a[h][1] & SEA).sum())
+        if h not in b: continue
+        ok = a[h][1] & b[h][1] & SEA; both += int(ok.sum())
         if ok.sum() >= 200: x = b[h][0][ok] - a[h][0][ok]; diff.append(np.abs(x - np.median(x)))   # goes_fill.py matches every hour to the sharp map too
     if seen < SAME_MIN: return {"same": None, "both": both}   # the old source saw next to nothing that day
     if both < SAME_SEEN * seen: return {"same": False, "seen": round(both / seen, 2), "both": both}
@@ -191,7 +206,7 @@ def prove(old, new):
 
 def prove_days(folder, old_days, now, budget, host=None):
     """May Amazon's looks be used? Sets them beside the old source's on its closed days still in hand, once: the answer is kept in
-    goes_aws.json. -> (True or False, why). One day that agrees is enough; "no" takes every day that could be compared."""
+    goes_aws.json. -> (True, False, or None while it can't be said yet; why). One day that agrees is enough; "no" takes every day that could be compared."""
     import time
     p = os.path.join(folder, "goes_aws.json"); end = time.monotonic() + min(budget, PROVE_S); held, got = "", 0
     try: said = json.load(open(p)); whole = said["v"] == PROOF and all(x["same"] in (True, False, None) for x in said["days"].values())
@@ -205,7 +220,9 @@ def prove_days(folder, old_days, now, budget, host=None):
             new = os.path.join(tmp, "new.nc")
             try:
                 load(os.path.join(folder, f"goes_{d}.nc"))   # an unreadable one is known before Amazon's day is fetched for it
-                if not day(d, new, now, end - time.monotonic(), host=host)["hours"]: raise GoesError(f"no picture of {d}")
+                came = day(d, new, now, end - time.monotonic(), host=host)
+                if not came["hours"]: raise GoesError(f"no picture of {d}")
+                if not came["final"]: raise GoesError(f"only {came['hours']} hours of {d} came")   # some were lost on the way: no day to judge by
                 said["days"][d] = prove(os.path.join(folder, f"goes_{d}.nc"), new); got += 1
             except Exception as e: held = str(e)[:120] or type(e).__name__; continue  # noqa: BLE001
         if said["days"][d]["same"]: break
@@ -213,5 +230,5 @@ def prove_days(folder, old_days, now, budget, host=None):
     if any(seen) or seen and not held: said["same"] = any(seen)
     with open(p + ".part", "w") as f: json.dump(said, f)
     os.replace(p + ".part", p)
-    if held and not said.get("same"): return False, f"couldn't be compared with the old source yet ({held})"
+    if held and not said.get("same"): return None, f"couldn't be compared with the old source yet ({held})"
     return said.get("same", True), said["days"] or "no old day to compare it with"

@@ -30,19 +30,26 @@ PLA, PLO = where()
 check("the made-up scan covers the chart", PLA.min() < 30.2 and PLA.max() > 34.6 and PLO.min() < -120.8 and PLO.max() > -115.6, (PLA.min(), PLA.max(), PLO.min(), PLO.max()))
 truth = lambda la, lo: 18 + 1.5 * (la - 32) - 0.8 * (lo + 118)   # degrees C
 cloud = lambda la, lo: np.sin(9 * la) + np.sin(7 * lo) > 0.4      # about a third of the box
-def made(warm=0.0, clouds=True, mask=True, platform="G18", units="K", sweep="x", temps=None, extra=0.0, holes=False, empty=0.0, lake=0.0):
+def made(warm=0.0, clouds=True, mask=True, platform="G18", units="K", sweep="x", temps=None, extra=0.0, holes=False, empty=0.0, lake=0.0, at=None, flip=None, dims=True):
     t = truth(PLA, PLO) + warm if temps is None else np.full(PLA.shape, float(temps)); c = cloud(PLA, PLO) if clouds is True else (PLO < clouds) if clouds else np.zeros(PLA.shape, bool)
     t = np.where(c, 2.0, t) + extra; t = np.where((PLA > 32.9) & (PLO > -116.4), t + lake, t); q = np.where(c & mask | holes & cloud(PLA, PLO), 3, 0); b = io.BytesIO()
     raw = np.rint((t + 273.15 - 180) / 0.00244163); raw[:, :int(NX * empty)] = 65535
     with h5py.File(b, "w") as h:
-        h.attrs["platform_ID"] = platform
+        h.attrs["platform_ID"] = platform; h.attrs["time_coverage_start"] = at or STAMP
         s = h.create_dataset("SST", data=raw.astype("u2"), chunks=(130, 110), compression="gzip"); s.attrs.update(units=units, scale_factor=np.array([0.00244163], "f4"), add_offset=np.array([180.0], "f4"), _FillValue=np.array([65535], "u2"))
         d = h.create_dataset("DQF", data=q.astype("u1"), chunks=(130, 110), compression="gzip"); d.attrs["flag_meanings"] = "good_quality_qf degraded_quality_qf severely_degraded_quality_qf invalid_due_to_unprocessed_qf"
-        for n, first, step, size in (("y", Y0, -RAD, NY), ("x", X0, RAD, NX)): v = h.create_dataset(n, data=np.arange(size, dtype="i2")); v.attrs.update(scale_factor=np.array([step], "f8"), add_offset=np.array([first], "f8"))
+        for n, first, step, size in (("y", Y0, -RAD, NY), ("x", X0, RAD, NX)): v = h.create_dataset(n, data=np.arange(size, dtype="i2")[::-1 if flip == n else 1]); v.make_scale(n); [x.dims["yx".index(n)].attach_scale(v) for x in (s, d) if dims == True]; v.attrs.update(scale_factor=np.array([step], "f8"), add_offset=np.array([first], "f8"))
         p = h.create_dataset("goes_imager_projection", data=0); p.attrs.update(grid_mapping_name="geostationary", sweep_angle_axis=sweep, semi_major_axis=REQ, semi_minor_axis=RPOL, perspective_point_height=HGT, longitude_of_projection_origin=LON)
+        if dims == "swapped": [x.dims[k].attach_scale(h[n]) for x in (s, d) for k, n in enumerate("xy")]
     return b.getvalue()
+STAMP = "0000-00-00T00:00:00.0Z"   # every made-up file's own time, as long as a real one: fill() writes the hour over it
+def stamped(body, day, h):
+    assert body.count(STAMP.encode()) <= 1; return body.replace(STAMP.encode(), f"{day}T{h:02d}:00:21.3Z".encode())
 
-STORE, HITS, MODE = {}, [], {"list": 200, "drop": set(), "sleep": 0, "short": set(), "slow": set()}
+class Store(dict):   # a picture put under an hour's name says that hour itself, unless the test gave it another
+    def __setitem__(s, k, body): m = A.NAME.search(k); super().__setitem__(k, stamped(body, (dt.date(int(m[1]), 1, 1) + dt.timedelta(days=int(m[2]) - 1)).isoformat(), int(m[3])))
+    def update(s, o): [s.__setitem__(k, v) for k, v in o.items()]
+STORE, HITS, MODE = Store(), [], {"list": 200, "drop": set(), "sleep": 0, "short": set(), "slow": set()}
 class Archive(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
@@ -88,7 +95,9 @@ a.write_bytes(b"broken"); r2 = run(a, have=r); check("1h a damaged copy: all of 
 
 # ---------- 2. an hour that is wrong costs that hour ----------
 WRONG = {"no cloud mask": (made(mask=False), "masked"), "another satellite": (made(platform="G19"), "GOES-18"), "other units": (made(units="degC"), "units"),
-         "another projection": (made(sweep="y"), "projection"), "impossible warmth": (made(extra=30), "range"), "impossible cold": (made(clouds=False, extra=-14.5, holes=True), "range"), "mostly empty": (made(empty=0.7), "of the ocean"), "not a satellite file": (b"<html>busy</html>" * 900, "")}
+         "another projection": (made(sweep="y"), "projection"), "impossible warmth": (made(extra=30), "range"), "impossible cold": (made(clouds=False, extra=-14.5, holes=True), "range"), "mostly empty": (made(empty=0.7), "of the ocean"),
+         "another day's picture": (made(at="2026-12-02T18:00:21.3Z"), "2026-12-02"), "another hour's": (made(at=f"{D}T17:00:21.3Z"), "T17"), "no time of its own": (made(at="?"), "its own time"),
+         "south at the top": (made(flip="y"), "order"), "east at the left": (made(flip="x"), "order"), "columns before rows": (made(dims="swapped"), "order"), "not a satellite file": (b"<html>busy</html>" * 900, "")}
 for n, (what, (body, say)) in enumerate(WRONG.items()):
     STORE.clear(); fill(D); STORE[key(D, 18)] = body; p = TMP / f"b{n}.nc"; r = run(p)
     check(f"2 {what}: that hour is left out, the day still closes", isinstance(r, dict) and r["hours"] == 23 and len(r["bad"]) == 1 and r["bad"][0].startswith("18:00") and say in r["bad"][0] and 18 not in A.load(str(p)) and r["final"], r)
@@ -122,8 +131,8 @@ check("3f a slow archive ends at the budget", t < 9 and (isinstance(r, str) or n
 MODE["list"] = 503; r = run(TMP / "h.nc")
 check("3g no listing: an error, no file", isinstance(r, str) and not (TMP / "h.nc").exists(), r); MODE["list"] = 200
 real = A.read_file; bomb = made(temps=21.0, clouds=-120.0); STORE[key(D, 4)] = bomb
-def crash(f):
-    c, g = real(f)
+def crash(f, *a):
+    c, g = real(f, *a)
     if abs(np.nanmedian(c) - 21.0) < 0.01: os._exit(9)
     return c, g
 A.read_file = crash; r = run(TMP / "i.nc"); A.read_file = real
@@ -208,6 +217,26 @@ gone = {k: STORE.pop(k) for k in list(STORE) if "/357/" in k or "/358/" in k}; f
 d = folder(days, old=days[:1]); st0 = json.loads((d / "goes_status.json").read_text()); st0[days[0]]["src"] = "Amazon"; (d / "goes_status.json").write_text(json.dumps(st0)); rep, out, st = build(d); check("5i Amazon's own day is never the one compared with", "no old day" in out, out)
 seen = []; real = A.day; A.day = lambda d_, *a, **k: seen.append(d_) or real(d_, *a, **k); build(folder(["2026-12-23"] + days)); check("5j newest day first", seen == sorted(seen, reverse=True) and len(seen) == 3, seen)
 caps = []; A.day = lambda d_, p_, n_, b_, **k: caps.append(b_) or 1 / 0; build(folder(days, old=days[:1])); A.day = real; check("5k the comparison gets at most PROVE_S", caps and caps[0] <= A.PROVE_S, caps)
+aside = lambda d, x=D: d / f"goes_{x}.amazon.nc"
+STORE.clear(); [fill(x) for x in ("2026-12-23", "2026-12-24", D, "2026-12-26")]
+MODE["short"] = {key("2026-12-24", h) for h in range(1, 24)}; d = folder(days, old=days[:1]); rep, out, st = build(d); MODE["short"] = set(); p = json.loads((d / "goes_aws.json").read_text())
+check("6a one hour of the old day came: nothing is decided, nothing used", "same" not in p and not p["days"] and D not in st and not pfeg and "::warning" in out, (p, out))
+rep, out, st = build(d); check("6a2 and the next build decides", st.get(D, {}).get("src") == "Amazon", out)
+for h in range(1, 24): fill("2026-12-24", (h,), made(mask=False))
+d = folder(days, old=days[:1]); rep, out, st = build(d); p = json.loads((d / "goes_aws.json").read_text()); check("6b one usable hour of 24: its share is counted over the whole day, so it doesn't pass", p.get("same") is False and p["days"]["2026-12-24"]["seen"] < 0.06 and D not in st, (p, out)); fill("2026-12-24")
+def used():
+    d = folder(days, old=days[:1]); build(d); assert json.loads((d / "goes_status.json").read_text())[D]["src"] == "Amazon"; return d
+d = used(); os.environ["SFC_GOES_AWS"] = "0"; rep, out, st = build(d); os.environ["SFC_GOES_AWS"] = "1"
+check("6c switched off: Amazon's looks leave the map at once, the old source is asked for that day alone and keeps its own", not (d / f"goes_{D}.nc").exists() and D not in st and len(pfeg) == 1 and D in pfeg[0] and rep["kept"] == days[:1] and not HITS, (st, pfeg))
+d = used(); (d / "goes_aws.json").write_text('{"v": 1, "days": {"2026-12-24": {"same": false}}, "same": false}'); rep, out, st = build(d)
+check("6d the comparison says no: the same, and nobody is asked", not (d / f"goes_{D}.nc").exists() and D not in st and not pfeg and not HITS and (d / "goes_2026-12-24.nc").exists(), st)
+d = used(); (d / "goes_aws.json").write_text('{"v": 1, "days": {}}'); MODE["list"] = 503; rep, out, st = build(d); MODE["list"] = 200; check("6e no answer yet isn't a no: what is in use stays", (d / f"goes_{D}.nc").exists() and st[D]["src"] == "Amazon", (st, out))
+d = part(24); MODE["short"] = {key(D, 8)}; build(d, now=end + dt.timedelta(hours=8)); n1 = len(files()); rep, out, st = build(d, now=end + dt.timedelta(hours=11)); n2 = files()
+check("6f one hour won't come and the old source's copy stays: the 23 that came aren't read again", n1 == 24 and n2 == {key(D, 8)} and "src" not in st[D] and G.valid(str(d / f"goes_{D}.nc")) == (True, 24) and G.valid(str(aside(d))) == (True, 23), (n1, n2, st[D]))
+MODE["short"] = set(); rep, out, st = build(d, now=end + dt.timedelta(hours=14)); check("6g when it comes, Amazon's day is whole and its helper file goes", files() == {key(D, 8)} and st[D]["src"] == "Amazon" and G.valid(str(d / f"goes_{D}.nc")) == (True, 24) and not aside(d).exists(), (files(), st))
+d = part(24); MODE["short"] = {key(D, 8)}; build(d, now=end + dt.timedelta(hours=8)); MODE["short"] = set(); st0 = json.loads((d / "goes_status.json").read_text()); st0[D]["final"] = True; (d / "goes_status.json").write_text(json.dumps(st0)); os.environ["SFC_GOES_AWS"] = "0"; rep, out, st = build(d, now=end + dt.timedelta(hours=8)); os.environ["SFC_GOES_AWS"] = "1"
+check("6h switched off: the helper goes, and a day Amazon's rules closed is asked for by the old source's own", not aside(d).exists() and (d / f"goes_{D}.nc").exists() and len(pfeg) == 1 and D in pfeg[0], (pfeg, st))
+aside(d, "2026-12-01").write_bytes(b"x"); aside(d).write_bytes(b"broken"); G.prune(NOW, str(d)); check("6i an old helper file is cleared away", not aside(d, "2026-12-01").exists() and aside(d).exists())
 os.environ["SFC_GOES"] = "0"; rep, out, st = build(folder(days)); check("4l SFC_GOES=0 still turns it all off", not HITS and not pfeg and "skipped" in rep, rep); del os.environ["SFC_GOES"], os.environ["SFC_GOES_AWS"]
 s = (ROOT / "pipeline" / "goes_aws.py").read_text(); check("4m no West Coast server in it", "pfeg" not in s and "upwell" not in s)
 print(f"\n{'ALL PASS' if not fails else str(len(fails)) + ' failed: ' + '; '.join(fails)}"); sys.exit(1 if fails else 0)

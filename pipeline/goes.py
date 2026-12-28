@@ -71,10 +71,22 @@ def download(u, path, timeout, ua=UA):
 def prune(now, folder, keep=KEEP_DAYS):
     gone = []
     for fn in os.listdir(folder):
-        m = re.fullmatch(r"goes_(\d{4}-\d{2}-\d{2})\.nc(\.part)?", fn)
+        m = re.fullmatch(r"goes_(\d{4}-\d{2}-\d{2})(?:\.amazon)?\.nc(\.part)?", fn)
         if m and (m.group(2) or (now.date() - dt.date.fromisoformat(m.group(1))).days > keep):
             os.remove(os.path.join(folder, fn)); gone.append(m.group(1))
     return gone
+
+
+def drop_amazon(folder, status, refetch):
+    """SFC_GOES_AWS=0, or a comparison that said no: Amazon's looks leave the map at once. refetch: the old source is asked again for the days
+    Amazon's rules closed over its copy."""
+    for fn in os.listdir(folder):
+        if re.fullmatch(r"goes_\d{4}-\d{2}-\d{2}\.amazon\.nc", fn): os.remove(os.path.join(folder, fn))
+    for d, v in list(status.items()):
+        if v.get("src") == "Amazon":
+            if os.path.exists(os.path.join(folder, f"goes_{d}.nc")): os.remove(os.path.join(folder, f"goes_{d}.nc"))
+            del status[d]
+        elif refetch and v.get("tried"): del status[d]   # (its file stays until the new one is here)
 
 
 def fetch_days(now=None, folder="in", getter=download, dead=None, budget=BUDGET_S):
@@ -88,15 +100,16 @@ def fetch_days(now=None, folder="in", getter=download, dead=None, budget=BUDGET_
     except (OSError, ValueError): status = {}
     days = sharp_days(l3s); rep = {"days": days, "got": [], "failed": [], "kept": []}
     t0 = time.time()
-    aws = os.environ.get("SFC_GOES_AWS", "0").strip() == "1"; hold = None
+    aws = os.environ.get("SFC_GOES_AWS", "0").strip() == "1"; hold = None; ok = None
     if aws:
         try:
             import goes_aws
             old = [d for d in days if status.get(d, {}).get("final") and status[d].get("src") != "Amazon" and os.path.exists(os.path.join(folder, f"goes_{d}.nc"))]
             ok, why = goes_aws.prove_days(folder, old, now, budget)
-        except Exception as e: ok, why = False, f"{type(e).__name__}: {e}"[:200]  # noqa: BLE001
+        except Exception as e: ok, why = None, f"{type(e).__name__}: {e}"[:200]  # noqa: BLE001
         rep["proof"] = why; print(f"GOES-West on Amazon beside the old source: {'used' if ok else 'NOT used'}, {why}")
         if not ok: hold = "Amazon's looks aren't used: see the comparison"; print("::warning::GOES-West's looks on Amazon weren't used, so new days get no cloud gap fill (goes_aws.py)")
+    if not aws or ok is False: drop_amazon(folder, status, refetch=not aws)
     for d in (days[::-1] if aws else days):   # (Amazon: newest first, so a slow day costs the oldest)
         path = os.path.join(folder, f"goes_{d}.nc")
         if status.get(d, {}).get("final") and (os.path.exists(path) or aws and status[d].get("hours") == 0): rep["kept"].append(d); continue

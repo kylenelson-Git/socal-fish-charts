@@ -14,7 +14,7 @@ import datetime as dt, json, math, os, re, sys, urllib.parse
 import numpy as np
 from big_cfg import LON0, LAT0, LON1, LAT1
 import pace
-from l3s_nasa import Damaged, NasaError, TimesUp, _one, stand_in, why
+from l3s_nasa import Damaged, NasaError, TimesUp, _one, in_order, stand_in, why
 
 SWITCH = "SFC_MUR_NASA"
 SHORT_NAME = "MUR-JPL-L4-GLOB-v4.1"
@@ -59,7 +59,7 @@ def read_box(path, day, glat, glon):
     if unit != "kelvin" or None in (scale, off, fill): raise NasaError(f"temperature isn't packed kelvin (units {unit!r})")
     if not np.issubdtype(raw.dtype, np.integer): raise NasaError("temperature isn't packed kelvin (already unpacked)")
     ny, nx = len(glat), len(glon)
-    if len(la) != ny or len(lo) != nx or raw.size != ny * nx: raise NasaError(f"wrong size {len(la)} x {len(lo)}")
+    if len(la) != ny or len(lo) != nx or not in_order(ny, nx, raw): raise NasaError(f"wrong size {len(la)} x {len(lo)}")
     if not (np.abs(la - glat).max() <= 0.002 and np.abs(lo - glon).max() <= 0.002):
         raise NasaError(f"the grid isn't where it should be ({la[0]:.2f} to {la[-1]:.2f}, {lo[0]:.2f} to {lo[-1]:.2f})")
     if not tunit.startswith("seconds since 1981-01-01") or len(t) != 1: raise NasaError(f"unexpected time ({tunit!r})")
