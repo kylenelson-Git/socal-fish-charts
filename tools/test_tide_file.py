@@ -45,7 +45,7 @@ rows = lambda d, st: [((dt.datetime(1970, 1, 1) + dt.timedelta(minutes=m)).strft
 want = lambda st: [(t, float(v), k) for t, v, k in BOOK["gmt"][st]]
 
 # ---- the stations, and what one file holds
-js = open(os.path.join(ROOT, "web/app.js"), encoding="utf-8").read(); i = js.index("const TIDE_ST ="); ids = re.findall(r"\['(\w+)', ", js[i:js.index("]];", i)])
+js = open(os.path.join(ROOT, "web/app.js"), encoding="utf-8").read(); ids = re.findall(r"\[['\"](\w+)['\"],", re.search(r"\bTIDE_ST ?= ?(\[\[.*?\]\])", js, re.S)[1])
 ports = [p["tide"][0] for p in json.load(open(os.path.join(ROOT, "web/data/spots.json")))["ports"] if p.get("tide")] + re.findall(r"\['(\w+)', '", re.search(r"tides: \{(.*?)\},\n", js, re.S)[1])
 check("every_station_the_app_knows", sorted(tides.STATIONS) == sorted(ids) and len(set(ids)) == 25 and set(ports) <= set(ids), set(ids) ^ set(tides.STATIONS))
 p, n = Place(), Noaa(); d = p.run(n, NOW)
