@@ -447,6 +447,47 @@ async def taking_away(context, bad):
         await b.click("#lfAskOld")
         await b.wait_for_selector("#logForm", state="hidden")
         check("Delete it deletes it, with its photo", await rows() == [] and await b.evaluate(PHOTO) == [], await rows())
+
+    # A place somebody picked is a change, also when they picked it with GPS; a place the app found for its own one-tap catch isn't.
+    nowhere = dict(CATCH, src="none")
+    await delete(nowhere)
+    placed = dict(nowhere, lat=33.2, lon=-117.9, src="gps")
+    await a.evaluate(LOG, placed)
+    await b.evaluate(armed)
+    await b.wait_for_function(ANSWERED)
+    check("Delete asks when somebody picked GPS in another window", await b.is_visible("#lfAsk") and await rows() == [placed], await rows())
+    if await b.is_visible("#lfAsk"):
+        await settle(b)
+        await b.click("#lfAskNew")
+    for picked in (False, True):
+        await clear()
+        await a.close()
+        a = await open_page(context, errors)   # (one that knows no position yet)
+        await a.evaluate("""() => { const waiting = []; window.gpsNow = (latitude, longitude) => { for (const f of waiting.splice(0)) f({ coords: { latitude, longitude, accuracy: 10, speed: null, heading: null }, timestamp: Date.now() }); };
+            const g = { getCurrentPosition: ok => waiting.push(ok), watchPosition: () => 1, clearWatch: () => {} }; Object.defineProperty(navigator, 'geolocation', { configurable: true, get: () => g }); }""")
+        await a.evaluate("async () => { await sfcT.catchPlace.reload(); document.querySelector('#btnCatch').click(); }")
+        await settle(a)
+        await a.locator('#lfSpecies [data-s="Yellowtail"]').first.click()
+        await a.wait_for_selector("#svUndo:visible")
+        assert (await rows())[0]["lat"] is None
+        await a.evaluate("gpsNow(33.2, -117.9)")
+        for _ in range(40):
+            row = (await rows())[0]
+            if row["lat"] is not None and not row["cond"].get("pend"):
+                break
+            await a.wait_for_timeout(250)
+        assert row["lat"] == 33.2, row
+        if picked:   # the same catch, its place then set by hand with GPS in the other window
+            row = dict(row, lat=33.25, lon=-117.95, cond={"live": True})
+            await b.evaluate(LOG, row)
+        await a.wait_for_timeout(700)
+        await a.click("#svUndo")
+        await a.wait_for_timeout(700)
+        got = await rows()
+        if picked:
+            check("Undo leaves a catch whose place was picked in another window", got == [row], got)
+        else:
+            check("Undo takes back a catch whose place the app found", got == [], got)
     if errors:
         bad.append(errors)
     await a.close()
@@ -480,11 +521,81 @@ async def hiding(context, bad):
     await b.evaluate("() => { const e = document.querySelector('#lBuoys'); e.checked = !e.checked; e.dispatchEvent(new Event('change', { bubbles: true })); }")
     await b.wait_for_timeout(300)
     check("The other window's own settings don't switch it off", await b.evaluate(stored) is True)
+    state = "() => JSON.parse(localStorage.getItem('sfc.state'))"
+    flip = "id => { const e = document.querySelector(id); e.checked = !e.checked; e.dispatchEvent(new Event('change', { bubbles: true })); return e.checked; }"
     if "Nothing was deleted" in said:
         await b.evaluate("document.querySelector('#hlogPat [data-act=show]').click()")
         await a.wait_for_timeout(900)
         said = await a.evaluate(words, "#hlogPat")
         check("Showing again reaches the first window", "Yellowtail" in said and await a.evaluate(stored) is False, said)
+
+    # settings changed in one window aren't put back by one that still has the old ones, also not when it follows Hide my stuff
+    was = await a.evaluate(state)
+    iso = await a.evaluate(flip, "#lIso")
+    fm = await a.evaluate(flip, "#lFm")
+    await a.evaluate("document.querySelector('#hideBtn').click()")
+    await b.wait_for_timeout(900)
+    now = await b.evaluate(state)
+    check("Following it leaves the first window's settings", (now["iso"], now["fm"], now["hide"]) == (iso, fm, True), {k: now.get(k) for k in ("iso", "fm", "hide")})
+    spots = await b.evaluate(flip, "#lSpots")
+    now = await b.evaluate(state)
+    check("A window writes only what was changed in it", (now["iso"], now["fm"], now["spots"], now["hide"]) == (iso, fm, spots, True), {k: now.get(k) for k in ("iso", "fm", "spots", "hide")})
+    check("Nothing else was lost from the settings", set(was) <= set(now), set(was) - set(now))
+    await a.evaluate("document.querySelector('#hideBtn').click()")
+    await b.wait_for_timeout(900)
+
+    # a form that was open: what it lists from the log and the spots goes, what was typed stays
+    log = [dict(CATCH, id="a1", species="Cabezon"), dict(CATCH, id="a2", obs=True, species="Conditions only", count=0, kept=None, after="Opaleye")]
+    for row in log:
+        await a.evaluate(LOG, row)
+    await b.evaluate("async () => { await sfcT.catchPlace.reload(); }")
+    await b.evaluate("sfcT.fastTap(33.2001, -117.9001)")
+    await settle(b)
+    await b.click("#lfMore")
+    await settle(b)
+    await b.fill("#lfNotes", "Typed here")
+    await b.evaluate("document.querySelector('#lfWays').hidden ? document.querySelector('#lfMove').click() : 0")
+    await b.evaluate("document.querySelector('#lfWays [data-way=spots]').click()")
+    seen = "() => [document.querySelector('#lfSpecies [data-g=recent]'), document.querySelector('#lfMineL'), document.querySelector('#lfPos')].map(e => e && e.checkVisibility() ? e.innerText : '').join(' ')"
+    said = await b.evaluate(seen)
+    check("The open form lists them while they show", "Cabezon" in said and said.count("Made-up Reef") == 2, said)
+    await a.evaluate("document.querySelector('#hideBtn').click()")
+    await b.wait_for_timeout(900)
+    said = await b.evaluate(seen)
+    check("Hidden: the open form lists no fish and no spots", "Cabezon" not in said and "Made-up Reef" not in said, said)
+    check("What was typed is still there", await b.is_visible("#logForm") and await b.input_value("#lfNotes") == "Typed here")
+    await b.click("#lfClose")
+    await a.evaluate("document.querySelector('#hideBtn').click()")
+    await b.wait_for_timeout(900)
+    await b.evaluate("document.querySelector('#hlogNoBite').click()")
+    await settle(b)
+    await b.evaluate("document.querySelector('#lfAfter [data-other]').click()")
+    await b.fill("#lfAfterOther", "Sargo")
+    chips = "() => [...document.querySelectorAll('#lfAfter button')].map(b => b.innerText.trim())"
+    said = await b.evaluate(chips)
+    check("The no-bite form lists them while they show", "Cabezon" in said and "Opaleye" in said, said)
+    await a.evaluate("document.querySelector('#hideBtn').click()")
+    await b.wait_for_timeout(900)
+    said = await b.evaluate(chips)
+    check("Hidden: the open no-bite form lists none of them", "Cabezon" not in said and "Opaleye" not in said and len(said) >= 5, said)
+    check("The fish typed there is still there", await b.is_visible("#lfAfterOther") and await b.input_value("#lfAfterOther") == "Sargo")
+    await b.click("#lfClose")
+    await a.evaluate("document.querySelector('#hideBtn').click()")
+    await b.wait_for_timeout(900)
+
+    # the question before another fish replaces a saved one
+    await edit(b)
+    await settle(b)
+    await b.locator('#lfSpecies [data-s="Dorado"]').first.click()
+    assert await save(b) and "cabezon" in (await b.inner_text("#lfAskT")).lower(), await b.inner_text("#lfAskT")
+    await a.evaluate("document.querySelector('#hideBtn').click()")
+    await b.wait_for_timeout(900)
+    said = await b.inner_text("#lfAsk") + await b.inner_text("#lfOldT")
+    check("Hidden: that question names no saved fish", "cabezon" not in said.lower() and "replace your saved catch with dorado" in said, said)
+    await settle(b)
+    await b.click("#lfClose")
+    await a.evaluate("document.querySelector('#hideBtn').click()")
+    await b.wait_for_timeout(900)
 
     # a question that was already up when the other window hid everything
     await pair(a, b)
@@ -511,7 +622,8 @@ async def main(options):
                                                 timezone_id="America/Los_Angeles")
             await context.route("**/*", serve)
             await context.add_init_script("""for (const [k,v] of Object.entries({
-                test: 1, ver: '9.9.9', portSet: 1, tipsSeen: 1, state: {port: 0, screen: 'day'}
+                test: 1, ver: '9.9.9', portSet: 1, tipsSeen: 1, state: {port: 0, screen: 'day'},
+                marks: [{id: 'm1', name: 'Made-up Reef', lat: 33.2, lon: -117.9, type: 'reef', t: '2026-09-01T15:00:00Z'}]
             })) localStorage.setItem('sfc.' + k, JSON.stringify(v));""")
             await exercise(context, options.picture)
             bad = []
