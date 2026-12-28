@@ -141,10 +141,10 @@ async def main():
         await see(pg, 32.40, -117.29, 12, 300); d = await tap(pg, 32.40, -117.29, 200); check("8_no_rough_number_in_an_uncertain_place", d[0] == "Depth uncertain" and not any(c.isdigit() for c in d[1]), d)
         pg.hold.set(); await pg.wait_for_timeout(1500); d = [await T(pg, "#rdDeep"), await pg.evaluate("document.querySelector('#rdDepth').innerText")]; check("8_nor_when_noaas_arrives", d[0] == "Depth uncertain" and "66" not in d[1], d); check("no_page_errors_rough", not pg.errs, pg.errs); await ctx.close()
 
-        # ---------- 6: the sixteen places on the map, a tap and the crosshair ----------
+        # ---------- 6: the fifteen places on the map, a tap and the crosshair ----------
         inn = lambda x: any(q["box"][0] <= x["lat"] <= q["box"][2] and q["box"][1] <= x["lon"] <= q["box"][3] for q in PLACES)
         ctx, pg = await page(state={"cross": True}); m = await pg.evaluate(MARKS); await pg.evaluate("sfcT.mapNow.fitBounds([[32.3, -120.5], [34.2, -117.2]], { animate: false }), 0"); await pg.wait_for_timeout(900); m = await pg.evaluate(MARKS)
-        check("6_sixteen_striped_places", m["paths"] == 16 and m["striped"] and m["taps"] == "none", m); check("6_no_words_when_zoomed_out", not m["labs"], m["labs"])
+        check("6_fifteen_striped_places", m["paths"] == 15 and m["striped"] and m["taps"] == "none", m); check("6_no_words_when_zoomed_out", not m["labs"], m["labs"])
         for q in PLACES:
             s, w, n, e = q["box"]; la, lo = (s + n) / 2, (w + e) / 2; await see(pg, la, lo, 12, 900); m = await pg.evaluate(MARKS); hud = await T(pg, "#hud"); d = await tap(pg, la, lo)
             check(f"6_on_the_map {q['name']}", m["onscreen"] >= 1 and any(x["t"] == "Depth uncertain" for x in m["labs"]) and not any(x["cut"] or x["over"] for x in m["labs"]), m)
@@ -160,6 +160,12 @@ async def main():
         await pg.evaluate("sfcT.layers.S.spots = true, sfcT.layers.apply()"); await see(pg, 32.0772, -118.2555, 13); d = await pg.evaluate("[...document.querySelectorAll('.leaflet-container .lbl')].map(e => e.innerText).filter(t => /Sixtymile/.test(t))"); p_ = await pg.evaluate("(() => { const p = sfcT.mapNow.latLngToContainerPoint([32.07703, -118.25552]), b = sfcT.mapNow.getContainer().getBoundingClientRect(); return [b.left + p.x, b.top + p.y]; })()"); await pg.touchscreen.tap(*p_); await pg.wait_for_timeout(700); c = await T(pg, "#readout"); check("6_a_named_spot_there_has_no_depth", d and not any("fm" in t for t in d) and "Sixtymile Bank" in c and "fm" not in c, [d, c]); await pg.evaluate("document.querySelector('#readout .x').click()")
         await see(pg, 32.0772, -118.2555, 13); l = await pg.evaluate("[...document.querySelectorAll('#spotList li')].map(e => e.textContent).filter(t => /Sixtymile|Osborn|Butterfly/.test(t))"); check("6_nor_in_the_list", len(l) == 3 and not any(("Sixtymile" in t or "Osborn" in t) and "fm" in t for t in l) and any("Butterfly" in t and "fm" in t for t in l), l)
         o = [33.35963, -119.0431]; await see(pg, *o, 13); d = await pg.evaluate("[...document.querySelectorAll('.leaflet-container .lbl')].map(e => e.innerText).filter(t => /Osborn/.test(t))"); p_ = await pg.evaluate("o => { const p = sfcT.mapNow.latLngToContainerPoint(o), b = sfcT.mapNow.getContainer().getBoundingClientRect(); return [b.left + p.x, b.top + p.y]; }", o); await pg.touchscreen.tap(*p_); await pg.wait_for_timeout(700); c = await T(pg, "#readout"); check("6_osborn_bank_has_no_depth_either", d and not any("fm" in t for t in d) and "Osborn Bank" in c and "fm" not in c and "uncertain" in c.lower(), [d, c]); await shot(pg, "osborn"); await pg.evaluate("document.querySelector('#readout .x').click()")
+        NAMES = "() => [...document.querySelectorAll('.leaflet-container .lbl')].filter(e => e.checkVisibility()).map(e => e.innerText)"   # zoomed out, the bank's name and the words both show, wherever it lies on the screen
+        await ctx.close(); ctx, pg = await page(state={"mode": "gray", "ov": "temp", "spots": True, "mpa": True})   # with the protected areas' outlines beside Osborn, which no label may cross
+        for n, (la, lo) in {"Osborn": o, "Sixtymile": (32.07703, -118.25552)}.items():
+            r = []   # (four places on the screen)
+            for a_, b_ in ((0, 0), (.05, 0), (-.05, .03), (.02, -.06)): await see(pg, la + a_, lo + b_, 11, 900); r.append(await pg.evaluate(NAMES))
+            check(f"6_zoomed_out_the_name_stays {n}", all(any(n in t for t in x) and "Depth uncertain" in x for x in r), r)
         # ---------- 1 and 6: a charted reef's depth in the Trip Plan comes from the rough chart ----------
         r = await pg.evaluate("sfcT.plan.charted().then(l => l.map(c => ({ lat: c.lat, lon: c.lon, dep: c.dep, own: c.rough, raw: sfcT.num.depthM(c.lat, c.lon) * 3.28084, now: SFCDepth.lowWaterFt(sfcT.num.depthM(c.lat, c.lon) * 3.28084, c.lat, c.lon) })))")
         rough_ = [x for x in r if x["own"] is not None]; high = [x for x in rough_ if x["now"] < x["raw"] - 1 and not inn(x)]; dbt = [x for x in rough_ if inn(x)]
