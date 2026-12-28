@@ -8010,16 +8010,19 @@ function chartReads(ll) {   // what the day's chart says at a place
   return o;
 }
 // Read from the chart kept on this phone while the site's newest was still on its way: read again when it comes, if the catch still has that place, time and reading
-let early = []; const readSig = c => JSON.stringify([c.sst, c.chl]);
+let early = []; const chartHad = c => copyOf({ sst: c.sst, chl: c.chl }), sameRead = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const chartPut = (c, was, now) => { const k = Object.keys(now).filter(k => sameRead(c[k], was[k]) && !sameRead(c[k], now[k])); for (const x of k) c[x] = now[x]; return k.length > 0; };   // each by itself: one changed or filled in meanwhile stays
 async function readAgain() {
   early = early.filter(r => Date.now() - r.at < 18e5); if (!early.length) return;
   let did = false, all = []; try { all = await DB.all(); } catch (err) { return; }
   for (const r of early) {
-    const mine = e => { const p = posOf(e); return p && e.cond && e.cond.live && !e.cond.pend && Math.abs(Date.parse(e.t) - r.when) < 6e4 && Math.abs(p.lat - r.ll.lat) < 1e-5 && Math.abs(p.lng - r.ll.lng) < 1e-5 && readSig(e.cond) === r.was; };
-    for (const e of all.filter(mine)) { const w = chartReads(r.ll); if (readSig({ ...e.cond, ...w }) === r.was) continue;
-      await DB.mend(e.id, x => { if (!mine(x)) return null; did = true; Object.assign(x.cond, w); return x; }).catch(err => console.warn('readings', err)); }
+    const mine = e => { const p = posOf(e); return p && e.cond && e.cond.live && !e.cond.pend && Math.abs(Date.parse(e.t) - r.when) < 6e4 && Math.abs(p.lat - r.ll.lat) < 1e-5 && Math.abs(p.lng - r.ll.lng) < 1e-5; }, w = chartReads(r.ll);
+    for (const e of all.filter(mine)) { if (!chartPut(copyOf(e.cond), r.was, w)) continue;
+      await DB.mend(e.id, x => { if (!mine(x) || !chartPut(x.cond, r.was, w)) return null; did = true; return x; }).catch(err => console.warn('readings', err)); }
   }
   if (!did) return; await loadCatches();
+  const f = form && !form.saving && form.entry, now = f && catches.find(c => c.id === f.id);   // an edit form open on it goes by what it has now
+  if (now && f.cond && f.t === now.t && hasPos(f) && sameWhere(f, now)) { f.cond = copyOf(now.cond); refreshCond(); }
   if (saved && !$('#savedCard').hidden) { const x = catches.find(c => c.id === saved.e.id); if (x) { Object.assign(saved.e, x); savedDraw(); } }
 }
 async function captureConditions(ll, when, read = {}) {   // read.raw: the readings as they come in; read.rest: the slow ones, which may still arrive after they've been given up on here
@@ -8032,7 +8035,7 @@ async function captureConditions(ll, when, read = {}) {   // read.raw: the readi
   const blocks = loadBlocks().catch(() => {}).then(() => { const bk = blockAt(ll); return bk ? { block: bk.id } : {}; });
   c.sun = sunPhase(ll.lat, ll.lng, when); const mo = moon(new Date(when)); c.moon = { name: mo.name, lit: Math.round(mo.lit * 100) };
   if (live) {   // satellite, radar and buoy readings only describe "now", so they're saved for catches logged within 6 hours
-    Object.assign(c, chartReads(ll)); if (chartDue) early.push({ at: Date.now(), ll, when, was: readSig(c) });
+    Object.assign(c, chartReads(ll)); if (chartDue) early.push({ at: Date.now(), ll, when, was: chartHad(c) });
     const c0 = (C || BC) && !bayAt(ll.lat, ll.lng) ? curAt(ll.lat, ll.lng, 'now') : null, cn = curDesc(c0); if (cn) { const cg = curGrid(c0); c.cur = { kn: +cn.kn.toFixed(2), dir: Math.round(cn.dir), word: cn.word, comp: cn.comp, at: cn.baja || !C ? new Date(Math.round(Date.now() / 36e5) * 36e5).toISOString().slice(0, 16) + 'Z' : (cg || C.G[0]).nowEnd }; if (cn.model) c.cur.model = true; if (cn.baja) c.cur.src = 'navy'; }   // (fixes-data: at, the hour of the grid it came from)
     const wv = nearestObs(ll, 'waveFt', 35, 'waveT'); if (wv) c.waves = { ft: wv.waveFt, s: wv.waveS, dir: wv.waveDir, at: wv.name, nm: +wv.nm.toFixed(0) };
     const wd = nearestObs(ll, 'windKn', 35, 'windT'); if (wd) c.wind = { kn: Math.round(wd.windKn), dir: wd.windDir, gust: wd.gustKn != null ? Math.round(wd.gustKn) : null, at: wd.name, nm: +wd.nm.toFixed(0) };
@@ -9026,7 +9029,7 @@ async function renderSpotMatch() {
   }
   const my = ++smSeq;
   const rows = await Promise.all(groups.map(async x => { const n = await spotNow(x.g); return { ...x, n, ...spotJudge(x.t, n) }; }));
-  if (my !== smSeq || !$('#logSpots')) return;   // a newer render won
+  if (my !== smSeq || S.hide || !$('#logSpots')) return;   // a newer render won, or they were hidden while the tides were on their way
   const rank = { go: 0, meh: 1, unk: 2, no: 3 };
   rows.sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.score - a.score || b.t.fish - a.t.fish || b.t.last.localeCompare(a.t.last));
   box.innerHTML = `<div class="patterns smatch"><div class="lbl2"><i class="ic ic-mark" aria-hidden="true"></i> Spot match${sp ? ` for ${esc(sp)}` : ''} · your spots against right now</div>
