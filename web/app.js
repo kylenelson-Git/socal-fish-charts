@@ -4468,11 +4468,8 @@ $('#port2').onchange = e => setPort(e.target.value);
 /* Plan's Spots (spec: "Six interface improvements", part 6; Kyle, Dec 23): a row is one big button that shows the spot on the map, and Go to beside it.
    A place in Mexican waters or a protected area never stands here without its note, and a closed or unconfirmed one says why and leaves Go to out.
    Run times are the straight line at the boat's own speed; a place inside a bay is farther by water, and says so. Tests: tools/test_spots_page.py */
-const areaRules = ll => {
-  const all = areasAt(ll), no = all.find(a => a.noTake);
-  return no ? [no, ...all.filter(a => a !== no && (!a.type || /closure/i.test(a.type)))] : all;   // where areas overlap each has a rule: no fishing makes a limited take moot, but not a closure's no entry
-};
-function spotNote(ll, off) {
+const areaRules = ll => { const all = areasAt(ll), no = all.find(a => a.noTake); return no ? [no, ...all.filter(a => /closure/i.test(a.type))] : all; };   // where areas overlap each has a rule: no fishing makes a limited take moot, but not a closure's no entry
+const spotNote = (ll, off) => {
   const notes = areaRules(ll).map(a => `Inside ${a.name}: ${a.rule}`);
   if (inGroundfishArea(ll)) {
     if (off && GEA_TARGETS.has(areaFish())) notes.unshift(off.why);
@@ -4481,7 +4478,7 @@ function spotNote(ll, off) {
   if (off) notes[0] = `${off.word} · ${notes[0] || off.why}`;
   if (inMexico(ll)) notes.push(MX_PERMIT);
   return notes.map(t => /[.!?]$/.test(t) ? t : t + '.');
-}
+};
 function spotWater(s, t, tt) {   // today's two maps meet in the strip blended by withBaja
   if (t == null || !BT || s.lat > BT.top) return '';
   const main = tt.chart(s.lat, s.lon) != null;
