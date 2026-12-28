@@ -2583,11 +2583,12 @@ function rdNote(spot) {
 }
 const rdTitle = (ll, spot, buoy) => spot ? emo(esc(spot.n)) : esc(buoy ? `Buoy ${buoy.id}` : gps(ll));
 const rdDeep = (ft, rough) => ft == null ? 'Depth —' : ft <= 0 ? (rough ? 'Maybe land' : 'On land') : `Depth ${rough ? '≈' : ''}${Math.round(ft).toLocaleString('en-US')} ft`;
-function farOf(ll) {   // from the boat while its position is fresh, else from the port; always says which
+function farOf(ll, tripPort = null) {   // a trip stop uses its departure; other taps use the fresh boat position or home port
+  if (tripPort) return `${nmBetween(L.latLng(tripPort.lat, tripPort.lon), ll).toFixed(1)} nm from ${tripPort.n}`;
   const boat = lastFix && Date.now() - lastFix.t < 120000, port = SP.ports[S.port], from = boat ? lastFix.ll : port ? L.latLng(port.lat, port.lon) : null;
   return from ? `${nmBetween(from, ll).toFixed(1)} nm from ${boat ? 'the boat' : 'port'}` : '';
 }
-function rdDist() { const el = $('#rdFar'); if (el && rdArgs) el.textContent = farOf(rdArgs[0]); }
+function rdDist() { const el = $('#rdFar'); if (el && rdArgs) el.textContent = farOf(rdArgs[0], rdArgs[3]); }
 let rdLand = false, rdSure = false, rdNear = false, rdHtml = '', rdOldHtml = '', rdWatHtml = '', rdColHtml = '', rdDepthZ = 0;
 function rdFresh() {   // the three numbers again: the forecast arrived, or its hour moved on
   const el = $('#rdNums'), ll = rdArgs && rdArgs[0]; if (!el || !ll || $('#readout').hidden) return;
@@ -2675,13 +2676,13 @@ const farOut = ll => {   // the zones' shapes have rough holes around the island
   return [[0, 0], [.017, 0], [-.017, 0], [0, .02], [0, -.02], [.012, .014], [.012, -.014], [-.012, .014], [-.012, -.014]].every(([a, b]) => zoneAt(L.latLng(ll.lat + a, ll.lng + b)) === null); };
 const farRow = ll => { const on = farOut(ll); return `<div id="rdZone" class="mxrow"${on ? '' : ' hidden'}>${on ? '<i class="ic ic-alert" aria-hidden="true"></i> <strong>Warnings not checked here</strong><span class="fine">: this is past the coastal forecast zones, and the app has no warnings for it. Check NOAA’s offshore forecast.</span>' : ''}</div>`; };
 const farAgain = () => { const z = $('#rdZone'); if (z && rdArgs && !$('#readout').hidden) z.outerHTML = farRow(rdArgs[0]); };   // the zones or the chart came in after the panel opened
-function showReadout(ll, spot = null, buoy = null) {
-  const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
+function showReadout(ll, spot = null, buoy = null, tripPort = null) {
+  const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0; baitClose(); rdArgs = [ll, spot, buoy, tripPort];   // same: an open panel drawn again (another fish picked), so the map stays put
   const pinOff = spot?.id && areaIssue(ll, areaFish());   // a built-in spot that's closed or unconfirmed gets no directions
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
   const t = tempBy(ll), [c] = paintedAt(chlNow, 'chl', ll);
-  const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
+  const port = tripPort || SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
   const ftNow = depthAt(ll), dCoarse = depth ? depth(ll.lat, ll.lng) : null, ftRough = dCoarse == null ? null : DL.lowWaterFt(dCoarse * 3.28084, ll.lat, ll.lng), unsure = depthDoubt(ll, ftNow !== undefined ? ftNow : ftRough);   // the rough chart comes from the same NOAA depths
   rdSure = ftNow != null && ftNow <= 0; rdLand = rdSure || (ftNow === undefined && dCoarse != null && dCoarse <= 0);   // sure: the survey says land, not only the rough chart
   const depthHtml = unsure ? DOUBT_SAY : ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">${DEPTH_FROM[depthFrom(ll)]}</span>`
@@ -2723,7 +2724,7 @@ function showReadout(ll, spot = null, buoy = null) {
   r.querySelector('#markIt').onclick = () => openSpotForm(ll, 'where you tapped', spot ? spot.s : '');
   if (!pinOff) r.querySelector('#goIt').onclick = () => startNav(ll, spot ? spot.s : (buoy ? `Buoy ${buoy.id}` : ''));
   r.querySelector('#copyIt').onclick = () => copy(`${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}  (${gps(ll)})`);
-  if (!pinOff) r.querySelector('#routeIt').onclick = () => { close(); startMeasure(); if (pp) addRoutePt(pp); addRoutePt(ll); };
+  if (!pinOff) r.querySelector('#routeIt').onclick = () => { close(); startMeasure(tripPort); if (pp) addRoutePt(pp); addRoutePt(ll); };
   r.querySelector('#logIt').onclick = () => { close(); openForm(ll, 'tap', null, false, true); };
   if (r.querySelector('#crewIt')) r.querySelector('#crewIt').onclick = () => { close(); crewTellCard(ll); };
   r.querySelector('#obsIt').onclick = () => { close(); openForm(ll, 'tap'); form.obs = true; formUI(); };
@@ -2815,7 +2816,7 @@ const legLabel = (a, b) => L.marker(L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng
   icon: L.divIcon({ className: '', html: `<div class="leg">${nmBetween(a, b).toFixed(1)} nm · ${brg3(bearing(a, b))}°T</div>`, iconSize: null }) });
 
 // ---------- route and ruler ----------
-let measuring = false, rpts = [], naming = false;
+let measuring = false, rpts = [], naming = false, routePort = null;
 const routeLines = L.layerGroup().addTo(map), routePts = L.layerGroup().addTo(map);
 let routes = keptOpen('routes', { get: () => routes, show: () => { drawSaved(); keptRows(renderMine); } });
 function routeLinesDraw() {
@@ -2836,27 +2837,30 @@ function routeDraw() {
   routeLinesDraw();
 }
 const routeNm = pts => { let d = 0; for (let i = 1; i < pts.length; i++) d += nmBetween(pts[i - 1], pts[i]); return d; };
+const routeStartsAt = point => rpts.length > 0 && nmBetween(rpts[0], point) <= .01;
 function routeBar() {
   if (naming) return;
   const n = rpts.length, d = routeNm(rpts);
-  $('#rbTotal').textContent = n < 2 ? (n ? 'Tap the next point' : 'Tap the chart to add points') : `${d.toFixed(1)} nm · ${fmtHM(d / S.speed)} · ${n - 1} leg${n > 2 ? 's' : ''}`;
+  const total = n < 2 ? (n ? 'Tap the next point' : 'Tap the chart to add points') : `${d.toFixed(1)} nm · ${fmtHM(d / S.speed)} · ${n - 1} leg${n > 2 ? 's' : ''}`;
+  const fromTripPort = routePort && routeStartsAt(L.latLng(routePort.lat, routePort.lon));
+  $('#rbTotal').textContent = total + (fromTripPort ? ` · Trip departure ${routePort.n}` : '');
   $('#rbSave').textContent = 'Save';
 }
 let nameOut = 0;   // when the keyboard was put away from a route's name: the tap on the chart that did it isn't a point (NAV-4)
 function addRoutePt(ll) { const inp = $('#rbName'); if (inp && (document.activeElement === inp || Date.now() - nameOut < 700)) { inp.blur(); return; } rpts.push(L.latLng(ll.lat, ll.lng)); routeDraw(); }
-function startMeasure() {
-  measuring = true; naming = false; rpts = []; routeDraw();
+function startMeasure(port = null) {
+  measuring = true; naming = false; rpts = []; routePort = port; routeDraw();
   $('#routebar').hidden = false; $('#btnRuler').classList.add('on'); $('#readout').hidden = true; $('#rbSpeed').value = S.speed;
 }
-function stopMeasure() { measuring = false; naming = false; rpts = []; routeDraw(); $('#routebar').hidden = true; $('#btnRuler').classList.remove('on'); }
+function stopMeasure() { measuring = false; naming = false; rpts = []; routePort = null; routeDraw(); $('#routebar').hidden = true; $('#btnRuler').classList.remove('on'); }
 // closing the ruler with a route on it that isn't saved: the route can come back, also over one begun since (NAV-5)
-function routeClose() { const was = rpts; stopMeasure(); routeBack(was); }
-function routeBack(was) { if (was.length > 1) toastUndo('Closed without saving the route.', () => { const now = rpts; startMeasure(); rpts = was; routeDraw(); routeBack(now); }); }
+function routeClose() { const was = rpts, port = routePort; stopMeasure(); routeBack(was, port); }
+function routeBack(was, port) { if (was.length > 1) toastUndo('Closed without saving the route.', () => { const now = rpts, nowPort = routePort; startMeasure(port); rpts = was; routeDraw(); routeBack(now, nowPort); }); }
 $('#btnRuler').onclick = () => { optShow(false); if (measuring) routeClose(); else startMeasure(); };
 $('#rbClose').onclick = routeClose;
 $('#rbUndo').onclick = () => { if (naming) { naming = false; routeBar(); return; } rpts.pop(); routeDraw(); };
-$('#rbHarbor').onclick = () => { const port = SP.ports[S.port]; if (!port) return; const pp = L.latLng(port.lat, port.lon);
-  if (!rpts.length || nmBetween(rpts[0], pp) > .01) { rpts.unshift(pp); routeDraw(); } toast(`Route starts at ${port.n}`); };
+$('#rbHarbor').onclick = () => { const port = routePort || SP.ports[S.port]; if (!port) return; const pp = L.latLng(port.lat, port.lon);
+  if (!routeStartsAt(pp)) { rpts.unshift(pp); routeDraw(); } toast(`Route starts at ${port.n}`); };
 $('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; save(); if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); } } e.target.value = S.speed; routeBar(); planTripUI(); };
 $('#rbSave').onclick = () => {
   if (rpts.length < 2) { toast('Add at least two points first.'); return; }
@@ -6604,9 +6608,10 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     }
   }
   if (held) { const was = $('#planOut').querySelector(held), at = was && drawn(was) ? was : on.matches('summary, [data-plan-spot], [data-plan-bk], [data-plan-skip]') ? $('#planOut summary') : null; if (at) at.focus({ preventScroll: true }); }   // folded away by a gale: the first row there is
-  $$('[data-plan-bk]').forEach(b => b.onclick = () => { const x = ((P.backups || []).find(q => q.k === b.dataset.planBk) || {}).s; if (!x) return; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
-  $$('[data-plan-spot]').forEach(b => b.onclick = () => { const x = P.spots[+b.dataset.planSpot]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
-  $$('[data-plan-skip]').forEach(b => b.onclick = () => { const x = P.skipped[+b.dataset.planSkip]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
+  const openPlanStop = x => { if (!x) return; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot, null, P.port === SP.ports[S.port] ? null : P.port); };
+  $$('[data-plan-bk]').forEach(b => b.onclick = () => openPlanStop((P.backups || []).find(q => q.k === b.dataset.planBk)?.s));
+  $$('[data-plan-spot]').forEach(b => b.onclick = () => openPlanStop(P.spots[+b.dataset.planSpot]));
+  $$('[data-plan-skip]').forEach(b => b.onclick = () => openPlanStop(P.skipped[+b.dataset.planSkip]));
   $('#planChange').onclick = openPlanForm;
   if ($('#planAgain')) $('#planAgain').onclick = () => makeAndShow();
   if (wxOn) $('#planWxBtn').onclick = () => { setSheet('closed'); windAt(P.from); };
