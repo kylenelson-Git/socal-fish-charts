@@ -74,7 +74,7 @@ The paid sign-in is not in any of these. It gets a check of its own (criterion 2
   the first build after step 3 of the plan is looked at: `Closed, but no private storage to save in` must be skipped, and the paid files still be there.
 - A merge's own run with the test gate in it. Nothing is merged on the day.
 
-## Last runs of rehearsal 1 (Dec 26, 2026)
+## Last runs of rehearsal 1
 
-Every scene has passed. After the last changes to the planned build files (how a setting nobody made is read) the scenes off, open, github, day and back ran again; closed and trouble last ran just before them, and those
-changes alter nothing once the switch is `0`. The whole is run once more when the patch is applied for real.
+Dec 27, 2026 (Pacific): all seven scenes in one run, all passed, with the saves that carry the last past days, kelp and scores and with the watcher that looks at the copy's own age. One small change to `watch.py` came
+after it (closed, storage unreadable and two failed saves: it names the copy, not the site); `tools/test_data_watch.py` covers that. The whole is run once more when the patch is applied for real.
