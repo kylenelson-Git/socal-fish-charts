@@ -294,6 +294,11 @@ async def main():
             async def newer(route): r = await route.fetch(); j = await r.json(); j["built"] = "2026-12-11T20:14:00Z"; await route.fulfill(status=200, content_type='application/json', body=json.dumps(j))
             await pg.route("**/data/app.json", newer); f = await pg.evaluate("sfcT.ahead.refresh()"); s = await st(pg, 600); check("a_new_chart_keeps_the_predicted_day", f["fresh"] and s["tDay"].startswith("Sun noon–4") and s["note"].startswith("Predicted surface, Sun") and not s["dif"] and abs(await pg.evaluate("sfcT.temp(32.95, -117.75)") - a) < .01, [f, s["tDay"], s["dif"]])
             await open_shelf(pg); await pg.click("#wbShelf .days button:has-text('Latest')"); s = await st(pg); check("and_latest_is_the_new_chart", s["tDay"].startswith("Latest") and not s["note"], s["tDay"]); await close(ctx, "chart", errs)
+            # one that can't be drawn: today's chart stays under the predicted map, which stays on
+            ctx, pg, errs = await page(state={"cur": "now"}); await pick(pg, DAYS[1], "pm"); a = await pg.evaluate("[sfcT.temp(32.95, -117.75), sfcT.D.built]")
+            async def torn(route): r = await route.fetch(); j = await r.json(); j["built"] = "2026-12-11T20:14:00Z"; j["contFm"] = [{"label": 50, "lines": None}]; await route.fulfill(status=200, content_type='application/json', body=json.dumps(j))
+            await pg.route("**/data/app.json", torn); f = await pg.evaluate("sfcT.ahead.refresh()"); s = await st(pg, 600); b = await pg.evaluate("[sfcT.temp(32.95, -117.75), sfcT.D.built]")
+            check("a_chart_that_cannot_be_drawn_leaves_the_predicted_day", not (f or {}).get("fresh") and s["tDay"].startswith("Sun noon–4") and s["note"].startswith("Predicted surface, Sun") and b[1] == a[1] and abs(b[0] - a[0]) < .01, [f, s["tDay"], a, b]); await ctx.close()
 
         async def going():
             ctx, pg, errs = await page(state={"cur": "now"}); await pick(pg, DAYS[1], "am"); await pg.evaluate("sfcT.ahead.nav(32.95, -117.75)"); s = await st(pg, 600); check("go_to_shows_todays_map", "redict" not in s["stamp"] and not s["note"] and await pg.evaluate("sfcT.ahead.on_screen()") is None, [s["stamp"], s["note"]])
