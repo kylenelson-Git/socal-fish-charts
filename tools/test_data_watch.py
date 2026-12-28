@@ -26,6 +26,12 @@ NOW = dt.datetime(2026, 12, 24, 3, 15, tzinfo=dt.timezone.utc)
 ago = lambda h, now=NOW: (now - dt.timedelta(hours=h)).strftime('%Y-%m-%dT%H:%MZ')
 day_ago = lambda h: (NOW - dt.timedelta(hours=h)).strftime('%Y-%m-%d')
 
+def counts(now, days=0, stale=(), built=1, **more):
+    """landings.json: built `built` hours ago, its newest count `days` days back (San Diego's day), the sites in `stale` not read."""
+    d = lambda n: (now.astimezone(watch.LA).date() - dt.timedelta(days=n)).isoformat()
+    return {'v': 1, 'built': (now - dt.timedelta(hours=built)).isoformat(timespec='seconds'), 'srcs': [{'id': i, 'name': i, **({'stale': True} if i in stale else {})} for i in ('sd', 'socal')],
+            'trips': [{'d': d(days + n), 'l': 'x', 'b': 'A boat', 't': '', 'a': 20, 'f': []} for n in (1, 0, 2)], **more}
+
 def good(now=NOW):
     """What the live site publishes on an ordinary evening (shapes as on Dec 24, 2026)."""
     a = lambda h: ago(h, now)
@@ -42,6 +48,7 @@ def good(now=NOW):
                                        {'name': 'model 50 ft', 'model': True, 'depthFt': 50, 'run': run, 'nowEnd': a(3)}]},
         'now': {'v': 1, 'built': a(.6), 'stations': [{'id': str(i), **({'waveT': a(1.5)} if i < 21 else {}), **({'windT': a(1)} if i > 5 else {}), 'waterT': a(1)} for i in range(24)]
                 + [{'id': 'dead', 'waveT': a(90), 'windT': a(90), 'waterT': a(90)}]},
+        'landings': counts(now),
         'kelp': {'v': 1, 'built': a(64)}}
 
 def bad(f, now=NOW): return set(watch.assess(now, f)[0])
@@ -93,6 +100,23 @@ edge('buoy and shore readings', 'buoys', 6, S('buoys'))
 edge('the hurricane check', 'storms', 6, S('storms'))
 edge('the bait report', 'bait', 24, S('bait'))
 edge('the fish counts', 'counts', 24, S('landings'))
+BOTH = ('sd', 'socal')
+def fish(now=NOW, **kw): return {**good(now), 'landings': counts(now, **kw)}
+pt = lambda d, h, m=0: dt.datetime(2026, 12, d, h, m, tzinfo=watch.LA).astimezone(dt.timezone.utc)
+# the night it was missed: both sites refused from Sat Dec 26, 7:30 PM, while each build stamped the file as new
+for t, days, want in ((pt(26, 21), 0, False), (pt(27, 23), 1, False), (pt(28, 1), 2, True), (pt(29, 9), 3, True)):
+    got = watch.assess(t, fish(t, days=days, stale=BOTH)); check(f'B. fish counts, both sites refusing: {"speaks" if want else "quiet"} on {watch.say(t)}', set(got[0]) == ({'counts'} if want else set()), got[0])
+    if want: check('B. and it counts from the end of the newest day with counts', got[0]['counts'] == pt(26, 23, 59) and got[2]['counts'][0] == 'refused' and 'counts' not in got[1], got)
+f = fish(days=2, stale=('sd',)); check('B. fish counts: one site refusing while the other works is quiet', bad(f) == set(), bad(f))
+f = fish(days=3); check('B. fish counts: both sites answer and boats stayed in for two days: quiet', bad(f) == set() and 'counts' in two(NOW, f)[1], bad(f))
+f = fish(days=6); got = watch.assess(NOW, f); check('B. fish counts: both sites answer but nothing is newer than six days: speaks', set(got[0]) == {'counts'} and got[2]['counts'][0] == 'stalled', got)
+for kw in (dict(days=9, stale=BOTH), dict(days=9, built=200), dict(days=0, built=30)):
+    f = fish(paused=True, **kw); f['stamps']['feeds']['landings'] = ago(kw.get('built', 1)); b, ok = two(NOW, f)
+    check(f'B. fish counts paused on purpose: quiet, and not called working either ({kw})', b == {} and 'counts' not in ok, (b, 'counts' in ok))
+f = fish(paused=True); f['landings'].update(trips=[], srcs=[]); f['stamps']['feeds']['landings'] = ago(300)
+check('B. paused with no counts to carry: quiet', bad(f) == set(), bad(f))
+del f['stamps']['feeds']['landings']
+check('B. paused with no counts to carry and no time in the stamp: quiet', bad(f) == set(), bad(f))
 f = good(); f['stamps']['feeds']['baja'] = day_ago(100)
 check('B. Baja: a newest day over 72 hours old speaks', bad(f) == {'baja'}, bad(f))
 f = good(); f['stamps']['feeds']['baja'] = '2026-12-21'   # noon UTC on the 21st: 63 hours
@@ -182,6 +206,10 @@ check('D1d. no full build either: the list isn\'t blamed', b == {} and 'list' no
 f = good(); f['stamps'] = None
 b, ok = two(NOW, f)
 check('D2. the stamp file unreadable after every try: the site is the problem', set(b) == {'site'} and ok == set(), (b, ok))
+for x in (None, [], {}, {'srcs': 'x', 'trips': 'y'}, {'srcs': [], 'trips': [7, {'d': 5}, {'d': '2026-99-99'}, {'d': '2027-12-24'}]}, {'srcs': [{'stale': True}], 'trips': []}):
+    f = good(); f['landings'] = x; f['stamps']['feeds']['landings'] = ago(30); b, ok = two(NOW, f)
+    f['stamps']['feeds']['landings'] = ago(1); b2, ok2 = two(NOW, f)
+    check(f'D2b. a fish count file that can\'t be read says nothing either way when its age can\'t settle it: {x}', b2 == {} and 'counts' not in ok2 and (b == {} if not x else set(b) == {'counts'}), (b, b2))
 f = good(); f['stamps']['feeds'].update(wind='soon', storms=ago(-9), bait=7); f['status']['feeds']['m_mur']['good'] = None; f['currents']['grids'][0]['nowEnd'] = 'x'
 b, ok = two(NOW, f)
 check('D3. a time that can\'t be read, or is hours ahead, is not a problem and not working', b == {} and not ok & {'wind', 'storms', 'bait', 'blend', 'radar2'}, (b, ok))
@@ -358,6 +386,13 @@ check('G10d. both missing outright: it says the model and the forecast went too'
 check('G11. one out: the others fill in', 'fill in' in watch.words(['radar6'], {'radar6': both['radar6']}, NOW))
 f = good(); f['status']['feeds']['m_mur']['last'] = ago(90); b, ok, how = watch.assess(NOW, f); b_ = watch.words(['blend'], b, NOW, how)
 check('G12. it downloads but holds nothing new: said that way, with no date for a copy running out', 'hold nothing newer than' in b_ and 'If nothing new comes by' not in b_ and 'ran out' not in b_, b_)
+for kw, word in ((dict(days=2, stale=BOTH), 'Neither count site could be read'), (dict(days=6), 'answer')):
+    b, ok, how = watch.assess(NOW, fish(**kw)); b_, t_ = watch.words(['counts'], b, NOW, how), watch.title(['counts'], b, how); day = f"{b['counts'].astimezone(watch.LA):%a %b} {b['counts'].astimezone(watch.LA).day}"
+    check(f'G12c. fish counts, {how["counts"][0]}: which day the newest counts are from, and no made-up clock time or date they run out', word in b_ and f'from {day}' in b_ and t_.endswith(day) and '11:59' not in b_ and 'If nothing new comes by' not in b_ and 'ran out' not in b_, (t_, b_))
+hub = Hub(); t0, t1 = pt(28, 1), pt(28, 2, 15); rc, out = turn(hub, t0, fish(t0, days=2, stale=BOTH), lambda: (t1, fish(t1, days=2, stale=BOTH)))
+check('G12d. from the check to the message: one issue about the counts', rc == 0 and [m[0] for m in hub.mail] == ['new'] and 'fish counts' in hub.issues[0]['title'], (rc, hub.mail))
+t2 = pt(28, 5); turn(hub, t2, fish(t2, days=2, paused=True), lambda: (t2, fish(t2, days=2, paused=True)))
+check('G12e. paused after the message: nothing more is said, and it isn\'t called working again', len(hub.mail) == 1 and 'Working again' not in hub.issues[0]['body'], hub.mail)
 f = good(); few(f, 'waveT', 2); b, ok, how = watch.assess(NOW, f)
 check('G13. few buoys: the title and the text say few, not missing', 'few' in watch.title(['buoys'], b, how) and '2 with waves' in watch.words(['buoys'], b, NOW, how) and 'missing' not in watch.title(['buoys'], b, how), (watch.title(['buoys'], b, how)))
 check('G13b. few buoys: it says one more message can follow', 'unless' in watch.words(['buoys'], b, NOW, how) and 'unless' not in watch.words(['wind'], {'wind': NOW}, NOW))
@@ -413,7 +448,7 @@ def getter(url, **kw):
     asked.append(url); how_asked.append(kw); n = re.search(r'/data/(\w+)\.json', url).group(1); return 200, json.dumps(good()[n]).encode()
 files = watch.fetch('https://example.test/app/', getter, NOW)
 check('H6b. one short try each, so a site that hangs can\'t use up the run', all(k == {'tries': 1, 'timeout': 20} for k in how_asked), how_asked)
-check('H6. it reads five files from our own site and nothing else', sorted(re.search(r'/data/(\w+)\.json', u).group(1) for u in asked) == ['currents', 'kelp', 'now', 'stamps', 'status'] and all(u.startswith('https://example.test/app/data/') for u in asked), asked)
+check('H6. it reads six files from our own site and nothing else', sorted(re.search(r'/data/(\w+)\.json', u).group(1) for u in asked) == ['currents', 'kelp', 'landings', 'now', 'stamps', 'status'] and all(u.startswith('https://example.test/app/data/') for u in asked), asked)
 check('H7. and they come through whole', files == good(), files)
 gone = []
 files = watch.fetch('https://example.test/app/', lambda u, **kw: (gone.append(u), (None, b''))[1], NOW, pause=lambda s: None)
