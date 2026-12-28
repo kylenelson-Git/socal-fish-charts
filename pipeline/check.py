@@ -351,6 +351,17 @@ def restore_wind(path):
     return src, d["built"]
 
 
+def wind_reads(w, n, decode):
+    """The forecast's wind part as the phone reads it: eight numbers a place, none blank, each place in a group that has winds, 73 hours of four real numbers a group."""
+    import math
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    try:
+        G, grp, W, gq = decode(w["g"]), decode(w["grp"]), w["w"], w.get("gq", .01)
+        return (len(G) == n * 8 and 128 not in G and len(grp) == n and all(x <= min(len(W), 127) for x in grp) and num(gq) and 0 < gq <= 1
+                and all(len(a) == 73 and all(len(r) == 4 and all(num(x) for x in r) for r in a) for a in W))
+    except Exception: return False  # noqa: BLE001
+
+
 def check_curfc(d, live=False):
     """The current forecast: the pieces per radar cell, and its own two-week score. Too old to use is a failure for a new build
     and for the live copy alike (the app stops using a forecast 72 hours past its start)."""
@@ -364,15 +375,18 @@ def check_curfc(d, live=False):
     grids = d.get("grids") or []
     if not grids or sum(g.get("cells", 0) for g in grids) < 300: p.append("too few cells with a forecast")
     for g in grids:
-        try: n = len(decode(g["p"]))
-        except Exception: n = -1  # noqa: BLE001
-        if n != g.get("nx", 0) * g.get("ny", 0) * 26: p.append(f"{g.get('name')}: the cell data is the wrong size")
+        n = g.get("nx", 0) * g.get("ny", 0)   # (from here on, what the phone's setFc would drop the whole grid for)
+        try: P = decode(g["p"])
+        except Exception: P = b""  # noqa: BLE001
+        wet = [P[i:i + 26] for i in range(0, len(P), 26) if P[i] != 128]
+        if len(P) != n * 26: p.append(f"{g.get('name')}: the cell data is the wrong size")
+        elif any(128 in c for c in wet) or len(wet) != g.get("cells", len(wet)): p.append(f"{g.get('name')}: the cell data has places half filled or miscounted")
         if "ago" in g:   # hours each place had been silent at the start: the app carries the current to the hour it is only where it can read them
             try: ago = decode(g["ago"])
             except Exception: ago = b""  # noqa: BLE001
             if len(ago) != g.get("nx", 0) * g.get("ny", 0) or any(x > 127 for x in ago): p.append(f"{g.get('name')}: the hours each place had been silent can't be read")
         w = g.get("wind")
-        if w and (len(base64.b64decode(w["g"])) != g["nx"] * g["ny"] * 8 or len(base64.b64decode(w["grp"])) != g["nx"] * g["ny"] or any(len(x) != 73 for x in w["w"])): p.append("the wind part is the wrong size")
+        if w and not wind_reads(w, n, decode): p.append("the wind part is the wrong size or can't be read")
     sc = (d.get("score") or {}).get("near") or {}
     if not all(str(L) in sc and 50 <= sc[str(L)].get("dir", 0) <= 100 for L in (6, 12, 24)): p.append("no two-week score near shore")
     elif sc["12"]["dir"] < 70: p.append(f"it called the way the water runs right only {sc['12']['dir']}% of the time 12 hours out: not good enough to show")

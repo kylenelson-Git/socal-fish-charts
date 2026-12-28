@@ -2275,9 +2275,10 @@ async function loadCurrentsNow() {
   try { const c = await sea('currents', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); setCurrents(c); }
   catch (e) { refreshRadarAge(); }   // the forecast is its own file: it's still asked for, and shows without the readings
   if (C) { $('#curBox').hidden = false; $('#curLayers').hidden = false; }
-  try { setFc(await sea('curfc', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null)); } catch (e) { /* no forecast this time: the readings stand alone */ }
+  try { setFc(await sea('curfc', { cache: 'no-cache' }).then(r => { if (r.status >= 500) throw new Error(r.status); return r.ok ? r.json() : null; })); } catch (e) { /* no answer: what came before stays, as long as its hours last */ }
+  if (!FC && curSel && curSel.k === 'fc') curSel = curRead = null;
   const had = map.hasLayer(curL); apply(); if (had) curL.redraw();
-  legend(); refreshTappedCurrent(); refreshPlanWarnings();
+  legend(); wbUI(); shelfUI(); refreshTappedCurrent(); refreshPlanWarnings();
   renderCurrent(); renderSpots(); renderNow(); if (!$('#p-log').hidden) renderSpotMatch();
 }
 function renderCurrent() {
@@ -2856,7 +2857,7 @@ let rdLand = false, rdSure = false, rdNear = false, rdHtml = '', rdOldHtml = '',
 function redrawChartReadout() {
   if (!rdArgs || $('#readout').hidden) return;
   const [ll, spot, buoy] = rdArgs;
-  showReadout(ll, spot, buoy && D ? D.buoys.find(b => b.id === buoy.id) : buoy);
+  rdAgain([ll, spot, buoy && D ? D.buoys.find(b => b.id === buoy.id) : buoy]);
 }
 function rdFresh() {   // the three numbers again: the forecast arrived, or its hour moved on
   const el = $('#rdNums'), ll = rdArgs && rdArgs[0]; if (!el || !ll || $('#readout').hidden) return;
@@ -2866,7 +2867,11 @@ function rdFresh() {   // the three numbers again: the forecast arrived, or its 
   const o = $('#rdColor'), col = rdColorOf(ll); if (o && col !== rdColHtml) { o.innerHTML = rdColHtml = col; const no = col === 'cloud or no reading'; o.classList.toggle('xr', no); o.previousElementSibling.classList.toggle('xr', no); }
   lineSet();
 }
-function rdAgain() { const r = $('#readout'), at = r.contains(document.activeElement) && document.activeElement.id; if (!rdArgs || r.hidden) return; showReadout(...rdArgs); const e = at && document.getElementById(at); if (e) e.focus({ preventScroll: true }); }   // all of an open panel again: a predicted map came or went under it
+function rdAgain(args = rdArgs) {   // all of an open panel again (a newer chart, or a predicted map that came or went under it), with the keyboard where it was
+  const r = $('#readout'), a = document.activeElement, was = r.contains(a) ? a : null; if (!args || r.hidden) return;
+  const at = was && (was.id ? `#${was.id}` : was.closest('#rdCur .hrday') ? was.dataset.hrday ? `#rdCur [data-hrday="${was.dataset.hrday}"]` : '#rdCur .hrbars' : null);
+  showReadout(...args); const e = at && document.querySelector(at); if (e) e.focus({ preventScroll: true });
+}
 setInterval(() => { if (!$('#readout').hidden) { rdDist(); rdFresh(); } }, 15000);
 const wxEnded = () => !!W && W.T[W.T.length - 1] < Date.now() - 3 * 36e5;   // the forecast saved on this phone doesn't reach now, whatever hour is picked
 // The temperature at a place. Close in, the color can run up to a mile past the last reading to reach the real shoreline; a tap there gives that nearest reading,
@@ -4690,8 +4695,11 @@ async function shelf(of) {   // one at a time; the days that need a file show on
 // With a course running, the currents' open days never lie on the boat: the map moves, and goes out if it must, so the boat and the target it showed stand in the open part.
 // Closing them puts it back. A map someone has moved since is left alone, and so is one that showed neither under them.
 let shelfView = null;   // { at: the view the days left, was: the one from before they moved it }
+const shelfSame = v => v.z === map.getZoom() && map.latLngToContainerPoint(v.c).distanceTo(map.latLngToContainerPoint(map.getCenter())) < 3;
+let shelfT = 0; map.on('resize', () => { clearTimeout(shelfT); shelfT = setTimeout(() => {   // the phone turned: from the view they found, for the new shape
+  const v = shelfView; if (!v || !shelfSame(v.at)) return; if (v.was) map.setView(v.was.c, v.was.z, { animate: false }); shelfView = null; shelfCourse(); }, 150); });
 function shelfCourse() {
-  const view = () => ({ c: map.getCenter(), z: map.getZoom() }), same = v => v.z === map.getZoom() && map.latLngToContainerPoint(v.c).distanceTo(map.latLngToContainerPoint(map.getCenter())) < 3;
+  const view = () => ({ c: map.getCenter(), z: map.getZoom() }), same = shelfSame;
   if (!CFG.hourBars || shelfOf !== 'cur' || !navTo || !navFix || !$('#wbShelf').getClientRects().length) {   // (Go To's big panel puts the days away without closing them)
     const v = shelfView; shelfView = null; if (v && v.was && navTo && same(v.at)) map.setView(v.was.c, v.was.z, { animate: false }); return; }
   if (!shelfView) shelfView = { at: view(), was: null }; else if (!same(shelfView.at)) return;
@@ -4727,8 +4735,13 @@ function curNowIs(read = curRead) {
   return { word: !day || day === laDay(new Date()) ? 'Now' : 'Latest', two: day ? lab(day) : 'No radar', day };
 }
 function hourRow() { const today = laDay(new Date()), at = curDayNow() || today, hs = at === today ? [null, ...curHours(today)] : curHours(at); return [hs, hs.indexOf(curSel ? curSel.t : null)]; }   // null: Now
+let hrHeld = false, hrLate = false;   // a thumb held on the slider: the shelf is drawn again once it's let go, or the slide would end there
+const hrFree = () => { if (!hrHeld) return; hrHeld = false; if (hrLate) { hrLate = false; shelfUI(); } };
+for (const e of ['pointerdown', 'touchstart']) $('#wbShelf').addEventListener(e, x => { if (x.target.id === 'hrSlide') hrHeld = true; }, { passive: true });
+for (const e of ['pointerup', 'pointercancel', 'touchend', 'touchcancel', 'change']) window.addEventListener(e, hrFree, true); window.addEventListener('blur', e => { if (e.target === window) hrFree(); });
 function shelfUI() {
   const el = $('#wbShelf'), of = shelfOf; el.hidden = !of; $('#tempsDay').setAttribute('aria-expanded', of === 'temps'); $('#curDay').setAttribute('aria-expanded', of === 'cur'); if (!of) return;
+  if (hrHeld && of === 'cur' && $('#hrSlide')) { hrLate = true; return; }
   el.dataset.of = of; el.setAttribute('aria-label', of === 'temps' ? 'Pick the day for water temperature' : 'Pick the day and hour for currents');
   const btn = (iso, name, on, two) => `<button type="button" data-day="${iso || ''}" class="${on ? 'on' : ''}" aria-pressed="${on}">${name}<small>${esc(two || lab(iso || tempsDayLatest()))}</small></button>`, row = (h, b, x = '') => b.length ? `<h6>${h}</h6><div class="days ${x}">${b.join('')}</div>` : '';
   let html;
@@ -7393,7 +7406,7 @@ $('#autoBack').onclick = () => { $('#backTime').value=''; planBoatUI(); if (last
 $('#planCurrents').onclick = () => {
   sheet(false);
   homeHook('show','map');
-  curSel = curRead = null;
+  dayPick++; curSel = curRead = null;
   S.curDepth = 0;
   S.cur = S.curLast = 'now';
   if (S.mode==='wind') S.wxCur=true;
@@ -13432,7 +13445,7 @@ function chartNew(c) {   // the site's answer (or the saved copy the phone gave 
     const ah = aSel, ahead = () => { if (ah && tempsOn() && S.ov === 'temp') setAhead(ah.day, ah.part); }; aheadLeave(); daysDrop(); const n = waterN; if (chartWater(a) !== chartWater(was)) waterN++;
     try { chartDraw(a); } catch (e) { chartOkAt = okWas; chartDue = dueWas; waterN = n; S.ov = ovWas; ovBack = backWas; chartDraw(was); ahead(); shelfAgain(); dayUI(); throw e; }   // it couldn't be drawn: the one that was up stays
     ahead(); shelfAgain();   // a predicted map stays on: it isn't from the chart
-    if (rdArgs && !$('#readout').hidden) { const [ll, spot, b] = rdArgs; showReadout(ll, spot, b && (D.buoys.find(y => y.id === b.id) || b)); }   // an open spot card answers for the chart that's up
+    if (rdArgs && !$('#readout').hidden) { const [ll, spot, b] = rdArgs; rdAgain([ll, spot, b && (D.buoys.find(y => y.id === b.id) || b)]); }   // an open spot card answers for the chart that's up
     if (!$('#p-log').hidden) renderSpotMatch(); for (const f of waterSubs) try { f(); } catch (e) { console.error(e); }
     refreshPlanWarnings();   // a plan says it was ranked on the water before
     if (form && !form.saving) refreshCond(); if (early.length) { readAgain(); setTimeout(readAgain, 15000); }   // (and once more, for a form that was being saved just now)
@@ -13496,7 +13509,7 @@ let displayedRadar = '';
 function refreshRadarAge() {
   if (document.hidden) return;
   hourTurn();
-  if (!D) { if (loadBad || alertsAsked) { stormsExpire(); renderAlerts(); } return; }   // the warnings still start and end
+  if (!D) { if (loadBad || alertsAsked) { stormsExpire(); renderAlerts(); } if (!C && !FC) return; }   // no chart: the warnings still start and end, and the currents go by the clock
   curTick(); aheadTick();
   const signature = radarSignature() + (curSel ? curSel.t : '') + (CFG.hourBars || estOf().length ? nowHour() : '') + !!curRead;   // Now's place on the slider, a tapped place's hours and carried arrows move on with the hour
   if (signature !== displayedRadar) {
@@ -13505,6 +13518,7 @@ function refreshRadarAge() {
     if (map.hasLayer(curL)) curL.redraw();
     wbUI(); shelfUI(); legend(); hud();
   }
+  if (!D) return;
   const look = tempsLook(), said = look ? look.words + look.why + (colorLook() || {}).days : '';   // midnight, or a signal lost or back: every screen says the new age at once
   if (said !== displayedLook) { displayedLook = said; paintStamp(); dayUI(); spotsNote(); }
   if (stormsExpire()) renderAlerts();

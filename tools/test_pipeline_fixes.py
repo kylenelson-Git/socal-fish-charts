@@ -707,6 +707,13 @@ word = j["grids"][0]["ago"]   # Python skips a character outside the alphabet; t
 check("13e nor one the phone can't read, though Python can", bad(word[:4] + "*" + word[4:]) and bad(word[:4] + "-_" + word[4:]) and bad(word + "=" * 4) and bad(word[:4] + "\u00a0" + word[4:]))
 the_p = j["grids"][0]["p"]; stray = CK.check_curfc({**j, "grids": [{**j["grids"][0], "p": the_p[:4] + "*" + the_p[4:]}]})
 check("13f the forecast's own numbers the same", any("cell data" in x for x in stray) and not any("cell data" in x for x in CK.check_curfc(j)), stray)
+# what the phone's setFc drops a grid for, the check refuses (review, Dec 28, 2026)
+g0 = j["grids"][0]; N = g0["nx"] * g0["ny"]; B = lambda a: base64.b64encode(bytes(a)).decode(); wind = {"g": B([1] * (N * 8)), "grp": B([1] * N), "gq": .01, "w": [[[1.0, 2.0, 3.0, 4.0]] * 73]}
+said = lambda **k: [x for x in CK.check_curfc({**j, "grids": [{**g0, "wind": wind, **k}]}) if "wind" in x or "cell data" in x]; okp = bytearray(base64.b64decode(the_p)); c0 = next(i for i in range(N) if okp[i * 26] != 128); holed = bytearray(okp); holed[c0 * 26 + 5] = 128
+check("13g a good wind part passes", not said(), said())
+for name, w in {"a stray character in g": {"g": wind["g"][:4] + "*" + wind["g"][4:]}, "one in grp": {"grp": wind["grp"][:4] + "*" + wind["grp"][4:]}, "a blank number": {"g": B([128] + [1] * (N * 8 - 1))}, "a group there is no wind for": {"grp": B([2] + [1] * (N - 1))}, "a null wind": {"w": [[[1.0, 2.0, None, 4.0]] * 73]}, "a short row": {"w": [[[1.0, 2.0]] * 73]}, "no scale": {"gq": 0}}.items():
+    check(f"13g a wind part with {name} doesn't", bool(said(wind={**wind, **w})), said(wind={**wind, **w}))
+check("13h a place with half its numbers doesn't pass, nor a wrong count of places", bool(said(p=B(holed))) and bool(said(cells=g0["cells"] + 1)), [said(p=B(holed)), said(cells=g0["cells"] + 1)])
 
 print(f"\n{passes} passed, {len(fails)} failed")
 if fails: print("FAILED: " + "; ".join(fails)); sys.exit(1)

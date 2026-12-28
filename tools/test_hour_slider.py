@@ -15,7 +15,7 @@ def check(name, ok, info=None):
     global passes
     if ok: passes += 1; print(f"PASS {name}", flush=True)
     else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
-STATE = """(() => { const $ = s => document.querySelector(s), txt = s => $(s) ? $(s).textContent.replace(/\\s+/g, ' ').trim() : null, box = e => { const r = e.getBoundingClientRect(); return r.width ? [r.left, r.top, r.right, r.bottom].map(v => Math.round(v * 10) / 10) : null; }, el = $('#hrSlide'), shelf = $('#wbShelf'), c = sfcT.layers.reading(33.2, -118.9).cur;
+STATE = """(() => { const $ = s => document.querySelector(s), txt = s => $(s) ? $(s).textContent.replace(/\\s+/g, ' ').trim() : null, box = e => { const r = e.getBoundingClientRect(); return r.width ? [r.left, r.top, r.right, r.bottom].map(v => Math.round(v * 10) / 10) : null; }, el = $('#hrSlide'), shelf = $('#wbShelf'), c = sfcT.D && sfcT.layers.reading(33.2, -118.9).cur;
   const parts = shelf.hidden ? [] : [...shelf.querySelectorAll('button, .hrname, .hrmarks i')].filter(e => box(e)), over = ['#tools button', '#views', '#stamp', '#brandHome', '#btnFc', '#wbC', '#wbT', '#low'].flatMap(q => [...document.querySelectorAll(q)]).map(e => [e.id || e.textContent.slice(0, 20), box(e)]).filter(x => x[1]), S = box(shelf);
   return { open: !shelf.hidden, name: txt('#wbShelf .hr [role=status]'), s: el && box(el) ? { v: +el.value, min: +el.min, max: +el.max, label: el.getAttribute('aria-label'), text: el.getAttribute('aria-valuetext'), b: box(el), from: el.style.getPropertyValue('--a'), to: el.style.getPropertyValue('--b') } : null, there: !!el,
     btn: [...document.querySelectorAll('#wbShelf .hr button')].map(e => ({ off: e.disabled, b: box(e) })), marks: [...document.querySelectorAll('#wbShelf .hrmarks i')].filter(e => box(e)).map(e => ({ t: e.textContent, b: box(e) })), t: c && c.t, kind: c && c.kind, note: [...document.querySelectorAll('#legend .dnote')].map(e => e.textContent.replace(/\\s+/g, ' ').trim()).filter(x => /urrent/.test(x)).join('|'), day: txt('#curDay'), fc: txt('#btnFc'),
@@ -28,7 +28,7 @@ at = lambda s: (pt(s["t"]).strftime("%a %-I %p") if s["t"] else None)
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(vp=(390, 844), state=None, on=True, fix=FIX, days=True, slow=None):
+        async def page(vp=(390, 844), state=None, on=True, fix=FIX, days=True, slow=None, chart=True):
             touch = vp[0] < 1000
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=1, is_mobile=touch, has_touch=touch, reduced_motion='reduce', timezone_id='America/Los_Angeles')
             await ctx.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', " + json.dumps(json.dumps({"port": 2, "mode": "temps", "cur": "now", **(state or {})})) + ");")
@@ -38,7 +38,8 @@ async def main():
                 async def cut(route): d = await (await route.fetch()).json(); slow(d); await route.fulfill(status=200, content_type='application/json', body=json.dumps(d))
                 await pg.route("**/data/curfc.json*", cut)
             await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body='{"features": []}'))
-            await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+            if not chart: await pg.route("**/data/app.json*", lambda r: r.fulfill(status=500, body="no"))
+            await pg.goto(BASE); await (pg.wait_for_selector("body[data-ready='1']", timeout=60000) if chart else pg.wait_for_function("() => window.sfcT && sfcT.layers && sfcT.FC", timeout=60000))
             await pg.wait_for_function("() => sfcT.layers.ready() && sfcT.FC !== undefined", timeout=20000)
             await pg.evaluate("on => sfcT.hourBars.on(on)", on)
             await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(400)
@@ -208,6 +209,51 @@ async def main():
             ctx, pg, errs = await page((320, 568), days=False); a = await pg.evaluate(SEE); await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000); await pg.wait_for_timeout(400)
             check("no_course_no_move", (await pg.evaluate(SEE))["view"] == a["view"], a); await close(ctx, "no_course", errs)
 
+        # the map's chart, the clock, the phone's side or a file changes while the days are open (review, Dec 28, 2026)
+        async def changes():
+            async def newer(pg):
+                async def go(route): d = await (await route.fetch()).json(); d["built"] = "2026-12-11T20:14:00Z"; await route.fulfill(status=200, content_type='application/json', body=json.dumps(d))
+                await pg.route("**/data/app.json*", go); check("a_newer_chart_came", (await pg.evaluate("sfcT.refresh()"))["fresh"])
+            for how in ("mouse", "touch"):
+                ctx, pg, errs = await page(); await pick(pg, "Sat"); x, y, r, low = (await st(pg))["s"]["b"]; X = lambda h: x + 13 + (r - x - 26) * h / 23; Y = (y + low) / 2; cdp = await ctx.new_cdp_session(pg)
+                async def finger(kind, h=None):
+                    if how == "mouse": await (pg.mouse.up() if h is None else pg.mouse.move(X(h), Y)); await (pg.mouse.down() if kind == "Start" else asyncio.sleep(0))
+                    else: await cdp.send("Input.dispatchTouchEvent", {"type": f"touch{kind}", "touchPoints": [] if h is None else [{"x": X(h), "y": Y}]})
+                await finger("Start", 14); await finger("Move", 9); s = await st(pg); check(f"{how}_holds_9_am", at(s) == "Sat 9 AM", at(s))
+                await newer(pg); await finger("Move", 12); await finger("Move", 18); s = await st(pg); check(f"{how}_still_slides_after_a_newer_chart", at(s) == "Sat 6 PM" and s["name"] == "6 PM", [at(s), s["name"]])
+                await finger("End"); s = await st(pg, 400); check(f"{how}_and_the_days_are_whole_once_let_go", at(s) == "Sat 6 PM" and s["s"]["v"] == 18 and s["s"]["text"].startswith("Sat 6 PM") and "Loading" not in await pg.inner_text("#wbShelf"), [at(s), s["s"], await pg.inner_text("#wbShelf")])
+                await pick(pg, "Sun"); s = await st(pg); check(f"{how}_and_another_day_can_be_picked", (at(s) or "").startswith("Sun"), at(s)); await close(ctx, f"held_{how}", errs)
+            # the hour turns under a held thumb on today
+            ctx, pg, errs = await page(fix=FIX.replace(minute=50)); x, y, r, low = (await st(pg))["s"]["b"]; X = lambda h: x + 13 + (r - x - 26) * h / 23; Y = (y + low) / 2
+            await pg.mouse.move(X(12), Y); await pg.mouse.down(); await pg.mouse.move(X(18), Y); a = at(await st(pg)); await pg.clock.run_for(20 * 60000); await pg.mouse.move(X(21), Y); s = await st(pg); check("held_while_the_hour_turns", a == "Fri 6 PM" and at(s) == "Fri 9 PM", [a, at(s)])
+            await pg.mouse.up(); s = await st(pg, 300); check("then_now_stands_an_hour_on", s["s"]["v"] == 21 and s["s"]["from"] != "" and (await step(pg, -1))["name"] == "8 PM", s["s"]); await close(ctx, "held_hour", errs)
+            # no chart at all: the clock still runs
+            ctx, pg, errs = await page(chart=False); s = await step(pg, 1); check("no_chart_an_hour_ahead", "1 PM" in s["day"] and s["s"]["v"] == 13, [s["day"], s["s"]])
+            await pg.clock.run_for(2 * 3600000); s = await st(pg, 500); check("no_chart_a_past_hour_is_not_a_forecast", s["name"] == "Now" and s["s"]["v"] == 14 and "1 PM" not in s["day"] + s["fc"] + await pg.inner_text("#legend"), [s["name"], s["s"], s["day"], s["fc"], await pg.inner_text("#legend")])
+            await pg.clock.fast_forward(8 * 3600000); await pg.clock.run_for(31000); s = await st(pg, 500); check("no_chart_an_old_reading_is_not_now", "stale" in await pg.text_content("#legend") and "No radar" in s["day"], [s["day"], await pg.text_content("#legend")]); await close(ctx, "no_chart", errs)
+            # the phone turned with a course running
+            BOAT = "(() => { const p = sfcT.map.latLngToContainerPoint([33.40, -117.95]), m = sfcT.map.getContainer().getBoundingClientRect(), x = p.x + m.left, y = p.y + m.top; return { x, y, off: x < 0 || y < 0 || x > innerWidth || y > innerHeight, under: ['#wbShelf', '#views', '#navbar', '#difDays'].filter(q => { const b = document.querySelector(q).getBoundingClientRect(); return b.height && x > b.left - 8 && x < b.right + 8 && y > b.top - 8 && y < b.bottom + 8; }), view: [sfcT.map.getCenter().lat, sfcT.map.getCenter().lng, sfcT.map.getZoom()] }; })()"
+            for vp in ((844, 390), (390, 844), (820, 1180)):
+                k = f"turned_{vp[0]}x{vp[1]}"; ctx, pg, errs = await page(vp, days=False); await goto(ctx, pg); await panel(pg, False); await pg.click("#navFull"); await pg.wait_for_timeout(400)
+                await pg.evaluate("([w, h]) => { const m = sfcT.map, z = m.getZoom(), p = m.project([33.40, -117.95], z); m.setView(m.unproject(p.subtract([w * .4, h * .62]).add([w / 2, h / 2]), z), z, { animate: false }); }", list(vp)); was = await pg.evaluate(BOAT)
+                await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000); await pg.wait_for_timeout(400); await pick(pg, "Sat")
+                await pg.set_viewport_size({"width": vp[1], "height": vp[0]}); await pg.wait_for_timeout(900); v = await pg.evaluate(BOAT); await pg.screenshot(path=f"{OUT}/{k}.png"); check(f"{k}_the_boat_is_in_view", not v["off"] and not v["under"], v)
+                await pg.set_viewport_size({"width": vp[0], "height": vp[1]}); await pg.wait_for_timeout(900); v = await pg.evaluate(BOAT); check(f"{k}_and_turned_back", not v["off"] and not v["under"], v)
+                await pg.click("#curDay"); await pg.wait_for_timeout(400); v = await pg.evaluate(BOAT); check(f"{k}_and_closing_brings_the_first_view_back", v["view"][2] == was["view"][2] and all(abs(a - b) < .02 for a, b in zip(v["view"], was["view"])), [was["view"], v["view"]]); await close(ctx, k, errs)
+            # the server answers with an error: the forecast on screen stays. One that's gone for good goes, and its hours with it
+            ctx, pg, errs = await page(); await pick(pg, "Sat"); n = {"status": 503}
+            for f in ("currents", "curfc"): await pg.route(f"**/data/{f}.json*", lambda r: r.fulfill(status=n["status"], body="no"))
+            await pg.evaluate("sfcT.refresh()"); s = await st(pg, 500); check("a_server_error_keeps_the_forecast", at(s) == "Sat 2 PM" and "missing" not in await pg.inner_text("#legend"), [at(s), await pg.inner_text("#legend")])
+            n["status"] = 404; await pg.evaluate("sfcT.refresh()"); s = await st(pg, 500); check("one_that_is_gone_leaves_no_hours", not s["there"] and s["kind"] == "now" and s["day"].startswith("Now"), [s["there"], s["kind"], s["day"]]); await close(ctx, "server_error", errs)
+            # a newer chart, with the keyboard on a place's hours
+            ctx, pg, errs = await page(days=False); await pg.evaluate("([a, o]) => { sfcT.map.setView([a, o], 10, { animate: false }); sfcT.short.tap(a, o); }", list(AT)); await pg.wait_for_timeout(500); await pg.evaluate(MORE); await pg.wait_for_timeout(300)
+            await pg.focus("#rdCur .hrbars"); await pg.keyboard.press("ArrowRight"); a = (await st(pg))["rd"]; await newer(pg); s = await st(pg, 400); check("the_keyboard_keeps_its_place_in_the_bars", s["rd"] == a and await pg.evaluate("document.activeElement.className") == "hrbars", [a, s["rd"], await pg.evaluate("document.activeElement.tagName")]); await close(ctx, "bars", errs)
+            # Trip Plan's Currents while a day before is still on its way
+            ctx, pg, errs = await page(days=False); hold = asyncio.Event()
+            async def late(route): await hold.wait(); await route.continue_()
+            await pg.route("**/data/pastcur.json*", late); await pg.click("#btnFc"); await pg.click("#tempsDay"); await pg.wait_for_function("() => document.querySelectorAll('#wbShelf .days button').length > 2", timeout=9000); await pg.click("#wbShelf .days button:nth-last-child(2)"); await pg.wait_for_timeout(400)
+            await pg.evaluate("document.querySelector('#planCurrents').click()"); a = await st(pg, 300); hold.set(); s = await st(pg, 1200); check("trip_plans_currents_stay_on_now", a["kind"] == s["kind"] == "now" and s["day"].startswith("Now"), [a["day"], s["day"], s["kind"]]); await close(ctx, "plan_late", errs)
+
         # the open key never lies over the open shelf
         async def keyclear():
             for vp, cross in (((320, 568), False), ((320, 568), True), ((320, 580), False), ((320, 580), True), ((360, 640), True), ((375, 667), True), ((390, 844), True)):
@@ -260,11 +306,11 @@ async def main():
                 on = await pg.evaluate("document.body.classList.contains('navigating') && !document.body.classList.contains('navdash') || document.body.className"); check(f"goto_{z}_is_on", on is True, on)
                 await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000); s = await pick(pg, "Sat"); s = await step(pg, 1)
                 check(f"goto_{z}_fits", s["open"] and s["name"] == "3 PM" and at(s) == "Sat 3 PM" and not s["cut"] and not s["out"] and bool(s["s"]) == (z == "390"), [s["name"], at(s), s["cut"], s["out"], s["s"], s["shelf"]]); await pg.screenshot(path=f"{OUT}/goto-{z}.png"); await close(ctx, f"goto_{z}", errs)
-        jobs_ = {f.__name__: f for f in (off, hours, today, keys, place, without, clocks, repeated, joined, nav, turn, shownow, course, keyclear)}
+        jobs_ = {f.__name__: f for f in (off, hours, today, keys, place, without, clocks, repeated, joined, nav, turn, shownow, course, changes, keyclear)}
         only = [x for x in os.environ.get('ONLY', '').split(',') if x]
         for f in [jobs_[x] for x in only] if only else []: await f()
         if only: await b.close(); return
-        await asyncio.gather(off(), hours(), today()); await asyncio.gather(keys(), place(), without()); await clocks(); await repeated(); await joined(); await nav(); await turn(); await shownow(); await course(); await keyclear()
+        await asyncio.gather(off(), hours(), today()); await asyncio.gather(keys(), place(), without()); await clocks(); await repeated(); await joined(); await nav(); await turn(); await shownow(); await course(); await changes(); await keyclear()
         jobs = [(z, k) for z in SIZES for k in LOOKS if k == "day" or z in ("320", "390")]
         for i in range(0, len(jobs), 3): await asyncio.gather(*[fits(*j) for j in jobs[i:i + 3]])
         await b.close()
