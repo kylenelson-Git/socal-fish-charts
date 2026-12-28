@@ -4,8 +4,8 @@
 'use strict';
 const VERSION = '0.36.87';
 const CFG = {
-  bottom3d: false,
-  match: false,                   // water that matches: built switched off (Dec 26, 2026)
+  bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
+  match: true,                    // water that matches (spec: Better maps than the rivals). false = nothing of it on the page
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
   planBait: true,                 // the Trip plan's one bait-stop line: live squid when this harbor's barge lists it, else mackerel structure on the run (Kyle, Dec 12). false = no line

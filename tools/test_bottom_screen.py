@@ -25,7 +25,7 @@ WATER = (32.67, -118.61)
 LAND = (32.67, -117.45)
 DAY = datetime(2026, 12, 25, 20, tzinfo=timezone.utc)
 ASSETS = {"bottom3d.js", "bottomscreen.js", "bottomscreen.css", "bottomlayer.js"}
-FLAG_OFF = re.compile(r"(\bbottom3d\s*:\s*)(?:false|!1)(?=\s*[,}])")
+FLAG = re.compile(r"(\bbottom3d\s*:\s*)(true|false|!0|!1)(?=\s*[,}])")
 STATE = {"mode": "gray", "cur": "off", "cross": False, "port": 0}
 
 
@@ -92,10 +92,10 @@ async def app(browser, base, *, enabled=False, viewport=(390, 844)):
             url = urlsplit(route.request.url)
             if url.netloc != origin or url.scheme != "http" or url.path.endswith("/sw.js"):
                 await route.abort()
-            elif url.path.endswith("/app.js") and enabled:
+            elif url.path.endswith("/app.js") and enabled is not None:
                 response = await route.fetch(max_redirects=0)
-                script, matches = FLAG_OFF.subn(r"\g<1>true", await response.text(), count=1)
-                assert matches == 1, "the shipped app must declare bottom3d off"
+                script, matches = FLAG.subn(r"\g<1>true" if enabled else r"\g<1>false", await response.text(), count=1)
+                assert matches == 1, "the shipped app must declare bottom3d"
                 await route.fulfill(response=response, body=script)
             elif url.path.endswith("/data/app.json"):
                 await route.fulfill(json=chart_fixture())
@@ -135,7 +135,20 @@ def asset_names(requests):
     return [path.rsplit("/", 1)[-1] for path in requests if path.rsplit("/", 1)[-1] in ASSETS]
 
 
-async def shipped_off(browser, base):
+async def shipped_on(browser, base):
+    """As it ships: both ways in are there, and its files aren't asked for until someone opens it."""
+    async with app(browser, base, enabled=None) as (page, requests):
+        await tap_place(page)
+        await expect(page.locator("#b3dReadout")).to_be_visible()
+        await page.get_by_role("tab", name=re.compile(r"^Bottom:")).click()
+        await expect(page.locator("#b3dMenu")).to_be_visible()
+        assert not asset_names(requests), asset_names(requests)
+        await page.locator("#b3dMenu").click()
+        await expect(page.locator("#b3dScreen")).to_be_visible()
+        assert set(asset_names(requests)) == ASSETS, asset_names(requests)
+
+
+async def switched_off(browser, base):
     async with app(browser, base) as (page, requests):
         await tap_place(page)
         await expect(page.locator("#b3dReadout")).to_be_hidden()
@@ -1118,7 +1131,8 @@ async def drawing_memory(browser, base):
 
 
 TESTS = {
-    "01-shipped-off": shipped_off,
+    "01-shipped-on": shipped_on,
+    "01-switched-off": switched_off,
     "01-readout-entry": readout_entry,
     "01-menu-entry": menu_entry,
     "02-lazy-assets-and-retry": first_asset_failure,

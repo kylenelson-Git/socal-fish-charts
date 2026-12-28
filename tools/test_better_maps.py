@@ -310,7 +310,7 @@ async def main():
             for k, want in (("blank", True), (None, True), ("slopes", False)):
                 ctx, pg = await page(pic=k, state={"mode": "gray", "tone": "relief"}); await at(pg, OFFSHORE, 8); await pg.wait_for_timeout(1200); n = await pg.evaluate("document.querySelectorAll('.coarseDepth').length"); check(f"the_backup_bottom_shows_{k}", bool(n) == want, n); await close(ctx, pg, f"backup_{k}")
         async def match():   # water that matches (Kyle, Dec 25, 2026): what fits every pick keeps its color, the rest turns gray, and no reading never fits
-            ctx, pg = await page(files={"app": gappy}); check("match_is_off_in_the_app", re.search(r"\bmatch: ?(false|!1),", await pg.evaluate("fetch('app.js').then(r => r.text())")) is not None); await at(pg, OFFSHORE, 9)
+            ctx, pg = await page(files={"app": gappy}); check("match_is_on_in_the_app", re.search(r"\bmatch: ?(true|!0),", await pg.evaluate("fetch('app.js').then(r => r.text())")) is not None); await at(pg, OFFSHORE, 9)
             async def pick(q, z=None):
                 await pg.evaluate("q => sfcT.maps.pick(q)", q); await pg.wait_for_timeout(200); await until(pg, "sfcT.maps.settled()"); await pg.wait_for_timeout(200); return await pg.evaluate("sfcT.maps.matched()")
             def judge(n, r, fits, sure, both=True):   # fits: does it match by its own numbers; sure: far enough from the edge of a pick that rounding can't matter
@@ -375,7 +375,9 @@ async def main():
                     x = await pg.evaluate("(() => { const b = document.querySelector('#mqP .opx').getBoundingClientRect(); return [(b.left + b.right) / 2, (b.top + b.bottom) / 2]; })()"); await pg.touchscreen.tap(*x); await pg.wait_for_timeout(300)
                     r = await pg.evaluate(f"[document.querySelector('#mqP').hidden, !!document.querySelector('#navAsk:not([hidden])'), {nav}, document.body.classList.contains('navdash')]"); check(f"goto_close_only_closes_{n}", r == [True, False, True, dash], r); await close(ctx, pg, f"match_goto_{n}")
         async def match_panel():   # its row in Layers, its panel and the card on the map
-            ctx, pg = await page(); check("nothing_of_it_while_its_off", await pg.evaluate("!document.querySelector('#mqOpen, #mqCard, #mqP')")); await close(ctx, pg, "match_off")
+            ctx, pg = await page()
+            async def off(r): f = await r.fetch(); await r.fulfill(response=f, body=re.sub(r"\bmatch: ?(true|!0),", "match:false,", await f.text(), count=1))
+            await pg.route("**/app.js", off); await pg.reload(); await until(pg, "document.body.dataset.ready === '1' && !!window.sfcT"); check("nothing_of_it_while_its_off", await pg.evaluate("!document.querySelector('#mqOpen, #mqCard, #mqP')")); await close(ctx, pg, "match_off")
             for vp in ((390, 844), (320, 568), (844, 390)):
                 n = f"{vp[0]}x{vp[1]}"; ctx, pg = await page(vp=vp, files={"app": gappy}); await at(pg, OFFSHORE, 9); await pg.evaluate("sfcT.maps.pick(null)"); card = "document.querySelector('#mqCard')"
                 check(f"no_card_with_nothing_picked_{n}", await pg.evaluate(card + ".hidden")); await pg.click('#btnLayers'); await pg.click('#mqOpen'); await pg.wait_for_timeout(200)
@@ -392,7 +394,7 @@ async def main():
                 await pg.evaluate("sfcT.maps.pick({ t: [40, 99] })"); await at(pg, HOLE, 11); await until(pg, card + ".querySelector('i').textContent.includes('no reading')"); check(f"says_where_there_is_no_reading_{n}", True)
                 await pg.click('#mqCard .mqx'); await pg.wait_for_timeout(200); check(f"clear_takes_it_all_off_{n}", await pg.evaluate(card + ".hidden && JSON.parse(localStorage.getItem('sfc.state')).mq === null && document.activeElement.id === 'btnLayers'"))
                 await pg.evaluate("sfcT.maps.pick({ b: true })"); await pg.click('#mqCard .mqe'); await pg.keyboard.press('Escape'); check(f"escape_closes_the_panel_{n}", await pg.evaluate("document.querySelector('#mqP').hidden")); await close(ctx, pg, f"match_panel_{n}")
-            ctx, pg = await page(state={"tBand": True, "tMin": 61, "tMax": 65}); await pg.evaluate("sfcT.maps.pick(null)"); q = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.state')).mq"); t = await pg.evaluate("document.querySelector('#mqCard span').textContent"); check("the_old_highlight_is_a_pick_now", "61" in t and "65" in t, [q, t]); await close(ctx, pg, "match_old")
+            ctx, pg = await page(state={"tBand": True, "tMin": 61, "tMax": 65}); q = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.state')).mq"); t = await pg.evaluate("document.querySelector('#mqCard span').textContent"); check("the_old_highlight_is_a_pick_now", "61" in t and "65" in t, [q, t]); await close(ctx, pg, "match_old")
         async def credits():   # the credit line is measured again only when something about it changed: each measure lays the whole page out
             ctx, pg = await page(); await at(pg, OFFSHORE, 9); fits = "(() => { const e = document.querySelector('#crSrc'); return [e.textContent, e.clientWidth > 0 && e.scrollWidth <= e.clientWidth]; })()"
             await pg.evaluate("() => { window.__n = 0; new MutationObserver(m => { __n += m.length; }).observe(document.querySelector('#crSrc'), { childList: true, characterData: true, subtree: true }); }"); a = await pg.evaluate(fits)
