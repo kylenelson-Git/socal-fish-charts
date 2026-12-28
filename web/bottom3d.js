@@ -277,10 +277,24 @@ function gradient(a, b, mid) {
   return Number.isFinite(b) ? b - mid : 0;
 }
 
+// Compare opposite samples in pairs so a constant slope, even beside a
+// gap, has no local relief. Stop at the first break on either side.
+function relief(d, striped, i, stride, radius) {
+  let sum = 0;
+  for (let j = 1; j <= radius; j++) {
+    const a = i - j * stride, b = i + j * stride;
+    if (!(d[a] > 0 && d[b] > 0) || striped?.[a] || striped?.[b]) break;
+    sum += d[a] + d[b] - 2 * d[i];
+  }
+  return sum;
+}
+
 function skin(o) {
   checkGrid(o);
-  const { w, h, mx, my, color, land = [112, 122, 92], stretch = DEFAULT_STRETCH } = o;
+  const { w, h, mx, my, land = [112, 122, 92], stretch = DEFAULT_STRETCH } = o;
   const { d, striped } = ground(o), image = new ImageData(w, h), pixels = image.data;
+  const detail = o.detail === true;
+  const color = detail && o.fitColor ? o.fitColor(d, striped) : o.color;
   const sx = stretch / (FT * mx), sy = stretch / (FT * my);
   for (let y = 0, i = 0, p = 0; y < h; y++) for (let x = 0; x < w; x++, i++, p += 4) {
     const feet = d[i];
@@ -288,11 +302,25 @@ function skin(o) {
     if (striped && striped[i]) {
       pixels[p] = pixels[p + 1] = pixels[p + 2] = (x + y) % 9 < 2 ? 96 : 147;
     } else {
-      const gx = gradient(x > 0 ? d[i - 1] : NaN, x + 1 < w ? d[i + 1] : NaN, feet) * sx;
-      const gy = gradient(y > 0 ? d[i - w] : NaN, y + 1 < h ? d[i + w] : NaN, feet) * sy;
+      const dx = gradient(x > 0 ? d[i - 1] : NaN, x + 1 < w ? d[i + 1] : NaN, feet);
+      const dy = gradient(y > 0 ? d[i - w] : NaN, y + 1 < h ? d[i + w] : NaN, feet);
+      // A single smoothed quarter-meter step still leaves a faint line.
+      // Fade in slope lighting from 7.5 cm to 25 cm per sample.
+      const strength = detail && feet > 0 ?
+        clamp((Math.sqrt(dx * dx + dy * dy) / FT - .075) / (.25 - .075), 0, 1) : 1;
+      const gx = dx * sx * strength, gy = dy * sy * strength;
       // Northwest light on the full depth field, with rows running south.
       const lit = clamp((.63 - .55 * (gx + gy)) / Math.sqrt(1 + gx * gx + gy * gy), 0, 1);
-      const light = .42 + .86 * lit;
+      let light = .42 + .86 * lit;
+      if (detail && feet > 0) {
+        // Seven samples each way (~28 m). Don't amplify a stored 1/4 m
+        // step, and keep the gain modest even over a sheer drop.
+        const across = relief(d, striped, i, 1, Math.min(7, x, w - 1 - x));
+        const down = relief(d, striped, i, w, Math.min(7, y, h - 1 - y));
+        const rise = (across + down) / 28;
+        const excess = Math.max(0, Math.abs(rise) - FT / 4);
+        light *= 1 + Math.sign(rise) * Math.min(.24, .024 * excess);
+      }
       const rgb = feet <= 0 ? land : color(x, y, feet);
       pixels[p] = light * rgb[0];
       pixels[p + 1] = light * rgb[1];
@@ -305,10 +333,10 @@ function skin(o) {
 
 // Keep the native grid when it fits. Otherwise use evenly spaced native
 // vertices including both ends of each axis.
-function mesh({ w, h, stretch = DEFAULT_STRETCH }, d) {
+function mesh({ w, h, stretch = DEFAULT_STRETCH }, d, useUint) {
   const nx = w - 1, ny = h - 1;
   let cols = nx, rows = ny;
-  if (cols * rows > MAX_QUADS || w * h > MAX_VERTICES) {
+  if (!useUint && (cols * rows > MAX_QUADS || w * h > MAX_VERTICES)) {
     const scale = Math.sqrt(MAX_QUADS / (nx * ny));
     const maxAxis = Math.floor(MAX_VERTICES / 2) - 1;
     cols = clamp(Math.floor(nx * scale), 1, Math.min(nx, maxAxis));
@@ -320,7 +348,8 @@ function mesh({ w, h, stretch = DEFAULT_STRETCH }, d) {
   const xs = axis(nx, cols), ys = axis(ny, rows), stride = cols + 1;
   const vertices = new Float32Array(stride * (rows + 1) * 3);
   const levels = new Float64Array(stride * (rows + 1));
-  const indices = new Uint16Array(cols * rows * 6);
+  const Index = useUint ? Uint32Array : Uint16Array;
+  const indices = new Index(cols * rows * 6);
   const validity = new Uint8Array(w * h);
   for (let y = 0; y < ny; y++) for (let x = 0, i = y * w; x < nx; x++, i++) {
     validity[i] = Number.isFinite(d[i]) && Number.isFinite(d[i + 1]) &&
@@ -469,7 +498,8 @@ function graphics(gl, terrain, w, h, image) {
     gl.uniform2f(uniforms.grid, w, h);
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(BACK[0], BACK[1], BACK[2], 1);
-    return { uniforms, upload, dispose };
+    const type = terrain.indices instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+    return { uniforms, upload, dispose, count: terrain.indices.length, type };
   } catch (error) {
     dispose();
     throw error;
@@ -492,12 +522,22 @@ function view(canvas, o) {
   let release = gl.getExtension('WEBGL_lose_context');
   if (!release) throw new Error('WebGL context release is unavailable');
   let gpu, terrain;
+  function uploadTerrain() {
+    // Extensions must be enabled again after a context loss. Rebuild the
+    // detail mesh on restore, falling back if capability changed.
+    if (!terrain || o.detail === true) {
+      const useUint = o.detail === true && gl.getExtension('OES_element_index_uint');
+      terrain = mesh(o, ground(o).d, useUint);
+    }
+    gpu = graphics(gl, terrain, w, h, image);
+    // Picking uses levels. No need to retain the large upload arrays.
+    if (o.detail === true) terrain.vertices = terrain.indices = null;
+  }
   try {
     if (Math.max(w, h, GATHER_EDGE) > gl.getParameter(gl.MAX_TEXTURE_SIZE)) {
       throw new RangeError('Depth grid exceeds the texture limit');
     }
-    terrain = mesh(o, ground(o).d);
-    gpu = graphics(gl, terrain, w, h, image);
+    uploadTerrain();
   } catch (error) {
     release.loseContext();
     throw error;
@@ -551,7 +591,7 @@ function view(canvas, o) {
     gl.uniform1f(u.datum, datum);
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.drawElements(gl.TRIANGLES, terrain.indices.length, gl.UNSIGNED_SHORT, 0);
+    gl.drawElements(gl.TRIANGLES, gpu.count, gpu.type, 0);
     if (onmove) onmove();
   }
 
@@ -753,7 +793,7 @@ function view(canvas, o) {
 
   function restored() {
     release = gl.getExtension('WEBGL_lose_context');
-    gpu = graphics(gl, terrain, w, h, image);
+    uploadTerrain();
     dirtySkin = false;
     redraw();
   }

@@ -25,6 +25,43 @@ function coversGrid(boxes, maxX, maxY) {
   return true;
 }
 
+// Count only water actually colored by the terrain skin. Integer-foot
+// bins cover the full signed quarter-meter tile range without sorting.
+function fitDepth(d, striped, source, key) {
+  const bins = new Uint32Array(32768);
+  let count = 0;
+  for (let i = 0; i < d.length; i++) {
+    if (!(d[i] > 0) || !Number.isFinite(d[i]) || striped?.[i]) continue;
+    bins[Math.min(bins.length - 1, Math.round(d[i]))]++;
+    count++;
+  }
+  if (!count) return (x, y, feet) => source.color(feet);
+  function percentile(p) {
+    let rank = Math.floor((count - 1) * p), i = 0;
+    while (rank >= bins[i]) rank -= bins[i++];
+    return i;
+  }
+
+  // Favor the top of a bank over the drop-off beside it. Ignore isolated
+  // extremes, and never stretch a flat bottom across less than 60 feet.
+  const start = percentile(.02), end = Math.min(percentile(.98), Math.max(start + 60, percentile(.72)));
+  const step = end - start > 600 ? 100 : end - start > 200 ? 20 : 10;
+  const low = Math.max(0, step * Math.round(Math.min(start, (start + end - 60) / 2) / step));
+  const high = Math.max(low + 60, step * Math.round(end / step));
+
+  // Sample the active map palette over its own logarithmic depth scale.
+  // Space these same colors linearly between the new labels on both surfaces.
+  const [a, b] = source.range.map(Math.log1p);
+  const palette = Array.from({ length: 257 }, (_, i) =>
+    source.color(Math.expm1(a + (b - a) * i / 256)));
+  const stops = palette.map(rgb => `rgb(${rgb.join(',')})`);
+  key.low = low.toLocaleString('en-US');
+  key.high = high.toLocaleString('en-US') + '+ ft';
+  key.ramp = `linear-gradient(90deg, ${stops.join(',')})`;
+  const scale = 256 / (high - low);
+  return (x, y, feet) => palette[Math.max(0, Math.min(256, Math.round((feet - low) * scale)))];
+}
+
 function waterColor(grid, temp, toLatLng) {
   // Longitude depends only on the column and Mercator latitude only on the row.
   const columns = new Float64Array(grid.w), rows = new Float64Array(grid.h);
@@ -138,7 +175,8 @@ function gridDepth({ d, w, h }, x, y) {
 
 function describe(point, grid, prepared, data, areas, toLatLng) {
   const { x, y } = point;
-  const feet = gridDepth(grid, x, y);
+  // The rendered mesh can be dequantized. Tap notes use the stored depths.
+  const feet = gridDepth(grid.stored ? {...grid, d: grid.stored} : grid, x, y);
   if (feet == null) return null;
   const location = toLatLng(grid, x, y);
   const primary = data.mpaAt(location);
@@ -357,7 +395,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
     const source = temperature ? data.temp : data.depth;
     const color = temperature ? waterColor(grid, source, toLatLng) :
       (x, y, feet) => source.color(feet);
-    const image = terrain.skin({ ...grid, stretch: 6, doubt: prepared.doubt, color });
+    const detail = grid.detail === true && !temperature;
     const [low, high] = source.range;
     const key = {
       title: temperature ? `Water temp, ${source.day}` : 'Depth',
@@ -365,6 +403,8 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       high: temperature ? `${high.toFixed(1)}°F` : `${high.toLocaleString('en-US')} ft`,
       ramp: source.ramp,
     };
+    const fitColor = detail ? (d, striped) => fitDepth(d, striped, source, key) : null;
+    const image = terrain.skin({ ...grid, stretch: 6, doubt: prepared.doubt, color, detail, fitColor });
     return { image, key };
   }
 
