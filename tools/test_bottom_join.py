@@ -1,6 +1,6 @@
 """The bottom in 3-D on the app's real depth lists (spec: "Better maps than the rivals", parts 5 and 6): every "Depth uncertain" place reaches the 3-D view,
 also one that comes back while the view is open because a ship sonar tile couldn't be had. Run it on its own: python3 tools/test_bottom_join.py"""
-import json, sys
+import base64, json, math, re, struct, sys, zlib
 from datetime import timedelta
 from pathlib import Path
 import test_bottom_screen as T
@@ -117,12 +117,39 @@ async def missing_and_closed(browser, base):
             await page.evaluate("h => { trial.hole = h; trial.n = 0; trial.open(); }", hole); await until(page, "trial.n === 1")
             await page.evaluate("trial.look({zoom: 4})"); await until(page, "trial.n === 2")
             await page.wait_for_timeout(300); await page.evaluate("trial.look({zoom: 6})"); await until(page, says + ".includes('Smooth')"); assert await page.evaluate(says) == words, (hole, await page.evaluate(says))
+            # back out to the middle view: its depths are whole, so the line is gone and holds nothing
+            await page.evaluate("trial.hole = false; trial.look({zoom: .01})"); await until(page, "trial.n === 4"); assert await page.evaluate("[document.querySelector('#b3dStatus').hidden, document.querySelector('#b3dStatus').textContent]") == [True, ""], (hole, await page.evaluate(says))
             await page.locator("#b3dBack").click(); await until(page, "!document.querySelector('#b3dCanvas')")
         await page.evaluate("trial.slow = true; trial.asked = 0; trial.open(32.8368, -118.8211)"); await until(page, "trial.waiting.length"); await page.wait_for_timeout(200); first = await page.evaluate("trial.asked")
         await page.locator("#b3dBack").click(); await until(page, "!document.querySelector('#b3dScreen')")
         for _ in range(5): await page.evaluate("trial.waiting.splice(0).forEach(r => r())"); await page.wait_for_timeout(60)
         assert await page.evaluate("trial.asked") == first, (first, await page.evaluate("trial.asked"))
         assert first == 12, first   # (of 16, at a corner of four tiles: the rest wait their turn, and must not be asked for now)
+
+
+WEB = Path(__file__).resolve().parent.parent / "web"
+WATCH = """
+;(() => { const t = window.trial = {n: 0, close: ''}, B = SFCBottom3D, view = B.view, detail = B.gatherDetail; B.view = (c, o) => { const v = view(c, o); t.look = v.look; t.n++; return v; };
+  B.gatherDetail = o => detail(o).then(g => { t.close = 'shown'; return g; }, e => { t.close = e.code; throw e; }); })();"""   # what the 3-D view draws, and what became of the closer look
+
+
+async def old_copies(browser, base):
+    """A phone's saved copy from before the ship sonar is never called ship sonar, and the closer look isn't made of it; when the new one comes, it is."""
+    at = [33.395, -117.993]; n = 2 ** 14; x, y = int((at[1] + 180) / 360 * n), int((1 - math.asinh(math.tan(math.radians(at[0]))) / math.pi) / 2 * n)
+    body = base64.b64encode(b"SFD1" + zlib.compress(struct.pack("<h", -2000) + bytes(2 * (258 * 258 - 1)))).decode()   # (kept as steps from the number before: the same depth everywhere)
+    old = [f"tiles/usgs/{z}/{a}/{b}.bin" for z, s in ((14, 1), (15, 2)) for a in range(s * (x - 2), s * (x + 3)) for b in range(s * (y - 2), s * (y + 3))]
+    for blocked in (True, False):
+        async with T.app(browser, base, enabled=True) as (page, _):
+            await page.evaluate("""([list, b, urls]) => { SFCDepth.setUsgs(list); const real = SFCDepth.get; SFCDepth.get = (z, x, y) => z >= 14 ? real(z, x, y) : Promise.resolve(new Int16Array(258 * 258).fill(-2000));
+                const u8 = Uint8Array.from(atob(b), c => c.charCodeAt(0)); return caches.open('sfc-tiles2').then(c => Promise.all(urls.map(u => c.put(new URL(u, document.baseURI).href, new Response(u8))))); }""", [json.loads((WEB / "data" / "usgs.json").read_text()), body, old])
+            await page.route("**/bottom3d.js", lambda r: r.fulfill(body=(WEB / "bottom3d.js").read_text() + WATCH, content_type="text/javascript"))
+            if blocked: await page.route(re.compile(r"/tiles/usgs/1[45]/"), lambda r: r.abort())
+            r = await page.evaluate("async t => { const g = await SFCDepth.get(...t); return [g[5000] === -2000, SFCDepth.surveyAt(...%s), SFCDepth.isUsgs(...t), SFCDepth.isOld(...t), SFCDepth.isSonar(...t)]; }" % at, [14, x, y])
+            assert r == [blocked, "sonar", True, blocked, not blocked], (blocked, r)
+            await page.evaluate("""p => { sfcT.map.setView(p, 10, {animate: false}); sfcT.short.tap(...p); }""", at); await until(page, "document.querySelector('#b3dReadout')"); await page.evaluate("document.querySelector('#b3dReadout').hidden = false")
+            await page.locator("#b3dReadout").click(); await until(page, "window.trial?.n === 1"); await page.evaluate("trial.look({zoom: 4})"); await until(page, "trial.n === 2"); await page.wait_for_timeout(300)
+            await page.evaluate("trial.look({zoom: 6})"); await until(page, "trial.close"); await page.wait_for_timeout(500)
+            r = await page.evaluate("[trial.close, trial.n, document.querySelector('#b3dSource').textContent.includes('ship sonar')]"); assert r == (["DETAIL_LOAD", 2, False] if blocked else ["shown", 3, True]), (blocked, r)
 
 
 async def names_age_and_back(browser, base):
@@ -163,4 +190,4 @@ OPEN_AT = """(() => { const [la, lo] = %s; let hit = null; sfcT.map.eachLayer(l 
 
 if __name__ == "__main__":
     sys.argv += [] if len(sys.argv) > 1 else ["--web-dir", str(Path(__file__).resolve().parent.parent / "web")]
-    raise SystemExit(T.main({"every-uncertain-place": every_uncertain_place, "offshore-colors": offshore_colors, "gray-stays": gray_stays, "says-whose": says_whose, "missing-and-closed": missing_and_closed, "names-age-and-back": names_age_and_back}))
+    raise SystemExit(T.main({"every-uncertain-place": every_uncertain_place, "offshore-colors": offshore_colors, "gray-stays": gray_stays, "says-whose": says_whose, "missing-and-closed": missing_and_closed, "old-copies": old_copies, "names-age-and-back": names_age_and_back}))
