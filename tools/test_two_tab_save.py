@@ -546,12 +546,12 @@ async def hiding(context, bad):
 
     # a phone that was full: a setting changed meanwhile is written with the next one that fits
     await b.evaluate("() => { const set = Storage.prototype.setItem; window.room = () => { Storage.prototype.setItem = set; }; Storage.prototype.setItem = function(k, v) { if (k === 'sfc.state') throw new DOMException('Full', 'QuotaExceededError'); return set.call(this, k, v); }; }")
-    iso = await b.evaluate(flip, "#lIso")
+    spots = await b.evaluate(flip, "#lSpots")   # (one this window set last)
     full = await b.evaluate(state)
     await b.evaluate("room()")
     fm = await b.evaluate(flip, "#lFm")
     now = await b.evaluate(state)
-    check("A setting changed while the phone was full is saved later", full["iso"] is not iso and (now["iso"], now["fm"]) == (iso, fm), {k: now.get(k) for k in ("iso", "fm")})
+    check("A setting changed while the phone was full is saved later", full["spots"] is not spots and (now["spots"], now["fm"]) == (spots, fm), [spots, fm, full["spots"], now["spots"], now["fm"]])
 
     # a form that was open: what it lists from the log and the spots goes, what was typed stays
     log = [dict(CATCH, id="a1", species="Cabezon"), dict(CATCH, id="a2", obs=True, species="Conditions only", count=0, kept=None, after="Opaleye")]
