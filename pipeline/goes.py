@@ -7,6 +7,7 @@ Files ride from run to run in in/ (the cache step in daily.yml). A day is downlo
 then kept; a day that hasn't is downloaded again next run; files more than KEEP_DAYS days old are deleted.
 It never fails the build: a day NOAA won't send is just missing, and the map is built without it. SFC_GOES=0: nothing is
 downloaded (big_model.py then skips the fill too).
+SFC_GOES_AWS=1 (Dec 28, 2026, off until it is set): the hours come from NOAA's archive on Amazon (goes_aws.py) and SERVER isn't asked.
 Usage: python3 goes.py   (the same as fetch.py's call, for a manual run)
 """
 import datetime as dt, json, os, re, subprocess, time
@@ -70,10 +71,28 @@ def download(u, path, timeout, ua=UA):
 def prune(now, folder, keep=KEEP_DAYS):
     gone = []
     for fn in os.listdir(folder):
-        m = re.fullmatch(r"goes_(\d{4}-\d{2}-\d{2})\.nc(\.part)?", fn)
+        m = re.fullmatch(r"goes_(\d{4}-\d{2}-\d{2})(?:\.amazon)?\.nc(\.part)?", fn)
         if m and (m.group(2) or (now.date() - dt.date.fromisoformat(m.group(1))).days > keep):
             os.remove(os.path.join(folder, fn)); gone.append(m.group(1))
     return gone
+
+
+def drop_amazon(folder, status, refetch):
+    """SFC_GOES_AWS=0, or no comparison that passed: Amazon's looks leave the map at once. refetch: the old source is asked again for the days
+    Amazon's rules closed over its copy."""
+    for fn in os.listdir(folder):
+        if re.fullmatch(r"goes_\d{4}-\d{2}-\d{2}\.amazon\.nc", fn): os.remove(os.path.join(folder, fn))
+    for d, v in list(status.items()):
+        if v.get("src") == "Amazon":
+            if os.path.exists(os.path.join(folder, f"goes_{d}.nc")): os.remove(os.path.join(folder, f"goes_{d}.nc"))
+            del status[d]
+        elif refetch and v.get("tried"): del status[d]   # (its file stays until the new one is here)
+    for fn in os.listdir(folder):   # the list of days can be lost, damaged or wrong: the file says itself whose it is
+        if re.fullmatch(r"goes_\d{4}-\d{2}-\d{2}\.nc", fn):
+            try:
+                import goes_aws
+                if goes_aws.is_mine(os.path.join(folder, fn)): os.remove(os.path.join(folder, fn)); status.pop(fn[5:15], None)
+            except Exception as e: print(f"     GOES-West: {fn} couldn't be checked ({type(e).__name__})")  # noqa: BLE001
 
 
 def fetch_days(now=None, folder="in", getter=download, dead=None, budget=BUDGET_S):
@@ -83,14 +102,33 @@ def fetch_days(now=None, folder="in", getter=download, dead=None, budget=BUDGET_
     l3s = os.path.join(folder, "m_l3s.csv")
     if not os.path.exists(l3s): return {"skipped": "no polar map days (in/m_l3s.csv)"}
     sp = os.path.join(folder, "goes_status.json")
-    try: status = json.load(open(sp))
+    try: status = json.load(open(sp)); status = {d: v for d, v in status.items() if isinstance(v, dict)} if isinstance(status, dict) else {}
     except (OSError, ValueError): status = {}
     days = sharp_days(l3s); rep = {"days": days, "got": [], "failed": [], "kept": []}
     t0 = time.time()
-    for d in days:
+    aws = os.environ.get("SFC_GOES_AWS", "0").strip() == "1"; hold = None; ok = None; ask_old = None
+    if aws:
+        try:
+            import goes_aws
+            old = [d for d in days if status.get(d, {}).get("final") and status[d].get("src") != "Amazon" and os.path.exists(os.path.join(folder, f"goes_{d}.nc"))]
+            for d in [d for d in old if goes_aws.is_mine(os.path.join(folder, f"goes_{d}.nc"))]: old.remove(d); status[d]["src"] = "Amazon"   # the file says so itself
+            ok, why = goes_aws.prove_days(folder, old, now, budget)
+            if ok is None: ask_old = goes_aws.old_wanted(folder, old, [d for d in days if final(d, now) and d not in old])
+        except Exception as e: ok, why = None, f"{type(e).__name__}: {e}"[:200]  # noqa: BLE001
+        rep["proof"] = why; print(f"GOES-West on Amazon beside the old source: {'used' if ok else 'NOT used'}, {why}")
+        if not ok: hold = "Amazon's looks aren't used: see the comparison"; print("::warning::GOES-West's looks on Amazon weren't used, so new days get no cloud gap fill (goes_aws.py)")
+    if not ok: drop_amazon(folder, status, refetch=not aws)
+    for d in (days[::-1] if aws else days):   # (Amazon: newest first, so a slow day costs the oldest)
         path = os.path.join(folder, f"goes_{d}.nc")
-        if os.path.exists(path) and status.get(d, {}).get("final"): rep["kept"].append(d); continue
+        if status.get(d, {}).get("final") and (os.path.exists(path) or aws and status[d].get("hours") == 0): rep["kept"].append(d); continue
         left = budget - (time.time() - t0)
+        if aws and d != ask_old:
+            if hold or left < goes_aws.MIN_S: rep["failed"].append([d, hold or "skipped: time budget used up"]); continue
+            try: got = goes_aws.day(d, path, now, min(FILE_S, left), have=status.get(d), final_h=FINAL_H)
+            except Exception as e: rep["failed"].append([d, f"Amazon: {str(e)[:160] or type(e).__name__}"]); continue  # noqa: BLE001
+            status[d] = {**got, "got": now.strftime("%Y-%m-%dT%H:%MZ")}; rep["got"].append([d, got["hours"]])
+            if got["bad"]: print(f"GOES-West {d}, hours left out: {got['bad']}")
+            continue
         if HOST in (dead or set()): rep["failed"].append([d, "skipped: the server failed earlier this run"]); continue
         if left < 15: rep["failed"].append([d, "skipped: time budget used up"]); continue
         try:
@@ -104,7 +142,7 @@ def fetch_days(now=None, folder="in", getter=download, dead=None, budget=BUDGET_
             if os.path.exists(path + ".part"): os.remove(path + ".part")
     prune(now, folder)
     have = {m.group(1) for fn in os.listdir(folder) for m in [re.fullmatch(r"goes_(\d{4}-\d{2}-\d{2})\.nc", fn)] if m}
-    status = {d: v for d, v in status.items() if d in have}
+    status = {d: v for d, v in status.items() if d in have or v.get("src") == "Amazon" and v.get("hours") == 0 and d in days}
     json.dump(status, open(sp, "w"), indent=1)
     print(f"GOES-West: {len(rep['got'])} day(s) downloaded {[x[0] for x in rep['got']]}, {len(rep['kept'])} kept, "
           f"{len(rep['failed'])} failed {rep['failed'][:3]}")
