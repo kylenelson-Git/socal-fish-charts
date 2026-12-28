@@ -63,5 +63,13 @@ async def main():
         reset(); HOLD['data/app.json'] = 60; c = await ctx_(tls); pg = await c.new_page(); await pg.goto(tls, wait_until='commit'); await until(pg, '!!window.sfcT', 10); end = time.time() + 19
         while time.time() < end and not asked('sw.js'): await asyncio.sleep(.2)
         check('11b and it waits 15 seconds at the most', bool(asked('sw.js')), len(asked('sw.js'))); await c.close()
+        # 12. Refresh is answered first, with a chart in between; then the answer asked for at the start brings the newest
+        old, mid, new = now(5), now(2), now(0.2); c, pg = await phone(http_, chart(old)); await pg.evaluate("navigator.serviceWorker.getRegistrations().then(l => Promise.all(l.map(r => r.unregister()))).then(() => 1)"); gate, asks = asyncio.Event(), []
+        async def two(r):
+            asks.append(1); first = len(asks) == 1
+            if first: await gate.wait()
+            await r.fulfill(status=200, content_type='application/json', body=chart(new if first else mid))
+        await c.route(lambda u: 'data/app.json' in u, two); await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8); await pg.evaluate("document.querySelector('[data-refresh]').click()"); a = await until(pg, built(mid), 10); gate.set()
+        check('12a the newest chart is up, also when it was asked for first and came last', a and await until(pg, built(new), 6), [a, len(asks), (await pg.evaluate(SAY))['built']]); check('12b no error', not pg.errs, pg.errs); await c.close()
     done()
 if __name__ == '__main__': asyncio.run(main())

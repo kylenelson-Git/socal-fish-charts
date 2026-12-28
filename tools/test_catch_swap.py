@@ -2,6 +2,7 @@
   - a catch saved from the whole form before the buoys are in gets the newest chart's water too, also when they come long after that chart;
   - correcting the time of a catch that is only half read adds what it doesn't have yet;
   - a temperature from the older chart is put right also where that chart had no water color, and one put right stays so when an edit form was open meanwhile;
+  - a form looked at and closed changes no saved catch;
   - Hide my stuff while Spot match waits for the tides: the spots stay hidden.
     python3 tools/run_gate.py --only test_catch_swap.py        (needs: cryptography)"""
 import asyncio, datetime as dt, os, sys, time
@@ -41,5 +42,12 @@ async def main():
         gate.set(); await asyncio.sleep(4); hid = ''.join(await pg.evaluate('__seen')) + await pg.evaluate(box);   # (not for a moment either)
         await tap(pg, '#hideBtn'); shown = await until(pg, f"/Spot match/.test({box}) && /trip|fish/i.test({box})", 8)
         check('8 the spots stay hidden, and come back when shown', gate.asked > n and first == '' and hid == '' and shown, [gate.asked - n, first[:80], hid[:200], (await pg.evaluate(box))[:200]]); check('8 no errors', not pg.errs, pg.errs); await c.close()
+        # 9. a catch saved earlier with the same water; its form is opened, its time moved by half a minute, and closed without saving
+        c, pg, gate = await go(8); gate.set(); HALF['data/app.json'] = 4; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 3)
+        t = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M'); mine = {'id': 'made1', 'v': 1, 't': t + ':30.000Z', 'lat': AT[0], 'lon': AT[1], 'src': 'map', 'species': 'Yellowtail', 'count': 1, 'kept': 'kept', 'size': None, 'bait': '', 'method': '', 'notes': '', 'photo': None}
+        await half(pg); e = (await pg.evaluate(LOGS))[0]; await pg.evaluate(PUT, [{**mine, 'cond': {k: v for k, v in e['cond'].items() if k != 'pend'}}]); await pg.evaluate("void sfcT.catchPlace.reload()"); await asyncio.sleep(.6); await pg.evaluate("void sfcT.v036.edit('made1')"); await until(pg, "document.querySelector('#lfTitle').textContent === 'Edit catch'", 5)
+        await pg.evaluate("(() => { const t = document.querySelector('#lfTime'), d = new Date(Date.parse(t.value + 'Z') + 6e4); t.value = d.toISOString().slice(0, 16); t.dispatchEvent(new Event('change', { bubbles: true })); })()"); await asyncio.sleep(1); early = not await pg.evaluate(built(new)); await tap(pg, '#lfClose')
+        await until(pg, built(new), 15); await asyncio.sleep(3); z = [x for x in await pg.evaluate(LOGS) if x['id'] == 'made1']
+        check('9 a form that was only looked at changes no saved catch', early and f([e]) is not None and f(z) == f([e]), [early, brief([e]), brief(z)]); check('9 no errors', not pg.errs, pg.errs); await c.close()
     done()
 if __name__ == '__main__': asyncio.run(main())

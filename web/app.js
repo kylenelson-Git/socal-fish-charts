@@ -8016,7 +8016,7 @@ async function readAgain() {
   early = early.filter(r => Date.now() - r.at < 18e5); if (!early.length) return;
   let did = false, all = []; try { all = await DB.all(); } catch (err) { return; }
   for (const r of early) {
-    const mine = e => { const p = posOf(e); return p && e.cond && e.cond.live && !e.cond.pend && Math.abs(Date.parse(e.t) - r.when) < 6e4 && Math.abs(p.lat - r.ll.lat) < 1e-5 && Math.abs(p.lng - r.ll.lng) < 1e-5; }, w = chartReads(r.ll);
+    const mine = e => { const p = posOf(e); return p && e.cond && e.cond.live && !e.cond.pend && Date.parse(e.t) === r.when && Math.abs(p.lat - r.ll.lat) < 1e-5 && Math.abs(p.lng - r.ll.lng) < 1e-5; }, w = chartReads(r.ll);
     for (const e of all.filter(mine)) { if (!chartPut(copyOf(e.cond), r.was, w)) continue;
       await DB.mend(e.id, x => { if (!mine(x) || !chartPut(x.cond, r.was, w)) return null; did = true; return x; }).catch(err => console.warn('readings', err)); }
   }
@@ -12386,7 +12386,7 @@ async function chartCheck(ask, n, tries = 0) {   // the saved chart is up: now t
   const quit = setTimeout(chartAsked, 15000); let more = false;   // (an answer that stops halfway is no answer)
   try {
     const c = await ask.then(chartFrom); clearTimeout(quit); chartIn(); if (c.saved || Date.parse(c.j.built) < Date.parse(D.built)) more = chartLater(n, tries);   // (older than the one that's up: ask again too)
-    if (c.j.built !== D.built) { chartHeld = true; while (n > chartGot && dayOpen()) await new Promise(ok => setTimeout(ok, 1000)); }   // a past day someone picked meanwhile stays until they're back on the latest
+    if (c.j.built !== D.built) { chartHeld = true; while (Date.parse(c.j.built) > Date.parse(D.built) && dayOpen()) await new Promise(ok => setTimeout(ok, 1000)); }   // a past day someone picked meanwhile stays until they're back on the latest
     chartNew(c, n);
   } catch (e) { more = chartLater(n, tries); /* no signal: the saved one stays */ }
   if (chartN === n) chartDue = more; clearTimeout(quit); chartHeld = false; chartAsked(true); chartIn();
@@ -12403,7 +12403,7 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
 }
 function chartNew(c, n) {   // the site's answer (or the saved copy the phone gave for it) takes the place of the chart that's up
   const a = c.j, ok = !c.saved; let fresh = false;   // not ok: the offline copy answered (no signal, or too slow): don't call it up to date
-  if (n < chartGot || Date.parse(a.built) < Date.parse(D.built)) return { fresh, ok }; chartGot = n; if (c.at) { chartOkAt = c.at; chartDue = false; }   // (older than the one that's up: a server of the content network that is minutes behind)
+  if (Date.parse(a.built) < Date.parse(D.built) || (n < chartGot && a.built === D.built)) return { fresh, ok }; chartGot = Math.max(chartGot, n); if (c.at) { chartOkAt = c.at; chartDue = false; }   // (older than the one that's up: a server of the content network that is minutes behind. A newer one always goes up, also when it was asked for before the one that's up)
   if (a && D && a.built !== D.built) {
     const was = chartWater(NOWD ? { ...D, brk: NOWD.brk } : D);   // (a past day on the map lends D its breaks)
     if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
