@@ -390,7 +390,7 @@ window.sfcChatShareStart = B => {
     box.onclick = e => { const r = e.target.closest('[data-sh]'); if (!r) return; if (r.dataset.sh === 'live') { B.chatStop(); B.liveCard(true, c.i); } else start(c.i, r.dataset.sh); };
     B.toEnd();
   }
-  const HIDDEN = 'Hide my stuff is on, so your spots and catches are hidden here too. Switch it off first.';
+  const HIDDEN = 'Hide my stuff is on, so your spots and catches are hidden here too. Tap Show my stuff in your Log book first.';
   async function start(id, k) {
     if (B.hidden()) { toast(HIDDEN, 5000); return; }
     let all; try { all = k === 's' ? spotsNow() : await catchesNow(); } catch (e) { toast('Couldn’t read your Log book. Try again.', 4000); return; }

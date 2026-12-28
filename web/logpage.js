@@ -85,7 +85,7 @@ window.sfcLogPage = (A, H, K) => {
       <button type="button" class="hlogcta" data-act="new">${svg(IC.plus, 22)}<span>Log a catch</span></button>
       <button type="button" class="hlogbtn wide" data-act="restore">${svg(IC.restore, 20)}<span>Restore a backup</span></button>
       <p class="hlogsub">New phone? Restore the backup file from your old one.</p></div></div>
-    <p class="hlogmsg" id="hlogMsg" role="status" hidden></p>
+    <div id="hlogMsg" hidden></div>
     <div id="hlogDetail" class="hlogview" hidden></div><div id="hlogIO" class="hlogview" hidden></div>
     <div id="hlogPat" class="hlogview" hidden></div><div id="hlogSpots" class="hlogview" hidden></div>
     <p class="hlognote" id="hlogNote">${OTHER ? 'Nobody else can see your log, not even us.' : 'Your log stays on this phone. Nobody else can see it, not even the developer.'}</p>`;
@@ -234,8 +234,7 @@ window.sfcLogPage = (A, H, K) => {
     const msg = $('#hlogMsg'), empty = $('#hlogEmpty'), main = $('#hlogMain');
     if (LG.failed || LG.hidden) {
       msg.hidden = false; empty.hidden = true; main.hidden = true;
-      msg.textContent = LG.failed ? 'Can’t read your catch log on this phone: the browser is blocking its storage (private browsing, or the phone is out of space). Nothing was changed. Close the app and open it again; if this stays, check the phone’s storage.'
-        : 'Your log is hidden because Hide my stuff is on. Turn it off in My spots to see your catches.';
+      msg.innerHTML = said(LG.failed ? 'Can’t read your catch log on this phone: the browser is blocking its storage (private browsing, or the phone is out of space). Nothing was changed. Close the app and open it again; if this stays, check the phone’s storage.' : HID);
       drawMs = performance.now() - t0; return;
     }
     msg.hidden = true;
@@ -306,9 +305,13 @@ window.sfcLogPage = (A, H, K) => {
     drawDue();
     if (view === 'detail') drawDetail(); else if (view === 'io') drawIO(); else if (view === 'pat') drawPat(); else if (view === 'spots') drawSpots();
   }
+  // Hide my stuff is kept through a restart, so every place that says things are hidden has the button that shows them again (a tester's fault, Dec 27: My spots left out the only way to it)
+  const HID = 'Hide my stuff is on, so your spots, routes, tracks and catches don’t show. Nothing was deleted.';
+  const said = t => `<p class="hlogmsg" role="status">${t}</p>${LG.hidden ? '<button type="button" class="hlogcta hlshow" data-act="show">Show my stuff</button>' : ''}`;
+  el.addEventListener('click', guard(ev => { if (!ev.target.closest('[data-act="show"]')) return; LG.show(); built = null; redraw2(); const t = [el.querySelector('.hlogtabs .on'), el.querySelector('.hlogback'), el.querySelector('#hlogDetail .hlogback')].find(b => b && b.getClientRects().length); if (t) t.focus({ preventScroll: true }); }));
   const blocked = box => {   // the log can't be read, or Hide my stuff is on: Patterns and My spots say so (Bring in, save out still works)
     if (!(LG.failed || LG.hidden)) return false;
-    box.innerHTML = `<p class="hlogmsg" role="status">${LG.failed ? 'Can’t read your catch log on this phone: the browser is blocking its storage. Nothing was changed. Restore a backup from Backup if your log is gone.' : 'Hidden because Hide my stuff is on. Turn it off in the map’s My spots to see your log.'}</p>`;
+    box.innerHTML = said(LG.failed ? 'Can’t read your catch log on this phone: the browser is blocking its storage. Nothing was changed. Restore a backup from Backup if your log is gone.' : HID);
     return true;
   };
   const back = `<button type="button" class="hlogback" data-act="back">${svg(IC.left, 20)}<span>Log book</span></button>`;
@@ -329,6 +332,7 @@ window.sfcLogPage = (A, H, K) => {
       const st = history.state, on = !!(H.step && st && st.sfc === 'log' && st.sub === 'detail');
       setView('list'); if (on) history.back(); return;
     }
+    if (LG.hidden) { box.innerHTML = back + said(HID); return; }
     const t = new Date(e.t), info = built && built.info.get(e.id), spot = (info && info.spot) || (e.cond && e.cond.spot && e.cond.spot.n) || '';
     const at0 = LG.hasPos(e), kept = e.obs ? 'conditions only' : e.kept === 'released' ? 'released' : e.kept === 'both' ? 'some released' : 'kept';
     const sub = [fDayY(t), fTime.format(t), spot || (at0 ? '' : 'No position'), kept].filter(Boolean).map(esc).join(' · ');
@@ -363,13 +367,13 @@ window.sfcLogPage = (A, H, K) => {
   function drawIO() {
     const es = LG.catches || [], ph = es.filter(e => e.photo).length, mk = (LG.marks || []).length, last = LG.lastBackupAt ? LG.lastBackupAt() : 0;
     let due = false; try { due = !!(LG.backupDue && LG.backupDue()); } catch (e) { due = false; }
-    const csvLine = armed.csv ? `Tap again to export. The file has the exact spot of ${es.length > 1 ? `all ${es.length} catches` : 'your catch'}: anyone you send it to can see them.` : 'Every catch and its conditions, for Excel, Numbers or Google Sheets.';
-    const shLine = armed.share ? `Tap again to make the file. Anyone you send it to will see all ${plural(mk, 'spot')}, with your routes and tracks.` : 'Your spots, routes and tracks as a GPX file, for a chartplotter or another app.';
+    const csvLine = armed.csv ? `Tap again to export. The file has the exact spot of ${LG.hidden ? 'every catch, also while they’re hidden' : es.length > 1 ? `all ${es.length} catches` : 'your catch'}: anyone you send it to can see them.` : 'Every catch and its conditions, for Excel, Numbers or Google Sheets.';
+    const shLine = armed.share ? `Tap again to make the file. Anyone you send it to will see all ${LG.hidden ? 'your spots' : plural(mk, 'spot')}, with your routes and tracks.` : 'Your spots, routes and tracks as a GPX file, for a chartplotter or another app.';
     $('#hlogIO').innerHTML = `${back}<h2 class="hlogbig" tabindex="-1" data-focus>Bring in, save out</h2>
       <div class="hlogcard hlogbk${due ? ' due' : ''}"><div><h3 class="hlsec">Backup</h3>
         <p class="hlbklast">${last ? `Last backup: ${esc(fMonth.format(new Date(last)))}, ${esc(LG.lastBackup())}` : 'No backup yet'}</p>
         ${due ? '<p class="hlbkdue">Time for a backup.</p>' : ''}
-        <p>A backup now holds ${plural(es.length, 'catch', 'catches')} with ${plural(ph, 'photo')}, ${plural(mk, 'spot')}, ${plural(LG.nRoutes || 0, 'route')} and ${plural(LG.nTracks || 0, 'track')}.</p>
+        <p>${LG.hidden ? 'A backup holds everything, also what’s hidden.' : `A backup now holds ${plural(es.length, 'catch', 'catches')} with ${plural(ph, 'photo')}, ${plural(mk, 'spot')}, ${plural(LG.nRoutes || 0, 'route')} and ${plural(LG.nTracks || 0, 'track')}.`}</p>
         <div class="hlio"><button type="button" class="hlogcta" data-io="backup">${svg(IC.save, 22)}<span>Back up everything</span></button>
         <p class="hlogsub">One file with everything, photos too. Save it to Files or Google Drive.</p></div></div></div>
       <h3 class="hlsec">Bring in</h3>
