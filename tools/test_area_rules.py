@@ -119,7 +119,7 @@ def files():
     check("Coronado Canyon's note says it's in Mexican waters", note["coronadocyn"] == CORONADO, note["coronadocyn"])
     TIDE = {"f175": ("≈175 fm top", "≈176 fm top"), "osborn": ("≈20 fm top", "≈26 fm top")}   # Dec 24, 2026: two bank tops' depths corrected with the depth fix; everything else is as it was
     check("the two corrected bank tops", all(s["dep"] == TIDE[s["id"]][0] for s in spots if s["id"] in TIDE), [s["dep"] for s in spots if s["id"] in TIDE])
-    MOVED = {"coronadocyn": {"lat": (32.5186, 32.4915), "lon": (-117.337, -117.4386), "src": ("NOAA chart named area; set on the canyon floor in NOAA’s depths", "NOAA chart named area (center)")}}   # Dec 28, 2026: the pin stood 3 nm outside the canyon NOAA's chart names (tools/test_v088.py, NAMED)
+    MOVED = {"coronadocyn": {"lat": (32.5222, 32.4915), "lon": (-117.337, -117.4386), "src": ("NOAA chart named area; set on the canyon floor in NOAA’s depths", "NOAA chart named area (center)")}}   # Dec 28, 2026: one of NOAA's charts writes the name over open bottom, 5 nm west of the canyon in its depths (tools/test_v088.py, NAMED)
     check("the one corrected position", all(s[k] == now for s in spots for k, (now, _) in MOVED.get(s["id"], {}).items()), [s for s in spots if s["id"] in MOVED])
     was = lambda s, k: TIDE[s["id"]][1] if k == "dep" and s["id"] in TIDE else MOVED[s["id"]][k][1] if k in MOVED.get(s["id"], {}) else s[k]
     pins = hashlib.sha256(json.dumps([[was(s, k) for k in s if k != "note"] for s in spots]).encode()).hexdigest()
