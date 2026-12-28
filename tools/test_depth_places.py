@@ -2,7 +2,7 @@
 - web/depth.js carries the same boxes as pipeline/depth_places.json, which holds the evidence
 - the list rule: at least a fifth of a place's independent readings are wrong
 - the builder of the app's own close-up tiles brings NOAA's side to low water exactly as the app does, and nowhere else
-- the shipped close-up tiles: the squares that touch the high-water area are marked rebuilt, and The 43 and Farnsworth match the sonar
+- the shipped close-up tiles: the squares that touch the high-water area are marked rebuilt, and The 43, west of it and Farnsworth match the sonar
     python3 tools/run_gate.py --only test_depth_places.py"""
 import json, math, os, re, sys, zlib
 import numpy as np
@@ -20,7 +20,7 @@ check("app_high_water_boxes_match", js_list("HIGH_IN") == T["in"], js_list("HIGH
 check("app_not_boxes_match", js_list("HIGH_NOT") == T["notIn"], js_list("HIGH_NOT"))
 m = re.search(r"\bHIGH_Q\s*=\s*(\d+)", JS); check("app_shift_matches", bool(m) and int(m.group(1)) == T["quarterMeters"], m and m.group(1))
 places = P["uncertain"]["places"]; check("app_uncertain_places_match", js_list("DOUBT") == [p["box"] for p in places], js_list("DOUBT"))
-check("app_noaa_instead_places_match", js_list("NOAA_ONLY") == [p["box"] for p in P["noaaInstead"]["places"]], js_list("NOAA_ONLY")); check("ten_places", len(places) == 10, len(places))
+check("app_noaa_instead_places_match", js_list("NOAA_ONLY") == [p["box"] for p in P["noaaInstead"]["places"]], js_list("NOAA_ONLY")); check("fifteen_places", len(places) == 15, len(places))
 for p in places: check(f"list_rule {p['name']}", p["wrong"] >= p["readings"] / 5 and p["readings"] >= 9 and p["why"], p)
 for p in places + P["noaaInstead"]["places"]: s, w, n, e = p["box"]; check(f"box_is_a_box {p['name']}", 30 < s < n < 35 and -121 < w < e < -116, p["box"])
 
@@ -89,5 +89,7 @@ if callable(getattr(U, "high_water", None)):
     want = {(r[0], r[1]) for r in ix["tiles"] if touches(r[0], r[1])}; got = {(r[0], r[1]) for r in ix["tiles"] if len(r) > 4 and r[4]}
     check("every_square_there_is_marked_rebuilt", len(want) > 500 and want <= got, f"{len(want)} wanted, {len(got)} marked, missing {sorted(want - got)[:5]}")
     check("only_squares_there_are_marked", got and all(U.near_fix(x, y) for x, y in got), sorted(got - want)[:5])
+rev = {(r[0], r[1]): r[4] if len(r) > 4 else 0 for r in ix["tiles"]}; late = {c for c in rev for p in P["noaaInstead"]["places"] if p["name"] == "West of the 43" for s, w, n, e in [U.tile_ll(14, *c)] if s < p["box"][2] + .0015 and n > p["box"][0] - .0015 and w < p["box"][3] + .0015 and e > p["box"][1] - .0015}
+check("west_of_the_43_has_a_new_address", late and all(rev[c] == 2 for c in late) and all(v < 2 for c, v in rev.items() if c not in late), {str(c): rev[c] for c in late})   # built again Dec 28, 2026, after the rest
 check("same_squares_as_before", len(ix["tiles"]) == 2016 and ix["stats"]["z15"] == 8064, ix["stats"])
 print("FAILS:", fails if fails else "none"); sys.exit(1 if fails else 0)

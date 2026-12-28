@@ -50,12 +50,23 @@ def fill(sharp, blend):   # both on one scale, labelled before the ":" (t16 sinc
     return tag + ":" + base64.b64encode(np.where(a == 255, b, a).astype("u1").tobytes()).decode(), round(100 * float(clear.sum()) / max(1, int(sea.sum())))
 def history_days(D):   # each day: "t" the t8 map exactly as before (55 to 80.4 F, for apps from before Dec 15, 2026, whose unpack() has no t16,
     # e.g. an installed iPhone build reading the live site), and "t16" the same map on 45 to 85.6 F, which this app reads first
+    # The export's sea mask is common to both scales, including days with no blend.
+    sea = np.frombuffer(base64.b64decode(D["sea"].split(":", 1)[1]), "u1") if "sea" in D else None
+    def water(s):
+        if sea is None: return s
+        tag, data = s.split(":", 1)
+        cells = np.frombuffer(base64.b64decode(data), "u1").copy()
+        cells[sea == 0] = 255
+        return tag + ":" + base64.b64encode(cells).decode()
     days = []
     for k, day in enumerate(D["sdays"]):
         mk = next((i for i, d in enumerate(D["days"]) if d[:10] == day[:10]), None)
-        t, clear = fill(D["scube"][k], D["cube"][mk]) if mk is not None else (D["scube"][k], None)
+        sharp = water(D["scube"][k])
+        t, clear = fill(sharp, water(D["cube"][mk])) if mk is not None else (sharp, None)
         e = {"day": day[:10], "t": t, "clear": clear, "brk": D["brkSharp"][k]}
-        if D.get("scube16"): e["t16"] = fill(D["scube16"][k], D["cube16"][mk])[0] if mk is not None else D["scube16"][k]
+        if D.get("scube16"):
+            sharp16 = water(D["scube16"][k])
+            e["t16"] = fill(sharp16, water(D["cube16"][mk]))[0] if mk is not None else sharp16
         days.append(e)
     return days
 hist = {"v": 1, "built": out["built"], "note": "Satellite where the water was clear that day, the daily blend under clouds", "days": history_days(D)}

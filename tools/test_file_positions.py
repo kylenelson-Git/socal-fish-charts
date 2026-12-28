@@ -1,7 +1,7 @@
 """Positions read from files and lists land where they were written, and what's left out is counted (requirements D2, D4, D6; Dec 23, 2026).
 Every place is made up, and where each belongs is worked out here from whole degrees and minutes, never by the app.
     python3 tools/run_gate.py --only test_file_positions.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_file_positions.py)"""
-import asyncio, base64, csv, io, json, sys, zipfile
+import asyncio, base64, csv, io, json, sys, time, zipfile
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -69,7 +69,8 @@ async def main():
         b = await p.chromium.launch()
         async def page(marks=(), look=390):
             ctx = await b.new_context(viewport={'width': look, 'height': 844}, device_scale_factor=1, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
-            ls = {'sfc.test': '1', 'sfc.state': json.dumps({"screen": "day", "port": 0}), 'sfc.ver': '"0.36.46"', 'sfc.portSet': '1', 'sfc.tipsSeen': '1', 'sfc.marks': json.dumps(list(marks))}
+            # (bkNudge: the weekly backup reminder, 9 s after opening, has been up already: on a slow machine it covered what the app says about a file)
+            ls = {'sfc.test': '1', 'sfc.state': json.dumps({"screen": "day", "port": 0}), 'sfc.ver': '"0.36.46"', 'sfc.portSet': '1', 'sfc.tipsSeen': '1', 'sfc.bkNudge': str(int(time.time() * 1000)), 'sfc.marks': json.dumps(list(marks))}
             await ctx.add_init_script(f"try {{ if (!localStorage.getItem('sfc.test')) for (const [k, v] of Object.entries({json.dumps(ls)})) localStorage.setItem(k, v); }} catch (e) {{}}")
             pg = await ctx.new_page(); pg.set_default_timeout(8000); pg.errs = []; pg.on('pageerror', lambda e: pg.errs.append(str(e)[:300]))
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route(lambda u: not u.startswith(BASE), lambda r: r.abort())

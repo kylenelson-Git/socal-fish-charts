@@ -122,6 +122,8 @@
   </div>
 </div>
 
+<!-- in Go To's big panel and in Route the Forecast button is away: another time on the map is named here, and a tap goes back to now -->
+<button type="button" id="mapAt" hidden><b></b><span></span></button>
 
 <!-- the view that's on, tapped again, or Layers: that view's switches and the map's tools in one short panel -->
 <section id="optPanel" role="dialog" aria-label="Layers and tools" tabindex="-1" hidden>
@@ -256,7 +258,7 @@
         <button type="button" data-preset="spottedbass">Spotted bay bass</button>
         <button type="button" data-preset="halibut">Halibut</button>
         <button type="button" data-preset="sheephead">Sheephead</button>
-        <button type="button" data-preset="blackseabass" title="Giant sea bass: catch and release only">Black sea bass</button>
+        <button type="button" data-preset="blackseabass" title="Giant sea bass: can’t be fished for or kept">Black sea bass</button>
         <button type="button" data-preset="triggerfish">Triggerfish</button>
         <button type="button" data-preset="stripedbass">Striped bass</button>
         <button type="button" data-preset="bonefish">Bonefish</button>
