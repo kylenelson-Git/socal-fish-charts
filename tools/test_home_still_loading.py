@@ -52,7 +52,7 @@ function setup() {
   chip.querySelector = () => title;
   const document = { createElement: make };
   const port = () => harbor, portSet = () => true, todayTemp = () => null;
-  const dataReady = true, failed = false, fcKey = () => null, upcomingTide = () => null, curAt = () => null;
+  const dataReady = true, failed = false, fcKey = () => null, upcomingTide = () => null, curAt = () => null, curNow = () => null;
   const stormHits = () => [], stormTitle = () => '';
   let warning = false;
   const when = () => '';

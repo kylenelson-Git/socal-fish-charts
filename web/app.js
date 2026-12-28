@@ -2858,7 +2858,7 @@ function lineOpen(open) { const b = $('#rdAhead'); b.setAttribute('aria-expanded
 function lineRoom() {   // opened with Go To running, the card ends under Go To's numbers, or with the big dash under its steering, wherever that leaves room to read
   const r = $('#readout'), b = $('#rdAhead'), n = $('#navDash').hidden ? $('#navbar') : $('#navDash .nd-steer'); if (r.hidden || !b || b.getAttribute('aria-expanded') !== 'true') return;
   const at = r.scrollTop; r.classList.remove('lroom'); const c = r.getBoundingClientRect(), low = n && n.getClientRects().length ? n.getBoundingClientRect().bottom + 4 : 0, room = Math.floor(c.bottom - low);
-  if (c.top < low && room >= 200) { r.style.setProperty('--lroom', `${room}px`); r.classList.add('lroom'); } r.scrollTop = at;
+  if (low && room >= 200) { r.style.setProperty('--lroom', `${room}px`); r.classList.add('lroom'); } r.scrollTop = at;
 }
 function lineFit() {   // one line on every phone: the short label, then smaller type; only much larger text may take a second line, never a cut one
   const b = $('#rdAhead'); if (!b || !b.getClientRects().length) return;
