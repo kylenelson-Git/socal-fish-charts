@@ -11,6 +11,7 @@
    "test_spot_ahead.py",
    "test_pipeline_fixes.py",
    "test_past_currents.py",
+   "test_radar_record_map.py",
    "test_hour_bars.py",
    "test_hour_slider.py",
    "test_now_est.py",

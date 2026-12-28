@@ -56,7 +56,7 @@ async def main():
             await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body='{"features": []}'))
             await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
             await pg.wait_for_function("() => sfcT.layers.ready() && sfcT.FC !== undefined", timeout=20000)
-            if on: await pg.evaluate("sfcT.hourBars && sfcT.hourBars.on(true)")
+            pg.shipped = await pg.evaluate("sfcT.hourBars.on()"); await pg.evaluate("on => sfcT.hourBars.on(on)", on)
             await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(400); return ctx, pg, errs
         async def tap(pg, at):
             await pg.evaluate("([a, o]) => { sfcT.map.setView([a, o], 10, { animate: false }); sfcT.map.fire('click', { latlng: L.latLng(a, o) }); }", list(at)); await pg.wait_for_timeout(500)
@@ -70,7 +70,7 @@ async def main():
 
         async def off():
             ctx, pg, errs = await page(on=False); s = await tap(pg, AT)
-            check("off_as_shipped", await pg.evaluate("!!sfcT.hourBars && sfcT.hourBars.on() === false"))
+            check("on_as_shipped", pg.shipped is True, pg.shipped)
             check("off_the_six_looks_are_as_they_were", s is None and await pg.evaluate("document.querySelectorAll('#rdCur .fcc').length") == 6 and "First forecast" in await pg.inner_text("#rdCur"), await pg.inner_text("#rdCur")); was = {u.split('?')[0] for u in pg.asked if u.startswith(BASE)}; await close(ctx, "off", errs)
             ctx, pg, errs = await page(); await tap(pg, AT); await day(pg, 1); now = {u.split('?')[0] for u in pg.asked if u.startswith(BASE) and '/tiles/' not in u}
             check("on_nothing_new_is_downloaded", now <= was, sorted(now - was)); await close(ctx, "asked", errs)

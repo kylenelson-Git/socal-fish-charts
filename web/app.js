@@ -38,7 +38,7 @@ const CFG = {
   // v0.33.0. Switching it off in a release also means ON = false at the top of boot.js (else the first paint shows the style for a moment).
   styles: true,
   stylesAutoDay: 'day',           // Auto by day: 'day' (Kyle: "Auto switches at sunset") or 'phone' (the phone's light or dark look, as the map does by day)
-  hourBars: false,                // the current forecast at a place, one bar an hour and one day at a time (spec: Current forecast, hour by hour; Kyle, Dec 25). false = the six looks
+  hourBars: true,                 // the current forecast at a place, one bar an hour and one day at a time (spec: Current forecast, hour by hour; Kyle, Dec 25). false = the six looks
   nowEst: false,                 // the map's Now current arrows as an estimate for this hour, carried from the radar's newest one (spec: Current arrows carried to the present hour; Kyle, Dec 26). false = the last reading
   anchorWatch: false,             // the anchor watch is built (v0.8.4) but on hold: a web page can't sound it with the phone locked. true brings it back
   // Web3Forms access key for the 💬 feedback form (free form-to-email service; the key is public by design and only
