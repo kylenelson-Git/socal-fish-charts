@@ -142,7 +142,56 @@ async def main():
                 ctx, pg = await page(vp); n = f"7_{vp[0]}"; await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", list(T2)); await pg.wait_for_timeout(700); s = await press(pg, "#navEnd"); await shot(pg, f"{n}_spot"); looks(f"{n}_over_a_spot", s); await press(pg, "#navAskNo")
                 check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
-        for f in (s_ask, s_wait, s_double, s_sizes, s_looks, s_larger, s_change, s_company):
+        async def s_readings():
+            # The dashboard must use this fix for depth and the same bay rule as a tap.
+            ctx, pg = await page(go=False)
+            await pg.evaluate("""() => {
+                const d = sfcT.depthLoader;
+                window.sampleFt = 84;
+                d.peek = () => sampleFt == null ? null : {ft: sampleFt};
+                d.sample = g => g.ft;
+                d.get = () => new Promise(resolve => { window.depthReply = resolve; });
+                const grid = {name:'2 km', nx:3, ny:3, lat0:32.69, lon0:-117.20, dlat:.02, dlon:.02,
+                    nu:'i8:'+btoa(String.fromCharCode(...Array(9).fill(45))),
+                    nv:'i8:'+btoa(String.fromCharCode(...Array(9).fill(0))),
+                    nowHours:1, nowEnd:'2026-12-11T20:00Z'};
+                sfcT.lr.setCur({built:grid.nowEnd, grids:[grid]});
+            }""")
+            await fix(pg, *A)
+            await steer(pg)
+            depth = pg.locator('#navDash .nd b').last
+            await depth.wait_for()
+            check("dashboard_known_depth", await depth.inner_text() == '84')
+            await pg.evaluate("window.sampleFt = null")
+            for meters in (40, 210, 390, 410):
+                await pg.clock.fast_forward(2000)
+                await fix(pg, A[0] + meters / 111200, A[1])
+                value = await depth.inner_text()
+                check(f"dashboard_no_previous_depth_at_{meters}m", value == '…', value)
+            await pg.evaluate("window.depthReply({ft:42})")
+            await pg.clock.fast_forward(1500)
+            await fix(pg, A[0] + 410 / 111200, A[1])
+            check("late_sample_stays_at_its_original_position", await depth.inner_text() == '…')
+            await pg.evaluate("window.sampleFt = 17")
+            await pg.clock.fast_forward(2100)
+            await fix(pg, A[0] + 421 / 111200, A[1])
+            check("dashboard_new_depth", await depth.inner_text() == '17')
+            more = pg.locator('#navDash .nd-more')
+            await pg.clock.fast_forward(2100)
+            await fix(pg, 32.71, -117.17)
+            outside = await more.inner_text()
+            check("dashboard_coastal_current", "0.9 kn" in outside, outside)
+            await pg.clock.fast_forward(2100)
+            await fix(pg, 32.71, -117.18)
+            inside = await more.inner_text()
+            await pg.evaluate("void sfcT.map.fire('click', {latlng:L.latLng(32.71,-117.18)})")
+            tap = await pg.locator("#rdCur").inner_text()
+            check("tap_identifies_bay", "tide sets the flow" in tap, tap)
+            check("dashboard_no_coastal_radar_in_bay", "Current " not in inside and "GPS" in inside, inside)
+            check("dashboard_no_errors", not pg.errs, pg.errs)
+            await ctx.close()
+
+        for f in (s_readings, s_ask, s_wait, s_double, s_sizes, s_looks, s_larger, s_change, s_company):
             if not ONLY or f.__name__ in ONLY: await f()
         await b.close()
     print(f"\n{passes} passed, {len(fails)} failed"); print("FAILS:", fails or "none"); sys.exit(1 if fails else 0)

@@ -10944,10 +10944,15 @@ function navDepthFt(ll) {
   const d = depthAt(ll); if (depthDoubt(ll, d)) return NaN;   // in doubt: no number
   if (d !== undefined) { navDep = { ll, ft: d, t: Date.now() }; return d; }
   if (!navDep || (!navDep.busy && (map.distance(navDep.ll, ll) > 150 || Date.now() - navDep.t > 20000))) {
-    navDep = { ...(navDep || { ll, ft: null }), busy: true, t: Date.now() };
-    fetchDepth(ll, true).then(ft => { navDep = { ll, ft: ft == null ? null : ft, t: Date.now() }; if (navTo) navDash(); }).catch(() => { navDep = { ll, ft: null, t: Date.now() }; });
+    const pending = navDep = { ll, busy: true, t: Date.now() };
+    fetchDepth(ll, true).then(ft => {
+      if (navDep !== pending) return;   // a newer chart sample is already in use
+      navDep = { ll, ft: ft ?? null, t: Date.now() };
+      if (navTo) navDash();
+    }).catch(() => { if (navDep === pending) navDep = { ll, ft: null, t: Date.now() }; });
   }
-  return navDep && navDep.ft != null && map.distance(navDep.ll, ll) < 400 ? navDep.ft : null;
+  // Distance and time limit requests. The depth itself belongs only to the sampled point.
+  return navDep.ll.equals(ll) ? navDep.ft ?? null : null;
 }
 const hmTile = h => { const m = Math.round(h * 60); return m < 60 ? [String(m), 'min'] : [`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, 'hr:min']; };
 const ND_TILES = ['HEADING', 'TO SPOT', 'SPEED', 'DISTANCE', 'TIME TO GO', 'ARRIVE', 'CLOSING', 'OFF LINE', 'DEPTH'];
@@ -10983,7 +10988,7 @@ function navDash(msg) {
   let xte = null;   // off the straight line from where navigation started: + right of it, - left (nm)
   if (navTo.from) { const A = L.latLng(navTo.from[0], navTo.from[1]), R = 3440.065, d13 = nmBetween(A, from) / R;
     if (d13 * R > .02 && nmBetween(A, T) > .05) xte = Math.asin(Math.sin(d13) * Math.sin((bearing(A, from) - bearing(A, T)) * r)) * R; }
-  const dep = navDepthFt(from), tt = todayTemp(), wt = tt ? tt(from.lat, from.lng) : null, cd = C ? curDesc(curAt(from.lat, from.lng, 'now')) : null;
+  const dep = navDepthFt(from), tt = todayTemp(), wt = tt ? tt(from.lat, from.lng) : null, cd = C && !bayAt(from.lat, from.lng) ? curDesc(curAt(from.lat, from.lng, 'now')) : null;
   E.steer.className = `nd-steer ${navNear(nm) || rel == null ? 'idle' : Math.abs(rel) < 5 ? 'ok' : Math.abs(rel) < 30 ? 'near' : 'off'}`;
   if (rel != null) { E.rot += ((rel - E.rot + 540) % 360) - 180; E.arrow.style.transform = `rotate(${Math.round(E.rot)}deg)`; }   // the short way round, never a spin through 360
   set(E.big, here ? 'You’re there' : rough ? 'Rough GPS' : rel == null ? `Steer ${brg3(brg)}°` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
