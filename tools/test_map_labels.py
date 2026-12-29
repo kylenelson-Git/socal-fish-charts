@@ -4,6 +4,7 @@ you zoom in, nothing written covers anything else, and each zoom level adds a li
     python3 tools/run_gate.py --only test_map_labels.py"""
 import asyncio, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
+from target_species import enable_targets
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('LABEL_SHOTS', '/tmp/label-shots'); os.makedirs(OUT, exist_ok=True)
@@ -52,6 +53,7 @@ async def main():
                     await route.fulfill(status=200, content_type='application/json', body=json.dumps(f(json.loads(await (await route.fetch()).text()))))
                 await pg.route(f"**/data/{name}.json", serve)
             await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body='{"features": []}'))
+            if (state or {}).get('preset') == 'rockfish': await enable_targets(pg)
             await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
             await until(pg, "sfcT.layers.ready() && document.querySelector('.landicon') && document.querySelector('.plc, .buoytag')", timeout=20000); await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(600)
             return ctx, pg, errs

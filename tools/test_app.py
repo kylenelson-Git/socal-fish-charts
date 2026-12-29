@@ -1,5 +1,6 @@
 import asyncio, sys, json
 from playwright.async_api import async_playwright
+from target_species import enable_targets
 URL = "http://127.0.0.1:8790/index.html#map"
 async def run():
     async with async_playwright() as p:
@@ -10,6 +11,7 @@ async def run():
             pg = await ctx.new_page(); errs = []
             pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
             pg.on("console", lambda m: errs.append(m.type + " " + m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text else None)
+            await enable_targets(pg)
             await pg.goto(URL); await pg.wait_for_selector("body[data-ready='1']", timeout=20000)
             await pg.wait_for_timeout(1200)
             await pg.screenshot(path=f"/home/claude/app/shot_{name}_gray.png")
