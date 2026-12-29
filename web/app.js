@@ -6962,6 +6962,7 @@ function laterSpotCautions(P, sharing, note = reserveNote) {
 function shareEditMessage(P) {
   if (P.port !== departurePort()) return 'Rebuild the plan for your departure harbor before sharing.';
   if (!planBoatMatches(P) && planBoatNeedsReview(P)) return 'Boat settings changed. Choose Change, check the trip date and return time, then make a new plan before sharing.';
+  if (P.noMpa && MPAS) return 'The reserve map is available now. Choose Change, check the trip date and return time, then make a new plan before sharing.';
   const speed = $('#planSpeed'), back = $('#backTime');
   if ((speed && (!speed.validity.valid || speed.valueAsNumber !== P.speed)) || !planBoatMatches(P) || +$('#planRange').value !== P.ctx.range)
     return 'Confirm your cruising speed before sharing.';
@@ -10317,7 +10318,14 @@ async function loadMpa(quiet) {   // quiet: a try nobody asked for, or whose own
   try { d = await fetch('data/mpa.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); if (!d || !Array.isArray(d.areas)) d = null; } catch (e) { d = null; }
   clearTimeout(late); if (MPAS) return; if (!d) { miss(); return; } MPAS = d;
   for (const a of MPAS.areas) a.bb = L.latLngBounds(a.rings.flat()); drawMpa(); legend(); pinsForFish();
-  if (lastPlan?.noMpa) planRun(); }   // a plan made before the reserves could be checked is made again
+  if (lastPlan?.noMpa) {
+    boatJoin();   // a peer's speed may have changed before its storage event arrived
+    // Rebuilding clears the plan that holds yesterday's departure date and overnight warnings.
+    const underway = lastPlan.dayStr < laDay(new Date()) && !planOver(lastPlan);
+    if (underway || (!planBoatMatches(lastPlan) && planBoatNeedsReview(lastPlan))) updatePlanShare();
+    else planRun();
+  }
+}
 function drawPipes(z, b, view) {   // v0.25.0
   const mid = map.latLngToContainerPoint(view.getCenter()), placed = [], words = [];
   PIPES.forEach((p, i) => {
