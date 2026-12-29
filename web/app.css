@@ -485,6 +485,11 @@ textarea.txt { min-height: 64px; resize: vertical; }
 .cvd .w2, .cvd .wxm .w2, .cvd #legend .lg.cur b.w2 { color: #b52d7d; } .cvd .w3, .cvd .wxm .w3, .cvd #legend .lg.cur b.w3 { color: #5b1fa6; }
 @media (prefers-color-scheme: dark) { .cvd:where(:not(.day):not(.sun)) .w0 { color: #f4d03f; } .cvd:where(:not(.day):not(.sun)) .w1 { color: #fca636; } .cvd:where(:not(.day):not(.sun)) .w2 { color: #f27bb5; } .cvd:where(:not(.day):not(.sun)) .w3 { color: #b48cff; } } .cvd:where(.night) .w0 { color: #f4d03f; } .cvd:where(.night) .w1 { color: #fca636; } .cvd:where(.night) .w2 { color: #f27bb5; } .cvd:where(.night) .w3 { color: #b48cff; }
 .cvd #hud .w0 { color: #f4d03f; } .cvd #hud .w1 { color: #fca636; } .cvd #hud .w2 { color: #f27bb5; } .cvd #hud .w3 { color: #b48cff; }
+/* a wind marker's inks on the looks' own boxes (home.css): a step darker on cream, the crosshair's light ones on Night's dark box */
+html[data-sd="day"] .wxm .w2 { color: #b0480c; } html[data-sd="day"].cvd .wxm .w1 { color: #b04a00; } html[data-sd="day"].cvd .wxm .w2 { color: #b52d7d; }
+html[data-sd="night"] .wxm .w0 { color: #3fd39a; } html[data-sd="night"] .wxm .w1 { color: #f2c94c; } html[data-sd="night"] .wxm .w2 { color: #ff9a4d; } html[data-sd="night"] .wxm .w3 { color: #ff6b81; }
+html[data-sd="night"].cvd .wxm .w0 { color: #f4d03f; } html[data-sd="night"].cvd .wxm .w1 { color: #fca636; } html[data-sd="night"].cvd .wxm .w2 { color: #f27bb5; } html[data-sd="night"].cvd .wxm .w3 { color: #b48cff; }
+html[data-sd="night"] .wxm i { color: #7db5ff; }
 
 /* v0.4 spots */
 #tools button.spotbtn { background: #1d6fe0; color: #fff; }
@@ -576,6 +581,8 @@ body.navdash:not(.spot-open, .opt-open, .routing) #ndAct { display: grid; } body
 #navAsk[hidden], #navAsk[inert] { display: none; } #navAsk.undo #navAskDo { order: 1; }   /* over a card such as the one after a catch, away under Home or a page. Undo stands at the right, never where a spot's Go to was just tapped */
  #navAsk strong { grid-column: 1 / -1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 22px; line-height: 28px; }
 #navAsk button { min-height: 64px; padding: 0 8px; border: 0; border-radius: 12px; background: #fff; color: #0b2239; font: inherit; font-size: 20px; font-weight: 800; line-height: 1.1; } #navAsk #navAskDo { border: 2px solid rgba(255, 255, 255, .6); background: transparent; color: #fff; }
+/* Center the two-line Keep going label when enlarged lettering wraps. */
+@media (min-height: 481px) { #navAsk:not(.tight):not(.undo) #navAskNo { padding-top: 2px; } }
 body.navask :is(#ndAct, #ndAct *) { visibility: hidden; } @media (min-height: 481px), (max-width: 479px) { body.navask :is(#tools, #tools *, #lowLeft, #lowLeft *) { visibility: hidden !important; } }   /* (hidden, not gone: nothing else moves) */
 #navAsk.tight { bottom: var(--safe-b); padding: 2px 8px; gap: 3px 8px; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } #navAsk.tight strong { font-size: 17px; line-height: 20px; } #navAsk.tight button { min-height: 56px; font-size: 18px; }   /* the panel comes down this far on the smallest phones with larger text: over the credits' line for its ten seconds, never over a number (fit, app.js) */
 @media (min-width: 900px) { #navAsk { left: calc(402px + var(--safe-l)); right: auto; width: 440px; margin: 0; } }
@@ -727,7 +734,19 @@ body.navigating.routing :is(#optPanel, #mqP) { --bar: calc(var(--rbh, 130px) + 1
 #planBoat > summary { font-size: 16px; } #planBoatNow span { white-space: nowrap; }
 #planForm div.planpick > label:first-child { flex: 1 1 9em; min-width: 0; }
 .planskip li { margin: 8px 0; } .planskip b { font-weight: 700; }
-#spotList .spot-off .t { opacity: .75; } #spotList .spot-off small b { font-weight: 700; }
+/* Plan's Spots (Dec 23): the row is one big button that shows the spot on the map, Go to stands beside it */
+#spotList li { align-items: stretch; padding: 0; }
+#spotList .sprow { flex: 1 1 0; min-width: 0; min-height: 64px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; align-items: center; gap: 0 10px; padding: 11px 2px; border: 0; border-radius: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+#spotList .spa { min-width: 0; } #spotList .spa > *, #spotList .spnote { display: block; overflow-wrap: break-word; }
+#spotList .spn { font-weight: 700; font-size: 20px; line-height: 1.15; margin-bottom: 2px; }
+#spotList .spl { font-size: 15px; line-height: 1.35; }
+#spotList .spnote { grid-column: 1 / -1; margin-top: 3px; color: var(--sub); }
+#spotList .v { font-size: 24px; font-weight: 700; }
+#spotList .spgo { flex: none; align-self: center; width: 64px; min-height: 60px; padding: 0; display: grid; place-items: center; align-content: center; gap: 2px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--navy); color: #fff; cursor: pointer; }
+#spotList .spgo .ic { font-size: 22px; } #spotList .spgo span { font-size: 13.5px; font-weight: 700; line-height: 1.1; }
+#spotList .sprow::after, #spotList .spgo::after { content: none; }
+#spotList .spot-off .spn, #spotList .spot-off .v { color: var(--sub); font-weight: 600; } #spotList .spot-off .sprow { border-left: 3px dashed var(--line); padding-left: 10px; } #spotList .spot-off .v { margin-right: 74px; }
+@media (max-width: 340px) { #spotList .spn { font-size: 18px; } #spotList .v { font-size: 20px; } #spotList .spgo { width: 58px; } #spotList .spot-off .v { margin-right: 68px; } #spotList .sprow { gap: 0 6px; } }
 .area-off { font-size: 16px; }
 .mk-off { filter: grayscale(1); opacity: .7; }
 .drift-why { margin: 5px 0; line-height: 1.4; }
@@ -1036,7 +1055,7 @@ a { color: #1d6fe0; }
    surroundings wash out subtle light colors; plotters do the same with a darker "bright sun" palette). Night: dark panels and
    the map dimmed; "Red at night" turns the whole screen red, the color that spoils night vision least. */
 :root.sun { --ink: #000; --sub: #17222e; --line: #8396aa; --panel: #fff; --chip: #dfe7f0; }
-.sun .fine, .sun small, .sun .mut, .sun .snote { color: #17222e; } .sun #navbar small { color: #dce6f2; }   /* the Go To panel is dark in every look */
+.sun .fine, .sun small, .sun .mut, .sun .snote { color: #17222e; } .sun :is(#navbar, #hud) small { color: #dce6f2; }   /* the Go To panel and the crosshair's reading are dark in every look */
 /* (Kyle, 10:04 PM Dec 13, "1. Yes": Bright sun and Night keep the map's real colors, like Night vision; v0.35.0's Bright sun filter, contrast(1.14) saturate(1.3), is gone) */
 .sun #legend, .sun #readout, .sun #wxBar { box-shadow: 0 0 0 1.5px #000, 0 2px 10px rgba(0,0,0,.35); }
 #nightDim { position: absolute; inset: 0; z-index: 1000; pointer-events: none; background: #000; opacity: 0; transition: opacity .5s; }

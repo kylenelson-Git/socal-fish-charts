@@ -43,12 +43,12 @@ async def run():
         for _ in range(6):
             pos = move(pos, course, 8.4); await ctx.set_geolocation({"latitude": pos[0], "longitude": pos[1], "accuracy": 6}); await pg.wait_for_timeout(2050)
         tl = await pg.evaluate(TILES); steer = await pg.evaluate("document.querySelector('#navDash .nd-steer').innerText"); out["straight"] = {"tiles": tl, "steer": steer}
-        check("nine_tiles", len(tl) == 9 and all(k in tl for k in ("HEADING", "TO SPOT", "SPEED", "DISTANCE", "TIME TO GO", "ARRIVE", "CLOSING", "OFF LINE", "DEPTH")), list(tl))
+        check("nine_tiles", len(tl) == 9 and all(k in tl for k in ("COURSE", "TO SPOT", "SPEED", "DISTANCE", "TIME TO GO", "ARRIVE", "CLOSING", "OFF LINE", "DEPTH")), list(tl))
         spd = float(re.match(r"[\d.]+", tl.get("SPEED", "0")).group()); clo = float((re.match(r"-?[\d.]+", tl.get("CLOSING", "x")) or [0])[0]) if re.match(r"-?[\d.]+", tl.get("CLOSING", "x")) else -1
         check("on_course_straight_at_it", "On course" in steer and 6.5 < spd < 9.5 and 6 < clo < 9.5, (steer, spd, clo))
         xte = float((re.match(r"[\d.]+", tl.get("OFF LINE", "9")) or ["9"])[0])
         check("on_the_line", xte <= .02, tl.get("OFF LINE"))
-        hd = int(re.match(r"\d+", tl.get("HEADING", "0")).group()); want = round(course)
+        hd = int(re.match(r"\d+", tl.get("COURSE", "0")).group()); want = round(course)
         check("heading_is_the_course", abs(((hd - want + 540) % 360) - 180) <= 6, (hd, want))
         more = await pg.evaluate("document.querySelector('#navDash .nd-more').textContent"); out["more"] = more
         check("water_and_gps_under_the_tiles", "Water" in more and "°F" in more and "GPS ±" in more, more)

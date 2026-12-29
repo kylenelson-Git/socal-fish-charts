@@ -1,7 +1,7 @@
 """End asks before it stops Go To, and a new Go to over a running course can be undone (requirement: the spec's "End asks before it stops Go To"; Kyle, Dec 25, 2026).
 Every position here is invented.
     python3 tools/run_gate.py --only test_goto_end.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_goto_end.py [s_sizes ...])"""
-import asyncio, datetime, json, os, sys
+import asyncio, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
 BASE = next((a for a in sys.argv[1:] if a.startswith("http")), "http://127.0.0.1:8796/")
 ONLY = [a for a in sys.argv[1:] if not a.startswith("http")]
@@ -129,6 +129,11 @@ async def main():
             await steer(pg, T); s = await st(pg); check("6_the_same_spot_again_says_nothing", not s["up"] and near(s["course"], T), s["q"])
             await steer(pg, T2); await st(pg, 600); s = await press(pg, "#navEnd"); check("6_end_over_that_card_asks", s["words"] == END and near(s["course"], T2), s["words"]); s = await press(pg, "#navAskDo"); check("6_and_yes_ends_it_not_undoes_it", s["course"] is None and not s["nav"], s["course"])
             await steer(pg, T); s = await st(pg); check("6_a_go_to_after_the_end_shows_no_card", not s["up"] and near(s["course"], T), s["q"])
+            await steer(pg, T2); await st(pg, 1100); await steer(pg, T2); s = await st(pg, 1100); check("6_the_same_new_spot_twice_keeps_undo", s["up"] and s["words"] == ["Undo", "OK"] and s["q"].startswith("Changed to ") and near(s["course"], T2), [s["up"], s["q"], s["course"]])
+            s = await press(pg, "#navAskDo"); check("6_and_that_undo_has_the_first_course_back", not s["up"] and near(s["course"], T), s["course"]); await steer(pg, T); s = await st(pg); check("6_no_undo_comes_back_after_it_was_used", not s["up"], s["q"])
+            t = await pg.evaluate("[...[...document.querySelectorAll('#navDash .nd')].map(e => e.textContent).filter(x => /steer for|your course/.test(x)), document.querySelector('.nd-big').textContent, document.querySelector('#navSub').textContent]"); near3 = " | ".join(t)
+            check("6_every_bearing_says_true", bool(re.search(r"\d{3}°T ?steer for", near3)) and not re.search(r"\b\d{3}°(?!T)", near3), t); await fix(pg, 33.44, -117.70, 6, 200, ms=700); t = await pg.evaluate("[...[...document.querySelectorAll('#navDash .nd')].map(e => e.textContent).filter(x => /steer for|your course/.test(x)), document.querySelector('#navSub').textContent]"); near3 = " | ".join(t)
+            check("6_your_course_too", bool(re.search(r"\d{3}°T ?your course", near3)) and not re.search(r"\b\d{3}°(?!T)", near3), t)
             await press(pg, "#navFull"); await steer(pg, T2); await st(pg, 1100); s = await press(pg, "#navAskDo"); check("6_undo_gives_a_hidden_panel_back_hidden", near(s["course"], T) and s["hid"] and not s["nav"] and s["focus"] == "navBack", [s["course"], s["hid"], s["nav"], s["focus"]]); check("6_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_company():   # with a card, a page or the spot panel up

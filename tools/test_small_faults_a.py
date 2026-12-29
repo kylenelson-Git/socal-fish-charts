@@ -188,5 +188,32 @@ class TripPlanNotes(unittest.TestCase):
         ])
 
 
+class WindWords(unittest.TestCase):
+    """A gust beside "calm" has no kn to borrow from the wind, and the crosshair's seas under a foot said their height twice."""
+    def test_calm_gusts_and_small_seas(self):
+        source = (WEB / 'app.js').read_text(encoding='utf-8')
+        said = js_value(f"""
+            {source_block(source, 'function seasTxt(', 'const wxNowIdx', 'const wxNowIdx=')}
+            {source_block(source, 'function wxRow(', 'function wxHud(')}
+            {source_block(source, 'function wxHud(', 'function wxStrip(')}
+            const wxF = null, W = {{T:[Date.now()], built:Date.now()}}, S = {{}}, FC_SAY_H = 24, wxFrame = () => 0, wxNowIdx = () => 0, wxWhen = () => 'noon',
+                fromDir = () => 'W', wcls = () => '', windArrow = () => '', icon = n => n, esc = t => t, fmtWkd = {{format: () => 'Mon'}};
+            let point; const wxPoint = () => point, out = {{}};
+            for (const [n, p] of Object.entries({{calm: {{kt:0.4, gust:12, seas:.5, per:9, pdir:270}}, windy: {{kt:10, gust:16, seas:4, per:9, pdir:270}}}})) for (const v of ['seas', 'rain', 'wind', 'gust']) {{
+                point = {{dir:270, rain:10, fog:0, ...p}}; S.wxv = v; out[n + '_' + v] = JSON.stringify(wxHud({{}})).replace(/<[^>]*>/g, ''); out[n + '_row'] = wxRow({{}}).replace(/<[^>]*>/g, '');
+            }}
+            console.log(JSON.stringify(out));
+        """)
+        for k in ('calm_seas', 'calm_rain', 'calm_row'):
+            with self.subTest(k=k):
+                self.assertIn('gusts 12 kn', said[k])
+        for k in ('windy_seas', 'windy_rain', 'windy_row'):   # after "10 kn from W" the unit is said already
+            with self.subTest(k=k):
+                self.assertRegex(said[k], r'10 kn from W, gusts 16(?! kn)')
+        self.assertEqual(said['calm_seas'].count('under 1'), 1, said['calm_seas'])
+        self.assertIn('under 1 ft seas at 9 s from W', said['calm_seas'])
+        self.assertIn('4 ft seas at 9 s from W', said['windy_seas'])
+
+
 if __name__ == '__main__':
     unittest.main(argv=[arg for arg in sys.argv if not arg.startswith(('http://', 'https://'))])

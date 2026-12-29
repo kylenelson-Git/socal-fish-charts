@@ -110,6 +110,8 @@ async def main():
         close = await pg.evaluate("!document.querySelector('#portsClose').hidden")
         check("new_phone_opens_home_with_the_port_question_first", s0["home"] and s0["picker"] and s0["sec"] == "home" and s0["hash"] == "" and not close and len(ports) == 13
               and ports[0] == "SANTA BARBARA" and ports[-1] == "ENSENADA MEXICO", {"s": s0, "ports": ports, "close": close})
+        said = await pg.text_content('#portsIntro')   # it names only what Home shows
+        check("the_question_names_what_home_shows", all(w in said for w in ("wind", "waves", "water temperature", "next tide")) and "current" not in said, said)
         await pg.screenshot(path=f"{OUT}/ports-new-phone.png")
         await pg.click('#portList button:has-text("Mission Bay")'); await pg.wait_for_timeout(700)
         h = await pg.evaluate("""(() => ({ port: document.querySelector('#portBtn .hpn').textContent, picker: !document.querySelector('#ports').hidden,
@@ -231,6 +233,7 @@ async def main():
         check("a_phone_from_before_home_keeps_its_harbor_and_isnt_asked", s["home"] and not s["picker"] and await pg.text_content('#portBtn .hpn') == "Point Loma", s)
         # the port button changes it, and the change reaches the rest of the app
         await pg.click('#portBtn'); await pg.wait_for_timeout(300)
+        said = await pg.text_content('#portsIntro'); check("and_so_does_the_port_buttons_list", "next tide" in said and "current" not in said, said)
         close = await pg.evaluate("!document.querySelector('#portsClose').hidden")
         await pg.click('#portList button:has-text("Oceanside Harbor")'); await pg.wait_for_timeout(700)
         ch = await pg.evaluate("({ btn: document.querySelector('#portBtn .hpn').textContent, port: sfcT.S.port, sel: document.querySelector('#port2').selectedOptions[0].textContent, line: document.querySelector('#line').getAttribute('aria-label') })")
