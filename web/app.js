@@ -552,6 +552,9 @@ let stampLast = null;   // the label's words as last said (stampSay)
       hours.classList.toggle('timeOnly', timeOnly);
       wxUI();
     }
+    // Drift narrows the time button. Two chart dates can wrap to different heights after rotation.
+    const datedHeight = timeOnly && $('#driftBack').offsetHeight ? $('#mapAt').offsetHeight : 0;
+    root.setProperty('--drift-time-h', datedHeight + 'px');
     // An internal Full map button scrolls within the panel. Its offscreen position is not the panel's edge.
     const full = nav.classList.contains('largeCopy') ? nav : $('#navFull');
     // A wrapped recording beside the warning can be the taller of the two.
@@ -569,7 +572,14 @@ let stampLast = null;   // the label's words as last said (stampSay)
       // the open key stops above whatever is open below it, with room for a running recording between them
       const under = Math.min(low0, ...[...over, ab].map(e => e.getBoundingClientRect()).filter(b => b.height && b.left < innerWidth / 2).map(b => b.top)), key = $('#legend').getBoundingClientRect(), pill = $('#recPill').getBoundingClientRect();
       if (key.height) root.setProperty('--keyh', `${Math.max(56, Math.floor(under - key.top - 9 - (pill.height && pill.top > key.top ? pill.height + 6 : 0) - (back.height && back.top > key.top ? back.height + 6 : 0)))}px`); }
-    const ask = $('#navAsk'), foot0 = nav.getBoundingClientRect().bottom, side = innerHeight <= 480 && innerWidth >= 480; ask.classList.remove('tight'); if (!ask.hidden && !side && ask.getBoundingClientRect().top < foot0 && nav.getBoundingClientRect().right > ask.getBoundingClientRect().left) ask.classList.add('tight');
+    const ask = $('#navAsk'), side = innerHeight <= 480 && innerWidth >= 480;
+    ask.classList.remove('tight');
+    if (!ask.hidden && !side) {
+      const panel = nav.getBoundingClientRect(), question = ask.getBoundingClientRect();
+      // An enlarged portrait dash leaves the date and Show now below the steering panel.
+      const bottom = timeOnly && innerHeight > 480 ? Math.max(panel.bottom, $('#mapAt').getBoundingClientRect().bottom) : panel.bottom;
+      if (question.top < bottom && panel.right > question.left) ask.classList.add('tight');
+    }
     if (r.height) root.setProperty('--low', `${Math.round(innerHeight - r.top)}px`); if (!rb.hidden) root.setProperty('--rbh', `${rb.offsetHeight}px`);
     if (onFit) onFit();
     if (!ab.hidden) {   // the anchor watch's distance and Stop sit above whatever is open along the bottom, and never off the screen

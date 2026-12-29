@@ -313,12 +313,28 @@ async def main():
                 if both:
                     # Returning to portrait used to reopen a tall Wind slider over
                     # the panel. Keep both dates through rotation and stopping Track.
-                    for width, height in [(844, 390), (667, 375), (480, 320), (320, 568), vp]:
+                    for width, height in [(844, 390), (667, 375), (480, 320), (375, 667), (320, 568), vp]:
                         await pg.set_viewport_size(dict(width=width, height=height))
                         shown, other = await tag(pg, 900), await others(pg)
                         bad = await pg.evaluate(clipped, controls + ["#mapAt"])
                         check(f"11_gale_rotate_{width}", not bad and clear(shown, other, (width, height)) and
                               shown["said"] == t["said"], [bad, shown, other])
+                        if width in (320, 375):
+                            await pg.tap("#navEnd", timeout=4500)
+                            await pg.wait_for_selector("#navAskDo")
+                            during = await tag(pg, 650)
+                            selectors = ["#stamp", "#straight", ".nd-big", "#recPill", "#mapAt",
+                                         "#navAskDo", "#navAskNo", "#navAskQ"]
+                            bad = await pg.evaluate(clipped, selectors)
+                            question = await pg.locator("#navAsk").bounding_box()
+                            check(f"11_gale_dates_end_{width}", not bad and during and during["ok"] and
+                                  during["said"] == t["said"] and question and during["b"][3] <= question["y"] and
+                                  question["y"] + question["height"] <= height, [bad, question, during])
+                            await pg.tap("#navAskNo", timeout=3500)
+                            kept = await tag(pg, 650)
+                            bad = await pg.evaluate(clipped, controls + ["#mapAt"])
+                            check(f"11_gale_dates_kept_{width}", not bad and kept and kept["ok"] and
+                                  kept["said"] == t["said"] and not await pg.is_visible("#navAsk"), [bad, kept])
                     await pg.tap("#recPill", timeout=5000)
                     await pg.wait_for_selector("#recPill.confirm")
                     await pg.wait_for_timeout(300)

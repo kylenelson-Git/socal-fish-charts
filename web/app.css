@@ -596,6 +596,10 @@ body.navask :is(#ndAct, #ndAct *) { visibility: hidden; } @media (min-height: 48
 @media (min-width: 900px) { #navAsk { left: calc(402px + var(--safe-l)); right: auto; width: 440px; margin: 0; } }
 @media (max-height: 480px) and (min-width: 480px) { #navAsk { top: var(--tb, calc(57px + var(--safe-t))); bottom: auto; left: 0; right: 0; width: auto; max-width: none; height: 48px; margin: 0; padding: 2px calc(12px + var(--safe-r)) 2px calc(12px + var(--safe-l)); grid-template-columns: 1fr minmax(146px, 24%) minmax(156px, 28%); border: 0; border-radius: 0; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* (one row of the panel: its words keep their size there) */
   #navAsk strong { grid-column: auto; align-self: center; text-align: left; font-size: 20px; } #navAsk button { min-height: 44px; font-size: 18px; } }
+@media (min-width: 480px) and (max-width: 567px) and (max-height: 480px) {
+  #navAsk:not(.undo) { column-gap: 4px; grid-template-columns: 1fr 116px 138px; }
+  #navAsk:not(.undo) strong { white-space: normal; line-height: 1.05; }
+}
 @media (min-width: 900px) and (max-height: 480px) { #navAsk { left: calc(224px + var(--safe-l)); right: calc(70px + var(--safe-r)); padding-left: 12px; padding-right: 12px; } }
 /* the dash never reaches the two buttons: with larger text on a low screen it scrolls, and an arrow says there's more (--ndc: its top row, its edges, the Full map tab and the gap) */
 #navDash { --ndc: 108px; max-height: calc(100vh - var(--tb, 57px) - var(--low) - var(--nda, 68px) - var(--ndc)); max-height: calc(100dvh - var(--tb, 57px) - var(--low) - var(--nda, 68px) - var(--ndc)); overflow-y: auto; }
@@ -1649,7 +1653,7 @@ body:is(.navdash, .routing):not(.spot-open, .opt-open) #mapAt:not([hidden]) { di
 
   /* Show now and the two actions share a row. Each keeps its own hit area. */
   body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy:not([hidden])):has(#mapAt:not([hidden])) {
-    --nda: 70px; --time-edge: 60%;
+    --nda: max(70px, var(--drift-time-h, 0px)); --time-edge: 60%;
   }
   body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy) #mapAt:not([hidden]) {
     display: block; bottom: calc(var(--low) + 2px); left: calc(3px + var(--safe-l)); padding: 0 3px;
@@ -1661,6 +1665,7 @@ body:is(.navdash, .routing):not(.spot-open, .opt-open) #mapAt:not([hidden]) { di
   body.navdash:has(#mapAt:not([hidden])) #navbar.largeCopy ~ #ndAct button { padding: 0; line-height: 1.05; }
 }
 @media (min-width: 480px) and (max-width: 699px) and (max-height: 370px) {
+  body.navdash.navask:has(#mapAt:not([hidden])):has(#driftBack:not([hidden])) #navbar.largeCopy:not([hidden]),
   body.navdash:not(.navask) #navbar.largeCopy:not([hidden]) {
     top: calc(var(--tb) - 4px); padding-block: 0; max-height: calc(100dvh - var(--tb) - var(--low) - var(--nda) - 1px);
   }
@@ -1692,7 +1697,7 @@ body:is(.navdash, .routing):not(.spot-open, .opt-open) #mapAt:not([hidden]) { di
    recording controls together just below the scrollable panel. */
 @media (max-width: 479px) and (min-height: 481px) and (max-height: 680px) {
   body.navdash:not(.routing, .spot-open, .opt-open, .navask):has(#navbar.largeCopy:not([hidden])):has(#mapAt:not([hidden])) {
-    --nda: 64px; --chart-row: 84px;
+    --nda: 64px; --chart-row: max(84px, var(--drift-time-h, 0px));
   }
   body.navdash:has(#navbar.largeCopy):has(#mapAt:not([hidden])) #stamp { padding: 1px 5px; }
   body.navdash:has(#navbar.largeCopy):has(#mapAt:not([hidden])) #stamp .sl > * { line-height: 1; font-size: 12px; }
@@ -1711,6 +1716,17 @@ body:is(.navdash, .routing):not(.spot-open, .opt-open) #mapAt:not([hidden]) { di
   body.navdash:has(#mapAt:not([hidden])) #navbar.largeCopy :is(#navDashBtn, #navEnd) { min-height: 44px; }
   body.navdash:has(#mapAt:not([hidden])) #navbar.largeCopy #straight:not([hidden]) { font-size: 12px; line-height: 1; padding: 0; margin: 0; }
   body.navdash:has(#mapAt:not([hidden])) #navbar.largeCopy #straight svg { display: none; }
+  /* End hides the action row. Give its question and the recording separate space. */
+  body.navdash.navask:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy:not([hidden])):has(#mapAt:not([hidden])) {
+    --nda: 76px; --chart-row: max(84px, var(--drift-time-h, 0px));
+  }
+  body.navdash.navask:not(.routing):has(#mapAt:not([hidden])) #navbar.largeCopy:not([hidden]) {
+    padding-block: 0; max-height: calc(100dvh - var(--tb) - var(--low) - var(--nda) - var(--chart-row) - 56px);
+  }
+  body.navdash.navask.tracking:has(#mapAt:not([hidden])):has(#navbar.largeCopy:not([hidden])) #recPill {
+    top: calc(var(--nvb) + 5px);
+    max-width: calc(100vw - 80px - var(--safe-l) - var(--safe-r));
+  }
 }
 body.routing #tools { bottom: calc(var(--low) + var(--rbh, 130px) + 18px); }
 body.routing :is(#optPanel, #mqP) { bottom: calc(var(--low) + var(--rbh, 130px) + 14px); max-height: calc(100vh - var(--low) - var(--rbh, 130px) - 66px - var(--safe-t)); border-bottom: 1px solid var(--line); border-radius: 14px; }
@@ -1801,6 +1817,35 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
   body.navdash.routing.tracking:has(#driftBack:not([hidden])) #recPill { left: calc(78px + var(--safe-l)); max-width: calc(100vw - 100px - var(--nfw, 112px) - var(--safe-l) - var(--safe-r)); white-space: normal; font-size: 12px; line-height: 14px; gap: 3px; padding: 0 5px 0 6px; } body.navdash.routing.tracking:has(#driftBack:not([hidden])) #recPill b { flex: none; padding: 9px 6px; } }   /* the smallest phone's round buttons need the right side when a route is open. With a recording as well, its words take three lines */
 @media (max-height: 480px) and (min-width: 480px) { body.navdash.tracking.routing:has(#driftBack:not([hidden])) #recPill { right: calc(76px + var(--safe-r)); max-width: 220px; gap: 6px; padding: 2px 6px 2px 11px; white-space: normal; line-height: 16px; } }   /* a recording stands beside it */
 @media (max-height: 370px) and (min-width: 480px) { body.navdash.tracking:has(#driftBack:not([hidden])) #recPill { right: calc(76px + var(--safe-r)); max-width: 220px; gap: 6px; padding: 2px 6px 2px 11px; white-space: normal; line-height: 16px; } }
+/* At 200% the folded Drift button and chart time share a row. The date
+   can wrap, and a three-line warning has the whole Drift button to itself. */
+@media (min-width: 480px) and (max-width: 899px) and (max-height: 480px),
+       (max-width: 479px) and (min-height: 481px) and (max-height: 680px) {
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy:not([hidden])):has(#mapAt:not([hidden])) #driftBack {
+    left: calc(4px + var(--safe-l)); right: auto; top: auto; bottom: calc(var(--low) + var(--nda) + 8px);
+    width: 98px; height: 70px; padding: 0; font-size: 12px; letter-spacing: -.45px; line-height: 1;
+  }
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy):has(#mapAt:not([hidden])) #driftBack.shut b {
+    font-size: 11px; line-height: .93 !important; margin-bottom: 3px;
+  }
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy):has(#mapAt:not([hidden])) #driftBack .ic { display: none; }
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy):has(#driftBack:not([hidden])) #mapAt:not([hidden]) {
+    left: calc(106px + var(--safe-l)); width: calc(var(--time-edge, 100%) - 106px - var(--safe-l) - var(--safe-r));
+    letter-spacing: -.8px; word-spacing: -.8px; line-height: 1; min-height: 64px; padding-block: 3px;
+  }
+  /* Let the dates share a line before taking room from the straight-line warning. */
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy):has(#driftBack:not([hidden])) #mapAt:not([hidden]) b {
+    white-space: normal;
+  }
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy):has(#driftBack:not([hidden])) #mapAt:not([hidden]) span:not(:empty) {
+    display: inline-block; margin-left: .2em;
+  }
+}
+@media (min-width: 480px) and (max-width: 899px) and (max-height: 480px) {
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy:not([hidden])):has(#mapAt:not([hidden])) #driftBack {
+    bottom: calc(var(--low) + 1px);
+  }
+}
 /* four buttons in the short spot panel: they share a narrow one, and Go to lets its arrow go there */
 #readout.brief .row:has(#driftIt) { gap: 7px; } #readout.brief .row:has(#driftIt) .btn { padding: 0 12px; }
 @media (max-width: 379px), (max-height: 480px) and (max-width: 899px) { #readout.brief .row:has(#driftIt) .btn { flex: 1 1 auto; padding: 0 6px; } #readout.brief .row:has(#driftIt) #goIt .ic { display: none; } }
