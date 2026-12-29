@@ -47,7 +47,7 @@ DATA = {
 }
 STATIC = set("""
     index.html manifest.webmanifest boot.js app.js home.js logpage.js pages.js friends.js
-    fish.js native.js depth.js depthwork.js relief.js vendor/leaflet.js vendor/leaflet.css
+    fish.js native.js depth.js depthwork.js relief.js drift.js vendor/leaflet.js vendor/leaflet.css
     app.css home.css logpage.css friends.css fish.css woodcut.css
     icons/tab-32.png icons/icon-192.png icons/apple-touch-icon.png icons/bottom-styles.webp
 """.split())

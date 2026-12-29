@@ -9,6 +9,7 @@ function part(begin, end) {
 }
 // Run the actual start, GPS, End, Undo and delayed reopen code with a metre scale and an in-memory phone.
 const code = [
+  part('const bearing =', 'const brg3 ='),
   part('let gpsLag =', 'let clockOff ='),
   part('let navTo = store.get(', 'function navWatchOn('),
   part('const navFromOk =', '// End asks first'),
@@ -45,14 +46,16 @@ function phone(saved = null) {
       boatUsers: new Set(), boatPaint: noop, boatDone: noop, homeHook: noop, navSay: noop, boatTrouble: noop };
     return Function(...Object.keys(env), [
       'let tapMarker, lastFix, undo, resume; const navAsk = (q,y,fn) => undo=fn, setTimeout = fn => resume=fn;',
-      'const navHid = () => !!navTo?.hid, navHud = () => { if (navTo) lineNote(); };', code,
-      'return {start:(lat=34)=>startNav([lat,-118],"Test"), resume:()=>resume?.(), undo:()=>undo(), end:stopNav, hidePage:rememberStep, active:()=>!!navTo, scroll:v=>{$("#navDash").scrollTop=$("#navScroll").scrollTop=v;}, offsets:()=>[$("#navDash").scrollTop,$("#navScroll").scrollTop], lose:()=>{navLost=true;lineNote()},',
+      'const navHid = () => !!navTo?.hid, navHud = () => { if (navTo) lineNote(); }, navAge = navHud;', code,
+      'return {start:(lat=34,lon=-118)=>startNav([lat,lon],"Test"), resume:()=>resume?.(), undo:()=>undo(), end:stopNav, hidePage:rememberStep, active:()=>!!navTo, scroll:v=>{$("#navDash").scrollTop=$("#navScroll").scrollTop=v;}, offsets:()=>[$("#navDash").scrollTop,$("#navScroll").scrollTop], lose:()=>{navLost=true;lineNote()},',
+      'measure:p=>{onNavFix(p); return {stamp:navFix?.stamp,sog:navFix?.sog,cog:navFix?.cog,doubt:navDoubt()?.kind};},',
       'folded:()=>$("#straight").hidden, fix:(m,acc,age,speed=5)=>onNavFix({timestamp:Date.now()-age,',
       'coords:{latitude:33+m/100000,longitude:-118,accuracy:acc,speed,heading:0}})}'
     ].join('\n'))(...Object.values(env));
   };
   mem.move = (tab, m, acc = 6, age = 0) => { now += 20000; tab.fix(m, acc, age); };
   mem.step = (tab, m, seconds, speed = 0) => { now += seconds * 1000; tab.fix(m, 5, 100, speed); };
+  mem.advance = ms => (now += ms);
   return mem;
 }
 test('100 m + reload + 100 m folds, keeping the original reference and accuracy checks', () => {
@@ -216,3 +219,259 @@ test('fresh selection does not inherit an earlier tab step', () => {
   a.start(); p.step(a, 0, 0); a.hidePage(); a.start(35);
   assert.equal(stash.size, 0); assert.equal(a.folded(), false);
 });
+
+// The two panels consume navFix.sog and navFix.cog. Exercise the actual GPS
+// calculation, independent of the marker and the synthetic lineNote-only HUD.
+function motionTrip() {
+  const p = phone(), tab = p.tab();
+  tab.start(33.4115, -117.692);
+  function fix(speed, heading, north = 0, accuracy = 6, elapsed = 1500) {
+    const timestamp = p.advance(elapsed) - 100;
+    const result = tab.measure({timestamp, coords: {
+      latitude: 33.4445 + north / 100000, longitude: -117.699, accuracy, speed, heading
+    }});
+    assert.equal(result.stamp, timestamp, 'the new measurement must be accepted');
+    return result;
+  }
+  return {fix, lose:tab.lose};
+}
+
+for (const [name, north, speed, heading, stopNorth = 0] of [
+  ['rough displacement', 25, 3.2, null],
+  ['rough same point', 0, 5, null],
+  ['rough then phone heading', 25, 5, 120],
+  ['no outage, phone heading', null, null, 120],
+  ['no outage, position jump', null, null, null, 25]
+]) test('explicit zero stops guidance after ' + name, () => {
+  const {fix} = motionTrip();
+  const live = fix(5, 120);
+  assert.equal(live.doubt, undefined);
+  assert.ok(live.sog > 9 && live.cog === 120);
+  if (north !== null) assert.equal(fix(speed, 120, north, 175).doubt, 'rough');
+  const stopped = fix(0, heading, stopNorth);
+  assert.equal(stopped.doubt, undefined);
+  assert.equal(stopped.sog, 0, JSON.stringify(stopped));
+  if (heading === null) assert.equal(stopped.cog, null, 'no inferred course at zero speed');
+});
+
+for (const gap of ['rough', 'lost', 'aged']) test('no inferred travel across ' + gap + ' GPS', () => {
+  const {fix, lose} = motionTrip();
+  fix(5, 120);
+  if (gap === 'rough') assert.equal(fix(5, 120, 0, 175).doubt, 'rough');
+  if (gap === 'lost') lose();
+  const next = fix(null, null, 25, 6, gap === 'aged' ? 66000 : 1500);
+  assert.equal(next.doubt, undefined);
+  assert.equal(next.sog, null, JSON.stringify(next));
+  assert.equal(next.cog, null);
+});
+
+test('fresh measured motion after rough GPS starts without the rough sample', () => {
+  const {fix} = motionTrip();
+  fix(5, 120);
+  assert.equal(fix(5, 120, 25, 175).doubt, 'rough');
+  const next = fix(3, 160);
+  assert.equal(next.doubt, undefined);
+  assert.ok(Math.abs(next.sog - 3 * 1.94384) < 1e-6 && next.cog === 160, JSON.stringify(next));
+});
+
+test('two good fixes still supply motion when speed and heading are missing', () => {
+  const {fix} = motionTrip();
+  fix(null, null);
+  const next = fix(null, null, 25, 6, 5000);
+  assert.equal(next.doubt, undefined);
+  assert.ok(Math.abs(next.sog - 5 * 1.94384) < 1e-6 && next.cog === 0, JSON.stringify(next));
+});
+
+for (const [distance, precision] of [[5, 6], [11, 6], [9, 2], [24, 18]]) {
+  test('a stopped fix then GPS scatter of ' + distance + ' m does not start a turn', () => {
+    const {fix} = motionTrip();
+    fix(0, null, 0, precision);
+    const next = fix(null, null, distance, precision, 3000);
+    assert.equal(next.doubt, undefined);
+    assert.equal(next.sog, null, JSON.stringify(next));
+    assert.equal(next.cog, null);
+  });
+}
+test('real displacement after a stop can still start navigation', () => {
+  const {fix} = motionTrip();
+  fix(0, null);
+  const next = fix(null, null, 30, 6, 5000);
+  assert.ok(Math.abs(next.sog - 6 * 1.94384) < 1e-6 && next.cog === 0, JSON.stringify(next));
+});
+
+test('small successive fixes can establish motion beyond GPS scatter', () => {
+  const {fix} = motionTrip();
+  fix(0, null);
+  for (const north of [5, 10]) assert.equal(fix(null, null, north, 6, 2000).sog, null);
+  const moving = fix(null, null, 15, 6, 2000);
+  assert.ok(Math.abs(moving.sog - 2.5 * 1.94384) < 1e-6 && moving.cog === 0, JSON.stringify(moving));
+});
+for (const gap of ['lost', 'rough', 'stop', 'expired']) {
+  test('do not carry a motion reference through ' + gap, () => {
+    const {fix, lose} = motionTrip();
+    fix(0, null);
+    fix(null, null, 8, 6, 2000);
+    if (gap === 'lost') lose();
+    if (gap === 'rough') fix(null, null, 8, 175);
+    if (gap === 'stop') fix(0, 180, 8);
+    const next = fix(null, null, 16, 6, gap === 'expired' ? 59000 : 2000);
+    assert.equal(next.sog, null);
+    assert.equal(next.cog, null);
+  });
+}
+
+// Paired watches. Use the real callbacks, panel formatters and marker painter.
+// Only the phone, map, recording sink and DOM are in memory. Read immediately
+// after delivery: calling navHud from this test would mask a missed redraw.
+const watches = [
+  part('const nmBetween =', 'const fmtDur ='),
+  part('const fmtHM =', '\n'),
+  part('function startTrack()', '// Every point is put away'),
+  part('const boatUsers =', '// the map goes along'),
+  part('function boatDone(', '// ---------- copy the boat'),
+  part('let navTo = store.get(', 'const navFromOk ='),
+  part('const navHid =', 'function navShow()'),
+  part('function navDoubt()', "window.addEventListener('pagehide', rememberStep)"),
+  part('function onNavFix(', '// The boat and the target'),
+  part('const navVmg =', "$('#navEnd').onclick"),
+  part('const hmTile =', 'function navDashBuild('),
+  part('function navDash(msg)', "$('#navDashBtn').onclick")
+].join('\n');
+
+function paired(dash) {
+  const noop = () => {}, nodes = {}, callbacks = [];
+  const node = () => {
+    const keys = new Set();
+    return {hidden:true, dataset:{}, style:{}, textContent:'', setAttribute:noop,
+      querySelector:node, classList:{contains:k=>keys.has(k),
+        toggle:(k,on)=>on ? keys.add(k) : keys.delete(k)}};
+  };
+  const $ = k => nodes[k] ||= node();
+  const el = $('#navDash')._el = {msg:node(), steer:node(), big:node(), sub:node(),
+    arrow:node(), more:node(), rot:0, tiles:Array.from({length:9}, () => ({b:node(), i:node(), d:node()}))};
+  // navAge can update just the last compact tile, without rebuilding the row.
+  const eta = $('#navNums .nb:last-child');
+  Object.defineProperty($('#navNums'), 'innerHTML', {
+    set(html) { eta.innerHTML = html.split('<span class="nb">').pop(); }
+  });
+  Object.defineProperty($('#navSub'), 'innerHTML', {set(html) { this.textContent = html; }});
+  const marker = node(), layer = () => ({
+    addTo() { return this; }, setLatLng() { return this; }, setRadius:noop,
+    addLatLng:noop, setLatLngs:noop, getElement:()=>marker
+  });
+  const ll = (lat,lng) => Array.isArray(lat) ? ll(...lat) : typeof lat === 'object' ? lat :
+    {lat,lng, equals:p=>lat === p.lat && lng === p.lng};
+  const start = 1700000000000;
+  let now = start;
+  let recorded;
+  const env = {
+    $, Date:class extends Date { static now() { return now; } }, performance:{now:()=>now-start},
+    navigator:{geolocation:{watchPosition(fn) { return callbacks.push(fn); }}},
+    store:{get:()=>({lat:33.4115,lon:-117.692,from:[33.4445,-117.699],name:'Trial'})},
+    L:{latLng:ll,polyline:layer,circle:layer,marker:layer,divIcon:noop},
+    map:{on:noop, removeLayer:noop, distance:(a,b)=>Math.abs(ll(a).lat-ll(b).lat)*111200},
+    document:{body:node()}, S:{navDash:dash,speed:20}, C:null, placing:false, meC:null,
+    setInterval:noop, wakeOn:noop, soon:()=>({then:noop}), trackUI:noop,
+    recSave:r=>{ recorded = {points:r.pts.map(p=>p[0]), metres:r.dist*1852}; },
+    labBoat:noop, meFresh:noop, boatKeep:noop, boatTaps:noop, meOpen:()=>false,
+    lineProgress:noop, lineNote:noop, wxUI:noop, navDashMore:noop, todayTemp:noop,
+    navDepthFt:()=>null, fmtClock:{format:()=> '1:00 PM'}, icon:()=>'', esc:s=>s
+  };
+  const read = Function(...Object.keys(env), watches + '\n' +
+    'let rec, lastFix; startTrack(); navFitted=true; boatUsers.add("nav"); navWatchOn();' +
+    'return () => ({doubt:navDoubt()?.kind, head:!!navHead, navStamp:navFix?.stamp, boatTime:boatAt?.t});')(...Object.values(env));
+  assert.equal(callbacks.length, 2);
+  return (who, stamp, accuracy=6, heading=120, north=0) => {
+    now = Math.max(now+10, start+stamp+100);
+    callbacks[who]({timestamp:start+stamp, coords:{
+      latitude:33.4445+north/111200,longitude:-117.699,speed:5,heading,accuracy
+    }});
+    return {...read(), recorded, cog:String(marker.dataset.cog), uncertain:marker.classList.contains('uncertain'),
+      turn:dash ? el.big.textContent : $('#navSub').textContent,
+      notice:dash ? (el.msg.hidden ? '' : el.msg.textContent) : $('#navSub').textContent,
+      motion:dash ? [0,2,4,5,6].map(i=>el.tiles[i].b.textContent) : [eta.innerHTML]};
+  };
+}
+
+const TRACK = 0, NAV = 1;
+for (const dash of [false,true]) {
+  const panel = dash ? 'Dash' : 'compact';
+  function live(r) {
+    assert.equal(r.doubt, undefined, JSON.stringify(r));
+    assert.ok(r.head && !r.uncertain && r.cog === '120', JSON.stringify(r));
+    assert.match(r.turn, /50° right/);
+    if (dash) {
+      assert.equal(r.motion[1], '9.7');
+      assert.ok(r.motion.every(v=>v && v !== '—'), JSON.stringify(r));
+    } else assert.match(r.motion[0], /<b>\d/);
+  }
+  function rough(r) {
+    assert.equal(r.doubt, 'rough', JSON.stringify(r));
+    assert.match(r.notice, /±175 m/);
+    assert.doesNotMatch(r.turn, /right|left|on course| kn/i);
+    assert.ok(!r.head && r.uncertain && r.cog === '', JSON.stringify(r));
+    if (dash) assert.deepEqual(r.motion, Array(5).fill('—'));
+    else assert.match(r.motion[0], /<b>—<\/b><small>ETA/);
+  }
+  function moving() {
+    const deliver = paired(dash);
+    deliver(TRACK, 0);
+    live(deliver(NAV, 0));
+    return deliver;
+  }
+  // Each watch advances from the shared first fix to a point 15 m north.
+  // The second delivery is 200 ms behind its peer, not behind its own first fix.
+  test(panel + ': Track records its next good point 200 ms behind Go To', () => {
+    const fix = moving();
+    const ahead = fix(NAV, 3200, 6, 120, 15);
+    const later = fix(TRACK, 3000, 6, 120, 15);
+    assert.deepEqual(later.recorded.points, [33.4445, +(33.4445 + 15/111200).toFixed(6)]);
+    assert.ok(Math.abs(later.recorded.metres - 15) < .01, JSON.stringify(later.recorded));
+    assert.equal(later.boatTime, ahead.navStamp, 'recording must not rewind the marker');
+    live(later);
+  });
+  test(panel + ': Go To advances its turn 200 ms behind Track', () => {
+    const fix = moving();
+    const ahead = fix(TRACK, 3200, 6, 270, 15);
+    const later = fix(NAV, 3000, 6, 270, 15);
+    assert.equal(later.navStamp, ahead.boatTime - 200, JSON.stringify(later));
+    assert.equal(later.boatTime, ahead.boatTime, 'steering must not rewind the marker');
+    assert.equal(later.cog, '270');
+    assert.equal(later.doubt, undefined);
+    assert.match(later.turn, /100° (?:← )?left/);
+  });
+  test(panel + ': both rough, earlier and equal good Go To cannot restore motion', () => {
+    const fix = moving();
+    fix(TRACK, 1500, 175);
+    rough(fix(NAV, 1500, 175));
+    rough(fix(NAV, 1300, 6, 270));
+    rough(fix(NAV, 1500, 6, 270));
+  });
+  for (const who of [TRACK,NAV]) {
+    const name = who === TRACK ? 'Track' : 'Go To';
+    test(panel + ': rough ' + name + ' alone invalidates both, including a displaced peer replay', () => {
+      const fix = moving();
+      rough(fix(who, 1500, 175));
+      rough(fix(1-who, 1500, 6, 270, 25));
+    });
+    test(panel + ': rough ' + name + ' wins when the peer already delivered good at that time', () => {
+      const fix = moving();
+      fix(1-who, 1500);
+      rough(fix(who, 1500, 175));
+    });
+    test(panel + ': ignore older rough ' + name + ' after newer good fixes', () => {
+      const fix = moving();
+      fix(TRACK, 1500);
+      live(fix(NAV, 1500));
+      live(fix(who, 1300, 175, 270, 25));
+    });
+    test(panel + ': first good time after rough, ' + name + ' first, peer at same NEW time', () => {
+      const fix = moving();
+      fix(TRACK, 1500, 175);
+      rough(fix(NAV, 1500, 175));
+      fix(who, 1501);
+      live(fix(1-who, 1501));
+      live(fix(who, 1500, 175, 270, 25));
+    });
+  }
+}
