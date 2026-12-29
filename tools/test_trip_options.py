@@ -87,17 +87,22 @@ async def arrival_tides(b):
     # Mission Bay at 10 am. 1.312 nm at 6 kn takes 13m 7s. The first whole minute is 10:14.
     # The middle 60% of an 8-to-noon swing ends at 11:12, leaving less than an hour.
     low = (8, 0, False)
-    for turns, expected in [
-            ([low, (12, 6, True)], None),
-            ([low, (13, 6, True)], "10:14 AM–12:00 PM"),
-            ([low, (12, 6, True), (17, 4, False)], "1:00 PM–4:00 PM"),
-            ([(6, 0, False), (11, 6, True)], None)]:
+    for turns, back, expected in [
+            # Noon return. The same 13m 7s leg home leaves until 11:46. Keep the warning
+            # about the farther alternative, but don't subtract its 111 minutes here.
+            ([(9, 0, False), (12.5, 6, True)], "12:00", "10:14 AM–11:46 AM"),
+            ([low, (12, 6, True)], "", None),
+            ([low, (13, 6, True)], "", "10:14 AM–12:00 PM"),
+            ([low, (12, 6, True), (17, 4, False)], "", "1:00 PM–4:00 PM"),
+            ([(6, 0, False), (11, 6, True)], "", None)]:
         pg = await open_trip(b, turns=turns)
         await plan_form(pg)
         await pg.select_option("#planFish", "Halibut")
         await pg.select_option("#planRange", "50")
         await pg.fill("#planSpeed", "6")
         await pg.locator("#planSpeed").blur()
+        if back:
+            await pg.fill("#backTime", back)
         await pg.evaluate("""Object.defineProperty(navigator, 'share', {
             value: async ({text}) => { window.tripText = text }
         })""")
@@ -108,6 +113,9 @@ async def arrival_tides(b):
         await pg.locator("#planShare").evaluate("el => el.click()")
         await pg.wait_for_function("() => !!window.tripText")
         details = await pg.locator("#planOut [data-row=tides]").text_content()
+        if back:
+            assert max(s["nm"] for s in plan["spots"]) > 11
+            assert "The run out and back to the farthest place" in await pg.locator("#planOut").text_content()
         assert "high 6.0 ft" in details, details  # keep the tide table, even if no run fits
         for view in (await pg.locator("#planOut .plantide").text_content(), details,
                      await pg.evaluate("window.tripText")):

@@ -6572,8 +6572,10 @@ async function makePlan(id) {
   const currentNote = firstStop ? `First spot · ${signal?.fc ? forecastLabel(signal) : signal ? observationLabel(signal) : 'No current used here.'}` : '';
   // Alternatives are measured from port. Even the direct run to the first stop takes time.
   // This is a lower bound, not an assumed route through a bay or a guaranteed arrival.
-  const arrival = firstStop ? from + firstStop.nm / speed * 36e5 : from;
-  const fishUntil = entry && travel.trip ? Math.min(sun.dusk, back - radius / speed * 36e5) : sun.dusk;
+  const firstRun = firstStop ? firstStop.nm / speed * 36e5 : 0;
+  const arrival = from + firstRun;
+  // Use the same stop for the leg home. Estimates and warnings still cover all alternatives.
+  const fishUntil = entry && travel.trip ? Math.min(sun.dusk, back - firstRun) : sun.dusk;
   renderPlan({ hasMark, entry, gea, season, skipped, searchOffshore, travel, conflictingPeriods, fresh, coverage, miss, baitLine, all, port, harborWx, currentNote, speed, waterAt, radarState: radarSignature(), day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, fleetNote: fleetStatus(evidence, bayOnly), bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, Math.max(sun.dawn, from), fishUntil, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null, arrival) });
 }
 // v0.32.2 (Kyle, Dec 12: "Bait stop line only to fish for mackerel or live squid if it's around"; CFG.planBait): one line, two cases, else none.
