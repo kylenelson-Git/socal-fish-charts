@@ -746,8 +746,22 @@ body.navdash #navbar.largeCopy:not([hidden]) { max-height: calc(100dvh - var(--t
 }
 @media (min-height: 481px) and (max-height: 680px) and (max-width: 479px) {
   body.navdash:has(#navbar.largeCopy) { --nda: 84px; }
-  body.navdash #navbar.largeCopy #straight { padding: 1px 4px; margin: 2px 0; line-height: 1.1; }
-  #navbar.largeCopy #navDash .nd-msg { font-size: 13px; line-height: 1.1; text-wrap: balance; margin: 0; }
+  /* Leave room for a two-line GPS warning and four lines of caution even
+     with wider system fonts. Keep the type size and both touch targets. */
+  body.navdash:not(.navask) #navbar.largeCopy:not([hidden]):has(#straight:not([hidden])) {
+    padding-block: 0;
+    max-height: calc(100dvh - var(--tb) - var(--low) - var(--nda) - 68px);
+  }
+  body.navdash #navbar.largeCopy:has(#straight:not([hidden])) :is(.navtop, .navarrow) { line-height: 1.15; }
+  body.navdash #navbar.largeCopy :is(#navDashBtn, #navEnd) { min-height: 44px; }
+  body.navdash #navbar.largeCopy #straight { padding: 0 4px; margin: 1px 0; line-height: 1.06; }
+  /* Full map is in the scroll area here. Use the open row beside Layers
+     for recording controls instead of covering the last line of caution. */
+  body.navdash.tracking:not(.navask):has(#navbar.largeCopy:not([hidden])) #recPill {
+    top: calc(var(--nvb) + 5px);
+    max-width: calc(100vw - 80px - var(--safe-l) - var(--safe-r));
+  }
+  body.navdash #navbar.largeCopy #navDash .nd-msg:not([hidden]) { font-size: 13px; line-height: 1.1; text-wrap: balance; margin: 0; }
   #navbar.largeCopy .nd-msg:not([hidden]) + .nd-steer { order: 0; }
   #navbar.largeCopy:has(#straight:not([hidden])) .nd-steer:not(.denied) { padding: 2px 4px; gap: 5px; }
   #navbar.largeCopy:has(#straight:not([hidden])) .nd-steer:not(.denied) .nd-t { font-size: 16px; }

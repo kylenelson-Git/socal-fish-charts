@@ -144,10 +144,21 @@ def tap(p, selector):
 
 def large_disclosure(b):
     # Hit test the words before any scroll. A layout can pass a scroll-to-read probe while initially hiding the note.
-    for w, h in ((320, 568), (568, 320)):
+    for w, h, wide, track in ((320, 568, False, False), (568, 320, False, False),
+                              (320, 568, True, False), (320, 568, True, True)):
         c, p, errors = setup(b, scale=200)
         try:
             p.set_viewport_size(dict(width=w, height=h))
+            if wide:
+                # A four-line caution on wider system fonts must fit too.
+                p.evaluate("""() => {
+                  const css = new CSSStyleSheet();
+                  css.replaceSync('#straight {font-family: Verdana, sans-serif !important; letter-spacing: .025em}');
+                  document.adoptedStyleSheets = [...document.adoptedStyleSheets, css];
+                }""")
+            if track:
+                p.evaluate("document.querySelector('#btnTrack').click()")
+                p.wait_for_selector("body.tracking #recPill")
             for gps in ("waiting", "good", "rough"):
                 if gps != "waiting":
                     fix(p, acc=6 if gps == "good" else 180)
@@ -168,7 +179,14 @@ def large_disclosure(b):
                   }
                   return missing.join('');
                 }""")
-                assert not clipped, (w, gps, clipped)
+                assert not clipped, (w, gps, wide, track, clipped)
+                if track and gps == "rough":
+                    box = lambda selector: p.locator(selector).bounding_box()
+                    rec, note, layers, actions = map(box, ("#recPill", "#straight", "#btnLayers", "#ndAct"))
+                    assert rec["y"] >= note["y"] + note["height"], (rec, note)
+                    assert rec["x"] + rec["width"] <= layers["x"], (rec, layers)
+                    assert rec["y"] + rec["height"] <= actions["y"], (rec, actions)
+                    assert p.eval_on_selector("#recPill", "n => n.scrollWidth <= n.clientWidth")
                 assert "Gale" in p.inner_text("#stamp")
             assert not errors, errors
         finally:
