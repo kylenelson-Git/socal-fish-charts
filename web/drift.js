@@ -414,6 +414,10 @@ function attach(A) {
     const add = (l, kind) => { if (!l) return; const f = fan(l.from, l.v, l.min, kind), [a, b] = ends(l.v); [l.from, l.to, f.left[20], f.right[20]].forEach(q => put(q)); put(l.from, ...a, 56, 14); put(l.to, ...b, 34, 14); };
     if (D.mode === 'plan') { add(D.plan, 'guess'); put(D.at); } else if (D.mode === 'next') { add(D.goal, 'boat'); if (D.pass) { put(D.pass[0]); put(D.pass[D.pass.length - 1]); } }
     else { if (D.last) { put(D.last.at); if (sure(D.last.v, 'boat')) { const e = move(D.last.at, D.last.v, AHEAD * 60); put(e); put(e, ...past(D.last.v), 34, 14); } } else if (D.first) { put(D.first.from); put(D.first.to); } const n = D.watch ? D.watch.now : []; if (n.length) { put(n[0]); put(n[n.length - 1]); } }
+    if (ours() && A.navDriftFrame) {
+      ownMove = true;
+      try { if (A.navDriftFrame(p.map(([q]) => q))) return; } finally { ownMove = false; }
+    }
     if (!p.length) return; const o = open(), w = o.r - o.l - 8, h = o.b - o.t - 8;
     const box = (z, tags) => { let l = 1e12, r = -1e12, t = 1e12, b = -1e12; for (const [q, x0, x1, y0, y1] of p) { const c = map.project(q, z); l = Math.min(l, c.x + (tags ? x0 : -12)); r = Math.max(r, c.x + (tags ? x1 : 12)); t = Math.min(t, c.y + (tags ? y0 : -12)); b = Math.max(b, c.y + (tags ? y1 : 12)); } return { l, r, t, b, ok: r - l <= w && b - t <= h }; };
     let z = 17; while (z > 9 && !box(z, false).ok) z--; if (!box(z, true).ok && z > 9 && box(z - 1, true).ok) z--;
