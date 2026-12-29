@@ -45,7 +45,7 @@ function phone(saved = null) {
       boatUsers: new Set(), boatPaint: noop, boatDone: noop, homeHook: noop, navSay: noop, boatTrouble: noop };
     return Function(...Object.keys(env), [
       'let tapMarker, lastFix, undo, resume; const navAsk = (q,y,fn) => undo=fn, setTimeout = fn => resume=fn;',
-      'const navHid = () => !!navTo?.hid, navHud = () => { if (navTo) lineNote(); };', code,
+      'const navHid = () => !!navTo?.hid, navHud = () => { if (navTo) lineNote(); }, navAge = navHud;', code,
       'return {start:(lat=34)=>startNav([lat,-118],"Test"), resume:()=>resume?.(), undo:()=>undo(), end:stopNav, hidePage:rememberStep, active:()=>!!navTo, scroll:v=>{$("#navDash").scrollTop=$("#navScroll").scrollTop=v;}, offsets:()=>[$("#navDash").scrollTop,$("#navScroll").scrollTop], lose:()=>{navLost=true;lineNote()},',
       'folded:()=>$("#straight").hidden, fix:(m,acc,age,speed=5)=>onNavFix({timestamp:Date.now()-age,',
       'coords:{latitude:33+m/100000,longitude:-118,accuracy:acc,speed,heading:0}})}'

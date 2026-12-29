@@ -444,6 +444,139 @@ async def run(browser, base):
         await icon("Track keeps the only Locate fix", 0)
         await stop()
         await watches(0)
+
+        # Save the original callback payload, including its timestamp. Opposite
+        # courses avoid smoothing and give opposite turns for the same target.
+        await p.reload(wait_until="domcontentloaded")
+        await p.wait_for_selector("body[data-ready='1']", state="attached", timeout=30000)
+        await goto()
+        await watches(1)
+        sub = p.locator("#navSub")
+        await fix(5, 90)
+        await p.evaluate("() => { window.olderFix = replayFix; }")
+        check("A steers right", await sub.is_visible() and "right" in await sub.inner_text())
+        await p.evaluate("deliver(null)")
+        check("A loses GPS", "Waiting for GPS" in await sub.inner_text())
+        await p.clock.fast_forward(1200)
+        await fix(5, 270, north=6)
+        recovered = await sub.inner_text()
+        check("fresh B steers left", await sub.is_visible() and "left" in recovered
+              and "course 270°" in recovered, recovered)
+        await icon("fresh B points west", 270, "270")
+        await p.evaluate("olderFix(false)")
+        for delay, stage in ((0, "immediate"), (5100, "after panel tick")):
+            if delay:
+                await p.clock.fast_forward(delay)
+            text = await sub.inner_text()
+            check("delayed A preserves B steering " + stage,
+                  await sub.is_visible() and text == recovered, text)
+            await icon("delayed A preserves B marker " + stage, 270, "270")
+
+        # Read only the visible warning and steering area, excluding bearing
+        # labels in the instrument grid and the map's separate boat arrow.
+        async def dash():
+            return await p.locator("#navDash").evaluate("""box => {
+              const visible = e => !!e && e.checkVisibility({opacityProperty:true, visibilityProperty:true})
+                && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
+              const text = [...box.querySelectorAll('.nd-msg, .nd-big, .nd-t small')]
+                .filter(visible).map(e => e.innerText).join(' ');
+              return [text, visible(box.querySelector('.nd-arrow'))];
+            }""")
+
+        await fix(5, 90)
+        await p.locator("#navDashBtn").tap()
+        await p.wait_for_selector("#navDash")
+        text, arrow = await dash()
+        check("Dash live right turn", arrow and "° right" in text and "Waiting for GPS" not in text, text)
+        await p.evaluate("deliver(null)")
+        for delay, stage in ((0, "immediate"), (5100, "after panel tick")):
+            if delay:
+                await p.clock.fast_forward(delay)
+            text, arrow = await dash()
+            check("Dash shows GPS loss " + stage, "Waiting for GPS" in text, text)
+            check("Dash hides steering arrow " + stage, not arrow)
+            check("Dash gives no steering command " + stage, not any(word in text.lower()
+                  for word in ("steer", "right", "left", "on course", "you’re there", "you're there")), text)
+        await fix(5, 270, north=6)
+        text, arrow = await dash()
+        check("Dash fresh left turn", arrow and "° left" in text and "Waiting for GPS" not in text, text)
+
+        # No error callback. Let the last measurement expire on the normal timer.
+        await p.clock.fast_forward(66000)
+        text, arrow = await dash()
+        check("Dash explains silent GPS expiry", "minute" in text and "old" in text, text)
+        check("expired Dash hides the arrow and turn", not arrow and not any(word in text.lower()
+              for word in ("steer", "right", "left", "on course", "you’re there", "you're there")), text)
+        await fix(5, 90)
+        text, arrow = await dash()
+        check("Dash recovers after silent expiry", arrow and "° right" in text and "old" not in text, text)
+
+        # Eastbound closes on this target. Require real readings before checking
+        # their removal. Space fixes so a recovery cannot share the previous stamp.
+        async def east(acc=6):
+            await p.clock.fast_forward(1100)
+            await fix(5, 90, acc=acc)
+
+        async def readings(selector):
+            return await p.locator(selector).evaluate_all("""cells => Object.fromEntries(
+                cells.map(cell => {
+                    const b = cell.querySelector('b');
+                    return [cell.querySelector('small').textContent.trim(),
+                            b && b.checkVisibility({opacityProperty:true, visibilityProperty:true})
+                                ? b.innerText.trim() : ''];
+                }))""")
+
+        def numeric(value):
+            return any(c.isdigit() for c in value)
+
+        instruments = ("HEADING", "SPEED", "CLOSING", "TIME TO GO", "ARRIVE")
+
+        async def live_dash(stage):
+            text, arrow = await dash()
+            values = await readings("#navDash .nd")
+            check(stage, arrow and "° right" in text and "rough" not in text.lower()
+                  and all(numeric(values.get(k, "")) for k in instruments), [text, values])
+
+        await east()
+        await live_dash("Dash has live speed and arrival before rough fix")
+        await east(175)
+        text, arrow = await dash()
+        values = await readings("#navDash .nd")
+        check("Dash shows rough accuracy", "rough" in text.lower() and "±175 m" in text, text)
+        check("rough Dash gives no active steering", not arrow and not any(word in text.lower()
+              for word in ("steer", "right", "left", "on course", "you’re there", "you're there")), text)
+        check("rough Dash clears heading, speed and closing",
+              not any(numeric(values.get(k, "")) for k in ("HEADING", "SPEED", "CLOSING")), values)
+        check("rough Dash clears time to go and arrival",
+              all(values.get(k, "") in ("", "—") for k in ("TIME TO GO", "ARRIVE")), values)
+        await east()
+        await live_dash("accurate fix restores Dash guidance, speed and arrival")
+
+        await p.locator("#navDashBtn").tap()
+        await sub.wait_for(state="visible")
+
+        async def compact(stage, warning=None):
+            text = await sub.inner_text()
+            values = await readings("#navNums .nb")
+            eta = [v for k, v in values.items() if k.startswith("ETA")]
+            if warning is None:
+                ok = "course 090°" in text and "right" in text and len(eta) == 1 and numeric(eta[0])
+            else:
+                ok = warning in text and all(v in ("", "—") for v in eta)
+            check(stage, await sub.is_visible() and ok, [text, values])
+
+        await compact("compact has live ETA before loss")
+        await p.evaluate("deliver(null)")
+        await compact("compact clears ETA on GPS loss", "Waiting for GPS")
+        await east()
+        await compact("fresh fix restores compact ETA before expiry")
+        # Stay compact. Cross the strict one-minute cutoff and a full age tick.
+        await p.clock.fast_forward(61000)
+        await p.clock.run_for(5100)
+        await compact("compact clears ETA on silent GPS expiry", "minute old")
+        await east()
+        await compact("fresh fix restores compact ETA after expiry")
+
         check("no page errors", not errors, errors)
         print(f"{passed} passed, {len(failed)} failed")
         return bool(failed)
