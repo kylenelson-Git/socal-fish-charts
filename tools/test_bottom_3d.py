@@ -61,7 +61,7 @@ HELPERS = r"""() => {
     const side = east * Math.cos(a) - north * Math.sin(a);
     const depth = dist + forward * Math.cos(t) - up * Math.sin(t);
     return {x: width / 2 + f * side / depth,
-      y: height * .4 - f * (forward * Math.sin(t) + up * Math.cos(t)) / depth};
+      y: height * .5 - f * (forward * Math.sin(t) + up * Math.cos(t)) / depth};
   };
   window.deepFixture = () => {
     const gauss = (t, q) => Math.exp(-((t / q) ** 2));
@@ -701,7 +701,7 @@ class Bottom3D(unittest.TestCase):
             return upload.call(this,target,data,...args);
           };
           start(o);
-          const axis=Array.from({length:255},(_,i)=>Math.round(i*767/254));
+          const axis=Array.from({length:708},(_,i)=>Math.round(i*767/707));
           const even=vertices.length===axis.length**2*3 && axis.every((y,j)=>
             axis.every((x,i)=>vertices[3*(j*axis.length+i)]===x &&
               vertices[3*(j*axis.length+i)+1]===y));
@@ -841,8 +841,9 @@ class Bottom3D(unittest.TestCase):
           return {at,cap, drawn, flat:shade(0,0), nw:shade(-40,-40), se:shade(40,40)};
         }""")
         self.assertAlmostEqual(out["at"]["y"], out["cap"]["y"], delta=.05)
-        self.assertEqual(out["drawn"], [87, 117, 77])
-        self.assertEqual(out["flat"], round(130 * (.42 + .86 * .63)))
+        light = .72 + .69 * .62   # flat ground: all the sky, and the soft sun
+        for got, want in zip(out["drawn"], (90, 122, 80)): self.assertAlmostEqual(got, want * light, delta=1)
+        self.assertEqual(out["flat"], round(130 * light))
         self.assertGreater(out["nw"], out["flat"])
         self.assertLess(out["se"], out["flat"])
 
@@ -1153,6 +1154,27 @@ class Bottom3D(unittest.TestCase):
                 self.assertEqual(out["error"], 0)
         self.assertEqual(denied + errors, [])
 
+    def test_no_slope_is_black_and_hollows_are_darker(self):
+        out = self.js("""() => {
+          const shade=(f,x=30)=>{const z=grid(61,61,f,{mx:8,my:8,color:()=>[200,200,200]});return B.skin(z).data[4*(30*61+x)];};
+          const wall=[];
+          for (const [a,b] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]]) wall.push(shade((x,y)=>2000+40*(a*(x-30)+b*(y-30))));
+          return {wall, flat:shade(()=>900), pit:shade((x,y)=>900+90*Math.exp(-((x-30)**2+(y-30)**2)/40)), top:shade((x,y)=>900-90*Math.exp(-((x-30)**2+(y-30)**2)/40))};
+        }""")
+        self.assertGreater(min(out["wall"]), 45, out)   # five feet down for every three across, whichever way it faces
+        self.assertLess(out["pit"], out["flat"] - 20, out)
+        self.assertGreater(out["top"], out["flat"], out)
+
+    def test_mesh_without_large_indices_keeps_its_old_budget(self):
+        self.js(TRACK)
+        n = self.js("""async () => {
+          const ask=WebGLRenderingContext.prototype.getExtension;
+          WebGLRenderingContext.prototype.getExtension=function(n) { return n === 'OES_element_index_uint' ? null : ask.call(this,n); };
+          start(deepFixture()); await ready();
+          return notes.draws.reduce((a,b)=>a+b,0);
+        }""")
+        self.assertTrue(100000 < n <= 130000, n)
+
     def test_mesh_budget_and_full_resolution_texture(self):
         self.js(TRACK)
         out = self.js("""async () => {
@@ -1168,7 +1190,7 @@ class Bottom3D(unittest.TestCase):
         }""")
         self.assertEqual(out["error"], 0)
         self.assertGreater(out["triangles"], 100000)
-        self.assertLessEqual(out["triangles"], 130000)
+        self.assertLessEqual(out["triangles"], 1000000)   # as many squares as the closer look has
         self.assertEqual(out["triangles"] % 2, 0)
         self.assertIn([768,768,768*768*4], out["uploads"])
         # On this fixture, at least one third of the samples are above water.

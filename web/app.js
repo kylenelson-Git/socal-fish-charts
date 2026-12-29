@@ -337,13 +337,20 @@ async function openBottom3D(latlng, name, source) {
       loadAreas: async () => { if (!MPAS) await loadMpa(true); return MPAS?.areas ?? null; },
       names: {towns: PLACES?.towns, canyons: PLACES?.canyons, spots: SP.spots.filter(s => !s.private)},
       depth: {lut: FLUT, fit: RFIT, stops: RELIEF_RAMP, ticks: RELIEF_TICKS},
+      // the surface current as the map reads it now, in words; nothing on land or in a bay, where the tide moves the water
+      current: ll => {
+        const c = !bayAt(ll.lat, ll.lng) && !onLand(ll.lat, ll.lng) ? curAt(ll.lat, ll.lng) : null, d = curDesc(c); if (!d) return null;
+        const source = d.baja ? 'Navy drift model' : d.model ? 'NOAA ocean model' : ['radar', curWhen(c)].filter(Boolean).join(', ');
+        return {u: c.u, v: c.v, kn: d.kn, words: `Surface current ${d.word === 'Slack' ? 'slack' : `${d.kn.toFixed(1)} kn ${d.way === 'none' ? 'toward ' + d.comp : `${d.word.toLowerCase()} (${d.comp})`}`}, ${source}`};
+      },
+      own: () => S.marks === false ? [] : ownMarks().map(m => ({name: m.name, lat: m.lat, lng: m.lon})),
       temp: selected && {sample: ll => paintedAt(selected, 'temp', ll)[0], lut: SST, range, ramp: cssRamp(SST),
         day: dayIdx != null ? lab(HIST.days[dayIdx].day) : tempsLook()?.day, credit: [D?.sharpVia, 'NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP'].filter(Boolean).join(', ')} };
     if (SFCBottomScreen.open({latlng, name, returnFocus, host, data}) && menu) optShow(false);
   } catch (error) {
     if (['bottomlayer.js', 'bottom3d.js'].includes(error?.message)) delete bottomFiles[error.message];
     if (!current()) return;
-    (menu ? button : button.parentElement).insertAdjacentHTML('afterend', `<div><span role="status" id="${id}Status">Couldn't open the 3-D view.</span>
+    button.parentElement.insertAdjacentHTML('afterend', `<div><span role="status" id="${id}Status">Couldn't open the 3-D view.</span>
       <button type="button" class="btn" id="${id}Retry">Try again</button></div>`);
     $('#' + id + 'Retry').onclick = () => button.click();
   } finally { button.disabled = false; }
@@ -4268,7 +4275,7 @@ $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) retur
 function botUI() { $('#botBar').hidden = !trayOn && S.mode !== 'gray'; $('#windBar').hidden = S.mode !== 'wind'; const now = [measuring, !$('#readout').hidden], was = botUI.was || []; botUI.was = now; if (now.some((on, i) => on && !was[i])) { optShow(false); shelf(null); } }   // only as a route or a spot opens: Layers works while a route is up
 function optsUI() {
   $$('.optrow button[data-opt]').forEach(b => { const on = !!$('#' + b.dataset.opt).checked; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
-  $$('#botStyle button').forEach(b => { const on = b.dataset.tone === S.tone; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $$('#botStyle button[data-tone]').forEach(b => { const on = b.dataset.tone === S.tone; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#obBand b').textContent = `${Math.min(S.dMin, S.dMax)}–${Math.max(S.dMin, S.dMax)} ft`; $('#botStyle').classList.toggle('cvd', !!S.cvd);
   $('#obFit').hidden = S.tone !== 'relief'; $('#obShallow b').textContent = `${S.dShallowFt} ft`;
   { const n = nightNow(), b = $('#btnNight'); b.classList.toggle('on', n); b.setAttribute('aria-pressed', n); }
@@ -4282,9 +4289,9 @@ if (CFG.bottom3d) {
     if (!nav && step.end < history.length) history.replaceState({...history.state, bottom3d: {...step, forward: !forward}}, '');
     history.go(forward ? 1 : -1);
   });
-  const menu = Object.assign(document.createElement('button'), {type: 'button', id: 'b3dMenu', className: 'btn big', textContent: 'See the bottom in 3-D ›'});
-  menu.style.cssText = 'background:var(--sd-accent, #b84927);color:var(--sd-accent-ink, white);border:1.5px solid var(--wc-edge, var(--ink));border-radius:var(--wc-r2, 7px)';
-  $('#botBar').prepend(menu); menu.onclick = () => openBottom3D(map.getCenter(), '', 'menu');
+  const menu = Object.assign(document.createElement('button'), {type: 'button', id: 'b3dMenu', innerHTML: '<i class="bpic" aria-hidden="true"></i>3-D'});   // a tile right after Relief (Kyle, Dec 28): it opens a view, so it is never "on" like the styles beside it
+  menu.setAttribute('aria-label', 'See the bottom in 3-D'); menu.setAttribute('aria-haspopup', 'dialog');
+  $('#botStyle [data-tone=relief]').after(menu); menu.onclick = () => openBottom3D(map.getCenter(), '', 'menu');
   addEventListener('resize', b3dFit);
 }
 $('#botBar').addEventListener('click', e => { const b = e.target.closest('button[data-tone], button[data-opt]'); if (!trayOn || S.mode !== 'temps' || !b) return; const only = b.dataset.opt && $('#' + b.dataset.opt).checked; dayPick++; tempsSet(false); if (only) { e.stopPropagation(); apply(); water.redraw(); hud(); } }, true);   // picked over the temperatures: they step aside, or the choice wouldn't show (the Temps button brings them back). A switch that was on under them is only shown, never turned off unseen

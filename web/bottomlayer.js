@@ -3,6 +3,7 @@
 'use strict';
 
 const NO_READING = [150, 150, 150];
+const STRETCH = 4, FT = 3.28084;   // heights, as the screen says them
 
 // Between successive box edges the same vertical spans cover the grid.
 // Check each strip from north to south, including adjoining boxes.
@@ -87,6 +88,77 @@ function waterColor(grid, temp, toLatLng) {
   };
 }
 
+// The step between depth lines, by how much the bottom changes in the view: fine
+// over a flat, coarse over a canyon, so the lines tell the shape and don't run together.
+function lineStep(d, striped) {
+  const bins = new Uint32Array(32768);
+  let count = 0;
+  for (let i = 0; i < d.length; i++) {
+    if (!(d[i] > 0) || striped?.[i]) continue;
+    bins[Math.min(bins.length - 1, Math.round(d[i]))]++;
+    count++;
+  }
+  const at = p => { let rank = Math.floor((count - 1) * p), i = 0; while (rank >= bins[i]) rank -= bins[i++]; return i; };
+  const range = count ? at(.98) - at(.02) : 0;
+  return [5, 10, 20, 50].find(step => step >= range / 70) || 100;
+}
+
+// The surface current over the square, read on a small lattice and blended between.
+// Only on views fine enough to show the side of a bank. null: no reading, or slack.
+const SLACK = .1 / 1.94384, FINE = 20;
+function flowOver(grid, read, toLatLng) {
+  if (!read || grid.mx > FINE) return null;
+  const n = 4, cells = [];
+  for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++)
+    cells.push(read(toLatLng(grid, (grid.w - 1) * i / n, (grid.h - 1) * j / n)));
+  if (!cells.some(c => c && Math.hypot(c.u, c.v) >= SLACK)) return null;
+  return (x, y) => {
+    const a = x / (grid.w - 1) * n, b = y / (grid.h - 1) * n;
+    const i = Math.min(n - 1, Math.floor(a)), j = Math.min(n - 1, Math.floor(b)), s = a - i, t = b - j, k = j * (n + 1) + i;
+    let u = 0, v = 0;
+    for (const [cell, share] of [[cells[k], (1 - s) * (1 - t)], [cells[k + 1], s * (1 - t)], [cells[k + n + 1], (1 - s) * t], [cells[k + n + 2], s * t]]) {
+      if (!share) continue;
+      if (!cell) return null;
+      u += cell.u * share;
+      v += cell.v * share;
+    }
+    return Math.hypot(u, v) >= SLACK ? { u, v } : null;
+  };
+}
+
+// How the true ground (never the stretched one) falls away at a sample, over about 60
+// yards: slope, and the way down as east and south. null beside a gap, land or stripes.
+function fall({ d, w, h, mx }, x, y, striped) {
+  const s = Math.max(1, Math.round(28 / mx)), i = y * w + x;
+  if (x < s || y < s || x >= w - s || y >= h - s) return null;
+  const west = d[i - s], east = d[i + s], north = d[i - s * w], south = d[i + s * w];
+  if (!(west > 0 && east > 0 && north > 0 && south > 0 && d[i] > 0)) return null;
+  if (striped && (striped[i] || striped[i - s] || striped[i + s] || striped[i - s * w] || striped[i + s * w])) return null;
+  const run = 2 * s * mx * FT, a = (east - west) / run, b = (south - north) / run, slope = Math.hypot(a, b);
+  return { slope, east: slope ? a / slope : 0, south: slope ? b / slope : 0 };
+}
+
+// 0 to 1: steep ground (a true slope over 8 degrees) whose face the current runs into.
+function faces(ground, flow) {
+  if (!ground || !flow || ground.slope <= .14) return 0;
+  const into = (-ground.east * flow.u + ground.south * flow.v) / Math.hypot(flow.u, flow.v);
+  return into <= .55 ? 0 : Math.min(1, (ground.slope - .14) / .08) * Math.min(1, (into - .55) / .2);
+}
+
+const PINK = [255, 70, 150];
+function tintFacing(image, grid, d, striped, flow) {
+  const p = image.data, { w, h } = grid;
+  let any = false;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const share = faces(fall({ ...grid, d }, x, y, striped), flow(x, y)) * .6;
+    if (!share) continue;
+    any = true;
+    const i = 4 * (y * w + x), light = (p[i] * .3 + p[i + 1] * .5 + p[i + 2] * .2) / 150;
+    for (let k = 0; k < 3; k++) p[i + k] = p[i + k] * (1 - share) + PINK[k] * light * share;
+  }
+  return any;
+}
+
 const visible = point => !point.out && !point.hidden && Number.isFinite(point.x) && Number.isFinite(point.y);
 
 function publicLabels(data, grid, project, labels) {
@@ -117,41 +189,82 @@ function publicLabels(data, grid, project, labels) {
   return candidates;
 }
 
-function placeNames(labels, candidates, view, center, grid, { width, height, avoid }) {
-  const taken = avoid.slice(), names = new Set();
+// Around a point: above, below, right, left. Returns the plate's corner, or null.
+// alone: only the plate itself needs the room (its stem may cross the pin), and it slides
+// sideways to stay on the picture.
+function freeSpot({ x, y }, w, h, taken, width, height, gap = 12, sides = 4, alone = false) {
+  const across = alone ? Math.max(4, Math.min(width - 4 - w, x - w / 2)) : x - w / 2;
+  const ways = [[across, y - h - gap, -90], [across, y + gap, 90],
+    [x + gap, y - h / 2, 0], [x - w - gap, y - h / 2, 180]];
+  for (const [left, top, angle] of ways.slice(0, sides)) {
+    const box = alone ? { left, right: left + w, top, bottom: top + h } : { left: Math.min(x, left), right: Math.max(x, left + w),
+      top: Math.min(y, top), bottom: Math.max(y, top + h) };
+    if (box.left < 2 || box.right > width - 2 || box.top < 2 || box.bottom > height - 2) continue;
+    if (taken.some(r => box.left < r.right + 2 && box.right + 2 > r.left &&
+                        box.top < r.bottom + 2 && box.bottom + 2 > r.top)) continue;
+    taken.push(box);
+    return { left, top, angle };
+  }
+  return null;
+}
+
+function show(labels, item, spot, point) {
+  const { plate, leader } = item;
+  if (!spot) {
+    plate.remove();
+    leader?.remove();
+    return;
+  }
+  plate.style.transform = `translate(${spot.left}px, ${spot.top}px)`;
+  if (leader) leader.style.transform = `translate(${point.x}px, ${point.y - 1}px) rotate(${spot.angle}deg)`;
+  if (!plate.parentNode) labels.append(...[leader, plate].filter(Boolean));
+}
+
+function placeNames(labels, candidates, view, center, grid, { width, height }, taken) {
+  const names = new Set();
   for (const item of candidates) {
     item.distance = ((item.x - center.x) * grid.mx) ** 2 + ((item.y - center.y) * grid.my) ** 2;
   }
   candidates.sort((a, b) => a.distance - b.distance);
   for (const item of candidates) {
-    const { plate, leader, name, width: w, height: h } = item;
-    const point = names.size < 8 && !names.has(name) && view.at(item.x, item.y);
-    let placed = false;
-    if (point && visible(point)) {
-      const { x, y } = point;
-      for (const [left, top, angle] of [
-        [x - w / 2, y - h - 12, -90], [x - w / 2, y + 12, 90],
-        [x + 12, y - h / 2, 0], [x - w - 12, y - h / 2, 180]
-      ]) {
-        const box = { left: Math.min(x, left), right: Math.max(x, left + w),
-          top: Math.min(y, top), bottom: Math.max(y, top + h) };
-        if (box.left < 2 || box.right > width - 2 || box.top < 2 || box.bottom > height - 2) continue;
-        if (taken.some(r => box.left < r.right + 2 && box.right + 2 > r.left &&
-                            box.top < r.bottom + 2 && box.bottom + 2 > r.top)) continue;
-        taken.push(box);
-        names.add(name);
-        plate.style.transform = `translate(${left}px, ${top}px)`;
-        leader.style.transform = `translate(${x}px, ${y - 1}px) rotate(${angle}deg)`;
-        placed = true;
-        break;
-      }
-    }
-    if (placed && !plate.parentNode) labels.append(leader, plate);
-    if (!placed && plate.parentNode) {
-      leader.remove();
-      plate.remove();
-    }
+    const point = names.size < 8 && !names.has(item.name) && view.at(item.x, item.y);
+    const spot = point && visible(point) ? freeSpot(point, item.width, item.height, taken, width, height) : null;
+    if (spot) names.add(item.name);
+    show(labels, item, spot, point);
   }
+}
+
+// Plates of ours that stand on a sample: made and measured in one go, placed on every drawing.
+function plates(labels, list) {
+  for (const item of list) {
+    item.plate = document.createElement('span');
+    item.plate.className = item.kind;
+    item.plate.textContent = item.text;
+    labels.append(item.plate);
+  }
+  for (const item of list) {
+    const box = item.plate.getBoundingClientRect();
+    item.width = Math.ceil(box.width);
+    item.height = Math.ceil(box.height);
+  }
+  for (const item of list) item.plate.remove();
+  return list;
+}
+
+// The highest places in the square, by the Bottom map's own finder, on samples about
+// 16 m apart. One in an uncertain place, or judged by it, is left out.
+function tops(grid, striped) {
+  const find = window.SFCDepth?.highSpots;
+  if (!find) return [];
+  const { d, w, h, mx } = grid, step = Math.max(1, Math.round(16 / mx)), a = Math.floor(w / step), b = Math.floor(h / step);
+  const up = new Float32Array(a * b).fill(NaN);
+  for (let y = 0; y < b; y++) for (let x = 0; x < a; x++) {
+    const i = (y * w + x) * step;
+    if (d[i] > 0 && !striped?.[i]) up[y * a + x] = -d[i];
+  }
+  const least = Math.max(4, Math.min(40, .3 * step * mx));
+  return find(up, a, b, { ringPx: 20, minDepth: 8, maxDepth: 6000, minRise: ft => Math.max(least, ft * .03), max: 20 })
+    .map(p => ({ x: p.x * step, y: p.y * step }));
 }
 
 // All rings participate in one even-odd test, including holes.
@@ -184,6 +297,23 @@ function gridDepth({ d, w, h }, x, y) {
   return null;
 }
 
+const WAYS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+// How far the bottom drops in the next 100 yards, and which way. '' where the samples
+// are too far apart to say, or the ground on the way is missing or uncertain.
+function slopeWords(x, y, grid, { striped, flow }) {
+  if (grid.mx > 35) return '';
+  const col = Math.round(x), row = Math.round(y), down = fall(grid, col, row, striped);
+  if (!down) return '';
+  const reach = 91.44 / grid.mx, tx = col + down.east * reach, ty = row + down.south * reach;
+  const from = gridDepth(grid, x, y), to = gridDepth(grid, tx, ty);
+  if (from == null || !(to > 0) || striped?.[Math.round(ty) * grid.w + Math.round(tx)]) return '';
+  const feet = to - from;
+  if (feet < 3) return 'nearly flat here';
+  const way = WAYS[Math.round(Math.atan2(down.east, -down.south) * 4 / Math.PI + 8) % 8];
+  return `drops ${feet < 100 ? Math.round(feet) : 5 * Math.round(feet / 5)} ft in 100 yards to the ${way}` +
+    (faces(down, flow?.(col, row)) ? ' · faces the surface current' : '');
+}
+
 function describe(point, grid, prepared, data, areas, toLatLng) {
   const { x, y } = point;
   // The rendered mesh can be dequantized. Tap notes use the stored depths.
@@ -198,16 +328,16 @@ function describe(point, grid, prepared, data, areas, toLatLng) {
   }
   const uncertain = feet > 0 && prepared.doubt.some(([left, top, right, bottom]) =>
     x >= left && x <= right && y >= top && y <= bottom);
-  const depth = data.depthText(feet, uncertain);
+  const depth = data.depthText(feet, uncertain), drop = uncertain ? '' : slopeWords(x, y, grid, prepared);
   const mexico = data.inMexico(location);
   if (matches.length) {
     const [first, ...others] = matches;
     const lines = [first.rule, ...others.map(a => `${a.name}: ${a.rule}`)];
     if (mexico) lines.push(data.mexicoNote);
-    return { depth, protectedArea: true, title: first.name, text: lines.join('\n') };
+    return { depth, drop, protectedArea: true, title: first.name, text: lines.join('\n') };
   }
-  if (mexico) return { depth, title: data.mexicoNote, text: '' };
-  return { title: depth, text: '' };
+  if (mexico) return { depth, drop, title: data.mexicoNote, text: '' };
+  return { title: depth, drop, text: '' };
 }
 
 // Clip in grid space first. Long lines can cross the square with both
@@ -293,13 +423,21 @@ function strokes(overlay) {
   const casing = path('#fff', 5);
   casing.setAttribute('opacity', '.75');
   const boundary = path('#b45309', 2.4, '10 6');
-  return { limited, stripes, reserve, casing, boundary };
+  const arrowEdge = path('#0b1920', 7), arrow = path('#fff', 3.4);
+  const ownStem = path('#fff', 2), ownDot = path('#fff', 11), ownHeart = path('#ff4f8f', 8);
+  const highStem = path('#ffd76a', 2), highDot = path('#ffd76a', 6);
+  arrow.setAttribute('class', 'b3dArrow');
+  for (const node of [arrowEdge, arrow, ownDot, ownHeart, highDot]) {
+    node.setAttribute('stroke-linecap', 'round');
+    node.setAttribute('stroke-linejoin', 'round');
+  }
+  return { limited, stripes, reserve, casing, boundary, arrowEdge, arrow, ownStem, ownDot, ownHeart, highStem, highDot };
 }
 
 // Interpolate short straight stretches only where the native depth field
 // supports them. Spend additional visibility queries on bends and gaps.
 function traceLines(segments, view, grid, scale) {
-  const vertical = scale * 6 / (3.28084 * grid.mx);
+  const vertical = scale * STRETCH / (FT * grid.mx);
   let path = '', previous, last;
   function draw(point) {
     if (visible(point)) {
@@ -401,12 +539,12 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
     return { doubt, allUncertain: coversGrid(doubt, maxX, maxY) };
   }
 
-  function paint(grid, prepared, mode) {
+  // current: the sides that face the surface current are marked too (depth only).
+  function paint(grid, prepared, mode, current) {
     const temperature = mode === 'temp';
     const source = temperature ? data.temp : data.depth;
     const color = temperature ? waterColor(grid, source, toLatLng) :
       (x, y, feet) => source.color(feet);
-    const detail = grid.detail === true && !temperature;
     const [low, high] = source.range;
     const key = {
       title: temperature ? `Water temp, ${source.day}` : 'Depth',
@@ -415,9 +553,17 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       ramp: source.ramp,
     };
     const near = { w: grid.w, x: (grid.w - 1) / 2, y: (grid.h - 1) / 2, across: AROUND / grid.mx, down: AROUND / grid.my };
-    const fitColor = temperature ? null : (d, striped) => fitDepth(d, striped, source, key, detail ? null : near) || color;
-    const image = terrain.skin({ ...grid, stretch: 6, doubt: prepared.doubt, color, detail, fitColor });
-    return { image, key };
+    let depths = grid.d;
+    const fitColor = (d, striped) => {
+      depths = d;
+      prepared.striped = striped;
+      return temperature ? color : fitDepth(d, striped, source, key, grid.close || grid.detail ? null : near) || color;
+    };
+    const image = terrain.skin({ ...grid, stretch: STRETCH, doubt: prepared.doubt, color, detail: grid.detail === true && !temperature, fitColor });
+    prepared.lines ??= lineStep(depths, prepared.striped);
+    if (prepared.flow === undefined) prepared.flow = flowOver(grid, data.current, toLatLng);
+    prepared.facing = !!(current && !temperature && prepared.flow && tintFacing(image, grid, depths, prepared.striped, prepared.flow));
+    return { image, key, lines: prepared.lines, facing: prepared.facing };
   }
 
   let areas = data.areas, active;
@@ -428,7 +574,126 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
     const names = publicLabels(data, grid, project, labels);
     const border = lineSegments(data.border.map(([lat, lng]) => project({ lat, lng })), grid, false);
     const paths = strokes(overlay);
-    let geometry, drawnAreas;
+    let geometry, drawnAreas, numbers = [], arrows = [], knots = [];
+    const own = plates(labels, (data.own?.() || []).map(spot => {
+      const at = project(spot), i = Math.round(at.y) * grid.w + Math.round(at.x);
+      if (!(at.x >= 0 && at.y >= 0 && at.x <= grid.w - 1 && at.y <= grid.h - 1)) return null;
+      const feet = gridDepth(grid.stored ? { ...grid, d: grid.stored } : grid, at.x, at.y);
+      return { ...at, kind: 'b3dLabel b3dOwn', far: Math.hypot(at.x - grid.w / 2, at.y - grid.h / 2),
+        text: spot.name + (feet > 0 ? ' · ' + (prepared.striped?.[i] ? 'depth uncertain' : Math.round(feet).toLocaleString('en-US') + ' ft') : '') };
+    }).filter(Boolean).sort((a, b) => a.far - b.far).slice(0, 12));
+    const highs = plates(labels, tops(grid, prepared.striped).map(at => ({ ...at, kind: 'b3dLabel b3dHigh',
+      text: '▲ ' + Math.round((grid.stored || grid.d)[at.y * grid.w + at.x]).toLocaleString('en-US') + ' ft' })));
+
+    // Marks of ours: the angler's own spots first, then the high spots, the current and
+    // the numbers on the heavy depth lines, each only where there's room.
+    function marks({ width, height }, taken) {
+      let stems = '', dots = '', peaks = '', points = '', shafts = '';
+      for (const item of own) {
+        const point = view.at(item.x, item.y);
+        let spot = null;
+        if (visible(point)) {
+          const left = Math.max(4, Math.min(width - 4 - item.width, point.x - item.width / 2)), top = point.y - 34 - item.height;
+          const box = { left, right: left + item.width, top };
+          if (top > 2 && point.x > 2 && point.x < width - 2 && !taken.some(r => box.left < r.right + 2 && box.right + 2 > r.left && top < r.bottom + 2 && top + item.height + 2 > r.top)) {
+            taken.push({ ...box, bottom: top + item.height }, { left: point.x - 7, right: point.x + 7, top: point.y - 34, bottom: point.y + 7 });
+            spot = { left, top };
+          }
+          stems += spot ? `M${point.x.toFixed(1)} ${point.y.toFixed(1)}v-34` : '';
+          dots += `M${point.x.toFixed(1)} ${point.y.toFixed(1)}h.01`;
+        }
+        show(labels, item, spot, point);
+      }
+      let shown = 0;
+      for (const item of highs) {
+        const point = shown < 6 && view.at(item.x, item.y);
+        const spot = point && visible(point) ? freeSpot(point, item.width, item.height, taken, width, height, 15, 1, true) : null;
+        if (spot) {
+          shown++;
+          peaks += `M${point.x.toFixed(1)} ${point.y.toFixed(1)}v-15`;
+          points += `M${point.x.toFixed(1)} ${point.y.toFixed(1)}h.01`;
+        }
+        show(labels, item, spot, point);
+      }
+      let floating = 0;
+      for (const item of arrows) {
+        const [tail, tip] = item.ends.map(([x, y]) => view.at(x, y, item.feet));
+        const long = Math.hypot(tip.x - tail.x, tip.y - tail.y);
+        const box = { left: Math.min(tail.x, tip.x) - 8, right: Math.max(tail.x, tip.x) + 8, top: Math.min(tail.y, tip.y) - 8, bottom: Math.max(tail.y, tip.y) + 8 };
+        const plate = knots[item.knot];
+        // Points along the shaft, so a slanted arrow doesn't claim its whole square.
+        const along = Array.from({ length: 9 }, (_, k) => ({ x: tail.x + (tip.x - tail.x) * k / 8, y: tail.y + (tip.y - tail.y) * k / 8 }));
+        const busy = floating === 3 || !visible(tail) || !visible(tip) || long < 14 || box.left < 0 || box.right > width || box.top < 0 || box.bottom > height ||
+          along.some(q => taken.some(r => q.x > r.left - 7 && q.x < r.right + 7 && q.y > r.top - 7 && q.y < r.bottom + 7));
+        if (busy) { show(labels, plate, null); continue; }
+        floating++;
+        const a = Math.atan2(tip.y - tail.y, tip.x - tail.x), wing = side => `L${(tip.x - 15 * Math.cos(a + side)).toFixed(1)} ${(tip.y - 15 * Math.sin(a + side)).toFixed(1)}`;
+        const head = `${tip.x.toFixed(1)} ${tip.y.toFixed(1)}`;
+        shafts += `M${tail.x.toFixed(1)} ${tail.y.toFixed(1)}L${head}M${head}${wing(.45)}M${head}${wing(-.45)}`;
+        for (const q of along) taken.push({ left: q.x - 7, right: q.x + 7, top: q.y - 7, bottom: q.y + 7 });
+        const below = tail.y > tip.y;
+        show(labels, plate, freeSpot({ x: tail.x, y: tail.y + (below ? 10 : -10) }, plate.width, plate.height, taken, width, height, 2, 2, true));
+      }
+      return { stems, dots, shafts, after() {
+        for (const item of numbers) {
+          const point = view.at(item.x, item.y);
+          const spot = visible(point) ? freeSpot({ x: point.x, y: point.y + item.height / 2 }, item.width, item.height, taken, width, height, 0, 1) : null;
+          show(labels, item, spot, point);
+        }
+        paths.highStem.setAttribute('d', peaks);
+        paths.highDot.setAttribute('d', points);
+      } };
+    }
+
+    // Once the picture rests: which heavy lines get a number, and where the arrows float.
+    // Both are kept as places on the bottom, so they turn with it.
+    function settle({ width, height, avoid, current }) {
+      for (const item of [...numbers, ...knots]) item.plate.remove();
+      numbers = [];
+      arrows = [];
+      knots = [];
+      if (active !== mounted || signal.aborted) return null;
+      const free = (x, y) => !avoid.some(r => x > r.left - 4 && x < r.right + 4 && y > r.top - 4 && y < r.bottom + 4);
+      const heavy = 5 * prepared.lines, found = [];
+      for (const part of view.lines === false ? [] : [.5, .22, .78, .36, .64, .1, .9]) {
+        let last = null;
+        for (let y = height - 4; y > 4 && found.length < 16; y -= 3) {
+          const hit = free(part * width, y) ? view.pick(part * width, y) : null;
+          const i = hit && Math.round(hit.y) * grid.w + Math.round(hit.x), feet = hit && !prepared.striped?.[i] ? gridDepth(grid, hit.x, hit.y) : null;
+          const band = feet > 1 ? Math.floor(feet / heavy) : null;
+          // A number stands on the line itself, between two looks at the same slope.
+          if (last && band != null && Math.abs(band - last.band) === 1) {
+            const value = Math.max(band, last.band) * heavy, t = (value - last.feet) / (feet - last.feet);
+            const at = { x: last.hit.x + (hit.x - last.hit.x) * t, y: last.hit.y + (hit.y - last.hit.y) * t };
+            if (value > 0) found.push({ ...at, kind: 'b3dNum', text: value.toLocaleString('en-US') });
+          }
+          last = band == null ? null : { band, feet, hit };
+        }
+      }
+      numbers = plates(labels, found);
+
+      const look = view.look(), here = data.current?.(toLatLng(grid, look.x, look.y)) || null;
+      if (!current) return here;
+      const reach = .1 * .61 * Math.max((grid.w - 1) * grid.mx, (grid.h - 1) * grid.my) / look.zoom;
+      const texts = [];
+      for (const [px, py] of [[.74, .56], [.27, .68], [.5, .34], [.72, .4], [.28, .5], [.6, .72]]) {
+        const hit = free(px * width, py * height) && view.pick(px * width, py * height);
+        const water = hit && data.current?.(toLatLng(grid, hit.x, hit.y));
+        const speed = water ? Math.hypot(water.u, water.v) : 0;
+        if (speed < SLACK) continue;
+        const dx = water.u / speed * reach / grid.mx, dy = -water.v / speed * reach / grid.my;
+        const ends = [[hit.x - dx, hit.y - dy], [hit.x + dx, hit.y + dy]];
+        if (ends.some(([x, y]) => !(x >= 0 && y >= 0 && x <= grid.w - 1 && y <= grid.h - 1))) continue;
+        // Level with the shallowest ground under it, and a little above.
+        let feet = Infinity;
+        for (let t = -1; t <= 1; t += .25) feet = Math.min(feet, gridDepth(grid, hit.x + dx * t, hit.y + dy * t) ?? Infinity);
+        if (!Number.isFinite(feet)) continue;
+        arrows.push({ ends, feet: feet - reach * .22 * FT / STRETCH, knot: texts.length });
+        texts.push({ kind: 'b3dKnots', text: water.kn.toFixed(1) + ' kn' });
+      }
+      knots = plates(labels, texts);
+      return here;
+    }
 
     function render(layout) {
       if (active !== mounted || signal.aborted) return { uncertainVisible: false, areasVisible: false };
@@ -439,7 +704,11 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       }
       overlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
       const center = view.look?.() || { x: (grid.w - 1) / 2, y: (grid.h - 1) / 2, zoom: 1 };
-      placeNames(labels, names, view, center, grid, layout);
+      const taken = layout.avoid.slice(), own = marks(layout, taken);
+      placeNames(labels, names, view, center, grid, layout, taken);
+      own.after();
+      for (const [node, d] of [['ownStem', own.stems], ['ownDot', own.dots], ['ownHeart', own.dots], ['arrowEdge', own.shafts], ['arrow', own.shafts]])
+        paths[node].setAttribute('d', d);
       const scale = height * center.zoom / (.61 * Math.max(grid.w - 1, grid.h - 1));
       let areasVisible = showAreas(paths, geometry, border, grid, view, scale);
       if (!areasVisible && geometry.length) {
@@ -466,7 +735,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       labels.replaceChildren();
     }
 
-    const mounted = { render, pick, free: release };
+    const mounted = { render, settle, pick, free: release };
     active = mounted;
     return mounted;
   }

@@ -54,13 +54,13 @@ class Detail(unittest.TestCase):
 
     def test_key_matches_paint_and_returns_to_wide(self):
         key, rgb, before, after, temp = self.page.evaluate("""() => {
-          const g = grid(90, x => [100, 150, 200][Math.floor(x/30)]);
+          const g = grid(240, x => [100, 150, 200][Math.floor(x/80)]);
           const wide = {...g, detail: false};
           const before = paint(wide).key;
           const {key, image} = paint(g);
           document.querySelector('#key').style.background = key.ramp;
           const water = paint(g, 'temp'), old = paint(wide, 'temp');
-          return [key, [15,45,75].map(x => rgba(image, x, 40).slice(0,3)), before,
+          return [key, [40,120,200].map(x => rgba(image, x, 40).slice(0,3)), before,
             paint(wide).key, JSON.stringify(water.key) === JSON.stringify(old.key) &&
               water.image.data.every((v, i) => v === old.image.data[i])];
         }""")
@@ -71,9 +71,9 @@ class Detail(unittest.TestCase):
         self.assertGreater(rgb[0][0] - rgb[2][0], 120)
         ramp = Image.open(BytesIO(self.page.locator('#key').screenshot()))
         for x, pixel in zip((0, 300, 600), rgb):
-            # Only the renderer's existing flat-ground light separates key and paint.
+            # Only the light on flat ground separates key and paint: all the sky, and the soft sun.
             for swatch, channel in zip(ramp.getpixel((x, 4)), pixel):
-                self.assertAlmostEqual(channel, swatch * (.42 + .86 * .63), delta=2)
+                self.assertAlmostEqual(channel, min(255, swatch * (.72 + .69 * .62)), delta=2)
 
     def test_flat_shallow_sand_land_gap_and_stripes(self):
         key, land, gap, stripe, same = self.page.evaluate("""() => {
@@ -84,7 +84,7 @@ class Detail(unittest.TestCase):
         }""")
         self.assertEqual((key['low'], key['high']), ('0', '60+ ft'))
         self.assertTrue(same)
-        self.assertEqual(land, [108, 117, 88, 255])
+        self.assertEqual(land, [129, 140, 106, 255])
         self.assertEqual(gap, [0, 0, 0, 0])
         self.assertEqual(stripe, [147, 147, 147, 255])
 
@@ -93,7 +93,7 @@ class Detail(unittest.TestCase):
           const ft = 3.28084, color = () => [120, 120, 120];
           const light = (g, detail) => SFCBottom3D.skin({...g, detail, color});
           const rock = grid(60, (x, y) => (x >= 30 && x < 32 && y >= 30 && y < 32 ? 27 : 30)*ft);
-          const orig = rock.d.slice(), level = light(rock, false), sharp = light(rock, true);
+          const orig = rock.d.slice(), sharp = light(rock, true);
           const n = SFCDepth.M;
           const steps = Int16Array.from({length:n*n}, (_, i) =>
             -120 - Math.floor(Math.hypot(i%n-129, Math.floor(i/n)-129)/18));
@@ -102,7 +102,7 @@ class Detail(unittest.TestCase):
           const b = light(sand, true);
           const hole = grid(60, x => x < 30 ? 100+x : x < 32 ? NaN : 300+x);
           const c = light(hole, true), d = light(hole, false);
-          return [rgba(sharp,30,30)[0] - rgba(level,30,30)[0],
+          return [rgba(sharp,30,30)[0] - rgba(sharp,50,50)[0],
             b.data.some((v,i) => i%4 !== 3 && v !== b.data[0]), c.data.some((v,i) => v !== d.data[i]),
             rock.d.some((v,i) => v !== orig[i])];
         }""")
@@ -149,12 +149,12 @@ class Detail(unittest.TestCase):
           return [await draw(true,true), await draw(true,false), await draw(false,true)];
         }""")
         self.assertTrue(native['asked'] and fallback['asked'])
-        self.assertFalse(wide['asked'])
+        self.assertTrue(wide['asked'])
         self.assertEqual((native['bits'], native['count']), (32, 519**2))
-        self.assertAlmostEqual(native['rise'], 18, places=3)
+        self.assertAlmostEqual(native['rise'], 12, places=3)   # three meters, stretched four times
         self.assertEqual(fallback['bits'], 16)
-        self.assertEqual(fallback['count'], wide['count'])
-        self.assertTrue(0 < wide['count'] <= 65000)
+        self.assertEqual((wide['bits'], wide['count']), (32, 519**2))   # every view draws all its depths, up to half a million squares
+        self.assertTrue(0 < fallback['count'] <= 65000)
         self.assertEqual([d['error'] for d in (native, fallback, wide)], [0, 0, 0])
 
 
