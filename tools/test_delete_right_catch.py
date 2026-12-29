@@ -126,6 +126,24 @@ def exercise(page):
     assert snapshot(page) == only_a
     print("PASS reopened A and photo survived, old timer did not clear the new confirmation")
 
+    # The same coordinates can be a new user edit. Simulate that committed edit
+    # while the first copy's form still has the tapped point.
+    page.evaluate("sfcT.v036.edit('cA')")
+    page.evaluate("""() => sfcT.DB.mend('cA', row => ({...row, src:'typed'}))""")
+    def committed():
+        return page.evaluate("async () => (await sfcT.DB.all()).find(r=>r.id==='cA')")
+    changed = committed()
+    assert changed["src"] == "typed"
+    delete.tap()
+    delete.tap()
+    page.locator("#lfAsk").wait_for(state="visible", timeout=3500)
+    assert page.locator("#lfAskNew").text_content() == "Keep saved catch"
+    assert committed() == changed and snapshot(page) == only_a
+    page.wait_for_timeout(800)
+    page.locator("#lfAskNew").tap()
+    assert committed() == changed and snapshot(page) == only_a
+    print("PASS changed location source protects the saved catch and photo")
+
 
 def main():
     errors = []

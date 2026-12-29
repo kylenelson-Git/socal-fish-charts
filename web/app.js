@@ -9522,7 +9522,7 @@ const sameWhere = (a, b) => a.t === b.t && a.lat === b.lat && a.lon === b.lon;
 // the app found after it was saved (cond.found), are the app's own doing and don't count. A place somebody picks loses that mark (saveOver).
 const flat = v => v && typeof v === 'object' ? JSON.stringify(Object.entries(v).filter(x => x[1] != null).sort((a, b) => a[0] < b[0] ? -1 : 1)) : v || null;
 const sameEntry = (known, now) => ['t', 'species', 'count', 'kept', 'size', 'bait', 'method', 'notes', 'photo', 'obs', 'after', 'seen'].every(k => flat(known[k]) === flat(now[k]))
-  && ((known.lat === now.lat && known.lon === now.lon) || (known.lat == null && !!now.cond && !!now.cond.found));
+  && ((known.lat === now.lat && known.lon === now.lon && flat(known.src) === flat(now.src)) || (known.lat == null && !!now.cond && !!now.cond.found));
 const changedSay = now => toast(`Another window changed that ${now.obs ? now.after ? 'no-bite day' : 'report' : 'catch'}, so it’s still in your log.`, 6000);
 function addLater(e, d, reading) {   // reading: the form was still waiting for some; false: it had given up on the slowest, which may arrive yet
   const base = copyOf(e.cond), same = (a, b) => JSON.stringify(a) === JSON.stringify(b), mine = { t: e.t, lat: e.lat, lon: e.lon, cond: null }; lates.set(e.id, mine);
