@@ -147,8 +147,8 @@ async def main():
         check("empty: the trip plan is made without counts and says they're paused", P and not P.get('bite') and 'Fish counts are paused.' in top, (P and P.get('biteWhy'), top[:900]))
         check("empty: no error words where counts show, and no page errors", errs == [] and not bad_words.search((pc or {}).get('sum', '')), (errs, pc))
         await ctx.close()
-        # Each case starts with a full saved copy, an open report and a plan using it.
-        for change in ('empty', 'one gone', 'late empty'):
+        # Start with a full saved copy and an open plan or report using it.
+        for change in ('empty', 'one gone', 'late empty', 'late one gone'):
             ctx = await b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, timezone_id='America/Los_Angeles')
             pg = await ctx.new_page()
             errs, now = [], {'file': landings(D0, True)}
@@ -171,6 +171,43 @@ async def main():
             await pg.wait_for_timeout(600)
             P, txt, top = await plan(pg)
             check("transition starts with a report in the plan", P and P.get("bite") and "Dec 8" in txt)
+            if change.endswith('one gone'):
+                part = landings(D0, True)
+                part['ports'] = [x for x in part['ports'] if x['id'] != 'mb']
+                part['landings'] = [x for x in part['landings'] if x['id'] != 'sf']
+                part['trips'] = [x for x in part['trips'] if x['l'] != 'sf']
+            if change == 'late one gone':
+                # Leave the old plan visible past the worker fallback. The first tap
+                # after plan folding is protected against double-taps for 500 ms.
+                async def share():
+                    await pg.wait_for_timeout(700)
+                    await pg.evaluate("window.shared = ''")
+                    await pg.locator("#planShare").click()
+                    await pg.wait_for_function("() => !!window.shared", timeout=6000)
+                    return await pg.evaluate("window.shared")
+                check("visible plan and Share start at 150 anglers", "150 anglers" in txt and "150 anglers" in await share())
+                saved = []
+                pg.on('response', lambda r: saved.append(r.headers.get('x-sfc-saved')) if '/data/landings.json' in r.url else None)
+                now.update(file=part, delay=True, calls=0)
+                await pg.evaluate("sfcT.refresh()")
+                await pg.wait_for_function("""async () => {
+                    const hit = await caches.match('data/landings.json', {cacheName:'sfc-data', ignoreSearch:true});
+                    return hit && (await hit.json()).trips.length === 3;
+                }""", timeout=20000)
+                await pg.wait_for_timeout(3700)
+                check("one delayed partial withdrawal, saved response first", now['calls'] == 1 and any(saved))
+                now['delay'] = False
+                dropped = not await pg.evaluate("sfcT.plan.last() || !!document.querySelector('#planShare')")
+                check("late withdrawal drops the old plan and Share", dropped and
+                      '150 anglers' not in await pg.locator('#planOut').inner_text())
+                if dropped:
+                    P, txt, top = await plan(pg)
+                    out = await share()
+                    check("visible plan and Share now use 110 anglers", "110 anglers" in txt and
+                          "110 anglers" in out and "150 anglers" not in txt + out)
+                check("no page errors after late withdrawal", not errs, errs[:2])
+                await ctx.close()
+                continue
             await pg.evaluate("location.hash='#map'")
             await pg.wait_for_timeout(400)
             await pg.evaluate("sfcT.landOpen('mb');0")
@@ -181,10 +218,6 @@ async def main():
                 await pg.evaluate("sfcT.refresh()")
                 await pg.wait_for_timeout(550)
                 check("same report keeps the open plan", await pg.evaluate("!!sfcT.plan.last() && !!document.querySelector('#planShare')"))
-                part = landings(D0, True)
-                part['ports'] = [x for x in part['ports'] if x['id'] != 'mb']
-                part['landings'] = [x for x in part['landings'] if x['id'] != 'sf']
-                part['trips'] = [x for x in part['trips'] if x['l'] != 'sf']
                 now["file"] = part
                 await pg.evaluate("sfcT.refresh()")
                 await pg.wait_for_timeout(700)
