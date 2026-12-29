@@ -24,7 +24,7 @@ GRID = {"lat0": 31.75, "lon0": -122.85, "res": 0.1, "nx": 52, "ny": 29}
 SHELL = set("""
     index.html manifest.webmanifest app.css app.js boot.js depth.js depthwork.js
     fish.css fish.js friends.css friends.js home.css home.js logpage.css logpage.js
-    native.js pages.js relief.js woodcut.css vendor/leaflet.js vendor/leaflet.css
+    native.js pages.js relief.js drift.js woodcut.css vendor/leaflet.js vendor/leaflet.css
     icons/bottom-styles.webp icons/tab-32.png icons/icon-192.png icons/apple-touch-icon.png
 """.split())
 for directory, pattern in (("fonts", "*.woff2"), ("icons/ui", "*.webp")):

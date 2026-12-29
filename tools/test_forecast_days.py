@@ -17,7 +17,7 @@ ORIGIN = "https://forecast.test.invalid"
 ASSETS = set("""
 index.html app.css app.js boot.js depth.js depthwork.js fish.css fish.js
 friends.css friends.js home.css home.js logpage.css logpage.js native.js
-pages.js relief.js woodcut.css vendor/leaflet.js vendor/leaflet.css
+pages.js relief.js drift.js woodcut.css vendor/leaflet.js vendor/leaflet.css
 fonts/oswald-latin-600-normal.woff2 fonts/oswald-latin-700-normal.woff2
 fonts/barlow-latin-500-normal.woff2 fonts/barlow-latin-600-normal.woff2
 """.split())
