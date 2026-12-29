@@ -403,19 +403,24 @@ function lighting({ d, w, h, mx, my, detail, stretch }) {
     }
     // In the closer look a single rounded quarter-meter step still leaves a faint
     // line. Fade in its slope light from 7.5 cm to 25 cm per sample.
-    const strength = detail && feet > 0 ? clamp((Math.sqrt(dx * dx + dy * dy) / FT - .075) / (.25 - .075), 0, 1) : 1;
-    const gx = dx * sx * strength, gy = dy * sy * strength;
+    let gx = dx * sx, gy = dy * sy;
+    if (detail && feet > 0) {
+      const strength = clamp((Math.sqrt(dx * dx + dy * dy) / FT - .075) / (.25 - .075), 0, 1);
+      gx *= strength;
+      gy *= strength;
+    }
     const flat = 1 / Math.sqrt(1 + gx * gx + gy * gy);
-    const sun = Math.max(0, (.62 - .55 * (gx + gy)) * flat);
+    const facing = .62 - .55 * (gx + gy), sun = facing > 0 ? facing * flat : 0;
     const k = x >> 2, t = (x & 3) / 4, seen = row[k] + (row[k + 1] - row[k]) * t;
     let shape = 0;
-    if (x >= 6 && y >= 6 && x < w - 6 && y < h - 6) {
-      const rise = (d[i + 3] + d[i - 3] + d[i + 6] + d[i - 6] + d[i + 3 * w] + d[i - 3 * w] + d[i + 6 * w] + d[i - 6 * w]) / 8 - feet;
+    if (x >= 5 && x < w - 5 && y >= 5 && y < h - 5) {
+      const rise = (d[i + 5] + d[i - 5] + d[i + 5 * w] + d[i - 5 * w]) / 4 - feet;
       // Only more than one stored step counts, so sand and mud stay even.
       shape = rise > FT / 4 ? rise - FT / 4 : rise < -FT / 4 ? rise + FT / 4 : 0;
     }
-    const light = (.72 + .69 * sun + .38 * (flat - 1)) * (.35 + .65 * seen) * (1 + clamp(shape * lift, -.3, .35));
-    out[i] = light < .5 ? .35 + .3 * Math.max(0, light) : light;   // (the floor of a narrow canyon keeps its color)
+    shape *= lift;
+    const light = (.72 + .69 * sun + .38 * (flat - 1)) * (.35 + .65 * seen) * (1 + (shape > .35 ? .35 : shape < -.3 ? -.3 : shape));
+    out[i] = light < .5 ? .35 + .3 * (light > 0 ? light : 0) : light;   // (the floor of a narrow canyon keeps its color)
   }
   return out;
 }
