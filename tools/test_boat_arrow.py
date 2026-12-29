@@ -43,6 +43,12 @@ INIT = """
   window.copies = [];
   Object.defineProperty(navigator,'clipboard',{value:{writeText:async text => copies.push(text)}});
   window.watchCount = () => watches.size;
+  // Deliver to one watch. Registration order reverses across the two scenarios.
+  window.oneFix = (index,fix) => {
+    if(watches.size!==2) throw Error('Expected two GPS consumers');
+    const [ok,bad]=[...watches.values()][index];
+    if(fix) ok(fix); else bad({code:2});
+  };
   window.deliver = (coords, age = 0, latestOnly = false) => {
     if (!watches.size) throw Error('No GPS consumer');
     const fix = {coords,timestamp:Date.now()-age};
@@ -343,6 +349,44 @@ async def run(browser, base):
             await fix()
             check(first + " ends first, fresh fix restores panel and marker",
                   "Waiting for GPS" not in await p.inner_text("#navSub") and live == await p.evaluate(APPEARANCE))
+            # Track has a newer fix when both watches lose GPS. Go To must
+            # not resume steering on a replay of that pre-loss measurement.
+            nav = 0 if first == "Track" else 1
+            track_id = 1 - nav
+            await p.clock.fast_forward(1500)
+            sample = dict(coords=dict(latitude=LAT, longitude=LON, speed=5, heading=180, accuracy=6),
+                          timestamp=await p.evaluate("Date.now()"))
+            async def send(index, value):
+                await p.evaluate("a => oneFix(...a)", [index, value])
+            await send(track_id, sample)
+            await icon(first+" ends first, Track leads", 180, "180")
+            for index in (0, 1):
+                await send(index, None)
+            for changed in (False, True):
+                replay = dict(sample, coords=dict(sample["coords"], heading=270, latitude=LAT+.001)) if changed else sample
+                await send(nav, replay)
+                label = first + " ends first, staggered replay " + ("changed" if changed else "identical")
+                check(label + " keeps GPS warning", "Waiting for GPS" in await p.inner_text("#navSub"))
+                await icon(label + " gives no course", 180)
+            await p.clock.fast_forward(1500)
+            # Track alone recovered, then both watches lost GPS again.
+            second = dict(sample, timestamp=await p.evaluate("Date.now()"))
+            await send(track_id, second)
+            for index in (1, 0):
+                await send(index, None)
+            await send(nav, second)
+            check(first+" ends first, second loss blocks replay",
+                  "Waiting for GPS" in await p.inner_text("#navSub"))
+            await icon(first+" ends first, second replay gives no course", 180)
+            await p.clock.fast_forward(1500)
+            fresh = dict(sample, timestamp=await p.evaluate("Date.now()"))
+            for index in (1, 0):
+                await send(index, fresh)
+            check(first+" ends first, same new fix reaches both watches",
+                  "Waiting for GPS" not in await p.inner_text("#navSub"))
+            await icon(first+" ends first, fresh course returns", 180, "180")
+            await p.clock.fast_forward(1000)
+            await fix()
             if first == "Track":
                 await stop()
             else:
