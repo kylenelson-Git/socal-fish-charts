@@ -1,5 +1,4 @@
-/* Home (spec: Home screen, approved by Kyle Dec 12; v0.29.0). The first screen of every fresh start, in the Pelagic colors of
-   board "A4 · Numbered"; the rest of the app keeps Day, Bright sun and Night (Kyle's choice A). Every class here starts with h
+/* Home is the first screen of every fresh start. Every class here starts with h
    (or lives under #home, #ports), so nothing in app.css reaches in and nothing here reaches out. Off (CFG.homeScreen false), none of
    this shows. */
 @font-face { font-family: 'Barlow'; font-style: normal; font-weight: 500; font-display: swap; src: url('fonts/barlow-latin-500-normal.woff2') format('woff2'); }
@@ -11,7 +10,7 @@
 :root {
   --hbg: var(--sd-page, #0A0B0C); --hpanel: var(--sd-panel, #15171A); --hraised: var(--sd-raised, #1E2125); --hline: var(--sd-line, #33383F); --hrule: var(--sd-rule, #33383F);
   --hink: var(--sd-ink, #F4F4F1); --hink2: var(--sd-ink2, #C9CED5); --hink3: var(--sd-ink3, #B9BFC7);
-  --horange: var(--sd-accent, #FF5A1F); --horange-ink: var(--sd-text-accent, #FF6A1A); --hnumc: var(--sd-num, #FF6A1A); --hfocus: var(--sd-focus, #FF6A1A);
+  --horange: var(--sd-accent, #FF5A1F); --horange-ink: var(--sd-text-accent, #FF6A1A); --hfocus: var(--sd-focus, #FF6A1A);
   --hadvisory-bg:#ffdd9b; --hadvisory-ink:#36270f; --hadvisory-edge:#a66414;
   --hwarning-bg:#953b23; --hwarning-ink:#fff; --hwarning-edge:#651702;
   --hred: var(--sd-danger, #FF4D4D); --hred-ink: var(--sd-danger-ink, #0A0B0C); --hwarn: var(--sd-warn, #FF6A1A); --hwarn-ink: var(--sd-warn-ink, #0A0B0C);
@@ -89,20 +88,21 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 .hretry:focus-visible { outline: 3px solid var(--hfocus); outline-offset: 2px; }
 .hretry:disabled { opacity: .7; cursor: default; }
 .hcells .hfail { color: var(--hink); }
-.hbelow { display: flex; flex-direction: column; gap: 12px; flex: 1; padding: 12px 18px 3px; border-top: 1px solid var(--hline); }   /* (3: at normal letters the tile is as tall as it was when its height was fixed, and the five tiles stay on one screen) */
+.hbelow { display: flex; flex-direction: column; gap: 12px; flex: 1; padding: 12px 18px; border-top: 1px solid var(--hline); }
 .htrow { display: flex; align-items: center; gap: 10px; }
-.htrow .hnum { font-family: var(--hhead); font-size: 34px; font-weight: 700; line-height: 1; color: var(--hnumc); }
-.htrow .htname { font-family: var(--hhead); font-size: 25px; font-weight: 700; letter-spacing: .04em; line-height: 1; text-transform: uppercase; }
-.htrow .htsub { margin-left: auto; font-family: var(--hhead); font-size: 12.5px; font-weight: 600; letter-spacing: .1em; color: var(--hink3); text-transform: uppercase; white-space: nowrap; }
+.htrow .htname { flex: none; font-family: var(--hhead); font-size: 25px; font-weight: 700; letter-spacing: .04em; line-height: 1; text-transform: uppercase; }
+.htrow .htsub { margin-left: auto; font-family: var(--hhead); font-size: 12.5px; font-weight: 600; letter-spacing: .1em; color: var(--hink3); text-transform: uppercase; text-align: right; text-wrap: balance; }
 .htrow svg { fill: none; stroke: var(--hink3); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-.hcells { display: grid; grid-template-columns: minmax(min-content, auto) 1px minmax(min-content, auto) 1px minmax(min-content, auto) 1px minmax(min-content, auto); justify-content: space-between; column-gap: 6px; }
-.hcells .hrule { background: var(--hrule); }
-.hcells .hcell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+/* Keep readings together when larger type needs another row. */
+.hcells { display: flex; flex-wrap: wrap; gap: 12px 6px; }
+.hcells .hrule { width: 1px; background: var(--hrule); }
+.hcells .hcell { display: flex; flex-direction: column; gap: 3px; flex: 1 0 min-content; }
+.hcells .hcell:first-child { flex-grow: 1.6; }   /* direction, speed and unit */
 .hcells .hlab { font-family: var(--hhead); font-size: 11px; font-weight: 600; letter-spacing: .12em; line-height: 1.2; color: var(--hink3); text-transform: uppercase; }
 .hcells .hval { font-family: var(--hhead); font-size: 18px; font-weight: 700; letter-spacing: .02em; line-height: 1.15; }
 .hcells .hsub { font-size: 12px; font-weight: 500; line-height: 1.25; color: var(--hink3); }   /* (with a phone's larger letters both wrap in their own column, and the tile grows: they ran into each other, and the tide's time was cut off) */
 .hcells .hsub.old { color: var(--horange-ink); }
-.hcells .hwait { grid-column: 1 / -1; font-size: 14px; color: var(--hink2); }
+.hcells .hwait { font-size: 14px; color: var(--hink2); }
 /* v0.36: a warning's own wind range leads the Wind cell; the reading goes to a second small line */
 .hcells .hwarnc .hval { font-size: 15px; white-space: normal; } .hcells .hrange, .hcells .hgust { white-space: nowrap; } .hcells .hgust { font-size: 12px; font-weight: 700; }
 .hcells .hwarnc .hsub:not(.hsub2) { color: var(--horange-ink); font-weight: 600; }
@@ -134,18 +134,21 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 
 .htiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(112px, auto); gap: 12px; }
 .htiles .htile.wide { grid-column: 1 / -1; }
+/* Phones show two across, or a full row when large type needs it. */
+@media (max-width: 640px) {
+  .htiles { display: flex; flex-wrap: wrap; }
+  .htiles .htile { flex: 1 0 calc(50% - 6px); min-width: min-content; max-width: 100%; min-height: 96px; }
+}
 .htile > * { pointer-events: none; }   /* a press belongs to the tile itself, so new words in it never lose a click (home.js drawTiles and drawLine) */
 .htiles .hinner { flex-direction: column; padding: 9px 14px 10px; }
-.htiles .htop { display: flex; align-items: flex-start; justify-content: space-between; }
-.htiles .hnum { font-family: var(--hhead); font-size: 30px; font-weight: 700; line-height: 1; color: var(--hnumc); }
-.htiles svg { fill: none; stroke: var(--hink3); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.htiles .htname { margin-top: auto; font-family: var(--hhead); font-size: 21px; font-weight: 700; letter-spacing: .05em; line-height: 1.1; text-transform: uppercase; }
-.htiles .htsub { flex: none; margin-top: 4px; font-size: 13.5px; font-weight: 500; line-height: 1.35; color: var(--hink2);
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }   /* two lines: a long message ends in … */
-.htiles .htsub:has(.hl) { display: block; overflow: visible; }   /* Plan's facts, a line each: the tile grows with them, so a third (a gale, then a rougher forecast) is never a sliver */
+.htiles .htop { order: -1; display: flex; align-items: flex-start; justify-content: space-between; }
+.htiles .htname { margin-top: 4px; font-family: var(--hhead); font-size: 21px; font-weight: 700; letter-spacing: .05em; line-height: 1.1; text-transform: uppercase; }
+.htiles .htsub { flex: none; margin-top: 4px; font-size: 13.5px; font-weight: 500; line-height: 1.35; color: var(--hink2); overflow-wrap: anywhere; }
+/* Keep a long chat preview bounded. Plan warnings and tide lines always grow in full. */
+.htiles [data-go="groups"] .htsub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .htiles .htsub .hl { display: block; }   /* a fact that doesn't fit its half tile wraps, never cut (Dec 14 re-check: the next tide at 320 px; Dec 24: “Rough conditions flagged” at 390) */
 .htiles .htsub .hsep { display: none; }
-.htiles .hdot { margin-left: auto; margin-right: 8px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--hbadge); color: var(--hbadge-ink); font: 700 13px/22px var(--hhead); text-align: center; }
+.htiles .hdot { min-width: 22px; min-height: 22px; padding: 2px 6px; border-radius: 11px; background: var(--hbadge); color: var(--hbadge-ink); font: 700 13px/1.4 var(--hhead); text-align: center; }
 .hnote { margin: 0; font-size: 14px; line-height: 1.4; color: var(--hink2); }
 
 /* ---------- the color styles' quick switch (v0.34.0): a 44 px button between the name and the harbor button, and its five-row menu ---------- */
@@ -790,9 +793,9 @@ html[data-sd="nv"] body:has(> #hgrp:not([hidden])) { will-change: transform; }
 .setbtn .ic { width: 25px; height: 25px; }
 html[data-sd] .setbtn { color: var(--sd-top-ink); }
 html[data-sd]:not([data-sd="nv"]) .setbtn[aria-expanded=true] { color: var(--sd-accent-ink); }
-/* Home's tiles: the drawing in the look's ink, top right */
+/* Home's tiles: the drawing in the look's ink, top left */
 .htiles .htop { color: var(--hink); }
-.htiles .htop .ic { width: 30px; height: 30px; }
+.htiles .htop .ic { width: 26px; height: 26px; }
 /* the bottom bar: the drawings in the bar's ink; the open section's icon sits on a filled pill, light on the look's rust */
 #hbar .hbi .ic { display: block; width: 26px; height: 26px; }
 #hbar button.on .hbi { background: var(--pg-accent); color: var(--pg-on-accent); border-radius: 14px; padding: 2px 13px; margin: -2px 0; }

@@ -56,7 +56,7 @@ CONTRAST = """(sel => { const ch = c => c.match(/[\\d.]+/g).map(Number);
     if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
     const a = lum(cs.color), b = lum(bg(el)), r = (Math.max(a, b) + .05) / (Math.min(a, b) + .05), px = parseFloat(cs.fontSize), w = +cs.fontWeight;
     out.push({ el: (el.id ? '#' + el.id : '') + '.' + String(el.className && el.className.baseVal != null ? el.className.baseVal : el.className).split(' ')[0], text: el.textContent.trim().slice(0, 24), r: +r.toFixed(2),
-      large: px >= 24 || (px >= 18.66 && w >= 700), num: !!el.closest('.hval, .hnum, .hccv'), fg: cs.color, bg: bg(el) }); } return out; })"""
+      large: px >= 24 || (px >= 18.66 && w >= 700), num: !!el.closest('.hval, .hccv'), fg: cs.color, bg: bg(el) }); } return out; })"""
 # icons: an svg's stroke (or fill) against the background behind it
 ICONS = """(sel => { const ch = c => c.match(/[\\d.]+/g).map(Number);
   const lum = c => { const [r, g, b] = ch(c).slice(0, 3).map(v => { v = v / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
