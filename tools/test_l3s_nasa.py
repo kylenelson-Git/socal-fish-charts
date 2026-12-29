@@ -16,14 +16,14 @@ NY, NX = N.I1 - N.I0 + 1, N.J1 - N.J0 + 1
 USER, PW = "kuser", "s3cret-pw"
 
 def temps(d): return 15.0 + int(d[8:10]) / 10 + np.linspace(0, 2, NX)[None, :] + np.linspace(1, 0, NY)[:, None]   # C, north row first
-def nc(path, d, unit="kelvin", flip=False, wrong_day=False, hot=False, warm=0, size=0):
+def nc(path, d, unit="kelvin", flip=False, wrong_day=False, hot=False, warm=0, size=0, swap=False):
     with h5py.File(path, "w") as f:
         la = 89.99 - .02 * np.arange(N.I0, N.I1 + 1); lo = -179.99 + .02 * np.arange(N.J0, N.J1 + 1)
         f["lat"] = (-la if flip else la).astype("f4"); f["lon"] = lo.astype("f4")
         t = dt.datetime.fromisoformat(d.replace("Z", "+00:00")) - dt.timedelta(days=1 if wrong_day else 0)
         f["time"] = np.array([(t - dt.datetime(1981, 1, 1, tzinfo=dt.timezone.utc)).total_seconds()], "i4"); f["time"].attrs["units"] = "seconds since 1981-01-01 00:00:00"
         c = temps(d) + (40 if hot else 0) + warm; raw = np.rint(c / .01).astype("i2"); raw[0, 0] = -32768
-        q = np.full((NY, NX), 5, "i1"); q[:, :10] = 2; q[0, 0] = -128
+        q = np.full((NY, NX), 5, "i1"); q[:, :10] = 2; q[0, 0] = -128; raw, q = (raw.T, q.T) if swap else (raw, q)
         s = f.create_dataset("sea_surface_temperature", data=raw[None], compression="gzip")
         s.attrs.update(units=unit, scale_factor=np.array([.01], "f4"), add_offset=np.array([273.15], "f4"), _FillValue=np.array([-32768], "i2"))
         f.create_dataset("quality_level", data=q[None])
@@ -41,7 +41,7 @@ class Nasa:
             for n in s.days:
                 name = f"{day(n)[:10].replace('-', '')}120000-STAR-L3S_GHRSST-SSTsubskin-LEO_Daily-ACSPO_V2.81-v02.0-fv01.0"
                 items.append({"umm": {"GranuleUR": name, "ProviderDates": [{"Type": "Update", "Date": day(n) + (s.upd(n) if callable(s.upd) else s.upd)}],
-                                      "RelatedUrls": [{"URL": "https://archive.podaac.earthdata.nasa.gov/x/" + name + ".nc"}, {"URL": "https://opendap.earthdata.nasa.gov/collections/C1/granules/" + name}]}})
+                                      "RelatedUrls": [{"Type": "no address"}, "?", {"URL": None}, {"URL": "https://archive.podaac.earthdata.nasa.gov/x/" + name + ".nc"}, {"URL": "https://opendap.earthdata.nasa.gov/collections/C1/granules/" + name}]}})
             return io.BytesIO(json.dumps({"items": items}).encode())
         if h == "urs.earthdata.nasa.gov": return io.BytesIO(b'{"access_token":"tok123"}')
         d = re.search(r"/(\d{4})(\d\d)(\d\d)120000", u); d = f"{d[1]}-{d[2]}-{d[3]}T12:00:00Z"; nc("x.nc4", d, **s.kw(d)); return io.BytesIO(open("x.nc4", "rb").read())
@@ -114,6 +114,7 @@ n = Nasa(bad={"opendap.earthdata.nasa.gov": 403}); refused("data refused", n, "l
 n = Nasa(bad={"opendap.earthdata.nasa.gov": "slow"}); refused("a stalled server", n, "timed out"); check("6 a stall isn't repeated for every day", n.hosts().count("opendap") == 1, n.hosts())
 refused("Celsius labeled", Nasa(kw=lambda d: {"unit": "celsius"}), "packed kelvin")
 refused("grid upside down", Nasa(kw=lambda d: {"flip": True}), "grid")
+refused("rows and columns swapped", Nasa(kw=lambda d: {"swap": True}), "wrong size")
 refused("another day's file", Nasa(kw=lambda d: {"wrong_day": True}), "another day")
 refused("impossible temperatures", Nasa(kw=lambda d: {"hot": True}), "out of range")
 refused("only two days listed", Nasa(days=(1, 2)), "only 2 days")

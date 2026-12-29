@@ -141,7 +141,8 @@ async def the_chart_stays(b):
         g = await pg.evaluate(LINES); check(f"{why}_depth_lines", g[:2] == lines[:2] and g[2]["all"] == 0 and g[2]["depth"] == .55, [g, lines]); g = await pg.evaluate(AWAY); check(f"{why}_the_coastline", g == away, [g, away])
         check(f"{why}_asked_for_once", len(n) == 1, n); await pg.evaluate("void sfcT.map.setView([33.0, -117.6], 9, { animate: false })"); await pg.wait_for_timeout(500); await shot(pg, f"{why}-7-chart")
         if why == "plan":
-            t = await tap(pg, 32.9, -117.5); check("the_rough_depth_at_a_tap", re.search(r"≈\s?[\d,]+ (ft|fm)", t) and SAY[why] in t and not wrong(t) and "°F" not in t, t)
+            t = await tap(pg, 32.9, -117.38);   # (outside the app's own depth tiles, which give a sounded depth without any signal)
+            check("the_rough_depth_at_a_tap", re.search(r"≈\s?[\d,]+ (ft|fm)", t) and SAY[why] in t and not wrong(t) and "°F" not in t, t)
             # nothing of the day comes with it: no temperature, no colors, no buoys, no breaks, with the temperatures switched on too
             await go(pg, "sfcT.layers.S.ov = 'temp'; sfcT.layers.S.mode = 'temps'; sfcT.layers.apply()", 700)
             t = await pg.evaluate("() => { let n = 0; const w = sfcT.map.getPane('water'); if (w) for (const c of w.querySelectorAll('canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) n += d[i] ? 1 : 0; } return [n, sfcT.temp(33.2, -117.6), !!sfcT.D, document.querySelectorAll('.buoytag').length, document.querySelector('#legend') ? document.querySelector('#legend').innerText : '']; }")

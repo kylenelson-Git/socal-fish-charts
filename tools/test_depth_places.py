@@ -19,10 +19,16 @@ def js_list(name):
 check("app_high_water_boxes_match", js_list("HIGH_IN") == T["in"], js_list("HIGH_IN"))
 check("app_not_boxes_match", js_list("HIGH_NOT") == T["notIn"], js_list("HIGH_NOT"))
 m = re.search(r"\bHIGH_Q\s*=\s*(\d+)", JS); check("app_shift_matches", bool(m) and int(m.group(1)) == T["quarterMeters"], m and m.group(1))
-places = P["uncertain"]["places"]; check("app_uncertain_places_match", js_list("DOUBT") == [p["box"] for p in places], js_list("DOUBT"))
-check("app_noaa_instead_places_match", js_list("NOAA_ONLY") == [p["box"] for p in P["noaaInstead"]["places"]], js_list("NOAA_ONLY")); check("fifteen_places", len(places) == 15, len(places))
-for p in places: check(f"list_rule {p['name']}", p["wrong"] >= p["readings"] / 5 and p["readings"] >= 9 and p["why"], p)
-for p in places + P["noaaInstead"]["places"]: s, w, n, e = p["box"]; check(f"box_is_a_box {p['name']}", 30 < s < n < 35 and -121 < w < e < -116, p["box"])
+places = P["uncertain"]["places"]; check("app_uncertain_places_match", js_list("UNSURE") == [p["box"] for p in places], js_list("UNSURE"))
+wrong = P["noaaWrong"]["places"]; check("app_places_where_noaas_mosaic_is_wrong_match", js_list("NOAA_WRONG") == [p["box"] for p in wrong], js_list("NOAA_WRONG"))
+check("app_noaa_instead_places_match", js_list("NOAA_ONLY") == [p["box"] for p in P["noaaInstead"]["places"]], js_list("NOAA_ONLY")); read = [p for p in places if not p.get("left")]; left = [p for p in places if p.get("left")]
+more, wrong = [p for p in wrong if p.get("more")], [p for p in wrong if not p.get("more")]
+check("fifteen_places", len(read) + len(wrong) == 15, [len(read), len(wrong)]); check("what_the_sonar_leaves_open", len(left) == 40 and len(more) == 20, [len(left), len(more)])
+banks = json.load(open(os.path.join(ROOT, "web", "data", "usgs.json")))["sonar"]["banks"]; at_bank = lambda p: any(b[1] - .001 <= p["box"][0] and p["box"][2] <= b[3] + .001 and b[2] - .001 <= p["box"][1] and p["box"][3] <= b[4] + .001 for b in banks); check("those_found_later_lie_on_the_sonars_banks", all(at_bank(p) for p in more + left), [p for p in more + left if not at_bank(p)])
+size = lambda ps: sum((p["box"][2] - p["box"][0]) * (p["box"][3] - p["box"][1]) for p in ps); check("the_sonar_settles_most_of_it", size(left) < .5 * size(wrong), [size(left), size(wrong)])
+for p in left: check(f"left_open_says_why {p['name']} {p['box']}", len(p["why"]) > 10 and "readings" not in p, p)
+for p in read + wrong: check(f"list_rule {p['name']}", p["wrong"] >= p["readings"] / 5 and p["readings"] >= 9 and p["why"], p)
+for p in places + wrong + more + P["noaaInstead"]["places"]: s, w, n, e = p["box"]; check(f"box_is_a_box {p['name']}", 30 < s < n < 35 and -121 < w < e < -116, p["box"])
 
 # ---------- the builder ----------
 import usgs_depth as U
@@ -53,6 +59,22 @@ if callable(own):
         check(f"only_noaa_inside {p['name']}", k[0, 0] == 0 and k[0, 1] == 0 and k[0, 2] == 1, k)
         g = own(np.array([[s - d / 111e3 for d in (0, 30, 64, 100, 140)]]), np.array([[(w + e) / 2] * 5]))[0]; check(f"no_step_at_its_edge {p['name']}", g[0] < .02 and g[4] == 1 and np.all(np.diff(g) >= 0) and .3 < g[2] < .7, g)
 
+# A hole in NOAA's grid inside a place where the USGS model is wrong stays a hole: that model never fills it, and NOAA is never credited with its number (GPT's review of Dec 25, 2026)
+def square(name, usgs, hole):   # one made-up square around the place: NOAA 100 m deep with a hole in its middle, the USGS model 50 m; the depths written at its middle and at its corner, m
+    s, w, n, e = next(p["box"] for p in P["noaaInstead"]["places"] if p["name"] == name); la, lo = (s + n) / 2, (w + e) / 2; x = int((lo + 180) / 360 * 2 ** 14); y = int((1 - math.asinh(math.tan(math.radians(la))) / math.pi) / 2 * 2 ** 14)
+    X, Y = ((lo + 180) / 360 * 2 ** 14 - x) * 256, ((1 - math.asinh(math.tan(math.radians(la))) / math.pi) / 2 * 2 ** 14 - y) * 256; N = np.full((U.CAN // 2,) * 2, -100., np.float32); c, r = int(X * 2) + U.MARG // 2, int(Y * 2) + U.MARG // 2
+    if hole: N[max(0, r - 6):r + 7, max(0, c - 6):c + 7] = np.nan
+    was = U.noaa_square, U.usgs_canvas, U.OUT; U.noaa_square = lambda *a: N.copy(); U.usgs_canvas = lambda MX, MY: np.full(MX.shape, float(usgs), np.float32)
+    with tempfile.TemporaryDirectory() as d:
+        U.OUT = d
+        try:
+            U.build(x, y, {(x + i, y + j) for i in (-1, 0, 1) for j in (-1, 0, 1)}); b = open(os.path.join(d, "14", str(x), f"{y}.bin"), "rb").read()
+        finally: U.noaa_square, U.usgs_canvas, U.OUT = was
+    g = np.frombuffer(zlib.decompress(b[4:]), "<i2").reshape(258, 258).astype(np.int64).copy(); g[:, 0] = np.cumsum(g[:, 0]); g = (np.cumsum(g, 1) + 32768) % 65536 - 32768; at = lambda i, j: None if g[i, j] == -32768 else g[i, j] / 4
+    return at(int(Y) + 1, int(X) + 1)
+for p in P["noaaInstead"]["places"]:
+    r = [square(p["name"], -50, h) for h in (False, True)]; check(f"a_hole_there_is_never_filled_from_the_wrong_model {p['name']}", r[0] == -100 and r[1] is None, r)
+
 # ---------- the shipped tiles ----------
 def tile(z, x, y):
     b = open(os.path.join(ROOT, "web", "tiles", "usgs", str(z), str(x), f"{y}.bin"), "rb").read(); assert b[:4] == b"SFD1"
@@ -65,15 +87,16 @@ for la, lo in ((33.9572, -119.9786),): check(f"shallow_water_is_not_land {la}", 
 for p in P["noaaInstead"]["places"]:
     for la, lo, sonar in p["sonar"]:
         for z in (14, 15): f = feet(la, lo, z); check(f"matches_sonar {p['name']} {la} z{z}", abs(f - sonar) <= 50, f"app {f:.0f} ft, sonar {sonar}")
-ix = json.load(open(os.path.join(ROOT, "web", "data", "usgs.json")))
+ix = json.load(open(os.path.join(ROOT, "web", "data", "usgs.json"))); sonar = {tuple(c) for c in ix["sonar"]["tiles"]["14"]}   # the squares ship sonar went into (test_ship_sonar.py)
 def touches(x, y):   # any sample of the square in the high-water area (the corners and a grid between them)
     s, w, n, e = U.tile_ll(14, x, y); la, lo = np.meshgrid(np.linspace(s, n, 65), np.linspace(w, e, 65), indexing="ij"); near = any(b[0] < n and b[2] > s and b[1] < e and b[3] > w for b in [p["box"] for p in P["noaaInstead"]["places"]])
     return bool(U.high_water(la, lo).any()) or near
 if callable(getattr(U, "high_water", None)):
     want = {(r[0], r[1]) for r in ix["tiles"] if touches(r[0], r[1])}; got = {(r[0], r[1]) for r in ix["tiles"] if len(r) > 4 and r[4]}
     check("every_square_there_is_marked_rebuilt", len(want) > 500 and want <= got, f"{len(want)} wanted, {len(got)} marked, missing {sorted(want - got)[:5]}")
-    check("only_squares_there_are_marked", got and all(U.near_fix(x, y) for x, y in got), sorted(got - want)[:5])
+    check("only_squares_there_are_marked", got and all(U.near_fix(x, y) or (x, y) in sonar for x, y in got), sorted(got - want)[:5])
 rev = {(r[0], r[1]): r[4] if len(r) > 4 else 0 for r in ix["tiles"]}; late = {c for c in rev for p in P["noaaInstead"]["places"] if p["name"] == "West of the 43" for s, w, n, e in [U.tile_ll(14, *c)] if s < p["box"][2] + .0015 and n > p["box"][0] - .0015 and w < p["box"][3] + .0015 and e > p["box"][1] - .0015}
-check("west_of_the_43_has_a_new_address", late and all(rev[c] == 2 for c in late) and all(v < 2 for c, v in rev.items() if c not in late), {str(c): rev[c] for c in late})   # built again Dec 28, 2026, after the rest
+check("west_of_the_43_has_a_new_address", late and all(rev[c] >= 2 for c in late) and all(v < 2 for c, v in rev.items() if c not in late and c not in sonar), {str(c): rev[c] for c in late})   # built again Dec 28, 2026, after the rest
+check("squares_with_ship_sonar_have_a_newer_one", len(sonar & set(rev)) >= 14 and all(rev[c] == 3 for c in sonar if c in rev), {str(c): rev[c] for c in sonar if c in rev and rev[c] != 3})
 check("same_squares_as_before", len(ix["tiles"]) == 2016 and ix["stats"]["z15"] == 8064, ix["stats"])
 print("FAILS:", fails if fails else "none"); sys.exit(1 if fails else 0)
