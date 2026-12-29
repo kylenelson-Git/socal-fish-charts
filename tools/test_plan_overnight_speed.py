@@ -88,7 +88,7 @@ def storage(now, back):
 
 INIT = """(() => {
   const stub=(k,value)=>Object.defineProperty(navigator,k,{value});
-  window.shares=[]; window.copies=[]; window.received=false;
+  window.shares=[]; window.copies=[]; window.received=false; window.secondEdit=false;
   stub('share',async d=>{shares.push(d.text)});
   stub('clipboard',{writeText:async t=>{copies.push(t)}});
   stub('geolocation',{watchPosition:()=>1,clearWatch(){},getCurrentPosition(){}});
@@ -96,6 +96,8 @@ INIT = """(() => {
   for(const k of ['RTCPeerConnection','webkitRTCPeerConnection','WebTransport'])
     Object.defineProperty(window,k,{value:undefined});
   addEventListener('storage',e=>{
+    if(e.isTrusted && e.key==='sfc.state' && JSON.parse(e.oldValue||'{}').speed===10 &&
+       JSON.parse(e.newValue||'{}').speed===3) window.secondEdit=true;
     if(e.isTrusted && e.key==='sfc.state' && JSON.parse(e.oldValue||'{}').speed===40 &&
        JSON.parse(e.newValue||'{}').speed===10)
       // Observe after the app's queued storage redraw, even when no new plan is made.
@@ -111,7 +113,7 @@ SNAP = r"""labels=>{
   const notes=rows('.planverdict');
   return {now:Date.now(),rev:sfcT.plan.stamp(),speed:sfcT.S.speed,field:$('#planSpeed').value,
     saved:JSON.parse(localStorage.getItem('sfc.state')).speed,received,shares:shares.length,copies:copies.length,
-    share:!shown(b)?'missing':b.disabled?'disabled':'enabled',
+    hint:rows('#planShareHint').join(' '), share:!shown(b)?'missing':b.disabled?'disabled':'enabled',
     card:{day:on?.dataset.day||on?.querySelector('input')?.value||'',entry:$('#backTime').value,
       manual:!sfcT.S.planTrip && !$('#planTrip [aria-pressed=true]'),range:$('#planRange').value,
       title:rows('.planfrom'),pace:rows('.planset'),times:rows('.tripTimes b'),labels:rows('.tripTimes span'),
@@ -146,7 +148,9 @@ def check_control(s, now, back, underway):
     for offset, _ in PROBES[:2]:
         assert any(clock(back+timedelta(minutes=offset)) in a[2] for a in c["alerts"]), c
 
-async def scenario(ctx, files, now, back, underway):
+async def scenario(ctx, files, now, back, underway, race=False):
+    held, release = asyncio.Event(), asyncio.Event()
+    armed = False
     served, errors = set(), []
     fresh = now.isoformat()
     data = {"data/spots.json": dict(ports=[PORT], spots=[], boundary=[[32,-117],[32,-120]]),
@@ -155,11 +159,21 @@ async def scenario(ctx, files, now, back, underway):
             "data/kelp.json": dict(v=1, z=14, tiles=[]), "data/structure.json": {"items":[]},
             "data/pipes.json": {"pipes":[]}}
 
+    if race:
+        stop = dict(GROUNDS["known"][0], lat=33.40)  # 24 nm from port
+        data["data/grounds.json"] = {"grounds": [], "known": [stop]}
+
     async def respond(route):
         req = route.request
         if req.method != "GET" or not req.url.startswith(BASE):
             return await route.abort()
         key = req.url[len(BASE):].split("?", 1)[0]
+        if race and key == "data/rock.json" and req.frame == pg.main_frame:
+            # This optional layer is missing. Hold its retry during the automatic refresh.
+            if armed:
+                held.set()
+                await asyncio.wait_for(release.wait(), 25)
+            return await route.fulfill(status=404, body="")
         if key in data or key in files:
             served.add(key)
         if key in data:
@@ -199,11 +213,12 @@ async def scenario(ctx, files, now, back, underway):
     await open_app(pg)
     await pg.locator("#tiles [data-go=plan]").evaluate("e=>e.click()")
     await pg.tap("#hpage [data-pt=trip]")
-    await pg.select_option("#planRange", "20")
+    await pg.select_option("#planRange", "25" if race else "20")
     if not await pg.is_visible("#backTime"):
         await pg.tap("#planBoat > summary")
-    await pg.fill("#backTime", back.strftime("%H:%M"))
-    await pg.locator("#backTime").blur()
+    if not race:
+        await pg.fill("#backTime", back.strftime("%H:%M"))
+        await pg.locator("#backTime").blur()
 
     async def build(selector, fold=False):
         rev = await pg.evaluate("sfcT.plan.stamp()")
@@ -223,6 +238,33 @@ async def scenario(ctx, files, now, back, underway):
         return await pg.evaluate(SNAP, [label for _, label in PROBES])
 
     original = await snapshot()
+    if race:
+        card = original["card"]
+        assert card["day"] == SAT and card["stops"] == [STOP] and card["entry"] == "", card
+        assert card["pace"] == ["up to 25 nm · 40 kn"] and original["share"] == "enabled"
+        assert card["notices"][:2] == [1, 1] and card["notices"][2] == 0, card
+        assert card["runs"][0].startswith("24.0 nm") and card["labels"][-1] == "Est. return", card
+        assert card["times"][-1] == "5:24 PM", card
+        armed = True
+        try:
+            await field.fill("10")
+            await field.blur()
+            await asyncio.wait_for(held.wait(), 8)
+            await pg.wait_for_function("()=>received && sfcT.S.speed===10 && !sfcT.plan.last()")
+            await field.fill("3")
+            await field.blur()
+            await pg.wait_for_function("()=>secondEdit && sfcT.S.speed===3 && !sfcT.plan.last()")
+        finally:
+            release.set()
+        await pg.wait_for_function("rev=>sfcT.plan.stamp()>rev && !!sfcT.plan.last()", arg=original["rev"])
+        for click in (False, True):
+            if click:
+                await pg.locator("#planShare").evaluate("b=>b.click()")
+            after = await snapshot()
+            assert not errors and after["saved"] == after["speed"] == 3 and after["field"] == "3", (errors, after)
+            assert after["card"] == card and after["share"] == "disabled", after
+            assert "trip date and return time" in after["hint"] and not after["shares"] and not after["copies"], after
+        return
     check_control(original, now, back, underway)
     assert original["shares"] == 0
     button = pg.locator("#planShare")
@@ -275,13 +317,17 @@ async def main():
             "--disable-quic", "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=http://127.0.0.1:1",
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"])
         try:
-            for underway, now, back in [(False, pt(11,12,15), pt(13,5,30)), (True, pt(12,22), pt(13,4))]:
+            for underway, now, back in [(False, pt(11,12,15), pt(13,5,30)), (True, pt(12,22), pt(13,4)),
+                                        (False, pt(11,12,15), pt(12,17,25))]:
                 case = "underway_after_midnight" if underway else "next_day_return"
+                race = back.day == 12
+                if race:
+                    case = "second_edit_during_refresh"
                 ctx = await browser.new_context(storage_state=storage(now, back), offline=True,
                     service_workers="block", accept_downloads=False, has_touch=True, is_mobile=True,
                     viewport=dict(width=390,height=844), timezone_id="America/Los_Angeles", reduced_motion="reduce")
                 try:
-                    await asyncio.wait_for(scenario(ctx, files, now, back, underway), 95)
+                    await asyncio.wait_for(scenario(ctx, files, now, back, underway, race), 95)
                     print("PASS", case)
                 except AssertionError as exc:
                     failures.append(case)

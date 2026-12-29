@@ -5425,10 +5425,11 @@ function planFcEnd() {   // how far the NWS wind forecast on this phone reaches 
   if (f && f.wind && f.wind.length) { const v = f.wind[f.wind.length - 1]; end = Math.max(end, v[0] + v[1]); }
   return end > Date.now() ? end : 0;
 }
+let planBoatWait = null;   // Keep the trip date through an automatic rebuild, even if the calendar refreshes during a wait.
 function planDaysUI() {   // "Plan for": today, each day the forecast reaches, and a calendar for anything later
   const box = $('#planDays'); if (!box) return;
   const today = laDay(new Date());
-  const trip = lastPlan || planHeld?.P;   // (planHeld: put away by Hide my stuff, and waiting for Show my stuff)
+  const trip = lastPlan || (planBoatWait && planBoatWait.id === planRevision ? planBoatWait.P : planHeld?.P);   // (planHeld: put away by Hide my stuff, and waiting for Show my stuff)
   const underway = planDay < today && trip?.dayStr === planDay && Math.max(trip.travel.back, laInputMs(dayAdd(planDay, 1) + 'T03:00')) > Date.now();   // a trip that runs past midnight: its plan stays until its return, and until 3 AM for a boat out later than planned
   if (!planDay || (planDay < today && !underway)) {
     const rolled = !!planDay;
@@ -6553,7 +6554,8 @@ function invalidateTripPlan(message) {
 // Hide my stuff with a plan up: it's made again without the person's spots and catches, and Show my stuff puts the first one back as it was, if nothing else changed
 // it in between. A trip that began yesterday can't be planned again, so its plan is only put away.
 const planOver = P => P.dayStr < laDay(new Date()) && Math.max(P.travel.back, laInputMs(dayAdd(P.dayStr, 1) + 'T03:00')) <= Date.now();   // planDaysUI's rule
-const planSig = () => JSON.stringify([S.port, planDay, S.planTrip, ...['#planFish', '#planRange', '#planSpeed', '#backTime'].map(id => $(id).value), ...['#planBay', '#planSmall', '#planOffshore'].map(id => !!$(id) && $(id).checked)]);   // everything a plan is asked with
+const planSig = (boatRefresh = false) => JSON.stringify([S.port, planDay, S.planTrip,
+  ...(boatRefresh ? ['#planFish', '#backTime'] : ['#planFish', '#planRange', '#planSpeed', '#backTime']).map(id => $(id).value), ...['#planBay', '#planSmall', '#planOffshore'].map(id => !!$(id) && $(id).checked)]);   // everything a plan is asked with
 function planHide(on) {
   const held = planHeld, up = lastPlan || planStatus === 'Working it out…'; planHeld = null;
   const same = !on && held && held.rev === planRevision && held.sig === planSig() && planBoatMatches(held.P);
@@ -6585,24 +6587,22 @@ async function makePlan(id, boatRefresh) {
   // Best bet looks for island or mainland fishing unless the user requests open water.
   // A specific target still has to pass all its habitat, depth, closure and range checks.
   const coast = !searchOffshore && (fishSel === 'best' || fishSel === 'Halibut' || bayOnly);
-  const evidence = planEvidence(port, Date.now(), bayOnly);
+  let evidence = planEvidence(port, Date.now(), bayOnly);
   if (!boatRefresh) { S.planFish = fishSel; S.planRange = +$('#planRange').value || 15; save(); }
   const entry = boatRefresh ? boatRefresh.entry : $('#backTime').value;
+  const refreshInputs = boatRefresh && planSig(true), refreshHide = S.hide;
   lastPlan = null;
   showPlanStatus('Working it out…');
   if (!ZONES) await loadZones(); if (!ROCK) await loadRock(); if (!GROUNDS) await loadGrounds(); try { await loadKelp(); await kelpWarm(); } catch (e) { /* no kelp map: no kelp beds */ }   // v0.20.0: zone shapes for advisories; the bay boxes for the same-bay rule
   if (!MPAS) await loadMpa(true);   // v0.18.4: the same loader as the map's; if it fails, the plan says its spots aren't checked
   if(id!==planRevision || port!==departurePort())return;
-  const today = evidence.today;
-  if (!planDay) planDay = dayAdd(today, 1);
+  if (!planDay) planDay = dayAdd(evidence.today, 1);
   planDaysUI();
   if(id!==planRevision)return;
   const requestedDay=planDay;
-  const day = dayNoon(planDay), ahead = Math.round((day - dayNoon(today)) / 864e5), isToday = ahead === 0;   // the day picked in "Plan for"
+  const day = dayNoon(planDay);
   const sn = sunTimes(day, port.lat, port.lon), sun = { dawn: +sn.dawn, rise: +sn.rise, set: +sn.set, dusk: +sn.dusk };
-  const tripAt = Date.now(), afterDark = isToday && tripAt >= sun.set;
-  const lightFrom = isToday ? Math.max(sun.rise, Date.now()) : sun.rise;   // Keep candidate ranking independent of the selected run.
-  planCurT = !isToday ? sun.rise + 2 * 36e5 : 0;   // currents for a later day: forecast for two hours after sunrise
+  const started = Date.now();
   let f = await planForecast(port);
   if (!W || !(Date.now() - Date.parse(W.built) < 3 * 36e5) && !(Date.now() - windOkAt < 6e5)) await Promise.race([loadWind(), new Promise(done => setTimeout(done, 8000))]);   // every stop's forecast: asked for again when it's missing or over 3 hours old, as the harbor's is, but not within 10 minutes of a check that reached it
   if(id!==planRevision || port!==departurePort())return;
@@ -6610,6 +6610,26 @@ async function makePlan(id, boatRefresh) {
   try { ev = await tideEvents(st.id, +day); } catch (e) { /* no tide table saved yet */ }
   f = fcSaved(forecastKey(port)) || f;   // (a newer one can have come in during these waits)
   if(id!==planRevision || port!==departurePort())return;
+  if (boatRefresh) {
+    boatJoin();   // A second speed change can turn a daytime run into an overnight one before its storage event arrives.
+    if (refreshHide !== S.hide || refreshInputs !== planSig(true) || boatRefresh.port !== departurePort() || boatRefresh.dayStr !== planDay) {
+      invalidateTripPlan('Trip settings changed. Make a new plan before sharing.');
+      return;
+    }
+    if (planBoatNeedsReview(boatRefresh)) {
+      planDaysUI();   // Apply the normal expiry rule before putting the original trip back.
+      if (id !== planRevision) return;
+      renderPlan(boatRefresh); refreshPlanWarnings(); homeHook('draw');
+      return;
+    }
+  }
+  // A daytime rebuild may finish on the next Pacific date. Use one calendar for the evidence and timing.
+  const tripAt = boatRefresh ? Date.now() : started;
+  if (boatRefresh && evidence.today !== laDay(new Date(tripAt))) evidence = planEvidence(port, tripAt, bayOnly);
+  const today = evidence.today, ahead = Math.round((day - dayNoon(today)) / 864e5), isToday = ahead === 0;
+  const afterDark = isToday && tripAt >= sun.set;
+  const lightFrom = isToday ? Math.max(sun.rise, tripAt) : sun.rise;   // Keep candidate ranking independent of the selected run.
+  planCurT = !isToday ? sun.rise + 2 * 36e5 : 0;   // currents for a later day: forecast for two hours after sunrise
   // After the last wait, use one committed speed and range for every stop, the return and Share.
   const speed = S.speed || 20, range = planBoatRange(), homeRun = range / speed * 36e5;
   // The day the trip ends, when it isn't the day it starts: a return time already past at the start, a departure after dark with no return time, or a slow run home past midnight.
@@ -7381,7 +7401,10 @@ const planRun = (boatRefresh = null) => {
   planBoatUI();
   if (tripConflict()) { invalidateTripPlan('Choose a fishing style and target that go together.'); return; }
   const id=++planRevision;
-  return makePlan(id, boatRefresh).catch(e => { if(id!==planRevision)return; console.error(e); invalidateTripPlan('Couldn’t make the plan just now. Try again in a minute.'); }); };
+  if (boatRefresh) planBoatWait = { id, P: boatRefresh };
+  const run = makePlan(id, boatRefresh).catch(e => { if(id!==planRevision)return; console.error(e); invalidateTripPlan('Couldn’t make the plan just now. Try again in a minute.'); });
+  return boatRefresh ? run.finally(() => { if (planBoatWait?.id === id) planBoatWait = null; }) : run;
+};
 $('#planGo').onclick = () => makeAndShow();
 $('#cruiseRange').oninput = e => { showSpeed(e.target.valueAsNumber); updatePlanShare(); };
 $('#planSpeed').addEventListener('input', updatePlanShare);
