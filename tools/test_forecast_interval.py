@@ -302,6 +302,7 @@ def main(screenshot):
                           not now_line.search(note) and "No saved forecast for now" in note and ended not in note, note)
                     note = advance(page, ten + 40 * minute)
                     check("the first instant after a gap shows the next interval", has_now(note, "15 kn"), note)
+                    page.evaluate("new Promise(done => setTimeout(done, 500))")   # Home draws the card once more a moment after a tick; on a slow machine that came after the marks below
                     page.evaluate("""() => {
                         window.forecastNote = document.querySelector('#fcNote').firstChild;
                         window.forecastColumn = document.querySelector('#fcStrip .fc:not(.keycol)');

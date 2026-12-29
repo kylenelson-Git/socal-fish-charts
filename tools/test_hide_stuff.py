@@ -202,7 +202,7 @@ async def main():
         ctx, pg = await page(); x = await pg.evaluate("['#markList', '#routeList', '#trackList', '#logList'].map(s => document.querySelector(s).textContent)"); check("13_the_older_lists_say_nothing_was_deleted", all("Hidden. Nothing was deleted." in t and "Show my stuff" in t for t in x), x); await ctx.close()
 
         # Trip Plan's warning times: the app never says "safe" (Kyle), and "within your margin" sounded like good news (Kyle agreed to these words Dec 28)
-        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "app.js")).read()
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "app.js")).read().replace("\\xB7", "·")   # (the compressed app writes the dot as \\xB7)
         n = [src.count(w) for w in ("Less than 1 hour from your trip · ", "Less than 1 hour from this part of your trip · ", "Within your 1-hour margin")]; check("7_the_trip_plan_says_how_near_a_warning_is", "safety margin" not in src and n == [1, 1, 0], n)
         await b.close()
     print(f"\n{passes} passed, {len(fails)} failed" + (f": {', '.join(fails)}" if fails else ""), flush=True); sys.exit(1 if fails else 0)
