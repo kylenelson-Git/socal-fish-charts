@@ -644,6 +644,13 @@ body.navask :is(#ndAct, #ndAct *) { visibility: hidden; } @media (min-height: 48
 #straight svg, #straightMark svg { color: #ffd071; flex: none; }
 #straight strong { color: #ffd071; font-weight: 750; }
 html[data-sd="nv"] #straight { background: #090706; }
+/* Leave room for the map above the Bottom panel's extra 3-D row. */
+@media (orientation: portrait) and (min-height: 681px) and (max-width: 600px) {
+  body.navigating.opt-open:has(#optPanel #botBar:not([hidden]) #b3dMenu) #navbar:not(.largeCopy) #straight:not([hidden]) {
+    padding-block: 4px;
+    margin-block: 4px 2px;
+  }
+}
 #straightMark:not([hidden]) { width: 44px; height: 44px; display: grid; place-items: center; flex: none; background: transparent; border: none; padding: 0; }
 #straightMark svg { width: 25px; height: 25px; }
 .navtop:has(#straightMark:not([hidden])) { gap: 4px; }
