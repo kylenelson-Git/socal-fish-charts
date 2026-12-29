@@ -7502,13 +7502,15 @@ async function checkAlerts(retry) {
     if(started>now)throw new Error('Clock changed during warning check');
     // An older copy adds nothing to a full list we already have: that one stands, with its own check time.
     if(older && alertsAt && !alertsFailed && !partialAlerts && !alertDamage) { alertsTried=true; renderAlerts(); refreshPlanWarnings(); return; }
-    // Across a signal loss a late bulletin can add a hazard, never withdraw one.
-    const same = online && navigator.onLine !== false && signal === alertSignal;
-    const result = Safety.reconcile(j?.features, same ? ALERTS : [], now, z=>Object.hasOwn(MZ,z),
-      {history:alertHistory, complete:same ? complete : false, started, current:same && current});
+    // Only a complete dated reply can verify a new connection. Until then,
+    // keep new hazards and their list time, without letting omissions clear older warnings.
+    const authoritative = online && navigator.onLine !== false && signal === alertSignal &&
+      (checkedSignal === signal || (current && complete));
+    const result = Safety.reconcile(j?.features, authoritative ? ALERTS : [], now, z=>Object.hasOwn(MZ,z),
+      {history:alertHistory, complete:authoritative ? complete : false, started, current:authoritative && current});
     alertApplied = request;
-    if (same) {
-      alertSeen=seen;
+    alertSeen = seen;
+    if (authoritative) {
       alertHistory=result.history;
       partialAlerts=result.partial;
       ALERTS=result.list;

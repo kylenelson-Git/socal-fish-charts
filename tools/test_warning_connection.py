@@ -133,11 +133,29 @@ async def late(ctx):
           await p.evaluate("w.at===sent"))
     await p.clock.run_for(61000)
     await sim.expect(p, "next complete check can clear a gale", "/No marine warnings/.test(card())")
+    await p.clock.fast_forward(300000)
     await p.evaluate("net.hold=['alerts'];net.event='Gale Warning';void w.loadAlerts(true)")
     await sim.until(p, "net.held.length===1")
     await p.evaluate("connect(false);net.release()")
     await p.clock.run_for(500)
     await sim.expect(p, "late new hazards still reach the phone", "/Gale Warning/i.test(document.querySelector('#hpage [data-card=warn]').textContent)")
+    # The server may return a complete snapshot older than a warning received across the disconnect.
+    await p.evaluate("net.event=null;net.offset=-3/60;connect(true)")
+    await p.clock.run_for(61000)
+    await sim.expect(p, "earlier empty snapshot cannot clear the later gale",
+                     """/Gale Warning/i.test(document.querySelector('#hpage [data-card=warn]').textContent) &&
+                     read('alerts').list.some(a=>a.event==='Gale Warning') && !/No marine warnings/.test(card())""")
+    await p.evaluate("""async () => {
+      const save = window.fetch;
+      window.fetch = () => Promise.resolve(new Response(JSON.stringify({type:'FeatureCollection', features:[]})));
+      try { await w.loadAlerts(true); } finally { window.fetch = save; }
+    }""")
+    await p.clock.run_for(500)
+    await sim.expect(p, "undated reconnect cannot clear the gale",
+                     "/Gale Warning/i.test(document.querySelector('#hpage [data-card=warn]').textContent)")
+    await p.evaluate("net.offset=0;void w.loadAlerts(true)")
+    await p.clock.run_for(500)
+    await sim.expect(p, "newer complete snapshot can clear it", "/No marine warnings/.test(card())")
 
 
 async def mexico(ctx):
