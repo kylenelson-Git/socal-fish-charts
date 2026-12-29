@@ -89,7 +89,7 @@ async def main():
             for feed in ([gale, storm], [storm, gale]):
                 print([row["properties"]["event"] for row in feed])
                 async with await browser.new_context(
-                    offline=True, service_workers="block", timezone_id="America/Los_Angeles",
+                    service_workers="block", timezone_id="America/Los_Angeles",   # online, as in test_more_warning_order.py: open_home answers or refuses every request
                     viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
                 ) as ctx:
                     page = await open_home(ctx, feed)
