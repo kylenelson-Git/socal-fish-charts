@@ -147,56 +147,88 @@ async def main():
         check("empty: the trip plan is made without counts and says they're paused", P and not P.get('bite') and 'Fish counts are paused.' in top, (P and P.get('biteWhy'), top[:900]))
         check("empty: no error words where counts show, and no page errors", errs == [] and not bad_words.search((pc or {}).get('sum', '')), (errs, pc))
         await ctx.close()
-        # Already open with the old copy in the worker cache. A single refresh removes it,
-        # including the plan made from it and any landing card still open on the map.
-        ctx = await b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, timezone_id='America/Los_Angeles')
-        pg = await ctx.new_page()
-        errs, now = [], {'file': landings(D0, True)}
-        pg.on("pageerror", lambda e: errs.append(str(e)[:180]))
-        async def paused_file(r):
-            await r.fulfill(json=now["file"])
-        await ctx.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
-        await ctx.route("**/data/landings.json*", paused_file)
-        await pg.add_init_script("""localStorage.setItem("sfc.test","1"); navigator.share=async d=>{window.shared=d.text};""")
-        await pg.clock.set_fixed_time(RECENT)
-        await pg.goto(BASE + "index.html#map")
-        await pg.evaluate("navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>0)")
-        await pg.reload()
-        await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
-        await pg.wait_for_timeout(1400)
-        await pg.select_option("#port", label="Mission Bay", force=True)
-        await pg.wait_for_timeout(600)
-        P, txt, top = await plan(pg)
-        check("transition starts with a report in the plan", P and P.get("bite") and "Dec 8" in txt)
-        await pg.evaluate("location.hash='#map'")
-        await pg.wait_for_timeout(400)
-        await pg.evaluate("sfcT.landOpen('mb');0")
-        cache = """async()=>{const r=await (await caches.open('sfc-data')).match('data/landings.json',{ignoreSearch:true});
-            if(!r) return -1; const data=await r.json();return data.paused ? data.trips.length : -2}"""
-        check("old count card open and full copy saved", (await pg.evaluate(CARD))["open"] and await pg.evaluate(cache) > 0)
-        now["file"] = EMPTY
-        await pg.evaluate("sfcT.refresh()")
-        await pg.wait_for_timeout(700)
-        check("refresh clears pins and any old count card", not await pg.evaluate(PINS) and not (await pg.evaluate(CARD))["open"])
-        check("the offline cache now holds the empty paused file", await pg.evaluate(cache) == 0)
-        check("the old plan and Share are gone", not await pg.evaluate("sfcT.plan.last() || !!document.querySelector('#planShare')") and
-              'Fish counts are paused.' in await pg.locator("#planOut").text_content())
-        pc = await plan_page(pg)
-        check("Plan drops the old box and names the pause", pc and pc["sum"] == "Fish counts are paused" and pc["boxHidden"])
-        await ctx.set_offline(True)
-        await pg.reload(wait_until="domcontentloaded")
-        await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
-        await pg.wait_for_timeout(900)
-        pc = await plan_page(pg)
-        check("paused after reopening offline", pc and pc["sum"] == "Fish counts are paused" and not await pg.evaluate(PINS))
-        P, txt, top = await plan(pg)
-        check("offline plan uses no counts", P and not P.get('bite') and 'Fish counts are paused.' in top)
-        await pg.evaluate("document.querySelector('#planShare')?.click()")
-        await pg.wait_for_timeout(400)
-        share = await pg.evaluate("window.shared || ''")
-        check("new offline Share includes no old report", "Saltwater Dashboard" in share and LINE not in share and "20 yellowtail" not in share.lower())
-        check("no page errors on transition", not errs, errs[:2])
-        await ctx.close()
+        # Each case starts with a full saved copy, an open report and a plan using it.
+        for change in ('empty', 'one gone', 'late empty'):
+            ctx = await b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, timezone_id='America/Los_Angeles')
+            pg = await ctx.new_page()
+            errs, now = [], {'file': landings(D0, True)}
+            pg.on("pageerror", lambda e: errs.append(str(e)[:180]))
+            async def paused_file(r):
+                if now.get('delay'):
+                    now['calls'] += 1
+                    await asyncio.sleep(11)   # beyond sw.js's nine-second wait for this file
+                await r.fulfill(json=now["file"])
+            await ctx.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            await ctx.route("**/data/landings.json*", paused_file)
+            await pg.add_init_script("""localStorage.setItem("sfc.test","1"); navigator.share=async d=>{window.shared=d.text};""")
+            await pg.clock.set_fixed_time(RECENT)
+            await pg.goto(BASE + "index.html#map")
+            await pg.evaluate("navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>0)")
+            await pg.reload()
+            await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+            await pg.wait_for_timeout(1400)
+            await pg.select_option("#port", label="Mission Bay", force=True)
+            await pg.wait_for_timeout(600)
+            P, txt, top = await plan(pg)
+            check("transition starts with a report in the plan", P and P.get("bite") and "Dec 8" in txt)
+            await pg.evaluate("location.hash='#map'")
+            await pg.wait_for_timeout(400)
+            await pg.evaluate("sfcT.landOpen('mb');0")
+            cache = """async()=>{const r=await (await caches.open('sfc-data')).match('data/landings.json',{ignoreSearch:true});
+                if(!r) return -1; const data=await r.json();return data.paused ? data.trips.length : -2}"""
+            check("old count card open and full copy saved", (await pg.evaluate(CARD))["open"] and await pg.evaluate(cache) > 0)
+            if change == 'one gone':
+                await pg.evaluate("sfcT.refresh()")
+                await pg.wait_for_timeout(550)
+                check("same report keeps the open plan", await pg.evaluate("!!sfcT.plan.last() && !!document.querySelector('#planShare')"))
+                part = landings(D0, True)
+                part['ports'] = [x for x in part['ports'] if x['id'] != 'mb']
+                part['landings'] = [x for x in part['landings'] if x['id'] != 'sf']
+                part['trips'] = [x for x in part['trips'] if x['l'] != 'sf']
+                now["file"] = part
+                await pg.evaluate("sfcT.refresh()")
+                await pg.wait_for_timeout(700)
+                pins = await pg.evaluate(PINS)
+                check("one withdrawn report closes its card", not (await pg.evaluate(CARD))["open"])
+                check("a plan made with that report cannot still be shared", not await pg.evaluate("sfcT.plan.last() || !!document.querySelector('#planShare')"))
+                left = [await card(pg, pid) for pid in ('pl', 'dp')]
+                check("the two other reports remain available", await pg.evaluate(cache) == 3 and pins and
+                      all(got['open'] and town in got['txt'] for got, town in zip(left, ('Point Loma', 'Dana Point'))))
+                check("no page errors on withdrawal", not errs, errs[:2])
+                await ctx.close()
+                continue
+            now.update(file=EMPTY, delay=change == 'late empty', calls=0)
+            await pg.evaluate("sfcT.refresh()")
+            if now['delay']:
+                # The saved report answered first. Let the original, delayed answer reach the worker.
+                await pg.wait_for_function("""async () => {
+                    const hit = await caches.match('data/landings.json', {cacheName:'sfc-data', ignoreSearch:true});
+                    return hit && (await hit.json()).trips.length === 0;
+                }""", timeout=20000)
+                await pg.wait_for_timeout(3700)
+                check("no second request after fallback", now['calls'] == 1)
+                now['delay'] = False
+            await pg.wait_for_timeout(700)
+            check("refresh clears pins and any old count card", not await pg.evaluate(PINS) and not (await pg.evaluate(CARD))["open"])
+            check("the offline cache now holds the empty paused file", await pg.evaluate(cache) == 0)
+            check("the old plan and Share are gone", not await pg.evaluate("sfcT.plan.last() || !!document.querySelector('#planShare')") and
+                  'Fish counts are paused.' in await pg.locator("#planOut").text_content())
+            pc = await plan_page(pg)
+            check("Plan drops the old box and names the pause", pc and pc["sum"] == "Fish counts are paused" and pc["boxHidden"])
+            await ctx.set_offline(True)
+            await pg.reload(wait_until="domcontentloaded")
+            await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+            await pg.wait_for_timeout(900)
+            pc = await plan_page(pg)
+            check("paused after reopening offline", pc and pc["sum"] == "Fish counts are paused" and not await pg.evaluate(PINS))
+            P, txt, top = await plan(pg)
+            check("offline plan uses no counts", P and not P.get('bite') and 'Fish counts are paused.' in top)
+            await pg.evaluate("document.querySelector('#planShare')?.click()")
+            await pg.wait_for_timeout(400)
+            share = await pg.evaluate("window.shared || ''")
+            check("new offline Share includes no old report", "Saltwater Dashboard" in share and LINE not in share and "20 yellowtail" not in share.lower())
+            check("no page errors on transition", not errs, errs[:2])
+            await ctx.close()
         # on again while no site answers ("held", landings.py): a phone that saved the paused copy loses the paused line, and the old counts keep their date
         ctx = await b.new_context(viewport={'width': 390, 'height': 844}, timezone_id='America/Los_Angeles'); pg = await ctx.new_page(); errs = []; now = {'file': landings(D0, True)}
         pg.on("pageerror", lambda e: errs.append(str(e)[:300]))
