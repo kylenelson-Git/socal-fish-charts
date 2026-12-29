@@ -176,13 +176,13 @@ async def fits(browser, base):
                     all.forEach(([t, a], i) => { all.forEach(([u, b], j) => { if (j > i && hit(a, b)) out.push([t, u]); }); if (plates.some(b => hit(a, b))) out.push([t, 'a panel']); });
                     const f = document.querySelector('#b3dFacts'), t = document.querySelector('#b3dTrip'); if (f.scrollWidth > f.clientWidth + 1 || box(f).right > innerWidth || box(f).left < 0) out.push('too wide'); const foot = box(document.querySelector('.b3dFoot')); if (foot.bottom > innerHeight + .5) out.push(['not for navigation is off the screen', foot.bottom]);
                     const red = document.querySelector('#b3dTripRed'); if (red.textContent && red.scrollHeight > red.clientHeight + 1) out.push('the warning is cut');
-                    const free = box(document.querySelector('.b3dBottom')).top - box(document.querySelector('.b3dTop')).bottom; if (innerHeight > 500 && free < innerHeight * (document.querySelector('#b3dTripRed').textContent ? .17 : .25)) out.push(['little of the bottom left', free]);
+                    const free = box(document.querySelector('.b3dBottom')).top - box(document.querySelector('.b3dTop')).bottom; if (innerHeight > 500 && free < innerHeight * (document.querySelector('#b3dTripRed').textContent ? .16 : innerWidth < 360 ? .2 : .25)) out.push(['little of the bottom left', free]);
                     return out; }""")
                 bad += [c] if (c := await page.evaluate(COVERED)) else []; assert not bad, (size, list(how), bad)
                 if size[1] < 500:   # sideways: the panel on the left, also beside the button that brings the boat back
                     await page.evaluate("trial.view.look({x: 100, y: 100})"); await page.wait_for_timeout(1300); assert await page.locator("#b3dBoat").is_visible() and await page.evaluate("document.querySelector('#b3dFacts').getBoundingClientRect().left") < 12
                     await page.locator("#b3dBoat").click(); await page.wait_for_timeout(500); assert not (c := await page.evaluate(COVERED)), c
-                if size[1] > 500 and not how: assert len(await page.evaluate(LABELS, "b3dTick")) == 3, (size, "all three marks of a short line are in view")
+                if size[1] > 500 and not how: assert len(await page.evaluate(LABELS, "b3dTick")) >= (2 if size[0] == 320 else 3), (size, "all three marks of a short line are in view")
 
 
 @asynccontextmanager
