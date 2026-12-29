@@ -54,6 +54,7 @@ function setup() {
   const port = () => harbor, portSet = () => true, todayTemp = () => null;
   const dataReady = true, failed = false, fcKey = () => null, upcomingTide = () => null, curAt = () => null;
   const stormHits = () => [], stormTitle = () => '';
+  const wxLiveOn = () => false, drawWx = () => {};   // the map's wind markers, closed here
   let warning = false;
   const when = () => '';
   const harborWindAlert = () => warning ? {

@@ -455,7 +455,7 @@ window.sfcPagesStart = (A, H) => {
     const hs = storms[0], boxes = !$('#alertBox').hidden || !$('#headsBox').hidden, p = H.port(), now = Date.now();
     // Dec 14 review (item 1): the folded card names the harbor's warning and when it ends, or says plainly there are none for this harbor.
     // Never "none" when the warnings couldn't be read (the last fetch failed, or it's over 30 minutes old), or for Mexican waters (no NWS zones).
-    const unread = A.alertsFailed || !A.alertsAt || now - A.alertsAt > 30 * 60e3, mx = A.homeMx;
+    const unread = A.watersLost || !A.alertsCurrent(now), mx = A.homeMx;
     const more = A.harborOthers(hw, now);
     const later = !hw && !hs ? more.shift() : null;
     if (!hw && !hs && !later && !boxes && (!p || (unread && !A.alertsTried))) { setCard('warn', '', '', { hide: true }); return; }

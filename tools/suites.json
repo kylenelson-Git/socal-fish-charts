@@ -13,6 +13,7 @@
     "test_tide_file.py",
     "test_tide_book.py",
     "test_weather_asks.py",
+    "test_warning_connection.py",
     "test_ocean_refused.py",
     "test_open_refresh.py",
     "test_home_still_loading.py",
