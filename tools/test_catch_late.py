@@ -25,7 +25,7 @@ def kit(http_, phone):   # what each part uses, here and in test_catch_swap.py
             try: await asyncio.wait_for(gate.wait(), 90); await r.fulfill(status=200, json=tides(), headers={'Access-Control-Allow-Origin': '*'})
             except Exception: pass
         await c.route(lambda u: 'product=predictions' in u, tide); return c, pg, gate
-    async def form(pg): await pg.evaluate("a => sfcT.fastTap(...a)", list(AT)); await asyncio.sleep(.9)
+    async def form(pg): await pg.evaluate("a => sfcT.fastTap(...a)", list(AT)); assert await until(pg, "document.querySelector('#logForm').classList.contains('fast')", 20), 'the quick form did not open'; await asyncio.sleep(.9)   # (waited for: a fish tapped before it is open isn't saved)
     async def tap(pg, sel): await pg.evaluate("s => document.querySelector(s).click()", sel)
     FISH = '#lfSpecies button[data-s=Yellowtail]'; T = "a => sfcT.temp(...a)"
     async def half(pg):
@@ -54,8 +54,9 @@ async def main():
         await form(pg); await tap(pg, FISH); await until(pg, f"{LOGS}.then(l => l.length === 1)", 3); await asyncio.sleep(1); e = (await pg.evaluate(LOGS))[0]; mid = e['cond'].get('pend'); await pg.evaluate(PUT, [{**e, 'lat': far[0], 'lon': far[1], 'src': 'gps'}])
         await until(pg, f"{LOGS}.then(l => !l[0].cond.pend)", 20); z = await pg.evaluate(LOGS); t = await pg.evaluate(T, list(far)); check('2 it gets the water of the place it has', mid is True and (z[0]['lat'], z[0]['lon']) == far and f(z) is not None and abs(f(z) - t) < .06, [mid, far, t0, t, z[0]]); await c.close()
         # 3. a note added while the buoys are on their way
-        c, pg, gate = await go(0); gate.set(); HOLD['data/now.json'] = 7; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8); await form(pg); await tap(pg, FISH); await until(pg, f"{LOGS}.then(l => l.length === 1)", 3); await asyncio.sleep(.9); await tap(pg, '#svDetails'); await asyncio.sleep(.9)
-        await pg.fill('#lfNotes', 'on the kelp'); await tap(pg, '#lfSave'); await until(pg, f"{LOGS}.then(l => l[0].notes === 'on the kelp')", 6); a = await pg.evaluate(LOGS); await until(pg, f"{LOGS}.then(l => !l[0].cond.pend && ['waves', 'wind', 'buoy'].some(k => l[0].cond[k]))", 15); z = await pg.evaluate(LOGS); late = any(k in cond(a) for k in ('waves', 'wind', 'buoy'))
+        c, pg, gate = await go(0); gate.set(); await pg.evaluate("navigator.serviceWorker.getRegistrations().then(l => Promise.all(l.map(r => r.unregister()))).then(() => 1)"); HOLD['data/now.json'] = 25;   # (25, and no offline copy to answer sooner: a slow machine needs the time)
+        await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8); await form(pg); await tap(pg, FISH); await until(pg, f"{LOGS}.then(l => l.length === 1)", 10); await asyncio.sleep(.9); await tap(pg, '#svDetails'); await asyncio.sleep(.9)
+        await pg.fill('#lfNotes', 'on the kelp'); await tap(pg, '#lfSave'); await until(pg, f"{LOGS}.then(l => l[0].notes === 'on the kelp')", 6); a = await pg.evaluate(LOGS); await until(pg, f"{LOGS}.then(l => !l[0].cond.pend && ['waves', 'wind', 'buoy'].some(k => l[0].cond[k]))", 40); z = await pg.evaluate(LOGS); late = any(k in cond(a) for k in ('waves', 'wind', 'buoy'))
         check('3 the note is kept and the buoys’ readings still come', not late and len(z) == 1 and z[0]['notes'] == 'on the kelp' and not cond(z).get('pend') and f(z) is not None and any(k in cond(z) for k in ('waves', 'wind', 'buoy')), [late, z]); await c.close()
     done()
 if __name__ == '__main__': asyncio.run(main())

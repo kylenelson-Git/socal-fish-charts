@@ -283,7 +283,7 @@ def get(name, urls, report, known_gone=False, end=None):
 # Measured Dec 13, 2026 (sandbox, real file sizes, every feed on its last good copy): the settling and writing take at most 2.8 s;
 # the writing after GOES well under 0.1 s.
 NDBC_MARGIN_S = 10   # the NDBC fallback ends this long before the hard limit (the 2.8 s measured, with room for a slower runner)
-GOES_END_S = 3       # GOES ends this long before the hard limit (its own files and the report after it)
+GOES_END_S = 10      # GOES ends this long before the hard limit (its own files and the report after it)
 elapsed_s = lambda: time.monotonic() - T_START
 # With the buoys read before the water color (SFC_NDBC_ONLY), the feeds share what is left: a download is not started after these, and one
 # that is running ends at most about 35 s later (curl's own second try). The chart needs the buoys; without a water color it keeps the last good copy.
@@ -378,6 +378,35 @@ def beats(a, b, enough):
     rank = lambda m: (m["times"] >= enough and not l3s_nasa.too_old(m["last"], NOW), m["last"][:10], m["times"])
     return rank(a) > rank(b)
 
+# ---------- off by default (Dec 28, 2026; the spec's "Stop asking NOAA's West Coast server: the requirement"; README, "Leaving NOAA's West Coast server") ----------
+quiet_on = lambda: os.environ.get("SFC_MUR_QUIET", "0").strip() == "1"   # the blend: NOAA isn't asked while the copy in hand is as fresh as usual
+baja_on = lambda env=None: (os.environ if env is None else env).get("SFC_BAJA_NASA", "0").strip() == "1"   # Baja's temperatures from NASA (baja_nasa.py)
+def wanted(name, env=None):
+    """SFC_AQUA=0: Aqua's water color isn't asked for. big_chl.py's own test left it out of 123 of 162 builds (Dec 13 to 27, 2026) and it never made the map closer."""
+    return name != "v_AQ" or (os.environ if env is None else env).get("SFC_AQUA", "1").strip() != "0"
+
+def drop(name, status):
+    """A feed that isn't wanted: its last copy and its record go, so nothing old gets into the map."""
+    status.pop(name, None)
+    if os.path.exists(f"in/{name}.last"): os.remove(f"in/{name}.last")
+
+def baja_map(status, report, env):
+    """Baja's newest day from NASA into in/baja_mur.npz, for baja.py. Last, with what time is left: the chart never waits for it."""
+    try:
+        import baja_nasa
+        print(f"Baja's map (NASA): {baja_nasa.update('in', status.setdefault('baja_refused', {}), env, NOW, min(baja_nasa.BUDGET_S, LIMIT_S - BAJA_END_S - elapsed_s()))}")
+    except Exception as e:  # noqa: BLE001
+        report["baja_nasa_error"] = str(e)[-300:]; print(f"FAIL Baja's map (NASA): {str(e)[-300:]}")
+    json.dump(status, open(STATUS, "w"), indent=1)
+AGAIN_H, LAST_H = 6, 24   # quiet: with a late map in hand NOAA is asked for the same day again after this many hours, but every build in the map's last hours of use
+def noaa_can_wait(st, best, fresh, src):
+    """Quiet (SFC_MUR_QUIET=1): was NOAA asked lately with this same newest day in hand? `best`: the map we'd use without it. `fresh`: just checked with NASA (else its 72 hours run)."""
+    was = st.get("asked_noaa") or {}; ago = hours_since(was.get("at"))
+    if ago is None or ago >= AGAIN_H or best["last"][:10] not in (was.get("days") or []): return False
+    import l3s_nasa
+    return not l3s_nasa.too_old(best["last"], NOW, src.MAX_DAY_H - LAST_H) and (fresh or (hours_since(st.get("good")) or 0) <= MAX_AGE_H.get("m_mur", 72) - LAST_H)
+BAJA_END_S = 20      # it ends this long before the hard limit
+
 def nasa_first(name, urls, status, report, env):
     """The sharp map or the blend from NASA; NOAA is asked only when that fails or NASA's newest day is late (LATE_H), and the newer of the
     two is used, on the same day the fuller one, NASA's when they are alike. Never a step back from a copy in hand that is still good."""
@@ -406,9 +435,24 @@ def nasa_first(name, urls, status, report, env):
         late = bool(mine) and l3s_nasa.too_old(mine["last"], NOW, src.LATE_H)
         if late: print(f"     {name}: NASA's newest day is {mine['last'][:10]}, later than usual; asking NOAA too")
         short = bool(mine) and mine["times"] < SHORT_N
+        was = st.get("asked_noaa") or {}
+        if short and mine is hand and not late and name == "m_mur" and quiet_on() and was.get("answered") and mine["last"][:10] in was["days"]: short = False   # NOAA had nothing better for these same days
         if short: print(f"     {name}: NASA gave only {mine['times']} days; asking NOAA too")
-        if not mine or late or short: get(name, urls, report, known_gone=bool(st.get("unknownSince")), end=feed_end(name))
+        if not mine and name == "m_mur" and quiet_on():
+            if hand and not l3s_nasa.too_old(hand["last"], NOW, src.LATE_H):   # as fresh as this map ever is: kept, and its 72 hours still count from its download (settle(): held)
+                os.replace(last, f"in/{name}.csv"); report[name] = {"ok": True, "held": True, "url": "the copy in hand", "unknown": False, "errors": [], **({"via": "NASA"} if theirs else {}), **hand}
+                print(f"KEEP {name}: {why}; NOAA isn't asked, the copy in hand reaches {hand['last'][:10]}"); return
+        ask, quiet = not mine or late or short, name == "m_mur" and quiet_on()
+        if ask and quiet and (mine or hand) and noaa_can_wait(st, mine or hand, bool(mine), src):
+            ask = False; print(f"     {name}: NOAA was asked at {st['asked_noaa']['at']} with the same day in hand; not again yet")
+            if not mine:   # the late copy stands, and says it is late, as after a failed download (settle())
+                os.replace(last, f"in/{name}.csv"); report[name] = {"ok": True, "held": True, "stale": True, "from": st["good"], "url": "last good copy", "unknown": False, "errors": [f"NASA: {why}"], **({"via": "NASA"} if theirs else {}), **hand}; return
+        if ask:
+            if not mine and quiet: print(f"     {name}: {why}, and no copy in hand is fresh enough; NOAA's West Coast server is the last resort")
+            get(name, urls, report, known_gone=bool(st.get("unknownSince")), end=feed_end(name))
         r = report.get(name) or {}
+        sent = r.get("ok") or any(not re.search("no time left|time budget|skipped", str(e.get("curl", "")) if isinstance(e, dict) else str(e)) for e in r.get("errors") or [])   # else no request went out
+        if ask and quiet and sent: st["asked_noaa"] = {"at": iso(), "answered": bool(r.get("ok")), "days": sorted({m["last"][:10] for m in (mine, hand, r if r.get("ok") else None) if m})}   # whichever of them stays in hand
         if mine and not (r.get("ok") and beats(r, mine, src.ENOUGH)):
             os.replace(part, f"in/{name}.csv")
             report[name] = {"ok": True, "via": "NASA", "nasa_first": True, "url": f"NASA PO.DAAC {src.SHORT_NAME}", "unknown": False, "errors": [], **mine}; print(f"OK   {name} (NASA): {mine}")
@@ -550,12 +594,15 @@ def main():
     else:
         force = os.environ.get("SFC_FORCE_OSTIA") == "1"   # a manual test: build a chart from OSTIA
         if polite.holds_warning(): print(polite.holds_warning())
+        import nasa_files
+        if nasa_files.warning(): print(nasa_files.warning())
         n21 = next(g for g in GRID if g[0] == "v_N21") if n21_on() and not force else None
         if n21: color_from_amazon(n21[0], grid_urls(*n21[1:]), status, report)   # first: slow Sentinel-3 downloads are when it is needed most
         elif not n21_on(): n21_switched_off(status)
         news = newest_times() if polite.holds_on() and not force else {}   # (off by default: no listing request)
         for g in GRID:
             if g is n21: continue                             # done above
+            if not wanted(g[0]): drop(g[0], status); continue
             if report.get(g[0], {}).get("ok"): continue      # a backup entry only runs when the main one failed
             if force and g[0] != "m_l3s": continue            # test: no NOAA blend or chlorophyll, so OSTIA fills in
             if g[0] not in NASA_COPY and polite.ndbc_only() and "m_buoy" not in report: buoys(report, BUOYS_S)   # the chart's third input, before the rest
@@ -566,13 +613,15 @@ def main():
         if "m_buoy" not in report: buoys(report)
         if os.environ.get("SFC_MUR_NASA", "0") == "1" and not force and not nasa_is_first("m_mur"): from_nasa("m_mur", status, report, login)   # first: no chart without the blend
         if os.environ.get("SFC_L3S_NASA", "0") == "1" and not force and not nasa_is_first("m_l3s"): from_nasa("m_l3s", status, report, login)
-        for name in EXPECT: settle(name, report, status)   # failed downloads fall back to their own last good copy
+        for name in EXPECT:
+            if wanted(name): settle(name, report, status)   # failed downloads fall back to their own last good copy
         json.dump(status, open(STATUS, "w"), indent=1)
         try:   # GOES-West's hourly looks for big_model.py's cloud-gap fill (goes.py, Dec 11, 2026): an extra, never fails the build
             import goes
             report["goes"] = goes.fetch_days(dead=dead_hosts(), budget=goes_budget())
         except Exception as e:  # noqa: BLE001
             report["goes"] = {"error": str(e)[-300:]}; print(f"FAIL goes: {e}")
+        if baja_on() and not force: baja_map(status, report, login)
     chl = all(report.get(k, {}).get("ok") for k in ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B"))
     # No Sentinel-3 copy young enough: NOAA-21 alone, on its usual match and labeled so, when its newest pass is recent (Kyle, Dec 22,
     # 2026: "Yes, as pictured"). big_chl.py reads the word in in/CHL_OK.
