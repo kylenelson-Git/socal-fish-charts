@@ -1246,6 +1246,14 @@ class Bottom3D(unittest.TestCase):
         }""")
         best, middle = min(t["ms"] for t in first), median(times)
         print("PERF_4X", json.dumps(dict(first=first,times=times,best=best,median=middle)), flush=True)
+        for t in first:
+            self.assertNotEqual(t["color"],[17,29,34])
+        self.assertEqual(len(times), 36)
+        self.assertLess(best, 1000, first)
+        self.assertLess(middle, 6, times)
+        # The speed is judged. The pictures are taken at normal speed: on Dec 29, 2026 the browser stalled
+        # on one for 5 seconds while it was still slowed down, and the numbers above were never seen.
+        cdp.send("Emulation.setCPUThrottlingRate", {"rate": 1})
         page.evaluate("() => ready()")
         shots = os.environ.get("BOTTOM3D_SHOTS")
         for name, look in (("opening", {}), ("south", {"turn":180}),
@@ -1259,11 +1267,6 @@ class Bottom3D(unittest.TestCase):
             self.assertEqual(struct.unpack(">II", png[16:24]), (390,633))
         for denied, errors in extra_guards:
             self.assertEqual(denied + errors, [])
-        for t in first:
-            self.assertNotEqual(t["color"],[17,29,34])
-        self.assertEqual(len(times), 36)
-        self.assertLess(best, 1000, first)
-        self.assertLess(middle, 6, times)
 
 
 if __name__ == "__main__":
