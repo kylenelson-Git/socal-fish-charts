@@ -7476,18 +7476,22 @@ try {
   }
 } catch(e) {}
 let alertSignal = 0, checkedSignal = navigator.onLine === false ? -1 : 0;
-let alertRetryAt = 0, alertRetryTimer = 0;
+let alertRetryAt = 0, alertRetryTimer = 0, reconnectAt = 0;
 function retryAlerts() {
   if (alertRetryAt && Date.now() >= alertRetryAt && document.visibilityState === 'visible') loadAlerts();
 }
 function loadAlerts(manual = false) {
   const retry = !!alertRetryAt && !manual;
   if (retry && (Date.now() < alertRetryAt || document.visibilityState !== 'visible')) return Promise.resolve(false);
+  // A just-completed reconnect can coincide with wake-up or the ten-minute poll.
+  if (!manual && !retry && reconnectAt && under(reconnectAt, 60000)) return weatherRequests.get('alerts')?.promise || Promise.resolve(false);
   clearTimeout(alertRetryTimer); alertRetryAt = 0;
   return weatherAsk('alerts', () => checkAlerts(retry));
 }
 async function checkAlerts(retry) {
-  const request=++alertRequest, started=Date.now(), signal=alertSignal; alertsAsked=started; alertsBusy=true;
+  const request=++alertRequest, started=Date.now(), signal=alertSignal, online=navigator.onLine !== false;
+  alertsAsked=started; alertsBusy=true;
+  if (online && signal !== checkedSignal) reconnectAt = started;
   // no answer in 15 seconds: it isn't given up on, but until it comes the screens say warnings weren't checked
   const slow=setTimeout(()=>{ if(!alertsTried) { alertsLate=true; renderAlerts(); } },15000);
   try {
@@ -7498,17 +7502,24 @@ async function checkAlerts(retry) {
     if(started>now)throw new Error('Clock changed during warning check');
     // An older copy adds nothing to a full list we already have: that one stands, with its own check time.
     if(older && alertsAt && !alertsFailed && !partialAlerts && !alertDamage) { alertsTried=true; renderAlerts(); refreshPlanWarnings(); return; }
-    const result=Safety.reconcile(j?.features,ALERTS,now,z=>Object.hasOwn(MZ,z),{history:alertHistory,complete,started,current});
-    alertApplied=request;
-    alertSeen=seen;
-    alertHistory=result.history;
-    partialAlerts=result.partial;
-    ALERTS=result.list;
-    alertNotices=result.notices;
-    alertDamage=result.damaged;
-    if (!alertDamage && !partialAlerts) {
-      alertsAt = started;
-      if (navigator.onLine !== false && signal === alertSignal) checkedSignal = signal;
+    // Across a signal loss a late bulletin can add a hazard, never withdraw one.
+    const same = online && navigator.onLine !== false && signal === alertSignal;
+    const result = Safety.reconcile(j?.features, same ? ALERTS : [], now, z=>Object.hasOwn(MZ,z),
+      {history:alertHistory, complete:same ? complete : false, started, current:same && current});
+    alertApplied = request;
+    if (same) {
+      alertSeen=seen;
+      alertHistory=result.history;
+      partialAlerts=result.partial;
+      ALERTS=result.list;
+      alertNotices=result.notices;
+      alertDamage=result.damaged;
+      if (!alertDamage && !partialAlerts) { alertsAt=started; checkedSignal=signal; }
+    } else {
+      const held = new Set(ALERTS.map(warningKey));
+      ALERTS = ALERTS.concat(result.list.filter(a => !held.has(warningKey(a))));
+      partialAlerts = true;
+      alertDamage ||= result.damaged;
     }
     store.set('alerts',{schema:2,at:alertsAt,list:ALERTS,damaged:alertDamage,history:alertHistory,partial:partialAlerts,seen:alertSeen});
     alertsFailed=false;
@@ -7693,7 +7704,7 @@ function stampSay(...a) {   // with nothing given, the same words again: the roo
 }
 if (window.ResizeObserver) { const o = new ResizeObserver(() => { if (stampSize() !== stampBox) stampSay(); }); o.observe($('#top')); o.observe($('#stamp')); o.observe($('#modes')); }   // a phone turned, a window made narrower, or text made larger (the views grow with it even where the label can't)
 const alertsDue = () => alertsTried || loadBad || navigator.onLine === false || (alertsLate && !homeMx());   // an answer is in, or should have been by now
-const warnUnchecked = () => alertsDue() && !(homeMx() && !SP.ports.length) && (watersLost() || !alertsCurrent(Date.now()));
+const warnUnchecked = () => alertsDue() && !homeMx() && (watersLost() || !alertsCurrent(Date.now()));
 function paintStamp() {
   // a storm near the harbor or what's on screen outranks the harbor's advisories; a warning for the harbor itself comes first, with the storm on its own line under it
   const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, south = southLook(), t = south || tempsLook(), old = !hit && !hs && !!t && t.late;
@@ -7837,7 +7848,7 @@ function drawWx() {
     const html = `<div class="wxm${p.live ? '' : ' buoy'}${tag ? (left ? ' side l' : ' side') : ''}">${p.kn != null ? `<b class="${calm ? 'w0' : wcls(p.kn)}">${calm ? 'calm' : windArrow(p.dir) + Math.round(p.kn)}</b>` : ''}${p.waveFt != null ? `<i>${p.waveFt.toFixed(0)}′</i>` : ''}</div>`;
     const m = L.marker(tag ? [tag.lat, tag.lon] : [p.lat, p.lon], { pane: 'marks', icon: L.divIcon({ className: 'wxicon', html, iconSize: [0, 0] }), keyboard: false, title: p.name });
     m.on('click', e => { L.DomEvent.stopPropagation(e);
-      const wind = p.kn != null ? windTxt(p) + ' · ' + ageTxt(p.t) : p.noWind ? 'no wind reading in the last 12 hours' : 'no wind sensor';
+      const wind = p.kn != null && liveOk(p) ? windTxt(p) + ' · ' + ageTxt(p.t) : p.noWind || p.kn != null ? 'no wind reading in the last 12 hours' : 'no wind sensor';
       const seas = p.waveFt != null && young(p.waveT)
         ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''} · ${ageTxt(Date.parse(p.waveT.replace('Z', ':00Z')))}` : '';
       toast(`${p.name}: ${wind}${seas}${p.live ? '' : ' (buoy)'}`, 6000); });
@@ -13340,7 +13351,7 @@ function refreshAll() {
     const built = bt && Number.isFinite(+bt) ? (laDay(bt) !== laDay(new Date()) ? wkd(+bt) + ' ' : '') + fmtClock.format(bt) : '';
     const did = [], miss = [], and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
     const since = Math.max(t0, Date.now() - NOW_MS);   // (and asleep twice, only what has just come)
-    (warnings && under(alertsAt, NOW_MS) && !watersLost() ? did : miss).push('warnings');
+    (warnings && alertsCurrent(Date.now()) && under(alertsAt, NOW_MS) && !watersLost() ? did : miss).push('warnings');
     const home = SP.ports[S.port];
     ((home?.mx ? wxAsForecast(harborPoint(3)) && windOkAt >= since : forecast && fcTried === forecastKey(home) && fcOkAt >= since) ? did : miss).push('forecasts');
     (windOkAt >= since ? did : miss).push('wind');
@@ -13358,7 +13369,7 @@ $$('[data-refresh]').forEach(b => b.onclick = () => refreshAll());
 let hourWas = '', hourDay = '';
 function hourTurn() {
   if (wxTurn()) wxUI();
-  const now = Date.now(), old = NOW ? NOW.stations.reduce((n, s) => n + ['windT', 'waveT', 'waterT'].filter(k => s[k] && obsAgeH(s[k]) > 12).length, 0) : 0, gone = LIVE.filter(o => now - o.t > OBS_OLD_MS).length;
+  const now = Date.now(), old = NOW ? NOW.stations.reduce((n, s) => n + ['windT', 'waveT', 'waterT'].filter(k => s[k] && obsAgeH(s[k]) > 12).length, 0) : 0, gone = LIVE.filter(o => !liveOk(o)).length;
   const sig = [Math.floor(now / 36e5), old, gone].join(' '), day = laDay(new Date(now));
   if (sig !== hourWas || fcClockDue(now)) {
     const p = harborPoint(3), f = p && fcSaved(`fc.${p.lat},${p.lng}`);

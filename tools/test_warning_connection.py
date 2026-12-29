@@ -68,7 +68,7 @@ async def connection(ctx):
     await p.clock.run_for(500)
     await sim.expect(p, "fresh success clears uncertainty", "/No marine warnings/.test(card()) && !w.failed")
     # A response from before the next outage must not certify the new connection.
-    await p.evaluate("net.hold=['alerts']; void w.loadAlerts()")
+    await p.evaluate("net.hold=['alerts']; void w.loadAlerts(true)")
     await sim.until(p, "net.held.length===1")
     await p.evaluate("connect(false);connect(true);net.release()")
     await p.clock.run_for(500)
@@ -82,16 +82,26 @@ async def connection(ctx):
     await p.clock.run_for(5500)
     await sim.expect(p, "one deferred check after a minute", "count()===after+1")
     await sim.expect(p, "deferred success verifies new connection", "/No marine warnings/.test(card())")
-    await p.evaluate("net.status.alerts=0; w.loadAlerts()")
+    await p.evaluate("net.status.alerts=0; w.loadAlerts(true)")
     await p.clock.run_for(400)
     await sim.expect(p, "failed even though phone says online", "w.failed && /couldn’t be checked/.test(card())")
-    await p.evaluate("net.status.alerts=200; w.loadAlerts()")
+    await p.evaluate("net.status.alerts=200; w.loadAlerts(true)")
     await p.clock.run_for(500)
     await sim.expect(p, "good again", "/No marine warnings/.test(card())")
     await p.clock.set_system_time(sim.NOW + dt.timedelta(minutes=35))
     await p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     await p.clock.run_for(500)
     await sim.expect(p, "online but over 31 minutes old", "/couldn’t be checked/.test(card()) && !/No marine warnings/.test(card())")
+
+
+async def poll(ctx):
+    p = await phone(ctx)
+    await p.clock.fast_forward(590000)
+    await p.evaluate("window.previous=count();connect(false);connect(true)")
+    await p.clock.run_for(500)
+    await sim.expect(p, "reconnect just before a scheduled poll", "count()===previous+1")
+    await p.clock.fast_forward(14000)
+    await sim.expect(p, "poll shares the minute after reconnection", "count()===previous+1")
 
 
 async def active(ctx):
@@ -111,11 +121,36 @@ async def active(ctx):
     check("plan keeps red warning",view["red"])
 
 
+async def late(ctx):
+    p = await phone(ctx, "net.event='Gale Warning';")
+    await p.evaluate("net.hold=['alerts'];net.event=null;window.sent=w.at;window.pending=w.loadAlerts(true);void 0")
+    await sim.until(p, "net.held.length===1")
+    await p.evaluate("connect(false);connect(true);net.release()")
+    await p.clock.run_for(500)
+    await sim.expect(p, "late empty reply cannot withdraw an active gale",
+                     "/Gale Warning/i.test(document.querySelector('#hpage [data-card=warn]').textContent) && read('alerts').list.some(a=>a.event==='Gale Warning')")
+    check("late reply does not count as a new check", not await p.evaluate("window.pending") and
+          await p.evaluate("w.at===sent"))
+    await p.clock.run_for(61000)
+    await sim.expect(p, "next complete check can clear a gale", "/No marine warnings/.test(card())")
+    await p.evaluate("net.hold=['alerts'];net.event='Gale Warning';void w.loadAlerts(true)")
+    await sim.until(p, "net.held.length===1")
+    await p.evaluate("connect(false);net.release()")
+    await p.clock.run_for(500)
+    await sim.expect(p, "late new hazards still reach the phone", "/Gale Warning/i.test(document.querySelector('#hpage [data-card=warn]').textContent)")
+
+
 async def mexico(ctx):
     p = await phone(ctx, "localStorage.setItem('sfc.state',JSON.stringify({port:12}));")
     await p.evaluate("connect(false)")
     await p.clock.run_for(500)
     await sim.expect(p, "Mexican waters keep their own notice", "/Mexican waters/.test(card()) && !/No marine warnings/.test(card())")
+    await sim.expect(p, "no US zones on the Mexican warning details or strip",
+                     """!document.querySelector('#alertBox a[href*="PZZ740"]') &&
+                     !/Warnings not checked|Marine warnings couldn’t/.test(document.querySelector('#stamp').getAttribute('aria-label'))""")
+    await p.evaluate("document.querySelector('#hbar [data-bar=home]').click()")
+    await p.clock.run_for(750)
+    await sim.expect(p, "Mexican home has no contradictory warning chip", "document.querySelector('#warnChip').hidden")
 
 
 async def waves(ctx):
@@ -148,7 +183,7 @@ async def waves(ctx):
 async def main():
     async with async_playwright() as pw:
         b = await pw.chromium.launch()
-        for case in (connection, active, mexico, waves):
+        for case in (connection, poll, active, late, mexico, waves):
             ctx = await b.new_context(service_workers="block",timezone_id="America/Los_Angeles",
                                       viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
             await ctx.route("**/*", sim.route)
