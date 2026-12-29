@@ -640,6 +640,11 @@ async def main():
             check(f"new_year_{how}_this_year_is_the_new_year_with_nothing_tapped", not ids and "No catches match" in t, [ids, t[:200]])
             await pg.evaluate("document.querySelector('#hlogPanel [data-fk=when] [data-fv=season]').click()"); await pg.wait_for_timeout(300); ids = await pg.evaluate(listed); check(f"new_year_{how}_they_are_all_still_there", len(ids) == 3, ids)
             check(f"new_year_{how}_no_page_errors", not errs, errs); await ctx.close()
+        # My spots is drawn again on the new day: a letter typed in its search that very moment stays
+        ctx, pg, errs, _ = await page(log=[L25], photo=False, marks=[{**MARKS[0], "name": f"Kelp {i}", "lat": MARKS[0]["lat"] + i / 50} for i in range(10)], at=datetime.datetime(2026, 12, 31, 23, 58, 30, tzinfo=LA)); await openlog(pg); await tap(pg, '.hlogtabs [data-lt=spots]', 900)
+        await pg.clock.pause_at(datetime.datetime(2026, 12, 31, 23, 59, 40, tzinfo=LA)); await pg.clock.set_system_time(datetime.datetime(2027, 1, 1, 7, 0, tzinfo=LA))
+        await pg.evaluate("(() => { const i = document.querySelector('#hlogSpQ'); i.focus(); i.value = 'kelp 7'; i.dispatchEvent(new Event('input', { bubbles: true })); document.dispatchEvent(new Event('visibilitychange')); })()"); await pg.clock.run_for(400)
+        q = await pg.evaluate("[document.querySelector('#hlogSpQ').value, document.querySelectorAll('#hlogSpots .hlspot').length]"); check("new_year_the_letters_being_typed_in_my_spots_stay", q == ["kelp 7", 1], q); check("new_year_typing_no_page_errors", not errs, errs); await ctx.close()
         ctx, pg, errs, _ = await page(log=[L25, L26, D31, J2], photo=False, at=datetime.datetime(2027, 1, 4, 8, 0, tzinfo=LA))
         await openlog(pg); await tap(pg, '.hlogtabs [data-lt=spots]', 900)
         rows = await pg.evaluate("[...document.querySelectorAll('#hlogSpots .hlspot')].map(e => e.innerText.replace(/\\s+/g, ' '))"); one = lambda n: next((r for r in rows if r.startswith(n)), "")

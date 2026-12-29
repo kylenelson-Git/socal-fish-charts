@@ -383,7 +383,7 @@ async def main():
         five = ("Warnings in the app can be late, wrong or missing. No warning on the screen doesn't mean there isn't one.", "The line to a spot is straight. It can cross land, rocks or shallow water.",
                 "A lost phone, cleared browser data or a deleted icon can wipe them, and a phone can clear them by itself. Use Back up everything in Settings, and keep that file private.",
                 "Spots, catches and messages you send to a friend or group pass through our server scrambled, so we can't read them, and are deleted there within 30 days.",
-                "Testers we invite from January 4, 2027, must be 18 or older.", "This free version will end some time after a paid one opens. The app will say so at least 30 days before.")
+                "Testers we invite from January 4, 2027, must be 18 or older.", "are deleted there within 30 days. The people you send them to can keep them.", "This free version will end some time after a paid one opens. The app will say so at least 30 days before.")
         check("the_terms_have_the_additions_for_the_testers", all(w in txt for w in five), [w for w in five if w not in txt])
         check("the_terms_have_no_blanks_and_no_arbitration", tm != "" and "<mark" not in tm and "to be chosen" not in txt and "arbitrat" not in txt.lower())
         lock = [(re.findall(r'<meta http-equiv="Content-Security-Policy" content="([^"]*)">', src[n]), '<meta name="referrer" content="no-referrer">' in src[n]) for n in ("privacy", "terms")]
