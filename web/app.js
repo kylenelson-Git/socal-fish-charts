@@ -8332,7 +8332,7 @@ let logGave = false, logBackT = 0, fillSaid = 0;
 let logP = null, logIn = false;   // logIn: the catches in the copy are back, if not yet every photo
 const logHome = () => logP || (logP = logBack().finally(() => { logP = null; }));   // (one at a time: the copy, a backup and a restore all ask)
 // Before a backup or a restore: true once the log is all here; false while the app's own copy of it can't be read
-async function logSettled() { if (!NATIVE) return true; await mirrorHome(); await DB.all().catch(() => null); return (await logHome().catch(() => false)) && !logLost; }
+async function logSettled() { if (!NATIVE) return true; await mirrorHome(); if (!mirrorReady) return false; await DB.all().catch(() => null); return (await logHome().catch(() => false)) && !logLost; }
 async function logBack() {
   if (!logLost || logGave) return true;
   const LOST = MIRROR + '.lost', names = await SFCN.list('mine').catch(() => null), there = f => !names || names.includes(f.slice(5)); let n = 0;
@@ -8346,7 +8346,11 @@ async function logBack() {
       try { if (!(await DB.photo(p))) await DB.putPhoto(p, dataToBlob(await SFCN.read(`${MIRROR_PH}/${p}.txt`))); } catch (err) { console.warn('saved copy, photo', err); ok = false; } }
     return ok; };
   const now = await from(MIRROR), old = names && there(LOST) ? await from(LOST) : null;   // (old: null when there's none)
-  if (n) { await loadCatches(); toast(`Your ${Date.now() - fillSaid < 9000 ? 'tracks and ' : ''}catch log came back from the copy saved inside the app.`, 6000); }
+  if (n) {
+    await loadCatches();
+    if (now && old !== false) toast(`Your ${Date.now() - fillSaid < 9000 ? 'tracks and ' : ''}catch log came back from the copy saved inside the app.`, 6000);
+    else toast('Some catches or photos couldn’t be restored. Reopen the app to try again.', 12000);
+  }
   if (!now) {   // tried again for ten minutes, then put aside, never dropped
     logBackT = logBackT || store.get('logBack', 0) || Date.now(); if (!store.get('logBack', 0)) store.set('logBack', logBackT);
     if (Date.now() - logBackT < 6e5 || (names && (there(LOST) || !(await SFCN.rename(MIRROR, LOST).then(() => true, () => false))))) return false; }
@@ -8355,7 +8359,8 @@ async function logBack() {
 }
 async function mirrorNow() {
   clearTimeout(mirrorT); mirrorT = null;
-  if (!NATIVE || !mirrorReady || mirrorBusy) { if (NATIVE) mirrorSoon(); return; }
+  if (!NATIVE || !mirrorReady) return;   // mirrorCheck schedules the first write after recovery
+  if (mirrorBusy) { mirrorSoon(); return; }
   mirrorBusy = true;
   try {
     await tracksReady; if (!(await mirrorFill())) { mirrorSoon(30000); return; }
@@ -8385,12 +8390,25 @@ async function mirrorCheck() {   // at start-up, before anything is written over
     const txt = store.get('mirrorT', 0) ? null : await SFCN.read(MIRROR).catch(() => null);   // no marker: first run, or iOS cleared web storage
     const d = txt ? JSON.parse(txt) : null, has = k => Array.isArray(d && d[k]) && d[k].length;
     if (d && (has('marks') || has('routes') || has('tracks') || has('log') || has('groups'))) {
-      const photos = {}, late = [];   // late: photos whose file is there and couldn't be read just now
+      const photos = {}, late = [];   // late: a native photo couldn't be read or stored just now
       for (const e of Array.isArray(d.log) ? d.log : []) if (e && typeof e.photo === 'string') { const ph = await SFCN.read(`${MIRROR_PH}/${e.photo}.txt`).catch(() => null); if (ph) photos[e.photo] = ph; else if (typeof e.id === 'string' && await SFCN.list(MIRROR_PH).then(l => l.includes(e.photo + '.txt'), () => true)) late.push(e); }
       d.photos = photos;
-      await restoreFile(new File([JSON.stringify(d)], 'saved-copy.json', { type: 'application/json' }), { own: true });
-      toast(`Your ${has('marks') || has('routes') || has('tracks') || has('log') ? 'spots and catch log' : 'groups and friends'} came back from the copy saved inside the app.`, 6000);
-      if (late.length) { for (const e of late) await DB.mend(e.id, x => x.photo ? null : { ...x, photo: e.photo }); logLost = true; store.set('logDb', 2); store.set('mirrorT', Date.now()); }   // tried again by logBack, and the copy stays as it is until then
+      const result = await restoreFile(new File([JSON.stringify(d)], 'saved-copy.json', { type: 'application/json' }), { own: true, late });
+      // A photo may have been read from the phone but refused by the web store.
+      // Keep its native file and original link for logBack, even if the catch itself saved.
+      if (result && (late.length || result.failed.photo || result.failed.catch)) {
+        logLost = true; store.set('logDb', 2);
+        // If the link itself cannot be saved, leave startup incomplete. No cleanup
+        // this session, and no marker to skip reading the original next time.
+        try {
+          for (const e of late) await DB.mend(e.id, x => x.photo ? null : { ...x, photo: e.photo });
+        } catch {
+          toast('Some photos couldn’t be restored. The app kept the original copy. Reopen the app to try again.', 12000);
+          return;
+        }
+        store.set('mirrorT', Date.now());
+        toast('Some catches or photos couldn’t be restored. ' + (result.full ? 'Free up space and reopen the app to try again.' : 'Reopen the app to try again.'), 12000);
+      } else if (result && !result.full && !Object.values(result.failed).some(Boolean)) toast(`Your ${has('marks') || has('routes') || has('tracks') || has('log') ? 'spots and catch log' : 'groups and friends'} came back from the copy saved inside the app.`, 6000);
     }
     const log = await DB.all().catch(() => []); mirrorLast = marks.length + routes.length + tracks.length + log.length;
   } catch (e) { console.warn('saved copy check', e); }
@@ -8398,7 +8416,15 @@ async function mirrorCheck() {   // at start-up, before anything is written over
 }
 if (NATIVE) {   // anything that changes marks, routes, tracks or the log schedules a fresh copy
   const set0 = store.set; store.set = (k, v) => { const ok = set0.call(store, k, v); if (k === 'marks' || k === 'routes' || k === 'crews') mirrorSoon(); return ok; };
-  const del0 = DB.del; DB.del = id => { logGone.add(id); idsSet('logGone', l => l.add(id)); return del0(id); };
+  const del0 = DB.del; DB.del = async id => {
+    const marked = logGone.has(id);
+    logGone.add(id); idsSet('logGone', l => l.add(id));
+    try { return await del0(id); }
+    catch (err) {   // a failed delete must not block the next photo repair
+      if (!marked) { logGone.delete(id); idsSet('logGone', l => l.delete(id)); }
+      throw err;
+    }
+  };
   for (const k of ['put', 'mend', 'del', 'step', 'empty', 'putPhoto', 'delPhoto']) { const f = DB[k]; DB[k] = (...a) => f(...a).then(r => { mirrorSoon(); return r; }); }
   document.addEventListener('visibilitychange', () => { if (document.hidden && mirrorT) mirrorNow(); });   // leaving the app: write now
 }
@@ -9672,7 +9698,7 @@ const cleanOf = {
     if (e.obs === true) entry.obs = true; const seen = sanitizeSeen(e.seen); if (seen) entry.seen = seen; return entry; },
 }, PHOTO_ID = /^p\w{1,30}$/;
 // What came in is counted: added, same (already here), failed (unreadable, or this phone couldn't save it). quiet: no notes of its own, and a file that isn't a backup is an error
-async function restoreFile(file, { groups = true, quiet = false, own = false } = {}) {   // own: the iPhone app's own copy
+async function restoreFile(file, { groups = true, quiet = false, own = false, late = [] } = {}) {   // own: the iPhone app's own copy
   const no = (t, ms) => { if (quiet) throw new Error(t); toast(t, ms); }, zero = () => ({ mark: 0, route: 0, track: 0, catch: 0, photo: 0 }), sum = { added: zero(), same: zero(), failed: zero(), groups: 0, full: false }, { added, same, failed } = sum;
   if (file.size > bkMax) return no('That file is too big to be a backup.');
   let d; try { d = JSON.parse(await file.text()); } catch (e) { return no('That isn’t a Saltwater Dashboard backup file.'); }
@@ -9698,15 +9724,38 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
   let bad = 0, noPhoto = 0; const inUse = new Set([...stored.values()].map(c => c.photo)), full = e => { if (e && e.name === 'QuotaExceededError') sum.full = true; };
   const photoIn = async (src, id) => { const pid = PHOTO_ID.test(id) && !inUse.has(id) ? id : 'p' + newId(); await DB.putPhoto(pid, await dataToBlob(src)); inUse.add(pid); return pid; };   // a photo keeps its id, unless another catch here has one by that name
   for (const e of of('log')) {
+    // Reopening after an interrupted repair must honor deletions made since the copy.
+    // An explicit restore from a file can still bring a deleted catch back.
+    if (own && e && logGone.has(e.id)) continue;
     const named = !!e && typeof e.photo === 'string', psrc = named && d.photos ? photoSrc(d.photos[e.photo]) : null;
     if (e && typeof e.id === 'string' && stored.has(e.id)) {   // already here: only a missing photo is filled in
       const old = stored.get(e.id), lost = !!psrc && (!old.photo || !(await DB.photo(old.photo).then(b => b && b.size, () => true))); same.catch++; if (psrc && !lost) same.photo++;   // (also one that went when the phone emptied the database)
-      if (lost) { let did = false, saved = false; try { const pid = await photoIn(psrc, e.photo); await DB.mend(old.id, x => (did = (x.photo || null) === (old.photo || null)) ? { ...x, photo: pid } : null);   // (into the catch as it is now: changed meanwhile, it keeps the change; deleted, or with another photo by now, it's left alone)
-        saved = true; if (did) { added.photo++; said('photo', pid, 'restore'); said('catch', old.id, 'restore'); } else { same.photo++; if (!(await DB.all()).some(c => c.photo === pid)) await DB.delPhoto(pid); } } catch (err) { if (!saved) noPhoto++; full(err); } }   // (another window can have brought the same one back)
+      if (lost) { let did = false, saved = false, pid; try { pid = await photoIn(psrc, e.photo); await DB.mend(old.id, x => (did = (x.photo || null) === (old.photo || null)) ? { ...x, photo: pid } : null);   // (into the catch as it is now: changed meanwhile, it keeps the change; deleted, or with another photo by now, it's left alone)
+        saved = true; if (did) { added.photo++; said('photo', pid, 'restore'); said('catch', old.id, 'restore'); } else { same.photo++; if (!(await DB.all()).some(c => c.photo === pid)) await DB.delPhoto(pid); } } catch (err) {
+          if (!saved) {
+            noPhoto++;
+            // Reuse the conditional repair for unreadable photos. A concurrent edit wins.
+            if (own && !old.photo && PHOTO_ID.test(e.photo) && (!inUse.has(e.photo) || pid === e.photo)) {
+              late.push(e); inUse.add(e.photo);
+            }
+          }
+          full(err);
+        } }   // (another window can have brought the same one back)
       continue; }
     const entry = cleanOf.catch(e); if (!entry) { failed.catch++; continue; }
-    entry.photo = null; if (psrc) { try { entry.photo = await photoIn(psrc, e.photo); } catch (err) { noPhoto++; full(err); } } else if (named) failed.photo++;   // (a photo the file only names)
-    try { await DB.put(entry); added.catch++; if (entry.photo) { added.photo++; said('photo', entry.photo, 'restore'); } said('catch', entry.id, 'restore'); } catch (err) { bad++; full(err); } }
+    entry.photo = null;
+    let pending = false;
+    if (psrc) {
+      try { entry.photo = await photoIn(psrc, e.photo); }
+      catch (err) {
+        noPhoto++; full(err);
+        // Only the app's own copy can supply this image on a later launch.
+        if (own && PHOTO_ID.test(e.photo) && !inUse.has(e.photo)) {
+          entry.photo = e.photo; inUse.add(e.photo); pending = true;
+        }
+      }
+    } else if (named) failed.photo++;
+    try { await DB.put(entry); added.catch++; if (entry.photo && !pending) { added.photo++; said('photo', entry.photo, 'restore'); } said('catch', entry.id, 'restore'); } catch (err) { bad++; full(err); } }
   failed.catch += bad; failed.photo += noPhoto;
   const ng = sum.groups = groups ? groupsIn(d) : of('groups').filter(keysOk).length;   // (left out: how many the file had)
   drawMarks(); drawSaved(); renderMine(); await loadCatches();

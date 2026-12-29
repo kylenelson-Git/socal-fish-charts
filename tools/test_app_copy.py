@@ -164,6 +164,107 @@ async def main():
             async def five(): return len((await look(f))[0]) == 5
             await until(five); await f.pg.wait_for_timeout(3500); log, ph = await look(f); check("a_photo_that_cant_be_read_isnt_dropped", len(log) == 5 and f.files.get(pic) == data and 'Reef' in await spots(f), [len(log), ph, list(f.files)])
             await closed(f, wipe=False); f.bad.clear(); await start(f); ok = await until(lambda: back(f), 8); log, ph = await look(f); check("and_comes_back_once_it_can", ok and len(ph) == 1 and log == f.was and await until(lambda: ready(f, 5)) and await spots(f) == ['Reef'], [[e["photo"] for e in log], ph, await spots(f)]); check("photo_no_errors", not f.errs, f.errs); await f.ctx.close()
+        # Native recovery after the web store was cleared. Catch writes work,
+        # but one photo write fails while its original is still in the app.
+        async def photo_quota(existing, link_full=False, delete=False, reject_delete=False):
+            f = await phone(False)
+            a, z = entry("ca", photo="p1"), entry("cz", photo="p2")
+            if existing:
+                seed = {"app": "socal-fish-charts", "v": 1, "log": [a, dict(z, photo=None)], "photos": {"p1": JPG}}
+                await f.pg.evaluate("t => sfcT.imp.restore(t)", json.dumps(seed))
+                assert await until(lambda: ready(f, 2))
+            await closed(f, "localStorage.clear()", wipe=not existing)
+            f.files[COPY] = json.dumps({"app": "socal-fish-charts", "v": 1, "log": [a, z]})
+            second = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+            f.files[PH+"p1.txt"], f.files[PH+"p2.txt"] = JPG, second
+            await f.ctx.add_init_script("window.rejectLink = " + json.dumps(link_full) + ";" + """if (!localStorage.getItem('syntheticQuotaCleared')) {
+              const put = IDBObjectStore.prototype.put;
+              window.blockedPhotos = 0;
+              IDBObjectStore.prototype.put = function (value, key) {
+                if (window.rejectLink && this.name === 'log' && value.id === 'cz' && value.photo === 'p2') {
+                  window.blockedLinks = (window.blockedLinks || 0) + 1;
+                  this.transaction.abort(); return;
+                }
+                if (this.name === 'photos' && key === 'p2') {
+                  window.blockedPhotos++;
+                  throw new DOMException('synthetic full store', 'QuotaExceededError');
+                }
+                return put.apply(this, arguments);
+              };
+            }""")
+            await start(f)
+            async def two(): return len((await look(f))[0]) == 2
+            await until(two, 6)
+            await f.pg.wait_for_timeout(2600)
+            log, photos = await look(f)
+            msg = await says(f)
+            check("one_photo_rejected", await f.pg.evaluate("blockedPhotos > 0") and photos == ["p1"], photos)
+            if link_full:
+                check("association_repair_blocked", await f.pg.evaluate("window.blockedLinks > 0"))
+            check("both_catches_and_photo_links_survive", [(c["id"], c["photo"]) for c in log] ==
+                  [("ca","p1"), ("cz",None if link_full else "p2")], log)
+            check("first_original_preserved", f.files.get(PH+"p1.txt") == JPG)
+            check("original_survives_cleanup", f.files.get(PH+"p2.txt") == second and len(copied(f)) == 2 and copied(f)[-1]["photo"] == "p2", list(f.files))
+            check("no_false_success_on_photo_failure", "photo" in msg.lower() and "came back" not in msg, msg)
+            if reject_delete:
+                await f.pg.evaluate("""() => {
+                  const del = IDBObjectStore.prototype.delete;
+                  IDBObjectStore.prototype.delete = function (key) {
+                    if (this.name === 'log' && key === 'cz') {
+                      window.rejectedDelete = true;
+                      throw new DOMException('synthetic delete failure', 'QuotaExceededError');
+                    }
+                    return del.apply(this, arguments);
+                  };
+                }""")
+                await erase(f, "cz")
+                check("failed_delete_keeps_catch", await f.pg.evaluate("window.rejectedDelete === true") and await two())
+                check("failed_delete_leaves_no_deletion_marker",
+                      not await f.pg.evaluate("JSON.parse(localStorage.getItem('sfc.logGone') || '[]').includes('cz')"))
+            if delete:
+                await erase(f, "cz")
+                check("deleted_during_recovery", [c["id"] for c in (await look(f))[0]] == ["ca"]
+                      and await f.pg.evaluate("JSON.parse(localStorage.getItem('sfc.logGone') || '[]').includes('cz')"))
+            await closed(f, "localStorage.setItem('syntheticQuotaCleared','1')", wipe=False)
+            await start(f)
+            if delete:
+                async def settled(): return await ready(f, 1) and copied(f)[0]["id"] == "ca"
+                saved = await until(settled, 6)
+                log, ids = await look(f)
+                check("deleted_catch_stays_deleted_after_link_failure", saved and [c["id"] for c in log] == ["ca"]
+                      and ids == ["p1"] and f.files.get(PH+"p1.txt") == JPG, [[c["id"] for c in log], ids])
+                manual = {"app": "socal-fish-charts", "v": 1, "log": [z], "photos": {"p2": second}}
+                await f.pg.evaluate("t => sfcT.imp.restore(t)", json.dumps(manual))
+                log, ids = await look(f)
+                check("explicit_restore_can_return_deleted_catch",
+                      [(c["id"], c["photo"]) for c in log] == [("ca", "p1"), ("cz", "p2")]
+                      and sorted(ids) == ["p1", "p2"])
+                check("no_errors_on_delete_and_reopen", not f.errs, f.errs)
+                await f.ctx.close()
+                return
+            async def complete():
+                log, ids = await look(f)
+                return len(log) == 2 and sorted(ids) == ["p1", "p2"] and [c["photo"] for c in log] == ["p1","p2"]
+            check("next_launch_recovers_both", await until(complete, 5), await look(f))
+            restored = await f.pg.evaluate("""ids => Promise.all(ids.map(id => new Promise(resolve => {
+              const req = indexedDB.open('sfc');
+              req.onsuccess = () => {
+                const db = req.result, r = db.transaction('photos').objectStore('photos').get(id);
+                r.onsuccess = async () => {
+                  db.close();
+                  resolve(r.result ? btoa(String.fromCharCode(...new Uint8Array(await r.result.arrayBuffer()))) : null);
+                };
+              };
+            })))""", ["p1", "p2"])
+            check("recovered_photo_bytes", restored == [JPG.split(",")[1], second.split(",")[1]])
+            check("recovery_has_no_page_errors", not f.errs, f.errs)
+            await f.ctx.close()
+
+        await photo_quota(False)
+        await photo_quota(True)
+        await photo_quota(True, link_full=True)
+        await photo_quota(True, link_full=True, delete=True)
+        await photo_quota(True, link_full=True, reject_delete=True)
         await asyncio.gather(groups(), early('backup'), early('restore')); await asyncio.gather(unreadable(), photo_later()); await b.close()
     print(f"\n{passes} passed, {len(fails)} failed" + (': ' + ', '.join(fails) if fails else '')); sys.exit(1 if fails else 0)
 asyncio.run(main())
