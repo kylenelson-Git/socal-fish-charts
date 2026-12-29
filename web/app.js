@@ -5758,6 +5758,25 @@ function planStart(sun, first, speed, today, now) {
   // Inside a bay the channel distance is unknown. Cover at least the whole morning.
   return Math.max(now, first && first.inBay ? Math.min(run, midnight) : run);
 }
+function planReturn(sun, from, radius, speed, bayOnly, planDay, entry) {
+  if (entry) {
+    // Anchor to the selected Pacific date, even if departure falls on the previous date.
+    const nextDay = laInputMs(planDay + 'T' + entry) <= from;
+    const date = nextDay ? dayAdd(planDay, 1) : planDay;
+    const back = laInputMs(date + 'T' + entry);
+    return { back: Number.isFinite(back) && toLocalInput(back) === date + 'T' + entry ? back : null, nextDay };
+  }
+  // Bay channel times are unknown.
+  if (bayOnly || !Number.isFinite(radius) || radius <= 0 || !Number.isFinite(speed) || speed <= 0 ||
+      !Number.isFinite(sun.set) || !Number.isFinite(from))
+    return { back: null, nextDay: false };
+  const run = radius / speed * 36e5;
+  // Keep sunset plus the run home. Even after sunset, allow both legs and never display
+  // a minute earlier than the boat could make with no time at the farthest stop.
+  const earliest = Math.ceil((from + 2 * run) / 60000) * 60000;
+  const back = Math.max(sun.set + Math.ceil(run / 60000) * 60000, earliest);
+  return { back, nextDay: laDay(new Date(back)) > planDay, runOnly: from + run >= sun.set };
+}
 function planWeather(f, start, set, small, fromNow, legacySunset=false, few=false) {   // few: also with under three hours of wind left, and with its hours and flags (planNews)
   if (start >= set) return null;
   f = Object.fromEntries(['wind','wave','gust','per'].map(k=>[k,Safety.segments(f?.[k])]));
@@ -6196,7 +6215,8 @@ function stopGapLines(P, note = reserveNote) {   // each stop with its reserve o
   return [...by].map(([end, names]) => `⚠ No wind or seas forecast at ${and(names)}${end === true ? '.' : ` after ${at(end)} PT.`}${P.harborWx ? ` The plan’s ${end === true ? '' : 'later '}forecast is for 3 nm off ${P.port.n} only.` : ''}`);
 }
 function lateReturnLine(P) {   // a return time the run out and back can't make
-  if (!P.entry || !P.travel.trip) return [];
+  if (!P.travel.trip) return [];
+  if (P.travel.estimated) return P.travel.runOnly ? ['⚠ Estimated return covers the run out and back only. No fishing time included.'] : [];
   const far = P.spots.filter(s => !s.inBay && s.nm * 2 / P.speed * 36e5 >= P.travel.back - P.from);
   return far.length ? [`⚠ The run out and back${far.length === P.spots.length ? '' : ' to the farthest place'} takes longer than the time before your return.`] : [];
 }
@@ -6471,28 +6491,20 @@ async function makePlan(id) {
   if (firstStop) firstStop.inBay = planInBay(firstStop);
   const now = Date.now(), speed = S.speed || 20;
   const from = planStart(sun, firstStop, speed, isToday, now);
-  // The list is a set of alternatives, not a timed boat track. Allow a return from
-  // the farthest suggested stop at sunset. Bay channel times are unknown.
-  const radius = Math.max(0,...spots.map(sp=>sp.nm));
-  const estimatedBack = !bayOnly && radius>0 && Number.isFinite(radius) && speed>0 ?
-    sun.set + Math.ceil(radius / speed * 60) * 60000 : null;
-  const entry=$('#backTime').value;
-  let back=estimatedBack, nextDay=false;
-  if(entry) {
-    back=laInputMs(planDay+'T'+entry);
-    // Anchor to the selected Pacific date, even if departure falls on the previous date.
-    nextDay=back<=from;
-    const date=nextDay ? dayAdd(planDay,1) : planDay;
-    back=laInputMs(date+'T'+entry);
-    if(!Number.isFinite(back)||toLocalInput(back)!==date+'T'+entry)back=null;
-  }
+  const entry = $('#backTime').value;
+  const radius = Math.max(0, ...spots.map(s => s.nm));   // alternatives from port
+  const { back, nextDay, runOnly } = planReturn(sun, from, radius, speed, bayOnly, planDay, entry);
   if (hasMark && entry && !isToday && !endDay && laInputMs(planDay+'T'+entry)<=sun.dawn) ctx.endDay = endDay = dayNoon(dayAdd(planDay,1));   // else the season line in a shared plan would hint at the run to a saved spot
-  if (nextDay && back && !endDay) { endDay = dayNoon(laDay(new Date(back))); ctx.endDay = endDay; }   // the exact start can put a dawn return on the next day
+  // A late round trip can cross midnight. For a saved spot, keep the season line
+  // independent of its distance by using the selected range for this check.
+  const latest = hasMark && !entry && isToday && !bayOnly ? Math.max(back || 0, Math.ceil((now + 2 * homeRun) / 60000) * 60000) : back;
+  if (latest && laDay(new Date(latest)) > laDay(endDay || day)) ctx.endDay = endDay = dayNoon(laDay(new Date(latest)));
   const season = tripSeason(pick, day, endDay);
   if (season && spots.length) { all.length = 0; spots.length = 0; firstStop = null; }
   const travel=Safety.windows(sun,from,back,now);
   travel.estimated=!entry;
   travel.nextDay=nextDay;
+  travel.runOnly=runOnly;
   if(entry&&!travel.trip)travel.issues.push('Check your return time. Use a valid Pacific time after departure.');
   travel.legs=[];
   // What a gale is matched on: from the evening before to the run home from the longest run picked, and the open-water places these fish would use.
@@ -6638,7 +6650,8 @@ function planNotice(P, now, hidden = false, note = reserveNote) {   // hidden: a
   if (P.news && (!hidden || P.news.open)) notes.push('⚠ ' + (hidden ? P.news.line.replace(/:.*/, `: ${P.news.kinds}.`) : P.news.line));
   if(!hidden)for(const [a,b] of travel.ranges)notes.push(`Marine alert window · ${fmtStamp.format(a)} to ${fmtStamp.format(b)} PT.`);
   if(hidden && travel.estimated)notes.push('Return time not shared.');
-  else if(travel.estimated && travel.trip)notes.push('Estimated return '+fmtStamp.format(travel.back)+' PT from the farthest stop at sunset. Set your return time for a later or overnight trip.');
+  else if(travel.estimated && travel.trip)notes.push('Estimated return '+fmtStamp.format(travel.back)+' PT'+
+    (travel.runOnly ? '.' : ' from the farthest stop at sunset. Set your return time for a later or overnight trip.'));
   else if(travel.trip)notes.push('Planned return '+(hidden&&!returnDayKnown(P)?fmtClock.format(travel.back)+' PT. Day not shown: ask the skipper which day.':fmtStamp.format(travel.back)+' PT.'));
   if(!hidden)for(const issue of travel.issues)notes.push('⚠ '+issue);
   if(!hidden && P.radarState!==radarSignature())notes.push('⚠ Current data changed or expired. Rebuild this plan to update the spot ranking.');
@@ -13354,7 +13367,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { get bkMax() 
   get STORMS() { return STORMS; }, loadStorms, stormHits, tides: { get data() { return tideData; }, events: tideEvents, boat: renderBoat }, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
   imp: { parseLine, parseTable, gpx: text => importGpx(new File([text], 'x.gpx', { type: 'application/gpx+xml' })), restore: text => restoreFile(new File([text], 'b.json', { type: 'application/json' })) },
-  plan: { pinOff: id => pinsOff.get(id)?.k || '', routeTap: id => { startMeasure(); pinRoute(SP.spots.find(s => s.id === id)); const n = rpts.length; stopMeasure(); return n; }, geaAt: (lat, lon) => inGroundfishArea(L.latLng(lat, lon)), waterAt: (lat, lon) => fishingWater({ll:L.latLng(lat, lon)}), chartWater: id => { const spot = visibleSpots().find(s => s.id === id); return spot && fishingWater({spot, ll:L.latLng(spot.lat, spot.lon)}); }, stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), noHalibut, zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), look: () => tempsLook(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { departure: lastPlan.port.n, offshore: lastPlan.searchOffshore, baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep, rough: c.roughFt })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
+  plan: { planStart, planReturn, pinOff: id => pinsOff.get(id)?.k || '', routeTap: id => { startMeasure(); pinRoute(SP.spots.find(s => s.id === id)); const n = rpts.length; stopMeasure(); return n; }, geaAt: (lat, lon) => inGroundfishArea(L.latLng(lat, lon)), waterAt: (lat, lon) => fishingWater({ll:L.latLng(lat, lon)}), chartWater: id => { const spot = visibleSpots().find(s => s.id === id); return spot && fishingWater({spot, ll:L.latLng(spot.lat, spot.lon)}); }, stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), noHalibut, zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), look: () => tempsLook(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { departure: lastPlan.port.n, offshore: lastPlan.searchOffshore, baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep, rough: c.roughFt })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
   crew: { poll: () => crewPoll(true), send: (i, body) => crewSend(crews.find(c => c.i === i), body), list: () => crews.map(c => ({ i: c.i, n: c.n, gone: c.gone || null })), toast: (fresh, chat) => crewToast(fresh || [], chat || []) },
   num: { formTime: ms => toLocalInput(ms), formMs: v => laInputMs(v), curDesc, ftText, sunTimes, inRing, inSeason2026, season: (name, iso) => seasonIssue(name, new Date(iso)), fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), cond: (la, lo) => captureConditions(L.latLng(la, lo), Date.now()), tip: k => tipText(k), accHtml: A => accHtml(A, false), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside

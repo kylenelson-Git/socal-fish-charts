@@ -6,7 +6,8 @@ import os
 from pathlib import Path
 import sys
 
-from plan_steps import plan_form
+from plan_steps import plan_form, plan_ready
+from trip_returns import check_returns
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
 
@@ -33,13 +34,13 @@ async def shot(pg, selector, name):
         await pg.screenshot(path=str(Path(SHOTS) / (name + ".png")))
 
 
-async def open_trip(b, isolated=False):
+async def open_trip(b, isolated=False, now=NOW):
     ctx = await b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True,
-                              has_touch=True, timezone_id="America/Los_Angeles")
+                              has_touch=True, device_scale_factor=2 if SHOTS else 1, timezone_id="America/Los_Angeles")
     pg = await ctx.new_page()
     patient.limit(pg, 10000); pg.set_default_navigation_timeout(30000)
     pg.on("pageerror", lambda e: errors.append(str(e)[:150]))
-    await pg.clock.set_fixed_time(NOW)
+    await pg.clock.set_fixed_time(now)
     await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
     await pg.route("**/sw.js", lambda r: r.abort())
     await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(
@@ -78,9 +79,50 @@ async def run(pg, action):
     return await pg.evaluate("sfcT.plan.last()")
 
 
+async def late_trip(b):
+    # 6:54 pm Pacific. Four alternatives, the farthest 11.1467 nm away at 6 kn.
+    pg = await open_trip(b, now=NOW + dt.timedelta(hours=8, minutes=54))
+    await check_returns(pg)
+    await plan_form(pg)
+    await pg.select_option("#planFish", "Halibut")
+    await pg.select_option("#planRange", "50")
+    await pg.fill("#planSpeed", "6")
+    await pg.locator("#planSpeed").blur()
+    await pg.evaluate("""Object.defineProperty(navigator, 'share', {
+        value: async ({text}) => { window.tripText = text }
+    })""")
+    plan = await run(pg, pg.locator("#planDays [data-day]").first.click())
+    await pg.wait_for_timeout(500)
+    radius = max(s["nm"] for s in plan["spots"])
+    assert 11.14 < radius < 11.15, radius
+    await pg.locator("#planShare").evaluate("el => el.click()")
+    await pg.wait_for_function("() => !!window.tripText")
+    shared = await pg.evaluate("window.tripText")
+    times = await pg.locator(".tripTimes b").all_text_contents()
+    print("Late trip", times)
+    await pg.locator("#planOut .planning-details > summary").first.tap()
+    await shot(pg, ".tripTimes", "late-return")
+    # 222.934 minutes round trip, even with zero fishing time. Round up, including the seconds.
+    assert times[0] == "6:54 PM" and times[-1] == "10:37 PM", times
+    assert "10:37 PM PT" in shared and "11:37 PM PT" in shared
+    assert "from the farthest stop at sunset" not in shared
+    warning = "No fishing time included"
+    assert warning in shared and warning in await pg.inner_text("#planOut")
+    await plan_form(pg)
+    await pg.fill("#backTime", "20:00")
+    stamp = await pg.evaluate("sfcT.plan.stamp()")
+    await pg.tap("#planGo")
+    await plan_ready(pg, stamp)
+    assert (await pg.locator(".tripTimes b").all_text_contents())[-1] == "8:00 PM"
+    text = await pg.inner_text("#planOut")
+    assert "The run out and back" in text and warning not in text
+    await pg.context.close()
+
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
+        await late_trip(b)
         pg = await open_trip(b)
         await plan_form(pg); await pg.select_option("#planFish", "Halibut")
         plan = await run(pg, pg.tap('#planTrip [data-trip=full]'))
