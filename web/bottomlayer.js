@@ -112,7 +112,7 @@ function readWater(grid, read, toLatLng) {
   const n = LATTICE, cells = [];
   if (read) for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++)
     cells.push(read(toLatLng(grid, (grid.w - 1) * i / n, (grid.h - 1) * j / n)) || null);
-  return { cells, key: cells.map(c => c ? [c.u.toFixed(3), c.v.toFixed(3), c.words].join() : '-').join('|') };
+  return { cells, key: cells.map(c => c ? [Math.round(Math.hypot(c.u, c.v) * 1.94384 * 20), Math.round(Math.atan2(c.v, c.u) * 18 / Math.PI), c.words].join() : '-').join('|') };   // (to 0.05 kn and 10 degrees: a model's drift moves a little all the time)
 }
 function flowOver(grid, cells) {
   const n = LATTICE;
@@ -268,10 +268,11 @@ function plates(labels, list) {
 
 // The highest places in the square, by the Bottom map's own finder, on samples about
 // 16 m apart. One in an uncertain place, or judged by it, is left out.
-function tops(grid, striped) {
+function tops(grid, { striped, clean = grid.d }) {
   const find = window.SFCDepth?.highSpots;
   if (!find) return [];
-  const { d, w, h, mx } = grid, step = Math.max(1, Math.round(16 / mx)), a = Math.floor(w / step), b = Math.floor(h / step);
+  // clean: the ground as drawn, without the single soundings far off their neighbors.
+  const { w, h, mx } = grid, d = clean, step = Math.max(1, Math.round(16 / mx)), a = Math.floor(w / step), b = Math.floor(h / step);
   const up = new Float32Array(a * b).fill(NaN);
   for (let y = 0; y < b; y++) for (let x = 0; x < a; x++) {
     const i = (y * w + x) * step;
@@ -282,12 +283,12 @@ function tops(grid, striped) {
     .map(p => {
       // The finder looks at every other sample or so, evened out: the top itself is close by.
       const depths = grid.stored || d, cx = p.x * step, cy = p.y * step, reach = 2 * step;
-      let x = cx, y = cy, feet = depths[cy * w + cx];
+      let x = cx, y = cy, feet = clean[cy * w + cx] === grid.d[cy * w + cx] ? depths[cy * w + cx] : clean[cy * w + cx];
       for (let j = Math.max(0, cy - reach); j <= Math.min(h - 1, cy + reach); j++) for (let i = Math.max(0, cx - reach); i <= Math.min(w - 1, cx + reach); i++) {
         const k = j * w + i;
-        if (depths[k] > 0 && depths[k] < feet && !striped?.[k]) { x = i; y = j; feet = depths[k]; }
+        if (depths[k] > 0 && depths[k] < feet && !striped?.[k] && clean[k] === grid.d[k]) { x = i; y = j; feet = depths[k]; }
       }
-      return { x, y };
+      return { x, y, feet };
     });
 }
 
@@ -586,6 +587,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
     const fitColor = (d, striped) => {
       depths = d;
       prepared.striped = striped;
+      prepared.clean = d;
       return temperature ? color : fitDepth(d, striped, source, key, grid.close || grid.detail ? null : near) || color;
     };
     const image = terrain.skin({ ...grid, stretch: STRETCH, doubt: prepared.doubt, color, detail: grid.detail === true && !temperature, fitColor });
@@ -616,14 +618,14 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       return { ...at, kind: 'b3dLabel b3dOwn', far: Math.hypot(at.x - grid.w / 2, at.y - grid.h / 2),
         text: spot.name, tail: feet > 0 ? ' · ' + (prepared.striped?.[i] ? 'depth uncertain' : Math.round(feet).toLocaleString('en-US') + ' ft') : '' };
     }).filter(Boolean).sort((a, b) => a.far - b.far));
-    const highs = plates(labels, tops(grid, prepared.striped).map(at => ({ ...at, kind: 'b3dLabel b3dHigh',
-      text: '▲ ' + Math.round((grid.stored || grid.d)[at.y * grid.w + at.x]).toLocaleString('en-US') + ' ft' })));
+    const highs = plates(labels, tops(grid, prepared).map(at => ({ ...at, kind: 'b3dLabel b3dHigh',
+      text: '▲ ' + Math.round(at.feet).toLocaleString('en-US') + ' ft' })));
 
     // Marks of ours: the angler's own spots first, then the high spots, the current and
     // the numbers on the heavy depth lines, each only where there's room.
-    function marks({ width, height }, taken) {
+    function marks({ width, height, still }, taken) {
       let stems = '', dots = '', peaks = '', points = '', shafts = '', named = 0;
-      for (const item of own) {
+      for (const item of still ? own : own.slice(0, 60)) {   // (while it turns, the closest sixty)
         const point = view.at(item.x, item.y);
         let spot = null;
         if (visible(point)) {
@@ -700,7 +702,8 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
           const i = hit && Math.round(hit.y) * grid.w + Math.round(hit.x), feet = hit && !prepared.striped?.[i] ? gridDepth(grid, hit.x, hit.y) : null;
           const band = feet > 1 ? Math.floor(feet / heavy) : null;
           // A number stands on the line itself, between two looks at the same slope.
-          if (last && band != null && Math.abs(band - last.band) === 1) {
+          if (last && band != null && Math.abs(band - last.band) === 1 &&
+              Math.abs(feet - last.feet) > .001 * FT * grid.mx * Math.hypot(hit.x - last.hit.x, hit.y - last.hit.y)) {   // (ground too flat to draw a line on gets no number)
             const value = Math.max(band, last.band) * heavy, t = (value - last.feet) / (feet - last.feet);
             const at = { x: last.hit.x + (hit.x - last.hit.x) * t, y: last.hit.y + (hit.y - last.hit.y) * t };
             if (value > 0) found.push({ ...at, kind: 'b3dNum', text: value.toLocaleString('en-US') });

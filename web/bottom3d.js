@@ -7,7 +7,7 @@ const FT = 3.28084, R = 6378137, RAD = Math.PI / 180, TILE = 256, PADDED = 258;
 const AUTO_TILES = 16, TILE_BATCH = 12, GATHER_EDGE = 2048;
 const MAX_QUADS = 65000, MAX_VERTICES = 65535, NODATA = -32768;
 const STRIPED = 160;
-const MESH_QUADS = 500000;   // with 32-bit indices: as many as the closer look's own depths
+const MESH_QUADS = 400000;   // with 32-bit indices: about one for each point a phone can show
 const DEFAULT_STRETCH = 4, BACK = [17 / 255, 29 / 255, 34 / 255];
 const ATTRS = { alpha: false, antialias: false };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -126,6 +126,7 @@ async function gather(options) {
   for (let i = 0; i < jobs.length; i += TILE_BATCH) {
     await Promise.all(jobs.slice(i, i + TILE_BATCH).map(load));
   }
+  grid.tiles = jobs.length;
   if (grid.missing === jobs.length) throw new Error('No depth tiles available');
   if (options.round) {
     grid.stored = grid.d;
@@ -338,10 +339,10 @@ function gradient(a, b, mid) {
 }
 
 // How much of the sky each sample sees over the ground around it: eight ways, out to 32
-// samples. Wide and soft, so every second sample is enough, blended between.
-const SKY_STEPS = [2, 4, 8, 16, 32], SKY_REACH = 32;
+// samples. Wide and soft, so every fourth sample is enough, blended between.
+const SKY_STEPS = [2, 4, 8, 16, 32], SKY_REACH = 32, SKY_EVERY = 4;
 function skylight(d, w, h, mx, my, up) {
-  const cols = (w >> 1) + 1, rows = (h >> 1) + 1, sky = new Float32Array(cols * rows);
+  const cols = Math.ceil((w - 1) / SKY_EVERY) + 1, rows = Math.ceil((h - 1) / SKY_EVERY) + 1, sky = new Float32Array(cols * rows);
   const ways = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]], n = SKY_STEPS.length;
   const skip = new Int32Array(8 * n), scale = new Float64Array(8 * n);
   ways.forEach(([dx, dy], j) => SKY_STEPS.forEach((step, k) => {
@@ -349,7 +350,7 @@ function skylight(d, w, h, mx, my, up) {
     scale[j * n + k] = up / (step * Math.hypot(dx * mx, dy * my));
   }));
   for (let j = 0, i = 0; j < rows; j++) for (let k = 0; k < cols; k++, i++) {
-    const x = Math.min(w - 1, 2 * k), y = Math.min(h - 1, 2 * j), at = y * w + x, feet = d[at];
+    const x = Math.min(w - 1, SKY_EVERY * k), y = Math.min(h - 1, SKY_EVERY * j), at = y * w + x, feet = d[at];
     const inside = x >= SKY_REACH && y >= SKY_REACH && x < w - SKY_REACH && y < h - SKY_REACH;
     let sum = 0;
     // Away from the rim every place looked at is in the square, so the steps are written out.
@@ -383,7 +384,12 @@ function lighting({ d, w, h, mx, my, detail, stretch }) {
   const out = new Float32Array(w * h), up = .8 * stretch / FT;
   const { sky, cols } = skylight(d, w, h, mx, my, up);
   const sx = up / mx, sy = up / my, lift = .05 * Math.min(1, 8 / mx);
+  const row = new Float32Array(cols + 1);
   for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+    if (x === 0) for (let k = 0, at = (y >> 2) * cols, next = Math.min(at + cols, sky.length - cols), t = (y & 3) / 4; k <= cols; k++) {
+      const q = Math.min(k, cols - 1);
+      row[k] = sky[at + q] + (sky[next + q] - sky[at + q]) * t;
+    }
     const feet = d[i];
     if (!(feet === feet)) continue;
     let dx, dy;
@@ -401,9 +407,7 @@ function lighting({ d, w, h, mx, my, detail, stretch }) {
     const gx = dx * sx * strength, gy = dy * sy * strength;
     const flat = 1 / Math.sqrt(1 + gx * gx + gy * gy);
     const sun = Math.max(0, (.62 - .55 * (gx + gy)) * flat);
-    const k = (y >> 1) * cols + (x >> 1);
-    const seen = x & 1 ? (y & 1 ? (sky[k] + sky[k + 1] + sky[k + cols] + sky[k + cols + 1]) / 4 : (sky[k] + sky[k + 1]) / 2) :
-      y & 1 ? (sky[k] + sky[k + cols]) / 2 : sky[k];
+    const k = x >> 2, t = (x & 3) / 4, seen = row[k] + (row[k + 1] - row[k]) * t;
     let shape = 0;
     if (x >= 6 && y >= 6 && x < w - 6 && y < h - 6) {
       const rise = (d[i + 3] + d[i - 3] + d[i + 6] + d[i - 6] + d[i + 3 * w] + d[i - 3 * w] + d[i + 6 * w] + d[i - 6 * w]) / 8 - feet;
@@ -511,7 +515,7 @@ function mesh({ w, h, stretch = DEFAULT_STRETCH }, d, useUint, striped) {
   return { xs, ys, stride, vertices, levels, indices, validity, limit, col: lookup(nx, xs), row: lookup(ny, ys) };
 }
 
-function graphics(gl, terrain, w, h, image, stretch, step) {
+function graphics(gl, terrain, w, h, image, stretch, step, mx) {
   const precision = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT);
   const high = !!(precision && precision.precision);
   const lines = step > 0 && high && !!gl.getExtension('OES_standard_derivatives');
@@ -547,9 +551,10 @@ function graphics(gl, terrain, w, h, image, stretch, step) {
     // would all be line. fwidth is taken everywhere, not inside a branch.
     ...(lines ? [
       '  float a = feet / ' + step.toFixed(1) + ', b = a / 5., wa = max(fwidth(a), 1e-5), wb = max(fwidth(b), 1e-5);',
+      '  vec2 over = fwidth(sampleXY); float incline = fwidth(feet) / max((over.x + over.y) * ' + (mx * FT).toFixed(4) + ', 1e-6);',
       '  float thin = (1. - smoothstep(.6, 1.5, abs(fract(a - .5) - .5) / wa)) * (1. - smoothstep(.12, .3, wa));',
       '  float bold = (1. - smoothstep(1.1, 2.2, abs(fract(b - .5) - .5) / wb)) * (1. - smoothstep(.12, .3, wb));',
-      '  if (sound > .8 && feet > 1.) gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(.03, .07, .11), max(thin * .38, bold * .72) * smoothstep(.0004, .002, wa));',
+      '  if (sound > .8 && feet > 1.) gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(.03, .07, .11), max(thin * .38, bold * .72) * smoothstep(.0003, .001, incline));',
     ] : []),
     '}',
   ].join('\n');
@@ -656,7 +661,7 @@ function view(canvas, o) {
       terrain = mesh(o, d, gl.getExtension('OES_element_index_uint'), striped);
     }
     const large = terrain.indices instanceof Uint32Array;
-    gpu = graphics(gl, terrain, w, h, image, o.stretch ?? DEFAULT_STRETCH, o.lines);
+    gpu = graphics(gl, terrain, w, h, image, o.stretch ?? DEFAULT_STRETCH, o.lines, o.mx);
     // Picking uses levels. No need to retain the large upload arrays.
     if (large) terrain.vertices = terrain.indices = null;
   }
@@ -945,6 +950,7 @@ function view(canvas, o) {
   listen('webglcontextrestored', restored);
 
   function free() {
+    kept = null;
     if (disposed) return;
     disposed = true;
     if (frame) cancelAnimationFrame(frame);

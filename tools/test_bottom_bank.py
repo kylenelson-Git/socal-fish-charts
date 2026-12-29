@@ -108,7 +108,7 @@ async def depth_lines(browser, base):
     async with opened(browser, base, "(dx, dy) => 1000 + dy * .12", doubt=[[32.665, -118.606, 32.675, -118.590]]) as page:
         await drawn(page); await page.evaluate("document.querySelector('#b3dLabels').hidden = document.querySelector('#b3dOverlay').style.visibility = 'hidden'")
         r = await page.evaluate("""() => new Promise(done => { const c = document.querySelector('#b3dCanvas'); let tries = 0; const look = () => { trial.view.look({tilt: 80, turn: tries / 50, zoom: 1.5}); requestAnimationFrame(() => { const a = document.createElement('canvas'), W = a.width = c.width, H = a.height = c.height, g = a.getContext('2d'); g.drawImage(c, 0, 0);
-            if (!g.getImageData(W >> 1, H >> 1, 1, 1).data[3] && ++tries < 60) return look();   // (a canvas can be read only in the frame that drew it)
+            const m = g.getImageData(W >> 1, H >> 1, 1, 1).data; if (!(m[0] + m[1] + m[2]) && ++tries < 60) return look();   // (a canvas can be read only in the frame that drew it)
             const s = W / c.clientWidth, col = (dx, dy0, dy1) => { const out = []; for (let k = 0; k <= 300; k++) { const q = trial.view.at(...trial.at(dx, dy0 + (dy1 - dy0) * k / 300)); if (q.out) continue; const p = g.getImageData(Math.round(q.x * s), Math.round(q.y * s), 1, 1).data; out.push(p[0] + p[1] + p[2]); } return out; };
             done({plain: col(-500, -500, 500), gray: col(1000, -450, 450)}); }); }; look(); })""")
         lo, hi = min(r["plain"]), max(r["plain"]); assert lo < .75 * hi, ("lines on the plain slope", lo, hi)
@@ -198,10 +198,14 @@ async def new_water(browser, base):
     LOOK = "document.dispatchEvent(new Event('visibilitychange'))"
     async with opened(browser, base, STEEP) as page:
         await drawn(page); await page.evaluate(SKINS); a = await page.evaluate(PINK_SIDES); assert a[0] > a[1] + 40, a
-        await page.touchscreen.tap(195, 400); assert await page.locator("#b3dPick").is_visible()
+        await page.touchscreen.tap(*await page.evaluate("() => { const q = trial.view.at(...trial.at(120, -330)); return [q.x, q.y]; }")); told = await page.locator("#b3dPick").inner_text(); assert "drops" in told and "faces the surface current" in told, told
         await page.evaluate("trial.now = {u: .05, v: -.1, kn: .22, words: 'Surface current 0.2 kn downhill (SSE), radar, 8 PM'}"); await page.evaluate(LOOK); await page.wait_for_timeout(500)
         b = await page.evaluate(PINK_SIDES); words = await page.locator("#b3dFlow").inner_text(); assert b[1] > b[0] + 40 and "downhill (SSE), radar, 8 PM" in words, (b, words)
-        assert await page.locator("#b3dPick").is_hidden(), "what the tap said was about the old water"
+        told = await page.locator("#b3dPick").inner_text(); assert "drops" in told and "faces" not in told, ("the tap's answer follows the new water", told)
+        # a model's drift moves a hair all the time: that is no new water
+        n = await page.evaluate("() => { trial.skins = 0; const v = trial.view, real = v.skin; v.skin = i => { trial.skins++; return real(i); }; return trial.skins; }")
+        for k in range(1, 4): await page.evaluate("k => { trial.now = {...trial.now, u: .05 + k * .0004}; document.dispatchEvent(new Event('visibilitychange')); }", k)
+        assert await page.evaluate("trial.skins") == n
         await page.evaluate("trial.now = null"); await page.evaluate(LOOK); await page.wait_for_timeout(500)
         c = await page.evaluate(PINK_SIDES); words = await page.locator("#b3dFlow").inner_text(); assert max(c) < 5 and words.strip() == "No surface current reading here", (c, words)
         assert not await page.evaluate("[...document.querySelectorAll('#b3dOverlay .b3dArrow')].some(e => e.getAttribute('d'))")
@@ -225,6 +229,16 @@ async def weak_signal(browser, base):
     # every depth of the bank hangs: the wide view
     async with opened(browser, base, hangOver=11) as page:
         await until(page, "trial.seen.length === 1"); assert (await page.evaluate("trial.seen[0]"))["nm"] == 40
+        await page.evaluate("trial.view.look({zoom: 5})"); await until(page, "document.querySelector('#b3dStatus').textContent === \"Couldn't load the closer view.\"", 30000)
+    # out from the coarser bank and back in, still without the fine depths: the bank again. With the signal back, the fine ones
+    async with opened(browser, base, failOver=13) as page:
+        await drawn(page); assert (await page.evaluate("trial.seen[0]"))["z"] == 12
+        await page.evaluate("trial.view.look({zoom: .1})"); await drawn(page, 2); await page.evaluate("trial.view.look({zoom: 4})"); await drawn(page, 3)
+        assert [v["nm"] for v in await page.evaluate("trial.seen")] == [4, 10, 4]
+        await page.evaluate("trial.view.look({zoom: .1})"); await drawn(page, 4); await page.evaluate("trial.fail = () => false; trial.view.look({zoom: 4})"); await drawn(page, 5); assert (await page.evaluate("trial.seen[4]"))["z"] == 14
+    # nothing closer to be had: it says so
+    async with opened(browser, base, failOver=11) as page:
+        await drawn(page); await page.evaluate("trial.view.look({zoom: 5})"); await until(page, "document.querySelector('#b3dStatus').textContent === \"Couldn't load the closer view.\""); assert len(await page.evaluate("trial.seen")) == 1
     # most of the bank is missing: coarser depths of the same place, not a lone square
     async with opened(browser, base, holes=14) as page:
         await drawn(page); assert (await page.evaluate("trial.seen[0]")) == {"nm": 4, "z": 13, "stretch": 4}
@@ -243,10 +257,20 @@ async def honest_ground(browser, base):
     # a sharp pinnacle carries the depth of its own top
     async with opened(browser, base, "(dx, dy) => 600 - 330 * Math.exp(-((dx - 8) ** 2 + (dy - 8) ** 2) / (2 * 25 * 25))", now=None) as page:
         await drawn(page); top = await page.evaluate("Math.round(trial.o.stored.reduce((a, b) => Math.min(a, b)))"); highs = await page.evaluate(LABELS, "b3dHigh"); assert f"▲ {top} ft" in [q["t"] for q in highs], (top, highs)
+    # one stray sounding is no high spot: the picture leaves it out, and so does its label
+    async with opened(browser, base, "(dx, dy) => 1000 - 400 * Math.exp(-(dx * dx + dy * dy) / (2 * 400 * 400)) - (Math.abs(dx - 20) < 4.2 && Math.abs(dy - 20) < 4.2 ? 300 : 0)", now=None) as page:
+        await drawn(page); low = await page.evaluate("trial.o.stored.reduce((a, b) => Math.min(a, b))"); assert low < 320, ("the stray one is in the depths", low)
+        highs = [q["t"] for q in await page.evaluate(LABELS, "b3dHigh")]; assert highs == ["▲ 600 ft"], highs
+    # gentle ground keeps its lines close up, wherever it keeps a number
+    async with opened(browser, base, "(dx, dy) => 1000 + dy * .02", now=None) as page:
+        await drawn(page); r = await page.evaluate("""() => new Promise(done => { const c = document.querySelector('#b3dCanvas'); let tries = 0; const look = () => { trial.view.look({tilt: 70, turn: tries / 50, zoom: 6}); requestAnimationFrame(() => { const a = document.createElement('canvas'), W = a.width = c.width, H = a.height = c.height, g = a.getContext('2d'); g.drawImage(c, 0, 0);
+            const s = W / c.clientWidth, out = []; for (let k = -60; k <= 60; k++) { const q = trial.view.at(...trial.at(30, k * .5)); const p = g.getImageData(Math.round(q.x * s), Math.round(q.y * s), 1, 1).data; out.push(p[0] + p[1] + p[2]); }
+            if (!Math.max(...out) && ++tries < 60) return look(); done(out); }); }; look(); })""")
+        assert min(r) < .8 * sorted(r)[60], ("the 1,000 ft line", min(r), sorted(r)[60])
     # flat ground at a line's own depth is not all line
     async with opened(browser, base, "(dx, dy) => 625", now=None) as page:
         await drawn(page); r = await page.evaluate("""() => new Promise(done => { const c = document.querySelector('#b3dCanvas'); let tries = 0; const look = () => { trial.view.look({tilt: 70, turn: tries}); requestAnimationFrame(() => { const a = document.createElement('canvas'), W = a.width = c.width, H = a.height = c.height, g = a.getContext('2d'); g.drawImage(c, 0, 0);
-            const p = g.getImageData(W >> 1, H >> 1, 1, 1).data; if (!p[3] && ++tries < 60) return look(); const s = trial.o.skin.data, i = 4 * ((trial.o.h >> 1) * trial.o.w + (trial.o.w >> 1)); done([p[0] + p[1] + p[2], s[i] + s[i + 1] + s[i + 2]]); }); }; look(); })""")
+            const p = g.getImageData(W >> 1, H >> 1, 1, 1).data; if (!(p[0] + p[1] + p[2]) && ++tries < 60) return look(); const s = trial.o.skin.data, i = 4 * ((trial.o.h >> 1) * trial.o.w + (trial.o.w >> 1)); done([p[0] + p[1] + p[2], s[i] + s[i + 1] + s[i + 2]]); }); }; look(); })""")
         assert r[0] > .9 * r[1], r
     # every own spot has its dot, and a long name never pushes its depth off
     mine = [{"name": f"S{k}", "lat": 32.667 + .0012 * (k // 5), "lng": -118.6135 + .0015 * (k % 5)} for k in range(20)]
@@ -275,8 +299,13 @@ async def whose_and_when(browser, base):
         radar, model = [await page.evaluate(say, p) for p in ([32.7, -118.7], [32.0, -119.5])]
         assert re.search(r"^Surface current \d\.\d kn .*, radar, 11:00 AM$", radar), radar
         assert re.search(r"^Surface current \d\.\d kn .*, NOAA ocean model, 2:00 AM$", model), model
+        await page.route("**/data/currents.json*", lambda r: r.fulfill(json={**currents, "grids": [currents["grids"][0], {**currents["grids"][1], "nowFrom": "day"}]}))
         beside = await page.evaluate("() => { for (let k = 1; k < 12; k++) { const c = sfcT.curAt(32.7, -118.6 + k * .004); if (c?.near) return [c.km, asked.current({lat: 32.7, lng: -118.6 + k * .004}).words]; } return null; }")
         assert beside and f"nearest reading {max(.1, beside[0] / 1.852):.1f} nm away" in beside[1], beside
+        # the model's average over a day never passes for an hour
+        await page.reload(wait_until="domcontentloaded"); await until(page, "document.body.dataset.ready === '1'"); await page.evaluate("() => { delete window.asked; SFCDepth.get = async () => new Int16Array(258 * 258).fill(-2000); }")
+        await T.tap_place(page); await page.evaluate("document.querySelector('#b3dReadout').hidden = false"); await page.locator("#b3dReadout").click(); await until(page, "window.asked?.current({lat: 32.0, lng: -119.5})")
+        model = await page.evaluate(say, [32.0, -119.5]); assert model.endswith("NOAA ocean model, a day’s average"), model
 
 
 if __name__ == "__main__":

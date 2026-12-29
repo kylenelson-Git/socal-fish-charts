@@ -321,7 +321,7 @@ function open({latlng, name, returnFocus, host, data}) {
   const toast = document.getElementById('toast');
   const toastHome = document.createComment('Map notice');
   let grids = [], level = WIDE, detailRead, grid, prepared, canvas, view, mounted, anchor;
-  let last, settle, scaleTimer, loadingFine, loadingWide, spare, tap, revision = 0, mode = 'depth', current = true;
+  let last, settle, scaleTimer, loadingFine, loadingWide, spare, told, tap, revision = 0, mode = 'depth', current = true;
   let minZoom = 1, canRefine = true, outward = false;
   const pointers = new Map(), pick = find('#b3dPick');
   let width, height, avoid = [], frame = 0;
@@ -482,7 +482,7 @@ function open({latlng, name, returnFocus, host, data}) {
     render();
   }
 
-  function render() {
+  function render(still = false) {
     if (!mounted || signal.aborted) return;
     find('#b3dNeedle').style.transform = `rotate(${-view.look().turn}deg)`;
     const {x, y, hidden, out} = view.at(anchor.x, anchor.y);
@@ -491,7 +491,7 @@ function open({latlng, name, returnFocus, host, data}) {
       pin.style.transform = `translate(${x}px, ${y}px)`;
       avoid.push({left: x - 10, top: y - 10, right: x + 10, bottom: y + 10});
     }
-    const {uncertainVisible, areasVisible} = mounted.render({width, height, avoid, current});
+    const {uncertainVisible, areasVisible} = mounted.render({width, height, avoid, current, still});
     if (!pin.hidden) avoid.pop();
     find('#b3dUncertain').hidden = !uncertainVisible;
     find('#b3dAreaHint').hidden = !areasVisible;
@@ -545,7 +545,7 @@ function open({latlng, name, returnFocus, host, data}) {
     find('#b3dFlowText').textContent = (here ? here.words : 'No surface current reading') +
       (still && (flowing || prepared.facing) ? ' in the middle of the view' : here ? '' : ' here');
     find('#b3dFacing').hidden = !(current && prepared.facing);
-    render();
+    render(true);
   }
 
   // The app takes in new currents while this is open, and a reading grows too old.
@@ -553,10 +553,10 @@ function open({latlng, name, returnFocus, host, data}) {
     if (view && current && !document.hidden && !pointers.size && layer.changed?.(grid, prepared)) newWater();
   }
 
-  // What a tap said about the current was the old one.
+  // What a tap said about the current was the old one: it's asked again, at the same place.
   function newWater() {
-    clearPick();
     repaint();
+    if (!pick.hidden && told) tell(told);
   }
 
   function faceNorth() {
@@ -633,7 +633,7 @@ function open({latlng, name, returnFocus, host, data}) {
     const next = view.look();
     if (last && ['turn', 'tilt', 'zoom', 'x', 'y'].some(key => next[key] !== last[key])) {
       clearPick();
-      if (['No close survey here', "Couldn't load the wider view."].includes(status.textContent)) {
+      if (['No close survey here', "Couldn't load the wider view.", "Couldn't load the closer view."].includes(status.textContent)) {
         status.hidden = !hasGaps(grid);
         status.textContent = status.hidden ? '' : 'Some depths are missing.';
       }
@@ -808,6 +808,13 @@ function open({latlng, name, returnFocus, host, data}) {
     return x >= 0 && y >= 0 && x <= held.w - 1 && y <= held.h - 1;
   };
 
+  // Its finest depths, none lost on the way, and no place uncertain that isn't any more.
+  function whole(held) {
+    if (held.missing || held.finest === false) return false;
+    const now = new Set((data.doubt || []).map(box => box.join()));
+    return held.uncertain.every(box => now.has(box.join()));
+  }
+
   // Back to the next wider square. It's loaded only now if the view opened closer in;
   // this one stays up meanwhile, and stays for good if the angler goes back in.
   async function widen() {
@@ -845,11 +852,11 @@ function open({latlng, name, returnFocus, host, data}) {
     const read = detailRead = new AbortController();
     try {
       const dl = window.SFCDepth, relief = window.SFCRelief;
-      loadingFine = withUncertain(get => terrain.gatherDetail({
+      loadingFine = within(WAIT.wide, quit => withUncertain(get => terrain.gatherDetail({
         lat: center.lat, lon: center.lng, get, surveyAt: dl?.surveyAt,
         // an older saved copy may hold none of the ship sonar that belongs here: no closer look until the new one has come
         usgsOf: dl?.usgsOf, isUsgs: (...tile) => dl.isUsgs(...tile) && !(dl.isOld?.(...tile) && dl.sonarTile?.(...tile)), dequant: relief?.dequant, signal: read.signal
-      }));
+      }), quit));
       const next = await loadingFine;
       if (signal.aborted || read.signal.aborted || token !== revision || level !== BANK || !stillHere(saved)) return;
       const prep = layer.prepare(next);
@@ -869,11 +876,14 @@ function open({latlng, name, returnFocus, host, data}) {
     if (loadingFine) await loadingFine.catch(() => {});
     if (signal.aborted || token !== revision || !view || level === CLOSE) return;
     if (level === BANK) return closeSurvey(token);
-    const saved = camera(), to = level + 1;
+    const saved = camera(), to = level + 1, held = holds(grids[to], saved.target) ? grids[to] : null;
     let next, prep;
     try {
-      loadingFine = gather(saved.target, to);
-      next = await loadingFine;
+      // The square held from before does, if there's nothing better to be had now.
+      loadingFine = held && whole(held) ? Promise.resolve(held) :
+        to === BANK ? loadBank(saved.target).then(bank => bank || Promise.reject(LATE)) :
+        within(WAIT.wide, quit => gather(saved.target, to, NM[to], undefined, quit));
+      next = await loadingFine.catch(error => { if (held) return held; throw error; });
       if (signal.aborted || token !== revision || !stillHere(saved)) return;
       prep = layer.prepare(next);
       if (prep.allUncertain) {
@@ -882,6 +892,10 @@ function open({latlng, name, returnFocus, host, data}) {
         return;
       }
     } catch {
+      if (!signal.aborted && token === revision && stillHere(saved)) {
+        status.hidden = false;
+        status.textContent = "Couldn't load the closer view.";
+      }
       return;
     } finally {
       loadingFine = null;
@@ -924,7 +938,7 @@ function open({latlng, name, returnFocus, host, data}) {
     const meters = 6378137 * Math.cos(lat * radians);
     const reach = meters * (mercator(lat + radius / radians) - mercator(lat));
     const z = Math.round(Math.log2(2 * Math.PI * meters / (256 * initial.mx)));
-    const extended = await gather(latlng, WIDE, 2 * (reach + 2 * initial.mx) / 1852, z);
+    const extended = await within(WAIT.wide, quit => gather(latlng, WIDE, 2 * (reach + 2 * initial.mx) / 1852, z, quit));
     point = nearestWater(extended, latlng, layer.prepare(extended).doubt);
     if (!point && hasGaps(extended)) throw new Error('Incomplete depths');
     return point;
@@ -947,25 +961,30 @@ function open({latlng, name, returnFocus, host, data}) {
   // The bank's square, when it's there and its middle is known.
   // On a weak signal the finest depths can hang for minutes, and a saved area holds
   // coarser ones: the same square is then tried from those before the wide view.
-  async function openBank() {
+  async function loadBank(center) {
     spare = null;
     let slow = false;
-    for (const z of closest(latlng) ? [14, 13, 12] : [13, 12]) {
+    const zooms = closest(center) ? [14, 13, 12] : [13, 12];
+    for (const z of zooms) {
       if (slow && z !== 12) continue;
       try {
-        const next = await within(slow ? WAIT.saved : WAIT.bank, quit => gather(latlng, BANK, NM[BANK], z, quit)), {x, y} = toSample(next, latlng);
-        if (signal.aborted) return false;
+        const next = await within(slow ? WAIT.saved : WAIT.bank, quit => gather(center, BANK, NM[BANK], z, quit)), {x, y} = toSample(next, center);
+        if (signal.aborted) return null;
         if (!Number.isFinite(next.d[Math.round(y) * next.w + Math.round(x)])) continue;
-        if (layer.prepare(next).allUncertain) return false;
-        let known = 0;
-        for (const feet of next.d) if (feet === feet) known++;
-        if (known < next.d.length * .75) { spare ||= next; continue; }
-        grids[BANK] = next;
-        return true;
+        if (layer.prepare(next).allUncertain) return null;
+        next.finest = z === zooms[0];
+        if (next.missing > next.tiles / 4) { spare ||= next; continue; }   // (lost tiles, not places nobody surveyed)
+        return next;
       } catch (error) { slow ||= error === LATE; }
-      if (signal.aborted) return false;
+      if (signal.aborted) return null;
     }
-    return false;
+    return null;
+  }
+
+  async function openBank() {
+    const next = await loadBank(latlng);
+    if (next) grids[BANK] = next;
+    return !!next;
   }
 
   const middleFeet = held => {
@@ -984,7 +1003,8 @@ function open({latlng, name, returnFocus, host, data}) {
     // From the menu the map's middle can be on land: then the nearest water is looked for.
     const menu = returnFocus?.matches('[data-mode="gray"]');
     if (!bank || (menu && middleFeet(grids[BANK]) <= 0)) try {
-      let wide = await gather(latlng);
+      const all = (...place) => within(WAIT.wide, quit => gather(place[0], WIDE, NM[WIDE], undefined, quit));
+      let wide = await all(latlng);
       if (menu) {
         const point = await menuWater(wide);
         if (signal.aborted) return;
@@ -1001,7 +1021,7 @@ function open({latlng, name, returnFocus, host, data}) {
           if (signal.aborted) return;
           if (!bank) {
             const partial = hasGaps(wide);
-            wide = await gather(point);
+            wide = await all(point);
             if (partial) wide.missing ||= 1;
           }
         }
@@ -1120,14 +1140,19 @@ function open({latlng, name, returnFocus, host, data}) {
 
   function tapped(event) {
     const box = canvas.getBoundingClientRect();
-    const hit = mounted.pick(event.clientX - box.left, event.clientY - box.top);
+    told = [event.clientX - box.left, event.clientY - box.top];
+    tell(told);
+    pick.scrollTop = 0;
+  }
+
+  function tell([x, y]) {
+    const hit = mounted.pick(x, y);
     pick.hidden = !hit;
     if (hit) {
       find('#b3dPickTitle').textContent = hit.depth || hit.title;
       const more = [hit.drop, ...(hit.depth ? [hit.title, hit.text] : [hit.text])].filter(Boolean).join(' · ');
       find('#b3dPickText').textContent = more && (hit.drop ? ' · ' : ' ') + more;
       find('#b3dBoundary').hidden = !hit.protectedArea;
-      pick.scrollTop = 0;
     }
   }
 
