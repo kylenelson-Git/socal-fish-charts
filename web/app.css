@@ -1603,8 +1603,8 @@ body.spot-open #hud { display: none; }
     body.navigating #wbShelf.chart-blend h6 { display: block; grid-row: 2; align-self: center; max-width: 120px; text-wrap: balance; }
     body.navigating #wbShelf.chart-blend p { grid-area: 2 / 3; align-self: center; max-width: 160px; }
   }
-  /* Below 320px, put the picker beside the controls where the tools are hidden or fit to its right. */
-  @media (max-height: 319px) and (min-width: 568px) and (max-width: 700px), (max-height: 319px) and (min-width: 800px) and (max-width: 899px) {
+  /* On short screens, put the picker beside the controls where the tools are hidden or fit to its right. */
+  @media (max-height: 376px) and (min-width: 568px) and (max-width: 700px), (max-height: 319px) and (min-width: 800px) and (max-width: 899px) {
     body.navigating #lowLeft:has(#curDay[hidden]):has(#wbShelf.chart-blend:not([hidden])) {
       grid-template-columns: repeat(3, max-content); justify-content: start;
       #wbShelf.chart-blend { order: 3; grid-column: 3; grid-template-columns: auto; width: 239px; }
