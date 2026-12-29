@@ -10845,7 +10845,21 @@ function navRetry() { if (!navTo) return; if (navWatch != null) { navigator.geol
 const navSay = () => S.hide && marks.some(m => nmBetween(L.latLng(m.lat, m.lon), L.latLng(navTo.lat, navTo.lon)) < .005) ? 'Your spot' : navTo.name;   // Hide my stuff: guidance to a saved spot goes on, without its name
 const navFromOk = f => Array.isArray(f) && okNum(f[0], -90, 90) && okNum(f[1], -180, 180);
 function startNav(ll, name, hid = false, back = false, open = null) {   // hid: this trip's panel was hidden for a full map when the app closed; back: Undo brings the course before this one back; open: the course as saved, when the app opens again: it keeps its start, or says that a new one is used (again)
-  const was = navTo; ll = L.latLng(ll); navTo = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}), ...(open && open.from ? { from: open.from } : {}), ...(open && open.again ? { again: true } : {}) }; store.set('navTo', navTo); navArrived = false;
+  const was = navTo; ll = L.latLng(ll);
+  const next = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}) };
+  const age = lastFix ? Date.now() - lastFix.t : Infinity;
+  if (open && open.from && !(open.soft && age < 5000)) {
+    next.from = open.from;
+    if (open.soft) next.soft = true;
+  } else if (age < 5000) next.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)];
+  if (open && open.again) next.again = true;
+  // Save the whole course before giving directions. Reopening already has this destination.
+  if (!store.set('navTo', next) && (!open || back)) {
+    if (back) navAsk("Undo failed", 'Retry', () => startNav(ll, name, hid, true, open), 'OK', true);
+    else toast(was ? "Couldn’t save. Course unchanged." : "Couldn’t save. Go To didn’t start.", 7000);
+    return false;
+  }
+  navTo = next; navArrived = false;
   $('#readout').hidden = true; rdAside(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false); optShow(false);   // (rdAside now, not a moment later: the course below is framed around the buttons it brings back)
   navShow();
   if (navTarget) map.removeLayer(navTarget);
@@ -10854,11 +10868,11 @@ function startNav(ll, name, hid = false, back = false, open = null) {   // hid: 
   navWatchOn(); wakeOn();
   const T = L.latLng(navTo.lat, navTo.lon);
   navFitted = false;
-  if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50, seen: true }; if (!navTo.from && Date.now() - lastFix.t < 5000) { navTo.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)]; store.set('navTo', navTo); } }   // (seen longer ago, the boat has moved on: 119 seconds is 0.66 nm at 20 knots. The line waits for the GPS)
+  if (age < 120000) navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50, seen: true };
   else map.setView(T, Math.max(map.getZoom(), 11), { animate: false });   // (never gliding: a position that lands meanwhile couldn't move the map)
   navHud();
-  if (was && !back && (was.lat !== navTo.lat || was.lon !== navTo.lon)) navAsk(`Changed to ${navSay()}`, 'Undo', () => {   // a course under way was replaced: one tap has it back, with its own start line
-    startNav([was.lat, was.lon], was.name, !!was.hid, true); if (was.from && !(was.soft && navTo.from)) { navTo.from = was.from; if (was.soft) navTo.soft = true; } if (was.again) navTo.again = true; if (was.from || was.again) { store.set('navTo', navTo); navHud(); } }, 'OK', true);
+  if (was && !back && (was.lat !== navTo.lat || was.lon !== navTo.lon))
+    navAsk(`Changed to ${navSay()}`, 'Undo', () => startNav([was.lat, was.lon], was.name, !!was.hid, true, was), 'OK', true);
 }
 // End asks first (Kyle, Dec 25: "I don't want people to accidentally click end"), and a new Go to that took a running course's place can be undone. One card for both: it covers none of the
 // steering numbers (app.css) and goes away by itself. It takes no tap at first (a second tap of a wet finger): half a second after End, a whole one after Go to. Only #navAskDo acts.
@@ -10868,7 +10882,7 @@ function navAsk(q, yes, act, no, undo = false) {   // no question: the card goes
   if (!q) { if (had) $(navHid() ? '#navBack' : navTo ? '#navEnd' : '#map').focus({ preventScroll: true }); return; }
   $('#navAskQ').textContent = q; $('#navAskDo').textContent = yes; $('#navAskNo').textContent = no; askAt = performance.now() + (undo ? 1000 : 500); askT = setTimeout(() => navAsk(), 10000); $('#navAskNo').focus({ preventScroll: true });
 }
-$('#navAsk').onclick = e => { const b = e.target.closest('button'); if (!b || performance.now() < askAt) return; const act = b.id === 'navAskDo' && askDo; if (act) act(); navAsk(); };
+$('#navAsk').onclick = e => { const b = e.target.closest('button'); if (!b || performance.now() < askAt) return; const act = b.id === 'navAskDo' && askDo; if (act && act() === false) return; navAsk(); };
 addEventListener('keydown', e => { const a = $('#navAsk'); if (e.key !== 'Escape' || a.hidden || a.inert) return; e.stopPropagation(); navAsk(); }, true);
 function stopNav() {
   navTo = null; navFix = null; navDenied = navLost = false; store.set('navTo', null);
