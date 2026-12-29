@@ -822,6 +822,13 @@ body.navdash #navbar.largeCopy:not([hidden]) { max-height: calc(100dvh - var(--t
   body.navdash.navask:has(#stamp .sl > b + .st + small) #navbar.largeCopy:not([hidden]) {
     top: var(--tb); max-height: calc(100dvh - var(--tb) - var(--low) - 12px);
   }
+  /* A storm arriving during End can add a third row above the question.
+     Leave Show now its full row, just as when the panel is steering. */
+  body.navdash.navask:has(#stamp .sl > b + .st + small):has(#mapAt:not([hidden])) #navbar.largeCopy:not([hidden]) {
+    top: calc(var(--tb) - 4px);
+    max-height: calc(100dvh - var(--tb) - var(--low) - var(--nda));
+  }
+  body.navdash.navask:has(#mapAt:not([hidden])) #navbar.largeCopy .navtop { min-height: 44px; }
 }
 #navbar.largeCopy #navDash .nd { padding: 6px; }
 #navbar.largeCopy::after { display: none; }

@@ -301,7 +301,7 @@ async def main():
                 await pg.wait_for_selector("#toast", state="hidden")
                 for font in ("default", "wide"):
                     if font == "wide":
-                        await pg.add_style_tag(content="* { font-family: 'DejaVu Sans', sans-serif !important; }")
+                        wide_style = await pg.add_style_tag(content="* { font-family: 'DejaVu Sans', sans-serif !important; }")
                     t, o = await tag(pg), await others(pg)
                     bad = await pg.evaluate(clipped, controls + ["#mapAt"])
                     track, nav = await pg.locator("#recPill").bounding_box(), await pg.locator("#navbar").bounding_box()
@@ -330,6 +330,27 @@ async def main():
                     bad = await pg.evaluate(clipped, controls + ["#mapAt"])
                     check("11_gale_stopped", not bad and clear(shown, other, vp) and shown["said"] == t["said"],
                           [bad, shown, other])
+                else:
+                    # An incoming storm makes the header taller while End is asking.
+                    # The map date must still be readable before answering.
+                    from test_storm_banner import storm
+                    await wide_style.evaluate("style=>style.remove()")
+                    await pg.tap("#navEnd", timeout=4500)
+                    await pg.wait_for_selector("#navAskDo")
+                    bulletin = storm()
+                    bulletin["built"] = FIX.strftime("%Y-%m-%dT%H:%MZ")
+                    await pg.route("**/data/storms.json*", lambda r: r.fulfill(json=bulletin))
+                    await pg.evaluate("sfcT.loadStorms()")
+                    await pg.wait_for_timeout(650)
+                    header = await pg.inner_text("#stamp")
+                    bad = await pg.evaluate(clipped, ["#stamp", "#straight", ".nd-big", "#mapAt",
+                                                     "#navAskDo", "#navAskNo", "#navAskQ"])
+                    check("11_storm_during_end", not bad and "Testy" in header and "Gale" in header and
+                          "Show now" in await pg.inner_text("#mapAt"), [header, bad])
+                    await pg.tap("#navAskNo", timeout=3000)
+                    await pg.wait_for_timeout(650)
+                    bad = await pg.evaluate(clipped, controls + ["#mapAt"])
+                    check("11_storm_kept_going", not bad, bad)
                 await pg.tap("#mapAt", timeout=5000)
                 await pg.wait_for_timeout(700)
                 bad = await pg.evaluate(clipped, controls)
