@@ -731,6 +731,46 @@ async def run(browser, base):
                 check("compact infers movement beyond accuracy", await sub.is_visible()
                       and "left" in text and "course 180°" in text and numeric(v.get("ETA", "")), [text, v])
 
+            # A rough measurement on either watch invalidates both displays.
+            # Use the GPS timestamp, not callback arrival time, for the cutoff.
+            async def steering(stage, heading=None):
+                text, arrow = await dash() if expanded else (await sub.inner_text(), False)
+                v = await readings("#navDash .nd" if expanded else "#navNums .nb")
+                if heading is None:
+                    muted = (all(v.get(k, "") in ("", "—") for k in instruments) if expanded
+                             else all(not numeric(val) for k, val in v.items() if k.startswith("ETA")))
+                    ok = (("±175 m" in text or "Waiting for GPS" in text) and not arrow and muted
+                          and not any(w in text.lower() for w in ("steer", "course", "right", "left", " kn")))
+                elif expanded:
+                    ok = (arrow and "° right" in text and v.get("HEADING") == f"{heading}°"
+                          and v.get("SPEED") == "9.7" and numeric(v.get("ARRIVE", "")))
+                else:
+                    ok = (f"course {heading}°" in text and "right" in text and "9.7 kn" in text
+                          and numeric(v.get("ETA", "")))
+                check(stage, ok and (expanded or await sub.is_visible()), [text, v])
+                await icon(stage + " marker", heading or 120, str(heading) if heading else "")
+                check(stage + " marker uncertainty", await p.locator(".boat.uncertain").count()
+                      == int(heading is None))
+
+            for source, recipients in (("Track only", (0,)), ("Go To only", (1,)), ("both", (0, 1))):
+                label = panel + " rough via " + source
+                await step(1500, 0, None)
+                await step(1500, 5, 120)
+                await steering(label + " live", 120)
+                await p.clock.fast_forward(1500)
+                stamp += 1500
+                coords = dict(latitude=LAT, longitude=LON, accuracy=175, speed=5, heading=120)
+                for index in recipients:
+                    await send(index, dict(timestamp=stamp, coords=coords))
+                await steering(label + " immediate")
+                for lag in (200, 0):
+                    await send(1, dict(timestamp=stamp - lag, coords=dict(coords, accuracy=6, heading=270)))
+                    await steering(label + f" Go To replay T-{lag}ms")
+                await p.clock.fast_forward(1500)
+                stamp += 1500
+                await send(1, dict(timestamp=stamp, coords=dict(coords, accuracy=6, heading=150)))
+                await steering(label + " newer Go To", 150)
+
             if not expanded:
                 await end()
                 await watches(1)
