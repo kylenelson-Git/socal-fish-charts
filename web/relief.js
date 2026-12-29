@@ -240,13 +240,28 @@ const DEEP = 1.5, QUIET = 4, LIT = (() => { const t = new Uint8Array(256 * 161);
 const level = (l, dim) => Math.round(dim * Math.tanh(l / dim)), SOFT = {};   // light and dark both level off toward the most they may be, so a steep slope keeps its shape and the bright side can't pass for warmer water
 // o: { v (sheet's numbers, for every pixel, or one for each 2×2 of them), W, lo, hi, lut (256 colors), band ([from, to] or null: the rest is dimmed), light, dim (the darkest and the brightest it may get), sea (or null), out }: the tile's RGBA
 function paint(o) {
-  const { v, W, lo, hi, lut, band, light, sea } = o, n = W * W, px = o.out, sp = hi - lo || 1, two = v.length < n, w = W >> 1, dim = o.dim || 100, soft = SOFT[dim] || (SOFT[dim] = Int8Array.from({ length: 161 }, (_, i) => level(i - 100, dim)));
-  for (let i = 0, p = 0; i < n; i++, p += 4) { const t = v[two ? ((i / W | 0) >> 1) * w + (i % W >> 1) : i]; if (t !== t) { px[p + 3] = 0; continue; }
+  const { v, W, lo, hi, lut, band, light, sea, match } = o, n = W * W, px = o.out, sp = hi - lo || 1, two = v.length < n, w = W >> 1, dim = o.dim || 100, soft = SOFT[dim] || (SOFT[dim] = Int8Array.from({ length: 161 }, (_, i) => level(i - 100, dim)));
+  for (let i = 0, p = 0; i < n; i++, p += 4) { const e = two ? ((i / W | 0) >> 1) * w + (i % W >> 1) : i, t = v[e]; if (t !== t) { px[p + 3] = 0; continue; }
     let a = 255; if (sea) { const x = i % W; if (x && x < W - 1 && i >= W && i < n - W) { a = sea[i - W - 1] + sea[i - W] + sea[i - W + 1] + sea[i - 1] + sea[i] + sea[i + 1] + sea[i + W - 1] + sea[i + W] + sea[i + W + 1]; a = a === 9 ? 255 : a * 255 / 9 | 0; } else a = sea[i] ? 255 : 0; if (!a) { px[p + 3] = 0; continue; } }
     let k = Math.round((t - lo) / sp * 255); k = (k < 0 ? 0 : k > 255 ? 255 : k) * 3; const L = light ? (soft[light[i] + 100] + 100) * 256 : 25600;
-    px[p] = LIT[L + lut[k]]; px[p + 1] = LIT[L + lut[k + 1]]; px[p + 2] = LIT[L + lut[k + 2]]; px[p + 3] = !band || (t >= band[0] && t <= band[1]) ? a : a * 52 / 255 | 0; }
+    px[p] = LIT[L + lut[k]]; px[p + 1] = LIT[L + lut[k + 1]]; px[p + 2] = LIT[L + lut[k + 2]]; px[p + 3] = !band || (t >= band[0] && t <= band[1]) ? a : a * 52 / 255 | 0;
+    if (match && !match[e]) { const y = px[p] * .3 + px[p + 1] * .59 + px[p + 2] * .11; for (let c = 0; c < 3; c++) px[p + c] = 50 + y * .08 + (px[p + c] - y) * .02; } }   // water that doesn't match: a dark gray that every eye tells from every color of the keys (a light one is some turquoise to a color-blind eye)
   return px;
 }
+// ---------- water that matches (spec: "Water that matches") ----------
+// nm from each point of a grid (half the chart's cells) to the nearest stretch of these lines at least `min` strong; nothing beyond `far` is worked out (Infinity).
+function nearField(o) {
+  const { lines, min, far, lat0, lon0, nx, ny, res } = o, c = res / 2, W = (nx - 1) * 2 + 1, H = (ny - 1) * 2 + 1, d = new Float32Array(W * H).fill(Infinity), ky = c * 60;
+  for (const l of lines) for (let i = 1; i < l.p.length; i++) { if (Math.max(l.g[i - 1], l.g[i]) < min) continue;
+    const [a0, o0] = l.p[i - 1], [a1, o1] = l.p[i], kx = ky * Math.cos((a0 + a1) / 2 * Math.PI / 180), x0 = (o0 - lon0) / c, y0 = (a0 - lat0) / c, x1 = (o1 - lon0) / c, y1 = (a1 - lat0) / c, rx = far / kx, ry = far / ky, ux = (x1 - x0) * kx, uy = (y1 - y0) * ky, uu = ux * ux + uy * uy;
+    for (let y = Math.max(0, Math.ceil(Math.min(y0, y1) - ry)), ye = Math.min(H - 1, Math.floor(Math.max(y0, y1) + ry)); y <= ye; y++) for (let x = Math.max(0, Math.ceil(Math.min(x0, x1) - rx)), xe = Math.min(W - 1, Math.floor(Math.max(x0, x1) + rx)); x <= xe; x++) {
+      const px = (x - x0) * kx, py = (y - y0) * ky, t = uu ? Math.max(0, Math.min(1, (px * ux + py * uy) / uu)) : 0, ex = px - t * ux, ey = py - t * uy, e = ex * ex + ey * ey, k = y * W + x; if (e < d[k]) d[k] = e; } }   // (squared, until the end)
+  for (let k = 0; k < d.length; k++) if (d[k] < Infinity) d[k] = Math.sqrt(d[k]);
+  return { d, W, H, lat0, lon0, c };
+}
+// 1 where every pick fits. Each pick: [numbers for every pixel, from, to]; a number that isn't there (NaN) never fits.
+// none (when given): 1 where a pick has no number to go by.
+function matching(n, picks, none) { const m = new Uint8Array(n).fill(1); for (const [v, a, b, own = v] of picks) for (let i = 0; i < n; i++) { if (!(v[i] >= a && v[i] <= b)) m[i] = 0; if (none && own[i] !== own[i]) none[i] = 1; } return m; }
 // ---------- one line for each break ----------
 // The file draws a break as the outline around water that changes fast enough to count. breakLines() runs one line down the steepest part of each outline,
 // end to end, with a branch where the outline forks or closes on itself. It never leaves an outline and never finds a break of its own.
@@ -317,5 +332,5 @@ function breakLines(o) {
     const far = c => r.reduce((z, q) => (Math.hypot(q[0] - c[0], q[1] - c[1]) > Math.hypot(z[0] - c[0], z[1] - c[1]) ? q : z), c), a = far(far(r[0])), b = far(a); if (a !== b) add([a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], b]); }
   return out.sort((x, y) => y.max - x.max);
 }
-self.SFCWater = { fine, sheet, inland, reading, halved, paint, level, steepness, breakLines };
+self.SFCWater = { fine, sheet, inland, reading, halved, paint, level, steepness, breakLines, nearField, matching };
 })();

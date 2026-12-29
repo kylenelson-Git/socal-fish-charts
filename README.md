@@ -181,6 +181,7 @@ web/                  the app (static files; works on any HTTPS host)
   data/rock.json      the rock tiles' list and where the state's seafloor map has data (static; pipeline/rock.py)
   data/usgs.json      the near-shore depth tiles' list (static; pipeline/usgs_depth.py)
   tiles/usgs/         near-shore depth tiles, zoom 14–15: USGS 1 m blended with NOAA (static; pipeline/usgs_depth.py)
+                      and zoom 9–14 at eight offshore banks: ship sonar joined with NOAA (static; pipeline/ship_sonar.py)
   tiles/rock/         rock (hard bottom) tiles, zoom 9–14, California's mapped waters (static; pipeline/rock.py)
   data/history.json   the last 6 days of satellite maps and breaks (every 2 hours, not committed; loaded only when a past day is opened)
   data/pastcur.json   the last days of radar currents, every third hour (every build, not committed; loaded only when a past day is opened)
@@ -453,7 +454,7 @@ by `tools/test_polite_fetch.py` with fake servers, no network):
   time left, and one still hanging is left behind without keeping the script alive. The margins come from the work that follows,
   measured on Dec 13 (sandbox, real file sizes): fetch.py's fallback ends 10 s before 900 s (settling every feed on its last
   good copy and writing took at most 2.8 s); now.py's 2 s before 420 s (its quality checks and now.json took 0.2 s). In fetch.py
-  GOES runs after the fallback: it now gets the smaller of its 150 s and what is left less 3 s, so a late fallback no longer
+  GOES runs after the fallback: it now gets the smaller of its 150 s and what is left less 10 s, so a late fallback no longer
   ends with the build killed inside GOES (on main it could be, and then the whole chart build was lost). Either limit can stop something
   main would have finished only inside its own margin (10 s, 2 s, 3 s) before the hard limit, and only when main's build would
   then have finished with less than that to spare.
@@ -490,7 +491,7 @@ Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks 
 | Water color gap fill, NOAA-20/21 VIIRS | fetch.py | coastwatch.noaa.gov `noaacwN20VIIRSchlaSectorUSDaily`, coastwatch.noaa.gov `noaacwN21VIIRSchlaSectorUSDaily`; with SFC_N21_AWS=1 (daily.yml's default; the repository variable SFC_N21_AWS at 0 turns it off) NOAA-21 comes from NOAA's public archive on Amazon instead (n21_aws.py: noaa-nesdis-n21-pds.s3.amazonaws.com, one listing a build and each new file once), and the coastwatch address is asked only when that fails or is over 96 h old | 72 h | last good copy. With no Sentinel-3 copy under 72 h, a NOAA-21 pass under 120 h old makes the map alone, marked "estimated calibration" |
 | Water color gap fill, Aqua MODIS | fetch.py | coastwatch.pfeg.noaa.gov `erdMWchla1day`, then upwell.pfeg.noaa.gov `erdMWchla1day` | 72 h | last good copy |
 | Buoy water temperature | fetch.py | NDBC's own files (www.ndbc.noaa.gov) (*) | 24 h | last good copy |
-| GOES-West hourly temperature | goes.py (inside fetch.py) | coastwatch.pfeg.noaa.gov `goes_west` | 8 days kept | the days on hand |
+| GOES-West hourly temperature | goes.py (inside fetch.py) | coastwatch.pfeg.noaa.gov `goes_west`; with `SFC_GOES_AWS=1` noaa-goes18 on Amazon instead | 8 days kept | the days on hand |
 | Buoy and shore readings | now.py | NDBC's own files (www.ndbc.noaa.gov) (*) | live copy | the live copy |
 | Currents now (HF radar) | currents.py | dods.ndbc.noaa.gov THREDDS `hfradar_uswc_2km`, `hfradar_uswc_6km` (*) | live copy | the live copy |
 | Current forecast | forecast_currents.py | the same radar grids and servers as currents.py; NDBC buoys | live copy | the live copy |
@@ -581,6 +582,15 @@ Where a page is about another service than the one we call, applying it is our i
 | CO-OPS ([data API](https://tidesandcurrents.noaa.gov/api/)) | about the tides and currents API: `application` "provides an 'identifier' in automated activity / error logs" | the phones still send `application=SoCalFishCharts` (a web change). opendap.co-ops.nos.noaa.gov is a different service: Not verified |
 | NDBC ([realtime access](https://www.ndbc.noaa.gov/faq/rt_data_access.shtml)) | "We ask that you limit your retrievals to a minimal level." | NDBC's files are read once a run by now.py and fetch.py, 6 at a time, with the overall limit (E); a missing file isn't asked twice |
 
+## Leaving NOAA's West Coast server (built Dec 28, 2026, switched on by daily.yml)
+
+`SFC_BAJA_NASA`, `SFC_AQUA`, `SFC_MUR_QUIET` and `SFC_NASA_WAY`: Baja's temperatures from NASA, no Aqua water color, no needless question about the blend,
+and NASA's files read piece by piece if its cutting service is ever off limits. daily.yml turns the first three on; a repository variable of the same name undoes one. What each
+does, the release steps and what still asks that server: plans/leave-west-coast.md. Test: tools/test_leave_west_coast.py.
+
+`SFC_GOES_AWS`: GOES-West's hourly looks for the cloud gaps from NOAA's own files on Amazon (`pipeline/goes_aws.py`, called by goes.py), the parts over
+our chart only. The first build with it on sets one day beside the old source's and uses Amazon only if they agree. Test: tools/test_goes_aws.py.
+
 ## When NOAA's sharp map is gone: the blend fallback (SFC_BLEND_FALLBACK)
 
 The chart is built from NOAA's sharp 2 km map (ACSPO L3S), NASA's gap-free MUR blend and the buoys. When the sharp map doesn't
@@ -642,6 +652,7 @@ lines) and `tools/test_blend_fallback_app.py` (every label above on a phone-size
 - **Charts, wrecks, rocks and bottom samples:** NOAA Office of Coast Survey (Chart Display Service, ENC Direct to GIS).
 - **Marine protected areas and fishing blocks:** California Department of Fish and Wildlife (ds582, ds3204).
 - **Relief, depth tools and tapped depths:** NOAA NCEI DEM Global Mosaic; near shore in U.S. waters, zoomed in, blended with the USGS CoNED Topobathymetric Model for the Southern Coast of California and the Channel Islands, 1930–2014 (1 m; doi:10.5066/P9UZIYI8), read from NOAA Digital Coast's public copy.
+- **Ship sonar at Osborn Bank, the 14, 60 and 9 Mile, the 43, 181, 182 and 209:** NOAA National Centers for Environmental Information. 2004: Multibeam Bathymetry Database (MBBDB), doi:10.7289/V56T0JNC, read from NOAA's public copy on Amazon (raw, free to use, not for navigation; NCEI's words, read Dec 27, 2026). Cleaned, brought to low water with CO-OPS water levels and joined with the mosaic by `pipeline/ship_sonar.py`: how, and what each bank passed, is at the top of that file. Built once, by hand; nothing asks NOAA for it on a schedule or from a phone. What it leaves open is "Depth uncertain" (`pipeline/depth_places.json`).
 - **Sea surface temperature:** NOAA CoastWatch ACSPO L3S and NASA JPL MUR. No stand-in products: when one won't download, its own last good copy is used and the app says so.
 - **Buoys:** NOAA NDBC and Scripps CDIP.
 - **Surface currents:** NOAA/Scripps HF radar (IOOS HFRNet, SCCOOS), via NOAA CoastWatch ERDDAP or NOAA NDBC's THREDDS server.
