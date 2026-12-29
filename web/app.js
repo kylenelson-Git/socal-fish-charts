@@ -286,11 +286,33 @@ async function holdUpdate(write) {
   pendingWrites++;
   try { return await write(); } finally { pendingWrites--; if (resumeUpdate) resumeUpdate(); }
 }
-const toastUndo = (msg, undo, ms = 7000) => { toast(msg, ms); const t = $('#toast'), b = document.createElement('button'); b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
-  b.onclick = () => { t.hidden = true; clearTimeout(toast.h); return holdUpdate(undo); }; t.append(' ', b); };
+// Undo and a following status have independent lifetimes. Keep the button in
+// place while the status changes, including when an app update is waiting.
+const toastUndo = (msg, undo, ms = 7000) => {
+  const t = $('#toast'), row = document.createElement('div'), b = document.createElement('button');
+  if (t.hidden || !t.classList.contains('saveError')) {
+    t.replaceChildren(); t.classList.remove('under', 'saveError'); clearTimeout(toast.h);
+  }
+  t.querySelector('.undoLine')?.remove();
+  row.className = 'undoLine'; setIc(row, msg);
+  b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
+  const close = () => { row.remove(); if (!t.hasChildNodes()) t.hidden = true; };
+  clearTimeout(toastUndo.h); if (ms) toastUndo.h = setTimeout(close, ms);
+  b.onclick = () => { clearTimeout(toastUndo.h); close(); return holdUpdate(undo); };
+  row.append(' ', b); t.prepend(row); t.hidden = false; toastSpot(t);
+};
 const toast = (msg, ms = 2600, kind = '') => {
-  const t = $('#toast'); setIc(t, msg); t.classList.toggle('under', kind === 'under'); t.classList.toggle('saveError', kind === 'saveError');
-  t.hidden = false; clearTimeout(toast.h); if (ms) toast.h = setTimeout(() => { t.hidden = true; }, ms); toastSpot(t);
+  const t = $('#toast'), note = document.createElement('div');
+  if (t.hidden) t.replaceChildren();
+  t.querySelector('.toastNote')?.remove();
+  note.className = 'toastNote'; setIc(note, msg); t.append(note);
+  t.classList.toggle('under', kind === 'under'); t.classList.toggle('saveError', kind === 'saveError');
+  t.hidden = false; clearTimeout(toast.h);
+  if (ms) toast.h = setTimeout(() => {
+    note.remove(); t.classList.remove('under', 'saveError');
+    if (!t.hasChildNodes()) t.hidden = true;
+  }, ms);
+  toastSpot(t);
 };
 // 0.36.53: on Home, the section pages, the forms and the cards over them, a note takes the lowest place where it covers no title and no button; on the map it goes under the views, clear of the label and its warning.
 // With no free place it takes the one that covers least, a title or a close button counting most

@@ -334,6 +334,35 @@ def during_write(page):
     updated(page)
 
 
+def routine_during_undo(page):
+    # A status can end first. It must not take away the action or let an update through.
+    route(page)
+    page.evaluate("updateApp(); sfcT.say('Refreshing…', 700)")
+    page.clock.run_for(200)
+    pending(page, "Closed without saving the route.")
+    assert "Refreshing…" in page.locator("#toast").inner_text()
+    page.clock.run_for(800)
+    pending(page, "Closed without saving the route.")
+    assert "Refreshing…" not in page.locator("#toast").inner_text()
+    page.locator("#toast .undo").tap()
+    page.clock.run_for(600)
+    assert page.locator("#routebar").is_visible()
+    assert "1 leg" in page.locator("#rbTotal").inner_text()
+
+
+def undo_before_error_expires(page):
+    page.evaluate("""sfcT.sayUndo('First', () => {}, 1000);
+        sfcT.say('Not saved', 3000, 'saveError'); updateApp()""")
+    page.clock.run_for(500)
+    pending(page, "First")
+    page.clock.run_for(600)
+    assert page.evaluate("visit") == 1
+    assert not page.locator("#toast .undo").count()
+    assert page.locator("#toast.saveError").inner_text() == "Not saved"
+    page.clock.run_for(2400)
+    updated(page)
+
+
 def replaced(page):
     page.evaluate("sfcT.sayUndo('First', () => {}, 1000); updateApp()")
     page.clock.run_for(500)
@@ -375,7 +404,7 @@ def idle(page):
 
 
 def main(screenshot):
-    cases = [idle, ordinary_busy, route_expires, route_restored, spot, second,
+    cases = [routine_during_undo, undo_before_error_expires, idle, ordinary_busy, route_expires, route_restored, spot, second,
              catch_deleted, catch_card, during_write, replaced, busy,
              undo_refused, one_more_refused, one_more, track_restore, track_update_after_failure]
     failed = 0
@@ -417,7 +446,7 @@ def main(screenshot):
                         case(page, screenshot)
                     else:
                         case(page)
-                    expected = 1 if case in (ordinary_busy, route_restored) else 2
+                    expected = 1 if case in (ordinary_busy, route_restored, routine_during_undo) else 2
                     assert documents == [ORIGIN + "/index.html"] * expected, documents
                     assert not errors, errors
                     print("PASS", case.__name__, flush=True)
