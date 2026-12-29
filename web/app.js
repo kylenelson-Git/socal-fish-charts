@@ -10844,6 +10844,7 @@ function navWatchOn() {   // (a watch the phone refused is over: turning locatio
 function navRetry() { if (!navTo) return; if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } if (navDenied) { navLost = true; boatTrouble('lost'); } navDenied = false; navWatchOn(); navHud(); }
 const navSay = () => S.hide && marks.some(m => nmBetween(L.latLng(m.lat, m.lon), L.latLng(navTo.lat, navTo.lon)) < .005) ? 'Your spot' : navTo.name;   // Hide my stuff: guidance to a saved spot goes on, without its name
 const navFromOk = f => Array.isArray(f) && okNum(f[0], -90, 90) && okNum(f[1], -180, 180);
+const navUnchanged = "Couldn’t save. Course unchanged.", navNotStarted = "Couldn’t save. Go To didn’t start.";
 function startNav(ll, name, hid = false, back = false, open = null) {   // hid: this trip's panel was hidden for a full map when the app closed; back: Undo brings the course before this one back; open: the course as saved, when the app opens again: it keeps its start, or says that a new one is used (again)
   const was = navTo; ll = L.latLng(ll);
   const next = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}) };
@@ -10856,9 +10857,12 @@ function startNav(ll, name, hid = false, back = false, open = null) {   // hid: 
   // Save the whole course before giving directions. Reopening already has this destination.
   if (!store.set('navTo', next) && (!open || back)) {
     if (back) navAsk("Undo failed", 'Retry', () => startNav(ll, name, hid, true, open), 'OK', true);
-    else toast(was ? "Couldn’t save. Course unchanged." : "Couldn’t save. Go To didn’t start.", 7000);
+    else toast(was ? navUnchanged : navNotStarted, 7000);
     return false;
   }
+  // A quick retry may succeed before the earlier refusal disappears. Leave unrelated notices alone.
+  const notice = $('#toast');
+  if ((!open || back) && (notice.textContent === navUnchanged || notice.textContent === navNotStarted)) notice.hidden = true;
   navTo = next; navArrived = false;
   $('#readout').hidden = true; rdAside(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false); optShow(false);   // (rdAside now, not a moment later: the course below is framed around the buttons it brings back)
   navShow();

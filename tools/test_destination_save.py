@@ -79,6 +79,7 @@ async def run():
         first = await pg.evaluate(SAVED)
         assert first["from"] == BOAT and first["lat"] == NORTH[0]
         await check_course(first, "000\u00b0")
+        assert not await pg.is_visible("#toast") or "Couldn\u2019t save." not in await pg.inner_text("#toast")
         await pick(SOUTH, True)
         assert await pg.evaluate("blocked === 2")
         await check_course(first, "000\u00b0")
@@ -91,6 +92,7 @@ async def run():
         second = await pg.evaluate(SAVED)
         assert second["lat"] == SOUTH[0] and second["from"] != first["from"]
         await check_course(second, "180\u00b0")
+        assert not await pg.is_visible("#toast") or "Couldn\u2019t save." not in await pg.inner_text("#toast")
         await pg.evaluate("window.refuse = true")
         await pg.wait_for_timeout(1100)
         await pg.click("#navAskDo")
@@ -106,9 +108,31 @@ async def run():
         await pg.reload(wait_until="domcontentloaded")
         await position(BOAT)
         await check_course(first, "000\u00b0")
+        print("PASS retry and reload keep the original start")
+        # Reopen directly after another refused Undo, without retrying.
+        await pick(SOUTH, False)
+        retained = await pg.evaluate(SAVED)
+        assert retained["lat"] == SOUTH[0]
+        await pg.evaluate("window.refuse = true")
+        await pg.wait_for_timeout(1100)
+        await pg.click("#navAskDo")
+        assert await pg.evaluate("blocked === 1")
+        assert await pg.inner_text("#navAskDo") == "Retry"
+        await check_course(retained, "180\u00b0")
+        await pg.reload(wait_until="domcontentloaded")
+        await position(BOAT)
+        await check_course(retained, "180\u00b0")
+        print("PASS reopening after rejected Undo keeps the current destination")
+        await pg.evaluate("""() => {
+            const toast = document.querySelector('#toast');
+            toast.textContent = 'Different test notice';
+            toast.hidden = false;
+        }""")
+        await pick(NORTH, False)
+        assert await pg.is_visible("#toast") and await pg.inner_text("#toast") == "Different test notice"
+        print("PASS unrelated notice stays visible")
         assert not errors, errors
         await browser.close()
-        print("PASS retry and reload keep the original start")
 
 
 if __name__ == "__main__":
