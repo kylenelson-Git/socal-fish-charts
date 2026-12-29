@@ -6,6 +6,7 @@ each screen here is measured twice, with web/woodcut.css and with it switched of
 import asyncio, datetime, io, json, os, re, sys
 from PIL import Image
 from playwright.async_api import async_playwright
+from target_species import enable_targets
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('WOOD_SHOTS', '/tmp/wood-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Fri Dec 11, 12:15 PM Pacific
@@ -63,13 +64,14 @@ async def main():
     only = os.environ.get('ONLY', '')
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(vp=(390, 844), state=None, place=False):
+        async def page(vp=(390, 844), state=None, place=False, targets=False):
             touch = vp[0] < 1000
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=touch, has_touch=touch, reduced_motion='reduce', timezone_id='America/Los_Angeles', **({"geolocation": {"latitude": 32.80, "longitude": -117.45, "accuracy": 12}, "permissions": ["geolocation"]} if place else {}))
             await ctx.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', " + json.dumps(json.dumps({"port": 2, "mode": "temps", **(state or {})})) + ");")
             pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200])); await pg.clock.install(time=FIX)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body='{"features": []}'))
+            if targets: await enable_targets(pg)
             await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
             await until(pg, "sfcT.layers.ready() && document.querySelector('.landicon') && document.querySelector('.buoytag, .buoydot')", timeout=20000); await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(600)
             return ctx, pg, errs
@@ -251,7 +253,7 @@ async def main():
                 rings = await pg.evaluate("[true, false].map(old => { const e = document.querySelector('.landicon .lm').cloneNode(true); e.classList.toggle('old', old); document.querySelector('.landicon').append(e); const c = getComputedStyle(e.querySelector('.lmc')).borderTopColor; e.remove(); return c; }).map(c => c.match(/\\d+/g).map(Number))"); check(f"closed_{look}_an_old_counts_ring_is_gray", ratio(rings[0], rings[1]) >= 3, rings); await close(ctx, f"closed_{look}", errs)
 
         async def words():   # the tips and the key speak of what is drawn
-            ctx, pg, errs = await page(); tips = await pg.evaluate("sfcT.wood.tips()"); allt = " ".join(tips.values()); check("words_no_tip_speaks_of_pink", not re.search("pink", allt, re.I), [t for t in tips.values() if re.search("pink", t, re.I)])
+            ctx, pg, errs = await page(targets=True); tips = await pg.evaluate("sfcT.wood.tips()"); allt = " ".join(tips.values()); check("words_no_tip_speaks_of_pink", not re.search("pink", allt, re.I), [t for t in tips.values() if re.search("pink", t, re.I)])
             check("words_tips_name_the_break_lines_as_drawn", sum("white lines with dark edges" in t.lower() for t in tips.values()) >= 3, [k for k, t in tips.items() if "white lines" in t.lower()])
             await pg.evaluate("document.querySelector('[data-preset=offshore]').click()"); await pg.wait_for_timeout(500); said = [await pg.evaluate("document.querySelector('#tip').textContent")]; await pg.evaluate("document.querySelector('[data-opt=lBreaks]').click()"); await pg.wait_for_timeout(500); said.append(await pg.evaluate("document.querySelector('#tip').textContent"))
             check("words_the_tip_says_when_breaks_are_off", said[0].startswith("White lines") and "Breaks are off" in said[1] and "Breaks are off" not in said[0], said)

@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
 from playwright.async_api import async_playwright
+from target_species import enable_targets
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 out, fails = {}, []
@@ -49,6 +50,7 @@ async def new_page(p, routes=None):
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text else None)
     pg.on("request", lambda r: reqs.append(r.url))
+    await enable_targets(pg)
     await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(2500)
     return b, pg, errs, reqs
 

@@ -4,6 +4,7 @@
 'use strict';
 const VERSION = '0.36.94';
 const CFG = {
+  targetSpecies: false,           // Layers only. Quick views, Trip plan and Log a catch keep their own controls.
   bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
   match: true,                    // water that matches (spec: Better maps than the rivals). false = nothing of it on the page
   paywall: false,                 // turn on when paid passes go live
@@ -774,9 +775,10 @@ relief.addTo(map); chart.addTo(map);
 // ---------- state ----------
 const HASH_AT_START = location.hash;          // read before the share-link code below clears it: Home (home.js) opens the map for a link, as always
 const VER_BEFORE = store.get('ver', null);   // the version this phone ran last, before it's updated below (null: never): Home's one-time port question (home.js)
-const S = Object.assign({ screen: 'auto', nightRed: false, cvd: false, mode: 'temps', under: 'gray', wxTemps: false, tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
+const stateDefaults = { screen: 'auto', nightRed: false, cvd: false, mode: 'temps', under: 'gray', wxTemps: false, tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
-  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
+  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 };
+const S = { ...stateDefaults, ...store.get('state', {}) };
 if (S.tracks === undefined) S.tracks = S.marks !== false;   // tracks were part of My spots, routes and tracks: off there starts off here
 let harborsIn = false, boatShow = false; const boatWas = { port: S.port, speed: S.speed };   // home port and cruising speed as last saved: the two settings a person's devices share
 function boatJoin() {   // another copy of the app changed one of the two: taken in here, never undone by this copy's next save
@@ -2702,13 +2704,67 @@ const PRESETS = {
   chart: { mode: 'chart', dBand: false, dShallow: false, cur: 'off', tBand: false },
   rocks: { mode: 'gray', contrast: 1.9, chartOp: .45, dBand: false, dShallow: false, dCont: 'auto', cur: 'off', tBand: false, hard: true, struct: true, mpa: true, high: true, steep: true },
 };
-if (S.preset === 'bluefin' && S.tMin === 61 && S.tMax === 67) { S.tMin = 58; S.tMax = 68; save(); }   // a phone left on the Bluefin view keeps its saved range: move it, so the map matches the tip
+// A fish changes the saved map view. Set it aside before the first apply(), the old Bluefin
+// migration or any landing labels. The copy travels in the same state write as the current view.
+const targetIds = new Set($$('#targetSpecies [data-preset]').map(b => b.dataset.preset));
+const targetKeys = [...new Set(['under', 'temps', 'mq', ...[...targetIds].flatMap(id => Object.keys(PRESETS[id]))])];
+const targetMap = () => Object.fromEntries(targetKeys.map(k => [k, S[k] ?? null]));
+function undoTarget() {
+  const preset = S.preset, fish = { ...PRESETS[preset] }, on = targetMap(), before = S.beforeTarget || stateDefaults;
+  // Older phones kept only the final settings. With an active fish, undo exact preset values
+  // only. A coincidentally identical manual value is indistinguishable, so keep it for re-enable.
+  if (fish.dBand) {
+    fish.under = fish.mode;
+    if (!S.mq && before.mq) S.mq = before.mq;   // setPreset clears water picks even for depth views
+    if (['rockfish', 'vermilion', 'bocaccio', 'lingcod'].includes(preset) && S.dMin === 300) fish.dMin = 300;
+    if (S.dMin !== fish.dMin || S.dMax !== fish.dMax) { delete fish.dMin; delete fish.dMax; delete fish.dBand; }
+  }
+  if (fish.tBand) {
+    const oldBlue = preset === 'bluefin' && S.tMin === 61 && S.tMax === 67;
+    const matches = (a, b) => a === fish.tMin && b === fish.tMax || oldBlue && a === 61 && b === 67;
+    if (matches(S.mq?.t?.[0], S.mq?.t?.[1])) {
+      const q = { ...S.mq }; delete q.t;
+      S.mq = Object.keys(q).length ? { ...before.mq, ...q } : before.mq || null;
+    }
+    if (!matches(S.tMin, S.tMax)) { delete fish.tMin; delete fish.tMax; delete fish.tBand; }
+  }
+  for (const [k, v] of Object.entries(fish)) if (S[k] === v) S[k] = before[k];
+  if (S.mode === 'wind' && S.beforeTarget) S.temps = before.temps;   // Wind alone keeps the previous view's temperature switch
+  S.preset = null;
+  return { preset, on, off: targetMap() };
+}
+if (CFG.targetSpecies) {
+  $('#targetSpecies').hidden = false;
+  if (S.pausedTarget) {
+    const { preset, on, off } = S.pausedTarget;
+    // A newer view, manual band or water pick wins. Restoring an old tBand would overwrite mq.t in mqUI().
+    const unchanged = k => JSON.stringify(S[k] ?? null) === JSON.stringify(off[k]);
+    if (!S.preset && targetIds.has(preset) && on && off &&
+        ['mode', 'under', 'ov', 'dMin', 'dMax', 'dBand', 'dShallow', 'dCont', 'tMin', 'tMax', 'tBand', 'mq'].every(unchanged)) {
+      S.preset = preset;
+      for (const k of targetKeys) if (unchanged(k)) S[k] = on[k];
+    }
+    delete S.pausedTarget;
+  }
+} else if (targetIds.has(S.preset)) S.pausedTarget = undoTarget();
+if (S.preset === 'bluefin' && S.tMin === 61 && S.tMax === 67) {   // a phone left on the old Bluefin view, including its converted water pick
+  S.tMin = 58; S.tMax = 68;
+  if (S.mq?.t?.[0] === 61 && S.mq.t[1] === 67) S.mq = { ...S.mq, t: [58, 68] };
+  save();
+}
 // RULES-1 (Dec 24): a fish that's closed today says so as it's picked: its season words are further down the panel, out of sight, and the map had none. The app's own words, from the Plan's season check
 function shutToday(p) {
   const n = PRESET_SP[p], s = n && seasonIssue(n, new Date()); if (!s) return '';
   return `⚠️ ${n}: ${s.k !== 'closed' ? s.txt : `${NO_KEEP[n] ? '' : 'closed today. '}${s.txt.match(/^.*?\.(?= |$)/)[0]}`}`;
 }
 function setPreset(p) {
+  if (targetIds.has(p)) {
+    if (!CFG.targetSpecies) return;
+    // Remove the previous fish first. Depth presets leave currents alone and temperature
+    // presets leave the depth limits alone, so either could otherwise inherit the other's picks.
+    if (targetIds.has(S.preset)) undoTarget();
+    S.beforeTarget = targetMap();
+  } else { delete S.beforeTarget; delete S.pausedTarget; }
   ovBack = false;
   S.mq = null; Object.assign(S, PRESETS[p], { preset: p });   // a view is a whole look of its own: the picks of the last one go with it (water that matches)
   if (p === 'rocks') { loadStruct(); loadMpa(); if (map.getZoom() < 13) toast('Orange is rock. Near shore it’s the state’s seafloor map; zoom in close for the bottom texture farther out.', 4500); }

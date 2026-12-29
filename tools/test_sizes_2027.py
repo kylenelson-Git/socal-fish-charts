@@ -10,6 +10,7 @@ import re
 import sys
 
 from playwright.async_api import async_playwright
+from target_species import enable_targets
 import patient   # waits count the page's own time
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -75,6 +76,7 @@ async def open_app(b, now, zone="America/Los_Angeles", running=False, state=None
     await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(json={"features": []}, headers={"Access-Control-Allow-Origin": "*"}))
     await pg.add_init_script("""localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.ver', JSON.stringify('0.28.0'));
         if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', '%s');""" % (state or '{"port":2}'))
+    await enable_targets(pg)
     await ready(pg)
     return pg
 
