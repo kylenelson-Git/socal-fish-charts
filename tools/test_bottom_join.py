@@ -56,7 +56,7 @@ async def gray_stays(browser, base):
             for name in ("bottom3d.js", "bottomscreen.js", "bottomlayer.js"): await page.add_script_tag(url=base + name)
             await page.evaluate(T.DRAWING_FIXTURE)
             await page.evaluate("""([late, gone]) => {
-                const {data} = bottomDrawingFixture, terrain = SFCBottom3D, real = terrain.view, box = [32.63, -118.65, 32.71, -118.57]; delete window.bottomDrawingFixture;
+                const {data} = bottomDrawingFixture, terrain = SFCBottom3D, real = terrain.view, box = [32.65, -118.63, 32.69, -118.59]; delete window.bottomDrawingFixture;
                 const t = window.trial = {right: false, list: gone ? [] : [box], seen: [], n: 0};
                 data.getDepth = async () => { const a = new Int16Array(258 * 258).fill(t.right ? -2000 : -400); if (late && ++t.n === 2) { t.right = true; t.list = []; } if (gone) { const k = ++t.n; await new Promise(r => setTimeout(r, 25 * k)); t.list = k === 2 ? [box] : []; } return a; };
                 Object.defineProperty(data, 'doubt', {get: () => t.list, configurable: true, enumerable: true});
@@ -64,12 +64,13 @@ async def gray_stays(browser, base):
                 SFCBottomScreen.open({latlng: {lat: 32.67, lng: -118.61}, name: 'Trial Bank', returnFocus: document.querySelector('#markIt'), host: {openCredits() {}, showGoTo() {}, formatPosition: () => ''}, data}); }""", [case.startswith("list"), case.startswith("there")])
             await until(page, "trial.seen.length === 1")
             if case == "signal back":
-                await page.evaluate("trial.right = true; trial.list = []; trial.look({zoom: 4})"); await until(page, "trial.seen.length === 2")
-                await page.evaluate("trial.look({zoom: .5})"); await until(page, "trial.seen.length === 3")
+                await page.wait_for_timeout(300); await page.evaluate("trial.look({zoom: .1})"); await until(page, "trial.seen.length === 2")
+                await page.evaluate("trial.right = true; trial.list = []; trial.look({zoom: 4})"); await until(page, "trial.seen.length === 3")
+                await page.evaluate("trial.look({zoom: .1})"); await until(page, "trial.seen.length === 4")
             r = await page.evaluate("trial.seen"); assert r[0]["gray"] == 1, (case, r)
             if case == "signal back":
-                assert (r[1]["nm"], r[1]["gray"]) == (10, 0) and r[1]["ft"] > 1600, (case, r)
-                assert r[2]["nm"] == 40 and r[2]["ft"] < 400 and r[2]["gray"] == 1, (case, r)
+                assert (r[2]["nm"], r[2]["gray"]) == (4, 0) and r[2]["ft"] > 1600, (case, r)
+                assert r[3]["nm"] == 10 and r[3]["ft"] < 400 and r[3]["gray"] == 1, (case, r)
 
 
 async def says_whose(browser, base):
@@ -115,16 +116,15 @@ async def missing_and_closed(browser, base):
         says = "document.querySelector('#b3dStatus').textContent"
         for hole, words in ((False, "Smooth can mean no close survey"), (True, "Some depths are missing. Smooth can mean no close survey")):
             await page.evaluate("h => { trial.hole = h; trial.n = 0; trial.open(); }", hole); await until(page, "trial.n === 1")
-            await page.evaluate("trial.look({zoom: 4})"); await until(page, "trial.n === 2")
-            await page.wait_for_timeout(300); await page.evaluate("trial.look({zoom: 6})"); await until(page, says + ".includes('Smooth')"); assert await page.evaluate(says) == words, (hole, await page.evaluate(says))
-            # back out to the middle view: its depths are whole, so the line is gone and holds nothing
-            await page.evaluate("trial.hole = false; trial.look({zoom: .01})"); await until(page, "trial.n === 4"); assert await page.evaluate("[document.querySelector('#b3dStatus').hidden, document.querySelector('#b3dStatus').textContent]") == [True, ""], (hole, await page.evaluate(says))
+            await page.wait_for_timeout(300); await page.evaluate("trial.look({zoom: 2.4})"); await until(page, says + ".includes('Smooth')"); assert await page.evaluate(says) == words, (hole, await page.evaluate(says))
+            # back out to the bank: its depths are whole, so the line is gone and holds nothing
+            await page.evaluate("trial.hole = false; trial.look({zoom: .01})"); await until(page, "trial.n === 3"); assert await page.evaluate("[document.querySelector('#b3dStatus').hidden, document.querySelector('#b3dStatus').textContent]") == [True, ""], (hole, await page.evaluate(says))
             await page.locator("#b3dBack").click(); await until(page, "!document.querySelector('#b3dCanvas')")
         await page.evaluate("trial.slow = true; trial.asked = 0; trial.open(32.8368, -118.8211)"); await until(page, "trial.waiting.length"); await page.wait_for_timeout(200); first = await page.evaluate("trial.asked")
         await page.locator("#b3dBack").click(); await until(page, "!document.querySelector('#b3dScreen')")
         for _ in range(5): await page.evaluate("trial.waiting.splice(0).forEach(r => r())"); await page.wait_for_timeout(60)
         assert await page.evaluate("trial.asked") == first, (first, await page.evaluate("trial.asked"))
-        assert first == 12, first   # (of 16, at a corner of four tiles: the rest wait their turn, and must not be asked for now)
+        assert first == 12, first   # (of 25: the rest wait their turn, and must not be asked for now)
 
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -148,12 +148,12 @@ async def old_copies(browser, base):
             r = await page.evaluate("async t => { const g = await SFCDepth.get(...t); return [g[5000] === -2000, SFCDepth.surveyAt(...%s), SFCDepth.isUsgs(...t), SFCDepth.isOld(...t), SFCDepth.isSonar(...t)]; }" % at, [14, x, y])
             assert r == [blocked, "sonar", True, blocked, not blocked], (blocked, r)
             await page.evaluate("""p => { sfcT.map.setView(p, 10, {animate: false}); sfcT.short.tap(...p); }""", at); await until(page, "document.querySelector('#b3dReadout')"); await page.evaluate("document.querySelector('#b3dReadout').hidden = false")
-            await page.locator("#b3dReadout").click(); await until(page, "window.trial?.n === 1"); await page.evaluate("trial.look({zoom: 4})"); await until(page, "trial.n === 2"); await page.wait_for_timeout(300)
-            await page.evaluate("trial.look({zoom: 6})"); await until(page, "trial.close"); await page.wait_for_timeout(500)
-            r = await page.evaluate("[trial.close, trial.n, document.querySelector('#b3dSource').textContent.includes('ship sonar')]"); assert r == (["DETAIL_LOAD", 2, False] if blocked else ["shown", 3, True]), (blocked, r)
+            await page.locator("#b3dReadout").click(); await until(page, "window.trial?.n === 1"); await page.wait_for_timeout(300)
+            await page.evaluate("trial.look({zoom: 2.4})"); await until(page, "trial.close"); await page.wait_for_timeout(500)
+            r = await page.evaluate("[trial.close, trial.n, document.querySelector('#b3dSource').textContent.includes('ship sonar')]"); assert r == (["DETAIL_LOAD", 1, False] if blocked else ["shown", 2, True]), (blocked, r)
             if blocked:   # the signal comes back: the new copies take the old ones' place, and the next small zoom opens the closer look
                 await page.unroute(re.compile(r"/tiles/usgs/1[45]/")); await page.evaluate("() => { trial.close = ''; dispatchEvent(new Event('online')); }"); await until(page, f"!SFCDepth.isOld(14, {x}, {y})"); await page.wait_for_timeout(1500)
-                await page.evaluate("trial.look({zoom: 6.5})"); await until(page, "trial.close"); await page.wait_for_timeout(500); r = await page.evaluate("[trial.close, trial.n, document.querySelector('#b3dSource').textContent.includes('ship sonar')]"); assert r == ["shown", 3, True], r
+                await page.evaluate("trial.look({zoom: 2.6})"); await until(page, "trial.close"); await page.wait_for_timeout(500); r = await page.evaluate("[trial.close, trial.n, document.querySelector('#b3dSource').textContent.includes('ship sonar')]"); assert r == ["shown", 2, True], r
 
 
 async def names_age_and_back(browser, base):
@@ -173,8 +173,8 @@ async def names_age_and_back(browser, base):
             head = await page.evaluate("document.querySelector('#rdName').textContent"); assert ("My Own Rock" if name == "own" else "Trial Preset") in head, (name, head)
             await page.evaluate("document.querySelector('#b3dReadout').hidden = false"); await page.locator("#b3dReadout").click(); await until(page, "document.querySelector('#b3dCanvas')")
             titles[name] = await page.evaluate("document.querySelector('#b3dPlace').textContent")
-            seen = await page.evaluate("[...document.querySelectorAll('#b3dScreen *')].filter(e => !e.closest('#toast') && [...e.childNodes].some(n => n.nodeType === 3 && n.data.includes('My Own Rock'))).map(e => e.outerHTML.slice(0, 200))")
-            assert not seen, (name, seen)   # (the app's own "Saved" note may still be up)
+            seen = await page.evaluate("[...document.querySelectorAll('#b3dScreen *')].filter(e => !e.closest('#toast, .b3dOwn') && [...e.childNodes].some(n => n.nodeType === 3 && n.data.includes('My Own Rock'))).map(e => e.outerHTML.slice(0, 200))")
+            assert not seen, (name, seen)   # (the app's own "Saved" note may still be up, and the spot itself stands on the bottom under its name: test_bottom_bank.py)
             if name == "own": await page.locator("#b3dBack").click(); await until(page, "!document.querySelector('#b3dCanvas')")
         assert "My Own" not in titles["own"] and "N" in titles["own"] and titles["ours"] == "Trial Preset", titles
         # the chart is from today: nothing to say; five days old: said over the temperatures, not over the depths

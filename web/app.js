@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.95';
+const VERSION = '0.36.96';
 const CFG = {
   bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
   match: true,                    // water that matches (spec: Better maps than the rivals). false = nothing of it on the page
@@ -320,14 +320,14 @@ const lab = s => `${MON[+s.slice(5, 7) - 1]} ${+s.slice(8, 10)}`;
 const dmStr = (v, pos, neg, sp = ' ') => { const a = Math.abs(v); let d = Math.floor(a), m = +((a - d) * 60).toFixed(3); if (m >= 60) { d++; m = 0; }   // v0.18.4: 59.9996′ carries into the degree, never "60.000′"
   return `${d}°${sp}${m.toFixed(3).padStart(6, '0')}′${sp}${v >= 0 ? pos : neg}`; };
 const gps = ll => `${dmStr(ll.lat, 'N', 'S')} · ${dmStr(ll.lng, 'E', 'W')}`;
-const bottomFiles = {};
+const bottomFiles = {}; let no3d = false;   // (no3d: this phone can't draw it)
 function b3dFit() {   // in the short card the 3-D button waits under More where the row has no room for it: a narrow phone, one held sideways, larger text
   const b = $('#b3dReadout'), row = b && b.parentElement; if (!b) return; b.classList.remove('xb'); row.classList.remove('snug');
   const full = () => [...row.querySelectorAll('button')].some(e => e.scrollWidth > e.clientWidth || (e.offsetWidth && e.offsetWidth < 44));   // (44: what a thumb needs)
   b.classList.toggle('xb', innerWidth < 360 || full()); row.classList.toggle('snug', full());   // still no room without it: closer together, and on two lines if it must be
 }
 async function openBottom3D(latlng, name, source) {
-  const menu = source === 'menu', id = menu ? 'b3dMenu' : 'b3dReadout', button = $('#' + id); if (!CFG.bottom3d || !button || button.disabled) return;
+  const menu = source === 'menu', id = menu ? 'b3dMenu' : source === 'drift' ? 'b3dDrift' : 'b3dReadout', button = $('#' + id); if (!CFG.bottom3d || !button || button.disabled) return;
   const current = () => button.getClientRects().length && !button.closest('[inert]');
   button.disabled = true; $('#' + id + 'Retry')?.parentElement.remove();
   try {
@@ -346,13 +346,32 @@ async function openBottom3D(latlng, name, source) {
       loadAreas: async () => { if (!MPAS) await loadMpa(true); return MPAS?.areas ?? null; },
       names: {towns: PLACES?.towns, canyons: PLACES?.canyons, spots: SP.spots.filter(s => !s.private)},
       depth: {lut: FLUT, fit: RFIT, stops: RELIEF_RAMP, ticks: RELIEF_TICKS},
+      // the surface current as the map reads it now, in words; nothing on land or in a bay, where the tide moves the water
+      current: ll => {
+        const c = !bayAt(ll.lat, ll.lng) && !onLand(ll.lat, ll.lng) ? curAt(ll.lat, ll.lng) : null, d = curDesc(c); if (!d) return null;
+        const end = d.model ? curGrid(c)?.end : NaN, hour = Number.isFinite(end) ? (laDay(new Date(end)) !== laDay(new Date()) ? wkd(end) + ' ' : '') + fmtClock.format(new Date(end)) : '';
+        const source = [d.baja ? 'Navy drift model, a day’s average' : [d.model ? 'NOAA ocean model' : 'radar', d.model ? (curGrid(c)?.nowFrom === 'day' ? 'a day’s average' : hour) : curWhen(c)].filter(Boolean).join(', '),
+          c.near && `nearest reading ${Math.max(.1, c.km / 1.852).toFixed(1)} nm away`].filter(Boolean).join(', ');
+        return {u: c.u, v: c.v, kn: d.kn, words: `Surface current ${d.word === 'Slack' ? 'slack' : `${d.kn.toFixed(1)} kn ${d.way === 'none' ? 'toward ' + d.comp : `${d.word.toLowerCase()} (${d.comp})`}`}, ${source}`};
+      },
+      boat: () => {   // where the app last saw the boat, while something here is using GPS; asking never starts it
+        clockCheck(); const b = boatAt, d = b && boatDoubt(b), w = DRIFT?.place();   // (what the planner no longer goes by isn't where the boat is now, nor is where it was before the app was opened again)
+        if (w && (w.stale || !b)) return {lat: w.lat, lng: w.lng, cog: null, old: true, say: Date.now() - w.t > 60000 ? `This position is ${meAgo(w.t).replace(' ago', ' old')}.` : ''};
+        if (!b) return null; const cog = boatM?.getElement()?.dataset.cog;
+        return {lat: b.ll.lat, lng: b.ll.lng, cog: cog ? +cog : null, old: !!(b.bad || !b.sure || Date.now() - b.t > 60000), say: d ? d.say.replace(/<[^>]*>/g, '') : ''};
+      },
+      drift: () => DRIFT?.seen() ?? null,
+      own: () => S.marks === false ? [] : ownMarks().map(m => ({name: m.name, lat: m.lat, lng: m.lon})),
       temp: selected && {sample: ll => paintedAt(selected, 'temp', ll)[0], lut: SST, range, ramp: cssRamp(SST),
         day: dayIdx != null ? lab(HIST.days[dayIdx].day) : tempsLook()?.day, credit: [D?.sharpVia, 'NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP'].filter(Boolean).join(', ')} };
-    if (SFCBottomScreen.open({latlng, name, returnFocus, host, data}) && menu) optShow(false);
+    const boat = (source === 'drift' || menu && DRIFT?.on()) && data.boat();   // on a drift the tile shows what the boat is over
+    if (SFCBottomScreen.open({latlng: boat || latlng, name: boat ? '' : name, returnFocus, host, data, atBoat: !!boat})) { if (menu) optShow(false); }
+    else if (source === 'drift' && !SFCBottom3D.can()) { no3d = true; DRIFT?.show(); toast('This phone can’t draw the bottom in 3-D.'); }
   } catch (error) {
     if (['bottomlayer.js', 'bottom3d.js'].includes(error?.message)) delete bottomFiles[error.message];
     if (!current()) return;
-    (menu ? button : button.parentElement).insertAdjacentHTML('afterend', `<div><span role="status" id="${id}Status">Couldn't open the 3-D view.</span>
+    if (source === 'drift') return toast('Couldn’t open the 3-D view. Try again.');
+    button.parentElement.insertAdjacentHTML('afterend', `<div><span role="status" id="${id}Status">Couldn't open the 3-D view.</span>
       <button type="button" class="btn" id="${id}Retry">Try again</button></div>`);
     $('#' + id + 'Retry').onclick = () => button.click();
   } finally { button.disabled = false; }
@@ -3170,7 +3189,7 @@ function driftOn() {   // what drift.js needs from here
   DRIFT = window.SFCDrift ? SFCDrift.attach({ map, esc, COMPASS, locBtn, locHelp, fixTime, boatFix, boatDone, boatTrouble, wakeOn, wakeOff, toastUndo, startNav, stopNav, navHide, depthDoubt, groundfish, gea: inGroundfishArea, geas: GEA_RINGS.map(r => ({ name: 'Groundfish Exclusion Area', noTake: true, rings: [r] })), keep: k => store.set('drift', k), kept: () => store.get('drift', null),
     keepOwner: id => store.set('driftOwner', id), owner: () => store.get('driftOwner', null), say: msg => toast(msg),
     covered: e => { const n = $('#navbar'); if (!navTo || navTo.hid || e.hidden || !n.getClientRects().length) return false; const a = n.getBoundingClientRect(), b = e.getBoundingClientRect(); return b.height > 0 && a.bottom > b.top + 4 && a.top < b.bottom && a.right > b.left + 4 && a.left < b.right - 4; }, border: () => SP.boundary,
-    MEXICO: 'each person needs a Mexican fishing permit (CONAPESCA). Mexican rules apply, not California’s.', aside: rdAside, held: () => Date.now() - userMoved < 20000, busy: () => !!placing || measuring, seen: (ll, t) => { lastFix = { ll, t }; }, clock: t => fmtStamp.format(t), land: p => onLand(p.lat, p.lon),
+    MEXICO: 'each person needs a Mexican fishing permit (CONAPESCA). Mexican rules apply, not California’s.', aside: rdAside, has3d: () => !!CFG.bottom3d && !no3d, bottom3d: () => openBottom3D(map.getCenter(), '', 'drift'), held: () => Date.now() - userMoved < 20000, busy: () => !!placing || measuring, seen: (ll, t) => { lastFix = { ll, t }; }, clock: t => fmtStamp.format(t), land: p => onLand(p.lat, p.lon),
     depth: (ll, boat) => {   // { ft }, or { k, get } to load it. The app's own close-ups first, whatever the zoom. Where the boat is, NOAA is only ever asked for a wide zoom-9 tile, never one that pins it
       for (const z of [15, 14]) { const p = map.project(ll, z), x = Math.floor(p.x / 256), y = Math.floor(p.y / 256); if (!DL.usgsOf(z, x, y)) continue; const g = DL.peek(z, x, y); if (!g) { if (!ownBad.has(`${z}/${x}/${y}`)) return { k: `${z}/${x}/${y}`, get: () => DL.ownOnly(z, x, y).catch(() => { ownBad.add(`${z}/${x}/${y}`); setTimeout(() => ownBad.delete(`${z}/${x}/${y}`), 30000); }) }; continue; }
         const ft = DL.sample(g, p.x - x * 256, p.y - y * 256); if (ft != null) return { ft }; }
@@ -4301,7 +4320,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.95', ['Before you update an offline map, check the area saved on your phone and which spots fall outside it.', 'Go To shows a straight line. Check the chart for shallow water and hazards along the way.', 'When a spot and a catch share a pin, tap it to open the spot or see its catches.', 'When a fish report in your trip plan is withdrawn, make a new plan before sharing it.']],
+  const NEWS = [['0.36.96', ['See your boat live over the bottom in 3-D. During a drift, tap 3-D on the drift card: it shows the depth under the boat, up to 15 minutes of your drift ahead, and where the bottom rises or drops along it.', 'Closed waters on your drift line stay marked in red there, with the same notes as the drift planner.']],
+    ['0.36.95', ['The bottom in 3-D now opens right on your spot, with depth lines, the highest places and their depths, and your own spots. Tap it for the depth and how fast it drops.', 'It shows the surface current too: arrows with the speed, and pink on the steep sides that face it.', 'Open it from the new 3-D picture beside Relief, in Bottom’s menu.']],
     ['0.36.94', ['See the bottom in 3-D. Tap the map, then 3-D, or open Bottom’s menu. Drag to turn it, pinch to zoom.', 'Water that matches, in Layers: pick a temperature, depth, water color or nearby break. Water that fits keeps its color, the rest turns gray.', 'Plan a drift for halibut or rockfish: tap the map, then Drift, to see where wind and current should take you and the bottom you’ll cross. After 3 minutes in neutral the line corrects itself from your boat’s real drift.', 'Depths at the 14 Mile, 209, 181, 182, 43, 60 Mile and Osborn now come from ship sonar, so the banks show closer to their real shape. Small places that still don’t agree say Depth uncertain.', 'Clearer rules: a giant sea bass caught by accident goes back where it was caught, and what a boat or kayak that divers use may carry in the closed season for rockfish and sheephead.']],
     ['0.36.93', ['Baja’s temperature map now comes straight from NASA, and the looks that fill cloud gaps come from a steadier NOAA archive, so they should go missing less often.', 'Coronado Canyon’s pin is now in the canyon. It stood about 5 miles too far west. The canyon’s edges are in Mexican waters: each person needs a Mexican fishing permit.']],
     ['0.36.92', ['Our terms of use changed on December 28. Warnings can be late or missing, a lost phone can wipe your spots, friends can keep the spots you send them, and the free version will end some time after a paid one opens. Read them in Settings.', 'Delete on a catch now needs both taps on that same catch.', 'Back up everything now says when photos are missing from the file, and a restore never undoes a change made meanwhile.', 'Go To’s line starts where your boat is now, not where it was seen a minute or two ago.', 'Bait barges have a new color mark on the map.', 'After you change your harbor, an open place shows the distance from the new one, and Route here starts there.']],
@@ -4557,7 +4577,7 @@ function optsUI() {
     const on = input.checked && !input.disabled;
     b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
   });
-  $$('#botStyle button').forEach(b => { const on = b.dataset.tone === S.tone; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $$('#botStyle button[data-tone]').forEach(b => { const on = b.dataset.tone === S.tone; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#obBand b').textContent = `${Math.min(S.dMin, S.dMax)}–${Math.max(S.dMin, S.dMax)} ft`; $('#botStyle').classList.toggle('cvd', !!S.cvd);
   $('#obFit').hidden = S.tone !== 'relief'; $('#obShallow b').textContent = `${S.dShallowFt} ft`;
   { const n = nightNow(), b = $('#btnNight'); b.classList.toggle('on', n); b.setAttribute('aria-pressed', n); }
@@ -4571,9 +4591,9 @@ if (CFG.bottom3d) {
     if (!nav && step.end < history.length) history.replaceState({...history.state, bottom3d: {...step, forward: !forward}}, '');
     history.go(forward ? 1 : -1);
   });
-  const menu = Object.assign(document.createElement('button'), {type: 'button', id: 'b3dMenu', className: 'btn big', textContent: 'See the bottom in 3-D ›'});
-  menu.style.cssText = 'background:var(--sd-accent, #b84927);color:var(--sd-accent-ink, white);border:1.5px solid var(--wc-edge, var(--ink));border-radius:var(--wc-r2, 7px)';
-  $('#botBar').prepend(menu); menu.onclick = () => openBottom3D(map.getCenter(), '', 'menu');
+  const menu = Object.assign(document.createElement('button'), {type: 'button', id: 'b3dMenu', innerHTML: '<i class="bpic" aria-hidden="true"></i>3-D'});   // a tile right after Relief (Kyle, Dec 28): it opens a view, so it is never "on" like the styles beside it
+  menu.setAttribute('aria-label', 'See the bottom in 3-D'); menu.setAttribute('aria-haspopup', 'dialog');
+  $('#botStyle [data-tone=relief]').after(menu); menu.onclick = () => openBottom3D(map.getCenter(), '', 'menu');
   addEventListener('resize', b3dFit);
 }
 $('#botBar').addEventListener('click', e => { const b = e.target.closest('button[data-tone], button[data-opt]'); if (!trayOn || S.mode !== 'temps' || !b) return; const only = b.dataset.opt && $('#' + b.dataset.opt).checked; dayPick++; tempsSet(false); if (only) { e.stopPropagation(); apply(); water.redraw(); hud(); } }, true);   // picked over the temperatures: they step aside, or the choice wouldn't show (the Temps button brings them back). A switch that was on under them is only shown, never turned off unseen

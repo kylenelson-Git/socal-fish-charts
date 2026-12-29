@@ -181,12 +181,20 @@ async def menu_entry(browser, base):
         await expect(page.locator("#botBar")).to_be_visible()
         button = page.locator("#botBar #b3dMenu")
         await expect(button).to_be_visible(timeout=3000)
-        await expect(button).to_contain_text("See the bottom in 3-D")
+        await expect(button).to_have_text("3-D")
+        await expect(button).to_have_accessible_name("See the bottom in 3-D")
         assert (await button.bounding_box())["height"] >= 44
-        assert await button.evaluate("""entry =>
-            entry.parentElement.firstElementChild === entry ||
-            entry.parentElement.parentElement.firstElementChild === entry.parentElement
-        """), "the 3-D row should be the first thing in Bottom's menu"
+        # Kyle, Dec 28: "Can we add the 3-d mode to the bar here? Like to the right of relief?"
+        tiles = await page.locator("#botStyle button").evaluate_all("""all => all.map(b => {
+            const r = b.getBoundingClientRect();
+            return {name: b.textContent, top: Math.round(r.top), left: r.left, width: r.width, height: r.height};
+        })""")
+        assert [t["name"] for t in tiles][:3] == ["Relief", "3-D", "Blue"], tiles
+        assert len({t["top"] for t in tiles}) == 1, ("all six in one row at this width", tiles)
+        assert min(min(t["width"], t["height"]) for t in tiles) >= 44, tiles
+        # It opens a view, it isn't one of the map's styles: never "on", and the style stays as it was.
+        assert await button.get_attribute("aria-pressed") is None
+        assert await page.locator("#botBar").get_by_text("See the bottom in 3-D").count() == 0, "the big button gave way to the tile"
         assert not asset_names(requests), asset_names(requests)
 
 
@@ -282,7 +290,7 @@ SCREEN_FIXTURE = """
             };
             calls.views.push({canvas: new WeakRef(canvas), view: new WeakRef(view),
                 stretch: options.stretch, state, width, depths: Array.from(options.d)});
-            if (width === 40 && !wideAssets.view) {
+            if (width === 4 && !wideAssets.view) {
                 wideAssets.view = new WeakRef(view);
                 wideAssets.canvas = new WeakRef(canvas);
             }
@@ -294,13 +302,13 @@ SCREEN_FIXTURE = """
         names: calls.names = data.names.map(p => p.name),
         prepare(grid) {
             const prepared = {doubt: [], allUncertain: false};
-            if (widthNm(grid) === 40 && !wideAssets.prepared)
+            if (widthNm(grid) === 4 && !wideAssets.prepared)
                 wideAssets.prepared = new WeakRef(prepared);
             return prepared;
         },
         paint(grid, prepared, mode) {
             const image = new ImageData(3, 3);
-            if (widthNm(grid) === 40 && !wideAssets.image) wideAssets.image = new WeakRef(image);
+            if (widthNm(grid) === 4 && !wideAssets.image) wideAssets.image = new WeakRef(image);
             return {image, key: mode === 'temp'
                 ? {title: 'Water temp, Dec 25', low: '58', high: '72 °F', ramp: 'blue'}
                 : {title: 'Depth', low: '100', high: '900 ft', ramp: 'blue'}};
@@ -313,7 +321,7 @@ SCREEN_FIXTURE = """
                 pick: () => { calls.picks++; return calls.hit || {title: "Test reserve", text: "Test rule"}; },
                 free() { calls.timeline.push(["unmount", width]); },
             };
-            if (width === 40 && !wideAssets.layer) wideAssets.layer = new WeakRef(mounted);
+            if (width === 4 && !wideAssets.layer) wideAssets.layer = new WeakRef(mounted);
             return mounted;
         },
         setAreas() {}, free() {},
@@ -323,13 +331,13 @@ SCREEN_FIXTURE = """
         look: next => calls.views.at(-1).view.deref().look(next),
         retainedWideAssets: () => Object.keys(wideAssets)
             .filter(name => wideAssets[name].deref()),
-        open(name = "Trial Bank", credit = "Test thermal sensors", mapNames = null) {
+        open(name = "Trial Bank", credit = "Test thermal sensors", mapNames = null, at = {lat: 32.67, lng: -118.61}) {
             const api = window.SFCBottomScreen;
             if (typeof api?.open !== 'function') return false;
             const returnFocus = document.querySelector("#markIt");
             returnFocus.focus();
             api.open({
-                latlng: {lat: 32.67, lng: -118.61}, name, returnFocus,
+                latlng: at, name, returnFocus,
                 host: {
                     openCredits: () => {
                         calls.credits++;
@@ -403,18 +411,18 @@ async def width_and_loading(browser, base):
         await expect(page.locator("#b3dStatus")).to_have_text("Loading the bottom…")
         await page.evaluate("testBottom.release()")
         await expect(page.locator("#b3dCanvas")).to_be_visible()
-        await expect(page.locator("#b3dScale")).to_contain_text("40 nm")
+        await expect(page.locator("#b3dScale")).to_contain_text("3 nm")
         setup = await page.evaluate("""() => {
             const {gathers, views} = testBottom.calls;
             return [gathers, views.map(view => [view.stretch, view.state])];
         }""")
-        assert setup == [[{"nm": 40, "usesDepth": True}],
-                         [[6, {"turn": 30, "tilt": 34, "zoom": 1, "x": 1, "y": 1}]]], setup
+        assert setup == [[{"nm": 4, "usesDepth": True}],
+                         [[4, {"turn": 30, "tilt": 42, "zoom": 1.35, "x": 1, "y": 1}]]]   # the bank itself, not 40 nm of it, setup
 
-        await page.evaluate("testBottom.look({zoom: 2})")
-        await expect(page.locator("#b3dScale")).to_contain_text("20 nm")
-        await page.evaluate("testBottom.look({zoom: 2.5})")
-        await expect(page.locator("#b3dScale")).to_contain_text("16 nm")
+        await page.evaluate("testBottom.look({zoom: 1})")
+        await expect(page.locator("#b3dScale")).to_contain_text("4 nm")
+        await page.evaluate("testBottom.look({zoom: 1.6})")
+        await expect(page.locator("#b3dScale")).to_contain_text("2.5 nm")
         assert await page.evaluate("testBottom.calls.gathers.length") == 1
 
 async def partial_depth(browser, base):
@@ -427,7 +435,7 @@ async def partial_depth(browser, base):
 async def credits(browser, base):
     async with test_screen(browser, base) as page:
         await page.evaluate("testBottom.release()")
-        await expect(page.locator("#b3dScale")).to_have_text("Heights stretched 6 times · about 40 nm across")
+        await expect(page.locator("#b3dScale")).to_have_text("Heights stretched 4 times · about 3 nm across")
         await expect(page.locator("#b3dSource")).to_have_text("NOAA depths · not for navigation")
         await expect(page.locator("#b3dCredits")).to_have_text("All credits")
         await page.locator("#b3dCredits").click()
@@ -582,29 +590,27 @@ async def swap_resources(browser, base):
     async with test_screen(browser, base) as page:
         await page.evaluate("testBottom.release()")
         await expect(page.locator("#b3dCanvas")).to_be_visible()
-        await expect(page.locator("#b3dScale")).to_contain_text("40 nm")
+        await expect(page.locator("#b3dScale")).to_contain_text("3 nm")
         await svg_overlay(page)
-        await page.evaluate("testBottom.look({zoom: 4, turn: 72, tilt: 46, x: 0.75, y: 1.25})")
+        await page.evaluate("testBottom.look({turn: 72, tilt: 46, x: 0.75, y: 1.25})"); await page.evaluate("testBottom.look({zoom: .75})")
         # The same scale can appear before and after the automatic grid swap.
         for _ in range(100):
             if await page.evaluate("testBottom.calls.views.length === 2"):
                 break
             await asyncio.sleep(.05)
         assert await page.evaluate("testBottom.calls.views.length") == 2
-        await expect(page.locator("#b3dScale")).to_contain_text("10 nm")
-        await page.evaluate("testBottom.look({zoom: 5})")
-        await expect(page.locator("#b3dScale")).to_contain_text("2 nm")
+        await expect(page.locator("#b3dScale")).to_contain_text("5.3 nm")
         await svg_overlay(page)
         timeline = await page.evaluate("testBottom.calls.timeline")
-        assert timeline.count(["free", 40]) == timeline.count(["unmount", 40]) == 1, timeline
-        fine_view = timeline.index(["view", 10])
-        assert timeline.index(["free", 40]) < fine_view, timeline
-        assert timeline.index(["unmount", 40]) < fine_view, timeline
+        assert timeline.count(["free", 4]) == timeline.count(["unmount", 4]) == 1, timeline
+        wider = timeline.index(["view", 10])
+        assert timeline.index(["free", 4]) < wider, timeline
+        assert timeline.index(["unmount", 4]) < wider, timeline
         fine = await page.evaluate("testBottom.look()")
         assert (fine["turn"], fine["tilt"]) == (72, 46), fine
 
-        # A detached canvas can still own a drawing. Allow the close view to
-        # finish painting, then check reachability without holding wide assets.
+        # A detached canvas can still own a drawing. Allow the next view to
+        # finish painting, then check reachability without holding the first one's assets.
         await page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
         cdp = await page.context.new_cdp_session(page)
         try:
@@ -612,22 +618,30 @@ async def swap_resources(browser, base):
         finally:
             await cdp.detach()
         retained = await page.evaluate("testBottom.retainedWideAssets()")
-        assert not retained, f"wide drawing assets kept while close view drawn: {retained}"
+        assert not retained, f"the first view's drawing assets kept while the next is drawn: {retained}"
 
-        await page.evaluate("testBottom.look({zoom: 1, x: 0, y: 0})")
-        assert await page.evaluate("testBottom.calls.views.length") == 3
-        await expect(page.locator("#b3dScale")).to_contain_text("10 nm")
-        await page.evaluate("testBottom.look({zoom: 1})")
-        await expect(page.locator("#b3dScale")).to_contain_text("40 nm")
+        await page.evaluate("testBottom.look({zoom: .75})")
+        for _ in range(100):
+            if await page.evaluate("testBottom.calls.views.length === 3"): break
+            await asyncio.sleep(.05)
+        await expect(page.locator("#b3dScale")).to_contain_text("13 nm")
         await svg_overlay(page)
+        await page.evaluate("testBottom.look({zoom: 4})")
+        for _ in range(100):
+            if await page.evaluate("testBottom.calls.views.length === 4"): break
+            await asyncio.sleep(.05)
+        await page.evaluate("testBottom.look({zoom: .75})")   # the 40 nm square is still held
+        for _ in range(100):
+            if await page.evaluate("testBottom.calls.views.length === 5"): break
+            await asyncio.sleep(.05)
         result = await page.evaluate("""() => {
             const {gathers, views, reusedCanvases, timeline} = testBottom.calls;
             return {requests: gathers.map(({nm}) => nm), widths: views.map(({width}) => width),
-                sameDepths: JSON.stringify(views[0].depths) === JSON.stringify(views.at(-1).depths),
+                sameDepths: JSON.stringify(views[2].depths) === JSON.stringify(views.at(-1).depths),
                 reusedCanvases, timeline};
         }""")
-        assert result["requests"] == [40, 10], result
-        assert result["widths"] == [40, 10, 40] and result["sameDepths"], result
+        assert result["requests"] == [4, 10, 40, 10], result
+        assert result["widths"] == [4, 10, 40, 10, 40] and result["sameDepths"], result
         assert not result["reusedCanvases"], result
         timeline = result["timeline"]
         wide_again = len(timeline) - 1 - timeline[::-1].index(["view", 40])
