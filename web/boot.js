@@ -40,7 +40,7 @@
 (function () {
   'use strict';
   if (window.Capacitor || !window.requestAnimationFrame || !window.fetch) return;
-  var CODE = ['fish.js', 'home.js', 'logpage.js', 'pages.js', 'friends.js', 'native.js', 'vendor/leaflet.js', 'depth.js', 'relief.js', 'app.js'];
+  var CODE = ['fish.js', 'home.js', 'logpage.js', 'pages.js', 'friends.js', 'native.js', 'vendor/leaflet.js', 'depth.js', 'relief.js', 'drift.js', 'app.js'];
   requestAnimationFrame(function () { requestAnimationFrame(function () {
     if (window.sfcChart !== undefined) return;   // app.js is already running
     try {

@@ -17,13 +17,13 @@ USER, PW = "kuser", "s3cret-pw"
 LAND = np.zeros((M.NY, M.NX), bool); LAND[-60:, -90:] = True   # the northeast corner
 
 def temps(d): return 14.0 + int(d[8:10]) / 10 + np.linspace(2, 0, M.NY)[:, None] + np.linspace(0, 1, M.NX)[None, :]   # C, south row first
-def nc(path, d, unit="kelvin", flip=False, shift=0, wrong_day=False, hot=False, tip=0, cool=0, empty=False, holes=0, floats=False, whole=False):
+def nc(path, d, unit="kelvin", flip=False, shift=0, wrong_day=False, hot=False, tip=0, cool=0, empty=False, holes=0, floats=False, whole=False, swap=False):
     with h5py.File(path, "w") as f:
         la = -89.99 + .01 * np.arange(M.I0, M.I1 + 1, 1 if whole else 2); lo = -179.99 + .01 * np.arange(M.J0, M.J1 + 1, 2) + shift
         f["lat"] = (la[::-1] if flip else la).astype("f4"); f["lon"] = lo.astype("f4")
         t = dt.datetime.fromisoformat(d.replace("Z", "+00:00")) - dt.timedelta(days=wrong_day)
         f["time"] = np.array([(t - dt.datetime(1981, 1, 1, tzinfo=dt.timezone.utc)).total_seconds()], "i4"); f["time"].attrs["units"] = "seconds since 1981-01-01 00:00:00 UTC"
-        c = temps(d) + (40 if hot else 0) - cool; c[:, :8] += tip; raw = np.rint((c + 273.15 - 298.15) / .001).astype("i2"); raw[LAND | empty] = -32768; raw[:, :int(holes * M.NX)] = -32768
+        c = temps(d) + (40 if hot else 0) - cool; c[:, :8] += tip; raw = np.rint((c + 273.15 - 298.15) / .001).astype("i2"); raw[LAND | empty] = -32768; raw[:, :int(holes * M.NX)] = -32768; raw = raw.T if swap else raw
         s = f.create_dataset("analysed_sst", data=raw[None].astype("f4") if floats else raw[None], compression="gzip")
         s.attrs.update(units=unit, scale_factor=np.array([.001]), add_offset=np.array([298.15]), _FillValue=np.array([-32768], "i2"))
 
@@ -37,7 +37,7 @@ class Nasa:
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(u).query); assert q["short_name"] == ["MUR-JPL-L4-GLOB-v4.1"], q
             names = [f"{day(n)[:10].replace('-', '')}090000-JPL-L4_GHRSST-SSTfnd-MUR-GLOB-v02.0-fv04.1" for n in s.days]
             return io.BytesIO(json.dumps({"items": [{"umm": {"GranuleUR": g, "ProviderDates": [{"Type": "Update", "Date": "2026-12-24T08:52:13Z"}],
-                "RelatedUrls": [{"URL": "https://archive.podaac.earthdata.nasa.gov/x/" + g + ".nc"}, {"URL": "https://opendap.earthdata.nasa.gov/collections/C1/granules/" + g}]}} for g in names]}).encode())
+                "RelatedUrls": [{"Type": "no address"}, "?", {"URL": None}, {"URL": "https://archive.podaac.earthdata.nasa.gov/x/" + g + ".nc"}, {"URL": "https://opendap.earthdata.nasa.gov/collections/C1/granules/" + g}]}} for g in names]}).encode())
         if h == "urs.earthdata.nasa.gov": return io.BytesIO(b'{"access_token":"tok123"}')
         if any(day(k)[:10].replace("-", "") + "09" in u for k in s.lost): raise urllib.error.HTTPError(u, 500, "x", {}, None)
         d = re.search(r"/(\d{4})(\d\d)(\d\d)090000", u); d = f"{d[1]}-{d[2]}-{d[3]}T09:00:00Z"; nc("x.nc4", d, **s.kw(d)); return io.BytesIO(open("x.nc4", "rb").read())
@@ -113,6 +113,7 @@ refused("Celsius labeled", Nasa(kw=lambda d: {"unit": "celsius"}), "packed kelvi
 refused("already unpacked", Nasa(kw=lambda d: {"floats": True}), "packed kelvin")
 refused("grid upside down", Nasa(kw=lambda d: {"flip": True}), "grid")
 refused("a grid one cell east", Nasa(kw=lambda d: {"shift": .01}), "grid")
+refused("rows and columns swapped", Nasa(kw=lambda d: {"swap": True}), "wrong size")
 refused("every cell, not every second", Nasa(kw=lambda d: {"whole": True}), "wrong size")
 refused("another day's file", Nasa(kw=lambda d: {"wrong_day": True}), "another day")
 refused("impossible temperatures", Nasa(kw=lambda d: {"hot": True}), "out of range")

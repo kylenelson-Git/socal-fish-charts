@@ -82,16 +82,16 @@
    "note": "Added Dec 11, 2026 with v0.25.0, replaced the same evening with v0.26.0's and v0.26.1's (outfall positions): the committed web/data/pipes.json (pipeline/static_layers.py pipes), not from the 21:41 UTC capture"
   },
   "places.json": {
-   "bytes": 4297,
-   "sha256": "1eec10755a441acce266e1471f3e9277ec287fcd22fd8f239a1cde3cd3076733"
+   "bytes": 4296,
+   "sha256": "caece8d154c1b442abe211d7921937aa5cca077e9e750d8e2e7670a137f175bf"
   },
   "rock.json": {
    "bytes": 82767,
    "sha256": "7400319d8dc141d6efcf09edb26d67d5cb71a32da05d7dbf237dd958003c3876"
   },
   "spots.json": {
-   "bytes": 17219,
-   "sha256": "6e53dfa2e8b9dfc602bcd9fe3cfe50854a5b02b889d2914f4bbe43468c0c70e3"
+   "bytes": 17253,
+   "sha256": "5d771de21ad0a423f23478c038a38bbdb0794435e66d98d5ba907a0bf7675db0"
   },
   "status.json": {
    "bytes": 2367,
@@ -106,8 +106,8 @@
    "sha256": "6635e0facadc0c1c160d727d565c63dfcc8c74168496089ae0a20add04ebfd19"
   },
   "usgs.json": {
-   "bytes": 36142,
-   "sha256": "6143a4f489c455fd8cbe57cb3b9deb1ac1b7e585ff322a0a2865ef759be71132"
+   "bytes": 49033,
+   "sha256": "6954ab5c4c2a2771383caac61fd764cff197cae2d9251592085f0753fa864a05"
   },
   "wind.json": {
    "bytes": 791947,
