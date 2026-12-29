@@ -19,15 +19,19 @@ def release(f, n):
     """One of the app's files as release n would have it: its own numbers, and a mark that says which release it is from."""
     t = read(f)
     if f == 'sw.js': t = re.sub(r'^const SUMS = \{.*\};$', 'const SUMS = {};', t, flags=re.M)   # (the packed code can carry the real files' checksums; these files are marked)
+    if f == 'sw.js': t = SEEN + t   # (for open_)
     if f == 'sw.js': return re.sub(r"const APP = '[\d.]+'", f"const APP = '0.{n}.0'", re.sub(r'sfc-shell-v\d+', f'sfc-shell-v{n}', t)).replace('CALM = 8000', 'CALM = 1500').encode()   # (the check that waits for a quiet moment waits less here)
     if f == 'app.js':   # (the app registers its worker only over https; this server has none)
         t, a = re.subn(r"""(\bVERSION ?= ?["'])[\d.]+""", rf'\g<1>0.{n}.0', t, count=1); t, b = re.subn(r"""location\.protocol ?=== ?["']https:["']""", 'true', t); assert a and b, (a, b)
     return (t + (f'<!--REL:{n}-->' if f.endswith('.html') else f'\n/*REL:{n}*/')).encode()
 
 
+SEEN = "self.addEventListener('fetch', e => { if (e.request.mode === 'navigate') setTimeout(() => fetch('still-here').catch(() => {}), 1000); });\n"   # a worker that was asked for the page, and is alive a second later
+
+
 class Site:
     def __init__(s):
-        s.n = 900; s.age = 0; s.rule = lambda p: None; s.log = []; s.files = {}; s.stop = False
+        s.n = 900; s.age = 0; s.rule = lambda p: None; s.log = []; s.alive = 0; s.files = {}; s.stop = False
         class H(http.server.BaseHTTPRequestHandler):
             protocol_version = 'HTTP/1.1'
             def log_message(h, *a): pass
@@ -45,7 +49,9 @@ class Site:
             return s.files[p, n]
         f = os.path.join(WEB, p); return open(f, 'rb').read() if os.path.isfile(f) else None
     def answer(s, h):
-        p = urllib.parse.unquote(urllib.parse.urlsplit(h.path).path).lstrip('/') or 'index.html'; m = s.rule(p); s.log.append(p if h.command == 'GET' else 'HEAD ' + p)
+        p = urllib.parse.unquote(urllib.parse.urlsplit(h.path).path).lstrip('/') or 'index.html'
+        if p == 'still-here': s.alive += 1; h.send_response(204); h.end_headers(); return   # (see SEEN)
+        m = s.rule(p); s.log.append(p if h.command == 'GET' else 'HEAD ' + p)
         if m == 'down': h.close_connection = True; h.connection.close(); return
         b, ct = s.body(p, m if isinstance(m, int) else s.n), 'text/javascript' if p.endswith('.js') else mimetypes.guess_type(p)[0] or 'application/octet-stream'
         code = 200 if b is not None else 404
@@ -85,7 +91,7 @@ async def main():
             end = time.time() + s
             while time.time() < end:
                 try:
-                    if await pg.evaluate(js): return True
+                    if await asyncio.wait_for(pg.evaluate(js), max(1, end - time.time())): return True   # (a page that never opened answers nothing at all)
                 except Exception: pass   # (a reload in between)
                 await asyncio.sleep(.15)
             return False
@@ -93,11 +99,17 @@ async def main():
             s = Site(); ctx = await b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
             await ctx.add_init_script("try { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.tipsSeen', '1'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', JSON.stringify({ port: 0 })); } catch (e) {}")
             return s, ctx
-        async def open_(s, ctx, ready=20):
+        # Chrome can lose an opening that comes in the second between a new worker's skipWaiting() and its takeover: it starts the old worker again, asks it for the page and stops it some
+        # 20 ms later, before it can answer. Nobody else is asked, and the page stays empty for good (seen step by step Dec 28, 2026: 1 in 8 when aimed at that second, about 1 in 100 here).
+        # Only that is opened once more. A worker that was asked, is still there a second later and hasn't answered is the app's fault, and fails.
+        async def open_(s, ctx, ready=20, again=True):
             pg = await ctx.new_page(); pg.errs = []; pg.navs = []
             pg.on('pageerror', lambda e: pg.errs.append(str(e)[:200])); pg.on('domcontentloaded', lambda f: pg.navs.append(1))
+            was = s.alive
             try: await pg.goto(s.base, wait_until='commit', timeout=15000)
-            except Exception as e: pg.errs.append(str(e)[:100])
+            except Exception as e:
+                pg.errs.append(str(e)[:100])
+                if again and 'Timeout' in str(e) and was == s.alive: print("NOTE the test's browser lost an opening: it stopped the worker it had just asked for the page. Opened again.", flush=True); await asyncio.wait_for(pg.close(), 20); return await open_(s, ctx, ready, False)
             pg.up = await until(pg, READY, ready) if ready else None
             return pg
         async def used():   # a phone that has opened release 900 and has it whole
@@ -196,7 +208,7 @@ async def main():
         check("o7_the_version_in_sw_js_is_the_version_in_app_js", a and a.group(1) == v.group(1), [a and a.group(1), v.group(1)])
         async def part(k):
             t = time.time()
-            try: await parts[k]()
+            try: await asyncio.wait_for(parts[k](), 400)   # (a page that never opened answers nothing: said here, not by the runner's limit)
             except Exception as e: check(f"{k}_ran_to_the_end", False, f"{type(e).__name__}: {str(e)[:300]}")
             print(f"  ({k}: {time.time() - t:.0f} s)", flush=True)
         for ks in (('update', 'repair'), ('page',), ('data',), ('first', 'iphone')): await asyncio.gather(*[part(k) for k in ks if not ONLY or k in ONLY])   # (each phone has its own server; the two with nothing timed run side by side)
