@@ -3632,12 +3632,31 @@ function boatCourse(fix, speed, course) {
     if (kn < .8 || kn > 60) return null;
     speed ??= kn; course ??= bearing(prev.ll, fix.ll);
   }
-  return speed >= .8 && speed <= 60 && course >= 0 && course < 360 ? Math.round(course) % 360 : null;
+  if (!(speed >= .8 && speed <= 60 && course >= 0 && course < 360)) return null;
+  fix.kn = speed; return Math.round(course) % 360;
+}
+// The line ahead of the boat (Kyle, Dec 29: like Navionics' own). Under way in Go To or while a track records, a thin red line runs from the arrow to the edge of the map, the way the
+// boat is moving. It shows from 2 knots and goes below 1.5, so it doesn't blink at trolling speed or swing about on a drift. A phone that gives no direction for a moment, or none at
+// all, keeps the last one measured for 10 seconds. Nothing new from the GPS for as long, or a position the arrow itself doubts, and the line goes: it only ever says how the boat moves now.
+const WAY_HOLD = 10000;
+let wayAt = null, wayOn = false, wayL = null;   // wayAt: { cog, t } the last direction measured; wayOn: fast enough for the line; wayL: its white edge and the line itself
+function wayLearn(fix, speed) {   // each new position; speed: what the GPS itself gave, or null
+  if (fix.course != null) { wayAt = { cog: fix.course, t: fix.t }; wayOn = fix.kn >= (wayOn ? 1.5 : 2); }
+  else if (speed != null && (speed < 1.5 || speed > 60)) wayOn = false;
+}
+function wayPaint(sure) {   // sure: Go To or a track is on, and the arrow isn't in doubt
+  const now = Date.now(); if (!sure || wayOn && (now - boatAt.t > WAY_HOLD || now - wayAt.t > WAY_HOLD)) wayOn = false;
+  if (!wayOn) { if (wayL) for (const l of wayL) map.removeLayer(l); wayL = null; return; }
+  const from = map.project(boatAt.ll, 12), a = wayAt.cog * Math.PI / 180, ends = [boatAt.ll, map.unproject(from.add([Math.sin(a) * 2e5, -Math.cos(a) * 2e5]), 12)];   // (past the edge of any screen, even zoomed all the way out)
+  if (wayL) { if (!wayL[1].getLatLngs().every((p, i) => p.equals(ends[i], 1e-9))) for (const l of wayL) l.setLatLngs(ends); return; }
+  wayL = [['#fff', 5, .85], ['#e8112d', 2.5, 1]].map(([color, weight, opacity]) => L.polyline(ends, { pane: 'trk', color, weight, opacity, interactive: false }).addTo(map));
+  wayL[1].bringToBack(); wayL[0].bringToBack();   // under the pink course, so on course both can be seen
 }
 function boatPaint() {
   const e = boatM && boatM.getElement(); if (!e || !boatAt) return;
   const guiding = !!(navTo || rec), unsure = guiding && (!boatAt.sure || !!boatAt.bad || boatAhead(boatAt) || Date.now() - boatAt.t > 60000 || boatAt.acc > 100);
   const cog = guiding ? (unsure ? null : boatAt.course) : boatAt.normal;
+  wayPaint(guiding && !unsure);
   if (!guiding) boatWay = 0;
   else if (cog != null) boatWay = cog;
   e.classList.toggle('guiding', guiding); e.classList.toggle('uncertain', unsure);
@@ -3655,7 +3674,7 @@ function boatFix(who, ll, acc, sog = null, cog = null, follow = false, t = Date.
   if ((navTo || rec) && boatReject(t, acc)) return;
   if (!b || !same && (sure ? !b.sure || boatAhead(b) || t >= b.t && !boatAhead({ t }) : t > b.t && map.distance(b.ll, ll) > 1)) boatAt = { ll: L.latLng(ll), acc, t, sure, bad: '' };
   else if (boatM && !same) return;   // an older position (Go To draws its own again): the boat stays where the newest one put it, so what's drawn is always what a tap copies
-  if (!same) boatAt.course = boatCourse(boatAt, sog, cog);
+  if (!same) { boatAt.course = boatCourse(boatAt, sog, cog); wayLearn(boatAt, sog); }
   if ((sog == null || cog == null) && boatPrev) { const dts = (Date.now() - boatPrev.t) / 1000, d = map.distance(boatPrev.ll, ll);   // work it out from the last fix
     if (dts > 1 && d > 6) { if (sog == null) sog = d / dts * 1.94384; if (cog == null) cog = bearing(boatPrev.ll, ll); } }
   if (!boatPrev || map.distance(boatPrev.ll, ll) > 6 || Date.now() - boatPrev.t > 20000) boatPrev = { ll, t: Date.now() };
@@ -3681,7 +3700,7 @@ function boatKeep(ll) {
   map.panBy([p.x + m.left - mid, y - (end - top > 48 ? (top + end) / 2 : m.top + size.y / 2)], { animate: true });
 }
 function boatDone(who) {
-  boatUsers.delete(who); if (boatUsers.size) { boatPaint(); return; } boatWay = 0; boatRef = null;
+  boatUsers.delete(who); if (boatUsers.size) { boatPaint(); return; } boatWay = 0; boatRef = null; wayPaint(false);
   for (const l of [boatM, boatAcc]) if (l) map.removeLayer(l); boatM = boatAcc = boatPrev = boatAt = null;
 }
 function boatTrouble(bad) {   // the GPS answered with an error: the position on the map and on the card is no longer where the boat is now, until a new one comes
@@ -11045,7 +11064,7 @@ map.on('moveend', () => { if (S.blocks && BLOCKS) drawBlocks(); });
 $('#lBlocks').onchange = e => { S.blocks = e.target.checked; apply(); if (S.blocks) loadBlocks().then(drawBlocks); };
 
 // ---------- go-to navigation: bearing, distance and ETA to any spot, from the phone's GPS ----------
-let navTo = store.get('navTo', null), navWatch = null, navFix = null, navLine = null, navTarget = null, navMe = null, navHead = null, navArrived = false, navFitted = false, navDenied = false, navLost = false, navTick = null, navOld = null;   // navOld: the first of this watch's positions that came just as late as each other ({ t: its stamp, lag }). navTo.soft: the line's start came from a position that looked old, and the next sure one replaces it
+let navTo = store.get('navTo', null), navWatch = null, navFix = null, navLine = null, navTarget = null, navMe = null, navArrived = false, navFitted = false, navDenied = false, navLost = false, navTick = null, navOld = null;   // navOld: the first of this watch's positions that came just as late as each other ({ t: its stamp, lag }). navTo.soft: the line's start came from a position that looked old, and the next sure one replaces it
 let navLostAt = 0;
 function navSignalLost(off, track = false, rejected = 0) {
   // Freeze the newest real measurement at loss. Track may get the next fix first.
@@ -11093,7 +11112,7 @@ addEventListener('keydown', e => { const a = $('#navAsk'); if (e.key !== 'Escape
 function stopNav() {
   navTo = null; navFix = null; navDenied = navLost = false; store.set('navTo', null);
   if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; }
-  for (const l of [navLine, navTarget, navMe, navHead]) if (l) map.removeLayer(l); navLine = navTarget = navMe = navHead = null; boatDone('nav');
+  for (const l of [navLine, navTarget, navMe]) if (l) map.removeLayer(l); navLine = navTarget = navMe = null; boatDone('nav');
   navShow(); wakeOff();
 }
 // Full map (Kyle, Dec 23: "totally hide that so I can see the whole map and use the map as normal"): the panel goes, the course line, the target and the boat stay.
@@ -11128,7 +11147,6 @@ function navBackSay() {   // the button's words: the distance left, or in yellow
   if (!!bad !== was) navSaid(bad ? `Go To: ${bad.aloud}.` : 'Go To: GPS is back.');   // once each way, not at every change of distance
 }
 function navQuiet() {
-  if (navHead) { map.removeLayer(navHead); navHead = null; }
   // Dismiss only this arrival, never a later warning or Undo.
   if (navArrived && navArrived === toast.h) $('#toast').hidden = true;
 }
@@ -11222,9 +11240,6 @@ function navHud(msg) {
     : `${Math.abs(rel) < 5 ? `${icon('ok')} On course` : `Steer <b>${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right →' : '← left'}</b>`} · course ${brg3(navFix.cog)}° · ${navFix.sog.toFixed(1)} kn`;
   if (navLine) navLine.setLatLngs([from, T]); else navLine = L.polyline([from, T], { pane: 'trk', color: '#ff00c8', weight: 4, dashArray: '9 7', interactive: false }).addTo(map);
   boatFix('nav', from, navFix.acc, navFix.rawSpeed, navFix.rawHeading, false, navFix.t, !navFix.seen);
-  if (!doubt && moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
-    if (navHead) navHead.setLatLngs([from, ahead]); else navHead = L.polyline([from, ahead], { pane: 'trk', color: '#e8112d', weight: 4, interactive: false }).addTo(map); }
-  else if (navHead) { map.removeLayer(navHead); navHead = null; }
   if (!navFitted && !map._animatingZoom) { navFitted = true; if (!(navHid() && userMoved)) navFrame(L.latLngBounds([from, T])); }   // (a map still zooming ignores a move: the next position tries again)
   if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt()) { toast(`🎯 You’re at ${navSay()}.`, 6000); navArrived = toast.h; try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
