@@ -94,7 +94,7 @@ async def scenario(ctx, base, files, initial, race):
     await ctx.add_init_script(INIT)
     ctx.set_default_timeout(12000)
     await reader.clock.set_fixed_time(FIX)
-    if race:
+    if race == 'during':
         writer = await ctx.new_page()
         await open_app(writer)
         await writer.tap("#mapTile")
@@ -110,11 +110,26 @@ async def scenario(ctx, base, files, initial, race):
     stamp = await reader.evaluate("sfcT.plan.stamp()")
     armed = True  # Half day starts calculation without a second tap on Make.
     try:
-        await reader.tap("#planTrip [data-trip=half]")
+        if race == 'before':
+            pre = await reader.evaluate("""() => {
+                const frame=document.createElement('iframe')
+                document.body.appendChild(frame)
+                const peer=frame.contentWindow.localStorage, state=JSON.parse(peer.getItem('sfc.state'))
+                if (state.speed!==40 || sfcT.S.speed!==40) throw Error('bad seed')
+                peer.setItem('sfc.state',JSON.stringify({...state,speed:10}))
+                const before = [sfcT.S.speed,window.speedReceived]
+                document.querySelector('#planTrip [data-trip=half]').click()
+                return before
+            }""")
+            assert pre == [40, False], pre
+        else:
+            await reader.tap("#planTrip [data-trip=half]")
         await asyncio.wait_for(held.wait(), 12)
         assert "Working it out" in await reader.inner_text("#planOut")
-        assert await reader.input_value("#planRange") == str(initial // 2)
-        if race:
+        assert await reader.input_value("#planRange") == str(5 if race == "before" else initial // 2)
+        if race == "before":
+            await reader.wait_for_function("()=>speedReceived && sfcT.S.speed===10")
+        if race == "during":
             await field.fill("10")
             await field.blur()
             await reader.wait_for_function("""()=>speedReceived && sfcT.S.speed===10 &&
@@ -151,7 +166,7 @@ async def main(base):
             "--disable-component-update", "--disable-sync", "--host-resolver-rules=MAP * ~NOTFOUND",
             "--proxy-server=http://127.0.0.1:1", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"])
         try:
-            for kn, race in [(40, False), (10, False), (40, True)]:
+            for kn, race in [(40, False), (10, False), (40, "during"), (40, "before")]:
                 state = dict(port=0, screen="day", mode="temps", under="chart", speed=kn,
                              planTrip="half", planRange=kn//2, planFish="Yellowtail", planBay=False, planSmall=False)
                 seed = dict(test=1, ver="9.9.9", tipsSeen=1, portSet=1, state=state)
