@@ -261,6 +261,38 @@ async def season_rollover(b):
             await pg.context.close()
 
 
+    # Touch before a timer, wake or Share refresh can replace the old controls.
+    for attr in ("spot", "bk"):
+        pg = await open_app(b, start, alerts=gale(start, ["PZZ740", "PZZ745", "PZZ750", "PZZ655"]))
+        try:
+            await pg.evaluate("document.querySelector('#planDays button').click()")
+            await run(pg, choose("Rockfish"))
+            await pg.clock.set_fixed_time(midnight - dt.timedelta(seconds=1))
+            await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            armed = await pg.evaluate("""attr => {
+              window.__oldPlace = document.querySelector('#planOut [data-plan-' + attr + ']');
+              return !!window.__oldPlace && document.querySelector('#readout').hidden
+                && !document.querySelector('#planShare').disabled;
+            }""", attr)
+            check(f"Dec 31 has an active {attr} control", armed)
+            await pg.clock.set_fixed_time(midnight)
+            state = await pg.evaluate("""() => {
+              const old = window.__oldPlace, wasHere = !!old?.isConnected;
+              old?.click();
+              const panel = document.querySelector('#planOut');
+              return { wasHere, mapOpen: !document.querySelector('#readout').hidden,
+                places: panel.querySelectorAll('[data-plan-spot],[data-plan-bk],[data-plan-skip]').length,
+                closed: panel.querySelector('.planseason')?.innerText || '',
+                disabled: !!panel.querySelector('#planShare:disabled'),
+                gale: panel.innerText.includes('Gale Warning') };
+            }""")
+            check(f"{attr} tap before midnight refresh keeps closure and Gale instead of opening map",
+                  state["wasHere"] and not state["mapOpen"] and not state["places"] and state["disabled"]
+                  and "closed" in state["closed"].lower() and state["gale"], state)
+        finally:
+            await pg.context.close()
+
+
 async def overnight(b):
     """Back after midnight on the day the season closes: the plan goes by the return, not just the start."""
     pg = await open_app(b, dt.datetime(2026, 12, 31, 17, tzinfo=UTC))

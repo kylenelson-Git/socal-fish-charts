@@ -7256,9 +7256,15 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     }
   }
   if (held) { const was = $('#planOut').querySelector(held), at = was && drawn(was) ? was : on.matches('summary, [data-plan-spot], [data-plan-bk], [data-plan-skip]') ? $('#planOut summary') : null; if (at) at.focus({ preventScroll: true }); }   // folded away by a gale: the first row there is
-  $$('[data-plan-bk]').forEach(b => b.onclick = () => { const x = ((P.backups || []).find(q => q.k === b.dataset.planBk) || {}).s; if (!x) return; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
-  $$('[data-plan-spot]').forEach(b => b.onclick = () => { const x = P.spots[+b.dataset.planSpot]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
-  $$('[data-plan-skip]').forEach(b => b.onclick = () => { const x = P.skipped[+b.dataset.planSkip]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
+  $$('[data-plan-bk], [data-plan-spot], [data-plan-skip]').forEach(b => b.onclick = () => {
+    if (!b.isConnected || lastPlan !== P) return;
+    if (planClosedToday(P)) { refreshPlanWarnings(); return; }   // a tap can beat the midnight timer
+    const { planBk, planSpot, planSkip } = b.dataset;
+    const x = planBk != null ? P.backups?.find(q => q.k === planBk)?.s
+      : planSpot != null ? P.spots[+planSpot] : P.skipped[+planSkip];
+    if (!x) return;
+    setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot);
+  });
   $('#planChange').onclick = openPlanForm;
   if ($('#planAgain')) $('#planAgain').onclick = () => makeAndShow();
   if (wxOn) $('#planWxBtn').onclick = () => { setSheet('closed'); windAt(P.from); };
