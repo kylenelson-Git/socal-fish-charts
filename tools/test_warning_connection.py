@@ -292,10 +292,38 @@ async def refreshed_waves(ctx):
     check("reopened Wind uses the new waves", tap and "seas 7.0 ft" in tap and "12:00 PM" in tap, tap)
 
 
+async def clock_swap(ctx):
+    # A later wind reading comes into range while the older wave expires.
+    # There's still exactly one unusable field. Nothing new has downloaded.
+    p = await phone(ctx)
+    buoy = dict(lat=32.74, lon=-117.27, id="test", name="Test buoy",
+                windKn=8, windDir=45, windT="2026-12-11T19:12Z",
+                waveFt=4, waveS=9, waveT="2026-12-11T07:01Z")
+    await p.clock.set_system_time(sim.NOW.replace(hour=19, minute=0))
+    await p.evaluate("b=>sfcT.sampleWind([], [b])", buoy)
+
+    async def visible_at(minute):
+        await p.clock.set_system_time(sim.NOW.replace(hour=19, minute=minute))
+        return await p.evaluate("""()=>{
+            document.dispatchEvent(new Event('visibilitychange'));
+            const marker = document.querySelector('.wxm');
+            return [marker?.querySelector('b')?.textContent, marker?.querySelector('i')?.textContent,
+                    sfcT.tapWind()];
+        }""")
+
+    wind, wave, tap = await visible_at(0)
+    check("future wind leaves the wave alone", not wind and wave and "seas 4.0 ft" in tap, (wind, wave, tap))
+    wind, wave, tap = await visible_at(3)
+    check("resume swaps expired wave for eligible wind", wind and "8" in wind and not wave and
+          "8 kn" in tap and "seas" not in tap, (wind, wave, tap))
+    wind, wave, tap = await visible_at(0)
+    check("clock correction restores the wave alone", not wind and wave and "seas 4.0 ft" in tap, (wind, wave, tap))
+
+
 async def main():
     async with async_playwright() as pw:
         b = await pw.chromium.launch()
-        for case in (connection, poll, active, late, reopen, mexico, waves, refreshed_waves):
+        for case in (connection, poll, active, late, reopen, mexico, waves, refreshed_waves, clock_swap):
             ctx = await b.new_context(service_workers="block",timezone_id="America/Los_Angeles",
                                       viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
             await ctx.route("**/*", sim.route)

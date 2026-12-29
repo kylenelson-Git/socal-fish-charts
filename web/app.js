@@ -13396,8 +13396,14 @@ $$('[data-refresh]').forEach(b => b.onclick = () => refreshAll());
 let hourWas = '', hourDay = '';
 function hourTurn() {
   if (wxTurn()) wxUI();
-  const now = Date.now(), old = NOW ? NOW.stations.reduce((n, s) => n + ['windT', 'waveT', 'waterT'].filter(k => s[k] && obsAgeH(s[k]) > 12).length, 0) : 0, gone = LIVE.filter(o => !liveOk(o)).length;
-  const sig = [Math.floor(now / 36e5), old, gone].join(' '), day = laDay(new Date(now));
+  // One field can expire just as a future reading comes into range. Remember
+  // which readings are usable, not just how many, across a sleep or clock change.
+  const now = Date.now(), day = laDay(new Date(now));
+  const stations = NOW ? NOW.stations.map(s =>
+    (obsAgeH(s.windT) <= 12 ? 1 : 0) + (obsAgeH(s.waveT) <= 12 ? 2 : 0) + (obsAgeH(s.waterT) <= 12 ? 4 : 0)
+  ).join('') : '';
+  const live = LIVE.map(o => liveOk(o) ? '1' : '0').join('');
+  const sig = [Math.floor(now / 36e5), displayedRequest, stations, liveAt, live].join(' ');
   if (sig !== hourWas || fcClockDue(now)) {
     const p = harborPoint(3), f = p && fcSaved(`fc.${p.lat},${p.lng}`);
     if (f) renderForecast(f, fcStale || nwsPaused());
