@@ -26,9 +26,15 @@ def check(name, ok, info=''):
 
 COUNT_HOSTS = re.compile(r'(sandiegofishreports|socalfishreports|fishreports|sportfishingreport|976-tuna)\.', re.I)
 OLD = json.load(open(os.path.join(ROOT, 'tools', 'fixtures', 'data-2026-12-11', 'landings.json'), encoding='utf-8'))
+# Keep the public test fleet invented, and retain the cases used by the planner and map.
+sample = OLD["trips"]
+check("all 42 trips use sample boats", len(sample) == 42 and all(re.fullmatch(r"Sample Vessel [0-9]{2}", row["b"]) for row in sample))
+check("multiple landings, a missing trip day and both offshore and inshore species",
+      len({r["l"] for r in sample}) > 1 and any(len({r["d"] for r in sample if r["l"] == l["id"]}) == 2 for l in OLD["landings"])
+      and {"Yellowfin tuna", "White seabass"}.issubset({f[0] for r in sample for f in r["f"]}))
 OLD['built'] = '2026-12-01T19:42:09+00:00'     # two weeks old: a pause outlasts every age limit
 PAGE = ('<html><head><title>Fish Counts for December 14, 2026</title></head><body><h1>Fish Counts for December 14, 2026</h1><table>'
-        '<tr><td><a href="/charter_boats/x">Daily Double</a> <a href="/landings/hm">H&amp;M Landing</a> San Diego, CA</td>'
+        '<tr><td><a href="/charter_boats/x">Sample 02</a> <a href="/landings/hm">H&amp;M Landing</a> San Diego, CA</td>'
         '<td>1/2 Day AM 30 Anglers</td><td>12 Calico Bass, 40 Calico Bass Released</td></tr></table></body></html>')
 
 
@@ -85,8 +91,22 @@ def run(env, live, argv=(), misses=0, last=None, asked_before=None, now=None):
     return asked, body, log.getvalue(), code
 
 
+less_ = lambda d: {k: v if not isinstance(v, list) else len(v) for k, v in d.items()}
 site = lambda asked: [u for u in asked if COUNT_HOSTS.search(u)]
 
+# ---- off, as shipped: no counts go out (KEEP_LAST in landings.py is False), and no copy of them is kept
+check('as shipped, "off" keeps no counts up', getattr(landings, 'KEEP_LAST', None) is False)
+EMPTY = {'v': 1, 'srcs': [], 'ports': [], 'landings': [], 'trips': [], 'paused': True}
+for nm, live, last in (('the last counts are live', copy.deepcopy(OLD), None), ('they are live and marked paused, and a copy was kept', dict(copy.deepcopy(OLD), paused=True), dict(copy.deepcopy(OLD), paused=True)),
+                       ('the live file is already empty, and a copy was kept', EMPTY, copy.deepcopy(OLD)), ('our own site is out, and a copy was kept', None, copy.deepcopy(OLD))):
+    asked, body, log, code = run('0', live, last=last)
+    check(f'off, {nm}: an empty file marked paused goes out, and no request is made to anyone', body == EMPTY and asked == [] and code in (0, None) and 'no counts go out' in log, (asked, body and less_(body), log, code))
+    check(f'off, {nm}: no copy is kept for later runs', run.last is None, run.last and list(run.last))
+    check(f'off, {nm}: check.py lets it out', body is not None and gate.check_landings(body) == [] and gate.check_landings(body, live=True) == [], body and gate.check_landings(body))
+asked, body, log, code = run('1', EMPTY); check('on again from there: the sites are read', len(site(asked)) > 0 and 'paused' not in body and len(body['trips']) > 0, (asked, log))
+
+# ---- off, when the last counts may stay up (KEEP_LAST True): everything from here on
+landings.KEEP_LAST = True
 # ---- off
 asked, body, log, code = run('0', copy.deepcopy(OLD))
 check('off: zero requests to the count sites', site(asked) == [], asked)

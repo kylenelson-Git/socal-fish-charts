@@ -473,11 +473,21 @@ def last_kept():
     except OSError: return None
 
 
+# What "off" leaves in the app. False: no counts at all, an empty file marked paused, and no copy kept from run to run. True: the last counts stay
+# up with their dates, marked paused, as from Dec 15 to 28, 2026.
+KEEP_LAST = False
+
+
 def paused():
-    """Switch off: the last published counts go out again unchanged (their dates and "built" time too), marked "paused": true, so the
+    """Switch off: with KEEP_LAST the last published counts go out again unchanged (their dates and "built" time too), marked "paused": true, so the
     app shows them with their date and says they're paused. The count sites aren't read, so a copy lost here can't be read again: our own
     site is tried three times, and every run that reads the sites and every paused run keep a copy in the actions cache (LAST, keep()) for a run that can't reach it. With neither,
     an empty file marked paused goes out, so the app says "paused" and not that the counts didn't load."""
+    if not KEEP_LAST:
+        try: os.remove(LAST)
+        except OSError: pass
+        with open(OUT, "w") as f: json.dump({"v": 1, "srcs": [], "ports": [], "landings": [], "trips": [], "paused": True}, f, separators=(",", ":"))
+        print("landings: fish counts are paused (SFC_FISH_COUNTS is 0): no request to the count sites, and no counts go out, only an empty file marked paused"); return
     def good(raw):
         try: d = json.loads(raw)
         except (TypeError, ValueError): return None
