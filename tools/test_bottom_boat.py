@@ -2,7 +2,9 @@
 the drift planner's own line on the ground, what comes next in words and as a depth profile, and what's said when something is missing. Every boat and bottom here is invented.
     python3 tools/run_gate.py --only test_bottom_boat.py"""
 import json, math, re
+from contextlib import asynccontextmanager
 import test_bottom_screen as T
+import test_drift_planner as P
 from test_bottom_bank import opened, drawn, LABELS
 from test_bottom_join import until
 
@@ -156,6 +158,75 @@ async def fits(browser, base):
                 if size[1] > 500 and not how: assert len(await page.evaluate(LABELS, "b3dTick")) == 3, (size, "all three marks of a short line are in view")
 
 
+@asynccontextmanager
+async def on_the_water(browser, base, vp=(390, 844)):
+    """The app itself off San Pedro, with a GPS the test moves (test_drift_planner's) and half a knot of current to the east."""
+    context = await browser.new_context(viewport={"width": vp[0], "height": vp[1]}, is_mobile=True, has_touch=True, reduced_motion="reduce", timezone_id="America/Los_Angeles", service_workers="block")
+    try:
+        keep = {"sfc.test": "1", "sfc.portSet": "1", "sfc.ver": '"9.9.9"', "sfc.tipsSeen": "1", "sfc.lastBackup": str(int(P.FIX.timestamp() * 1000)), "sfc.state": json.dumps({"port": 2, "mode": "temps", "speed": 20, "navDash": True, "screen": "day"})}
+        await context.add_init_script(P.GPS + f"if (!localStorage.getItem('sfc.test')) for (const [k, v] of Object.entries({json.dumps(keep)})) localStorage.setItem(k, v);")
+        page = await context.new_page(); page.set_default_timeout(15000); page.errs, page.out = [], []; page.on("pageerror", lambda e: page.errs.append(str(e)[:300])); await page.clock.install(time=P.FIX)
+        async def local(route):
+            if route.request.url.startswith(base): return await route.continue_()
+            page.out.append(route.request.url); await route.abort()
+        await page.route("**/*", local); await page.goto(base + "index.html#map", wait_until="domcontentloaded"); await page.wait_for_selector("body[data-ready='1']"); await page.wait_for_timeout(900)
+        await page.evaluate("a => sfcT.drift.set({cur: a[0], wind: a[1]})", [P.E1, P.CALM]); yield page; assert not page.errs, page.errs
+    finally: await context.close()
+async def sail(page, at, kn, to, minutes, step=5):   # goes straight; returns where it ends
+    v, r = kn * .514444, math.radians(to); la, lo = at
+    for _ in range(round(minutes * 60 / step)):
+        la += v * step * math.cos(r) / 111195; lo += v * step * math.sin(r) / (111195 * math.cos(math.radians(la))); await page.clock.run_for(step * 1000); await page.evaluate("a => window.__fix(...a)", [la, lo, v, to, 6])
+    await page.clock.run_for(3100); return la, lo
+async def click(page, q): await page.evaluate("q => { document.querySelector(q).click(); }", q)
+async def shown(page):   # the 3-D view, open and drawn: only the test moves the page's time
+    for _ in range(60):
+        await page.clock.run_for(250)
+        if await page.evaluate("!!document.querySelector('#b3dCanvas') && !!document.querySelector('#b3dOverlay .b3dMast')?.getAttribute('d')"): return
+        await page.wait_for_timeout(150)
+    raise AssertionError(("the 3-D view never showed the boat", await page.evaluate("document.querySelector('#b3dScreen')?.innerText || document.querySelector('#toast')?.innerText")))
+async def drift_on(page, minutes=5):
+    await page.evaluate("([a, o]) => { sfcT.map.setView([a, o], 15, {animate: false}); sfcT.map.fire('click', {latlng: L.latLng(a, o)}); }", P.HAL); await page.clock.run_for(500); await click(page, "#driftIt"); await page.clock.run_for(3000)
+    await click(page, "[data-dp=go-live]"); at = P.HAL
+    if minutes: await page.evaluate("a => window.__fix(...a)", [*at, .3, 112, 6]); at = await sail(page, at, .6, 112, minutes)
+    return at
+
+
+async def in_the_app(browser, base):
+    """The drift card's 3-D button: the same line, the same speed, live while the view is open, and no more GPS than before."""
+    async with on_the_water(browser, base) as page:
+        await drift_on(page, 0); await page.clock.run_for(1500); assert await page.locator("#b3dDrift").count() == 0, "no boat yet, no button"
+        await page.evaluate("a => window.__fix(...a)", [*P.HAL, .3, 112, 6]); at = await sail(page, P.HAL, .6, 112, 5); button = page.locator("#b3dDrift"); assert await button.is_visible() and await button.inner_text() == "3-D"
+        b = await button.bounding_box(); assert b["width"] >= 44 and b["height"] >= 44, b
+        watches, kept = await page.evaluate("[__watches(), localStorage.length]"); card = await page.evaluate("document.querySelector('#readout').innerText"); await click(page, "#b3dDrift"); await shown(page)
+        whole = await says(page, "#b3dTrip"); assert re.match(r"Under the boat \d+ ft · drifting 0\.6 kn E", whole), (whole, card)
+        assert "0.6 kn" in card and not await page.evaluate(COVERED), card
+        d = await page.evaluate("sfcT.drift.api().seen()"); assert len(d["line"]) > 10 and abs(d["end"] - 15) < .01 and d["fan"], d["end"]
+        ft = int(re.search(r"(\d+) ft", whole)[1]); said = int(re.search(r"(\d+) ft", card)[1]); assert abs(ft - said) <= 3, (whole, card)
+        # live: it goes on with the boat, asks for nothing, starts no GPS and keeps nothing
+        out = len(page.out); asked = []; page.on("request", lambda r: asked.append(r.url)); before = await page.evaluate(PATHS); place = await says(page, "#b3dPlace"); at = await sail(page, at, .6, 112, 2); after = await page.evaluate(PATHS)
+        assert before["ahead"]["d"] != after["ahead"]["d"] and await says(page, "#b3dPlace") != place; tiles = [u for u in asked + page.out[out:] if re.search(r"/\d+/\d+/\d+|DEM", u)]; assert not tiles, tiles
+        assert await page.evaluate("[__watches(), localStorage.length]") == [watches, kept]
+        # the engine starts: the drift is over, so no line, only the boat. Then the GPS goes
+        at = await sail(page, at, 6, 200, .5); assert re.fullmatch(r"Under the boat \d+ ft", await says(page, "#b3dTrip")) and not (await page.evaluate(PATHS))["ahead"]["d"], await says(page, "#b3dTrip")
+        await page.clock.run_for(66000); whole = await says(page, "#b3dTrip"); print("AT", whole); assert whole.startswith("Boat last seen here") and re.search(r"minute|old|ago", whole), whole
+        await click(page, "#b3dBack"); await page.clock.run_for(500); assert await page.locator("#b3dScreen").count() == 0 or await page.locator("#b3dScreen").is_hidden(); assert await page.evaluate("document.activeElement?.id") in ("b3dDrift", "map", ""), await page.evaluate("document.activeElement?.id")
+
+
+async def tile(page):
+    if not await page.locator("#b3dMenu").is_visible(): await page.evaluate("[...document.querySelectorAll('[role=tab]')].find(e => /^Bottom:/.test(e.getAttribute('aria-label') || e.textContent)).click()"); await page.clock.run_for(600)
+    assert await page.locator("#b3dMenu").is_visible(); await click(page, "#b3dMenu")
+async def the_tile(browser, base):
+    """The 3-D tile in the bar: at the boat while a drift is on, else at the map's middle, and never a reason to turn GPS on."""
+    async with on_the_water(browser, base) as page:
+        await page.evaluate("([a, o]) => { sfcT.map.setView([a, o], 13, {animate: false}); }", P.HAL); await page.clock.run_for(1000); assert await page.evaluate("__watches()") == 0
+        await tile(page)
+        for _ in range(40):
+            await page.clock.run_for(250); await page.wait_for_timeout(150)
+            if await says(page, "#b3dScale"): break
+        assert await says(page, "#b3dScale") and await page.evaluate("__watches()") == 0 and await says(page, "#b3dTrip") is None and await page.locator("#b3dBoat").is_hidden(); await click(page, "#b3dBack"); await page.clock.run_for(500)
+        at = await drift_on(page); await page.evaluate("() => { sfcT.map.setView([33.4, -118.6], 12, {animate: false}); }"); await page.clock.run_for(1000); await tile(page); await shown(page); assert (await says(page, "#b3dTrip")).startswith("Under the boat") and await page.locator("#b3dPin").is_hidden()
+
+
 if __name__ == "__main__":
     raise SystemExit(T.main({"01-over-its-place": over_its_place, "02-the-planners-line": the_planners_line, "03-whats-next": whats_next, "04-uncertain-ground": uncertain_ground, "05-closed-water": closed_water,
-        "06-nothing-to-go-by": nothing_to_go_by, "07-finding-it": finding_it, "08-light": light, "09-fits": fits}))
+        "06-nothing-to-go-by": nothing_to_go_by, "07-finding-it": finding_it, "08-light": light, "09-fits": fits, "10-in-the-app": in_the_app, "11-the-tile": the_tile}))

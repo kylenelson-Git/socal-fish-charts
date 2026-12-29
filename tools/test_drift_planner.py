@@ -391,4 +391,4 @@ async def main():
                 except Exception as e: check(f"{k}_ran", False, f"{type(e).__name__}: {e}"[:600])
         await asyncio.gather(*[run(k) for k in (ONLY or jobs)]); await b.close()
     print(f"\n{passes} passed, {len(fails)} failed" + (f": {', '.join(fails)}" if fails else '')); sys.exit(1 if fails else 0)
-asyncio.run(main())
+if __name__ == "__main__": asyncio.run(main())

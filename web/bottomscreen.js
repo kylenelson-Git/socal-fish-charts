@@ -297,7 +297,7 @@ function screenElement() {
 function drawAlong(svg, {past, at, line}, W) {
   const points = [...past.filter(p => p.t < 0), {...at, t: 0}, ...line.filter(p => p.t > 0)], feet = points.map(p => p.feet).filter(f => f != null);
   svg.toggleAttribute('hidden', line.length < 2 || feet.length < 2);
-  if (line.length < 2 || feet.length < 2) return;
+  if (line.length < 2 || feet.length < 2) return svg.replaceChildren();
   const H = parseFloat(getComputedStyle(svg).height) || 62, low = 13, from = points[0].t, to = points[points.length - 1].t, high = Math.min(...feet), deep = Math.max(...feet), room = Math.max(deep - high, 6);
   const X = t => (t - from) / (to - from) * W, Y = f => 5 + (f - high) / room * (H - low - 12);
   const runs = [];
