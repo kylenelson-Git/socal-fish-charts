@@ -9,7 +9,7 @@ function part(begin, end) {
 }
 // Run the actual start, GPS, End, Undo and delayed reopen code with a metre scale and an in-memory phone.
 const code = [
-  part('let gpsLag =', 'const boatAhead ='),
+  part('let gpsLag =', 'let clockOff ='),
   part('let navTo = store.get(', 'function navWatchOn('),
   part('const navFromOk =', '// End asks first'),
   part('function stopNav()', '// Full map (Kyle'),
@@ -42,7 +42,7 @@ function phone(saved = null) {
       map: { distance: (a, b) => Math.abs(ll(a).lat - ll(b).lat) * 100000, removeLayer: noop, setView: noop, getZoom: () => 12 },
       $: k => nodes[k] ||= { hidden: true, getAttribute: noop, setAttribute: noop },
       rdAside: noop, sheet: noop, optShow: noop, navShow: noop, navWatchOn: noop, wakeOn: noop, wakeOff: noop,
-      boatDone: noop, homeHook: noop, navSay: noop, boatTrouble: noop };
+      boatUsers: new Set(), boatPaint: noop, boatDone: noop, homeHook: noop, navSay: noop, boatTrouble: noop };
     return Function(...Object.keys(env), [
       'let tapMarker, lastFix, undo, resume; const navAsk = (q,y,fn) => undo=fn, setTimeout = fn => resume=fn;',
       'const navHid = () => !!navTo?.hid, navHud = () => { if (navTo) lineNote(); };', code,
