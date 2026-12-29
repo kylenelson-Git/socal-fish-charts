@@ -684,7 +684,7 @@ window.sfcHomeStart = A => {
     let storms = [], rows = [], failed = false;
     try { storms = stormHits().map(x => ({ warn: true, title: stormTitle(x), detail: 'Storm track. Open Plan for the advisory' })); } catch (e) { console.error('Home: the storms couldn’t be read', e); }
     try { rows = A.areaBanners(now); } catch (e) { failed = !rows.length; console.error('Home: the warnings couldn’t be read', e); }
-    const unchecked = failed || (!rows.length && A.alertsTried && !(A.homeMx && !A.D) && (A.alertsFailed || A.alertsPartial || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
+    const unchecked = failed || (!rows.length && A.alertsTried && !A.homeMx && (A.watersLost || !A.alertsCurrent(now)));   // v0.31.1: never "no warnings" when they weren't read
     if (storms.length) {
       const first = r => r.warn && r.soon;   // the harbor's red warnings in effect or due within 12 hours, then the storm, then the rest
       const never = !rows.length && !A.alertsTried;

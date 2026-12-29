@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.96';
+const VERSION = '0.36.97';
 const CFG = {
   bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
   match: true,                    // water that matches (spec: Better maps than the rivals). false = nothing of it on the page
@@ -1686,10 +1686,12 @@ const Safety = (() => {
     const time=Date.parse(reply?.updated), asOf=finite(time)&&time<=now+24*H?time:null;
     const older=asOf!==null&&finite(seen)&&asOf<seen, dated=reply?.type==='FeatureCollection'&&Array.isArray(reply.features)&&asOf!==null;
     const part=older||!!reply?.pagination?.next||!!reply?.partial||reply?.complete===false;
-    return {older,complete:part?false:reply?.complete??(dated||undefined),current:dated&&!part,seen:Math.max(finite(seen)?seen:0,asOf??0)};
+    return {asOf,older,complete:part?false:reply?.complete??(dated||undefined),current:dated&&!part,seen:Math.max(finite(seen)?seen:0,asOf??0)};
   }
   // The newest list seen, from a phone that didn't keep it yet: no older than its newest warning.
-  const seenFrom=(saved,list,now)=>finite(saved)&&saved<=now+24*H?saved:Math.max(0,...list.map(a=>a.issued).filter(t=>finite(t)&&t<=now));
+  const seenFrom=(saved,list,now)=>list.reduce((seen,a)=>
+    finite(a.issued)&&a.issued<=now ? Math.max(seen,a.issued) : seen,
+    finite(saved)&&saved<=now+24*H ? saved : 0);
   // Reconcile the supplied active snapshot as a set. Never link by event name.
   function reconcile(features,prior,now,knownZone,options={}) {
     // A delta alone cannot establish that unrelated events have ended.
@@ -4355,7 +4357,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.96', ['See your boat live over the bottom in 3-D. During a drift, tap 3-D on the drift card: it shows the depth under the boat, up to 15 minutes of your drift ahead, and where the bottom rises or drops along it.', 'Closed waters on your drift line stay marked in red there, with the same notes as the drift planner.']],
+  const NEWS = [['0.36.97', ['Marine warnings are checked again when your signal comes back. Until that check is done, the app says so and never shows “no warnings” from an earlier one.', 'A buoy’s seas now show how old that reading is. It’s often older than the buoy’s wind.']],
+    ['0.36.96', ['See your boat live over the bottom in 3-D. During a drift, tap 3-D on the drift card: it shows the depth under the boat, up to 15 minutes of your drift ahead, and where the bottom rises or drops along it.', 'Closed waters on your drift line stay marked in red there, with the same notes as the drift planner.']],
     ['0.36.95', ['The bottom in 3-D now opens right on your spot, with depth lines, the highest places and their depths, and your own spots. Tap it for the depth and how fast it drops.', 'It shows the surface current too: arrows with the speed, and pink on the steep sides that face it.', 'Open it from the new 3-D picture beside Relief, in Bottom’s menu.']],
     ['0.36.94', ['See the bottom in 3-D. Tap the map, then 3-D, or open Bottom’s menu. Drag to turn it, pinch to zoom.', 'Water that matches, in Layers: pick a temperature, depth, water color or nearby break. Water that fits keeps its color, the rest turns gray.', 'Plan a drift for halibut or rockfish: tap the map, then Drift, to see where wind and current should take you and the bottom you’ll cross. After 3 minutes in neutral the line corrects itself from your boat’s real drift.', 'Depths at the 14 Mile, 209, 181, 182, 43, 60 Mile and Osborn now come from ship sonar, so the banks show closer to their real shape. Small places that still don’t agree say Depth uncertain.', 'Clearer rules: a giant sea bass caught by accident goes back where it was caught, and what a boat or kayak that divers use may carry in the closed season for rockfish and sheephead.']],
     ['0.36.93', ['Baja’s temperature map now comes straight from NASA, and the looks that fill cloud gaps come from a steadier NOAA archive, so they should go missing less often.', 'Coronado Canyon’s pin is now in the canyon. It stood about 5 miles too far west. The canyon’s edges are in Mexican waters: each person needs a Mexican fishing permit.']],
@@ -4665,7 +4668,7 @@ function modeTip(m) {   // the first time each view is picked, one short line un
 }
 $('#legend').addEventListener('click', e => { if (e.target.closest('a,button,input')) return; S.legMini = !S.legMini; save(); legend(); });
 $('#legend').addEventListener('keydown', e => { if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return; e.preventDefault(); e.currentTarget.click(); });
-$('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) { drawWx(); loadLive(); } };
+$('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) loadLive(); };
 $('#lBait').onchange = e => { S.bait = e.target.checked; apply(); };
 $('#lCounts').onchange = e => { S.counts = e.target.checked; apply(); renderLand(); if (!S.counts) $('#landCard').hidden = true; };
 $('#lPlaces').onchange = e => { S.places = e.target.checked; save(); drawPlaces(); };
@@ -5499,17 +5502,34 @@ const liveOk = o => Date.now() - o.t <= OBS_OLD_MS && o.t - Date.now() <= OBS_AH
 const obsAgeH = t => t && !obsAhead(t) ? (Date.now() - Date.parse(t.replace('Z', ':00Z'))) / 36e5 : Infinity;
 const obsTime = t => { if (!t) return ''; const d = new Date(t.replace('Z', ':00Z')), h = (Date.now() - d) / 36e5;
   return `${laDay(d) !== laDay(new Date()) ? wkd(+d) + ' ' : ''}${fmtClock.format(d)}${h >= 1.5 ? ` (${Math.round(h)} h old)` : ''}${h > 3 ? ' ⚠️ old reading' : ''}`; };
+// Record the accepted build once. A later adjustment to the phone clock
+// must not demote a known file below a cached copy from an earlier hour.
+let stationRequest = 0, displayedRequest = 0, displayedBuild = -Infinity;
+function stationBuild(file) {
+  const t = Date.parse(file?.built);
+  return t <= Date.now() + OBS_AHEAD_MS ? t : -Infinity;
+}
 async function loadNow() {
+  const request = ++stationRequest;
+  let changed = false;
   nowPending++;
   homeHook('draw');
   try {
     const r = await sea('now', { cache: 'no-cache' });
     if (!r.ok) throw new Error(r.status);
     const data = await r.json();
-    if (Array.isArray(data?.stations)) { NOW = data; nowSaved = r.headers.get('X-SFC-Saved') != null; }
+    // A late reply or a saved copy can predate the readings already on screen.
+    // Compare file times first. For ties (including undated pairs) keep the later request.
+    const incoming = stationBuild(data);
+    if (Array.isArray(data?.stations) && (incoming > displayedBuild || (incoming === displayedBuild && request > displayedRequest))) {
+      NOW = data; nowSaved = r.headers.get('X-SFC-Saved') != null;
+      displayedRequest = request; displayedBuild = incoming;
+      changed = true;
+    }
   } catch (e) { /* the last ones stay, with their age as it is now */ }
   finally { nowPending--; nowTried = true; }
   renderNow();
+  if (changed && wxLiveOn()) drawWx();   // a pier marker may already be showing the previous buoy file
 }
 const harborPoint = (nm = 1.5, port = SP.ports[S.port]) => { if (!port) return null; const r = nm / 60, a = (port.out ?? 240) * Math.PI / 180;   // out: the harbor's way to open water (spots.json)
   return L.latLng(+(port.lat + r * Math.cos(a)).toFixed(4), +(port.lon + r * Math.sin(a) / Math.cos(port.lat * Math.PI / 180)).toFixed(4)); };
@@ -6711,7 +6731,10 @@ function planAdvisories(sun,spots,bayOnly,start,now=Date.now(),travel) {
 const endUnverified=(a,now)=>Number.isFinite(a.ends)&&a.ends<=now&&
   (a.cached||alertsFailed||!alertsTried||partialAlerts||alertDamage||!alertsAt||alertsAt<a.ends);
 const showBulletin=(a,now)=>Safety.active(a,now)||endUnverified(a,now);
-const warningOld=(a,now)=>endUnverified(a,now)||alertsFailed||Safety.staleFeed(alertsAt,now)||Safety.outdated(a,now);
+// A request from before a loss of signal cannot verify the next connection.
+const alertsCurrent = now => navigator.onLine !== false && checkedSignal === alertSignal && alertsTried &&
+  !alertsFailed && !partialAlerts && !alertDamage && !Safety.staleFeed(alertsAt, now);
+const warningOld = (a, now) => endUnverified(a, now) || !alertsCurrent(now) || Safety.outdated(a, now);
 const warningTime=a=>endUnverified(a,Date.now())?'Was due to end '+fmtStamp.format(a.ends)+' PT · End unconfirmed · Check NWS for updates':Number.isFinite(a.onset)
   ? fmtStamp.format(a.onset)+(Number.isFinite(a.ends)?' · Scheduled to end '+fmtStamp.format(a.ends)+' PT':' PT · End time unknown')
   : Number.isFinite(a.ends)?'Start time unknown · Scheduled to end '+fmtStamp.format(a.ends)+' PT':'Start time unknown · End time unknown';
@@ -6938,7 +6961,7 @@ function showPlanStatus(message) {
         (a.what ? '<br>' + esc(a.what) : '') + '</div>');
     }
   }
-  if (!zones.length || !alertsTried || alertDamage || partialAlerts || alertsFailed || Safety.staleFeed(alertsAt, now))
+  if (!zones.length || !alertsCurrent(now))
     html.push('<p class="fine">Marine warnings not fully verified. Check the latest bulletins before leaving.</p>');
   $('#planOut').innerHTML = html.join('');
 }
@@ -7292,11 +7315,11 @@ function planNotice(P, now, hidden = false, note = reserveNote) {   // hidden: a
   if(!hidden)for(const issue of travel.issues)notes.push('⚠ '+issue);
   if(!hidden && P.radarState!==radarSignature())notes.push('⚠ Current data changed or expired. Rebuild this plan to update the spot ranking.');
   if(!hidden && P.waterAt.n!==waterN)notes.push('⚠ Newer water maps came in. Rebuild this plan to rank the spots on them.');
-  if(!alertsTried || alertsFailed || Safety.staleFeed(alertsAt,now)) {
+  if (!alertsCurrent(now)) {
     const when=Number.isFinite(alertsAt)&&alertsAt>0&&alertsAt<=now?' Last good check '+fmtStamp.format(alertsAt)+' PT.':'';
     notes.push('⚠ '+(alertsFailed?'Alert update failed.':'Marine alerts unverified.')+when+' Check NWS before leaving.');
   }
-  if(!P.advs.length && alertsAt>0 && alertsAt<=now && !alertsFailed && !alertDamage && !partialAlerts && !Safety.staleFeed(alertsAt,now))
+  if (!P.advs.length && alertsCurrent(now))
     notes.push('Marine warnings checked '+fmtStamp.format(alertsAt)+' PT.');
   if(partialAlerts)notes.push('⚠ Incomplete update. Check the latest marine warnings before leaving.');
   if(alertDamage)notes.push('⚠ Some warning details are missing. Check the original bulletin.'+
@@ -7896,39 +7919,70 @@ try {
     alertSeen=Safety.seenFrom(sv.seen,ALERTS,now);
   }
 } catch(e) {}
-let alertRetryAt = 0, alertRetryTimer = 0;
+let alertSignal = 0, checkedSignal = navigator.onLine === false ? -1 : 0;
+let alertVerifiedThrough = 0;   // time of the last complete dated list, excluding partial replies
+let alertRetryAt = 0, alertRetryTimer = 0, reconnectAt = 0;
 function retryAlerts() {
   if (alertRetryAt && Date.now() >= alertRetryAt && document.visibilityState === 'visible') loadAlerts();
 }
 function loadAlerts(manual = false) {
   const retry = !!alertRetryAt && !manual;
   if (retry && (Date.now() < alertRetryAt || document.visibilityState !== 'visible')) return Promise.resolve(false);
+  // A just-completed reconnect can coincide with wake-up or the ten-minute poll.
+  if (!manual && !retry && reconnectAt && under(reconnectAt, 60000)) return weatherRequests.get('alerts')?.promise || Promise.resolve(false);
   clearTimeout(alertRetryTimer); alertRetryAt = 0;
   return weatherAsk('alerts', () => checkAlerts(retry));
 }
 async function checkAlerts(retry) {
-  const request=++alertRequest, started=Date.now(); alertsAsked=started; alertsBusy=true;
+  const request=++alertRequest, started=Date.now(), signal=alertSignal, online=navigator.onLine !== false;
+  alertsAsked=started; alertsBusy=true;
+  if (online && signal !== checkedSignal) reconnectAt = started;
   // no answer in 15 seconds: it isn't given up on, but until it comes the screens say warnings weren't checked
   const slow=setTimeout(()=>{ if(!alertsTried) { alertsLate=true; renderAlerts(); } },15000);
   try {
     const j=await getJSON('https://api.weather.gov/alerts/active?zone='+Object.keys(MZ).join(','), {...NWS_H,cache:'no-store'});
-    if(request<alertApplied)return;   // a newer check already answered. While a newer one is still out, this answer counts: that one may never come
-    const now=Date.now(), {older,complete,current,seen}=Safety.listState(j,alertSeen,now);
+    const now=Date.now(), {asOf,older,complete,current,seen}=Safety.listState(j,alertSeen,now);
+    // A later request may have returned only an undated or partial list. A delayed
+    // dated reply can still add warnings beyond the last verified snapshot.
+    const late = request < alertApplied;
+    if (late && (asOf === null || asOf <= alertVerifiedThrough)) return;
     // Arrival time can validate a newly issued update, but does not prove when the snapshot was taken.
     if(started>now)throw new Error('Clock changed during warning check');
     // An older copy adds nothing to a full list we already have: that one stands, with its own check time.
-    if(older && alertsAt && !alertsFailed && !partialAlerts && !alertDamage) { alertsTried=true; renderAlerts(); refreshPlanWarnings(); return; }
-    const result=Safety.reconcile(j?.features,ALERTS,now,z=>Object.hasOwn(MZ,z),{history:alertHistory,complete,started,current});
-    alertApplied=request;
-    alertSeen=seen;
-    alertHistory=result.history;
-    partialAlerts=result.partial;
-    ALERTS=result.list;
-    alertNotices=result.notices;
-    alertDamage=result.damaged;
-    if(!alertDamage&&!partialAlerts)alertsAt=started;
+    if (older && alertsCurrent(now)) return;
+    // Only a complete dated reply can verify a new connection. Until then,
+    // keep new hazards and their list time, without letting omissions clear older warnings.
+    const onConnection = !late && online && navigator.onLine !== false && signal === alertSignal;
+    // A restart loses the signal history. Even on the same connection an undated
+    // omission cannot clear a saved hazard. Still reconcile explicit revisions.
+    // Even an empty dated list has a timestamp to protect across a restart.
+    // An undated reply cannot renew that all-clear after an outage.
+    const listComplete = onConnection && (current || (checkedSignal === signal && !alertSeen && !partialAlerts && !ALERTS.length)) ? complete : false;
+    const result = Safety.reconcile(j?.features, onConnection ? ALERTS : [], now, z=>Object.hasOwn(MZ,z),
+      {history:alertHistory, complete:listComplete, started, current:onConnection && current});
+    alertApplied = Math.max(alertApplied, request);
+    if (onConnection) {
+      alertHistory=result.history;
+      partialAlerts=result.partial;
+      ALERTS=result.list;
+      alertNotices=result.notices;
+      alertDamage=result.damaged;
+      if (!alertDamage && !partialAlerts) {
+        alertsAt=started; checkedSignal=signal;
+        if (current) alertVerifiedThrough=asOf;
+      }
+    } else {
+      const held = new Set(ALERTS.map(warningKey));
+      const added = result.list.filter(a => !held.has(warningKey(a)));
+      if (late && !added.length) return;
+      ALERTS = ALERTS.concat(added);
+      partialAlerts = true;
+      alertDamage ||= result.damaged;
+    }
+    // A new bulletin can itself be more recent than the last dated list.
+    alertSeen = Safety.seenFrom(seen, ALERTS, now);
     store.set('alerts',{schema:2,at:alertsAt,list:ALERTS,damaged:alertDamage,history:alertHistory,partial:partialAlerts,seen:alertSeen});
-    alertsFailed=false;
+    if (!late) alertsFailed=false;
   } catch(e) {
     if(request!==alertRequest)return;
     alertsFailed=true;
@@ -8042,8 +8096,8 @@ function windRange(t) {
   return { dir, lo, hi, gust: g && +g[1] > hi ? +g[1] : null };
 }
 function harborWindAlert() {   // { event, dir, lo, hi, gust } or null: only from warnings read in the last 30 minutes, in effect now, for the inshore zone
-  const now = Date.now(), pz = portZones()[0]; if (!pz || !alertsAt || now - alertsAt > 30 * 60e3) return null;
-  const list = ALERTS.filter(a => !warningOld(a,now) && !Safety.possible(a) && a.zones.includes(pz) && a.onset <= now && a.ends > now && /Warning|Advisory/i.test(a.event)).sort((x, y) => strongerFirst(x, y) || x.onset - y.onset);
+  const now = Date.now(), pz = portZones()[0]; if (!pz || alertsFailed || Safety.staleFeed(alertsAt, now)) return null;
+  const list = ALERTS.filter(a => !Safety.outdated(a,now) && !Safety.possible(a) && a.zones.includes(pz) && a.onset <= now && a.ends > now && /Warning|Advisory/i.test(a.event)).sort((x, y) => strongerFirst(x, y) || x.onset - y.onset);
   for (const a of list) { const r = windRange(a.what); if (r) return { event: sentence(a.event), ...r }; }
   return null;
 }
@@ -8109,8 +8163,8 @@ function stampSay(...a) {   // with nothing given, the same words again: the roo
   stampBox = stampSize();
 }
 if (window.ResizeObserver) { const o = new ResizeObserver(() => { if (stampSize() !== stampBox) stampSay(); }); o.observe($('#top')); o.observe($('#stamp')); o.observe($('#modes')); }   // a phone turned, a window made narrower, or text made larger (the views grow with it even where the label can't)
-const alertsDue = () => alertsTried || loadBad || (alertsLate && !homeMx());   // an answer is in, or should have been by now
-const warnUnchecked = () => alertsDue() && !(homeMx() && !SP.ports.length) && (watersLost() || alertDamage || partialAlerts || alertsFailed || Date.now() - alertsAt > 30 * 60e3);   // v0.18.4: "no warnings" and "couldn't check" must not look the same
+const alertsDue = () => alertsTried || loadBad || navigator.onLine === false || (alertsLate && !homeMx());   // an answer is in, or should have been by now
+const warnUnchecked = () => alertsDue() && !homeMx() && (watersLost() || !alertsCurrent(Date.now()));
 function paintStamp() {
   // a storm near the harbor or what's on screen outranks the harbor's advisories; a warning for the harbor itself comes first, with the storm on its own line under it
   const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, layer = waterStamp(), t = layer || tempsLook(), old = !hit && !hs && !!t && t.late;
@@ -8234,16 +8288,18 @@ const windTxt = o => o.kn < 1 ? 'Calm' : `${Math.round(o.kn)} kn${o.dir != null 
 const ageTxt = t => { const m = Math.round((Date.now() - t) / 6e4); return `${laDay(new Date(t)) !== laDay(new Date()) ? wkd(t) + ' ' : ''}${fmtClock.format(t)}${m > 90 ? ` (${Math.round(m / 60)} h old)` : ''}`; };
 
 // map layer: wind arrows (live stations and buoys) and sea heights (buoys)
-const wxL = L.layerGroup();
+// The stations may have changed while Wind was closed, even when the
+// pier readings are fresh enough to skip another request on reopening.
+const wxL = L.layerGroup().on('add', drawWx);
 function drawWx() {
   wxL.clearLayers(); if (!wxLiveOn()) return;
   const pts = LIVE.filter(liveOk).map(o => ({ ...o })), young = t => obsAgeH(t) <= 12;
   if (NOW) for (const q of NOW.stations) { const s = { ...q, windKn: young(q.windT) ? q.windKn : null, waveFt: young(q.waveT) ? q.waveFt : null };   // (too old: the forecast there is what shows)
     const near = pts.find(p => p.live && map.distance([s.lat, s.lon], [p.lat, p.lon]) < 3 * 1852);
-    if (near) { if (s.waveFt != null && near.waveFt == null) Object.assign(near, { waveFt: s.waveFt, waveS: s.waveS }); continue; }
+    if (near) { if (s.waveFt != null && near.waveFt == null) Object.assign(near, { waveFt: s.waveFt, waveS: s.waveS, waveT: s.waveT }); continue; }
     if (s.windKn == null && (s.waveFt == null || map.getZoom() < 10)) continue;   // wave-only buoys crowd the coast when zoomed out
     const t = Date.parse(String((s.windKn != null ? s.windT : s.waveT) || '').replace('Z', ':00Z'));
-    pts.push({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, t, kn: s.windKn, dir: s.windDir, gust: s.gustKn, noWind: q.windKn != null, waveFt: s.waveFt, waveS: s.waveS, waveDir: s.waveDir });
+    pts.push({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, t, kn: s.windKn, dir: s.windDir, gust: s.gustKn, noWind: q.windKn != null, waveFt: s.waveFt, waveS: s.waveS, waveT: s.waveT, waveDir: s.waveDir });
   }
   // a buoy that also wears a water-temperature tag: the wind and seas label sits beside the tag instead of on top of it
   // (matched on screen, so a pier station a short way from a buoy pairs up with it when zoomed out and parts from it close in)
@@ -8254,7 +8310,10 @@ function drawWx() {
     const html = `<div class="wxm${p.live ? '' : ' buoy'}${tag ? (left ? ' side l' : ' side') : ''}">${p.kn != null ? `<b class="${calm ? 'w0' : wcls(p.kn)}">${calm ? 'calm' : windArrow(p.dir) + Math.round(p.kn)}</b>` : ''}${p.waveFt != null ? `<i>${p.waveFt.toFixed(0)}′</i>` : ''}</div>`;
     const m = L.marker(tag ? [tag.lat, tag.lon] : [p.lat, p.lon], { pane: 'marks', icon: L.divIcon({ className: 'wxicon', html, iconSize: [0, 0] }), keyboard: false, title: p.name });
     m.on('click', e => { L.DomEvent.stopPropagation(e);
-      toast(`${p.name}: ${p.kn != null ? windTxt(p) : p.noWind ? 'no wind reading in the last 12 hours' : 'no wind sensor'}${p.waveFt != null ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''}` : ''}${Number.isFinite(p.t) ? ` · ${ageTxt(p.t)}` : ''}${p.live ? '' : ' (buoy)'}`, 6000); });
+      const wind = p.kn != null && liveOk(p) ? windTxt(p) + ' · ' + ageTxt(p.t) : p.noWind || p.kn != null ? 'no wind reading in the last 12 hours' : 'no wind sensor';
+      const seas = p.waveFt != null && young(p.waveT)
+        ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''} · ${ageTxt(Date.parse(p.waveT.replace('Z', ':00Z')))}` : '';
+      toast(`${p.name}: ${wind}${seas}${p.live ? '' : ' (buoy)'}`, 6000); });
     wxL.addLayer(m);
   }
   labelsSoon();
@@ -8513,7 +8572,7 @@ function setWxF(i) {
   if (!W) return; i = Math.max(0, Math.min(W.t.length - 1, i));
   const was = wxLiveOn(); wxF = i === wxNowIdx() ? null : i; wxWant = wxF == null ? null : W.T[i];
   windL.repaint(); wxUI(); legend(); wxRO(); hud();
-  if (wxLiveOn() !== was) { if (wxLiveOn()) { wxL.addTo(map); drawWx(); loadLive(); } else map.removeLayer(wxL); }
+  if (wxLiveOn() !== was) { if (wxLiveOn()) { wxL.addTo(map); loadLive(); } else map.removeLayer(wxL); }
 }
 function wxStop() { if (wxPlayT) { clearInterval(wxPlayT); wxPlayT = null; } }
 // Under Go To's big panel the lowest screens have no room for the hours (app.css, the same 360): the map goes back to now, so no later hour shows or plays unnamed
@@ -14216,7 +14275,7 @@ function refreshAll() {
     const built = bt && Number.isFinite(+bt) ? (laDay(bt) !== laDay(new Date()) ? wkd(+bt) + ' ' : '') + fmtClock.format(bt) : '';
     const did = [], miss = [], and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
     const since = Math.max(t0, Date.now() - NOW_MS);   // (and asleep twice, only what has just come)
-    (warnings && under(alertsAt, NOW_MS) && !watersLost() ? did : miss).push('warnings');
+    (warnings && alertsCurrent(Date.now()) && under(alertsAt, NOW_MS) && !watersLost() ? did : miss).push('warnings');
     const home = SP.ports[S.port];
     ((home?.mx ? wxAsForecast(harborPoint(3)) && windOkAt >= since : forecast && fcTried === forecastKey(home) && fcOkAt >= since) ? did : miss).push('forecasts');
     (windOkAt >= since ? did : miss).push('wind');
@@ -14234,8 +14293,14 @@ $$('[data-refresh]').forEach(b => b.onclick = () => refreshAll());
 let hourWas = '', hourDay = '';
 function hourTurn() {
   if (wxTurn()) wxUI();
-  const now = Date.now(), old = NOW ? NOW.stations.reduce((n, s) => n + ['windT', 'waveT', 'waterT'].filter(k => s[k] && obsAgeH(s[k]) > 12).length, 0) : 0, gone = LIVE.filter(o => now - o.t > OBS_OLD_MS).length;
-  const sig = [Math.floor(now / 36e5), old, gone].join(' '), day = laDay(new Date(now));
+  // One field can expire just as a future reading comes into range. Remember
+  // which readings are usable, not just how many, across a sleep or clock change.
+  const now = Date.now(), day = laDay(new Date(now));
+  const stations = NOW ? NOW.stations.map(s =>
+    (obsAgeH(s.windT) <= 12 ? 1 : 0) + (obsAgeH(s.waveT) <= 12 ? 2 : 0) + (obsAgeH(s.waterT) <= 12 ? 4 : 0)
+  ).join('') : '';
+  const live = LIVE.map(o => liveOk(o) ? '1' : '0').join('');
+  const sig = [Math.floor(now / 36e5), displayedRequest, stations, liveAt, live].join(' ');
   if (sig !== hourWas || fcClockDue(now)) {
     const p = harborPoint(3), f = p && fcSaved(`fc.${p.lat},${p.lng}`);
     if (f) renderForecast(f, fcStale || nwsPaused());
@@ -14267,7 +14332,9 @@ function refreshRadarAge() {
   if (laDay(new Date()) !== shelfDay) { shelfDay = laDay(new Date()); shelfUI(); wbUI(); }   // midnight: an open row of days starts from the new day
   refreshPlanWarnings();
   const change = ALERTS.map(a=>[endUnverified(a,Date.now()),warningOld(a,Date.now()),a.onset>Date.now()+60e3]);   // (the last: a warning that has started stops saying "from")
-  const state = JSON.stringify(change);
+  // A manual check can succeed between age ticks, just before the phone sleeps.
+  // Repaint on wake even if the previous tick also saw an unchecked feed.
+  const state = JSON.stringify([alertSignal, checkedSignal, alertsAt, alertApplied, warnUnchecked(), change]);
   if (state!==displayedAlertState) {
     displayedAlertState=state;
     renderAlerts();
@@ -14275,13 +14342,26 @@ function refreshRadarAge() {
   }
 }
 let displayedAlertState = '', displayedLook = '', shelfDay = laDay(new Date());
-for (const e of ['online', 'offline']) window.addEventListener(e, () => refreshRadarAge());
+window.addEventListener('offline', () => {
+  alertSignal++;
+  clearTimeout(askTimer);
+  refreshRadarAge();
+});
+window.addEventListener('online', refreshRadarAge);
 // still no chart: warnings at least, when the signal or the app comes back. One at a time: a check that failed is tried again 5 seconds after it went out, one with no answer after 15
 let askTimer = 0;
 function askAgain() {
-  clearTimeout(askTimer); if (alertRetryAt) { retryAlerts(); return; } if (D || !alertsAsked || document.visibilityState !== 'visible') return;
-  const open = alertsBusy || alertsFailed, wait = alertsAsked + (alertsBusy ? 15e3 : alertsFailed ? 5e3 : 60e3) - Date.now();
-  if (wait <= 0) loadAlerts(); else if (open) askTimer = setTimeout(askAgain, wait);
+  clearTimeout(askTimer);
+  if (document.visibilityState !== 'visible') return;
+  if (alertRetryAt) { retryAlerts(); return; }
+  if (!alertsAsked) return;
+  // One timer per reconnect, even if the chart has not loaded yet.
+  const reconnect = checkedSignal !== alertSignal;
+  if ((D && !reconnect) || (reconnect && navigator.onLine === false)) return;
+  const delay = reconnect ? 60e3 : alertsBusy ? 15e3 : alertsFailed ? 5e3 : 60e3;
+  const wait = alertsAsked + delay - Date.now();
+  if (wait <= 0 || wait > delay) loadAlerts();
+  else if (reconnect || alertsBusy || alertsFailed) askTimer = setTimeout(askAgain, wait);
 }
 window.addEventListener('online', askAgain); document.addEventListener('visibilitychange', askAgain);
 setInterval(refreshRadarAge, 30000);
@@ -14484,7 +14564,7 @@ if (typeof window.sfcHomeStart === 'function') try {
     NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, boatStatus, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get nowFailed() { return nowTried && !nowPending && !NOW; }, get nowSaved() { return nowSaved; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
-    get alertsAt() { return alertsAt; }, get alertsTried() { return alertsDue(); }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
+    alertsCurrent, get alertsAt() { return alertsAt; }, get alertsTried() { return alertsDue(); }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
     // the Log book page (logpage.js, v0.33.0): the catch log read-only, and the app's own ways to log, edit, show and restore
     log: { get catches() { return catches; }, get failed() { return logFailed; }, get hidden() { return !!S.hide; }, show: () => setHide(false), get openEntry() { return openEntry; }, get openAsk() { return openAsk; }, on: f => logSubs.push(f), onWater: f => waterSubs.push(f),
       photo: id => DB.photo(id), condRows, tideWord, moonBucket, MOON_ICON, fmtStamp, logHere, gps: e => hasPos(e) ? gps(posOf(e)) : '', hasPos,
