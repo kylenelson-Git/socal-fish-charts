@@ -25,8 +25,8 @@ window.count=()=>net.count('/alerts/');
 check = sim.check
 
 
-async def phone(ctx, extra=""):
-    p = await sim.open_page(ctx, PHONE + extra)
+async def phone(ctx, extra="", ms=0):
+    p = await sim.open_page(ctx, PHONE + extra, ms)
     await sim.until(p, "w.tried && !!fc()")
     await p.evaluate("document.querySelector('#tiles [data-go=plan]').click()")
     await p.clock.run_for(650)
@@ -185,6 +185,102 @@ async def reopen_empty(ctx):
     await p.clock.run_for(800)
     await sim.expect(p, "dated list verifies the reopened connection",
                      "!read('alerts').partial && /No marine warnings/.test(card())")
+
+
+async def reopen_older(ctx):
+    # 12:15 PT check, list updated at 12:13:48. The phone loses signal and closes.
+    p = await phone(ctx, "net.offset=-72/3600;")
+    at, seen = await p.evaluate("[w.at,read('alerts').seen]")
+    check("saved check is newer than its empty list", at - seen == 72000)
+    await sim.move(p, 60000)
+    await p.evaluate("connect(false)")
+    await p.close()
+    p = await phone(ctx, "net.offset=-12/60;", ms=120000)  # 12:17, only a 12:05 copy
+    check("older empty list cannot verify the reopened phone",
+          await p.evaluate("read('alerts').partial && /couldn’t be checked/.test(card()) && !/No marine warnings/.test(card())"),
+          await p.evaluate("card()"))
+    check("older copy preserves both saved times", await p.evaluate("[w.at,read('alerts').seen]") == [at, seen])
+    await sim.move(p, 240000)
+    await p.evaluate("net.offset=-30/3600; w.loadAlerts(true)")
+    await p.clock.run_for(500)
+    await sim.expect(p, "12:18:30 list verifies the phone at 12:19",
+                     "!read('alerts').partial && read('alerts').seen===w.at-30000 && /No marine warnings/.test(card())")
+
+
+async def reconnect_race(ctx):
+    # Hold the 12:16 Gale across signal loss. A second request answers first.
+    p = await phone(ctx)
+    await sim.move(p, 60000)
+    await p.evaluate("""() => {
+        window.savedCheck=w.at;
+        const fetchSim=window.fetch;
+        window.decoded=[];
+        window.fetch=async (url,opts)=>{
+            const r=await fetchSim(url,opts);
+            if (!String(url).includes('/alerts/')) return r;
+            const json=r.json.bind(r);
+            r.json=async ()=>{
+                const body=await json();
+                if (!body.features.length && net.undated) {
+                    delete body.updated;
+                    if (net.cancel) body.features.push({properties:net.cancel});
+                }
+                decoded.push(body.updated||'undated');
+                return body;
+            };
+            return r;
+        };
+        net.event='Gale Warning'; net.hold=['alerts']; void w.loadAlerts(true);
+    }""")
+    await sim.until(p, "net.held.length===1")
+    await sim.move(p, 62000)
+    await p.evaluate("connect(false)")
+    await sim.move(p, 124000)
+    await p.evaluate("net.hold=[];net.event=null;net.undated=true;connect(true)")
+    await sim.until(p, "decoded[0]==='undated' && read('alerts').partial")
+    await p.evaluate("net.release()")
+    await sim.until(p, "decoded.length===2")
+    await p.clock.run_for(500)
+    await sim.expect(p, "undated reconnect cannot suppress the delayed dated gale",
+                     """Date.parse(decoded[1])===savedCheck+60000 && read('alerts').partial && w.at===savedCheck &&
+                     read('alerts').list.some(a=>a.event==='Gale Warning')""")
+    for name, expr in (("map", "document.querySelector('#stamp').getAttribute('aria-label')"),
+                       ("Plan", "document.querySelector('#hpage [data-card=warn]').textContent"),
+                       ("details", "text('alertBox')")):
+        await sim.expect(p, "delayed gale visible on "+name, f"/Gale Warning/i.test({expr})")
+    await p.evaluate("net.undated=false;w.loadAlerts(true)")
+    await p.clock.run_for(500)
+    await sim.expect(p, "newer dated empty list supersedes the delayed gale",
+                     "!read('alerts').partial && !read('alerts').list.length && /No marine warnings/.test(card())")
+
+    # Repeat with decisive answers before the held warning arrives. Even an
+    # incomplete list can explicitly cancel that warning without verifying others.
+    for start, cancel in ((180000, False), (300000, True)):
+        await sim.move(p, start)
+        await p.evaluate("""() => {
+            decoded.length=0;
+            window.issued=new Date(Date.now()-3600000).toISOString();
+            net.event='Gale Warning'; net.hold=['alerts']; void w.loadAlerts(true);
+        }""")
+        await sim.until(p, "net.held.length===1")
+        await sim.move(p, start+2000)
+        await p.evaluate("connect(false)")
+        await sim.move(p, start+64000)
+        await p.evaluate("""cancel=>{
+            const sender='test@example.invalid';
+            if (cancel) net.cancel={id:'withdrawn',event:'Gale Warning',messageType:'Cancel',sender,
+                geocode:{UGC:['PZZ740']},sent:new Date().toISOString(),
+                references:[{identifier:'synthetic',sent:issued,sender}]};
+            net.undated=cancel; net.hold=[]; net.event=null; connect(true);
+        }""", cancel)
+        await sim.until(p, "decoded.length===1 && read('alerts').partial===net.undated")
+        await p.evaluate("net.release()")
+        await sim.until(p, "decoded.length===2")
+        await p.clock.run_for(500)
+        await sim.expect(p, "late gale respects " + ("explicit cancellation" if cancel else "newer empty list"),
+                         """!read('alerts').list.length && (net.undated
+                            ? read('alerts').history.some(h=>h.id==='synthetic') && !/No marine warnings/.test(card())
+                            : /No marine warnings/.test(card()))""")
 
 
 async def reopen(ctx):
@@ -346,7 +442,8 @@ async def clock_swap(ctx):
 async def main():
     async with async_playwright() as pw:
         b = await pw.chromium.launch()
-        for case in (connection, poll, active, late, reopen, reopen_empty, mexico, waves, refreshed_waves, clock_swap):
+        for case in (connection, poll, active, late, reopen, reopen_empty, reopen_older, reconnect_race,
+                     mexico, waves, refreshed_waves, clock_swap):
             ctx = await b.new_context(service_workers="block",timezone_id="America/Los_Angeles",
                                       viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
             await ctx.route("**/*", sim.route)

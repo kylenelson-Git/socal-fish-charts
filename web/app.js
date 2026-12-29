@@ -1620,7 +1620,7 @@ const Safety = (() => {
     const time=Date.parse(reply?.updated), asOf=finite(time)&&time<=now+24*H?time:null;
     const older=asOf!==null&&finite(seen)&&asOf<seen, dated=reply?.type==='FeatureCollection'&&Array.isArray(reply.features)&&asOf!==null;
     const part=older||!!reply?.pagination?.next||!!reply?.partial||reply?.complete===false;
-    return {older,complete:part?false:reply?.complete??(dated||undefined),current:dated&&!part,seen:Math.max(finite(seen)?seen:0,asOf??0)};
+    return {asOf,older,complete:part?false:reply?.complete??(dated||undefined),current:dated&&!part,seen:Math.max(finite(seen)?seen:0,asOf??0)};
   }
   // The newest list seen, from a phone that didn't keep it yet: no older than its newest warning.
   const seenFrom=(saved,list,now)=>list.reduce((seen,a)=>
@@ -7495,6 +7495,7 @@ try {
   }
 } catch(e) {}
 let alertSignal = 0, checkedSignal = navigator.onLine === false ? -1 : 0;
+let alertVerifiedThrough = 0;   // time of the last complete dated list, excluding partial replies
 let alertRetryAt = 0, alertRetryTimer = 0, reconnectAt = 0;
 function retryAlerts() {
   if (alertRetryAt && Date.now() >= alertRetryAt && document.visibilityState === 'visible') loadAlerts();
@@ -7515,41 +7516,48 @@ async function checkAlerts(retry) {
   const slow=setTimeout(()=>{ if(!alertsTried) { alertsLate=true; renderAlerts(); } },15000);
   try {
     const j=await getJSON('https://api.weather.gov/alerts/active?zone='+Object.keys(MZ).join(','), {...NWS_H,cache:'no-store'});
-    if(request<alertApplied)return;   // a newer check already answered. While a newer one is still out, this answer counts: that one may never come
-    const now=Date.now(), {older,complete,current,seen}=Safety.listState(j,alertSeen,now);
+    const now=Date.now(), {asOf,older,complete,current,seen}=Safety.listState(j,alertSeen,now);
+    // A later request may have returned only an undated or partial list. A delayed
+    // dated reply can still add warnings beyond the last verified snapshot.
+    const late = request < alertApplied;
+    if (late && (asOf === null || asOf <= alertVerifiedThrough)) return;
     // Arrival time can validate a newly issued update, but does not prove when the snapshot was taken.
     if(started>now)throw new Error('Clock changed during warning check');
     // An older copy adds nothing to a full list we already have: that one stands, with its own check time.
-    if(older && alertsAt && !alertsFailed && !partialAlerts && !alertDamage) { alertsTried=true; renderAlerts(); refreshPlanWarnings(); return; }
+    if (older && alertsCurrent(now)) return;
     // Only a complete dated reply can verify a new connection. Until then,
     // keep new hazards and their list time, without letting omissions clear older warnings.
-    const authoritative = online && navigator.onLine !== false && signal === alertSignal &&
-      (checkedSignal === signal || (current && complete));
+    const onConnection = !late && online && navigator.onLine !== false && signal === alertSignal;
     // A restart loses the signal history. Even on the same connection an undated
     // omission cannot clear a saved hazard. Still reconcile explicit revisions.
     // Even an empty dated list has a timestamp to protect across a restart.
     // An undated reply cannot renew that all-clear after an outage.
-    const listComplete = authoritative && (current || (!alertSeen && !partialAlerts && !ALERTS.length)) ? complete : false;
-    const result = Safety.reconcile(j?.features, authoritative ? ALERTS : [], now, z=>Object.hasOwn(MZ,z),
-      {history:alertHistory, complete:listComplete, started, current:authoritative && current});
-    alertApplied = request;
-    if (authoritative) {
+    const listComplete = onConnection && (current || (checkedSignal === signal && !alertSeen && !partialAlerts && !ALERTS.length)) ? complete : false;
+    const result = Safety.reconcile(j?.features, onConnection ? ALERTS : [], now, z=>Object.hasOwn(MZ,z),
+      {history:alertHistory, complete:listComplete, started, current:onConnection && current});
+    alertApplied = Math.max(alertApplied, request);
+    if (onConnection) {
       alertHistory=result.history;
       partialAlerts=result.partial;
       ALERTS=result.list;
       alertNotices=result.notices;
       alertDamage=result.damaged;
-      if (!alertDamage && !partialAlerts) { alertsAt=started; checkedSignal=signal; }
+      if (!alertDamage && !partialAlerts) {
+        alertsAt=started; checkedSignal=signal;
+        if (current) alertVerifiedThrough=asOf;
+      }
     } else {
       const held = new Set(ALERTS.map(warningKey));
-      ALERTS = ALERTS.concat(result.list.filter(a => !held.has(warningKey(a))));
+      const added = result.list.filter(a => !held.has(warningKey(a)));
+      if (late && !added.length) return;
+      ALERTS = ALERTS.concat(added);
       partialAlerts = true;
       alertDamage ||= result.damaged;
     }
     // A new bulletin can itself be more recent than the last dated list.
     alertSeen = Safety.seenFrom(seen, ALERTS, now);
     store.set('alerts',{schema:2,at:alertsAt,list:ALERTS,damaged:alertDamage,history:alertHistory,partial:partialAlerts,seen:alertSeen});
-    alertsFailed=false;
+    if (!late) alertsFailed=false;
   } catch(e) {
     if(request!==alertRequest)return;
     alertsFailed=true;
