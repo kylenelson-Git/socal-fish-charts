@@ -470,13 +470,29 @@ let stampLast = null;   // the label's words as last said (stampSay)
 { const low = $('#low'), rb = $('#routebar'), ab = $('#anchorBar'), top = [$('#brandHome'), $('#stamp')], left = $('#topLeft'), nav = $('#navbar'), act = $('#ndAct'), over = [$('#lowLeft'), $('#mapAt'), rb, $('#readout'), $('#optPanel')], root = document.documentElement.style;
   const foot = es => Math.max(0, ...es.map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.bottom));
   const fit = () => {   // --tb: under the Home button and the label (two lines, or three when a warning is long); --nb: under the steering bar too; --vb: under the views, for a note
+    if (!nav.hidden) {
+      const size = parseFloat(getComputedStyle($('#navEnd')).fontSize), scroll = $('#navScroll');
+      // Short phones held sideways can still fit the three rows of helm tiles at 150%.
+      const helm = size > 19 && size <= 22.5 && innerWidth >= 480 && innerHeight <= 370 && !$('#navDash').hidden;
+      const large = size > 19 && !helm;
+      nav.classList.toggle('navHelm', helm);
+      nav.classList.toggle('largeCopy', large);
+      if (large !== ($('#navFull').parentNode === scroll)) {
+        if (large) scroll.append($('#navFull'));
+        else $('#straightMark').after($('#navFull'));
+      }
+      nav.classList.toggle('navZoom', size > 16 && size <= 19);
+      nav.style.setProperty('--note-h', $('#straight').offsetHeight + 'px');
+    }
+    // An internal Full map button scrolls within the panel. Its offscreen position is not the panel's edge.
+    const full = nav.classList.contains('largeCopy') ? nav : $('#navFull');
     const r = low.getBoundingClientRect(), tb = foot(top); if (tb) { root.setProperty('--tb', `${Math.round(tb + 5)}px`);
-      const a = act.getBoundingClientRect(), low0 = a.height && a.top > nav.getBoundingClientRect().bottom ? a.top : r.height ? r.top : innerHeight, tab = $('#navFull').getBoundingClientRect(), nb = foot([nav, ...(tab.width && $('#recPill').getBoundingClientRect().right > tab.left ? [$('#navFull')] : [])]) || tb, nbk = $('#navBack'), nbl = nbk.getBoundingClientRect().left, wb = Math.max(tb, foot([...left.children].filter(e => e.getBoundingClientRect().right > nbl - 4))) + 6;
+      const a = act.getBoundingClientRect(), low0 = a.height && a.top > nav.getBoundingClientRect().bottom ? a.top : r.height ? r.top : innerHeight, tab = full.getBoundingClientRect(), nb = foot([nav, ...(tab.width && $('#recPill').getBoundingClientRect().right > tab.left ? [full] : [])]) || tb, nbk = $('#navBack'), nbl = nbk.getBoundingClientRect().left, wb = Math.max(tb, foot([...left.children].filter(e => e.getBoundingClientRect().right > nbl - 4))) + 6;
       root.setProperty('--wb', `${Math.round(wb > low0 - 116 ? tb + 5 : wb)}px`);   // the way back to Go To stands under the long bar on an upright phone, beside a recording if that leaves it room
-      const back = nbk.getBoundingClientRect(), vb = Math.max(tb, nb, foot([...left.children, $('#navFull'), nbk])) + 6;
+      const back = nbk.getBoundingClientRect(), vb = Math.max(tb, nb, foot([...left.children, full, nbk])) + 6;
       root.setProperty('--nb', `${Math.round(Math.min(nb + 5, low0 - 54))}px`); root.setProperty('--vb', `${Math.round(vb > low0 - 60 ? tb + 6 : vb)}px`);
       root.setProperty('--nvb', `${Math.round(nav.getBoundingClientRect().bottom)}px`);   // on a low screen a recording stands in the panel's own foot
-      { const n = nav.getBoundingClientRect(), p = $('#recPill').getBoundingClientRect(); root.setProperty('--cdt', `${Math.round(Math.max(n.bottom, $('#navFull').getBoundingClientRect().bottom, p.height && p.top >= n.bottom - 8 ? p.bottom + 3 : 0))}px`); }   // a tapped place's card stops under the panel and its Full map tab, and under a recording that stands below it
+      { const n = nav.getBoundingClientRect(), p = $('#recPill').getBoundingClientRect(); root.setProperty('--cdt', `${Math.round(Math.max(n.bottom, tab.bottom, p.height && p.top >= n.bottom - 8 ? p.bottom + 3 : 0))}px`); }   // a tapped place's card stops under the panel and its Full map tab, and under a recording that stands below it
       if (tab.width) root.setProperty('--nfw', `${Math.ceil(tab.width)}px`);   // beside Full map, however wide its words are
       root.setProperty('--ndb', `${Math.round($('#navDash').getBoundingClientRect().bottom)}px`);   // held sideways, Go To's two buttons stand in the big panel's lower left corner
       // the open key stops above whatever is open below it, with room for a running recording between them
@@ -488,7 +504,7 @@ let stampLast = null;   // the label's words as last said (stampSay)
     if (!ab.hidden) {   // the anchor watch's distance and Stop sit above whatever is open along the bottom, and never off the screen
       const tops = [...over, ...[act, $('#navAsk')].filter(e => e.getBoundingClientRect().top > nav.getBoundingClientRect().bottom)].map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.top), roof = (tb || 52) + 4;
       root.setProperty('--ab', `${Math.round(Math.min(innerHeight - Math.min(...tops, r.height ? r.top : innerHeight) + 8, innerHeight - roof - ab.offsetHeight))}px`); } };
-  if (window.ResizeObserver) { const ro = new ResizeObserver(fit); for (const e of [low, ab, act, $('#navAsk'), $('#navDash'), ...over, ...top, nav, $('#navBack'), ...left.children]) ro.observe(e); }
+  if (window.ResizeObserver) { const ro = new ResizeObserver(fit); for (const e of [low, ab, act, $('#navAsk'), $('#navDash'), $('#straight'), $('#navEnd'), ...over, ...top, nav, $('#navBack'), ...left.children]) ro.observe(e); }
   const bodyIs = () => document.body.className.replace(/\s*leaflet-dragging/, ''); let bodyWas = bodyIs();   // (the map puts that one on for each drag; nothing sits by it)
   new MutationObserver(() => { const b = bodyIs(); if (b === bodyWas) return; bodyWas = b; fit(); stampSay(); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });   // the tab bar comes or goes (Home off): the strips move without changing size
   addEventListener('resize', fit); fit(); }
@@ -10697,21 +10713,135 @@ function navWatchOn() {   // (a watch the phone refused is over: turning locatio
 function navRetry() { if (!navTo) return; if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } if (navDenied) { navLost = true; boatTrouble('lost'); } navDenied = false; navWatchOn(); navHud(); }
 const navSay = () => S.hide && marks.some(m => nmBetween(L.latLng(m.lat, m.lon), L.latLng(navTo.lat, navTo.lon)) < .005) ? 'Your spot' : navTo.name;   // Hide my stuff: guidance to a saved spot goes on, without its name
 const navFromOk = f => Array.isArray(f) && okNum(f[0], -90, 90) && okNum(f[1], -180, 180);
+// A new trip can have the very same destination. Only a deliberate start may replace another window's course.
+let navSaved = JSON.stringify(navTo), lineOpen = false, lineStatus = '';
+function sameNav(a, b) {
+  return !!(a?.courseId && a.courseId === b?.courseId && a.lat === b.lat && a.lon === b.lon);
+}
+function navCurrent(ending = false, progress = false) {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem('sfc.navTo')); }
+  catch { if (ending) keepSay(); return false; }
+  // A peer can update the start or display. Only End and disclosure progress are independent of those fields.
+  return navSaved !== null && (JSON.stringify(saved) === navSaved || ((ending || progress) && sameNav(navTo, saved)));
+}
+function resumeNav(was) {
+  const current = store.get('navTo', null);
+  if (!current || (JSON.stringify(current) !== navSaved &&
+      !sameNav(was, current))) return;
+  navSaved = JSON.stringify(current);
+  if (current.soft || !navFromOk(current.from)) { delete current.from; delete current.soft; current.again = true; }
+  homeHook('show', 'map');
+  startNav(L.latLng(current.lat, current.lon), current.name, !!current.hid, false, current);
+}
+function saveNav(next, start = false) {
+  if (!start && !navCurrent(next === null)) return false;
+  const { lineFolded, lineOrigin, ...course } = next || {};
+  const value = next && course;
+  if (!store.set('navTo', value) && !(next === null && store.set('navTo', false))) {
+    if (start) navSaved = null;
+    if (start || next === null) keepSay();
+    return false;
+  }
+  navSaved = JSON.stringify(value);
+  if (next === null || start) store.set('navDisclosure', null);
+  return true;
+}
+// An automatic fold must never write the destination, even if another tab starts a new trip mid-write.
+function saveLine(progress) {
+  return navCurrent(false, true) && store.set('navDisclosure', { courseId: navTo.courseId, ...progress }) && navCurrent(false, true);
+}
+// The dashboard's start may be approximate. Only the first fresh, accurate fix anchors the disclosure.
+const lineOriginOk = o => o && navFromOk(o.ll) && okNum(o.acc, 0, 100) && o.acc > 0 && okNum(o.t, 1, Date.now());
+let lineLast = null;
+// A quick reversal can look like slow progress from the start. Keep one accepted fix in this tab across reload.
+function clearStep() {
+  try { sessionStorage.removeItem('sfc.navStep'); } catch {}
+}
+function rememberStep(event) {
+  // A cached page keeps the fix in memory and needs no saved copy.
+  if (event && event.persisted) { clearStep(); return; }
+  if (!navTo || navTo.lineFolded || !lineLast || !lineOriginOk(navTo.lineOrigin)) return;
+  try { sessionStorage.setItem('sfc.navStep', JSON.stringify({ id: navTo.courseId, last: lineLast })); } catch {}
+}
+function lineProgress() {
+  if (!navTo || navTo.lineFolded || !navFix || navFix.seen || navDoubt() || !(navFix.acc > 0)) return;
+  const now = Date.now(), { ll, acc, t, stamp } = navFix;
+  if (!(stamp > now - 5000 && stamp <= now && t > now - 5000 && t <= now)) return;
+  // Another window on this course may have established the origin or folded the note already.
+  const latest = store.get('navDisclosure', null);
+  if (latest && latest.courseId === navTo.courseId) {
+    if (latest.lineFolded === true) { navTo.lineFolded = true; delete navTo.lineOrigin; return; }
+    if (lineOriginOk(latest.lineOrigin)) navTo.lineOrigin = latest.lineOrigin;
+  }
+  const lineOrigin = navTo.lineOrigin;
+  // Time spent stationary can hide a jump in the trip average. Check each step from the last accepted fix.
+  const prev = lineOriginOk(lineLast) ? lineLast : lineOrigin;
+  if (lineOriginOk(prev)) {
+    const dt = (t - prev.t) / 1000;
+    if (dt <= 0 || map.distance(prev.ll, ll) / dt * 1.94384 > 60) return;
+  }
+  lineLast = { ll: [ll.lat, ll.lng], acc, t };
+  if (!lineOriginOk(lineOrigin)) {
+    if (lineOriginOk(lineLast) && saveLine({ lineOrigin: lineLast })) navTo.lineOrigin = lineLast;
+    return;
+  }
+  const meters = map.distance(lineOrigin.ll, ll), seconds = (t - lineOrigin.t) / 1000;
+  // Net 0.1 nm, outside both uncertainty radii, with the same 60 kn jump limit as the dashboard.
+  if (meters < 185.2 || meters <= lineOrigin.acc + navFix.acc || seconds <= 0 || meters / seconds * 1.94384 > 60) return;
+  if (saveLine({ lineFolded: true })) { navTo.lineFolded = true; delete navTo.lineOrigin; }
+}
+function lineNote() {
+  const doubt = navDoubt(), good = !doubt && !navFix.seen && navFix.acc > 0, toggle = good && navTo.lineFolded === true;
+  const mark = $('#straightMark'), note = $('#straight'), hide = toggle && !lineOpen;
+  const status = good ? '' : doubt?.kind || 'unconfirmed';
+  if (status && status !== lineStatus) {   // Dash scrolls inside the panel until enlarged text moves scrolling to the outer panel.
+    $('#navDash').scrollTop = 0;
+    $('#navScroll').scrollTop = 0;
+  }
+  lineStatus = status;
+  if (mark.hidden === toggle) mark.hidden = !toggle;
+  if (note.hidden !== hide) note.hidden = hide;
+  if (mark.getAttribute('aria-expanded') !== String(!hide)) mark.setAttribute('aria-expanded', String(!hide));
+}
+$('#straightMark').onclick = () => {
+  lineOpen = !lineOpen; lineNote();
+  if (lineOpen) $('#straight').scrollIntoView({ block: 'nearest' });
+};
 function startNav(ll, name, hid = false, back = false, open = null) {   // hid: this trip's panel was hidden for a full map when the app closed; back: Undo brings the course before this one back; open: the course as saved, when the app opens again: it keeps its start, or says that a new one is used (again)
-  const was = navTo; ll = L.latLng(ll); navTo = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}), ...(open && open.from ? { from: open.from } : {}), ...(open && open.again ? { again: true } : {}) }; store.set('navTo', navTo); navArrived = false;
+  const was = navTo; ll = L.latLng(ll); navTo = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}), ...(open && open.from ? { from: open.from } : {}), ...(open && open.again ? { again: true } : {}) };
+  navTo.courseId = open && !back && open.courseId || newId();
+  const prior = open && !back && store.get('navDisclosure', null);
+  const progress = prior && prior.courseId === navTo.courseId ? prior : open;
+  if (progress && progress.lineFolded === true) navTo.lineFolded = true;
+  else if (progress && lineOriginOk(progress.lineOrigin)) navTo.lineOrigin = progress.lineOrigin;
+  lineLast = null;
+  try {
+    const raw = open && !back && sessionStorage.getItem('sfc.navStep');
+    clearStep();
+    const step = raw && JSON.parse(raw);
+    if (step && step.id === navTo.courseId && navTo.lineOrigin && lineOriginOk(step.last) &&
+        step.last.t >= navTo.lineOrigin.t) lineLast = step.last;
+  } catch { clearStep(); }
+  lineOpen = false; lineStatus = ''; navArrived = false;
+  if (!open || back || !open.courseId) saveNav(navTo, !open || back);
+  if (back && (navTo.lineFolded || navTo.lineOrigin)) saveLine({lineFolded: navTo.lineFolded, lineOrigin: navTo.lineOrigin});
+  lineProgress();
   $('#readout').hidden = true; rdAside(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false); optShow(false);   // (rdAside now, not a moment later: the course below is framed around the buttons it brings back)
-  navShow();
+  navShow(); $('#navScroll').scrollTop = 0;
+  if (!open && !back) $('#straightSaid').textContent = $('#straight').textContent;
   if (navTarget) map.removeLayer(navTarget);
   navTarget = L.circleMarker([navTo.lat, navTo.lon], { pane: 'marks', radius: 12, color: '#ff00c8', weight: 3.5, fillColor: '#fff', fillOpacity: .55, interactive: false }).addTo(map);
   if (navDenied) { if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } navDenied = false; navLost = true; boatTrouble('lost'); }   // a refused watch is over: ask again, and trust nothing until it answers
   navWatchOn(); wakeOn();
   const T = L.latLng(navTo.lat, navTo.lon);
   navFitted = false;
-  if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50, seen: true }; if (!navTo.from && Date.now() - lastFix.t < 5000) { navTo.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)]; store.set('navTo', navTo); } }   // (seen longer ago, the boat has moved on: 119 seconds is 0.66 nm at 20 knots. The line waits for the GPS)
+  if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50, seen: true }; if (!navTo.from && Date.now() - lastFix.t < 5000) { navTo.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)]; saveNav(navTo); } }   // (seen longer ago, the boat has moved on: 119 seconds is 0.66 nm at 20 knots. The line waits for the GPS)
   else map.setView(T, Math.max(map.getZoom(), 11), { animate: false });   // (never gliding: a position that lands meanwhile couldn't move the map)
   navHud();
   if (was && !back && (was.lat !== navTo.lat || was.lon !== navTo.lon)) navAsk(`Changed to ${navSay()}`, 'Undo', () => {   // a course under way was replaced: one tap has it back, with its own start line
-    startNav([was.lat, was.lon], was.name, !!was.hid, true); if (was.from && !(was.soft && navTo.from)) { navTo.from = was.from; if (was.soft) navTo.soft = true; } if (was.again) navTo.again = true; if (was.from || was.again) { store.set('navTo', navTo); navHud(); } }, 'OK', true);
+    if (!navCurrent()) return;
+    startNav([was.lat, was.lon], was.name, !!was.hid, true, { lineFolded: was.lineFolded, lineOrigin: was.lineOrigin }); if (was.from && !(was.soft && navTo.from)) { navTo.from = was.from; if (was.soft) navTo.soft = true; } if (was.again) navTo.again = true; if (was.from || was.again) { saveNav(navTo); navHud(); } }, 'OK', true);
 }
 // End asks first (Kyle, Dec 25: "I don't want people to accidentally click end"), and a new Go to that took a running course's place can be undone. One card for both: it covers none of the
 // steering numbers (app.css) and goes away by itself. It takes no tap at first (a second tap of a wet finger): half a second after End, a whole one after Go to. Only #navAskDo acts.
@@ -10724,7 +10854,9 @@ function navAsk(q, yes, act, no, undo = false) {   // no question: the card goes
 $('#navAsk').onclick = e => { const b = e.target.closest('button'); if (!b || performance.now() < askAt) return; const act = b.id === 'navAskDo' && askDo; if (act) act(); navAsk(); };
 addEventListener('keydown', e => { const a = $('#navAsk'); if (e.key !== 'Escape' || a.hidden || a.inert) return; e.stopPropagation(); navAsk(); }, true);
 function stopNav() {
-  navTo = null; navFix = null; navDenied = navLost = false; store.set('navTo', null);
+  $('#straightSaid').textContent = '';
+  try { sessionStorage.removeItem('sfc.navStep'); } catch {}
+  saveNav(null); navTo = null; navFix = null; navDenied = navLost = false;
   if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; }
   for (const l of [navLine, navTarget, navMe, navHead]) if (l) map.removeLayer(l); navLine = navTarget = navMe = navHead = null; boatDone('nav');
   navShow(); wakeOff();
@@ -10739,17 +10871,21 @@ function navShow() {   // what shows: the panel, the one button that brings it b
   viewsPlace(); wbUI(); wxUI();
 }
 function navHide(hid) {
-  if (!navTo) return; if (hid) navTo.hid = true; else delete navTo.hid; store.set('navTo', navTo);
-  navShow(); navHud(); $(hid ? '#navBack' : '#navFull').focus({ preventScroll: true });
-  const r = $('#readout'); if (!hid && !r.hidden && r.getBoundingClientRect().top < $('#navFull').getBoundingClientRect().bottom) { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } }   // a spot's card the panel would cover
+  if (!navTo) return; if (hid) navTo.hid = true; else delete navTo.hid; saveNav(navTo);
+  const r = $('#readout'), top = !hid && !r.hidden ? r.getBoundingClientRect().top : null;   // before the panel shortens the card
+  navShow(); $('#navScroll').scrollTop = 0; navHud(); if (!hid && lineStatus) $('#navDash').scrollTop = 0; $(hid ? '#navBack' : '#navFull').focus({ preventScroll: true });
+  if (top !== null) {
+    const nav = $('#navbar'), tab = nav.classList.contains('largeCopy') ? nav : $('#navFull');
+    if (top < Math.max(nav.getBoundingClientRect().bottom, tab.getBoundingClientRect().bottom)) { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } }
+  }
 }
 // Can the boat on the map be trusted? null when it can, else what's wrong: the button's short words, the words said aloud, and the panel's line. Both use this one check.
 function navDoubt() {
-  if (navDenied) return { short: 'Loc. off', aloud: 'Location is off', line: '' };
-  if (!navFix || navLost) return { short: 'No GPS', aloud: 'No GPS position', line: 'Waiting for GPS…' };
+  if (navDenied) return { kind: 'denied', short: 'Loc. off', aloud: 'Location is off', line: '' };
+  if (!navFix || navLost) return { kind: 'lost', short: 'No GPS', aloud: 'No GPS position', line: 'Waiting for GPS…' };
   const age = (Date.now() - navFix.t) / 60000, n = Math.floor(age), w = n >= 60 ? 'over an hour old' : `${n} minute${n === 1 ? '' : 's'} old`;
-  if (age > 1) return { short: n >= 60 ? 'GPS 1+ hr old' : `GPS ${n} min old`, aloud: `The last GPS position is ${w}`, line: `The last GPS position is ${w}` };
-  if (navFix.acc > 100) return { short: 'Rough GPS', aloud: `The GPS is rough, within ${Math.round(navFix.acc)} meters`, line: `The GPS is rough: ±${Math.round(navFix.acc)} m` };   // (as with an iPhone's Precise Location off)
+  if (age > 1) return { kind: 'aged', short: n >= 60 ? 'GPS 1+ hr old' : `GPS ${n} min old`, aloud: `The last GPS position is ${w}`, line: `The last GPS position is ${w}` };
+  if (navFix.acc > 100) return { kind: 'rough', short: 'Rough GPS', aloud: `The GPS is rough, within ${Math.round(navFix.acc)} meters`, line: `The GPS is rough: ±${Math.round(navFix.acc)} m` };   // (as with an iPhone's Precise Location off)
   return null;
 }
 function navSaid(t) { const e = $('#navSaid'); if (e.textContent !== t) e.textContent = t; }   // said by a screen reader, seen by no one
@@ -10761,8 +10897,10 @@ function navBackSay() {   // the button's words: the distance left, or in yellow
 }
 function navAge() {   // every 5 seconds, and when the phone wakes: a position with no newer one behind it says so, in the button or in the panel
   if (!navTo) return; if (navHid()) { navBackSay(); return; }
-  const d = navDoubt(); if (!d || !d.line || !navFix) return; navDash(); if ($('#navSub').textContent !== d.line) $('#navSub').textContent = d.line;
+  const d = navDoubt(); if (!d || !d.line || !navFix) return; lineNote(); navDash(); if ($('#navSub').textContent !== d.line) $('#navSub').textContent = d.line;
 }
+window.addEventListener('pagehide', rememberStep);
+window.addEventListener('pageshow', e => { if (e.persisted) clearStep(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') navAge(); });
 function onNavFix(p) {
   const ll = L.latLng(p.coords.latitude, p.coords.longitude), now = fixTime(p);
@@ -10772,28 +10910,34 @@ function onNavFix(p) {
   if (sog != null && sog > 60) { sog = navFix ? navFix.sog : null; cog = navFix ? navFix.cog : null; }   // a GPS jump, not a boat
   if (navFix && navFix.sog != null && sog != null) sog = .6 * navFix.sog + .4 * sog;                      // steady the numbers
   if (navFix && navFix.cog != null && cog != null && Math.abs((cog - navFix.cog + 540) % 360 - 180) < 120) { const r = Math.PI / 180, x = .6 * Math.cos(navFix.cog * r) + .4 * Math.cos(cog * r), y = .6 * Math.sin(navFix.cog * r) + .4 * Math.sin(cog * r); cog = (Math.atan2(y, x) / r + 360) % 360; }
-  navFix = { ll, t: now, sog, cog, acc: p.coords.accuracy }; navDenied = navLost = false;
+  navFix = { ll, t: now, stamp: p.timestamp, sog, cog, acc: p.coords.accuracy }; navDenied = navLost = false;
   if (p.coords.accuracy < 100) lastFix = { ll, t: now };
   const lag = Date.now() - p.timestamp, alike = !!navOld && p.timestamp >= navOld.t && Math.abs(lag - navOld.lag) <= 1500, sure = Date.now() - now < 5000 || alike && p.timestamp - navOld.t >= 2500;   // (just as late as one 2.5 seconds before or more, as in lagLearn: a phone with a fast clock)
-  if (navTo && (!navTo.from || navTo.soft && sure) && p.coords.accuracy <= 100 && (sure || Date.now() - now < 45e3)) { if (sure) delete navTo.soft; else navTo.soft = true; navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; store.set('navTo', navTo); }   // the start of the line. The first positions can be ones the phone had kept: 5 to 45 seconds old, one holds only until a sure one comes; older, it doesn't count
+  if (navTo && (!navTo.from || navTo.soft && sure) && p.coords.accuracy <= 100 && (sure || Date.now() - now < 45e3)) { if (sure) delete navTo.soft; else navTo.soft = true; navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; saveNav(navTo); }   // the start of the line. The first positions can be ones the phone had kept: 5 to 45 seconds old, one holds only until a sure one comes; older, it doesn't count
+  if (sure && lag >= 0) lineProgress();
   if (p.coords.accuracy <= 100 && !alike) navOld = { t: p.timestamp, lag };
   navHud();
 }
 // The boat and the target together, once per trip, in the open part of the map: every gap the panel, the label, the buttons and the bottom rows leave is tried,
 // and the one that shows them closest wins. Held sideways or on a small phone the big panel leaves little, and padding by its height put both off the screen.
-function navFrame(bounds, acts = true) {   // acts: clear of the two buttons as well
+function navFrame(bounds, acts = true, retry = true) {   // acts: clear of the two buttons as well
   const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), over = ['#navbar', acts && '#ndAct', '#navFull', '#navBack', '#stamp', '#brandHome', '#views', '#recPill', '#wxBar', '#low'].map(q => q && $(q)).concat($$('#tools button, #lowLeft .wb, #btnFc, #fcNow, #fcRow')).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(b => b.width && b.height);
   let rooms = [{ l: m.left, t: m.top, r: m.right, b: m.bottom }];
   for (const k of over) { rooms = rooms.flatMap(o => k.left < o.r && k.right > o.l && k.top < o.b && k.bottom > o.t ? [{ ...o, b: k.top }, { ...o, t: k.bottom }, { ...o, r: k.left }, { ...o, l: k.right }].filter(x => x.r - x.l > 48 && x.b - x.t > 48) : [o]);
     rooms = rooms.filter((a, i) => !rooms.some((c, n) => n !== i && c.l <= a.l && c.t <= a.t && c.r >= a.r && c.b >= a.b && (n < i || c.l < a.l || c.t < a.t || c.r > a.r || c.b > a.b))); }
   const lim = map.options.maxBounds && L.latLngBounds(map.options.maxBounds), ends = [bounds.getSouthWest(), bounds.getNorthWest(), bounds.getNorthEast(), bounds.getSouthEast()];
+  let refit = null;
   for (const edge of [26, 14, 4]) for (let z = 13; z >= map.getMinZoom(); z--) {   // clear of the edges by the boat's own size, or by less where that's all there is
     const px = ends.map(p => map.project(p, z)), w = px[2].x - px[0].x, h = px[0].y - px[2].y, mid = L.point((px[0].x + px[2].x) / 2, (px[0].y + px[2].y) / 2), fits = [];
     for (const o of rooms) { if (w > o.r - o.l - 2 * edge || h > o.b - o.t - 2 * edge) continue;
+      if (refit == null && z < map.getZoom()) refit = z;
       const want = map.unproject(mid.subtract(L.point((o.l + o.r) / 2 - m.left, (o.t + o.b) / 2 - m.top)).add(size.divideBy(2)), z), c = lim ? map._limitCenter(want, z, lim) : want, off = map.project(c, z).subtract(size.divideBy(2));   // (the map stops at its own edges: where the points really land is what counts)
       if (px.every(q => q.x - off.x >= o.l - m.left + edge - 1 && q.x - off.x <= o.r - m.left - edge + 1 && q.y - off.y >= o.t - m.top + edge - 1 && q.y - off.y <= o.b - m.top - edge + 1)) fits.push({ c, area: (o.r - o.l) * (o.b - o.t) }); }
     if (fits.length) { map.setView(fits.sort((a, b) => b.area - a.area)[0].c, z, { animate: false }); return; }
   }
+  // fitMaxBounds uses the current zoom's screen size. If its limit blocked an
+  // otherwise fitting wider view, try once at that zoom before giving up the buttons.
+  if (acts && retry && refit != null) { map.setZoom(refit, { animate: false }); navFrame(bounds, true, false); return; }
   if (acts) { navFrame(bounds, false); return; }   // a long trip on a phone: clear of the panel, though an end may lie under the buttons
   map.fitBounds(bounds, { padding: [30, 30], maxZoom: 13, animate: false });   // no gap holds both: at least the whole screen does
 }
@@ -10803,7 +10947,7 @@ const navCloses = rel => rel != null && +navVmg(rel).toFixed(1) > 0;
 const navNear = nm => nm < .1, navHere = nm => navNear(nm) && navFix.acc <= 100;   // N3 (Dec 24): "you're there" only from a position good to 100 m; a rough one whose middle lands on the spot says nothing of the kind
 function navHud(msg) {
   if (!navTo) return; if (!msg) msg = (navDoubt() || {}).line; const T = L.latLng(navTo.lat, navTo.lon);
-  $('#navName').textContent = navSay(); navDash(msg); navBackSay();
+  $('#navName').textContent = navSay(); lineNote(); navDash(msg); navBackSay();
   if (!navFix || navDenied) { $('#navNums').innerHTML = '<span class="nb"><b>—</b><small>BEARING</small></span><span class="nb"><b>—</b><small>NM</small></span><span class="nb"><b>—</b><small>ETA</small></span>';
     if (navDenied) $('#navSub').innerHTML = `<i class="ic ic-mark" aria-hidden="true"></i> Location is off. ${locBtn('nav')}`; else $('#navSub').textContent = msg || 'Waiting for GPS…'; return; }
   const from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed;
@@ -10881,7 +11025,7 @@ function navDash(msg) {
     Number.isNaN(dep) ? ['—', 'uncertain'] : [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']]);
   set(E.more, [wt != null ? `Water ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`, navTo.again ? 'Off line counts from where the app reopened' : ''].filter(Boolean).join(' · ')); navDashMore();
 }
-$('#navDashBtn').onclick = () => { S.navDash = $('#navDash').hidden; save(); optShow(false); navHud(); };   // (with Layers open the big dash is away, and Dash brings it back)
+$('#navDashBtn').onclick = () => { $('#navScroll').scrollTop = 0; S.navDash = $('#navDash').hidden; save(); optShow(false); navHud(); };   // (with Layers open the big dash is away, and Dash brings it back)
 
 // ---------- temperature history: the last six days (data/history.json, loaded the first time you use the slider) ----------
 let HIST = null, histP = null, dayIdx = null, NOWD = null, playT = null;
@@ -13475,7 +13619,7 @@ if (liveShare) {   // sharing when the app was last closed: carry on until the t
 }
 liveUI();
 if (navTo) { const was = navTo; if (was.soft || !navFromOk(was.from)) { delete was.from; delete was.soft; was.again = true; }   // (no start worth keeping: the line begins where the boat is now, and says so)
-  setTimeout(() => { if (navTo !== was) return; homeHook('show', 'map'); startNav(L.latLng(was.lat, was.lon), was.name, navHid(), false, was); }, 900); }   // keep navigating after the app reopens, unless another course was picked meanwhile
+  setTimeout(() => { if (navTo !== was) return; resumeNav(was); }, 900); }   // keep navigating after the app reopens, unless another course was picked meanwhile
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
 try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { get bkMax() { return bkMax; }, set bkMax(n) { bkMax = n; }, net: () => ({ ...NET }), say: (...a) => toast(...a), sayUndo: (...a) => toastUndo(...a), get PIPES() { return PIPES; }, get pipeDrawn() { return pipeDrawn; }, get STRUCT() { return STRUCT; }, structShown: () => map.hasLayer(structL), pipesShown: () => map.hasLayer(pipeL) && pipeDrawn.length > 0, parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
