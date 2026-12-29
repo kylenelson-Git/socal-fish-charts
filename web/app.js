@@ -3352,6 +3352,7 @@ function boatPaint() {
 }
 function boatFix(who, ll, acc, sog = null, cog = null, follow = false, t = Date.now(), sure = true) {   // sog in knots, cog in degrees true; either may be unknown
   clockCheck(); boatUsers.add(who); const b = boatAt, same = !!b && b.sure === sure && b.t === t && b.ll.equals(ll);
+  if ((navTo || rec) && b && b.bad && b.sure && !boatAhead(b) && t <= b.t) return;   // each watch can replay the last measurement after loss
   if (!b || !same && (sure ? !b.sure || boatAhead(b) || t >= b.t && !boatAhead({ t }) : t > b.t && map.distance(b.ll, ll) > 1)) boatAt = { ll: L.latLng(ll), acc, t, sure, bad: '' };
   else if (boatM && !same) return;   // an older position (Go To draws its own again): the boat stays where the newest one put it, so what's drawn is always what a tap copies
   if (!same) boatAt.course = boatCourse(boatAt, sog, cog);
@@ -10670,8 +10671,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 function onNavFix(p) {
   const ll = L.latLng(p.coords.latitude, p.coords.longitude), now = fixTime(p);
   let sog = p.coords.speed != null && p.coords.speed >= 0 ? p.coords.speed * 1.94384 : null, cog = p.coords.heading != null && !Number.isNaN(p.coords.heading) ? p.coords.heading : null;
-  // A delayed reading from before the loss cannot clear the GPS warning.
-  if (navLost && navFix && !navFix.seen && !boatAhead(navFix) && now < navFix.t) return;
+  // Only a later measurement can end a GPS outage, even if the coordinates changed.
+  if (navLost && navFix && !navFix.seen && !boatAhead(navFix) && now <= navFix.t) return;
   const rawSpeed = sog, rawHeading = cog;   // the boat icon must not inherit the panel's smoothed speed at a stop
   if (navFix && (sog == null || cog == null)) { const dts = (now - navFix.t) / 1000, d = map.distance(navFix.ll, ll);   // work it out from the last fix
     if (dts > 1 && d > 4) { if (sog == null) sog = d / dts * 1.94384; if (cog == null) cog = bearing(navFix.ll, ll); } }

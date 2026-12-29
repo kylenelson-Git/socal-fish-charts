@@ -46,6 +46,10 @@ INIT = """
   window.deliver = (coords, age = 0, latestOnly = false) => {
     if (!watches.size) throw Error('No GPS consumer');
     const fix = {coords,timestamp:Date.now()-age};
+    if (coords) window.replayFix = changed => {
+      const replay = changed ? {...fix, coords:{...coords, latitude:coords.latitude + .001, speed:5, heading:270}} : fix;
+      for (const [ok] of watches.values()) ok(replay);
+    };
     for (const [ok,bad] of [...watches.values()].slice(latestOnly ? -1 : 0)) coords ? ok(fix) : bad({code:2});
   };
 })();
@@ -124,6 +128,14 @@ async def run(browser, base):
         coords = dict(latitude=LAT + north / 111200, longitude=LON,
                       speed=speed, heading=heading, accuracy=acc)
         await p.evaluate("a => deliver(...a)", [coords, age])
+
+    async def replays(label, live, direction):
+        for changed in (False, True):
+            case = label + (" changed position" if changed else " identical fix")
+            await p.evaluate("changed => replayFix(changed)", changed)
+            check(case + " keeps the GPS warning", "Waiting for GPS" in await p.inner_text("#navSub"))
+            check(case + " keeps the uncertain marker", live != await p.evaluate(APPEARANCE))
+            await icon(case + " gives no new course", direction)
 
     async def watches(n):
         await p.wait_for_function("n => watchCount() === n", arg=n)
@@ -292,6 +304,7 @@ async def run(browser, base):
         await icon("Go To GPS error", 90)
         check("lost panel", "Waiting for GPS" in await p.inner_text("#navSub"))
         check("lost visually distinct from live", live != await p.evaluate(APPEARANCE))
+        await replays("Go To alone", live, 90)
         await fix(5, 270, age=9000)
         check("Older callback keeps the GPS warning", "Waiting for GPS" in await p.inner_text("#navSub"))
         await icon("Old callback cannot turn the arrow", 90)
@@ -323,6 +336,13 @@ async def run(browser, base):
             await icon(first + " ends first, both moving", 180, "180")
             await fix()
             await icon(first + " ends first, both stopped", 180)
+            live = await p.evaluate(APPEARANCE)
+            await p.evaluate("deliver(null)")
+            await replays(first + " ends first", live, 180)
+            await p.clock.fast_forward(1500)
+            await fix()
+            check(first + " ends first, fresh fix restores panel and marker",
+                  "Waiting for GPS" not in await p.inner_text("#navSub") and live == await p.evaluate(APPEARANCE))
             if first == "Track":
                 await stop()
             else:
@@ -348,9 +368,12 @@ async def run(browser, base):
         await watches(2)
         await fix()
         await icon("Locate with Track", 0)
+        await p.evaluate("deliver(null, 0, true)")  # only Track loses GPS
         await stop()
         await watches(1)
         await icon("Locate alone again immediately", 0, arrow=False)
+        await p.evaluate("replayFix(true)")
+        await icon("Locate alone keeps its own update rules", 270, "270")
         await p.locator("#btnLocate").tap()
         await watches(0)
         await p.locator("#btnLocate").tap()
