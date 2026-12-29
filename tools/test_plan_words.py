@@ -219,12 +219,14 @@ async def main():
         # 13. the forecast includes the return and margin. Sunset is 4:44 PM, sunrise 6:43 AM.
         pt = await page()
         R = await plan(pt, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}, day='2026-12-11'); t13 = ((R or {}).get('top') or {}).get('txt', '')
-        check("fixes_data_13_today_covers_now_through_return_margin", 'now to Fri, Dec 11, 6:11 PM' in t13 and 'sunrise to sunset' not in t13, R and R['top'])
+        check("fixes_data_13_today_covers_now_through_return_margin", 'now to Fri, Dec 11, 6:12 PM' in t13 and 'sunrise to sunset' not in t13, R and R['top'])
         check("fixes_data_1_currents_show_both_grid_ages", R and '2 km 3 hours old' in R['out'] and '6 km 3 hours old' in R['out'], [l for l in (R or {}).get('out', '').split('\n') if 'readings' in l])
         R = await plan(pt, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}, day='2026-12-12'); t13b = ((R or {}).get('top') or {}).get('txt', '')
         # Off Mission Beach, first light 06:16:17. The 1.312 nm run at 20 kn takes 3m 56s.
-        # Depart 06:13, return 17:11. Keep a full hour of coverage at each end.
-        check("fixes_data_13_tomorrow_covers_predawn_through_return_margin", 'Sat, Dec 12, 5:13 AM to Sat, Dec 12, 6:11 PM' in t13b and 'sunrise to sunset' not in t13b, R and R['top'])
+        # Depart 06:13. At 20 kn the longest 8.767 nm leg after sunset
+        # ends at 17:11:04 Friday and 17:11:16 Saturday. Return 17:12.
+        # Keep a full hour of coverage at each end.
+        check("fixes_data_13_tomorrow_covers_predawn_through_return_margin", 'Sat, Dec 12, 5:13 AM to Sat, Dec 12, 6:12 PM' in t13b and 'sunrise to sunset' not in t13b, R and R['top'])
         # 5. the flags go by the rounded numbers the plan prints: 19.6 kn reads "20 kn" and 7.6 ft reads "8 ft", so both are flagged
         await pt.evaluate("o => sfcT.plan.fix(o)", {**PIN, 'wx': {'*': {'lo': 6, 'hi': 19.6, 'seas': 2, 'per': 12}}})
         R = await plan(pt, 'Point Loma', rng='25', fc={'kn': 10, 'wave': 0.6, 'gust': 14}, day='2026-12-12')
