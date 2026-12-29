@@ -279,8 +279,10 @@ body:is(.routing, .placing) .boat.leaflet-interactive { pointer-events: none; } 
 .boat svg { position: absolute; left: 0; top: 0; width: 44px; height: 44px; overflow: visible; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6)); }
 .boat .arrow { fill: #e8112d; stroke: #fff; stroke-width: 3.2; stroke-linejoin: round; paint-order: stroke; display: none; }
 .boat .dot { fill: #e8112d; stroke: #fff; stroke-width: 4; }
-.boat.moving .arrow { display: block; } .boat.moving .dot { display: none; }
+.boat:is(.moving, .guiding) .arrow { display: block; } .boat:is(.moving, .guiding) .dot { display: none; }
 .boat .pulse { position: absolute; left: 0; top: 0; width: 44px; height: 44px; box-sizing: border-box; border-radius: 50%; border: 3px solid #e8112d; opacity: 0; animation: boatpulse 2.4s ease-out infinite; }
+.boat.uncertain .pulse { animation: none; opacity: 1; border: 3px dashed #fff; background: #122738; }
+.boat.uncertain .arrow { fill: #122738; stroke-width: 4; }
 @keyframes boatpulse { 0% { transform: scale(.4); opacity: .9; } 100% { transform: scale(1.45); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .boat .pulse { animation: none; } }
 

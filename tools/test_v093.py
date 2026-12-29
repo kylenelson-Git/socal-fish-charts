@@ -1,6 +1,6 @@
 """v0.9.3: a boat you can see, and harbors that look like harbors
 - your position is one marker for the locate button, track recording and Go to: a red arrow with a white rim (44 px; a dot when
-  stopped). Recording a track shows it without tapping the locate button, it turns the way the boat moves, the map keeps it on
+  stopped only outside Go To and Track). Recording a track shows it without tapping the locate button, it turns the way the boat moves, the map keeps it on
   screen, and it goes away only when nothing is using it
 - Bottom view, zoomed in to 13 or closer: aerial photos on land only (the water keeps the bottom map); nothing is asked for at 12;
   a Layers switch turns it off
@@ -23,7 +23,7 @@ VIEW = "window.dispatchEvent(new CustomEvent('sfc-test-view', {detail: {lat: %s,
 BOAT = """() => { const e = document.querySelector('.boat'); if (!e) return null; const r = e.getBoundingClientRect(), m = document.querySelector('#map').getBoundingClientRect(), s = e.querySelector('svg');
   const vis = k => getComputedStyle(e.querySelector(k)).display !== 'none';
   return { n: document.querySelectorAll('.boat').length, w: r.width, h: r.height, cx: (r.left + r.width / 2 - m.left) / m.width, cy: (r.top + r.height / 2 - m.top) / m.height,
-    moving: e.classList.contains('moving'), arrow: vis('.arrow'), dot: vis('.dot'), cog: e.dataset.cog, rot: s.style.transform, fill: getComputedStyle(e.querySelector('.dot')).fill, pulse: !!e.querySelector('.pulse') }; }"""
+    moving: e.classList.contains('moving'), arrow: vis('.arrow'), dot: vis('.dot'), cog: e.dataset.cog, rot: s.style.transform, fill: getComputedStyle(e.querySelector(vis('.arrow') ? '.arrow' : '.dot')).fill, pulse: !!e.querySelector('.pulse') }; }"""
 START = (33.4400, -117.7200)   # off Dana Point
 async def run():
     spots = json.load(open(ROOT / "web/data/spots.json"))["spots"]
@@ -45,7 +45,7 @@ async def run():
         bt = await pg.evaluate(BOAT)
         check("recording_shows_the_boat", bt is not None and bt["n"] == 1, bt)
         check("big_enough_to_see", bt and bt["w"] >= 40 and bt["h"] >= 40 and bt["pulse"] and bt["fill"] == "rgb(232, 17, 45)", bt)
-        check("a_dot_when_stopped", bt and bt["dot"] and not bt["arrow"] and not bt["moving"], bt)
+        check("an_arrow_when_stopped", bt and bt["arrow"] and not bt["dot"] and not bt["moving"] and bt["cog"] == "", bt)
         check("map_brings_it_on_screen", bt and .1 < bt["cx"] < .9 and .1 < bt["cy"] < .9, bt)
         # run northwest at about 20 knots
         la, lo = START
