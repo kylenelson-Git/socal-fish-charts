@@ -65,8 +65,10 @@ async def check_returns(pg):
         const light = sfcT.num.sunTimes(new Date(day + 'T20:00:00Z'), ...port);
         const sun = { dawn: +light.dawn, rise: +light.rise, set: +light.set };
         const nm = points.map(p => sfcT.mapNow.distance(port, p) / 1852);
-        const from = sfcT.plan.planStart(sun, {nm:nm[0]}, speed, today, now);
-        return { ...sun, from, ...sfcT.plan.planReturn(sun, from, Math.max(...nm), speed, false, day, entry) };
+        const dawnAtStop = +sfcT.num.sunTimes(new Date(day + 'T20:00:00Z'), ...points[0]).dawn;
+        const first = {nm:nm[0], lat:points[0][0], lon:points[0][1]};
+        const from = sfcT.plan.planStart(sun, first, speed, today, now);
+        return { ...sun, dawnAtStop, from, ...sfcT.plan.planReturn(sun, from, Math.max(...nm), speed, false, day, entry) };
     })""", [[PORTS[i], day, speed, local(day, start or "09:00", 0 if start else -1), bool(start), entry, choices]
              for _, i, day, speed, start, entry, choices in TRIPS])
     limited = []
@@ -74,8 +76,12 @@ async def check_returns(pg):
     for case, result in zip(TRIPS, results):
         name, i, day, speed, start, entry, choices = case
         minutes = [distance(PORTS[i], stop) * 60 / speed for stop in choices]
-        depart = local(day, start) if start else math.floor(result["dawn"]/60000 - minutes[0]) * 60000
+        depart = local(day, start) if start else math.ceil(result["dawnAtStop"]/60000 - minutes[0]) * 60000
         assert depart == result["from"], (name, depart, result)
+        if not start:
+            # Use the first whole departure minute that won't put the boat there before dawn.
+            arrival = depart + minutes[0] * 60000
+            assert 0 <= arrival - result["dawnAtStop"] < 60000, (name, arrival, result)
         if entry:
             # T30 is the current single rollover of a clock-only field. 48h input is a separate issue.
             tomorrow = local(day, entry) <= depart
@@ -104,3 +110,20 @@ async def check_returns(pg):
     assert edge[1]["nextDay"] and edge[1]["back"] == local("2027-01-21", "00:16")
     assert all(row["back"] is None for row in edge[2:5])
     assert edge[5]["back"] == local("2027-01-20", "18:54")
+    starts = await pg.evaluate("""() => {
+        const sun = {dawn:Date.parse('2027-01-20T06:30-08:00'), rise:Date.parse('2027-01-20T07:00-08:00')};
+        const start = (first, now, today = false) => sfcT.plan.planStart(sun, first, 20, today, now);
+        const stop = {lat:32.6, lon:-117.5, nm:10};
+        const previous = Date.parse('2027-01-19T10:00-08:00'), late = Date.parse('2027-01-20T11:22:33-08:00');
+        return [start(null, previous), start({...stop, inBay:true}, previous),
+                start(stop, late), start(stop, previous, true)];
+    }""")
+    assert starts == [local("2027-01-20", "00:00")] * 2 + [
+        local("2027-01-20", "11:22:33"), local("2027-01-19", "10:00")], starts
+    # With a sub-minute run, a later whole minute can fall after harbor dawn.
+    nearby = await pg.evaluate("""() => {
+        const light = sfcT.num.sunTimes(new Date('2027-06-21T20:00Z'), 32.759, -117.2563);
+        return sfcT.plan.planStart({dawn:+light.dawn, rise:+light.rise},
+            {lat:32.759, lon:-117.2565, nm:0.01}, 20, false, Date.parse('2027-06-20T10:00-07:00'));
+    }""")
+    assert nearby == local("2027-06-21", "05:14"), nearby

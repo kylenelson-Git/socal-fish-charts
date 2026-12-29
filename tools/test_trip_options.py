@@ -13,12 +13,15 @@ import patient   # waits count the page's own time
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 NOW = dt.datetime(2027, 4, 15, 17, tzinfo=dt.timezone.utc)
-GALE = {"features": [{"properties": {
-    "event": "Gale Warning", "onset": (NOW - dt.timedelta(hours=2)).isoformat(),
-    "ends": (NOW + dt.timedelta(hours=48)).isoformat(), "headline": "Fixture",
-    "description": "* WHAT...West winds 25 to 35 kt.", "geocode": {"UGC": ["PZZ740"]}}}]}
 SHOTS = os.getenv("TRIP_SHOTS")
 errors = []
+
+
+def gale_at(now):
+    return {"features": [{"properties": {
+        "event": "Gale Warning", "onset": (now - dt.timedelta(hours=2)).isoformat(),
+        "ends": (now + dt.timedelta(hours=48)).isoformat(), "headline": "Fixture",
+        "description": "* WHAT...West winds 25 to 35 kt.", "geocode": {"UGC": ["PZZ740"]}}}]}
 
 
 def check(name, passed):
@@ -44,7 +47,7 @@ async def open_trip(b, isolated=False, now=NOW, turns=None):
     await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
     await pg.route("**/sw.js", lambda r: r.abort())
     await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(
-        json=GALE, headers={"Access-Control-Allow-Origin": "*"}))
+        json=gale_at(now), headers={"Access-Control-Allow-Origin": "*"}))
     marks = []
     if isolated:
         async def only_43(route):
@@ -127,6 +130,31 @@ async def arrival_tides(b):
     print("PASS arrival, short window, later swing and share")
 
 
+async def offshore_dawn(b):
+    # June 21. First light at Coronado Escarpment is 05:15:08 PDT, 63 s after Mission Bay.
+    # 12.072 nm at 20 kn takes 36m 13s. 04:38 arrives early. 04:39 reaches it at 05:15:13.
+    pg = await open_trip(b, now=dt.datetime(2027, 6, 20, 15, tzinfo=dt.timezone.utc))
+    await plan_form(pg)
+    await pg.select_option("#planFish", "Yellowtail")
+    await pg.select_option("#planRange", "50")
+    await pg.fill("#planSpeed", "20")
+    await pg.locator("#planSpeed").blur()
+    await run(pg, pg.locator("#planDays [data-day]").nth(1).click())
+    await plan_form(pg)
+    if not await pg.is_checked("#planOffshore"):
+        await run(pg, pg.tap("#planOffshore"))
+    await plan_form(pg)
+    plan = await run(pg, pg.select_option("#planFish", "Bluefin tuna"))
+    first = plan["spots"][0]
+    assert first["n"] == "Coronado Escarpment" and 12.071 < first["nm"] < 12.073
+    cells = await pg.locator(".tripTimes b").all_text_contents()
+    detail = await pg.locator("#planOut [data-row=tides]").text_content()
+    assert cells == ["4:39 AM", "5:15 AM", "8:01 PM", "9:18 PM"], cells
+    assert "5:15 AM" in detail and "5:14 AM" in detail and "start reaches" not in detail, detail
+    await pg.context.close()
+    print("PASS first light at the first stop, harbor times and warning")
+
+
 async def late_trip(b):
     # 6:54 pm Pacific. Four alternatives, the farthest 11.1467 nm away at 6 kn.
     pg = await open_trip(b, now=NOW + dt.timedelta(hours=8, minutes=54))
@@ -170,6 +198,7 @@ async def late_trip(b):
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
+        await offshore_dawn(b)
         await arrival_tides(b)
         await late_trip(b)
         pg = await open_trip(b)
