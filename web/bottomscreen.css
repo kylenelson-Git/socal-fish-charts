@@ -95,6 +95,44 @@
   display: inline-block; width: 12px; height: 12px; margin-right: 5px; border-radius: 3px;
   background: #ff5a9c; vertical-align: -1px;
 }
+/* The hour of the current: a step back, the slider, a step on. */
+.b3dNotes > #b3dHours { justify-self: stretch; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 5px 7px; }
+.b3dNotes > #b3dHours[hidden] { display: none; }
+#b3dScreen #b3dHours button { font: bold 26px/1 Arial, sans-serif; padding: 0 0 3px; width: 46px; }
+#b3dScreen #b3dHours button[aria-disabled="true"] { opacity: .45; cursor: default; }
+#b3dHour { display: block; font: 750 15px/1.25 system-ui, sans-serif; white-space: nowrap; }
+#b3dHours div div { display: flex; justify-content: space-between; font: 500 12px/1.1 system-ui, sans-serif; color: #cfe0ea; }
+#b3dHourIn {
+  -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 30px; margin: 0; padding: 0; background: none;
+  cursor: pointer; pointer-events: auto; touch-action: none; --track: #ffc952; --rest: #dfe7ec; --knob: 28px;
+}
+#b3dHourIn::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--track) calc(var(--knob) / 2 + (100% - var(--knob)) * var(--at, 0)), var(--rest) 0); }
+#b3dHourIn::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--track) calc(var(--knob) / 2 + (100% - var(--knob)) * var(--at, 0)), var(--rest) 0); }
+#b3dHourIn::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: var(--knob); height: var(--knob); margin-top: -11px; border-radius: 50%; background: var(--track); border: 2px solid #111d22; }
+#b3dHourIn::-moz-range-thumb { box-sizing: border-box; width: var(--knob); height: var(--knob); border-radius: 50%; background: var(--track); border: 2px solid #111d22; }
+.night.red #b3dHourIn { --track: var(--ink3d); --rest: #5b2a22; }
+.night.red #b3dHours :is(strong, div) { color: #b9b9b9; }
+/* Sideways the slider and the words stand side by side; on the smallest phones the ground needs the room. */
+@media (max-height: 480px) {
+  .b3dNotes > #b3dHours { flex: 0 0 min(42%, 330px); }
+  #b3dHour { font-size: 14px; letter-spacing: -.3px; }
+  .b3dNotes > #b3dHours:not([hidden]) + #b3dFacts { flex: 0 1 auto; width: auto; max-width: calc(58% - 6px); }
+}
+@media (max-width: 359px), (max-height: 480px) and (max-width: 759px) {
+  .b3dNotes > #b3dHours { gap: 7px; padding: 3px 5px; }
+  #b3dHours div div { display: none; }
+  #b3dHour { font-size: 13.5px; letter-spacing: -.4px; }
+  #b3dScreen #b3dHours button { width: 44px; }
+}
+@media (max-height: 480px) and (max-width: 759px) {   /* its name above, or it wouldn't fit */
+  .b3dNotes > #b3dHours { gap: 0 7px; }
+  #b3dHours > div { display: contents; }
+  #b3dHour { grid-area: 1 / 1 / 2 / -1; }
+  #b3dHours:not([hidden]) + #b3dFacts #b3dFlow { font-size: 12.5px; letter-spacing: -.35px; }
+  #b3dHours:not([hidden]) + #b3dFacts { max-height: calc(100dvh - 251px); overflow: auto; pointer-events: auto; padding-block: 3px; gap: 0; }
+  #b3dEarlier { grid-area: 2 / 1; } #b3dHourIn { grid-area: 2 / 2; } #b3dLater { grid-area: 2 / 3; }
+}
+#b3dHourIn:focus-visible { outline: 3px solid #6fc3f2; outline-offset: 1px; border-radius: 6px; }
 #b3dPick {
   max-height: 32dvh; overflow: auto; overscroll-behavior: contain;
   pointer-events: auto; overflow-wrap: anywhere;

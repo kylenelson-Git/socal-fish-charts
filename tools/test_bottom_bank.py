@@ -23,6 +23,9 @@ OPEN = """([ground, set]) => {
     if (t.rock) { const g = eval(t.rock); t.rocks = [];   // the state's rock map, as the app hands it over: a percentage for each sample, 255 where there's no map
         data.rock = {credit: 'Rock: Test state map', load: async (lats, lngs, z) => { t.rocks.push([lats.length, lngs.length, z]); if (t.rockWait) await t.rockWait; if (t.rockFail) throw new Error('no signal');
             const out = new Uint8Array(lats.length * lngs.length); lats.forEach((la, j) => lngs.forEach((lo, i) => { out[j * lngs.length + i] = g((lo - lng) * rad * R, (Math.asinh(Math.tan(la * rad)) - mid) * R); })); return out; }}; }
+    if (t.hours) { const h = eval(t.hours), now = data.current, first = () => Math.floor(Date.now() / 36e5) * 36e5;   // the current by the hour, as the app hands it over: k hours after this clock hour, at dx, dy
+        const at = (p, time) => h(Math.round((time - first()) / 36e5), (p.lng - lng) * rad * R, (Math.asinh(Math.tan(p.lat * rad)) - mid) * R), clock = time => new Date(time).toLocaleString('en-US', {weekday: 'short', hour: 'numeric', timeZone: 'America/Los_Angeles'}).replace(',', '');
+        Object.assign(data, {clock, ahead: (p, time) => !t.blind && !!at(p, time), current: (p, time) => { t.reads = (t.reads || 0) + 1; if (!time) { const c = now(p); return c && {from: 'radar', ...c}; } const c = at(p, time); return c && {words: 'Surface current ' + c.kn + ' kn, forecast for ' + clock(time) + ', often 2 to 4 hours off', ...c}; }}); }
     terrain.view = (canvas, o) => { const v = real(canvas, o); t.view = v; t.o = o;
         t.seen.push({nm: Math.round((o.w - 1) * o.mx / 185.2) / 10, z: t.asked.at(-1)[0], stretch: o.stretch}); return v; };
     t.at = (dx, dy) => { const o = t.o, m = l => Math.asinh(Math.tan(l * rad)), la = Math.atan(Math.sinh(mid + dy / R)) / rad, lo = lng + dx / R / rad;

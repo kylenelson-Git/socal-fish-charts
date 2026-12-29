@@ -95,8 +95,9 @@
 // live renderer. layer.paint also returns lines (feet between depth lines, given
 // to view as lines) and facing (some side is marked), and mounted.settle(layout)
 // runs when the picture rests: numbers, arrows, and the current at its middle.
-// data.current(latlng) is {u, v, kn, words} or null, from the app's latest usable
-// reading; data.own() is the angler's own spots, [{name, lat, lng}], never sent.
+// data.current(latlng, at) is {u, v, kn, words, from} or null, from the app's latest usable
+// reading, or for a later hour (at, ms) from the forecast it has: data.ahead(latlng, at) says whether
+// that goes by the hour there, data.clock(at) names it. One hour, picked here, feeds pink, arrows and words; data.own() is the angler's own spots, [{name, lat, lng}], never sent.
 // data.boat() is null, or where the app last saw the boat: {lat, lng, cog (degrees true, null when it
 // isn't moving), old (it may be somewhere else by now), say (the app's own words for that)}.
 // data.drift() is the planner's seen(): the same line, fan, closed parts and sentences as its card.
@@ -272,6 +273,13 @@ function screenElement() {
         <div id="b3dUncertain" hidden>Gray stripes: depth uncertain</div>
         <div id="b3dAreaStatus" hidden>Protected areas aren't shown: the list hasn't loaded.</div>
         <div id="b3dAreaHint" hidden><strong>Protected areas here.</strong> Tap a red or purple area for its rule.</div>
+        <div id="b3dHours" hidden>
+          <button type="button" id="b3dEarlier" aria-label="One hour earlier">‹</button>
+          <div><strong id="b3dHour">Now</strong>
+            <input type="range" id="b3dHourIn" min="0" max="24" step="1" value="0" aria-label="Hour of the surface current">
+            <div aria-hidden="true"><span>Now</span><span>+6 h</span><span>+12 h</span><span>+18 h</span><span>+24 h</span></div></div>
+          <button type="button" id="b3dLater" aria-label="One hour later">›</button>
+        </div>
         <div id="b3dFacts"><div id="b3dPick" role="status" hidden>
           <strong id="b3dPickTitle"></strong><span id="b3dPickText"></span>
           <span id="b3dBoundary" hidden>These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="https://wildlife.ca.gov/OceanSportfishMap" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</span>
@@ -350,7 +358,9 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   data = mapData(data);
   const controller = new AbortController();
   const {signal} = controller;
-  const layer = window.SFCBottomLayer?.create?.({terrain, data, signal, toSample, toLatLng});
+  let hour = 0;   // the clock hour whose water is shown (ms), 0 for now
+  const layer = window.SFCBottomLayer?.create?.({terrain, data, signal, toSample, toLatLng,
+    water: place => data.current?.(place, hour), later: () => hour ? data.clock(hour) : ''});
   if (!['prepare', 'paint', 'mount', 'setAreas', 'free'].every(key => typeof layer?.[key] === 'function')) {
     controller.abort();
     if (typeof layer?.free === 'function') layer.free();
@@ -373,6 +383,8 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   let width, height, avoid = [], frame = 0;
   let seekingBoat = false, missedBoat = false, trip = null, tripKey, boatAt = null, boatShown = false;
   const tripBox = find('#b3dTrip'), boatButton = find('#b3dBoat');
+  const hours = find('#b3dHours'), slider = find('#b3dHourIn');
+  let drifting = false, painting = 0, slow = 0;
   let closing = false, creditCard, creditHome;
   const resize = new ResizeObserver(layout);
   const appChanges = new MutationObserver(syncApp);
@@ -654,13 +666,15 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   // Pink, arrows and words come from one look at the water.
   function rest() {
     if (!view || signal.aborted) return;
+    showHours();
     if (current && layer.changed?.(grid, prepared)) return newWater();
     showSpan();
     const {here, flowing} = mounted.settle?.({width, height, avoid, current}) || {};
     const still = !here || Math.hypot(here.u, here.v) * 1.94384 < .1;
     find('#b3dFlow').hidden = !current;
-    find('#b3dFlowText').textContent = (here ? here.words : 'No surface current reading') +
-      (still && (flowing || prepared.facing) ? ' in the middle of the view' : here ? '' : ' here');
+    nameHour(here || null);
+    find('#b3dFlowText').textContent = (here ? here.words : hour ? 'No surface current forecast for ' + data.clock(hour) : 'No surface current reading') +
+      (still && (flowing || prepared.facing) ? hour ? ' (middle of the view)' : ' in the middle of the view' : here ? '' : ' here');
     find('#b3dFacing').hidden = !(current && prepared.facing);
     render(true);
     showTrip();
@@ -668,13 +682,60 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
 
   // The app takes in new currents while this is open, and a reading grows too old.
   function lookAgain() {
-    if (view && current && !document.hidden && !pointers.size && layer.changed?.(grid, prepared)) newWater();
+    if (!view || !current || document.hidden || pointers.size) return;
+    const was = hours.hidden;
+    if (showHours() || layer.changed?.(grid, prepared)) newWater();
+    else if (was !== hours.hidden || hour && +slider.value !== hourSteps()) rest();   // (the hour picked is one step nearer when the clock turns)
   }
 
   // What a tap said about the current was the old one: it's asked again, at the same place.
   function newWater() {
+    clearTimeout(painting);
+    painting = 0;
     repaint();
     retell();
+  }
+
+  const HOUR = 36e5, thisHour = () => Math.floor(Date.now() / HOUR) * HOUR;
+  const hourSteps = () => hour ? Math.round((hour - thisHour()) / HOUR) : 0;
+
+  // The slider is there where the app has a forecast by the hour. A drift is about now, and needs the room.
+  // True when the hour went back to now with it.
+  function showHours() {
+    let there = false;
+    if (view && current && !drifting && data.ahead) for (let i = 0; i < 25 && !there; i++)
+      there = !!data.ahead(toLatLng(grid, (grid.w - 1) * (i % 5) / 4, (grid.h - 1) * Math.floor(i / 5) / 4), thisHour() + HOUR);
+    const back = hour && (!there || hour <= Date.now());
+    if (back) hour = 0;
+    if (hours.hidden === there) {
+      hours.hidden = !there;
+      measure();
+    }
+    return back;
+  }
+
+  function nameHour(here) {
+    const steps = hourSteps();
+    const what = hour ? here === null ? 'no forecast' : 'forecast' : {radar: 'measured by radar', model: 'ocean model', navy: 'Navy drift model'}[here?.from];
+    const name = hour ? data.clock(hour) : 'Now';
+    find('#b3dHour').textContent = name + (what ? ' · ' + what : '');
+    slider.value = steps;
+    slider.setAttribute('aria-valuetext', name + (what ? ', ' + what : ''));
+    slider.style.setProperty('--at', steps / 24);
+    find('#b3dEarlier').setAttribute('aria-disabled', String(steps <= 0));   // (never disabled outright: the keyboard would lose its place)
+    find('#b3dLater').setAttribute('aria-disabled', String(steps >= 24));
+  }
+
+  // The title goes with the finger; the picture follows as fast as this phone paints, and ends on the last hour picked.
+  function pickHour(steps) {
+    steps = Math.max(0, Math.min(24, steps));
+    hour = steps ? thisHour() + steps * HOUR : 0;
+    nameHour();
+    painting ||= setTimeout(() => {
+      const start = performance.now();
+      if (view && !signal.aborted) newWater();
+      slow = performance.now() - start;
+    }, Math.min(400, Math.max(40, slow)));
   }
 
   function faceNorth() {
@@ -707,6 +768,10 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     if (!mounted?.steer) return showTrip();
     const drift = boatAt && data.drift?.() || null;
     if (drift?.dim) boatAt = {...boatAt, old: true};   // never livelier than the planner's own line
+    if (drifting !== !!drift) {
+      drifting = !!drift;
+      if (showHours()) newWater();
+    }
     const key = JSON.stringify([boatAt, drift]);
     if (key === tripKey) return showTrip();
     tripKey = key;
@@ -1036,7 +1101,7 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     status.hidden = false;
     status.textContent = "Couldn't open the 3-D view.";
     retry.hidden = false;
-    find('#b3dScale').hidden = find('#b3dKey').hidden = find('#b3dFlow').hidden = true;
+    find('#b3dScale').hidden = find('#b3dKey').hidden = find('#b3dFlow').hidden = hours.hidden = true;
     depth.disabled = temp.disabled = stone.disabled = north.disabled = flow.disabled = true;
   }
 
@@ -1357,6 +1422,9 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   stone.onclick = () => recolor('rock');
   if (!data.rock) stone.remove();
   flow.onclick = toggleCurrent;
+  slider.oninput = () => pickHour(+slider.value);
+  find('#b3dEarlier').onclick = () => pickHour(+slider.value - 1);
+  find('#b3dLater').onclick = () => pickHour(+slider.value + 1);
   const watch = setInterval(lookAgain, 10000);
   const sail = setInterval(() => { if (!document.hidden) follow(); }, 1000);
   signal.addEventListener('abort', () => { clearInterval(watch); clearInterval(sail); });

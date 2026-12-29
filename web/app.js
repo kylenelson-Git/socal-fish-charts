@@ -317,6 +317,7 @@ function b3dFit() {   // in the short card the 3-D button waits under More where
   const full = () => [...row.querySelectorAll('button')].some(e => e.scrollWidth > e.clientWidth || (e.offsetWidth && e.offsetWidth < 44));   // (44: what a thumb needs)
   b.classList.toggle('xb', innerWidth < 360 || full()); row.classList.toggle('snug', full());   // still no room without it: closer together, and on two lines if it must be
 }
+const hourName = t => `${wkd(t)} ${fmtClock.format(new Date(t)).replace(':00', '')}`;   // "Tue 4 PM"
 async function openBottom3D(latlng, name, source) {
   const menu = source === 'menu', id = menu ? 'b3dMenu' : source === 'drift' ? 'b3dDrift' : 'b3dReadout', button = $('#' + id); if (!CFG.bottom3d || !button || button.disabled) return;
   const current = () => button.getClientRects().length && !button.closest('[inert]');
@@ -338,13 +339,16 @@ async function openBottom3D(latlng, name, source) {
       names: {towns: PLACES?.towns, canyons: PLACES?.canyons, spots: SP.spots.filter(s => !s.private)},
       depth: {lut: FLUT, fit: RFIT, stops: RELIEF_RAMP, ticks: RELIEF_TICKS},
       // the surface current as the map reads it now, in words; nothing on land or in a bay, where the tide moves the water
-      current: ll => {
-        const c = !bayAt(ll.lat, ll.lng) && !onLand(ll.lat, ll.lng) ? curAt(ll.lat, ll.lng) : null, d = curDesc(c); if (!d) return null;
+      // (at: a later hour, from the forecast on the phone; its words say so, and how rough its times are)
+      current: (ll, at = 0) => {
+        const c = !bayAt(ll.lat, ll.lng) && !onLand(ll.lat, ll.lng) ? at ? fcAt(ll.lat, ll.lng, at) : curAt(ll.lat, ll.lng) : null, d = curDesc(c); if (!d) return null;
         const end = d.model ? curGrid(c)?.end : NaN, hour = Number.isFinite(end) ? (laDay(new Date(end)) !== laDay(new Date()) ? wkd(end) + ' ' : '') + fmtClock.format(new Date(end)) : '';
-        const source = [d.baja ? 'Navy drift model, a day’s average' : [d.model ? 'NOAA ocean model' : 'radar', d.model ? (curGrid(c)?.nowFrom === 'day' ? 'a day’s average' : hour) : curWhen(c)].filter(Boolean).join(', '),
+        const source = at ? [d.baja ? `Navy drift model, a day’s average around ${hourName(at)}` : `forecast for ${hourName(at)}, often 2 to 4 hours off`, c.near && !d.baja && `nearest forecast ${Math.max(.1, c.km / 1.852).toFixed(1)} nm away`].filter(Boolean).join(', ') : [d.baja ? 'Navy drift model, a day’s average' : [d.model ? 'NOAA ocean model' : 'radar', d.model ? (curGrid(c)?.nowFrom === 'day' ? 'a day’s average' : hour) : curWhen(c)].filter(Boolean).join(', '),
           c.near && `nearest reading ${Math.max(.1, c.km / 1.852).toFixed(1)} nm away`].filter(Boolean).join(', ');
-        return {u: c.u, v: c.v, kn: d.kn, words: `Surface current ${d.word === 'Slack' ? 'slack' : `${d.kn.toFixed(1)} kn ${d.way === 'none' ? 'toward ' + d.comp : `${d.word.toLowerCase()} (${d.comp})`}`}, ${source}`};
+        return {u: c.u, v: c.v, kn: d.kn, from: d.baja ? 'navy' : d.model ? 'model' : 'radar', words: `Surface current ${d.word === 'Slack' ? 'slack' : `${d.kn.toFixed(1)} kn ${d.way === 'none' ? 'toward ' + d.comp : `${d.word.toLowerCase()} (${d.comp})`}`}, ${source}`};
       },
+      ahead: (ll, at) => { const c = fcOk(at) && !bayAt(ll.lat, ll.lng) && !onLand(ll.lat, ll.lng) ? fcAt(ll.lat, ll.lng, at) : null; return !!c && !c.baja; },   // hour by hour: not the Navy model's day average
+      clock: hourName,
       boat: () => {   // where the app last saw the boat, while something here is using GPS; asking never starts it
         clockCheck(); const b = boatAt, d = b && boatDoubt(b), w = DRIFT?.place();   // (what the planner no longer goes by isn't where the boat is now, nor is where it was before the app was opened again)
         if (w && (w.stale || !b)) return {lat: w.lat, lng: w.lng, cog: null, old: true, say: Date.now() - w.t > 60000 ? `This position is ${meAgo(w.t).replace(' ago', ' old')}.` : ''};

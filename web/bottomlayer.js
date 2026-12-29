@@ -339,7 +339,7 @@ function gridDepth({ d, w, h }, x, y) {
 const WAYS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
 // How far the bottom drops in the next 100 yards, and which way. '' where the samples
 // are too far apart to say, or the ground on the way is missing or uncertain.
-function slopeWords(x, y, grid, { striped, flow }) {
+function slopeWords(x, y, grid, { striped, flow, later }) {
   if (grid.mx > 35) return '';
   const col = Math.round(x), row = Math.round(y), down = fall(grid, col, row, striped);
   if (!down) return '';
@@ -355,7 +355,7 @@ function slopeWords(x, y, grid, { striped, flow }) {
   if (feet < 3) return down.slope < .03 ? 'nearly flat here' : '';
   const way = WAYS[Math.round(Math.atan2(down.east, -down.south) * 4 / Math.PI + 8) % 8];
   return `drops ${feet < 100 ? Math.round(feet) : 5 * Math.round(feet / 5)} ft in ${yards} yards to the ${way}` +
-    (faces(down, flow?.(col, row)) ? ' · faces the surface current' : '');
+    (faces(down, flow?.(col, row)) ? later ? ' · would face the surface current ' + later : ' · faces the surface current' : '');
 }
 
 function describe(point, grid, prepared, data, areas, toLatLng) {
@@ -642,7 +642,8 @@ function course(grid, prepared, boat, drift, project, wider) {
     heading: boat.cog ?? drift?.to ?? null, fresh: !boat.old, still: !!boat.old || !!drift?.dim };
 }
 
-function create({ terrain, data, signal, toSample, toLatLng }) {
+// water(latlng) is the surface current at the hour the screen shows, later() that hour in words, or '' for now.
+function create({ terrain, data, signal, toSample, toLatLng, water: current = place => data.current?.(place), later = () => '' }) {
   function prepare(grid) {
     const doubt = [], maxX = grid.w - 1, maxY = grid.h - 1;
     for (const [south, west, north, east] of grid.uncertain || data.doubt) {
@@ -656,10 +657,25 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
     return { doubt, allUncertain: coversGrid(doubt, maxX, maxY) };
   }
 
-  // current: the sides that face the surface current are marked too (depth only).
-  function paint(grid, prepared, mode, current) {
+  // flowing: the sides that face the surface current are marked too (depth only).
+  function paint(grid, prepared, mode, flowing) {
     const temperature = mode === 'temp', stone = mode === 'rock' && !!grid.rock;
     prepared.stone = stone;
+    const how = temperature ? 'temp' : stone ? 'rock' : 'depth';
+    if (prepared.plain?.how !== how) prepared.plain = { how, ...dry(grid, prepared, temperature, stone) };
+    const { picture, key, depths } = prepared.plain;
+    // Only the water changes from one hour to the next: the picture under its pink is kept.
+    const image = new ImageData(new Uint8ClampedArray(picture.data), grid.w, grid.h);
+    const water = readWater(grid, current, toLatLng);
+    prepared.water = water.key;
+    prepared.later = later();
+    prepared.flow = flowing ? flowOver(grid, water.cells) : null;
+    prepared.facing = !!(!temperature && prepared.flow && tintFacing(image, grid, depths, prepared.striped, prepared.flow));
+    return { image, key, lines: prepared.lines, facing: prepared.facing };
+  }
+
+  // The bottom in its colors, without the water.
+  function dry(grid, prepared, temperature, stone) {
     const source = temperature ? data.temp : data.depth;
     const color = temperature ? waterColor(grid, source, toLatLng) : stone ? rockColor(grid) :
       (x, y, feet) => source.color(feet);
@@ -679,17 +695,13 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       prepared.clean = d;
       return temperature || stone ? color : fitDepth(d, striped, source, key, grid.close || grid.detail ? null : near) || color;
     };
-    const image = terrain.skin({ ...grid, stretch: STRETCH, doubt: prepared.doubt, color, detail: grid.detail === true && !temperature, fitColor });
+    const picture = terrain.skin({ ...grid, stretch: STRETCH, doubt: prepared.doubt, color, detail: grid.detail === true && !temperature, fitColor });
     prepared.lines ??= lineStep(depths, prepared.striped);
-    const water = readWater(grid, data.current, toLatLng);
-    prepared.water = water.key;
-    prepared.flow = current ? flowOver(grid, water.cells) : null;
-    prepared.facing = !!(!temperature && prepared.flow && tintFacing(image, grid, depths, prepared.striped, prepared.flow));
-    return { image, key, lines: prepared.lines, facing: prepared.facing };
+    return { picture, key, depths };
   }
 
   // Whether the water has changed since the picture was painted.
-  const changed = (grid, prepared) => readWater(grid, data.current, toLatLng).key !== prepared.water;
+  const changed = (grid, prepared) => readWater(grid, current, toLatLng).key !== prepared.water;
 
   let areas = data.areas, active;
 
@@ -855,7 +867,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
 
     // Once the picture rests: which heavy lines get a number, and where the arrows float.
     // Both are kept as places on the bottom, so they turn with it.
-    function settle({ width, height, avoid, current }) {
+    function settle({ width, height, avoid, current: flowing }) {
       for (const item of [...numbers, ...knots]) item.plate.remove();
       numbers = [];
       arrows = [];
@@ -881,13 +893,13 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       }
       numbers = plates(labels, found);
 
-      const look = view.look(), here = data.current?.(toLatLng(grid, look.x, look.y)) || null;
-      if (!current) return { here, flowing: false };
+      const look = view.look(), here = current(toLatLng(grid, look.x, look.y)) || null;
+      if (!flowing) return { here, flowing: false };
       const reach = .1 * .61 * Math.max((grid.w - 1) * grid.mx, (grid.h - 1) * grid.my) / look.zoom;
       const texts = [];
       for (const [px, py] of [[.74, .56], [.27, .68], [.5, .34], [.72, .4], [.28, .5], [.6, .72]]) {
         const hit = free(px * width, py * height) && view.pick(px * width, py * height);
-        const water = hit && data.current?.(toLatLng(grid, hit.x, hit.y));
+        const water = hit && current(toLatLng(grid, hit.x, hit.y));
         const speed = water ? Math.hypot(water.u, water.v) : 0;
         if (speed < SLACK) continue;
         const dx = water.u / speed * reach / grid.mx, dy = -water.v / speed * reach / grid.my;
