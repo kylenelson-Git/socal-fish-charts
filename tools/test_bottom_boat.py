@@ -1,0 +1,158 @@
+"""The boat live in the 3-D view (spec: "Better maps than the rivals", part 5, "The boat live in 3-D", Kyle, Dec 29, 2026): the boat over its own place on the bottom,
+the drift planner's own line on the ground, what comes next in words and as a depth profile, and what's said when something is missing. Every boat and bottom here is invented.
+    python3 tools/run_gate.py --only test_bottom_boat.py"""
+import json, math, re
+import test_bottom_screen as T
+from test_bottom_bank import opened, drawn, LABELS
+from test_bottom_join import until
+
+LAT, LNG, R = 32.67, -118.61, 6378137
+def ll(dx, dy): return {"lat": LAT + math.degrees(dy / R), "lng": LNG + math.degrees(dx / R / math.cos(math.radians(LAT)))}   # meters east and north of the trial bank
+def boat(dx=0, dy=0, **more): return {**ll(dx, dy), "cog": None, "old": False, "say": "", **more}
+def drift(dx=0, dy=0, vx=0, vy=-.45, end=15, bad=lambda t: False, **more):   # m/s east and north
+    at = lambda t, side=0: ll(dx + vx * t * 60 + side * -vy / math.hypot(vx, vy), dy + vy * t * 60 + side * vx / math.hypot(vx, vy)); n = 120
+    line = [{**at(end * i / n), "t": end * i / n, "bad": bad(end * i / n)} for i in range(n + 1)]; wide = lambda t: 9 + 2.7 * t
+    return {"st": "drift", "dim": False, "kn": math.hypot(vx, vy) / .514444, "way": "S", "to": math.degrees(math.atan2(vx, vy)) % 360, "min": 6.4, "past": [{**at(-m), "t": -m} for m in (6, 5, 4, 3, 2, 1)], "line": line, "end": end,
+        "fan": {"left": [at(end * i / 20, wide(end * i / 20)) for i in range(21)], "right": [at(end * i / 20, -wide(end * i / 20)) for i in range(21)]}, "red": [], "notes": [], "words": "", **more}
+SLOPE = "(dx, dy) => 500 - dy * .2"   # deeper to the south: 65.6 ft for every 328 ft
+TEXT = "s => { const e = document.querySelector(s); return e && e.checkVisibility() ? e.textContent.replace(/\\s+/g, ' ').trim() : null; }"
+async def says(page, q): return await page.evaluate(TEXT, q)
+async def put(page, **now): await page.evaluate("o => Object.assign(trial, o)", now); await page.wait_for_timeout(1200)
+PATHS = "() => Object.fromEntries([...document.querySelectorAll('#b3dOverlay .b3dCourse')].map(e => [e.classList[1].slice(3).toLowerCase(), {d: e.getAttribute('d') || '', o: +(e.getAttribute('opacity') || 1), f: e.getAttribute('fill'), t: e.getAttribute('transform')}]))"
+points = lambda d: [tuple(map(float, q)) for q in re.findall(r"[ML]([-\d.]+) ([-\d.]+)", d)]
+
+
+async def over_its_place(browser, base):
+    """A boat without a drift: over its own place, its depth, nothing else; a dot when it isn't moving, else the way it moves."""
+    async with opened(browser, base, SLOPE, boat=boat(200, 300)) as page:
+        await drawn(page); q = await page.evaluate("trial.view.at(...trial.at(200, 300))"); p = await page.evaluate(PATHS)
+        x, y = points(p["mast"]["d"])[0]; assert abs(x - q["x"]) < .2 and abs(y - q["y"]) < .2, (q, p["mast"])
+        assert p["boat"]["d"].startswith("M-9 0a9") and p["boat"]["f"] == "#ff7a1a" and not any(p[k]["d"] for k in ("ahead", "wake", "fan", "tick", "closed")), p
+        feet = await page.evaluate("Math.round(trial.o.d[(([x, y]) => Math.round(y) * trial.o.w + Math.round(x))(trial.at(200, 300))])"); got = await says(page, "#b3dTrip")
+        assert (m := re.fullmatch(r"Under the boat (\d+) ft", got)) and abs(int(m[1]) - feet) <= 4 and abs(feet - 440) <= 4, (got, feet)
+        assert await page.locator("#b3dPin").is_visible() and await page.locator("#b3dBoat").is_hidden()
+        # turned as it moves, on the ground as it lies in the view: north is up when the view looks north
+        for cog, turn, want in ((0, 0, 0), (90, 0, 90), (90, 90, 0), (180, 30, 150)):
+            await page.evaluate("t => trial.view.look({turn: t})", turn); await put(page, boat=boat(200, 300, cog=cog)); p = await page.evaluate(PATHS); a = float(re.search(r"rotate\(([-\d.]+)\)", p["boat"]["t"])[1])
+            assert p["boat"]["d"].startswith("M0 -17") and abs((a - want + 180) % 360 - 180) < 14, (cog, turn, a)
+    # no boat known: nothing of it, anywhere
+    async with opened(browser, base, SLOPE) as page:
+        await drawn(page); await page.wait_for_timeout(1200); p = await page.evaluate(PATHS); assert not any(v["d"] for v in p.values()) and await says(page, "#b3dTrip") is None and await page.locator("#b3dBoat").is_hidden(), p
+
+
+async def the_planners_line(browser, base):
+    async with opened(browser, base, SLOPE, boat=boat(), drift=drift()) as page:
+        await drawn(page); await page.wait_for_timeout(300); p = await page.evaluate(PATHS); want = await page.evaluate("trial.drift.line.map(q => { const o = trial.o, m = l => Math.asinh(Math.tan(l * Math.PI / 180)); const a = trial.view.at((q.lng - o.lon0) * (o.w - 1) / (o.lon1 - o.lon0), (m(o.lat1) - m(q.lat)) * (o.h - 1) / (m(o.lat1) - m(o.lat0))); return [a.x, a.y]; })")
+        got = points(p["ahead"]["d"]); assert len(got) == len(want) == 121 and max(math.dist(a, b) for a, b in zip(got, want)) < .2, (len(got), got[:3], want[:3])
+        assert len(points(p["wake"]["d"])) == 7 and p["fan"]["d"].count("L") == 41 and p["fan"]["d"].endswith("Z") and not p["closed"]["d"] and p["ahead"]["o"] == 1, p
+        ticks = [q["t"] for q in await page.evaluate(LABELS, "b3dTick")]; assert len(points(p["tick"]["d"])) == 3 and [t.split(" · ")[0] for t in ticks] == ["5 min", "10 min", "15 min"], ticks
+        for t, w in zip(ticks, (527, 554, 581)): assert abs(int(re.search(r"· (\d+) ft", t)[1]) - w) <= 2, ticks   # .2 ft deeper a meter, 135 m in 5 minutes
+        assert await says(page, "#b3dUnder") == "Under the boat 500 ft" and await says(page, "#b3dDrifting") == "· drifting 0.9 kn S"
+        assert re.fullmatch(r"Deeper all the way: 8[012] ft deeper in 15 min", await says(page, "#b3dNext")), await says(page, "#b3dNext")
+        assert await says(page, "#b3dBasis") == "Line from your GPS, last 6 min" and await page.locator("#b3dAlong").is_visible() and "now" in await page.locator("#b3dAlong").text_content()
+        whole = await says(page, "#b3dTrip"); assert not re.search(r"\b(fish|bite|best|good|safe|go)\b", whole, re.I), whole
+        # it stays on its ground as the view turns
+        await page.evaluate("() => { trial.view.look({turn: 70}); return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); }"); q = await page.evaluate("trial.view.at(...trial.at(0, 0))"); x, y = points((await page.evaluate(PATHS))["mast"]["d"])[0]
+        assert abs(x - q["x"]) < .2 and abs(y - q["y"]) < .2, (x, y, q)
+
+
+async def whats_next(browser, base):
+    """In words, from the depths along the line. Swings under 6 ft, or 2% of the depth, aren't told."""
+    async with T.app(browser, base) as (page, _):
+        await page.add_script_tag(url=base + "bottomlayer.js")
+        say = lambda f, gray="false": page.evaluate("([f, g]) => { f = eval(f); g = eval(g); return SFCBottomLayer.whatNext(Array.from({length: 121}, (_, i) => ({t: i / 8, feet: f(i / 8), uncertain: g}))); }", [f, gray])
+        for f, gray, want in (("t => 380 + 10 * t", "false", "Deeper all the way: 150 ft deeper in 15 min"), ("t => 200 - 6 * t", "false", "Shallower all the way: 90 ft shallower in 15 min"),
+            ("t => t < 8 ? 1382 - 12 * t : 1286 + 40 * (t - 8)", "false", "Rises to 1,286 ft in 8 min, drops 280 ft by 15 min"), ("t => t < 4 ? 100 + 10 * t : 140 - 5 * (t - 4)", "false", "Drops to 140 ft in 4 min, rises 55 ft by 15 min"),
+            ("t => 60 + 2 * Math.sin(t)", "false", "Little change in the next 15 min"), ("t => 1500 + t", "false", "Little change in the next 15 min"), ("t => t < 5 ? 300 + 20 * t : 400", "false", "Drops to 400 ft in 5 min, then little change"),
+            # what isn't known is said, never filled in, and never called "all the way"
+            ("t => t < 6 ? 300 + 20 * t : null", "true", "Drops to 418 ft in 6 min. Depth uncertain after 6 min"), ("t => t < 7 ? 300 : null", "false", "Little change in the next 7 min. No depths after 7 min"),
+            ("t => null", "true", "Depth uncertain from here"), ("t => t < .5 ? 100 : null", "false", "No depths from here"), ("t => t > 5 && t < 6 ? null : 300 + 10 * t", "true", "Drops to 350 ft in 5 min. Depth uncertain after 5 min")):
+            got = await say(f, gray); assert got == want, (f, got)
+        assert await page.evaluate("SFCBottomLayer.whatNext([])") == ""
+
+
+async def uncertain_ground(browser, base):
+    """Gray stripes under the line: no depth there, the profile is open, and the words stop at it."""
+    async with opened(browser, base, SLOPE, boat=boat(), drift=drift(), doubt=[[ll(0, -330)["lat"], LNG - .01, ll(0, -230)["lat"], LNG + .01]]) as page:
+        await drawn(page); await page.wait_for_timeout(300); nxt = await says(page, "#b3dNext"); assert re.fullmatch(r"Drops to 54\d ft in \d min\. Depth uncertain after [89] min", nxt), nxt
+        ticks = [q["t"] for q in await page.evaluate(LABELS, "b3dTick")]; assert "10 min" in ticks and any(t.startswith("15 min ·") for t in ticks), ticks
+        assert await page.evaluate("document.querySelectorAll('#b3dAlong path[stroke=\"#fff\"]').length") == 2, "two stretches, open between them"
+    async with opened(browser, base, SLOPE, boat=boat(), drift=drift(), doubt=[[ll(0, -60)["lat"], LNG - .01, ll(0, 60)["lat"], LNG + .01]]) as page:
+        await drawn(page); await page.wait_for_timeout(300); assert await says(page, "#b3dUnder") == "Depth uncertain under the boat" and await says(page, "#b3dNext") == "Depth uncertain from here"
+    # one false sounding is no change of the bottom
+    async with opened(browser, base, "(dx, dy) => Math.hypot(dx, dy + 200) < 9 ? 120 : 500", boat=boat(), drift=drift()) as page:
+        await drawn(page); await page.wait_for_timeout(300); nxt = await says(page, "#b3dNext"); assert nxt == "Little change in the next 15 min", nxt
+
+
+async def closed_water(browser, base):
+    red = "The boat enters Trial Rock SMR in about 6 min: No fishing of any kind."; note = "It could also drift into Trial Cove SMCA at about 12 min: Hook and line for some fish."
+    async with opened(browser, base, SLOPE, boat=boat(), drift=drift(bad=lambda t: t >= 6, red=[red], notes=[note])) as page:
+        await drawn(page); await page.wait_for_timeout(300); p = await page.evaluate(PATHS); got = points(p["closed"]["d"]); line = points(p["ahead"]["d"]); assert len(got) == 73 and got == line[48:], (len(got), len(line))
+        whole = await says(page, "#b3dTrip"); assert whole.startswith(red) and note in whole, whole
+        assert await page.locator("#b3dTripRed").get_attribute("role") == "status" and await page.evaluate("document.querySelectorAll('#b3dAlong path[stroke=\"#ff3b30\"]').length") == 1
+        # a corner crossed between two points still shows, also while the view turns
+        await put(page, drift=drift(bad=lambda t: abs(t - 7.125) < .01, red=[red])); assert "h.01" in (await page.evaluate(PATHS))["closed"]["d"]
+        d = await page.evaluate("() => { trial.view.look({turn: 33}); return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(document.querySelector('#b3dOverlay .b3dClosed').getAttribute('d'))))); }"); assert "h.01" in d, d
+
+
+async def nothing_to_go_by(browser, base):
+    old = "This position is 3 minutes old."; lost = "Lost the boat: no GPS for over a minute, so the line has stopped moving."
+    async with opened(browser, base, SLOPE, boat=boat(cog=180), drift=drift()) as page:
+        await drawn(page); await put(page, boat=boat(old=True, say=old), drift=drift(st="lost", dim=True, words=lost)); p = await page.evaluate(PATHS)
+        assert p["boat"]["f"] != "#ff7a1a" and p["ahead"]["d"] and p["ahead"]["o"] < .5 and p["boat"]["o"] == 1, p
+        whole = await says(page, "#b3dTrip"); assert whole.startswith("Boat last seen here · 500 ft") and old in whole and lost in whole and "drifting" not in whole and "Under the boat" not in whole and "Line from your GPS" not in whole, whole
+        none = {"past": [], "line": [], "fan": None, "end": 0, "kn": None}
+        for st, words in (("engine", "Under way. The watch starts over when the boat is back under 2.5 knots."), ("wait", "Watching the boat. Stay in neutral 2 more minutes and the line comes from your real drift."), ("drift", "The boat is barely moving, so the way it drifts can’t be called yet.")):
+            await put(page, boat=boat(), drift=drift(st=st, words=words, **{**none, "kn": .05 if st == "drift" else None})); p = await page.evaluate(PATHS); whole = await says(page, "#b3dTrip")
+            assert p["boat"]["d"] and not any(p[k]["d"] for k in ("ahead", "fan", "tick", "closed")) and words in whole and "Under the boat 500 ft" in whole and await page.locator("#b3dAlong").is_hidden() and await says(page, "#b3dNext") is None, (st, whole)
+            assert not await page.evaluate(LABELS, "b3dTick")
+        # GPS turned off for good: nothing is left standing
+        await put(page, boat=None, drift=None); assert not any(v["d"] for v in (await page.evaluate(PATHS)).values()) and await says(page, "#b3dTrip") is None
+
+
+async def finding_it(browser, base):
+    async with opened(browser, base, SLOPE, boat=boat(150, -100), drift=drift(150, -100)) as page:
+        await drawn(page); n = await page.evaluate("trial.asked.length"); button = page.locator("#b3dBoat"); assert await button.is_hidden()
+        # looked away: the view stays where it was put, and the button brings the boat back
+        await page.evaluate("trial.view.look({x: 110, y: 110, zoom: 1.6})"); await page.wait_for_timeout(600); look = await page.evaluate("trial.view.look()"); assert await button.is_visible() and await button.inner_text() == "Show your boat"
+        await put(page, boat=boat(150, -130), drift=drift(150, -130)); now = await page.evaluate("trial.view.look()"); assert now == look, (look, now)
+        await button.click(); await page.wait_for_timeout(600); now = await page.evaluate("[trial.view.look(), trial.at(150, -130)]"); assert abs(now[0]["x"] - now[1][0]) < .5 and abs(now[0]["y"] - now[1][1]) < .5 and now[0]["zoom"] == look["zoom"] and await button.is_hidden(), now
+        # a tapped place is read instead of the boat, until the view moves or the button is used
+        await page.touchscreen.tap(195, 330); await page.wait_for_timeout(200); assert await says(page, "#b3dPick") and await says(page, "#b3dTrip") is None and await button.is_visible()
+        await button.click(); await page.wait_for_timeout(400); assert await says(page, "#b3dPick") is None and (await says(page, "#b3dTrip")).startswith("Under the boat")
+        assert await page.evaluate("trial.asked.length") == n, "nothing was loaded for any of it"
+        # outside the loaded square: a new one around it, only when asked for
+        await put(page, boat=boat(9000, 0), drift=None); assert await page.evaluate("trial.asked.length") == n and await says(page, "#b3dTrip") is None and await button.is_visible()
+        await button.click(); await drawn(page, 2); assert (await says(page, "#b3dTrip")).startswith("Under the boat") and await button.is_hidden() and await page.locator("#b3dPin").is_hidden()
+
+
+async def light(browser, base):
+    """A moving boat asks for nothing, paints no ground, and draws at most once a second."""
+    async with opened(browser, base, SLOPE, boat=boat(), drift=drift()) as page:
+        await drawn(page); await page.evaluate("() => { const v = trial.view, skin = v.skin, at = v.at; trial.n = trial.asked.length; trial.skins = 0; trial.steps = 0; v.skin = i => { trial.skins++; return skin(i); }; new MutationObserver(l => trial.steps++).observe(document.querySelector('#b3dOverlay .b3dMast'), {attributes: true, attributeFilter: ['d']}); }")
+        for k in range(12): await page.evaluate("o => Object.assign(trial, o)", {"boat": boat(0, -3 * k), "drift": drift(0, -3 * k)}); await page.wait_for_timeout(250)
+        r = await page.evaluate("[trial.asked.length - trial.n, trial.skins, trial.steps]"); assert r[:2] == [0, 0] and 2 <= r[2] <= 5, r
+        # the time a frame takes with the boat and the whole line on it
+        ms = await page.evaluate("""async () => { const at = []; for (let k = 0; k < 30; k++) { trial.view.look({turn: k * 3}); const t = performance.now(); await new Promise(r => requestAnimationFrame(r)); at.push(performance.now() - t); }
+            const v = trial.view, o = trial.o; const t = performance.now(); for (let k = 0; k < 200; k++) v.at(300 + k, 300); return (performance.now() - t) / 200; }"""); print("AT", round(ms, 4), "ms a point", flush=True); assert ms < .08, ms
+
+
+async def fits(browser, base):
+    red = "The boat enters Trial Rock State Marine Reserve in about 6 min: No fishing of any kind is allowed in this area at any time of the year."
+    for size in ((320, 568), (375, 667), (390, 844), (844, 390)):
+        for how in ({}, {"red": [red], "notes": [red]}):
+            async with opened(browser, base, SLOPE, viewport=size, boat=boat(), drift=drift(**how), mine=[{"name": "Trial Rock", **ll(60, -80)}]) as page:
+                await drawn(page); await page.wait_for_timeout(300); bad = await page.evaluate("""() => { const out = [], box = e => e.getBoundingClientRect(), all = [...document.querySelectorAll('#b3dLabels > :not(.b3dLeader)')].map(e => [e.textContent, box(e)]);
+                    const hit = (a, b) => a.left < b.right - .5 && b.left < a.right - .5 && a.top < b.bottom - .5 && b.top < a.bottom - .5, plates = [...document.querySelectorAll('.b3dBar, .b3dControls, #b3dWarning, .b3dNotes > :not([hidden]), .b3dFoot')].map(box);
+                    all.forEach(([t, a], i) => { all.forEach(([u, b], j) => { if (j > i && hit(a, b)) out.push([t, u]); }); if (plates.some(b => hit(a, b))) out.push([t, 'a panel']); });
+                    const m = document.querySelector('#b3dOverlay .b3dMast').getAttribute('d').match(/M([-\\d.]+) ([-\\d.]+)V([-\\d.]+)/), mast = m && {left: +m[1] - 12, right: +m[1] + 12, top: +m[3] - 25, bottom: +m[2]}; if (!m) out.push('no boat');
+                    else if (plates.some(b => hit(mast, b))) out.push(['the boat is covered', mast, plates.map(b => [b.left, b.top, b.right, b.bottom].map(Math.round))]);
+                    const f = document.querySelector('#b3dFacts'), t = document.querySelector('#b3dTrip'); if (f.scrollWidth > f.clientWidth + 1 || box(f).right > innerWidth || box(f).left < 0) out.push('too wide');
+                    const free = box(document.querySelector('.b3dBottom')).top - box(document.querySelector('.b3dTop')).bottom; if (innerHeight > 500 && free < innerHeight * .3) out.push(['little of the bottom left', free]);
+                    return out; }""")
+                assert not bad, (size, list(how), bad)
+
+
+if __name__ == "__main__":
+    raise SystemExit(T.main({"01-over-its-place": over_its_place, "02-the-planners-line": the_planners_line, "03-whats-next": whats_next, "04-uncertain-ground": uncertain_ground, "05-closed-water": closed_water,
+        "06-nothing-to-go-by": nothing_to_go_by, "07-finding-it": finding_it, "08-light": light, "09-fits": fits}))

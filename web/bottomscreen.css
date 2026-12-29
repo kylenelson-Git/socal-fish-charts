@@ -39,6 +39,7 @@
   text-shadow: 0 0 2px #0a1a22, 0 0 3px #0a1a22, 0 0 3px #0a1a22;
 }
 #b3dLabels .b3dKnots { font-size: 13px; }
+#b3dLabels .b3dTick { font: 800 13.5px/17px system-ui, sans-serif; color: #ffe08a; white-space: nowrap; text-shadow: 0 0 2px #0a1a22, 0 0 3px #0a1a22, 0 0 3px #0a1a22, 0 0 4px #0a1a22; }
 #b3dLabels .b3dLeader { width: 12px; height: 2px; background: var(--paper); transform-origin: left; }
 
 .b3dTop, .b3dBottom {
@@ -95,6 +96,19 @@
   pointer-events: auto; overflow-wrap: anywhere;
 }
 #b3dPickText { white-space: pre-line; }
+/* The boat: what's under it, what's next, and the depth along its drift. */
+#b3dScreen #b3dBoat { background: #ff7a1a; color: #111d22; border-color: #111d22; justify-self: end; }
+#b3dTrip {
+  font: 500 14px/1.35 system-ui, sans-serif; max-height: 38dvh; overflow: auto; overscroll-behavior: contain; pointer-events: auto; overflow-wrap: anywhere;
+}
+#b3dTrip p { margin: 0; }
+#b3dUnder { font-size: 17px; font-weight: 800; }
+#b3dDrifting { font-size: 15px; }
+#b3dNext { color: #ffe08a; font-size: 15px; }
+#b3dTripRed { color: #ffb4ad; font-weight: 700; }
+#b3dAlong { display: block; width: 100%; height: 62px; margin-top: 3px; }
+#b3dAlong[hidden] { display: none; }
+#b3dAlong text { font: 700 11.5px system-ui, sans-serif; }
 #b3dBoundary a { color: inherit; text-decoration: underline; }
 .b3dFoot { justify-content: space-between; padding-left: 9px; font-size: 13px; }
 #b3dScreen #b3dCredits {

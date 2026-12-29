@@ -318,7 +318,7 @@ function b3dFit() {   // in the short card the 3-D button waits under More where
   b.classList.toggle('xb', innerWidth < 360 || full()); row.classList.toggle('snug', full());   // still no room without it: closer together, and on two lines if it must be
 }
 async function openBottom3D(latlng, name, source) {
-  const menu = source === 'menu', id = menu ? 'b3dMenu' : 'b3dReadout', button = $('#' + id); if (!CFG.bottom3d || !button || button.disabled) return;
+  const menu = source === 'menu', id = menu ? 'b3dMenu' : source === 'drift' ? 'b3dDrift' : 'b3dReadout', button = $('#' + id); if (!CFG.bottom3d || !button || button.disabled) return;
   const current = () => button.getClientRects().length && !button.closest('[inert]');
   button.disabled = true; $('#' + id + 'Retry')?.parentElement.remove();
   try {
@@ -345,13 +345,20 @@ async function openBottom3D(latlng, name, source) {
           c.near && `nearest reading ${Math.max(.1, c.km / 1.852).toFixed(1)} nm away`].filter(Boolean).join(', ');
         return {u: c.u, v: c.v, kn: d.kn, words: `Surface current ${d.word === 'Slack' ? 'slack' : `${d.kn.toFixed(1)} kn ${d.way === 'none' ? 'toward ' + d.comp : `${d.word.toLowerCase()} (${d.comp})`}`}, ${source}`};
       },
+      boat: () => {   // where the app last saw the boat, while something here is using GPS; asking never starts it
+        clockCheck(); const b = boatAt, d = b && boatDoubt(b); if (!b) return null; const cog = boatM?.getElement()?.dataset.cog;
+        return {lat: b.ll.lat, lng: b.ll.lng, cog: cog ? +cog : null, old: !!(b.bad || !b.sure || Date.now() - b.t > 60000), say: d ? d.say.replace(/<[^>]*>/g, '') : ''};
+      },
+      drift: () => DRIFT?.seen() ?? null,
       own: () => S.marks === false ? [] : ownMarks().map(m => ({name: m.name, lat: m.lat, lng: m.lon})),
       temp: selected && {sample: ll => paintedAt(selected, 'temp', ll)[0], lut: SST, range, ramp: cssRamp(SST),
         day: dayIdx != null ? lab(HIST.days[dayIdx].day) : tempsLook()?.day, credit: [D?.sharpVia, 'NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP'].filter(Boolean).join(', ')} };
-    if (SFCBottomScreen.open({latlng, name, returnFocus, host, data}) && menu) optShow(false);
+    const boat = (source === 'drift' || menu && DRIFT?.on()) && data.boat();   // on a drift the tile shows what the boat is over
+    if (SFCBottomScreen.open({latlng: boat || latlng, name: boat ? '' : name, returnFocus, host, data, atBoat: !!boat}) && menu) optShow(false);
   } catch (error) {
     if (['bottomlayer.js', 'bottom3d.js'].includes(error?.message)) delete bottomFiles[error.message];
     if (!current()) return;
+    if (source === 'drift') return toast('Couldn’t open the 3-D view. Try again.');
     button.parentElement.insertAdjacentHTML('afterend', `<div><span role="status" id="${id}Status">Couldn't open the 3-D view.</span>
       <button type="button" class="btn" id="${id}Retry">Try again</button></div>`);
     $('#' + id + 'Retry').onclick = () => button.click();
@@ -3082,7 +3089,7 @@ function driftOn() {   // what drift.js needs from here
   DRIFT = window.SFCDrift ? SFCDrift.attach({ map, esc, COMPASS, locBtn, locHelp, fixTime, boatFix, boatDone, boatTrouble, wakeOn, wakeOff, toastUndo, startNav, stopNav, navHide, depthDoubt, groundfish, gea: inGroundfishArea, geas: GEA_RINGS.map(r => ({ name: 'Groundfish Exclusion Area', noTake: true, rings: [r] })), keep: k => store.set('drift', k), kept: () => store.get('drift', null),
     keepOwner: id => store.set('driftOwner', id), owner: () => store.get('driftOwner', null), say: msg => toast(msg),
     covered: e => { const n = $('#navbar'); if (!navTo || navTo.hid || e.hidden || !n.getClientRects().length) return false; const a = n.getBoundingClientRect(), b = e.getBoundingClientRect(); return b.height > 0 && a.bottom > b.top + 4 && a.top < b.bottom && a.right > b.left + 4 && a.left < b.right - 4; }, border: () => SP.boundary,
-    MEXICO: 'each person needs a Mexican fishing permit (CONAPESCA). Mexican rules apply, not California’s.', aside: rdAside, held: () => Date.now() - userMoved < 20000, busy: () => !!placing || measuring, seen: (ll, t) => { lastFix = { ll, t }; }, clock: t => fmtStamp.format(t), land: p => onLand(p.lat, p.lon),
+    MEXICO: 'each person needs a Mexican fishing permit (CONAPESCA). Mexican rules apply, not California’s.', aside: rdAside, has3d: () => !!CFG.bottom3d, bottom3d: () => openBottom3D(map.getCenter(), '', 'drift'), held: () => Date.now() - userMoved < 20000, busy: () => !!placing || measuring, seen: (ll, t) => { lastFix = { ll, t }; }, clock: t => fmtStamp.format(t), land: p => onLand(p.lat, p.lon),
     depth: (ll, boat) => {   // { ft }, or { k, get } to load it. The app's own close-ups first, whatever the zoom. Where the boat is, NOAA is only ever asked for a wide zoom-9 tile, never one that pins it
       for (const z of [15, 14]) { const p = map.project(ll, z), x = Math.floor(p.x / 256), y = Math.floor(p.y / 256); if (!DL.usgsOf(z, x, y)) continue; const g = DL.peek(z, x, y); if (!g) { if (!ownBad.has(`${z}/${x}/${y}`)) return { k: `${z}/${x}/${y}`, get: () => DL.ownOnly(z, x, y).catch(() => { ownBad.add(`${z}/${x}/${y}`); setTimeout(() => ownBad.delete(`${z}/${x}/${y}`), 30000); }) }; continue; }
         const ft = DL.sample(g, p.x - x * 256, p.y - y * 256); if (ft != null) return { ft }; }
