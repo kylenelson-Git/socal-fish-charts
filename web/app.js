@@ -543,9 +543,21 @@ let stampLast = null;   // the label's words as last said (stampSay)
       nav.classList.toggle('navZoom', size > 16 && size <= 19);
       nav.style.setProperty('--note-h', $('#straight').offsetHeight + 'px');
     }
+    // A large automatic wind slider can cover the whole dash. Use the same
+    // dated button as the other charts, without changing the selected hour.
+    const hours = $('#wxBar'), timeOnly = !nav.hidden && nav.classList.contains('largeCopy') &&
+      document.body.matches('.navdash:not(.routing, .spot-open, .opt-open)') &&
+      (innerWidth < 480 ? innerHeight <= 680 : innerWidth < 900 && innerHeight <= 480);
+    if (hours.classList.contains('timeOnly') !== timeOnly) {
+      hours.classList.toggle('timeOnly', timeOnly);
+      wxUI();
+    }
     // An internal Full map button scrolls within the panel. Its offscreen position is not the panel's edge.
     const full = nav.classList.contains('largeCopy') ? nav : $('#navFull');
-    const r = low.getBoundingClientRect(), tb = foot(top); if (tb) { root.setProperty('--tb', `${Math.round(tb + 5)}px`);
+    // A wrapped recording beside the warning can be the taller of the two.
+    // In portrait Track can sit below the dash, so it must not set its top.
+    const sideTrack = innerWidth >= 480 && innerWidth < 900 && innerHeight <= 480 && nav.classList.contains('largeCopy') && document.body.matches('.navdash.tracking');
+    const r = low.getBoundingClientRect(), tb = foot(sideTrack ? [...top, $('#recPill')] : top); if (tb) { root.setProperty('--tb', `${Math.round(tb + 5)}px`);
       const a = act.getBoundingClientRect(), low0 = a.height && a.top > nav.getBoundingClientRect().bottom ? a.top : r.height ? r.top : innerHeight, tab = full.getBoundingClientRect(), nb = foot([nav, ...(tab.width && $('#recPill').getBoundingClientRect().right > tab.left ? [full] : [])]) || tb, nbk = $('#navBack'), nbl = nbk.getBoundingClientRect().left, wb = Math.max(tb, foot([...left.children].filter(e => e.getBoundingClientRect().right > nbl - 4))) + 6;
       root.setProperty('--wb', `${Math.round(wb > low0 - 116 ? tb + 5 : wb)}px`);   // the way back to Go To stands under the long bar on an upright phone, beside a recording if that leaves it room
       const back = nbk.getBoundingClientRect(), vb = Math.max(tb, nb, foot([...left.children, full, nbk])) + 6;
@@ -8460,7 +8472,7 @@ const wxShort = window.matchMedia && matchMedia('(max-height: 480px)');
 wxShort?.addEventListener?.('change', () => { if (shelfOf && navTo) wxUI(); });
 function wxUI() {
   if (wxNoRoom()) { wxStop(); if (wxF != null && W) { setWxF(wxNowIdx()); return; } }
-  const away = (fcShown() || {}).hot, bar = $('#wxBar'), show = S.mode === 'wind' && !!W && !measuring && $('#readout').hidden && !(shelfOf && navTo && innerHeight <= 480) && (fcOpen || (away && document.body.matches('.navdash, .opt-open')));   // folded until it's asked for; where the Forecast button is away, another hour keeps its name; held sideways under Go To's small panel the open days need its room
+  const away = (fcShown() || {}).hot, bar = $('#wxBar'), show = S.mode === 'wind' && !!W && !measuring && $('#readout').hidden && !(shelfOf && navTo && innerHeight <= 480) && (fcOpen || (away && !bar.classList.contains('timeOnly') && document.body.matches('.navdash, .opt-open')));   // folded until it's asked for; where the Forecast button is away, another hour keeps its name; held sideways under Go To's small panel the open days need its room
   bar.hidden = !show; fcUI(); if (!show) wxStop(); if (S.mode !== 'wind' || !W) return;
   wxTurn(); const f = wxFrame(), n = W.t.length, now = wxNowIdx(), sl = $('#wxSlider'), hrs = Math.round((W.T[f] - Date.now()) / 36e5);
   sl.max = n - 1; sl.value = f;

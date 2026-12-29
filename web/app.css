@@ -752,7 +752,7 @@ body.navdash #navbar.largeCopy:not([hidden]) { max-height: calc(100dvh - var(--t
 }
 /* Short screens at enlarged type: keep the GPS status and the entire note
    together above the scrollable readings. A GPS warning precedes old steering. */
-@media (min-height: 481px) and (max-height: 680px) and (max-width: 479px), (min-width: 480px) and (max-height: 370px) {
+@media (min-height: 481px) and (max-height: 680px) and (max-width: 479px), (min-width: 480px) and (max-height: 480px) {
   /* Give the idle status its own row. Its explanation and location help
      remain in the same scroll area, after the note. */
   #navbar.largeCopy #navDash .nd-steer.idle:has(small:not(:empty)),
@@ -785,6 +785,8 @@ body.navdash #navbar.largeCopy:not([hidden]) { max-height: calc(100dvh - var(--t
 @media (min-width: 480px) and (max-height: 370px) {
   body.navdash:has(#navbar.largeCopy) { --nda: 46px; }
   body.navdash #navbar.largeCopy:has(#navDash:not([hidden])) { padding-block: 3px 1px; }
+}
+@media (min-width: 480px) and (max-height: 480px) {
   body.navdash #navbar.largeCopy #navScroll:has(#straight:not([hidden])) {
     display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); grid-auto-rows: max-content; gap: 4px 6px; align-items: center;
   }
@@ -1616,6 +1618,93 @@ body:is(.navdash, .routing):not(.spot-open, .opt-open) #mapAt:not([hidden]) { di
 @media (min-width: 900px) { #mapAt { left: calc(402px + var(--safe-l)); } } @media (max-height: 480px) and (min-width: 480px) { body.navdash:not(.routing) #mapAt { left: calc(10px + var(--safe-l)); bottom: calc(var(--low) + 6px); } }   /* held sideways Go To's two buttons stand in its panel, so the strip of map below is free */
 @media (max-height: 480px) and (min-width: 800px) { body.navdash.routing #mapAt { left: calc(10px + var(--safe-l)); bottom: calc(var(--low) + 6px); max-width: calc(50vw - 245px - var(--safe-l)); padding: 2px 8px; line-height: 14px; } }   /* beside the route's bar */
 @media (max-height: 360px) { body.navdash:not(.routing, .spot-open, .opt-open) #mapAt:not([hidden]) { display: flex; gap: 8px; align-items: center; min-height: 32px; padding: 0 10px; max-width: calc(100vw - 20px - var(--safe-l) - var(--safe-r)); bottom: calc(var(--low) + 1px); } body.navdash #mapAt b { white-space: nowrap; } }
+/* The time label and Show now must fit together even at 200%. */
+@media (min-width: 480px) and (max-width: 899px) and (max-height: 480px),
+       (max-width: 479px) and (min-height: 481px) and (max-height: 680px) {
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy) #mapAt b { display: inline; white-space: pre-line; font-size: inherit; }
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy) #mapAt span:not(:empty) { margin-left: .28em; font-size: inherit; font-weight: 400; white-space: nowrap; }
+}
+/* On a short landscape phone with enlarged text, keep the warning and Track
+   side by side. The recording can wrap, but its Stop control must stay whole. */
+@media (min-width: 480px) and (max-width: 899px) and (max-height: 480px) {
+  body.navdash.tracking:has(#navbar.largeCopy) #stamp {
+    max-width: calc(100vw - 306px - var(--safe-l) - var(--safe-r)); padding: 1px 5px;
+  }
+  body.navdash:has(#navbar.largeCopy) #stamp .sl > * { line-height: 1; }
+  body.navdash:has(#navbar.largeCopy) #stamp .sl b { font-size: 13px; }
+  body.navdash:has(#navbar.largeCopy) #stamp .sl small { font-size: 12px; }
+  body.navdash:has(#navbar.largeCopy) #stamp > .ic { display: none; }
+  body.navdash.tracking:has(#navbar.largeCopy) #recPill {
+    max-width: 240px; right: calc(2px + var(--safe-r)); white-space: normal; gap: 3px; padding: 2px 3px; line-height: 1.06;
+  }
+  body.navdash.tracking:has(#navbar.largeCopy) #recPill span { flex: 1; min-width: 0; }
+  body.navdash.tracking:has(#navbar.largeCopy) #recPill b { flex: none; padding-inline: 4px; }
+
+  /* Show now and the two actions share a row. Each keeps its own hit area. */
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy:not([hidden])):has(#mapAt:not([hidden])) {
+    --nda: 70px; --time-edge: 60%;
+  }
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy) #mapAt:not([hidden]) {
+    display: block; bottom: calc(var(--low) + 2px); left: calc(3px + var(--safe-l)); padding: 0 3px;
+    width: calc(var(--time-edge) - 3px - var(--safe-l)); max-width: none; min-height: var(--nda); font-size: 12px; line-height: 1.08;
+  }
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#mapAt:not([hidden])) #navbar.largeCopy ~ #ndAct {
+    left: calc(var(--time-edge) + 4px); right: calc(6px + var(--safe-r)); bottom: calc(var(--low) + 2px); gap: 4px;
+  }
+  body.navdash:has(#mapAt:not([hidden])) #navbar.largeCopy ~ #ndAct button { padding: 0; line-height: 1.05; }
+}
+@media (min-width: 480px) and (max-width: 699px) and (max-height: 370px) {
+  body.navdash:not(.navask) #navbar.largeCopy:not([hidden]) {
+    top: calc(var(--tb) - 4px); padding-block: 0; max-height: calc(100dvh - var(--tb) - var(--low) - var(--nda) - 1px);
+  }
+  body.navdash #navbar.largeCopy .navtop { line-height: 1.1; }
+  body.navdash #navbar.largeCopy :is(#navDashBtn, #navEnd) { min-height: 44px; }
+  body.navdash #navbar.largeCopy #navScroll:has(#straight:not([hidden])) {
+    align-items: start; grid-template-columns: minmax(0, 32fr) minmax(0, 68fr);
+  }
+  body.navdash #navbar.largeCopy #straight:not([hidden]) {
+    font-size: 12px; line-height: 1; padding: 0; margin: 0; text-wrap: balance;
+  }
+  body.navdash #navbar.largeCopy #navDash .nd-steer:not(.idle) { flex-wrap: nowrap; padding: 0; gap: 2px; align-items: flex-start; }
+  body.navdash #navbar.largeCopy #navDash :is(.nd-steer .nd-t, .nd-big) { font-size: 13px; line-height: 1.07; }
+  body.navdash #navbar.largeCopy #navDash .nd-msg { font-size: 12px; line-height: 1; }
+  body.navdash #navbar.largeCopy #straight svg { display: none; }
+}
+/* Narrow landscape windows can trigger the two-row header. Keep the name
+   on the same line as End, as on wider phones. */
+@media (min-width: 480px) and (max-width: 567px) and (max-height: 480px) {
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy:not([hidden])):has(#mapAt:not([hidden])) { --time-edge: 64%; }
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy) #mapAt:not([hidden]) { padding-inline: 1px; letter-spacing: -.4px; }
+  body.navdash #navbar.largeCopy .navtop { flex-wrap: nowrap; }
+  body.navdash #navbar.largeCopy #navName { flex: 1; white-space: nowrap; }
+  body.navdash.tracking:has(#navbar.largeCopy) #recPill { max-width: 184px; font-size: 12px; line-height: 1; }
+  body.navdash.tracking:has(#navbar.largeCopy) #stamp { max-width: calc(100vw - 250px - var(--safe-l) - var(--safe-r)); }
+  body.navdash #navbar.largeCopy ~ #ndAct button { font-size: 13px; }
+}
+/* Upright, give the date a row above the actions, leaving the Layers and
+   recording controls together just below the scrollable panel. */
+@media (max-width: 479px) and (min-height: 481px) and (max-height: 680px) {
+  body.navdash:not(.routing, .spot-open, .opt-open, .navask):has(#navbar.largeCopy:not([hidden])):has(#mapAt:not([hidden])) {
+    --nda: 64px; --chart-row: 84px;
+  }
+  body.navdash:has(#navbar.largeCopy):has(#mapAt:not([hidden])) #stamp { padding: 1px 5px; }
+  body.navdash:has(#navbar.largeCopy):has(#mapAt:not([hidden])) #stamp .sl > * { line-height: 1; font-size: 12px; }
+  body.navdash:has(#navbar.largeCopy):has(#mapAt:not([hidden])) #stamp > .ic { display: none; }
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#mapAt:not([hidden])) #navbar.largeCopy ~ #ndAct { bottom: calc(var(--low) + 4px); }
+  body.navdash:has(#mapAt:not([hidden])) #navbar.largeCopy ~ #ndAct button { font-size: 14px; line-height: 1; }
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#navbar.largeCopy) #mapAt:not([hidden]) {
+    bottom: calc(var(--low) + var(--nda) + 7px); left: calc(3px + var(--safe-l)); padding: 0 3px;
+    width: calc(100vw - 6px - var(--safe-l) - var(--safe-r)); max-width: none; min-height: 48px; font-size: 12px; line-height: 1.08;
+  }
+  body.navdash:not(.spot-open, .routing):has(#navbar.largeCopy):has(#mapAt:not([hidden])) #tools { bottom: calc(var(--low) + var(--nda) + var(--chart-row) + 13px); }
+  body.navdash:not(.navask, .routing):has(#mapAt:not([hidden])) #navbar.largeCopy:not([hidden]):has(#straight:not([hidden])) {
+    padding-block: 0; max-height: calc(100dvh - var(--tb) - var(--low) - var(--nda) - var(--chart-row) - 68px);
+  }
+  body.navdash:has(#mapAt:not([hidden])) #navbar.largeCopy #navName { white-space: nowrap; font-size: 14px; }
+  body.navdash:has(#mapAt:not([hidden])) #navbar.largeCopy :is(#navDashBtn, #navEnd) { min-height: 44px; }
+  body.navdash:has(#mapAt:not([hidden])) #navbar.largeCopy #straight:not([hidden]) { font-size: 12px; line-height: 1; padding: 0; margin: 0; }
+  body.navdash:has(#mapAt:not([hidden])) #navbar.largeCopy #straight svg { display: none; }
+}
 body.routing #tools { bottom: calc(var(--low) + var(--rbh, 130px) + 18px); }
 body.routing :is(#optPanel, #mqP) { bottom: calc(var(--low) + var(--rbh, 130px) + 14px); max-height: calc(100vh - var(--low) - var(--rbh, 130px) - 66px - var(--safe-t)); border-bottom: 1px solid var(--line); border-radius: 14px; }
 
