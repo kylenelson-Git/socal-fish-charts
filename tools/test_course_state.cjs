@@ -9,7 +9,7 @@ function part(begin, end) {
 }
 // Run the actual start, GPS, End, Undo and delayed reopen code with a metre scale and an in-memory phone.
 const code = [
-  part('let gpsLag =', 'const boatAhead ='),
+  part('let gpsLag =', 'let clockOff ='),
   part('let navTo = store.get(', 'function navWatchOn('),
   part('const navFromOk =', '// End asks first'),
   part('function stopNav()', '// Full map (Kyle'),
@@ -31,7 +31,7 @@ function phone(saved = null) {
   mem.tab = (session = new Map()) => {
     const nodes = {}, noop = () => {};
     const ll = (lat, lng) => Array.isArray(lat) ? ll(...lat) : typeof lat === 'object' ? lat : { lat, lng };
-    const env = { store, sessionStorage: {
+    const env = { CH: null, store, sessionStorage: {
         getItem: k => session.get(k) ?? null, setItem: (k,v) => session.set(k,v), removeItem: k => session.delete(k)
       }, localStorage: { getItem: () => {
         if (mem.unreadable) throw Error('simulated read failure');
@@ -40,7 +40,7 @@ function phone(saved = null) {
       okNum: (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi,
       L: { latLng: ll, circleMarker: () => ({ addTo: noop }) },
       map: { distance: (a, b) => Math.abs(ll(a).lat - ll(b).lat) * 100000, removeLayer: noop, setView: noop, getZoom: () => 12 },
-      $: k => nodes[k] ||= { hidden: true, getAttribute: noop, setAttribute: noop },
+      $: k => nodes[k] ||= { hidden: true, nextSibling: {}, classList: { toggle: noop }, getAttribute: noop, setAttribute: noop },
       rdAside: noop, sheet: noop, optShow: noop, navShow: noop, navWatchOn: noop, wakeOn: noop, wakeOff: noop,
       boatDone: noop, homeHook: noop, navSay: noop, boatTrouble: noop };
     return Function(...Object.keys(env), [
