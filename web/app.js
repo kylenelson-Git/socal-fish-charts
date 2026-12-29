@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.96';
+const VERSION = '0.36.97';
 const CFG = {
   bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
   match: true,                    // water that matches (spec: Better maps than the rivals). false = nothing of it on the page
@@ -4040,7 +4040,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.96', ['See your boat live over the bottom in 3-D. During a drift, tap 3-D on the drift card: it shows the depth under the boat, up to 15 minutes of your drift ahead, and where the bottom rises or drops along it.', 'Closed waters on your drift line stay marked in red there, with the same notes as the drift planner.']],
+  const NEWS = [['0.36.97', ['Marine warnings are checked again when your signal comes back. Until that check is done, the app says so and never shows “no warnings” from an earlier one.', 'A buoy’s seas now show how old that reading is. It’s often older than the buoy’s wind.']],
+    ['0.36.96', ['See your boat live over the bottom in 3-D. During a drift, tap 3-D on the drift card: it shows the depth under the boat, up to 15 minutes of your drift ahead, and where the bottom rises or drops along it.', 'Closed waters on your drift line stay marked in red there, with the same notes as the drift planner.']],
     ['0.36.95', ['The bottom in 3-D now opens right on your spot, with depth lines, the highest places and their depths, and your own spots. Tap it for the depth and how fast it drops.', 'It shows the surface current too: arrows with the speed, and pink on the steep sides that face it.', 'Open it from the new 3-D picture beside Relief, in Bottom’s menu.']],
     ['0.36.94', ['See the bottom in 3-D. Tap the map, then 3-D, or open Bottom’s menu. Drag to turn it, pinch to zoom.', 'Water that matches, in Layers: pick a temperature, depth, water color or nearby break. Water that fits keeps its color, the rest turns gray.', 'Plan a drift for halibut or rockfish: tap the map, then Drift, to see where wind and current should take you and the bottom you’ll cross. After 3 minutes in neutral the line corrects itself from your boat’s real drift.', 'Depths at the 14 Mile, 209, 181, 182, 43, 60 Mile and Osborn now come from ship sonar, so the banks show closer to their real shape. Small places that still don’t agree say Depth uncertain.', 'Clearer rules: a giant sea bass caught by accident goes back where it was caught, and what a boat or kayak that divers use may carry in the closed season for rockfish and sheephead.']],
     ['0.36.93', ['Baja’s temperature map now comes straight from NASA, and the looks that fill cloud gaps come from a steadier NOAA archive, so they should go missing less often.', 'Coronado Canyon’s pin is now in the canyon. It stood about 5 miles too far west. The canyon’s edges are in Mexican waters: each person needs a Mexican fishing permit.']],
