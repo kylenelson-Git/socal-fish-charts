@@ -104,6 +104,13 @@
 #b3dTrip { max-height: 38dvh; }
 #b3dTripRed { max-height: 34dvh; margin: 0; }
 #b3dTripNotes { max-height: 15dvh; margin: 0; }
+/* Together never so tall that the boat has no room: first the notes give way, then the boat's block, a red warning last. */
+#b3dFacts.b3dSail { display: flex; flex-direction: column; max-height: calc(100dvh - 312px); }
+#b3dFacts.b3dSail > * { flex: none; }
+#b3dFacts.b3dSail > #b3dTripNotes { flex: 0 4 auto; min-height: 36px; }
+#b3dFacts.b3dSail > #b3dTrip { flex: 0 2 auto; min-height: 42px; }
+#b3dFacts.b3dSail > #b3dTripRed { flex: 0 .01 auto; min-height: 36px; }
+#b3dFacts.b3dSail > [hidden] { display: none; }
 #b3dTrip p { margin: 0; }
 #b3dUnder { font-size: 17px; font-weight: 800; }
 #b3dDrifting { font-size: 15px; }
@@ -122,6 +129,7 @@
   #b3dUnder, #b3dDrifting { font-size: 14.5px; letter-spacing: -.2px; }
   #b3dNext { font-size: 13.5px; letter-spacing: -.2px; }
   .b3dRead { font-size: 13px; }
+  #b3dFacts.b3dSail { max-height: calc(100dvh - 330px); }
   #b3dFacts.b3dSail #b3dFlow { font-size: 12.5px; letter-spacing: -.3px; }
 }
 #b3dBoundary a { color: inherit; text-decoration: underline; }
@@ -161,9 +169,10 @@
   }
   #b3dKey { grid-column: 2; grid-row: 2; }
   .b3dBottom { width: min(100%, 900px); }
+  .b3dTop:has(#b3dWarning:not([hidden])) ~ .b3dBottom #b3dFacts.b3dSail { max-height: calc(100dvh - 204px); }
   .b3dNotes { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: end; }   /* (to the left: the pin stands in the middle) */
   #b3dScreen .b3dControls button { padding-inline: 8px; }
-  #b3dFacts.b3dSail { width: min(50%, 420px); order: -1; }   /* (always on the left: the drift is drawn beside it) */
+  #b3dFacts.b3dSail { width: min(50%, 420px); order: -1; max-height: calc(100dvh - 168px); }   /* (always on the left: the drift is drawn beside it) */
   #b3dAlong { height: 44px; }
   #b3dTripRed:not([hidden]) ~ #b3dTrip #b3dAlong { display: none; }
 }

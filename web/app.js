@@ -347,7 +347,7 @@ async function openBottom3D(latlng, name, source) {
       },
       boat: () => {   // where the app last saw the boat, while something here is using GPS; asking never starts it
         clockCheck(); const b = boatAt, d = b && boatDoubt(b), w = DRIFT?.place();   // (what the planner no longer goes by isn't where the boat is now, nor is where it was before the app was opened again)
-        if (w && (w.stale || !b)) return {lat: w.lat, lng: w.lng, cog: null, old: true, say: Date.now() - w.t > 60000 ? `This position is ${meAge(meAgo(w.t).replace(' ago', ' old'))}.` : ''};
+        if (w && (w.stale || !b)) return {lat: w.lat, lng: w.lng, cog: null, old: true, say: Date.now() - w.t > 60000 ? `This position is ${meAgo(w.t).replace(' ago', ' old')}.` : ''};
         if (!b) return null; const cog = boatM?.getElement()?.dataset.cog;
         return {lat: b.ll.lat, lng: b.ll.lng, cog: cog ? +cog : null, old: !!(b.bad || !b.sure || Date.now() - b.t > 60000), say: d ? d.say.replace(/<[^>]*>/g, '') : ''};
       },

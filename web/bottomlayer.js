@@ -601,7 +601,7 @@ function whatNext(line) {
   if (!turns.length) return and(`Little change in the next ${minutes(last.t)} min`);
   // Two swings at most, the first and the biggest after it: the profile shows the rest.
   const a = turns[0], swing = i => Math.abs(turns[i].feet - turns[i - 1].feet), big = turns.reduce((m, _, i) => i && (!m || swing(i) > swing(m)) ? i : m, 0), b = turns[big], to = `${a.way > 0 ? 'Drops' : 'Rises'} to ${feetText(a.feet)} ft in ${minutes(a.t)} min`;
-  if (big) return and(`${to}, ${big > 1 ? 'later ' : ''}${b.way > 0 ? 'drops' : 'rises'} ${feetText(swing(big))} ft by ${minutes(b.t)} min`);
+  if (big) return and(`${to}, ${big > 1 ? 'later ' : ''}${b.way > 0 ? 'drops' : 'rises'} ${big > 1 ? 'to ' + feetText(b.feet) : feetText(swing(big))} ft by ${minutes(b.t)} min`);
   if (cut) return and(to);
   if (a.t >= .8 * last.t) return `${a.way > 0 ? 'Deeper' : 'Shallower'} all the way: ${feetText(Math.abs(a.feet - from))} ft ${a.way > 0 ? 'deeper' : 'shallower'} in ${minutes(a.t)} min`;
   return `${to}, then little change`;

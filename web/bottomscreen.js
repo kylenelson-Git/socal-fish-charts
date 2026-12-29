@@ -369,7 +369,7 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   let minZoom = 1, canRefine = true, outward = false;
   const pointers = new Map(), pick = find('#b3dPick');
   let width, height, avoid = [], frame = 0;
-  let seekingBoat = false, trip = null, tripKey, boatAt = null, boatShown = false;
+  let seekingBoat = false, missedBoat = false, trip = null, tripKey, boatAt = null, boatShown = false;
   const tripBox = find('#b3dTrip'), boatButton = find('#b3dBoat');
   let closing = false, creditCard, creditHome;
   const resize = new ResizeObserver(layout);
@@ -663,6 +663,7 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     say('#b3dTripRed', (drift?.red || []).join(' '));
     say('#b3dTripNotes', (drift?.notes || []).join(' '));
     if (!trip) return;
+    if (missedBoat && trip.at.inside && trip.at.feet != null) { missedBoat = false; status.hidden = true; }
     const {at, line} = trip, live = !boatAt.old && !drift?.dim;
     const feet = at.feet == null ? '' : Math.round(at.feet).toLocaleString('en-US') + ' ft';
     say('#b3dUnder', boatAt.old ? 'Boat last seen here' + (feet && ' · ' + feet) : feet ? 'Under the boat ' + feet : at.uncertain ? 'Depth uncertain under the boat' : 'No depth here');
@@ -770,11 +771,13 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     const prep = next && (next.prep || layer.prepare(next));
     if (!next || prep.allUncertain) {
       status.textContent = next ? 'Depth uncertain around the boat.' : navigator.onLine ? 'No depths around the boat right now.' : 'No depths saved around the boat.';
+      missedBoat = true;
       if (trip?.at.inside) sight();
       return;
     }
     latlng = place;
     atBoat = true;
+    find('#b3dPlace').textContent = host.formatPosition(place);
     clearPick();
     grids = [];
     grids[at] = next;

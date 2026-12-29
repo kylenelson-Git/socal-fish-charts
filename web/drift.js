@@ -370,7 +370,7 @@ function attach(A) {
       if (s.st === 'drift' && D.was !== 'drift' && !A.held()) frameSoon(); D.was = s.st;
       if (D.mode === 'next' && last && last[0].t === D.used) { D.pass = last; if (D.nextHand && s.st === 'engine') D.nextHand = false; } }
     if (D.watch && now() - (D.kept || 0) > 9000) checkpoint();
-    const M = D.mode === 'plan' ? plan() : D.mode === 'live' ? live(s) : nextPass(); map.getPane('drift').style.opacity = map.getPane('driftTag').style.opacity = M.dim ? .45 : ''; D.said = M;
+    const M = D.mode === 'plan' ? plan() : D.mode === 'live' ? live(s) : nextPass(); map.getPane('drift').style.opacity = map.getPane('driftTag').style.opacity = M.dim ? .45 : ''; D.said = M; M.st = s?.st;
     if (D.unsaved) M.warn = 'Drift not saved on this device. Reloading may lose progress.' + (M.warn ? ' ' + M.warn : '');
     tab.hidden = up();
     if (!tab.hidden) {
@@ -579,9 +579,10 @@ function attach(A) {
   const plain = html => { const e = document.createElement('div'); e.innerHTML = html; for (const b of e.querySelectorAll('button')) b.remove(); return e.textContent.trim(); };
   function seen() {
     if (!D?.watch || D.mode === 'plan') return null;
+    if (D.said?.st !== D.watch.state(now()).st) { show(); if (!D?.watch) return null; }   // the GPS went or came back since the card was drawn: its old line isn't this moment's
     const s = D.watch.state(now()), M = D.said || {}, W = D.watch, dim = s.st === 'lost' || s.st === 'rough', put = p => ({ lat: p.lat, lng: p.lon });
     // While a next pass is looked at, what it crosses is the card's: here stays what's said of the boat's own place.
-    if (D.mode !== 'live') return { st: s.st, dim, past: [], line: [], red: (M.own?.red || []).map(x => plain(x.txt)), notes: (M.own?.notes || []).map(plain), words: '' };
+    if (D.mode !== 'live') return { st: s.st, dim, past: [], line: [], red: (M.own?.red || []).map(x => plain(x.txt)), notes: (M.own?.notes || []).map(plain), words: s.future ? 'The phone’s clock changed. Waiting for a new GPS position.' : '' };
     const run = M.run;
     const f = run && fan(run.at, run.v, run.t, 'boat');
     return { st: s.st, dim, kn: M.v ? M.v.kn : null, way: M.v && sure(M.v, 'boat') ? comp(M.v.to) : '', to: M.v && sure(M.v, 'boat') ? M.v.to : null, min: M.min || 0,
