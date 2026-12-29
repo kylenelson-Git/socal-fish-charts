@@ -1,0 +1,168 @@
+"""Warnings & Wind map observation times. Only the local chart and simulated responses."""
+import asyncio
+import datetime as dt
+from playwright.async_api import async_playwright
+import test_weather_asks as sim
+
+# Same synthetic phone as the request tests. Only its local copy gets this hook.
+sim.HOOK += """sampleWind:(live,stations)=>{
+    S.wind=true; LIVE=live; NOW={stations}; map.setView([32.74,-117.27],11,{animate:false});
+    drawWx(); const mark=wxL.getLayers()[0]; if(!mark) return null;
+    mark.fire('click',{originalEvent:new MouseEvent('click')});
+    return document.getElementById('toast').textContent;
+},"""
+PHONE = """
+window.signal=true;
+Object.defineProperty(navigator,'onLine',{get:()=>signal});
+window.connect=on=>{signal=on;dispatchEvent(new Event(on?'online':'offline'));};
+Object.defineProperty(navigator,'share',{value:async ({text})=>{window.shared=text;}});
+net.event=null;
+window.card=()=>document.querySelector('#hpage [data-card=warn] .hcsum')?.textContent||'';
+window.count=()=>net.count('/alerts/');
+"""
+check = sim.check
+
+
+async def phone(ctx, extra=""):
+    p = await sim.open_page(ctx, PHONE + extra)
+    await sim.until(p, "w.tried && !!fc()")
+    await p.evaluate("document.querySelector('#tiles [data-go=plan]').click()")
+    await p.clock.run_for(650)
+    await sim.until(p, "!!card()")
+    return p
+
+
+async def connection(ctx):
+    p = await phone(ctx)
+    await sim.expect(p, "clean check names harbor", "/No marine warnings/.test(card())")
+    await p.evaluate("void w.run()")
+    await p.clock.run_for(1000)
+    await sim.until(p, "!!w.plan && !!document.querySelector('#planShare')")
+    await p.clock.fast_forward(60000)
+    await p.evaluate("connect(false)")
+    await p.clock.run_for(500)
+    summary = await p.evaluate("card()")
+    check("lost signal replaces all-clear with time of last check",
+          "couldn’t be checked" in summary and "Last complete check" in summary and "No marine warnings" not in summary, summary)
+    await sim.expect(p, "map strip and alert details", """
+        /couldn’t be checked/.test(document.querySelector('#stamp').getAttribute('aria-label')) &&
+        /not checked since/.test(text('alertBox'))""")
+    await sim.expect(p, "open plan is no longer verified",
+                     "/alerts unverified/i.test(text('planOut')) && !/Marine warnings checked/.test(text('planOut'))")
+    await p.evaluate("document.querySelector('#planShare').click()")
+    await p.clock.run_for(800)
+    shared = await p.evaluate("window.shared || ''")
+    check("shared plan reports uncertainty", "alerts unverified" in shared and "Marine warnings checked" not in shared,
+          [l for l in shared.splitlines() if "check" in l.lower()])
+    await p.evaluate("document.querySelector('#hbar [data-bar=home]').click()")
+    await p.clock.run_for(750)
+    await sim.expect(p, "home flags missing connection",
+                     "!document.querySelector('#warnChip').hidden && /not checked since/i.test(text('warnChip'))")
+    await p.evaluate("document.querySelector('#tiles [data-go=plan]').click()")
+    await p.clock.run_for(750)
+    await p.evaluate("window.before=count();net.hold=['alerts'];connect(true)")
+    await p.clock.run_for(500)
+    await sim.expect(p, "reconnect with a loaded chart starts a check", "count()===before+1")
+    await sim.expect(p, "no all-clear while reconnect still waiting", "!/No marine warnings/.test(card())")
+    await p.evaluate("net.release()")
+    await p.clock.run_for(500)
+    await sim.expect(p, "fresh success clears uncertainty", "/No marine warnings/.test(card()) && !w.failed")
+    # A response from before the next outage must not certify the new connection.
+    await p.evaluate("net.hold=['alerts']; void w.loadAlerts()")
+    await sim.until(p, "net.held.length===1")
+    await p.evaluate("connect(false);connect(true);net.release()")
+    await p.clock.run_for(500)
+    await sim.expect(p, "late response from prior signal cannot restore all-clear",
+                     "/couldn’t be checked/.test(card()) && !/No marine warnings/.test(card())")
+    await p.evaluate("window.after=count();for(let i=0;i<4;i++){connect(false);connect(true)}")
+    await p.clock.run_for(500)
+    await sim.expect(p, "another outage still redraws", "/couldn’t be checked/.test(card())")
+    await p.clock.fast_forward(55000)
+    await sim.expect(p, "flapping within a minute stays quiet", "count()===after")
+    await p.clock.run_for(5500)
+    await sim.expect(p, "one deferred check after a minute", "count()===after+1")
+    await sim.expect(p, "deferred success verifies new connection", "/No marine warnings/.test(card())")
+    await p.evaluate("net.status.alerts=0; w.loadAlerts()")
+    await p.clock.run_for(400)
+    await sim.expect(p, "failed even though phone says online", "w.failed && /couldn’t be checked/.test(card())")
+    await p.evaluate("net.status.alerts=200; w.loadAlerts()")
+    await p.clock.run_for(500)
+    await sim.expect(p, "good again", "/No marine warnings/.test(card())")
+    await p.clock.set_system_time(sim.NOW + dt.timedelta(minutes=35))
+    await p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    await p.clock.run_for(500)
+    await sim.expect(p, "online but over 31 minutes old", "/couldn’t be checked/.test(card()) && !/No marine warnings/.test(card())")
+
+
+async def active(ctx):
+    p = await phone(ctx, "net.event='Gale Warning';")
+    await p.evaluate("connect(false)")
+    await p.clock.run_for(500)
+    view = await p.evaluate("""() => {
+      const card=document.querySelector('#hpage [data-card=warn]');
+      return {box:text('alertBox'),
+        map:document.querySelector('#stamp').getAttribute('aria-label'), plan:card.textContent, red:card.classList.contains('red')};
+    }""")
+    await p.evaluate("document.querySelector('#hbar [data-bar=home]').click()")
+    await p.clock.run_for(750)
+    view["home"] = await p.evaluate("text('warnChip')")
+    for k in ("box","home","map","plan"):
+        check("gale stays prominent on "+k, "gale warning" in (view[k] or "").lower(),view[k])
+    check("plan keeps red warning",view["red"])
+
+
+async def mexico(ctx):
+    p = await phone(ctx, "localStorage.setItem('sfc.state',JSON.stringify({port:12}));")
+    await p.evaluate("connect(false)")
+    await p.clock.run_for(500)
+    await sim.expect(p, "Mexican waters keep their own notice", "/Mexican waters/.test(card()) && !/No marine warnings/.test(card())")
+
+
+async def waves(ctx):
+    p = await phone(ctx)
+    # 11 AM in California. Times in the station file are UTC to the minute.
+    await p.clock.set_system_time(sim.NOW.replace(hour=19,minute=0))
+    point = dict(lat=32.74,lon=-117.27,id="example",name="Example")
+    pier = dict(point, t=await p.evaluate("Date.now()"),kn=12,dir=45,live=True)
+    buoy = dict(point, windKn=8,windT="2026-12-11T19:00Z",waveFt=4,waveS=9,waveT="2026-12-11T07:00Z")
+    async def tap(live, station):
+        return await p.evaluate("([live,b])=>sfcT.sampleWind(live,[b])", [live,station])
+    for label,live in [("nearby pier",[pier]),("one buoy",[])]:
+        t = await tap(live, buoy)
+        check(label+" has distinct wind and seas times", t and "11:00 AM" in t and "11:00 PM" in t and
+              t.index("11:00 AM") < t.index("seas 4.0 ft") < t.index("11:00 PM") and "12 h old" in t, t)
+    t = await tap([],dict(buoy,waveFt=None))
+    check("no seas means one time", t and "seas" not in t and t.count("11:00 AM")==1 and "11:00 PM" not in t, t)
+    t = await tap([],dict(buoy,windKn=None))
+    check("waves alone keep their own age", t and t.count("11:00 PM")==1 and "12 h old" in t and "11:00 AM" not in t, t)
+    t = await tap([pier],dict(buoy,waveT="2026-12-11T06:59Z"))
+    check("older than 12 hours", t and "seas" not in t, t)
+    await p.clock.set_system_time(sim.NOW.replace(hour=18,minute=0))
+    t = await tap([pier],buoy)
+    check("clock an hour behind drops future wind", t and "11:00 AM" not in t and "11:00 PM" in t, t)
+    await p.clock.set_system_time(sim.NOW.replace(hour=20,minute=0))
+    t = await tap([pier],buoy)
+    check("clock an hour ahead drops expired waves", t and "seas" not in t and "11:00 AM" in t, t)
+
+
+async def main():
+    async with async_playwright() as pw:
+        b = await pw.chromium.launch()
+        for case in (connection, active, mexico, waves):
+            ctx = await b.new_context(service_workers="block",timezone_id="America/Los_Angeles",
+                                      viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+            await ctx.route("**/*", sim.route)
+            try:
+                await asyncio.wait_for(case(ctx), 35)
+            except Exception as exc:
+                check(case.__name__+" completed",False,repr(exc))
+            finally:
+                await ctx.close()
+        await b.close()
+    check("all provider calls handled by simulator",not any("weather.gov" in url or "tidesandcurrents.noaa.gov" in url for url in sim.blocked))
+    print(f"{sim.passed} passed, {len(sim.failed)} failed")
+    raise SystemExit(bool(sim.failed))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
