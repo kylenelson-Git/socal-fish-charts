@@ -25,7 +25,7 @@ OPEN = """([ground, set]) => {
     t.at = (dx, dy) => { const o = t.o, m = l => Math.asinh(Math.tan(l * rad)), la = Math.atan(Math.sinh(mid + dy / R)) / rad, lo = lng + dx / R / rad;
         return [(lo - o.lon0) * (o.w - 1) / (o.lon1 - o.lon0), (m(o.lat1) - m(la)) * (o.h - 1) / (m(o.lat1) - m(o.lat0))]; };
     t.feet = p => p && (o => { const i = Math.min(o.w - 1, Math.round(p.x)), j = Math.min(o.h - 1, Math.round(p.y)); return o.d[j * o.w + i]; })(t.o);
-    SFCBottomScreen.open({latlng: {lat, lng}, name: 'Trial Bank', returnFocus: document.querySelector('#markIt'), host: {openCredits() {}, showGoTo() {}, formatPosition: () => ''}, data});
+    SFCBottomScreen.open({latlng: {lat, lng}, name: 'Trial Bank', returnFocus: document.querySelector('#markIt'), host: {openCredits() {}, showGoTo() {}, formatPosition: p => p.lat.toFixed(4) + ', ' + p.lng.toFixed(4)}, data, atBoat: !!trial.atBoat});
 }"""
 
 

@@ -298,7 +298,7 @@ function drawAlong(svg, {past, at, line}, W) {
   const points = [...past.filter(p => p.t < 0), {...at, t: 0}, ...line.filter(p => p.t > 0)], feet = points.map(p => p.feet).filter(f => f != null);
   svg.toggleAttribute('hidden', line.length < 2 || feet.length < 2);
   if (line.length < 2 || feet.length < 2) return;
-  const H = 62, low = 13, from = points[0].t, to = points[points.length - 1].t, high = Math.min(...feet), deep = Math.max(...feet), room = Math.max(deep - high, 6);
+  const H = parseFloat(getComputedStyle(svg).height) || 62, low = 13, from = points[0].t, to = points[points.length - 1].t, high = Math.min(...feet), deep = Math.max(...feet), room = Math.max(deep - high, 6);
   const X = t => (t - from) / (to - from) * W, Y = f => 5 + (f - high) / room * (H - low - 12);
   const runs = [];
   points.forEach((p, i) => { if (p.feet == null) return; if (!i || points[i - 1].feet == null) runs.push([]); runs[runs.length - 1].push(p); });
@@ -512,13 +512,18 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
 
   function layout() {
     if (signal.aborted) return;
+    measure();
+    if (view) render();
+  }
+
+  function measure() {
     const bounds = stage.getBoundingClientRect();
     width = bounds.width;
     height = bounds.height;
     overlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
     if (!view) return;
     avoid = [];
-    for (const node of root.querySelectorAll('.b3dBar, .b3dControls, #b3dKey, #b3dTempReason, #b3dWarning, #toast, .b3dBottom, #credCard')) {
+    for (const node of root.querySelectorAll('.b3dBar, .b3dControls, #b3dKey, #b3dTempReason, #b3dWarning, #toast, .b3dNotes > *, .b3dFoot, #credCard')) {
       const box = node.getBoundingClientRect();
       if (box.width && box.height) avoid.push({
         left: box.left - bounds.left, right: box.right - bounds.left,
@@ -526,7 +531,6 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
       });
     }
     view.size();
-    render();
   }
 
   function render(still = false) {
@@ -539,7 +543,7 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
       avoid.push({left: x - 10, top: y - 10, right: x + 10, bottom: y + 10});
     }
     const seen = mounted.render({width, height, avoid, current, still}), {uncertainVisible, areasVisible} = seen;
-    boatShown = !!seen.boatShown;
+    boatShown = !!seen.boat && !covered(seen.boat);
     if (!pin.hidden) avoid.pop();
     find('#b3dUncertain').hidden = !uncertainVisible;
     find('#b3dAreaHint').hidden = !areasVisible;
@@ -640,7 +644,9 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     if (key === tripKey) return showTrip();
     tripKey = key;
     trip = mounted.steer(boatAt, drift);
+    showTrip();
     if (trip) tellTrip(drift);
+    measure();
     render(!pointers.size);
     showTrip();
   }
@@ -656,8 +662,44 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     say('#b3dTripRed', (drift?.red || []).join(' '));
     say('#b3dTripNotes', (drift?.notes || []).join(' '));
     const along = find('#b3dAlong');
-    drawAlong(along, trip, Math.max(240, find('.b3dNotes').clientWidth - 18));
+    drawAlong(along, trip, Math.max(240, find('#b3dFacts').clientWidth - 18));
     along.setAttribute('aria-label', 'Depth along the drift. ' + trip.next);
+  }
+
+  // The panels that stay, from the stage's own corner (a passing message isn't one).
+  const panels = () => {
+    const bounds = stage.getBoundingClientRect();
+    return ['.b3dBar', '.b3dControls', '#b3dWarning', '#b3dKey', '#b3dFacts', '.b3dFoot'].map(q => find(q).getBoundingClientRect()).filter(box => box.width && box.height)
+      .map(box => ({left: box.left - bounds.left, right: box.right - bounds.left, top: box.top - bounds.top, bottom: box.bottom - bounds.top}));
+  };
+  // The mark, or the ground under it, behind a panel.
+  const covered = q => panels().some(box => q.x > box.left - 8 && q.x < box.right + 8 && (q.y > box.top - 4 && q.y < box.bottom || q.y - 74 > box.top - 16 && q.y - 74 < box.bottom + 16));
+
+  // Turns nothing: moves the view until the boat, and as much of its line as there's room for, stands clear of the panels.
+  // first: closer in for a slow drift, whose line would be a few pixels long, but not so close that finer depths are asked for.
+  function sight(first) {
+    if (!view || !trip?.at.inside) return;
+    const {x, y} = trip.at, boxes = panels(), facts = boxes.find(box => box.top > height / 4 && box.right < width * .7);   // (held sideways the facts stand on the left)
+    const left = facts ? facts.right : 0, top = Math.max(...boxes.filter(box => box.top < height / 4 && box.right > left).map(box => box.bottom)), bottom = Math.min(height, ...boxes.filter(box => box !== facts && box.top >= height / 4).map(box => box.top));
+    view.look({x, y});
+    const last = trip.line[trip.line.length - 1];
+    if (first && level === BANK && last?.inside) {
+      const a = view.at(x, y), b = view.at(last.x, last.y), long = Math.hypot(a.x - b.x, a.y - b.y), zoom = view.look().zoom;
+      if (long > 0) view.look({zoom: Math.max(zoom, Math.min(1.95, zoom * 120 / long))});
+    }
+    for (let i = 0; i < 6; i++) {
+      const q = view.at(x, y), state = view.look();
+      if (!Number.isFinite(q.x)) return;
+      const line = trip.line.filter(p => p.inside).map(p => view.at(p.x, p.y)).filter(p => Number.isFinite(p.x) && !p.out);
+      const middle = (low, high, a, b, from, to) => Math.max(a - from, Math.min(b - to, (a + b - low - high) / 2));   // the whole in the middle, the boat always inside
+      const dx = middle(Math.min(q.x - 16, ...line.map(p => p.x)), Math.max(q.x + 16, ...line.map(p => p.x)), left + 10, width - 10, q.x - 16, q.x + 16);
+      const dy = middle(q.y - 94, Math.max(q.y + 8, ...line.map(p => p.y)), top + 6, bottom - 6, q.y - 94, q.y + 8);
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+      const step = 40 / Math.max(grid.mx, grid.my), move = (a, b) => { view.look({x: state.x + a, y: state.y + b}); const p = view.at(x, y); return {x: (p.x - q.x) / step, y: (p.y - q.y) / step}; };
+      const a = move(state.x > grid.w / 2 ? -step : step, 0), b = move(0, state.y > grid.h / 2 ? -step : step), u = state.x > grid.w / 2 ? -1 : 1, v = state.y > grid.h / 2 ? -1 : 1, det = a.x * b.y - b.x * a.y;
+      if (!Number.isFinite(det) || Math.abs(det) < 1e-9) { view.look(state); return; }
+      view.look({x: state.x + u * (dx * b.y - dy * b.x) / det, y: state.y + v * (dy * a.x - dx * a.y) / det});
+    }
   }
 
   function showTrip() {
@@ -669,7 +711,8 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     if (!boatAt) return;
     if (trip?.at.inside) {
       clearPick();
-      view.look({x: trip.at.x, y: trip.at.y});
+      showTrip();
+      sight();
       return;
     }
     latlng = {lat: boatAt.lat, lng: boatAt.lng};
@@ -854,6 +897,7 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     if (focused) canvas.focus({preventScroll: true});
     showKey(paint.key, mode);
     rest();
+    if (atBoat && !saved) sight(true);
     find('#b3dSource').textContent = sources().short + ' · not for navigation';
     status.hidden = !grid.detail && !hasGaps(grid);
     status.textContent = [hasGaps(grid) && 'Some depths are missing.', grid.detail && 'Smooth can mean no close survey'].filter(Boolean).join(' ');

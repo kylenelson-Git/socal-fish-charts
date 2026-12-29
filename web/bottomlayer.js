@@ -611,7 +611,9 @@ function course(grid, prepared, boat, drift, project) {
   function read(p) {
     const { x, y } = project(p), k = Math.round(y) * grid.w + Math.round(x);
     const inside = x >= 0 && y >= 0 && x <= grid.w - 1 && y <= grid.h - 1, uncertain = inside && !!striped?.[k];
-    const feet = inside && !uncertain ? gridDepth(tidy && clean[k] !== grid.d[k] ? tidy : stored, x, y) : null;
+    // Beside a stray sounding too: between samples it would pull the depth along.
+    const c = Math.floor(y) * grid.w + Math.floor(x), stray = tidy && [c, c + 1, c + grid.w, c + grid.w + 1].some(i => clean[i] !== grid.d[i] && !Number.isNaN(grid.d[i]));
+    const feet = inside && !uncertain ? gridDepth(stray ? tidy : stored, x, y) : null;
     return { x, y, t: p.t, bad: !!p.bad, inside, uncertain, feet: feet > 0 ? feet : null };
   }
   const at = read(boat), line = (drift?.line || []).map(read), end = line.length ? line[line.length - 1].t : 0;
@@ -703,28 +705,29 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
         });
         return wanted || out.includes('L') ? out : '';
       }
-      let shown = false;
+      let shown = false, place = null;
       if (trip) {
-        const place = seen(trip.at);
+        place = seen(trip.at);
         shown = !!place && visible(place);
         const around = trip.fan.map(seen).filter(q => q && Number.isFinite(q.x));
         d.fan = around.length > 3 && around.length === trip.fan.length ? 'M' + around.map(xy).join('L') + 'Z' : '';
-        const box = shown && { left: place.x - 16, right: place.x + 16, top: place.y - 92, bottom: place.y + 7 };
-        if (shown) taken.push(box);
+        const mark = shown && { left: place.x - 16, right: place.x + 16, top: place.y - 92, bottom: place.y + 7 };
+        if (shown) taken.push(mark);
         d.wake = d.wakeEdge = trace([...trip.past, trip.at]);
         d.ahead = d.aheadEdge = trace(trip.line);
         d.closed = trace(trip.line, p => p.bad);
         d.tick = '';
+        const spots = own.slice(0, 60).map(item => view.at(item.x, item.y)).filter(visible).map(q => ({ left: q.x - 7, right: q.x + 7, top: q.y - 7, bottom: q.y + 7 }));   // (the angler's own)
         for (const item of ticks) {
           const q = seen(item.at), on = q && visible(q);
           if (on) d.tick += `M${xy(q)}h.01`;
           const w = item.width, h = item.height;
           let spot = null;
           for (const [left, top] of on ? [[q.x + 11, q.y - h / 2], [q.x - 11 - w, q.y - h / 2], [q.x + 9, q.y - h - 5], [q.x + 9, q.y + 6], [q.x - w - 9, q.y - h - 5]] : []) {
-            const own = { left, right: left + w, top, bottom: top + h };
-            if (left < 3 || own.right > width - 3 || top < 3 || own.bottom > height - 3 ||
-              taken.some(r => own.left < r.right && own.right > r.left && own.top < r.bottom && own.bottom > r.top)) continue;
-            taken.push(own);
+            const box = { left, right: left + w, top, bottom: top + h };
+            if (left < 3 || box.right > width - 3 || top < 3 || box.bottom > height - 3 ||
+              [...taken, ...spots].some(r => box.left < r.right && box.right > r.left && box.top < r.bottom && box.bottom > r.top)) continue;
+            taken.push(box);
             spot = { left, top };
             break;
           }
@@ -750,7 +753,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
         paths[name].setAttribute('d', d[name] || '');
         if (name !== 'fan') paths[name].setAttribute('opacity', trip?.still && !['mastEdge', 'mast', 'ring', 'boat'].includes(name) ? '.45' : '1');
       }
-      return shown;
+      return shown ? { x: place.x, y: place.y } : null;
     }
 
     // A new position or a new line: null when there's no boat to show.
@@ -877,7 +880,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
     }
 
     function render(layout) {
-      if (active !== mounted || signal.aborted) return { uncertainVisible: false, areasVisible: false, boatShown: false };
+      if (active !== mounted || signal.aborted) return { uncertainVisible: false, areasVisible: false, boat: null };
       const { width, height } = layout;
       if (!geometry || drawnAreas !== areas) {
         geometry = areaGeometry(areas, project, grid);
@@ -885,7 +888,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       }
       overlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
       const center = view.look?.() || { x: (grid.w - 1) / 2, y: (grid.h - 1) / 2, zoom: 1 };
-      const taken = layout.avoid.slice(), boatShown = sail(layout, taken), own = marks(layout, taken);
+      const taken = layout.avoid.slice(), boat = sail(layout, taken), own = marks(layout, taken);
       placeNames(labels, names, view, center, grid, layout, taken);
       own.after();
       for (const [node, d] of [['ownStem', own.stems], ['ownDot', own.dots], ['ownHeart', own.dots], ['arrowEdge', own.shafts], ['arrow', own.shafts]])
@@ -900,7 +903,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
           areasVisible = geometry.some(region => contains(region.area, location));
         }
       }
-      return { areasVisible, boatShown, uncertainVisible: stripesVisible(prepared.doubt, grid, view, center) };
+      return { areasVisible, boat, uncertainVisible: stripesVisible(prepared.doubt, grid, view, center) };
     }
 
     function pick(x, y) {

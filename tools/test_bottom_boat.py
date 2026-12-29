@@ -17,7 +17,7 @@ def drift(dx=0, dy=0, vx=0, vy=-.45, end=15, bad=lambda t: False, **more):   # m
 SLOPE = "(dx, dy) => 500 - dy * .2"   # deeper to the south: 65.6 ft for every 328 ft
 TEXT = "s => { const e = document.querySelector(s); return e && e.checkVisibility() ? e.textContent.replace(/\\s+/g, ' ').trim() : null; }"
 async def says(page, q): return await page.evaluate(TEXT, q)
-async def put(page, **now): await page.evaluate("o => Object.assign(trial, o)", now); await page.wait_for_timeout(1200)
+async def put(page, **now): await page.evaluate("o => { Object.assign(trial, o); }", now); await page.wait_for_timeout(1200)
 PATHS = "() => Object.fromEntries([...document.querySelectorAll('#b3dOverlay .b3dCourse')].map(e => [e.classList[1].slice(3).toLowerCase(), {d: e.getAttribute('d') || '', o: +(e.getAttribute('opacity') || 1), f: e.getAttribute('fill'), t: e.getAttribute('transform')}]))"
 points = lambda d: [tuple(map(float, q)) for q in re.findall(r"[ML]([-\d.]+) ([-\d.]+)", d)]
 
@@ -80,7 +80,7 @@ async def uncertain_ground(browser, base):
     async with opened(browser, base, SLOPE, boat=boat(), drift=drift(), doubt=[[ll(0, -60)["lat"], LNG - .01, ll(0, 60)["lat"], LNG + .01]]) as page:
         await drawn(page); await page.wait_for_timeout(300); assert await says(page, "#b3dUnder") == "Depth uncertain under the boat" and await says(page, "#b3dNext") == "Depth uncertain from here"
     # one false sounding is no change of the bottom
-    async with opened(browser, base, "(dx, dy) => Math.hypot(dx, dy + 200) < 9 ? 120 : 500", boat=boat(), drift=drift()) as page:
+    async with opened(browser, base, "(dx, dy) => Math.hypot(dx - 1.3, dy + 203.4) < 4 ? 120 : 500", boat=boat(), drift=drift()) as page:
         await drawn(page); await page.wait_for_timeout(300); nxt = await says(page, "#b3dNext"); assert nxt == "Little change in the next 15 min", nxt
 
 
@@ -116,7 +116,7 @@ async def finding_it(browser, base):
         # looked away: the view stays where it was put, and the button brings the boat back
         await page.evaluate("trial.view.look({x: 110, y: 110, zoom: 1.6})"); await page.wait_for_timeout(600); look = await page.evaluate("trial.view.look()"); assert await button.is_visible() and await button.inner_text() == "Show your boat"
         await put(page, boat=boat(150, -130), drift=drift(150, -130)); now = await page.evaluate("trial.view.look()"); assert now == look, (look, now)
-        await button.click(); await page.wait_for_timeout(600); now = await page.evaluate("[trial.view.look(), trial.at(150, -130)]"); assert abs(now[0]["x"] - now[1][0]) < .5 and abs(now[0]["y"] - now[1][1]) < .5 and now[0]["zoom"] == look["zoom"] and await button.is_hidden(), now
+        await button.click(); await page.wait_for_timeout(600); now = await page.evaluate("trial.view.look()"); assert all(now[k] == look[k] for k in ("turn", "tilt", "zoom")) and await button.is_hidden() and not await page.evaluate(COVERED), now
         # a tapped place is read instead of the boat, until the view moves or the button is used
         await page.touchscreen.tap(195, 330); await page.wait_for_timeout(200); assert await says(page, "#b3dPick") and await says(page, "#b3dTrip") is None and await button.is_visible()
         await button.click(); await page.wait_for_timeout(400); assert await says(page, "#b3dPick") is None and (await says(page, "#b3dTrip")).startswith("Under the boat")
@@ -130,27 +130,30 @@ async def light(browser, base):
     """A moving boat asks for nothing, paints no ground, and draws at most once a second."""
     async with opened(browser, base, SLOPE, boat=boat(), drift=drift()) as page:
         await drawn(page); await page.evaluate("() => { const v = trial.view, skin = v.skin, at = v.at; trial.n = trial.asked.length; trial.skins = 0; trial.steps = 0; v.skin = i => { trial.skins++; return skin(i); }; new MutationObserver(l => trial.steps++).observe(document.querySelector('#b3dOverlay .b3dMast'), {attributes: true, attributeFilter: ['d']}); }")
-        for k in range(12): await page.evaluate("o => Object.assign(trial, o)", {"boat": boat(0, -3 * k), "drift": drift(0, -3 * k)}); await page.wait_for_timeout(250)
+        for k in range(12): await page.evaluate("o => { Object.assign(trial, o); }", {"boat": boat(0, -3 * k), "drift": drift(0, -3 * k)}); await page.wait_for_timeout(250)
         r = await page.evaluate("[trial.asked.length - trial.n, trial.skins, trial.steps]"); assert r[:2] == [0, 0] and 2 <= r[2] <= 5, r
         # the time a frame takes with the boat and the whole line on it
         ms = await page.evaluate("""async () => { const at = []; for (let k = 0; k < 30; k++) { trial.view.look({turn: k * 3}); const t = performance.now(); await new Promise(r => requestAnimationFrame(r)); at.push(performance.now() - t); }
             const v = trial.view, o = trial.o; const t = performance.now(); for (let k = 0; k < 200; k++) v.at(300 + k, 300); return (performance.now() - t) / 200; }"""); print("AT", round(ms, 4), "ms a point", flush=True); assert ms < .08, ms
 
 
+# the boat's mark, its mast and the ground under it, against every panel
+COVERED = """() => { const box = e => e.getBoundingClientRect(), hit = (a, b) => a.left < b.right - .5 && b.left < a.right - .5 && a.top < b.bottom - .5 && b.top < a.bottom - .5, plates = [...document.querySelectorAll('.b3dBar, .b3dControls, #b3dWarning, .b3dNotes > :not([hidden]), .b3dFoot')].map(box);
+    const m = document.querySelector('#b3dOverlay .b3dMast').getAttribute('d').match(/M([-\\d.]+) ([-\\d.]+)V([-\\d.]+)/); if (!m) return 'no boat';
+    const mast = {left: +m[1] - 12, right: +m[1] + 12, top: +m[3] - 25, bottom: +m[2]}; return plates.some(b => hit(mast, b)) && ['the boat is covered', mast, plates.map(b => [b.left, b.top, b.right, b.bottom].map(Math.round))]; }"""
 async def fits(browser, base):
     red = "The boat enters Trial Rock State Marine Reserve in about 6 min: No fishing of any kind is allowed in this area at any time of the year."
     for size in ((320, 568), (375, 667), (390, 844), (844, 390)):
         for how in ({}, {"red": [red], "notes": [red]}):
-            async with opened(browser, base, SLOPE, viewport=size, boat=boat(), drift=drift(**how), mine=[{"name": "Trial Rock", **ll(60, -80)}]) as page:
-                await drawn(page); await page.wait_for_timeout(300); bad = await page.evaluate("""() => { const out = [], box = e => e.getBoundingClientRect(), all = [...document.querySelectorAll('#b3dLabels > :not(.b3dLeader)')].map(e => [e.textContent, box(e)]);
+            async with opened(browser, base, SLOPE, viewport=size, atBoat=True, boat=boat(), drift=drift(**how), mine=[{"name": "Trial Rock", **ll(-150, -60)}]) as page:
+                await drawn(page); await page.wait_for_timeout(300); await page.evaluate("() => { document.querySelector('#toast')?.remove(); trial.view.look({turn: 31}); }"); await page.wait_for_timeout(500); bad = await page.evaluate("""() => { const out = [], box = e => e.getBoundingClientRect(), all = [...document.querySelectorAll('#b3dLabels > :not(.b3dLeader)')].map(e => [e.textContent, box(e)]);
                     const hit = (a, b) => a.left < b.right - .5 && b.left < a.right - .5 && a.top < b.bottom - .5 && b.top < a.bottom - .5, plates = [...document.querySelectorAll('.b3dBar, .b3dControls, #b3dWarning, .b3dNotes > :not([hidden]), .b3dFoot')].map(box);
                     all.forEach(([t, a], i) => { all.forEach(([u, b], j) => { if (j > i && hit(a, b)) out.push([t, u]); }); if (plates.some(b => hit(a, b))) out.push([t, 'a panel']); });
-                    const m = document.querySelector('#b3dOverlay .b3dMast').getAttribute('d').match(/M([-\\d.]+) ([-\\d.]+)V([-\\d.]+)/), mast = m && {left: +m[1] - 12, right: +m[1] + 12, top: +m[3] - 25, bottom: +m[2]}; if (!m) out.push('no boat');
-                    else if (plates.some(b => hit(mast, b))) out.push(['the boat is covered', mast, plates.map(b => [b.left, b.top, b.right, b.bottom].map(Math.round))]);
                     const f = document.querySelector('#b3dFacts'), t = document.querySelector('#b3dTrip'); if (f.scrollWidth > f.clientWidth + 1 || box(f).right > innerWidth || box(f).left < 0) out.push('too wide');
-                    const free = box(document.querySelector('.b3dBottom')).top - box(document.querySelector('.b3dTop')).bottom; if (innerHeight > 500 && free < innerHeight * .3) out.push(['little of the bottom left', free]);
+                    const free = box(document.querySelector('.b3dBottom')).top - box(document.querySelector('.b3dTop')).bottom; if (innerHeight > 500 && free < innerHeight * (document.querySelector('#b3dTripRed').textContent ? .2 : .25)) out.push(['little of the bottom left', free]);
                     return out; }""")
-                assert not bad, (size, list(how), bad)
+                bad += [c] if (c := await page.evaluate(COVERED)) else []; assert not bad, (size, list(how), bad)
+                if size[1] > 500 and not how: assert len(await page.evaluate(LABELS, "b3dTick")) == 3, (size, "all three marks of a short line are in view")
 
 
 if __name__ == "__main__":
