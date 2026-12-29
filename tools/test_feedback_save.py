@@ -122,6 +122,18 @@ async def run():
         await peer.evaluate("document.querySelector('[data-fb]').click()")
         assert await peer.input_value("#fbText") == "Second window"
         print("PASS sending in one window leaves another draft intact")
+        await draft("First window")
+        await pg.evaluate("window.complete = null")
+        await pg.click("#fbSend")
+        await pg.click("#fbClose")
+        spaced = " First window "
+        await peer.fill("#fbText", spaced)
+        await pg.evaluate("document.querySelector('[data-fb]').click()")
+        assert await pg.input_value("#fbText") == spaced and await pg.is_disabled("#fbSend")
+        await pg.evaluate("complete(true)")
+        await pg.wait_for_function("!document.querySelector('#fbSend').disabled")
+        await intact(spaced)
+        print("PASS reopened draft preserves peer edits to outer spaces")
         assert not errors, errors
         await browser.close()
 

@@ -13558,8 +13558,9 @@ async function fbFlush() {   // send messages saved while offline
 }
 async function fbSend() {
   if (fbSending) return;
-  const revision = fbRevision;
-  const text = $('#fbText').value.trim();
+  const revision = fbRevision, raw = $('#fbText').value;
+  const sameDraft = () => revision === fbRevision && $('#fbText').value === raw;
+  const text = raw.trim();
   if (!text) { toast('Type a few words first'); return; }
   const who = $('#fbWho').value.trim(); store.set('fbWho', who || null);
   const kind = FB_KINDS[fbKind] || 'Feedback';
@@ -13570,7 +13571,7 @@ async function fbSend() {
       if (NATIVE) { if (!await SFCN.share({ title: 'Saltwater Dashboard feedback', text: msg })) return; }
       else if (navigator.share) await navigator.share({ title: 'Saltwater Dashboard feedback', text: msg });
       else { await navigator.clipboard.writeText(msg); toast('Copied. Paste it in a text or email to whoever sent you the app.', 6000); }
-      fbClose(true);
+      if (sameDraft()) fbClose(true);
     } catch (e) { /* share menu closed without sending: keep the message */ }
     return;
   }
@@ -13582,12 +13583,12 @@ async function fbSend() {
   else {
     const q = store.get('fbQueue', []); q.push(item);
     if (!store.set('fbQueue', q.slice(-20))) {
-      toast(revision === fbRevision ? 'Couldn’t save this message. Try again.' : 'Couldn’t save the earlier message.', 6000);
+      toast(sameDraft() ? 'Couldn’t save this message. Try again.' : 'Couldn’t save the earlier message.', 6000);
       return;
     }
     toast(r === 'offline' ? 'No signal, so it’s saved. It sends by itself when you’re back in range.' : 'Couldn’t send right now, so it’s saved. It retries by itself.', 6000); }
   // A result can arrive after Close and another edit. Keep the newer draft open.
-  if (revision === fbRevision && $('#fbText').value.trim() === text) fbClose(true);
+  if (sameDraft()) fbClose(true);
 }
 $$('[data-fb]').forEach(b => b.onclick = fbOpen);
 
