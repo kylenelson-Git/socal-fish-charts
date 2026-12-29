@@ -257,6 +257,86 @@ async def main():
                 check(f"11_{n}_route_names_the_winds_hour", "routing" in (await st(pg))["cls"] and bool(t) and bool(re.match(r"Wind \w{3} \d+ [AP]M Show now$", t["t"])), t); check(f"11_{n}_and_nothing_covers_that", clear(t, o, vp), [t, o])
                 if t: await pg.click("#mapAt"); await pg.wait_for_timeout(600)
                 check(f"11_{n}_and_a_tap_shows_now_there_too", bool(t) and await tag(pg) is None and "now" in (await st(pg))["wxLbl"], [await tag(pg), (await st(pg))["wxLbl"]]); await close(ctx, pg, f"11_{n}_route")
+            # On the shortest phone, combine the time button with Track and a saved Gale at 200%.
+            vp = SIZES["side_small"]
+            at = int(FIX.timestamp() * 1000)
+            gale = dict(event="Gale Warning", zones=["PZZ740"], rank=3, area="Demo waters",
+                        onset=at-60000, ends=at+3600000, sent=at-120000)
+            seed = json.dumps(dict(schema=2, at=at-5000, list=[gale]))
+            # Test the actual glyphs. A button can be visible while its words are off screen.
+            clipped = """selectors => selectors.filter(selector => {
+                const e = document.querySelector(selector);
+                if (!e?.offsetHeight || !e.innerText.trim()) return true;
+                const nodes = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), r = document.createRange();
+                while (nodes.nextNode()) {
+                    const n = nodes.currentNode;
+                    for (let i = 0; i < n.length; i++) {
+                        if (!n.data[i].trim()) continue;
+                        r.setStart(n, i); r.setEnd(n, i + 1);
+                        const b = r.getBoundingClientRect();
+                        if (!b.width || !e.contains(document.elementFromPoint(b.x + b.width/2, b.y + b.height/2))) return true;
+                    }
+                }
+                return false;
+            })"""
+            controls = ["#stamp", "#recPill", "#straight", ".nd-big", "#ndCatch", "#ndSpot", "#navEnd", "#navDashBtn"]
+            for layers in ("currents", "both"):
+                both = layers == "both"
+                ctx, pg = await page(vp, mode="wind" if both else "gray", cur="now", wxCur=both, wxTemps=both, init=f"localStorage.setItem('sfc.alerts',{json.dumps(seed)});")
+                if both:
+                    await day(pg, ".fu button")
+                    await press(pg, "#btnFc")
+                    await press(pg, "#tempsDay", 900)
+                    await pg.evaluate("""document.querySelector('#wbShelf [data-day]:not([data-day=""])').click()""")
+                    await pg.wait_for_timeout(1500)
+                    await press(pg, "#btnFc")
+                else:
+                    await day(pg, "[data-day='2026-12-10']")
+                await go(pg)
+                await pg.evaluate("document.querySelector('#btnTrack').click()")
+                await pg.wait_for_selector("body.tracking #recPill")
+                await ctx.set_offline(True)
+                await pg.evaluate("document.documentElement.style.webkitTextSizeAdjust='200%'")
+                await pg.wait_for_selector("#navbar.largeCopy")
+                await pg.wait_for_selector("#toast", state="hidden")
+                for font in ("default", "wide"):
+                    if font == "wide":
+                        await pg.add_style_tag(content="* { font-family: 'DejaVu Sans', sans-serif !important; }")
+                    t, o = await tag(pg), await others(pg)
+                    bad = await pg.evaluate(clipped, controls + ["#mapAt"])
+                    track, nav = await pg.locator("#recPill").bounding_box(), await pg.locator("#navbar").bounding_box()
+                    check(f"11_gale_track_200_{layers}_{font}", track["y"] + track["height"] <= nav["y"] and not bad and "Gale" in await pg.inner_text("#stamp") and
+                          clear(t, o, vp) and ("Currents " if both else "Currents Thu") in t["t"] and
+                          ("Temps " in t["t"]) == both and "Show now" in t["t"], [bad, t, o])
+                if both:
+                    # Returning to portrait used to reopen a tall Wind slider over
+                    # the panel. Keep both dates through rotation and stopping Track.
+                    for width, height in [(844, 390), (667, 375), (480, 320), (320, 568), vp]:
+                        await pg.set_viewport_size(dict(width=width, height=height))
+                        shown, other = await tag(pg, 900), await others(pg)
+                        bad = await pg.evaluate(clipped, controls + ["#mapAt"])
+                        check(f"11_gale_rotate_{width}", not bad and clear(shown, other, (width, height)) and
+                              shown["said"] == t["said"], [bad, shown, other])
+                    await pg.tap("#recPill", timeout=5000)
+                    await pg.wait_for_selector("#recPill.confirm")
+                    await pg.wait_for_timeout(300)
+                    bad = await pg.evaluate(clipped, controls + ["#mapAt"])
+                    check("11_gale_stop_confirmation", not bad, bad)
+                    await pg.tap("#recPill", timeout=2500)
+                    await pg.wait_for_selector("body:not(.tracking)")
+                    await pg.wait_for_selector("#toast", state="hidden", timeout=12000)
+                    controls = [s for s in controls if s != "#recPill"]
+                    shown, other = await tag(pg), await others(pg)
+                    bad = await pg.evaluate(clipped, controls + ["#mapAt"])
+                    check("11_gale_stopped", not bad and clear(shown, other, vp) and shown["said"] == t["said"],
+                          [bad, shown, other])
+                await pg.tap("#mapAt", timeout=5000)
+                await pg.wait_for_timeout(700)
+                bad = await pg.evaluate(clipped, controls)
+                check(f"11_gale_track_200_{layers}_back_to_now", not bad and await tag(pg) is None and
+                      "Thu" not in (await st(pg))["fc"] and "Gale" in await pg.inner_text("#stamp"), bad)
+                await close(ctx, pg, f"11_gale_track_200_{layers}")
+
             # two layers at two times: both are named, and a forecast that has run out offers no way back to now
             ctx, pg = await page((320, 568), mode="wind", cur="now", wxCur=True); await day(pg, ".fu button"); await hour(pg, 8); await pg.evaluate("document.querySelector('#btnRuler').click()"); t = await tag(pg, 600); o = await others(pg); await shot(pg, "320-route-two-times"); check("11_two_layers_are_both_named", bool(t) and t["t"].startswith("Wind ") and "Currents " in t["t"] and clear(t, o, (320, 568)), [t, o]); await close(ctx, pg, "11_two")
             ctx, pg = await page(mode="wind", cur="off", temps=False, at=24 * 9); await pg.evaluate("document.querySelector('#btnRuler').click()"); t = await tag(pg, 600); await shot(pg, "390-route-old-wind"); check("11_a_forecast_that_ran_out_is_called_old", bool(t) and "Old wind forecast" in t["t"] and "Show now" not in t["t"], t); await close(ctx, pg, "11_old")
