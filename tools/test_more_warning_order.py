@@ -33,7 +33,7 @@ async def open_home(ctx, rows):
     async def local(route):
         url = route.request.url.split("?")[0]
         if url == "https://api.weather.gov/alerts/active":
-            return await route.fulfill(json={"features": rows}, headers={"Access-Control-Allow-Origin": "*"})
+            return await route.fulfill(json={"type": "FeatureCollection", "updated": NOW.isoformat(), "features": rows}, headers={"Access-Control-Allow-Origin": "*"})
         if url in ASSETS:
             return await route.fulfill(path=ASSETS[url])
         for key, value in DATA.items():
@@ -130,7 +130,9 @@ async def main():
             for scenario, rows in cases:
                 for feed in (rows, rows[::-1]):
                     print(scenario.__name__, [row["properties"]["event"] for row in feed])
-                    async with await browser.new_context(offline=True, service_workers="block", timezone_id="America/Los_Angeles",
+                    # Online, as a phone is that gets an answer (one that says it's offline can't have checked: 0.36.97).
+                    # Nothing real is asked: every request is answered or refused by open_home.
+                    async with await browser.new_context(service_workers="block", timezone_id="America/Los_Angeles",
                                                          viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True) as ctx:
                         page = await open_home(ctx, feed)
                         await scenario(page)

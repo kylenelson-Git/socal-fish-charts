@@ -57,7 +57,7 @@ async def main():
             await pg.route("**/data/app.json", app)
             async def nws(route):
                 if box["alerts"] is None: await route.abort(); return
-                await route.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps({"features": list(box["alerts"])}))
+                await route.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps({"type": "FeatureCollection", "updated": FIX.isoformat(), "features": list(box["alerts"])}))   # dated, as the Weather Service's own list is: an undated one can't take a warning away (0.36.97)
             await pg.route("https://api.weather.gov/alerts/active*", nws)
             await pg.goto(BASE + path); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(900)
             return ctx, pg, errs, box
