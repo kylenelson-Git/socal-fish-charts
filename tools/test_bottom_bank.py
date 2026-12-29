@@ -18,14 +18,15 @@ OPEN = """([ground, set]) => {
         const a = new Int16Array(258 * 258), n = 256 * 2 ** z, k = 2 * Math.PI * R / n, ox = (lng + 180) / 360 * n, oy = (1 - mid / Math.PI) / 2 * n;
         for (let j = 0; j < 258; j++) for (let i = 0; i < 258; i++) a[j * 258 + i] = Math.round(-4 * f((256 * x + i - .5 - ox) * k, -(256 * y + j - .5 - oy) * k) / 3.28084);
         return a; };
-    Object.assign(data, {names: [], areas: [], border: [], inMexico: () => false, mpaAt: () => null, temp: {sample: () => 61, color: () => [90, 170, 200], range: [58, 66], ramp: 'red', day: 'Dec 25', credit: 'Test sensors'}, depthText: (ft, no) => no ? 'Depth uncertain' : Math.round(ft) + ' ft', current: p => t.calm ? (Math.hypot(p.lat - lat, (p.lng - lng) * .84) < .004 ? {u: 0, v: .01, kn: .02, words: 'Surface current slack, radar, 7 PM'} : {u: -.05, v: .1, kn: .22, words: 'Surface current 0.2 kn uphill (NNW), radar, 7 PM'}) : t.now, own: () => t.mine || []});
+    Object.assign(data, {names: [], areas: [], border: [], inMexico: () => false, mpaAt: () => null, temp: {sample: () => 61, color: () => [90, 170, 200], range: [58, 66], ramp: 'red', day: 'Dec 25', credit: 'Test sensors'}, depthText: (ft, no) => no ? 'Depth uncertain' : Math.round(ft) + ' ft', current: p => t.calm ? (Math.hypot(p.lat - lat, (p.lng - lng) * .84) < .004 ? {u: 0, v: .01, kn: .02, words: 'Surface current slack, radar, 7 PM'} : {u: -.05, v: .1, kn: .22, words: 'Surface current 0.2 kn uphill (NNW), radar, 7 PM'}) : t.now, own: () => t.mine || [], boat: () => t.boat || null, drift: () => t.drift || null});
     Object.defineProperty(data, 'doubt', {get: () => t.doubt || [], configurable: true, enumerable: true});
     terrain.view = (canvas, o) => { const v = real(canvas, o); t.view = v; t.o = o;
         t.seen.push({nm: Math.round((o.w - 1) * o.mx / 185.2) / 10, z: t.asked.at(-1)[0], stretch: o.stretch}); return v; };
     t.at = (dx, dy) => { const o = t.o, m = l => Math.asinh(Math.tan(l * rad)), la = Math.atan(Math.sinh(mid + dy / R)) / rad, lo = lng + dx / R / rad;
         return [(lo - o.lon0) * (o.w - 1) / (o.lon1 - o.lon0), (m(o.lat1) - m(la)) * (o.h - 1) / (m(o.lat1) - m(o.lat0))]; };
+    const make = SFCBottomLayer.create; SFCBottomLayer.create = o => { const layer = make(o), mount = layer.mount; layer.mount = m => t.mounted = mount(m); return layer; };
     t.feet = p => p && (o => { const i = Math.min(o.w - 1, Math.round(p.x)), j = Math.min(o.h - 1, Math.round(p.y)); return o.d[j * o.w + i]; })(t.o);
-    SFCBottomScreen.open({latlng: {lat, lng}, name: 'Trial Bank', returnFocus: document.querySelector('#markIt'), host: {openCredits() {}, showGoTo() {}, formatPosition: () => ''}, data});
+    SFCBottomScreen.open({latlng: {lat, lng}, name: 'Trial Bank', returnFocus: document.querySelector('#markIt'), host: {openCredits() {}, showGoTo() {}, formatPosition: p => p.lat.toFixed(4) + ', ' + p.lng.toFixed(4)}, data, atBoat: !!trial.atBoat});
 }"""
 
 

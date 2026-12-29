@@ -457,11 +457,23 @@ function strokes(overlay) {
   const ownStem = path('#fff', 2), ownDot = path('#fff', 11), ownHeart = path('#ff4f8f', 8);
   const highStem = path('#ffd76a', 2), highDot = path('#ffd76a', 6);
   arrow.setAttribute('class', 'b3dArrow');
+  const fan = path('#fff', 1), wakeEdge = path('#0a1a22', 7), wake = path('#fff', 3.5), aheadEdge = path('#0a1a22', 8), ahead = path('#ffd23f', 4.5, '9 6');
+  const closed = path('#ff3b30', 6), tickEdge = path('#0a1a22', 15), tick = path('#ffd23f', 10), mastEdge = path('#0a1a22', 5), mast = path('#fff', 2.2, '4 3');
+  const ring = path('#fff', 2.5), boat = path('#fff', 2.5);
+  const course = { fan, wakeEdge, wake, aheadEdge, ahead, closed, tickEdge, tick, mastEdge, mast, ring, boat };
+  for (const name in course) {
+    course[name].setAttribute('class', 'b3dCourse b3d' + name[0].toUpperCase() + name.slice(1));
+    course[name].setAttribute('stroke-linejoin', 'round');
+    if (name !== 'ahead' && name !== 'mast') course[name].setAttribute('stroke-linecap', 'round');
+  }
+  fan.setAttribute('fill', '#ffe08a');
+  fan.setAttribute('fill-opacity', '.28');
+  fan.setAttribute('stroke-opacity', '.7');
   for (const node of [arrowEdge, arrow, ownDot, ownHeart, highDot]) {
     node.setAttribute('stroke-linecap', 'round');
     node.setAttribute('stroke-linejoin', 'round');
   }
-  return { limited, stripes, reserve, casing, boundary, arrowEdge, arrow, ownStem, ownDot, ownHeart, highStem, highDot };
+  return { limited, stripes, reserve, casing, boundary, arrowEdge, arrow, ownStem, ownDot, ownHeart, highStem, highDot, ...course };
 }
 
 // Interpolate short straight stretches only where the native depth field
@@ -555,6 +567,67 @@ function stripesVisible(boxes, grid, view, center) {
   return false;
 }
 
+// ----- the boat and its drift -----
+
+const feetText = feet => Math.round(feet).toLocaleString('en-US');
+
+// What the boat is about to drift over, in one line. line: {t, feet, uncertain}[] from the boat on,
+// t in minutes, feet null where nothing can be said. Swings under 6 ft, or 2% of the depth, aren't told.
+function whatNext(line) {
+  const stop = line.findIndex(p => p.feet == null), known = stop < 0 ? line : line.slice(0, stop), cut = line[stop];
+  const minutes = t => Math.max(1, Math.round(t)), last = known[known.length - 1];
+  const rest = cut ? (cut.uncertain ? 'depth uncertain' : cut.inside === false ? 'the line leaves this view' : 'no depths') + (cut.t < 1 ? (cut.inside === false ? '' : ' from here') : ` after ${minutes(cut.t)} min`) : '';
+  const and = words => words + (rest && (words ? '. ' : '') + rest.charAt(0).toUpperCase() + rest.slice(1));
+  if (known.length < 2 || last.t < 1) return and('');
+  const from = known[0].feet, least = Math.max(6, .02 * from), turns = [];
+  let deep = known[0], high = known[0], way = 0;
+  for (const p of known) {
+    if (p.feet > deep.feet) deep = p;
+    if (p.feet < high.feet) high = p;
+    if (way !== 1 && p.feet - high.feet >= least) {
+      if (way) turns.push({ ...high, way });
+      way = 1;
+      deep = p;
+    } else if (way !== -1 && deep.feet - p.feet >= least) {
+      if (way) turns.push({ ...deep, way });
+      way = -1;
+      high = p;
+    }
+    // The other end starts over at each turn.
+    if (way === 1 && deep === p) high = p;
+    if (way === -1 && high === p) deep = p;
+  }
+  if (way) turns.push({ ...(way > 0 ? deep : high), way });
+  if (!turns.length) return and(`Little change in the next ${minutes(last.t)} min`);
+  // Two swings at most, the first and the biggest after it: the profile shows the rest.
+  const a = turns[0], swing = i => Math.abs(turns[i].feet - turns[i - 1].feet), big = turns.reduce((m, _, i) => i && (!m || swing(i) > swing(m)) ? i : m, 0), b = turns[big], to = `${a.way > 0 ? 'Drops' : 'Rises'} to ${feetText(a.feet)} ft in ${minutes(a.t)} min`;
+  if (big) return and(`${to}, ${big > 1 ? 'later ' : ''}${b.way > 0 ? 'drops' : 'rises'} ${big > 1 ? 'to ' + feetText(b.feet) : feetText(swing(big))} ft by ${minutes(b.t)} min`);
+  if (cut) return and(to);
+  if (a.t >= .8 * last.t) return `${a.way > 0 ? 'Deeper' : 'Shallower'} all the way: ${feetText(Math.abs(a.feet - from))} ft ${a.way > 0 ? 'deeper' : 'shallower'} in ${minutes(a.t)} min`;
+  return `${to}, then little change`;
+}
+
+// The boat and the planner's line on the ground that's loaded: places in samples, depths as a tap reads them.
+// wider: the same for the square this closer look was taken from, for the depths past its edge.
+function course(grid, prepared, boat, drift, project, wider) {
+  const { striped, clean } = prepared, stored = grid.stored ? { ...grid, d: grid.stored } : grid, tidy = clean && { ...grid, d: clean };
+  function read(p) {
+    const { x, y } = project(p), k = Math.round(y) * grid.w + Math.round(x);
+    const inside = x >= 0 && y >= 0 && x <= grid.w - 1 && y <= grid.h - 1, uncertain = inside && !!striped?.[k];
+    // Beside a stray sounding too: between samples it would pull the depth along.
+    const c = Math.floor(y) * grid.w + Math.floor(x), stray = tidy && [c, c + 1, c + grid.w, c + grid.w + 1].some(i => clean[i] !== grid.d[i] && !Number.isNaN(grid.d[i]));
+    if (!inside && wider) return { ...wider(p), x, y, inside };
+    const feet = inside && !uncertain ? gridDepth(stray ? tidy : stored, x, y) : null;
+    return { x, y, t: p.t, bad: !!p.bad, inside, uncertain, feet: feet > 0 ? feet : null };
+  }
+  if (drift === undefined) return read;
+  const at = read(boat), line = (drift?.line || []).map(read), end = line.length ? line[line.length - 1].t : 0;
+  return { at, line, past: (drift?.past || []).map(read), next: line.length > 1 ? whatNext(line) : '',
+    fan: drift?.fan && line.length > 1 ? [...drift.fan.left, ...[...drift.fan.right].reverse()].map(read) : [],
+    ticks: [5, 10, 15].filter(t => t <= end + .01).map(t => ({ ...line.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a), t })),
+    heading: boat.cog ?? drift?.to ?? null, fresh: !boat.old, still: !!boat.old || !!drift?.dim };
+}
+
 function create({ terrain, data, signal, toSample, toLatLng }) {
   function prepare(grid) {
     const doubt = [], maxX = grid.w - 1, maxY = grid.h - 1;
@@ -610,7 +683,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
     const names = publicLabels(data, grid, project, labels);
     const border = lineSegments(data.border.map(([lat, lng]) => project({ lat, lng })), grid, false);
     const paths = strokes(overlay);
-    let geometry, drawnAreas, numbers = [], arrows = [], knots = [];
+    let geometry, drawnAreas, numbers = [], arrows = [], knots = [], trip = null, ticks = [];
     const own = plates(labels, (data.own?.() || []).map(spot => {
       const at = project(spot), i = Math.round(at.y) * grid.w + Math.round(at.x);
       if (!(at.x >= 0 && at.y >= 0 && at.x <= grid.w - 1 && at.y <= grid.h - 1)) return null;
@@ -620,6 +693,85 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
     }).filter(Boolean).sort((a, b) => a.far - b.far));
     const highs = plates(labels, tops(grid, prepared).map(at => ({ ...at, kind: 'b3dLabel b3dHigh',
       text: '▲ ' + Math.round(at.feet).toLocaleString('en-US') + ' ft' })));
+
+    // The boat, where it was, and the planner's line over the ground. While the view turns, every other point.
+    // Returns whether the boat's place can be seen.
+    function sail({ width, height, still }, taken) {
+      const seen = p => p.inside && view.at(p.x, p.y), xy = q => q.x.toFixed(1) + ' ' + q.y.toFixed(1), d = {};
+      function trace(points, wanted) {
+        let out = '', pen = false;
+        points.forEach((p, i) => {
+          if (!still && i % 2 && i < points.length - 1 && p.bad === points[i - 1].bad) return;
+          const q = (!wanted || wanted(p)) && seen(p);
+          if (!q || q.hidden || !Number.isFinite(q.x)) { pen = false; return; }
+          out += (pen ? 'L' : 'M') + xy(q) + (wanted && !pen ? 'h.01' : '');   // (a corner crossed between two points still shows)
+          pen = true;
+          if (!q.out) taken.push({ left: q.x - 5, right: q.x + 5, top: q.y - 5, bottom: q.y + 5 });
+        });
+        return wanted || out.includes('L') ? out : '';
+      }
+      let shown = false, place = null;
+      if (trip) {
+        place = seen(trip.at);
+        shown = !!place && !place.out && Number.isFinite(place.x);   // the boat is on the water: a hill in front of the ground under it doesn't hide it
+        const around = trip.fan.map(seen).filter(q => q && Number.isFinite(q.x));
+        d.fan = around.length > 3 && around.length === trip.fan.length ? 'M' + around.map(xy).join('L') + 'Z' : '';
+        const mark = shown && { left: place.x - 16, right: place.x + 16, top: place.y - 92, bottom: place.y + 7 };
+        if (shown) taken.push(mark);
+        d.wake = d.wakeEdge = trace([...trip.past, trip.at]);
+        d.ahead = d.aheadEdge = trace(trip.line);
+        d.closed = trace(trip.line, p => p.bad);
+        d.tick = '';
+        const spots = own.slice(0, 60).map(item => view.at(item.x, item.y)).filter(visible).map(q => ({ left: q.x - 7, right: q.x + 7, top: q.y - 7, bottom: q.y + 7 }));   // (the angler's own)
+        for (const item of ticks) {
+          const q = seen(item.at), on = q && visible(q);
+          if (on) d.tick += `M${xy(q)}h.01`;
+          const w = item.width, h = item.height;
+          let spot = null;
+          for (const [left, top] of on ? [[q.x + 11, q.y - h / 2], [q.x - 11 - w, q.y - h / 2], [q.x + 9, q.y - h - 5], [q.x + 9, q.y + 6], [q.x - w - 9, q.y - h - 5]] : []) {
+            const box = { left, right: left + w, top, bottom: top + h };
+            if (left < 3 || box.right > width - 3 || top < 3 || box.bottom > height - 3 ||
+              [...taken, ...spots].some(r => box.left < r.right && box.right > r.left && box.top < r.bottom && box.bottom > r.top)) continue;
+            taken.push(box);
+            spot = { left, top };
+            break;
+          }
+          show(labels, item, spot, q);
+        }
+        d.tickEdge = d.tick;
+        if (shown) {
+          const top = place.y - 74;
+          d.mast = d.mastEdge = `M${xy(place)}V${(top + 12).toFixed(1)}`;
+          if (!place.hidden) d.ring = `M${(place.x - 9).toFixed(1)} ${place.y.toFixed(1)}a9 5 0 1 0 18 0a9 5 0 1 0 -18 0`;
+          let turn = null;
+          if (trip.heading != null) {   // the way it moves, as it looks over this ground
+            const a = trip.heading * Math.PI / 180, feet = trip.at.feet ?? 0, p = view.at(trip.at.x, trip.at.y, feet);
+            for (const far of [60, -60, 8, -8]) {   // (at the square's edge: from the other side)
+              const q = view.at(trip.at.x + Math.sin(a) * far / grid.mx, trip.at.y - Math.cos(a) * far / grid.my, feet), s = Math.sign(far);
+              if (Number.isFinite(p.x) && Number.isFinite(q.x)) { turn = Math.atan2((q.y - p.y) * s, (q.x - p.x) * s) * 180 / Math.PI + 90; break; }
+            }
+          }
+          d.boat = turn == null ? 'M-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0' : 'M0 -17L12 13L0 6L-12 13Z';
+          paths.boat.setAttribute('transform', `translate(${place.x.toFixed(1)} ${top.toFixed(1)}) rotate(${(turn ?? 0).toFixed(1)})`);
+          paths.boat.setAttribute('fill', trip.fresh ? '#ff7a1a' : '#8b979e');
+        }
+      } else for (const item of ticks) show(labels, item, null);
+      for (const name of ['fan', 'wakeEdge', 'wake', 'aheadEdge', 'ahead', 'closed', 'tickEdge', 'tick', 'mastEdge', 'mast', 'ring', 'boat']) {
+        paths[name].setAttribute('d', d[name] || '');
+        paths[name].setAttribute('opacity', trip?.still && !['mastEdge', 'mast', 'ring', 'boat'].includes(name) ? '.45' : '1');
+      }
+      return shown ? { x: place.x, y: place.y } : null;
+    }
+
+    const outer = grid.wider, wider = outer && course(outer.grid, outer.prepared, null, undefined, location => toSample(outer.grid, location));
+    // A new position or a new line: null when there's no boat to show.
+    function steer(boat, drift) {
+      for (const item of ticks) item.plate.remove();
+      trip = boat && active === mounted ? course(grid, prepared, boat, drift || null, project, wider) : null;
+      ticks = plates(labels, (trip?.ticks || []).map(at => ({ at, kind: 'b3dTick', text: `${at.t} min` + (at.feet == null ? '' : ` · ${feetText(at.feet)} ft`) })));
+      if (trip?.still) for (const item of ticks) item.plate.style.opacity = '.6';
+      return trip;
+    }
 
     // Marks of ours: the angler's own spots first, then the high spots, the current and
     // the numbers on the heavy depth lines, each only where there's room.
@@ -737,7 +889,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
     }
 
     function render(layout) {
-      if (active !== mounted || signal.aborted) return { uncertainVisible: false, areasVisible: false };
+      if (active !== mounted || signal.aborted) return { uncertainVisible: false, areasVisible: false, boat: null };
       const { width, height } = layout;
       if (!geometry || drawnAreas !== areas) {
         geometry = areaGeometry(areas, project, grid);
@@ -745,7 +897,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       }
       overlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
       const center = view.look?.() || { x: (grid.w - 1) / 2, y: (grid.h - 1) / 2, zoom: 1 };
-      const taken = layout.avoid.slice(), own = marks(layout, taken);
+      const taken = layout.avoid.slice(), boat = sail(layout, taken), own = marks(layout, taken);
       placeNames(labels, names, view, center, grid, layout, taken);
       own.after();
       for (const [node, d] of [['ownStem', own.stems], ['ownDot', own.dots], ['ownHeart', own.dots], ['arrowEdge', own.shafts], ['arrow', own.shafts]])
@@ -760,7 +912,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
           areasVisible = geometry.some(region => contains(region.area, location));
         }
       }
-      return { areasVisible, uncertainVisible: stripesVisible(prepared.doubt, grid, view, center) };
+      return { areasVisible, boat, uncertainVisible: stripesVisible(prepared.doubt, grid, view, center) };
     }
 
     function pick(x, y) {
@@ -776,7 +928,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       labels.replaceChildren();
     }
 
-    const mounted = { render, settle, pick, free: release };
+    const mounted = { render, settle, steer, pick, free: release };
     active = mounted;
     return mounted;
   }
@@ -795,5 +947,5 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
   return { prepare, paint, changed, mount, setAreas, free };
 }
 
-window.SFCBottomLayer = { create };
+window.SFCBottomLayer = { create, whatNext };
 })();
