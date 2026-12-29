@@ -29,7 +29,8 @@ def kit(http_, phone):   # what each part uses, here and in test_catch_swap.py
     async def tap(pg, sel): await pg.evaluate("s => document.querySelector(s).click()", sel)
     FISH = '#lfSpecies button[data-s=Yellowtail]'; T = "a => sfcT.temp(...a)"
     async def half(pg):
-        await form(pg); await until(pg, "document.querySelector('#logForm').classList.contains('fast')", 3); await tap(pg, '#lfMore'); await until(pg, "!document.querySelector('#logForm').classList.contains('fast') && /\\d°/.test(document.querySelector('#lfCond').innerText)", 12); await asyncio.sleep(.6)
+        await form(pg); quick = await until(pg, "document.querySelector('#logForm').classList.contains('fast')", 20); await asyncio.sleep(.6); await tap(pg, '#lfMore'); whole = await until(pg, "!document.querySelector('#logForm').classList.contains('fast') && /\\d°/.test(document.querySelector('#lfCond').innerText)", 12); await asyncio.sleep(.6)   # (20: on GitHub's busy machine the quick form once opened after 3 seconds; "More" was tapped too early, and the fish then saved through the quick form)
+        assert quick and whole, f'the form did not open in time: quick {quick}, whole {whole}'   # (a late form is said as that, never as a wrong catch)
         await tap(pg, FISH); await tap(pg, '#lfSave'); await until(pg, f"{LOGS}.then(l => l.length === 1)", 5); return await pg.evaluate(LOGS)
     brief = lambda l: [l[0]['t'], {k: cond(l).get(k) for k in ('pend', 'sst', 'cur', 'waves', 'wind', 'buoy')}]
     WET = ('waves', 'wind', 'buoy'); wet = lambda l: any(k in cond(l) for k in WET); FULL = f"{LOGS}.then(l => !l[0].cond.pend && {list(WET)}.some(k => l[0].cond[k]))"
@@ -40,8 +41,8 @@ async def main():
     async with phones() as (http_, tls, ctx_, phone):
         old, new, cond, f, go, form, tap, FISH, T, half, brief, wet, FULL = kit(http_, phone)
         # 1. saved with the older chart's water, put right when the newest came, and then the tide arrives
-        c, pg, gate = await go(6); HALF['data/app.json'] = 6; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 3); a = await half(pg)
-        await until(pg, built(new), 15); await until(pg, f"{LOGS}.then(l => Math.abs(l[0].cond.sst.f - {f(a) or 0} - 3) < .3)", 8); b = await pg.evaluate(LOGS); gate.set(); got = await until(pg, f"{LOGS}.then(l => !!l[0].cond.tide)", 12); await asyncio.sleep(1); z = await pg.evaluate(LOGS)
+        c, pg, gate = await go(8); HALF['data/app.json'] = 6; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 3); a = await half(pg)
+        await until(pg, built(new), 20); await until(pg, f"{LOGS}.then(l => Math.abs(l[0].cond.sst.f - {f(a) or 0} - 3) < .3)", 8); b = await pg.evaluate(LOGS); gate.set(); got = await until(pg, f"{LOGS}.then(l => !!l[0].cond.tide)", 12); await asyncio.sleep(1); z = await pg.evaluate(LOGS)
         check('1a the temperature was put right before the tide came', f(a) is not None and abs(f(b) - f(a) - 3) < .3 and not cond(b).get('tide'), [f(a), f(b), cond(b).get('tide')])
         check('1b the late tide is added, and the temperature stays right', got and f(z) == f(b), [got, f(b), f(z)])
         check('1c nothing else changed', {k: v for k, v in cond(z).items() if k != 'tide'} == cond(b), [cond(b), cond(z)]); check('1d no errors', not pg.errs, pg.errs); await c.close()

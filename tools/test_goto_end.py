@@ -86,8 +86,13 @@ async def main():
                 await pg.evaluate("(() => { document.querySelector('#navEnd').click(); const e = document.querySelector('#navAskDo'); if (e) e.click(); })()"); s = await st(pg); check(f"3_{vp[0]}_no_answer_taken_in_the_first_half_second", s["up"] and near(s["course"], T), [s["up"], s["course"]]); await pg.wait_for_timeout(500); await press(pg, "#navAskNo")   # (a tap right after a save is ignored on purpose, and so is one in the card's first half second)
                 if vp[1] > 480:   # Go to stands low on the screen too: its second tap neither undoes the change nor takes the way back away
                     for gap in (300, 700):
-                        await fix(pg, *A); at2 = T2 if gap == 300 else T; await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", list(at2)); await pg.wait_for_timeout(700); g = await pg.evaluate("(() => { const b = document.querySelector('#goIt').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()")
-                        await pg.touchscreen.tap(*g); await pg.wait_for_timeout(gap); await pg.touchscreen.tap(*g); s = await st(pg, 300); check(f"3_{vp[0]}_go_to_tapped_twice_{gap}_keeps_the_new_spot_and_undo", near(s["course"], at2) and s["up"] and s["words"][:1] == ["Undo"], [s["course"], s["words"]]); undo = s["boxes"][0] if s["boxes"] else [0, 0, 0, 0]
+                        for turn in range(5):   # (the app ignores the card's buttons for one second after Go to. Taps that a slow machine set further apart than that are no wet finger: once more)
+                            await fix(pg, *A); at2 = T2 if near((await st(pg))["course"], T) else T; await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", list(at2)); await pg.wait_for_timeout(700); g = await pg.evaluate("(() => { const b = document.querySelector('#goIt').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()")
+                            await pg.evaluate("window.__taps || addEventListener('touchstart', () => __taps.push(performance.now()), true); window.__taps = []")
+                            await pg.touchscreen.tap(*g); await pg.wait_for_timeout(gap); await pg.touchscreen.tap(*g); s = await st(pg, 300); apart = await pg.evaluate("__taps[1] - __taps[0]")
+                            if apart < 950 or turn == 4: break
+                            if s["up"]: await pg.wait_for_timeout(800); await press(pg, "#navAskNo")
+                        check(f"3_{vp[0]}_go_to_tapped_twice_{gap}_keeps_the_new_spot_and_undo", near(s["course"], at2) and s["up"] and s["words"][:1] == ["Undo"], [s["course"], s["words"]]); undo = s["boxes"][0] if s["boxes"] else [0, 0, 0, 0]
                         check(f"3_{vp[0]}_undo_is_not_where_go_to_was_{gap}", s["up"] and not (undo[0] - 8 < g[0] < undo[2] + 8 and undo[1] - 8 < g[1] < undo[3] + 8), [g, undo]); await pg.wait_for_timeout(800); await press(pg, "#navAskNo")
                 check(f"3_{vp[0]}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
