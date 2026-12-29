@@ -148,6 +148,22 @@ async def main():
         async def s_years():   # the Copernicus credit has the year of the data, not the phone's
             f = await Phone(now=datetime.datetime(2027, 1, 3, 20, 15, tzinfo=T.UTC)).open(b); y = "['#cyear', '#cyear2'].map(s => document.querySelector(s).textContent)"; a = await f.pg.evaluate(y); check("10_decembers_pictures_are_2026s", a == ['2026', '2026'], a); await f.ctx.close()
 
+            # The water and kelp images can straddle New Year independently.
+            for name, days, start, end, want in (
+                ('water', ['Dec 30', 'Dec 31', 'Jan 1'], '2026-12-06', '2026-12-31', ['2026–2027', '2026']),
+                ('kelp', ['Jan 1', 'Jan 2'], '2026-12-06', '2027-01-01', ['2027', '2026–2027']),
+                ('both', ['Dec 28', 'Jan 2'], '2026-12-22', '2027-01-02', ['2026–2027', '2026–2027']),
+            ):
+                f = await Phone(now=datetime.datetime(2027, 1, 3, 20, 15, tzinfo=T.UTC)).open(b)
+                # Loading kelp refreshes both credits from the chart on the phone.
+                await f.pg.evaluate("days => { sfcT.D.built = '2027-01-03T18:00Z'; sfcT.D.chl.days = days; }", days)
+                await f.pg.route("**/data/kelp.json*", lambda r: r.fulfill(json={'from': start, 'to': end, 'tiles': []}))
+                await f.pg.evaluate("sfcT.layers.S.mode = 'gray'; sfcT.mapNow.setZoom(14, {animate:false}); sfcT.layers.apply()")
+                await f.until(f"JSON.stringify({y}) === JSON.stringify({json.dumps(want)})")
+                a = await f.pg.evaluate(y)
+                check(f"10_sentinel_year_boundary_{name}", a == want and not f.errs, [a, f.errs])
+                await f.ctx.close()
+
         only = sys.argv[2:]
         for name, job in (('station', s_station), ('fit', s_fit), ('model', s_model), ('hour', s_hour), ('marine', s_marine), ('future', s_future), ('zones', s_zones), ('years', s_years)):
             if only and name not in only: continue
