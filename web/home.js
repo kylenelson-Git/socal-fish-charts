@@ -402,9 +402,7 @@ window.sfcHomeStart = A => {
     const t=upcomingTide(); if(!t)return null;
     return t.weekday ? [t.weekday,t.clock,t.kind,t.height].join(' ') : [t.kind,t.height,t.clock].join(' ');
   }
-  function nextMorning() {   // (Plan's wind card) 6 to 11 AM, today's until 9 AM and tomorrow's after: the strongest wind and the biggest seas in it
-    const key = fcKey(), f = key ? A.fcSaved(key) : null, now = Date.now();
-    if (!A.fcNow(f)) return null;   // (too old, or of unknown age: app.js, by when it was issued)
+  function nextMorning(f, now) {   // Plan's wind card passes the same current forecast and clock as the detail.
     const at = (ser, t) => { for (const v of ser || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
     const today = laDay(new Date(now)), late = (+laParts(new Date(now)).hour % 24) >= 9;
     let day = null, kn = null, dir = null, ft = null;

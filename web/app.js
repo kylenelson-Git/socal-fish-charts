@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.91';
+const VERSION = '0.36.92';
 const CFG = {
   paywall: false,                 // turn on when paid passes go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -274,8 +274,8 @@ const keep = (k, v, gone, quiet, { restored, hush } = {}) => { const at = kept[k
     for (const [id, x] of now) if (back.has(id) || !was.has(id)) said(kind, id, restored || back.has(id) ? 'restore' : 'add'); else if (was.get(id) !== x) said(kind, id, 'change');
     for (const [id] of cut) if (!now.has(id)) said(kind, id, 'delete'); }
   return ok; };
-// Bait barges: Kyle's printmaker bait boat (Dec 14, his Gemini drawing; spec: Bait barge marks: the requirement), a one-ink icon in the look's ink
-const BAIT_ICON = '<i class="ic ic-bait" aria-hidden="true"></i>';
+// Bait barges: Kyle's bait boat (Dec 28, his color drawing with the cream cut away; spec: Bait barge marks: the requirement), shown in its own wide shape
+const BAIT_ICON = '<img class="baitboat" src="icons/bait-boat.webp" width="192" height="106" alt="" draggable="false">';   // Dec 28: Kyle's color drawing, cut out, in its own wide shape
 for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON;
 // v0.18.4: a spot, route or track deleted with one tap can be taken back for a few seconds
 const toastUndo = (msg, undo, ms = 7000) => { toast(msg, ms); const t = $('#toast'), b = document.createElement('button'); b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
@@ -1480,7 +1480,7 @@ const Safety = (() => {
     const early=ends<=departure, gap=early?departure-ends:onset-back;
     if(gap>=H)return 'Outside your trip hours · '+(early?'Ends ':'Starts ')+Math.floor(gap/60000)+' min '+(early?'before departure':'after return');
     const amount=gap===0?'':(gap<60000?'<1':String(Math.floor(gap/60000)))+' min ';
-    return 'Within your 1-hour margin · '+(early?
+    return 'Less than 1 hour from your trip · '+(early?
       (amount?'Ends '+amount+'before departure':'Ends at departure'):
       (amount?'Starts '+amount+'after return':'Starts at return'));
   }
@@ -2685,6 +2685,12 @@ function farOf(ll) {   // from the boat while its position is fresh, else from t
   return from ? `${nmBetween(from, ll).toFixed(1)} nm from ${boat ? 'the boat' : 'port'}` : '';
 }
 function rdDist() { const el = $('#rdFar'); if (el && rdArgs) el.textContent = farOf(rdArgs[0]); }
+function rdFrom() {
+  const el = $('#rdFrom'); if (!el || !rdArgs) return;
+  const port = SP.ports[S.port], ll = rdArgs[0], pp = port ? L.latLng(port.lat, port.lon) : null;
+  el.hidden = el.previousElementSibling.hidden = !port;
+  el.textContent = pp ? `${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${port.n}` : '';
+}
 let rdLand = false, rdSure = false, rdNear = false, rdHtml = '', rdOldHtml = '', rdWatHtml = '', rdColHtml = '', rdDepthZ = 0;
 function redrawChartReadout() {
   if (!rdArgs || $('#readout').hidden) return;
@@ -2783,7 +2789,6 @@ function showReadout(ll, spot = null, buoy = null) {
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
   const t = tempBy(ll), [c] = paintedAt(chlNow, 'chl', ll);
-  const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
   const ftNow = depthAt(ll), dCoarse = depth ? depth(ll.lat, ll.lng) : null, ftRough = dCoarse == null ? null : DL.lowWaterFt(dCoarse * 3.28084, ll.lat, ll.lng), unsure = depthDoubt(ll, ftNow !== undefined ? ftNow : ftRough);   // the rough chart comes from the same NOAA depths
   rdSure = ftNow != null && ftNow <= 0; rdLand = rdSure || (ftNow === undefined && dCoarse != null && dCoarse <= 0);   // sure: the survey says land, not only the rough chart
   const depthHtml = unsure ? DOUBT_SAY : ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">${DEPTH_FROM[depthFrom(ll)]}</span>`
@@ -2811,12 +2816,12 @@ function showReadout(ll, spot = null, buoy = null) {
       ${S.mode !== 'wind' ? wxReadout(ll) : ''}
       ${(() => { const b = bottomAt(ll); return b ? `<dt>Bottom</dt><dd id="rdBottom" data-lat="${ll.lat}" data-lon="${ll.lng}">${botHtml(b)}</dd>` : ''; })()}
       <dt${c == null ? ' class="xr"' : ''}>Color</dt><dd id="rdColor"${c == null ? ' class="xr"' : ''}>${rdColHtml = rdColorOf(ll)}</dd>
-      ${pp ? `<dt>From</dt><dd>${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${esc(port.n)}</dd>` : ''}
+      <dt hidden>From</dt><dd id="rdFrom" hidden></dd>
       ${(() => { const b = blockAt(ll); return b ? `<dt class="xr">Block</dt><dd class="xr">CDFW ${b.id}${/Mexic/.test(b.where) ? ' · Mexican waters' : ''}</dd>` : ''; })()}
     </dl>
     <div class="row">${pinOff ? '' : '<button class="btn go" type="button" id="goIt"><i class="ic ic-go" aria-hidden="true"></i> Go to</button>'}<button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button>${pinOff ? '' : '<button class="btn ghost xb" type="button" id="routeIt">Route here</button>'}${crewApi() ? `<button class="btn ghost xb" type="button" id="crewIt"><i class="ic ic-groups" aria-hidden="true"></i> ${TELL}</button>` : ''}<button class="btn ghost xb" type="button" id="logIt"><i class="ic ic-fishing" aria-hidden="true"></i> Log catch</button><button class="btn ghost xb" type="button" id="obsIt"><i class="ic ic-eye" aria-hidden="true"></i> Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${emo(v[0])}</button>`).join('')}</div>`;
-  meC = null; r.classList.remove('me'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
+  meC = null; r.classList.remove('me'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; rdDist(); rdFrom(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
   r.querySelector('#rdMore').onclick = r.querySelector('#rdName').onclick = () => rdAll(r.classList.contains('brief'));
   if (spot?.mine && spot.mark) markActions(r, spot.mark);
   if (all) { const held = rdHeld; rdHeld = true; rdAll(true); rdHeld = held; r.scrollTop = down; }   // someone reading keeps their place
@@ -2826,7 +2831,7 @@ function showReadout(ll, spot = null, buoy = null) {
   r.querySelector('#markIt').onclick = () => openSpotForm(ll, 'where you tapped', spot ? spot.s : '');
   if (!pinOff) r.querySelector('#goIt').onclick = () => startNav(ll, spot ? spot.s : (buoy ? `Buoy ${buoy.id}` : ''));
   r.querySelector('#copyIt').onclick = () => copy(`${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}  (${gps(ll)})`);
-  if (!pinOff) r.querySelector('#routeIt').onclick = () => { close(); startMeasure(); if (pp) addRoutePt(pp); addRoutePt(ll); };
+  if (!pinOff) r.querySelector('#routeIt').onclick = () => { const port = SP.ports[S.port]; close(); startMeasure(); if (port) addRoutePt(L.latLng(port.lat, port.lon)); addRoutePt(ll); };
   r.querySelector('#logIt').onclick = () => { close(); openForm(ll, 'tap', null, false, true); };
   if (r.querySelector('#crewIt')) r.querySelector('#crewIt').onclick = () => { close(); crewTellCard(ll); };
   r.querySelector('#obsIt').onclick = () => { close(); openForm(ll, 'tap'); form.obs = true; formUI(); };
@@ -3391,8 +3396,10 @@ function boatUnder(x, y) {   // what a tap there would reach without the boat on
 function boatTaps() {   // (while a place or a route is being chosen, app.css lets every touch through the boat: to the map, or to a point that's being dragged)
   const el = boatM.getElement(); el.setAttribute('aria-label', 'Your boat. Copy its position'); L.DomEvent.on(el, 'keydown', e => { if (e.key === 'Enter' || e.key === ' ') { L.DomEvent.stop(e); if (placing || measuring) map.fire('click', { latlng: boatM.getLatLng() }); else boatTap(); } });
   boatM.on('contextmenu', e => { L.DomEvent.stopPropagation(e); map.fire('contextmenu', { latlng: boatM.getLatLng(), originalEvent: e.originalEvent }); });
+  let down = null; el.addEventListener('pointerdown', e => { down = e; });
   boatM.on('click', e => {
-    L.DomEvent.stopPropagation(e); const o = e.originalEvent, b = el.getBoundingClientRect(), far = o && Number.isFinite(o.clientX) && (o.clientX || o.clientY) ? Math.hypot(o.clientX - b.left - b.width / 2, o.clientY - b.top - b.height / 2) : 0;
+    L.DomEvent.stopPropagation(e); const c = e.originalEvent, o = down && c && c.detail && c.timeStamp - down.timeStamp < 1000 && Math.hypot(c.clientX - down.clientX, c.clientY - down.clientY) < 24 ? down : c,   // where the finger was: Chrome moves a click beside the boat onto it, and a small mark there lost its tap
+      b = el.getBoundingClientRect(), far = o && Number.isFinite(o.clientX) && (o.clientX || o.clientY) ? Math.hypot(o.clientX - b.left - b.width / 2, o.clientY - b.top - b.height / 2) : 0;
     if (far > 15) { const u = boatUnder(o.clientX, o.clientY); if (u && u.mark(o) <= Math.max(0, far - 14)) { u.tap(o); return; } }   // a mark beside the boat keeps its own taps, up to halfway between the two drawings
     boatTap();
   });
@@ -3904,7 +3911,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.91', ['Tide times for the months ahead are kept on your phone, so they show without a signal.', 'When today’s temperature map can’t load, tides, wind, warnings and your own spots still show, and the app tries again by itself.', 'Restoring a backup now brings back two spots that share a name and a position.', 'On a phone with full storage, the app no longer asks for your port every time you open Home.']],
+  const NEWS = [['0.36.92', ['Our terms of use changed on December 28. Warnings can be late or missing, a lost phone can wipe your spots, friends can keep the spots you send them, and the free version will end some time after a paid one opens. Read them in Settings.', 'Delete on a catch now needs both taps on that same catch.', 'Back up everything now says when photos are missing from the file, and a restore never undoes a change made meanwhile.', 'Go To’s line starts where your boat is now, not where it was seen a minute or two ago.', 'Bait barges have a new color mark on the map.', 'After you change your harbor, an open place shows the distance from the new one, and Route here starts there.']],
+    ['0.36.91', ['Tide times for the months ahead are kept on your phone, so they show without a signal.', 'When today’s temperature map can’t load, tides, wind, warnings and your own spots still show, and the app tries again by itself.', 'Restoring a backup now brings back two spots that share a name and a position.', 'On a phone with full storage, the app no longer asks for your port every time you open Home.']],
     ['0.36.90', ['The app opens faster, most of all on a weak signal.', 'The last chart saved on your phone shows at once, if it’s less than a day old, and the newest one takes its place when it arrives.']],
     ['0.36.89', ['Over Baja, the label at the top now shows the date of the Baja temperature map.', 'Dana Point, Crystal Cove and Cat Harbor now say that salmon and swordfish can’t be speared there.']],
     ['0.36.88', ['Go To keeps its start line when the app closes and opens again, so OFF LINE stays right.', 'After New Year the Log book starts the new year by itself, and dates from last year show their year.', 'After a Refresh, a past day’s temperature map always carries the right day.', 'Protected-area rules now say salmon and swordfish can’t be speared, and that squid means market squid. At Farnsworth Bank, coho salmon and giant sea bass read Closed.']],
@@ -4335,8 +4343,8 @@ function fitLabels() {
   if (names && z >= 9) part(() => canyonNames(z).forEach(word));
   if (z >= 11) for (const s of spots) if (!s.m.sfcOff && !inDoubt(s) && near(s.p)) spotName(s);
   if (z >= 11) { townsN.filter(x => x.r !== 1).sort((x, y) => x.r - y.r).forEach(x => part(() => word(x))); if (names) (PLACES.piers || []).filter(p => p && Number.isFinite(p[1]) && Number.isFinite(p[2])).map(p => ({ n: p[0], ll: L.latLng(p[1], p[2]), r: 1.5, k: 'pier' })).forEach(x => part(() => word(x))); }
-  // 9. the bait boats: the drawing, or with no room a small mark that still opens
-  barges.forEach(({ x, q }, i) => { const big = place([[q.x - 17, q.y - 17]], 34, 34, `t${i}`); add(baitL, L.latLng(x.lat, x.lon), `baiticon${big ? '' : ' far'}`, `<div class="bm">${big ? BAIT_ICON : ''}</div>`, { pane: 'tags', size: 34, shape: [big ? [-17, -17, 34, 34] : [-6, -6, 12, 12]], title: x.name, tap: () => baitOpen(x) }); });
+  // 9. the bait boats: the drawing, or with no room a small mark that still opens (Dec 28: the drawing is wide, a 54 by 32 slot kept clear of labels)
+  barges.forEach(({ x, q }, i) => { const big = place([[q.x - 27, q.y - 16]], 54, 32, `t${i}`); add(baitL, L.latLng(x.lat, x.lon), `baiticon${big ? '' : ' far'}`, `<div class="bm">${big ? BAIT_ICON : ''}</div>`, { pane: 'tags', size: big ? [54, 32] : 34, shape: [big ? [-27, -16, 54, 32] : [-6, -6, 12, 12]], title: x.name, tap: () => baitOpen(x) }); });
   // 10. last, the warm and the cool side of the sharpest breaks on the screen, where both fit clear of everything: four breaks zoomed out, six close in
   if (map.hasLayer(breaks) && D && temp) part(() => { let n = 0; const most = z <= 8 ? 4 : 6, w = 42, h = 21, seen = p => { const q = at(p[0], p[1]); return q.x > 24 && q.x < W - 24 && q.y > 14 && q.y < H - 14; }, had = [];
     for (const l of brkAll) { if (n >= most || l.max < BRK_MOD) break; if (!brkShows(l, z)) continue;
@@ -4350,7 +4358,7 @@ function fitLabels() {
   labBusy = true; const seen = new Set();
   for (const o of out) {
     let k = `${L.stamp(o.layer)}|${o.ll.lat}|${o.ll.lng}`; while (seen.has(k)) k += '+'; seen.add(k);
-    const sig = `${o.cls}|${o.title || ''}|${o.html}`, icon = () => L.divIcon({ className: o.cls, html: o.html, iconSize: o.size ? [o.size, o.size] : [0, 0], iconAnchor: o.size ? [o.size / 2, o.size / 2] : [0, 0] }); let m = labOn.get(k);
+    const sig = `${o.cls}|${o.title || ''}|${o.html}`, wh = o.size ? [].concat(o.size, o.size).slice(0, 2) : [0, 0], icon = () => L.divIcon({ className: o.cls, html: o.html, iconSize: wh, iconAnchor: [wh[0] / 2, wh[1] / 2] }); let m = labOn.get(k);
     if (!m) { m = L.marker(o.ll, { pane: o.pane, keyboard: o.layer === countsL || o.layer === buoysL, autoPanOnFocus: false, interactive: !!o.tap, title: o.title || '', zIndexOffset: o.z || 0, icon: icon() }); labOn.set(k, m);
       if (o.tap) m.on('click', e => { L.DomEvent.stopPropagation(e); labTap(m, e.originalEvent); }).on('keypress', e => { const v = e.originalEvent; if (v && (v.key === 'Enter' || v.key === ' ')) { v.preventDefault(); m.lab.tap(); } });
       m.lab = o; o.layer.addLayer(m); }
@@ -4398,6 +4406,7 @@ $('#dCont').onclick = e => { const b = e.target.closest('button[data-c]'); if (!
 const setPort = v => {
   const changed = +v !== S.port;
   S.port = +v; keepWaters();
+  if (changed && !$('#readout').hidden) { rdDist(); rdFrom(); }
   if (changed) { $('#planPort').value = String(S.port); planPortUI(); }
   if (changed && planRevision) invalidateTripPlan('Harbor changed. Make a new plan to check warnings for this harbor.');
   baitAll = false; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); upUI(); hud(); homeHook('port'); setTimeout(mapToPort); };   // (after the listener that notes a port was picked)
@@ -4967,9 +4976,10 @@ const fcMem = {}, fcSaved = key => { const m = fcMem[key], s = store.get(key, nu
 const FC_SAY_H = 12, FC_GONE_H = 18, fcTime = t => t > 0 && t - Date.now() <= 36e5 ? t : 0;
 const fcMade = f => fcTime(!f ? 0 : f.src === 'grid' ? f.made : issuedMs(f.updated, f.at));
 const fcMadeH = f => { const t = fcMade(f); return t ? Math.max(0, (Date.now() - t) / 36e5) : Infinity; };
-const fcKept = f => f.src !== 'grid' && !(Date.now() - f.at < 12 * 36e5);   // fetched over 12 hours ago: as before, it isn't shown, whatever its own time
+const fcReceiptEnd = f => f.src === 'grid' ? Infinity : Number(f.at) + 12 * 36e5;
+const fcKept = f => !(Date.now() < fcReceiptEnd(f));
 const fcNewest = f => under(f.src === 'grid' ? windOkAt : f.at, 36e5);   // asked for within the hour: there is no newer one to load
-const fcNow = f => !!f && Array.isArray(f.wind) && fcMadeH(f) <= FC_GONE_H && !fcKept(f);   // may be shown as the wind now
+const fcNow = f => windSnapshot(f).current;
 const under = (at, ms) => { const h = Date.now() - at; return h >= 0 && h < ms; };   // (a time ahead of the clock: the phone's clock was set back since, so it's no proof of anything)
 let fcOn = '';   // whose forecast the 48-hour strip is about
 const forecastKey = port => { const p = harborPoint(3, port); return p && `fc.${p.lat},${p.lng}`; };
@@ -5058,28 +5068,88 @@ function freshWind(card) {
   const port = SP.ports[S.port], from = !card && lastPlan && Date.now() < lastPlan.fresh?.end && lastPlan.port !== port ? lastPlan.port : null; if (!port) return Promise.resolve();   // from: an open plan's own harbor, when it isn't Home's
   return Promise.all([card && port.mx ? loadWind().then(() => loadForecast()) : loadForecast(), mfAsked ? loadMarine(false, 3600e3) : null, from ? loadForecast(false, from) : null]).catch(() => { /* what's saved stays */ });
 }
+// Wind summary and open strip share one clock reading, including each strict age cutoff.
+function windSnapshot(f) {
+  const now = Date.now(), made = fcMade(f);
+  const hours = made ? Math.max(0, (now - made) / 36e5) : Infinity;
+  const receiptEnd = f ? fcReceiptEnd(f) : Infinity;
+  const current = !!f && Array.isArray(f.wind) && hours <= FC_GONE_H && now < receiptEnd;
+  const expires = Math.min(receiptEnd, made + FC_GONE_H * 36e5 + 1);
+  return { f, now, current, hours, expires };
+}
+let fcClockDue = () => false;
 function renderForecast(f, stale) {
-  const port = SP.ports[S.port]; if (!port) return; fcStale = !!stale;
+  if (!SP.ports[S.port]) return;
+  fcStale = !!stale;
+  paintForecast(windSnapshot(f));
   homeHook('draw');
-  const at = (s, t) => { for (const v of s || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };   // (the wind map's copy has no swell series)
-  const t0 = Math.ceil(Date.now() / 10800e3) * 10800e3, cols = [];
-  for (let t = t0; t < t0 + 48 * 3600e3; t += 10800e3) {
-    const kmh = at(f.wind, t), g = at(f.gust, t), d = at(f.dir, t), w = at(f.wave, t), sw = at(f.swell, t), per = at(f.per, t);
-    if (kmh == null && w == null) continue;
-    const kn = kmh == null ? null : kmh / 1.852, p = laParts(new Date(t)), h = +p.hour;
-    const lab = `${(h % 12) || 12}${h < 12 ? 'a' : 'p'}`, day = h < 3 || !cols.length ? WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()] : '';   // (the first one too, whatever its hour)
-    const cls = kn == null ? '' : kn < 10 ? 'w0' : kn < 15 ? 'w1' : kn < 20 ? 'w2' : 'w3';
+}
+// The open card can paint from its own snapshot without scheduling another Home redraw.
+function paintForecast({ f, now, current, hours }) {
+  // The card timer may fire before the regular tick notices a pause in another tab.
+  const port = SP.ports[S.port], stale = fcStale || (f.src !== 'grid' && nwsPaused());
+  if (!port) return Infinity;
+  const series = [f.wind, f.gust, f.dir, f.wave, f.per].map(s => s || []);
+  const readings = t => series.map(s => s.find(([start, dur]) => start <= t && t < start + dur)?.[2] ?? null);
+  const step = 10800e3, span = 48 * 3600e3, t0 = Math.ceil(now / step) * step, cols = [];
+  const knots = v => Math.round(v / 1.852), feet = v => (v * 3.28084).toFixed(0);
+  let lastDay = '';
+  for (let t = t0; t < t0 + span; t += step) {
+    const [kmh, g, d, w, per] = readings(t);
+    if (kmh == null && g == null && w == null) continue;
+    const p = laParts(new Date(t)), h = +p.hour, date = `${p.year}-${p.month}-${p.day}`;
+    const lab = `${(h % 12) || 12}${h < 12 ? 'a' : 'p'}`, day = date !== lastDay ? fmtWkd.format(t) : '';
+    lastDay = date;
+    const cls = wcls(kmh == null ? null : kmh / 1.852);
     cols.push(`<div class="fc ${day && cols.length ? 'day' : ''}"><div class="fd">${day || '&nbsp;'}</div><div class="ft">${lab}</div>
-      <div class="fw ${cls}">${d != null ? `<svg viewBox="0 0 12 12" style="transform:rotate(${(d + 180) % 360}deg)"><path d="M6 1v9M2.6 4.4 6 1l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>` : ''}${kn != null ? Math.round(kn) : '–'}</div>
-      <div class="fg">${g != null ? `g${Math.round(g / 1.852)}` : '&nbsp;'}</div><div class="fv">${w != null ? (w * 3.28084).toFixed(0) + '′' : '–'}</div><div class="fp">${per != null ? Math.round(per) + 's' : ''}</div></div>`);
+      <div class="fw ${cls}">${d != null ? `<svg viewBox="0 0 12 12" style="transform:rotate(${(d + 180) % 360}deg)"><path d="M6 1v9M2.6 4.4 6 1l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>` : ''}${kmh != null ? knots(kmh) : '–'}</div>
+      <div class="fg">${g != null ? `g${knots(g)}` : '&nbsp;'}</div><div class="fv">${w != null ? feet(w) + '′' : '–'}</div><div class="fp">${per != null ? Math.round(per) + 's' : ''}</div></div>`);
   }
-  $('#fcStrip').innerHTML = `<div class="fc keycol"><div class="fd">&nbsp;</div><div class="ft">&nbsp;</div><div class="fw">kn</div><div class="fg">gust</div><div class="fv">seas</div><div class="fp">period</div></div>${cols.join('')}`;
+  const strip = $('#fcStrip'), left = strip.scrollLeft;
+  strip.innerHTML = cols.length ? `<div class="fc keycol"><div class="fd">&nbsp;</div><div class="ft">&nbsp;</div><div class="fw">kn</div><div class="fg">gust</div><div class="fv">seas</div><div class="fp">period</div></div>${cols.join('')}` : '';
+  if (left) strip.scrollLeft = left;
+
+  // Read each series at the same instant. Split at every change so a range never combines values from different times.
+  const edges = [...new Set(series.flatMap(s => s.flatMap(([start, dur]) =>
+    dur > 0 && Number.isFinite(start) && Number.isFinite(start + dur) ? [start, start + dur] : [])))].sort((a, b) => a - b);
+  const intervals = [];
+  for (let i = 1; i < edges.length; i++) {
+    const start = edges[i - 1], end = edges[i], values = readings(start);
+    if (values[0] == null && values[1] == null && values[3] == null) continue;
+    const prev = intervals[intervals.length - 1];
+    if (prev && prev.end === start && values.every((v, j) => v === prev.values[j])) prev.end = end;
+    else intervals.push({ start, end, values });
+  }
+  const describe = ([kmh, g, d, w, per]) => [
+    kmh != null && `${knots(kmh)} kn${d != null ? ` from ${fromDir(d)}` : ''}`,
+    g != null && `gusts ${knots(g)} kn`, w != null && `seas ${feet(w)} ft`,
+    per != null && `${w == null ? 'wave period ' : ''}${Math.round(per)} s`,
+  ].filter(Boolean).join(' · ');
+  const zonedClock = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+  const clock = (t, day) => `${day ? fmtWkd.format(t) + ' ' : ''}${zonedClock.format(t)}`;
+  const active = intervals.find(({ start, end }) => start <= now && now < end);
+  // The visible clock can cross a range, a freshness limit, or the instant just after a sample within one hour.
+  const next = active?.end ?? intervals.find(({ start }) => start > now)?.start ?? Infinity;
+  const ageLabel = age => age > FC_SAY_H ? `This forecast is ${hrsOld(age)}.<br>` : '';
+  const age = ageLabel(hours);
+  fcClockDue = t => port === SP.ports[S.port] && (t < now || t >= next || Math.ceil(t / step) * step !== t0
+    || fcNow(f) !== current || ageLabel(fcMadeH(f)) !== age);
+  const missed = intervals.filter(({ start, end }) => start > now && start < now + span && Math.ceil(start / step) * step >= Math.min(end, t0 + span));
+  const status = !intervals.length ? 'No wind or seas values in the saved forecast. '
+    : intervals[intervals.length - 1].end <= now ? 'The forecast saved on this phone has ended. A new one needs a connection. '
+    : !active ? 'No saved forecast for now.<br>'
+    : now < t0 && current ? `<strong>Now (forecast)</strong> · ${esc(describe(active.values))} · until ${esc(clock(active.end, laDay(now) !== laDay(active.end)))}<br>` : '';
+  const between = missed.length ? '<strong>Between 3-hour samples</strong><br>' + missed.map(({ start, end, values }) => {
+    const stop = Math.min(end, now + span);
+    return `${esc(clock(start, true))}–${esc(clock(stop, laDay(start) !== laDay(stop)))} · ${esc(describe(values))}<br>`;
+  }).join('') : '';
   const up = f.updated && fcMade(f) && Number.isFinite(issuedMs(f.updated, f.src === 'grid' ? null : f.at)) ? fmtStamp.format(new Date(issuedMs(f.updated, f.src === 'grid' ? null : f.at))) : '';
-  $('#fcNote').innerHTML = (cols.length ? '' : 'The forecast saved on this phone has ended. A new one needs a connection. ') + (fcMadeH(f) > FC_SAY_H ? `This forecast is ${hrsOld(fcMadeH(f))}. ` : '') + (f.src === 'grid'
+  $('#fcNote').innerHTML = age + status + between + (f.src === 'grid'
     ? `Forecast for 3 nm off ${esc(port.n)} from the wind map: the National Hurricane Center’s offshore forecast (the NWS has no point forecast for Mexican waters), wave period from NOAA’s WaveWatch III${up ? `, built ${esc(up)}` : ''}${stale ? ' (saved copy)' : ''}.`
     : `NWS forecast for 3 nm off ${esc(port.n)}${up ? `, issued ${esc(up)}` : ''}${stale ? navigator.onLine === false ? ' (saved copy; no connection)' : ' (saved copy; couldn’t check just now)' : ''}.`)
     + ' Arrows point where the wind blows; colors go green under 10 kn, gold 10–15, orange 15–20, red 20+.';
   $('#fcBox').hidden = false;
+  return next;
 }
 
 // ---------- the plan for a day ----------
@@ -6073,7 +6143,7 @@ function routeTiming(route) {
   return route.hits.map(hit=>{
     if(!hit.margin)return 'During your trip · Zone and time match · '+hit.label+' · '+fmtClock.format(hit.from)+' to '+fmtClock.format(hit.to)+' PT';
     const amount=hit.gap===0?'':(hit.gap<60000?'<1':Math.floor(hit.gap/60000))+' min ';
-    return 'Within your 1-hour margin · '+(hit.before?'Ends ':'Starts ')+amount+
+    return 'Less than 1 hour from this part of your trip · '+(hit.before?'Ends ':'Starts ')+amount+
       (hit.gap===0?'at the '+(hit.before?'start':'end')+' of ':hit.before?'before ':'after ')+'your '+hit.label;
   }).join('. ');
 }
@@ -13180,9 +13250,15 @@ let hourWas = '', hourDay = '';
 function hourTurn() {
   if (wxTurn()) wxUI();
   const now = Date.now(), old = NOW ? NOW.stations.reduce((n, s) => n + ['windT', 'waveT', 'waterT'].filter(k => s[k] && obsAgeH(s[k]) > 12).length, 0) : 0, gone = LIVE.filter(o => now - o.t > OBS_OLD_MS).length;
-  const sig = [Math.floor(now / 36e5), old, gone].join(' '), day = laDay(new Date(now)); if (sig === hourWas) return; hourWas = sig;
+  const sig = [Math.floor(now / 36e5), old, gone].join(' '), day = laDay(new Date(now));
+  if (sig !== hourWas || fcClockDue(now)) {
+    const p = harborPoint(3), f = p && fcSaved(`fc.${p.lat},${p.lng}`);
+    if (f) renderForecast(f, fcStale || nwsPaused());
+  }
+  if (sig === hourWas) return;
+  hourWas = sig;
   renderNow(); if (wxLiveOn()) drawWx(); if (S.mode === 'wind') wxUI();
-  const p = harborPoint(3), f = p && fcSaved(`fc.${p.lat},${p.lng}`); if (f) renderForecast(f, fcStale || nwsPaused()); if (mfAsked) renderMarine();
+  if (mfAsked) renderMarine();
   if (day === hourDay) return; hourDay = day;
   if (!$('#p-today').hidden) renderBoat();
   if (tideDue()) loadTides();
@@ -13418,7 +13494,7 @@ apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, SITE, PAGES, noSea, seaNo, drawTop, drawPage: (name, root) => drawnBy('page', root, { name, root }), leftPage: name => door.tell('left', { name }), VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, portSet, portKeep, toast, mapToPort, screenApply, crewApi, grpNew,
-    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, get windTried() { return windTried; },
+    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, windSnapshot, paintForecast, get windTried() { return windTried; },
     NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, boatStatus, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get nowFailed() { return nowTried && !nowPending && !NOW; }, get nowSaved() { return nowSaved; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
