@@ -6,8 +6,10 @@ import test_weather_asks as sim
 
 # Same synthetic phone as the request tests. Only its local copy gets this hook.
 sim.HOOK += """sampleWind:(live,stations)=>{
-    S.wind=true; LIVE=live; NOW={stations}; map.setView([32.74,-117.27],11,{animate:false});
-    drawWx(); const mark=wxL.getLayers()[0]; if(!mark) return null;
+    S.wind=true; S.buoys=false; LIVE=live; liveAt=Date.now(); NOW={stations}; map.setView([32.74,-117.27],11,{animate:false});
+    apply(); drawWx(); return sfcT.tapWind();
+},reloadBuoys:loadNow,tapWind:()=>{
+    const mark=wxL.getLayers()[0]; if(!mark || !map.hasLayer(mark)) return null;
     mark.fire('click',{originalEvent:new MouseEvent('click')});
     return document.getElementById('toast').textContent;
 },"""
@@ -236,10 +238,64 @@ async def waves(ctx):
     check("clock an hour ahead drops expired waves", t and "seas" not in t and "11:00 AM" in t, t)
 
 
+async def refreshed_waves(ctx):
+    p = await phone(ctx)
+    pier = dict(lat=32.74, lon=-117.27, id="pier", name="Test pier", live=True,
+                t=await p.evaluate("Date.now()-40*60000"), kn=13, dir=210)
+    def file(hour, feet):
+        buoy = dict(lat=32.745, lon=-117.27, id="buoy", name="Test buoy",
+                    waveT=f"2026-12-11T{hour}:00Z", waveFt=feet, waveS=7)
+        return dict(stations=[buoy], built=f"2026-12-11T{hour}:05Z")
+    old, new = file(18, 2), dict(file(19, 6), built="2026-12-11T20:05Z")
+    first = await p.evaluate("([l,b])=>sfcT.sampleWind([l],b.stations)", [pier,old])
+    check("pier starts with earlier seas", first and "seas 2.0 ft" in first and "10:00 AM" in first, first)
+    # Use the normal station loader with local answers. No map motion or test redraws.
+    async def deliver(data, late=None):
+        return await p.evaluate("""async ([data, late])=>{
+          const saved = window.fetch, pending = [];
+          window.fetch = (url, opts)=>new URL(url,location.href).pathname.endsWith('/now.json')
+            ? new Promise(resolve=>pending.push(d=>resolve(new Response(JSON.stringify(d)))))
+            : saved(url,opts);
+          try {
+            const first = late && sfcT.reloadBuoys();
+            const request = sfcT.reloadBuoys();
+            pending.pop()(data); await request;
+            if (first) { pending.pop()(late); await first; }
+            return sfcT.tapWind();
+          } finally { window.fetch = saved; }
+        }""", [data,late])
+
+    for label,data,late in [
+            ("new file", new, None),
+            ("delayed older file", new, old),
+            ("delayed tie", new, dict(old,built=new["built"])),
+            ("older copy", old, None),
+            ("future stamp", dict(old,built="2099-01-01T01:00Z"), None)]:
+        tap = await deliver(data,late)
+        check(label+" keeps newer seas at the pier", tap and "seas 6.0 ft" in tap and
+              "11:00 AM" in tap and "10:00 AM" not in tap, tap)
+
+    await p.clock.set_system_time(sim.NOW.replace(hour=19, minute=45))
+    tap = await deliver(old)
+    check("clock correction does not demote the accepted file", tap and "seas 6.0 ft" in tap, tap)
+    await p.clock.set_system_time(sim.NOW)
+    # Wind off in the chart, no temperature tags changing and the live pier still cached.
+    await p.evaluate("""()=>{
+      document.querySelector("#lWind").click();
+      document.querySelector("#modes [data-mode=wind]").click();
+      document.querySelector("#modes [data-mode=gray]").click();
+    }""")
+    check("station layer detached", await p.evaluate("sfcT.tapWind()===null"))
+    await deliver(dict(file(20, 7), built="2026-12-11T20:10Z"))
+    await p.evaluate("document.querySelector('#modes [data-mode=wind]').click()")
+    tap = await p.evaluate("sfcT.tapWind()")
+    check("reopened Wind uses the new waves", tap and "seas 7.0 ft" in tap and "12:00 PM" in tap, tap)
+
+
 async def main():
     async with async_playwright() as pw:
         b = await pw.chromium.launch()
-        for case in (connection, poll, active, late, reopen, mexico, waves):
+        for case in (connection, poll, active, late, reopen, mexico, waves, refreshed_waves):
             ctx = await b.new_context(service_workers="block",timezone_id="America/Los_Angeles",
                                       viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
             await ctx.route("**/*", sim.route)

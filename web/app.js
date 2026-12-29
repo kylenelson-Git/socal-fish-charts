@@ -4323,7 +4323,7 @@ function modeTip(m) {   // the first time each view is picked, one short line un
 }
 $('#legend').addEventListener('click', e => { if (e.target.closest('a,button,input')) return; S.legMini = !S.legMini; save(); legend(); });
 $('#legend').addEventListener('keydown', e => { if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return; e.preventDefault(); e.currentTarget.click(); });
-$('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) { drawWx(); loadLive(); } };
+$('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) loadLive(); };
 $('#lBait').onchange = e => { S.bait = e.target.checked; apply(); };
 $('#lCounts').onchange = e => { S.counts = e.target.checked; apply(); renderLand(); if (!S.counts) $('#landCard').hidden = true; };
 $('#lPlaces').onchange = e => { S.places = e.target.checked; save(); drawPlaces(); };
@@ -5088,17 +5088,34 @@ const liveOk = o => Date.now() - o.t <= OBS_OLD_MS && o.t - Date.now() <= OBS_AH
 const obsAgeH = t => t && !obsAhead(t) ? (Date.now() - Date.parse(t.replace('Z', ':00Z'))) / 36e5 : Infinity;
 const obsTime = t => { if (!t) return ''; const d = new Date(t.replace('Z', ':00Z')), h = (Date.now() - d) / 36e5;
   return `${laDay(d) !== laDay(new Date()) ? wkd(+d) + ' ' : ''}${fmtClock.format(d)}${h >= 1.5 ? ` (${Math.round(h)} h old)` : ''}${h > 3 ? ' ⚠️ old reading' : ''}`; };
+// Record the accepted build once. A later adjustment to the phone clock
+// must not demote a known file below a cached copy from an earlier hour.
+let stationRequest = 0, displayedRequest = 0, displayedBuild = -Infinity;
+function stationBuild(file) {
+  const t = Date.parse(file?.built);
+  return t <= Date.now() + OBS_AHEAD_MS ? t : -Infinity;
+}
 async function loadNow() {
+  const request = ++stationRequest;
+  let changed = false;
   nowPending++;
   homeHook('draw');
   try {
     const r = await sea('now', { cache: 'no-cache' });
     if (!r.ok) throw new Error(r.status);
     const data = await r.json();
-    if (Array.isArray(data?.stations)) { NOW = data; nowSaved = r.headers.get('X-SFC-Saved') != null; }
+    // A late reply or a saved copy can predate the readings already on screen.
+    // Compare file times first. For ties (including undated pairs) keep the later request.
+    const incoming = stationBuild(data);
+    if (Array.isArray(data?.stations) && (incoming > displayedBuild || (incoming === displayedBuild && request > displayedRequest))) {
+      NOW = data; nowSaved = r.headers.get('X-SFC-Saved') != null;
+      displayedRequest = request; displayedBuild = incoming;
+      changed = true;
+    }
   } catch (e) { /* the last ones stay, with their age as it is now */ }
   finally { nowPending--; nowTried = true; }
   renderNow();
+  if (changed && wxLiveOn()) drawWx();   // a pier marker may already be showing the previous buoy file
 }
 const harborPoint = (nm = 1.5, port = SP.ports[S.port]) => { if (!port) return null; const r = nm / 60, a = (port.out ?? 240) * Math.PI / 180;   // out: the harbor's way to open water (spots.json)
   return L.latLng(+(port.lat + r * Math.cos(a)).toFixed(4), +(port.lon + r * Math.sin(a) / Math.cos(port.lat * Math.PI / 180)).toFixed(4)); };
@@ -7836,7 +7853,9 @@ const windTxt = o => o.kn < 1 ? 'Calm' : `${Math.round(o.kn)} kn${o.dir != null 
 const ageTxt = t => { const m = Math.round((Date.now() - t) / 6e4); return `${laDay(new Date(t)) !== laDay(new Date()) ? wkd(t) + ' ' : ''}${fmtClock.format(t)}${m > 90 ? ` (${Math.round(m / 60)} h old)` : ''}`; };
 
 // map layer: wind arrows (live stations and buoys) and sea heights (buoys)
-const wxL = L.layerGroup();
+// The stations may have changed while Wind was closed, even when the
+// pier readings are fresh enough to skip another request on reopening.
+const wxL = L.layerGroup().on('add', drawWx);
 function drawWx() {
   wxL.clearLayers(); if (!wxLiveOn()) return;
   const pts = LIVE.filter(liveOk).map(o => ({ ...o })), young = t => obsAgeH(t) <= 12;
@@ -8118,7 +8137,7 @@ function setWxF(i) {
   if (!W) return; i = Math.max(0, Math.min(W.t.length - 1, i));
   const was = wxLiveOn(); wxF = i === wxNowIdx() ? null : i; wxWant = wxF == null ? null : W.T[i];
   windL.repaint(); wxUI(); legend(); wxRO(); hud();
-  if (wxLiveOn() !== was) { if (wxLiveOn()) { wxL.addTo(map); drawWx(); loadLive(); } else map.removeLayer(wxL); }
+  if (wxLiveOn() !== was) { if (wxLiveOn()) { wxL.addTo(map); loadLive(); } else map.removeLayer(wxL); }
 }
 function wxStop() { if (wxPlayT) { clearInterval(wxPlayT); wxPlayT = null; } }
 // Under Go To's big panel the lowest screens have no room for the hours (app.css, the same 360): the map goes back to now, so no later hour shows or plays unnamed
