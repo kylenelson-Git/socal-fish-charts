@@ -3070,7 +3070,7 @@ function driftHarbor(p) {
 }
 function driftOn() {   // what drift.js needs from here
   const day = () => new Date(), groundfish = () => GEA_TARGETS.has(areaFish()), ownBad = new Set(); let mpaAsk = 0;
-  DRIFT = window.SFCDrift ? SFCDrift.attach({ map, esc, COMPASS, locBtn, locHelp, fixTime, boatFix, boatDone, boatTrouble, wakeOn, wakeOff, toastUndo, startNav, stopNav, navHide, depthDoubt, groundfish, gea: inGroundfishArea, geas: GEA_RINGS.map(r => ({ name: 'Groundfish Exclusion Area', noTake: true, rings: [r] })), keep: k => store.set('drift', k), kept: () => store.get('drift', null),
+  DRIFT = window.SFCDrift ? SFCDrift.attach({ map, esc, COMPASS, locBtn, locHelp, fixTime, boatFix, boatDone, boatTrouble, wakeOn, wakeOff, toastUndo, startNav, stopNav: stopDriftNav, navHide, depthDoubt, groundfish, gea: inGroundfishArea, geas: GEA_RINGS.map(r => ({ name: 'Groundfish Exclusion Area', noTake: true, rings: [r] })), keep: k => store.set('drift', k), kept: () => store.get('drift', null),
     keepOwner: id => store.set('driftOwner', id), owner: () => store.get('driftOwner', null), say: msg => toast(msg),
     covered: e => { const n = $('#navbar'); if (!navTo || navTo.hid || e.hidden || !n.getClientRects().length) return false; const a = n.getBoundingClientRect(), b = e.getBoundingClientRect(); return b.height > 0 && a.bottom > b.top + 4 && a.top < b.bottom && a.right > b.left + 4 && a.left < b.right - 4; }, border: () => SP.boundary,
     MEXICO: 'each person needs a Mexican fishing permit (CONAPESCA). Mexican rules apply, not California’s.', aside: rdAside, held: () => Date.now() - userMoved < 20000, busy: () => !!placing || measuring, seen: (ll, t) => { lastFix = { ll, t }; }, clock: t => fmtStamp.format(t), land: p => onLand(p.lat, p.lon),
@@ -10838,11 +10838,12 @@ $('#lBlocks').onchange = e => { S.blocks = e.target.checked; apply(); if (S.bloc
 // ---------- go-to navigation: bearing, distance and ETA to any spot, from the phone's GPS ----------
 let navTo = store.get('navTo', null), navWatch = null, navFix = null, navLine = null, navTarget = null, navMe = null, navHead = null, navArrived = false, navFitted = false, navDenied = false, navLost = false, navTick = null, navOld = null;   // navOld: the first of this watch's positions that came just as late as each other ({ t: its stamp, lag }). navTo.soft: the line's start came from a position that looked old, and the next sure one replaces it
 // Keep the last committed value separate from the course in memory. A later GPS write may fail.
-let navSaved = JSON.stringify(navTo);
+let navSaved = JSON.stringify(navTo), navFromRetry = false;
 const sameSavedCourse = other => !!other && JSON.stringify(other) === navSaved;
+const ownsCourse = () => sameSavedCourse(store.get('navTo', null));
 function saveCourse(course) {
   if (!store.set('navTo', course)) return false;
-  navSaved = JSON.stringify(course);
+  navSaved = JSON.stringify(course); navFromRetry = false;
   return true;
 }
 function navWatchOn() {   // (a watch the phone refused is over: turning location on means starting a new one, which navRetry does)
@@ -10913,8 +10914,17 @@ function endCourse() {
   }
   stopNav(true);
 }
+function stopDriftNav() {
+  // Drift may still be guiding here after another window changed or ended the saved course.
+  if (ownsCourse() && !saveCourse(null)) {
+    toast('Couldn’t end Go To. Try again.', 6000);
+    return false;
+  }
+  stopNav(true);
+  return true;
+}
 function stopNav(keepStorage = false) {
-  navTo = null; navFix = null; navDenied = navLost = false; if (!keepStorage) saveCourse(null);
+  navTo = null; navFromRetry = false; navFix = null; navDenied = navLost = false; if (!keepStorage) saveCourse(null);
   if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; }
   for (const l of [navLine, navTarget, navMe, navHead]) if (l) map.removeLayer(l); navLine = navTarget = navMe = navHead = null; boatDone('nav');
   navShow(); wakeOff();
@@ -10929,7 +10939,8 @@ function navShow() {   // what shows: the panel, the one button that brings it b
   viewsPlace(); wbUI(); wxUI();
 }
 function navHide(hid) {
-  if (!navTo) return; if (hid) navTo.hid = true; else delete navTo.hid; saveCourse(navTo);
+  if (!navTo) return; if (hid) navTo.hid = true; else delete navTo.hid;
+  if (ownsCourse()) saveCourse(navTo);
   navShow(); navHud(); $(hid ? '#navBack' : '#navFull').focus({ preventScroll: true });
   const r = $('#readout'); if (!hid && !r.hidden && r.getBoundingClientRect().top < $('#navFull').getBoundingClientRect().bottom) { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } }   // a spot's card the panel would cover
 }
@@ -10965,7 +10976,16 @@ function onNavFix(p) {
   navFix = { ll, t: now, sog, cog, acc: p.coords.accuracy }; navDenied = navLost = false;
   if (p.coords.accuracy < 100) lastFix = { ll, t: now };
   const lag = Date.now() - p.timestamp, alike = !!navOld && p.timestamp >= navOld.t && Math.abs(lag - navOld.lag) <= 1500, sure = Date.now() - now < 5000 || alike && p.timestamp - navOld.t >= 2500;   // (just as late as one 2.5 seconds before or more, as in lagLearn: a phone with a fast clock)
-  if (navTo && (!navTo.from || navTo.soft && sure) && p.coords.accuracy <= 100 && (sure || Date.now() - now < 45e3)) { if (sure) delete navTo.soft; else navTo.soft = true; navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; saveCourse(navTo); }   // the start of the line. The first positions can be ones the phone had kept: 5 to 45 seconds old, one holds only until a sure one comes; older, it doesn't count
+  if (navTo && p.coords.accuracy <= 100 && (sure || Date.now() - now < 45e3)) {
+    if (!navTo.from || navTo.soft && sure) {   // a cached start holds only until a sure fix arrives
+      if (sure) delete navTo.soft; else navTo.soft = true;
+      navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)];
+      if (ownsCourse() && !saveCourse(navTo)) navFromRetry = sure;
+    } else if (navFromRetry && sure) {   // retry the original start once, without moving it to this fix
+      navFromRetry = false;
+      if (ownsCourse()) saveCourse(navTo);
+    }
+  }
   if (p.coords.accuracy <= 100 && !alike) navOld = { t: p.timestamp, lag };
   navHud();
 }
@@ -13685,7 +13705,11 @@ if (liveShare) {   // sharing when the app was last closed: carry on until the t
 }
 liveUI();
 if (navTo) { const was = navTo; if (was.soft || !navFromOk(was.from)) { delete was.from; delete was.soft; was.again = true; }   // (no start worth keeping: the line begins where the boat is now, and says so)
-  setTimeout(() => { if (navTo !== was) return; homeHook('show', 'map'); startNav(L.latLng(was.lat, was.lon), was.name, navHid(), false, was); }, 900); }   // keep navigating after the app reopens, unless another course was picked meanwhile
+  setTimeout(() => {
+    if (navTo !== was) return;
+    if (!ownsCourse()) { stopNav(true); return; }   // another window replaced or ended it during startup
+    homeHook('show', 'map'); startNav(L.latLng(was.lat, was.lon), was.name, navHid(), false, was);
+  }, 900); }
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
 driftOn();
 try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { get bkMax() { return bkMax; }, set bkMax(n) { bkMax = n; }, net: () => ({ ...NET }), say: (...a) => toast(...a), sayUndo: (...a) => toastUndo(...a), get PIPES() { return PIPES; }, get pipeDrawn() { return pipeDrawn; }, get STRUCT() { return STRUCT; }, structShown: () => map.hasLayer(structL), pipesShown: () => map.hasLayer(pipeL) && pipeDrawn.length > 0, parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },

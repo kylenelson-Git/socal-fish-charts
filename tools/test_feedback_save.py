@@ -131,7 +131,7 @@ async def run():
         await pg.evaluate("document.querySelector('[data-fb]').click()")
         assert await pg.input_value("#fbText") == spaced and await pg.is_disabled("#fbSend")
         await pg.evaluate("complete(true)")
-        await pg.wait_for_function("!document.querySelector('#fbSend').disabled")
+        await pg.locator("#fbSend:enabled").wait_for(state="visible", timeout=5000)
         await intact(spaced)
         print("PASS reopened draft preserves peer edits to outer spaces")
         assert not errors, errors

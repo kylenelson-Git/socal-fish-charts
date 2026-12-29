@@ -191,6 +191,29 @@ async def run():
         assert await pg.evaluate(SAVED) is None
         assert not await pg.is_visible("#navbar")
         print("PASS rejected GPS update does not resurrect an ended course")
+        for mode in ("ended", "replaced", "refused"):
+            await peer.evaluate("localStorage.removeItem('sfc.navTo')")
+            await pg.reload(wait_until="domcontentloaded")
+            await pg.wait_for_selector("body[data-ready='1']")
+            await pg.wait_for_timeout(1800)
+            await pick(NORTH, False)
+            base = await pg.evaluate(SAVED)
+            assert base["lat"] == NORTH[0] and "from" not in base
+            if mode == "refused":
+                await pg.evaluate("window.refuse = true")
+                await position(BOAT)
+                assert await pg.evaluate("blocked === 1") and await pg.evaluate(SAVED) == base
+                await pg.evaluate("window.refuse = false")
+                expected = {**base, "from": BOAT}
+            else:
+                expected = other if mode == "replaced" else None
+                await peer.evaluate("""p => p ? localStorage.setItem('sfc.navTo', JSON.stringify(p))
+                                               : localStorage.removeItem('sfc.navTo')""", expected)
+                await position(BOAT)
+                assert await pg.evaluate(SAVED) == expected
+            await position([32.81, BOAT[1]])
+            assert await pg.evaluate(SAVED) == expected, mode
+            print("PASS automatic GPS update preserves the committed course", mode)
         assert not errors, errors
         await browser.close()
 

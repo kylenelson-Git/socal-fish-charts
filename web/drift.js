@@ -552,7 +552,7 @@ function attach(A) {
   const DO = {
     x: () => { card.hidden = true; }, end: () => end('Drift ended.'),
     'go-start': () => go(D.plan, 'Drift start'), 'go-pass': () => go(D.goal, `Start pass ${D.goal.n}`),
-    'go-live': () => { if (ours()) A.stopNav(); D.first = D.plan; D.mode = 'live'; D.going = false; turned = performance.now(); frameSoon(); newOwner(D); watch(); show(); },
+    'go-live': () => { if (ours() && A.stopNav() === false) return; D.first = D.plan; D.mode = 'live'; D.going = false; turned = performance.now(); frameSoon(); newOwner(D); watch(); show(); },
     'go-next': () => { const W = D.watch, at = W.state(now()).st, cur = at === 'drift' || ((at === 'lost' || at === 'rough') && ripe(W.now)) ? W.now : W.passes[W.passes.length - 1]; if (!cur) return; turned = performance.now(); D.pass = cur; D.used = cur[0].t; D.nextHand = cur === W.now; D.over = 0; D.mode = 'next'; frameSoon(); show(); },
     left: () => { D.over = D.over < 0 ? D.over - STEP : -STEP; frameSoon(); show(); }, right: () => { D.over = D.over > 0 ? D.over + STEP : STEP; frameSoon(); show(); }, same: () => { D.over = 0; frameSoon(); show(); },
     back: () => { if (!D.nextHand) { DO.end(); return; } D.mode = 'live'; D.used = 0; D.nav = null; D.kept = 0; frameSoon(); show(); },
