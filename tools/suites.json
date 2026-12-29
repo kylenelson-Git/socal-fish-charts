@@ -161,6 +161,8 @@
     "test_woodcut_panels.py",
     "test_fishcount_switch.py",
     "test_fishcount_paused.py",
+    "test_offline_map_size.py",
+    "test_water_color_controls.py",
     "test_catch_choices.py",
     "test_catch_day.py",
     "test_clock_change.py",
