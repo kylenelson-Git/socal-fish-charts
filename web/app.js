@@ -4857,7 +4857,7 @@ $('#port').onchange = e => setPort(e.target.value);
 $('#port2').onchange = e => setPort(e.target.value);
 
 // what a place's name never stands in the list without (Kyle's rule): the protected area it's in and its rule, and Mexican waters
-const areaRules = ll => { const all = areasAt(ll), no = all.find(a => a.noTake); return no ? [no, ...all.filter(a => /closure/i.test(a.type))] : all; };   // where areas overlap each has a rule: no fishing makes a limited take moot, but not a closure's no entry
+const areaRules = ll => { const all = areasAt(ll); return all[0]?.noTake ? all.filter((a, i) => i === 0 || /closure/i.test(a.type)) : all; };   // no fishing makes a limited take moot, but not a closure's no entry
 const spotNote = ll => [...areaRules(ll).map(a => `Inside ${a.name}: ${a.rule}${a.rule.endsWith('.') ? '' : '.'}`), inMexico(ll) ? `${MX_PERMIT}.` : ''].filter(Boolean).map(t => `<small class="spnote">${esc(t)}</small>`).join('');
 function renderSpots() {
   const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
@@ -5793,7 +5793,7 @@ function tripSeason(name, day, endDay) {
 }
 // Places the Plan never suggests, and why (Kyle, Dec 22: gray pins with a clear reason, left out of stops, routes and shared plans).
 // "closed": closed for the fish picked, or for everything. "unconfirmed": it depends on something this app doesn't know, such as how you fish.
-const FARNSWORTH = [33.34333, -118.5205];
+const FARNSWORTH = [33.34333, -118.5205], FARNSWORTH_MPA = 'Farnsworth Offshore SMCA';
 // Farnsworth Offshore SMCA, 14 CCR 632(b)(130), read Dec 22, 2026. Its "pelagic finfish" (632(a)(3)), as this app names them.
 const PELAGIC = /tuna|yellowtail|bonito|dorado|barracuda|skipjack|albacore|marlin|swordfish|mako|thresher|salmon|mackerel/i;
 const NO_SPEAR = /swordfish|salmon/i;   // pelagic finfish too, but nobody may spear them (14 CCR 28.90)
@@ -5807,7 +5807,7 @@ function areaIssueAt(ll, fish, plan = null) {
   const a = plan ? plan.area : MPAS ? mpaAt(ll) : null;
   if (a?.noTake) return { k: 'closed', word: 'Closed', why: overlap || `No fishing: inside ${a.name}.` };
   const far = nmBetween(ll, L.latLng(FARNSWORTH[0], FARNSWORTH[1]));
-  if (a ? a.name === 'Farnsworth Offshore SMCA' : !MPAS && far < .1) {
+  if (a ? a.name === FARNSWORTH_MPA : !MPAS && far < .1) {
     if (NO_KEEP[fish]) return { k: 'closed', word: 'Closed', why: `${overlap || 'Inside Farnsworth Offshore SMCA, a state conservation area.'} ${NO_KEEP[fish]}` };
     const shut = fish && fish !== 'White seabass' && !PELAGIC.test(fish);
     return { k: shut ? 'closed' : 'unconfirmed', word: shut ? 'Closed' : 'Unconfirmed', why: `${overlap || 'Inside Farnsworth Offshore SMCA, a state conservation area.'} ${NO_SPEAR.test(fish) ? `${fish} can’t be taken by spear here, only by hook and line${/salmon/i.test(fish) ? ' in an open season' : ''}, and this app doesn’t know how you fish.`
@@ -5850,9 +5850,9 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     const ll = L.latLng(c.lat, c.lon), nm = nmBetween(x.harbor, ll); if (nm > x.range) continue;
     if (excludeGEA && inGroundfishArea(ll)) continue;
     if ((!c.mine || x.bay) && !sameBay(x.harbor, c)) continue;   // v0.20.0: a place inside a bay is offered only from a harbor in that bay. From another one the straight-line run crosses land
-    const mp = MPAS ? mpaAt(ll) : null;
+    const areas = areasAt(ll), mp = areas[0];
     if (!MPAS && areaIssue(ll, x.name)) continue;
-    if (mp && !(c.mine && MPA_KNOWN[mp.name]) && !(c.kg && !mp.noTake && c.kg.mpa === mp.name)) continue;   // no-fishing reserves. A known ground stays only in a limited-take area its own entry names, never in a no-take one
+    if (areas.some(a => a.noTake || (!(c.mine && MPA_KNOWN[a.name]) && !(c.kg && c.kg.mpa === a.name)))) continue;   // each overlapping area must allow the saved mark or named ground
     const ft = planDepthFt(c), legal = F.legalMin ? F.legalMin(x.day) : 0;   // a depth rule in force that day is a hard line: no slack, and no spots of unknown depth
     if (legal && (ft == null || ft < legal)) continue;
     if (!c.kg && !c.kx && ((F.min && ft != null && ft < F.min * .8) || (F.max && ft != null && ft > F.max * 1.5))) continue;
@@ -10599,10 +10599,16 @@ function hatching() {
 }
 const inRing = (ring, la, lo) => { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [ya, xa] = ring[i], [yb, xb] = ring[j];
   if ((ya > la) !== (yb > la) && lo < (xb - xa) * (la - ya) / (yb - ya) + xa) c = !c; } return c; };
-const areasAt = ll => (MPAS ? MPAS.areas : []).filter(a => a.rings.reduce((c, r) => inRing(r, ll.lat, ll.lng) ? !c : c, false));   // even-odd over every ring, so holes stay open
-function mpaAt(ll) {   // v0.18.4: where areas overlap (Anacapa, Judith Rock), the no-take reserve is the answer, not whichever comes first in the file
-  const hits = areasAt(ll); return hits.find(a => a.noTake) || hits[0] || null;
+// No take always wins. Farnsworth can close for the selected fish. Show closures
+// before other unconfirmed areas, and areas the Plan allows last.
+const areaPriority = a => a.noTake ? 0 : a.name === FARNSWORTH_MPA ? 1 : /closure/i.test(a.type) ? 2 : MPA_KNOWN[a.name] ? 4 : 3;
+function areasAt(ll) {
+  if (!MPAS) return [];
+  const hits = MPAS.areas.filter(a => a.rings.reduce((c, r) => inRing(r, ll.lat, ll.lng) ? !c : c, false));   // even-odd over every ring, so holes stay open
+  if (hits.length > 1) hits.sort((a, b) => areaPriority(a) - areaPriority(b) || a.name.localeCompare(b.name));
+  return hits;
 }
+function mpaAt(ll) { return areasAt(ll)[0] || null; }
 function bottomAt(ll) {   // what's on the bottom here: the angler's own note, NOAA's nearest sample, kelp, eelgrass, then the state's map or the survey's texture
   const out = [];
   if (!S.hide) { const mine = marks.filter(m => btagList(m.bot).length).map(m => ({ m, d: nmBetween(ll, L.latLng(m.lat, m.lon)) })).filter(x => x.d < .06).sort((a, c) => a.d - c.d)[0];
