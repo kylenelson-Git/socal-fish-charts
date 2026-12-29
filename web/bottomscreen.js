@@ -274,13 +274,14 @@ function screenElement() {
           <strong id="b3dPickTitle"></strong><span id="b3dPickText"></span>
           <span id="b3dBoundary" hidden>These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="https://wildlife.ca.gov/OceanSportfishMap" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</span>
         </div>
-        <div id="b3dTrip" hidden>
-          <p id="b3dTripRed" role="status"></p>
+        <p id="b3dTripRed" class="b3dRead" role="status" hidden></p>
+        <div id="b3dTrip" class="b3dRead" hidden>
           <div><strong id="b3dUnder"></strong><span id="b3dDrifting"></span></div>
           <p id="b3dNext"></p>
           <svg id="b3dAlong" role="img" hidden></svg>
-          <p id="b3dBasis"></p><p id="b3dTripWords"></p><p id="b3dTripNotes"></p>
+          <p id="b3dBasis"></p><p id="b3dTripWords"></p>
         </div>
+        <p id="b3dTripNotes" class="b3dRead" hidden></p>
         <div id="b3dFlow" hidden><span id="b3dFlowText"></span><span id="b3dFacing" hidden><i></i>steep sides facing the surface current</span></div>
         <div id="b3dScale" hidden></div></div>
       </div>
@@ -328,6 +329,7 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     throw new Error('bottom3d.js');
   capable ??= terrain.can();
   if (!capable) {
+    if (returnFocus?.id === 'b3dDrift') return false;   // the drift card says so itself
     const menu = document.getElementById('b3dMenu');
     const readout = document.getElementById('b3dReadout');
     const entry = returnFocus === readout ? readout : menu;
@@ -367,7 +369,7 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   let minZoom = 1, canRefine = true, outward = false;
   const pointers = new Map(), pick = find('#b3dPick');
   let width, height, avoid = [], frame = 0;
-  let trip = null, tripKey, boatAt = null, boatShown = false;
+  let seekingBoat = false, trip = null, tripKey, boatAt = null, boatShown = false;
   const tripBox = find('#b3dTrip'), boatButton = find('#b3dBoat');
   let closing = false, creditCard, creditHome;
   const resize = new ResizeObserver(layout);
@@ -517,13 +519,14 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   }
 
   function measure() {
+    fade();
     const bounds = stage.getBoundingClientRect();
     width = bounds.width;
     height = bounds.height;
     overlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
     if (!view) return;
     avoid = [];
-    const low = tripBox.hidden ? '.b3dBottom' : '.b3dNotes > *, .b3dFoot';   // (sideways the drift is drawn beside the panel)
+    const low = find('#b3dFacts').classList.contains('b3dSail') ? '.b3dNotes > *, .b3dFoot' : '.b3dBottom';   // (sideways the drift is drawn beside the panel)
     for (const node of root.querySelectorAll('.b3dBar, .b3dControls, #b3dKey, #b3dTempReason, #b3dWarning, #toast, #credCard, ' + low)) {
       const box = node.getBoundingClientRect();
       if (box.width && box.height) avoid.push({
@@ -641,30 +644,40 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     boatAt = data.boat?.() || null;
     if (atBoat && boatAt) find('#b3dPlace').textContent = host.formatPosition(boatAt);
     if (!mounted?.steer) return showTrip();
-    const drift = boatAt && data.drift?.() || null, key = JSON.stringify([boatAt, drift]);
+    const drift = boatAt && data.drift?.() || null;
+    if (drift?.dim) boatAt = {...boatAt, old: true};   // never livelier than the planner's own line
+    const key = JSON.stringify([boatAt, drift]);
     if (key === tripKey) return showTrip();
     tripKey = key;
     trip = mounted.steer(boatAt, drift);
     showTrip();
-    if (trip) tellTrip(drift);
+    tellTrip(drift);
     measure();
     render(!pointers.size);
     showTrip();
   }
 
   function tellTrip(drift) {
-    const {at, line} = trip, say = (id, words) => { const el = find(id); if (el.textContent !== words) el.textContent = words; el.hidden = !words; };
+    const say = (id, words) => { const el = find(id); if (el.textContent !== words) { el.textContent = words; el.scrollTop = 0; } el.hidden = !words; };
+    // Closed water, and what else the planner notes, stay said whatever else is looked at, and wherever the boat is.
+    say('#b3dTripRed', (drift?.red || []).join(' '));
+    say('#b3dTripNotes', (drift?.notes || []).join(' '));
+    if (!trip) return;
+    const {at, line} = trip, live = !boatAt.old && !drift?.dim;
     const feet = at.feet == null ? '' : Math.round(at.feet).toLocaleString('en-US') + ' ft';
     say('#b3dUnder', boatAt.old ? 'Boat last seen here' + (feet && ' · ' + feet) : feet ? 'Under the boat ' + feet : at.uncertain ? 'Depth uncertain under the boat' : 'No depth here');
     say('#b3dDrifting', drift?.st === 'drift' && drift.kn != null ? ' · ' + (drift.kn < .1 ? 'barely moving' : `drifting ${drift.kn.toFixed(1)} kn ${drift.way}`.trim()) : '');
-    say('#b3dNext', trip.next);
-    say('#b3dBasis', line.length > 1 && !drift.dim ? `Line from your GPS, last ${Math.max(3, Math.min(10, Math.floor(drift.min)))} min` : '');
+    say('#b3dNext', live ? trip.next : '');   // what's next is only said of a boat that's seen
+    say('#b3dBasis', line.length > 1 && live ? `Line from your GPS, last ${Math.max(3, Math.min(10, Math.floor(drift.min)))} min` : '');
     say('#b3dTripWords', [boatAt.say, drift?.words].filter(Boolean).join(' '));
-    say('#b3dTripRed', (drift?.red || []).join(' '));
-    say('#b3dTripNotes', (drift?.notes || []).join(' '));
     const along = find('#b3dAlong');
-    drawAlong(along, trip, Math.max(240, find('#b3dFacts').clientWidth - 18));
+    drawAlong(along, live ? trip : {...trip, line: []}, Math.max(240, find('#b3dFacts').clientWidth - 18));
     along.setAttribute('aria-label', 'Depth along the drift. ' + trip.next);
+  }
+
+  // Words that run on below their box fade at its foot.
+  function fade() {
+    for (const el of root.querySelectorAll('.b3dRead')) el.classList.toggle('b3dMore', el.scrollHeight - el.clientHeight - el.scrollTop > 3);
   }
 
   // The panels that stay, from the stage's own corner (a passing message isn't one).
@@ -716,22 +729,56 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
 
   function showTrip() {
     tripBox.hidden = !trip?.at.inside || !pick.hidden;
+    find('#b3dFacts').classList.toggle('b3dSail', !tripBox.hidden || !find('#b3dTripRed').hidden);
     boatButton.hidden = !view || !boatAt || (!!trip?.at.inside && boatShown && pick.hidden);
   }
 
-  function showBoat() {
-    if (!boatAt) return;
-    if (trip?.at.inside) {
+  // Is a place on this square, and not at its very edge?
+  const onSquare = (held, place, edge = 300) => {
+    if (!held) return false;
+    const {x, y} = toSample(held, place), a = edge / held.mx, b = edge / held.my;
+    return x >= a && y >= b && x <= held.w - 1 - a && y <= held.h - 1 - b;
+  };
+
+  async function showBoat() {
+    if (!boatAt || !view) return;
+    if (onSquare(grid, boatAt) || trip?.at.inside && seekingBoat) {
       clearPick();
       showTrip();
       sight();
       return;
     }
-    latlng = {lat: boatAt.lat, lng: boatAt.lng};
+    if (seekingBoat) return;
+    const place = {lat: boatAt.lat, lng: boatAt.lng};
+    let at = BANK, next = level === CLOSE && grids[BANK]?.prep && onSquare(grids[BANK], place) ? grids[BANK] : null;
+    if (!next) {   // the view stays up till there's a better one
+      seekingBoat = true;
+      cancelFine();
+      status.hidden = false;
+      status.textContent = 'Loading the bottom around the boat…';
+      try {
+        next = await loadBank(place);
+        const part = spare;
+        if (!next && !signal.aborted) {
+          at = WIDE;
+          next = await within(WAIT.wide, quit => gather(place, WIDE, NM[WIDE], undefined, quit)).catch(() => null);
+          if (!next && part) { at = BANK; next = part; }
+        }
+      } finally { seekingBoat = false; }
+      if (signal.aborted) return;
+    }
+    const prep = next && (next.prep || layer.prepare(next));
+    if (!next || prep.allUncertain) {
+      status.textContent = next ? 'Depth uncertain around the boat.' : navigator.onLine ? 'No depths around the boat right now.' : 'No depths saved around the boat.';
+      if (trip?.at.inside) sight();
+      return;
+    }
+    latlng = place;
     atBoat = true;
-    find('#b3dPlace').textContent = host.formatPosition(latlng);
-    releaseView();
-    load();
+    clearPick();
+    grids = [];
+    grids[at] = next;
+    try { mountGrid(at, prep); } catch { failed(); }
   }
 
   function cancelFine() {
@@ -884,7 +931,8 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     level = at;
     grid = grids[level];
     grids.length = Math.min(grids.length, CLOSE);   // the closest look isn't held: a few hundred feet on, it's another one
-    prepared = prep;
+    prepared = grid.prep = prep;
+    grid.wider = level === CLOSE && grids[BANK]?.prep ? {grid: grids[BANK], prepared: grids[BANK].prep} : null;   // (the drift can run past this one's edge)
     const paint = layer.paint(grid, prepared, mode, current);
     canvas = document.createElement('canvas');
     canvas.id = 'b3dCanvas';
@@ -1242,7 +1290,8 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   const sail = setInterval(() => { if (!document.hidden) follow(); }, 1000);
   signal.addEventListener('abort', () => { clearInterval(watch); clearInterval(sail); });
   boatButton.onclick = showBoat;
-  document.addEventListener('visibilitychange', lookAgain, {signal});
+  document.addEventListener('visibilitychange', () => { lookAgain(); if (!document.hidden) follow(); }, {signal});
+  root.addEventListener('scroll', fade, {signal, capture: true, passive: true});
   north.onclick = faceNorth;
   // Observe gestures after the terrain handles its own capture and camera.
   function pinchSpan() {

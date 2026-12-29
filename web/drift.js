@@ -337,7 +337,7 @@ function attach(A) {
   }
   const AHEAD = 15, STEP = 250;
   function nextPass() {
-    const W = D.watch, p = D.pass, v = way(p), len = (p[p.length - 1].t - p[0].t) / 6e4, min = Math.max(5, Math.min(60, Math.round(len))), M = { title: `Next pass`, a: [], red: [], notes: [], nums: '' }, all = [...W.passes, ...(W.passes.includes(p) ? [] : [p])], off = D.over, hereNow = W.now[W.now.length - 1], st = W.state(now()).st, own = hereNow ? crosses([sample({ lat: hereNow.lat, lon: hereNow.lon, t: 0 })], st === 'lost' || st === 'rough' ? 'last' : 'live') : { red: [], also: [] }, mine = own.red.filter(q => q.area); M.red = own.red; M.inside = mine.length > 0; M.notes = own.also.map(q => q.txt); M.lost = st === 'lost' || st === 'rough'; M.lastClosed = mine.length > 0 && M.lost;   // the boat's own place stays said while another line is looked at
+    const W = D.watch, p = D.pass, v = way(p), len = (p[p.length - 1].t - p[0].t) / 6e4, min = Math.max(5, Math.min(60, Math.round(len))), M = { title: `Next pass`, a: [], red: [], notes: [], nums: '' }, all = [...W.passes, ...(W.passes.includes(p) ? [] : [p])], off = D.over, hereNow = W.now[W.now.length - 1], st = W.state(now()).st, own = hereNow ? crosses([sample({ lat: hereNow.lat, lon: hereNow.lon, t: 0 })], st === 'lost' || st === 'rough' ? 'last' : 'live') : { red: [], also: [] }, mine = own.red.filter(q => q.area); M.red = own.red; M.inside = mine.length > 0; M.notes = own.also.map(q => q.txt); M.own = { red: own.red, notes: M.notes }; M.lost = st === 'lost' || st === 'rough'; M.lastClosed = mine.length > 0 && M.lost;   // the boat's own place stays said while another line is looked at
     all.forEach((q, i) => drawPass(q, i + 1, i === all.length - 1)); const s = !sure(v, 'boat') ? null : D.routeOver === off && ours() ? D.nav : next(p, v, off), run = s && line(s, v, min), fine = !!s && run.a.length > 1;
     const ways = [['left', off < 0 ? 'Farther left' : 'Left'], ['same', 'Same line'], ['right', off > 0 ? 'Farther right' : 'Right']].map(([k, t]) => btn(k, t, k === (off < 0 ? 'left' : off > 0 ? 'right' : 'same') ? 'on' : '', Math.abs(off) >= 2000 && t.startsWith('Farther'))).join('');
     M.row = ways; M.row2 = btn('go-pass', 'Go to start', 'go', !fine) + btn('back', D.nextHand ? 'Back' : 'End drift'); const moved = off ? `${Math.abs(off).toLocaleString('en-US')} ft ${off < 0 ? 'left' : 'right'}` : 'Same line';
@@ -579,15 +579,19 @@ function attach(A) {
   const plain = html => { const e = document.createElement('div'); e.innerHTML = html; for (const b of e.querySelectorAll('button')) b.remove(); return e.textContent.trim(); };
   function seen() {
     if (!D?.watch || D.mode === 'plan') return null;
-    if (D.mode !== 'live') return { st: D.watch.state(now()).st, past: [], red: [], notes: [], words: '' };
-    const s = D.watch.state(now()), M = D.said || {}, W = D.watch, run = M.run, put = p => ({ lat: p.lat, lng: p.lon });
+    const s = D.watch.state(now()), M = D.said || {}, W = D.watch, dim = s.st === 'lost' || s.st === 'rough', put = p => ({ lat: p.lat, lng: p.lon });
+    // While a next pass is looked at, what it crosses is the card's: here stays what's said of the boat's own place.
+    if (D.mode !== 'live') return { st: s.st, dim, past: [], line: [], red: (M.own?.red || []).map(x => plain(x.txt)), notes: (M.own?.notes || []).map(plain), words: '' };
+    const run = M.run;
     const f = run && fan(run.at, run.v, run.t, 'boat');
-    return { st: s.st, dim: !!M.dim, kn: M.v ? M.v.kn : null, way: M.v && sure(M.v, 'boat') ? comp(M.v.to) : '', to: M.v && sure(M.v, 'boat') ? M.v.to : null, min: M.min || 0,
+    return { st: s.st, dim, kn: M.v ? M.v.kn : null, way: M.v && sure(M.v, 'boat') ? comp(M.v.to) : '', to: M.v && sure(M.v, 'boat') ? M.v.to : null, min: M.min || 0,
       past: thin(W.now).filter(p => W.seen - p.t <= 6e5).map(p => ({ ...put(p), t: (p.t - W.seen) / 6e4 })), line: run ? run.a : [], end: run ? run.t : 0,
       fan: f && { left: f.left.map(put), right: f.right.map(put) }, red: (M.red || []).map(x => plain(x.txt)), notes: (M.notes || []).map(plain), words: plain(M.warn || '') };
   }
+  // Where the planner itself last saw the boat. stale: it no longer takes the GPS's word for it (lost, or rough), or the app was opened again and has none yet.
+  const place = () => { const W = D?.watch, p = W && W.now[W.now.length - 1], st = p && W.state(now()).st; return p ? { lat: p.lat, lng: p.lon, t: W.seen, stale: st === 'lost' || st === 'rough' } : null; };
   resume(A.kept());
-  return { on: () => !!(D && D.watch), offer: (la, lo) => !barred({ lat: la, lon: lo }), plan: (l, min) => { end('That ended the drift you were on.'); begin({ mode: 'plan', at: pt(l), min: [15, 30, 60].includes(min) ? min : 30, over: 0 }); }, retry: () => { if (D && D.watch) { const w = D.watch; unwatch(); watch(w); show(); } }, state: () => D, show, seen };
+  return { place, on: () => !!(D && D.watch), offer: (la, lo) => !barred({ lat: la, lon: lo }), plan: (l, min) => { end('That ended the drift you were on.'); begin({ mode: 'plan', at: pt(l), min: [15, 30, 60].includes(min) ? min : 30, over: 0 }); }, retry: () => { if (D && D.watch) { const w = D.watch; unwatch(); watch(w); show(); } }, state: () => D, show, seen };
 }
 
 window.SFCDrift = { guess, sure, start, move, side, fan, Watch, way, next, runs, shut, within, enters, fanTouch, southOf, offer, barred, DANA, attach };

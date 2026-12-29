@@ -576,7 +576,7 @@ const feetText = feet => Math.round(feet).toLocaleString('en-US');
 function whatNext(line) {
   const stop = line.findIndex(p => p.feet == null), known = stop < 0 ? line : line.slice(0, stop), cut = line[stop];
   const minutes = t => Math.max(1, Math.round(t)), last = known[known.length - 1];
-  const rest = cut ? (cut.uncertain ? 'depth uncertain' : 'no depths') + (cut.t < 1 ? ' from here' : ` after ${minutes(cut.t)} min`) : '';
+  const rest = cut ? (cut.uncertain ? 'depth uncertain' : cut.inside === false ? 'the line leaves this view' : 'no depths') + (cut.t < 1 ? (cut.inside === false ? '' : ' from here') : ` after ${minutes(cut.t)} min`) : '';
   const and = words => words + (rest && (words ? '. ' : '') + rest.charAt(0).toUpperCase() + rest.slice(1));
   if (known.length < 2 || last.t < 1) return and('');
   const from = known[0].feet, least = Math.max(6, .02 * from), turns = [];
@@ -599,24 +599,28 @@ function whatNext(line) {
   }
   if (way) turns.push({ ...(way > 0 ? deep : high), way });
   if (!turns.length) return and(`Little change in the next ${minutes(last.t)} min`);
-  const [a, b] = turns, to = `${a.way > 0 ? 'Drops' : 'Rises'} to ${feetText(a.feet)} ft in ${minutes(a.t)} min`;
-  if (b) return and(`${to}, ${b.way > 0 ? 'drops' : 'rises'} ${feetText(Math.abs(b.feet - a.feet))} ft by ${minutes(b.t)} min`);
+  // Two swings at most, the first and the biggest after it: the profile shows the rest.
+  const a = turns[0], swing = i => Math.abs(turns[i].feet - turns[i - 1].feet), big = turns.reduce((m, _, i) => i && (!m || swing(i) > swing(m)) ? i : m, 0), b = turns[big], to = `${a.way > 0 ? 'Drops' : 'Rises'} to ${feetText(a.feet)} ft in ${minutes(a.t)} min`;
+  if (big) return and(`${to}, ${big > 1 ? 'later ' : ''}${b.way > 0 ? 'drops' : 'rises'} ${feetText(swing(big))} ft by ${minutes(b.t)} min`);
   if (cut) return and(to);
   if (a.t >= .8 * last.t) return `${a.way > 0 ? 'Deeper' : 'Shallower'} all the way: ${feetText(Math.abs(a.feet - from))} ft ${a.way > 0 ? 'deeper' : 'shallower'} in ${minutes(a.t)} min`;
   return `${to}, then little change`;
 }
 
 // The boat and the planner's line on the ground that's loaded: places in samples, depths as a tap reads them.
-function course(grid, prepared, boat, drift, project) {
+// wider: the same for the square this closer look was taken from, for the depths past its edge.
+function course(grid, prepared, boat, drift, project, wider) {
   const { striped, clean } = prepared, stored = grid.stored ? { ...grid, d: grid.stored } : grid, tidy = clean && { ...grid, d: clean };
   function read(p) {
     const { x, y } = project(p), k = Math.round(y) * grid.w + Math.round(x);
     const inside = x >= 0 && y >= 0 && x <= grid.w - 1 && y <= grid.h - 1, uncertain = inside && !!striped?.[k];
     // Beside a stray sounding too: between samples it would pull the depth along.
     const c = Math.floor(y) * grid.w + Math.floor(x), stray = tidy && [c, c + 1, c + grid.w, c + grid.w + 1].some(i => clean[i] !== grid.d[i] && !Number.isNaN(grid.d[i]));
+    if (!inside && wider) return { ...wider(p), x, y, inside };
     const feet = inside && !uncertain ? gridDepth(stray ? tidy : stored, x, y) : null;
     return { x, y, t: p.t, bad: !!p.bad, inside, uncertain, feet: feet > 0 ? feet : null };
   }
+  if (drift === undefined) return read;
   const at = read(boat), line = (drift?.line || []).map(read), end = line.length ? line[line.length - 1].t : 0;
   return { at, line, past: (drift?.past || []).map(read), next: line.length > 1 ? whatNext(line) : '',
     fan: drift?.fan && line.length > 1 ? [...drift.fan.left, ...[...drift.fan.right].reverse()].map(read) : [],
@@ -741,9 +745,11 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
           if (!place.hidden) d.ring = `M${(place.x - 9).toFixed(1)} ${place.y.toFixed(1)}a9 5 0 1 0 18 0a9 5 0 1 0 -18 0`;
           let turn = null;
           if (trip.heading != null) {   // the way it moves, as it looks over this ground
-            const a = trip.heading * Math.PI / 180, far = 60 / grid.mx, feet = trip.at.feet ?? 0;
-            const p = view.at(trip.at.x, trip.at.y, feet), q = view.at(Math.max(0, Math.min(grid.w - 1, trip.at.x + Math.sin(a) * far)), Math.max(0, Math.min(grid.h - 1, trip.at.y - Math.cos(a) * far)), feet);
-            if (Number.isFinite(p.x) && Number.isFinite(q.x)) turn = Math.atan2(q.y - p.y, q.x - p.x) * 180 / Math.PI + 90;
+            const a = trip.heading * Math.PI / 180, feet = trip.at.feet ?? 0, p = view.at(trip.at.x, trip.at.y, feet);
+            for (const far of [60, -60, 8, -8]) {   // (at the square's edge: from the other side)
+              const q = view.at(trip.at.x + Math.sin(a) * far / grid.mx, trip.at.y - Math.cos(a) * far / grid.my, feet), s = Math.sign(far);
+              if (Number.isFinite(p.x) && Number.isFinite(q.x)) { turn = Math.atan2((q.y - p.y) * s, (q.x - p.x) * s) * 180 / Math.PI + 90; break; }
+            }
           }
           d.boat = turn == null ? 'M-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0' : 'M0 -17L12 13L0 6L-12 13Z';
           paths.boat.setAttribute('transform', `translate(${place.x.toFixed(1)} ${top.toFixed(1)}) rotate(${(turn ?? 0).toFixed(1)})`);
@@ -757,11 +763,13 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       return shown ? { x: place.x, y: place.y } : null;
     }
 
+    const outer = grid.wider, wider = outer && course(outer.grid, outer.prepared, null, undefined, location => toSample(outer.grid, location));
     // A new position or a new line: null when there's no boat to show.
     function steer(boat, drift) {
       for (const item of ticks) item.plate.remove();
-      trip = boat && active === mounted ? course(grid, prepared, boat, drift, project) : null;
+      trip = boat && active === mounted ? course(grid, prepared, boat, drift || null, project, wider) : null;
       ticks = plates(labels, (trip?.ticks || []).map(at => ({ at, kind: 'b3dTick', text: `${at.t} min` + (at.feet == null ? '' : ` · ${feetText(at.feet)} ft`) })));
+      if (trip?.still) for (const item of ticks) item.plate.style.opacity = '.6';
       return trip;
     }
 
