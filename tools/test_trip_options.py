@@ -34,7 +34,7 @@ async def shot(pg, selector, name):
         await pg.screenshot(path=str(Path(SHOTS) / (name + ".png")))
 
 
-async def open_trip(b, isolated=False, now=NOW):
+async def open_trip(b, isolated=False, now=NOW, turns=None):
     ctx = await b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True,
                               has_touch=True, device_scale_factor=2 if SHOTS else 1, timezone_id="America/Los_Angeles")
     pg = await ctx.new_page()
@@ -61,6 +61,10 @@ async def open_trip(b, isolated=False, now=NOW):
         localStorage.setItem('sfc.ver', JSON.stringify('0.28.0'));
         localStorage.setItem('sfc.marks', JSON.stringify(%s));
     """ % json.dumps(marks))
+    if turns:
+        midnight = int(NOW.timestamp() * 1000) - 10 * 3600000  # April 15, Pacific daylight time
+        tides = [[midnight + hour * 3600000, height, high] for hour, height, high in turns]
+        await pg.add_init_script("localStorage.setItem('sfc.tg.TWC0413.20270414', JSON.stringify(%s))" % json.dumps(tides))
     await pg.goto(BASE + "index.html", wait_until="domcontentloaded")
     await pg.wait_for_selector("body[data-ready='1']", timeout=55000)
     await pg.wait_for_selector("#warnChip", state="visible", timeout=20000)   # the warning pushes the tiles down as it arrives: a tap at that very moment misses
@@ -77,6 +81,42 @@ async def run(pg, action):
     await pg.wait_for_function("n=>sfcT.plan.stamp()>n", arg=n, timeout=18000)
     await pg.wait_for_timeout(170)
     return await pg.evaluate("sfcT.plan.last()")
+
+
+async def arrival_tides(b):
+    # Mission Bay at 10 am. 1.312 nm at 6 kn takes 13m 7s. The first whole minute is 10:14.
+    # The middle 60% of an 8-to-noon swing ends at 11:12, leaving less than an hour.
+    low = (8, 0, False)
+    for turns, expected in [
+            ([low, (12, 6, True)], None),
+            ([low, (13, 6, True)], "10:14 AM–12:00 PM"),
+            ([low, (12, 6, True), (17, 4, False)], "1:00 PM–4:00 PM"),
+            ([(6, 0, False), (11, 6, True)], None)]:
+        pg = await open_trip(b, turns=turns)
+        await plan_form(pg)
+        await pg.select_option("#planFish", "Halibut")
+        await pg.select_option("#planRange", "50")
+        await pg.fill("#planSpeed", "6")
+        await pg.locator("#planSpeed").blur()
+        await pg.evaluate("""Object.defineProperty(navigator, 'share', {
+            value: async ({text}) => { window.tripText = text }
+        })""")
+        plan = await run(pg, pg.locator("#planDays [data-day]").first.click())
+        first = plan["spots"][0]
+        assert plan["departure"] == "Mission Bay" and 1.311 < first["nm"] < 1.313
+        assert (await pg.locator(".tripTimes b").all_text_contents())[0] == "10:00 AM"
+        await pg.locator("#planShare").evaluate("el => el.click()")
+        await pg.wait_for_function("() => !!window.tripText")
+        details = await pg.locator("#planOut [data-row=tides]").text_content()
+        assert "high 6.0 ft" in details, details  # keep the tide table, even if no run fits
+        for view in (await pg.locator("#planOut .plantide").text_content(), details,
+                     await pg.evaluate("window.tripText")):
+            if expected:
+                assert "Moving water " + expected in view, view[:150]
+            else:
+                assert "Moving water" not in view, view[:150]
+        await pg.context.close()
+    print("PASS arrival, short window, later swing and share")
 
 
 async def late_trip(b):
@@ -122,6 +162,7 @@ async def late_trip(b):
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
+        await arrival_tides(b)
         await late_trip(b)
         pg = await open_trip(b)
         await plan_form(pg); await pg.select_option("#planFish", "Halibut")
