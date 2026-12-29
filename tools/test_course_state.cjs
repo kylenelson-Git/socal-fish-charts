@@ -9,6 +9,7 @@ function part(begin, end) {
 }
 // Run the actual start, GPS, End, Undo and delayed reopen code with a metre scale and an in-memory phone.
 const code = [
+  part('const bearing =', 'const brg3 ='),
   part('let gpsLag =', 'let clockOff ='),
   part('let navTo = store.get(', 'function navWatchOn('),
   part('const navFromOk =', '// End asks first'),
@@ -46,13 +47,15 @@ function phone(saved = null) {
     return Function(...Object.keys(env), [
       'let tapMarker, lastFix, undo, resume; const navAsk = (q,y,fn) => undo=fn, setTimeout = fn => resume=fn;',
       'const navHid = () => !!navTo?.hid, navHud = () => { if (navTo) lineNote(); }, navAge = navHud;', code,
-      'return {start:(lat=34)=>startNav([lat,-118],"Test"), resume:()=>resume?.(), undo:()=>undo(), end:stopNav, hidePage:rememberStep, active:()=>!!navTo, scroll:v=>{$("#navDash").scrollTop=$("#navScroll").scrollTop=v;}, offsets:()=>[$("#navDash").scrollTop,$("#navScroll").scrollTop], lose:()=>{navLost=true;lineNote()},',
+      'return {start:(lat=34,lon=-118)=>startNav([lat,lon],"Test"), resume:()=>resume?.(), undo:()=>undo(), end:stopNav, hidePage:rememberStep, active:()=>!!navTo, scroll:v=>{$("#navDash").scrollTop=$("#navScroll").scrollTop=v;}, offsets:()=>[$("#navDash").scrollTop,$("#navScroll").scrollTop], lose:()=>{navLost=true;lineNote()},',
+      'measure:p=>{onNavFix(p); return {stamp:navFix?.stamp,sog:navFix?.sog,cog:navFix?.cog,doubt:navDoubt()?.kind};},',
       'folded:()=>$("#straight").hidden, fix:(m,acc,age,speed=5)=>onNavFix({timestamp:Date.now()-age,',
       'coords:{latitude:33+m/100000,longitude:-118,accuracy:acc,speed,heading:0}})}'
     ].join('\n'))(...Object.values(env));
   };
   mem.move = (tab, m, acc = 6, age = 0) => { now += 20000; tab.fix(m, acc, age); };
   mem.step = (tab, m, seconds, speed = 0) => { now += seconds * 1000; tab.fix(m, 5, 100, speed); };
+  mem.advance = ms => (now += ms);
   return mem;
 }
 test('100 m + reload + 100 m folds, keeping the original reference and accuracy checks', () => {
@@ -216,3 +219,103 @@ test('fresh selection does not inherit an earlier tab step', () => {
   a.start(); p.step(a, 0, 0); a.hidePage(); a.start(35);
   assert.equal(stash.size, 0); assert.equal(a.folded(), false);
 });
+
+// The two panels consume navFix.sog and navFix.cog. Exercise the actual GPS
+// calculation, independent of the marker and the synthetic lineNote-only HUD.
+function motionTrip() {
+  const p = phone(), tab = p.tab();
+  tab.start(33.4115, -117.692);
+  function fix(speed, heading, north = 0, accuracy = 6, elapsed = 1500) {
+    const timestamp = p.advance(elapsed) - 100;
+    const result = tab.measure({timestamp, coords: {
+      latitude: 33.4445 + north / 100000, longitude: -117.699, accuracy, speed, heading
+    }});
+    assert.equal(result.stamp, timestamp, 'the new measurement must be accepted');
+    return result;
+  }
+  return {fix, lose:tab.lose};
+}
+
+for (const [name, north, speed, heading, stopNorth = 0] of [
+  ['rough displacement', 25, 3.2, null],
+  ['rough same point', 0, 5, null],
+  ['rough then phone heading', 25, 5, 120],
+  ['no outage, phone heading', null, null, 120],
+  ['no outage, position jump', null, null, null, 25]
+]) test('explicit zero stops guidance after ' + name, () => {
+  const {fix} = motionTrip();
+  const live = fix(5, 120);
+  assert.equal(live.doubt, undefined);
+  assert.ok(live.sog > 9 && live.cog === 120);
+  if (north !== null) assert.equal(fix(speed, 120, north, 175).doubt, 'rough');
+  const stopped = fix(0, heading, stopNorth);
+  assert.equal(stopped.doubt, undefined);
+  assert.equal(stopped.sog, 0, JSON.stringify(stopped));
+  if (heading === null) assert.equal(stopped.cog, null, 'no inferred course at zero speed');
+});
+
+for (const gap of ['rough', 'lost', 'aged']) test('no inferred travel across ' + gap + ' GPS', () => {
+  const {fix, lose} = motionTrip();
+  fix(5, 120);
+  if (gap === 'rough') assert.equal(fix(5, 120, 0, 175).doubt, 'rough');
+  if (gap === 'lost') lose();
+  const next = fix(null, null, 25, 6, gap === 'aged' ? 66000 : 1500);
+  assert.equal(next.doubt, undefined);
+  assert.equal(next.sog, null, JSON.stringify(next));
+  assert.equal(next.cog, null);
+});
+
+test('fresh measured motion after rough GPS starts without the rough sample', () => {
+  const {fix} = motionTrip();
+  fix(5, 120);
+  assert.equal(fix(5, 120, 25, 175).doubt, 'rough');
+  const next = fix(3, 160);
+  assert.equal(next.doubt, undefined);
+  assert.ok(Math.abs(next.sog - 3 * 1.94384) < 1e-6 && next.cog === 160, JSON.stringify(next));
+});
+
+test('two good fixes still supply motion when speed and heading are missing', () => {
+  const {fix} = motionTrip();
+  fix(null, null);
+  const next = fix(null, null, 25, 6, 5000);
+  assert.equal(next.doubt, undefined);
+  assert.ok(Math.abs(next.sog - 5 * 1.94384) < 1e-6 && next.cog === 0, JSON.stringify(next));
+});
+
+for (const [distance, precision] of [[5, 6], [11, 6], [9, 2], [24, 18]]) {
+  test('a stopped fix then GPS scatter of ' + distance + ' m does not start a turn', () => {
+    const {fix} = motionTrip();
+    fix(0, null, 0, precision);
+    const next = fix(null, null, distance, precision, 3000);
+    assert.equal(next.doubt, undefined);
+    assert.equal(next.sog, null, JSON.stringify(next));
+    assert.equal(next.cog, null);
+  });
+}
+test('real displacement after a stop can still start navigation', () => {
+  const {fix} = motionTrip();
+  fix(0, null);
+  const next = fix(null, null, 30, 6, 5000);
+  assert.ok(Math.abs(next.sog - 6 * 1.94384) < 1e-6 && next.cog === 0, JSON.stringify(next));
+});
+
+test('small successive fixes can establish motion beyond GPS scatter', () => {
+  const {fix} = motionTrip();
+  fix(0, null);
+  for (const north of [5, 10]) assert.equal(fix(null, null, north, 6, 2000).sog, null);
+  const moving = fix(null, null, 15, 6, 2000);
+  assert.ok(Math.abs(moving.sog - 2.5 * 1.94384) < 1e-6 && moving.cog === 0, JSON.stringify(moving));
+});
+for (const gap of ['lost', 'rough', 'stop', 'expired']) {
+  test('do not carry a motion reference through ' + gap, () => {
+    const {fix, lose} = motionTrip();
+    fix(0, null);
+    fix(null, null, 8, 6, 2000);
+    if (gap === 'lost') lose();
+    if (gap === 'rough') fix(null, null, 8, 175);
+    if (gap === 'stop') fix(0, 180, 8);
+    const next = fix(null, null, 16, 6, gap === 'expired' ? 59000 : 2000);
+    assert.equal(next.sog, null);
+    assert.equal(next.cog, null);
+  });
+}

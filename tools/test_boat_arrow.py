@@ -577,6 +577,164 @@ async def run(browser, base):
         await east()
         await compact("fresh fix restores compact ETA after expiry")
 
+        # Track registers first. Keep each panel open through the bad fix and
+        # recovery. A stopped boat can still show the bearing and a cruise estimate.
+        await end()
+        await watches(0)
+        await track()
+        await watches(1)
+
+        async def both(stamp, speed, heading, north=0, acc=6):
+            sample = dict(timestamp=stamp, coords=dict(latitude=LAT + north / 111200,
+                          longitude=LON, accuracy=acc, speed=speed, heading=heading))
+            await p.evaluate("s => { oneFix(0, s); oneFix(1, s); }", sample)
+
+        for expanded in (False, True):
+            await goto()
+            await watches(2)
+            panel = "Dash" if expanded else "compact"
+            if expanded:
+                await p.locator("#navDashBtn").tap()
+                await p.wait_for_selector("#navDash")
+            else:
+                await sub.wait_for(state="visible")
+            for case, offset, speed, heading in (
+                    ("rough displacement then stop", 25, 0, None),
+                    ("rough same point then stop", 0, 0, None),
+                    ("rough then zero with heading", 25, 0, 120),
+                    ("zero without heading while live", None, 0, None),
+                    ("zero with heading while live", None, 0, 120),
+                    ("new motion after rough GPS", 25, 3, 210)):
+                label = panel + " " + case
+                await p.clock.fast_forward(1500)
+                await fix(5, 120)
+                if expanded:
+                    text, arrow = await dash()
+                    check(label + " starts moving", arrow and "50° right" in text, text)
+                else:
+                    text = await sub.inner_text()
+                    check(label + " starts moving", await sub.is_visible() and "right" in text
+                          and "course 120°" in text, text)
+                await p.clock.fast_forward(1500)
+                stamp = await p.evaluate("Date.now() - 50")
+                if offset is not None:
+                    await both(stamp, 5, 120, offset, 175)
+                    warning = (await dash())[0] if expanded else await sub.inner_text()
+                    check(label + " sees rough fix", "±175 m" in warning, warning)
+                # Use measurement time, independent of time spent inspecting the UI.
+                await p.clock.fast_forward(1500)
+                await both(stamp + 1500, speed, heading)
+                if expanded:
+                    text, arrow = await dash()
+                    v = await readings("#navDash .nd")
+                    if speed:
+                        check(label, arrow and "° left" in text and v.get("HEADING") == "210°"
+                              and v.get("SPEED") == "5.8" and numeric(v.get("ARRIVE", "")), [text, v])
+                    else:
+                        check(label, not arrow and "° right" not in text and "° left" not in text
+                              and "On course" not in text and "rough" not in text.lower()
+                              and v.get("SPEED") == "0.0" and v.get("HEADING") == "—"
+                              and v.get("CLOSING") == "—", [text, v])
+                        units = await p.locator("#navDash .nd i:visible").all_inner_texts()
+                        check(label + " cruise estimate", v.get("TIME TO GO") == "6"
+                              and any("min at 20 kn" in u.lower() for u in units), [v, units])
+                else:
+                    text = await sub.inner_text()
+                    v = await readings("#navNums .nb")
+                    if speed:
+                        check(label, await sub.is_visible() and "left" in text and "course 210°" in text
+                              and "5.8 kn" in text and numeric(v.get("ETA", "")), [text, v])
+                    else:
+                        check(label, await sub.is_visible() and text.startswith(("0.0 kn", "Stopped"))
+                              and "course" not in text.lower() and "Steer" not in text
+                              and v.get("ETA AT 20 KN") == "6 min", [text, v])
+                await icon(label + " marker", 210 if speed else 120, "210" if speed else "")
+
+            # A slower rough sample must not bleed into a measured stop.
+            # Start from rest so the live control really is 5 m/s at 120 degrees.
+            async def step(ms, speed, heading, north=0, acc=6):
+                nonlocal stamp
+                await p.clock.fast_forward(ms)
+                stamp += ms
+                await both(stamp, speed, heading, north, acc)
+
+            stamp = await p.evaluate("Date.now() - 50")
+            await step(1500, 0, None)
+            await step(1500, 5, 120)
+            if expanded:
+                text, arrow = await dash()
+                v = await readings("#navDash .nd")
+                check("Dash before slower rough fix", arrow and "50° right" in text
+                      and v.get("SPEED") == "9.7" and v.get("HEADING") == "120°", [text, v])
+            else:
+                text = await sub.inner_text()
+                check("compact before slower rough fix", await sub.is_visible()
+                      and "course 120°" in text and "9.7 kn" in text, text)
+            await step(1500, 3.2, 120, 25, 175)
+            warning = (await dash())[0] if expanded else await sub.inner_text()
+            check(panel + " slower rough fix reported", "±175 m" in warning, warning)
+            await step(1500, 0, None)
+
+            # Both fixes have 6 m accuracy. The second lies inside the first
+            # accuracy circle and has neither a speed nor a course of its own.
+            for jitter in (False, True):
+                if jitter:
+                    await step(3000, None, None, -5)
+                label = panel + (" 5 m jitter in 3 s" if jitter else " stopped after 3.2 m/s rough fix")
+                if expanded:
+                    text, arrow = await dash()
+                    v = await readings("#navDash .nd")
+                    check(label + " no turn", not arrow and "° right" not in text and "° left" not in text
+                          and "On course" not in text and "rough" not in text.lower()
+                          and v.get("HEADING") == "—" and v.get("CLOSING") == "—", [text, v])
+                    check(label + " speed", v.get("SPEED") == ("—" if jitter else "0.0"), v)
+                    units = await p.locator("#navDash .nd i:visible").all_inner_texts()
+                    check(label + " cruise estimate only", v.get("TIME TO GO") == "6"
+                          and sum("at 20 kn" in u.lower() for u in units) == 2, [v, units])
+                else:
+                    text = await sub.inner_text()
+                    v = await readings("#navNums .nb")
+                    check(label + " no turn or motion", await sub.is_visible()
+                          and text.startswith("Stopped" if jitter else "0.0 kn")
+                          and "course" not in text.lower() and "Steer" not in text, text)
+                    check(label + " cruise estimate only", v.get("ETA AT 20 KN") == "6 min", v)
+                await icon(label + " holds arrow without course", 120)
+
+            # From rest, three small steps clear the two 6 m accuracy circles
+            # together. The full 15 m over 6 seconds is 4.9 kn due south.
+            await step(1500, 0, None, 0)
+            for north in (-5, -10, -15):
+                await step(2000, None, None, north)
+            await icon(panel + " consecutive steps turn the arrow south", 180, "180")
+            if expanded:
+                v = await readings("#navDash .nd")
+                check("Dash measures 15 m across three steps",
+                      v.get("HEADING") == "180°" and v.get("SPEED") == "4.9", v)
+            else:
+                text = await sub.inner_text()
+                check("compact measures 15 m across three steps", await sub.is_visible()
+                      and "course 180°" in text and "4.9 kn" in text.split(" · "), text)
+
+            # Same interval and missing motion fields, now beyond both circles.
+            await step(1500, 0, None)
+            await step(3000, None, None, -18)
+            await icon(panel + " 18 m movement turns the arrow south", 180, "180")
+            if expanded:
+                text, arrow = await dash()
+                v = await readings("#navDash .nd")
+                check("Dash infers movement beyond accuracy", arrow and "° left" in text
+                      and v.get("HEADING") == "180°" and numeric(v.get("SPEED", ""))
+                      and numeric(v.get("ARRIVE", "")), [text, v])
+            else:
+                text = await sub.inner_text()
+                v = await readings("#navNums .nb")
+                check("compact infers movement beyond accuracy", await sub.is_visible()
+                      and "left" in text and "course 180°" in text and numeric(v.get("ETA", "")), [text, v])
+
+            if not expanded:
+                await end()
+                await watches(1)
+
         check("no page errors", not errors, errors)
         print(f"{passed} passed, {len(failed)} failed")
         return bool(failed)
