@@ -523,7 +523,8 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     overlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
     if (!view) return;
     avoid = [];
-    for (const node of root.querySelectorAll('.b3dBar, .b3dControls, #b3dKey, #b3dTempReason, #b3dWarning, #toast, .b3dNotes > *, .b3dFoot, #credCard')) {
+    const low = tripBox.hidden ? '.b3dBottom' : '.b3dNotes > *, .b3dFoot';   // (sideways the drift is drawn beside the panel)
+    for (const node of root.querySelectorAll('.b3dBar, .b3dControls, #b3dKey, #b3dTempReason, #b3dWarning, #toast, #credCard, ' + low)) {
       const box = node.getBoundingClientRect();
       if (box.width && box.height) avoid.push({
         left: box.left - bounds.left, right: box.right - bounds.left,
@@ -687,19 +688,30 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
       const a = view.at(x, y), b = view.at(last.x, last.y), long = Math.hypot(a.x - b.x, a.y - b.y), zoom = view.look().zoom;
       if (long > 0) view.look({zoom: Math.max(zoom, Math.min(1.95, zoom * 120 / long))});
     }
-    for (let i = 0; i < 6; i++) {
-      const q = view.at(x, y), state = view.look();
-      if (!Number.isFinite(q.x)) return;
+    // The view turns around the ground in its middle, which rises and falls as it's moved: small steps, by the ground's
+    // average way over 300 m, and the best of them is kept.
+    const reach = 300 / Math.max(grid.mx, grid.my), clamp = (v, high) => Math.max(0, Math.min(high, v));
+    let best = null, least = Infinity;
+    for (let i = 0; i < 16; i++) {
+      const state = view.look(), q = view.at(x, y);
+      if (!Number.isFinite(q.x)) break;
       const line = trip.line.filter(p => p.inside).map(p => view.at(p.x, p.y)).filter(p => Number.isFinite(p.x) && !p.out);
       const middle = (low, high, a, b, from, to) => Math.max(a - from, Math.min(b - to, (a + b - low - high) / 2));   // the whole in the middle, the boat always inside
-      const dx = middle(Math.min(q.x - 16, ...line.map(p => p.x)), Math.max(q.x + 16, ...line.map(p => p.x)), left + 10, width - 10, q.x - 16, q.x + 16);
-      const dy = middle(q.y - 94, Math.max(q.y + 8, ...line.map(p => p.y)), top + 6, bottom - 6, q.y - 94, q.y + 8);
-      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-      const step = 40 / Math.max(grid.mx, grid.my), move = (a, b) => { view.look({x: state.x + a, y: state.y + b}); const p = view.at(x, y); return {x: (p.x - q.x) / step, y: (p.y - q.y) / step}; };
-      const a = move(state.x > grid.w / 2 ? -step : step, 0), b = move(0, state.y > grid.h / 2 ? -step : step), u = state.x > grid.w / 2 ? -1 : 1, v = state.y > grid.h / 2 ? -1 : 1, det = a.x * b.y - b.x * a.y;
-      if (!Number.isFinite(det) || Math.abs(det) < 1e-9) { view.look(state); return; }
-      view.look({x: state.x + u * (dx * b.y - dy * b.x) / det, y: state.y + v * (dy * a.x - dx * a.y) / det});
+      const dx = middle(Math.min(q.x - 16, ...line.map(p => p.x)), Math.max(q.x + 16, ...line.map(p => p.x)), left + 14, width - 14, q.x - 16, q.x + 16);
+      const dy = middle(q.y - 94, Math.max(q.y + 8, ...line.map(p => p.y)), top + 6, bottom - 6, q.y - 94, q.y + 8), off = Math.hypot(dx, dy);
+      if (off < least) { least = off; best = state; }
+      if (off < 2) break;
+      const slope = (a, b) => {
+        const from = {x: clamp(state.x - a, grid.w - 1), y: clamp(state.y - b, grid.h - 1)}, to = {x: clamp(state.x + a, grid.w - 1), y: clamp(state.y + b, grid.h - 1)}, far = to.x - from.x + to.y - from.y;
+        view.look(from); const p = view.at(x, y);
+        view.look(to); const r = view.at(x, y);
+        return {x: (r.x - p.x) / far, y: (r.y - p.y) / far};
+      };
+      const a = slope(reach, 0), b = slope(0, reach), det = a.x * b.y - b.x * a.y;
+      if (!Number.isFinite(det) || Math.abs(det) < 1e-9) break;
+      view.look({x: state.x + .7 * (dx * b.y - dy * b.x) / det, y: state.y + .7 * (dy * a.x - dx * a.y) / det});
     }
+    if (best) view.look(best);
   }
 
   function showTrip() {

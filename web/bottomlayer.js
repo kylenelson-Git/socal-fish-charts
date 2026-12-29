@@ -457,7 +457,7 @@ function strokes(overlay) {
   const ownStem = path('#fff', 2), ownDot = path('#fff', 11), ownHeart = path('#ff4f8f', 8);
   const highStem = path('#ffd76a', 2), highDot = path('#ffd76a', 6);
   arrow.setAttribute('class', 'b3dArrow');
-  const fan = path('none', 0), wakeEdge = path('#0a1a22', 7), wake = path('#fff', 3.5), aheadEdge = path('#0a1a22', 8), ahead = path('#ffd23f', 4.5, '9 6');
+  const fan = path('#fff', 1), wakeEdge = path('#0a1a22', 7), wake = path('#fff', 3.5), aheadEdge = path('#0a1a22', 8), ahead = path('#ffd23f', 4.5, '9 6');
   const closed = path('#ff3b30', 6), tickEdge = path('#0a1a22', 15), tick = path('#ffd23f', 10), mastEdge = path('#0a1a22', 5), mast = path('#fff', 2.2, '4 3');
   const ring = path('#fff', 2.5), boat = path('#fff', 2.5);
   const course = { fan, wakeEdge, wake, aheadEdge, ahead, closed, tickEdge, tick, mastEdge, mast, ring, boat };
@@ -467,7 +467,8 @@ function strokes(overlay) {
     if (name !== 'ahead' && name !== 'mast') course[name].setAttribute('stroke-linecap', 'round');
   }
   fan.setAttribute('fill', '#ffe08a');
-  fan.setAttribute('opacity', '.28');
+  fan.setAttribute('fill-opacity', '.28');
+  fan.setAttribute('stroke-opacity', '.7');
   for (const node of [arrowEdge, arrow, ownDot, ownHeart, highDot]) {
     node.setAttribute('stroke-linecap', 'round');
     node.setAttribute('stroke-linejoin', 'round');
@@ -708,7 +709,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       let shown = false, place = null;
       if (trip) {
         place = seen(trip.at);
-        shown = !!place && visible(place);
+        shown = !!place && !place.out && Number.isFinite(place.x);   // the boat is on the water: a hill in front of the ground under it doesn't hide it
         const around = trip.fan.map(seen).filter(q => q && Number.isFinite(q.x));
         d.fan = around.length > 3 && around.length === trip.fan.length ? 'M' + around.map(xy).join('L') + 'Z' : '';
         const mark = shown && { left: place.x - 16, right: place.x + 16, top: place.y - 92, bottom: place.y + 7 };
@@ -737,7 +738,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
         if (shown) {
           const top = place.y - 74;
           d.mast = d.mastEdge = `M${xy(place)}V${(top + 12).toFixed(1)}`;
-          d.ring = `M${(place.x - 9).toFixed(1)} ${place.y.toFixed(1)}a9 5 0 1 0 18 0a9 5 0 1 0 -18 0`;
+          if (!place.hidden) d.ring = `M${(place.x - 9).toFixed(1)} ${place.y.toFixed(1)}a9 5 0 1 0 18 0a9 5 0 1 0 -18 0`;
           let turn = null;
           if (trip.heading != null) {   // the way it moves, as it looks over this ground
             const a = trip.heading * Math.PI / 180, far = 60 / grid.mx, feet = trip.at.feet ?? 0;
@@ -751,7 +752,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       } else for (const item of ticks) show(labels, item, null);
       for (const name of ['fan', 'wakeEdge', 'wake', 'aheadEdge', 'ahead', 'closed', 'tickEdge', 'tick', 'mastEdge', 'mast', 'ring', 'boat']) {
         paths[name].setAttribute('d', d[name] || '');
-        if (name !== 'fan') paths[name].setAttribute('opacity', trip?.still && !['mastEdge', 'mast', 'ring', 'boat'].includes(name) ? '.45' : '1');
+        paths[name].setAttribute('opacity', trip?.still && !['mastEdge', 'mast', 'ring', 'boat'].includes(name) ? '.45' : '1');
       }
       return shown ? { x: place.x, y: place.y } : null;
     }

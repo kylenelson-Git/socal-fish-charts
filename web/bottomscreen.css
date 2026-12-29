@@ -159,7 +159,7 @@
   .b3dBottom { width: min(100%, 900px); }
   .b3dNotes { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: end; }   /* (to the left: the pin stands in the middle) */
   #b3dScreen .b3dControls button { padding-inline: 8px; }
-  #b3dFacts:has(> #b3dTrip:not([hidden])) { width: min(50%, 420px); }
+  #b3dFacts:has(> #b3dTrip:not([hidden])) { width: min(50%, 420px); order: -1; }   /* (always on the left: the drift is drawn beside it) */
   #b3dAlong { height: 44px; }
 }
 @media (max-height: 480px) and (max-width: 710px) {

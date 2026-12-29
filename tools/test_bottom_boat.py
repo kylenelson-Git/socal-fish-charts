@@ -1,7 +1,7 @@
 """The boat live in the 3-D view (spec: "Better maps than the rivals", part 5, "The boat live in 3-D", Kyle, Dec 29, 2026): the boat over its own place on the bottom,
 the drift planner's own line on the ground, what comes next in words and as a depth profile, and what's said when something is missing. Every boat and bottom here is invented.
     python3 tools/run_gate.py --only test_bottom_boat.py"""
-import json, math, re
+import json, math, re, time
 from contextlib import asynccontextmanager
 import test_bottom_screen as T
 import test_drift_planner as P
@@ -134,16 +134,25 @@ async def light(browser, base):
         await drawn(page); await page.evaluate("() => { const v = trial.view, skin = v.skin, at = v.at; trial.n = trial.asked.length; trial.skins = 0; trial.steps = 0; v.skin = i => { trial.skins++; return skin(i); }; new MutationObserver(l => trial.steps++).observe(document.querySelector('#b3dOverlay .b3dMast'), {attributes: true, attributeFilter: ['d']}); }")
         for k in range(12): await page.evaluate("o => { Object.assign(trial, o); }", {"boat": boat(0, -3 * k), "drift": drift(0, -3 * k)}); await page.wait_for_timeout(250)
         r = await page.evaluate("[trial.asked.length - trial.n, trial.skins, trial.steps]"); assert r[:2] == [0, 0] and 2 <= r[2] <= 5, r
-        # the time a frame takes with the boat and the whole line on it
-        ms = await page.evaluate("""async () => { const at = []; for (let k = 0; k < 30; k++) { trial.view.look({turn: k * 3}); const t = performance.now(); await new Promise(r => requestAnimationFrame(r)); at.push(performance.now() - t); }
-            const v = trial.view, o = trial.o; const t = performance.now(); for (let k = 0; k < 200; k++) v.at(300 + k, 300); return (performance.now() - t) / 200; }"""); print("AT", round(ms, 4), "ms a point", flush=True); assert ms < .08, ms
+        # the time the boat, its line and the plates add to a drawing, by this computer's clock (the page's own stands still)
+        async def cost():
+            t = time.monotonic(); await page.evaluate("() => { const steer = trial.steer, a = {width: 390, height: 844, avoid: [], current: true, still: false}; for (let k = 0; k < 100; k++) { trial.view.look({turn: k * 3}); steer.render(a); } }"); return (time.monotonic() - t) * 10
+        await page.evaluate("() => { trial.steer = trial.mounted; }"); whole = min([await cost() for _ in range(3)]); await page.evaluate("trial.steer.steer(null, null); 0"); bare = min([await cost() for _ in range(3)])
+        print(f"AT {whole:.1f} ms a drawing with the boat, {bare:.1f} without", flush=True); assert whole - bare < 4, (whole, bare)
 
 
+ROUGH = "(dx, dy) => 1450 - 420 * Math.exp(-((dx - 250) ** 2 + (dy + 120) ** 2) / 2 / 260 ** 2) - 300 * Math.exp(-((dx + 700) ** 2 + (dy - 600) ** 2) / 2 / 300 ** 2) + 40 * Math.sin(dx / 60) * Math.cos(dy / 45)"
 # the boat's mark, its mast and the ground under it, against every panel
 COVERED = """() => { const box = e => e.getBoundingClientRect(), hit = (a, b) => a.left < b.right - .5 && b.left < a.right - .5 && a.top < b.bottom - .5 && b.top < a.bottom - .5, plates = [...document.querySelectorAll('.b3dBar, .b3dControls, #b3dWarning, .b3dNotes > :not([hidden]), .b3dFoot')].map(box);
     const m = document.querySelector('#b3dOverlay .b3dMast').getAttribute('d').match(/M([-\\d.]+) ([-\\d.]+)V([-\\d.]+)/); if (!m) return 'no boat';
     const mast = {left: +m[1] - 12, right: +m[1] + 12, top: +m[3] - 25, bottom: +m[2]}; return plates.some(b => hit(mast, b)) && ['the boat is covered', mast, plates.map(b => [b.left, b.top, b.right, b.bottom].map(Math.round))]; }"""
 async def fits(browser, base):
+    # over steep and broken ground, wherever the boat is on it, the view opens with the boat clear of every panel, and the button brings it back there
+    for size in ((844, 390), (390, 844), (320, 568)):
+        for dx, dy in ((0, 0), (-500, 250), (420, -300)):
+            async with opened(browser, base, ROUGH, viewport=size, atBoat=True, boat=boat(dx, dy), drift=drift(dx, dy, .3, -.3)) as page:
+                await drawn(page); await page.wait_for_timeout(300); assert not (c := await page.evaluate(COVERED)), (size, dx, dy, c)
+                for turn in (0, 120, 250): await page.evaluate("t => { trial.view.look({turn: t, x: 60, y: 60}); }", turn); await page.wait_for_timeout(400); await click(page, "#b3dBoat"); await page.wait_for_timeout(300); c = await page.evaluate(COVERED); assert not c, (size, dx, dy, turn, c)
     red = "The boat enters Trial Rock State Marine Reserve in about 6 min: No fishing of any kind is allowed in this area at any time of the year."
     for size in ((320, 568), (375, 667), (390, 844), (844, 390)):
         for how in ({}, {"red": [red], "notes": [red]}):
@@ -155,6 +164,9 @@ async def fits(browser, base):
                     const free = box(document.querySelector('.b3dBottom')).top - box(document.querySelector('.b3dTop')).bottom; if (innerHeight > 500 && free < innerHeight * (document.querySelector('#b3dTripRed').textContent ? .2 : .25)) out.push(['little of the bottom left', free]);
                     return out; }""")
                 bad += [c] if (c := await page.evaluate(COVERED)) else []; assert not bad, (size, list(how), bad)
+                if size[1] < 500:   # sideways: the panel on the left, also beside the button that brings the boat back
+                    await page.evaluate("trial.view.look({x: 100, y: 100})"); await page.wait_for_timeout(1300); assert await page.locator("#b3dBoat").is_visible() and await page.evaluate("document.querySelector('#b3dFacts').getBoundingClientRect().left") < 12
+                    await page.locator("#b3dBoat").click(); await page.wait_for_timeout(500); assert not (c := await page.evaluate(COVERED)), c
                 if size[1] > 500 and not how: assert len(await page.evaluate(LABELS, "b3dTick")) == 3, (size, "all three marks of a short line are in view")
 
 
