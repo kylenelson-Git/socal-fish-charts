@@ -19,10 +19,14 @@ def release(f, n):
     """One of the app's files as release n would have it: its own numbers, and a mark that says which release it is from."""
     t = read(f)
     if f == 'sw.js': t = re.sub(r'^const SUMS = \{.*\};$', 'const SUMS = {};', t, flags=re.M)   # (the packed code can carry the real files' checksums; these files are marked)
+    if f == 'sw.js': t = SEEN + t   # (open_ asks it whether a page's opening ever reached the app's worker)
     if f == 'sw.js': return re.sub(r"const APP = '[\d.]+'", f"const APP = '0.{n}.0'", re.sub(r'sfc-shell-v\d+', f'sfc-shell-v{n}', t)).replace('CALM = 8000', 'CALM = 1500').encode()   # (the check that waits for a quiet moment waits less here)
     if f == 'app.js':   # (the app registers its worker only over https; this server has none)
         t, a = re.subn(r"""(\bVERSION ?= ?["'])[\d.]+""", rf'\g<1>0.{n}.0', t, count=1); t, b = re.subn(r"""location\.protocol ?=== ?["']https:["']""", 'true', t); assert a and b, (a, b)
     return (t + (f'<!--REL:{n}-->' if f.endswith('.html') else f'\n/*REL:{n}*/')).encode()
+
+
+SEEN = "self.__opened = []; self.addEventListener('fetch', e => { if (e.request.mode === 'navigate') self.__opened.push(Date.now()); });\n"
 
 
 class Site:
@@ -85,7 +89,7 @@ async def main():
             end = time.time() + s
             while time.time() < end:
                 try:
-                    if await pg.evaluate(js): return True
+                    if await asyncio.wait_for(pg.evaluate(js), max(1, end - time.time())): return True   # (a page that never opened answers nothing at all)
                 except Exception: pass   # (a reload in between)
                 await asyncio.sleep(.15)
             return False
@@ -93,11 +97,19 @@ async def main():
             s = Site(); ctx = await b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
             await ctx.add_init_script("try { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.tipsSeen', '1'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', JSON.stringify({ port: 0 })); } catch (e) {}")
             return s, ctx
-        async def open_(s, ctx, ready=20):
+        # Chrome now and then loses an opening that starts in the very moment a new worker takes over from the old one (about 1 in 300 on a busy machine, Dec 28, 2026): it asks neither the
+        # server nor any worker, and the page stays empty for good. Only that is opened once more. An opening a worker was asked for and didn't answer is the app's fault, and fails.
+        async def never_asked(ctx, at):
+            try: return bool(ctx.service_workers) and not any([await asyncio.wait_for(w.evaluate("at => self.__opened.some(t => t >= at)", at), 8) for w in ctx.service_workers])
+            except Exception: return False   # (can't tell: it counts as the app's)
+        async def open_(s, ctx, ready=20, again=True):
             pg = await ctx.new_page(); pg.errs = []; pg.navs = []
             pg.on('pageerror', lambda e: pg.errs.append(str(e)[:200])); pg.on('domcontentloaded', lambda f: pg.navs.append(1))
+            at = int(time.time() * 1000) - 50
             try: await pg.goto(s.base, wait_until='commit', timeout=15000)
-            except Exception as e: pg.errs.append(str(e)[:100])
+            except Exception as e:
+                pg.errs.append(str(e)[:100])
+                if again and 'Timeout' in str(e) and await never_asked(ctx, at): print("NOTE the test's browser lost an opening: no worker was ever asked for the page. Opened again.", flush=True); await asyncio.wait_for(pg.close(), 20); return await open_(s, ctx, ready, False)
             pg.up = await until(pg, READY, ready) if ready else None
             return pg
         async def used():   # a phone that has opened release 900 and has it whole
@@ -196,7 +208,7 @@ async def main():
         check("o7_the_version_in_sw_js_is_the_version_in_app_js", a and a.group(1) == v.group(1), [a and a.group(1), v.group(1)])
         async def part(k):
             t = time.time()
-            try: await parts[k]()
+            try: await asyncio.wait_for(parts[k](), 400)   # (a page that never opened answers nothing: said here, not by the runner's limit)
             except Exception as e: check(f"{k}_ran_to_the_end", False, f"{type(e).__name__}: {str(e)[:300]}")
             print(f"  ({k}: {time.time() - t:.0f} s)", flush=True)
         for ks in (('update', 'repair'), ('page',), ('data',), ('first', 'iphone')): await asyncio.gather(*[part(k) for k in ks if not ONLY or k in ONLY])   # (each phone has its own server; the two with nothing timed run side by side)
