@@ -701,7 +701,7 @@ class Bottom3D(unittest.TestCase):
             return upload.call(this,target,data,...args);
           };
           start(o);
-          const axis=Array.from({length:708},(_,i)=>Math.round(i*767/707));
+          const axis=Array.from({length:633},(_,i)=>Math.round(i*767/632));
           const even=vertices.length===axis.length**2*3 && axis.every((y,j)=>
             axis.every((x,i)=>vertices[3*(j*axis.length+i)]===x &&
               vertices[3*(j*axis.length+i)+1]===y));
