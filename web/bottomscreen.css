@@ -155,7 +155,9 @@
 /* Keep the projected place visible between notices on short screens. */
 @media (max-width: 359px) {
   #b3dTitle { font-size: 15px; }
-  .b3dControls button:not(#b3dNorth) { padding-inline: 8px; font-size: 14px; white-space: nowrap; }
+  .b3dControls { gap: 4px; }
+  .b3dControls button:not(#b3dNorth) { padding-inline: 6px; font-size: 14px; letter-spacing: -.2px; white-space: nowrap; }
+  #b3dKinds { gap: 8px; font-size: 12px; letter-spacing: -.2px; }
   #b3dFlow { font-size: 13px; letter-spacing: -.15px; }
   .b3dBar { column-gap: 3px; }
   #b3dScale, .b3dFoot { font-size: 12px; }
