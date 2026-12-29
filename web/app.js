@@ -1623,7 +1623,9 @@ const Safety = (() => {
     return {older,complete:part?false:reply?.complete??(dated||undefined),current:dated&&!part,seen:Math.max(finite(seen)?seen:0,asOf??0)};
   }
   // The newest list seen, from a phone that didn't keep it yet: no older than its newest warning.
-  const seenFrom=(saved,list,now)=>finite(saved)&&saved<=now+24*H?saved:Math.max(0,...list.map(a=>a.issued).filter(t=>finite(t)&&t<=now));
+  const seenFrom=(saved,list,now)=>list.reduce((seen,a)=>
+    finite(a.issued)&&a.issued<=now ? Math.max(seen,a.issued) : seen,
+    finite(saved)&&saved<=now+24*H ? saved : 0);
   // Reconcile the supplied active snapshot as a set. Never link by event name.
   function reconcile(features,prior,now,knownZone,options={}) {
     // A delta alone cannot establish that unrelated events have ended.
@@ -7506,10 +7508,12 @@ async function checkAlerts(retry) {
     // keep new hazards and their list time, without letting omissions clear older warnings.
     const authoritative = online && navigator.onLine !== false && signal === alertSignal &&
       (checkedSignal === signal || (current && complete));
+    // A restart loses the signal history. Even on the same connection an undated
+    // omission cannot clear a saved hazard. Still reconcile explicit revisions.
+    const listComplete = authoritative && (current || (!partialAlerts && !ALERTS.length)) ? complete : false;
     const result = Safety.reconcile(j?.features, authoritative ? ALERTS : [], now, z=>Object.hasOwn(MZ,z),
-      {history:alertHistory, complete:authoritative ? complete : false, started, current:authoritative && current});
+      {history:alertHistory, complete:listComplete, started, current:authoritative && current});
     alertApplied = request;
-    alertSeen = seen;
     if (authoritative) {
       alertHistory=result.history;
       partialAlerts=result.partial;
@@ -7523,6 +7527,8 @@ async function checkAlerts(retry) {
       partialAlerts = true;
       alertDamage ||= result.damaged;
     }
+    // A new bulletin can itself be more recent than the last dated list.
+    alertSeen = Safety.seenFrom(seen, ALERTS, now);
     store.set('alerts',{schema:2,at:alertsAt,list:ALERTS,damaged:alertDamage,history:alertHistory,partial:partialAlerts,seen:alertSeen});
     alertsFailed=false;
   } catch(e) {
@@ -13404,7 +13410,9 @@ function refreshRadarAge() {
   if (laDay(new Date()) !== shelfDay) { shelfDay = laDay(new Date()); shelfUI(); wbUI(); }   // midnight: an open row of days starts from the new day
   refreshPlanWarnings();
   const change = ALERTS.map(a=>[endUnverified(a,Date.now()),warningOld(a,Date.now()),a.onset>Date.now()+60e3]);   // (the last: a warning that has started stops saying "from")
-  const state = JSON.stringify([alertSignal, checkedSignal, warnUnchecked(), change]);
+  // A manual check can succeed between age ticks, just before the phone sleeps.
+  // Repaint on wake even if the previous tick also saw an unchecked feed.
+  const state = JSON.stringify([alertSignal, checkedSignal, alertsAt, alertApplied, warnUnchecked(), change]);
   if (state!==displayedAlertState) {
     displayedAlertState=state;
     renderAlerts();

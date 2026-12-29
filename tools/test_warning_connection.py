@@ -85,9 +85,13 @@ async def connection(ctx):
     await p.evaluate("net.status.alerts=0; w.loadAlerts(true)")
     await p.clock.run_for(400)
     await sim.expect(p, "failed even though phone says online", "w.failed && /couldn’t be checked/.test(card())")
+    # Force an age tick on the failure. Then the phone sleeps immediately after a
+    # successful manual check, before another tick can see that success.
+    await p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     await p.evaluate("net.status.alerts=200; w.loadAlerts(true)")
     await p.clock.run_for(500)
     await sim.expect(p, "good again", "/No marine warnings/.test(card())")
+    await p.evaluate("net.hold=['alerts']")
     await p.clock.set_system_time(sim.NOW + dt.timedelta(minutes=35))
     await p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     await p.clock.run_for(500)
@@ -158,6 +162,40 @@ async def late(ctx):
     await sim.expect(p, "newer complete snapshot can clear it", "/No marine warnings/.test(card())")
 
 
+async def reopen(ctx):
+    # A late bulletin lands after signal loss. The next page gets only an undated empty list.
+    p = await phone(ctx)
+    await p.evaluate("net.hold=['alerts'];net.event='Gale Warning';void w.loadAlerts(true)")
+    await sim.until(p, "net.held.length===1")
+    await p.evaluate("connect(false);net.release()")
+    await sim.until(p, "read('alerts').partial && read('alerts').list.some(a=>a.event==='Gale Warning')")
+    await p.close()
+    p = await phone(ctx, """
+        window.normalFetch=window.fetch;
+        window.fetch=(url,...args)=>String(url).includes('/alerts/') ? Promise.resolve(new Response(
+            JSON.stringify({type:'FeatureCollection', features:[]}))) : normalFetch(url,...args);
+    """)
+    await sim.expect(p, "reopening with an undated list keeps a saved gale",
+                     """read('alerts').list.some(a=>a.event==='Gale Warning') &&
+                     /Gale Warning/i.test(document.querySelector('#hpage [data-card=warn]').textContent) &&
+                     !/No marine warnings/.test(card())""")
+    await p.clock.fast_forward(60000)
+    await p.evaluate("window.fetch=normalFetch;void w.loadAlerts(true)")
+    await p.clock.run_for(500)
+    await sim.expect(p, "a fresh complete list after reopening can clear the gale",
+                     "!read('alerts').partial && !read('alerts').list.length && /No marine warnings/.test(card())")
+    await p.evaluate("net.event='Gale Warning';void w.loadAlerts(true)")
+    await sim.until(p, "read('alerts').list.some(a=>a.event==='Gale Warning')")
+    await p.evaluate("""async () => {
+        window.fetch = () => Promise.resolve(new Response(JSON.stringify({type:'FeatureCollection',features:[]})));
+        try { await w.loadAlerts(true); } finally { window.fetch=normalFetch; }
+    }""")
+    await p.clock.run_for(500)
+    await sim.expect(p, "undated omission on the same connection still keeps a gale",
+                     """read('alerts').list.some(a=>a.event==='Gale Warning') &&
+                     /Gale Warning/i.test(document.querySelector('#hpage [data-card=warn]').textContent)""")
+
+
 async def mexico(ctx):
     p = await phone(ctx, "localStorage.setItem('sfc.state',JSON.stringify({port:12}));")
     await p.evaluate("connect(false)")
@@ -201,7 +239,7 @@ async def waves(ctx):
 async def main():
     async with async_playwright() as pw:
         b = await pw.chromium.launch()
-        for case in (connection, poll, active, late, mexico, waves):
+        for case in (connection, poll, active, late, reopen, mexico, waves):
             ctx = await b.new_context(service_workers="block",timezone_id="America/Los_Angeles",
                                       viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
             await ctx.route("**/*", sim.route)
