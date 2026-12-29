@@ -37,7 +37,7 @@ async def shot(pg, selector, name):
         await pg.screenshot(path=str(Path(SHOTS) / (name + ".png")))
 
 
-async def open_trip(b, isolated=False, now=NOW, turns=None):
+async def open_trip(b, isolated=False, now=NOW, turns=None, one_ground=False):
     ctx = await b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True,
                               has_touch=True, device_scale_factor=2 if SHOTS else 1, timezone_id="America/Los_Angeles")
     pg = await ctx.new_page()
@@ -49,6 +49,17 @@ async def open_trip(b, isolated=False, now=NOW, turns=None):
     await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(
         json=gale_at(now), headers={"Access-Control-Allow-Origin": "*"}))
     marks = []
+    if one_ground:
+        async def only_sand(route):
+            reply = await route.fetch()
+            data = await reply.json()
+            if "grounds" in data:
+                data["grounds"] = [g for g in data["grounds"] if g["n"] == "Off Mission Beach"]
+            else:
+                data["spots"] = []
+            await route.fulfill(response=reply, json=data)
+        await pg.route("**/data/grounds.json*", only_sand)
+        await pg.route("**/data/spots.json*", only_sand)
     if isolated:
         async def only_43(route):
             response = await route.fetch()
@@ -201,6 +212,35 @@ async def whole_minutes(b):
     await pg.context.close()
 
 
+async def return_tide(b):
+    # Sunset at 19:19:35, plus 13m07s home, gives 19:33. Whether typed or
+    # estimated, that leaves 19:19 as the last whole minute at the stop.
+    pg = await open_trip(b, turns=[(15, 0, False), (21, 6, True)], one_ground=True)
+    await pg.evaluate("""Object.defineProperty(navigator, 'share', {
+        value: async ({text}) => { window.tripText = text }
+    })""")
+    await plan_form(pg)
+    await pg.select_option("#planFish", "Halibut")
+    await pg.select_option("#planRange", "5")
+    await pg.fill("#planSpeed", "6")
+    await pg.locator("#planSpeed").blur()
+    plan = await run(pg, pg.locator("#planDays [data-day]").first.click())
+    assert len(plan["spots"]) == 1 and 1.311 < plan["spots"][0]["nm"] < 1.313, [s["n"] for s in plan["spots"]]
+    for manual in (False, True):
+        if manual:
+            await plan_form(pg)
+            await run(pg, pg.fill("#backTime", "19:33"))
+        assert (await pg.locator(".tripTimes b").all_text_contents())[-1] == "7:33 PM"
+        await pg.evaluate("window.tripText = null")
+        await pg.locator("#planShare").evaluate("el => el.click()")
+        await pg.wait_for_function("() => !!window.tripText")
+        views = [await pg.locator("#planOut .plantide").text_content(),
+                 await pg.locator("#planOut [data-row=tides]").text_content(), await pg.evaluate("window.tripText")]
+        check(("typed" if manual else "estimated") + " return allows the run home in all three views",
+              all("Moving water 4:12 PM–7:19 PM" in v for v in views))
+    await pg.context.close()
+
+
 async def late_trip(b):
     # 6:54 pm Pacific. Four alternatives, the farthest 11.1467 nm away at 6 kn.
     pg = await open_trip(b, now=NOW + dt.timedelta(hours=8, minutes=54))
@@ -247,6 +287,7 @@ async def main():
         await offshore_dawn(b)
         await arrival_tides(b)
         await whole_minutes(b)
+        await return_tide(b)
         await late_trip(b)
         pg = await open_trip(b)
         await plan_form(pg); await pg.select_option("#planFish", "Halibut")

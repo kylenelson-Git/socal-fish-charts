@@ -6376,12 +6376,12 @@ async function makePlan(id, speedEdit) {
   // Best bet looks for island or mainland fishing unless the user requests open water.
   // A specific target still has to pass all its habitat, depth, closure and range checks.
   const coast = !searchOffshore && (fishSel === 'best' || fishSel === 'Halibut' || bayOnly);
-  const evidence = planEvidence(port, Date.now(), bayOnly);
+  const initialEvidence = planEvidence(port, Date.now(), bayOnly);
   S.planFish = fishSel; S.planRange = range; save();
   // A boat speed edit can finish after Pacific midnight. Keep the dated card
   // available to planDaysUI and warning updates while the new calculation waits.
   // Once departure day has passed, rebuilding would silently pick another day.
-  const keepTrip = speedEdit && lastPlan?.port === port && lastPlan.dayStr === planDay && planDay <= evidence.today;
+  const keepTrip = speedEdit && lastPlan?.port === port && lastPlan.dayStr === planDay && planDay <= initialEvidence.today;
   const stopRefresh = () => {
     if (id !== planRevision || port !== departurePort()) return true;
     if (!keepTrip || planDay >= laDay(new Date())) return false;
@@ -6399,20 +6399,11 @@ async function makePlan(id, speedEdit) {
   if (!ZONES) await loadZones(); if (!ROCK) await loadRock(); if (!GROUNDS) await loadGrounds(); try { await loadKelp(); await kelpWarm(); } catch (e) { /* no kelp map: no kelp beds */ }   // v0.20.0: zone shapes for advisories; the bay boxes for the same-bay rule
   if (!MPAS) await loadMpa(true);   // v0.18.4: the same loader as the map's; if it fails, the plan says its spots aren't checked
   if (stopRefresh()) return;
-  const today = evidence.today;
-  if (!planDay) planDay = dayAdd(today, 1);
+  if (!planDay) planDay = dayAdd(initialEvidence.today, 1);
   planDaysUI();
   if(id!==planRevision)return;
   const requestedDay=planDay;
-  const day = dayNoon(planDay), ahead = Math.round((day - dayNoon(today)) / 864e5), isToday = ahead === 0;   // the day picked in "Plan for"
-  const sn = sunTimes(day, port.lat, port.lon), sun = { dawn: +sn.dawn, rise: +sn.rise, set: +sn.set, dusk: +sn.dusk };
-  // The day the trip ends, when it isn't the day it starts: a return time already past at the start, a departure after dark with no return time, or a slow run home past midnight.
-  const typedBack = $('#backTime').value, homeRun = range / (S.speed || 20) * 36e5, afterDark = isToday && Date.now() >= sun.set;
-  let tripEnd = typedBack ? laInputMs(planDay + 'T' + typedBack) : afterDark ? sun.rise + 864e5 + homeRun : sun.set + homeRun;
-  if (typedBack && tripEnd <= (isToday ? Date.now() : sun.dawn - homeRun)) tripEnd += 864e5;
-  let endDay = Number.isFinite(tripEnd) && laDay(new Date(tripEnd)) > planDay ? dayNoon(laDay(new Date(tripEnd))) : null;
-  const lightFrom = isToday ? Math.max(sun.rise, Date.now()) : sun.rise;   // Keep candidate ranking independent of the selected run.
-  planCurT = !isToday ? sun.rise + 2 * 36e5 : 0;   // currents for a later day: forecast for two hours after sunrise
+  const day = dayNoon(requestedDay);
   let f = await planForecast(port);
   if (!W || !(Date.now() - Date.parse(W.built) < 3 * 36e5) && !(Date.now() - windOkAt < 6e5)) await Promise.race([loadWind(), new Promise(done => setTimeout(done, 8000))]);   // every stop's forecast: asked for again when it's missing or over 3 hours old, as the harbor's is, but not within 10 minutes of a check that reached it
   if (stopRefresh()) return;
@@ -6420,6 +6411,20 @@ async function makePlan(id, speedEdit) {
   try { ev = await tideEvents(st.id, +day); } catch (e) { /* no tide table saved yet */ }
   f = fcSaved(forecastKey(port)) || f;   // (a newer one can have come in during these waits)
   if (stopRefresh()) return;
+  // A future trip can become today's while the chart, forecast or tide table loads.
+  // Set the warning window from the same Pacific day as the departure, without
+  // asking for the data again or changing the ranking cutoff on ordinary waits.
+  const now = Date.now(), today = laDay(new Date(now));
+  const evidence = today === initialEvidence.today ? initialEvidence : planEvidence(port, now, bayOnly);
+  const ahead = Math.round((day - dayNoon(today)) / 864e5), isToday = ahead === 0;   // the day picked in "Plan for"
+  const sn = sunTimes(day, port.lat, port.lon), sun = { dawn: +sn.dawn, rise: +sn.rise, set: +sn.set, dusk: +sn.dusk };
+  // The day the trip ends, when it isn't the day it starts: a return time already past at the start, a departure after dark with no return time, or a slow run home past midnight.
+  const typedBack = $('#backTime').value, homeRun = range / (S.speed || 20) * 36e5, afterDark = isToday && now >= sun.set;
+  let tripEnd = typedBack ? laInputMs(planDay + 'T' + typedBack) : afterDark ? sun.rise + 864e5 + homeRun : sun.set + homeRun;
+  if (typedBack && tripEnd <= (isToday ? now : sun.dawn - homeRun)) tripEnd += 864e5;
+  let endDay = Number.isFinite(tripEnd) && laDay(new Date(tripEnd)) > planDay ? dayNoon(laDay(new Date(tripEnd))) : null;
+  const lightFrom = isToday ? Math.max(sun.rise, now) : sun.rise;   // Keep candidate ranking independent of the selected run.
+  planCurT = !isToday ? sun.rise + 2 * 36e5 : 0;   // currents for a later day: forecast for two hours after sunrise
   const waterAt = { n: waterN, look: tempsLook(), blend: tempsBlend() };   // the water this plan is ranked on
   const harbor = L.latLng(port.lat, port.lon), tNow = planFix && planFix.t != null ? (la, lo) => { const o = (planFix.tAt || []).find(z => nmBetween(L.latLng(z[0], z[1]), L.latLng(la, lo)) <= z[2]); return o ? o[3] : planFix.t; } : (NOWD && NOWD.temp) || temp, brk = (NOWD && NOWD.brk) || D.brk;
   // water color for the rules (mg/m³ or null): tests pin it (chl everywhere, chlAt by place, noChl for none); the color-break lines are the pipeline's (data/app.json chl.cbrk)
@@ -6525,7 +6530,7 @@ async function makePlan(id, speedEdit) {
   let firstStop = spots[0];
   hasMark = spots.some(s => s.mine);   // kept even if the season rule below clears the stops: the start was still worked out from them
   if (firstStop) firstStop.inBay = planInBay(firstStop);
-  const now = Date.now(), speed = S.speed || 20;
+  const speed = S.speed || 20;
   const from = planStart(sun, firstStop, speed, isToday, now);
   const entry = $('#backTime').value;
   const radius = Math.max(0, ...spots.map(s => s.nm));   // alternatives from port
@@ -6611,7 +6616,7 @@ async function makePlan(id, speedEdit) {
   const firstDawn = firstLightAtStop(sun, firstStop);
   const atFirstLight = firstDawn != null && arrival >= firstDawn && arrival - firstDawn < 60000;
   // Use the same stop for the leg home. Estimates and warnings still cover all alternatives.
-  const fishUntil = entry && travel.trip ? Math.min(sun.dusk, back - firstRun) : sun.dusk;
+  const fishUntil = travel.trip ? Math.min(sun.dusk, back - firstRun) : sun.dusk;
   renderPlan({ firstDawn, atFirstLight, hasMark, entry, gea, season, skipped, searchOffshore, travel, conflictingPeriods, fresh, coverage, miss, baitLine, all, port, harborWx, currentNote, speed, waterAt, radarState: radarSignature(), day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, fleetNote: fleetStatus(evidence, bayOnly), bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, Math.max(sun.dawn, from), fishUntil, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null, arrival, firstDawn) });
 }
 // v0.32.2 (Kyle, Dec 12: "Bait stop line only to fish for mackerel or live squid if it's around"; CFG.planBait): one line, two cases, else none.
@@ -6924,7 +6929,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   const placeHtml = (x, i) => {
     const w = x.wx, notesAt = [inGroundfishArea(x.ll) ? 'Groundfish Exclusion Area' : '', reserveNote(x).trim().replace(/^\(/, '').replace(/\)$/, '').replace(/\) \(/g, ' · ')].filter(Boolean);
     const worse = w && (w.rough || !P.harborWx || Math.round(w.hi) > (top.hi ?? -1) || (w.seas != null && Math.round(w.seas) > (top.ft ?? -1)));   // higher than the box at the top says: bold
-    return `<li><div class="planplace"><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span></div>` +
+    return `<li><div class="planplace"><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm, P.speed)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span></div>` +
       notesAt.map(n => `<div class="plannote">${alertIc} ${esc(n[0].toUpperCase() + n.slice(1))}</div>`).join('') +   // right under the name, before anything good about the place
       `<div class="fine">${esc(reasons(x).slice(0, 2).join(' · ') || 'within range')}</div>` +
       (w ? `<div class="fine planthere${worse ? ' worse' : ''}">${w.rough ? alertIc + ' ' : ''}Forecast there: ${span(Math.round(w.lo), Math.round(w.hi))} kn${w.seas != null ? `, seas to ${Math.round(w.seas)} ft${w.per != null ? ` at ${Math.round(w.per)} s` : ''}` : w.bay ? ', inside the bay, out of the swell' : ''}${w.old ? ` (the wind map’s, ${hrsOld(w.ageH)})` : w.newer ? ` (from a newer forecast${x.wx0 ? `, it was ${span(Math.round(x.wx0.lo), Math.round(x.wx0.hi))} kn${x.wx0.seas != null ? ` and ${Math.round(x.wx0.seas)} ft` : ''}` : ''})` : ''}</div>` : '') + '</li>';

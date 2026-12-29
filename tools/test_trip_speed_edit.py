@@ -67,10 +67,11 @@ def forecast(now):
 # Non-gale advisories use the actual trip window including its one-hour margin.
 # The last advisory must stay outside the margin.
 PROBES = [(-30, "Trial inbound"), (45, "Trial margin"), (75, "Trial outside")]
+EARLY = [(30, "Trial midnight"), (240, "Trial morning"), (600, "Trial noon"), (900, "Trial afternoon")]
 
-def storage(now, back):
+def storage(now, back, probes=PROBES):
     items = []
-    for offset, label in PROBES:
+    for offset, label in probes:
         start = back + timedelta(minutes=offset)
         items.append(dict(id="urn:test:overnight:"+str(offset), event="Small Craft Advisory",
                           what=label, zones=["PZZ740"], rank=2, severity="Moderate",
@@ -113,9 +114,9 @@ SNAP = r"""labels=>{
       notices:labels.map(l=>notes.filter(t=>t.includes(l)).length)}};
 }"""
 
-async def scenario(ctx, files, case):
-    now, back = pt(12,22), pt(13,4)
-    race = case in ("cross", "expired", "normal")
+async def scenario(ctx, files, case, now):
+    future = case in ("tomorrow", "before")
+    race = future or case in ("cross", "expired", "normal")
     held, release, answered = asyncio.Event(), asyncio.Event(), asyncio.Event()
     armed = False
     served, errors = set(), []
@@ -125,6 +126,9 @@ async def scenario(ctx, files, case):
             "data/storms.json": dict(storms=[], built=fresh, asof=fresh),
             "data/kelp.json": dict(v=1, z=14, tiles=[]), "data/structure.json": {"items":[]},
             "data/pipes.json": {"pipes":[]}}
+    if future:
+        # A 24 nm stop makes a pre-dawn suggested start distinguishable from midnight.
+        data["data/grounds.json"] = dict(GROUNDS, known=[dict(GROUNDS["known"][0], lat=33.40)])
 
     async def respond(route):
         req = route.request
@@ -169,26 +173,31 @@ async def scenario(ctx, files, case):
     await open_app(pg)
     await pg.locator("#tiles [data-go=plan]").evaluate("e=>e.click()")
     await pg.tap("#hpage [data-pt=trip]")
-    await pg.select_option("#planRange", "20")
+    await pg.select_option("#planRange", "25" if future else "20")
     if not await pg.is_visible("#backTime"):
         await pg.tap("#planBoat > summary")
-    await pg.fill("#backTime","04:00")
-    await pg.locator("#backTime").blur()
+    if not future:
+        await pg.fill("#backTime","04:00")
+        await pg.locator("#backTime").blur()
     await pg.tap(f'#planDays [data-day="{SAT}"]')
     await pg.wait_for_function("()=>!!sfcT.plan.last()")
     assert {"data/app.json", "data/spots.json", "data/grounds.json"} <= served
     assert await pg.evaluate("!navigator.onLine && !navigator.serviceWorker?.controller")
 
     async def snapshot():
-        return await pg.evaluate(SNAP, [label for _, label in PROBES])
+        return await pg.evaluate(SNAP, [label for _, label in (EARLY if future else PROBES)])
 
     original = await snapshot()
     card = original["card"]
     assert original["share"] == "enabled" and card["day"] == SAT and card["stops"] == [STOP], original
-    assert card["times"][0] == "10:00 PM" and card["times"][-1] == "Sun 4:00 AM", card
-    assert card["notices"] == [1,1,0] and len(card["alerts"]) == 2 and all(a[1] for a in card["alerts"]), card
-    await pg.clock.set_fixed_time(pt(12,23,59) if race else pt(13,0,30))
-    speed = {"slower":39, "faster":41}.get(case,22)
+    if future:
+        assert not card["entry"] and "Calc. start" in card["labels"], card
+        await pg.clock.set_fixed_time(pt(11, 23, 59).replace(second=50))
+    else:
+        assert card["times"][0] == "10:00 PM" and card["times"][-1] == "Sun 4:00 AM", card
+        assert card["notices"] == [1,1,0] and len(card["alerts"]) == 2 and all(a[1] for a in card["alerts"]), card
+        await pg.clock.set_fixed_time(pt(12,23,59) if race else pt(13,0,30))
+    speed = 10 if future else {"slower":39, "faster":41}.get(case,22)
     armed = True
     try:
         if case in ("slower","faster"):
@@ -199,7 +208,7 @@ async def scenario(ctx, files, case):
             if case == "settings":
                 await pg.evaluate("sfcT.home.go('settings')")
             field = pg.locator("#setKn" if case=="settings" else "#planSpeed")
-            await field.fill("22")
+            await field.fill(str(speed))
             await field.blur()
             if case == "settings":
                 await pg.tap("#setClose")
@@ -209,14 +218,17 @@ async def scenario(ctx, files, case):
                     await pg.tap("#hpage [data-pt=trip]")
         if race:
             await asyncio.wait_for(held.wait(), 8)
-            if case != "normal":
+            if future:
+                finish = pt(12, 0).replace(second=10) if case == "tomorrow" else pt(11, 23, 59).replace(second=55)
+                await pg.clock.set_fixed_time(finish)
+            elif case != "normal":
                 await pg.clock.set_fixed_time(pt(13,4) if case == "expired" else pt(13,0,30))
     finally:
         release.set()
     await pg.wait_for_function("v=>sfcT.S.speed===v && !document.querySelector('#planOut').innerText.includes('Working it out')",arg=speed)
     if race:
         await asyncio.wait_for(answered.wait(), 8)
-    if case == "normal":
+    if future or case == "normal":
         await pg.wait_for_function("r=>sfcT.plan.stamp()>r && !document.querySelector('#planShare')?.disabled", arg=original["rev"])
     else:
         await pg.wait_for_function("()=>document.querySelector('#planDays [data-day]')?.dataset.day==='2026-12-13'")
@@ -224,6 +236,18 @@ async def scenario(ctx, files, case):
     assert len(ctx.pages)==1 and not errors, errors
     assert after["speed"] == after["saved"] == speed and after["field"] == str(speed), after
     c = after["card"]
+    if future:
+        await pg.locator("#planShare").evaluate("b=>b.click()")
+        await pg.wait_for_function("()=>shares.length===1")
+        body = await pg.evaluate("shares[0]")
+        shared = [int(label in body) for _, label in EARLY]
+        expected = [int(case == "tomorrow"), 1, 1, 1]
+        assert c["day"] == SAT and c["pace"] == ["up to 25 nm · 10 kn"], c
+        assert c["notices"] == shared == expected, (c["labels"], c["times"], c["notices"], shared)
+        assert ("From now" if case == "tomorrow" else "Calc. start") in c["labels"], c
+        if case == "tomorrow":
+            assert c["times"][0] == "12:00 AM", c["times"]
+        return
     if case == "expired":
         assert c["day"] != SAT and not c["times"] and after["share"] != "enabled", after
         return
@@ -234,6 +258,14 @@ async def scenario(ctx, files, case):
     for field in ("day","entry","title","pace","times","stops","notices","alerts"):
         assert c[field] == card[field], (field,card[field],c[field],after["hint"])
     assert after["share"] == "disabled" and after["hint"], after
+    if case == "number":
+        # Let the first advisory start, forcing the old card to repaint at its own pace.
+        await pg.clock.set_fixed_time(pt(13,3,31))
+        await pg.evaluate("window.dispatchEvent(new Event('offline'))")
+        await pg.wait_for_function("r=>sfcT.plan.stamp()>r", arg=after["rev"])
+        redraw = await snapshot()
+        assert redraw["share"] == "disabled" and redraw["card"]["pace"] == card["pace"], redraw
+        assert "18 min" in card["runs"][0] and redraw["card"]["runs"] == card["runs"], (card["runs"], redraw["card"]["runs"])
     await pg.locator("#planShare").evaluate("b=>b.click()")
     assert not await pg.evaluate("shares.length || copies.length")
     assert not errors, errors
@@ -250,13 +282,15 @@ async def main():
             "--disable-quic", "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=http://127.0.0.1:1",
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"])
         try:
-            now, back = pt(12,22), pt(13,4)
-            for case in ("number", "cross", "normal", "expired", "slider", "slower", "faster", "settings"):
-                ctx = await browser.new_context(storage_state=storage(now, back), offline=True,
+            for case in ("tomorrow", "before", "number", "cross", "normal", "expired", "slider", "slower", "faster", "settings"):
+                future = case in ("tomorrow", "before")
+                now = pt(11,22) if future else pt(12,22)
+                seed = storage(now, pt(12,0), EARLY) if future else storage(now, pt(13,4))
+                ctx = await browser.new_context(storage_state=seed, offline=True,
                     service_workers="block", accept_downloads=False, has_touch=True, is_mobile=True,
                     viewport=dict(width=390,height=844), timezone_id="America/Los_Angeles", reduced_motion="reduce")
                 try:
-                    await asyncio.wait_for(scenario(ctx, files, case), 95)
+                    await asyncio.wait_for(scenario(ctx, files, case, now), 95)
                     print("PASS", case)
                 except (AssertionError, asyncio.TimeoutError) as exc:
                     failures.append(case)
