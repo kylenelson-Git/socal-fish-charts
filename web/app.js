@@ -5456,6 +5456,8 @@ function wxAt(t) {   // wind map's slider to the frame nearest a time; false whe
 // Trip length: how long each way you're willing to run. With the boat speed (set in the route tool) that becomes "Run up to".
 const TRIPS = { half: [.5, 'Half day'], full: [1.5, 'Full day'], long: [3, 'Long day'] };
 const tripNm = k => { const want = TRIPS[k][0] * (S.speed || 20), opts = [...$('#planRange').options].map(o => +o.value); return opts.reduce((a, b) => Math.abs(b - want) < Math.abs(a - want) ? b : a); };
+const planBoatRange = () => TRIPS[S.planTrip] ? tripNm(S.planTrip) : +S.planRange || 15;
+const planBoatMatches = P => P.speed === (S.speed || 20) && P.ctx.range === planBoatRange();
 const runTxt = (nm, speed = S.speed || 20) => { const m = Math.max(1, Math.round(nm / speed * 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
 function planBoatUI() {   // the closed row says its settings
   const t = $('#backTime').value, [h, m] = t.split(':');
@@ -5463,10 +5465,19 @@ function planBoatUI() {   // the closed row says its settings
 }
 const planPortUI = () => planPart('#tripPortNote', el => { el.hidden = $('#planPort').value === '' || +$('#planPort').value === S.port; });   // said only when it's another harbor
 function planTripUI() {
+  // Route also accepts speeds outside the Plan field's limits. Keep the trip length on a peer update.
+  if (boatShow && TRIPS[S.planTrip]) $('#planRange').value = String(S.planRange = tripNm(S.planTrip));
   const nm = +$('#planRange').value || 15; if (S.planTrip && (!TRIPS[S.planTrip] || tripNm(S.planTrip) !== nm)) S.planTrip = null;   // the distance was changed by hand, or the boat speed changed
   $$('#planTrip button').forEach(b => { const on = b.dataset.trip === S.planTrip; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#planTripNote').textContent = `${S.planTrip ? `${TRIPS[S.planTrip][1]}: s` : 'S'}pots up to ${nm} nm from the harbor, about ${runTxt(nm)} each way at ${S.speed || 20} kn.`;
   showSpeed(S.speed || 20);
+  // Route and another window can change the run without requesting a plan.
+  // Give the committing handler its own turn first. A pending plan reads the new pair below.
+  if (lastPlan) queueMicrotask(() => {
+    if (!lastPlan) return;
+    if (!planBoatMatches(lastPlan)) planRun(lastPlan);
+    else updatePlanShare();   // the calculation may have finished before a peer's fields were redrawn
+  });
 }
 function showSpeed(kn) {
   $('#planSpeed').value = kn;
@@ -6537,7 +6548,7 @@ const planOver = P => P.dayStr < laDay(new Date()) && Math.max(P.travel.back, la
 const planSig = () => JSON.stringify([S.port, planDay, S.planTrip, ...['#planFish', '#planRange', '#planSpeed', '#backTime'].map(id => $(id).value), ...['#planBay', '#planSmall', '#planOffshore'].map(id => !!$(id) && $(id).checked)]);   // everything a plan is asked with
 function planHide(on) {
   const held = planHeld, up = lastPlan || planStatus === 'Working it out…'; planHeld = null;
-  const same = !on && held && held.rev === planRevision && held.sig === planSig();
+  const same = !on && held && held.rev === planRevision && held.sig === planSig() && planBoatMatches(held.P);
   if (same && !planOver(held.P)) {
     ++planRevision; planDay = held.P.dayStr; if (planForm === 'setup') planForm = held.form;
     renderPlan(held.P); planDaysUI(); refreshPlanWarnings(); homeHook('draw'); return;
@@ -6555,19 +6566,20 @@ function planHide(on) {
   }
   const h = planHeld = P && { P, form, rev: planRevision, sig: planSig() };
 }
-async function makePlan(id) {
+async function makePlan(id, boatRefresh) {
   const port = departurePort(); if (!port || !D) {
     invalidateTripPlan(planNo() || 'Trip data unavailable. Make a new plan when the data loads.');
     toast(orNo('app', 'Today’s data isn’t loaded yet.'));
     return;
   }
-  const fishSel = $('#planFish').value, range = +$('#planRange').value || 15, bayOnly = !!S.planBay;
+  const fishSel = $('#planFish').value, bayOnly = !!S.planBay;
   const searchOffshore = $('#planOffshore').checked;
   // Best bet looks for island or mainland fishing unless the user requests open water.
   // A specific target still has to pass all its habitat, depth, closure and range checks.
   const coast = !searchOffshore && (fishSel === 'best' || fishSel === 'Halibut' || bayOnly);
   const evidence = planEvidence(port, Date.now(), bayOnly);
-  S.planFish = fishSel; S.planRange = range; save();
+  if (!boatRefresh) { S.planFish = fishSel; S.planRange = +$('#planRange').value || 15; save(); }
+  const entry = boatRefresh ? boatRefresh.entry : $('#backTime').value;
   lastPlan = null;
   showPlanStatus('Working it out…');
   if (!ZONES) await loadZones(); if (!ROCK) await loadRock(); if (!GROUNDS) await loadGrounds(); try { await loadKelp(); await kelpWarm(); } catch (e) { /* no kelp map: no kelp beds */ }   // v0.20.0: zone shapes for advisories; the bay boxes for the same-bay rule
@@ -6580,11 +6592,7 @@ async function makePlan(id) {
   const requestedDay=planDay;
   const day = dayNoon(planDay), ahead = Math.round((day - dayNoon(today)) / 864e5), isToday = ahead === 0;   // the day picked in "Plan for"
   const sn = sunTimes(day, port.lat, port.lon), sun = { dawn: +sn.dawn, rise: +sn.rise, set: +sn.set, dusk: +sn.dusk };
-  // The day the trip ends, when it isn't the day it starts: a return time already past at the start, a departure after dark with no return time, or a slow run home past midnight.
-  const typedBack = $('#backTime').value, homeRun = range / (S.speed || 20) * 36e5, afterDark = isToday && Date.now() >= sun.set;
-  let tripEnd = typedBack ? laInputMs(planDay + 'T' + typedBack) : afterDark ? sun.rise + 864e5 + homeRun : sun.set + homeRun;
-  if (typedBack && tripEnd <= (isToday ? Date.now() : sun.dawn - homeRun)) tripEnd += 864e5;
-  let endDay = Number.isFinite(tripEnd) && laDay(new Date(tripEnd)) > planDay ? dayNoon(laDay(new Date(tripEnd))) : null;
+  const tripAt = Date.now(), afterDark = isToday && tripAt >= sun.set;
   const lightFrom = isToday ? Math.max(sun.rise, Date.now()) : sun.rise;   // Keep candidate ranking independent of the selected run.
   planCurT = !isToday ? sun.rise + 2 * 36e5 : 0;   // currents for a later day: forecast for two hours after sunrise
   let f = await planForecast(port);
@@ -6594,6 +6602,12 @@ async function makePlan(id) {
   try { ev = await tideEvents(st.id, +day); } catch (e) { /* no tide table saved yet */ }
   f = fcSaved(forecastKey(port)) || f;   // (a newer one can have come in during these waits)
   if(id!==planRevision || port!==departurePort())return;
+  // After the last wait, use one committed speed and range for every stop, the return and Share.
+  const speed = S.speed || 20, range = planBoatRange(), homeRun = range / speed * 36e5;
+  // The day the trip ends, when it isn't the day it starts: a return time already past at the start, a departure after dark with no return time, or a slow run home past midnight.
+  let tripEnd = entry ? laInputMs(planDay + 'T' + entry) : afterDark ? sun.rise + 864e5 + homeRun : sun.set + homeRun;
+  if (entry && tripEnd <= (isToday ? tripAt : sun.dawn - homeRun)) tripEnd += 864e5;
+  let endDay = Number.isFinite(tripEnd) && laDay(new Date(tripEnd)) > planDay ? dayNoon(laDay(new Date(tripEnd))) : null;
   const waterAt = { n: waterN, look: tempsLook(), blend: tempsBlend() };   // the water this plan is ranked on
   const harbor = L.latLng(port.lat, port.lon), tNow = planFix && planFix.t != null ? (la, lo) => { const o = (planFix.tAt || []).find(z => nmBetween(L.latLng(z[0], z[1]), L.latLng(la, lo)) <= z[2]); return o ? o[3] : planFix.t; } : (NOWD && NOWD.temp) || temp, brk = (NOWD && NOWD.brk) || D.brk;
   // water color for the rules (mg/m³ or null): tests pin it (chl everywhere, chlAt by place, noChl for none); the color-break lines are the pipeline's (data/app.json chl.cbrk)
@@ -6699,14 +6713,13 @@ async function makePlan(id) {
   let firstStop = spots[0];
   hasMark = spots.some(s => s.mine);   // kept even if the season rule below clears the stops: the start was still worked out from them
   if (firstStop) firstStop.inBay = planInBay(firstStop);
-  const now = Date.now(), speed = S.speed || 20;
+  const now = Date.now();
   const from = planStart(sun, firstStop, speed, isToday, now);
   // The list is a set of alternatives, not a timed boat track. Allow a return from
   // the farthest suggested stop at sunset. Bay channel times are unknown.
   const radius = Math.max(0,...spots.map(sp=>sp.nm));
   const estimatedBack = !bayOnly && radius>0 && Number.isFinite(radius) && speed>0 ?
     sun.set + Math.ceil(radius / speed * 60) * 60000 : null;
-  const entry=$('#backTime').value;
   let back=estimatedBack, nextDay=false;
   if(entry) {
     back=laInputMs(planDay+'T'+entry);
@@ -6941,7 +6954,7 @@ function laterSpotCautions(P, sharing, note = reserveNote) {
 function shareEditMessage(P) {
   if (P.port !== departurePort()) return 'Rebuild the plan for your departure harbor before sharing.';
   const speed = $('#planSpeed'), back = $('#backTime');
-  if ((speed && (!speed.validity.valid || speed.valueAsNumber !== P.speed)) || P.speed !== (S.speed || 20))
+  if ((speed && (!speed.validity.valid || speed.valueAsNumber !== P.speed)) || !planBoatMatches(P) || +$('#planRange').value !== P.ctx.range)
     return 'Confirm your cruising speed before sharing.';
   if (back.validity?.badInput || back.validity?.valid === false || back.value !== P.entry || (P.entry && !P.travel.trip))
     return 'Enter a valid return time or choose Use estimate before sharing.';
@@ -7196,6 +7209,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   if ($('#planAgain')) $('#planAgain').onclick = () => makeAndShow();
   if (wxOn) $('#planWxBtn').onclick = () => { setSheet('closed'); windAt(P.from); };
   $('#planShare').onclick = () => {
+    boatJoin();   // the storage event for a peer's speed may still be waiting
     refreshPlanWarnings();
     if (planStatus || lastPlan !== P) { toast('Plan updated. Review the latest warnings before sharing.'); return; }   // names only: no coordinates leave unless the fisherman adds them
     const edit = shareEditMessage(P);
@@ -7353,11 +7367,11 @@ function planFishArt() { const el = $('#planFishArt'), v = $('#planFish').value;
 if ($('#planBay')) $('#planBay').addEventListener('change', e => { S.planBay = e.target.checked; save(); changeWater(); });   // v0.21.0: keep the plan inside this harbor's bay
 if ($('#planSmall')) $('#planSmall').addEventListener('change', e => { S.planSmall = e.target.checked; save(); planBoatUI(); if (lastPlan || planStatus === 'Working it out…') planRun(); });   // v0.20.0: the small-boat limit, remembered
 $('#planSpeed').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) { showSpeed(S.speed || 20); updatePlanShare(); } else if (lastPlan || planStatus === 'Working it out…') planRun(); });   // once there's a plan, changing the fish or the distance redoes it
-const planRun = () => {
+const planRun = (boatRefresh = null) => {
   planBoatUI();
   if (tripConflict()) { invalidateTripPlan('Choose a fishing style and target that go together.'); return; }
   const id=++planRevision;
-  return makePlan(id).catch(e => { if(id!==planRevision)return; console.error(e); invalidateTripPlan('Couldn’t make the plan just now. Try again in a minute.'); }); };
+  return makePlan(id, boatRefresh).catch(e => { if(id!==planRevision)return; console.error(e); invalidateTripPlan('Couldn’t make the plan just now. Try again in a minute.'); }); };
 $('#planGo').onclick = () => makeAndShow();
 $('#cruiseRange').oninput = e => { showSpeed(e.target.valueAsNumber); updatePlanShare(); };
 $('#planSpeed').addEventListener('input', updatePlanShare);
