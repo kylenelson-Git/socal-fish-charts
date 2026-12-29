@@ -8668,12 +8668,14 @@ async function loadLandings() {
     if (!r.ok) return;
     next = await r.json();
   } catch (e) { return; }
+  // showLandings normalizes rows in place. Compare the two original replies.
+  const saved = r.headers.get('X-SFC-Saved') != null ? JSON.stringify(next) : null;
   showLandings(next);
-  if (LAND.trips.length && r.headers.get('X-SFC-Saved') != null) checkLatePause(LAND);
+  if (saved && LAND.trips.length) checkLatePause(LAND, saved);
 }
-// The worker can serve the last report while the empty file is still on its way.
+// The worker can serve the last report while a full or partial withdrawal is still on its way.
 // Look only in the free web app's own cache for a minute. Never ask for a second download.
-async function checkLatePause(shown) {
+async function checkLatePause(shown, saved) {
   if (NATIVE || SITE.edition || !('caches' in window)) return;
   for (const ms of [500, 1000, 2000, 4000, 8000, 16000, 32000]) {
     await new Promise(resolve => setTimeout(resolve, ms));
@@ -8684,7 +8686,7 @@ async function checkLatePause(shown) {
       if (hit) copy = await hit.json();
     } catch (e) { return; }
     if (LAND !== shown) return;
-    if (copy?.paused === true && Array.isArray(copy.trips) && !copy.trips.length) {
+    if (copy?.paused === true && Array.isArray(copy.trips) && JSON.stringify(copy) !== saved) {
       showLandings(copy);
       return;
     }
