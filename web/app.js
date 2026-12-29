@@ -3649,16 +3649,16 @@ function boatCourse(fix, speed, course) {
 }
 // The line ahead of the boat (Kyle, Dec 29: like Navionics' own). Under way in Go To or while a track records, a thin red line runs from the arrow to the edge of the map, the way the
 // boat is moving. It shows from 2 knots and goes below 1.5, so it doesn't blink at trolling speed or swing about on a drift. A phone that gives no direction for a moment, or none at
-// all, keeps the last one measured for 10 seconds. Nothing new from the GPS for as long, or a position the arrow itself doubts, and the line goes: it only ever says how the boat moves now.
+// all, keeps the last one measured for 10 seconds. Nothing new from the GPS for as long, or a position the arrow or Go To's steering doubts (navDoubt), and the line goes: it only ever says how the boat moves now.
 const WAY_HOLD = 10000;
 let wayAt = null, wayOn = false, wayL = null;   // wayAt: { cog, t } the last direction measured; wayOn: fast enough for the line; wayL: its white edge and the line itself
 function wayLearn(fix, speed) {   // each new position; speed: what the GPS itself gave, or null
   if (fix.course != null) { wayAt = { cog: fix.course, t: fix.t }; wayOn = fix.kn >= (wayOn ? 1.5 : 2); }
   else if (speed != null && (speed < 1.5 || speed > 60)) wayOn = false;
 }
-function wayPaint(sure) {   // sure: Go To or a track is on, and the arrow isn't in doubt
+function wayPaint(sure) {   // sure: Go To or a track is on, and the arrow isn't in doubt. With Go To on, its steering must trust the GPS too
   const now = Date.now(); if (!sure || wayOn && (now - boatAt.t > WAY_HOLD || now - wayAt.t > WAY_HOLD)) wayOn = false;
-  if (!wayOn) { if (wayL) for (const l of wayL) map.removeLayer(l); wayL = null; return; }
+  if (!wayOn || navTo && navDoubt()) { if (wayL) for (const l of wayL) map.removeLayer(l); wayL = null; return; }
   const from = map.project(boatAt.ll, 12), a = wayAt.cog * Math.PI / 180, ends = [boatAt.ll, map.unproject(from.add([Math.sin(a) * 2e5, -Math.cos(a) * 2e5]), 12)];   // (past the edge of any screen, even zoomed all the way out)
   if (wayL) { if (!wayL[1].getLatLngs().every((p, i) => p.equals(ends[i], 1e-9))) for (const l of wayL) l.setLatLngs(ends); return; }
   wayL = [['#fff', 5, .85], ['#e8112d', 2.5, 1]].map(([color, weight, opacity]) => L.polyline(ends, { pane: 'trk', color, weight, opacity, interactive: false }).addTo(map));

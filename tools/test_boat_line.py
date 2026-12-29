@@ -101,6 +101,14 @@ async def main():
             await p.locator("#recPill").tap(); await p.locator("#recPill.confirm").tap(); await p.wait_for_selector("#recPill", state="hidden"); red = await p.evaluate(LINE); check("the_track_ends_and_so_does_the_line", red["n"] == 0, red)
             check("tracks_no_page_errors", not errs, errs); await ctx.close()
 
+        async def one_check():   # the track still hears the GPS and Go To doesn't: with no steering on the panel there's no line either
+            ctx, p, errs = await page(); await track(p); await goto(p); await fix(p, 8, 90); red = await p.evaluate(LINE); check("both_hear_the_gps", red["n"] == 1, red)
+            await p.evaluate("oneFix(1, null)"); await p.clock.fast_forward(1100)
+            await p.evaluate("a => oneFix(0, { coords: a, timestamp: Date.now() })", dict(latitude=LAT, longitude=LON, speed=5, heading=90, accuracy=6))
+            red, say, i = await p.evaluate(LINE), await p.inner_text("#navSub"), await p.evaluate(ICON); check("no_line_while_go_to_waits_for_gps", red["n"] == 0 and "Waiting for GPS" in say and i["cog"] == "90", [red, say, i])
+            await p.clock.fast_forward(1100); await fix(p, 8, 90); red = await p.evaluate(LINE); check("the_line_and_the_steering_come_back_together", red["n"] == 1 and "Waiting" not in await p.inner_text("#navSub"), red)
+            check("one_check_no_page_errors", not errs, errs); await ctx.close()
+
         async def bare():   # a phone that gives neither speed nor direction: the way is worked out between positions, and the line doesn't blink in between
             ctx, p, errs = await page(); await goto(p); seen = []
             for i in range(40):
@@ -117,7 +125,7 @@ async def main():
         async def run(f):
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
-        await asyncio.gather(*[run(f) for f in (goes, doubt, tracks, bare, last_seen)]); await b.close()
+        await asyncio.gather(*[run(f) for f in (goes, doubt, tracks, one_check, bare, last_seen)]); await b.close()
     print(f"\n{passes} passed, {len(fails)} failed"); print("\n".join(fails)); return bool(fails)
 
 
