@@ -13495,10 +13495,11 @@ function fbInfo() {
     + (CFG.feedbackKey ? '' : '<br>Send opens your share menu: text or email it to whoever sent you the app.')
     + (waiting ? `<br>${waiting} earlier message${waiting > 1 ? 's are' : ' is'} waiting for a connection.` : '');
 }
+let fbSending = false, fbRevision = 0;
 function fbOpen() {
   fbKind = null; $$('#fbKind button').forEach(b => b.classList.remove('on'));
   $('#fbText').value = (store.get('fbDraft', null) || {}).text || ''; $('#fbWho').value = store.get('fbWho', '');
-  $('#fbSend').disabled = false; fbInfo(); $('#fbForm').hidden = false;
+  $('#fbSend').disabled = fbSending; fbInfo(); $('#fbForm').hidden = false;
 }
 function fbClose(sent) { if (sent) { store.set('fbDraft', null); $('#fbText').value = ''; } $('#fbForm').hidden = true; $('#fbSend').disabled = false; }
 async function fbPost(item) {
@@ -13520,6 +13521,8 @@ async function fbFlush() {   // send messages saved while offline
   if (sent.size) toast(`Sent ${sent.size} saved feedback message${sent.size > 1 ? 's' : ''}. Thanks!`);
 }
 async function fbSend() {
+  if (fbSending) return;
+  const revision = fbRevision;
   const text = $('#fbText').value.trim();
   if (!text) { toast('Type a few words first'); return; }
   const who = $('#fbWho').value.trim(); store.set('fbWho', who || null);
@@ -13535,12 +13538,20 @@ async function fbSend() {
     } catch (e) { /* share menu closed without sending: keep the message */ }
     return;
   }
-  $('#fbSend').disabled = true;
-  const r = await fbPost(item);
+  fbSending = $('#fbSend').disabled = true;
+  let r;
+  try { r = await fbPost(item); }
+  finally { fbSending = $('#fbSend').disabled = false; }
   if (r === 'sent') toast('Thanks! Sent to the developer. 🎣', 4000);
-  else { const q = store.get('fbQueue', []); q.push(item); store.set('fbQueue', q.slice(-20));
+  else {
+    const q = store.get('fbQueue', []); q.push(item);
+    if (!store.set('fbQueue', q.slice(-20))) {
+      toast(revision === fbRevision ? 'Couldn’t save this message. Try again.' : 'Couldn’t save the earlier message.', 6000);
+      return;
+    }
     toast(r === 'offline' ? 'No signal, so it’s saved. It sends by itself when you’re back in range.' : 'Couldn’t send right now, so it’s saved. It retries by itself.', 6000); }
-  fbClose(true);
+  // A result can arrive after Close and another edit. Keep the newer draft open.
+  if (revision === fbRevision && $('#fbText').value.trim() === text) fbClose(true);
 }
 $$('[data-fb]').forEach(b => b.onclick = fbOpen);
 
@@ -13615,7 +13626,7 @@ $('#setCard [data-fb]').onclick = () => { setStay(); fbOpen(); };   // (the feed
 $('#setMe').addEventListener('change', e => crewRename(e.target.value));
 $('#fbClose').onclick = () => fbClose(false);
 $('#fbSend').onclick = fbSend;
-$('#fbText').oninput = () => store.set('fbDraft', { text: $('#fbText').value });
+$('#fbText').oninput = () => { fbRevision++; store.set('fbDraft', { text: $('#fbText').value }); };
 $$('#fbKind button').forEach(b => b.onclick = () => { fbKind = fbKind === b.dataset.k ? null : b.dataset.k; $$('#fbKind button').forEach(x => x.classList.toggle('on', x.dataset.k === fbKind)); });
 window.addEventListener('online', () => setTimeout(fbFlush, 3000));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') fbFlush(); });
