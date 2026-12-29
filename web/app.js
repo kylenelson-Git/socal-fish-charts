@@ -352,6 +352,7 @@ async function openBottom3D(latlng, name, source) {
         return {lat: b.ll.lat, lng: b.ll.lng, cog: cog ? +cog : null, old: !!(b.bad || !b.sure || Date.now() - b.t > 60000), say: d ? d.say.replace(/<[^>]*>/g, '') : ''};
       },
       drift: () => DRIFT?.seen() ?? null,
+      rock: ROCK && {load: rockShares, credit: 'Rock: California Dept. of Fish and Wildlife'},
       own: () => S.marks === false ? [] : ownMarks().map(m => ({name: m.name, lat: m.lat, lng: m.lon})),
       temp: selected && {sample: ll => paintedAt(selected, 'temp', ll)[0], lut: SST, range, ramp: cssRamp(SST),
         day: dayIdx != null ? lab(HIST.days[dayIdx].day) : tempsLook()?.day, credit: [D?.sharpVia, 'NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP'].filter(Boolean).join(', ')} };
@@ -1462,6 +1463,24 @@ function loadRockPx(k, tx, ty) {   // read a zoom-14 rock tile's opacity; then t
     rockPx.set(k, al); const el = $('#rdBottom'); if (el && el.dataset.lat) botSet(el);
     if (BOT && btOn()) btSoon(); } catch (e) { rockPx.delete(k); } };
   im.onerror = () => rockPx.delete(k); im.src = rockUrl(14, tx, ty);
+}
+// The state's map for a square seen in 3-D: percent rock for each row of lats and column of lngs, 255 where the state has no map. It fails if
+// a tile that holds rock can't be had, so nothing passes for sand only because its file is missing.
+const ROCK_STEPS = [0, 60, 80, 100, 120, 138, 154, 168, 180];   // a tile's opacity for 0 to 8 eighths of rock (pipeline/rock.py)
+async function rockShares(lats, lngs, zoom) {
+  const z = Math.max(ROCK.z[0], Math.min(ROCK.z[1], zoom)), xs = lngs.map(o => Math.floor(map.project([lats[0], o], z).x)), ys = lats.map(a => Math.floor(map.project([a, lngs[0]], z).y));
+  const cols = [...new Set(xs.map(x => x >> 8))], rows = [...new Set(ys.map(y => y >> 8))], held = new Map();
+  await Promise.all(rows.flatMap(ty => cols.map(async tx => {
+    if (!ROCK.has.has(`${z}/${tx}/${ty}`)) return;   // (none in it)
+    const im = new Image(); await new Promise((yes, no) => { im.onload = yes; im.onerror = () => no(new Error('No rock tile')); im.src = rockUrl(z, tx, ty); });
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256; const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0);
+    const d = cx.getImageData(0, 0, 256, 256).data, share = new Uint8Array(65536);
+    for (let i = 0; i < 65536; i++) { const a = d[i * 4 + 3]; if (a) share[i] = Math.round(ROCK_STEPS.reduce((best, s, k) => Math.abs(s - a) < Math.abs(ROCK_STEPS[best] - a) ? k : best, 0) * 12.5); }
+    held.set(tx + '/' + ty, share);
+  })));
+  const out = new Uint8Array(lats.length * lngs.length);
+  lats.forEach((lat, j) => lngs.forEach((lng, i) => { out[j * lngs.length + i] = rockCov(lat, lng) ? held.get((xs[i] >> 8) + '/' + (ys[j] >> 8))?.[(ys[j] & 255) * 256 + (xs[i] & 255)] ?? 0 : 255; }));
+  return out;
 }
 function rockPxAt(ll) {   // the state map's rock opacity (0-255) right here, from the zoom-14 tile; undefined while it loads
   const p = map.project(ll, 14), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256), k = `14/${tx}/${ty}`;
@@ -13670,6 +13689,7 @@ if (window.sfcT) window.sfcT.labels = { fit: fitLabels, time: () => { fitLabels(
   held: () => labDown, route: () => rpts.map(p => [p.lat, p.lng]),
   lines: () => { const z = map.getZoom(), off = brkAll.filter(l => !brkShows(l, z)), d = fm.getLayers().find(l => l.options.color === '#13283f'); return { all: brkAll.length, shown: brkAll.length - off.length, biggestHidden: Math.max(0, ...off.filter(l => l.max >= brkFrom(z)).map(linePx)), depth: d ? d.options.opacity : null }; } };
 if (window.sfcT) window.sfcT.drift = { get D() { return DRIFT && DRIFT.state(); }, api: () => DRIFT, set: o => { if (o.cur !== undefined) fakeCur = o.cur; if (o.wind !== undefined) fakeWind = o.wind; }, off: () => { DRIFT = null; }, walls: () => DANA_WALLS, zoom: () => map.getZoom(), px: p => map.latLngToContainerPoint([p.lat, p.lon]), depth: (la, lo) => fetchDepth(L.latLng(la, lo)) };   // tools/test_drift_planner.py
+if (window.sfcT) window.sfcT.bottomRock = rockShares;
 if (window.sfcT) window.sfcT.track = { set: o => { if (rec) { Object.assign(rec, o); trackUI(); } } };
 if (window.sfcT) window.sfcT.layers = { apply, fixed: () => fm, detail: w => { detailStatus = w; legend(); }, windAt, day: async k => { await loadHist(); await setDay(k); }, get S() { return S; }, tick: () => refreshRadarAge(), ready: () => curTried, breaks: () => JSON.stringify((D && D.brk || []).length) + JSON.stringify((D && D.brk || [])[0] || '').slice(0, 80), credits: () => creditList().map(h => { const e = document.createElement('div'); e.innerHTML = h; return e.innerText.replace(/\s+/g, ' ').trim(); }),
   on: () => [['water', water], ['chart', chart], ['sat', satL], ['relief', relief], ['wind', windL], ['cur', curL]].filter(x => map.hasLayer(x[1])).map(x => x[0]), ink: () => { let n = 0; for (const c of map.getPane('cur').querySelectorAll('canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 28) n = (n * 31 + d[i] + d[i + 3 - i % 4]) >>> 0; } return n; },

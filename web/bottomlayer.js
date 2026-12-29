@@ -170,6 +170,20 @@ function tintFacing(image, grid, d, striped, flow) {
 
 const visible = point => !point.out && !point.hidden && Number.isFinite(point.x) && Number.isFinite(point.y);
 
+// The state's map on the bottom: percent rock for each sample, 255 where the state has no map. Darker with depth, so the shape reads.
+const STONE = [194, 91, 43], SAND = [228, 207, 164], UNMAPPED = [118, 134, 146];
+const KINDS = [[STONE, 'Rock'], [SAND, 'Sand or mud'], [UNMAPPED, 'Not mapped']];
+function rockColor({ rock, w }) {
+  return (x, y, feet) => {
+    const share = rock[y * w + x], deep = 1 - .3 * Math.min(1, feet / 900);
+    return share === 255 ? UNMAPPED.map(c => c * deep) : SAND.map((c, k) => (c + (STONE[k] - c) * share / 100) * deep);
+  };
+}
+function rockWords(grid, x, y) {
+  const share = grid.rock[Math.round(y) * grid.w + Math.round(x)];
+  return share === 255 ? '' : `${share >= 50 ? 'Rock' : share ? 'Patchy rock' : 'Sand or mud'} on the state’s map`;
+}
+
 function publicLabels(data, grid, project, labels) {
   const candidates = [];
   for (const { name, latlng, note, private: personal } of data.names) {
@@ -358,16 +372,16 @@ function describe(point, grid, prepared, data, areas, toLatLng) {
   }
   const uncertain = feet > 0 && prepared.doubt.some(([left, top, right, bottom]) =>
     x >= left && x <= right && y >= top && y <= bottom);
-  const depth = data.depthText(feet, uncertain), drop = uncertain ? '' : slopeWords(x, y, grid, prepared);
+  const depth = data.depthText(feet, uncertain), drop = uncertain ? '' : slopeWords(x, y, grid, prepared), rock = prepared.stone && feet > 0 ? rockWords(grid, x, y) : '';
   const mexico = data.inMexico(location);
   if (matches.length) {
     const [first, ...others] = matches;
     const lines = [first.rule, ...others.map(a => `${a.name}: ${a.rule}`)];
     if (mexico) lines.push(data.mexicoNote);
-    return { depth, drop, protectedArea: true, title: first.name, text: lines.join('\n') };
+    return { depth, drop, rock, protectedArea: true, title: first.name, text: lines.join('\n') };
   }
-  if (mexico) return { depth, drop, title: data.mexicoNote, text: '' };
-  return { title: depth, drop, text: '' };
+  if (mexico) return { depth, drop, rock, title: data.mexicoNote, text: '' };
+  return { title: depth, drop, rock, text: '' };
 }
 
 // Clip in grid space first. Long lines can cross the square with both
@@ -644,9 +658,10 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
 
   // current: the sides that face the surface current are marked too (depth only).
   function paint(grid, prepared, mode, current) {
-    const temperature = mode === 'temp';
+    const temperature = mode === 'temp', stone = mode === 'rock' && !!grid.rock;
+    prepared.stone = stone;
     const source = temperature ? data.temp : data.depth;
-    const color = temperature ? waterColor(grid, source, toLatLng) :
+    const color = temperature ? waterColor(grid, source, toLatLng) : stone ? rockColor(grid) :
       (x, y, feet) => source.color(feet);
     const [low, high] = source.range;
     const key = {
@@ -656,12 +671,13 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       ramp: source.ramp,
     };
     const near = { w: grid.w, x: (grid.w - 1) / 2, y: (grid.h - 1) / 2, across: AROUND / grid.mx, down: AROUND / grid.my };
+    if (stone) Object.assign(key, { title: grid.rock.every(share => share === 255) ? 'The state hasn’t mapped rock and sand here' : '', kinds: KINDS });
     let depths = grid.d;
     const fitColor = (d, striped) => {
       depths = d;
       prepared.striped = striped;
       prepared.clean = d;
-      return temperature ? color : fitDepth(d, striped, source, key, grid.close || grid.detail ? null : near) || color;
+      return temperature || stone ? color : fitDepth(d, striped, source, key, grid.close || grid.detail ? null : near) || color;
     };
     const image = terrain.skin({ ...grid, stretch: STRETCH, doubt: prepared.doubt, color, detail: grid.detail === true && !temperature, fitColor });
     prepared.lines ??= lineStep(depths, prepared.striped);

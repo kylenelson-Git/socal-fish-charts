@@ -20,6 +20,9 @@ OPEN = """([ground, set]) => {
         return a; };
     Object.assign(data, {names: [], areas: [], border: [], inMexico: () => false, mpaAt: () => null, temp: {sample: () => 61, color: () => [90, 170, 200], range: [58, 66], ramp: 'red', day: 'Dec 25', credit: 'Test sensors'}, depthText: (ft, no) => no ? 'Depth uncertain' : Math.round(ft) + ' ft', current: p => t.calm ? (Math.hypot(p.lat - lat, (p.lng - lng) * .84) < .004 ? {u: 0, v: .01, kn: .02, words: 'Surface current slack, radar, 7 PM'} : {u: -.05, v: .1, kn: .22, words: 'Surface current 0.2 kn uphill (NNW), radar, 7 PM'}) : t.now, own: () => t.mine || [], boat: () => t.boat || null, drift: () => t.drift || null});
     Object.defineProperty(data, 'doubt', {get: () => t.doubt || [], configurable: true, enumerable: true});
+    if (t.rock) { const g = eval(t.rock); t.rocks = [];   // the state's rock map, as the app hands it over: a percentage for each sample, 255 where there's no map
+        data.rock = {credit: 'Rock: Test state map', load: async (lats, lngs, z) => { t.rocks.push([lats.length, lngs.length, z]); if (t.rockWait) await t.rockWait; if (t.rockFail) throw new Error('no signal');
+            const out = new Uint8Array(lats.length * lngs.length); lats.forEach((la, j) => lngs.forEach((lo, i) => { out[j * lngs.length + i] = g((lo - lng) * rad * R, (Math.asinh(Math.tan(la * rad)) - mid) * R); })); return out; }}; }
     terrain.view = (canvas, o) => { const v = real(canvas, o); t.view = v; t.o = o;
         t.seen.push({nm: Math.round((o.w - 1) * o.mx / 185.2) / 10, z: t.asked.at(-1)[0], stretch: o.stretch}); return v; };
     t.at = (dx, dy) => { const o = t.o, m = l => Math.asinh(Math.tan(l * rad)), la = Math.atan(Math.sinh(mid + dy / R)) / rad, lo = lng + dx / R / rad;
