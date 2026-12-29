@@ -7527,7 +7527,9 @@ async function checkAlerts(retry) {
       (checkedSignal === signal || (current && complete));
     // A restart loses the signal history. Even on the same connection an undated
     // omission cannot clear a saved hazard. Still reconcile explicit revisions.
-    const listComplete = authoritative && (current || (!partialAlerts && !ALERTS.length)) ? complete : false;
+    // Even an empty dated list has a timestamp to protect across a restart.
+    // An undated reply cannot renew that all-clear after an outage.
+    const listComplete = authoritative && (current || (!alertSeen && !partialAlerts && !ALERTS.length)) ? complete : false;
     const result = Safety.reconcile(j?.features, authoritative ? ALERTS : [], now, z=>Object.hasOwn(MZ,z),
       {history:alertHistory, complete:listComplete, started, current:authoritative && current});
     alertApplied = request;

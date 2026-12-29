@@ -164,6 +164,29 @@ async def late(ctx):
     await sim.expect(p, "newer complete snapshot can clear it", "/No marine warnings/.test(card())")
 
 
+async def reopen_empty(ctx):
+    # No hazard to retain. A prior dated check still needs a dated replacement.
+    p = await phone(ctx)
+    await sim.expect(p, "dated empty list verified before outage",
+                     """read('alerts').seen > 0 && /No marine warnings/.test(card())""")
+    await p.evaluate("connect(false)")
+    await p.clock.run_for(700)
+    await sim.expect(p, "all-clear goes away on signal loss", "!/No marine warnings/.test(card())")
+    await p.close()
+    p = await phone(ctx, """
+        window.normalFetch=window.fetch;
+        window.fetch=(url,...args)=>String(url).includes('/alerts/') ? Promise.resolve(new Response(
+            JSON.stringify({type:'FeatureCollection', features:[]}))) : normalFetch(url,...args);
+    """)
+    await sim.expect(p, "undated list cannot renew the all-clear after reopening",
+                     "read('alerts').partial && !/No marine warnings/.test(card())")
+    await p.clock.fast_forward(61000)
+    await p.evaluate("window.fetch=normalFetch;void w.loadAlerts(true)")
+    await p.clock.run_for(800)
+    await sim.expect(p, "dated list verifies the reopened connection",
+                     "!read('alerts').partial && /No marine warnings/.test(card())")
+
+
 async def reopen(ctx):
     # A late bulletin lands after signal loss. The next page gets only an undated empty list.
     p = await phone(ctx)
@@ -323,7 +346,7 @@ async def clock_swap(ctx):
 async def main():
     async with async_playwright() as pw:
         b = await pw.chromium.launch()
-        for case in (connection, poll, active, late, reopen, mexico, waves, refreshed_waves, clock_swap):
+        for case in (connection, poll, active, late, reopen, reopen_empty, mexico, waves, refreshed_waves, clock_swap):
             ctx = await b.new_context(service_workers="block",timezone_id="America/Los_Angeles",
                                       viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
             await ctx.route("**/*", sim.route)
