@@ -6859,10 +6859,20 @@ function planBaitLine(port, harbor, first, fish, ahead, day) {
   const n = /^Charted /.test(best.c.n) ? `a ${best.c.n.toLowerCase().replace(/^charted /, 'charted ')}${best.c.dep ? ` in ${best.c.dep}` : ''}` : best.c.n;
   return { k: 'mackerel', n: best.c.n, lat: best.c.lat, lon: best.c.lon, txt: `🐟 Bait stop: mackerel often hold on structure like ${n}, ${best.nm.toFixed(1)} nm out and ${best.off < .1 ? 'on' : `${best.off.toFixed(1)} nm off`} your run to your first stop${inMexico(L.latLng(best.c.lat, best.c.lon)) ? MX_NOTE : ''}. Not a promise they’re there.` };
 }
+// A late boat can keep yesterday’s plan until 3 AM. Its recommendations end
+// when the fish closes, even before the next forecast or warning arrives.
+let seasonTimer;
+function planClosedToday(P) {
+  const now = new Date();
+  if (P.dayStr >= laDay(now)) return null;
+  const issue = seasonIssue(P.pick, now);
+  return issue?.k === 'closed' ? issue : null;
+}
 function refreshPlanWarnings() {
   if (planStatus) { showPlanStatus(planStatus); return; }
-  const P = lastPlan;
-  if (!P || !$('#planShare')) return;
+  if (!lastPlan || !$('#planShare')) return;
+  // Still check the original route for marine warnings, even after the season closes.
+  const P = lastPlan.warningStops ? { ...lastPlan, spots: lastPlan.warningStops } : lastPlan;
   if (P.dayStr < laDay(new Date())) planDaysUI();   // its day has passed: the plan goes once its return has too, as at any other look at the days
   if (!lastPlan) { homeHook('draw'); return; }
   if (P.dayStr !== planDay || departurePort() !== P.port) {
@@ -6877,7 +6887,7 @@ function refreshPlanWarnings() {
   }
   const wx = planVerdict(harborWx, P.spots[0], advs, P.small), next = { ...P, harborWx, advs, wx, news };
   const state = JSON.stringify([alertsAt, advs, advs.beyond, wx, planNotice(next, Date.now()), planFcOld(next), news]);
-  if (P.warningState !== state) { renderPlan(next, true); homeHook('draw'); }
+  if (P.warningState !== state || (!P.warningStops && planClosedToday(P))) { renderPlan(next, true); homeHook('draw'); }
 }
 // The warnings that go with a shared plan that has a saved spot in it. Which of them the plan matched would hint at where that spot is, so this lists every
 // warning loaded. The ones for the harbor's own zones and the public stops say so; whether any other is near is judged from the harbor and the run picked alone.
@@ -6983,6 +6993,7 @@ function laterSpotCautions(P, sharing, note = reserveNote) {
     positions.length === 1 ? text : `Spots ${positions.join(' and ')} · ${text}`);
 }
 function shareEditMessage(P) {
+  if (P.warningStops) return P.season.txt;
   if (P.port !== departurePort()) return 'Rebuild the plan for your departure harbor before sharing.';
   const speed = $('#planSpeed'), back = $('#backTime');
   if ((speed && (!speed.validity.valid || speed.valueAsNumber !== P.speed)) || P.speed !== (S.speed || 20))
@@ -7014,13 +7025,24 @@ function coverageLines(P) {
 // The rule line. The size is the latest of the day planned, the day the trip ends and, for a plan still on the screen after its day, today: that's what the catch aboard has to meet.
 function planRuleRow(P) {
   const F = P.ctx.F, now = dayNoon(laDay(new Date())), home = [P.day, P.ctx.endDay, now].reduce((a, d) => d > a ? d : a);
-  if (!F.rule || P.season?.k === 'unconfirmed' || P.season?.late) return `<p class="fine planrule">${esc(CHECK)}</p>`;
+  if (P.warningStops || !F.rule || P.season?.k === 'unconfirmed' || P.season?.late) return `<p class="fine planrule">${esc(CHECK)}</p>`;
   const shut = !P.season && now > P.day && seasonIssue(P.pick, now);   // still on the screen after its day, and the season closed meanwhile
   const rt = shut ? `It’s now ${lab(laDay(now))}. ${shut.txt}` : F.rule(P.day, home);
   return `<p class="fine planrule"><i class="ic ic-rules" aria-hidden="true"></i> ${P.season && rt.includes(P.season.txt) ? '' : esc(rt) + ' '}${cdfwLink(rt)}. ${esc(CHECK)}</p>`;
 }
 function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer warnings, not a new plan
   const tm = ms => fmtClock.format(new Date(ms)), F = P.ctx.F, pt = P.ctx.pat, h = [];
+  clearTimeout(seasonTimer);
+  const closed = planClosedToday(P);
+  if (closed) {
+    P = { ...P, season: closed, warningStops: P.warningStops || P.spots,
+      all: [], backups: [], skipped: [], alts: [], withFish: null, baitLine: null, lead: null };
+  } else {
+    const tomorrow = dayAdd(P.dayStr, 1);
+    const wait = laInputMs(tomorrow + 'T00:00') - Date.now();
+    if (wait > 0 && wait < 2147483647 && seasonIssue(P.pick, dayNoon(tomorrow))?.k === 'closed')
+      seasonTimer = setTimeout(refreshPlanWarnings, wait);
+  }
   planStamp++;
   const priorityAlert = P.advs.find(a => a.rank >= 3 && (a.covers || a.possible))
     || P.advs.find(a=>a.rank>=3&&!a.otherTime);
@@ -7109,6 +7131,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   const gea = GEA_TARGETS.has(P.pick) ? 'Groundfish Exclusion Areas screened at spot coordinates only. Check the whole drift and current rules with CDFW.' : '';
   if (priorityAlert && gea) h.push(`<p class="fine planchk">${gea}</p>`);
   if (priorityAlert) h.push('<details class="planrow planning-details" data-row="details"><summary><b>Planning details</b> <span>times, places, backups</span></summary>');
+  if (P.warningStops) P.spots = [];   // the warning rows above still cover every original stop
   const noTides = P.tides.none === 'light' ? (P.entry ? 'No daylight fishing time with this return time.' : 'No daylight fishing time left on this day.') : P.tides.none === 'turn' ? 'No high or low tide in this plan’s daylight hours.' : navigator.onLine === false ? 'The tide table for that day isn’t on this phone yet. It needs a connection once.' : 'NOAA’s tide service didn’t answer just now. Make the plan again in a little while for the tides.';
   const timeCells = [
     [P.isToday ? 'From now' : P.spots[0] && !P.spots[0].inBay ? 'Calc. start' : 'Check from', P.from],
@@ -7241,6 +7264,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   if (wxOn) $('#planWxBtn').onclick = () => { setSheet('closed'); windAt(P.from); };
   $('#planShare').onclick = () => {
     refreshPlanWarnings();
+    if (lastPlan?.warningStops) return;
     if (planStatus || lastPlan !== P) { toast('Plan updated. Review the latest warnings before sharing.'); return; }   // names only: no coordinates leave unless the fisherman adds them
     const edit = shareEditMessage(P);
     if (edit) { updatePlanShare(); toast(edit); return; }

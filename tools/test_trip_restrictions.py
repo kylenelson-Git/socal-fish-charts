@@ -216,6 +216,51 @@ async def limited_areas(b):
         await pg.context.close()
 
 
+async def season_rollover(b):
+    """A Dec 31 plan may stay open until 3 AM, but its fish can close at midnight Pacific."""
+    start = dt.datetime(2026, 12, 31, 17, tzinfo=UTC)
+    midnight = dt.datetime(2027, 1, 1, 8, tzinfo=UTC)
+    for fish in ("Sheephead", *SEASONED, "Halibut"):
+        alert = gale(start, ["PZZ740", "PZZ745", "PZZ750", "PZZ655"]) if fish == "Rockfish" else None
+        pg = await open_app(b, start, alerts=alert)
+        try:
+            await pg.evaluate("document.querySelector('#planDays button').click()")
+            before = await run(pg, choose(fish))
+            check(f"{fish} has places and can share on Dec 31",
+                  before["P"]["spots"] and before["share"], before["plan"][:150])
+            await pg.clock.set_fixed_time(midnight - dt.timedelta(seconds=1))
+            await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            check(f"{fish} still open at 11:59:59 Pacific",
+                  await pg.locator("[data-plan-spot]").count() and await pg.locator("#planShare").is_enabled())
+            await pg.clock.set_fixed_time(midnight)
+            # Race a share against the first refresh. Other cases wake with the plan open.
+            if fish != "Sheephead":
+                await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            result = await pg.evaluate("""() => {
+              window.__shared = null;
+              document.querySelector('#planShare')?.click();
+              document.querySelector('#planShare')?.click();
+              const out = document.querySelector('#planOut');
+              return { places: out.querySelectorAll('[data-plan-spot],[data-plan-bk],[data-plan-skip]').length,
+                disabled: !out.querySelector('#planShare:enabled'), sent: !!window.__shared,
+                closure: out.querySelector('.planseason')?.innerText || '', plan: sfcT.plan.last() };
+            }""")
+            plan = result.pop("plan")
+            if alert:
+                check("season closure keeps the marine warning visible",
+                      "Gale Warning" in await pg.inner_text("#planOut"))
+            if fish == "Halibut":
+                check("an open season keeps its spots and sharing after midnight",
+                      result["places"] and not result["disabled"] and result["sent"], result)
+            else:
+                check(f"{fish} closed at midnight, no places or sharing",
+                      not result["places"] and not result["sent"] and result["disabled"]
+                      and "closed" in result["closure"].lower() and ("Jan 1" in result["closure"])
+                      and not (plan["spots"] or plan["all"] or plan["backups"]), result)
+        finally:
+            await pg.context.close()
+
+
 async def overnight(b):
     """Back after midnight on the day the season closes: the plan goes by the return, not just the start."""
     pg = await open_app(b, dt.datetime(2026, 12, 31, 17, tzinfo=UTC))
@@ -542,7 +587,7 @@ async def main():
                 evening(b, dt.datetime(2026, 12, 12, 3, 30, tzinfo=UTC), "7:30 PM, gale from 10:30 PM", 3), evening(b, dt.datetime(2026, 12, 12, 3, 30, tzinfo=UTC), "7:30 PM, gale from 1:30 AM", 6),
                 gales(b, ["PZZ655"], "Yellowtail", "50", "Mission Bay", matters=False),   # a gale in water no stop is in doesn't lead
                 *(gales(b, [z], "best", nm, "Dana Point Harbor", matters=False) for z in ("PZZ655", "PZZ745", "PZZ740") for nm in ("25", "50")),
-                overnight(b), allowed_marks(b), hidden_hints(b), hidden_mark(b, "Dana Point Harbor", {"open coast": (33.36, -117.62), "farther out": (33.05, -117.95), "Dana Point SMCA": (33.46, -117.72), "Crystal Cove SMCA": (33.56, -117.85), "Cat Harbor SMCA": (33.418, -118.515)}),
+                overnight(b), season_rollover(b), allowed_marks(b), hidden_hints(b), hidden_mark(b, "Dana Point Harbor", {"open coast": (33.36, -117.62), "farther out": (33.05, -117.95), "Dana Point SMCA": (33.46, -117.72), "Crystal Cove SMCA": (33.56, -117.85), "Cat Harbor SMCA": (33.418, -118.515)}),
                 hidden_mark(b, "Point Loma", {"open coast": (32.66, -117.32), "Mexican waters": (32.45, -117.30), "exclusion area": (32.64, -117.91)}),
                 limited_areas(b), changes(b), names(b), the_43(b), farnsworth(b)]
         limit = asyncio.Semaphore(min(4, max(2, os.cpu_count() or 2)))
