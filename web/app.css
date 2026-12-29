@@ -304,6 +304,10 @@ body:is(.routing, .placing) .boat.leaflet-interactive { pointer-events: none; } 
 @media (max-height: 480px) { #recPill { top: calc(2px + var(--safe-t)); } }
 @media (max-width: 375px) and (min-height: 481px) { body:not(.spot-open):has(#navBack:not([hidden])) #recPill { max-width: calc(100vw - 72px - var(--safe-l) - var(--safe-r)); min-height: 44px; white-space: normal; line-height: 16px; } }   /* a long recording takes two lines and leaves the way back to Go To its place beside it, clear of the round buttons */
 @media (max-height: 480px) and (max-width: 640px) { body.tracking #stamp .sl ~ .ic { display: none; } }   /* the words need the bell's room there */
+@media (min-width: 480px) and (max-width: 640px) and (max-height: 370px) {
+  /* Keep the warning and data age beside Track without taking two extra lines from Go To. */
+  body.navdash.tracking #stamp { padding-inline: 3px; gap: 3px; }
+}
 @media (min-width: 900px) { #recPill { right: calc(66px + var(--safe-r)); } body.tracking #stamp { max-width: 460px; } }
 body.navigating #topLeft { z-index: 965; }
 @media (max-width: 359px) { #views { min-width: 236px; } .keystrip { gap: 5px; font-size: 12px; } }
@@ -695,6 +699,9 @@ html[data-sd="nv"] #straight { background: #090706; }
   #navbar:not(.largeCopy) #straight:not([hidden]) { padding-block: 1px; margin-top: 0; }
   #navbar:not(.largeCopy):has(#straight:not([hidden])) #navDash { margin-top: 1px; }
   #navbar:not(.largeCopy):has(#straight:not([hidden])) #navDash .nd-grid { row-gap: 1px; }
+  /* Show now sits just below the straight-line warning on the shortest phones. */
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#mapAt:not([hidden])) #navbar:not(.largeCopy):has(#straight:not([hidden])) { padding-bottom: 1px; }
+  body.navdash:not(.routing, .spot-open, .opt-open):has(#mapAt:not([hidden])) #navbar:not(.largeCopy):has(#straight:not([hidden])) #navDash .nd { padding-block: 0; }
 }
 #navbar.navHelm #navDash .nd-grid { row-gap: 1px; }
 #navbar.navHelm #navDash .nd b { line-height: 22px; }

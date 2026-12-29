@@ -236,6 +236,21 @@ async def main():
                 ctx, pg = await page(vp, mode="gray", cur="now"); await go(pg); check(f"11_{n}_go_to_with_the_newest_currents_has_no_label", await tag(pg) is None and "navdash" in (await st(pg))["cls"], await tag(pg)); await ctx.close()
                 ctx, pg = await page(vp, mode="gray", cur="now"); await day(pg, "[data-day='2026-12-10']"); await go(pg); t, o = await tag(pg), await others(pg); await shot(pg, f"{n}-goto-past-currents")
                 check(f"11_{n}_go_to_names_the_past_currents", bool(t) and t["t"].startswith("Currents Thu ") and t["t"].endswith("Show now"), t); check(f"11_{n}_and_nothing_covers_it", clear(t, o, vp, 32 if vp[1] < 360 else 44), [t, o])   # (36 points of map are left under the panel on the smallest phone held sideways)
+                if n == "side_small":
+                    # A wide warning beside Track used to push the last row and both actions out of view.
+                    await pg.add_style_tag(content="* { font-family: 'DejaVu Sans', sans-serif !important; }")
+                    await pg.evaluate("document.querySelector('#btnTrack').click()")
+                    await pg.wait_for_selector("body.tracking #recPill")
+                    t, o = await tag(pg), await others(pg)
+                    fit = await pg.evaluate("""() => {
+                        const box = s => document.querySelector(s).getBoundingClientRect(), dash = document.querySelector('#navDash');
+                        const tiles = [...dash.querySelectorAll('.nd')], buttons = [...document.querySelectorAll('#ndAct button')];
+                        return box('#stamp').right <= box('#recPill').left && box('#straight').height > 0 &&
+                          tiles.length === 9 && dash.scrollHeight <= dash.clientHeight + 1 &&
+                          tiles.every(e => e.offsetHeight && e.getBoundingClientRect().bottom <= box('#straight').top + 1) &&
+                          buttons.length === 2 && buttons.every(e => e.offsetHeight >= 44);
+                    }""")
+                    check("11_side_small_recording_keeps_tiles_actions_caution_and_show_now", fit and clear(t, o, vp, 32), [t, o])
                 if t: await pg.click("#mapAt"); await pg.wait_for_timeout(900)
                 check(f"11_{n}_a_tap_shows_now", bool(t) and await tag(pg) is None and "Thu" not in (await st(pg))["fc"], await tag(pg)); await close(ctx, pg, f"11_{n}_goto")
                 ctx, pg = await page(vp, mode="wind", cur="off", temps=False); await hour(pg, 8); await pg.evaluate("document.querySelector('#btnRuler').click()"); await pg.wait_for_timeout(500); t, o = await tag(pg), await others(pg); await shot(pg, f"{n}-route-later-wind")
