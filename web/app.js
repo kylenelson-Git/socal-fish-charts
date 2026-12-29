@@ -6365,7 +6365,7 @@ function planHide(on) {
   }
   const h = planHeld = P && { P, form, rev: planRevision, sig: planSig() };
 }
-async function makePlan(id) {
+async function makePlan(id, speedEdit) {
   const port = departurePort(); if (!port || !D) {
     invalidateTripPlan(planNo() || 'Trip data unavailable. Make a new plan when the data loads.');
     toast(orNo('app', 'Today’s data isn’t loaded yet.'));
@@ -6378,11 +6378,27 @@ async function makePlan(id) {
   const coast = !searchOffshore && (fishSel === 'best' || fishSel === 'Halibut' || bayOnly);
   const evidence = planEvidence(port, Date.now(), bayOnly);
   S.planFish = fishSel; S.planRange = range; save();
-  lastPlan = null;
-  showPlanStatus('Working it out…');
+  // A boat speed edit can finish after Pacific midnight. Keep the dated card
+  // available to planDaysUI and warning updates while the new calculation waits.
+  // Once departure day has passed, rebuilding would silently pick another day.
+  const keepTrip = speedEdit && lastPlan?.port === port && lastPlan.dayStr === planDay && planDay <= evidence.today;
+  const stopRefresh = () => {
+    if (id !== planRevision || port !== departurePort()) return true;
+    if (!keepTrip || planDay >= laDay(new Date())) return false;
+    refreshPlanWarnings();   // also expires the trip at the later of return and 3 AM
+    updatePlanShare();
+    return true;
+  };
+  if (keepTrip) {
+    if (stopRefresh()) return;
+    updatePlanShare();   // the displayed run still uses the original speed
+  } else {
+    lastPlan = null;
+    showPlanStatus('Working it out…');
+  }
   if (!ZONES) await loadZones(); if (!ROCK) await loadRock(); if (!GROUNDS) await loadGrounds(); try { await loadKelp(); await kelpWarm(); } catch (e) { /* no kelp map: no kelp beds */ }   // v0.20.0: zone shapes for advisories; the bay boxes for the same-bay rule
   if (!MPAS) await loadMpa(true);   // v0.18.4: the same loader as the map's; if it fails, the plan says its spots aren't checked
-  if(id!==planRevision || port!==departurePort())return;
+  if (stopRefresh()) return;
   const today = evidence.today;
   if (!planDay) planDay = dayAdd(today, 1);
   planDaysUI();
@@ -6399,11 +6415,11 @@ async function makePlan(id) {
   planCurT = !isToday ? sun.rise + 2 * 36e5 : 0;   // currents for a later day: forecast for two hours after sunrise
   let f = await planForecast(port);
   if (!W || !(Date.now() - Date.parse(W.built) < 3 * 36e5) && !(Date.now() - windOkAt < 6e5)) await Promise.race([loadWind(), new Promise(done => setTimeout(done, 8000))]);   // every stop's forecast: asked for again when it's missing or over 3 hours old, as the harbor's is, but not within 10 minutes of a check that reached it
-  if(id!==planRevision || port!==departurePort())return;
+  if (stopRefresh()) return;
   const st = nearestTide(port.lat, port.lon); let ev = [];
   try { ev = await tideEvents(st.id, +day); } catch (e) { /* no tide table saved yet */ }
   f = fcSaved(forecastKey(port)) || f;   // (a newer one can have come in during these waits)
-  if(id!==planRevision || port!==departurePort())return;
+  if (stopRefresh()) return;
   const waterAt = { n: waterN, look: tempsLook(), blend: tempsBlend() };   // the water this plan is ranked on
   const harbor = L.latLng(port.lat, port.lon), tNow = planFix && planFix.t != null ? (la, lo) => { const o = (planFix.tAt || []).find(z => nmBetween(L.latLng(z[0], z[1]), L.latLng(la, lo)) <= z[2]); return o ? o[3] : planFix.t; } : (NOWD && NOWD.temp) || temp, brk = (NOWD && NOWD.brk) || D.brk;
   // water color for the rules (mg/m³ or null): tests pin it (chl everywhere, chlAt by place, noChl for none); the color-break lines are the pipeline's (data/app.json chl.cbrk)
@@ -6569,7 +6585,7 @@ async function makePlan(id) {
   wx = harborWxAged(wx, fresh.at, fresh.tried, fresh.made);
   const fcEnd = planFcEnd(), wxWhy = wx ? '' : isToday && sun.set - Date.now() < 3 * 36e5 ? 'late' : fcEnd && from + 3 * 36e5 > fcEnd ? 'beyond' : 'none';
   planDaysUI();   // the forecast may have just arrived: the day buttons reach as far as it does
-  if(id!==planRevision || requestedDay!==planDay || port!==departurePort())return;
+  if (requestedDay !== planDay || stopRefresh()) return;
   if (S.mode === 'wind') wxAt(from); else planWx = from;   // the wind map goes to that morning (now, or the next time it's opened)
   for (const sp of spots) { const fx = planFix && planFix.wx ? (planFix.wx[sp.n] || planFix.wx['*'] || null) : undefined;   // tests pin the forecast at named spots
     sp.wx = fx !== undefined ? (fx ? { ...fx, rough: Math.round(fx.hi) >= 20 || (fx.seas != null && Math.round(fx.seas) >= 8) } : null) : travel.ranges.map(([a,b])=>spotWx(sp.ll,a,b)).filter(Boolean)
@@ -7163,18 +7179,21 @@ $('#planFish').addEventListener('change', () => { moreDrifts = false; planFishAr
 function planFishArt() { const el = $('#planFishArt'), v = $('#planFish').value; if (el) el.innerHTML = v && v !== 'best' ? fishImg(v, 34, 'pfart') : ''; }   // v0.35.0: the chosen fish's drawing by the picker
 if ($('#planBay')) $('#planBay').addEventListener('change', e => { S.planBay = e.target.checked; save(); changeWater(); });   // v0.21.0: keep the plan inside this harbor's bay
 if ($('#planSmall')) $('#planSmall').addEventListener('change', e => { S.planSmall = e.target.checked; save(); planBoatUI(); if (lastPlan || planStatus === 'Working it out…') planRun(); });   // v0.20.0: the small-boat limit, remembered
-$('#planSpeed').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) { showSpeed(S.speed || 20); updatePlanShare(); } else if (lastPlan || planStatus === 'Working it out…') planRun(); });   // once there's a plan, changing the fish or the distance redoes it
-const planRun = () => {
+function speedPlan() {
+  if (lastPlan || planStatus === 'Working it out…') planRun({ speedEdit: true });
+}
+$('#planSpeed').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) { showSpeed(S.speed || 20); updatePlanShare(); } else speedPlan(); });
+const planRun = ({ speedEdit = false } = {}) => {
   planBoatUI();
   if (tripConflict()) { invalidateTripPlan('Choose a fishing style and target that go together.'); return; }
   const id=++planRevision;
-  return makePlan(id).catch(e => { if(id!==planRevision)return; console.error(e); invalidateTripPlan('Couldn’t make the plan just now. Try again in a minute.'); }); };
+  return makePlan(id, speedEdit).catch(e => { if(id!==planRevision)return; console.error(e); invalidateTripPlan('Couldn’t make the plan just now. Try again in a minute.'); }); };
 $('#planGo').onclick = () => makeAndShow();
 $('#cruiseRange').oninput = e => { showSpeed(e.target.valueAsNumber); updatePlanShare(); };
 $('#planSpeed').addEventListener('input', updatePlanShare);
 $('#backTime').addEventListener('input', updatePlanShare);
 function changeCruise(kn) {
-  if (setSpeed(Math.min(60,Math.max(3,kn))) && (lastPlan || planStatus === 'Working it out…')) planRun();
+  if (setSpeed(Math.min(60,Math.max(3,kn)))) speedPlan();
 }
 $('#cruiseRange').onchange = e => changeCruise(e.target.valueAsNumber);
 $('#slower').onclick = () => changeCruise((S.speed||20)-1);
@@ -13302,7 +13321,7 @@ function setClose() { $('#setCard').hidden = true; $('#btnSet').setAttribute('ar
 $('#btnSet').onclick = () => { if ($('#setCard').hidden) setOpen(); else setClose(); };
 $('#setClose').onclick = setClose;
 $$('[data-set]').forEach(b => b.onclick = () => { sheet(false); setOpen(); });
-$('#setKn').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) { e.target.value = S.speed || 20; toast('Cruising speed: 3 to 60 knots.'); } else { if (lastPlan || planStatus === 'Working it out…') planRun(); if (navTo) navHud(); } });
+$('#setKn').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) { e.target.value = S.speed || 20; toast('Cruising speed: 3 to 60 knots.'); } else { speedPlan(); if (navTo) navHud(); } });
 $('#setDash').onchange = e => { S.navDash = e.target.checked; save(); if (navTo) navHud(); };
 // A button whose card opens over Settings (spec: Tester fixes 2; Kyle, Dec 15): the Settings page stays under it, and closing the card or Back returns to it
 // (pages.js). The old card, with the page off, closes first as before.
