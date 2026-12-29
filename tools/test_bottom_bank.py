@@ -106,9 +106,10 @@ async def depth_lines(browser, base):
     # drawn: a plain slope is one color, but for its lines; none crosses a gray striped place
     async with opened(browser, base, "(dx, dy) => 1000 + dy * .12", doubt=[[32.665, -118.606, 32.675, -118.590]]) as page:
         await drawn(page); await page.evaluate("document.querySelector('#b3dLabels').hidden = document.querySelector('#b3dOverlay').style.visibility = 'hidden'")
-        r = await page.evaluate("""() => new Promise(done => { const c = document.querySelector('#b3dCanvas'); trial.view.look({tilt: 80, turn: 0, zoom: 1.5}); requestAnimationFrame(() => { const a = document.createElement('canvas'), W = a.width = c.width, H = a.height = c.height, g = a.getContext('2d'); g.drawImage(c, 0, 0);
+        r = await page.evaluate("""() => new Promise(done => { const c = document.querySelector('#b3dCanvas'); let tries = 0; const look = () => { trial.view.look({tilt: 80, turn: 0, zoom: 1.5}); requestAnimationFrame(() => { const a = document.createElement('canvas'), W = a.width = c.width, H = a.height = c.height, g = a.getContext('2d'); g.drawImage(c, 0, 0);
+            if (!g.getImageData(W >> 1, H >> 1, 1, 1).data[3] && ++tries < 60) return look();   // (a canvas can be read only in the frame that drew it)
             const s = W / c.clientWidth, col = (dx, dy0, dy1) => { const out = []; for (let k = 0; k <= 300; k++) { const q = trial.view.at(...trial.at(dx, dy0 + (dy1 - dy0) * k / 300)); if (q.out) continue; const p = g.getImageData(Math.round(q.x * s), Math.round(q.y * s), 1, 1).data; out.push(p[0] + p[1] + p[2]); } return out; };
-            done({plain: col(-500, -500, 500), gray: col(1000, -450, 450)}); }); })""")
+            done({plain: col(-500, -500, 500), gray: col(1000, -450, 450)}); }); }; look(); })""")
         lo, hi = min(r["plain"]), max(r["plain"]); assert lo < .75 * hi, ("lines on the plain slope", lo, hi)
         assert set(r["gray"]) <= {3 * 96, 3 * 147} or min(r["gray"]) >= 3 * 96 - 6, ("no line on the stripes", sorted(set(r["gray"]))[:6])
 

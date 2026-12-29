@@ -17,6 +17,7 @@
 #b3dOverlay, #b3dOverlay *, #b3dLabels, #b3dPin { pointer-events: none; }
 .night.red :is(#b3dCanvas, #b3dOverlay) { filter: brightness(.55); }
 .night.red.autonight :is(#b3dCanvas, #b3dOverlay) { filter: brightness(.7); }
+.night.red :is(#b3dLabels, #b3dFacts, #b3dPin) { filter: brightness(.72); }   /* (still plain to read, nothing white-hot in the dark) */
 #b3dPin {
   position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%;
   background: #fc3f89; border: 2px solid #fff; box-shadow: 0 0 0 1.5px #101b24;
@@ -56,6 +57,7 @@
 #b3dScreen button:focus-visible { outline: 3px solid #167cb7; outline-offset: -4px; }
 #b3dScreen button:disabled { cursor: default; opacity: .8; }
 #b3dScreen button[aria-pressed="true"] { background: #ffc952; color: #111d22; }
+.night.red #b3dScreen button[aria-pressed="true"] { background: var(--ink3d); color: var(--paper); }
 #b3dScreen #b3dBack { font: bold 36px/1 Arial, sans-serif; padding: 0 0 4px; border: 0; }
 #b3dScreen #b3dGoTo { flex: none; padding: 2px 7px; white-space: nowrap; }
 #b3dGoTo small { display: block; font-size: 13px; }
@@ -128,7 +130,8 @@
   }
   #b3dKey { grid-column: 2; grid-row: 2; }
   .b3dBottom { width: min(100%, 900px); }
-  .b3dNotes { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; }
+  .b3dNotes { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: end; }   /* (to the left: the pin stands in the middle) */
+  #b3dScreen .b3dControls button { padding-inline: 8px; }
 }
 @media (max-height: 480px) and (max-width: 710px) {
   #b3dAreaHint, #b3dScale { font: 400 13px/1.3 Arial, sans-serif; padding-inline: 4px; }

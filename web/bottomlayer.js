@@ -149,8 +149,12 @@ const PINK = [255, 70, 150];
 function tintFacing(image, grid, d, striped, flow) {
   const p = image.data, { w, h } = grid;
   let any = false;
+  const at = { ...grid, d };
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const share = faces(fall({ ...grid, d }, x, y, striped), flow(x, y)) * .6;
+    const ground = fall(at, x, y, striped); if (!ground || ground.slope <= .14) continue;   // (nearly flat, or not known: no need to ask the water)
+    const water = flow(x, y);
+    // (it fades in just over slack, so weak water leaves no edge that looks like bottom)
+    const share = water && faces(ground, water) * Math.min(1, (Math.hypot(water.u, water.v) / SLACK - 1) / .4) * .6;
     if (!share) continue;
     any = true;
     const i = 4 * (y * w + x), light = (p[i] * .3 + p[i + 1] * .5 + p[i + 2] * .2) / 150;
