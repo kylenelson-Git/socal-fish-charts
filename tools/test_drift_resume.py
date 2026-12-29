@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import traceback
 
-from playwright.async_api import async_playwright
+from playwright.async_api import TimeoutError as PlaywrightTimeout, async_playwright
 
 from test_drift_review import DriftPage, GPS, OPEN_WATER as O, advance_position, serve
 
@@ -46,7 +46,11 @@ class Map(DriftPage):
         }""")
 
     async def reload(self, card=True):
-        await self.page.reload(wait_until="domcontentloaded")
+        try:
+            await self.page.reload(wait_until="domcontentloaded")
+        except PlaywrightTimeout:   # the test's own browser lost the opening (GitHub, Dec 29): once more, and only once
+            print("NOTE an opening was lost, opened once more", flush=True)
+            await self.page.reload(wait_until="domcontentloaded")
         await self.page.locator("body[data-ready='1']").wait_for(state="attached")
         assert await self.page.evaluate("!!sfcT.drift.api()")
         if card:

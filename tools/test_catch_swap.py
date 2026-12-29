@@ -16,7 +16,7 @@ from test_catch_late import AT, SOONER, kit
 
 async def main():
     async with phones() as (http_, tls, ctx_, phone):
-        old, new, cond, f, go, form, tap, FISH, T, half, brief, wet, FULL = kit(http_, phone)
+        old, new, cond, f, go, form, tap, FISH, T, half, brief, wet, FULL, fish = kit(http_, phone)
         # 4. the whole form, saved with the older chart's water before the buoys are in; they come 20 seconds after the newest chart
         c, pg, gate = await go(14); gate.set(); await pg.evaluate("navigator.serviceWorker.getRegistrations().then(l => Promise.all(l.map(r => r.unregister()))).then(() => 1)"); HOLD['data/now.json'] = 36;   # (the newest chart comes after 14 seconds: with 6, GitHub's busy machine had the form filled in too late. the offline copy would answer for the buoys after 9 seconds; the currents' two files, one after the other, take as long as this)
         await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8); a = await half(pg); await until(pg, built(new), 25); up = time.time(); got = await until(pg, FULL, 40); gone = round(time.time() - up); await asyncio.sleep(1.5); z = await pg.evaluate(LOGS)
