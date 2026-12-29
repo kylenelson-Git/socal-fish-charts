@@ -10837,6 +10837,14 @@ $('#lBlocks').onchange = e => { S.blocks = e.target.checked; apply(); if (S.bloc
 
 // ---------- go-to navigation: bearing, distance and ETA to any spot, from the phone's GPS ----------
 let navTo = store.get('navTo', null), navWatch = null, navFix = null, navLine = null, navTarget = null, navMe = null, navHead = null, navArrived = false, navFitted = false, navDenied = false, navLost = false, navTick = null, navOld = null;   // navOld: the first of this watch's positions that came just as late as each other ({ t: its stamp, lag }). navTo.soft: the line's start came from a position that looked old, and the next sure one replaces it
+// Keep the last committed value separate from the course in memory. A later GPS write may fail.
+let navSaved = JSON.stringify(navTo);
+const sameSavedCourse = other => !!other && JSON.stringify(other) === navSaved;
+function saveCourse(course) {
+  if (!store.set('navTo', course)) return false;
+  navSaved = JSON.stringify(course);
+  return true;
+}
 function navWatchOn() {   // (a watch the phone refused is over: turning location on means starting a new one, which navRetry does)
   if (navWatch != null || !('geolocation' in navigator)) return; navOld = null;
   navWatch = navigator.geolocation.watchPosition(onNavFix, e => { navDenied = e.code === 1; navLost = true; boatTrouble(navDenied ? 'off' : 'lost'); navHud(navDenied ? '' : 'Waiting for GPS…'); }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
@@ -10847,6 +10855,10 @@ const navFromOk = f => Array.isArray(f) && okNum(f[0], -90, 90) && okNum(f[1], -
 const navUnchanged = "Couldn’t save. Course unchanged.", navNotStarted = "Couldn’t save. Go To didn’t start.";
 function startNav(ll, name, hid = false, back = false, open = null) {   // hid: this trip's panel was hidden for a full map when the app closed; back: Undo brings the course before this one back; open: the course as saved, when the app opens again: it keeps its start, or says that a new one is used (again)
   const was = navTo; ll = L.latLng(ll);
+  if (back && !sameSavedCourse(store.get('navTo', null))) {
+    toast('Undo canceled. Check the saved course in another window.', 7000);
+    return;
+  }
   const next = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}) };
   const age = lastFix ? Date.now() - lastFix.t : Infinity;
   if (open && open.from && !(open.soft && age < 5000)) {
@@ -10855,7 +10867,7 @@ function startNav(ll, name, hid = false, back = false, open = null) {   // hid: 
   } else if (age < 5000) next.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)];
   if (open && open.again) next.again = true;
   // Save the whole course before giving directions. Reopening already has this destination.
-  if (!store.set('navTo', next) && (!open || back)) {
+  if (!saveCourse(next) && (!open || back)) {
     if (back) navAsk("Undo failed", 'Retry', () => startNav(ll, name, hid, true, open), 'OK', true);
     else toast(was ? navUnchanged : navNotStarted, 7000);
     return false;
@@ -10888,8 +10900,21 @@ function navAsk(q, yes, act, no, undo = false) {   // no question: the card goes
 }
 $('#navAsk').onclick = e => { const b = e.target.closest('button'); if (!b || performance.now() < askAt) return; const act = b.id === 'navAskDo' && askDo; if (act && act() === false) return; navAsk(); };
 addEventListener('keydown', e => { const a = $('#navAsk'); if (e.key !== 'Escape' || a.hidden || a.inert) return; e.stopPropagation(); navAsk(); }, true);
-function stopNav() {
-  navTo = null; navFix = null; navDenied = navLost = false; store.set('navTo', null);
+function endCourse() {
+  const other = store.get('navTo', null);
+  if (other && !sameSavedCourse(other)) {
+    stopNav(true);
+    toast('Ended here. The course in another window is still saved.', 7000);
+    return;
+  }
+  if (!saveCourse(null)) {
+    navAsk('End failed', 'Retry', endCourse, 'Keep going');
+    return false;
+  }
+  stopNav(true);
+}
+function stopNav(keepStorage = false) {
+  navTo = null; navFix = null; navDenied = navLost = false; if (!keepStorage) saveCourse(null);
   if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; }
   for (const l of [navLine, navTarget, navMe, navHead]) if (l) map.removeLayer(l); navLine = navTarget = navMe = navHead = null; boatDone('nav');
   navShow(); wakeOff();
@@ -10904,7 +10929,7 @@ function navShow() {   // what shows: the panel, the one button that brings it b
   viewsPlace(); wbUI(); wxUI();
 }
 function navHide(hid) {
-  if (!navTo) return; if (hid) navTo.hid = true; else delete navTo.hid; store.set('navTo', navTo);
+  if (!navTo) return; if (hid) navTo.hid = true; else delete navTo.hid; saveCourse(navTo);
   navShow(); navHud(); $(hid ? '#navBack' : '#navFull').focus({ preventScroll: true });
   const r = $('#readout'); if (!hid && !r.hidden && r.getBoundingClientRect().top < $('#navFull').getBoundingClientRect().bottom) { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } }   // a spot's card the panel would cover
 }
@@ -10940,7 +10965,7 @@ function onNavFix(p) {
   navFix = { ll, t: now, sog, cog, acc: p.coords.accuracy }; navDenied = navLost = false;
   if (p.coords.accuracy < 100) lastFix = { ll, t: now };
   const lag = Date.now() - p.timestamp, alike = !!navOld && p.timestamp >= navOld.t && Math.abs(lag - navOld.lag) <= 1500, sure = Date.now() - now < 5000 || alike && p.timestamp - navOld.t >= 2500;   // (just as late as one 2.5 seconds before or more, as in lagLearn: a phone with a fast clock)
-  if (navTo && (!navTo.from || navTo.soft && sure) && p.coords.accuracy <= 100 && (sure || Date.now() - now < 45e3)) { if (sure) delete navTo.soft; else navTo.soft = true; navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; store.set('navTo', navTo); }   // the start of the line. The first positions can be ones the phone had kept: 5 to 45 seconds old, one holds only until a sure one comes; older, it doesn't count
+  if (navTo && (!navTo.from || navTo.soft && sure) && p.coords.accuracy <= 100 && (sure || Date.now() - now < 45e3)) { if (sure) delete navTo.soft; else navTo.soft = true; navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; saveCourse(navTo); }   // the start of the line. The first positions can be ones the phone had kept: 5 to 45 seconds old, one holds only until a sure one comes; older, it doesn't count
   if (p.coords.accuracy <= 100 && !alike) navOld = { t: p.timestamp, lag };
   navHud();
 }
@@ -10983,7 +11008,7 @@ function navHud(msg) {
   if (!navFitted && !map._animatingZoom) { navFitted = true; if (!(navHid() && userMoved)) navFrame(L.latLngBounds([from, T])); }   // (a map still zooming ignores a move: the next position tries again)
   if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt()) { navArrived = true; toast(`🎯 You’re at ${navSay()}.`, 6000); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
-$('#navEnd').onclick = () => navAsk('End navigation?', 'Yes, end', stopNav, 'Keep going'); $('#navFull').onclick = () => navHide(true); $('#navBack').onclick = () => navHide(false);
+$('#navEnd').onclick = () => navAsk('End navigation?', 'Yes, end', endCourse, 'Keep going'); $('#navFull').onclick = () => navHide(true); $('#navBack').onclick = () => navHide(false);
 // the dashboard: big tiles for the helm (open or hidden with one tap, remembered); the thin bar is what's left when it's hidden
 let navDep = null;   // { ll, ft, busy, t } the chart's depth under the boat
 function navDepthFt(ll) {
@@ -13505,7 +13530,14 @@ function fbOpen() {
   $('#fbText').value = (store.get('fbDraft', null) || {}).text || ''; $('#fbWho').value = store.get('fbWho', '');
   $('#fbSend').disabled = fbSending; fbInfo(); $('#fbForm').hidden = false;
 }
-function fbClose(sent) { if (sent) { store.set('fbDraft', null); $('#fbText').value = ''; } $('#fbForm').hidden = true; $('#fbSend').disabled = false; }
+function fbClose(sent) {
+  if (sent) {
+    const text = $('#fbText');
+    if (store.get('fbDraft', null)?.text === text.value) store.set('fbDraft', null);
+    text.value = '';
+  }
+  $('#fbForm').hidden = true; $('#fbSend').disabled = false;
+}
 async function fbPost(item) {
   if (navigator.onLine === false) return 'offline';
   const { id, ...fields } = item, ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);

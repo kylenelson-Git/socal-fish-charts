@@ -11,6 +11,11 @@ NORTH, SOUTH = [32.90, -117.38], [32.60, -117.38]
 SEED = {"test": 1, "tipsSeen": 1, "portSet": 1, "ver": "9.9.9",
         "state": {"port": 0, "screen": "day", "navDash": True}}
 SETUP = """() => {
+    const remove = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function(k) {
+        if (k === 'sfc.navTo' && window.keepCourse) throw new DOMException('Test refusal', 'QuotaExceededError');
+        return remove.call(this, k);
+    };
     const put = Storage.prototype.setItem;
     window.refuse = false;
     window.blocked = 0;
@@ -131,6 +136,61 @@ async def run():
         await pick(NORTH, False)
         assert await pg.is_visible("#toast") and await pg.inner_text("#toast") == "Different test notice"
         print("PASS unrelated notice stays visible")
+        await pg.evaluate("window.keepCourse = true")
+        await pg.click("#navEnd")
+        await pg.wait_for_timeout(700)
+        await pg.click("#navAskDo")
+        assert await pg.is_visible("#navbar") and await pg.is_visible("#navAsk")
+        assert "End failed" in await pg.inner_text("#navAskQ")
+        assert (await pg.evaluate(SAVED))["lat"] == NORTH[0]
+        await pg.evaluate("window.keepCourse = false")
+        await pg.wait_for_timeout(700)
+        await pg.click("#navAskDo")
+        assert not await pg.is_visible("#navbar") and await pg.evaluate(SAVED) is None
+        print("PASS failed End stays explicit and can be retried")
+        await pick(NORTH, False)
+        await position(BOAT)
+        await pick(SOUTH, False)
+        await pg.evaluate("window.refuse = true")
+        await pg.wait_for_timeout(1100)
+        await pg.click("#navAskDo")
+        peer = await ctx.new_page()
+        # Only the second window's explicit write should be racing this retry.
+        await peer.route(BASE + "peer.html", lambda r: r.fulfill(body="<title>Peer</title>", content_type="text/html"))
+        await peer.goto(BASE + "peer.html")
+        other = {"lat": 32.8, "lon": -117.5, "name": "Other point", "from": BOAT}
+        await peer.evaluate("p => localStorage.setItem('sfc.navTo', JSON.stringify(p))", other)
+        await pg.evaluate("window.refuse = false")
+        await pg.wait_for_timeout(1100)
+        assert await pg.evaluate(SAVED) == other
+        await pg.click("#navAskDo")
+        assert await pg.evaluate(SAVED) == other
+        assert await pg.is_visible("#toast") and "another window" in await pg.inner_text("#toast")
+        print("PASS stale Undo leaves a newer destination alone")
+        await pg.click("#navEnd")
+        await pg.wait_for_timeout(700)
+        await pg.click("#navAskDo")
+        assert await pg.evaluate(SAVED) == other
+        assert not await pg.is_visible("#navbar")
+        assert await pg.is_visible("#toast") and "another window" in await pg.inner_text("#toast")
+        print("PASS End stops this window without deleting another course")
+        # A first fix may arrive after the destination was committed.
+        await peer.evaluate("localStorage.removeItem('sfc.navTo')")
+        await pg.reload(wait_until="domcontentloaded")
+        await pg.wait_for_selector("body[data-ready='1']")
+        await pg.wait_for_timeout(1800)
+        await pick(NORTH, False)
+        assert "from" not in await pg.evaluate(SAVED)
+        await pg.evaluate("window.refuse = true")
+        await position(BOAT)
+        assert await pg.evaluate("blocked === 1")
+        await pg.evaluate("window.refuse = false")
+        await pg.click("#navEnd")
+        await pg.wait_for_timeout(700)
+        await pg.click("#navAskDo")
+        assert await pg.evaluate(SAVED) is None
+        assert not await pg.is_visible("#navbar")
+        print("PASS rejected GPS update does not resurrect an ended course")
         assert not errors, errors
         await browser.close()
 

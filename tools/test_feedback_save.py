@@ -22,7 +22,7 @@ SETUP = """() => {
     const read = window.fetch.bind(window);
     window.fetch = (url, options) => {
         if (options && options.method === 'POST') {
-            if (JSON.parse(options.body).message !== 'Earlier message') throw Error('unexpected message');
+            if (!['Earlier message', 'First window'].includes(JSON.parse(options.body).message)) throw Error('unexpected message');
             if (!window.connected) throw Error('unexpected post');
             return new Promise(resolve => {
                 window.complete = ok => resolve(new Response(JSON.stringify({success:ok}), {status:ok ? 200 : 500}));
@@ -107,6 +107,21 @@ async def run():
             await intact("New work")
             await pg.click("#fbClose")
             print("PASS newer draft survives late result", outcome)
+        await draft("First window")
+        await pg.evaluate("window.complete = null")
+        await pg.click("#fbSend")
+        peer = await ctx.new_page()
+        await peer.goto(BASE + "index.html", wait_until="domcontentloaded")
+        await peer.wait_for_selector("body[data-ready='1']")
+        await peer.evaluate("document.querySelector('[data-fb]').click()")
+        await peer.fill("#fbText", "Second window")
+        await pg.evaluate("complete(true)")
+        await pg.wait_for_selector("#fbForm", state="hidden")
+        assert await peer.evaluate(DRAFT) == {"text": "Second window"}
+        await peer.click("#fbClose")
+        await peer.evaluate("document.querySelector('[data-fb]').click()")
+        assert await peer.input_value("#fbText") == "Second window"
+        print("PASS sending in one window leaves another draft intact")
         assert not errors, errors
         await browser.close()
 
