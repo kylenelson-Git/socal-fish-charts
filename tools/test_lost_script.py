@@ -12,7 +12,7 @@ def check(name, ok, info=None):
     global passes
     if ok: passes += 1; print(f"PASS {name}", flush=True)
     else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:1500] if info is not None else ''}", flush=True)
-STATE = """(() => { const m = document.querySelector('#partLost'), h = document.querySelector('#home'), r = m && m.getBoundingClientRect(); return { again: performance.getEntriesByType('navigation')[0].type === 'reload', up: !!(document.querySelector('#ver') || {}).textContent, ready: document.body.dataset.ready === '1',
+STATE = """(() => { const m = document.querySelector('#partLost'), h = document.querySelector('#home'), r = m && m.getBoundingClientRect(); return { again: (performance.getEntriesByType('navigation')[0] || {}).type === 'reload', up: !!(document.querySelector('#ver') || {}).textContent, ready: document.body.dataset.ready === '1',
   home: !!h && !h.hidden && !!document.querySelector('#tiles .htile'), text: m ? m.textContent : '', seen: !!m && r.width > 200 && r.height >= 44 && r.bottom <= innerHeight && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === m, stamp: (document.querySelector('#stamp') || {}).textContent }; })()"""
 CONTRAST = """(() => { const s = getComputedStyle(document.querySelector('#partLost')), L = c => { const [r, g, b] = c.match(/[\\d.]+/g).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
   const a = L(s.color), b = L(s.backgroundColor); return [(Math.max(a, b) + .05) / (Math.min(a, b) + .05), s.color, s.backgroundColor]; })()"""
