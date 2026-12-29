@@ -81,7 +81,9 @@ async def main():
             await edit(two, 'c3'); await edit(one, 'c3'); await tap(one, '#lfMove'); await tap(one, '#lfWays [data-way=type]'); await one.fill('#lfLL', '33.60, -118.60'); await tap(one, '#lfLLUse'); await save(one)
             await two.evaluate("(() => { const t = document.querySelector('#lfTime'); t.value = '2026-12-08T08:00'; t.dispatchEvent(new Event('change', { bubbles: true })); })()"); await save(two); e = (await look(two))[0]['c3']; c = e['cond']
             check("moved_in_one_and_a_new_time_in_the_other", (e['lat'], e['lon'], e['t'], e['src']) == (33.6, -118.6, '2026-12-08T16:00:00.000Z', 'typed') and 'sst' not in c and (c.get('tide') or {}).get('sinceMin') != 5 and (c.get('was') or {}).get('sst') == was['c3']['cond']['sst'], e)
-            await sleep(one); await wake(two); await edit(two, 'c1'); await photo(two); await save(two); await one.evaluate("i => sfcT.v036.edit(i)", 'c1'); await tap(one, '#lfDelete'); await one.wait_for_timeout(100); await tap(one, '#lfDelete'); await until(lambda: shut(one)); log, ph = await look(one)
+            await sleep(one); await wake(two); await edit(two, 'c1'); await photo(two); await save(two); await one.evaluate("i => sfcT.v036.edit(i)", 'c1'); await tap(one, '#lfDelete'); await one.wait_for_timeout(100); await tap(one, '#lfDelete'); await until(lambda: one.is_visible('#lfAsk')); log, ph = await look(one)
+            check("deleting_what_was_changed_elsewhere_asks_first", 'c1' in log and log['c1']['photo'] and whole(log, ph) and 'Another window changed this catch. Delete it?' in await one.inner_text('#lfAsk'), [list(log), ph])
+            await one.wait_for_timeout(800); await tap(one, '#lfAskOld'); await until(lambda: shut(one)); log, ph = await look(one)
             check("deleted_with_a_photo_added_elsewhere_none_is_left_over", 'c1' not in log and whole(log, ph), [list(log), ph]); await ctx.close()
 
         async def gone():

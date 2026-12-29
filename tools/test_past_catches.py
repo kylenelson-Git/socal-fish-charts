@@ -253,8 +253,8 @@ async def main():
         async def s_count():   # 9, 10
             days = [datetime.date(2026, 10, d) for d in (13, 14, 15)]; f = {d.isoformat(): dayfile(d, sst=WARM, cur2=None, cur6=radar(26, NW), obs=[]) for d in days}
             log = [entry(f"c{d.day}", at(2026, 10, d.day, 7, 0), BANK, count=2) for d in days] + [entry("live", at(2026, 10, 16, 7, 0), BANK, cond={k: LIVE[k] for k in ("live", "sst", "cur", "wind", "waves")} | {"spot": {"n": "Gull Rock", "nm": .2}}, count=1)]
-            ctx, pg = await page(log, f); await book(pg, has(pg, "c13", "sst")); await tap(pg, '.hlogtabs [data-lt=patterns]'); await pg.wait_for_timeout(400); w = await T(pg, '[data-pc=water]'); u = await T(pg, '[data-pc=current]')
-            check("9_patterns_count_them", "6 of your 7 yellowtail came in 69°F and warmer water" in w and "6 of your 7 yellowtail came on an uphill current" in u, [w, u]); check("9_and_say_how_many", "6 of them use a reading filled in later" in w and "6 of them use a reading filled in later" in u, [w, u]); await shot(pg, "patterns")
+            ctx, pg = await page(log, f); await book(pg, has(pg, "c13", "sst")); await tap(pg, '.hlogtabs [data-lt=patterns]'); await pg.wait_for_timeout(400); w = await T(pg, '#hlogPat')   # (counted in days since Dec 25, 2026)
+            check("9_patterns_count_them", "7 yellowtail on 4 days" in w and "Water 69°F and up, 3 of 4 days" in w and "Current Uphill, 3 of 4 days" in w, w); check("9_and_say_how_many", "Filled in later from past records: water on 3 days, current on 3 days." in w, w); await shot(pg, "patterns")
             await tap(pg, '.hlogtabs [data-lt=catches]'); await pg.wait_for_timeout(200); await tap(pg, '#hlogFilt'); await pg.wait_for_timeout(200); await pg.evaluate("[...document.querySelectorAll('#hlogPanel button')].find(b => /69°F and up/.test(b.textContent)).click()"); await pg.wait_for_timeout(250)
             check("9_filters_find_them", "3 catches" in await T(pg, '#hlogCount'), await T(pg, '#hlogCount'))
             await tap(pg, '#hlogBackup'); await pg.wait_for_timeout(300)
