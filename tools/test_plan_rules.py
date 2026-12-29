@@ -293,10 +293,10 @@ async def main():
             await p2.add_init_script("localStorage.setItem('sfc.test', '1');" + (f"localStorage.setItem('sfc.state', {json.dumps(json.dumps({'mode': 'temps', 'ov': 'temp', 'tBand': True, **state}))});" if state else ''))
             await p2.goto(BASE + "index.html#map"); await p2.wait_for_selector("body[data-ready='1']", timeout=60000)
             if tap: await p2.evaluate("k => document.querySelector(`[data-preset=\"${k}\"]`).click()", tap); await p2.wait_for_timeout(250)
-            g = await p2.evaluate("({ r: [sfcT.S.tMin, sfcT.S.tMax], on: sfcT.S.tBand, p: sfcT.S.preset, tip: document.querySelector('#tip').textContent })"); await c2.close(); return g
+            g = await p2.evaluate("({ r: [sfcT.S.tMin, sfcT.S.tMax], on: sfcT.S.tBand, pick: (sfcT.S.mq || {}).t, p: sfcT.S.preset, tip: document.querySelector('#tip').textContent })"); await c2.close(); return g
         g1, g2, g3, g4 = await asyncio.gather(band(tap='bluefin'), band({'preset': 'bluefin', 'tMin': 61, 'tMax': 67}), band({'preset': None, 'tMin': 61, 'tMax': 67}), band({'preset': 'opah', 'tMin': 60, 'tMax': 68}))
-        check("the_bluefin_view_brightens_58_to_68_and_its_tip_says_so", g1['r'] == [58, 68] and g1['on'] and '58–68°F' in g1['tip'], g1)
-        check("a_phone_left_on_the_old_bluefin_view_opens_at_58_to_68", g2['r'] == [58, 68] and g2['on'] and g2['p'] == 'bluefin' and '58–68°F' in g2['tip'], g2)
+        check("the_bluefin_view_brightens_58_to_68_and_its_tip_says_so", g1['r'] == [58, 68] and g1['pick'] == [58, 68] and not g1['on'] and '58–68°F' in g1['tip'], g1)
+        check("a_phone_left_on_the_old_bluefin_view_opens_at_58_to_68", g2['r'] == [58, 68] and g2['pick'] == [58, 68] and not g2['on'] and g2['p'] == 'bluefin' and '58–68°F' in g2['tip'], g2)
         check("a_typed_61_to_67_stays_as_typed_and_other_fish_keep_theirs", g3['r'] == [61, 67] and g4['r'] == [60, 68], (g3, g4))
 
         off = await page(patch=(r"planRules:\s*(?:true|!0)", "planRules:false")); Po, _ = await plan(off, rng='30'); await done(off)

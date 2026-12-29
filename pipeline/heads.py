@@ -43,6 +43,10 @@ def obs(s):   # fetch_report's "last", "2026-12-06T12:00:00Z"
 # Hours: a VIIRS/Aqua file whose newest observation is older than this is stale even when the download answered 200 (Dec 15, 2026).
 # Their maps normally run 1.5 to 2.5 days behind; NOAA's VIIRS stalled on Dec 2 and still downloaded fine.
 VIIRS_OLD_H = 120
+def feeds_now(env=os.environ):
+    """The feeds status.json lists: without Aqua when it isn't asked for (SFC_AQUA=0, fetch.py)."""
+    return tuple(f for f in ("m_l3s", "m_mur", "m_buoy") + CHL + VIIRS if f != "v_AQ" or env.get("SFC_AQUA", "1").strip() != "0")
+
 def feed_entry(f, status, report):
     """One feed's line in status.json. For the afternoon satellites the data's age is judged apart from the HTTP success."""
     r = report.get(f, {})
@@ -133,7 +137,7 @@ def main():
     if not failed: app["asof"] = (oldest or NOW).strftime("%Y-%m-%dT%H:%MZ")
     json.dump(app, open(path, "w"), separators=(",", ":"))
     feeds = {f: feed_entry(f, status, report)
-             for f in ("m_l3s", "m_mur", "m_buoy") + CHL + VIIRS}
+             for f in feeds_now()}
     wst = {"built": wind.get("built"), **({"kept": wind["kept"]} if wind.get("kept") else {})} if isinstance(wind, dict) else {"missing": True}
     json.dump({"checked": NOW.strftime("%Y-%m-%dT%H:%MZ"), "built": not failed, "heads": heads, "feeds": feeds, "wind": wst}, open("../web/data/status.json", "w"), indent=1)
     print(f"heads.py: {len(heads)} heads-up line(s){'; chart data as of ' + app.get('asof', '?') if app.get('asof') else ''}")

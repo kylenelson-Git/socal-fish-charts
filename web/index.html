@@ -191,6 +191,7 @@
 <!-- End asks first (Kyle, Dec 25): a wrong tap on a moving boat never drops the course -->
 <div id="navAsk" role="alertdialog" aria-labelledby="navAskQ" hidden><strong id="navAskQ"></strong><button type="button" id="navAskDo"></button><button type="button" id="navAskNo"></button></div>
 <!-- Go To, hidden for a full map: the way back, with the distance left or what's wrong with the GPS -->
+<button type="button" id="driftBack" hidden><i class="ic ic-boat" aria-hidden="true"></i><b></b></button>
 <button type="button" id="navBack" hidden><i class="ic ic-go" aria-hidden="true"></i><b></b></button>
 <span id="navSaid" role="status"></span>
 <div id="toast" role="status" aria-live="polite" hidden></div>
@@ -780,6 +781,7 @@
 <script src="vendor/leaflet.js"></script>
 <script src="depth.js"></script>
 <script src="relief.js"></script>
+<script src="drift.js"></script>
 <script src="app.js"></script>
 <!-- site scripts -->
 </body>

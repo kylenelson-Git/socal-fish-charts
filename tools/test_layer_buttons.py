@@ -100,7 +100,10 @@ async def main():
             check(f"{k}_map_tap_closes_the_shelf_only", not s["shelf"] and not s["read"] and s["notes"] == "Current forecast, Sun 2 PM", [s["shelf"], s["read"], s["notes"]])
             s = await press(pg, "#btnLayers", 500); await pg.screenshot(path=f"{OUT}/{k}-options.png")
             check(f"{k}_options_panel_fits", s["opt"] and not clashes(s) and not s["cut"] and all(x["b"][3] - x["b"][1] >= 44 and x["b"][2] - x["b"][0] >= 44 for x in s["optBtn"]), [s["opt"], clashes(s), s["cut"], [x for x in s["optBtn"] if x["b"][3] - x["b"][1] < 44 or x["b"][2] - x["b"][0] < 44]])
-            if not side: check(f"{k}_options_leave_the_map", s["share"] >= (35 if small else 76 if wide else 58 if vp[1] > 700 else 46), s["share"])   # (with the forecast strip under the key; test_top_label.py measures it plain, at 60%)
+            if not side:   # (with the forecast strip under the key; test_top_label.py measures it plain, at 60%)
+                least = 35 if small else 76 if wide else 58 if vp[1] > 700 else 46; row = await pg.evaluate("!!document.querySelector('#mqOpen')") and 100 * 52 / vp[1] * (.4 if wide else 1)   # "Water that matches" has one row of its own there (spec: Better maps than the rivals), and may cost no more than that
+                check(f"{k}_options_leave_the_map_with_the_match_row", s["share"] >= least - row - .5, [s["share"], least, row]); await pg.evaluate("document.querySelector('#mqOpen')?.style.setProperty('display', 'none')")
+                plain = await st(pg); await pg.evaluate("document.querySelector('#mqOpen')?.style.removeProperty('display')"); check(f"{k}_options_leave_the_map", plain["share"] >= least, plain["share"])
             await pg.evaluate("void sfcT.map.fire('click', { latlng: sfcT.map.getCenter() })"); s = await st(pg)
             check(f"{k}_touching_the_map_closes_it", not s["opt"] and not s["read"] and s["temps"], [s["opt"], s["read"]])
             await pg.evaluate("sfcT.layers.S.cross = true; sfcT.layers.apply()"); s = await st(pg, 600); await pg.screenshot(path=f"{OUT}/{k}-cross.png")

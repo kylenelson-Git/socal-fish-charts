@@ -261,6 +261,11 @@ jobs:
           SFC_NDBC_ONLY: ${{ vars.SFC_NDBC_ONLY || '1' }}   # currents and buoys from NOAA's buoy center only (pipeline/polite.py). "0": its West Coast servers first again
           SFC_MUR_NASA: ${{ vars.SFC_MUR_NASA || '0' }}   # "1": NASA's own copy of the gap-free blend, asked first (SFC_NASA_FIRST below) (pipeline/mur_nasa.py), with the same login
           SFC_NASA_FIRST: ${{ vars.SFC_NASA_FIRST || '1' }}   # each of those two maps, with its switch on, is asked at NASA first and at NOAA only when NASA fails or is late. "0": NOAA first again
+          SFC_BAJA_NASA: ${{ vars.SFC_BAJA_NASA || '1' }}   # Baja's temperatures from NASA (plans/leave-west-coast.md). "0": NOAA's West Coast server again
+          SFC_AQUA: ${{ vars.SFC_AQUA || '0' }}   # "1": Aqua's water color is asked for again
+          SFC_MUR_QUIET: ${{ vars.SFC_MUR_QUIET || '1' }}   # NOAA isn't asked for the blend while the copy in hand is under 54 hours old. "0": asked as before
+          SFC_GOES_AWS: ${{ vars.SFC_GOES_AWS || '1' }}   # GOES-West's hourly looks from NOAA's archive on Amazon (pipeline/goes_aws.py). "0": the West Coast server again
+          SFC_NASA_WAY: ${{ vars.SFC_NASA_WAY || 'service' }}   # "files": NASA's maps cut from its archive files instead of by its cutting service
           EARTHDATA_USERNAME: ${{ (vars.SFC_L3S_NASA == '1' || vars.SFC_MUR_NASA == '1') && secrets.EARTHDATA_USERNAME || '' }}
           EARTHDATA_PASSWORD: ${{ (vars.SFC_L3S_NASA == '1' || vars.SFC_MUR_NASA == '1') && secrets.EARTHDATA_PASSWORD || '' }}
         run: |
@@ -293,6 +298,7 @@ jobs:
         env:
           SFC_FISH_COUNTS: ${{ vars.SFC_FISH_COUNTS || '1' }}
           SFC_NDBC_ONLY: ${{ vars.SFC_NDBC_ONLY || '1' }}   # buoys and currents from NOAA's buoy center only (pipeline/polite.py)
+          SFC_BAJA_NASA: ${{ vars.SFC_BAJA_NASA || '1' }}   # baja.py draws from the copy the build step left
         run: |
           timeout 420 python3 currents.py || echo "::warning::No current data this run"
           timeout 300 python3 model_currents.py || echo "::warning::No model currents for the outer waters this run"
@@ -323,6 +329,8 @@ jobs:
       - name: Heads up lines for the app
         if: env.SFC_LANE == 'full'   # (quick and hourly runs keep the chart's own lines and time, with the chart)
         working-directory: pipeline
+        env:
+          SFC_AQUA: ${{ vars.SFC_AQUA || '0' }}
         run: |
           if [ -f build_failed ] || [ -f gate_kept_app ]; then flag=--failed; else flag=; fi
           python3 heads.py $flag || echo "::warning::Couldn't write the heads-up lines"
