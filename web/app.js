@@ -3551,8 +3551,9 @@ function locSteps() {   // the steps for this phone and the way the app was open
 }
 function locHelp(what) {
   locWhat = what || ''; const P = locSteps(), el = $('#locCard'), why = LOC_WHY[locWhat];
+  const uses = CFG.anchorWatch ? 'navigate to a spot, record a track and watch your anchor' : 'navigate to a spot and record a track';
   el.innerHTML = `<div class="lf-head"><strong><i class="ic ic-mark" aria-hidden="true"></i> Turn on location</strong><button class="x" type="button" data-lx aria-label="Close">×</button></div>
-    <p class="why">${why ? `Your ${P.dev} is blocking location for Saltwater Dashboard, so it can’t ${why}.` : 'Saltwater Dashboard needs your location to show the boat, navigate to a spot, record a track and watch your anchor.'} ${P.lead || ''} Here’s how to turn it on:</p>
+    <p class="why">${why ? `Your ${P.dev} is blocking location for Saltwater Dashboard, so it can’t ${why}.` : `Saltwater Dashboard needs your location to show the boat, ${uses}.`} ${P.lead || ''} Here’s how to turn it on:</p>
     <ol class="steps">${P.steps.map(x => `<li>${x}</li>`).join('')}</ol>${P.warn ? `<p class="locwarn">${P.warn}</p>` : ''}
     <p class="locstill" id="locStill" hidden></p>
     <div class="row"><button type="button" class="btn big" id="locTry">Try again</button></div>
@@ -3589,10 +3590,24 @@ $('#btnLocate').onclick = () => {
 
 // ---------- offline: save the tiles for this view (cached by the service worker) ----------
 const TILE_KB = { relief: 30, chart: 180, depth: 28, sat: 25, rock: 3, usgs: 11 };   // typical tile sizes, measured Dec 2026 (relief JPEG, chart PNG, depth LERC (61% of the old TIFF's 45), USGS photo JPEG)
-async function saveTiles(jobs, progress, stop) {   // fetch each tile through the service worker (or the iPhone app), four at a time; stop.now ends it early
-  let done = 0, failed = 0; const queue = jobs.slice();
+async function saveTiles(jobs, progress, stop, keep) {   // fetch each tile through the service worker (or the iPhone app), four at a time; stop.now ends it early
+  let done = 0, failed = 0, writing = Promise.resolve(); const queue = jobs.slice();
   // sfcPin: in the iPhone app these tiles are kept ahead of ones you just scrolled past (the website ignores it)
-  const worker = async () => { while (queue.length && !(stop && stop.now)) { const [u] = queue.shift(); try { const r = await fetch(u, { mode: 'cors', sfcPin: true }); if (!r.ok) failed++; } catch (e) { failed++; } done++; if (done % 20 === 0 && progress) progress(done, jobs.length); } };
+  const worker = async () => {
+    while (queue.length && !(stop && stop.now)) {
+      const [u] = queue.shift();
+      try {
+        const r = await fetch(u, { mode: 'cors', sfcPin: true });
+        if (!r.ok) failed++;
+        else if (keep) {
+          // Four downloads, one writer. Count storage failures separately from lost signal by reading the cache back.
+          writing = writing.then(() => keep.put(u, r)).catch(() => {});
+          await writing;
+        }
+      } catch (e) { failed++; }
+      done++; if (done % 20 === 0 && progress) progress(done, jobs.length);
+    }
+  };
   await Promise.all([worker(), worker(), worker(), worker()]);
   return { done, failed };
 }
@@ -3616,29 +3631,63 @@ function boatJobs(b, z) {   // the tiles every view needs over bounds b at zoom 
 }
 const boatRange = () => Math.max(10, S.planRange || 15);
 const boatArea = (port, nm) => L.latLng(port.lat, port.lon).toBounds(nm * 2 * 1852);
-function boatPlan() {
-  const port = SP.ports[S.port]; if (!port) return null;
-  const nm = boatRange(), area = boatArea(port, nm);
-  let jobs = [], zTop = 7;
-  for (let z = 8; z <= 12; z++) { const j = boatJobs(area, z); if (jobs.length + j.length > 1200) break; jobs = jobs.concat(j); zTop = z; }
-  const near = [...ownMarks().map(m => L.latLng(m.lat, m.lon)), ...(!S.hide && lastPlan && lastPlan.spots ? lastPlan.spots.map(x => x.ll) : [])].filter(ll => area.contains(ll)).slice(0, 30);
-  if (zTop === 12 && near.length) { const j = boatJobs(area, 13); if (jobs.length + j.length <= 1200) jobs = jobs.concat(j); }   // v0.18.4: close-ups for the whole area or none, so no download is centred on a mark
-  const seen = new Set(); jobs = jobs.filter(j => !seen.has(j[0]) && seen.add(j[0]));
-  return { port, nm, zTop, near: near.length, jobs };
+// Web updates keep the entire old footprint, including close-ups not recorded in rec.z.
+const nextBoatRange = (port, rec) => !NATIVE && rec && port && rec.port === port.n ? Math.max(boatRange(), rec.nm || 0) : boatRange();
+const tileKey = u => new URL(u, location.href).href;
+// A closed tab cannot run finally. Keep a pending save beside the tiles until cleanup
+// finishes. The exact saved record tells the next lock holder which map is committed.
+const BOAT_PENDING = tileKey('./.sfc-boat-pending');
+const boatKeys = async keep => new Set((await keep.keys()).map(req => req.url).filter(u => u !== BOAT_PENDING));
+async function recoverBoatTiles(keep, prior) {
+  const entry = await keep.match(BOAT_PENDING);
+  if (!entry) return;
+  const pending = await entry.json();
+  if (localStorage.getItem('sfc.boat') !== prior) throw new Error('Map changed');
+  // Roll back only additions that were absent at the start, or finish retiring
+  // the previous harbor if the new map was verified and its record was written.
+  const remove = pending.prior === prior ? pending.added : pending.next === prior ? pending.retire : [];
+  for (const u of remove) await keep.delete(u);
+  await keep.delete(BOAT_PENDING);
 }
-async function keepTiles(urls) {   // website: move the boat's tiles out of reach of the everyday cache's trimming
-  if (NATIVE || !('caches' in window)) return;
-  await new Promise(r => setTimeout(r, 1500));   // the service worker stores each tile just after handing it over
-  const tiles = await caches.open(TILE_CACHE), keep = await caches.open(KEEP), want = new Set(urls);
-  let full = false;   // a full phone: what is on it already is still moved, nothing more is fetched
-  for (const req of await keep.keys()) if (!want.has(req.url)) { const r = await keep.match(req); if (r) await tiles.put(req, r).catch(() => {}); await keep.delete(req); }   // the last trip's area goes back to the everyday cache
-  for (const u of urls) {
-    if (await keep.match(u)) continue;
-    let r = await tiles.match(u);
-    if (!r && full) continue;
-    if (!r) { try { r = await fetch(u, { mode: 'cors' }); } catch (e) { r = null; } if (!r || !r.ok) continue; }
-    try { await keep.put(u, r); await tiles.delete(u); } catch (e) { full = true; }
+function boatPlan(port, rec, old) {
+  const nm = nextBoatRange(port, rec), area = boatArea(port, nm);
+  const same = !NATIVE && rec && rec.port === port.n;
+  const plan = new Map(), jobs = [];
+  let zTop = 7, total = 0;
+  const level = z => {
+    const tiles = boatJobs(area, z), added = new Map();
+    for (const j of tiles) {
+      const key = NATIVE ? j[0] : tileKey(j[0]);
+      if (!plan.has(key)) added.set(key, j);
+    }
+    const missing = [...added].filter(([u]) => !old.has(u));
+    // Only add complete levels. The iPhone app still uses its original per-area budget.
+    if ((NATIVE ? total + tiles.length : jobs.length + missing.length) > 1200) return false;
+    total += tiles.length;
+    for (const [u, j] of added) plan.set(u, j);
+    for (const [, j] of missing) jobs.push(j);
+    return true;
+  };
+  for (let z = 8; z <= 12 && level(z); z++) zTop = z;
+  const near = [...ownMarks().map(m => L.latLng(m.lat, m.lon)), ...(!S.hide && lastPlan && lastPlan.spots ? lastPlan.spots.map(x => x.ll) : [])].filter(ll => area.contains(ll)).slice(0, 30);
+  if (zTop === 12 && near.length) level(13);   // the whole area or none, never centred on a mark
+  // The card estimates everything saved. The Wi-Fi prompt estimates just this download.
+  if (same) for (const u of old) if (!plan.has(u)) {
+    const type = u.startsWith(CFG.chart) ? 'chart' : u.includes('/tiles/rock/') ? 'rock'
+      : /format=(lerc|tiff)|\/tiles\/usgs\//.test(u) ? 'depth' : 'relief';
+    plan.set(u, [u, type]);
   }
+  return { port, nm, zTop, near: near.length, jobs, want: new Set(plan.keys()), mb: jobsMB([...plan.values()]) };
+}
+// Only tidy the everyday cache and retire a previous harbor AFTER the new map and its record are safe.
+async function finishBoatTiles(keep, old, want) {
+  const tiles = await caches.open(TILE_CACHE);
+  for (const u of old) if (!want.has(u)) {
+    const r = await keep.match(u);
+    if (r) await tiles.put(u, r).catch(() => {});
+    await keep.delete(u);
+  }
+  for (const u of want) if (!old.has(u)) await tiles.delete(u);
 }
 // O3: how many of these map tiles really are in the copies nothing trims, whatever the downloads said. null: this phone can't tell
 async function tilesKept(urls) {
@@ -3775,8 +3824,9 @@ function renderBoat() {
   offer.textContent = suggest ? `The whole map includes ${outside === 1 ? 'this spot' : 'these spots'}. It’s a big download (a couple hundred MB). Use Wi-Fi.` : '';
   $('#wholeGo').hidden = !wholeStop && (whole || beyond > 0);
   $('#wholeInfo').hidden = suggest || $('#wholeGo').hidden;
+  const nm = nextBoatRange(port, rec);
   $('#boatRange').hidden = !changed;
-  $('#boatRange').textContent = changed ? `The next save will cover ${boatRange()} nm around ${port.n}.` : '';
+  $('#boatRange').textContent = changed ? `The next save will cover ${nm} nm around ${port.n}.` : '';
   const items = [
     [part || unknown ? 'old' : mapOk, unknown ? 'Couldn’t verify the map on this phone. Try Save for offline again.' : part ? `Map around ${esc(port.n)}: only ${fmtN(Math.max(0, rec.n - rec.failed))} of ${fmtN(rec.n)} tiles saved (${esc(whenTxt(rec.at))}${partSaved(rec) ? '' : `; ${fmtN(rec.failed)} missing`}). Tap Save for offline to finish` : mapOk ? `Map around ${esc(port.n)} out to ${rec.nm} nm (saved ${esc(whenTxt(rec.at))})` : `Map around ${esc(port ? port.n : 'your harbor')}: not saved yet`],
     [!look ? false : look.late ? 'old' : true, look ? `Water temperatures from ${esc(look.words)}${look.why ? `. ${esc(look.why)}` : ''}` : `Water chart: ${sayNo('app')}`],
@@ -3790,7 +3840,7 @@ function renderBoat() {
     : `Whole map: ${Math.floor(wm.n / wm.of * 100)}% saved${beyond ? '' : ' (tap Save the whole map to finish)'}`]);
   $('#wholeDel').hidden = !wm;
   box.innerHTML = items.map(([ok, t]) => `<li class="${ok === 'old' ? 'old' : ok ? 'ok' : 'no'}">${ok === 'old' ? '<i class="ic ic-alert" aria-hidden="true"></i>' : ok ? '<i class="ic ic-ok" aria-hidden="true"></i>' : '<i class="ic ic-todo" aria-hidden="true"></i>'} ${t}</li>`).join('');
-  if (!$('#boatGo').disabled) $('#boatGo').textContent = mapOk && !part ? 'Update' : 'Save for offline';
+  if (!$('#boatGo').disabled) $('#boatGo').textContent = mapOk && !part ? (changed && !NATIVE ? `Update · ${nm} nm` : 'Update') : 'Save for offline';
 }
 // ---------- anchor watch ----------
 // Drop anchor here marks the boat's spot; the GPS then watches the boat, and two fixes in a row outside the circle sound an alarm
@@ -3889,34 +3939,82 @@ $('#boatGo').onclick = async () => {
   const btn = $('#boatGo'); if (btn.disabled) return;
   if (!offlineReady()) { toast('Offline saving starts working after the app is installed or reloaded once.', 4000); return; }
   if (navigator.onLine === false) { toast('No connection right now. Save for offline while you still have signal.', 4000); return; }
-  const P = boatPlan(); if (!P) return;
-  const mb = jobsMB(P.jobs);
+  const port = SP.ports[S.port]; if (!port) return;
+  const label = btn.textContent;
+  btn.disabled = true;
+  try {
+    if (!NATIVE && navigator.locks) {
+      await navigator.locks.request(KEEP, { ifAvailable: true }, lock => lock ? saveBoat(btn, port) : toast('A map is already being saved.', 4000));
+    } else await saveBoat(btn, port);
+  } catch (e) {
+    toast('Couldn’t save the map. Check your connection and free space, then try again.', 6000);
+  } finally { btn.disabled = false; btn.textContent = label; refreshBoatCoverage(); }
+};
+async function saveBoat(btn, port) {
+  const prior = NATIVE ? null : localStorage.getItem('sfc.boat');
+  const keep = NATIVE ? null : await caches.open(KEEP);
+  if (keep && navigator.locks) await recoverBoatTiles(keep, prior);
+  const old = keep ? await boatKeys(keep) : new Set();
+  const P = boatPlan(port, JSON.parse(prior), old);
+  if (P.zTop < 8) { toast('Couldn’t save that much map. Try a shorter distance.', 6000); return; }
+  const mb = P.jobs.length ? jobsMB(P.jobs) : 0;
   if (mb > 120 && btn.dataset.armed !== '1') {
     btn.dataset.armed = '1'; clearTimeout(btn.armT); btn.armT = setTimeout(() => { btn.dataset.armed = ''; }, 8000);
     toast(`That’s about ${mb} MB of map. Wi-Fi is best. Tap again to start.`, 7000); return;
   }
-  btn.dataset.armed = ''; btn.disabled = true; const label = btn.textContent;
+  btn.dataset.armed = '';
+  const pending = keep && prior && navigator.locks ? { prior, added: P.jobs.map(([u]) => tileKey(u)) } : null;
+  let committed = false;
   try {
+    if (pending && pending.added.length) await keep.put(BOAT_PENDING, new Response(JSON.stringify(pending)));
     btn.textContent = 'Getting the latest data…';
     await Promise.all([refreshData().catch(() => {}), loadWind().catch(() => {}), loadBait().catch(() => {}), loadLandings().catch(() => {}), loadTides().catch(() => {}),
       ...TIDE_ST.map(t => tideEvents(t[0], Date.now()).catch(() => null)), ...TIDE_ST.map(t => tideEvents(t[0], Date.now() + 2 * 864e5).catch(() => null))]);
-    const { done, failed } = await saveTiles(P.jobs, (d, n) => { btn.textContent = `Saving the map… ${Math.round(d / n * 100)}%`; });
-    btn.textContent = 'Finishing…'; await keepTiles(P.jobs.map(j => j[0])).catch(() => {});
-    const kept = await tilesKept(P.jobs.map(j => j[0]));
+    const { failed } = await saveTiles(P.jobs, (d, n) => { btn.textContent = `Saving the map… ${Math.round(d / n * 100)}%`; }, null, keep);
+    btn.textContent = 'Finishing…';
+    // A whole-map copy can be removed independently. Verify the harbor cache itself.
+    const done = P.want.size;
+    let kept = null;
+    if (NATIVE) kept = await tilesKept([...P.want]);
+    else if (await caches.has(KEEP).catch(() => false)) {
+      const keys = await boatKeys(await caches.open(KEEP));
+      kept = [...P.want].filter(u => keys.has(u)).length;
+    }
+    if (keep && localStorage.getItem('sfc.boat') !== prior) throw new Error('Map changed');
     if (kept == null) {
-      store.set('boat', { port: P.port.n, unverified: true });
+      if (!prior) store.set('boat', { port: P.port.n, unverified: true });
       toast('Couldn’t verify the map on this phone. Try Save for offline again.', 6000);
       return;
     }
     const miss = done - kept, lost = miss - failed;   // lost: came through, but the phone didn't keep it
-    const rec = { at: Date.now(), port: P.port.n, center: { lat: P.port.lat, lon: P.port.lon }, nm: P.nm, mb, z: P.zTop, near: P.near, n: done, failed: miss }; store.set('boat', rec);
+    if (prior && (miss || failed)) {
+      toast(failed ? 'Map not updated. Try again with a better signal.' : 'Map not updated. Free up some space, then try again.', 6000);
+      return;
+    }
+    const rec = { at: Date.now(), port: P.port.n, center: { lat: P.port.lat, lon: P.port.lon }, nm: P.nm, mb: P.mb, z: P.zTop, near: P.near, n: done, failed: miss };
+    if (pending && JSON.parse(prior).port !== P.port.n) {
+      pending.next = JSON.stringify(rec);
+      pending.retire = [...old].filter(u => !P.want.has(u));
+      await keep.put(BOAT_PENDING, new Response(JSON.stringify(pending)));
+      if (localStorage.getItem('sfc.boat') !== prior) throw new Error('Map changed');
+    }
+    if (!store.set('boat', rec) && keep) { toast('Map not updated. Free up some space, then try again.', 6000); return; }
+    committed = true;
+    if (keep) {
+      try {
+        await finishBoatTiles(keep, old, P.want);
+        if (pending) await keep.delete(BOAT_PENDING);
+      } catch (e) { /* the next save can finish this cleanup */ }
+    }
     const { count } = boatStatus(P.port, rec);
     const result = miss ? `· ${fmtN(miss)} map ${miss === 1 ? 'tile' : 'tiles'} missing` : 'saved';
     toast(lost > done * .02 ? `This phone is full: only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Free up some space, then save again.`
       : partSaved(rec) ? `Only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Try again with a better signal.`
       : `Offline: ${P.nm} nm around ${P.port.n} ${result}.${count ? ' ' + count : ''}`, partSaved(rec) ? 9000 : 5000);
-  } finally { btn.disabled = false; btn.textContent = label; refreshBoatCoverage(); }
-};
+  } finally {
+    if (pending && !committed) await recoverBoatTiles(keep, prior).catch(() => {});
+  }
+}
 // O5: something half filled in, on any form or card: a text box on screen with the cursor or typed text in it, or choices made on a card or the trip plan that is still open
 const TYPED = 'textarea, input:not([type]), input[type=text], input[type=search], input[type=url], input[type=tel], input[type=email]', onScreen = el => el.isConnected && !el.closest('[inert]') && el.getClientRects().length > 0;
 let chosen = [];   // [the card, what was at its top then: another page of the same card starts over]
@@ -4231,7 +4329,13 @@ $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) retur
 // The extras are the Layers checkboxes by another door: a tap flips the checkbox and lets its own handler do the work.
 function botUI() { $('#botBar').hidden = !trayOn && S.mode !== 'gray'; $('#windBar').hidden = S.mode !== 'wind'; const now = [measuring, !$('#readout').hidden], was = botUI.was || []; botUI.was = now; if (now.some((on, i) => on && !was[i])) { optShow(false); shelf(null); } }   // only as a route or a spot opens: Layers works while a route is up
 function optsUI() {
-  $$('.optrow button[data-opt]').forEach(b => { const on = !!$('#' + b.dataset.opt).checked; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $$('.optrow button[data-opt]').forEach(b => {
+    const input = $('#' + b.dataset.opt);
+    // The two temperature line layers aren't drawn on water color. Keep the choices for the return to Temps.
+    if (input.id === 'lBreaks' || input.id === 'lIso') b.hidden = input.disabled = S.ov === 'chl';
+    const on = input.checked && !input.disabled;
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+  });
   $$('#botStyle button').forEach(b => { const on = b.dataset.tone === S.tone; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#obBand b').textContent = `${Math.min(S.dMin, S.dMax)}–${Math.max(S.dMin, S.dMax)} ft`; $('#botStyle').classList.toggle('cvd', !!S.cvd);
   $('#obFit').hidden = S.tone !== 'relief'; $('#obShallow b').textContent = `${S.dShallowFt} ft`;
@@ -5033,8 +5137,17 @@ const southLook = () => {
   const days = Math.max(0, daysSince(BT.day)), unsure = !!(tempsLook() || {}).unchecked;
   return { days, late: days >= 3 || unsure, words: `${lab(BT.day)}, ${daysOld(days)}`, label: `Baja temps ${lab(BT.day)}${days >= 2 || (unsure && days > 0) ? ` · ${daysOld(days)}` : ''}` };
 };
-let stSouth = '';   // what paintStamp last wrote for Baja
-const southSaid = t => t ? `${t.label}|${t.late}` : '';
+function waterStamp() {
+  if (!tempsOn() || S.ov !== 'chl') return southLook();
+  const look = colorLook(), days = D && D.chl && D.chl.days;
+  if (!look) return { label: 'Water color', color: true };
+  const period = days.length > 1 ? days[0] + '–' + days[days.length - 1] : days[0];
+  // Like Baja, use this layer's own day and the chart's separate check status.
+  const unchecked = !!tempsLook()?.unchecked, aged = look.old || (unchecked && look.days > 0);
+  return { color: true, late: look.late || unchecked, label: `Water color ${period}${aged ? ` · ${daysOld(look.days)}` : ''}` };
+}
+let stampLayer = '';
+const layerSaid = t => t ? `${t.label}|${t.late}` : '';
 const tempsLabel = () => { const t = tempsLook(); return t ? `Temps ${lab(t.day)}${tempsBlend() ? ' · blend' : ''}${t.aged ? ` · ${daysOld(t.days)}` : ''}` : null; };   // the age joins once it's old (tempsLook)
 
 // ---------- latest buoy and shore readings (data/now.json, rebuilt every 2 hours with quality checks) ----------
@@ -5379,6 +5492,7 @@ function planTripUI() {
   $$('#planTrip button').forEach(b => { const on = b.dataset.trip === S.planTrip; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#planTripNote').textContent = `${S.planTrip ? `${TRIPS[S.planTrip][1]}: s` : 'S'}pots up to ${nm} nm from the harbor, about ${runTxt(nm)} each way at ${S.speed || 20} kn.`;
   showSpeed(S.speed || 20);
+  if (planReady && $('#boatList')) renderBoat();
 }
 function showSpeed(kn) {
   $('#planSpeed').value = kn;
@@ -6917,7 +7031,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   // The shorter plan (Kyle picked version A, Dec 22, 2026; spec "A shorter Trip Plan"). On screen without a tap: warnings, the season, the conditions, what couldn't
   // be checked, the times, the places with their own notes and forecast, and the rules lines. Everything else is in a row that opens on a tap. Nothing is left out.
   const isTimeNote = n => /^(Marine alert window|Estimated return|Planned return)/.test(n);
-  const timedNote = 'Times are for checking conditions only. No departure is recommended.';
+  const timedNote = 'Times are for checking conditions only.';
   const row = (key, label, hint, body) => body ? `<details class="planrow" data-row="${key}"><summary><b>${label}</b> <span>${hint}</span></summary><div class="planrowin">${body}</div></details>` : '';
   const alertIc = '<i class="ic ic-alert" aria-hidden="true"></i>';
   // What couldn't be checked, one line each, in one box. Forecast gaps over the same hours are named together.
@@ -7264,7 +7378,7 @@ $('#planPort').onchange = () => {
   if (rerun) planRun();
 };
 $('#planTrip').onclick = e => { const b = e.target.closest('button[data-trip]'); if (!b) return; S.planTrip = b.dataset.trip; $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); planTripUI(); planRun(); };
-$('#planRange').addEventListener('change', () => { S.planTrip = null; S.planRange = +$('#planRange').value; save(); planTripUI(); refreshBoatCoverage(); if (lastPlan || planStatus === 'Working it out…') planRun(); });
+$('#planRange').addEventListener('change', () => { S.planTrip = null; S.planRange = +$('#planRange').value; save(); planTripUI(); if (lastPlan || planStatus === 'Working it out…') planRun(); });
 $('#planFish').addEventListener('change', () => { moreDrifts = false; planFishArt(); changeWater(); pinsForFish(); });
 function planFishArt() { const el = $('#planFishArt'), v = $('#planFish').value; if (el) el.innerHTML = v && v !== 'best' ? fishImg(v, 34, 'pfart') : ''; }   // v0.35.0: the chosen fish's drawing by the picker
 if ($('#planBay')) $('#planBay').addEventListener('change', e => { S.planBay = e.target.checked; save(); changeWater(); });   // v0.21.0: keep the plan inside this harbor's bay
@@ -7606,12 +7720,12 @@ const alertsDue = () => alertsTried || loadBad || (alertsLate && !homeMx());   /
 const warnUnchecked = () => alertsDue() && !(homeMx() && !SP.ports.length) && (watersLost() || alertDamage || partialAlerts || alertsFailed || Date.now() - alertsAt > 30 * 60e3);   // v0.18.4: "no warnings" and "couldn't check" must not look the same
 function paintStamp() {
   // a storm near the harbor or what's on screen outranks the harbor's advisories; a warning for the harbor itself comes first, with the storm on its own line under it
-  const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, south = southLook(), t = south || tempsLook(), old = !hit && !hs && !!t && t.late;
-  stSouth = southSaid(south);
+  const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, layer = waterStamp(), t = layer || tempsLook(), old = !hit && !hs && !!t && t.late;
+  stampLayer = layerSaid(layer);
   const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), past = dayIdx != null && HIST ? HIST.days[dayIdx].day : null, heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
-  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = bad || (past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), age = !map ? [] : past || bad ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
-  const ageSaid = bad ? `${bad.replace('…', '')}.` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `${south ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
+  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = bad || (past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : layer ? layer.label : tempsLabel()), age = !map ? [] : past || bad ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
+  const ageSaid = bad ? `${bad.replace('…', '')}.` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : layer && layer.color ? `${layer.label}.` : t && t.late ? `${layer ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past));
   const named = hs && `${near.length > 1 ? `${near.length} storms: ` : ''}${stormTitle(hs)}`, stormsSay = near.map(x => `${stormLine(x)}. `).join('');
   if (hit) { const end = labelEnd(hit), whole = hit.label.replace(/:00(?= [AP]M)/g, ''), i = hs ? whole.indexOf(sentence(hit.event)) : 0;
@@ -7622,7 +7736,7 @@ function paintStamp() {
   else if (bad) { stampSay(el, '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions.`); }
   else if (past) { stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions. ${heads}`.trim()); }   // the label names what the map comes from
   else if (old) { stampSay(el, 'alert', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions for why. ${heads}`.trim()); }
-  else { if (map && stampTxt) stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `Today’s conditions. ${ageSaid}${stampTxt ? ` Newest ${stampTxt}.` : ''} ${heads}`.trim()); }
+  else { if (map && (stampTxt || layer)) stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `Today’s conditions. ${ageSaid}${stampTxt ? ` Newest ${stampTxt}.` : ''} ${heads}`.trim()); }
   renderHeads(); homeHook('draw');
 }
 function renderAlerts() {
@@ -11027,7 +11141,7 @@ async function setDay(k) {   // k = index into HIST.days, or null for today's be
 // the Temps bar: temperature or water color, and for temperature, today's best guess or what the satellite saw on a day
 // (the newest first), with a line saying where the map comes from
 function dayUI() {
-  if (D && southSaid(southLook()) !== stSouth) paintStamp();   // the label at the top follows the map across the border, and a newer Baja map, too
+  if (D && layerSaid(waterStamp()) !== stampLayer) paintStamp();   // follow Water color and Baja as the view changes
   const bar = $('#dayBar'), show = !!D && tempsOn() && S.ov !== 'none';
   bar.hidden = !show; if ((!show || $('#optPanel').hidden) && playT) { clearInterval(playT); playT = null; } if (!show) return;
   const chl = S.ov === 'chl', sat = !chl && dayIdx != null && HIST;
