@@ -105,6 +105,7 @@
 // timers on close. Context restoration uses the renderer's current view.
 
 const NM = [40, 10, 4, 1.5], WIDE = 0, BANK = 2, CLOSE = 3, ENTER = .75;
+const WAIT = {bank: 5000, saved: 3000, wide: 20000}, LATE = new Error('Too slow');
 let active = null;
 let capable;
 
@@ -320,7 +321,7 @@ function open({latlng, name, returnFocus, host, data}) {
   const toast = document.getElementById('toast');
   const toastHome = document.createComment('Map notice');
   let grids = [], level = WIDE, detailRead, grid, prepared, canvas, view, mounted, anchor;
-  let last, settle, scaleTimer, loadingFine, loadingWide, tap, revision = 0, mode = 'depth', current = true;
+  let last, settle, scaleTimer, loadingFine, loadingWide, spare, tap, revision = 0, mode = 'depth', current = true;
   let minZoom = 1, canRefine = true, outward = false;
   const pointers = new Map(), pick = find('#b3dPick');
   let width, height, avoid = [], frame = 0;
@@ -529,18 +530,33 @@ function open({latlng, name, returnFocus, host, data}) {
   function toggleCurrent() {
     current = !current;
     flow.setAttribute('aria-pressed', String(current));
-    if (view) repaint();
+    if (view) newWater();
   }
 
   // The picture has come to rest: numbers on the lines, arrows, and the words below.
+  // Pink, arrows and words come from one look at the water.
   function rest() {
     if (!view || signal.aborted) return;
+    if (current && layer.changed?.(grid, prepared)) return newWater();
     showSpan();
-    const reading = mounted.settle?.({width, height, avoid, current});
+    const {here, flowing} = mounted.settle?.({width, height, avoid, current}) || {};
+    const still = !here || Math.hypot(here.u, here.v) * 1.94384 < .1;
     find('#b3dFlow').hidden = !current;
-    find('#b3dFlowText').textContent = reading ? reading.words : 'No surface current reading here';
+    find('#b3dFlowText').textContent = (here ? here.words : 'No surface current reading') +
+      (still && (flowing || prepared.facing) ? ' in the middle of the view' : here ? '' : ' here');
     find('#b3dFacing').hidden = !(current && prepared.facing);
     render();
+  }
+
+  // The app takes in new currents while this is open, and a reading grows too old.
+  function lookAgain() {
+    if (view && current && !document.hidden && !pointers.size && layer.changed?.(grid, prepared)) newWater();
+  }
+
+  // What a tap said about the current was the old one.
+  function newWater() {
+    clearPick();
+    repaint();
   }
 
   function faceNorth() {
@@ -756,12 +772,12 @@ function open({latlng, name, returnFocus, host, data}) {
   // A grid keeps the depths it was loaded with, so it keeps the uncertain places
   // of that moment too: all that were on the list before, during and after the
   // load. The list shrinks when a missing sonar tile comes, the grid's depths don't.
-  async function withUncertain(read) {
+  async function withUncertain(read, quit) {
     let sonar = false, usgs = false;
     const seen = new Map(), note = () => { for (const box of data.doubt || []) seen.set(box.join(), box); };
     note();
     const next = await read(async (...tile) => {
-      if (signal.aborted) throw new Error('Closed');   // no more requests for a view that's gone
+      if (signal.aborted || quit?.done) throw new Error('Closed');   // no more requests for a view that's gone
       try {
         const depths = await data.getDepth(...tile);
         const dl = window.SFCDepth, ours = !!dl?.isSonar?.(...tile);
@@ -804,7 +820,7 @@ function open({latlng, name, returnFocus, host, data}) {
       status.hidden = false;
       status.textContent = 'Loading a wider view…';
       let next;
-      try { next = await gather({lat, lng}, to); } catch { /* said below */ }
+      try { next = await within(WAIT.wide, quit => gather({lat, lng}, to, NM[to], undefined, quit)); } catch { /* said below */ }
       loadingWide = false;
       if (signal.aborted || view !== from) return;
       const stays = !outward || pointers.size;
@@ -878,13 +894,10 @@ function open({latlng, name, returnFocus, host, data}) {
 
   // The bank's square: a depth every 26 ft where our own close surveys are, every 52 ft
   // elsewhere. Quarter-meter steps are rounded off for its surface, never for a reading.
-  async function gather(center, at = WIDE, nm = NM[at], z) {
+  async function gather(center, at = WIDE, nm = NM[at], z, quit) {
     const dl = window.SFCDepth, bank = at === BANK;
-    if (bank && z == null) {
-      const n = 2 ** 14, x = Math.floor((center.lng + 180) / 360 * n), y = Math.floor((1 - mercator(center.lat) / Math.PI) / 2 * n);
-      if (dl?.usgsOf?.(14, (x % n + n) % n, y)) z = 14;
-    }
-    const result = await withUncertain(get => terrain.gather({get, lat: center.lat, lon: center.lng, nm, z, round: bank}));
+    if (bank && z == null && closest(center)) z = 14;
+    const result = await withUncertain(get => terrain.gather({get, lat: center.lat, lon: center.lng, nm, z, round: bank}), quit);
     if (signal.aborted || !result.d.some(Number.isFinite)) throw new Error('No depths');
     if (bank) {
       result.close = true;
@@ -917,15 +930,42 @@ function open({latlng, name, returnFocus, host, data}) {
     return point;
   }
 
+  // Our own close surveys reach zoom 14 here.
+  function closest({lat, lng}) {
+    const n = 2 ** 14, x = Math.floor((lng + 180) / 360 * n), y = Math.floor((1 - mercator(lat) / Math.PI) / 2 * n);
+    return !!window.SFCDepth?.usgsOf?.(14, (x % n + n) % n, y);
+  }
+
+  // One load with a limit; after it, nothing more is asked for.
+  async function within(ms, read) {
+    const quit = {done: false};
+    let timer;
+    try { return await Promise.race([read(quit), new Promise((_, reject) => { timer = setTimeout(() => reject(LATE), ms); })]); }
+    finally { clearTimeout(timer); quit.done = true; }
+  }
+
   // The bank's square, when it's there and its middle is known.
+  // On a weak signal the finest depths can hang for minutes, and a saved area holds
+  // coarser ones: the same square is then tried from those before the wide view.
   async function openBank() {
-    try {
-      const next = await gather(latlng, BANK), {x, y} = toSample(next, latlng);
-      if (!Number.isFinite(next.d[Math.round(y) * next.w + Math.round(x)])) return false;
-      if (layer.prepare(next).allUncertain) return false;
-      grids[BANK] = next;
-      return true;
-    } catch { return false; }
+    spare = null;
+    let slow = false;
+    for (const z of closest(latlng) ? [14, 13, 12] : [13, 12]) {
+      if (slow && z !== 12) continue;
+      try {
+        const next = await within(slow ? WAIT.saved : WAIT.bank, quit => gather(latlng, BANK, NM[BANK], z, quit)), {x, y} = toSample(next, latlng);
+        if (signal.aborted) return false;
+        if (!Number.isFinite(next.d[Math.round(y) * next.w + Math.round(x)])) continue;
+        if (layer.prepare(next).allUncertain) return false;
+        let known = 0;
+        for (const feet of next.d) if (feet === feet) known++;
+        if (known < next.d.length * .75) { spare ||= next; continue; }
+        grids[BANK] = next;
+        return true;
+      } catch (error) { slow ||= error === LATE; }
+      if (signal.aborted) return false;
+    }
+    return false;
   }
 
   const middleFeet = held => {
@@ -969,6 +1009,11 @@ function open({latlng, name, returnFocus, host, data}) {
       if (!bank) grids[WIDE] = wide;
     } catch {
       if (signal.aborted) return;
+      if (!bank && spare && !(menu && middleFeet(spare) <= 0)) {   // part of the bank is more than nothing
+        grids = [];
+        grids[BANK] = spare;
+        bank = true;
+      }
       if (!bank) {
         grids = [];
         status.textContent = navigator.onLine ? 'No depths here right now.' : 'No depths saved for this place.';
@@ -1017,6 +1062,9 @@ function open({latlng, name, returnFocus, host, data}) {
   depth.onclick = () => recolor('depth');
   temp.onclick = () => recolor('temp');
   flow.onclick = toggleCurrent;
+  const watch = setInterval(lookAgain, 10000);
+  signal.addEventListener('abort', () => clearInterval(watch));
+  document.addEventListener('visibilitychange', lookAgain, {signal});
   north.onclick = faceNorth;
   // Observe gestures after the terrain handles its own capture and camera.
   function pinchSpan() {
@@ -1064,10 +1112,13 @@ function open({latlng, name, returnFocus, host, data}) {
     const start = tap;
     tap = null;
     if (pointers.size) return;
+    if (start && event.type === 'pointerup' && event.timeStamp - start.timeStamp < 450 &&
+        Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) <= 6) tapped(event);
     if (outward) return widen();
     scheduleFine();
-    if (!start || event.type !== 'pointerup' || event.timeStamp - start.timeStamp >= 450 ||
-        Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 6) return;
+  };
+
+  function tapped(event) {
     const box = canvas.getBoundingClientRect();
     const hit = mounted.pick(event.clientX - box.left, event.clientY - box.top);
     pick.hidden = !hit;
@@ -1078,7 +1129,7 @@ function open({latlng, name, returnFocus, host, data}) {
       find('#b3dBoundary').hidden = !hit.protectedArea;
       pick.scrollTop = 0;
     }
-  };
+  }
 
   const originURL = location.href, section = document.body.dataset.sec;
   history.pushState({...history.state, bottom3d: true}, '', originURL);

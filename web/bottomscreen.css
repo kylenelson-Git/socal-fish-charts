@@ -31,7 +31,9 @@
   background: #0d1b22e6; color: #fff; border-color: #ff4f8f; border-radius: 7px; padding: 2px 6px; font-weight: 750; white-space: nowrap;
 }
 #b3dLabels .b3dHigh { color: #ffe9a8; border-color: #ffd76a; }
-#b3dLabels .b3dOwn { max-width: 60vw; overflow: hidden; text-overflow: ellipsis; }
+#b3dLabels .b3dOwn { max-width: 60vw; display: flex; }
+#b3dLabels .b3dOwn > span { white-space: pre; flex: none; }
+#b3dLabels .b3dOwn > :first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #b3dLabels :is(.b3dNum, .b3dKnots) {
   font: 800 12px/14px system-ui, sans-serif; color: #fff; white-space: nowrap;
   text-shadow: 0 0 2px #0a1a22, 0 0 3px #0a1a22, 0 0 3px #0a1a22;

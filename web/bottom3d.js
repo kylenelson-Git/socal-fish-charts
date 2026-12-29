@@ -261,7 +261,14 @@ function withoutNeedles(d, w, h, limit, striped) {
 // opposing spans with weights that retain all measured edges. A span with
 // an absent end can carry its remaining end across. Missing samples stay missing,
 // and interior readings never become edge controls.
-function ground({ d: raw, w, h, mx, doubt }) {
+// The picture and then the shape are made from the same ground: it's kept from one to the other.
+let kept = null;
+function ground(o) {
+  const same = kept && kept.d === o.d && kept.doubt === o.doubt && kept.w === o.w && kept.mx === o.mx ? kept.made : null;
+  kept = null;
+  return same || makeGround(o);
+}
+function makeGround({ d: raw, w, h, mx, doubt }) {
   if (!doubt || !doubt.length) return { d: withoutNeedles(raw, w, h, mx * FT), striped: null };
   const striped = new Uint8Array(raw.length);
   const boxes = doubt.map(([x0, y0, x1, y1]) =>
@@ -332,7 +339,7 @@ function gradient(a, b, mid) {
 
 // How much of the sky each sample sees over the ground around it: eight ways, out to 32
 // samples. Wide and soft, so every second sample is enough, blended between.
-const SKY_STEPS = [1, 2, 4, 8, 16, 32], SKY_REACH = 32;
+const SKY_STEPS = [2, 4, 8, 16, 32], SKY_REACH = 32;
 function skylight(d, w, h, mx, my, up) {
   const cols = (w >> 1) + 1, rows = (h >> 1) + 1, sky = new Float32Array(cols * rows);
   const ways = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]], n = SKY_STEPS.length;
@@ -345,15 +352,23 @@ function skylight(d, w, h, mx, my, up) {
     const x = Math.min(w - 1, 2 * k), y = Math.min(h - 1, 2 * j), at = y * w + x, feet = d[at];
     const inside = x >= SKY_REACH && y >= SKY_REACH && x < w - SKY_REACH && y < h - SKY_REACH;
     let sum = 0;
-    for (let way = 0; way < 8; way++) {
+    // Away from the rim every place looked at is in the square, so the steps are written out.
+    if (inside) for (let o = 0; o < 40; o += 5) {
+      const a = (feet - d[at + skip[o]]) * scale[o], b = (feet - d[at + skip[o + 1]]) * scale[o + 1], c = (feet - d[at + skip[o + 2]]) * scale[o + 2],
+        e = (feet - d[at + skip[o + 3]]) * scale[o + 3], f = (feet - d[at + skip[o + 4]]) * scale[o + 4];
+      let high = a > 0 ? a : 0;   // (never true beside a gap)
+      if (b > high) high = b;
+      if (c > high) high = c;
+      if (e > high) high = e;
+      if (f > high) high = f;
+      sum += high ? 1 / Math.sqrt(1 + high * high) : 1;
+    } else for (let way = 0; way < 8; way++) {
       let high = 0;
       for (let q = 0; q < n; q++) {
-        if (!inside) {
-          const px = x + SKY_STEPS[q] * ways[way][0], py = y + SKY_STEPS[q] * ways[way][1];
-          if (px < 0 || py < 0 || px >= w || py >= h) break;
-        }
+        const px = x + SKY_STEPS[q] * ways[way][0], py = y + SKY_STEPS[q] * ways[way][1];
+        if (px < 0 || py < 0 || px >= w || py >= h) break;
         const rise = (feet - d[at + skip[way * n + q]]) * scale[way * n + q];
-        if (rise > high) high = rise;   // (never true beside a gap)
+        if (rise > high) high = rise;
       }
       sum += 1 / Math.sqrt(1 + high * high);
     }
@@ -395,7 +410,8 @@ function lighting({ d, w, h, mx, my, detail, stretch }) {
       // Only more than one stored step counts, so sand and mud stay even.
       shape = rise > FT / 4 ? rise - FT / 4 : rise < -FT / 4 ? rise + FT / 4 : 0;
     }
-    out[i] = (.72 + .69 * sun + .38 * (flat - 1)) * (.35 + .65 * seen) * (1 + clamp(shape * lift, -.3, .35));
+    const light = (.72 + .69 * sun + .38 * (flat - 1)) * (.35 + .65 * seen) * (1 + clamp(shape * lift, -.3, .35));
+    out[i] = light < .5 ? .35 + .3 * Math.max(0, light) : light;   // (the floor of a narrow canyon keeps its color)
   }
   return out;
 }
@@ -403,7 +419,7 @@ function lighting({ d, w, h, mx, my, detail, stretch }) {
 function skin(o) {
   checkGrid(o);
   const { w, h, mx, my, land = [112, 122, 92], stretch = DEFAULT_STRETCH } = o;
-  const { d, striped } = ground(o), image = new ImageData(w, h), pixels = image.data;
+  const made = ground(o), { d, striped } = made, image = new ImageData(w, h), pixels = image.data;
   const color = o.fitColor ? o.fitColor(d, striped) : o.color;
   const light = lighting({ d, w, h, mx, my, stretch, detail: o.detail === true });
   for (let y = 0, i = 0, p = 0; y < h; y++) for (let x = 0; x < w; x++, i++, p += 4) {
@@ -419,6 +435,7 @@ function skin(o) {
     }
     pixels[p + 3] = 255;
   }
+  kept = { d: o.d, doubt: o.doubt, w, mx, made };
   return image;
 }
 
@@ -447,8 +464,7 @@ function mesh({ w, h, stretch = DEFAULT_STRETCH }, d, useUint, striped) {
   const indices = new Index(cols * rows * 6);
   const validity = new Uint8Array(w * h);   // 0: a hole. STRIPED: solid, but its depth is uncertain, so no depth line there
   for (let y = 0; y < ny; y++) for (let x = 0, i = y * w; x < nx; x++, i++) {
-    validity[i] = Number.isFinite(d[i]) && Number.isFinite(d[i + 1]) &&
-      Number.isFinite(d[i + w]) && Number.isFinite(d[i + w + 1]) ?
+    validity[i] = Number.isFinite(d[i] + d[i + 1] + d[i + w] + d[i + w + 1]) ?
       striped && (striped[i] || striped[i + 1] || striped[i + w] || striped[i + w + 1]) ? STRIPED : 255 : 0;
   }
   const rx = Math.ceil(nx / cols), ry = Math.ceil(ny / rows);
@@ -527,12 +543,13 @@ function graphics(gl, terrain, w, h, image, stretch, step) {
     '  if (sound < .5) discard;',
     '  gl_FragColor = texture2D(paint, (sampleXY + .5) / grid);',
     // Depth lines a hair wide on the screen, each fifth one heavier. They fade out
-    // where they would run together. fwidth is taken everywhere, not inside a branch.
+    // where they would run together, and where flat ground lies at a line's own depth and
+    // would all be line. fwidth is taken everywhere, not inside a branch.
     ...(lines ? [
       '  float a = feet / ' + step.toFixed(1) + ', b = a / 5., wa = max(fwidth(a), 1e-5), wb = max(fwidth(b), 1e-5);',
       '  float thin = (1. - smoothstep(.6, 1.5, abs(fract(a - .5) - .5) / wa)) * (1. - smoothstep(.12, .3, wa));',
       '  float bold = (1. - smoothstep(1.1, 2.2, abs(fract(b - .5) - .5) / wb)) * (1. - smoothstep(.12, .3, wb));',
-      '  if (sound > .8 && feet > 1.) gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(.03, .07, .11), max(thin * .38, bold * .72));',
+      '  if (sound > .8 && feet > 1.) gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(.03, .07, .11), max(thin * .38, bold * .72) * smoothstep(.0004, .002, wa));',
     ] : []),
     '}',
   ].join('\n');
