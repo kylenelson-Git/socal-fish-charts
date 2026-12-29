@@ -87,13 +87,15 @@ async def check_returns(pg):
             tomorrow = local(day, entry) <= depart
             expected = local(day, entry, int(tomorrow))
         else:
-            trip_min = depart / 60000 + 2 * max(minutes)
-            assert result["back"] // 60000 >= trip_min, (name, trip_min, result)
-            if depart / 60000 + max(minutes) >= result["set"] / 60000:
+            # Both bounds must fit inside the minute displayed to the skipper.
+            longest = max(minutes) * 60000
+            trip_end = depart + 2 * longest
+            after_sunset = result["set"] + longest
+            expected = math.ceil(max(trip_end, after_sunset) / 60000) * 60000
+            assert result["back"] >= max(trip_end, after_sunset), (name, result)
+            assert result["back"] % 60000 == 0, (name, result)
+            if depart + longest >= result["set"]:
                 limited.append(name)
-                expected = math.ceil(trip_min) * 60000
-            else:
-                expected = result["set"] + math.ceil(max(minutes)) * 60000
             assert result["runOnly"] == (name in limited), (name, result)
         assert result["back"] == expected, (name, expected, result)
         assert result["nextDay"] == (expected >= local(day, "00:00", 1)), (name, result)
@@ -110,6 +112,13 @@ async def check_returns(pg):
     assert edge[1]["nextDay"] and edge[1]["back"] == local("2027-01-21", "00:16")
     assert all(row["back"] is None for row in edge[2:5])
     assert edge[5]["back"] == local("2027-01-20", "18:54")
+    # The leg is exactly 60m36s. An exact minute stays put, one ms
+    # over rolls forward, and two fractions can add up to more than a minute.
+    returns = await pg.evaluate("""() => [24000, 24001, 50000].map(offset =>
+        sfcT.plan.planReturn({set: Date.parse('2027-01-20T17:00-08:00') + offset},
+            Date.parse('2027-01-20T14:00-08:00'), 10.1, 10, false, '2027-01-20', '').back)
+    """)
+    assert returns == [local("2027-01-20", t) for t in ["18:01", "18:02", "18:02"]], returns
     starts = await pg.evaluate("""() => {
         const sun = {dawn:Date.parse('2027-01-20T06:30-08:00'), rise:Date.parse('2027-01-20T07:00-08:00')};
         const start = (first, now, today = false) => sfcT.plan.planStart(sun, first, 20, today, now);

@@ -5787,8 +5787,9 @@ function planReturn(sun, from, radius, speed, bayOnly, planDay, entry) {
   const run = radius / speed * 36e5;
   // Keep sunset plus the run home. Even after sunset, allow both legs and never display
   // a minute earlier than the boat could make with no time at the farthest stop.
-  const earliest = Math.ceil((from + 2 * run) / 60000) * 60000;
-  const back = Math.max(sun.set + Math.ceil(run / 60000) * 60000, earliest);
+  // Sunset includes seconds. Round the final instant once so both the
+  // itinerary and the shared plan allow the complete run home.
+  const back = Math.ceil(Math.max(sun.set + run, from + 2 * run) / 60000) * 60000;
   return { back, nextDay: laDay(new Date(back)) > planDay, runOnly: from + run >= sun.set };
 }
 function planWeather(f, start, set, small, fromNow, legacySunset=false, few=false) {   // few: also with under three hours of wind left, and with its hours and flags (planNews)
@@ -5860,9 +5861,12 @@ function spotWx(ll, from, to) {   // the wind map's forecast at a spot over the 
 function planTides(ev, dawn, dusk, pref, arrival, firstDawn) {   // the daylight stretch of moving water: the middle of a run between turns moves the most
   const day = ev.filter(e => e[0] >= dawn - 36e5 && e[0] <= dusk + 36e5), runs = [];
   // Keep the harbor tide table intact. Clip each run before testing its duration and ranking it.
-  const start = Math.ceil(Math.max(firstDawn ?? dawn, arrival) / 60000) * 60000;
+  const start = Math.max(firstDawn ?? dawn, arrival);
   for (let i = 0; i < ev.length - 1; i++) {
-    const a = ev[i], b = ev[i + 1], from = Math.max(a[0] + (b[0] - a[0]) * .2, start), to = Math.min(a[0] + (b[0] - a[0]) * .8, dusk);
+    const a = ev[i], b = ev[i + 1], duration = b[0] - a[0];
+    // Only offer an hour if the displayed whole minutes fit inside the window.
+    const from = Math.ceil(Math.max(a[0] + duration * .2, start) / 60000) * 60000;
+    const to = Math.floor(Math.min(a[0] + duration * .8, dusk) / 60000) * 60000;
     if (to - from >= 36e5) runs.push({ from, to, word: b[2] ? 'incoming' : 'outgoing', swing: Math.abs(b[1] - a[1]) });
   }
   return { day, none: day.length ? '' : !ev.length ? 'table' : !(dusk > dawn) ? 'light' : 'turn', best: runs.sort((x, y) => (pref ? (y.word === pref) - (x.word === pref) : 0) || y.swing - x.swing)[0] || null };

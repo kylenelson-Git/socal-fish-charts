@@ -155,6 +155,52 @@ async def offshore_dawn(b):
     print("PASS first light at the first stop, harbor times and warning")
 
 
+async def whole_minutes(b):
+    # Mission Bay, April 15. Sunset 19:19:35 plus the longest leg (1:49:38)
+    # puts the return at 21:09:13. The first usable whole minute is 21:10.
+    pg = await open_trip(b, now=NOW - dt.timedelta(hours=1),
+                         turns=[(9, 0, False), (14 + 1/60, 6, True)])
+    await pg.evaluate("""Object.defineProperty(navigator, 'share', {
+        value: async ({text}) => { window.tripText = text }
+    })""")
+
+    async def edit(field, value):
+        await pg.fill(field, value)
+        await pg.locator(field).blur()
+
+    async def shared():
+        await pg.evaluate("window.tripText = null")
+        await pg.locator("#planShare").evaluate("el => el.click()")
+        await pg.wait_for_function("() => !!window.tripText")
+        return await pg.evaluate("window.tripText")
+
+    await plan_form(pg)
+    await pg.select_option("#planFish", "Halibut")
+    await pg.select_option("#planRange", "50")
+    await edit("#planSpeed", "6.1")
+    plan = await run(pg, pg.locator("#planDays [data-day]").first.click())
+    assert 11.146 < max(s["nm"] for s in plan["spots"]) < 11.147
+    body = await shared()
+    check("sunset seconds carry into return and alert window",
+          (await pg.locator(".tripTimes b").all_text_contents())[-1] == "9:10 PM" and
+          "9:10 PM PT" in body and "10:10 PM PT" in body)
+
+    # The middle 60% starts at 10:00:12. The first leg takes 13m07s.
+    # At 11:14 only 59 whole minutes fit. At 11:15 exactly 60 fit.
+    await plan_form(pg)
+    await run(pg, edit("#planSpeed", "6"))
+    for clock, expected in [("11:14", None), ("11:15", "10:01 AM–11:01 AM")]:
+        await plan_form(pg)
+        plan = await run(pg, edit("#backTime", clock))
+        assert 1.311 < plan["spots"][0]["nm"] < 1.313
+        details = await pg.locator("#planOut [data-row=tides]").text_content()
+        assert "low 0.0 ft 9:00 AM" in details
+        views = [await pg.locator("#planOut .plantide").text_content(), details, await shared()]
+        check("whole minutes of moving water, return " + clock,
+              all(("Moving water " + expected in v) if expected else ("Moving water" not in v) for v in views))
+    await pg.context.close()
+
+
 async def late_trip(b):
     # 6:54 pm Pacific. Four alternatives, the farthest 11.1467 nm away at 6 kn.
     pg = await open_trip(b, now=NOW + dt.timedelta(hours=8, minutes=54))
@@ -200,6 +246,7 @@ async def main():
         b = await p.chromium.launch()
         await offshore_dawn(b)
         await arrival_tides(b)
+        await whole_minutes(b)
         await late_trip(b)
         pg = await open_trip(b)
         await plan_form(pg); await pg.select_option("#planFish", "Halibut")
