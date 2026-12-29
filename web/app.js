@@ -5458,6 +5458,14 @@ const TRIPS = { half: [.5, 'Half day'], full: [1.5, 'Full day'], long: [3, 'Long
 const tripNm = k => { const want = TRIPS[k][0] * (S.speed || 20), opts = [...$('#planRange').options].map(o => +o.value); return opts.reduce((a, b) => Math.abs(b - want) < Math.abs(a - want) ? b : a); };
 const planBoatRange = () => TRIPS[S.planTrip] ? tripNm(S.planTrip) : +S.planRange || 15;
 const planBoatMatches = P => P.speed === (S.speed || 20) && P.ctx.range === planBoatRange();
+function planBoatNeedsReview(P) {
+  // A clock-only return can change days with the start. Rebuilding after midnight also drops the plan that holds yesterday's date.
+  if (P.entry || P.dayStr < laDay(new Date()) || P.ctx.endDay) return true;
+  // Keep an overnight estimate, or one that could become overnight at the new range and speed.
+  const midnight = laInputMs(dayAdd(P.dayStr, 1) + 'T00:00');
+  const runMinutes = Math.ceil(planBoatRange() / (S.speed || 20) * 60);
+  return P.travel.back >= midnight || Date.now() >= P.sun.set || P.sun.set + runMinutes * 60000 >= midnight;
+}
 const runTxt = (nm, speed = S.speed || 20) => { const m = Math.max(1, Math.round(nm / speed * 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
 function planBoatUI() {   // the closed row says its settings
   const t = $('#backTime').value, [h, m] = t.split(':');
@@ -5475,7 +5483,7 @@ function planTripUI() {
   // Give the committing handler its own turn first. A pending plan reads the new pair below.
   if (lastPlan) queueMicrotask(() => {
     if (!lastPlan) return;
-    if (!planBoatMatches(lastPlan)) planRun(lastPlan);
+    if (!planBoatMatches(lastPlan) && !planBoatNeedsReview(lastPlan)) planRun(lastPlan);
     else updatePlanShare();   // the calculation may have finished before a peer's fields were redrawn
   });
 }
@@ -6953,6 +6961,7 @@ function laterSpotCautions(P, sharing, note = reserveNote) {
 }
 function shareEditMessage(P) {
   if (P.port !== departurePort()) return 'Rebuild the plan for your departure harbor before sharing.';
+  if (!planBoatMatches(P) && planBoatNeedsReview(P)) return 'Boat settings changed. Choose Change, check the trip date and return time, then make a new plan before sharing.';
   const speed = $('#planSpeed'), back = $('#backTime');
   if ((speed && (!speed.validity.valid || speed.valueAsNumber !== P.speed)) || !planBoatMatches(P) || +$('#planRange').value !== P.ctx.range)
     return 'Confirm your cruising speed before sharing.';
@@ -7112,7 +7121,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   const placeHtml = (x, i) => {
     const w = x.wx, notesAt = [inGroundfishArea(x.ll) ? 'Groundfish Exclusion Area' : '', reserveNote(x).trim().replace(/^\(/, '').replace(/\)$/, '').replace(/\) \(/g, ' · ')].filter(Boolean);
     const worse = w && (w.rough || !P.harborWx || Math.round(w.hi) > (top.hi ?? -1) || (w.seas != null && Math.round(w.seas) > (top.ft ?? -1)));   // higher than the box at the top says: bold
-    return `<li><div class="planplace"><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span></div>` +
+    return `<li><div class="planplace"><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm, P.speed)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span></div>` +
       notesAt.map(n => `<div class="plannote">${alertIc} ${esc(n[0].toUpperCase() + n.slice(1))}</div>`).join('') +   // right under the name, before anything good about the place
       `<div class="fine">${esc(reasons(x).slice(0, 2).join(' · ') || 'within range')}</div>` +
       (w ? `<div class="fine planthere${worse ? ' worse' : ''}">${w.rough ? alertIc + ' ' : ''}Forecast there: ${span(Math.round(w.lo), Math.round(w.hi))} kn${w.seas != null ? `, seas to ${Math.round(w.seas)} ft${w.per != null ? ` at ${Math.round(w.per)} s` : ''}` : w.bay ? ', inside the bay, out of the swell' : ''}${w.old ? ` (the wind map’s, ${hrsOld(w.ageH)})` : w.newer ? ` (from a newer forecast${x.wx0 ? `, it was ${span(Math.round(x.wx0.lo), Math.round(x.wx0.hi))} kn${x.wx0.seas != null ? ` and ${Math.round(x.wx0.seas)} ft` : ''}` : ''})` : ''}</div>` : '') + '</li>';
