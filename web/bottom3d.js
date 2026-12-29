@@ -6,10 +6,13 @@
 const FT = 3.28084, R = 6378137, RAD = Math.PI / 180, TILE = 256, PADDED = 258;
 const AUTO_TILES = 16, TILE_BATCH = 12, GATHER_EDGE = 2048;
 const MAX_QUADS = 65000, MAX_VERTICES = 65535, NODATA = -32768;
-const DEFAULT_STRETCH = 6, BACK = [17 / 255, 29 / 255, 34 / 255];
+const STRIPED = 160;
+const MESH_QUADS = 400000;   // with 32-bit indices: about one for each point a phone can show
+const DEFAULT_STRETCH = 4, BACK = [17 / 255, 29 / 255, 34 / 255];
 const ATTRS = { alpha: false, antialias: false };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const wrap = (v, n) => ((v % n) + n) % n;
+const MIDDLE = .5;   // how far down the picture the place it turns around lies
 
 function can() {
   let release;
@@ -123,8 +126,31 @@ async function gather(options) {
   for (let i = 0; i < jobs.length; i += TILE_BATCH) {
     await Promise.all(jobs.slice(i, i + TILE_BATCH).map(load));
   }
+  grid.tiles = jobs.length;
   if (grid.missing === jobs.length) throw new Error('No depth tiles available');
+  if (options.round) {
+    grid.stored = grid.d;
+    grid.d = rounded(grid);
+  }
   return grid;
+}
+
+// Depths are kept to a quarter meter, which draws a flat bottom as terraces. Round
+// the steps off for the surface alone: no sample moves more than half a step, and
+// land, gaps and the samples beside them stay as they are. Readings use the stored depths.
+function rounded({ d, w, h }) {
+  const half = FT / 8;
+  let from = Float32Array.from(d), to = Float32Array.from(d);
+  for (let pass = 0; pass < 4; pass++) {
+    for (let y = 1; y < h - 1; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) {
+      if (!(d[i] > half)) continue;
+      const mean = (from[i] * 4 + 2 * (from[i - 1] + from[i + 1] + from[i - w] + from[i + w]) +
+        from[i - w - 1] + from[i - w + 1] + from[i + w - 1] + from[i + w + 1]) / 16;
+      if (Number.isFinite(mean)) to[i] = clamp(mean, d[i] - half, d[i] + half);
+    }
+    [from, to] = [to, from];
+  }
+  return from;
 }
 
 // A closer look is all or nothing. Keep the original samples for readings and
@@ -236,7 +262,14 @@ function withoutNeedles(d, w, h, limit, striped) {
 // opposing spans with weights that retain all measured edges. A span with
 // an absent end can carry its remaining end across. Missing samples stay missing,
 // and interior readings never become edge controls.
-function ground({ d: raw, w, h, mx, doubt }) {
+// The picture and then the shape are made from the same ground: it's kept from one to the other.
+let kept = null;
+function ground(o) {
+  const same = kept && kept.d === o.d && kept.doubt === o.doubt && kept.w === o.w && kept.mx === o.mx ? kept.made : null;
+  kept = null;
+  return same || makeGround(o);
+}
+function makeGround({ d: raw, w, h, mx, doubt }) {
   if (!doubt || !doubt.length) return { d: withoutNeedles(raw, w, h, mx * FT), striped: null };
   const striped = new Uint8Array(raw.length);
   const boxes = doubt.map(([x0, y0, x1, y1]) =>
@@ -305,63 +338,119 @@ function gradient(a, b, mid) {
   return Number.isFinite(b) ? b - mid : 0;
 }
 
-// Compare opposite samples in pairs so a constant slope, even beside a
-// gap, has no local relief. Stop at the first break on either side.
-function relief(d, striped, i, stride, radius) {
-  let sum = 0;
-  for (let j = 1; j <= radius; j++) {
-    const a = i - j * stride, b = i + j * stride;
-    if (!(d[a] > 0 && d[b] > 0) || striped?.[a] || striped?.[b]) break;
-    sum += d[a] + d[b] - 2 * d[i];
+// How much of the sky each sample sees over the ground around it: eight ways, out to 32
+// samples. Wide and soft, so every fourth sample is enough, blended between.
+const SKY_STEPS = [2, 4, 8, 16, 32], SKY_REACH = 32, SKY_EVERY = 4;
+function skylight(d, w, h, mx, my, up) {
+  const cols = Math.ceil((w - 1) / SKY_EVERY) + 1, rows = Math.ceil((h - 1) / SKY_EVERY) + 1, sky = new Float32Array(cols * rows);
+  const ways = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]], n = SKY_STEPS.length;
+  const skip = new Int32Array(8 * n), scale = new Float64Array(8 * n);
+  ways.forEach(([dx, dy], j) => SKY_STEPS.forEach((step, k) => {
+    skip[j * n + k] = step * (dy * w + dx);
+    scale[j * n + k] = up / (step * Math.hypot(dx * mx, dy * my));
+  }));
+  for (let j = 0, i = 0; j < rows; j++) for (let k = 0; k < cols; k++, i++) {
+    const x = Math.min(w - 1, SKY_EVERY * k), y = Math.min(h - 1, SKY_EVERY * j), at = y * w + x, feet = d[at];
+    const inside = x >= SKY_REACH && y >= SKY_REACH && x < w - SKY_REACH && y < h - SKY_REACH;
+    let sum = 0;
+    // Away from the rim every place looked at is in the square, so the steps are written out.
+    if (inside) for (let o = 0; o < 40; o += 5) {
+      const a = (feet - d[at + skip[o]]) * scale[o], b = (feet - d[at + skip[o + 1]]) * scale[o + 1], c = (feet - d[at + skip[o + 2]]) * scale[o + 2],
+        e = (feet - d[at + skip[o + 3]]) * scale[o + 3], f = (feet - d[at + skip[o + 4]]) * scale[o + 4];
+      let high = a > 0 ? a : 0;   // (never true beside a gap)
+      if (b > high) high = b;
+      if (c > high) high = c;
+      if (e > high) high = e;
+      if (f > high) high = f;
+      sum += high ? 1 / Math.sqrt(1 + high * high) : 1;
+    } else for (let way = 0; way < 8; way++) {
+      let high = 0;
+      for (let q = 0; q < n; q++) {
+        const px = x + SKY_STEPS[q] * ways[way][0], py = y + SKY_STEPS[q] * ways[way][1];
+        if (px < 0 || py < 0 || px >= w || py >= h) break;
+        const rise = (feet - d[at + skip[way * n + q]]) * scale[way * n + q];
+        if (rise > high) high = rise;
+      }
+      sum += 1 / Math.sqrt(1 + high * high);
+    }
+    sky[i] = sum / 8;
   }
-  return sum;
+  return { sky, cols };
+}
+
+// Light for every sample: the sky it sees, a soft sun from the northwest, and small shapes
+// lifted a little. No slope comes out black. A gap neither blocks light nor bends it.
+function lighting({ d, w, h, mx, my, detail, stretch }) {
+  const out = new Float32Array(w * h), up = .8 * stretch / FT;
+  const { sky, cols } = skylight(d, w, h, mx, my, up);
+  const sx = up / mx, sy = up / my, lift = .05 * Math.min(1, 8 / mx);
+  const row = new Float32Array(cols + 1);
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+    if (x === 0) for (let k = 0, at = (y >> 2) * cols, next = Math.min(at + cols, sky.length - cols), t = (y & 3) / 4; k <= cols; k++) {
+      const q = Math.min(k, cols - 1);
+      row[k] = sky[at + q] + (sky[next + q] - sky[at + q]) * t;
+    }
+    const feet = d[i];
+    if (!(feet === feet)) continue;
+    let dx, dy;
+    if (x > 0 && y > 0 && x + 1 < w && y + 1 < h) {
+      dx = (d[i + 1] - d[i - 1]) * .5;
+      dy = (d[i + w] - d[i - w]) * .5;
+    }
+    if (!(dx + dy === dx + dy)) {
+      dx = gradient(x > 0 ? d[i - 1] : NaN, x + 1 < w ? d[i + 1] : NaN, feet);
+      dy = gradient(y > 0 ? d[i - w] : NaN, y + 1 < h ? d[i + w] : NaN, feet);
+    }
+    // In the closer look a single rounded quarter-meter step still leaves a faint
+    // line. Fade in its slope light from 7.5 cm to 25 cm per sample.
+    let gx = dx * sx, gy = dy * sy;
+    if (detail && feet > 0) {
+      const strength = clamp((Math.sqrt(dx * dx + dy * dy) / FT - .075) / (.25 - .075), 0, 1);
+      gx *= strength;
+      gy *= strength;
+    }
+    const flat = 1 / Math.sqrt(1 + gx * gx + gy * gy);
+    const facing = .62 - .55 * (gx + gy), sun = facing > 0 ? facing * flat : 0;
+    const k = x >> 2, t = (x & 3) / 4, seen = row[k] + (row[k + 1] - row[k]) * t;
+    let shape = 0;
+    if (x >= 5 && x < w - 5 && y >= 5 && y < h - 5) {
+      const rise = (d[i + 5] + d[i - 5] + d[i + 5 * w] + d[i - 5 * w]) / 4 - feet;
+      // Only more than one stored step counts, so sand and mud stay even.
+      shape = rise > FT / 4 ? rise - FT / 4 : rise < -FT / 4 ? rise + FT / 4 : 0;
+    }
+    shape *= lift;
+    const light = (.72 + .69 * sun + .38 * (flat - 1)) * (.35 + .65 * seen) * (1 + (shape > .35 ? .35 : shape < -.3 ? -.3 : shape));
+    out[i] = light < .5 ? .35 + .3 * (light > 0 ? light : 0) : light;   // (the floor of a narrow canyon keeps its color)
+  }
+  return out;
 }
 
 function skin(o) {
   checkGrid(o);
   const { w, h, mx, my, land = [112, 122, 92], stretch = DEFAULT_STRETCH } = o;
-  const { d, striped } = ground(o), image = new ImageData(w, h), pixels = image.data;
-  const detail = o.detail === true;
+  const made = ground(o), { d, striped } = made, image = new ImageData(w, h), pixels = image.data;
   const color = o.fitColor ? o.fitColor(d, striped) : o.color;
-  const sx = stretch / (FT * mx), sy = stretch / (FT * my);
+  const light = lighting({ d, w, h, mx, my, stretch, detail: o.detail === true });
   for (let y = 0, i = 0, p = 0; y < h; y++) for (let x = 0; x < w; x++, i++, p += 4) {
     const feet = d[i];
     if (!Number.isFinite(feet)) continue;
     if (striped && striped[i]) {
       pixels[p] = pixels[p + 1] = pixels[p + 2] = (x + y) % 9 < 2 ? 96 : 147;
     } else {
-      const dx = gradient(x > 0 ? d[i - 1] : NaN, x + 1 < w ? d[i + 1] : NaN, feet);
-      const dy = gradient(y > 0 ? d[i - w] : NaN, y + 1 < h ? d[i + w] : NaN, feet);
-      // A single smoothed quarter-meter step still leaves a faint line.
-      // Fade in slope lighting from 7.5 cm to 25 cm per sample.
-      const strength = detail && feet > 0 ?
-        clamp((Math.sqrt(dx * dx + dy * dy) / FT - .075) / (.25 - .075), 0, 1) : 1;
-      const gx = dx * sx * strength, gy = dy * sy * strength;
-      // Northwest light on the full depth field, with rows running south.
-      const lit = clamp((.63 - .55 * (gx + gy)) / Math.sqrt(1 + gx * gx + gy * gy), 0, 1);
-      let light = .42 + .86 * lit;
-      if (detail && feet > 0) {
-        // Seven samples each way (~28 m). Don't amplify a stored 1/4 m
-        // step, and keep the gain modest even over a sheer drop.
-        const across = relief(d, striped, i, 1, Math.min(7, x, w - 1 - x));
-        const down = relief(d, striped, i, w, Math.min(7, y, h - 1 - y));
-        const rise = (across + down) / 28;
-        const excess = Math.max(0, Math.abs(rise) - FT / 4);
-        light *= 1 + Math.sign(rise) * Math.min(.24, .024 * excess);
-      }
       const rgb = feet <= 0 ? land : color(x, y, feet);
-      pixels[p] = light * rgb[0];
-      pixels[p + 1] = light * rgb[1];
-      pixels[p + 2] = light * rgb[2];
+      pixels[p] = light[i] * rgb[0];
+      pixels[p + 1] = light[i] * rgb[1];
+      pixels[p + 2] = light[i] * rgb[2];
     }
     pixels[p + 3] = 255;
   }
+  kept = { d: o.d, doubt: o.doubt, w, mx, made };
   return image;
 }
 
 // Keep the native grid when it fits. Otherwise use evenly spaced native
 // vertices including both ends of each axis.
-function mesh({ w, h, stretch = DEFAULT_STRETCH }, d, useUint) {
+function mesh({ w, h, stretch = DEFAULT_STRETCH }, d, useUint, striped) {
   const nx = w - 1, ny = h - 1;
   let cols = nx, rows = ny;
   if (!useUint && (cols * rows > MAX_QUADS || w * h > MAX_VERTICES)) {
@@ -371,6 +460,10 @@ function mesh({ w, h, stretch = DEFAULT_STRETCH }, d, useUint) {
     rows = clamp(Math.floor(ny * scale), 1, Math.min(ny, maxAxis));
     cols = Math.min(cols, Math.floor(MAX_VERTICES / (rows + 1)) - 1);
     rows = Math.min(rows, Math.floor(MAX_QUADS / cols), Math.floor(MAX_VERTICES / (cols + 1)) - 1);
+  } else if (cols * rows > MESH_QUADS) {
+    const scale = Math.sqrt(MESH_QUADS / (nx * ny));
+    cols = Math.max(1, Math.floor(nx * scale));
+    rows = Math.max(1, Math.floor(ny * scale));
   }
   const axis = (n, count) => Int32Array.from({ length: count + 1 }, (_, i) => Math.round(i * n / count));
   const xs = axis(nx, cols), ys = axis(ny, rows), stride = cols + 1;
@@ -378,10 +471,10 @@ function mesh({ w, h, stretch = DEFAULT_STRETCH }, d, useUint) {
   const levels = new Float64Array(stride * (rows + 1));
   const Index = useUint ? Uint32Array : Uint16Array;
   const indices = new Index(cols * rows * 6);
-  const validity = new Uint8Array(w * h);
+  const validity = new Uint8Array(w * h);   // 0: a hole. STRIPED: solid, but its depth is uncertain, so no depth line there
   for (let y = 0; y < ny; y++) for (let x = 0, i = y * w; x < nx; x++, i++) {
-    validity[i] = Number.isFinite(d[i]) && Number.isFinite(d[i + 1]) &&
-      Number.isFinite(d[i + w]) && Number.isFinite(d[i + w + 1]) ? 255 : 0;
+    validity[i] = Number.isFinite(d[i] + d[i + 1] + d[i + w] + d[i + w + 1]) ?
+      striped && (striped[i] || striped[i + 1] || striped[i + w] || striped[i + w + 1]) ? STRIPED : 255 : 0;
   }
   const rx = Math.ceil(nx / cols), ry = Math.ceil(ny / rows);
   const heightAt = (x, y) => {
@@ -427,9 +520,11 @@ function mesh({ w, h, stretch = DEFAULT_STRETCH }, d, useUint) {
   return { xs, ys, stride, vertices, levels, indices, validity, limit, col: lookup(nx, xs), row: lookup(ny, ys) };
 }
 
-function graphics(gl, terrain, w, h, image) {
+function graphics(gl, terrain, w, h, image, stretch, step, mx) {
   const precision = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT);
-  const varying = 'varying ' + (precision && precision.precision ? 'highp' : 'mediump') + ' vec2 sampleXY;';
+  const high = !!(precision && precision.precision);
+  const lines = step > 0 && high && !!gl.getExtension('OES_standard_derivatives');
+  const varying = 'varying ' + (high ? 'highp' : 'mediump') + ' vec2 sampleXY;' + (lines ? ' varying highp float feet;' : '');
   const vertex = [
     'attribute vec3 point;',
     'uniform vec2 center, right, along, sineCosine, scale, depth;',
@@ -440,19 +535,32 @@ function graphics(gl, terrain, w, h, image) {
     '  float dir = dot(along, q);',
     '  float z = distance + dir * sineCosine.y - (point.z - datum) * sineCosine.x;',
     '  float y = dir * sineCosine.x + (point.z - datum) * sineCosine.y;',
-    '  gl_Position = vec4(dot(right, q) * scale.x, y * scale.y + .2 * z, depth.x * z + depth.y, z);',
+    '  gl_Position = vec4(dot(right, q) * scale.x, y * scale.y + ' + (1 - 2 * MIDDLE).toFixed(3) + ' * z, depth.x * z + depth.y, z);',
     '  sampleXY = point.xy;',
+    lines ? '  feet = -point.z * ' + (FT / stretch).toFixed(6) + ';' : '',
     '}',
   ].join('\n');
   const fragment = [
-    'precision ' + (precision && precision.precision ? 'highp' : 'mediump') + ' float;',
+    lines ? '#extension GL_OES_standard_derivatives : enable' : '',
+    'precision ' + (high ? 'highp' : 'mediump') + ' float;',
     'uniform sampler2D paint, valid;',
     'uniform vec2 grid;',
     varying,
     'void main() {',
     '  vec2 cell = clamp(floor(sampleXY), vec2(0.), grid - 2.);',
-    '  if (texture2D(valid, (cell + .5) / grid).r < .5) discard;',
+    '  float sound = texture2D(valid, (cell + .5) / grid).r;',
+    '  if (sound < .5) discard;',
     '  gl_FragColor = texture2D(paint, (sampleXY + .5) / grid);',
+    // Depth lines a hair wide on the screen, each fifth one heavier. They fade out
+    // where they would run together, and where flat ground lies at a line's own depth and
+    // would all be line. fwidth is taken everywhere, not inside a branch.
+    ...(lines ? [
+      '  float a = feet / ' + step.toFixed(1) + ', b = a / 5., wa = max(fwidth(a), 1e-5), wb = max(fwidth(b), 1e-5);',
+      '  vec2 over = fwidth(sampleXY); float incline = fwidth(feet) / max((over.x + over.y) * ' + (mx * FT).toFixed(4) + ', 1e-6);',
+      '  float thin = (1. - smoothstep(.6, 1.5, abs(fract(a - .5) - .5) / wa)) * (1. - smoothstep(.12, .3, wa));',
+      '  float bold = (1. - smoothstep(1.1, 2.2, abs(fract(b - .5) - .5) / wb)) * (1. - smoothstep(.12, .3, wb));',
+      '  if (sound > .8 && feet > 1.) gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(.03, .07, .11), max(thin * .38, bold * .72) * smoothstep(.0003, .001, incline));',
+    ] : []),
     '}',
   ].join('\n');
 
@@ -527,7 +635,7 @@ function graphics(gl, terrain, w, h, image) {
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(BACK[0], BACK[1], BACK[2], 1);
     const type = terrain.indices instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
-    return { uniforms, upload, dispose, count: terrain.indices.length, type };
+    return { uniforms, upload, dispose, lines, count: terrain.indices.length, type };
   } catch (error) {
     dispose();
     throw error;
@@ -551,15 +659,16 @@ function view(canvas, o) {
   if (!release) throw new Error('WebGL context release is unavailable');
   let gpu, terrain;
   function uploadTerrain() {
-    // Extensions must be enabled again after a context loss. Rebuild the
-    // detail mesh on restore, falling back if capability changed.
-    if (!terrain || o.detail === true) {
-      const useUint = o.detail === true && gl.getExtension('OES_element_index_uint');
-      terrain = mesh(o, ground(o).d, useUint);
+    // Extensions must be enabled again after a context loss. Rebuild a
+    // large mesh on restore, falling back if capability changed.
+    if (!terrain?.vertices) {
+      const { d, striped } = ground(o);
+      terrain = mesh(o, d, gl.getExtension('OES_element_index_uint'), striped);
     }
-    gpu = graphics(gl, terrain, w, h, image);
+    const large = terrain.indices instanceof Uint32Array;
+    gpu = graphics(gl, terrain, w, h, image, o.stretch ?? DEFAULT_STRETCH, o.lines, o.mx);
     // Picking uses levels. No need to retain the large upload arrays.
-    if (o.detail === true) terrain.vertices = terrain.indices = null;
+    if (large) terrain.vertices = terrain.indices = null;
   }
   try {
     if (Math.max(w, h, GATHER_EDGE) > gl.getParameter(gl.MAX_TEXTURE_SIZE)) {
@@ -681,7 +790,7 @@ function view(canvas, o) {
   // Walk just the grid cells intersected by this screen ray, nearest first.
   // Intersect their two planes, then apply the same native mask as the shader.
   function trace(px, py) {
-    const u = (px - width * .5) / f, v = (height * .4 - py) / f;
+    const u = (px - width * .5) / f, v = (height * MIDDLE - py) / f;
     const pitch = cosT + v * sinT;
     const ox = state.x - s * cosT * distance / mx, dx = (s * pitch + c * u) / mx;
     const oy = state.y + c * cosT * distance / my, dy = (s * u - c * pitch) / my;
@@ -730,17 +839,18 @@ function view(canvas, o) {
     return hit ? { x: hit.x, y: hit.y } : null;
   }
 
-  function at(x, y) {
+  // feet: the place on the screen of a point hung at that depth over (x, y), hidden by nothing.
+  function at(x, y, feet) {
     if (disposed || !f || !(x >= 0 && x <= maxX && y >= 0 && y <= maxY) || !valid(x, y)) {
       return { x: NaN, y: NaN, hidden: false, out: true };
     }
-    const east = (x - state.x) * mx, south = (y - state.y) * my, up = elevation(x, y) - datum;
+    const east = (x - state.x) * mx, south = (y - state.y) * my, up = (feet == null ? elevation(x, y) : -feet / FT * (o.stretch ?? DEFAULT_STRETCH)) - datum;
     const forward = east * s - south * c;
     const depth = distance + forward * cosT - up * sinT;
     const px = width * .5 + f * (east * c + south * s) / depth;
-    const py = height * .4 - f * (forward * sinT + up * cosT) / depth;
+    const py = height * MIDDLE - f * (forward * sinT + up * cosT) / depth;
     const out = depth < near || depth > far || px < 0 || px >= width || py < 0 || py >= height;
-    const hit = out ? null : trace(px, py);
+    const hit = out || feet != null ? null : trace(px, py);
     return { x: px, y: py, hidden: !!hit && hit.t < depth - Math.max(1e-6, depth * 1e-7), out };
   }
 
@@ -845,6 +955,7 @@ function view(canvas, o) {
   listen('webglcontextrestored', restored);
 
   function free() {
+    kept = null;
     if (disposed) return;
     disposed = true;
     if (frame) cancelAnimationFrame(frame);
@@ -864,7 +975,7 @@ function view(canvas, o) {
   }
 
   size();
-  return { look, at, pick, size, free, skin(next) {
+  return { look, at, pick, size, free, lines: gpu.lines, skin(next) {
     if (disposed) return;
     checkSkin(next);
     image = next;

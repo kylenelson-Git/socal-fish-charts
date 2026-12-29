@@ -22,8 +22,7 @@ async def prepare(page):
         testBottom.release();
     }""")
     await expect(page.locator("#b3dCanvas")).to_be_visible()
-    await page.evaluate("testBottom.look({zoom:4, turn:70, tilt:55})")
-    await views(page, 2)
+    await page.evaluate("testBottom.look({turn:70, tilt:55})")
 
 
 async def views(page, count):
@@ -37,7 +36,7 @@ async def views(page, count):
 async def closer(browser, base):
     async with test_screen(browser, base) as page:
         await prepare(page)
-        await page.evaluate("testBottom.look({zoom:6})")
+        await page.evaluate("testBottom.look({zoom:2.4})")
         await page.wait_for_timeout(200)
         assert await page.evaluate("trial.requests.length") == 0
         await expect(page.locator("#b3dSource")).to_contain_text("USGS")
@@ -47,21 +46,21 @@ async def closer(browser, base):
         assert state["turn"] == 70 and state["tilt"] == 55, state
         assert abs(state["zoom"] - .9) < .01, state
         await page.evaluate("testBottom.look({zoom:.75})")
-        await views(page, 4)
+        await views(page, 3)
         await expect(page.locator("#b3dSource")).to_have_text("NOAA depths · not for navigation")
-        await page.evaluate("testBottom.look({zoom:6})")
+        await page.evaluate("testBottom.look({zoom:2.4})")
+        await views(page, 4)
+        await page.evaluate("testBottom.look({zoom:.75})")
         await views(page, 5)
         await page.evaluate("testBottom.look({zoom:.75})")
         await views(page, 6)
-        await page.evaluate("testBottom.look({zoom:.75})")
-        await views(page, 7)
         result = await page.evaluate("""() => ({
             widths:testBottom.calls.views.map(v => v.width),
             timeline:testBottom.calls.timeline,
             requests:testBottom.calls.gathers.map(v => v.nm),
         })""")
-        assert result["widths"] == [40,10,2,10,2,10,40], result
-        assert result["requests"] == [40,10,1.5,1.5], result
+        assert result["widths"] == [4,2,4,2,4,10], result
+        assert result["requests"] == [4,1.5,1.5,10], result
         alive = 0
         for op, width in result["timeline"]:
             alive += (op == 'view') - (op == 'free')
@@ -72,8 +71,8 @@ async def closer(browser, base):
 async def scale(browser, base):
     async with test_screen(browser, base) as page:
         await prepare(page)
-        await page.evaluate("testBottom.look({zoom:6})")
-        await views(page, 3)
+        await page.evaluate("testBottom.look({zoom:2.4})")
+        await views(page, 2)
         await page.evaluate("testBottom.look({zoom:8})")
         await expect(page.locator("#b3dScale")).to_contain_text("0.19 nm across")
 
@@ -81,12 +80,12 @@ async def scale(browser, base):
 async def unavailable(browser, base):
     async with test_screen(browser, base) as page:
         await prepare(page)
-        await page.evaluate("trial.mode='ineligible'; testBottom.look({zoom:6})")
+        await page.evaluate("trial.mode='ineligible'; testBottom.look({zoom:2.4})")
         await expect(page.locator("#b3dStatus")).to_have_text("No close survey here")
-        await page.evaluate("trial.mode='offline'; testBottom.look({zoom:7})")
+        await page.evaluate("trial.mode='offline'; testBottom.look({zoom:2.8})")
         await page.wait_for_timeout(800)
         assert await page.evaluate("trial.requests.length") == 2
-        assert await page.evaluate("testBottom.calls.views.length") == 2
+        assert await page.evaluate("testBottom.calls.views.length") == 1
         await expect(page.locator("#b3dCanvas")).to_be_visible()
         await expect(page.locator("#b3dRetry")).to_be_hidden()
 
@@ -94,34 +93,34 @@ async def unavailable(browser, base):
 async def late(browser, base):
     async with test_screen(browser, base) as page:
         await prepare(page)
-        await page.evaluate("trial.mode='slow'; testBottom.look({zoom:6})")
+        await page.evaluate("trial.mode='slow'; testBottom.look({zoom:2.4})")
         await page.wait_for_timeout(800)
         assert await page.evaluate("trial.requests.length") == 1
-        await page.evaluate("testBottom.look({zoom:2}); trial.resume()")
+        await page.evaluate("testBottom.look({zoom:1.5}); trial.resume()")
         await page.wait_for_timeout(150)
         assert await page.evaluate("trial.requests[0].signal.aborted")
-        assert await page.evaluate("testBottom.calls.views.length") == 2
-        await page.evaluate("testBottom.look({zoom:6})")
+        assert await page.evaluate("testBottom.calls.views.length") == 1
+        await page.evaluate("testBottom.look({zoom:2.4})")
         await page.wait_for_timeout(800)
         assert await page.evaluate("trial.requests.length") == 2
         await page.evaluate("SFCBottomScreen.close('app'); trial.resume()")
         await expect(page.locator("#b3dScreen")).to_be_hidden()
         assert await page.evaluate("trial.requests[1].signal.aborted")
-        assert await page.evaluate("testBottom.calls.views.length") == 2
-        assert await page.evaluate("testBottom.calls.frees") == 2
+        assert await page.evaluate("testBottom.calls.views.length") == 1
+        assert await page.evaluate("testBottom.calls.frees") == 1
 
 
 async def before_frame(browser, base):
     async with test_screen(browser, base) as page:
         await prepare(page)
-        await page.evaluate("trial.mode='slow'; testBottom.look({zoom:6})")
+        await page.evaluate("trial.mode='slow'; testBottom.look({zoom:2.4})")
         await page.wait_for_timeout(800)
         # A wheel event changes the camera synchronously. The renderer only
         # signals onmove on the next frame, after a pending read can settle.
-        await page.evaluate("testBottom.calls.views.at(-1).state.zoom = 2; trial.resume()")
+        await page.evaluate("testBottom.calls.views.at(-1).state.zoom = 1.5; trial.resume()")
         await page.wait_for_timeout(300)
-        assert await page.evaluate("testBottom.calls.views.length") == 2
-        assert await page.evaluate("testBottom.look().zoom") == 2
+        assert await page.evaluate("testBottom.calls.views.length") == 1
+        assert await page.evaluate("testBottom.look().zoom") == 1.5
 
 
 async def stored(browser, base):
@@ -139,12 +138,13 @@ async def stored(browser, base):
 async def held(browser, base):
     for lat, lng in [(33.36, -119.04), (32.655, -117.97)]:
         async with test_screen(browser, base) as page:
-            await page.evaluate("""([lat,lng]) => {
-                const original = SFCBottom3D.gather;
-                SFCBottom3D.gather = q => original({...q, lat, lon:lng});
+            await page.evaluate("""async ([lat,lng]) => {
+                SFCBottomScreen.close('app');
+                await new Promise(done => setTimeout(done, 300));   // (its Back step is taken out of the history first)
+                testBottom.open(undefined, undefined, null, {lat, lng});
             }""", [lat, lng])
             await prepare(page)
-            await page.evaluate("testBottom.look({zoom:6, x:1, y:1})")
+            await page.evaluate("testBottom.look({zoom:2.4, x:1, y:1})")
             await expect(page.locator("#b3dStatus")).to_have_text("No close survey here")
             assert await page.evaluate("trial.requests.length") == 0
 
@@ -204,23 +204,23 @@ async def lifecycle(browser, base):
             });
         }""")
         await expect(page.locator("#b3dCanvas")).to_be_visible(timeout=15000)
-        await page.evaluate("audit.look({zoom:4})")
-        for _ in range(100):
-            if await page.evaluate("audit.widths.length === 2"):
-                break
+        before = await page.evaluate("audit.look({zoom:2.4,turn:0,tilt:34}); audit.middle()")
+        for _ in range(150):
+            if await page.evaluate("audit.widths.length === 2"): break
             await page.wait_for_timeout(100)
-        before = await page.evaluate("audit.look({zoom:6,turn:0,tilt:34}); audit.middle()")
-        await expect(page.locator("#b3dSource")).to_contain_text("USGS", timeout=15000)
+        await expect(page.locator("#b3dStatus")).to_contain_text("Smooth can mean")
         after = await page.evaluate("audit.middle()")
         departing = await page.evaluate("audit.look({zoom:.5}); audit.middle()")
-        await expect(page.locator("#b3dSource")).to_have_text("NOAA depths · not for navigation")
+        for _ in range(150):
+            if await page.evaluate("audit.widths.length === 3"): break
+            await page.wait_for_timeout(100)
         returned = await page.evaluate("audit.middle()")
         await page.locator("#b3dBack").click()
         await expect(page.locator("#b3dCanvas")).to_have_count(0)
         state = await page.evaluate("audit")
         assert state["peak"] == 1 and state["active"] == 0, state
-        assert state["lost"] == 4 and state["look"] is None, state
-        assert state["widths"] == [40, 10, 1.5, 10], state
+        assert state["lost"] == 3 and state["look"] is None, state
+        assert state["widths"] == [4, 1.5, 4], state
         assert abs(after - before) < 1, (before, after)
         assert abs(returned - departing) < 1, (departing, returned)
 
