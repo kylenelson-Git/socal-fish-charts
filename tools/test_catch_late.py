@@ -25,7 +25,10 @@ def kit(http_, phone):   # what each part uses, here and in test_catch_swap.py
             try: await asyncio.wait_for(gate.wait(), 90); await r.fulfill(status=200, json=tides(), headers={'Access-Control-Allow-Origin': '*'})
             except Exception: pass
         await c.route(lambda u: 'product=predictions' in u, tide); return c, pg, gate
-    async def form(pg): await pg.evaluate("a => sfcT.fastTap(...a)", list(AT)); assert await until(pg, "document.querySelector('#logForm').classList.contains('fast')", 20), 'the quick form did not open'; await asyncio.sleep(.9)   # (waited for: a fish tapped before it is open isn't saved)
+    async def form(pg):
+        await pg.evaluate("a => sfcT.fastTap(...a)", list(AT))
+        assert await until(pg, "document.querySelector('#logForm').classList.contains('fast')", 20), 'the quick form did not open'
+        await after_paint(pg)
     async def tap(pg, sel): await pg.evaluate("s => document.querySelector(s).click()", sel)
     FISH = '#lfSpecies button[data-s=Yellowtail]'; T = "a => sfcT.temp(...a)"
     async def half(pg):
@@ -35,6 +38,13 @@ def kit(http_, phone):   # what each part uses, here and in test_catch_swap.py
     brief = lambda l: [l[0]['t'], {k: cond(l).get(k) for k in ('pend', 'sst', 'cur', 'waves', 'wind', 'buoy')}]
     WET = ('waves', 'wind', 'buoy'); wet = lambda l: any(k in cond(l) for k in WET); FULL = f"{LOGS}.then(l => !l[0].cond.pend && {list(WET)}.some(k => l[0].cond[k]))"
     return old, new, cond, f, go, form, tap, FISH, T, half, brief, wet, FULL
+
+
+async def after_paint(pg):
+    # The app ignores the opening tap for 600 ms starting after the first
+    # frame and its timer. A visible button can still be waiting for that frame.
+    await asyncio.wait_for(pg.evaluate("() => new Promise(ok => requestAnimationFrame(() => setTimeout(ok, 0)))"), 10)
+    await asyncio.sleep(.9)
 
 
 async def main():
@@ -55,7 +65,11 @@ async def main():
         await until(pg, f"{LOGS}.then(l => !l[0].cond.pend)", 20); z = await pg.evaluate(LOGS); t = await pg.evaluate(T, list(far)); check('2 it gets the water of the place it has', mid is True and (z[0]['lat'], z[0]['lon']) == far and f(z) is not None and abs(f(z) - t) < .06, [mid, far, t0, t, z[0]]); await c.close()
         # 3. a note added while the buoys are on their way
         c, pg, gate = await go(0); gate.set(); await pg.evaluate("navigator.serviceWorker.getRegistrations().then(l => Promise.all(l.map(r => r.unregister()))).then(() => 1)"); HOLD['data/now.json'] = 25;   # (25, and no offline copy to answer sooner: a slow machine needs the time)
-        await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8); await form(pg); await tap(pg, FISH); await until(pg, f"{LOGS}.then(l => l.length === 1)", 10); assert await until(pg, "document.querySelector('#svDetails').checkVisibility()", 20), 'no card for the saved catch'; await asyncio.sleep(.9); await tap(pg, '#svDetails')   # (the card comes a moment after the catch is saved, and takes no tap at first: a slow machine tapped too soon, Dec 29)
+        await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8); await form(pg); await tap(pg, FISH)
+        assert await until(pg, f"{LOGS}.then(l => l.length === 1)", 10), 'the quick tap did not save exactly one catch'
+        assert await until(pg, "document.querySelector('#svDetails').checkVisibility()", 20), 'no card for the saved catch'
+        await after_paint(pg)
+        await tap(pg, '#svDetails')
         assert await until(pg, "document.querySelector('#lfNotes').checkVisibility()", 10), 'Details did not open the catch'
         await pg.fill('#lfNotes', 'on the kelp'); await tap(pg, '#lfSave'); await until(pg, f"{LOGS}.then(l => l[0].notes === 'on the kelp')", 6); a = await pg.evaluate(LOGS); await until(pg, f"{LOGS}.then(l => !l[0].cond.pend && ['waves', 'wind', 'buoy'].some(k => l[0].cond[k]))", 40); z = await pg.evaluate(LOGS); late = any(k in cond(a) for k in ('waves', 'wind', 'buoy'))
         check('3 the note is kept and the buoys’ readings still come', not late and len(z) == 1 and z[0]['notes'] == 'on the kelp' and not cond(z).get('pend') and f(z) is not None and any(k in cond(z) for k in ('waves', 'wind', 'buoy')), [late, z]); await c.close()

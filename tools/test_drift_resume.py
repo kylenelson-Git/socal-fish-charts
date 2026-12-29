@@ -905,6 +905,9 @@ async def run(base, cases):
             await ctx.route_web_socket("**/*", lambda ws: ws.close())
             page = await ctx.new_page()
             page.set_default_timeout(7000)
+            # Keep Playwright's normal document load budget for goto/reload.
+            # The app still has seven seconds to become ready and respond.
+            page.set_default_navigation_timeout(30000)
             a = (ToolbarMap if case == folded_toolbar else Map)(page, base)
             if case == first_guess:
                 a.areas = [area("Channel", .00108, .00129)]
