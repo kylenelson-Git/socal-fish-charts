@@ -12,7 +12,7 @@ def check(name, ok, info=None):
     global passes
     if ok: passes += 1; print(f"PASS {name}", flush=True)
     else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:1500] if info is not None else ''}", flush=True)
-STATE = """(() => { const m = document.querySelector('#partLost'), h = document.querySelector('#home'), r = m && m.getBoundingClientRect(); return { up: !!(document.querySelector('#ver') || {}).textContent, ready: document.body.dataset.ready === '1',
+STATE = """(() => { const m = document.querySelector('#partLost'), h = document.querySelector('#home'), r = m && m.getBoundingClientRect(); return { again: performance.getEntriesByType('navigation')[0].type === 'reload', up: !!(document.querySelector('#ver') || {}).textContent, ready: document.body.dataset.ready === '1',
   home: !!h && !h.hidden && !!document.querySelector('#tiles .htile'), text: m ? m.textContent : '', seen: !!m && r.width > 200 && r.height >= 44 && r.bottom <= innerHeight && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === m, stamp: (document.querySelector('#stamp') || {}).textContent }; })()"""
 CONTRAST = """(() => { const s = getComputedStyle(document.querySelector('#partLost')), L = c => { const [r, g, b] = c.match(/[\\d.]+/g).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
   const a = L(s.color), b = L(s.backgroundColor); return [(Math.max(a, b) + .05) / (Math.min(a, b) + .05), s.color, s.backgroundColor]; })()"""
@@ -63,9 +63,9 @@ async def main():
             left = [1]
             def once(g, r, f=f):
                 if g == f and left[0]: left[0] = 0; return 'drop'
-            pg.rule = once; await go(pg); await pg.wait_for_timeout(1500); s = await until(pg, good, 20); await pg.wait_for_timeout(600); s = await pg.evaluate(STATE)
+            pg.rule = once; await go(pg); await pg.wait_for_timeout(1500); s = await until(pg, lambda s: good(s) and s['again'], 20); await pg.wait_for_timeout(600); s = await pg.evaluate(STATE)
             ok = good(s)
-            if not ok: s = {**s, 'state': await pg.evaluate("document.readyState"), 'no answer yet': await pg.evaluate("(l => [...document.querySelectorAll('script[src], link[rel=stylesheet]')].map(e => (e.src || e.href)).filter(u => !l.includes(u)).map(u => u.split('/').pop()))(performance.getEntriesByType('resource').filter(r => r.responseEnd).map(r => r.name))"), 'asked': pg.asked[-30:]}   # (failed once on GitHub, Dec 28, still "Loading" after 20 seconds, and never here: what it was waiting for)
+            if not ok: s = {**s, 'state': await pg.evaluate("document.readyState"), 'no answer yet': await pg.evaluate("(l => [...document.querySelectorAll('script[src], link[rel=stylesheet]')].map(e => (e.src || e.href)).filter(u => !l.includes(u)).map(u => u.split('/').pop()))(performance.getEntriesByType('resource').filter(r => r.responseEnd).map(r => r.name))"), 'asked': pg.asked[-30:]}   # (again: without app.css the first opening is up too, and on a slow machine it was taken for the second, which was then still loading)
             check(f"{f}_lost_once_comes_by_itself", ok and len(pg.opened) == 2, [len(pg.opened), s])
         # it can be fetched, but never runs as a script (a filter, or a broken file): one try by itself, never round and round
         pg.rule = lambda g, r: 'drop' if g == 'home.js' and r.request.resource_type == 'script' else None; await go(pg); await pg.wait_for_timeout(6000); s = await pg.evaluate(STATE)
