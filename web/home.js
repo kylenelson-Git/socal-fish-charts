@@ -843,9 +843,10 @@ window.sfcHomeStart = A => {
   function drawSoon() { if (drawT || dead) return; const due = () => { drawT = 0; if (cur !== 'home') { heldAt = 0; return; } if (fingerOn()) { drawT = setTimeout(due, 50); return; } drawStill(); }; drawT = setTimeout(due, 60); }
   // A finger on Home (requirement W8): a warning that comes in moves the tiles down, so what's new is drawn 0.4 s after the finger lifts, and never
   // more than 2 s late. A tap already on its way when the tiles move (they moved under the finger, or it landed within 0.3 s) opens the tile it was aimed at.
+  // After a scroll the old positions no longer apply. Open the tile under the finger.
   const TAPS = '#mapTile, #tiles [data-go], #nextDays .hdgo, #warnChip', tapKey = el => { const t = el && el.closest ? el.closest(TAPS) : null; return t ? t.dataset.go || t.id || 'days' : ''; };
   const tapSpots = () => [...document.querySelectorAll(TAPS)].map(el => { const r = el.getBoundingClientRect(); return { k: tapKey(el), l: r.left, t: r.top, r: r.right, b: r.bottom }; });
-  let downAt = 0, upAt = -1e9, heldAt = 0, moves = 0, movedAt = -1e9, spotsWere = [], aim = null;
+  let downAt = 0, upAt = -1e9, heldAt = 0, moves = 0, movedAt = -1e9, movedTop = 0, spotsWere = [], aim = null;
   function fingerOn() {
     const now = performance.now(), on = (downAt && now - downAt < 2000) || now - upAt < 400;
     if (on && !heldAt) heldAt = now;
@@ -853,12 +854,13 @@ window.sfcHomeStart = A => {
   }
   function drawStill() {   // draw, and remember where everything was if it moved
     heldAt = 0; const was = tapSpots(); draw();
-    const is = new Map(tapSpots().map(s => [s.k, s])); if (was.some(s => s.b > s.t && (!is.has(s.k) || Math.abs(is.get(s.k).t - s.t) > 4))) { spotsWere = was; moves++; movedAt = performance.now(); }
+    const is = new Map(tapSpots().map(s => [s.k, s])); if (was.some(s => s.b > s.t && (!is.has(s.k) || Math.abs(is.get(s.k).t - s.t) > 4))) { spotsWere = was; moves++; movedAt = performance.now(); movedTop = $('#home').scrollTop; }
   }
   const onHome = (ev, f) => { const h = $('#home'), g = guard(f), o = { capture: true, passive: ev !== 'click' }; h.addEventListener(ev, g, o); undo.push(() => h.removeEventListener(ev, g, o)); };
   onHome('pointerdown', e => {
     if (e.target.closest('.hhead, #styleMenu')) return;   // (the top row stays where it is, and a picked style shows at once)
-    downAt = performance.now(); const late = downAt - movedAt < 300, s = late ? spotsWere.find(q => e.clientX >= q.l && e.clientX <= q.r && e.clientY >= q.t && e.clientY <= q.b) : null;
+    downAt = performance.now(); const late = downAt - movedAt < 300 && Math.abs($('#home').scrollTop - movedTop) < 4;
+    const s = late ? spotsWere.find(q => e.clientX >= q.l && e.clientX <= q.r && e.clientY >= q.t && e.clientY <= q.b) : null;
     aim = { k: s ? s.k : tapKey(e.target), moves: s ? -1 : moves };
   });
   for (const ev of ['pointerup', 'pointercancel']) listen(window, ev, () => { if (downAt) { downAt = 0; upAt = performance.now(); } });
