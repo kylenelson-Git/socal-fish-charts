@@ -313,6 +313,18 @@ jobs:
           timeout 150 python3 storms.py || echo "::warning::No hurricane check this run"
           [ ! -f tides.py ] || timeout 240 python3 tides.py || echo "::warning::No tide file this run"   # high and low tides for the next four months: 25 requests to NOAA once a week, none in between
           python3 polite.py --end || echo "::warning::No NOAA request count this run"   # the count per host and per script; a warning over a host's budget (nothing is skipped)
+      # Today's temperatures from one satellite crossing (pipeline/day_pass.py; the spec's "Same-day temperature passes"), a choice in the
+      # map's Temps day list. The switch is the repository variable SFC_DAY_PASS (Settings > Secrets and variables > Actions > Variables):
+      # "1" is on; not set, "0" or anything else is off, and the file then says there is no pass. After now.py, whose buoy readings check it.
+      # The Earthdata login is handed over only when it is on, and only to this step. It never fails the build.
+      - name: Today's satellite pass (only when SFC_DAY_PASS is 1)
+        if: env.SFC_LANE != 'quick'
+        working-directory: pipeline
+        env:
+          SFC_DAY_PASS: ${{ vars.SFC_DAY_PASS || '0' }}
+          EARTHDATA_USERNAME: ${{ vars.SFC_DAY_PASS == '1' && secrets.EARTHDATA_USERNAME || '' }}
+          EARTHDATA_PASSWORD: ${{ vars.SFC_DAY_PASS == '1' && secrets.EARTHDATA_PASSWORD || '' }}
+        run: timeout 180 python3 day_pass.py || echo "::warning::No same-day pass this run"
       - name: Buoy readings only (the outside data timer's quick lane)
         if: env.SFC_LANE == 'quick'
         working-directory: pipeline
@@ -367,6 +379,12 @@ jobs:
           if timeout 120 git fetch -q --depth=1 origin past-days 2>/dev/null && git archive FETCH_HEAD past | tar -x -C web/data \
              && python3 -c "import json; d = json.load(open('web/data/past/index.json')); assert d['v'] == 1 and d['have']; print('Past-day files:', d['have'], 'radar from', d['curFrom'])"; then :
           else rm -rf web/data/past; echo "::warning::No past-day files this run."; fi
+      - name: The last 20 days of temperature maps
+        run: |
+          site="$RUNNER_TEMP/site-loop.zip"; kept=pipeline/in/temp-loop.zip; mkdir -p pipeline/in
+          curl -fsSL --retry 2 --retry-all-errors --max-time 60 --remove-on-error https://kylenelson-git.github.io/socal-fish-charts/data/temp-loop/carry.zip -o "$site" || echo "::warning::The 20-day maps come from our kept copy this run"
+          if python3 pipeline/temp_loop.py --data web/data --carry "$RUNNER_TEMP/loop" --previous "$site" --previous "$kept" --enable; then cp web/data/temp-loop/carry.zip "$kept"
+          else echo "::warning::No 20-day maps this run"; fi
       # "Add spots from a screenshot" reads the picture on the phone with Tesseract (WebAssembly). Its 15 MB of files are hosted
       # with the app but kept out of the repository: fetched here at exact versions and checked against pinned hashes
       # (pipeline/vendor_ocr.py). Kept from run to run, so npm is only asked when the version changes.
