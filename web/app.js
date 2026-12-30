@@ -7281,6 +7281,7 @@ const smallLimTxt = w => { const r = Math.round; return smallLim([[r(w.hi) >= 15
 let planStamp = 0, planFix = null;   // planFix: tests pin the water (°F), its color (mg/m³) and the current, so a plan doesn't hang on the day's data
 let moreDrifts = false;
 let planRevision=0;
+let pendingOvernight = null;   // only the resolved return, while a rebuild has no card
 let planStatus = '';
 // The setup form: 'setup' until Make my plan; then 'folded', with the plan's own heading and its Change button in its place; 'change' once Change opens it again.
 // Only Make my plan and Update my plan fold it: a plan made by tapping a day or a trip length leaves the form where the finger is.
@@ -7347,6 +7348,7 @@ function invalidateTripPlan(message) {
   ++planRevision; // Ignore any unfinished calculation for the old settings.
   const lost = $('#planOut').contains(document.activeElement);
   planDropped = planDropped || planForm === 'folded';
+  pendingOvernight = null;
   lastPlan = null; if (planForm === 'folded') planForm = 'setup';
   showPlanStatus(message);
   if (lost && drawn($('#planOut'))) planFormFocus();
@@ -7392,10 +7394,13 @@ async function makePlan(id, speedEdit) {
   // available to planDaysUI and warning updates while the new calculation waits.
   // Once departure day has passed, rebuilding would silently pick another day.
   const sameTrip = lastPlan?.port === port && lastPlan.dayStr === planDay;
-  // A slower run can move the calculated departure before the entered hour.
-  // Preserve the overnight date through speed edits and Update my plan. An
-  // edited time or a different day or harbor gets a fresh interpretation.
-  const overnightEntry = sameTrip && !(S.hide && lastPlan.hasMark) && lastPlan.travel.trip && lastPlan.travel.nextDay ? lastPlan.entry : '';
+  // An ordinary rebuild clears the card before awaiting the chart. A second
+  // edit during that wait must still know which day the return was on.
+  if (lastPlan) pendingOvernight = sameTrip && lastPlan.entry && lastPlan.travel.trip && lastPlan.travel.nextDay
+    ? { port, day: planDay, entry: lastPlan.entry, hasMark: lastPlan.hasMark } : null;
+  if (pendingOvernight && (pendingOvernight.port !== port || pendingOvernight.day !== planDay ||
+      pendingOvernight.entry !== $('#backTime').value || (S.hide && pendingOvernight.hasMark))) pendingOvernight = null;
+  const overnightEntry = pendingOvernight?.entry || '';
   const keepTrip = speedEdit && sameTrip && (planDay <= initialEvidence.today || !!overnightEntry);
   const stopRefresh = () => {
     if (id !== planRevision || port !== departurePort()) return true;
@@ -8422,6 +8427,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     else copy(text);
   };
   planStatus = ''; planDropped = false;
+  pendingOvernight = null;
   lastPlan = P;
   pinsForFish();
   planFormUI(); requestPreview();
