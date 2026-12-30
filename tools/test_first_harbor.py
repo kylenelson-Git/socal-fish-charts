@@ -39,13 +39,13 @@ async def plan_first(ctx):
     await sim.until(p, "sfcT.home.cur === 'plan'")
     await p.evaluate("net.ports(); net.chart()")
     await sim.until(p, "document.body.dataset.ready === '1' && sfcT.wx.at > 0")
-    await p.wait_for_function("document.querySelector('#hpage [data-card=now]')?.innerText.includes('Pick your home port on Home first')", timeout=5000)
+    await sim.until(p, "document.querySelector('#hpage [data-card=now]')?.innerText.includes('Pick your home port on Home first')")
     warn = p.locator(WARN)
-    text = await warn.text_content()
+    text = (await warn.text_content()).strip()
     sim.check("fresh empty feed gives no all-clear before a choice",
               "No marine warnings" not in text and not await p.evaluate("sfcT.home.portSet()"), text)
     await p.evaluate("net.event='Gale Warning'; sfcT.wx.loadAlerts()")
-    await p.wait_for_function("/Gale warning/i.test(document.querySelector('#hpage [data-card=warn]').innerText)", timeout=5000)
+    await sim.until(p, "/Gale warning/i.test(document.querySelector('#hpage [data-card=warn]').innerText)")
     text = await warn.inner_text()
     sim.check("unpicked harbor keeps the active warning and names its actual area",
               await warn.is_visible() and "Point Mugu" in text and "No marine warnings" not in text, text)
@@ -60,7 +60,7 @@ async def pick_first(ctx):
     await p.evaluate("net.chart()")
     await sim.until(p, "document.body.dataset.ready === '1' && sfcT.wx.at > 0")
     await p.locator(PLAN).click(timeout=5000)
-    await p.wait_for_function("document.querySelector('#hpage [data-card=warn]')?.innerText.includes('No marine warnings for Dana Point Harbor')", timeout=5000)
+    await sim.until(p, "document.querySelector('#hpage [data-card=warn]')?.innerText.includes('No marine warnings for Dana Point Harbor')")
     sim.check("a deliberate choice of the default harbor can show a fresh all-clear",
               await p.evaluate("sfcT.home.portSet()") and await p.locator(WARN).is_visible())
 
