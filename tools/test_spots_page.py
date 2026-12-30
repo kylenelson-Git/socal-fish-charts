@@ -242,6 +242,24 @@ async def spot_updates(app, spots, rows):
             check("20_baja_current_survives_reopening",
                   reopened == opened and shows_current(reopened),
                   [opened, reopened])
+            # The last model frame is usable through 05:00 UTC. The chart is
+            # still down when this open page wakes up on either side of that edge.
+            async def wake(minutes):
+                await page.clock.set_system_time(FIX + datetime.timedelta(minutes=minutes))
+                await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                return await snapshot()
+
+            last = await wake(524)
+            check("20_south_current_before_expiry", last["model"] and shows_current(last), last)
+            expired = await wake(526)
+            check("20_expired_model_leaves_the_open_row",
+                  not expired["north"] and expired["grid"] and expired["kn"] is None
+                  and not expired["lines"], expired)
+            await page.tap("#hpage [data-pt=today]")
+            await row.wait_for(state="hidden")
+            await tab.tap()
+            again = await snapshot()
+            check("20_no_old_current_when_reopened", again == expired and not again["lines"], again)
             check("20_no_page_errors", not errors, errors)
         finally:
             release.set()
