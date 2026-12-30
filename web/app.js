@@ -6248,7 +6248,7 @@ function spotWx(ll, from, to) {   // the wind map's forecast at a spot over the 
     if (p.seas != null && p.per != null && p.per < 7 && p.seas >= 4) steep = true; }   // v0.18.4: at any hour of the day, not only at the biggest seas   // short-period seas this big are rough going whatever the wind
   return hi < 0 ? null : { lo, hi, seas, per: at && at.per, rough: Math.round(hi) >= 20 || (seas != null && Math.round(seas) >= 8) || steep };   // (fixes-data: the limits on the rounded numbers shown, as the harbor's line)
 }
-function planTides(ev, dawn, dusk, pref, arrival, firstDawn) {   // the daylight stretch of moving water: the middle of a run between turns moves the most
+function planTides(ev, dawn, dusk, fishUntil, pref, arrival, firstDawn) {   // the daylight stretch of moving water: the middle of a run between turns moves the most
   const day = ev.filter(e => e[0] >= dawn - 36e5 && e[0] <= dusk + 36e5), runs = [];
   // Keep the harbor tide table intact. Clip each run before testing its duration and ranking it.
   const start = Math.max(firstDawn ?? dawn, arrival);
@@ -6256,10 +6256,10 @@ function planTides(ev, dawn, dusk, pref, arrival, firstDawn) {   // the daylight
     const a = ev[i], b = ev[i + 1], duration = b[0] - a[0];
     // Only offer an hour if the displayed whole minutes fit inside the window.
     const from = Math.ceil(Math.max(a[0] + duration * .2, start) / 60000) * 60000;
-    const to = Math.floor(Math.min(a[0] + duration * .8, dusk) / 60000) * 60000;
+    const to = Math.floor(Math.min(a[0] + duration * .8, fishUntil) / 60000) * 60000;
     if (to - from >= 36e5) runs.push({ from, to, word: b[2] ? 'incoming' : 'outgoing', swing: Math.abs(b[1] - a[1]) });
   }
-  return { day, none: day.length ? '' : !ev.length ? 'table' : !(dusk > dawn) ? 'light' : 'turn', best: runs.sort((x, y) => (pref ? (y.word === pref) - (x.word === pref) : 0) || y.swing - x.swing)[0] || null };
+  return { day, none: day.length ? '' : !ev.length ? 'table' : !(fishUntil > dawn) ? 'light' : 'turn', best: runs.sort((x, y) => (pref ? (y.word === pref) - (x.word === pref) : 0) || y.swing - x.swing)[0] || null };
 }
 // ---------- v0.19.0: the Plan goes by what's being caught, then today's water (agreed with Kyle, Dec 9, 2026) ----------
 // The landings near the harbor, their last three days, and the trip length that matches the range: half-day boats inside 15 nm,
@@ -7024,7 +7024,7 @@ async function makePlan(id, speedEdit) {
   const atFirstLight = firstDawn != null && arrival >= firstDawn && arrival - firstDawn < 60000;
   // Use the same stop for the leg home. Estimates and warnings still cover all alternatives.
   const fishUntil = travel.trip ? Math.min(sun.dusk, back - firstRun) : sun.dusk;
-  renderPlan({ firstDawn, atFirstLight, hasMark, entry, gea, season, skipped, searchOffshore, travel, conflictingPeriods, fresh, coverage, miss, baitLine, all, port, harborWx, currentNote, speed, waterAt, radarState: radarSignature(), day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, fleetNote: fleetStatus(evidence, bayOnly), bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, Math.max(sun.dawn, from), fishUntil, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null, arrival, firstDawn) });
+  renderPlan({ firstDawn, atFirstLight, hasMark, entry, gea, season, skipped, searchOffshore, travel, conflictingPeriods, fresh, coverage, miss, baitLine, all, port, harborWx, currentNote, speed, waterAt, radarState: radarSignature(), day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, fleetNote: fleetStatus(evidence, bayOnly), bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, Math.max(sun.dawn, from), sun.dusk, fishUntil, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null, arrival, firstDawn) });
 }
 // v0.32.2 (Kyle, Dec 12: "Bait stop line only to fish for mackerel or live squid if it's around"; CFG.planBait): one line, two cases, else none.
 // Live squid: only when this harbor's own barge lists it in Everingham Bros.' report (the day's or the next day's plan, a report under 3 days old).
