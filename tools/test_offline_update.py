@@ -102,14 +102,23 @@ async def main():
         # Chrome can lose an opening that comes in the second between a new worker's skipWaiting() and its takeover: it starts the old worker again, asks it for the page and stops it some
         # 20 ms later, before it can answer. Nobody else is asked, and the page stays empty for good (seen step by step Dec 28, 2026: 1 in 8 when aimed at that second, about 1 in 100 here).
         # Only that is opened once more. A worker that was asked, is still there a second later and hasn't answered is the app's fault, and fails.
-        async def open_(s, ctx, ready=20, again=True):
-            pg = await ctx.new_page(); pg.errs = []; pg.navs = []
+        async def open_(s, ctx, ready=20, again=True, marks=None):
+            pg = await ctx.new_page()
+            if marks is not None: marks.append(('new page', time.time()))
+            pg.errs = []; pg.navs = []
             pg.on('pageerror', lambda e: pg.errs.append(str(e)[:200])); pg.on('domcontentloaded', lambda f: pg.navs.append(1))
             was = s.alive
-            try: await pg.goto(s.base, wait_until='commit', timeout=15000)
+            try:
+                await pg.goto(s.base, wait_until='commit', timeout=15000)
+                if marks is not None: marks.append(('navigation commit', time.time()))
             except Exception as e:
+                if marks is not None: marks.append(('navigation error', time.time()))
                 pg.errs.append(str(e)[:100])
-                if again and 'Timeout' in str(e) and was == s.alive: print("NOTE the test's browser lost an opening: it stopped the worker it had just asked for the page. Opened again.", flush=True); await asyncio.wait_for(pg.close(), 20); return await open_(s, ctx, ready, False)
+                if again and 'Timeout' in str(e) and was == s.alive:
+                    print("NOTE the test's browser lost an opening: it stopped the worker it had just asked for the page. Opened again.", flush=True)
+                    await asyncio.wait_for(pg.close(), 20)
+                    if marks is not None: marks.append(('close before retry', time.time()))
+                    return await open_(s, ctx, ready, False, marks)
             pg.up = await until(pg, READY, ready) if ready else None
             return pg
         async def used():   # a phone that has opened release 900 and has it whole
@@ -166,8 +175,15 @@ async def main():
             s, ctx = await used(); BUILT = "(document.body.dataset.ready === '1' && sfcT.D.built) || null"; was = json.loads(open(os.path.join(WEB, 'data/app.json')).read())['built']
             newer = lambda b: re.sub(rb'"built": ?"[^"]+"', b'"built":"2026-12-11T20:01Z"', b, count=1) if len(b) > 1000 else b
             for m, name, limit in (('half', 'cut_in_the_middle', 6), ('stall', 'that_stalls_half_way', 14), ('cut', 'cut_short_with_a_length_that_fits', 6), ('login', 'that_is_a_login_page', 6)):
-                s.rule = lambda p, m=m: m if p in ('data/app.json', 'data/wind.json') else None; t = time.time(); pg = await open_(s, ctx, 20); took = time.time() - t
-                got = await pg.evaluate(BUILT); w = await until(pg, "sfcT.W && sfcT.W.T.length > 0", max(4, limit - took)); check(f"o2_data_{name}_gives_way_to_the_saved_copy", pg.up and took < limit and got == was and w, [m, took, pg.up, got, w]); await pg.close()
+                s.rule = lambda p, m=m: m if p in ('data/app.json', 'data/wind.json') else None
+                # Preserve the full open time (including any existing worker retry) as the only timing criterion.
+                marks = []
+                t = time.time(); pg = await open_(s, ctx, 20, marks=marks); took = time.time() - t
+                got = await pg.evaluate(BUILT); w = await until(pg, "sfcT.W && sfcT.W.T.length > 0", max(4, limit - took)); check(f"o2_data_{name}_gives_way_to_the_saved_copy", pg.up and took < limit and got == was and w, [m, took, pg.up, got, w])
+                marks.append(('ready' if pg.up else 'ready timeout', t + took))
+                phases = ', '.join(f'{label} {end-start:.3f}s' for (_, start), (label, end) in zip([('start', t)] + marks, marks))
+                print(f'NOTE offline data {m}: {phases}, total {took:.3f}s (limit <{limit}s)', flush=True)
+                await pg.close()
             s.rule = lambda p: 'down' if p.startswith('data/') else None; pg = await open_(s, ctx); check("o2_none_of_those_answers_was_saved", pg.up and await pg.evaluate(BUILT) == was, None); await pg.close()
             big, s.body = s.body, None
             s.body = lambda p, n: newer(big(p, n)) if p == 'data/app.json' else big(p, n)
