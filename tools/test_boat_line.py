@@ -147,7 +147,10 @@ async def main():
         async def run(f):
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
-        await asyncio.gather(*[run(f) for f in (goes, doubt, tracks, one_check, bare, last_seen, rough, delayed)]); await b.close()
+        # Eight simultaneous page loads can use up the navigation timeout before the first GPS fix.
+        for case in (goes, doubt, tracks, one_check, bare, last_seen, rough, delayed):
+            await run(case)
+        await b.close()
     print(f"\n{passes} passed, {len(fails)} failed"); print("\n".join(fails)); return bool(fails)
 
 
