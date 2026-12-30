@@ -506,7 +506,7 @@ Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks 
 | Wind and waves | wind.py | digital.weather.gov (NDFD) | last good copy | the live copy |
 | Hurricanes | storms.py | www.nhc.noaa.gov | live copy | the live copy |
 | Marine zones, charts, depth, kelp (weekly or one-off) | zones.py, static_layers.py, places.py, make_base.py, usgs_depth.py, kelp.py, tools/spot_tops.py | api.weather.gov, encdirect.noaa.gov, gis.ngdc.noaa.gov | committed copy | committed copy |
-| Today's satellite pass (off: SFC_DAY_PASS) | day_pass.py | cmr.earthdata.nasa.gov (one search a build), urs and opendap.earthdata.nasa.gov (one small file for each new NOAA-20 pass, 4 to 7 a day) | 24 h from the pass itself | none: the choice is left out |
+| Today's satellite pass (off: SFC_DAY_PASS) | day_pass.py | cmr.earthdata.nasa.gov (two searches a build, one of them for Baja), urs and opendap.earthdata.nasa.gov (one small file for each new NOAA-20 pass, 4 to 7 a day, and as many cut for Baja) | 24 h from the pass itself | none: the choice is left out |
 | Past days (the Log book's fill-in, once a day) | past_days.py | none: the hourly build's copies in the Actions cache (MUR, the buoy center's readings and radar) | not used: one file a past date, kept for good | made again the next day |
 | PACE water color (SFC_PACE) | pace.py | cmr.earthdata.nasa.gov, urs.earthdata.nasa.gov, NASA's file store | its own granules | its own granules |
 

@@ -339,6 +339,18 @@ step = yml[yml.rfind("- name:", 0, i):yml.find("- name:", i)]
 t("the build runs it after the buoys and before the publish gate", 0 < yml.find("python3 now.py || echo \"::warning::No buoy") < i < yml.find("run: python3 check.py"))
 t("off unless Kyle's switch says 1, and the login is handed over only then", "SFC_DAY_PASS: ${{ vars.SFC_DAY_PASS || '0' }}" in step and step.count("vars.SFC_DAY_PASS == '1' && secrets.EARTHDATA_") == 2 and "timeout " in step and "||" in step[step.find("day_pass.py"):], step)
 t("not in the buoys-only lane, which carries the live site's", "env.SFC_LANE != 'quick'" in step and "daypass.json" in lanes.CARRY["quick"] and "daypass.json" not in lanes.CARRY["hourly"])
-t("published, not committed", "web/data/daypass.json" in (ROOT / ".gitignore").read_text())
+t("published, not committed", all(f"web/data/{n}" in (ROOT / ".gitignore").read_text().splitlines() for n in ("daypass.json", "daypass-baja.json")))
+# the step's own lines, with a python3 that only writes down how it was called and then fails
+import subprocess, textwrap
+def ran(switch):
+    with tempfile.TemporaryDirectory() as d:
+        d = pathlib.Path(d); fake = d / "python3"; fake.write_text('#!/bin/sh\necho "$* baja=${SFC_BAJA_PASS:-none}" >> "$CALLS"\nexit 1\n'); fake.chmod(0o755)
+        lines = textwrap.dedent(step[step.index("run:") + 4:].lstrip("| ").lstrip("\n"))
+        got = subprocess.run(["bash", "-e", "-c", lines], cwd=d, env={"PATH": f"{d}:/usr/bin:/bin", "CALLS": str(d / "calls"), "SFC_DAY_PASS": switch}, capture_output=True, text=True)
+        return got.returncode, (d / "calls").read_text().splitlines(), got.stdout.count("::warning::")
+t("Baja's pass runs second, by the same switch; neither one's failure stops the build", ran("1") == (0, ["day_pass.py baja=none", "day_pass.py --region baja baja=1"], 2), ran("1"))
+t("with the switch off Baja's isn't started", ran("0") == (0, ["day_pass.py baja=none"], 1), ran("0"))
+t("Baja's comes after baja.py, whose newest day it reads", 0 < yml.find("python3 baja.py") < yml.find("day_pass.py --region baja") < yml.find("run: python3 check.py"))
+t("the buoys-only lane carries Baja's too; no other lane does", "daypass-baja.json" in lanes.CARRY["quick"] and "daypass-baja.json" not in lanes.CARRY["hourly"])
 src = (PIPE / "now.py").read_text(); t("now.py keeps the buoy readings it already downloads", "now_buoy.csv" in src)
 print(f"{n_ok} passed, {len(fails)} failed"); sys.exit(1 if fails else 0)

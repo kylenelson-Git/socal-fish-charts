@@ -46,7 +46,7 @@ for env, want_lane in (({}, 'full'), ({'SFC_LANE': 'full'}, 'full'), ({'SFC_LANE
                        ({'SFC_LANE': 'Quick'}, 'full'), ({'SFC_LANE': 'quick '}, 'full'), ({'SFC_LANE': 'everything'}, 'full')):
     check(f'C. SFC_LANE={env.get("SFC_LANE")!r} means {want_lane}', lanes.lane(env) == want_lane, lanes.lane(env))
 check('C. what each lane takes from the live site: quick everything but now.json, hourly the chart and Baja, full nothing',
-      set(lanes.CARRY['quick']) == {'app.json', 'history.json', 'status.json', 'currents.json', 'curfc.json', 'pastcur.json', 'daypass.json', 'wind.json', 'bait.json', 'landings.json', 'baja.json', 'storms.json', 'tides.json'}
+      set(lanes.CARRY['quick']) == {'app.json', 'history.json', 'status.json', 'currents.json', 'curfc.json', 'pastcur.json', 'daypass.json', 'daypass-baja.json', 'wind.json', 'bait.json', 'landings.json', 'baja.json', 'storms.json', 'tides.json'}
       and set(lanes.CARRY['hourly']) == {'app.json', 'history.json', 'status.json', 'baja.json'} and lanes.CARRY['full'] == [] and lanes.REQUIRED == {'app.json'})
 
 # ---- D. carry, against a local live site
@@ -67,6 +67,7 @@ def live_site(names):
     shutil.rmtree(os.path.join(SITE, 'data')); os.makedirs(os.path.join(SITE, 'data'))
     for n in names:
         if n == 'tides.json': open(os.path.join(SITE, 'data', n), 'w').write('{"v":1,"st":{}}'); continue   # (not in the pinned data, on purpose: its README)
+        if n == 'daypass-baja.json': open(os.path.join(SITE, 'data', n), 'w').write('{"v":1,"region":"baja","pass":null,"built":"2026-12-11T20:00Z"}'); continue   # (newer than the pinned data)
         shutil.copy2(os.path.join(FIX, n), os.path.join(SITE, 'data', n))
 def run_carry(lane_, data):
     log = io.StringIO()
@@ -94,11 +95,12 @@ for name, (status, body), why in (('wind.json', (200, b''), 'empty'), ('bait.jso
     code, log = run_carry('quick', d)
     check(f'D. {name} {why} on the live site: the run stops before publishing (exit 1, one ::error:: line naming it)',
           code == 1 and f'{name} ({why})' in log and log.count('::error::') == 1, (code, log))
-for status, body in ((503, b'oops'), (200, b''), (200, b'{"v": 1, "pa'), (None, b'')):   # the one extra that never holds up the buoys (day_pass.py)
-    SPECIAL.clear(); SPECIAL['daypass.json'] = (status, body)
-    d = os.path.join(TMP, f'carry-pass-{status}-{len(body)}'); os.makedirs(d)
-    code, log = run_carry('quick', d)
-    check(f'D. a satellite pass file the live site can\'t give ({status}, {len(body)} bytes): the run goes on without a pass', code == 0 and json.load(open(os.path.join(d, 'daypass.json'))) == {'v': 1, 'pass': None} and '::warning::' in log, (code, log))
+for name, none in (('daypass.json', {'v': 1, 'pass': None}), ('daypass-baja.json', {'v': 1, 'region': 'baja', 'pass': None})):   # the two extras that never hold up the buoys (day_pass.py)
+    for status, body in ((503, b'oops'), (200, b''), (200, b'{"v": 1, "pa'), (None, b'')):
+        SPECIAL.clear(); SPECIAL[name] = (status, body)
+        d = os.path.join(TMP, f'carry-pass-{name}-{status}-{len(body)}'); os.makedirs(d)
+        code, log = run_carry('quick', d)
+        check(f'D. {name}: a satellite pass file the live site can\'t give ({status}, {len(body)} bytes): the run goes on without a pass', code == 0 and json.load(open(os.path.join(d, name))) == none and '::warning::' in log, (code, log))
 SPECIAL.clear()
 code, log = run_carry('quick', os.path.join(TMP, 'carry-gone'))   # (a folder that isn't there: can't write)
 check('D. ... and so does a file it can\'t write (exit 1 and the line, not a crash)', code == 1 and "can't write" in log, log)
