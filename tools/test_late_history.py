@@ -806,6 +806,112 @@ def temperature_colors(browser, width, height):
     page.close()
 
 
+def region_days(browser, width, height):
+    """The map center selects the region even when an old download finishes later."""
+    page = browser.new_page(viewport=dict(width=width, height=height), device_scale_factor=2,
+                            timezone_id='America/Los_Angeles', service_workers='block',
+                            is_mobile=True, has_touch=True, reduced_motion="reduce")
+    page.set_default_timeout(9000)
+    page.clock.set_fixed_time(DAY)
+    page.route("**/*", serve)
+    page.add_init_script("""
+        Object.defineProperty(navigator, "onLine", {get: () => true});
+        for(const [k,v] of Object.entries({test:1,portSet:1,tipsSeen:1,ver:"9.9.9",state:{
+          mode:"temps",ov:"temp",under:"gray",cur:"off",legMini:true,port:0,screen:"SCREEN"}}))
+          localStorage.setItem('sfc.'+k, JSON.stringify(v));
+    """.replace("SCREEN", "night" if width == 320 else "day"))
+    grid = dict(lat0=30.25, lon0=-119, res=.5, nx=5, ny=5)
+    south = dict(**grid, temp=packed("t15", 120), day="2026-12-24", brk=[], range=[60,78], src="MUR")
+    files, indexes, held, errors = {}, {}, [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    for region in ("main", "baja"):
+        baja = region == "baja"
+        rows = []
+        for n in range(5, 25):
+            if n == (19 if baja else 18):
+                continue
+            day = f"2026-12-{n:02}"
+            frame = dict(v=1, region=region, grid=grid if baja else chart()['grid'], day=day,
+                         temp=packed("t15", 100+n) if baja else packed("t8", n),
+                         brk=[], clear=None, range=[61,77], source="MUR" if baja else "Example")
+            raw = json.dumps(frame).encode()
+            name = f"{day}.{hashlib.sha256(raw).hexdigest()[:16]}.json"
+            files[region, name] = raw
+            rows.append(dict(day=day, file=name, bytes=len(raw)))
+        indexes[region] = dict(v=1, region=region, days=rows, missing=[])
+
+    def answer(route):
+        region, name = urlsplit(route.request.url).path.split('/')[-2:]
+        if name == 'index.json':
+            return route.fulfill(json=indexes[region])
+        data = files[region, name]
+        if name.startswith("2026-12-19") or (region == "baja" and name.startswith("2026-12-20")):
+            held.append((route, data))
+            return
+        route.fulfill(body=data, content_type='application/json')
+
+    page.route("**/data/temp-loop/**", answer)
+    page.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
+    page.locator('body[data-ready="1"]').wait_for()
+    page.evaluate("document.querySelector('#mapTile').click()")
+    page.evaluate("historyTrial.enableRow();colorsTrial.enable();colorsTrial.set([61,70]);historyTrial.north()")
+    page.evaluate("historyTrial.shelf('temps')")
+    card = page.locator("#wbShelf")
+    row = card.locator(".dayRow")
+    play = card.locator(".dayPlay")
+    def move(lat):
+        page.evaluate("lat=>{sfcT.map.setView([lat,-118],9,{animate:false})}", lat)
+
+    with page.expect_request(lambda r: '/main/2026-12-19.' in r.url):
+        page.evaluate("() => { window.latePick = historyTrial.pickDay('temps', '2026-12-19'); }")
+    page.evaluate('b=>historyTrial.south(b)', dict(v=1, t=south))
+    move(31.98)
+    row.locator('[data-day="2026-12-18"]').wait_for()
+    route, data = held.pop()
+    route.fulfill(body=data, content_type='application/json')
+    page.evaluate("window.latePick")
+    assert page.evaluate("historyTrial.sample().day") is None
+    assert "Dec 19" in card.inner_text() and "Baja" in card.inner_text(), card.inner_text()
+    assert "Dec 24" in page.locator("#tempsDay").inner_text()
+    start = row.evaluate("e=>e.scrollLeft")
+    box = row.bounding_box()
+    touch = page.context.new_cdp_session(page)
+    for i in range(7):
+        touch.send("Input.dispatchTouchEvent", dict(type="touchMove" if i else "touchStart",
+                   touchPoints=[dict(x=box["x"]+15+20*i, y=box["y"]+20)]))
+    touch.send("Input.dispatchTouchEvent", dict(type="touchEnd", touchPoints=[]))
+    page.wait_for_function("x=>document.querySelector('.dayRow').scrollLeft<x", arg=start)
+    play.tap()
+    for n in ("05", "06"):
+        page.wait_for_function("n=>historyTrial.sample().day==='2026-12-'+n", arg=n)
+        assert page.evaluate("colorsTrial.read().display") == [61,70]
+        assert "Baja" in page.locator('#stamp').inner_text()
+    play.tap()
+    row.locator('[data-day="2026-12-18"]').tap()
+    page.wait_for_function("()=>historyTrial.sample().day==='2026-12-18'")
+    move(32.02)
+    row.locator('[data-day="2026-12-19"]').wait_for()
+    assert "Dec 18" in card.inner_text() and "main" in card.inner_text().lower(), card.inner_text()
+    assert page.evaluate("historyTrial.sample().temperature") == 65
+    assert page.evaluate("colorsTrial.read().display") == [61,70]
+    # Reverse direction with a date both regions keep. Ignore the late Baja pixels.
+    move(31.98)
+    row.locator('[data-day="2026-12-18"]').wait_for()
+    with page.expect_request("**/baja/2026-12-20.*"):
+        page.evaluate("() => { window.latePick = historyTrial.pickDay('temps', '2026-12-20'); }")
+    move(32.02)
+    row.locator('[data-day="2026-12-19"]').wait_for()
+    page.evaluate("historyTrial.pickDay('temps','2026-12-20')")
+    route, data = held.pop()
+    route.fulfill(body=data, content_type='application/json')
+    page.evaluate("window.latePick")
+    assert page.evaluate("historyTrial.sample().temperature") == 57
+    assert "isn’t available" not in card.inner_text()
+    assert not errors, errors
+    print("Baja region days passed", width, height, flush=True)
+    page.close()
+
+
 def partial_archive(browser, width, height):
     """Every listed file fails independently. Keep both neighbours and the current map."""
     page = browser.new_page(viewport=dict(width=width, height=height), service_workers='block',
@@ -916,6 +1022,8 @@ def main():
         first_days(browser, 320, 568)
         day_row(browser, 390, 844, False)
         day_row(browser, 320, 568, True)
+        region_days(browser, 390, 844)
+        region_days(browser, 320, 568)
         partial_archive(browser, 390, 844)
         partial_archive(browser, 320, 568)
         for kind in ('loaded', 'failed', 'malformed', 'waiting for selection'):

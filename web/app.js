@@ -4985,9 +4985,20 @@ $('#btnCur').onclick = () => {
 };
 $('#tempsDay').onclick = () => shelf(shelfOf === 'temps' ? null : 'temps');
 $('#curDay').onclick = () => shelf(shelfOf === 'cur' ? null : 'cur');
-async function shelf(of) {   // one at a time; the days that need a file show once it's here
+async function shelf(of, crossedDay) {   // one at a time; the days that need a file show once it's here
   if (shelfOf === of) return; stopDayLoop(); const was = shelfOf, build = buildNo; shelfOf = of; shelfSays = ''; if (of) { fcShow(true); optShow(false); credShow(false); } if (S.mode === 'wind') wxUI();
-  if (of === 'temps' && S.ov === 'temp' && !HIST) { shelfSays = 'Loading the days before…'; shelfUI(); const h = await loadHist(); if (build !== buildNo || shelfOf !== of) return; shelfSays = h ? '' : orNo('history', 'The days before aren’t available right now.'); }
+  if (of === 'temps' && S.ov === 'temp' && !HIST) {
+    const selection = dayPick;
+    shelfSays = 'Loading the days before…';
+    shelfUI();
+    const h = await loadHist();
+    if (build !== buildNo || shelfOf !== of || (CFG.twentyDays && selection !== dayPick)) return;
+    shelfSays = h ? '' : orNo('history', 'The days before aren’t available right now.');
+    if (h && crossedDay && crossedDay !== tempsDayLatest() && !keptDays(h).some(d => d.day === crossedDay)) {
+      const area = h.region === 'baja' ? 'Baja' : 'the main map';
+      shelfSays = lab(crossedDay) + ' isn’t available for ' + area + '. Showing the latest map.';
+    }
+  }
   if (of === 'cur' && !PAST && !pastBad) { shelfSays = 'Loading the days before…'; shelfUI(); await loadPast(); if (build !== buildNo || shelfOf !== of) return; shelfSays = ''; }
   shelfUI(); if (of && (document.activeElement === $('#tempsDay') || document.activeElement === $('#curDay'))) ($('#wbShelf .on') || $('#wbShelf button')).focus({ preventScroll: true });
   if (!of && was && $('#wbShelf').contains(document.activeElement)) $(was === 'temps' ? '#tempsDay' : '#curDay').focus();
@@ -11677,15 +11688,16 @@ let HIST = null, histP = null, dayIdx = null, NOWD = null, playT = null;
 const dayAsks = new Set();   // when each past days' file on its way was asked for
 function dayFile(p) { const at = { t: Date.now() }; dayAsks.add(at); const done = () => { dayAsks.delete(at); }; p.then(done, done); return p; }
 const loopRegion = () => bajaView() ? 'baja' : 'main';
-let loopArea = 'main';
+let loopArea = 'main', loadingDay = null;
 function syncLoopRegion() {
   if (!CFG.twentyDays || loopArea === loopRegion()) return;
+  const crossedDay = loadingDay?.selection === dayPick ? loadingDay.day : dayOn()?.day;
   stopDayLoop();
   dayPick++;
   loopArea = loopRegion();
   if (dayIdx != null) setDay(null);
   HIST = histP = null;
-  if (shelfOf === 'temps') shelfAgain();
+  if (shelfOf === 'temps') shelfAgain(crossedDay);
   wbUI();
 }
 const loopPath = region => 'data/temp-loop/' + region + '/';
@@ -11841,6 +11853,7 @@ async function setDay(k) {   // k = index into HIST.days, or null for today's be
       const late = () => build !== buildNo || selection !== dayPick || h !== HIST || h?.region !== loopRegion() || (navTo && !navHid()) || !tempsOn() || S.ov !== 'temp';
       if (late() || !row) return false;
       if (!row.f) {
+        loadingDay = { selection, day: row.day };
         try {
           const frame = await dayFile(historyFrame(row));
           if (late()) return false;
@@ -11850,6 +11863,8 @@ async function setDay(k) {   // k = index into HIST.days, or null for today's be
           shelfSays = orNo('history', lab(row.day) + (navigator.onLine === false ? ' needs signal.' : ' couldn’t be loaded.'));
           shelfUI();
           return false;
+        } finally {
+          if (loadingDay?.selection === selection) loadingDay = null;
         }
       }
     }
@@ -14151,7 +14166,7 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
   return { fresh, ok, warnings: await warnings, forecast: await forecast };
 }
 function daysDrop() { stopDayLoop(); if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; buildNo++; if (curSel && curSel.k === 'past') curSel = null; }   // a new build: back to today, history reloads on demand
-function shelfAgain() { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
+function shelfAgain(crossedDay) { dayPick++; const of = shelfOf; shelfOf = null; shelf(of, crossedDay); }   // an open shelf loads the new build's days
 function chartDraw(a, keepPass) {
   setChart(a); D = a; creditWater(); copyYears(); temp = withBaja(chartTemp(D));
   chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); if (ovBack && S.ov === 'temp') S.ov = 'chl'; ovBack = false; } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
