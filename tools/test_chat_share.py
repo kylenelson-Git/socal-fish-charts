@@ -215,7 +215,7 @@ async def part_c(b):
     log = [fish(i) for i in range(1, 5)] + [fish(5, lat=RESERVE["lat"], lon=RESERVE["lon"], species="Halibut", bait="Squid", count=1), fish(6, species="White seabass", lat=None, lon=None, count=1), fish(7, obs=1, species="Conditions only", count=0)]
     await ready(a); await put_log(a, log); await join(c, await make(a, "Test boat")); g = await gid(a); await chat(a); await picker(a, "c")
     check("c_catches_are_listed_without_conditions_only", await a.evaluate("document.querySelectorAll('.shpick').length") == 6 and "Conditions" not in await text(a), await text(a))
-    await tick(a, "Halibut", "White seabass"); await to_check(a); t = await text(a); sw = await a.evaluate("[...document.querySelectorAll('[role=switch]')].map(x => x.getAttribute('aria-checked'))")
+    await tick(a, "Halibut", "White seabass"); await to_check(a); t = await text(a); sw = await a.evaluate("[...document.querySelectorAll('#crewCard [role=switch]')].map(x => x.getAttribute('aria-checked'))")
     check("c_place_and_notes_start_off", sw == ["false", "false"] and "Secret" not in t and "33°" not in t and "They see just what’s listed here" in t, [sw, t])
     if SHOTS: await a.screenshot(path=f"{SHOTS}/c-check.png")
     await a.click("#shSend"); await gone_out(a); x = (await sealed(a))[-1]
@@ -228,7 +228,7 @@ async def part_c(b):
     check("c_switched_on_they_go", x[0].get("p") == [33.5392, -117.7935] and x[0].get("o") == "Secret words 5" and "p" not in x[1], x)
     await got(c); await patient.until(c, "/inside Laguna/.test(document.querySelector('#chList').textContent)"); r = (await c.evaluate(CARDS))[-1]
     check("c_the_place_carries_its_note_on_the_other_phone", "inside Laguna Beach" in r["rows"][0] and "Secret words 5" in r["rows"][0] and "some were caught" in r["fine"] and r["btns"] == ["Show on map"], r)
-    await picker(a, "c"); await tick(a, "Halibut"); await to_check(a); sw = await a.evaluate("[...document.querySelectorAll('[role=switch]')].map(x => x.getAttribute('aria-checked'))"); check("c_next_time_both_are_off_again", sw == ["false", "false"], sw)
+    await picker(a, "c"); await tick(a, "Halibut"); await to_check(a); sw = await a.evaluate("[...document.querySelectorAll('#crewCard [role=switch]')].map(x => x.getAttribute('aria-checked'))"); check("c_next_time_both_are_off_again", sw == ["false", "false"], sw)
     # a number typed is for exactly what was on the screen: switching the place on asks for it again
     await a.click("#shBack"); await a.click("#shAll"); await tick(a, "White seabass"); await to_check(a); await a.fill("#shType", "6"); live = await a.evaluate("document.querySelector('#shSend').disabled"); await a.click("[data-sw=place]"); await a.wait_for_timeout(1200)
     k = await a.evaluate("[document.querySelector('#shType').value, document.querySelector('#shSend').disabled, document.activeElement.dataset.sw]"); check("c_switching_the_place_on_asks_for_the_number_again", not live and k == ["", True, "place"], [live, k]); await a.click("[data-sw=place]")

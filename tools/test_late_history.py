@@ -56,7 +56,7 @@ def serve(route):
             return tile.v.some(v => v > .09 && v < .11) && tile.cloud.some(Boolean);
           },
           enableRow: () => { CFG.twentyDays = true; },
-          enableBajaPasses: () => { CFG.bajaPassDays = true; },
+          bajaPasses: enabled => { CFG.bajaPassDays = enabled; shelfUI(); },
           crossing: () => [temp(31, -118), cloudAt({lat:31, lng:-117.5})],
           unpacked: () => HIST.days.filter(d => d.f).length,
           currents: on => { setCurrents({grids:[]}); S.cur = on ? 'now' : 'off'; },
@@ -1115,8 +1115,10 @@ def region_days(browser, width, height):
     row.locator('[data-day="2026-12-18"]').tap()
     page.wait_for_function("()=>historyTrial.sample().day==='2026-12-18'")
     options = card.locator('[data-pass]')
-    assert not options.count()  # disabled by default
-    page.evaluate("historyTrial.enableBajaPasses();historyTrial.pickDay('temps','2026-12-18')")
+    assert options.count() == 2, card.inner_text()  # enabled by default
+    page.evaluate("historyTrial.bajaPasses(false)")
+    assert not options.count()
+    page.evaluate("historyTrial.bajaPasses(true)")
     assert options.count() == 2, card.inner_text()
     assert "11:00 AM" in options.last.inner_text()
     options.first.tap()

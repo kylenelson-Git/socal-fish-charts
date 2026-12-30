@@ -25,10 +25,10 @@ program = r"""
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-function setup(bearingChoice = false) {
+function setup(bearingChoice = false, magnetic = false) {
   const CFG = { bearingChoice };
   const harbor = { n: 'Sample Harbor', lat: 33, lon: -118, out: 270 };
-  const S = { port: 0 }, SP = { ports: [harbor] }, D = {}, C = null;
+  const S = { port: 0, magnetic }, SP = { ports: [harbor] }, D = {}, C = null;
   const navigator = { onLine: true };
   const LIVE = [], COMPASS = 'N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW'.split(' ');
   const L = { latLng: (lat, lng) => ({ lat, lng }) };
@@ -132,11 +132,13 @@ test('slow request and body show loading, then measured readings', async () => {
   assert.equal(app.cell(WAVES).old, false);
 });
 
-test('bearing choice labels a measured wind direction as true', async () => {
-  const app = setup(true), pending = app.loadNow();
-  app.response(0, [app.reading(0.5)]);
-  await pending;
-  measured(app, /NW true 12 KN/, /3\.2 FT/);
+test('magnetic bearings label a measured wind direction as true, true ones leave it as it was', async () => {
+  for (const [magnetic, says] of [[true, /NW true 12 KN/], [false, /NW 12 KN/]]) {
+    const app = setup(true, magnetic), pending = app.loadNow();
+    app.response(0, [app.reading(0.5)]);
+    await pending;
+    measured(app, says, /3\.2 FT/);
+  }
 });
 
 test('server failure says Didn’t load after it answers', async () => {
