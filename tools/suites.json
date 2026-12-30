@@ -99,6 +99,7 @@
     "test_leave_west_coast.py",
     "test_n21_aws.py",
     "test_goto_note.py",
+    "test_folded_actions.py",
     "test_water_color_controls.py",
     "test_catch_choices.py",
     "test_forecast_days.py",
