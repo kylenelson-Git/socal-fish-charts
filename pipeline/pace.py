@@ -34,8 +34,8 @@ CREDIT = "NASA Ocean Biology Processing Group, PACE OCI; data from NASA's Ocean 
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 UA = polite.UA   # Dec 15, 2026: our user agent with support@saltwaterdashboard.com, whatever the host (polite.py)
 STEP = 0.0225          # the VIIRS filler's lattice (big_chl.py places points by lat/lon, each reaching 0.0114 deg)
-MAX_NEW = 30            # granules downloaded per run at most
-BACK_D = 12             # the catalog is asked for the last 2 days
+MAX_NEW = 2            # granules downloaded per run at most
+BACK_D = 2             # the catalog is asked for the last 2 days
 MAX_AGE_D = 16         # granules are kept this long (like the other chlorophyll feeds)
 STALE_H = 72           # the log says so when the newest granule is older than this
 BUDGET_S = 240         # the whole step
@@ -515,11 +515,7 @@ def probe(outdir):
         print(f"PACE {name}: pass {g['pass_pacific']}, {g['age_h']} h old, swath {g['shape'][0]} x {g['shape'][1]} pixels, "
               f"{g['in_box']} in the chart box, {g['clear_cells']} of {g['cells']} lattice cells clear ({g['clear_share'] * 100:.0f}%), "
               f"chlorophyll min {g['min']} / median {g['median']} / max {g['max']} mg/m3")
-    import gzip   # ONE-TIME, this branch only, never merged
-    for name, info in run.new:
-        rows = _read_points(os.path.join(folder, "g", name[:-3] + ".csv")); rows = [(r.latitude, r.longitude, r.c) for r in rows.itertuples()]
-        print("LATTICE " + base64.b64encode(gzip.compress(json.dumps(lattice_json(rows, name, name_time(name))).encode())).decode())
-    return
+    summary["compare"] = compare_safe(folder, outdir)
     for k, v in summary["compare"].items(): print(f"vs {k}: {v}")
     if best:
         try:
