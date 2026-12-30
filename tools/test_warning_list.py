@@ -43,7 +43,7 @@ async def main():
                 box["reply"] = new
                 async with pg.expect_response("https://api.weather.gov/alerts/active*", timeout=20000): await pg.evaluate("document.querySelector('[data-refresh]').click()")
                 # An alert can arrive before the rest of Refresh. A tap while it spins joins the old request.
-                await pg.wait_for_function("!document.querySelector('[data-refresh].spin')", timeout=20000)
+                await pg.wait_for_selector("[data-refresh].spin", state="detached", timeout=20000)
                 return await pg.evaluate(TOLD)
             return ctx, errs, again, await pg.evaluate(TOLD)
         near = warning("n", SCA, IN, 4, "Update"); far = [warning("f1", SCA, "PZZ655", 5, "Update"), warning("f2", SCA, "PZZ650", 5, "Update")]; gale = warning("g", GALE, OFF, 0.5)
