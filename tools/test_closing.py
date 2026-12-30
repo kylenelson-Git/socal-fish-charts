@@ -68,6 +68,7 @@ last = TMP / "last"; shutil.rmtree(last, ignore_errors=True); (last / "data").mk
 for f in FIX.glob("*.json"):
     if f.name != "MANIFEST.json": shutil.copy2(f, last / "data" / f.name)
 (last / "data" / "tides.json").write_text('{"v":1,"st":{}}')   # (the weekly tide file isn't in the pinned data, on purpose: its README)
+(last / "data" / "daypass-baja.json").write_text('{"v":1,"region":"baja","pass":null}')   # (nor is Baja's single pass, which 0.37.9 added)
 (last / "whole.json").write_text("{}"); LAST = last.as_uri() + "/"
 g = lambda n: lanes.get(f"{LAST}data/{n}?t=123", tries=1)
 check("B4. a file of that folder answers as the live site would", g("wind.json") == (200, (FIX / "wind.json").read_bytes()), g("wind.json")[0])
