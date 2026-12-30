@@ -63,6 +63,8 @@ window.sfcHomeStart = A => {
   if (store.get('portSet', null) == null && VER_BEFORE && verLess(VER_BEFORE, '0.29.0')) store.set('portSet', 1);
   for (const s of ['#port', '#port2']) listen($(s), 'change', portKeep);   // Settings or Plan picks it too
   let dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length), failed = false;   // failed: today's data didn't load (app.js said 'ready' without it)
+  let earlyPorts = null;
+  const choices = () => dataReady ? A.SP.ports : earlyPorts;
   const port = () => (dataReady ? A.SP.ports[A.S.port] || null : null);
 
   // ---------- the screens ----------
@@ -203,9 +205,12 @@ window.sfcHomeStart = A => {
   // 'show' (v0.29.1): something that didn't start with a tap on Home (a notification, a link) is about to open a card or show a
   // place, so Home brings that section up first ('groups' for a group's chat or card, 'map' for a place on the map)
   window.sfcHome = guard((k, v) => {
+    if (k === 'ports' && !dataReady) {
+      earlyPorts = v; drawSoon(); askIfNoPort(); return;
+    }
     if (k === 'ready') {
       dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length); failed = !dataReady || !A.D;
-      if (closeOpen) { const first = $('#portsClose').hidden; closeOpen(); if (dataReady) pickPort(first); }
+      if (closeOpen && earlyPorts !== A.SP.ports) { const first = $('#portsClose').hidden; closeOpen(); if (dataReady) pickPort(first); }
       if (cur === 'home') { if (fingerOn()) drawSoon(); else drawStill(); askIfNoPort(); } if (PG) PG.drawSoon(); return;
     }
     if (k === 'draw' || k === 'port') { drawSoon(); if (PG) PG.drawSoon(); return; }
@@ -474,7 +479,7 @@ window.sfcHomeStart = A => {
     lastTab.plan = 'today';
     if (cur === 'plan') tab('today'); else go('plan');
   });
-  onClick($('#portBtn'), () => { if (dataReady) pickPort(false); else toast(failed ? 'The harbors haven’t loaded, so there’s no list to pick from yet. Tap Try again when you have a signal.' : 'The harbors are still loading. Try again in a moment.', 5000); });   // (no harbors to pick from until their list is in)
+  onClick($('#portBtn'), () => { if (choices()?.length) pickPort(false); else toast(failed ? 'The harbors haven’t loaded, so there’s no list to pick from yet. Tap Try again when you have a signal.' : 'The harbors are still loading. Try again in a moment.', 5000); });   // (no harbors to pick from until their list is in)
 
   // ---------- the next days (Kyle, Dec 23): wind and seas for the next three half-days not yet started, near port and 20 nm out ----------
   // Near port: the forecast Plan's card shows. 20 nm out: the wind map at a point fixed for each harbor, each checked to be 20 nm from the harbor,
@@ -539,11 +544,11 @@ window.sfcHomeStart = A => {
 
   // the home port's name, kept for a start when today's data doesn't load (v0.29.1)
   function drawPort() {
-    const p = port(), b = $('#portBtn'), set = p && portSet();
+    const ports = choices(), p = ports?.[A.S.port], b = $('#portBtn'), set = p && portSet();
     if (set && store.get('homePortName', null) !== p.n) store.set('homePortName', p.n);
     const kept = store.get('homePortName', null);
-    b.querySelector('.hpn').textContent = set ? p.n : dataReady ? 'Pick a port' : kept || (failed ? 'Home port' : 'Loading…');
-    b.setAttribute('aria-label', set ? `Home port: ${p.n}. Change it` : dataReady ? 'Pick your home port' : `Home port${kept ? `: ${kept}` : ''}. The harbors haven’t loaded yet`);
+    b.querySelector('.hpn').textContent = set ? p.n : ports?.length ? 'Pick a port' : kept || (failed ? 'Home port' : 'Loading…');
+    b.setAttribute('aria-label', set ? `Home port: ${p.n}. Change it` : ports?.length ? 'Pick your home port' : `Home port${kept ? `: ${kept}` : ''}. The harbors haven’t loaded yet`);
   }
 
   // the one line (F8's, on Home): the same buoys and current as Plan's Today, read just outside the harbor
@@ -855,12 +860,28 @@ window.sfcHomeStart = A => {
     const is = new Map(tapSpots().map(s => [s.k, s])); if (was.some(s => s.b > s.t && (!is.has(s.k) || Math.abs(is.get(s.k).t - s.t) > 4))) { spotsWere = was; moves++; movedAt = performance.now(); }
   }
   const onHome = (ev, f) => { const h = $('#home'), g = guard(f), o = { capture: true, passive: ev !== 'click' }; h.addEventListener(ev, g, o); undo.push(() => h.removeEventListener(ev, g, o)); };
+  // Warnings may redraw after two seconds, but the first question must never take over a tap.
+  const fingers = new Set();
+  // Scrolling cancels the pointer, not the finger still resting on the screen.
+  let touches = 0;
+  const askAfterLift = () => {
+    if (!touches && !fingers.size && cur === 'home' && !portSet()) setTimeout(askIfNoPort, 400);
+  };
+  const countTouches = guard(e => { touches = e.touches.length; if (!touches) askAfterLift(); });
+  for (const ev of ['touchstart', 'touchend', 'touchcancel']) {
+    window.addEventListener(ev, countTouches, { capture: true, passive: true });
+    undo.push(() => window.removeEventListener(ev, countTouches, true));
+  }
   onHome('pointerdown', e => {
+    fingers.add(e.pointerId);
     if (e.target.closest('.hhead, #styleMenu')) return;   // (the top row stays where it is, and a picked style shows at once)
     downAt = performance.now(); const late = downAt - movedAt < 300, s = late ? spotsWere.find(q => e.clientX >= q.l && e.clientX <= q.r && e.clientY >= q.t && e.clientY <= q.b) : null;
     aim = { k: s ? s.k : tapKey(e.target), moves: s ? -1 : moves };
   });
-  for (const ev of ['pointerup', 'pointercancel']) listen(window, ev, () => { if (downAt) { downAt = 0; upAt = performance.now(); } });
+  for (const ev of ['pointerup', 'pointercancel']) listen(window, ev, e => {
+    if (downAt) { downAt = 0; upAt = performance.now(); }
+    if (fingers.delete(e.pointerId)) askAfterLift();
+  });
   onHome('click', e => {
     const a = aim; aim = null; if (!a || !a.k || a.moves === moves || performance.now() - upAt > 1000 || tapKey(e.target) === a.k) return;
     const el = [...document.querySelectorAll(TAPS)].find(x => tapKey(x) === a.k); if (!el || !el.offsetParent) return;
@@ -880,22 +901,22 @@ window.sfcHomeStart = A => {
 
   // ---------- the port picker: the one-time question, the port button's, and Settings' select stays as it was ----------
   let closeOpen = null;
-  function askIfNoPort() { if (cur === 'home' && dataReady && !portSet() && !closeOpen) pickPort(true); }
+  function askIfNoPort() { if (!dead && cur === 'home' && !touches && !fingers.size && performance.now() - upAt >= 400 && choices()?.length && !portSet() && !closeOpen) pickPort(true); }
   function pickPort(first) {
-    if (!dataReady || dead) return;   // never an empty list
+    const ports = choices(); if (!ports?.length || dead) return;   // never an empty list
     const el = $('#ports'), list = $('#portList');
     $('#portsIntro').textContent = first ? 'Pick the harbor you fish out of. Home shows the wind, waves, water and current just outside it, and distances and tides start there. You can change it any time.'
       : 'Home shows the wind, waves, water and current just outside the harbor you pick.';
     $('#portsClose').hidden = first;
-    const order = A.SP.ports.map((p, i) => i).sort((a, b) => A.SP.ports[b].lat - A.SP.ports[a].lat);   // north to south, as in Settings
-    list.innerHTML = order.map(i => `<li><button type="button" data-i="${i}" aria-pressed="${portSet() && i === A.S.port}">${esc(A.SP.ports[i].n)}${A.SP.ports[i].mx ? ' <small>Mexico</small>' : ''}</button></li>`).join('');
+    const order = ports.map((p, i) => i).sort((a, b) => ports[b].lat - ports[a].lat);   // north to south, as in Settings
+    list.innerHTML = order.map(i => `<li><button type="button" data-i="${i}" aria-pressed="${portSet() && i === A.S.port}">${esc(ports[i].n)}${ports[i].mx ? ' <small>Mexico</small>' : ''}</button></li>`).join('');
     el.hidden = false; $('#home').inert = true;   // the question is all there is until it's answered or closed
     const finish = () => { el.hidden = true; $('#home').inert = false; closeOpen = null; if (cur === 'home' && !dead) $('#portBtn').focus({ preventScroll: true }); };
     closeOpen = finish;
     list.onclick = guard(e => {
       const b = e.target.closest('button[data-i]'); if (!b) return;
       portKeep(); picked++; finish();
-      if (+b.dataset.i !== A.S.port) setPort(b.dataset.i); else { if (A.mapToPort) A.mapToPort(); draw(); }   // setPort tells everything (and Home, through homeHook)
+      if (!dataReady || +b.dataset.i !== A.S.port) setPort(b.dataset.i, ports[b.dataset.i]); else { if (A.mapToPort) A.mapToPort(); draw(); }   // setPort tells everything (and Home, through homeHook)
     });
     $('#portsClose').onclick = guard(finish);
     el.onkeydown = guard(e => { if (e.key === 'Escape' && !first) finish(); });

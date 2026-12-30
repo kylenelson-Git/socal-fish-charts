@@ -3,6 +3,7 @@ import asyncio
 import datetime as dt
 from playwright.async_api import async_playwright
 import test_weather_asks as sim
+import first_harbor
 
 # Same synthetic phone as the request tests. Only its local copy gets this hook.
 sim.HOOK += """sampleWind:(live,stations)=>{
@@ -443,7 +444,7 @@ async def main():
     async with async_playwright() as pw:
         b = await pw.chromium.launch()
         for case in (connection, poll, active, late, reopen, reopen_empty, reopen_older, reconnect_race,
-                     mexico, waves, refreshed_waves, clock_swap):
+                     mexico, waves, refreshed_waves, clock_swap, *first_harbor.CASES):
             ctx = await b.new_context(service_workers="block",timezone_id="America/Los_Angeles",
                                       viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
             await ctx.route("**/*", sim.route)
