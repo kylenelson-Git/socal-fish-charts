@@ -573,6 +573,12 @@ window.sfcHomeStart = A => {
     const kmh = at(f.wind); if (kmh == null || !Number.isFinite(+kmh)) return null;
     return { kn: kmh / 1.852, dir: at(f.dir), grid: f.src === 'grid', h: A.fcMadeH(f) };
   }
+  // the same saved forecast's waves for this hour, by the same rules (Kyle, Dec 29): only where no buoy near has them, and always called a forecast
+  function fcWaves() {
+    const key = fcKey(), f = key ? A.fcSaved(key) : null, now = Date.now(); if (!A.fcNow(f)) return null;
+    const v = (Array.isArray(f.wave) ? f.wave : []).find(x => x && now >= x[0] && now < x[0] + x[1]); if (!v || !Number.isFinite(v[2]) || v[2] < 0) return null;
+    return { ft: v[2] * 3.28084, grid: f.src === 'grid', h: A.fcMadeH(f) };
+  }
   const NOT_IN = { signin: 'Sign in', plan: 'Not included', signal: 'Connect' }, notIn = f => NOT_IN[A.seaNo && A.seaNo[f]] || '';   // the other site said no to this file (app.js, sea)
   const fcWhy = () => { const key = fcKey(), f = key ? A.fcSaved(key) : null, h = f && Array.isArray(f.wind) ? A.fcMadeH(f) : 0; return h === Infinity ? 'Age unknown' : h > 18 ? 'Over 18 h old' : h && A.fcKept(f) ? 'Over 12 h old' : ''; };   // no station near, and why its forecast isn't shown
   const why = r => (!A.NOW ? notIn('now') || 'Didn’t load' : r && r.stale ? 'Over 12 h old' : 'None nearby');   // short: a cell is a quarter of a phone
@@ -614,7 +620,14 @@ window.sfcHomeStart = A => {
       const old = wv.h > OLD_H, age = obsAge(wv.h, old, saved);
       cells.push({ label: 'Waves', value: `${wv.o.waveFt.toFixed(1)} FT`, sub: age || (wv.o.waveS ? `${Math.round(wv.o.waveS)} s period` : 'Height'), old });
       words.push(`waves ${wv.o.waveFt.toFixed(1)} feet${wv.o.waveS ? ` at ${Math.round(wv.o.waveS)} seconds` : ''}${obsAgeSaid(age)}`);
-    } else noObs('Waves', wv);
+    } else {
+      const f = fcWaves();
+      if (f) {
+        const n = Math.round(f.ft), old = f.h > A.FC_SAY_H;   // whole feet, as the next days give them: a buoy's tenth would look measured
+        cells.push({ label: 'Waves', value: `${n < 1 ? '<1' : n} FT`, sub: (f.grid ? 'Forecast, wind map' : 'Forecast') + (old ? `, ${ageWords(f.h)}` : ''), old });
+        words.push(`forecast waves ${n < 1 ? 'under 1 foot' : `${n} ${n === 1 ? 'foot' : 'feet'}`}${old ? `, ${ageSaid(f.h)}` : ''}`);
+      } else noObs('Waves', wv, fcWhy);
+    }
     const wt = A.NOW && young('waterF', 'waterT'), sat = !(wt && wt.o) && A.temp ? A.temp(hp.lat, hp.lng) : null;
     if (wt && wt.o) {
       const old = wt.h > OLD_H;
@@ -630,7 +643,7 @@ window.sfcHomeStart = A => {
       const t=upcomingTide();
       if(t){
         const when=(t.weekday?t.weekday+' ':'')+t.clock;
-        cells.push({label:'Tide',value:t.kind.toUpperCase(),sub:t.height,sub2:when});
+        cells.push({label:'Next tide',value:t.kind.toUpperCase(),sub:t.height,sub2:when});
         const spokenHeight=t.height.replace(/^-/, 'minus ').replace(/ ft$/, ' feet');
         words.push((A.tideSaved?'saved prediction, ':'prediction, ')+'next tide '+t.kind.toLowerCase()+', '+spokenHeight+' at '+when+' Pacific time');
       }else{

@@ -122,7 +122,7 @@ async def main():
           portIdx: sfcT.S.port }))()""")
         check("then_home_the_port_the_map_tile_and_four_sections_in_kyles_order", h["port"] == "Mission Bay" and not h["picker"] and h["portIdx"] == 2
               and h["tiles"] == [["mapTile", "Map"], ["groups", "Groups"], ["plan", "Plan"], ["log", "Log book"], ["settings", "Settings"]]
-              and h["labs"] == ["Wind", "Waves", "Water", "Tide"], h)
+              and h["labs"] == ["Wind", "Waves", "Water", "Next tide"], h)
         check("home_tile_names_and_icons_replace_the_ordinals", await pg.evaluate("""!document.querySelector('#home .hnum') &&
           document.querySelector('#mapTile .htrow').firstElementChild.matches('.htname') &&
           [...document.querySelectorAll('#tiles .htile')].every(t => t.querySelector('.htop .ic[aria-hidden=true]'))"""))
