@@ -1291,9 +1291,19 @@ document.addEventListener('visibilitychange',()=>{
 });
 
 function colorLook() {
-  const d = colorData()?.days?.at(-1), m = /^(\w{3}) (\d+)$/.exec(d || ''), k = m ? MON.indexOf(m[1]) : -1; if (k < 0) return null;
-  const y = +laParts(new Date()).year, iso = n => `${n}-${String(k + 1).padStart(2, '0')}-${m[2].padStart(2, '0')}`, year = daysSince(iso(y)) < -1 ? y - 1 : y, days = daysSince(iso(year));
-  return { year, days: Math.max(0, days), old: days >= 2, late: days >= 3 };
+  // The archives carry ISO dates. Latest Main has only month and day.
+  // Match the writer's Pacific build date, even if the phone clock moves.
+  let day = southColor ? estimateDay() : colorFrame?.day;
+  if (!day) {
+    const built = Date.parse(D?.built), label = colorData()?.days?.at(-1);
+    const m = /^(\w{3}) (\d+)$/.exec(label || ''), k = m ? MON.indexOf(m[1]) : -1;
+    if (k < 0 || !Number.isFinite(built)) return null;
+    const anchor = laDay(new Date(built)), md = String(k+1).padStart(2,'0')+'-'+m[2].padStart(2,'0');
+    day = (+anchor.slice(0,4) - (md > anchor.slice(5) ? 1 : 0)) + '-' + md;
+  }
+  if (!validReportDay(day)) return null;
+  const days = daysSince(day);
+  return { day, year:+day.slice(0,4), days, old:days>=2, late:days>=3 };
 }
 // Today's water color, when it is mostly one satellite pass (PACE, around noon): when that was and its share of the map. Only a whole, sensible answer from the build, of today and not ahead of the clock
 function colorPass() {
@@ -5766,7 +5776,7 @@ function curPickDay(iso, passTime = null) {   // iso: a day, or null for now; ke
   curSel = { k: iso < laDay(new Date()) ? 'past' : 'fc', t }; S.curDepth = 0; return true;   // (nothing keeps or forecasts the water below)
 }
 function curTick() { if (curSel && ((curSel.k === 'fc' && curSel.t <= Date.now()) || (curSel.k === 'past' && !PAST))) { curSel = null; apply(); shelfUI(); } }   // the hour has come: the radar has it now
-const tempsDayNow = () => { if (S.ov === 'chl') { const c = colorLook(); return c ? dayFrom(laDay(new Date()), -c.days) : null; } if (dayOn()) return dayOn().day; if (CFG.twentyDays && bajaView()) return BT.day; const t = tempsLook(); return t ? t.day : null; };
+const tempsDayNow = () => { if (S.ov === 'chl') return colorLook()?.day || null; if (dayOn()) return dayOn().day; if (CFG.twentyDays && bajaView()) return BT.day; const t = tempsLook(); return t ? t.day : null; };
 const tagsOn = () => S.buoys && S.mode !== 'wind' && (dayIdx == null || (dayIdx === PASS_K && dayOn().day === laDay(new Date())));   // the buoys' tags are live readings: not on a past day
 function tempsBack() { const t = tempsLook(); return HIST && t ? HIST.days.map((d, k) => ({ day: d.day, k })).filter(d => !t.day || d.day < t.day).slice(-2) : []; }
 function curBack() {   // two days back; a day the temperatures moved the currents to takes the oldest one's place
@@ -6213,7 +6223,7 @@ function fcShown() {
   if (S.ov !== 'chl' || !tempsOn() || !colorLook()) return null;   // water color is never called now: it can be days behind, and today's is from one pass or a few
   const old = tempsOld(), one = old ? null : colorPass(); return one ? { txt: `Color ${hourTxt(one.t + 18e5)}`, sub: one.part ? 'Part today' : 'Today', color: one } : old ? { txt: `Color ${lab(old)}`, sub: 'Latest' } : { txt: 'Color today', sub: chlShare() < 50 ? 'Part of map' : 'Latest' };
 }
-function tempsOld() { const d = tempsOn() && !!D && S.ov !== 'none' ? tempsDayNow() : null; return d && d < laDay(new Date()) ? d : null; }   // the day of the water shown, when that isn't today
+function tempsOld() { const d = tempsOn() && !!D && S.ov !== 'none' ? tempsDayNow() : null; return d && d !== laDay(new Date()) ? d : null; }   // the day of the water shown, when that isn't today
 const fcSmall = window.matchMedia ? matchMedia('(max-width: 375px)') : null; if (fcSmall && fcSmall.addEventListener) fcSmall.addEventListener('change', () => fcUI());
 function fcUI() {
   const b = $('#btnFc'), at = fcShown(), t = !$('#tempsDay').hidden, c = !$('#curDay').hidden, wind = S.mode === 'wind', none = !t && !c && !wind, old = tempsOld();
@@ -9821,7 +9831,7 @@ function paintStamp() {
   const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), one = dayIdx === PASS_K ? dayTag(PASS).replace(/^Today/, 'today') : '', past = !one && dayOn() ? dayOn().day : null, heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
   // (Go To's panel takes the color key away, so on a single pass the label itself says what the stripes are)
-  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = bad || (southColor ? (estimateDay() ? 'Baja estimate '+lab(estimateDay()) : 'Baja color unavailable') : colorFrame ? `Color ${lab(colorFrame.day)} · ${daysOld(daysSince(colorFrame.day))}` : change ? 'Change · ' + changeDates() : one ? `${PASS.region === 'baja' ? 'Baja' : 'Temps'} ${one}` : past ? `${HIST?.region === 'baja' ? 'Baja' : 'Satellite map'}, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), bare = one && !bad && document.body.classList.contains('navigating'), age = !map ? [] : southColor || colorFrame || past || bad ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, ...(/^today/.test(one) ? [`${fmtClock.format(PASS.t)} · stripes: cloud`] : [])] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
+  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = bad || (southColor ? (estimateDay() ? 'Baja estimate '+lab(estimateDay()) : 'Baja color unavailable') : colorFrame ? `Color ${lab(colorFrame.day)}` + (daysSince(colorFrame.day)<0 ? '' : ' · '+daysOld(daysSince(colorFrame.day))) : change ? 'Change · ' + changeDates() : one ? `${PASS.region === 'baja' ? 'Baja' : 'Temps'} ${one}` : past ? `${HIST?.region === 'baja' ? 'Baja' : 'Satellite map'}, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), bare = one && !bad && document.body.classList.contains('navigating'), age = !map ? [] : southColor || colorFrame || past || bad ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, ...(/^today/.test(one) ? [`${fmtClock.format(PASS.t)} · stripes: cloud`] : [])] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
   const ageSaid = bad ? `${bad.replace('…', '')}.` : southColor || colorFrame ? map+'.' : change ? 'Water temperature change, ' + changeDates() + '.' : one ? `The map shows one satellite pass, ${one}.${bare ? ' Striped gray is cloud, not seen.' : ''}` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `${south ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past && !one));
   const named = hs && `${near.length > 1 ? `${near.length} storms: ` : ''}${stormTitle(hs)}`, stormsSay = near.map(x => `${stormLine(x)}. `).join('');

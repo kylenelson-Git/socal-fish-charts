@@ -294,6 +294,42 @@ def baja(browser, width, height, fault=None):
     page.wait_for_selector('body[data-ready="1"]',timeout=45000)
     page.evaluate("document.querySelector('#mapTile').click()")
     assert not calls, calls
+    if fault == 'dates':
+        # A saved reading keeps the day of the source across midnight or a clock correction.
+        from datetime import timedelta
+        # A wake-up can request another build. Keep the saved chart and exercise a failed refresh.
+        page.route('**/data/app.json*', lambda r: r.fulfill(status=503))
+        page.locator('#btnFc').click()
+        problems = []
+        for south, point, latest in [(False, [33.07, -118.32], 11), (True, [27.55, -115.5], 10)]:
+            page.evaluate('ll=>void sfcT.map.setView(ll,8,{animate:false})', point)
+            button = page.locator('#tempsDay')
+            button.filter(has_text=f'Dec {latest}').wait_for(state='attached')
+            for day in (latest, 9):
+                if day != latest:
+                    page.evaluate("chlTest.shelf('temps')")
+                    page.locator('[data-color-day="2026-12-09"]').tap()
+                    button.filter(has_text='Dec 9').wait_for(state='attached')
+                    page.evaluate('chlTest.shelf(null)')
+                value = page.evaluate('p=>sfcT.colorReading(...p)', point)
+                assert value is not None
+                for age in (-1, -3, 2):
+                    page.clock.set_system_time(CLOCK + timedelta(days=day-11+age))
+                    got = page.evaluate("""p=>{
+                        document.dispatchEvent(new Event('visibilitychange'));
+                        return [sfcT.layers.reading(...p).day, sfcT.colorReading(...p),
+                          document.querySelector('#tempsDay em').textContent,
+                          document.querySelector('#stamp').textContent];
+                    }""", point)
+                    if (got[:3] != [f'2026-12-{day:02}', value, f'Dec {day}'] or
+                            (age < 0 and day == 9 and 'today' in got[3].lower())):
+                        problems.append((south, day, age, got))
+                page.clock.set_system_time(CLOCK)
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        ctx.close()
+        assert not errors and not problems, (errors, problems)
+        print('PASS Main and Baja color dates on the latest and selected files', flush=True)
+        return
     if fault=='missing':
         row = days[-2]
         page.evaluate("""async ([url,raw])=>{
@@ -374,6 +410,7 @@ if __name__ == '__main__':
         check(b, files, 320, 568)
         baja(b,390,844)
         baja(b,320,568)
+        baja(b,390,844,'dates')
         baja(b,390,844,'missing')
         baja(b,320,568,'refresh')
         b.close()
