@@ -46,6 +46,34 @@ async def main():
             return ctx, errs, again, await pg.evaluate(TOLD)
         near = warning("n", SCA, IN, 4, "Update"); far = [warning("f1", SCA, "PZZ655", 5, "Update"), warning("f2", SCA, "PZZ650", 5, "Update")]; gale = warning("g", GALE, OFF, 0.5)
 
+        # A San Diego outer-waters warning alone. Redondo shares the same forecast
+        # pair as the four affected ports, but should not pick up this warning.
+        for port in (0, 11, 9, 10, 2, 5, 8):
+            extra = port in (0, 11, 9, 10)
+            expect = extra or port == 2
+            ctx, errs, again, _ = await phone(reply(gale), f"localStorage.setItem('sfc.state', '{json.dumps(dict(port=port))}');")
+            pg = ctx.pages[0]
+            await pg.wait_for_function("JSON.parse(localStorage.getItem('sfc.alerts') || '{}').list?.length === 1", timeout=20000)
+            await pg.evaluate("new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok())))")
+            g = await pg.evaluate(TOLD)
+            info = await pg.evaluate("""() => {
+              const chip = document.querySelector('#warnChip'), stamp = document.querySelector('#stamp');
+              return {saved: JSON.parse(localStorage.getItem('sfc.homeWaters')), chip: chip.checkVisibility(),
+                label: /gale warning/i.test(stamp.textContent), said: chip.getAttribute('aria-label') || ''};
+            }""")
+            saved = info["saved"]
+            check(f"outer_{port}_received", g["at"] and g["names"] == [GALE] and saved["port"] == port
+                  and (not extra or saved["z"] == ["PZZ655", "PZZ676"]) and not errs, [g, info, errs])
+            check(f"outer_{port}_home_and_map", info["chip"] == info["label"] == (GALE in g["home"]) == expect
+                  and (not extra or "Offshore south: " + GALE in info["said"]), [g, info])
+            check(f"outer_{port}_details", (GALE in g["plan"]) == expect == ("10 to 60 nm off San Diego County" in g["plan"]), g)
+            if port == 0:
+                # The southern gale must not take over another zone's timeline.
+                g = await again(reply(gale, warning("la", SCA, "PZZ676", 1), warning("coast", STORM, "PZZ655", 2)))
+                check("three_distinct_warning_rows", all(area + ": " + event in g["home"] for area, event in
+                      (("Offshore south", GALE), ("Offshore", SCA), ("Inshore", STORM))) and not errs, [g, errs])
+            await ctx.close()
+
         # ---- the first check on a phone
         for name, r, says in (("all_updates_in_other_waters", reply(*far), ""), ("all_updates_here_too", reply(near, *far), SCA), ("updates_and_a_new_warning", reply(near, gale), GALE), ("an_empty_list", reply(), "")):
             ctx, errs, again, g = await phone(r)
