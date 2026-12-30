@@ -13192,6 +13192,7 @@ const navSay = () => S.hide && marks.some(m => nmBetween(L.latLng(m.lat, m.lon),
 const navFromOk = f => Array.isArray(f) && okNum(f[0], -90, 90) && okNum(f[1], -180, 180);
 function startNav(ll, name, hid = false, back = false, open = null) {   // hid: this trip's panel was hidden for a full map when the app closed; back: Undo brings the course before this one back; open: the course as saved, when the app opens again: it keeps its start, or says that a new one is used (again)
   const was = navTo; ll = L.latLng(ll);
+  if (was) navQuiet();
   const lat = +ll.lat.toFixed(6), lon = +ll.lng.toFixed(6), again = !!was && was.lat === lat && was.lon === lon;
   const prior = open || (again && !back ? was : null);   // choosing the same target again keeps the original line, including any restart warning
   navTo = { lat, lon, name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}),
@@ -13229,6 +13230,7 @@ function navAsk(q, yes, act, no, undo = false) {   // no question: the card goes
 $('#navAsk').onclick = e => { const b = e.target.closest('button'); if (!b || performance.now() < askAt) return; const act = b.id === 'navAskDo' && askDo; if (act) act(); navAsk(); };
 addEventListener('keydown', e => { const a = $('#navAsk'); if (e.key !== 'Escape' || a.hidden || a.inert) return; e.stopPropagation(); navAsk(); }, true);
 function stopNav() {
+  navQuiet(); navArrived = false;
   navTo = null; navFix = null; navDenied = navLost = false; store.set('navTo', null);
   if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; }
   for (const l of [navLine, navTarget, navMe]) if (l) map.removeLayer(l); navLine = navTarget = navMe = null; boatDone('nav');
@@ -13267,18 +13269,19 @@ function navDoubt() {
   const n = Math.floor(age), w = n >= 60 ? 'over an hour old' : `${n} minute${n === 1 ? '' : 's'} old`;
   if (age > 1) return { kind: 'aged', short: n >= 60 ? 'GPS 1+ hr old' : `GPS ${n} min old`, aloud: `The last GPS position is ${w}`, line: `The last GPS position is ${w}` };
   if (navFix.acc > 100) return { kind: 'rough', short: 'Rough GPS', aloud: `The GPS is rough, within ${Math.round(navFix.acc)} meters`, line: `The GPS is rough: ±${Math.round(navFix.acc)} m` };   // (as with an iPhone's Precise Location off)
+  if (navFix.spike) return { kind: 'spike', short: 'Rough GPS', aloud: 'Rough GPS', line: 'Rough GPS' };
   return null;
-}
-function navSaid(t) { const e = $('#navSaid'); if (e.textContent !== t) e.textContent = t; }   // said by a screen reader, seen by no one
-function navBackSay() {   // the button's words: the distance left, or in yellow why the boat on the map can't be trusted
-  if (!navHid()) return; const b = $('#navBack'), bad = navDoubt(), was = b.classList.contains('bad'), nm = navFix ? nmBetween(navFix.ll, L.latLng(navTo.lat, navTo.lon)) : 0, far = nm < 10 ? nm.toFixed(1) : String(Math.round(nm));
-  const short = bad ? bad.short : nm < .1 ? 'Here' : `${far} nm`;
-  b.classList.toggle('bad', !!bad); b.classList.toggle('long', short.length > 8); b.querySelector('b').textContent = short; b.setAttribute('aria-label', `Show Go To: ${navSay()}. ${bad ? bad.aloud : nm < .1 ? 'You’re there' : `${far} nautical miles left`}.`);
-  if (!!bad !== was) navSaid(bad ? `Go To: ${bad.aloud}.` : 'Go To: GPS is back.');   // once each way, not at every change of distance
 }
 function navQuiet() {
   // Dismiss only this arrival, never a later warning or Undo.
   if (navArrived && navArrived === toast.h) $('#toast').hidden = true;
+}
+function navSaid(t) { const e = $('#navSaid'); if (e.textContent !== t) e.textContent = t; }   // said by a screen reader, seen by no one
+function navBackSay() {   // the button's words: the distance left, or in yellow why the boat on the map can't be trusted
+  if (!navHid()) return; const b = $('#navBack'), bad = navDoubt(), was = b.classList.contains('bad'), nm = navFix ? nmBetween(navFix.ll, L.latLng(navTo.lat, navTo.lon)) : 0, far = nm < 10 ? nm.toFixed(1) : String(Math.round(nm));
+  const short = bad ? bad.short : navNear(nm) ? 'Here' : `${far} nm`;
+  b.classList.toggle('bad', !!bad); b.classList.toggle('long', short.length > 8); b.querySelector('b').textContent = short; b.setAttribute('aria-label', `Show Go To: ${navSay()}. ${bad ? bad.aloud : navNear(nm) ? 'You’re there' : `${far} nautical miles left`}.`);
+  if (!!bad !== was) navSaid(bad ? `Go To: ${bad.aloud}.` : 'Go To: GPS is back.');   // once each way, not at every change of distance
 }
 function navAge() {   // every 5 seconds, and when the phone wakes: a position with no newer one behind it says so, in the button or in the panel
   if (!navTo) return;
@@ -13315,7 +13318,9 @@ function onNavFix(p, now = fixTime(p)) {
   // A measured stop overrides even a reported heading. Only infer or smooth
   // motion across consecutive reliable positions, never across a GPS gap.
   if (sog === 0) cog = null;
-  const prev = sog !== 0 && navFix && !navDoubt() && !boatAhead(navFix) ? navFix : null;
+  // A previous spike has no motion to reuse. Keep its position only to detect another jump.
+  const prior = navFix && navDoubt();
+  const prev = sog !== 0 && navFix && (!prior || prior.kind === 'spike') && !boatAhead(navFix) ? navFix : null;
   let motionFrom = null;
   if (prev && (sog == null || cog == null) && p.coords.accuracy <= 100) {
     // Keep one point across short steps, without retaining a chain of fixes.
@@ -13326,10 +13331,11 @@ function onNavFix(p, now = fixTime(p)) {
       if (cog == null) cog = bearing(ref.ll, ll);
     } else if (dt >= 0 && dt <= 60) motionFrom = { ll: ref.ll, t: ref.t, acc: ref.acc };
   }
-  if (sog != null && sog > 60) { sog = prev ? prev.sog : null; cog = prev ? prev.cog : null; }   // a GPS jump, not a boat
+  const spike = sog != null && sog > 60;   // A bad speed cannot renew the last turn or establish a stop.
+  if (spike) sog = cog = motionFrom = null;
   if (prev && prev.sog > 0 && sog != null) sog = .6 * prev.sog + .4 * sog;                      // steady the numbers
   if (prev && prev.cog != null && cog != null && Math.abs((cog - prev.cog + 540) % 360 - 180) < 120) { const r = Math.PI / 180, x = .6 * Math.cos(prev.cog * r) + .4 * Math.cos(cog * r), y = .6 * Math.sin(prev.cog * r) + .4 * Math.sin(cog * r); cog = (Math.atan2(y, x) / r + 360) % 360; }
-  navFix = { ll, t: now, stamp: p.timestamp, sog, cog, rawSpeed, rawHeading, motionFrom, acc: p.coords.accuracy, recovered: navLost || !!navFix?.recovered }; navDenied = navLost = false;
+  navFix = { ll, t: now, stamp: p.timestamp, sog, cog, spike, rawSpeed, rawHeading, motionFrom, acc: p.coords.accuracy, recovered: navLost || !!navFix?.recovered }; navDenied = navLost = false;
   if (p.coords.accuracy < 100) lastFix = { ll, t: now };
   const lag = Date.now() - p.timestamp, alike = !!navOld && p.timestamp >= navOld.t && Math.abs(lag - navOld.lag) <= 1500, sure = Date.now() - now < 5000 || alike && p.timestamp - navOld.t >= 2500;   // (just as late as one 2.5 seconds before or more, as in lagLearn: a phone with a fast clock)
   if (navTo && (!navTo.from || navTo.soft && sure) && p.coords.accuracy <= 100 && (sure || Date.now() - now < 45e3)) { if (sure) delete navTo.soft; else navTo.soft = true; navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; store.set('navTo', navTo); }   // the start of the line. The first positions can be ones the phone had kept: 5 to 45 seconds old, one holds only until a sure one comes; older, it doesn't count
@@ -13357,7 +13363,7 @@ function navFrame(bounds, acts = true) {   // acts: clear of the two buttons as 
 // N2 (Dec 24): under way, time to go and arrival show only while the distance is really closing. Not moving, they are what the trip would take at the cruising speed, and say so
 const navVmg = rel => rel == null ? null : navFix.sog * Math.cos(rel * Math.PI / 180);   // how fast the distance is closing, in knots; rel: how far the spot is off the boat's course
 const navCloses = rel => rel != null && +navVmg(rel).toFixed(1) > 0;
-const navNear = nm => nm < .1, navHere = nm => navNear(nm) && navFix.acc <= 100;   // N3 (Dec 24): "you're there" only from a position good to 100 m; a rough one whose middle lands on the spot says nothing of the kind
+const navNear = nm => nm < .1 && !navFix?.spike, navHere = nm => navNear(nm) && navFix.acc <= 100;   // N3 (Dec 24): "you're there" only from a position good to 100 m; a rough one whose middle lands on the spot says nothing of the kind
 function navHud(msg) {
   if (!navTo) return;
   const doubt = navDoubt(), T = L.latLng(navTo.lat, navTo.lon);
@@ -13365,17 +13371,18 @@ function navHud(msg) {
   $('#navName').textContent = navSay(); navDash(msg); navBackSay();
   if (!navFix || navDenied) { $('#navNums').innerHTML = '<span class="nb"><b>—</b><small>BEARING</small></span><span class="nb"><b>—</b><small>NM</small></span><span class="nb"><b>—</b><small>ETA</small></span>';
     if (navDenied) $('#navSub').innerHTML = `<i class="ic ic-mark" aria-hidden="true"></i> Location is off. ${locBtn('nav')}`; else $('#navSub').textContent = msg || 'Waiting for GPS…'; return; }
-  const from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed;
+  const from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), moving = navFix.sog != null && navFix.sog > 2;
   const rel = moving && navFix.cog != null ? ((brg - navFix.cog + 540) % 360) - 180 : null;
+  const hrs = navFix.spike || (moving && !navCloses(rel)) ? null : nm / (moving ? navVmg(rel) : S.speed);
   const shown = displayBearing(brg,from,navFix.t);
-  $('#navNums').innerHTML = `<span class="nb"><b>${shown.slice(0,4)}</b><small>BEARING °${shown[4]}</small></span><span class="nb"><b>${nm < 10 ? nm.toFixed(2) : nm.toFixed(1)}</b><small>NM</small></span><span class="nb"><b>${doubt ? '—' : navHere(nm) ? 'Here' : navNear(nm) || moving && !navCloses(rel) ? '—' : nm / spd >= 48 ? `${(nm / spd / 24).toFixed(1)} days` : nm / spd >= 10 ? `${Math.round(nm / spd)} h` : fmtHM(nm / spd).replace(/^(\d+) h (\d+) min$/, '$1 <i>h</i> $2 <i>min</i>')}</b><small>${doubt || moving ? 'ETA' : `ETA AT ${S.speed} KN`}</small></span>`;
+  $('#navNums').innerHTML = `<span class="nb"><b>${shown.slice(0,4)}</b><small>BEARING °${shown[4]}</small></span><span class="nb"><b>${nm < 10 ? nm.toFixed(2) : nm.toFixed(1)}</b><small>NM</small></span><span class="nb"><b>${doubt ? '—' : navHere(nm) ? 'Here' : navNear(nm) || hrs == null ? '—' : hrs >= 48 ? `${(hrs / 24).toFixed(1)} days` : hrs >= 10 ? `${Math.round(hrs)} h` : fmtHM(hrs).replace(/^(\d+) h (\d+) min$/, '$1 <i>h</i> $2 <i>min</i>')}</b><small>${doubt || moving || navFix.spike ? 'ETA' : `ETA AT ${S.speed} KN`}</small></span>`;
   $('#navSub').innerHTML = msg ? esc(msg) : rel == null ? `${navFix.sog != null ? `${navFix.sog.toFixed(1)} kn` : 'Stopped'} · GPS ±${Math.round(navFix.acc)} m`
     : `${Math.abs(rel) < 5 ? `${icon('ok')} On course` : `Steer <b>${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right →' : '← left'}</b>`} · course ${displayBearing(navFix.cog,from,navFix.t).slice(0,5)} · ${navFix.sog.toFixed(1)} kn`;
   if (shown.length > 5) $('#navSub').append(' · True'+shown.slice(5));
   if (navLine) navLine.setLatLngs([from, T]); else navLine = L.polyline([from, T], { pane: 'trk', color: '#ff00c8', weight: 4, dashArray: '9 7', interactive: false }).addTo(map);
   boatFix('nav', from, navFix.acc, navFix.rawSpeed, navFix.rawHeading, false, navFix.t, !navFix.seen);
   if (!navFitted && !map._animatingZoom) { navFitted = true; if (!(navHid() && userMoved)) navFrame(L.latLngBounds([from, T])); }   // (a map still zooming ignores a move: the next position tries again)
-  if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt()) { toast(`🎯 You’re at ${navSay()}.`, 6000); navArrived = toast.h; try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
+  if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt() && (!toast.h || $('#toast').hidden)) { toast(`🎯 You’re at ${navSay()}.`, 6000); navArrived = toast.h; try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
 $('#navEnd').onclick = () => navAsk('End navigation?', 'Yes, end', stopNav, 'Keep going'); $('#navFull').onclick = () => navHide(true); $('#navBack').onclick = () => navHide(false);
 // the dashboard: big tiles for the helm (open or hidden with one tap, remembered); the thin bar is what's left when it's hidden
@@ -13417,9 +13424,10 @@ function navDash(msg) {
   if (!navFix || navDenied) { E.steer.className = navDenied ? 'nd-steer idle denied' : 'nd-steer idle'; set(E.big, navDenied ? 'Location is off' : msg || 'Waiting for GPS…'); set(E.sub, navDenied ? 'The app can’t see the boat.' : '');
     E.msg.hidden = true; tiles(ND_TILES.map(() => ['—', ''])); set(E.more, ''); return; }
   const T = L.latLng(navTo.lat, navTo.lon), from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), r = Math.PI / 180;
-  const moving = !msg && navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed, hrs = nm / spd;
+  const moving = !msg && navFix.sog != null && navFix.sog > 2;
   const rel = moving && navFix.cog != null ? ((brg - navFix.cog + 540) % 360) - 180 : null;
-  const vmg = navVmg(rel), here = navHere(nm), rough = navNear(nm) && !here, away = rough || moving && !navCloses(rel);
+  const vmg = navVmg(rel), here = navHere(nm), rough = navNear(nm) && !here, away = rough || navFix.spike || (moving && !navCloses(rel));
+  const hrs = away ? null : nm / (moving ? vmg : S.speed);
   let xte = null;   // off the straight line from where navigation started: + right of it, - left (nm)
   if (navTo.from) { const A = L.latLng(navTo.from[0], navTo.from[1]), R = 3440.065, d13 = nmBetween(A, from) / R;
     if (d13 * R > .02 && nmBetween(A, T) > .05) xte = Math.asin(Math.sin(d13) * Math.sin((bearing(A, from) - bearing(A, T)) * r)) * R; }
@@ -13430,7 +13438,7 @@ function navDash(msg) {
   const target = shown.slice(0,5);
   set(E.big, msg ? '—' : here ? 'You’re there' : rough ? 'Rough GPS' : rel == null ? `Steer ${target}` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
   set(E.sub, msg || navNear(nm) || rel != null ? '' : moving ? 'waiting for your course' : 'get moving to see left or right');
-  const [tv, tu] = here ? ['Here', ''] : away ? ['—', rough ? '' : 'not closing'] : hmTile(hrs), eta = here || away ? null : fmtClock.format(new Date(Date.now() + hrs * 3600e3));
+  const [tv, tu] = here ? ['Here', ''] : away ? ['—', rough || navFix.spike ? '' : 'not closing'] : hmTile(hrs), eta = here || away ? null : fmtClock.format(new Date(Date.now() + hrs * 3600e3));
   const readings = [[moving && navFix.cog != null ? displayBearing(navFix.cog,from,navFix.t).slice(0,5) : '—', moving ? 'your course' : 'not moving'],
     [target, shown.length>5 ? shown.slice(6) : msg ? 'bearing °'+shown[4] : 'steer for this'],
     [navFix.sog != null ? navFix.sog.toFixed(1) : '—', 'kn'],
