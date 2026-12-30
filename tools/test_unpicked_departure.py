@@ -1,4 +1,4 @@
-"""A default departure alone cannot establish where to report a clean warning check."""
+"""Trip Plan and simulated shares need a chosen departure and known coverage for a clean check."""
 import asyncio
 import re
 from playwright.async_api import async_playwright
@@ -73,6 +73,43 @@ async def visit(browser, choice):
         await ctx.close()
 
 
+async def missing_zones(browser, saved, active):
+    """A current bulletin feed can arrive even when the zone map never does."""
+    tag = f"missing zones, saved={saved}, Gale={active}"
+    alerts = T.gale(T.APR, ["PZZ740", "PZZ745"], 0, 60) if active else {"features": []}
+    alerts.update(type="FeatureCollection", updated=T.APR.isoformat())
+    marks = [dict(id="m", name="Secret", type="pin", lat=33.36, lon=-117.62)] if saved else []
+    pg = await T.open_app(browser, T.APR, alerts=alerts, marks=marks, only=["f43"])
+    try:
+        await pg.route("**/data/zones.json*", lambda route: route.abort())
+        await pg.route("https://api.tidesandcurrents.noaa.gov/**", PS.tides)
+        await pg.reload(wait_until="domcontentloaded")
+        await pg.wait_for_selector("body[data-ready='1']", timeout=55000)
+        await T.to_plan(pg)
+        await pg.evaluate("f => sfcT.plan.fix(f)", PS.CALM)
+        await pg.select_option("#planPort", label="Dana Point Harbor")
+        await until(pg, """(() => {
+            const a = JSON.parse(localStorage.getItem('sfc.alerts'));
+            return a && a.at === Date.now() && a.seen === a.at && !a.partial && !a.damaged && navigator.onLine;
+        })()""")
+        result = await PS.plan(pg, tag, T.choose("Yellowtail", "50"))
+        T.check(tag + " exercises the intended plan",
+                await pg.evaluate("sfcT.plan.zoneAt(33.36, -117.62)") == "not loaded"
+                and any(s["mine"] for s in result["P"]["spots"]) == saved)
+        T.check(tag + " keeps saved stops private",
+                not re.search(r"Secret|33[.]36|117[.]62", result["share"])
+                and ("saved spots" in result["share"].lower()) == saved)
+        for where, text in (("Plan", result["seen"]), ("Share", result["share"])):
+            T.check(tag + " " + where + " gives no positive claim",
+                    not re.search(r"checked forecast zones|marine warnings checked|no marine warnings found"
+                                  r"|last complete warning check|zone check only", text, re.I))
+            T.check(tag + " " + where + " directs the reader to NWS",
+                    "Check NWS before leaving" in text and "not checked" in text.lower())
+            T.check(tag + " " + where + " preserves the warning", ("gale warning" in text.lower()) == active)
+    finally:
+        await pg.context.close()
+
+
 async def main():
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
@@ -81,6 +118,12 @@ async def main():
                 await visit(browser, choice)
             except Exception as error:
                 T.check(f"visit {choice} completed", False, repr(error))
+        for saved in (False, True):
+            for active in (False, True):
+                try:
+                    await missing_zones(browser, saved, active)
+                except Exception as error:
+                    T.check(f"missing zones saved={saved} Gale={active} completed", False, repr(error))
         await browser.close()
     if T.errors:
         raise SystemExit("FAILED: " + ", ".join(T.errors))
