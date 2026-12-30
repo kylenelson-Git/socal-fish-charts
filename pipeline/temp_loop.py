@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 VERSION = 1
 KEEP_DAYS = 20
+BAJA_COLOR_DAYS = False  # takes a local baja-color.json when enabled
 PACIFIC = ZoneInfo("America/Los_Angeles")
 GRID_FIELDS = ("lat0", "lon0", "res", "nx", "ny")
 ENCODINGS = {"main": ("t8", "t16"), "baja": ("t15",)}
@@ -86,6 +87,20 @@ def valid_breaks(lines):
 def valid_frame(frame, region, built=None):
     if frame.get("v") != VERSION or frame.get("region") != region or not valid_grid(frame.get("grid")):
         return False
+    if region == "color-baja":
+        import baja_color
+        day = calendar_day(frame.get("day"))
+        grid = {k: baja_color.GRID[k] for k in GRID_FIELDS}
+        if (not day or not built or day > pacific_day(built) or frame["grid"] != grid
+                or frame.get("estimate") is not True or frame.get("credit") != baja_color.CREDIT
+                or not isinstance(frame.get("chl"), str) or not frame["chl"].startswith("c8:")):
+            return False
+        try:
+            cells = base64.b64decode(frame["chl"][3:], validate=True)
+        except ValueError:
+            return False
+        return (len(cells) == grid["nx"] * grid["ny"] and min(cells) < 255
+                and all(c <= 240 or c == 255 for c in cells))
     if region == "color":
         return valid_color(frame, built)
     grid, temp, clear = (frame.get(k) for k in ("grid", "temp", "clear"))
@@ -252,6 +267,17 @@ def valid_color(frame, built):
             and (color.get("pmBy") is None or isinstance(color["pmBy"],str)))
 
 
+def read_baja_color(data):
+    import baja_color
+    built = read_object(read_bytes(data / "app.json")).get("built")
+    stamp = timestamp(built)
+    if stamp:
+        color = baja_color.cached(data / "baja-color.json", pacific_day(stamp))
+        if color:
+            yield built, dict(day=color["day"], grid={k: color[k] for k in GRID_FIELDS},
+                              chl=color["chl"], credit=color["credit"], estimate=True)
+
+
 def read_color(data):
     app = read_object(read_bytes(data/"app.json"))
     grid, color = app.get("grid"), app.get("chl")
@@ -361,7 +387,7 @@ def write_region(data, carry, today, region, previous):
                     held[day] = candidates[day]
         if not newest:
             print(f"Temperature history ({region}): no prior dates, seeding from current maps", file=sys.stderr)
-    reader = read_color if region == "color" else READERS[region]
+    reader = {**READERS, "color": read_color, "color-baja": read_baja_color}[region]
     for raw_stamp, frame in reader(data):
         day, built = calendar_day(frame.get("day")), timestamp(raw_stamp)
         if day not in window or built is None:
@@ -398,6 +424,8 @@ def write_region(data, carry, today, region, previous):
 def write(data, carry, today, regions=tuple(READERS), previous=None, color=False):
     if color and "main" in regions:
         regions = (*regions, "color")
+    if color and BAJA_COLOR_DAYS and "baja" in regions:
+        regions = (*regions, "color-baja")
     failed, buffer = [], BytesIO()
     with ExitStack() as stack:
         archives = None

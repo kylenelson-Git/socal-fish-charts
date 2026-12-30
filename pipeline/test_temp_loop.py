@@ -81,6 +81,35 @@ class TemperatureLoopTest(unittest.TestCase):
         finally:
             os.umask(old)
 
+    def test_southern_color_days(self):
+        import baja_color
+        from unittest.mock import patch
+        self.main_maps([frame(20)])
+        self.color()
+        cells = bytes([60, 255, 120]) * (237 * 241 // 3)
+        color = dict(baja_color.GRID, day="2026-12-19", chl=packed("c8", cells))
+        self.save("baja-color.json", color)
+        temp_loop.write(self.data, self.carry, TODAY, color=True)
+        self.assertFalse((self.out/"color-baja").exists())
+        with patch.object(temp_loop, "BAJA_COLOR_DAYS", True, create=True):
+            temp_loop.write(self.data, self.carry, TODAY, color=True)
+            self.assertTrue((self.out/"color-baja"/"index.json").exists())
+            self.assertEqual(self.dates("color-baja"), ["2026-12-19"])
+            self.assertEqual(self.dates("color"), ["2026-12-21"])
+            row = self.index("color-baja")["days"][0]
+            frame1 = json.loads(self.day_file(row, "color-baja").read_bytes())
+            self.assertEqual(frame1["chl"], color["chl"])
+            self.assertEqual(frame1["credit"], baja_color.CREDIT)
+            self.assertTrue(frame1["estimate"])
+            self.assertNotIn("age", frame1)
+            self.save("baja-color.json", dict(color, day="2026-12-20"))
+            temp_loop.write(self.data, self.carry, TODAY, previous=[self.out/"carry.zip"], color=True)
+            for bad in [dict(credit=""), dict(lat0=0), dict(chl=packed("c8")), dict(region="main")]:
+                self.save("baja-color.json", dict(color, day="2026-12-21", **bad))
+                temp_loop.write(self.data, self.carry, TODAY, color=True)
+                self.assertEqual(self.dates("color-baja"), ["2026-12-19","2026-12-20"])
+                self.assertEqual(self.dates("color"), ["2026-12-21"])
+
     def color(self, built="2026-12-21T20:00Z", **changes):
         chl = {"now":packed("c8", b"\x42\x51\xff\x37"),"age":packed("i8", b"\x00\x01\xff\x00"),
                "days":["Dec 20","Dec 21"],"range":[-1.0,.4],"pm":True,"pmBy":"PACE",
