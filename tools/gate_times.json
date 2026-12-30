@@ -211,5 +211,6 @@
   "test_small_faults_a.py": 1,
   "test_throttle.py": 1,
   "test_warning_timing.py": 1,
-  "test_wind_waves.py": 1
+  "test_wind_waves.py": 1,
+  "test_harbor_weather.py": 1
  }}

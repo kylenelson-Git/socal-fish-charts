@@ -60,6 +60,7 @@
    "test_v230_chat.py",
    "test_safety_net.py",
    "test_throttle.py",
+   "test_harbor_weather.py",
    "test_polite_fetch.py",
    "test_user_agent.py",
    "test_wcofs_cache.py",

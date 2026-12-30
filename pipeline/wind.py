@@ -41,6 +41,7 @@ import bisect, datetime as dt, json, math, os, sys, threading, time, urllib.pars
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, wait
+from functools import lru_cache
 
 OUT = "../web/data/wind.json"
 API = "https://digital.weather.gov/xml/sample_products/browser_interface/ndfdXMLclient.php"
@@ -97,8 +98,20 @@ def fogcode(wc):
     return code
 
 
+@lru_cache(maxsize=1)
+def harbor_points():
+    try:
+        from harbor_weather import points
+        return points(dict(lat0=LAT0, lon0=LON0, nx=NX, ny=NY, res=RES))
+    except Exception:
+        return set()  # the optional report must not cost a wind chunk
+
+
 def parse(xml, pts):
-    data = ET.fromstring(xml).find("data")
+    doc = ET.fromstring(xml)
+    data = doc.find("data")
+    harbor = os.environ.get("SFC_HARBOR_WEATHER") == "1"
+    generated = doc.findtext("head/product/creation-date") if harbor else None
     if data is None: raise ValueError("no data in the NWS answer")
     lays = {}
     for tl in data.findall("time-layout"):
@@ -131,6 +144,12 @@ def parse(xml, pts):
         for wx in p.findall("weather"):
             st = lay(wx)[0]
             rec["x"] = sorted((t.timestamp(), fogcode(wc)) for t, wc in zip(st, wx.findall("weather-conditions")))
+        if generated and pts[i] in harbor_points():
+            try:
+                from harbor_weather import forecast_fields
+                rec["harbor"] = forecast_fields(p, lays, generated)
+            except (AttributeError, ValueError, TypeError, OverflowError, ImportError, OSError):
+                pass  # an unavailable optional field must not cost the wind chunk
         out[i] = rec
     return out
 
@@ -554,6 +573,12 @@ def main():
     with _write:   # (the deadline's fallback can't start once this has: it waits, and this ends the process)
         save(OUT, res)
         os.makedirs("in", exist_ok=True); save(LAST, res)
+        if os.environ.get("SFC_HARBOR_WEATHER") == "1":
+            try:
+                from harbor_weather import stage
+                stage(res, recs)
+            except Exception as exc:
+                print(f"::warning::Harbor forecast unavailable ({type(exc).__name__})")
         sea = sum(c != "!" for c in out["w"][0]); top = max(ALPHA.index(c) for s_ in out["s"] for c in s_ if c != "!")
         print(f"wind.json: {NX}x{NY} grid, {len(frames)} frames to {frames[-1]:%a %H:%M} UTC, waves at {sea} points, "
               f"strongest sustained wind {top} kn{f', Baja {FAR[4]}x{FAR[3]}, {len(far[chr(116)])} frames' if far else ', no Baja grid'}, "
