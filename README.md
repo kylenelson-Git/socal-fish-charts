@@ -185,6 +185,7 @@ web/                  the app (static files; works on any HTTPS host)
   tiles/rock/         rock (hard bottom) tiles, zoom 9–14, California's mapped waters (static; pipeline/rock.py)
   data/history.json   the last 6 days of satellite maps and breaks (every 2 hours, not committed; loaded only when a past day is opened)
   data/pastcur.json   the last days of radar currents, every third hour (every build, not committed; loaded only when a past day is opened)
+  data/daypass.json   the newest NOAA-20 satellite pass that saw enough of the chart, up to 24 hours old, or null (every build, not committed; pipeline/day_pass.py)
   terms.html          who runs the app, what it isn't, and the rules for using it
   privacy.html        what stays on the phone and what the app asks NOAA, NWS and GitHub for
   data/spots.json     public fishing spots and harbors
@@ -197,6 +198,7 @@ pipeline/             NOAA download + temperature/chlorophyll model + currents (
   big_model.py        sharp map + blend + buoy tuning, scored by hiding each buoy
   big_chl.py          chlorophyll (water color): Sentinel-3 OLCI, gaps filled from NOAA-20/21 VIIRS and Aqua MODIS
   pace.py             NASA PACE OCI water color, a fourth afternoon filler for big_chl.py (OFF unless SFC_PACE=1; needs h5py)
+  day_pass.py         today's satellite pass, a choice in the temperature days (OFF unless SFC_DAY_PASS=1; needs h5py and the NASA login pace.py uses)
   currents.py         HF-radar surface currents: newest 3 hours and 25-hour average, with speed and neighbor checks
   now.py              latest buoy readings, with range, spike, stuck-sensor and neighbor checks
   wind.py             NWS gridded forecast (NDFD) of wind, gusts, seas, rain chance and fog on a 1/8° grid, 5 days, packed one character per value
@@ -502,6 +504,7 @@ Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks 
 | Wind and waves | wind.py | digital.weather.gov (NDFD) | last good copy | the live copy |
 | Hurricanes | storms.py | www.nhc.noaa.gov | live copy | the live copy |
 | Marine zones, charts, depth, kelp (weekly or one-off) | zones.py, static_layers.py, places.py, make_base.py, usgs_depth.py, kelp.py, tools/spot_tops.py | api.weather.gov, encdirect.noaa.gov, gis.ngdc.noaa.gov | committed copy | committed copy |
+| Today's satellite pass (off: SFC_DAY_PASS) | day_pass.py | cmr.earthdata.nasa.gov (one search a build), urs and opendap.earthdata.nasa.gov (one small file for each new NOAA-20 pass, 4 to 7 a day) | 24 h from the pass itself | none: the choice is left out |
 | Past days (the Log book's fill-in, once a day) | past_days.py | none: the hourly build's copies in the Actions cache (MUR, the buoy center's readings and radar) | not used: one file a past date, kept for good | made again the next day |
 | PACE water color (off: SFC_PACE) | pace.py | cmr.earthdata.nasa.gov, urs.earthdata.nasa.gov, NASA's file store | its own granules | its own granules |
 
@@ -593,6 +596,19 @@ does, the release steps and what still asks that server: plans/leave-west-coast.
 `SFC_GOES_AWS`: GOES-West's hourly looks for the cloud gaps from NOAA's own files on Amazon (`pipeline/goes_aws.py`, called by goes.py), the parts over
 our chart only. The first build with it on sets one day beside the old source's and uses Amazon only if they agree. Test: tools/test_goes_aws.py.
 
+## Today's satellite pass (SFC_DAY_PASS)
+
+One more choice in the temperature days, such as "Today 1:40 PM": what NOAA-20 saw crossing once, hours before that day's full map is
+out. Water under cloud is striped and never filled in, and no break lines are drawn. Latest stays the map that opens first.
+
+`pipeline/day_pass.py` runs in the hourly full build. It takes the newest pass of the last 24 hours that saw at least a fifth of the
+chart's water, top-quality readings only, and checks it: the right area, 46 to 82°F, and a middle difference of 2°F or less from at
+least three buoys read near the same time. It writes `web/data/daypass.json` every time; with the switch off, nothing usable, or that
+day's full map already here, the file says `"pass": null` and the app shows no such choice. A failure never stops the build.
+
+**The switch** is the repository variable `SFC_DAY_PASS`: `1` = on, anything else = off (the default). It uses the NASA login already
+in the repository's secrets. To undo, set it to `0`: the choice leaves the app with the next full build.
+
 ## When NOAA's sharp map is gone: the blend fallback (SFC_BLEND_FALLBACK)
 
 The chart is built from NOAA's sharp 2 km map (ACSPO L3S), NASA's gap-free MUR blend and the buoys. When the sharp map doesn't
@@ -671,6 +687,7 @@ lines) and `tools/test_blend_fallback_app.py` (every label above on a phone-size
 - **Landing fish counts:** the dock totals the landings post on the Fish Reports Network (sandiegofishreports.com, socalfishreports.com). The pipeline follows each site's robots.txt, reads a page or two every couple of hours (final days are reused, not re-read), and the app links every count back to the landing's page there. Before charging for the app, ask the network (TECK.net) for permission or a data feed.
 - **Water color:** contains modified Copernicus Sentinel data (the app shows the current year); NOAA-20 and NOAA-21 VIIRS chlorophyll and NASA's Aqua MODIS chlorophyll from NOAA CoastWatch (public domain).
 - **Water color, NASA PACE (only when `SFC_PACE` is on):** NASA Ocean Biology Processing Group, PACE OCI; data from NASA's Ocean Biology DAAC (OB.DAAC). NASA open data (CC0 for NASA-led missions, free for corporate use; NASA asks to be credited as the source and not to imply its endorsement).
+- **Today's satellite pass (only when `SFC_DAY_PASS` is on):** NOAA/STAR, ACSPO VIIRS NOAA-20 L3U sea surface temperature v2.80, from NASA's Physical Oceanography DAAC (PO.DAAC).
 - **Rock near shore:** California Department of Fish and Wildlife, Predicted Nearshore Benthic Substrates of California [ds3091] (CC BY 4.0), from the California Seafloor Mapping Program.
 - **Bottom type:** NOAA Office of Coast Survey electronic charts (ENC Direct to GIS): seabed samples, charted rock areas and kelp. USGS seafloor samples: usSEABED Pacific Coast offshore surficial-sediment data release (U.S. Geological Survey Data Series 182). Kelp now: contains modified Copernicus Sentinel data (ESA), Sentinel-2 L2A read from the public copy on AWS through Element 84's Earth Search. Eelgrass: West Coast USA Eelgrass Maximum Observed Extent (Pacific Marine and Estuarine Fish Habitat Partnership and The Nature Conservancy), published by CDFW as ds2795.
 - **Map library:** Leaflet (BSD-2).
