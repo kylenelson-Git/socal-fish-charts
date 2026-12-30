@@ -11699,8 +11699,11 @@ async function historyIndex(region) {
   if (index.v !== 1 || index.region !== region || !Array.isArray(index.days) || index.days.length > 20 ||
       !Array.isArray(index.missing) || !index.missing.every(loopDate)) throw new Error('history index');
   const missing = new Set(index.missing);
-  const days = index.days.flatMap((row, i) => {
-    if (!loopDate(row?.day) || (i && row.day <= index.days[i - 1].day)) throw new Error('history day');
+  let previous = '';
+  const days = index.days.flatMap(row => {
+    if (!loopDate(row?.day)) return [];  // No reliable date to list or fetch.
+    if (row.day <= previous) throw new Error('history day');
+    previous = row.day;
     if (typeof row.file !== 'string' || !row.file.startsWith(row.day + '.') ||
         !/^\d{4}-\d\d-\d\d\.[a-f0-9]{16}\.json$/.test(row.file) ||
         !Number.isSafeInteger(row.bytes) || row.bytes < 1) {
