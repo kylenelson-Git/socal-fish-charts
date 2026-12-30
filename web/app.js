@@ -398,6 +398,7 @@ function download(name, text, type) {   // resolves true once the file is saved 
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   return Promise.resolve(true);
 }
+const trackGpx = t => `  <trk><name>${esc(t.name)}</name>${trackPieces(t.pts).map(part => `<trkseg>\n${part.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg>`).join('\n')}</trk>`;
 const gpxWrap = body => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Saltwater Dashboard" xmlns="http://www.topografix.com/GPX/1/1">\n${body}\n</gpx>\n`;
 const fileSafe = s => String(s).replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'export';
 
@@ -3330,12 +3331,19 @@ const shown = { routes: new Set() };
 // the Tracks switch (S.tracks). The newest, or the one last opened with Go, is drawn bold with its start and finish; the others thin
 const tracksL = L.layerGroup(), thinned = new WeakMap(); let trackLead = null, trackLod = 17;
 const lodNow = () => [11, 14, 17].find(z => map.getZoom() <= z) || 17;
+// Only a newly recorded point can start a piece. Old tracks keep their original lines and mileage.
+function trackPieces(pts) {
+  const pieces = []; let start = 0;
+  for (let i = 1; i < pts.length; i++) if (pts[i][4] === 'gap') { pieces.push(pts.slice(start, i)); start = i; }
+  pieces.push(start ? pts.slice(start) : pts);
+  return pieces;
+}
 const trackLine = (t, z = trackLod) => {   // only the points that could be seen at this zoom (within 2 pixels); the saved track keeps every one
-  let k = thinned.get(t); if (!k) thinned.set(t, k = {}); return k[z] || (k[z] = L.LineUtil.simplify(t.pts.map(p => map.project([p[0], p[1]], z)), 2).map(p => map.unproject(p, z))); };
+  let k = thinned.get(t); if (!k) thinned.set(t, k = {}); return k[z] || (k[z] = trackPieces(t.pts).map(part => L.LineUtil.simplify(part.map(p => map.project([p[0], p[1]], z)), 2).map(p => map.unproject(p, z)))); };
 map.on('zoomend', () => { if (tracks.length && lodNow() !== trackLod) drawTracks(); });
 function drawTracks() {
   tracksL.clearLayers(); trackLod = lodNow(); const on = tracks.filter(t => !hidden.has(t.id)), lead = on.find(t => t.id === trackLead) || on[on.length - 1];
-  const line = (l, color, weight, opacity) => tracksL.addLayer(L.polyline(l.map(t => trackLine(t)), { pane: 'trk', color, weight, opacity, interactive: false }));
+  const line = (l, color, weight, opacity) => tracksL.addLayer(L.polyline(l.flatMap(t => trackLine(t)), { pane: 'trk', color, weight, opacity, interactive: false }));
   const rest = on.filter(t => t !== lead); if (rest.length) { line(rest, '#fff', 3.6, .55); line(rest, '#ff7a1a', 1.8, .9); }   // (all in one drawing: fifty tracks move the map as easily as one)
   if (lead) { line([lead], '#fff', 6, .8); line([lead], '#ff7a1a', 3.2, 1);
     for (const [p, c] of [[lead.pts[0], '#0f8a5f'], [lead.pts[lead.pts.length - 1], '#d61f45']]) tracksL.addLayer(L.circleMarker([p[0], p[1]], { pane: 'trk', radius: 5, color: '#fff', weight: 2, fillColor: c, fillOpacity: 1, interactive: false })); }
@@ -3609,12 +3617,31 @@ function onFix(p) {
     else if (t > navLostAt || boatAhead({ t: navLostAt })) navLostAt = t;
   }
   if (c.accuracy > 60) { rec.rough = { acc: c.accuracy, up: performance.now() }; return; }
-  if (p.timestamp !== rec.stamp) { rec.stamp = p.timestamp; rec.at = now; rec.up = performance.now(); }   // (the same one handed over again is no news)
+  if (p.timestamp > 0 && p.timestamp === rec.stamp) return;   // the same measurement delivered again does not grow the track
+  const up = performance.now(), measured = p.timestamp > 0 && p.timestamp <= now ? p.timestamp : null;
+  const elapsed = rec.measured != null && measured > rec.measured ? measured - rec.measured : Math.max(now - rec.at, up - rec.up);
+  rec.stamp = p.timestamp; rec.at = now; rec.up = up; rec.measured = measured;
   const last = rec.pts[rec.pts.length - 1], tsec = Math.round((now - rec.start) / 1000); rec.lastKn = kn;
-  if (last) { const d = map.distance([last[0], last[1]], ll); if (d < 8 && tsec - last[2] < 30) return; rec.dist += d / 1852; }
-  rec.pts.push([+ll.lat.toFixed(6), +ll.lng.toFixed(6), tsec, kn != null ? +kn.toFixed(1) : null]);
+  const point = [+ll.lat.toFixed(6), +ll.lng.toFixed(6), tsec, kn != null ? +kn.toFixed(1) : null];
+  let split = false;
+  if (last) {
+    const d = map.distance([last[0], last[1]], ll), dt = (t - rec.pointTime) / 1000;
+    // Allow acceleration and both GPS accuracy radii. An unknown previous speed gives no distance limit.
+    const speed = rec.pointSpeed == null ? null : Math.max(rec.pointSpeed, kn == null ? 0 : c.speed);
+    split = elapsed > 120000 || (dt > 0 && speed != null && d > speed * dt + rec.pointAcc + c.accuracy);
+    if (split) point.push('gap');
+    else { if (d < 8 && tsec - last[2] < 30) return; rec.dist += d / 1852; }
+  }
+  rec.pointTime = t; rec.pointSpeed = kn == null ? null : c.speed; rec.pointAcc = c.accuracy;
+  rec.pts.push(point);
   if (!behind) lastFix = { ll, t };   // the track can trail Go To without rewinding the shared position
-  rec.line.addLatLng(ll); rec.casing.addLatLng(ll);
+  for (const line of [rec.line, rec.casing]) {
+    if (split) {
+      const parts = line.getLatLngs();
+      line.setLatLngs([...(rec.segmented ? parts : [parts]), [ll]]);
+    } else line.addLatLng(ll, rec.segmented ? line.getLatLngs().at(-1) : undefined);
+  }
+  if (split) rec.segmented = true;
   recSave(rec);
   trackUI();
 }
@@ -3749,7 +3776,7 @@ $('#p-marks').addEventListener('click', e => {
     if (go ? was : true) if (!trackHide([trk.id], !go)) toast('⚠️ Hidden for now only: this phone’s storage for the app is full.', 6000);
     drawSaved(); renderMine(); if (go) { fitTo(trk.pts.map(p => [p[0], p[1]])); sheet(false); } }
   if (trk && ds.tgpx) { const t = trk;
-    download(`${fileSafe(t.name)}.gpx`, gpxWrap(`  <trk><name>${esc(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`), 'application/gpx+xml'); }
+    download(`${fileSafe(t.name)}.gpx`, gpxWrap(trackGpx(t)), 'application/gpx+xml'); }
   if (trk && ds.tdel) { const was = hidden.has(trk.id), redo = () => { gone.delete(trk.id); if (was) trackHide([trk.id], true); trackIn(trk); drawSaved(); renderMine(); }; tracks.splice(tracks.indexOf(trk), 1); drawSaved(); renderMine();
     trackDrop(trk).then(() => said('track', trk.id, 'delete'), () => { if (!gone.has(trk.id)) return; redo(); tracksPut([trk]); toast(`⚠️ Couldn’t delete ${trk.name}. Close the app, open it again and try once more.`, 7000); });
     toastUndo(`Deleted ${trk.name}`, async () => { redo(); if (await tracksPut([trk], { act: 'restore' })) toast(`${trk.name} is back`); }); }
@@ -3772,7 +3799,7 @@ function plotterFile(kind) {
   return gpxWrap([   // GPX wants waypoints, then routes, then tracks
     ...marks.map(m => `  <wpt lat="${m.lat}" lon="${m.lon}"><time>${m.t}</time><name>${esc(m.name)}</name>${markDesc(m) ? `<desc>${esc(markDesc(m))}</desc>` : ''}<sym>${SYM[m.type] || SYM.pin}</sym><type>${esc((TYPES[m.type] || TYPES.pin)[1])}</type></wpt>`),
     ...routes.map(r => `  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`),
-    ...tracks.map(t => `  <trk><name>${esc(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`),
+    ...tracks.map(t => trackGpx(t)),
   ].join('\n'));
 }
 function plotterUI() {
@@ -15595,7 +15622,7 @@ if (window.sfcT) window.sfcT.lr = { baitWhen, baitAsof: b => baitAsof(b).txt, is
 if (window.sfcT) window.sfcT.as = { read: (k, c, pic) => { asRead.set(k, c); asPics.set(k, pic); }, done: () => { asEnd = null; }, put: asPut, mark: m => { marks.push(m); keep('marks', marks); drawMarks(); } };   // tools/test_spot_names.py
 if (window.sfcT) window.sfcT.v036 = { cutLog: () => DB.cut(), presetFish: () => ({ ...PRESET_SP }), edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(posOf(e), 'edit', e); }, failLog: v => { logFailed = !!v; },
   windRange, windAlert: () => harborWindAlert(), upcoast };
-if (window.sfcT) window.sfcT.trk = { ready: () => tracksOpen, cut: () => TDB.cut(), db: TDB, drawn: () => tracks.map(t => trackLine(t, 17).length), time: () => { for (const t of tracks) thinned.delete(t); const t0 = performance.now(); drawTracks(); return Math.round(performance.now() - t0); } };   // tools/test_track_lines.py
+if (window.sfcT) window.sfcT.trk = { ready: () => tracksOpen, cut: () => TDB.cut(), db: TDB, drawn: () => tracks.map(t => trackLine(t, 17).reduce((n, part) => n + part.length, 0)), time: () => { for (const t of tracks) thinned.delete(t); const t0 = performance.now(); drawTracks(); return Math.round(performance.now() - t0); } };   // tools/test_track_lines.py
 if (window.sfcT) window.sfcT.labels = { fit: fitLabels, time: () => { fitLabels(); return Math.round(labMs); }, areas: () => (S.mpa && MPAS && S.mode !== 'wind' ? MPAS.areas.map(a => a.rings) : []), ports: () => LAND.ports.filter(p => landDays(p.id).length), towns: () => PLACES.towns, temps: () => D.buoys.filter(b => b.f24 != null).map(b => [b.lat, b.lon]),
   held: () => labDown, route: () => rpts.map(p => [p.lat, p.lng]),
   lines: () => { const z = map.getZoom(), off = brkAll.filter(l => !brkShows(l, z)), d = fm.getLayers().find(l => l.options.color === '#13283f'); return { all: brkAll.length, shown: brkAll.length - off.length, biggestHidden: Math.max(0, ...off.filter(l => l.max >= brkFrom(z)).map(linePx)), depth: d ? d.options.opacity : null }; } };
