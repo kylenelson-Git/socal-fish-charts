@@ -27,3 +27,40 @@ trial on GitHub, one run as it is and one with a failing file and a left-out fil
 **Trials (Dec 25, 2026, the same workflow under another name).** All 133 files on five machines: green in 16 min 7 s from start to end (run
 51853440539; the slowest machine's tests 15 min). A file made to fail: red, naming it (51851753569). Its failed jobs alone run again: red, the
 other parts were from the first attempt. A file left out of one answer: red, "never ran" (51852047197).
+
+# No repeat run on main, and two branches at once: the requirement (Dec 29, 2026)
+
+**Job.** Kyle, Dec 28: "Yes, drop middle run". Kyle, Dec 29, on the card "Let GitHub test two branches at once, on eight machines?":
+"Yes, build it and show me first". Measured Dec 29: a Tests run takes 31 to 39 minutes; of the 378 minutes the one queue was busy, 138 went to
+running main again after a merge on files the branch had just passed, and 9 runs in two days were cancelled by another branch's start.
+
+**What changes, in `tests.yml` only.** `daily.yml` stays byte for byte: the publishing step keeps its whole gate on the compressed code.
+
+**Part 1, no repeat run. It must**
+1. still start by hand on any branch, and then always run every part;
+2. on a push to main, run every part as today UNLESS all of this is proven: the pushed commit is a merge; its files are exactly the files of
+   the merged branch's newest commit (same git tree, so that commit already held everything main had); and GitHub lists a finished, green
+   Tests run, started by hand, for that exact commit. Then the parts are skipped and the run says which earlier run stands for it;
+3. run the parts whenever the answer can't be had: no second parent, different files, no such run, a run that failed, was cancelled or was
+   itself a push run, GitHub not answering, a wrong or missing token, an error in the script. Doubt always means: test;
+4. keep what only this run checks: seven checks in `test_pipeline_fixes.py` skip themselves on the compressed code, so the publishing step
+   never makes them. They were made on the branch's run, on the same files.
+
+**Part 2, two branches at once, seven machines. It must**
+5. give every branch (and main) a queue of its own: a new start cancels only an older run of the same branch;
+6. share the list between seven machines. Why seven: GitHub's free plan runs 20 machines at once and a publish uses 6 (five parts and the
+   build), so two branch runs and a publish are exactly 20. Eight would make 22, and the gain over seven is about a minute and a half,
+   because `test_map_bars.py` alone takes 20 minutes;
+7. change nothing in what runs: every rule of the Dec 25 requirement above holds for seven parts as for five.
+
+**Part 3, `tools/gate_times.json`** gets the times of four green runs of Dec 29 (the slowest each), because 81 of 215 files had none and the
+machines came out uneven (21 to 35 minutes). It only balances; rule 5 of Dec 25 holds.
+
+**How it's tested.** `tools/test_safety_net.py`: the workflow file word for word; the script that answers rule 2 on small made-up
+repositories with a made-up GitHub answer, every case of rule 3 seen answering "test"; the real list in seven parts. Then, once the queue is
+free, one run started by hand on the branch (seven machines, green) and one beside another branch's run (neither cancels the other).
+The skip in rule 2 can only be seen on main, at the first merge after this one.
+
+**Out of scope.** `daily.yml`, the publishing step, how long single files take, splitting `test_map_bars.py`.
+
+**Way back.** Revert the commits: `tests.yml` is as on Dec 25 again.
