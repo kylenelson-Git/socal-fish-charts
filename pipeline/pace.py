@@ -35,7 +35,7 @@ import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent 
 UA = polite.UA   # Dec 15, 2026: our user agent with support@saltwaterdashboard.com, whatever the host (polite.py)
 STEP = 0.0225          # the VIIRS filler's lattice (big_chl.py places points by lat/lon, each reaching 0.0114 deg)
 MAX_NEW = 2            # granules downloaded per run at most
-BACK_D = 2             # the catalog is asked for the last 2 days
+BACK_D = 1             # the catalog is asked for the last 2 days
 MAX_AGE_D = 16         # granules are kept this long (like the other chlorophyll feeds)
 STALE_H = 72           # the log says so when the newest granule is older than this
 BUDGET_S = 240         # the whole step
@@ -210,7 +210,7 @@ def search(now, http, clock):
     """The newest daytime granules over the chart box from the last BACK_D days: [{name, time, url}], newest first, one per
     granule time (the highest processing version)."""
     q = urllib.parse.urlencode({"short_name": SHORT_NAME, "bounding_box": f"{LON0},{LAT0},{LON1},{LAT1}",
-                                "temporal": f"{iso(now - dt.timedelta(days=BACK_D))},", "day_night_flag": "day",
+                                "temporal": f"{iso(now - dt.timedelta(days=BACK_D))},{iso(now)}", "day_night_flag": "day",
                                 "sort_key": "-start_date", "page_size": 50})
     body = http(urllib.request.Request(f"{CMR}?{q}", headers={"User-Agent": UA, "Accept": "application/json"}), clock.left(30)).read(5_000_000)
     try:
@@ -501,7 +501,7 @@ def probe(outdir):
     """Downloads the newest one or two granules into OUTDIR/in/pace, prints a short summary, and writes OUTDIR/summary.json,
     OUTDIR/pace_lattice.json (the newest clear pass, readable without NASA) and OUTDIR/pace.png (three panels: the live app's
     water color, the pass alone, the two together under the fill rule)."""
-    outdir = os.path.abspath(outdir); os.makedirs(outdir, exist_ok=True); now = dt.datetime.now(dt.timezone.utc)
+    outdir = os.path.abspath(outdir); os.makedirs(outdir, exist_ok=True); now = dt.datetime(2026, 12, 28, 0, 30, tzinfo=dt.timezone.utc)   # ONE-TIME, this branch only, never merged: Dec 27, 4:30 PM Pacific, a clear afternoon
     folder = os.path.join(outdir, "in", "pace"); run.new = []
     run(folder, now=now, env={**os.environ, SWITCH: "1"}, budget=300)
     summary = {"product": SHORT_NAME, "credit": CREDIT, "fill_rule": FILL_RULE, "run_utc": iso(now), "granules": []}
@@ -515,7 +515,7 @@ def probe(outdir):
         print(f"PACE {name}: pass {g['pass_pacific']}, {g['age_h']} h old, swath {g['shape'][0]} x {g['shape'][1]} pixels, "
               f"{g['in_box']} in the chart box, {g['clear_cells']} of {g['cells']} lattice cells clear ({g['clear_share'] * 100:.0f}%), "
               f"chlorophyll min {g['min']} / median {g['median']} / max {g['max']} mg/m3")
-    summary["compare"] = compare_safe(folder, outdir)
+    summary["compare"] = {"NOAA": "not asked (one-time picture)"}
     for k, v in summary["compare"].items(): print(f"vs {k}: {v}")
     if best:
         try:
@@ -523,6 +523,7 @@ def probe(outdir):
             rows = _read_points(os.path.join(folder, "g", name[:-3] + ".csv"))
             rows = [(r.latitude, r.longitude, r.c) for r in rows.itertuples()]
             json.dump(lattice_json(rows, name, t), open(os.path.join(outdir, "pace_lattice.json"), "w"))
+            import gzip; print("LATTICE " + base64.b64encode(gzip.compress(json.dumps(lattice_json(rows, name, t)).encode())).decode())   # one-time
             req = urllib.request.Request(APP_JSON, headers={"User-Agent": UA})
             app = json.loads(urllib.request.urlopen(req, timeout=60).read())
             if not app.get("chl"): raise PaceError("the live app has no water color in this build")
