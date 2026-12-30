@@ -48,6 +48,13 @@ def serve(route):
         js, _ = file.read_text().rsplit('})();', 1)
         js += """
         ;window.historyTrial = {
+          compare: () => { CFG.dayChange = true; shelfUI(); },
+          difference: lng => changeReading({lat:33,lng}).label,
+          details: lng => rdNums({lat:33,lng}, null),
+          checkPaint: () => {
+            const c = {x:44,y:103,z:8}, tile = changeLook({},c);
+            return tile.v.some(v => v > .09 && v < .11) && tile.cloud.some(Boolean);
+          },
           enableRow: () => { CFG.twentyDays = true; },
           unpacked: () => HIST.days.filter(d => d.f).length,
           currents: on => { setCurrents({grids:[]}); S.cur = on ? 'now' : 'off'; },
@@ -169,6 +176,97 @@ def two_asks(browser):   # the page with two asks for the first chart out, and e
     page.wait_for_timeout(500)
     assert len(held) == 2, len(held)
     return page, held, days
+
+
+def compare_maps(browser, width, height, night):
+    page = browser.new_page(viewport={"width": width, "height": height}, service_workers="block",
+                            timezone_id="America/Los_Angeles", has_touch=True, is_mobile=True)
+    page.set_default_timeout(6500)
+    errors, files, days, held = [], {}, [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.clock.set_fixed_time(DAY)
+    page.route("**/*", serve)
+    for d, code in [(18, 128), (19, 126), (20, 122), (21, 117), (22, 123), (23, 123), (24, 124)]:
+        day = f"2026-12-{d:02}"
+        frame = dict(v=1, region="main", day=day, grid=chart()["grid"], temp=packed("t16", code),
+                     brk=[], clear=74, note="Invented temperatures")
+        if d != 19:
+            frame["seen"] = base64.b64encode(bytes([255, 255 if d != 23 else 251, 255, 128])).decode()
+        if d == 20:
+            frame["seen"] = "AA=="
+        raw = json.dumps(frame).encode()
+        name = f"{day}.{hashlib.sha256(raw).hexdigest()[:16]}.json"
+        days.append(dict(day=day, file=name, bytes=len(raw)))
+        files[name] = raw
+
+    def answer(route):
+        name = urlsplit(route.request.url).path.split("/")[-1]
+        if name == "index.json":
+            return route.fulfill(json=dict(v=1, region="main", days=days, missing=[]))
+        if name.startswith("2026-12-18"):
+            held.append(route)
+            return
+        route.fulfill(body=files[name], content_type="application/json")
+
+    page.route("**/data/temp-loop/**", answer)
+    page.add_init_script("""
+        Object.defineProperty(navigator, "onLine", {get: () => !window.noSignal});
+        for (const [k,v] of Object.entries({test:1,portSet:1,tipsSeen:1,ver:"9.9.9",
+          state:{mode:'temps',ov:'temp',cur:'off',port:0,screen:'SCREEN'}})) localStorage.setItem('sfc.'+k, JSON.stringify(v));
+    """.replace("SCREEN", "night" if night else "day"))
+    page.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
+    page.locator('body[data-ready="1"]').wait_for()
+    page.evaluate("document.querySelector('#mapTile').click()")
+    page.evaluate("historyTrial.enableRow(); historyTrial.shelf('temps')")
+    start = page.locator('[data-compare=start]')
+    assert start.count() == 0
+    page.evaluate("historyTrial.compare()")
+    start.tap()
+    page.wait_for_selector(".changeKey")
+    assert 'Dec 23 → Dec 24' in page.locator('.changeKey').inner_text()
+    assert page.evaluate("historyTrial.difference(-118)") == "0.1°F warmer"  # 64.68 to 64.84
+    assert page.evaluate("historyTrial.difference(-117.5)") == "No comparison here"
+    assert "Not seen" in page.evaluate("historyTrial.details(-117.5)")
+    assert "64.8°F" in page.evaluate("historyTrial.details(-117.5)")
+    assert page.evaluate("historyTrial.checkPaint()")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator('[data-side="0"]').tap()
+
+    def select(day):
+        page.locator(f'[data-day="2026-12-{day}"]').tap()
+
+    page.evaluate("window.noSignal=true")
+    select(22)
+    page.locator("#wbShelf [role=status]").filter(has_text="saved").wait_for()
+    page.evaluate("window.noSignal=false")
+    for d in (19, 20):
+        select(d)
+        page.locator("#wbShelf [role=status]").filter(has_text="no observation record").wait_for()
+        assert page.evaluate("historyTrial.difference(-118)") == "0.1°F warmer"
+    select(24)
+    assert 'earlier' in page.evaluate("historyTrial.sample().note")
+    select(21)
+    page.locator(".changeKey").filter(has_text="Dec 21 → Dec 24").wait_for()
+    assert page.evaluate("historyTrial.difference(-118)") == "1.1°F warmer"
+    page.locator('[data-side="1"]').tap()
+    select(22)
+    page.locator(".changeKey").filter(has_text="Dec 21 → Dec 22").wait_for()
+    assert page.evaluate("historyTrial.difference(-118)") == "1.0°F warmer"
+    page.locator('[data-compare=exit]').tap()
+    assert page.locator('.changeKey').count() == 0
+    assert page.evaluate("historyTrial.sample().day") is None
+    start.tap()
+    page.wait_for_selector(".changeKey")
+    page.locator('[data-side="0"]').tap()
+    select(18)
+    page.locator("#wbShelf [role=status]").filter(has_text="Reading").wait_for()
+    page.evaluate("historyTrial.panel(true)")
+    held[0].fulfill(body=files[days[0]['file']])
+    page.wait_for_timeout(200)
+    assert page.evaluate("historyTrial.sample().day") is None and page.locator('.changeKey').count() == 0
+    assert not errors, errors
+    print('Observed temperature comparison passed', width, height, flush=True)
+    page.close()
 
 
 def day_row(browser, width, height, night):
@@ -717,6 +815,8 @@ def main():
         baja_replace(browser)
         temperature_colors(browser, 390, 844)
         temperature_colors(browser, 320, 568)
+        compare_maps(browser, 390, 844, False)
+        compare_maps(browser, 320, 568, True)
         day_row(browser, 390, 844, False)
         day_row(browser, 320, 568, True)
         for kind in ('loaded', 'failed', 'malformed', 'waiting for selection'):

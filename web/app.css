@@ -1518,3 +1518,13 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
   #tempColors .colorStep { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
   #tempColors output { grid-column: 1/-1; grid-row: 1; text-align: center; }
 }
+
+#wbShelf .changePair { display: grid; align-items: center; gap: 7px; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); }
+#wbShelf .changePair button { height: auto; min-height: 48px; padding: 4px; }
+#wbShelf .changePair button.on, #wbShelf:has(.changePair) .dayRow button.on { color: #101820; background: #e1a44a; }
+#wbShelf:has(.changePair) .dayRow button[data-other] { outline: 2px solid var(--ink); outline-offset: -4px; }
+#views #legend.mini > .changeKey { display: block; }
+#legend .changeKey { font-size: 13px; line-height: 1.35; padding-block: 5px; }
+#legend .changeKey .ends { gap: 3px 8px; flex-wrap: wrap; }
+#legend .changeKey .cld { margin-top: 3px; }
+.changeRead { font-size: 14px; line-height: 1.45; font-variant-numeric: tabular-nums; }
