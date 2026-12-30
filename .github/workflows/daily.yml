@@ -326,7 +326,9 @@ jobs:
           SFC_PASS_ROW: "1"
           EARTHDATA_USERNAME: ${{ vars.SFC_DAY_PASS == '1' && secrets.EARTHDATA_USERNAME || '' }}
           EARTHDATA_PASSWORD: ${{ vars.SFC_DAY_PASS == '1' && secrets.EARTHDATA_PASSWORD || '' }}
-        run: timeout 180 python3 day_pass.py || echo "::warning::No same-day pass this run"
+        run: |
+          timeout 180 python3 day_pass.py || echo "::warning::No same-day pass this run"
+          [ "$SFC_DAY_PASS" != 1 ] || SFC_BAJA_PASS=1 timeout -k 10s 180s python3 day_pass.py --region baja || echo "::warning::No Baja pass this run"   # by the same switch; after baja.py, whose newest day it reads
       - name: Buoy readings only (the outside data timer's quick lane)
         if: env.SFC_LANE == 'quick'
         working-directory: pipeline
