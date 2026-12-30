@@ -76,11 +76,15 @@ async def pick_other(ctx):
     await sim.until(p, "document.body.dataset.ready === '1' && sfcT.wx.at > 0")
     await sim.until(p, "document.querySelector('#portBtn .hpn').textContent === 'Mission Bay'")
     await p.locator(PLAN).click(timeout=5000)
-    await sim.until(p, "/Gale warning/i.test(document.querySelector('#hpage [data-card=warn]')?.innerText)")
-    text = await p.locator(WARN).inner_text()
+    await sim.until(p, "sfcT.home.cur === 'plan'")
+    warn = p.locator(WARN)
+    await warn.wait_for(state="visible", timeout=5000)
+    await sim.until(p, "/Gale warning/i.test(document.querySelector('#hpage [data-card=warn] .hclab')?.innerText)")
+    text = await warn.inner_text()
+    zones = await p.evaluate("sfcT.wx.portZones()")
     sim.check("Mission Bay gale is still visible after the chart arrives",
-              await p.locator(WARN).is_visible() and "No marine warnings" not in text
-              and await p.evaluate("sfcT.wx.portZones()[0] === 'PZZ740'"), text)
+              await warn.is_visible() and "gale warning" in text.lower() and "No marine warnings" not in text
+              and zones[0] == "PZZ740", (zones, text))
 
 
 async def finger_down(ctx):
