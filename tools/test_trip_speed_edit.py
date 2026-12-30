@@ -116,7 +116,7 @@ SNAP = r"""labels=>{
 
 async def scenario(ctx, files, case, now):
     future = case in ("tomorrow", "before")
-    race = future or case in ("cross", "expired", "normal")
+    race = future or case in ("cross", "expired", "normal", "overlap", "small")
     held, release, answered = asyncio.Event(), asyncio.Event(), asyncio.Event()
     armed = False
     served, errors = set(), []
@@ -126,7 +126,7 @@ async def scenario(ctx, files, case, now):
             "data/storms.json": dict(storms=[], built=fresh, asof=fresh),
             "data/kelp.json": dict(v=1, z=14, tiles=[]), "data/structure.json": {"items":[]},
             "data/pipes.json": {"pipes":[]}}
-    if case == "overnight":
+    if case in ("overnight", "overlap", "small"):
         data["data/grounds.json"] = dict(GROUNDS, known=[dict(GROUNDS["known"][0], lat=33.30)])
     if future:
         # A 24 nm stop makes a pre-dawn suggested start distinguishable from midnight.
@@ -192,7 +192,7 @@ async def scenario(ctx, files, case, now):
     original = await snapshot()
     card = original["card"]
     assert original["share"] == "enabled" and card["day"] == SAT and card["stops"] == [STOP], original
-    if case in ("overnight", "sunset"):
+    if case in ("overnight", "overlap", "small", "sunset"):
         async def edit(selector, value):
             stamp = await pg.evaluate("sfcT.plan.stamp()")
             await pg.fill(selector, value)
@@ -210,7 +210,22 @@ async def scenario(ctx, files, case, now):
         else:
             # Moving departure earlier than 4 AM must not remove Sunday from the alert window.
             assert card["times"][-1] == "Sun 4:00 AM" and card["notices"] == [1,1,0], card
-            changed = await edit("#planSpeed", "6")
+            if case in ("overlap", "small"):
+                # A regular rebuild is waiting for a missing layer when the speed changes.
+                armed = True
+                try:
+                    await pg.tap("#planSmall" if case == "small" else "#planGo")
+                    await asyncio.wait_for(held.wait(), 8)
+                    stamp = await pg.evaluate("sfcT.plan.stamp()")
+                    await pg.fill("#planSpeed", "6")
+                    await pg.locator("#planSpeed").blur()
+                    await pg.wait_for_function("()=>sfcT.S.speed===6")
+                finally:
+                    release.set()
+                await pg.wait_for_function("r=>sfcT.plan.stamp()>r && !!sfcT.plan.last()", arg=stamp)
+                changed = (await snapshot())["card"]
+            else:
+                changed = await edit("#planSpeed", "6")
             assert changed["times"][0].startswith("3:") and changed["times"][-1] == "Sun 4:00 AM", changed
             assert changed["notices"] == [1,1,0] and all(a[1] for a in changed["alerts"]), changed
             stamp = await pg.evaluate("sfcT.plan.stamp()")
@@ -320,9 +335,9 @@ async def main():
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"])
         try:
             for case in ("tomorrow", "before", "number", "cross", "normal", "expired", "slider", "slower", "faster", "settings",
-                         "overnight", "sunset"):
+                         "overnight", "overlap", "small", "sunset"):
                 future = case in ("tomorrow", "before")
-                now = pt(11,22) if future or case == "overnight" else pt(12,22)
+                now = pt(11,22) if future or case in ("overnight", "overlap", "small") else pt(12,22)
                 seed = storage(now, pt(12,0), EARLY) if future else storage(now, pt(13,4))
                 ctx = await browser.new_context(storage_state=seed, offline=True,
                     service_workers="block", accept_downloads=False, has_touch=True, is_mobile=True,
