@@ -940,7 +940,18 @@ async function openColorShelf() {
     if (southColor && !colorFrame && colorIndex.length) {
       const row = colorIndex.at(-1);
       if (latestSouth?.file !== row.file) {
-        const newest = await readColorDay(row);
+        // A failed frame does not invalidate the checked list of dates.
+        let newest;
+        try { newest = await readColorDay(row); }
+        catch {
+          if (job !== colorJob) return;
+          row.saved = false;
+          latestSouth = null;
+          drawColorDay(null);
+          colorMessage = 'Couldn’t load '+lab(row.day)+'. Try another day.';
+          colorShelf();
+          return job;
+        }
         if (job !== colorJob) return;
         latestSouth = newest;
         drawColorDay(null);
@@ -14028,7 +14039,7 @@ function daysDrop() { resetColor(); if (playT) { clearInterval(playT); playT = n
 function shelfAgain() { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
 function chartDraw(a, keepPass) {
   setChart(a); D = a; creditWater(); copyYears(); temp = withBaja(chartTemp(D));
-  chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); if (ovBack && S.ov === 'temp') S.ov = 'chl'; ovBack = false; } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
+  chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); if (ovBack && S.ov === 'temp') S.ov = 'chl'; ovBack = false; } else if (S.ov === 'chl' && !onSouthColorMap()) S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
   if (keepPass && passNow()) {
     NOWD = { temp, brk: D.brk, iso: D.iso };
     dayIdx = PASS_K; temp = PASS.f; D.brk = []; D.iso = []; creditWater();

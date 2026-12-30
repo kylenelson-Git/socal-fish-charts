@@ -232,7 +232,7 @@ def check(browser, files, width, height, enabled=True):
     ctx.close()
 
 
-def baja(browser, width, height):
+def baja(browser, width, height, fault=None):
     """The south has dated estimates, no per-pixel observation dates."""
     ctx = browser.new_context(viewport=dict(width=width, height=height), device_scale_factor=2,
                               is_mobile=True, has_touch=True, reduced_motion='reduce',
@@ -253,6 +253,7 @@ def baja(browser, width, height):
         for key in ('colorRange', 'colorDays', 'bajaColorDays'):
             js = re.sub(key+r':\s*(?:false|!1)', key+':true', js, count=1)
         js = js.rsplit('})();',1)[0] + """;window.chlTest = {
+          refresh:()=>chartDraw({...D,chl:null},false),
           read:(lat,lng)=>rdColorOf({lat,lng}), range:chlBounds, shelf, set:setChlRange};})();"""
         route.fulfill(body=js, content_type='application/javascript')
     page.route('**/app.js', enable)
@@ -279,7 +280,9 @@ def baja(browser, width, height):
     def serve(r):
         name = r.request.url.split('/')[-1]
         calls.append(name)
-        if name.startswith('2026-12-06'):
+        if fault=='missing' and name.startswith('2026-12-10'):
+            r.fulfill(status=503)
+        elif name.startswith('2026-12-06'):
             held.append((r, files[name]))
         else:
             r.fulfill(body=files[name], content_type='application/json')
@@ -290,14 +293,40 @@ def baja(browser, width, height):
     page.wait_for_selector('body[data-ready="1"]',timeout=45000)
     page.evaluate("document.querySelector('#mapTile').click()")
     assert not calls, calls
+    if fault=='missing':
+        row = days[-2]
+        page.evaluate("""async ([url,raw])=>{
+          const c=await caches.open("color-example");
+          await c.put(url,new Response(raw));
+        }""", [BASE+'data/temp-loop/color-baja/'+row['file'],files[row['file']].decode()])
     page.evaluate('void sfcT.map.setView([27.55,-115.5],8,{animate:false})')
     stamp = page.locator('#stamp')
+    if fault=='missing':
+        page.evaluate("chlTest.shelf('temps')")
+        shelf=page.locator('#wbShelf')
+        shelf.locator('[role=status]').filter(has_not_text="Loading").wait_for(timeout=8000)
+        assert shelf.locator('[data-color-day]').count()==7, shelf.inner_text()
+        assert 'Dec 10' in shelf.locator('[role=status]').inner_text()
+        assert not shelf.locator('[data-color-day].on').count()
+        shelf.locator('[data-color-day="2026-12-09"]').tap()
+        stamp.filter(has_text="Dec 9").wait_for(timeout=5000)
+        assert 'estimate' in stamp.inner_text() and not errors, errors
+        ctx.close()
+        print('PASS earlier saved estimate after latest failed',width,flush=True)
+        return
     stamp.filter(has_text="Dec 10").wait_for()
     assert 'estimate' in stamp.inner_text().lower(), stamp.inner_text()
     assert page.evaluate('sfcT.colorReading(27.4791666667,-115.5208333333)') is None
     assert 'mg/m³' not in page.evaluate('chlTest.read(27.4791666667,-115.5208333333)')
     before = page.evaluate('chlTest.read(27.55,-115.5)')
     assert 'estimate' in before and 'Dec 10' in before and 'seen' not in before, before
+    if fault=='refresh':
+        page.evaluate("chlTest.refresh()")
+        assert 'estimate' in stamp.inner_text().lower() and 'Dec 10' in stamp.inner_text(),stamp.inner_text()
+        assert page.evaluate('chlTest.read(27.55,-115.5)')==before and not errors,errors
+        ctx.close()
+        print('PASS northern refresh without color',width,flush=True)
+        return
     page.evaluate("chlTest.set([.05,.5]);chlTest.shelf('temps')")
     shelf = page.locator('#wbShelf')
     def pick(n):
@@ -344,4 +373,6 @@ if __name__ == '__main__':
         check(b, files, 320, 568)
         baja(b,390,844)
         baja(b,320,568)
+        baja(b,390,844,'missing')
+        baja(b,320,568,'refresh')
         b.close()
