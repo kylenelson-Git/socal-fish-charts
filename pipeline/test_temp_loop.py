@@ -81,6 +81,128 @@ class TemperatureLoopTest(unittest.TestCase):
         finally:
             os.umask(old)
 
+    def color(self, built="2026-12-21T20:00Z", **changes):
+        chl = {"now":packed("c8", b"\x42\x51\xff\x37"),"age":packed("i8", b"\x00\x01\xff\x00"),
+               "days":["Dec 20","Dec 21"],"range":[-1.0,.4],"pm":True,"pmBy":"PACE",
+               "est":[None,"PACE"],"s3":False,"cbrk":BREAKS,
+               "pass":{"t":"2026-12-21T19:55Z","pct":40}}
+        chl.update(changes)
+        self.save("app.json",dict(v=1,grid=GRID,built=built,chl=chl))
+        return chl
+
+    def test_color_off_then_records_one_published_composite(self):
+        chl = self.color()
+        self.run_writer()
+        self.assertFalse((self.out/"color").exists())
+        temp_loop.write(self.data,self.carry,TODAY,color=True)
+        self.assertEqual(self.dates("color"),["2026-12-21"])
+        row = self.index("color")["days"][0]
+        obj = json.loads(self.day_file(row,"color").read_bytes())
+        self.assertEqual(obj["chl"],chl)
+        self.assertEqual(obj["grid"],GRID)
+        self.assertEqual(obj["region"],"color")
+        if os.name == "posix":
+            self.assertEqual(self.day_file(row,"color").stat().st_mode & 0o777, 0o644)
+        self.assertEqual(self.index("main")["days"],[])
+
+    def test_restored_color_pass_cannot_follow_source_build(self):
+        self.color()
+        temp_loop.write(self.data, self.carry, TODAY, color=True)
+        index = self.index("color")
+        index["days"][0]["sourceBuilt"] = "2026-12-21T19:54:00+00:00"
+        (self.carry / "color/index.json").write_text(json.dumps(index))
+        (self.data / "app.json").unlink()
+        temp_loop.write(self.data, self.carry, TODAY, color=True)
+        self.assertEqual(self.dates("color"), [])
+        self.assertEqual(self.index("color")["missing"], ["2026-12-21"])
+        self.color()
+        temp_loop.write(self.data, self.carry, TODAY, color=True)
+        self.assertEqual(self.dates("color"), ["2026-12-21"])
+
+    def test_duplicate_repair_cannot_undo_a_color_correction(self):
+        self.color()
+        temp_loop.write(self.data, self.carry, TODAY, color=True)
+        old = self.index("color")["days"][0]
+        raw = self.day_file(old, "color").read_bytes()
+        self.color(built="2026-12-21T21:00Z", now=packed("c8", bytes([10, 20, 255, 30])))
+        temp_loop.write(self.data, self.carry, TODAY, color=True)
+        index = self.index("color")
+        newest = index["days"][0]
+        index["repair"] = [old]
+        (self.carry / "color/index.json").write_text(json.dumps(index))
+        self.day_file(old, "color", self.carry).write_bytes(raw)
+        (self.data / "app.json").unlink()
+        temp_loop.write(self.data, self.carry, TODAY, color=True)
+        self.assertEqual(self.index("color")["days"], [newest])
+        # If only the older file exists, never silently downgrade.
+        index["days"], index["repair"] = [old], [newest]
+        (self.carry / "color/index.json").write_text(json.dumps(index))
+        self.day_file(old, "color", self.carry).write_bytes(raw)
+        self.day_file(newest, "color", self.carry).unlink()
+        temp_loop.write(self.data, self.carry, TODAY, color=True)
+        self.assertEqual(self.dates("color"), [])
+        self.assertEqual(self.index("color")["repair"], [newest])
+
+    def test_approved_enabled_command_publishes_color_without_an_extra_flag(self):
+        now = datetime.now(timezone.utc)
+        today = temp_loop.pacific_day(now)
+        labels = [f"{d:%b} {d.day}" for d in (today - timedelta(days=1), today)]
+        self.color(built=now.isoformat(), days=labels, **{"pass": None})
+        subprocess.run([sys.executable, temp_loop.__file__, "--data", str(self.data),
+                        "--carry", str(self.carry), "--enable"], check=True)
+        self.assertEqual(self.dates("color"), [str(today)])
+        with ZipFile(self.out / "carry.zip") as archive:
+            self.assertEqual(json.loads(archive.read("color/index.json")), self.index("color"))
+
+    def test_color_flag_alone_never_enables_build(self):
+        self.color()
+        subprocess.run([sys.executable,temp_loop.__file__,"--data",str(self.data),
+                        "--carry",str(self.carry),"--color"],check=True)
+        self.assertFalse(self.out.exists())
+        self.assertFalse(self.carry.exists())
+
+    def test_color_grid_and_source_day_fail_closed(self):
+        for changes in [dict(now=packed('t8')),dict(age=packed('i8',b'\x00\x02\xff\x00')),
+                        dict(age=packed('i8',b'\xff'*4)),dict(age='i8:bad'),
+                        dict(days=['Dec 20','Dec 22']),dict(days=['Dec 21','Dec 20']),
+                        dict(days=['Dec 20','Feb 30']),dict(est=['foo']),
+                        dict(cbrk=[['bad']]),dict(now='c8:AA=='),dict(range=[1,-1]),
+                        {'pass':dict(t="2026-12-22T02:00Z",pct=10)}]:
+            with self.subTest(changes=changes):
+                self.color(**changes)
+                temp_loop.write(self.data,self.carry,TODAY,color=True)
+                self.assertFalse(self.dates('color'))
+
+    def test_color_retention_year_boundary_two_copies_and_repair(self):
+        end = date(2027,1,4)
+        for n in range(23,-1,-1):
+            d = end-timedelta(days=n)
+            labels=[f"{k:%b} {k.day}" for k in (d-timedelta(days=1),d)]
+            self.color(built=str(d)+"T20:00Z",days=labels,**{'pass':dict(t=str(d)+"T19:00Z",pct=50)})
+            temp_loop.write(self.data,self.carry,d,color=True)
+        self.assertEqual(self.dates("color"),[str(end-timedelta(days=n)) for n in range(19,-1,-1)])
+        first, second = self.data.parent/"a.zip", self.data.parent/"b.zip"
+        shutil.copy(self.out/"carry.zip",first)
+        self.color(built=str(end)+"T21:00Z",days=labels,now=packed('c8',b'\x01\x02\xff\x03'),
+                   **{'pass':dict(t=str(end)+"T19:00Z",pct=50)})
+        temp_loop.write(self.data,self.carry,end,color=True)
+        shutil.copy(self.out/"carry.zip",second)
+        newest=self.index("color")["days"][-1]
+        (self.data/"app.json").unlink()
+        for i,archives in enumerate(([second,first],[first,second],[self.data/"missing",second])):
+            temp_loop.write(self.data,self.data.parent/str(i),end,previous=archives,color=True)
+            self.assertEqual(self.index('color')['days'][-1],newest)
+            self.assertEqual(len(self.dates("color")),20)
+        damaged=self.data.parent/"bad.zip"
+        with ZipFile(second) as src, ZipFile(damaged,"w") as dest:
+            for name in src.namelist():
+                dest.writestr(name,b'bad' if name.endswith(newest['file']) else src.read(name))
+        temp_loop.write(self.data,self.data.parent/"broken",end,previous=[first,damaged],color=True)
+        self.assertEqual(self.index('color')['repair'],[newest])
+        self.assertEqual(len(self.dates("color")),19)
+        temp_loop.write(self.data,self.data.parent/"fixed",end,previous=[damaged,second],color=True)
+        self.assertEqual(self.index('color')['days'][-1],newest)
+
     def test_disabled_cli_never_creates_files(self):
         self.main_maps([frame(20)])
         subprocess.run([sys.executable, temp_loop.__file__, "--data", str(self.data),
