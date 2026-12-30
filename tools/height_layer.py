@@ -263,6 +263,8 @@ def combined(browser, w, h):
             .map(el => el.innerText)];
     }""")
     assert early[0] and not early[1], ('unplaced eddies', early)
+    page.wait_for_function("""() => [...document.querySelectorAll('.seaTurn')].some(el =>
+        el.offsetWidth && getComputedStyle(el).visibility === 'visible')""")
     inspect('currents')
     assert page.evaluate("layersTrial.sources()[2]") == day
     page.evaluate("document.querySelector('[data-mode=wind]').click()")
