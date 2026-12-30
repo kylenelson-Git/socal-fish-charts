@@ -83,11 +83,11 @@ def valid_breaks(lines):
         for line in lines)
 
 
-def valid_frame(frame, region):
+def valid_frame(frame, region, built=None):
     if frame.get("v") != VERSION or frame.get("region") != region or not valid_grid(frame.get("grid")):
         return False
     if region == "color":
-        return valid_color(frame)
+        return valid_color(frame, built)
     grid, temp, clear = (frame.get(k) for k in ("grid", "temp", "clear"))
     if not isinstance(temp, str) or "clear" not in frame or (clear is not None and not number_in(clear, 0, 100)):
         return False
@@ -210,14 +210,14 @@ def source_dates(labels, today):
     return dates
 
 
-def valid_color(frame):
+def valid_color(frame, built):
     """Retain the exact composite, including the date index of every cell."""
     color = frame.get("chl")
     day = calendar_day(frame.get("day"))
     if not day or not isinstance(color, dict):
         return False
     labels = source_dates(color.get("days"),day)
-    if not labels or labels[-1] != day:
+    if not labels or labels[-1] != day or (built and day > pacific_day(built)):
         return False
     count = frame["grid"]["nx"] * frame["grid"]["ny"]
     def decode(name, prefix):
@@ -242,7 +242,8 @@ def valid_color(frame):
         if not isinstance(crossing,dict):
             return False
         when = timestamp(crossing.get("t"))
-        if not when or pacific_day(when)!=day or not number_in(crossing.get("pct"),1,100):
+        if (not when or pacific_day(when) != day or (built and when > built)
+                or not number_in(crossing.get("pct"), 1, 100)):
             return False
     limits = color.get("range")
     return (isinstance(limits,list) and len(limits)==2 and all(number_in(x,-2,2.25) for x in limits)
@@ -297,13 +298,18 @@ def carry_maps(read, region, window, published):
             continue
         if not name.startswith(str(day) + ".") or not isinstance(row.get("bytes"), int):
             continue
+        # A damaged index may list the same day in both days and repair.
+        # Keep the newest identity even if its file must come from the other copy.
+        if day in newest and newest[day][0] >= built:
+            continue
+        kept.pop(day, None)
         newest[day] = built, row
         raw = read(name)
         candidate = MapFile(raw, built)
         if candidate.row(day) != row:
             continue
         frame = read_object(raw)
-        if calendar_day(frame.get("day")) == day and valid_frame(frame, region):
+        if calendar_day(frame.get("day")) == day and valid_frame(frame, region, built):
             kept[day] = candidate
     return kept, known, newest
 
@@ -362,7 +368,7 @@ def write_region(data, carry, today, region, previous):
             continue
         known.add(day)
         frame.update(v=VERSION, region=region)
-        if not valid_frame(frame, region):
+        if not valid_frame(frame, region, built):
             continue
         candidate = MapFile(json_bytes(frame), built)
         if day in newest:

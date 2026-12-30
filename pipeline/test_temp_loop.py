@@ -105,6 +105,44 @@ class TemperatureLoopTest(unittest.TestCase):
             self.assertEqual(self.day_file(row,"color").stat().st_mode & 0o777, 0o644)
         self.assertEqual(self.index("main")["days"],[])
 
+    def test_restored_color_pass_cannot_follow_source_build(self):
+        self.color()
+        temp_loop.write(self.data, self.carry, TODAY, color=True)
+        index = self.index("color")
+        index["days"][0]["sourceBuilt"] = "2026-12-21T19:54:00+00:00"
+        (self.carry / "color/index.json").write_text(json.dumps(index))
+        (self.data / "app.json").unlink()
+        temp_loop.write(self.data, self.carry, TODAY, color=True)
+        self.assertEqual(self.dates("color"), [])
+        self.assertEqual(self.index("color")["missing"], ["2026-12-21"])
+        self.color()
+        temp_loop.write(self.data, self.carry, TODAY, color=True)
+        self.assertEqual(self.dates("color"), ["2026-12-21"])
+
+    def test_duplicate_repair_cannot_undo_a_color_correction(self):
+        self.color()
+        temp_loop.write(self.data, self.carry, TODAY, color=True)
+        old = self.index("color")["days"][0]
+        raw = self.day_file(old, "color").read_bytes()
+        self.color(built="2026-12-21T21:00Z", now=packed("c8", bytes([10, 20, 255, 30])))
+        temp_loop.write(self.data, self.carry, TODAY, color=True)
+        index = self.index("color")
+        newest = index["days"][0]
+        index["repair"] = [old]
+        (self.carry / "color/index.json").write_text(json.dumps(index))
+        self.day_file(old, "color", self.carry).write_bytes(raw)
+        (self.data / "app.json").unlink()
+        temp_loop.write(self.data, self.carry, TODAY, color=True)
+        self.assertEqual(self.index("color")["days"], [newest])
+        # If only the older file exists, never silently downgrade.
+        index["days"], index["repair"] = [old], [newest]
+        (self.carry / "color/index.json").write_text(json.dumps(index))
+        self.day_file(old, "color", self.carry).write_bytes(raw)
+        self.day_file(newest, "color", self.carry).unlink()
+        temp_loop.write(self.data, self.carry, TODAY, color=True)
+        self.assertEqual(self.dates("color"), [])
+        self.assertEqual(self.index("color")["repair"], [newest])
+
     def test_color_flag_alone_never_enables_build(self):
         self.color()
         subprocess.run([sys.executable,temp_loop.__file__,"--data",str(self.data),
