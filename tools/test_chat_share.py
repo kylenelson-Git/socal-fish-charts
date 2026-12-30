@@ -344,8 +344,14 @@ async def part_e(b):
     check("e_a_friends_check_screen", "To Deckhand" in t and "Just the two of you" in t and "Send 1 spot to Deckhand" in t and "joins this group" not in t, t); await a.click("#shSend"); await gone_out(a)
     await chat(c); await got(c); r = (await c.evaluate(CARDS))[-1]; check("e_the_friend_gets_it", posts(g) == 1 and r["p"] == "Shared 1 spot" and len(r["rows"]) == 1, r)
     # the friendship ends while one counts down
-    await picker(a); await tick(a, "Test spot 2"); await to_check(a); await a.click("#shSend"); await a.wait_for_timeout(300)
-    await c.click("#chBack"); await c.click("#frRemove"); await c.wait_for_timeout(200); await c.click("#frRemove"); await c.wait_for_timeout(1200); await ff(a, 13000); await a.wait_for_timeout(1200); await chat(a)
+    # The 10 seconds run on the real clock too: everything slow comes before them, and the server has the end before they're over.
+    over = lambda: any(m == "DELETE" and u == f"/v1/crews/{g}/members/me" for m, u in DEV.calls)
+    await picker(a); await tick(a, "Test spot 2"); await to_check(a); await c.click("#chBack"); await c.click("#frRemove"); await c.wait_for_timeout(200)
+    await a.click("#shSend"); await a.wait_for_timeout(300); await c.click("#frRemove")
+    for _ in range(80):
+        if over(): break
+        await c.wait_for_timeout(100)
+    check("e_the_server_has_the_end", over()); await c.wait_for_timeout(300); await ff(a, 13000); await a.wait_for_timeout(1200); await chat(a)
     t = await text(a, "#chShare"); check("e_and_its_said", "Not sent: your 1 spot." in t, t)
     check("e_once_its_over_nothing_goes_and_there_is_no_plus", posts(g) == 1 and not await a.evaluate("!!document.querySelector('#chPlus')"), [posts(g), await text(a)])
     check("e_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await bye(a); await bye(c)

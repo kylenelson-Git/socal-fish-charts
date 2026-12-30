@@ -6,6 +6,7 @@ point at a separate static web directory. Only the UI shell is read.
 import argparse
 import base64
 import json
+import os
 import re
 from collections import Counter
 from datetime import datetime, timezone
@@ -54,7 +55,7 @@ def serve(route, web, traffic):
         return route.fulfill(json=DATA[k])
     if k == "peer":
         return route.fulfill(content_type="text/html", body="<title>Local peer</title>")
-    path = (web / k).resolve()
+    path = Path(os.path.normpath(web / k))   # not resolve(): the gate's copy of web/ is made of links
     asset = k.startswith(("icons/", "fonts/", "fish/")) and path.suffix in (".woff2", ".webp", ".png", ".svg")
     if (k in SHELL or asset) and web in path.parents and path.is_file():
         return route.fulfill(path=path, content_type="text/javascript" if k.endswith(".js") else None)

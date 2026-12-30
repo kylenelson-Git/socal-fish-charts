@@ -3,6 +3,7 @@
 Run python -B tools/test_update_undo.py [--screenshot PATH]. No server is needed.
 """
 import argparse
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -40,7 +41,7 @@ def serve(route):
     name = u.path.lstrip("/")
     if (name in SHELL or (Path(name).parent == Path("fonts") and name.endswith(".woff2"))
             or (Path(name).parent == Path("icons/ui") and name.endswith(".webp"))):
-        file = (WEB / name).resolve()
+        file = Path(os.path.normpath(WEB / name))   # not resolve(): the gate's copy of web/ is made of links
         if file.is_relative_to(WEB) and file.is_file():
             return route.fulfill(path=file, content_type="text/javascript" if name.endswith(".js") else None)
     return route.abort()
