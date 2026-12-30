@@ -13928,7 +13928,7 @@ function initSeaHeight() {
     const age = grid ? (Date.parse(today)-Date.parse(grid.day))/864e5 : 0;
     const date = grid ? lab(grid.day) : '', badArea = grid && (grid.region === 'main' && bajaView() || grid.region === 'baja' && !bajaView());
     note.style.top = Math.max($('#views').getBoundingClientRect().bottom, $('#stamp').getBoundingClientRect().bottom)+6+'px';
-    const text = !grid ? (loading ? 'Loading sea height…' : 'Sea height unavailable. No saved map.') :
+    const text = !grid ? (loading ? 'Loading sea height…' : 'Sea height not available. No saved map.') :
       age>7 ? 'Sea height hidden · '+date+' · '+age+' days old. We hide maps over 7 days old.' :
       age<0 ? 'Sea height hidden · Check the phone date.' :
       badArea ? 'Sea height · '+date+' · No readings for this area.' :

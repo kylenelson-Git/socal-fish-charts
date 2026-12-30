@@ -246,6 +246,35 @@ class HeightTest(unittest.TestCase):
             self.assertEqual(call.call_count, n//2+1)
             prev = out
 
+    def test_first_site_404_seeds_both_copies_without_a_request(self):
+        prev, kept = self.root / "missing", self.root / "kept/height.json"
+        call = Mock(return_value=invented())
+        for enabled, missing in ((False, True), (True, False)):
+            sea.from_previous(self.out, [prev, kept], TODAY, 'both', enabled, LOGIN, call, site_404=missing)
+            self.assertFalse(kept.exists() or self.out.exists())
+        sea.from_previous(self.out, [prev, kept], TODAY, 'both', True, LOGIN, call, site_404=True)
+        for p in (kept, self.out):
+            self.assertEqual(json.loads(p.read_bytes()), dict(v=1, region="both", day=None, attempt=str(TODAY)))
+            self.assertEqual(p.stat().st_mode & 0o777, 0o644)
+        self.out.unlink()
+        sea.from_previous(self.out, [prev, kept], TODAY, 'both', True, LOGIN, call, site_404=True)
+        call.assert_not_called()
+        sea.from_previous(self.out, [prev, kept], TODAY+timedelta(days=1), 'both', True, LOGIN, call, site_404=True)
+        call.assert_called_once()
+
+    def test_site_404_never_overwrites_a_kept_chart_or_unreadable_file(self):
+        prev, kept = self.root / "missing", self.root / "kept"
+        kept.write_bytes(b"damaged")
+        call = Mock(return_value=invented())
+        sea.from_previous(self.out, [prev, kept], TODAY, 'both', True, LOGIN, call, site_404=True)
+        self.assertEqual(kept.read_bytes(), b"damaged")
+        self.assertFalse(self.out.exists())
+        good = dict(sea.read(invented(), TODAY, 'both'), attempt=str(TODAY))
+        sea.save(kept, good)
+        sea.from_previous(self.out, [prev, kept], TODAY, 'both', True, LOGIN, call, site_404=True)
+        self.assertEqual(json.loads(self.out.read_bytes())["day"], good["day"])
+        call.assert_not_called()
+
     def test_unreadable_previous_cannot_trigger_a_call(self):
         call = Mock(return_value=invented())
         prev = self.root / "missing"

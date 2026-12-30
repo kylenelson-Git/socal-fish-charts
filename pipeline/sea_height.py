@@ -202,10 +202,10 @@ def previous_state(path, region, today):
         return None
 
 
-def from_previous(out, previous, today, region, enabled, env, fetch=provider):
+def from_previous(out, previous, today, region, enabled, env, fetch=provider, *, site_404=False):
     """Use --previous twice for the site and a redundant kept copy.
 
-    Seed once with {"v":1,"region":"both","day":null,"attempt":null}.
+    Only a confirmed site 404 with no kept file can seed both copies.
     Missing or invalid published state is never permission to make a request.
     """
     if not enabled:
@@ -213,6 +213,11 @@ def from_previous(out, previous, today, region, enabled, env, fetch=provider):
     paths = previous if isinstance(previous, (list, tuple)) else [previous]
     copies = [item for path in paths if (item := previous_state(path, region, today))]
     if not copies:
+        if site_404 and len(paths) == 2 and not paths[1].exists() and not out.exists():
+            seed = dict(v=1, region=region, day=None, attempt=str(today))
+            save(paths[1], seed)
+            save(out, seed)
+            return
         print("Published sea height state unreadable. No Copernicus request.")
         return
     old = max(copies, key=lambda item: item["day"] or "").copy()
@@ -247,14 +252,19 @@ def from_previous(out, previous, today, region, enabled, env, fetch=provider):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--enable', action='store_true')
+    parser.add_argument('--site-404', action='store_true',
+                        help='site returned HTTP 404, not a timeout or unreadable response')
     parser.add_argument('--out', type=Path, required=True)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--state', type=Path)
     source.add_argument('--previous', type=Path, action='append')
     parser.add_argument('--region', choices=BOX, default='both')
     args = parser.parse_args()
-    runner = from_previous if args.previous else update
-    runner(args.out, args.previous or args.state, datetime.now(timezone.utc).date(), args.region, args.enable, os.environ)
+    today = datetime.now(timezone.utc).date()
+    if args.previous:
+        from_previous(args.out, args.previous, today, args.region, args.enable, os.environ, site_404=args.site_404)
+    else:
+        update(args.out, args.state, today, args.region, args.enable, os.environ)
 
 
 if __name__ == "__main__":
