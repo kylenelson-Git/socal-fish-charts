@@ -4,6 +4,7 @@ The main chart and Baja share one subset request. Keep its dated grid unchanged
 on a bad update. The display must mask coasts and hide grids over seven days old.
 """
 import argparse
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 import json
 import os
@@ -91,6 +92,45 @@ def provider(**request):
     return copernicusmarine.open_dataset(**request)
 
 
+@contextmanager
+def publish_lock(state):
+    # Only the final read/compare/replace is serialized, never the remote read.
+    with (state / "publish.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield  # closing the descriptor releases the lock on either platform
+
+
+def publish(out, state, today, region, candidate):
+    last = state / f"{region}.json"
+    with publish_lock(state):
+        # A slow attempt may finish after another UTC day has already run.
+        latest = today
+        for marker in state.glob("????-??-??.attempt"):
+            try:
+                latest = max(latest, date.fromisoformat(marker.stem))
+            except ValueError:
+                continue
+        stored = cached(last, region, latest)
+        local = cached(out, region, latest)
+        heights = max((grid for grid in (stored, local, candidate) if grid),
+                      key=lambda grid: grid["day"], default=None)
+        if not heights:
+            return
+        if heights != stored:
+            try:
+                save(last, heights)
+            except OSError:
+                print("Sea height state unavailable. Publishing the verified output only.")
+        if heights != local:
+            save(out, heights)
+
+
 def update(out, state, today, region, enabled, env, fetch=provider):
     if not enabled:
         return
@@ -99,10 +139,7 @@ def update(out, state, today, region, enabled, env, fetch=provider):
     if not (user and password):
         return
     state.mkdir(parents=True, exist_ok=True)
-    last = state / f"{region}.json"
-    stored = cached(last, region, today)
-    local = cached(out, region, today)
-    heights = max((item for item in (stored, local) if item), key=lambda item: item["day"], default=None)
+    candidate = None
     # Claim before opening the dataset, including failed attempts. All regions
     # use the same daily marker. A second hourly build only republishes.
     marker = state / (today.isoformat() + ".attempt")
@@ -122,14 +159,7 @@ def update(out, state, today, region, enabled, env, fetch=provider):
                 candidate = read(source, today, region)
         except Exception:  # remote errors can include the request, so never print them
             print("Sea height unavailable or invalid. No further attempt today.")
-        else:
-            if not heights or candidate["day"] >= heights["day"]:
-                heights = candidate
-    if heights:
-        if heights != stored:
-            save(last, heights)
-        if heights != local:
-            save(out, heights)
+    publish(out, state, today, region, candidate)
 
 
 def main():

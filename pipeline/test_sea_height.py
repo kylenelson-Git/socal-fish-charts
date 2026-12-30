@@ -135,6 +135,31 @@ class HeightTest(unittest.TestCase):
         self.assertEqual(request.call_args.kwargs["minimum_latitude"], 30.3)
         self.assertEqual(request.call_args.kwargs["maximum_longitude"], -115.8)
 
+    def test_late_response_cannot_roll_back_tomorrow(self):
+        tomorrow = TODAY + timedelta(days=1)
+        newer = invented(tomorrow)
+        newer.adt.values[0, 1, 1] = .72
+
+        def late(**request):
+            # A second runner completes the next day's publish before this response.
+            self.run_day(Mock(return_value=newer), tomorrow)
+            return invented()
+
+        self.run_day(late)
+        expected = sea.read(newer, tomorrow, 'both')
+        for path in (self.out, self.state / 'both.json'):
+            self.assertEqual(json.loads(path.read_bytes()), expected)
+        self.out = self.root / 'third' / 'sea-height.json'
+        retry = Mock()
+        self.run_day(retry, tomorrow)
+        retry.assert_not_called()
+        self.assertEqual(json.loads(self.out.read_bytes()), expected)
+
+    def test_broken_local_state_still_publishes_valid_output(self):
+        (self.state / 'both.json').mkdir(parents=True)
+        self.run_day(Mock(return_value=invented()))
+        self.assertEqual(json.loads(self.out.read_bytes())['day'], str(TODAY))
+
     def test_keep_last_good_with_its_own_date(self):
         self.run_day(Mock(return_value=invented()))
         good = self.out.read_bytes()
