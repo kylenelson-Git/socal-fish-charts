@@ -47,11 +47,13 @@ async def main():
             }).observe(document, {subtree: true, attributeFilter: ['hidden', 'aria-label']});""")
             await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
             await pg.wait_for_selector("html[data-warnings-drawn]", state="attached", timeout=20000)
+            await pg.wait_for_timeout(700)   # and the rest of the opening
             async def again(new):   # the refresh button, once the answer is in
                 box["reply"] = new
                 async with pg.expect_response("https://api.weather.gov/alerts/active*", timeout=20000): await pg.evaluate("document.querySelector('[data-refresh]').click()")
                 # An alert can arrive before the rest of Refresh. A tap while it spins joins the old request.
                 await pg.wait_for_selector("[data-refresh].spin", state="detached", timeout=20000)
+                await pg.wait_for_timeout(700)   # Home draws a moment after the answer (drawSoon in home.js)
                 return await pg.evaluate(TOLD)
             return ctx, errs, again, await pg.evaluate(TOLD)
         near = warning("n", SCA, IN, 4, "Update"); far = [warning("f1", SCA, "PZZ655", 5, "Update"), warning("f2", SCA, "PZZ650", 5, "Update")]; gale = warning("g", GALE, OFF, 0.5)

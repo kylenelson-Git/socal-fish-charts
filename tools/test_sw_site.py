@@ -75,7 +75,7 @@ class Site:   # one site: `say` changes answers, path -> (status, type, body, he
         x = s.say.get(p); return x(s.usual(p)) if callable(x) else x or s.usual(p)
 
 GET = """async p => { try { const r = await fetch(p, { cache: 'no-cache' }), t = await r.text(); return { st: r.status, saved: r.headers.get('X-SFC-Saved'), set: (/set (b\\d)/.exec(t) || [])[1] || null, n: t.length, head: t.slice(0, 60), js: (() => { try { return JSON.parse(t); } catch (e) { return null; } })() }; } catch (e) { return { st: 0 }; } }"""
-INUSE = """async () => { let best = null; for (const k of await caches.keys()) if (k.startsWith('sfc-shell-')) { const c = await caches.open(k), m = await c.match('/sfc-set.json'), n = m && (await m.json()).n; if (m && (!best || n > best.n)) best = { n, k, l: (await c.keys()).map(r => new URL(r.url).pathname) }; } return best; }"""   # the set in use: the marked one with the highest number
+INUSE = """async () => { let best = null; for (const k of await caches.keys()) if (k.startsWith('sfc-shell-')) { const c = await caches.open(k), m = await c.match('/sfc-set.json'), { n, ok } = m ? await m.json() : {}; if (m && (!best || n > best.n)) best = { n, ok, k, l: (await c.keys()).map(r => new URL(r.url).pathname) }; } return best; }"""   # the set in use: the marked one with the highest number
 KEPT = "async () => { const o = {}; for (const k of await caches.keys()) o[k] = (await (await caches.open(k)).keys()).map(r => new URL(r.url).pathname); return o; }"
 REG = """async () => { await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }); await Promise.race([navigator.serviceWorker.ready, new Promise(f => setTimeout(f, 20000))]); for (let i = 0; i < 100 && !navigator.serviceWorker.controller; i++) await new Promise(f => setTimeout(f, 100)); return !!navigator.serviceWorker.controller; }"""
 UPD = """async () => { const r = await navigator.serviceWorker.getRegistration(), was = r.active; try { await r.update(); } catch (e) { return 'no'; } const w = r.installing || r.waiting; if (!w) return r.active === was ? 'none' : 'activated';
@@ -211,8 +211,11 @@ async def pages_that_vary(b):   # a delivery server that writes something of its
     s = Site(); s.swap = [("RECHECK = 15 * 60000", "RECHECK = 1000")]
     def vary(x): s.n += 1; return x[0], x[1], x[2] + f"<!-- {s.n} -->".encode(), x[3]
     s.say["/"] = vary; ctx, pg, ok = await start(b, s); n = []
-    for _ in range(4): await pg.wait_for_timeout(1200); s.asked.clear(); await pg.goto(s.url + BLANK); await pg.wait_for_timeout(5000); n.append(s.asked.count("/fish.js"))
-    k = await pg.evaluate(INUSE); check("pages_that_vary_dont_bring_the_set_again_and_again", ok and n[2:] == [0, 0] and k and k["n"] <= 2, [n, k and k["n"]]); await ctx.close(); s.srv.shutdown()
+    async def again(): await pg.wait_for_timeout(1200); s.asked.clear(); await pg.goto(s.url + BLANK); await pg.wait_for_timeout(5000); n.append(s.asked.count("/fish.js")); return await pg.evaluate(INUSE)
+    for _ in range(8):   # until the one new set is in and compared (a slow machine needs more than one opening), then two more openings: nothing
+        k = await again()
+        if k and k["n"] >= 2 and k["ok"]: break
+    first = len(n); k = [await again(), await again()][1]; check("pages_that_vary_dont_bring_the_set_again_and_again", ok and n[first:] == [0, 0] and k and k["n"] == 2 and k["ok"], [n, first, k]); await ctx.close(); s.srv.shutdown()
 
 async def this_app(b):   # with its own settings: the same files as always, one set, nothing new asked but the worker itself once more
     s = Site(plain=True); sw = free("sw.js")[2].decode(); check("the_marked_line_is_there_once", sw.count(LINE) == 1, sw.count(LINE)); ctx, pg, ok = await start(b, s); k = await pg.evaluate(KEPT)
