@@ -150,6 +150,8 @@ async function check(region) {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     default = Path(os.path.abspath(__file__)).parents[1] / "web" / "sw.js"
+    # The gate supplies its fixture server URL. This simulation uses no server.
+    parser.add_argument("fixture_url", nargs="?", help=argparse.SUPPRESS)
     parser.add_argument("--worker", type=Path, default=default)
     args = parser.parse_args()
     if args.worker.name not in {"sw.js", "baseSW.js"} or not args.worker.is_file():
