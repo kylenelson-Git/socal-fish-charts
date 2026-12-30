@@ -13836,7 +13836,9 @@ function initSeaHeight() {
         for (let j=bottom; j<=top; j++) for (let i=left; i<=right; i++) {
           const a=(g.lon0+(i+.5)*step-x)*49, b=(g.lat0+(j+.5)*step-y)*60;
           const t=Math.max(0,Math.min(1,(a*dx+b*dy)/(dx*dx+dy*dy || 1)));
-          if ((a-t*dx)**2+(b-t*dy)**2 <= pad*pad) blocked[j*g.nx+i]=1;
+          const distance=(a-t*dx)**2+(b-t*dy)**2, index=j*g.nx+i;
+          if (distance <= pad*pad) blocked[index]=1;
+          else if (distance <= 24*24 && !blocked[index]) blocked[index]=2;
         }
       }
     }
@@ -13845,12 +13847,50 @@ function initSeaHeight() {
     for (const {r} of BT?.rings || []) exclude(r);
     return blocked;
   }
+  // Interpolate each segment in its own cell. Join tangents only where
+  // exactly two edges of the same height meet. Preserve gaps and saddles.
+  function heightCurve(edges) {
+    const links=new Map();
+    const key=(level,[y,x])=>level+'/'+y.toFixed(8)+'/'+x.toFixed(8);
+    for(const {level,pair:[a,b],near} of edges) {
+      for(const [p,q] of [[a,b],[b,a]]) {
+        const id=key(level,p);
+        if(!links.has(id)) links.set(id,[]);
+        links.get(id).push({q,near});
+      }
+    }
+    function control(p,q,level) {
+      const ends=links.get(key(level,p));
+      if(ends.length!==2) return p;
+      const r=ends.find(e=>e.q!==q)?.q;
+      if(!r) return p;
+      const dx=q[0]-r[0], dy=q[1]-r[1];
+      // Each control lies within 0.04 degrees (< 2.41 nm) of the
+      // original line. Inside the 24 nm coastal buffer use < 0.37 nm.
+      // A cubic stays in its controls' convex hull, as do our chords.
+      const limit=ends.some(e=>e.near) ? .006 : .04;
+      const scale=Math.min(1/6,limit/(Math.hypot(dx,dy)||1));
+      return [p[0]+dx*scale,p[1]+dy*scale];
+    }
+    return edges.map(({level,pair:[a,b]})=>{
+      const c=control(a,b,level), d=control(b,a,level);
+      if(c===a && d===b) return [a,b];
+      const points=[a];
+      for(let i=1;i<8;i++) {
+        const t=i/8, u=1-t;
+        points.push(a.map((v,k)=>u*u*u*v+3*u*u*t*c[k]+3*u*t*t*d[k]+t*t*t*b[k]));
+      }
+      points.push(b);
+      return points;
+    });
+  }
+  if (window.sfcT) window.sfcT.heightCurve=heightCurve;
   function contours(g) {
     const blocked = offshore(g), lines = [], centers = [], n = g.nx;
     const at = (i,j) => [g.lat0+j*g.res, g.lon0+i*g.res];
     for (let j=0; j<g.ny-1; j++) for (let i=0; i<n-1; i++) {
       const k=j*n+i, [lat,lon]=at(i+.5,j+.5);
-      if (blocked[k] || onLand(lat,lon)) continue;
+      if (blocked[k]===1 || onLand(lat,lon)) continue;
       if (!inChartGrid(lat,lon) && (!BT?.rings?.length || lat<BT.lat0 || lat>BT.top || lon<BT.lon0 || lon>BT.east ||
           BT.rings.some(({r,bb}) => lat>=bb[0] && lat<=bb[1] && lon>=bb[2] && lon<=bb[3] && ringLL(r,lat,lon)))) continue;
       const z=[k,k+1,k+n+1,k+n].map(m => g.mm[m]);
@@ -13866,7 +13906,7 @@ function initSeaHeight() {
           const t=(level-z[a])/(z[b]-z[a]);
           pair.push(corners[a].map((x,m) => x+t*(corners[b][m]-x)));
         }
-        if (pair.length===2) lines.push(pair);
+        if (pair.length===2) lines.push({level,pair,near:blocked[k]===2});
       }
       if (i<2 || j<2 || i>=n-2 || j>=g.ny-2) continue;
       const near=[-n-1,-n,-n+1,-1,1,n-1,n,n+1].map(o=>g.mm[k+o]);
@@ -13876,7 +13916,7 @@ function initSeaHeight() {
       const prominence = Math.max(...near.map(v=>Math.abs(v-z[0])));
       if (prominence>=10) centers.push({point:corners[0], high, prominence});
     }
-    return {lines, centers:centers.sort((a,b)=>b.prominence-a.prominence), coast:CH, south:BT};
+    return {lines:heightCurve(lines), centers:centers.sort((a,b)=>b.prominence-a.prominence), coast:CH, south:BT};
   }
   function draw() {
     layer.clearLayers();

@@ -78,6 +78,26 @@ def check(browser, w, h):
     assert note.evaluate("n=>n.scrollWidth<=n.clientWidth+1")
     # Include synthetic peaks on Catalina and the mainland. Inspect every
     # segment, including ones outside the viewport, against the chart coast.
+    stats = page.evaluate("""() => {
+        const edges=[];
+        for (let i=0;i<8;i++) {
+          const at=j=>[32+.16*Math.cos(j*Math.PI/4),-119+.16*Math.sin(j*Math.PI/4)];
+          edges.push({level:50,pair:[at(i),at(i+1)],near:false});
+        }
+        const result=sfcT.heightCurve(edges);
+        let max=0, miss=0;
+        result.forEach((points,k)=>{
+          const [a,b]=edges[k].pair;
+          for(const [p,q] of points){
+            const x=b[0]-a[0], y=b[1]-a[1];
+            const t=Math.max(0,Math.min(1,((p-a[0])*x+(q-a[1])*y)/(x*x+y*y)));
+            max=Math.max(max,Math.hypot(p-a[0]-x*t,q-a[1]-y*t));
+          }
+          if(points[0]!==a || points.at(-1)!==b) miss++;
+        });
+        return [max,miss,result.length];
+    }""")
+    assert 0<stats[0]<=.0625 and stats[1:]==[0,8], stats
     count, distance = page.evaluate("""() => {
         let count=0, distance=Infinity;
         sfcT.map.eachLayer(l => {
