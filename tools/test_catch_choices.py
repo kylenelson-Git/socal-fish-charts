@@ -1,4 +1,5 @@
 """Catch choices and quick-save actions in an offline Chromium accessibility tree."""
+import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -21,7 +22,7 @@ def serve(route):
         return route.fulfill(json=CHART)
     if u.path == "/data/spots.json":
         return route.fulfill(json={"ports": [dict(n="Example", lat=33, lon=-118, out=0)], "spots": []})
-    path = (WEB / u.path.lstrip("/")).resolve()
+    path = Path(os.path.abspath(WEB / u.path.lstrip("/")))   # (not resolve(): the gate's app files are links to the checkout)
     if path.is_relative_to(WEB) and path.suffix in (".html", ".js", ".css", ".woff2", ".webp") and path.is_file():
         return route.fulfill(path=path, content_type="text/javascript" if path.suffix == ".js" else None)
     return route.abort()

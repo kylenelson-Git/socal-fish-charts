@@ -71,7 +71,7 @@ def serve(route):
             return
         name = url.path[1:]
         if name in STATIC or ART.fullmatch(name):
-            asset = (WEB / name).resolve()
+            asset = Path(os.path.abspath(WEB / name))
             if local_asset(WEB, name):
                 route.fulfill(path=asset, content_type=MIME[asset.suffix])
                 return

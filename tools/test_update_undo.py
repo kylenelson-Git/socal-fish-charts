@@ -3,6 +3,7 @@
 Run python -B tools/test_update_undo.py [--screenshot PATH]. No server is needed.
 """
 import argparse
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -15,7 +16,7 @@ ORIGIN = "https://undo.test"
 NOW = datetime(2027, 5, 1, 18, tzinfo=timezone.utc)
 SHELL = set("""
 index.html boot.js fish.js home.js logpage.js pages.js friends.js native.js
-vendor/leaflet.js depth.js relief.js depthwork.js app.js vendor/leaflet.css
+vendor/leaflet.js depth.js relief.js drift.js depthwork.js app.js vendor/leaflet.css
 app.css home.css logpage.css friends.css fish.css woodcut.css
 """.split())
 CHART = {
@@ -40,7 +41,7 @@ def serve(route):
     name = u.path.lstrip("/")
     if (name in SHELL or (Path(name).parent == Path("fonts") and name.endswith(".woff2"))
             or (Path(name).parent == Path("icons/ui") and name.endswith(".webp"))):
-        file = (WEB / name).resolve()
+        file = Path(os.path.abspath(WEB / name))   # (not resolve(): the gate's app files are links to the checkout)
         if file.is_relative_to(WEB) and file.is_file():
             return route.fulfill(path=file, content_type="text/javascript" if name.endswith(".js") else None)
     return route.abort()

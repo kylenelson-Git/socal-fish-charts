@@ -8,6 +8,7 @@ import base64
 from collections import Counter
 from datetime import datetime, timedelta
 import mimetypes
+import os
 from pathlib import Path
 import sys
 from urllib.parse import urlsplit
@@ -67,7 +68,7 @@ def isolate(context, traffic):
     def respond(route):
         url = urlsplit(route.request.url)
         path = url.path.lstrip("/") or "index.html"
-        asset = (WEB / path).resolve()
+        asset = Path(os.path.abspath(WEB / path))
         if (url.scheme, url.netloc) != ("http", HOST) or route.request.method != "GET":
             traffic["http_aborted"] += 1
             route.abort("blockedbyclient")

@@ -3,6 +3,7 @@
 Run with python -B tools/test_spot_and_catch.py, or pass --web PATH to
 point at a separate static web directory. Only the UI shell is read.
 """
+import os
 import argparse
 import base64
 import json
@@ -20,7 +21,7 @@ NOW = datetime(2026, 12, 28, 18, tzinfo=timezone.utc)
 HERE, EAST = [33, -118], [33, -117.86]
 SHELL = set("""
 index.html boot.js fish.js home.js logpage.js pages.js friends.js native.js
-vendor/leaflet.js depth.js relief.js depthwork.js app.js vendor/leaflet.css
+vendor/leaflet.js depth.js relief.js drift.js depthwork.js app.js vendor/leaflet.css
 app.css home.css logpage.css friends.css fish.css woodcut.css
 """.split())
 DATA = {
@@ -54,7 +55,7 @@ def serve(route, web, traffic):
         return route.fulfill(json=DATA[k])
     if k == "peer":
         return route.fulfill(content_type="text/html", body="<title>Local peer</title>")
-    path = (web / k).resolve()
+    path = Path(os.path.abspath(web / k))   # (not resolve(): the gate's app files are links to the checkout)
     asset = k.startswith(("icons/", "fonts/", "fish/")) and path.suffix in (".woff2", ".webp", ".png", ".svg")
     if (k in SHELL or asset) and web in path.parents and path.is_file():
         return route.fulfill(path=path, content_type="text/javascript" if k.endswith(".js") else None)

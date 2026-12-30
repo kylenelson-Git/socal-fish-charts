@@ -1,5 +1,6 @@
 """Synthetic offline map saves, saved-spot coverage and privacy. Run directly with Python + Playwright."""
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -37,7 +38,7 @@ def serve(route):
     name = urlsplit(url).path.lstrip("/")
     if name in DATA:
         return route.fulfill(json=DATA[name])
-    path = (WEB / name).resolve()
+    path = Path(os.path.abspath(WEB / name))   # (not resolve(): the gate's app files are links to the checkout)
     if (path.is_relative_to(WEB) and path.is_file() and name != "sw.js" and
             path.suffix in (".html", ".js", ".css", ".woff2", ".webp", ".png")):
         return route.fulfill(path=path, content_type="text/javascript" if path.suffix == ".js" else None)

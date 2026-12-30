@@ -14,7 +14,7 @@ WAIT = "Still loading. The signal is weak."
 OFFER = "Part of the app didn’t load. Check your signal and tap to try again."
 SHELL = set("""
 index.html boot.js fish.js home.js logpage.js pages.js friends.js native.js
-vendor/leaflet.js depth.js relief.js depthwork.js app.js vendor/leaflet.css
+vendor/leaflet.js depth.js relief.js drift.js depthwork.js app.js vendor/leaflet.css
 app.css home.css logpage.css friends.css fish.css woodcut.css
 """.split())
 CHART = {
