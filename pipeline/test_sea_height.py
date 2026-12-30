@@ -5,7 +5,10 @@ from tempfile import TemporaryDirectory
 import json
 import os
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from contextlib import redirect_stdout
+from io import StringIO
+import subprocess
 
 import numpy as np
 import xarray as xr
@@ -43,6 +46,123 @@ class HeightTest(unittest.TestCase):
 
     def run_day(self, provider, day=TODAY, enabled=True, env=LOGIN, region='both'):
         return sea.update(self.out, self.state, day, region, enabled, env, provider)
+
+    def test_published_attempt_precedes_a_killed_read(self):
+        kept = self.root / "kept"
+        yesterday = TODAY - timedelta(days=1)
+        sea.save(kept, dict(sea.read(invented(yesterday), TODAY, "both"), attempt=str(yesterday)))
+        call = Mock(side_effect=KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            sea.from_previous(self.out, kept, TODAY, 'both', True, LOGIN, call)
+        saved = json.loads(self.out.read_bytes())
+        self.assertEqual((saved["attempt"], saved["day"]), (str(TODAY), str(yesterday)))
+        sea.from_previous(self.root/"next", self.out, TODAY, 'both', True, LOGIN, call)
+        call.assert_called_once()
+
+    def test_failed_install_keeps_budget_and_chart(self):
+        yesterday = TODAY - timedelta(days=1)
+        kept = self.root / "kept"
+        sea.save(kept, dict(sea.read(invented(yesterday), TODAY, "both"), attempt=str(yesterday)))
+        with patch('subprocess.run', side_effect=OSError("sensitive request")) as run:
+            log = StringIO()
+            with redirect_stdout(log):
+                sea.from_previous(self.out, kept, TODAY, 'both', True, LOGIN)
+            self.assertEqual(self.out.read_bytes(), kept.read_bytes())
+            self.assertEqual(len(log.getvalue().splitlines()), 1)
+            self.assertNotIn("sensitive", log.getvalue())
+            self.assertTrue(run.called)
+            sea.update(self.out, self.state, TODAY, "both", True, LOGIN)
+            self.assertFalse(list(self.state.glob("*.attempt")))
+
+    def test_toolbox_only_on_due_read(self):
+        kept = self.root / 'kept'
+        with patch('subprocess.run', side_effect=OSError("unexpected")) as run:
+            sea.from_previous(self.out, [self.root/'missing', kept], TODAY, 'both', True, LOGIN, site_404=True)
+            sea.from_previous(self.out, kept, TODAY, 'both', True, LOGIN)
+            sea.from_previous(self.out, kept, TODAY+timedelta(days=1), 'both', True, {})
+            sea.from_previous(self.out, kept, TODAY+timedelta(days=1), 'both', False, LOGIN)
+            self.state.mkdir()
+            (self.state / (str(TODAY)+'.attempt')).touch()
+            sea.update(self.out, self.state, TODAY, 'both', True, LOGIN)
+            run.assert_not_called()
+
+    def test_isolated_process_publishes_without_echoing_output(self):
+        # Use a temporary copy of the reader with a local stand-in for the toolbox.
+        import sys
+        script = self.root / "sea_height.py"
+        script.write_bytes(Path(sea.__file__).read_bytes())
+        (self.root / "copernicusmarine.py").write_text(
+            "import sys\n"
+            f"sys.path.insert(0, {str(Path(xr.__file__).parent.parent)!r})\n"
+            f"sys.path.insert(0, {str(Path(__file__).parent.resolve())!r})\n"
+            "from test_sea_height import invented\n"
+            "def open_dataset(**kw):\n"
+            "    assert kw['username'] == kw['password'] == 'test'\n"
+            "    print('sensitive request', file=sys.stderr)\n"
+            "    print('sensitive request')\n"
+            "    return invented()\n")
+        prev = self.root / 'previous'
+        sea.save(prev, dict(v=1, region='both', day=None, attempt=None))
+        with patch.object(sea, '__file__', str(script)), patch.object(sea, 'toolbox', return_value=sys.executable) as setup:
+            log = StringIO()
+            with redirect_stdout(log):
+                sea.from_previous(self.out, prev, TODAY, 'both', True, dict(os.environ, **LOGIN))
+                sea.from_previous(self.root/'later', self.out, TODAY, 'both', True, dict(os.environ, **LOGIN))
+            setup.assert_called_once()
+        self.assertEqual(log.getvalue(), '')
+        self.assertEqual(json.loads(self.out.read_bytes())['day'], str(TODAY))
+
+    def test_toolbox_timeout_leaves_attempt_and_old_grid(self):
+        old = self.root / 'previous'
+        yesterday = TODAY - timedelta(days=1)
+        sea.save(old, dict(sea.read(invented(yesterday), TODAY, "both"), attempt=str(yesterday)))
+        published = []
+
+        def timeout(command, **kw):
+            published.append(json.loads(self.out.read_bytes())["attempt"])
+            raise subprocess.TimeoutExpired("sensitive request", 300)
+
+        log = StringIO()
+        with patch.object(sea, 'toolbox', return_value='venv/python'), \
+             patch('subprocess.run', side_effect=timeout) as child, redirect_stdout(log):
+            sea.from_previous(self.out, old, TODAY, 'both', True, LOGIN)
+            sea.from_previous(self.root/"retry", self.out, TODAY, 'both', True, LOGIN)
+        child.assert_called_once()
+        self.assertEqual(published, [str(TODAY)])
+        self.assertNotIn('test', child.call_args.args[0])
+        kw = child.call_args.kwargs
+        self.assertEqual((kw["stdout"], kw["stderr"]), (subprocess.DEVNULL, subprocess.DEVNULL))
+        self.assertEqual(len(log.getvalue().splitlines()), 1)
+        self.assertNotIn("sensitive", log.getvalue())
+        self.assertEqual(json.loads(self.out.read_bytes())['day'], str(yesterday))
+
+    def test_toolbox_pin_reuse_and_repair(self):
+        with patch.object(sea, "CM_ENV", self.root / "cmenv"), patch("subprocess.run") as run:
+            py = sea.toolbox()
+            commands = [c.args[0] for c in run.call_args_list]
+            self.assertEqual(commands[0][1:3], ["-m", "venv"])
+            self.assertIn("copernicusmarine==2.5.0", commands[1])
+            self.assertEqual(str(py), str(self.root / "cmenv/bin/python"))
+            self.assertTrue(all(str(c[0]) == str(py) for c in commands[1:]))
+            self.assertTrue(all(c.kwargs.get("check") for c in run.call_args_list))
+            py.parent.mkdir(parents=True)
+            py.touch()
+            run.reset_mock()
+            self.assertEqual(sea.toolbox(), py)
+            run.assert_called_once()
+            run.reset_mock()
+            run.side_effect = [subprocess.CalledProcessError(1, "probe"), None, None]
+            self.assertEqual(sea.toolbox(), py)
+            self.assertIn("copernicusmarine==2.5.0", run.call_args_list[1].args[0])
+
+    def test_cli_write_failure_is_one_safe_warning(self):
+        log = StringIO()
+        with patch("sys.argv", ["sea_height.py","--enable","--out",str(self.out),"--previous","old"]), \
+             patch.object(sea,"from_previous",side_effect=OSError("sensitive request")), redirect_stdout(log):
+            sea.main()
+        self.assertEqual(len(log.getvalue().splitlines()), 1)
+        self.assertIn("warning", log.getvalue().lower())
+        self.assertNotIn("sensitive", log.getvalue())
 
     def test_off_and_missing_login(self):
         call = Mock()
