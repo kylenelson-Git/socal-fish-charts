@@ -867,6 +867,11 @@ function colorLook() {
   const y = +laParts(new Date()).year, iso = n => `${n}-${String(k + 1).padStart(2, '0')}-${m[2].padStart(2, '0')}`, year = daysSince(iso(y)) < -1 ? y - 1 : y, days = daysSince(iso(year));
   return { year, days: Math.max(0, days), old: days >= 2, late: days >= 3 };
 }
+// Today's water color, when it is mostly one satellite pass (PACE, around noon): when that was and its share of the map. Only a whole, sensible answer from the build, of today and not ahead of the clock
+function colorPass() {
+  const c = colorLook(), p = c && c.days === 0 && D.chl.pass, t = p && typeof p.t === 'string' ? Date.parse(p.t) : NaN;
+  return Number.isFinite(t) && t <= Date.now() && laDay(new Date(t)) === laDay(new Date()) && Number.isFinite(p.pct) && p.pct > 0 && p.pct <= 100 ? { t, pct: Math.round(p.pct), part: p.pct < 50 } : null;
+}
 const chlDay = i => D.chl.days[i] + (D.chl.est && D.chl.est[i] ? ` (${D.chl.est[i]}, estimated calibration)` : '');
 let range = [60, 75];
 
@@ -1032,7 +1037,7 @@ const Water = L.GridLayer.extend({
     this._update(); return this;
   },
 });
-const waterCredit = d => `Water: ${d && d.sharpVia ? esc(d.sharpVia) + ', ' : ''}NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP · ${d && d.chl && d.chl.s3 === false ? 'NOAA-21 (NESDIS)' : 'Copernicus Sentinel-3'}`;
+const waterCredit = d => `Water: ${d && d.sharpVia ? esc(d.sharpVia) + ', ' : ''}NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP · ${d && d.chl && d.chl.s3 === false ? 'NOAA-21 (NESDIS)' : 'Copernicus Sentinel-3'}${d && d.chl && /PACE/.test(d.chl.pmBy || '') ? ', NASA PACE' : ''}`;
 const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, maxNativeZoom: 16, attribution: waterCredit() });
 // The color is there at once; the bottom comes into it as each picture lands
 relief.on('tileload tileerror', e => { const t = map.hasLayer(water) && (water._tiles || {})[water._tileCoordsToKey(e.coords)]; if (t) setTimeout(() => { if (!t.el.width) return; const pic = bottomPic(e.coords); if (!pic) { if (t.el.lit) waterFlat(t.el, t.coords); } else if (!(t.el.lit && t.el.litBy === pic)) waterLit(t.el, t.coords, pic); }); });
@@ -4767,7 +4772,8 @@ function fcShown() {
   if (S.mode === 'wind' && W && Date.now() - Date.parse(W.built) > FC_SAY_H * 36e5) return { txt: `From ${fmtWkd.format(Date.parse(W.built))}`, sub: 'Forecast' };   // over 12 hours old: today's wind, as it was forecast then
   const nw = cur && (C || document.body.dataset.ready === '1') ? curNowIs() : null;
   if (nw && (nw.word === 'Latest' || /avg|No radar/.test(nw.two))) return { txt: nw.word === 'Latest' ? `Latest ${nw.two}` : nw.two, sub: 'Currents' };
-  const old = S.ov === 'chl' && tempsOld(); return old ? { txt: `Color ${lab(old)}`, sub: 'Latest' } : null;   // (water color can be days behind)
+  if (S.ov !== 'chl' || !tempsOn() || !colorLook()) return null;   // water color is never called now: it can be days behind, and today's is from one pass or a few
+  const old = tempsOld(), one = old ? null : colorPass(); return one ? { txt: `Color ${hourTxt(one.t + 18e5)}`, sub: one.part ? 'Part today' : 'Today', color: one } : { txt: old ? `Color ${lab(old)}` : 'Color today', sub: 'Latest' };
 }
 function tempsOld() { const d = tempsOn() && !!D && S.ov !== 'none' ? tempsDayNow() : null; return d && d < laDay(new Date()) ? d : null; }   // the day of the water shown, when that isn't today
 const fcSmall = window.matchMedia ? matchMedia('(max-width: 375px)') : null; if (fcSmall && fcSmall.addEventListener) fcSmall.addEventListener('change', () => fcUI());
@@ -4777,7 +4783,7 @@ function fcUI() {
   let two = fcOpen ? ['Close ▾', 'Forecast'] : [`${at ? at.txt : 'Now'} ▴`, at ? at.sub : 'Forecast'];
   const m = !fcOpen && at && at.hot && fcSmall && fcSmall.matches && at.txt.match(/^(.+?),? (\d+ [AP]M)$/); if (m) two = at.sub === 'Old forecast' ? [`${m[1]} ▴`, at.sub] : [m[1], `${m[2]} ▴`];   // the smallest phones: the day over the hour, so Now fits beside it
   b.firstElementChild.textContent = two[0]; b.lastElementChild.textContent = two[1];
-  b.setAttribute('aria-label', fcOpen ? 'Close the forecast' : `The map shows ${!at ? (old ? (c || wind ? 'now, with ' : '') + `temperatures of ${lab(old)}` : 'now') : at.sub === 'Latest' ? `water color of ${lab(old)}, the latest` : at.sub === 'Currents' ? `currents: ${at.txt}` : at.sub === 'Old forecast' ? `an old forecast, ${at.txt}` : at.txt.startsWith('From ') ? `the wind forecast ${at.txt.replace('From', 'from')}` : `${at.txt}, ${at.sub.toLowerCase()}`}. Open the forecast and other days`);
+  b.setAttribute('aria-label', fcOpen ? 'Close the forecast' : `The map shows ${!at ? (old ? (c || wind ? 'now, with ' : '') + `temperatures of ${lab(old)}` : 'now') : at.color ? `water color of today, ${fmtClock.format(at.color.t)}${at.color.part ? ', on part of the map' : ''}` : at.sub === 'Latest' ? `water color of ${old ? lab(old) : 'today'}, the latest` : at.sub === 'Currents' ? `currents: ${at.txt}` : at.sub === 'Old forecast' ? `an old forecast, ${at.txt}` : at.txt.startsWith('From ') ? `the wind forecast ${at.txt.replace('From', 'from')}` : `${at.txt}, ${at.sub.toLowerCase()}`}. Open the forecast and other days`);
   $('#fcWind').hidden = $('#fcCur').hidden = !none; $('#fcNone').hidden = !wind || !!W; $('#fcNone').textContent = orNo('wind', 'The wind forecast isn’t loaded yet.'); $('#fcRow').hidden = !fcOpen || !(t || c || none || !W);
   // two layers at two times: temperatures and currents, or the wind and the currents
   const td = t ? tempsDayNow() : null, cd = c ? curDayNow() || curNowIs().day || laDay(new Date()) : null, wt = wind && W ? W.T[wxFrame()] : null, ct = curSel ? curSel.t : Date.now(), d = $('#difDays'),
@@ -11184,9 +11190,9 @@ function dayUI() {
   $('#tbSrc').hidden = chl; $('#tbDays').hidden = !sat; 
   const st = D.stats || {}, h = D.headline || {}; let warn = false;
   if (chl) {
-    const days = (D.chl && D.chl.days) || [], c = colorLook();   // its days first and whole, then their age: a 320 px phone shows only the start of this line
+    const days = (D.chl && D.chl.days) || [], c = colorLook(), one = colorPass();   // its days first and whole, then their age: a 320 px phone shows only the start of this line
     const alone = D.chl && D.chl.s3 === false;   // no Sentinel-3 copy young enough: NOAA-21 alone, on its usual match (big_chl.py)
-    $('#tbNote').textContent = `${c ? `${days.length > 1 ? `${days[0]}–` : ''}${alone ? days[days.length - 1] : chlDay(days.length - 1)}${c.old ? `, ${daysOld(c.days)}` : ''}. ` : ''}${alone ? `${D.chl.pmBy} satellite alone, estimated calibration (Sentinel-3 isn’t arriving). Each spot’s newest clear look.` : `Each spot’s newest clear look: ${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites.`} Greener = more plankton (bait often follows).`;
+    $('#tbNote').textContent = `${c ? `${days.length > 1 ? `${days[0]}–` : ''}${alone ? days[days.length - 1] : chlDay(days.length - 1)}${c.old ? `, ${daysOld(c.days)}` : ''}. ${one ? `Today ${fmtClock.format(one.t)}: ${one.pct}% of the map. ` : ''}` : ''}${alone ? `${D.chl.pmBy} satellite alone, estimated calibration (Sentinel-3 isn’t arriving). Each spot’s newest clear look.` : `Each spot’s newest clear look: ${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites.`} Greener = more plankton (bait often follows).`;
   } else if (sat) {
     const n = HIST.days.length, d = HIST.days[dayIdx], sl = $('#daySlider'); sl.max = n - 1; sl.value = dayIdx;
     $('#dayLabel').textContent = `${lab(d.day)}${d.clear != null ? ` · ${d.clear}% clear` : ''}`;
