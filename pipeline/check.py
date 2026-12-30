@@ -407,8 +407,12 @@ def check_daypass(d, live=False, now=None, *, baja=False):
         if [g["nx"], g["ny"], g["res"], g["lat0"], g["lon0"]] != [497, 504, 0.02, 21.89, -118.81]:
             p.append("the map isn't over Baja")
     elif [g["nx"], g["ny"], g["res"], round(g["lat0"], 2), round(g["lon0"], 2)] != [242, 212, 0.02, 30.29, -120.61]: p.append("the map isn't over the chart")
-    v = [45 + 0.16 * c for c in raw(x["t16"], "t16:") if c != 255]
-    if len(raw(x["t16"], "t16:")) != g["nx"] * g["ny"]: p.append("the map is the wrong size")
+    # The shared decoder skips stray characters. Pass files must match the writer exactly.
+    cells = raw(x["t16"], "t16:")
+    if x["t16"] != "t16:" + base64.b64encode(cells).decode("ascii"):
+        p.append("the pass readings are not valid base64")
+    v = [45 + 0.16 * c for c in cells if c != 255]
+    if len(cells) != g["nx"] * g["ny"]: p.append("the map is the wrong size")
     if not 20 <= x["seen"] <= 100 or not 0.5 <= len(v) / (g["nx"] * g["ny"] * 0.7 * x["seen"] / 100) <= 2: p.append(f"it says it saw {x['seen']}% of the water and holds {len(v)} readings")
     if v and not (45.9 <= min(v) and max(v) <= 82.1): p.append(f"temperatures of {min(v):.1f} to {max(v):.1f} F")
     if b["n"] < 3 or abs(b["mid"]) > 2: p.append(f"{b['mid']} F from {b['n']} buoys")
