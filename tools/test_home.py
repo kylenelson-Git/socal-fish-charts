@@ -121,7 +121,7 @@ async def main():
           pic: (() => { const c = document.querySelector('#homePic'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, p = document.createElement('i'); p.style.color = getComputedStyle(document.documentElement).getPropertyValue('--hpic-land').trim(); document.body.appendChild(p); const [lr, lg] = getComputedStyle(p).color.match(/\d+/g).map(Number); p.remove(); let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] !== lr || d[i + 1] !== lg) n++; return n / (d.length / 4); })(),   // (not land: the style's land color, v0.34.0)
           portIdx: sfcT.S.port }))()""")
         check("then_home_the_port_the_map_tile_and_four_sections_in_kyles_order", h["port"] == "Mission Bay" and not h["picker"] and h["portIdx"] == 2
-              and h["tiles"] == ["2 Groups", "3 Plan", "4 Log book", "5 Settings"] and h["labs"] == ["Wind", "Waves", "Water", "Tide"], h)
+              and h["tiles"] == ["2 Groups", "3 Plan", "4 Log book", "5 Settings"] and h["labs"] == ["Wind", "Waves", "Water", "Next tide"], h)
         check("the_one_line_reads_the_buoys_and_next_harbor_tide_and_never_says_go_or_safe", bool(re.match(r"^At Mission Bay: .*", h["line"] or ""))
               and all(v and v != "—" for v in h["vals"]) and not re.search(r"\b(go|safe)\b", (h["line"] or "") + " " + h["text"], re.I), {"line": h["line"], "vals": h["vals"]})
         # (Tester fixes 1: a banner above the picture for each of the harbor's waters; it was a chip on the picture)
