@@ -170,6 +170,22 @@ function tintFacing(image, grid, d, striped, flow) {
 
 const visible = point => !point.out && !point.hidden && Number.isFinite(point.x) && Number.isFinite(point.y);
 
+// The state's map on the bottom: percent rock for each sample, 255 where the state has no map. Darker with depth, so the shape reads.
+const STONE = [194, 91, 43], SAND = [228, 207, 164], UNMAPPED = [118, 134, 146];
+const KINDS = [[STONE, 'Rock'], [SAND, 'Sand or mud'], [UNMAPPED, 'Not mapped']];
+function rockColor({ rock, w }) {
+  return (x, y, feet) => {
+    const share = rock[y * w + x], deep = 1 - .3 * Math.min(1, feet / 900);
+    return share === 255 ? UNMAPPED.map(c => c * deep) : SAND.map((c, k) => (c + (STONE[k] - c) * share / 100) * deep);
+  };
+}
+function rockWords(grid, x, y) {
+  // At the map's edge nothing is said: every sample around the place has to be mapped.
+  for (const j of [Math.floor(y), Math.ceil(y)]) for (const i of [Math.floor(x), Math.ceil(x)]) if (grid.rock[j * grid.w + i] === 255) return '';
+  const share = grid.rock[Math.round(y) * grid.w + Math.round(x)];
+  return `${share >= 50 ? 'Rock' : share ? 'Patchy rock' : 'Sand or mud'} on the state’s map`;
+}
+
 function publicLabels(data, grid, project, labels) {
   const candidates = [];
   for (const { name, latlng, note, private: personal } of data.names) {
@@ -325,7 +341,7 @@ function gridDepth({ d, w, h }, x, y) {
 const WAYS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
 // How far the bottom drops in the next 100 yards, and which way. '' where the samples
 // are too far apart to say, or the ground on the way is missing or uncertain.
-function slopeWords(x, y, grid, { striped, flow }) {
+function slopeWords(x, y, grid, { striped, flow, later }) {
   if (grid.mx > 35) return '';
   const col = Math.round(x), row = Math.round(y), down = fall(grid, col, row, striped);
   if (!down) return '';
@@ -341,7 +357,7 @@ function slopeWords(x, y, grid, { striped, flow }) {
   if (feet < 3) return down.slope < .03 ? 'nearly flat here' : '';
   const way = WAYS[Math.round(Math.atan2(down.east, -down.south) * 4 / Math.PI + 8) % 8];
   return `drops ${feet < 100 ? Math.round(feet) : 5 * Math.round(feet / 5)} ft in ${yards} yards to the ${way}` +
-    (faces(down, flow?.(col, row)) ? ' · faces the surface current' : '');
+    (faces(down, flow?.(col, row)) ? later ? ' · would face the surface current ' + later : ' · faces the surface current' : '');
 }
 
 function describe(point, grid, prepared, data, areas, toLatLng) {
@@ -358,16 +374,16 @@ function describe(point, grid, prepared, data, areas, toLatLng) {
   }
   const uncertain = feet > 0 && prepared.doubt.some(([left, top, right, bottom]) =>
     x >= left && x <= right && y >= top && y <= bottom);
-  const depth = data.depthText(feet, uncertain), drop = uncertain ? '' : slopeWords(x, y, grid, prepared);
+  const depth = data.depthText(feet, uncertain), drop = uncertain ? '' : slopeWords(x, y, grid, prepared), rock = prepared.stone && feet > 0 ? rockWords(grid, x, y) : '';
   const mexico = data.inMexico(location);
   if (matches.length) {
     const [first, ...others] = matches;
     const lines = [first.rule, ...others.map(a => `${a.name}: ${a.rule}`)];
     if (mexico) lines.push(data.mexicoNote);
-    return { depth, drop, protectedArea: true, title: first.name, text: lines.join('\n') };
+    return { depth, drop, rock, protectedArea: true, title: first.name, text: lines.join('\n') };
   }
-  if (mexico) return { depth, drop, title: data.mexicoNote, text: '' };
-  return { title: depth, drop, text: '' };
+  if (mexico) return { depth, drop, rock, title: data.mexicoNote, text: '' };
+  return { title: depth, drop, rock, text: '' };
 }
 
 // Clip in grid space first. Long lines can cross the square with both
@@ -628,7 +644,8 @@ function course(grid, prepared, boat, drift, project, wider) {
     heading: boat.cog ?? drift?.to ?? null, fresh: !boat.old, still: !!boat.old || !!drift?.dim };
 }
 
-function create({ terrain, data, signal, toSample, toLatLng }) {
+// water(latlng) is the surface current at the hour the screen shows, later() that hour in words, or '' for now.
+function create({ terrain, data, signal, toSample, toLatLng, water: current = place => data.current?.(place), later = () => '' }) {
   function prepare(grid) {
     const doubt = [], maxX = grid.w - 1, maxY = grid.h - 1;
     for (const [south, west, north, east] of grid.uncertain || data.doubt) {
@@ -642,11 +659,27 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
     return { doubt, allUncertain: coversGrid(doubt, maxX, maxY) };
   }
 
-  // current: the sides that face the surface current are marked too (depth only).
-  function paint(grid, prepared, mode, current) {
-    const temperature = mode === 'temp';
+  // flowing: the sides that face the surface current are marked too (depth only).
+  function paint(grid, prepared, mode, flowing) {
+    const temperature = mode === 'temp', stone = mode === 'rock' && !!grid.rock;
+    prepared.stone = stone;
+    const how = temperature ? 'temp' : stone ? 'rock' : 'depth';
+    if (prepared.plain?.how !== how) prepared.plain = { how, ...dry(grid, prepared, temperature, stone) };
+    const { picture, key, depths } = prepared.plain;
+    // Only the water changes from one hour to the next: the picture under its pink is kept.
+    const image = new ImageData(new Uint8ClampedArray(picture.data), grid.w, grid.h);
+    const water = readWater(grid, current, toLatLng);
+    prepared.water = water.key;
+    prepared.later = later();
+    prepared.flow = flowing ? flowOver(grid, water.cells) : null;
+    prepared.facing = !!(!temperature && prepared.flow && tintFacing(image, grid, depths, prepared.striped, prepared.flow));
+    return { image, key, lines: prepared.lines, facing: prepared.facing };
+  }
+
+  // The bottom in its colors, without the water.
+  function dry(grid, prepared, temperature, stone) {
     const source = temperature ? data.temp : data.depth;
-    const color = temperature ? waterColor(grid, source, toLatLng) :
+    const color = temperature ? waterColor(grid, source, toLatLng) : stone ? rockColor(grid) :
       (x, y, feet) => source.color(feet);
     const [low, high] = source.range;
     const key = {
@@ -656,24 +689,21 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       ramp: source.ramp,
     };
     const near = { w: grid.w, x: (grid.w - 1) / 2, y: (grid.h - 1) / 2, across: AROUND / grid.mx, down: AROUND / grid.my };
+    if (stone) Object.assign(key, { title: grid.rock.every(share => share === 255) ? 'The state hasn’t mapped rock and sand here' : '', kinds: KINDS });
     let depths = grid.d;
     const fitColor = (d, striped) => {
       depths = d;
       prepared.striped = striped;
       prepared.clean = d;
-      return temperature ? color : fitDepth(d, striped, source, key, grid.close || grid.detail ? null : near) || color;
+      return temperature || stone ? color : fitDepth(d, striped, source, key, grid.close || grid.detail ? null : near) || color;
     };
-    const image = terrain.skin({ ...grid, stretch: STRETCH, doubt: prepared.doubt, color, detail: grid.detail === true && !temperature, fitColor });
+    const picture = terrain.skin({ ...grid, stretch: STRETCH, doubt: prepared.doubt, color, detail: grid.detail === true && !temperature, fitColor });
     prepared.lines ??= lineStep(depths, prepared.striped);
-    const water = readWater(grid, data.current, toLatLng);
-    prepared.water = water.key;
-    prepared.flow = current ? flowOver(grid, water.cells) : null;
-    prepared.facing = !!(!temperature && prepared.flow && tintFacing(image, grid, depths, prepared.striped, prepared.flow));
-    return { image, key, lines: prepared.lines, facing: prepared.facing };
+    return { picture, key, depths };
   }
 
   // Whether the water has changed since the picture was painted.
-  const changed = (grid, prepared) => readWater(grid, data.current, toLatLng).key !== prepared.water;
+  const changed = (grid, prepared) => readWater(grid, current, toLatLng).key !== prepared.water;
 
   let areas = data.areas, active;
 
@@ -839,7 +869,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
 
     // Once the picture rests: which heavy lines get a number, and where the arrows float.
     // Both are kept as places on the bottom, so they turn with it.
-    function settle({ width, height, avoid, current }) {
+    function settle({ width, height, avoid, current: flowing }) {
       for (const item of [...numbers, ...knots]) item.plate.remove();
       numbers = [];
       arrows = [];
@@ -865,13 +895,13 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       }
       numbers = plates(labels, found);
 
-      const look = view.look(), here = data.current?.(toLatLng(grid, look.x, look.y)) || null;
-      if (!current) return { here, flowing: false };
+      const look = view.look(), here = current(toLatLng(grid, look.x, look.y)) || null;
+      if (!flowing) return { here, flowing: false };
       const reach = .1 * .61 * Math.max((grid.w - 1) * grid.mx, (grid.h - 1) * grid.my) / look.zoom;
       const texts = [];
       for (const [px, py] of [[.74, .56], [.27, .68], [.5, .34], [.72, .4], [.28, .5], [.6, .72]]) {
         const hit = free(px * width, py * height) && view.pick(px * width, py * height);
-        const water = hit && data.current?.(toLatLng(grid, hit.x, hit.y));
+        const water = hit && current(toLatLng(grid, hit.x, hit.y));
         const speed = water ? Math.hypot(water.u, water.v) : 0;
         if (speed < SLACK) continue;
         const dx = water.u / speed * reach / grid.mx, dy = -water.v / speed * reach / grid.my;
@@ -918,7 +948,14 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
     function pick(x, y) {
       if (active !== mounted || signal.aborted) return null;
       const point = view.pick(x, y);
-      return point && describe(point, grid, prepared, data, areas, toLatLng);
+      return point && about(point);
+    }
+
+    // The same place on the bottom, asked again: the view may have turned since, so never by its point on the screen.
+    function about(point) {
+      if (active !== mounted || signal.aborted) return null;
+      const said = describe(point, grid, prepared, data, areas, toLatLng);
+      return said && { ...said, at: { x: point.x, y: point.y } };
     }
 
     function release() {
@@ -928,7 +965,7 @@ function create({ terrain, data, signal, toSample, toLatLng }) {
       labels.replaceChildren();
     }
 
-    const mounted = { render, settle, steer, pick, free: release };
+    const mounted = { render, settle, steer, pick, about, free: release };
     active = mounted;
     return mounted;
   }
