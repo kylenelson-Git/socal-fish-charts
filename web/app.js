@@ -2418,8 +2418,22 @@ const bandCss = () => `linear-gradient(90deg, ${DSHADE.map((b, i) => `rgb(${b[1]
 // tracking the view underneath, including while a fish preset has its own band.
 function validColors(pair) {
   return Array.isArray(pair) && pair.length === 2 &&
-    pair.every(n => typeof n === 'number' && n >= 30 && n <= 110 && Number.isInteger(n * 2)) &&
-    pair[1] - pair[0] >= 2;
+    pair.every(n => typeof n === 'number' && n >= 30 && n <= 110) &&
+    pair[1] - pair[0] >= 2 && (pair.every(n => Number.isInteger(n * 2)) ||
+      // Auto centers a narrow two-degree span on a quarter degree. Keep it
+      // exactly until the first adjustment puts both ends on half degrees.
+      (pair[1] - pair[0] === 2 && Number.isInteger(pair[0] * 4)));
+}
+const colorLimit = n => n.toFixed(Number.isInteger(n * 2) ? 1 : 2);
+function adjustedColors(bounds, i, delta) {
+  const next = bounds.slice();
+  if (Number.isInteger(next[i] * 2)) next[i] += delta / 2;
+  else {
+    next[0] = Math.floor(next[0] * 2) / 2;
+    next[1] = Math.ceil(next[1] * 2) / 2;
+    if (i === 0 ? delta > 0 : delta < 0) next[i] += delta / 2;
+  }
+  return next;
 }
 const customColors = () => CFG.tempColors && validColors(S.tempColors) && !PRESETS[S.preset]?.tBand;
 const mapTempsRange = () => customColors() ? S.tempColors : range;
@@ -2455,19 +2469,18 @@ function colorControls() {
   warning.hidden = !(showing && custom && checkColors());
   panel.hidden = !colorsOpen;
   if (!colorsOpen) return;
-  const [lo, hi] = mapTempsRange();
-  const bounds = [Math.floor(lo * 2) / 2, Math.ceil(hi * 2) / 2];
+  const bounds = mapTempsRange();
   const blocked = !!PRESETS[S.preset]?.tBand;
   const item = (name, i) => {
     const step = delta => {
-      const next = bounds.slice(); next[i] += delta / 2;
+      const next = adjustedColors(bounds, i, delta);
       const allowed = custom && validColors(next);
       return '<button type="button" data-step="' + i + ',' + delta + '" aria-label="' +
         (delta < 0 ? 'Lower ' : 'Raise ') + name.toLowerCase() + ' temperature"' +
         (allowed ? '' : ' disabled') + '>' + (delta < 0 ? '−' : '+') + '</button>';
     };
     return '<div><b>' + name + '</b><div class="colorStep">' + step(-1) +
-      '<output>' + bounds[i].toFixed(1) + '°F</output>' + step(1) + '</div></div>';
+      '<output>' + colorLimit(bounds[i]) + '°F</output>' + step(1) + '</div></div>';
   };
   const focus = document.activeElement?.dataset.step;
   const steps = panel.querySelector('.colorLimits');
@@ -2516,13 +2529,11 @@ $('#tempColors').onclick = e => {
   }
   if (b.hasAttribute('data-auto')) return setColors(null);
   if (b.hasAttribute('data-custom')) {
-    const [lo, hi] = mapTempsRange();
-    return setColors([Math.floor(lo * 2) / 2, Math.ceil(hi * 2) / 2]);
+    return setColors(mapTempsRange().slice());
   }
   if (b.dataset.step && customColors()) {
     const [i, delta] = b.dataset.step.split(',').map(Number);
-    const pair = S.tempColors.slice(); pair[i] += delta / 2;
-    setColors(pair);
+    setColors(adjustedColors(S.tempColors, i, delta));
   }
 };
 $('#tempWarning button').onclick = () => { setColors(null); $('#legend').focus({ preventScroll: true }); };
@@ -2537,8 +2548,8 @@ function legend() {
   if (S.mode === 'wind' && W && !tempsOn()) { const V = WXV[S.wxv] || WXV.wind, t = V.ticks; parts.push(wxLegend()); strip = { name: { s: 'Wind', g: 'Gusts', w: 'Seas', r: 'Rain' }[V.k], lo: t[0][1], hi: t[t.length - 1][1] + ({ w: ' ft', r: '' }[V.k] ?? ' kn'), css: V.css }; }
   if (D && D.chl && tempsOn() && S.ov === 'chl') { const [a, b] = D.chl.range; strip = { name: 'Water color', lo: 'clear', hi: 'green', css: cssRamp(CHL) }; parts.push(`<div class="sc"><div class="lt">Water color, mg/m³ chlorophyll</div><div class="bar" style="background:${cssRamp(CHL)}"></div><div class="ends"><span>${(10 ** a).toFixed(2)} clear</span><span>${(10 ** b).toFixed(1)} green</span></div></div>`); }
   else if (D && tempsOn() && S.ov === 'temp') { const custom = customColors(), [low, high] = mapTempsRange();
-    strip = { name: custom ? 'Custom' : 'Water temp', lo: low.toFixed(1) + (custom ? '° and cooler' : ''),
-      hi: high.toFixed(1) + (custom ? '° and warmer' : '°F'), css: cssRamp(SST) }; parts.push(`<div class="sc"><div class="lt">Water temp, °F${custom ? ' · Custom' : ''}${tempsBlend() && dayIdx == null ? ' · blend, no sharp map' : ''}${dayIdx != null && HIST ? ` · <b>${lab(HIST.days[dayIdx].day)}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${strip.lo}</span><span>${custom ? strip.hi : high.toFixed(1)}</span></div></div>`); }
+    strip = { name: custom ? 'Custom' : 'Water temp', lo: (CFG.tempColors ? colorLimit(low) : low.toFixed(1)) + (custom ? '° and cooler' : ''),
+      hi: (CFG.tempColors ? colorLimit(high) : high.toFixed(1)) + (custom ? '° and warmer' : '°F'), css: cssRamp(SST) }; parts.push(`<div class="sc"><div class="lt">Water temp, °F${custom ? ' · Custom' : ''}${tempsBlend() && dayIdx == null ? ' · blend, no sharp map' : ''}${dayIdx != null && HIST ? ` · <b>${lab(HIST.days[dayIdx].day)}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${strip.lo}</span><span>${custom ? strip.hi : CFG.tempColors ? colorLimit(high) : high.toFixed(1)}</span></div></div>`); }
   if (D && tempsOn() && S.ov === 'temp' && S.tBand) parts.push(`<div class="lg"><i style="background:#fff;border-color:#0b2239"></i>bright = ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°F</div>`);
   if (S.breaks && tempsOn() && S.ov === 'temp' && brkAll.length) { const z = map.getZoom(), wait = z <= 8 ? 'moderate and weak' : z === 9 ? 'weak' : '', on = brkAll.filter(l => brkShows(l, z)), some = w => on.some(l => l.g.some((g, i) => i < l.p.length - 1 && brkInk(g) === w));   // (a sharp break can have thinner stretches: every width on the map is in the key)
     parts.push(`<div class="lg brkk"><i class="b3"></i>sharp${z >= 9 || some(brkInk(BRK_MOD)) ? '<i class="b2"></i>moderate' : ''}${z >= 10 || some(brkInk(0)) ? '<i class="b1"></i>weak' : ''} temperature break${wait ? `<span>Zoom in for ${wait} ones</span>` : ''}</div>`); }
@@ -2645,7 +2656,7 @@ function apply() {
   const wantWater = tempsOn() && S.ov !== 'none';
   if (wantWater && !map.hasLayer(water)) water.addTo(map); if (!wantWater && map.hasLayer(water)) map.removeLayer(water);
   water.setOpacity(S.ovOp); if (map.hasLayer(relief) !== botWas) { botWas = !botWas; if (D && map.hasLayer(water)) water.redraw(); }
-  mqUI(); const tsig = [S.tBand, S.tMin, S.tMax, mqSig()].join(); if (tsig !== tbSig) { tbSig = tsig; if (D && map.hasLayer(water)) water.redraw(); }
+  mqUI(); const tsig = [S.tBand, S.tMin, S.tMax, mqSig(), CFG.tempColors ? mapTempsRange().join() : null].join(); if (tsig !== tbSig) { tbSig = tsig; if (D && map.hasLayer(water)) water.redraw(); }
   const wantDepth = depthWanted() && !wx, sig = [S.mode === 'sat' ? 'gray' : S.mode, S.tone, S.dBand, S.dMin, S.dMax, S.dShallow, S.dShallowFt, S.dCont, S.hard, S.steep, S.tone === 'bands' && S.mode === 'gray', S.rfit].join();
   if (wantDepth && !map.hasLayer(depthL)) { depthL.addTo(map); depthSig = sig; }
   if (!wantDepth && map.hasLayer(depthL)) map.removeLayer(depthL);

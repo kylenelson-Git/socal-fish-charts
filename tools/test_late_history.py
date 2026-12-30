@@ -77,6 +77,15 @@ def serve(route):
         valid: v=>validColors(v), outside: (n,t)=>outsideColors(n,t),
         set: value => { S.tempColors = value; computeRange(); legend(); },
         move: () => { map.setView([33.1,-118.1],9,{animate:false}); },
+        narrow: () => { range = fitRange(Array(36).fill(65.2)); legend(); },
+        dropPreset: () => {
+          S.preset = 'bluefin'; apply();
+          const redraw = water.redraw;
+          let draws = 0;
+          water.redraw = function() { draws++; return redraw.call(this); };
+          try { S.preset = null; S.dBand = !S.dBand; apply(); return draws; }
+          finally { water.redraw = redraw; }
+        },
         fish: preset => { S.preset = preset; computeRange(); legend(); },
         older: () => { HIST={days:[{day:'2026-12-24',f:()=>62,brk:[]}]}; return setDay(0); },
         latest: () => setDay(null),
@@ -388,6 +397,17 @@ def temperature_colors(browser, width, height):
         const box=b.getBoundingClientRect();
         return box.width>=44 && box.height>=44 && box.right<=innerWidth && b.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
     })""")
+    panel.get_by_role('button', name='Auto').click()
+    page.evaluate("colorsTrial.narrow()")
+    original = page.evaluate("colorsTrial.read().display")
+    panel.get_by_role('button', name='Custom').click()
+    kept = page.evaluate("colorsTrial.read().display")
+    assert panel.locator("output").all_text_contents() == ["64.25°F", "66.25°F"]
+    panel.locator('[data-step="1,1"]').click()
+    assert page.evaluate("colorsTrial.read().display") == [64,66.5]
+    page.evaluate("colorsTrial.set([62,64.5])")
+    draws = page.evaluate("colorsTrial.dropPreset()")
+    assert original == kept == [64.25,66.25] and draws > 0, (original, kept, draws)
     panel.get_by_role('button', name='Auto').click()
     reference = page.evaluate("colorsTrial.read()")
     assert reference["auto"] == reference["display"]
