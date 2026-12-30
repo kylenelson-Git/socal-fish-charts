@@ -9971,9 +9971,9 @@ async function captureConditions(ll, when, read = {}) {   // read.raw: the readi
   if (live) {   // satellite, radar and buoy readings only describe "now", so they're saved for catches logged within 6 hours
     Object.assign(c, chartReads(ll)); if (chartDue) early.push({ at: Date.now(), ll, when, was: chartHad(c) });
     const c0 = (C || BC) && !bayAt(ll.lat, ll.lng) ? curAt(ll.lat, ll.lng, 'now') : null, cn = curDesc(c0); if (cn) { const cg = curGrid(c0); c.cur = { kn: +cn.kn.toFixed(2), dir: Math.round(cn.dir), word: cn.word, comp: cn.comp, at: cn.baja || !C ? new Date(Math.round(Date.now() / 36e5) * 36e5).toISOString().slice(0, 16) + 'Z' : (cg || C.G[0]).nowEnd }; if (cn.model) c.cur.model = true; if (cn.baja) c.cur.src = 'navy'; }   // (fixes-data: at, the hour of the grid it came from)
-    const wv = nearestObs(ll, 'waveFt', 35, 'waveT'); if (wv) c.waves = { ft: wv.waveFt, s: wv.waveS, dir: wv.waveDir, at: wv.name, nm: +wv.nm.toFixed(0) };
-    const wd = nearestObs(ll, 'windKn', 35, 'windT'); if (wd) c.wind = { kn: Math.round(wd.windKn), dir: wd.windDir, gust: wd.gustKn != null ? Math.round(wd.gustKn) : null, at: wd.name, nm: +wd.nm.toFixed(0) };
-    const bw = nearestObs(ll, 'waterF', 35, 'waterT'); if (bw) c.buoy = { f: bw.waterF, at: bw.name, nm: +bw.nm.toFixed(0) };
+    const wv = nearestObs(ll, 'waveFt', 35, 'waveT'); if (wv) c.waves = { ft: wv.waveFt, s: wv.waveS, dir: wv.waveDir, at: wv.name, nm: +wv.nm.toFixed(0), observed: wv.waveT };
+    const wd = nearestObs(ll, 'windKn', 35, 'windT'); if (wd) c.wind = { kn: Math.round(wd.windKn), dir: wd.windDir, gust: wd.gustKn != null ? Math.round(wd.gustKn) : null, at: wd.name, nm: +wd.nm.toFixed(0), observed: wd.windT };
+    const bw = nearestObs(ll, 'waterF', 35, 'waterT'); if (bw) c.buoy = { f: bw.waterF, at: bw.name, nm: +bw.nm.toFixed(0), observed: bw.waterT };
   }
   const ft = depthAt(ll), deep = v => v != null && !depthDoubt(ll, v) ? { depthFt: Math.round(v) } : {};   // everything above is on the phone already; from here on each may wait for the signal
   if (ft !== undefined) Object.assign(c, deep(ft)); const jobs = [blocks, ...(ft === undefined ? [fetchDepth(ll, true).then(deep)] : []), tideAt(ll.lat, ll.lng, when).then(td => td !== undefined ? { tide: td } : {})].map(p => p.catch(() => ({})));   // (offline: no tide)
@@ -10000,25 +10000,36 @@ function wasText(w, when) {
   const got = condRows({ ...w, was: undefined, live: true }, w.t ? +new Date(w.t) : when).map(([a, b]) => `${a} ${b}`).join(' · ');
   return `${got}. Read ${w.nm >= .1 ? `${w.nm.toFixed(1)} nm from here` : 'here'}${w.t ? `, ${(year ? fmtStampY : fmtStamp).format(new Date(w.t))}` : ''}, before you changed this catch. Not counted for this place and time.`;
 }
+// Compare elapsed time with the catch itself, even after reopening it or crossing a clock change.
+function catchReadingTime(reading, when) {
+  const t = reading.observed;
+  if (typeof t !== 'string' || !Number.isFinite(when) || !validReportDay(t.slice(0, 10)) ||
+      !/^T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?Z$/.test(t.slice(10))) return '';
+  const at = Date.parse(t);
+  if (!Number.isFinite(at) || Math.abs(at - when) <= 2 * 36e5) return '';
+  const day = laDay(at), caught = laDay(when);
+  const date = day === caught ? '' : ' on ' + fmtMonDay.format(at) + (day.slice(0, 4) === caught.slice(0, 4) ? '' : ', ' + day.slice(0, 4));
+  return ' at ' + fmtClock.format(at).replace(':00', '') + date;
+}
 function condRows(c, when, noPosition = false) {   // [name, words, the small line under them (where a filled-in reading came from) or '']
   if (!c) return [];
   const r = [];
   if (c.depthFt != null) r.push(['Depth', c.depthFt > 0 ? `${c.depthFt} ft · ${(c.depthFt / 6).toFixed(c.depthFt < 60 ? 1 : 0)} fm` : 'land or dry']);
   if (c.sst && c.sst.src === 'mur') r.push(['Water', `A${sstTxt(c, when).slice(1)}`]);
-  else if (c.sst) r.push(['Water', `${sstTxt(c, when)}${c.sst.src === 'blend' ? ' (NASA’s blend: no sharp map that day)' : ''}${c.buoy ? ` (buoy ${c.buoy.at}: ${c.buoy.f.toFixed(1)}°F)` : ''}`]);
+  else if (c.sst) r.push(['Water', `${sstTxt(c, when)}${c.sst.src === 'blend' ? ' (NASA’s blend: no sharp map that day)' : ''}${c.buoy ? ` (buoy ${c.buoy.at}: ${c.buoy.f.toFixed(1)}°F${catchReadingTime(c.buoy, when)})` : ''}`]);
   if (c.cur) r.push(['Current', `${c.cur.word === 'Slack' ? 'Slack' : `${c.cur.word} · ${c.cur.kn.toFixed(1)} kn toward ${c.cur.comp || fromDir(c.cur.dir)}`}`]);
   if (c.tide) r.push(['Tide', `${tideText(c.tide)} · ${c.tide.station}`]);
   if (c.sun) r.push(['Light', c.sun.txt]);
   if (c.moon) r.push(['Moon', `${MOON_ICON[c.moon.name] || ''} ${c.moon.name}, ${c.moon.lit}% lit`.trim()]);
-  if (c.waves) r.push(['Waves', `${c.waves.ft.toFixed(1)} ft${c.waves.s ? ` @ ${c.waves.s} s` : ''}${c.waves.dir != null ? ` from ${fromDir(c.waves.dir)}` : ''} (${c.waves.at})`]);
-  if (c.wind) r.push(['Wind', `${c.wind.kn} kn${c.wind.dir != null ? ` from ${fromDir(c.wind.dir)}` : ''}${c.wind.gust != null ? `, gusts ${c.wind.gust}` : ''} (${c.wind.at})`]);
+  if (c.waves) r.push(['Waves', `${c.waves.ft.toFixed(1)} ft${c.waves.s ? ` @ ${c.waves.s} s` : ''}${c.waves.dir != null ? ` from ${fromDir(c.waves.dir)}` : ''}${catchReadingTime(c.waves, when)} (${c.waves.at})`]);
+  if (c.wind) r.push(['Wind', `${c.wind.kn} kn${c.wind.dir != null ? ` from ${fromDir(c.wind.dir)}` : ''}${c.wind.gust != null ? `, gusts ${c.wind.gust}` : ''}${catchReadingTime(c.wind, when)} (${c.wind.at})`]);
   if (c.chl) r.push(['Water color', `${c.chl.mg.toFixed(2)} mg/m³`]);
   if (c.spot) r.push(['Near', `${c.spot.n} (${c.spot.nm.toFixed(1)} nm)`]);
   if (c.port) r.push(['From', `${c.port.nm.toFixed(1)} nm at ${brg3(c.port.brg)}°T from ${c.port.n}`]);
   if (c.block) r.push(['CDFW block', String(c.block)]);
   if (c.was && !READ_KEYS.some(k => c[k])) r.push(['First readings', wasText(c.was, when)]);   // (a catch with its own readings doesn't show the ones set aside)
   if (!c.live && (pastOn() || !c.was) && !(c.past && Object.keys(c.past).length) && PAST_KEYS.some(k => !c[k])) { const n = pastNote(noPosition && pastOn() ? NaN : when); if (n) r.push(['Note', n]); }
-  return r.map(([a, b]) => [a, b, filledText(c, ROW_KEY[a])]);
+  return r.map(([a, b]) => [a, b, filledText(c, ROW_KEY[a], when)]);
 }
 // v0.36.0 (Log book slice 6): a catch missing its moon or light gets them worked out from its time and position, and a missing tide from
 // a table already saved on the phone (no request). Saved into the record and marked in cond.filled; a saved reading is never replaced.
@@ -10113,10 +10124,10 @@ function sstChart(c, when) {
 const sstTxt = (c, when) => (c.sst.src === 'mur' ? `about ${Math.round(c.sst.f)}°F` : `${c.sst.f.toFixed(1)}°F`) + sstChart(c, when);
 const nmTxt = nm => nm < 1 ? 'under 1 nm away' : `${Math.round(nm)} nm away`;
 const hourText = (a, b) => { const f = t => { const p = fmtClock.formatToParts(new Date(t)), g = k => (p.find(x => x.type === k) || {}).value || ''; return [g('hour'), g('dayPeriod')]; }, [h1, m1] = f(a), [h2, m2] = f(b); return m1 === m2 ? `${h1} to ${h2} ${m2}` : `${h1} ${m1} to ${h2} ${m2}`; };
-function filledText(c, k) {   // the small line under a filled-in reading: where it came from
+function filledText(c, k, when) {   // the small line under a filled-in reading: where it came from
   if (!k || !c || !c[k]) return ''; const m = c.filled && c.filled[k]; if (!m) return '';
   if (!pastFilled(c, k)) return 'Worked out from the time and place';
-  if (k === 'sst') return `Filled in later · NASA’s satellite map${/^\d{4}-\d\d-\d\d$/.test(m.day) ? ` for ${fmtMonDay.format(new Date(m.day + 'T20:00:00Z'))}` : ''}${c.buoy ? `. ${c.buoy.at}, ${nmTxt(c.buoy.nm)}: ${c.buoy.f.toFixed(1)}°F` : ''}`;
+  if (k === 'sst') return `Filled in later · NASA’s satellite map${/^\d{4}-\d\d-\d\d$/.test(m.day) ? ` for ${fmtMonDay.format(new Date(m.day + 'T20:00:00Z'))}` : ''}${c.buoy ? `. ${c.buoy.at}, ${nmTxt(c.buoy.nm)}: ${c.buoy.f.toFixed(1)}°F${catchReadingTime(c.buoy, when)}` : ''}`;
   if (k === 'cur') return `Filled in later · shore radar${m.a && m.b ? `, ${hourText(m.a, m.b)}` : ''}`;
   return `Filled in later · ${nmTxt(c[k].nm)}${m.t ? `, ${fmtClock.format(new Date(m.t))}` : ''}`;
 }

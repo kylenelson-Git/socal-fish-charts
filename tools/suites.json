@@ -5,6 +5,7 @@
  "lists": {
   "gate": [
     "test_catch_day.py",
+    "test_catch_reading_time.py",
     "test_clock_change.py",
     "test_csv_columns.py",
     "test_feedback_post.py",
