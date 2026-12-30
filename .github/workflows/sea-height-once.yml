@@ -1,0 +1,51 @@
+# One-time look at one real Copernicus sea height file, with the reader from gpt/sea-height (commit pinned below). Read only: one
+# request, nothing kept or published, and only its own words are printed. Runs on this branch only and is removed after it has answered.
+name: Sea height file (one time)
+on:
+  push:
+    branches: [claude/project-thread-txzldi]
+    paths: [.github/workflows/sea-height-once.yml]
+permissions:
+  contents: read
+concurrency:
+  group: sea-height-once
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: bdeea6b5, persist-credentials: false }
+      - name: Install the Copernicus toolbox
+        run: python3 -m venv /tmp/cm && /tmp/cm/bin/pip install -q copernicusmarine==2.5.0
+      - name: Look at one file
+        env:
+          LOGIN_NAME: ${{ secrets.COPERNICUSMARINE_SERVICE_USERNAME }}
+          LOGIN_WORD: ${{ secrets.COPERNICUSMARINE_SERVICE_PASSWORD }}
+        run: |
+          timeout 300 /tmp/cm/bin/python - <<'PY'
+          import datetime as dt, logging, os, sys
+          sys.path.insert(0, "pipeline"); logging.disable(logging.CRITICAL)   # nothing from the toolbox reaches this public log
+          import numpy as np, sea_height as H
+          today = dt.datetime.now(dt.timezone.utc).date(); s, n, w, e = H.BOX["both"]
+          try:
+              d = H.provider(dataset_id=H.DATASET, variables=["adt"], username=os.environ["LOGIN_NAME"].strip(), password=os.environ["LOGIN_WORD"].strip(),
+                             minimum_latitude=s, maximum_latitude=n, minimum_longitude=w, maximum_longitude=e, coordinates_selection_method="inside",
+                             start_datetime=f"{today - dt.timedelta(days=7)}T00:00:00", end_datetime=f"{today}T00:00:00").load()
+          except Exception as x: sys.exit(f"RESULT: no file ({type(x).__name__})")
+          a = d["adt"]; la, lo = H.axes("both")
+          print("today", today, "| dims", a.dims, a.shape, "| type", a.dtype, "| variables", list(d.data_vars))
+          print("units", a.attrs.get("units"), "| standard_name", a.attrs.get("standard_name"))
+          for k, want in (("latitude", la), ("longitude", lo)):
+              v = d[k].values; print(k, v.dtype, len(v), "of", len(want), v[0], v[-1], "same grid" if np.array_equal(v, want) else f"grid differs, most by {np.abs(v - want).max() if len(v) == len(want) else 'size'}")
+          print("times", [str(t)[:19] for t in a.time.values])
+          f = a.isel(time=-1).values.astype(float); print("missing", int(np.isnan(f).sum()), "of", f.size)
+          for name in ("main", "baja"):
+              y0, y1, x0, x1 = H.BOX[name]; g = f[np.ix_((la >= y0) & (la <= y1), (lo >= x0) & (lo <= x1))]
+              print(name, g.shape, "missing", int(np.isnan(g).sum()), "| cm low, middle, high", [round(100 * float(q), 1) for q in np.nanpercentile(g, [0, 50, 100])])
+              if name == "main":
+                  for i in range(g.shape[0] - 1, -1, -3): print(f"  {la[(la >= y0) & (la <= y1)][i]:.2f}", " ".join("  . " if np.isnan(q) else f"{100 * q:4.0f}" for q in g[i, ::3]))
+          for back in range(1, min(4, len(a.time))): print("change over", back, "day(s), cm, largest", round(100 * float(np.nanmax(np.abs(a.isel(time=-1).values - a.isel(time=-1 - back).values))), 1))
+          try: r = H.read(d, today, "both"); print("RESULT: the reader takes it:", r["day"], r["ny"], "x", r["nx"], "| empty", sum(v is None for v in r["mm"]))
+          except ValueError as x: print("RESULT: the reader refuses it:", x)
+          PY
