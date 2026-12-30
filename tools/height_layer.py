@@ -43,9 +43,13 @@ def check(browser, w, h):
         if os.getenv('HEIGHT_SHOTS'):
             page.screenshot(path=os.path.join(os.environ['HEIGHT_SHOTS'], f"{name}-{w}.png"))
     def serve(r):
+        if not calls:
+            calls.append(0)
+            r.fulfill(json=dict(v=1, region='both', day=None, attempt='2026-12-11'))
+            return
         calls.append(1)
-        if len(calls)==1: r.fulfill(json=data)
-        elif len(calls)==2: r.fulfill(json=dict(data,mm=[2000]*len(data['mm'])))
+        if len(calls)==2: r.fulfill(json=data)
+        elif len(calls)==3: r.fulfill(json=dict(data,mm=[2000]*len(data['mm'])))
         else: r.abort()
     page.route('**/app.js',enable)
     page.route('**/data/sea-height.json',serve)
@@ -62,6 +66,11 @@ def check(browser, w, h):
     note=page.locator('#seaNote')
     assert not calls and note.is_hidden()
     assert page.locator("#seaOpt button").count()==1
+    toggle()
+    page.wait_for_timeout(650)
+    assert 'not available' in note.inner_text().lower(), note.inner_text()
+    assert page.locator('.seaContour, .seaTurn').count()==0
+    toggle()
     # 8 PM on Dec 10 in California, already Dec 11 in UTC.
     page.clock.set_fixed_time(CLOCK.replace(hour=4))
     toggle()
@@ -125,7 +134,7 @@ def check(browser, w, h):
     assert note.is_hidden()
     toggle()
     page.wait_for_timeout(450)
-    assert 'Dec 11' in note.inner_text() and len(calls)==2
+    assert 'Dec 11' in note.inner_text() and len(calls)==3
     page.evaluate("void sfcT.map.setView([26.5,-115.5],8,{animate:false})")
     photo("baja")
     page.locator('.seaTurn').filter(has_text='High').first.wait_for()

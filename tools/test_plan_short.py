@@ -116,12 +116,13 @@ async def printable(b):
     await pg.evaluate("""() => {
         const el=document.createElement('p');
         el.className='planchk';
-        el.textContent='Marine warnings checked Fri, Dec 11, 12:15 PM PT. Check all area rules.';
+        el.textContent='Marine warnings checked Fri, Dec 11, 12:15 PM PT. This time is for the regional bulletin list only. Marine warnings not checked. Check NWS before leaving. Check all area rules.';
         document.querySelector('#planOut').append(el);
     }""")
     stale = await pg.evaluate(snapshot)
     check("unchecked warning never contradicted in public details",
-          'Marine warnings checked' not in json.dumps(stale) and
+          'Marine warnings checked' not in json.dumps(stale) and 'This time is for' not in json.dumps(stale) and
+          'Marine warnings not checked' not in ' '.join(stale['notes']) and
           'Check all area rules.' in ' '.join(stale['notes']), stale['notes'])
     check("print next to Share", await pg.locator('#planPrint').count() == 1)
     if await pg.locator('#planPrint').count():
@@ -158,6 +159,7 @@ async def printable(b):
     await pg.context.close()
     pg = await open_plan(b, APR, only=["coronados"], port="Point Loma",
                          marks=[dict(id="m", name="Private cove", type="pin", lat=32.40, lon=-117.24)])
+    await pg.evaluate("sfcT.plan.enablePrint()")
     await pg.evaluate(choose("Yellowtail"))
     await pg.wait_for_selector("#planShare", state="attached")
     await pg.wait_for_timeout(600)
@@ -169,7 +171,50 @@ async def printable(b):
     await pg.evaluate("Object.defineProperty(navigator,'onLine',{value:true, configurable:true})")
     sheet = await pg.evaluate(snapshot)
     check("private paper never claims checked coverage", "not checked" in sheet['warning']
-          and not any("warnings checked" in n for n in sheet['notes']), sheet['warning'])
+          and not any("warnings checked" in n or "Checked forecast zones" in n for n in sheet['notes']), sheet['notes'])
+    await pg.evaluate("document.querySelector('#planPrint').click()")
+    info = await pg.locator('#tripPaper canvas').get_attribute('aria-label',timeout=5000)
+    check("private canvas keeps NWS advice without a zone claim", "Checked forecast zones" not in info
+          and "Check NWS before leaving" in ' '.join(info.split()), info[:450])
+    await pg.context.close()
+
+
+async def paper_cancellation(b):
+    """A time range, caution and cancellation can share one visible paragraph."""
+    feed = gale(DEC, ["PZZ740", "PZZ745"], 2, 40)
+    a = feed["features"][0]["properties"]
+    a.update(id="A", sender="w-nws.webmaster@noaa.gov", messageType="Alert",
+             sent=(DEC-dt.timedelta(minutes=15)).isoformat(), status="Actual", references=[],
+             severity="Moderate", certainty="Likely", urgency="Expected",
+             expires=(DEC+dt.timedelta(hours=6)).isoformat())
+    c = dict(a, id="C", messageType="Cancel", sent=(DEC-dt.timedelta(minutes=1)).isoformat(),
+             references=[dict(identifier="A", sender=a["sender"], sent=a["sent"])])
+    feed["features"].append(dict(properties=c))
+    feed.update(type="FeatureCollection", updated=DEC.isoformat())
+    pg = await open_plan(b, DEC, alerts=feed)
+    await pg.add_init_script("Object.defineProperty(navigator,'onLine',{get:()=>true})")
+    await pg.route("**/data/zones.json*", lambda r: r.abort())
+    await pg.reload(wait_until="domcontentloaded")
+    await pg.wait_for_selector("body[data-ready='1']", timeout=55000)
+    await T.to_plan(pg)
+    await pg.evaluate("sfcT.plan.fix({t:67, chl:0.5, cur:{u:0.12,v:0.12}, wx:{}})")
+    await pg.select_option('#planPort', label='Point Loma')
+    await pg.evaluate("sfcT.plan.enablePrint()")
+    await pg.evaluate(choose("Halibut"))
+    await pg.wait_for_selector("#planPrint", state="attached", timeout=25000)
+    source = await pg.locator('#planOut .planchk').all_text_contents()
+    await pg.evaluate("document.querySelector('#planPrint').click()")
+    info = await pg.locator('#tripPaper canvas').get_attribute('aria-label', timeout=5000)
+    text = ' '.join(info.split())
+    weather = text.split("WIND & SEAS")[-1].split("Read time unavailable")[0]
+    check("paper fixture includes Gale cancellation", "Cancelled for" in " ".join(source), source)
+    check("paper keeps both alert times separate from a cancellation",
+          bool(re.search(r'\d+:\d\d [AP]M to .*?\d+:\d\d [AP]M', weather)) and "Cancelled" not in weather,
+          (weather, source))
+    check("paper keeps the warning name, entire cancelled area and adjacent advice",
+          all(x in text for x in ("Gale Warning", "Cancelled for", "Mexico",
+                                  "Confirm warning areas along your course.", "Check NWS before leaving.")),
+          (source, text[-750:]))
     await pg.context.close()
 
 
@@ -198,6 +243,9 @@ async def paper_coverage(b):
         check(f"paper single status with zones={zones}, advisory={bool(alerts)}",
               text.count('Marine warnings checked') == int(zones)
               and text.count('Marine warnings not checked') == int(not zones), text[:500])
+        if not zones:
+            check("missing zones never claim a check and retain NWS advice",
+                  "Checked forecast zones" not in text and "Check NWS before leaving" in text, text[-800:])
         if alerts:
             check('paper retains active warning without zones', 'Gale Warning' in text, text[:500])
         await pg.context.close()
@@ -339,7 +387,10 @@ async def refresh_rows(b):
     await pg.route("https://api.weather.gov/alerts/active*", lambda q: q.fulfill(json=sca, headers={"Access-Control-Allow-Origin": "*"}))
     await pg.clock.set_fixed_time(DEC + dt.timedelta(minutes=40))
     await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")   # back to the app after a while
-    await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n, timeout=20000)
+    # The old feed can expire and redraw the plan before the replacement
+    # arrives. Require both a redraw and the new warning before inspecting it.
+    await pg.wait_for_function("""n => sfcT.plan.stamp() > n &&
+        document.querySelector('#planOut').textContent.includes('Small Craft Advisory')""", arg=n, timeout=20000)
     await pg.wait_for_timeout(200)
     open_ = await pg.evaluate("n => { const d = (%s)(n); return d ? d.open : null; }" % row_js, ROWS[1])
     check("SHORT an open row stays open when a new warning arrives", open_ is True, open_)
@@ -529,7 +580,10 @@ async def gale_arrives(b):
     await pg.route("https://api.weather.gov/alerts/active*", lambda q: q.fulfill(json=gale(DEC, ["PZZ740", "PZZ745", "PZZ655"], 2, 40), headers={"Access-Control-Allow-Origin": "*"}))
     await pg.clock.set_fixed_time(DEC + dt.timedelta(minutes=40))
     await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-    await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n, timeout=20000)
+    # The old feed can expire and redraw the plan before the replacement
+    # arrives. Require both a redraw and the new warning before inspecting it.
+    await pg.wait_for_function("""n => sfcT.plan.stamp() > n &&
+        document.querySelector('#planOut').textContent.includes('Gale Warning')""", arg=n, timeout=20000)
     await pg.wait_for_timeout(200)
     r = await pg.evaluate("n => ({ on: document.activeElement.textContent.trim().slice(0, 30), tag: document.activeElement.tagName, kept: (%s)(n).open, shut: !document.querySelector('.planning-details').open })" % row_js, ROWS[0])
     check("SHORT a gale arrives: the keyboard moves to Planning details", r["tag"] == "SUMMARY" and r["on"].startswith("Planning details"), r)
@@ -558,7 +612,7 @@ async def main():
                     await job(b)
                 except Exception as e:   # one broken trip doesn't hide the rest
                     check(f"{job.__name__} ran to the end", False, e)
-        await asyncio.gather(*(one(j) for j in (printable, paper_coverage, normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
+        await asyncio.gather(*(one(j) for j in (printable, paper_coverage, paper_cancellation, normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
         await b.close()
     if os.getenv("PLAN_SHARES"):
         with open(os.environ["PLAN_SHARES"], "w") as f:
