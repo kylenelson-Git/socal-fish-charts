@@ -875,12 +875,17 @@ def region_days(browser, width, height):
     assert "Dec 24" in page.locator("#tempsDay").inner_text()
     start = row.evaluate("e=>e.scrollLeft")
     box = row.bounding_box()
+    # A tap during inertial scrolling stops the row instead of pressing Play.
+    row.evaluate("""el => {
+        window.rowSettled = false;
+        el.addEventListener('scrollend', () => { window.rowSettled = true; }, {once:true});
+    }""")
     touch = page.context.new_cdp_session(page)
     for i in range(7):
         touch.send("Input.dispatchTouchEvent", dict(type="touchMove" if i else "touchStart",
                    touchPoints=[dict(x=box["x"]+15+20*i, y=box["y"]+20)]))
     touch.send("Input.dispatchTouchEvent", dict(type="touchEnd", touchPoints=[]))
-    page.wait_for_function("x=>document.querySelector('.dayRow').scrollLeft<x", arg=start)
+    page.wait_for_function("x=>window.rowSettled && document.querySelector('.dayRow').scrollLeft<x", arg=start)
     play.tap()
     for n in ("05", "06"):
         page.wait_for_function("n=>historyTrial.sample().day==='2026-12-'+n", arg=n)
@@ -907,6 +912,18 @@ def region_days(browser, width, height):
     page.evaluate("window.latePick")
     assert page.evaluate("historyTrial.sample().temperature") == 57
     assert "isn’t available" not in card.inner_text()
+    # Today is already usable while the next region's list is still arriving.
+    delayed = []
+    page.route("**/temp-loop/baja/index.json", lambda r: delayed.append(r), times=1)
+    with page.expect_request("**/temp-loop/baja/index.json"):
+        move(31.90)
+    row.locator('[data-day=""]').tap()
+    delayed.pop().fulfill(json=indexes['baja'])
+    row.locator('[data-day="2026-12-18"]').wait_for()
+    assert row.locator('[data-day]').count() == 20
+    assert row.locator('.on').get_attribute('data-day') == ""
+    assert "Loading" not in card.inner_text() and "isn’t available" not in card.inner_text()
+    assert page.evaluate("historyTrial.sample().day") is None
     assert not errors, errors
     print("Baja region days passed", width, height, flush=True)
     page.close()

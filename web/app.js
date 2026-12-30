@@ -4992,7 +4992,12 @@ async function shelf(of, crossedDay) {   // one at a time; the days that need a 
     shelfSays = 'Loading the days before…';
     shelfUI();
     const h = await loadHist();
-    if (build !== buildNo || shelfOf !== of || (CFG.twentyDays && selection !== dayPick)) return;
+    if (build !== buildNo || shelfOf !== of) return;
+    if (CFG.twentyDays && selection !== dayPick) {
+      // Today can be tapped before the index arrives. Refresh choices only.
+      if (h && h === HIST && h.region === loopRegion()) shelfUI();
+      return;
+    }
     shelfSays = h ? '' : orNo('history', 'The days before aren’t available right now.');
     if (h && crossedDay && crossedDay !== tempsDayLatest() && !keptDays(h).some(d => d.day === crossedDay)) {
       const area = h.region === 'baja' ? 'Baja' : 'the main map';
