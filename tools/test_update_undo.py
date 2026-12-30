@@ -431,4 +431,10 @@ def main(screenshot):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--screenshot", type=Path)
-    raise SystemExit(main(parser.parse_args().screenshot))
+    import unittest
+    from undo_caption import UndoCheck
+
+    status = main(parser.parse_args().screenshot)
+    cards = unittest.defaultTestLoader.loadTestsFromTestCase(UndoCheck)
+    result = unittest.TextTestRunner(verbosity=2).run(cards)
+    raise SystemExit(status or int(not result.wasSuccessful()))
