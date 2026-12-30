@@ -81,8 +81,9 @@ row_js = """name => { const s = [...document.querySelectorAll('#planOut details 
 
 
 async def printable(b):
-    # Read the still-open plan. No print UI, share sheet or file is involved.
+    # Local PDF only. Capture both outgoing actions without handing off to the OS.
     pg = await open_plan(b, DEC)
+    await pg.evaluate("sfcT.plan.enablePrint?.()")
     await pg.evaluate(choose("Halibut"))
     await pg.wait_for_selector("#planShare", state="attached")
     await pg.wait_for_timeout(600)
@@ -110,6 +111,31 @@ async def printable(b):
     offline = await pg.evaluate(snapshot)
     check("paper never turns an incomplete check into no warnings",
           offline and 'not checked' in offline['warning'] and 'none' not in offline['warning'].lower(), offline)
+    check("print next to Share", await pg.locator('#planPrint').count() == 1)
+    if await pg.locator('#planPrint').count():
+        await pg.evaluate("""() => {
+            window.calls=[];
+            window.print=()=>calls.push('print');
+            Object.defineProperty(navigator,'canShare',{value:()=>true, configurable:true});
+            Object.defineProperty(navigator,'share',{value:async ({files})=>{
+              const f=files[0], data=await f.text();
+              calls.push([f.type,data.startsWith('%PDF-'),data.includes('/MediaBox [0 0 612 792]'),
+                          data.includes('/Count 1'),data.endsWith('%%EOF')]);
+            },configurable:true});
+        }""")
+        await pg.locator('#planPrint').click()
+        canvas = pg.locator('#tripPaper canvas')
+        await canvas.wait_for(timeout=6000)
+        check("Letter preview stays local", await canvas.evaluate("c=>c.width*11===c.height*8.5 && !calls.length"))
+        info = await canvas.get_attribute('aria-label')
+        check("paper includes uncertainty and navigation limit",
+              "not checked" in info and "Not for navigation" in info and "Read time unavailable" in info,info)
+        await pg.locator('#paperShare').click()
+        await pg.wait_for_function("calls.length>0",timeout=5000)
+        check("one US Letter PDF", await pg.evaluate("calls[0]") == ["application/pdf", True, True, True, True])
+        await pg.locator('#paperPrint').click()
+        check("print only by tap", await pg.evaluate("calls[1]") == "print")
+        await pg.locator('#paperClose').click()
     await pg.evaluate("document.querySelector('#planSpeed').value='27'")
     check("paper refuses an edited plan", await pg.evaluate(snapshot) is None)
     await pg.evaluate("document.querySelector('#planSpeed').value='20'")
@@ -127,6 +153,10 @@ async def printable(b):
     check("paper hides private stops, area, positions, runs and derived times",
           sheet and sheet['hidden'] and not sheet['times'] and not sheet['conditions']
           and not sheet['stops'] and 'Private cove' not in json.dumps(sheet) and '-117.24' not in json.dumps(sheet), sheet)
+    await pg.evaluate("Object.defineProperty(navigator,'onLine',{value:true, configurable:true})")
+    sheet = await pg.evaluate(snapshot)
+    check("private paper never claims checked coverage", "not checked" in sheet['warning']
+          and not any("warnings checked" in n for n in sheet['notes']), sheet['warning'])
     await pg.context.close()
 
 
