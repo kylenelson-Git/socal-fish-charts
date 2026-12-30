@@ -145,7 +145,7 @@
   "test_plan_backup.py": 35,
   "test_bottom_closer.py": 33,
   "test_bottom_render.py": 32,
-  "test_late_history.py": 31,
+  "test_late_history.py": 165,
   "test_pipes.py": 31,
   "test_warning_connection.py": 29,
   "test_wind_peak.py": 27,
