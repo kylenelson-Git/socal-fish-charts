@@ -335,6 +335,24 @@ jobs:
         run: |
           timeout 420 python3 now.py || echo "::warning::No buoy readings this run"
           python3 polite.py --end || echo "::warning::No NOAA request count this run"
+      - name: Sea height, from Copernicus (one read a day)
+        timeout-minutes: 8
+        continue-on-error: true
+        env:
+          COPERNICUSMARINE_SERVICE_USERNAME: ${{ env.SFC_LANE == 'full' && secrets.COPERNICUSMARINE_SERVICE_USERNAME || '' }}
+          COPERNICUSMARINE_SERVICE_PASSWORD: ${{ env.SFC_LANE == 'full' && secrets.COPERNICUSMARINE_SERVICE_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p pipeline/in web/data
+          prev="$(mktemp -d "$RUNNER_TEMP/height.XXXXXX")/site.json"
+          kept=pipeline/in/sea-height.json
+          out=web/data/sea-height.json
+          extra=()
+          if ! status=$(curl -fsSL --retry 2 --max-time 60 --remove-on-error -w '%{http_code}' -o "$prev" https://kylenelson-git.github.io/socal-fish-charts/data/sea-height.json); then
+            if [[ "$status" == 404 ]]; then extra+=(--site-404); else echo "::warning::Trying kept sea height"; fi
+          fi
+          python3 pipeline/sea_height.py --previous "$prev" --previous "$kept" --out "$out" --region both --enable "${extra[@]}"
+          if [[ -s "$out" ]]; then install -m 0644 "$out" "$kept"; else echo "::warning::No sea height"; fi
       - name: Publish gate (sanity checks; keeps the last good data if anything looks wrong)
         working-directory: pipeline
         run: python3 check.py
