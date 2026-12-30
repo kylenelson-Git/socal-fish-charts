@@ -63,7 +63,7 @@
    "test_polite_fetch.py",
    "test_user_agent.py",
    "test_wcofs_cache.py",
-   "test_past_days.py", "test_late_history.py",
+   "test_past_days.py", "test_late_history.py", "test_temp_loop_worker.py",
    "test_accuracy_scoring.py",
    "test_data_timer.py",
    "test_data_watch.py",

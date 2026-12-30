@@ -87,6 +87,7 @@
   <button type="button" role="tab" data-mode="wind" aria-label="Wind: wind and seas forecast"><i class="ic ic-wind" aria-hidden="true"></i><span>Wind</span></button>
 </div>
 <div id="legend" tabindex="0" hidden></div>
+<div id="tempWarning" hidden><span role="status"><b>Mostly outside your color range</b><br>Less than 10% of the water here is inside it.</span><button type="button">Use Auto</button></div>
 </div>
   <button id="recPill" class="recpill" type="button" hidden aria-label="Track recording. Tap twice to stop."></button>
 <div id="tipStrip" role="status" hidden><span class="tiptext"></span><button type="button" id="tipNext">Next</button><button type="button" id="tipClose" aria-label="Close the tips">×</button></div>
@@ -127,6 +128,12 @@
 <button type="button" id="mapAt" hidden><b></b><span></span></button>
 
 <!-- the view that's on, tapped again, or Layers: that view's switches and the map's tools in one short panel -->
+<section id="tempColors" role="dialog" aria-label="Temperature colors" hidden>
+  <div class="colorsHead"><b>Temperature colors</b><button type="button" data-close aria-label="Close temperature colors">×</button></div>
+  <div class="colorsMode"><button type="button" data-auto>Auto</button><button type="button" data-custom>Custom</button></div>
+  <div class="colorLimits" aria-live="polite"></div>
+  <small></small><button type="button" data-key>Map key</button>
+</section>
 <section id="optPanel" role="dialog" aria-label="Layers and tools" tabindex="-1" hidden>
   <div class="ophead"><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">Beta: send an idea or report a bug</button><button type="button" id="opLive" hidden>Live location</button><button type="button" class="opx" id="optClose" aria-label="Close">×</button></div>
   <div id="dayBar" hidden>

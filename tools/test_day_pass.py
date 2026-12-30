@@ -56,9 +56,10 @@ def buoys(f=66.0, when=("12-22 20:26", "12-22 21:26", "12-22 21:56"), which=BUOY
     open(work / "in" / name, "w").write("station,longitude,latitude,time,WTMP,station_name\n,degrees_east,degrees_north,UTC,degree_C,\n" + "\n".join(rows) + "\n")
 def app(day="2026-12-21"): json.dump({"sdays": ["2026-12-20T12:00:00Z", f"{day}T12:00:00Z"]}, open(work / "data" / "app.json", "w"))
 def fresh(): shutil.rmtree(work / "in"); os.makedirs(work / "in"); buoys(); app(); OUT.unlink(missing_ok=True)
-def run(nasa, now=NOW, on="1", login=True, keep=False, budget=60):
+def run(nasa, now=NOW, on="1", login=True, keep=False, budget=60, archive=False):
     if not keep: fresh()
     env = {"SFC_DAY_PASS": on, **({"EARTHDATA_USERNAME": USER, "EARTHDATA_PASSWORD": PW} if login else {})}
+    if archive: env["SFC_PASS_ROW"] = "1"
     b = io.StringIO()
     with contextlib.redirect_stdout(b): code = P.run(now=now, env=env, http=nasa, budget=budget)
     j = json.load(open(OUT)); run.out = b.getvalue(); run.code = code
@@ -179,6 +180,13 @@ class Drip:   # a server that sends a byte a second never trips a socket's own l
     def __call__(s, req, timeout):
         import time; time.sleep(30)
 fresh(); import time as _t; a = _t.monotonic(); p = run(Drip(), keep=True, budget=2); t("a hard end to its time", p is None and _t.monotonic() - a < 12 and "timed out" in run.out, run.out)
+n = Nasa({"12-22 21:40": {}, "12-22 20:00": {}})
+single = run(n, archive=True)
+feed = work / "in" / "daypass" / "row.json"
+t("all checked crossings with no extra request or change to daypass.json",
+  feed.exists() and [row["t"] for row in json.loads(feed.read_bytes())["passes"]] ==
+  ["2026-12-22T21:40Z", "2026-12-22T20:00Z"] and n.got() == 2
+  and single["t"] == "2026-12-22T21:40Z" and 'passes' not in json.loads(OUT.read_bytes()))
 OUT.write_text("{}"); real = P.choose; P.choose = lambda *a, **k: 1 / 0
 with contextlib.redirect_stdout(io.StringIO()): code = P.run(now=NOW, env={"SFC_DAY_PASS": "1"}, http=Nasa({}))
 P.choose = real; t("whatever goes wrong here, the build goes on and no pass is published", code == 0 and json.load(open(OUT))["pass"] is None)
