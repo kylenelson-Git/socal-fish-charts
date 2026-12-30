@@ -561,6 +561,9 @@ real = json.load(open(os.path.join(ROOT, 'tools', 'suites.json')))
 ps = run_gate.split_files(real['lists']['gate'], 7, real['jobs']['gate'], run_gate.file_times(), real.get('alone', ()))
 check('the real list, in 7 parts as tests.yml shares it: every file in exactly one, and no part is empty', sorted(f for p in ps for f in p) == sorted(real['lists']['gate']) and all(ps), ps)
 check('test_bottom_bank.py runs with nothing beside it: on Dec 29, 2026 its page stood still 7.8 s beside two drift tests on one of seven machines (run 52675197904)', 'test_bottom_bank.py' in real.get('alone', ()), real.get('alone'))
+tight = [(f, t, real.get('timeouts', {}).get(f, real.get('timeout_s', 300))) for f, t in run_gate.file_times().items() if f in real['lists']['gate'] and isinstance(t, (int, float)) and not isinstance(t, bool)]
+tight = [x for x in tight if x[1] > x[2] / 2]
+check('no gate file usually takes over half of its time limit: a slow machine cut two good files off at 300 s and stopped a publish (Dec 29, 2026, run 52688287825). Give such a file three times its usual time in tools/suites.json', not tight, tight)
 b = mini({'gate': list(SEVEN)}, SEVEN); open(os.path.join(b, 'tools', 'gate_times.json'), 'w').write('{"secs": [')
 rc, out, ans = part(in_git(b), 1, 2)
 check('an unreadable tools/gate_times.json never stops the gate', rc == 0 and ans, out)
