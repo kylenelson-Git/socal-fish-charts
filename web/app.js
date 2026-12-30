@@ -14924,8 +14924,9 @@ function initSeaHeight() {
   }
   function draw() {
     layer.clearLayers();
-    note.hidden = !enabled;
-    if (!enabled) return;
+    // The Go To panel can replace the entire key. Keep the date with the contours.
+    note.hidden = !enabled || !$('#views').getClientRects().length;
+    if (note.hidden) return;
     const today = laDay(new Date());
     const visible = [latest,latest?.prior].find(g => g && g.day <= today);
     if (visible !== grid) { grid = visible; geometry = null; }

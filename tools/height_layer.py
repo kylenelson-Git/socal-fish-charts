@@ -148,8 +148,97 @@ def check(browser, w, h):
     ctx.close()
 
 
+def combined(browser, w, h):
+    """One temperature day, measured currents, wind and Go To over the same offshore pair."""
+    import base64
+    import hashlib
+    import json
+    page = browser.new_page(viewport=dict(width=w, height=h), device_scale_factor=2, has_touch=True,
+                            is_mobile=True, service_workers='block', timezone_id='America/Los_Angeles',
+                            reduced_motion='reduce')
+    page.set_default_timeout(9000)
+    page.clock.install(time=CLOCK)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.add_init_script("""for (const [k,v] of Object.entries({test:1,portSet:1,ver:'9.9.9',tipsSeen:1,
+        state:{port:2,breaks:false,iso:false,buoys:false,spots:false,mode:'temps',under:'gray',screen:'SCREEN',
+        speed:20,cur:'off',ov:'temp',legMini:true,tempColors:[60,69]}})) localStorage.setItem('sfc.'+k,JSON.stringify(v));
+        Object.defineProperty(navigator, 'onLine', {get:()=>true});""".replace("SCREEN", "night" if w == 320 else "day"))
+    page.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+
+    def enable(r):
+        js = r.fetch().text()
+        for key in ('twentyDays', 'tempColors', 'seaHeight'):
+            js, count = re.subn(key + r':\s*(?:false|!1)', key + ':true', js, count=1)
+            assert count
+        js = js.rsplit('})();', 1)[0] + """;window.layersTrial={shelf,pickDay,startNav,stopNav,navHide,
+            sources:()=>[!!C,!!W,dayOn()?.day || null], grid:()=>G};})();"""
+        r.fulfill(body=js, content_type='application/javascript')
+
+    page.route('**/app.js', enable)
+    page.route('**/data/sea-height.json*', lambda r: r.fulfill(json=grid()))
+    page.goto(BASE, wait_until='domcontentloaded')
+    page.wait_for_selector('body[data-ready="1"]', timeout=35000)
+    page.evaluate("document.querySelector('#mapTile').click()")
+    page.evaluate("void sfcT.map.setView([31.82,-119.17],8,{animate:false})")
+    g = page.evaluate("layersTrial.grid()")
+    day = '2026-12-08'
+    temp = 't8:' + base64.b64encode(bytes([100]) * (g['nx'] * g['ny'])).decode()
+    raw = json.dumps(dict(day=day, region='main', grid=g, temp=temp, v=1, brk=[], clear=68)).encode()
+    name = day + '.' + hashlib.sha256(raw).hexdigest()[:16] + '.json'
+    index = dict(v=1, region='main', days=[dict(day=day,file=name,bytes=len(raw))], missing=[])
+    page.route('**/data/temp-loop/main/index.json*', lambda r: r.fulfill(json=index))
+    page.route('**/data/temp-loop/main/' + name, lambda r: r.fulfill(body=raw, content_type='application/json'))
+    page.wait_for_function("() => layersTrial.sources().slice(0,2).every(Boolean)")
+    elapsed = page.evaluate("""async () => {
+        const start = performance.now();
+        document.querySelector('#seaOpt button').click();
+        while (!document.querySelector('.seaContour')) {
+            if (performance.now()-start > 10000) throw Error('No lines');
+            await new Promise(requestAnimationFrame);
+        }
+        await new Promise(requestAnimationFrame);
+        return Math.round(performance.now()-start);
+    }""")
+    print('Sea height to first frame', w, elapsed, 'ms', flush=True)
+    note = page.locator('#seaNote')
+
+    def inspect(stage):
+        page.wait_for_timeout(400)
+        assert note.is_visible() and 'Dec 11' in note.inner_text(), stage
+        assert page.locator('.seaContour').count(), stage
+        assert page.locator('#legend .keystrip:visible').count() <= 1, stage
+        if os.getenv('HEIGHT_SHOTS'):
+            page.screenshot(path=os.path.join(os.environ['HEIGHT_SHOTS'], f"{stage}-{w}.png"))
+
+    inspect('height')
+    page.evaluate("layersTrial.shelf('temps')")
+    page.evaluate("layersTrial.pickDay('temps','2026-12-08')")
+    inspect('days')
+    assert "Dec 8" in page.locator('#stamp').inner_text()
+    page.evaluate("layersTrial.shelf(null);document.querySelector('#btnCur').click()")
+    inspect('currents')
+    assert page.evaluate("layersTrial.sources()[2]") == day
+    page.evaluate("document.querySelector('[data-mode=wind]').click()")
+    inspect('wind')
+    assert "Wind" in page.locator('#legend').inner_text()
+    page.evaluate("document.querySelector('[data-mode=gray]').click()")
+    page.evaluate("layersTrial.startNav([31.9,-119.12],'Example')")
+    page.wait_for_timeout(450)
+    assert page.evaluate("layersTrial.sources()[2]") is None
+    assert note.is_visible() or not page.locator('.seaContour, .seaTurn').count(), "Sea height must stay dated"
+    page.evaluate("layersTrial.navHide(true)")
+    inspect('full')
+    page.evaluate("layersTrial.stopNav()")
+    inspect('return')
+    assert not errors, errors
+    print('Combined layers passed', w, h, flush=True)
+    page.close()
+
+
 if __name__=='__main__':
     with sync_playwright() as p:
         b=p.chromium.launch()
         for size in ((390,844),(320,568)):check(b,*size)
+        for size in ((390,844),(320,568)): combined(b,*size)
         b.close()
