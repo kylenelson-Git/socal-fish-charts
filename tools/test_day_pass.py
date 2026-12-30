@@ -120,6 +120,30 @@ def baja_pass():
     data=json.loads(dest.read_bytes())
     t("Baja uses its own file and never writes the main pass", data.get("region")=="baja" and
       data["pass"]==result and OUT.read_text()=='main stays' and not n.log)
+    # A new posting can replace the file before full_day or status.json
+    # completes. The next runner may have only two readings for this grid.
+    status = folder/'status.json'
+    previous = status.read_bytes()
+    np.savez_compressed(folder/(name+'.npz'), f=field+4)
+    (work/'data'/'baja.json').write_text(json.dumps({'t':{'day':'invalid'}}))
+    P.run(now=NOW,env={"SFC_BAJA_PASS":"1"},http=n,region="baja")
+    t("Baja interrupted build leaves previous status", status.read_bytes()==previous and
+      json.loads(dest.read_bytes())['pass'] is None)
+    (work/'data'/'baja.json').write_text(json.dumps({'t':{'day':'2026-12-21'}}))
+    newer = [('new'+s,la,lo,when,71.) for s,la,lo,when,_ in rows]
+    original = P.buoy_rows
+    try:
+        P.buoy_rows = lambda *args: newer[:2]
+        P.run(now=NOW,env={"SFC_BAJA_PASS":"1"},http=n,region="baja")
+        refreshed = P.load(folder)
+        t("Baja revised pass cannot borrow the previous three buoy checks",
+          json.loads(dest.read_bytes())['pass'] is None and set(refreshed[name]['off'])=={'new0','new1'})
+        verified = P.choose(folder,refreshed,NOW,newer[2:],"",area)
+        t("Baja unchanged revision may accumulate new checks", verified and verified['buoys']=={'n':3,'mid':0.0})
+        legacy = {name:dict(kept=True,updated='1',off={'x':0,'y':0,'z':0})}
+        t("Baja missing revision evidence is not a match", P.choose(folder,legacy,NOW,newer[:2],"",area) is None)
+    finally:
+        P.buoy_rows = original
     dest.unlink()
     (work/'data'/'baja.json').unlink()
 baja_pass()

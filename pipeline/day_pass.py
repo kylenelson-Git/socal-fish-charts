@@ -22,7 +22,7 @@ can't stand in for it. NASA failing keeps the pass in hand until it is too old. 
     SFC_BAJA_PASS=1 python3 day_pass.py --region baja     after baja.py, separate file daypass-baja.json
     SFC_DAY_PASS=1 python3 day_pass.py     after now.py; needs h5py, which it installs itself when there is a pass to read
 """
-import base64, datetime as dt, json, os, re, statistics, sys, tempfile, urllib.parse, urllib.request
+import base64, datetime as dt, hashlib, io, json, os, re, statistics, sys, tempfile, urllib.parse, urllib.request
 from typing import NamedTuple
 from http.client import IncompleteRead
 from zoneinfo import ZoneInfo
@@ -211,7 +211,7 @@ def collect(folder, st, now, env, http, budget, area=MAIN):
                         v = read_pass(p, e["t"], area); x["share"] = round(share_of(v, area), 4)
                         if share_of(v, area) >= SCRAP: np.savez_compressed(keep, f=np.round(v, 2).astype("f4")); x["kept"] = True
                         print(f"daypass: {stamp(e['t'])} saw {100 * x['share']:.0f}% of the water")
-                    except N.Damaged as err: x["tries"] = (old.get("tries", 0) if old.get("updated") == e["updated"] else 0) + 1; x["why"] = str(err); x.update({k: old[k] for k in ("kept", "share", "off") if old.get("kept") and os.path.exists(keep) and k in old}); print(f"daypass: {stamp(e['t'])} {err}")   # (a good copy in hand stands)
+                    except N.Damaged as err: x["tries"] = (old.get("tries", 0) if old.get("updated") == e["updated"] else 0) + 1; x["why"] = str(err); x.update({k: old[k] for k in ("kept", "share", "off", "offRevision") if old.get("kept") and os.path.exists(keep) and k in old}); print(f"daypass: {stamp(e['t'])} {err}")   # (a good copy in hand stands)
                     except pace.PaceError as err:   # a server error on this one: the others may do, and it is asked for again next build
                         gone += 1
                         if not str(err).startswith("NASA answered HTTP 5") or gone >= MAX_GONE: raise
@@ -251,9 +251,17 @@ def choose(folder, st, now, rows, last_full, area=MAIN):
         for name in names:
             kept = os.path.join(folder, name + ".npz")
             try:
-                with np.load(kept) as z: v = z["f"].astype(float)
+                # The grid may have been replaced just before a build stopped,
+                # leaving the previous status.json. Check the same bytes we read.
+                with open(kept, "rb") as f:
+                    raw = f.read()
+                revision = hashlib.sha256(raw).hexdigest()
+                with np.load(io.BytesIO(raw)) as z: v = z["f"].astype(float)
                 if v.shape != WATER.shape: raise ValueError("size")
-                off = st[name]["off"] = {**st[name].get("off", {}), **against_buoys(v, pass_time(name), rows, area)}   # (kept with the file it is about: another posting starts over)
+                item = st[name]
+                prior = item.get("off", {}) if item.get("offRevision") == revision else {}
+                off = {**prior, **against_buoys(v, pass_time(name), rows, area)}
+                item.update(off=off, offRevision=revision)
                 if off and abs(statistics.median(off.values())) > MAX_OFF_F: print(f"daypass: {stamp(pass_time(name))} left out: {statistics.median(off.values()):+.1f} F from the {len(off)} buoys"); continue   # each half by its own buoys, so a good one can't hide a bad one
                 parts[name] = v
             except Exception as e:  # noqa: BLE001 - a damaged copy: fetched again next build
