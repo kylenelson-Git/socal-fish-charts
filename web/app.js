@@ -5109,7 +5109,7 @@ function dayPicker(index, selected, latest, button) {
   const prior = days.filter(d => d.day < today);
   const chips = prior.map(d => button(d.day, dayWord(d.day), d.day === selected?.day));
   chips.push(button('', 'Today', !selected, lab(today)));
-  const title = selected ? new Date(selected.day + 'T12:00:00Z').toLocaleDateString('en-US',
+  const title = single ? dayTag(PASS) : selected ? new Date(selected.day + 'T12:00:00Z').toLocaleDateString('en-US',
     { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }) :
     latest === today ? 'Today' : 'Today · latest map from ' + lab(latest);
   const notes = [];
