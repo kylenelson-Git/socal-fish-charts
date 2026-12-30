@@ -529,7 +529,7 @@ async def run(browser, base):
         def numeric(value):
             return any(c.isdigit() for c in value)
 
-        instruments = ("HEADING", "SPEED", "CLOSING", "TIME TO GO", "ARRIVE")
+        instruments = ("COURSE", "SPEED", "CLOSING", "TIME TO GO", "ARRIVE")
 
         async def live_dash(stage):
             text, arrow = await dash()
@@ -546,7 +546,7 @@ async def run(browser, base):
         check("rough Dash gives no active steering", not arrow and not any(word in text.lower()
               for word in ("steer", "right", "left", "on course", "you’re there", "you're there")), text)
         check("rough Dash clears heading, speed and closing",
-              not any(numeric(values.get(k, "")) for k in ("HEADING", "SPEED", "CLOSING")), values)
+              not any(numeric(values.get(k, "")) for k in ("COURSE", "SPEED", "CLOSING")), values)
         check("rough Dash clears time to go and arrival",
               all(values.get(k, "") in ("", "—") for k in ("TIME TO GO", "ARRIVE")), values)
         await east()
@@ -628,12 +628,12 @@ async def run(browser, base):
                     text, arrow = await dash()
                     v = await readings("#navDash .nd")
                     if speed:
-                        check(label, arrow and "° left" in text and v.get("HEADING") == "210°"
+                        check(label, arrow and "° left" in text and v.get("COURSE") == "210°T"
                               and v.get("SPEED") == "5.8" and numeric(v.get("ARRIVE", "")), [text, v])
                     else:
                         check(label, not arrow and "° right" not in text and "° left" not in text
                               and "On course" not in text and "rough" not in text.lower()
-                              and v.get("SPEED") == "0.0" and v.get("HEADING") == "—"
+                              and v.get("SPEED") == "0.0" and v.get("COURSE") == "—"
                               and v.get("CLOSING") == "—", [text, v])
                         units = await p.locator("#navDash .nd i:visible").all_inner_texts()
                         check(label + " cruise estimate", v.get("TIME TO GO") == "6"
@@ -665,7 +665,7 @@ async def run(browser, base):
                 text, arrow = await dash()
                 v = await readings("#navDash .nd")
                 check("Dash before slower rough fix", arrow and "50° right" in text
-                      and v.get("SPEED") == "9.7" and v.get("HEADING") == "120°", [text, v])
+                      and v.get("SPEED") == "9.7" and v.get("COURSE") == "120°T", [text, v])
             else:
                 text = await sub.inner_text()
                 check("compact before slower rough fix", await sub.is_visible()
@@ -686,7 +686,7 @@ async def run(browser, base):
                     v = await readings("#navDash .nd")
                     check(label + " no turn", not arrow and "° right" not in text and "° left" not in text
                           and "On course" not in text and "rough" not in text.lower()
-                          and v.get("HEADING") == "—" and v.get("CLOSING") == "—", [text, v])
+                          and v.get("COURSE") == "—" and v.get("CLOSING") == "—", [text, v])
                     check(label + " speed", v.get("SPEED") == ("—" if jitter else "0.0"), v)
                     units = await p.locator("#navDash .nd i:visible").all_inner_texts()
                     check(label + " cruise estimate only", v.get("TIME TO GO") == "6"
@@ -709,7 +709,7 @@ async def run(browser, base):
             if expanded:
                 v = await readings("#navDash .nd")
                 check("Dash measures 15 m across three steps",
-                      v.get("HEADING") == "180°" and v.get("SPEED") == "4.9", v)
+                      v.get("COURSE") == "180°T" and v.get("SPEED") == "4.9", v)
             else:
                 text = await sub.inner_text()
                 check("compact measures 15 m across three steps", await sub.is_visible()
@@ -723,7 +723,7 @@ async def run(browser, base):
                 text, arrow = await dash()
                 v = await readings("#navDash .nd")
                 check("Dash infers movement beyond accuracy", arrow and "° left" in text
-                      and v.get("HEADING") == "180°" and numeric(v.get("SPEED", ""))
+                      and v.get("COURSE") == "180°T" and numeric(v.get("SPEED", ""))
                       and numeric(v.get("ARRIVE", "")), [text, v])
             else:
                 text = await sub.inner_text()
@@ -742,7 +742,7 @@ async def run(browser, base):
                     ok = (("±175 m" in text or "Waiting for GPS" in text) and not arrow and muted
                           and not any(w in text.lower() for w in ("steer", "course", "right", "left", " kn")))
                 elif expanded:
-                    ok = (arrow and "° right" in text and v.get("HEADING") == f"{heading}°"
+                    ok = (arrow and "° right" in text and v.get("COURSE") == f"{heading}°T"
                           and v.get("SPEED") == "9.7" and numeric(v.get("ARRIVE", "")))
                 else:
                     ok = (f"course {heading}°" in text and "right" in text and "9.7 kn" in text
