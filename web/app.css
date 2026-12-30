@@ -83,11 +83,17 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 #modes { display: flex; padding: 2px 2px 0; }
 #modes button { flex: 1 1 0; min-height: 44px; min-width: min-content; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--ink);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; font-size: 11px; font-weight: 700; line-height: 1.1; }
+#modes button span { line-height: normal; }
 #modes button i { font-style: normal; font-size: 16px; line-height: 1.15; }
 #modes button.on { background: var(--navy); color: #fff; }
 /* longer and thinner (Kyle, Dec 25): one row from edge to edge, 560 at most; each view's tap reaches past its picture, up over the gap and down over the top of the key */
 @media (min-height: 481px) {
   #topLeft { max-width: calc(100vw - 16px - var(--safe-l) - var(--safe-r)); } #topLeft > #views { position: relative; width: min(560px, calc(100vw - 16px - var(--safe-l) - var(--safe-r))); max-width: 100%; min-width: 0; }
+  /* If enlarged type crowds the four labels, keep the words and give them the icons' space. */
+  #topLeft > #views #modes { container-type: inline-size; }
+  @container (width < 12lh) {
+    #topLeft > #views #modes button .ic { display: none; }
+  }
   #topLeft > #views #modes button { position: relative; z-index: 1; flex: 1 1 auto; flex-direction: row; gap: 4px; min-height: 33px; font-size: 13px; letter-spacing: -.1px; }
   #topLeft > #views #modes button::before { content: ''; position: absolute; inset: -6px 0 -6px; }
   #topLeft > #views #modes button .ic { width: 21px; height: 21px; flex: none; } #topLeft > #views #modes button.on::after { content: '▾'; font-size: 12px; }
@@ -1620,7 +1626,7 @@ body.spot-open #hud { display: none; }
 #wbShelf .fu button { border-style: dashed; } #wbShelf button.on { background: #d89a35; color: #0b1218; border-style: solid; } #wbShelf .hr button { font-size: 24px; } #wbShelf .hr button:disabled { opacity: .35; }
 @media (max-width: 359px) { #hud { padding-top: 2px; padding-bottom: 2px; } #hud .d { font-size: 14px; line-height: 16px; } #hud .s, #hud .m { font-size: 11.5px; line-height: 14px; } .wbon { min-width: 52px; } #waterBtns { gap: 5px; } #btnFc { padding: 0 6px; } #btnFc b { font-size: 13px; } #btnFc span { font-size: 12px; } #fcNow { min-width: 44px; padding: 0 5px; } #fcRow button { padding: 0 6px; } }
 @media (max-height: 480px) {   /* a phone on its side: a lower label, the key beside the views, the shelf in one row with its hour beside the buttons */
-  #top { padding-top: calc(2px + var(--safe-t)); } #legend.mini .dnote { margin: 3px -8px -3px; padding: 2px 8px; } #views { min-width: 0; max-width: 100%; display: flex; } #modes { flex: none; width: 204px; padding-bottom: 1px; } #legend, #legend:not(.mini) { width: 172px; min-width: 0; } #legend:has(.dnote), #legend:not(.mini):has(.dnote) { width: max-content; min-width: 172px; max-width: 220px; } #legend.mini { padding: 3px 8px; } .keystrip { flex-wrap: wrap; row-gap: 2px; } .keystrip b { flex: 1 0 calc(100% - 20px); } .keystrip u { order: -1; margin-left: auto; } .keystrip b { order: -2; flex-basis: calc(100% - 24px); } #tipStrip { width: min(420px, calc(100vw - 90px)); }
+  #top { padding-top: calc(2px + var(--safe-t)); } #legend.mini .dnote { margin: 3px -8px -3px; padding: 2px 8px; } #views { min-width: 0; max-width: 100%; display: flex; } #modes { flex: none; width: min-content; min-width: 204px; padding-bottom: 1px; } #legend, #legend:not(.mini) { width: 172px; min-width: 0; } #legend:has(.dnote), #legend:not(.mini):has(.dnote) { width: max-content; min-width: 172px; max-width: 220px; } #legend.mini { padding: 3px 8px; } .keystrip { flex-wrap: wrap; row-gap: 2px; } .keystrip b { flex: 1 0 calc(100% - 20px); } .keystrip u { order: -1; margin-left: auto; } .keystrip b { order: -2; flex-basis: calc(100% - 24px); } #tipStrip { width: min(420px, calc(100vw - 90px)); }
   #lowLeft { bottom: calc(var(--low) + 6px); display: grid; grid-template-columns: auto 1fr; justify-items: start; align-items: end; gap: 4px 10px; } #wbShelf { grid-column: 1 / -1; } #waterBtns { width: auto; order: 1; grid-column: 1; } #fcRow { order: 2; grid-column: 2; } #difDays { grid-column: 2; padding: 0 5px; font-size: 12.4px; letter-spacing: -.3px; }
   #wbShelf { width: auto; max-width: none; grid-template-columns: auto auto; column-gap: 8px; } #wbShelf h6 { grid-row: 1; } #wbShelf .days { grid-row: 2; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 56px; } #wbShelf p { grid-column: 1 / -1; }
   #wbShelf .hr { grid-column: 1 / -1; }
