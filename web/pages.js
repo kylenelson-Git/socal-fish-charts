@@ -503,13 +503,13 @@ window.sfcPagesStart = (A, H) => {
     const left = i => `left:${100 * i / 48}%`;
     for (let i = 0; i < 48; i++) {
       const t = new Date(t0 + i * 36e5), hour = +A.laParts(t).hour % 24;
-      if (!i || !hour) days.push({ start: i, name: fmtWkd.format(t).toUpperCase() });
+      if (!i || !hour) days.push({ start: i, midnight: !hour, name: fmtWkd.format(t).toUpperCase() });
       if (i < 8 || i > 45 || hour % 6) continue;   // leave room for Now and the last half-label
       const label = hour === 12 ? 'Noon' : fmtClock.format(t).replace(':00', '');
       ticks.push(`<span style="${left(i)}">${esc(label)}</span>`);
     }
-    const dates = days.map(({ start, name }, j) => (days[j + 1]?.start ?? 48) - start < 10 ? ''
-      : `<span style="${left(start)}">${esc(name)}</span>`);
+    const dates = days.map(({ start, midnight, name }, j) => (days[j + 1]?.start ?? 48) - start < 10 ? ''
+      : `<span style="${left(start)}"${midnight ? ' data-midnight' : ''}>${esc(name)}</span>`);
     const seas = [];
     for (let i = 0; i < 8; i++) {
       const t = t0 + i * 6 * 36e5, from = i ? t : now;
