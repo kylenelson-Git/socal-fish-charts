@@ -1562,3 +1562,14 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
     overflow-wrap: anywhere;
   }
 }
+/* Keep the first-guess warning in view on short phones, including when a
+   land or reserve notice adds another line. Never float actions over it. */
+@media (orientation: portrait) and (max-height: 768px) {
+  #readout.dp:has(#dpSeg [data-dp="m15"]) #dpA { position: static; }
+  #readout.dp:has(#dpSeg [data-dp="m15"]) #dpC { height: 74px; }
+  #readout.dp:has(#dpSeg [data-dp="m15"]):has(#dpR .stop) .dpc { display: flex; flex-direction: column; }
+  #readout.dp:has(#dpSeg [data-dp="m15"]):has(#dpR .stop) :is(#dpC, #dpS, #dpO, #dpA, #dpF) { order: 1; flex: none; }
+}
+@media (orientation: portrait) and (min-width: 360px) and (max-height: 700px) {
+  #readout.dp:has(#dpSeg [data-dp="m15"]) .dpPart { padding-block: 2px; }
+}

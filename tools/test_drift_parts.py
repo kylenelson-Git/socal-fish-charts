@@ -223,6 +223,12 @@ def check_page(page, errors):
         page.clock.run_for(3100)
         estimate(read(f"{m} min"),m,m)
     press("m30")
+    page.set_viewport_size({"width":375,"height":667})
+    page.clock.run_for(300)
+    short = read("375 warning before scrolling")
+    check(short["unobscured"][0] and short["partsClear"], "short phone actions cover the warning or pushes")
+    page.set_viewport_size({"width":390,"height":844})
+    page.clock.run_for(300)
     # Unequal pushes distinguish swapped rows even when the total is correct.
     supply(wind=8,east=.38)
     page.clock.run_for(3100)
@@ -237,6 +243,12 @@ def check_page(page, errors):
     supply(cut=True)
     page.clock.run_for(3100)
     estimate(read("land truncation"),30,15)
+    page.set_viewport_size({"width":320,"height":568})
+    page.clock.run_for(300)
+    short = read("320 warning before scrolling")
+    check(short["unobscured"][0] and short["partsClear"], "short phone actions cover the warning or pushes")
+    page.set_viewport_size({"width":390,"height":844})
+    page.clock.run_for(300)
 
     for wind,east,why in ((None,.25,"wind forecast"),(10,None,"current reading"),
                           (None,None,"wind or current"),(0,0,"too slow to call")):
