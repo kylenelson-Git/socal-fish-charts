@@ -1322,7 +1322,7 @@ const inshore = c => Math.max(0, Math.min(1, (c - .5) * 2));   // how much of th
 // The numbers painted for a tile's rows and columns: a map's readings with the file's rounding evened out (relief.js), empty exactly where the map is.
 // reach (nm): up to that far onto the chart's land and no farther, past the last reading too. A gap in the water itself (a day's clouds) stays empty.
 const passWater = f => typeof PASS_K !== 'undefined' && dayIdx === PASS_K && f === PASS?.f;
-function paintOf(f, la, lo, reach = 0) {
+function paintOf(f, la, lo, reach = 0, sources = null) {
   if (reach && passWater(f)) reach = 0;   // even the shoreline readback must leave pass holes empty
   const out = new Float32Array(la.length * lo.length), own = f.chart || f, raw = own.raw;
   if (!raw) { la.forEach((a, y) => lo.forEach((o, x) => { const v = f(a, o); out[y * lo.length + x] = v == null ? NaN : v; })); return out; }
@@ -1333,7 +1333,18 @@ function paintOf(f, la, lo, reach = 0) {
   }
   if (!f.chart || !BT || Math.min(la[0], la[la.length - 1]) > BT.top) return out;
   const b = sheetOf(BT.f.raw, la, lo, new Float32Array(out.length), 0, null), W = lo.length;   // the Baja map beside and below the chart's own, eased together along the seam (withBaja)
-  for (let y = 0; y < la.length; y++) { if (la[y] > BT.top) continue; const w = Math.max(0, Math.min(1, (la[y] - G.lat0) / SEAM)); for (let x = 0, i = y * W; x < W; x++, i++) { const p = out[i], q = b[i]; if (q !== q) continue; if (p !== p) out[i] = q; else if (w < 1) out[i] = p * w + q * (1 - w); } }
+  for (let y = 0; y < la.length; y++) {
+    if (la[y] > BT.top) continue;
+    const w = Math.max(0, Math.min(1, (la[y] - G.lat0) / SEAM));
+    for (let x = 0, i = y * W; x < W; x++, i++) {
+      const p = out[i], q = b[i];
+      if (q !== q) continue;
+      if (p !== p) out[i] = q;
+      else if (w < 1) out[i] = p * w + q * (1 - w);
+      // Only print needs provenance. Unmarked finite cells are Main.
+      if (sources && (p !== p || w < 1)) sources[i] = p !== p || w === 0 ? 2 : 3;
+    }
+  }
   return out;
 }
 // What the bottom picture under a tile says: where its water is, and how the light falls on the bottom there (SFCWater.reading). It is the picture the map has
@@ -8799,10 +8810,13 @@ function localChart() {
     bands:S.tone==='bands',range:RFIT && S.tone!=='bands' ? [RFIT.lo,RFIT.hi] : [0,6000]};
   if (!tempsOn() || change) return null;
   if (S.ov==='chl' && colorData()) return {kind:'chl',field:colorField(),range:chlBounds(),
-    day:colorFrame?.day || tempsDayNow(),land,bajaLand,bounds};
+    day:southColor ? estimateDay() : colorFrame?.day || tempsDayNow(),land,bajaLand,bounds};
   if (S.ov!=='temp' || !temp) return null;
   const pass=passWater(temp) ? PASS : null;
-  return {kind:'temp',field:temp,range:mapTempsRange(),day:tempsDayNow(),land,bajaLand,bounds,
+  // A pass and a picked day each own one grid. Only Latest can mix two.
+  const regional=!!(temp.chart && BT && !dayOn());
+  return {kind:'temp',field:temp,range:mapTempsRange(),land,bajaLand,bounds,
+    regional,day:regional ? tempsLook()?.day : tempsDayNow(),bajaDay:regional ? BT.day : null,
     time:pass ? fmtClock.format(pass.t)+' PT' : '',
     cloudWater:pass && (pass.region==='baja' ? BT?.f : todayTemp()?.chart)};
 }
@@ -8820,7 +8834,8 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
   const W=w*2,H=h*2;
   const lat=Array.from({length:H},(_,j)=>north-(j+.5)*(north-south)/H);
   const lon=Array.from({length:W},(_,i)=>west+(i+.5)*(east-west)/W);
-  const data=paintOf(f.field,lat,lon,0);
+  const sources=f.regional ? new Uint8Array(W*H) : null;
+  const data=paintOf(f.field,lat,lon,0,sources);
   // The whole-day field distinguishes water under a cloud from empty space.
   // Never use its temperature in place of the missing pass reading.
   const full=f.cloudWater && paintOf(f.cloudWater,lat,lon,0);
@@ -8833,7 +8848,7 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
   }
   const colors=Array.from({length:256},(_,i)=>rgb(i/255));
   const image=c.createImageData(W,H), a=image.data;
-  let cloudy=false;
+  let cloudy=false, regions=0;
   for (let k=0;k<data.length;k++) {
     const v=data[k], i=k*4;
     if (!Number.isFinite(v) || (bottom && v<=0)) {
@@ -8841,10 +8856,19 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
       if (cloud) cloudy=true;
       a[i]=a[i+1]=a[i+2]=cloud ? ((k%W+Math.floor(k/W))%18<7 ? 150 : 236) : 255;
     } else {
+      if (sources) regions |= sources[k] || 1;
       const col=colors[Math.max(0,Math.min(255,Math.round((v-low)*255/(high-low))))];
       a[i]=col[0]; a[i+1]=col[1]; a[i+2]=col[2];
     }
     a[i+3]=255;
+  }
+  let date=f.day;
+  if (sources) {
+    if ((regions & 1) && !loopDate(f.day)) return false;
+    if ((regions & 2) && !loopDate(f.bajaDay)) return false;
+    if (regions===3 && f.day!==f.bajaDay) date='Main '+f.day+' · Baja '+f.bajaDay;
+    else if (regions===2) date=f.bajaDay;
+    else if (!regions) date='No data';
   }
   c.putImageData(image,x*2,y*2);
   c.canvas.chartBox={x,y,w,h};
@@ -8855,7 +8879,7 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
     c.fillText(s,X,Y,max); copy.push(s);
   };
   const title=bottom?'Bottom depth':chl?'Water color':'Temperature';
-  word([title,f.day,f.time].filter(Boolean).join('   ·   '),left+width/2,top+12,20,width,true);
+  word([title,date,f.time].filter(Boolean).join('   ·   '),left+width/2,top+12,20,width,true);
   c.save(); c.beginPath(); c.rect(x,y,w,h); c.clip();
   // Independent fills keep overlapping regional outlines from cancelling.
   for (const rings of [f.land,f.bajaLand || []]) {
@@ -8918,7 +8942,7 @@ function printCurrentChart(frame,enabled=CFG.printChart) {
   if (!enabled) return null;
   const p=planPaper(), f=frame || localChart();
   if (!p || !f || !f.field || !['temp','chl','bottom'].includes(f.kind) ||
-      (f.kind!=='bottom' && !loopDate(f.day)) ||
+      (f.kind!=='bottom' && !f.regional && !loopDate(f.day)) ||
       !Array.isArray(f.bounds) || f.bounds.length!==4 || !f.bounds.every(Number.isFinite) ||
       !Array.isArray(f.range) || f.range.length!==2 || !f.range.every(Number.isFinite) || f.range[0]>=f.range[1]) return null;
   const [w,s,e,n]=f.bounds;

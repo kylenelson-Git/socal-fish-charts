@@ -1,5 +1,9 @@
 """Offline chart print checks with invented fields. Run with run_gate.py --only print_chart.py."""
 import asyncio
+import base64
+import datetime
+import hashlib
+import json
 from playwright.async_api import async_playwright
 from test_plan_short import open_plan, DEC, choose, errors
 
@@ -72,6 +76,44 @@ async def main():
             }
           } finally {window.fetch=get;}
         }""")
+        # A regional seam may contain two dates even when the center is on one side.
+        south = dict(lat0=27, lon0=-119, res=.05, nx=121, ny=101, brk=[], range=[60,78],
+                     day='2026-12-08', temp='t15:'+base64.b64encode(bytes([120])*(121*101)).decode())
+        await page.route('**/data/baja.json*', lambda r: r.fulfill(json=dict(v=1, built='2026-12-11T20:00Z', t=south)))
+        await page.evaluate("sfcT.S.mode='temps'; sfcT.S.ov='temp'; sfcT.D.stats.fromSharp='2026-12-10'; sfcT.loadBaja(true)")
+        assert await page.evaluate("sfcT.BT?.day") == south["day"]
+        mismatches = []
+        async def heading():
+            return await page.evaluate("""() => sfcT.plan.chart(null,true)?.getAttribute('aria-label')
+                .split('\\n').find(t=>/^(Temperature|Water color)/.test(t)) || 'missing chart'""")
+        for lat, zoom, main, baja in [(33,10,True,False), (29,10,False,True), (30.5,9,True,True),
+                                       (30.2,9,True,True), (30.375,14,True,True)]:
+            await page.evaluate("([lat,z])=>void sfcT.map.setView([lat,-117.5],z,{animate:false})", [lat,zoom])
+            result = await heading()
+            if (('2026-12-10' in result) != main or ('2026-12-08' in result) != baja or
+                    (main and baja and ('Main' not in result or 'Baja' not in result))):
+                mismatches.append((lat, result))
+        # The newest Baja estimate is still a dated file after the phone's clock changes.
+        day = '2026-12-10'
+        grid = dict(lat0=21.9375, lon0=-118.77083333333334, res=1/24, nx=237, ny=241)
+        credit = ('Generated using E.U. Copernicus Marine Service Information. '
+                  'Generated using CMEMS Products, production centre ACRI-ST. https://doi.org/10.48670/moi-00279')
+        raw = json.dumps(dict(v=1, region='color-baja', day=day, grid=grid, credit=credit, estimate=True,
+                              chl='c8:'+base64.b64encode(bytes([80])*(237*241)).decode())).encode()
+        name = day+'.'+hashlib.sha256(raw).hexdigest()[:16]+'.json'
+        row = dict(day=day, file=name, bytes=len(raw))
+        await page.route('**/data/temp-loop/color-baja/index.json*', lambda r: r.fulfill(
+            json=dict(v=1, region='color-baja', days=[row], missing=[])))
+        await page.route('**/data/temp-loop/color-baja/'+name, lambda r: r.fulfill(body=raw, content_type='application/json'))
+        await page.evaluate("sfcT.S.ov='chl'; void sfcT.map.setView([28,-114],9,{animate:false})")
+        await page.locator("#stamp").filter(has_text="Dec 10").wait_for()
+        for ago in (0,2,4):
+            await page.clock.set_fixed_time(DEC - datetime.timedelta(days=ago))
+            result = await heading()
+            if day not in result:
+                mismatches.append(('Baja color clock -'+str(ago), result))
+        assert not mismatches, mismatches
+        print('PASS single regions, both map centers, seam and saved color after clock rollback')
         await browser.close()
         assert not errors, errors
         print("PASS three chart types, both inks, gap handling, dates, map edges, Letter and off state")
