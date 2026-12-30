@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.37.7';
+const VERSION = '0.37.8';
 const CFG = {
   printTrip: true,
   seaHeight: true,
@@ -4482,7 +4482,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.37.7', ['In Layers, turn on Sea height to see large offshore eddies.', 'Print your Trip Plan or save it as a PDF.']],
+  const NEWS = [['0.37.8', ['Trip Plan shows when you’ll return after sunset and keeps the return time you entered for an overnight trip when you change boat speed.', 'Pick a home port to narrow regional marine warnings to your waters.', 'Home labels forecast waves and the next tide. Go To labels chart depth.']],
+                ['0.37.7', ['In Layers, turn on Sea height to see large offshore eddies.', 'Print your Trip Plan or save it as a PDF.']],
                 ['0.37.6', ['Spots has a clearer list in Plan.', 'Tap a spot to see it on the map.']],
                 ['0.37.5', ['Dana Point, San Pedro, Long Beach and Newport Beach now also show warnings for the waters around San Clemente Island.']],
                 ['0.37.4', ['If feedback cannot be sent or saved, you can copy it before closing.', 'Updates can wait while you add a catch or spot or use Undo.', 'See how many saved spots are outside your offline map.', 'Hide my stuff now hides the destination name on an open Undo.']],
