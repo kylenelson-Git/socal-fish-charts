@@ -227,7 +227,39 @@ async def regional(ctx):
               and "gale warning" not in (await warn.inner_text()).lower(), names)
 
 
-CASES = (plan_first, pick_first, pick_other, finger_down, scroll_hold, old_check, regional)
+async def interrupted_pick(ctx):
+    p = await visitor(ctx, "PZZ740")
+    await p.evaluate("net.ports()")
+    await p.locator('#portList button[data-i="2"]').wait_for()
+    # A failed write can leave the old default behind. Close before the delayed retry.
+    failed, picked, active = await p.evaluate("""() => {
+      const write = Storage.prototype.setItem, later = window.setTimeout;
+      let denied = 0;
+      Storage.prototype.setItem = function(k, v) {
+        if (k === 'sfc.state' && JSON.parse(v).port === 2) {
+          denied++; throw new DOMException('full','QuotaExceededError');
+        }
+        return write.call(this, k, v);
+      };
+      window.setTimeout = (fn, ms, ...args) => later(fn, ms === 60 ? 60000 : ms, ...args);
+      document.querySelector('#portList button[data-i="2"]').click();
+      return [denied, localStorage.getItem('sfc.portSet'), sfcT.wx.portZones()[0]];
+    }""")
+    await p.close()
+    sim.check("rejected save keeps this session on Mission Bay without confirming another harbor",
+              failed and not picked and active == "PZZ740", (failed, picked, active))
+    again = await ctx.new_page()
+    await again.add_init_script(sim.PHONE)
+    await again.goto(sim.BASE + 'index.html', wait_until='domcontentloaded')
+    await sim.until(again, "document.body.dataset.ready==='1'")
+    if not await again.evaluate("sfcT.home.portSet()"):
+        await again.locator('#ports').wait_for(state="visible")
+    sim.check("cold reopen without reseeding asks again after an interrupted first pick",
+              not await again.evaluate("sfcT.home.portSet()") and
+              await again.locator('#ports').is_visible() and await again.locator('#portsClose').is_hidden())
+
+
+CASES = (plan_first, pick_first, pick_other, finger_down, scroll_hold, old_check, regional, interrupted_pick)
 
 
 async def main():
