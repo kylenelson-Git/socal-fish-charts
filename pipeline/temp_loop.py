@@ -248,8 +248,9 @@ def write_region(data, carry, today, region, previous):
     else:
         held, known, newest = {}, set(), {}
         for archive in previous:
-            candidates, dates, versions = carry_maps(
-                lambda name: archive_read(archive, region, name), region, window, True)
+            def read(name):
+                return read_bytes(carry / name) if archive is None else archive_read(archive, region, name)
+            candidates, dates, versions = carry_maps(read, region, window, archive is not None)
             known.update(dates)
             for day, version in versions.items():
                 # Published identity wins ties. A damaged day can be repaired
@@ -300,11 +301,16 @@ def write(data, carry, today, regions=tuple(READERS), previous=None):
         archives = None
         if previous is not None:
             archives = []
-            for path in previous if isinstance(previous, (list, tuple)) else [previous]:
+            paths = previous if isinstance(previous, (list, tuple)) else [previous]
+            for path in paths:
                 try:
                     archives.append(stack.enter_context(ZipFile(path)))
                 except (OSError, BadZipFile, EOFError, CompressionError) as error:
                     print(f"Temperature history: unavailable archive ({error})", file=sys.stderr)
+            # In redundant mode a local retry may have additional verified
+            # dates. Read it last so the published copy wins on a tie.
+            if len(paths) > 1:
+                archives.append(None)
         with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
             for region in regions:
                 try:

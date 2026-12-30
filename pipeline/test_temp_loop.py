@@ -241,6 +241,20 @@ class TemperatureLoopTest(unittest.TestCase):
             self.assertEqual(self.dates(), [frame(n)["day"] for n in range(2, i+1)])
             self.assertIn(frame(14)["day"], self.dates("baja"))
 
+    def test_local_retry_keeps_newer_verified_dates_across_download_failure(self):
+        cache = self.data.parent / "backup.zip"
+        self.main_maps([frame(i) for i in range(15,18)])
+        self.run_writer()
+        shutil.copy(self.out / "carry.zip", cache)
+        self.main_maps([frame(18), frame(19)])
+        self.run_writer()
+        self.main_maps([frame(20)])
+        temp_loop.write(self.data, self.carry, TODAY, previous=[self.data / "missing.zip", cache])
+        wanted = [frame(i)['day'] for i in range(15,21)]
+        self.assertEqual(self.dates(), wanted)
+        with ZipFile(self.out / "carry.zip") as archive:
+            self.assertEqual([r['day'] for r in json.loads(archive.read('main/index.json'))['days']], wanted)
+
     def test_two_day_old_cache_supplies_missing_day_but_not_older_correction(self):
         cache, site = self.data.parent / "cache.zip", self.data.parent / "site.zip"
         self.main_maps([frame(9), frame(15, clear=50)], built="2026-12-19T00:00Z")
@@ -265,6 +279,7 @@ class TemperatureLoopTest(unittest.TestCase):
         bad = self.damaged_archive("main/" + self.index()["days"][0]["file"])
         self.main_maps([])
         for sources in ([bad, cache], [cache, bad]):
+            shutil.rmtree(self.carry)   # no intact matching correction is available locally
             temp_loop.write(self.data, self.carry, TODAY, previous=sources)
             self.assertEqual(self.dates(), [])
             self.assertEqual(self.index()['missing'], [frame(19)['day']])
@@ -275,6 +290,7 @@ class TemperatureLoopTest(unittest.TestCase):
         self.main_maps([frame(16)])
         self.run_writer()
         self.main_maps([frame(20)])
+        shutil.rmtree(self.carry)   # an empty runner with neither previous archive
         bad = self.data.parent / "bad.zip"
         bad.write_bytes(b"not a zip")
         warnings = StringIO()
