@@ -180,8 +180,10 @@ function rockColor({ rock, w }) {
   };
 }
 function rockWords(grid, x, y) {
+  // At the map's edge nothing is said: every sample around the place has to be mapped.
+  for (const j of [Math.floor(y), Math.ceil(y)]) for (const i of [Math.floor(x), Math.ceil(x)]) if (grid.rock[j * grid.w + i] === 255) return '';
   const share = grid.rock[Math.round(y) * grid.w + Math.round(x)];
-  return share === 255 ? '' : `${share >= 50 ? 'Rock' : share ? 'Patchy rock' : 'Sand or mud'} on the state’s map`;
+  return `${share >= 50 ? 'Rock' : share ? 'Patchy rock' : 'Sand or mud'} on the state’s map`;
 }
 
 function publicLabels(data, grid, project, labels) {
@@ -946,7 +948,14 @@ function create({ terrain, data, signal, toSample, toLatLng, water: current = pl
     function pick(x, y) {
       if (active !== mounted || signal.aborted) return null;
       const point = view.pick(x, y);
-      return point && describe(point, grid, prepared, data, areas, toLatLng);
+      return point && about(point);
+    }
+
+    // The same place on the bottom, asked again: the view may have turned since, so never by its point on the screen.
+    function about(point) {
+      if (active !== mounted || signal.aborted) return null;
+      const said = describe(point, grid, prepared, data, areas, toLatLng);
+      return said && { ...said, at: { x: point.x, y: point.y } };
     }
 
     function release() {
@@ -956,7 +965,7 @@ function create({ terrain, data, signal, toSample, toLatLng, water: current = pl
       labels.replaceChildren();
     }
 
-    const mounted = { render, settle, steer, pick, free: release };
+    const mounted = { render, settle, steer, pick, about, free: release };
     active = mounted;
     return mounted;
   }

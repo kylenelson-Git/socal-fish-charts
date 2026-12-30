@@ -14,7 +14,8 @@ OPEN = """([ground, set]) => {
     D.usgsOf = (z, x, y) => t.own === false ? null : [z, x, y]; D.isUsgs = () => t.own !== false; D.surveyAt = () => t.own === false ? null : 'usgs'; D.isSonar = () => false; D.isOld = () => false;
     t.middle = (z, x, y) => { const n = 2 ** z; return x === Math.floor((lng + 180) / 360 * n) && y === Math.floor((1 - mid / Math.PI) / 2 * n); };
     if (t.failOver) t.fail = z => z >= t.failOver;
-    data.getDepth = async (z, x, y) => { t.asked.push([z, x, y]); if (t.fail(z)) throw new Error('no signal'); if (t.wait) await t.wait; if (z >= (t.hangOver || 99)) await new Promise(() => {}); if (z === t.holes && !t.middle(z, x, y)) throw new Error('no signal');
+    if (t.hole) t.fail = (z, x, y) => t.middle(z, x - t.hole, y);   // one tile that can't be had, so many to the east
+    data.getDepth = async (z, x, y) => { t.asked.push([z, x, y]); if (t.fail(z, x, y)) throw new Error('no signal'); if (t.wait) await t.wait; if (z >= (t.hangOver || 99)) await new Promise(() => {}); if (z === t.holes && !t.middle(z, x, y)) throw new Error('no signal');
         const a = new Int16Array(258 * 258), n = 256 * 2 ** z, k = 2 * Math.PI * R / n, ox = (lng + 180) / 360 * n, oy = (1 - mid / Math.PI) / 2 * n;
         for (let j = 0; j < 258; j++) for (let i = 0; i < 258; i++) a[j * 258 + i] = Math.round(-4 * f((256 * x + i - .5 - ox) * k, -(256 * y + j - .5 - oy) * k) / 3.28084);
         return a; };

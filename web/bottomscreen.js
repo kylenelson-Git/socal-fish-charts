@@ -604,20 +604,20 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
       if (before === 'temp') repaint();
       return readRock();
     }
-    unsay();
+    sayRock('');
     repaint();
     retell();
   }
 
   // What a tap said is asked again, at the same place.
   function retell() {
-    if (!pick.hidden && told) tell(told);
+    if (!pick.hidden && told) tell(mounted.about(told));
   }
 
   const ROCK_WAIT = 'Loading the rock map…', ROCK_LOST = 'Couldn’t load the rock map. Tap Rock to try again.';
-  function unsay() {   // the rock map's own words only: another message stays
-    if (![ROCK_WAIT, ROCK_LOST].includes(status.textContent)) return;
-    status.textContent = usual();
+  function sayRock(words) {   // the rock map's own words come after any other message, which stays
+    const other = status.hidden ? '' : status.textContent.replace(ROCK_WAIT, '').replace(ROCK_LOST, '').trim();
+    status.textContent = [other, words].filter(Boolean).join(' ');
     status.hidden = !status.textContent;
   }
 
@@ -634,16 +634,11 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   async function readRock() {
     const held = grid;
     press();
-    status.textContent = ROCK_WAIT;
-    status.hidden = false;
+    sayRock(ROCK_WAIT);
     try { await rockOf(held); } catch { /* said below */ }
     if (signal.aborted || !view || grid !== held || mode !== 'rock') return;
-    if (held.rock) unsay();
-    else {
-      mode = 'depth';
-      status.textContent = ROCK_LOST;
-      status.hidden = false;
-    }
+    if (!held.rock) mode = 'depth';
+    sayRock(held.rock ? '' : ROCK_LOST);
     repaint();
     retell();
   }
@@ -727,9 +722,8 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   }
 
   // The title goes with the finger; the picture follows as fast as this phone paints, and ends on the last hour picked.
-  function pickHour(steps) {
-    steps = Math.max(0, Math.min(24, steps));
-    hour = steps ? thisHour() + steps * HOUR : 0;
+  function pickHour(time) {
+    hour = time > Date.now() ? Math.min(time, thisHour() + 24 * HOUR) : 0;
     nameHour();
     painting ||= setTimeout(() => {
       const start = performance.now();
@@ -1422,9 +1416,9 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   stone.onclick = () => recolor('rock');
   if (!data.rock) stone.remove();
   flow.onclick = toggleCurrent;
-  slider.oninput = () => pickHour(+slider.value);
-  find('#b3dEarlier').onclick = () => pickHour(+slider.value - 1);
-  find('#b3dLater').onclick = () => pickHour(+slider.value + 1);
+  slider.oninput = () => pickHour(thisHour() + slider.value * HOUR);
+  find('#b3dEarlier').onclick = () => pickHour(hour - HOUR);   // (from the hour that's shown: the clock may have turned since)
+  find('#b3dLater').onclick = () => pickHour((hour || thisHour()) + HOUR);
   const watch = setInterval(lookAgain, 10000);
   const sail = setInterval(() => { if (!document.hidden) follow(); }, 1000);
   signal.addEventListener('abort', () => { clearInterval(watch); clearInterval(sail); });
@@ -1486,13 +1480,12 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
 
   function tapped(event) {
     const box = canvas.getBoundingClientRect();
-    told = [event.clientX - box.left, event.clientY - box.top];
-    tell(told);
+    tell(mounted.pick(event.clientX - box.left, event.clientY - box.top));
     pick.scrollTop = 0;
   }
 
-  function tell([x, y]) {
-    const hit = mounted.pick(x, y);
+  function tell(hit) {
+    told = hit?.at;
     pick.hidden = !hit;
     showTrip();
     if (hit) {

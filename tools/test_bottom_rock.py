@@ -97,6 +97,31 @@ async def uncertain_stays(browser, base):
         words = await tap(page, 700, -100); assert words.startswith("Depth uncertain") and words.endswith("Rock on the state’s map"), words
 
 
+async def after_a_turn(browser, base):
+    # a place that was tapped stays that place: turned to its side while the rock loads, an uncertain depth never becomes a number
+    async with opened(browser, base, FLAT, rock=KINDS, doubt=[[32.664, -118.606, 32.676, -118.594]]) as page:
+        await drawn(page); words = await tap(page, 700, -100); assert words.startswith("Depth uncertain"), words
+        await page.evaluate("() => { trial.rockWait = new Promise(r => { trial.go = r; }); }"); await page.locator("#b3dRock").click(); await page.wait_for_timeout(200); await page.set_viewport_size({"width": 844, "height": 390}); await page.wait_for_timeout(500)
+        await page.evaluate("() => { trial.go(); trial.rockWait = null; }"); await until(page, "document.querySelector('#b3dKey').checkVisibility()"); await page.wait_for_timeout(300); words = await says(page, "#b3dPick"); assert words.startswith("Depth uncertain") and words.endswith("Sand or mud on the state’s map"), words
+
+
+async def missing_stays_said(browser, base):
+    # some depths are missing: that stays said while the rock loads, when it can't be had, and once it's here
+    async with opened(browser, base, FLAT, rock=KINDS, rockFail=True, hole=1) as page:
+        await drawn(page); missing = "Some depths are missing."; assert await says(page, "#b3dStatus") == missing
+        await page.evaluate("() => { trial.rockWait = new Promise(r => { trial.go = r; }); }"); await page.locator("#b3dRock").click(); await page.wait_for_timeout(200); assert await says(page, "#b3dStatus") == missing + " Loading the rock map…", await says(page, "#b3dStatus")
+        await page.evaluate("() => { trial.go(); trial.rockWait = null; }"); await until(page, "document.querySelector('#b3dStatus').textContent.includes('Couldn’t')"); assert await says(page, "#b3dStatus") == missing + " Couldn’t load the rock map. Tap Rock to try again."
+        await page.evaluate("() => { trial.rockFail = false; }"); await rock_on(page); assert await says(page, "#b3dStatus") == missing; await page.locator("#b3dDepth").click(); await page.wait_for_timeout(200); assert await says(page, "#b3dStatus") == missing
+
+
+async def the_maps_edge(browser, base):
+    # a tap between a mapped sample and one that isn't: nothing is said about rock, whichever is nearer
+    async with opened(browser, base, FLAT, rock="(dx, dy) => dx > 0 ? 255 : 0", own=False) as page:
+        await drawn(page); await rock_on(page); r = await page.evaluate("""() => { const o = trial.o, [x0, y0] = trial.at(0, -200), y = Math.round(y0), edge = Math.floor(x0), real = trial.view.pick, out = [];
+            const say = x => { trial.view.pick = () => ({x, y}); const hit = trial.mounted.pick(1, 1); trial.view.pick = real; return hit.rock; }; return [say(edge - 1), say(edge + .2), say(edge + .8), say(edge + 2)]; }""")
+        assert r == ["Sand or mud on the state’s map", "", "", ""], r
+
+
 async def fits(browser, base):
     for size in ((320, 568), (375, 667), (390, 844), (844, 390)):
         async with opened(browser, base, FLAT, rock=KINDS, viewport=size, boat=boat(), atBoat=True) as page:
@@ -135,4 +160,4 @@ async def the_states_own(browser, base):
 
 
 if __name__ == "__main__":
-    raise SystemExit(T.main({"01-the-button": the_button, "02-a-tap": a_tap, "03-no-signal": no_signal, "04-other-squares": other_squares, "05-nothing-mapped": nothing_mapped, "06-uncertain-stays": uncertain_stays, "07-fits": fits, "08-the-states-own": the_states_own}))
+    raise SystemExit(T.main({"01-the-button": the_button, "02-a-tap": a_tap, "03-no-signal": no_signal, "04-other-squares": other_squares, "05-nothing-mapped": nothing_mapped, "06-uncertain-stays": uncertain_stays, "07-fits": fits, "08-the-states-own": the_states_own, "09-after-a-turn": after_a_turn, "10-missing-stays-said": missing_stays_said, "11-the-maps-edge": the_maps_edge}))

@@ -80,6 +80,16 @@ async def time_passes(browser, base):
         await page.evaluate(LATER, 180); await page.evaluate(LOOK); await page.wait_for_timeout(500); assert (await page.evaluate(STATE))[0] == 0 and await says(page, "#b3dHour") == "Now · measured by radar" and "radar, 7 PM" in await says(page, "#b3dFlow")
 
 
+async def just_after_the_hour(browser, base):
+    # the clock has turned and nothing was read again yet: a step goes from the hour that's shown
+    for later, name, says_now in ((True, "One hour later", "Fri 5 PM · forecast"), (False, "One hour earlier", "Fri 3 PM · forecast")):
+        async with opened(browser, base, STEEP, hours=TURNS) as page:
+            await drawn(page); await slide(page, 4); await page.evaluate(LATER, 61); await page.evaluate("name => document.querySelector(`[aria-label='${name}']`).click()", name); assert await says(page, "#b3dHour") == says_now, (name, await says(page, "#b3dHour"))
+    async with opened(browser, base, STEEP, hours=TURNS) as page:
+        await drawn(page); await slide(page, 1); await page.evaluate(LATER, 61); await page.evaluate("document.querySelector('#b3dEarlier').click()"); await page.wait_for_timeout(500); assert await says(page, "#b3dHour") == "Now · measured by radar" and "radar, 7 PM" in await says(page, "#b3dFlow")
+        await slide(page, 24); await page.evaluate("document.querySelector('#b3dLater').click()"); assert (await page.evaluate(STATE))[0] == 24
+
+
 async def other_squares_and_boat(browser, base):
     async with opened(browser, base, STEEP, hours=TURNS) as page:   # out and in again: the hour stays
         await drawn(page); await slide(page, 4); await page.evaluate("trial.view.look({zoom: .1})"); await drawn(page, 2); assert await says(page, "#b3dHour") == "Fri 4 PM · forecast" and "Fri 4 PM" in await says(page, "#b3dFlow")
@@ -138,4 +148,4 @@ async def through_the_app(browser, base):
 
 
 if __name__ == "__main__":
-    raise SystemExit(T.main({"01-one-hour-for-all": one_hour_for_all, "02-buttons-and-keys": buttons_and_keys, "03-no-forecast": no_forecast, "04-time-passes": time_passes, "05-other-squares-and-boat": other_squares_and_boat, "06-fits": fits, "07-through-the-app": through_the_app, "08-night-red": night_red}))
+    raise SystemExit(T.main({"01-one-hour-for-all": one_hour_for_all, "02-buttons-and-keys": buttons_and_keys, "03-no-forecast": no_forecast, "04-time-passes": time_passes, "05-other-squares-and-boat": other_squares_and_boat, "06-fits": fits, "07-through-the-app": through_the_app, "08-night-red": night_red, "09-just-after-the-hour": just_after_the_hour}))
