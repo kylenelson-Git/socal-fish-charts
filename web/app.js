@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.99';
+const VERSION = '0.37.1';
 const CFG = {
   targetSpecies: false,           // Layers only. Quick views, Trip plan and Log a catch keep their own controls.
   bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
@@ -318,6 +318,7 @@ function b3dFit() {   // in the short card the 3-D button waits under More where
   const full = () => [...row.querySelectorAll('button')].some(e => e.scrollWidth > e.clientWidth || (e.offsetWidth && e.offsetWidth < 44));   // (44: what a thumb needs)
   b.classList.toggle('xb', innerWidth < 360 || full()); row.classList.toggle('snug', full());   // still no room without it: closer together, and on two lines if it must be
 }
+const hourName = t => `${wkd(t)} ${fmtClock.format(new Date(t)).replace(':00', '')}`;   // "Tue 4 PM"
 async function openBottom3D(latlng, name, source) {
   const menu = source === 'menu', id = menu ? 'b3dMenu' : source === 'drift' ? 'b3dDrift' : 'b3dReadout', button = $('#' + id); if (!CFG.bottom3d || !button || button.disabled) return;
   const current = () => button.getClientRects().length && !button.closest('[inert]');
@@ -339,13 +340,16 @@ async function openBottom3D(latlng, name, source) {
       names: {towns: PLACES?.towns, canyons: PLACES?.canyons, spots: SP.spots.filter(s => !s.private)},
       depth: {lut: FLUT, fit: RFIT, stops: RELIEF_RAMP, ticks: RELIEF_TICKS},
       // the surface current as the map reads it now, in words; nothing on land or in a bay, where the tide moves the water
-      current: ll => {
-        const c = !bayAt(ll.lat, ll.lng) && !onLand(ll.lat, ll.lng) ? curAt(ll.lat, ll.lng) : null, d = curDesc(c); if (!d) return null;
+      // (at: a later hour, from the forecast on the phone; its words say so, and how rough its times are)
+      current: (ll, at = 0) => {
+        const c = !bayAt(ll.lat, ll.lng) && !onLand(ll.lat, ll.lng) ? at ? fcAt(ll.lat, ll.lng, at) : curAt(ll.lat, ll.lng) : null, d = curDesc(c); if (!d) return null;
         const end = d.model ? curGrid(c)?.end : NaN, hour = Number.isFinite(end) ? (laDay(new Date(end)) !== laDay(new Date()) ? wkd(end) + ' ' : '') + fmtClock.format(new Date(end)) : '';
-        const source = [d.baja ? 'Navy drift model, a day’s average' : [d.model ? 'NOAA ocean model' : 'radar', d.model ? (curGrid(c)?.nowFrom === 'day' ? 'a day’s average' : hour) : curWhen(c)].filter(Boolean).join(', '),
+        const source = at ? [d.baja ? `Navy drift model, a day’s average around ${hourName(at)}` : `forecast for ${hourName(at)}, often 2 to 4 hours off`, c.near && !d.baja && `nearest forecast ${Math.max(.1, c.km / 1.852).toFixed(1)} nm away`].filter(Boolean).join(', ') : [d.baja ? 'Navy drift model, a day’s average' : [d.model ? 'NOAA ocean model' : 'radar', d.model ? (curGrid(c)?.nowFrom === 'day' ? 'a day’s average' : hour) : curWhen(c)].filter(Boolean).join(', '),
           c.near && `nearest reading ${Math.max(.1, c.km / 1.852).toFixed(1)} nm away`].filter(Boolean).join(', ');
-        return {u: c.u, v: c.v, kn: d.kn, words: `Surface current ${d.word === 'Slack' ? 'slack' : `${d.kn.toFixed(1)} kn ${d.way === 'none' ? 'toward ' + d.comp : `${d.word.toLowerCase()} (${d.comp})`}`}, ${source}`};
+        return {u: c.u, v: c.v, kn: d.kn, from: d.baja ? 'navy' : d.model ? 'model' : 'radar', words: `Surface current ${d.word === 'Slack' ? 'slack' : `${d.kn.toFixed(1)} kn ${d.way === 'none' ? 'toward ' + d.comp : `${d.word.toLowerCase()} (${d.comp})`}`}, ${source}`};
       },
+      ahead: (ll, at) => { const c = fcOk(at) && !bayAt(ll.lat, ll.lng) && !onLand(ll.lat, ll.lng) ? fcAt(ll.lat, ll.lng, at) : null; return !!c && !c.baja; },   // hour by hour: not the Navy model's day average
+      clock: hourName,
       boat: () => {   // where the app last saw the boat, while something here is using GPS; asking never starts it
         clockCheck(); const b = boatAt, d = b && boatDoubt(b), w = DRIFT?.place();   // (what the planner no longer goes by isn't where the boat is now, nor is where it was before the app was opened again)
         if (w && (w.stale || !b)) return {lat: w.lat, lng: w.lng, cog: null, old: true, say: Date.now() - w.t > 60000 ? `This position is ${meAgo(w.t).replace(' ago', ' old')}.` : ''};
@@ -353,6 +357,7 @@ async function openBottom3D(latlng, name, source) {
         return {lat: b.ll.lat, lng: b.ll.lng, cog: cog ? +cog : null, old: !!(b.bad || !b.sure || Date.now() - b.t > 60000), say: d ? d.say.replace(/<[^>]*>/g, '') : ''};
       },
       drift: () => DRIFT?.seen() ?? null,
+      rock: ROCK && {load: rockShares, credit: 'Rock: California Dept. of Fish and Wildlife'},
       own: () => S.marks === false ? [] : ownMarks().map(m => ({name: m.name, lat: m.lat, lng: m.lon})),
       temp: selected && {sample: ll => paintedAt(selected, 'temp', ll)[0], lut: SST, range, ramp: cssRamp(SST),
         day: dayIdx != null ? lab(HIST.days[dayIdx].day) : tempsLook()?.day, credit: [D?.sharpVia, 'NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP'].filter(Boolean).join(', ')} };
@@ -905,6 +910,17 @@ function colorLook() {
   const y = +laParts(new Date()).year, iso = n => `${n}-${String(k + 1).padStart(2, '0')}-${m[2].padStart(2, '0')}`, year = daysSince(iso(y)) < -1 ? y - 1 : y, days = daysSince(iso(year));
   return { year, days: Math.max(0, days), old: days >= 2, late: days >= 3 };
 }
+// Today's water color, when it is mostly one satellite pass (PACE, around noon): when that was and its share of the map. Only a whole, sensible answer from the build, of today and not ahead of the clock
+function colorPass() {
+  const c = colorLook(), p = c && c.days === 0 && D.chl.pass, t = p && typeof p.t === 'string' ? Date.parse(p.t) : NaN;
+  return Number.isFinite(t) && t <= Date.now() && laDay(new Date(t)) === laDay(new Date()) && Number.isFinite(p.pct) && p.pct > 0 && p.pct <= 100 ? { t, pct: Math.round(p.pct), part: p.pct < 50 } : null;
+}
+// How much of the colored water on the map is from the newest day, in percent (counted once for each chart)
+let chlShareOf = null, chlSharePct = 100;
+function chlShare() {
+  if (chlAge && chlShareOf !== chlAge) { let all = 0, now = 0; const last = D.chl.days.length - 1; for (const a of chlAge) if (a >= 0) { all++; if (a === last) now++; } chlShareOf = chlAge; chlSharePct = all ? Math.round(100 * now / all) : 100; }
+  return chlAge ? chlSharePct : 100;
+}
 const chlDay = i => D.chl.days[i] + (D.chl.est && D.chl.est[i] ? ` (${D.chl.est[i]}, estimated calibration)` : '');
 let range = [60, 75];
 
@@ -1070,7 +1086,7 @@ const Water = L.GridLayer.extend({
     this._update(); return this;
   },
 });
-const waterCredit = d => `Water: ${d && d.sharpVia ? esc(d.sharpVia) + ', ' : ''}NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP · ${d && d.chl && d.chl.s3 === false ? 'NOAA-21 (NESDIS)' : 'Copernicus Sentinel-3'}`;
+const waterCredit = d => `Water: ${d && d.sharpVia ? esc(d.sharpVia) + ', ' : ''}NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP · ${d && d.chl && d.chl.s3 === false ? 'NOAA-21 (NESDIS)' : 'Copernicus Sentinel-3'}${d && d.chl && /PACE/.test(d.chl.pmBy || '') ? ', NASA PACE' : ''}`;
 const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, maxNativeZoom: 16, attribution: waterCredit() });
 // The color is there at once; the bottom comes into it as each picture lands
 relief.on('tileload tileerror', e => { const t = map.hasLayer(water) && (water._tiles || {})[water._tileCoordsToKey(e.coords)]; if (t) setTimeout(() => { if (!t.el.width) return; const pic = bottomPic(e.coords); if (!pic) { if (t.el.lit) waterFlat(t.el, t.coords); } else if (!(t.el.lit && t.el.litBy === pic)) waterLit(t.el, t.coords, pic); }); });
@@ -1502,6 +1518,24 @@ function loadRockPx(k, tx, ty) {   // read a zoom-14 rock tile's opacity; then t
     rockPx.set(k, al); const el = $('#rdBottom'); if (el && el.dataset.lat) botSet(el);
     if (BOT && btOn()) btSoon(); } catch (e) { rockPx.delete(k); } };
   im.onerror = () => rockPx.delete(k); im.src = rockUrl(14, tx, ty);
+}
+// The state's map for a square seen in 3-D: percent rock for each row of lats and column of lngs, 255 where the state has no map. It fails if
+// a tile that holds rock can't be had, so nothing passes for sand only because its file is missing.
+const ROCK_STEPS = [0, 60, 80, 100, 120, 138, 154, 168, 180];   // a tile's opacity for 0 to 8 eighths of rock (pipeline/rock.py)
+async function rockShares(lats, lngs, zoom) {
+  const z = Math.max(ROCK.z[0], Math.min(ROCK.z[1], zoom)), xs = lngs.map(o => Math.floor(map.project([lats[0], o], z).x)), ys = lats.map(a => Math.floor(map.project([a, lngs[0]], z).y));
+  const cols = [...new Set(xs.map(x => x >> 8))], rows = [...new Set(ys.map(y => y >> 8))], held = new Map();
+  await Promise.all(rows.flatMap(ty => cols.map(async tx => {
+    if (!ROCK.has.has(`${z}/${tx}/${ty}`)) return;   // (none in it)
+    const im = new Image(); await new Promise((yes, no) => { im.onload = yes; im.onerror = () => no(new Error('No rock tile')); im.src = rockUrl(z, tx, ty); });
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256; const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0);
+    const d = cx.getImageData(0, 0, 256, 256).data, share = new Uint8Array(65536);
+    for (let i = 0; i < 65536; i++) { const a = d[i * 4 + 3]; if (a) share[i] = Math.round(ROCK_STEPS.reduce((best, s, k) => Math.abs(s - a) < Math.abs(ROCK_STEPS[best] - a) ? k : best, 0) * 12.5); }
+    held.set(tx + '/' + ty, share);
+  })));
+  const out = new Uint8Array(lats.length * lngs.length);
+  lats.forEach((lat, j) => lngs.forEach((lng, i) => { out[j * lngs.length + i] = rockCov(lat, lng) ? held.get((xs[i] >> 8) + '/' + (ys[j] >> 8))?.[(ys[j] & 255) * 256 + (xs[i] & 255)] ?? 0 : 255; }));
+  return out;
 }
 function rockPxAt(ll) {   // the state map's rock opacity (0-255) right here, from the zoom-14 tile; undefined while it loads
   const p = map.project(ll, 14), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256), k = `14/${tx}/${ty}`;
@@ -4239,7 +4273,9 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.99', ['When GPS is lost, rough or too old, Go To shows no turn, speed or arrival time until a good new position comes in.', 'Your boat stays an arrow on the map while Go To or Track runs.']],
+  const NEWS = [['0.37.1', ['Water color says when it was seen: the time of the satellite pass, or its day. If only part of the map is from today, it says so.', 'The map is ready for same-day water color from a NASA satellite that passes around noon.']],
+    ['0.37.0', ['Rock and sand in 3-D: tap Rock to color the bottom from the state’s seafloor map. Gray means the state hasn’t mapped it.', 'The surface current by the hour in 3-D: slide from now to 24 hours ahead and watch the arrows and the steep sides that face the current change. It’s a forecast, and its times are often 2 to 4 hours off.']],
+    ['0.36.99', ['When GPS is lost, rough or too old, Go To shows no turn, speed or arrival time until a good new position comes in.', 'Your boat stays an arrow on the map while Go To or Track runs.']],
     ['0.36.98', ['A trip plan left open past midnight drops its places when that fish’s season has closed, and can’t be shared.', 'Home’s tiles are simpler: the numbers are gone.', 'Target species is out of Layers. Your other map settings stay.']],
     ['0.36.97', ['Marine warnings are checked again when your signal comes back. Until that check is done, the app says so and never shows “no warnings” from an earlier one.', 'A buoy’s seas now show how old that reading is. It’s often older than the buoy’s wind.']],
     ['0.36.96', ['See your boat live over the bottom in 3-D. During a drift, tap 3-D on the drift card: it shows the depth under the boat, up to 15 minutes of your drift ahead, and where the bottom rises or drops along it.', 'Closed waters on your drift line stay marked in red there, with the same notes as the drift planner.']],
@@ -4921,7 +4957,8 @@ function fcShown() {
   if (S.mode === 'wind' && W && Date.now() - Date.parse(W.built) > FC_SAY_H * 36e5) return { txt: `From ${fmtWkd.format(Date.parse(W.built))}`, sub: 'Forecast' };   // over 12 hours old: today's wind, as it was forecast then
   const nw = cur && (C || document.body.dataset.ready === '1') ? curNowIs() : null;
   if (nw && (nw.word === 'Latest' || /avg|No radar/.test(nw.two))) return { txt: nw.word === 'Latest' ? `Latest ${nw.two}` : nw.two, sub: 'Currents' };
-  const old = S.ov === 'chl' && tempsOld(); return old ? { txt: `Color ${lab(old)}`, sub: 'Latest' } : null;   // (water color can be days behind)
+  if (S.ov !== 'chl' || !tempsOn() || !colorLook()) return null;   // water color is never called now: it can be days behind, and today's is from one pass or a few
+  const old = tempsOld(), one = old ? null : colorPass(); return one ? { txt: `Color ${hourTxt(one.t + 18e5)}`, sub: one.part ? 'Part today' : 'Today', color: one } : old ? { txt: `Color ${lab(old)}`, sub: 'Latest' } : { txt: 'Color today', sub: chlShare() < 50 ? 'Part of map' : 'Latest' };
 }
 function tempsOld() { const d = tempsOn() && !!D && S.ov !== 'none' ? tempsDayNow() : null; return d && d < laDay(new Date()) ? d : null; }   // the day of the water shown, when that isn't today
 const fcSmall = window.matchMedia ? matchMedia('(max-width: 375px)') : null; if (fcSmall && fcSmall.addEventListener) fcSmall.addEventListener('change', () => fcUI());
@@ -4931,7 +4968,7 @@ function fcUI() {
   let two = fcOpen ? ['Close ▾', 'Forecast'] : [`${at ? at.txt : 'Now'} ▴`, at ? at.sub : 'Forecast'];
   const m = !fcOpen && at && at.hot && fcSmall && fcSmall.matches && at.txt.match(/^(.+?),? (\d+ [AP]M)$/); if (m) two = at.sub === 'Old forecast' ? [`${m[1]} ▴`, at.sub] : [m[1], `${m[2]} ▴`];   // the smallest phones: the day over the hour, so Now fits beside it
   b.firstElementChild.textContent = two[0]; b.lastElementChild.textContent = two[1];
-  b.setAttribute('aria-label', fcOpen ? 'Close the forecast' : `The map shows ${!at ? (old ? (c || wind ? 'now, with ' : '') + `temperatures of ${lab(old)}` : 'now') : at.sub === 'Latest' ? `water color of ${lab(old)}, the latest` : at.sub === 'Currents' ? `currents: ${at.txt}` : at.sub === 'Old forecast' ? `an old forecast, ${at.txt}` : at.txt.startsWith('From ') ? `the wind forecast ${at.txt.replace('From', 'from')}` : `${at.txt}, ${at.sub.toLowerCase()}`}. Open the forecast and other days`);
+  b.setAttribute('aria-label', fcOpen ? 'Close the forecast' : `The map shows ${!at ? (old ? (c || wind ? 'now, with ' : '') + `temperatures of ${lab(old)}` : 'now') : at.color ? `water color of today, ${fmtClock.format(at.color.t)}${at.color.part ? ', on part of the map' : ''}` : at.sub === 'Part of map' ? 'water color of today on part of the map, older on the rest' : at.sub === 'Latest' ? `water color of ${old ? lab(old) : 'today'}, the latest` : at.sub === 'Currents' ? `currents: ${at.txt}` : at.sub === 'Old forecast' ? `an old forecast, ${at.txt}` : at.txt.startsWith('From ') ? `the wind forecast ${at.txt.replace('From', 'from')}` : `${at.txt}, ${at.sub.toLowerCase()}`}. Open the forecast and other days`);
   $('#fcWind').hidden = $('#fcCur').hidden = !none; $('#fcNone').hidden = !wind || !!W; $('#fcNone').textContent = orNo('wind', 'The wind forecast isn’t loaded yet.'); $('#fcRow').hidden = !fcOpen || !(t || c || none || !W);
   // two layers at two times: temperatures and currents, or the wind and the currents
   const td = t ? tempsDayNow() : null, cd = c ? curDayNow() || curNowIs().day || laDay(new Date()) : null, wt = wind && W ? W.T[wxFrame()] : null, ct = curSel ? curSel.t : Date.now(), d = $('#difDays'),
@@ -11608,9 +11645,9 @@ function dayUI() {
   $('#tbSrc').hidden = chl; $('#tbDays').hidden = !sat; 
   const st = D.stats || {}, h = D.headline || {}; let warn = false;
   if (chl) {
-    const days = (D.chl && D.chl.days) || [], c = colorLook();   // its days first and whole, then their age: a 320 px phone shows only the start of this line
+    const days = (D.chl && D.chl.days) || [], c = colorLook(), one = colorPass();   // its days first and whole, then their age: a 320 px phone shows only the start of this line
     const alone = D.chl && D.chl.s3 === false;   // no Sentinel-3 copy young enough: NOAA-21 alone, on its usual match (big_chl.py)
-    $('#tbNote').textContent = `${c ? `${days.length > 1 ? `${days[0]}–` : ''}${alone ? days[days.length - 1] : chlDay(days.length - 1)}${c.old ? `, ${daysOld(c.days)}` : ''}. ` : ''}${alone ? `${D.chl.pmBy} satellite alone, estimated calibration (Sentinel-3 isn’t arriving). Each spot’s newest clear look.` : `Each spot’s newest clear look: ${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites.`} Greener = more plankton (bait often follows).`;
+    $('#tbNote').textContent = `${c ? `${days.length > 1 ? `${days[0]}–` : ''}${alone ? days[days.length - 1] : chlDay(days.length - 1)}${c.old ? `, ${daysOld(c.days)}` : ''}. ${one ? `Today ${fmtClock.format(one.t)}: ${one.pct}% of the map. ` : c.days === 0 && chlShare() < 50 ? `Today: ${chlShare()}% of the map. ` : ''}` : ''}${alone ? `${D.chl.pmBy} satellite alone, estimated calibration (Sentinel-3 isn’t arriving). Each spot’s newest clear look.` : `Each spot’s newest clear look: ${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites.`} Greener = more plankton (bait often follows).`;
   } else if (sat) {
     const n = HIST.days.length, d = HIST.days[dayIdx], sl = $('#daySlider'); sl.max = n - 1; sl.value = dayIdx;
     $('#dayLabel').textContent = `${lab(d.day)}${d.clear != null ? ` · ${d.clear}% clear` : ''}`;
@@ -14261,6 +14298,7 @@ if (window.sfcT) window.sfcT.labels = { fit: fitLabels, time: () => { fitLabels(
   held: () => labDown, route: () => rpts.map(p => [p.lat, p.lng]),
   lines: () => { const z = map.getZoom(), off = brkAll.filter(l => !brkShows(l, z)), d = fm.getLayers().find(l => l.options.color === '#13283f'); return { all: brkAll.length, shown: brkAll.length - off.length, biggestHidden: Math.max(0, ...off.filter(l => l.max >= brkFrom(z)).map(linePx)), depth: d ? d.options.opacity : null }; } };
 if (window.sfcT) window.sfcT.drift = { get D() { return DRIFT && DRIFT.state(); }, api: () => DRIFT, set: o => { if (o.cur !== undefined) fakeCur = o.cur; if (o.wind !== undefined) fakeWind = o.wind; }, off: () => { DRIFT = null; }, walls: () => DANA_WALLS, zoom: () => map.getZoom(), px: p => map.latLngToContainerPoint([p.lat, p.lon]), depth: (la, lo) => fetchDepth(L.latLng(la, lo)) };   // tools/test_drift_planner.py
+if (window.sfcT) window.sfcT.bottomRock = rockShares;
 if (window.sfcT) window.sfcT.track = { set: o => { if (rec) { Object.assign(rec, o); trackUI(); } } };
 if (window.sfcT) window.sfcT.layers = { apply, fixed: () => fm, detail: w => { detailStatus = w; legend(); }, windAt, day: async k => { await loadHist(); await setDay(k); }, get S() { return S; }, tick: () => refreshRadarAge(), ready: () => curTried, breaks: () => JSON.stringify((D && D.brk || []).length) + JSON.stringify((D && D.brk || [])[0] || '').slice(0, 80), credits: () => creditList().map(h => { const e = document.createElement('div'); e.innerHTML = h; return e.innerText.replace(/\s+/g, ' ').trim(); }),
   on: () => [['water', water], ['chart', chart], ['sat', satL], ['relief', relief], ['wind', windL], ['cur', curL]].filter(x => map.hasLayer(x[1])).map(x => x[0]), ink: () => { let n = 0; for (const c of map.getPane('cur').querySelectorAll('canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 28) n = (n * 31 + d[i] + d[i + 3 - i % 4]) >>> 0; } return n; },

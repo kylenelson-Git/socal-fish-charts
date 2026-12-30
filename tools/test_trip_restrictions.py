@@ -262,7 +262,10 @@ async def season_rollover(b):
 
 
     # Touch before a timer, wake or Share refresh can replace the old controls.
+    # The app looks at the clock by itself once a minute. When that look falls between the test's midnight and its tap, the old control
+    # is rightly gone already (seen on GitHub, Dec 29, 2026): that try must show the closure too, and a new page tries the tap again.
     for attr in ("spot", "bk"):
+      for left in range(4, -1, -1):
         pg = await open_app(b, start, alerts=gale(start, ["PZZ740", "PZZ745", "PZZ750", "PZZ655"]))
         try:
             await pg.evaluate("document.querySelector('#planDays button').click()")
@@ -286,9 +289,14 @@ async def season_rollover(b):
                 disabled: !!panel.querySelector('#planShare:disabled'),
                 gale: panel.innerText.includes('Gale Warning') };
             }""")
+            if left and not state["wasHere"] and not state["mapOpen"] and not state["places"] and state["disabled"] \
+                    and "closed" in state["closed"].lower() and state["gale"]:
+                print(f"(the app closed the season before the {attr} tap: once more)")
+                continue
             check(f"{attr} tap before midnight refresh keeps closure and Gale instead of opening map",
                   state["wasHere"] and not state["mapOpen"] and not state["places"] and state["disabled"]
                   and "closed" in state["closed"].lower() and state["gale"], state)
+            break
         finally:
             await pg.context.close()
 

@@ -11,10 +11,11 @@
 //
 // #b3dScreen is the modal dialog, named by #b3dTitle. Header: #b3dBack,
 // #b3dTitle, #b3dPlace and #b3dGoTo. Controls: #b3dDepth, #b3dTemp,
+// #b3dRock (the state's rock map, when the app has it), #b3dCurrent,
 // #b3dNorth and its #b3dNeedle. #b3dTempReason explains a disabled mode.
 // #b3dStage holds #b3dCanvas, #b3dOverlay (pointer-transparent SVG in CSS pixels),
 // #b3dLabels (repeated .b3dLabel elements and .b3dLeader lines), and #b3dPin.
-// Key: #b3dKey, #b3dKeyTitle, #b3dKeyRamp, #b3dKeyLow, #b3dKeyHigh.
+// Key: #b3dKey, #b3dKeyTitle, #b3dKeyRamp, #b3dKeyLow, #b3dKeyHigh, #b3dKinds (rock).
 // Lines: #b3dStatus (loading and depth availability), #b3dRetry (button),
 // #b3dUncertain, #b3dAreaHint, #b3dAreaStatus, #b3dWarning, #b3dScale,
 // #b3dSource and #b3dTempCredit. #b3dPick shows #b3dPickTitle and #b3dPickText.
@@ -94,8 +95,9 @@
 // live renderer. layer.paint also returns lines (feet between depth lines, given
 // to view as lines) and facing (some side is marked), and mounted.settle(layout)
 // runs when the picture rests: numbers, arrows, and the current at its middle.
-// data.current(latlng) is {u, v, kn, words} or null, from the app's latest usable
-// reading; data.own() is the angler's own spots, [{name, lat, lng}], never sent.
+// data.current(latlng, at) is {u, v, kn, words, from} or null, from the app's latest usable
+// reading, or for a later hour (at, ms) from the forecast it has: data.ahead(latlng, at) says whether
+// that goes by the hour there, data.clock(at) names it. One hour, picked here, feeds pink, arrows and words; data.own() is the angler's own spots, [{name, lat, lng}], never sent.
 // data.boat() is null, or where the app last saw the boat: {lat, lng, cog (degrees true, null when it
 // isn't moving), old (it may be somewhere else by now), say (the app's own words for that)}.
 // data.drift() is the planner's seen(): the same line, fan, closed parts and sentences as its card.
@@ -251,14 +253,15 @@ function screenElement() {
       </div>
       <div class="b3dControls">
         <button type="button" id="b3dDepth" aria-pressed="true">Depth</button>
-        <button type="button" id="b3dTemp" aria-pressed="false" aria-describedby="b3dTempReason">Water temp</button>
+        <button type="button" id="b3dTemp" aria-pressed="false" aria-label="Water temp" aria-describedby="b3dTempReason">Temp</button>
+        <button type="button" id="b3dRock" aria-pressed="false">Rock</button>
         <button type="button" id="b3dCurrent" aria-pressed="true">Current</button>
         <button type="button" id="b3dNorth" aria-label="North">N<span id="b3dNeedle"></span></button>
       </div>
       <div id="b3dTempReason" hidden></div>
       <div id="b3dKey" hidden>
         <strong id="b3dKeyTitle"></strong>
-        <span id="b3dKeyLow"></span><span id="b3dKeyRamp"></span><span id="b3dKeyHigh"></span>
+        <span id="b3dKeyLow"></span><span id="b3dKeyRamp"></span><span id="b3dKeyHigh"></span><span id="b3dKinds" hidden></span>
       </div>
       <div id="b3dWarning" role="status" hidden></div>
     </div>
@@ -270,6 +273,13 @@ function screenElement() {
         <div id="b3dUncertain" hidden>Gray stripes: depth uncertain</div>
         <div id="b3dAreaStatus" hidden>Protected areas aren't shown: the list hasn't loaded.</div>
         <div id="b3dAreaHint" hidden><strong>Protected areas here.</strong> Tap a red or purple area for its rule.</div>
+        <div id="b3dHours" hidden>
+          <button type="button" id="b3dEarlier" aria-label="One hour earlier">‹</button>
+          <div><strong id="b3dHour">Now</strong>
+            <input type="range" id="b3dHourIn" min="0" max="24" step="1" value="0" aria-label="Hour of the surface current">
+            <div aria-hidden="true"><span>Now</span><span>+6 h</span><span>+12 h</span><span>+18 h</span><span>+24 h</span></div></div>
+          <button type="button" id="b3dLater" aria-label="One hour later">›</button>
+        </div>
         <div id="b3dFacts"><div id="b3dPick" role="status" hidden>
           <strong id="b3dPickTitle"></strong><span id="b3dPickText"></span>
           <span id="b3dBoundary" hidden>These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="https://wildlife.ca.gov/OceanSportfishMap" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</span>
@@ -348,7 +358,9 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   data = mapData(data);
   const controller = new AbortController();
   const {signal} = controller;
-  const layer = window.SFCBottomLayer?.create?.({terrain, data, signal, toSample, toLatLng});
+  let hour = 0;   // the clock hour whose water is shown (ms), 0 for now
+  const layer = window.SFCBottomLayer?.create?.({terrain, data, signal, toSample, toLatLng,
+    water: place => data.current?.(place, hour), later: () => hour ? data.clock(hour) : ''});
   if (!['prepare', 'paint', 'mount', 'setAreas', 'free'].every(key => typeof layer?.[key] === 'function')) {
     controller.abort();
     if (typeof layer?.free === 'function') layer.free();
@@ -358,7 +370,7 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   const find = selector => root.querySelector(selector);
   const stage = find('#b3dStage'), overlay = find('#b3dOverlay'), labels = find('#b3dLabels');
   const pin = find('#b3dPin'), status = find('#b3dStatus'), retry = find('#b3dRetry');
-  const depth = find('#b3dDepth'), temp = find('#b3dTemp'), north = find('#b3dNorth');
+  const depth = find('#b3dDepth'), temp = find('#b3dTemp'), stone = find('#b3dRock'), north = find('#b3dNorth');
   const flow = find('#b3dCurrent');
   const back = find('#b3dBack'), credits = find('#b3dCredits'), goTo = find('#b3dGoTo');
   const held = [];
@@ -371,6 +383,8 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   let width, height, avoid = [], frame = 0;
   let seekingBoat = false, missedBoat = false, trip = null, tripKey, boatAt = null, boatShown = false;
   const tripBox = find('#b3dTrip'), boatButton = find('#b3dBoat');
+  const hours = find('#b3dHours'), slider = find('#b3dHourIn');
+  let drifting = false, painting = 0, slow = 0;
   let closing = false, creditCard, creditHome;
   const resize = new ResizeObserver(layout);
   const appChanges = new MutationObserver(syncApp);
@@ -467,7 +481,7 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
         // The app rebuilds its credits when the underlying map changes. Its
         // active layers may not include the water temperature shown here.
         const list = creditCard.querySelector('ul'), full = data.temp?.credit;
-        const lines = [...(grid ? sources().full : []), mode === 'temp' && full].filter(Boolean);
+        const lines = [...(grid ? sources().full : []), mode === 'temp' && full, mode === 'rock' && data.rock?.credit].filter(Boolean);
         for (const line of list ? lines : []) {
           if (list.textContent.includes(line)) continue;
           const item = document.createElement('li');
@@ -553,26 +567,80 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     find('#b3dAreaHint').hidden = !areasVisible;
   }
 
+  function press() {
+    for (const [button, name] of [[depth, 'depth'], [temp, 'temp'], [stone, 'rock']]) button.setAttribute('aria-pressed', String(mode === name));
+  }
+
   function showKey(key, mode) {
-    const thermal = mode === 'temp';
-    depth.setAttribute('aria-pressed', String(!thermal));
-    temp.setAttribute('aria-pressed', String(thermal));
+    const thermal = mode === 'temp', kinds = find('#b3dKinds');
+    press();
+    // The rock map's key: its colors, or in words that there's none here.
+    kinds.hidden = !key.kinds || !!key.title;
+    if (key.kinds && !kinds.childElementCount) for (const [color, name] of key.kinds) {
+      const kind = kinds.appendChild(document.createElement('span'));
+      kind.append(document.createElement('i'), name);
+      kind.firstChild.style.background = `rgb(${color})`;
+    }
+    for (const part of ['Low', 'Ramp', 'High']) find('#b3dKey' + part).hidden = !!key.kinds;
+    find('#b3dKeyTitle').hidden = !key.title;
     find('#b3dKeyTitle').textContent = key.title;
     find('#b3dKeyLow').textContent = key.low;
     find('#b3dKeyHigh').textContent = key.high;
     find('#b3dKeyRamp').style.background = key.ramp;
-    find('#b3dKey').hidden = !thermal && !!view?.lines;   // the lines carry the depths
+    find('#b3dKey').hidden = !thermal && !key.kinds && !!view?.lines;   // the lines carry the depths
     const credit = find('#b3dTempCredit');
-    const full = thermal ? data.temp.credit : '';
+    const full = thermal ? data.temp.credit : key.kinds && !key.title ? data.rock.credit : '';
     credit.textContent = full?.endsWith('NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP')
       ? 'NOAA, NASA and buoys' : full;
-    credit.hidden = !thermal;
+    credit.hidden = !full;
   }
 
   function recolor(next) {
+    if (mode === next) return;
+    const before = mode;
     mode = next;
-    if (!view || (mode === 'temp' ? temp : depth).getAttribute('aria-pressed') === 'true') return;
+    if (!view) return;
+    if (mode === 'rock' && !grid.rock) {
+      if (before === 'temp') repaint();
+      return readRock();
+    }
+    sayRock('');
     repaint();
+    retell();
+  }
+
+  // What a tap said is asked again, at the same place.
+  function retell() {
+    if (!pick.hidden && told) tell(mounted.about(told));
+  }
+
+  const ROCK_WAIT = 'Loading the rock map…', ROCK_LOST = 'Couldn’t load the rock map. Tap Rock to try again.';
+  function sayRock(words) {   // the rock map's own words come after any other message, which stays
+    const other = status.hidden ? '' : status.textContent.replace(ROCK_WAIT, '').replace(ROCK_LOST, '').trim();
+    status.textContent = [other, words].filter(Boolean).join(' ');
+    status.hidden = !status.textContent;
+  }
+
+  // The state's rock map for a square is loaded once, the first time Rock colors it, and kept with it.
+  function rockOf(held) {
+    return held.rocking ||= (async () => {
+      const lats = Array.from({length: held.h}, (_, y) => toLatLng(held, 0, y).lat), lngs = Array.from({length: held.w}, (_, x) => toLatLng(held, x, 0).lng);
+      const zoom = Math.round(Math.log2(2 * Math.PI * 6378137 * Math.cos((held.lat0 + held.lat1) * Math.PI / 360) / 256 / held.mx));
+      held.rock = await data.rock.load(lats, lngs, zoom);
+    })().catch(error => { held.rocking = null; throw error; });
+  }
+
+  // The depths stay until it's here. Without it the view goes back to Depth: nothing passes for sand because a file is missing.
+  async function readRock() {
+    const held = grid;
+    press();
+    sayRock(ROCK_WAIT);
+    try { await rockOf(held); } catch { /* said below */ }
+    if (signal.aborted || !view || grid !== held || mode !== 'rock') return;
+    if (!held.rock) mode = 'depth';
+    sayRock(held.rock ? '' : ROCK_LOST);
+    repaint();
+    retell();
   }
 
   function repaint() {
@@ -593,13 +661,15 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   // Pink, arrows and words come from one look at the water.
   function rest() {
     if (!view || signal.aborted) return;
+    showHours();
     if (current && layer.changed?.(grid, prepared)) return newWater();
     showSpan();
     const {here, flowing} = mounted.settle?.({width, height, avoid, current}) || {};
     const still = !here || Math.hypot(here.u, here.v) * 1.94384 < .1;
     find('#b3dFlow').hidden = !current;
-    find('#b3dFlowText').textContent = (here ? here.words : 'No surface current reading') +
-      (still && (flowing || prepared.facing) ? ' in the middle of the view' : here ? '' : ' here');
+    nameHour(here || null);
+    find('#b3dFlowText').textContent = (here ? here.words : hour ? 'No surface current forecast for ' + data.clock(hour) : 'No surface current reading') +
+      (still && (flowing || prepared.facing) ? hour ? ' (middle of the view)' : ' in the middle of the view' : here ? '' : ' here');
     find('#b3dFacing').hidden = !(current && prepared.facing);
     render(true);
     showTrip();
@@ -607,13 +677,59 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
 
   // The app takes in new currents while this is open, and a reading grows too old.
   function lookAgain() {
-    if (view && current && !document.hidden && !pointers.size && layer.changed?.(grid, prepared)) newWater();
+    if (!view || !current || document.hidden || pointers.size) return;
+    const was = hours.hidden;
+    if (showHours() || layer.changed?.(grid, prepared)) newWater();
+    else if (was !== hours.hidden || hour && +slider.value !== hourSteps()) rest();   // (the hour picked is one step nearer when the clock turns)
   }
 
   // What a tap said about the current was the old one: it's asked again, at the same place.
   function newWater() {
+    clearTimeout(painting);
+    painting = 0;
     repaint();
-    if (!pick.hidden && told) tell(told);
+    retell();
+  }
+
+  const HOUR = 36e5, thisHour = () => Math.floor(Date.now() / HOUR) * HOUR;
+  const hourSteps = () => hour ? Math.round((hour - thisHour()) / HOUR) : 0;
+
+  // The slider is there where the app has a forecast by the hour. A drift is about now, and needs the room.
+  // True when the hour went back to now with it.
+  function showHours() {
+    let there = false;
+    if (view && current && !drifting && data.ahead) for (let i = 0; i < 25 && !there; i++)
+      there = !!data.ahead(toLatLng(grid, (grid.w - 1) * (i % 5) / 4, (grid.h - 1) * Math.floor(i / 5) / 4), thisHour() + HOUR);
+    const back = hour && (!there || hour <= Date.now());
+    if (back) hour = 0;
+    if (hours.hidden === there) {
+      hours.hidden = !there;
+      measure();
+    }
+    return back;
+  }
+
+  function nameHour(here) {
+    const steps = hourSteps();
+    const what = hour ? here === null ? 'no forecast' : 'forecast' : {radar: 'measured by radar', model: 'ocean model', navy: 'Navy drift model'}[here?.from];
+    const name = hour ? data.clock(hour) : 'Now';
+    find('#b3dHour').textContent = name + (what ? ' · ' + what : '');
+    slider.value = steps;
+    slider.setAttribute('aria-valuetext', name + (what ? ', ' + what : ''));
+    slider.style.setProperty('--at', steps / 24);
+    find('#b3dEarlier').setAttribute('aria-disabled', String(steps <= 0));   // (never disabled outright: the keyboard would lose its place)
+    find('#b3dLater').setAttribute('aria-disabled', String(steps >= 24));
+  }
+
+  // The title goes with the finger; the picture follows as fast as this phone paints, and ends on the last hour picked.
+  function pickHour(time) {
+    hour = time > Date.now() ? Math.min(time, thisHour() + 24 * HOUR) : 0;
+    nameHour();
+    painting ||= setTimeout(() => {
+      const start = performance.now();
+      if (view && !signal.aborted) newWater();
+      slow = performance.now() - start;
+    }, Math.min(400, Math.max(40, slow)));
   }
 
   function faceNorth() {
@@ -646,6 +762,10 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     if (!mounted?.steer) return showTrip();
     const drift = boatAt && data.drift?.() || null;
     if (drift?.dim) boatAt = {...boatAt, old: true};   // never livelier than the planner's own line
+    if (drifting !== !!drift) {
+      drifting = !!drift;
+      if (showHours()) newWater();
+    }
     const key = JSON.stringify([boatAt, drift]);
     if (key === tripKey) return showTrip();
     tripKey = key;
@@ -963,8 +1083,11 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     if (atBoat && !saved) sight(true);
     find('#b3dSource').textContent = sources().short + ' · not for navigation';
     status.hidden = !grid.detail && !hasGaps(grid);
-    status.textContent = [hasGaps(grid) && 'Some depths are missing.', grid.detail && 'Smooth can mean no close survey'].filter(Boolean).join(' ');
+    status.textContent = usual();
+    if (mode === 'rock' && !grid.rock) readRock();
   }
+
+  const usual = () => [hasGaps(grid) && 'Some depths are missing.', grid.detail && 'Smooth can mean no close survey'].filter(Boolean).join(' ');
 
   function failed() {
     releaseView();
@@ -972,8 +1095,8 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     status.hidden = false;
     status.textContent = "Couldn't open the 3-D view.";
     retry.hidden = false;
-    find('#b3dScale').hidden = find('#b3dKey').hidden = find('#b3dFlow').hidden = true;
-    depth.disabled = temp.disabled = north.disabled = flow.disabled = true;
+    find('#b3dScale').hidden = find('#b3dKey').hidden = find('#b3dFlow').hidden = hours.hidden = true;
+    depth.disabled = temp.disabled = stone.disabled = north.disabled = flow.disabled = true;
   }
 
   // A grid keeps the depths it was loaded with, so it keeps the uncertain places
@@ -996,6 +1119,8 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     note();
     next.uncertain = [...seen.values()];
     next.usgsTiles = usgs;
+    // In Rock the next square brings its rock along, but doesn't wait long for it.
+    if (mode === 'rock') await Promise.race([rockOf(next).catch(() => {}), new Promise(resolve => setTimeout(resolve, 1500))]);
     next.sonar = sonar;   // some of our ship sonar came in: without a signal it's NOAA's depths alone
     return next;
   }
@@ -1203,7 +1328,7 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
     status.hidden = false;
     retry.hidden = true;
     status.textContent = 'Loading the bottom…';
-    depth.disabled = temp.disabled = north.disabled = flow.disabled = true;
+    depth.disabled = temp.disabled = stone.disabled = north.disabled = flow.disabled = true;
     grids = [];
     let bank = await openBank();
     if (signal.aborted) return;
@@ -1258,7 +1383,7 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
         return;
       }
       mountGrid(at, prep);
-      depth.disabled = north.disabled = flow.disabled = false;
+      depth.disabled = stone.disabled = north.disabled = flow.disabled = false;
       temp.disabled = !data.temp;
       if (!data.temp) {
         const reason = find('#b3dTempReason');
@@ -1288,7 +1413,12 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
   retry.onclick = load;
   depth.onclick = () => recolor('depth');
   temp.onclick = () => recolor('temp');
+  stone.onclick = () => recolor('rock');
+  if (!data.rock) stone.remove();
   flow.onclick = toggleCurrent;
+  slider.oninput = () => pickHour(thisHour() + slider.value * HOUR);
+  find('#b3dEarlier').onclick = () => pickHour(hour - HOUR);   // (from the hour that's shown: the clock may have turned since)
+  find('#b3dLater').onclick = () => pickHour((hour || thisHour()) + HOUR);
   const watch = setInterval(lookAgain, 10000);
   const sail = setInterval(() => { if (!document.hidden) follow(); }, 1000);
   signal.addEventListener('abort', () => { clearInterval(watch); clearInterval(sail); });
@@ -1350,19 +1480,18 @@ function open({latlng, name, returnFocus, host, data, atBoat}) {
 
   function tapped(event) {
     const box = canvas.getBoundingClientRect();
-    told = [event.clientX - box.left, event.clientY - box.top];
-    tell(told);
+    tell(mounted.pick(event.clientX - box.left, event.clientY - box.top));
     pick.scrollTop = 0;
   }
 
-  function tell([x, y]) {
-    const hit = mounted.pick(x, y);
+  function tell(hit) {
+    told = hit?.at;
     pick.hidden = !hit;
     showTrip();
     if (hit) {
       find('#b3dPickTitle').textContent = hit.depth || hit.title;
-      const more = [hit.drop, ...(hit.depth ? [hit.title, hit.text] : [hit.text])].filter(Boolean).join(' · ');
-      find('#b3dPickText').textContent = more && (hit.drop ? ' · ' : ' ') + more;
+      const more = [hit.drop, hit.rock, ...(hit.depth ? [hit.title, hit.text] : [hit.text])].filter(Boolean).join(' · ');
+      find('#b3dPickText').textContent = more && (hit.drop || hit.rock ? ' · ' : ' ') + more;
       find('#b3dBoundary').hidden = !hit.protectedArea;
     }
   }
