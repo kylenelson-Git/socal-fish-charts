@@ -4,6 +4,7 @@
 'use strict';
 const VERSION = '0.36.98';
 const CFG = {
+  tempColors: false,             // optional custom temperature scale
   twentyDays: false,              // indexed daily maps and the swipeable day row
   targetSpecies: false,           // Layers only. Quick views, Trip plan and Log a catch keep their own controls.
   bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
@@ -966,7 +967,7 @@ function mqWork(c, v, shore, none, n = 256) {
 function waterLook(t, c, shore, quick) {   // what to paint in a tile: its numbers (worked out once for each map) and the colors
   const chl = S.ov === 'chl', f = chl ? chlNow : temp; if (!D || S.ov === 'none' || !f) return null;
   if (t.of !== f || t.bt !== BT) { t.of = f; t.bt = BT; t.v0 = t.v1 = null; } const k = shore ? 'v1' : 'v0'; if (!t[k]) t[k] = paintOf(f, ...waterRowCol(c, 256), shore ? 1 : 0);
-  const [lo, hi] = chl ? D.chl.range : range; return { v: t[k], lo, hi, lut: chl ? CHL : SST, band: S.tBand && S.ov === 'temp' ? [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] : null, dim: S.cvd ? 14 : 35, match: mqOn() ? mqMask(t, c, t[k], shore, quick) : null };   // dim: how dark or bright a slope may get, less in the color-blind safe colors, which tell warm from cool by lightness; band: highlight a temperature range, dim the rest
+  const [lo, hi] = chl ? D.chl.range : mapTempsRange(); return { v: t[k], lo, hi, lut: chl ? CHL : SST, band: S.tBand && S.ov === 'temp' ? [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] : null, dim: S.cvd ? 14 : 35, match: mqOn() ? mqMask(t, c, t[k], shore, quick) : null };   // dim: how dark or bright a slope may get, less in the color-blind safe colors, which tell warm from cool by lightness; band: highlight a temperature range, dim the rest
 }
 function putWater(t, c, px, W, shore) {
   t.shore = shore; t.width = t.height = W; const ctx = t.getContext('2d'); ctx.putImageData(new ImageData(px, W, W), 0, 0); if (shore) return;
@@ -2413,11 +2414,131 @@ function fitRange(vals) {
   return [lo, hi];
 }
 const bandCss = () => `linear-gradient(90deg, ${DSHADE.map((b, i) => `rgb(${b[1]},${b[2]},${b[3]}) ${i * 12.5}% ${(i + 1) * 12.5}%`).join(',')})`;
+// Only the map's temperature palette uses these limits. Automatic colors keep
+// tracking the view underneath, including while a fish preset has its own band.
+function validColors(pair) {
+  return Array.isArray(pair) && pair.length === 2 &&
+    pair.every(n => typeof n === 'number' && n >= 30 && n <= 110 && Number.isInteger(n * 2)) &&
+    pair[1] - pair[0] >= 2;
+}
+const customColors = () => CFG.tempColors && validColors(S.tempColors) && !PRESETS[S.preset]?.tBand;
+const mapTempsRange = () => customColors() ? S.tempColors : range;
+const outsideColors = (inside, total) => total > 0 && inside * 10 < total;
+let colorsOpen = false, lastColorView = '', mostlyOutside = false;
+function checkColors() {
+  const b = map.getBounds(), key = [b.toBBoxString(), ...S.tempColors, buildNo, dayIdx, BT?.day].join('/');
+  if (key === lastColorView) return mostlyOutside;
+  const [lo, hi] = S.tempColors;
+  let total = 0, inside = 0;
+  // Sample across the viewport, even when zoomed closer than a grid cell.
+  const size = map.getSize();
+  for (let i = 0; i < 32; i++) for (let j = 0; j < 40; j++) {
+    const { lat, lng } = map.containerPointToLatLng([(i + .5) * size.x / 32, (j + .5) * size.y / 40]);
+    const t = temp(lat, lng);
+    if (!Number.isFinite(t) || onLand(lat, lng)) continue;
+    total++;
+    if (lo <= t && t <= hi) inside++;
+  }
+  lastColorView = key;
+  mostlyOutside = outsideColors(inside, total);
+  return mostlyOutside;
+}
+function colorControls() {
+  const bar = $('#legend'), panel = $('#tempColors'), warning = $('#tempWarning');
+  const showing = D && tempsOn() && S.ov === 'temp';
+  if (!showing) colorsOpen = false;
+  const custom = customColors();
+  if (showing && S.legMini) {
+    bar.setAttribute('aria-haspopup', 'dialog');
+    bar.setAttribute('aria-expanded', String(colorsOpen));
+  } else bar.removeAttribute('aria-haspopup');
+  warning.hidden = !(showing && custom && checkColors());
+  panel.hidden = !colorsOpen;
+  if (!colorsOpen) return;
+  const [lo, hi] = mapTempsRange();
+  const bounds = [Math.floor(lo * 2) / 2, Math.ceil(hi * 2) / 2];
+  const blocked = !!PRESETS[S.preset]?.tBand;
+  const item = (name, i) => {
+    const step = delta => {
+      const next = bounds.slice(); next[i] += delta / 2;
+      const allowed = custom && validColors(next);
+      return '<button type="button" data-step="' + i + ',' + delta + '" aria-label="' +
+        (delta < 0 ? 'Lower ' : 'Raise ') + name.toLowerCase() + ' temperature"' +
+        (allowed ? '' : ' disabled') + '>' + (delta < 0 ? '−' : '+') + '</button>';
+    };
+    return '<div><b>' + name + '</b><div class="colorStep">' + step(-1) +
+      '<output>' + bounds[i].toFixed(1) + '°F</output>' + step(1) + '</div></div>';
+  };
+  const focus = document.activeElement?.dataset.step;
+  const steps = panel.querySelector('.colorLimits');
+  const html = item('Coolest', 0) + item('Warmest', 1);
+  if (steps.dataset.html !== html) {
+    steps.innerHTML = html; steps.dataset.html = html;
+    if (focus) {
+      const next = steps.querySelector('[data-step="' + focus + '"]');
+      (next.disabled ? panel.querySelector('[data-custom]') : next).focus({ preventScroll: true });
+    }
+  }
+  panel.querySelector('[data-auto]').setAttribute('aria-pressed', String(!custom));
+  const button = panel.querySelector('[data-custom]');
+  button.setAttribute('aria-pressed', String(custom));
+  button.disabled = blocked;
+  panel.querySelector('small').textContent = blocked ? 'The fish preset controls these colors.' : 'Half-degree steps · at least 2°F apart';
+  const box = $('#views').getBoundingClientRect();
+  panel.style.left = box.left + 'px';
+  panel.style.width = box.width + 'px';
+  panel.style.top = box.bottom + 5 + 'px';
+  panel.style.maxHeight = Math.max(110, innerHeight - box.bottom - 32) + 'px';
+}
+function setColors(pair) {
+  if (pair && !validColors(pair)) return;
+  if (dayLoop) { stopDayLoop(); shelfUI(); }
+  S.tempColors = pair;
+  if (!save()) toast('These colors could not be saved on this phone.');
+  computeRange();
+  water.redraw();
+  legend();
+}
+function closeColors(focus = false) {
+  if (!colorsOpen) return;
+  colorsOpen = false;
+  colorControls();
+  if (focus) $('#legend').focus({ preventScroll: true });
+}
+$('#tempColors').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.hasAttribute('data-close')) return closeColors(true);
+  if (b.hasAttribute('data-key')) {
+    closeColors(true);
+    S.legMini = false; save(); legend();
+    return;
+  }
+  if (b.hasAttribute('data-auto')) return setColors(null);
+  if (b.hasAttribute('data-custom')) {
+    const [lo, hi] = mapTempsRange();
+    return setColors([Math.floor(lo * 2) / 2, Math.ceil(hi * 2) / 2]);
+  }
+  if (b.dataset.step && customColors()) {
+    const [i, delta] = b.dataset.step.split(',').map(Number);
+    const pair = S.tempColors.slice(); pair[i] += delta / 2;
+    setColors(pair);
+  }
+};
+$('#tempWarning button').onclick = () => { setColors(null); $('#legend').focus({ preventScroll: true }); };
+document.addEventListener('pointerdown', e => { if (colorsOpen && !e.target.closest('#tempColors,#legend')) closeColors(); }, true);
+document.addEventListener('keydown', e => {
+  if (colorsOpen && e.key === 'Escape') { e.stopPropagation(); closeColors(true); }
+}, true);
+addEventListener('resize', () => { if (colorsOpen) colorControls(); });
+
 function legend() {
   const el = $('#legend'), parts = []; let strip = null;   // strip: the folded key in one thin row { name, lo, hi, css, note }, or { name, html }
   if (S.mode === 'wind' && W && !tempsOn()) { const V = WXV[S.wxv] || WXV.wind, t = V.ticks; parts.push(wxLegend()); strip = { name: { s: 'Wind', g: 'Gusts', w: 'Seas', r: 'Rain' }[V.k], lo: t[0][1], hi: t[t.length - 1][1] + ({ w: ' ft', r: '' }[V.k] ?? ' kn'), css: V.css }; }
   if (D && D.chl && tempsOn() && S.ov === 'chl') { const [a, b] = D.chl.range; strip = { name: 'Water color', lo: 'clear', hi: 'green', css: cssRamp(CHL) }; parts.push(`<div class="sc"><div class="lt">Water color, mg/m³ chlorophyll</div><div class="bar" style="background:${cssRamp(CHL)}"></div><div class="ends"><span>${(10 ** a).toFixed(2)} clear</span><span>${(10 ** b).toFixed(1)} green</span></div></div>`); }
-  else if (D && tempsOn() && S.ov === 'temp') { strip = { name: 'Water temp', lo: range[0].toFixed(1), hi: `${range[1].toFixed(1)}°F`, css: cssRamp(SST) }; parts.push(`<div class="sc"><div class="lt">Water temp, °F${tempsBlend() && dayIdx == null ? ' · blend, no sharp map' : ''}${dayIdx != null && HIST ? ` · <b>${lab(HIST.days[dayIdx].day)}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${range[0].toFixed(1)}</span><span>${range[1].toFixed(1)}</span></div></div>`); }
+  else if (D && tempsOn() && S.ov === 'temp') { const custom = customColors(), [low, high] = mapTempsRange();
+    strip = { name: custom ? 'Custom' : 'Water temp', lo: low.toFixed(1) + (custom ? '° and cooler' : ''),
+      hi: high.toFixed(1) + (custom ? '° and warmer' : '°F'), css: cssRamp(SST) }; parts.push(`<div class="sc"><div class="lt">Water temp, °F${custom ? ' · Custom' : ''}${tempsBlend() && dayIdx == null ? ' · blend, no sharp map' : ''}${dayIdx != null && HIST ? ` · <b>${lab(HIST.days[dayIdx].day)}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${strip.lo}</span><span>${custom ? strip.hi : high.toFixed(1)}</span></div></div>`); }
   if (D && tempsOn() && S.ov === 'temp' && S.tBand) parts.push(`<div class="lg"><i style="background:#fff;border-color:#0b2239"></i>bright = ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°F</div>`);
   if (S.breaks && tempsOn() && S.ov === 'temp' && brkAll.length) { const z = map.getZoom(), wait = z <= 8 ? 'moderate and weak' : z === 9 ? 'weak' : '', on = brkAll.filter(l => brkShows(l, z)), some = w => on.some(l => l.g.some((g, i) => i < l.p.length - 1 && brkInk(g) === w));   // (a sharp break can have thinner stretches: every width on the map is in the key)
     parts.push(`<div class="lg brkk"><i class="b3"></i>sharp${z >= 9 || some(brkInk(BRK_MOD)) ? '<i class="b2"></i>moderate' : ''}${z >= 10 || some(brkInk(0)) ? '<i class="b1"></i>weak' : ''} temperature break${wait ? `<span>Zoom in for ${wait} ones</span>` : ''}</div>`); }
@@ -2483,10 +2604,14 @@ function legend() {
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini);
   el.setAttribute('role', S.legMini ? 'button' : 'group'); el.setAttribute('aria-expanded', !S.legMini);
   el.setAttribute('aria-label', S.legMini ? `Map key${strip && strip.css ? `, ${strip.name} ${strip.lo} to ${strip.hi}` : strip && strip.say ? `, ${strip.say}` : ''}. ${[strip && strip.note, lost, note].filter(Boolean).map(x => `${x.replace(/<[^>]*>/g, '').replace(/\.$/, '')}. `).join('')}Tap to open.` : 'Map key. Tap to fold.');
+  if (CFG.tempColors) {
+    el.classList.toggle('customScale', strip?.name === 'Custom');
+    colorControls();
+  }
   creditsUI();
 }
 let rt = null;
-map.on('moveend', () => { if (!D || !S.stretch || S.ov !== 'temp') return; clearTimeout(rt); rt = setTimeout(() => { const o = range.join(); computeRange(); if (range.join() !== o) { water.redraw(); legend(); } }, 250); });
+map.on('moveend', () => { if (!D || (!S.stretch && !customColors()) || S.ov !== 'temp') return; clearTimeout(rt); rt = setTimeout(() => { const o = range.join(); computeRange(); if (range.join() !== o) { water.redraw(); legend(); } else if (customColors()) colorControls(); }, 250); });
 map.on('zoomend', () => { if (S.breaks && tempsOn() && S.ov === 'temp' && brkAll.length) legend(); if (D && markZ() !== mkZ) buildMarkers(); if ((S.tone === 'bands' || S.tone === 'relief') && S.mode === 'gray') { reliefSync(); legend(); } });   // spot markers: only when their labels change (v0.10.1)
 map.on('moveend', () => { if (reliefOn() && (S.rfit || RFIT)) fitSoon(); });
 
@@ -4402,7 +4527,14 @@ function modeTip(m) {   // the first time each view is picked, one short line un
   const seen = store.get('modeTips', {}); if (!ONBOARD || tipAt >= 0 || seen[m] || !MODE_TIP[m]) return;
   seen[m] = 1; store.set('modeTips', seen); tipDraw(MODE_TIP[m], false); clearTimeout(tipTimer); tipTimer = setTimeout(() => tipDraw(''), 5000);
 }
-$('#legend').addEventListener('click', e => { if (e.target.closest('a,button,input')) return; S.legMini = !S.legMini; save(); legend(); });
+$('#legend').addEventListener('click', e => { if (e.target.closest('a,button,input')) return;
+  if (CFG.tempColors && D && tempsOn() && S.ov === 'temp' && S.legMini) {
+    colorsOpen = !colorsOpen; colorControls();
+    if (colorsOpen) $('#tempColors [aria-pressed=true]').focus({ preventScroll: true });
+    return;
+  }
+  S.legMini = !S.legMini; save(); legend();
+});
 $('#legend').addEventListener('keydown', e => { if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return; e.preventDefault(); e.currentTarget.click(); });
 $('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) loadLive(); };
 $('#lBait').onchange = e => { S.bait = e.target.checked; apply(); };

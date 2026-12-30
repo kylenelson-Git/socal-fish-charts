@@ -71,6 +71,16 @@ def serve(route):
           }),
           holders: () => [histP, pastP],
         };
+      window.colorsTrial = {
+        enable: () => { CFG.tempColors = true; legend(); },
+        read: () => ({display: mapTempsRange(), auto: range, temp: temp(33,-118), breaks: D.brk}),
+        valid: v=>validColors(v), outside: (n,t)=>outsideColors(n,t),
+        set: value => { S.tempColors = value; computeRange(); legend(); },
+        move: () => { map.setView([33.1,-118.1],9,{animate:false}); },
+        fish: preset => { S.preset = preset; computeRange(); legend(); },
+        older: () => { HIST={days:[{day:'2026-12-24',f:()=>62,brk:[]}]}; return setDay(0); },
+        latest: () => setDay(null),
+      };
         })();
         """
         return route.fulfill(content_type='application/javascript', body=js)
@@ -342,11 +352,91 @@ def day_row(browser, width, height, night):
     page.close()
 
 
+def temperature_colors(browser, width, height):
+    """Check the scale returns to Auto across day changes, presets and offline reloads."""
+    page = browser.new_page(viewport=dict(width=width, height=height), is_mobile=True, has_touch=True,
+                            service_workers='block', timezone_id='America/Los_Angeles')
+    page.clock.set_fixed_time(DAY)
+    page.route('**/*', serve)
+    state = dict(mode='temps', ov='temp', cur='off', port=0, nightRed=width==320,
+                 screen='night' if width==320 else 'day', cvd=width==320)
+    page.add_init_script("""
+        if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state',JSON.stringify(STATE));
+        localStorage.setItem('sfc.portSet','1'); localStorage.setItem('sfc.test','1');
+        localStorage.setItem('sfc.tipsSeen','1'); localStorage.setItem('sfc.ver','"9.9.9"');
+    """.replace('STATE',json.dumps(state)))
+    page.set_default_timeout(5000)
+
+    def open_map():
+        page.goto(BASE + "index.html#map", wait_until='domcontentloaded')
+        page.locator('body[data-ready="1"]').wait_for()
+        page.evaluate("document.querySelector('#mapTile').click()")
+        page.evaluate("colorsTrial.move()")
+        page.wait_for_timeout(500)
+        page.evaluate("colorsTrial.enable()")
+
+    open_map()
+    legend = page.locator('#legend')
+    legend.locator('.keystrip > i').click()
+    panel = page.locator('#tempColors')
+    assert panel.is_visible()
+    assert panel.get_by_role('button', name='Auto').get_attribute('aria-pressed') == 'true'
+    page.evaluate("colorsTrial.set([60, 70])")
+    if width == 320:
+        page.add_style_tag(content="#tempColors :is(button, output){font-size:22px!important}")
+    assert panel.evaluate("""el=> el.scrollWidth <= el.clientWidth + 1 && [...el.querySelectorAll('button')].every(b=>{
+        const box=b.getBoundingClientRect();
+        return box.width>=44 && box.height>=44 && box.right<=innerWidth && b.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+    })""")
+    panel.get_by_role('button', name='Auto').click()
+    reference = page.evaluate("colorsTrial.read()")
+    assert reference["auto"] == reference["display"]
+    panel.get_by_role('button', name='Custom').click()
+    assert page.evaluate("colorsTrial.read().display") == reference["auto"]
+    assert "Custom" in legend.inner_text()
+    assert "and cooler" in legend.inner_text() and "and warmer" in legend.inner_text()
+    for value in (None, [], [70,60], [62,63.5], [61.2,71], ['60',70], [-100,1000]):
+        assert not page.evaluate("v=>colorsTrial.valid(v)", value)
+    assert page.evaluate("colorsTrial.outside(99,1000) && !colorsTrial.outside(100,1000) && !colorsTrial.outside(0,0)")
+    page.evaluate("colorsTrial.set([62,64])")
+    assert panel.locator('[data-step="0,1"]').is_disabled()
+    panel.locator('[data-step="1,1"]').click()
+    assert page.evaluate("colorsTrial.read().display") == [62,64.5]
+    panel.get_by_role("button", name="Close").click()
+    assert not panel.is_visible()
+    assert "Mostly outside" in page.locator("#tempWarning").inner_text()
+    page.evaluate("colorsTrial.fish('bluefin')")
+    assert page.evaluate("colorsTrial.read().display.join() === colorsTrial.read().auto.join()")
+    page.evaluate("colorsTrial.fish(null)")
+    page.evaluate("colorsTrial.older()")
+    assert page.evaluate("colorsTrial.read().display") == [62,64.5]
+    assert page.evaluate("colorsTrial.read().temp") == 62
+    page.evaluate("colorsTrial.latest()")
+    assert page.evaluate("colorsTrial.read().temp") == reference["temp"]
+    page.evaluate("sfcT.map.panBy([20,15],{animate:false}); void 0")
+    page.wait_for_timeout(400)
+    assert page.evaluate("colorsTrial.read().display") == [62,64.5]
+    page.context.set_offline(True)
+    open_map()
+    assert page.evaluate("colorsTrial.read().display") == [62,64.5]
+    assert page.locator("#tempWarning button").evaluate("""b => {
+        const box=b.getBoundingClientRect();
+        return b.contains(document.elementFromPoint(box.left+box.width/2,box.top+3));
+    }""")
+    page.locator("#tempWarning button").click()
+    assert page.locator("#tempWarning").is_hidden()
+    assert page.evaluate("colorsTrial.read().display.join() === colorsTrial.read().auto.join()")
+    print("Temperature colors passed", width, height)
+    page.close()
+
+
 def main():
     failures = []
     fresh_hour = (int(DAY.timestamp() // 3600) - 24) * 3600000
     with sync_playwright() as p:
         browser = p.chromium.launch(args=['--disable-background-networking'])
+        temperature_colors(browser, 390, 844)
+        temperature_colors(browser, 320, 568)
         day_row(browser, 390, 844, False)
         day_row(browser, 320, 568, True)
         for kind in ('loaded', 'failed', 'malformed', 'waiting for selection'):
