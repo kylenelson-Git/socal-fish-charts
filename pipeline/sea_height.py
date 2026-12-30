@@ -59,7 +59,13 @@ def read(dataset, today, region):
 
 def cached(path, region, today):
     try:
-        item = json.loads(path.read_bytes())
+        return valid_grid(json.loads(path.read_bytes()), region, today)
+    except (OSError, ValueError):
+        return None
+
+
+def valid_grid(item, region, today):
+    try:
         lat, lon = axes(region)
         if (item["v"] == 1 and item["region"] == region and item["credit"] == CREDIT
                 and date.fromisoformat(item["day"]).isoformat() == item["day"] <= today.isoformat()
@@ -181,9 +187,17 @@ def previous_state(path, region, today):
         attempt = old['attempt']
         if attempt is not None and not (date.fromisoformat(attempt).isoformat() == attempt <= str(today)):
             return None
-        if old['day'] is not None and (not attempt or not cached(path, region, today) or old['day'] > attempt):
-            return None
-        return old
+        if attempt is None:
+            return old if old.get("day", False) is None else None
+        # A damaged grid never clears a valid attempt. Independently recover
+        # the earlier slice for phones still on yesterday's Pacific date.
+        grids = []
+        for part in [old, old.get("prior")]:
+            if valid_grid(part, region, date.fromisoformat(attempt)):
+                grids.append({k:v for k,v in part.items() if k not in ("prior","attempt")})
+        if not grids:
+            return dict(v=1, region=region, day=None, attempt=attempt)
+        return dict(grids[0], attempt=attempt, prior=grids[1] if len(grids)>1 else None)
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
@@ -204,6 +218,13 @@ def from_previous(out, previous, today, region, enabled, env, fetch=provider):
     old = max(copies, key=lambda item: item["day"] or "").copy()
     attempt = max((item["attempt"] or "" for item in copies)) or None
     old["attempt"] = attempt
+    old.pop("prior", None)
+    if old["day"]:
+        prior = max((item for copy in copies for item in (copy, copy.get("prior"))
+                     if item and item["day"] and item["day"] < old["day"]),
+                    key=lambda item: item["day"], default=None)
+        if prior:
+            old["prior"] = {k:v for k,v in prior.items() if k not in ("prior","attempt")}
     if attempt == str(today) or not all(env.get("COPERNICUSMARINE_SERVICE_" + key, "").strip()
                                         for key in ("USERNAME", "PASSWORD")):
         if attempt:

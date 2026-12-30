@@ -209,6 +209,30 @@ class HeightTest(unittest.TestCase):
         self.assertEqual(grid['day'], str(TODAY))
         self.assertEqual(grid['prior'], sea.read(invented(yesterday), TODAY, 'both'))
 
+    def test_repair_prior_independently_from_both_copies(self):
+        prior = sea.read(invented(TODAY-timedelta(days=1)), TODAY, 'both')
+        grid = dict(sea.read(invented(), TODAY, 'both'), attempt=str(TODAY), prior=prior)
+        bad, good = self.root / "short", self.root / "valid"
+        sea.save(good, grid)
+        sea.save(bad, dict(grid, prior=dict(prior,mm=prior['mm'][:-1])))
+        call = Mock()
+        for order in ([bad,good],[good,bad],[bad]):
+            sea.from_previous(self.out,order,TODAY,'both',True,LOGIN,call)
+            item = json.loads(self.out.read_bytes())
+            self.assertEqual(item.get("prior"), prior if len(order)>1 else None)
+        call.assert_not_called()
+
+    def test_attempt_survives_invalid_pixels(self):
+        bad, good = self.root / 'bad', self.root / 'good'
+        older = TODAY-timedelta(days=1)
+        sea.save(good,dict(sea.read(invented(older),TODAY,"both"),attempt=str(older)))
+        sea.save(bad,dict(sea.read(invented(),TODAY,"both"),mm=[],attempt=str(TODAY)))
+        call = Mock()
+        for copies in ([bad,good],[good,bad]):
+            sea.from_previous(self.out,copies,TODAY,'both',True,LOGIN,call)
+            call.assert_not_called()
+            self.assertEqual(json.loads(self.out.read_bytes())["day"],str(older))
+
     def test_published_attempt_is_the_budget_on_a_fresh_machine(self):
         prev = self.root / "previous.json"
         prev.write_text(json.dumps(dict(v=1, region="both", day=None, attempt=None)))
