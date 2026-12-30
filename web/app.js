@@ -4050,10 +4050,13 @@ function smallTracks(raw=localStorage.getItem('sfc.tracks')) {
 }
 // Under the recovery lock, unlink only a byte-equivalent fallback
 // before expiring its record. Never discard an edited copy.
-function clearDuplicateTrack(record) {
+function clearDuplicateTrack(record,restoring=false) {
   const rows = smallTracks(), matches = rows.filter(t=>t.id===record.item.id);
   if (!matches.length) return;
-  if (matches.length!==1 || inOrder(matches[0])!==inOrder(record.item) ||
+  // Without the matching deletion marker, an old window might have
+  // restored these exact points. Only an explicit restore may move them.
+  if ((!restoring && goneAt('tracks',record.item.id)!==String(record.at)) ||
+      matches.length!==1 || inOrder(matches[0])!==inOrder(record.item) ||
       !store.set('tracks',rows.filter(t=>t.id!==record.item.id))) throw Error('Track changed');
 }
 // Do not free a recovery slot until there is a durable way to undo it.
@@ -4291,7 +4294,7 @@ function restoreFinished(id,token) {
       throw Error('Recovery period ended');
     const {item,off} = record, before = goneAt('tracks',id);
     if (before!==null && before!==String(record.at)) throw Error('Newer change');
-    clearDuplicateTrack(record);
+    clearDuplicateTrack(record,true);
     const wasOff = hidden.has(id);
     if (off && !trackHide([id],true)) throw Error('Cannot preserve hidden track');
     goneSet('tracks',id);
@@ -4316,7 +4319,7 @@ function restoreFinished(id,token) {
     toast(item.name+' is back');
   });
 }
-function reviewTrack(key,token) {
+function reviewTrack(key,token,onOpen=false) {
   serializedChange(async () => {
     const record = store.get(key,null);
     if (record?.kind!=='track' || record.token!==token || !trackSafe(record.item)) return;
@@ -4326,7 +4329,15 @@ function reviewTrack(key,token) {
     if (saved) {
       if (inOrder(saved)===inOrder(item) && goneAt('tracks',item.id)===null) store.set(key,null);
     } else if (reliableDay(now)) {
-      clearDuplicateTrack(record);
+      // An older window can restore a fallback while this check waits for
+      // the lock or the track database. Never unlink a track during startup.
+      if (onOpen) {
+        if (goneAt('tracks',item.id)!==String(record.at) ||
+            smallTracks().some(t=>t.id===item.id) || tracks.some(t=>t.id===item.id)) return;
+      } else {
+        if (tracks.some(t=>t.id===item.id)) return;
+        clearDuplicateTrack(record);
+      }
       if (!Number.isSafeInteger(record.start)) store.set(key,{...record,start:now});
       else if (now-record.start>=30*dayMs) store.set(key,null);
     }
@@ -15679,6 +15690,43 @@ const recoveryStart = CFG.safeDeletes && !NATIVE && navigator.locks?.request ?
     toast('Couldn’t check Recently deleted. Check storage and reopen.',6000);
   }) : null;
 tracksReady = (recoveryStart ? recoveryStart.then(tracksLoad) : tracksLoad()).catch(e => { console.error(e); tracksFail = true; tracksOpen = true; });   // saved tracks, and one that was recording when the app closed
+function reviewRecentOnOpen() {
+  if (!CFG.safeDeletes || NATIVE || !navigator.locks?.request || S.hide ||
+      document.visibilityState !== 'visible' || document.body.dataset.ready !== '1' ||
+      chartHeld || chartAsking) return;
+  const now = Date.now();
+  if (!reliableDay(now)) return;
+  let keys;
+  try { keys = Object.keys(localStorage); } catch { return; }
+  for (const full of keys) {
+    if (!full.startsWith('sfc.recent.')) continue;
+    try {
+      const key = full.slice(4), r = store.get(key,null);
+      if (!r?.item?.id || !r.token || !Number.isSafeInteger(r.at)) continue;
+      const {kind,item,start,token} = r, k = listKey(kind);
+      if (!k || key !== recoveryKey(k,item.id)) continue;
+      // A null start gets its first trusted timestamp, never age from r.at.
+      if (start !== null && (!Number.isSafeInteger(start) || now-start < 30*dayMs)) continue;
+      const active = row => row.id === item.id;
+      if (kind === 'catch') {
+        if (logStarted && !logFailed && !catches.some(active)) reviewCatch(key,token);
+        continue;
+      }
+      // Skip interrupted deletes, restored items and newer same-ID copies.
+      if (goneAt(k,item.id) !== String(r.at)) continue;
+      if (kind === 'track') {
+        if (trackSafe(item) && !tracks.some(active) && !smallTracks().some(active))
+          reviewTrack(key,token,true);
+      } else if (!kept[k].get().some(active) && !living(k).rows.some(active)) {
+        reviewRecord(key,token);
+      }
+    } catch { /* An unreadable list cannot establish that this item is gone. */ }
+  }
+}
+// The reviewers acquire sfc-recent themselves and recheck the token, storage and clock.
+if (CFG.safeDeletes && !NATIVE && navigator.locks?.request)
+  Promise.all([tracksReady,chartDone]).then(() => setTimeout(reviewRecentOnOpen,250));
+
 // ---------- feedback: ideas and bug reports, straight to the developer ----------
 // Sent through Web3Forms (CFG.feedbackKey). With no key, Send hands the message to the phone's share menu instead.
 // Out past the signal, a message waits on the phone and sends itself when there's a connection again.
