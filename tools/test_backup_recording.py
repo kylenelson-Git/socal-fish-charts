@@ -45,6 +45,7 @@ async def main():
             await ctx.route_web_socket("**/*", lambda ws: ws.close())
             await ctx.add_init_script(GPS); pg = await ctx.new_page(); pg.set_default_timeout(30000); pg.on("pageerror", lambda e: errs.append(str(e)))
             await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+            await until(pg, "sfcT.trk.ready()")
             return pg
         async def fixes(pg, first, n):
             for i in range(first, first + n): await pg.evaluate(f"fix({32.6 + i * .001:.4f}, -117.5)")
@@ -126,6 +127,86 @@ async def main():
         entered, peer, stored, shown = result
         check("another window's conflicting extension stays on disk and on screen",
               entered and stored == shown == [peer], result)
+        A = await phone()
+        await A.evaluate("document.querySelector('#btnTrack').click()")
+        await fixes(A, 0, 5)
+        tail = """() => Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith('sfc.tail.'))
+                       .map(k => [k, JSON.parse(localStorage[k])]))"""
+        liveA = await A.evaluate(tail)
+        before = await A.evaluate(STORED)
+        _, snapshotA = await snapshot(A)
+        alien = snapshotA["tracks"][0]
+        alien['id'] = 'differentId'
+        sameStart = await A.evaluate('file => sfcT.imp.restore(file)',json.dumps(snapshotA))
+        after = await A.evaluate(STORED)
+        check('preserve in-progress points with matching start',liveA == await A.evaluate(tail) and before['tail']==after['tail']==5 and not after['shown'] and sameStart['added']['track']==0,[before,after])
+        for mode in ['db','fallback']:
+            C = await phone()
+            result = await C.evaluate("""async mode => {
+                const db=sfcT.trk.db, put=db.put, file={app:'socal-fish-charts',v:1,tracks:[]}, start=Date.now()-100000;
+                const fresh={id:start.toString(36),start,pts:Array.from({length:8},(_,i)=>[33+i*.001,-118,i*5,5]),dist:.42,dur:35,name:'Later'};
+                file.tracks=[fresh];
+                const peer=JSON.parse(JSON.stringify(fresh));
+                peer.pts.pop();peer.pts[5][4]='gap';peer.name='Peer';
+                let ran=false;
+                db.put=async (...args)=>{
+                    if (ran) throw Error('Synthetic storage failure');
+                    ran=true;
+                    if (mode==='db') await put([peer]); else localStorage.setItem('sfc.tracks',JSON.stringify([peer]));
+                    throw Error('Synthetic storage failure');
+                };
+                let sum; try { sum = await sfcT.imp.restore(JSON.stringify(file)); } finally { db.put=put; }
+                const disk = (await db.all()).tracks;
+                const local = JSON.parse(localStorage.getItem('sfc.tracks') || '[]');
+                const rejected = ran && sum.added.track === 0 && sum.failed.track === 1 &&
+                    !sfcT.tracksNow.some(t => t.name === 'Later');
+                return [rejected, peer, disk, local, document.querySelector('#toast').textContent];
+            }""",mode)
+            rejected, peer, disk, local, note = result
+            if rejected:
+                await C.reload(wait_until='domcontentloaded')
+                await C.wait_for_selector("body[data-ready='1']",timeout=30000)
+                await until(C,"sfcT.trk.ready()")
+                shown = await C.evaluate("async () => [sfcT.tracksNow, (await sfcT.trk.db.all()).tracks]")
+                check('preserve '+mode+' peer after reopen', disk + local == [peer] and
+                      shown == [[peer], [peer]] and 'Not saved' in note, [result, shown])
+            else: check('must reject failed write '+mode, False, result)
+        A = await phone()
+        B = await A.context.new_page()
+        B.on('pageerror', lambda e: errs.append(str(e)))
+        await B.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
+        await B.wait_for_selector("body[data-ready='1']", timeout=45000)
+        await until(B,"sfcT.trk.ready()")
+        await A.evaluate("document.querySelector('#btnTrack').click()")
+        await fixes(A,0,5)
+        earlier, part = await snapshot(A)
+        await fixes(A,5,2)
+        before = await A.evaluate(STORED)
+        liveA = await A.evaluate(tail)
+        summary = await B.evaluate('file => sfcT.imp.restore(file)',earlier)
+        after = await A.evaluate(STORED)
+        liveB = await B.evaluate(tail)
+        await A.close()
+        await B.reload(wait_until='domcontentloaded')
+        await B.wait_for_selector("body[data-ready='1']", timeout=45000)
+        await until(B,"sfcT.trk.ready()")
+        shown = await B.evaluate(STORED)
+        points = next(iter(liveA.values()))['pts']
+        recovered = await B.evaluate("async () => [sfcT.tracksNow, (await sfcT.trk.db.all()).tracks]")
+        check('restore in another tab protects two newer live points',
+              before == after and before['tail'] == 7 and liveA == liveB and summary['added']['track'] == 0 and
+              len(recovered[0]) == 1 and recovered[0] == recovered[1] and recovered[0][0]['pts'] == points and
+              recovered[0][0]['start'] == part['tracks'][0]['start'], [before,after,shown,summary,recovered])
+        C = await phone()
+        result = await C.evaluate("""async file => {
+            const db = sfcT.trk.db, track = JSON.parse(file).tracks[0];
+            const live = {start: track.start, from: 0, pts: track.pts.slice(0, 4), dist: .18};
+            await db.piece(live);
+            const sum = await sfcT.imp.restore(file);
+            const state = await db.all();
+            return [sum.added.track, state.tracks, JSON.stringify(state.live) === JSON.stringify([live])];
+        }""", full_file)
+        check('keep a live piece saved only in the database', result == [0, [], True], result)
         check("no page errors", not errs, errs[:3]); await b.close()
     print("ALL PASS" if not fails else f"FAILED: {fails}"); return 1 if fails else 0
 

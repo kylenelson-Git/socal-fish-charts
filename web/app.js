@@ -4003,17 +4003,21 @@ const TDB = (() => {
     put: (list, incoming) => run('readwrite', (t, l) => {
       const kept = new Map();
       for (const x of list) {
+        // An import never clears recovery pieces owned by another window.
+        const live = incoming?.has(x) ? l.count(pieces(x.start)) : null;
         const q = t.get(x.id);
         q.onsuccess = () => {
           // A peer may have committed another continuation since the file was read.
           // Never overwrite it or clear its live pieces on a conflicting import.
+          if (live && (live.result || trackBusy(x) || tailKeys(x.start).length ||
+              store.get('trackLive', null)?.start === x.start)) { kept.set(x, null); return; }
           if (incoming?.has(x) && q.result) {
             if (!trackExtends(q.result, x)) { kept.set(x, q.result); return; }
             x.name = q.result.name;
           }
           const n = Math.max(x.pts.length, q.result ? q.result.pts.length : 0);
           if (x.pts.length === n) t.put(x);
-          if (Number.isFinite(x.start)) l.openCursor(pieces(x.start)).onsuccess = e => {
+          if (!live && Number.isFinite(x.start)) l.openCursor(pieces(x.start)).onsuccess = e => {
             const c = e.target.result; if (!c) return;
             if (c.value.from + c.value.pts.length <= n) c.delete();
             c.continue();
@@ -4040,23 +4044,14 @@ function trackIn(t) { const i = tracks.findIndex(x => x.id === t.id); if (i < 0)
 // Puts tracks away for good: true when they're safely on the phone. One that no store could take is tried again with the next, and when the app is looked at again
 const unsaved = new Set(), isUnsaved = id => [...unsaved].some(t => t.id === id), forget = id => { for (const t of unsaved) if (t.id === id) unsaved.delete(t); };
 const tellAs = new Map();   // id -> what a listener is told once the track is safe
-async function tracksPut(list, { act, quiet: hush, incoming } = {}) {
+async function tracksPut(list, { act, quiet: hush } = {}) {
   if (act) for (const t of list) tellAs.set(t.id, act);
   for (const t of list) { forget(t.id); unsaved.add(t); gone.delete(t.id); goneSet('tracks', t.id); } idsSet('tracksGone', l => { for (const t of list) l.delete(t.id); }); if (NATIVE) mirrorSoon();
   let quiet = false;   // the database gave no answer: not asked again for each track
   const lot = async l => {
     const safe = () => { tracksNews(); for (const t of l) { unsaved.delete(t); if (Number.isFinite(t.start)) tailDrop(t.start); const a = tellAs.get(t.id); if (a) { tellAs.delete(t.id); said('track', t.id, a); } } };
     if (!quiet) try {
-      const kept = await TDB.put(l, incoming);
-      if (kept?.size) {
-        for (const [item, stored] of kept) {
-          incoming.delete(item);
-          if (!unsaved.delete(item)) continue;
-          tellAs.delete(item.id);
-          if (tracks.includes(item)) trackIn(stored);
-        }
-        l = l.filter(t => !kept.has(t));
-      }
+      await TDB.put(l);
       return safe();
     } catch (e) { console.warn('tracks', e); quiet = e.message === 'no answer'; }
     l = l.filter(t => unsaved.has(t)); if (!l.length) return;   // (one deleted meanwhile stays deleted)
@@ -12183,6 +12178,12 @@ function spotsMissing(list) {   // the spots of a backup that aren't on the phon
   return left.filter(m => name(m) || !full.has(at(m)) && !!full.add(at(m)));   // one with no name (never this app's own) only where nothing else is
 }
 // One spot, route, track or catch from outside (a backup file, or the person's other phone): only what the app knows, within its limits, or null
+// Live pieces are keyed by start. A file can use another ID for that same recording.
+function trackBusy(t) {
+  if (rec && (t.start === rec.start || t.id === rec.start.toString(36))) return true;
+  for (const u of unsaved) if (u.id === t.id || u.start === t.start) return true;
+  return false;
+}
 // A longer recording can extend the saved one only if every saved fix,
 // including its time, speed and break before it, is unchanged.
 function trackExtends(have, o) {
@@ -12213,31 +12214,63 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
   if (!d || d.app !== 'socal-fish-charts') return no('That isn’t a Saltwater Dashboard backup file.');   // the id inside stays the old one, so old backups still restore
   if (SITE.edition && d.from !== SITE.edition) groups = false;   // another edition's file: its fishing groups stay out
   const okL = own || await logSettled(); if (!okL && !logIn && !logGave) return no(`⚠️ Nothing was restored. ${LOG_PART}. Try again in a few minutes.`, 9000);   // (what's in the file would win over newer notes and photos)
-  await tracksFresh(); keptCheck(); const offT = [], fresh = new Set(), shorter = new Map(), of = k => Array.isArray(d[k]) ? d[k] : [];
+  await tracksFresh(); keptCheck(); const offT = [], fresh = new Set(), staged = new Map(), of = k => Array.isArray(d[k]) ? d[k] : [];
   const good = of('marks').filter(cleanOf.mark), miss = spotsMissing(good); failed.mark = of('marks').length - good.length; same.mark = good.length - miss.length;
   for (const m of miss.map(cleanOf.mark)) { m.name = m.name || `Mark ${marks.length + 1}`; marks.push(m); fresh.add(m); added.mark++; }
   for (const [k, kind, list] of [['routes', 'route', routes], ['tracks', 'track', tracks]]) for (const x of of(k)) {
     const o = cleanOf[kind](x);
     if (kind === 'track' && o && o.id !== x.id) { failed.track++; continue; }
-    const have = o && list.find(t => t.id === o.id);
-    // Do not replace the running track or a distinct recording with the same ID.
-    if ((kind === 'track' && rec && o && o.id === rec.start.toString(36)) ||
+    if (!o) { failed[kind]++; continue; }
+    const have = (kind === 'track' && staged.get(o.id)) || list.find(t => t.id === o.id);
+    if ((kind === 'track' && trackBusy(o)) ||
         (have && (kind !== 'track' || !trackExtends(have, o)))) { same[kind]++; continue; }
-    if (!o) { failed[kind]++; continue; } if (have) { shorter.set(o.id, have); o.name = have.name; } if (kind === 'track') { trackIn(o); if (x.off === true && !have) offT.push(o.id); } else list.push(o); fresh.add(o); added[kind]++; }
+    if (kind === 'track') {
+      if (have) o.name = have.name;
+      if (staged.has(o.id)) same.track++;   // count one continuation per ID
+      staged.set(o.id, o);
+      if (x.off === true && !have) offT.push(o.id);
+    } else { list.push(o); fresh.add(o); added[kind]++; }
+  }
   // v0.18.4: spots, routes and tracks are saved before the catches go in. They used to be saved after, so one catch or photo that wouldn't store
   // stopped the restore with nothing saved and nothing said. Now each catch stands alone, the count of what failed is shown, and running the same
   // file again fills in what's missing (a catch that came back without its photo gets the photo then).
   for (const [k, kind, list] of [['marks', 'mark', marks], ['routes', 'route', routes]]) if (!keep(k, list, null, false, { restored: true, hush: true })) {
     sum.full = true; failed[kind] += added[kind]; added[kind] = 0; for (let i = list.length; i--;) if (fresh.has(list[i])) list.splice(i, 1); }   // not saved, so not shown: the same file can be opened again
-  const newT = tracks.filter(t => fresh.has(t)), incoming = new Set(newT);
-  if (newT.length || unsaved.size) await tracksPut(newT, { act: 'restore', quiet: true, incoming });
-  const kept = newT.length - incoming.size;
-  same.track += kept; added.track -= kept;
-  if (kept) for (const t of newT) if (!incoming.has(t) && offT.includes(t.id)) offT.splice(offT.indexOf(t.id), 1);
-  const out = newT.filter(t => isUnsaved(t.id)), some = sum.full; if (out.length) { sum.full = true; failed.track += out.length; added.track -= out.length; if (quiet) for (const t of out) { trackOff(t); if (shorter.has(t.id)) trackIn(shorter.get(t.id)); } }   // (tracks that didn't fit stay on screen and are tried again; another site is told they failed)
-  if (offT.length) trackHide(offT.filter(savedTrack), true);
-  const left = ['mark', 'route', 'track'].filter(k => sum.full && failed[k]).map(k => nOf(failed[k], k));
-  const lost = keepFailed = some, wait = unsaved.size > 0;   // (its own copy: bringing groups back saves too)
+  // Keep imports out of the ordinary retry queue and small-store fallback. Only
+  // the database transaction can check a peer's latest copy before replacing it.
+  const lost = sum.full;
+  let trackFailures = 0;
+  if (staged.size) {
+    const batch = [...staged.values()];
+    let kept;
+    try { kept = await TDB.put(batch, new Set(batch)); }
+    catch (err) {
+      console.warn('tracks', err);
+      trackFailures = batch.length;
+      failed.track += trackFailures;
+      if (err?.name === 'QuotaExceededError') sum.full = true;
+    }
+    if (kept) {
+      const saved = batch.filter(t => !kept.has(t));
+      same.track += kept.size;
+      for (const stored of kept.values()) if (stored && !trackBusy(stored)) trackIn(stored);
+      if (saved.length) {
+        added.track += saved.length;
+        for (const t of saved) {
+          trackIn(t); gone.delete(t.id); goneSet('tracks', t.id);
+        }
+        idsSet('tracksGone', l => { for (const t of saved) l.delete(t.id); });
+        const off = offT.filter(id => !kept.has(staged.get(id)));
+        if (off.length) trackHide(off, true);
+        tracksNews(); if (NATIVE) mirrorSoon();
+        for (const t of saved) said('track', t.id, 'restore');
+      }
+    }
+  }
+  const left = ['mark', 'route'].filter(k => lost && failed[k]).map(k => nOf(failed[k], k));
+  if (trackFailures) left.push(nOf(trackFailures, 'track'));
+  const wait = unsaved.size > 0;
+  keepFailed = lost;
   const stored = new Map((await DB.all().catch(() => catches)).map(c => [c.id, c]));   // what's really stored, not what's on screen
   let bad = 0, noPhoto = 0; const inUse = new Set([...stored.values()].map(c => c.photo)), full = e => { if (e && e.name === 'QuotaExceededError') sum.full = true; };
   const photoIn = async (src, id) => { const pid = PHOTO_ID.test(id) && !inUse.has(id) ? id : 'p' + newId(); await DB.putPhoto(pid, await dataToBlob(src)); inUse.add(pid); return pid; };   // a photo keeps its id, unless another catch here has one by that name
@@ -12257,7 +12290,8 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
   const short = bad || noPhoto ? ` ⚠️ ${[bad ? nOf(bad, 'catch', 'catches') : '', noPhoto ? nOf(noPhoto, 'photo') : ''].filter(Boolean).join(' and ')} couldn’t be saved. This phone’s storage may be full: free some space and restore the same file again. What’s already here is skipped.` : '';
   const unsent = failed.photo - noPhoto, miss1 = unsent > 0 ? ` ⚠️ ${nOf(unsent, 'photo')} ${unsent === 1 ? 'wasn’t' : 'weren’t'} in the file, so ${unsent === 1 ? 'its catch' : 'those catches'} came back without ${unsent === 1 ? 'it' : 'them'}.` : '';
   const old = okL || !logGave ? '' : ' ⚠️ The copy of your catch log saved inside the app couldn’t be read, so newer changes may be missing.';
-  if (lost && !quiet) toast(`⚠️ ${left.join(', ') || 'Your spots'} couldn’t be brought back: this phone’s storage for the app is full. Free some space and restore the same file again. What’s already here is skipped.`, 12000);
+  if (trackFailures && !quiet) toast(`⚠️ Not saved: ${left.join(', ')}. Check saved tracks and try the same file again.${old}${miss1}${short}`, 12000);
+  else if (lost && !quiet) toast(`⚠️ ${left.join(', ') || 'Your spots'} couldn’t be brought back: this phone’s storage for the app is full. Free some space and restore the same file again. What’s already here is skipped.`, 12000);
   else if (wait && !quiet) keepSay();
   else if (!quiet) toast(`Restored ${nOf(added.mark, 'mark')}, ${nOf(added.route, 'route')}, ${nOf(added.track, 'track')} and ${nOf(added.catch, 'catch', 'catches')} (duplicates skipped).${!ng ? '' : groups ? ` ${nOf(ng, 'code group')} came back too.` : ' Groups were left out: rejoin them with the invite link.'}${old}${miss1}${short}`, old || miss1 || short ? 12000 : 5000);
   return sum;
