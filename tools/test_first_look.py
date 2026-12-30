@@ -1,7 +1,7 @@
 """Five wordings a first-time user misread (spec: "First look: five small fixes", Dec 29, 2026; Kyle: "Yes, all five").
 
 1. Trip Plan says the result of the marine warnings check, and only when it knows it: the zones of the harbor and every stop are known, the
-   answer is complete and under 30 minutes old, and no warning loaded touches them. Otherwise the words stay as they were. Never "safe" or "clear".
+   answer is complete and under 30 minutes old, and no warning loaded touches them. A feed time alone cannot establish trip coverage.
 2. Home's waves fall back to the saved forecast as the wind does, always labeled a forecast.
 3. Go To's depth tile says CHART DEPTH.
 4. Trip Plan says when the return is after sunset, on screen without a tap; never in a share with a saved spot in it.
@@ -22,8 +22,15 @@ APR, DEC = T.APR, T.DEC
 NONE = re.compile(r"No marine warnings found for the harbor’s or stops’ forecast zones, checked [^.]*? PT\.")
 OLD = re.compile(r"Marine warnings checked [^.]*? PT\.")
 ROUTE = "Checked forecast zones, not an exact route."
+FEED = re.compile(r"Warning feed as of [^.]*?\d:\d\d [AP]M PT\.")
 CALLS_IT = re.compile(r"\b(safe|all clear|good to go|no danger)\b", re.I)
 SECRET = [dict(id="m", name="Secret", type="pin", lat=33.36, lon=-117.62)]
+
+
+def incomplete(text):
+    return (FEED.search(text) and "Marine warnings not checked. Check NWS before leaving." in text
+            and not NONE.search(text) and not OLD.search(text) and "Checked forecast zones" not in text
+            and not CALLS_IT.search(text))
 
 
 def said(tag, r, none):
@@ -73,23 +80,26 @@ async def warnings(b):
         check("a stop past the coastal zones was planned", False, [s["n"] for s in r["P"]["spots"]])
     await pg.context.close()
     # the zone shapes didn't load: nothing can say which zones the stops are in
-    pg = await T.open_app(b, APR)
+    feed = dict(type="FeatureCollection", updated=APR.isoformat(), features=[])
+    pg = await T.open_app(b, APR, alerts=feed)
     await pg.route("**/data/zones.json*", lambda x: x.abort())
     await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=55000); await T.to_plan(pg)
     await pg.evaluate("f => sfcT.plan.fix(f)", PS.CALM)
     r = await PS.plan(pg, "no zone shapes", trip)
     said("the zone map didn't load", r, False)
+    for where in ("seen", "share"):
+        check("no shapes, no positive check in " + where, incomplete(r[where]), r[where][:900])
     await pg.context.close()
     # a saved spot in the plan: the share must not tell whether its zone is known
-    pg = await PS.open_plan(b, APR, marks=SECRET, only=["f43"])
+    pg = await PS.open_plan(b, APR, marks=SECRET, only=["f43"], alerts=feed)
     r = await PS.plan(pg, "saved spot", trip)
     check("a saved spot is in the plan", any(s["mine"] for s in r["P"]["spots"]), r["P"]["spots"])
-    check("with a saved spot the share keeps the plain words", not NONE.search(r["share"]) and OLD.search(r["share"]), r["share"][:900])
+    check("with a saved spot the share gives only the feed time and a caution",
+          incomplete(r["share"]) and "Confirm warning areas along your course." in r["share"], r["share"][:900])
     check("with a saved spot the share doesn't say after sunset", "after sunset" not in r["share"], r["share"][:900])
     await pg.context.close()
 
     # A complete check for a US harbor cannot speak for a stop outside the feed.
-    feed = dict(type="FeatureCollection", updated=APR.isoformat(), features=[])
     pg = await PS.open_plan(b, APR, port="Point Loma", only=["coronados"], alerts=feed)
     await pg.wait_for_function("""() => {
         const a = JSON.parse(localStorage.getItem('sfc.alerts'));
@@ -107,8 +117,8 @@ async def warnings(b):
           p["departure"] == "Point Loma" and p["pick"] == "Yellowtail" and not p["advs"]
           and outside and not stop["inBay"] and not any(s["mine"] for s in p["spots"]), p["spots"])
     for view, text in (("Plan", r["seen"]), ("Share", r["share"])):
-        check(f"Coronados {view} keeps the coverage warning and plain check time",
-              "Mexican waters are outside this marine alert feed" in text and OLD.search(text)
+        check(f"Coronados {view} keeps the coverage warning and feed time without claiming a check",
+              "Mexican waters are outside this marine alert feed" in text and incomplete(text)
               and not re.search(r"\bno marine warnings (?:were )?found\b", text, re.I)
               and not CALLS_IT.search(text), text[:1200])
     await pg.context.close()

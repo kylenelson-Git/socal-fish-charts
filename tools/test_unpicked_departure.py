@@ -73,15 +73,23 @@ async def visit(browser, choice):
         await ctx.close()
 
 
-async def missing_zones(browser, saved, active):
+async def missing_zones(browser, saved, active, unrelated=False):
     """A current bulletin feed can arrive even when the zone map never does."""
-    tag = f"missing zones, saved={saved}, Gale={active}"
+    tag = f"missing zones, saved={saved}, Gale={active}, unrelated map={unrelated}"
     alerts = T.gale(T.APR, ["PZZ740", "PZZ745"], 0, 60) if active else {"features": []}
     alerts.update(type="FeatureCollection", updated=T.APR.isoformat())
     marks = [dict(id="m", name="Secret", type="pin", lat=33.36, lon=-117.62)] if saved else []
     pg = await T.open_app(browser, T.APR, alerts=alerts, marks=marks, only=["f43"])
     try:
-        await pg.route("**/data/zones.json*", lambda route: route.abort())
+        if unrelated:
+            # A real polygon in the fixture, but nowhere near the public stop.
+            async def other_area(route):
+                data = await (await route.fetch()).json()
+                data["zones"] = {"PZZ650": data["zones"]["PZZ650"]}
+                await route.fulfill(json=data)
+            await pg.route("**/data/zones.json*", other_area)
+        else:
+            await pg.route("**/data/zones.json*", lambda route: route.abort())
         await pg.route("https://api.tidesandcurrents.noaa.gov/**", PS.tides)
         await pg.reload(wait_until="domcontentloaded")
         await pg.wait_for_selector("body[data-ready='1']", timeout=55000)
@@ -94,8 +102,8 @@ async def missing_zones(browser, saved, active):
         })()""")
         result = await PS.plan(pg, tag, T.choose("Yellowtail", "50"))
         T.check(tag + " exercises the intended plan",
-                await pg.evaluate("sfcT.plan.zoneAt(33.36, -117.62)") == "not loaded"
-                and any(s["mine"] for s in result["P"]["spots"]) == saved)
+                await pg.evaluate("sfcT.plan.zoneAt(33.36, -117.62)") == (None if unrelated else "not loaded")
+                and result["P"]["spots"] and any(s["mine"] for s in result["P"]["spots"]) == saved)
         T.check(tag + " keeps saved stops private",
                 not re.search(r"Secret|33[.]36|117[.]62", result["share"])
                 and ("saved spots" in result["share"].lower()) == saved)
@@ -104,7 +112,10 @@ async def missing_zones(browser, saved, active):
                     not re.search(r"checked forecast zones|marine warnings checked|no marine warnings found"
                                   r"|last complete warning check|zone check only", text, re.I))
             T.check(tag + " " + where + " directs the reader to NWS",
-                    "Check NWS before leaving" in text and "not checked" in text.lower())
+                    "Marine warnings not checked. Check NWS before leaving." in text)
+            if unrelated:
+                T.check(tag + " " + where + " still dates the feed",
+                        re.search(r"Warning feed as of [^.]+ PT\.", text) and "Zone coverage is incomplete" in text)
             T.check(tag + " " + where + " preserves the warning", ("gale warning" in text.lower()) == active)
     finally:
         await pg.context.close()
@@ -124,6 +135,7 @@ async def main():
                     await missing_zones(browser, saved, active)
                 except Exception as error:
                     T.check(f"missing zones saved={saved} Gale={active} completed", False, repr(error))
+        await missing_zones(browser, False, False, unrelated=True)
         await browser.close()
     if T.errors:
         raise SystemExit("FAILED: " + ", ".join(T.errors))
