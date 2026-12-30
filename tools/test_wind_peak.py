@@ -145,7 +145,7 @@ def main(screenshot):
         print(f"PASS {name}" if ok else f"FAIL {name}: {actual!r} != {expected!r}", flush=True)
 
     def peak(name, display, speed, when):
-        check(name, display[0], f"Strongest: {speed} kn, {when}. Orange bars: 15 kn or more.")
+        check(name, display[0], f"Strongest: {speed} kn, {when}.")
 
     with sync_playwright() as playwright, playwright.chromium.launch(args=[
         "--disable-background-networking", "--disable-component-update",
@@ -157,6 +157,48 @@ def main(screenshot):
                 viewport={"width": 390, "height": 844}, device_scale_factor=2,
                 timezone_id="America/New_York", reduced_motion="reduce",
             )
+
+        # At 1:20 PM the regular three-hour grid begins at 2 PM. Midnight is inside bar four.
+        at = minute(800)
+        start = minute(840)
+        data = forecast((at, start, 8, 26, 180, 3, 9),
+                        (start, minute(1020), 14.4, 23, 180, 4, 9),
+                        (minute(1020), minute(1200), 14.5, 23, 180, 6, 9),
+                        (minute(1380), minute(1560), 15, 23, 180, None, 9),
+                        (minute(1920), minute(2160), 18, 23, 180, 5, 9))
+        data.update(at=ms(at), updated=at.isoformat())
+        with phone() as context:
+            page = open_today(context, data, at)
+            page.set_viewport_size({"width": 320, "height": 750})
+            card = page.locator("#hch-wind")
+            check("wind label and threshold", card.locator(".hclegend > *").all_text_contents(),
+                  ["Wind, knots", "15 kn or more"])
+            check("maxima, empty block and rounded orange threshold", card.locator(".hcbars i").evaluate_all(
+                "bars => bars.map(b => [b.textContent, b.className])"),
+                [["14", ""], ["15", "hi"], ["—", ""], ["15", "hi"], ["—", ""], ["—", ""],
+                 ["18", "hi"], ["18", "hi"]] + [["—", ""]] * 8)
+            check("highest sea for each six hours", card.locator(".hcseas span").all_text_contents(),
+                  ["6", "—", "—", "5", "—", "—", "—", "—"])
+            check("three Pacific days", card.locator(".hcdays span").all_text_contents(), ["SAT", "SUN", "MON"])
+            check("midnight inside a bar", card.locator(".hcdays span").evaluate_all(
+                "days => days.map(d => Math.round(parseFloat(d.style.left) * 48 / 100))"), [0, 10, 34])
+            check("only the morning hours supplied", card.locator(".hcmorning").all_text_contents(), ["SUN, 8 AM TO NOON"])
+            check("lead names wind, direction and seas", "Wind up to 18 kn from the S, seas 5 ft" in card.inner_text(), True)
+            check("chart is visual, note remains readable",
+                  card.locator(".hcgraph[aria-hidden=true]").count() == 1 and
+                  "Strongest: 18 kn" in card.aria_snapshot() and "Wind up to 18 kn" in card.aria_snapshot(), True)
+            check("no sideways scroll at 320", card.evaluate("""c => c.scrollWidth <= c.clientWidth &&
+                  document.documentElement.scrollWidth <= innerWidth"""), True)
+
+            # Keep the missing hour visible in the heading instead of stretching a partial morning.
+            cut = forecast((minute(1800), minute(1920), 11, 15, 270, None, None),
+                           (minute(1980), minute(2100), 12, 18, 180, None, None))
+            cut.update(at=ms(at), updated=at.isoformat())
+            page.evaluate("""f => { localStorage.setItem('sfc.' + sfcT.home.fcKey(), JSON.stringify(f));
+                sfcT.pages.draw(); }""", cut)
+            check("morning with a gap", card.locator(".hcmorning").all_text_contents(),
+                  ["SUN, 6 AM TO 8 AM, 9 AM TO 11 AM"])
+            check("no height invented", card.locator(".hcline").all_text_contents(), ["Wind up to 12 kn from the S"])
 
         handoff = forecast(
             (minute(-30), minute(0), 42, 55, 315, 9, 7),
@@ -173,7 +215,7 @@ def main(screenshot):
             check("active sustained peak fills the first of sixteen bars",
                   display[1], [["hi", "100%"]] + [["", "2%"]] * 15)
             check("axis keeps the scheduled times and starts at Now",
-                  display[2], ["Now", "Sun 1:00 AM", "Sun 10:00 PM"])
+                  display[2], ["Now", "Noon", "6 PM", "12 AM", "6 AM", "Noon", "6 PM"])
             check("phone is offline and has no service worker", page.evaluate("""async () => [
                 innerWidth, innerHeight, devicePixelRatio, navigator.onLine,
                 !!navigator.serviceWorker.controller, (await navigator.serviceWorker.getRegistrations()).length
@@ -237,6 +279,11 @@ def main(screenshot):
             display = redraw(page, minute(40))
             check("only missing or ended sustained wind leaves no peak", display[0], "")
             check("empty bars stay in place", display[1], [["", "2%"]] * 16)
+            check("seas still show when wind is missing", page.locator("#hch-wind .hcseas span").all_text_contents(),
+                  ["4"] + ["—"] * 7)
+            page.evaluate("""f => { localStorage.setItem('sfc.' + sfcT.home.fcKey(), JSON.stringify(f));
+                sfcT.pages.draw(); }""", {**calm, "wave": []})
+            check("no seas row without heights", page.locator("#hch-wind .hcseas").count(), 0)
 
         def check_pair(label, speed):
             pair = page.evaluate("""() => [
@@ -349,6 +396,9 @@ def main(screenshot):
             data.update(at=ms(at), updated=at.isoformat())
             with phone() as context:
                 page = open_today(context, data, at)
+                check(f"Sunday midnight after the repeated hour {zone}", page.locator("#hch-wind .hcdays span").evaluate_all(
+                    "days => days.map(d => [d.textContent, Math.round(parseFloat(d.style.left) * 48 / 100)])"),
+                      [["SUN", 0], ["MON", 23]])
                 peak(f"repeated Pacific hour at {hour:02}:25 UTC", summary(page), 32, f"Sun 1:25 AM {zone}")
                 page.locator("#hch-wind").click()
                 check(f"detail agrees on {zone}", f"1:25 AM {zone}" in page.locator("#fcNote").inner_text(), True)

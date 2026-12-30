@@ -409,19 +409,29 @@ window.sfcHomeStart = A => {
     return t.weekday ? [t.weekday,t.clock,t.kind,t.height].join(' ') : [t.kind,t.height,t.clock].join(' ');
   }
   function nextMorning(f, now) {   // Plan's wind card passes the same current forecast and clock as the detail.
-    const at = (ser, t) => { for (const v of ser || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
+    const at = (ser, t) => (ser || []).find(v => t >= v[0] && t < v[0] + v[1]);
     const today = laDay(new Date(now)), late = (+laParts(new Date(now)).hour % 24) >= 9;
+    const spans = [];
     let day = null, kn = null, dir = null, ft = null;
     for (let t = Math.ceil(now / 36e5) * 36e5; t < now + 48 * 36e5; t += 36e5) {
       const d = new Date(t), h = +laParts(d).hour % 24, k = laDay(d);
       if (h < 6 || h > 11 || (k === today && late)) continue;
       if (day && k !== day) break;
-      const w = at(f.wind, t); if (w == null) continue;
-      day = k; if (kn == null || w / 1.852 > kn) { kn = w / 1.852; dir = at(f.dir, t); }
-      const wv = at(f.wave, t); if (wv != null) ft = Math.max(ft == null ? 0 : ft, wv * 3.28084);
+      const wind = at(f.wind, t);
+      if (wind?.[2] == null) continue;
+      // Only name hours actually sampled. Never bridge a missing hour or round a short interval up.
+      const end = Math.min(t + 36e5, wind[0] + wind[1]), last = spans[spans.length - 1];
+      if (last && last[1] === t) last[1] = end;
+      else spans.push([t, end]);
+      day = k;
+      if (kn == null || wind[2] / 1.852 > kn) { kn = wind[2] / 1.852; dir = at(f.dir, t)?.[2]; }
+      const wv = at(f.wave, t)?.[2]; if (wv != null) ft = Math.max(ft == null ? 0 : ft, wv * 3.28084);
     }
     if (day == null) return null;
-    return `${day === today ? 'This' : fmtWkd.format(new Date(day + 'T20:00:00Z'))} AM: ${dir != null ? fromDir(dir) + ' ' : ''}${Math.round(kn)} kn${ft != null ? `, ${Math.round(ft)} ft` : ''}`;
+    const clock = t => fmtClock.format(t).replace(':00', '').replace('12 PM', 'NOON');
+    const hours = fmtWkd.format(spans[0][0]).toUpperCase() + ', ' + spans.map(([a, b]) => clock(a) + ' TO ' + clock(b)).join(', ');
+    return { hours, text: 'Wind up to ' + Math.round(kn) + ' kn' + (dir != null ? ' from the ' + fromDir(dir) : '')
+      + (ft != null ? ', seas ' + Math.round(ft) + ' ft' : '') };
   }
   // A trip can leave from a different harbor. Keep Home observations tied to Home.
   const planMade = () => { const P = A.lastPlan; return !!(P && P.pick && P.port && laDay(P.day) >= laDay(new Date())); };
