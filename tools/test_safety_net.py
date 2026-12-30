@@ -558,8 +558,9 @@ for what, secs in (('known', T), ('none known', {}), ('one unknown', {k: v for k
 loads = [sum(T[f] for f in p) for p in run_gate.split_files(names, 5, 3, T)]
 check('and shares the work evenly', max(loads) < 1.35 * min(loads), loads)
 real = json.load(open(os.path.join(ROOT, 'tools', 'suites.json')))
-ps = run_gate.split_files(real['lists']['gate'], 5, real['jobs']['gate'], run_gate.file_times())
-check('the real list, in 5 parts: every file in exactly one', sorted(f for p in ps for f in p) == sorted(real['lists']['gate']), ps)
+ps = run_gate.split_files(real['lists']['gate'], 7, real['jobs']['gate'], run_gate.file_times(), real.get('alone', ()))
+check('the real list, in 7 parts as tests.yml shares it: every file in exactly one, and no part is empty', sorted(f for p in ps for f in p) == sorted(real['lists']['gate']) and all(ps), ps)
+check('test_bottom_bank.py runs with nothing beside it: on Dec 29, 2026 its page stood still 7.8 s beside two drift tests on one of seven machines (run 52675197904)', 'test_bottom_bank.py' in real.get('alone', ()), real.get('alone'))
 b = mini({'gate': list(SEVEN)}, SEVEN); open(os.path.join(b, 'tools', 'gate_times.json'), 'w').write('{"secs": [')
 rc, out, ans = part(in_git(b), 1, 2)
 check('an unreadable tools/gate_times.json never stops the gate', rc == 0 and ans, out)
@@ -573,23 +574,42 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
-  group: tests
+  group: tests-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  need:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.ask.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Did these exact files already pass Tests on the branch that was merged?
+        id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/tested_already.py
   part:
+    needs: need
+    if: ${{ !cancelled() && needs.need.outputs.run != 'no' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5]
+        part: [1, 2, 3, 4, 5, 6, 7]
     outputs:
       p1: ${{ steps.answer.outputs.p1 }}
       p2: ${{ steps.answer.outputs.p2 }}
       p3: ${{ steps.answer.outputs.p3 }}
       p4: ${{ steps.answer.outputs.p4 }}
       p5: ${{ steps.answer.outputs.p5 }}
+      p6: ${{ steps.answer.outputs.p6 }}
+      p7: ${{ steps.answer.outputs.p7 }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -604,8 +624,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: echo "p${{ matrix.part }}=$(cat "$RUNNER_TEMP/part.json")" >> "$GITHUB_OUTPUT"
   browser:
-    needs: part
-    if: ${{ !cancelled() }}
+    needs: [need, part]
+    if: ${{ !cancelled() && needs.need.outputs.run != 'no' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -628,6 +648,96 @@ nums = [int(x) for x in re.search(r'part: \[([\d, ]+)\]', ty).group(1).split(','
 check('tests.yml is the one these checks know', ty == TESTS_YML, ''.join(difflib.unified_diff(TESTS_YML.splitlines(True), ty.splitlines(True), n=1)))
 check('tests.yml: every machine has a part of its own, and its answer a name of its own',
       nums == list(range(1, len(nums) + 1)) and len(nums) > 1 and [int(a) for a, b in re.findall(r'^      p(\d+): \$\{\{ steps\.answer\.outputs\.p(\d+) \}\}$', ty, re.M) if a == b] == nums, nums)
+
+# 4d. No repeat run on main (plans/tests-in-parts.md, Dec 29, 2026). After a merge, tests.yml asks tools/tested_already.py whether these exact
+# files already passed Tests on the merged branch. Only a proven yes skips the parts; every doubt runs them.
+import http.server, threading   # noqa: E402
+import tested_already   # noqa: E402
+GITENV = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull)
+def g(d, *a):
+    return subprocess.run(['git', '-C', d, '-c', 'user.name=t', '-c', 'user.email=t@example.com', *a], check=True, capture_output=True, text=True, env=GITENV).stdout.strip()
+
+
+def merged(moved=False, plain=False):   # a made-up repository: main, a branch with one more commit, and the merge. Returns (folder, merge, branch head)
+    d = tempfile.mkdtemp(prefix='tested-'); made.append(d)
+    g(d, 'init', '-q', '-b', 'main'); open(os.path.join(d, 'a.txt'), 'w').write('a\n'); g(d, 'add', '-A'); g(d, 'commit', '-q', '-m', 'a')
+    g(d, 'checkout', '-q', '-b', 'work'); open(os.path.join(d, 'b.txt'), 'w').write('b\n'); g(d, 'add', '-A'); g(d, 'commit', '-q', '-m', 'b')
+    head = g(d, 'rev-parse', 'HEAD'); g(d, 'checkout', '-q', 'main')
+    if plain:
+        return d, head, head
+    if moved:   # main got a file the branch's run never saw
+        open(os.path.join(d, 'c.txt'), 'w').write('c\n'); g(d, 'add', '-A'); g(d, 'commit', '-q', '-m', 'c')
+    g(d, 'merge', '-q', '--no-ff', '-m', 'Merge pull request', 'work')
+    return d, g(d, 'rev-parse', 'HEAD'), head
+
+
+def green(sha, **new):   # GitHub's line for a finished green Tests run started by hand
+    return dict({'id': 7, 'head_sha': sha, 'event': 'workflow_dispatch', 'status': 'completed', 'conclusion': 'success', 'path': '.github/workflows/tests.yml'}, **new)
+
+
+d, m, h = merged()
+ask = lambda runs, event='push', ref='refs/heads/main', d=d, m=m: tested_already.decide(d, event, ref, m, runs)[0]   # noqa: E731
+check('after a merge: the same files and a green run by hand for the merged commit: the parts are not run again', ask(lambda sha: [green(h)]) == 'no', tested_already.decide(d, 'push', 'refs/heads/main', m, lambda sha: [green(h)]))
+check('after a merge: the question is asked about the merged branch\'s newest commit, no other', [ask(lambda sha: [green(h)] if sha == h else [])] == ['no'] and ask(lambda sha: [green(h)] if sha == m else []) == 'yes')
+check('started by hand: always tested, also on main with the same proof', ask(lambda sha: [green(h)], event='workflow_dispatch') == 'yes')
+check('a push to another branch: tested', ask(lambda sha: [green(h)], ref='refs/heads/work') == 'yes')
+for name, runs in (('no run for that commit', lambda sha: []),
+                   ('the run failed', lambda sha: [green(h, conclusion='failure')]),
+                   ('the run was cancelled', lambda sha: [green(h, conclusion='cancelled')]),
+                   ('the run is still going', lambda sha: [green(h, status='in_progress', conclusion=None)]),
+                   ('the only green run was a push run, which may itself have skipped the parts', lambda sha: [green(h, event='push')]),
+                   ('the green run is another commit\'s', lambda sha: [green('0' * 40)]),
+                   ('the green run is another workflow\'s', lambda sha: [green(h, path='.github/workflows/daily.yml')]),
+                   ('GitHub does not answer', lambda sha: 1 / 0),
+                   ('GitHub answers with something else', lambda sha: {'message': 'Bad credentials'}),
+                   ('GitHub answers with half a line', lambda sha: [{'head_sha': h}])):
+    check(f'after a merge: {name}: tested', ask(runs) == 'yes', ask(runs))
+d2, m2, h2 = merged(moved=True)
+check('after a merge that brought main\'s own newer files together with the branch: tested, the branch\'s run never saw them', tested_already.decide(d2, 'push', 'refs/heads/main', m2, lambda sha: [green(h2)])[0] == 'yes')
+d3, m3, h3 = merged(plain=True)
+check('a plain push to main, no merge: tested', tested_already.decide(d3, 'push', 'refs/heads/main', m3, lambda sha: [green(m3)])[0] == 'yes')
+check('a commit this copy does not hold: tested', tested_already.decide(d, 'push', 'refs/heads/main', 'f' * 40, lambda sha: [green(h)])[0] == 'yes')
+
+
+class FakeGitHub(http.server.BaseHTTPRequestHandler):
+    answer, asked = (200, b'{}'), []
+    def do_GET(self):
+        FakeGitHub.asked.append((self.path, self.headers.get('Authorization')))
+        self.send_response(FakeGitHub.answer[0]); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(FakeGitHub.answer[1])
+    def log_message(self, *a):
+        pass
+
+
+port = free_port(1); srv = http.server.ThreadingHTTPServer(('127.0.0.1', port), FakeGitHub); threading.Thread(target=srv.serve_forever, daemon=True).start()
+def program(answer, api=f'http://127.0.0.1:{port}', event='push', token='t0ken'):   # the script as the workflow runs it; what it left for the next jobs
+    FakeGitHub.answer, FakeGitHub.asked = answer, []
+    out = os.path.join(d, 'github-output'); open(out, 'w').close()
+    env = dict(GITENV, GITHUB_EVENT_NAME=event, GITHUB_REF='refs/heads/main', GITHUB_SHA=m, GITHUB_REPOSITORY='someone/app', GITHUB_API_URL=api, GITHUB_OUTPUT=out, GITHUB_WORKSPACE=d, GH_TOKEN=token)
+    r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'tested_already.py')], capture_output=True, text=True, env=env, timeout=120)
+    return r.returncode, open(out).read(), r.stdout + r.stderr
+
+
+rc, left, said = program((200, json.dumps({'workflow_runs': [green(h)]}).encode()))
+check('as the workflow runs it: proven, it leaves run=no and names the run that stands for this one', rc == 0 and left == 'run=no\n' and '::notice::' in said and 'run 7' in said, (rc, left, said))
+check('as the workflow runs it: it asks GitHub for green Tests runs of the merged commit, with the token', len(FakeGitHub.asked) == 1 and f'/repos/someone/app/actions/workflows/tests.yml/runs?head_sha={h}&' in FakeGitHub.asked[0][0] and FakeGitHub.asked[0][1] == 'Bearer t0ken', FakeGitHub.asked)
+for name, kw in (('GitHub says no (403)', dict(answer=(403, b'{"message": "Resource not accessible by integration"}'))),
+                 ('GitHub is down (500)', dict(answer=(500, b'oops'))),
+                 ('GitHub sends half an answer', dict(answer=(200, b'{"workflow_runs": [{'))),
+                 ('GitHub lists no run', dict(answer=(200, b'{"workflow_runs": []}'))),
+                 ('nothing listens there', dict(answer=(200, b'{}'), api='http://127.0.0.1:9')),
+                 ('started by hand', dict(answer=(200, json.dumps({'workflow_runs': [green(h)]}).encode()), event='workflow_dispatch'))):
+    rc, left, said = program(**kw)
+    check(f'as the workflow runs it: {name}: it leaves run=yes and ends well, so the parts run', rc == 0 and left == 'run=yes\n', (rc, left, said))
+srv.shutdown()
+check('tests.yml: only the exact word "no" skips the parts, on both jobs, and a failed question still runs them',
+      ty.count("if: ${{ !cancelled() && needs.need.outputs.run != 'no' }}") == 2 and 'needs: need\n' in ty and 'needs: [need, part]\n' in ty, '')
+check('tests.yml: seven machines, so that two branches and a publish (6) fit GitHub\'s 20 at once', nums == [1, 2, 3, 4, 5, 6, 7], nums)
+check('tests.yml: every branch has a queue of its own: a new start cancels only an older run of the same branch, never another branch\'s or main\'s',
+      re.search(r'^concurrency:\n  group: tests-\$\{\{ github\.ref \}\}\n  cancel-in-progress: true\n', ty, re.M) is not None, '')
+check('tests.yml: it can still be started by hand', re.search(r'^on:\n(?:  .*\n)*?  workflow_dispatch:\n', ty, re.M) is not None, '')
+dy = open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read()
+check('daily.yml: the publishing step still runs the whole gate on the compressed code, in parts and added up',
+      'python3 tools/run_gate.py --minified --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result' in dy and 'python3 tools/run_gate.py --minified --join' in dy and 'tested_already' not in dy, '')
 
 # 5. a damaged fixture stops the run before any test
 def changed(fx, man):
@@ -723,10 +833,10 @@ p = subprocess.run([sys.executable, RUNNER, '--check-fixture'], capture_output=T
 check('the pinned data is complete and unchanged', p.returncode == 0, p.stdout + p.stderr)
 suites = json.load(open(os.path.join(ROOT, 'tools', 'suites.json')))
 man = json.load(open(os.path.join(ROOT, suites['fixture'], 'MANIFEST.json')))
-daily = {'now', 'currents', 'wind', 'bait', 'landings', 'kelp', 'curfc', 'pastcur', 'baja', 'storms', 'status', 'history', 'accuracy'}
+daily = {'now', 'currents', 'wind', 'bait', 'landings', 'kelp', 'curfc', 'pastcur', 'baja', 'storms', 'status', 'history', 'accuracy', 'daypass'}
 committed = {f[:-5] for f in os.listdir(os.path.join(ROOT, 'web', 'data')) if f.endswith('.json')}
 have = {f[:-5] for f in man['files'] if f.endswith('.json')}
-check('the pinned data holds every file the app reads (the committed ones and the 13 built daily)',
+check('the pinned data holds every file the app reads (the committed ones and the 14 built daily)',
       (daily | committed) <= have, sorted((daily | committed) - have))
 
 # 7. the data schedule (Dec 12, 2026: the data rebuilds every hour): the timer, the age rule and its comment, read as text

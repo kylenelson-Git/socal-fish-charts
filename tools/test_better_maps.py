@@ -7,6 +7,7 @@ import asyncio, base64, datetime, io, json, math, os, re, sys, urllib.parse
 import math as M   # (one of the checks below is called math)
 from PIL import Image, ImageDraw
 from playwright.async_api import async_playwright
+from target_species import enable_targets
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('MAPS_SHOTS', '/tmp/maps-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Fri Dec 11, 12:15 PM Pacific
@@ -83,7 +84,7 @@ async def main():
     only = os.environ.get('ONLY', '')
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(vp=(390, 844), state=None, pic="mid", files=None, dsf=2, slow=0, init=''):
+        async def page(vp=(390, 844), state=None, pic="mid", files=None, dsf=2, slow=0, init='', targets=False):
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=dsf, is_mobile=vp[0] < 1000, has_touch=vp[0] < 1000, reduced_motion='reduce', timezone_id='America/Los_Angeles')
             st = json.dumps(json.dumps({"mode": "temps", "ov": "temp", "breaks": True, "cur": "off", "cross": False, **(state or {})}))
             await ctx.add_init_script(f"{init};localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', {st});")
@@ -103,6 +104,7 @@ async def main():
                 async def serve(route, _req=None, f=f): await route.fulfill(status=200, content_type='application/json', body=json.dumps(f(json.loads(await (await route.fetch()).text()))))
                 await pg.route(f"**/data/{name}.json", serve)
             await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body='{"features": []}'))
+            if targets: await enable_targets(pg)
             await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await until(pg, "sfcT.maps && sfcT.layers.ready()")
             await pg.evaluate("document.querySelector('#mapTile')?.click()"); await pg.wait_for_timeout(200); return ctx, pg
         async def at(pg, ll, z):
@@ -417,7 +419,7 @@ async def main():
                 await pg.click('#mqCard .mqx'); await pg.wait_for_timeout(200); check(f"clear_takes_it_all_off_{n}", await pg.evaluate(card + ".hidden && JSON.parse(localStorage.getItem('sfc.state')).mq === null && document.activeElement.id === 'btnLayers'"))
                 await pg.evaluate("sfcT.maps.pick({ b: true })"); await pg.click('#mqCard .mqe'); await pg.keyboard.press('Escape'); check(f"escape_closes_the_panel_{n}", await pg.evaluate("document.querySelector('#mqP').hidden")); await close(ctx, pg, f"match_panel_{n}")
             # a Quick view is a whole look of its own: the last one's range, and any pick, go with it
-            ctx, pg = await page(); await at(pg, OFFSHORE, 9); view = "k => { document.querySelector(`#presets [data-preset=${k}]`).click(); return [sfcT.map && JSON.parse(localStorage.getItem('sfc.state')).mq, document.querySelector('#mqCard').hidden]; }"
+            ctx, pg = await page(targets=True); await at(pg, OFFSHORE, 9); view = "k => { document.querySelector(`#presets [data-preset=${k}]`).click(); return [sfcT.map && JSON.parse(localStorage.getItem('sfc.state')).mq, document.querySelector('#mqCard').hidden]; }"
             await pg.evaluate("sfcT.maps.pick({ d: [600, 3600] })"); a, b, c = [await pg.evaluate(view, k) for k in ("bluefin", "yellowfin", "offshore")]; T = lambda r: (r[0] or {}).get("t")
             check("a_quick_view_brings_its_own_range_alone", T(a) == [58, 68] and list(a[0]) == ["t"] and not a[1] and T(b) and T(b) != T(a) and list(b[0]) == ["t"], [a, b]); check("a_view_with_no_range_clears_the_last_ones", c == [None, True], c); await close(ctx, pg, "match_views")
             ctx, pg = await page(state={"tBand": True, "tMin": 61, "tMax": 65}); await pg.evaluate("document.querySelector('#mqOpen') || sfcT.maps.pick(null)"); q = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.state')).mq"); t = await pg.evaluate("document.querySelector('#mqCard span').textContent"); check("the_old_highlight_is_a_pick_now", "61" in t and "65" in t, [q, t]); await close(ctx, pg, "match_old")

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Accuracy scoring, honest and fair (plans/accuracy-scoring.md, Dec 15, 2026). No network, no browser.
 
-  (a) the water temperature score is a near-shore score and says so: accuracy.json and the Settings tile. The map omits the score
+  (a) the water temperature score is a near-shore score and says so: accuracy.json, the Settings tile, the temps panel line
   (b) the current forecast and its "same as now" baseline are scored on the same checks (tools/accuracy_log.py cur_stats and
       pipeline/forecast_currents.py score())
 
@@ -56,14 +56,12 @@ check('a2. ... in plain words: buoys and shore stations, not the offshore banks'
 app = open(os.path.join(ROOT, 'web', 'app.js'), encoding='utf-8').read()
 check('a3. Settings > Accuracy: the water temperature tile is labeled near shore',
       'Water temperature map, near shore' in app)
-# The chart still records the score, but a reading at the buoys says nothing
-# about an offshore point. Keep the source and date in Layers on both builds.
-check('a4. Layers gives the source without a temperature accuracy claim',
-      'buoys through' in app and 'usually within' not in app and 'less sure offshore' not in app
-      and not re.search(r'\.loo\b', app))
-scored = AL.summarize([dict(recs[0], loo=0.42)], AL.hrs('2026-12-14T12:00Z'))
-check('a5. About the data omits the figure while the daily check still counts',
-      re.search(r"[\"'`]Accuracy check[\"'`]", app) is None and scored['w']['7']['loo']['typ'] == 0.42)
+# a4/a5 read the text, not the layout: the same on the source and on the minified app.js the deploy gate tests (esbuild turns ’ into \\u2019,
+# quotes into double quotes and joins lines). The wording is matched through those spellings.
+APOS = r"(?:\u2019|\\u2019)"
+check('a4. the temps panel: the hidden-buoy score reads "near shore" (and the old "near the buoys it\u2019s usually" is gone)',
+      re.search(r"near shore, at the buoys, it" + APOS + r"s usually within \$\{", app) is not None and re.search(r"near the buoys it" + APOS + "s usually", app) is None)
+check('a5. About the data: no accuracy figure there any more (Kyle, Dec 15: hide it); the scoring itself goes on', re.search(r"[\"'`]Accuracy check[\"'`]", app) is None and '.loo' in app)
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

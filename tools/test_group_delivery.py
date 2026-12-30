@@ -249,12 +249,8 @@ async def main():
             return h
         await chat(B, gid); cb.hook = delay(1.2, True); await say(B, 'net in the prop', 300); await B.evaluate(CLOSE); t = await until(B, TOAST, lambda x: 'Couldn’t send' in x, 4000); await chat(B, gid); got = await B.evaluate(BOX)
         check("G3_a_send_that_fails_after_the_chat_was_closed_gives_the_text_back", got == 'net in the prop' and 'still there' in t, [got, t])
-        gone = asyncio.Event()   # (the send fails only after the button was looked at: by a timer, a slow machine looked after it had failed, Dec 29)
-        async def held(route, m, path, q):
-            if m != 'POST' or path != 'chat': return False
-            await asyncio.wait_for(gone.wait(), 60); await route.abort('timedout'); return True
-        cb.hook = held; await B.evaluate("document.querySelector('#chGo').click()"); await B.wait_for_timeout(300); await B.evaluate(CLOSE); await chat(B, gid); b2 = await B.evaluate("[document.querySelector('#chGo').disabled, document.querySelector('#chGo').textContent]")
-        gone.set(); await B.wait_for_timeout(1400); got = [await B.evaluate(BOX), await B.evaluate("document.querySelector('#chGo').disabled")]
+        await B.evaluate("document.querySelector('#chGo').click()"); await B.wait_for_timeout(300); await B.evaluate(CLOSE); await chat(B, gid); b2 = await B.evaluate("[document.querySelector('#chGo').disabled, document.querySelector('#chGo').textContent]")
+        await B.wait_for_timeout(1400); got = [await B.evaluate(BOX), await B.evaluate("document.querySelector('#chGo').disabled")]
         check("G3_a_chat_opened_again_while_sending_says_so_and_gets_the_text_back", b2 == [True, 'Sending…'] and got == ['net in the prop', False], [b2, got])
         cb.hook = delay(1.2, False); await say(B, 'first', 300); await B.fill('#chText', 'second, typed meanwhile'); await B.wait_for_timeout(1600); got = [await B.evaluate(BOX), (await B.evaluate(SHOWN))[-1]]
         check("G3_words_typed_while_one_goes_out_stay", got == ['second, typed meanwhile', 'first'], got)

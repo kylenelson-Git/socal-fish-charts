@@ -540,7 +540,6 @@ window.sfcPagesStart = (A, H) => {
     const b = A.baitHead();
     if (!b) { setCard('bait', line('', state() === 'loading' ? 'Loading…' : A.noSea('bait') || 'Bait report didn’t load'), ''); return; }
     if (b.none) { setCard('bait', line('', 'No bait report near this harbor'), ''); return; }
-    if (b.link) { setCard('bait', line('', 'See today’s bait in its report') + `<span class="hcsub">${esc(b.name)}</span>`, ''); return; }   // bait.json says link only
     const old = b.at != null && Date.now() - b.at > 18 * 36e5;
     setCard('bait', line('', b.txt[0].toUpperCase() + b.txt.slice(1)) + `<span class="hcsub${old ? ' old' : ''}">${esc(b.name)}, as of ${esc(b.when)}</span>`, '');
   }
@@ -554,14 +553,8 @@ window.sfcPagesStart = (A, H) => {
     setCard('counts', (c.top && c.topN && window.sfcFish ? `<span class="hcline">${window.sfcFish.img(c.topN, 40, 'hcart')}${esc(c.top)}</span>` : line('', c.top || 'No fish counted yet')) + `<span class="hcsub${recent ? '' : ' old'}">${esc(c.n)}, ${esc(c.day)}, ${c.boats} boat${c.boats === 1 ? '' : 's'}</span>` + (c.paused ? `<span class="hcsub">${esc(c.paused)}</span>` : ''), '');   // the fish counts switch is off: the last counts, and one line
   }
   function drawOffline() {
-    const { rec, wm, whole, mapOk, unknown, part, count } = A.boatStatus();
-    const summary = whole && !part && !unknown ? line('', 'Whole map saved') + `<span class="hcsub">${esc(A.whenTxt(wm.at))}</span>`
-      : whole ? line('', 'Whole map saved') + `<span class="hcsub old">${unknown ? 'Couldn’t verify the harbor map' : 'Harbor map partly saved'}</span>`
-      : unknown ? line('', 'Couldn’t verify the saved map', 'old')
-      : part ? `<span class="hcline old">Map partly saved</span><span class="hcsub">${(rec.n - rec.failed).toLocaleString('en-US')} of ${rec.n.toLocaleString('en-US')} map tiles, ${esc(A.whenTxt(rec.at))}</span>`
-      : mapOk ? line('', `${rec.nm} nm around ${rec.port} saved`) + `<span class="hcsub">${esc(A.whenTxt(rec.at))}${rec.mb ? ` · About ${rec.mb} MB` : ''}</span>`
-      : `<span class="hcline old">Map not saved</span><span class="hcsub">Save it on Wi-Fi before a trip</span>`;
-    setCard('offline', summary + (count ? `<span class="hcsub boat-outside">${esc(count)}</span>` : ''), '');
+    const rec = store.get('boat', null), p = H.port(), ok = !!(rec && p && rec.port === p.n), part = ok && rec.failed > rec.n * .1;   // (app.js: partSaved)
+    setCard('offline', part ? `<span class="hcline old">Map partly saved</span><span class="hcsub">${(rec.n - rec.failed).toLocaleString('en-US')} of ${rec.n.toLocaleString('en-US')} map tiles, ${esc(A.whenTxt(rec.at))}</span>` : ok ? line('', 'Map saved') + `<span class="hcsub">${esc(A.whenTxt(rec.at))}, ${rec.nm} nm</span>` : `<span class="hcline old">Map not saved</span><span class="hcsub">Save it on Wi-Fi before a trip</span>`, '');
   }
   function drawChart() {
     if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : A.noSea() || BAD), ''); return; }

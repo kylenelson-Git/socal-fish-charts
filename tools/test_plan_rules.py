@@ -20,6 +20,7 @@ The deploy runs this on the minified build: nothing here depends on app.js's exa
 import asyncio, base64, datetime, json, math, re, sys
 from plan_steps import plan_form, plan_ready
 from playwright.async_api import async_playwright
+from target_species import enable_targets
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 UTC = datetime.timezone.utc
@@ -291,6 +292,7 @@ async def main():
             c2 = await b.new_context(viewport={'width': 390, 'height': 844}); p2 = await c2.new_page(); p2.errs = []; pages.append(p2); p2.on("pageerror", lambda e: p2.errs.append(str(e)[:200]))
             await p2.route("**/sw.js", lambda r: r.abort()); await p2.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             await p2.add_init_script("localStorage.setItem('sfc.test', '1');" + (f"localStorage.setItem('sfc.state', {json.dumps(json.dumps({'mode': 'temps', 'ov': 'temp', 'tBand': True, **state}))});" if state else ''))
+            await enable_targets(p2)
             await p2.goto(BASE + "index.html#map"); await p2.wait_for_selector("body[data-ready='1']", timeout=60000)
             if tap: await p2.evaluate("k => document.querySelector(`[data-preset=\"${k}\"]`).click()", tap); await p2.wait_for_timeout(250)
             g = await p2.evaluate("({ r: [sfcT.S.tMin, sfcT.S.tMax], on: sfcT.S.tBand, pick: (sfcT.S.mq || {}).t, p: sfcT.S.preset, tip: document.querySelector('#tip').textContent })"); await c2.close(); return g

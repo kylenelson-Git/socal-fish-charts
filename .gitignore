@@ -37,6 +37,8 @@ web/data/stamps.json
 pipeline/dem_*.npy
 web/data/history.json
 web/data/pastcur.json
+web/data/daypass.json
+web/data/temp-loop/
 web/data/status.json
 pipeline/build_failed
 pipeline/gate_kept_app

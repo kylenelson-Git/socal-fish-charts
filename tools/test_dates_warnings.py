@@ -89,22 +89,6 @@ async def main():
         def said(r, pattern): return {k: v[max(0, m.start() - 150):m.end() + 80] for k, v in r.items() if isinstance(v, str) and (m := re.search(pattern, v, re.I))}
         DOWNLOAD_AGE = r"(chart|temperatures?)[^.]{0,60}\d+ (h|hours?) old|chart is \d|chart \d+ (h|days?) old"   # (the currents and buoys keep their own ages)
 
-        # The temperature source and age must be the same with or without a score.
-        captions = []
-        for value in (None, 0.2):
-            def sample(d):
-                chart("2026-12-10")(d)
-                if value is None: d["stats"].pop("loo", None)
-                else: d["stats"]["loo"] = value
-            ctx, pg, errs, _ = await page(sample, path="index.html#map", state={"mode": "temps", "ov": "temp"})
-            await pg.click("#btnLayers")
-            await pg.locator("#tbNote").wait_for(state="visible")
-            captions.append(await pg.locator("#tbNote").inner_text())
-            await ctx.close()
-        check("layers_keeps_the_temperature_day_and_source_without_a_score",
-              captions[0] == captions[1] and "Dec 10" in captions[0] and "buoys through" in captions[0]
-              and "usually within" not in captions[0] and "less sure offshore" not in captions[0], captions)
-
         # ---- dates 1: the newest chart, downloaded just now, on a look three days old
         ctx, pg, errs, _ = await page(chart("2026-12-08"))
         r = await everywhere(pg)

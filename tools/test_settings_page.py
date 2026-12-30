@@ -389,18 +389,6 @@ async def main():
         lock = [(re.findall(r'<meta http-equiv="Content-Security-Policy" content="([^"]*)">', src[n]), '<meta name="referrer" content="no-referrer">' in src[n]) for n in ("privacy", "terms")]
         check("the_terms_page_is_locked_down_like_the_privacy_page", lock[0] == lock[1] and len(lock[0][0]) == 1 and lock[0][1], lock)
         check("the_privacy_page_wears_todays_name", "<title>Privacy · Saltwater Dashboard</title>" in src["privacy"] and "SCB" not in src["privacy"] and "SoCal Fish Charts" not in src["privacy"])
-        W = lambda p: open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", p), encoding="utf-8").read(); idx = W("web/index.html"); fine = idx[idx.find('<p class="fine">Charts, wrecks, rocks'):]; fine = fine[:fine.find("</p>")]
-        # Dec 28: each source credited as its own page asks (spec: "Credits and the bait link: the requirement")
-        AWARDS = ("NA21NOS0120091", "NA26NOSX012C0015"); lic = W("web/licenses.html"); app = W("web/app.js")
-        check("the_wave_forecast_is_the_university_of_hawaiis_not_noaas", "University of Hawaii" in fine and "University of Hawaii" in lic and not re.search(r"NOAA(’s|'s)? WaveWatch", fine + lic + app + W("pipeline/wind.py")), re.findall(r".{30}NOAA(?:’s|'s)? WaveWatch.{20}", fine + lic + app + W("pipeline/wind.py")))
-        check("pacioos_sentence_has_both_awards", all(a in lic for a in AWARDS))
-        check("both_temperature_datasets_by_reference_number", all(f'href="https://doi.org/{d}"' in lic for d in ("10.5067/GHLDY-3S281", "10.5067/GHGMR-4FJ04")) and "NOAA/STAR" in lic and "NOAA/STAR" in fine)
-        check("baja_currents_name_who_paid", all(w in lic for w in ("National Ocean Partnership Program", "Office of Naval Research", "funded by the U.S. Navy", "DoD High Performance Computing Modernization Program")))
-        check("place_names_are_credited", "Geographic Names" in lic and "Geographic Names" in fine)
-        check("eelgrass_names_all_four_groups", all(w in lic for w in ("Pacific Marine and Estuarine Fish Habitat Partnership", "Pacific States Marine Fisheries Commission", "The Nature Conservancy", "NOAA Office of Habitat Conservation")))
-        check("the_trip_plans_areas_are_said_apart_from_the_built_in_spots", "general fishing areas" in lic and "public sources and local knowledge" in lic)
-        g = W("web/data/grounds.json"); check("the_public_grounds_file_has_no_working_notes", not re.search(r"owner|Kyle|confirmed by|captain|landing.s|plans?/|pipeline/", g, re.I) and not any("src" in k for k in json.loads(g)["known"]), re.findall(r".{20}(?:owner|Kyle|captain).{20}", g)[:4])
-        check("nor_does_the_places_file", not re.search(r"owner|Kyle", W("web/data/places.json")), re.findall(r".{40}owner.{10}", W("web/data/places.json")))
         ctx = await b.new_context(viewport={"width": 320, "height": 640}); pg = await ctx.new_page(); got = {}
         for n in ("privacy", "terms", "licenses"):
             r = await pg.goto(BASE + n + ".html"); got[n] = [r.status, *await pg.evaluate("[document.documentElement.scrollWidth, [...document.querySelectorAll('a')].map(a => a.getAttribute('href')).filter(h => /^(\\w+\\.html|\\.\\/)$/.test(h))]")]

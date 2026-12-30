@@ -7,6 +7,7 @@
 import asyncio, json, sys, datetime
 from plan_steps import plan_form
 from playwright.async_api import async_playwright
+from target_species import enable_targets
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 fails = []
@@ -24,7 +25,7 @@ LOG = "async () => await new Promise(r => { const q = indexedDB.open('sfc', 1); 
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(store, answer=None):
+        async def page(store, answer=None, targets=False):
             ctx = await b.new_context(viewport={'width': 390, 'height': 844}, timezone_id='America/Los_Angeles'); pg = await ctx.new_page(); errs = []
             pg.on("pageerror", lambda e: errs.append(str(e)))
             await pg.clock.set_fixed_time(T0)
@@ -38,6 +39,7 @@ async def main():
                 await pg.route("https://scb-api.socalbight.workers.dev/**", crew)   # the app's own group server address (the page may contact no other), answered here
             init = "localStorage.setItem('sfc.test', '1');" + ''.join(f"if (!localStorage.getItem('sfc.{k}')) localStorage.setItem('sfc.{k}', {json.dumps(json.dumps(v))});" for k, v in store.items())
             await pg.add_init_script(init)
+            if targets: await enable_targets(pg)
             await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
             return pg, errs
         toast = "(() => { const t = document.querySelector('#toast'); return t.hidden ? '' : t.textContent; })()"
@@ -60,7 +62,7 @@ async def main():
         check('no page errors (groups)', not errs, errs[:2])
 
         # 2. undo a one-tap delete
-        pg, errs = await page({'marks': MARKS, 'routes': ROUTES})
+        pg, errs = await page({'marks': MARKS, 'routes': ROUTES}, targets=True)
         await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(500)
         await pg.click("[data-del='1']"); await pg.wait_for_timeout(300)
         check('spot deleted', [m['name'] for m in await pg.evaluate(saved('marks'))] == ['Kelp corner', 'Third'])

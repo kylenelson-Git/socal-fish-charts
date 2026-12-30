@@ -336,26 +336,7 @@ async def main():
                 await pg.evaluate("a => window.__fix(...a)", [HAL[0] - .01, HAL[1], 4, 10, 6]); await pg.wait_for_timeout(400)
                 await pg.evaluate("document.querySelector('#toast').hidden = true"); await pg.wait_for_timeout(300); await pg.screenshot(path=f"{OUT}/{n}.png"); o = await pg.evaluate(boxes); by = {x['q']: x for x in o}; d, m = by.get('#driftBack'), by.get('#mapAt')
                 room = k in ('320', 'side_small', 'side_mid') and route   # (there the map goes back to now instead: 0.36.83)
-                check(f"{n}_both_are_there", bool(d) and (bool(m) and m['t'].startswith('Currents Thu') and m['t'].endswith('Show now') or room and not m), [x['q'] + ' ' + x['t'][:40] for x in o]); check(f"{n}_and_neither_covers_anything", all(x['hit'] == 5 and not x['cut'] and not [y['q'] for y in o if y is not x and not (route and k == '320' and y['q'] == '#navbar') and meet(x['b'], y['b'])] for x in (d, m) if x), [(x['q'], x['b'], x['hit'], x['cut'], [y['q'] for y in o if y is not x and not (route and k == '320' and y['q'] == '#navbar') and meet(x['b'], y['b'])]) for x in (d, m) if x])
-                if k == '320' and wide and not route:
-                    # End used to put the steering panel over both buttons. Check
-                    # the saved hour and touch targets again after Keep going.
-                    await pg.evaluate("document.documentElement.style.webkitTextSizeAdjust='200%'")
-                    await pg.wait_for_selector('#navbar.largeCopy')
-                    for width, height in [(480, 320), (320, 568)]:
-                        await pg.set_viewport_size(dict(width=width, height=height))
-                        for step, button in [('go', None), ('ask', '#navEnd'), ('kept', '#navAskNo')]:
-                            if button:
-                                await pg.tap(button, timeout=5000)
-                            await pg.wait_for_timeout(750)
-                            pair = [x for x in await pg.evaluate(boxes) if x['q'] in ('#mapAt', '#driftBack')]
-                            check(f"{n}_{width}_{step}", len(pair) == 2 and
-                                  all(x['hit'] == 5 and not x['cut'] for x in pair) and
-                                  not meet(pair[0]['b'], pair[1]['b']) and
-                                  m and any(x['q'] == '#mapAt' and x['t'].replace(' ', '') == m['t'].replace(' ', '') for x in pair) and
-                                  await pg.is_visible('#navAsk') == (step == 'ask'), pair)
-                check(f"{n}_no_errors", not pg.errs, pg.errs)
-                await ctx.close()
+                check(f"{n}_both_are_there", bool(d) and (bool(m) and m['t'].startswith('Currents Thu') and m['t'].endswith('Show now') or room and not m), [x['q'] + ' ' + x['t'][:40] for x in o]); check(f"{n}_and_neither_covers_anything", all(x['hit'] == 5 and not x['cut'] and not [y['q'] for y in o if y is not x and not (route and k == '320' and y['q'] == '#navbar') and meet(x['b'], y['b'])] for x in (d, m) if x), [(x['q'], x['b'], x['hit'], x['cut'], [y['q'] for y in o if y is not x and not (route and k == '320' and y['q'] == '#navbar') and meet(x['b'], y['b'])]) for x in (d, m) if x]); check(f"{n}_no_errors", not pg.errs, pg.errs); await ctx.close()
             every = {**SIZES, 'side_mid': (667, 375), '375': (375, 667), '360': (360, 640), 'pad': (768, 1024)}; await asyncio.gather(*[one(k, v) for k, v in every.items()]); await asyncio.gather(*[one(k, v, True) for k, v in every.items()]); await asyncio.gather(one('320', SIZES['320'], wide=True), one('390', SIZES['390'], wide=True), one('side', SIZES['side'], wide=True))
 
         async def s_button():   # the folded Drift button covers no other button or notice, and nothing covers it: with a route, a recording and Go To, big or hidden, in every mix

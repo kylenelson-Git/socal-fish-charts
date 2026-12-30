@@ -15,6 +15,7 @@ import asyncio, datetime as dt, json, sys, pathlib
 from zoneinfo import ZoneInfo
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
 from playwright.async_api import async_playwright
+from target_species import enable_targets
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 out, fails = {}, []
 def check(name, ok, detail=""):
@@ -35,14 +36,14 @@ SAMPLE = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="
                {"id": "dw", "n": "Dana Wharf Sportfishing", "port": "dp", "city": "Dana Point", "url": SC + "/landings/dana_wharf_sportfishing.php", "src": "sc"},
                {"id": "pp", "n": "Pierpoint Landing", "port": "lb", "city": "Long Beach", "url": SC + "/landings/pierpoint_landing.php", "src": "sc"},
                {"id": "ci", "n": "Channel Islands Sportfishing", "port": "ox", "city": "Oxnard", "url": SC + "/landings/channel_islands_sportfishing.php", "src": "sc"}],
-  "trips": [{"d": D(1), "l": "hm", "b": "Sample 06", "t": "Overnight", "a": 17, "f": [["Yellowfin tuna", 50, 0, ""], ["Skipjack", 50, 0, ""]]},
-            {"d": D(1), "l": "hm", "b": "Sample 11", "t": "1/2 Day AM", "a": 25, "f": []},
-            {"d": D(1), "l": "pls", "b": "Sample 01", "t": "Full Day Coronado Islands", "a": 15, "f": [["Rockfish", 120, 0, ""], ["Yellowtail", 12, 0, ""], ["Bonito", 7, 0, ""]]},
-            {"d": D(2), "l": "hm", "b": "Sample 05", "t": "3/4 Day", "a": 21, "f": [["Skipjack", 38, 0, ""], ["Yellowfin tuna", 6, 0, ""]]},
-            {"d": D(1), "l": "sf", "b": "Sample 03", "t": "1/2 Day AM", "a": 38, "f": [["Rockfish", 6, 0, ""], ["Yellowtail", 1, 0, ""], ["Calico bass", 1, 4, ""]]},
-            {"d": D(1), "l": "dw", "b": "Sample 12", "t": "3/4 Day", "a": 43, "f": [["Sculpin", 120, 0, ""], ["Whitefish", 98, 0, ""], ["Yellowtail", 1, 0, ""]]},
-            {"d": D(1), "l": "pp", "b": "Sample 08", "t": "Overnight", "a": 17, "f": [["Rockfish", 106, 0, ""], ["Yellowtail", 61, 0, "25 lb"], ["Dorado", 1, 0, ""]]},
-            {"d": D(4), "l": "ci", "b": "Sample 13", "t": "Overnight", "a": 12, "f": [["Rockfish", 120, 0, ""], ["Yellowtail", 26, 0, ""]]}],
+  "trips": [{"d": D(1), "l": "hm", "b": "Producer", "t": "Overnight", "a": 17, "f": [["Yellowfin tuna", 50, 0, ""], ["Skipjack", 50, 0, ""]]},
+            {"d": D(1), "l": "hm", "b": "Premier", "t": "1/2 Day AM", "a": 25, "f": []},
+            {"d": D(1), "l": "pls", "b": "Mission Belle", "t": "Full Day Coronado Islands", "a": 15, "f": [["Rockfish", 120, 0, ""], ["Yellowtail", 12, 0, ""], ["Bonito", 7, 0, ""]]},
+            {"d": D(2), "l": "hm", "b": "Malihini", "t": "3/4 Day", "a": 21, "f": [["Skipjack", 38, 0, ""], ["Yellowfin tuna", 6, 0, ""]]},
+            {"d": D(1), "l": "sf", "b": "New Seaforth", "t": "1/2 Day AM", "a": 38, "f": [["Rockfish", 6, 0, ""], ["Yellowtail", 1, 0, ""], ["Calico bass", 1, 4, ""]]},
+            {"d": D(1), "l": "dw", "b": "Sum Fun", "t": "3/4 Day", "a": 43, "f": [["Sculpin", 120, 0, ""], ["Whitefish", 98, 0, ""], ["Yellowtail", 1, 0, ""]]},
+            {"d": D(1), "l": "pp", "b": "Toronado", "t": "Overnight", "a": 17, "f": [["Rockfish", 106, 0, ""], ["Yellowtail", 61, 0, "25 lb"], ["Dorado", 1, 0, ""]]},
+            {"d": D(4), "l": "ci", "b": "Mirage", "t": "Overnight", "a": 12, "f": [["Rockfish", 120, 0, ""], ["Yellowtail", 26, 0, ""]]}],
   "have": {"sd": [D(1), D(2)], "sc": [D(1), D(4)]}}
 A, B = (32.85, -117.30), (32.70, -117.30)   # off La Jolla, off Point Loma: both in the radar's reach
 
@@ -54,6 +55,7 @@ async def run():
         await ctx.route("**/data/landings.json*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(SAMPLE)))
         await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(ST))}); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); localStorage.setItem('sfc.test', '1'); }}")
         pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
+        await enable_targets(pg)
         await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
         await pg.wait_for_function("document.querySelectorAll('.landicon').length > 0", timeout=20000)
 
@@ -66,15 +68,15 @@ async def run():
         check("older_day_grayed_and_named", len(old) == 1 and old[0].startswith("26 yellowtail · "), labs)
         await pg.evaluate("[...document.querySelectorAll('.landicon')].find(e => e.textContent.includes('yellowfin')).dispatchEvent(new MouseEvent('click', { bubbles: true }))")
         await pg.wait_for_selector("#landCard:not([hidden])", timeout=5000); card = await pg.inner_text("#landCard")
-        check("card_by_landing_and_boat", all(w in card for w in ("Point Loma landings", "H&M Landing", "Sample 06", "50 yellowfin tuna", "Sample 01", "No count posted yet")), card[:500])
+        check("card_by_landing_and_boat", all(w in card for w in ("Point Loma landings", "H&M Landing", "Producer", "50 yellowfin tuna", "Mission Belle", "No count posted yet")), card[:500])
         check("card_top_boat", "Top boat for yellowfin tuna" in card and "17 anglers" in card, card[:500])
         check("card_links_to_source", await pg.evaluate("[...document.querySelectorAll('#landCard a')].some(a => a.href.startsWith('https://www.sandiegofishreports.com/'))"))
         chips = await pg.evaluate("[...document.querySelectorAll('#ldDays button')].map(b => b.textContent)"); out["day_chips"] = chips
         check("day_chips", len(chips) == 2 and chips[0] == "Yesterday", chips)
         await pg.click("#ldDays button:nth-child(2)"); card2 = await pg.inner_text("#landCard")
-        check("older_day", "Sample 05" in card2 and "Sample 06" not in card2, card2[:300])
+        check("older_day", "Malihini" in card2 and "Producer" not in card2, card2[:300])
         await pg.select_option("#ldPort", "dp"); card3 = await pg.inner_text("#landCard")
-        check("another_harbor", "Dana Point landings" in card3 and "Sample 12" in card3, card3[:300])
+        check("another_harbor", "Dana Point landings" in card3 and "Sum Fun" in card3, card3[:300])
         await pg.click("#landCard [data-lx]"); check("card_closes", await pg.evaluate("document.querySelector('#landCard').hidden"))
         await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(800)
         box = await pg.inner_text("#landBox") if await pg.is_visible("#landBox") else ""

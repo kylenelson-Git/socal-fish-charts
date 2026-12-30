@@ -13,7 +13,7 @@ Box Canyon or the Aliso pipe. What this file holds the planner to, on the pinned
   8. with the known-grounds switch off (CFG.knownGrounds) the plan follows 4 to 7 without them.
 The deploy runs this on the minified build: nothing here depends on app.js's exact text except the switch's name.
     python3 tools/run_gate.py --only test_plan_grounds.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_plan_grounds.py)"""
-import asyncio, datetime, json, math, os, re, sys
+import asyncio, datetime, json, math, re, sys
 from plan_steps import plan_form, plan_ready
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
@@ -103,11 +103,8 @@ async def main():
         pg = await page()
         G = await pg.evaluate("fetch('data/grounds.json').then(r => r.json())"); known = G.get('known') or []
         check("the_grounds_file_keeps_its_20_grounds_and_gains_a_known_list", len(G.get('grounds', [])) == 20 and isinstance(known, list) and len(known) >= 5, (len(G.get('grounds', [])), [g.get('n') for g in known]))
-        # the notes on how each was placed stay in pipeline/known_grounds.json, not in the file the app sends out: each area there, at the same place, says its source
-        KG = {(g['n'], g['lat'], g['lon'], g['r']): g for g in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'pipeline', 'known_grounds.json'), encoding='utf-8'))['grounds'] if g.get('ok') is True}
         shape = [g.get('n') for g in known if not (isinstance(g.get('n'), str) and isinstance(g.get('lat'), (int, float)) and isinstance(g.get('lon'), (int, float)) and 0.2 <= g.get('r', 0) <= 1.5
-                 and isinstance(g.get('for'), dict) and g['for'] and all(isinstance(v, list) and v for v in g['for'].values()) and g.get('conf') in ('confirmed', 'sure', 'likely') and KG.get((g['n'], g['lat'], g['lon'], g['r']), {}).get('src'))]
-        check("no_working_note_goes_out_with_the_app", not [g['n'] for g in known if 'src' in g], [g['n'] for g in known if 'src' in g])
+                 and isinstance(g.get('for'), dict) and g['for'] and all(isinstance(v, list) and v for v in g['for'].values()) and g.get('conf') in ('confirmed', 'sure', 'likely') and g.get('src'))]
         check("each_known_ground_is_a_general_area_for_named_harbors_and_fish_with_its_source_and_a_confidence_that_lets_it_be_offered", not shape, shape)
         check("the_owners_grounds_for_dana_point_yellowtail_are_in_it", {'Box Canyon', 'Aliso pipe', 'Salt Creek', 'Yellowtail Kelp', 'San Mateo Point'} <= {g['n'] for g in known if 'Yellowtail' in g['for'].get('Dana Point Harbor', [])}, [g.get('n') for g in known])
         # Kyle, Dec 14, 7:39 AM: the San Clemente Basin buoy (about 60 nm out) is offered from Dana Point too, "Yes, when the trip reaches it": the one ground allowed

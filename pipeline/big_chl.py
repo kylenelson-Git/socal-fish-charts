@@ -106,7 +106,7 @@ for d_ in sorted(set(p["date"] for p in passes)):
 # Aqua) brought its typical miss down to VIIRS's. When they shared too few clear spots in this run's 16 days, the match
 # measured in Nov-Dec 2026 stands in (Sentinel-3 / VIIRS: 0.90 NOAA-20, 0.67 NOAA-21, Nov 16-Dec 2; Aqua: the line below).
 DEFAULT_FIT = {"N20": (-0.046, 1.0), "N21": (-0.174, 1.0), "AQ": (-0.486, 0.600)}
-if PACE_ON: DEFAULT_FIT["PC"] = (0.0, 1.0)   # PACE: a shift, none until it shares enough clear spots with Sentinel-3 (not yet measured)
+if PACE_ON: DEFAULT_FIT["PC"] = (-0.10, 1.0)   # PACE: a shift, the median of nine clear days (Dec 18-28, 2026: -0.20 to -0.07) against the map of that same day (README, "NASA PACE water color")
 LINEAR = {"AQ"}
 def fit(s_, pairs):
     """(a, b, spread) for Sentinel-3 ~ a + b * this satellite, in log10 units, from (satellite, Sentinel-3) pairs"""
@@ -212,6 +212,16 @@ raw_comp = np.full((NY, NX), np.nan)   # the composite's cells in each sensor's 
 for n, k in enumerate(keep):
     A = nsmooth(day[k]["A"], 0.7); m = ~np.isnan(A); comp[m] = A[m]; age[m] = n; csrc[m] = day[k]["src"][m]
     raw_comp[m] = day[k]["R"][m]
+# The pass time for the app's label ("Color 12 PM"; Kyle, Dec 29, 2026): only when PACE alone saw most of the newest day's water, before the other satellites'
+# files arrive, and one crossing saw nearly all of that (it is often in view twice, 100 minutes apart). "t" is the file that saw the most, "pct" its day's share of all the colored water on the map.
+cpass = None
+if "PC" in offs and keep and keep[-1] in viirs_d["PC"]:
+    others_ = [np.zeros(sea.shape, bool)] + [~np.isnan(viirs_d[s_][keep[-1]]) for s_ in offs if s_ != "PC" and keep[-1] in viirs_d[s_]]
+    new_ = sea & (age == len(keep) - 1); own_ = new_ & (csrc == 1) & ~np.logical_or.reduce(others_)
+    if own_.sum() > 0.5 * new_.sum():
+        pc_ = [p for p in passes if p["sat"] == "PC" and p["date"] == keep[-1]]; t_ = max(pc_, key=lambda p: p["cov"])["t"]
+        saw_ = np.logical_or.reduce([~np.isnan(p["A"]) for p in pc_ if abs(p["t"] - t_) <= pd.Timedelta(minutes=15)])   # its crossing: NASA cuts the files every 5 minutes
+        if (own_ & saw_).sum() >= 0.9 * own_.sum(): cpass = {"t": t_.strftime("%Y-%m-%dT%H:%MZ"), "pct": round(100 * float(own_.sum() / (sea & (age >= 0)).sum()))}
 comp[~sea] = np.nan; age[~sea] = -1; csrc[~sea] = -1
 def front_gradient(raw, look):
     """break strength inside one look (one day, and Sentinel-3 or the afternoon fill): each look is kept apart through both
@@ -330,6 +340,7 @@ clede = (f"Water color is older than the temps: the newest clear satellite look 
 out = {"cdays": keep + ["comp"], "clabs": labs, "cshort": short, "cticks": ticks, "cnotes": notes, "crange": crange,
        "ccube": maps, "cbrk": cbrk, "cedge": cedge, "cbrkCell": cb, "cedgeCell": edge, "cage": age, "cagedays": [lab(k) for k in keep], "cstats": cstats, "clede": clede,
        **({"cs3": False} if ALONE else {}),   # no Sentinel-3 in this map
+       **({"cpass": cpass} if cpass else {}),   # the newest day is mostly one PACE pass: when, and its share of the map
        "cpm": bool(PM), "cpmBy": by(PMS, " + ", False) if PM else None,
        "cest": [day[k]["est"] for k in keep]}   # per day: the satellites on their usual match it is mostly built from, or None   # afternoon looks are in the map, and whose (for the app's note)
 np.save("b_chl_comp.npy", comp)

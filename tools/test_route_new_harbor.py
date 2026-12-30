@@ -10,7 +10,7 @@ ORIGIN = "https://two-harbors.test/"
 NOW = datetime(2027, 5, 2, 18, tzinfo=timezone.utc)
 SHELL = set("""
 index.html boot.js fish.js home.js logpage.js pages.js friends.js native.js
-vendor/leaflet.js depth.js relief.js drift.js depthwork.js app.js vendor/leaflet.css
+vendor/leaflet.js depth.js relief.js depthwork.js app.js vendor/leaflet.css
 app.css home.css logpage.css friends.css fish.css woodcut.css
 """.split())
 DATA = {
