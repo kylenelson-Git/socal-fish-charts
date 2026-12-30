@@ -59,6 +59,7 @@ def serve(route):
           arrive: j => chartNew({j, saved: false}),
           holding: () => dayOpen(),
           readingDay: () => tapDay({lat:33, lng:-118}),
+          loadBaja,
           south: b => { setBaja(b); map.setView([27,-114],9,{animate:false}); },
           north: () => { map.setView([33,-118],9,{animate:false}); },
           baja: () => [temp(27,-114),tapDay({lat:27,lng:-114}),D.brk.length],
@@ -391,6 +392,37 @@ def day_row(browser, width, height, night):
         assert page.evaluate("historyTrial.sample().temperature") == 66
         assert len(asked) == before
         assert "Play" in play.inner_text()
+        # Main chart is unchanged. A newer southern chart must replace every
+        # latest-day label, and a late older answer must not undo that change.
+        older = dict(v=1, built="2026-12-23T18:00:00Z",
+                     t=dict(today, day='2026-12-23', temp=packed('t15', 115)))
+        newer = dict(v=1, built="2026-12-24T18:00:00Z", t=today)
+        page.evaluate("b => historyTrial.south(b)", older)
+        row.locator('[data-day="2026-12-23"]').wait_for()
+        assert 'Dec 23' in page.locator('#tempsDay').inner_text()
+        pending = []
+        def maps(route):
+            if not pending:
+                pending.append(route)
+            else:
+                route.fulfill(json=newer)
+        page.route("**/data/baja.json*", maps)
+        with page.expect_request("**/data/baja.json*"):
+            page.evaluate("window.heldBaja = historyTrial.loadBaja(true); void 0")
+        page.evaluate("historyTrial.north()")
+        page.evaluate("async () => {await historyTrial.loadBaja(true)}")
+        page.evaluate("sfcT.map.setView([27,-114],9,{animate:false}); void 0")
+        pending[0].fulfill(json=older)
+        page.evaluate("async () => {await window.heldBaja}")
+        after_late = page.evaluate("historyTrial.baja()")[:2]
+        page.evaluate("b => historyTrial.south(b)", older)
+        page.evaluate("historyTrial.reopen()")
+        page.evaluate("async () => {await historyTrial.loadBaja(true)}")
+        page.wait_for_timeout(300)
+        label = page.locator('#tempsDay').inner_text()
+        picker = page.locator('#wbShelf').inner_text()
+        assert (after_late[0] == 68 and 'Dec 24' in after_late[1] and 'Dec 24' in label
+                and 'latest map from Dec 24' in picker and 'a day behind' in picker), (after_late, label, picker)
     print("Day row passed", width, height, "night" if night else "day")
     page.close()
 

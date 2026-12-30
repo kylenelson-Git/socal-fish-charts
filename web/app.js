@@ -10431,13 +10431,26 @@ const bajaWanted = () => { const b = map.getBounds(); return b.getSouth() < 31.3
 let bjFail = 0;
 function loadBaja(force = false) {
   if (bjP && !force) return bjP;
-  bjP = sea('baja', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then(b => { if (b && (!BJ || b.built !== BJ.built)) { setBaja(b); bajaRedraw(); } return BJ; })
-    .catch(() => { bjP = null; bjFail = Date.now(); return BJ; });   // offline or not built: try again in a few minutes
+  const request = bjP = sea('baja', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(b => {
+      if (request !== bjP || !b || b.v !== 1 || (BJ && b.built === BJ.built)) return BJ;
+      if (BJ && (Date.parse(b.built) < Date.parse(BJ.built) || (BT?.day && b.t?.day < BT.day))) return BJ;
+      setBaja(b); bajaRedraw();
+      return BJ;
+    })
+    .catch(() => { if (request === bjP) { bjP = null; bjFail = Date.now(); } return BJ; });   // offline or not built: try again in a few minutes
   return bjP;
 }
 function bajaRedraw() {   // everything Baja adds to: temps, lines, the color scale, current arrows, the wind map's coastline
-  syncLoopRegion();
+  // New Baja data can arrive without a new northern chart. Keep a selected
+  // past map in place, but renew the open Latest row and its dated index.
+  if (CFG.twentyDays && loopArea === 'baja' && bajaView() && dayIdx == null) {
+    stopDayLoop();
+    dayPick++;
+    HIST = histP = null;
+    if (shelfOf === 'temps') shelfAgain();
+    wbUI();
+  } else syncLoopRegion();
   wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); }
   if (map.hasLayer(curL)) curL.redraw(); else if (curShown() !== 'off') apply();   // (with no radar file, the arrows' layer waits for Baja's)
   if (S.mode === 'wind' && W) windL.repaint(); legend(); hud();
