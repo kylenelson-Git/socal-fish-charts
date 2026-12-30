@@ -993,7 +993,7 @@ def first_days(browser, width, height):
         ("a full row has no Play", not play.is_visible())) if bad]
     page.locator('#wbShelf [data-day="2026-12-23"]').click()
     shelf.get_by_text("74% clear", exact=False).wait_for(timeout=6000)
-    head = page.locator("#wbShelf .dayHeading").evaluate("""h => { const k = [...h.children].filter(c => c.offsetWidth > 1).map(c => c.getBoundingClientRect()),
+    head = page.locator("#wbShelf .dayHeading").evaluate("""h => { const k = [...h.children].filter(c => c.offsetWidth > 1 && (innerWidth > 359 || !c.dataset.compare)).map(c => c.getBoundingClientRect()),   // Compare may take a line of its own on the smallest phones
         b = document.querySelector('#wbShelf .dayChoices button').getBoundingClientRect(), s = document.querySelector('#wbShelf').getBoundingClientRect();
         return [Math.max(...k.map(r => r.top)) < Math.min(...k.map(r => r.bottom)), b.bottom <= s.bottom]; }""")
     if not head[0]: found.append(f"{width}: Back to today and Play are not on one line")
