@@ -4552,7 +4552,11 @@ $('#dQuick').onclick = e => { const b = e.target.closest('button[data-r]'); if (
   if (map.getZoom() < 11) toast('Zoom in to see the shaded depths in detail.'); };
 $('#dCont').onclick = e => { const b = e.target.closest('button[data-c]'); if (!b) return; S.dCont = b.dataset.c; S.preset = null; apply();
   if (S.dCont === 'auto' && S.mode !== 'gray') toast('Auto contours show in Gray bottom mode. Pick a spacing to see them here.', 4000); };
-const setPort = v => {
+const setPort = (v, earlyPort) => {
+  // The picker can precede the chart. The normal load will draw the chosen port.
+  if (earlyPort && !SP.ports.length) {
+    S.port = +v; keepWaters(earlyPort); save(); renderAlerts(); homeHook('port'); return;
+  }
   const changed = +v !== S.port;
   S.port = +v; keepWaters();
   if (changed && !$('#readout').hidden) { rdDist(); rdFrom(); }
@@ -6358,7 +6362,8 @@ function routeTiming(route) {
   }).join('. ');
 }
 function warningWaters(a, port) {
-  const [inner,outer] = portZones(port);
+  // Before a home port is chosen, name the actual waters instead of saying just inshore or offshore.
+  const [inner,outer] = port || portSet() ? portZones(port) : [];
   const inside = inner && a.zones.includes(inner), outside = outer && a.zones.includes(outer);
   if (inside && outside) return 'Inshore and offshore waters';
   if (inside || outside) return inside ? 'Inshore waters' : 'Offshore waters';
@@ -13275,7 +13280,7 @@ async function load({ refresh = false, automatic = false, again = null } = {}) {
   clearTimeout(dayTimer); dayDue = 0;
   let forecast, retry = false;
   const harbors = (automatic || again) && harborsIn ? Promise.resolve(SP) : loadHarbors();
-  harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); renderAlerts(); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
+  harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); renderAlerts(); homeHook('ports', b.ports); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
   if (!D) try { renderAlerts(); } catch (e) { console.error(e); }   // a warning saved on the phone leads from the start
   const slow = setTimeout(() => { if (!refresh && !D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
   const n = ++chartN, ask = again || chartFirst(); let kept = false, mine = false, drew = false, c = null, base = null; ask.catch(() => {});
