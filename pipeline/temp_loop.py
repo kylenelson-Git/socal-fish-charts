@@ -1,15 +1,15 @@
 """Write opt-in temperature history files from the build's already published inputs.
 
 After the publish gate, --data contains the matched app.json/history.json and
-baja.json. --previous accepts the last published carry.zip so builds with an
-older or empty runner cache keep the published maps. If the download fails,
-the next archive starts with just the matched maps from this run. --carry is a separate
-local directory and can seed the first publication. The command does not use
-the network. With no --enable, it writes nothing.
+baja.json. Pass --previous twice (published archive first, cached copy
+second). For every date the newest source build wins. Without --previous,
+--carry supplies local history. The command does not use the network.
+With no --enable, it writes nothing.
 """
 import argparse
 import base64
 import binascii
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import hashlib
@@ -21,6 +21,7 @@ import re
 import sys
 from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
+from zlib import error as CompressionError
 from zoneinfo import ZoneInfo
 
 
@@ -221,7 +222,7 @@ def carry_maps(read, region, window, published):
 def archive_read(archive, region, name):
     try:
         return archive.read(f"{region}/{name}")
-    except (KeyError, BadZipFile):
+    except (KeyError, BadZipFile, OSError, EOFError, RuntimeError, CompressionError):
         return b""
 
 
@@ -238,19 +239,28 @@ def export(folder, shards, index):
             path.unlink(missing_ok=True)
 
 
-def write_region(data, carry, today, region, previous, seed):
+def write_region(data, carry, today, region, previous):
     # Include the current day if a chart exists. A region one day behind can
     # still fill all 20 slots. No chart can be more than 20 calendar days old.
     window = {today - timedelta(days=age) for age in range(KEEP_DAYS + 1)}
-    def read(name):
-        if seed:
-            return b""
-        if previous is None:
-            return read_bytes(carry / name)
-        return archive_read(previous, region, name)
-
-    published = previous is not None and f"{region}/index.json" in previous.namelist()
-    held, known, newest = carry_maps(read, region, window, published=published)
+    if previous is None:
+        held, known, newest = carry_maps(lambda name: read_bytes(carry / name), region, window, False)
+    else:
+        held, known, newest = {}, set(), {}
+        for archive in previous:
+            candidates, dates, versions = carry_maps(
+                lambda name: archive_read(archive, region, name), region, window, True)
+            known.update(dates)
+            for day, version in versions.items():
+                # Published identity wins ties. A damaged day can be repaired
+                # only by the matching file, never by an older correction.
+                if day not in newest or version[0] > newest[day][0]:
+                    newest[day] = version
+                    held.pop(day, None)
+                if version == newest[day] and day in candidates:
+                    held[day] = candidates[day]
+        if not newest:
+            print(f"Temperature history ({region}): no prior dates, seeding from current maps", file=sys.stderr)
     for raw_stamp, frame in READERS[region](data):
         day, built = calendar_day(frame.get("day")), timestamp(raw_stamp)
         if day not in window or built is None:
@@ -285,27 +295,26 @@ def write_region(data, carry, today, region, previous, seed):
 
 
 def write(data, carry, today, regions=tuple(READERS), previous=None):
-    try:
-        prior = ZipFile(previous) if previous is not None else None
-    except (OSError, BadZipFile) as error:
-        print(f"Temperature history: seeding from current maps only ({error})", file=sys.stderr)
-        prior = None
-    seed = previous is not None and prior is None
     failed, buffer = [], BytesIO()
-    try:
+    with ExitStack() as stack:
+        archives = None
+        if previous is not None:
+            archives = []
+            for path in previous if isinstance(previous, (list, tuple)) else [previous]:
+                try:
+                    archives.append(stack.enter_context(ZipFile(path)))
+                except (OSError, BadZipFile, EOFError, CompressionError) as error:
+                    print(f"Temperature history: unavailable archive ({error})", file=sys.stderr)
         with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
             for region in regions:
                 try:
-                    files = write_region(data, carry / region, today, region, prior, seed)
+                    files = write_region(data, carry / region, today, region, archives)
                 except (OSError, ValueError) as error:
                     print(f"Temperature history ({region}): {error}", file=sys.stderr)
                     failed.append(region)
                     continue
                 for name, raw in files.items():
                     archive.writestr(f"{region}/{name}", raw)
-    finally:
-        if prior is not None:
-            prior.close()
     if len(failed) < len(regions):
         write_atomic(data / "temp-loop" / "carry.zip", buffer.getvalue())
     return failed
@@ -315,7 +324,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--carry", type=Path, required=True)
-    parser.add_argument("--previous", type=Path, help="the last published carry.zip, downloaded by the runner")
+    parser.add_argument("--previous", type=Path, action="append", help="repeat for published carry.zip then cached carry.zip")
     parser.add_argument("--region", action="append", choices=READERS)
     parser.add_argument("--enable", action="store_true")
     args = parser.parse_args()

@@ -227,6 +227,62 @@ class TemperatureLoopTest(unittest.TestCase):
             for row in self.index()["days"]:
                 self.assertTrue(self.day_file(row).exists())
 
+    def test_site_down_once_and_five_consecutive_fresh_builds(self):
+        cache, site = self.data.parent / "cache.zip", self.data.parent / "missing.zip"
+        self.main_maps([frame(i) for i in range(2, 16)])
+        self.baja_map(14)
+        self.run_writer()
+        for i in range(16, 21):
+            shutil.copy(self.out / "carry.zip", cache)
+            shutil.rmtree(self.out)
+            self.main_maps([frame(i)])
+            self.baja_map(i)
+            self.assertEqual(temp_loop.write(self.data, self.carry / str(i), TODAY, previous=[site, cache]), [])
+            self.assertEqual(self.dates(), [frame(n)["day"] for n in range(2, i+1)])
+            self.assertIn(frame(14)["day"], self.dates("baja"))
+
+    def test_two_day_old_cache_supplies_missing_day_but_not_older_correction(self):
+        cache, site = self.data.parent / "cache.zip", self.data.parent / "site.zip"
+        self.main_maps([frame(9), frame(15, clear=50)], built="2026-12-19T00:00Z")
+        self.run_writer()
+        shutil.copy(self.out / "carry.zip", cache)
+        self.main_maps([frame(15, clear=92), frame(19)])
+        temp_loop.write(self.data, self.data.parent / "fresh", TODAY)
+        shutil.copy(self.out / "carry.zip", site)
+        self.main_maps([])
+        for sources in ([site, cache], [cache, site]):
+            temp_loop.write(self.data, self.carry, TODAY, previous=sources)
+            self.assertEqual(self.dates(), [frame(i)["day"] for i in (9, 15, 19)])
+            self.assertEqual(json.loads(self.day_file(self.index()["days"][1]).read_bytes())["clear"], 92)
+
+    def test_broken_newer_day_never_replaced_by_older_cache(self):
+        cache = self.data.parent / "cache.zip"
+        self.main_maps([frame(19, clear=50)], built="2026-12-19T00:00Z")
+        self.run_writer()
+        shutil.copy(self.out / "carry.zip", cache)
+        self.main_maps([frame(19, clear=91)])
+        self.run_writer()
+        bad = self.damaged_archive("main/" + self.index()["days"][0]["file"])
+        self.main_maps([])
+        for sources in ([bad, cache], [cache, bad]):
+            temp_loop.write(self.data, self.carry, TODAY, previous=sources)
+            self.assertEqual(self.dates(), [])
+            self.assertEqual(self.index()['missing'], [frame(19)['day']])
+
+    def test_both_copies_unreadable_warn_and_seed_current_maps(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        self.main_maps([frame(16)])
+        self.run_writer()
+        self.main_maps([frame(20)])
+        bad = self.data.parent / "bad.zip"
+        bad.write_bytes(b"not a zip")
+        warnings = StringIO()
+        with redirect_stderr(warnings):
+            temp_loop.write(self.data, self.carry, TODAY, previous=[bad, bad])
+        self.assertEqual(self.dates(), [frame(20)["day"]])
+        self.assertIn("seeding", warnings.getvalue())
+
     def test_pacific_midnight_and_future_readings(self):
         self.assertEqual(temp_loop.pacific_day(datetime.fromisoformat("2026-12-21T07:59:59+00:00")),
                          date(2026, 12, 20))
