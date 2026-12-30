@@ -46,6 +46,34 @@ async def main():
             return ctx, errs, again, await pg.evaluate(TOLD)
         near = warning("n", SCA, IN, 4, "Update"); far = [warning("f1", SCA, "PZZ655", 5, "Update"), warning("f2", SCA, "PZZ650", 5, "Update")]; gale = warning("g", GALE, OFF, 0.5)
 
+        # A fresh phone must not infer an all-clear from an empty list with no update time.
+        for name, flags in (("undated_empty", {}), ("undated_empty_marked_complete", {"complete": True})):
+            first = reply(**flags)
+            del first["updated"]
+            ctx, errs, again, g = await phone(first)
+            check(name + "_unverified", not g["at"] and not g["names"] and "couldn’t" in g["home"].lower()
+                  and "Incomplete" in g["plan"] and "No answer" not in g["plan"] and not errs, [g, errs])
+            g = await again(reply())
+            check(name + "_dated_answer_settles_it", full(g) and not g["home"] and not errs, [g, errs])
+            await ctx.close()
+
+        # Only identical offshore timelines can share one row. Plan keeps both zone names.
+        def outer_pair(tag, **changes):
+            la = warning("la-" + tag, GALE, "PZZ676", 0.5)
+            south = warning("sd-" + tag, GALE, OFF, 0.5)
+            south["properties"].update(changes)
+            return reply(la, south)
+        ctx, errs, again, g = await phone(outer_pair("same"), "localStorage.setItem('sfc.state', '{\"port\":0}');")
+        check("same_offshore_timeline_once", full(g) and g["home"].count(GALE) == 1 and "Offshore: " + GALE in g["home"]
+              and "Offshore south" not in g["home"] and "Outer waters, Santa Cruz Island" in g["plan"]
+              and "10 to 60 nm off San Diego County" in g["plan"] and not errs, [g, errs])
+        for tag, change in (("different_end", dict(ends=ago(-18))), ("different_start", dict(onset=ago(0.25))),
+                            ("different_certainty", dict(certainty="Possible")), ("different_event", dict(event=STORM))):
+            g = await again(outer_pair(tag, **change))
+            check(tag + "_keeps_both_rows", "Offshore: " + GALE in g["home"]
+                  and "Offshore south: " + change.get("event", GALE) in g["home"] and not errs, [g, errs])
+        await ctx.close()
+
         # A San Diego outer-waters warning alone. Redondo shares the same forecast
         # pair as the four affected ports, but should not pick up this warning.
         for port in (0, 11, 9, 10, 2, 5, 8):
