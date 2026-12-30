@@ -171,7 +171,7 @@ body.tray-open #legend:not(.mini) { padding: 1px 9px 4px; overflow: hidden; } bo
 #readout.brief .pos { flex-wrap: wrap; gap: 0 9px; padding-right: 40px; }
 #readout.brief .pos .x { position: absolute; right: -8px; top: 0; }
 #rdNums .nm { display: flex; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; margin-top: 5px; font-size: 13px; color: var(--sub); line-height: 1.25; }
-#rdNums .nm b { display: block; font-size: 21px; line-height: 1.2; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; } #rdNums .nm small { font-size: 14px; font-weight: 600; }
+#rdNums .nm b { display: block; font-size: 21px; line-height: 1.2; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; } #rdNums .nm small { font-size: 14px; font-weight: 600; } #rdNums .nm b.cloud { font-size: 16px; line-height: 25px; } #rdNums .nm i { font-style: normal; }
 #rdWhen { font-size: 12.5px; color: var(--sub); line-height: 1.3; margin: 2px 0 8px; }
 #rdWhen .wn { display: none; }
 #readout .row .btn { min-height: 44px; } #readout.brief .row .btn { white-space: nowrap; }
@@ -188,7 +188,7 @@ body.tray-open #legend:not(.mini) { padding: 1px 9px 4px; overflow: hidden; } bo
 }
 @media (max-width: 359px), (max-height: 600px) { body.spot-open #views { display: none; } }
 @media (max-width: 359px), (max-height: 600px) and (max-width: 899px) { #readout { max-height: calc(100vh - 132px - var(--safe-t) - var(--low)); max-height: calc(100dvh - 132px - var(--safe-t) - var(--low)); } }   /* the map views are hidden here: the top label and a strip of map stay above it */
-@media (max-width: 359px), (max-height: 600px) { #rdNums .nm { font-size: 12px; column-gap: 5px; letter-spacing: -.35px; } #rdNums .nm b { font-size: 18px; } #rdNums .nm small { font-size: 12.5px; } }   /* three across, also with two-digit seas */
+@media (max-width: 359px), (max-height: 600px) { #rdNums .nm { font-size: 12px; column-gap: 5px; letter-spacing: -.35px; } #rdNums .nm b { font-size: 18px; } #rdNums .nm small { font-size: 12.5px; } #rdNums .nm b.cloud { width: 62px; font-size: 14.5px; line-height: 15px; white-space: normal; } #rdNums .nm .wtr { display: none; } }   /* three across, also with two-digit seas */
 @media (max-width: 359px), (max-height: 480px) { #readout.brief .rdname .at { font-size: 14.8px; } }   /* the position stays on one line, clear of the depth */
 @media (max-width: 359px) { #readout { padding-top: 2px; padding-bottom: 5px; } #readout .pos { top: -2px; margin-top: -2px; padding-top: 2px; } #readout.brief .btn { padding: 0 14px; } #rdWhen .ws { display: none; } #rdWhen .wn { display: inline !important; } }
 @media (max-height: 600px) and (min-width: 500px) and (max-width: 899px) {   /* a phone on its side: the panel stands beside the map, not across it */
@@ -880,7 +880,8 @@ html[data-sd="nv"] .baitboat { filter: url(#sdnv); }
 #landCard .mut, #landBox .mut { color: var(--sub); }
 /* v0.7: the satellite view's blend, the folding legend, quick tips */
 #legend .legtog { font-size: 11px; color: var(--sub); margin-top: 2px; font-weight: 600; }
-#legend.mini > :not(.keystrip):not(.dnote) { display: none; }
+#legend.mini > :not(.keystrip):not(.dnote):not(.cld) { display: none; }   /* (cloud on a single pass is always named) */
+#legend .lt .nb { white-space: nowrap; } #legend .lg.cld i { border-color: #6b7580; background: repeating-linear-gradient(135deg, #969a9f 0 3px, #ecf0f5 3px 7px); }
 #legend .lg.cur b.hollow { color: var(--ink); }
 @media (max-width: 359px) { html[data-sd][data-sd][data-sd] body #toast { max-width: calc(100vw - 16px); padding-left: 9px; padding-right: 9px; } }   /* the smallest phones: a line less over what is behind it */
 #toast { pointer-events: none; }   /* a note never blocks the buttons under it */
@@ -1344,12 +1345,12 @@ body.spot-open #hud { display: none; }
 #wbShelf h6 { margin: 0; font-size: 12px; line-height: 15px; font-weight: 700; } #wbShelf p { margin: 0; font-size: 12.5px; line-height: 1.3; }
 #wbShelf .days { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; } #wbShelf .hr { display: grid; grid-template-columns: 56px 1fr 56px; gap: 5px; align-items: center; text-align: center; font-size: 16px; font-weight: 700; }
 #wbShelf button { height: 48px; padding: 0; display: grid; place-content: center; justify-items: center; line-height: 16px; border: 1.5px solid var(--ink); border-radius: 7px; background: var(--panel); color: var(--ink); font-size: 14.5px; font-weight: 700; white-space: nowrap; } #wbShelf small { font-size: 12px; font-weight: 600; }
-#wbShelf .fu button { border-style: dashed; } #wbShelf button.on { background: #d89a35; color: #0b1218; border-style: solid; } #wbShelf .hr button { font-size: 24px; } #wbShelf .hr button:disabled { opacity: .35; }
-@media (max-width: 359px) { #hud { padding-top: 2px; padding-bottom: 2px; } #hud .d { font-size: 14px; line-height: 16px; } #hud .s, #hud .m { font-size: 11.5px; line-height: 14px; } .wbon { min-width: 52px; } #waterBtns { gap: 5px; } #btnFc { padding: 0 6px; } #btnFc b { font-size: 13px; } #btnFc span { font-size: 12px; } #fcNow { min-width: 44px; padding: 0 5px; } #fcRow button { padding: 0 6px; } }
+#wbShelf .days.four { grid-template-columns: repeat(4, 1fr); } #wbShelf .four [data-day=pass] small { letter-spacing: -.3px; } #wbShelf .fu button { border-style: dashed; } #wbShelf button.on { background: #d89a35; color: #0b1218; border-style: solid; } #wbShelf .hr button { font-size: 24px; } #wbShelf .hr button:disabled { opacity: .35; }
+@media (max-width: 359px) { #hud { padding-top: 2px; padding-bottom: 2px; } #hud .d { font-size: 14px; line-height: 16px; } #hud .s, #hud .m { font-size: 11.5px; line-height: 14px; } .wbon { min-width: 52px; } #waterBtns { gap: 5px; } #btnFc { padding: 0 6px; } #btnFc b { font-size: 13px; } #btnFc span { font-size: 12px; } #fcNow { min-width: 44px; padding: 0 5px; } #fcRow button { padding: 0 6px; } #wbT.pass .wbday em, #btnFc.pass span { letter-spacing: -.4px; word-spacing: -1px; } #wbShelf .four [data-day=pass] small { font-size: 11.5px; letter-spacing: -.55px; word-spacing: -1px; } }
 @media (max-height: 480px) {   /* a phone on its side: a lower label, the key beside the views, the shelf in one row with its hour beside the buttons */
   #top { padding-top: calc(2px + var(--safe-t)); } #legend.mini .dnote { margin: 3px -8px -3px; padding: 2px 8px; } #views { min-width: 0; max-width: 100%; display: flex; } #modes { flex: none; width: 204px; padding-bottom: 1px; } #legend, #legend:not(.mini) { width: 172px; min-width: 0; } #legend:has(.dnote), #legend:not(.mini):has(.dnote) { width: max-content; min-width: 172px; max-width: 220px; } #legend.mini { padding: 3px 8px; } .keystrip { flex-wrap: wrap; row-gap: 2px; } .keystrip b { flex: 1 0 calc(100% - 20px); } .keystrip u { order: -1; margin-left: auto; } .keystrip b { order: -2; flex-basis: calc(100% - 24px); } #tipStrip { width: min(420px, calc(100vw - 90px)); }
   #lowLeft { bottom: calc(var(--low) + 6px); display: grid; grid-template-columns: auto 1fr; justify-items: start; align-items: end; gap: 4px 10px; } #wbShelf { grid-column: 1 / -1; } #waterBtns { width: auto; order: 1; grid-column: 1; } #fcRow { order: 2; grid-column: 2; } #difDays { grid-column: 2; padding: 0 5px; font-size: 12.4px; letter-spacing: -.3px; }
-  #wbShelf { width: auto; max-width: none; grid-template-columns: auto auto; column-gap: 8px; } #wbShelf h6 { grid-row: 1; } #wbShelf .days { grid-row: 2; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 56px; } #wbShelf p { grid-column: 1 / -1; }
+  #wbShelf { width: auto; max-width: none; grid-template-columns: auto auto; column-gap: 8px; } #wbShelf h6 { grid-row: 1; } #wbShelf .days, #wbShelf .days.four { grid-row: 2; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 56px; } #wbShelf .days.four { grid-template-columns: 56px 56px 56px; grid-auto-columns: 66px; } #wbShelf p { grid-column: 1 / -1; }
   #wbShelf .hr { grid-column: 1 / -1; }
   @media (max-height: 360px) { #wbShelf .hr { position: absolute; left: 236px; bottom: 0; width: 180px; height: 48px; grid-template-columns: 48px 1fr 48px; outline: 2px solid var(--wc-edge, var(--ink)); outline-offset: -2px; border-radius: 9px; background: var(--panel); } #wbShelf .hr button { height: 48px; border: 0; box-shadow: none !important; } #lowLeft:has(.hr) #fcRow:has([aria-expanded=true]) { visibility: hidden; } }   /* no room for a third row: the hours take the day buttons' place while a day is picked */
   body.navigating #wbShelf .hr { position: absolute; left: 236px; bottom: 0; width: 180px; height: 48px; grid-template-columns: 48px 1fr 48px; outline: 2px solid var(--wc-edge, var(--ink)); outline-offset: -2px; border-radius: 9px; background: var(--panel); } body.navigating #wbShelf .hr button { height: 48px; border: 0; box-shadow: none !important; } body.navigating #lowLeft:has(.hr) #fcRow:has([aria-expanded=true]) { visibility: hidden; }   /* nor under Go To's small panel */
@@ -1396,6 +1397,7 @@ body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 
 @media (max-height: 480px) and (max-width: 899px) { body.routing.spot-open #readout { bottom: var(--low); max-height: calc(100vh - 68px - var(--low) - var(--safe-t)); } body.navigating.routing.spot-open #readout:not(.dp) { max-height: calc(100vh - var(--tb, 57px) - 46px - var(--low)); } body.routing.spot-open #routebar { left: calc(338px + var(--safe-l)); right: calc(8px + var(--safe-r)); margin: 0; } }
 /* temperature over the Chart: the colors lie on it like ink, over a gray chart, so its lines and numbers show and the key stays true */
 .leaflet-pane.under img { filter: grayscale(1); }
+@media (max-height: 340px) { #wbShelf h6:has(+ .four), #lowLeft:has(#wbShelf[data-of=temps]:not([hidden]) .four) :is(#difDays, #scaleNm) { display: none; } }   /* the smallest phone on its side: four days clear the key and the views */
 
 /* Tap a fish and it's saved (Kyle, Dec 23): big buttons two across, the rest of the form behind Add details first */
 #lfHint { margin: 14px 0 8px; font-size: 17px; font-weight: 700; line-height: 1.3; } #lfHint[hidden], #lfMore[hidden], #lfSpH[hidden] { display: none; }
