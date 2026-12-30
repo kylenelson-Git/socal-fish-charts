@@ -15,7 +15,8 @@ app = (ROOT / "web/app.js").read_text()
 home = (ROOT / "web/home.js").read_text()
 # esbuild removes indentation and optional semicolons. The Home bridge is the
 # one where the S getter immediately precedes SP.
-loader = section(app, "let NOW", "function qcLine(")
+# Timestamp parsing in the loader also uses the app's calendar check.
+loader = section(app, "function validReportDay(", "function knownBy(") + "\n" + section(app, "let NOW", "function qcLine(")
 sp = app.index("get SP()")
 bridge = app[app.rindex("get S()", 0, sp):app.index("get SST()", sp)]
 cells = section(home, "  const OLD_H = ", "  // Try again,")
