@@ -289,6 +289,7 @@ window.sfcLogPage = (A, H, K) => {
   let view = 'list', listY = 0, detailId = null;
   const VIEWS = { detail: '#hlogDetail', io: '#hlogIO', pat: '#hlogPat', spots: '#hlogSpots' };
   function setView(v, id) {
+    leaveRecent();
     if (view === 'list' && v !== 'list') listY = el.scrollTop;
     view = v; el.dataset.view = v; if (v === 'detail') detailId = id;
     const sub = v === 'detail' || v === 'io';
@@ -510,13 +511,103 @@ window.sfcLogPage = (A, H, K) => {
 
   // ---------- slice 5: My spots, with Spot match moved here (Kyle Dec 12) ----------
   let spotQ = '', smSeq = 0, smRows = [], spMs = [];   // spMs: the spots as listed, so a tap opens the one it shows
+  // My spots owns the view. The caller owns retention, writes and confirmation.
+  const hasRecent = typeof A.recentItems === 'function' && typeof A.bringBack === 'function' && typeof A.purgeRecent === 'function';
+  let recentOpen = false, recentBusy = false;
+  // Another window can permanently remove a recovery copy without touching
+  // any active list. Refresh this view even if no marks change notification fires.
+  if (hasRecent) {
+    let pending = false;
+    const refreshRecent = guard(() => {
+      pending = false;
+      if (mode !== 'page' || view !== 'spots' || recentBusy) return;
+      const onButton = document.activeElement?.id === 'hlogRecentButton';
+      const focused = $('#hlogRecent')?.contains(document.activeElement);
+      drawSpots();
+      if (focused) $('#hlRecentTitle')?.focus({ preventScroll: true });
+      else if (onButton) $('#hlogRecentButton')?.focus({ preventScroll: true });
+    });
+    window.addEventListener('storage', e => {
+      if (pending || mode !== 'page' || view !== 'spots' ||
+          (e.key !== null && !e.key.startsWith('sfc.recent.'))) return;
+      pending = true;
+      requestAnimationFrame(refreshRecent);
+    });
+    window.addEventListener('pageshow', refreshRecent);
+  }
+  function leaveRecent() {
+    if (!hasRecent) return;
+    clearTimeout(spT);
+    recentOpen = false;
+    $('#hlogRecent')?.remove();
+    $('#hlogRecentButton')?.remove();
+  }
+  function drawRecent(box, items) {
+    const labels = { spot: 'Spot', route: 'Route', track: 'Track', catch: 'Catch' };
+    const targets = items.map(({ kind, id, token }) => ({ kind, id, token }));
+    const rows = items.map((item, i) => {
+      const kind = item.kind === 'catch' && item.photo ? 'Catch with photo' : labels[item.kind];
+      const days = item.days === 1 ? '1 day left' : esc(String(item.days)) + ' days left';
+      return `<div class="hlspot" role="listitem"><span class="hlspi" aria-hidden="true">${svg(IC.pin, 22)}</span>
+        <span class="hlt" id="hlRecent-${i}"><b>${esc(item.name)}</b> <small>${esc(kind)} · ${days}</small></span>
+        <button type="button" class="hlogbtn" aria-describedby="hlRecent-${i}" data-bring="${i}">Bring back</button></div>`;
+    }).join('');
+    box.innerHTML = `<section id="hlogRecent" aria-labelledby="hlRecentTitle">
+      <h3 class="hlsec" id="hlRecentTitle" tabindex="-1">Recently deleted</h3>
+      <p class="hlogsub">Normally kept on this phone for 30 days. If space runs out, a new save may remove the oldest items sooner.</p>
+      ${rows ? `<div role="list">${rows}</div>
+        <button type="button" class="hlogbtn wide" data-purge>Delete these for good now</button>
+        <p class="hlognote">This asks first too. Nothing here is on the map, in Trip Plan or in anything you share.</p>`
+        : '<p class="hlognone" role="status">Nothing recently deleted.</p>'}
+      <p class="hlogmsg" role="status" hidden></p></section>`;
+    const section = $('#hlogRecent'), purge = section.querySelector('[data-purge]');
+    if (purge) purge.style.color = purge.style.borderColor = 'var(--pg-accent)';
+    // Bind to the displayed snapshot, even if another window changes the order.
+    section.onclick = guard(ev => {
+      const b = ev.target.closest('button');
+      if (!b || recentBusy || !section.isConnected || LG.hidden || LG.failed) return;
+      if (b === purge) runRecent(() => A.purgeRecent(targets));
+      else {
+        const { kind, id, token } = targets[Number(b.dataset.bring)];
+        runRecent(() => A.bringBack(kind, id, token));
+      }
+    });
+  }
+  async function runRecent(action) {
+    recentBusy = true;
+    let failed = false;
+    try { await action(); } catch { failed = true; }
+    finally { recentBusy = false; }
+    if (!failed) recentOpen = false;
+    if (mode !== 'page' || view !== 'spots') return;
+    const focused = $('#hlogSpots').contains(document.activeElement);
+    drawSpots();
+    const section = $('#hlogRecent');
+    if (!section) return;
+    if (failed) {
+      const msg = section.querySelector('[role="status"].hlogmsg');
+      msg.textContent = 'Couldn’t finish that change. Please try again.';
+      msg.hidden = false;
+    }
+    if (focused || document.activeElement === document.body) $('#hlRecentTitle').focus();
+  }
   function drawSpots() {
-    const box = $('#hlogSpots'); if (blocked(box)) return;
+    const box = $('#hlogSpots');
+    if (blocked(box)) {
+      if (hasRecent && LG.hidden) {
+        recentOpen = false;
+        box.querySelector('.hlogmsg').append(' Hide my stuff also hides Recently deleted and its count.');
+      }
+      return;
+    }
+    const items = hasRecent ? A.recentItems() : [];
+    if (recentOpen) { drawRecent(box, items); return; }
+    const recentButton = hasRecent ? `<button type="button" id="hlogRecentButton" class="hlogbtn wide" data-sa="recent">Recently deleted (${items.length})</button>` : '';
     const ms = LG.marks || [], es = (LG.catches || []).filter(e => !e.obs), R = LG.SPOT_R || 0.35;
     const acts = `<div class="hlspacts"><button type="button" class="hlogcta" data-sa="save">${svg(IC.pin, 22)}<span>Save a spot</span></button><button type="button" class="hlogbtn" data-sa="add">${svg(IC.download, 20)}<span>Add spots</span></button></div>`;
     if (!ms.length) {
       box.innerHTML = `<div class="hlogcard"><div><h2>No spots saved yet</h2><p>Save a spot where you are, or add spots from Navionics, a chartplotter file or a screenshot.${OTHER ? '' : ' They stay on this phone.'}</p>${acts}</div></div>
-        <button type="button" class="hlogbtn wide" data-sa="more">Routes, tracks and more</button>`;
+        <button type="button" class="hlogbtn wide" data-sa="more">Routes, tracks and more</button>${recentButton}`;
       return;
     }
     spMs = [...ms]; const stat = ms.map((m, i) => ({ m, i, n: 0, last: '' }));
@@ -532,13 +623,14 @@ window.sfcLogPage = (A, H, K) => {
     const keep = document.activeElement && document.activeElement.id === 'hlogSpQ';
     box.innerHTML = `${acts}${ms.length > 8 ? `<label class="hlogq">${svg(IC.search, 20)}<input id="hlogSpQ" type="search" autocomplete="off" enterkeyhint="search" placeholder="Search your ${ms.length} spots" aria-label="Search your spots" value="${esc(spotQ)}"></label>` : ''}
       <h3 class="hlsec">Sorted by last catch</h3><div class="hlspots">${rows}</div>
-      <button type="button" class="hlogbtn wide" data-sa="more">Routes, tracks and more</button>
+      <button type="button" class="hlogbtn wide" data-sa="more">Routes, tracks and more</button>${recentButton}
       <section id="hlogSm" class="hlsm" aria-label="Spot match"><h3 class="hlsec">Spot match</h3><p class="hlogsub">Working out your spots against right now…</p></section>
       <p class="hlognote">${OTHER ? '' : 'Saved only on this phone. '}Nobody else can see your spots unless you share them.</p>`;
     if (keep) { const i = $('#hlogSpQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
     drawSm();
   }
   function drawSm() {
+    if (recentOpen) return;
     const my = ++smSeq;
     Promise.resolve(LG.spotMatch ? LG.spotMatch(null) : null).then(guard(r => {
       const box = $('#hlogSm'); if (my !== smSeq || !box || view !== 'spots') return;
@@ -555,6 +647,16 @@ window.sfcLogPage = (A, H, K) => {
   $('#hlogSpots').addEventListener('input', guard(ev => { if (ev.target.id !== 'hlogSpQ') return; spotQ = ev.target.value; clearTimeout(spT); spT = setTimeout(guard(() => drawSpots()), 150); }));
   $('#hlogSpots').onclick = guard(ev => {
     const b = ev.target.closest('[data-sa], [data-go], [data-smshow], [data-smnone]'); if (!b) return; const d = b.dataset;
+    if (d.sa === 'recent' && hasRecent) {
+      if (LG.hidden || LG.failed) { drawSpots(); return; }
+      clearTimeout(spT);
+      smSeq++;
+      recentOpen = true;
+      drawSpots();
+      el.scrollTop = 0;
+      $('#hlRecentTitle')?.focus({ preventScroll: true });
+      return;
+    }
     if (d.sa === 'save') { H.go('map'); setTimeout(guard(() => LG.saveSpot()), 60); }
     else if (d.sa === 'add') LG.addSpots();
     else if (d.sa === 'more') { want = 'spots'; tab('marks'); }   // the old panel: routes, tracks, hide, rename and delete
@@ -609,6 +711,7 @@ window.sfcLogPage = (A, H, K) => {
     const w = want || (inPanel ? (asked === 'marks' ? 'spots' : 'patterns') : null) || (from !== 'log' && asked === 'marks' ? 'spots' : null) || (from === 'settings' ? lastPanel : null); want = null; asked = null;   // (back from Settings: where it was opened)
     if (w === 'patterns' || w === 'spots') {
       lastPanel = w;   // the old panel over the map, as Plan's Spots
+      leaveRecent();
       el.hidden = true; K.setUnder(false); K.showBar(false); mode = 'panel'; setSheet('full');
       if (w === 'patterns') setTimeout(() => { const p = $('#logPatterns'); if (p && p.offsetParent) p.scrollIntoView({ block: 'start' }); }, 80);
       return true;
@@ -630,7 +733,7 @@ window.sfcLogPage = (A, H, K) => {
     } else if (!was) { el.scrollTop = 0; if (from && from !== 'log') $('#hlogTitle').focus({ preventScroll: true }); }
     return true;
   }
-  function hide() { if (!el.hidden) { el.hidden = true; K.setUnder(false); } mode = null; smSeq++; }
+  function hide() { leaveRecent(); if (!el.hidden) { el.hidden = true; K.setUnder(false); } mode = null; smSeq++; }
   if (window.sfcT) window.sfcT.logpage = { SLACK_MIN, MIN_FISH, MIN_TRIPS, CLEAR, SW, get view() { return view; }, stage, get drawMs() { return Math.round(drawMs * 10) / 10; }, get mode() { return mode; } };
   // the Settings page's link to Backup (pages.js, Dec 14): Bring in, save out, as Backup opens it (a step the back gesture undoes); only with that screen on
   const openIO = SW.logIO ? guard(() => { if (mode === 'page') openSub('io'); }) : undefined;
