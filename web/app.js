@@ -7932,14 +7932,14 @@ function fcCompare(was, is, kept, at) {   // was, is: fcHours of the plan's fore
 }
 function planNews(P) {   // what's newer and rougher than the plan, or null. Reads only what's on the phone. Each stop's own is kept with it (sp.news), the harbor's in P.fresh.news
   const F = P.fresh, now = Date.now(), r = Math.round, mapAt = W ? Date.parse(W.built) || 0 : 0, at = t => laDay(new Date(t)) === P.dayStr ? fmtClock.format(t) : fmtStamp.format(t);
-  const look = (src, q, kept, bay) => { const n = F.judge(q, now, bay); return n && n.of.hi != null ? { wx: n.wx, ...fcCompare(F.judge(src, now, bay)?.of, n.of, kept, at) } : null; };   // null: a forecast with no wind for these hours isn't a newer one
+  const look = (src, q, kept, bay) => { const n = F.judge(q, now, bay); return n && n.of.hi != null ? { wx: n.wx, readAt: q.readAt ?? q.at, ...fcCompare(F.judge(src, now, bay)?.of, n.of, kept, at) } : null; };   // null: a forecast with no wind for these hours isn't a newer one
   if (now < F.end) {   // (after the plan's last hour, what was known by then stays)
     const p = harborPoint(3, P.port), f = p ? fcSaved(`fc.${p.lat},${p.lng}`) : null, fAt = f ? f.made || f.at : 0, kept = F.news && F.news.what;
     let n = fAt > F.fcAt && fAt > (F.at || 0) ? look(F.src, f, kept) : null, nAt = fAt;
     if (mapAt > F.mapAt && mapAt > (F.at || 0) && !(n && (n.what || n.all))) {   // no newer whole forecast for the harbor: the wind map's, against what the map itself said there
       const q = wxAsForecast(p), m = look(F.map0 || F.src, q, kept); if (m && (m.what || !n)) { n = m; nAt = mapAt; if (!m.what && m.all && F.map0) m.all = !(look(F.src, q)?.what); }
     }
-    if (n) { const made = nAt === fAt ? fcMade(f) : fcTime(nAt); F.news = n.what ? { wx: n.wx, at: nAt, made, what: n.what } : null; if (!n.what && n.all && F.wx?.cls !== 'rough') { F.okAt = nAt; F.okMade = made; } }   // okAt: a newer one that says no worse, so the plan is as old as that one (refreshPlanWarnings)
+    if (n) { const made = nAt === fAt ? fcMade(f) : fcTime(nAt); F.news = n.what ? { wx: n.wx, readAt: n.readAt, at: nAt, made, what: n.what } : null; if (!n.what && n.all && F.wx?.cls !== 'rough') { F.okAt = nAt; F.okMade = made; } }   // okAt: a newer one that says no worse, so the plan is as old as that one (refreshPlanWarnings)
     for (const sp of P.spots) {
       if (!(mapAt > F.mapAt) || (planFix && planFix.wx)) continue;
       const m = look(sp.src0, wxAsForecast(sp.ll), sp.news && sp.news.what, sp.inBay); if (!m) continue;
@@ -8609,6 +8609,9 @@ function planPaper() {
     if (P.season) paper.rules.push(P.season.txt);
     return paper;
   }
+  const source = P.fresh.news || P.fresh.src;
+  const read = fcTime(source?.readAt ?? source?.at);
+  if (paper.weather && read && read <= now) paper.forecastRead = 'Forecast read '+fmtStamp.format(read)+' PT';
   const places = [...root.querySelectorAll('.planspots > li')];
   if (places.length !== P.spots.length) return null;
   paper.cautions = [...new Set([...lines('.planseason, .planverdict.rough:not(.planlead):not(.planmore)'),
@@ -8711,7 +8714,9 @@ function tripSheet(p) {
   text('/ '+p.fish,speciesX,67,30,false,778-speciesX);
   let y=121;
   text(p.headline,54,y,19,true,706); y+=24;
-  const body=[...p.bulletin,...p.cautions].filter(Boolean).map(t=>t.replace(/^⚠️?\s*/,''));
+  // The plan can repeat a bulletin verbatim in its cautions. Print that text once.
+  const body=new Set([...p.bulletin,...p.cautions].filter(Boolean).map(t=>t.replace(/^⚠️?\s*/,'')));
+  const compact=p.warnings.length>=3;
   for (const note of body) {
     for (const line of rows(note,706,14)) { text(line,54,y,14,false,706); y+=17; }
   }
@@ -8725,9 +8730,9 @@ function tripSheet(p) {
   const side=[['DAYLIGHT & TIMES',true],...p.times.map(t=>[t]),['WIND & SEAS',true],
     ...weather.flatMap(t=>rows(t,249,15).map(line=>[line])),
     ...windows.map(window => [window.replace(/, [A-Z][a-z]+ \d+, /g,', ').replace(/ to \w+, /,' to ').replace(/ PT\.$/,'')]),
-    ['Read time unavailable'],[tide?tide[1].toUpperCase()+' TIDES':'TIDES',true],
-    ...(tide?tide[2].split(' · ').map(t=>[t[0].toUpperCase()+t.slice(1)]):[]),['Read time unavailable']];
-  const height=Math.max(351,side.length*19+37);
+    ...rows(p.forecastRead || 'Read time unavailable',249,15).map(line=>[line]),[tide?tide[1].toUpperCase()+' TIDES':'TIDES',true],
+    ...(tide?tide[2].split(' · ').map(t=>[t[0].toUpperCase()+t.slice(1)]):[]),[tide?'Predicted tides':'Read time unavailable']];
+  const height=compact ? side.length*19+24 : Math.max(351,side.length*19+37);
   paperMap(c,p,38,y,465,height);
   // Keep the complete area description near the chart without painting over
   // a stop. The bulletin above stays legible at its normal size.
@@ -8755,7 +8760,7 @@ function tripSheet(p) {
   })];
   for (const [i,row] of entries.entries()) {
     row.forEach((t,j)=>text(t,[45,83,526,664][j],y+6,15,!i||!j,[32,430,130,110][j]));
-    y+=27; rule(y);
+    y+=compact?24:27; rule(y);
   }
   y+=10;
   const sources=p.sources.map(t=>t.split('Made on your phone')[0]);
@@ -10228,7 +10233,10 @@ function wxAsForecast(ll, from = -Infinity, to = Infinity) {   // the plan's fal
   for (let i = 0; i < W.t.length; i++) { const dur = (W.T[i + 1] || W.T[i] + 108e5) - W.T[i], at = W.T[i]; if (at + dur <= from || at >= to && W.T[i - 1] >= to) continue; const p = wxPoint(ll, i); if (!p) continue;
     wind.push([at, dur, p.kt * 1.852]); dir.push([at, dur, p.dir]); if (p.gust != null) gust.push([at, dur, p.gust * 1.852]);
     if (p.seas != null) wave.push([at, dur, p.seas / 3.28084]); if (p.per != null) per.push([at, dur, p.per]); }
-  return wind.length ? { wind, wave, gust, dir, per } : null;
+  // Keep the file times with the actual forecast, even if a newer map loads before printing.
+  const read = [W.built, W.wbuilt].filter(t => typeof t === 'string' && /^\d{4}-\d\d-\d\dT/.test(t))
+    .map(t => fcTime(Date.parse(t))).filter(Boolean);
+  return wind.length ? { wind, wave, gust, dir, per, readAt: read.length ? Math.min(...read) : 0 } : null;
 }
 
 // ---------- live bait at the bait barges (data/bait.json: Everingham Bros. Bait Co.'s report, read every 2 hours) ----------
