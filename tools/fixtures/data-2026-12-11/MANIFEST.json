@@ -49,8 +49,8 @@
    "sha256": "193a25624a9fe336e7011f30eb1b11e85b17faca77c47955a9978c4b10d89fca"
   },
   "grounds.json": {
-   "bytes": 8067,
-   "sha256": "e328e68d3b6a66b72ffed25ce6ac5d41d4480b8537231d7190e16826b53c4ee7"
+   "bytes": 4251,
+   "sha256": "2ac2de971e00cab0069ce0b056e771cbb010fbe3e9fcd41b77c2711f6d575159"
   },
   "history.json": {
    "bytes": 2433777,
@@ -61,8 +61,8 @@
    "sha256": "6c4814e5f3bc41eed169fc94f7dd44732804250965b9bace5e7a37db099fe820"
   },
   "landings.json": {
-   "bytes": 9732,
-   "sha256": "4e5535379ec2eafc4bd5a36fe30f4a5ac1a0fa1c2fc23a725f231df5b1be2401"
+   "bytes": 9215,
+   "sha256": "923e82d746e9494db58d0e41dc4ff7e1b848261759a156b055c74aeb0cf07eb8"
   },
   "mpa.json": {
    "bytes": 73307,
@@ -82,8 +82,8 @@
    "note": "Added Dec 11, 2026 with v0.25.0, replaced the same evening with v0.26.0's and v0.26.1's (outfall positions): the committed web/data/pipes.json (pipeline/static_layers.py pipes), not from the 21:41 UTC capture"
   },
   "places.json": {
-   "bytes": 4304,
-   "sha256": "d477ac3c0204aeccbdf7daaea207bc0fc67aaa7af70e177977f77dba76b5b868"
+   "bytes": 4296,
+   "sha256": "caece8d154c1b442abe211d7921937aa5cca077e9e750d8e2e7670a137f175bf"
   },
   "rock.json": {
    "bytes": 82767,

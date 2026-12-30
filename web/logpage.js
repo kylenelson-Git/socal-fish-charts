@@ -121,8 +121,23 @@ window.sfcLogPage = (A, H, K) => {
   }
   function tripCond(es) {   // only what was saved: a missing reading is left out, never filled in
     const out = [], c = es.map(e => e.cond).filter(Boolean);
-    const w = c.filter(x => x.sst && typeof x.sst.f === 'number' && isFinite(x.sst.f)), f = w.map(x => x.sst.f), about = w.some(x => x.sst.src === 'mur');   // about: filled in from the satellite map, whole degrees
-    if (f.length) { const lo = Math.min(...f), hi = Math.max(...f); if (about) out.push(`Water about ${Math.round(lo) === Math.round(hi) ? '' : Math.round(lo) + '–'}${Math.round(hi)}°F`); else out.push(`Water ${hi - lo >= 0.05 ? `${lo.toFixed(1)}–${hi.toFixed(1)}` : lo.toFixed(1)}°F`); }
+    // Keep each range with its own chart, even when a trip spans a chart update.
+    const water = new Map();
+    for (const e of es) {
+      const s = e.cond && e.cond.sst;
+      if (!s || !Number.isFinite(s.f)) continue;
+      const note = LG.sstChart(e.cond, Date.parse(e.t));
+      const key = note && s.src === 'mur' ? 'about' + note : note;
+      if (!water.has(key)) water.set(key, { note, lo: s.f, hi: s.f, about: false });
+      const g = water.get(key);
+      g.lo = Math.min(g.lo, s.f); g.hi = Math.max(g.hi, s.f);
+      if (s.src === 'mur') g.about = true;
+    }
+    for (const { lo, hi, about, note } of water.values()) {
+      const range = about ? `about ${Math.round(lo) === Math.round(hi) ? '' : Math.round(lo) + '–'}${Math.round(hi)}`
+        : hi - lo >= 0.05 ? `${lo.toFixed(1)}–${hi.toFixed(1)}` : lo.toFixed(1);
+      out.push(`Water ${range}°F${note}`);
+    }
     const tw = [...new Set(es.filter(e => e.cond && e.cond.tide).map(e => STAGE_WORD[stage(e.cond.tide, e.t)]))];
     if (tw.length) out.push(`${tw.join(' and ')} tide`);
     const m = c.find(x => x.moon && x.moon.name);
@@ -513,7 +528,7 @@ window.sfcLogPage = (A, H, K) => {
     const q = spotQ.trim().toLowerCase(), shown = q ? stat.filter(x => String(x.m.name || '').toLowerCase().includes(q)) : stat;
     const rows = shown.map(x => { const nm = esc(x.m.name || 'Spot'), saved = Date.parse(x.m.t);
       return `<div class="hlspot"><span class="hlspi" aria-hidden="true">${svg(IC.pin, 22)}</span><span class="hlt"><b>${nm}</b><small>${x.n ? `${x.n} fish · last ${esc(fMonth(x.last))}` : `No catches yet${isFinite(saved) ? ` · saved ${esc(fMonth(saved))}` : ''}`}</small></span>
-        <button type="button" class="hlogbtn" data-go="${x.i}" aria-label="Show ${nm} on the map">Go</button></div>`; }).join('') || '<p class="hlognone">No spot has that name.</p>';
+        <button type="button" class="hlogbtn" data-go="${x.i}" aria-label="Show ${nm} on the map">Map</button></div>`; }).join('') || '<p class="hlognone">No spot has that name.</p>';
     const keep = document.activeElement && document.activeElement.id === 'hlogSpQ';
     box.innerHTML = `${acts}${ms.length > 8 ? `<label class="hlogq">${svg(IC.search, 20)}<input id="hlogSpQ" type="search" autocomplete="off" enterkeyhint="search" placeholder="Search your ${ms.length} spots" aria-label="Search your spots" value="${esc(spotQ)}"></label>` : ''}
       <h3 class="hlsec">Sorted by last catch</h3><div class="hlspots">${rows}</div>

@@ -378,6 +378,10 @@ body.hbarup #hpage { padding-bottom: calc(92px + var(--safe-b, 0px)); }   /* the
 .hpgbtn svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .hpgtabs { display: flex; gap: 0; margin: 12px auto 14px; padding: 4px; background: var(--pg-panel); border: 1px solid var(--pg-line); }
 .hpgtabs button { flex: 1 1 0; min-height: 48px; padding: 0 4px; border: 0; background: none; color: var(--pg-ink); font: 700 16px/1 var(--pg-head); letter-spacing: .06em; text-transform: uppercase; cursor: pointer; white-space: nowrap; }
+.hpgtabs { container-type: inline-size; }
+@container (width < 10lh) {
+  .hpgtabs button { white-space: normal; line-height: 1.15; padding-block: 4px; }
+}
 .hpgtabs button.on { background: var(--pg-accent); color: var(--pg-on-accent); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
 @media (max-width: 360px) { .hpgtabs button { font-size: 14px; letter-spacing: .03em; } #hpgTitle { font-size: 30px; } }
 

@@ -35,6 +35,10 @@ only this pipeline reads the count sites. Any later app must read that file too 
 
 ## What "off" does
 
+**`KEEP_LAST` in `landings.py` is False: "off" shows no counts at all.** An empty file marked paused goes out, no request is made to anyone, and the
+copy kept in the actions cache is removed. The app then shows no counts on the map, says "Fish counts are paused" in Plan, and makes Trip Plans
+without counts. What follows is how "off" works with `KEEP_LAST = True`.
+
 - `landings.py` makes no request to either site (not even robots.txt), including `--probe`.
 - It takes the last published `landings.json` from our live site and publishes it again unchanged (same counts, same dates,
   same `built` time), with `"paused": true` added. Our own site is tried three

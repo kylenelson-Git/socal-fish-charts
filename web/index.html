@@ -181,10 +181,13 @@
 <section id="credCard" role="dialog" aria-label="Map credits" hidden></section>
 
 <section id="navbar" hidden aria-live="polite" aria-label="Navigation">
-  <div class="navtop"><span class="navarrow"><i class="ic ic-go" aria-hidden="true"></i></span><strong id="navName"></strong><button type="button" id="navFull" aria-label="Full map: hide Go To, keep the course line"><span><i aria-hidden="true">▴</i> Full map</span></button><button type="button" id="navDashBtn" aria-expanded="false" aria-controls="navDash">Dash ▾</button><button type="button" id="navEnd">End</button></div>
-  <div class="navnums" id="navNums"></div>
-  <div class="navsub" id="navSub"></div>
-  <div class="navdash" id="navDash" hidden></div>
+  <div class="navtop"><span class="navarrow"><i class="ic ic-go" aria-hidden="true"></i></span><strong id="navName"></strong><button type="button" id="straightMark" aria-label="Straight line information" aria-controls="straight" aria-expanded="false" hidden><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 11v5M12 7.5v.2"/></svg></button><button type="button" id="navFull" aria-label="Full map: hide Go To, keep the course line"><span><i aria-hidden="true">▴</i> Full map</span></button><button type="button" id="navDashBtn" aria-expanded="false" aria-controls="navDash">Dash ▾</button><button type="button" id="navEnd">End</button></div>
+  <div id="navScroll">
+    <div class="navnums" id="navNums"></div>
+    <div class="navsub" id="navSub"></div>
+    <div class="navdash" id="navDash" hidden></div>
+    <div id="straight" aria-live="off"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 11v5M12 7.5v.2"/></svg><span><strong>Straight line.</strong> It can cross land, rocks or shallow water.</span></div>
+  </div>
 </section>
 <!-- on Go To's big screen, where the map's own buttons are away: the same two, large -->
 <div id="ndAct" role="group" aria-label="Log catch, Save spot"><button type="button" id="ndCatch" class="catchbtn"><i class="ic ic-catch" aria-hidden="true"></i><span>Log catch</span></button><button type="button" id="ndSpot"><i class="ic ic-mark" aria-hidden="true"></i><span>Save spot</span></button></div>
@@ -194,6 +197,7 @@
 <button type="button" id="driftBack" hidden><i class="ic ic-boat" aria-hidden="true"></i><b></b></button>
 <button type="button" id="navBack" hidden><i class="ic ic-go" aria-hidden="true"></i><b></b></button>
 <span id="navSaid" role="status"></span>
+<span id="straightSaid" role="status"></span>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 
 <article id="readout" hidden aria-live="polite"></article>
@@ -378,17 +382,20 @@
     </details>
 
     <button type="button" class="btn ghost setlink" data-set><i class="ic ic-settings" aria-hidden="true"></i> Screen, home port and more: Settings</button>
-    <p class="fine">Charts, wrecks, rocks, pipes and bottom samples: NOAA Office of Coast Survey. Sewer outfall positions: checked against the USGS CoNED seafloor survey, with the State Water Board’s discharge permits and the City of San Diego’s 2024 South Bay outfall inspection report. Marine protected areas (ds582) and fishing blocks (ds3204): California Department of Fish and Wildlife, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, simplified for this map. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic; near shore in U.S. waters, zoomed in, blended with the USGS CoNED Topobathymetric Model for Southern California and the Channel Islands (1 m). Satellite photos: USGS The National Map (USDA NAIP). Tides: NOAA CO-OPS predictions. Forecasts and the wind map: National Weather Service (gridded forecast). Live bait: Everingham Bros. Bait Co.’s bait report. Landing fish counts: the landings’ dock totals on the Fish Reports Network (SanDiegoFishReports.com, SoCalFishReports.com). Currents: NOAA/Scripps HF radar; past its reach and below the surface, NOAA’s West Coast Operational Forecast System (WCOFS) model. Waves and wind: NOAA NDBC and NOS stations, and data from <a href="https://cdip.ucsd.edu/">CDIP</a>, Scripps Institution of Oceanography; wind map: the National Weather Service forecast; wave period and direction: NOAA’s WaveWatch III model, via <a href="https://www.pacioos.hawaii.edu/waves/model-global/">PacIOOS</a>. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys. Rock near shore: California Department of Fish and Wildlife, Predicted Nearshore Benthic Substrates of California (ds3091), <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, turned into map tiles by this app. Bottom samples: NOAA charts and USGS usSEABED (Data Series 182). Eelgrass: PMEP / The Nature Conservancy via CDFW (ds2795). Kelp now: contains modified Copernicus Sentinel data <span id="cyear2">2026</span>, found by this app in Sentinel-2 images. Water color: contains modified Copernicus Sentinel data <span id="cyear">2026</span>; gaps filled from NOAA-20/21 VIIRS and NASA’s Aqua MODIS via NOAA CoastWatch. Not for navigation. <a href="privacy.html">Privacy</a> · <a href="licenses.html">Licenses</a> · version <span id="ver"></span></p>
+    <p class="fine">Charts, wrecks, rocks, pipes and bottom samples: NOAA Office of Coast Survey. Sewer outfall positions: checked against the USGS CoNED seafloor survey, with the State Water Board’s discharge permits and the City of San Diego’s 2024 South Bay outfall inspection report. Marine protected areas (ds582) and fishing blocks (ds3204): California Department of Fish and Wildlife, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, simplified for this map. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic; near shore in U.S. waters, zoomed in, blended with the USGS CoNED Topobathymetric Model for Southern California and the Channel Islands (1 m). Satellite photos: USGS The National Map (USDA NAIP). Tides: NOAA CO-OPS predictions. Forecasts and the wind map: National Weather Service (gridded forecast). Live bait: Everingham Bros. Bait Co.’s bait report. Landing fish counts: the landings’ dock totals on the Fish Reports Network (SanDiegoFishReports.com, SoCalFishReports.com). Currents: NOAA/Scripps HF radar; past its reach and below the surface, NOAA’s West Coast Operational Forecast System (WCOFS) model. Waves and wind: NOAA NDBC and NOS stations, and data from <a href="https://cdip.ucsd.edu/">CDIP</a>, Scripps Institution of Oceanography; wind map: the National Weather Service forecast; wave period and direction: the University of Hawaii’s WaveWatch III forecast, via <a href="https://www.pacioos.hawaii.edu/waves/model-global/">PacIOOS</a>. Water temperature: NOAA/STAR’s daily satellite map, NASA JPL MUR and buoys. Rock near shore: California Department of Fish and Wildlife, Predicted Nearshore Benthic Substrates of California (ds3091), <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, turned into map tiles by this app. Bottom samples: NOAA charts and USGS usSEABED (Data Series 182). Eelgrass: PMEP, PSMFC, The Nature Conservancy and NOAA’s Office of Habitat Conservation, via CDFW (ds2795). Place names: NOAA charts and the U.S. Board on Geographic Names (USGS). Kelp now: contains modified Copernicus Sentinel data <span id="cyear2">2026</span>, found by this app in Sentinel-2 images. Water color: contains modified Copernicus Sentinel data <span id="cyear">2026</span>; gaps filled from NOAA-20/21 VIIRS and NASA’s Aqua MODIS via NOAA CoastWatch. Not for navigation. <a href="privacy.html">Privacy</a> · <a href="licenses.html">Licenses</a> · version <span id="ver"></span></p>
   </div>
 
   <div class="panel" id="p-today" hidden>
     <div class="tidehead todayhead"><h2>Conditions for</h2><select id="port2" aria-label="Harbor"></select><button type="button" class="refresh" data-refresh aria-label="Refresh everything" title="Refresh everything">↻</button></div>
     <section class="curbox boatbox" id="boatBox">
-      <div class="boathead"><h2><i class="ic ic-boat" aria-hidden="true"></i> Ready for the boat</h2><button type="button" class="btn" id="boatGo">Save for offline</button></div>
+      <div class="boathead"><h2><i class="ic ic-boat" aria-hidden="true"></i> Offline</h2><button type="button" class="btn" id="boatGo">Save for offline</button></div>
+      <div id="boatOutside" hidden><span id="boatCount"></span></div>
       <ul class="boatlist" id="boatList"></ul>
-      <p class="fine"><b>Save for offline</b> saves the map around your harbor out to your trip range (Plan for › trip length), plus the latest chart, wind, currents and tides, so the app works with no signal. Do it on Wi-Fi the night before.</p>
+      <p id="boatRange" class="fine" hidden></p>
+      <p class="fine"><b>Save for offline</b> uses the distance in Trip plan › <b>Run up to</b>. Save on Wi-Fi the night before.</p>
+      <p class="fine" id="wholeOffer" hidden></p>
       <div class="wholerow"><button type="button" class="btn ghost" id="wholeGo"><i class="ic ic-chart" aria-hidden="true"></i> Save the whole map</button><button type="button" class="linkbtn" id="wholeDel" hidden>Remove</button></div>
-      <p class="fine">The whole map: every area from the Santa Barbara Channel to Isla San Martín and out to the banks, sharper over the coast, islands and banks. It’s a big download (a couple hundred MB): use Wi-Fi. You can stop it and finish later.</p>
+      <p class="fine" id="wholeInfo">The whole map: every area from the Santa Barbara Channel to Isla San Martín and out to the banks, sharper over the coast, islands and banks. It’s a big download (a couple hundred MB): use Wi-Fi. You can stop it and finish later.</p>
     </section>
     <section class="curbox anchorbox" id="anchorBox">
       <div class="boathead"><h2><i class="ic ic-spot" aria-hidden="true"></i> Anchor watch</h2><button type="button" class="btn ghost" id="anStop2" hidden>Stop</button></div>
@@ -568,7 +575,7 @@
     <p class="fine">A track’s line stays on the map until you delete the track or tap Hide. Tracks record while the app is open on screen (it keeps the screen awake). Background recording comes with the iPhone app.</p>
     <p class="fine" id="grpMoved" hidden><i class="ic ic-groups" aria-hidden="true"></i> Code groups have their own place now: <button type="button" class="linkbtn" data-grp>open Groups</button></p>
     <h2>Backup</h2>
-    <p class="fine"><button type="button" class="linkbtn" data-set><i class="ic ic-settings" aria-hidden="true"></i> Settings</button> has Back up everything and Restore a backup. Saving maps for offline use is in Plan › Ready for the boat.</p>
+    <p class="fine"><button type="button" class="linkbtn" data-set><i class="ic ic-settings" aria-hidden="true"></i> Settings</button> has Back up everything and Restore a backup. Saving maps for offline use is in Plan › Offline.</p>
     <p class="fine"><b id="bkLast"></b></p>
     <p class="fine" id="backupNote">Back up now and then to Google Drive, iCloud Drive or Files: Safari can clear a website’s saved data if you don’t use it for a while, and a backup is how you move to a new phone or computer (Restore a backup there). Backups contain your exact spots, so keep them private.</p>
   </div>

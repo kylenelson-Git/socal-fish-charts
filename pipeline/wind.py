@@ -31,7 +31,7 @@ get only the time left before it; at the deadline a watchdog writes the last goo
 exits with no file at all (check.py then puts the last good copy back). Output is line-buffered (and daily.yml runs python3 -u),
 so a run that is killed anyway still shows in the log where its time went.
 
-Wave period and direction (p, q) come from NOAA's WaveWatch III wave model (the global 0.5-degree run, hourly to about 6 days
+Wave period and direction (p, q) come from the University of Hawaii's run of the WaveWatch III wave model (the global 0.5-degree run, hourly to about 6 days
 out), served by PacIOOS's ERDDAP, because the NDFD has wave height only. They're interpolated onto the same grid and kept only
 where the NWS forecasts seas, so the height stays the NWS forecaster's and the model adds how long and from where:
 p = peak wave period in half seconds; q = the direction the waves come FROM, in 4-degree steps. If the model doesn't answer,
@@ -522,7 +522,7 @@ def main():
                 fw = waves(grid, frames, fpts, far["w"])
                 far["p"] = ["".join(ch(v, 2) for v in row) for row in fw[0]]
                 far["q"] = ["".join("!" if d is None else ALPHA[round(d / 4) % 90] for d in row) for row in fw[1]]
-            wsrc = "NOAA WaveWatch III (global, 0.5°), from PacIOOS ERDDAP"; wbuilt = now.isoformat(timespec="seconds")
+            wsrc = "University of Hawaii WaveWatch III (global, 0.5°), from PacIOOS ERDDAP"; wbuilt = now.isoformat(timespec="seconds")
             print(f"waves: period and direction at {sum(c != '!' for c in out['p'][0])} points in the first frame")
             try:   # for the runs when the server doesn't answer
                 os.makedirs("in", exist_ok=True)
@@ -536,7 +536,7 @@ def main():
             if k:
                 out["p"], out["q"] = k["p"], k["q"]
                 if k["far"]: far["p"], far["q"] = k["far"]
-                wsrc = f"NOAA WaveWatch III (global, 0.5°), from PacIOOS ERDDAP; kept from {k['wbuilt'][:16]}Z (no answer this run)"; wbuilt = k["wbuilt"]
+                wsrc = f"University of Hawaii WaveWatch III (global, 0.5°), from PacIOOS ERDDAP; kept from {k['wbuilt'][:16]}Z (no answer this run)"; wbuilt = k["wbuilt"]
                 print(f"::warning::WaveWatch III didn't answer; kept the {k['src']}'s wave period and direction from {k['wbuilt']}")
             else: print(f"::warning::Wave period and direction unavailable (WaveWatch III, and no copy under {WAVES_KEEP_H} hours old); wind.json goes out without them")
     except Exception as e:  # noqa: BLE001

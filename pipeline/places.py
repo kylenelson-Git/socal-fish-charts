@@ -51,7 +51,7 @@ CANYONS = [("Hueneme Canyon", 34.10, -119.23, ""),                  # NOAA
            ("San Gabriel Canyon", 33.565, -118.085, ""),            # USGS (Normark and others, 2009): heads on the outer shelf about 15 km east-southeast of San Pedro Sea Valley's head
            ("Newport Canyon", 33.5833, -117.9167, "")]              # BGN
 SOURCE = ("Towns: NOAA nautical charts (ENC Direct); Mexico and pier names: SCB · SoCal Bight; canyons: NOAA charts, U.S. Board on Geographic Names, USGS "
-          "(Normark and others, 2009), and Box Canyon by the app's owner")
+          "(Normark and others, 2009), and Box Canyon by the app")
 PINNED = {"carlsbadcyn": "", "lajollacyn": "", "coronadocyn": "Mexican waters", "catcyn": "", "sanclemcyn": ""}   # these have a pin: its place and name (web/data/spots.json)
 
 

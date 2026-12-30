@@ -114,7 +114,10 @@ async def main():
             await pg.click('#lfSpecies [data-s="Halibut"]'); got = await save(pg); e = next((x for x in got.values() if x["id"] != "old"), None)
             check("3_saves_without_a_position", bool(e) and e["lat"] is None and e["lon"] is None and e["species"] == "Halibut", e)
             check("3_water_wind_and_tide_stay_blank", bool(e) and not any(k in e["cond"] for k in ("sst", "cur", "wind", "waves", "buoy", "tide", "depthFt", "spot", "port", "block")), e)
-            check("4_not_drawn_on_the_map", await pg.evaluate("document.querySelectorAll('#map .ck').length") == 1)
+            async def indicators():
+                return await pg.evaluate("""() => ['.ck', '.catchBadge', '.catchBadge .ic-catch'].map(s => document.querySelectorAll('#map ' + s).length)""")
+            before = await indicators()
+            check("4_not_drawn_on_the_map", before == [1, 0, 0], before)
             await tap(pg, '#hbar [data-bar=log]'); await pg.wait_for_timeout(600); page_txt = await T(pg, '#hlog')
             check("3_the_log_book_says_no_position", re.search('no position', page_txt, re.I) and '2 catches' in page_txt, page_txt[:300])
             await pg.fill('#hlogQ', 'no position'); await pg.wait_for_timeout(400); check("3_search_finds_it", (await T(pg, '#hlogCount')).startswith('1 catch'), await T(pg, '#hlogCount')); await pg.fill('#hlogQ', ''); await pg.wait_for_timeout(300)
@@ -125,7 +128,46 @@ async def main():
             check("4_patterns_and_my_spots_open", not pg.errs, pg.errs)
             await tap(pg, '#hlogTabs [data-lt=catches]'); await edit(pg, e["id"]); await spot(pg, 'Rockpile south'); got = await save(pg); x = got[e["id"]]
             check("3_placed_later_within_6_hours_gets_its_water", near(x, 33.268, -118.289) and "sst" in x["cond"] and x["cond"]["port"], x)
-            check("4_drawn_once_placed", await pg.evaluate("document.querySelectorAll('#map .ck').length") == 2)
+            # The placed Halibut shares a pin. The old Yellowtail still has its own marker.
+            async def on_map():
+                await pg.locator('#hbar [data-bar=map]').tap()
+                await pg.wait_for_function("document.body.dataset.sec === 'map'")
+                await pg.evaluate("() => { sfcT.map.setView([33.279, -118.2795], 13, {animate:false}); }")
+                await pg.wait_for_function("!sfcT.map._animatingZoom && !sfcT.map._panAnim?._inProgress")
+            async def target(ll, selector):
+                return await pg.evaluate("""([ll, sel]) => {
+                  const m = sfcT.map, p = m.latLngToContainerPoint(ll), b = m.getContainer().getBoundingClientRect();
+                  const x = Math.round(p.x + b.left), y = Math.round(p.y + b.top);
+                  const hit = document.elementFromPoint(x, y), el = document.querySelector('#map ' + sel);
+                  const r = el && el.checkVisibility() && el.getBoundingClientRect();
+                  return [x, y, !!hit?.closest('#map ' + sel), !!r && r.width > 0 && r.height > 0 &&
+                    Math.hypot(x - r.left - r.width/2, y - r.top - r.height/2) < 24];
+                }""", [ll, selector])
+            async def detail(name, title, gps):
+                await pg.wait_for_selector('#hlogDetail .hldtitle:visible')
+                actual = await pg.locator('#hlogDetail .hldtitle').text_content()
+                place = await T(pg, '#hlogDetail .hldmore')
+                check(name, actual == title and gps in place, [actual, place])
+            await on_map()
+            after = await indicators()
+            rock = (33.268, -118.289)
+            px, py, _, badge = await target(rock, '.catchBadge .ic-catch')
+            pin = await pg.evaluate("xy => !!document.elementFromPoint(...xy)?.closest('#map .mk.pin')", [px, py])
+            check("4_drawn_once_placed", after == [1, 1, 1] and badge and pin, [after, badge, pin])
+            check("4_both_records_keep_their_place", len(got) == 2 and x['species'] == 'Halibut' and
+                  (x['lat'], x['lon']) == rock and got['old']['species'] == 'Yellowtail' and
+                  got['old']['count'] == 2 and (got['old']['lat'], got['old']['lon']) == SEA, got)
+            await pg.touchscreen.tap(px, py)
+            await pg.wait_for_selector('#readout #rdHere:visible')
+            check("4_placed_opens_spot_first", 'Rockpile south' in await T(pg, '#rdName') and
+                  await T(pg, '#rdHere') == '1 catch here' and not await pg.is_visible('#hlogDetail'))
+            await pg.locator('#rdHere').tap()
+            await detail("4_placed_opens_its_fish", "Halibut", "33° 16.080′ N · 118° 17.340′ W")
+            await on_map()
+            px, py, direct, visible = await target(SEA, '.ck')
+            check("4_standalone_at_its_own_place", direct and visible, [px, py, direct, visible])
+            await pg.touchscreen.tap(px, py)
+            await detail("4_standalone_opens_directly", "Yellowtail ×2", "33° 17.400′ N · 118° 16.200′ W")
             check("3_4_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_type():   # 5, 6
