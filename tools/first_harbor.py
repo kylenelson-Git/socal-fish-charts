@@ -160,7 +160,7 @@ async def regional(ctx):
     await p.evaluate("net.ports(); net.chart()")
     await sim.until(p, "document.body.dataset.ready === '1' && sfcT.wx.at > 0")
     await sim.until(p, "document.querySelector('#hpage [data-card=now]')?.innerText.includes('Pick your home port')")
-    # One active gale away from the default harbor, four advisories, one stronger storm due later.
+    # Dana Point also covers the southern inshore gale. Redondo Beach does not.
     await p.evaluate("""async () => {
         const local = window.fetch;
         window.fetch = async (input, opts) => {
@@ -199,11 +199,28 @@ async def regional(ctx):
     await p.wait_for_timeout(500)
     await p.locator(PLAN).click(timeout=5000)
     await sim.until(p, "sfcT.home.cur === 'plan'")
+    await sim.until(p, "/gale warning/i.test(document.querySelector('#hpage [data-card=warn] .hclab')?.innerText)")
+    if await warn.locator(".hcbtn").get_attribute("aria-expanded") != "true":
+        await warn.locator(".hcbtn").click(timeout=5000)
+    names = await areas.all_inner_texts()
+    sim.check("Dana Point keeps the southern gale and filters six zones to four",
+              await areas.first.is_visible() and len(names) == 4
+              and "Storm Warning" not in await p.locator("#alertBox").inner_text()
+              and all(any(part in name for name in names) for part in
+                      ("Point Mugu", "Santa Cruz Island to San Clemente", "San Mateo Point to Mexico",
+                       "San Diego County")), names)
+    await p.evaluate("document.querySelector('#hbar [data-bar=home]').click()")
+    await p.locator('#portBtn').click(timeout=5000)
+    await p.locator('#portList').get_by_role("button", name="Redondo Beach", exact=True).click(timeout=5000)
+    await sim.until(p, "document.querySelector('#portBtn .hpn').textContent === 'Redondo Beach'")
+    await p.wait_for_timeout(400)  # Home retains the previous tap targets for 300 ms after redraw.
+    await p.locator(PLAN).click(timeout=5000)
+    await sim.until(p, "sfcT.home.cur === 'plan'")
     await sim.until(p, "/small craft advisory/i.test(document.querySelector('#hpage [data-card=warn] .hclab')?.innerText)")
     if await warn.locator(".hcbtn").get_attribute("aria-expanded") != "true":
         await warn.locator(".hcbtn").click(timeout=5000)
     names = await areas.all_inner_texts()
-    sim.check("choosing even the default harbor filters the summary and details to its two zones",
+    sim.check("switching to Redondo Beach filters the summary and details to its two zones",
               len(names) == 2 and any("Point Mugu" in n for n in names)
               and any("Santa Cruz Island to San Clemente" in n for n in names)
               and "gale warning" not in (await warn.inner_text()).lower(), names)
