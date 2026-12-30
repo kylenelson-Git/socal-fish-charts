@@ -213,14 +213,15 @@ for n, k in enumerate(keep):
     A = nsmooth(day[k]["A"], 0.7); m = ~np.isnan(A); comp[m] = A[m]; age[m] = n; csrc[m] = day[k]["src"][m]
     raw_comp[m] = day[k]["R"][m]
 # The pass time for the app's label ("Color 12 PM"; Kyle, Dec 29, 2026): only when PACE alone saw most of the newest day's water, before the other satellites'
-# files arrive. "t" is the pass that saw the most, "pct" its day's share of all the colored water on the map.
+# files arrive, and one crossing saw nearly all of that (it is often in view twice, 100 minutes apart). "t" is the file that saw the most, "pct" its day's share of all the colored water on the map.
 cpass = None
 if "PC" in offs and keep and keep[-1] in viirs_d["PC"]:
     others_ = [np.zeros(sea.shape, bool)] + [~np.isnan(viirs_d[s_][keep[-1]]) for s_ in offs if s_ != "PC" and keep[-1] in viirs_d[s_]]
     new_ = sea & (age == len(keep) - 1); own_ = new_ & (csrc == 1) & ~np.logical_or.reduce(others_)
     if own_.sum() > 0.5 * new_.sum():
-        t_ = max((p for p in passes if p["sat"] == "PC" and p["date"] == keep[-1]), key=lambda p: p["cov"])["t"]
-        cpass = {"t": t_.strftime("%Y-%m-%dT%H:%MZ"), "pct": round(100 * float(own_.sum() / (sea & (age >= 0)).sum()))}
+        pc_ = [p for p in passes if p["sat"] == "PC" and p["date"] == keep[-1]]; t_ = max(pc_, key=lambda p: p["cov"])["t"]
+        saw_ = np.logical_or.reduce([~np.isnan(p["A"]) for p in pc_ if abs(p["t"] - t_) <= pd.Timedelta(minutes=15)])   # its crossing: NASA cuts the files every 5 minutes
+        if (own_ & saw_).sum() >= 0.9 * own_.sum(): cpass = {"t": t_.strftime("%Y-%m-%dT%H:%MZ"), "pct": round(100 * float(own_.sum() / (sea & (age >= 0)).sum()))}
 comp[~sea] = np.nan; age[~sea] = -1; csrc[~sea] = -1
 def front_gradient(raw, look):
     """break strength inside one look (one day, and Sentinel-3 or the afternoon fill): each look is kept apart through both
