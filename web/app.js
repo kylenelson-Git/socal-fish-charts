@@ -5043,7 +5043,7 @@ function startDayLoop() {
     if (dayLoop !== run) return;
     if ((dayOn()?.day || null) !== iso) {
       run.failed.add(row.day);
-      shelfSays = 'Skipped ' + [...run.failed].map(lab).join(', ') + '.';
+      shelfSays = orNo('history', 'Can’t show ' + [...run.failed].map(lab).join(', ') + '.');
       if (rows.length - run.failed.size < 2) stopDayLoop();
     }
     shelfUI();
@@ -5160,10 +5160,13 @@ function shelfUI() {
     html = row(dep ? `Days before: radar. ${deepOld() ? `The ${dep} ft model is over 12 hours old` : `${nw.word}: ${dep} ft model`}` : 'Measured by radar', [...curBack().map(d => btn(d, dayWord(d), d === at)), btn('', nw.word, !at, nw.two)]) + row('Forecast', curNext().map(d => btn(d, dayWord(d), d === at)), 'fu')
       + (hs.length > 1 ? `<div class="hr"><button type="button" data-hr="-1" aria-label="Earlier hour"${i > 0 ? '' : ' disabled'}>‹</button><span role="status">${at ? hourTxt(curSel.t) : curShown() === 'day' ? '24 h avg' : nw.word}</span><button type="button" data-hr="1" aria-label="Later hour"${i >= 0 && i < hs.length - 1 ? '' : ' disabled'}>›</button></div>` : '');
   }
-  html += shelfSays ? `<p role="status">${esc(shelfSays)}</p>` : '';
+  const notice = shelfSays ? `<p role="status">${esc(shelfSays)}</p>` : '';
+  const first = withDays && notice && el.querySelector('[role="status"]')?.textContent !== shelfSays;
+  html = withDays ? notice + html : html + notice;
   const f = el.contains(document.activeElement) ? document.activeElement : null, key = f && (f.classList.contains('dayPlay') ? '.dayPlay' : f.dataset.hr ? `[data-hr="${f.dataset.hr}"]` : `[data-day="${f.dataset.day}"]`); el.innerHTML = html; if (key) { let b = el.querySelector(key); if (b && b.disabled) b = el.querySelector('[data-hr]:not(:disabled)'); if (b) b.focus({ preventScroll: true }); }
   el.style.maxHeight = '';
   if (withDays) {
+    if (first) el.scrollTop = 0;
     const row = el.querySelector('.dayRow'), on = row.querySelector('.on') || row.lastElementChild;
     if (on) {
       const offset = on.getBoundingClientRect().left - row.getBoundingClientRect().left;
@@ -11705,12 +11708,17 @@ async function historyIndex(region) {
   const index = await response.json();
   if (index.v !== 1 || index.region !== region || !Array.isArray(index.days) || index.days.length > 20 ||
       !Array.isArray(index.missing) || !index.missing.every(loopDate)) throw new Error('history index');
-  const days = index.days.map((row, i) => {
-    if (!loopDate(row.day) || (i && row.day <= index.days[i - 1].day) ||
-        typeof row.file !== 'string' || !row.file.startsWith(row.day + '.') ||
+  const missing = new Set(index.missing);
+  const days = index.days.flatMap((row, i) => {
+    if (!loopDate(row?.day) || (i && row.day <= index.days[i - 1].day)) throw new Error('history day');
+    if (typeof row.file !== 'string' || !row.file.startsWith(row.day + '.') ||
         !/^\d{4}-\d\d-\d\d\.[a-f0-9]{16}\.json$/.test(row.file) ||
-        !Number.isSafeInteger(row.bytes) || row.bytes < 1) throw new Error('history day');
-    return { region, day: row.day, file: row.file, bytes: row.bytes };
+        !Number.isSafeInteger(row.bytes) || row.bytes < 1) {
+      // Keep the date in the missing list, and never fetch an unusable entry.
+      missing.add(row.day);
+      return [];
+    }
+    return [{ region, day: row.day, file: row.file, bytes: row.bytes }];
   });
   // Look up immutable day names without reading any grids into memory.
   if (window.caches) await Promise.all(days.map(async row => {
@@ -11726,7 +11734,7 @@ async function historyIndex(region) {
   const passDays = Array.isArray(index.passDays) ? index.passDays.filter(loopDate) : [];
   const passes = passRows(index.passes);
   const repairDays = passRows(index.passRepair).map(p => p.day);
-  return { region, days, missing: index.missing, passes, passDays, repairDays };
+  return { region, days, missing: [...missing].sort(), passes, passDays, repairDays };
 }
 
 async function historyJSON(row) {
