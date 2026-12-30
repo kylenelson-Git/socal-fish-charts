@@ -3808,7 +3808,7 @@ function boatCourse(fix, speed, course) {
 }
 function boatPaint() {
   const e = boatM && boatM.getElement(); if (!e || !boatAt) return;
-  const guiding = !!(navTo || rec), unsure = guiding && (!boatAt.sure || !!boatAt.bad || boatAhead(boatAt) || Date.now() - boatAt.t > 60000 || boatAt.acc > 100);
+  const guiding = !!(navTo || rec || boatUsers.has('drift')), unsure = guiding && (!boatAt.sure || !!boatAt.bad || boatAhead(boatAt) || Date.now() - boatAt.t > 60000 || boatAt.acc > 100);
   const cog = guiding ? (unsure ? null : boatAt.course) : boatAt.normal;
   if (!guiding) boatWay = 0;
   else if (cog != null) boatWay = cog;
@@ -3951,7 +3951,7 @@ function meHere() {   // what a tap there opens without the boat on top: the spo
   if (boatM && map.distance(boatM.getLatLng(), ll) < 30) { const b = boatM.getElement().getBoundingClientRect(), u = boatUnder(b.left + b.width / 2, b.top + b.height / 2); if (u) { u.tap(); return; } }
   showReadout(ll);
 }
-setInterval(() => { clockCheck(); if (rec || navTo) boatPaint(); if (meOpen()) meDraw(); }, 1000);
+setInterval(() => { clockCheck(); if (rec || navTo || boatUsers.has('drift')) boatPaint(); if (meOpen()) meDraw(); }, 1000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; clockCheck(); boatPaint(); if (meOpen()) meDraw(); });
 // ---------- location help: when the phone blocks GPS for the app, a short line where it matters and a card that shows how to turn it on ----------
 const HOME_APP = !NATIVE && (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches);   // opened from the Home Screen icon
@@ -11675,8 +11675,8 @@ function navDash(msg) {
     [vmg == null ? '—' : vmg.toFixed(1), vmg == null ? 'speed to spot' : vmg < 0 ? 'kn · going away' : 'kn toward it', vmg != null && vmg < 0],
     [xte == null ? '—' : Math.abs(xte).toFixed(2), xte == null ? (navTo.again ? 'new start' : 'from your start') : Math.abs(xte) < .01 ? (navTo.again ? 'nm · new start' : 'nm · on it') : `nm ${xte > 0 ? 'right' : 'left'}`],
     Number.isNaN(dep) ? ['—', 'uncertain'] : [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']];
-  // Keep bearing, distance, offset and depth. No live motion or arrival on a doubtful fix.
-  if (msg) for (const i of [0, 2, 4, 5, 6]) readings[i] = ['—', ''];
+  // Keep bearing and distance. Offset and depth describe the old position.
+  if (msg) for (const i of [0, 2, 4, 5, 6, 7, 8]) readings[i] = ['—', ''];
   tiles(readings);
   set(E.more, [wt != null ? `${dayIdx === PASS_K ? 'Latest map' : 'Water'} ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`, navTo.again ? 'Off line counts from where the app reopened' : ''].filter(Boolean).join(' · ')); navDashMore();
 }
