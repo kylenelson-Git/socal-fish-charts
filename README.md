@@ -396,6 +396,7 @@ Kyle approved it on Dec 13 ("yes, build the outside data timer"). GitHub's timer
 1.5 to 2 hours at night; a free Cloudflare Worker, `saltwater-dashboard-data-timer`, wakes every 10 minutes and starts
 `daily.yml` by `workflow_dispatch` with one lane: `quick` (buoys and shore stations, every 20 minutes), `hourly` (plus currents,
 the ocean model, wind and seas, the current forecast, hurricanes, bait and fish counts) or `full` (everything: every 3 hours).
+GitHub's own timer adds one full build a day at about 3:20 PM Pacific (23:20 UTC), for NASA's noon water color, unless a full build has just run.
 It asks NOAA for nothing (until Dec 25, 2026 it asked two dataset listings every half hour). Every other run is `full`, as before.
 A `quick` or `hourly` run takes the files it doesn't rebuild from the live site byte for byte (`pipeline/lanes.py carry`;
 one it can't get whole stops the run before publishing), and every run publishes `data/stamps.json` (`pipeline/lanes.py stamp`):

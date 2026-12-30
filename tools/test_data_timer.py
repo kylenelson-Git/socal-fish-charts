@@ -235,6 +235,27 @@ check('H. order: carry before the build, check.py, heads, then the stamp, before
       < pos('The stamp file for the outside data timer') < pos("The accuracy log's scores") < wf.find('upload-pages-artifact'), '')
 check('H. the stamp step can\'t fail the run', 'python3 lanes.py stamp || echo "::warning::' in step('The stamp file for the outside data timer'))
 check('H. GitHub\'s own timer is unchanged until the switch-on (every 10 minutes, the 45-minute rule)', re.findall(r'^\s*-\s*cron:\s*"([^"]+)"', wf, re.M) == ['7,17,27,37,47,57 * * * *'] and 'MAX_AGE_MIN: "45"' in wf)
+# one full build each afternoon for NASA's noon water color, whatever the outside timer's 3 hours say: the job's own lines, with a made-up clock and site
+AGE = re.search(r"- id: age\n.*?run: \|\n(.*?)\n      # Which commit", wf, re.S)[1]
+def goes(now, built, full, event='schedule'):
+    with tempfile.TemporaryDirectory() as d:
+        for n, text in (('date', f'#!/bin/sh\necho {now}\n'), ('curl', '#!/bin/sh\nfor a; do :; done\ncase "$*" in *stamps.json*) f=stamps;; *) f=now;; esac\n[ -f "$SITE/$f" ] && cat "$SITE/$f" || exit 22\n')):
+            open(os.path.join(d, n), 'w').write(text); os.chmod(os.path.join(d, n), 0o755)
+        open(os.path.join(d, 'now'), 'w').write(json.dumps({'built': built}))
+        if full is not None: open(os.path.join(d, 'stamps'), 'w').write(full if full.startswith('<') else json.dumps({'v': 1, 'lanes': {'full': full}}))
+        out = os.path.join(d, 'out'); open(out, 'w').close()
+        r = subprocess.run(['bash', '-e', '-c', AGE.replace('${{ github.event_name }}', event)], capture_output=True, text=True, timeout=30,
+                           env={'PATH': d + ':' + os.environ['PATH'], 'SITE': d, 'GITHUB_OUTPUT': out, 'GITHUB_REPOSITORY_OWNER': 'Someone', 'GITHUB_REPOSITORY': 'Someone/there', 'MAX_AGE_MIN': '100000'})
+        return (r.returncode, open(out).read().split())
+YES, NO = (0, ['go=true']), (0, ['go=false'])   # (the 45 minutes set far away: only this rule can start one)
+F = '2026-12-30T'
+for what, now, full, want in (
+        ('at 3:27 PM Pacific, the last full build at noon', F + '23:27Z', F + '20:05Z', YES), ('a minute before 3:20 PM', F + '23:19Z', F + '20:05Z', NO),
+        ('at 3:37 PM, once that build is out', F + '23:37Z', F + '23:31Z', NO), ('a firing GitHub held back until 4:50 PM', '2026-12-31T00:50Z', F + '20:05Z', YES),
+        ('at 5:30 PM it is over', '2026-12-31T01:30Z', F + '20:05Z', NO), ('in the morning', F + '17:27Z', F + '14:05Z', NO),
+        ('no stamp file on the site', F + '23:27Z', None, NO), ('a stamp that can\'t be read', F + '23:27Z', '<html>', NO)):
+    got = goes(now, now, full); check(f'H. a full build for the noon water color: {what}: {"starts" if want == YES else "none"}', got == want, got)
+check('H. ... a push builds at once, as always', goes(F + '17:27Z', F + '17:20Z', None, 'push') == YES)
 g = open(os.path.join(ROOT, '.github', 'workflows', 'data-timer-check.yml')).read()
 check('H. G1: the guard runs every 3 hours (and by hand), reads only our stamp file through lanes.py, with read-only rights',
       re.findall(r'^\s*-\s*cron:\s*"([^"]+)"', g, re.M) == ['13 */3 * * *'] and 'workflow_dispatch:' in g and 'python3 pipeline/lanes.py timer-check' in g
