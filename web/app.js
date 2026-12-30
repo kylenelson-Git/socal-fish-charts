@@ -6004,6 +6004,16 @@ let shelfView = null;   // { at: the view the days left, was: the one from befor
 const shelfSame = v => v.z === map.getZoom() && map.latLngToContainerPoint(v.c).distanceTo(map.latLngToContainerPoint(map.getCenter())) < 3;
 let shelfT = 0; map.on('resize', () => { clearTimeout(shelfT); shelfT = setTimeout(() => {   // the phone turned: from the view they found, for the new shape
   const v = shelfView; if (!v || !shelfSame(v.at)) return; if (v.was) map.setView(v.was.c, v.was.z, { animate: false }); shelfView = null; shelfCourse(); }, 150); });
+// In landscape the hour row can sit outside the day shelf.
+function shelfHourRect() {
+  if (!CFG.hourBars) return null;
+  const row = $('#wbShelf .hr');
+  if (!row) return null;
+  const style = getComputedStyle(row);
+  if (style.position !== 'absolute' || style.visibility !== 'visible') return null;
+  const box = row.getBoundingClientRect();
+  return box.width && box.height ? box : null;
+}
 function shelfCourse() {
   const view = () => ({ c: map.getCenter(), z: map.getZoom() }), same = shelfSame;
   if (!CFG.hourBars || shelfOf !== 'cur' || !navTo || !navFix || !$('#wbShelf').getClientRects().length) {   // (Go To's big panel puts the days away without closing them)
@@ -6011,6 +6021,8 @@ function shelfCourse() {
   if (!shelfView) shelfView = { at: view(), was: null }; else if (!same(shelfView.at)) return;
   const m = map.getContainer().getBoundingClientRect(), T = L.latLng(navTo.lat, navTo.lon), on = map.getBounds();
   const over = ['#wbShelf', ...(shelfView.was ? ['#difDays', '#views', '#navbar'] : [])].map(q => $(q).getBoundingClientRect()).filter(b => b.height);   // (once it has moved: the key grows by a line at an hour ahead, and Go To's small panel can come back)
+  const hours = shelfHourRect();
+  if (hours) over.push(hours);
   const under = ll => { const p = map.latLngToContainerPoint(ll), x = p.x + m.left, y = p.y + m.top; return over.some(b => x > b.left - 14 && x < b.right + 14 && y > b.top - 14 && y < b.bottom + 14); };
   if (!on.contains(navFix.ll) || !(under(navFix.ll) || (on.contains(T) && under(T)))) return;
   const was = shelfView.was || view(), z = Math.floor(was.z), only = L.latLngBounds([navFix.ll, navFix.ll]);
@@ -12946,6 +12958,8 @@ function onNavFix(p, now = fixTime(p)) {
 // and the one that shows them closest wins. Held sideways or on a small phone the big panel leaves little, and padding by its height put both off the screen.
 function navFrame(bounds, acts = true, top = 13) {   // acts: clear of the two buttons as well; top: no closer than this
   const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), over = ['#navbar', acts && '#ndAct', '#navFull', '#navBack', '#driftBack', '#stamp', '#brandHome', '#views', '#recPill', '#wxBar', '#low', CFG.hourBars && '#wbShelf', CFG.hourBars && '#difDays'].map(q => q && $(q)).concat($$('#tools button, #lowLeft .wb, #btnFc, #fcNow, #fcRow')).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(b => b.width && b.height);
+  const hours = shelfHourRect();
+  if (hours) over.push(hours);
   let rooms = [{ l: m.left, t: m.top, r: m.right, b: m.bottom }];
   for (const k of over) { rooms = rooms.flatMap(o => k.left < o.r && k.right > o.l && k.top < o.b && k.bottom > o.t ? [{ ...o, b: k.top }, { ...o, t: k.bottom }, { ...o, r: k.left }, { ...o, l: k.right }].filter(x => x.r - x.l > 48 && x.b - x.t > 48) : [o]);
     rooms = rooms.filter((a, i) => !rooms.some((c, n) => n !== i && c.l <= a.l && c.t <= a.t && c.r >= a.r && c.b >= a.b && (n < i || c.l < a.l || c.t < a.t || c.r > a.r || c.b > a.b))); }
