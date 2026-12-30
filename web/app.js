@@ -5,6 +5,7 @@
 const VERSION = '0.37.2';
 const CFG = {
   tempColors: false,             // optional custom temperature scale
+  fineGrid: false,                // optional high-resolution copy of today’s temperatures
   twentyDays: false,              // indexed daily maps and the swipeable day row
   targetSpecies: false,           // Layers only. Quick views, Trip plan and Log a catch keep their own controls.
   bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
@@ -433,6 +434,74 @@ function chartTemp(a) {
   const f = sampler(unpack(a.temp15 || a.temp), 100); if (!a.temp15 || !a.temp) return f;
   const v = unpack(a.temp); if (v.length === f.raw.v.length && !v.some(t => t === 5500 || t === 8040)) f.raw = { v, scale: 100, floor: -9000, half: v.half, grid: null };
   return f;
+}
+// Optional finer copy of this build's temperature. Keep the chart, depth, days and
+// currents on their own grids. A failed or outdated replacement leaves them alone.
+// data/fine/main.json or baja-{row}-{col}.json, starting in the southwest.
+// Adjacent pieces repeat their common edge. Validate it before smoothing once
+// across the assembled array, so neither shading nor taps restart at an edge.
+// Track by the actual chart object. A manual Refresh retries missing pieces
+// even when the ordinary build is unchanged, without refetching a good copy.
+const finerReady = new WeakSet(), finerLoading = new WeakSet();
+async function fineTemperature(source, baja = false) {
+  if (!CFG.fineGrid) return;
+  const chart = baja ? BT : G, day = baja ? chart?.day : tempsDay();
+  if (!chart || !day || !source?.built || finerReady.has(source) || finerLoading.has(source)) return;
+  finerLoading.add(source);
+  const current = () => baja ? source === BJ && chart === BT : source === D && chart === G;
+  const side = baja ? 2 : 1, region = baja ? 'baja' : 'main';
+  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 20000);
+  try {
+    const pieces = await Promise.all(Array.from({ length: side * side }, async (_, i) => {
+      const row = Math.floor(i / side), col = i % side;
+      const name = baja ? `baja-${row}-${col}` : 'main';
+      const r = await fetch(`data/fine/${name}.json`, { cache: 'no-cache', signal: abort.signal });
+      if (!r.ok || !current()) return null;
+      const p = await r.json(), g = p?.grid;
+      if (p?.v !== 1 || p.region !== region || p.built !== source.built || p.day !== day ||
+          p.row !== row || p.col !== col || !g || ![g.nx, g.ny].every(n => Number.isInteger(n) && n >= 2 && n <= 1000) ||
+          ![g.lat0, g.lon0, g.res].every(Number.isFinite) || g.res <= 0 || g.res >= chart.res ||
+          typeof p.temp !== 'string' || !p.temp.startsWith('t16:') ||
+          p.temp.length !== 4 + 4 * Math.ceil(g.nx * g.ny / 3)) return null;
+      const v = unpack(p.temp);
+      return v.length === g.nx * g.ny && v.some(t => t > -9000) ? { g, v, row, col } : null;
+    }));
+    if (!current() || pieces.some(p => !p)) return;
+    const { nx: w, ny: h, res, lat0, lon0 } = pieces[0].g;
+    const nx = side * (w - 1) + 1, ny = side * (h - 1) + 1;
+    // Allow slight padding beyond today's footprint, never a shifted or cropped chart.
+    const covers = (lo, n, start, count) => lo <= start + 1e-7 && lo >= start - .075 &&
+      lo + (n - 1) * res >= start + (count - 1) * chart.res - 1e-7 &&
+      lo + (n - 1) * res <= start + (count - 1) * chart.res + .075;
+    if (!covers(lat0, ny, chart.lat0, chart.ny) || !covers(lon0, nx, chart.lon0, chart.nx)) return;
+    const values = baja ? new Int16Array(nx * ny) : pieces[0].v;
+    if (baja) for (const { g, v, row, col } of pieces) {
+      const x = col * (w - 1), y = row * (h - 1);
+      if (g.nx !== w || g.ny !== h || g.res !== res ||
+          Math.abs(g.lat0 - lat0 - y * res) > 1e-7 || Math.abs(g.lon0 - lon0 - x * res) > 1e-7) return;
+      for (let j = 0; j < h; j++) {
+        const k = (y + j) * nx + x, line = v.subarray(j * w, (j + 1) * w);
+        if (col && values[k] !== line[0]) return;
+        if (row && !j && line.some((t, i) => t !== values[k + i])) return;
+        values.set(line, k);
+      }
+    }
+    values.half = pieces[0].v.half;
+    const f = sampler(values, 100, -9000, { nx, ny, res, lat0, lon0 });
+    finerReady.add(source);
+    if (baja) BT.f = f;
+    else {
+      const latest = withBaja(f);
+      if (NOWD) NOWD.temp = latest;
+      if (dayIdx == null) temp = latest;
+    }
+    if (D && dayIdx == null) {
+      lastColorView = '';
+      computeRange(); water.redraw(); legend(); rdFresh(); hud();
+    }
+  } catch (_) {
+    // Missing, offline or damaged. The normal map is already in place.
+  } finally { clearTimeout(timer); finerLoading.delete(source); }
 }
 // Baja to Cabo (data/baja.json, pipeline/baja.py; loaded the first time the map goes south of Ensenada): BT = NASA's satellite
 // temperature map (MUR) with its breaks, degree lines and coastline; BC = the Navy model's drift, now and every 6 hours to 3 days.
@@ -10734,7 +10803,7 @@ function setBaja(b) {
       if (arr.length === t.nx * t.ny) { BT = { ...t, top: t.lat0 + t.res * (t.ny - 1), east: t.lon0 + t.res * (t.nx - 1), rings: (t.land || []).map(r => ({ r, bb: ringBox(r) })) }; BT.f = sampler(arr, 100, -9000, BT); } }
     if (b.c && typeof b.c.u === 'string') { const c = b.c, U = unpack(c.u), V = unpack(c.v);
       if (c.n >= 2 && U.length === c.n * c.nx * c.ny && V.length === U.length) BC = { ...c, U, V }; }
-    BJ = b;
+    BJ = b; if (BT) fineTemperature(b, true);
   } catch (e) { BT = null; BC = null; }
   rdFresh();
 }
@@ -14067,7 +14136,7 @@ async function load({ refresh = false, automatic = false, again = null } = {}) {
       let r = null; if (kept) chartCheck(ask, n); else if (c) { try { r = chartNew(c); } catch (e) { console.error(e); } if (!r || r.again) chartLater(n, 0); } return { fresh: !!r && r.fresh };
     }
     if (a) {
-      drew = true; base = CH; setChart(a); D = a; creditWater(); copyYears(); temp = withBaja(chartTemp(D)); chlNow = chlAge = null;
+      drew = true; base = CH; setChart(a); D = a; creditWater(); copyYears(); temp = withBaja(chartTemp(D)); fineTemperature(D); chlNow = chlAge = null;
       if (c && c.at) chartOkAt = c.at;
       if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') { S.ov = 'temp'; ovBack = kept; }   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     }
@@ -14137,12 +14206,16 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
   if (again) chartLater(n, 0);   // (this asking took the place of one that would have tried again)
   if (!chartHeld) chartAsked();
   await Promise.all([loadNow(), loadCurrents(), warnings || loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), loadPass(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
+  if (all && CFG.fineGrid) {
+    if (D) fineTemperature(D);
+    if (BJ && BT) fineTemperature(BJ, true);
+  }
   return { fresh, ok, warnings: await warnings, forecast: await forecast };
 }
 function daysDrop() { stopDayLoop(); if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; buildNo++; if (curSel && curSel.k === 'past') curSel = null; }   // a new build: back to today, history reloads on demand
 function shelfAgain() { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
 function chartDraw(a, keepPass) {
-  setChart(a); D = a; creditWater(); copyYears(); temp = withBaja(chartTemp(D));
+  setChart(a); D = a; creditWater(); copyYears(); temp = withBaja(chartTemp(D)); fineTemperature(D);
   chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); if (ovBack && S.ov === 'temp') S.ov = 'chl'; ovBack = false; } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
   if (keepPass && passNow()) {
     NOWD = { temp, brk: D.brk, iso: D.iso };
