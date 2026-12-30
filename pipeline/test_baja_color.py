@@ -142,3 +142,14 @@ class Reader(unittest.TestCase):
         color.from_previous(self.out, [missing, broken], DAY, True, ENV, fetch)
         fetch.assert_not_called()
         self.assertFalse(self.out.exists())
+
+    def test_attempt_survives_invalid_pixels(self):
+        bad, good = self.root / 'bad', self.root / 'good'
+        older = DAY-timedelta(days=1)
+        color.save(good,dict(color.read(sample(older),DAY),attempt=str(older)))
+        color.save(bad,dict(color.read(sample(),DAY),chl="c8:bad",attempt=str(DAY)))
+        call = Mock()
+        for copies in ([bad,good],[good,bad]):
+            color.from_previous(self.out,copies,DAY,True,ENV,call)
+            call.assert_not_called()
+            self.assertEqual(json.loads(self.out.read_bytes())["day"],str(older))

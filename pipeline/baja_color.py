@@ -174,8 +174,11 @@ def previous_state(path, today):
         attempt = old['attempt']
         if attempt is not None and not (date.fromisoformat(attempt).isoformat() == attempt <= str(today)):
             return None
-        if old['day'] is not None and (not attempt or not cached(path, today) or old['day'] > attempt):
-            return None
+        if attempt is None:
+            return old if old.get("day", False) is None else None
+        if not cached(path, today) or old["day"] > attempt:
+            # Preserve the request budget even if the pixels are damaged.
+            return dict(v=1, region="baja", day=None, attempt=attempt)
         return old
     except (OSError, ValueError, TypeError, KeyError):
         return None
