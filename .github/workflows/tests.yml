@@ -4,6 +4,9 @@
 # Since Dec 25, 2026 five machines share the list, because one took 63 to 75 minutes (plans/tests-in-parts.md). The last job, "browser", says
 # whether the gate passed: every listed file ran exactly once, on this commit and in this attempt, and passed. A failed run is run again
 # whole ("Re-run all jobs"): "Re-run failed jobs" fails there on purpose. To change how many machines: "part" and "outputs", both 1 to N.
+# Since Dec 29, 2026 a push to main first asks whether these exact files already passed Tests on the branch that was merged (the job "need",
+# tools/tested_already.py): the merge's files are the branch's newest commit's files, and that commit has a green run started by hand. Only then
+# are the parts skipped. Every doubt runs them, and a run started by hand always does. The publishing step (daily.yml) keeps its own whole gate.
 name: Tests
 on:
   push:
@@ -11,11 +14,28 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read   # the job "need" reads the list of Tests runs; it can change nothing
 concurrency:
   group: tests
   cancel-in-progress: true
 jobs:
+  need:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.ask.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2   # the pushed commit and its parents: enough to compare a merge's files with the merged branch's
+      - name: Did these exact files already pass Tests on the branch that was merged?
+        id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/tested_already.py
   part:
+    needs: need
+    if: ${{ !cancelled() && needs.need.outputs.run != 'no' }}   # only the word "no" skips the tests: a failed or silent "need" runs them
     runs-on: ubuntu-latest
     timeout-minutes: 180   # one machine ran the whole list in 75 of these on Dec 25; every file also has its own limit (tools/suites.json)
     strategy:
@@ -45,8 +65,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: echo "p${{ matrix.part }}=$(cat "$RUNNER_TEMP/part.json")" >> "$GITHUB_OUTPUT"
   browser:
-    needs: part
-    if: ${{ !cancelled() }}   # also when a machine failed, to say which files; without this line GitHub would skip the job
+    needs: [need, part]
+    if: ${{ !cancelled() && needs.need.outputs.run != 'no' }}   # also when a machine failed, to say which files; without this line GitHub would skip the job
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
