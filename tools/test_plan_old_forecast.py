@@ -212,7 +212,12 @@ async def main():
             check("5_the_tide_line_doesnt_blame_the_phone", 'No daylight fishing time' in r['tide'] and 'tide table for that day' not in r['all'] and 'didn’t answer' not in r['all'], r['tide'])
             r = await f.plan('2026-12-12', 50, True, back='17:00', speed=30); check("5_a_return_with_time_enough_says_nothing", not any('longer than the time' in g for g in r['gaps']) and 'No daylight' not in r['tide'], [r['gaps'], r['tide']]); check("5_no_errors", not f.errs, f.errs); await f.ctx.close()
             f = await Phone(FIX + 10.25 * H).open(b); r = await f.plan('2026-12-11')
-            check("5_after_dark_no_return_is_guessed_before_the_start", re.search(r"EST\. RETURN UNKNOWN", r['times'].upper()) and 'tide table for that day' not in r['all'] and 'didn’t answer' not in r['all'], [r['times'], r['tide']]); await f.ctx.close()
+            # A known run after sunset has a minimum round trip, with no time to fish.
+            check("5_after_dark_no_return_is_guessed_before_the_start",
+                  'From now 10:30 PM' in r['times'] and 'Est. return 10:39 PM' in r['times']
+                  and 'No fishing time included' in r['all'] and 'No daylight fishing time' in r['tide']
+                  and 'tide table for that day' not in r['all'] and 'didn’t answer' not in r['all'],
+                  [r['times'], r['tide'], r['gaps']]); await f.ctx.close()
 
         only = sys.argv[2:]
         for name, job in (('age', lambda: s_age(True)), ('ageoff', lambda: s_age(False)), ('rough', s_rough), ('passed', s_passed), ('speed', s_speed), ('missing', s_missing), ('gale', s_gale), ('mexico', s_mexico), ('saved', s_saved), ('small', s_small)):

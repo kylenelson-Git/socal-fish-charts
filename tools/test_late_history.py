@@ -48,6 +48,16 @@ def serve(route):
         js, _ = file.read_text().rsplit('})();', 1)
         js += """
         ;window.historyTrial = {
+          compare: enabled => { CFG.dayChange = enabled; shelfUI(); },
+          difference: lng => changeReading({lat:33,lng}).label,
+          details: lng => rdNums({lat:33,lng}, null),
+          checkPaint: () => {
+            const c = {x:44,y:103,z:8}, tile = changeLook({},c);
+            return tile.v.some(v => v > .09 && v < .11) && tile.cloud.some(Boolean);
+          },
+          enableRow: () => { CFG.twentyDays = true; },
+          enableBajaPasses: () => { CFG.bajaPassDays = true; },
+          crossing: () => [temp(31, -118), cloudAt({lat:31, lng:-117.5})],
           unpacked: () => HIST.days.filter(d => d.f).length,
           currents: on => { setCurrents({grids:[]}); S.cur = on ? 'now' : 'off'; },
           panel: visible => {
@@ -253,7 +263,7 @@ def first_crossing(browser, width, height):
         title = card.locator(':scope > h6').inner_text()
         assert title == "Today", title   # (the time stands on its own gold button, and on the label)
         assert "11:00 AM" in page.locator("#tempsDay").inner_text()
-        card.locator('.backToday').tap()
+        card.locator('.backToday[data-day=""]').tap()
         assert page.evaluate("historyTrial.sample().day") is None
         if missing:
             assert 'Missing: Dec 22' in card.inner_text()
@@ -264,7 +274,7 @@ def first_crossing(browser, width, height):
         card.get_by_text("64% clear", exact=False).wait_for()
         assert "Passes weren’t kept" in card.inner_text()
         assert page.evaluate("colorsTrial.read().display") == [62,68]
-        card.locator('.backToday').tap()
+        card.locator('.backToday[data-day=""]').tap()
         if len(numbers) >= 2:
             play.tap()
             for number in numbers + [numbers[0]]:
@@ -272,10 +282,115 @@ def first_crossing(browser, width, height):
                 assert f"Dec {number}" in page.locator('#stamp').get_attribute("aria-label")
                 assert page.evaluate("colorsTrial.read().display") == [62,68]
             play.tap()
-            card.locator('.backToday').tap()
+            card.locator('.backToday[data-day=""]').tap()
         assert page.evaluate("historyTrial.sample().temperature") == 65
     assert not errors, errors
     print('First crossing passed', width, height, flush=True)
+    page.close()
+
+
+def compare_maps(browser, width, height, night):
+    page = browser.new_page(viewport={"width": width, "height": height}, service_workers="block",
+                            timezone_id="America/Los_Angeles", has_touch=True, is_mobile=True)
+    page.set_default_timeout(6500)
+    errors, files, days, held = [], {}, [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.clock.set_fixed_time(DAY)
+    page.route("**/*", serve)
+    for d, code in [(18, 128), (19, 126), (20, 122), (21, 117), (22, 123), (23, 123), (24, 124)]:
+        day = f"2026-12-{d:02}"
+        frame = dict(v=1, region="main", day=day, grid=chart()["grid"], temp=packed("t16", code),
+                     brk=[], clear=74, note="Invented temperatures")
+        if d != 19:
+            frame["seen"] = base64.b64encode(bytes([255, 255 if d != 23 else 251, 255, 128])).decode()
+        if d == 20:
+            frame["seen"] = "AA=="
+        raw = json.dumps(frame).encode()
+        name = f"{day}.{hashlib.sha256(raw).hexdigest()[:16]}.json"
+        days.append(dict(day=day, file=name, bytes=len(raw)))
+        files[name] = raw
+
+    delayed = {"2026-12-23", "2026-12-18"}
+
+    def intercepted():
+        for _ in range(100):
+            if held:
+                return held.pop(0)
+            page.wait_for_timeout(40)
+        raise AssertionError("Daily file was not requested")
+
+    def answer(route):
+        name = urlsplit(route.request.url).path.split("/")[-1]
+        if name == "index.json":
+            return route.fulfill(json=dict(v=1, region="main", days=days, missing=[]))
+        if name[:10] in delayed:
+            delayed.remove(name[:10])
+            held.append(route)
+            return
+        route.fulfill(body=files[name], content_type="application/json")
+
+    page.route("**/data/temp-loop/**", answer)
+    page.add_init_script("""
+        Object.defineProperty(navigator, "onLine", {get: () => !window.noSignal});
+        for (const [k,v] of Object.entries({test:1,portSet:1,tipsSeen:1,ver:"9.9.9",
+          state:{mode:'temps',ov:'temp',cur:'off',port:0,screen:'SCREEN'}})) localStorage.setItem('sfc.'+k, JSON.stringify(v));
+    """.replace("SCREEN", "night" if night else "day"))
+    page.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
+    page.locator('body[data-ready="1"]').wait_for()
+    page.evaluate("document.querySelector('#mapTile').click()")
+    page.evaluate("historyTrial.enableRow(); historyTrial.compare(false); historyTrial.shelf('temps')")
+    start = page.locator('[data-compare=start]')
+    assert start.count() == 0
+    page.evaluate("historyTrial.compare(true)")
+    start.tap()
+    initial = intercepted()
+    page.locator('[data-side="0"]').tap()
+    initial.fulfill(body=files[days[-2]["file"]])
+    page.wait_for_selector(".changeKey")
+    assert 'Dec 23 → Dec 24' in page.locator('.changeKey').inner_text()
+    assert page.evaluate("historyTrial.difference(-118)") == "0.1°F warmer"  # 64.68 to 64.84
+    assert page.evaluate("historyTrial.difference(-117.5)") == "No comparison here"
+    assert "Not seen" in page.evaluate("historyTrial.details(-117.5)")
+    assert "64.8°F" in page.evaluate("historyTrial.details(-117.5)")
+    assert page.evaluate("historyTrial.checkPaint()")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator('[data-side="0"]').tap()
+
+    def select(day):
+        page.locator(f'[data-day="2026-12-{day}"]').tap()
+
+    page.evaluate("window.noSignal=true")
+    select(22)
+    page.locator("#wbShelf [role=status]").filter(has_text="saved").wait_for()
+    page.evaluate("window.noSignal=false")
+    for d in (19, 20):
+        select(d)
+        page.locator("#wbShelf [role=status]").filter(has_text="no observation record").wait_for()
+        assert page.evaluate("historyTrial.difference(-118)") == "0.1°F warmer"
+    select(24)
+    assert 'earlier' in page.evaluate("historyTrial.sample().note")
+    select(21)
+    page.locator(".changeKey").filter(has_text="Dec 21 → Dec 24").wait_for()
+    assert page.evaluate("historyTrial.difference(-118)") == "1.1°F warmer"
+    page.locator('[data-side="1"]').tap()
+    select(22)
+    page.locator(".changeKey").filter(has_text="Dec 21 → Dec 22").wait_for()
+    assert page.evaluate("historyTrial.difference(-118)") == "1.0°F warmer"
+    page.locator('[data-compare=exit]').tap()
+    assert page.locator('.changeKey').count() == 0
+    assert page.evaluate("historyTrial.sample().day") is None
+    start.tap()
+    page.wait_for_selector(".changeKey")
+    page.locator('[data-side="0"]').tap()
+    select(18)
+    page.locator("#wbShelf [role=status]").filter(has_text="Reading").wait_for()
+    pending = intercepted()
+    page.evaluate("historyTrial.panel(true)")
+    pending.fulfill(body=files[days[0]['file']])
+    page.wait_for_timeout(200)
+    assert page.evaluate("historyTrial.sample().day") is None and page.locator('.changeKey').count() == 0
+    assert not errors, errors
+    print('Observed temperature comparison passed', width, height, flush=True)
     page.close()
 
 
@@ -420,7 +535,7 @@ def day_row(browser, width, height, night):
         if day == 19:
             shelf = page.locator("#wbShelf").inner_text()
             assert "Pass data unavailable" in shelf and "No clear pass" not in shelf, shelf
-    page.locator('#wbShelf .backToday').click()
+    page.locator('#wbShelf .backToday[data-day=""]').click()
     page.locator('#wbShelf .dayRow [aria-pressed=true][data-day=""]').wait_for(timeout=4000)
     assert page.evaluate("historyTrial.sample().temperature") == 65
     assert len(requests) == 12, requests  # includes two extra crossing changes
@@ -483,7 +598,7 @@ def day_row(browser, width, height, night):
         page.wait_for_function("() => window.passOutcome !== 'pending'", timeout=5000)
         assert page.evaluate("window.passOutcome") == "done", late_result
         check_dec22("after " + late_result)
-        page.locator("#wbShelf .backToday").click(timeout=5000)
+        page.locator('#wbShelf .backToday[data-day=""]').click(timeout=5000)
         row.locator('[aria-pressed=true][data-day=""]').wait_for(timeout=5000)
         assert page.evaluate("historyTrial.sample().day === null && historyTrial.unpacked() === 0")
     page.evaluate("() => { delete window.passOutcome; }")
@@ -546,7 +661,7 @@ def day_row(browser, width, height, night):
     assert "Dec 20" in page.locator("#wbShelf").inner_text()
     play.click()
     assert "Play" in play.inner_text()
-    page.locator('#wbShelf .backToday').click()
+    page.locator('#wbShelf .backToday[data-day=""]').click()
     # Only two immutable files are on this phone. Offline playback must not ask for the others.
     saved = {d['file']: files[d['file']].decode() for d in days if d['day'][-2:] in ("22", "23")}
     page.evaluate("""async files => {
@@ -579,12 +694,12 @@ def day_row(browser, width, height, night):
     page.clock.set_fixed_time(DAY + timedelta(hours=12))  # midnight Pacific
     play.filter(has_text="Play").wait_for(timeout=4500)
     assert "Dec 26" in row.inner_text()
-    page.locator('#wbShelf .backToday').click()
+    page.locator('#wbShelf .backToday[data-day=""]').click()
     for age in (2, 8):
         page.clock.set_fixed_time(DAY + timedelta(days=age))
         page.evaluate("historyTrial.reopen()")
         page.evaluate("historyTrial.pickDay('temps', '2026-12-23')")
-        page.locator('#wbShelf .backToday').click()
+        page.locator('#wbShelf .backToday[data-day=""]').click()
         stamp = page.locator("#stamp").inner_text()
         assert f"{age} days old" in stamp and "Dec 25" in stamp, stamp
     index.update(region="baja")
@@ -629,7 +744,7 @@ def day_row(browser, width, height, night):
         assert 'Baja' in page.locator('#stamp').inner_text()
         assert 'buoys' in page.locator('#wbShelf').inner_text()
         assert page.evaluate('historyTrial.scale()') == [61,77]
-        page.locator('.backToday').click()
+        page.locator('.backToday[data-day=""]').click()
         play.click()
         for day in ('2026-12-22','2026-12-23'):
             page.wait_for_function("d=>historyTrial.sample().day === d",arg=day,timeout=5000)
@@ -895,6 +1010,159 @@ def first_days(browser, width, height):
     return found
 
 
+def region_days(browser, width, height):
+    """The map center selects the region even when an old download finishes later."""
+    page = browser.new_page(viewport=dict(width=width, height=height), device_scale_factor=2,
+                            timezone_id='America/Los_Angeles', service_workers='block',
+                            is_mobile=True, has_touch=True, reduced_motion="reduce")
+    page.set_default_timeout(9000)
+    page.clock.set_fixed_time(DAY)
+    page.route("**/*", serve)
+    page.add_init_script("""
+        Object.defineProperty(navigator, "onLine", {get: () => true});
+        for(const [k,v] of Object.entries({test:1,portSet:1,tipsSeen:1,ver:"9.9.9",state:{
+          mode:"temps",ov:"temp",under:"gray",cur:"off",legMini:true,port:0,screen:"SCREEN"}}))
+          localStorage.setItem('sfc.'+k, JSON.stringify(v));
+    """.replace("SCREEN", "night" if width == 320 else "day"))
+    grid = dict(lat0=29.95, lon0=-119, res=.5, nx=5, ny=5)
+    south = dict(**grid, temp=packed("t15", 120), day="2026-12-24", brk=[], range=[60,78], src="MUR")
+    files, indexes, held, errors = {}, {}, [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    for region in ("main", "baja"):
+        baja = region == "baja"
+        rows = []
+        for n in range(5, 25):
+            if n == (19 if baja else 18):
+                continue
+            day = f"2026-12-{n:02}"
+            frame = dict(v=1, region=region, grid=grid if baja else chart()['grid'], day=day,
+                         temp=packed("t15", 100+n) if baja else packed("t8", n),
+                         brk=[], clear=None, range=[61,77], source="MUR" if baja else "Example")
+            raw = json.dumps(frame).encode()
+            name = f"{day}.{hashlib.sha256(raw).hexdigest()[:16]}.json"
+            files[region, name] = raw
+            rows.append(dict(day=day, file=name, bytes=len(raw)))
+        indexes[region] = dict(v=1, region=region, days=rows, missing=[])
+
+    # Same UTC hour, separate region and day. One file carries the wrong region.
+    pass_grid = dict(lat0=21.89, lon0=-118.81, nx=497, ny=504, res=.02)
+    cells = bytearray([125]) * (497*504)
+    for y in range(453,459):
+        cells[497*y+63:497*y+69] = bytes([255])*6
+    south_passes = indexes["baja"]["passes"] = []
+    for n, hour, area in [(18,19,"baja"), (18,20,"main"), (17,21,"baja")]:
+        day = f"2026-12-{n}"
+        one = dict(day=day,t=f"{day}T{hour}:00Z",sat="NOAA-20",credit="Example",seen=61,
+                   grid=pass_grid,buoys=dict(n=3,mid=.5),t16="t16:"+base64.b64encode(cells).decode())
+        data = json.dumps({'v':1,'region':area,'pass':one}).encode()
+        name = f"{day}.{hashlib.sha256(data).hexdigest()[:16]}.json"
+        files["baja", name] = data
+        south_passes.append(dict(day=day,file=name,bytes=len(data),seen=61,t=one["t"]))
+
+    def answer(route):
+        region, name = urlsplit(route.request.url).path.split('/')[-2:]
+        if name == 'index.json':
+            return route.fulfill(json=indexes[region])
+        data = files[region, name]
+        if name.startswith("2026-12-19") or (region == "baja" and name.startswith("2026-12-20")):
+            held.append((route, data))
+            return
+        route.fulfill(body=data, content_type='application/json')
+
+    page.route("**/data/temp-loop/**", answer)
+    page.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
+    page.locator('body[data-ready="1"]').wait_for()
+    page.evaluate("document.querySelector('#mapTile').click()")
+    page.evaluate("historyTrial.enableRow();colorsTrial.enable();colorsTrial.set([61,70]);historyTrial.north()")
+    page.evaluate("historyTrial.shelf('temps')")
+    card = page.locator("#wbShelf")
+    row = card.locator(".dayRow")
+    play = card.locator(".dayPlay")
+    def move(lat):
+        page.evaluate("lat=>{sfcT.map.setView([lat,-118],9,{animate:false})}", lat)
+
+    with page.expect_request(lambda r: '/main/2026-12-19.' in r.url):
+        page.evaluate("() => { window.latePick = historyTrial.pickDay('temps', '2026-12-19'); }")
+    page.evaluate('b=>historyTrial.south(b)', dict(v=1, t=south))
+    move(31.92)
+    row.locator('[data-day="2026-12-18"]').wait_for()
+    route, data = held.pop()
+    route.fulfill(body=data, content_type='application/json')
+    page.evaluate("window.latePick")
+    assert page.evaluate("historyTrial.sample().day") is None
+    assert "Dec 19" in card.inner_text() and "Baja" in card.inner_text(), card.inner_text()
+    assert "Dec 24" in page.locator("#tempsDay").inner_text()
+    start = row.evaluate("e=>e.scrollLeft")
+    box = row.bounding_box()
+    # A tap during inertial scrolling stops the row instead of pressing Play.
+    row.evaluate("""el => {
+        window.rowSettled = false;
+        el.addEventListener('scrollend', () => { window.rowSettled = true; }, {once:true});
+    }""")
+    touch = page.context.new_cdp_session(page)
+    for i in range(7):
+        touch.send("Input.dispatchTouchEvent", dict(type="touchMove" if i else "touchStart",
+                   touchPoints=[dict(x=box["x"]+15+20*i, y=box["y"]+20)]))
+        page.wait_for_timeout(55)  # Real swipe cadence so Chromium dispatches scrollend.
+    touch.send("Input.dispatchTouchEvent", dict(type="touchEnd", touchPoints=[]))
+    page.wait_for_function("x=>window.rowSettled && document.querySelector('.dayRow').scrollLeft<x", arg=start)
+    play.tap()
+    for n in ("05", "06"):
+        page.wait_for_function("n=>historyTrial.sample().day==='2026-12-'+n", arg=n)
+        assert page.evaluate("colorsTrial.read().display") == [61,70]
+        assert "Baja" in page.locator('#stamp').inner_text()
+    play.tap()
+    row.locator('[data-day="2026-12-18"]').tap()
+    page.wait_for_function("()=>historyTrial.sample().day==='2026-12-18'")
+    options = card.locator('[data-pass]')
+    assert not options.count()  # disabled by default
+    page.evaluate("historyTrial.enableBajaPasses();historyTrial.pickDay('temps','2026-12-18')")
+    assert options.count() == 2, card.inner_text()
+    assert "11:00 AM" in options.last.inner_text()
+    options.first.tap()
+    card.locator('[role="status"]').filter(has_text="couldn’t be loaded").wait_for()
+    assert page.evaluate("historyTrial.sample().day") == '2026-12-18'
+    options.last.tap()
+    page.wait_for_function("()=>historyTrial.crossing()[0]===65")
+    assert page.evaluate("historyTrial.crossing()") == [65, True]
+    assert 'Baja' in page.locator('#stamp').inner_text() and '11:00 AM' in card.inner_text()
+    assert "No buoys" not in card.inner_text()
+    move(32.02)
+    row.locator('[data-day="2026-12-19"]').wait_for()
+    assert not options.count()
+    assert "Dec 18" in card.inner_text() and "main" in card.inner_text().lower(), card.inner_text()
+    assert page.evaluate("historyTrial.sample().temperature") == 65
+    assert page.evaluate("colorsTrial.read().display") == [61,70]
+    # Reverse direction with a date both regions keep. Ignore the late Baja pixels.
+    move(31.92)
+    row.locator('[data-day="2026-12-18"]').wait_for()
+    with page.expect_request("**/baja/2026-12-20.*"):
+        page.evaluate("() => { window.latePick = historyTrial.pickDay('temps', '2026-12-20'); }")
+    move(32.02)
+    row.locator('[data-day="2026-12-19"]').wait_for()
+    page.evaluate("historyTrial.pickDay('temps','2026-12-20')")
+    route, data = held.pop()
+    route.fulfill(body=data, content_type='application/json')
+    page.evaluate("window.latePick")
+    assert page.evaluate("historyTrial.sample().temperature") == 57
+    assert "isn’t available" not in card.inner_text()
+    # Today is already usable while the next region's list is still arriving.
+    delayed = []
+    page.route("**/temp-loop/baja/index.json", lambda r: delayed.append(r), times=1)
+    with page.expect_request("**/temp-loop/baja/index.json"):
+        move(31.90)
+    row.locator('[data-day=""]').tap()
+    delayed.pop().fulfill(json=indexes['baja'])
+    row.locator('[data-day="2026-12-18"]').wait_for()
+    assert row.locator('[data-day]').count() == 20
+    assert row.locator('.on').get_attribute('data-day') == ""
+    assert "Loading" not in card.inner_text() and "isn’t available" not in card.inner_text()
+    assert page.evaluate("historyTrial.sample().day") is None
+    assert not errors, errors
+    print("Baja region days passed", width, height, flush=True)
+    page.close()
+
+
 def partial_archive(browser, width, height):
     """Every listed file fails independently. Keep both neighbours and the current map."""
     page = browser.new_page(viewport=dict(width=width, height=height), service_workers='block',
@@ -954,7 +1222,7 @@ def partial_archive(browser, width, height):
         assert "Dec 16" in page.locator("#stamp").get_attribute("aria-label")
         assert row.locator('.on').get_attribute("data-day") == "2026-12-16"
         assert status.evaluate("""s => s.getBoundingClientRect().bottom <= s.parentNode.getBoundingClientRect().bottom + 1"""), (width, n)
-    card.locator('.backToday').tap()
+    card.locator('.backToday[data-day=""]').tap()
     assert page.evaluate("historyTrial.sample().temperature") == 65
     # One entry has an unusable declared length, even before a fetch.
     days[-2]['bytes'] = 0
@@ -971,8 +1239,23 @@ def partial_archive(browser, width, height):
     assert "Can’t show" in status.inner_text() and all(f"Dec {n}" in status.inner_text() for n in range(17, 23))
     assert "Missing: Dec 23" in card.inner_text()
     play.tap()
-    card.locator('.backToday').tap()
+    card.locator('.backToday[data-day=""]').tap()
     assert page.evaluate("historyTrial.sample().temperature") == 65
+    # An undated slot gives us no day to list as missing or to request.
+    days[1] = None
+    days[2] = dict(days[2], day="2026-02-30")
+    page.evaluate("historyTrial.reopen()")
+    assert row.locator('[data-day="2026-12-16"]').count() and row.locator('[data-day="2026-12-24"]').count(), card.inner_text()
+    assert "Missing: Dec 23" in card.inner_text() and "Dec 17" not in card.inner_text()
+    requests.clear()
+    row.locator('[data-day="2026-12-24"]').tap()
+    page.wait_for_function("() => historyTrial.sample().day === '2026-12-24'")
+    assert requests == [24], requests
+    card.locator('.backToday[data-day=""]').tap()
+    # An undated gap must never allow the same date twice.
+    days[3] = days[0]
+    page.evaluate("historyTrial.reopen()")
+    assert not row.locator('[data-day="2026-12-16"]').count()
     assert not errors, errors
     print("Partial archive passed", width, height, flush=True)
     page.close()
@@ -989,8 +1272,12 @@ def main():
         failures += first_days(browser, 390, 844) + first_days(browser, 320, 568)
         first_crossing(browser, 390, 844)
         first_crossing(browser, 320, 568)
+        compare_maps(browser, 390, 844, False)
+        compare_maps(browser, 320, 568, True)
         day_row(browser, 390, 844, False)
         day_row(browser, 320, 568, True)
+        region_days(browser, 390, 844)
+        region_days(browser, 320, 568)
         partial_archive(browser, 390, 844)
         partial_archive(browser, 320, 568)
         for kind in ('loaded', 'failed', 'malformed', 'waiting for selection'):

@@ -47,6 +47,7 @@ class TripPlanNotes(unittest.TestCase):
             {block('const inRing', 'function bottomAt(')}
             {declarations(source, 'areaRules', 'spotNote')}
             {declarations(source, 'reserveNote', 'KG_BRK_NM')}
+            {declarations(source, 'planWarningsChecked', 'warningScope')}
             {block('function areaIssue(', 'const areaFish')}
             {block('function skippedPlaces(', 'function planSpots(')}
             {block('function stopGapLines(', 'function planVerdict(')}
