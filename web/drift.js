@@ -284,9 +284,27 @@ function attach(A) {
   // ----- what each card says: { title, seg, nums, red, warn, say, note, row, fine, a, boat, mark } -----
   const btn = (k, t, cls = '', off = false) => `<button type="button" class="btn ${cls}" data-dp="${k}"${off ? ' disabled' : ''}>${t}</button>`, num = (b, s) => `<div><b>${b}</b>${s}</div>`;
   const STOPS = { land: t => `The line reaches land ${t < .5 ? 'in less than a minute' : mins(t).replace('about', 'at about')}.`, harbor: t => `The line stops at Dana Point Harbor, ${mins(t)} along.`, basin: t => `The line stops at a harbor, ${mins(t)} along: the radar doesn’t see inside.` };
+  // Display the two components of the same line, including any stop before the selected time.
+  function planParts(g, c, w, minutes, wind, current) {
+    const row = (source, label, detail, u, v) => {
+      const distance = Math.hypot(u, v) * minutes * 60 * FT;
+      const where = distance ? `${distance < 50 ? 'under 50 ft' : '≈ ' + ft(distance)} ${comp(Math.atan2(u, v) / R)}` : '0 ft';
+      return `<div class="dpPart" data-source="${source}"><div><strong>${label}</strong>${detail}</div><div>Estimated push<strong>${where}</strong></div></div>`;
+    };
+    const cut = minutes < D.min ? `<div>For the shortened line (${mins(minutes)})</div>` : '';
+    const from = c.from || '';
+    const kind = /radar/i.test(from) ? (/worked out/.test(from) ? 'From radar' : 'Radar sample') : from;
+    return cut + row('wind', wind, w.made ? 'Older forecast' : 'Forecast', g.u - c.u, g.v - c.v)
+      + row('current', current, kind, c.u, c.v);
+  }
   function plan() {
-    const p = D.at, lead = D.min / 3, harbor = A.harbor(p), { w, c } = D.going && D.air ? D.air : D.air = { t: now(), w: harbor ? null : A.wind(p), c: harbor ? null : A.current(p) }, g = guess(c, w), good = sure(g), M = { title: 'Drift plan', seg: true, a: [], red: [], notes: [] };
-    const src = [w && `Wind ${w.kt < 1 ? 'calm' : `${Math.round(w.kt)} kn from ${comp(w.dir)}`} (forecast${w.made ? `, ${w.made}` : ''}).`, c && `Current ${Math.hypot(c.u, c.v) / KN < .1 ? 'under 0.1 kn' : `${(Math.hypot(c.u, c.v) / KN).toFixed(1)} kn to ${comp(Math.atan2(c.u, c.v) / R)}`} (${c.from}).`].filter(Boolean).join(' ');
+    const p = D.at, lead = D.min / 3, harbor = A.harbor(p), air = D.going && D.air ? D.air : D.air = { t: now(), w: harbor ? null : A.wind(p), c: harbor ? null : A.current(p) };
+    const w = air.w && [air.w.kt, air.w.dir].every(ok) ? air.w : null;
+    const c = air.c && [air.c.u, air.c.v].every(ok) ? air.c : null;
+    const g = guess(c, w), good = sure(g), M = { title: 'Drift plan', seg: true, a: [], red: [], notes: [] };
+    const wind = w && `Wind ${w.kt < 1 ? 'calm' : `${Math.round(w.kt)} kn from ${comp(w.dir)}`}`;
+    const current = c && `Current ${Math.hypot(c.u, c.v) / KN < .1 ? 'under 0.1 kn' : `${(Math.hypot(c.u, c.v) / KN).toFixed(1)} kn to ${comp(Math.atan2(c.u, c.v) / R)}`}`;
+    const src = [w && `${wind} (forecast${w.made ? `, ${w.made}` : ''}).`, c && `${current} (${c.from}).`].filter(Boolean).join(' ');
     const old = s => ours() && (!s || far(D.nav, s).ft > 50) ? `<span class="stale">Go To still heads for the start of the ${D.navMin ? `${D.navMin} min` : 'earlier'} drift${s ? `, ${ft(far(s, D.nav).ft)} ${comp(far(s, D.nav).to)} of this one. Tap Go to start to steer for this one.` : '.'}</span>` : '';
     const none = t => { D.plan = null; M.warn = `${t} Drift in neutral for 3 minutes and the line comes from your boat.`; M.row = btn('go-live', 'Start drifting', 'go'); M.fine = src; const s = [sample({ ...p, t: 0 })]; M.nums = s[0].d > 0 ? num(`${Math.round(s[0].d).toLocaleString('en-US')} ft`, 'Depth at your spot') : ''; const x = crosses(s, 'plan'); M.red = x.red; M.notes = [old(), ...x.note].filter(Boolean); G.addLayer(spotDot(p)); return M; };
     if (harbor) return none('No first guess in here: the radar doesn’t see inside harbors and bays.');
@@ -299,6 +317,7 @@ function attach(A) {
     M.nums = num(`${ft(d.ft)} ${comp(d.to)}`, 'Start, from spot') + num(kn(g), 'Likely drift') + num(ft(g.kn * KN * t * 60 * FT), `in ${Math.round(t)} min`); M.say = say; M.keep = a.some(q => q.doubt || q.r == null);
     M.warn = `First guess: in ${Math.round(t)} min it can be ${ft(side('guess', t))} or more off.<span class="x2"> Drift in neutral for 3 minutes and the line corrects itself.</span>${D.going && now() - D.air.t > 36e5 ? ` Worked out ${A.clock(D.air.t)}.` : ''}`;
     M.row = btn('go-start', 'Go to start', (D.going && !stale) || x.shut ? '' : 'go', x.shut) + btn('go-live', 'Start drifting', D.going && !stale ? 'go' : '');   // no way to a start inside closed water
+    M.parts = planParts(g, c, w, t, wind, current);
     M.fine = [src, 'Depths from NOAA and USGS' + (a.some(q => q.r != null) ? ', rock from the state’s seafloor map.' : '.'), seasonSay(M, a)].filter(Boolean).join(' '); return M;
   }
   const spotDot = p => L.circleMarker(ll(p), shape({ radius: 8, color: nv() ? '#000' : '#fff', weight: 3, fillColor: nv() ? '#ff5a4a' : '#ff00c8', fillOpacity: 1 }));
@@ -316,7 +335,13 @@ function attach(A) {
       const back = thin(W.now).filter(q => W.seen - q.t <= 48e4).slice(0, -1).map(q => sample({ lat: q.lat, lon: q.lon, t: (q.t - W.seen) / 6e4 })); M.a = tidy([...(dim ? [] : back), ...a]); M.boat = 0;
       M.nums = mine + (dim ? '' : rs[0].k === 'unmapped' ? num('Depth only', 'rock isn’t mapped') : num(rs[1] ? `${cap(name(rs[0].k === 'rock'))} for ${Math.max(1, Math.round(rs[0].b))} min` : cap(name(rs[0].k === 'rock')), rs[1] ? `then ${rs[1].k === 'unmapped' ? 'not mapped' : name(rs[1].k === 'rock')}` : `next ${Math.round(t)} min`));
       if (!dim && t >= 1) M.say = `Corrected from your boat’s last ${Math.max(3, Math.min(10, Math.floor(min)))} minutes. In ${Math.round(t)} min you’re likely within about ${ft(side('boat', t))} of this line.`;
-      const no = doubtSay(M.a); if (no) M.notes.push(no); M.fine = seasonSay(M, a); }
+      const no = doubtSay(M.a); if (no) M.notes.push(no); M.fine = seasonSay(M, a);
+      if (!dim && M.run) {
+        const changed = D.first && kn(D.first.v) !== kn(v);
+        M.parts = [changed ? 'The GPS drift differs from the first guess.' : '',
+          'GPS measures total drift. It can’t separate wind and current.'].filter(Boolean).join(' ');
+      }
+      }
     }
     if ((dim && !D.last) || s.st === 'wait' || s.st === 'engine') { const x = here ? crosses([sample({ lat: here.lat, lon: here.lon, t: 0 })], word) : null; if (x) { M.red = x.red; M.notes = x.note; M.also = x.also; }   // no line of its own yet: where the boat is, and what the first guess enters
     }
@@ -389,9 +414,9 @@ function attach(A) {
       tab.setAttribute('aria-label', `Show the drift card${cue}${D.unsaved ? '. Drift not saved' : ''}`);
     }
     if (!up()) { tagGuess(); return; }
-    if (!card.querySelector('.dpc')) { put = {}; card.innerHTML = '<div class="dpc" aria-live="off"><div class="pos"><b id="dpT"></b><span id="dpSeg" role="group" aria-label="Minutes"></span><button class="x" type="button" data-dp="x" aria-label="Close">×</button></div><div id="dpN" class="nums"></div><div id="dpR"></div><canvas id="dpC" role="img"></canvas><p id="dpS"></p><p id="dpW" class="warn" aria-live="polite"></p><div id="dpO"></div><div id="dpA"><div class="row" id="dpB"></div><div class="row" id="dpB2"></div></div><p id="dpF" class="fine"></p></div>'; }
+    if (!card.querySelector('.dpc')) { put = {}; card.innerHTML = '<div class="dpc" aria-live="off"><div class="pos"><b id="dpT"></b><span id="dpSeg" role="group" aria-label="Minutes"></span><button class="x" type="button" data-dp="x" aria-label="Close">×</button></div><div id="dpN" class="nums"></div><div id="dpR"></div><div id="dpParts" class="dpParts" hidden></div><canvas id="dpC" role="img"></canvas><p id="dpS"></p><p id="dpW" class="warn" aria-live="polite"></p><div id="dpO"></div><div id="dpA"><div class="row" id="dpB"></div><div class="row" id="dpB2"></div></div><p id="dpF" class="fine"></p></div>'; }
     set('#dpT', M.title); set('#dpSeg', M.seg ? [15, 30, 60].map(m => `<button type="button" data-dp="m${m}" aria-label="${m} minutes" aria-pressed="${D.min === m}">${m}${D.min === m ? '<i>min</i>' : ''}</button>`).join('') : M.see3d ? '<button type="button" class="see3d" id="b3dDrift" data-dp="see-3d" aria-label="See the boat over the bottom in 3-D">3-D</button>' : ''); set('#dpN', M.nums || '');
-    set('#dpR', M.red.map(x => `<p class="stop">${x.txt}</p>`).join('')); set('#dpS', M.say || ''); card.querySelector('#dpS').classList.toggle('keep', !!M.keep); set('#dpW', M.warn || ''); set('#dpO', M.notes.map(t => `<p class="also">${t}</p>`).join('')); set('#dpB', M.row || ''); set('#dpB2', M.row2 || ''); set('#dpF', M.fine || '');
+    set('#dpR', M.red.map(x => `<p class="stop">${x.txt}</p>`).join('')); set('#dpS', M.say || ''); card.querySelector('#dpS').classList.toggle('keep', !!M.keep); set('#dpW', M.warn || ''); set('#dpO', M.notes.map(t => `<p class="also">${t}</p>`).join('')); set('#dpB', M.row || ''); set('#dpB2', M.row2 || ''); set('#dpParts', M.parts || ''); set('#dpF', M.fine || '');
     const cv = card.querySelector('#dpC'); cv.hidden = M.a.length < 2; if (!cv.hidden) { side2(cv, M.a, { boat: M.boat, mark: M.mark, here: M.dim ? 'Last seen' : 'Boat now' }); cv.setAttribute('aria-label', `Side view of the bottom along the line. ${bottomSay(M.a).replace(/<[^>]+>/g, '')}`); }
     const h = card.offsetHeight; if (D.h && Math.abs(h - D.h) > 24 && !D.moved && !held()) frameSoon(); D.h = h;   // the card grew or shrank as its words came: the line stays clear of it
     if (D.frame && !A.busy()) { D.frame = false; frame(); }
