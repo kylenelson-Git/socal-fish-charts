@@ -61,6 +61,23 @@ class ShoreCells(unittest.TestCase):
                            stdout=subprocess.DEVNULL)
             cls.days = json.loads((Path(tmp) / "web/data/history.json").read_text())["days"]
 
+    def test_malformed_optional_masks_preserve_both_temperature_scales(self):
+        src = ROOT / "pipeline/make_app_data.py"
+        functions = [f for f in ast.parse(src.read_text()).body
+                     if isinstance(f, ast.FunctionDef) and f.name in ("fill", "history_days")]
+        import numpy as np
+        scope = dict(np=np, base64=base64)
+        exec(compile(ast.Module(body=functions, type_ignores=[]), str(src), "exec"), scope)
+        day = "2026-11-01"
+        data = dict(sea=pack("u8", [1, 1]), sdays=[day], days=[day], brkSharp=[[]])
+        for tag, suffix in (("t8", ""), ("t16", "16")):
+            data["scube" + suffix] = [pack(tag, [60, 255])]
+            data["cube" + suffix] = [pack(tag, [64, 64])]
+        ordinary = scope["history_days"](data)
+        for bad in (None, [None], ["A"], ["gA==!"], ["gQ=="], ["AAAA"], ["⚓"], [], {"0": "gA=="}, "g"):
+            with self.subTest(value=bad):
+                self.assertEqual(scope["history_days"](dict(data, seen=bad)), ordinary)
+
     def test_evidence_excludes_land_filled_water_and_unverified_sharp_cells(self):
         self.assertEqual([day["seen"] for day in self.days], ["gA==", "IA=="])
 

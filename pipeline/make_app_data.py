@@ -69,10 +69,18 @@ def history_days(D):   # each day: "t" the t8 map exactly as before (55 to 80.4 
             sharp16 = water(D["scube16"][k])
             e["t16"] = fill(sharp16, water(D["cube16"][mk]))[0] if mk is not None else sharp16
         # Evidence is optional. Never infer it from a filled temperature or clear percentage.
-        if sea is not None and len(D.get("seen", [])) == len(D["sdays"]):
-            bits = np.frombuffer(base64.b64decode(D["seen"][k]), "u1")
-            sharp_cells = np.frombuffer(base64.b64decode((sharp16 if "t16" in e else sharp).split(":")[1]), "u1")
-            if bits.size == (sea.size + 7) // 8:
+        masks = D.get("seen")
+        if (sea is not None and isinstance(masks, list) and len(masks) == len(D["sdays"])
+                and isinstance(masks[k], str) and len(masks[k]) == 4 * ((sea.size + 23) // 24)):
+            try:
+                bits = np.frombuffer(base64.b64decode(masks[k], validate=True), "u1")
+            except ValueError:
+                bits = None
+            if (bits is not None and bits.size == (sea.size + 7) // 8 and bits.size
+                    and not int(bits[-1]) & ((1 << (-sea.size % 8)) - 1)
+                    and base64.b64encode(bits).decode() == masks[k]):
+                source = sharp16 if "t16" in e else sharp
+                sharp_cells = np.frombuffer(base64.b64decode(source.split(":")[1]), "u1")
                 seen = np.unpackbits(bits)[:sea.size] & (sharp_cells != 255) & (sea != 0)
                 e["seen"] = base64.b64encode(np.packbits(seen)).decode()
         days.append(e)
