@@ -48,7 +48,7 @@ def serve(route):
         js, _ = file.read_text().rsplit('})();', 1)
         js += """
         ;window.historyTrial = {
-          compare: () => { CFG.dayChange = true; shelfUI(); },
+          compare: enabled => { CFG.dayChange = enabled; shelfUI(); },
           difference: lng => changeReading({lat:33,lng}).label,
           details: lng => rdNums({lat:33,lng}, null),
           checkPaint: () => {
@@ -338,10 +338,10 @@ def compare_maps(browser, width, height, night):
     page.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
     page.locator('body[data-ready="1"]').wait_for()
     page.evaluate("document.querySelector('#mapTile').click()")
-    page.evaluate("historyTrial.enableRow(); historyTrial.shelf('temps')")
+    page.evaluate("historyTrial.enableRow(); historyTrial.compare(false); historyTrial.shelf('temps')")
     start = page.locator('[data-compare=start]')
     assert start.count() == 0
-    page.evaluate("historyTrial.compare()")
+    page.evaluate("historyTrial.compare(true)")
     start.tap()
     initial = intercepted()
     page.locator('[data-side="0"]').tap()

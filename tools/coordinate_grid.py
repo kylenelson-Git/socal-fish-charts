@@ -1,4 +1,4 @@
-"""Offline Layers, chart spacing and Go To collision checks with invented positions."""
+"""Offline Settings, chart spacing and Go To collision checks with invented positions."""
 import os
 import re
 import sys
@@ -56,6 +56,8 @@ def check(browser, width, height, enabled, screen):
     page.evaluate("document.querySelector('#mapTile').click()")
     panel=page.locator('#btnLayers')
     panel.tap()
+    assert not page.locator('#optPanel .gridChoice, #optPanel #gridToggle').count(), 'grid row in Layers'
+    page.locator('#btnSet').tap()
     toggle=page.locator('#gridToggle')
     lines=page.locator('.chartGrid i')
     labels=page.locator('.chartGrid span')
@@ -68,10 +70,19 @@ def check(browser, width, height, enabled, screen):
     def shot(tag):
         if os.environ.get("GRID_SHOTS"):
             page.screenshot(path=f"{os.environ['GRID_SHOTS']}/{tag}-{width}-{screen}.png")
-    shot("layers")
+    setting = page.locator('#hset:visible, #setCard:visible')
+    assert setting.locator('.gridChoice #gridToggle').count() == 1
+    if page.locator('#bearingOpen').count():
+        assert page.locator('#bearingOpen + .gridChoice').count() == 1
+    assert toggle.get_attribute('aria-label') == 'Lat / lon grid'
+    assert page.locator('#gridHint').inner_text() == 'Show latitude and longitude along the edges of the map.'
+    toggle.scroll_into_view_if_needed()
+    assert toggle.bounding_box()['height'] >= 44
+    assert setting.evaluate('e => e.scrollWidth <= e.clientWidth + 1')
+    shot("settings")
     toggle.tap()
     assert toggle.get_attribute("aria-checked")=="true"
-    page.locator('#optClose').tap()
+    page.locator('#setClose').tap()
     counts=[]
     for zoom in (6,8,10):
         page.evaluate('z=>testGrid.zoom(z)',zoom)
@@ -94,8 +105,10 @@ def check(browser, width, height, enabled, screen):
         shot('dash' if dash else 'bar')
     assert page.evaluate("JSON.parse(localStorage.getItem('sfc.state')).latLonGrid") is True
     panel.tap()
+    page.locator('#btnSet').tap()
+    assert toggle.get_attribute('aria-checked') == 'true'
     toggle.tap()
-    page.locator('#optClose').tap()
+    page.locator('#setClose').tap()
     page.wait_for_timeout(150)
     assert not lines.count() and not errors,errors
     print('PASS grid',width,screen,counts,'no overlaps')
