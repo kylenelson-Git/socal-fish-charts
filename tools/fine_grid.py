@@ -85,11 +85,11 @@ def check(browser, case):
     errors, calls = [], []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
-    def enable(r):
-        js = r.fetch().text()
-        js, n = re.subn(r'fineGrid:\s*(?:false|!1)', 'fineGrid:true', js, count=1)
+    def set_switch(r):
+        value = 'false' if case == 'off' else 'true'
+        js, n = re.subn(r'\bfineGrid:\s*(?:true|false|![01])\b', 'fineGrid:' + value, r.fetch().text())
         if n != 1:
-            errors.append('missing default-off fineGrid')
+            errors.append(f'expected one fineGrid switch, found {n}')
         r.fulfill(body=js, content_type='application/javascript')
     def serve(r):
         name = r.request.url.split('/')[-1].split('.')[0]
@@ -110,8 +110,7 @@ def check(browser, case):
         r.fulfill(json=data)
     page.route('**/data/app.json*', baseline)
     page.route('**/data/baja.json*', baseline)
-    if case != 'off':
-        page.route('**/app.js', enable)
+    page.route('**/app.js', set_switch)
     page.route('**/data/fine/*', serve)
     page.goto(BASE, wait_until='domcontentloaded')
     page.wait_for_selector('body[data-ready="1"]', timeout=30000)

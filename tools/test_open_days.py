@@ -23,7 +23,7 @@ def playback_days(today):
         frame = json.dumps(dict(v=1, region='main', day=day, grid=grid, temp=temp,
                                 brk=[], clear=74, note='Invented daily map')).encode()
         name = f"{day}.{hashlib.sha256(frame).hexdigest()[:16]}.json"
-        SWAP[os.path.join(os.path.dirname(LOOP), name)] = frame
+        SWAP[LOOP.rsplit('/', 1)[0] + '/' + name] = frame
         days.append(dict(day=day, file=name, bytes=len(frame)))
     SWAP[LOOP] = json.dumps(dict(v=1, region='main', days=days, missing=[])).encode()
 

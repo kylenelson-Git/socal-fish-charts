@@ -42,6 +42,15 @@ def archive():
     return files
 
 
+def color_switches(js, enabled):
+    value = 'true' if enabled else 'false'
+    for key in ('colorDays', 'colorRange', 'bajaColorDays'):
+        js, n = re.subn(r'\b' + key + r':\s*(?:true|false|![01])\b', key + ':' + value, js)
+        if n != 1:
+            raise AssertionError((key, n))
+    return js
+
+
 def check(browser, files, width, height, enabled=True):
     ctx = browser.new_context(viewport=dict(width=width, height=height), device_scale_factor=2,
                               is_mobile=True, has_touch=True, reduced_motion='reduce',
@@ -56,13 +65,8 @@ def check(browser, files, width, height, enabled=True):
     errors, calls = [], []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
-    def enable(r):
-        js, n = re.subn(r'colorDays:\s*(?:false|!1)', 'colorDays:true', r.fetch().text(), count=1)
-        if n != 1:
-            errors.append('missing default-off colorDays')
-        js, n = re.subn(r'colorRange:\s*(?:false|!1)', 'colorRange:true', js, count=1)
-        if n != 1:
-            errors.append('missing default-off colorRange')
+    def set_switches(r):
+        js = color_switches(r.fetch().text(), enabled)
         r.fulfill(body=js, content_type='application/javascript')
     def serve(r):
         name = r.request.url.split('/')[-1]
@@ -79,8 +83,7 @@ def check(browser, files, width, height, enabled=True):
         if os.getenv('COLOR_SHOTS'):
             page.wait_for_timeout(850)
             page.screenshot(path=os.path.join(os.environ['COLOR_SHOTS'], f'{label}-{width}.png'))
-    if enabled:
-        page.route('**/app.js', enable)
+    page.route('**/app.js', set_switches)
     page.route('**/data/app.json*', current)
     temp = 't8:' + base64.b64encode(bytes([114])*GRID['nx']*GRID['ny']).decode()
     page.route('**/data/history.json*', lambda r: r.fulfill(json=dict(v=1,days=[
@@ -249,9 +252,7 @@ def baja(browser, width, height, fault=None):
     errors, held, calls = [], [], []
     page.on('pageerror', lambda e: errors.append(str(e)))
     def enable(route):
-        js = route.fetch().text()
-        for key in ('colorRange', 'colorDays', 'bajaColorDays'):
-            js = re.sub(key+r':\s*(?:false|!1)', key+':true', js, count=1)
+        js = color_switches(route.fetch().text(), True)
         js = js.rsplit('})();',1)[0] + """;window.chlTest = {
           refresh:()=>chartDraw({...D,chl:null},false),
           read:(lat,lng)=>rdColorOf({lat,lng}), range:chlBounds, shelf, set:setChlRange};})();"""
