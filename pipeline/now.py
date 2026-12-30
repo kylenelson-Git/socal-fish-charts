@@ -119,6 +119,13 @@ def main():
         if sid in SKIP: continue
         parts0 = [x.strip() for x in str(g.station_name.iloc[-1]).split(" - ")]
         g = clean(g, str(sid), parts0[1] if parts0[0].isdigit() and len(parts0) > 1 else parts0[0])
+        # Direction, gust and period describe a particular measurement. A blank or
+        # rejected field stays unknown, even if another timestamp has a value.
+        def reading(field):
+            index = g[field].last_valid_index()
+            return {} if index is None else g.loc[index].dropna()
+
+        wind, wave = reading("WSPD"), reading("WVHT")
         last = lambda c: g[c].dropna().iloc[-1] if g[c].notna().any() else None
         when = lambda c: g.loc[g[c].notna(), "time"].iloc[-1][:16] + "Z" if g[c].notna().any() else None
         parts = [x.strip() for x in str(g.station_name.iloc[-1]).split(" - ")]
@@ -126,8 +133,8 @@ def main():
         nm = nm.split(",")[0].split("(")[0].strip()
         row = {"id": str(sid), "name": nm.title() if nm.isupper() else nm,
                "lat": round(float(g.latitude.iloc[-1]), 4), "lon": round(float(g.longitude.iloc[-1]), 4),
-               "waveFt": num(last("WVHT"), lambda m: m * 3.28084), "waveS": num(last("DPD"), nd=0), "waveDir": num(last("MWD"), nd=0), "waveT": when("WVHT"),
-               "windKn": num(last("WSPD"), lambda m: m * 1.94384), "gustKn": num(last("GST"), lambda m: m * 1.94384), "windDir": num(last("WD"), nd=0), "windT": when("WSPD"),
+               "waveFt": num(wave.get("WVHT"), lambda m: m * 3.28084), "waveS": num(wave.get("DPD"), nd=0), "waveDir": num(wave.get("MWD"), nd=0), "waveT": when("WVHT"),
+               "windKn": num(wind.get("WSPD"), lambda m: m * 1.94384), "gustKn": num(wind.get("GST"), lambda m: m * 1.94384), "windDir": num(wind.get("WD"), nd=0), "windT": when("WSPD"),
                "waterF": num(last("WTMP"), lambda c: c * 9 / 5 + 32), "waterT": when("WTMP"), "airF": num(last("ATMP"), lambda c: c * 9 / 5 + 32)}
         if row["gustKn"] is not None and row["windKn"] is not None and row["gustKn"] < row["windKn"]: row["gustKn"] = None; QC["gust"] += 1
         if any(row[k] is not None for k in ("waveFt", "windKn", "waterF")): out.append(row)
