@@ -1,0 +1,101 @@
+"""First visit on a slow connection. Real Plan and Home with a local chart and synthetic warnings."""
+import asyncio
+from playwright.async_api import async_playwright
+import test_weather_asks as sim
+
+# The first port in the local chart is Dana Point. It is not a choice made by the visitor.
+INIT = sim.PHONE.replace("PZZ740", "PZZ655") + """
+localStorage.removeItem('sfc.portSet');
+localStorage.removeItem('sfc.state');
+net.event = null;
+const fetchLocal = window.fetch;
+const chart = new Promise(resolve => net.chart = resolve);
+const ports = new Promise(resolve => net.ports = resolve);
+window.fetch = async (input, opts) => {
+    const path = new URL(input.url || input, location.href).pathname;
+    if (path.endsWith('/data/app.json')) await chart;
+    if (path.endsWith('/data/spots.json')) await ports;
+    return fetchLocal(input, opts);
+};
+"""
+WARN = '#hpage [data-card=warn]'
+PLAN = '#tiles [data-go=plan]'
+
+
+async def visitor(ctx):
+    p = await ctx.new_page()
+    p.on("pageerror", lambda e: sim.check("page error", False, e))
+    await p.clock.set_system_time(sim.NOW)
+    await p.add_init_script(INIT)
+    await p.goto(sim.BASE + 'index.html', wait_until='domcontentloaded')
+    await sim.until(p, "window.sfcHomeUp && window.sfcT?.wx")
+    sim.check("no port picked on arrival", not await p.evaluate("sfcT.home.portSet()"))
+    return p
+
+
+async def plan_first(ctx):
+    p = await visitor(ctx)
+    await p.locator(PLAN).click(timeout=5000)
+    await sim.until(p, "sfcT.home.cur === 'plan'")
+    await p.evaluate("net.ports(); net.chart()")
+    await sim.until(p, "document.body.dataset.ready === '1' && sfcT.wx.at > 0")
+    await p.wait_for_function("document.querySelector('#hpage [data-card=now]')?.innerText.includes('Pick your home port on Home first')", timeout=5000)
+    warn = p.locator(WARN)
+    text = await warn.text_content()
+    sim.check("fresh empty feed gives no all-clear before a choice",
+              "No marine warnings" not in text and not await p.evaluate("sfcT.home.portSet()"), text)
+    await p.evaluate("net.event='Gale Warning'; sfcT.wx.loadAlerts()")
+    await p.wait_for_function("/Gale warning/i.test(document.querySelector('#hpage [data-card=warn]').innerText)", timeout=5000)
+    text = await warn.inner_text()
+    sim.check("unpicked harbor keeps the active warning and names its actual area",
+              await warn.is_visible() and "Point Mugu" in text and "No marine warnings" not in text, text)
+
+
+async def pick_first(ctx):
+    p = await visitor(ctx)
+    await p.evaluate("net.ports()")
+    await p.wait_for_selector('#ports:not([hidden]) #portList button[data-i="0"]', timeout=5000)
+    sim.check("harbors available without the chart", not await p.evaluate("document.body.dataset.ready === '1'"))
+    await p.locator('#portList button[data-i="0"]').click(timeout=5000)
+    await p.evaluate("net.chart()")
+    await sim.until(p, "document.body.dataset.ready === '1' && sfcT.wx.at > 0")
+    await p.locator(PLAN).click(timeout=5000)
+    await p.wait_for_function("document.querySelector('#hpage [data-card=warn]')?.innerText.includes('No marine warnings for Dana Point Harbor')", timeout=5000)
+    sim.check("a deliberate choice of the default harbor can show a fresh all-clear",
+              await p.evaluate("sfcT.home.portSet()") and await p.locator(WARN).is_visible())
+
+
+async def finger_down(ctx):
+    p = await visitor(ctx)
+    await p.locator(PLAN).dispatch_event("pointerdown", {"pointerId": 8, "pointerType": "touch"})
+    await p.evaluate("net.ports(); net.chart()")
+    await sim.until(p, "document.body.dataset.ready === '1'")
+    await p.wait_for_timeout(2200)  # longer than the normal cap on deferring a redraw
+    sim.check("the first question cannot take over during a long press",
+              await p.evaluate("document.querySelector('#ports').hidden && !document.querySelector('#home').inert"))
+    await p.locator(PLAN).dispatch_event("pointercancel", {"pointerId": 8, "pointerType": "touch"})
+    await p.wait_for_selector("#ports:not([hidden])", timeout=5000)
+    sim.check("the question still appears after release", await p.locator("#portsTitle").is_visible())
+
+
+async def main():
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch()
+        for case in (plan_first, pick_first, finger_down):
+            ctx = await browser.new_context(service_workers='block', timezone_id='America/Los_Angeles',
+                                            viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+            await ctx.route("**/*", sim.route)
+            try:
+                await asyncio.wait_for(case(ctx), 32)
+            except Exception as e:
+                sim.check(case.__name__ + " completed", False, repr(e))
+            finally:
+                await ctx.close()
+        await browser.close()
+    sim.check("no provider requests", not any("weather.gov" in u or "tidesandcurrents.noaa.gov" in u for u in sim.blocked))
+    print(f"{sim.passed} passed, {len(sim.failed)} failed")
+    raise SystemExit(bool(sim.failed))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
