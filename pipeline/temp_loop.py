@@ -4,7 +4,7 @@ After the publish gate, --data contains the matched app.json/history.json and
 baja.json. Pass --previous twice (published archive first, cached copy
 second). For every date the newest source build wins. Without --previous,
 --carry supplies local history. The command does not use the network.
-With no --enable, it writes nothing. Add --color to retain the main chart's
+With no --enable, it writes nothing. Main builds also retain the chart’s
 water color composite as published, with the source dates for individual taps.
 One composite is one day. Its older source dates do not create extra maps.
 """
@@ -435,12 +435,12 @@ def main():
     parser.add_argument("--previous", type=Path, action="append", help="repeat for published carry.zip then cached carry.zip")
     parser.add_argument("--region", action="append", choices=READERS)
     parser.add_argument("--enable", action="store_true")
-    parser.add_argument("--color", action="store_true", help="retain dated main-chart water color, off by default")
+    parser.add_argument("--color", action="store_true", help=argparse.SUPPRESS)  # earlier opt-in, still needs --enable
     args = parser.parse_args()
     if not args.enable:
         return 0
     return int(bool(write(args.data, args.carry, pacific_day(datetime.now(timezone.utc)),
-                          args.region or READERS, previous=args.previous, color=args.color)))
+                          args.region or READERS, previous=args.previous, color=True)))
 
 
 if __name__ == "__main__":

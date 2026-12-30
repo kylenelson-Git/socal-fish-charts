@@ -143,6 +143,17 @@ class TemperatureLoopTest(unittest.TestCase):
         self.assertEqual(self.dates("color"), [])
         self.assertEqual(self.index("color")["repair"], [newest])
 
+    def test_approved_enabled_command_publishes_color_without_an_extra_flag(self):
+        now = datetime.now(timezone.utc)
+        today = temp_loop.pacific_day(now)
+        labels = [f"{d:%b} {d.day}" for d in (today - timedelta(days=1), today)]
+        self.color(built=now.isoformat(), days=labels, **{"pass": None})
+        subprocess.run([sys.executable, temp_loop.__file__, "--data", str(self.data),
+                        "--carry", str(self.carry), "--enable"], check=True)
+        self.assertEqual(self.dates("color"), [str(today)])
+        with ZipFile(self.out / "carry.zip") as archive:
+            self.assertEqual(json.loads(archive.read("color/index.json")), self.index("color"))
+
     def test_color_flag_alone_never_enables_build(self):
         self.color()
         subprocess.run([sys.executable,temp_loop.__file__,"--data",str(self.data),
