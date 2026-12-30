@@ -4,6 +4,7 @@
 'use strict';
 const VERSION = '0.37.2';
 const CFG = {
+  bearingChoice: false,         // display only, true by default
   targetSpecies: false,           // Layers only. Quick views, Trip plan and Log a catch keep their own controls.
   bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
   match: true,                    // water that matches (spec: Better maps than the rivals). false = nothing of it on the page
@@ -377,6 +378,88 @@ const gpsC = ll => `${dmStr(ll.lat, 'N', 'S', '')} ${dmStr(ll.lng, 'E', 'W', '')
 const nmBetween = (a, b) => map.distance(a, b) / 1852;
 const bearing = (a, b) => { const r = Math.PI / 180, y = Math.sin((b.lng - a.lng) * r) * Math.cos(b.lat * r), x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lng - a.lng) * r); return (Math.atan2(y, x) / r + 360) % 360; };
 const brg3 = v => String((Math.round(v) % 360 + 360) % 360).padStart(3, '0');
+// NOAA/BGS World Magnetic Model 2025. WMM2025.COF (2024-11-13), degree 1–12,
+// order 0..n. Each group is g, h, annual g change, annual h change in nT.
+// https://www.ncei.noaa.gov/products/world-magnetic-model
+const wmmRates = [
+  -29351.8,0.0,12.0,0.0, -1410.8,4545.4,9.7,-21.5, -2556.6,0.0,-11.6,0.0, 2951.1,-3133.6,-5.2,-27.7,
+  1649.3,-815.1,-8.0,-12.1, 1361.0,0.0,-1.3,0.0, -2404.1,-56.6,-4.2,4.0, 1243.8,237.5,0.4,-0.3,
+  453.6,-549.5,-15.6,-4.1, 895.0,0.0,-1.6,0.0, 799.5,278.6,-2.4,-1.1, 55.7,-133.9,-6.0,4.1,
+  -281.1,212.0,5.6,1.6, 12.1,-375.6,-7.0,-4.4, -233.2,0.0,0.6,0.0, 368.9,45.4,1.4,-0.5,
+  187.2,220.2,0.0,2.2, -138.7,-122.9,0.6,0.4, -142.0,43.0,2.2,1.7, 20.9,106.1,0.9,1.9,
+  64.4,0.0,-0.2,0.0, 63.8,-18.4,-0.4,0.3, 76.9,16.8,0.9,-1.6, -115.7,48.8,1.2,-0.4,
+  -40.9,-59.8,-0.9,0.9, 14.9,10.9,0.3,0.7, -60.7,72.7,0.9,0.9, 79.5,0.0,-0.0,0.0,
+  -77.0,-48.9,-0.1,0.6, -8.8,-14.4,-0.1,0.5, 59.3,-1.0,0.5,-0.8, 15.8,23.4,-0.1,0.0,
+  2.5,-7.4,-0.8,-1.0, -11.1,-25.1,-0.8,0.6, 14.2,-2.3,0.8,-0.2, 23.2,0.0,-0.1,0.0,
+  10.8,7.1,0.2,-0.2, -17.5,-12.6,0.0,0.5, 2.0,11.4,0.5,-0.4, -21.7,-9.7,-0.1,0.4,
+  16.9,12.7,0.3,-0.5, 15.0,0.7,0.2,-0.6, -16.8,-5.2,-0.0,0.3, 0.9,3.9,0.2,0.2,
+  4.6,0.0,-0.0,0.0, 7.8,-24.8,-0.1,-0.3, 3.0,12.2,0.1,0.3, -0.2,8.3,0.3,-0.3,
+  -2.5,-3.3,-0.3,0.3, -13.1,-5.2,0.0,0.2, 2.4,7.2,0.3,-0.1, 8.6,-0.6,-0.1,-0.2,
+  -8.7,0.8,0.1,0.4, -12.9,10.0,-0.1,0.1, -1.3,0.0,0.1,0.0, -6.4,3.3,0.0,0.0,
+  0.2,0.0,0.1,-0.0, 2.0,2.4,0.1,-0.2, -1.0,5.3,-0.0,0.1, -0.6,-9.1,-0.3,-0.1,
+  -0.9,0.4,0.0,0.1, 1.5,-4.2,-0.1,0.0, 0.9,-3.8,-0.1,-0.1, -2.7,0.9,-0.0,0.2,
+  -3.9,-9.1,-0.0,-0.0, 2.9,0.0,0.0,0.0, -1.5,0.0,-0.0,-0.0, -2.5,2.9,0.0,0.1,
+  2.4,-0.6,0.0,-0.0, -0.6,0.2,0.0,0.1, -0.1,0.5,-0.1,-0.0, -0.6,-0.3,0.0,-0.0,
+  -0.1,-1.2,-0.0,0.1, 1.1,-1.7,-0.1,-0.0, -1.0,-2.9,-0.1,0.0, -0.2,-1.8,-0.1,0.0,
+  2.6,-2.3,-0.1,0.0, -2.0,0.0,0.0,0.0, -0.2,-1.3,0.0,-0.0, 0.3,0.7,-0.0,0.0,
+  1.2,1.0,-0.0,-0.1, -1.3,-1.4,-0.0,0.1, 0.6,-0.0,-0.0,-0.0, 0.6,0.6,0.1,-0.0,
+  0.5,-0.1,-0.0,-0.0, -0.1,0.8,0.0,0.0, -0.4,0.1,0.0,-0.0, -0.2,-1.0,-0.1,-0.0,
+  -1.3,0.1,-0.0,0.0, -0.7,0.2,-0.1,-0.1,
+];
+function wmm2025(lat, lon, year, height = 0) {
+  if (![lat,lon,year,height].every(Number.isFinite) || year < 2025 || year >= 2030 ||
+      Math.abs(lat) >= 90 || height < -1 || height > 850) return null;
+  // WGS84 geodetic coordinates to geocentric colatitude, in km.
+  const rad = Math.PI / 180, phi = lat * rad, lambda = lon * rad, e2 = .00669437999014;
+  const N = 6378.137 / Math.sqrt(1 - e2 * Math.sin(phi) ** 2);
+  const x = (N + height) * Math.cos(phi), z = (N * (1 - e2) + height) * Math.sin(phi);
+  const r = Math.hypot(x,z), c = z / r, s = x / r, tilt = phi - Math.atan2(z,x);
+  let north = 0, east = 0, down = 0, i = 0;
+  // Associated Legendre functions without the Condon–Shortley phase.
+  const P = [[1]];
+  for (let n = 1; n <= 12; n++) {
+    const radial = (6371.2 / r) ** (n+2);
+    let norm = 1;
+    P.push([]);
+    for (let m = 0; m <= n; m++) {
+      const prev = P[n-1][m] || 0;
+      const p = P[n][m] = m === n ? (2*n-1)*s*P[n-1][m-1] :
+        ((2*n-1)*c*prev - (n+m-1)*(P[n-2]?.[m] || 0)) / (n-m);
+      const dp = (n*c*p - (n+m)*prev) / s;
+      if (m) norm *= Math.sqrt((m === 1 ? 2 : 1) / ((n+m)*(n-m+1))); // Schmidt quasi-normalization
+      const g = wmmRates[i] + (year-2025)*wmmRates[i+2], h = wmmRates[i+1] + (year-2025)*wmmRates[i+3];
+      i += 4;
+      const a = Math.cos(m*lambda), b = Math.sin(m*lambda), f = radial * norm;
+      north += f * (g*a+h*b) * dp;
+      east += f * m * (g*b-h*a) * p / s;
+      down -= f * (n+1) * (g*a+h*b) * p;
+    }
+  }
+  const horizontal = north * Math.cos(tilt) + down * Math.sin(tilt);
+  return Math.hypot(horizontal,east) >= 2000 ? Math.atan2(east,horizontal) / rad : null;
+}
+function bearingOffset(origin, when) {
+  if (!Number.isFinite(origin?.lat) || !Number.isFinite(origin?.lng) || Math.abs(origin.lat) > 90)
+    return {reason:'position unavailable'};
+  const year = Number.isFinite(when) ? new Date(when).getUTCFullYear() : NaN;
+  if (!Number.isFinite(year)) return {reason:'date unavailable'};
+  if (year < 2025 || year >= 2030) return {reason:'outside WMM2025 dates'};
+  const start = Date.UTC(year,0,1), decimal = year + (when-start)/(Date.UTC(year+1,0,1)-start);
+  const east = wmm2025(origin.lat, origin.lng, decimal);
+  return Number.isFinite(east) ? {east} : {reason:'magnetic model unavailable'};
+}
+// Convert only the final number. Steering, route geometry and storage always use true degrees.
+function displayBearing(degrees, origin, when) {
+  const offset = CFG.bearingChoice && S.magnetic === true ? bearingOffset(origin,when) : null;
+  if (offset && !offset.reason) return brg3(degrees-offset.east)+'°M';
+  return brg3(degrees)+'°T'+(offset ? ' ('+offset.reason+')' : '');
+}
+const mapBearing = (a,b) => displayBearing(bearing(a,b),a,Date.now());
+function catchBearing(port, when) {
+  if (!CFG.bearingChoice || S.magnetic!==true) return brg3(port.brg)+'°T';
+  const p = SP.ports?.find(p=>p.n===port.n);
+  return displayBearing(port.brg, p && L.latLng(p.lat,p.lon), when);
+}
 const fmtDur = sec => { sec = Math.max(0, sec); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = Math.floor(sec % 60); return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`; };
 const fmtHM = hours => { if (!Number.isFinite(hours)) return '—'; const m = Math.round(hours * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
 function download(name, text, type) {   // resolves true once the file is saved or shared
@@ -2956,7 +3039,7 @@ function rdFrom() {
   const el = $('#rdFrom'); if (!el || !rdArgs) return;
   const port = SP.ports[S.port], ll = rdArgs[0], pp = port ? L.latLng(port.lat, port.lon) : null;
   el.hidden = el.previousElementSibling.hidden = !port;
-  el.textContent = pp ? `${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${port.n}` : '';
+  el.textContent = pp ? `${nmBetween(pp, ll).toFixed(1)} nm at ${mapBearing(pp, ll)} from ${port.n}` : '';
 }
 let rdLand = false, rdSure = false, rdNear = false, rdHtml = '', rdOldHtml = '', rdWatHtml = '', rdColHtml = '', rdDepthZ = 0;
 function redrawChartReadout() {
@@ -3195,7 +3278,7 @@ function drawSaved() {
   drawTracks();
 }
 const legLabel = (a, b) => L.marker(L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng) / 2), { pane: 'marks', interactive: false, keyboard: false,
-  icon: L.divIcon({ className: '', html: `<div class="leg">${nmBetween(a, b).toFixed(1)} nm · ${brg3(bearing(a, b))}°T</div>`, iconSize: null }) });
+  icon: L.divIcon({ className: '', html: `<div class="leg">${nmBetween(a, b).toFixed(1)} nm · ${mapBearing(a, b)}</div>`, iconSize: null }) });
 
 // ---------- the drift planner (drift.js) ----------
 let DRIFT = null, fakeCur, fakeWind;   // null when its file didn't come: then nothing offers it. (fake: tools/test_drift_planner.py only)
@@ -5073,7 +5156,7 @@ function renderSpots() {
   const tt = todayTemp(), rows = visibleSpots().map(s => ({ s, d: pp ? nmBetween(pp, L.latLng(s.lat, s.lon)) : 0, t: tt ? tt(s.lat, s.lon) : null })).sort((a, b) => a.d - b.d);
   const cur = s => { if (bayAt(s.lat, s.lon)) return ' · Bay: tide sets the flow'; if (!C) return ''; const cd = curDesc(curAt(s.lat, s.lon, 'now')); return cd ? ` · current ${esc(curShort(cd))}` : ''; };   // Dec 15 review: the radar reads the ocean, not a bay
   const off = s => areaIssue(L.latLng(s.lat, s.lon), areaFish());
-  $('#spotList').innerHTML = rows.map(({ s, d, t }) => ({ s, d, t, o: off(s) })).map(({ s, d, t, o }) => `<li${o ? ' class="spot-off"' : ''}><span class="t">${esc(s.n)}<small>${o ? `<b>${o.word}</b> · ` : ''}${spotDep(s) ? esc(spotDep(s)) + ' · ' : ''}${d.toFixed(1)} nm at ${pp ? brg3(bearing(pp, L.latLng(s.lat, s.lon))) : '—'}°T${cur(s)}</small>${spotNote(L.latLng(s.lat, s.lon))}</span>
+  $('#spotList').innerHTML = rows.map(({ s, d, t }) => ({ s, d, t, o: off(s) })).map(({ s, d, t, o }) => `<li${o ? ' class="spot-off"' : ''}><span class="t">${esc(s.n)}<small>${o ? `<b>${o.word}</b> · ` : ''}${spotDep(s) ? esc(spotDep(s)) + ' · ' : ''}${d.toFixed(1)} nm at ${pp ? mapBearing(pp,L.latLng(s.lat,s.lon)) : '—°T'}${cur(s)}</small>${spotNote(L.latLng(s.lat, s.lon))}</span>
     <span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span><button type="button" data-spot="${esc(s.id)}">Show</button>${o ? '' : `<button type="button" data-nav="${esc(s.id)}" aria-label="Go to"><i class="ic ic-go" aria-hidden="true"></i></button>`}</li>`).join('');
   spotsNote(rows.length);
 }
@@ -5285,7 +5368,7 @@ function nearestObs(ll, key, maxNm = 35, tkey = '') {   // tkey: the reading's t
   for (const s of NOW.stations) { if (s[key] == null || obsAhead(s[OBS_T[key]]) || (tkey && !(obsAgeH(s[tkey]) <= 12))) continue; const nm = nmBetween(ll, L.latLng(s.lat, s.lon)); if (nm <= maxNm && (!best || nm < best.nm)) best = { ...s, nm }; }
   return best;
 }
-const fromDir = deg => deg == null ? '' : COMPASS[Math.round(deg / 22.5) % 16];
+const fromDir = deg => deg == null ? '' : COMPASS[Math.round(deg / 22.5) % 16] + (CFG.bearingChoice ? ' true' : '');
 // v0.18.4: a buoy reading used to show a clock time only, so last night's 7:50 PM read as tonight's. Now: the day when it isn't today, the age past
 // 90 minutes, a warning past 3 hours, and nothing shown as "now" past 12 hours.
 const OBS_OLD_MS = 12 * 36e5;   // a reading older than this isn't shown as the sea right now: Home, Plan and the Wind view (requirement W6)
@@ -9028,7 +9111,7 @@ function condRows(c, when) {   // [name, words, the small line under them (where
   if (c.wind) r.push(['Wind', `${c.wind.kn} kn${c.wind.dir != null ? ` from ${fromDir(c.wind.dir)}` : ''}${c.wind.gust != null ? `, gusts ${c.wind.gust}` : ''} (${c.wind.at})`]);
   if (c.chl) r.push(['Water color', `${c.chl.mg.toFixed(2)} mg/m³`]);
   if (c.spot) r.push(['Near', `${c.spot.n} (${c.spot.nm.toFixed(1)} nm)`]);
-  if (c.port) r.push(['From', `${c.port.nm.toFixed(1)} nm at ${brg3(c.port.brg)}°T from ${c.port.n}`]);
+  if (c.port) r.push(['From', `${c.port.nm.toFixed(1)} nm at ${catchBearing(c.port,when)} from ${c.port.n}`]);
   if (c.block) r.push(['CDFW block', String(c.block)]);
   if (c.was && !READ_KEYS.some(k => c[k])) r.push(['First readings', wasText(c.was, when)]);   // (a catch with its own readings doesn't show the ones set aside)
   if (!c.live && (pastOn() || !c.was) && !(c.past && Object.keys(c.past).length) && PAST_KEYS.some(k => !c[k])) { const n = pastNote(when); if (n) r.push(['Note', n]); }
@@ -9420,7 +9503,7 @@ function readTyped() {   // what the app read, before it's used: a slip in one d
   if (!v.trim()) out.textContent = 'Like 33 22.100, 118 31.200 or 33.3683, -118.5200';
   else if (!ll) out.textContent = 'Can’t read that as a position off Southern California or Baja. Latitude first, then longitude.';
   else { const p = homePort(), at = p ? L.latLng(p.lat, p.lon) : null; doubt = placeDoubt(ll);
-    out.innerHTML = `<b>${esc(gps(ll))}</b>${at ? `<br>${Math.round(nmBetween(at, ll))} nm at ${brg3(bearing(at, ll))}°T from ${esc(p.n)}` : ''}${doubt ? `<br><strong>${esc(doubt)} Use it anyway?</strong>` : ''}`; }
+    out.innerHTML = `<b>${esc(gps(ll))}</b>${at ? `<br>${Math.round(nmBetween(at, ll))} nm at ${mapBearing(at, ll)} from ${esc(p.n)}` : ''}${doubt ? `<br><strong>${esc(doubt)} Use it anyway?</strong>` : ''}`; }
   use.disabled = !ll; use.textContent = doubt ? 'Use it anyway' : 'Use this place'; return ll;
 }
 $('#lfLL').addEventListener('input', () => { stopSave(); readTyped(); });
@@ -11255,9 +11338,11 @@ function navHud(msg) {
     if (navDenied) $('#navSub').innerHTML = `<i class="ic ic-mark" aria-hidden="true"></i> Location is off. ${locBtn('nav')}`; else $('#navSub').textContent = msg || 'Waiting for GPS…'; return; }
   const from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed;
   const rel = moving && navFix.cog != null ? ((brg - navFix.cog + 540) % 360) - 180 : null;
-  $('#navNums').innerHTML = `<span class="nb"><b>${brg3(brg)}°</b><small>BEARING °T</small></span><span class="nb"><b>${nm < 10 ? nm.toFixed(2) : nm.toFixed(1)}</b><small>NM</small></span><span class="nb"><b>${doubt ? '—' : navHere(nm) ? 'Here' : navNear(nm) || moving && !navCloses(rel) ? '—' : nm / spd >= 48 ? `${(nm / spd / 24).toFixed(1)} days` : nm / spd >= 10 ? `${Math.round(nm / spd)} h` : fmtHM(nm / spd).replace(/^(\d+) h (\d+) min$/, '$1 <i>h</i> $2 <i>min</i>')}</b><small>${doubt || moving ? 'ETA' : `ETA AT ${S.speed} KN`}</small></span>`;
+  const shown = displayBearing(brg,from,navFix.t);
+  $('#navNums').innerHTML = `<span class="nb"><b>${shown.slice(0,4)}</b><small>BEARING °${shown[4]}</small></span><span class="nb"><b>${nm < 10 ? nm.toFixed(2) : nm.toFixed(1)}</b><small>NM</small></span><span class="nb"><b>${doubt ? '—' : navHere(nm) ? 'Here' : navNear(nm) || moving && !navCloses(rel) ? '—' : nm / spd >= 48 ? `${(nm / spd / 24).toFixed(1)} days` : nm / spd >= 10 ? `${Math.round(nm / spd)} h` : fmtHM(nm / spd).replace(/^(\d+) h (\d+) min$/, '$1 <i>h</i> $2 <i>min</i>')}</b><small>${doubt || moving ? 'ETA' : `ETA AT ${S.speed} KN`}</small></span>`;
   $('#navSub').innerHTML = msg ? esc(msg) : rel == null ? `${navFix.sog != null ? `${navFix.sog.toFixed(1)} kn` : 'Stopped'} · GPS ±${Math.round(navFix.acc)} m`
-    : `${Math.abs(rel) < 5 ? `${icon('ok')} On course` : `Steer <b>${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right →' : '← left'}</b>`} · course ${brg3(navFix.cog)}° · ${navFix.sog.toFixed(1)} kn`;
+    : `${Math.abs(rel) < 5 ? `${icon('ok')} On course` : `Steer <b>${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right →' : '← left'}</b>`} · course ${CFG.bearingChoice ? displayBearing(navFix.cog,from,navFix.t).slice(0,5) : brg3(navFix.cog)+"°"} · ${navFix.sog.toFixed(1)} kn`;
+  if (shown.length > 5) $('#navSub').append(' · True'+shown.slice(5));
   if (navLine) navLine.setLatLngs([from, T]); else navLine = L.polyline([from, T], { pane: 'trk', color: '#ff00c8', weight: 4, dashArray: '9 7', interactive: false }).addTo(map);
   boatFix('nav', from, navFix.acc, navFix.rawSpeed, navFix.rawHeading, false, navFix.t, !navFix.seen);
   if (!doubt && moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
@@ -11315,11 +11400,13 @@ function navDash(msg) {
   const dep = navDepthFt(from), tt = todayTemp(), wt = tt ? tt(from.lat, from.lng) : null, cd = C ? curDesc(curAt(from.lat, from.lng, 'now')) : null;
   E.steer.className = `nd-steer ${navNear(nm) || rel == null ? 'idle' : Math.abs(rel) < 5 ? 'ok' : Math.abs(rel) < 30 ? 'near' : 'off'}`;
   if (rel != null) { E.rot += ((rel - E.rot + 540) % 360) - 180; E.arrow.style.transform = `rotate(${Math.round(E.rot)}deg)`; }   // the short way round, never a spin through 360
-  set(E.big, msg ? '—' : here ? 'You’re there' : rough ? 'Rough GPS' : rel == null ? `Steer ${brg3(brg)}°` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
+  const shown = displayBearing(brg,from,navFix.t);
+  const target = shown.slice(0,CFG.bearingChoice ? 5 : 4);
+  set(E.big, msg ? '—' : here ? 'You’re there' : rough ? 'Rough GPS' : rel == null ? `Steer ${target}` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
   set(E.sub, msg || navNear(nm) || rel != null ? '' : moving ? 'waiting for your course' : 'get moving to see left or right');
   const [tv, tu] = here ? ['Here', ''] : away ? ['—', rough ? '' : 'not closing'] : hmTile(hrs), eta = here || away ? null : fmtClock.format(new Date(Date.now() + hrs * 3600e3));
-  const readings = [[moving && navFix.cog != null ? `${brg3(navFix.cog)}°` : '—', moving ? 'your course' : 'not moving'],
-    [`${brg3(brg)}°`, msg ? 'bearing °T' : 'steer for this'],
+  const readings = [[moving && navFix.cog != null ? displayBearing(navFix.cog,from,navFix.t).slice(0,CFG.bearingChoice ? 5 : 4) : '—', moving ? 'your course' : 'not moving'],
+    [target, shown.length>5 ? shown.slice(6) : msg ? 'bearing °'+shown[4] : 'steer for this'],
     [navFix.sog != null ? navFix.sog.toFixed(1) : '—', 'kn'],
     [nm < 10 ? nm.toFixed(2) : nm.toFixed(1), 'nm'],
     [tv, moving || !tu ? tu : `${tu} at ${S.speed} kn`],
@@ -13100,7 +13187,7 @@ function drawLive() {
 function liveListHtml(withSelf) {   // who's sharing, with distance and bearing from you (from your harbor when the phone has no fix yet)
   const port = SP.ports[S.port], fix = lastFix && Date.now() - lastFix.t < 5 * 60e3, me = fix ? lastFix.ll : port ? L.latLng(port.lat, port.lon) : null, all = liveAll();
   const rows = all.map(([c, x], i) => { const ll = L.latLng(x.la, x.lo);
-    return `<li data-li="${i}"><b><i class="ic ic-live" aria-hidden="true"></i> ${esc(x.n)}</b><small>${esc(c.pr ? 'Friend' : c.n)} · ${esc(crewAgo(x.ts))}${me ? ` · ${nmBetween(me, ll).toFixed(1)} nm at ${brg3(bearing(me, ll))}°T${fix ? '' : ` from ${esc(port.n)}`}` : ''}</small><button type="button" class="btn ghost" data-show>Show</button></li>`; });
+    return `<li data-li="${i}"><b><i class="ic ic-live" aria-hidden="true"></i> ${esc(x.n)}</b><small>${esc(c.pr ? 'Friend' : c.n)} · ${esc(crewAgo(x.ts))}${me ? ` · ${nmBetween(me, ll).toFixed(1)} nm at ${mapBearing(me, ll)}${fix ? '' : ` from ${esc(port.n)}`}` : ''}</small><button type="button" class="btn ghost" data-show>Show</button></li>`; });
   if (withSelf && liveOn()) rows.unshift(`<li><b><i class="ic ic-live" aria-hidden="true"></i> You</b><small>to ${esc(liveGroups().map(crewNm).join(', '))} until ${esc(fmtClock.format(liveShare.until))}</small></li>`);
   return rows.join('');
 }
@@ -13913,6 +14000,46 @@ async function fbSend() {
 $$('[data-fb]').forEach(b => b.onclick = fbOpen);
 
 // ---------- settings (the ⚙️ up top): everything that isn't a map layer ----------
+if (CFG.bearingChoice) {
+  const open = document.createElement('button'), card = document.createElement('dialog');
+  open.className = 'btn ghost setbtnrow'; open.type = 'button'; open.id = 'bearingOpen';
+  open.setAttribute('aria-haspopup','dialog');
+  $('#setDash').closest('label').after(open);
+  card.id = 'bearingCard';
+  card.setAttribute('aria-labelledby','bearingTitle');
+  card.innerHTML = `<small>SETTINGS · NAVIGATION</small>
+    <div class="lf-head"><strong id="bearingTitle">Bearings</strong><button type="button" class="x" aria-label="Close">×</button></div>
+    <div class="northPick"><button type="button" data-north="true">True °T</button><button type="button" data-north="magnetic">Magnetic °M</button></div>
+    <p>Match the setting on your chartplotter.</p>
+    <hr><p><b>Example at this position</b> · <span id="variation"></span></p>
+    <div class="northExample"><div>Course<b id="northCourse"></b></div><div>To spot<b id="northTarget"></b></div>
+    <div>Turn<b>10° <svg class="nd-arrow" viewBox="0 0 40 40" aria-label="right"><path d="M20 2 L33 33 L20 25 L7 33 Z"/></svg></b></div></div>
+    <p>Only the compass numbers change. The route and the turn stay the same.</p>
+    <hr><small>WMM2025 · Works offline through 2029</small>
+    <details><summary>Help</summary><p>True bearings start at geographic north. Magnetic bearings start at magnetic north, which changes with place and time.</p>
+    <p>Wind, waves and current directions stay true. Metal and electronics can affect your boat’s compass.</p></details>`;
+  document.body.append(card);
+  const label = () => { open.textContent = 'Bearings · ' + (S.magnetic === true ? 'Magnetic °M' : 'True °T'); };
+  function example() {
+    const at = map.getCenter(), now = Date.now(), {east,reason} = bearingOffset(at,now);
+    $('#variation').textContent = reason || Math.abs(east).toFixed(1)+'° '+(east<0?'west':'east');
+    $('#northCourse').textContent = displayBearing(82,at,now).split(' ')[0];
+    $('#northTarget').textContent = displayBearing(92,at,now).split(' ')[0];
+    for (const b of card.querySelectorAll('[data-north]'))
+      b.setAttribute('aria-pressed',String((b.dataset.north === 'magnetic') === (S.magnetic === true)));
+    label();
+  }
+  label();
+  open.onclick = () => { setClose(); example(); card.showModal(); };
+  card.querySelector('.x').onclick = () => card.close();
+  for (const b of card.querySelectorAll('[data-north]')) b.onclick = () => {
+    S.magnetic = b.dataset.north === 'magnetic';
+    save(); example();
+    if (navTo) navHud();
+    if (measuring) routeLinesDraw();
+    drawSaved(); rdFrom(); renderSpots();
+  };
+}
 function setOpen() {
   $('#setKn').value = S.speed || 20; $('#setDash').checked = S.navDash !== false;
   $('#setGroup').hidden = !crewApi(); $('#setMe').value = crewMe(); setPushUI();   // v0.23.1: even with no groups (a new Home Screen app)
