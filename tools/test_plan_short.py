@@ -80,8 +80,13 @@ NOTHING_SAFE = re.compile(r"\b(no-go|safe|safely|good to go)\b", re.I)
 row_js = """name => { const s = [...document.querySelectorAll('#planOut details > summary')].find(x => x.textContent.trim().startsWith(name)); return s ? s.parentElement : null; }"""
 
 
+def checked_list(at, alerts=None):
+    # An empty or future-only undated reply cannot establish a current check.
+    return dict(alerts or {"features": []}, type="FeatureCollection", updated=at.isoformat())
+
+
 async def normal(b):
-    pg = await open_plan(b, DEC)
+    pg = await open_plan(b, DEC, alerts=checked_list(DEC))
     r = await plan(pg, "normal", choose("Yellowtail", "25"))
     P, tag = r["P"], "a normal day"
     check(f"KEEP {tag}: the sample plan has places", len(P["spots"]) >= 2, P["spots"])
@@ -206,17 +211,21 @@ async def warned(b):
 
 async def refresh_rows(b):
     """A normal plan: the row someone is reading stays open when a warning arrives that doesn't fold the plan."""
-    pg = await open_plan(b, DEC)
+    pg = await open_plan(b, DEC, alerts=checked_list(DEC))
     await plan(pg, "row", choose("Yellowtail", "25"))
     await pg.evaluate("n => { const d = (%s)(n); if (d) d.querySelector('summary').click(); }" % row_js, ROWS[1])
     n = await pg.evaluate("sfcT.plan.stamp()")
     sca = gale(DEC, ["PZZ740", "PZZ745"], 2, 40)
     sca["features"][0]["properties"]["event"] = "Small Craft Advisory"
     await pg.unroute("https://api.weather.gov/alerts/active*")
-    await pg.route("https://api.weather.gov/alerts/active*", lambda q: q.fulfill(json=sca, headers={"Access-Control-Allow-Origin": "*"}))
-    await pg.clock.set_fixed_time(DEC + dt.timedelta(minutes=40))
+    refreshed = DEC + dt.timedelta(minutes=40)
+    await pg.route("https://api.weather.gov/alerts/active*", lambda q: q.fulfill(json=checked_list(refreshed, sca), headers={"Access-Control-Allow-Origin": "*"}))
+    await pg.clock.set_fixed_time(refreshed)
     await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")   # back to the app after a while
-    await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n, timeout=20000)
+    # The old feed can expire and redraw the plan before the replacement
+    # arrives. Require both a redraw and the new warning before inspecting it.
+    await pg.wait_for_function("""n => sfcT.plan.stamp() > n &&
+        document.querySelector('#planOut').textContent.includes('Small Craft Advisory')""", arg=n, timeout=20000)
     await pg.wait_for_timeout(200)
     open_ = await pg.evaluate("n => { const d = (%s)(n); return d ? d.open : null; }" % row_js, ROWS[1])
     check("SHORT an open row stays open when a new warning arrives", open_ is True, open_)
@@ -229,7 +238,7 @@ async def refresh_rows(b):
 
 
 async def seasons(b):
-    pg = await open_plan(b, JAN)
+    pg = await open_plan(b, JAN, alerts=checked_list(JAN))
     r = await plan(pg, "closed season", choose("Rockfish", "25"))
     shows("a closed season", r, {"closed, with the dates": r"closed Jan 1 through Mar 31", "that no spots are suggested": r"no spots suggested",
                                  "that the weather check is incomplete": r"weather check incomplete", "CDFW": r"CDFW", "the old water chart": r"(water chart is \d+ days old|water temperatures are from)",
