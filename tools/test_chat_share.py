@@ -76,8 +76,9 @@ SHUT = "document.querySelector('#crewCard').hidden || document.querySelector('#c
 async def make(pg, name):   # a group -> its link
     await pg.evaluate("document.querySelector('#crewNew').click()"); await pg.fill("#cwName", name); await pg.click("#cwMake"); await pg.wait_for_selector("#cwLink", state="attached")
     link = await pg.evaluate("document.querySelector('#cwLink').value"); await pg.evaluate(SHUT); return link
-async def join(pg, link):
-    await ready(pg, link); await pg.click("#cwJoin"); await patient.until(pg, "sfcT.chat.crews.length > 0"); await pg.wait_for_timeout(800); await pg.evaluate(SHUT)
+async def join(pg, link, opened=False):
+    if not opened: await ready(pg, link)
+    await pg.click("#cwJoin"); await patient.until(pg, "sfcT.chat.crews.length > 0"); await pg.wait_for_timeout(800); await pg.evaluate(SHUT)
 async def chat(pg, i=0):
     await pg.evaluate("i => sfcT.chat.open(sfcT.chat.crews[i].i)", i); await pg.wait_for_selector("#chList"); await pg.wait_for_timeout(500)
 gid = lambda pg, i=0: pg.evaluate("i => sfcT.chat.crews[i].i", i)
@@ -261,8 +262,9 @@ async def part_d(b):
     # closed while it counts: said at the next opening
     await begin(); left = await a.evaluate("localStorage.getItem('sfc.shareOut')"); await a.evaluate("t => window.addEventListener('pagehide', () => localStorage.setItem('sfc.shareOut', JSON.stringify({ w: '2 spots', at: Date.now() - 60000 })))", 0)   # (a phone that ends the app gives it no pagehide)
     await a.goto("about:blank"); await a.goto(BASE + "index.html#groups"); await a.wait_for_selector("body[data-ready='1']", timeout=60000); h = await patient.until(a, f"/didn’t go/.test({SAID}) && {SAID}", 6000); check("d_closed_while_it_counted_is_said_at_the_next_opening", left and "2 spots" in left and "Your 2 spots didn’t go: the app closed" in str(h) and posts(g) == 0, [left, h, posts(g)]); await chat(a)
-    # someone new
-    d = await phone(b, "Newcomer"); await begin(); await join(d, link); await nothing("d_someone_new_stops_it", "Someone new joined since you checked"); await a.click("#shAgain"); await a.wait_for_selector("#shSend"); await patient.until(a, "/Newcomer/.test(document.querySelector('#shPeople').textContent)")
+    # someone new, while it counts. Their page is open before the count begins: opening it can take longer than the 10 seconds, and then the
+    # share has rightly gone before anyone joined (seen on GitHub, Dec 29, 2026, and forced here)
+    d = await phone(b, "Newcomer"); await ready(d, link); await begin(); await join(d, link, opened=True); await nothing("d_someone_new_stops_it", "Someone new joined since you checked"); await a.click("#shAgain"); await a.wait_for_selector("#shSend"); await patient.until(a, "/Newcomer/.test(document.querySelector('#shPeople').textContent)")
     check("d_and_the_check_screen_names_them", "2 people: Deckhand, Newcomer" in await text(a), await text(a)); await a.click("#shNo"); await bye(d)
     # a spot deleted, or moved, meanwhile (sfcT.share.marks: the app's own list)
     await begin("Test spot 6", "Test spot 5"); await a.evaluate("sfcT.share.marks.splice(sfcT.share.marks.findIndex(m => m.name === 'Test spot 6'), 1)"); await nothing("d_a_spot_deleted_meanwhile_stops_it", "Something you picked was changed or deleted"); await a.click("#shAgain"); await a.wait_for_selector("#shSend"); t = await text(a)
