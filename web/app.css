@@ -280,8 +280,10 @@ body:is(.routing, .placing) .boat.leaflet-interactive { pointer-events: none; } 
 .boat svg { position: absolute; left: 0; top: 0; width: 44px; height: 44px; overflow: visible; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6)); }
 .boat .arrow { fill: #e8112d; stroke: #fff; stroke-width: 3.2; stroke-linejoin: round; paint-order: stroke; display: none; }
 .boat .dot { fill: #e8112d; stroke: #fff; stroke-width: 4; }
-.boat.moving .arrow { display: block; } .boat.moving .dot { display: none; }
+.boat:is(.moving, .guiding) .arrow { display: block; } .boat:is(.moving, .guiding) .dot { display: none; }
 .boat .pulse { position: absolute; left: 0; top: 0; width: 44px; height: 44px; box-sizing: border-box; border-radius: 50%; border: 3px solid #e8112d; opacity: 0; animation: boatpulse 2.4s ease-out infinite; }
+.boat.uncertain .pulse { animation: none; opacity: 1; border: 3px dashed #fff; background: #122738; }
+.boat.uncertain .arrow { fill: #122738; stroke-width: 4; }
 @keyframes boatpulse { 0% { transform: scale(.4); opacity: .9; } 100% { transform: scale(1.45); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .boat .pulse { animation: none; } }
 
@@ -1467,7 +1469,7 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 @media (min-width: 900px) { #driftBack { right: calc(66px + var(--safe-r)); } body.navdash #driftBack { left: calc(402px + var(--safe-l)); } } @media (max-height: 480px) { #driftBack { right: calc(122px + var(--safe-r)); height: 48px; } body.navdash #driftBack { bottom: calc(var(--low) + 4px); } }
 @media (max-height: 370px) and (min-width: 480px) { body.navdash #driftBack { top: calc(3px + var(--safe-t)); bottom: auto; left: auto; right: calc(8px + var(--safe-r)); height: 46px; } }   /* a small phone held sideways: Go To's big panel leaves no room for it below, so it stands at the top right */
 @media (min-height: 481px) { body.navdash.routing #driftBack { bottom: calc(var(--low) + var(--rbh, 130px) + 18px); } }   /* above the route's bar */
-@media (min-height: 481px) and (max-height: 600px) and (max-width: 340px) { body.navdash.routing #driftBack { z-index: 965; } body.navdash.routing:has(#driftBack:not([hidden])) .nd-more { margin-left: 68px; padding-right: 104px; line-height: 15px; } }   /* the smallest phone has no map left there: it stands on the panel's empty corner */
+@media (min-height: 481px) and (max-height: 600px) and (max-width: 340px) { body.navdash.routing #driftBack { z-index: 965; } body.navdash.routing:has(#driftBack:not([hidden])) .nd-more { margin-left: 68px; padding-right: 104px; line-height: 15px; } body.navdash.routing:has(#driftBack:not([hidden])) .nd-steer .nd-t { font-size: 20px; line-height: 1; } body.navdash.routing:has(#driftBack:not([hidden])) .nd-steer .nd-t small { font-size: 13px; line-height: 1.1; } body.navdash.routing:has(#driftBack:not([hidden])) .nd-msg:not([hidden]) + .nd-steer { min-height: 22px; padding-top: 0; padding-bottom: 0; } }   /* the smallest phone has no map left there: it stands on the panel's empty corner, and the line about a doubtful GPS, or a second line in Go To's top tile, takes no extra height */
 @media (max-height: 480px) and (min-width: 480px) { body.navdash.routing #driftBack { top: calc(3px + var(--safe-t)); bottom: auto; left: auto; right: calc(8px + var(--safe-r)); height: 46px; } }
 @media (min-height: 481px), (min-height: 371px) and (max-height: 480px) { body.navdash:has(#driftBack:not([hidden])) #mapAt { left: calc(78px + var(--safe-l)); } } @media (min-height: 481px), (min-height: 371px) and (max-height: 480px) and (max-width: 799px) { body.navdash:has(#driftBack:not([hidden])) #mapAt { max-width: min(300px, calc(100vw - 152px - var(--safe-l) - var(--safe-r))); } }   /* the button that names the map's time stands beside it */
 @media (min-height: 481px) and (min-width: 900px) { body.navdash:has(#driftBack:not([hidden])) #mapAt { left: calc(470px + var(--safe-l)); } }
