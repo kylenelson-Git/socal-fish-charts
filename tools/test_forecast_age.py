@@ -85,7 +85,7 @@ async def main():
         async def s_full():   # 5
             f = await Phone(age=1).open(b); await f.screens(); await f.pg.evaluate("(() => { const s = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k.startsWith('sfc.fc.')) throw new DOMException('full', 'QuotaExceededError'); return s.call(this, k, v); }; })()")
             f.kn, f.ft, f.issued = 28, 9, FIX + 3 * H; await f.wake(FIX + 4 * H, 2000); d = await f.screens()
-            check("5_storage_full_home_shows_the_newest", d['wind']['val'] == 'WNW 28 KN' and '28 kn' in d['near'], d); check("5_and_plans_card", re.search(r"WNW 28 kn", d['card']) and 'Strongest: 28 kn' in d['card'], d['card'])
+            check("5_storage_full_home_shows_the_newest", d['wind']['val'] == 'WNW 28 KN' and '28 kn' in d['near'], d); check("5_and_plans_card", re.search(r"Wind up to 28 kn from the WNW\b", d['card']) and 'Strongest: 28 kn' in d['card'], d['card'])
             r, t = await f.trip(); check("5_and_the_trip_plan", 'wind to 28 kn' in r['top'] and 'best bet' not in (r['title'] + t).lower(), [r['top'], t])
             await f.pg.evaluate("() => { const s = document.querySelector('#planPort'), o = [...s.options].find(o => /Santa Barbara/.test(o.textContent)); s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); }"); r, t = await f.trip()
             check("5_a_trip_from_another_port_has_its_own", 'wind to 28 kn' in r['top'], r['top']); d = await f.screens(); check("5_and_home_still_has_the_newest", d['wind']['val'] == 'WNW 28 KN' and '28 kn' in d['near'] and 'Strongest: 28 kn' in d['card'], d)

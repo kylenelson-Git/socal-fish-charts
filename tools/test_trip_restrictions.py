@@ -466,7 +466,8 @@ async def gales(b, zones, fish, nm, port, start=-2, end=48, matters=True):
         check(f"gale ({tag}) {i}: no Best bet on the plan, card or tile", not any("best bet" in r[k].lower() for k in ("plan", "card", "tile", "share")),
               (r["card"], r["tile"]))
         check(f"gale ({tag}) {i}: card and tile name the gale, and the card names no spot", "Gale Warning" in r["card"] and "Gale Warning" in r["tile"]
-              and "No departure is recommended" in r["card"] and not any(s["n"] in r["card"] for s in r["P"]["spots"]), (r["card"], r["tile"]))
+              and "Times are for checking conditions only." in r["card"]
+              and all("No departure is recommended" not in r[k] for k in ("card", "plan", "share")) and not any(s["n"] in r["card"] for s in r["P"]["spots"]), (r["card"], r["tile"]))
     if fish == "best" and zones == ["PZZ740"]:
         await shot(pg, "gale-card", "#planOut")
         await home(pg)

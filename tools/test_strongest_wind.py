@@ -37,7 +37,7 @@ async def main():
             card = await phone.pg.evaluate(CARD, rows)
             T.check(name + '_strongest', card['note'].startswith(f'Strongest: {strongest}.'), card['note'])
             T.check(name + '_bars', card['bars'] == bars, card['bars'])
-            axis = ['Now', 'Sat 1:00 PM', 'Sun 10:00 AM'] if minute else ['Now', 'Sat 12:00 PM', 'Sun 9:00 AM']
+            axis = ['Now', '12 AM', '6 AM', 'Noon', '6 PM', '12 AM', '6 AM']
             T.check(name + '_axis', card['axis'] == axis, card['axis'])
 
         high = ['hi', '100%']
