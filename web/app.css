@@ -1587,6 +1587,10 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
     #seaOpt a { color: var(--sd-link, inherit); }
     #seaNote:not([hidden]) {display:grid;position:fixed;z-index:450;pointer-events:none;left:8px;right:8px; background:var(--panel); color:var(--ink); border:1.5px solid var(--ink);border-radius:8px; padding:5px 7px; font-size:13px; line-height:1.25}
     #seaNote span {font-size:12px} #seaNote small{font-size:12px;line-height:1.15} #seaNote em{font:inherit; text-transform:uppercase; background:#d89a35;color:#0b1218;padding:0 5px;border-radius:4px}
+    @media (max-width: 359px) and (max-height: 600px) {
+      /* Keep enlarged source text clear of the eddy center on small phones. */
+      #seaNote:not([hidden]) { padding-block: 3px; line-height: 1.15; }
+    }
 
 .seaTurn { display:flex; gap:3px; align-items:center; justify-content:center; background:var(--panel);color:var(--ink);border:2px solid var(--ink);border-radius:9px;font-size:14px; }
 .seaTurn::before { content:"↻"; font-size:21px; font-weight:bold; }
