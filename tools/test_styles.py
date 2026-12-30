@@ -56,7 +56,7 @@ CONTRAST = """(sel => { const ch = c => c.match(/[\\d.]+/g).map(Number);
     if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
     const a = lum(cs.color), b = lum(bg(el)), r = (Math.max(a, b) + .05) / (Math.min(a, b) + .05), px = parseFloat(cs.fontSize), w = +cs.fontWeight;
     out.push({ el: (el.id ? '#' + el.id : '') + '.' + String(el.className && el.className.baseVal != null ? el.className.baseVal : el.className).split(' ')[0], text: el.textContent.trim().slice(0, 24), r: +r.toFixed(2),
-      large: px >= 24 || (px >= 18.66 && w >= 700), num: !!el.closest('.hval, .hnum, .hccv'), fg: cs.color, bg: bg(el) }); } return out; })"""
+      large: px >= 24 || (px >= 18.66 && w >= 700), num: !!el.closest('.hval, .hccv'), fg: cs.color, bg: bg(el) }); } return out; })"""
 # icons: an svg's stroke (or fill) against the background behind it
 ICONS = """(sel => { const ch = c => c.match(/[\\d.]+/g).map(Number);
   const lum = c => { const [r, g, b] = ch(c).slice(0, 3).map(v => { v = v / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
@@ -647,7 +647,7 @@ async def main():
         head = html[:html.index("</head>")]
         check("boot_js_is_the_first_script_and_comes_before_the_style_sheets", 'src="boot.js"' in head and head.index('src="boot.js"') < head.index('href="app.css"') and html.count("<script>") == 0)
         sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
-        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v201" in sw)
+        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v202" in sw)
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []

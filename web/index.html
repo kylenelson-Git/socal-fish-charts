@@ -50,7 +50,7 @@
       <span id="ageChip" class="hchip age" hidden><i aria-hidden="true"></i><span class="ht"></span></span>
       <span id="picScale" class="hscale" aria-hidden="true" hidden><span class="hslo"></span><i class="hsbar"></i><span class="hshi"></span></span>
       <span class="hbelow">
-        <span class="htrow"><b class="hnum">1</b><b class="htname">Map</b><span class="htsub">Bottom · Temps · Wind</span><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></span>
+        <span class="htrow"><b class="htname">Map</b><span class="htsub">Bottom · Temps · Wind</span><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></span>
         <span id="line" class="hcells" role="group" aria-label=""><span class="hwait">Loading today’s readings…</span></span>
       </span>
     </span>
@@ -236,6 +236,7 @@
         <button type="button" data-preset="offshore"><i class="ic ic-temps" aria-hidden="true"></i> Offshore temps</button>
         <button type="button" data-preset="chart"><i class="ic ic-chart" aria-hidden="true"></i> Chart only</button>
       </div>
+      <div id="targetSpecies" hidden>
       <h2>Target species</h2>
       <!-- Kyle, Dec 14, 7:44 AM: "Four fish groups everywhere": the same groups and order as Log a catch (app.js LOG_GROUPS); Bait has no map preset -->
       <h3 class="chipgrp">Pelagic</h3>
@@ -273,6 +274,7 @@
         <button type="button" data-preset="bocaccio">Bocaccio</button>
         <button type="button" data-preset="lingcod">Lingcod</button>
         <button type="button" data-preset="whitefish">Whitefish</button>
+      </div>
       </div>
     </div>
     <p class="tip" id="tip"></p>
