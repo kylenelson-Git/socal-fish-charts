@@ -111,6 +111,18 @@ async def printable(b):
     offline = await pg.evaluate(snapshot)
     check("paper never turns an incomplete check into no warnings",
           offline and 'not checked' in offline['warning'] and 'none' not in offline['warning'].lower(), offline)
+    # A stale positive in the collapsed details must never contradict the
+    # warning header if zone coverage fails after the plan was drawn.
+    await pg.evaluate("""() => {
+        const el=document.createElement('p');
+        el.className='planchk';
+        el.textContent='Marine warnings checked Fri, Dec 11, 12:15 PM PT. Check all area rules.';
+        document.querySelector('#planOut').append(el);
+    }""")
+    stale = await pg.evaluate(snapshot)
+    check("unchecked warning never contradicted in public details",
+          'Marine warnings checked' not in json.dumps(stale) and
+          'Check all area rules.' in ' '.join(stale['notes']), stale['notes'])
     check("print next to Share", await pg.locator('#planPrint').count() == 1)
     if await pg.locator('#planPrint').count():
         await pg.evaluate("""() => {
@@ -128,6 +140,7 @@ async def printable(b):
         await canvas.wait_for(timeout=6000)
         check("Letter preview stays local", await canvas.evaluate("c=>c.width*11===c.height*8.5 && !calls.length"))
         info = await canvas.get_attribute('aria-label')
+        check("paper canvas never contradicts its warning", "Marine warnings checked" not in " ".join(info.split()))
         check("paper includes uncertainty and navigation limit",
               "not checked" in info and "Not for navigation" in info and "Read time unavailable" in info,info)
         await pg.locator('#paperShare').click()
@@ -158,6 +171,36 @@ async def printable(b):
     check("private paper never claims checked coverage", "not checked" in sheet['warning']
           and not any("warnings checked" in n for n in sheet['notes']), sheet['warning'])
     await pg.context.close()
+
+
+async def paper_coverage(b):
+    """Check the actual rendered page with and without the zone file."""
+    for zones, alerts in [(True,None),(False,None),(False,gale(DEC, ["PZZ750","PZZ745"], 2, 40))]:
+        dated = dict(alerts or {"features":[]}, type="FeatureCollection", updated=DEC.isoformat())
+        pg=await open_plan(b, DEC, alerts=dated)
+        if not zones:
+            await pg.route("**/data/zones.json*",lambda r:r.abort())
+            await pg.reload(wait_until='domcontentloaded')
+            await pg.wait_for_selector("body[data-ready='1']",timeout=55000)
+            await T.to_plan(pg)
+            await pg.evaluate("sfcT.plan.fix({t:67, chl:0.5, cur:{u:0.12,v:0.12}, wx:{}})")
+            await pg.select_option('#planPort',label='Dana Point Harbor')
+        await pg.evaluate("sfcT.plan.enablePrint()")
+        await pg.evaluate(choose("Halibut"))
+        await pg.wait_for_selector("#planPrint",state="attached",timeout=25000)
+        await pg.wait_for_timeout(650)
+        await pg.evaluate("document.querySelector('#planPrint').click()")
+        info = await pg.locator('#tripPaper canvas').get_attribute('aria-label',timeout=5000)
+        text = ' '.join(info.split())
+        check('paper keeps the species separate from the harbor', 'Dana Point Harbor\n/ Halibut' in info, info[:180])
+        if not alerts:
+            check('paper times in a separate column', bool(re.search(r'First light\n\d+:\d\d AM',info)), info[:420])
+        check(f"paper single status with zones={zones}, advisory={bool(alerts)}",
+              text.count('Marine warnings checked') == int(zones)
+              and text.count('Marine warnings not checked') == int(not zones), text[:500])
+        if alerts:
+            check('paper retains active warning without zones', 'Gale Warning' in text, text[:500])
+        await pg.context.close()
 
 
 async def normal(b):
@@ -515,7 +558,7 @@ async def main():
                     await job(b)
                 except Exception as e:   # one broken trip doesn't hide the rest
                     check(f"{job.__name__} ran to the end", False, e)
-        await asyncio.gather(*(one(j) for j in (printable, normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
+        await asyncio.gather(*(one(j) for j in (printable, paper_coverage, normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
         await b.close()
     if os.getenv("PLAN_SHARES"):
         with open(os.environ["PLAN_SHARES"], "w") as f:

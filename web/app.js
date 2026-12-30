@@ -7076,7 +7076,16 @@ function planPaper() {
     : 'Marine warnings not checked. Check NWS before leaving.';
   // No runs, start times, matched zones, map pins or conditions derived from
   // a private location. Use the same all-warnings view as Share.
-  const paper = { hidden, warning, warnings, port:hidden ? null : {n:P.port.n,lat:P.port.lat,lon:P.port.lon},
+  const lead = advisories.length===1 && advisories[0].covers && !advisories[0].possible ? advisories[0] : null;
+  const headline = !checked ? 'Marine warnings not checked' : lead ? ['Last known '+lead.event,lead.timing].filter(Boolean).join(' · ') : warning;
+  const bulletin = lead ? [
+    [checked?'':'Last known '+lead.event+' · '+(lead.timing||''),lead.when+'.', lead.what].filter(Boolean).join(' '),
+    [alertsAt>0 && alertsAt<=now ? 'Last complete check '+fmtStamp.format(alertsAt)+' PT.' : 'Check NWS before leaving.',
+      'Zone match. Exact route not checked.',lead.cached?'Not rechecked.':''].filter(Boolean).join(' '),
+    [lead.severity ? severityText(lead) : '',
+      Number.isFinite(lead.issued)?'Issued '+fmtStamp.format(lead.issued)+' PT.':''].filter(Boolean).join(' · ')
+  ] : warnings;
+  const paper = { hidden, warning, warnings, headline, bulletin, waters:lead?.where, port:hidden ? null : {n:P.port.n,lat:P.port.lat,lon:P.port.lon},
     weather:hidden?'':P.harborWx?.sum || '', cautions:[], day: P.dayStr, harbor: P.port.n, fish: P.pick,
     sources: [], titles: [], conditions: [], times: [], tides: [], stops: [], rules: [], notes: [] };
   if (hidden) {
@@ -7096,6 +7105,10 @@ function planPaper() {
   paper.sources = lines('[data-row=about] h3 + p');
   paper.rules = lines('.planrule');
   paper.notes = lines('.planchk, .plantide, .plannodep');
+  // Feed freshness alone is insufficient when we couldn't check the zones.
+  // Leave adjacent advice intact, even if it shares the same paragraph.
+  paper.notes = paper.notes.map(t =>
+    t.replace(/Marine warnings checked [^.]*? PT\./gi, '').trim()).filter(Boolean);
   paper.stops = places.map((li, i) => ({
     name: lines('[data-plan-spot]', li)[0], run: lines('.planplace .fine', li)[0],
     notes: lines('.plannote', li), forecast: lines('.planthere', li),
@@ -7180,26 +7193,46 @@ function tripSheet(p) {
   const date = new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric',timeZone:'America/Los_Angeles'});
   text('SALTWATER DASHBOARD    /    TRIP PLAN',38,32,13,true);
   text(date.format(new Date(p.day+'T12:00Z')).toUpperCase()+'    ·    PACIFIC TIME',494,32,13,true,284);
-  rule(56); text(p.harbor+' / '+p.fish,38,67,30,true);
-  const alerts=[p.warning,...p.warnings,...p.cautions].join('  ');
-  const alertRows=rows(alerts,706,15,true);
-  let y=122;
-  for(const t of alertRows) { text(t,54,y,15,true,706); y+=18; }
+  rule(56);
+  text(p.harbor,38,67,30,true,493);
+  const speciesX=48+Math.min(493,c.measureText(p.harbor).width);
+  text('/ '+p.fish,speciesX,67,30,false,778-speciesX);
+  let y=121;
+  text(p.headline,54,y,19,true,706); y+=24;
+  const body=[...p.bulletin,...p.cautions].filter(Boolean).map(t=>t.replace(/^⚠️?\s*/,''));
+  for (const note of body) {
+    for (const line of rows(note,706,14)) { text(line,54,y,14,false,706); y+=17; }
+  }
   c.lineWidth=3; c.strokeRect(38,110,740,y-99); c.fillRect(38,110,9,y-99); y+=27;
   const tide=p.tides.join(' ').match(/Tides at ([^:]+): (.*?[AP]M)(?=\.|$)/);
+  const windowNote=p.notes.find(t=>t.startsWith('Marine alert window'));
+  const weather=p.weather.replace(', seas to ','|Seas to ').split('|');
   const side=[['DAYLIGHT & TIMES',true],...p.times.map(t=>[t]),['WIND & SEAS',true],
-    ...rows(p.weather||'',249,15).map(t=>[t]),['Read time unavailable'],
-    [tide?tide[1].toUpperCase()+' TIDES':'TIDES',true],...(tide?tide[2].split(' · ').map(t=>[t]):[]),['Read time unavailable']];
-  const height=Math.max(340,side.length*19+37);
+    ...weather.flatMap(t=>rows(t,249,15).map(line=>[line])),
+    ...(windowNote ? [[windowNote.split(' · ').pop().replace(/, [A-Z][a-z]+ \d+, /g,', ').replace(/ to \w+, /,' to ').replace(/ PT\.$/,'')]] : []),
+    ['Read time unavailable'],[tide?tide[1].toUpperCase()+' TIDES':'TIDES',true],
+    ...(tide?tide[2].split(' · ').map(t=>[t[0].toUpperCase()+t.slice(1)]):[]),['Read time unavailable']];
+  const height=Math.max(351,side.length*19+37);
   paperMap(c,p,38,y,465,height);
+  // Keep the complete area description near the chart without painting over
+  // a stop. The bulletin above stays legible at its normal size.
+  if(p.waters) {
+    const area=rows(p.waters,736,13);
+    for(const [i,line] of area.entries()) text(line,38,y+height+6+i*15,13,false,736);
+  }
   let k=y;
   for (const [item,title] of side) {
-    if(title) { if(k>y) k+=10; rule(k+15,524,254); }
-    text(item,524,k,title?13:15,title,254); k+=19;
+    if(title) { if(k>y) k+=12; rule(k+15,524,254); }
+    const parts=!item.includes(' to ') && item.match(/^(.+?) (\d+:\d\d [AP]M)$/);
+    if (parts) {
+      text(parts[1],524,k,15,false,149);
+      c.textAlign='right'; text(parts[2],778,k,15,true,96); c.textAlign='left';
+    } else text(item,524,k,title?13:15,title,254);
+    k+=19;
   }
-  y+=height+23;
+  y+=height+23+(p.waters?rows(p.waters,736,13).length*15:0);
   const speed=p.titles.join(' ').match(/\d+(?:\.\d+)? kn/)?.[0];
-  text((p.fish==='Halibut'?'Drift areas':'Places')+' / One-way runs from port'+(speed?' at '+speed:''),38,y,18,true);
+  text((p.fish==='Halibut'&&p.stops.length===5?'Five drift areas':p.fish==='Halibut'?'Drift areas':'Places')+' / One-way runs from port'+(speed?' at '+speed:''),38,y,18,true);
   y+=27; rule(y);
   const entries=[['#','Place','Distance','Run'], ...p.stops.map((s,i)=>{
     const [distance,run]=s.run?.split(' · ')||[];
@@ -7210,13 +7243,24 @@ function tripSheet(p) {
     y+=27; rule(y);
   }
   y+=10;
-  const detail=[...p.stops.flatMap((s,i)=>s.notes.map(n=>(i+1)+'. '+n)),
-    ...p.notes.filter(n=>!/^Moving water/.test(n)),...p.rules,...p.sources.map(t=>t.split('Made on your phone')[0])].join('  ');
+  const sources=p.sources.map(t=>t.split('Made on your phone')[0]);
+  const water=sources.map(t=>t.match(/Water temperatures are from [^:.]+/)?.[0]).filter(Boolean);
+  const details=[
+    ...p.stops.flatMap((s,i)=>s.notes.map(n=>(i+1)+'. '+n)),
+    p.notes.filter(n=>!/^Moving water|^Marine alert window/.test(n))
+      .map(n=>n.replace('Times are one way at cruising speed. ','')
+        .replace(/^Places above were checked against this app’s reserve and groundfish closure lists only\. That isn’t a full rules check\./,'Check all area rules.')).join(' '),
+    ...sources.map(t=>t.replace(/^Water temperatures are from .*?trip-day water temperatures\.\s*/,'')
+      .replace(' · direct · 100% grid support · without wind','').replace(/ · lead \d+ h \d+ min/,'.')
+      .replace(/Radar grids · 2 km (\d+ hours old) · 6 km \1/,'Radar grids · 2 km and 6 km, $1')),
+    [...p.rules.map(t=>t.replace('CDFW’s current rules. Limits change: check CDFW before keeping fish.', 'Check current CDFW rules.')),...water].join(' ')
+  ].filter(Boolean);
   let size=14;
-  while (size>12 && y+rows(detail,740,size).length*(size+2)>971) size--;
-  const lines=rows(detail,740,size);
+  const detailRows=()=>details.flatMap(t=>rows(t,740,size));
+  while(size>12 && y+detailRows().length*(size+2)>971) size--;
+  const lines=detailRows();
   if(y+lines.length*(size+2)>971) return null;
-  for (const line of lines) { text(line,38,y,size); y+=size+2; }
+  for(const line of lines) { text(line,38,y,size); y+=size+2; }
   rule(978);
   text('Not for navigation',38,988,15,true);
   text('Printed '+date.format(new Date())+' · '+fmtClock.format(Date.now())+' PT   /   1 of 1',400,988,14,true,378);
