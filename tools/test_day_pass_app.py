@@ -510,7 +510,71 @@ async def main():
                 await close(ctx, "passbreak", errs)
 
 
+        async def south():
+            ctx,pg,errs=await page(day=made())
+            calls=[]
+            try:
+                await pg.evaluate("sfcT.layers.enableBajaPass()")
+                y,x=np.indices((504,497))
+                a=(145+np.rint(12*np.sin(x/25)+9*np.cos(y/19))).astype('u1')
+                a[(y>300)|((x+2*y)%132<22)]=255
+                a[199:213,185:198]=150
+                obj=made()
+                obj['region']='baja'
+                obj['pass'].update(grid=dict(lat0=21.89,lon0=-118.81,res=.02,nx=497,ny=504),
+                                   t16='t16:'+base64.b64encode(a.tobytes()).decode())
+                async def answer(route):
+                    calls.append(route.request.url)
+                    await route.fulfill(json=obj)
+                await pg.route('**/data/daypass-baja.json', answer)
+                check('Baja not fetched on main',not any('daypass-baja' in str(url) for url in pg.asked))
+                await pg.evaluate("document.querySelector('#brandHome').click()")
+                await pg.evaluate("void sfcT.map.setView([26,-115],8,{animate:false})")
+                await until(pg,"!!sfcT.BT",20000)
+                await pg.wait_for_timeout(400)
+                check("Baja stays unloaded behind Home",not calls,calls)
+                await pg.evaluate("document.querySelector('#mapTile').click()")
+                await pg.evaluate("void sfcT.map.setView([26,-115],8,{animate:false})")
+                await pg.wait_for_timeout(450)
+                check('Baja opens one pass file',len(calls)==1,calls)
+                if not calls: return
+                await shelf(pg)
+                buttons = pg.locator("#wbShelf .dayChoices [data-pass]")
+                check("Baja live pass offered without its archive",
+                      await buttons.count() == 1 and "1:40 PM" in await buttons.first.inner_text(),
+                      await pg.locator("#wbShelf").inner_text())
+                await onpass(pg)
+                south=await pg.evaluate(read,[26,-115])
+                check("Baja temperature from its own pass",south["t"]==69,south)
+                check("Baja cloud not filled",await pg.evaluate("sfcT.temp(29,-115)") is None)
+                if os.getenv('PASS_SHOTS'):
+                    await shelf(pg)
+                    await pg.screenshot(path=os.path.join(OUT,'baja.png'))
+                await pg.evaluate("void sfcT.map.setView([32.8,-117.9],9,{animate:false})")
+                await pg.wait_for_timeout(650)
+                check("Baja selection cleared on return","1:40" not in (await st(pg))["day"])
+                check("main pass restored",has(await shelf(pg)))
+                await pg.unroute('**/data/daypass-baja.json')
+                pending=asyncio.Event()
+                release=asyncio.Event()
+                async def delayed(route):
+                    pending.set()
+                    await release.wait()
+                    await route.fulfill(json=obj)
+                await pg.route('**/data/daypass-baja.json', delayed)
+                await pg.evaluate("void sfcT.map.setView([26,-115],8,{animate:false})")
+                await asyncio.wait_for(pending.wait(),8)
+                await pg.evaluate("void sfcT.map.setView([32.8,-117.9],9,{animate:false})")
+                await onpass(pg)
+                release.set()
+                await pg.wait_for_timeout(450)
+                main=await pg.evaluate(read,CLEAR)
+                check("late Baja reply cannot replace main pass",main['t'] is not None and main['t']<65,main)
+            finally:
+                await close(ctx,"baja",errs)
+
         jobs = {"choice": choice, "scale": scale, "readings": readings, "leaves": leaves, "offline": offline, "bad": bad, "together": together, **{f"goto_{k}": (lambda k=k: goto(k)) for k in ("320", "390", "side_small")}, "goto_old": goto_old, "goto_gale": lambda: goto("320", gale()), **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "keys": keys}
+        jobs["south"] = south
         jobs["passrefresh"] = passrefresh
         jobs["passstall"] = passstall
         jobs["passbreak"] = passbreak

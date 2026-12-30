@@ -88,7 +88,15 @@
 </div>
 <div id="legend" tabindex="0" hidden></div>
 <div id="tempWarning" hidden><span role="status"><b>Mostly outside your color range</b><br>Less than 10% of the water here is inside it.</span><button type="button">Use Auto</button></div>
+<div id="chlWarning" role="status" hidden><b>Most water is outside your range.</b><button type="button">Auto</button></div>
 </div>
+  <section id="chlScale" role="dialog" aria-label="Water color scale" hidden>
+  <div class="colorsHead"><b>Water color scale</b><button data-chl-close aria-label="Close water color scale">×</button></div>
+  <div class="colorsMode"><button data-chl-auto>Auto</button><button data-chl-custom>Custom</button></div>
+  <div class="colorLimits"></div>
+  <small>Chlorophyll in mg/m³. Each step roughly doubles or halves the value. Tap the map for the reading.</small>
+  <button data-chl-key>Map key</button>
+</section>
   <button id="recPill" class="recpill" type="button" hidden aria-label="Track recording. Tap twice to stop."></button>
 <div id="tipStrip" role="status" hidden><span class="tiptext"></span><button type="button" id="tipNext">Next</button><button type="button" id="tipClose" aria-label="Close the tips">×</button></div>
 </div>

@@ -209,7 +209,7 @@ window.sfcLogPage = (A, H, K) => {
     return LG.hasPos(e) && c.live !== true && (!c.was || LG.pastOn()) && !(c.past && Object.keys(c.past).length) && Object.values(PAST).some(k => !c[k]) ? sub(LG.pastNote(Date.parse(e.t))) : '';
   }
   function detHtml(e) {
-    const rows = LG.condRows(e.cond, Date.parse(e.t)).filter(r => r[0] !== 'Note'), at = LG.hasPos(e);
+    const rows = LG.condRows(e.cond, Date.parse(e.t), e).filter(r => r[0] !== 'Note'), at = LG.hasPos(e);
     const extra = [e.bait ? ['Bait', e.bait] : null, e.method ? ['How', e.method] : null, e.notes ? ['Notes', e.notes] : null].filter(Boolean);
     const miss = e.cond && e.cond.pend && LG.hasPos(e) ? '<p class="hlogsub">Its readings are still coming. They’re added when the app has its data.</p>' : !e.cond ? '<p class="hlogsub">No conditions were saved with this catch.</p>' : !LG.hasPos(e) ? `<p class="hlogsub">${NOPOS(e)}</p>` : lateHtml(e);
     return `<dl class="hlogdl">${[...rows, ...extra].map(([a, b, src]) => `<dt>${esc(a)}</dt><dd>${esc(noEmoji(b))}${srcHtml(src)}</dd>`).join('')}</dl>${miss}
@@ -327,7 +327,7 @@ window.sfcLogPage = (A, H, K) => {
   // ---------- slice 2: a catch's details ----------
   const COND_ORDER = ['Water', 'Tide', 'Moon', 'Light', 'Current', 'Wind', 'Waves', 'Depth'];
     function condTable(e) {
-    const c = e.cond || null, all = LG.condRows(c, Date.parse(e.t)).filter(r => r[0] !== 'Note'), got = new Map(all.map(([a, b]) => [a, noEmoji(b)])), src = new Map(all.map(r => [r[0], r[2]]));
+    const c = e.cond || null, all = LG.condRows(c, Date.parse(e.t), e).filter(r => r[0] !== 'Note'), got = new Map(all.map(([a, b]) => [a, noEmoji(b)])), src = new Map(all.map(r => [r[0], r[2]]));
     if (c && c.tide && got.has('Tide')) { const st = stage(c.tide, e.t); got.set('Tide', cap(got.get('Tide').replace(/^(incoming|outgoing)/, STAGE_WORD[st]))); }
     const rows = COND_ORDER.map(k => got.has(k) ? [k, got.get(k), src.get(k)] : [k, (PAST[k] && LG.gapText(c, PAST[k])) || (c && c.pend ? 'Still coming' : 'Not saved'), '', true]);   // the last: nothing there
     for (const [k, v] of got) if (!COND_ORDER.includes(k)) rows.push([k, v, src.get(k)]);
