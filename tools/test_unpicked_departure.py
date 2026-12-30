@@ -79,7 +79,8 @@ async def missing_zones(browser, saved, active, unrelated=False):
     alerts = T.gale(T.APR, ["PZZ740", "PZZ745"], 0, 60) if active else {"features": []}
     alerts.update(type="FeatureCollection", updated=T.APR.isoformat())
     marks = [dict(id="m", name="Secret", type="pin", lat=33.36, lon=-117.62)] if saved else []
-    pg = await T.open_app(browser, T.APR, alerts=alerts, marks=marks, only=["f43"])
+    # The 267 is within range. The 43 is just outside, leaving only the invented pin in saved cases.
+    pg = await T.open_app(browser, T.APR, alerts=alerts, marks=marks, only=["f43" if saved else "r267"])
     try:
         if unrelated:
             # A real polygon in the fixture, but nowhere near the public stop.
@@ -101,9 +102,11 @@ async def missing_zones(browser, saved, active, unrelated=False):
             return a && a.at === Date.now() && a.seen === a.at && !a.partial && !a.damaged && navigator.onLine;
         })()""")
         result = await PS.plan(pg, tag, T.choose("Yellowtail", "50"))
+        stops = result["P"]["spots"]
         T.check(tag + " exercises the intended plan",
-                await pg.evaluate("sfcT.plan.zoneAt(33.36, -117.62)") == (None if unrelated else "not loaded")
-                and result["P"]["spots"] and any(s["mine"] for s in result["P"]["spots"]) == saved)
+                len(stops) == 1 and stops[0]["mine"] == saved
+                and await pg.evaluate("s => sfcT.plan.zoneAt(s.lat, s.lon)", stops[0])
+                == (None if unrelated else "not loaded"), stops)
         T.check(tag + " keeps saved stops private",
                 not re.search(r"Secret|33[.]36|117[.]62", result["share"])
                 and ("saved spots" in result["share"].lower()) == saved)
