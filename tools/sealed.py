@@ -20,7 +20,8 @@ import hashlib, hmac, io, os, re, shutil, subprocess, sys, tarfile
 # one says when each build ran, and holds no ocean data.
 # A file that isn't here isn't published. So a new one has to be decided on (test D1).
 PUBLIC = {"blocks.json", "bottom.json", "chart.json", "grounds.json", "mpa.json", "pipes.json", "places.json", "rock.json", "spots.json", "stamps.json", "structure.json", "tides.json", "usgs.json", "zones.json"}
-BUILT = {f"{n}.json" for n in ("app", "currents", "curfc", "pastcur", "now", "history", "wind", "bait", "landings", "kelp", "baja", "storms", "accuracy", "status", "sea-height", "daypass", "daypass-baja")} | {"temp-loop", "fine"}   # what the jobs make: closed
+FOLDERS = {"temp-loop": ("carry.zip", *(f"{r}/index.json" for r in ("main", "baja", "color", "color-baja"))), "fine": ("main.json",)}   # folders of maps, with files that are always in them (live_check.py closed asks for these)
+BUILT = {f"{n}.json" for n in ("app", "currents", "curfc", "pastcur", "now", "history", "wind", "bait", "landings", "kelp", "baja", "storms", "accuracy", "status", "sea-height", "daypass", "daypass-baja")} | set(FOLDERS)   # what the jobs make: closed
 MAGIC = b"SEALED1\n"
 
 

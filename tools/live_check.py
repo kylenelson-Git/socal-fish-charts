@@ -54,7 +54,8 @@ def still_open(base, wait=90, every=10):
             with urllib.request.urlopen(urllib.request.Request(f"{base.rstrip('/')}/{path}?v={int(time.time() * 1000)}", headers={"Cache-Control": "no-cache", "User-Agent": "saltwater-dashboard-live-check"}, method="HEAD"), timeout=60) as r: return r.status
         except urllib.error.HTTPError as e: return e.code
         except Exception: return None  # noqa: BLE001
-    names, end = sorted(f"data/{n}" for n in sealed.BUILT) + ["data/past/index.json"], time.time() + wait
+    # (asked for by name, a folder is "not found" even while its files are open: so the files that are always in it)
+    names, end = sorted([f"data/{n}" for n in sealed.BUILT if n not in sealed.FOLDERS] + [f"data/{d}/{f}" for d, fs in sealed.FOLDERS.items() for f in fs]) + ["data/past/index.json"], time.time() + wait
     while True:
         got = {n: st(n) for n in names}; bad = [n + ("" if s == 200 else f" (no clear answer: {s})") for n, s in got.items() if s != 404]
         if st("data/stamps.json") != 200: bad.append("data/stamps.json isn't there, so this address proves nothing")

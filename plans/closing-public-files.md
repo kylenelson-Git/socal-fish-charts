@@ -29,7 +29,7 @@ files are public the branches and the cache go on as now, and a build takes whic
 | `daily.yml`: accuracy scores, past days | branches `accuracy-log`, `past-days` | `private_copy.py kept` |
 | `daily.yml`: kelp | GitHub's build cache | `private_copy.py kept` |
 | `daily.yml`: sea height (new in 0.37.7) | the site's `sea-height.json`, then the build cache | the pulled copy (`SFC_LIVE_BASE`): not written yet |
-| `daily.yml`: 20 days with Play (new in 0.37.x) | the site's `temp-loop/carry.zip`, then the build cache | the pulled copy (`SFC_LIVE_BASE`): not written yet |
+| `daily.yml`: 20 days with Play (new in 0.37.x) | the site's `temp-loop/carry.zip`, then the build cache | the pulled copy (`SFC_LIVE_BASE`): not written yet; `private_copy.py pull` doesn't bring that pack today, so it changes too |
 | `accuracy.yml`: the log, the daily check | the live app | the same app served on that machine, with the pulled copy and the kept past days |
 | `past.yml` (off by hand since Dec 24), or what follows it | its own branch | the job is off while closed (it pushes to a public branch); what follows it uses `kept`, then `keep` |
 | `kelp.yml` | nothing; keeps its result in the cache | `keep` |
@@ -101,7 +101,7 @@ caught up. If the old `feeds-` and `buoys-` caches are still there (step 7 not f
 
 - Nothing ran on GitHub or against real storage. Every step of the planned build files ran here, with stand-ins for both and made-up maps (`plans/closing-rehearsal.md`); the main work of `wind.py`,
   `currents.py` and `baja.py` didn't, because their sources refuse there.
-- `live_check.py closed` looks at every data file and the list of past days. It can't list kelp squares: `sealed.py public` takes that folder out, and `kelp.json`, which names them, is looked at.
+- `live_check.py closed` looks at every data file, the lists of the folders of maps (`tools/sealed.py`, FOLDERS) and the list of past days. It can't list kelp squares: `sealed.py public` takes that folder out, and `kelp.json`, which names them, is looked at.
 - A package installed for the build could, if it were hostile, read the read-only key when the data is sealed: it could read the paid data, never change it.
 - "Under an hour" for the way back is worked out from today's build times, not measured: the rehearsal on GitHub measures it.
 - The accuracy check reads the app on GitHub's machine instead of signing in to the paid app with a test account, as the requirement has it. No password then sits on GitHub; it doesn't

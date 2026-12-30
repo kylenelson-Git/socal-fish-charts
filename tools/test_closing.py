@@ -241,11 +241,14 @@ S.fault = lost_answer; rc, out = tool(PC, "keep", "past", one); S.fault = None; 
 # ---------- G ----------
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
+    def list_directory(self, path): self.send_error(404)   # (a folder without a page of its own is not found, as on GitHub Pages)
 def serve(folder): s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(folder))); threading.Thread(target=s.serve_forever, daemon=True).start(); return f"http://127.0.0.1:{s.server_address[1]}/"
 w = whole_site(); base = serve(w)
 def looked(): o = io.StringIO(); os.environ.pop("GITHUB_OUTPUT", None); r = contextlib.redirect_stdout(o); r.__enter__(); rc = live_check.main(["x", "closed", base, "--wait", "0"]); r.__exit__(None, None, None); return rc, o.getvalue()
 rc, out = looked(); check("G1. paid files still open at the old address: an error that names them", rc == 1 and "::error::" in out and "wind.json" in out and "past/index.json" in out and "kelp.json" in out, out)
 tool(sealed, "public", w); rc, out = looked(); check("G2. all closed, the time file and the app there", rc == 0, out)
+for n in ("temp-loop/carry.zip", "temp-loop/main/index.json", "temp-loop/baja/index.json", "fine/main.json"):
+    (w / "data" / n).parent.mkdir(parents=True, exist_ok=True); (w / "data" / n).write_bytes(b"{}"); rc, out = looked(); (w / "data" / n).unlink(); check(f"G2c. a folder of maps left open is seen by its files: {n}", rc == 1 and n in out, out)
 Quiet.send_head_ = Quiet.send_head; Quiet.send_head = lambda self: (self.send_error(503), None)[1] if "wind.json" in self.path else self.send_head_(); rc, out = looked(); Quiet.send_head = Quiet.send_head_
 check("G2b. an answer that is neither yes nor no isn't taken for closed", rc == 1 and "wind.json" in out, out)
 (w / "data" / "stamps.json").unlink(); rc, out = looked(); check("G3. an address that answers nothing isn't proof: the time file must be there", rc == 1 and "stamps.json" in out, out)
