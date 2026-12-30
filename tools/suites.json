@@ -13,6 +13,7 @@
     "test_spot_and_catch.py",
     "test_update_undo.py",
     "test_mark_ids.py",
+    "test_first_look.py", "test_unpicked_departure.py", "test_trip_speed_edit.py",
     "test_saved_things.py",
     "test_way_in.py",
     "test_connection_points.py",

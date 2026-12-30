@@ -133,7 +133,7 @@ async def main(more=False):   # more: the two parts test_wake_month.py runs
                 u = r.request.url; await (r.continue_() if u.startswith(BASE) and not u.endswith("sw.js") else r.abort())
             await ctx.route("**/*", files_only)
             for day, words in ((12, "today and tomorrow"), (13, "today")):
-                pg = await opened(ctx, net, LA(day, 5)); cell = await pg.evaluate(CELL, "Tide"); await go(pg, "plan"); await pg.wait_for_timeout(500); t = await pg.evaluate(TIDES); boat = await pg.evaluate(BOAT); note = await pg.evaluate("document.querySelector('#tideNote').innerText")
+                pg = await opened(ctx, net, LA(day, 5)); cell = await pg.evaluate(CELL, "(Next )?tide"); await go(pg, "plan"); await pg.wait_for_timeout(500); t = await pg.evaluate(TIDES); boat = await pg.evaluate(BOAT); note = await pg.evaluate("document.querySelector('#tideNote').innerText")
                 check(f"5_opened_on_dec_{day}_with_no_signal_home_has_the_next_tide", re.search(r"HIGH|LOW", cell) and "No data" not in cell, cell); check(f"5_and_plan_on_dec_{day}", len(t) > 1 and "Saved" in note and boat.endswith(", " + words), [t, note, boat])
                 if day == 12: await shot(pg, "readings-w5-plan.png")
                 await pg.close()
@@ -157,7 +157,7 @@ async def main(more=False):   # more: the two parts test_wake_month.py runs
         async def s_month():   # exactly a month asleep: the same day of the month isn't the same day (review of Dec 24, finding 9)
             jan = lambda d, h: dt.datetime(2027, 1, d, h, 15, tzinfo=PT)
             for how, back in (("woken", wake), ("left_open", later)):
-                net = Net(); ctx = await phone(net); pg = await opened(ctx, net, LA(11, 12, 15)); a = await pg.evaluate(CELL, "Tide"); await back(pg, net, jan(11, 12), 2500); cell = await pg.evaluate(CELL, "Tide"); await go(pg, "plan"); await pg.wait_for_timeout(500); t = await pg.evaluate(TIDES)
+                net = Net(); ctx = await phone(net); pg = await opened(ctx, net, LA(11, 12, 15)); a = await pg.evaluate(CELL, "(Next )?tide"); await back(pg, net, jan(11, 12), 2500); cell = await pg.evaluate(CELL, "Tide"); await go(pg, "plan"); await pg.wait_for_timeout(500); t = await pg.evaluate(TIDES)
                 check(f"9_{how}_exactly_a_month_later_the_tides_are_there", "No data" not in a and re.search("HIGH|LOW", cell) and "No data" not in cell and len(t) > 3 and "today" in t[0], [a, cell, t]); n = net.n("time_zone=lst_ldt")
                 await back(pg, net, jan(11, 14), 1200); check(f"9_{how}_with_one_table_for_the_day", net.n("time_zone=lst_ldt") == n == 2, [n, net.n("time_zone=lst_ldt")]); check(f"9_{how}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
