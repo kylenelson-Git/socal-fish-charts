@@ -61,7 +61,7 @@ window.sfcHomeStart = A => {
 
   // ---------- the home port: asked once, on a phone that never ran the app; phones from before v0.29 keep theirs ----------
   if (store.get('portSet', null) == null && VER_BEFORE && verLess(VER_BEFORE, '0.29.0')) store.set('portSet', 1);
-  for (const s of ['#port', '#port2']) listen($(s), 'change', portKeep);   // Settings or Plan picks it too
+  for (const s of ['#port', '#port2']) listen($(s), 'change', e => portKeep(+e.target.value));   // Settings or Plan picks it too
   let dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length), failed = false;   // failed: today's data didn't load (app.js said 'ready' without it)
   let earlyPorts = null;
   const choices = () => dataReady ? A.SP.ports : earlyPorts;
@@ -931,7 +931,7 @@ window.sfcHomeStart = A => {
     closeOpen = finish;
     list.onclick = guard(e => {
       const b = e.target.closest('button[data-i]'); if (!b) return;
-      portKeep(); picked++; finish();
+      portKeep(+b.dataset.i); picked++; finish();
       if (!dataReady || +b.dataset.i !== A.S.port) setPort(b.dataset.i, ports[b.dataset.i]); else { if (A.mapToPort) A.mapToPort(); draw(); }   // setPort tells everything (and Home, through homeHook)
     });
     $('#portsClose').onclick = guard(finish);

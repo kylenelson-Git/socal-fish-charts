@@ -126,6 +126,8 @@ async def scenario(ctx, files, case, now):
             "data/storms.json": dict(storms=[], built=fresh, asof=fresh),
             "data/kelp.json": dict(v=1, z=14, tiles=[]), "data/structure.json": {"items":[]},
             "data/pipes.json": {"pipes":[]}}
+    if case == "overnight":
+        data["data/grounds.json"] = dict(GROUNDS, known=[dict(GROUNDS["known"][0], lat=33.30)])
     if future:
         # A 24 nm stop makes a pre-dawn suggested start distinguishable from midnight.
         data["data/grounds.json"] = dict(GROUNDS, known=[dict(GROUNDS["known"][0], lat=33.40)])
@@ -177,7 +179,7 @@ async def scenario(ctx, files, case, now):
     if not await pg.is_visible("#backTime"):
         await pg.tap("#planBoat > summary")
     if not future:
-        await pg.fill("#backTime","04:00")
+        await pg.fill("#backTime", "23:00" if case == "sunset" else "04:00")
         await pg.locator("#backTime").blur()
     await pg.tap(f'#planDays [data-day="{SAT}"]')
     await pg.wait_for_function("()=>!!sfcT.plan.last()")
@@ -190,6 +192,41 @@ async def scenario(ctx, files, case, now):
     original = await snapshot()
     card = original["card"]
     assert original["share"] == "enabled" and card["day"] == SAT and card["stops"] == [STOP], original
+    if case in ("overnight", "sunset"):
+        async def edit(selector, value):
+            stamp = await pg.evaluate("sfcT.plan.stamp()")
+            await pg.fill(selector, value)
+            await pg.locator(selector).blur()
+            await pg.wait_for_function("r=>sfcT.plan.stamp()>r && !!sfcT.plan.last()", arg=stamp)
+            return (await snapshot())["card"]
+
+        if case == "sunset":
+            for time, shown, expected in (("23:00", "11:00 PM", True), ("21:00", "Sun 9:00 PM", True),
+                                          ("12:00", "Sun 12:00 PM", False)):
+                if time != "23:00":
+                    card = await edit("#backTime", time)
+                note = await pg.locator("#planOut .plandark:visible").all_inner_texts()
+                assert card["times"][-1] == shown and ("after sunset" in " ".join(note)) == expected, (card, note)
+        else:
+            # Moving departure earlier than 4 AM must not remove Sunday from the alert window.
+            assert card["times"][-1] == "Sun 4:00 AM" and card["notices"] == [1,1,0], card
+            changed = await edit("#planSpeed", "6")
+            assert changed["times"][0].startswith("3:") and changed["times"][-1] == "Sun 4:00 AM", changed
+            assert changed["notices"] == [1,1,0] and all(a[1] for a in changed["alerts"]), changed
+            stamp = await pg.evaluate("sfcT.plan.stamp()")
+            await pg.locator("#planGo").evaluate("b=>b.click()")
+            await pg.wait_for_function("r=>sfcT.plan.stamp()>r && !!sfcT.plan.last()", arg=stamp)
+            rebuilt = (await snapshot())["card"]
+            assert rebuilt["times"][-1] == "Sun 4:00 AM" and rebuilt["notices"] == [1,1,0], rebuilt
+            await pg.locator("#planShare").evaluate("b=>b.click()")
+            await pg.wait_for_function("()=>shares.length===1")
+            body = await pg.evaluate("shares[0]")
+            assert [int(label in body) for _, label in PROBES] == [1,1,0], body
+            await pg.locator("#planChange").evaluate("b=>b.click()")
+            revised = await edit("#backTime", "04:30")
+            assert revised["times"][-1] == "4:30 AM", revised
+        assert not errors, errors
+        return
     if future:
         assert not card["entry"] and "Calc. start" in card["labels"], card
         await pg.clock.set_fixed_time(pt(11, 23, 59).replace(second=50))
@@ -282,9 +319,10 @@ async def main():
             "--disable-quic", "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=http://127.0.0.1:1",
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"])
         try:
-            for case in ("tomorrow", "before", "number", "cross", "normal", "expired", "slider", "slower", "faster", "settings"):
+            for case in ("tomorrow", "before", "number", "cross", "normal", "expired", "slider", "slower", "faster", "settings",
+                         "overnight", "sunset"):
                 future = case in ("tomorrow", "before")
-                now = pt(11,22) if future else pt(12,22)
+                now = pt(11,22) if future or case == "overnight" else pt(12,22)
                 seed = storage(now, pt(12,0), EARLY) if future else storage(now, pt(13,4))
                 ctx = await browser.new_context(storage_state=seed, offline=True,
                     service_workers="block", accept_downloads=False, has_touch=True, is_mobile=True,

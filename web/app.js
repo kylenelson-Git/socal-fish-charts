@@ -144,10 +144,12 @@ const store = {
 // Has a home port been picked? A pick that couldn't be stored holds until the app closes, or Home would ask again every time it opens (Dec 28)
 let portPicked = false;
 const portSet = () => portPicked || !!store.get('portSet', 0);
-const portKeep = () => {
+const portKeep = index => {
   const first = !portSet();
-  portPicked = true; store.set('portSet', 1);
-  if (first) renderAlerts();   // narrow the regional details even when picking the default harbor
+  portPicked = true;
+  // The picker calls us before setPort. Never confirm the previous default on disk.
+  // A changed port goes through save() in setPort, the current port needs its own save.
+  if (index === S.port) { save(); if (first) renderAlerts(); }
   // then, once the new port is in the settings: are both stored? (A save that failed over another setting doesn't count: the port can be there from before)
   setTimeout(() => { save(); if ((store.get('state', null) || {}).port === S.port && store.get('portSet', 0)) return;
     try { localStorage.removeItem('sfc.portSet'); } catch (e) { /* private mode */ }   // "picked" without the port itself would open on another harbor and not ask
@@ -999,7 +1001,8 @@ function boatJoin() {   // another copy of the app changed one of the two: taken
   for (const [k, ok] of [['port', v => Number.isInteger(v) && v >= 0 && (!harborsIn || v < SP.ports.length)], ['speed', v => v >= 1 && v <= 99]]) if (typeof s[k] === 'number' && ok(s[k]) && s[k] !== boatWas[k] && S[k] === boatWas[k]) { S[k] = boatWas[k] = s[k]; took.push(k); }
   if (took.length && harborsIn) setTimeout(() => { const p = S.port; boatShow = true; try { if (took.includes('port')) { S.port = -1; setPort(p); } if (took.includes('speed') && !setSpeed(S.speed)) planTripUI(); } finally { S.port = p; boatShow = false; } }, 0);   // the screens that show them; nothing is saved by that (an answer to another copy's save could undo its next one)
 }
-const save = () => { if (boatShow) return true; boatJoin(); const ok = store.set('state', S); if (ok && portPicked && !store.get('portSet', 0)) store.set('portSet', 1);   // (there's room again after a pick that didn't fit: it's stored with this)
+const save = () => { if (boatShow) return true; boatJoin(); const ok = store.set('state', S);
+  if (ok && portPicked && !store.get('portSet', 0) && store.get('state', null)?.port === S.port) store.set('portSet', 1);
   if (ok) for (const k of ['port', 'speed']) if (boatWas[k] !== S[k]) { boatWas[k] = S[k]; said('setting', k, 'change'); } return ok; };
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }
 if (S.tone === 'dark') { S.tone = 'gray'; save(); }   // v0.15.3: Dark gray is gone (Settings › Night darkens the whole app)   // v0.7: gray was only ever the default; dark was a choice, so it stays
@@ -7493,10 +7496,10 @@ function planStart(sun, first, speed, today, now) {
   // Inside a bay the channel distance is unknown. Cover at least the whole morning.
   return Math.max(now, first && first.inBay ? Math.min(run, midnight) : run);
 }
-function planReturn(sun, from, radius, speed, bayOnly, planDay, entry) {
+function planReturn(sun, from, radius, speed, bayOnly, planDay, entry, keepOvernight = false) {
   if (entry) {
     // Anchor to the selected Pacific date, even if departure falls on the previous date.
-    const nextDay = laInputMs(planDay + 'T' + entry) <= from;
+    const nextDay = keepOvernight || laInputMs(planDay + 'T' + entry) <= from;
     const date = nextDay ? dayAdd(planDay, 1) : planDay;
     const back = laInputMs(date + 'T' + entry);
     return { back: Number.isFinite(back) && toLocalInput(back) === date + 'T' + entry ? back : null, nextDay };
@@ -7969,14 +7972,17 @@ function stopGapLines(P, note = reserveNote) {   // each stop with its reserve o
   for (const s of P.spots) if (s.fcGap) by.set(s.fcGap, [...(by.get(s.fcGap) || []), s.n + note(s)]);
   return [...by].map(([end, names]) => `⚠ No wind or seas forecast at ${and(names)}${end === true ? '.' : ` after ${at(end)} PT.`}${P.harborWx ? ` The plan’s ${end === true ? '' : 'later '}forecast is for 3 nm off ${P.port.n} only.` : ''}`);
 }
-// The return against the harbor's sunset, on the plan itself (Kyle, Dec 29). Only a day trip's own night: past the next sunrise it says nothing.
+// Compare with daylight at the harbor on the Pacific date of the return.
 function darkReturnLine(P) {
-  const t = P.travel.trip ? P.travel.back : null, set = P.sun.set, rise = P.sun.rise; if (!Number.isFinite(t) || !Number.isFinite(set) || !Number.isFinite(rise)) return '';
+  const t = P.travel.trip ? P.travel.back : null;
+  if (!Number.isFinite(t)) return '';
   const who = P.travel.estimated ? 'Estimated return' : 'Planned return', day = laDay(new Date(t));
   if (day !== P.dayStr && day !== dayAdd(P.dayStr, 1)) return '';
-  const sunrise = day === P.dayStr ? rise : +sunTimes(dayNoon(day), P.port.lat, P.port.lon).rise;
-  if (t < sunrise) return `${who} is before sunrise.`;
-  if (day !== P.dayStr || t <= set) return '';
+  const sun = day === P.dayStr ? P.sun : sunTimes(dayNoon(day), P.port.lat, P.port.lon);
+  const rise = +sun.rise, set = +sun.set;
+  if (!Number.isFinite(rise) || !Number.isFinite(set)) return '';
+  if (t < rise) return `${who} is before sunrise.`;
+  if (t <= set) return '';
   const m = Math.round((t - set) / 3e5) * 5, h = Math.floor(m / 60), r = m % 60;
   return `${who} is ${m ? `about ${[h ? `${h} hour${h === 1 ? '' : 's'}` : '', r ? `${r} minutes` : ''].filter(Boolean).join(' ')}` : 'just'} after sunset.`;
 }
@@ -8127,7 +8133,12 @@ async function makePlan(id, speedEdit) {
   // A boat speed edit can finish after Pacific midnight. Keep the dated card
   // available to planDaysUI and warning updates while the new calculation waits.
   // Once departure day has passed, rebuilding would silently pick another day.
-  const keepTrip = speedEdit && lastPlan?.port === port && lastPlan.dayStr === planDay && planDay <= initialEvidence.today;
+  const sameTrip = lastPlan?.port === port && lastPlan.dayStr === planDay;
+  // A slower run can move the calculated departure before the entered hour.
+  // Preserve the overnight date through speed edits and Update my plan. An
+  // edited time or a different day or harbor gets a fresh interpretation.
+  const overnightEntry = sameTrip && !(S.hide && lastPlan.hasMark) && lastPlan.travel.trip && lastPlan.travel.nextDay ? lastPlan.entry : '';
+  const keepTrip = speedEdit && sameTrip && (planDay <= initialEvidence.today || !!overnightEntry);
   const stopRefresh = () => {
     if (id !== planRevision || port !== departurePort()) return true;
     if (!keepTrip || planDay >= laDay(new Date())) return false;
@@ -8167,7 +8178,8 @@ async function makePlan(id, speedEdit) {
   // The day the trip ends, when it isn't the day it starts: a return time already past at the start, a departure after dark with no return time, or a slow run home past midnight.
   const typedBack = $('#backTime').value, homeRun = range / (S.speed || 20) * 36e5, afterDark = isToday && now >= sun.set;
   let tripEnd = typedBack ? laInputMs(planDay + 'T' + typedBack) : afterDark ? sun.rise + 864e5 + homeRun : sun.set + homeRun;
-  if (typedBack && tripEnd <= (isToday ? now : sun.dawn - homeRun)) tripEnd += 864e5;
+  if (typedBack && (typedBack === overnightEntry || tripEnd <= (isToday ? now : sun.dawn - homeRun)))
+    tripEnd = laInputMs(dayAdd(planDay, 1) + 'T' + typedBack);
   let endDay = Number.isFinite(tripEnd) && laDay(new Date(tripEnd)) > planDay ? dayNoon(laDay(new Date(tripEnd))) : null;
   const lightFrom = isToday ? Math.max(sun.rise, now) : sun.rise;   // Keep candidate ranking independent of the selected run.
   planCurT = !isToday ? sun.rise + 2 * 36e5 : 0;   // currents for a later day: forecast for two hours after sunrise
@@ -8280,7 +8292,7 @@ async function makePlan(id, speedEdit) {
   const from = planStart(sun, firstStop, speed, isToday, now);
   const entry = $('#backTime').value;
   const radius = Math.max(0, ...spots.map(s => s.nm));   // alternatives from port
-  const { back, nextDay, runOnly } = planReturn(sun, from, radius, speed, bayOnly, planDay, entry);
+  const { back, nextDay, runOnly } = planReturn(sun, from, radius, speed, bayOnly, planDay, entry, !!entry && entry === overnightEntry);
   if (hasMark && entry && !isToday && !endDay && laInputMs(planDay+'T'+entry)<=sun.dawn) ctx.endDay = endDay = dayNoon(dayAdd(planDay,1));   // else the season line in a shared plan would hint at the run to a saved spot
   // A late round trip can cross midnight. For a saved spot, keep the season line
   // independent of its distance by using the selected range for this check.
