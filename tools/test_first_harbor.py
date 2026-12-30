@@ -75,6 +75,11 @@ async def pick_other(ctx):
     await p.evaluate("net.chart()")
     await sim.until(p, "document.body.dataset.ready === '1' && sfcT.wx.at > 0")
     await sim.until(p, "document.querySelector('#portBtn .hpn').textContent === 'Mission Bay'")
+    await sim.until(p, "/Gale warning/i.test(document.querySelector('#warnChip').innerText)")
+    sim.check("Home shows the Mission Bay gale", await p.locator("#warnChip").is_visible())
+    # Home honors the previous tile positions for 300 ms after the banner moves them.
+    # Aim at the new position once it has settled.
+    await p.wait_for_timeout(400)
     await p.locator(PLAN).click(timeout=5000)
     await sim.until(p, "sfcT.home.cur === 'plan'")
     warn = p.locator(WARN)
