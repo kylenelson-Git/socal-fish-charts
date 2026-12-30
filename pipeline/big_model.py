@@ -1,6 +1,6 @@
 """Temperature model for the big chart. Inputs: in/m_mur.csv (MUR, 0.02 deg), in/m_l3s.csv (ACSPO 2 km), in/m_buoy.csv; b_* base layers.
 Outputs: b_cube.npy, b_L.npy, b_SC.npy, b_bestF.npy, b_bg.npy, b_days.json, b_model.json"""
-import json, math, os, numpy as np, pandas as pd
+import base64, json, math, os, numpy as np, pandas as pd
 from scipy.ndimage import distance_transform_edt
 from scipy.interpolate import griddata, RegularGridInterpolator
 from big_cfg import *
@@ -60,6 +60,8 @@ for k in range(len(sdays)):
         rep["cloud_edge"][sdays[k][:10]] = int(cold_edge.sum()); rep["cold_vs_blend"][sdays[k][:10]] = int(cold.sum()); L[k][cold_edge | cold] = np.nan
     rep["sharp_px"][sdays[k][:10]] = int((~np.isnan(L[k])).sum())
 print("sharp days", rep["sharp_px"], "speckle", rep["speckle"], "cold cloud-edge px dropped", rep["cloud_edge"], "cold vs blend dropped", rep["cold_vs_blend"])
+# Keep the checked, same-day polar footprint before any gap filling.
+observed = np.isfinite(L)
 # ---------- GOES-West fills the sharp map's cloud gaps (Dec 11, 2026) ----------
 # NOAA's geostationary GOES-West sees the Bight every hour (goes.py downloads each day's hours into in/goes_YYYY-MM-DD.nc).
 # For each sharp day, every hour's best-quality looks are matched to that day's polar map, before its checks, on the pixels
@@ -103,7 +105,11 @@ if os.environ.get("SFC_GOES", "1") == "1":
         rep["sharp_px"][sd[:10]] = int((~np.isnan(L[k])).sum())
     print("GOES-West fill:", {d: v if isinstance(v, str) else {x: v[x] for x in ("filled", "hours", "offset")} for d, v in rep["goes"].items()})
 FY = (LAT - la0) / R; FX = (LON - lo0) / R
-def sharp01(Lk):
+seen_days = []
+def sharp01(Lk, direct):
+    # Require the nearest pixel AND every contributor to be original observations.
+    # A neighbouring GOES fill can influence interpolation even in a clear pixel.
+    mixed = np.zeros(LAT.shape, bool)
     ni = np.rint(FY).astype(int); nj = np.rint(FX).astype(int); ok = (ni >= 0) & (ni < ny) & (nj >= 0) & (nj < nx)
     near = np.full(LAT.shape, np.nan); near[ok] = Lk[ni[ok], nj[ok]]
     i0 = np.floor(FY).astype(int); j0 = np.floor(FX).astype(int); ty = FY - i0; tx = FX - j0; s = np.zeros(LAT.shape); w = np.zeros(LAT.shape)
@@ -111,8 +117,14 @@ def sharp01(Lk):
         for dj, wx in ((0, 1 - tx), (1, tx)):
             ii = i0 + di; jj = j0 + dj; okk = (ii >= 0) & (ii < ny) & (jj >= 0) & (jj < nx)
             v = np.full(LAT.shape, np.nan); v[okk] = Lk[ii[okk], jj[okk]]; ww = wy * wx * ~np.isnan(v); s += np.nan_to_num(v) * ww; w += ww
-    out = np.where(w > 0, s / np.maximum(w, 1e-12), near); out[np.isnan(near) | ~sea] = np.nan; return out
-SC = np.array([sharp01(L[k]) for k in range(len(sdays))]).reshape(len(sdays), NY, NX)
+            mixed[okk] |= (ww[okk] > 0) & ~direct[ii[okk], jj[okk]]
+    out = np.where(w > 0, s / np.maximum(w, 1e-12), near)
+    out[np.isnan(near) | ~sea] = np.nan
+    seen = np.isfinite(out) & ~mixed
+    seen[ok] &= direct[ni[ok], nj[ok]]
+    seen_days.append(base64.b64encode(np.packbits(seen)).decode())
+    return out
+SC = np.array([sharp01(L[k], observed[k]) for k in range(len(sdays))]).reshape(len(sdays), NY, NX)
 PI, PJ = np.meshgrid(np.arange(ny), np.arange(nx), indexing="ij"); PLA = la0 + PI * R; PLO = lo0 + PJ * R
 inb = (PLA >= LAT0) & (PLA <= LAT1 - RES) & (PLO >= LON0) & (PLO <= LON1 - RES)
 def full(Lk, MUR):
@@ -222,7 +234,7 @@ rep["swing"] = sw
 rep["buoys"] = {s: {"lat": meta[s][0], "lon": meta[s][1], "name": meta[s][2], "f24": round(float(B24[i]), 2), "latest_f": round(latest[s][1], 2), "latest_utc": latest[s][0].strftime("%Y-%m-%dT%H:%MZ"),
                     "dmain_km": round(float(dkb[i]), 1), "ds_nm": round(float(ds[cell(*BL[i])]), 1)} for i, s in enumerate(S)}
 np.save("b_cube.npy", cube); np.save("b_L.npy", L); np.save("b_SC.npy", SC); np.save("b_bestF.npy", bestF); np.save("b_bg.npy", bg)
-json.dump({"days": [d[:10] for d in days], "sdays": [d[:10] for d in sdays], "grid": [la0, lo0, R, ny, nx]}, open("b_days.json", "w"))
+json.dump({"seen": seen_days, "days": [d[:10] for d in days], "sdays": [d[:10] for d in sdays], "grid": [la0, lo0, R, ny, nx]}, open("b_days.json", "w"))
 json.dump(rep, open("b_model.json", "w"), indent=1, default=str)
 print(json.dumps({k: rep[k] for k in ("W", "wtest", "mur", "sharp", "looBy", "best", "swing")}, indent=1, default=str))
 for lo_, hi_ in ((0, 1.5), (1.5, 5), (5, 10), (10, 25), (25, 999)):

@@ -184,7 +184,10 @@ def same_history(before, after, grid):
         t[~sea] = 255
         # t16 wasn't in the reference. Both scales must leave precisely the same pixels blank.
         if not np.array_equal(cells(new["t16"], "t16") == 255, t == 255): return False
-        expected.append(dict(old, t="t8:" + base64.b64encode(t).decode(), clear=clear, t16=new["t16"]))
+        # No GOES gap fill in this fixture. Only the unfilled sharp pixels over water qualify.
+        observed = sea & (cells(ref["scube"][i], "t8") != 255)
+        mask = base64.b64encode(np.packbits(observed)).decode()
+        expected.append(dict(old, seen=mask, t="t8:" + base64.b64encode(t).decode(), clear=clear, t16=new["t16"]))
     return dict(before, built=after["built"], days=expected) == after
 
 

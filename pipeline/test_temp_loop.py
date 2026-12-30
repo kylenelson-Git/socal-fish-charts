@@ -81,6 +81,23 @@ class TemperatureLoopTest(unittest.TestCase):
         finally:
             os.umask(old)
 
+    def test_seen_mask_survives_archive_beside_legacy_dates(self):
+        self.main_maps([frame(18), frame(19, seen="0A=="), frame(20, seen="AA==")])
+        self.run_writer()
+        self.main_maps([])
+        self.run_writer()
+        old, observed, empty = [json.loads(self.day_file(row).read_bytes()) for row in self.index()["days"]]
+        self.assertNotIn("seen", old)
+        self.assertEqual(observed["seen"], "0A==")  # cells 0,1,3, most significant bit first
+        self.assertEqual(empty["seen"], "AA==")
+
+    def test_unusable_evidence_cannot_claim_a_missing_temperature(self):
+        for bad in ("IA==", "AQ==", "====", "AAAA", "", None, 1):
+            self.main_maps([frame(20, seen=bad)])
+            self.run_writer()
+            row, = self.index()["days"]
+            self.assertNotIn("seen", json.loads(self.day_file(row).read_bytes()))
+
     def test_disabled_cli_never_creates_files(self):
         self.main_maps([frame(20)])
         subprocess.run([sys.executable, temp_loop.__file__, "--data", str(self.data),

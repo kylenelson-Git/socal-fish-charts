@@ -81,6 +81,19 @@ def valid_breaks(lines):
         for line in lines)
 
 
+def valid_seen(value, cells):
+    """One bit per map cell, south row first, high bit first, zero padding."""
+    size = (len(cells) + 7) // 8
+    if not isinstance(value, str) or len(value) != 4 * ((size + 2) // 3):
+        return False
+    try:
+        mask = base64.b64decode(value, validate=True)
+    except ValueError:
+        return False
+    return (len(mask) == size and not mask[-1] & ((1 << (-len(cells) % 8)) - 1)
+            and all(c != 255 or not mask[i // 8] & (128 >> (i % 8)) for i, c in enumerate(cells)))
+
+
 def valid_frame(frame, region):
     if frame.get("v") != VERSION or frame.get("region") != region or not valid_grid(frame.get("grid")):
         return False
@@ -98,6 +111,8 @@ def valid_frame(frame, region):
     if len(cells) != count or cells.count(255) == count or not valid_breaks(frame.get("brk")):
         return False
     if region == "main":
+        if "seen" in frame and not valid_seen(frame["seen"], cells):
+            return False
         return bool(frame.get("note")) and isinstance(frame["note"], str)
     limits = frame.get("range")
     return (bool(frame.get("source")) and isinstance(frame["source"], str)
@@ -163,10 +178,13 @@ def read_main(data):
     grid = {key: grid[key] for key in GRID_FIELDS}
     for day in days:
         if isinstance(day, dict):
-            yield history.get("built"), {
+            frame = {
                 "day": day.get("day"), "grid": grid, "temp": day.get("t16") or day.get("t"),
                 "clear": day.get("clear"), "brk": day.get("brk"), "note": history.get("note"),
             }
+            if "seen" in day:
+                frame["seen"] = day["seen"]
+            yield history.get("built"), frame
 
 
 def read_baja(data):
@@ -354,7 +372,12 @@ def write_region(data, carry, today, region, previous, passes=False):
         known.add(day)
         frame.update(v=VERSION, region=region)
         if not valid_frame(frame, region):
-            continue
+            # Keep the normal day if only its optional evidence is bad.
+            if "seen" not in frame:
+                continue
+            del frame["seen"]
+            if not valid_frame(frame, region):
+                continue
         candidate = MapFile(json_bytes(frame), built)
         if day in newest:
             stamp, row = newest[day]

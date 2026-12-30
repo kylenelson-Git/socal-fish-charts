@@ -1,4 +1,5 @@
 """Offline checks for the chart and its companion maps. Run with python3 tools/test_maps_stay.py."""
+import ast
 import base64
 import contextlib
 import datetime as dt
@@ -21,12 +22,29 @@ def pack(tag, cells):
     return tag + ":" + base64.b64encode(bytes(cells)).decode()
 
 
+class SatelliteEvidence(unittest.TestCase):
+    def test_a_nearby_fill_cannot_leak_into_a_comparison(self):
+        import numpy as np
+        # Execute only the production regridder from the model script, without running a build.
+        src = ROOT / "pipeline/big_model.py"
+        fn = next(f for f in ast.parse(src.read_text()).body if isinstance(f, ast.FunctionDef) and f.name == "sharp01")
+        x = np.array([[0., .25, .75, 1., 0., 1.]])
+        y = np.array([[0., 0., 0., 0., 1., 1.]])
+        scope = dict(np=np, base64=base64, LAT=x, FY=y, FX=x, ny=2, nx=2, seen_days=[],
+                     sea=np.array([[True, True, True, True, False, True]]))
+        exec(compile(ast.Module(body=[fn], type_ignores=[]), str(src), "exec"), scope)
+        direct = np.array([[True, False], [True, True]])
+        values = scope["sharp01"](np.array([[60., 64.], [61., 62.]]), direct)
+        self.assertEqual(values[0, :4].tolist(), [60., 61., 63., 64.])  # ordinary chart unchanged
+        self.assertEqual(base64.b64decode(scope["seen_days"][0]), bytes([0b10000100]))
+
+
 class ShoreCells(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # West column water, east column land. Only the first day has a blend.
         t = pack("t8", [100, 255, 100, 255])
-        chart = dict(bbox=[0, 0, 1, 1], res=1, nx=2, ny=2, sea=pack("u8", [1, 0, 1, 0]),
+        chart = dict(seen=["8A==", "IA=="], bbox=[0, 0, 1, 1], res=1, nx=2, ny=2, sea=pack("u8", [1, 0, 1, 0]),
                      fused=t, depth=pack("i16", [0]*8), range=[60, 70], land=[], rings=[], contFm=[],
                      brk=[], brkSharp=[[], []], buoys=[], stats=dict.fromkeys(
                          ["buoyEnd", "fromSharp", "w", "loo", "looMax", "nbuoy"]),
@@ -42,6 +60,9 @@ class ShoreCells(unittest.TestCase):
             subprocess.run([sys.executable, ROOT / "pipeline/make_app_data.py"], cwd=run, check=True,
                            stdout=subprocess.DEVNULL)
             cls.days = json.loads((Path(tmp) / "web/data/history.json").read_text())["days"]
+
+    def test_evidence_excludes_land_filled_water_and_unverified_sharp_cells(self):
+        self.assertEqual([day["seen"] for day in self.days], ["gA==", "IA=="])
 
     def test_shore_sample(self):
         grid = dict(nx=2, ny=2, res=1, lon0=0, lat0=0)
