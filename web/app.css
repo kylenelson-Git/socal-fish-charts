@@ -1343,6 +1343,16 @@ body.spot-open #hud { display: none; }
 #wbShelf .days { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; } #wbShelf .hr { display: grid; grid-template-columns: 56px 1fr 56px; gap: 5px; align-items: center; text-align: center; font-size: 16px; font-weight: 700; }
 #wbShelf button { height: 48px; padding: 0; display: grid; place-content: center; justify-items: center; line-height: 16px; border: 1.5px solid var(--ink); border-radius: 7px; background: var(--panel); color: var(--ink); font-size: 14.5px; font-weight: 700; white-space: nowrap; } #wbShelf small { font-size: 12px; font-weight: 600; }
 #wbShelf .fu button { border-style: dashed; } #wbShelf button.on { background: #d89a35; color: #0b1218; border-style: solid; } #wbShelf .hr button { font-size: 24px; } #wbShelf .hr button:disabled { opacity: .35; }
+#wbShelf.withDays { grid-template-columns: minmax(0, 1fr); max-height: 34vh; max-height: 34dvh; overflow-y: auto; }
+#wbShelf .dayHeading, #wbShelf .dayChoices, #wbShelf .dayRow { display: flex; align-items: center; gap: 6px; }
+#wbShelf .dayHeading { flex-wrap: wrap; justify-content: space-between; font-size: 12px; }
+#wbShelf .dayHeading .backToday { height: auto; min-height: 44px; padding: 3px 7px; font-size: 13px; }
+#wbShelf .dayRow { overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; }
+#wbShelf .dayRow button, #wbShelf .dayChoices button { flex: none; min-width: 54px; height: auto; min-height: 48px; padding: 3px 5px; scroll-snap-align: center; }
+#wbShelf .dayChoices { flex-wrap: wrap; }
+#wbShelf .dayChoices button { padding-inline: 10px; }
+#wbShelf.withDays h6 { grid-row: auto; }
+@media (max-width: 359px) { #wbShelf .dayHeading:has(.backToday) span { display: none; } }
 @media (max-width: 359px) { #hud { padding-top: 2px; padding-bottom: 2px; } #hud .d { font-size: 14px; line-height: 16px; } #hud .s, #hud .m { font-size: 11.5px; line-height: 14px; } .wbon { min-width: 52px; } #waterBtns { gap: 5px; } #btnFc { padding: 0 6px; } #btnFc b { font-size: 13px; } #btnFc span { font-size: 12px; } #fcNow { min-width: 44px; padding: 0 5px; } #fcRow button { padding: 0 6px; } }
 @media (max-height: 480px) {   /* a phone on its side: a lower label, the key beside the views, the shelf in one row with its hour beside the buttons */
   #top { padding-top: calc(2px + var(--safe-t)); } #legend.mini .dnote { margin: 3px -8px -3px; padding: 2px 8px; } #views { min-width: 0; max-width: 100%; display: flex; } #modes { flex: none; width: 204px; padding-bottom: 1px; } #legend, #legend:not(.mini) { width: 172px; min-width: 0; } #legend:has(.dnote), #legend:not(.mini):has(.dnote) { width: max-content; min-width: 172px; max-width: 220px; } #legend.mini { padding: 3px 8px; } .keystrip { flex-wrap: wrap; row-gap: 2px; } .keystrip b { flex: 1 0 calc(100% - 20px); } .keystrip u { order: -1; margin-left: auto; } .keystrip b { order: -2; flex-basis: calc(100% - 24px); } #tipStrip { width: min(420px, calc(100vw - 90px)); }

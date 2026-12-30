@@ -1,5 +1,7 @@
 """Offline browser check. Finish old chart reads after selecting a day on the new chart."""
 import base64
+import hashlib
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -46,6 +48,14 @@ def serve(route):
         js, _ = file.read_text().rsplit('})();', 1)
         js += """
         ;window.historyTrial = {
+          enableRow: () => { CFG.twentyDays = true; },
+          unpacked: () => HIST.days.filter(d => d.f).length,
+          panel: visible => {
+            navTo = visible ? {name: 'Test', lat: 33, lon: -118} : null;
+            navShow();
+          },
+          readingDay: () => tapDay({lat:33, lng:-118}),
+          reopen: () => { shelf(null); daysDrop(); return shelf('temps'); },
           loadHist, loadPast, refreshData, pickDay, curPickDay, setDay, dayUI, shelf,
           sample: () => ({
             day: dayIdx == null ? null : HIST.days[dayIdx]?.day, label: document.querySelector('#tbDays').hidden ? '' : document.querySelector('#dayLabel').textContent,   // (away on the newest water)
@@ -134,11 +144,128 @@ def two_asks(browser):   # the page with two asks for the first chart out, and e
     return page, held, days
 
 
+def day_row(browser, width, height, night):
+    """Open the optional row with an invented directory, then pick a map and come back."""
+    page = browser.new_page(viewport={"width": width, "height": height}, service_workers="block",
+                            timezone_id="America/Los_Angeles", has_touch=True, is_mobile=True)
+    page.clock.set_fixed_time(DAY)
+    page.route("**/*", serve)
+    files = {}
+    days = []
+    for number in range(5, 25):
+        if number == 21 and not night:
+            continue
+        day = f"2026-12-{number:02}"
+        frame = dict(v=1, region="main", day=day, grid=chart()["grid"], temp=packed("t8", number),
+                     brk=[], clear=74, note="Invented daily map")
+        raw = json.dumps(frame).encode()
+        name = f"{day}.{hashlib.sha256(raw).hexdigest()[:16]}.json"
+        days.append(dict(day=day, file=name, bytes=len(raw)))
+        files[name] = raw
+    index = dict(v=1, region="main", days=days, missing=[] if night else ["2026-12-21"])
+    requests = []
+    held = []
+
+    def answer(route):
+        name = urlsplit(route.request.url).path.split("/")[-1]
+        requests.append(name)
+        if name == "index.json":
+            return route.fulfill(json=index)
+        if name.startswith("2026-12-17"):
+            held.append(route)
+            return
+        if name.startswith("2026-12-20"):
+            return route.fulfill(body=b"damaged")
+        return route.fulfill(body=files[name], content_type="application/json")
+
+    page.route("**/data/temp-loop/**", answer)
+    page.add_init_script("""
+        localStorage.setItem('sfc.test','1');
+        localStorage.setItem('sfc.portSet','1');
+        localStorage.setItem('sfc.tipsSeen','1');
+        localStorage.setItem('sfc.ver','"9.9.9"');
+        localStorage.setItem('sfc.state',JSON.stringify({mode:'temps',ov:'temp',cur:'off',port:0,
+            screen:NIGHT?'night':'day',nightRed:NIGHT}));
+    """.replace("NIGHT", json.dumps(night)))
+    page.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
+    page.locator('body[data-ready="1"]').wait_for()
+    page.evaluate("document.querySelector('#mapTile').click()")
+    page.evaluate("historyTrial.enableRow()")
+    assert not requests
+    page.evaluate("historyTrial.shelf('temps')")
+    assert requests == ["index.json"], requests
+    row = page.locator("#wbShelf .dayRow")
+    # The hot chart has its own Today control even if all 20 archived days are older.
+    assert row.locator("button").count() == len(days) + 1
+    assert row.locator('button').first.get_attribute('data-day') == "2026-12-05"
+    if not night:
+        assert not row.locator('[data-day="2026-12-21"]').count()
+        assert "Dec 21" in page.locator("#wbShelf").inner_text()
+    assert row.evaluate("""r => r.scrollWidth > r.clientWidth && r.lastElementChild.getBoundingClientRect().right <= r.getBoundingClientRect().right + 1""")
+    if night:
+        page.add_style_tag(content='#wbShelf :is(button,small,h6,p){font-size: 22px; line-height: 1.15}')
+    assert page.locator("#wbShelf").evaluate("""s => s.scrollWidth <= s.clientWidth + 1 &&
+        s.getBoundingClientRect().top > document.querySelector('#views').getBoundingClientRect().bottom + 20""")
+    page.locator('#wbShelf [data-day="2026-12-23"]').click()
+    page.locator("#wbShelf").get_by_text("74% clear", exact=False).wait_for(timeout=6000)
+    found = page.evaluate("historyTrial.sample()")
+    assert found["temperature"] == 57.3 and found["day"] == "2026-12-23", found
+    assert len(requests) == 2 and requests[-1].startswith("2026-12-23")
+    assert "Dec 23" in page.locator("#stamp").get_attribute("aria-label")
+    assert "Dec 23" in page.locator("#tempsDay").inner_text()
+    assert page.evaluate("historyTrial.readingDay()") == "Dec 23"
+    assert page.locator("#wbShelf").evaluate("""s => s.scrollWidth <= s.clientWidth + 1 &&
+        s.getBoundingClientRect().top > document.querySelector('#views').getBoundingClientRect().bottom + 70""")
+    page.locator('#wbShelf [data-day="2026-12-20"]').click()
+    page.locator('#wbShelf [role="status"]').filter(has_text="Dec 20").wait_for(timeout=4000)
+    assert page.evaluate("historyTrial.sample().day") == "2026-12-23"
+    for day in (22, 19, 18):
+        page.evaluate("d => historyTrial.pickDay('temps', d)", f"2026-12-{day}")
+        assert page.evaluate("historyTrial.unpacked()") == 1
+        assert page.evaluate("historyTrial.sample().day") == f"2026-12-{day}"
+    page.locator('#wbShelf .backToday').click()
+    page.locator('#wbShelf .dayRow [aria-pressed=true][data-day=""]').wait_for(timeout=4000)
+    assert page.evaluate("historyTrial.sample().temperature") == 65
+    assert len(requests) == 6
+    assert page.evaluate("historyTrial.unpacked()") == 0
+    # A slow response must never undo Back to today or leave an extra map in memory.
+    with page.expect_request("**/temp-loop/main/2026-12-17.*"):
+        page.evaluate("() => { window.latePick = historyTrial.pickDay('temps', '2026-12-17'); }")
+    page.evaluate("historyTrial.pickDay('temps', null)")
+    held[0].fulfill(body=files[next(d['file'] for d in days if d['day'] == '2026-12-17')])
+    page.evaluate("window.latePick")
+    assert page.evaluate("historyTrial.sample().day") is None
+    assert page.evaluate("historyTrial.unpacked()") == 0
+    for count in (0, 1, 7):
+        index.update(days=days[len(days)-count:], missing=[])
+        page.evaluate("historyTrial.reopen()")
+        assert row.locator("button").count() == count + 1
+        assert f"{count} of 20 days kept" in page.locator("#wbShelf").inner_text()
+    page.evaluate("historyTrial.pickDay('temps', '2026-12-23')")
+    assert page.evaluate("historyTrial.sample().day") == "2026-12-23"
+    page.evaluate("historyTrial.panel(true)")
+    assert page.evaluate("historyTrial.sample().temperature") == 65
+    assert page.locator("#wbShelf").is_hidden()
+    before = len(requests)
+    page.evaluate("historyTrial.pickDay('temps', '2026-12-22')")
+    assert page.evaluate("historyTrial.sample().day") is None
+    assert len(requests) == before
+    page.evaluate("historyTrial.panel(false)")
+    index.update(region="baja")
+    page.evaluate("historyTrial.reopen()")
+    assert "0 of 20" not in page.locator("#wbShelf").inner_text()
+    assert "aren’t available" in page.locator("#wbShelf").inner_text()
+    print("Day row passed", width, height, "night" if night else "day")
+    page.close()
+
+
 def main():
     failures = []
     fresh_hour = (int(DAY.timestamp() // 3600) - 24) * 3600000
     with sync_playwright() as p:
         browser = p.chromium.launch(args=['--disable-background-networking'])
+        day_row(browser, 390, 844, False)
+        day_row(browser, 320, 568, True)
         for kind in ('loaded', 'failed', 'malformed', 'waiting for selection'):
             page = browser.new_page(service_workers='block', timezone_id='America/Los_Angeles')
             page.route('**/*', serve)
