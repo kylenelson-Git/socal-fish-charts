@@ -466,7 +466,7 @@ window.sfcPagesStart = (A, H) => {
     const title = hw ? hw.label : hs ? A.stormTitle(hs) : later ? `${later.prefix}${later.event} from ${S.format(later.onset)}` : 'Notices for today';
     const active = hw || later;
     const ends = !active ? '' : [Number.isFinite(active.onset)?'':'Start time unknown', active.overdue?`Was due to end ${S.format(active.ends)} PT · End unconfirmed · Check NWS for updates`:Number.isFinite(active.ends)?`Scheduled to end ${S.format(active.ends)} PT`:'End time unknown',active.limitedArea?'Exact area not checked':''].filter(Boolean).join(' · ');
-    const none = hw || later ? '' : mx ? 'The Weather Service writes no warnings for Mexican waters' : unread ? 'Marine warnings couldn’t be checked' : hs || !p ? '' : `No marine warnings for ${p.n}’s waters`;
+    const none = hw || later ? '' : mx ? 'The Weather Service writes no warnings for Mexican waters' : unread ? 'Warnings unknown. Check the National Weather Service before leaving.' : hs || !p ? '' : `No marine warnings for ${p.n}’s waters`;
     const checked = A.alertsAt && A.alertsAt<=now && !mx && !A.watersLost ? (unread?'Last complete check ':'Checked ')+S.format(A.alertsAt)+' PT' : '';
     const rows = [[active?.waters, ends || none].filter(Boolean).join(' · ')];
     for (const x of hw ? storms : storms.slice(1)) rows.push(`${A.stormTitle(x)} · Storm track`);

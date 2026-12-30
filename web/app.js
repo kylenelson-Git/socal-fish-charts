@@ -4098,7 +4098,7 @@ function trackTell(r, gap) {
   if (!gap) { r.said = ''; return; } if (r.said || r.wait) return; r.said = gap;
   toast(gap === 'no GPS' ? '⚠️ No GPS position for over a minute, so this track isn’t growing. It goes on by itself when the GPS is back.' : `⚠️ The GPS is rough (±${Math.round(r.rough.acc)} m), so this track isn’t growing: it takes only positions good to 60 m. It goes on by itself when the GPS is better.`, 9000);
 }
-const trackWhy = (r, off) => off ? 'Track not saved: location was turned off.' : r.pts.length ? (trackGap(r) ? 'Track not saved: only one good GPS position came in.' : 'Track too short to save.')
+const trackWhy = (r, off) => off ? 'Track not saved: location was turned off.' : r.pts.length ? (trackGap(r) ? 'Track not saved: only one good GPS position came in.' : 'Track not saved. Record again until GPS captures two points.')
   : r.rough ? `Track not saved: the GPS was too rough (±${Math.round(r.rough.acc)} m). A track takes only positions good to 60 m.` : 'Track not saved: no GPS position came in.';
 function startTrack() {
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
@@ -4570,10 +4570,10 @@ function locHelp(what) {
   const bk = el.querySelector('#locBk'); if (bk) bk.onclick = () => { el.hidden = true; backupAll(); };
   el.querySelector('#locTry').onclick = () => {
     const b = el.querySelector('#locTry'); if (locBusy || !('geolocation' in navigator)) return; locBusy = true; b.disabled = true; b.textContent = 'Checking…';
-    const done = ok => { locBusy = false; if (el.hidden || !b.isConnected) return;   // closed, or opened again, while it was checking
-      if (ok) { el.hidden = true; toast('✅ Location is on.'); const f = LOC_RETRY[locWhat]; if (f) f(); }
+    const done = (ok, position = false) => { locBusy = false; if (el.hidden || !b.isConnected) return;   // closed, or opened again, while it was checking
+      if (ok) { el.hidden = true; toast(position ? '✅ Location is on.' : 'No position yet. Try again under open sky.'); const f = LOC_RETRY[locWhat]; if (f) f(); }
       else { b.disabled = false; b.textContent = 'Try again'; const st = el.querySelector('#locStill'); st.textContent = P.still || 'Still blocked.'; st.hidden = false; if (st.scrollIntoView) st.scrollIntoView({ block: 'nearest' }); } };
-    navigator.geolocation.getCurrentPosition(() => done(true), e => done(e.code !== 1), { enableHighAccuracy: false, maximumAge: 60000, timeout: 12000 });   // no fix yet is fine: only "blocked" counts
+    navigator.geolocation.getCurrentPosition(() => done(true, true), e => done(e.code !== 1), { enableHighAccuracy: false, maximumAge: 60000, timeout: 12000 });   // no fix yet is fine: only "blocked" counts
   };
 }
 document.addEventListener('click', e => { const b = e.target.closest ? e.target.closest('[data-lochelp]') : null; if (b) { e.preventDefault(); locHelp(b.dataset.lochelp); } });
@@ -11454,7 +11454,11 @@ $('#lfPhoto').addEventListener('change', async e => {
   if (file.size > 40e6) { toast('That photo is too big.'); return; }
   const job = form.photoJob = shrinkPhoto(file); form.photoBusy = job.catch(() => null);   // (Save waits for it, and a new catch started from the Edit form takes it along, ready or not)
   try { const b = await job; if (!form || form.photoJob !== job) return; form.photoBusy = null; form.newPhoto = b; $('#lfThumb').src = URL.createObjectURL(b); $('#lfThumb').hidden = false; }
-  catch (err) { if (form && form.photoJob === job) { form.photoBusy = null; stopSave(); } toast('Couldn’t read that photo.'); }   // (a Save that was waiting stops: a catch is never saved without its photo and no word)
+  catch (err) {
+    const waiting = form && form.photoJob === job && form.saving && !form.writing;
+    if (form && form.photoJob === job) { form.photoBusy = null; stopSave(); }
+    toast(waiting ? 'Catch not saved. Choose another photo and tap Save again.' : 'Couldn’t read that photo.');
+  }   // (a Save that was waiting stops: a catch is never saved without its photo and no word)
 });
 // re-encode through a canvas: smaller files, and the camera's GPS position (EXIF) is dropped
 async function shrinkPhoto(file) {
@@ -11611,7 +11615,7 @@ const fastAdd = (species, how, at, stored, n = 1) => holdUpdate(async () => {   
   const e = { id: 'c' + newId(), v: 1, t: new Date(when).toISOString(), ...placeAs(at.ll, at.src), species, count: 1, kept, size: null,
     bait: (same && !S.hide && last.bait) || '', method: (same && !S.hide && last.method) || '', notes: '', photo: null, cond: { live: true, pend: true } };
   const slow = setTimeout(() => toast('Still saving. This phone’s storage isn’t answering.', 8000), 6000);
-  try { await DB.put(e); } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000, 'saveError'); return false; } finally { clearTimeout(slow); }
+  try { await DB.put(e); } catch (err) { console.error(err); toast('Save failed. Check Log book before logging the catch again.', 5000, 'saveError'); return false; } finally { clearTimeout(slow); }
   said('catch', e.id, 'add'); if (!SPECIES.includes(species)) remember('logSpecies', species);
   const mine = { ...last, species, kept, baitOf: same ? species : last.baitOf || last.species }; store.set('logLast', mine);   // (the last bait stays with the fish it was for)
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -11661,7 +11665,7 @@ function savedDraw() {
   const s = saved; if (!s) return; const e = s.e, c = e.cond, art = fishImg(e.species, 58, 'svart');
   $('#savedCard').dataset.done = s.done ? '1' : ''; $('#svArt').innerHTML = art; $('#svArt').hidden = !art; $('#svT').textContent = `${e.species} saved${s.n > 1 ? `, ${s.n} now` : ''}`;
   $('#svLine').textContent = [fmtClock.format(new Date(e.t)), s.look ? 'Finding your position…' : !hasPos(e) && !s.bad ? 'No position yet' : !s.done ? 'reading the water…' : '', c.sst ? sstTxt(c, Date.parse(e.t)) : '', c.tide ? `${tideWord(c.tide)} tide` : '', e.kept, [e.bait, e.method].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
-  const note = [NO_KEEP[e.species], s.bad ? 'Its place and water couldn’t be saved on this phone (storage full?).' : '', s.done && s.miss && hasPos(e) ? 'GPS isn’t available. The place hasn’t changed.' : '', (s.done || s.miss) && !s.bad && !hasPos(e) ? 'Tap Details to set the place.' : '', s.done && e.src === 'gps' && s.acc > 100 ? `Your GPS position${roughBy(s.acc)}.` : '', s.done && hasPos(e) && placeOnLand(posOf(e)) ? 'That place is on land: tap Details to change it.' : ''].filter(Boolean).join(' ');
+  const note = [NO_KEEP[e.species], s.bad ? 'Catch saved. Tap Details to check location and water readings.' : '', s.done && s.miss && hasPos(e) ? 'GPS isn’t available. The place hasn’t changed.' : '', (s.done || s.miss) && !s.bad && !hasPos(e) ? 'Tap Details to set the place.' : '', s.done && e.src === 'gps' && s.acc > 100 ? `Your GPS position${roughBy(s.acc)}.` : '', s.done && hasPos(e) && placeOnLand(posOf(e)) ? 'That place is on land: tap Details to change it.' : ''].filter(Boolean).join(' ');
   $('#svNote').textContent = note; $('#svNote').hidden = !note;
 }
 const savedTimer = () => { clearTimeout(savedT); savedT = setTimeout(savedEnd, SAVED_MS); };
@@ -11692,7 +11696,7 @@ $('#svUndo').onclick = () => holdUpdate(async () => {
       try { await DB.put(back); said('catch', back.id, 'add'); } catch (err) { console.error(err); toastUndo('Couldn’t put it back on this phone. Free some space and try again.', put, 15000); return; }   // (only when it wasn't saved: a second try after that would make two)
       if (JSON.stringify(store.get('logLast', {})) === JSON.stringify(s.last)) store.set('logLast', JSON.parse(s.mine)); await loadCatches(); toast(`Your ${spLow(was.species)} is back`); await pendFinish(); };
     toastUndo(msg, put);   // (a new id: a deleted one never comes back; pendFinish: its place and readings, if they were still on their way)
-  } catch (err) { s.busy = false; toast('Couldn’t undo that on this phone.'); }
+  } catch (err) { s.busy = false; toast('Undo failed. Check Log book and delete any unwanted entry.'); }
 });
 $('#btnCatch').onclick = $('#ndCatch').onclick = logHere;
 // --- log tab ---
@@ -12064,7 +12068,7 @@ const cleanOf = {
 // What came in is counted: added, same (already here), failed (unreadable, or this phone couldn't save it). quiet: no notes of its own, and a file that isn't a backup is an error
 async function restoreFile(file, { groups = true, quiet = false, own = false } = {}) {   // own: the iPhone app's own copy
   const no = (t, ms) => { if (quiet) throw new Error(t); toast(t, ms); }, zero = () => ({ mark: 0, route: 0, track: 0, catch: 0, photo: 0 }), sum = { added: zero(), same: zero(), failed: zero(), groups: 0, full: false }, { added, same, failed } = sum;
-  if (file.size > bkMax) return no('That file is too big to be a backup.');
+  if (file.size > bkMax) return no('Nothing restored. Choose a backup of 300 MB or less.');
   let d; try { d = JSON.parse(await file.text()); } catch (e) { return no('That isn’t a Saltwater Dashboard backup file.'); }
   if (!d || d.app !== 'socal-fish-charts') return no('That isn’t a Saltwater Dashboard backup file.');   // the id inside stays the old one, so old backups still restore
   if (SITE.edition && d.from !== SITE.edition) groups = false;   // another edition's file: its fishing groups stay out
@@ -13064,7 +13068,7 @@ function navHide(hid) {
 function navDoubt() {
   if (navDenied) return { kind: 'denied', short: 'Loc. off', aloud: 'Location is off', line: '' };
   const age = navFix && (Date.now() - (navFix.late ?? navFix.t)) / 60000;
-  if (!navFix || navLost || (navFix.seen && age <= 1)) return { kind: 'lost', short: 'No GPS', aloud: 'No GPS position', line: 'Waiting for GPS…' };
+  if (!navFix || navLost || (navFix.seen && age <= 1)) return { kind: 'lost', short: 'No GPS', aloud: 'No GPS position', line: navFix ? 'GPS lost. Wait for a current position before using these numbers.' : 'Waiting for GPS…' };
   const n = Math.floor(age), w = n >= 60 ? 'over an hour old' : `${n} minute${n === 1 ? '' : 's'} old`;
   if (age > 1) return { kind: 'aged', short: n >= 60 ? 'GPS 1+ hr old' : `GPS ${n} min old`, aloud: `The last GPS position is ${w}`, line: `The last GPS position is ${w}` };
   if (navFix.acc > 100) return { kind: 'rough', short: 'Rough GPS', aloud: `The GPS is rough, within ${Math.round(navFix.acc)} meters`, line: `The GPS is rough: ±${Math.round(navFix.acc)} m` };   // (as with an iPhone's Precise Location off)
@@ -15608,7 +15612,7 @@ function crewChatOpen(id) {
       if (m && e.target.closest('[data-keep]')) { if (setCrewKept(id, crewKept(id).filter(k => k.id !== m.id).concat([{ id: m.id, ts: m.ts, by: crewMine(m.id) ? (crewMe() || 'Me') : crewWho(c, m), x: m.x, ...(m.a ? { a: m.a, ...(crewMine(m.id) || (m.m && m.m === c.mid) ? { me: 1 } : {}) } : {}), at: Date.now() }]).slice(-200))) { chatPaint(c); toast('📌 Kept on this phone, and in your backups. It stays after the chat deletes the message.', 4500); } return; }
       if (m && e.target.closest('[data-cdel]')) { const b = e.target.closest('[data-cdel]');
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to delete for everyone'; setTimeout(() => { if (b.isConnected) { b.dataset.armed = ''; b.textContent = 'Delete'; } }, 5000); return; }
-        try { await chatDelete(c, m.id); chatPaint(c); renderCrews(); toast('Deleted from the chat. Anyone who already saw it, got a notification or kept it may still have it.', 6000); } catch (err) { toast('Couldn’t delete it right now.'); } return; }
+        try { await chatDelete(c, m.id); chatPaint(c); renderCrews(); toast('Deleted from the chat. Anyone who already saw it, got a notification or kept it may still have it.', 6000); } catch (err) { toast('Deletion unconfirmed. Reopen chat and retry if the message remains.'); } return; }
       if (m && shareCall('tap', c, m, crewWho(c, m), crewMine(m.id) || (!!m.m && m.m === c.mid), e)) return;
       const k = e.target.closest('li[data-k]');
       if (k) { const kk = crewKept(id).find(x => x.id === k.dataset.k); if (kk && shareCall('tap', c, kk, kk.by, !!kk.me, e)) return; }
