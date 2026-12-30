@@ -2148,6 +2148,39 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 #tripPaper p+p {margin-top:27px}
 #tripPaper > button {display:block;margin:12px auto;width:min(90%,480px);min-height:50px;border:2px solid #14212b;border-radius:28px;background:#faf7ef}
 #tripPaper #paperShare {background:#14212b;color:white}
+/* The chart options are screen controls. Print only the Letter canvas. */
+@media screen {
+  :root:not(.night):not(.sun) #tripPaper.mapPaper {
+    --panel:#fcfaf5; --chip:#e3e7e8; --navy2:#144462; --ink:#152e3e; --line:#cbd3d6; --sub:#365a70;
+  }
+  #tripPaper.mapPaper { background:var(--panel); color:var(--ink); font:inherit; overflow:auto }
+  #tripPaper.mapPaper[open] { display:flex; flex-direction:column }
+  #tripPaper.mapPaper > * { flex:none }
+  #tripPaper:where(.mapPaper) header { background:var(--panel); border-color:var(--line); min-height:59px; font-size:18px }
+  #tripPaper.mapPaper header span { font-size:14px }
+  #tripPaper.mapPaper button { font-family:inherit; color:inherit }
+  #tripPaper.mapPaper section { width:min(100% - 34px,540px); margin:14px auto }
+  #tripPaper.mapPaper [role=group] { display:flex; border:1px solid var(--sub); border-radius:8px; overflow:hidden }
+  #tripPaper.mapPaper [role=group]+[role=group] { margin-top:9px }
+  #tripPaper.mapPaper [role=group] button { width:50%; min-height:40px; padding:5px 2px; background:var(--panel); border:0; font-size:14px }
+  #tripPaper.mapPaper button[aria-pressed=true], #tripPaper.mapPaper #paperPrint { background:var(--navy2); color:white }
+  #tripPaper.mapPaper button:focus-visible { outline:3px solid var(--amber); outline-offset:-4px }
+  #tripPaper.mapPaper main { margin:0; background:var(--chip); width:100%; padding:13px 0; box-shadow:none }
+  #tripPaper.mapPaper canvas { margin:auto; width:min(86%,36.25vh,480px); box-shadow:0 1px 5px #152e3e45 }
+  #tripPaper.mapPaper p { font-size:14px; margin:9px 6px 6px }
+  #tripPaper.mapPaper label, #tripPaper.mapPaper label+p { display:flex; width:min(100% - 40px,540px); margin:0 auto; text-align:left }
+  #tripPaper.mapPaper label { align-items:center; min-height:41px; gap:11px; font-weight:700 }
+  #tripPaper.mapPaper input { width:23px; height:23px; margin:0; flex:none; accent-color:var(--navy2) }
+  #tripPaper.mapPaper input:not(:checked) { appearance:none; border:2px solid var(--sub); border-radius:4px }
+  #tripPaper.mapPaper label+p { padding-left:34px; color:var(--sub); margin-bottom:16px }
+  #tripPaper.mapPaper footer { display:flex; gap:12px; margin-top:auto; padding:16px max(17px, (100% - 540px)/2) 22px; border-top:1px solid var(--line) }
+  #tripPaper.mapPaper footer button { width:50%; min-height:50px; border:1px solid var(--sub); border-radius:8px }
+  #tripPaper.mapPaper #paperShare { background:var(--panel); color:var(--ink) }
+  @media (max-width:359px) {
+    #tripPaper.mapPaper [role=group] button { font-size:13px }
+    #tripPaper.mapPaper label { font-size:14px }
+  }
+}
 @media print {
   @page {size:letter portrait;margin:0}
   body:has(#tripPaper[open]) > :not(#tripPaper), #tripPaper > :not(main), #tripPaper::backdrop {display:none!important}

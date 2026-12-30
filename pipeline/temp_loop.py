@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 
 VERSION = 1
 KEEP_DAYS = 20
-KEEP_BAJA_PASSES = False  # Uses the same --passes run and the local daypass-baja.json only.
+KEEP_BAJA_PASSES = True   # Uses the same --passes run and the local daypass-baja.json only.
 BAJA_PASS_GRID = dict(lat0=21.89, lon0=-118.81, nx=497, ny=504, res=.02)
 BAJA_COLOR_DAYS = False  # takes a local baja-color.json when enabled
 PACIFIC = ZoneInfo("America/Los_Angeles")

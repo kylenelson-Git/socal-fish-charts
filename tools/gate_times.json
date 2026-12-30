@@ -141,6 +141,7 @@
   "test_mur_nasa.py": 79,
   "test_way_in.py": 79,
   "test_plan_short.py": 320,
+  "print_chart.py": 60,
   "test_catch_late.py": 77,
   "test_plan_properties.py": 76,
   "test_v088.py": 76,
