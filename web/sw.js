@@ -160,7 +160,7 @@ self.addEventListener('fetch', e => {
   }
   // These names are reused across builds. Dated history files still use the cache first.
   if (/\/data\/(app|currents|curfc|pastcur|now|history|wind|bait|landings|kelp|baja|storms|daypass|daypass-baja|sea-height|accuracy|tides)\.json$/.test(u.pathname) ||
-      /\/data\/temp-loop\/(main|baja|color)\/index\.json$/.test(u.pathname) ||
+      /\/data\/temp-loop\/(main|baja|color|color-baja)\/index\.json$/.test(u.pathname) ||
       /\/data\/fine\/(main|baja-\d+-\d+)\.json$/.test(u.pathname) ||
       u.pathname.includes('/tiles/kelp/')) {   // newest data when online, last good copy offline (kelp: rebuilt weekly)
     // v0.18.4: the last good copy comes from the data cache first (the copy saved at install can be older), and a network that
@@ -179,6 +179,7 @@ self.addEventListener('fetch', e => {
       alive(); const b = await readAll(r, alive);
       if (!good(u.pathname, r, b)) throw new Error('not the data');   // a login page, or an answer cut short: never kept
       if (SITE.build && day) await told(false);
+      if (/\bno-store\b/i.test(r.headers.get('Cache-Control') || '')) return plain(r, b);
       const cp = plain(r, b), old = r.headers.get('X-SFC-Saved') != null; e.waitUntil(caches.open(DATA).then(async c => { const had = old && await c.match(req, { ignoreSearch: true }), day = async x => { try { return Date.parse((await x.json()).built) || 0; } catch (e) { return 0; } }; if ((!had || await day(plain(r, b)) > await day(had)) && !(u.pathname.endsWith('/data/app.json') && await newerKept(c, req, b))) await c.put(req, cp); }).catch(() => {})); return plain(r, b);   // (one the server itself calls old doesn't replace a newer one)
     }).catch(() => last().then(hit => hit || Response.error(), () => Response.error())).then(r => { clearTimeout(t); t = -1; done(r); });
     e.waitUntil(net);
@@ -195,8 +196,12 @@ self.addEventListener('fetch', e => {
     }).catch(() => fetch(req)));
     return;
   }
+  // Only dated chart files may be kept here with a private response. No-store always wins.
+  const dated = /\/data\/temp-loop\/(main|baja|color|color-baja)\/\d{4}-\d\d-\d\d\.[a-f0-9]{16}\.json$/.test(u.pathname);
   e.respondWith(shellHit(req).then(hit => {
-    const net = fetch(req).then(r => { if (r.ok && !/\b(no-store|private)\b/i.test(r.headers.get('Cache-Control') || '')) { const cp = r.clone(); e.waitUntil(readAll(cp, () => {}).then(async b => { if (good(u.pathname, r, b)) { const cur = await using(); if (cur) await (await caches.open(cur.k)).put(req, plain(r, b)); } }).catch(() => {})); } return r; }).catch(() => hit || Response.error());
+    const net = fetch(req).then(r => {
+      const policy = r.headers.get('Cache-Control') || '';
+      if (r.ok && !/\bno-store\b/i.test(policy) && (dated || !/\bprivate\b/i.test(policy))) { const cp = r.clone(); e.waitUntil(readAll(cp, () => {}).then(async b => { if (good(u.pathname, r, b)) { const cur = await using(); if (cur) await (await caches.open(cur.k)).put(req, plain(r, b)); } }).catch(() => {})); } return r; }).catch(() => hit || Response.error());
     if (hit) e.waitUntil(net); return hit || net;
   }));
 });
