@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-        with: { ref: bdeea6b5, persist-credentials: false }
+        with: { ref: bdeea6b57a0d52d729c421df4f0e4bb403a6b6af, persist-credentials: false }
       - name: Install the Copernicus toolbox
         run: python3 -m venv /tmp/cm && /tmp/cm/bin/pip install -q copernicusmarine==2.5.0
       - name: Look at one file
