@@ -509,7 +509,7 @@ window.sfcLogPage = (A, H, K) => {
   $('#hlogPat').onclick = guard(ev => { const b = ev.target.closest('[data-pf]'); if (!b) return; patFish = b.dataset.pf; drawPat(); const again = $(`#hlogPat [data-pf="${CSS.escape(patFish)}"]`); if (again) again.focus({ preventScroll: true }); });
 
   // ---------- slice 5: My spots, with Spot match moved here (Kyle Dec 12) ----------
-  let spotQ = '', smSeq = 0, smRows = [], spMs = [];   // spMs: the spots as listed, so a tap opens the one it shows
+  let spotQ = '', spotGo = 0, smSeq = 0, smRows = [], spMs = [];   // spMs: the spots as listed, so a tap opens the one it shows
   function drawSpots() {
     const box = $('#hlogSpots'); if (blocked(box)) return;
     const ms = LG.marks || [], es = (LG.catches || []).filter(e => !e.obs), R = LG.SPOT_R || 0.35;
@@ -558,8 +558,16 @@ window.sfcLogPage = (A, H, K) => {
     if (d.sa === 'save') { H.go('map'); setTimeout(guard(() => LG.saveSpot()), 60); }
     else if (d.sa === 'add') LG.addSpots();
     else if (d.sa === 'more') { want = 'spots'; tab('marks'); }   // the old panel: routes, tracks, hide, rename and delete
-    else if (d.go != null) { const m = spMs[+d.go]; if (m) { LG.chartAt(m.lat, m.lon); if (H.cur === 'log') H.go('map'); } }
-    else if (d.smshow != null) { const r = smRows[+d.smshow]; if (r) { LG.chartAt(r.lat, r.lon); if (H.cur === 'log') H.go('map'); } }
+    else if (d.go != null) {
+      const m = spMs[+d.go];
+      if (!m || LG.hidden || !LG.marks.includes(m)) return;
+      const seq = ++spotGo, card = LG.reserveCard(m);
+      LG.chartAt(m.lat, m.lon);
+      // Closing the sheet can switch to the map immediately or start a history step.
+      if (H.cur === 'log') { if (card) H.toMap(() => { if (seq === spotGo) card(); }); else H.go('map'); }
+      else if (card && H.cur === 'map') card();
+    }
+    else if (d.smshow != null) { const r = smRows[+d.smshow]; if (r) { ++spotGo; LG.chartAt(r.lat, r.lon); if (H.cur === 'log') H.go('map'); } }
     else if (d.smnone != null) { const r = smRows[+d.smnone]; if (r) LG.noBite(r.lat, r.lon); }
   });
 

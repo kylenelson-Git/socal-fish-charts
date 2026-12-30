@@ -4259,7 +4259,7 @@ function tipsPlace() {
 function tapMark(m, e) {
   L.DomEvent.stopPropagation(e);
   const ll = L.latLng(m.lat, m.lon);
-  if (measuring) { addRoutePt(ll); return; }
+  if (measuring) { pinRoute({ lat: m.lat, lon: m.lon, s: m.name || 'Mark' }); return; }
   showReadout(ll, { ...markSpot(m), mark: m });
 }
 // Both forms save six decimal places. Match the saved point, never a name or a nearby pixel.
@@ -4311,7 +4311,16 @@ $('#p-marks').addEventListener('click', e => {
   if (ds.bt) { b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on')); return; }   // a bottom tag in the editor
   const it = rowOf.get(b.closest('li')), mi = marks.indexOf(it), ri = routes.indexOf(it);
   if (ds.go || ds.share || ds.del || ds.ed || ds.ok ? mi < 0 : (ds.rshow || ds.rgpx || ds.rdel) && ri < 0) { drawMarks(); toast(`That ${ds.rshow || ds.rgpx || ds.rdel ? 'route' : 'spot'} was deleted in another window.`, 4000); return; }
-  if (ds.go) { const m = marks[mi]; startNav(L.latLng(m.lat, m.lon), m.name); }
+  if (ds.go) {
+    const m = marks[mi], ll = L.latLng(m.lat, m.lon);
+    if (!MPAS || areaIssue(ll, areaFish())) {
+      homeHook('show', 'map'); sheet(false);
+      map.setView(ll, Math.max(map.getZoom(), 12));
+      showReadout(ll, { ...markSpot(m), mark: m });
+      return;
+    }
+    startNav(ll, m.name);
+  }
   if (ds.share) { const m = marks[mi]; shareSpots([m], m.name); }
   if (ds.del) { const at = mi, gone = marks.splice(at, 1)[0]; keep('marks', marks, gone); keptRows(drawMarks);
     const rest = marks.filter(m => m.lat === gone.lat && m.lon === gone.lon).map(m => ({ ...m })), isBack = () => !spotsNotIn(marks, [...rest, gone]).includes(gone);   // (it may be back already: a backup restored in another open copy)
@@ -11200,7 +11209,7 @@ function drawCatches() {
   placeCatchBadges();
   if (mark) {
     const [ll, spot] = rdArgs, current = atMark.get(logPoint(mark));
-    if (!S.marks || S.hide || !marks.includes(mark) || mark.lat !== ll.lat || mark.lon !== ll.lng) r.querySelector('.x').click();
+    if ((!S.marks && map.hasLayer(marksL)) || S.hide || !marks.includes(mark) || mark.lat !== ll.lat || mark.lon !== ll.lng) r.querySelector('.x').click();
     else if (previous?.length !== current?.length || current?.some((e, i) => e !== previous[i]) || spot.n !== mark.name || spot.hazard !== (mark.type === 'hazard')) {
       showReadout(ll, { ...markSpot(mark), mark });
     }
@@ -16813,6 +16822,14 @@ if (typeof window.sfcHomeStart === 'function') try {
       lastBackupAt: () => store.get('lastBackup', 0), get marks() { return marks; }, get nRoutes() { return routes.length; }, get nTracks() { return tracks.length; },
       csv: () => catchCsv(), gpx: () => plotterSend('gpx'), addSpots: () => $('#mineAdd').onclick(), saveSpot: () => { sheet(false); saveSpotHere(); },
       chartAt: (lat, lon) => { map.setView([lat, lon], Math.max(map.getZoom(), 13)); sheet(false); },
+      reserveCard: m => {
+        const ll = L.latLng(m.lat, m.lon);
+        if (MPAS && !areaIssue(ll, areaFish())) return null;
+        return () => {   // The map may have opened a history step later.
+          if (S.hide || !marks.includes(m) || m.lat !== ll.lat || m.lon !== ll.lng) return;
+          showReadout(ll, { ...markSpot(m), mark: m });
+        };
+      },
       noBite: (lat, lon) => { openForm(L.latLng(lat, lon), 'spot'); form.obs = true; formUI(); },
       spotMatch: sp => spotMatchRows(sp), SPOT_R, nm: (a, b) => nmBetween(L.latLng(a[0], a[1]), L.latLng(b[0], b[1])),
       fill: () => bookFill(), pastNote, pastOn, filledText, gapText, sstTxt, sstChart, pastDone, pastOk, seenText, fmtDay: t => fmtStamp.format(new Date(t)) } });
