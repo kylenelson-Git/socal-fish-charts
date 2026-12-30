@@ -179,7 +179,8 @@ async def regional(ctx):
         await sfcT.wx.loadAlerts();
     }""")
     warn = p.locator(WARN)
-    await sim.until(p, "document.querySelector('#hpage [data-card=warn]')?.innerText.includes('Scheduled to end')")
+    # The hidden details can have an end time before the folded card redraws.
+    await warn.locator(".hcsum", has_text="Scheduled to end").wait_for(state="visible", timeout=6000)
     title = (await warn.locator(".hclab").inner_text()).lower()
     summary = await warn.inner_text()
     sim.check("strongest active warning leads with its real area before a choice",
