@@ -80,6 +80,56 @@ NOTHING_SAFE = re.compile(r"\b(no-go|safe|safely|good to go)\b", re.I)
 row_js = """name => { const s = [...document.querySelectorAll('#planOut details > summary')].find(x => x.textContent.trim().startsWith(name)); return s ? s.parentElement : null; }"""
 
 
+async def printable(b):
+    # Read the still-open plan. No print UI, share sheet or file is involved.
+    pg = await open_plan(b, DEC)
+    await pg.evaluate(choose("Halibut"))
+    await pg.wait_for_selector("#planShare", state="attached")
+    await pg.wait_for_timeout(600)
+    snapshot = "sfcT.plan.paper()"
+    sheet = await pg.evaluate(snapshot)
+    check("paper reads an open plan", bool(sheet and sheet["stops"]), sheet)
+    if sheet:
+        displayed = await pg.evaluate("""() => {
+          const lines = s => [...document.querySelectorAll('#planOut ' + s)].map(e => e.textContent.trim());
+          return {times:lines('.tripTimes > div > div'), stops:lines('.planspots .planplace .fine'),
+                  notes:lines('.planspots .plannote'), wx:lines('.plancond'), rule:lines('.planrule'),
+                  titles:lines('.plantitle'), tides:lines('[data-row=tides] .planrowin')};
+        }""")
+        check("paper takes every time and run as shown",
+              sheet['times'] == displayed['times'] and [x['run'] for x in sheet['stops']] == displayed['stops']
+              and all(x['course'] is None and x['arrival'] is None for x in sheet['stops']), sheet)
+        check("paper keeps conditions, titles, area notes and tide numbers",
+              sheet['tides'] == displayed['tides'] and sheet['titles'] == displayed['titles']
+              and all(x in sheet['conditions'] for x in displayed['wx'])
+              and sheet['rules'] == displayed['rule']
+              and [n for x in sheet['stops'] for n in x['notes']] == displayed['notes'], sheet)
+    source = await pg.locator('#planOut [data-row=about] h3 + p').all_text_contents()
+    check("paper keeps the plan sources and ages", source and sheet.get('sources') == source, sheet.get('sources'))
+    await pg.evaluate("Object.defineProperty(navigator,'onLine',{value:false,configurable:true})")
+    offline = await pg.evaluate(snapshot)
+    check("paper never turns an incomplete check into no warnings",
+          offline and 'not checked' in offline['warning'] and 'none' not in offline['warning'].lower(), offline)
+    await pg.evaluate("document.querySelector('#planSpeed').value='27'")
+    check("paper refuses an edited plan", await pg.evaluate(snapshot) is None)
+    await pg.evaluate("document.querySelector('#planSpeed').value='20'")
+    for delta in (2, 8):
+        await pg.clock.set_fixed_time(DEC + dt.timedelta(days=delta))
+        check(f"paper refuses the past plan at +{delta} days", await pg.evaluate(snapshot) is None)
+    await pg.context.close()
+    pg = await open_plan(b, APR, only=["coronados"], port="Point Loma",
+                         marks=[dict(id="m", name="Private cove", type="pin", lat=32.40, lon=-117.24)])
+    await pg.evaluate(choose("Yellowtail"))
+    await pg.wait_for_selector("#planShare", state="attached")
+    await pg.wait_for_timeout(600)
+    sheet = await pg.evaluate(snapshot)
+    check("private stop present in test plan", 'Private cove' in await pg.locator('#planOut .planspots').text_content())
+    check("paper hides private stops, area, positions, runs and derived times",
+          sheet and sheet['hidden'] and not sheet['times'] and not sheet['conditions']
+          and not sheet['stops'] and 'Private cove' not in json.dumps(sheet) and '-117.24' not in json.dumps(sheet), sheet)
+    await pg.context.close()
+
+
 async def normal(b):
     pg = await open_plan(b, DEC)
     r = await plan(pg, "normal", choose("Yellowtail", "25"))
@@ -435,7 +485,7 @@ async def main():
                     await job(b)
                 except Exception as e:   # one broken trip doesn't hide the rest
                     check(f"{job.__name__} ran to the end", False, e)
-        await asyncio.gather(*(one(j) for j in (normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
+        await asyncio.gather(*(one(j) for j in (printable, normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
         await b.close()
     if os.getenv("PLAN_SHARES"):
         with open(os.environ["PLAN_SHARES"], "w") as f:
