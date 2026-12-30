@@ -12260,6 +12260,8 @@ async function emptyPhone() {   // Remove from this phone: the person's own thin
 let emptyEra = keptRaw('emptied');
 function underWayOff(now) {   // what's under way or half done holds places and names too: a running Go To, the anchor watch, a share with no answer yet, feedback being written, a Trip Plan. The other tabs come here as well
   const era = keptRaw('emptied'); if (era === emptyEra && now !== true) return; emptyEra = era;
+  // Stop the watch before removing its checkpoint, also in other tabs. Ending normally would offer Undo.
+  DRIFT?.close(); store.set('drift', null); store.set('driftOwner', null);
   fbReset++; $$('#fbForm .fbFailed').forEach(el => el.remove()); $('#fbSend').disabled = false;
   if (navTo) stopNav(); if (anchor) anStop(); for (const k of ['navTo', 'anchor', 'shareTries', 'shareOut', 'fbWho', 'fbDraft']) store.set(k, null); $('#fbWho').value = $('#fbText').value = '';
   if (lastPlan || planStatus) invalidateTripPlan('Your spots and catches were removed from this phone. Make a new plan.');   // (it can name them)
