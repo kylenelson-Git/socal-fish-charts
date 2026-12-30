@@ -1486,3 +1486,19 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 /* ... and five, with 3-D between them where it has room (b3dFit) */
 #readout.brief .row.snug:has(#goIt) { gap: 5px; flex-wrap: wrap; } #readout.brief .row.snug:has(#goIt) .btn { flex: 1 1 auto; padding: 0 5px; } #readout.brief .row.snug:has(#goIt) #goIt .ic { display: none; }   /* larger text */
 #readout.brief .row:has(#driftIt):has(#b3dReadout:not(.xb, [hidden])) { gap: 6px; } #readout.brief .row:has(#driftIt):has(#b3dReadout:not(.xb, [hidden])) .btn { flex: 1 1 auto; padding: 0 5px; } @media (max-width: 419px) { #readout.brief .row:has(#driftIt):has(#b3dReadout:not(.xb, [hidden])) #goIt .ic { display: none; } }
+
+/* Water color dates use the same face as the chart and scroll within the shelf. */
+#wbShelf[data-of=color] { width: min(358px,calc(100vw - 24px)); max-width: 100%; grid-template-columns: minmax(0,1fr); gap: 5px; padding: 8px; max-height: calc(100dvh - 145px); overflow-y: auto; }
+#wbShelf .colorActions, #wbShelf .colorDates { display:flex; gap:5px; align-items:center; }
+#wbShelf .colorActions { flex-wrap:wrap; justify-content:space-between; }
+#wbShelf .colorDates { overflow-x:auto; padding:2px; }
+#wbShelf[data-of=color] button { font-family:inherit; min-height:46px; height:auto; font-size:13px; padding:3px 6px; }
+#wbShelf .colorDates button { flex:0 0 53px; }
+#wbShelf [data-color-play] { background:var(--ink); color:var(--panel); min-width:60px; }
+#wbShelf[data-of=color] b { font-size:14px; }
+@media (max-width: 359px) {
+  #wbShelf[data-of=color] { padding:5px; gap:3px; }
+  #wbShelf[data-of=color] .colorActions { gap:3px; }
+  #wbShelf[data-of=color] .colorActions b { font-size:13px; }
+  #wbShelf[data-of=color] .colorActions button { min-width:46px; padding-inline:4px; font-size:12.5px; }
+}
