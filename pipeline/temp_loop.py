@@ -130,6 +130,7 @@ def write_atomic(path, raw):
         try:
             temp.write(raw)
             temp.close()
+            pending.chmod(0o644)
             pending.replace(path)
         finally:
             pending.unlink(missing_ok=True)
@@ -228,10 +229,14 @@ def archive_read(archive, region, name):
 
 def export(folder, shards, index):
     folder.mkdir(parents=True, exist_ok=True)
+    folder.parent.chmod(0o755)
+    folder.chmod(0o755)
     for name, raw in shards.items():
         path = folder / name
         if read_bytes(path) != raw:
             write_atomic(path, raw)
+        elif path.stat().st_mode & 0o777 != 0o644:
+            path.chmod(0o644)
     # An interrupted write leaves the old index and its files in place.
     write_atomic(folder / "index.json", index)
     for path in folder.iterdir():
