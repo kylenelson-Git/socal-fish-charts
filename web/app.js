@@ -8678,12 +8678,12 @@ function shareEditMessage(P) {
 }
 // Print data only. No preview is retained after a change to the open plan.
 // The displayed rows own the rounding, times, units and area wording.
-function planPaper() {
+function planPaper(includeSpots=false) {
   if (!lastPlan || planStatus || !$('#planShare')) return null;
   refreshPlanWarnings();
   const P = lastPlan, now = Date.now(), root = $('#planOut');
   if (!P || planStatus || shareEditMessage(P) || !root.querySelector('#planShare')) return null;
-  const hidden = !!(P.hasMark || P.spots.some(s => s.mine));
+  const hidden = !(CFG.printChart && includeSpots===true && !S.hide) && !!(P.hasMark || P.spots.some(s => s.mine));
   const lines = (selector, node = root) => [...node.querySelectorAll(selector)].map(e => e.textContent.trim()).filter(Boolean);
   const advisories = hidden ? shareAdvisories(P, now) : P.advs;
   const warnings = warningGroups(advisories).flatMap(([heading, group]) => [heading, ...group.map(a => advTxt(a, P.port))]);
@@ -8821,6 +8821,51 @@ function localChart() {
     cloudWater:pass && (pass.region==='baja' ? BT?.f : todayTemp()?.chart)};
 }
 
+// Use the same marching squares as the bottom map. The reusable grid is in
+// packed depth units. Missing pixels must break a line, even beside a cloud.
+function chartLines(c,field,W,H,x,y,low,high,bottom,copy,font) {
+  const {M,N,PAD,SCALE,FT,NODATA}=DL;
+  const grid=new Float32Array(M*M).fill(NODATA);
+  const at=(i,n)=>Math.floor((i+.5)*n/N);
+  for (let j=0;j<N;j++) for (let i=0;i<N;i++) {
+    const v=field[at(j,H)*W+at(i,W)];
+    if (Number.isFinite(v) && (!bottom || v>0)) grid[(j+PAD)*M+i+PAD]=-v*SCALE/FT;
+  }
+  const unit=10**Math.floor(Math.log10((high-low)/8));
+  const step=unit*[1,2,5,10].find(k=>k*unit*10>=high-low);
+  const first=Math.ceil(low/step), levels=[];
+  for (let n=0;n<=10;n++) {
+    const value=(first+n)*step;
+    if (value>low && value<high) levels.push(value);
+  }
+  const X=i=>x+i*W/(2*N), Y=j=>y+j*H/(2*N);
+  const labels=[];
+  c.save();
+  c.font='bold 10px '+font; c.lineJoin='round';
+  for (const {ft,lines} of DL.contours(grid,levels)) {
+    c.beginPath();
+    let mark;
+    for (const line of lines) {
+      const [a,b]=line[0];
+      c.moveTo(X(a),Y(b));
+      for (const [i,j] of line) c.lineTo(X(i),Y(j));
+      if (mark || line.length<42) continue;
+      const [i,j]=line[Math.floor(line.length*.42)], u=X(i), v=Y(j);
+      if (u<x+26 || u>x+W/2-26 || v<y+30 || v>y+H/2-30) continue;
+      if (!labels.some(([px,py])=>Math.abs(px-u)<48 && Math.abs(py-v)<22))
+        mark=[u,v,String(+ft.toPrecision(4))];
+    }
+    c.strokeStyle='#1119'; c.lineWidth=.7; c.stroke();
+    if (mark) labels.push(mark);
+  }
+  c.strokeStyle='#fff'; c.fillStyle='#111'; c.lineWidth=3;
+  for (const [u,v,label] of labels) {
+    c.strokeText(label,u,v); c.fillText(label,u,v);
+    copy.push(label+(bottom?' ft':'°F'));
+  }
+  c.restore();
+}
+
 function drawPrintChart(c,p,f,left,top,width,height,copy) {
   const [west,south,east,north]=f.bounds, [low,high]=f.range;
   const bottom=f.kind==='bottom', chl=f.kind==='chl';
@@ -8848,7 +8893,7 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
   }
   const colors=Array.from({length:256},(_,i)=>rgb(i/255));
   const image=c.createImageData(W,H), a=image.data;
-  let cloudy=false, regions=0;
+  let cloudy=false, regions=0, hasData=false;
   for (let k=0;k<data.length;k++) {
     const v=data[k], i=k*4;
     if (!Number.isFinite(v) || (bottom && v<=0)) {
@@ -8856,12 +8901,14 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
       if (cloud) cloudy=true;
       a[i]=a[i+1]=a[i+2]=cloud ? ((k%W+Math.floor(k/W))%18<7 ? 150 : 236) : 255;
     } else {
+      hasData=true;
       if (sources) regions |= sources[k] || 1;
       const col=colors[Math.max(0,Math.min(255,Math.round((v-low)*255/(high-low))))];
       a[i]=col[0]; a[i+1]=col[1]; a[i+2]=col[2];
     }
     a[i+3]=255;
   }
+  if (!hasData && !cloudy) return false;
   let date=f.day;
   if (sources) {
     if ((regions & 1) && !loopDate(f.day)) return false;
@@ -8879,8 +8926,17 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
     c.fillText(s,X,Y,max); copy.push(s);
   };
   const title=bottom?'Bottom depth':chl?'Water color':'Temperature';
-  word([title,date,f.time].filter(Boolean).join('   ·   '),left+width/2,top+12,20,width,true);
+  const stamp=[date,f.time].filter(Boolean).join('   ·   ');
+  c.textAlign='left';
+  word(title,left,top+12,19,width*.4,true);
+  if (stamp) {
+    c.textAlign='right';
+    word('Chart day   '+stamp,left+width,top+12,15,width*.59,true);
+    copy.splice(-2,2,title+'   ·   '+stamp);
+  }
+  c.textAlign='center';
   c.save(); c.beginPath(); c.rect(x,y,w,h); c.clip();
+  if (!chl) chartLines(c,data,W,H,x,y,low,high,bottom,copy,font);
   // Independent fills keep overlapping regional outlines from cancelling.
   for (const rings of [f.land,f.bajaLand || []]) {
     c.beginPath();
@@ -8892,6 +8948,12 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
     }
     c.fillStyle='#ddd'; c.fill('evenodd'); c.strokeStyle='#222'; c.lineWidth=.8; c.stroke();
   }
+  c.save(); c.strokeStyle='#1117'; c.lineWidth=.7; c.setLineDash([3,4]);
+  for (const t of [.17,.5,.83]) {
+    c.beginPath(); c.moveTo(x+w*t,y); c.lineTo(x+w*t,y+h);
+    c.moveTo(x,y+h*t); c.lineTo(x+w,y+h*t); c.stroke();
+  }
+  c.restore();
   // The trip table lists one-way runs from the port. Do not connect stops
   // into an invented voyage. Only the already redacted paper plan is used.
   if (!p.hidden && p.port) {
@@ -8905,7 +8967,22 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
       const X=px(s.lon),Y=py(s.lat);
       c.fillStyle='#fff'; c.beginPath(); c.arc(X,Y,9,0,Math.PI*2); c.fill(); c.stroke();
       word(i?String(i):'H',X,Y,12,16,true);
+      if (X<x || X>x+w || Y<y || Y>y+h || w<245) return;
+      const label=i?s.name:s.n, size=Math.min(112,c.measureText(label).width+6);
+      const start=X+size+13>x+w ? X-12-size : X+12;
+      c.fillStyle='#fff'; c.fillRect(start,Y-8,size,16);
+      word(label,start+size/2,Y,12,size-4,true);
     });
+  }
+  for (const spot of p.saved || []) {
+    const X=px(spot.lon), Y=py(spot.lat);
+    if (X<x || X>x+w || Y<y || Y>y+h) continue;
+    const a=Math.max(x+42,Math.min(x+w-42,X));
+    const b=Y<y+23 ? Y+17 : Y-15;
+    c.fillStyle='#fff'; c.fillRect(a-42,b-7,84,14);
+    word(spot.name,a,b,11,82,true);
+    c.fillStyle='#151515'; c.strokeStyle='#fff'; c.lineWidth=2;
+    c.beginPath(); c.arc(X,Y,4,0,2*Math.PI); c.fill(); c.stroke();
   }
   c.fillStyle='#fff'; c.fillRect(x+w-23,y,23,34);
   word('N',x+w-11,y+9,13,17,true); word('▲',x+w-11,y+24,12,17);
@@ -8938,9 +9015,9 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
   return true;
 }
 
-function printCurrentChart(frame,enabled=CFG.printChart) {
+function printCurrentChart(frame,enabled=CFG.printChart,plan=null) {
   if (!enabled) return null;
-  const p=planPaper(), f=frame || localChart();
+  const p=plan || planPaper(), f=frame || localChart();
   if (!p || !f || !f.field || !['temp','chl','bottom'].includes(f.kind) ||
       (f.kind!=='bottom' && !f.regional && !loopDate(f.day)) ||
       !Array.isArray(f.bounds) || f.bounds.length!==4 || !f.bounds.every(Number.isFinite) ||
@@ -8980,12 +9057,19 @@ function tripSheet(p, chart=null) {
   const speciesX=48+Math.min(493,c.measureText(p.harbor).width);
   text('/ '+p.fish,speciesX,67,30,false,778-speciesX);
   let y=121;
+  if (chart && !chart.ink) {
+    c.fillStyle='#fff3d7'; c.fillRect(38,110,740,45);
+    c.fillStyle='#11283a';
+  }
   text(p.headline,54,y,19,true,706); y+=24;
   const body=[...p.bulletin,...p.cautions].filter(Boolean).map(t=>t.replace(/^⚠️?\s*/,''));
   for (const note of body) {
     for (const line of rows(note,706,14)) { text(line,54,y,14,false,706); y+=17; }
   }
-  c.lineWidth=3; c.strokeRect(38,110,740,y-99); c.fillRect(38,110,9,y-99); y+=27;
+  c.lineWidth=chart?1.5:3; c.strokeRect(38,110,740,y-99);
+  c.save();
+  if (chart && !chart.ink) c.fillStyle='#ac3d17';
+  c.fillRect(38,110,9,y-99); c.restore(); y+=27;
   const tide=p.tides.join(' ').match(/Tides at ([^:]+): (.*?[AP]M)(?=\.|$)/);
   // One plan paragraph can contain both time windows and cancellations.
   // Only shorten the window itself. Keep every other sentence intact below.
@@ -8997,39 +9081,6 @@ function tripSheet(p, chart=null) {
     ...windows.map(window => [window.replace(/, [A-Z][a-z]+ \d+, /g,', ').replace(/ to \w+, /,' to ').replace(/ PT\.$/,'')]),
     ['Read time unavailable'],[tide?tide[1].toUpperCase()+' TIDES':'TIDES',true],
     ...(tide?tide[2].split(' · ').map(t=>[t[0].toUpperCase()+t.slice(1)]):[]),['Read time unavailable']];
-  const height=Math.max(351,side.length*19+37);
-  if (chart) {
-    if (!drawPrintChart(c,p,chart,38,y,465,height,copy)) return null;
-  } else paperMap(c,p,38,y,465,height);
-  // Keep the complete area description near the chart without painting over
-  // a stop. The bulletin above stays legible at its normal size.
-  if(p.waters) {
-    const area=rows(p.waters,736,13);
-    for(const [i,line] of area.entries()) text(line,38,y+height+6+i*15,13,false,736);
-  }
-  let k=y;
-  for (const [item,title] of side) {
-    if(title) { if(k>y) k+=12; rule(k+15,524,254); }
-    const parts=!item.includes(' to ') && item.match(/^(.+?) (\d+:\d\d [AP]M)$/);
-    if (parts) {
-      text(parts[1],524,k,15,false,149);
-      c.textAlign='right'; text(parts[2],778,k,15,true,96); c.textAlign='left';
-    } else text(item,524,k,title?13:15,title,254);
-    k+=19;
-  }
-  y+=height+23+(p.waters?rows(p.waters,736,13).length*15:0);
-  const speed=p.titles.join(' ').match(/\d+(?:\.\d+)? kn/)?.[0];
-  text((p.fish==='Halibut'&&p.stops.length===5?'Five drift areas':p.fish==='Halibut'?'Drift areas':'Places')+' / One-way runs from port'+(speed?' at '+speed:''),38,y,18,true);
-  y+=27; rule(y);
-  const entries=[['#','Place','Distance','Run'], ...p.stops.map((s,i)=>{
-    const [distance,run]=s.run?.split(' · ')||[];
-    return [String(i+1),s.name,distance,run?.replace(/ run$/,'')];
-  })];
-  for (const [i,row] of entries.entries()) {
-    row.forEach((t,j)=>text(t,[45,83,526,664][j],y+6,15,!i||!j,[32,430,130,110][j]));
-    y+=27; rule(y);
-  }
-  y+=10;
   const sources=p.sources.map(t=>t.split('Made on your phone')[0]);
   const water=sources.map(t=>t.match(/Water temperatures are from [^:.]+/)?.[0]).filter(Boolean);
   const details=[
@@ -9044,6 +9095,64 @@ function tripSheet(p, chart=null) {
   ].filter(Boolean);
   let size=14;
   const detailRows=()=>details.flatMap(t=>rows(t,740,size));
+  // Budget the remaining space before painting. Wide views put the same
+  // weather and tides below the chart. Long advisories keep the side column.
+  const summary=[];
+  for (const [line,title] of side) {
+    if (title) summary.push([line]);
+    else if (line) summary.at(-1).push(line);
+  }
+  const strips=summary.flatMap(group=>rows(group.join('   ·   '),740,13));
+  const areaHeight=p.waters?rows(p.waters,736,13).length*15:0;
+  const room=971-y-areaHeight-23-27-27*(1+p.stops.length)-10-detailRows().length*16;
+  const minimum=Math.max(351,side.length*19+37);
+  const across=chart && room-strips.length*16-6>=minimum &&
+    (chart.bounds[2]-chart.bounds[0])*.8>chart.bounds[3]-chart.bounds[1];
+  const bottom=across ? strips.length*16+6 : 0;
+  const height=chart ? Math.max(minimum,Math.min(578,room-bottom)) : minimum;
+  if (chart) {
+    if (!drawPrintChart(c,p,chart,38,y,across?740:465,height,copy)) return null;
+  } else paperMap(c,p,38,y,465,height);
+  // Keep the complete area description near the chart without painting over
+  // a stop. The bulletin above stays legible at its normal size.
+  if(p.waters) {
+    const area=rows(p.waters,736,13);
+    for(const [i,line] of area.entries()) text(line,38,y+height+6+i*15,13,false,736);
+  }
+  let k=y;
+  if (across) {
+    k+=height+areaHeight+6;
+    for (const line of strips) { text(line,38,k,13); k+=16; }
+  } else for (const [item,title] of side) {
+    if(title) { if(k>y) k+=12; rule(k+15,524,254); }
+    const parts=!item.includes(' to ') && item.match(/^(.+?) (\d+:\d\d [AP]M)$/);
+    if (parts) {
+      text(parts[1],524,k,15,false,149);
+      c.textAlign='right'; text(parts[2],778,k,15,true,96); c.textAlign='left';
+    } else text(item,524,k,title?13:15,title,254);
+    k+=19;
+  }
+  y+=height+23+areaHeight+bottom;
+  const speed=p.titles.join(' ').match(/\d+(?:\.\d+)? kn/)?.[0];
+  text((p.fish==='Halibut'&&p.stops.length===5?'Five drift areas':p.fish==='Halibut'?'Drift areas':'Places')+' / One-way runs from port'+(speed?' at '+speed:''),38,y,18,true);
+  y+=27; rule(y);
+  const location=(v,lat)=>{
+    const m=Math.round(Math.abs(v)*600);
+    return Math.floor(m/600)+'° '+((m%600)/10).toFixed(1)+'′'+(lat?(v<0?'S':'N'):(v<0?'W':'E'));
+  };
+  const columns=chart ? [43,72,274,396,530,619,711,782] : [45,83,526,664,782];
+  const entries=[chart ? ['#','Place','Latitude','Longitude','Course °T','Distance','Run'] :
+    ['#','Place','Distance','Run'], ...p.stops.map((s,i)=>{
+    const [distance,run]=s.run?.split(' · ')||[];
+    const point=chart ? [location(s.lat,true),location(s.lon,false),
+      brg3(bearing({lat:p.port.lat,lng:p.port.lon},{lat:s.lat,lng:s.lon}))+'°T'] : [];
+    return [String(i+1),s.name,...point,distance,run?.replace(/ run$/,'')];
+  })];
+  for (const [i,row] of entries.entries()) {
+    row.forEach((t,j)=>text(t,columns[j],y+6,chart?14:15,!i||!j,chart?columns[j+1]-columns[j]-7:[32,430,130,110][j]));
+    y+=27; rule(y);
+  }
+  y+=10;
   while(size>12 && y+detailRows().length*(size+2)>971) size--;
   const lines=detailRows();
   if(y+lines.length*(size+2)>971) return null;
@@ -9084,6 +9193,92 @@ function tripPDF(canvas) {
   return new File(pieces,'Trip-plan.pdf',{type:'application/pdf'});
 }
 
+// The map stays mounted behind other pages. An initial, unseen view is not
+// a choice by the person printing a trip.
+let paperMapVisited=document.body.dataset.sec==='map';
+function watchPaperMap() {
+  if (paperMapVisited) return;
+  const observer=new MutationObserver(()=>{
+    if (document.body.dataset.sec!=='map') return;
+    paperMapVisited=true;
+    observer.disconnect();
+  });
+  observer.observe(document.body,{attributes:true,attributeFilter:['data-sec']});
+}
+if (CFG.printChart) watchPaperMap();
+
+function chartPreview(dialog,original) {
+  dialog.classList.add('mapPaper');
+  dialog.querySelector('main').insertAdjacentHTML('beforebegin',
+    '<section><div role="group" aria-label="Page picture">'+
+    '<button type="button" id="paperMap">Current map</button><button type="button" id="paperSketch">Trip sketch</button></div>'+
+    '<div role="group" aria-label="Ink"><button type="button" id="paperColor">Color</button>'+
+    '<button type="button" id="paperInk">Black and white</button></div></section>');
+  const [status,hint]=dialog.querySelectorAll('p');
+  status.setAttribute('role','status');
+  hint.insertAdjacentHTML('beforebegin','<label><input type="checkbox" id="paperSpots" autocomplete="off">Show my spots on this page</label>');
+  const spots=$('#paperSpots'), picture=dialog.querySelector('main');
+  spots.checked=false;
+  spots.disabled=!!S.hide;
+  hint.textContent=S.hide?'Hide my stuff is on.':'Off again next time.';
+  const footer=document.createElement('footer');
+  footer.append($('#paperShare'),$('#paperPrint'));
+  dialog.append(footer);
+  let useMap=paperMapVisited, ink=false, preview, shown;
+  function approvedPlan() {
+    // The choice is local to this dialog. Never reveal saved positions if
+    // privacy mode was turned on, even while this window was open.
+    const include=spots.checked && !S.hide;
+    const p=planPaper(include);
+    if (p && include) p.saved=ownMarks().map(({lat,lon,name})=>({lat,lon,name}));
+    return p;
+  }
+  function changed() {
+    dialog.close(); toast('Plan updated. Review the latest warnings before sharing.');
+    return null;
+  }
+  function redraw() {
+    if (JSON.stringify(planPaper())!==JSON.stringify(original)) return changed();
+    const p=approvedPlan();
+    if (!p) return changed();
+    let page=null, layer='';
+    const requested=useMap;
+    if (useMap && paperMapVisited) {
+      try {
+        const frame=localChart();
+        if (frame) {
+          page=printCurrentChart({...frame,ink},CFG.printChart,p);
+          layer=({temp:'Temperature',chl:'Water color',bottom:'Bottom depth'})[frame.kind];
+        }
+      } catch { page=null; }
+    }
+    useMap=!!page;
+    if (!page) page=tripSheet(p);
+    if (!page) {
+      dialog.close();
+      toast('This plan won’t fit on one page. Review the full plan.');
+      return null;
+    }
+    for (const [id,on] of [['Map',useMap],['Sketch',!useMap],['Ink',ink],['Color',!ink]]) {
+      $('#paper'+id).setAttribute('aria-pressed',String(on));
+    }
+    status.textContent=(useMap ? layer : requested ? 'Map unavailable · Trip sketch' : 'Trip sketch')+' · US Letter · 1 page';
+    picture.replaceChildren(page);
+    shown=JSON.stringify(p);
+    preview=page;
+    return page;
+  }
+  $('#paperMap').onclick=()=>{useMap=true;redraw();};
+  $('#paperSketch').onclick=()=>{useMap=false;redraw();};
+  $('#paperColor').onclick=()=>{ink=false;redraw();};
+  $('#paperInk').onclick=()=>{ink=true;redraw();};
+  spots.onchange=redraw;
+  if (!redraw()) return null;
+  // Keep the chart the user actually reviewed. Reject changed plans before
+  // either output path instead of silently printing a new set of warnings.
+  return ()=>JSON.stringify(approvedPlan())===shown ? preview : changed();
+}
+
 function openTripPaper() {
   const p=planPaper();
   if (!p) { updatePlanShare(); return; }
@@ -9100,7 +9295,10 @@ function openTripPaper() {
   dialog.querySelector('main').append(sheet);
   dialog.onclose=()=>dialog.remove();
   $('#paperClose').onclick=()=>dialog.close();
+  const reviewed=CFG.printChart ? chartPreview(dialog,p) : null;
+  if (CFG.printChart && !reviewed) { dialog.remove(); return; }
   function current() {
+    if (reviewed) return reviewed();
     const next=planPaper();
     if(!next || JSON.stringify(next)!==JSON.stringify(p)) {
       dialog.close(); toast('Plan updated. Review the latest warnings before sharing.'); return null;
@@ -16749,7 +16947,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { get bkMax() 
   get STORMS() { return STORMS; }, loadStorms, stormHits, tides: { get data() { return tideData; }, events: tideEvents, boat: renderBoat }, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
   imp: { parseLine, parseTable, gpx: text => importGpx(new File([text], 'x.gpx', { type: 'application/gpx+xml' })), restore: text => restoreFile(new File([text], 'b.json', { type: 'application/json' })) },
-  plan: { planStart, planReturn, enablePrint: () => { CFG.printTrip = true; }, paper: planPaper, chart: printCurrentChart, pinOff: id => pinsOff.get(id)?.k || '', routeTap: id => { startMeasure(); pinRoute(SP.spots.find(s => s.id === id)); const n = rpts.length; stopMeasure(); return n; }, geaAt: (lat, lon) => inGroundfishArea(L.latLng(lat, lon)), waterAt: (lat, lon) => fishingWater({ll:L.latLng(lat, lon)}), chartWater: id => { const spot = visibleSpots().find(s => s.id === id); return spot && fishingWater({spot, ll:L.latLng(spot.lat, spot.lon)}); }, stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), noHalibut, zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), look: () => tempsLook(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { departure: lastPlan.port.n, offshore: lastPlan.searchOffshore, baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep, rough: c.roughFt })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
+  plan: { planStart, planReturn, enablePrint: () => { CFG.printTrip = true; }, paper: planPaper, chart: printCurrentChart, chartOn: () => !!CFG.printChart, enableChart: () => { if (!CFG.printChart) watchPaperMap(); CFG.printChart=true; }, pinOff: id => pinsOff.get(id)?.k || '', routeTap: id => { startMeasure(); pinRoute(SP.spots.find(s => s.id === id)); const n = rpts.length; stopMeasure(); return n; }, geaAt: (lat, lon) => inGroundfishArea(L.latLng(lat, lon)), waterAt: (lat, lon) => fishingWater({ll:L.latLng(lat, lon)}), chartWater: id => { const spot = visibleSpots().find(s => s.id === id); return spot && fishingWater({spot, ll:L.latLng(spot.lat, spot.lon)}); }, stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), noHalibut, zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), look: () => tempsLook(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { departure: lastPlan.port.n, offshore: lastPlan.searchOffshore, baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep, rough: c.roughFt })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
   crew: { poll: () => crewPoll(true), send: (i, body) => crewSend(crews.find(c => c.i === i), body), list: () => crews.map(c => ({ i: c.i, n: c.n, gone: c.gone || null })), toast: (fresh, chat) => crewToast(fresh || [], chat || []) },
   num: { formTime: ms => toLocalInput(ms), formMs: v => laInputMs(v), curDesc, ftText, sunTimes, inRing, inSeason2026, season: (name, iso) => seasonIssue(name, new Date(iso)), fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), cond: (la, lo) => captureConditions(L.latLng(la, lo), Date.now()), tip: k => tipText(k), accHtml: A => accHtml(A, false), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
