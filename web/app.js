@@ -8118,8 +8118,10 @@ async function checkAlerts(retry) {
     alertApplied = Math.max(alertApplied, request);
     if (onConnection) {
       alertHistory=result.history;
-      // Count active warnings after reconciliation. Ended bulletins alone are also an empty reply.
-      partialAlerts = result.partial || (!current && !result.list.length);
+      // A first undated reply can still warn about a later event. Only a bulletin
+      // in effect now can verify that check after cancellations and ended ones are removed.
+      partialAlerts = result.partial || (!current && !result.list.some(a =>
+        Number.isFinite(a.onset) && a.onset <= now && Number.isFinite(a.ends) && a.ends > now && !Safety.outdated(a, now)));
       ALERTS=result.list;
       alertNotices=result.notices;
       alertDamage=result.damaged;
@@ -8230,15 +8232,15 @@ function areaBanner(area, rows, now) {   // { area, rank, warn, unsure, title, d
 }
 function areaBanners(now = Date.now()) {
   const [inner, outer, southOuter, southInner] = warningZones(), live = ALERTS.filter(a => mineAlert(a) && showBulletin(a, now)), inZone = z => (z ? live.filter(a => a.zones.includes(z)) : []);
-  // Compare the actual intervals, not the rounded text. Different starts can both
-  // read "until 6 PM". Keep any difference in certainty or freshness visible too.
-  const timeline = rows => [...new Set(rows.map(a => JSON.stringify([a.event, a.onset, a.ends, a.rank, a.severity,
-    a.certainty, a.limitedArea, warningOld(a, now), endUnverified(a, now)])))].sort().join('\n');
+  // Only Home folds a southern bulletin into the matching primary row. Compare
+  // actual intervals and confidence, never the rounded times displayed on screen.
+  const known = a => Number.isFinite(a.onset) && Number.isFinite(a.ends) && a.ends > a.onset;
+  const covers = (a, b) => known(a) && known(b) && a.onset <= b.onset && a.ends >= b.ends &&
+    a.certainty === b.certainty && a.limitedArea === b.limitedArea && warningOld(a, now) === warningOld(b, now) &&
+    endUnverified(a, now) === endUnverified(b, now) && strongerFirst(a, b) <= 0;
   function pair(area, primary, south) {
-    const here = inZone(primary), there = inZone(south);
-    const same = here.length && there.length && [...here, ...there].every(a => Number.isFinite(a.onset) && Number.isFinite(a.ends))
-      && timeline(here) === timeline(there);
-    return [areaBanner(area, here, now), !same && areaBanner(area + ' south', there, now)];
+    const here = inZone(primary), extra = inZone(south).filter(b => !here.some(a => covers(a, b)));
+    return [areaBanner(area, here, now), areaBanner(area + ' south', extra, now)];
   }
   return [...pair('Offshore', outer, southOuter), ...pair('Inshore', inner, southInner),
     areaBanner('Area unknown', live.filter(a => !a.zones.length), now)]
