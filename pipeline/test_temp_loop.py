@@ -525,9 +525,19 @@ class TemperatureLoopTest(unittest.TestCase):
         feed = dict(v=1, region='baja', built='2026-12-21T02:00Z', **{'pass':one})
         self.save('daypass-baja.json', feed)
         self.save('daypass.json', dict(feed, region='main', **{'pass':dict(one, grid=GRID, t16=packed('t16'))}))
+        with patch.object(temp_loop, 'KEEP_BAJA_PASSES', False):
+            temp_loop.write(self.data, self.carry, TODAY, passes=True)
+            self.assertNotIn('passes', self.index('baja'))
+        temp_loop.write(self.data, self.carry, TODAY)
+        self.assertFalse(self.index('baja').get('passes'))
+        # With Baja retention enabled, --passes must include the crossing in both outputs.
+        self.enterContext(patch.object(temp_loop, "KEEP_BAJA_PASSES", True))
         temp_loop.write(self.data, self.carry, TODAY, passes=True)
-        self.assertNotIn('passes', self.index('baja'))
-        self.enterContext(patch.object(temp_loop, 'KEEP_BAJA_PASSES', True))
+        rows = self.index('baja').get('passes', [])
+        self.assertEqual([row['t'] for row in rows], [t])
+        with ZipFile(self.out / 'carry.zip') as bundle:
+            self.assertEqual(json.loads(bundle.read('baja/index.json'))['passes'], rows)
+            self.assertEqual(json.loads(bundle.read('baja/' + rows[0]['file']))['pass'], one)
         temp_loop.write(self.data, self.carry, TODAY, passes=self.data / 'daypass.json')
         saved = self.index('baja')
         self.assertEqual(saved.get('passDays'), [one['day']])
