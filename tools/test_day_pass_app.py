@@ -241,7 +241,19 @@ async def main():
             check("8_gone_at_24_hours_and_latest_is_back", s["day"].startswith("Best guess Dec 9") and not has(s) and len(s["days"]) >= 3 and "1:40" not in s["stamp"] and "24 hours" in s["toast"], [s["day"], s["days"], s["stamp"], s["toast"]]); await close(ctx, "old", errs)
             full = lambda j: {**j, "built": "2026-12-11T23:30Z", "sdays": j["sdays"][1:] + ["2026-12-11"]}
             ctx, pg, errs = await page(day=made(), app=full); s = await shelf(pg); check("8_gone_when_that_days_full_map_is_here", not has(s), s["days"]); await close(ctx, "full", errs)
-            ctx, pg, errs = await page(day=made()); await onpass(pg); pg.app = full; s = await refresh(pg); s2 = await shelf(pg); check("8_gone_when_the_full_map_arrives_while_open", s["day"].startswith("Best guess Dec 9") and not has(s2) and "newest look" in s["toast"], [s["day"], s2["days"], s["toast"]]); await close(ctx, "arrives", errs)
+            ctx, pg, errs = await page(day=made()); await onpass(pg); pg.app = full
+            # The notice may finish while refresh is still waiting for other files.
+            notices = await pg.evaluate("""async () => {
+                const el = document.querySelector('#toast'), seen = [];
+                const watch = new MutationObserver(() => {
+                    if (el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden') seen.push(el.innerText);
+                });
+                watch.observe(el, {childList: true, subtree: true, characterData: true, attributes: true});
+                try { await sfcT.layers.refresh(); } finally { watch.disconnect(); }
+                return seen;
+            }""")
+            s = await st(pg, 1200); s2 = await shelf(pg)
+            check("8_gone_when_the_full_map_arrives_while_open", s["day"].startswith("Best guess Dec 9") and not has(s2) and any("newest look" in text for text in notices), [s["day"], s2["days"], notices]); await close(ctx, "arrives", errs)
             ctx, pg, errs = await page(day=made()); await onpass(pg); pg.app = lambda j: {**j, "built": "2026-12-11T23:30Z"}; s = await refresh(pg); r = await pg.evaluate(read, CLEAR); check("2_a_new_build_with_the_same_days_keeps_the_pass_on", "1:40 PM" in s["day"] and "1:40 PM" in s["stamp"] and abs(r["t"] - 61) < .15 and s["breaks"].startswith("0"), [s["day"], s["stamp"], r, s["breaks"]])
             s = await day(pg, 'temps', 'Latest'); r = await pg.evaluate(read, CLEAR); check("and_latest_is_the_new_builds_own", s["day"].startswith("Best guess Dec 9") and abs(r["t"] - 61) > 1 and not s["breaks"].startswith("0"), [s["day"], r]); await close(ctx, "rebuilt", errs)
             ctx, pg, errs = await page(day=made(cloud=lambda la, lo: la < 33.4)); await onpass(pg); a = (await pg.evaluate(read, CLEAR))["t"]; pg.file = made(); s = await refresh(pg); r = await pg.evaluate(read, CLEAR); w = await pg.evaluate(WATER, CLEAR); check("the_same_pass_sent_again_with_more_water_is_drawn", a is None and r["t"] is not None and w["gray"] == 0, [a, r, w]); await close(ctx, "resent", errs)
