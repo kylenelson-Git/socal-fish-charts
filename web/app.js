@@ -5534,13 +5534,22 @@ function spotWater(s, t, tt) {   // today's two maps meet in the strip blended b
   const date = day => day ? lab(day) : 'date unknown';
   return main && s.lat > G.lat0 ? `Water: chart ${date(tempsLook()?.day)} and Baja ${date(BT.day)}` : `Water: Baja ${date(BT.day)}`;
 }
+const spotCurrents = new Map();
+function spotCurrent(s) {
+  if (bayAt(s.lat, s.lon)) return 'Bay: tide sets the flow';
+  if (!C && !BC) return '';
+  const cd = curDesc(curAt(s.lat, s.lon, 'now'));
+  return cd ? `Current ${curShort(cd)}` : '';
+}
 function renderSpots() {
   const focused = document.activeElement?.closest('#spotList button');
   const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
   const tt = todayTemp(), rows = visibleSpots().map(s => ({ s, ll: L.latLng(s.lat, s.lon), t: tt ? tt(s.lat, s.lon) : null })).map(r => ({ ...r, d: pp ? nmBetween(pp, r.ll) : 0 })).sort((a, b) => a.d - b.d);
-  const cur = s => { if (bayAt(s.lat, s.lon)) return 'Bay: tide sets the flow'; if (!C && !BC) return ''; const cd = curDesc(curAt(s.lat, s.lon, 'now')); return cd ? `Current ${curShort(cd)}` : ''; };   // Dec 15 review: the radar reads the ocean, not a bay
+  spotCurrents.clear();
   $('#spotList').innerHTML = rows.map(({ s, ll, d, t }) => { const o = areaIssue(ll, areaFish()), dep = spotDep(s), far = bayAt(s.lat, s.lon) ? ' · by water it’s farther' : '';
-    const lines = [pp ? `${d.toFixed(1)} nm · ${runTxt(d)}${far}${dep ? ` · ${dep}` : ''}` : dep, cur(s), spotWater(s, t, tt)].filter(Boolean);
+    const current = spotCurrent(s);
+    spotCurrents.set(s, current);
+    const lines = [pp ? `${d.toFixed(1)} nm · ${runTxt(d)}${far}${dep ? ` · ${dep}` : ''}` : dep, current, spotWater(s, t, tt)].filter(Boolean);
     return `<li${o ? ' class="spot-off"' : ''}><button type="button" class="sprow" id="spot-view-${esc(s.id)}" data-spot="${esc(s.id)}"><span class="spa"><b class="spn">${esc(s.n)}</b>${lines.map(l => `<span class="spl">${esc(l)}</span>`).join('')}</span><span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span>${spotNote(ll, o).map(n => `<span class="spl spnote">${esc(n)}</span>`).join('')}</button>${o || !MPAS ? '' : `<button type="button" class="spgo" id="spot-go-${esc(s.id)}" data-nav="${esc(s.id)}" aria-label="Go to ${esc(s.n)}"><i class="ic ic-go" aria-hidden="true"></i><span>Go to</span></button>`}</li>`; }).join('');
   spotsNote(rows.length);
   if (focused) (document.getElementById(focused.id) || document.getElementById('spot-view-' + focused.dataset.nav))?.focus();
@@ -11029,7 +11038,7 @@ function bajaRedraw() {   // everything Baja adds to: temps, lines, the color sc
     wbUI();
   } else syncLoopRegion();
   wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); }
-  if (D || BC) renderSpots();   // Baja currents can arrive without a northern chart.
+  if (D || BC || spotCurrents.size) renderSpots();   // The model can arrive or disappear without a northern chart.
   if (map.hasLayer(curL)) curL.redraw(); else if (curShown() !== 'off') apply();   // (with no radar file, the arrows' layer waits for Baja's)
   if (S.mode === 'wind' && W) windL.repaint(); legend(); hud();
 }
@@ -14680,6 +14689,13 @@ let displayedRadar = '';
 function refreshRadarAge() {
   if (document.hidden) return;
   hourTurn();
+  // Baja drift changes between frames and expires independently of the radar.
+  // Keep the row buttons in place when the displayed readings have not changed.
+  if (BC || (!D && C)) {
+    for (const [s, text] of spotCurrents) {
+      if (spotCurrent(s) !== text) { renderSpots(); break; }
+    }
+  }
   if (!D) { if (loadBad || alertsAsked) { stormsExpire(); renderAlerts(); } return; }   // the warnings still start and end
   curTick(); passCheck();
   const signature = radarSignature() + (curSel ? curSel.t : '');
