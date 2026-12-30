@@ -35,7 +35,8 @@ def check(browser, w, h):
     page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(BASE) else r.abort())
     def enable(r):
         s = r.fetch().text()
-        s, n = re.subn(r'seaHeight:\s*(?:false|!1)', 'seaHeight:true', s, count=1)
+        s, n = re.subn(r'seaHeight:\s*(?:false|true|![01])\b', 'seaHeight:true', s, count=1)
+        assert n, "Missing seaHeight switch"
         r.fulfill(body=s,content_type='application/javascript')
     data=grid()
     data['prior']=dict(data,day='2026-12-10')
@@ -169,8 +170,8 @@ def combined(browser, w, h):
     def enable(r):
         js = r.fetch().text()
         for key in ('twentyDays', 'tempColors', 'seaHeight'):
-            js, count = re.subn(key + r':\s*(?:false|!1)', key + ':true', js, count=1)
-            assert count
+            js, count = re.subn(key + r':\s*(?:false|true|![01])\b', key + ':true', js, count=1)
+            assert count, 'Missing switch: '+key
         js = js.rsplit('})();', 1)[0] + """;window.layersTrial={shelf,pickDay,startNav,stopNav,navHide,
             sources:()=>[!!C,!!W,dayOn()?.day || null], grid:()=>G};})();"""
         r.fulfill(body=js, content_type='application/javascript')

@@ -279,7 +279,15 @@ async def normal(b):
     for x in P["backups"]:
         check(f"KEEP {tag}: the {x['k']} backup names its place", not x["n"] or x["n"] in r["plan"], r["plan"][-1500:])
     check(f"KEEP {tag}: never says safe or no-go", not NOTHING_SAFE.search(r["plan"]), NOTHING_SAFE.findall(r["plan"]))
-    check(f"KEEP {tag}: Share is on screen", "Share this plan" in r["seen"] and lures <= 1, r["seen"][-300:])
+    share = pg.locator("#planOut #planShare")
+    paper = bool(await pg.locator("#planOut .planshare.withPaper").count())
+    expected = "Share" if paper else "Share this plan"
+    check(f"KEEP {tag}: Share is on screen", await share.is_visible() and
+          (await share.evaluate(SEEN)).strip() == expected and expected in r["seen"] and lures <= 1, r["seen"][-300:])
+    if paper:
+        button = pg.locator("#planOut #planShare + #planPrint")
+        check(f"KEEP {tag}: Print is beside Share", await button.is_visible() and
+              (await button.evaluate(SEEN)).strip() == "Print or save PDF", r["seen"][-300:])
 
     rows = await pg.evaluate("""() => [...document.querySelectorAll('#planOut details')].filter(d => d.checkVisibility()).map(d => ({ name: d.querySelector('summary').textContent.trim(),
         open: d.open, h: d.querySelector('summary').getBoundingClientRect().height }))""")
