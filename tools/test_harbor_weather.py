@@ -199,6 +199,25 @@ class Harbor(unittest.TestCase):
         self.assertEqual(len(table['cells']), 1)
         self.assertIsNone(table['ports']['Synthetic']['airport'])
 
+    def test_age_is_checked_again_at_publication(self):
+        clock = FakeClock()
+        clock.now = START + 14410
+        received = {}
+        for station, offset in zip(h.STATIONS, (0, 5, 10, 11)):
+            props = {'stationId': station, 'timestamp': stamp(START+offset),
+                     'visibility': {'unitCode': 'wmoUnit:m', 'value': 1500}}
+            received[station] = h.reading({'properties': props}, station, START+14400)
+            self.assertEqual(received[station]['at'], START+offset)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'wind.json'
+            wind = {'built': stamp(START+14300)}
+            path.write_text(json.dumps(wind))
+            h.publish(path, {**wind, 'data': {}}, received, clock=clock)
+            saved = json.loads(path.read_text())['harbor']['stations']
+            self.assertEqual(saved, {key: received[key] for key in ('KSBA', 'KOXR')})
+            self.assertEqual(saved['KSBA']['at'], START+10)
+            self.assertEqual(len(received), 4)
+
     def test_changed_wind_and_stored_timestamps(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'wind.json'
@@ -208,7 +227,7 @@ class Harbor(unittest.TestCase):
                 h.publish(path, {'built': stamp(START-1), 'data': {}}, {})
             self.assertEqual(json.loads(path.read_text()), old)
             obs = {'KNZY': {'at': START-120, 'metres': 2000}}
-            h.publish(path, {'built': stamp(START), 'data': {}}, obs)
+            h.publish(path, {'built': stamp(START), 'data': {}}, obs, clock=FakeClock())
             self.assertEqual(json.loads(path.read_text()), {**old, 'harbor': {'stations': obs}})
 
 

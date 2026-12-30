@@ -173,6 +173,10 @@ def permitted(content):
     return all(policy.can_fetch(polite.UA, 'https://' + HOST + path) for path in PATHS)
 
 
+def usable(at, now):
+    return type(at) in (int, float) and 0 <= now - at <= 4 * 3600
+
+
 def reading(report, station, now):
     prop = report['properties']
     url = 'https://' + HOST + '/stations/' + station
@@ -181,7 +185,7 @@ def reading(report, station, now):
     if prop.get('stationId', station) != station or prop.get('station', url) != url:
         return None
     when = utc(prop['timestamp'])
-    if not 0 <= now - when <= 4 * 3600:
+    if not usable(when, now):
         return None
     obs = {'at': when}
     for field, unit, low, high, key in [('visibility', 'wmoUnit:m', 0, 160000, 'metres'),
@@ -332,12 +336,15 @@ def stage(grid, records):
         json.dump({'built': grid['built'], 'data': data}, out, allow_nan=False)
 
 
-def publish(path, pending, reports):
+def publish(path, pending, reports, clock=time):
     # Do not attach a delayed response to a different wind map or advance any original timestamps.
     wind = json.loads(path.read_bytes())
     if wind.get('built') != pending['built'] or not wind.get('built'):
         raise ValueError('different wind build')
-    wind['harbor'] = {**pending['data'], 'stations': reports}
+    # Reports can expire while later stations are being read. Check them together just before writing.
+    now = clock.time()
+    current = {code: row for code, row in reports.items() if usable(row.get('at'), now)}
+    wind['harbor'] = {**pending['data'], 'stations': current}
     payload = json.dumps(wind, separators=(',', ':'), allow_nan=False)
     out = tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False)
     temp = Path(out.name)
@@ -348,6 +355,7 @@ def publish(path, pending, reports):
         os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)
+    return len(current)
 
 
 def main():
@@ -360,8 +368,8 @@ def main():
     if pending['built'] != json.loads(path.read_bytes()).get('built'):
         raise ValueError('wind build changed')
     reports = stations(os.environ)
-    publish(path, pending, reports)
-    print(f"Harbor weather: {len(reports)} airport reports, {len(pending['data']['cells'])} forecast cells")
+    count = publish(path, pending, reports)
+    print(f"Harbor weather: {count} airport reports, {len(pending['data']['cells'])} forecast cells")
 
 
 if __name__ == '__main__':
