@@ -2,6 +2,7 @@
 import base64
 from datetime import date, datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -62,6 +63,23 @@ class TemperatureLoopTest(unittest.TestCase):
 
     def dates(self, region="main"):
         return [row["day"] for row in self.index(region)["days"]]
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions")
+    def test_publication_modes_even_for_reused_files(self):
+        self.main_maps([frame(20)])
+        self.baja_map(20)
+        old = os.umask(0o077)
+        try:
+            for attempt in range(2):
+                self.run_writer()
+                for top in (self.carry, self.out):
+                    for path in [top, *top.rglob("*")]:
+                        self.assertEqual(path.stat().st_mode & 0o777,
+                                         0o755 if path.is_dir() else 0o644, str(path))
+                        if attempt == 0:
+                            path.chmod(0o700 if path.is_dir() else 0o600)
+        finally:
+            os.umask(old)
 
     def test_disabled_cli_never_creates_files(self):
         self.main_maps([frame(20)])
