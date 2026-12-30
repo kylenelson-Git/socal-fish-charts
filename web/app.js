@@ -6366,6 +6366,8 @@ function planAdvisories(sun,spots,bayOnly,start,now=Date.now(),travel) {
   list.beyond=spots.filter((sp,i)=>ZONES&&zs[i]==='unknown'&&!inMexico(sp.ll)).map(sp=>sp.n);
   list.unknown=scope.unknown;
   list.routeMissing=routeMissing;
+  // "None found" needs all of it: the trip's times, a known forecast zone for the harbor and every stop (a bay has none), and no loaded warning, at any hour, on those zones or without one.
+  list.none=!scope.unknown&&!zs.includes('bay')&&!!plan.trip&&!list.length&&!ALERTS.some(a=>!a.zones?.length||a.zones.some(x=>mine.has(x)||strong.has(x)));
   list.cancelled=alertNotices.filter(n=>n.zones.some(k=>mine.has(k)||legs.some(l=>l?.zone===k)));
   return list;
 }
@@ -6507,6 +6509,15 @@ function stopGapLines(P, note = reserveNote) {   // each stop with its reserve o
   const at = t => laDay(new Date(t)) === P.dayStr ? fmtClock.format(t) : fmtStamp.format(t), by = new Map(), and = l => l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : l[0];
   for (const s of P.spots) if (s.fcGap) by.set(s.fcGap, [...(by.get(s.fcGap) || []), s.n + note(s)]);
   return [...by].map(([end, names]) => `⚠ No wind or seas forecast at ${and(names)}${end === true ? '.' : ` after ${at(end)} PT.`}${P.harborWx ? ` The plan’s ${end === true ? '' : 'later '}forecast is for 3 nm off ${P.port.n} only.` : ''}`);
+}
+// The return against the harbor's sunset, on the plan itself (Kyle, Dec 29). Only a day trip's own night: past the next sunrise it says nothing.
+function darkReturnLine(P) {
+  const t = P.travel.trip ? P.travel.back : null, set = P.sun.set, rise = P.sun.rise; if (!Number.isFinite(t) || !Number.isFinite(set) || !Number.isFinite(rise)) return '';
+  const who = P.travel.estimated ? 'Estimated return' : 'Planned return', next = rise + 864e5;
+  if (t < rise || (t > set + 6 * 36e5 && t < next)) return `${who} is before sunrise.`;
+  if (t <= set || t >= next) return '';
+  const m = Math.round((t - set) / 3e5) * 5, h = Math.floor(m / 60), r = m % 60;
+  return `${who} is ${m ? `about ${[h ? `${h} hour${h === 1 ? '' : 's'}` : '', r ? `${r} minutes` : ''].filter(Boolean).join(' ')}` : 'just'} after sunset.`;
 }
 function lateReturnLine(P) {   // a return time the run out and back can't make
   if (!P.travel.trip) return [];
@@ -6981,8 +6992,10 @@ function planNotice(P, now, hidden = false, note = reserveNote) {   // hidden: a
     const when=Number.isFinite(alertsAt)&&alertsAt>0&&alertsAt<=now?' Last good check '+fmtStamp.format(alertsAt)+' PT.':'';
     notes.push('⚠ '+(alertsFailed?'Alert update failed.':'Marine alerts unverified.')+when+' Check NWS before leaving.');
   }
+  // The result, not only the time (Kyle, Dec 29). In a share with a saved spot it would say whether that spot's zone is known: only the time there.
   if (!P.advs.length && alertsCurrent(now))
-    notes.push('Marine warnings checked '+fmtStamp.format(alertsAt)+' PT.');
+    notes.push(P.advs.none && !hidden ? 'No marine warnings found for the harbor’s or stops’ forecast zones, checked '+fmtStamp.format(alertsAt)+' PT.'+(P.isToday ? '' : ' More can be issued before the trip.')
+      : 'Marine warnings checked '+fmtStamp.format(alertsAt)+' PT.');
   if(partialAlerts)notes.push('⚠ Incomplete update. Check the latest marine warnings before leaving.');
   if(alertDamage)notes.push('⚠ Some warning details are missing. Check the original bulletin.'+
     (alertsAt>0&&alertsAt<=now&&!alertsFailed&&!Safety.staleFeed(alertsAt,now)?' Last complete check '+fmtStamp.format(alertsAt)+' PT.':''));
@@ -7178,6 +7191,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     const valid = Number.isFinite(t), different = valid && laDay(new Date(t)) !== P.dayStr;
     return `${i === 2 ? '</div><div>' : ''}<div><span>${label}</span> <b>${valid ? (different ? fmtWkd.format(t) + ' ' : '') + tm(t).replace(/\s*([AP]M)$/, ' <small>$1</small>') : 'Unknown'}</b></div>`;
   }).join('') + '</div></div>');
+  { const dark = darkReturnLine(P); if (dark) h.push(`<p class="plandark">${esc(dark)}</p>`); }
   h.push(`<p class="plantide">${P.tides.best ? `Moving water <b>${span(tm(P.tides.best.from), tm(P.tides.best.to))}</b> PT, ${P.tides.best.word}.` : `<span class="fine">Times are Pacific.${P.tides.day.length ? '' : ' ' + noTides}</span>`}</p>`);
   // ---- where
   const old = !!look && look.old;   // v0.22.0 (review): an old chart is never called today's
@@ -11074,7 +11088,7 @@ function navDepthFt(ll) {
   return navDep && navDep.ft != null && map.distance(navDep.ll, ll) < 400 ? navDep.ft : null;
 }
 const hmTile = h => { const m = Math.round(h * 60); return m < 60 ? [String(m), 'min'] : [`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, 'hr:min']; };
-const ND_TILES = ['HEADING', 'TO SPOT', 'SPEED', 'DISTANCE', 'TIME TO GO', 'ARRIVE', 'CLOSING', 'OFF LINE', 'DEPTH'];
+const ND_TILES = ['HEADING', 'TO SPOT', 'SPEED', 'DISTANCE', 'TIME TO GO', 'ARRIVE', 'CLOSING', 'OFF LINE', 'CHART DEPTH'];
 function navDashBuild(box) {   // built once; every GPS fix then only changes the words, so the arrow turns smoothly and the phone does little work
   box.innerHTML = `<div class="nd-msg" hidden></div><div class="nd-steer idle"><svg class="nd-arrow" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 2 L33 33 L20 25 L7 33 Z"/></svg><span class="nd-t"><span class="nd-big"></span><small></small></span>${locBtn('nav')}</div>
     <div class="nd-grid">${ND_TILES.map((k, i) => `<div class="nd${i === 1 ? ' go' : ''}"><small>${k}</small><b></b><i></i></div>`).join('')}</div><div class="nd-more"></div>`;
