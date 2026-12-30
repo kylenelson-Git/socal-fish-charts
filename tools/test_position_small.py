@@ -3,6 +3,7 @@ closed by mistake (NAV-5), a screen the phone won't keep on (NAV-7), renaming a 
     python3 tools/run_gate.py --only test_position_small.py      (ONLY=route,... runs some of its parts)"""
 import asyncio, datetime, json, math, os, sys
 from playwright.async_api import async_playwright
+from target_species import enable_targets
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('WORDS_SHOTS', '/tmp/words-shots'); os.makedirs(OUT, exist_ok=True)
@@ -36,13 +37,14 @@ async def main():
     only = [x for x in os.environ.get('ONLY', '').split(',') if x]
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(vp=(390, 844), state=None, when=FIX, seed='', mpa=None, go=True):
+        async def page(vp=(390, 844), state=None, when=FIX, seed='', mpa=None, go=True, targets=False):
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True, reduced_motion='reduce', timezone_id='America/Los_Angeles', service_workers='block')
             await ctx.add_init_script(MOCK + seed + "if (!localStorage.getItem('sfc.test')) { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); "
                 + f"localStorage.setItem('sfc.state', {json.dumps(json.dumps({'port': 2, 'mode': 'temps', 'speed': 20, 'navDash': True, **(state or {})}))}); }}")
             pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200])); await pg.clock.install(time=when)
             await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             if mpa: await pg.route('**/data/mpa.json*', mpa)
+            if targets: await enable_targets(pg)
             await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(600)
             if go: await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(400)
             return ctx, pg, errs
@@ -57,14 +59,14 @@ async def main():
 
         async def closed():   # RULES-1: what's closed on the day is called closed as it's picked
             pick = lambda pg, k: js(pg, f"document.querySelector('#presets [data-preset={k}]').click()", 250)
-            ctx, pg, errs = await page(when=JAN)
+            ctx, pg, errs = await page(targets=True, when=JAN)
             for k, name, word in (("rockfish", "Rockfish", "closed Jan 1 through Mar 31"), ("sheephead", "Sheephead", "closed Jan 1 through the last day of February"), ("lingcod", "Lingcod", "closed Jan 1 through Mar 31")):
                 s = await pick(pg, k); check(f"january_{k}", s["toast"].replace("⚠️", "").strip().startswith(f"{name}: closed today.") and word in s["toast"] and not s["over"], s["toast"])
                 if k == "rockfish": await pg.evaluate("document.querySelector('#sheet').dataset.state !== 'closed' && document.querySelector('#sheetClose, #sheet .x')?.click()"); await shot(pg, "390-january-rockfish")
             s = await pick(pg, "blackseabass"); check("a_fish_thats_never_kept", "sea bass isn’t allowed in California" in s["toast"] and "closed today" not in s["toast"], s["toast"]); await quiet(pg); s = await pick(pg, "halibut"); check("an_open_one_has_no_such_word", "closed" not in s["toast"], s["toast"]); await close(ctx, "january", errs)
-            ctx, pg, errs = await page(); [await pick(pg, k) for k in ("sheephead",)]; s = await st(pg); check("in_december_its_open", "closed" not in s["toast"], s["toast"]); await close(ctx, "december", errs)
-            ctx, pg, errs = await page(when=datetime.datetime(2027, 1, 1, 7, 30, tzinfo=datetime.timezone.utc)); s = await pick(pg, "sheephead"); a = s["toast"]; await quiet(pg); await pg.clock.fast_forward(3600000); s = await pick(pg, "sheephead"); check("the_day_turns_at_midnight_here", "closed" not in a and "closed today" in s["toast"], [a, s["toast"]]); await close(ctx, "midnight", errs)
-            ctx, pg, errs = await page(when=datetime.datetime(2027, 8, 5, 18, 0, tzinfo=datetime.timezone.utc)); s = await pick(pg, "rockfish"); check("unsettled_rules_arent_called_closed_or_open", "2027 rules unconfirmed" in s["toast"] and "closed today" not in s["toast"], s["toast"]); await close(ctx, "august", errs)
+            ctx, pg, errs = await page(targets=True); [await pick(pg, k) for k in ("sheephead",)]; s = await st(pg); check("in_december_its_open", "closed" not in s["toast"], s["toast"]); await close(ctx, "december", errs)
+            ctx, pg, errs = await page(targets=True, when=datetime.datetime(2027, 1, 1, 7, 30, tzinfo=datetime.timezone.utc)); s = await pick(pg, "sheephead"); a = s["toast"]; await quiet(pg); await pg.clock.fast_forward(3600000); s = await pick(pg, "sheephead"); check("the_day_turns_at_midnight_here", "closed" not in a and "closed today" in s["toast"], [a, s["toast"]]); await close(ctx, "midnight", errs)
+            ctx, pg, errs = await page(targets=True, when=datetime.datetime(2027, 8, 5, 18, 0, tzinfo=datetime.timezone.utc)); s = await pick(pg, "rockfish"); check("unsettled_rules_arent_called_closed_or_open", "2027 rules unconfirmed" in s["toast"] and "closed today" not in s["toast"], s["toast"]); await close(ctx, "august", errs)
 
         PTS = "document.querySelectorAll('#map .rpt').length"
         async def draw(pg):   # three points, by finger

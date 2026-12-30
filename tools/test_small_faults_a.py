@@ -66,7 +66,7 @@ class TripPlanNotes(unittest.TestCase):
                 return h.join('');
             }}
             const alertsTried = false, alertsAt = 0, alertsFailed = false, partialAlerts = false,
-                alertDamage = false, waterN = 0, radarSignature = () => undefined, bb = null, look = null,
+                alertDamage = false, alertsCurrent = () => false, waterN = 0, radarSignature = () => undefined, bb = null, look = null,
                 HOW = {{}}, fmtStamp = {{format: () => 'noon'}};
             const first = {{n:'Quartz', ll:L.latLng(4,5)}}, later = {{n:'Opal', ll:L.latLng(1,3)}},
                 rough = {{...later, wx:{{rough:true, hi:22, seas:6, per:9}}}};

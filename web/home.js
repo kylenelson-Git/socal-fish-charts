@@ -361,7 +361,7 @@ window.sfcHomeStart = A => {
     log: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/>',
     settings: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
   };
-  // Kyle's sketch: Map on top, then Groups and Plan, then Log book and Settings; numbered in the order they show
+  // Kyle's sketch: Map on top, then Groups and Plan, then Log book and Settings
   // Groups says what's waiting: the newest message or post of all the groups (its words only while Settings' "Newest message on
   // Home" is on and notifications show words too)
   function groupsLine() {
@@ -447,8 +447,9 @@ window.sfcHomeStart = A => {
   const emo = h => (window.sfcIc ? window.sfcIc.emo(h) : h);   // a group message's emoji as the app's icons (app.js)
   function drawTiles() {
     const list = tiles(), el = $('#tiles');
-    const inside = t => `<span class="hinner"><span class="htop"><b class="hnum">${list.indexOf(t) + 2}</b>${t.dot ? `<span class="hdot" aria-label="${t.dot} new">${t.dot > 9 ? '9+' : t.dot}</span>` : ''}<i class="ic ic-${TILE_IC[t.id]}" aria-hidden="true"></i></span>
-      <b class="htname">${esc(t.title)}</b><span class="htsub">${t.lines && t.lines.length ? t.lines.map(l => `<span class="hl">${esc(l)}</span>`).join('<span class="hsep"> · </span>') : emo(esc(t.sub))}</span></span>`;
+    const inside = t => `<span class="hinner"><b class="htname">${esc(t.title)}</b>
+      <span class="htop"><i class="ic ic-${TILE_IC[t.id]}" aria-hidden="true"></i>${t.dot ? `<span class="hdot" role="img" aria-label="${t.dot} new">${t.dot > 9 ? '9+' : t.dot}</span>` : ''}</span>
+      <span class="htsub">${t.lines && t.lines.length ? t.lines.map(l => `<span class="hl">${esc(l)}</span>`).join('<span class="hsep"> · </span>') : emo(esc(t.sub))}</span></span>`;
     const now = list.map(inside), had = [...el.children];
     // only what changed is redrawn, inside its own button: the tides and the wind come in the first seconds, and a button swapped under a finger lost its tap
     // (home.css: the button itself is what's pressed, never the words in it)
@@ -683,7 +684,7 @@ window.sfcHomeStart = A => {
     let storms = [], rows = [], failed = false;
     try { storms = stormHits().map(x => ({ warn: true, title: stormTitle(x), detail: 'Storm track. Open Plan for the advisory' })); } catch (e) { console.error('Home: the storms couldn’t be read', e); }
     try { rows = A.areaBanners(now); } catch (e) { failed = !rows.length; console.error('Home: the warnings couldn’t be read', e); }
-    const unchecked = failed || (!rows.length && A.alertsTried && !(A.homeMx && !A.D) && (A.alertsFailed || A.alertsPartial || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
+    const unchecked = failed || (!rows.length && A.alertsTried && !A.homeMx && (A.watersLost || !A.alertsCurrent(now)));   // v0.31.1: never "no warnings" when they weren't read
     if (storms.length) {
       const first = r => r.warn && r.soon;   // the harbor's red warnings in effect or due within 12 hours, then the storm, then the rest
       const never = !rows.length && !A.alertsTried;
