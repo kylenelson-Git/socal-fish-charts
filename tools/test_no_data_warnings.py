@@ -71,11 +71,29 @@ async def main():
             check(f"{n}: and_a_screen_reader_hears_both", GALE.lower() in g["said"].lower() and FAIL in g["said"], g["said"])
             check(f"{n}: and_home_and_plan_tell_it", GALE in g["home"] and GALE in g["plan"], g)
             check(f"{n}: and_the_weather_service_was_asked", box["asked"] >= 1, box["asked"]); await ctx.close()
+        # A saved pair of LA forecast zones is also used by ports outside the extra warning area.
+        for port in (0, 8):
+            ctx, pg, errs, box = await phone(port, None, before=reply(alert(GALE, "PZZ745")), blocked=(APP, SPOTS))
+            g = await pg.evaluate(TOLD)
+            saved = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.homeWaters'))")
+            check(f"chartless_{port}_keeps_its_waters", saved == {"port": port, "z": ["PZZ655", "PZZ676"]} and
+                  (led(g, GALE) and GALE in g["home"] and GALE in g["plan"] if port == 0 else unsaid(g, GALE))
+                  and not errs, [g, saved, errs])
+            await ctx.close()
         ctx, pg, errs, box = await phone(2, reply(alert(SCA, "PZZ745")), before=reply()); g = await pg.evaluate(TOLD)
         check("a_warning_issued_since_is_told", led(g, SCA) and "offshore" in g["first"] and g["second"] == FAIL and SCA in g["home"] and not errs, [g, errs]); await ctx.close()
         ctx, pg, errs, box = await phone(2, reply(alert(GALE, "PZZ740")), before=reply(), width=320); g = await pg.evaluate(TOLD)
         check("the_label_fits_the_smallest_phone", led(g, GALE) and g["second"] == FAIL and not g["cut"], g); await ctx.close()
 
+        # The original pair stays the same. A southern coastal warning applies only to the two nearest harbors.
+        for port in (0, 11, 9):
+            ctx, pg, errs, box = await phone(port, None, before=reply(alert(GALE, "PZZ740")), blocked=(APP, SPOTS))
+            g = await pg.evaluate(TOLD)
+            saved = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.homeWaters'))")
+            check(f"chartless_southern_inshore_{port}", saved == {"port": port, "z": ["PZZ655", "PZZ676"]} and
+                  (led(g, GALE) and GALE in g["home"] and GALE in g["plan"] and "offshore" not in g["said"].lower()
+                   if port in (0, 11) else unsaid(g, GALE)) and not errs, [g, saved, errs])
+            await ctx.close()
         # ---- nothing to warn of, or not known
         ctx, pg, errs, box = await phone(2, reply(), before=reply(alert(GALE, "PZZ740"))); g = await pg.evaluate(TOLD)
         check("a_warning_that_is_gone_goes", g["all"] == FAIL and g["said"].startswith(FAIL) and not g["home"] and not g["plan"] and not g["red"], g); await ctx.close()

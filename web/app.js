@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.37.4';
+const VERSION = '0.37.5';
 const CFG = {
   tempColors: true,              // the map key's Custom temperature colors (Kyle's yes, Dec 29, 2026). false = Auto only
   twentyDays: true,              // the row of days with Play and each day's passes, from data/temp-loop (Kyle's yes, Dec 29, 2026). false = the last days as before
@@ -4472,7 +4472,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.37.4', ['If feedback cannot be sent or saved, you can copy it before closing.', 'Updates can wait while you add a catch or spot or use Undo.', 'See how many saved spots are outside your offline map.', 'Hide my stuff now hides the destination name on an open Undo.']],
+  const NEWS = [['0.37.5', ['Dana Point, San Pedro, Long Beach and Newport Beach now also show warnings for the waters around San Clemente Island.']],
+                ['0.37.4', ['If feedback cannot be sent or saved, you can copy it before closing.', 'Updates can wait while you add a catch or spot or use Undo.', 'See how many saved spots are outside your offline map.', 'Hide my stuff now hides the destination name on an open Undo.']],
                 ['0.37.3', ['Swipe back through the last days of water temperature: on the map tap Forecast, then the day beside Temps. It starts with about a week and keeps up to 20 days as they add up. Each day shows its date.', 'Play shows the saved days one after another on the same colors.', 'Set your own temperature colors: tap the color scale on the map, then Custom. Auto brings the usual colors back.']],
     ['0.37.2', ['The map is ready to show one satellite pass from today as a choice under Temps, with its time. Water under cloud is striped gray and never guessed. It’s switched off for now.']],
     ['0.37.1', ['Water color says when it was seen: the time of the satellite pass, or its day. If only part of the map is from today, it says so.', 'The map is ready for same-day water color from a NASA satellite that passes around noon.']],
@@ -6930,11 +6931,11 @@ function planZone(ll, z) {   // the forecast zone a place is in: a zone id; 'bay
 const warningKey=a=>JSON.stringify([a.id,a.event,a.rank,a.severity,a.onset,a.ends,a.zones,a.what]);
 function planAdvisories(sun,spots,bayOnly,start,now=Date.now(),travel) {
   const plan={...(travel||Safety.windows(sun,start,sun.set,now)),now};
-  const z=portZones(departurePort()), zs=spots.map(s=>s.inBay?'bay':planZone(s.ll,z));
+  const z=warningZones(departurePort()), zs=spots.map(s=>s.inBay?'bay':planZone(s.ll,z));
   const direct=new Set(zs.filter(k=>k&&k!=='bay'&&k!=='unknown'));
   if (!bayOnly && z[0]) direct.add(z[0]);   // a gale or stronger covers the harbor in bay-only too: see strong, below
-  // Gale or stronger in either of the harbor's own zones covers the trip. Which fishing style is on never changes that.
-  // So it is matched on the harbor's two zones, the open-water places for this fish, and the whole day, which are the same with bay-only on or off.
+  // Gale or stronger in any of the harbor's warning zones covers the trip. Which fishing style is on never changes that.
+  // So it is matched on the harbor's warning zones, the open-water places for this fish, and the whole day, which are the same with bay-only on or off.
   const strong=new Set([...direct,...z,...(plan.open||[]).map(ll=>planZone(ll,z)).filter(k=>k!=='bay'&&k!=='unknown')]);
   const strongPlan=plan.day?{...plan,...plan.day}:plan;
   const mine=new Set([...z,...direct]), legs=Array.isArray(plan.legs)?plan.legs:[];
@@ -7000,8 +7001,8 @@ function routeTiming(route) {
   }).join('. ');
 }
 function warningWaters(a, port) {
-  const [inner,outer] = portZones(port);
-  const inside = inner && a.zones.includes(inner), outside = outer && a.zones.includes(outer);
+  const zones = warningZones(port);
+  const inside = inshoreWarning(a, zones), outside = a.zones.includes(zones[1]) || a.zones.includes(zones[2]);
   if (inside && outside) return 'Inshore and offshore waters';
   if (inside || outside) return inside ? 'Inshore waters' : 'Offshore waters';
   return a.zones.map(z=>MZ[z]).filter(Boolean).join(', ') || 'Area unknown';
@@ -7184,7 +7185,7 @@ function showPlanStatus(message) {
   if (message === 'Working it out…') planDropped = false;
   planPart('#planNote', el => { el.textContent = ''; });
   planFormUI();
-  const now = Date.now(), zones = portZones(departurePort());
+  const now = Date.now(), zones = warningZones(departurePort());
   const doubt = a => !zones.length || !a.zones.length || Safety.possible(a);
   const warnings = ALERTS.filter(a => showBulletin(a, now) &&
     (!zones.length || !a.zones.length || a.zones.some(z => zones.includes(z))))
@@ -8161,6 +8162,20 @@ const MZ = {   // NWS marine forecast zones that cover the app
 const portZones = (port = SP.ports[S.port]) => { if (port && Array.isArray(port.z)) return port.z;   // spots.json "z": [inshore, offshore], [] in Mexico
   if (!port && !SP.ports.length) return watersLost() ? [] : homeWaters.z;
   return port && port.lat > 33.39 ? ['PZZ655', 'PZZ676'] : ['PZZ740', 'PZZ745']; };
+// These harbors can reach the San Diego outer waters as well as the LA outer waters.
+// Keep the two forecast tabs and the stored pair intact. On a chartless start use only
+// the saved harbor's own index (the same stable indices as sfc.state and homeWaters).
+const southOuterPorts = { 0: 'Dana Point Harbor', 9: 'San Pedro', 10: 'Long Beach', 11: 'Newport Beach' };
+function warningZones(port = SP.ports[S.port]) {
+  const z = portZones(port);
+  if (z[0] !== 'PZZ655' || z[1] !== 'PZZ676') return z;
+  const name = port ? port.n : !SP.ports.length && !watersLost() && southOuterPorts[S.port];
+  if (!Object.values(southOuterPorts).includes(name)) return z;
+  // The two closest harbors also reach the southern inshore waters.
+  return name === southOuterPorts[0] || name === southOuterPorts[11] ? [...z, 'PZZ745', 'PZZ740'] : [...z, 'PZZ745'];
+}
+// Primary inshore/offshore pair, then optional southern offshore and inshore zones.
+const inshoreWarning = (a, zones) => a.zones.includes(zones[0]) || a.zones.includes(zones[3]);
 // the home harbor's own zones, kept on the phone for a start when the harbor list (or today's chart) doesn't load: another harbor's warnings never stand
 // in for its own. Not known: the warnings say they couldn't be checked, never that there are none
 let homeWaters = null, loadBad = false;   // loadBad: today's data didn't load, and the map's label says so under any warning
@@ -8226,13 +8241,19 @@ async function checkAlerts(retry) {
     // omission cannot clear a saved hazard. Still reconcile explicit revisions.
     // Even an empty dated list has a timestamp to protect across a restart.
     // An undated reply cannot renew that all-clear after an outage.
-    const listComplete = onConnection && (current || (checkedSignal === signal && !alertSeen && !partialAlerts && !ALERTS.length)) ? complete : false;
+    // A first bulletin can warn us without a list timestamp. An empty reply cannot
+    // establish an all-clear without one, even if the sender marks it complete.
+    const firstCheck = checkedSignal === signal && !alertSeen && !partialAlerts && !ALERTS.length;
+    const listComplete = onConnection && (current || firstCheck) ? complete : false;
     const result = Safety.reconcile(j?.features, onConnection ? ALERTS : [], now, z=>Object.hasOwn(MZ,z),
       {history:alertHistory, complete:listComplete, started, current:onConnection && current});
     alertApplied = Math.max(alertApplied, request);
     if (onConnection) {
       alertHistory=result.history;
-      partialAlerts=result.partial;
+      // A first undated reply can still warn about a later event. Only a bulletin
+      // in effect now can verify that check after cancellations and ended ones are removed.
+      partialAlerts = result.partial || (!current && !result.list.some(a =>
+        Number.isFinite(a.onset) && a.onset <= now && Number.isFinite(a.ends) && a.ends > now && !Safety.outdated(a, now)));
       ALERTS=result.list;
       alertNotices=result.notices;
       alertDamage=result.damaged;
@@ -8265,7 +8286,7 @@ async function checkAlerts(retry) {
   refreshPlanWarnings();
   return !alertsFailed && !partialAlerts && !alertDamage;
 }
-const mineAlert = a => !a.zones.length || a.zones.some(z => portZones().includes(z));
+const mineAlert = a => !a.zones.length || a.zones.some(z => warningZones().includes(z));
 // Keep the imminent event and one other distinct event on Home, even if
 // both fall on the same side of the 12-hour boundary. Plan lists the rest.
 function harborOthers(primary, now) {
@@ -8342,15 +8363,26 @@ function areaBanner(area, rows, now) {   // { area, rank, warn, unsure, title, d
     detail: `${same && same.length ? `${same.join(' · ')} · ` : ''}${cap(text)}` };
 }
 function areaBanners(now = Date.now()) {
-  const [inner, outer] = portZones(), live = ALERTS.filter(a => mineAlert(a) && showBulletin(a, now)), inZone = z => (z ? live.filter(a => a.zones.includes(z)) : []);
-  return [areaBanner('Offshore', inZone(outer), now), areaBanner('Inshore', inZone(inner), now), areaBanner('Area unknown', live.filter(a => !a.zones.length), now)]
+  const [inner, outer, southOuter, southInner] = warningZones(), live = ALERTS.filter(a => mineAlert(a) && showBulletin(a, now)), inZone = z => (z ? live.filter(a => a.zones.includes(z)) : []);
+  // Only Home folds a southern bulletin into the matching primary row. Compare
+  // actual intervals and confidence, never the rounded times displayed on screen.
+  const known = a => Number.isFinite(a.onset) && Number.isFinite(a.ends) && a.ends > a.onset;
+  const covers = (a, b) => known(a) && known(b) && a.onset <= b.onset && a.ends >= b.ends &&
+    a.certainty === b.certainty && a.limitedArea === b.limitedArea && warningOld(a, now) === warningOld(b, now) &&
+    endUnverified(a, now) === endUnverified(b, now) && strongerFirst(a, b) <= 0;
+  function pair(area, primary, south) {
+    const here = inZone(primary), extra = inZone(south).filter(b => !here.some(a => covers(a, b)));
+    return [areaBanner(area, here, now), areaBanner(area + ' south', extra, now)];
+  }
+  return [...pair('Offshore', outer, southOuter), ...pair('Inshore', inner, southInner),
+    areaBanner('Area unknown', live.filter(a => !a.zones.length), now)]
     .filter(Boolean).sort((a, b) => b.force - a.force);
 }
 function harborAlert() {   // the worst warning in this harbor's waters now or within 12 hours
-  const now = Date.now(), pz = portZones();
+  const now = Date.now(), pz = warningZones();
   const a = ALERTS.filter(x => mineAlert(x) && (!Number.isFinite(x.onset) || x.onset < now + 12 * 3600e3) && showBulletin(x,now)).sort((x, y) => y.rank - x.rank || endUnverified(x, now) - endUnverified(y, now) || (x.onset > now + 60e3) - (y.onset > now + 60e3) || Safety.possible(x) - Safety.possible(y) || strongerFirst(x, y) || x.onset - y.onset)[0];   // of equal ones: one whose end isn't in doubt, then what's in effect now, then one that's certain, then the strongest
   if (!a) return null;
-  return { ...a, waters:warningWaters(a), overdue:endUnverified(a,now), label: (warningOld(a,now)?"Last known · ":"")+(Safety.possible(a)?"May apply · ":"")+`${sentence(a.event)}${!a.zones.length ? ' · area unknown' : a.zones.includes(pz[0]) ? '' : ' offshore'}${a.onset > now + 60e3 ? ` from ${laDay(new Date(a.onset)) !== laDay(new Date(now)) ? fmtWkd.format(a.onset) + ' ' : ''}${fmtClock.format(a.onset)}` : ''}` };
+  return { ...a, waters:warningWaters(a), overdue:endUnverified(a,now), label: (warningOld(a,now)?"Last known · ":"")+(Safety.possible(a)?"May apply · ":"")+`${sentence(a.event)}${!a.zones.length ? ' · area unknown' : inshoreWarning(a, pz) ? '' : ' offshore'}${a.onset > now + 60e3 ? ` from ${laDay(new Date(a.onset)) !== laDay(new Date(now)) ? fmtWkd.format(a.onset) + ' ' : ''}${fmtClock.format(a.onset)}` : ''}` };
 }
 // v0.36 (Kyle, Dec 13, 11:59 AM): when a warning or advisory for the harbor's inshore zone is in effect now, Home's Wind cell leads with
 // the alert's own wind range, read word for word from its WHAT text: the direction word, the first "x to y kt" (the alert's lead, before
@@ -8417,7 +8449,7 @@ function renderHeads() {
 const labClock = t => fmtClock.format(t).replace(':00', '');
 function labelEnd(a, now = Date.now()) {   // " to Sat 4 AM": only for a warning in effect whose end is known, and through the next one when the same warning goes on
   const sure = x => Number.isFinite(x.ends) && x.ends > now && !warningOld(x, now) && !Safety.possible(x); if (a.onset > now + 60e3 || !sure(a)) return '';
-  const mine = portZones().filter(z => a.zones.includes(z)), run = [a]; let end = a.ends;   // (the next one counts only where it covers all of the harbor's waters this one does)
+  const mine = warningZones().filter(z => a.zones.includes(z)), run = [a]; let end = a.ends;   // (the next one counts only where it covers all of the harbor's waters this one does)
   for (let x; mine.length && (x = ALERTS.find(x => x.event === a.event && sure(x) && x.onset <= end + 60e3 && x.ends > end + 60e3 && mine.every(z => x.zones.includes(z))));) { end = x.ends; run.push(x); }
   // no end at all while anything else for the harbor's waters lasts longer or is still to come, a "may apply" too: the label never sounds clearer than the bulletins
   if (ALERTS.some(x => !run.includes(x) && x.id !== a.id && mineAlert(x) && showBulletin(x, now) && !(Number.isFinite(x.onset) && Number.isFinite(x.ends) && x.onset <= now + 60e3 && x.ends <= end + 60e3))) return '';
@@ -8458,7 +8490,7 @@ function paintStamp() {
 }
 function renderAlerts() {
   // Dec 14 review (item 1): only the warnings for the home port's own two zones, each naming only those waters (the Trip plan still reads every zone it crosses)
-  const now = Date.now(), pz = portZones(), list = ALERTS.filter(a => showBulletin(a,now) && (mineAlert(a)||!a.zones.length)).sort((a, b) => strongerFirst(a, b) || a.onset - b.onset);
+  const now = Date.now(), pz = warningZones(), list = ALERTS.filter(a => showBulletin(a,now) && (mineAlert(a)||!a.zones.length)).sort((a, b) => strongerFirst(a, b) || a.onset - b.onset);
   const when = a => warningTime(a)+' · '+severityText(a);
   const unchecked = warnUnchecked(), lost = watersLost();
   const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt && !lost ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>${lost?`The list of harbors ${loadBad ? 'didn’t load' : 'is still loading'}, so the app doesn’t know which waters are yours.`:(alertDamage||partialAlerts)&&!alertsFailed?'Incomplete National Weather Service bulletin.':'No answer from the National Weather Service.'} <a href="${lost ? 'https://www.weather.gov/marine/' : `https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}`}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
