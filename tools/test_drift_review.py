@@ -240,7 +240,7 @@ class DriftPage:
                     localStorage.setItem(key, value);
             """
         )
-        await p.goto(self.base + "index.html#map", wait_until="domcontentloaded")
+        await p.goto(self.base + "index.html#map", wait_until="domcontentloaded", timeout=60000)   # opening alone gets a minute: a crowded machine took over 7 seconds (2 of 45 tries under load, Dec 29, 2026)
         await p.locator("body[data-ready='1']").wait_for(state="attached")
         require(await p.evaluate("!!window.sfcT?.drift?.api()"), "Drift module did not load")
         await p.evaluate("""sfcT.drift.set({
@@ -260,13 +260,15 @@ class DriftPage:
         return (await loc.inner_text()).strip() if await loc.is_visible() else ""
 
     async def press(self, selector):
-        # Use the same DOM click path as the gate harness with the clock paused.
-        clicked = await self.page.locator(selector).evaluate_all("""nodes => {
-            const el = nodes.find(e => e.checkVisibility() && !e.disabled);
+        # Use the same DOM click path as the gate harness with the clock paused. Found and pressed in one step inside the page: a locator
+        # finds the nodes in one step and hands them over in the next, and on a crowded machine the card was drawn again in between, so the
+        # button it handed over was no longer on the page (Dec 29, 2026, run 52678942173; 4 of 70 tries here under load).
+        clicked = await self.page.evaluate("""selector => {
+            const el = [...document.querySelectorAll(selector)].find(e => e.checkVisibility() && !e.disabled);
             if (!el) return false;
             el.click();
             return true;
-        }""")
+        }""", selector)
         require(clicked, f"Cannot click {selector}: {await self.state()}")
 
     async def tap(self, point, zoom=None):
