@@ -179,7 +179,7 @@ async def main():
             try:
                 await pg.evaluate("x => void sfcT.map.setView(x, 10, { animate: false })", CLOUD)
                 await forecast(pg)
-                await until(pg, "document.querySelector('#hud').innerText.includes('°F')")
+                await until(pg, "(t => t.includes('°F') && t.includes('32°36.000'))(document.querySelector('#hud').innerText)")   # (at that place, not the one before it)
                 latest = await pg.evaluate(read, CLOUD)
                 degree = await pg.locator("#hud .d > span").filter(has_text="°F").inner_text(timeout=3000)
                 check("midnightpass_latest_control", latest["day"] == "2026-12-09" and latest["t"] is not None
@@ -217,7 +217,7 @@ async def main():
                       and "Water temp" in s["key"] and "24 hours" in s["toast"]
                       and "1:40" not in s["day"] + s["hud"] + s["key"] + s["shelfText"]
                       and not any(w in stale for w in ("today 1:40", "fri 1:40", "cloud", "stripes")),
-                      [labels, selected, r, s["toast"]])
+                      [labels, selected, r, s["toast"], latest, degree])
             finally:
                 await close(ctx, "midnightpass", errs)
 
@@ -331,21 +331,21 @@ async def main():
             ctx, pg, errs = await page(day=made(), state={**LOOKS[k], "cross": True}); await onpass(pg); await shelf(pg); await pg.screenshot(path=f"{OUT}/look-{k}.png"); low = await pg.evaluate(CONTRAST); check(f"{k}_words_readable", not low, low)
             await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", CLOUD); await pg.wait_for_timeout(500); low = await pg.evaluate(CONTRAST); check(f"{k}_spot_words_readable", not low, low); await close(ctx, f"look_{k}", errs)
 
-        async def goto(k, warned=()):   # Go To hides the key: the label then names the stripes, and the big dash says whose number its water is
+        async def goto(k, warned=()):   # Go To's panel always steers on the newest whole map (0.37.3); a pass is there in its Full map, where the key names the stripes
             ctx, pg, errs = await page(SIZES[k], day=made("2026-12-11T20:40Z", cloud=lambda la, lo: la < 33.43), alerts=warned, state={"navDash": False}, gps=True); n = f"goto_{k}{'_gale' if warned else ''}"
             if warned: await until(pg, "/Gale/.test(document.querySelector('#stamp').textContent)")
             await day(pg, 'temps', '12:40 PM'); s = await st(pg); check(f"{n}_stripes_are_named_in_the_key_before_it", "Cloud, not seen" in s["key"] and "tripes" not in s["stamp"], [s["key"], s["stamp"]])
-            await pg.evaluate("a => window.__fix(...a)", BOAT); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", TO); await pg.wait_for_timeout(700); await pg.click('#goIt'); await pg.wait_for_timeout(300); await pg.evaluate("a => { document.querySelector('#toast').hidden = true; window.__fix(...a); }", BOAT); s = await st(pg, 500); await pg.screenshot(path=f"{OUT}/{n}.png")
-            check(f"3_{n}_the_label_names_the_stripes_and_the_time", not s["key"] and "tripes: cloud" in s["stamp"] and "12:40 PM" in s["stamp"] and s["stampFits"] and s["stampBox"][2] <= s["W"] and s["stamp"].startswith("Gale") == bool(warned), [s["key"], s["stamp"], s["stampFits"], s["stampBox"]])
+            await pg.evaluate("document.querySelector('#wbShelf').hidden || document.querySelector('#tempsDay').click()"); await pg.evaluate("a => window.__fix(...a)", BOAT); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", TO); await pg.wait_for_timeout(700); await pg.click('#goIt'); await pg.wait_for_timeout(300); await pg.evaluate("a => { document.querySelector('#toast').hidden = true; window.__fix(...a); }", BOAT); s = await st(pg, 500); await pg.screenshot(path=f"{OUT}/{n}.png")
+            check(f"3_{n}_the_newest_whole_map_is_back_and_the_label_says_its_day", not s["key"] and "tripes" not in s["stamp"] and "12:40" not in s["stamp"] and "Temps Dec 9" in s["stamp"] and s["stampFits"] and s["stampBox"][2] <= s["W"] and s["stamp"].startswith("Gale") == bool(warned), [s["key"], s["stamp"], s["stampFits"], s["stampBox"]])
             lines = await pg.evaluate("[...document.querySelectorAll('#stamp .sl > *')].map(e => [e.innerText, e.classList.contains('wrap')])"); check(f"{n}_and_each_line_fits_whole", not any(w for _, w in lines), lines)
-            await pg.click('#navDashBtn'); await pg.wait_for_timeout(400); more = await pg.evaluate("document.querySelector('#navDash .nd-more').textContent"); check(f"6_{n}_the_dash_says_its_water_is_the_latest_map", "Latest map " in more and "°F" in more and "Water" not in more, more); await pg.click('#navDashBtn')
-            await day(pg, 'temps', 'Latest'); s = await st(pg); await pg.click('#navDashBtn'); await pg.wait_for_timeout(400); more = await pg.evaluate("document.querySelector('#navDash .nd-more').textContent"); check(f"{n}_latest_reads_as_before", "tripes" not in s["stamp"] and "Water " in more and "Latest map" not in more, [s["stamp"], more]); await pg.click('#navDashBtn')
-            await day(pg, 'temps', '12:40 PM'); await pg.click('#navFull'); s = await st(pg); check(f"{n}_full_map_has_the_key_again", "Cloud, not seen" in s["key"] and "tripes" not in s["stamp"], [s["key"], s["stamp"]]); await close(ctx, n, errs)
+            await pg.click('#navDashBtn'); await pg.wait_for_timeout(400); more = await pg.evaluate("document.querySelector('#navDash .nd-more').textContent"); check(f"6_{n}_the_dash_reads_that_map", "Water " in more and "°F" in more and "Latest map" not in more, more); await pg.click('#navDashBtn')
+            await pg.click('#navFull'); await pg.wait_for_timeout(500); await day(pg, 'temps', '12:40 PM'); s = await st(pg); check(f"{n}_full_map_has_the_pass_and_the_key_again", "Cloud, not seen" in s["key"] and "12:40 PM" in s["stamp"] and "tripes" not in s["stamp"], [s["key"], s["stamp"]])
+            await pg.click('#navBack'); s = await st(pg, 600); check(f"{n}_and_the_panel_brings_the_whole_map_back", "12:40" not in s["stamp"] and "Temps Dec 9" in s["stamp"], s["stamp"]); await close(ctx, n, errs)
 
         async def goto_old():   # yesterday's pass always keeps its day, however little room the label has
             ctx, pg, errs = await page(SIZES["320"], day=made("2026-12-11T20:40Z", cloud=lambda la, lo: la < 33.43), fix=FIX.replace(day=12, hour=19), app=lambda j: {**j, "built": "2026-12-12T18:35Z"}, state={"navDash": False}, gps=True)
-            await day(pg, 'temps', '12:40 PM'); await pg.evaluate("a => window.__fix(...a)", BOAT); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", TO); await pg.wait_for_timeout(700); await pg.click('#goIt'); s = await st(pg, 600)
-            check("2_goto_yesterdays_pass_says_its_day", "Fri 12:40 PM · stripes: cloud" in s["stamp"], s["stamp"]); await pg.evaluate("document.querySelector('#stamp').style.maxWidth = '150px'"); s = await st(pg, 500); check("2_goto_and_still_with_no_room", "Fri 12:40 PM" in s["stamp"] and s["stampFits"], [s["stamp"], s["stampFits"]]); await close(ctx, "goto_old", errs)
+            await day(pg, 'temps', '12:40 PM'); await pg.evaluate("document.querySelector('#wbShelf').hidden || document.querySelector('#tempsDay').click()"); await pg.evaluate("a => window.__fix(...a)", BOAT); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", TO); await pg.wait_for_timeout(700); await pg.click('#goIt'); await pg.wait_for_timeout(600); await pg.click('#navFull'); await pg.wait_for_timeout(500); s = await day(pg, 'temps', '12:40 PM')
+            check("2_goto_yesterdays_pass_says_its_day", "Fri 12:40 PM" in s["stamp"], s["stamp"]); await pg.evaluate("document.querySelector('#stamp').style.maxWidth = '150px'"); s = await st(pg, 500); check("2_goto_and_still_with_no_room", "Fri 12:40 PM" in s["stamp"] and s["stampFits"], [s["stamp"], s["stampFits"]]); await close(ctx, "goto_old", errs)
 
         async def keys():
             ctx, pg, errs = await page((1280, 800), day=made()); await forecast(pg); await pg.focus("#tempsDay"); await pg.keyboard.press("Enter"); await shelf(pg); await pg.focus("#wbShelf [data-pass]"); await pg.keyboard.press("Enter"); s = await st(pg, 700)

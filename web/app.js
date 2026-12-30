@@ -2608,7 +2608,7 @@ document.addEventListener('pointerdown', e => { if (colorsOpen && !e.target.clos
 document.addEventListener('keydown', e => {
   if (colorsOpen && e.key === 'Escape') { e.stopPropagation(); closeColors(true); }
 }, true);
-addEventListener('resize', () => { if (colorsOpen) colorControls(); });
+addEventListener('resize', () => { if (colorsOpen) colorControls(); if (CFG.twentyDays && shelfOf === 'temps') shelfUI(); });
 
 function legend() {
   const el = $('#legend'), parts = []; let strip = null;   // strip: the folded key in one thin row { name, lo, hi, css, note }, or { name, html }
@@ -5116,7 +5116,7 @@ function dayPicker(index, selected, latest, button) {
   chips.push(button('', 'Today', !selected && !alone, lab(today)));
   const title = selected || alone ? new Date((selected || alone).day + 'T12:00:00Z').toLocaleDateString('en-US',
     { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }) :
-    latest === today ? 'Today' : 'Today · latest map from ' + lab(latest);
+    single || latest === today ? 'Today' : 'Today · latest map from ' + lab(latest);
   const notes = [];
   if (index?.region === 'baja') {
     const age = daysSince(selected?.day || latest);
@@ -5162,12 +5162,16 @@ function shelfUI() {
   }
   html += shelfSays ? `<p role="status">${esc(shelfSays)}</p>` : '';
   const f = el.contains(document.activeElement) ? document.activeElement : null, key = f && (f.classList.contains('dayPlay') ? '.dayPlay' : f.dataset.hr ? `[data-hr="${f.dataset.hr}"]` : `[data-day="${f.dataset.day}"]`); el.innerHTML = html; if (key) { let b = el.querySelector(key); if (b && b.disabled) b = el.querySelector('[data-hr]:not(:disabled)'); if (b) b.focus({ preventScroll: true }); }
+  el.style.maxHeight = '';
   if (withDays) {
     const row = el.querySelector('.dayRow'), on = row.querySelector('.on') || row.lastElementChild;
     if (on) {
       const offset = on.getBoundingClientRect().left - row.getBoundingClientRect().left;
       row.scrollLeft += offset - (row.clientWidth - on.offsetWidth) / 2;
     }
+    // on a short screen the days end under the views and the key, and scroll there
+    const r = el.getBoundingClientRect(), top = Math.min(...['#wbShelf', '#difDays', '#scaleNm'].map(s => $(s).getBoundingClientRect()).filter(b => b.height).map(b => b.top)), floor = Math.max(...['#modes', ...(S.legMini ? ['#legend'] : [])].map(s => $(s).getBoundingClientRect()).map(k => k.width && k.left < r.right && r.left < k.right ? k.bottom : 0));
+    if (top < floor + 6) el.style.maxHeight = Math.max(60, parseFloat(getComputedStyle(el).height) - (floor + 6 - top)) + 'px';
     const older = el.querySelector('.dayHeading span'); if (older) older.hidden = row.scrollWidth <= row.clientWidth + 1;   // every day already shows
   }
 }
