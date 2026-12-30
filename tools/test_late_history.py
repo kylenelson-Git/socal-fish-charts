@@ -884,6 +884,7 @@ def region_days(browser, width, height):
     for i in range(7):
         touch.send("Input.dispatchTouchEvent", dict(type="touchMove" if i else "touchStart",
                    touchPoints=[dict(x=box["x"]+15+20*i, y=box["y"]+20)]))
+        page.wait_for_timeout(55)  # Real swipe cadence so Chromium dispatches scrollend.
     touch.send("Input.dispatchTouchEvent", dict(type="touchEnd", touchPoints=[]))
     page.wait_for_function("x=>window.rowSettled && document.querySelector('.dayRow').scrollLeft<x", arg=start)
     play.tap()
