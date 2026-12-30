@@ -35,7 +35,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 TOOLS = os.path.join(ROOT, 'tools')
 LISTS = ('gate', 'server', 'audit', 'known_bugs', 'unsorted')
-TEST_FILE = re.compile(r'^(test_.+\.(py|mjs)|smoke\.py|.+_test\.py)$')
+TEST_FILE = re.compile(r'^(test_.+\.(py|mjs|cjs)|smoke\.py|.+_test\.py)$')
 FAKETIME_LIBS = ['/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1', '/usr/lib/aarch64-linux-gnu/faketime/libfaketime.so.1',
                  '/usr/local/lib/faketime/libfaketime.so.1', '/usr/lib/faketime/libfaketime.so.1']
 # a printed failure, whatever the exit code: "FAIL ...", "FAILED: [...]", "FAILS: [...]" (not "FAILS: none" or "FAILS: []"), "3 passed, 1 failed"
@@ -404,9 +404,11 @@ def page_notes(path):
 
 
 def run_one(f, s, farm, url, env):
-    path = os.path.join(farm, 'tools', f)
+    # The course test extracts named functions from the source, even on the minified pass.
+    # It reads only app.js. The Go To browser tests still exercise the served build in both passes.
+    path = os.path.join(TOOLS if f == 'test_course_state.cjs' else os.path.join(farm, 'tools'), f)
     style = s.get('args', {}).get(f, 'url')
-    cmd = (['node', path] if f.endswith('.mjs') else [sys.executable, path]) + {'url': [url], 'web': [os.path.join(farm, 'web')], 'none': []}[style]
+    cmd = (['node', path] if f.endswith(('.mjs', '.cjs')) else [sys.executable, path]) + {'url': [url], 'web': [os.path.join(farm, 'web')], 'none': []}[style]
     limit = s.get('timeouts', {}).get(f, s.get('timeout_s', 300))
     log = os.path.join(farm, 'gate-logs', f + '.log')
     if os.path.exists(log + '.lost'):      # the round before (--repeat)

@@ -99,6 +99,7 @@
     "test_leave_west_coast.py",
     "test_n21_aws.py",
     "test_goto_note.py",
+    "test_course_state.cjs",
     "test_folded_actions.py",
     "test_water_color_controls.py",
     "test_catch_choices.py",
@@ -256,6 +257,7 @@
  "bugs": {},
  "args": {
   "test_goto_note.py": "none",
+  "test_course_state.cjs": "none",
   "test_large_letters.py": "none",
   "test_delete_right_catch.py": "none",
   "test_route_new_harbor.py": "none",
