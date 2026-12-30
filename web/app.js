@@ -2,21 +2,21 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.37.8';
+const VERSION = '0.37.9';
 const CFG = {
   printTrip: true,
   seaHeight: true,
   tempColors: true,              // the map key's Custom temperature colors (Kyle's yes, Dec 29, 2026). false = Auto only
   twentyDays: true,              // the row of days with Play and each day's passes, from data/temp-loop (Kyle's yes, Dec 29, 2026). false = the last days as before
-  bajaColorDays: false,         // dated southern estimates from the local color archive
-  colorRange: false,             // log-scale water color controls
-  colorDays: false,              // archived water color, only loaded from the day picker
-  dayChange: false,               // two observed daily temperatures on the main chart
-  bajaPass: false,
-  fineGrid: false,                // optional high-resolution copy of today’s temperatures
-  bajaPassDays: false,           // archived crossings in the Baja day picker
-  bearingChoice: false,         // display only, true by default
-  latLonGrid: false,  // Optional Layers switch, grid starts off.
+  bajaColorDays: true,         // dated southern estimates from the local color archive
+  colorRange: true,             // log-scale water color controls
+  colorDays: true,              // archived water color, only loaded from the day picker
+  dayChange: true,               // two observed daily temperatures on the main chart
+  bajaPass: true,
+  fineGrid: true,                // optional high-resolution copy of today’s temperatures
+  bajaPassDays: true,           // archived crossings in the Baja day picker
+  bearingChoice: true,         // display only, true by default
+  latLonGrid: true,  // Optional Layers switch, grid starts off.
   targetSpecies: false,           // Layers only. Quick views, Trip plan and Log a catch keep their own controls.
   bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
   match: true,                    // water that matches (spec: Better maps than the rivals). false = nothing of it on the page
@@ -4994,7 +4994,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.37.8', ['Trip Plan shows when you’ll return after sunset and keeps the return time you entered for an overnight trip when you change boat speed.', 'Pick a home port to narrow regional marine warnings to your waters.', 'Home labels forecast waves and the next tide. Go To labels chart depth.']],
+  const NEWS = [['0.37.9', ['Choose true or magnetic bearings in Settings. True is still the default.', 'Turn on a latitude and longitude grid in Layers.', 'Compare two days of water temperature, browse earlier water colors and set your own color range.']],
+                ['0.37.8', ['Trip Plan shows when you’ll return after sunset and keeps the return time you entered for an overnight trip when you change boat speed.', 'Pick a home port to narrow regional marine warnings to your waters.', 'Home labels forecast waves and the next tide. Go To labels chart depth.']],
                 ['0.37.7', ['In Layers, turn on Sea height to see large offshore eddies.', 'Print your Trip Plan or save it as a PDF.']],
                 ['0.37.6', ['Spots has a clearer list in Plan.', 'Tap a spot to see it on the map.']],
                 ['0.37.5', ['Dana Point, San Pedro, Long Beach and Newport Beach now also show warnings for the waters around San Clemente Island.']],
