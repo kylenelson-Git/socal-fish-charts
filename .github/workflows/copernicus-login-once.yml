@@ -1,0 +1,36 @@
+# One-time check that the saved Copernicus Marine login works (Kyle's yes, Dec 29, 2026). It signs in to Copernicus and
+# nothing else, and prints only its own words. Runs on this branch only; removed after it has answered. Never merge it.
+name: Copernicus login (one time)
+on:
+  push:
+    branches: [claude/project-thread-txzldi]
+    paths: [.github/workflows/copernicus-login-once.yml]
+permissions: {}
+concurrency:
+  group: copernicus-login-once
+jobs:
+  login:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Install the Copernicus toolbox
+        run: python3 -m venv /tmp/cm && /tmp/cm/bin/pip install -q copernicusmarine==2.5.0
+      - name: Sign in
+        env:
+          LOGIN_NAME: ${{ secrets.COPERNICUSMARINE_SERVICE_USERNAME }}
+          LOGIN_WORD: ${{ secrets.COPERNICUSMARINE_SERVICE_PASSWORD }}
+        run: |
+          timeout 150 /tmp/cm/bin/python - <<'PY'
+          import logging, os, sys
+          logging.disable(logging.CRITICAL)   # nothing from the toolbox reaches this public log
+          raw = [os.environ.get(k, "") for k in ("LOGIN_NAME", "LOGIN_WORD")]
+          name, word = (v.strip() for v in raw)
+          if not (name and word): sys.exit("RESULT: not set (a secret is empty)")
+          if raw != [name, word]: print("note: a space or line break was trimmed off a secret")
+          try:
+              import copernicusmarine
+              ok = copernicusmarine.login(username=name, password=word, check_credentials_valid=True)
+          except Exception as e:
+              sys.exit(f"RESULT: no answer from Copernicus ({type(e).__name__})")
+          sys.exit(0 if print("RESULT: login works" if ok else "RESULT: wrong username or password") or ok else 1)
+          PY
