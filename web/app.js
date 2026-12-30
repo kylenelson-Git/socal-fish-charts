@@ -13598,7 +13598,7 @@ tracksReady = tracksLoad().catch(e => { console.error(e); tracksFail = true; tra
 // Out past the signal, a message waits on the phone and sends itself when there's a connection again.
 const FB_URL = 'https://api.web3forms.com/submit';
 const FB_KINDS = { bug: 'Something’s wrong', idea: 'Idea', fish: 'Fishing tip or missing spot', like: 'I like it' };
-let fbKind = null, fbFlushing = false;
+let fbKind = null, fbFlushing = false, fbSession = 0;
 function fbDevice() {
   const ua = navigator.userAgent, touchMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
   const dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) || touchMac ? 'iPad' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux|CrOS/.test(ua) ? 'Linux' : 'other';
@@ -13621,11 +13621,19 @@ function fbInfo() {
     + (waiting ? `<br>${waiting} earlier message${waiting > 1 ? 's are' : ' is'} waiting for a connection.` : '');
 }
 function fbOpen() {
+  fbSession++;
   fbKind = null; $$('#fbKind button').forEach(b => b.classList.remove('on'));
   $('#fbText').value = (store.get('fbDraft', null) || {}).text || ''; $('#fbWho').value = store.get('fbWho', '');
   $('#fbSend').disabled = false; fbInfo(); $('#fbForm').hidden = false;
 }
-function fbClose(sent) { if (sent) { store.set('fbDraft', null); $('#fbText').value = ''; } $('#fbForm').hidden = true; $('#fbSend').disabled = false; }
+function fbClose(sent) {
+  if (sent) {
+    // A second window may already have started another note.
+    if (store.get('fbDraft', null)?.text === $('#fbText').value) store.set('fbDraft', null);
+    $('#fbText').value = '';
+  }
+  $('#fbForm').hidden = true; $('#fbSend').disabled = false;
+}
 async function fbPost(item) {
   if (navigator.onLine === false) return 'offline';
   const { id, ...fields } = item, ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
@@ -13634,7 +13642,7 @@ async function fbPost(item) {
   try {
     const r = await fetch(FB_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
     const j = await r.json().catch(() => ({}));
-    return r.ok && j.success !== false ? 'sent' : 'failed';
+    return r.ok && j?.success === true ? 'sent' : 'failed';
   } catch (e) { return navigator.onLine === false ? 'offline' : 'failed'; } finally { clearTimeout(t); }
 }
 async function fbFlush() {   // send messages saved while offline
@@ -13645,9 +13653,16 @@ async function fbFlush() {   // send messages saved while offline
   if (sent.size) toast(`Sent ${sent.size} saved feedback message${sent.size > 1 ? 's' : ''}. Thanks!`);
 }
 async function fbSend() {
-  const text = $('#fbText').value.trim();
+  // A late reply owns only the draft that was sent, never a reopened form or a later edit.
+  const session = fbSession, raw = $('#fbText').value, from = $('#fbWho').value, choice = fbKind;
+  const text = raw.trim();
+  function finish(saved) {
+    if (session !== fbSession) return;
+    $('#fbSend').disabled = false;
+    if (saved && raw === $('#fbText').value && from === $('#fbWho').value && choice === fbKind) fbClose(true);
+  }
   if (!text) { toast('Type a few words first'); return; }
-  const who = $('#fbWho').value.trim(); store.set('fbWho', who || null);
+  const who = from.trim(); store.set('fbWho', who || null);
   const kind = FB_KINDS[fbKind] || 'Feedback';
   const item = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind, message: text, from: who, ...fbContext(), written: new Date().toISOString() };
   if (!CFG.feedbackKey) {   // no inbox connected: hand it to the phone's share menu
@@ -13656,16 +13671,22 @@ async function fbSend() {
       if (NATIVE) { if (!await SFCN.share({ title: 'Saltwater Dashboard feedback', text: msg })) return; }
       else if (navigator.share) await navigator.share({ title: 'Saltwater Dashboard feedback', text: msg });
       else { await navigator.clipboard.writeText(msg); toast('Copied. Paste it in a text or email to whoever sent you the app.', 6000); }
-      fbClose(true);
+      finish(true);
     } catch (e) { /* share menu closed without sending: keep the message */ }
     return;
   }
   $('#fbSend').disabled = true;
   const r = await fbPost(item);
   if (r === 'sent') toast('Thanks! Sent to the developer. 🎣', 4000);
-  else { const q = store.get('fbQueue', []); q.push(item); store.set('fbQueue', q.slice(-20));
+  else {
+    const q = store.get('fbQueue', []);
+    if (!Array.isArray(q) || !store.set('fbQueue', [...q, item])) {
+      finish(false);
+      toast('Couldn’t send or save this message. Copy it before closing.', 9000);
+      return;
+    }
     toast(r === 'offline' ? 'No signal, so it’s saved. It sends by itself when you’re back in range.' : 'Couldn’t send right now, so it’s saved. It retries by itself.', 6000); }
-  fbClose(true);
+  finish(true);
 }
 $$('[data-fb]').forEach(b => b.onclick = fbOpen);
 
