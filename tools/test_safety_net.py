@@ -558,8 +558,8 @@ for what, secs in (('known', T), ('none known', {}), ('one unknown', {k: v for k
 loads = [sum(T[f] for f in p) for p in run_gate.split_files(names, 5, 3, T)]
 check('and shares the work evenly', max(loads) < 1.35 * min(loads), loads)
 real = json.load(open(os.path.join(ROOT, 'tools', 'suites.json')))
-ps = run_gate.split_files(real['lists']['gate'], 5, real['jobs']['gate'], run_gate.file_times())
-check('the real list, in 5 parts: every file in exactly one', sorted(f for p in ps for f in p) == sorted(real['lists']['gate']), ps)
+ps = run_gate.split_files(real['lists']['gate'], 7, real['jobs']['gate'], run_gate.file_times(), real.get('alone', ()))
+check('the real list, in 7 parts as tests.yml shares it: every file in exactly one, and no part is empty', sorted(f for p in ps for f in p) == sorted(real['lists']['gate']) and all(ps), ps)
 b = mini({'gate': list(SEVEN)}, SEVEN); open(os.path.join(b, 'tools', 'gate_times.json'), 'w').write('{"secs": [')
 rc, out, ans = part(in_git(b), 1, 2)
 check('an unreadable tools/gate_times.json never stops the gate', rc == 0 and ans, out)
@@ -575,7 +575,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: tests
+  group: tests-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   need:
@@ -600,13 +600,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5]
+        part: [1, 2, 3, 4, 5, 6, 7]
     outputs:
       p1: ${{ steps.answer.outputs.p1 }}
       p2: ${{ steps.answer.outputs.p2 }}
       p3: ${{ steps.answer.outputs.p3 }}
       p4: ${{ steps.answer.outputs.p4 }}
       p5: ${{ steps.answer.outputs.p5 }}
+      p6: ${{ steps.answer.outputs.p6 }}
+      p7: ${{ steps.answer.outputs.p7 }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -728,6 +730,9 @@ for name, kw in (('GitHub says no (403)', dict(answer=(403, b'{"message": "Resou
 srv.shutdown()
 check('tests.yml: only the exact word "no" skips the parts, on both jobs, and a failed question still runs them',
       ty.count("if: ${{ !cancelled() && needs.need.outputs.run != 'no' }}") == 2 and 'needs: need\n' in ty and 'needs: [need, part]\n' in ty, '')
+check('tests.yml: seven machines, so that two branches and a publish (6) fit GitHub\'s 20 at once', nums == [1, 2, 3, 4, 5, 6, 7], nums)
+check('tests.yml: every branch has a queue of its own: a new start cancels only an older run of the same branch, never another branch\'s or main\'s',
+      re.search(r'^concurrency:\n  group: tests-\$\{\{ github\.ref \}\}\n  cancel-in-progress: true\n', ty, re.M) is not None, '')
 check('tests.yml: it can still be started by hand', re.search(r'^on:\n(?:  .*\n)*?  workflow_dispatch:\n', ty, re.M) is not None, '')
 dy = open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read()
 check('daily.yml: the publishing step still runs the whole gate on the compressed code, in parts and added up',

@@ -1,7 +1,7 @@
 # v0.18.4: the browser tests run on every push, against a local copy of the site. A red run here means a change broke
 # something users rely on: fix it before the next push. Since step 0 of the rebuild plan (Dec 2026) this runs the same test
 # gate a push deploy waits for in daily.yml (tools/run_gate.py, on the pinned data with the clock pinned and the network blocked).
-# Since Dec 25, 2026 five machines share the list, because one took 63 to 75 minutes (plans/tests-in-parts.md). The last job, "browser", says
+# Since Dec 25, 2026 several machines share the list, because one took 63 to 75 minutes (plans/tests-in-parts.md); seven since Dec 29. The last job, "browser", says
 # whether the gate passed: every listed file ran exactly once, on this commit and in this attempt, and passed. A failed run is run again
 # whole ("Re-run all jobs"): "Re-run failed jobs" fails there on purpose. To change how many machines: "part" and "outputs", both 1 to N.
 # Since Dec 29, 2026 a push to main first asks whether these exact files already passed Tests on the branch that was merged (the job "need",
@@ -16,7 +16,7 @@ permissions:
   contents: read
   actions: read   # the job "need" reads the list of Tests runs; it can change nothing
 concurrency:
-  group: tests
+  group: tests-${{ github.ref }}   # a queue for each branch: a new start cancels only an older run of the same branch (until Dec 29, 2026 any start cancelled any run)
   cancel-in-progress: true
 jobs:
   need:
@@ -41,13 +41,15 @@ jobs:
     strategy:
       fail-fast: false   # the others go on after a failure, so one run shows every file that failed
       matrix:
-        part: [1, 2, 3, 4, 5]
+        part: [1, 2, 3, 4, 5, 6, 7]   # seven: two branches' runs and a publish (6 machines) are GitHub's 20 at once; an eighth would save about a minute and a half
     outputs:
       p1: ${{ steps.answer.outputs.p1 }}
       p2: ${{ steps.answer.outputs.p2 }}
       p3: ${{ steps.answer.outputs.p3 }}
       p4: ${{ steps.answer.outputs.p4 }}
       p5: ${{ steps.answer.outputs.p5 }}
+      p6: ${{ steps.answer.outputs.p6 }}
+      p7: ${{ steps.answer.outputs.p7 }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
