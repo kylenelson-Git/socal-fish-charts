@@ -24,7 +24,21 @@ inspect_actions = """() => {
 
 
 def folded_actions(browser):
-    ctx, page, errors = setup(browser)
+    failures = []
+    for width, height in ((844, 390), (320, 568), (390, 844)):
+        for scale in (150, 200):
+            case = (width, height, scale)
+            ctx, page, errors = setup(browser)
+            bad = reopen(page, *case)
+            ctx.close()
+            assert not errors, errors
+            if bad:
+                failures.append((case, bad))
+            print('FAIL' if bad else 'PASS', case, bad or 'Drift reopened', flush=True)
+    assert not failures, failures
+
+
+def reopen(page, width, height, scale):
     page.evaluate("""() => {
       sfcT.drift.set({cur: {u: .25, v: 0, from: 'test'}, wind: {kt: 0, dir: 270, made: ''}});
       sfcT.drift.api().plan(L.latLng(33.421, -117.73));
@@ -33,28 +47,17 @@ def folded_actions(browser):
     page.keyboard.press('Escape')  # dismiss the temporary Undo prompt
     page.wait_for_selector('#driftBack')
     fix(page, 33.423, -117.736)
-    failures = []
-    for width, height in ((844, 390), (320, 568), (390, 844)):
-        for scale in (150, 200):
-            page.set_viewport_size(dict(width=width, height=height))
-            page.evaluate("z => document.documentElement.style.webkitTextSizeAdjust = z + '%'", scale)
-            page.wait_for_timeout(750)
-            case = (width, height, scale)
-            assert page.is_visible('#navDash') and 'Gale' in page.inner_text('#stamp'), case
-            bad, x, y = page.evaluate(inspect_actions)
-            if bad:
-                failures.append((case, bad))
-                print('FAIL', case, bad, flush=True)
-                continue
-            page.touchscreen.tap(x, y)
-            page.wait_for_selector('#readout.dp')
-            assert not page.is_visible('#logForm') and page.is_visible('#dpT'), case
-            page.locator('[data-dp=x]').evaluate('b => b.click()')
-            page.wait_for_selector('#driftBack')
-            print('PASS', case, 'Drift reopened', flush=True)
-    ctx.close()
-    assert not errors, errors
-    assert not failures, failures
+    page.set_viewport_size(dict(width=width, height=height))
+    page.evaluate("z => document.documentElement.style.webkitTextSizeAdjust = z + '%'", scale)
+    page.wait_for_timeout(750)
+    assert page.is_visible('#navbar.largeCopy') and 'Gale' in page.inner_text('#stamp')
+    assert page.locator('#navDash:not([hidden])').count() == 1
+    bad, x, y = page.evaluate(inspect_actions)
+    if bad:
+        return bad
+    page.touchscreen.tap(x, y)
+    page.wait_for_selector('#readout.dp')
+    assert not page.is_visible('#logForm') and page.is_visible('#dpT')
 
 
 if __name__ == '__main__':

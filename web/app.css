@@ -1926,6 +1926,29 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
     height: 46px; padding-block: 0; gap: 0; bottom: calc(var(--low) + var(--rbh, 130px) + 14px);
   }
 }
+/* With enlarged text, Log catch and Save spot span the bottom of the dash.
+   Give Drift its own space there when the chart time isn't using that row. */
+@media (min-width: 480px) and (max-width: 899px) and (min-height: 371px) and (max-height: 480px),
+       (max-width: 479px) and (min-height: 481px) {
+  body.navdash:not(.routing, .spot-open, .opt-open, .navask):has(#navbar.largeCopy:not([hidden])):has(#driftBack:not([hidden])):not(:has(#mapAt:not([hidden]))) {
+    --drift-width: 98px;
+    --drift-gap: 10px;
+    #ndAct { left: calc(var(--safe-l) + 12px + var(--drift-width)); gap: 6px; right: calc(6px + var(--safe-r)); }
+    #driftBack {
+      left: calc(6px + var(--safe-l)); bottom: calc(var(--low) + var(--drift-gap));
+      width: var(--drift-width); height: var(--nda); padding: 0; font-size: 12px; line-height: 1;
+    }
+    #driftBack .ic { display: none; }
+    @media (max-height: 480px) {
+      --drift-width: 164px;
+      --drift-gap: 4px;
+      #driftBack b { white-space: normal !important; line-height: .95 !important; text-wrap: balance; }
+    }
+    @media (max-width: 360px), (max-width: 600px) and (max-height: 480px) {
+      #ndAct button { font-size: 14px; line-height: 1; }
+    }
+  }
+}
 /* At 200% the folded Drift button and chart time share a row. The date
    can wrap, and a three-line warning has the whole Drift button to itself. */
 @media (min-width: 480px) and (max-width: 899px) and (max-height: 480px),
